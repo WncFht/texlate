@@ -1,0 +1,253 @@
+"""永久性 AST 架构 DAG 与分层隔离 CI 门禁。
+
+经 Python ``ast`` 扫描 ``src/texlate/**/*.py``（同时覆盖静态 ``Import`` /
+``ImportFrom`` 与动态 ``importlib.import_module("texlate...")`` 字符串字面量），
+强门禁以下 5 条不可退让的 Clean-Slate 架构不变量：
+
+1. L0 纯净性：``core`` 零导入任何其他 ``texlate.*`` 包；
+2. 零包级循环依赖：全顶层包/模块 Tarjan SCC 均无大小 >1 的强连通分量；
+3. L1 严格隔离：``compile`` / ``latex`` / ``arxiv`` / ``export`` / ``xlat``
+   各禁止跨向非法同层/上层包；
+4. 常青模块零 PEP 562 ``def __getattr__`` 门面；
+5. 废弃历史模块/目录（``patchseams.py`` / ``textutil/`` / ``chunk.py`` /
+   ``redlines.py`` / ``logsetup.py`` / ``texlog.py``）永久清零。
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+SRC_ROOT: Final = Path(__file__).resolve().parent.parent / "src" / "texlate"
+
+#: L1 隔离禁令表：包名 → 禁止依赖的顶层包名集合。
+L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
+    "compile": frozenset(
+        {"arxiv", "xlat", "repair", "pipecore", "server", "cli", "e2e"}
+    ),
+    "latex": frozenset({"arxiv", "xlat", "compile", "export", "server", "cli"}),
+    "arxiv": frozenset({"latex", "xlat", "compile", "export", "server", "cli"}),
+    "export": frozenset({"arxiv", "latex", "compile", "server", "cli"}),
+    "xlat": frozenset({"arxiv", "compile", "export", "server", "cli"}),
+}
+
+#: 常青无 ``def __getattr__`` 范围（目录整树 + 单文件）。
+NO_GETATTR_DIRS: Final = ("core", "arxiv", "latex", "xlat", "cli")
+NO_GETATTR_FILES: Final = (
+    "server/__init__.py",
+    "server/store/__init__.py",
+    "compile/__init__.py",
+)
+
+#: 必须永久不存在的历史文件/目录（相对 ``src/texlate/``）。
+FORBIDDEN_PATHS: Final = (
+    "compile/patchseams.py",
+    "textutil",
+    "chunk.py",
+    "redlines.py",
+    "logsetup.py",
+    "texlog.py",
+)
+
+
+def _top_pkg(rel: Path) -> str:
+    """``src/texlate/`` 相对路径 → 顶层包或顶层模块名。"""
+    return rel.with_suffix("").parts[0]
+
+
+def _is_import_module_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "import_module":
+        return True
+    return isinstance(func, ast.Name) and func.id == "import_module"
+
+
+def _extract_file_deps(py_file: Path, rel: Path) -> list[tuple[str, int, str]]:
+    """AST 提取单文件对 ``texlate.*`` 顶层包的全部静态与动态依赖。"""
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    cur_pkg_parts = list(rel.with_suffix("").parts[:-1])
+    deps: list[tuple[str, int, str]] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            deps.extend(
+                (alias.name.split(".")[1], node.lineno, alias.name)
+                for alias in node.names
+                if alias.name.startswith("texlate.")
+            )
+        elif isinstance(node, ast.ImportFrom):
+            _collect_import_from(node, cur_pkg_parts, deps)
+        elif isinstance(node, ast.Call) and _is_import_module_call(node) and node.args:
+            arg0 = node.args[0]
+            if (
+                isinstance(arg0, ast.Constant)
+                and isinstance(arg0.value, str)
+                and arg0.value.startswith("texlate.")
+            ):
+                deps.append(
+                    (
+                        arg0.value.split(".")[1],
+                        node.lineno,
+                        f"import_module({arg0.value!r})",
+                    )
+                )
+    return deps
+
+
+def _collect_import_from(
+    node: ast.ImportFrom,
+    cur_pkg_parts: list[str],
+    deps: list[tuple[str, int, str]],
+) -> None:
+    if node.level == 0 and node.module:
+        if node.module == "texlate":
+            deps.extend(
+                (alias.name, node.lineno, f"texlate.{alias.name}")
+                for alias in node.names
+                if alias.name != "__version__"
+            )
+        elif node.module.startswith("texlate."):
+            deps.append((node.module.split(".")[1], node.lineno, node.module))
+    elif node.level > 0:
+        base = cur_pkg_parts[: len(cur_pkg_parts) - (node.level - 1)]
+        if not base:
+            if node.module:
+                deps.append((node.module.split(".")[0], node.lineno, f".{node.module}"))
+            else:
+                deps.extend(
+                    (alias.name, node.lineno, f".{alias.name}") for alias in node.names
+                )
+
+
+def _build_package_graph() -> tuple[
+    dict[str, set[str]], dict[tuple[str, str], list[str]]
+]:
+    """扫描 ``src/texlate/**/*.py`` 构造包级有向依赖图与边源码位置表。"""
+    edges: dict[str, set[str]] = defaultdict(set)
+    locs: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    for py_file in sorted(SRC_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(SRC_ROOT)
+        if len(rel.parts) == 1 and rel.name in ("__init__.py", "__main__.py"):
+            continue
+        src_pkg = _top_pkg(rel)
+        edges.setdefault(src_pkg, set())
+        for tgt_pkg, lineno, raw in _extract_file_deps(py_file, rel):
+            if tgt_pkg != src_pkg:
+                edges[src_pkg].add(tgt_pkg)
+                locs[(src_pkg, tgt_pkg)].append(f"{rel.as_posix()}:{lineno} ({raw})")
+    return edges, locs
+
+
+@dataclass(slots=True)
+class _TarjanState:
+    edges: dict[str, set[str]]
+    counter: int = 0
+    stack: list[str] = field(default_factory=list)
+    on_stack: set[str] = field(default_factory=set)
+    index: dict[str, int] = field(default_factory=dict)
+    lowlink: dict[str, int] = field(default_factory=dict)
+    cycles: list[list[str]] = field(default_factory=list)
+
+    def _pop_scc(self, root: str) -> list[str]:
+        scc: list[str] = []
+        while True:
+            w = self.stack.pop()
+            self.on_stack.remove(w)
+            scc.append(w)
+            if w == root:
+                return scc
+
+    def visit(self, v: str) -> None:
+        self.index[v] = self.lowlink[v] = self.counter
+        self.counter += 1
+        self.stack.append(v)
+        self.on_stack.add(v)
+        for w in sorted(self.edges.get(v, ())):
+            if w not in self.index:
+                self.visit(w)
+                self.lowlink[v] = min(self.lowlink[v], self.lowlink[w])
+            elif w in self.on_stack:
+                self.lowlink[v] = min(self.lowlink[v], self.index[w])
+        if self.lowlink[v] == self.index[v]:
+            scc = self._pop_scc(v)
+            if len(scc) > 1:
+                self.cycles.append(sorted(scc))
+
+
+def _tarjan_cycles(edges: dict[str, set[str]]) -> list[list[str]]:
+    """Tarjan 强连通分量算法：返回全部大小 >1 的循环分量（排序确定性）。"""
+    st = _TarjanState(edges=edges)
+    for node in sorted(edges):
+        if node not in st.index:
+            st.visit(node)
+    return st.cycles
+
+
+# ---------------------------------------------------------------- 门禁用例
+def test_l0_core_has_zero_non_core_texlate_imports() -> None:
+    """L0 铁律：``core/`` 不得导入任何其他 ``texlate.*`` 包（静态与动态均零）。"""
+    edges, locs = _build_package_graph()
+    forbidden = sorted(edges.get("core", ()))
+    details = [f"core -> {tgt}: {locs[('core', tgt)]}" for tgt in forbidden]
+    assert not forbidden, "L0 violation in texlate.core:\n" + "\n".join(details)
+
+
+def test_zero_package_level_cycles_tarjan_scc() -> None:
+    """全仓顶层包/模块构成严格有向无环图（Tarjan SCC 零环）。"""
+    edges, locs = _build_package_graph()
+    cycles = _tarjan_cycles(edges)
+    if cycles:
+        lines: list[str] = []
+        for scc in cycles:
+            s = set(scc)
+            lines.append(f"Cycle SCC {scc}:")
+            lines.extend(
+                f"  {a} -> {b}: {locs[(a, b)][:5]}"
+                for a in scc
+                for b in sorted(edges.get(a, ()))
+                if b in s
+            )
+        pytest.fail("Package-level import cycles detected:\n" + "\n".join(lines))
+
+
+@pytest.mark.parametrize("pkg", sorted(L1_FORBIDDEN))
+def test_l1_layer_isolation(pkg: str) -> None:
+    """L1 各领域包严格隔离，不得反向或横向依赖禁止清单内的包。"""
+    edges, locs = _build_package_graph()
+    actual = edges.get(pkg, set())
+    violations = sorted(actual & L1_FORBIDDEN[pkg])
+    details = [f"{pkg} -> {tgt}: {locs[(pkg, tgt)]}" for tgt in violations]
+    assert not violations, f"L1 isolation violation in {pkg}:\n" + "\n".join(details)
+
+
+def test_no_getattr_facades_in_evergreen_modules() -> None:
+    """常青包与入口模块不得存在任何 ``def __getattr__``（模块级或类级）。"""
+    targets: list[Path] = []
+    for d in NO_GETATTR_DIRS:
+        targets.extend(sorted((SRC_ROOT / d).rglob("*.py")))
+    targets.extend(SRC_ROOT / rel for rel in NO_GETATTR_FILES)
+
+    offenders: list[str] = []
+    for py_file in targets:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        offenders.extend(
+            f"{py_file.relative_to(SRC_ROOT).as_posix()}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "__getattr__"
+        )
+    assert not offenders, (
+        "Forbidden `def __getattr__` in evergreen modules:\n" + "\n".join(offenders)
+    )
+
+
+def test_deleted_legacy_modules_do_not_exist() -> None:
+    """废弃模块与目录永久不存在，防历史兼容壳死灰复燃。"""
+    still_present = [rel for rel in FORBIDDEN_PATHS if (SRC_ROOT / rel).exists()]
+    assert not still_present, f"Deleted legacy paths still exist: {still_present}"
