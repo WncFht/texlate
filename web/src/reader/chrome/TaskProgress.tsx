@@ -9,7 +9,7 @@ import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
 import LivePane from "../panes/LivePane";
-import { fmtClock, fmtElapsed } from "../logic/timefmt";
+import { fmtClock, fmtElapsed } from "../logic/paneUtils";
 import { t } from "../../i18n";
 
 const STAGES: TaskStage[] = ["fetching", "parsing", "translating", "compiling"];

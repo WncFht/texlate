@@ -121,13 +121,26 @@ const EN_ABBREV_WORDS = new Set(
     占位符同样可以是新句主语，"Elo. [[CMD]]" 实证误并）。过并比过切
     安全——碎片句级联错 bead（en 领先 zh 一句实证），并多了只是
     bead 略宽。 */
+const EN_TITLE_ABBREV = new Set([
+    "dr",
+    "mr",
+    "mrs",
+    "ms",
+    "prof",
+    "st",
+    "sr",
+    "jr",
+]);
+
 function enFragTail(seg: string, next: string): boolean {
     const core = seg.replace(/[.\s]+$/, "");
     const tail = EN_TAIL_WORD_RX.exec(core)?.[0] ?? "";
     if (tail.includes(".")) return true;
+    const low = tail.replace(/\./g, "").toLowerCase();
+    if (EN_TITLE_ABBREV.has(low)) return true;
     const weak =
         (tail.length > 0 && tail.length <= 3) ||
-        EN_ABBREV_WORDS.has(tail.replace(/\./g, "").toLowerCase()) ||
+        EN_ABBREV_WORDS.has(low) ||
         (!tail && /\d$/.test(core));
     if (!weak) return false;
     return /^[\p{Ll}\d]/u.test(next);
@@ -179,3 +192,8 @@ const PH_RX =
 /** 对位长度：去掩码、去全部空白。 */
 export const sentLen = (s: string): number =>
     s.replace(PH_RX, " ").replace(/\s+/g, "").length;
+
+/** 统一 EN+ZH 分句入口（sentinject / cmd/cursor / cite/usages 唯一事实源）。 */
+export function splitSentences(text: string, lang: SaSide): SentSpan[] {
+    return lang === "zh" ? splitZh(text) : splitEn(text);
+}

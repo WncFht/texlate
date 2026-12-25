@@ -585,7 +585,6 @@ export const t = {
         translating: "Translating",
         openZh: "Open translation",
         retryRef: "Retry",
-        authNeed: "API key required",
     },
     // === cite-translate: RefsPanel + batch-submit receipts (ctText citeTran) ===
     citeTran: {
@@ -593,8 +592,6 @@ export const t = {
         panelTitle: "References",
         close: "Close",
         translateAll: "Translate all",
-        idArxiv: "arXiv",
-        idDoi: "DOI",
         idNone: "no id",
         confirmTitle: "Translate references",
         counts: "{total} translatable: {n_new} new, {n_active} already queued, {n_done} already translated",
@@ -632,7 +629,6 @@ export const t = {
         empty: "No citing sentences found in the text",
         jumpTo: "Jump to target",
         gotoUsages: "{n} usages →",
-        menuItem: "Find usages",
         degraded: "key mapping unreliable — sentences only",
     },
     // === sel-system: context menu / floatbar command names ===

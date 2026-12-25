@@ -1,25 +1,181 @@
-// cursor —— 键盘-only「选句→翻译→复制」句游标模态（cursor 预研版
-// 移植，roving 为主形态；ad=aria-activedescendant 备选保留）。
+// cursor —— 键盘句游标模态 + 哨兵分句（合并原 sel/cursor.ts + sel/sentseg.ts）。
 //
-// 契约（两形态共享同一键面，差异只在焦点载体）：
-//   进入：pane 聚焦时按 v（Visual/游标模式）——现键面 1/2/3/4/s/[/]/?
-//        /Backspace/Alt+←→/Ctrl+F 全不占 v/c/t/y/j/k/Enter/Esc。
-//   移动：j/↓ 下一句；k/↑ 上一句；]/l 下一块首句；[/h 上一块首句；
-//        Home/End 首/末句。端点停住并报「首/末句已达」（不环绕）。
-//   选句：Enter 在 cursor ↔ selected 间翻转——真 Selection 落在句 Range
-//        上（marker_i→marker_{i+1}），视觉 = 原生选区高亮，零样式债。
-//   翻译：t = 取对侧窗格同 sid 对齐句 → payload 换 zh/en 并宣读。
-//   复制：c（或 Ctrl+C）→ clipboard.writeText(payload)；无显式选择时
-//        payload = 游标句原文——游标即隐含选择，Enter 只是确认/高亮。
-//   退出：Esc → idle + 焦点回 pane（roving）；Tab → 不拦截自然走——出
-//        模式落到文档序下一可停点（无键盘陷阱 WCAG 2.1.2）。
-//   重入：记 last 游标——二次 v 回到上次句位。
-// 模态内按键不透给全局键面（acted → preventDefault+stopImmediatePropagation：
-// 全局键面同挂 document bubble，同节点后注册监听唯 sIP 能挡）。
+// P0 #1 根治：
+//   - 统一消费 align/sentseg.ts（splitSentences）作为全站唯一 EN+ZH 分句器，
+//     彻底修复旧 sel/sentseg.ts 要求中文标点后必须有空格的致命缺陷！
+//   - 哨兵属性改用 data-csid="${seq}:${k}"（绝不再写 data-sid），与 sentinject.ts
+//     的 span.ens/zhs[data-sid] 零冲突！
 
-import type { SentMark } from "./sentseg";
+import { splitSentences, type SaSide } from "../align/sentseg";
 
+export type SegSide = SaSide;
+
+const SKIP_TAGS = new Set([
+    "MATH",
+    "ANNOTATION",
+    "SCRIPT",
+    "STYLE",
+    "NOSCRIPT",
+    "TEMPLATE",
+    "TEXTAREA",
+    "SELECT",
+    "IFRAME",
+    "OBJECT",
+    "SVG",
+    "HEAD",
+]);
+const SKIP_SEL = [...SKIP_TAGS].join(",").toLowerCase();
 const INPUT_RE = /^(INPUT|TEXTAREA|SELECT)$/;
+
+export interface SentMark {
+    /** `${seq}:${k}`（DOM 属性为 data-csid，避免与 sentinject 的 data-sid 冲突） */
+    sid: string;
+    marker: HTMLElement;
+    block: Element;
+    chunkEl: Element;
+    chunkIdx: number;
+}
+
+function textNodes(block: Element): Text[] {
+    const out: Text[] = [];
+    const walk = (el: Element) => {
+        for (const n of el.childNodes) {
+            if (n.nodeType === 3) {
+                if (n.nodeValue && n.nodeValue.trim()) out.push(n as Text);
+            } else if (n.nodeType === 1) {
+                const e = n as Element;
+                if (!SKIP_TAGS.has(e.tagName.toUpperCase())) walk(e);
+            }
+        }
+    };
+    walk(block);
+    return out;
+}
+
+/**
+ * 在 block 内逐句钉哨兵 <i class="sb" data-csid="${seq}:${k}">。
+ * 使用全站唯一分句器 align/sentseg.ts（中英文统一，无需中文句尾空格）。
+ */
+export function segmentBlock(
+    block: Element,
+    seq: string | number,
+    side: SegSide = "en",
+): SentMark[] {
+    const doc = block.ownerDocument!;
+    const nodes = textNodes(block);
+    if (!nodes.length) return [];
+
+    let stream = "";
+    const spans: { node: Text; g0: number; g1: number }[] = [];
+    for (const n of nodes) {
+        spans.push({
+            node: n,
+            g0: stream.length,
+            g1: stream.length + n.nodeValue!.length,
+        });
+        stream += n.nodeValue;
+    }
+
+    const sentSpans = splitSentences(stream, side);
+    if (!sentSpans.length) return [];
+
+    const cutSet = new Set<number>();
+    for (const [s] of sentSpans) cutSet.add(s);
+    const locate = (g: number) => {
+        for (const s of spans)
+            if (g >= s.g0 && g <= s.g1) return { node: s.node, off: g - s.g0 };
+        return null;
+    };
+
+    const sideName = block.closest(".pane")?.getAttribute("data-side") ?? "d";
+    const sorted = [...cutSet].sort((a, b) => b - a);
+    const marks: SentMark[] = [];
+    let k = sorted.length;
+    for (const g of sorted) {
+        k--;
+        const at = locate(g);
+        if (!at) continue;
+        const m = doc.createElement("i");
+        m.className = "sb";
+        const csid = `${seq}:${k}`;
+        m.dataset.csid = csid;
+        m.id = `sb-${sideName}-${seq}-${k}`;
+        m.tabIndex = -1;
+        m.setAttribute("role", "mark");
+        m.setAttribute("aria-label", `sentence ${k + 1}`);
+        const parent = at.node.parentNode!;
+        if (at.off === 0) {
+            parent.insertBefore(m, at.node);
+        } else if (at.off >= at.node.nodeValue!.length) {
+            parent.insertBefore(m, at.node.nextSibling);
+        } else {
+            at.node.splitText(at.off);
+            parent.insertBefore(m, at.node.nextSibling);
+        }
+        marks.push({
+            sid: csid,
+            marker: m,
+            block,
+            chunkEl: block,
+            chunkIdx: -1,
+        });
+    }
+    marks.reverse();
+    return marks;
+}
+
+export function segmentDoc(
+    root: Element | Document,
+    side: SegSide = "en",
+): SentMark[] {
+    const blocks = [
+        ...(root as Element).querySelectorAll<Element>("[data-chunk]"),
+    ];
+    const out: SentMark[] = [];
+    let ci = 0;
+    for (const b of blocks) {
+        const seq = b.getAttribute("data-chunk") ?? String(ci);
+        for (const m of segmentBlock(b, seq, side)) {
+            m.chunkEl = b;
+            m.chunkIdx = ci;
+            out.push(m);
+        }
+        ci++;
+    }
+    return out;
+}
+
+export function sentenceRange(
+    doc: Document,
+    all: SentMark[],
+    idx: number,
+): Range {
+    const m = all[idx]!;
+    const range = doc.createRange();
+    range.setStartAfter(m.marker);
+    const next = idx + 1 < all.length ? all[idx + 1]! : null;
+    if (next && next.chunkEl === m.chunkEl) {
+        range.setEndBefore(next.marker);
+    } else {
+        range.setEndAfter(m.chunkEl.lastChild ?? m.chunkEl);
+    }
+    return range;
+}
+
+export function sentenceText(
+    doc: Document,
+    all: SentMark[],
+    idx: number,
+): string {
+    const r = sentenceRange(doc, all, idx);
+    const frag = r.cloneContents();
+    for (const el of frag.querySelectorAll(SKIP_SEL)) el.remove();
+    const txt = frag.textContent ?? "";
+    r.detach();
+    return txt.replace(/^\s+/, "").replace(/\s+$/, "");
+}
+
+// ---------------------------------------------------------------- 游标模态
 
 export interface CursorHooks {
     act?(kind: string, detail?: unknown): void;
@@ -27,21 +183,17 @@ export interface CursorHooks {
 }
 
 export interface CursorDeps {
-    /** 本侧 .pane scrollEl（focus 宿主/AD 宿主） */
     pane: HTMLElement;
-    /** 本侧 body（v 进门判定域） */
     body: Element;
-    /** 本侧 SentMark[]（sentseg.segmentDoc 产物） */
     sents: SentMark[];
-    /** 对侧 pane SentMark[]（translate 对齐查找） */
     otherSents?: SentMark[];
-    /** aria-live 宣读元素（缺省静默） */
     live?: HTMLElement | null;
     hooks?: CursorHooks;
-    /** 'roving'（真焦点漫游）| 'ad'（aria-activedescendant） */
     variant?: "roving" | "ad";
-    /** 缺省 pane.ownerDocument */
     doc?: Document;
+    /** 捕获期挂点与浮层让路判定（缺省自动挂 document bubble） */
+    capture?: boolean;
+    suppressed?(): boolean;
 }
 
 export interface CursorState {
@@ -53,7 +205,6 @@ export interface CursorState {
 
 export interface Cursor {
     state: CursorState;
-    /** 键位分发：'handled' | 'exit-tab' | null——挂 document bubble */
     onKey(e: KeyboardEvent): string | null;
     enter(): void;
     exit(refocus?: boolean): void;
@@ -164,9 +315,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
         hooks?.act?.("mode", { mode: "idle" });
     };
 
-    // 块跳：chunkIdx 是枚举序但空句块（figure/table/空段）在 sents 里无
-    // 项——精确匹配 chunkIdx===target 会 -1 越界。预建 chunkIdx→首句索引
-    // 表，朝 d 方向扫最近有句块（163 块里实测有无句块——figure 即坑）。
     const chunkFirst = new Map<number, number>();
     sents.forEach((s, i) => {
         if (!chunkFirst.has(s.chunkIdx)) chunkFirst.set(s.chunkIdx, i);
@@ -184,7 +332,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
     const select = () => {
         const sel = doc.getSelection?.();
         if (state.selected === state.cur) {
-            // 翻转取消
             sel?.removeAllRanges();
             state.selected = -1;
             state.mode = "cursor";
@@ -245,21 +392,20 @@ export function makeCursor(deps: CursorDeps): Cursor {
         try {
             await navigator.clipboard.writeText(p.text);
         } catch {
-            ok = false; // 权限/上下文拒——hook 面仍记账供断言
+            ok = false;
         }
         say(`copied ${p.side}: ${p.text.slice(0, 60)}`);
         hooks?.act?.("copy", { side: p.side, len: p.text.length, ok });
     };
 
-    /** 分发：'handled'|'exit-tab'|null。挂 document bubble（同 ReaderView）。 */
     const onKey = (e: KeyboardEvent): string | null => {
         const t0 = performance.now();
+        if (state.mode !== "idle" && deps.suppressed?.()) return null;
         const tgt = e.target as Element | null;
         const inInput =
             !!tgt &&
             (INPUT_RE.test(tgt.tagName) ||
                 (tgt as HTMLElement).isContentEditable === true);
-        // 模式外：只有本 pane 聚焦时的 v 进门
         if (state.mode === "idle") {
             if (
                 (e.key === "v" || e.key === "V") &&
@@ -275,9 +421,8 @@ export function makeCursor(deps: CursorDeps): Cursor {
             }
             return null;
         }
-        // 模式内：Tab 不拦（自然出模式）；输入控件聚焦时全让路
         if (e.key === "Tab") {
-            exit(false); // 焦点交给自然序——不 refocus
+            exit(false);
             return "exit-tab";
         }
         if (inInput) {
@@ -289,8 +434,8 @@ export function makeCursor(deps: CursorDeps): Cursor {
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "c") {
             void copy();
         } else if (e.ctrlKey || e.metaKey || e.altKey) {
-            return null; // 修饰组合不抢（留给 Ctrl+F 等）
-        } else
+            return null;
+        } else {
             switch (k) {
                 case "j":
                 case "ArrowDown":
@@ -331,22 +476,22 @@ export function makeCursor(deps: CursorDeps): Cursor {
                 default:
                     acted = false;
             }
+        }
         if (acted) {
             e.preventDefault();
-            // sIP 而非 stopPropagation——全局键面同挂 document bubble，
-            // 同节点后注册监听只有 sIP 能挡（模态按键不透给全局键面）
             e.stopImmediatePropagation();
         }
         hooks?.timing?.(performance.now() - t0);
         return acted ? "handled" : null;
     };
 
-    doc.addEventListener("keydown", onKey);
+    const cap = !!deps.capture;
+    doc.addEventListener("keydown", onKey, cap);
     return {
         state,
         onKey,
         enter,
         exit,
-        dispose: () => doc.removeEventListener("keydown", onKey),
+        dispose: () => doc.removeEventListener("keydown", onKey, cap),
     };
 }

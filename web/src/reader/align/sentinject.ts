@@ -113,9 +113,13 @@ function textNodesOf(block: Element): Text[] {
     return out;
 }
 
-/** 摘除块内全部 sid span（重注入前的归位——文本并回裸节点） */
+/** 摘除块内全部对位 sid span（严限 span.ens/zhs[data-sid]，绝不误伤游标哨兵等） */
 export function stripSentSpans(block: Element): void {
-    for (const sp of [...block.querySelectorAll<HTMLElement>("[data-sid]")]) {
+    for (const sp of [
+        ...block.querySelectorAll<HTMLElement>(
+            "span.ens[data-sid], span.zhs[data-sid]",
+        ),
+    ]) {
         const parent = sp.parentNode!;
         while (sp.firstChild) parent.insertBefore(sp.firstChild, sp);
         parent.removeChild(sp);

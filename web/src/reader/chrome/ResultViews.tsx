@@ -1,55 +1,90 @@
-// ResultBody —— 终态面板主体：状态文案 + 任务错误 + 重试错误 + 警告 +
-// 统计条 + 重试/换链动作行（needs_auth 附内联 Key 输入）。横幅与整页面板共用。
-// 纯展示件：状态与回调全走 props；分享块以 share 槽注入（自门控）。
+// ResultViews —— 合并终态面板主体（ResultBody）+ 分享打包视图（ShareBlock）+
+// 快捷键帮助浮层（HelpOverlay）。纯展示 JSX 件；retry/htmlFallback/sharePack 状态工厂归 readerStore。
 
-import { For, Show, type JSX } from "solid-js";
-import type { TaskSnapshot } from "../../api/client";
+import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import type { SharePackResponse, TaskSnapshot } from "../../api/client";
 import type { ResultStats } from "../../taskStats";
-import { fmtElapsed } from "../logic/timefmt";
+import { fmtElapsed } from "../logic/paneUtils";
+import type { RetryError, ShareError } from "../state/readerStore";
 import { t } from "../../i18n";
 
-export interface RetryError {
-    status: number;
-    code?: string;
-    message: string;
+export type { RetryError, ShareError };
+
+export function ShareBlock(props: {
+    when: boolean;
+    busy: boolean;
+    result: SharePackResponse | null;
+    error: ShareError | null;
+    onPack(): void;
+}) {
+    const [copied, setCopied] = createSignal(false);
+    const copyKey = async () => {
+        const key = props.result?.share_key;
+        if (!key || !navigator.clipboard) return;
+        try {
+            await navigator.clipboard.writeText(key);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+        } catch {
+            /* ignore */
+        }
+    };
+    return (
+        <Show when={props.when}>
+            <span class="share-pack">
+                <Show
+                    when={!props.result}
+                    fallback={
+                        <span class="share-ok">
+                            {t.reader.shareOk}
+                            <code class="share-key">
+                                {props.result!.share_key}
+                            </code>
+                            <button
+                                type="button"
+                                class="tb-btn share-copy"
+                                title={t.reader.shareCopy}
+                                onClick={() => void copyKey()}
+                            >
+                                {copied() ? t.reader.copied : t.reader.copy}
+                            </button>
+                            <span class="muted">{t.reader.shareOkHint}</span>
+                        </span>
+                    }
+                >
+                    <button
+                        type="button"
+                        class="tb-btn share-btn"
+                        disabled={props.busy}
+                        title={t.reader.shareBtnTip}
+                        onClick={() => props.onPack()}
+                    >
+                        {props.busy ? t.reader.shareBusy : t.reader.shareBtn}
+                    </button>
+                </Show>
+                <Show when={props.error}>
+                    {(e) => (
+                        <span class="form-error share-err">
+                            [{e().code ?? "share_pack"}] {e().message}
+                        </span>
+                    )}
+                </Show>
+            </span>
+        </Show>
+    );
 }
 
-interface Props {
-    /** 终态非 done 的状态键（fault/partial/cancelled/interrupted/needs_auth） */
-    st: string;
-    task: TaskSnapshot | null;
-    retryError: RetryError | null;
-    retrying: boolean;
-    /** needs_auth 面板的内联 API Key（重试随 X-Texlate-Key 透传） */
-    authKey: string;
-    onAuthKey(v: string): void;
-    onRetry(): void;
-    /** F 桶取源失败 → arXiv HTML 链换链入口（canTryHtml 门控） */
-    canTryHtml: boolean;
-    htmlBusy: boolean;
-    htmlErr: string;
-    onTryHtml(): void;
-    /** mergeResultStats 合成结果；null 时 stat-strip 整段缺席 */
-    stats: ResultStats | null;
-    /** partial/fault 的段落棋盘格（ProgressGrid 实例，自门控有数据才给） */
-    grid?: JSX.Element;
-    /** 分享块槽（ShareBlock 实例，自门控 canShare） */
-    share?: JSX.Element;
-}
+// ------------------------------------------------------------------ 终态面板主体
 
-// 折叠态细条复用同一份文案（Reader 横幅槽）
 export const RESULT_TEXT: Record<string, string> = {
     fault: t.reader.resultFault,
     partial: t.reader.resultPartial,
     cancelled: t.reader.resultCancelled,
     interrupted: t.reader.resultInterrupted,
     needs_auth: t.reader.resultNeedsAuth,
-    // done 仅作「完成但带 warnings」横幅态由 Reader 闸注入——非 done
-    // 常态不渲染本件
     done: t.reader.resultDone,
 };
 
-/** done.stats.stage_seconds 短键 → 阶段名（t.status 键） */
 const STAGE_LABEL: Record<string, string> = {
     fetch: t.status.fetching,
     parse: t.status.parsing,
@@ -57,9 +92,22 @@ const STAGE_LABEL: Record<string, string> = {
     compile: t.status.compiling,
 };
 
-export default function ResultBody(props: Props) {
-    // warnings 是 "[code] message" 串——mock_translator 命中即「keyless
-    // 走了 mock 翻译」信号，done 态给重试 + key 输入（M1 止血）
+export function ResultBody(props: {
+    st: string;
+    task: TaskSnapshot | null;
+    retryError: RetryError | null;
+    retrying: boolean;
+    authKey: string;
+    onAuthKey(v: string): void;
+    onRetry(): void;
+    canTryHtml: boolean;
+    htmlBusy: boolean;
+    htmlErr: string;
+    onTryHtml(): void;
+    stats: ResultStats | null;
+    grid?: JSX.Element;
+    share?: JSX.Element;
+}) {
     const mockWarn = () =>
         (props.task?.warnings ?? []).some((w) => w.includes("mock_translator"));
     return (
@@ -154,8 +202,6 @@ export default function ResultBody(props: Props) {
                     </dl>
                 )}
             </Show>
-            {/* done.stats 细分件：分阶段耗时 / fixloop 判定 / logfix 摘要——
-                各块独立缺席（老任务/未跑段的 payload 无此键） */}
             <Show when={props.stats?.stageSeconds}>
                 {(ss) => (
                     <p class="stage-secs muted">
@@ -204,8 +250,6 @@ export default function ResultBody(props: Props) {
             </Show>
             {props.grid}
             <div class="rp-actions">
-                {/* needs_auth 恒给 key 输入；done+mock 也给——keyless mock
-                    落地产物要重译成真翻译（M1） */}
                 <Show
                     when={
                         props.st === "needs_auth" ||
@@ -222,8 +266,6 @@ export default function ResultBody(props: Props) {
                         onInput={(e) => props.onAuthKey(e.currentTarget.value)}
                     />
                 </Show>
-                {/* done 常态不渲染重试（done 无 warnings 时本件根本不挂）；
-                    done+mock 恢复重试入口 */}
                 <Show when={props.st !== "done" || mockWarn()}>
                     <button
                         type="button"
@@ -255,8 +297,6 @@ export default function ResultBody(props: Props) {
                         </p>
                     )}
                 </Show>
-                {/* retryError 已内联 retryHintAuth（上方 retryError 块）时不再重复——
-                    仅首访/非 auth 错误时补操作提示 */}
                 <Show
                     when={
                         props.st === "needs_auth" &&
@@ -271,5 +311,65 @@ export default function ResultBody(props: Props) {
                 {props.share}
             </div>
         </>
+    );
+}
+
+// ------------------------------------------------------------------ 快捷键帮助浮层
+
+export function HelpOverlay(props: {
+    open(): boolean;
+    onClose(): void;
+}) {
+    const HELP_ITEMS: [string, string][] = [
+        ["1 / 2 / 3", t.reader.helpModes],
+        ["4", t.reader.helpGuide],
+        ["S", t.reader.helpSync],
+        ["[ / ]", t.reader.helpPages],
+        ["Ctrl+F", t.reader.helpFind],
+        ["Backspace", t.reader.helpNavBack],
+        ["Alt+←/→", t.reader.helpNavHist],
+        ["⌘+Click / Ctrl+Click", t.reader.helpInspect],
+        ["V", t.reader.helpCursor],
+        ["?", t.reader.helpHelp],
+    ];
+
+    let helpCard!: HTMLDivElement;
+    createEffect(() => {
+        if (props.open()) queueMicrotask(() => helpCard?.focus());
+    });
+    const onHelpKey = (e: KeyboardEvent) => {
+        if (e.key === "Tab") e.preventDefault();
+    };
+
+    return (
+        <div
+            class="kbd-help"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.reader.helpTitle}
+            onClick={() => props.onClose()}
+            onKeyDown={onHelpKey}
+        >
+            <div
+                class="kbd-help-card"
+                ref={(el) => (helpCard = el)}
+                tabIndex={-1}
+                onClick={(e) => e.stopPropagation()}
+            >
+                <h2 class="rp-status">{t.reader.helpTitle}</h2>
+                <dl class="kbd-help-list">
+                    <For each={HELP_ITEMS}>
+                        {([k, d]) => (
+                            <div class="kbd-help-row">
+                                <dt>
+                                    <kbd>{k}</kbd>
+                                </dt>
+                                <dd>{d}</dd>
+                            </div>
+                        )}
+                    </For>
+                </dl>
+            </div>
+        </div>
     );
 }

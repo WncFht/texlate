@@ -1,0 +1,727 @@
+// ReaderShell —— 统一阅读器壳层（合并原 pages/Reader.tsx + ReaderView.tsx + PaneSlot.tsx）。
+// 装配 4 个严格有向无环控制器：readerStore → navController → commandBus → alignController。
+// 删除死 .live-pane 右键委托、删除重复 buildCiteIndex、公式卡走声明式 <LatexCard>。
+
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import type { KeptRef } from "../api/client";
+import { keptRefs } from "../stores/keptRefs";
+import { settingsStore } from "../stores/settings";
+import { taskStore } from "../stores/tasks";
+import { toast } from "../stores/toastStore";
+import { bindMenuDismiss } from "../components/menuNav";
+import ProgressGrid from "../components/ProgressGrid";
+import { t } from "../i18n";
+import { other, type DocId } from "./logic/alignment";
+import { annotFileName } from "./logic/paneUtils";
+import Toolbar from "./chrome/Toolbar";
+import TaskProgress from "./chrome/TaskProgress";
+import { FloatBar } from "./chrome/FloatBar";
+import {
+    HelpOverlay,
+    RESULT_TEXT,
+    ResultBody,
+    ShareBlock,
+} from "./chrome/ResultViews";
+import CiteCard, { CiteCardBody } from "./cards/CiteCard";
+import LatexCard from "./cards/LatexCard";
+import RefsPanel from "./cards/RefsPanel";
+import PdfPane from "./panes/PdfPane";
+import HtmlPane from "./panes/HtmlPane";
+import DomPane from "./panes/DomPane";
+import GuidePane from "./panes/GuidePane";
+import { createReaderStore, type AnyHandle } from "./state/readerStore";
+import { createNavController } from "./state/navController";
+import { createCommandBus } from "./state/commandBus";
+import { createAlignController } from "./state/alignController";
+
+export interface ReaderShellProps {
+    taskId: string;
+    nav(to: string): void;
+}
+
+export default function ReaderShell(props: ReaderShellProps) {
+    let panesEl: HTMLDivElement | undefined;
+    let liveEl: HTMLDivElement | undefined;
+    let sharePop: HTMLDivElement | undefined;
+    let shareBtnEl: HTMLButtonElement | undefined;
+
+    // 4 个严格 DAG 控制器：readerStore → navController → commandBus → alignController
+    const store = createReaderStore({
+        taskId: () => props.taskId,
+        nav: (to) => props.nav(to),
+    });
+    const nav = createNavController(store);
+    const cmd = createCommandBus(store, nav, {
+        panesEl: () => panesEl,
+        liveEl: () => liveEl,
+        shareBtnEl: () => shareBtnEl,
+    });
+    const align = createAlignController(store, nav, cmd);
+
+    // 分享弹层外部点击收起（Escape 由统一 EscStack 接管）
+    bindMenuDismiss({
+        open: cmd.shareOpen,
+        close: () => cmd.setShareOpen(false),
+        wrap: () => sharePop,
+        trigger: () => shareBtnEl,
+    });
+
+    // 每个 PDF 侧的错误重试 nonce（重挂刷新 pdfSession）
+    const [pdfNonces, setPdfNonces] = createSignal<Record<DocId, number>>({
+        original: 0,
+        translated: 0,
+    });
+
+    // 分栏条/空白区滚轮转发到活动窗格
+    onMount(() => {
+        const onWheel = (e: WheelEvent) => {
+            if (e.ctrlKey || e.metaKey || !panesEl) return;
+            const tgt = e.target as Element | null;
+            if (!tgt || !panesEl.contains(tgt)) return;
+            if (tgt.closest(".pane") || tgt.closest(".guide")) return;
+            let el: HTMLElement | undefined;
+            try {
+                el = store.handles()[store.active()]?.el;
+            } catch {
+                return;
+            }
+            if (!el) return;
+            const k = e.deltaMode === 1 ? 16 : 1;
+            el.scrollTop += e.deltaY * k;
+            el.scrollLeft += e.deltaX * k;
+        };
+        document.addEventListener("wheel", onWheel, { passive: true });
+        onCleanup(() => document.removeEventListener("wheel", onWheel));
+    });
+
+    // ---------- 窗格生命周期枢纽 ----------
+    const paneReady = (side: DocId, h: AnyHandle) => {
+        store.setHandles((prev) => ({ ...prev, [side]: h }));
+        const pj = nav.consumePendingJump();
+        if (pj) {
+            const target =
+                pj.from === side ? pj.pos : store.mapper()(pj.pos, pj.from);
+            requestAnimationFrame(() => h.jump(target));
+        } else if (!store.restoredSides.has(side)) {
+            const ds = nav.deepSeqTarget();
+            const saved = ds ? null : store.info()?.reading?.positions?.[side];
+            const target = ds ?? saved;
+            if (target) queueMicrotask(() => h.jump(target));
+        } else if (nav.engine()?.syncing && side !== store.active()) {
+            nav.engine()?.alignNow(store.handles()[store.active()] ?? h);
+        }
+        store.restoredSides.add(side);
+        const pd = nav.consumePendingMirror(side);
+        if (pd !== undefined) nav.mirrorTo(side, pd.dest, 2, pd.pair);
+        cmd.wireSelPane(side);
+        align.syncPanes();
+    };
+
+    const paneDisposed = (side: DocId, h: AnyHandle) => {
+        if (store.handles()[side] === h) cmd.unwireSelPane(side);
+        store.setHandles((prev) => {
+            if (prev[side] !== h) return prev;
+            const next = { ...prev };
+            delete next[side];
+            return next;
+        });
+        align.syncPanes();
+    };
+
+    // ---------- 辅助渲染块 ----------
+    const citeKept = (key: string) => keptRefs.isKept(key);
+    const onToggleKeep = (key: string, payload: KeptRef) => {
+        keptRefs.toggle(props.taskId, key, payload);
+    };
+
+    const renderShare = () => (
+        <ShareBlock
+            when={store.canShare()}
+            busy={store.share.busy()}
+            result={store.share.result()}
+            error={store.share.error()}
+            onPack={() => void store.share.pack()}
+        />
+    );
+
+    const gridSlot = () => {
+        const c = store.live()?.chunk;
+        const items = store.live()?.chunkItems ?? [];
+        if (!c || !items.length) return undefined;
+        return (
+            <ProgressGrid
+                total={c.total}
+                done={c.done}
+                cached={c.cached}
+                failed={c.failed}
+                items={items}
+            />
+        );
+    };
+
+    const renderResultBody = (st: string) => (
+        <ResultBody
+            st={st}
+            task={store.task()}
+            retryError={store.retry.retryError()}
+            retrying={store.retry.retrying()}
+            authKey={store.retry.authKey()}
+            onAuthKey={store.retry.setAuthKey}
+            onRetry={() => void store.retry.run()}
+            canTryHtml={store.html.can()}
+            htmlBusy={store.html.htmlBusy()}
+            htmlErr={store.html.htmlErr()}
+            onTryHtml={() => void store.html.run()}
+            stats={store.resultStats()}
+            grid={gridSlot()}
+            share={st === "done" ? undefined : renderShare()}
+        />
+    );
+
+    const renderDownloads = () => (
+        <Show when={store.downloads().length > 0}>
+            <ul class="file-list">
+                <For each={store.downloads()}>
+                    {(d) => (
+                        <li>
+                            <a href={d.url} download="">
+                                {d.label}
+                            </a>
+                        </li>
+                    )}
+                </For>
+            </ul>
+        </Show>
+    );
+
+    const renderSlot = (side: DocId) => {
+        const version = () => store.info()?.documents[side]?.version || undefined;
+        const pdfKey = () =>
+            version() ? `${version()}#${pdfNonces()[side]}` : undefined;
+        const navDepth = () => ({
+            back: nav.navStacks[side].canBack(),
+            fwd: nav.navStacks[side].canFwd(),
+        });
+
+        return (
+            <div
+                class="pane-slot"
+                style={{
+                    display: store.paneVisible(side) ? "" : "none",
+                    "flex-grow":
+                        store.mode() === "split"
+                            ? String(
+                                  side === "original"
+                                      ? nav.splitPct()
+                                      : 1 - nav.splitPct(),
+                              )
+                            : "",
+                }}
+            >
+                <Show
+                    when={store.view() !== "dom"}
+                    fallback={
+                        <Show
+                            when={version()}
+                            keyed
+                            fallback={
+                                <div class="pane-veil pane-empty">
+                                    <p class="muted">{t.reader.docMissing}</p>
+                                </div>
+                            }
+                        >
+                            {(_v) => (
+                                <DomPane
+                                    side={side}
+                                    url={store.docUrl(side)}
+                                    chunks={store.dual()?.chunks ?? []}
+                                    active={store.active() === side}
+                                    citeMeta={store.citeMeta}
+                                    citeKept={citeKept}
+                                    onToggleKeep={onToggleKeep}
+                                    onUsageIndex={(idx) =>
+                                        store.setUsageIndex(side, idx)
+                                    }
+                                    pairUsageIndex={() =>
+                                        store.usageIndexOf(other(side))
+                                    }
+                                    onReady={(h) => paneReady(side, h)}
+                                    onDispose={(h) => paneDisposed(side, h)}
+                                    onActivate={() => store.setActive(side)}
+                                    onScroll={() => nav.onUserScroll(side)}
+                                    onNavBegin={nav.onNavBegin}
+                                    onDestJump={(d, pre, post) =>
+                                        nav.onDestJump(side, d, pre, post)
+                                    }
+                                />
+                            )}
+                        </Show>
+                    }
+                >
+                    <Show
+                        when={store.view() !== "html"}
+                        fallback={
+                            <HtmlPane
+                                side={side}
+                                chunks={store.dual()?.chunks ?? []}
+                                taskId={props.taskId}
+                                canRetranslate={store.canRetranslate()}
+                                onRetranslate={(seq) =>
+                                    store.retranslateChunk(seq)
+                                }
+                                retxPending={
+                                    store.retxTick() >= 0
+                                        ? store.retxPending
+                                        : store.retxPending
+                                }
+                                active={store.active() === side}
+                                onReady={(h) => paneReady(side, h)}
+                                onDispose={(h) => paneDisposed(side, h)}
+                                onActivate={() => store.setActive(side)}
+                                onScroll={() => nav.onUserScroll(side)}
+                                onNavBegin={nav.onNavBegin}
+                                onDestJump={(d, pre, post) =>
+                                    nav.onDestJump(side, d, pre, post)
+                                }
+                            />
+                        }
+                    >
+                        <Show
+                            when={pdfKey()}
+                            keyed
+                            fallback={
+                                <div class="pane-veil pane-empty">
+                                    <p class="muted">{t.reader.docMissing}</p>
+                                </div>
+                            }
+                        >
+                            {(_v) => (
+                                <PdfPane
+                                    url={store.docUrl(side)}
+                                    side={side}
+                                    annotName={annotFileName(props.taskId, side)}
+                                    active={store.active() === side}
+                                    citeIndex={store.citeIndex()}
+                                    citeMeta={store.citeMeta}
+                                    citeKept={citeKept}
+                                    onToggleKeep={onToggleKeep}
+                                    onTranslateRef={(entry) =>
+                                        cmd.translateEntry(entry)
+                                    }
+                                    refStatusOf={(id) =>
+                                        taskStore.taskByArxiv(id)
+                                    }
+                                    onReady={(h) => paneReady(side, h)}
+                                    onDispose={(h) => paneDisposed(side, h)}
+                                    onPageChange={(p) =>
+                                        nav.setPageNums((s) => ({
+                                            ...s,
+                                            [side]: p,
+                                        }))
+                                    }
+                                    onActivate={() => store.setActive(side)}
+                                    onScroll={() => nav.onUserScroll(side)}
+                                    onNavBegin={nav.onNavBegin}
+                                    onDestJump={(d, pre, post) =>
+                                        nav.onDestJump(side, d, pre, post)
+                                    }
+                                    onDocTitle={(ti) =>
+                                        store.setDocTitles((m) => ({
+                                            ...m,
+                                            [side]: ti,
+                                        }))
+                                    }
+                                    onReload={() =>
+                                        setPdfNonces((m) => ({
+                                            ...m,
+                                            [side]: m[side] + 1,
+                                        }))
+                                    }
+                                />
+                            )}
+                        </Show>
+                    </Show>
+                </Show>
+
+                <Show when={nav.drift()[side]}>
+                    <button
+                        type="button"
+                        class="jump-back"
+                        onClick={() => nav.jumpBack(side)}
+                    >
+                        ⌖ {t.reader.jumpBack}
+                    </button>
+                </Show>
+
+                <Show when={navDepth().back || navDepth().fwd}>
+                    <div class="nav-chip">
+                        <Show when={navDepth().back}>
+                            <button
+                                type="button"
+                                class="nav-chip-btn"
+                                onClick={() => nav.navBack(side)}
+                            >
+                                ↩ {t.cite.navBack}
+                            </button>
+                        </Show>
+                        <Show when={navDepth().fwd}>
+                            <button
+                                type="button"
+                                class="nav-chip-btn"
+                                onClick={() => nav.navFwd(side)}
+                            >
+                                ↪ {t.cite.navFwd}
+                            </button>
+                        </Show>
+                    </div>
+                </Show>
+            </div>
+        );
+    };
+
+    const hasReaderView = () => {
+        const v = store.view();
+        return v === "pdf" || v === "html" || v === "dom";
+    };
+
+    const showDoneShare = () =>
+        store.task()?.status === "done" && store.canShare();
+
+    // ---------- 渲染 ----------
+    return (
+        <div class="reader">
+            <Show when={store.fatal()}>
+                <main class="reader-fatal">
+                    <p>{store.fatal()}</p>
+                    <button
+                        type="button"
+                        class="tb-btn"
+                        onClick={() => props.nav("#/")}
+                    >
+                        ← {t.reader.back}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        onClick={store.reload}
+                    >
+                        {t.reader.retry}
+                    </button>
+                </main>
+            </Show>
+
+            <Show when={!store.fatal() && store.activeTask()}>
+                <TaskProgress
+                    task={store.task()}
+                    live={store.live()}
+                    title={store.title()}
+                    onCancel={store.cancelCurrent}
+                    onBack={() => props.nav("#/")}
+                />
+            </Show>
+
+            <Show when={!store.fatal() && !store.activeTask() && hasReaderView()}>
+                <div class="tb-host">
+                    <Toolbar
+                        title={store.title()}
+                        status={store.task()?.status}
+                        mode={store.mode()}
+                        syncing={store.syncing()}
+                        zoom={store.zoom()}
+                        page={nav.pageNums()[store.active()]}
+                        numPages={store.pageCounts()[store.active()]}
+                        downloads={store.downloads()}
+                        arxivId={store.task()?.arxiv_id ?? undefined}
+                        pageUnit={
+                            store.isPdf() ? undefined : t.reader.pageUnitChunk
+                        }
+                        onMode={nav.planModeChange}
+                        onSync={nav.setSync}
+                        onZoom={nav.applyZoom}
+                        onGotoPage={nav.gotoPage}
+                        onSwap={() => store.setSwapped((v) => !v)}
+                        onRetry={() => void store.retry.run()}
+                        onCancel={store.cancelCurrent}
+                        onBack={() => props.nav("#/")}
+                        onHelp={() => cmd.setHelpOpen(true)}
+                        onShare={
+                            showDoneShare()
+                                ? () => cmd.setShareOpen((v) => !v)
+                                : undefined
+                        }
+                        shareOpen={cmd.shareOpen()}
+                        shareBtnRef={(el) => (shareBtnEl = el)}
+                        onRefs={() => cmd.setRefsOpen(true)}
+                        refsTotal={cmd.refsTotal()}
+                        refsCount={cmd.refsCount()}
+                    />
+                    <Show when={cmd.shareOpen() && showDoneShare()}>
+                        <div
+                            class="share-pop"
+                            ref={(el) => (sharePop = el)}
+                            role="dialog"
+                            aria-label={t.reader.shareBtn}
+                        >
+                            <p class="share-pop-text">{t.reader.shareBanner}</p>
+                            {renderShare()}
+                        </div>
+                    </Show>
+                    <Show when={cmd.refsOpen()}>
+                        <RefsPanel
+                            {...cmd.refsPanelProps()}
+                            onClose={() => cmd.setRefsOpen(false)}
+                        />
+                    </Show>
+                </div>
+
+                <Show when={nav.fromTask}>
+                    <button
+                        type="button"
+                        class="tb-btn from-task-btn"
+                        title={
+                            taskStore.task(nav.fromTask!)?.title ??
+                            nav.fromTask!
+                        }
+                        onClick={nav.returnToSrc}
+                    >
+                        ← {t.reader.back} ·{" "}
+                        {(
+                            taskStore.task(nav.fromTask!)?.title ??
+                            nav.fromTask!
+                        ).slice(0, 24)}
+                    </button>
+                </Show>
+
+                <Show
+                    when={
+                        store.resultStatus() ??
+                        (store.doneWarnings() ? "done" : null)
+                    }
+                >
+                    {(st) => (
+                        <section
+                            class={`result-banner st-${st()}`}
+                            classList={{ folded: store.bannerFold() }}
+                        >
+                            <Show
+                                when={!store.bannerFold()}
+                                fallback={
+                                    <button
+                                        type="button"
+                                        class="rb-fold-line"
+                                        title={t.reader.resultExpand}
+                                        onClick={() =>
+                                            store.setBannerFold(false)
+                                        }
+                                    >
+                                        <span>
+                                            {RESULT_TEXT[st()] ??
+                                                t.status[st()] ??
+                                                st()}
+                                        </span>
+                                        <span class="rb-fold-hint">
+                                            {t.reader.resultExpand} ⌄
+                                        </span>
+                                    </button>
+                                }
+                            >
+                                {renderResultBody(st())}
+                                <button
+                                    type="button"
+                                    class="rb-fold"
+                                    aria-label={t.reader.resultFold}
+                                    title={t.reader.resultFold}
+                                    onClick={() => store.setBannerFold(true)}
+                                >
+                                    ⌃ {t.reader.resultFold}
+                                </button>
+                            </Show>
+                        </section>
+                    )}
+                </Show>
+
+                <div
+                    class="panes"
+                    ref={(el) => (panesEl = el)}
+                    classList={{
+                        swapped: store.swapped(),
+                        single: store.mode() !== "split",
+                        guide: store.mode() === "guide",
+                    }}
+                    on:contextmenu={cmd.ctxm.onContextMenu}
+                >
+                    {renderSlot("original")}
+                    <Show when={store.mode() === "split"}>
+                        <div
+                            class="pane-divider"
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label={t.reader.splitDivider}
+                            title={t.reader.splitDividerTip}
+                            style={{
+                                cursor: "col-resize",
+                                flex: "none",
+                                width: "5px",
+                                "margin-inline": "-2px",
+                                "z-index": 7,
+                            }}
+                            onPointerDown={(e) => {
+                                if (panesEl) nav.onDividerDown(e, panesEl);
+                            }}
+                            onDblClick={() => nav.setSplitPct(0.5)}
+                        />
+                    </Show>
+                    {renderSlot("translated")}
+                    <Show when={store.mode() === "guide"}>
+                        <GuidePane
+                            arxivId={store.task()?.arxiv_id ?? undefined}
+                        />
+                    </Show>
+                </div>
+
+                {cmd.ctxm.menu()}
+                <Show when={settingsStore.floatbar()}>
+                    <FloatBar
+                        itemsFor={cmd.barItemsFor}
+                        onAction={cmd.barAction}
+                        suppressed={cmd.barSuppressed}
+                        observeEls={cmd.barObserveEls}
+                        apiRef={cmd.barApiRef}
+                    />
+                </Show>
+
+                <Show when={cmd.menuCard()} keyed>
+                    {(c) => (
+                        <CiteCard
+                            rect={c.rect}
+                            onClose={() => cmd.setMenuCard(null)}
+                        >
+                            <CiteCardBody
+                                entry={cmd.citeEntryOf(c.hit.cite)}
+                                meta={() =>
+                                    store.citeMeta(cmd.citeKeyOf(c.hit.cite))
+                                }
+                                kept={keptRefs.isKept(cmd.citeKeyOf(c.hit.cite))}
+                                onToggleKeep={() =>
+                                    keptRefs.toggle(
+                                        props.taskId,
+                                        cmd.citeKeyOf(c.hit.cite),
+                                        cmd.citeKeepPayload(c.hit.cite),
+                                    )
+                                }
+                                onJump={() => {
+                                    const hit = c.hit;
+                                    cmd.setMenuCard(null);
+                                    cmd.jumpToCite(hit);
+                                }}
+                                onTranslate={() =>
+                                    cmd.translateEntry({
+                                        key: cmd.citeKeyOf(c.hit.cite),
+                                        arxivId: cmd.citeEntryOf(c.hit.cite)
+                                            .arxivId,
+                                    })
+                                }
+                                refTask={(id) => taskStore.taskByArxiv(id)}
+                            />
+                        </CiteCard>
+                    )}
+                </Show>
+
+                <Show when={cmd.latexCard()} keyed>
+                    {(lc) => (
+                        <LatexCard
+                            rect={lc.rect}
+                            tex={lc.tex}
+                            load={lc.load}
+                            inline={lc.inline}
+                            onClose={() => cmd.setLatexCard(null)}
+                            onCopied={(n, approx) =>
+                                toast.ok(cmd.copiedCharsMsg(n, approx))
+                            }
+                            onCopyFail={() =>
+                                toast.err(t.reader.copyLatex.failed)
+                            }
+                        />
+                    )}
+                </Show>
+
+                <div
+                    class="sr-only"
+                    aria-live="polite"
+                    ref={(el) => (liveEl = el)}
+                />
+                <Show when={cmd.helpOpen()}>
+                    <HelpOverlay
+                        open={cmd.helpOpen}
+                        onClose={() => cmd.setHelpOpen(false)}
+                    />
+                </Show>
+            </Show>
+
+            <Show
+                when={
+                    !store.fatal() &&
+                    !store.activeTask() &&
+                    store.resultStatus() &&
+                    (store.view() === "files" || store.view() === "empty")
+                }
+            >
+                <main class="result-panel-wrap">
+                    <section class={`result-panel st-${store.resultStatus()}`}>
+                        {renderResultBody(store.resultStatus()!)}
+                        {renderDownloads()}
+                        <button
+                            type="button"
+                            class="btn-ghost"
+                            onClick={() => props.nav("#/")}
+                        >
+                            ← {t.reader.back}
+                        </button>
+                    </section>
+                </main>
+            </Show>
+
+            <Show
+                when={
+                    !store.fatal() &&
+                    !store.activeTask() &&
+                    !store.resultStatus() &&
+                    (store.view() === "files" || store.view() === "empty")
+                }
+            >
+                <main class="result-panel-wrap">
+                    <section class="result-panel">
+                        <Show
+                            when={store.downloads().length > 0}
+                            fallback={<p class="muted">{t.reader.notReady}</p>}
+                        >
+                            <h2 class="rp-status">{t.reader.filesTitle}</h2>
+                            <p class="muted">{t.reader.filesHint}</p>
+                            {renderDownloads()}
+                        </Show>
+                        {renderShare()}
+                        <button
+                            type="button"
+                            class="btn-ghost"
+                            onClick={() => props.nav("#/")}
+                        >
+                            ← {t.reader.back}
+                        </button>
+                    </section>
+                </main>
+            </Show>
+
+            <Show
+                when={
+                    !store.fatal() &&
+                    !store.activeTask() &&
+                    store.view() === "loading"
+                }
+            >
+                <main class="reader-fatal">
+                    <p class="muted">{t.reader.loading}</p>
+                </main>
+            </Show>
+        </div>
+    );
+}

@@ -248,21 +248,19 @@ export async function extractBibAtDest(
     // pane 拆解（keyed 重挂）会 destroy loadingTask——在途 worker 调用
     // reject/orphan，调用方无 catch 时既是 unhandled rejection 又让卡永转
     let tc: { items: { str: string; transform: number[] }[] };
-    let vpH: number;
     try {
         tc = await page.getTextContent();
-        vpH = page.getViewport({ scale: 1 }).height;
     } catch {
         return null;
     }
 
-    // item.transform = [a,b,c,d,e,f]——f 是 viewport 系 top-origin y，
-    // 换回 pdf 用户空间：y_pdf = vp.height - f；x_pdf = e
+    // item.transform = [a,b,c,d,e,f]——pdf.js getTextContent 直接给出
+    // PDF 原生底向上用户空间坐标：x_pdf = e, y_pdf = f（与 destPointOf 同轴）
     const lines: TextLine[] = [];
     for (const it of tc.items) {
         if (!it.str.trim()) continue;
-        const y = vpH - it.transform[5];
-        const x = it.transform[4];
+        const y = it.transform[5]!;
+        const x = it.transform[4]!;
         const last = lines[lines.length - 1];
         if (last && Math.abs(last.y - y) < 2.5) {
             last.str += it.str;

@@ -37,113 +37,9 @@ import {
 } from "../../api/client";
 import { taskStore, type TaskLive } from "../../stores/tasks";
 import { toast, type ToastAction } from "../../stores/toastStore";
-import { tLane } from "../../i18n";
+import { fmt, t } from "../../i18n";
 import { canonRefId, type BibEntry } from "./citations";
-import { readerHashWithFrom } from "../logic/tasknav";
-
-// ---------------------------------------------------------------- i18n 键面
-// 整合期合入 zh.ts/en.ts 的键清单（两份表同键）；合入前经 ctText 双语兜底。
-
-const CT_CITE_ZH = {
-    translate: "翻译此文",
-    queued: "排队中",
-    translating: "翻译中",
-    openZh: "打开译文",
-    retryRef: "重试",
-    authNeed: "需要 API Key",
-} as const;
-const CT_CITE_EN: Record<keyof typeof CT_CITE_ZH, string> = {
-    translate: "Translate",
-    queued: "Queued",
-    translating: "Translating",
-    openZh: "Open translation",
-    retryRef: "Retry",
-    authNeed: "API key required",
-};
-
-const CT_TRAN_ZH = {
-    refs: "文献",
-    panelTitle: "引用文献",
-    close: "关闭",
-    translateAll: "翻译全部",
-    idArxiv: "arXiv",
-    idDoi: "DOI",
-    idNone: "无 id",
-    confirmTitle: "翻译引用文献",
-    counts: "共 {total} 篇可翻译：{n_new} 篇新任务，{n_active} 篇已在队列，{n_done} 篇已有译文",
-    waitEta: "串行处理，预计全部完成约需 {lo}–{hi}",
-    hint: "已译文献不重复排队；任务在后台运行，可随时离开",
-    cta: "翻译 {n} 篇",
-    ctaAllDone: "全部已有译文",
-    warnBig: "一次提交 {n} 篇将占用队列约 {lo}–{hi}——建议分批或先译高优先",
-    toastQueued: "已加入队列",
-    toastDone: "已有译文",
-    toastView: "查看",
-    toastQuota: "配额已满",
-    toastBatchQuota: "已提交 {k}/{n}，配额已满",
-    toastAuth: "缺少 API Key——输入后继续提交",
-    authPlaceholder: "输入 API Key 后重试",
-    authSubmit: "用此 Key 继续",
-    authCancel: "取消",
-    compiling: "编译中",
-    failedChunks: "{n} 段失败",
-    authKeyCta: "输 Key 重试",
-    preflightBusy: "统计中…",
-    submitBusy: "提交中…",
-} as const;
-const CT_TRAN_EN: Record<keyof typeof CT_TRAN_ZH, string> = {
-    refs: "Refs",
-    panelTitle: "References",
-    close: "Close",
-    translateAll: "Translate all",
-    idArxiv: "arXiv",
-    idDoi: "DOI",
-    idNone: "no id",
-    confirmTitle: "Translate references",
-    counts: "{total} translatable: {n_new} new, {n_active} already queued, {n_done} already translated",
-    waitEta: "Processed serially — all done in ~{lo}–{hi}",
-    hint: "Translated papers are skipped; tasks run in background",
-    cta: "Translate {n}",
-    ctaAllDone: "All translated",
-    warnBig:
-        "Submitting {n} at once occupies the queue ~{lo}–{hi} — consider a smaller batch",
-    toastQueued: "Queued",
-    toastDone: "Already translated",
-    toastView: "View",
-    toastQuota: "Quota exhausted",
-    toastBatchQuota: "Submitted {k}/{n} — quota exhausted",
-    toastAuth: "API key required — enter it to continue",
-    authPlaceholder: "Enter API key to retry",
-    authSubmit: "Continue with this key",
-    authCancel: "Cancel",
-    compiling: "Compiling",
-    failedChunks: "{n} chunks failed",
-    authKeyCta: "Enter key & retry",
-    preflightBusy: "Counting…",
-    submitBusy: "Submitting…",
-};
-
-export type CiteTranKey = keyof typeof CT_TRAN_ZH;
-export type CiteChipKey = keyof typeof CT_CITE_ZH;
-
-/**
- * cite-translate 文案统一取键口：`cite.xxx` 走 t.cite 扩展段，其余走
- * t.citeTran 新组——键未落地时按 currentLang 双语兜底（类型面不报错的
- * 运行期取键，与 tasks.ts notifyTpl 同手法）。
- */
-export function ctText(
-    key: CiteTranKey | `cite.${CiteChipKey}`,
-    vars?: Record<string, string | number>,
-): string {
-    if (key.startsWith("cite."))
-        return tLane(
-            "cite",
-            key.slice(5),
-            { zh: CT_CITE_ZH, en: CT_CITE_EN },
-            vars,
-        );
-    return tLane("citeTran", key, { zh: CT_TRAN_ZH, en: CT_TRAN_EN }, vars);
-}
+import { readerHashWithFrom } from "../logic/paneUtils";
 
 // ---------------------------------------------------------------- 状态机
 // cardbutton.py 移植（ct-card-states 实证）：带环非 DAG——终态帧后再见
@@ -484,26 +380,30 @@ export function createCiteTranslate(
             toast.ok(text, action ? { action } : {}));
     const toastErr = deps.toastErr ?? ((text: string) => toast.err(text));
     const nav = deps.nav ?? ((to: string) => (location.hash = to));
-    /** 「查看」动作：宿主给了 nav 走 onClick 回调（测试可断言），缺省 href */
     const viewAction = (tid: string): ToastAction =>
         deps.nav
             ? {
-                  label: ctText("toastView"),
+                  label: t.citeTran.toastView,
                   onClick: () => nav(OPEN_HASH(tid)),
               }
-            : { label: ctText("toastView"), href: OPEN_HASH(tid) };
+            : { label: t.citeTran.toastView, href: OPEN_HASH(tid) };
 
     let sessionKey: string | undefined;
-    /** 内联 key 面板宿主——面板挂载期覆盖 deps.onNeedAuth（批内 401 收
-        key 走面板内联框）；undefined 回落 deps 宿主/兜底 toast */
     let authHost:
-        ((retry: (apiKey: string) => Promise<void>) => void) | undefined;
+        | ((retry: (apiKey: string) => Promise<void>) => void)
+        | undefined;
+    let pendingAuth: ((apiKey: string) => Promise<void>) | undefined;
 
-    /** 401/凭证门统一出面口：有宿主交宿主（带续跑回调），无宿主 err toast */
+    /** 401/凭证门统一出面口：有宿主交宿主；无宿主暂存 pendingAuth 并通知 onNeedAuth */
     const fireNeedAuth = (retry: (apiKey: string) => Promise<void>) => {
-        const host = authHost ?? deps.onNeedAuth;
-        if (host) host(retry);
-        else toastErr(ctText("toastAuth"));
+        if (authHost) {
+            authHost(retry);
+        } else if (deps.onNeedAuth) {
+            pendingAuth = retry;
+            deps.onNeedAuth(retry);
+        } else {
+            toastErr(t.citeTran.toastAuth);
+        }
     };
 
     /** 翻译体：当前任务全量透传（M10），删 idempotency_key（服务端按它
@@ -553,13 +453,14 @@ export function createCiteTranslate(
                 // 200 reused：done|partial → 可读终态；needs_auth 等 →
                 // 收编指向既有行（补 key 走该行 retry 通道，不重建行）
                 if (res.status === "done" || res.status === "partial") {
-                    if (!quiet) toastOk(ctText("toastDone"), viewAction(tid));
+                    if (!quiet)
+                        toastOk(t.citeTran.toastDone, viewAction(tid));
                     return { kind: "done", taskId: tid };
                 }
                 return { kind: "existing", taskId: tid, status: res.status };
             }
             // 202 cache:miss / cache:idempotent
-            if (!quiet) toastOk(ctText("toastQueued"), viewAction(tid));
+            if (!quiet) toastOk(t.citeTran.toastQueued, viewAction(tid));
             return { kind: "queued", taskId: tid };
         } catch (e) {
             const ae = e instanceof ApiError ? e : null;
@@ -585,7 +486,7 @@ export function createCiteTranslate(
             }
             // 429 quota_exceeded
             if (ae?.status === 429 || ae?.code === "quota_exceeded") {
-                if (!quiet) toastErr(ctText("toastQuota"));
+                if (!quiet) toastErr(t.citeTran.toastQuota);
                 return { kind: "quota" };
             }
             // 400 invalid id 不该发生（本地已校验）+ 其余错误兜底
@@ -638,7 +539,7 @@ export function createCiteTranslate(
             else if (o.kind === "quota") {
                 out.stoppedBy = "quota";
                 toastErr(
-                    ctText("toastBatchQuota", {
+                    fmt(t.citeTran.toastBatchQuota, {
                         k: out.submitted,
                         n: items.length,
                     }),
@@ -735,6 +636,11 @@ export function createCiteTranslate(
         keyReady,
         setAuthHost: (host) => {
             authHost = host;
+            if (host && pendingAuth) {
+                const r = pendingAuth;
+                pendingAuth = undefined;
+                host(r);
+            }
         },
         estimateEta,
         fmtEta,

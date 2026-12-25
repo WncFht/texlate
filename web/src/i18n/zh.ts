@@ -562,7 +562,6 @@ export const t = {
         translating: "翻译中",
         openZh: "打开译文",
         retryRef: "重试",
-        authNeed: "需要 API Key",
     },
     // === cite-translate：RefsPanel 面板 + 批提交回执（ctText citeTran 组） ===
     citeTran: {
@@ -570,8 +569,6 @@ export const t = {
         panelTitle: "引用文献",
         close: "关闭",
         translateAll: "翻译全部",
-        idArxiv: "arXiv",
-        idDoi: "DOI",
         idNone: "无 id",
         confirmTitle: "翻译引用文献",
         counts: "共 {total} 篇可翻译：{n_new} 篇新任务，{n_active} 篇已在队列，{n_done} 篇已有译文",
@@ -608,7 +605,6 @@ export const t = {
         empty: "正文中没有找到引用句",
         jumpTo: "跳到目标本身",
         gotoUsages: "{n} 处引用 →",
-        menuItem: "查找引用",
         degraded: "键映射不可靠——仅列句",
     },
     // === sel-system：右键菜单 / 划词浮条命令名（cmdreg title 的解析面） ===

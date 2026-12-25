@@ -1,11 +1,13 @@
-// 阅读器窗格侧件的纯函数层 —— 查找计数/大纲颜色/页面尺寸等文案。
-// 与 pdfjs/pdfslick 解耦，供 vitest 直接断言。
-// fmtBytes 已迁 ../../taskFiles.ts（components 可及中立叶——components→
-// reader 上行边禁区）。
+// 阅读器纯工具集合 —— 零 pdfjs-dist/web/pdf_viewer.mjs 依赖（Node 环境 vitest 直测）。
+// 收拢：查找计数/大纲颜色/页面尺寸/缩放字号/外链处理、视图状态 resolveReaderView、
+// 引用目标分类 citekind、跨任务回程票 tasknav、时间格式化 timefmt。
 
+import type { DualJson, ReaderInfo } from "../../api/client";
 import type { DocId } from "./alignment";
 
-/** pdfjs PDFFindController 的 FindState 枚举（web/pdf_viewer.mjs 不导出，本地镜像） */
+// ------------------------------------------------------------ 查找/大纲/文档信息
+
+/** pdfjs PDFFindController 的 FindState 枚举（本地镜像，免拉 pdf_viewer.mjs） */
 export const FIND_STATE = {
     found: 0,
     notFound: 1,
@@ -18,7 +20,6 @@ export interface FindCount {
     total: number;
 }
 
-/** 查找条右侧计数文案：有匹配 → "n/m"；查无 → noneLabel；未查/查询中 → "" */
 export function findCountText(
     state: number | null,
     count: FindCount | null,
@@ -29,7 +30,6 @@ export function findCountText(
     return "";
 }
 
-/** 大纲条目的 color: Uint8ClampedArray → CSS rgb()；缺色 → undefined */
 export function outlineColor(
     c: ArrayLike<number> | null | undefined,
 ): string | undefined {
@@ -45,7 +45,6 @@ export interface PageSizeInfo {
     orientation?: string;
 }
 
-/** 文档信息"页面大小"行：name + w×h unit + 方向（pdfjs 的 orientation 是英文 fallback，这里映射） */
 export function pageSizeText(
     ps: PageSizeInfo | null | undefined,
     orient: { portrait: string; landscape: string },
@@ -61,33 +60,22 @@ export function pageSizeText(
     return [ps.name, dims, o].filter(Boolean).join(" · ");
 }
 
-/** 日期字段（creationDate 等可为 null）→ 本地串或 "—" */
 export function fmtDate(d: Date | null | undefined): string {
     return d instanceof Date && !Number.isNaN(d.getTime())
         ? d.toLocaleString()
         : "—";
 }
 
-/** 「下载带批注副本」文件名：{task}-{en|zh}-annotated.pdf */
 export function annotFileName(taskId: string, side: DocId): string {
     return `${taskId}-${side === "original" ? "en" : "zh"}-annotated.pdf`;
 }
 
-/** pane.side 词表 → 侧：'zh'|'translated' → zh，其余/缺席 → en。
-    sentalign/copylatex 两 lane 的 pane 描述子共用此判（side 是宿主自定
-    词表 string，不是 DocId——未识别的怪值按 en 侧处理）。 */
 export const paneSide = (p: { side?: string }): "en" | "zh" =>
     p.side === "zh" || p.side === "translated" ? "zh" : "en";
 
-/** pane.side 词表 → 对侧（paneSide 的镜像——配对索引/镜像查询用） */
 export const otherSide = (p: { side?: string }): "en" | "zh" =>
     paneSide(p) === "zh" ? "en" : "zh";
 
-/**
- * 缩放选择值 → html/dom 窗格正文字号（px）。pdf 走 setScale 不经过这里。
- * "%" 值按比例进 0.6–2.0 区间线性映射 12–22px；命名值（page-width 等
- * pdf 语义档）对文本视图无意义 → 回基准 15px（= .pane-html-body 默认值）。
- */
 export function zoomToFontPx(z: string): number {
     const m = z.match(/^(\d+(?:\.\d+)?)%$/);
     if (!m) return 15;
@@ -95,7 +83,6 @@ export function zoomToFontPx(z: string): number {
     return Math.round((12 + ((ratio - 0.6) * 10) / 1.4) * 10) / 10;
 }
 
-/** 渲染产物里的 http(s)/协议相对外链一律新开标签页 + noopener——pane 内默认跳转会顶掉阅读器 */
 export function externalLinksBlank(root: ParentNode): void {
     for (const a of root.querySelectorAll<HTMLAnchorElement>(
         'a[href^="http"], a[href^="//"]',
@@ -104,3 +91,127 @@ export function externalLinksBlank(root: ParentNode): void {
         a.rel = "noopener noreferrer";
     }
 }
+
+// ------------------------------------------------------------ 视图状态判定
+
+export type ReaderViewState =
+    | "loading"
+    | "pdf"
+    | "html"
+    | "dom"
+    | "files"
+    | "empty";
+
+export function resolveReaderView(
+    info: Partial<Pick<ReaderInfo, "view" | "documents">> | null | undefined,
+    dual: Pick<DualJson, "chunks"> | null | undefined,
+    readerGone = false,
+): ReaderViewState {
+    if (!info) return readerGone ? "files" : "loading";
+    if (info.view === "dom") {
+        const hasDoc = !!(
+            info.documents?.original?.url || info.documents?.translated?.url
+        );
+        return hasDoc ? "dom" : "empty";
+    }
+    if (info.view !== "html") return "pdf";
+    if (dual === undefined) return "loading";
+    return dual?.chunks?.length ? "html" : "empty";
+}
+
+// ------------------------------------------------------------ 引用目标分类
+
+export type CiteKind =
+    | "bib"
+    | "figure"
+    | "table"
+    | "equation"
+    | "theorem"
+    | "section"
+    | "other"
+    | null;
+
+const LTX_KIND: [RegExp, Exclude<CiteKind, null>][] = [
+    [/^ltx_bibitem$|^ltx_bibblock$/, "bib"],
+    [/^ltx_equation$|^ltx_eqn/, "equation"],
+    [/^ltx_figure$|^ltx_flex_figure$|^ltx_subfloat$/, "figure"],
+    [/^ltx_table$/, "table"],
+    [/^ltx_theorem/, "theorem"],
+    [
+        /^ltx_(chapter|section|subsection|subsubsection|paragraph|subparagraph|abstract)/,
+        "section",
+    ],
+];
+
+export function classifyLtxEl(el: Element | null): Exclude<CiteKind, null> {
+    for (let cur = el; cur; cur = cur.parentElement) {
+        const cls = cur.getAttribute("class") ?? "";
+        if (!cls.includes("ltx_")) continue;
+        const toks = cls.split(/\s+/);
+        for (const [rx, kind] of LTX_KIND)
+            if (toks.some((t) => rx.test(t))) return kind;
+        if (cur !== el) return "other";
+    }
+    return "other";
+}
+
+export function classifyDestName(name: string): Exclude<CiteKind, null> {
+    const n = name.toLowerCase();
+    if (/^(cite|bib)\./.test(n) || /^bib$/.test(n)) return "bib";
+    if (/^(equation|eq|eqn)[._-]/.test(n) || /(?:^|\.)e\d+$/.test(n))
+        return "equation";
+    if (
+        /^(figure|fig|subfigure|subfig)[._-]/.test(n) ||
+        /(?:^|\.)f\d+(?:\.\w+)?$/.test(n)
+    )
+        return "figure";
+    if (/^(table|tab)[._-]/.test(n) || /(?:^|\.)t\d+(?:\.\d+)?$/.test(n))
+        return "table";
+    if (
+        /^(theorem|thm|lemma|lem|prop|proposition|cor|corollary|def|definition|remark|rem)[._-]/.test(
+            n,
+        )
+    )
+        return "theorem";
+    if (
+        /^(chapter|part|section\*?|subsection|subsubsection|paragraph|appendix|abstract)[._-]/.test(
+            n,
+        ) ||
+        /^s(?:x?\d+)(?:\.s{1,3}\d+)*$/.test(n)
+    )
+        return "section";
+    return "other";
+}
+
+// ------------------------------------------------------------ 跨任务回程票
+
+export function curReaderTask(): string | undefined {
+    return /^#\/reader\/([A-Za-z0-9_-]+)/.exec(window.location.hash)?.[1];
+}
+
+export function fromParamOf(hash: string): string | undefined {
+    return /[?&]from=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
+}
+
+export function readerHashWithFrom(taskId: string): string {
+    const cur = curReaderTask();
+    return `#/reader/${taskId}${cur && cur !== taskId ? `?from=${cur}` : ""}`;
+}
+
+// ------------------------------------------------------------ 时间格式化
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+export const fmtClock = (at: number) => {
+    const d = new Date(at * 1000);
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+};
+
+export const fmtElapsed = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const h = Math.floor(m / 60);
+    return h > 0
+        ? `${h}:${pad2(m % 60)}:${pad2(s % 60)}`
+        : `${m}:${pad2(s % 60)}`;
+};

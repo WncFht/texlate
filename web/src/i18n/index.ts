@@ -59,18 +59,3 @@ export const tPath = (path: string): string | null => {
     }
     return typeof cur === "string" ? cur : null;
 };
-
-/** lane 文案取键：t.<section>[key] → 未落地回落 fb[currentLang()][key] →
-    key 兜底；vars 在场走 fmt 插值。cite/citeTran/usages 各 lane 同构。 */
-export const tLane = (
-    section: string,
-    key: string,
-    fb: Record<Lang, Record<string, string>>,
-    vars?: Record<string, string | number>,
-): string => {
-    const dict = (
-        t as unknown as Record<string, Record<string, string> | undefined>
-    )[section];
-    const tpl = dict?.[key] ?? fb[currentLang()][key] ?? key;
-    return vars ? fmt(tpl, vars) : tpl;
-};

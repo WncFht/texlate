@@ -1,10 +1,12 @@
-// 双栏滚动同步引擎 —— 跨 pane 契约见 docs/spec/reader-alignment.md。
-// 核心纯 TS、框架无关：PdfPane / HtmlPane 都实现 PaneLike 即可接入
-// （onPaneScroll 例外——内部挂 SolidJS onCleanup，须在 owner 作用域调）。
-// 要点（texglot 先例）：20% 焦点线、viewport 字段保持锚点屏幕高度、
-// ignoreTop 吞程序跳转回声、rAF+pendingSrc 合帧丢弃过期滚动。
+// 双栏滚动同步引擎 + 跳回栈 —— 跨 pane 契约见 docs/spec/reader-alignment.md。
+// 核心纯 TS、框架无关（onPaneScroll / NavStack 消费 SolidJS 原语）：
+//   - 20% 焦点线、viewport 字段保持锚点屏幕高度
+//   - ignoreTop 250ms TTL + 双 rAF 自动清理（防止程序跳转未吐 scroll 时
+//     残留脏项误吞下一次真实用户滚动）
+//   - rAF + pendingSrc 合帧丢弃过期滚动
+//   - NavStack（sioyek 跳回栈语义，配对 pair 联动双侧回/前）
 
-import { onCleanup } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 
 import type { DocId, Pos, PosMap, Side } from "./alignment";
 
@@ -24,6 +26,7 @@ export interface PaneLike {
 }
 
 const FOCUS_LINE = 0.2;
+const IGNORE_TOP_TTL_MS = 250;
 
 /** rAF 单发调度（无 rAF 环境退 16ms setTimeout——jsdom/SSR 兜底） */
 export const raf: (cb: FrameRequestCallback) => void =
@@ -65,13 +68,11 @@ export function capturePos(pane: PaneLike): Pos {
     const h = el.clientHeight;
     const focus = t + h * FOCUS_LINE;
     const pages = pane.pages();
-    // pages 按 top 升序——二分最后一个 top<=focus；滚动每帧走到这，
-    // 线性扫在几千块文档上是 O(N)/帧。纯索引访问：pages 无迭代义务
     let lo = 0;
     let hi = pages.length;
     while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        if (pages[mid].top <= focus) lo = mid + 1;
+        if (pages[mid]!.top <= focus) lo = mid + 1;
         else hi = mid;
     }
     const p = pages[lo - 1] ?? pages[0];
@@ -87,7 +88,6 @@ export function capturePos(pane: PaneLike): Pos {
 /** jump() 会写出的 scrollTop（不落地，用于漂移检测/测试） */
 export function scrollTopFor(pane: PaneLike, pos: Pos): number | null {
     const pages = pane.pages();
-    // 现行产出皆连续 1-based 页码——索引直取 O(1)；稀疏/乱序页表退回线性扫
     let p: PageGeom | undefined = pages[Math.round(pos.page) - 1];
     if (p?.page !== pos.page) p = pages.find((pg) => pg.page === pos.page);
     if (!p) return null;
@@ -104,24 +104,9 @@ export function jumpTo(pane: PaneLike, pos: Pos): void {
     pane.el.scrollTop = top;
 }
 
-/** [data-chunk] 窗格的几何缓存：滚动路径每事件 3 处调 pages()，
- *  querySelectorAll+逐元素 offsetTop 在大文档上是 O(N) 读写——缓存到
- *  尺寸/内容变化。RO 只盯 scroller+body：块高变化必传导 body 高，
- *  content-visibility 块进视口撑回真实高度时逐块回调是首轮滚动
- *  风暴源（N 块 N 回调）；一次 body 回调已够失效缓存——罕见增减
- *  相抵不传导的场景留待下一次变化/重绑自愈。失效是惰性的
- *  （cache=null），重算只发生在下个读方帧，不在 RO 回调里同步算。
- *  MO 盯 body 直接子节点（innerHTML 整段替换 → 重绑锚集合）。
- *  无 RO 的环境退回手动 rebind 失效。 */
 export interface ChunkGeom {
     pages(): PageGeom[];
-    /** 内容写入/替换后调用：重绑观察目标并清缓存 */
     rebind(): void;
-    /**
-     * 局部内容改写（单段替换等）后调用：缓存即刻失效；锚集合刷新交给
-     *  MO——childList 变化本就触发整绑，无需调用方再同步重绑一遍。
-     *  无 MO 的环境退回整绑兜底（与 rebind 等价）。
-     */
     invalidate(): void;
     dispose(): void;
 }
@@ -175,23 +160,15 @@ export function bindChunkGeom(
     };
 }
 
-/**
- * chunk 窗格共享句柄：PaneLike + capture/jump/scrollTopFor/gotoPage/
- * setFontSize。HtmlPane/DomPane 同构——页码即 [data-chunk] 序（seq 1:1）。
- */
 export interface ChunkPaneHandle extends PaneLike {
     gotoPage?(n: number): void;
     capture(): Pos;
     jump(pos: Pos): void;
     scrollTopFor(pos: Pos): number | null;
-    /** html/dom 缩放落点：正文字号（px） */
     setFontSize?(px: number): void;
-    /** dom 链镜像锚跳：#id → 滚动就位，回 pre/post 供 ReaderView 记 dst 栈；
-        null=本侧无该锚。不压栈不回传 nav 事件（走 ReaderView 统一记账） */
     gotoAnchor?(id: string): { pre: Pos; post: Pos } | null;
 }
 
-/** PaneLike + capture/jump/scrollTopFor/gotoPage/setFontSize 的共享构造 */
 export function makeChunkPaneHandle(opts: {
     side: DocId;
     scroller: () => HTMLElement;
@@ -209,7 +186,6 @@ export function makeChunkPaneHandle(opts: {
         capture() {
             return capturePos(this);
         },
-        // 页码 = chunk 序：跳到第 n 段顶
         gotoPage(n) {
             jumpTo(this, { page: n, fraction: 0, viewport: 0 });
         },
@@ -225,17 +201,19 @@ export function makeChunkPaneHandle(opts: {
     };
 }
 
+interface IgnoreRec {
+    top: number;
+    until: number;
+}
+
 export class SyncEngine {
     syncing = true;
     private dead = false;
     private scheduled = false;
     private pendingSrc: PaneLike | null = null;
-    private ignoreTop = new WeakMap<HTMLElement, number>();
+    private ignoreTop = new WeakMap<HTMLElement, IgnoreRec>();
     private disposers: (() => void)[] = [];
 
-    /** navHoldUntil：宿主持有的「静音截止时刻」访问器（performance.now
-        时钟）。时间戳而非计数器——引擎在导航在飞时被重建（split 重挂），
-        新实例照样读到未逝的截止点；计数器 release 绑旧实例会泄漏丢失。 */
     constructor(
         private A: PaneLike,
         private B: PaneLike,
@@ -261,20 +239,41 @@ export class SyncEngine {
         return (this.navHoldUntil?.() ?? 0) > performance.now();
     }
 
+    private armIgnore(el: HTMLElement) {
+        const rec: IgnoreRec = {
+            top: el.scrollTop,
+            until: performance.now() + IGNORE_TOP_TTL_MS,
+        };
+        this.ignoreTop.set(el, rec);
+        // 2 拍 rAF 自动清理：浏览器若未对程序 scrollTop 派发 scroll 事件，
+        // 避免陈旧 ignoreTop 误吞后续真实用户滚动
+        raf(() =>
+            raf(() => {
+                if (this.ignoreTop.get(el) === rec) this.ignoreTop.delete(el);
+            }),
+        );
+    }
+
     /** 立即把 dst 对齐到 src 当前位置（开同步、模式切换、初次挂载后用） */
     alignNow(src: PaneLike) {
         const dst = src === this.A ? this.B : this.A;
         const target = this.map(capturePos(src), src.side);
         jumpTo(dst, target);
-        this.ignoreTop.set(dst.el, dst.el.scrollTop);
+        this.armIgnore(dst.el);
     }
 
     private onScroll(src: PaneLike) {
         if (!this.syncing || this.navMuted) return;
         const it = this.ignoreTop.get(src.el);
-        if (it !== undefined && Math.abs(src.el.scrollTop - it) < 1) return; // 自己程序跳转的回声
-        this.ignoreTop.delete(src.el);
-        this.pendingSrc = src; // 同帧后到的事件覆盖——合帧后只同步最后一次
+        if (it !== undefined) {
+            this.ignoreTop.delete(src.el);
+            if (
+                performance.now() <= it.until &&
+                Math.abs(src.el.scrollTop - it.top) < 1
+            )
+                return;
+        }
+        this.pendingSrc = src;
         if (this.scheduled) return;
         this.scheduled = true;
         raf(() => {
@@ -282,14 +281,84 @@ export class SyncEngine {
             const s = this.pendingSrc;
             this.pendingSrc = null;
             if (!s || this.dead || !this.syncing || this.navMuted) return;
-            const pos = capturePos(s); // 帧时刻读最新位置——滚动突发合并为一次几何采样
+            const pos = capturePos(s);
             const dst = s === this.A ? this.B : this.A;
             const target = this.map(pos, s.side);
             const wanted = scrollTopFor(dst, target);
             if (wanted === null) return;
-            if (Math.abs(dst.el.scrollTop - wanted) < 1) return; // 已就位，不制造回声
+            if (Math.abs(dst.el.scrollTop - wanted) < 1) return;
             dst.el.scrollTop = wanted;
-            this.ignoreTop.set(dst.el, dst.el.scrollTop);
+            this.armIgnore(dst.el);
         });
+    }
+}
+
+// ------------------------------------------------------------ 跳回栈（NavStack）
+
+interface NavEntry {
+    pos: Pos;
+    pair?: number;
+}
+
+export class NavStack {
+    private entries: NavEntry[] = [];
+    private idx = -1;
+    private stamp: () => number;
+    private bump: () => void;
+
+    constructor() {
+        const [stamp, setStamp] = createSignal(0);
+        this.stamp = stamp;
+        this.bump = () => setStamp((n) => n + 1);
+    }
+
+    recordJump(pre: Pos, post: Pos, pair?: number): void {
+        this.entries.length = this.idx + 1;
+        if (this.idx >= 0) {
+            this.entries[this.idx] = { ...this.entries[this.idx]!, pos: pre };
+        } else {
+            this.entries.push({ pos: pre });
+        }
+        this.entries.push({ pos: post, pair });
+        this.idx = this.entries.length - 1;
+        this.bump();
+    }
+
+    canBack(): boolean {
+        this.stamp();
+        return this.idx > 0;
+    }
+
+    canFwd(): boolean {
+        this.stamp();
+        return this.idx + 1 < this.entries.length;
+    }
+
+    topPair(): number | undefined {
+        this.stamp();
+        return this.entries[this.idx]?.pair;
+    }
+
+    nextPair(): number | undefined {
+        this.stamp();
+        return this.entries[this.idx + 1]?.pair;
+    }
+
+    back(cur: Pos): { pos: Pos; pair?: number } | null {
+        if (this.idx <= 0) return null;
+        const pair = this.entries[this.idx]!.pair;
+        this.entries[this.idx] = { ...this.entries[this.idx]!, pos: cur };
+        this.idx--;
+        this.bump();
+        return { pos: this.entries[this.idx]!.pos, pair };
+    }
+
+    fwd(cur: Pos): { pos: Pos; pair?: number } | null {
+        if (this.idx + 1 >= this.entries.length) return null;
+        const pair = this.entries[this.idx + 1]!.pair;
+        this.entries[this.idx] = { ...this.entries[this.idx]!, pos: cur };
+        this.idx++;
+        this.bump();
+        return { pos: this.entries[this.idx]!.pos, pair };
     }
 }

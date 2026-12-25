@@ -1,96 +1,250 @@
-// usages —— find-usages 反向索引：可引用目标 → 全部正文引用处。
-// figIndex 预研实现泛化移植：figure-only → bib/figure/table/
-// equation/theorem/section 六类。三数据源：
-//   ① DOM 锚（dom 视图主源）：a[href^="#id"] 扫 pane DOM——0 dangling 实证；
-//      TOC/nav chrome 必滤（sec 类 70% 入链在 TOC，不滤虚高 3.4×）；
-//      子图锚 closest(figure) 归并宿主；锚落目标内（caption 自指）丢弃。
-//   ② dual.json ph token（html 视图唯一源 + seq/语境归位键）：
-//      [[CITE_n]] (seq,charOff) 即引用点，\cite{a,b} 逗号拆 key；
-//      [[BIB_n]] → bibkey→{seq,charOff,enLen}。
-//      存量档 ph 编号漂移实测存在（3/14）——构造期自检 token 序，
-//      违例 keyReliable=false → 诚实降级「有句无键」。
-//   ③ PDF named dests（v2 机会型）：cite.<bibkey> verbatim——
-//      pdfCiteDests 只做存在性查询，反查索引在 PdfPane 侧。
-// zh 配对（dom 臂）：双侧 pane 各建索引挂模块级注册表，开卡时按
-//   (目标 id, 同 href 锚序 ord) 惰性配 zh 句——挂载序不敏感。
+// usages —— find-usages 反向索引 + 引用语境句抽取 + 交互委托。
+// 收拢原 cite/usages.ts + cite/uscontext.ts + features/findusages.ts：
+//   - 句界切分统一委托给 align/sentseg.ts（唯一 EN+ZH 分句器，消除第三份副本）
+//   - 删除全局 paneIndexes Map（改为 per-instance 存于 readerStore）
+//   - 删除 usagesText 垫片（直接走 t.usages.*）
+//   - 悬停/触屏/键盘/宽限关委托复用 cards/popover.tsx 的 attachHoverCard
 
 import type { DualChunk, DualJson } from "../../api/client";
-import { tLane } from "../../i18n";
-import { classifyLtxEl, type CiteKind } from "../logic/citekind";
-import { PH_TOKEN_RX } from "../logic/markdown";
+import { splitEn, splitZh } from "../align/sentseg";
+import { classifyLtxEl, type CiteKind } from "../logic/paneUtils";
+import { PH_TOKEN_RX, phText, RESIDUE_RULES } from "../logic/markdown";
 import {
-    BLOCK_RX,
-    citeKeys,
-    maskedSentenceAt,
-    sentenceAround,
-    zhTokenSentence,
-} from "./uscontext";
+    attachHoverCard,
+    cardPlacement,
+    clampRectToViewport,
+    type CardPlacement,
+    type HoverCardCtl,
+} from "../cards/popover";
 
-// ------------------------------------------------------------------ 类型
+export { cardPlacement, type CardPlacement };
+
+// ================================================================ 语境句抽取
+
+const SKIP_RX = "annotation,script,style,noscript,template";
+export const BLOCK_RX = "p, li, td, th, figcaption, .ltx_p, .ltx_note";
+const CJK_RX = /[\u3400-\u9fff。！？]/;
+
+interface CleanMap {
+    text: string;
+    anchorStart: number;
+    anchorEnd: number;
+}
+
+function cleanTextWithAnchor(
+    block: HTMLElement,
+    anchor: Element,
+): CleanMap | null {
+    let text = "";
+    let anchorStart = -1;
+    let anchorEnd = -1;
+    const visit = (node: Node, inAnchor: boolean) => {
+        if (node.nodeType === 3) {
+            const v = node.nodeValue ?? "";
+            if (inAnchor && anchorStart < 0) anchorStart = text.length;
+            text += v;
+            if (inAnchor) anchorEnd = text.length;
+            return;
+        }
+        if (node.nodeType !== 1) return;
+        const el = node as Element;
+        if (el.matches(SKIP_RX)) return;
+        const nowAnchor = inAnchor || el === anchor;
+        if (el === anchor && anchorStart < 0) anchorStart = text.length;
+        for (const ch of el.childNodes) visit(ch, nowAnchor);
+        if (el === anchor && anchorEnd < 0) anchorEnd = text.length;
+    };
+    for (const ch of block.childNodes) visit(ch, false);
+    if (anchorStart < 0) return null;
+    if (anchorEnd < 0) anchorEnd = text.length;
+    return { text, anchorStart, anchorEnd };
+}
+
+/** 干净文本上的句界起点集合（统一委托 align/sentseg.ts）。 */
+export function sentenceStarts(text: string): number[] {
+    if (!text) return [0];
+    const spans = CJK_RX.test(text) ? splitZh(text) : splitEn(text);
+    if (!spans.length) return [0];
+    const starts = [0];
+    for (let i = 1; i < spans.length; i++) {
+        const s = spans[i]![0];
+        if (s > starts[starts.length - 1]!) starts.push(s);
+    }
+    return starts;
+}
+
+export function sentenceAround(
+    block: HTMLElement,
+    anchor: Element,
+): { text: string; start: number; end: number; anchorStart: number } | null {
+    const cm = cleanTextWithAnchor(block, anchor);
+    if (!cm) return null;
+    const starts = sentenceStarts(cm.text);
+    let i = 0;
+    while (i + 1 < starts.length && starts[i + 1]! <= cm.anchorStart) i++;
+    const start = starts[i]!;
+    const end = starts[i + 1] ?? cm.text.length;
+    const text = cm.text.slice(start, end).replace(/\s+/g, " ").trim();
+    return text ? { text, start, end, anchorStart: cm.anchorStart } : null;
+}
+
+function braceGroups(body: string): string[] {
+    const out: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of body) {
+        if (ch === "{") {
+            depth++;
+            if (depth > 1) cur += ch;
+        } else if (ch === "}") {
+            depth--;
+            if (depth === 0) {
+                out.push(cur);
+                cur = "";
+            } else {
+                cur += ch;
+            }
+        } else if (depth > 0) {
+            cur += ch;
+        }
+    }
+    return out;
+}
+
+export function unmaskText(raw: string, ph: Record<string, string>): string {
+    let s = raw.replace(PH_TOKEN_RX, (_m, kind: string, n: string) => {
+        const body = ph[`[[${kind}_${n}]]`];
+        return body != null ? (phText(kind, body) ?? "") : "";
+    });
+    for (let i = 0; i < 3; i++) {
+        const prev = s;
+        for (const [rx, rep] of RESIDUE_RULES) s = s.replace(rx, rep);
+        if (s === prev) break;
+    }
+    return s.replace(/\s{2,}/g, " ").trim();
+}
+
+const CITE_FAMILY_RX =
+    /\\[a-zA-Z@]*cite[a-zA-Z@]*\*?\s*(?:\[[^\]\n]*\]\s*)*\{([^}]*)\}/;
+
+export function citeKeys(body: string): string[] {
+    const m = CITE_FAMILY_RX.exec(body);
+    const keystr = m ? m[1]! : (braceGroups(body).pop() ?? "");
+    return keystr
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+const SL_PL_RX = /\[\[\s*(?:SL|PL)\s*\]\]/g;
+const HARD_BREAK_RX = /\[\[\s*PL\s*\]\]|\n\s*\n/g;
+
+/** 掩码态句界切点（复用 splitZh 的 {} 深度/\\ 转义/缩写护栏/CJK 规则，
+    将 [[SL]]/[[PL]] 等长换空格使紧随句点可切） */
+export function maskedSentenceStarts(text: string): number[] {
+    if (!text) return [0];
+    const norm = text.replace(SL_PL_RX, (m) => " ".repeat(m.length));
+    const spans = splitZh(norm);
+    if (!spans.length) return [0];
+    const starts = [0];
+    for (let i = 1; i < spans.length; i++) {
+        const s = spans[i]![0];
+        if (s > starts[starts.length - 1]!) starts.push(s);
+    }
+    return starts;
+}
+
+export function maskedSentenceAt(
+    text: string,
+    ph: Record<string, string> | undefined,
+    start: number,
+    end: number,
+): { text: string; start: number; end: number } | null {
+    const bounds = new Set<number>([0, text.length]);
+    for (const s of maskedSentenceStarts(text)) bounds.add(s);
+    HARD_BREAK_RX.lastIndex = 0;
+    let hm: RegExpExecArray | null;
+    while ((hm = HARD_BREAK_RX.exec(text))) {
+        bounds.add(hm.index);
+        bounds.add(hm.index + hm[0].length);
+    }
+    let left = 0;
+    let right = text.length;
+    for (const b of bounds) {
+        if (b <= start && b > left) left = b;
+        if (b >= end && b < right) right = b;
+    }
+    const raw = text.slice(left, right);
+    const readable = unmaskText(raw, ph ?? {});
+    return readable ? { text: readable, start: left, end: right } : null;
+}
+
+export function zhTokenSentence(
+    zhText: string | undefined,
+    ph: Record<string, string> | undefined,
+    tokName: string,
+): string | null {
+    if (!zhText) return null;
+    const km = /^\[\[\s*([A-Z]+)\s*_?(\d+)\s*\]\]$/.exec(tokName);
+    if (!km) return null;
+    const want = `${km[1]}_${km[2]}`;
+    for (const m of zhText.matchAll(PH_TOKEN_RX)) {
+        if (`${m[1]}_${m[2]}` !== want) continue;
+        const s = maskedSentenceAt(
+            zhText,
+            ph ?? {},
+            m.index,
+            m.index + m[0].length,
+        );
+        return s?.text ?? null;
+    }
+    return null;
+}
+
+// ================================================================ 反向索引类型
 
 export type UsageKind = Exclude<CiteKind, null>;
 
 export interface UsageTarget {
     kind: UsageKind;
-    /** 宿主元素（子图锚归并后的 figure / ltx_equation 容器 / …） */
     el: HTMLElement;
     id: string;
     label: string;
 }
 
 export interface UsageAnchor {
-    /** dom 臂锚元素；dual 臂无 DOM 时为 undefined */
     el?: Element;
-    /** 锚目标 id（href 片段已 decodeURIComponent） */
     id: string;
-    /** 同 id 锚中的出现序（0 基）——跨 pane zh 配对键 */
     ord: number;
-    /** 所属 [data-chunk] 枚举序（-1=不在块内）——镜像兜底载荷 */
     chunkOrd: number;
-    /** 锚在所在块干净文本中的字符偏移 */
     charOff: number;
-    /** dom=双 seq（chunk_id→seq 映射）；html=dual seq 直取 */
     seq: number | null;
 }
 
 export interface UsageSite {
-    /** 语境句（en，已剥 annotation/掩码） */
     text: string;
-    /** zh 配对句——开卡时惰性填 */
     zhText: string | null;
     anchors: UsageAnchor[];
     block: HTMLElement | null;
-    /** 块在 root 内文档序（句排序键） */
     order: number;
-    /** html 臂跳转页码（dual seq） */
     seq: number | null;
-    /** html 臂跳转 fraction（charOff/enLen） */
     fraction?: number;
 }
 
 export interface UsageEntry {
     target: UsageTarget;
     sites: UsageSite[];
-    /** zh 配对已尝试（一次性懒填闸） */
     paired?: boolean;
 }
 
 export interface UsageIndex {
-    /** 元素（或其后代视角上爬）→ 目标条目；未索引返回 undefined */
     forEl(el: Element | null): UsageEntry | undefined;
-    /** 目标 id → 条目（子图 id 也映到宿主 figure 条目） */
     forId(id: string): UsageEntry | undefined;
     entries: UsageEntry[];
     totalAnchors: number;
     totalSentences: number;
 }
 
-/**
- * usages 复合 dest 载荷——onDestJump 回传 + 对侧 mirrorDest 收端共用：
- * {u:1}=协议判别位；id/ord 锚定位（同 id 第 ord 个可索引锚）、
- * chunkOrd 镜像兜底（zh 侧 id 落空退同 [data-chunk] 枚举序块跳）。
- * ord/chunkOrd 可缺省——inspect 臂只产 {u:1,id} 迷你载荷。
- */
 export interface UsageDest {
     u: 1;
     id: string;
@@ -98,7 +252,6 @@ export interface UsageDest {
     chunkOrd?: number;
 }
 
-/** UsageSite → 镜像 dest 载荷（anchors[0] 缺席出 id="" 诚实降级） */
 export function usageDestOf(site: UsageSite): UsageDest {
     const a = site.anchors[0];
     return {
@@ -109,36 +262,26 @@ export function usageDestOf(site: UsageSite): UsageDest {
     };
 }
 
-// ------------------------------------------------------------------ 工具
+// ------------------------------------------------------------------ DOM 索引
 
-/** scope 内按 id 查元素——latexml id 含 .:（bib.bib13/S2.SS1），
-    引号属性选择器绕开 CSS.escape（jsdom/老 webview 无），失败兜底全扫。
-    与 hitctx.byId 同算法（本模块独立——hitctx 私有件不外借）。 */
 function byId(scope: Element | Document, id: string): HTMLElement | null {
     const sel = `[id="${id.replace(/(["\\])/g, "\\$1")}"]`;
     try {
         const hit = scope.querySelector<HTMLElement>(sel);
         if (hit) return hit;
     } catch {
-        /* 落兜底扫 */
+        /* fallback */
     }
     for (const e of scope.querySelectorAll<HTMLElement>("[id]"))
         if (e.id === id) return e;
     return null;
 }
 
-/** TOC/导航 chrome——其内锚不算正文引用（sec 入链 70% 在此） */
 const CHROME_SEL =
     "nav, .ltx_toclist, .ltx_NAV, [role='navigation'], .ltx_tabs";
-
-/** 宿主归并选择器：目标元素或锚命中元素向上归并到这些容器。
-    eq 行级无 id 时锚落 td/math 上——最近 .ltx_equation 容器收编；
-    theorem 内段（p#Thm1.p1）归并宿主 theorem。 */
 const HOST_SEL =
     "figure, .ltx_bibitem, .ltx_equation, .ltx_theorem, .ltx_float_algorithm";
 
-/** 元素 → 引用宿主：命中 HOST_SEL 取最近祖先，否则元素自身（section/
-    theorem 顶层 id 元素自为宿主）。 */
 export function usageHostOf(el: Element | null): HTMLElement | null {
     if (!el) return null;
     const host = el.matches(HOST_SEL)
@@ -147,7 +290,6 @@ export function usageHostOf(el: Element | null): HTMLElement | null {
     return host ?? (el as HTMLElement);
 }
 
-/** 目标显示标签：figcaption/.ltx_tag 系优先，无则 id。 */
 function targetLabel(host: HTMLElement, kind: UsageKind, id: string): string {
     const pick = (sel: string): string | null => {
         const el = host.querySelector<HTMLElement>(sel);
@@ -185,7 +327,6 @@ function targetLabel(host: HTMLElement, kind: UsageKind, id: string): string {
     return label || id || kind;
 }
 
-/** 元素 → {kind,宿主,id,label} 目标快照；不可引用类（other/无 id）null */
 export function classifyTarget(el: Element | null): UsageTarget | null {
     const host = usageHostOf(el);
     if (!host) return null;
@@ -196,18 +337,10 @@ export function classifyTarget(el: Element | null): UsageTarget | null {
     return { kind, el: host, id, label: targetLabel(host, kind, id) };
 }
 
-// ------------------------------------------------------ DOM 锚索引（dom 臂）
-
 export interface BuildOpts {
-    /** data-chunk key → dual seq（PaneSlot.chunks 的 chunk_id→seq 映射） */
     seqOf?(chunkKey: string): number | null;
 }
 
-/**
- * pane bodyEl → 全类目标反向索引。
- * ord 口径：同 id 锚中非 chrome + 可解析 + 非自指锚的出现序——zh 侧
- * 同口径计数，(id,ord) 对即跨 pane 配对键。
- */
 export function buildUsageIndex(
     root: HTMLElement,
     opts: BuildOpts = {},
@@ -238,9 +371,6 @@ export function buildUsageIndex(
         return entry;
     };
 
-    // ①先枚举「自身即宿主」的可索引元素——零引用目标（43% 浮动体从未被
-    //   \ref）也要有条目，空态是一等设计而非异常。宿主内元素（figcaption/
-    //   子图 panel/eq 行）usageHostOf≠自身 → 不独立成条目（锚归并宿主）。
     for (const el of root.querySelectorAll<HTMLElement>("[id]")) {
         if (!el.id || byHost.has(el)) continue;
         if (usageHostOf(el) !== el) continue;
@@ -249,7 +379,7 @@ export function buildUsageIndex(
         mkEntry(el, kind, el.id);
     }
 
-    const ordSeq = new Map<string, number>(); // id → 已见可索引锚数
+    const ordSeq = new Map<string, number>();
     let totalAnchors = 0;
 
     for (const a of root.querySelectorAll<HTMLAnchorElement>("a[href^='#']")) {
@@ -260,13 +390,13 @@ export function buildUsageIndex(
         try {
             id = decodeURIComponent(id);
         } catch {
-            /* 保留原样 */
+            /* keep raw */
         }
         const target = byId(root, id);
         if (!target) continue;
         const host = usageHostOf(target);
         if (!host) continue;
-        if (host.contains(a)) continue; // caption 自指不算引用
+        if (host.contains(a)) continue;
         const kind = classifyLtxEl(host);
         if (kind === "other") continue;
         totalAnchors++;
@@ -274,11 +404,7 @@ export function buildUsageIndex(
         ordSeq.set(id, myOrd + 1);
 
         let entry = byHost.get(host);
-        if (!entry)
-            // 非枚举宿主（罕见：无 id 的宿主元素被别的 id 锚指向——
-            // usageHostOf 归并目标元素自身时才出现）
-            entry = mkEntry(host, kind, host.id || id);
-        // 目标 id（含子图 id）→ 宿主条目
+        if (!entry) entry = mkEntry(host, kind, host.id || id);
         if (!byIdMap.has(id)) byIdMap.set(id, entry);
         if (host.id && !byIdMap.has(host.id)) byIdMap.set(host.id, entry);
 
@@ -328,8 +454,6 @@ export function buildUsageIndex(
         totalAnchors,
         totalSentences,
         forEl(el) {
-            // 上爬首个带索引 id 的祖先——figure 内 img/caption、section 内
-            // 段落都归到各自目标条目
             if (!el || !root.contains(el)) return undefined;
             for (let cur: Element | null = el; cur; cur = cur.parentElement) {
                 const id = (cur as HTMLElement).id;
@@ -344,21 +468,6 @@ export function buildUsageIndex(
     };
 }
 
-// ------------------------------------------------------ zh 配对（dom 臂）
-
-/** 双侧 pane 索引注册表：en/zh DomPane 各挂本侧（挂载序不敏感——
-    配对在开卡时惰性求值，晚挂侧先出的卡 zhText=null 诚实缺省）。 */
-const paneIndexes = new Map<"en" | "zh", UsageIndex>();
-
-export function bindPaneIndex(side: "en" | "zh", idx: UsageIndex | null) {
-    if (idx) paneIndexes.set(side, idx);
-    else paneIndexes.delete(side);
-}
-export function paneIndex(side: "en" | "zh"): UsageIndex | undefined {
-    return paneIndexes.get(side);
-}
-
-/** 用对侧索引惰性填 zhText：同目标 id 的 zh 条目里找同 ord 锚所在句。 */
 export function fillPairZh(
     entry: UsageEntry,
     other: UsageIndex | undefined,
@@ -387,36 +496,24 @@ export function fillPairZh(
 
 export interface CiteOccurrence {
     seq: number;
-    /** [[CITE_n]] 在 masked en 中的偏移 */
     charOff: number;
-    /** masked en 全长（fraction=charOff/enLen） */
     enLen: number;
     keys: string[];
-    /** unmask 后语境句 */
     text: string | null;
     zhText: string | null;
     chunk: DualChunk;
 }
 
 export interface CiteUsageMap {
-    /** bibkey → 引用点列表（多键 \cite{a,b} 逐 key 各记一条共享位） */
     byKey: Map<string, CiteOccurrence[]>;
-    /** bibkey → bibitem 落点 */
     bibAt: Map<string, { seq: number; charOff: number; enLen: number }>;
-    /** ph 编号序自检——false=漂移档（键映射不可信，降级有句无键） */
     keyReliable: boolean;
-    /** 是否见到任何 CITE token（无 ph 旧档=false→纯 DOM 路） */
     hasTokens: boolean;
 }
 
 const BIBITEM_VAL_RX = /^\\bibitem\b/;
 const BIBITEM_KEY_RX = /\\bibitem\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/;
 
-/**
- * dual.json chunks → bibkey 反向索引（fu-jump/click.mjs 路径产品化）。
- * ph 自检：每 src_file 桶内 CITE token 号按文档序须严格递增——ph 编号
- * 按文件内扫描序签发（rederive 实证），违例即漂移档。
- */
 export function buildCiteUsageMap(
     dual: DualJson | { chunks?: DualChunk[] } | null | undefined,
 ): CiteUsageMap {
@@ -433,9 +530,6 @@ export function buildCiteUsageMap(
         const en = c.en ?? "";
         const seq = Number(c.seq);
         const bucket = c.src_file ?? "";
-        // matchAll 克隆 regex 迭代——环体里 maskedSentenceAt/zhTokenSentence
-        // 还会用共享 PH_TOKEN_RX（exec/replace 都把 lastIndex 归零），
-        // 直接 exec 循环会被内层重置打回起点造成死循环。
         for (const m of en.matchAll(PH_TOKEN_RX)) {
             const tokName = `[[${m[1]}_${m[2]}]]`;
             const body = ph[tokName];
@@ -462,7 +556,6 @@ export function buildCiteUsageMap(
                 };
                 for (const k of keys) {
                     const arr = byKey.get(k) ?? [];
-                    // 同 token 位在同 key 下只记一次
                     if (
                         !arr.some((o) => o.seq === seq && o.charOff === m.index)
                     )
@@ -473,7 +566,7 @@ export function buildCiteUsageMap(
                 if (!BIBITEM_VAL_RX.test(body.trim())) continue;
                 const km = BIBITEM_KEY_RX.exec(body.trim());
                 if (km)
-                    bibAt.set(km[1].trim(), {
+                    bibAt.set(km[1]!.trim(), {
                         seq,
                         charOff: m.index,
                         enLen: en.length,
@@ -482,11 +575,10 @@ export function buildCiteUsageMap(
         }
     }
 
-    // 漂移自检：桶内编号序严格递增；空桶/单 token 天然通过
     let keyReliable = true;
     for (const ns of buckets.values()) {
         for (let i = 1; i < ns.length; i++) {
-            if (ns[i] <= ns[i - 1]) {
+            if (ns[i]! <= ns[i - 1]!) {
                 keyReliable = false;
                 break;
             }
@@ -497,15 +589,12 @@ export function buildCiteUsageMap(
     return { byKey, bibAt, keyReliable, hasTokens };
 }
 
-/** CiteUsageMap → UsageEntry 适配（html 臂卡面数据源——无 DOM 锚，
-    site.seq+fraction 走 Pos 跳，degraded 时键仍出但标 keyReliable）。 */
 export function usageEntryFromCiteMap(
     map: CiteUsageMap,
     key: string,
     label: string,
 ): UsageEntry {
     const occs = map.byKey.get(key) ?? [];
-    // 同句多引用点合并（seq+text 去重，anchors 收齐）
     const sites: UsageSite[] = [];
     occs.forEach((o, i) => {
         const anchor: UsageAnchor = {
@@ -542,10 +631,6 @@ export function usageEntryFromCiteMap(
     };
 }
 
-// ------------------------------------------------------------------ pdf 臂
-
-/** pdf named dest 机会型查询：cite.<bibkey> verbatim（dest-vocab 实测
-    59.6% 文档有；无 dests 集或缺名 → 空列表诚实降级）。 */
 export function pdfCiteDests(
     dests: ReadonlySet<string> | undefined,
     key: string,
@@ -555,71 +640,176 @@ export function pdfCiteDests(
     return dests.has(d) ? [d] : [];
 }
 
-// ------------------------------------------------------------------ 定位
+// ================================================================ 交互委托
 
-export interface CardPlacement {
-    left: number;
-    top: number;
-    flipped: boolean;
-    width: number;
+export interface UsagesPaneLike {
+    el: HTMLElement;
+    bodyEl(): HTMLElement;
 }
 
-/** 锚 rect → 卡几何：锚下方优先，不足且上方更宽则翻上；左右夹视口。
-    与 CiteCard 同口径（CARD_W=380, GAP=6, 边距 8）——预研版纯函数直搬。 */
-export function cardPlacement(
-    rect: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
-    cardH: number,
-    vw: number,
-    vh: number,
-    cardW = 380,
-    gap = 6,
-): CardPlacement {
-    const width = Math.min(cardW, vw - 16);
-    const left = Math.min(Math.max(8, rect.left), vw - width - 8);
-    const below = vh - rect.bottom;
-    let top = rect.bottom + gap;
-    let flipped = false;
-    if (
-        below < cardH + gap + 8 &&
-        rect.top > below &&
-        rect.top - cardH - gap >= 8
-    ) {
-        top = rect.top - cardH - gap;
-        flipped = true;
-    } else {
-        top = Math.min(top, vh - cardH - 8);
-    }
-    return { left, top, flipped, width };
+export interface UsagesSource {
+    forEl(el: Element | null): UsageEntry | undefined;
+    forId(id: string): UsageEntry | undefined;
 }
 
-// ------------------------------------------------------------- 卡文案
+export interface UsagesOpen {
+    rect: { left: number; right: number; top: number; bottom: number };
+    entry: UsageEntry;
+    trigger: HTMLElement;
+    via: "hover" | "tap" | "contextmenu" | "focus" | "command";
+}
 
-// i18n 键面未落地前的内置串——key: zh/en 双语（落地键见 lane 交付 notes）
-const FALLBACK: Record<"zh" | "en", Record<string, string>> = {
-    zh: {
-        aria: "{label} 的全部引用处",
-        count: "{n} 处引用",
-        empty: "正文中没有找到引用句",
-        jumpTo: "跳到目标本身",
-        gotoUsages: "{n} 处引用 →",
-        menuItem: "查找引用",
-        degraded: "键映射不可靠——仅列句",
-    },
-    en: {
-        aria: "All usages of {label}",
-        count: "{n} usages",
-        empty: "No citing sentences found in the text",
-        jumpTo: "Jump to target",
-        gotoUsages: "{n} usages →",
-        menuItem: "Find usages",
-        degraded: "key mapping unreliable — sentences only",
-    },
+export interface UsagesDeps {
+    source(): UsagesSource | undefined;
+    open(p: UsagesOpen): void;
+    close(): void;
+    onWillOpen?(): void;
+    pairIndex?(): UsageIndex | undefined;
+}
+
+export interface UsagesCtl {
+    openFor(target: Element | string | null, anchor?: Element | null): boolean;
+    close(refocus?: boolean): void;
+    cardEnter(): void;
+    cardLeave(): void;
+    isOpen(): boolean;
+    armTargets(root: HTMLElement): void;
+    dispose(): void;
+}
+
+const HOVERABLE = new Set<UsageEntry["target"]["kind"]>([
+    "figure",
+    "table",
+    "bib",
+]);
+const TAPABLE = new Set<UsageEntry["target"]["kind"]>([
+    "figure",
+    "table",
+    "bib",
+    "equation",
+    "theorem",
+]);
+
+const onAnchor = (t: EventTarget | null): boolean =>
+    (t as Element | null)?.closest?.("a") != null ||
+    (t as Element | null)?.closest?.(".cite-ref, .ltx_cite") != null;
+
+const anchorRect = (host: HTMLElement) => {
+    const cap = host.querySelector("figcaption");
+    return clampRectToViewport((cap ?? host).getBoundingClientRect());
 };
 
-/** usages.* 文本解析：i18n 键在场用键，缺席回落内置串（zh/en 随 currentLang） */
-export function usagesText(
-    key: string,
-    vars?: Record<string, string | number>,
-): string {
-    return tLane("usages", key, FALLBACK, vars);
+export function attachUsages(
+    pane: UsagesPaneLike,
+    deps: UsagesDeps,
+): UsagesCtl {
+    let cardOpen = false;
+    let hoverCtl: HoverCardCtl | null = null;
+
+    const fire = (
+        entry: UsageEntry,
+        trigger: HTMLElement,
+        rect: UsagesOpen["rect"],
+        via: UsagesOpen["via"],
+    ) => {
+        deps.onWillOpen?.();
+        hoverCtl?.markOpened(trigger, entry.target.el ?? trigger);
+        cardOpen = true;
+        fillPairZh(entry, deps.pairIndex?.());
+        deps.open({ rect, entry, trigger, via });
+    };
+
+    hoverCtl = attachHoverCard<UsageEntry>({
+        surfaceEl: pane.bodyEl(),
+        hostEl: pane.el,
+        cardSel: ".usage-card",
+        focusableInCardSel: ".usage-card button, .usage-card a[href]",
+        isOpen: () => cardOpen,
+        handleContextMenu: true,
+        resolve(target, via, isTouch) {
+            if (onAnchor(target)) return null;
+            const entry = deps.source()?.forEl(target as Element | null);
+            const host = entry?.target.el ?? null;
+            if (!entry || !host) return null;
+            if (via === "contextmenu") return { key: host, payload: entry };
+            if (via === "tap" && isTouch) {
+                return TAPABLE.has(entry.target.kind)
+                    ? { key: host, payload: entry }
+                    : null;
+            }
+            return HOVERABLE.has(entry.target.kind)
+                ? { key: host, payload: entry }
+                : null;
+        },
+        onOpen(entry, trigger, via) {
+            fire(
+                entry,
+                trigger as HTMLElement,
+                anchorRect(entry.target.el),
+                via,
+            );
+        },
+        onClose() {
+            if (!cardOpen) return;
+            cardOpen = false;
+            deps.close();
+        },
+        onClick(e, _isTouch, hit) {
+            if (onAnchor(e.target)) {
+                if (cardOpen) hoverCtl?.close(false);
+                return true;
+            }
+            if (!hit) {
+                if (cardOpen) hoverCtl?.close(false);
+                return true;
+            }
+            fire(
+                hit.payload,
+                hit.key as HTMLElement,
+                anchorRect(hit.payload.target.el),
+                "tap",
+            );
+            return true;
+        },
+    });
+
+    return {
+        openFor(target, anchor) {
+            const src = deps.source();
+            if (!src) return false;
+            const entry =
+                typeof target === "string"
+                    ? src.forId(target)
+                    : src.forEl(target);
+            if (!entry) return false;
+            const host = entry.target.el;
+            const a = anchor as HTMLElement | null;
+            const rect = a?.isConnected
+                ? clampRectToViewport(
+                      a.getClientRects()[0] ?? a.getBoundingClientRect(),
+                  )
+                : host?.isConnected
+                  ? anchorRect(host)
+                  : null;
+            if (!rect) return false;
+            fire(entry, a?.isConnected ? a : (host ?? a)!, rect, "command");
+            return true;
+        },
+        close: (refocus) => hoverCtl?.close(refocus),
+        cardEnter: () => hoverCtl?.cardEnter(),
+        cardLeave: () => hoverCtl?.cardLeave(),
+        isOpen: () => cardOpen,
+        armTargets(root) {
+            for (const el of root.querySelectorAll<HTMLElement>(
+                "figure, .ltx_bibitem",
+            ))
+                if (el.tabIndex < 0) el.tabIndex = 0;
+            const src = deps.source() as { entries?: UsageEntry[] } | undefined;
+            for (const e of src?.entries ?? []) {
+                const el = e.target.el;
+                if (el && root.contains(el)) el.classList.add("insp-t");
+            }
+        },
+        dispose: () => hoverCtl?.dispose(),
+    };
 }

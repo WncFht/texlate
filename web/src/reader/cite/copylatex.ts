@@ -13,19 +13,6 @@
 //
 // 安全约定：本文件只产纯串——alttext/annotation/选区文本绝不 innerHTML。
 
-import { tPath } from "../../i18n";
-
-// ---------------------------------------------------------------- i18n 兜底
-
-/**
- * t-path 解析 + 回退串——i18n 键在整合期才进 zh.ts/en.ts（i18n.test.ts
- * parity 守护），此间以 fb 双语句兜底；键落地后自动走 t.*。
- * 用法：clText("reader.copyLatex.copy", "复制")。walker 单源 = i18n.tPath。
- */
-export function clText(path: string, fb: string): string {
-    return tPath(path) ?? fb;
-}
-
 // ---------------------------------------------------------------- 公式提取
 
 export interface MathTex {

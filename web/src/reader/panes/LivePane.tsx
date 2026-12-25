@@ -22,11 +22,11 @@ import { pollChunksOnce, subscribeChunks } from "../logic/chunkPoll";
 import {
     chunkSideText,
     chunkUntranslated,
+    escapeHtml,
     finishChunk,
     loadMdLibs,
     type MdLibs,
 } from "../logic/markdown";
-import { escapeHtml } from "../logic/sanitize";
 import { raf } from "../logic/sync";
 import { t } from "../../i18n";
 

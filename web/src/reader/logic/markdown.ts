@@ -3,9 +3,150 @@
 // marked/katex（~300KB）dynamic import 单例缓存：首调加载，其后即取，
 // 只服务 html/live 视图，pdf/dom 常用路不付解析成本。
 
-import { escapeHtml, sanitizeHtml } from "./sanitize";
+import DOMPurify from "dompurify";
 import { externalLinksBlank } from "./paneUtils";
 import type { DocId } from "./alignment";
+
+// ---------------------------------------------------------------- HTML/CSS 消毒
+
+const PROFILE = {
+    USE_PROFILES: { html: true, mathMl: true, svg: false },
+    FORBID_TAGS: ["style"],
+    FORBID_ATTR: ["style"],
+};
+
+export function sanitizeHtml(html: string): string {
+    return DOMPurify.sanitize(html, PROFILE);
+}
+
+const DOM_PROFILE = {
+    USE_PROFILES: { html: true, mathMl: true, svg: true, svgFilters: true },
+    FORBID_TAGS: ["iframe", "object", "embed", "form", "base", "link", "meta"],
+    ADD_ATTR: [
+        "data-chunk",
+        "target",
+        "alttext",
+        "data-sid",
+        "data-csid",
+        "data-bead",
+        "data-ph",
+        "data-key",
+        "data-bib-key",
+    ],
+};
+
+const PANE_SCOPE = ".pane-html-body";
+
+function cleanDecls(style: CSSStyleDeclaration): void {
+    if (style.getPropertyValue("position").trim() === "fixed")
+        style.removeProperty("position");
+    style.removeProperty("pointer-events");
+}
+
+function splitSelectors(sel: string): string[] {
+    const out: string[] = [];
+    let depth = 0;
+    let quote = "";
+    let cur = "";
+    for (const ch of sel) {
+        if (quote) {
+            cur += ch;
+            if (ch === quote) quote = "";
+            continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === "(" || ch === "[") depth++;
+        else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+        else if (ch === "," && depth === 0) {
+            out.push(cur);
+            cur = "";
+            continue;
+        }
+        cur += ch;
+    }
+    if (cur.trim()) out.push(cur);
+    return out;
+}
+
+function sanitizeRules(rules: CSSRuleList, out: string[]): void {
+    for (const rule of rules) {
+        if (rule instanceof CSSStyleRule) {
+            cleanDecls(rule.style);
+            if (!rule.style.length) continue;
+            const sel = splitSelectors(rule.selectorText)
+                .map((s) => `${PANE_SCOPE} ${s.trim()}`)
+                .join(",");
+            out.push(`${sel}{${rule.style.cssText}}`);
+        } else if (
+            rule instanceof CSSMediaRule ||
+            rule instanceof CSSSupportsRule ||
+            (typeof CSSLayerBlockRule === "function" &&
+                rule instanceof CSSLayerBlockRule) ||
+            (typeof CSSContainerRule === "function" &&
+                rule instanceof CSSContainerRule) ||
+            (typeof CSSScopeRule === "function" && rule instanceof CSSScopeRule)
+        ) {
+            const inner: string[] = [];
+            sanitizeRules((rule as CSSGroupingRule).cssRules, inner);
+            const head = rule.cssText.slice(0, rule.cssText.indexOf("{"));
+            out.push(`${head}{${inner.join("")}}`);
+        } else if (rule instanceof CSSKeyframesRule) {
+            for (const kf of rule.cssRules)
+                cleanDecls((kf as CSSKeyframeRule).style);
+            out.push(rule.cssText);
+        } else if (
+            rule instanceof CSSFontFaceRule ||
+            (typeof CSSCounterStyleRule === "function" &&
+                rule instanceof CSSCounterStyleRule)
+        ) {
+            out.push(rule.cssText);
+        }
+    }
+}
+
+function sanitizeCss(css: string): string {
+    let sheet: CSSStyleSheet;
+    try {
+        sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+    } catch {
+        return "";
+    }
+    const out: string[] = [];
+    sanitizeRules(sheet.cssRules, out);
+    return out.join("\n");
+}
+
+function domElementHook(node: Node): void {
+    const el = node as Element;
+    if (el.localName === "style") {
+        el.textContent = sanitizeCss(el.textContent ?? "");
+        return;
+    }
+    const style = (el as HTMLElement).style;
+    if (!style || typeof style.getPropertyValue !== "function") return;
+    if (!el.hasAttribute("style")) return;
+    cleanDecls(style);
+    if (!style.length) el.removeAttribute("style");
+}
+
+let domHooked = false;
+
+export function sanitizeDomHtml(html: string): string {
+    if (!domHooked) {
+        DOMPurify.addHook("afterSanitizeElements", domElementHook);
+        domHooked = true;
+    }
+    return DOMPurify.sanitize(html, DOM_PROFILE);
+}
+
+export function escapeHtml(s: string): string {
+    return s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
 
 export interface MdLibs {
     /** 单段 markdown → 消毒后 HTML（marked 抛错降级转义原文——不炸整页） */

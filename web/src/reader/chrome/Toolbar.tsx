@@ -1,4 +1,5 @@
-// 阅读器顶栏：三模式 Segmented + 同步开关 + 缩放 + 页码 + 下载菜单 + 重试/取消。
+// 阅读器顶栏：三模式 Segmented + 同步开关 + 缩放 + 页码 + 外观 + 下载菜单 + 重试/取消。
+// 桌面端与移动端 ⋯ 溢出菜单共用同一组数据驱动的动作与控件渲染器，避免双份漂移。
 
 import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import Segmented from "../../components/Segmented";
@@ -13,7 +14,6 @@ import {
 import type { FileKind, TaskStatus } from "../../api/client";
 import { isTerminal } from "../../api/client";
 import { t } from "../../i18n";
-import { ctText } from "../cite/citeTranslate";
 
 export type Mode = "original" | "translated" | "split" | "guide";
 
@@ -32,9 +32,7 @@ interface Props {
     page: number;
     numPages: number;
     downloads: DownloadItem[];
-    /** arXiv 任务 → 顶栏出 arxiv.org/abs 直达链 + Segmented 导读档 */
     arxivId?: string;
-    /** 页码控件单位文案（html/dom 视图定位单位是段不是页） */
     pageUnit?: string;
     onMode(m: Mode): void;
     onSync(on: boolean): void;
@@ -44,14 +42,10 @@ interface Props {
     onRetry(): void;
     onCancel(): void;
     onBack(): void;
-    /** 「?」快捷键帮助钮（ReaderView 开浮层） */
     onHelp?(): void;
-    /** done 态分享钮——父层给 onShare 才出；弹层在 ReaderView（.tb-host 内） */
     onShare?(): void;
     shareOpen?: boolean;
     shareBtnRef?(el: HTMLButtonElement): void;
-    /** 「文献」钮——onRefs 在且 refsTotal>0（citeIndex.size）才出；
-        角标=refsCount 可译条数（0 不出角标）；≤640px 副本在 ⋯ 菜单 */
     onRefs?(): void;
     refsTotal?: number;
     refsCount?: number;
@@ -67,16 +61,30 @@ const ZOOMS = [
     "125%",
     "150%",
     "200%",
-];
+] as const;
+
 const ZOOM_LABEL: Record<string, string> = {
     "page-fit": t.reader.zoomFit,
     "page-width": t.reader.zoomWidth,
     auto: t.reader.zoomAuto,
 };
+
+const SELECT_NAV_KEYS = new Set([
+    "ArrowDown",
+    "ArrowUp",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+]);
+
+function stopMenuSelectNav(e: KeyboardEvent) {
+    if (SELECT_NAV_KEYS.has(e.key)) e.stopPropagation();
+}
+
 export default function Toolbar(props: Props) {
     const [menuOpen, setMenuOpen] = createSignal(false);
     const [moreOpen, setMoreOpen] = createSignal(false);
-    // 页码输入走本地 draft：编辑中不被滚动回写的 props.page 打断
     const [draft, setDraft] = createSignal(untrack(() => String(props.page)));
     const [editing, setEditing] = createSignal(false);
     let menuWrap!: HTMLDivElement;
@@ -89,7 +97,6 @@ export default function Toolbar(props: Props) {
         if (!editing()) setDraft(String(p));
     });
 
-    // 合法值（1..numPages）才提交；非法输入回退当前页
     const commitPage = () => {
         const n = Number(draft());
         if (
@@ -103,7 +110,6 @@ export default function Toolbar(props: Props) {
         }
     };
 
-    // 下载菜单 dismiss：外部点击收 / Escape 收+焦点回触发钮（menuNav 共享件）
     bindMenuDismiss({
         open: menuOpen,
         close: () => setMenuOpen(false),
@@ -117,7 +123,6 @@ export default function Toolbar(props: Props) {
         trigger: () => moreBtn,
     });
 
-    // 导读档仅 arXiv 任务出（upload/doc 任务无 alphaXiv 导读）
     const segOpts = (): { value: Mode; label: string }[] => {
         const o: { value: Mode; label: string }[] = [
             { value: "original", label: t.reader.original },
@@ -127,6 +132,73 @@ export default function Toolbar(props: Props) {
         if (props.arxivId) o.push({ value: "guide", label: t.reader.guide });
         return o;
     };
+
+    const showRefs = () => Boolean(props.onRefs && (props.refsTotal ?? 0) > 0);
+    const closeMore = () => setMoreOpen(false);
+
+    const renderThemeSelect = (inMenu: boolean) => (
+        <select
+            class={
+                inMenu
+                    ? "tb-select tx-select"
+                    : "tb-select tb-opt tx-select"
+            }
+            role={inMenu ? "menuitem" : undefined}
+            tabIndex={inMenu ? -1 : undefined}
+            value={settingsStore.paperTheme()}
+            onChange={(e) =>
+                settingsStore.setPaperTheme(
+                    e.currentTarget.value as Parameters<
+                        typeof settingsStore.setPaperTheme
+                    >[0],
+                )
+            }
+            onKeyDown={inMenu ? stopMenuSelectNav : undefined}
+            aria-label={inMenu ? undefined : t.reader.appearance}
+            title={inMenu ? undefined : t.reader.appearance}
+        >
+            <For each={PAPER_THEME_IDS}>
+                {(id) => <option value={id}>{PAPER_LABEL[id]}</option>}
+            </For>
+        </select>
+    );
+
+    const renderZoomSelect = (inMenu: boolean) => (
+        <select
+            class={
+                inMenu
+                    ? "tb-select tx-select"
+                    : "tb-select tb-opt tx-select"
+            }
+            role={inMenu ? "menuitem" : undefined}
+            tabIndex={inMenu ? -1 : undefined}
+            value={props.zoom}
+            onChange={(e) => props.onZoom(e.currentTarget.value)}
+            onKeyDown={inMenu ? stopMenuSelectNav : undefined}
+            aria-label={inMenu ? undefined : t.reader.zoom}
+        >
+            <For each={ZOOMS}>
+                {(z) => <option value={z}>{ZOOM_LABEL[z] ?? z}</option>}
+            </For>
+        </select>
+    );
+
+    const splitControls = () => [
+        {
+            key: "sync",
+            label: `⇅ ${t.reader.sync}`,
+            title: t.reader.sync,
+            active: () => props.syncing,
+            run: () => props.onSync(!props.syncing),
+        },
+        {
+            key: "swap",
+            label: `⇄ ${t.reader.swap}`,
+            title: t.reader.swap,
+            active: () => false,
+            run: () => props.onSwap(),
+        },
+    ];
 
     return (
         <header class="reader-toolbar">
@@ -138,26 +210,20 @@ export default function Toolbar(props: Props) {
             >
                 ← {t.reader.back}
             </button>
-            {/* 任务观测 chip——reader 页 .topnav 隐藏留下的真空洞由它补：
-                点击→#/tasks；计数与 App.tsx 徽标同口径（非终态数，
-                interrupted 属终态不计）。桌面常显——绝不能挂 .tb-opt
-                （≤640px 会被连带藏掉）；窄屏副本在 ⋯ 菜单首项 */}
             <a class="tb-btn" href="#/tasks" title={t.nav.tasks}>
                 {t.nav.tasks}
                 <Show when={taskStore.activeCount() > 0}>
                     <span class="nav-badge">{taskStore.activeCount()}</span>
                 </Show>
             </a>
-            {/* 「文献」钮——refsTotal>0 才出（父层 citeIndex.size 闸）；
-                角标=可译条数。窄屏 .tb-opt 藏，副本在 ⋯ 菜单 */}
-            <Show when={props.onRefs && (props.refsTotal ?? 0) > 0}>
+            <Show when={showRefs()}>
                 <button
                     type="button"
                     class="tb-btn tb-opt"
                     onClick={() => props.onRefs?.()}
-                    title={ctText("panelTitle")}
+                    title={t.citeTran.panelTitle}
                 >
-                    {ctText("refs")}
+                    {t.citeTran.refs}
                     <Show when={(props.refsCount ?? 0) > 0}>
                         <span class="nav-badge">{props.refsCount}</span>
                     </Show>
@@ -167,8 +233,7 @@ export default function Toolbar(props: Props) {
                 {props.title}
             </span>
 
-            {/* ⋯ 溢出菜单——≤640px 由 responsive.css 翻出，收纳 .tb-opt 控件。
-                DOM 位置紧贴 title：移动端与返回同行居右上，桌面 display:none 无布局影响 */}
+            {/* ≤640px 溢出菜单：复用同一组控件渲染器与动作描述 */}
             <div
                 class="tb-menu-wrap tb-more-wrap"
                 ref={(el) => (moreWrap = el)}
@@ -196,17 +261,13 @@ export default function Toolbar(props: Props) {
                     <div
                         class="tb-menu"
                         role="menu"
-                        onKeyDown={(e) =>
-                            menuRoving(e, () => setMoreOpen(false))
-                        }
+                        onKeyDown={(e) => menuRoving(e, closeMore)}
                     >
-                        {/* 任务入口副本（≤640px ⋯ 菜单才翻出）——role=menuitem
-                            才入 menuRoving 漫游圈；hash 跳走顺手收菜单 */}
                         <a
                             role="menuitem"
                             tabIndex={-1}
                             href="#/tasks"
-                            onClick={() => setMoreOpen(false)}
+                            onClick={closeMore}
                         >
                             {t.nav.tasks}
                             <Show when={taskStore.activeCount() > 0}>
@@ -215,19 +276,17 @@ export default function Toolbar(props: Props) {
                                 </span>
                             </Show>
                         </a>
-                        {/* 「文献」窄屏副本——同显隐闸；role=menuitem 入
-                            menuRoving 漫游圈 */}
-                        <Show when={props.onRefs && (props.refsTotal ?? 0) > 0}>
+                        <Show when={showRefs()}>
                             <button
                                 type="button"
                                 role="menuitem"
                                 tabIndex={-1}
                                 onClick={() => {
                                     props.onRefs?.();
-                                    setMoreOpen(false);
+                                    closeMore();
                                 }}
                             >
-                                {ctText("refs")}
+                                {t.citeTran.refs}
                                 <Show when={(props.refsCount ?? 0) > 0}>
                                     <span class="nav-badge">
                                         {props.refsCount}
@@ -237,101 +296,30 @@ export default function Toolbar(props: Props) {
                         </Show>
                         <div class="tb-menu-sep" />
                         <Show when={props.mode === "split"}>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                tabIndex={-1}
-                                classList={{ on: props.syncing }}
-                                onClick={() => {
-                                    props.onSync(!props.syncing);
-                                    setMoreOpen(false);
-                                }}
-                            >
-                                ⇅ {t.reader.sync}
-                            </button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                tabIndex={-1}
-                                onClick={() => {
-                                    props.onSwap();
-                                    setMoreOpen(false);
-                                }}
-                            >
-                                ⇄ {t.reader.swap}
-                            </button>
+                            <For each={splitControls()}>
+                                {(c) => (
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        tabIndex={-1}
+                                        classList={{ on: c.active() }}
+                                        onClick={() => {
+                                            c.run();
+                                            closeMore();
+                                        }}
+                                    >
+                                        {c.label}
+                                    </button>
+                                )}
+                            </For>
                         </Show>
                         <label class="tb-menu-row">
                             {t.reader.appearance}
-                            <select
-                                class="tb-select tx-select"
-                                role="menuitem"
-                                tabIndex={-1}
-                                value={settingsStore.paperTheme()}
-                                onChange={(e) =>
-                                    settingsStore.setPaperTheme(
-                                        e.currentTarget.value as Parameters<
-                                            typeof settingsStore.setPaperTheme
-                                        >[0],
-                                    )
-                                }
-                                onKeyDown={(e) => {
-                                    if (
-                                        e.key === "ArrowDown" ||
-                                        e.key === "ArrowUp" ||
-                                        e.key === "ArrowLeft" ||
-                                        e.key === "ArrowRight" ||
-                                        e.key === "Home" ||
-                                        e.key === "End"
-                                    ) {
-                                        e.stopPropagation();
-                                    }
-                                }}
-                            >
-                                <For each={PAPER_THEME_IDS}>
-                                    {(id) => (
-                                        <option value={id}>
-                                            {PAPER_LABEL[id]}
-                                        </option>
-                                    )}
-                                </For>
-                            </select>
+                            {renderThemeSelect(true)}
                         </label>
                         <label class="tb-menu-row">
                             {t.reader.zoom}
-                            {/* role=menuitem 收进 menuRoving 漫游圈（≤640px 时
-                                此处是唯一缩放控件）；方向键/Home/End 留给 select
-                                原生改值不上冒（否则被 roving 抢走焦点），
-                                Tab/Escape 照常上冒收菜单 */}
-                            <select
-                                class="tb-select tx-select"
-                                role="menuitem"
-                                tabIndex={-1}
-                                value={props.zoom}
-                                onChange={(e) =>
-                                    props.onZoom(e.currentTarget.value)
-                                }
-                                onKeyDown={(e) => {
-                                    if (
-                                        e.key === "ArrowDown" ||
-                                        e.key === "ArrowUp" ||
-                                        e.key === "ArrowLeft" ||
-                                        e.key === "ArrowRight" ||
-                                        e.key === "Home" ||
-                                        e.key === "End"
-                                    ) {
-                                        e.stopPropagation();
-                                    }
-                                }}
-                            >
-                                <For each={ZOOMS}>
-                                    {(z) => (
-                                        <option value={z}>
-                                            {ZOOM_LABEL[z] ?? z}
-                                        </option>
-                                    )}
-                                </For>
-                            </select>
+                            {renderZoomSelect(true)}
                         </label>
                         <Show when={props.arxivId}>
                             {(id) => (
@@ -341,7 +329,7 @@ export default function Toolbar(props: Props) {
                                     href={`https://arxiv.org/abs/${id()}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    onClick={() => setMoreOpen(false)}
+                                    onClick={closeMore}
                                 >
                                     arXiv ↗
                                 </a>
@@ -354,7 +342,7 @@ export default function Toolbar(props: Props) {
                                 tabIndex={-1}
                                 onClick={() => {
                                     props.onShare?.();
-                                    setMoreOpen(false);
+                                    closeMore();
                                 }}
                             >
                                 ⇧ {t.reader.share}
@@ -369,7 +357,7 @@ export default function Toolbar(props: Props) {
                                         download=""
                                         role="menuitem"
                                         tabIndex={-1}
-                                        onClick={() => setMoreOpen(false)}
+                                        onClick={closeMore}
                                     >
                                         {d.label}
                                     </a>
@@ -383,7 +371,7 @@ export default function Toolbar(props: Props) {
                             tabIndex={-1}
                             onClick={() => {
                                 props.onHelp?.();
-                                setMoreOpen(false);
+                                closeMore();
                             }}
                         >
                             ? {t.reader.helpTitle}
@@ -391,6 +379,7 @@ export default function Toolbar(props: Props) {
                     </div>
                 </Show>
             </div>
+
             <Show when={props.arxivId}>
                 {(id) => (
                     <a
@@ -414,35 +403,22 @@ export default function Toolbar(props: Props) {
             />
 
             <Show when={props.mode === "split"}>
-                <button
-                    type="button"
-                    class="tb-btn tb-opt"
-                    classList={{ on: props.syncing }}
-                    onClick={() => props.onSync(!props.syncing)}
-                    title={t.reader.sync}
-                >
-                    ⇅ {t.reader.sync}
-                </button>
-                <button
-                    type="button"
-                    class="tb-btn tb-opt"
-                    onClick={() => props.onSwap()}
-                    title={t.reader.swap}
-                >
-                    ⇄ {t.reader.swap}
-                </button>
+                <For each={splitControls()}>
+                    {(c) => (
+                        <button
+                            type="button"
+                            class="tb-btn tb-opt"
+                            classList={{ on: c.active() }}
+                            onClick={() => c.run()}
+                            title={c.title}
+                        >
+                            {c.label}
+                        </button>
+                    )}
+                </For>
             </Show>
 
-            <select
-                class="tb-select tb-opt tx-select"
-                value={props.zoom}
-                onChange={(e) => props.onZoom(e.currentTarget.value)}
-                aria-label={t.reader.zoom}
-            >
-                <For each={ZOOMS}>
-                    {(z) => <option value={z}>{ZOOM_LABEL[z] ?? z}</option>}
-                </For>
-            </select>
+            {renderZoomSelect(false)}
 
             <span class="tb-page">
                 <input
@@ -511,25 +487,7 @@ export default function Toolbar(props: Props) {
                 </button>
             </Show>
 
-            {/* 外观（纸面色板即阅读主题,chrome 跟随派生）——阅读器内唯一
-                主题控件;窄屏收进 ⋯ 菜单里的同款 select */}
-            <select
-                class="tb-select tb-opt tx-select"
-                value={settingsStore.paperTheme()}
-                onChange={(e) =>
-                    settingsStore.setPaperTheme(
-                        e.currentTarget.value as Parameters<
-                            typeof settingsStore.setPaperTheme
-                        >[0],
-                    )
-                }
-                aria-label={t.reader.appearance}
-                title={t.reader.appearance}
-            >
-                <For each={PAPER_THEME_IDS}>
-                    {(id) => <option value={id}>{PAPER_LABEL[id]}</option>}
-                </For>
-            </select>
+            {renderThemeSelect(false)}
 
             <button
                 type="button"

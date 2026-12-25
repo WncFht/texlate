@@ -1,54 +1,171 @@
-// RefsPanel —— 文献表抽屉面板：全部可解析条目 + 顶部「翻译全部」批量 CTA。
-// 规格 §B：行=label/截断正文/id 徽标（arXiv|DOI|无）/RefTaskChip/meta 标题；
-// 「翻译全部」→ preflight 一拍分 done/active/new 三桶（双侧 canon）→ 确认
-// 弹层（计数/ETA 区间/warn_big 警示逐字文案）→ 仅 new 臂串行灌队。
-// done/active 行渲链接 #/reader/{task_id}；批任务不开独立 SSE——行状态骑
-// taskStore 共享列表轮询 + intents 竞态桥（track 登记后行未物化也解得出）。
-//
-// 样式走内联（styles 表不在本 lane 权属——整合期可上提 cite.css）；
-// z 层约定（selsys.css 注）：cite-card=30 < floatbar=35 < ctx-menu=40，
-// 面板取 45（盖住菜单层，仍在 toast-host 之下）。
+// RefsPanel + RefTaskChip —— 文献表抽屉面板与文献翻译五态钮。
+// 样式全部收进 styles/cite.css（零内联样式），文案直读 t.cite.* / t.citeTran.*，
+// Esc 塌层经 onRegisterDismiss 接入单一 EscStack（零独立 document keydown 监听）。
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, apiErrText, type TaskSnapshot } from "../../api/client";
 import { taskStore } from "../../stores/tasks";
+import type { TaskLive } from "../../stores/liveFrames";
 import { toast } from "../../stores/toastStore";
 import {
-    ctText,
     estimateEta,
     fmtEta,
     REF_WARN_BIG,
+    refViewOf,
     type CiteTranslate,
     type PreflightBuckets,
     type RefItem,
+    type RefView,
 } from "../cite/citeTranslate";
-import { type BibEntry, type RefMeta } from "../cite/citations";
-import { readerHashWithFrom } from "../logic/tasknav";
-import RefTaskChip from "./RefTaskChip";
+import type { BibEntry, RefMeta } from "../cite/citations";
+import { readerHashWithFrom } from "../logic/paneUtils";
+import { fmt, t } from "../../i18n";
 
-const PANEL_Z = 45;
+// ================================================================ RefTaskChip
 
-interface Props {
-    /** citeIndex.entries() + lazy-dest 已抽条目（宿主组装） */
-    entries: BibEntry[];
-    /** 远端元数据活访问器（回包晚到时行内补 meta 标题/arXiv 升级链） */
-    meta?(key: string): RefMeta | undefined;
-    /** 编排工厂实例（features/citetranslate.ts 创建注入） */
-    ct: CiteTranslate;
-    onClose(): void;
+export interface RefTaskChipProps {
+    arxivId: string;
+    task?(): TaskSnapshot | undefined;
+    live?(): TaskLive | undefined;
+    onTranslate?(): void | Promise<unknown>;
+    onAuth?(taskId: string): void;
+    retry?(taskId: string): void | Promise<unknown>;
 }
 
-/** 条目可译 id——本地抽取 arxivId 优先，远端 meta.externalIds.ArXiv 反补兜底
-    （DOI-only 条目经 S2 反补后同样可译） */
+export function RefTaskChip(props: RefTaskChipProps) {
+    const [busy, setBusy] = createSignal(false);
+
+    const row = () => props.task?.() ?? taskStore.taskByArxiv(props.arxivId);
+    const liveOf = (r: TaskSnapshot | undefined) =>
+        r ? taskStore.live(r.task_id) : undefined;
+    const view = (): RefView =>
+        refViewOf(row(), props.live?.() ?? liveOf(row()));
+
+    const retryDefault = async (taskId: string) => {
+        try {
+            const res = await api.retry(taskId);
+            taskStore.resetLive(taskId);
+            taskStore.patch(taskId, {
+                status: res.status,
+                stage: undefined,
+                message: undefined,
+                error: null,
+                progress: 0,
+            });
+        } catch (e) {
+            toast.err(apiErrText(e));
+        }
+    };
+
+    const onClick = () => {
+        const v = view();
+        if (v.phase === "idle") {
+            if (!props.onTranslate || busy()) return;
+            setBusy(true);
+            void Promise.resolve(props.onTranslate()).finally(() =>
+                setBusy(false),
+            );
+        } else if (v.phase === "failed" && v.taskId) {
+            if (busy()) return;
+            setBusy(true);
+            void Promise.resolve(
+                (props.retry ?? retryDefault)(v.taskId),
+            ).finally(() => setBusy(false));
+        } else if (v.phase === "needsAuth" && v.taskId) {
+            (
+                props.onAuth ??
+                ((id) => (location.hash = readerHashWithFrom(id)))
+            )(v.taskId);
+        }
+    };
+
+    const label = (): string => {
+        const v = view();
+        switch (v.phase) {
+            case "queued":
+                return t.cite.queued;
+            case "running":
+                return v.stage === "compiling"
+                    ? t.citeTran.compiling
+                    : t.cite.translating;
+            case "done":
+                return t.cite.openZh;
+            case "failed":
+                return `↻ ${t.cite.retryRef}`;
+            case "needsAuth":
+                return t.citeTran.authKeyCta;
+            default:
+                return t.cite.translate;
+        }
+    };
+
+    return (
+        <Show
+            when={view().phase !== "idle" || props.onTranslate}
+            fallback={null}
+        >
+            <Show
+                when={view().phase === "done" && view().taskId}
+                fallback={
+                    <button
+                        type="button"
+                        class="ref-task-chip"
+                        classList={{
+                            [`is-${view().phase}`]: true,
+                            busy: busy(),
+                        }}
+                        disabled={
+                            busy() ||
+                            view().phase === "queued" ||
+                            view().phase === "running"
+                        }
+                        title={
+                            view().phase === "running"
+                                ? `${view().pct}%`
+                                : undefined
+                        }
+                        onClick={onClick}
+                    >
+                        {label()}
+                        <Show when={view().phase === "queued"}>…</Show>
+                    </button>
+                }
+            >
+                <a
+                    class="ref-task-chip is-done"
+                    href={readerHashWithFrom(view().taskId ?? "")}
+                >
+                    {label()}
+                    <Show when={view().failedChunks > 0}>
+                        <span class="ref-chip-badge">
+                            {fmt(t.citeTran.failedChunks, {
+                                n: view().failedChunks,
+                            })}
+                        </span>
+                    </Show>
+                </a>
+            </Show>
+        </Show>
+    );
+}
+
+// ================================================================ RefsPanel
+
+interface Props {
+    entries: BibEntry[];
+    meta?(key: string): RefMeta | undefined;
+    ct: CiteTranslate;
+    onClose(): void;
+    /** 向宿主 EscStack 暴露单层塌陷回调：confirm → authBox → close */
+    dismissRef?(fn: (() => void) | null): void;
+}
+
 const entryArxiv = (e: BibEntry, meta: Props["meta"]): string | undefined =>
     e.arxivId ?? meta?.(e.key)?.arxivId;
 
 export default function RefsPanel(props: Props) {
     const [confirm, setConfirm] = createSignal<PreflightBuckets | null>(null);
-    /** preflight/submit 在飞锁（防双击连发） */
     const [busy, setBusy] = createSignal<"preflight" | "submit" | null>(null);
-    /** 内联 key 框——批内 401/凭证门宿主 + needs_auth 行「输 Key 重试」共用；
-        run=key 收妥后的续跑回调（submit 续发 / api.retry 续跑） */
     const [authBox, setAuthBox] = createSignal<{
         key: string;
         run: (apiKey: string) => Promise<unknown>;
@@ -56,29 +173,22 @@ export default function RefsPanel(props: Props) {
     const [authBusy, setAuthBusy] = createSignal(false);
     let panelEl!: HTMLDivElement;
 
-    // 挂载期自登记为工厂的 key 面板宿主——submit/submitAll 的 auth 分支
-    // 走本面板内联框；卸载摘回（卡脚钮等其它入口回落工厂默认宿主）
+    const dismissOne = () => {
+        if (confirm()) setConfirm(null);
+        else if (authBox()) setAuthBox(null);
+        else props.onClose();
+    };
+
     onMount(() => {
         props.ct.setAuthHost((retry) => setAuthBox({ key: "", run: retry }));
+        props.dismissRef?.(dismissOne);
+        queueMicrotask(() => panelEl?.focus());
     });
-    onCleanup(() => props.ct.setAuthHost(undefined));
-
-    // Esc 序：确认层在 → 先收确认层；内联 key 框在 → 收 key 框；否则收面板。
-    // capture + stopPropagation——不让 ReaderView 的全局 Esc 抢（卡优先收）。
-    onMount(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return;
-            e.stopPropagation();
-            if (confirm()) setConfirm(null);
-            else if (authBox()) setAuthBox(null);
-            else props.onClose();
-        };
-        document.addEventListener("keydown", onKey, true);
-        onCleanup(() => document.removeEventListener("keydown", onKey, true));
+    onCleanup(() => {
+        props.ct.setAuthHost(undefined);
+        props.dismissRef?.(null);
     });
-    onMount(() => queueMicrotask(() => panelEl?.focus()));
 
-    /** 可译条目集（有 arXiv id 的行——DOI-only 无 id 行不灌队只列出） */
     const items = (): RefItem[] =>
         props.entries.flatMap((entry) => {
             const id = entryArxiv(entry, props.meta);
@@ -90,8 +200,6 @@ export default function RefsPanel(props: Props) {
         return id ? taskStore.taskByArxiv(id) : undefined;
     };
 
-    /** 「翻译全部」→ preflight 一拍三桶（~2ms；不可省——bare-id 重提钉版
-        done 行会产幽灵 202 行） */
     const openConfirm = async () => {
         if (busy()) return;
         setBusy("preflight");
@@ -104,8 +212,6 @@ export default function RefsPanel(props: Props) {
         }
     };
 
-    /** 确认 CTA → 仅 new 臂串行灌队（409/200 收编照常——preflight 快照与
-        服务端判定间的竞态由 dedup 兜底吸收） */
     const runBatch = async () => {
         const b = confirm();
         if (!b || busy()) return;
@@ -119,7 +225,6 @@ export default function RefsPanel(props: Props) {
         }
     };
 
-    /** needs_auth 行/401 续跑统一内联 key 框提交 */
     const submitAuth = async () => {
         const a = authBox();
         if (!a || authBusy() || !a.key.trim()) return;
@@ -127,7 +232,6 @@ export default function RefsPanel(props: Props) {
         try {
             await a.run(a.key.trim());
             setAuthBox(null);
-            // 批 401 续跑后确认层已没必要留（续跑在工厂内重入 submitAll）
             setConfirm(null);
         } catch (e) {
             toast.err(apiErrText(e));
@@ -136,13 +240,12 @@ export default function RefsPanel(props: Props) {
         }
     };
 
-    /** needs_auth 行内「输 Key 重试」——同 task_id retry 须重带
-        X-Texlate-Key 头（settings 存 key 不解 header 源任务） */
     const rowAuth = (taskId: string) =>
         setAuthBox({
             key: "",
             run: async (apiKey) => {
                 const res = await api.retry(taskId, undefined, { apiKey });
+                taskStore.resetLive(taskId);
                 taskStore.patch(taskId, {
                     status: res.status,
                     stage: undefined,
@@ -150,7 +253,6 @@ export default function RefsPanel(props: Props) {
                     error: null,
                     progress: 0,
                 });
-                taskStore.resetLive(taskId);
             },
         });
 
@@ -160,48 +262,26 @@ export default function RefsPanel(props: Props) {
         if (entryArxiv(e, props.meta)) return { kind: "arxiv", text: "arXiv" };
         if (e.doi ?? props.meta?.(e.key)?.doi)
             return { kind: "doi", text: "DOI" };
-        return { kind: "none", text: ctText("idNone") };
+        return { kind: "none", text: t.citeTran.idNone };
     };
 
     const etaLine = (b: PreflightBuckets): string => {
         const { lo, hi } = estimateEta(b.counts.active + b.counts.fresh);
-        return ctText("waitEta", { lo: fmtEta(lo), hi: fmtEta(hi) });
+        return fmt(t.citeTran.waitEta, { lo: fmtEta(lo), hi: fmtEta(hi) });
     };
 
     return (
         <div
             ref={(el) => (panelEl = el)}
+            class="refs-panel"
             role="dialog"
             aria-modal="true"
-            aria-label={ctText("panelTitle")}
+            aria-label={t.citeTran.panelTitle}
             tabIndex={-1}
-            style={{
-                position: "fixed",
-                top: 0,
-                right: 0,
-                bottom: 0,
-                width: "min(460px, 94vw)",
-                "z-index": PANEL_Z,
-                display: "flex",
-                "flex-direction": "column",
-                background: "var(--chrome-bg, #fff)",
-                "box-shadow": "-8px 0 28px rgba(0,0,0,.18)",
-                "border-left": "1px solid var(--line,#d8d2c4)",
-                outline: "none",
-            }}
         >
-            {/* 头：标题 + 翻译全部 CTA + 关 */}
-            <div
-                style={{
-                    display: "flex",
-                    "align-items": "center",
-                    gap: "8px",
-                    padding: "10px 14px",
-                    "border-bottom": "1px solid var(--line,#d8d2c4)",
-                }}
-            >
-                <strong style={{ flex: 1, "font-size": "14px" }}>
-                    {ctText("panelTitle")}
+            <div class="refs-panel-head">
+                <strong class="refs-panel-title">
+                    {t.citeTran.panelTitle}
                 </strong>
                 <button
                     type="button"
@@ -210,45 +290,33 @@ export default function RefsPanel(props: Props) {
                     onClick={() => void openConfirm()}
                 >
                     {busy() === "preflight"
-                        ? ctText("preflightBusy")
+                        ? t.citeTran.preflightBusy
                         : busy() === "submit"
-                          ? ctText("submitBusy")
-                          : ctText("translateAll")}
+                          ? t.citeTran.submitBusy
+                          : t.citeTran.translateAll}
                 </button>
                 <button
                     type="button"
                     class="tb-btn"
-                    aria-label={ctText("close")}
+                    aria-label={t.citeTran.close}
                     onClick={() => props.onClose()}
                 >
                     ×
                 </button>
             </div>
 
-            {/* 确认弹层——三桶计数 + ETA 区间 + warn_big 警示（文案逐字 §B） */}
             <Show when={confirm()}>
                 {(b) => (
                     <div
+                        class="refs-panel-box"
                         role="alertdialog"
-                        aria-label={ctText("confirmTitle")}
-                        style={{
-                            margin: "10px 14px",
-                            padding: "12px",
-                            border: "1px solid var(--line,#d8d2c4)",
-                            "border-radius": "8px",
-                            background: "var(--paper,#fbf7ec)",
-                        }}
+                        aria-label={t.citeTran.confirmTitle}
                     >
-                        <div
-                            style={{
-                                "font-weight": 600,
-                                "margin-bottom": "6px",
-                            }}
-                        >
-                            {ctText("confirmTitle")}
+                        <div class="refs-panel-box-title">
+                            {t.citeTran.confirmTitle}
                         </div>
                         <div>
-                            {ctText("counts", {
+                            {fmt(t.citeTran.counts, {
                                 total: b().counts.total,
                                 n_new: b().counts.fresh,
                                 n_active: b().counts.active,
@@ -258,19 +326,10 @@ export default function RefsPanel(props: Props) {
                         <Show when={b().counts.fresh + b().counts.active > 0}>
                             <div class="muted">{etaLine(b())}</div>
                         </Show>
-                        <div class="muted">{ctText("hint")}</div>
+                        <div class="muted">{t.citeTran.hint}</div>
                         <Show when={b().counts.fresh > REF_WARN_BIG}>
-                            <div
-                                role="alert"
-                                style={{
-                                    "margin-top": "6px",
-                                    padding: "6px 8px",
-                                    "border-radius": "6px",
-                                    background: "var(--warn-bg,#f7e6d0)",
-                                    color: "var(--warn-fg,#7a4b12)",
-                                }}
-                            >
-                                {ctText("warnBig", {
+                            <div class="refs-panel-warn" role="alert">
+                                {fmt(t.citeTran.warnBig, {
                                     n: b().counts.fresh,
                                     lo: fmtEta(
                                         estimateEta(
@@ -287,13 +346,7 @@ export default function RefsPanel(props: Props) {
                                 })}
                             </div>
                         </Show>
-                        <div
-                            style={{
-                                "margin-top": "10px",
-                                display: "flex",
-                                gap: "8px",
-                            }}
-                        >
+                        <div class="refs-panel-actions">
                             <button
                                 type="button"
                                 class="tb-btn"
@@ -304,44 +357,32 @@ export default function RefsPanel(props: Props) {
                                 onClick={() => void runBatch()}
                             >
                                 {b().counts.fresh === 0
-                                    ? ctText("ctaAllDone")
-                                    : ctText("cta", { n: b().counts.fresh })}
+                                    ? t.citeTran.ctaAllDone
+                                    : fmt(t.citeTran.cta, {
+                                          n: b().counts.fresh,
+                                      })}
                             </button>
                             <button
                                 type="button"
                                 class="tb-btn"
                                 onClick={() => setConfirm(null)}
                             >
-                                {ctText("authCancel")}
+                                {t.citeTran.authCancel}
                             </button>
                         </div>
                     </div>
                 )}
             </Show>
 
-            {/* 内联 key 框——凭证门/401/needs_auth 三流合一 */}
             <Show when={authBox()}>
                 {(a) => (
-                    <div
-                        style={{
-                            margin: "10px 14px",
-                            padding: "12px",
-                            border: "1px solid var(--line,#d8d2c4)",
-                            "border-radius": "8px",
-                        }}
-                    >
-                        <div class="muted" style={{ "margin-bottom": "6px" }}>
-                            {ctText("toastAuth")}
-                        </div>
+                    <div class="refs-panel-box">
+                        <div class="muted">{t.citeTran.toastAuth}</div>
                         <input
                             type="password"
-                            class="tx-select"
-                            style={{
-                                width: "100%",
-                                "box-sizing": "border-box",
-                            }}
-                            placeholder={ctText("authPlaceholder")}
-                            aria-label={ctText("authPlaceholder")}
+                            class="tx-select refs-panel-input"
+                            placeholder={t.citeTran.authPlaceholder}
+                            aria-label={t.citeTran.authPlaceholder}
                             value={a().key}
                             onInput={(e) =>
                                 setAuthBox({
@@ -353,46 +394,35 @@ export default function RefsPanel(props: Props) {
                                 if (e.key === "Enter") {
                                     e.preventDefault();
                                     void submitAuth();
+                                } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    e.stopImmediatePropagation();
+                                    setAuthBox(null);
                                 }
-                                e.stopPropagation();
                             }}
                         />
-                        <div
-                            style={{
-                                "margin-top": "8px",
-                                display: "flex",
-                                gap: "8px",
-                            }}
-                        >
+                        <div class="refs-panel-actions">
                             <button
                                 type="button"
                                 class="tb-btn"
                                 disabled={authBusy() || !a().key.trim()}
                                 onClick={() => void submitAuth()}
                             >
-                                {ctText("authSubmit")}
+                                {t.citeTran.authSubmit}
                             </button>
                             <button
                                 type="button"
                                 class="tb-btn"
                                 onClick={() => setAuthBox(null)}
                             >
-                                {ctText("authCancel")}
+                                {t.citeTran.authCancel}
                             </button>
                         </div>
                     </div>
                 )}
             </Show>
 
-            {/* 条目行——label/截断正文/id 徽标/状态钮/meta 标题；
-                done|active 行渲链接 #/reader/{task_id} */}
-            <div
-                style={{
-                    flex: 1,
-                    "overflow-y": "auto",
-                    padding: "6px 14px 14px",
-                }}
-            >
+            <div class="refs-panel-list">
                 <For each={props.entries}>
                     {(e, i) => {
                         const aid = () => entryArxiv(e, props.meta);
@@ -409,40 +439,15 @@ export default function RefsPanel(props: Props) {
                         };
                         const badge = () => idBadge(e);
                         return (
-                            <div
-                                class="refs-row"
-                                style={{
-                                    display: "flex",
-                                    "align-items": "flex-start",
-                                    gap: "8px",
-                                    padding: "8px 0",
-                                    "border-bottom":
-                                        "1px solid var(--line,#ece6d8)",
-                                }}
-                            >
-                                <span
-                                    style={{
-                                        flex: "none",
-                                        "min-width": "2.4em",
-                                        "font-weight": 600,
-                                        color: "var(--muted,#8a8578)",
-                                    }}
-                                >
+                            <div class="refs-row">
+                                <span class="refs-row-label">
                                     {e.label || `[${e.order || i() + 1}]`}
                                 </span>
-                                <div style={{ flex: 1, "min-width": 0 }}>
+                                <div class="refs-row-main">
                                     <Show
                                         when={linkable()}
                                         fallback={
-                                            <div
-                                                style={{
-                                                    display: "-webkit-box",
-                                                    "-webkit-line-clamp": "2",
-                                                    "-webkit-box-orient":
-                                                        "vertical",
-                                                    overflow: "hidden",
-                                                }}
-                                            >
+                                            <div class="refs-row-text">
                                                 {e.text}
                                             </div>
                                         }
@@ -450,41 +455,20 @@ export default function RefsPanel(props: Props) {
                                         {(tid) => (
                                             <a
                                                 href={readerHashWithFrom(tid())}
-                                                style={{
-                                                    display: "-webkit-box",
-                                                    "-webkit-line-clamp": "2",
-                                                    "-webkit-box-orient":
-                                                        "vertical",
-                                                    overflow: "hidden",
-                                                    color: "inherit",
-                                                }}
+                                                class="refs-row-text"
                                             >
                                                 {e.text}
                                             </a>
                                         )}
                                     </Show>
                                     <Show when={m()?.title}>
-                                        <div
-                                            class="muted"
-                                            style={{ "font-size": "12px" }}
-                                        >
+                                        <div class="muted refs-row-meta">
                                             {m()?.title}
                                         </div>
                                     </Show>
                                 </div>
                                 <span
                                     class={`refs-id refs-id-${badge().kind}`}
-                                    style={{
-                                        flex: "none",
-                                        "font-size": "11px",
-                                        padding: "1px 6px",
-                                        "border-radius": "999px",
-                                        border: "1px solid var(--line,#d8d2c4)",
-                                        color:
-                                            badge().kind === "none"
-                                                ? "var(--muted,#8a8578)"
-                                                : "inherit",
-                                    }}
                                     title={
                                         aid() ??
                                         e.doi ??
