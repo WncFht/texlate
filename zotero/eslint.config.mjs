@@ -3,20 +3,26 @@
 import zotero from "@zotero-plugin/eslint-config";
 import globals from "globals";
 
-export default zotero({
-  overrides: [
-    {
-      files: ["**/*.ts"],
-      rules: {
-        "@typescript-eslint/no-unused-vars": "off",
+export default [
+  { ignores: ["src/generated/**"] },
+  ...zotero({
+    overrides: [
+      {
+        files: ["**/*.ts"],
+        rules: {
+          "@typescript-eslint/no-unused-vars": [
+            "error",
+            { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+          ],
+        },
       },
-    },
-    {
-      // dev/ holds node-side tooling (mock server, launchers), not plugin code.
-      files: ["dev/**/*.{js,mjs,cjs}"],
-      languageOptions: {
-        globals: { ...globals.node },
+      {
+        // dev/ and test/run-unit.mjs hold node-side tooling, not plugin code.
+        files: ["dev/**/*.{js,mjs,cjs}", "test/**/*.mjs"],
+        languageOptions: {
+          globals: { ...globals.node },
+        },
       },
-    },
-  ],
-});
+    ],
+  }),
+];

@@ -15,11 +15,10 @@ import {
   NetworkError,
   TimeoutError,
   type AcceptedResponse,
-  type ChannelProbeReport,
-  type ChannelsView,
-  type FileInfo,
-  type FilesResponse,
+  type ChannelsViewResponse,
+  type FileManifestResponse,
   type HealthResponse,
+  type ProbeReport,
   type TaskSnapshot,
   type TexlateClient,
   type TexlatePrefs,
@@ -157,8 +156,8 @@ export function createClient(prefs: TexlatePrefs): TexlateClient {
     listFiles: async (taskId) =>
       // `artifacts` could be absent/null on a contract-bending response —
       // an empty map degrades to "missing" instead of a TypeError.
-      (await request<FilesResponse>("GET", `/api/files/${taskId}`)).artifacts ??
-      {},
+      (await request<FileManifestResponse>("GET", `/api/files/${taskId}`))
+        .artifacts ?? {},
 
     async downloadFile(taskId, urlKind, destPath, opts) {
       const buf = await request<ArrayBuffer>(
@@ -189,12 +188,12 @@ export function createClient(prefs: TexlatePrefs): TexlateClient {
 
     readerUrl: (taskId) => `${base}/#/reader/${taskId}`,
 
-    listChannels: () => request<ChannelsView>("GET", "/api/channels"),
+    listChannels: () => request<ChannelsViewResponse>("GET", "/api/channels"),
 
     // Probe runs real model chats server-side (stage2, ≤8 models) — far
     // slower than a plain JSON round-trip; borrow the download budget.
     probeChannel: (id) =>
-      request<ChannelProbeReport>("POST", "/api/channels/probe", {
+      request<ProbeReport>("POST", "/api/channels/probe", {
         body: JSON.stringify({ id }),
         timeoutMs: DOWNLOAD_TIMEOUT_MS,
       }),
