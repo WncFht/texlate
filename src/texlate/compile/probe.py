@@ -102,7 +102,7 @@ def _load_index() -> TlpdbIndex | None:
     from texlate.compile.ctan import TlpdbIndex  # noqa: PLC0415
 
     try:
-        return TlpdbIndex.ensure()
+        return TlpdbIndex.load()
     except Exception:  # noqa: BLE001
         return None
 

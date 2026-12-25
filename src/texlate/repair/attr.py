@@ -177,7 +177,7 @@ _UNDEF_CS_CULPRIT_RXS: tuple[re.Pattern[str], ...] = (
 
 def _undef_cs_culprit(err: LogErrorRecord) -> str | None:
     r"""``Undefined control sequence`` 的肇事 cs 名（``\\rowcolor`` 形）。"""
-    blob = "\n".join(err.ctx_block)
+    blob = "\n".join(err.ctx_after)
     for rx in _UNDEF_CS_CULPRIT_RXS:
         if m := rx.search(blob):
             return m.group(1)
@@ -370,7 +370,7 @@ class LogAttr:
         self, err: LogErrorRecord
     ) -> tuple[int, list[int]] | None:
         """单条 log 错误 → (fidx, chunk.id 列表)；不可归因 → None。"""
-        blob = err.head + "\n" + "\n".join(err.ctx_block)
+        blob = err.head + "\n" + "\n".join(err.ctx_after)
         # 基建/资源缺失错永不归译文块——修归 fixloop install/filemap/
         # toolchain 面；重译造不出 .sty/字体/图片，归了只会白烧块。
         if _bucket_rx("infra").search(blob):

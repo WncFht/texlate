@@ -198,7 +198,7 @@ def pipe_condition(  # noqa: PLR0913 -- 修复链开关面（env 缺省，显式
     （CLI ``CliSink`` 渲染；bench/测试臂 NULL 静默同重构前）。
     """
     rec: dict[str, object] = {"engine": eng_name}
-    rec["normalize"] = prepare_common(work, main_rel)
+    rec["normalize"] = prepare_common(work, main_rel).to_dict()
     sink.event("stage", {"stage": "normalize"})
     ej = env_switch(ENV_ENV_JUDGE, explicit=env_judge, default=False)
     fl = RepairPolicy.resolve(fixloop_on=fixloop_on).fixloop

@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from texlate.compile.prepare import iter_project_files, read_tex_safe
-from texlate.core.encoding import write_tex_utf8
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -81,7 +80,7 @@ class FixContext:
 
     def write(self, p: Path, text: str) -> None:
         """UTF-8 写入文本文件，同步缓存并追踪改动路径。"""
-        write_tex_utf8(p, text)
+        p.write_text(text, encoding="utf-8", newline="")
         self._text_cache[p] = text
         self.modified_files.add(p)
 
@@ -162,5 +161,4 @@ class FixOutcome:
             "advisories": self.advisories,
             "floor_restored": self.floor_restored,
             "log_excerpt": self.log_excerpt,
-            "res": self.res,
         }

@@ -319,6 +319,7 @@ def _finalize_tail(  # noqa: PLR0913 -- 尾段抢救与回滚上下文
     should_cancel: Callable[[], bool] | None,
     case_sink: CaseSink | None,
     project: str,
+    cond: str | None = None,
 ) -> FixOutcome:
     verdict = last_verdict
     if (last_res is None or not last_res.has_pdf) and not (
@@ -354,7 +355,10 @@ def _finalize_tail(  # noqa: PLR0913 -- 尾段抢救与回滚上下文
     )
     if case_sink is not None:
         case_sink.record(
-            outcome.to_cell_dict(), corpus_id=project, engine=ctx.engine_name
+            outcome.to_cell_dict(),
+            corpus_id=project,
+            cond=cond,
+            engine=ctx.engine_name,
         )
     return outcome
 
@@ -374,15 +378,18 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     should_cancel: Callable[[], bool] | None = None,
     on_round: Callable[[dict[str, Any]], None] | None = None,
     project: str = "",
+    corpus_id: str | None = None,
+    cond: str | None = None,
 ) -> FixOutcome:
     """运行纯 Python 编译修复循环（3 Gate + 4 Precheck + 38 Loop 规则）。"""
     _ = expect_cjk
+    proj_id = corpus_id or project
     rel = _resolve_main_rel(wdir, main_rel)
     if not rel:
         return FixOutcome(
             verdict="no_main_tex",
             engine=getattr(eng, "name", eng.family),
-            project=project,
+            project=proj_id,
         )
     ctx = FixContext(
         wdir=wdir,
@@ -445,11 +452,14 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
                 fallback_engine=gate.fallback_engine,
                 gate_fired=gate_fired,
                 started_fail=started_fail,
-                project=project,
+                project=proj_id,
             )
             if case_sink is not None:
                 case_sink.record(
-                    out.to_cell_dict(), corpus_id=project, engine=ctx.engine_name
+                    out.to_cell_dict(),
+                    corpus_id=proj_id,
+                    cond=cond,
+                    engine=ctx.engine_name,
                 )
             return out
 
@@ -506,7 +516,8 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
         compile_timeout=compile_timeout,
         should_cancel=should_cancel,
         case_sink=case_sink,
-        project=project,
+        project=proj_id,
+        cond=cond,
     )
 
 

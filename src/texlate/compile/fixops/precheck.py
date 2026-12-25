@@ -12,7 +12,7 @@ from texlate.compile.fixops.slotrev import revert_file_slots
 from texlate.compile.fixops.types import FixActionResult, FixContext, FixRule
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files
-from texlate.core.text import CJK_RE
+from texlate.core.text import CJK_RX
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -154,7 +154,7 @@ def slot_arg_revert(
     touched: list[str] = []
     for f in ctx.tex_files((".tex", ".ltx")):
         zh = ctx.read(f)
-        if not zh or CJK_RE.search(zh) is None:
+        if not zh or CJK_RX.search(zh) is None:
             continue
         try:
             rel = f.relative_to(ctx.wdir)

@@ -8,7 +8,7 @@ from texlate.compile.fixops.slotrev.holder import _holder_rxs
 from texlate.compile.fixops.slotrev.ident import _BROADCAST_KINDS, _is_ident
 from texlate.compile.fixops.slotrev.table import _SLOTREV_EXTRA_RXS
 from texlate.compile.mask import visible_tex
-from texlate.core.text import CJK_RE
+from texlate.core.text import CJK_RX
 
 if TYPE_CHECKING:
     import re
@@ -38,7 +38,7 @@ def _edits_for_kind(
         return [
             (zs, ze, sval)
             for (_, _, sval), (zs, ze, zval) in zip(s_hits, z_hits, strict=True)
-            if CJK_RE.search(zval) is not None and _is_ident(sval, kind)
+            if CJK_RX.search(zval) is not None and _is_ident(sval, kind)
         ]
     if kind not in _BROADCAST_KINDS:
         return []
@@ -46,12 +46,12 @@ def _edits_for_kind(
     if len(uniq) != 1:
         return []
     only = next(iter(uniq))
-    return [(zs, ze, only) for zs, ze, zval in z_hits if CJK_RE.search(zval) is not None]
+    return [(zs, ze, only) for zs, ze, zval in z_hits if CJK_RX.search(zval) is not None]
 
 
 def revert_file_slots(src: str, zh: str) -> tuple[str, int]:
     """对照源文 ``src`` 复原 ``zh`` 中被误译为 CJK 的机位实参。"""
-    if CJK_RE.search(zh) is None:
+    if CJK_RX.search(zh) is None:
         return zh, 0
     rxs = list(_SLOTREV_EXTRA_RXS) + list(_holder_rxs(src))
     edits: list[tuple[int, int, str]] = []

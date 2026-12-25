@@ -10,9 +10,11 @@ from __future__ import annotations
 import shutil
 from typing import TYPE_CHECKING
 
+from texlate.compile.engine import engine_for
 from texlate.compile.judge import (
     log_died_mid_doc,
 )
+from texlate.core.texlog import parse_comp_log
 from texlate.latex.reconstruct import (
     reconstruct,
     seq_mark_issues,
@@ -90,10 +92,12 @@ class _CompileEn:
                     "原文编译中途死亡，en.pdf 为截断残件（fixloop 未救回）",
                 )
         else:
+            fe = parse_comp_log(res).first_error
+            err_msg = (fe.head if fe is not None else "") or res.stdout_tail[:120]
             self._warning(
                 ctx,
                 "en_compile",
-                f"原文编译未出 pdf（{res.log.first_error or res.stdout_tail[:120]}）",
+                f"原文编译未出 pdf（{err_msg}）",
             )
 
     def _en_mark_inject(self, ctx: TaskCtx, work: Path) -> None:
@@ -106,6 +110,7 @@ class _CompileEn:
         marks_on = _seq_marks_on(ctx.options())
         if not marks_on or not ctx.scans:
             return
+        mark_style = engine_for(ctx.engine_name or "hjfy-pdflatex").mark_style
         seq0 = 0
         n_marked = 0
         for rel, res in ctx.scans.items():
@@ -114,7 +119,13 @@ class _CompileEn:
             if not res.chunks:
                 continue
             try:
-                out = reconstruct(res, None, mark_seq0=cur0, mark_moving=True)
+                out = reconstruct(
+                    res,
+                    None,
+                    mark_seq0=cur0,
+                    mark_moving=True,
+                    mark_style=mark_style,
+                )
             except Exception as e:  # noqa: BLE001 -- 注锚失败=原样编译
                 self._log(ctx, f"seqmarks-en {rel} 注锚异常({e})——原样编译")
                 continue

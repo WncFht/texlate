@@ -26,6 +26,8 @@ from typing import Final
 
 from texlate.compile._docseams import _splice_before_document
 from texlate.compile.engine.base import AnchorStyle, EngineFamily, _TeXLiveBase
+from texlate.compile.engine.xelatex import InjectRejectError
+from texlate.compile.latex209 import upgrade_209
 from texlate.compile.mask import apply_edits, visible_tex
 from texlate.compile.prepare import (
     PS_GRAPHIC_SUFFIXES,
@@ -397,9 +399,18 @@ class HjfyPdflatexEngine(_TeXLiveBase):
             "eps_preconvert": self.preconvert_eps_ps(root),
             "xetex_driver_rewritten": self._replace_xetex_driver(root),
         }
+        main_path = root / main
+        text = read_tex_safe(main_path)
+        if text is not None:
+            up_text, up_info = upgrade_209(text, root=root)
+            if up_info.get("status") == "reject":
+                raise InjectRejectError(str(up_info.get("reason") or "latex209_reject"))
+            if up_info.get("status") == "converted" and up_text != text:
+                with contextlib.suppress(OSError):
+                    main_path.write_text(up_text, encoding="utf-8", newline="")
+                    text = up_text
+                info["upgrade209"] = up_info
         if expect_cjk:
-            main_path = root / main
-            text = read_tex_safe(main_path)
             if (
                 text is not None
                 and _ZH_SENTINEL not in text
