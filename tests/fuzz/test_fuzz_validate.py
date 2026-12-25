@@ -1,4 +1,4 @@
-"""validate/rules+cst 对抗性性质 fuzz。
+"""validate/rules 对抗性性质 fuzz。
 
 rules ``validate_pair`` 侧（oracle 全部独立代码路径）：
 
@@ -17,18 +17,8 @@ rules ``validate_pair`` 侧（oracle 全部独立代码路径）：
 - key/brace/math/env/cs_names/item_glue/macro/echo/length 逐规则独立
   oracle 交叉验证；bare_cs/ph_in_cs/dangerous_cs 存在性谓词。
 
-cst ``TsValidator`` 侧（全离线——fake proc + monkeypatch 传输层，不依赖 node）：
-
-- ``TsBaseline``/``TsResult`` dict round-trip 与 ``verdict_ok`` 契约；
-- ``_one`` 按 id 配对丢弃迟到/错序/重复行，EOF 哨兵即死，非 JSON → CstError；
-- ``validate_batch`` 非零退出/行数不符/非 JSON/spawn 失败 → CstError；
-- ``available()`` = node + worker.js + 双 npm 依赖的三因子合取；
-- ``_pump`` 恒投 ``None`` 哨兵；``open``/``close`` 幂等；``_drain_lines``
-  清滞留；``sign``/``validate`` 请求记录成形正确；
-- env 覆盖优先级：参数 > ``TEXLATE_*`` env > 默认/PATH。
-
-logattr ``parse_log*``/``report.aggregate`` 面 + cst schema 残余钉 + rules 残余钉
-已切块至同族 ``test_fuzz_validate_logattr.py``（共用 ``_SOUP`` 汤表，单向导入）。
+logattr ``parse_log*`` 面 + rules 残余钉已切块至同族
+``test_fuzz_validate_logattr.py``（共用 ``_SOUP`` 汤表，单向导入）。
 """
 
 from __future__ import annotations

@@ -117,20 +117,56 @@ class TestStateStore:
     def test_truncated_trailing_line_recovers_prior_chunks(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """崩溃截断末行只 warn 跳过，不隔离整文件，已完块 100% 保留。"""
+        """崩溃截断末行只 warn 跳过，不隔离整文件；续跑 record 新块不粘连残行。"""
         store = st.StateStore(tmp_path)
         store.start(2)
         store.record(st.ChunkRecord(chunk_id="c1", source="s1", translation="t1"))
         p = tmp_path / "state.jsonl"
         with p.open("a", encoding="utf-8") as fh:
-            fh.write('{"type":"chunk","record":{"chunk_id":"c2","sou')  # 模拟半行崩溃
+            fh.write(
+                '{"type":"chunk","record":{"chunk_id":"c2","sou'
+            )  # 模拟半行崩溃（无 \n）
         with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
-            completed, recs = st.StateStore(tmp_path).load()
+            resumed = st.StateStore(tmp_path)
+            completed, recs = resumed.load()
         assert completed == {"c1"}
         assert recs["c1"].translation == "t1"
         assert p.exists()  # 未被隔离
         assert list(tmp_path.glob("state-invalid-*.jsonl")) == []
         assert any("skipped" in r.message for r in caplog.records)
+
+        # 续跑继续写 c2 后重载：必须先补换行再写，不能粘进残行导致 c2 丢失
+        resumed.record(st.ChunkRecord(chunk_id="c2", source="s2", translation="t2"))
+        completed2, recs2 = st.StateStore(tmp_path).load()
+        assert completed2 == {"c1", "c2"}
+        assert recs2["c1"].translation == "t1"
+        assert recs2["c2"].translation == "t2"
+
+    def test_truncated_mid_utf8_trailing_line_recovers_and_resumes(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """末行截断在多字节 UTF-8 序列中间：逐行解码只跳过坏行，不隔离整档且续跑可读回。"""
+        store = st.StateStore(tmp_path)
+        store.start(2)
+        store.record(st.ChunkRecord(chunk_id="c1", source="s1", translation="译文1"))
+        p = tmp_path / "state.jsonl"
+        # "中" = b"\xe4\xb8\xad" —— 故意截在 2 字节处且无换行
+        with p.open("ab") as fh:
+            fh.write(
+                b'{"type":"chunk","record":{"chunk_id":"c2","translation":"\xe4\xb8'
+            )
+        with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
+            resumed = st.StateStore(tmp_path)
+            completed, recs = resumed.load()
+        assert completed == {"c1"}
+        assert recs["c1"].translation == "译文1"
+        assert p.exists()
+        assert list(tmp_path.glob("state-invalid-*.jsonl")) == []
+
+        resumed.record(st.ChunkRecord(chunk_id="c2", source="s2", translation="译文2"))
+        completed2, recs2 = st.StateStore(tmp_path).load()
+        assert completed2 == {"c1", "c2"}
+        assert recs2["c2"].translation == "译文2"
 
     def test_clean_run_no_errors_report(self, tmp_path: Path) -> None:
         """零 error 的干净跑不落独立 ``errors_report.json``。"""

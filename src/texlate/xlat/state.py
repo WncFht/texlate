@@ -81,18 +81,31 @@ def atomic_json(path: Path, obj: object) -> None:
 
 
 def _append_jsonl_batch(path: Path, rows: Iterable[dict[str, Any]]) -> None:
-    """单次追加多行 JSONL（0600 建档 + flock 串行化，O(batch) 零重写）。"""
+    r"""单次追加多行 JSONL（0600 建档 + flock 串行化，O(batch) 零重写）。
+
+    若旧文件因崩溃截断在行中（末字节非 ``\n``），先补写换行再追加，
+    避免新记录粘连进残行导致续跑数据丢失。
+    """
     payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     if not payload:
         return
+    data = payload.encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+    with os.fdopen(fd, "a+b") as fh:
         if fcntl is not None:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         try:
-            fh.write(payload)
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            prefix = b""
+            if size > 0:
+                fh.seek(size - 1)
+                if fh.read(1) != b"\n":
+                    prefix = b"\n"
+                fh.seek(0, os.SEEK_END)
+            fh.write(prefix + data)
             fh.flush()
         finally:
             if fcntl is not None:
@@ -302,8 +315,8 @@ class StateStore:
         if not path.exists():
             return set(), {}
         try:
-            raw = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError) as e:
+            raw_bytes = path.read_bytes()
+        except OSError as e:
             _quarantine(path, "state %s corrupted (%s) → quarantined as %s", path, e)
             return set(), {}
 
@@ -317,8 +330,14 @@ class StateStore:
         valid_lines = 0
         bad_lines = 0
 
-        for idx, ln in enumerate(raw.splitlines(), start=1):
-            if not ln.strip():
+        for idx, raw_ln in enumerate(raw_bytes.splitlines(), start=1):
+            if not raw_ln.strip():
+                continue
+            try:
+                ln = raw_ln.decode("utf-8")
+            except UnicodeDecodeError as e:
+                bad_lines += 1
+                log.warning("state %s line %d skipped (%s)", path, idx, e)
                 continue
             try:
                 obj = json.loads(ln)

@@ -9,8 +9,8 @@ Cells (two disjoint item families pinned by ``item["stage"]``):
   pick → subprocess parse (30s isolation — SIGALRM is banned in worker
   threads and kernel's process executor is unpicklable, G8) → chunk
   window [min_len,max_len] → per (chunk, level∈{ph,raw}) clean + c01–c10
-  corruption cases → per-case rules ``validate_pair`` (+cst TsValidator when
-  node/tree-sitter present) → compact verdict rows via ctx.emit_case.
+  corruption cases → per-case rules ``validate_pair`` → compact verdict
+  rows via ctx.emit_case.
 - ``vb_probes`` — single synthetic cell (``__probes__``): the 14
   adversarial PROBES assertions vs validate_pair.
 
@@ -41,7 +41,7 @@ Full src/zh case text is written to ``rundir.derived()/validbench-cases/
 拆分：实现体按职域拆进同包私有叶 —— ``validbench.pseudo`` (VOCAB 词表 +
 构造性伪译文/rehydrate), ``validbench.corrupt`` (c01–c10 破坏算子 +
 CORRUPTIONS), ``validbench.cases`` (root pick + 30s 子进程解析 +
-_gen_paper_cases), ``validbench.judge`` (_rules_one + cst 常驻 daemon 三件套),
+_gen_paper_cases), ``validbench.judge`` (_rules_one),
 ``validbench.probes`` (PROBES + _probe_eval), ``validbench.main``
 (items/select/_vb_run/_vb_probes/spec 装配)。本文件是 PEP 562 惰性门面
 (同 ``kernel.vault``/``kernel.importer`` 形制) —— 平名经 ``_LEAF_EXPORTS``
