@@ -110,7 +110,9 @@ def repair_chain(  # noqa: PLR0913 -- 修复链开关面穿透 + 三级阶梯直
 
     if logfix and not pre_reject:
         sink.event("stage", {"stage": "logfix"})
-        logfix_rep, res, logfix_tail = logfix_job(job, run, res, logfix_max_chunks)
+        logfix_rep, res, logfix_tail = logfix_job(
+            job, run, res, logfix_max_chunks, expect_cjk=expect_cjk
+        )
         rec["logfix"] = logfix_rep
         if logfix_tail is not None:
             rec.update(logfix_tail)

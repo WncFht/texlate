@@ -950,3 +950,136 @@ class TestStreamRescue:
         with pytest.raises(cl.LengthTruncatedError):
             asyncio.run(c.chat("m1", _MSGS))
         assert len(_REQS) == 2  # noqa: PLR2004
+
+
+class TestReasoningEffortDialects:
+    """Bug 4B 回归：``ChatOptions.reasoning_effort`` 三方言各自翻译，Anthropic 隔离不发裸键。"""
+
+    def test_responses_emits_reasoning_object(self) -> None:
+        c = _client(
+            _recording(lambda _r: json_resp(_RESPONSES_OK)), dialect="responses"
+        )
+        asyncio.run(
+            c.chat("m1", _MSGS, options=cl.ChatOptions(reasoning_effort="high"))
+        )
+        body = json.loads(_REQS[0].content)
+        assert body["reasoning"] == {"effort": "high"}
+        assert "reasoning_effort" not in body
+
+    def test_openai_emits_reasoning_effort_field(self) -> None:
+        c = _client(_recording(lambda _r: json_resp(chat_payload())), dialect="openai")
+        asyncio.run(
+            c.chat("m1", _MSGS, options=cl.ChatOptions(reasoning_effort="medium"))
+        )
+        body = json.loads(_REQS[0].content)
+        assert body["reasoning_effort"] == "medium"
+        assert "reasoning" not in body
+
+    def test_anthropic_isolates_reasoning_effort(self) -> None:
+        anthro_ok = {
+            "model": "claude-x",
+            "type": "message",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "译"}],
+            "usage": {"input_tokens": 5, "output_tokens": 3},
+        }
+        c = _client(
+            _recording(lambda _r: json_resp(anthro_ok)),
+            base_url="https://api.anthropic.com",
+            dialect="anthropic",
+        )
+        asyncio.run(
+            c.chat("claude-x", _MSGS, options=cl.ChatOptions(reasoning_effort="high"))
+        )
+        body = json.loads(_REQS[0].content)
+        assert "reasoning" not in body
+        assert "reasoning_effort" not in body
+
+    def test_gateway_translator_and_autogloss_do_not_leak_reasoning_to_anthropic(
+        self,
+    ) -> None:
+        from texlate.xlat import autogloss as ag  # noqa: PLC0415
+        from texlate.xlat.pipeline.translator import GatewayTranslator  # noqa: PLC0415
+
+        anthro_text = {
+            "model": "claude-x",
+            "type": "message",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": '[{"src":"LLM","tgt":"大模型"}]'}],
+            "usage": {"input_tokens": 5, "output_tokens": 3},
+        }
+        c = _client(
+            _recording(lambda _r: json_resp(anthro_text)),
+            base_url="https://api.anthropic.com",
+            dialect="anthropic",
+        )
+        gt = GatewayTranslator(c, "claude-x", reasoning_effort="high")
+        out = asyncio.run(
+            gt.translate(system="sys", user="hi", temperature=0.1, max_tokens=128)
+        )
+        assert "大模型" in out
+        terms = asyncio.run(
+            ag.extract_terms(
+                ["LLM systems"], c, model="claude-x", reasoning_effort="high"
+            )
+        )
+        assert terms == {"LLM": "大模型"}
+        assert len(_REQS) == 2  # noqa: PLR2004
+        for req in _REQS:
+            body = json.loads(req.content)
+            assert "reasoning" not in body
+            assert "reasoning_effort" not in body
+
+
+class TestScopePoolBackoffRelease:
+    """Bug 4A 回归：429 backoff sleep 期间释放 ``_scope_pool`` 槽位，不饿死同池健康请求。"""
+
+    def test_backoff_sleep_releases_scope_slot(self) -> None:
+        from texlate.xlat.pipeline.translator import GatewayTranslator  # noqa: PLC0415
+        from texlate.xlat.retry import RetryPolicy  # noqa: PLC0415
+
+        events: list[str] = []
+        attempts = {"slow": 0}
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            body = json.loads(req.content)
+            tag = body["messages"][-1]["content"]
+            if tag == "slow":
+                attempts["slow"] += 1
+                if attempts["slow"] == 1:
+                    events.append("slow_429")
+                    return json_resp(
+                        {"error": {"message": "rate", "retry_after": 0.15}},
+                        status=429,
+                    )
+                events.append("slow_ok")
+                return json_resp(chat_payload("慢成"))
+            events.append("fast_ok")
+            return json_resp(chat_payload("快成"))
+
+        c = _client(handler, base_url="http://pool.test", dialect="openai")
+        policy = RetryPolicy(
+            max_tries=2, base_delay=0.05, rate_limit_floor=0.15, max_delay=0.3
+        )
+        limits = (("ch:test-backoff-release", 1),)
+        t_slow = GatewayTranslator(c, "m1", policy=policy, limits=limits)
+        t_fast = GatewayTranslator(c, "m1", policy=policy, limits=limits)
+
+        async def run_both() -> tuple[str, str]:
+            task1 = asyncio.create_task(
+                t_slow.translate(
+                    system="s", user="slow", temperature=0.1, max_tokens=64
+                )
+            )
+            await asyncio.sleep(0.02)
+            task2 = asyncio.create_task(
+                t_fast.translate(
+                    system="s", user="fast", temperature=0.1, max_tokens=64
+                )
+            )
+            return await asyncio.gather(task1, task2)
+
+        r1, r2 = asyncio.run(run_both())
+        assert (r1, r2) == ("慢成", "快成")
+        # 关键断言：fast 在 slow 退避 sleep 期间拿到槽位并完成，早于 slow 二次尝试
+        assert events == ["slow_429", "fast_ok", "slow_ok"]

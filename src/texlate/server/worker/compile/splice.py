@@ -24,6 +24,7 @@ from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
     reconstruct,
     seq_mark_issues,
+    splice_emit_issues,
     strip_seq_marks,
 )
 from texlate.pipecore import (
@@ -141,7 +142,7 @@ def _delivered_map(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
 class _CompileSplice:
     """zh 工程物化 mixin：译文 splice + ctex 注入 + zh-src.zip 登记。"""
 
-    def _build_zh(self, ctx: TaskCtx) -> None:
+    def _build_zh(self, ctx: TaskCtx) -> None:  # noqa: C901 -- 逐文件 reconstruct + 三哨兵 + ctex 注入 + zip 物化平铺
         """回写 zh 工程：按 chunks 表译文 splice + ctex 注入 + zip 登记。"""
         self._abort_if_cancelled(ctx)
         if (ctx.zh_dir / ".splice-done").is_file():
@@ -182,6 +183,10 @@ class _CompileSplice:
                 out = strip_seq_marks(out)
             if notes := paired_slot_diff(res.vtex, out, rel):
                 self._log(ctx, f"slotdiff {rel}: {'; '.join(notes)}")
+            if emit_notes := splice_emit_issues(res.vtex, out, by_int, rel):
+                msg = f"splice_emit {rel}: {'; '.join(emit_notes)}"
+                self._log(ctx, msg)
+                self._warning(ctx, "splice_emit", msg)
             (ctx.zh_dir / rel).write_text(out, encoding="utf-8", newline="")
             ctx.leftover_ph += len(PH_RX.findall(out))
             n_files += 1

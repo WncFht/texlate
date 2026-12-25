@@ -1360,7 +1360,7 @@ class TestOptionsGate:
         assert json.loads(row["config_json"])["concurrency"] == 16  # noqa: PLR2004
 
     def test_reserved_keys_stripped(self, client: TestClient) -> None:
-        """reuse_hit 等系统键入参即摘——options_json 审计面不可伪造。"""
+        """reuse_hit/served_by/reasoning_effort 等系统键入参即摘——审计面不可伪造。"""
         tid = mk_api_task(
             client,
             ARXIV,
@@ -1370,6 +1370,8 @@ class TestOptionsGate:
                 "engine_resolved": "xelatex",
                 "route_engines": ["xelatex"],
                 "arxiv_categories": ["cs.FAKE"],
+                "served_by": {"fake@http://evil": 99},
+                "reasoning_effort": "high",
                 "prefer": "fresh",
             },
         )
@@ -1381,9 +1383,25 @@ class TestOptionsGate:
             "engine_resolved",
             "route_engines",
             "arxiv_categories",
+            "served_by",
+            "reasoning_effort",
         ):
             assert k not in opts
         assert opts["prefer"] == "fresh"  # 用户合法键不误伤
+
+        # 服务端落库后，snapshot.options 镜像摘除 served_by / reasoning_effort
+        store = client.app.state.store
+
+        async def seed_internal() -> None:
+            opts_saved = json.loads(row["options_json"])
+            opts_saved["served_by"] = {"m@http://x": 1}
+            opts_saved["reasoning_effort"] = "medium"
+            store.update_fields(tid, options_json=json.dumps(opts_saved))
+
+        client.portal.call(seed_internal)
+        snap = client.get(f"/api/task/{tid}").json()
+        assert "served_by" not in snap["options"]
+        assert "reasoning_effort" not in snap["options"]
 
     def test_stripped_reuse_hit_no_pack_422(self, client: TestClient) -> None:
         """注入 reuse_hit 被摘 → share_pack 走到产物检查（artifacts 码区分分支）。"""

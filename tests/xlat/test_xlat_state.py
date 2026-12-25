@@ -1,4 +1,4 @@
-"""state：原子落盘 / state.json schema / 续跑 round-trip / 缓存键与隔离。"""
+"""state：原子落盘 / append-only state.jsonl / 续跑 round-trip / 崩溃截断恢复 / 缓存键与隔离。"""
 
 import json
 import logging
@@ -11,6 +11,14 @@ import pytest
 from texlate.xlat import state as st
 
 _PRIVATE_MODE = 0o600
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    return [
+        json.loads(ln)
+        for ln in path.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
 
 
 class TestAtomicJson:
@@ -63,15 +71,26 @@ class TestStateStore:
         )
         store.finish()
 
-        data = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
-        assert data["version"] == st.STATE_VERSION
-        assert data["meta"]["model"] == "m"
-        assert data["meta"]["total_chunks"] == 2  # noqa: PLR2004 -- schema 断言
-        assert data["meta"]["finished_at"]
-        assert data["completed"] == ["c1", "c2"]
-        assert len(data["results"]) == 2  # noqa: PLR2004 -- schema 断言
-        assert data["errors_report"][0]["chunk_id"] == "c2"
+        p = tmp_path / "state.jsonl"
+        assert p.exists()
+        assert not (tmp_path / "state.json").exists()
+        if sys.platform != "win32":
+            assert stat.S_IMODE(p.stat().st_mode) == _PRIVATE_MODE
+
+        rows = _read_jsonl(p)
+        assert rows[0]["type"] == "meta"
+        assert rows[0]["version"] == st.STATE_VERSION
+        assert rows[0]["model"] == "m"
+        assert rows[0]["total_chunks"] == 2  # noqa: PLR2004 -- schema 断言
+        assert [r["record"]["chunk_id"] for r in rows if r["type"] == "chunk"] == [
+            "c1",
+            "c2",
+        ]
+        assert rows[-1]["type"] == "finish"
+        assert rows[-1]["finished_at"]
         assert (tmp_path / "errors_report.json").exists()
+        errs = json.loads((tmp_path / "errors_report.json").read_text(encoding="utf-8"))
+        assert errs[0]["chunk_id"] == "c2"
 
         # 续跑：新实例同目录 → completed/results 回来
         store2 = st.StateStore(tmp_path)
@@ -82,28 +101,56 @@ class TestStateStore:
         assert recs["c2"].skipped
         assert recs["c2"].skip_reason == "boom"
 
+    def test_append_only_preserves_inode_no_rewrite(self, tmp_path: Path) -> None:
+        """record() 纯追加写入（同 inode，只增不重写），消除 O(N^2) 写放大。"""
+        store = st.StateStore(tmp_path)
+        store.start(3)
+        p = tmp_path / "state.jsonl"
+        ino0 = p.stat().st_ino
+        size0 = p.stat().st_size
+        for i in range(3):
+            store.record(st.ChunkRecord(chunk_id=f"c{i}", source="s", translation="t"))
+            assert p.stat().st_ino == ino0
+            assert p.stat().st_size > size0
+            size0 = p.stat().st_size
+
+    def test_truncated_trailing_line_recovers_prior_chunks(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """崩溃截断末行只 warn 跳过，不隔离整文件，已完块 100% 保留。"""
+        store = st.StateStore(tmp_path)
+        store.start(2)
+        store.record(st.ChunkRecord(chunk_id="c1", source="s1", translation="t1"))
+        p = tmp_path / "state.jsonl"
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write('{"type":"chunk","record":{"chunk_id":"c2","sou')  # 模拟半行崩溃
+        with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
+            completed, recs = st.StateStore(tmp_path).load()
+        assert completed == {"c1"}
+        assert recs["c1"].translation == "t1"
+        assert p.exists()  # 未被隔离
+        assert list(tmp_path.glob("state-invalid-*.jsonl")) == []
+        assert any("skipped" in r.message for r in caplog.records)
+
     def test_clean_run_no_errors_report(self, tmp_path: Path) -> None:
-        """零 error 的干净跑不落独立 ``errors_report.json``（``flush`` 的
-        ``if self._errors`` 门另一半）——state.json 内键仍在但为空表。"""
+        """零 error 的干净跑不落独立 ``errors_report.json``。"""
         store = st.StateStore(tmp_path)
         store.start(1)
         store.record(st.ChunkRecord(chunk_id="c1", source="s", translation="t"))
         store.finish()
         assert not (tmp_path / "errors_report.json").exists()
-        data = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
-        assert data["errors_report"] == []
 
     def test_corrupt_state_restarts(self, tmp_path: Path) -> None:
-        p = tmp_path / "state.json"
-        p.write_text("{not json", encoding="utf-8")
+        p = tmp_path / "state.jsonl"
+        p.write_text("{not json\n", encoding="utf-8")
         completed, recs = st.StateStore(tmp_path).load()
         assert completed == set()
         assert recs == {}
-        # 与 load_cache 同口径：损坏文件改名隔离留诊断现场
+        # 与 load_cache 同口径：全档无有效行时改名隔离留诊断现场
         assert not p.exists()
-        quarantined = list(tmp_path.glob("state-invalid-*.json"))
+        quarantined = list(tmp_path.glob("state-invalid-*.jsonl"))
         assert len(quarantined) == 1
-        assert quarantined[0].read_text(encoding="utf-8") == "{not json"
+        assert quarantined[0].read_text(encoding="utf-8") == "{not json\n"
 
     def test_version_mismatch_warns_and_proceeds(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -113,10 +160,13 @@ class TestStateStore:
         store.start(1)
         store.record(st.ChunkRecord(chunk_id="c1", source="s", translation="t"))
         store.finish()
-        p = tmp_path / "state.json"
-        data = json.loads(p.read_text(encoding="utf-8"))
-        data["version"] = "9.9"
-        p.write_text(json.dumps(data), encoding="utf-8")
+        p = tmp_path / "state.jsonl"
+        rows = _read_jsonl(p)
+        rows[0]["version"] = "9.9"
+        p.write_text(
+            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+            encoding="utf-8",
+        )
         with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
             completed, recs = st.StateStore(tmp_path).load()
         assert completed == {"c1"}
@@ -125,24 +175,24 @@ class TestStateStore:
         assert any("9.9" in r.message for r in caplog.records)
 
     def test_malformed_state_quarantined(self, tmp_path: Path) -> None:
-        """JSON 合法但顶层非 dict（手改/串文件）——曾 ``data.get`` 炸 AttributeError。"""
-        p = tmp_path / "state.json"
-        p.write_text(json.dumps(["not", "a", "dict"]), encoding="utf-8")
+        """JSON 合法但非 dict 行（全档零有效行）→ 隔离回空。"""
+        p = tmp_path / "state.jsonl"
+        p.write_text(json.dumps(["not", "a", "dict"]) + "\n", encoding="utf-8")
         completed, recs = st.StateStore(tmp_path).load()
         assert completed == set()
         assert recs == {}
         assert not p.exists()
-        assert len(list(tmp_path.glob("state-invalid-*.json"))) == 1
+        assert len(list(tmp_path.glob("state-invalid-*.jsonl"))) == 1
 
     def test_deep_state_quarantined(self, tmp_path: Path) -> None:
         """超深嵌套 JSON → RecursionError（非 JSONDecodeError）同样走隔离。"""
-        p = tmp_path / "state.json"
-        p.write_text("[" * 50000 + "]" * 50000, encoding="utf-8")
+        p = tmp_path / "state.jsonl"
+        p.write_text("[" * 50000 + "]" * 50000 + "\n", encoding="utf-8")
         completed, recs = st.StateStore(tmp_path).load()
         assert completed == set()
         assert recs == {}
         assert not p.exists()
-        assert len(list(tmp_path.glob("state-invalid-*.json"))) == 1
+        assert len(list(tmp_path.glob("state-invalid-*.jsonl"))) == 1
 
     def test_save_maps(self, tmp_path: Path) -> None:
         store = st.StateStore(tmp_path)
@@ -159,12 +209,15 @@ class TestStateStore:
         store = st.StateStore(tmp_path, save_every=2)
         store.start(2)
         store.record(st.ChunkRecord(chunk_id="c1", source="s", translation="t"))
-        # 未到 save_every——state.json 里是 start() 时的空 completed
-        data = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
-        assert data["completed"] == []
+        # 未到 save_every——state.jsonl 里只有 start() 写的 meta 行
+        rows = _read_jsonl(tmp_path / "state.jsonl")
+        assert [r["type"] for r in rows] == ["meta"]
         store.record(st.ChunkRecord(chunk_id="c2", source="s", translation="t"))
-        data = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
-        assert data["completed"] == ["c1", "c2"]
+        rows = _read_jsonl(tmp_path / "state.jsonl")
+        assert [r["record"]["chunk_id"] for r in rows if r["type"] == "chunk"] == [
+            "c1",
+            "c2",
+        ]
 
 
 class TestCache:

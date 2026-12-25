@@ -985,41 +985,36 @@ def test_fuzz_state_record_load_roundtrip(tmp_path: Path) -> None:
 
 
 def test_fuzz_state_load_never_raises(tmp_path: Path) -> None:
-    """state.json 字节/结构级变异：``load`` 只回 ``(set, dict)`` 绝不抛——
-    字段级类型脏（``test_state_load_malformed_fields_quarantine``）同样
-    走隔离回空。"""
+    """state.jsonl 字节/结构级变异：``load`` 只回 ``(set, dict)`` 绝不抛。"""
     rng = fuzz_rng(20261016)
-    base = {
-        "version": "1.0",
-        "meta": {"total_chunks": 2},
-        "completed": ["c0", "c9"],
-        "results": [
-            {
+    base_rows = [
+        {"type": "meta", "version": "1.0", "total_chunks": 2},
+        {
+            "type": "chunk",
+            "record": {
                 "chunk_id": "c0",
                 "source": "s",
                 "translation": "t",
                 "status": "ok",
             },
-            {"chunk_id": "c9", "source": "s9"},
-        ],
-        "errors_report": [],
-    }
+        },
+        {"type": "chunk", "record": {"chunk_id": "c9", "source": "s9"}},
+    ]
     for i in range(300):
         d = tmp_path / f"c{i}"
         d.mkdir()
-        p = d / "state.json"
+        p = d / "state.jsonl"
         r = rng.random()
         if r < _P_ST_GARBAGE:
-            # ASCII 垃圾必可解码——非 UTF-8 分支由 test_state_load_non_utf8_quarantines
-            # 回归钉（load 漏 catch 已修，原 xfail 拆为普通断言）
             p.write_bytes(bytes(rng.randrange(128) for _ in range(rng.randint(0, 200))))
         elif r < _P_ST_SCALAR:
-            p.write_text(json.dumps(rng.choice([[], "x", 42, None])))
+            p.write_text(json.dumps(rng.choice([[], "x", 42, None])) + "\n")
         else:
-            doc = json.loads(json.dumps(base))
-            k = rng.choice(["completed", "results", "errors_report", "meta", "version"])
-            doc[k] = rng.choice([None, [], {}, "x", 7, [None, {"x": 1}]])
-            p.write_text(json.dumps(doc))
+            rows = json.loads(json.dumps(base_rows))
+            target = rng.choice(rows)
+            k = rng.choice(["type", "record", "total_chunks", "version", "error"])
+            target[k] = rng.choice([None, [], {}, "x", 7, [None, {"x": 1}]])
+            p.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
         completed, recs = StateStore(d).load()
         assert isinstance(completed, set)
         assert all(isinstance(v.chunk_id, str) for v in recs.values())
@@ -1029,7 +1024,7 @@ def test_state_load_non_utf8_quarantines(tmp_path: Path) -> None:
     """回归钉：非 UTF-8 state/cache 文件隔离回空而非抛。"""
     d1 = tmp_path / "state"
     d1.mkdir()
-    (d1 / "state.json").write_bytes(b"\xff\xfe\x00garbage")
+    (d1 / "state.jsonl").write_bytes(b"\xff\xfe\x00garbage")
     assert StateStore(d1).load() == (set(), {})
     p2 = tmp_path / "cache-k.json"
     p2.write_bytes(b"\x80\x81not-utf8")
@@ -1039,23 +1034,19 @@ def test_state_load_non_utf8_quarantines(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "doc",
     [
-        {"meta": "x"},  # 真值非 dict → meta.get 崩（现隔离）
-        {"meta": 7},
-        {"meta": [1]},
-        {"completed": 7},  # 真值非可迭代 → set() 崩（现隔离）
-        {"completed": [{"x": 1}]},  # 成员不可哈希 → set() 崩（现隔离）
-        {"results": 7},  # 真值非可迭代 → for 崩（现隔离）
-        {"errors_report": 7},  # list() 崩（现隔离）
-        {"meta": {"total_chunks": "x"}},  # int() 崩（现隔离）
+        {"type": "meta", "total_chunks": "x"},
+        {"type": "chunk", "record": "not-a-dict"},
+        {"type": "chunk", "record": {"source": "missing-id"}},
+        {"type": "unknown_kind"},
     ],
 )
 def test_state_load_malformed_fields_quarantine(
     tmp_path: Path, doc: dict[str, Any]
 ) -> None:
-    """回归钉：字段级类型脏隔离回 ``(set(), {})`` 而非抛。"""
+    """回归钉：全档字段级类型脏隔离回 ``(set(), {})`` 而非抛。"""
     d = tmp_path / "s"
     d.mkdir()
-    (d / "state.json").write_text(json.dumps(doc), encoding="utf-8")
+    (d / "state.jsonl").write_text(json.dumps(doc) + "\n", encoding="utf-8")
     assert StateStore(d).load() == (set(), {})
 
 

@@ -186,7 +186,7 @@ class _PerCallTranslator:
         self._channel_id = channel_id
         self._limits = limits
         self._reasoning_effort = reasoning_effort
-        self._auto_glossary_fn = auto_glossary_fn
+        self.auto_glossary_fn = auto_glossary_fn
         self._sink = sink
         self._pool: LoopClientPool[ChatClient] = LoopClientPool(
             self._make_client, label="per-call"
@@ -230,7 +230,7 @@ class _PerCallTranslator:
             channel_id=self._channel_id,
             limits=self._limits,
             reasoning_effort=self._reasoning_effort,
-            auto_glossary_fn=self._auto_glossary_fn,
+            auto_glossary_fn=self.auto_glossary_fn,
         )
         try:
             return await primary.translate(

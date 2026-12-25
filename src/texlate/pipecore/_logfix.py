@@ -83,6 +83,8 @@ def logfix_job(
     run: TreeRun,
     res: CompRes,
     cap: int,
+    *,
+    expect_cjk: bool = True,
 ) -> tuple[dict, CompRes, dict | None]:
     """Logfix 回灌一轮（e2e 口径）→ (logfix 报告，最新 CompRes, 新尾段或 None)——原 e2e ``_logfix``。
 
@@ -90,9 +92,10 @@ def logfix_job(
     ``e2e.engine_for`` monkeypatch 缝）并把末态 Verdict 换回 tail dict
     报告形。重译走 ``run.drive``——翻译期 loop 复用（``TreeRun.loop``
     令牌，client 池不跨 loop）。``job.sink`` 透传 ``logfix``——
-    CLI 臂收 done 实况帧。错误契约与 ``precheck_job``/``fixloop_job``
-    同件：崩不传播，落 ``({'enabled': True, 'error': ...}, 入参 res,
-    None)``——修复臂崩不毁主报告，调用方不必再包 try。
+    CLI 臂收 done 实况帧。``expect_cjk`` 透传 ``_compile_judge_job``，
+    0-chunk 工程不再因硬编码 ``True`` 假阳。错误契约与 ``precheck_job``/
+    ``fixloop_job`` 同件：崩不传播，落 ``({'enabled': True, 'error': ...},
+    入参 res, None)``——修复臂崩不毁主报告，调用方不必再包 try。
     """
     try:
         rep, last_res, v = logfix(
@@ -102,7 +105,7 @@ def logfix_job(
             res,
             cap,
             retranslate=lambda r, h, c: run.drive(retranslate_hits(r, h, c)),
-            recompile=lambda: _compile_judge_job(job, expect_cjk=True),
+            recompile=lambda: _compile_judge_job(job, expect_cjk=expect_cjk),
             sink=job.sink,
         )
     except Exception as e:  # noqa: BLE001 -- 修复臂崩不毁主报告

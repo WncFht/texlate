@@ -334,6 +334,8 @@ _RESERVED_OPTION_KEYS = frozenset(
         "share",
         "mock_run",
         "no_seg_cache",
+        "served_by",
+        "reasoning_effort",
     }
 )
 

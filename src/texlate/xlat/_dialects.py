@@ -51,11 +51,12 @@ class ChatResult:
 
 @dataclass(frozen=True)
 class ChatOptions:
-    """一次 chat 调用的可选参数包（None 字段不写进请求体）。"""
+    """一次 chat 调用的可选参数包（None/空串字段不写进请求体）。"""
 
     temperature: float | None = None
     max_tokens: int | None = None
     response_format: dict[str, str] | None = None
+    reasoning_effort: str = ""
     extra: dict[str, Any] | None = None
 
 
@@ -123,6 +124,8 @@ def _openai_body(
         body["max_tokens"] = options.max_tokens
     if options.response_format is not None:
         body["response_format"] = options.response_format
+    if options.reasoning_effort:
+        body["reasoning_effort"] = options.reasoning_effort
     if stream:
         body["stream"] = True
         # 末帧 usage 是流式唯一的记账来源——``chat`` 流式兜底臂靠它回填
@@ -241,6 +244,8 @@ def _anthropic_body(
         body["temperature"] = options.temperature
     if stream:
         body["stream"] = True
+    # Anthropic /v1/messages 不接受顶层 reasoning / reasoning_effort（发裸键会 400）——
+    # options.reasoning_effort 在此方言刻意隔离忽略；options.extra 仍原样透传。
     if options.extra:
         body.update(options.extra)
     return body
@@ -366,6 +371,8 @@ def _responses_body(
         body["max_output_tokens"] = options.max_tokens
     if options.response_format is not None:
         body["text"] = {"format": options.response_format}
+    if options.reasoning_effort:
+        body["reasoning"] = {"effort": options.reasoning_effort}
     if stream:
         body["stream"] = True
     if options.extra:

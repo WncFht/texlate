@@ -33,6 +33,23 @@ def test_legacy_latin_fonts(tmp_path: Path) -> None:
     assert "texgyretermes-regular.otf" in out
 
 
+@pytest.mark.parametrize("engine", ["pdflatex", "hjfy-pdflatex", "lualatex"])
+def test_legacy_latin_fonts_gated_by_engine(tmp_path: Path, engine: str) -> None:
+    """Bug 7 回归：非 xelatex/tectonic 引擎不注入 fontspec/TU 拉丁字体替换块。"""
+    tex = (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "{\\fontfamily{ptm}\\selectfont hello}\n"
+        "\\end{document}\n"
+    )
+    (tmp_path / "main.tex").write_text(tex)
+    stats = normalize_project(tmp_path, engine)
+    out = (tmp_path / "main.tex").read_text()
+    assert "texlate-ptm" not in out
+    assert "NFSSFamily" not in out
+    assert "legacy_latin_files" not in stats
+
+
 def test_legacy_latin_fonts_no_dangling_rewrite(tmp_path: Path) -> None:
     r"""``\documentclass`` 无 ``{...}`` 实参的文件进不了注入循环——
 

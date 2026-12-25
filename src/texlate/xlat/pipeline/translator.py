@@ -77,11 +77,18 @@ class _ScopePool:
         sems = [
             self._sem(loop, scope, int(cap)) for scope, cap in scopes if cap and cap > 0
         ]
-        for sem in sems:
-            await sem.acquire()
+        acquired: list[asyncio.Semaphore] = []
+        try:
+            for sem in sems:
+                await sem.acquire()
+                acquired.append(sem)
+        except BaseException:
+            for sem in reversed(acquired):
+                sem.release()
+            raise
 
         def _release() -> None:
-            for sem in sems:
+            for sem in reversed(acquired):
                 sem.release()
 
         return _release
@@ -121,8 +128,8 @@ class GatewayTranslator:
 
     ``channel_id`` 是路由归属性——渠道级冷却落戳/切臂归因的键，空串 =
     非渠道路径（header/env 直配）。``limits`` 是 ``(scope, cap)`` 元组
-    序列（global → channel → model 定序），每次 ``translate`` 全量
-    acquire——重试期持锁不放（重试仍占一个并发位）。
+    序列（global → channel → model 定序），仅在单次 HTTP attempt 内
+    acquire——退避 sleep 期间释放并发槽，避免 429 风暴饿死同池请求。
     """
 
     def __init__(  # noqa: PLR0913 -- client/model + policy/chain/limit/effort 独立旋钮
@@ -153,16 +160,11 @@ class GatewayTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None,
     ) -> ChatOptions:
-        extra = (
-            {"reasoning": {"effort": self.reasoning_effort}}
-            if self.reasoning_effort
-            else None
-        )
         return ChatOptions(
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
-            extra=extra,
+            reasoning_effort=self.reasoning_effort,
         )
 
     async def translate(
@@ -181,40 +183,40 @@ class GatewayTranslator:
         ]
 
         async def _go() -> str:
+            release = await _scope_pool.acquire(self.limits)
             try:
-                r = await self.client.chat(
-                    self.model,
-                    messages,
-                    options=self._options(
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        response_format=response_format,
-                    ),
-                )
-            except ChatError as e:
-                retryable_length = (
-                    e.retryable
-                    and isinstance(e, LengthTruncatedError)
-                    and max_tokens < LENGTH_RETRY_MAX_TOKENS
-                )
-                if not retryable_length:
-                    raise
-                r = await self.client.chat(
-                    self.model,
-                    messages,
-                    options=self._options(
-                        temperature=temperature,
-                        max_tokens=LENGTH_RETRY_MAX_TOKENS,
-                        response_format=response_format,
-                    ),
-                )
-            return _C0_RX.sub("", r.content)
+                try:
+                    r = await self.client.chat(
+                        self.model,
+                        messages,
+                        options=self._options(
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            response_format=response_format,
+                        ),
+                    )
+                except ChatError as e:
+                    retryable_length = (
+                        e.retryable
+                        and isinstance(e, LengthTruncatedError)
+                        and max_tokens < LENGTH_RETRY_MAX_TOKENS
+                    )
+                    if not retryable_length:
+                        raise
+                    r = await self.client.chat(
+                        self.model,
+                        messages,
+                        options=self._options(
+                            temperature=temperature,
+                            max_tokens=LENGTH_RETRY_MAX_TOKENS,
+                            response_format=response_format,
+                        ),
+                    )
+                return _C0_RX.sub("", r.content)
+            finally:
+                release()
 
-        release = await _scope_pool.acquire(self.limits)
-        try:
-            return await call_with_backoff(_go, policy=self.policy)
-        finally:
-            release()
+        return await call_with_backoff(_go, policy=self.policy)
 
     async def aclose(self) -> None:
         """关自持 ``ChatClient``——须在消费侧存活 loop 内 await（幂等）。

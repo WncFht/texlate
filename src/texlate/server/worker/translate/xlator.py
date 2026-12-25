@@ -23,7 +23,11 @@ from texlate.server.settings import (
     server_mode,
     validate_model,
 )
-from texlate.server.worker._common import _FallbackTranslator, _PerCallTranslator
+from texlate.server.worker._common import (
+    _FallbackTranslator,
+    _PerCallTranslator,
+    opt_bool,
+)
 from texlate.textutil.osutil import translator_mode
 from texlate.xlat.client import (
     DEFAULT_MODEL,
@@ -35,7 +39,7 @@ from texlate.xlat.client import (
 from texlate.xlat.pipeline import GatewayTranslator, MockTranslator
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from texlate.server.store import Store
@@ -290,6 +294,50 @@ class _TranslateXlator:
             f"（{type(e).__name__} status={e.status}）→ {to.model}@{to_url}",
         )
 
+    def _ephemeral_auto_glossary_fn(
+        self,
+        ctx: TaskCtx,
+        *,
+        sink: Callable[[UsageRecord], None],
+        model: str,
+        reasoning_effort: str = "",
+    ) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
+        """ephemeral-loop 消费面的惰性 ``auto_glossary_fn``——按需建/关短命 ``ChatClient``。
+
+        不提前绑定 event loop（``export/common.py`` 在 ``to_thread`` 的独立
+        ``asyncio.run`` 里运行），仅在真正触发抽取时于当前 running loop 内
+        构造 ``ChatClient`` 并在退出时 ``aclose()``；结果写入
+        ``ctx.memo["autogloss_terms"]`` 防 resume 重复抽取。
+        """
+        if not opt_bool(ctx.options(), "auto_glossary", lambda: False):
+            return None
+        base_url = ctx.secrets.base_url
+        api_key = ctx.secrets.api_key
+        dialect = ctx.secrets.dialect
+        memo = ctx.memo
+
+        async def _fn(texts: list[str]) -> dict[str, str]:
+            from texlate.xlat.autogloss import (  # noqa: PLC0415 -- 可选件惰载
+                extract_terms,
+            )
+
+            if "autogloss_terms" not in memo:
+                async with ChatClient(
+                    base_url,
+                    api_key,
+                    usage_sink=sink,
+                    dialect=dialect,
+                ) as tmp_client:
+                    memo["autogloss_terms"] = await extract_terms(
+                        texts,
+                        tmp_client,
+                        model=model,
+                        reasoning_effort=reasoning_effort,
+                    )
+            return memo["autogloss_terms"]
+
+        return _fn
+
     def _resolve_translator(
         self,
         ctx: TaskCtx,
@@ -337,6 +385,7 @@ class _TranslateXlator:
                 gcap = self._global_cap()
                 limits = self._scope_limits(ch, ch_entry, model, gcap)
                 if sink is not None:
+                    effort = self._reasoning_effort(ch_entry)
                     tr = _PerCallTranslator(
                         ctx.secrets.base_url,
                         ctx.secrets.api_key,
@@ -346,9 +395,12 @@ class _TranslateXlator:
                         dialect=ctx.secrets.dialect,
                         channel_id=cid,
                         limits=limits,
-                        reasoning_effort=self._reasoning_effort(ch_entry),
-                        auto_glossary_fn=self._auto_glossary_fn(
-                            ctx, [client] if (client := locals().get("client")) else []
+                        reasoning_effort=effort,
+                        auto_glossary_fn=self._ephemeral_auto_glossary_fn(
+                            ctx,
+                            sink=sink,
+                            model=model,
+                            reasoning_effort=effort,
                         ),
                     )
                 else:

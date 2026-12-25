@@ -193,9 +193,10 @@ def normalize_project(root: Path, engine: str, main: str | None = None) -> dict:
     stats.update(_transcode_support_files(root, encodings))
     if encodings:
         stats["encodings"] = encodings
-    latin = prepare_legacy_latin_fonts(root)
-    if latin:
-        stats["legacy_latin_files"] = latin
+    if engine in ("xelatex", "tectonic"):
+        latin = prepare_legacy_latin_fonts(root)
+        if latin:
+            stats["legacy_latin_files"] = latin
     if main:
         rebased = rebase_project_paths(root, main)
         if rebased:

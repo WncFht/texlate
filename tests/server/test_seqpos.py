@@ -650,3 +650,82 @@ class TestEndToEnd:
             tmp_path, {"chunks": [{"seq": 0, "en": "x", "zh": "y"}]}
         )
         assert got is None
+
+
+class TestFontCacheConcurrency:
+    """Bug 1 回归：并发 ``_font_cache_ctx()`` 不竞争写穿 ``Font.from_font_resource`` 且退出即释放。"""
+
+    def test_concurrent_font_cache_no_clobber_or_leak(self, tmp_path: Path) -> None:
+        import threading  # noqa: PLC0415
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+        from pypdf._font import Font  # noqa: PLC0415
+
+        from texlate.server.seqpos import stream as stream_mod  # noqa: PLC0415
+
+        pdf = _mk_pdf(tmp_path / "c.pdf", [[(72, 700, "Hello concurrent font cache")]])
+        with stream_mod._font_cache_ctx():  # noqa: SLF001
+            installed = Font.__dict__["from_font_resource"]
+
+        barrier = threading.Barrier(4)
+        seen_ids: list[int] = []
+        lock = threading.Lock()
+
+        def worker() -> None:
+            with stream_mod._font_cache_ctx():  # noqa: SLF001
+                cache_obj = stream_mod._FONT_CACHE_VAR.get()  # noqa: SLF001
+                assert cache_obj is not None
+                with lock:
+                    seen_ids.append(id(cache_obj))
+                barrier.wait()
+                stream, _bounds, _marks = stream_mod._char_stream_pypdf(pdf)  # noqa: SLF001
+                assert "helloconcurrentfontcache" in stream
+                assert Font.__dict__["from_font_resource"] is installed
+            assert stream_mod._FONT_CACHE_VAR.get() is None  # noqa: SLF001
+
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(worker) for _ in range(4)]
+            for f in futs:
+                f.result()
+
+        assert len(set(seen_ids)) == 4  # noqa: PLR2004 -- 每线程独占 cache dict
+        assert Font.__dict__["from_font_resource"] is installed
+        assert stream_mod._FONT_CACHE_VAR.get() is None  # noqa: SLF001
+
+
+class TestBdcTagStrict:
+    """Bug 2 回归：``_bdc_seq`` 与两处 ``vob`` 严格校验首参 ``/TLXC``，忽略外来 MCID>=50000。"""
+
+    def test_bdc_seq_rejects_foreign_tag(self) -> None:
+        from texlate.server.seqpos.stream import _bdc_seq  # noqa: PLC0415
+
+        assert _bdc_seq(["/TLXC", {"/MCID": 50000}]) == 0
+        assert _bdc_seq(["/TLXC", {"/MCID": 50042}]) == 42  # noqa: PLR2004
+        assert _bdc_seq(["/P", {"/MCID": 50000}]) == -1
+        assert _bdc_seq(["/Span", {"/MCID": 50099}]) == -1
+        assert _bdc_seq(["/TLXC", {"/MCID": 49999}]) == -1
+        assert _bdc_seq(["/TLXC"]) == -1
+
+    def test_foreign_mcid_ignored_in_pypdf_and_marks_layer(
+        self, tmp_path: Path
+    ) -> None:
+        from texlate.server.seqpos import stream as stream_mod  # noqa: PLC0415
+
+        pdf = _write_pdf(
+            tmp_path / "foreign.pdf",
+            [
+                [
+                    "BT /F1 10 Tf 1 0 0 1 72 720 Tm /P << /MCID 50007 >> BDC (ForeignTag) Tj 0 0 Td EMC ET",
+                    "BT /F1 10 Tf 1 0 0 1 72 680 Tm /TLXC << /MCID 50003 >> BDC (RealAnchor) Tj 0 0 Td EMC ET",
+                ]
+            ],
+        )
+        _s, _b, marks_pypdf = stream_mod._char_stream_pypdf(  # noqa: SLF001
+            pdf, collect_marks=True
+        )
+        assert 7 not in marks_pypdf  # noqa: PLR2004
+        assert 3 in marks_pypdf  # noqa: PLR2004
+
+        marks_layer = stream_mod._marks_layer(pdf, [(612.0, 792.0)])  # noqa: SLF001
+        assert 7 not in marks_layer  # noqa: PLR2004
+        assert 3 in marks_layer  # noqa: PLR2004

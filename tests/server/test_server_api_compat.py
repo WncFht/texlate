@@ -155,6 +155,26 @@ class TestRetryEngineWipe:
         client.portal.call(inspect)
         assert not (tdir / "base").exists()
 
+    def test_retry_engine_auto_keeps_chunks(
+        self, client: TestClient, tmp_path: Path
+    ) -> None:
+        """Bug 5 回归：retry 传 ``engine='auto'`` 不清盘（无论是否已落 engine_resolved）。"""
+        store = client.app.state.store
+        for resolved in ("tectonic", None):
+            tid, tdir = self._seed(client, store, tmp_path, engine_resolved=resolved)
+            r = client.post(
+                f"/api/task/{tid}/retry", json={"options": {"engine": "auto"}}
+            )
+            assert r.status_code == HTTPStatus.ACCEPTED, r.text
+
+            async def inspect(tid: str = tid) -> None:
+                assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
+                assert store.file_record(tid, "zh_pdf") is not None
+
+            client.portal.call(inspect)
+            assert (tdir / "zh.pdf").is_file()
+            assert (tdir / "base").is_dir()
+
 
 class TestArxivStatusCompat:
     """``GET /api/arxivStatus/{id}`` → hjfy ``{status, info}`` 词汇面。"""

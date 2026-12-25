@@ -1,10 +1,9 @@
 """断点续跑 state + 段级缓存（docs/spec/translate.md）。
 
-- `state.json` 五表之一：每块完成原子重写 `{version, meta{model,
-  pipeline_version, total_chunks, started_at, finished_at}, completed[],
-  results[], errors_report[]}`；其余四表 `chunks_map/placeholders_map/
-  glossary(term_dict)/errors_report` 由 `StateStore` 一并管理——重建器只读
-  map 表，不依赖内存态。
+- `state.jsonl` 五表之一：纯 append-only JSONL（`meta` / `chunk` / `finish`
+  三类行），每块 O(1) 追加写盘彻底消除全表重写 $O(N^2)$ 写放大；崩溃截断
+  末行时只 warn 跳过该行，已完块 100% 保留；其余四表 `chunks_map/
+  placeholders_map/glossary(term_dict)/errors_report` 由 `StateStore` 一并管理。
 - `atomic_json`：tmp+rename+0600（tmp 名带 uuid 防同路径并发写撞）。
 - 缓存双层键（照 texglot §3 教科书结构）：
     段级 `sha256(source + role + 失效标签 + masked/protected 快照)`——
@@ -28,6 +27,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from texlate.textutil import utc_now
+
+try:
+    import fcntl
+except ImportError:  # 无 fcntl 平台（win 等）→ 追加写退化为无锁
+    fcntl = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -74,6 +78,25 @@ def atomic_json(path: Path, obj: object) -> None:
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
+
+
+def _append_jsonl_batch(path: Path, rows: Iterable[dict[str, Any]]) -> None:
+    """单次追加多行 JSONL（0600 建档 + flock 串行化，O(batch) 零重写）。"""
+    payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    if not payload:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            fh.write(payload)
+            fh.flush()
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def _quarantine(path: Path, why: str, *args: object) -> None:
@@ -226,15 +249,15 @@ class ChunkRecord:
 
 
 class StateStore:
-    """`output/{paper}/` 五表 + state.json + 段级缓存的统一落盘口。
+    """`output/{paper}/` 五表 + append-only `state.jsonl` + 段级缓存的统一落盘口。
 
-    - `record(rec)`：completed+results 追加并原子重写 state.json（逐块落盘）。
+    - `record(rec)`：completed+results 追加，按 `save_every` 以 O(1) 追加行写入 `state.jsonl`。
     - `save_maps(chunks_map, placeholders_map, glossary)`：物化期一次写三表。
-    - `load()`：续跑读 state → (completed 集合，results 表)。
+    - `load()`：续跑逐行回放 `state.jsonl` → (completed 集合，results 表)；崩溃截断行仅跳过不丢整档。
     - 缓存：`cache_path(file_key)` → `load_cache`/`save_cache`。
     """
 
-    STATE_FILE = "state.json"
+    STATE_FILE = "state.jsonl"
     CHUNKS_MAP = "chunks_map.json"
     PLACEHOLDERS_MAP = "placeholders_map.json"
     GLOSSARY_FILE = "term_dict.json"
@@ -248,126 +271,183 @@ class StateStore:
         pipeline_version: str = "",
         save_every: int = 1,
     ) -> None:
-        """`outdir` 为 output/{paper}/ 目录；`save_every` 控制落盘频率（≥1）。"""
+        """`outdir` 为 output/{paper}/ 目录；`save_every` 控制追加批量（≥1）。"""
         self.outdir = Path(outdir)
         self.model = model
         self.pipeline_version = pipeline_version
-        #: 每完成 `save_every` 块落一次盘（默认逐块——spec 原文；大文档可调大摊薄 O(n²) IO）
+        #: 每完成 `save_every` 块追加刷盘一次（默认逐块 O(1) 追加）
         self.save_every = max(1, save_every)
         self._completed: dict[str, None] = {}  # dict 当有序 set——重试块不重复登记
         self._results: list[dict[str, Any]] = []
         self._errors: list[dict[str, Any]] = []
+        self._pending: list[dict[str, Any]] = []
         self._started_at = utc_now()
         self._finished_at: str | None = None
         self._total_chunks = 0
         self._dirty = 0
 
-    # ------------------------------------------------------------ state.json
+    # ------------------------------------------------------------ state.jsonl
 
     def state_path(self) -> Path:
-        """state.json 路径。"""
+        """state.jsonl 路径。"""
         return self.outdir / self.STATE_FILE
 
-    def load(self) -> tuple[set[str], dict[str, ChunkRecord]]:
-        """续跑加载 → (completed 集合，chunk_id→ChunkRecord)。文件损坏从头来。"""
+    def load(self) -> tuple[set[str], dict[str, ChunkRecord]]:  # noqa: C901, PLR0912, PLR0915 -- 逐行回放 + 单行容错与整档隔离
+        """续跑加载 → (completed 集合，chunk_id→ChunkRecord)。
+
+        逐行解析 ``state.jsonl``：单行崩溃截断/畸形仅 warn 跳过，不丢已完块；
+        若全文件零有效行且存在损坏行（或非 UTF-8 字节），改名隔离回空。
+        """
         path = self.state_path()
         if not path.exists():
             return set(), {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError, RecursionError) as e:
-            # 与 load_cache 同口径：隔离留诊断现场，不覆盖不删除
+            raw = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError) as e:
             _quarantine(path, "state %s corrupted (%s) → quarantined as %s", path, e)
             return set(), {}
-        if not isinstance(data, dict):
-            _quarantine(
-                path,
-                "state %s malformed (top-level %s) → quarantined as %s",
-                path,
-                type(data).__name__,
-            )
-            return set(), {}
-        if data.get("version") != STATE_VERSION:
-            # warn-and-proceed：字段级容错本就逐条隔离坏记录，版本差只提示
-            log.warning(
-                "state %s version %r ≠ %r — 按当前格式尽力解析",
-                path,
-                data.get("version"),
-                STATE_VERSION,
-            )
-        try:
-            completed_raw = dict.fromkeys(data.get("completed") or [])
-            results_raw = list(data.get("results") or [])
-            errors_raw = list(data.get("errors_report") or [])
-            meta = data.get("meta") or {}
-            # meta 非 dict 时 .get 抛 AttributeError——同属字段级脏，一并隔离
-            started_at = meta.get("started_at")
-            total_chunks = int(meta.get("total_chunks") or 0)
-            completed = set(completed_raw)
-            results: dict[str, ChunkRecord] = {}
-            for r in results_raw:
+
+        completed_raw: dict[str, None] = {}
+        results_map: dict[str, ChunkRecord] = {}
+        results_raw: list[dict[str, Any]] = []
+        errors_raw: list[dict[str, Any]] = []
+        started_at = self._started_at
+        finished_at = self._finished_at
+        total_chunks = self._total_chunks
+        valid_lines = 0
+        bad_lines = 0
+
+        for idx, ln in enumerate(raw.splitlines(), start=1):
+            if not ln.strip():
+                continue
+            try:
+                obj = json.loads(ln)
+            except (json.JSONDecodeError, RecursionError) as e:
+                bad_lines += 1
+                log.warning("state %s line %d skipped (%s)", path, idx, e)
+                continue
+            if not isinstance(obj, dict):
+                bad_lines += 1
+                log.warning(
+                    "state %s line %d malformed (got %s)",
+                    path,
+                    idx,
+                    type(obj).__name__,
+                )
+                continue
+            kind = obj.get("type")
+            if kind == "meta":
+                ver = obj.get("version")
+                if ver is not None and ver != STATE_VERSION:
+                    log.warning(
+                        "state %s version %r ≠ %r — 按当前格式尽力解析",
+                        path,
+                        ver,
+                        STATE_VERSION,
+                    )
+                tc = obj.get("total_chunks")
+                if tc is not None:
+                    try:
+                        total_chunks = int(tc)
+                    except (TypeError, ValueError):
+                        bad_lines += 1
+                        log.warning("state %s line %d bad total_chunks", path, idx)
+                        continue
+                if isinstance(obj.get("started_at"), str):
+                    started_at = obj["started_at"]
+                valid_lines += 1
+            elif kind == "chunk":
+                rec_raw = obj.get("record")
+                if not isinstance(rec_raw, dict):
+                    bad_lines += 1
+                    log.warning("state %s line %d bad record", path, idx)
+                    continue
                 try:
-                    rec = ChunkRecord.from_dict(r)
+                    rec = ChunkRecord.from_dict(rec_raw)
                 except (KeyError, TypeError, ValueError) as e:
+                    bad_lines += 1
                     log.warning("state record skipped: %s", e)
                     continue
-                results[rec.chunk_id] = rec
-        except (TypeError, ValueError, AttributeError) as e:
-            # 字段级类型脏同属损坏——与 top-level 非 dict 同口径隔离回空
-            _quarantine(path, "state %s malformed (%s) → quarantined as %s", path, e)
+                completed_raw[rec.chunk_id] = None
+                results_map[rec.chunk_id] = rec
+                results_raw.append(rec_raw)
+                err = obj.get("error")
+                if isinstance(err, dict):
+                    errors_raw.append(err)
+                valid_lines += 1
+            elif kind == "finish":
+                if isinstance(obj.get("finished_at"), str):
+                    finished_at = obj["finished_at"]
+                valid_lines += 1
+            else:
+                bad_lines += 1
+                log.warning("state %s line %d unknown type %r", path, idx, kind)
+
+        if valid_lines == 0 and bad_lines > 0:
+            _quarantine(
+                path,
+                "state %s corrupted (%d bad lines, 0 valid) → quarantined as %s",
+                path,
+                bad_lines,
+            )
             return set(), {}
+
         self._completed = completed_raw
         self._results = results_raw
         self._errors = errors_raw
-        self._started_at = started_at or self._started_at
+        self._started_at = started_at
+        self._finished_at = finished_at
         self._total_chunks = total_chunks
-        return completed, results
+        return set(completed_raw), results_map
 
     def start(self, total_chunks: int) -> None:
-        """开跑登记。"""
+        """开跑登记：追加 ``meta`` 头行。"""
         self._total_chunks = total_chunks
         self._started_at = utc_now()
+        self._pending.append(
+            {
+                "type": "meta",
+                "version": STATE_VERSION,
+                "model": self.model,
+                "pipeline_version": self.pipeline_version,
+                "total_chunks": self._total_chunks,
+                "started_at": self._started_at,
+            }
+        )
         self.flush()
 
     def record(self, rec: ChunkRecord, *, error: dict[str, Any] | None = None) -> None:
-        """完成一块：completed+results 追加，按 save_every 原子落盘。
+        """完成一块：completed+results 追加，按 save_every 以 O(1) 追加行落盘。
 
         续跑重试会让同一 chunk_id 二次经过——completed 按 key 去重
-        （results 仍各记一条，留重试审计痕迹，load() 后者覆盖前者）。
+        （jsonl 仍各追加一条，留重试审计痕迹，load() 后者覆盖前者）。
         """
         self._completed[rec.chunk_id] = None
-        self._results.append(rec.as_dict())
+        row = rec.as_dict()
+        self._results.append(row)
+        entry: dict[str, Any] = {"type": "chunk", "record": row}
         if error is not None:
-            self._errors.append({"chunk_id": rec.chunk_id, **error})
+            err_row = {"chunk_id": rec.chunk_id, **error}
+            self._errors.append(err_row)
+            entry["error"] = err_row
+        self._pending.append(entry)
         self._dirty += 1
         if self._dirty >= self.save_every:
             self.flush()
 
     def finish(self) -> None:
-        """收尾：finished_at + 强制落盘。"""
+        """收尾：追加 ``finish`` 尾行并刷盘；有错误时落 ``errors_report.json``。"""
         self._finished_at = utc_now()
+        self._pending.append({"type": "finish", "finished_at": self._finished_at})
         self.flush()
-
-    def flush(self) -> None:
-        """原子重写 state.json。"""
-        atomic_json(
-            self.state_path(),
-            {
-                "version": STATE_VERSION,
-                "meta": {
-                    "model": self.model,
-                    "pipeline_version": self.pipeline_version,
-                    "total_chunks": self._total_chunks,
-                    "started_at": self._started_at,
-                    "finished_at": self._finished_at,
-                },
-                "completed": list(self._completed),
-                "results": self._results,
-                "errors_report": self._errors,
-            },
-        )
         if self._errors:
             atomic_json(self.outdir / self.ERRORS_FILE, self._errors)
+
+    def flush(self) -> None:
+        """将待写行追加写入 ``state.jsonl``（不重写历史行）。"""
+        if self._pending:
+            _append_jsonl_batch(self.state_path(), self._pending)
+            self._pending.clear()
         self._dirty = 0
 
     # ------------------------------------------------------------ 其余四表

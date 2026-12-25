@@ -226,14 +226,13 @@ async def _ask(
 ) -> ChatResult:
     """单批一次抽取调用（prompt 组装 + chat）；重试由调用方 ``call_with_backoff`` 包。"""
     prompt = PROMPT_TEMPLATE.replace("{text_to_process}", batch)
-    extra = {"reasoning": {"effort": reasoning_effort}} if reasoning_effort else None
     return await client.chat(
         model,
         [{"role": "user", "content": prompt}],
         options=ChatOptions(
             temperature=EXTRACT_TEMPERATURE,
             max_tokens=EXTRACT_MAX_TOKENS,
-            extra=extra,
+            reasoning_effort=reasoning_effort,
         ),
     )
 

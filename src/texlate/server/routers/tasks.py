@@ -361,8 +361,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         engine_req = (
             str(body_opts.get("engine") or "") if isinstance(body_opts, dict) else ""
         )
-        engine_stale = bool(engine_req) and engine_req != str(
-            opts.get("engine_resolved") or ""
+        engine_stale = (
+            bool(engine_req)
+            and engine_req != "auto"
+            and engine_req != str(opts.get("engine_resolved") or "")
         )
         # 原子守卫先行——抢到 queued 前不做任何破坏清理。双发 retry 时后者
         # 在此 409 出局，不再抹掉 worker 已重插的 chunks / 覆盖 options（B3）

@@ -16,10 +16,14 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import logging
 import re
+import threading
 import unicodedata
 from typing import TYPE_CHECKING
+
+from texlate.latex.reconstruct.mark import SEQ_MARK_BASE, SEQ_MARK_TAG
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -41,6 +45,23 @@ _GUTTER_MIN_W = 10
 _GUTTER_MIN_SIDE = 4
 #: BDC 操作数个数（tag + properties）
 _BDC_ARGC = 2
+#: TLXC BDC 标记名（PDF NameObject 字符串化形态）
+_SEQ_MARK_NAME = f"/{SEQ_MARK_TAG}"
+
+
+def _bdc_seq(args: list[object]) -> int:
+    """BDC 操作数 → seq（首参非 ``/TLXC`` 或无有效 MCID → ``-1``）。"""
+    if len(args) < _BDC_ARGC or str(args[0]) != _SEQ_MARK_NAME:
+        return -1
+    prop = args[1]
+    d = prop.get_object() if hasattr(prop, "get_object") else prop
+    mcid = d.get("/MCID") if hasattr(d, "get") else None
+    try:
+        seq = int(mcid) - SEQ_MARK_BASE  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return -1
+    return seq if seq >= 0 else -1
+
 
 #: 与前端 ``copylatex.ts texStrip`` 同形——LaTeX 源 → 渲染态近似
 _TEX_STRIP = (
@@ -290,7 +311,7 @@ def _char_stream(
     return _char_stream_pypdf(path, collect_marks=collect_marks)
 
 
-def _char_stream_pypdf(  # noqa: C901, PLR0915 -- 页循环 + 双 visitor 平铺是抽取语义本体
+def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取语义本体
     path: Path, *, collect_marks: bool = False
 ) -> tuple[
     str, list[tuple[int, int, float, float, float]], dict[int, list[dict[str, Any]]]
@@ -359,15 +380,7 @@ def _char_stream_pypdf(  # noqa: C901, PLR0915 -- 页循环 + 双 visitor 平铺
                 return
             if op != b"BDC":
                 return
-            seq = -1
-            if len(args) >= _BDC_ARGC:
-                prop = args[1]
-                d = prop.get_object() if hasattr(prop, "get_object") else prop
-                mcid = d.get("/MCID") if hasattr(d, "get") else None
-                try:
-                    seq = int(mcid) - 50000  # type: ignore[arg-type]
-                except (TypeError, ValueError):
-                    seq = -1
+            seq = _bdc_seq(args)
             if seq < 0:
                 _st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
                 return
@@ -539,15 +552,7 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
                 return
             if op != b"BDC":
                 return
-            seq = -1
-            if len(args) >= _BDC_ARGC:
-                prop = args[1]
-                d = prop.get_object() if hasattr(prop, "get_object") else prop
-                mcid = d.get("/MCID") if hasattr(d, "get") else None
-                try:
-                    seq = int(mcid) - 50000  # type: ignore[arg-type]
-                except (TypeError, ValueError):
-                    seq = -1
+            seq = _bdc_seq(args)
             if seq < 0:
                 _st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
                 return
@@ -612,31 +617,54 @@ def _mark_text_geom(
             occ["text"] = "".join(text_parts)
 
 
+_FONT_CACHE_VAR: contextvars.ContextVar[dict[tuple[int, int, int], Any] | None] = (
+    contextvars.ContextVar("texlate_pypdf_font_cache", default=None)
+)
+_FONT_HOOK_LOCK = threading.Lock()
+_FONT_HOOK_INSTALLED = False
+
+
+def _install_font_cache_hook() -> None:
+    """进程级一次性安装 pypdf Font 缓存分发器（幂等、线程安全）。"""
+    global _FONT_HOOK_INSTALLED  # noqa: PLW0603 -- 进程级一次性安装哨兵
+    if _FONT_HOOK_INSTALLED:
+        return
+    with _FONT_HOOK_LOCK:
+        if _FONT_HOOK_INSTALLED:
+            return
+        from pypdf._font import Font  # noqa: PLC0415 -- 与 PdfReader 同例懒载
+
+        orig = Font.__dict__["from_font_resource"]
+        call = orig.__func__
+
+        def _ffr(cls: Any, d: Any) -> Any:  # noqa: ANN401 -- pypdf 内部型不在仓内契约
+            fcache = _FONT_CACHE_VAR.get()
+            if fcache is None:
+                return call(cls, d)
+            ref = getattr(d, "indirect_reference", None)
+            if ref is None:
+                return call(cls, d)
+            key = (id(ref.pdf), ref.idnum, ref.generation)
+            if key not in fcache:
+                fcache[key] = call(cls, d)
+            return fcache[key]
+
+        Font.from_font_resource = classmethod(_ffr)
+        _FONT_HOOK_INSTALLED = True
+
+
 @contextlib.contextmanager
 def _font_cache_ctx() -> Iterator[None]:
     """缓存 pypdf Font——extract 每页重建页内全部 Font。
 
     CJK ToUnicode CMap 10 万级逐项重解析是 ``_char_stream`` 的绝对大头
-    （profile 实证 19s/29s）。按字体间接引用 (pdf,idnum,generation)
-    跨页/跨文档缓存，extract 完即还原。
+    （profile 实证 19s/29s）。通过进程级一次性安装的分发器 +
+    ``ContextVar`` 承载每次调用独占的缓存字典：并发 ``asyncio.to_thread``
+    互不覆盖 ``Font.from_font_resource`` 类属性，退出即释放缓存无泄漏。
     """
-    from pypdf._font import Font  # noqa: PLC0415 -- 与 PdfReader 同例懒载
-
-    orig = Font.__dict__["from_font_resource"]  # classmethod 本体——还原用
-    call = orig.__func__  # 裸函数——__dict__ 取出的 classmethod 不可直接调
-    fcache: dict[tuple[int, int, int], Any] = {}
-
-    def _ffr(cls: Any, d: Any) -> Any:  # noqa: ANN401 -- pypdf 内部型不在仓内契约
-        ref = getattr(d, "indirect_reference", None)
-        if ref is None:
-            return call(cls, d)
-        key = (id(ref.pdf), ref.idnum, ref.generation)
-        if key not in fcache:
-            fcache[key] = call(cls, d)
-        return fcache[key]
-
-    Font.from_font_resource = classmethod(_ffr)
+    _install_font_cache_hook()
+    token = _FONT_CACHE_VAR.set({})
     try:
         yield
     finally:
-        Font.from_font_resource = orig
+        _FONT_CACHE_VAR.reset(token)

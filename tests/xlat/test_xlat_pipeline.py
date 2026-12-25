@@ -303,10 +303,16 @@ class TestResumeAndCache:
         outdir = tmp_path / "out"
         chunks = [big_para("c1")]
         run_pipeline(chunks, translator=pl.MockTranslator(), state=StateStore(outdir))
-        data = json.loads((outdir / "state.json").read_text(encoding="utf-8"))
-        assert data["completed"] == ["c1"]
-        assert data["results"][0]["status"] == "ok"
-        assert data["meta"]["total_chunks"] == 1
+        rows = [
+            json.loads(ln)
+            for ln in (outdir / "state.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        meta = next(r for r in rows if r["type"] == "meta")
+        chunk_rows = [r["record"] for r in rows if r["type"] == "chunk"]
+        assert meta["total_chunks"] == 1
+        assert [r["chunk_id"] for r in chunk_rows] == ["c1"]
+        assert chunk_rows[0]["status"] == "ok"
 
 
 class _SelectiveAuthTranslator(pl.MockTranslator):

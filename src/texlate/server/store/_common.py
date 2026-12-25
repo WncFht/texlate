@@ -210,6 +210,8 @@ _SNAPSHOT_OPTS_DROP = frozenset(
         "idempotency_key",
         "mock_run",
         "no_seg_cache",
+        "served_by",
+        "reasoning_effort",
     }
 )
 
