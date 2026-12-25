@@ -2,9 +2,7 @@
 
 ``_XlatSingle`` 是 ``XlatPipeline`` 的单块臂 mixin——每块经 retry 阶梯
 （corrector/slots/repair 全套修复臂）；``retranslate_chunk`` 是 logfix 回灌
-单发重译，不走阶梯。``_net_apply_fn`` 经 ``.pipeline`` 门面回取——其
-``globals()`` 晚绑定钉在门面命名空间，是 tests ``setattr(pl, _intercept_*)``
-补丁守恒的落点（docs/dev/conventions.md「已登记接缝」）。
+单发重译，不走阶梯，直连 ``xlat.validate.apply_veto`` 兜底。
 """
 
 from __future__ import annotations
@@ -14,8 +12,6 @@ import logging
 from typing import TYPE_CHECKING
 
 from texlate.xlat import placeholders, prompts
-from texlate.xlat.intercept import _INTERCEPT_NETS
-from texlate.xlat.pipeline import _net_apply_fn
 from texlate.xlat.pipeline.translator import _strip_json_fence
 from texlate.xlat.pipeline.types import ChunkResult
 from texlate.xlat.retry import (
@@ -23,6 +19,7 @@ from texlate.xlat.retry import (
     bare_token_audit,
     translate_with_ladder,
 )
+from texlate.xlat.validate.veto import apply_veto
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -233,8 +230,6 @@ class _XlatSingle:
             attempts=1,
             warnings=warnings,
         )
-        # logfix 回灌同受拦截——fault 由调用方回落原文；与账本形同表晚绑定取件，
-        # 新增网在本臂不会漏挂。
-        for net in _INTERCEPT_NETS:
-            _net_apply_fn(net)(r)
+        # logfix 回灌直连 validate.apply_veto 兜底——命中降 fault 由调用方回落原文。
+        apply_veto(r)
         return r

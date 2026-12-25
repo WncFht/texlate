@@ -12,11 +12,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from texlate.validate.rules.ph import COMMENT_PH_RX
-from texlate.validate.rules.report import Issue, Severity
+from texlate.xlat.validate.ph import COMMENT_PH_RX
+from texlate.xlat.validate.report import Issue, Severity
 
 if TYPE_CHECKING:
-    from texlate.validate.rules.lex import _Ctx
+    from texlate.xlat.validate.lex import _Ctx
 
 #: 协议回显标记（repro-2410b §4b 交付守卫）：rules 反馈消息实际 emit 串 +
 #: 重试协议字面（三段式节标/``previous_validation_error`` 尾拼/

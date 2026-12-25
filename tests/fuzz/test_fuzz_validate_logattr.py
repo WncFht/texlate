@@ -26,7 +26,7 @@ from _fuzzkit import (
 from texlate.core.diagnostic import LOGATTR_REDLINE_CLASSES
 from texlate.core.text import is_cjk_cp
 from texlate.validate.logattr import LogVerdict, parse_log, parse_log_text
-from texlate.validate.rules import Issue, Severity, validate_pair
+from texlate.xlat.validate import Issue, Severity, validate_pair
 
 if TYPE_CHECKING:
     import random

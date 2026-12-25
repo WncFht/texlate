@@ -105,8 +105,8 @@ if TYPE_CHECKING:
         pseudo_translate,
         rehydrate,
     )
-    from texlate.validate import rules
-    from texlate.validate.rules import Severity, validate_pair
+    from texlate.xlat import validate as rules
+    from texlate.xlat.validate import Severity, validate_pair
 
 _LEAF_EXPORTS: dict[str, tuple[str, ...]] = {
     "cases": (
@@ -192,18 +192,18 @@ _MODULE_ATTRS = {
     "_bootstrap": "specs._bootstrap",
     "_sel": "specs._select",
     "fsutil": "kernel.fsutil",
-    "rules": "texlate.validate.rules",
+    "rules": "texlate.xlat.validate",
     "lake": "kernel.lake",
 }
 _EXTRA_BINDINGS = {
     "Counter": "collections",
     "Param": "kernel.spec",
     "Path": "pathlib",
-    "Severity": "texlate.validate.rules",
+    "Severity": "texlate.xlat.validate",
     "SimpleNamespace": "types",
     "Spec": "kernel.spec",
     "Stage": "kernel.spec",
-    "validate_pair": "texlate.validate.rules",
+    "validate_pair": "texlate.xlat.validate",
 }
 
 # 字面列表——拆分前 ``import *`` 面 (无 __all__ 期全量非下划线名) 逐名保留;

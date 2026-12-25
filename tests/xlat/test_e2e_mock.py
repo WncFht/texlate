@@ -29,7 +29,6 @@ from texlate.latex import (
 )
 from texlate.latex.flatten import flatten_inputs
 from texlate.latex.model import ScanResult
-from texlate.validate.rules import validate_pair
 from texlate.xlat.pipeline import (
     ChunkIn,
     ChunkResult,
@@ -37,6 +36,7 @@ from texlate.xlat.pipeline import (
     PipelineConfig,
 )
 from texlate.xlat.prompts import all_kinds, normalize_kind
+from texlate.xlat.validate import validate_pair
 
 CORPUS = Path(__file__).resolve().parents[2] / "bench" / "corpus"
 

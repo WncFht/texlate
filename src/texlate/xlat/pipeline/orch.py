@@ -198,7 +198,7 @@ class _XlatOrch:
             res = ChunkResult.from_record(rec)
             # warning 时代落盘的 ok 残留（zh 带源外占位符）→ 就地降 fault，
             # 不进 completed → 本轮重翻自愈；否则旧档会把字面 [[X_n]] 带进 splice。
-            self._ledger_intercepts(fatal, res)
+            self._ledger_veto(fatal, res)
             done_map[cid] = res
         completed = {
             cid

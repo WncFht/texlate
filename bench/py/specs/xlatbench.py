@@ -65,17 +65,17 @@ from specs._shared import devin_factory
 from texlate.arxiv.locate import locate
 from texlate.latex import parse_file
 from texlate.latex.placeholder import PH_RX
-from texlate.validate.rules import (
-    FRAGILE_BS,
-    FRAGILE_CHARS,
-    Severity,
-    validate_pair,
-)
 from texlate.xlat._dialects import ChatOptions
 from texlate.xlat._errors import (
     ChatError,
     LengthTruncatedError,
     _stream_rescuable,
+)
+from texlate.xlat.validate import (
+    FRAGILE_BS,
+    FRAGILE_CHARS,
+    Severity,
+    validate_pair,
 )
 
 REPO = Path(__file__).resolve().parents[3]

@@ -16,11 +16,11 @@ from collections import Counter
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.texscan import mask_comments
-from texlate.validate.rules.lex import _lex
-from texlate.validate.rules.report import Issue, Severity
+from texlate.xlat.validate.lex import _lex
+from texlate.xlat.validate.report import Issue, Severity
 
 if TYPE_CHECKING:
-    from texlate.validate.rules.lex import _Ctx
+    from texlate.xlat.validate.lex import _Ctx
 
 #: key 承载命令：*cite* 族（cite/Cite/paracite/footcite/nocite/mcite……
 #: 前后缀皆收、首字母大小写皆收）/ *cites 多 key 参族（整段 {..}{..}

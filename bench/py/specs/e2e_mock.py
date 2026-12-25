@@ -89,7 +89,7 @@ from texlate.pipecore import (
     scan_tree as _scan_tree,
 )
 from texlate.repair import embed_tounicode_quiet
-from texlate.validate.rules import validate_pair
+from texlate.xlat.validate import validate_pair
 
 if TYPE_CHECKING:
     from texlate.xlat.pipeline import MockTranslator

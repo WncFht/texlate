@@ -20,9 +20,9 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from texlate.latex.placeholder import PH_RX
-from texlate.validate.rules import _ECHO_SIGS
 from texlate.xlat.pipeline import MockTranslator
 from texlate.xlat.placeholders import decode_newlines, is_placeholder_only
+from texlate.xlat.validate import _ECHO_SIGS
 
 MODE_B_RATE = 30  # 每段 ~30% 注一次幻觉破坏
 MODE_C_RATE = 10  # 每占位符 ~10% 挪位

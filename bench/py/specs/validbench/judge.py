@@ -12,8 +12,8 @@ from specs import _bootstrap
 
 _bootstrap.ensure()
 
-from texlate.validate import rules
-from texlate.validate.rules import Severity, validate_pair
+from texlate.xlat import validate as rules
+from texlate.xlat.validate import Severity, validate_pair
 
 REPO = Path(__file__).resolve().parents[4]
 

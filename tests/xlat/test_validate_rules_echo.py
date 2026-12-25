@@ -14,7 +14,7 @@
 import pytest
 from conftest import _issues
 
-from texlate.validate.rules import _ECHO_SIGS, Severity, validate_pair
+from texlate.xlat.validate import _ECHO_SIGS, Severity, validate_pair
 
 # ---------------------------------------------------------------- protocol_echo
 

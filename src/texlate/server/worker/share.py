@@ -22,7 +22,7 @@ from texlate.share import (
     share_manifest,
     unpack_share,
 )
-from texlate.validate.rules import validate_pair
+from texlate.xlat.validate import validate_pair
 
 from ._common import (
     PROGRESS,

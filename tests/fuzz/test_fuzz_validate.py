@@ -39,7 +39,7 @@ from texlate.core.nets import (
     ph_in_cs_net,
     residual_en_net,
 )
-from texlate.validate.rules import (
+from texlate.xlat.validate import (
     STRUCT_CMDS,
     Issue,
     Severity,

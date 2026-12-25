@@ -11,9 +11,9 @@ import logging
 from typing import TYPE_CHECKING
 
 from texlate.xlat import placeholders, prompts
-from texlate.xlat.intercept import _interceptable
 from texlate.xlat.pipeline.types import PAPER_CTX_MAX_CHARS, ChunkResult
 from texlate.xlat.state import segment_key
+from texlate.xlat.validate.veto import has_veto
 
 if TYPE_CHECKING:
     from texlate.core.models import ChunkIn
@@ -114,20 +114,20 @@ class _XlatMaterialize:
         return segment_key(c.content, c.kind, masked_snapshot=repr(ph_types))
 
     def _cache_store(self, c: ChunkIn, zh: str) -> None:
-        """段级缓存写入；过不了升格拦截网注册表的译文不入缓存——防毒化续跑。
+        """段级缓存写入；过不了否决网的译文不入缓存——防毒化续跑。
 
         缓存命中旁路校验：同一份污染译文若落缓存，每轮续跑反复命中、永远修不正。
-        判定口径 = ``_INTERCEPT_NETS`` 各 ``detect``（``_collect`` 升格拦截同源）。
+        判定口径 = ``xlat.validate.has_veto``（与 ``_collect`` 升格否决同源）。
         """
-        if self.cache is None or _interceptable(c.content, zh):
+        if self.cache is None or has_veto(c.content, zh):
             return
         self.cache[self._seg_key(c)] = zh
 
     def _cache_hit(self, c: ChunkIn, batch_id: str) -> ChunkResult | None:
         """缓存命中解析 → ok 结果；命中旧毒条目则清除并返回 None（落回重翻自愈）。
 
-        旧版写入侧放行过 ``_interceptable`` 译文——不清则缓存命中旁路校验，
-        毒译每轮续跑都被 intercept 降 fault、永不修复。
+        旧版写入侧放行过 ``has_veto`` 译文——不清则缓存命中旁路校验，
+        毒译每轮续跑都被否决降 fault、永不修复。
         """
         if self.cache is None:
             return None
@@ -135,7 +135,7 @@ class _XlatMaterialize:
         if key not in self.cache:
             return None
         zh = self.cache[key]
-        if _interceptable(c.content, zh):
+        if has_veto(c.content, zh):
             del self.cache[key]
             log.warning("evicted poisoned cache entry for %s", c.chunk_id)
             return None

@@ -106,7 +106,6 @@ from texlate.pipecore import delivered
 from texlate.pipecore import scan_tree as _scan_tree
 from texlate.repair import ResProxy
 from texlate.repair.llm_hook import make_llm_hook
-from texlate.validate.rules import validate_pair
 from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME, Glossary
 from texlate.xlat.pipeline import (
     AuthTrippedError,
@@ -115,6 +114,7 @@ from texlate.xlat.pipeline import (
     RetryPolicy,
 )
 from texlate.xlat.prompts import PROMPT_VERSION
+from texlate.xlat.validate import validate_pair
 
 if TYPE_CHECKING:
     from specs.soak._spec import spec

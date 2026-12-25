@@ -788,18 +788,20 @@ class TestCollectFatalLedger:
     worker 死、``queue.join()`` 死锁（E3 同族第二注入点，texlate-2d 交接）。"""
 
     @pytest.mark.parametrize("target", ["c0", "c1"])
-    def test_interceptor_ki_ledgered(
+    def test_veto_ki_ledgered(
         self, monkeypatch: pytest.MonkeyPatch, target: str
     ) -> None:
-        orig = xp._intercept_bare_cs  # noqa: SLF001 -- 私有拦截网正是注入面
+        from texlate.xlat.pipeline import ledger as ledger_mod  # noqa: PLC0415
 
-        def boom(r: xp.ChunkResult) -> None:
+        orig = ledger_mod.apply_veto
+
+        def boom(r: xp.ChunkResult) -> bool:
             if r.chunk_id == target:
                 msg = "simulated collect KI"
                 raise KeyboardInterrupt(msg)
-            orig(r)
+            return orig(r)
 
-        monkeypatch.setattr(xp, "_intercept_bare_cs", boom)
+        monkeypatch.setattr(ledger_mod, "apply_veto", boom)
         p = xp.XlatPipeline(_T(), config=_cfg(), validator=_bad_validator)
         with pytest.raises(KeyboardInterrupt):
             asyncio.run(_timed(p))
