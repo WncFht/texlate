@@ -14,7 +14,6 @@ import os
 import re
 import socket
 import sqlite3
-import sys
 import tarfile
 import time
 from functools import partial
@@ -38,8 +37,8 @@ if TYPE_CHECKING:
     from texlate.latex.gullet import Gullet
     from texlate.latex.model import ScanResult
     from texlate.latex.mouth import Tok
+    from texlate.server._bridge import RunContext
     from texlate.server.store import Store
-    from texlate.server.worker import TaskCtx
     from texlate.xlat.pipeline import ChunkIn, ChunkResult
     from texlate.xlat.validate import RulesReport
 
@@ -121,20 +120,16 @@ def _no_user_glossary(tmp_path: Path) -> Iterator[None]:
     from texlate.xlat import glossary as glossary_mod  # noqa: PLC0415
 
     missing = tmp_path / "no-user-glossary.yaml"
-    seams_mod = sys.modules.get("texlate.server.worker.seams")
-    mods = [glossary_mod] + ([seams_mod] if seams_mod is not None else [])
     absent = object()
-    saved = {m: vars(m).get("USER_GLOSSARY_PATH", absent) for m in mods}
-    for m in mods:
-        m.USER_GLOSSARY_PATH = missing
+    saved = vars(glossary_mod).get("USER_GLOSSARY_PATH", absent)
+    glossary_mod.USER_GLOSSARY_PATH = missing
     try:
         yield
     finally:
-        for m in mods:
-            if saved[m] is absent:
-                del m.USER_GLOSSARY_PATH
-            else:
-                m.USER_GLOSSARY_PATH = saved[m]
+        if saved is absent:
+            del glossary_mod.USER_GLOSSARY_PATH
+        else:
+            glossary_mod.USER_GLOSSARY_PATH = saved
 
 
 @pytest.fixture(autouse=True)
@@ -287,9 +282,49 @@ def make_zip(
 class FakeEngine:
     """``engine_factory`` 注入件：``compile`` 写假 pdf + ``CompRes(ok=True)``。"""
 
+    name: str = "fake"
+    family: str = "pdftex"
+    mark_style: str = "pdfliteral"
+    caps: frozenset[str] = frozenset()
+
     def __init__(self) -> None:
         """calls 记录每次 compile 调用（wdir/main）。"""
         self.calls: list[dict[str, str]] = []
+
+    def detect(self) -> str:
+        """Return fake binary path."""
+        return "/fake/engine"
+
+    def prepare(
+        self,
+        root: Path,  # noqa: ARG002
+        main: str,  # noqa: ARG002
+        *,
+        expect_cjk: bool = True,  # noqa: ARG002
+    ) -> dict[str, object]:
+        """No-op prepare."""
+        return {}
+
+    def probe_file(self, fname: str, *, cwd: Path | None = None) -> None:  # noqa: ARG002
+        """No-op probe."""
+        return
+
+    def install_file(
+        self,
+        fname: str,  # noqa: ARG002
+        *,
+        font_related: bool = False,  # noqa: ARG002
+    ) -> tuple[bool, str | None]:
+        """No-op install."""
+        return False, None
+
+    def rebuild_fontmaps(self) -> bool:
+        """No-op fontmap rebuild."""
+        return False
+
+    def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
+        """No-op filemap."""
+        return []
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
         self,
@@ -483,14 +518,8 @@ def make_comp_res(
 
 @pytest.fixture
 def fake_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, RecordingEngine]:
-    """``texlate.e2e.engine_for`` 换 RecordingEngine + judge CJK 计数钉成 500。
-
-    pdftotext 在假 pdf 上必败（→ -1 降级 note）——patch 成正常值让
-    ``expect_cjk`` 路径判定确定、不受本机 poppler 有无影响。
-    修复链 env 旗标（ENV_JUDGE/NO_LOGFIX/NO_FIXLOOP）钉成缺省——本机 env
-    不污染报告形状。
-    """
-    from texlate import e2e  # noqa: PLC0415
+    """``texlate.pipeline.tex.engine_for`` 换 RecordingEngine + judge CJK 计数钉成 500。"""
+    from texlate.pipeline import tex as pipe_tex  # noqa: PLC0415
 
     engines: dict[str, RecordingEngine] = {}
 
@@ -499,10 +528,9 @@ def fake_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, RecordingEngine]:
         engines.setdefault(name, eng)
         return eng
 
-    monkeypatch.setattr(e2e, "engine_for", factory)
+    monkeypatch.setattr(pipe_tex, "engine_for", factory)
     for key in ("TEXLATE_ENV_JUDGE", "TEXLATE_NO_LOGFIX", "TEXLATE_NO_FIXLOOP"):
         monkeypatch.delenv(key, raising=False)
-    # 包级 re-export 的 judge 函数遮蔽了同名子模块属性路径——按模块对象打
     monkeypatch.setattr(judge_mod(), "pdf_text_stats", lambda _p: (500, 0))
     return engines
 
@@ -622,7 +650,7 @@ def make_app(tmp_path: Path, **overrides: object) -> FastAPI:
 
 def live_app(
     tmp_path: Path,
-    translator_factory: Callable[[TaskCtx], object],
+    translator_factory: Callable[[RunContext], object],
     **overrides: object,
 ) -> FastAPI:
     """``start_worker=True`` 的 app——FakeEngine 常驻；``overrides`` 透传 ``make_app``。"""
@@ -1001,8 +1029,9 @@ def reg_artifact(
 ) -> dict:
     """``tasks/{tid}/{name}`` 落盘 + files 表登记 → rec（含 path/sha256）。"""
     tdir = client.app.state.data_dir / "tasks" / tid
-    tdir.mkdir(parents=True, exist_ok=True)
-    (tdir / name).write_bytes(blob)
+    dst = tdir / name
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(blob)
     return client.portal.call(
         partial(client.app.state.store.put_file, tid, kind, name, data_dir=tdir)
     )

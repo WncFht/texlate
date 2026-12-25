@@ -25,19 +25,15 @@ from starlette.testclient import TestClient
 
 from texlate.compile.engine import CompRes
 from texlate.core.texlog import parse_log_text
-from texlate.server.events import EventBus
+from texlate.pipeline.share import cache_key_for
+from texlate.server._bridge import RunContext, Secrets, make_segment_cache
 from texlate.server.settings import (
     RedactFilter,
     cache_scope,
     install_log_scrub,
 )
 from texlate.server.store import Store
-from texlate.server.worker import (
-    PipelineWorker,
-    Secrets,
-    TaskCtx,
-    cache_key_for,
-)
+from texlate.server.upload import unpack_zip
 from texlate.xlat.glossary import Glossary
 from texlate.xlat.pipeline import MockTranslator
 
@@ -357,8 +353,6 @@ class TestUnpackZip:
         return buf.getvalue()
 
     def test_dup_member_warns_and_overwrites(self, tmp_path: Path) -> None:
-        from texlate.server.worker import unpack_zip  # noqa: PLC0415
-
         warnings = unpack_zip(
             self._zip([("main.tex", b"old"), ("main.tex", b"new")]), tmp_path
         )
@@ -366,8 +360,6 @@ class TestUnpackZip:
         assert "dup_member_overwrite:main.tex" in warnings
 
     def test_casefold_conflict_renamed(self, tmp_path: Path) -> None:
-        from texlate.server.worker import unpack_zip  # noqa: PLC0415
-
         warnings = unpack_zip(
             self._zip([("Fig1.eps", b"aa"), ("fig1.eps", b"bb")]), tmp_path
         )
@@ -376,8 +368,6 @@ class TestUnpackZip:
         assert (tmp_path / "fig1~c2.eps").read_bytes() == b"bb"
 
     def test_member_vs_existing_dir_clash(self, tmp_path: Path) -> None:
-        from texlate.server.worker import unpack_zip  # noqa: PLC0415
-
         warnings = unpack_zip(
             self._zip([("a/x.tex", b"x"), ("a", b"file-not-dir")]), tmp_path
         )
@@ -386,15 +376,11 @@ class TestUnpackZip:
         assert (tmp_path / "a" / "x.tex").read_bytes() == b"x"
 
     def test_path_segment_vs_existing_file(self, tmp_path: Path) -> None:
-        from texlate.server.worker import unpack_zip  # noqa: PLC0415
-
         warnings = unpack_zip(self._zip([("f", b"file"), ("f/x.tex", b"x")]), tmp_path)
         assert "reject_dir_clash:f/x.tex" in warnings
         assert (tmp_path / "f").read_bytes() == b"file"
 
     def test_dotdot_and_absolute_still_rejected(self, tmp_path: Path) -> None:
-        from texlate.server.worker import unpack_zip  # noqa: PLC0415
-
         warnings = unpack_zip(
             self._zip([("../evil.tex", b"e"), ("/abs.tex", b"a"), ("ok.tex", b"o")]),
             tmp_path,
@@ -437,19 +423,10 @@ class TestRedactMounted:
         assert root.filters[-1] is f2
 
     def test_secrets_repr_hides_api_key(self, tmp_path: Path) -> None:
-        """A16 钉：Secrets/TaskCtx dataclass repr 不带 api_key——log/崩溃
-        转储面 BYOK 不外泄（``field(repr=False)`` 回归位）。"""
+        """A16 钉：Secrets/RunContext dataclass repr 不带 api_key。"""
         s = Secrets(api_key="sk-repr-leak", base_url="http://b", model="m")
         assert "sk-repr-leak" not in repr(s)
-        store = Store(tmp_path / "t.db")
-        ctx = TaskCtx(
-            store=store,
-            bus=EventBus(store),
-            task_id="t_repr",
-            row={},
-            secrets=s,
-            root=tmp_path,
-        )
+        ctx = RunContext(task_id="t_repr", row={}, secrets=s, root=tmp_path)
         assert "sk-repr-leak" not in repr(ctx)
 
 
@@ -500,25 +477,18 @@ class TestCacheScope:
         assert ka != kb
         assert cache_key_for(**kw, api_key="sk-A") == ka
 
-    def _ctx(self, tmp_path: Path, api_key: str) -> tuple[TaskCtx, PipelineWorker]:
+    def _cache(self, tmp_path: Path, api_key: str) -> object:
         store = Store(tmp_path / "t.db")
         store.open()
-        bus = EventBus(store)
-        worker = PipelineWorker(store, bus, tmp_path)
-        ctx = TaskCtx(
-            store=store,
-            bus=bus,
-            task_id="t_ctx",
-            row={
-                "config_json": "{}",
-                "options_json": "{}",
-                "model": "m",
-                "target_lang": "zh-CN",
-            },
+        return make_segment_cache(
+            store,
+            base_dir=tmp_path / "task" / "base",
+            model="m",
+            target_lang="zh-CN",
             secrets=Secrets(api_key=api_key),
-            root=tmp_path / "task",
+            cfg={},
+            options={},
         )
-        return ctx, worker
 
     def test_segment_cache_per_key_prefix(
         self,
@@ -527,10 +497,8 @@ class TestCacheScope:
         clean_env: pytest.MonkeyPatch,  # noqa: ARG002
     ) -> None:
         monkeypatch.setenv("TEXLATE_CACHE_SCOPE", "per_key")
-        ctx_a, wa = self._ctx(tmp_path / "a", "sk-A")
-        ctx_b, wb = self._ctx(tmp_path / "b", "sk-B")
-        cache_a = wa._make_cache(ctx_a)  # noqa: SLF001 -- 内部装配面即被测对象
-        cache_b = wb._make_cache(ctx_b)  # noqa: SLF001
+        cache_a = self._cache(tmp_path / "a", "sk-A")
+        cache_b = self._cache(tmp_path / "b", "sk-B")
         cache_a["seg"] = "译"
         cache_b["seg"] = "译"
         key_a = cache_a.drain()[0][0]
@@ -544,10 +512,8 @@ class TestCacheScope:
         tmp_path: Path,
         clean_env: pytest.MonkeyPatch,  # noqa: ARG002
     ) -> None:
-        ctx_a, wa = self._ctx(tmp_path / "a", "sk-A")
-        ctx_b, wb = self._ctx(tmp_path / "b", "sk-B")
-        cache_a = wa._make_cache(ctx_a)  # noqa: SLF001
-        cache_b = wb._make_cache(ctx_b)  # noqa: SLF001
+        cache_a = self._cache(tmp_path / "a", "sk-A")
+        cache_b = self._cache(tmp_path / "b", "sk-B")
         cache_a["seg"] = "译"
         cache_b["seg"] = "译"
         assert cache_a.drain()[0][0] == cache_b.drain()[0][0]
@@ -602,17 +568,18 @@ class TestFixloopWiring:
     ) -> None:
         eng = FlakyEngine(always_fail=True)
         with TestClient(_live_app(tmp_path, engine=eng)) as c:
-            tid = upload(c, fields={"options": json.dumps({"fixloop": False})})[
-                "task_id"
-            ]
+            tid = upload(
+                c,
+                fields={"options": json.dumps({"fixloop": False, "engine": "xelatex"})},
+            )["task_id"]
             snap = wait_terminal(c, tid)
             evs = task_events(c, tid)
         assert snap["status"] == "fault"
         assert snap["error"]["code"] == "compile"  # 未跑 fixloop → 普通编译错
         assert "fixloop" not in snap["error"]
         assert not [e for e in evs if e["type"] == "fixloop"]
-        # en + zh 各一编——没有第三轮就说明 loop 没跑
-        zh_calls = [x for x in eng.calls if "build-zh" in str(x["wdir"])]
+        # en + zh 各一编（isolated builds/rev-1-xelatex/zh）——没有第二轮就说明 loop 没跑
+        zh_calls = [x for x in eng.calls if str(x["wdir"]).endswith("/zh")]
         assert len(zh_calls) == 1
 
     def test_disabled_by_env(

@@ -26,7 +26,7 @@ from texlate.server.http import (
     _require_file_part,
 )
 from texlate.server.store import new_task_id
-from texlate.server.worker import sniff_upload
+from texlate.server.upload import sniff_upload
 
 if TYPE_CHECKING:
     from fastapi import FastAPI

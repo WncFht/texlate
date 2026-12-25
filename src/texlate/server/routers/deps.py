@@ -18,9 +18,11 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, Request
 
 from texlate.core.config import ENV_TRANSLATOR, env_str
-from texlate.pipecore import front_matter_of
+from texlate.pipeline.config import front_matter_of
+from texlate.pipeline.share import cache_key_for
 from texlate.server.channels import routed_auth
 from texlate.server.http import _api_error
+from texlate.server.runner import Secrets, artifact_urls
 from texlate.server.settings import (
     TARGET_LANGS,
     AuthContext,
@@ -31,16 +33,15 @@ from texlate.server.settings import (
     validate_model,
 )
 from texlate.server.store import new_task_id, valid_task_id
-from texlate.server.worker import Secrets, artifact_urls, cache_key_for
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.server.channels import ChannelStore
     from texlate.server.events import EventBus
+    from texlate.server.runner import TaskRunner
     from texlate.server.settings import SettingsStore
     from texlate.server.store import Store
-    from texlate.server.worker import PipelineWorker, TaskRunner
 
 #: per-IP 配额兜底桶表界（``check_quota``）——distinct peer 数有界防洪泛，
 #: LRU 头出。4096 个 IPv6 字面量键 ≈ 数百 KB，量级无害。
@@ -59,7 +60,6 @@ class AppDeps:
     store: Store
     bus: EventBus
     runner: TaskRunner
-    worker: PipelineWorker
     settings_store: SettingsStore
     channels_store: ChannelStore
     salt: str
@@ -126,17 +126,7 @@ class AppDeps:
         """渠道 + 模型名 → Responses reasoning effort；无渠道/条目 → 空串。"""
         auth = self.auth(request)
         secrets = Secrets.from_auth(auth, model=model)
-        _ch, entry = self.worker._channel_of(  # noqa: SLF001 -- 渠道配置决议单源
-            type(
-                "_AuthCtx",
-                (),
-                {
-                    "secrets": secrets,
-                    "options": lambda _self: {},
-                },
-            )()
-        )
-        return str((entry or {}).get("reasoning_effort") or "")
+        return self.runner.reasoning_effort_for(secrets)
 
     def resolve_model_lang(
         self, request: Request, model_raw: str, lang_raw: str
@@ -259,9 +249,7 @@ class AppDeps:
         # ``needs_auth`` 终态不进队列——静默 Mock 译文按 done 交付 +
         # 毒化段缓存/reuse 链是实测事故面（misc-pack §M1）。
         mock_env = env_str(ENV_TRANSLATOR) == "mock"
-        explicit_mock = (
-            mock_env or self.worker._translator_factory is not None  # noqa: SLF001 -- 装配注入面只读探测（同 _llm_hook_pack 判据）
-        )
+        explicit_mock = mock_env or self.runner.has_translator_factory
         idem = request.headers.get("idempotency-key") or options.get("idempotency_key")
         if idem:
             hit = store.find_by_idempotency(auth.tenant, str(idem))

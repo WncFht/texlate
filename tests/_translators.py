@@ -65,7 +65,7 @@ _bootstrap.ensure()
 import specs._sabotage as _sab  # noqa: E402 - Mode B/C 注入实现唯一事实源
 
 from texlate.latex.placeholder import PH_RX  # noqa: E402
-from texlate.pipecore import delivered as _delivered  # noqa: E402
+from texlate.pipeline.config import delivered as _delivered_vals  # noqa: E402
 from texlate.xlat.batch import split_long_chunk  # noqa: E402
 from texlate.xlat.pipeline import (  # noqa: E402
     MOCK_ZH,
@@ -141,7 +141,7 @@ def _finalize(
         ledger["moved"] += n_moved
         # 交付谓词与 splice/e2e 台账同口径：ok | partial+ 译文——partial（阶梯
         # recovered）译文照进文档，严卡 ok 会把脏 partial 记 caught 漏 escaped。
-        delivered = _delivered(r)
+        delivered = _delivered_vals(r.status, r.translation)
         if mode == "B":
             if not delivered:
                 ledger["caught"] += 1  # fault/skipped → 原文回退

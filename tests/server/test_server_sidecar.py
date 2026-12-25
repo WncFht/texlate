@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.server import babeldoc as bd
+from texlate.pipeline import pdf as bd
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

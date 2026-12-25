@@ -173,15 +173,18 @@ class TestRetranslateJob:
             s2.close()
         assert "zh_pdf" in files
         assert "dual_json" in files
-        # zh.pdf 重编走过（FakeEngine 一记）+ zh 源树 resplice 出标记译
+        assert row["published_rev"] == 2  # noqa: PLR2004 -- rev-1 -> rev-2
+        # zh.pdf 重编走过（FakeEngine 一记）+ builds/rev-2-<eng>/zh 源树 resplice 出标记译
         assert len(engine.calls) > calls0
         root = c.app.state.data_dir / "tasks" / tid
+        dual_path = root / files["dual_json"]["path"]
+        zh_dir = dual_path.parent / "zh"
         zh_blobs = "\n".join(
             f.read_text(encoding="utf-8", errors="replace")
-            for f in (root / "zh").rglob("*.tex")
+            for f in zh_dir.rglob("*.tex")
         )
         assert _MARK in zh_blobs
-        dual = json.loads((root / "dual.json").read_text(encoding="utf-8"))
+        dual = json.loads(dual_path.read_text(encoding="utf-8"))
         zh0 = next(ch for ch in dual["chunks"] if int(ch["seq"]) == 0)
         assert _MARK in str(zh0["zh"])
 
@@ -236,9 +239,12 @@ class TestRetranslateJob:
                 )
                 store.conn.commit()
                 store.transition(tid, "done", force=True)
-                zh = c.app.state.data_dir / "tasks" / tid / "zh"
-                zh.mkdir(parents=True)
-                (zh / ".splice-done").touch()
+                base = c.app.state.data_dir / "tasks" / tid / "base"
+                base.mkdir(parents=True)
+                (base / "main.tex").write_text(
+                    "\\documentclass{article}\\begin{document}hello\\end{document}\n",
+                    encoding="utf-8",
+                )
                 return tid
 
             tid = c.portal.call(setup)
@@ -275,13 +281,12 @@ class TestEnqueueGates:
             tid = c.portal.call(partial(mk_task_row, store))["id"]
             with pytest.raises(ValueError, match="not retranslatable"):
                 c.portal.call(partial(runner.enqueue_retranslate, tid, 0))
-            # done 但无 zh splice 树 → ValueError
+            # done 但无 base/ 树 → ValueError
             c.portal.call(partial(store.transition, tid, "done", force=True))
-            with pytest.raises(ValueError, match="spliced zh"):
+            with pytest.raises(ValueError, match="base/"):
                 c.portal.call(partial(runner.enqueue_retranslate, tid, 0))
-            # done + splice + 无该 seq → ValueError
-            zh = c.app.state.data_dir / "tasks" / tid / "zh"
-            zh.mkdir(parents=True)
-            (zh / ".splice-done").touch()
+            # done + base/ + 无该 seq → ValueError
+            base = c.app.state.data_dir / "tasks" / tid / "base"
+            base.mkdir(parents=True)
             with pytest.raises(ValueError, match="no chunk"):
                 c.portal.call(partial(runner.enqueue_retranslate, tid, 9))

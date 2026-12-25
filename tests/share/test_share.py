@@ -14,7 +14,7 @@ import pytest
 from _sharekit import bundle_manifest as _bundle_manifest
 from _sharekit import repack as _repack
 
-from texlate.share import (
+from texlate.pipeline.share import (
     ARTIFACT_NAMES,
     MANIFEST_NAME,
     REQUIRED_ARTIFACTS,
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import BinaryIO, Self
 
-    from texlate.share import ShareManifest
+    from texlate.pipeline.share import ShareManifest
 
 _PARTS: dict[str, object] = {
     "arxiv_id": "1706.03762",
@@ -546,7 +546,7 @@ def test_pack_mid_failure_no_residue(
         msg = "simulated mid-pack failure"
         raise OSError(msg)
 
-    monkeypatch.setattr("texlate.share._pack_member", boom)
+    monkeypatch.setattr("texlate.pipeline.share._pack_member", boom)
     with pytest.raises(OSError, match="mid-pack"):
         pack_share(work, _PARTS, out_dir=out_dir)
     assert not list(out_dir.iterdir())

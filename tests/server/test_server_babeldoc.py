@@ -15,7 +15,7 @@ from _serverkit import sse_frames
 from conftest import make_app, upload, wait_terminal
 from starlette.testclient import TestClient
 
-from texlate.server import babeldoc as bd
+from texlate.pipeline import pdf as bd
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -155,10 +155,13 @@ class TestRunPdf:
         artifacts = pdf_client.get(f"/api/files/{tid}").json()["artifacts"]
         for kind in ("en_pdf", "zh_pdf", "dual_pdf", "dual_json"):
             assert kind in artifacts
-        # sidecar 产物真落盘且名字对得上 harvest 规则
+        # sidecar 产物真落盘在 builds/rev-1-babeldoc/ 且经 /api/files 可达
         root = tmp_path / "data" / "tasks" / tid
-        assert (root / "zh.pdf").read_bytes() == b"%PDF-1.4 mono"
-        assert (root / "dual.pdf").read_bytes() == b"%PDF-1.4 dual"
+        bdir = root / "builds" / "rev-1-babeldoc"
+        assert (bdir / "zh.pdf").read_bytes() == b"%PDF-1.4 mono"
+        assert (bdir / "dual.pdf").read_bytes() == b"%PDF-1.4 dual"
+        assert pdf_client.get(f"/api/files/{tid}/zh.pdf").content == b"%PDF-1.4 mono"
+        assert pdf_client.get(f"/api/files/{tid}/dual.pdf").content == b"%PDF-1.4 dual"
         # tracking json 被写进 workdir（assess 的输入面）
         assert (root / "babeldoc-work" / "paper" / "translate_tracking.json").is_file()
 

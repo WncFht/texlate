@@ -121,7 +121,16 @@ def test_translator_model_resolution_unwraps_wrappers() -> None:
         async def translate(self, **_kw: object) -> str:
             return ""
 
+    class _PrivModelWrap:
+        def __init__(self, model_name: str) -> None:
+            self._model = model_name
+
+        async def translate(self, **_kw: object) -> str:
+            return ""
+
     assert _translator_model(gt) == "claude-sonnet-4"
     assert _translator_model(_Wrap(gt)) == "claude-sonnet-4"
+    assert _translator_model(_PrivModelWrap("gpt-4.1-mini")) == "gpt-4.1-mini"
+    assert _translator_model(_Wrap(_PrivModelWrap("qwen-max"))) == "qwen-max"
     assert _translator_model(gt, "override-model") == "override-model"
     assert _translator_model(MockTranslator()) == "MockTranslator"

@@ -9,7 +9,7 @@
 from pathlib import Path
 
 from texlate.latex.api import parse_tex, scan_tex_tree
-from texlate.pipecore import scan_tree
+from texlate.pipeline.config import scan_tree
 
 _MAIN = "\\documentclass{article}\n\\begin{document}\n%CMD%\n\\end{document}\n"
 _PROSE = (

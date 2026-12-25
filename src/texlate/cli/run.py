@@ -26,7 +26,7 @@ from texlate.core.logging import (
     configure_logging,
     level_from_flags,
 )
-from texlate.pipecore import FRONT_MATTER_NAMES, NULL_SINK
+from texlate.pipeline.config import FRONT_MATTER_NAMES, NULL_SINK
 from texlate.xlat.client import API_DIALECTS
 
 

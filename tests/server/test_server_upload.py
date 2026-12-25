@@ -142,14 +142,14 @@ class TestDocPipeline:
         *,
         raise_exc: Exception | None = None,
     ) -> list[dict[str, object]]:
-        """``texlate.export.export_document`` 替换件：写假 dst + 放一炮 on_result。"""
-        import texlate.export  # noqa: PLC0415
+        """``texlate.pipeline.doc.aexport_document`` 替换件：写假 dst + 放一炮 on_result。"""
+        import texlate.pipeline.doc as pipe_doc  # noqa: PLC0415
         from texlate.export.common import ExportReport  # noqa: PLC0415
         from texlate.xlat.pipeline import ChunkResult  # noqa: PLC0415
 
         calls: list[dict[str, object]] = []
 
-        def fake(
+        async def fake(
             src: Path, dst: Path, translator: object, **kw: object
         ) -> ExportReport:
             calls.append({"src": src, "dst": dst, "translator": translator, "kw": kw})
@@ -166,7 +166,7 @@ class TestDocPipeline:
                         status="ok",
                     )
                 )
-            Path(dst).write_bytes(b"%FAKE bilingual doc")
+            Path(dst).write_bytes(b"%FAKE bilingual doc")  # noqa: ASYNC240 -- test stub
             return ExportReport(
                 src=src,
                 dst=dst,
@@ -179,7 +179,7 @@ class TestDocPipeline:
                 documents=1,
             )
 
-        monkeypatch.setattr(texlate.export, "export_document", fake)
+        monkeypatch.setattr(pipe_doc, "aexport_document", fake)
         return calls
 
     def _live(self, tmp_path: Path) -> TestClient:

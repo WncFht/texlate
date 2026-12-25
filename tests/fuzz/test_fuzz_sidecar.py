@@ -80,7 +80,7 @@ import pytest
 from _fuzzkit import fuzz_rng
 from conftest import make_app
 
-from texlate.server import babeldoc as bd
+from texlate.pipeline import pdf as bd
 from texlate.server import settings
 from texlate.server.channels import CHANNEL_PRESETS
 from texlate.xlat.client import DEFAULT_MODEL

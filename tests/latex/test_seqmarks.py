@@ -28,7 +28,8 @@ from texlate.latex.reconstruct import (
 )
 from texlate.latex.reconstruct.core import _Expander
 from texlate.latex.reconstruct.mark import _MARK_CLOSE, _mark_open
-from texlate.repair import LogAttr, TreeRun, _resplice
+from texlate.pipeline.logfix import LogAttr, TreeRun
+from texlate.pipeline.logfix import resplice_files as _resplice
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -450,7 +451,14 @@ def _mk_run(
         scans.append((f, scan_doc(body)))
         if tr:
             trans[i] = tr
-    return work, TreeRun(scans=scans, trans=trans, chunk_ins={}, pipe=None)
+    return work, TreeRun(
+        scans=scans,
+        trans=trans,
+        chunk_ins={},
+        pipe=None,
+        engine_name="xelatex",
+        mark_style="xdvipdfmx",
+    )
 
 
 def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:

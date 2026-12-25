@@ -27,7 +27,7 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
-from texlate.share import (
+from texlate.pipeline.share import (
     MANIFEST_NAME,
     ShareError,
     pack_share,

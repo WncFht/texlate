@@ -24,7 +24,7 @@ from texlate.cli._output import (
     logfix_done_line,
     status,
 )
-from texlate.pipecore import FRONT_MATTER_NAMES
+from texlate.pipeline.config import FRONT_MATTER_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

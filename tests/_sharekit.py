@@ -25,8 +25,7 @@ from typing import TYPE_CHECKING
 from conftest import MINI_TEX, FakeEngine, FakeFetcher, make_app, make_targz
 
 from texlate.arxiv.cache import SourceCache
-from texlate.server.worker import PIPELINE_VERSION
-from texlate.share import MANIFEST_NAME
+from texlate.pipeline.share import MANIFEST_NAME, PIPELINE_VERSION
 from texlate.xlat.pipeline import MockTranslator
 from texlate.xlat.prompts import PROMPT_VERSION
 

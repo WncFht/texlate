@@ -62,12 +62,20 @@ async def slim_terminal_tasks(
         row = store.get(tid)
         if row is None or str(row["status"]) not in TERMINAL_STATUSES:
             continue
-        keep = {
-            str(rec["path"]) for rec in store.files(tid).values()
-        } | _TASK_LOCAL_KEEP
-        keep_dirs = ("zh", "base") if str(row["status"]) in ("done", "partial") else ()
+        files = store.files(tid)
+        keep = {str(rec["path"]) for rec in files.values()} | _TASK_LOCAL_KEEP
+        keep_dirs_list: list[str] = []
+        if str(row["status"]) in ("done", "partial"):
+            keep_dirs_list.append("base")
+            dual_rec = files.get("dual_json")
+            if dual_rec is not None:
+                dual_rel = str(dual_rec["path"])
+                if "/" in dual_rel:
+                    build_rel = dual_rel.rsplit("/", 1)[0]
+                    keep.add(f"{build_rel}/seqpos.json")
+                    keep_dirs_list.append(f"{build_rel}/fix-overlay")
         n = await asyncio.to_thread(
-            slim_task_dir, tasks_dir / tid, keep, keep_dirs, dry=dry
+            slim_task_dir, tasks_dir / tid, keep, tuple(keep_dirs_list), dry=dry
         )
         if n:
             slimmed += 1

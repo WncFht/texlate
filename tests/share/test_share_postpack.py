@@ -13,13 +13,11 @@ from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from _drivekit import drive
-from _workerkit import mk_ctx
 from conftest import MINI_TEX, mk_task_row
 
+from texlate.pipeline.share import REQUIRED_ARTIFACTS, index_lookup, unpack_share
 from texlate.server.settings import share_dir
 from texlate.server.store import new_task_id
-from texlate.share import REQUIRED_ARTIFACTS, index_lookup, unpack_share
 from texlate.xlat.prompts import PROMPT_VERSION
 
 if TYPE_CHECKING:
@@ -228,42 +226,3 @@ class TestGuards:
         r = client.post(f"/api/task/{tid}/share/pack")
         assert r.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
         assert r.json()["code"] == "share_pack_rejected"
-
-
-class TestReuseMarker:
-    """``reuse_hit`` 行级标记：``_finish_reuse`` 写入、真跑取源摘除——
-    端点 422 判定只读 options_json，标记生命周期由 worker 保证。"""
-
-    def test_finish_reuse_writes_marker(self, tmp_path: Path) -> None:
-        ctx, worker, store = mk_ctx(
-            tmp_path, task_kw={"kind": "upload_tex", "arxiv_id": None}
-        )
-        hit = store.create_task(
-            task_id=new_task_id(),
-            kind="arxiv",
-            target_lang="zh-CN",
-            model="m",
-            arxiv_id="2401.00001v1",
-        )
-        store.transition(str(hit["id"]), "done", force=True)
-        worker._finish_reuse(ctx, store.get(str(hit["id"])) or {})  # noqa: SLF001
-        opts = json.loads(str(store.get(ctx.task_id)["options_json"]))
-        assert opts["reuse_hit"] == hit["id"]
-        # ctx.row 内存面同步（与 arxiv_categories 写回同纪律）
-        assert ctx.options()["reuse_hit"] == hit["id"]
-
-    def test_real_fetch_clears_marker(self, tmp_path: Path) -> None:
-        """reuse_hit 任务重试后真跑——.fetch-done 落盘即摘标记。"""
-        ctx, worker, store = mk_ctx(
-            tmp_path, task_kw={"kind": "upload_tex", "arxiv_id": None}
-        )
-        opts = {"reuse_hit": "t_deadbeefdeadbeef"}
-        store.update_fields(ctx.task_id, options_json=json.dumps(opts))
-        ctx.row["options_json"] = json.dumps(opts)
-        updir = ctx.root / "upload"
-        updir.mkdir(parents=True)
-        (updir / "main.tex").write_text(MINI_TEX, encoding="utf-8")
-        drive(worker, worker._stage_fetch(ctx))  # noqa: SLF001 -- 单测直驱
-        assert (ctx.src_dir / ".fetch-done").is_file()
-        got = json.loads(str(store.get(ctx.task_id)["options_json"]))
-        assert "reuse_hit" not in got

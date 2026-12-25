@@ -14,7 +14,8 @@ import typer
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.cli._common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
 from texlate.core.fs import data_root
-from texlate.share import (
+from texlate.pipeline.config import ran_front_matter
+from texlate.pipeline.share import (
     KEY_PART_FIELDS,
     ShareError,
     cache_key_for,
@@ -139,8 +140,6 @@ def _share_verify_pipeline(  # noqa: PLR0913, PLR0917 -- 键材料组与 manifes
     ——``front_matter``（``|fm:``）与 ``source``（``|src:``）都是键成分，
     重算必须同料。
     """
-    from texlate.pipecore import ran_front_matter  # noqa: PLC0415 -- 重依赖延迟导入
-
     stored = str(row.get("cache_key") or "")
     if not stored:
         return
@@ -226,9 +225,46 @@ def _share_final_move(bundle: Path, out: Path) -> Path:
     return out
 
 
-def _share_warn_no_pdf(task_dir: Path) -> None:
+def _share_file_paths(db: Path, task_id: str, task_dir: Path) -> dict[str, Path]:
+    """Read registered ``zh-src.zip`` / ``zh.pdf`` / ``dual.json`` paths from ``files`` table."""
+    out: dict[str, Path] = {}
+    root_r = task_dir.resolve()
+    try:
+        conn = sqlite3.connect(f"file:{quote(str(db), safe='/')}?mode=ro", uri=True)
+        try:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT kind, path FROM files WHERE task_id = ?", (task_id,)
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return out
+    kind_map = {
+        "zh_src_zip": "zh-src.zip",
+        "zh_pdf": "zh.pdf",
+        "dual_json": "dual.json",
+    }
+    for r in rows:
+        arc = kind_map.get(str(r["kind"]))
+        if arc is None:
+            continue
+        cand = (task_dir / str(r["path"])).resolve()
+        if cand.is_relative_to(root_r) and _is_file(cand):
+            out[arc] = cand
+    return out
+
+
+def _share_warn_no_pdf(
+    task_dir: Path, artifact_paths: Mapping[str, Path] | None = None
+) -> None:
     """zh.pdf 缺席 → 提示按 partial 包打包（合法，manifest 不登记该成员）。"""
-    if _is_file(task_dir / "zh.pdf"):
+    pdf = (
+        artifact_paths["zh.pdf"]
+        if artifact_paths and "zh.pdf" in artifact_paths
+        else task_dir / "zh.pdf"
+    )
+    if _is_file(pdf):
         return
     typer.echo(
         "zh.pdf 不在场——按 partial 包打包（manifest 不登记该成员，"
@@ -311,8 +347,11 @@ def share_pack(
             if out is None
             else (out.parent if _share_out_is_file(out) else out)
         )
-        _share_warn_no_pdf(task_dir)
-        bundle = pack_share(task_dir, manifest, out_dir=out_dir)
+        art_paths = _share_file_paths(db, task_dir.name, task_dir)
+        _share_warn_no_pdf(task_dir, art_paths)
+        bundle = pack_share(
+            task_dir, manifest, out_dir=out_dir, artifact_paths=art_paths or None
+        )
     except (ShareError, OSError) as e:
         typer.echo(f"share pack: {e}", err=True)
         raise typer.Exit(1) from None

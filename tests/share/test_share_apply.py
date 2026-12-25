@@ -27,7 +27,7 @@ from _sharekit import mk_share_apps, share_parts
 from conftest import RecordingEngine, make_app, wait_terminal
 from starlette.testclient import TestClient
 
-from texlate.share import MANIFEST_NAME, pack_share
+from texlate.pipeline.share import MANIFEST_NAME, pack_share
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -76,7 +76,8 @@ def _produce_pack(pa: TestClient, data_dir: Path, **kp_over: str) -> tuple[bytes
     )
     parts.update(kp_over)
     tdir = data_dir / "tasks" / tid
-    return pack_share(tdir, parts, out_dir=tdir).read_bytes(), snap
+    bdir = tdir / "builds" / f"rev-{snap['published_rev']}-{snap['published_engine']}"
+    return pack_share(bdir, parts, out_dir=tdir).read_bytes(), snap
 
 
 def _synth_bundle(tmp_path: Path, chunks: list[dict], **kp_over: str) -> bytes:
@@ -308,7 +309,7 @@ class TestShareImport:
         """A9 钉：落地后的 dual.json 超 ``_DUAL_JSON_MAX`` → stat 闸先拒 →
         partial + share_verify。manifest 闸管包内声明大小，解压落成文件
         才是实数——``json.loads`` 内存放大面不进不可信包。"""
-        monkeypatch.setattr("texlate.server.worker.share._DUAL_JSON_MAX", 8)
+        monkeypatch.setattr("texlate.pipeline.share._DUAL_JSON_MAX", 8)
         _prod, imp, _ddir = _apps(tmp_path)
         with TestClient(imp) as pb:
             blob = _synth_bundle(

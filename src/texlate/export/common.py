@@ -216,9 +216,10 @@ def _translator_model(translator: Translator, model: str | None = None) -> str:
     cur: object = translator
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
-        m = getattr(cur, "model", None)
-        if isinstance(m, str) and m.strip():
-            return m.strip()
+        for attr in ("model", "_model"):
+            m = getattr(cur, attr, None)
+            if isinstance(m, str) and m.strip():
+                return m.strip()
         nxt = getattr(cur, "_inner", None)
         if nxt is None:
             nxt = getattr(cur, "translator", None)

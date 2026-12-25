@@ -17,14 +17,14 @@ import pytest
 from conftest import MINI_TEX, make_app, refused_base_url, upload
 from starlette.testclient import TestClient
 
-from texlate.server.settings import SettingsStore, resolve_auth, validate_model
-from texlate.share import (
+from texlate.pipeline.share import (
     _ARTIFACT_MAX,
     SHARE_FORMAT,
     ShareError,
     share_key,
     unpack_share,
 )
+from texlate.server.settings import SettingsStore, resolve_auth, validate_model
 
 if TYPE_CHECKING:
     from pathlib import Path
