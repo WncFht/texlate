@@ -9,7 +9,8 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from texlate.server.settings import SettingsStore, server_salt
+from texlate.server.auth import server_salt
+from texlate.server.settings import SettingsStore
 
 if TYPE_CHECKING:
     from pathlib import Path

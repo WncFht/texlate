@@ -83,6 +83,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_cachekey_active
 -- cache_key 等值查是全表扫（建行热路径，每次 create 都来）
 CREATE INDEX IF NOT EXISTS idx_tasks_cachekey
   ON tasks(cache_key) WHERE cache_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_idem
+  ON tasks(tenant, idempotency_key, created_at DESC)
+  WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS chunks (
   task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -155,57 +158,6 @@ CREATE TABLE IF NOT EXISTS kept_refs (
   updated_at REAL NOT NULL,
   PRIMARY KEY (task_id, ref_key)
 );
-"""
-
-#: 列级迁移（CREATE IF NOT EXISTS 盖不住的老库加列）：
-#: ``(table, column, ALTER 片段，补列后回填 SQL|None)``——
-#: table_info 探测缺失才执行 ALTER + 回填。
-_COLUMN_MIGRATIONS: tuple[tuple[str, str, str, str | None], ...] = (
-    ("chunks", "warnings", "ALTER TABLE chunks ADD COLUMN warnings TEXT", None),
-    (
-        "task_usage",
-        "cached_tokens",
-        "ALTER TABLE task_usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0",
-        None,
-    ),
-    # idempotency_key 从 options_json 提升为一等列——json_extract 表达式
-    # 索引抢不过 idx_tasks_tenant 的 ORDER BY 红利，热查询必须走真列
-    (
-        "tasks",
-        "idempotency_key",
-        "ALTER TABLE tasks ADD COLUMN idempotency_key TEXT",
-        (
-            "UPDATE tasks SET idempotency_key ="
-            " json_extract(options_json, '$.idempotency_key')"
-            " WHERE json_extract(options_json, '$.idempotency_key') IS NOT NULL"
-        ),
-    ),
-    (
-        "tasks",
-        "published_rev",
-        "ALTER TABLE tasks ADD COLUMN published_rev INTEGER NOT NULL DEFAULT 0",
-        None,
-    ),
-    (
-        "tasks",
-        "published_engine",
-        "ALTER TABLE tasks ADD COLUMN published_engine TEXT",
-        None,
-    ),
-    (
-        "files",
-        "rev",
-        "ALTER TABLE files ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
-        None,
-    ),
-)
-
-#: 依赖迁移列的索引——必须在 ``_COLUMN_MIGRATIONS`` 之后建（老库列未补
-#: 前 CREATE INDEX 引用即炸）；IF NOT EXISTS 幂等，新库重跑无害。
-_POST_DDL = """
-CREATE INDEX IF NOT EXISTS idx_tasks_idem
-  ON tasks(tenant, idempotency_key, created_at DESC)
-  WHERE idempotency_key IS NOT NULL;
 """
 
 #: 11 态机（§3.3，单源在 ``server.schemas.common``）

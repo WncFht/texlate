@@ -119,10 +119,8 @@ def web(
         os.environ[ENV_TRUST_TAILNET] = "1"
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
-    from texlate.server.app import (  # noqa: PLC0415
-        _exposed_bind_warning,
-        create_app,
-    )
+    from texlate.server.app import create_app  # noqa: PLC0415
+    from texlate.server.http import _exposed_bind_warning  # noqa: PLC0415
     from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415
 
     try:

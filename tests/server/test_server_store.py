@@ -162,18 +162,6 @@ def _chunk(seq: int) -> dict:
     }
 
 
-def _legacy_store(tmp_path: Path, ddl: str) -> Store:
-    """老 schema 库造件：``old.db`` 铺旧 DDL → ``Store.open()`` 迁移臂接管。"""
-    db = tmp_path / "old.db"
-    conn = sqlite3.connect(db)
-    conn.executescript(ddl)
-    conn.commit()
-    conn.close()
-    s = Store(db)
-    s.open()
-    return s
-
-
 class TestChunks:
     def test_insert_and_counts(self, store: Store) -> None:
         row = mk_task_row(store)
@@ -233,30 +221,6 @@ class TestChunks:
         chunk = store.all_chunks(row["id"])[0]
         assert json.loads(chunk["warnings"]) == ["slots unanswered"]
 
-    def test_warnings_column_migration(self, tmp_path: Path) -> None:
-        """老库（chunks 无 warnings 列）→ open() 探测补列（幂等）。"""
-        s = _legacy_store(
-            tmp_path,
-            "CREATE TABLE chunks ("
-            " task_id TEXT NOT NULL, seq INTEGER NOT NULL,"
-            " chunk_id TEXT NOT NULL, status TEXT DEFAULT 'pending',"
-            " PRIMARY KEY (task_id, chunk_id));",
-        )
-        try:
-            cols = {str(r["name"]) for r in s.conn.execute("PRAGMA table_info(chunks)")}
-            assert "warnings" in cols
-            s.conn.execute(
-                "INSERT INTO chunks (task_id, seq, chunk_id, warnings)"
-                " VALUES ('t_x', 0, 'c0', ?)",
-                (json.dumps(["w"]),),
-            )
-            got = s.conn.execute(
-                "SELECT warnings FROM chunks WHERE chunk_id = 'c0'"
-            ).fetchone()
-            assert json.loads(got["warnings"]) == ["w"]
-        finally:
-            s.close()
-
 
 class TestErrorCodes:
     def test_inject_reject_listed(self) -> None:
@@ -273,41 +237,6 @@ class TestIdempotencyKey:
         assert store.find_by_idempotency("local", "nope") is None
         assert store.find_by_idempotency("other", "k-new") is None  # 租户隔离
         assert mk_task_row(store)["idempotency_key"] is None
-
-    def test_column_migration_backfill(self, tmp_path: Path) -> None:
-        """老库（tasks 无 idempotency_key 列）→ open() 补列 + options_json 回填。"""
-        s = _legacy_store(
-            tmp_path,
-            "CREATE TABLE tasks ("
-            " id TEXT PRIMARY KEY, kind TEXT NOT NULL,"
-            " status TEXT NOT NULL DEFAULT 'queued',"
-            " stage TEXT, progress INTEGER NOT NULL DEFAULT 0,"
-            " message TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',"
-            " arxiv_id TEXT, source_name TEXT NOT NULL DEFAULT '',"
-            " main_tex TEXT NOT NULL DEFAULT '', target_lang TEXT NOT NULL,"
-            " model TEXT NOT NULL, config_json TEXT NOT NULL DEFAULT '{}',"
-            " options_json TEXT NOT NULL DEFAULT '{}',"
-            " auth_source TEXT NOT NULL DEFAULT 'settings',"
-            " tenant TEXT NOT NULL DEFAULT 'local', cache_key TEXT,"
-            " total_chunks INTEGER NOT NULL DEFAULT 0,"
-            " done_chunks INTEGER NOT NULL DEFAULT 0,"
-            " cached_chunks INTEGER NOT NULL DEFAULT 0,"
-            " failed_chunks INTEGER NOT NULL DEFAULT 0,"
-            " tokens INTEGER NOT NULL DEFAULT 0, error_json TEXT,"
-            " worker_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,"
-            " started_at REAL, finished_at REAL);"
-            "INSERT INTO tasks (id, kind, target_lang, model, options_json,"
-            " created_at, updated_at) VALUES ('t_old', 'arxiv', 'zh-CN', 'm',"
-            ' \'{"idempotency_key":"k-old"}\', 1, 1);',
-        )
-        try:
-            cols = {str(r["name"]) for r in s.conn.execute("PRAGMA table_info(tasks)")}
-            assert "idempotency_key" in cols
-            hit = s.find_by_idempotency("local", "k-old")
-            assert hit is not None
-            assert hit["id"] == "t_old"
-        finally:
-            s.close()
 
 
 class TestHotQueryPlans:
@@ -372,39 +301,26 @@ class TestUsage:
         snap = store.snapshot(row["id"], artifacts={})
         assert snap["usage"]["calls"] == 3  # noqa: PLR2004
 
-    def test_cached_tokens_column_migration(self, tmp_path: Path) -> None:
-        """老库 task_usage 无 cached_tokens → open() 补列且旧行按 0 读取。"""
-        path = tmp_path / "old.db"
-        s = Store(path)
+    def test_ddl_includes_current_columns_and_idem_index(self, tmp_path: Path) -> None:
+        """新建库 DDL 直接包含全部列与 ``idx_tasks_idem`` 索引。"""
+        s = Store(tmp_path / "fresh.db")
         s.open()
         try:
-            row = mk_task_row(s)
-            s.conn.execute(
-                "INSERT INTO task_usage"
-                " (task_id,model,calls,prompt_tokens,completion_tokens,latency_s,updated_at)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (row["id"], "m", 1, 10, 5, 0.1, 1),
-            )
-            s.conn.commit()
-        finally:
-            s.close()
-
-        # 模拟旧库：SQLite 3.35+ 可删列；构造目标旧形态后重开触发迁移。
-        conn = sqlite3.connect(path)
-        conn.execute("ALTER TABLE task_usage DROP COLUMN cached_tokens")
-        conn.commit()
-        conn.close()
-
-        s = Store(path)
-        s.open()
-        try:
-            cols = {
+            usage_cols = {
                 str(r["name"]) for r in s.conn.execute("PRAGMA table_info(task_usage)")
             }
-            assert "cached_tokens" in cols
-            u = s.usage_for(row["id"])
-            assert u is not None
-            assert u["cached_tokens"] == 0
+            task_cols = {
+                str(r["name"]) for r in s.conn.execute("PRAGMA table_info(tasks)")
+            }
+            indexes = {
+                str(r["name"])
+                for r in s.conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index'"
+                )
+            }
+            assert "cached_tokens" in usage_cols
+            assert {"idempotency_key", "published_rev", "published_engine"} <= task_cols
+            assert "idx_tasks_idem" in indexes
         finally:
             s.close()
 

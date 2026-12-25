@@ -34,39 +34,30 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from texlate import __version__
 from texlate.core.config import ENV_COMPILE_TIMEOUT
+from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.channels import ChannelStore
 from texlate.server.events import EventBus
 from texlate.server.http import (
-    _BUILD_COMMIT,
-    _OPTIONS_JSON_CAP,
-    _STARTED_AT,
     _allowed_local_host,
     _ApiError,
-    _clean_task_options,
-    _exposed_bind_warning,
     _json_error,
-    _loopback_bind,
     _loopback_peer,
-    _probe_git_commit,
     _route_path,
     _same_origin,
     _tailnet_peer,
     trust_tailnet,
 )
+from texlate.server.logredact import install_log_scrub
 from texlate.server.routers import AppDeps, discover, refs, register_routers
 from texlate.server.runner import (
-    URL_KIND,
     RunContext,
     TaskRunner,
     env_timeout,
 )
 from texlate.server.schemas import install_openapi_schemas
 from texlate.server.settings import (
-    BYOK_FIELDS,
     SettingsStore,
-    install_log_scrub,
     server_mode,
-    server_salt,
 )
 from texlate.server.settings import data_dir as default_data_dir
 from texlate.server.staticfiles import mount_spa
@@ -78,7 +69,6 @@ from texlate.server.store import (
 from texlate.server.sweep import (
     _sweep_orphan_task_dirs,
     retention_loop,
-    sweep_once,
 )
 
 if TYPE_CHECKING:
@@ -90,24 +80,7 @@ if TYPE_CHECKING:
     from texlate.compile.engine import Engine
     from texlate.xlat.pipeline import Translator
 
-#: ``texlate.server.app.X`` 可达性契约——测试 patch/读面与 cli/``__main__``
-#: 转口的公共面。写面 patch 目标（``UPLOAD_CAP``/``_JSON_BODY_CAP``/
-#: ``find_tool``）已随消费代码迁出本模块，不收编——留着会是沉默失效的
-#: 假缝，让旧 patch 点 AttributeError 显形。
-__all__ = [
-    "URL_KIND",
-    "_BUILD_COMMIT",
-    "_OPTIONS_JSON_CAP",
-    "_STARTED_AT",
-    "_ApiError",
-    "_clean_task_options",
-    "_exposed_bind_warning",
-    "_loopback_bind",
-    "_probe_git_commit",
-    "create_app",
-    "retention_loop",
-    "sweep_once",
-]
+__all__ = ["create_app"]
 
 log = logging.getLogger(__name__)
 
@@ -263,7 +236,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         if server_mode() == "server" and not request.headers.get("x-texlate-key"):
             return _json_error(
                 401,
-                "server 形态 mutation 要求 X-Texlate-Key",
+                "服务端模式写操作需要提供 X-Texlate-Key",
                 "auth_required",
             )
         return await call_next(request)

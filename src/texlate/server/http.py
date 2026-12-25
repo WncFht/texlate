@@ -24,12 +24,8 @@ from urllib.parse import urlsplit
 
 from fastapi import Request  # noqa: TC002 -- FastAPI Depends runtime annotation
 from fastapi.responses import JSONResponse
+from python_multipart.exceptions import ParseError as _MultipartParseError
 from starlette.datastructures import UploadFile as StarletteUploadFile
-
-try:
-    from python_multipart.exceptions import ParseError as _MultipartParseError
-except ModuleNotFoundError:  # pragma: no cover -- 旧式包名回落（同 starlette）
-    from multipart.exceptions import ParseError as _MultipartParseError  # type: ignore[import-not-found,no-redef]
 
 from texlate.core.config import ENV_TRUST_TAILNET, env_flag, utc_now
 from texlate.server.schemas.common import ENGINE_NAMES, RESERVED_OPTION_KEYS

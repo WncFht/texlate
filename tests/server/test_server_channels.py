@@ -595,9 +595,9 @@ class TestPublicChannel:
     def test_public_no_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MY_TEST_KEY", "sk-hidden")
         # api_key/key_env 互斥只在写径——构造面直接给双键 dict 验出参剥离
-        pub = ch.public_channel(
+        pub = ch.PublicChannel.from_record(
             _channel(api_key="sk-secret") | {"key_env": "MY_TEST_KEY"}
-        )
+        ).model_dump()
         assert "api_key" not in pub
         blob = json.dumps(pub)
         assert "sk-secret" not in blob
@@ -606,9 +606,9 @@ class TestPublicChannel:
         assert pub["has_env_key"] is True
         monkeypatch.delenv("MY_TEST_KEY")
         assert (
-            ch.public_channel(_channel(api_key="", key_env="MY_TEST_KEY"))[
-                "has_env_key"
-            ]
+            ch.PublicChannel.from_record(
+                _channel(api_key="", key_env="MY_TEST_KEY")
+            ).has_env_key
             is False
         )
 

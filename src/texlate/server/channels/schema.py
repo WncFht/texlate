@@ -560,11 +560,6 @@ class PublicChannel(BaseModel):
         )
 
 
-def public_channel(c: ChannelRecord | Mapping[str, Any]) -> dict[str, Any]:
-    """Channel → 公开脱敏 dict（兼容外部 dict 消费面，底层复用 ``PublicChannel``）。"""
-    return PublicChannel.from_record(c).model_dump()
-
-
 class ChannelsViewResponse(BaseModel):
     """``GET/PUT /api/channels`` 与 ``POST /api/channels/route`` 统一出参。"""
 

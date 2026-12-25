@@ -208,9 +208,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
             dst_tar = task_root / "src.tar"
             await asyncio.to_thread(shutil.copyfile, entry.raw_path, dst_tar)
             size, sha = await asyncio.to_thread(file_meta, dst_tar)
-            runner.store.put_file(
-                task_id, "src_tar", "src.tar", size=size, sha256=sha
-            )
+            runner.store.put_file(task_id, "src_tar", "src.tar", size=size, sha256=sha)
     else:
         uploads = sorted((task_root / "upload").glob("*"))
         if not uploads:
@@ -373,12 +371,14 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     cancel_flag: threading.Event,
     *,
     extra_ph_frags: Mapping[str, dict[str, str]] | None = None,
-) -> Translator | None:
+) -> None:
     """Translate pending chunks via ``XlatPipeline``, flushing progress and usage to SQLite."""
     rows = runner.store.all_chunks(task_id)
     if not rows:
-        runner._emit_stage(task_id, "translating", "无可译块", PROGRESS["translating"][1])  # noqa: SLF001
-        return None
+        runner._emit_stage(  # noqa: SLF001
+            task_id, "translating", "无可译块", PROGRESS["translating"][1]
+        )
+        return
     runner._emit_stage(task_id, "translating", "翻译中", PROGRESS["translating"][0])  # noqa: SLF001
     opts = row_json(row, "options_json")
     cfg_json = row_json(row, "config_json")
@@ -512,7 +512,10 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             if cancel_flag.is_set() or runner._status_of(task_id) == "cancelled":  # noqa: SLF001
                 cancel_flag.set()
                 raise asyncio.CancelledError
-            if len(state.buffer) >= _FLUSH_N or time.monotonic() - last_flush >= _FLUSH_MS:
+            if (
+                len(state.buffer) >= _FLUSH_N
+                or time.monotonic() - last_flush >= _FLUSH_MS
+            ):
                 _flush_now()
                 last_flush = time.monotonic()
         await run_task
@@ -555,7 +558,6 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             f"{counts['failed']} 块回退原文（fallback_orig/failed）",
             secrets.api_key,
         )
-    return None
 
 
 def try_implicit_share_lookup(  # noqa: PLR0911 -- early-exit validation guards
@@ -616,7 +618,9 @@ async def apply_share_reconcile(
     runner: TaskRunner, task_id: str, task_root: Path, cancel_flag: threading.Event
 ) -> dict[str, int]:
     """Reconcile unpacked share ``dual.json`` chunks against local SQLite chunks."""
-    runner._emit_stage(task_id, "translating", "共享译文对账", PROGRESS["translating"][0])  # noqa: SLF001
+    runner._emit_stage(  # noqa: SLF001
+        task_id, "translating", "共享译文对账", PROGRESS["translating"][0]
+    )
     rows = runner.store.all_chunks(task_id)
     updates, stats = await asyncio.to_thread(
         reconcile_share_chunks,
@@ -764,7 +768,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
         opts,
         on_warning=lambda c, m: runner._emit_warning(task_id, c, m, secrets.api_key),  # noqa: SLF001
     )
-    translator: Translator | None = None
     if share_sourced:
         try:
             share_stats = await apply_share_reconcile(
@@ -788,7 +791,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
             opts = runner._merge_options(task_id, row, remove=rem)  # noqa: SLF001
 
     if not share_sourced:
-        translator = await run_translate_stage(
+        await run_translate_stage(
             runner, task_id, row, secrets, task_root, scans, glossary, cancel_flag
         )
 
@@ -868,13 +871,9 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
         should_cancel=cancel_flag.is_set,
     )
 
-    lf_translator = translator
+    lf_translator: Translator | None = None
     lf_usage: dict[str, Any] | None = None
-    if (
-        lf_translator is None
-        and not share_sourced
-        and (policy.logfix or resid_sweep_enabled)
-    ):
+    if not share_sourced and (policy.logfix or resid_sweep_enabled):
         with contextlib.suppress(AuthError):
             lf_usage, lf_sink = new_usage_meter()
             lf_translator = resolve_translator(
@@ -935,9 +934,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
         translations,
         result.stats.get("updated_translations"),
     )
-
-    if result.engine:
-        runner._merge_options(task_id, row, engine_resolved=result.engine)  # noqa: SLF001
 
     if result.reject_at is not None:
         runner._finish_terminal(  # noqa: SLF001
@@ -1019,10 +1015,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "retryable": True,
         }
         if fl_ran:
-            fault_err["fixloop"] = {
-                **fl_cell,
-                "trace": fl_cell.get("rounds", []),
-            }
+            fault_err["fixloop"] = fl_cell
         runner._finish_terminal(  # noqa: SLF001
             task_id,
             row,
@@ -1055,9 +1048,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- explicit job inputs
     opts = row_json(row, "options_json")
     cfg_json = row_json(row, "config_json")
     pub_rev = int(row.get("published_rev") or 0)
-    engine_name = str(
-        row.get("published_engine") or opts.get("engine_resolved") or "hjfy-pdflatex"
-    )
+    engine_name = str(row.get("published_engine") or "hjfy-pdflatex")
     files = runner.store.files(task_id)
     prior_had_zh_pdf = "zh_pdf" in files
     prior_build_dir: Path | None = None
@@ -1179,7 +1170,9 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- explicit job inputs
             tokens=int(row.get("tokens") or 0),
             progress=int(row.get("progress") or 100),
         )
-    runner._emit_log(task_id, f"retranslate: {res.message}", secrets.api_key, force=True)  # noqa: SLF001
+    runner._emit_log(  # noqa: SLF001
+        task_id, f"retranslate: {res.message}", secrets.api_key, force=True
+    )
     runner.store.heartbeat(task_id)
 
 

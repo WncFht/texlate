@@ -406,20 +406,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         # 必须先于 transition——超帽 400 拒在抢 queued 前，任务行不动
         options_json = _options_json_checked(opts)
         main_req = str(opts.get("main") or "")
-        # body 显式带 engine 且 ≠ 上轮持久化的 ``engine_resolved`` → 换引擎
-        # 与换 main 同档清废：base/ 树是旧引擎 ``normalize_project`` 产物，
-        # ``.base-done`` 哨兵不抹则 ``_build_base`` 整段跳过、engine_resolved
-        # 原地复活旧引擎（``_clean_task_options`` 已摘 body 内保留键，
-        # 合并后 opts 里读到的 engine_resolved 恒是上轮真值）
-        body_opts = body.get("options")
-        engine_req = (
-            str(body_opts.get("engine") or "") if isinstance(body_opts, dict) else ""
-        )
-        engine_stale = (
-            bool(engine_req)
-            and engine_req != "auto"
-            and engine_req != str(opts.get("engine_resolved") or "")
-        )
         # 原子守卫先行——抢到 queued 前不做任何破坏清理。双发 retry 时后者
         # 在此 409 出局，不再抹掉 worker 已重插的 chunks / 覆盖 options（B3）
         try:
@@ -429,10 +415,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         except TransitionError as e:
             return _json_error(409, str(e), "invalid_transition")
         try:
-            if (
-                (main_req and main_req != str(row.get("main_tex") or ""))
-                or mock_done
-            ):
+            if (main_req and main_req != str(row.get("main_tex") or "")) or mock_done:
                 # 换主文件或 mock 重跑 → 解析产物作废（base/、builds/、chunks 清空，src/ 保留）；
                 # 换引擎则直接复用引擎无关的 base/ 与已译 chunks，零重译！
                 await _wipe_retry_artifacts(deps, task_id)
@@ -442,10 +425,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     "published_engine": None,
                 }
             else:
-                if engine_stale:
-                    # base/ 是引擎无关的：仅清历史 engine_resolved 标记，保留 base/ 与 chunks，零重译！
-                    opts.pop("engine_resolved", None)
-                    options_json = _options_json_checked(opts)
                 upd_fields = {"options_json": options_json}
             deps.store.update_fields(task_id, **upd_fields)
         except Exception:

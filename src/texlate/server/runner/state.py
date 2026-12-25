@@ -23,11 +23,11 @@ from texlate.pipeline.share import (
     glossary_content_hash,
     share_manifest,
 )
+from texlate.server.logredact import scrub
 from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
-    scrub,
 )
 from texlate.xlat.client import normalize_base_url
 from texlate.xlat.glossary import _default_user_path as user_glossary_path
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from texlate.server.settings import AuthContext
+    from texlate.server.auth import AuthContext
     from texlate.server.store import Store
 
 #: Stage progress ranges (fetching / parsing / translating / compiling).
@@ -80,7 +80,9 @@ def scrub_deep(value: Any, api_key: str) -> Any:  # noqa: ANN401
     if isinstance(value, (list, tuple)):
         return [scrub_deep(v, api_key) for v in value]
     if isinstance(value, dict):
-        return {scrub_deep(k, api_key): scrub_deep(v, api_key) for k, v in value.items()}
+        return {
+            scrub_deep(k, api_key): scrub_deep(v, api_key) for k, v in value.items()
+        }
     return value
 
 
@@ -205,7 +207,11 @@ class DBStateBridge:
         """Load persisted chunk status rows into ``(completed_ids, records)``."""
         completed: set[str] = set()
         recs: dict[str, ChunkRecord] = {}
-        rows = self._rows if self._rows is not None else self._store.all_chunks(self._task_id)
+        rows = (
+            self._rows
+            if self._rows is not None
+            else self._store.all_chunks(self._task_id)
+        )
         for r in rows:
             status = r["status"]
             if status not in DB_TO_PIPE:

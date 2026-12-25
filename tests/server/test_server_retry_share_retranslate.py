@@ -39,11 +39,10 @@ class TestRetryEngineWipe:
         store: Store,
         tmp_path: Path,
         *,
-        engine_resolved: str | None = "hjfy-pdflatex",
+        published_engine: str | None = "hjfy-pdflatex",
     ) -> tuple[str, Path]:
-        """fault 任务 + engine_resolved + chunks + 目录 + 产物行/磁盘件。"""
+        """fault 任务 + published_engine + chunks + 目录 + 产物行/磁盘件。"""
         tid = new_task_id()
-        options = {"engine_resolved": engine_resolved} if engine_resolved else {}
 
         async def setup() -> None:
             store.create_task(
@@ -52,9 +51,10 @@ class TestRetryEngineWipe:
                 target_lang="zh-CN",
                 model="m",
                 arxiv_id=ARXIV,
-                options=options,
             )
-            store.update_fields(tid, main_tex="main.tex")
+            store.update_fields(
+                tid, main_tex="main.tex", published_engine=published_engine
+            )
             store.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
             store.transition(tid, "fault", force=True, error={"code": "compile"})
 
@@ -132,9 +132,9 @@ class TestRetryEngineWipe:
     def test_engine_without_resolved_wipes(
         self, client: TestClient, tmp_path: Path
     ) -> None:
-        """上轮未落 ``engine_resolved``（从未跑到编译）→ 显式 engine 即换档。"""
+        """上轮未落 ``published_engine``（从未跑到编译）→ 显式 engine 保留已译块切换引擎。"""
         store = client.app.state.store
-        tid, tdir = self._seed(client, store, tmp_path, engine_resolved=None)
+        tid, tdir = self._seed(client, store, tmp_path, published_engine=None)
         r = client.post(
             f"/api/task/{tid}/retry", json={"options": {"engine": "xelatex"}}
         )
@@ -153,10 +153,10 @@ class TestRetryEngineWipe:
     def test_retry_engine_auto_keeps_chunks(
         self, client: TestClient, tmp_path: Path
     ) -> None:
-        """Bug 5 回归：retry 传 ``engine='auto'`` 不清盘（无论是否已落 engine_resolved）。"""
+        """Bug 5 回归：retry 传 ``engine='auto'`` 不清盘（无论是否已落 published_engine）。"""
         store = client.app.state.store
         for resolved in ("hjfy-pdflatex", None):
-            tid, tdir = self._seed(client, store, tmp_path, engine_resolved=resolved)
+            tid, tdir = self._seed(client, store, tmp_path, published_engine=resolved)
             r = client.post(
                 f"/api/task/{tid}/retry", json={"options": {"engine": "auto"}}
             )

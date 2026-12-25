@@ -21,14 +21,10 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 from conftest import mk_chunk_row, mk_task_row
 
+from texlate.server.auth import BYOK_FIELDS, resolve_auth
 from texlate.server.events import EventBus
 from texlate.server.runner import Secrets
-from texlate.server.settings import (
-    _FIELD_SPECS,
-    BYOK_FIELDS,
-    SettingsStore,
-    resolve_auth,
-)
+from texlate.server.settings import _FIELD_SPECS, SettingsStore
 from texlate.server.store import (
     ACTIVE_STATUSES,
     ERROR_CODES,
@@ -890,7 +886,6 @@ class TestSnapshotUserOptions:
                 "idempotency_key": "once",
                 "share": {"share_key": "x"},
                 "reuse_hit": "share:abc",
-                "engine_resolved": "xelatex",
             },
             config={"glossary": "g.yaml"},
         )["id"]

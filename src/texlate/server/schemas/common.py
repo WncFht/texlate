@@ -53,9 +53,7 @@ TASK_KINDS: Final[tuple[str, ...]] = (
 )
 
 #: Concrete TeX compiler engines (ordered, derived from ``compile.engine.route.ENGINE_NAMES``).
-CONCRETE_ENGINES: Final[tuple[str, ...]] = tuple(
-    e for e in ENGINE_NAMES if e != "auto"
-)
+CONCRETE_ENGINES: Final[tuple[str, ...]] = tuple(e for e in ENGINE_NAMES if e != "auto")
 
 #: Supported target languages (ordered).
 TARGET_LANGS: Final[tuple[str, ...]] = ("zh-CN", "zh-TW", "en")
@@ -136,7 +134,6 @@ RESERVED_OPTION_KEYS: Final[frozenset[str]] = frozenset(
     {
         "reuse_hit",
         "arxiv_categories",
-        "engine_resolved",
         "route_engines",
         "share",
         "mock_run",
@@ -153,9 +150,7 @@ SNAPSHOT_OPTS_DROP: Final[frozenset[str]] = RESERVED_OPTION_KEYS | frozenset(
 
 # ---------------------------------------------------------------- Literal aliases
 
-ActiveStatus = Literal[
-    "queued", "fetching", "parsing", "translating", "compiling"
-]
+ActiveStatus = Literal["queued", "fetching", "parsing", "translating", "compiling"]
 TerminalStatus = Literal[
     "done", "partial", "fault", "cancelled", "interrupted", "needs_auth"
 ]
@@ -172,9 +167,7 @@ TaskStatus = Literal[
     "interrupted",
     "needs_auth",
 ]
-RetryableStatus = Literal[
-    "fault", "partial", "cancelled", "interrupted", "needs_auth"
-]
+RetryableStatus = Literal["fault", "partial", "cancelled", "interrupted", "needs_auth"]
 TaskStage = Literal["fetching", "parsing", "translating", "compiling"]
 TaskKind = Literal[
     "arxiv",

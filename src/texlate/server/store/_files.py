@@ -47,7 +47,13 @@ class FileRepo(_Repo):
             (task_id, kind, path, size, sha, int(rev), time.time()),
         )
         self.conn.commit()
-        return {"kind": kind, "path": path, "bytes": size, "sha256": sha, "rev": int(rev)}
+        return {
+            "kind": kind,
+            "path": path,
+            "bytes": size,
+            "sha256": sha,
+            "rev": int(rev),
+        }
 
     def files(self, task_id: str) -> dict[str, dict[str, Any]]:
         """产物清单 ``{kind: {bytes, sha256, rev, created_at, path}}``。"""

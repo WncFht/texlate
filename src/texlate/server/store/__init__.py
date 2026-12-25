@@ -24,8 +24,6 @@ from texlate.pipeline.config import row_json
 from texlate.server.store._cache import CacheRepo
 from texlate.server.store._chunks import ChunkRepo
 from texlate.server.store._common import (
-    _COLUMN_MIGRATIONS,
-    _POST_DDL,
     _SNAPSHOT_OPTS_DROP,
     _UNSET,
     ACTIVE_STATUSES,
@@ -104,20 +102,7 @@ class Store:
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(DDL)
-        self._migrate(conn)
         self._conn = conn
-
-    @staticmethod
-    def _migrate(conn: sqlite3.Connection) -> None:
-        """列级迁移 + 迁移列索引：探测缺失才 ALTER/回填（幂等）。"""
-        for table, column, ddl, backfill in _COLUMN_MIGRATIONS:
-            cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})")}
-            if column not in cols:
-                conn.execute(ddl)
-                if backfill is not None:
-                    conn.execute(backfill)
-        conn.executescript(_POST_DDL)
-        conn.commit()
 
     def close(self) -> None:
         """关连接——挂起的缓存命中记账先尽力落盘（丢得起，不炸关停）。"""
@@ -435,9 +420,7 @@ class Store:
         """Find completed reusable task matching ``cache_key``."""
         return self._tasks.find_reusable(cache_key)
 
-    def find_by_idempotency(
-        self, tenant: str, idem_key: str
-    ) -> dict[str, Any] | None:
+    def find_by_idempotency(self, tenant: str, idem_key: str) -> dict[str, Any] | None:
         """Find latest task matching ``(tenant, idem_key)``."""
         return self._tasks.find_by_idempotency(tenant, idem_key)
 
@@ -465,9 +448,7 @@ class Store:
         """Delete a task row unconditionally."""
         return self._tasks.delete_task(task_id)
 
-    def delete_task_guard(
-        self, task_id: str, *, blocked: frozenset[str]
-    ) -> bool:
+    def delete_task_guard(self, task_id: str, *, blocked: frozenset[str]) -> bool:
         """Conditionally delete a task if its status is not in ``blocked``."""
         return self._tasks.delete_task_guard(task_id, blocked=blocked)
 
@@ -546,18 +527,14 @@ class Store:
         """Return preview chunk rows for ``seqs`` and total chunk count."""
         return self._chunks.chunks_by_seqs(task_id, seqs)
 
-    def spans_by_seqs(
-        self, task_id: str, seqs: list[int]
-    ) -> list[dict[str, Any]]:
+    def spans_by_seqs(self, task_id: str, seqs: list[int]) -> list[dict[str, Any]]:
         """Return source span metadata for ``seqs``."""
         return self._chunks.spans_by_seqs(task_id, seqs)
 
     def _count(self, task_id: str) -> int:
         return self._chunks._count(task_id)  # noqa: SLF001
 
-    def update_chunk(
-        self, task_id: str, chunk_id: str, fields: dict[str, Any]
-    ) -> None:
+    def update_chunk(self, task_id: str, chunk_id: str, fields: dict[str, Any]) -> None:
         """Update a single chunk row without committing."""
         self._chunks.update_chunk(task_id, chunk_id, fields)
 
@@ -621,9 +598,7 @@ class Store:
         """Delete a poisoned segment-cache entry."""
         return self._cache.cache_delete(key)
 
-    def cache_put_batch(
-        self, cache_puts: list[tuple[str, str, str, str]]
-    ) -> None:
+    def cache_put_batch(self, cache_puts: list[tuple[str, str, str, str]]) -> None:
         """Upsert segment-cache entries inside the caller's transaction."""
         self._cache.cache_put_batch(cache_puts)
 
@@ -635,9 +610,7 @@ class Store:
 
     # ------------------------------------------------------------ EventRepo delegation
 
-    def append_event(
-        self, task_id: str, etype: str, data: dict[str, Any]
-    ) -> int:
+    def append_event(self, task_id: str, etype: str, data: dict[str, Any]) -> int:
         """Append an SSE event row and return its sequence number."""
         return self._events.append_event(task_id, etype, data)
 
@@ -686,9 +659,7 @@ class Store:
         """Return saved kept-ref snapshots for ``task_id``."""
         return self._kept.kept_list(task_id)
 
-    def kept_put(
-        self, task_id: str, ref_key: str, payload: dict[str, Any]
-    ) -> None:
+    def kept_put(self, task_id: str, ref_key: str, payload: dict[str, Any]) -> None:
         """Upsert a kept-ref snapshot."""
         self._kept.kept_put(task_id, ref_key, payload)
 

@@ -55,7 +55,6 @@ from texlate.server.channels.schema import (
     default_channel,
     key_fingerprint,
     local_model_name,
-    public_channel,
     wire_model,
 )
 from texlate.server.channels.store import ChannelStore
@@ -103,7 +102,6 @@ __all__ = [
     "key_fingerprint",
     "local_model_name",
     "probe_channel",
-    "public_channel",
     "routed_auth",
     "select_route",
     "wire_model",

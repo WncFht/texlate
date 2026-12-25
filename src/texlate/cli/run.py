@@ -1,11 +1,8 @@
-"""``run`` 命令：本地 mock 端到端 / ``--server`` 瘦客户端分流。
-
-``mock_pipeline_run`` 经 ``_cli.`` 调用期解析——测试 monkeypatch
-``cli.mock_pipeline_run`` 面守恒。
-"""
+"""``run`` 命令：本地 mock 端到端 / ``--server`` 瘦客户端分流。"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import shutil
@@ -15,7 +12,6 @@ from typing import Annotated
 
 import typer
 
-import texlate.cli as _cli
 from texlate.arxiv.fetch import AcquireStatus
 from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, _is_dir, app
 from texlate.cli._output import CliSink, console, status
@@ -26,7 +22,13 @@ from texlate.core.logging import (
     configure_logging,
     level_from_flags,
 )
-from texlate.pipeline.config import FRONT_MATTER_NAMES, NULL_SINK
+from texlate.pipeline.config import (
+    FRONT_MATTER_NAMES,
+    NULL_SINK,
+    PipelineCallbacks,
+    RunConfig,
+)
+from texlate.pipeline.tex import run_tex_pipeline
 from texlate.xlat.client import API_DIALECTS
 
 
@@ -201,21 +203,27 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
         else Path(tempfile.mkdtemp(prefix="texlate-run-"))
     )
     try:
-        _populate_work_dir(src_dir, work)
+        src_copy = _populate_work_dir(src_dir, work)
         typer.echo(f"work dir: {work}", err=True)
         # 子命令位 -v/-q 覆盖 callback 已装的级别；未给时保留全局/缺省态。
         if verbose or quiet:
             configure_logging(level=level_from_flags(verbose, quiet), console=console)
         sink = NULL_SINK if quiet else CliSink()
-        verdict = _cli.mock_pipeline_run(
-            work, engine, timeout, front_matter=fm, sink=sink
+        cfg = RunConfig(
+            work_dir=work,
+            engine=engine,
+            compile_timeout=timeout,
+            front_matter=fm,
+            compile_en=False,
         )
-        sink.event("verdict", verdict)
-        typer.echo(json.dumps(verdict, ensure_ascii=False, indent=2))
-        final = verdict.get("status")
-        if verdict.get("reject_at"):
+        res = asyncio.run(
+            run_tex_pipeline(src_copy, cfg, callbacks=PipelineCallbacks(sink=sink))
+        )
+        sink.event("verdict", res.report)
+        typer.echo(json.dumps(res.report, ensure_ascii=False, indent=2))
+        if res.reject_at:
             raise typer.Exit(2)  # 策略拒绝 (status=partial+reject_at): 保持 exit 2
-        if final not in ("clean", "partial"):
+        if res.status not in ("clean", "partial"):
             raise typer.Exit(1)
     finally:
         if not keep and work_dir is None:
@@ -246,12 +254,8 @@ def _front_matter_opt(raw: str | None) -> frozenset[str] | None:
     return frozenset(names)
 
 
-def _populate_work_dir(src_dir: Path, work: Path) -> None:
-    """``work`` 目录校验 + 拷工程：已存在非空目录绝不 rmtree。
-
-    指错路径删整树的坑——空目录/不存在正常用作工作区；文件形态报错
-    exit 2，OSError（拷贝中途盘满/权限）干净报错 exit 1。
-    """
+def _populate_work_dir(src_dir: Path, work: Path) -> Path:
+    """校验 ``work`` 目录并复制源码到 ``work/_src_input``：拒绝覆盖非空目录。"""
     try:
         if work.exists():
             if not work.is_dir():
@@ -264,12 +268,14 @@ def _populate_work_dir(src_dir: Path, work: Path) -> None:
                     err=True,
                 )
                 raise typer.Exit(2)
-            shutil.copytree(src_dir, work, dirs_exist_ok=True)
         else:
-            shutil.copytree(src_dir, work)
+            work.mkdir(parents=True, exist_ok=True)
+        src_copy = work / "_src_input"
+        shutil.copytree(src_dir, src_copy)
     except OSError as e:
         typer.echo(f"工作目录准备失败 {work}: {e}", err=True)
         raise typer.Exit(1) from None
+    return src_copy
 
 
 def _resolve_source(source: str, cache: Path, *, offline: bool = False) -> Path | None:

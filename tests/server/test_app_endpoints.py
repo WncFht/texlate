@@ -30,7 +30,7 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
-import texlate.server.app as app_mod
+from texlate.server.schemas.common import URL_KIND
 from texlate.server.settings import SettingsStore
 from texlate.server.store import new_task_id
 
@@ -355,7 +355,7 @@ class TestFileGet:
         ``URL_KIND`` 的 ``en.html``/``zh.html`` 反查项由 worker 侧
         ``KIND_URL`` 注册（并行车道）——setitem 同键值 shim，落地后等价。
         """
-        monkeypatch.setitem(app_mod.URL_KIND, "zh.html", "zh_html")
+        monkeypatch.setitem(URL_KIND, "zh.html", "zh_html")
         tid = _mk_kind_task(client, "arxiv_html")
         reg_artifact(client, tid, "zh_html", "zh.html", b"<html/>")
         r = client.get(f"/api/files/{tid}/zh.html")
@@ -1369,7 +1369,6 @@ class TestOptionsGate:
             options={
                 "reuse_hit": "t_deadbeefdeadbeef",
                 "share": {"contributor": "fake"},
-                "engine_resolved": "xelatex",
                 "route_engines": ["xelatex"],
                 "arxiv_categories": ["cs.FAKE"],
                 "served_by": {"fake@http://evil": 99},
@@ -1382,7 +1381,6 @@ class TestOptionsGate:
         for k in (
             "reuse_hit",
             "share",
-            "engine_resolved",
             "route_engines",
             "arxiv_categories",
             "served_by",

@@ -1,8 +1,4 @@
-"""``doctor`` 命令：环境自检逐项 ok/warn/fail/n/a。
-
-``find_tool``/``find_spec`` 经 ``_cli.`` 调用期解析——测试 monkeypatch
-``cli.find_tool``/``cli.find_spec`` 面守恒。
-"""
+"""``doctor`` 命令：环境自检逐项 ok/warn/fail/n/a。"""
 
 from __future__ import annotations
 
@@ -16,9 +12,10 @@ from http import HTTPStatus
 import httpx
 import typer
 
-import texlate.cli as _cli
 from texlate.cli._common import _is_file, app
+from texlate.cli.service import _probe_service
 from texlate.compile import toolchain
+from texlate.core.sandbox import find_tool
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +81,7 @@ def _doc_engines() -> list[_Check]:
     双双缺席升级 fail——``texlate run`` 无引擎可编译。
     """
     hjfy = toolchain.resolve_tool("hjfy-pdflatex")
-    xelatex = _cli.find_tool("xelatex")
+    xelatex = find_tool("xelatex")
     none = hjfy is None and xelatex is None
     out: list[_Check] = []
     if hjfy is not None:
@@ -131,8 +128,8 @@ def _doc_cjk_fonts() -> _Check:
     两探测器均缺 → n/a；确认到任一中文字体通路 → ok；可探但全空 → warn
     （xelatex 中文路径不可用；hjfy-pdflatex 内置中文字体仍可编译）。
     """
-    kp = _cli.find_tool("kpsewhich")
-    fc = _cli.find_tool("fc-list")
+    kp = find_tool("kpsewhich")
+    fc = find_tool("fc-list")
     if kp is None and fc is None:
         return _Check("cjk-fonts", "n/a", "kpsewhich/fc-list 均不在 PATH——无法探测")
     ctex = kp is not None and _doc_kpsewhich(kp, "ctex.sty")
@@ -173,7 +170,7 @@ def _doc_cjk_fonts() -> _Check:
 
 def _doc_pdftotext() -> _Check:
     """Poppler ``pdftotext``——judge CJK 核验主判据；缺席降级 log 判据（warn）。"""
-    p = _cli.find_tool("pdftotext")
+    p = find_tool("pdftotext")
     if p is None:
         return _Check(
             "pdftotext",
@@ -191,15 +188,15 @@ def _doc_gateway() -> _Check:
     ``resolve_auth`` 同序）；什么都没配 → n/a。key 只进请求头，
     绝不进输出。
     """
-    from texlate.server.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
-        ChannelStore,
-    )
-    from texlate.server.settings import (  # noqa: PLC0415
+    from texlate.server.auth import (  # noqa: PLC0415
         env_base_url,
         env_dialect,
         env_key_for,
-        validate_dialect,
     )
+    from texlate.server.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
+        ChannelStore,
+    )
+    from texlate.server.validate import validate_dialect  # noqa: PLC0415
     from texlate.xlat.client import (  # noqa: PLC0415
         DEFAULT_BASE_URL,
         dialect_for_url,
@@ -286,7 +283,7 @@ def _doc_data_dir() -> _Check:
 
 def _doc_babeldoc() -> _Check:
     """babeldoc——PDF 降级通路可选件；缺席 n/a 不算 fail。"""
-    p = _cli.find_tool("babeldoc")
+    p = find_tool("babeldoc")
     if p is None:
         return _Check(
             "babeldoc",
@@ -304,9 +301,7 @@ def _doc_service() -> _Check:
     pid 活但 health 不应答 → warn（起服中/卡死）；未在运行 → n/a
     （常驻服务是可选项，缺席非环境缺陷）。
     """
-    st = _cli._probe_service(  # noqa: SLF001 -- 调用期解析 monkeypatch 缝（tests 打 cli._probe_service）
-        toolchain.data_root()
-    )
+    st = _probe_service(toolchain.data_root())
     if st.state == "running":
         if st.foreign:
             return _Check(

@@ -31,7 +31,9 @@ from texlate.pipeline.config import (
     row_json,
 )
 from texlate.pipeline.share import cache_key_for
+from texlate.server.auth import env_base_url, env_model, resolve_auth
 from texlate.server.channels import ChannelStore, routed_auth
+from texlate.server.logredact import scrub
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
 from texlate.server.runner.state import (
     COMPILE_TIMEOUT,
@@ -43,14 +45,7 @@ from texlate.server.runner.state import (
 )
 from texlate.server.runner.tex import execute_retranslate, run_tex_or_share
 from texlate.server.runner.translators import channel_of
-from texlate.server.settings import (
-    SettingsStore,
-    env_base_url,
-    env_model,
-    resolve_auth,
-    scrub,
-    server_mode,
-)
+from texlate.server.settings import SettingsStore, server_mode
 from texlate.server.store import ACTIVE_STATUSES, TERMINAL_STATUSES, Store
 from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
 
@@ -416,9 +411,7 @@ class TaskRunner:
 
         self._on_loop(_do)
 
-    def _emit_logfix(
-        self, task_id: str, report: dict[str, Any], api_key: str
-    ) -> None:
+    def _emit_logfix(self, task_id: str, report: dict[str, Any], api_key: str) -> None:
         clean = scrub_deep(report, api_key)
 
         def _do() -> None:
@@ -428,9 +421,7 @@ class TaskRunner:
 
         self._on_loop(_do)
 
-    def _emit_fixloop(
-        self, task_id: str, cell: dict[str, Any], api_key: str
-    ) -> None:
+    def _emit_fixloop(self, task_id: str, cell: dict[str, Any], api_key: str) -> None:
         clean = scrub_deep(cell, api_key)
 
         def _do() -> None:
@@ -740,7 +731,11 @@ class TaskRunner:
                 task_id,
                 row,
                 "fault",
-                err={"code": "provider_error", "message": clean, "retryable": e.retryable},
+                err={
+                    "code": "provider_error",
+                    "message": clean,
+                    "retryable": e.retryable,
+                },
                 message=clean,
                 emit_error=True,
                 progress=None,
@@ -793,7 +788,11 @@ class TaskRunner:
                 task_id,
                 row,
                 "fault",
-                err={"code": "unsupported_format", "message": clean, "retryable": False},
+                err={
+                    "code": "unsupported_format",
+                    "message": clean,
+                    "retryable": False,
+                },
                 message=clean,
                 emit_error=True,
                 progress=None,

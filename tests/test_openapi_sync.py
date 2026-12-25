@@ -267,7 +267,13 @@ def test_tasks_list_exposes_published_rev_and_engine(tmp_path: Path) -> None:
                 row["id"],
                 expected_rev,
                 "hjfy-pdflatex",
-                {"zh_pdf": {"path": "builds/rev-2/zh.pdf", "bytes": 123, "sha256": "aa"}},
+                {
+                    "zh_pdf": {
+                        "path": "builds/rev-2/zh.pdf",
+                        "bytes": 123,
+                        "sha256": "aa",
+                    }
+                },
             )
 
         client.portal.call(_publish)
@@ -381,7 +387,9 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
         ) -> _FakeResp:
             _ = params
             if path == "/papers/v3/feed":
-                return _FakeResp({"papers": [{"github_stars": "42", "paper_summary": "raw"}]})
+                return _FakeResp(
+                    {"papers": [{"github_stars": "42", "paper_summary": "raw"}]}
+                )
             if path == "/search/v2/paper/fast":
                 return _FakeResp([{"paperId": 12345, "title": ["nested"]}])
             if path == "/papers/v3/legacy/2401.00099":
@@ -434,7 +442,11 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
             )
 
         client.portal.call(_seed_task)
-        weird_payload = {"label": 1, "meta": {"year": "2024"}, "extra_list": [True, None]}
+        weird_payload = {
+            "label": 1,
+            "meta": {"year": "2024"},
+            "extra_list": [True, None],
+        }
         r_put = client.put(
             f"/api/task/{tid}/refs/kept",
             json={"key": "k1", "payload": weird_payload},
@@ -443,4 +455,3 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
         r_get = client.get(f"/api/task/{tid}/refs/kept")
         assert r_get.status_code == HTTPStatus.OK
         assert r_get.json() == {"kept": {"k1": weird_payload}}
-

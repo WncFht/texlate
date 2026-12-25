@@ -25,13 +25,9 @@ from starlette.testclient import TestClient
 
 from texlate.compile.engine import CompRes
 from texlate.core.texlog import parse_log_text
-from texlate.pipeline.share import cache_key_for
+from texlate.pipeline.share import cache_key_for, cache_scope
+from texlate.server.logredact import RedactFilter, install_log_scrub
 from texlate.server.runner import RunContext, Secrets, make_segment_cache
-from texlate.server.settings import (
-    RedactFilter,
-    cache_scope,
-    install_log_scrub,
-)
 from texlate.server.store import Store
 from texlate.server.upload import unpack_zip
 from texlate.xlat.glossary import Glossary
@@ -69,8 +65,12 @@ class FlakyEngine:
         return None
 
     def install_file(
-        self, fname: str, *, font_related: bool = False  # noqa: ARG002
+        self,
+        fname: str,
+        *,
+        font_related: bool = False,
     ) -> tuple[bool, str | None]:
+        _ = (fname, font_related)
         return False, None
 
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
@@ -80,8 +80,13 @@ class FlakyEngine:
         return False
 
     def prepare(
-        self, root: Path, main: str, *, expect_cjk: bool = True  # noqa: ARG002
+        self,
+        root: Path,
+        main: str,
+        *,
+        expect_cjk: bool = True,
     ) -> dict[str, object]:
+        _ = (root, main, expect_cjk)
         return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
@@ -559,7 +564,7 @@ class TestFixloopWiring:
         fl = snap["error"].get("fixloop")
         assert fl is not None
         assert fl.get("verdict")
-        assert "trace" in fl
+        assert "rounds" in fl
 
     def test_disabled_by_option(
         self,

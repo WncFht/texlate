@@ -142,7 +142,7 @@ def _restore_log_filters() -> Iterator[None]:
     文本的 caplog 即序依赖炸）。
     """
     yield
-    from texlate.server.settings import RedactFilter  # noqa: PLC0415
+    from texlate.server.logredact import RedactFilter  # noqa: PLC0415
 
     loggers = [logging.getLogger()]
     loggers += [

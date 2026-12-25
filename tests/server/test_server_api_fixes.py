@@ -18,7 +18,7 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 import texlate.cli as cli_mod
-from texlate.server.app import _loopback_bind
+from texlate.server.http import _loopback_bind
 from texlate.server.store import StoreError
 
 if TYPE_CHECKING:

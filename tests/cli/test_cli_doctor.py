@@ -18,8 +18,8 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from texlate import cli
 from texlate.cli import app
+from texlate.cli import doctor as doctor_mod
 from texlate.cli.service import _ServiceStatus
 from texlate.compile import toolchain
 
@@ -142,7 +142,7 @@ def doctor_env(tmp_path: Path, clean_env: pytest.MonkeyPatch) -> pytest.MonkeyPa
     clean_env.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
     clean_env.setattr(toolchain, "resolve_tool", lambda _n: "/fake/hjfy-pdflatex")
     clean_env.setattr(toolchain, "find_managed", lambda _n="hjfy-pdflatex": None)
-    clean_env.setattr(cli, "find_tool", lambda name: f"/fake/{name}")
+    clean_env.setattr(doctor_mod, "find_tool", lambda name: f"/fake/{name}")
 
     clean_env.setattr(
         subprocess,
@@ -171,7 +171,7 @@ class TestDoctor:
         """全绿基线：10 项全 ok（渠道档 + httpx 桩 200），exit 0。"""
         _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
         doctor_env.setattr(
-            cli,
+            doctor_mod,
             "_probe_service",
             lambda _root: _svc_status(
                 tmp_path / "data",
@@ -221,7 +221,7 @@ class TestDoctor:
     def test_engines_both_missing_fail(self, doctor_env: pytest.MonkeyPatch) -> None:
         """双引擎缺席 → 两项 fail，exit 1。"""
         doctor_env.setattr(toolchain, "resolve_tool", lambda _n: None)
-        doctor_env.setattr(cli, "find_tool", lambda _n: None)
+        doctor_env.setattr(doctor_mod, "find_tool", lambda _n: None)
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 1
         st = _statuses(r.stdout)
@@ -231,7 +231,7 @@ class TestDoctor:
     def test_engine_single_missing_warn(self, doctor_env: pytest.MonkeyPatch) -> None:
         """hjfy-pdflatex 在、xelatex 缺 → warn 不 fail（auto 仍有腿），exit 0。"""
         doctor_env.setattr(
-            cli,
+            doctor_mod,
             "find_tool",
             lambda n: None if n == "xelatex" else f"/fake/{n}",
         )
@@ -260,7 +260,7 @@ class TestDoctor:
     def test_cjk_fonts_na(self, doctor_env: pytest.MonkeyPatch) -> None:
         """kpsewhich/fc-list 双缺 → n/a。"""
         doctor_env.setattr(
-            cli,
+            doctor_mod,
             "find_tool",
             lambda n: None if n in ("kpsewhich", "fc-list") else f"/fake/{n}",
         )
@@ -303,7 +303,7 @@ class TestDoctor:
     def test_pdftotext_missing_warn(self, doctor_env: pytest.MonkeyPatch) -> None:
         """pdftotext 缺席 → warn（judge 降级，不 fail）。"""
         doctor_env.setattr(
-            cli,
+            doctor_mod,
             "find_tool",
             lambda n: None if n == "pdftotext" else f"/fake/{n}",
         )
@@ -338,7 +338,7 @@ class TestDoctor:
         doctor_env.setattr(httpx, "get", _boom)
         # service 检查的 health 探测同走 httpx——桩掉免触炸桩
         doctor_env.setattr(
-            cli, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
         )
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
@@ -380,7 +380,7 @@ class TestDoctor:
         doctor_env.setenv("TEXLATE_API_KEY", _GW_KEY)
         # service 检查的 health 探测同走 httpx.get——桩掉免污染 seen 列表
         doctor_env.setattr(
-            cli, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
         )
         seen: list[str] = []
 
@@ -409,7 +409,7 @@ class TestDoctor:
     def test_babeldoc_na(self, doctor_env: pytest.MonkeyPatch) -> None:
         """babeldoc 缺席 → n/a（可选件不计 fail）。"""
         doctor_env.setattr(
-            cli,
+            doctor_mod,
             "find_tool",
             lambda n: None if n == "babeldoc" else f"/fake/{n}",
         )

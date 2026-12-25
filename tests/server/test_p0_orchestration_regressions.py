@@ -198,7 +198,9 @@ def test_p0_3_srccut_resolves_revisioned_dual_json_and_closes_archives(
 # ---------------------------------------------------------------- P0 #4: Unified L2 CancelledError
 
 
-def test_p0_4_l2_cooperative_cancellation_raises_cancelled_error(tmp_path: Path) -> None:
+def test_p0_4_l2_cooperative_cancellation_raises_cancelled_error(
+    tmp_path: Path,
+) -> None:
     """P0 #4: ``pipeline/{share,html,doc}`` all raise ``asyncio.CancelledError`` on cancel."""
     # 1. pipeline/share.py: reconcile_share_chunks
     dual = tmp_path / "dual.json"
@@ -209,7 +211,14 @@ def test_p0_4_l2_cooperative_cancellation_raises_cancelled_error(tmp_path: Path)
     with pytest.raises(asyncio.CancelledError):
         reconcile_share_chunks(
             dual,
-            [{"chunk_id": "c0", "src_file": "main.tex", "src_text": "Hi", "status": "pending"}],
+            [
+                {
+                    "chunk_id": "c0",
+                    "src_file": "main.tex",
+                    "src_text": "Hi",
+                    "status": "pending",
+                }
+            ],
             should_cancel=lambda: True,
         )
 
@@ -225,7 +234,17 @@ def test_p0_4_l2_cooperative_cancellation_raises_cancelled_error(tmp_path: Path)
         emit_html_artifacts(
             src_html,
             tmp_path / "out-html",
-            [{"chunk_id": "p0", "src_text": "Hello", "translation": "你好", "seq": 0, "src_file": "index.html", "kind": "para", "status": "ok"}],
+            [
+                {
+                    "chunk_id": "p0",
+                    "src_text": "Hello",
+                    "translation": "你好",
+                    "seq": 0,
+                    "src_file": "index.html",
+                    "kind": "para",
+                    "status": "ok",
+                }
+            ],
             arxiv_id="2401.00001",
             should_cancel=lambda: True,
         )
@@ -257,18 +276,18 @@ def test_p0_5_merge_options_preserves_mock_run_and_served_by(tmp_path: Path) -> 
     # Simulate another stage persisting mock_run and served_by directly to DB
     runner._merge_options(tid, dict(row), mock_run=1, served_by={"m@u": 3})  # noqa: SLF001
 
-    # Now update engine_resolved using the stale_row snapshot
-    merged = runner._merge_options(tid, stale_row, engine_resolved="xelatex")  # noqa: SLF001
+    # Now update prefer using the stale_row snapshot
+    merged = runner._merge_options(tid, stale_row, prefer="fresh")  # noqa: SLF001
     assert merged["mock_run"] == 1
     assert merged["served_by"] == {"m@u": 3}
-    assert merged["engine_resolved"] == "xelatex"
+    assert merged["prefer"] == "fresh"
 
     fresh = store.get(tid)
     assert fresh is not None
     db_opts = json.loads(str(fresh["options_json"]))
     assert db_opts["mock_run"] == 1
     assert db_opts["served_by"] == {"m@u": 3}
-    assert db_opts["engine_resolved"] == "xelatex"
+    assert db_opts["prefer"] == "fresh"
     assert json.loads(str(stale_row["options_json"])) == db_opts
 
 
@@ -452,7 +471,9 @@ def test_sync_logfix_chunks_noop_when_unchanged(tmp_path: Path) -> None:
         [],
         {"total": 1, "done": 1, "cached": 0, "failed": 0, "tokens": 0, "progress": 85},
     )
-    _sync_logfix_chunks(runner, tid, row, store.all_chunks(tid), {"c0": "你好"}, {"c0": "你好"})
+    _sync_logfix_chunks(
+        runner, tid, row, store.all_chunks(tid), {"c0": "你好"}, {"c0": "你好"}
+    )
     assert store.all_chunks(tid)[0]["translation"] == "你好"
 
 
@@ -479,7 +500,13 @@ def test_task_retry_main_wipe_resets_published_rev_and_engine(
             tid,
             3,
             "xelatex",
-            {"zh_pdf": {"path": "builds/rev-3-xelatex/zh.pdf", "bytes": 10, "sha256": "aa"}},
+            {
+                "zh_pdf": {
+                    "path": "builds/rev-3-xelatex/zh.pdf",
+                    "bytes": 10,
+                    "sha256": "aa",
+                }
+            },
         )
         store.transition(tid, "fault", force=True)
 
@@ -546,8 +573,16 @@ def test_env_judge_drops_blocked_env_chunk_in_sqlite(tmp_path: Path) -> None:
     store.insert_chunks(
         tid,
         [
-            mk_chunk_row(0, chunk_id=cid_code, src_text="x = 1; y = 2", byte_start=0, byte_end=12),
-            mk_chunk_row(1, chunk_id=cid_prose, src_text="Prose sentence.", byte_start=20, byte_end=35),
+            mk_chunk_row(
+                0, chunk_id=cid_code, src_text="x = 1; y = 2", byte_start=0, byte_end=12
+            ),
+            mk_chunk_row(
+                1,
+                chunk_id=cid_prose,
+                src_text="Prose sentence.",
+                byte_start=20,
+                byte_end=35,
+            ),
         ],
     )
     store.flush_chunk_batch(
@@ -562,8 +597,20 @@ def test_env_judge_drops_blocked_env_chunk_in_sqlite(tmp_path: Path) -> None:
     scans = {
         "main.tex": ScanResult(
             chunks=[
-                Chunk(id=0, context="body", span=Span(0, 12), content="x = 1; y = 2", env="mycode"),
-                Chunk(id=1, context="body", span=Span(20, 35), content="Prose sentence.", env="myprose"),
+                Chunk(
+                    id=0,
+                    context="body",
+                    span=Span(0, 12),
+                    content="x = 1; y = 2",
+                    env="mycode",
+                ),
+                Chunk(
+                    id=1,
+                    context="body",
+                    span=Span(20, 35),
+                    content="Prose sentence.",
+                    env="myprose",
+                ),
             ],
             vtex="",
             protected_tex="",
@@ -578,7 +625,12 @@ def test_env_judge_drops_blocked_env_chunk_in_sqlite(tmp_path: Path) -> None:
 
     asyncio.run(
         _apply_env_judge(
-            runner, tid, row, scans, _JudgeTr(), {"env_judge": True}  # type: ignore[arg-type]
+            runner,
+            tid,
+            row,
+            scans,
+            _JudgeTr(),
+            {"env_judge": True},  # type: ignore[arg-type]
         )
     )
     by_cid = {r["chunk_id"]: r for r in store.all_chunks(tid)}

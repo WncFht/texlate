@@ -88,7 +88,9 @@ class TestReaderPublishedRevResolution:
     """``reader.py`` resolves artifacts strictly from ``store.files`` (never root ``dual.json``)."""
 
     def test_reader_reads_published_rev_not_root_dual(
-        self, tmp_path: Path, clean_env: pytest.MonkeyPatch  # noqa: ARG002
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002
     ) -> None:
         app = make_app(tmp_path)
         with TestClient(app) as c:
@@ -164,7 +166,9 @@ class TestRunnerEndToEndRevisions:
     """``TaskRunner`` end-to-end: rev-1 build, failed retranslate rollback, engine-switch retry."""
 
     def test_failed_retranslate_preserves_rev1_and_engine_retry_skips_retranslation(
-        self, tmp_path: Path, clean_env: pytest.MonkeyPatch  # noqa: ARG002
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002
     ) -> None:
         mock = MockTranslator()
         fail_next = {"flag": False}
@@ -193,9 +197,7 @@ class TestRunnerEndToEndRevisions:
             c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
             deadline = time.monotonic() + 15.0
             while time.monotonic() < deadline:
-                evs = c.portal.call(
-                    partial(c.app.state.store.events_since, tid, 0)
-                )
+                evs = c.portal.call(partial(c.app.state.store.events_since, tid, 0))
                 if any(
                     e["type"] == "log"
                     and ("未出 pdf" in str(e["data"]) or "重译编译" in str(e["data"]))
@@ -209,7 +211,9 @@ class TestRunnerEndToEndRevisions:
             assert c.get(f"/api/task/{tid}/reader").status_code == HTTPStatus.OK
 
             # Mark partial to test retry with engine switch -> base/ & chunks preserved -> ZERO re-translation!
-            c.portal.call(partial(c.app.state.store.transition, tid, "partial", force=True))
+            c.portal.call(
+                partial(c.app.state.store.transition, tid, "partial", force=True)
+            )
             fail_next["flag"] = False
             calls_before_retry = len(mock.calls)
             r_retry = c.post(
@@ -223,7 +227,9 @@ class TestRunnerEndToEndRevisions:
             assert len(mock.calls) == calls_before_retry
 
     def test_retranslate_failed_and_pending_chunk_recounts_tasks_and_sse(
-        self, tmp_path: Path, clean_env: pytest.MonkeyPatch  # noqa: ARG002
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002
     ) -> None:
         """P2 regression: retranslate updates chunk row BEFORE recounting tasks & SSE chunk event."""
         app = make_app(

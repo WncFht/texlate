@@ -281,8 +281,8 @@ def test_zero_getattr_across_entire_src_tree() -> None:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == "__getattr__"
         )
-    assert not offenders, (
-        "Forbidden `def __getattr__` in src/texlate/:\n" + "\n".join(offenders)
+    assert not offenders, "Forbidden `def __getattr__` in src/texlate/:\n" + "\n".join(
+        offenders
     )
 
 
@@ -305,8 +305,8 @@ def test_zero_yaml_rules_in_compile() -> None:
 
 #: L3 CLI -> Server 严格白名单：仅 web/doctor/channels 允许按需引入 app/settings/channels。
 CLI_TO_SERVER_ALLOWLIST: Final[dict[str, frozenset[str]]] = {
-    "cli/web.py": frozenset({"app", "settings"}),
-    "cli/doctor.py": frozenset({"channels", "settings"}),
+    "cli/web.py": frozenset({"app", "http", "settings"}),
+    "cli/doctor.py": frozenset({"auth", "channels", "validate"}),
     "cli/channels.py": frozenset({"channels"}),
 }
 
@@ -340,9 +340,11 @@ def test_cli_to_server_import_allowlist() -> None:
                 parts = mod.split(".")
                 sub = parts[2] if len(parts) > 2 else ""  # noqa: PLR2004
                 if sub not in allowed:
-                    violations.append(f"{rel}:{lineno} -> {mod} (allowed={sorted(allowed)})")
-    assert not violations, (
-        "Forbidden cli -> server import(s):\n" + "\n".join(violations)
+                    violations.append(
+                        f"{rel}:{lineno} -> {mod} (allowed={sorted(allowed)})"
+                    )
+    assert not violations, "Forbidden cli -> server import(s):\n" + "\n".join(
+        violations
     )
 
 

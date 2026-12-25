@@ -44,35 +44,7 @@ from texlate.core.config import (
     env_str,
 )
 from texlate.core.fs import atomic_json, data_root
-from texlate.pipeline.share import cache_scope  # noqa: F401 -- 寻址键政策出叶（单源在 pipeline.share）
-from texlate.server.auth import (  # noqa: F401 -- auth 关切出叶，属性面守恒
-    _SALT_LOCK,
-    BYOK_FIELDS,
-    SALT_FILE,
-    AuthContext,
-    env_base_url,
-    env_dialect,
-    env_key_for,
-    env_model,
-    resolve_auth,
-    server_salt,
-    tenant_for,
-)
-from texlate.server.logredact import (  # noqa: F401 -- 脱敏关切出叶
-    _KEY_PATTERNS,
-    _LOG_NAMES,
-    RedactFilter,
-    install_log_scrub,
-    scrub,
-)
 from texlate.server.schemas.common import ENGINE_NAMES, TARGET_LANGS
-from texlate.server.validate import (  # noqa: F401 -- 边界校验出叶
-    MODEL_MAX_LEN,
-    _is_plaintext_ok_host,
-    validate_base_url,
-    validate_dialect,
-    validate_model,
-)
 
 log = logging.getLogger(__name__)
 

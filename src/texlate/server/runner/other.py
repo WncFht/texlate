@@ -31,6 +31,7 @@ from texlate.pipeline.pdf import (
 )
 from texlate.pipeline.pdf import default_timeout as babeldoc_default_timeout
 from texlate.pipeline.tex import build_dual_and_seqpos
+from texlate.server.logredact import scrub
 from texlate.server.runner.state import (
     PROGRESS,
     RunContext,
@@ -46,7 +47,6 @@ from texlate.server.runner.translators import (
     resolve_translator,
     translator_clients,
 )
-from texlate.server.settings import scrub
 from texlate.xlat.pipeline import ChunkResult, MockTranslator
 
 if TYPE_CHECKING:

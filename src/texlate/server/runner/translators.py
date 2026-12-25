@@ -16,7 +16,8 @@ from texlate.server.channels import (
     local_model_name,
     wire_model,
 )
-from texlate.server.settings import SettingsStore, server_mode, validate_model
+from texlate.server.settings import SettingsStore, server_mode
+from texlate.server.validate import validate_model
 from texlate.xlat.client import (
     DEFAULT_MODEL,
     AuthError,
@@ -463,7 +464,9 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
     secrets = run_ctx.secrets
     if force != "gateway" and not secrets.api_key:
         if on_warning is not None:
-            on_warning("mock_translator", "未配置 API key——翻译中止（请配置 key 后重试）")
+            on_warning(
+                "mock_translator", "未配置 API key——翻译中止（请配置 key 后重试）"
+            )
         msg = "未配置 API key——请在设置页或 X-Texlate-Key 头提供"
         raise AuthError(msg)
 
@@ -529,7 +532,9 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
                 )
             )
         arms.extend(
-            _channel_arms(data_dir, secrets, client, exclude={model, retry_model}, gcap=gcap)
+            _channel_arms(
+                data_dir, secrets, client, exclude={model, retry_model}, gcap=gcap
+            )
         )
 
     seen_switches: set[str] = set()
@@ -571,7 +576,11 @@ def load_task_glossary(
     gpath = str(cfg.get("glossary") or options.get("glossary") or "")
     gdir = str(cfg.get("glossary_dir") or "")
     raw_cats = options.get("arxiv_categories")
-    cats = [c for c in raw_cats if isinstance(c, str)] if isinstance(raw_cats, list) else []
+    cats = (
+        [c for c in raw_cats if isinstance(c, str)]
+        if isinstance(raw_cats, list)
+        else []
+    )
     return load_glossary(
         base_dir,
         gpath=gpath,

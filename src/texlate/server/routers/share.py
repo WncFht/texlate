@@ -42,14 +42,12 @@ from texlate.server.runner import (
     share_artifact_paths,
     share_pack_manifest_for_row,
 )
+from texlate.server.schemas.common import TARGET_LANGS
 from texlate.server.schemas.share import SharePackResponse
 from texlate.server.schemas.tasks import AcceptedResponse
-from texlate.server.settings import (
-    TARGET_LANGS,
-    share_dir,
-    validate_model,
-)
+from texlate.server.settings import share_dir
 from texlate.server.store import new_task_id, row_json
+from texlate.server.validate import validate_model
 
 if TYPE_CHECKING:
     from pathlib import Path

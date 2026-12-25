@@ -15,7 +15,7 @@ from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.cli._common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
 from texlate.core.fs import data_root
 from texlate.pipeline.config import (
-    ran_front_matter,
+    front_matter_of,
     resolve_glossary_layers,
     row_json,
 )
@@ -154,8 +154,7 @@ def _share_verify_pipeline(  # noqa: PLR0913, PLR0917 -- 键材料组与 manifes
             err=True,
         )
         return
-    # 实跑集还原（缺席 = pre-feature 行 ∅）——与 enqueue 侧进键同料
-    fm = ran_front_matter(options)
+    fm = front_matter_of(options)
     # ``source`` 同料进键（routers/tasks enqueue 同式）——html 任务的键带
     # ``|src:html`` 成分，漏传则重算恒为 eprint 形、html 产物全被拒。
     # 注意 key_parts/manifest 尚无 source 组分（异源包寻址待 share 层扩位）。
