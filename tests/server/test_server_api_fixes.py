@@ -70,6 +70,32 @@ class TestPeerGate:
         with TestClient(make_app(tmp_path), client=("::ffff:127.0.0.1", 1234)) as c:
             assert c.get("/api/health").status_code == HTTPStatus.OK
 
+    def test_tailnet_peer_rejected_by_default(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002 -- fixture 副作用
+    ) -> None:
+        with TestClient(make_app(tmp_path), client=("100.121.76.120", 1234)) as c:
+            r = c.get("/api/health", headers={"Host": "archbox.tail109937.ts.net:8486"})
+        assert r.status_code == HTTPStatus.FORBIDDEN
+
+    def test_tailnet_peer_and_host_allowed_when_opted_in(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        clean_env.setenv("TEXLATE_TRUST_TAILNET", "1")
+        with TestClient(make_app(tmp_path), client=("100.121.76.120", 1234)) as c:
+            r = c.get("/api/health", headers={"Host": "archbox.tail109937.ts.net:8486"})
+            assert r.status_code == HTTPStatus.OK
+            bad_host = c.get("/api/health", headers={"Host": "evil.example.com"})
+            assert bad_host.status_code == HTTPStatus.FORBIDDEN
+        with TestClient(make_app(tmp_path), client=("8.8.8.8", 1234)) as c:
+            bad_peer = c.get(
+                "/api/health", headers={"Host": "archbox.tail109937.ts.net:8486"}
+            )
+            assert bad_peer.status_code == HTTPStatus.FORBIDDEN
+
 
 class TestLoopbackBind:
     def test_loopback_true(self) -> None:

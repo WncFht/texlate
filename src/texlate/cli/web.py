@@ -15,6 +15,7 @@ from texlate.cli._common import _CLI_PATH, app
 from texlate.core.config import (
     DEFAULT_BIND_HOST,
     DEFAULT_BIND_PORT,
+    ENV_TRUST_TAILNET,
 )
 from texlate.core.fs import set_data_dir
 
@@ -97,6 +98,13 @@ def web(
             click_type=_CLI_PATH,
         ),
     ] = None,
+    trust_tailnet: Annotated[
+        bool,
+        typer.Option(
+            "--trust-tailnet",
+            help="local 模式下信任 Tailscale 内网来源（100.64.0.0/10、*.ts.net）",
+        ),
+    ] = False,
 ) -> None:
     """起 web 服务：FastAPI + SSE + 任务队列。
 
@@ -107,6 +115,8 @@ def web(
     """
     if data_dir is not None:
         set_data_dir(data_dir)
+    if trust_tailnet:
+        os.environ[ENV_TRUST_TAILNET] = "1"
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
     from texlate.server.app import (  # noqa: PLC0415

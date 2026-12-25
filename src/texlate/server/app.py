@@ -40,16 +40,18 @@ from texlate.server.http import (
     _BUILD_COMMIT,
     _OPTIONS_JSON_CAP,
     _STARTED_AT,
+    _allowed_local_host,
     _ApiError,
     _clean_task_options,
     _exposed_bind_warning,
-    _host_only,
     _json_error,
     _loopback_bind,
     _loopback_peer,
     _probe_git_commit,
     _route_path,
     _same_origin,
+    _tailnet_peer,
+    trust_tailnet,
 )
 from texlate.server.routers import AppDeps, discover, refs, register_routers
 from texlate.server.runner import (
@@ -78,7 +80,6 @@ from texlate.server.sweep import (
     retention_loop,
     sweep_once,
 )
-from texlate.xlat.client import LOOPBACK_HOSTS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -233,11 +234,14 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         子路径部署下 ``/tex/api/…`` 会骗过前缀闸而路由照样命中。
         """
         if server_mode() != "server":
+            allow_tailnet = trust_tailnet()
             peer = request.client.host if request.client is not None else ""
-            if not _loopback_peer(request):
+            if not (
+                _loopback_peer(request) or (allow_tailnet and _tailnet_peer(request))
+            ):
                 return _json_error(403, f"peer {peer} not allowed", "forbidden")
             host = request.headers.get("host", "")
-            if not host or _host_only(host) not in LOOPBACK_HOSTS:
+            if not host or not _allowed_local_host(host, allow_tailnet=allow_tailnet):
                 return _json_error(
                     403, f"host {host or '<absent>'} not allowed", "forbidden"
                 )

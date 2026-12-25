@@ -43,6 +43,7 @@ __all__ = [
     "ENV_TLMGR_CACHE",
     "ENV_TLNET",
     "ENV_TRANSLATOR",
+    "ENV_TRUST_TAILNET",
     "_ENV_KEEP_PREFIXES",
     "_FALSE_WORDS",
     "_TRUE_WORDS",
@@ -88,6 +89,7 @@ ENV_STREAM_FALLBACK: Final = "TEXLATE_STREAM_FALLBACK"
 ENV_TLMGR_CACHE: Final = "TEXLATE_TLMGR_CACHE"
 ENV_TLNET: Final = "TEXLATE_TLNET"
 ENV_TRANSLATOR: Final = "TEXLATE_TRANSLATOR"
+ENV_TRUST_TAILNET: Final = "TEXLATE_TRUST_TAILNET"
 
 # ------------------------------------------------------------------ env 读取
 _TRUE_WORDS: Final = frozenset({"1", "true", "yes", "on"})

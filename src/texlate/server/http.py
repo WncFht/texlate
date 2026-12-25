@@ -31,7 +31,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover -- 旧式包名回落（同 starlette）
     from multipart.exceptions import ParseError as _MultipartParseError  # type: ignore[import-not-found,no-redef]
 
-from texlate.core.config import utc_now
+from texlate.core.config import ENV_TRUST_TAILNET, env_flag, utc_now
 from texlate.server.schemas.common import ENGINE_NAMES, RESERVED_OPTION_KEYS
 from texlate.server.settings import UPLOAD_CAP, server_mode
 from texlate.xlat.client import LOOPBACK_HOSTS
@@ -440,6 +440,45 @@ def _host_only(host: str) -> str:
     if h.count(":") > 1:
         return h  # 裸 IPv6（无括号写法）
     return h.split(":", 1)[0]
+
+
+_TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
+_TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+
+
+def trust_tailnet() -> bool:
+    """本地模式下是否显式信任 Tailscale 内网来源（``TEXLATE_TRUST_TAILNET``）。"""
+    return env_flag(ENV_TRUST_TAILNET, default=False)
+
+
+def _is_tailnet_ip(value: str) -> bool:
+    """判断 IP 字面量是否属于 Tailscale CGNAT IPv4 或 Tailscale IPv6 网段。"""
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
+    if isinstance(addr, ipaddress.IPv4Address):
+        return addr in _TAILNET_V4
+    return addr in _TAILNET_V6
+
+
+def _tailnet_peer(request: Request) -> bool:
+    """TCP 对端（或经回环反代透传的客户端地址）属于 Tailscale 内网。"""
+    peer = request.client.host if request.client is not None else ""
+    return bool(peer) and _is_tailnet_ip(peer)
+
+
+def _allowed_local_host(host: str, *, allow_tailnet: bool = False) -> bool:
+    """本地模式 Host 白名单校验：默认仅回环，开启 Tailnet 信任后放行 ``*.ts.net`` 与 Tailnet IP。"""
+    host_only = _host_only(host)
+    if host_only in LOOPBACK_HOSTS:
+        return True
+    if not allow_tailnet:
+        return False
+    return host_only.endswith(".ts.net") or _is_tailnet_ip(host_only)
 
 
 def _loopback_peer(request: Request) -> bool:

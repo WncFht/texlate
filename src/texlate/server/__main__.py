@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from texlate.core.config import (
     DEFAULT_BIND_HOST,
     DEFAULT_BIND_PORT,
+    ENV_TRUST_TAILNET,
 )
 from texlate.core.fs import set_data_dir
 
@@ -42,9 +44,16 @@ def main() -> None:
         default="",
         help="数据目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
     )
+    parser.add_argument(
+        "--trust-tailnet",
+        action="store_true",
+        help="local 模式下信任 Tailscale 内网来源（100.64.0.0/10、*.ts.net）",
+    )
     args = parser.parse_args()
     if args.data_dir:
         set_data_dir(Path(args.data_dir))
+    if args.trust_tailnet:
+        os.environ[ENV_TRUST_TAILNET] = "1"
 
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
