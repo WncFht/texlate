@@ -23,6 +23,7 @@ from texlate.compile.engine.route import (
     UNICODE_ENGINE_PKG_RX,
     RouteDecision,
     engine_for,
+    prepare_build,
     route_project,
 )
 from texlate.compile.engine.xelatex import (
@@ -69,5 +70,6 @@ __all__ = [
     "driver_fatal_of",
     "engine_for",
     "inject_xetex_cjk",
+    "prepare_build",
     "route_project",
 ]

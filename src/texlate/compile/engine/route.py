@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Final
 
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
 from texlate.compile.engine.xelatex import XelatexEngine
+from texlate.compile.layout import apply_shared_layout
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files, read_tex_safe
 
@@ -29,6 +30,7 @@ __all__ = [
     "UNICODE_ENGINE_PKG_RX",
     "RouteDecision",
     "engine_for",
+    "prepare_build",
     "route_project",
 ]
 
@@ -112,3 +114,20 @@ def engine_for(name: str, **kwargs: object) -> Engine:
     valid = sorted(ENGINE_NAMES - {"auto"})
     msg = f"unsupported engine: {name!r} (expected one of {valid})"
     raise ValueError(msg)
+
+
+def prepare_build(
+    root: Path,
+    main_rel: str,
+    engine_name: str = "hjfy-pdflatex",
+    *,
+    expect_cjk: bool = True,
+    apply_layout: bool = True,
+) -> dict[str, object]:
+    """统一构建期准备入口：引擎专属 ``prepare`` + 全引擎共享 ``apply_shared_layout``。"""
+    eng = engine_for(engine_name)
+    out: dict[str, object] = {"engine": engine_name, "mark_style": eng.mark_style}
+    out["prepare"] = eng.prepare(root, main_rel, expect_cjk=expect_cjk)
+    if apply_layout:
+        out["layout"] = apply_shared_layout(root, main_rel)
+    return out
