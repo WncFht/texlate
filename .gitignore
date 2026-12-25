@@ -4,6 +4,9 @@ __pycache__/
 .coverage*
 .venv/
 .venv_*/
+.env
+.env.*
+!.env.example
 # uv build 产物（release.yml 也产出于此——永远不跟踪）
 /dist/
 
