@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server.http import _api_error, _ApiError
 from texlate.server.runner import KIND_URL
+from texlate.server.schemas.tasks import HjfyFilesResponse, HjfyStatusResponse
 from texlate.server.store import TERMINAL_STATUSES
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 端点面平
             raise _ApiError(404, {"error": "not_found"})
         return row
 
-    @app.get("/api/arxivStatus/{arxiv_id:path}")
+    @app.get("/api/arxivStatus/{arxiv_id:path}", response_model=HjfyStatusResponse)
     async def arxiv_status(request: Request, arxiv_id: str) -> Response:
         """``hjfy`` 轮询面（2026-09-14-competitors.md §4）：``{status, info}`` + 扩展键。
 
@@ -75,7 +76,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 端点面平
             }
         )
 
-    @app.get("/api/arxivFiles/{arxiv_id:path}")
+    @app.get("/api/arxivFiles/{arxiv_id:path}", response_model=HjfyFilesResponse)
     async def arxiv_files(request: Request, arxiv_id: str) -> Response:
         """``hjfy`` 产物面：``{status, msg, data:{id,title,origin,zhCN,zhCNTar,isDeepSeek}}``。
 

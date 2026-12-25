@@ -42,6 +42,8 @@ from texlate.server.runner import (
     share_artifact_paths,
     share_pack_manifest_for_row,
 )
+from texlate.server.schemas.share import SharePackResponse
+from texlate.server.schemas.tasks import AcceptedResponse
 from texlate.server.settings import (
     TARGET_LANGS,
     share_dir,
@@ -128,7 +130,11 @@ async def _register_share_zip(deps: AppDeps, task_id: str, bundle: Path) -> None
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
     """挂载 share 域端点（导入 + 事后打包）。"""
 
-    @app.post("/api/share/import")
+    @app.post(
+        "/api/share/import",
+        response_model=AcceptedResponse,
+        response_model_exclude_none=True,
+    )
     async def share_import(request: Request) -> Response:
         """``.share.zip`` → 校验解包 → ``kind="share"`` 任务入队。
 
@@ -231,7 +237,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         finally:
             _discard_part(file)
 
-    @app.post("/api/task/{task_id}/share/pack")
+    @app.post("/api/task/{task_id}/share/pack", response_model=SharePackResponse)
     async def share_pack(request: Request, task_id: str) -> Response:  # noqa: C901, PLR0911 -- 守卫阶梯平铺
         """终态任务事后打 ``.share.zip``（2026-09-16-shared-cache.md §6「完成后提示分享」服务端面）。
 

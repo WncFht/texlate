@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from texlate.server.http import _json_error
 from texlate.server.runner import KIND_URL, URL_KIND
+from texlate.server.schemas.files import FileManifestResponse
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,6 +40,7 @@ _MEDIA = {
     ),
     "zh.epub": "application/epub+zip",
     # arxiv_html 链的序列化 DOM 产物（file_get 对 text/html 补 CSP sandbox 闸）
+    "src.html": "text/html; charset=utf-8",
     "en.html": "text/html; charset=utf-8",
     "zh.html": "text/html; charset=utf-8",
     "share.zip": "application/zip",
@@ -78,7 +80,7 @@ def _src_tar_media(task_kind: str, path: Path) -> str:
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载产物文件端点（§2.3）。"""
 
-    @app.get("/api/files/{task_id}")
+    @app.get("/api/files/{task_id}", response_model=FileManifestResponse)
     async def files_list(request: Request, task_id: str) -> Response:
         """产物清单（db kind → bytes/sha256/created_at/url）。"""
         deps.get_task(request, task_id)

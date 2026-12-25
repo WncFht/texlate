@@ -144,12 +144,16 @@ def _normalize_for_save(
 
     old_key = str(existing.get("api_key") or "") if existing else ""
     old_env = str(existing.get("key_env") or "") if existing else ""
-    api_key = inp.api_key or old_key
-    key_env = inp.key_env or old_env
-    if inp.key_env:
-        api_key = ""  # 显式 key_env 切换凭据形态，清空存量 inline key
-    if inp.api_key:
-        key_env = ""  # 显式 api_key 切换凭据形态，清空存量 env 引用
+    if inp.clear_credentials:
+        api_key = ""
+        key_env = ""
+    else:
+        api_key = inp.api_key or old_key
+        key_env = inp.key_env or old_env
+        if inp.key_env:
+            api_key = ""  # 显式 key_env 切换凭据形态，清空存量 inline key
+        if inp.api_key:
+            key_env = ""  # 显式 api_key 切换凭据形态，清空存量 env 引用
 
     models_dump = [m.model_dump() for m in inp.models]
     channel: dict[str, Any] = {
@@ -189,11 +193,6 @@ class ChannelStore:
         self._save_lock = threading.Lock()
         self._load_cache: tuple[tuple[int, int] | None, dict[str, Any]] | None = None
         self._load_lock = threading.Lock()
-
-    @property
-    def legacy_path(self) -> Path:
-        """临时占位属性供未迁出的历史调用点（xlator/doctor）探查；本 store 永不读写。"""
-        return self.root / "endpoints.json"
 
     def load(self) -> dict[str, Any]:
         """读取 ``channels.json`` → ``{"version": 2, "channels": [...], "route": {...}}``（深拷贝）。
@@ -249,6 +248,12 @@ class ChannelStore:
         """整表替换写（PUT 语义）：严格校验 → 0600 原子写 → 返回深拷贝归一化载荷。"""
         with self._save_lock:
             return self._save(channels, route)
+
+    def update_route(self, route: RouteConfig | Mapping[str, Any]) -> dict[str, Any]:
+        """持 ``_save_lock`` 原子更新路由选择，渠道列表与凭据保持不动（防 TOCTOU）。"""
+        with self._save_lock:
+            cur = self.load()
+            return self._save(cur["channels"], route)
 
     def _save(
         self,

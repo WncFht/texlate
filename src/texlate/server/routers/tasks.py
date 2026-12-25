@@ -14,7 +14,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 
@@ -29,8 +29,19 @@ from texlate.server.http import (
     _json_error,
     _options_json_checked,
     _read_body,
+    json_body_guard,
 )
 from texlate.server.runner import artifact_urls
+from texlate.server.schemas.tasks import (
+    AcceptedResponse,
+    RetranslateChunkResponse,
+    SlimReport,
+    TaskCancelResponse,
+    TaskChunksPage,
+    TaskDeleteResponse,
+    TaskListResponse,
+    TaskSnapshot,
+)
 from texlate.server.store import (
     ACTIVE_STATUSES,
     CHUNKS_PAGE_MAX,
@@ -48,19 +59,25 @@ if TYPE_CHECKING:
 
 #: ``/api/tasks?status=`` 过滤的合法值域——11 态机全集（ACTIVE+TERMINAL）。
 _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
+_JSON_GUARD_DEP = Depends(json_body_guard)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
     """挂载任务域端点（§2.1/§2.2/§2.5 + retranslate）。"""
     # ------------------------------------------------------------ §2.1 arxiv
 
-    @app.post("/api/arxiv/{arxiv_id:path}/translate")
+    @app.post(
+        "/api/arxiv/{arxiv_id:path}/translate",
+        response_model=AcceptedResponse,
+        response_model_exclude_none=True,
+        dependencies=[_JSON_GUARD_DEP],
+    )
     async def arxiv_translate(request: Request, arxiv_id: str) -> Response:
         """建 arxiv 任务：202 + cache_key dedup/reuse（§2.1）。"""
         base, ver = normalize_arxiv_id(arxiv_id)
         if not valid_id(base):
             return _json_error(
-                400, f"invalid arxiv id: {arxiv_id!r}", "invalid_request"
+                400, f"invalid arxiv id: {arxiv_id!r}", "invalid_arxiv_id"
             )
         body = await _read_body(request)
         try:
@@ -123,7 +140,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
 
     # ------------------------------------------------------------ §2.2 task/SSE
 
-    @app.get("/api/task/{task_id}")
+    @app.get(
+        "/api/task/{task_id}",
+        response_model=TaskSnapshot,
+        response_model_exclude_none=True,
+    )
     async def task_get(request: Request, task_id: str) -> Response:
         """快照 or SSE 流（Accept: text/event-stream；Last-Event-ID 重放）。"""
         deps.get_task(request, task_id)
@@ -148,7 +169,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
 
         return EventSourceResponse(gen(), ping=15)
 
-    @app.get("/api/task/{task_id}/chunks")
+    @app.get("/api/task/{task_id}/chunks", response_model=TaskChunksPage)
     async def task_chunks(
         request: Request,
         task_id: str,
@@ -201,7 +222,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
 
     # ------------------------------------------------------------ §2.5 helpers
 
-    @app.get("/api/tasks")
+    @app.get("/api/tasks", response_model=TaskListResponse)
     async def tasks_list(
         request: Request,
         status: str = "",
@@ -261,6 +282,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                             "tokens": r["tokens"],
                         },
                         "error": _err_obj(r["error_json"]),
+                        "published_rev": int(r["published_rev"] or 0),
+                        "published_engine": r["published_engine"],
                         # 行快照水位——前端 refresh reconcile 据以拒旧读回退
                         "last_seq": r["last_seq"],
                     }
@@ -270,7 +293,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             }
         )
 
-    @app.post("/api/task/{task_id}/cancel")
+    @app.post("/api/task/{task_id}/cancel", response_model=TaskCancelResponse)
     async def task_cancel(request: Request, task_id: str) -> Response:
         """ACTIVE → cancelled；跑中任务 cancel asyncio task + done 事件。"""
         deps.get_task(request, task_id)
@@ -297,7 +320,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         )
         return JSONResponse({"task_id": task_id, "status": "cancelled"})
 
-    @app.post("/api/task/{task_id}/retry")
+    @app.post(
+        "/api/task/{task_id}/retry",
+        response_model=AcceptedResponse,
+        response_model_exclude_none=True,
+        dependencies=[_JSON_GUARD_DEP],
+    )
     async def task_retry(request: Request, task_id: str) -> Response:  # noqa: C901 -- 校验阶梯平铺
         """终态/needs_auth → queued 重入队；body 只收 ``{main, options}``。
 
@@ -419,7 +447,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         deps.runner.enqueue(task_id, deps.secrets_for(request, row))
         return _accepted(deps.store.get(task_id) or row, 202, {"cache": "retry"})
 
-    @app.post("/api/task/{task_id}/chunk/{seq}/retranslate")
+    @app.post(
+        "/api/task/{task_id}/chunk/{seq}/retranslate",
+        response_model=RetranslateChunkResponse,
+    )
     async def chunk_retranslate(request: Request, task_id: str, seq: int) -> Response:
         """终态任务单块重译入队——202 ``{task_id, seq, status:"queued"}``。
 
@@ -458,7 +489,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             status_code=202,
         )
 
-    @app.delete("/api/task/{task_id}")
+    @app.delete("/api/task/{task_id}", response_model=TaskDeleteResponse)
     async def task_delete(request: Request, task_id: str) -> Response:
         """终态任务删除：DB 行（FK 级联子表）+ ``tasks/{id}/`` 工作目录。
 
@@ -492,7 +523,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         await deps.drop_task_dir(task_id)
         return JSONResponse({"task_id": task_id, "status": "deleted"})
 
-    @app.post("/api/tasks/slim")
+    @app.post("/api/tasks/slim", response_model=SlimReport)
     async def tasks_slim(request: Request) -> Response:
         """批量瘦身：终态任务 ``tasks/{id}/`` 清未登记字节，产物/记录全留。
 

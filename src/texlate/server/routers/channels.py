@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends
 
 from texlate.core.config import env_raw
 from texlate.server.channels import (
@@ -30,7 +30,7 @@ from texlate.server.channels import (
     local_model_name,
     probe_channel,
 )
-from texlate.server.http import _JSON_BODY_CAP, _api_error, _cap_request_body
+from texlate.server.http import _api_error, json_body_guard
 from texlate.server.settings import server_mode
 
 if TYPE_CHECKING:
@@ -49,21 +49,8 @@ def _channels_gate() -> None:
         )
 
 
-async def _json_body_guard(request: Request) -> None:
-    """JSON 写端点体闸：流式 4MB 上界 + 非空请求体须 ``application/json``（CSRF 防线）。"""
-    _cap_request_body(request, _JSON_BODY_CAP, "body_too_large", "body")
-    raw = await request.body()
-    if not raw:
-        return
-    ctype = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if ctype != "application/json":
-        raise _api_error(
-            415, "Content-Type 须为 application/json", "unsupported_media_type"
-        )
-
-
 _GATE_DEP = Depends(_channels_gate)
-_JSON_GUARD_DEP = Depends(_json_body_guard)
+_JSON_GUARD_DEP = Depends(json_body_guard)
 _ROUTE_BODY_DEFAULT = Body(default_factory=RouteUpdateRequest)
 
 
@@ -141,11 +128,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     ) -> ChannelsViewResponse:
         """更新路由选择（``channel_id`` + ``model``），渠道本体与凭据保持不动。"""
         try:
-            await asyncio.to_thread(
-                deps.channels_store.save,
-                deps.channels_store.load()["channels"],
-                payload,
-            )
+            await asyncio.to_thread(deps.channels_store.update_route, payload)
         except (TypeError, ValueError) as e:
             raise _api_error(400, str(e), "invalid_request") from e
         return _view(deps)

@@ -378,6 +378,7 @@ class ChannelInput(BaseModel):
     enabled: StrictBool = True
     api_key: StrictStr = ""
     key_env: StrictStr = ""
+    clear_credentials: StrictBool = False
 
     @field_validator(
         "id", "name", "preset", "protocol", "api_key", "key_env", mode="before"
@@ -448,6 +449,9 @@ class ChannelInput(BaseModel):
 
     @model_validator(mode="after")
     def _validate_credentials_and_name(self) -> ChannelInput:
+        if self.clear_credentials and (self.api_key or self.key_env):
+            msg = "clear_credentials 与 api_key/key_env 互斥"
+            raise ValueError(msg)
         if self.api_key and self.key_env:
             msg = "api_key 与 key_env 互斥——同渠道只能带一种凭据引用"
             raise ValueError(msg)
@@ -460,6 +464,7 @@ class ChannelRecord(ChannelInput):
     """落盘渠道记录（带非空稳定 ``id`` 与服务端独占 ``last_probe``）。"""
 
     id: StrictStr
+    clear_credentials: StrictBool = Field(default=False, exclude=True)
     last_probe: ProbeReport | None = None
 
     @field_validator("id", mode="after")

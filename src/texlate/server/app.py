@@ -58,6 +58,7 @@ from texlate.server.runner import (
     TaskRunner,
     env_timeout,
 )
+from texlate.server.schemas import install_openapi_schemas
 from texlate.server.settings import (
     BYOK_FIELDS,
     SettingsStore,
@@ -337,6 +338,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     # ------------------------------------------------------------ 路由 + SPA
 
     register_routers(app, deps)
+    install_openapi_schemas(app)
     mount_spa(app)
 
     return app

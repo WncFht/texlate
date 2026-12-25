@@ -329,11 +329,9 @@ def _doc_service() -> _Check:
 def _doc_channels() -> _Check:
     """``channels.json`` 渠道静态面——只盘点不联网（探针是 ``channels test`` 的活）。
 
-    缺席 → n/a（首个写点会 ``bootstrap`` 物化旧配置/播种缺省渠道）；
+    缺席 → n/a（首个写点会 ``bootstrap`` 播种缺省渠道）；
     在场 → 条数/启用数/路由决议命中；load 隔离出的 ``*-invalid-*``
-    兄弟在场 → warn（坏表被 quarantine 过，值得人看一眼）。旧
-    ``endpoints.json`` 残件在而 channels.json 缺席 → 待迁移件，
-    按在场渠道表口径盘点并提示。
+    兄弟在场 → warn（坏表被 quarantine 过，值得人看一眼）。
     """
     from texlate.server.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
 
@@ -341,7 +339,7 @@ def _doc_channels() -> _Check:
     cstore = ChannelStore(root)
     quarantined = sorted(root.glob("channels-invalid-*.json"))
     quarantined += sorted(root.glob("endpoints-invalid-*.json"))
-    if not _is_file(cstore.path) and not _is_file(cstore.legacy_path):
+    if not _is_file(cstore.path):
         tail = f"；隔离残件 {len(quarantined)}" if quarantined else ""
         return _Check(
             "channels",

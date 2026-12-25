@@ -25,6 +25,7 @@ from texlate.server.http import (
     _parse_multipart,
     _require_file_part,
 )
+from texlate.server.schemas.tasks import AcceptedResponse
 from texlate.server.store import new_task_id
 from texlate.server.upload import sniff_upload
 
@@ -76,7 +77,11 @@ def _upload_fields(
 def register(app: FastAPI, deps: AppDeps) -> None:
     """挂载上传端点（§2.4）。"""
 
-    @app.post("/api/upload")
+    @app.post(
+        "/api/upload",
+        response_model=AcceptedResponse,
+        response_model_exclude_none=True,
+    )
     async def upload(request: Request) -> Response:
         """Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub（§2.4）。"""
         form = await _parse_multipart(request, deps.spool_dir)

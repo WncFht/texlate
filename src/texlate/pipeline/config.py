@@ -409,6 +409,8 @@ class PipelineCallbacks:
     on_log: Callable[[str], None] | None = None
     on_warning: Callable[[str, str], None] | None = None
     on_chunk_result: Callable[[ChunkResult], None] | None = None
+    on_fixloop: Callable[[dict[str, Any]], None] | None = None
+    on_logfix: Callable[[dict[str, Any]], None] | None = None
     on_publish: Callable[[int, str, BuildArtifacts], None] | None = None
     should_cancel: Callable[[], bool] | None = None
     sink: ReportSink = NULL_SINK
@@ -432,6 +434,16 @@ class PipelineCallbacks:
         """Emit a typed user-facing warning."""
         if self.on_warning is not None:
             self.on_warning(code, message)
+
+    def fixloop(self, payload: dict[str, Any]) -> None:
+        """Emit a structured fixloop completion payload."""
+        if self.on_fixloop is not None:
+            self.on_fixloop(payload)
+
+    def logfix(self, payload: dict[str, Any]) -> None:
+        """Emit a structured logfix completion payload."""
+        if self.on_logfix is not None:
+            self.on_logfix(payload)
 
     def cancelled(self) -> bool:
         """Return True when cooperative cancellation has been requested."""

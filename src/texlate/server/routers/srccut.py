@@ -15,11 +15,12 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 # FastAPI 注册期 eval_str 解析端点签名注解——Request 须驻运行时
-from fastapi import Request  # noqa: TC002
+from fastapi import Depends, Request
 
 from texlate.server import srccut
 from texlate.server._common import src_tar_path
-from texlate.server.http import _api_error, _read_body
+from texlate.server.http import _api_error, _read_body, json_body_guard
+from texlate.server.schemas.srccut import LatexCutResponse
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -27,10 +28,18 @@ if TYPE_CHECKING:
     from texlate.server.routers.deps import AppDeps
 
 
+_JSON_GUARD_DEP = Depends(json_body_guard)
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:
     """挂 ``POST /api/task/{task_id}/latex``。"""
 
-    @app.post("/api/task/{task_id}/latex")
+    @app.post(
+        "/api/task/{task_id}/latex",
+        response_model=LatexCutResponse,
+        response_model_exclude_none=True,
+        dependencies=[_JSON_GUARD_DEP],
+    )
     async def task_latex(request: Request, task_id: str) -> dict[str, Any]:
         """选区 → 原始 LaTeX 切片（三级回落 + sentclip + gap 回收）。
 

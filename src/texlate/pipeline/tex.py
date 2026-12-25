@@ -1042,6 +1042,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             baseline_sigs=en_sigs or None,
             seq_marks=seq_marks,
         )
+        callbacks.logfix(logfix_rep)
         callbacks.sink_event("logfix", logfix_rep)
         if v_lf is not None:
             verdict = v_lf
@@ -1243,6 +1244,9 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 "adopted": True,
                 "status": xe_attempt.verdict.status if xe_attempt.verdict else "fail",
             }
+
+    if winner.fixloop_summary is not None:
+        cb.fixloop(winner.fixloop_summary)
 
     if winner.inject_rejected is not None:
         zh_zip = await asyncio.to_thread(

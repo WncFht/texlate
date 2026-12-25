@@ -447,6 +447,30 @@ class TaskRunner:
 
         self._on_loop(_do)
 
+    def _emit_logfix(
+        self, task_id: str, report: dict[str, Any], api_key: str
+    ) -> None:
+        clean = scrub_deep(report, api_key)
+
+        def _do() -> None:
+            if self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.bus.publish(task_id, "logfix", {"phase": "done", **clean})
+
+        self._on_loop(_do)
+
+    def _emit_fixloop(
+        self, task_id: str, cell: dict[str, Any], api_key: str
+    ) -> None:
+        clean = scrub_deep(cell, api_key)
+
+        def _do() -> None:
+            if self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": clean})
+
+        self._on_loop(_do)
+
     def _publish_artifacts_atomic(
         self,
         task_id: str,
@@ -1122,9 +1146,18 @@ class TaskRunner:
             llm_hook=llm_hook,
         )
 
+        fixloop_emitted = False
+
+        def _on_fixloop(cell: dict[str, Any]) -> None:
+            nonlocal fixloop_emitted
+            fixloop_emitted = True
+            self._emit_fixloop(task_id, cell, secrets.api_key)
+
         publish_cb = PipelineCallbacks(
             on_log=lambda ln: self._emit_log(task_id, ln, secrets.api_key),
             on_warning=lambda c, m: self._emit_warning(task_id, c, m, secrets.api_key),
+            on_fixloop=_on_fixloop,
+            on_logfix=lambda rep: self._emit_logfix(task_id, rep, secrets.api_key),
             on_publish=lambda rev, eng, arts: self._publish_artifacts_atomic(
                 task_id, rev, eng, arts
             ),
@@ -1193,7 +1226,8 @@ class TaskRunner:
 
         fl_cell = result.stats.get("fixloop")
         if fl_cell:
-            self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": fl_cell})
+            if not fixloop_emitted:
+                self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": fl_cell})
             with contextlib.suppress(OSError):
                 cases_path = self.data_dir / "fixloop-cases.jsonl"
                 cases_path.parent.mkdir(parents=True, exist_ok=True)

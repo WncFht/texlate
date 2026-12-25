@@ -10,13 +10,13 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import httpx
 
+from texlate.core.text import CJK_RX
 from texlate.server.channels.schema import (
     MAX_MODELS_PER_CHANNEL,
     DiscoverModelsResponse,
@@ -57,7 +57,6 @@ PROBE_TIMEOUT: Final = httpx.Timeout(60.0, connect=8.0)
 PROBE_MAX_TOKENS: Final = REASONING_MIN_MAX_TOKENS
 _PROBE_CONCURRENCY: Final = 4
 _PROBE_TOKENS: Final = ("[[MATH_1]]", "[[MATH_2]]", "[[CITE_1]]")
-_CJK_RX: Final = re.compile(r"[一-鿿]")
 #: 段 1 报告展示的模型清单截断上限。
 _STAGE1_MODELS_MAX: Final = 50
 #: 段 1 命中以下终态时跳过段 2（全模型记 ``skipped``）。
@@ -95,7 +94,7 @@ def _content_verdict(content: str) -> ModelProbeVerdict:
         return "empty"
     if any(tok not in content for tok in _PROBE_TOKENS):
         return "placeholder_lost"
-    if not _CJK_RX.search(content):
+    if not CJK_RX.search(content):
         return "no_cjk"
     return "usable"
 

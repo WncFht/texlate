@@ -11,10 +11,11 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 # FastAPI 注册期 eval_str 解析端点签名注解——Request/Response 须驻运行时
-from fastapi import Request, Response  # noqa: TC002
+from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 
-from texlate.server.http import _api_error, _json_error, _read_body
+from texlate.server.http import _api_error, _json_error, _read_body, json_body_guard
+from texlate.server.schemas.settings import SettingsResponse
 from texlate.server.settings import (
     SettingsStore,
     server_mode,
@@ -46,10 +47,18 @@ def _settings_write_gate() -> None:
         )
 
 
+_WRITE_GATE_DEP = Depends(_settings_write_gate)
+_JSON_GUARD_DEP = Depends(json_body_guard)
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:
     """挂载 settings 端点。"""
 
-    @app.get("/api/settings")
+    @app.get(
+        "/api/settings",
+        response_model=SettingsResponse,
+        response_model_exclude_none=True,
+    )
     async def settings_get() -> dict[str, Any]:
         """public_settings：server 摘部署拓扑键。"""
         data = deps.settings_store.public()
@@ -58,7 +67,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:
                 data.pop(k, None)
         return data
 
-    @app.put("/api/settings")
+    @app.put(
+        "/api/settings",
+        response_model=SettingsResponse,
+        response_model_exclude_none=True,
+        dependencies=[_WRITE_GATE_DEP, _JSON_GUARD_DEP],
+    )
     async def settings_put(request: Request) -> Response:
         """合并更新（0600 原子写）。
 
@@ -66,7 +80,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         ``ignored`` 字段原样回显：静默丢弃的 200 会让调用方以为写入
         生效（前端可凭 ``ignored`` 出告警）。
         """
-        _settings_write_gate()
         body = await _read_body(request)
         allowed = set(SettingsStore.FIELDS)
         ignored = sorted(set(body) - allowed)

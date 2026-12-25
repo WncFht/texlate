@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from texlate import __version__
 from texlate.compile.toolchain import find_tool, resolve_tool
 from texlate.server.http import _BUILD_COMMIT, _STARTED_AT
+from texlate.server.schemas.meta import HealthResponse
 from texlate.server.settings import server_mode
 from texlate.server.store import StoreError
 
@@ -23,7 +24,7 @@ log = logging.getLogger(__name__)
 def register(app: FastAPI, deps: AppDeps) -> None:
     """挂载 meta 端点。"""
 
-    @app.get("/api/health")
+    @app.get("/api/health", response_model=HealthResponse)
     async def health() -> dict[str, Any]:
         """``{ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。"""
         if server_mode() == "server":

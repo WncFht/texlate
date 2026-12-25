@@ -6,12 +6,14 @@ import asyncio
 import json
 from typing import TYPE_CHECKING, Any, cast
 
-from fastapi import Request, Response  # noqa: TC002
+from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.compile.align import seqpos_for_build
 from texlate.core.fs import atomic_json
-from texlate.server.http import _json_error, _read_body
+from texlate.server.http import _json_error, _read_body, json_body_guard
+from texlate.server.schemas.common import OkResponse
+from texlate.server.schemas.reader import ReaderInfoResponse
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,10 +37,17 @@ def _confined_file(task_root: Path, rec: dict[str, Any] | None) -> Path | None:
     return cand
 
 
+_JSON_GUARD_DEP = Depends(json_body_guard)
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
     """挂载 reader 端点（所有产物路径均由 store.files + published_rev 解析）。"""
 
-    @app.get("/api/task/{task_id}/reader")
+    @app.get(
+        "/api/task/{task_id}/reader",
+        response_model=ReaderInfoResponse,
+        response_model_exclude_none=True,
+    )
     async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901
         """``{documents, alignment, seqpos, reading, view}``."""
         row = deps.get_task(request, task_id)
@@ -121,7 +130,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
             }
         )
 
-    @app.put("/api/task/{task_id}/reader/position")
+    @app.put(
+        "/api/task/{task_id}/reader/position",
+        response_model=OkResponse,
+        dependencies=[_JSON_GUARD_DEP],
+    )
     async def reader_put(request: Request, task_id: str) -> Response:
         """阅读位置落盘（``tasks/{id}/reading.json``）；版本不符 409。"""
         deps.get_task(request, task_id)

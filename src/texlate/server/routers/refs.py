@@ -22,13 +22,18 @@ import logging
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Request, Response
+from fastapi import Depends, Request, Response
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server import bibexport
 from texlate.server._common import norm_doi, src_tar_path
 from texlate.server._ttlcache import LoopClientPool, _TtlCache
-from texlate.server.http import _api_error, _read_body
+from texlate.server.http import _api_error, _read_body, json_body_guard
+from texlate.server.schemas.refs import (
+    KeptRefsResponse,
+    KeptRefStatusResponse,
+    RefsLookupResponse,
+)
 from texlate.server.store import StoreError
 
 if TYPE_CHECKING:
@@ -388,10 +393,18 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
     return Response(content=body, media_type="text/x-bibtex", headers=headers)
 
 
+_JSON_GUARD_DEP = Depends(json_body_guard)
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:
     """``POST /api/refs/lookup`` + M4：kept CRUD 与 ``refs.bib`` 导出端点。"""
 
-    @app.post("/api/refs/lookup")
+    @app.post(
+        "/api/refs/lookup",
+        response_model=RefsLookupResponse,
+        response_model_exclude_none=True,
+        dependencies=[_JSON_GUARD_DEP],
+    )
     async def refs_lookup(req: Request) -> dict[str, Any]:
         # _read_body 一口价：4MB 闸 + CT 415 + 坏 JSON/UnicodeDecodeError/
         # RecursionError→400——与其它 JSON 端点同闸，勿手搓 req.json()
@@ -399,15 +412,26 @@ def register(app: FastAPI, deps: AppDeps) -> None:
 
     # -------------------------------------------------- M4 Phase B：kept refs
 
-    @app.get("/api/task/{task_id}/refs/kept")
+    @app.get(
+        "/api/task/{task_id}/refs/kept",
+        response_model=KeptRefsResponse,
+        response_model_exclude_none=True,
+    )
     async def refs_kept_list(request: Request, task_id: str) -> dict[str, Any]:
         return _kept_list(deps, request, task_id)
 
-    @app.put("/api/task/{task_id}/refs/kept")
+    @app.put(
+        "/api/task/{task_id}/refs/kept",
+        response_model=KeptRefStatusResponse,
+        dependencies=[_JSON_GUARD_DEP],
+    )
     async def refs_kept_put(request: Request, task_id: str) -> dict[str, Any]:
         return await _kept_put(deps, request, task_id)
 
-    @app.delete("/api/task/{task_id}/refs/kept/{key:path}")
+    @app.delete(
+        "/api/task/{task_id}/refs/kept/{key:path}",
+        response_model=KeptRefStatusResponse,
+    )
     async def refs_kept_delete(
         request: Request, task_id: str, key: str
     ) -> dict[str, Any]:

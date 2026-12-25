@@ -168,7 +168,7 @@ class TaskRepo(_Repo):
             "SELECT id, kind, status, stage, progress, message, title, arxiv_id,"  # noqa: S608 -- where 由内部字面量拼装，值全走绑定参数
             " source_name, target_lang, model, created_at, updated_at,"
             " total_chunks, done_chunks, cached_chunks, failed_chunks, tokens,"
-            " error_json,"
+            " error_json, published_rev, published_engine,"
             " (SELECT COALESCE(MAX(e.seq), 0) FROM task_events e"
             " WHERE e.task_id = tasks.id) AS last_seq"
             f" FROM tasks {where}"

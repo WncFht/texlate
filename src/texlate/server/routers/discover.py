@@ -19,6 +19,13 @@ from fastapi import Request, Response
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server._ttlcache import LoopClientPool, _TtlCache
 from texlate.server.http import _api_error
+from texlate.server.schemas.discover import (
+    FEED_INTERVALS,
+    FEED_SORTS,
+    DiscoverFeedResponse,
+    DiscoverHit,
+    DiscoverOverviewResponse,
+)
 
 if TYPE_CHECKING:
     import httpx
@@ -30,9 +37,9 @@ log = logging.getLogger(__name__)
 
 _AX_API = "https://api.alphaxiv.org"
 
-#: feed 参数白名单（上游 zod 枚举实测）；ForYou 需登录恒 401 不收
-_FEED_SORTS = frozenset({"Hot", "Comments", "Views", "Likes", "GitHub", "Recent"})
-_FEED_INTERVALS = frozenset({"3 Days", "7 Days", "30 Days", "90 Days", "All time"})
+#: feed 参数白名单（单源在 ``server.schemas.discover``）
+_FEED_SORTS = frozenset(FEED_SORTS)
+_FEED_INTERVALS = frozenset(FEED_INTERVALS)
 
 _SEARCH_Q_MAX = 200
 
@@ -179,7 +186,11 @@ async def _fetch_overview(aid: str) -> dict[str, Any] | None:
 def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载 discover 端点（全是只读 GET，不占配额/租户面）。"""
 
-    @app.get("/api/discover/feed")
+    @app.get(
+        "/api/discover/feed",
+        response_model=DiscoverFeedResponse,
+        response_model_exclude_none=True,
+    )
     async def discover_feed(
         sort: str = "Hot",
         interval: str = "7 Days",
@@ -213,7 +224,11 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         _feed_cache.put(key, body)
         return body
 
-    @app.get("/api/discover/search")
+    @app.get(
+        "/api/discover/search",
+        response_model=list[DiscoverHit],
+        response_model_exclude_none=True,
+    )
     async def discover_search(q: str = "") -> list[dict[str, Any]]:
         """快搜建议代理（``search/v2/paper/fast``，``{paperId,title,snippet,link}`` 列表）。"""
         q = q.strip()
@@ -231,7 +246,11 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         _search_cache.put(q, body)
         return body
 
-    @app.get("/api/discover/overview/{arxiv_id:path}")
+    @app.get(
+        "/api/discover/overview/{arxiv_id:path}",
+        response_model=DiscoverOverviewResponse,
+        response_model_exclude_none=True,
+    )
     async def discover_overview(arxiv_id: str) -> dict[str, Any]:
         """机会型 AI 导读（zh 优先/en 兜底）。
 
