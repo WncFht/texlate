@@ -90,6 +90,7 @@ class TestPostPack:
             "prompt_ver": PROMPT_VERSION,
             "target_lang": "zh-CN",
             "glossary_hash": "",
+            "front_matter": "abstract,title",
             "pipeline_ver": mf.key_parts["pipeline_ver"],
         }
         assert set(mf.artifacts) == {"zh-src.zip", "dual.json", "zh.pdf"}

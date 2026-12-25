@@ -26,7 +26,7 @@ from texlate import __version__
 from texlate.core.config import ENV_CACHE_SCOPE, env_str, utc_now
 from texlate.core.fs import safe_is_file
 from texlate.core.text import CJK_RX, append_jsonl
-from texlate.pipeline.config import ShareRejectError, ran_front_matter
+from texlate.pipeline.config import ShareRejectError, front_matter_of
 from texlate.xlat.prompts import PROMPT_VERSION
 from texlate.xlat.validate import validate_pair
 
@@ -260,7 +260,7 @@ def share_manifest(  # noqa: PLR0913
         "prompt_ver": PROMPT_VERSION,
         "target_lang": target_lang,
         "glossary_hash": glossary_hash,
-        "front_matter": ",".join(sorted(ran_front_matter(options))),
+        "front_matter": ",".join(sorted(front_matter_of(options))),
         "pipeline_ver": PIPELINE_VERSION,
     }
     if contributor:
@@ -344,7 +344,9 @@ def _pack_share_with_manifest(
                 artifacts[name] = entry
                 total += written
                 if total > _INFLATED_MAX:
-                    msg = f"artifacts too large in aggregate: {total}B > {_INFLATED_MAX}B"
+                    msg = (
+                        f"artifacts too large in aggregate: {total}B > {_INFLATED_MAX}B"
+                    )
                     raise ShareError(msg)
             doc["artifacts"] = artifacts
             manifest_blob = (

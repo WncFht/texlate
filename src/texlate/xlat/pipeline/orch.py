@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
 from texlate.xlat import placeholders
+from texlate.xlat._errors import HTTP_UNAUTHORIZED
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
 from texlate.xlat.batch import batch_member_overhead, pack_batches, split_long_chunk
-from texlate.xlat.client import HTTP_UNAUTHORIZED
 from texlate.xlat.pipeline.batch import _XlatBatch
 from texlate.xlat.pipeline.ledger import _FatalLedger, _XlatLedger
 from texlate.xlat.pipeline.materialize import _XlatMaterialize
@@ -94,7 +94,9 @@ class _XlatOrch:
         async def _one_batch(
             self, members: list[ChunkIn], batch_id: str
         ) -> list[ChunkResult]: ...
-        async def _one_chunk(self, c: ChunkIn, *, batch_id: str = "") -> ChunkResult: ...
+        async def _one_chunk(
+            self, c: ChunkIn, *, batch_id: str = ""
+        ) -> ChunkResult: ...
         async def _auto_glossary(
             self, chunks: list[ChunkIn], pending: list[ChunkIn]
         ) -> dict[str, str]: ...

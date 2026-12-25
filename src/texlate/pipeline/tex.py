@@ -301,8 +301,7 @@ def _log_probe_diff(probe_rep: Any, res: CompRes, cb: PipelineCallbacks) -> None
     )
     if probe_rep.missing:
         status = [
-            f"{m}={'recorded' if diff.saw(m) else 'unseen'}"
-            for m in probe_rep.missing
+            f"{m}={'recorded' if diff.saw(m) else 'unseen'}" for m in probe_rep.missing
         ]
         cb.log("probe missing check: " + ", ".join(status))
 
@@ -338,7 +337,10 @@ def _should_fallback_to_xelatex(
     if attempt.inject_rejected is not None:
         return False
     return bool(
-        (attempt.fix_outcome is not None and attempt.fix_outcome.fallback_engine == "xelatex")
+        (
+            attempt.fix_outcome is not None
+            and attempt.fix_outcome.fallback_engine == "xelatex"
+        )
         or attempt.res is None
         or not attempt.res.has_pdf
         or attempt.res.killed_signal is not None
@@ -380,7 +382,9 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     cur_trans = dict(translations)
 
     eng_mark_style: AnchorStyle = (
-        "xdvipdfmx" if getattr(eng, "mark_style", "pdfliteral") == "xdvipdfmx" else "pdfliteral"
+        "xdvipdfmx"
+        if getattr(eng, "mark_style", "pdfliteral") == "xdvipdfmx"
+        else "pdfliteral"
     )
     _n_files, leftover_ph, spans_by_fidx = await asyncio.to_thread(
         splice_zh_tree,
@@ -393,8 +397,10 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         callbacks=callbacks,
     )
 
-    if _resid_sweep_enabled(config) and translator is not None and not isinstance(
-        translator, MockTranslator
+    if (
+        _resid_sweep_enabled(config)
+        and translator is not None
+        and not isinstance(translator, MockTranslator)
     ):
         try:
             metrics = await sweep_tree(zh_dir, translator)
@@ -461,7 +467,9 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
     probe_flags = [str(f) for f in (probe_rep.flags if probe_rep else [])]
 
-    def _compile_once(extra_flags: Sequence[str] | None = None) -> tuple[CompRes, Verdict]:
+    def _compile_once(
+        extra_flags: Sequence[str] | None = None,
+    ) -> tuple[CompRes, Verdict]:
         flags = merge_flags(probe_flags, extra_flags)
         r = eng.compile(
             zh_dir,
@@ -712,7 +720,9 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             translator=translator,
             glossary=glossary,
             policy=pol,
-            existing_en_pdf=attempt.en_pdf if existing_en_pdf is None else existing_en_pdf,
+            existing_en_pdf=attempt.en_pdf
+            if existing_en_pdf is None
+            else existing_en_pdf,
             existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
         )
         p_rank = (
@@ -941,7 +951,9 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
 # ---------------------------------------------------------------- full TeX pipeline entrypoint
 
 
-def _load_glossary(base_dir: Path, config: RunConfig, cb: PipelineCallbacks) -> Glossary | None:
+def _load_glossary(
+    base_dir: Path, config: RunConfig, cb: PipelineCallbacks
+) -> Glossary | None:
     if config.glossary is not None:
         return config.glossary
     return load_glossary(
@@ -987,7 +999,12 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
             reject_at="route",
             reject_code="route_reject",
             reject_reason=str(e),
-            report={"work": str(work_dir), "status": "partial", "reject_at": "route", "reason": str(e)},
+            report={
+                "work": str(work_dir),
+                "status": "partial",
+                "reject_at": "route",
+                "reason": str(e),
+            },
         )
 
     # 2. Engine-agnostic parse
@@ -1042,7 +1059,9 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
                 model=str(model_name),
                 pipeline_version="pipeline-v2",
             )
-        ag_on = env_switch(ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False)
+        ag_on = env_switch(
+            ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False
+        )
         client = getattr(tr, "client", None)
         ag_fn = (
             auto_glossary_fn(client, config.model or getattr(tr, "model", ""))
@@ -1072,7 +1091,9 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
                 row["status"] = "ok"
                 row["translation"] = res_c.translation
             elif res_c is not None:
-                row["status"] = "fallback_orig" if res_c.status == "skipped" else "failed"
+                row["status"] = (
+                    "fallback_orig" if res_c.status == "skipped" else "failed"
+                )
                 row["translation"] = res_c.translation or row["src_text"]
         cb.sink_event(
             "translate",
@@ -1099,7 +1120,9 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
                     for rel, sres in parsed.scans.items():
                         for c in sres.chunks:
                             if c.env in blocked_envs:
-                                translations.pop(chunk_db_id(rel, c.span.start, c.span.end), None)
+                                translations.pop(
+                                    chunk_db_id(rel, c.span.start, c.span.end), None
+                                )
 
     # 4. Isolated per-engine revision build + zero-retranslation fallback + align + atomic publish
     cb.stage("compiling", "编译", 90)
@@ -1129,53 +1152,6 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
     return result
 
 
-def run_tex_pipeline_sync(  # noqa: PLR0913 -- clean sync CLI/bench entrypoint
-    work: Path,
-    engine_opt: str = "auto",
-    timeout: float = 240.0,
-    *,
-    translator: Translator | None = None,
-    env_judge: bool | None = None,
-    logfix_on: bool | None = None,
-    fixloop_on: bool | None = None,
-    logfix_max_chunks: int = 10,
-    front_matter: frozenset[str] | None = None,
-    engine_factory: Callable[[str], Engine] | None = None,
-    sink: Any = None,  # noqa: ANN401 -- ReportSink
-) -> dict[str, Any]:
-    """Run the unified TeX pipeline synchronously for CLI ``texlate run`` and bench.
-
-    Drives ``run_tex_pipeline`` with immutable ``base/``, isolated ``builds/rev-1-<eng>/``,
-    and zero-retranslation cross-engine fallback.
-    """
-    src_copy = work / "_src_input"
-    if not src_copy.exists():
-        src_copy.mkdir(parents=True, exist_ok=True)
-        for item in list(work.iterdir()):
-            if item.name in ("_src_input", "base", "builds", "state"):
-                continue
-            dst = src_copy / item.name
-            if item.is_dir():
-                shutil.copytree(item, dst)
-            else:
-                shutil.copy2(item, dst)
-    cfg = RunConfig(
-        work_dir=work,
-        engine=engine_opt,
-        compile_timeout=timeout,
-        env_judge=env_judge,
-        logfix_on=logfix_on,
-        fixloop_on=fixloop_on,
-        logfix_max_chunks=logfix_max_chunks,
-        front_matter=front_matter,
-        compile_en=False,
-        engine_factory=engine_factory,
-    )
-    cb = PipelineCallbacks(sink=sink) if sink is not None else PipelineCallbacks()
-    res = asyncio.run(run_tex_pipeline(src_copy, cfg, translator=translator, callbacks=cb))
-    return res.report
-
-
 def base_condition(
     work: Path,
     eng_name: str,
@@ -1185,7 +1161,9 @@ def base_condition(
     engine_factory: Callable[[str], Engine] | None = None,
 ) -> dict[str, Any]:
     """Compile untranslated source tree directly (bench attribution baseline)."""
-    eng = engine_factory(eng_name) if engine_factory is not None else engine_for(eng_name)
+    eng = (
+        engine_factory(eng_name) if engine_factory is not None else engine_for(eng_name)
+    )
     probe_rep = _safe_probe(work, main_rel, PipelineCallbacks())
     flags = [str(f) for f in (probe_rep.flags if probe_rep else [])]
     res = eng.compile(
@@ -1220,7 +1198,6 @@ __all__ = [
     "ph_frag_map_for_scans",
     "prepare_base",
     "run_tex_pipeline",
-    "run_tex_pipeline_sync",
     "splice_zh_tree",
     "zip_zh_sources",
 ]

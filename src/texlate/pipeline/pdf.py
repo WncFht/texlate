@@ -29,7 +29,8 @@ from texlate.core.config import (
 )
 from texlate.core.text import is_cjk_cp
 from texlate.pipeline.config import TARGET_LANGS
-from texlate.xlat.client import normalize_base_url, redact
+from texlate.xlat._errors import redact
+from texlate.xlat.client import normalize_base_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .client import HTTP_FORBIDDEN, HTTP_UNAUTHORIZED, AuthError, ChatError
+from ._errors import HTTP_FORBIDDEN, HTTP_UNAUTHORIZED, AuthError, ChatError
 
 if TYPE_CHECKING:
     from .pipeline import ChunkResult

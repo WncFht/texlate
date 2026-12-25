@@ -1,35 +1,11 @@
-"""LLM 客户端：OpenAI/Anthropic/Responses 三方言、免费集发现、错误分类。
+"""LLM 客户端：OpenAI/Anthropic/Responses 三方言、免费模型发现与错误分类。
 
-规格 docs/spec/translate.md：
-
-- 默认后端 `http://127.0.0.1:3033`（本地 OpenAI 兼容网关，Chat 协议）；
-  **免费集运行时动态筛**——`/panel/api/models` 按 `cost_tier=="free"` ∧
-  `promo.active` ∧ `not disabled` 过滤，∩ `/v1/models`，再逐模型探活，
-  **不得硬编码免费集**（promo 到期自动降级，如 glm-5-2 2026-09-16）。
-- 隐藏开销：网关每请求注入 ~160–566 prompt token 上游系统提示（成本模型计入）。
-- reasoning 模型（swe-2-*/deepseek/kimi-k3/inkling）：`reasoning_content` 与
-  `content` 分字段返回，reasoning 也吃 max_tokens——翻译请求 max_tokens≥8192。
-- BYOK：`provider_for_url` host→provider 预设表（照 texglot providers.py 形状）。
-
-现状注记（2026-09-21）：发现链已接入生产——``chat`` 在内置免费网关上
-附带模型降级臂（``fallback_candidates`` 惰性发现 + memoize，BYOK/公网
-端点零探测短路）；``chat_stream`` 亦接线生产——``chat`` 的流式兜底臂
-（``stream_fallback``/``TEXLATE_STREAM_FALLBACK`` opt-in，默认关）在非
-流式路由疑似死亡（传输族/5xx，如 2026-09-19 网关非流式全模型 502、
-stream 独活事故）时经它兜底补发，终帧 usage 回填 ``usage_sink`` 同口径
-记账。
-
-方言面（2026-09-19）：``dialect`` ∈ ``auto|openai|anthropic|responses``——
-``auto``（默认）按 host 推导（仅 ``api.anthropic.com`` 落 anthropic）；
-显式值面向 BYOK 异形端点（responses-only 反代、anthropic 兼容代理等
-host 识别不了的形态），settings/header/env 三面同源。
-
-出叶（hoist）：错误分类学→``_errors``、三方 dialect 编解码与结果载具
-→``_dialects``、免费集发现链与端点闸→``_discovery``、SSE 行/帧解析与
-流式兜底执行体→``stream``；本文件经 ``from leaf import`` 回引保持
-``texlate.xlat.client.X`` 钉点面不变，``ChatClient`` 原方法名留薄委托
-（monkeypatch 锚点 ``client.discover_free_models`` 等缝随调用链迁移——
-叶内经 ``client.方法`` 回探，patch 语义不变）。
+- 默认后端 ``http://127.0.0.1:3033``（本地 OpenAI 兼容网关），运行时按
+  ``/panel/api/models`` ∩ ``/v1/models`` 动态筛选并探活免费模型；
+- reasoning 模型（swe-2-*/deepseek/kimi-k3/inkling）的 ``reasoning_content``
+  与 ``content`` 分字段返回且共同计入 ``max_tokens``；
+- ``dialect`` 支持 ``auto|openai|anthropic|responses``，``auto`` 按主机名推导；
+- 支持可选流式回退（``stream_fallback`` / ``TEXLATE_STREAM_FALLBACK``，默认关闭）。
 """
 
 from __future__ import annotations
@@ -54,59 +30,31 @@ from texlate.core.config import (
     env_flag,
     env_raw,
 )
-from texlate.xlat._dialects import (  # noqa: F401 -- 静态重导出：方言编解码纯函数与结果载具
+from texlate.xlat._dialects import (
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
     ChatResult,
-    Usage,
-    anthropic_body,
-    anthropic_headers,
     build_request,
     dialect_headers,
-    openai_body,
-    openai_headers,
-    parse_anthropic,
-    parse_openai,
     parse_response,
-    parse_responses,
-    responses_body,
 )
-from texlate.xlat._discovery import (  # noqa: F401 -- 出叶回引：发现链与端点闸迁 _discovery，钉点名守恒
-    DEFAULT_MODEL_DENYLIST,
+from texlate.xlat._discovery import (
     DEFAULT_MODEL_PREFERENCE,
-    FALLBACK_MAX_CANDIDATES,
     LOOPBACK_HOSTS,
-    PROBE_MAX_TOKENS,
-    PROBE_TIMEOUT,
     TAILNET_V4,
     FreeModel,
     _get_json,
-    _safe_int,
     discover_free_models,
     fallback_candidates,
-    is_free_gateway_url,
     list_models,
-    model_ids_from,
     normalize_base_url,
     panel_models,
-    pick_model,
     probe_chat,
     probe_model,
-    rank_models,
 )
-from texlate.xlat._errors import (  # noqa: F401 -- 出叶回引：错误分类学/脱敏/传输包装迁 _errors，钉点名守恒
-    _SECRET_PATTERNS,
+from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
-    HTTP_BAD_REQUEST,
-    HTTP_FORBIDDEN,
-    HTTP_NOT_FOUND,
     HTTP_OK,
-    HTTP_PAYMENT_REQUIRED,
-    HTTP_TOO_MANY_REQUESTS,
-    HTTP_UNAUTHORIZED,
-    MAX_RETRY_AFTER_S,
-    RETRYABLE_4XX,
-    SERVER_ERROR_MIN,
     AuthError,
     BillingError,
     ChatError,
@@ -118,32 +66,50 @@ from texlate.xlat._errors import (  # noqa: F401 -- 出叶回引：错误分类�
     MalformedResponseError,
     RetryableHTTPError,
     XlatError,
-    _body_retry_after,
     _model_switchable,
-    _raise_for_finish,
-    _retry_after,
     _stream_rescuable,
     _transport_error,
     classify_status,
     redact,
 )
-from texlate.xlat.stream import (  # noqa: F401 -- 出叶回引：SSE 面迁 stream
-    StreamEvent,
-    _anthropic_delta_events,
-    _anthropic_start_events,
-    _anthropic_tail_events,
-    _chat_via_stream,
-    _merge_usage,
-    _sse_anthropic_data,
-    _sse_choice_events,
-    _sse_events,
-    _sse_line_events,
-    _sse_responses_data,
-    _stream_rescue,
-)
+from texlate.xlat.stream import StreamEvent, _sse_line_events, _stream_rescue
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
+
+__all__ = [
+    "API_DIALECTS",
+    "DEFAULT_BASE_URL",
+    "DEFAULT_MODEL",
+    "DEFAULT_TIMEOUT",
+    "LOOPBACK_HOSTS",
+    "PROVIDER_KEY_ENV",
+    "REASONING_MIN_MAX_TOKENS",
+    "TAILNET_V4",
+    "AuthError",
+    "BillingError",
+    "ChatClient",
+    "ChatError",
+    "ChatOptions",
+    "ChatResult",
+    "ClientRejectedError",
+    "ContentFilterError",
+    "EmptyContentError",
+    "EndpointNotFoundError",
+    "FreeModel",
+    "LengthTruncatedError",
+    "MalformedResponseError",
+    "RetryableHTTPError",
+    "StreamEvent",
+    "UsageRecord",
+    "XlatError",
+    "dialect_for_url",
+    "dialect_headers",
+    "env_credentials",
+    "env_key_for_url",
+    "normalize_base_url",
+    "provider_for_url",
+]
 
 log = logging.getLogger(__name__)
 

@@ -7,6 +7,7 @@ import logging
 from texlate.core.models import ChunkIn
 from texlate.core.nets import JSON_FENCE_RX
 from texlate.xlat import placeholders, prompts
+from texlate.xlat._errors import HTTP_UNAUTHORIZED
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
 from texlate.xlat.batch import (
     BATCH_MAX_CHARS,
@@ -20,7 +21,6 @@ from texlate.xlat.batch import (
     split_long_chunk,
 )
 from texlate.xlat.client import (
-    HTTP_UNAUTHORIZED,
     REASONING_MIN_MAX_TOKENS,
     ChatClient,
     ChatError,

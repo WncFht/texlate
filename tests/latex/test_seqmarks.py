@@ -27,7 +27,7 @@ from texlate.latex.reconstruct import (
     translation_tokens,
 )
 from texlate.latex.reconstruct.core import _Expander
-from texlate.latex.reconstruct.mark import _MARK_CLOSE, _mark_open
+from texlate.latex.reconstruct.mark import emit_anchor
 from texlate.pipeline.logfix import LogAttr, TreeRun
 from texlate.pipeline.logfix import resplice_files as _resplice
 
@@ -43,6 +43,11 @@ _PROSE_B = (
 _BODY2 = _PROSE_A + "\n\n" + _PROSE_B + "\n"
 _ZH2 = {0: "第一段译文。", 1: "第二段译文。"}
 _BASE = 50000  # SEQ_MARK_BASE
+_MARK_CLOSE = emit_anchor("xdvipdfmx", 0)[1]
+
+
+def _mark_open(seq: int) -> str:
+    return emit_anchor("xdvipdfmx", seq)[0]
 
 
 def _mcid(seq: int) -> str:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import shutil
@@ -281,31 +280,6 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
     return results, counts
 
 
-def drive_pipeline(  # noqa: PLR0913 -- 同步桥接，委托原生异步 adrive_pipeline
-    chunks: list[ChunkIn],
-    *,
-    translator: Translator,
-    store: StateStore,
-    glossary: GlossaryArg | None,
-    on_result: Callable[[ChunkResult], None] | None,
-    apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
-    save_fn: Callable[[int], None],
-) -> tuple[dict[str, ChunkResult], ApplyCounts]:
-    """``adrive_pipeline`` 同步桥接（在 ephemeral loop 内关闭 translator 连接池）。"""
-    return asyncio.run(
-        adrive_pipeline(
-            chunks,
-            translator=translator,
-            store=store,
-            glossary=glossary,
-            on_result=on_result,
-            apply_fn=apply_fn,
-            save_fn=save_fn,
-            close_translator=True,
-        )
-    )
-
-
 async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeline 先例）
     src: Path,
     dst: Path,
@@ -363,45 +337,4 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
         fault=counts.fault,
         documents=documents,
         warnings=counts.warnings,
-    )
-
-
-def run_export(  # noqa: PLR0913 -- 同步桥接，委托原生异步 arun_export
-    src: Path,
-    dst: Path,
-    translator: Translator,
-    *,
-    lang: str | None,
-    state_dir: Path | None,
-    glossary: GlossaryArg | None,
-    on_result: Callable[[ChunkResult], None] | None,
-    chunks: list[ChunkIn],
-    apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
-    save_fn: Callable[[int], None],
-    err_cls: type[ExportError],
-    fmt: str,
-    documents: int,
-    pipeline_version: str,
-    model: str | None = None,
-) -> ExportReport:
-    """``arun_export`` 同步桥接。"""
-    return asyncio.run(
-        arun_export(
-            src,
-            dst,
-            translator,
-            lang=lang,
-            state_dir=state_dir,
-            glossary=glossary,
-            on_result=on_result,
-            chunks=chunks,
-            apply_fn=apply_fn,
-            save_fn=save_fn,
-            err_cls=err_cls,
-            fmt=fmt,
-            documents=documents,
-            pipeline_version=pipeline_version,
-            model=model,
-            close_translator=True,
-        )
     )

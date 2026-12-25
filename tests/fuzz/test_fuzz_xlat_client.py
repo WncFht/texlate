@@ -111,7 +111,11 @@ from _xlatkit import (
     recording,
 )
 
+from texlate.xlat import _dialects as dial
+from texlate.xlat import _discovery as disc
+from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
+from texlate.xlat import stream as st
 from texlate.xlat.retry import RetryPolicy, _backoff_delay
 
 if TYPE_CHECKING:
@@ -325,7 +329,7 @@ class TestClassifyStatusFuzz:
         """全表扫描：任意 int 状态码按表分类，绝不抛。"""
         h = httpx.Headers()
         for status in range(-10, 1200):
-            e = cl.classify_status(status, "body", h)
+            e = errs.classify_status(status, "body", h)
             assert isinstance(e, cl.ChatError)
             assert e.status == status
             assert str(e).startswith(f"HTTP {status}:")
@@ -338,7 +342,7 @@ class TestClassifyStatusFuzz:
             elif status == 404:  # noqa: PLR2004
                 assert isinstance(e, cl.EndpointNotFoundError)
                 assert not e.retryable
-            elif status in cl.RETRYABLE_4XX or status == 429 or status >= 500:  # noqa: PLR2004
+            elif status in errs.RETRYABLE_4XX or status == 429 or status >= 500:  # noqa: PLR2004
                 assert isinstance(e, cl.RetryableHTTPError)
                 assert e.retryable
             else:
@@ -350,15 +354,15 @@ class TestClassifyStatusFuzz:
         rng = fuzz_rng(20261102)
         for _ in range(_FUZZ_ITERS):
             body = json.dumps({"error": {"retry_after": _gen_json(rng)}})
-            out = cl._body_retry_after(body)  # noqa: SLF001
-            assert out is None or 0 <= out <= cl.MAX_RETRY_AFTER_S
+            out = errs._body_retry_after(body)  # noqa: SLF001
+            assert out is None or 0 <= out <= errs.MAX_RETRY_AFTER_S
         # 垃圾字节/截断 JSON/超深嵌套同样不抛
         for _ in range(200):
             body = "".join(rng.choice('{["a:,012') for _ in range(rng.randint(0, 60)))
-            out = cl._body_retry_after(body)  # noqa: SLF001
-            assert out is None or 0 <= out <= cl.MAX_RETRY_AFTER_S
+            out = errs._body_retry_after(body)  # noqa: SLF001
+            assert out is None or 0 <= out <= errs.MAX_RETRY_AFTER_S
         deep = "[" * 5000 + "]" * 5000
-        assert cl._body_retry_after(deep) is None  # noqa: SLF001
+        assert errs._body_retry_after(deep) is None  # noqa: SLF001
 
     def test_body_retry_after_type_table(self) -> None:
         """body retry_after 类型表：bool/str/负/超限/NaN/inf 一律 None。"""
@@ -378,7 +382,7 @@ class TestClassifyStatusFuzz:
         ]
         for v, want in cases:
             body = f'{{"error": {{"retry_after": {json.dumps(v)}}}}}'
-            assert cl._body_retry_after(body) == want, v  # noqa: SLF001
+            assert errs._body_retry_after(body) == want, v  # noqa: SLF001
 
     def test_fuzz_header_retry_after_ascii(self) -> None:
         """ASCII 头面：``_retry_after`` → None 或 [0,60]；isdigit 数串被接受。"""
@@ -387,25 +391,25 @@ class TestClassifyStatusFuzz:
         for _ in range(_FUZZ_ITERS):
             raw = "".join(rng.choice(soup) for _ in range(rng.randint(0, 12)))
             h = httpx.Headers([(b"retry-after", raw.encode())])
-            out = cl._retry_after(h)  # noqa: SLF001
-            assert out is None or 0 <= out <= cl.MAX_RETRY_AFTER_S, raw
+            out = errs._retry_after(h)  # noqa: SLF001
+            assert out is None or 0 <= out <= errs.MAX_RETRY_AFTER_S, raw
             if raw.strip().isdigit():
                 secs = float(raw.strip())
-                assert out == (secs if secs <= cl.MAX_RETRY_AFTER_S else None)
+                assert out == (secs if secs <= errs.MAX_RETRY_AFTER_S else None)
 
     def test_retry_after_digit_boundaries(self) -> None:
         """isdigit 数字串边界：``60`` 收、``61`` 拒、前导零照常、HTTP-date 退化。"""
         for raw, want in [(b"60", 60.0), (b"61", None), (b"060", 60.0), (b"0", 0.0)]:
             h = httpx.Headers([(b"retry-after", raw)])
-            assert cl._retry_after(h) == want  # noqa: SLF001
+            assert errs._retry_after(h) == want  # noqa: SLF001
         h = httpx.Headers({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"})
-        assert cl._retry_after(h) is None  # noqa: SLF001
+        assert errs._retry_after(h) is None  # noqa: SLF001
 
     @pytest.mark.parametrize("raw", [b"\xb2", b"\xb3", b"\xb9"])
     def test_retry_after_superscript_digit_degrades(self, raw: bytes) -> None:
         """C1：上标数字头应退化 ``None`` 而非炸 ``ValueError``。"""
         h = httpx.Headers([(b"retry-after", raw)])
-        e = cl.classify_status(503, "x", h)
+        e = errs.classify_status(503, "x", h)
         assert e.retry_after is None
 
     def test_fuzz_classify_msg_bounded(self) -> None:
@@ -415,7 +419,7 @@ class TestClassifyStatusFuzz:
             body = "".join(
                 rng.choice("ab{}\"'\x00é") for _ in range(rng.randint(0, 700))
             )
-            e = cl.classify_status(rng.randint(400, 599), body, httpx.Headers())
+            e = errs.classify_status(rng.randint(400, 599), body, httpx.Headers())
             assert str(e) == f"HTTP {e.status}: {body[:300]}"
 
 
@@ -424,7 +428,7 @@ class TestClassifyStatusFuzz:
 
 class TestModelSwitchable:
     def test_truth_table(self) -> None:
-        sw = cl._model_switchable  # noqa: SLF001
+        sw = errs._model_switchable  # noqa: SLF001
         for status in (-1, 0, 400, 500):
             assert not sw(cl.AuthError("x", status=status))
             assert not sw(cl.BillingError("x", status=status))
@@ -469,14 +473,14 @@ class TestModelSwitchable:
                 e.retryable
                 and not (isinstance(e, cl.RetryableHTTPError) and e.status < 0)
             )
-            assert cl._model_switchable(e) == want  # noqa: SLF001
+            assert errs._model_switchable(e) == want  # noqa: SLF001
 
 
 # ---------------------------------------------------------------- _sse_events / chat_stream
 
 
 class TestSseEvents:
-    _sse = staticmethod(cl._sse_events)  # noqa: SLF001
+    _sse = staticmethod(st._sse_events)  # noqa: SLF001
 
     def test_fuzz_non_data_lines_never_done(self) -> None:
         """非 ``data:`` 前缀行恒 ``([], False)``。"""
@@ -619,7 +623,7 @@ class TestParseOpenaiFuzz:
         for _ in range(_FUZZ_ITERS):
             payload = _gen_openai_payload(rng)
             try:
-                r = cl.parse_openai(payload, 0.5)
+                r = dial.parse_openai(payload, 0.5)
             except cl.ChatError:
                 outcomes["chaterror"] += 1
             except _PARSE_ESCAPES:
@@ -678,7 +682,7 @@ class TestParseOpenaiFuzz:
     def test_result_field_type_pollution_observed(self) -> None:
         """P9 观测：``model``/``finish_reason``/``reasoning_content`` 非 str
         原样进 ``ChatResult``——不校验不强转。"""
-        r = cl.parse_openai(
+        r = dial.parse_openai(
             {
                 "choices": [
                     {
@@ -730,7 +734,7 @@ class TestParseAnthropicFuzz:
         for _ in range(_FUZZ_ITERS):
             payload = _gen_anthropic_payload(rng)
             try:
-                r = cl.parse_anthropic(payload, 0.5, c.api_key)
+                r = dial.parse_anthropic(payload, 0.5, c.api_key)
             except cl.ChatError:
                 outcomes["chaterror"] += 1
             except _PARSE_ESCAPES:
@@ -1002,24 +1006,24 @@ class TestRankModelsFuzz:
                 cl.FreeModel(uid=u, probe_ok=rng.random() < 0.6)  # noqa: PLR2004
                 for u in (rng.choice(pool) for _ in range(rng.randint(0, 8)))
             ]
-            out = cl.rank_models(discovered)
+            out = disc.rank_models(discovered)
             alive = {m.uid for m in discovered if m.probe_ok} - set(
-                cl.DEFAULT_MODEL_DENYLIST
+                disc.DEFAULT_MODEL_DENYLIST
             )
             assert set(out) == alive
             assert len(out) == len(set(out))
-            pref = [u for u in cl.DEFAULT_MODEL_PREFERENCE if u in alive]
+            pref = [u for u in disc.DEFAULT_MODEL_PREFERENCE if u in alive]
             assert out[: len(pref)] == pref
             assert out[len(pref) :] == sorted(set(out[len(pref) :]))
 
     def test_empty_uid_edge_observed(self) -> None:
         """P11 观测：``uid=""`` 探活成员 → ``pick_model`` 回 ``""``（falsy 非 None）。"""
-        assert cl.rank_models([cl.FreeModel(uid="", probe_ok=True)]) == [""]
-        assert cl.pick_model([cl.FreeModel(uid="", probe_ok=True)]) == ""
+        assert disc.rank_models([cl.FreeModel(uid="", probe_ok=True)]) == [""]
+        assert disc.pick_model([cl.FreeModel(uid="", probe_ok=True)]) == ""
 
     def test_denylist_beats_preference(self) -> None:
         """denylist 一票否决优先于偏好序。"""
-        out = cl.rank_models(
+        out = disc.rank_models(
             [
                 cl.FreeModel(uid="swe-1-7", probe_ok=True),
                 cl.FreeModel(uid="swe-2-medium", probe_ok=True),
@@ -1030,7 +1034,7 @@ class TestRankModelsFuzz:
 
     def test_dup_uid_alive_wins_observed(self) -> None:
         """观测：同 uid 死/活两条 → 活者胜（set 语义）。"""
-        out = cl.rank_models(
+        out = disc.rank_models(
             [
                 cl.FreeModel(uid="a", probe_ok=True),
                 cl.FreeModel(uid="a", probe_ok=False),
@@ -1057,7 +1061,7 @@ class TestUrlSurfaces:
                 "openai",
                 "custom",
             )
-            assert isinstance(cl.is_free_gateway_url(u), bool)
+            assert isinstance(disc.is_free_gateway_url(u), bool)
             assert isinstance(cl.normalize_base_url(u), str)
 
     @pytest.mark.parametrize(
@@ -1078,14 +1082,14 @@ class TestUrlSurfaces:
     )
     def test_hostile_lookalikes_rejected(self, url: str) -> None:
         """自由网关闸的敌意同形面一律拒——探活面不外溢。"""
-        assert not cl.is_free_gateway_url(url)
+        assert not disc.is_free_gateway_url(url)
 
     def test_scheme_ignored_observed(self) -> None:
         """P7 观测：闸只看 host——``ftp://``/protocol-relative 也认 loopback。"""
-        assert cl.is_free_gateway_url("ftp://127.0.0.1:3003")
-        assert cl.is_free_gateway_url("//127.0.0.1:3003")
+        assert disc.is_free_gateway_url("ftp://127.0.0.1:3003")
+        assert disc.is_free_gateway_url("//127.0.0.1:3003")
         # schemeless 无 host → 保守 miss
-        assert not cl.is_free_gateway_url("127.0.0.1:3003")
+        assert not disc.is_free_gateway_url("127.0.0.1:3003")
 
     def test_urlsplit_ws_stripping_divergence_observed(self) -> None:
         """P7 观测：``urlsplit`` 剥 ``\\t\\r\\n`` → 闸/provider 认 ``localhost``；
@@ -1093,7 +1097,7 @@ class TestUrlSurfaces:
         请求根本发不出）。"""
         u = "http://local\nhost:3003"
         assert cl.provider_for_url(u) == "gateway"
-        assert cl.is_free_gateway_url(u)
+        assert disc.is_free_gateway_url(u)
         c = _mock(lambda _r: json_resp(chat_payload("OK")), base_url=u)
         with pytest.raises(cl.ChatError, match="invalid request URL"):
             asyncio.run(c.chat("m1", _MSGS))
@@ -1102,8 +1106,8 @@ class TestUrlSurfaces:
         """``@`` 后才是真 host——userinfo 伪装不改变判定。"""
         assert cl.provider_for_url("http://evil.com@127.0.0.1:3003") == "gateway"
         assert cl.provider_for_url("http://127.0.0.1@evil.com:3003") == "custom"
-        assert cl.is_free_gateway_url("http://user:pass@100.64.0.1:3003")
-        assert not cl.is_free_gateway_url("http://user:pass@100.64.0.1.evil.com")
+        assert disc.is_free_gateway_url("http://user:pass@100.64.0.1:3003")
+        assert not disc.is_free_gateway_url("http://user:pass@100.64.0.1.evil.com")
 
     def test_normalize_not_idempotent_observed(self) -> None:
         """P8 观测：单调用只剥一层已知后缀——叠层后缀需多次调用。"""
@@ -1156,9 +1160,9 @@ class TestRedactFuzz:
         for _ in range(_FUZZ_ITERS):
             t = "".join(rng.choice(soup) for _ in range(rng.randint(0, 8)))
             key = f"k{rng.randbytes(4).hex()}"
-            once = cl.redact(t, key)
+            once = errs.redact(t, key)
             assert key not in once, (t, key)
-            assert cl.redact(once, key) == once  # 幂等
+            assert errs.redact(once, key) == once  # 幂等
 
     def test_fuzz_secret_forms_covered(self) -> None:
         """已知 secret 形全灭：Bearer/sk-/sk-ant-/AIza/kv 族。"""
@@ -1181,7 +1185,7 @@ class TestRedactFuzz:
                     f"x-api-key: {tok}",
                 ]
             )
-            out = cl.redact(f"prefix {form} suffix")
+            out = errs.redact(f"prefix {form} suffix")
             assert tok not in out, form
 
     @pytest.mark.parametrize(
@@ -1198,7 +1202,7 @@ class TestRedactFuzz:
     def test_pattern_gaps_observed(self, text: str, kept: str) -> None:
         """P10 观测：模式表未覆盖的 secret 形原样留存——显式 api_key
         字面替换是唯一兜底。"""
-        assert kept in cl.redact(text)
+        assert kept in errs.redact(text)
 
 
 # ---------------------------------------------------------------- 请求组装 / 头
@@ -1207,17 +1211,17 @@ class TestRedactFuzz:
 class TestRequestAssembly:
     def test_openai_headers_empty_key(self) -> None:
         """空 key → 零 Authorization 头（不发明凭证）。"""
-        assert cl.openai_headers("") == {}
+        assert dial.openai_headers("") == {}
 
     def test_anthropic_headers_always_send_key_observed(self) -> None:
         """观测：anthropic 头恒发 ``x-api-key``——空 key 也发空值。"""
-        h = cl.anthropic_headers("")
+        h = dial.anthropic_headers("")
         assert h["x-api-key"] == ""
         assert h["anthropic-version"] == "2023-06-01"
 
     def test_extra_overrides_protocol_keys_observed(self) -> None:
         """P5 观测：``extra`` 可覆盖 ``model``/``messages``/``stream``。"""
-        body = cl.openai_body(
+        body = dial.openai_body(
             "m1",
             _MSGS,
             cl.ChatOptions(extra={"model": "evil", "messages": [], "stream": False}),
@@ -1360,8 +1364,8 @@ class TestFallbackArm:
         uids = ("swe-2-medium", "swe-2-high", "swe-2-max", "glm-5-2", "zz5")
         c = _mock(self._gateway({}, uids=uids))
         out = asyncio.run(c.fallback_candidates())
-        assert out == list(uids[: cl.FALLBACK_MAX_CANDIDATES])
-        assert cl.FALLBACK_MAX_CANDIDATES == 3  # noqa: PLR2004
+        assert out == list(uids[: disc.FALLBACK_MAX_CANDIDATES])
+        assert disc.FALLBACK_MAX_CANDIDATES == 3  # noqa: PLR2004
 
 
 class TestUsageSinkFuzz:

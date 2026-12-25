@@ -7,9 +7,10 @@ r"""``export.epub`` 双语插译测试——手工最小 EPUB zip，不碰真书
 
 from __future__ import annotations
 
+import asyncio
 import re
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from _exportkit import _CONTAINER_XML, _XHTML_TMPL, _epub, _epub_zip, _opf, _write_epub
@@ -18,14 +19,24 @@ from lxml import etree
 
 from texlate.export import epub as epub_mod
 from texlate.export import sniff_format
-from texlate.export.common import DrmError, FixedLayoutError, MalformedEpubError
-from texlate.export.epub import iter_units, load_epub, translate_epub
+from texlate.export.common import (
+    DrmError,
+    ExportReport,
+    FixedLayoutError,
+    MalformedEpubError,
+)
+from texlate.export.epub import atranslate_epub, iter_units, load_epub
 from texlate.export.rights import check_epub
 from texlate.xlat.pipeline import MockTranslator
 from texlate.xlat.state import ChunkRecord, StateStore
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def translate_epub(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
+    return asyncio.run(atranslate_epub(*args, **kwargs))
+
 
 FONT_OBFUSCATED_ENCRYPTION = """<?xml version="1.0"?>
 <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"

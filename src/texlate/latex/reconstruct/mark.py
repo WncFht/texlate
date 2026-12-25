@@ -3,10 +3,11 @@ r"""``latex.reconstruct.mark`` — zh.pdf seq 注锚机械（``reconstruct`` god
 ``/TLXC <</MCID 50000+seq>> BDC … EMC`` marked-content 锚的 token
 工厂 + 五闸谓词面（soul 栈/对齐 env/skip context/moving-arg/行间界，
 全貌 docs/spec/reader-alignment.md §2.2）：
-``_mark_open``/``_MARK_CLOSE`` 造 token，``_pending_arg``/``_in_align_preamble``/
-``in_env_args``/``_open_cs``/``_piece_site_map`` 供 ``_Expander._mark_seq``
-判闸，``_wrap_seq_mark`` 宏参扫描区三臂处置，``seq_mark_issues``/
-``strip_seq_marks`` lint/剥面出口。
+``emit_anchor`` 构造 ``/TLXC <</MCID 50000+seq>> BDC … EMC`` 锚点 token，
+``_pending_arg``/``_in_align_preamble``/``in_env_args``/``_open_cs``/
+``_piece_site_map`` 供 ``_Expander._mark_seq`` 判定是否注锚，
+``_wrap_seq_mark`` 处理宏参数扫描区，``seq_mark_issues``/``strip_seq_marks``
+提供完整性检查与剥离。
 """
 
 from __future__ import annotations
@@ -51,13 +52,6 @@ def emit_anchor(style: AnchorStyle, seq: int) -> tuple[str, str]:
     msg = f"unknown anchor style: {style!r}"
     raise ValueError(msg)
 
-
-def _mark_open(seq: int) -> str:
-    """BDC 头（xdvipdfmx 默认形态，供既有单测调用）。"""
-    return emit_anchor("xdvipdfmx", seq)[0]
-
-
-_MARK_CLOSE = "\\special{pdf:code EMC}"
 
 #: lint/剥面 token 集——双引擎形态（``\special{pdf:code ...}`` 与
 #: ``\pdfliteral page {...}``）同收，剥 token 非剥行。

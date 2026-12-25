@@ -29,7 +29,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from copy import deepcopy
@@ -435,31 +434,4 @@ async def atranslate_docx(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         pipeline_version=_PIPELINE_VERSION,
         model=model,
         close_translator=close_translator,
-    )
-
-
-def translate_docx(  # noqa: PLR0913 -- 同步桥接，委托原生异步 atranslate_docx
-    src: Path | str,
-    dst: Path | str,
-    translator: Translator,
-    *,
-    target_lang: str = "zh-CN",
-    state_dir: Path | None = None,
-    glossary: GlossaryArg | None = None,
-    on_result: Callable[[ChunkResult], None] | None = None,
-    model: str | None = None,
-) -> ExportReport:
-    """``atranslate_docx`` 同步桥接（供同步 CLI/调用方使用）。"""
-    return asyncio.run(
-        atranslate_docx(
-            src,
-            dst,
-            translator,
-            target_lang=target_lang,
-            state_dir=state_dir,
-            glossary=glossary,
-            on_result=on_result,
-            model=model,
-            close_translator=True,
-        )
     )

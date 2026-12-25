@@ -768,6 +768,7 @@ class TestSharePackIndexHostility:
             str(mf["target_lang"]),
             str(mf["glossary_hash"]),
             str(mf["pipeline_ver"]),
+            front_matter=str(mf.get("front_matter") or ""),
         )
         return tid, key
 

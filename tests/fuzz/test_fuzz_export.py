@@ -63,13 +63,14 @@ L3 端到端（``translate_epub``/``translate_docx`` 正常返回时）：
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import re
 import zipfile
 from contextlib import suppress
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from xml.sax.saxutils import escape
 
 import pytest
@@ -83,7 +84,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.text.paragraph import Paragraph
 from lxml import etree
 
-from texlate.export import export_document, sniff_format
+from texlate.export import aexport_document, sniff_format
 from texlate.export.common import (
     ExportError,
     ExportReport,
@@ -91,16 +92,16 @@ from texlate.export.common import (
     coerce_glossary,
     safe_language,
 )
-from texlate.export.docx import insert_after, translate_docx
+from texlate.export.docx import atranslate_docx, insert_after
 from texlate.export.docx import iter_units as iter_docx_units
 from texlate.export.epub import (
     EpubBook,
     Unit,
+    atranslate_epub,
     book_soups,
     insert_translation,
     iter_units,
     load_epub,
-    translate_epub,
 )
 from texlate.export.filters import (
     is_apparatus_text,
@@ -128,6 +129,19 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from lxml.etree import _Element
+
+
+def export_document(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
+    return asyncio.run(aexport_document(*args, **kwargs))
+
+
+def translate_docx(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
+    return asyncio.run(atranslate_docx(*args, **kwargs))
+
+
+def translate_epub(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
+    return asyncio.run(atranslate_epub(*args, **kwargs))
+
 
 # ------------------------------------------------------------------ 常量
 

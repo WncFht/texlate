@@ -42,6 +42,7 @@ precheck scan_install 的网络/系统副作用在付费闸定义外——登记
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 from pathlib import Path
@@ -62,7 +63,8 @@ from specs._sabotage import (
 from texlate.compile.engine import route_project
 from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.pipeline import logfix as logfix_mod
-from texlate.pipeline.tex import base_condition, run_tex_pipeline_sync
+from texlate.pipeline.config import RunConfig
+from texlate.pipeline.tex import base_condition, run_tex_pipeline
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = Path(os.environ.get("TEXLATE_CORPUS", str(ROOT / "bench/corpus")))
@@ -188,6 +190,41 @@ def _select(item: dict, rp: dict) -> bool:
 # （e2e_mock_bench.pipe_mode_condition 逐字移植；注入件在 _sabotage 单源）
 
 
+def _run_tex_sync(
+    work: Path,
+    eng_name: str,
+    timeout: float,
+    *,
+    translator=None,
+    env_judge: bool | None = None,
+    logfix_on: bool | None = None,
+    fixloop_on: bool | None = None,
+    logfix_max_chunks: int = logfix_mod.LOGFIX_MAX_CHUNKS,
+) -> dict:
+    src_copy = work / "_src_input"
+    if not src_copy.exists():
+        src_copy.mkdir(parents=True, exist_ok=True)
+        for item in list(work.iterdir()):
+            if item.name in ("_src_input", "base", "builds", "state"):
+                continue
+            dst = src_copy / item.name
+            if item.is_dir():
+                shutil.copytree(item, dst)
+            else:
+                shutil.copy2(item, dst)
+    cfg = RunConfig(
+        work_dir=work,
+        engine=eng_name,
+        compile_timeout=timeout,
+        env_judge=env_judge,
+        logfix_on=logfix_on,
+        fixloop_on=fixloop_on,
+        logfix_max_chunks=logfix_max_chunks,
+        compile_en=False,
+    )
+    return asyncio.run(run_tex_pipeline(src_copy, cfg, translator=translator)).report
+
+
 def _pipe_mode(
     work: Path,
     eng_name: str,
@@ -200,10 +237,10 @@ def _pipe_mode(
     fixloop_on: bool | None = None,
     logfix_max_chunks: int = logfix_mod.LOGFIX_MAX_CHUNKS,
 ) -> dict:
-    """Mode B/C 变体：翻译层换破坏/扰动 translator，其余全链复用 ``run_tex_pipeline_sync``。"""
+    """Mode B/C 变体：翻译层换破坏/扰动 translator，其余全链复用 ``run_tex_pipeline``。"""
     _ = main_rel
     tr = SabotageTranslator() if mode == "B" else PerturbTranslator()
-    rec = run_tex_pipeline_sync(
+    rec = _run_tex_sync(
         work,
         eng_name,
         timeout,
@@ -350,7 +387,7 @@ def _run(ctx):
     elif cond.startswith("pipeC-"):
         rec = _pipe_mode(wroot, eng, main_rel, timeout, "C", **kw)
     elif cond.startswith("pipe"):
-        rec = run_tex_pipeline_sync(wroot, eng, timeout, **kw)
+        rec = _run_tex_sync(wroot, eng, timeout, **kw)
     else:
         rec = base_condition(wroot, eng, main_rel, timeout)
 

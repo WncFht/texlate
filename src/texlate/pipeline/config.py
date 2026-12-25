@@ -114,7 +114,12 @@ class StageError(PipelineError):
     """Typed pipeline stage failure with server/CLI error code."""
 
     def __init__(
-        self, code: str, message: str, *, retryable: bool = False, stage: str | None = None
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        stage: str | None = None,
     ) -> None:
         """Store typed error metadata alongside message."""
         self.code = code
@@ -150,13 +155,6 @@ def front_matter_of(options: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(
         k for k in FRONT_MATTER_NAMES if bool(fm.get(k, _FRONT_MATTER_DEFAULT[k]))
     )
-
-
-def ran_front_matter(options: Mapping[str, Any]) -> frozenset[str]:
-    """Resolve post-run front-matter set (absent dict = pre-feature empty set)."""
-    if not isinstance(options.get("front_matter"), dict):
-        return frozenset()
-    return front_matter_of(options)
 
 
 def tgt_lang_name(target_lang: str) -> str:
@@ -196,7 +194,9 @@ class RepairPolicy:
     ) -> RepairPolicy:
         """Resolve ``fixloop`` and ``logfix`` switches."""
         return cls(
-            fixloop=_opt_switch(options, "fixloop", ENV_NO_FIXLOOP, explicit=fixloop_on),
+            fixloop=_opt_switch(
+                options, "fixloop", ENV_NO_FIXLOOP, explicit=fixloop_on
+            ),
             logfix=_opt_switch(options, "logfix", ENV_NO_LOGFIX, explicit=logfix_on),
         )
 
@@ -216,12 +216,18 @@ def precheck_reject(rep: Mapping[str, Any] | None) -> bool:
 
 def chunk_db_id(src_file: str, byte_start: int, byte_end: int) -> str:
     """Stable 24-hex chunk identifier derived from ``src_file:byte_start:byte_end``."""
-    return hashlib.sha256(f"{src_file}:{byte_start}:{byte_end}".encode()).hexdigest()[:24]
+    return hashlib.sha256(f"{src_file}:{byte_start}:{byte_end}".encode()).hexdigest()[
+        :24
+    ]
 
 
 def delivered(status: str, translation: object) -> bool:
     """XlatPipeline status delivery check (``ok``/``partial`` with non-empty str)."""
-    return status in ("ok", "partial") and isinstance(translation, str) and bool(translation)
+    return (
+        status in ("ok", "partial")
+        and isinstance(translation, str)
+        and bool(translation)
+    )
 
 
 def delivered_db(status: str, translation: object) -> bool:
@@ -232,7 +238,11 @@ def delivered_db(status: str, translation: object) -> bool:
 def zh_slot(row: Mapping[str, Any]) -> str:
     """Extract deliverable translated text from a chunk row (non-ok/non-str -> ``""``)."""
     t = row.get("translation")
-    return t if delivered_db(str(row.get("status") or ""), t) and isinstance(t, str) else ""
+    return (
+        t
+        if delivered_db(str(row.get("status") or ""), t) and isinstance(t, str)
+        else ""
+    )
 
 
 def chunk_error_code(rec: ChunkResult | ChunkRecord) -> str | None:
@@ -603,7 +613,6 @@ __all__ = [
     "md_member_name",
     "pdf_pages",
     "precheck_reject",
-    "ran_front_matter",
     "reject_verdict",
     "resolve_glossary_layers",
     "resolve_glossary_path",

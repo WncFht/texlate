@@ -8,9 +8,10 @@ r"""``export.docx`` 双语插译测试——python-docx 现造最小 docx，不�
 
 from __future__ import annotations
 
+import asyncio
 import re
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from docx import Document
@@ -18,14 +19,23 @@ from docx.oxml.ns import qn
 from docx.oxml.parser import parse_xml
 from lxml import etree
 
-from texlate.export import export_document, sniff_format
-from texlate.export.common import UnsupportedFormatError
-from texlate.export.docx import iter_units, translate_docx
+from texlate.export import aexport_document, sniff_format
+from texlate.export.common import ExportReport, UnsupportedFormatError
+from texlate.export.docx import atranslate_docx, iter_units
 from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+
+def export_document(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
+    return asyncio.run(aexport_document(*args, **kwargs))
+
+
+def translate_docx(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
+    return asyncio.run(atranslate_docx(*args, **kwargs))
+
 
 FOOTNOTES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">

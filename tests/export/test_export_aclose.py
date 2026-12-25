@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-import texlate.cli as _cli
-from texlate.export.common import ApplyCounts, drive_pipeline
+from texlate.cli.export import _export_translator
+from texlate.export.common import ApplyCounts, adrive_pipeline
 from texlate.xlat.pipeline import GatewayTranslator
 from texlate.xlat.state import StateStore
 
@@ -33,7 +33,7 @@ def test_gateway_arm_translator_exposes_aclose(
     """网关臂 translator 暴露 ``aclose`` 且委托自持 client——缺了则
     ``drive_pipeline`` in-loop finally 探不到、httpx 池漏到外 loop 关。"""
     clean_env.setenv("TEXLATE_API_KEY", "k-test")
-    t = _cli._export_translator(None, mock=False)  # noqa: SLF001 -- 钉点缝
+    t = _export_translator(None, mock=False)
     assert isinstance(t, GatewayTranslator)
     aclose = getattr(t, "aclose", None)
     assert callable(aclose)
@@ -59,14 +59,17 @@ def test_drive_pipeline_awaits_aclose_inside_pipeline_loop(tmp_path: Path) -> No
         async def aclose(self) -> None:
             seen["loop"] = asyncio.get_running_loop()
 
-    results, _counts = drive_pipeline(
-        [],
-        translator=_T(),
-        store=StateStore(tmp_path / "s", model="m", pipeline_version="v"),
-        glossary=None,
-        on_result=None,
-        apply_fn=lambda r: ApplyCounts(translated=len(r)),
-        save_fn=lambda _n: None,
+    results, _counts = asyncio.run(
+        adrive_pipeline(
+            [],
+            translator=_T(),
+            store=StateStore(tmp_path / "s", model="m", pipeline_version="v"),
+            glossary=None,
+            on_result=None,
+            apply_fn=lambda r: ApplyCounts(translated=len(r)),
+            save_fn=lambda _n: None,
+            close_translator=True,
+        )
     )
     assert results == {}
     assert seen["loop"].is_closed()

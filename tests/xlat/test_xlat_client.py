@@ -24,7 +24,11 @@ from _xlatkit import (
     recording,
 )
 
+from texlate.xlat import _dialects as dial
+from texlate.xlat import _discovery as disc
+from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
+from texlate.xlat import stream as st
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,25 +45,25 @@ _HDR_RA_S = 7.0
 class TestClassifyStatus:
     def test_auth_billing_notfound(self) -> None:
         h = _headers()
-        assert isinstance(cl.classify_status(401, "x", h), cl.AuthError)
-        assert isinstance(cl.classify_status(403, "x", h), cl.AuthError)
-        assert isinstance(cl.classify_status(402, "x", h), cl.BillingError)
-        assert isinstance(cl.classify_status(404, "x", h), cl.EndpointNotFoundError)
+        assert isinstance(errs.classify_status(401, "x", h), cl.AuthError)
+        assert isinstance(errs.classify_status(403, "x", h), cl.AuthError)
+        assert isinstance(errs.classify_status(402, "x", h), cl.BillingError)
+        assert isinstance(errs.classify_status(404, "x", h), cl.EndpointNotFoundError)
         for e in (
-            cl.classify_status(401, "x", h),
-            cl.classify_status(402, "x", h),
-            cl.classify_status(404, "x", h),
+            errs.classify_status(401, "x", h),
+            errs.classify_status(402, "x", h),
+            errs.classify_status(404, "x", h),
         ):
             assert not e.retryable
 
     def test_retryable_set(self) -> None:
         h = _headers()
         for code in (408, 409, 425, 429, 500, 503):
-            e = cl.classify_status(code, "x", h)
+            e = errs.classify_status(code, "x", h)
             assert isinstance(e, cl.RetryableHTTPError)
             assert e.retryable
         # 其余 4xx 不重试
-        e = cl.classify_status(400, "bad request", h)
+        e = errs.classify_status(400, "bad request", h)
         assert isinstance(e, cl.ClientRejectedError)
         assert not e.retryable
 
@@ -69,27 +73,27 @@ class TestClassifyStatus:
             '{"error":{"code":"rate_limit_exceeded","message":"reset in 22 '
             'seconds","retry_after":22,"type":"rate_limit_error"}}'
         )
-        e = cl.classify_status(429, body, _headers())
+        e = errs.classify_status(429, body, _headers())
         assert isinstance(e, cl.RetryableHTTPError)
         assert e.retry_after == _BODY_RA_S
 
     def test_429_retry_after_header_fallback(self) -> None:
-        e = cl.classify_status(429, "plain text", _headers(**{"retry-after": "7"}))
+        e = errs.classify_status(429, "plain text", _headers(**{"retry-after": "7"}))
         assert isinstance(e, cl.RetryableHTTPError)
         assert e.retry_after == _HDR_RA_S
 
     def test_429_retry_after_body_over_header(self) -> None:
         body = '{"error":{"retry_after":12}}'
-        e = cl.classify_status(429, body, _headers(**{"retry-after": "3"}))
+        e = errs.classify_status(429, body, _headers(**{"retry-after": "3"}))
         assert e.retry_after == 12.0  # noqa: PLR2004 -- body 值覆盖 header 值 3
 
     def test_429_no_retry_after(self) -> None:
-        e = cl.classify_status(429, "{}", _headers())
+        e = errs.classify_status(429, "{}", _headers())
         assert e.retry_after is None
 
     def test_retry_after_over_cap_rejected(self) -> None:
         body = '{"error":{"retry_after":600}}'
-        e = cl.classify_status(429, body, _headers())
+        e = errs.classify_status(429, body, _headers())
         assert e.retry_after is None  # >60s 不等
 
 
@@ -112,12 +116,12 @@ class TestProviderAndUrl:
 
 class TestRedact:
     def test_api_key_and_bearer(self) -> None:
-        out = cl.redact("Bearer s3cr3t-t3st failed", api_key="s3cr3t-t3st")
+        out = errs.redact("Bearer s3cr3t-t3st failed", api_key="s3cr3t-t3st")
         assert "s3cr3t-t3st" not in out
         assert "***" in out
 
     def test_sk_patterns(self) -> None:
-        out = cl.redact("key=sk-xxxxxxxxxxxxxxxx leaked")
+        out = errs.redact("key=sk-xxxxxxxxxxxxxxxx leaked")
         assert "sk-xxxxxxxxxxxxxxxx" not in out
 
 
@@ -126,23 +130,23 @@ class TestPickModel:
         return cl.FreeModel(uid=uid, probe_ok=ok)
 
     def test_preference_order(self) -> None:
-        got = cl.pick_model([self._m("swe-2-max"), self._m("swe-2-medium")])
+        got = disc.pick_model([self._m("swe-2-max"), self._m("swe-2-medium")])
         assert got == "swe-2-medium"  # 偏好序第一
 
     def test_denylist_wins(self) -> None:
-        got = cl.pick_model([self._m("swe-1-7"), self._m("glm-5-2")])
+        got = disc.pick_model([self._m("swe-1-7"), self._m("glm-5-2")])
         assert got == "glm-5-2"  # swe-1-7 被 denylist 一票否决
 
     def test_dead_preference_falls_through(self) -> None:
-        got = cl.pick_model([self._m("swe-2-medium", ok=False), self._m("glm-5-2")])
+        got = disc.pick_model([self._m("swe-2-medium", ok=False), self._m("glm-5-2")])
         assert got == "glm-5-2"
 
     def test_empty_alive(self) -> None:
-        assert cl.pick_model([self._m("swe-1-7")]) is None
-        assert cl.pick_model([]) is None
+        assert disc.pick_model([self._m("swe-1-7")]) is None
+        assert disc.pick_model([]) is None
 
     def test_unknown_alive_sorted(self) -> None:
-        got = cl.pick_model([self._m("zz-model"), self._m("aa-model")])
+        got = disc.pick_model([self._m("zz-model"), self._m("aa-model")])
         assert got == "aa-model"  # 偏好序外按字典序取最小
 
 
@@ -233,12 +237,12 @@ class TestChatEdges:
         assert ei.value.max_tries == 2  # noqa: PLR2004
 
     def test_error_message_truncated_to_300(self) -> None:
-        e = cl.classify_status(500, "y" * 500, httpx.Headers())
+        e = errs.classify_status(500, "y" * 500, httpx.Headers())
         assert str(e) == f"HTTP 500: {'y' * 300}"
 
     def test_retry_after_http_date_ignored(self) -> None:
         """HTTP-date 形态不解析——文档化降级，不引 email.utils 链。"""
-        e = cl.classify_status(
+        e = errs.classify_status(
             503,
             "x",
             httpx.Headers({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}),
@@ -415,16 +419,16 @@ class TestContentFilter:
 
     def test_400_content_filter_code_classified(self) -> None:
         body = '{"error":{"code":"content_filter","message":"filtered"}}'
-        e = cl.classify_status(400, body, _headers())
+        e = errs.classify_status(400, body, _headers())
         assert isinstance(e, cl.ContentFilterError)
         assert e.retryable
         assert e.max_tries == 1
         assert e.status == 400  # noqa: PLR2004
-        assert cl._model_switchable(e)  # noqa: SLF001 -- 钉换模臂判据
+        assert errs._model_switchable(e)  # noqa: SLF001 -- 钉换模臂判据
 
     def test_400_other_code_still_rejected(self) -> None:
         body = '{"error":{"code":"invalid_request","message":"bad"}}'
-        e = cl.classify_status(400, body, _headers())
+        e = errs.classify_status(400, body, _headers())
         assert isinstance(e, cl.ClientRejectedError)
         assert not isinstance(e, cl.ContentFilterError)
 
@@ -455,15 +459,15 @@ class TestContentFilter:
 
 class TestRedactExtra:
     def test_google_key_pattern(self) -> None:
-        out = cl.redact("k=AIzaSyD4iE2xVSpkLLOXoyq2uexnF3jJ2 end")
+        out = errs.redact("k=AIzaSyD4iE2xVSpkLLOXoyq2uexnF3jJ2 end")
         assert "AIzaSyD4iE2xVSpkLLOXoyq2uexnF3jJ2" not in out
 
     def test_x_api_key_kv_pattern(self) -> None:
-        out = cl.redact("x-api-key: supersecretvalue123")
+        out = errs.redact("x-api-key: supersecretvalue123")
         assert "supersecretvalue123" not in out
 
     def test_empty_api_key_no_crash(self) -> None:
-        assert cl.redact("plain text") == "plain text"
+        assert errs.redact("plain text") == "plain text"
 
 
 # --------------------------------------------------- 外部 JSON 超深嵌套防御
@@ -474,19 +478,19 @@ _DEEP_JSON = "[" * 50000 + "]" * 50000
 
 def test_body_retry_after_deep_json_returns_none() -> None:
     """429 body 超深嵌套 → ``_body_retry_after`` 归 None，RecursionError 不逃逸。"""
-    assert cl._body_retry_after(_DEEP_JSON) is None  # noqa: SLF001
+    assert errs._body_retry_after(_DEEP_JSON) is None  # noqa: SLF001
 
 
 def test_classify_429_deep_json_body() -> None:
     """``classify_status`` 端到端：深 body 仍归 retryable 429、retry_after=None。"""
-    err = cl.classify_status(429, _DEEP_JSON, httpx.Headers())
+    err = errs.classify_status(429, _DEEP_JSON, httpx.Headers())
     assert isinstance(err, cl.RetryableHTTPError)
     assert err.retry_after is None
 
 
 def test_sse_events_deep_json_line_skipped() -> None:
     """SSE ``data:`` 行超深嵌套 → 按坏行跳过（同坏 JSON 口径），不杀流。"""
-    events, done = cl._sse_events(f"data: {_DEEP_JSON}")  # noqa: SLF001
+    events, done = st._sse_events(f"data: {_DEEP_JSON}")  # noqa: SLF001
     assert events == []
     assert done is False
 
@@ -531,7 +535,7 @@ class TestStatelessDialects:
             reasoning_effort="high",
         )
 
-        url_oa, hdr_oa, body_oa = cl.build_request(
+        url_oa, hdr_oa, body_oa = dial.build_request(
             "openai",
             base_url="https://api.example.com",
             api_key="sk-1",
@@ -545,7 +549,7 @@ class TestStatelessDialects:
         assert body_oa["reasoning_effort"] == "high"
         assert body_oa["max_tokens"] == max_tok
 
-        url_rp, hdr_rp, body_rp = cl.build_request(
+        url_rp, hdr_rp, body_rp = dial.build_request(
             "responses",
             base_url="https://api.example.com",
             api_key="sk-1",
@@ -560,7 +564,7 @@ class TestStatelessDialects:
         assert body_rp["instructions"] == "You translate."
         assert body_rp["max_output_tokens"] == max_tok
 
-        url_an, hdr_an, body_an = cl.build_request(
+        url_an, hdr_an, body_an = dial.build_request(
             "anthropic",
             base_url="https://api.anthropic.com",
             api_key="sk-ant",
@@ -578,7 +582,7 @@ class TestStatelessDialects:
 
     def test_parse_response_dispatch_stateless(self) -> None:
         want_oa_in, want_an_out, want_rp_in = 3, 5, 6
-        oa = cl.parse_response(
+        oa = dial.parse_response(
             "openai",
             {
                 "model": "gpt-5",
@@ -590,7 +594,7 @@ class TestStatelessDialects:
         assert oa.content == "你好"
         assert oa.usage.prompt_tokens == want_oa_in
 
-        an = cl.parse_response(
+        an = dial.parse_response(
             "anthropic",
             {
                 "model": "claude-4",
@@ -604,7 +608,7 @@ class TestStatelessDialects:
         assert an.content == "你好"
         assert an.usage.completion_tokens == want_an_out
 
-        rp = cl.parse_response(
+        rp = dial.parse_response(
             "responses",
             {
                 "model": "o3",

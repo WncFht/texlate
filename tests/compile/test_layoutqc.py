@@ -25,12 +25,10 @@ from specs._layoutqc import (
     _textblock,
     _tier_of,
     _word_overlap_pairs,
+    marks,
     qc_paper,
 )
-from specs._raster_child import _ranges, _void_frac
-
-from texlate.compile import marks
-from texlate.compile.marks import (
+from specs._layoutqc.marks import (
     compare_marks,
     env_inventory,
     env_sequence,
@@ -38,6 +36,7 @@ from texlate.compile.marks import (
     inject_layout_marks,
     parse_txlm,
 )
+from specs._raster_child import _ranges, _void_frac
 
 if TYPE_CHECKING:
     from pathlib import Path

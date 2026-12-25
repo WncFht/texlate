@@ -29,8 +29,8 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ._errors import HTTP_TOO_MANY_REQUESTS, ChatError
 from .batch import sentence_ends, split_long_chunk
-from .client import HTTP_TOO_MANY_REQUESTS, ChatError
 from .placeholders import (
     ANY_PH_RX,
     MEDSP,

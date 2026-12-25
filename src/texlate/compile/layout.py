@@ -9,7 +9,6 @@ r"""全引擎共享版式增强层（Clean-Slate ``compile/layout.py``）。
 - ``FLOAT_SIZING``：``\@endfloatbox`` shrink-only 缩进版心；
 - ``demote_wrapfloats``：wrapfigure/wraptable/wrapfloat 降级为普通浮体；
 - ``relax_float_specs``：浮体可选 spec 缺 ``p`` 时补 ``p``；
-- ``inject_layout_marks``：发射侧 ``\pdfsavepos`` 版面真值标记；
 - ``apply_shared_layout``：总编排入口。
 """
 
@@ -25,7 +24,6 @@ from texlate.compile._docseams import (
     find_docclass_ends,
 )
 from texlate.compile.mainfile import _MAIN_TEX_SUFFIXES, _resolve_input
-from texlate.compile.marks import inject_layout_marks
 from texlate.compile.mask import apply_edits, group_end, visible_tex
 from texlate.compile.prepare import iter_project_files, read_tex_safe
 from texlate.core.fs import safe_resolve
@@ -51,7 +49,6 @@ __all__ = [
     "demote_wrapfloats",
     "demote_wrapfloats_text",
     "inject_float_sizing",
-    "inject_layout_marks",
     "inject_shared_preamble",
     "relax_float_specs",
     "relax_float_specs_text",
@@ -501,7 +498,6 @@ def apply_shared_layout(  # noqa: PLR0913 -- 版式总入口独立开关面
     float_sizing: bool = True,
     demote_wrap: bool = True,
     float_p: bool = True,
-    layout_marks: bool = False,
 ) -> dict[str, object]:
     """全引擎共享版式总入口（在构建目录物化后统一调用）。"""
     info: dict[str, object] = {
@@ -519,6 +515,4 @@ def apply_shared_layout(  # noqa: PLR0913 -- 版式总入口独立开关面
         info["float_spec_p"] = relax_float_specs(root)
     if expect_cjk and float_sizing:
         info["float_sizing"] = inject_float_sizing(root)
-    if layout_marks:
-        info["layout_marks"] = inject_layout_marks(root)
     return info

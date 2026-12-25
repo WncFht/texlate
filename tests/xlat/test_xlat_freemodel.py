@@ -17,6 +17,7 @@ import httpx
 import pytest
 from _xlatkit import chat_payload, json_resp, mock_client, panel_entry, recording
 
+from texlate.xlat import _discovery as disc
 from texlate.xlat import client as cl
 
 if TYPE_CHECKING:
@@ -97,7 +98,7 @@ class TestGate:
             "http://100.100.0.1:3003",  # CGNAT 段另一地址（不随 TAILNET_GW 常量值漂移）
             "https://node.tail12345.ts.net",
         ):
-            assert cl.is_free_gateway_url(url), url
+            assert disc.is_free_gateway_url(url), url
         for url in (
             "https://api.deepseek.com",
             "https://api.openai.com",
@@ -106,7 +107,7 @@ class TestGate:
             "http://203.0.113.9:3003",  # 公网 IP 即使端口像网关也拒
             "http://100.128.0.1:3003",  # CGNAT 段外
         ):
-            assert not cl.is_free_gateway_url(url), url
+            assert not disc.is_free_gateway_url(url), url
 
     @pytest.mark.parametrize("base_url", [BYOK, CUSTOM_PUBLIC])
     def test_byok_zero_discovery_requests(self, base_url: str) -> None:
@@ -309,7 +310,7 @@ class TestRankModels:
         return cl.FreeModel(uid=uid, probe_ok=ok)
 
     def test_preference_then_lexical(self) -> None:
-        got = cl.rank_models(
+        got = disc.rank_models(
             [
                 self._m("zz"),
                 self._m("swe-2-high"),
@@ -320,7 +321,7 @@ class TestRankModels:
         assert got == ["swe-2-medium", "swe-2-high", "aa", "zz"]
 
     def test_denylist_and_dead_excluded(self) -> None:
-        got = cl.rank_models(
+        got = disc.rank_models(
             [self._m("swe-1-7"), self._m("dead", ok=False), self._m("glm-5-2")]
         )
         assert got == ["glm-5-2"]

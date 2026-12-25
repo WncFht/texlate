@@ -27,6 +27,8 @@ from _xlatkit import (
     recording,
 )
 
+from texlate.core.config import ENV_STREAM_FALLBACK
+from texlate.xlat import _discovery as disc
 from texlate.xlat import client as cl
 
 if TYPE_CHECKING:
@@ -573,7 +575,7 @@ class TestProbeModel:
         assert fm.probe_latency_s >= 0
         body = json.loads(_REQS[0].content)
         assert body["model"] == "m1"
-        assert body["max_tokens"] == cl.PROBE_MAX_TOKENS
+        assert body["max_tokens"] == disc.PROBE_MAX_TOKENS
 
     def test_probe_http_error(self) -> None:
         c = _client(lambda _r: json_resp({"e": 1}, status=429))
@@ -839,7 +841,7 @@ class TestTransportAndContract:
         """畸形 base_url：构造/provider 识别/网关判定不炸——请求期以非重试 ChatError 报出。"""
         bad = "http://[bad::url"
         assert cl.provider_for_url(bad) == "custom"
-        assert not cl.is_free_gateway_url(bad)
+        assert not disc.is_free_gateway_url(bad)
         http = httpx.AsyncClient(
             transport=httpx.MockTransport(lambda _r: json_resp({}))
         )
@@ -908,7 +910,7 @@ class TestStreamRescue:
 
     def test_knob_off_no_reissue(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """默认关——原 RetryableHTTPError 直接上抛，一个补发请求都不发。"""
-        monkeypatch.delenv(cl.ENV_STREAM_FALLBACK, raising=False)
+        monkeypatch.delenv(ENV_STREAM_FALLBACK, raising=False)
         c = _client(_recording(connect_error("refused")))
         with pytest.raises(cl.RetryableHTTPError):
             asyncio.run(c.chat("m1", _MSGS))
