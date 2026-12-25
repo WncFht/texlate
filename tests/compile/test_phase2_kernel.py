@@ -426,3 +426,106 @@ def test_real_hjfy_pdflatex_chinese_and_pdfliteral_tlxc_anchors(
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(_extract, range(4)))
     assert all(r == results[0] and len(r) >= 1 for r in results)
+
+
+# ---------------------------------------------------------------- 审阅回归钉点
+def test_fixloop_tail_salvage_passes_best_effort_true(tmp_path: Path) -> None:
+    """兜底抢救趟必须向引擎透传 ``best_effort=True`` 并返回 ``best_effort_pdf``。"""
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    seen_best_effort: list[bool] = []
+
+    class _BestEffortEngine(_StubEngine):
+        family = "xetex"
+        mark_style = "xdvipdfmx"
+
+        def compile(self, wdir: Path, main: str, **kw: object) -> CompRes:
+            be = bool(kw.get("best_effort", False))
+            seen_best_effort.append(be)
+            if be:
+                pdf = wdir / Path(main).with_suffix(".pdf").name
+                pdf.write_bytes(b"%PDF-1.4\n% salvaged\n")
+                return CompRes(
+                    engine="xelatex",
+                    ok=True,
+                    pdf=pdf,
+                    pdf_bytes=pdf.stat().st_size,
+                    parsed_log=parse_log_text("! minor err\n"),
+                    rc=1,
+                )
+            return CompRes(
+                engine="xelatex",
+                ok=False,
+                parsed_log=parse_log_text("! Undefined control sequence.\nl.1 \\nope\n"),
+                rc=1,
+            )
+
+    eng = _BestEffortEngine("xelatex", lambda _w, _m, _n: CompRes(engine="xelatex"))
+    out = run_fixloop(tmp_path, eng, main_rel="main.tex", max_rounds=2)
+    assert out.verdict == "best_effort_pdf"
+    assert seen_best_effort == [False, True]
+
+
+def test_engine_compile_sigsegv_partial_pdf_no_retry_no_bib(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分 PDF + SIGSEGV（-11）：仅跑 1 趟、不跑 bib、立刻返回 ``killed_signal=11``。"""
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nHi\\cite{a}\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "refs.bib").write_text("@article{a, title={A}}\n", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kw: object) -> tuple[int, str, float, bool]:
+        calls.append(cmd)
+        (tmp_path / "main.pdf").write_bytes(b"%PDF-1.4\n% partial\n")
+        (tmp_path / "main.aux").write_text(
+            "\\citation{a}\n\\bibdata{refs}\n", encoding="utf-8"
+        )
+        return -int(signal.SIGSEGV), "Rerun to get cross-references right.\n", 0.05, False
+
+    monkeypatch.setattr("texlate.compile.engine.base.run_process", _fake_run)
+    monkeypatch.setattr("texlate.compile.engine.base.find_tool", lambda n: f"/fake/{n}")
+    eng = HjfyPdflatexEngine(binary="/fake/hjfy-pdflatex")
+    monkeypatch.setattr(eng, "ensure_fmt", lambda _b: tmp_path / "fmt")
+    monkeypatch.setattr(eng, "resolve_cjk_fonts", lambda: (None, None))
+
+    res = eng.compile(tmp_path, "main.tex", passes=2, sandbox=False)
+    assert res.killed_signal == int(signal.SIGSEGV)
+    assert res.passes == 1
+    assert res.bib_ran == []
+    assert len(calls) == 1
+
+
+def test_extract_tar_safely_enforces_member_and_size_caps(tmp_path: Path) -> None:
+    """恶意 tar blob 受成员数、单文件与总字节三道上限封顶。"""
+    import io  # noqa: PLC0415
+    import tarfile  # noqa: PLC0415
+
+    from texlate.compile.fixops.precheck import _extract_tar_safely  # noqa: PLC0415
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for i in range(6):
+            data = b"x" * 100
+            info = tarfile.TarInfo(f"f{i}.txt")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    blob = tmp_path / "bundle.blob"
+    blob.write_bytes(buf.getvalue())
+
+    out_dir = tmp_path / "out1"
+    out_dir.mkdir()
+    max_members = 3
+    assert _extract_tar_safely(blob, out_dir, max_members=max_members) == max_members
+
+    out_dir2 = tmp_path / "out2"
+    out_dir2.mkdir()
+    assert _extract_tar_safely(blob, out_dir2, max_member_bytes=50) == 0
+
+    out_dir3 = tmp_path / "out3"
+    out_dir3.mkdir()
+    assert _extract_tar_safely(blob, out_dir3, max_total_bytes=250) == 0

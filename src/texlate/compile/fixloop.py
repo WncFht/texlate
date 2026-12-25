@@ -258,6 +258,7 @@ def _compile_round(  # noqa: PLR0913 -- 编译回合参数面
         ctx.main_rel,
         passes=passes,
         timeout=timeout,
+        best_effort=best_effort,
         flags=ctx.engine_flags,
         should_cancel=should_cancel,
     )

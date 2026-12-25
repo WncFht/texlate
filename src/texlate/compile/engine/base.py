@@ -579,8 +579,8 @@ class _TeXLiveBase:
             adopted = False
             if (
                 not res.bib_ran
-                and not (to or rc is None or not pdf.exists())
-                and (rc == 0 or sig is not None or passes is None)
+                and not (to or rc is None or sig is not None or not pdf.exists())
+                and (rc == 0 or passes is None)
             ):
                 res.bib_ran = self._bib_pass(
                     wdir,
@@ -594,13 +594,17 @@ class _TeXLiveBase:
                 )
                 adopted = bool(res.bib_ran)
             hint = hint or adopted
-            if p >= eff_passes and (
-                adopted
-                or (
-                    passes is None
-                    and hint
-                    and eff_passes < ADAPTIVE_PASS_CAP
-                    and not (to or rc is None or not pdf.exists())
+            if (
+                sig is None
+                and p >= eff_passes
+                and (
+                    adopted
+                    or (
+                        passes is None
+                        and hint
+                        and eff_passes < ADAPTIVE_PASS_CAP
+                        and not (to or rc is None or not pdf.exists())
+                    )
                 )
             ):
                 eff_passes = p + 1
@@ -608,7 +612,8 @@ class _TeXLiveBase:
             if (
                 to
                 or rc is None
-                or (rc != 0 and sig is None and not (passes is None and hint))
+                or sig is not None
+                or (rc != 0 and not (passes is None and hint))
                 or not pdf.exists()
                 or (passes is None and not hint)
             ):

@@ -29,6 +29,9 @@ __all__ = [
 
 _NOT_APPLIED: Final = FixActionResult(applied=False)
 _TAR_MAGIC_OFFSET: Final = 257
+_TAR_MAX_MEMBERS: Final = 256
+_TAR_MAX_MEMBER_BYTES: Final = 20 * 1024 * 1024
+_TAR_MAX_TOTAL_BYTES: Final = 100 * 1024 * 1024
 _DIRECTIVE_RX: Final = re.compile(
     r"(?im)^[ \t]*%+\s*(?:arara:|!\s*TEX\s+(?:program|TS-program|root|encoding|spellcheck)\b)[^\n]*"
 )
@@ -49,22 +52,41 @@ def _is_tar_blob(p: Path) -> bool:
     )
 
 
-def _extract_tar_safely(blob: Path, wdir: Path) -> int:
+def _extract_tar_safely(
+    blob: Path,
+    wdir: Path,
+    *,
+    max_members: int = _TAR_MAX_MEMBERS,
+    max_member_bytes: int = _TAR_MAX_MEMBER_BYTES,
+    max_total_bytes: int = _TAR_MAX_TOTAL_BYTES,
+) -> int:
     count = 0
+    total_bytes = 0
     try:
+        if blob.stat().st_size > max_total_bytes:
+            return 0
         data = blob.read_bytes()
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
             for member in tf.getmembers():
-                if not member.isfile():
+                if count >= max_members:
+                    break
+                if not member.isfile() or member.size < 0 or member.size > max_member_bytes:
                     continue
+                if total_bytes + member.size > max_total_bytes:
+                    break
                 dest = safe_wdir_target(wdir, member.name)
                 if dest is None or dest.exists():
                     continue
                 src = tf.extractfile(member)
                 if src is None:
                     continue
+                cap = min(max_member_bytes, max_total_bytes - total_bytes)
+                chunk = src.read(cap + 1)
+                if len(chunk) > cap:
+                    break
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(src.read())
+                dest.write_bytes(chunk)
+                total_bytes += len(chunk)
                 count += 1
     except (OSError, tarfile.TarError):
         return count

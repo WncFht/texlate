@@ -20,6 +20,7 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Final
@@ -35,7 +36,7 @@ from texlate.compile.prepare import (
     read_tex_safe,
 )
 from texlate.compile.toolchain import resolve_tool
-from texlate.core.fs import cache_root
+from texlate.core.fs import cache_root, safe_is_file, safe_resolve
 from texlate.core.sandbox import _texmfdist, find_tool, run_process
 
 log = logging.getLogger(__name__)
@@ -237,11 +238,7 @@ class HjfyPdflatexEngine(_TeXLiveBase):
                     raise RuntimeError(msg)
                 built.replace(target_fmt)
             finally:
-                for p in tmp_dir.glob("*"):
-                    with contextlib.suppress(OSError):
-                        p.unlink()
-                with contextlib.suppress(OSError):
-                    tmp_dir.rmdir()
+                shutil.rmtree(tmp_dir, ignore_errors=True)
         return cache_dir
 
     def _pre_compile(
@@ -334,8 +331,35 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         }
 
     @staticmethod
-    def _strip_converted_ps_exts(root: Path, converted_pdfs: set[Path]) -> int:
+    def _matches_converted_pdf(
+        root_res: Path,
+        bases: tuple[Path, Path],
+        ref_path: Path,
+        converted_pdfs: set[Path],
+    ) -> bool:
+        if (
+            ref_path.is_absolute()
+            or ".." in ref_path.parts
+            or ref_path.suffix.lower() not in PS_GRAPHIC_SUFFIXES
+        ):
+            return False
+        for base_dir in bases:
+            cand = safe_resolve((base_dir / ref_path).with_suffix(".pdf"))
+            if (
+                cand is not None
+                and cand.is_relative_to(root_res)
+                and safe_is_file(cand)
+                and cand in converted_pdfs
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _strip_converted_ps_exts(cls, root: Path, converted_pdfs: set[Path]) -> int:
         if not converted_pdfs:
+            return 0
+        root_res = safe_resolve(root)
+        if root_res is None:
             return 0
         rewritten = 0
         for tex_path in iter_project_files(root, {".tex", ".ltx", ".sty"}):
@@ -343,20 +367,14 @@ class HjfyPdflatexEngine(_TeXLiveBase):
             if text is None:
                 continue
             vis = visible_tex(text)
-            edits: list[tuple[int, int, str]] = []
-            for m in _INCGFX_PS_RX.finditer(vis):
-                raw_ref = text[m.start(1) : m.end(1)]
-                ref_path = Path(raw_ref)
-                if ref_path.suffix.lower() not in PS_GRAPHIC_SUFFIXES:
-                    continue
-                cand_rel = (tex_path.parent / ref_path).with_suffix(".pdf")
-                cand_root = (root / ref_path).with_suffix(".pdf")
-                if (cand_rel.is_file() and cand_rel.resolve() in converted_pdfs) or (
-                    cand_root.is_file() and cand_root.resolve() in converted_pdfs
-                ):
-                    edits.append(
-                        (m.start(1), m.end(1), raw_ref[: -len(ref_path.suffix)])
-                    )
+            bases = (tex_path.parent, root)
+            edits = [
+                (m.start(1), m.end(1), raw_ref[: -len(ref_path.suffix)])
+                for m in _INCGFX_PS_RX.finditer(vis)
+                for raw_ref in (text[m.start(1) : m.end(1)],)
+                for ref_path in (Path(raw_ref),)
+                if cls._matches_converted_pdf(root_res, bases, ref_path, converted_pdfs)
+            ]
             if edits:
                 new_text = apply_edits(text, edits)
                 if new_text != text:
