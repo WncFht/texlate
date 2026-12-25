@@ -14,8 +14,8 @@ import typer
 
 import texlate.cli as _cli
 from texlate.cli._common import _CLI_PATH, app
-from texlate.textutil.osutil import (
-    ENV_TRANSLATOR,  # 名表单源登记处——facade 未转口 ENV_* 故叶直引
+from texlate.core.config import (
+    ENV_TRANSLATOR,
     translator_mode,
 )
 

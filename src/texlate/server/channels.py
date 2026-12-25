@@ -63,6 +63,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from texlate.core.config import env_raw
+from texlate.core.fs import atomic_json
 from texlate.server.auth import (
     AuthContext,
     env_dialect,
@@ -74,7 +76,6 @@ from texlate.server.validate import (
     validate_dialect,
     validate_model,
 )
-from texlate.textutil import env_raw
 from texlate.xlat.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
@@ -93,7 +94,6 @@ from texlate.xlat.client import (
     normalize_base_url,
     provider_for_url,
 )
-from texlate.xlat.state import atomic_json
 
 if TYPE_CHECKING:
     from pathlib import Path

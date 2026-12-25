@@ -7,7 +7,7 @@ import shutil
 import time
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.sandbox import find_tool
+from texlate.core.sandbox import find_tool
 from texlate.server.babeldoc import (
     BabeldocJob,
     BabeldocRun,

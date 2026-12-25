@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     from typing import Final
 
     from texlate.compile.loginfo import LogInfo
-    from texlate.compile.proc import run_process
     from texlate.compile.toolchain import ensure_tectonic, tectonic_version
+    from texlate.core.sandbox import run_process
 
     class _EngNS:
         """``_eng`` 静态面——锚位真签名经 staticmethod 别名钉入。
@@ -37,10 +37,17 @@ else:
     import texlate.compile.engine as _eng
 
 from texlate.compile.loginfo import parse_log
-from texlate.compile.sandbox import _apply_sandbox, _rc_to_signal, child_env
-from texlate.texlog import normalize_stderr_errors
-from texlate.textutil import env_opt, safe_is_file, safe_resolve
-from texlate.textutil.osutil import ENV_TEX_BUNDLE
+from texlate.core.config import ENV_TEX_BUNDLE, env_opt
+from texlate.core.fs import (
+    safe_is_file,
+    safe_resolve,
+)
+from texlate.core.sandbox import (
+    _apply_sandbox,
+    _rc_to_signal,
+    child_env,
+)
+from texlate.core.texlog import normalize_stderr_errors
 
 from ._base import DEFAULT_TIMEOUT, CompRes, _collect_compile_outputs
 from ._xelatex import _harvest, _prepare_main

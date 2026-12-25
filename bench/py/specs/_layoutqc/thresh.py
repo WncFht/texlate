@@ -15,7 +15,7 @@ from specs import _bootstrap
 
 _bootstrap.ensure()
 
-from texlate.textutil import VERBATIM_ENVS
+from texlate.core.texscan import VERBATIM_ENVS
 
 OVERFULL_MAX_PT: Final = 50.0  # 单处 overfull 超此 pt 数 → sig
 

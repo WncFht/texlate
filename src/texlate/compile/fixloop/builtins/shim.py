@@ -30,7 +30,10 @@ from texlate.compile.fixloop.builtins.common import (
     _resolve_site,
 )
 from texlate.compile.latex209 import REVTEX209_CORE
-from texlate.textutil import DOCCLASS_OPTS_RX, mask_tex
+from texlate.core.texscan import (
+    DOCCLASS_OPTS_RX,
+    mask_tex,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

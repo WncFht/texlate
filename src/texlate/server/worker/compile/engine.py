@@ -15,6 +15,7 @@ from texlate.compile.probe import (
     dep_seen,
     deps_diff,
 )
+from texlate.core.texlog import log_text_of
 from texlate.pipecore import (
     probe_report,
 )
@@ -24,7 +25,6 @@ from texlate.server.worker._common import (
     _PROBE_SEEN_TAG,
     _scrub_deep,
 )
-from texlate.texlog import log_text_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable

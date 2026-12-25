@@ -41,7 +41,7 @@ from texlate.arxiv.unpack import (
     unpack_sniffed,
     write_manifest,
 )
-from texlate.textutil import utc_now
+from texlate.core.config import utc_now
 
 log = logging.getLogger(__name__)
 

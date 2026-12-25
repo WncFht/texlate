@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop.builtins.common import _is_live, _splice
 from texlate.compile.fixloop.builtins.misschar.fallback import _FONT_FILE_RE
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Callable

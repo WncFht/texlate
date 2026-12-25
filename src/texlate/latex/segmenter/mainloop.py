@@ -7,6 +7,7 @@ from typing import (
     cast,
 )
 
+from texlate.core.texscan import DOCCLASS_NAMES
 from texlate.latex.gullet import (
     IfSetter,
 )
@@ -30,7 +31,6 @@ from texlate.latex.tables import (
     TRANSPARENT_HEAD_SPEC,
     TRANSPARENT_NAMES,
 )
-from texlate.textutil import DOCCLASS_NAMES
 
 from ._common import (
     _GRP_FLOW_TAGS,

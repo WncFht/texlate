@@ -21,8 +21,8 @@ from texlate.compile.fixloop.builtins.common import (
     _is_live,
 )
 from texlate.compile.fixloop.builtins.csfix import _ensure_usepackage
+from texlate.core.texscan import mask_tex
 from texlate.latex.tables import MATH_ENVS
-from texlate.textutil import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

@@ -35,8 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from texlate.textutil import data_root, env_raw
-from texlate.textutil.osutil import ENV_CACHE
+from texlate.core.fs import cache_root
 
 __all__ = [
     "CtanFetchError",
@@ -159,8 +158,7 @@ DEFAULT_CAPS: Final = FetchCaps()
 
 def default_cache_dir() -> Path:
     """``$TEXLATE_CACHE`` > ``data_root()/cache`` (``TEXLATE_DATA_DIR`` > ``~/.texlate``)."""
-    raw = env_raw(ENV_CACHE)
-    return Path(raw).expanduser() if raw else data_root() / "cache"
+    return cache_root()
 
 
 def _http_get(url: str, *, cap: int = DEFAULT_DOWNLOAD_CAP) -> bytes:

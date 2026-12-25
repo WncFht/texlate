@@ -11,7 +11,8 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from texlate.textutil import mask_tex, safe_rel
+from texlate.core.fs import safe_rel
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     import re

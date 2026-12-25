@@ -39,8 +39,14 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from texlate.textutil import JSON_FENCE_RX, env_raw, safe_resolve
-from texlate.textutil.osutil import ENV_BASE_URL, ENV_DIALECT, ENV_MODEL
+from texlate.core.config import (
+    ENV_BASE_URL,
+    ENV_DIALECT,
+    ENV_MODEL,
+    env_raw,
+)
+from texlate.core.fs import safe_resolve
+from texlate.core.nets import JSON_FENCE_RX
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine

@@ -23,8 +23,8 @@ from _fuzzkit import (
     soup_pick,
 )
 
-from texlate.redlines import LOGATTR_REDLINE_CLASSES
-from texlate.textutil import is_cjk_cp
+from texlate.core.diagnostic import LOGATTR_REDLINE_CLASSES
+from texlate.core.text import is_cjk_cp
 from texlate.validate.logattr import LogVerdict, parse_log, parse_log_text
 from texlate.validate.rules import Issue, Severity, validate_pair
 

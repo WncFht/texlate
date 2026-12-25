@@ -28,7 +28,7 @@ from _drivekit import drive
 from _workerkit import mk_ctx, mk_runner
 
 import texlate.server.worker.emit as worker_emit
-from texlate.compile.sandbox import run_process
+from texlate.core.sandbox import run_process
 from texlate.server.store import Store, new_task_id
 from texlate.server.worker import (
     _FLUSH_N,

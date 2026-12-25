@@ -10,7 +10,10 @@ from pathlib import Path
 from conftest import DOC
 
 from texlate.compile.normalize import normalize_project
-from texlate.textutil import decode_tex, sniff_tex_encoding
+from texlate.core.encoding import (
+    decode_tex,
+    sniff_tex_encoding,
+)
 
 
 def test_sniff_truncated_utf8_tail_stays_utf8() -> None:

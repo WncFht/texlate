@@ -42,9 +42,12 @@ from texlate.compile.fixloop.builtins.misc import (
     plain_format_detect,
 )
 from texlate.compile.fixloop.engine import LoopCtx, Rule, _cond_ok
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    END_DOC_RX,
+)
 from texlate.latex.api import parse_tex
 from texlate.latex.flatten import flatten_inputs
-from texlate.textutil import BEGIN_DOC_RX, END_DOC_RX
 
 
 class _Eng:

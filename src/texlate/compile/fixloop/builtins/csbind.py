@@ -24,7 +24,7 @@ from texlate.compile.fixloop.builtins.common import (
     _mc_seen,
     _mc_table,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

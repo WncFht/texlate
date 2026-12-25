@@ -18,6 +18,11 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.judge import paired_slot_diff
+from texlate.core.config import (
+    ENV_NO_RESID_SWEEP,
+    ENV_NO_SEQ_MARKS,
+)
+from texlate.core.nets import PH_RX
 from texlate.latex.reconstruct import (
     reconstruct,
     seq_mark_issues,
@@ -33,8 +38,6 @@ from texlate.repair import (
     split_cid,
     unknown_env_of,
 )
-from texlate.textutil import PH_RX
-from texlate.textutil.osutil import ENV_NO_RESID_SWEEP, ENV_NO_SEQ_MARKS
 from texlate.validate.rules import pair_feedback
 from texlate.xlat.client import DEFAULT_MODEL
 from texlate.xlat.glossary import Glossary
@@ -49,7 +52,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from pathlib import Path
 
-    from texlate.chunk import ChunkIn
+    from texlate.core.models import ChunkIn
     from texlate.latex.model import Chunk, ScanResult
     from texlate.pipecore.state import ReportSink
     from texlate.xlat.pipeline import ChunkResult, Translator

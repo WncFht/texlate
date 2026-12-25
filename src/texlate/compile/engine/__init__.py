@@ -57,20 +57,22 @@ from texlate.compile.patchseams import (
     run_process,
     tectonic_version,
 )
-from texlate.compile.sandbox import (
+from texlate.core.config import (
+    env_opt,
+    env_raw,
+)
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import (
+    safe_is_file,
+    safe_resolve,
+)
+from texlate.core.sandbox import (
     _apply_sandbox,
     _rc_to_signal,
     _texmfdist,
     child_env,
 )
-from texlate.textutil import (
-    DOCSTYLE_RX,
-    decode_tex,
-    env_opt,
-    env_raw,
-    safe_is_file,
-    safe_resolve,
-)
+from texlate.core.texscan import DOCSTYLE_RX
 
 from ._base import (
     DEFAULT_TIMEOUT,

@@ -40,7 +40,7 @@ _SOURCES: Final = {
     "install_tectonic": "texlate.compile.toolchain",
     "precheck_pass": "texlate.repair",
     "resolve_tool": "texlate.compile.toolchain",
-    "run_process": "texlate.compile.proc",
+    "run_process": "texlate.core.sandbox",
     "tectonic_version": "texlate.compile.toolchain",
 }
 

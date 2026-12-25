@@ -13,9 +13,9 @@ import re
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from texlate.textutil import est_tokens as _est_tokens
-from texlate.textutil import mask_comments
-from texlate.textutil import prose_text as _prose
+from texlate.core.nets import est_tokens as _est_tokens
+from texlate.core.nets import prose_text as _prose
+from texlate.core.texscan import mask_comments
 
 if TYPE_CHECKING:
     from texlate.validate.rules.report import Issue

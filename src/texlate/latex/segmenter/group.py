@@ -8,6 +8,10 @@ from bisect import (
 from typing import TYPE_CHECKING, cast
 
 import texlate.latex.tables as _tables
+from texlate.core.texscan import (
+    DEAD_ENVS,
+    dead_end_anchored,
+)
 from texlate.latex.gullet import (
     _tok_eq,
 )
@@ -23,10 +27,6 @@ from texlate.latex.tables import (
     PROTECTED_ENVS,
     VERBATIM_ENVS,
     looks_like_colspec,
-)
-from texlate.textutil import (
-    DEAD_ENVS,
-    dead_end_anchored,
 )
 
 from ._common import (

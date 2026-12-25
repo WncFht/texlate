@@ -44,14 +44,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from texlate.textutil import env_flag, env_raw
-from texlate.textutil.osutil import (
+from texlate.core.config import (
     ENV_API_KEY,
     ENV_BASE_URL,
     ENV_DIALECT,
     ENV_GATEWAY_KEY,
     ENV_MODEL,
     ENV_STREAM_FALLBACK,
+    env_flag,
+    env_raw,
 )
 from texlate.xlat._dialects import (  # noqa: F401 -- 出叶回引：方言编解码与结果载具迁 _dialects，钉点名守恒
     _ANTHROPIC_FINISH,

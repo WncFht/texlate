@@ -30,8 +30,16 @@ from texlate.compile.logparse import (
     Taxonomy,
     parse_events,
 )
-from texlate.redlines import ENGINE_RED_LINES, REDLINES_BY_ID, name_pattern
-from texlate.texlog import L_NUM_RE, misschar_sweep_hits, producer_tag
+from texlate.core.diagnostic import (
+    ENGINE_RED_LINES,
+    REDLINES_BY_ID,
+    name_pattern,
+)
+from texlate.core.texlog import (
+    L_NUM_RE,
+    misschar_sweep_hits,
+    producer_tag,
+)
 
 log = logging.getLogger(__name__)
 

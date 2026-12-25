@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop.builtins.common import _map_tex_files, _splice
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

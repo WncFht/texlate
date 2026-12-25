@@ -58,7 +58,11 @@ from texlate.compile.fixloop.builtins.common import (
     _live_matches,
     _map_tex_files,
 )
-from texlate.textutil import BEGIN_DOC_RX, iter_depth0, mask_tex
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    iter_depth0,
+    mask_tex,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -20,7 +20,7 @@ from texlate.xlat.retry import assess_answer, bare_token_audit
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from texlate.chunk import ChunkIn
+    from texlate.core.models import ChunkIn
     from texlate.xlat.pipeline.translator import Translator
     from texlate.xlat.pipeline.types import PipelineConfig
 

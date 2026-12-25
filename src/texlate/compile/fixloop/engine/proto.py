@@ -20,7 +20,7 @@ from texlate.compile.logparse import (
     parse_log,
     parse_text,
 )
-from texlate.texlog import normalize_stderr_errors
+from texlate.core.texlog import normalize_stderr_errors
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

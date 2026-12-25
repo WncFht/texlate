@@ -29,7 +29,6 @@ import logging
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -42,8 +41,9 @@ from typing import TYPE_CHECKING, cast
 import httpx
 
 from texlate.compile import patchseams
-from texlate.textutil import data_root, env_flag
-from texlate.textutil.osutil import ENV_NO_DOWNLOAD
+from texlate.core.config import ENV_NO_DOWNLOAD, env_flag
+from texlate.core.fs import data_root
+from texlate.core.sandbox import find_tool  # noqa: F401 -- 保持 toolchain.find_tool 锚点
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -224,22 +224,7 @@ def install_tectonic(
     return target
 
 
-def find_tool(name: str) -> str | None:
-    """``shutil.which`` + macOS TeX 常见落点（/Library/TeX/texbin、brew 前缀）。
-
-    工具发现的唯一位——``resolve_tool`` 的系统件腿与 ``sandbox``/``judge``/
-    ``cli`` 的裸工具定位同喝这一份（``sandbox.find_tool`` 仅为再出口别名，
-    ``compile.patchseams.find_tool`` 惰性回指本模块）。
-    """
-    found = shutil.which(name)
-    if found:
-        return found
-    if sys.platform == "darwin":
-        for base in ("/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"):
-            p = Path(base) / name
-            if p.is_file() and os.access(p, os.X_OK):
-                return str(p)
-    return None
+# ``find_tool`` 已统一上收至 ``texlate.core.sandbox``（本模块同面回引）。
 
 
 def find_managed(name: str = "tectonic") -> str | None:

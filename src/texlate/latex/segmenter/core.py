@@ -8,6 +8,7 @@ from bisect import (
 )
 from typing import TYPE_CHECKING
 
+from texlate.core.nets import needs_seam_space
 from texlate.latex.model import (
     Chunk,
     PhType,
@@ -23,9 +24,6 @@ from texlate.latex.placeholder import (
 from texlate.latex.tables import (
     CHUNK_MAX,
     CHUNK_MIN,
-)
-from texlate.textutil import (
-    needs_seam_space,
 )
 
 from ._common import (

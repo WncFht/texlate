@@ -24,12 +24,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
-from texlate.latex.model import ws_skip
-from texlate.textutil import (
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DOCCLASS_RX,
     iter_depth0,
 )
+from texlate.latex.model import ws_skip
 
 from ._docseams import _splice_after_seams, _splice_before_document, find_docclass_ends
 from .mainfile import _MAIN_TEX_SUFFIXES

@@ -5,14 +5,16 @@
 → mixed 分段 → latin-1 兜底。校准锚点均为语料实证案例（见各用例注释）。
 """
 
-from texlate.textutil import (
-    CJK_RANGES,
+from texlate.core.encoding import (
     _char_class,
     _scrub_c1_mojibake,
     decode_tex,
     decode_tex_with,
-    is_cjk_cp,
     sniff_tex_encoding,
+)
+from texlate.core.text import (
+    CJK_RANGES,
+    is_cjk_cp,
 )
 
 ASCII_TEX = b"\\documentclass{article}\n\\begin{document}\nhello\n\\end{document}\n"

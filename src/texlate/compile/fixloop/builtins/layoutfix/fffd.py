@@ -11,7 +11,8 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop.builtins.common import _splice
-from texlate.textutil import is_cjk_cp, mask_tex
+from texlate.core.texscan import mask_tex
+from texlate.core.text import is_cjk_cp
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

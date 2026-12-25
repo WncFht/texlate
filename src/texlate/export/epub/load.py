@@ -11,6 +11,7 @@ from urllib.parse import unquote
 import defusedxml.ElementTree
 from defusedxml.common import DefusedXmlException
 
+from texlate.core.fs import bounded_zip_read
 from texlate.export.common import (
     DrmError,
     FixedLayoutError,
@@ -58,10 +59,10 @@ def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- �
                     )
                     raise MalformedEpubError(msg)
                 try:
-                    with zf.open(info) as fp:
-                        # 目录 file_size 可谎报——上限 +1 截断读才是真闸
-                        # （rights.py ``_DECLARATION_MAX`` 同款）
-                        blob = fp.read(_EPUB_MEMBER_MAX + 1)
+                    blob = bounded_zip_read(zf, info, _EPUB_MEMBER_MAX)
+                except ValueError as e:
+                    msg = f"zip 成员 {info.filename} 解压超限: {e}"
+                    raise MalformedEpubError(msg) from e
                 except (
                     OSError,
                     RuntimeError,
@@ -72,9 +73,6 @@ def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- �
                     # 成员级坏 CRC/加密/未知压缩——裸 BadZipFile 会绕过 ExportError 族
                     msg = f"zip 成员 {info.filename} 读取失败: {e}"
                     raise MalformedEpubError(msg) from e
-                if len(blob) > _EPUB_MEMBER_MAX:
-                    msg = f"zip 成员 {info.filename} 解压超限: >{_EPUB_MEMBER_MAX}B"
-                    raise MalformedEpubError(msg)
                 inflated += len(blob)
                 if inflated > _EPUB_INFLATED_MAX:
                     msg = f"EPUB 解压合计超限: >{_EPUB_INFLATED_MAX}B"

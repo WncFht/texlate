@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import re
 
+from texlate.core.nets import (  # noqa: F401
+    PH_RX,
+    PhIssuer,
+)
+
 # 签发侧词法/签发器单源下沉 textutil（arxiv 降级链同消费——跨层宿主件），
 # 本模块保持 ``latex.placeholder.PH_RX``/``PlaceholderIssuer`` canonical 面。
 # model 是零反向依赖数据层（eager 仅 chars），placeholder→model 单向无环。
 from texlate.latex.model import PhType
-from texlate.textutil import PH_RX, PhIssuer  # noqa: F401
 
 CHUNK_RX = re.compile(r"\[\[CHUNK_(\d+)\]\]")
 

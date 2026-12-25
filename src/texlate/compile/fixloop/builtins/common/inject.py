@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, cast
 
 from texlate.compile._docseams import find_docclass_ends
 from texlate.compile.fixloop.builtins.common.sites import _is_live
-from texlate.textutil import BEGIN_DOC_RX, iter_depth0, mask_tex
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    iter_depth0,
+    mask_tex,
+)
 
 if TYPE_CHECKING:
     import re

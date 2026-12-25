@@ -28,7 +28,11 @@ import typer
 
 from texlate.cli._common import _CLI_PATH, app
 from texlate.cli.web import _connect_url
-from texlate.textutil import DEFAULT_BIND_HOST, DEFAULT_BIND_PORT, data_root
+from texlate.core.config import (
+    DEFAULT_BIND_HOST,
+    DEFAULT_BIND_PORT,
+)
+from texlate.core.fs import data_root
 
 if TYPE_CHECKING:
     from collections.abc import Callable

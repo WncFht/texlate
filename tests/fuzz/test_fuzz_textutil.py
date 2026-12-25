@@ -30,24 +30,30 @@ from typing import TYPE_CHECKING
 
 from _fuzzkit import fuzz_rng, soup_join
 
-from texlate import textutil
-from texlate.textutil import (
-    CJK_RANGES,
-    CJK_RX,
-    DEAD_ENVS,
-    JSON_FENCE_RX,
-    MATH_CS,
-    VERBATIM_ENVS,
+from texlate.core import texscan as core_texscan
+from texlate.core.encoding import (
     _eol_norm,
-    bare_cs_net,
     decode_tex,
     decode_tex_with,
-    is_cjk_cp,
+    sniff_tex_encoding,
+)
+from texlate.core.nets import (
+    JSON_FENCE_RX,
+    MATH_CS,
+    bare_cs_net,
     lev_capped,
+    ph_in_cs_net,
+)
+from texlate.core.texscan import (
+    DEAD_ENVS,
+    VERBATIM_ENVS,
     mask_comments,
     mask_tex,
-    ph_in_cs_net,
-    sniff_tex_encoding,
+)
+from texlate.core.text import (
+    CJK_RANGES,
+    CJK_RX,
+    is_cjk_cp,
 )
 
 if TYPE_CHECKING:
@@ -442,7 +448,7 @@ def test_json_fence_rx_roundtrip() -> None:
 def test_verbatim_envs_registry_consistent() -> None:
     """注册表逐名实证：``\\begin{env}`` 匹配 begin rx 且 ``mask_tex`` 真遮 env 体。"""
     for env in VERBATIM_ENVS:
-        m = textutil._VERBATIM_BEGIN_RX.match(f"\\begin{{{env}}}")  # noqa: SLF001
+        m = core_texscan._VERBATIM_BEGIN_RX.match(f"\\begin{{{env}}}")  # noqa: SLF001
         assert m, env
         assert m[1] == env, env
         body = "X % not-comment \n"

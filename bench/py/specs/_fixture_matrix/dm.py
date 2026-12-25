@@ -19,7 +19,10 @@ from specs._fixture_matrix.base import (
     _ph_roundtrip,
     chunks_blob,
 )
-from texlate.textutil import DOCCLASS_DECL_RX, mask_tex
+from texlate.core.texscan import (
+    DOCCLASS_DECL_RX,
+    mask_tex,
+)
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult

@@ -30,7 +30,13 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from texlate.textutil import decode_tex
+    from texlate.core.encoding import decode_tex
+    from texlate.core.sandbox import (
+        child_env,
+        find_tool,
+        run_process,
+        sandbox_wrap,
+    )
 
     from ._docseams import find_docclass_end
     from .engine import (
@@ -92,7 +98,6 @@ if TYPE_CHECKING:
         deps_diff,
         target_probe,
     )
-    from .sandbox import child_env, find_tool, run_process, sandbox_wrap
     from .toolchain import ensure_tectonic, install_tectonic, resolve_tool
 
 #: 平名 → 源模块。``.x`` 相对 spec = 包内叶；绝对 spec = 跨包转口
@@ -158,9 +163,9 @@ _SUBMODULE_EXPORTS: dict[str, tuple[str, ...]] = {
         "deps_diff",
         "target_probe",
     ),
-    ".sandbox": ("child_env", "find_tool", "run_process", "sandbox_wrap"),
+    "texlate.core.sandbox": ("child_env", "find_tool", "run_process", "sandbox_wrap"),
     ".toolchain": ("ensure_tectonic", "install_tectonic", "resolve_tool"),
-    "texlate.textutil": ("decode_tex",),
+    "texlate.core.encoding": ("decode_tex",),
 }
 
 _LAZY: dict[str, str] = {

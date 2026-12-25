@@ -32,6 +32,11 @@ if TYPE_CHECKING:
     from dataclasses import dataclass, field
     from typing import NamedTuple, Protocol
 
+    from texlate.core.texscan import (
+        BEGIN_DOC_RX,
+        DOCCLASS_RX,
+        mask_tex,
+    )
     from texlate.latex.macro_table import parse_argspec
     from texlate.latex.model import ArgSpec, PhType, Span
     from texlate.latex.placeholder import PH_RX
@@ -61,7 +66,6 @@ if TYPE_CHECKING:
         TRANSPARENT_NAMES,
         VERBATIM_ENVS,
     )
-    from texlate.textutil import BEGIN_DOC_RX, DOCCLASS_RX, mask_tex
 
 _LEAF_EXPORTS: dict[str, tuple[str, ...]] = {
     "fams": (
@@ -187,7 +191,7 @@ _EXTRA_BINDINGS = {
 _TEXLATE_EXPORTS = {
     "ACCENT_CHARS": "texlate.latex.tables",
     "ArgSpec": "texlate.latex.model",
-    "BEGIN_DOC_RX": "texlate.textutil",
+    "BEGIN_DOC_RX": "texlate.core.texscan",
     "BOUNDARY_NAMES": "texlate.latex.tables",
     "BOX_TAIL_NAMES": "texlate.latex.tables",
     "CHUNK_ARG_NAMES": "texlate.latex.tables",
@@ -196,7 +200,7 @@ _TEXLATE_EXPORTS = {
     "COND_RX": "texlate.latex.tables",
     "DEF_NAMES": "texlate.latex.tables",
     "DIMEN_TAIL_KIND": "texlate.latex.tables",
-    "DOCCLASS_RX": "texlate.textutil",
+    "DOCCLASS_RX": "texlate.core.texscan",
     "ENV_MANDATORY_ARG": "texlate.latex.tables",
     "FONT_SWITCHES": "texlate.latex.tables",
     "INLINE_LITERAL_CMDS": "texlate.latex.tables",
@@ -214,7 +218,7 @@ _TEXLATE_EXPORTS = {
     "TRANSPARENT_HEAD_SPEC": "texlate.latex.tables",
     "TRANSPARENT_NAMES": "texlate.latex.tables",
     "VERBATIM_ENVS": "texlate.latex.tables",
-    "mask_tex": "texlate.textutil",
+    "mask_tex": "texlate.core.texscan",
     "parse_argspec": "texlate.latex.macro_table",
 }
 

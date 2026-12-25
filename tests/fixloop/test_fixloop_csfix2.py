@@ -31,7 +31,7 @@ from _fixloopkit import apply, mk_ctx, rule
 from texlate.compile.fixloop.builtins import TRANSFORM_FNS
 from texlate.compile.fixloop.builtins.docfix import premature_cs_guard
 from texlate.compile.fixloop.engine import LoopCtx
-from texlate.textutil import ifscan
+from texlate.core import texscan as ifscan
 
 _UNDEF = TRANSFORM_FNS["undefine_for_redef"]
 _TARGETED = TRANSFORM_FNS["cs_targeted_fix"]

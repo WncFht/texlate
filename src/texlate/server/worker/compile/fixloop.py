@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop import CaseSink
 from texlate.compile.fixloop.llm_hook import make_llm_hook
+from texlate.core.config import env_flag, translator_mode
 from texlate.pipecore import (
     PipeJob,
     RepairPolicy,
@@ -37,8 +38,6 @@ from texlate.server.worker.compile.splice import _sync_fixed_sources
 from texlate.server.worker.share import (
     _share_sourced,
 )
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import translator_mode
 from texlate.xlat.client import DEFAULT_MODEL
 
 if TYPE_CHECKING:

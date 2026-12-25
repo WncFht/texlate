@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 # kind 归一契约下沉 ``texlate.chunk``（arxiv 降级链共用——跨层宿主件）；
 # 本模块经转口保持 ``xlat.prompts.normalize_kind`` 面守恒。
-from texlate.chunk import normalize_kind
+from texlate.core.models import normalize_kind
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

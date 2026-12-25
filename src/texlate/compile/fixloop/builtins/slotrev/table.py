@@ -20,7 +20,7 @@ from texlate.compile.fixloop.builtins.slotrev.lex import (
     _OPTB,
     _OPTC,
 )
-from texlate.textutil import CMD_BOUNDARY
+from texlate.core.texscan import CMD_BOUNDARY
 
 __all__ = [
     "CMD_BOUNDARY",

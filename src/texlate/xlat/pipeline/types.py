@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from texlate.chunk import ChunkIn
+from texlate.core.models import ChunkIn
 from texlate.xlat import placeholders, prompts
 from texlate.xlat.batch import (
     BATCH_MAX_CHARS,

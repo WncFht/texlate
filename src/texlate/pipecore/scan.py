@@ -15,16 +15,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.inject import find_main_tex
+from texlate.core.config import ENV_FRONT_MATTER, env_str
 from texlate.latex.api import scan_tex_tree
-from texlate.textutil import env_str
-from texlate.textutil.osutil import ENV_FRONT_MATTER
 from texlate.xlat.pipeline import chunk_to_in
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
     from pathlib import Path
 
-    from texlate.chunk import ChunkIn
+    from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
     from texlate.xlat.client import ChatClient
 

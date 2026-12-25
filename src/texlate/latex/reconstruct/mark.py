@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

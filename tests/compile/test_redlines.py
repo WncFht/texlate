@@ -12,11 +12,11 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-import texlate.redlines
+import texlate.core.diagnostic
 from texlate.compile import loginfo
 from texlate.compile.fixloop import Ruleset, load_ruleset
 from texlate.compile.judge import _MISSCHAR_GATE_RX, _MISSCHAR_NULLFONT_RX
-from texlate.redlines import (
+from texlate.core.diagnostic import (
     ENGINE_RED_LINES,
     LOGATTR_REDLINE_CLASSES,
     REDLINES_BY_ID,
@@ -199,7 +199,7 @@ def test_restatable_probe_behavior() -> None:
 
 def test_no_orphan_misschar_literal() -> None:
     """反漂移哨兵：消费层不再持有脱离 registry 的 tempered misschar 字面量。"""
-    src = Path(texlate.redlines.__file__).parent
+    src = Path(texlate.core.diagnostic.__file__).parent.parent
     # 冒号头可选 + 两种 lookahead——真字面量是 ``Missing character:(?!`` /
     # ``Missing character:(?=``（redlines.py ``_MISSCHAR_*``），无冒号的
     # 哨兵永远匹配不到真 tempered 拷贝。

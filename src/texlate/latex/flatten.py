@@ -26,6 +26,15 @@ import errno
 import re
 from pathlib import Path, PurePosixPath
 
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import _tar_disguised
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    DEAD_ENVS,
+    END_DOC_RX,
+    dead_env_end,
+    mask_tex,
+)
 from texlate.latex.chars import (
     strip_brace_comments,
 )
@@ -42,15 +51,6 @@ from texlate.latex.tables import (
     MAX_INPUTS,
     VERBATIM_ENVS,
     strip_fname_quotes,
-)
-from texlate.textutil import (
-    BEGIN_DOC_RX,
-    DEAD_ENVS,
-    END_DOC_RX,
-    _tar_disguised,
-    dead_env_end,
-    decode_tex,
-    mask_tex,
 )
 
 

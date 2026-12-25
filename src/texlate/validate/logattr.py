@@ -26,8 +26,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from texlate.redlines import LOGATTR_REDLINE_CLASSES, LOGATTR_WARNING_RULES
-from texlate.texlog import (
+from texlate.core.diagnostic import (
+    LOGATTR_REDLINE_CLASSES,
+    LOGATTR_WARNING_RULES,
+)
+from texlate.core.texlog import (
     CTX_LINES,
     L_NUM_RE,
     TAIL_LINES,
@@ -35,7 +38,7 @@ from texlate.texlog import (
     match_error_line,
     producer_tag,
 )
-from texlate.textutil import is_cjk_cp
+from texlate.core.text import is_cjk_cp
 
 __all__ = [
     "LogError",

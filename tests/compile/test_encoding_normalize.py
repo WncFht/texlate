@@ -16,7 +16,10 @@ from texlate.compile.normalize import (
     normalize_manual_hyphens,
     normalize_project,
 )
-from texlate.textutil import decode_tex, decode_tex_with
+from texlate.core.encoding import (
+    decode_tex,
+    decode_tex_with,
+)
 
 
 def _strict_utf8(path: Path) -> str:

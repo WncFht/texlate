@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.compile.engine import engine_for
 from texlate.compile.judge import Verdict
+from texlate.core.config import env_flag
 from texlate.pipecore.policy import reject_verdict
 from texlate.pipecore.state import NULL_SINK
 from texlate.pipecore.tail import _texmf_eng, judge_res, tail_dict
@@ -26,7 +27,6 @@ from texlate.repair import (
     ruleset_with_baseline,
     run_fixloop,
 )
-from texlate.textutil import env_flag
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

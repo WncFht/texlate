@@ -21,7 +21,7 @@ from texlate.compile.fixloop.builtins.common import (
     _splice,
 )
 from texlate.compile.mask import group_end
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from pathlib import Path

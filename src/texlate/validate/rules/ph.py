@@ -14,7 +14,11 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.textutil import PH_ANY_LIKE_RX, PH_FUZZY_RX, lev_capped
+from texlate.core.nets import (
+    PH_ANY_LIKE_RX,
+    PH_FUZZY_RX,
+    lev_capped,
+)
 from texlate.validate.rules.report import Issue, Severity
 
 if TYPE_CHECKING:

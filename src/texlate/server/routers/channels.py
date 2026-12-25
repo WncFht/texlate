@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import JSONResponse
 
+from texlate.core.config import env_raw
 from texlate.server.channels import (
     CHANNEL_PRESETS,
     _check_model_names,
@@ -32,7 +33,6 @@ from texlate.server.settings import (
     validate_base_url,
     validate_dialect,
 )
-from texlate.textutil import env_raw
 
 if TYPE_CHECKING:
     from fastapi import FastAPI

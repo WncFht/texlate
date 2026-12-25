@@ -9,6 +9,9 @@ model 数据层五名兼容再出口（``ARG_TRANSPARENT_ENVS`` 等）驻本叶�
 
 from __future__ import annotations
 
+from texlate.core.texscan import DEAD_ENVS as _DEAD_ENVS
+from texlate.core.texscan import VERBATIM_ENVS as _VERBATIM_ENVS
+
 # 三常量 = 兼容再出口：定义已上归 model 数据层
 # （``ARG_TRANSPARENT_ENVS`` 为 repair/segmenter 旧调用面保持）。
 from texlate.latex.model import (  # noqa: F401
@@ -18,8 +21,6 @@ from texlate.latex.model import (  # noqa: F401
     ArgSpec,
     ArgspecEntry,
 )
-from texlate.textutil import DEAD_ENVS as _DEAD_ENVS
-from texlate.textutil import VERBATIM_ENVS as _VERBATIM_ENVS
 
 # ---------------------------------------------------------------- 阈值
 

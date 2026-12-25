@@ -1,11 +1,7 @@
-r"""xlat 输入契约的低层共享位（refactor-sweep 边界修复）。
+r"""xlat 输入契约的低层共享模型（L0）。
 
-``ChunkIn`` 是 ``xlat.pipeline`` 的输入块类型；``KIND_ALIASES``/
-``normalize_kind`` 是 scanner context → 六 kind 的归一表。消费方横跨层级：
-``xlat.pipeline``（编排本家）、``latex`` scanner 适配（``chunk_to_in``）、
-``arxiv.html``（HTML 降级链出块）、``e2e``/worker——arxiv 是底层获取层，
-向上 import ``latex``/``xlat`` 即成倒挂，故契约沉于顶层共享位
-（``texlog``/``repair`` 同款模式）。
+``ChunkIn`` 是翻译管线的输入块类型；``KIND_ALIASES`` / ``normalize_kind``
+是 scanner context → 六 kind 的归一表。
 """
 
 from __future__ import annotations
@@ -27,7 +23,7 @@ class ChunkIn:
     ph_fragments: dict[str, str] | None = None
 
 
-#: 上游 scanner context → xlat kind 归一表（docs/spec/latex-pipeline.md Chunk.context → docs/spec/compile.md 六 kind）
+#: 上游 scanner context → xlat kind 归一表
 KIND_ALIASES: dict[str, str] = {
     "para": "para",
     "item": "para",
@@ -42,8 +38,6 @@ KIND_ALIASES: dict[str, str] = {
     "subsubsection": "section_title",
     "chapter": "section_title",
     "section_title": "section_title",
-    # 以下均为 CHUNK_ARG_NAMES 里的节题命令——\paragraph{} 的 arg 是 run-in
-    # 标题，不是正文段（context="paragraph" 消歧后专指该命令，不再兼作正文 context）
     "paragraph": "section_title",
     "subparagraph": "section_title",
     "part": "section_title",
@@ -51,7 +45,6 @@ KIND_ALIASES: dict[str, str] = {
     "subsect": "section_title",
     "abstract": "abstract",
     "abst": "abstract",
-    # ``\author{...}`` 前置发射的 context——人名/机构混合内容走 para 条款
     "author": "para",
     "table_text": "table_text",
     "table": "table_text",

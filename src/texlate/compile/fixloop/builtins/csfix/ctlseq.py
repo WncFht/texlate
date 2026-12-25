@@ -18,7 +18,7 @@ from texlate.compile.fixloop.builtins.common import (
     _undefine_cs,
 )
 from texlate.compile.fixloop.builtins.csfix.alloc import _allocated_cs_names
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from typing import Any

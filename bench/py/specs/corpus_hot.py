@@ -350,7 +350,7 @@ def _fetch(ctx):
     from texlate.arxiv.cache import SourceCache
     from texlate.arxiv.fetch import Fetcher
     from texlate.arxiv.ratelimit import RateLimiter, RatePolicy
-    from texlate.textutil.osutil import cache_root
+    from texlate.core.fs import cache_root
 
     candidates_path = _durable() / "candidates.jsonl"
     if not candidates_path.exists():

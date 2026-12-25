@@ -17,7 +17,7 @@ from texlate.compile.fixloop.builtins.csfix.alloc import (
     _inject_before_docclass,
 )
 from texlate.compile.fixloop.builtins.csfix.sites import _endstar_name
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine.ctx import LoopCtx

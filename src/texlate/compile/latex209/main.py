@@ -35,7 +35,11 @@ from texlate.compile.latex209.tables import (
     _TOPSKIP_ASSIGN_RE,
 )
 from texlate.compile.mask import visible_tex
-from texlate.textutil import DOCSTYLE_DECL_RX, DOCSTYLE_RX, iter_depth0
+from texlate.core.texscan import (
+    DOCSTYLE_DECL_RX,
+    DOCSTYLE_RX,
+    iter_depth0,
+)
 
 if TYPE_CHECKING:
     import re

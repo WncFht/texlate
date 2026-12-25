@@ -20,7 +20,7 @@ _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
 from specs.parsebench.measure import parse_one
-from texlate.textutil import decode_tex
+from texlate.core.encoding import decode_tex
 
 
 def is_non_utf8(path: Path) -> bool:

@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.latex209 import wrap_math_cites
-from texlate.textutil import (
+from texlate.core.texscan import (
     AUX_CITEKEY_RE,
     BIBITEM_KEY_RE,
     CITE_FAMILY_RE,

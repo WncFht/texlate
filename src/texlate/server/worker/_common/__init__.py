@@ -34,6 +34,11 @@ if TYPE_CHECKING:
     from typing import Any
 
     from texlate.arxiv.fetch import AcquireStatus
+    from texlate.core.config import (
+        ENV_COMPILE_TIMEOUT,
+        env_float,
+        opt_switch,
+    )
     from texlate.pipecore import delivered_db
     from texlate.server._ttlcache import LoopClientPool
     from texlate.server.settings import (
@@ -59,8 +64,6 @@ if TYPE_CHECKING:
     )
     from texlate.server.worker._common.util import COMPILE_TIMEOUT, opt_bool
     from texlate.share import PIPELINE_VERSION, cache_key_for
-    from texlate.textutil import env_float
-    from texlate.textutil.osutil import ENV_COMPILE_TIMEOUT, opt_switch
     from texlate.xlat.client import ChatClient, ChatError, UsageRecord
     from texlate.xlat.pipeline import ChunkResult, GatewayTranslator
     from texlate.xlat.state import ChunkRecord, StateStore, atomic_json
@@ -152,17 +155,17 @@ _TEXLATE_EXPORTS = {
     "ChunkRecord": "texlate.xlat.state",
     "ChunkResult": "texlate.xlat.pipeline",
     "DEFAULT_COMPILE_TIMEOUT_S": "texlate.server.settings",
-    "ENV_COMPILE_TIMEOUT": "texlate.textutil.osutil",
+    "ENV_COMPILE_TIMEOUT": "texlate.core.config",
     "GatewayTranslator": "texlate.xlat.pipeline",
     "LoopClientPool": "texlate.server._ttlcache",
     "PIPELINE_VERSION": "texlate.share",
     "StateStore": "texlate.xlat.state",
     "UsageRecord": "texlate.xlat.client",
-    "atomic_json": "texlate.xlat.state",
+    "atomic_json": "texlate.core.fs",
     "cache_key_for": "texlate.share",
     "delivered_db": "texlate.pipecore",
-    "env_float": "texlate.textutil",
-    "opt_switch": "texlate.textutil.osutil",
+    "env_float": "texlate.core.config",
+    "opt_switch": "texlate.core.config",
     "row_json": "texlate.server.store",
     "scrub": "texlate.server.settings",
 }

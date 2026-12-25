@@ -13,8 +13,9 @@ import re
 from typing import Final
 
 from texlate.compile.mask import apply_edits, group_end, visible_tex
+from texlate.core.nets import cs_events_spans
+from texlate.core.texscan import CMD_BOUNDARY
 from texlate.latex.model import ws_skip
-from texlate.textutil import CMD_BOUNDARY, cs_events_spans
 
 #: 数学域 209 字体开关组 ``{\em/\it/\bf X}`` → 2e 数学字母命令映射。
 #: 209 时代 ``\em``/``\it``/``\bf`` 是 switch（组内余生全换体）；2e 下

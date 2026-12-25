@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.textutil.nets import _RESID_EN_MIN_LATIN
+from texlate.core.nets import _RESID_EN_MIN_LATIN
 from texlate.xlat.resid import (
     _CACHE_ROLE,
     _clean_zh,

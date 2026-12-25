@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from texlate.textutil import append_jsonl
+from texlate.core.text import append_jsonl
 
 __all__ = ["CaseSink"]
 

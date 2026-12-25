@@ -17,7 +17,11 @@ from texlate.compile.fixloop.builtins.slotrev.ident import (
     _is_ident,
 )
 from texlate.compile.fixloop.builtins.slotrev.table import _SLOTREV_EXTRA_RXS
-from texlate.textutil import CITE_FAMILY_RE, CJK_RX, live_tex
+from texlate.core.texscan import (
+    CITE_FAMILY_RE,
+    live_tex,
+)
+from texlate.core.text import CJK_RX
 
 if TYPE_CHECKING:
     import re

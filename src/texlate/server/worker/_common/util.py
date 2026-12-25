@@ -11,14 +11,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.config import (
+    ENV_COMPILE_TIMEOUT,
+    env_float,
+    opt_switch,
+)
 from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
     scrub,
 )
 from texlate.server.worker._common.const import PROGRESS
-from texlate.textutil import env_float
-from texlate.textutil.osutil import ENV_COMPILE_TIMEOUT, opt_switch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping

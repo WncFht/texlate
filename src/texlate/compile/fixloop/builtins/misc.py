@@ -31,15 +31,15 @@ from texlate.compile.fixloop.builtins.common import (
 from texlate.compile.latex209 import upgrade_209
 from texlate.compile.normalize import normalize_legacy_cjk
 from texlate.compile.transcode import INTERMEDIATE_SUFFIXES
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import safe_is_file
+from texlate.core.texscan import (
+    DOCCLASS_RX,
+    mask_tex,
+)
+from texlate.core.text import CJK_RX
 from texlate.latex.api import NAME_GATED_TEX_SUFFIXES, parse_file
 from texlate.latex.prose import file_has_prose
-from texlate.textutil import (
-    CJK_RX,
-    DOCCLASS_RX,
-    decode_tex,
-    mask_tex,
-    safe_is_file,
-)
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

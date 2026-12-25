@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
-from texlate.textutil.osutil import atomic_write
+from texlate.core.fs import atomic_write
 
 if TYPE_CHECKING:
     from collections.abc import Callable

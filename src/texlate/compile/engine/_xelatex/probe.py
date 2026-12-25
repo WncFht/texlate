@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import Final
 
-    from texlate.compile.proc import run_process
     from texlate.compile.toolchain import find_tool
+    from texlate.core.sandbox import run_process
 
     class _EngNS:
         """``_eng`` 静态面——锚位真签名经 staticmethod 别名钉入。
@@ -36,7 +36,8 @@ else:
     import texlate.compile.engine as _eng
 
 from texlate.compile.engine._cache import load_search_cache, save_search_cache
-from texlate.textutil import env_raw, safe_is_file
+from texlate.core.config import env_raw
+from texlate.core.fs import safe_is_file
 
 #: ``probe_file`` texmf 树探测 memo 条数上限（B14 fix#3）：fixloop 格均
 #: ~10–40 名、跨 cell 名集高重叠，容量远超格均即全覆盖；撞顶整表清——

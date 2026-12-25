@@ -15,8 +15,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from typing import Final
 
-from texlate.compile.sandbox import _texmfdist, child_env
-from texlate.textutil import env_raw
+from texlate.core.config import env_raw
+from texlate.core.sandbox import (
+    _texmfdist,
+    child_env,
+)
 
 #: ``compile(flags=…)`` 拒放面：重键输出落点的 flag 会毁掉 ``{stem}.pdf/.log``
 #: 按 outdir 回收的约定——这类请求进 ``CompRes.flags_dropped`` 而非 argv。

@@ -44,7 +44,7 @@ from texlate.compile.judge import (
 )
 from texlate.compile.loginfo import parse_log as eng_parse_log
 from texlate.compile.logparse import parse_text as fx_parse_text
-from texlate.texlog import update_file_stack
+from texlate.core.texlog import update_file_stack
 from texlate.validate.logattr import _REDLINE_CLASSES, parse_log_text
 
 if TYPE_CHECKING:

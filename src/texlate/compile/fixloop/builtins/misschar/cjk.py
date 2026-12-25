@@ -25,7 +25,7 @@ from texlate.compile.fixloop.builtins.common import (
     _splice,
 )
 from texlate.compile.fixloop.builtins.misschar.fallback import _resolve_font_cands
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine.ctx import LoopCtx

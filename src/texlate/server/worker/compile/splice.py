@@ -20,6 +20,12 @@ from texlate.compile.inject import (
 from texlate.compile.judge import (
     paired_slot_diff,
 )
+from texlate.core.config import (
+    ENV_NO_RESID_SWEEP,
+    ENV_NO_SEQ_MARKS,
+    env_flag,
+    translator_mode,
+)
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
     reconstruct,
@@ -39,12 +45,6 @@ from texlate.server.worker._common import (
     opt_bool,
 )
 from texlate.server.worker.share import _share_sourced
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import (
-    ENV_NO_RESID_SWEEP,
-    ENV_NO_SEQ_MARKS,
-    translator_mode,
-)
 from texlate.xlat.resid import sweep_tree
 
 if TYPE_CHECKING:

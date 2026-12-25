@@ -1240,7 +1240,7 @@ rules:
             import re
 
             try:
-                from texlate.textutil import mask_tex, scan_ifs
+                from texlate.core.texscan import mask_tex, scan_ifs
             except Exception:
                 mask_tex = scan_ifs = None
 
@@ -1270,7 +1270,7 @@ rules:
                         if os.path.isdir(_sp):
                             site.addsitedir(_sp)
                 try:
-                    from texlate.textutil import mask_tex, scan_ifs
+                    from texlate.core.texscan import mask_tex, scan_ifs
                 except Exception:
                     mask_tex = scan_ifs = None
 
@@ -1397,7 +1397,7 @@ rules:
             import re
 
             try:
-                from texlate.textutil import mask_tex, scan_ifs
+                from texlate.core.texscan import mask_tex, scan_ifs
             except Exception:
                 mask_tex = scan_ifs = None
 
@@ -1427,7 +1427,7 @@ rules:
                         if os.path.isdir(_sp):
                             site.addsitedir(_sp)
                 try:
-                    from texlate.textutil import mask_tex, scan_ifs
+                    from texlate.core.texscan import mask_tex, scan_ifs
                 except Exception:
                     mask_tex = scan_ifs = None
 

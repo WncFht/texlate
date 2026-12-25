@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from texlate.textutil import EncodingVerdict
+    from texlate.core.encoding import EncodingVerdict
 
 # ---------------------------------------------------------------- 伪装二进制闸
 #: tar 伪装件判定宿于 ``textutil.targate._tar_disguised``（本件经 facade

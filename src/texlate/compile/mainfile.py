@@ -13,7 +13,11 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from texlate.textutil import (
+from texlate.core.fs import (
+    safe_is_file,
+    safe_resolve,
+)
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DOCCLASS_DECL_RX,
     DOCCLASS_ONLY_RX,
@@ -23,8 +27,6 @@ from texlate.textutil import (
     INPUT_BRACED_RX,
     clean_decl_name,
     mask_tex,
-    safe_is_file,
-    safe_resolve,
 )
 
 from .mask import visible_tex

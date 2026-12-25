@@ -16,9 +16,12 @@ from pathlib import Path
 
 from conftest import DOC, blob, check_invariants, scan_doc
 
+from texlate.core.texscan import (
+    dead_end_anchored,
+    dead_env_end,
+)
 from texlate.latex.flatten import flatten_inputs
 from texlate.latex.model import ScanResult
-from texlate.textutil import dead_end_anchored, dead_env_end
 
 
 def scan_checked(body: str) -> ScanResult:

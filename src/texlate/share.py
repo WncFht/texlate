@@ -34,8 +34,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from texlate import __version__
-from texlate.textutil import append_jsonl, env_str, safe_is_file, utc_now
-from texlate.textutil.osutil import ENV_CACHE_SCOPE
+from texlate.core.config import (
+    ENV_CACHE_SCOPE,
+    env_str,
+    utc_now,
+)
+from texlate.core.fs import safe_is_file
+from texlate.core.text import append_jsonl
 from texlate.xlat.prompts import PROMPT_VERSION
 
 if TYPE_CHECKING:

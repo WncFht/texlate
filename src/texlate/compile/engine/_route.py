@@ -14,7 +14,8 @@ if TYPE_CHECKING:
 
 from texlate.compile.mask import visible_tex
 from texlate.compile.transcode import _iter_files
-from texlate.textutil import DOCSTYLE_RX, decode_tex_with
+from texlate.core.encoding import decode_tex_with
+from texlate.core.texscan import DOCSTYLE_RX
 
 from ._tectonic import TectonicEngine
 from ._xelatex import XelatexEngine

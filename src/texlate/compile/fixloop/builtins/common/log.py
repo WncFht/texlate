@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from texlate.texlog import _mc_parse_log
+from texlate.core.texlog import _mc_parse_log
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

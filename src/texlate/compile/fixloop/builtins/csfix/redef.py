@@ -29,7 +29,7 @@ from texlate.compile.fixloop.builtins.csfix.sites import (
     _redef_site_map,
     _undefine_sites,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from typing import Any

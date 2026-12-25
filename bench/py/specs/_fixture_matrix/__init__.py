@@ -116,9 +116,12 @@ if TYPE_CHECKING:
         assert_wenc,
         assert_xlat,
     )
+    from texlate.core.texscan import (
+        DOCCLASS_DECL_RX,
+        mask_tex,
+    )
     from texlate.latex import parse_file, reconstruct
     from texlate.latex.placeholder import CHUNK_RX, PH_RX
-    from texlate.textutil import DOCCLASS_DECL_RX, mask_tex
 
 _LEAF_EXPORTS: dict[str, tuple[str, ...]] = {
     "base": (
@@ -203,9 +206,9 @@ _MODULE_ATTRS = {
 }
 _TEXLATE_EXPORTS = {
     "CHUNK_RX": "texlate.latex.placeholder",
-    "DOCCLASS_DECL_RX": "texlate.textutil",
+    "DOCCLASS_DECL_RX": "texlate.core.texscan",
     "PH_RX": "texlate.latex.placeholder",
-    "mask_tex": "texlate.textutil",
+    "mask_tex": "texlate.core.texscan",
     "parse_file": "texlate.latex",
     "reconstruct": "texlate.latex",
 }

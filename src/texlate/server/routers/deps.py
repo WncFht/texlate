@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
 
+from texlate.core.config import ENV_TRANSLATOR, env_str
 from texlate.pipecore import front_matter_of
 from texlate.server.channels import routed_auth
 from texlate.server.http import _api_error
@@ -31,8 +32,6 @@ from texlate.server.settings import (
 )
 from texlate.server.store import new_task_id, valid_task_id
 from texlate.server.worker import Secrets, artifact_urls, cache_key_for
-from texlate.textutil import env_str
-from texlate.textutil.osutil import ENV_TRANSLATOR
 
 if TYPE_CHECKING:
     from pathlib import Path

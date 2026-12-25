@@ -10,7 +10,10 @@ from __future__ import annotations
 import re
 
 from texlate.compile.fixloop.builtins.slotrev.lex import _ARGB
-from texlate.textutil import CMD_BOUNDARY, live_tex
+from texlate.core.texscan import (
+    CMD_BOUNDARY,
+    live_tex,
+)
 
 __all__ = [
     "_HOLDER_CAP",

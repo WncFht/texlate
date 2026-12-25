@@ -36,7 +36,7 @@ from specs.parsebench.topology import (
     paper_tags,
     rglob_tex,
 )
-from texlate.textutil import decode_tex
+from texlate.core.encoding import decode_tex
 
 TIMEOUT_S = 30
 

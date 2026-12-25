@@ -8,6 +8,11 @@ from bisect import (
 )
 from typing import TYPE_CHECKING, cast
 
+from texlate.core.texscan import (
+    DEAD_ENVS,
+    dead_end_anchored,
+    dead_env_end,
+)
 from texlate.latex.model import (
     PhType,
     ScanWarning,
@@ -21,11 +26,6 @@ from texlate.latex.tables import (
     PAIR_BLOCK_CMDS,
     VERBATIM_ENVS,
     looks_like_colspec,
-)
-from texlate.textutil import (
-    DEAD_ENVS,
-    dead_end_anchored,
-    dead_env_end,
 )
 
 from ._common import (

@@ -16,11 +16,12 @@ if TYPE_CHECKING:
 
     from texlate.latex.model import ScanResult
 
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import _tar_disguised
 from texlate.latex.gullet import Gullet
 from texlate.latex.prose import file_has_prose
 from texlate.latex.segmenter import parse_tex as _parse_tex
 from texlate.latex.segmenter import scan_tex
-from texlate.textutil import _tar_disguised, decode_tex
 
 
 def parse_tex(tex: str, *, front_matter: frozenset[str] = frozenset()) -> ScanResult:

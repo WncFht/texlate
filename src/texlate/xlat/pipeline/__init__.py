@@ -45,8 +45,8 @@ from typing import TYPE_CHECKING
 # 向上 import 本包）；转口保持 ``from texlate.xlat.pipeline import ChunkIn``
 # 钉点面守恒（repair/e2e/worker/tests）。``JSON_FENCE_RX`` 同——
 # ``_strip_json_fence`` 出叶 ``pipeline.translator`` 后名仍挂本面。
-from texlate.chunk import ChunkIn
-from texlate.textutil import JSON_FENCE_RX
+from texlate.core.models import ChunkIn
+from texlate.core.nets import JSON_FENCE_RX
 from texlate.xlat import placeholders, prompts
 from texlate.xlat.intercept import (
     _INTERCEPT_NETS,

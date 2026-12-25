@@ -37,6 +37,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from texlate.compile.engine import DEFAULT_TIMEOUT, ENGINE_NAMES
+from texlate.core.config import (
+    ENV_MODE,
+    ENV_SHARE_DIR,
+    env_raw,
+    env_str,
+)
+from texlate.core.fs import atomic_json, data_root
 from texlate.server.auth import (  # noqa: F401 -- auth 关切出叶，属性面守恒
     _SALT_LOCK,
     BYOK_FIELDS,
@@ -65,12 +72,6 @@ from texlate.server.validate import (  # noqa: F401 -- 边界校验出叶
     validate_model,
 )
 from texlate.share import cache_scope  # noqa: F401 -- 寻址键政策出叶（单源在 share）
-from texlate.textutil import data_root, env_raw, env_str
-from texlate.textutil.osutil import (
-    ENV_MODE,
-    ENV_SHARE_DIR,
-)
-from texlate.xlat.state import atomic_json
 
 log = logging.getLogger(__name__)
 

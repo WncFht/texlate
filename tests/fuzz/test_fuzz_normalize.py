@@ -54,7 +54,10 @@ from texlate.compile.transcode import (
     INTERMEDIATE_SUFFIXES,
     PS_GRAPHIC_SUFFIXES,
 )
-from texlate.textutil import decode_tex, sniff_tex_encoding
+from texlate.core.encoding import (
+    decode_tex,
+    sniff_tex_encoding,
+)
 
 if TYPE_CHECKING:
     import random

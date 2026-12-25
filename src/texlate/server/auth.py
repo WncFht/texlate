@@ -23,13 +23,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+from texlate.core.config import (
+    ENV_BASE_URL,
+    ENV_DIALECT,
+    ENV_MODEL,
+    env_raw,
+)
 from texlate.server.validate import (
     validate_base_url,
     validate_dialect,
     validate_model,
 )
-from texlate.textutil import env_raw
-from texlate.textutil.osutil import ENV_BASE_URL, ENV_DIALECT, ENV_MODEL
 from texlate.xlat.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,

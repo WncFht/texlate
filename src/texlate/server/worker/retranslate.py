@@ -18,14 +18,18 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.judge import judge
+from texlate.core.config import (
+    ENV_NO_SEQ_MARKS,
+    env_flag,
+    opt_switch,
+    translator_mode,
+)
 from texlate.repair import (
     _resplice,
     _slot_diffs,
     split_cid,
 )
 from texlate.server.settings import scrub
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import ENV_NO_SEQ_MARKS, opt_switch, translator_mode
 
 from ._common import (
     TaskCtx,

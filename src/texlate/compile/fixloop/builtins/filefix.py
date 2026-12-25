@@ -24,7 +24,8 @@ from texlate.compile.fixloop.builtins.common import (
     _safe_rel,
     _wdir_project_files,
 )
-from texlate.textutil import mask_tex, safe_is_file
+from texlate.core.fs import safe_is_file
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

@@ -11,7 +11,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from texlate.chunk import ChunkIn
+from texlate.core.models import ChunkIn
 from texlate.xlat import placeholders
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
 from texlate.xlat.batch import batch_member_overhead, pack_batches, split_long_chunk

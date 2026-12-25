@@ -18,8 +18,11 @@ if TYPE_CHECKING:
 
 from texlate.compile.deps import compiled_dependencies
 from texlate.compile.loginfo import LogInfo
-from texlate.texlog import DRIVER_FATAL_RE, driver_fatal_line
-from texlate.textutil import safe_resolve
+from texlate.core.fs import safe_resolve
+from texlate.core.texlog import (
+    DRIVER_FATAL_RE,
+    driver_fatal_line,
+)
 
 DEFAULT_TIMEOUT = 240.0  # docs/spec/compile.md
 

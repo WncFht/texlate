@@ -10,6 +10,7 @@ from __future__ import annotations
 import zipfile
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.fs import atomic_json
 from texlate.repair import (
     embed_tounicode_quiet,
 )
@@ -24,7 +25,6 @@ from texlate.server.worker._common import (
 from texlate.server.worker.html import (
     _dual_chunk_row,
 )
-from texlate.xlat.state import atomic_json
 
 if TYPE_CHECKING:
     from pathlib import Path

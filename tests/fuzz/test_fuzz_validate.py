@@ -32,7 +32,7 @@ from collections import Counter
 import pytest
 from _fuzzkit import fuzz_rng, soup_join
 
-from texlate.textutil import (
+from texlate.core.nets import (
     bare_cs_net,
     dangerous_cs_net,
     name_list_prose,

@@ -12,7 +12,7 @@ import re
 from typing import Final
 
 from texlate.compile.mask import apply_edits, group_end, visible_tex
-from texlate.textutil import BEGIN_DOC_RX
+from texlate.core.texscan import BEGIN_DOC_RX
 
 
 # ---------------------------------------------------------------- 1. comment 环境行尾

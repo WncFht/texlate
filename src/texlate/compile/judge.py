@@ -31,18 +31,29 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
-from texlate.redlines import REDLINES_BY_ID, name_pattern
-from texlate.texlog import misschar_sweep_hits
-from texlate.textutil import CITE_FAMILY_RE, CJK_RX, CMD_BOUNDARY, live_tex
+from texlate.core.diagnostic import (
+    REDLINES_BY_ID,
+    name_pattern,
+)
+from texlate.core.sandbox import (
+    find_tool,
+    run_process,
+)
+from texlate.core.texlog import misschar_sweep_hits
+from texlate.core.texscan import (
+    CITE_FAMILY_RE,
+    CMD_BOUNDARY,
+    live_tex,
+)
+from texlate.core.text import CJK_RX
 
 from .engine import CompRes, _driver_fatal, classify_error
-from .sandbox import find_tool, run_process
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from texlate.redlines import LayerSpec
+    from texlate.core.diagnostic import LayerSpec
 
 #: `!` 错误容忍上限（docs/spec/compile.md）。
 CLEAN_ERR_MAX = 3

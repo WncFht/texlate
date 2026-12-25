@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from texlate.compile.fixloop.ruleset import RulesetError, load_ruleset
+from texlate.core.texlog import log_text_of
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
     _Expander,
     translation_tokens,
 )
-from texlate.texlog import log_text_of
 from texlate.validate import logattr
 
 if TYPE_CHECKING:

@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     from typing import Final
 
     from texlate.compile.loginfo import LogInfo
-    from texlate.compile.proc import run_process
     from texlate.compile.toolchain import find_tool
+    from texlate.core.sandbox import run_process
 
     class _EngNS:
         """``_eng`` 静态面——锚位真签名经 staticmethod 别名钉入。
@@ -50,10 +50,12 @@ from texlate.compile.engine._xelatex.install import _XelatexInstall
 from texlate.compile.engine._xelatex.probe import _XelatexProbe
 from texlate.compile.engine._xelatex.runenv import _XelatexEnv
 from texlate.compile.loginfo import parse_log
-from texlate.compile.sandbox import _apply_sandbox, _rc_to_signal
-from texlate.texlog import log_text_of
-from texlate.textutil import env_raw
-from texlate.textutil.osutil import ENV_TLNET
+from texlate.core.config import ENV_TLNET, env_raw
+from texlate.core.sandbox import (
+    _apply_sandbox,
+    _rc_to_signal,
+)
+from texlate.core.texlog import log_text_of
 
 MAX_PASSES = 2
 

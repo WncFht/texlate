@@ -33,6 +33,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from texlate import __version__
+from texlate.core.config import ENV_COMPILE_TIMEOUT
 from texlate.server.channels import ChannelStore
 from texlate.server.events import EventBus
 from texlate.server.http import (
@@ -76,7 +77,6 @@ from texlate.server.worker import (
     TaskRunner,
     _env_timeout,
 )
-from texlate.textutil.osutil import ENV_COMPILE_TIMEOUT
 from texlate.xlat.client import LOOPBACK_HOSTS
 
 if TYPE_CHECKING:

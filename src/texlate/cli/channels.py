@@ -53,7 +53,7 @@ def _find(channels: list[dict[str, Any]], cid: str) -> dict[str, Any] | None:
 
 def _cred_text(c: dict[str, Any]) -> str:
     """凭据三态展示行：inline > env 名态 > 无。"""
-    from texlate.textutil import env_raw  # noqa: PLC0415
+    from texlate.core.config import env_raw  # noqa: PLC0415
 
     if c.get("api_key"):
         return "Key 已存"

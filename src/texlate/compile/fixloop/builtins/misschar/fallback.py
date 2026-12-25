@@ -23,8 +23,9 @@ from texlate.compile.fixloop.builtins.common import (
     _mc_seen,
     _mc_table,
 )
+from texlate.core.nets import cs_events_spans
+from texlate.core.texscan import mask_tex
 from texlate.latex.tables import MATH_ENVS
-from texlate.textutil import cs_events_spans, mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

@@ -37,7 +37,7 @@ import importlib
 import sys
 from typing import TYPE_CHECKING
 
-from texlate.textutil.osutil import (
+from texlate.core.config import (
     ENV_ENV_JUDGE,
     ENV_NO_LOGFIX,
     ENV_NO_SEQ_MARKS,

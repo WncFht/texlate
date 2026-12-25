@@ -26,7 +26,7 @@ from texlate.compile.fixloop.builtins.layoutfix.core import (
     _max_overfull_pt,
     _span_marks,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

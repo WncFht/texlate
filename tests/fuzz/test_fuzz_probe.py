@@ -48,7 +48,7 @@ from texlate.compile.probe import (
     deps_diff,
     target_probe,
 )
-from texlate.textutil import decode_tex
+from texlate.core.encoding import decode_tex
 
 if TYPE_CHECKING:
     import random

@@ -99,14 +99,17 @@ from texlate.compile.latex209 import (
 from texlate.compile.latex209 import main as latex209_main
 from texlate.compile.loginfo import classify_error, parse_log
 from texlate.compile.mask import visible_tex
-from texlate.redlines import (
+from texlate.core.diagnostic import (
     LOGATTR_REDLINE_CLASSES,
     REDLINES,
     REDLINES_BY_ID,
     LayerSpec,
     name_pattern,
 )
-from texlate.textutil import DOCSTYLE_DECL_RX, DOCSTYLE_RX
+from texlate.core.texscan import (
+    DOCSTYLE_DECL_RX,
+    DOCSTYLE_RX,
+)
 from texlate.validate import logattr
 
 if TYPE_CHECKING:

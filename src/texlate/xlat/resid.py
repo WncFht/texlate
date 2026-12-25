@@ -52,9 +52,7 @@ import dataclasses
 import re
 from typing import TYPE_CHECKING, Final
 
-from texlate.latex.tables import MATH_ENVS
-from texlate.textutil import CJK_RX, mask_tex
-from texlate.textutil.nets import (
+from texlate.core.nets import (
     _RESID_EN_MIN_LATIN,
     _RESID_EN_MIN_WORDS,
     _RESID_EN_WORD_RX,
@@ -62,6 +60,9 @@ from texlate.textutil.nets import (
     _keep_verbatim_run,
     _tech_run,
 )
+from texlate.core.texscan import mask_tex
+from texlate.core.text import CJK_RX
+from texlate.latex.tables import MATH_ENVS
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:

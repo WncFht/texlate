@@ -21,8 +21,8 @@ from bisect import bisect_right
 from collections import Counter
 from typing import Final
 
-from .cjk import CJK_RX
-from .mask import mask_comments
+from texlate.core.texscan import mask_comments
+from texlate.core.text import CJK_RX
 
 #: LLM JSON 应答的 ```json fence 剥皮——response_format 在 3003 网关被静默
 #: 忽略，模型按习惯包 fence 是常态；剥一层再 json.loads 才算尽力。

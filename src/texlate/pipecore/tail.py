@@ -20,9 +20,9 @@ from typing import TYPE_CHECKING, Any
 from texlate.compile.engine import engine_for
 from texlate.compile.judge import judge
 from texlate.compile.probe import target_probe
+from texlate.core.texlog import log_text_of
 from texlate.pipecore.state import NULL_SINK
 from texlate.repair import merge_flags, run_precheck
-from texlate.texlog import log_text_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

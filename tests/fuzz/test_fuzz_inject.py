@@ -99,7 +99,7 @@ from texlate.compile.inject import (
     relax_float_specs,
 )
 from texlate.compile.mask import visible_tex
-from texlate.textutil import BEGIN_DOC_RX
+from texlate.core.texscan import BEGIN_DOC_RX
 
 # ---------------------------------------------------------------- oracle
 

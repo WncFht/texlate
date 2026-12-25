@@ -23,7 +23,7 @@ from texlate.compile.fixloop.builtins.misschar.fallback import (
     _inject_fallback_lines,
     _math_guard_spans,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine.ctx import LoopCtx

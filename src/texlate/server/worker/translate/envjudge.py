@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.config import env_flag
 from texlate.repair import ENV_ENV_JUDGE, env_judge_all, unknown_env_of
 from texlate.server.worker._common import (
     _tgt_lang,
@@ -17,7 +18,6 @@ from texlate.server.worker._common import (
     opt_bool,
 )
 from texlate.server.worker.share import _share_sourced
-from texlate.textutil import env_flag
 from texlate.xlat.pipeline import PipelineConfig, XlatPipeline
 
 if TYPE_CHECKING:

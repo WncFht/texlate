@@ -12,7 +12,7 @@ import re
 import threading
 from typing import TYPE_CHECKING, Protocol
 
-from texlate.textutil import JSON_FENCE_RX
+from texlate.core.nets import JSON_FENCE_RX
 from texlate.xlat.client import (
     ChatClient,
     ChatError,

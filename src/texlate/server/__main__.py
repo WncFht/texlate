@@ -9,7 +9,11 @@ import argparse
 import sys
 from pathlib import Path
 
-from texlate.textutil import DEFAULT_BIND_HOST, DEFAULT_BIND_PORT, set_data_dir
+from texlate.core.config import (
+    DEFAULT_BIND_HOST,
+    DEFAULT_BIND_PORT,
+)
+from texlate.core.fs import set_data_dir
 
 #: TCP 端口上限
 _PORT_MAX = 65535
@@ -44,7 +48,7 @@ def main() -> None:
 
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
-    from texlate.logsetup import configure_server_logging  # noqa: PLC0415
+    from texlate.core.logging import configure_server_logging  # noqa: PLC0415
     from texlate.server.app import _exposed_bind_warning, create_app  # noqa: PLC0415
     from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415
 

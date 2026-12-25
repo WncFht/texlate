@@ -20,10 +20,14 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Container, Iterator
 
-    from texlate.textutil import EncodingVerdict
+    from texlate.core.encoding import EncodingVerdict
 
-from texlate.texlog import PS_GRAPHIC_EXTS
-from texlate.textutil import _tar_disguised, decode_tex, decode_tex_with
+from texlate.core.encoding import (
+    decode_tex,
+    decode_tex_with,
+)
+from texlate.core.fs import _tar_disguised
+from texlate.core.texlog import PS_GRAPHIC_EXTS
 
 from .mask import TEX_SOURCE_SUFFIXES
 

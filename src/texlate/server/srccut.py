@@ -28,7 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from texlate.textutil import PH_RX, decode_tex
+from texlate.core.encoding import decode_tex
+from texlate.core.nets import PH_RX
 from texlate.xlat.batch import sentence_ends
 
 #: 请求面硬帽（实现文档 §后端改动 + §风险 9）

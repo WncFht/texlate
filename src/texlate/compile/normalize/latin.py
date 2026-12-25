@@ -18,7 +18,10 @@ from texlate.compile.mask import (
     visible_tex,
 )
 from texlate.compile.transcode import _iter_files, _read_tex
-from texlate.textutil import BEGIN_DOC_RX, DOCCLASS_OPTS_RX
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    DOCCLASS_OPTS_RX,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path

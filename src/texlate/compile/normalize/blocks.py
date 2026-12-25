@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from texlate.compile._docseams import _splice_after_seams, find_docclass_ends
 from texlate.compile.mask import visible_tex
-from texlate.textutil import SUBDOC_CHILD_RX, iter_depth0
+from texlate.core.texscan import (
+    SUBDOC_CHILD_RX,
+    iter_depth0,
+)
 
 # ---------------------------------------------------------------- 兼容前导块
 # 注入缝三档（docs/spec/compile.md）：包钩/类选项/字体 shim → 文件顶前置

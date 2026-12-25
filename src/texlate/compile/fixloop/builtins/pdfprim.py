@@ -18,7 +18,7 @@ from texlate.compile.fixloop.builtins.common import (
     _AT_LETTER_PRE,
     PDFTEX_PRIMS,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

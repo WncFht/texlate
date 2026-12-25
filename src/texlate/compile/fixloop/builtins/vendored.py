@@ -13,7 +13,6 @@ import shutil
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from texlate.arxiv.locate import safe_rel
 from texlate.compile.fixloop.builtins.common import (
     _FINGERPRINT_RE,
     _LEGACY_INJECTED_HEADS,
@@ -26,7 +25,7 @@ from texlate.compile.fixloop.builtins.common import (
     _read_utf8,
     _resolve_site,
 )
-from texlate.textutil import safe_is_file
+from texlate.core.fs import safe_is_file, safe_rel
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

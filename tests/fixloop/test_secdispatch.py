@@ -15,7 +15,7 @@ from _fixloopkit import MockEngine, MockRes, make_proj, mini_rs
 from texlate.compile.fixloop import fixloop, load_ruleset
 from texlate.compile.fixloop.ruleset import Ruleset
 from texlate.compile.logparse import Taxonomy, parse_text
-from texlate.texlog import CTX_LINES
+from texlate.core.texlog import CTX_LINES
 
 _TAX = [
     {

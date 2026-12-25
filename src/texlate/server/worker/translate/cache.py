@@ -10,10 +10,10 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.config import translator_mode
 from texlate.server.settings import cache_scope
 from texlate.server.worker import seams
 from texlate.server.worker._common import SegmentCache, opt_bool
-from texlate.textutil.osutil import translator_mode
 from texlate.xlat.prompts import PROMPT_VERSION
 
 if TYPE_CHECKING:

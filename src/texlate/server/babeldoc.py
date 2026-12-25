@@ -40,9 +40,13 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.config import (
+    ENV_BABELDOC_TIMEOUT,
+    env_float,
+    filtered_env,
+)
+from texlate.core.text import is_cjk_cp
 from texlate.server.settings import TARGET_LANGS
-from texlate.textutil import env_float, filtered_env, is_cjk_cp
-from texlate.textutil.osutil import ENV_BABELDOC_TIMEOUT
 from texlate.xlat.client import normalize_base_url, redact
 
 if TYPE_CHECKING:

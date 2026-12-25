@@ -16,8 +16,8 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from texlate.textutil import env_raw
-from texlate.textutil.osutil import ENV_SPA_DIR as SPA_DIR_ENV
+from texlate.core.config import ENV_SPA_DIR as SPA_DIR_ENV
+from texlate.core.config import env_raw
 
 if TYPE_CHECKING:
     from fastapi import FastAPI

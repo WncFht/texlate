@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import texlate.compile.logparse as clp
 from texlate.compile.loginfo import parse_log as eng_parse_log
-from texlate.texlog import (
+from texlate.core.texlog import (
     iter_log_events,
     match_error_line,
     patch_graphic_top,

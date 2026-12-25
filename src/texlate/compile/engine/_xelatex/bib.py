@@ -18,8 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Final
 
-    from texlate.compile.proc import run_process
     from texlate.compile.toolchain import find_tool
+    from texlate.core.sandbox import run_process
 
     class _EngNS:
         """``_eng`` 静态面——锚位真签名经 staticmethod 别名钉入。
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 else:
     import texlate.compile.engine as _eng
 
-from texlate.compile.sandbox import _apply_sandbox
+from texlate.core.sandbox import _apply_sandbox
 
 log = logging.getLogger("texlate.compile.engine._xelatex")
 

@@ -50,7 +50,7 @@ from specs._layoutqc.thresh import (
     UNTRANSLATED_CJK_MAX,
     UNTRANSLATED_LINES_MIN,
 )
-from texlate.textutil import _keep_verbatim_run
+from texlate.core.nets import _keep_verbatim_run
 
 
 def _refs_cut(lines: list[str]) -> int:

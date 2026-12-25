@@ -18,17 +18,19 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from texlate.textutil import (
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import (
+    _tar_disguised,
+    safe_is_file,
+    safe_resolve,
+)
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DECL_TAIL,
     INPUT_BARE_RX,
     INPUT_BRACED_RX,
-    _tar_disguised,
     clean_decl_name,
     dead_tail_view,
-    decode_tex,
-    safe_is_file,
-    safe_resolve,
 )
 
 from .engine import (

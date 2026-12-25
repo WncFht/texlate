@@ -20,7 +20,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from texlate.compile import patchseams
-from texlate.textutil import DECL_TAIL, decode_tex, decode_tex_with
+from texlate.core.encoding import (
+    decode_tex,
+    decode_tex_with,
+)
+from texlate.core.texscan import DECL_TAIL
 
 from .mask import TEX_SOURCE_SUFFIXES, visible_tex
 from .transcode import _iter_files

@@ -16,7 +16,7 @@ from texlate.xlat.pipeline.types import PAPER_CTX_MAX_CHARS, ChunkResult
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:
-    from texlate.chunk import ChunkIn
+    from texlate.core.models import ChunkIn
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline.types import PipelineConfig
 

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any, TypeVar
 
+    from texlate.core.config import env_flag, translator_mode
     from texlate.pipecore import auto_glossary_fn
     from texlate.repair import (
         ENV_ENV_JUDGE,
@@ -53,8 +54,6 @@ if TYPE_CHECKING:
         chunk_error_code,
         opt_bool,
     )
-    from texlate.textutil import env_flag
-    from texlate.textutil.osutil import translator_mode
     from texlate.validate.rules import pair_feedback
     from texlate.xlat.client import (
         DEFAULT_MODEL,
@@ -160,12 +159,12 @@ _TEXLATE_EXPORTS = {
     "cache_scope": "texlate.server.settings",
     "chunk_db_id": "texlate.server.worker._common",
     "chunk_error_code": "texlate.server.worker._common",
-    "env_flag": "texlate.textutil",
+    "env_flag": "texlate.core.config",
     "env_judge_all": "texlate.repair",
     "opt_bool": "texlate.server.worker._common",
     "pair_feedback": "texlate.validate.rules",
     "resolve_glossary_path": "texlate.repair",
-    "translator_mode": "texlate.textutil.osutil",
+    "translator_mode": "texlate.core.config",
     "unknown_env_of": "texlate.repair",
     "validate_model": "texlate.server.settings",
 }

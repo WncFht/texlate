@@ -13,6 +13,7 @@ import typer
 
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.cli._common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
+from texlate.core.fs import data_root
 from texlate.share import (
     KEY_PART_FIELDS,
     ShareError,
@@ -23,7 +24,6 @@ from texlate.share import (
     share_manifest,
     unpack_share,
 )
-from texlate.textutil import data_root
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

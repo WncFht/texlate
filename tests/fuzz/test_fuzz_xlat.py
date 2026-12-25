@@ -64,7 +64,7 @@ from _fuzzkit import (
     strip_feedback_reply,
 )
 
-from texlate.textutil import residual_en_net
+from texlate.core.nets import residual_en_net
 from texlate.validate.rules import validate_pair
 from texlate.xlat import batch as xb
 from texlate.xlat import placeholders as ph

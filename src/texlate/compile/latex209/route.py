@@ -18,7 +18,8 @@ from texlate.compile.latex209.tables import (
     _PKG_OPTS,
 )
 from texlate.compile.mask import visible_tex
-from texlate.textutil import _tar_disguised, decode_tex
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import _tar_disguised
 
 if TYPE_CHECKING:
     from pathlib import Path

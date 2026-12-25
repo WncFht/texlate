@@ -13,7 +13,10 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop.builtins.common import _safe_rel
-from texlate.textutil import _TAR_HEADER_LEN, _tar_header_ok
+from texlate.core.fs import (
+    _TAR_HEADER_LEN,
+    _tar_header_ok,
+)
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

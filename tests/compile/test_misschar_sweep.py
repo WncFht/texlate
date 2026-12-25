@@ -15,8 +15,8 @@ from conftest import make_comp_res
 
 from texlate.compile.judge import count_missing_chars, judge
 from texlate.compile.loginfo import parse_log as eng_parse_log
-from texlate.redlines import REDLINES_BY_ID
-from texlate.texlog import misschar_sweep_hits
+from texlate.core.diagnostic import REDLINES_BY_ID
+from texlate.core.texlog import misschar_sweep_hits
 
 _FONT = "[lmroman10-regular]:mapping=tex-text;"
 _C0_END = 0x20  # C0 上界——标记域 U+0000–001F + U+007F

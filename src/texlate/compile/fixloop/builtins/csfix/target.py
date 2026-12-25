@@ -20,7 +20,7 @@ from texlate.compile.fixloop.builtins.csfix.alloc import (
     _inject_before_docclass,
 )
 from texlate.compile.fixloop.builtins.csfix.table import _CS_FIX_TABLE
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

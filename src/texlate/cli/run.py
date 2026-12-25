@@ -21,10 +21,12 @@ from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, _is_dir, app
 from texlate.cli._output import CliSink, console, status
 from texlate.cli.fetch import _acquire, _echo_acquire
 from texlate.cli.thin import _thin_run
-from texlate.logsetup import configure_logging, level_from_flags
+from texlate.core.config import ENV_OFFLINE, env_flag
+from texlate.core.logging import (
+    configure_logging,
+    level_from_flags,
+)
 from texlate.pipecore import FRONT_MATTER_NAMES, NULL_SINK
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import ENV_OFFLINE
 from texlate.xlat.client import API_DIALECTS
 
 

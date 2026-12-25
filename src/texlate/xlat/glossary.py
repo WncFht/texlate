@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING
 
 import yaml
 
-from texlate.textutil import data_root, safe_is_file, safe_resolve
+from texlate.core.fs import (
+    data_root,
+    safe_is_file,
+    safe_resolve,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping

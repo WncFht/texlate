@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.logsetup import (
+from texlate.core.logging import (
     _MANAGED_ATTR,
     ENV_LOG,
     ENV_LOG_FILE,

@@ -11,7 +11,7 @@ grp 后真 ``}`` 错配收 grp, def 组残留 → 其后 ``\if`` 误判 def-open
 不占预算 (test_let_bracename_operand_consumed 钉案)。
 """
 
-from texlate.textutil import scan_ifs
+from texlate.core.texscan import scan_ifs
 
 
 def test_escaped_brace_not_group() -> None:

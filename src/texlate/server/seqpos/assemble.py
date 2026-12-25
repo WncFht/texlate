@@ -16,6 +16,7 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from texlate.core.fs import atomic_json
 from texlate.server.seqpos.docorder import _doc_order
 from texlate.server.seqpos.match import (
     _CITE_GAP,
@@ -36,7 +37,6 @@ from texlate.server.seqpos.stream import (
     _norm_chars,
     _tex_strip,
 )
-from texlate.xlat.state import atomic_json
 
 if TYPE_CHECKING:
     from pathlib import Path

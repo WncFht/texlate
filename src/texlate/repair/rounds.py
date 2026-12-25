@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from texlate.compile.inject import InjectRejectError, prepare_chinese
 from texlate.compile.judge import paired_slot_diff
+from texlate.core.config import ENV_NO_SEQ_MARKS, env_flag
 from texlate.latex.reconstruct import (
     reconstruct,
     seq_mark_issues,
@@ -22,8 +23,6 @@ from texlate.latex.reconstruct import (
 )
 from texlate.repair.attr import _attr_localize
 from texlate.repair.runstate import split_cid
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import ENV_NO_SEQ_MARKS
 
 if TYPE_CHECKING:
     from collections.abc import Callable

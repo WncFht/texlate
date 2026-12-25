@@ -72,6 +72,7 @@ from texlate.compile.inject import (
     prepare_chinese,
 )
 from texlate.compile.normalize import normalize_project
+from texlate.core.config import env_flag
 from texlate.e2e import base_condition, pipe_condition
 from texlate.latex.placeholder import PH_RX
 from texlate.pipecore import (
@@ -88,7 +89,6 @@ from texlate.pipecore import (
     scan_tree as _scan_tree,
 )
 from texlate.repair import embed_tounicode_quiet
-from texlate.textutil import env_flag
 from texlate.validate.rules import validate_pair
 
 if TYPE_CHECKING:

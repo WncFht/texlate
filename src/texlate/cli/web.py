@@ -12,7 +12,11 @@ from typing import IO, Annotated
 import typer
 
 from texlate.cli._common import _CLI_PATH, app
-from texlate.textutil import DEFAULT_BIND_HOST, DEFAULT_BIND_PORT, set_data_dir
+from texlate.core.config import (
+    DEFAULT_BIND_HOST,
+    DEFAULT_BIND_PORT,
+)
+from texlate.core.fs import set_data_dir
 
 
 def _connect_url(host: str, port: int) -> str:
@@ -128,7 +132,7 @@ def web(
     warning = _exposed_bind_warning(host)
     if warning is not None:
         typer.echo(warning, err=True)
-    from texlate.logsetup import configure_server_logging  # noqa: PLC0415
+    from texlate.core.logging import configure_server_logging  # noqa: PLC0415
 
     # try 只罩日志装/建 app——uvicorn 起服 bind 失败是自打日志 +
     # ``SystemExit(1)`` 自退路径，不抛 OSError（原 except 永远捕不到）

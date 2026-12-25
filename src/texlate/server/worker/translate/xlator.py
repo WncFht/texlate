@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.config import translator_mode
 from texlate.server.channels import (
     ChannelStore,
     cooldowns,
@@ -28,7 +29,6 @@ from texlate.server.worker._common import (
     _PerCallTranslator,
     opt_bool,
 )
-from texlate.textutil.osutil import translator_mode
 from texlate.xlat.client import (
     DEFAULT_MODEL,
     AuthError,

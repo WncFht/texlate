@@ -10,6 +10,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from texlate.core.encoding import decode_tex
 from texlate.latex.flatten import (
     extract_tag_region,
     read_input_blob,
@@ -20,9 +21,6 @@ from texlate.latex.tables import (
     FILENAME_CHARS,
     MAX_INPUTS,
     strip_fname_quotes,
-)
-from texlate.textutil import (
-    decode_tex,
 )
 
 from .entries import (

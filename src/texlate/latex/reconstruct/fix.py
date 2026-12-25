@@ -13,8 +13,10 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from texlate.core.nets import needs_seam_space
+from texlate.core.texscan import mask_tex
+from texlate.core.text import CJK_RANGES
 from texlate.latex.placeholder import PH_RX
-from texlate.textutil import CJK_RANGES, mask_tex, needs_seam_space
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult, Span

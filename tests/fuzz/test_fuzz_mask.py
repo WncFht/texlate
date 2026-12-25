@@ -73,7 +73,12 @@ from texlate.compile.mask import (
     visible_tex,
     without_comments,
 )
-from texlate.textutil import DEAD_ENVS, VERBATIM_ENVS, mask_comments, mask_tex
+from texlate.core.texscan import (
+    DEAD_ENVS,
+    VERBATIM_ENVS,
+    mask_comments,
+    mask_tex,
+)
 
 if TYPE_CHECKING:
     import random

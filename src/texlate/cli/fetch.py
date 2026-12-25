@@ -17,8 +17,7 @@ from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.fetch import AcquireResult, AcquireStatus, acquire_source
 from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, app
 from texlate.cli._output import status
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import ENV_OFFLINE
+from texlate.core.config import ENV_OFFLINE, env_flag
 
 
 @app.command()

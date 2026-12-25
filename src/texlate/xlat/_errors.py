@@ -15,7 +15,7 @@ import ssl
 
 import httpx
 
-from texlate.textutil.secrets import SECRET_PATTERNS as _SECRET_PATTERNS
+from texlate.core.text import SECRET_PATTERNS as _SECRET_PATTERNS
 
 # ---------------------------------------------------------------- 常量
 

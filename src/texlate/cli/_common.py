@@ -9,8 +9,11 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from typer.models import TyperPath
 
-from texlate.textutil import safe_is_dir, safe_is_file
-from texlate.textutil.osutil import cache_root
+from texlate.core.fs import (
+    cache_root,
+    safe_is_dir,
+    safe_is_file,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -95,7 +98,10 @@ def _main(
     不受影响）；``run`` 另有子命令位同名旗标（写子命令后）覆盖本层。
     """
     from texlate.cli._output import console as _cli_console  # noqa: PLC0415
-    from texlate.logsetup import configure_logging, level_from_flags  # noqa: PLC0415
+    from texlate.core.logging import (  # noqa: PLC0415
+        configure_logging,
+        level_from_flags,
+    )
 
     # 级别决议序「旗标 > ``TEXLATE_LOG`` env > 缺省」：无旗标必须传
     # ``None`` 让 ``_resolve_level`` 落到 env——恒传 int 会把 env 判死

@@ -32,15 +32,17 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from texlate.textutil import (
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import (
+    _tar_disguised,
+    safe_resolve,
+)
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     INPUT_BARE_RX,
     INPUT_BRACED_RX,
-    _tar_disguised,
     clean_decl_name,
-    decode_tex,
     iter_depth0,
-    safe_resolve,
 )
 
 from ._docseams import _splice_after_seams, _splice_before_document, find_docclass_ends

@@ -14,6 +14,7 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.fs import atomic_json
 from texlate.pipecore import (
     DB_TO_PIPE as _DB_TO_PIPE,
 )
@@ -23,7 +24,7 @@ from texlate.pipecore import (
 from texlate.pipecore import (
     delivered_db,
 )
-from texlate.xlat.state import ChunkRecord, StateStore, atomic_json
+from texlate.xlat.state import ChunkRecord, StateStore
 
 if TYPE_CHECKING:
     from pathlib import Path

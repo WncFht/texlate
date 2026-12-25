@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from texlate.arxiv.fetch import normalize_arxiv_id
+from texlate.core.text import CJK_RX
 from texlate.server.settings import share_dir
 from texlate.server.store import row_json
 from texlate.share import (
@@ -21,7 +22,6 @@ from texlate.share import (
     share_manifest,
     unpack_share,
 )
-from texlate.textutil import CJK_RX
 from texlate.validate.rules import validate_pair
 
 from ._common import (

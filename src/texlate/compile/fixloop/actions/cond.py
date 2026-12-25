@@ -21,7 +21,7 @@ import regex
 from texlate.compile.fixloop import builtins
 from texlate.compile.fixloop.builtins.graphics import _PDF_SANITIZE_SKIP_DIRS
 from texlate.compile.fixloop.ruleset import _WHEN_ITEM_KEYS
-from texlate.texlog import is_project_file
+from texlate.core.texlog import is_project_file
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine import Engine, LoopCtx

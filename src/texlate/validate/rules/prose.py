@@ -13,7 +13,11 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
-from texlate.textutil import CJK_RX, name_list_prose, residual_en_net
+from texlate.core.nets import (
+    name_list_prose,
+    residual_en_net,
+)
+from texlate.core.text import CJK_RX
 from texlate.validate.rules.report import Issue, Severity
 
 if TYPE_CHECKING:

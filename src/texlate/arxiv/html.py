@@ -36,8 +36,14 @@ from typing import TYPE_CHECKING, Final
 from bs4 import BeautifulSoup, NavigableString, Tag
 from bs4.element import Comment, Declaration, Doctype, ProcessingInstruction
 
-from texlate.chunk import ChunkIn, normalize_kind
-from texlate.textutil import PH_RX, PhIssuer
+from texlate.core.models import (
+    ChunkIn,
+    normalize_kind,
+)
+from texlate.core.nets import (
+    PH_RX,
+    PhIssuer,
+)
 
 from .fetch import Fetcher, req_base_ver
 

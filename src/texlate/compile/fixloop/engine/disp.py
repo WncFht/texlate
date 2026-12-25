@@ -35,7 +35,8 @@ from texlate.compile.fixloop.builtins.common import _mc_parse_log
 from texlate.compile.fixloop.engine.wire import _setup_ctx, _wire_engine
 from texlate.compile.inject import find_main_tex as _inject_find_main_tex
 from texlate.compile.logparse import parse_log
-from texlate.textutil import DOCCLASS_RX, decode_tex
+from texlate.core.encoding import decode_tex
+from texlate.core.texscan import DOCCLASS_RX
 
 if TYPE_CHECKING:
     from collections.abc import Callable

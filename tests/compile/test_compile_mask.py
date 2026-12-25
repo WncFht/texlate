@@ -6,7 +6,11 @@ from texlate.compile.mask import (
     visible_tex,
     without_comments,
 )
-from texlate.textutil import decode_tex, mask_comments, mask_tex
+from texlate.core.encoding import decode_tex
+from texlate.core.texscan import (
+    mask_comments,
+    mask_tex,
+)
 
 
 def test_visible_tex_masks_line_comment() -> None:

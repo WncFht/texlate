@@ -113,7 +113,7 @@ if TYPE_CHECKING:
         env_sequence,
         parse_txlm,
     )
-    from texlate.textutil import VERBATIM_ENVS
+    from texlate.core.texscan import VERBATIM_ENVS
 
 _LEAF_EXPORTS: dict[str, tuple[str, ...]] = {
     "assemble": (
@@ -281,8 +281,8 @@ _EXTRA_BINDINGS = {
 }
 _TEXLATE_EXPORTS = {
     "_MARK_ENVS": "texlate.compile.marks",
-    "_keep_verbatim_run": "texlate.textutil",
-    "VERBATIM_ENVS": "texlate.textutil",
+    "_keep_verbatim_run": "texlate.core.nets",
+    "VERBATIM_ENVS": "texlate.core.texscan",
     "compare_marks": "texlate.compile.marks",
     "env_inventory": "texlate.compile.marks",
     "env_sequence": "texlate.compile.marks",

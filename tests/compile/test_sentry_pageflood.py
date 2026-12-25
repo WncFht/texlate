@@ -37,7 +37,11 @@ from texlate.compile.fixloop.ruleset import Ruleset
 from texlate.compile.judge import judge
 from texlate.compile.loginfo import LogInfo
 from texlate.compile.logparse import ErrReport, _is_runaway_output
-from texlate.compile.sandbox import _RunawaySentry, child_env, run_process
+from texlate.core.sandbox import (
+    _RunawaySentry,
+    child_env,
+    run_process,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path

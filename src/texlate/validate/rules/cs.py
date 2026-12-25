@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.textutil import (
+from texlate.core.nets import (
     MATH_CS,
     bare_cs_net,
     dangerous_cs_net,

@@ -21,7 +21,7 @@ from texlate.compile.fixloop.builtins.graphics import (
     _norm_graphic_name,
     _try_gs_redistill,
 )
-from texlate.textutil import safe_is_file
+from texlate.core.fs import safe_is_file
 
 if TYPE_CHECKING:
     from pathlib import Path

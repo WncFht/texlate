@@ -11,6 +11,11 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    DOCCLASS_RX,
+    mask_tex,
+)
 from texlate.latex.model import ArgSpec, PhType, Span
 from texlate.latex.tables import (
     ENV_MANDATORY_ARG,
@@ -18,7 +23,6 @@ from texlate.latex.tables import (
     PROTECTED_ENVS,
     VERBATIM_ENVS,
 )
-from texlate.textutil import BEGIN_DOC_RX, DOCCLASS_RX, mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Callable

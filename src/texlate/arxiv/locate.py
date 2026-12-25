@@ -27,12 +27,12 @@ from typing import Final
 
 from texlate.arxiv._texutil import TEX_EXT, strip_comments
 from texlate.arxiv.sniff import check_pdf_wrapper
-from texlate.textutil import (  # noqa: F401  # safe_rel 转口——词法单源已迁 textutil.osutil，钉点不破
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import safe_rel  # noqa: F401 -- 保持 locate.safe_rel 导出面
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     CMD_BOUNDARY,
     DOCCLASS_RX,
-    decode_tex,
-    safe_rel,
 )
 
 _FILENAME_PRIOR: Final = frozenset(

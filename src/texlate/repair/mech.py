@@ -49,12 +49,15 @@ from texlate.compile.fixloop.engine import (
     precheck_pass,  # noqa: F401 -- repair.precheck_pass 锚位（patchseams.__getattr__ 回指面）
 )
 from texlate.compile.judge import judge
-from texlate.texlog import log_text_of
-from texlate.textutil import safe_is_file, safe_resolve
-from texlate.textutil.osutil import (  # noqa: F401 -- env 名钉点回引（字面量单源在 osutil 注册表）
-    ENV_FIXLOOP_LLM,  # fixloop ``escalate_llm`` 钩开关——默认值两臂有意不同（e2e opt-in False / worker BYOK 默认 True，见 ``_llm_hook_pack``）
+from texlate.core.config import (  # noqa: F401 -- env 名钉点回引
+    ENV_FIXLOOP_LLM,
     ENV_NO_FIXLOOP,
 )
+from texlate.core.fs import (
+    safe_is_file,
+    safe_resolve,
+)
+from texlate.core.texlog import log_text_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence

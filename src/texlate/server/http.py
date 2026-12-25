@@ -31,8 +31,8 @@ except ModuleNotFoundError:  # pragma: no cover -- 旧式包名回落（同 star
     import multipart as _pymp  # type: ignore[no-redef]
 
 from texlate.compile.engine import ENGINE_NAMES
+from texlate.core.config import utc_now
 from texlate.server.settings import UPLOAD_CAP, server_mode
-from texlate.textutil import utc_now
 from texlate.xlat.client import LOOPBACK_HOSTS
 
 if TYPE_CHECKING:

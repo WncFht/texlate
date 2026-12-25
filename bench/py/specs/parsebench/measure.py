@@ -24,13 +24,13 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from specs._leak import LEAK_PATTERNS
+from texlate.core.encoding import decode_tex
 from texlate.latex import (
     flatten_inputs,
     parse_file,
     reconstruct,
     validate_result,
 )
-from texlate.textutil import decode_tex
 
 if TYPE_CHECKING:
     from pathlib import Path

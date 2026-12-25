@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import mk_chunk, run_pipeline
 
-from texlate.textutil import residual_en_net
+from texlate.core.nets import residual_en_net
 from texlate.validate.rules import Severity, validate_pair
 from texlate.xlat import pipeline as pl
 

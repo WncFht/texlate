@@ -40,11 +40,11 @@ from texlate.compile.transcode import (
     _record_verdict,
     _transcode_support_files,
 )
-from texlate.textutil import (
+from texlate.core.encoding import decode_tex_with
+from texlate.core.fs import _tar_disguised
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     SUBDOC_CHILD_RX,
-    _tar_disguised,
-    decode_tex_with,
     iter_depth0,
 )
 

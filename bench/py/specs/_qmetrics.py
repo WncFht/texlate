@@ -40,7 +40,7 @@ from specs._leak import LEAK_PATTERNS  # 六族正则单源——勿复制防口
 
 # 刻意私有 API 依赖（code_deps 声明钉死）：
 from texlate.align import _category, extract_landmarks
-from texlate.textutil import safe_is_file
+from texlate.core.fs import safe_is_file
 from texlate.xlat.glossary import (
     _TERM_BOUNDARY,
     LOCAL_GLOSSARY_NAME,  # noqa: F401 — 刻意再导出（spec 侧 local 层锚名）

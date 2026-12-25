@@ -17,10 +17,10 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop.builtins.common import _splice
 from texlate.compile.inject import _walk_inputs
-from texlate.textutil import (
+from texlate.core.fs import _tar_disguised
+from texlate.core.texscan import (
     DOCCLASS_RX,
     INPUT_BARE_RX,
-    _tar_disguised,
     mask_tex,
 )
 

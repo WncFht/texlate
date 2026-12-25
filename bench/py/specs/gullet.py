@@ -52,8 +52,8 @@ _bootstrap.ensure()
 from specs import _benchlite as benchlib
 from specs import _select as _sel  # run 期收窄单源（ids/only/n 管道）
 from texlate.arxiv.locate import locate
+from texlate.core.encoding import decode_tex
 from texlate.latex.gullet import ArgMismatch, Gullet, _tok_eq
-from texlate.textutil import decode_tex
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "bench" / "corpus" / "manifest.jsonl"

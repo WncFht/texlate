@@ -138,13 +138,13 @@ if TYPE_CHECKING:
         paper_tags,
         rglob_tex,
     )
+    from texlate.core.encoding import decode_tex
     from texlate.latex import (
         flatten_inputs,
         parse_file,
         reconstruct,
         validate_result,
     )
-    from texlate.textutil import decode_tex
 
 _LEAF_EXPORTS: dict[str, tuple[str, ...]] = {
     "eval": (
@@ -240,7 +240,7 @@ _EXTRA_BINDINGS = {
     "SC_OK_PARTIAL": "kernel.spec",
     "Spec": "kernel.spec",
     "Stage": "kernel.spec",
-    "decode_tex": "texlate.textutil",
+    "decode_tex": "texlate.core.encoding",
     "flatten_inputs": "texlate.latex",
     "parse_file": "texlate.latex",
     "reconstruct": "texlate.latex",

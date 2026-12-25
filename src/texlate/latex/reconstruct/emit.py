@@ -12,9 +12,9 @@ import re
 from collections import Counter
 from typing import Final
 
+from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct.mark import _brace_events
-from texlate.textutil import mask_tex
 
 _ENV_TOKEN_COUNT_RX = re.compile(r"\\(begin|end)\s*\{([^{}\s]+)\}")
 #: C1 控制面（U+0080–U+009F）——双编码残渣烙进产物的哨兵（2105.03852

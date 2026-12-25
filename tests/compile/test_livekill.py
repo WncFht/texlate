@@ -24,8 +24,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-import texlate.compile.sandbox as sb
-from texlate.compile.sandbox import _RunawaySentry, child_env, run_process
+import texlate.core.sandbox as sb
+from texlate.core.sandbox import (
+    _RunawaySentry,
+    child_env,
+    run_process,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -14,9 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.config import env_flag, opt_switch
 from texlate.repair import ENV_NO_FIXLOOP, ENV_NO_LOGFIX
-from texlate.textutil import env_flag
-from texlate.textutil.osutil import opt_switch
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

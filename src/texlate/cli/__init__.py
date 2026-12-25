@@ -37,7 +37,13 @@ if TYPE_CHECKING:
         normalize_arxiv_id,
     )
     from texlate.compile import toolchain
-    from texlate.compile.sandbox import find_tool
+    from texlate.core.config import (
+        env_flag,
+        env_raw,
+        env_str,
+    )
+    from texlate.core.fs import data_root
+    from texlate.core.sandbox import find_tool
     from texlate.e2e import pipeline_run as mock_pipeline_run
     from texlate.latex.api import parse_file
     from texlate.share import (
@@ -47,7 +53,6 @@ if TYPE_CHECKING:
         pack_share,
         unpack_share,
     )
-    from texlate.textutil import data_root, env_flag, env_raw, env_str
 
     from ._common import (  # noqa: F401
         _CLI_FILE,
@@ -216,7 +221,7 @@ _SUBMODULE_EXPORTS: dict[str, tuple[str, ...]] = {
         "acquire_source",
         "normalize_arxiv_id",
     ),
-    "texlate.compile.sandbox": ("find_tool",),
+    "texlate.core.sandbox": ("find_tool",),
     "texlate.latex.api": ("parse_file",),
     "texlate.share": (
         "KEY_PART_FIELDS",
@@ -225,7 +230,8 @@ _SUBMODULE_EXPORTS: dict[str, tuple[str, ...]] = {
         "pack_share",
         "unpack_share",
     ),
-    "texlate.textutil": ("data_root", "env_flag", "env_raw", "env_str"),
+    "texlate.core.config": ("env_flag", "env_raw", "env_str"),
+    "texlate.core.fs": ("data_root",),
 }
 
 #: 平名 → (源模块，源属性)；属性 None = 取模块本体（``toolchain`` 旧语义

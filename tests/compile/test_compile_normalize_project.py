@@ -8,13 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from texlate import textutil
 from texlate.compile import shadow
 from texlate.compile.normalize import (
     normalize_project,
     rebase_project_paths,
     source_path_violations,
 )
+from texlate.core import encoding as core_encoding
+from texlate.core import texscan as core_texscan
 
 
 # 9. OT1/T1 → TU（project 级）
@@ -1025,8 +1026,8 @@ def test_normalize_project_memoizes_mask_and_decode(tmp_path: Path) -> None:
     )
     for name in ("a.sty", "b.sty"):
         (tmp_path / name).write_text("% pkg\n\\ProvidesPackage{x}\n")
-    textutil._mask_tex_memo.cache_clear()  # noqa: SLF001 — 钉管线级命中
-    textutil._decode_tex_with_memo.cache_clear()  # noqa: SLF001
+    core_texscan._mask_tex_memo.cache_clear()  # noqa: SLF001 — 钉管线级命中
+    core_encoding._decode_tex_with_memo.cache_clear()  # noqa: SLF001
     normalize_project(tmp_path, "xelatex", "main.tex")
-    assert textutil._mask_tex_memo.cache_info().hits > 0  # noqa: SLF001
-    assert textutil._decode_tex_with_memo.cache_info().hits > 0  # noqa: SLF001
+    assert core_texscan._mask_tex_memo.cache_info().hits > 0  # noqa: SLF001
+    assert core_encoding._decode_tex_with_memo.cache_info().hits > 0  # noqa: SLF001

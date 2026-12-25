@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from texlate.textutil import (
+from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DEAD_ENVS,
     DOCCLASS_RX,

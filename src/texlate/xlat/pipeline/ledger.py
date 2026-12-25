@@ -22,7 +22,7 @@ from texlate.xlat.pipeline.types import ChunkResult
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from texlate.chunk import ChunkIn
+    from texlate.core.models import ChunkIn
     from texlate.xlat.authgate import AuthGate
     from texlate.xlat.state import StateStore
 

@@ -17,7 +17,7 @@ from texlate.compile.fixloop.builtins.gfx_missing.caselink import (
     _INCLUDE_GFX_RE,
     _graphic_ref_hit,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from typing import Any

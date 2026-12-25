@@ -28,9 +28,9 @@ from texlate.arxiv.html import (
     doc_chunks,
     reinsert,
 )
+from texlate.core.fs import atomic_json
 from texlate.server.store import TERMINAL_STATUSES
 from texlate.server.worker import seams
-from texlate.xlat.state import atomic_json
 
 from ._common import (
     PROGRESS,

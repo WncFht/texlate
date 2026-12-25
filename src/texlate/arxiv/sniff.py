@@ -28,7 +28,10 @@ from enum import StrEnum
 from typing import Final
 
 from texlate.arxiv._texutil import strip_comments
-from texlate.textutil import BEGIN_DOC_RX, END_DOC_RX
+from texlate.core.texscan import (
+    BEGIN_DOC_RX,
+    END_DOC_RX,
+)
 
 GZIP_MAGIC: Final = b"\x1f\x8b"
 PDF_MAGIC: Final = b"%PDF"

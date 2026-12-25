@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.textutil import mask_comments
+from texlate.core.texscan import mask_comments
 from texlate.validate.rules.lex import _lex
 from texlate.validate.rules.report import Issue, Severity
 

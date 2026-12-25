@@ -20,8 +20,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+from texlate.core.nets import (
+    PH_FUZZY_RX,
+    lev_capped,
+)
+from texlate.core.texscan import mask_comments
 from texlate.latex.placeholder import PH_RX
-from texlate.textutil import PH_FUZZY_RX, lev_capped, mask_comments
 
 # ---------------------------------------------------------------- 正则
 

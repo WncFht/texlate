@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 #: TeX 主文件扩展名（docs/spec/arxiv-source.md 只列 .tex；corpus 实测 .ltx/.latex 亦存在——
 #: nucl-ex/0203009 唯一主文件即 article.latex）

@@ -19,7 +19,7 @@ from texlate.compile.fixloop.builtins.common import (
     _pkg_list_re,
     _splice,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Callable

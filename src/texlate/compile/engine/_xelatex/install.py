@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from texlate.compile.proc import run_process
     from texlate.compile.toolchain import find_tool
+    from texlate.core.sandbox import run_process
 
     class _EngNS:
         """``_eng`` 静态面——锚位真签名经 staticmethod 别名钉入。

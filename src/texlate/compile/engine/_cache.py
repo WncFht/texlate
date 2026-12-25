@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from texlate.textutil import env_raw
-from texlate.textutil.osutil import ENV_TLMGR_CACHE
+from texlate.core.config import ENV_TLMGR_CACHE, env_raw
 
 
 def tlmgr_search_cache_path() -> Path:

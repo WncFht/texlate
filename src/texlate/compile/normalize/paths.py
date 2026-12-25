@@ -22,7 +22,10 @@ from texlate.compile.transcode import (
     _read_tex,
     _read_tex_path,  # noqa: F401  # 转口再导出（与本件 ``_iter_files`` 同款先例）
 )
-from texlate.textutil import safe_is_file, safe_resolve
+from texlate.core.fs import (
+    safe_is_file,
+    safe_resolve,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

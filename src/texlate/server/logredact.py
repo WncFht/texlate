@@ -16,10 +16,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from texlate.logsetup import (
+from texlate.core.logging import (
     SECRET_LOG_PATTERNS as _KEY_PATTERNS,  # noqa: F401 -- 名字面原样保留
 )
-from texlate.logsetup import RedactFilter, scrub
+from texlate.core.logging import (
+    RedactFilter,
+    scrub,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

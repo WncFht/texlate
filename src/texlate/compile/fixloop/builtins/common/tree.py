@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from texlate.textutil import safe_is_file
+from texlate.core.fs import safe_is_file
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator

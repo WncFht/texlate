@@ -13,7 +13,9 @@ import re
 from pathlib import Path
 
 from texlate.compile.mask import visible_tex
-from texlate.textutil import CMD_BOUNDARY, decode_tex, safe_is_file
+from texlate.core.encoding import decode_tex
+from texlate.core.fs import safe_is_file
+from texlate.core.texscan import CMD_BOUNDARY
 
 # logger 名钉死拆分前模块名——消息面 (record.name) 不变。
 log = logging.getLogger("texlate.compile.normalize")

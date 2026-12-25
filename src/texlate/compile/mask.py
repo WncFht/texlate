@@ -11,12 +11,14 @@ r"""遮蔽视图与 TeX 词法小件：normalize/inject 所有正则定位都打
 
 from __future__ import annotations
 
-from texlate.latex.chars import match_brace
-from texlate.textutil import mask_comments, mask_tex
-
 # TeX 换行扫描正则与 ``textutil.mask`` 同一编译态单源——私名直引，
 # facade 私有转口未收此件。
-from texlate.textutil.mask import _NL_RX
+from texlate.core.texscan import (
+    _NL_RX,
+    mask_comments,
+    mask_tex,
+)
+from texlate.latex.chars import match_brace
 
 #: 归一化层逐文件手术的扩展名集（.tex 之外，作者自带 .sty/.cls 同样要改）。
 TEX_SOURCE_SUFFIXES = {".tex", ".sty", ".cls", ".cfg", ".def", ".clo", ".fd", ".ltx"}

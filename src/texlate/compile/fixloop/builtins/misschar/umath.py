@@ -18,7 +18,7 @@ from texlate.compile.fixloop.builtins.common import (
     _inject_before_begindoc,
     _skip_ws,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine.ctx import LoopCtx

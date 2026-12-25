@@ -61,8 +61,8 @@ from conftest import make_tar, tar_reg
 
 import texlate.compile.deps as deps_mod
 import texlate.compile.engine as eng_mod
-import texlate.compile.sandbox as sb_mod
 import texlate.compile.toolchain as tc
+import texlate.core.sandbox as sb_mod
 from texlate.compile.engine import (
     CompRes,
     Engine,
@@ -75,7 +75,10 @@ from texlate.compile.engine import (
     route_project,
     save_search_cache,
 )
-from texlate.texlog import file_stack_at, is_project_file
+from texlate.core.texlog import (
+    file_stack_at,
+    is_project_file,
+)
 
 if TYPE_CHECKING:
     import random

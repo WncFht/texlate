@@ -23,7 +23,7 @@ from texlate.compile.fixloop.builtins.docfix import (
     _atdef_sites,
     _live_atdef_sites,
 )
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 _ERR_VMODE = "You can't use `\\spacefactor' in vertical mode."
 

@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 
 import defusedxml.ElementTree
 
+from texlate.core.fs import bounded_zip_read
+
 if TYPE_CHECKING:
     from pathlib import Path
 from defusedxml.common import DefusedXmlException
@@ -63,7 +65,7 @@ def _local_name(tag: object) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
-def check_epub(path: Path | str) -> str:  # noqa: C901, PLR0911 -- 每条 return 即一条 DRM 判定规则，表格式控制流
+def check_epub(path: Path | str) -> str:  # noqa: PLR0911 -- 每条 return 即一条 DRM 判定规则，表格式控制流
     """``path`` 声明保护措施返回 ``"drm"``，否则 ``"ok"``。
 
     不是 zip、或不存在的文件返回 ``"ok"``——这不是声称它是干净 EPUB，
@@ -80,10 +82,9 @@ def check_epub(path: Path | str) -> str:  # noqa: C901, PLR0911 -- 每条 return
             if ENCRYPTION_FILE not in names:
                 return "ok"
             try:
-                with archive.open(ENCRYPTION_FILE) as fp:
-                    # 目录 file_size 可谎报——按上限 +1 截断读，防"声明小、
-                    # 实解大"解压放大（``share.py`` ``_MANIFEST_MAX`` 同款闸）
-                    declaration = fp.read(_DECLARATION_MAX + 1)
+                declaration = bounded_zip_read(
+                    archive, ENCRYPTION_FILE, _DECLARATION_MAX
+                )
             except (
                 OSError,
                 ValueError,
@@ -93,8 +94,6 @@ def check_epub(path: Path | str) -> str:  # noqa: C901, PLR0911 -- 每条 return
                 zipfile.BadZipFile,  # 成员级坏 CRC——此前漏进外层归 ok，与本臂契约相悖
                 zlib.error,  # deflate 流中段坏
             ):
-                return "drm"
-            if len(declaration) > _DECLARATION_MAX:
                 return "drm"
     except (OSError, ValueError, zipfile.BadZipFile):
         # ValueError 两臂分工：内层=声明读不出按有害判 drm；外层=文件开不了

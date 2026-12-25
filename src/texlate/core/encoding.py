@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Final
 
-from .cjk import _in_ranges, _merge_ranges, is_cjk_cp
-from .mask import _MEMO_MAX_INPUT, _MEMO_MAXSIZE, mask_tex
+from texlate.core.texscan import _MEMO_MAX_INPUT, _MEMO_MAXSIZE, mask_tex
+from texlate.core.text import _in_ranges, _merge_ranges, is_cjk_cp
 
 log = logging.getLogger(__name__)
 

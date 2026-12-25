@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import regex
 
 from texlate.compile.fixloop import builtins
-from texlate.textutil import mask_tex
+from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

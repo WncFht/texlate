@@ -13,7 +13,7 @@ import re
 from typing import TYPE_CHECKING
 
 from texlate.compile.fixloop.builtins.common import _inject_before_anchor
-from texlate.textutil import DOCCLASS_RX
+from texlate.core.texscan import DOCCLASS_RX
 
 if TYPE_CHECKING:
     from texlate.compile.fixloop.engine.ctx import LoopCtx
