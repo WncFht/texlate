@@ -1,17 +1,22 @@
-"""cases — cases.jsonl 沉淀 / triage / 回放三门 单测 (docs/spec/compile.md)。"""
+"""cases — ``CaseSink`` cases.jsonl 沉淀单测 (docs/spec/compile.md)。"""
 
+import json
 from pathlib import Path
 
-from _fixloopkit import CLEAN_LOG, MockEngine, make_proj, rs
+from _fixloopkit import MockEngine, make_proj, rs
 
-from texlate.compile.fixloop import CaseSink, load_cases
-from texlate.compile.fixloop.cases import (
-    replay_all,
-    replay_case,
-    stats_backfill,
-    triage,
-)
+from texlate.compile.fixloop import CaseSink
 from texlate.compile.fixloop.engine import fixloop
+
+
+def _read_cases(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [
+        json.loads(ln)
+        for ln in path.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
 
 
 def _cell(verdict: str, **kw: object) -> dict:
@@ -43,13 +48,12 @@ def _cell(verdict: str, **kw: object) -> dict:
     return cell
 
 
-# ---------------------------------------------------------------- sink / load / triage
 def test_sink_record_and_load(tmp_path: Path) -> None:
     path = tmp_path / "cases.jsonl"
     sink = CaseSink(path)
     sink.record(_cell("clean"), corpus_id="p1", cond="ctex", engine="xelatex")
     sink.record(_cell("unfixable:soul_err", project="p2"))
-    cases = load_cases(path)
+    cases = _read_cases(path)
     assert len(cases) == 2  # noqa: PLR2004
     assert cases[0]["corpus"] == "p1"
     assert cases[0]["cond"] == "ctex"
@@ -84,133 +88,12 @@ def test_gate_reject_records_gate_fired(tmp_path: Path) -> None:
     assert cell["gate_fired"] == ["latex209_reject"]
     fired = [a["rule"] for a in cell["actions"]]
     assert "latex209_reject" not in fired
-    case = load_cases(tmp_path / "cases.jsonl")[0]
+    case = _read_cases(tmp_path / "cases.jsonl")[0]
     assert case["gate_fired"] == ["latex209_reject"]
     # 非拒绝格：gate_fired 恒在、为空
     sink2 = CaseSink(tmp_path / "c2.jsonl")
     sink2.record(_cell("clean"))
-    assert load_cases(tmp_path / "c2.jsonl")[0]["gate_fired"] == []
-
-
-def test_load_cases_missing_file(tmp_path: Path) -> None:
-    assert load_cases(tmp_path / "nope.jsonl") == []
-
-
-def test_triage_filters_failure_verdicts() -> None:
-    cases = [
-        {"verdict": "clean"},
-        {"verdict": "acceptable_pdf"},
-        {"verdict": "unfixable:soul_err"},
-        {"verdict": "stuck"},
-        {"verdict": "dirty_pdf"},
-        {"verdict": "max_rounds"},
-        {"verdict": "no_errors_no_pdf"},
-        {"verdict": "reject:latex209_reject"},
-    ]
-    queued = [c["verdict"] for c in triage(cases)]
-    assert queued == [
-        "unfixable:soul_err",
-        "stuck",
-        "dirty_pdf",
-        "max_rounds",
-        "no_errors_no_pdf",
-    ]
-
-
-# ---------------------------------------------------------------- 回放门 ①②
-def test_replay_case_gate1(tmp_path: Path) -> None:
-    make_proj(tmp_path)
-    case = {
-        "corpus": "p",
-        "cond": "c",
-        "verdict": "unfixable:missing_file",
-        "started_fail": True,
-    }
-    res = replay_case(
-        case, tmp_path, MockEngine([{"log": CLEAN_LOG, "pdf": True}]), rs()
-    )
-    assert res.verdict_after == "clean"
-    assert res.gate1_rescued is True
-
-
-def test_replay_case_fail_stays(tmp_path: Path) -> None:
-    make_proj(tmp_path)
-    case = {"corpus": "p", "cond": "c", "verdict": "unfixable:x", "started_fail": True}
-    eng = MockEngine([{"log": "! Bizarre\n", "pdf": False}])
-    res = replay_case(case, tmp_path, eng, rs())
-    assert res.gate1_rescued is False
-    assert res.verdict_after.startswith("unfixable")
-
-
-def test_replay_all_gate2_regression(tmp_path: Path) -> None:
-    make_proj(tmp_path)
-    clean_case = {"corpus": "a", "cond": "c", "verdict": "clean", "started_fail": False}
-    fail_case = {
-        "corpus": "b",
-        "cond": "c",
-        "verdict": "unfixable:x",
-        "started_fail": True,
-    }
-
-    # 两轮都修好 → 无回归
-    results = replay_all(
-        [clean_case, fail_case],
-        resolve_proj=lambda _c: tmp_path,
-        engine_factory=lambda _c: MockEngine([{"log": CLEAN_LOG, "pdf": True}]),
-        ruleset=rs(),
-    )
-    assert len(results) == 2  # noqa: PLR2004
-    assert all(not r.regressed for r in results)
-    assert results[1].gate1_rescued is True
-
-    # 曾 clean 的格被改坏 → regressed (底板兜回入口 pdf 也算：树死了)
-    results = replay_all(
-        [clean_case],
-        resolve_proj=lambda _c: tmp_path,
-        engine_factory=lambda _c: MockEngine(
-            [{"log": "! File `x.sty' not found.\n", "pdf": False}]
-        ),
-        ruleset=rs(),
-    )
-    assert results[0].regressed is True
-    assert results[0].floor_restored is True
-    assert results[0].verdict_after == "acceptable_pdf"
-
-
-def test_replay_all_skips_missing_proj(tmp_path: Path) -> None:
-    results = replay_all(
-        [{"corpus": "ghost", "verdict": "unfixable:x"}],
-        resolve_proj=lambda _c: tmp_path / "absent",
-        engine_factory=lambda _c: MockEngine([{"log": CLEAN_LOG, "pdf": True}]),
-        ruleset=rs(),
-    )
-    assert results == []
-
-
-# ---------------------------------------------------------------- 回放门 ③ stats 回填
-def test_stats_backfill_counts_and_promotes() -> None:
-    raw = {
-        "rules": [
-            {"id": "install_file", "stats": {"status": "proposed"}},
-            {"id": "dead_rule", "stats": {"status": "proposed"}},
-        ]
-    }
-    cells = [
-        _cell("clean", actions=[{"rule": "install_file"}, {"rule": "install_file"}]),
-        _cell(
-            "unfixable:x",
-            project="q",
-            final_pdf=False,
-            actions=[{"rule": "install_file"}],
-        ),
-    ]
-    out = stats_backfill(raw, cells)
-    rules = {r["id"]: r for r in out["rules"]}
-    assert rules["install_file"]["stats"]["fires"] == 3  # noqa: PLR2004 - 两格共 3 次
-    assert rules["install_file"]["stats"]["rescued_cells"] == 1
-    assert rules["install_file"]["stats"]["status_suggested"] == "active"
-    assert rules["dead_rule"]["stats"]["fires"] == 0
-    assert "status_suggested" not in rules["dead_rule"]["stats"]
+    assert _read_cases(tmp_path / "c2.jsonl")[0]["gate_fired"] == []
 
 
 def test_fixloop_writes_case_via_sink(tmp_path: Path) -> None:
@@ -225,7 +108,7 @@ def test_fixloop_writes_case_via_sink(tmp_path: Path) -> None:
         cond="zh",
         case_sink=sink,
     )
-    cases = load_cases(path)
+    cases = _read_cases(path)
     assert len(cases) == 1
     assert cases[0]["corpus"] == "corp"
     assert cases[0]["cond"] == "zh"
@@ -250,7 +133,7 @@ def test_fixloop_case_records_rules_declined(tmp_path: Path) -> None:
         cond="zh",
         case_sink=CaseSink(path),
     )
-    (cell,) = load_cases(path)
+    (cell,) = _read_cases(path)
     assert cell["verdict"] == "unfixable:missing_file"
     assert "install_file" in cell["rules_declined"]
     assert "vendored_fetch" in cell["rules_declined"]

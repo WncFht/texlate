@@ -19,7 +19,7 @@ _bootstrap.ensure()
 
 from specs import _select as _sel  # run 期收窄单源（ids/only/n 管道）
 from specs.validbench.cases import _gen_paper_cases, _ParseFail
-from specs.validbench.judge import _cst_here, _cst_one, _rules_one
+from specs.validbench.judge import _rules_one
 from specs.validbench.probes import _probe_eval
 
 #: Measurement generation marker — folded into every cell's variant.
@@ -132,14 +132,10 @@ def _vb_run(ctx) -> dict | str:
         ctx.emit({"metrics": {**stats, "n_cases": 0}})
         return "clean"
 
-    no_cst = bool(ctx.params.get("no_cst"))
-    daemon, cst_note = (None, "--no-cst") if no_cst else _cst_here()
-    baselines: dict = {}
     rules_wall_s = 0.0
     det = ncorr = clean_fp = warn_only = 0
     missed: list[str] = []
     fp_ids: list[str] = []
-    cst_n = cst_det_rel = cst_det_abs = cst_clean_fp_rel = 0
     full_path = (
         ctx.rundir.derived() / "validbench-cases" / f"{ctx.safe}.jsonl"
         if ctx.rundir is not None
@@ -151,13 +147,6 @@ def _vb_run(ctx) -> dict | str:
         t0 = time.perf_counter_ns()
         verdict = _rules_one(cs)
         rules_wall_s += (time.perf_counter_ns() - t0) / 1e9
-        if daemon is not None:
-            cs["cst"] = _cst_one(daemon, cs, baselines)
-            cst_n += 1
-            cst_det_rel += int(cs["cst"]["detected"])
-            cst_det_abs += int(not cs["cst"]["ok"])
-            if cs["kind"] == "clean" and cs["cst"]["detected"]:
-                cst_clean_fp_rel += 1
         # 紧凑判定行进 cases 表（分母守恒的逐 case 键面）
         ctx.emit_case(
             {
@@ -167,7 +156,6 @@ def _vb_run(ctx) -> dict | str:
                 "level": cs["level"],
                 "kind": cs["kind"],
                 "rules": verdict,
-                **({"cst": cs["cst"]} if "cst" in cs else {}),
             }
         )
         full_rows.append(json.dumps({**cs, "rules": verdict}, ensure_ascii=False))
@@ -202,15 +190,6 @@ def _vb_run(ctx) -> dict | str:
         "rules_wall_per_pair_ms": round(rules_wall_s * 1000 / len(cases), 4),
         "cases_file": str(full_path) if full_path else None,
     }
-    if daemon is None:
-        metrics["cst_note"] = cst_note or "unavailable"
-    else:
-        metrics["cst"] = {
-            "n": cst_n,
-            "det_rel": cst_det_rel,
-            "det_abs": cst_det_abs,
-            "clean_fp_rel": cst_clean_fp_rel,
-        }
     errors = []
     if missed:
         errors.append({"cat": "validator_miss", "msg": ";".join(missed[:8])})
@@ -269,7 +248,6 @@ spec = Spec(
         "min_len": Param(type=int, default=MIN_LEN),
         "max_len": Param(type=int, default=MAX_LEN),
         "gen_seed": Param(type=int, default=SEED),
-        "no_cst": Param(type=bool, default=False),
     },
     items=_items_full,
     select=_select,
@@ -301,7 +279,7 @@ spec = Spec(
     ],
     eval=True,
     lake=True,
-    env_probes=["python", "node"],
+    env_probes=["python"],
     code_deps=[
         "src/texlate/validate",
         "src/texlate/latex",

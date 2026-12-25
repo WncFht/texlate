@@ -95,7 +95,7 @@ if TYPE_CHECKING:
         c09_drop_key,
         c10_extra_ph,
     )
-    from specs.validbench.judge import BENCH_TS_NM, REPO
+    from specs.validbench.judge import REPO
     from specs.validbench.main import EPOCH, MAX_LEN, MIN_LEN, SEED, spec
     from specs.validbench.probes import PROBES
     from specs.validbench.pseudo import (
@@ -137,14 +137,9 @@ _LEAF_EXPORTS: dict[str, tuple[str, ...]] = {
         "c10_extra_ph",
     ),
     "judge": (
-        "BENCH_TS_NM",
         "REPO",
-        "_CST_LOCAL",
         "_expect_names",
         "_rules_one",
-        "_cst_daemon",
-        "_cst_here",
-        "_cst_one",
     ),
     "main": (
         "EPOCH",
@@ -215,7 +210,6 @@ _EXTRA_BINDINGS = {
 # 私有名经 _LAZY/_MODULE_ATTRS 进属性读面不进 __all__。ruff F401 re-export
 # 判定要静态 __all__; ``_export_drift`` 是三表同步闸。
 __all__ = [
-    "BENCH_TS_NM",
     "CORRUPTIONS",
     "EPOCH",
     "KEEP_ARG_RX",

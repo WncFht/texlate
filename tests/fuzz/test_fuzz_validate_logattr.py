@@ -1,13 +1,9 @@
-"""validate logattr ``parse_log*``/``report.aggregate`` 对抗性性质 fuzz。
+"""validate logattr ``parse_log*`` 对抗性性质 fuzz。
 
-首波（``test_fuzz_validate.py``）打 rules 规则 + cst 传输层；本文件（原文件
-波 2 切块）补 ``logattr.parse_log_text``/``parse_log`` 与 ``report.aggregate``
-面 + cst schema 契约残余（``from_dict`` 只兜 coercion 异常、深层类型违例
-静默穿透）+ rules 残余钉。对拍 oracle 全部独立实现：fileline 用
-``split(":")``、warning 归类用子串/字符步进、nullfont 限界窗手写状态机
-——不抄 logattr/redlines 的 regex。
-
-``_SOUP`` 通用汤表与首波共用——从 ``test_fuzz_validate`` 单向导入。
+首波（``test_fuzz_validate.py``）打 rules 规则；本文件（原文件波 2 切块）
+补 ``logattr.parse_log_text``/``parse_log`` + rules 残余钉。对拍 oracle
+全部独立实现：fileline 用 ``split(":")``、warning 归类用子串/字符步进、
+nullfont 限界窗手写状态机——不抄 logattr/redlines 的 regex。
 """
 
 from __future__ import annotations
@@ -16,10 +12,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    import random
+from typing import TYPE_CHECKING
 
 import pytest
 from _fuzzkit import (
@@ -29,14 +22,14 @@ from _fuzzkit import (
     soup_join,
     soup_pick,
 )
-from test_fuzz_validate import _SOUP
 
 from texlate.redlines import LOGATTR_REDLINE_CLASSES
 from texlate.textutil import is_cjk_cp
-from texlate.validate.cst import CstError, TsResult
 from texlate.validate.logattr import LogVerdict, parse_log, parse_log_text
-from texlate.validate.report import aggregate
 from texlate.validate.rules import Issue, Severity, validate_pair
+
+if TYPE_CHECKING:
+    import random
 
 _LOGS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "logs"
 
@@ -612,45 +605,7 @@ def test_logattr_warn_oracle_directed() -> None:
         assert got == want, (ln, v.warnings.by_class)
 
 
-# ---------------------------------------------------------------- cst schema 残余
-
-
-def test_d1_ok_relative_must_be_bool() -> None:
-    """D1 回归：``ok_relative`` 非 bool/None → ``CstError``（真值串 ``"no"``
-    曾穿透进 ``verdict_ok`` 使聚合 fail-open）。"""
-    with pytest.raises(CstError):
-        TsResult.from_dict({"ok": False, "ok_relative": "no"})
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"ok": False, "parse_errors": ["oops"]},
-        {"ok": False, "env_mismatches": [42]},
-        {"ok": False, "placeholders": {"typos": ["x"]}},
-    ],
-)
-def test_d2_detail_items_must_be_dicts(payload: dict[str, Any]) -> None:
-    """D2 回归：明细列表项非 dict → ``CstError``（曾在 ``report.feedback``
-    消费侧泄 ``AttributeError``）。"""
-    with pytest.raises(CstError):
-        TsResult.from_dict(payload)
-
-
-@pytest.mark.parametrize(
-    "ph",
-    [
-        {"missing": None},
-        {"missing": "MATH_1"},
-        {"unexpected": 7},
-        {"typos": None},
-    ],
-)
-def test_d3_placeholder_values_must_be_lists(ph: dict[str, Any]) -> None:
-    """D3 回归：``placeholders`` 三键值非 list → ``CstError``（``missing=None``
-    曾炸 ``len(None)``、``missing=str`` 曾产逐字符垃圾反馈）。"""
-    with pytest.raises(CstError):
-        TsResult.from_dict({"ok": False, "placeholders": ph})
+# ---------------------------------------------------------------- logattr 残余回归
 
 
 def test_d4_misschar_join_steals_class() -> None:
@@ -681,149 +636,6 @@ def test_d5_bang_ctx_borrows_next_error_lnum() -> None:
     assert v.errors[0].tex_line is None
     assert v.errors[0].ctx == ()
     assert v.errors[1].tex_line == 9  # noqa: PLR2004 -- 字面行号即输入语料
-
-
-def test_cst_schema_positive_shapes() -> None:
-    """反向钉：合法形态不得被误收 CstError——防修 D1-D3 时过度收紧。"""
-    r = TsResult.from_dict(
-        {
-            "id": "c1",
-            "ok": True,
-            "ok_relative": None,
-            "parse_errors": [{"type": "ERROR", "row": 1, "snippet": "s"}],
-            "env_mismatches": [
-                {"kind": "end_name", "begin_env": "a", "end_env": "b", "line": 3}
-            ],
-            "unclosed_math": 0,
-            "brace_balance": 0,
-            "placeholders": {"missing": [], "unexpected": [], "typos": []},
-            "parse_ms": 1.5,
-        }
-    )
-    assert r.ok
-    assert r.verdict_ok
-    assert r.parse_errors[0]["row"] == 1
-    r2 = TsResult.from_dict({"ok": True, "ok_relative": False})
-    assert r2.verdict_ok is False
-
-
-# ---------------------------------------------------------------- report 聚合面
-
-
-def _rand_ts(rng: random.Random) -> TsResult:
-    """合法形态 TsResult 生成器（坏形态归 D1-D3 钉，不进绿路径）。"""
-    return TsResult(
-        ok=rng.random() < 0.5,  # noqa: PLR2004 -- 概率阈值字面量
-        ok_relative=rng.choice([None, None, True, False]),
-        parse_errors=[
-            {"type": "ERROR", "row": i, "snippet": f"s{i}"}
-            for i in range(rng.randint(0, 8))
-        ],
-        env_mismatches=[
-            {"kind": "end_name", "begin_env": f"b{i}", "end_env": f"e{i}", "line": i}
-            for i in range(rng.randint(0, 6))
-        ],
-        unclosed_math=rng.randint(-2, 4),
-        brace_balance=rng.randint(-4, 4),
-        placeholders={
-            "missing": [f"M{i}" for i in range(rng.randint(0, 4))],
-            "unexpected": [f"U{i}" for i in range(rng.randint(0, 4))],
-            "typos": [
-                {"found": f"f{i}", "expected": f"e{i}"}
-                for i in range(rng.randint(0, 4))
-            ],
-        },
-        parse_ms=rng.random() * 10,
-        error=rng.choice([None, "boom"]),
-    )
-
-
-def test_report_aggregate_fuzz() -> None:
-    """``aggregate`` 三级组合 fuzz：ok/n_error/n_warn/hard_failures/feedback/
-    summary 全 oracle；to_dict JSON 可落盘。"""
-    rng = fuzz_rng(20261105)
-    for _ in range(400):
-        rules = (
-            validate_pair(soup_join(rng, _SOUP, 0, 12), soup_join(rng, _SOUP, 0, 12))
-            if rng.random() < 0.7  # noqa: PLR2004 -- 在场层概率阈值
-            else None
-        )
-        cst = _rand_ts(rng) if rng.random() < 0.7 else None  # noqa: PLR2004
-        logattr = (
-            parse_log_text(soup_join(rng, _LOG_SOUP, 0, 40, "\n"))
-            if rng.random() < 0.5  # noqa: PLR2004
-            else (
-                LogVerdict(log_missing=True) if rng.random() < 0.3 else None  # noqa: PLR2004
-            )
-        )
-        rep = aggregate(
-            chunk_id=f"c{rng.randint(0, 9)}", rules=rules, cst=cst, logattr=logattr
-        )
-
-        exp_ok = (
-            (rules is None or rules.ok)
-            and (cst is None or bool(cst.verdict_ok))
-            and (logattr is None or logattr.log_missing or logattr.ok)
-        )
-        assert rep.ok == exp_ok
-        exp_err = (
-            (rules.n_error if rules else 0)
-            + (0 if cst is None or cst.verdict_ok else 1)
-            + (0 if logattr is None or logattr.log_missing else logattr.n_errors)
-        )
-        assert rep.n_error == exp_err
-        assert rep.ok == (rep.n_error == 0)
-        exp_warn = (rules.n_warn if rules else 0) + (
-            0 if logattr is None or logattr.log_missing else logattr.warnings.total
-        )
-        assert rep.n_warn == exp_warn
-
-        hf = rep.hard_failures()
-        exp_hf = (
-            (rules.n_error if rules else 0)
-            + (0 if cst is None or cst.verdict_ok else 1)
-            + (0 if logattr is None or logattr.log_missing or logattr.ok else 1)
-        )
-        assert len(hf) == exp_hf
-        assert all(h.startswith(("rules:", "cst:", "logattr:")) for h in hf)
-        fb = rep.feedback()  # 合法形态恒不抛
-        if rep.ok:
-            assert fb == ""
-            assert hf == []
-
-        s = rep.summary()
-        parts = s.rsplit(" ", 5)
-        exp_marks = [
-            "rules-" if rules is None else ("rules✓" if rules.ok else "rules✗"),
-            "cst-" if cst is None else ("cst✓" if cst.verdict_ok else "cst✗"),
-            "logattr-"
-            if logattr is None
-            else (
-                "logattr?"
-                if logattr.log_missing
-                else ("logattr✓" if logattr.ok else "logattr✗")
-            ),
-        ]
-        assert parts[-5:-2] == exp_marks, short(s)
-        assert parts[-2] == f"err={rep.n_error}"
-        assert parts[-1] == f"warn={rep.n_warn}"
-        json.dumps(rep.to_dict())
-
-
-def test_obs_log_missing_overrides_nerrors() -> None:
-    """OBSERVED 钉：手造 ``log_missing=True, n_errors=3`` 的不一致 verdict，
-    aggregate 只信 log_missing——pin 当前行为防静默改语义。"""
-    rep = aggregate(logattr=LogVerdict(log_missing=True, n_errors=3))
-    assert rep.ok is True
-    assert rep.n_error == 0
-
-
-def test_obs_tsresult_error_field_unread() -> None:
-    """OBSERVED 钉：``error`` 字段只被 sign() 读——validate/aggregate 不看，
-    ``ok=True, error='boom'`` 照常过。"""
-    rep = aggregate(cst=TsResult(ok=True, error="boom"))
-    assert rep.ok is True
-    assert rep.n_error == 0
 
 
 # ---------------------------------------------------------------- rules 残余钉

@@ -19,17 +19,7 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from texlate.compile.fixloop.cases import (
-        CaseSink,
-        ReplayResult,
-        load_cases,
-        proj_resolver,
-        replay_all,
-        replay_case,
-        stats_backfill,
-        triage,
-        xelatex_factory,
-    )
+    from texlate.compile.fixloop.cases import CaseSink
     from texlate.compile.fixloop.engine import (
         Engine,
         LoopCtx,
@@ -42,17 +32,7 @@ if TYPE_CHECKING:
     )
 
 _SUBMODULE_EXPORTS: dict[str, tuple[str, ...]] = {
-    "cases": (
-        "CaseSink",
-        "ReplayResult",
-        "load_cases",
-        "proj_resolver",
-        "replay_all",
-        "replay_case",
-        "stats_backfill",
-        "triage",
-        "xelatex_factory",
-    ),
+    "cases": ("CaseSink",),
     "engine": (
         "Engine",
         "LoopCtx",
@@ -75,20 +55,12 @@ __all__ = [
     "CaseSink",
     "Engine",
     "LoopCtx",
-    "ReplayResult",
     "Ruleset",
     "RulesetError",
     "find_main_tex",
     "fixloop",
-    "load_cases",
     "load_ruleset",
     "precheck_pass",
-    "proj_resolver",
-    "replay_all",
-    "replay_case",
-    "stats_backfill",
-    "triage",
-    "xelatex_factory",
 ]
 
 
