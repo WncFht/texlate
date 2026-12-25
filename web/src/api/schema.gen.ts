@@ -256,25 +256,6 @@ export interface components {
     HTTPValidationError: {
       detail?: components["schemas"]["ValidationError"][];
     };
-    HjfyFilesData: {
-      id: string;
-      isDeepSeek: boolean;
-      origin: string;
-      title: string;
-      zhCN: string;
-      zhCNTar: string;
-    };
-    HjfyFilesResponse: {
-      data: components["schemas"]["HjfyFilesData"];
-      msg: string;
-      status: number;
-    };
-    HjfyStatusResponse: {
-      info: string;
-      progress: number;
-      status: "start" | "finished" | "failed" | "error" | "fault";
-      task_id: string;
-    };
     KeptRef: {
       arxivId?: string | null;
       doi?: string | null;
@@ -575,7 +556,7 @@ export interface components {
       message: string;
       model: string;
       progress: number;
-      published_engine?: "hjfy-pdflatex" | "xelatex" | null;
+      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
       published_rev?: number;
       source_name: string;
       stage?: "fetching" | "parsing" | "translating" | "compiling" | null;
@@ -602,7 +583,7 @@ export interface components {
       model?: string | null;
       options?: Record<string, unknown> | null;
       progress: number;
-      published_engine?: "hjfy-pdflatex" | "xelatex" | null;
+      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
       published_rev?: number;
       queue_position?: number | null;
       stage?: "fetching" | "parsing" | "translating" | "compiling" | null;
