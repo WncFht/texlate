@@ -202,6 +202,7 @@ export const settingsStore = {
                 setChannels(null);
                 return;
             }
+            setChannelsOff(false);
             throw e;
         }
     },

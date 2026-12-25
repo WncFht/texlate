@@ -185,7 +185,7 @@ export default function ChannelsPanel() {
                     {ep().title}
                     <em class="muted">{ep().hint}</em>
                 </h2>
-                <Show when={loadErr() && !view()}>
+                <Show when={loadErr()}>
                     <p class="form-error" role="alert">
                         {ep().loadFailed}：{loadErr()}{" "}
                         <button
