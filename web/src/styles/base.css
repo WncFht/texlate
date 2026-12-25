@@ -40,6 +40,15 @@
         "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC",
         "Songti SC", "STSong", "SimSun", Georgia, serif;
     --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    /* 统一 z-index 层级表（全站单源） */
+    --z-sticky: 10;
+    --z-menu: 20;
+    --z-card: 30;
+    --z-float: 35;
+    --z-modal: 40;
+    --z-modal-top: 50;
+    --z-toast: 60;
+    --z-overlay: 90;
 }
 
 /* 暗色主题（U6）——html[data-theme] 由 settings store / index.html 预置脚本落；
@@ -238,4 +247,122 @@ main.page {
     letter-spacing: 0.08em;
     border-bottom: 1px solid var(--line-strong);
     padding-bottom: 8px;
+}
+
+/* ---------- 跨页面共用控件（Shell 与 Reader 共享） ---------- */
+
+.reader-fatal {
+    margin: 80px auto;
+    text-align: center;
+    color: var(--ink-2);
+}
+
+.segmented {
+    display: inline-flex;
+    background: var(--paper-2);
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    padding: 2px;
+}
+
+.segmented-item {
+    padding: 5px 14px;
+    font-size: 13px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-2);
+}
+
+.segmented-item:hover:not(.on) {
+    color: var(--ink);
+}
+
+.segmented-item.on {
+    background: var(--panel);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+}
+
+.spinner {
+    width: 22px;
+    height: 22px;
+    border: 2px solid var(--line-strong);
+    border-top-color: var(--cinnabar);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ---------- 原生 <dialog> 壳（Dialog / ConfirmDialog 共用） ---------- */
+
+dialog.tx-dialog {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+}
+
+dialog.tx-dialog::backdrop {
+    background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+
+dialog.tx-dialog.tx-dialog-modal {
+    margin: auto;
+}
+
+dialog.tx-dialog.tx-dialog-drawer {
+    margin: 0 0 0 auto;
+    height: 100dvh;
+    max-height: 100dvh;
+}
+
+.tx-confirm-box {
+    width: min(420px, calc(100vw - 48px));
+    padding: 18px 20px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow-modal);
+    font-size: 13px;
+}
+
+.tx-confirm-title {
+    margin: 0 0 8px;
+    font-family: var(--font-serif);
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.tx-confirm-desc {
+    margin: 0;
+    line-height: 1.6;
+    color: var(--ink-2);
+}
+
+.tx-confirm-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+.tx-confirm-foot .btn-primary,
+.tx-confirm-foot .btn-ghost {
+    padding: 7px 14px;
+    font-size: 13px;
+}
+
+.btn-danger {
+    background: var(--cinnabar-deep);
+    border-color: var(--cinnabar-deep);
 }

@@ -79,18 +79,6 @@
     border-color: var(--ochre);
 }
 
-/* 两击确认 armed 态：✕ 图标钮撑成文字药丸，整钮转警示色 */
-.task-del.armed {
-    width: auto;
-    padding: 0 8px;
-    font-size: 11px;
-    white-space: nowrap;
-    color: var(--cinnabar-deep);
-    border-color: var(--cinnabar);
-    background: color-mix(in srgb, var(--cinnabar) 8%, transparent);
-    opacity: 1;
-}
-
 /* 列表工具行（U5）：搜索 + 筛选 chips + 「清理 ▾」维护菜单 */
 .task-tools {
     display: flex;
@@ -198,17 +186,7 @@
     background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
 }
 
-/* 删除已结束确认框（alertdialog）——veil 配比同 .kbd-help */
-.purge-veil {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: color-mix(in srgb, var(--ink) 35%, transparent);
-}
-
+/* 删除已结束确认框内容盒（外层遮罩由原生 <Dialog> 承载） */
 .purge-box {
     width: min(400px, calc(100vw - 48px));
     padding: 18px 20px;

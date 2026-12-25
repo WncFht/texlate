@@ -3,6 +3,7 @@
 // 进行中 → TaskProgress，终态可读 → ReaderView（同步/持久化/窗格机制全在
 // reader/ 子组件内），无阅读视图的终态 → 结果面板 / 产物下载面板。
 
+import "../styles/reader-bundle.css";
 import {
     createEffect,
     createMemo,

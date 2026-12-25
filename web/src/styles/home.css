@@ -206,6 +206,35 @@
     background: var(--cinnabar);
 }
 
+/* .health.checking —— 三态健康指示的中间态(修加载期闪红) */
+.health.checking .dot {
+    background: var(--ink-3);
+    animation: hpulse 1.2s ease-in-out infinite;
+}
+
+@keyframes hpulse {
+    50% {
+        opacity: 0.35;
+    }
+}
+
+.auth-key-input {
+    padding: 7px 12px;
+    font-size: 13px;
+    font-family: var(--font-mono);
+    background: var(--paper);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    color: var(--ink);
+    outline: none;
+    min-width: 220px;
+}
+
+.auth-key-input:focus {
+    border-color: var(--cinnabar);
+    box-shadow: 0 0 0 3px var(--ring);
+}
+
 /* ---------- arxiv 输入框 + alphaXiv 快搜下拉 ---------- */
 
 .arxiv-field {
@@ -223,7 +252,7 @@
     top: calc(100% + 4px);
     left: 0;
     right: 0;
-    z-index: 30;
+    z-index: var(--z-card);
     margin: 0;
     padding: 4px;
     list-style: none;

@@ -8,7 +8,7 @@ import Segmented from "../components/Segmented";
 import { errText } from "../api/client";
 import { ENGINES, segOptsWithCurrent, TARGET_LANGS } from "../options";
 import { t, langChoice, setLang, type LangChoice } from "../i18n";
-import { PAPER_LABEL, PAPER_THEME_IDS } from "../reader/pdf/pdfTheme";
+import { PAPER_LABEL, PAPER_THEME_IDS } from "../theme/palette";
 
 /** 并发夹取 1..16——与 Home 任务选项（home/options.ts）同一口径 */
 const clampConcurrency = (v: number) =>

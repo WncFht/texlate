@@ -73,16 +73,27 @@
     margin-top: 6px;
 }
 
-/* .key-row —— API Key 字段 + 清除按钮同行（按钮对齐输入框下缘） */
-.key-row {
-    display: flex;
-    align-items: flex-end;
-    gap: 10px;
+.settings-readonly {
+    padding: 10px 14px;
+    margin: 0 0 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--paper-2);
+    color: var(--ink-2);
+    font-size: 13px;
 }
 
-.key-row > label {
-    flex: 1;
-    min-width: 0;
+.settings-form fieldset.settings-server-fields {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.settings-form fieldset.settings-server-fields:disabled {
+    opacity: 0.6;
 }
 
 /* ---------- 渠道卡（ChannelsPanel，form 外独立 section） ---------- */
@@ -301,22 +312,6 @@
 
 /* ---------- 编辑抽屉（ccLoad 式右侧全高抽屉 + 左导航分节） ---------- */
 
-.ch-veil {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: flex;
-    justify-content: flex-end;
-    background: color-mix(in srgb, var(--ink) 35%, transparent);
-}
-
-/* 叠在抽屉上方的子弹窗（获取模型/测试/排序/删除） */
-.ch-veil-top {
-    z-index: 50;
-    align-items: center;
-    justify-content: center;
-}
-
 .ch-drawer {
     width: min(920px, 100vw);
     height: 100%;
@@ -419,8 +414,8 @@
     margin-left: 8px;
 }
 
-.ch-sec input,
-.ch-sec select {
+.ch-sec input:not(.ch-cell-in):not(.ch-th-search),
+.ch-sec select:not(.ch-cell-in) {
     padding: 9px 12px;
     font-size: 14px;
     font-family: inherit;
@@ -432,10 +427,21 @@
     outline: none;
 }
 
-.ch-sec input:focus,
-.ch-sec select:focus {
+.ch-sec input:not(.ch-cell-in):not(.ch-th-search):focus,
+.ch-sec select:not(.ch-cell-in):focus {
     border-color: var(--cinnabar);
     box-shadow: 0 0 0 3px var(--ring);
+}
+
+.ch-cred-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ch-cred-row > input {
+    flex: 1;
+    min-width: 0;
 }
 
 /* 开关行里的 checkbox 不吃上面整宽输入样式 */
@@ -530,9 +536,10 @@
     text-align: right;
 }
 
-.ch-on {
+.ch-mtable th.ch-on,
+.ch-mtable td.ch-on {
     width: 44px;
-    text-align: center !important;
+    text-align: center;
 }
 
 /* 停用模型行降权（与卡面 chip.off 同语义） */
@@ -543,29 +550,45 @@
 /* th 内嵌行内搜索 */
 .ch-th-search {
     margin-left: 10px;
-    padding: 3px 8px !important;
-    font-size: 12px !important;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-family: inherit;
     font-weight: 400;
     width: 150px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    color: var(--ink);
+    outline: none;
+}
+
+.ch-th-search:focus {
+    border-color: var(--cinnabar);
+    box-shadow: 0 0 0 3px var(--ring);
 }
 
 /* 行内编辑输入——无边框观感，聚焦才出描边 */
 .ch-cell-in {
     width: 100%;
-    padding: 5px 8px !important;
-    font-size: 13px !important;
-    font-family: var(--font-mono) !important;
-    border-color: transparent !important;
-    background: transparent !important;
+    padding: 5px 8px;
+    font-size: 13px;
+    font-family: var(--font-mono);
+    font-weight: 400;
+    color: var(--ink);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    outline: none;
 }
 
 .ch-cell-in:hover {
-    border-color: var(--line) !important;
+    border-color: var(--line);
 }
 
 .ch-cell-in:focus {
-    border-color: var(--cinnabar) !important;
-    background: var(--panel) !important;
+    border-color: var(--cinnabar);
+    background: var(--panel);
+    box-shadow: 0 0 0 3px var(--ring);
 }
 
 .ch-rowops {
@@ -752,7 +775,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 55%;
+    max-width: 45%;
+}
+
+.ch-sort-ops {
+    display: inline-flex;
+    gap: 2px;
+    flex: none;
 }
 
 /* 删除确认主按钮染红 */
