@@ -9,7 +9,12 @@
 // 出口。upload_pdf 走 babeldoc 但 _finish_pdf 会 _build_dual 产 dual.json，
 // 阅读器可用——不在 DOC_KINDS 内。
 
-import { DB_TO_URL_KIND, type FileKind, type TaskKind } from "./api/client";
+import {
+    appendDownloadParam,
+    DB_TO_URL_KIND,
+    type FileKind,
+    type TaskKind,
+} from "./api/client";
 import { t } from "./i18n";
 
 /** 附件/文档信息的字节数 → "1.2 MB" 风格短文案 */
@@ -70,7 +75,7 @@ export function downloadItems(
         .map(([dbKind, url]) => {
             const kind = DB_TO_URL_KIND[dbKind] ?? dbKind;
             const label = t.files[kind] ?? kind;
-            return { kind, label, url: `${url}?download=1` };
+            return { kind, label, url: appendDownloadParam(url) };
         })
         .sort((a, b) => ord(a.kind) - ord(b.kind));
 }

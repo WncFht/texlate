@@ -28,6 +28,7 @@ export const t = {
         healthOk: "Backend connected",
         healthBad: "Backend unreachable",
         compilers: "Compilers",
+        serverQueue: "Queue {n}",
         loadFailed: "Failed to load task list",
         retry: "Retry",
         options: "Task options",

@@ -27,6 +27,7 @@ export const t = {
         healthOk: "后端已连接",
         healthBad: "后端未连接",
         compilers: "编译器",
+        serverQueue: "队列 {n}",
         loadFailed: "任务列表加载失败",
         retry: "重试",
         options: "任务选项",
