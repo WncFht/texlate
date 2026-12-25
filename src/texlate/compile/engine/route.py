@@ -1,0 +1,114 @@
+r"""极简两态静态引擎路由（Clean-Slate ``compile/engine/route.py``）。
+
+- 显式指定 ``prefer in ("hjfy-pdflatex", "xelatex")``：首选指定引擎，另一引擎作兜底；
+- 扫描全树 ``.tex/.ltx/.sty/.cls``（``visible_tex`` 遮蔽视图）：
+  - 命中 ``UNICODE_ENGINE_PKG_RX``（``fontspec``/``unicode-math``/``xeCJK``/
+    ``polyglossia``/``xunicode``/``xltxtra``/``\set*font``）→ ``("xelatex",)``；
+  - 其余默认 ``("hjfy-pdflatex", "xelatex")``（``hjfy_enabled=False`` 时退回
+    ``("xelatex",)``）。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final
+
+from texlate.compile.engine.hjfy import HjfyPdflatexEngine
+from texlate.compile.engine.xelatex import XelatexEngine
+from texlate.compile.mask import visible_tex
+from texlate.compile.prepare import iter_project_files, read_tex_safe
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from texlate.compile.engine.base import Engine
+
+__all__ = [
+    "ENGINE_NAMES",
+    "UNICODE_ENGINE_PKG_RX",
+    "RouteDecision",
+    "engine_for",
+    "route_project",
+]
+
+ENGINE_NAMES: Final[frozenset[str]] = frozenset({"auto", "hjfy-pdflatex", "xelatex"})
+
+UNICODE_ENGINE_PKG_RX: Final = re.compile(
+    r"\\(?:usepackage|RequirePackage|LoadClass)\s*(?:\[[^\]]*\])?\s*"
+    r"\{[^}]*\b(?:fontspec|unicode-math|xeCJK|polyglossia|xunicode|xltxtra|luatexja)\b"
+    r"|\\set(?:main|sans|mono|CJK\w*)font\b"
+)
+
+_ROUTE_SUFFIXES: Final = frozenset({".tex", ".ltx", ".sty", ".cls"})
+
+
+@dataclass(frozen=True, slots=True)
+class RouteDecision:
+    """静态引擎路由结论。"""
+
+    engines: tuple[str, ...]
+    reasons: tuple[str, ...] = ()
+    requires_xetex: bool = False
+    reject: str | None = None
+
+
+def route_project(
+    root: Path,
+    *,
+    prefer: str = "auto",
+    hjfy_enabled: bool = True,
+) -> RouteDecision:
+    """极简两态静态路由：原生 Unicode 宏包走 ``xelatex``，其余默认 ``hjfy-pdflatex`` 优先。"""
+    if prefer not in ENGINE_NAMES:
+        msg = f"unsupported engine preference: {prefer!r} (expected one of {sorted(ENGINE_NAMES)})"
+        raise ValueError(msg)
+    if prefer == "xelatex":
+        return RouteDecision(
+            engines=("xelatex", "hjfy-pdflatex") if hjfy_enabled else ("xelatex",),
+            reasons=("explicit prefer=xelatex",),
+        )
+    if prefer == "hjfy-pdflatex":
+        return RouteDecision(
+            engines=("hjfy-pdflatex", "xelatex"),
+            reasons=("explicit prefer=hjfy-pdflatex",),
+        )
+
+    hit_file: str | None = None
+    hit_tok: str | None = None
+    for path in sorted(iter_project_files(root, _ROUTE_SUFFIXES)):
+        text = read_tex_safe(path)
+        if text is None:
+            continue
+        m = UNICODE_ENGINE_PKG_RX.search(visible_tex(text))
+        if m is not None:
+            hit_file = path.relative_to(root).as_posix()
+            hit_tok = m.group(0).strip()[:60]
+            break
+
+    if hit_file is not None:
+        return RouteDecision(
+            engines=("xelatex",),
+            reasons=(f"{hit_file} requires XeTeX/Unicode ({hit_tok})",),
+            requires_xetex=True,
+        )
+    if hjfy_enabled:
+        return RouteDecision(
+            engines=("hjfy-pdflatex", "xelatex"),
+            reasons=("default primary hjfy-pdflatex with xelatex fallback",),
+        )
+    return RouteDecision(
+        engines=("xelatex",),
+        reasons=("hjfy disabled; using xelatex",),
+    )
+
+
+def engine_for(name: str, **kwargs: object) -> Engine:
+    """按引擎名构造实例；未知引擎名直接抛 ``ValueError``。"""
+    if name == "hjfy-pdflatex":
+        return HjfyPdflatexEngine(**kwargs)  # type: ignore[arg-type]
+    if name == "xelatex":
+        return XelatexEngine(**kwargs)  # type: ignore[arg-type]
+    valid = sorted(ENGINE_NAMES - {"auto"})
+    msg = f"unsupported engine: {name!r} (expected one of {valid})"
+    raise ValueError(msg)
