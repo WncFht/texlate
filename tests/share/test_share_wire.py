@@ -18,7 +18,7 @@ from _sharekit import mk_share_apps, share_parts
 from conftest import wait_terminal
 from starlette.testclient import TestClient
 
-from texlate.server.worker import share_pack_publish
+from texlate.pipeline.share import share_pack_publish
 from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
@@ -66,7 +66,8 @@ def _seed_index(pa: TestClient, pa_dir: Path, pb_dir: Path) -> dict:
         target_lang=snap["target_lang"],
     )
     tdir = pa_dir / "tasks" / str(snap["task_id"])
-    share_pack_publish(tdir, parts, pb_dir / "share")
+    bdir = tdir / "builds" / f"rev-{snap['published_rev']}-{snap['published_engine']}"
+    share_pack_publish(bdir, parts, pb_dir / "share")
     return snap
 
 

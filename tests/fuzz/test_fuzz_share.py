@@ -24,7 +24,7 @@ import pytest
 from _fuzzkit import fuzz_rng
 from _sharekit import repack as _repack
 
-from texlate.share import (
+from texlate.pipeline.share import (
     ARTIFACT_NAMES,
     KEY_PART_FIELDS,
     MANIFEST_NAME,
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from texlate.share import ShareManifest
+    from texlate.pipeline.share import ShareManifest
 
 _DIR = object()  # 产物路径落为目录哨兵（is_file False ≈ 缺席）
 _EMPTYABLE = frozenset({"version", "glossary_hash"})
@@ -400,7 +400,7 @@ def test_fuzz_pack_artifact_matrix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """随机产物集（缺席/目录/0B/``_MEMBER_MAX`` 边界）：ShareError 或字节级还原。"""
-    monkeypatch.setattr("texlate.share._MEMBER_MAX", _MEMBER_CAP)
+    monkeypatch.setattr("texlate.pipeline.share._MEMBER_MAX", _MEMBER_CAP)
     rng = fuzz_rng(_SEED_ARTIFACT)
     norm = _norm_parts_pack(_BASE_PARTS)
     assert norm is not None
@@ -428,7 +428,7 @@ def test_pack_member_max_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``_MEMBER_MAX`` 边界钉：``<=`` 收、``+1`` 拒。"""
-    monkeypatch.setattr("texlate.share._MEMBER_MAX", _MEMBER_CAP)
+    monkeypatch.setattr("texlate.pipeline.share._MEMBER_MAX", _MEMBER_CAP)
     for size in (_MEMBER_CAP - 1, _MEMBER_CAP, _MEMBER_CAP + 1):
         work = tmp_path / f"w{size}"
         _write_work(
@@ -451,10 +451,10 @@ def test_unpack_member_max_gate(
     """unpack 侧独立闸：manifest 声明 bytes 超 monkeypatch 后上限 → 拒。"""
     present = _write_work(tmp_path / "w", {"zh-src.zip": b"ZS", "dual.json": b"{}"})
     bundle = pack_share(tmp_path / "w", _BASE_PARTS, out_dir=tmp_path)
-    monkeypatch.setattr("texlate.share._MEMBER_MAX", 1)
+    monkeypatch.setattr("texlate.pipeline.share._MEMBER_MAX", 1)
     with pytest.raises(ShareError, match="malformed"):
         unpack_share(bundle, tmp_path / "d")
-    monkeypatch.setattr("texlate.share._MEMBER_MAX", _MEMBER_CAP + 1)
+    monkeypatch.setattr("texlate.pipeline.share._MEMBER_MAX", _MEMBER_CAP + 1)
     mf = unpack_share(bundle, tmp_path / "d2")
     _check_unpacked(mf, tmp_path / "d2", present)
 
@@ -465,7 +465,7 @@ def test_unpack_manifest_max_gate(
     """``_MANIFEST_MAX`` 闸：manifest 成员超声明上限 → ``too large``。"""
     _write_work(tmp_path / "w", {"zh-src.zip": b"ZS", "dual.json": b"{}"})
     bundle = pack_share(tmp_path / "w", _BASE_PARTS, out_dir=tmp_path)
-    monkeypatch.setattr("texlate.share._MANIFEST_MAX", 16)
+    monkeypatch.setattr("texlate.pipeline.share._MANIFEST_MAX", 16)
     with pytest.raises(ShareError, match="too large"):
         unpack_share(bundle, tmp_path / "d")
 

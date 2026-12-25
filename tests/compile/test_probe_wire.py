@@ -1,22 +1,16 @@
-"""``target_probe`` 接 worker 编译链：log 事件播报、flags 透传、fail-open。
-
-探针是编译旁路诊断——``_compile_zh``/``_compile_en`` 在 engine 编译前跑
-``target_probe``（deps_index 注入面走 ``PipelineWorker(deps_index=...)``），
-missing 集与路由信号进 log 事件、``rep.flags`` 透传 ``compile(flags=…)``、
-编译后 ``deps_diff`` 对拍权威输入集。本文件用合成 work_dir + 记录型假引擎
-断言：探针被调用、missing 依赖进 log、探针崩溃编译照常。
-"""
+"""``target_probe`` wired into L2 ``pipeline.tex``: log summaries, flags, deps_diff, fail-open."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from conftest import FakeEngine
 
 from texlate.compile.ctan import TlpdbIndex
-from texlate.server.events import EventBus
-from texlate.server.store import Store
-from texlate.server.worker import PipelineWorker, Secrets, TaskCtx
+from texlate.pipeline import tex as pipe_tex
+from texlate.pipeline.config import PipelineCallbacks, RunConfig
+from texlate.pipeline.tex import compile_and_align_revision
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -26,7 +20,6 @@ if TYPE_CHECKING:
 
     from texlate.compile.engine import CompRes
 
-#: minted → ``-shell-escape`` flag；ghostpkg 本地/tlpdb 两空 → missing
 _TEX_MINTED = (
     "\\documentclass{article}\n"
     "\\usepackage{minted}\n"
@@ -36,16 +29,6 @@ _TEX_MINTED = (
     "\\end{document}\n"
 )
 
-#: pstricks → prefer_engine=xelatex 信号（与默认 tectonic 路由分歧）
-_TEX_PSTRICKS = (
-    "\\documentclass{article}\n"
-    "\\usepackage{pstricks}\n"
-    "\\begin{document}\n"
-    "Body paragraph long enough to matter.\n"
-    "\\end{document}\n"
-)
-
-#: ``\\input{sub}`` 本地命中 + ``\\input{ghost}`` 缺失 → inputs 图差分料
 _TEX_INPUT = (
     "\\documentclass{article}\n"
     "\\usepackage{amsmath}\n"
@@ -58,18 +41,11 @@ _TEX_INPUT = (
 
 
 class _ProbeEngine(FakeEngine):
-    """``engine_factory`` 注入件：``FakeEngine`` + flags 记录 + 可控 ``res.deps``。
-
-    conftest ``FakeEngine`` 的 calls 只记 wdir/main、``CompRes`` 无 deps——
-    接线断言需要看到 ``compile(flags=…)`` 实参与权威集差分行为，故薄覆
-    ``compile``：假 pdf/CompRes 构造走父类，尾条 calls 补 ``flags``、
-    ``res.deps`` 按构造参回填。
-    """
+    """FakeEngine recording ``flags`` and populating ``CompRes.deps``."""
 
     name = "probe-fake"
 
     def __init__(self, deps: list[str] | None = None) -> None:
-        """deps=None → 引擎未产依赖记录（authoritative=False 路径）。"""
         super().__init__()
         self._deps = deps
 
@@ -81,7 +57,6 @@ class _ProbeEngine(FakeEngine):
         flags: Iterable[str] | None = None,
         **kw: object,
     ) -> CompRes:
-        """父类假编译透传；``best_effort`` 收下不转（父类签名无此旋钮）。"""
         kw.pop("best_effort", None)
         res = super().compile(wdir, main, flags=list(flags or ()), **kw)
         self.calls[-1]["flags"] = list(flags or ())
@@ -89,201 +64,157 @@ class _ProbeEngine(FakeEngine):
         return res
 
 
-def _ctx(
+def _run_build(  # noqa: PLR0913 -- test helper kwargs
     tmp_path: Path,
+    tex: str,
     *,
     index: TlpdbIndex | None = None,
     engine: _ProbeEngine | None = None,
-) -> tuple[TaskCtx, PipelineWorker, Store]:
-    """最小 TaskCtx + worker：真 Store/EventBus，logfix/fixloop 关闭。
+    engine_name: str = "hjfy-pdflatex",
+    compile_en: bool = False,
+    extra_files: dict[str, str] | None = None,
+    existing_en_pdf: Path | None = None,
+) -> tuple[list[str], _ProbeEngine, Path]:
+    base_dir = tmp_path / "base"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "main.tex").write_text(tex, encoding="utf-8")
+    for rel, content in (extra_files or {}).items():
+        p = base_dir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
 
-    ``options.logfix/fixloop=False`` 把修复链两臂钉死——judge 对假 pdf 的
-    partial 判定不触发 ``_logfix_zh``/``_run_fixloop``（它们要真
-    translator/fixloop 环境，非本测试目标）。
-    """
-    store = Store(tmp_path / "t.db")
-    store.open()
-    bus = EventBus(store)
     eng = engine or _ProbeEngine()
-    worker = PipelineWorker(
-        store,
-        bus,
-        tmp_path,
+    lines: list[str] = []
+    cfg = RunConfig(
+        work_dir=tmp_path,
+        engine=engine_name,
+        logfix_on=False,
+        fixloop_on=False,
+        compile_en=compile_en,
         engine_factory=lambda _name: eng,
         deps_index=index,
     )
-    row = store.create_task(
-        task_id="t_probe",
-        kind="upload_tex",
-        target_lang="zh-CN",
-        model="m",
-        options={"logfix": False, "fixloop": False},
+    res = asyncio.run(
+        compile_and_align_revision(
+            base_dir=base_dir,
+            work_dir=tmp_path,
+            rev=1,
+            main_rel="main.tex",
+            scans={},
+            translations={},
+            chunk_rows=[],
+            config=cfg,
+            callbacks=PipelineCallbacks(on_log=lines.append),
+            existing_en_pdf=existing_en_pdf,
+        )
     )
-    root = tmp_path / "task"
-    ctx = TaskCtx(
-        store=store,
-        bus=bus,
-        task_id="t_probe",
-        row=row,
-        secrets=Secrets(),
-        root=root,
-    )
-    ctx.main_rel = "main.tex"
-    return ctx, worker, store
-
-
-def _log_lines(store: Store, task_id: str) -> list[str]:
-    """``task_events`` 里 type=log 的行文本序列（合批 ``\\n`` 拆开）。"""
-    return [
-        line
-        for e in store.events_since(task_id, 0)
-        if e["type"] == "log"
-        for line in str(e["data"]["line"]).splitlines()
-    ]
-
-
-def _lines(worker: PipelineWorker, ctx: TaskCtx, store: Store) -> list[str]:
-    """``_log`` 合批后的读法：先排空 ``ctx.log_buf`` 再取库内 log 行。"""
-    worker._flush_logs(ctx, force=True)  # noqa: SLF001 -- 直调段内函数无 _stage 自然排空点
-    return _log_lines(store, ctx.task_id)
-
-
-def _zh_tree(ctx: TaskCtx, tex: str) -> None:
-    """``zh/`` 最小工程：单 main.tex（``_compile_zh`` copytree 起点）。"""
-    ctx.zh_dir.mkdir(parents=True)
-    (ctx.zh_dir / "main.tex").write_text(tex, encoding="utf-8")
+    assert res.artifacts is not None
+    return lines, eng, res.artifacts.build_dir
 
 
 class TestCompileZhProbe:
-    """``_compile_zh`` 侧接线：probe 预扫 + flags 透传 + 编译后差分。"""
+    """``pipeline.tex`` ZH compile probe wiring."""
 
     def test_probe_summary_and_missing_logged(self, tmp_path: Path) -> None:
-        """article.cls/minted.sty 走 tl_pkg，ghostpkg 两空 → missing=1。"""
         index = TlpdbIndex({"article.cls": ["latex"], "minted.sty": ["minted"]})
-        ctx, worker, store = _ctx(tmp_path, index=index, engine=_ProbeEngine())
-        _zh_tree(ctx, _TEX_MINTED)
-        ok = worker._compile_zh(ctx)  # noqa: SLF001 -- 接线点即被测对象
-        assert ok
-        lines = _lines(worker, ctx, store)
+        lines, _eng, _bdir = _run_build(tmp_path, _TEX_MINTED, index=index)
         summary = [line for line in lines if line.startswith("probe: deps=")]
-        assert summary, f"probe 摘要行缺席: {lines}"
+        assert summary, f"probe summary missing: {lines}"
         assert "missing=1" in summary[0]
         assert "tl_pkg=2" in summary[0]
         assert "flags=-shell-escape" in summary[0]
         assert any("ghostpkg.sty" in line for line in lines)
 
     def test_probe_flags_reach_engine(self, tmp_path: Path) -> None:
-        """``rep.flags`` 透传 ``compile(flags=…)``——minted 的 -shell-escape。"""
-        eng = _ProbeEngine()
-        ctx, worker, _store = _ctx(tmp_path, index=TlpdbIndex({}), engine=eng)
-        _zh_tree(ctx, _TEX_MINTED)
-        worker._compile_zh(ctx)  # noqa: SLF001
+        lines, eng, _bdir = _run_build(tmp_path, _TEX_MINTED, index=TlpdbIndex({}))
+        assert lines
         assert eng.calls
         assert eng.calls[0]["flags"] == ["-shell-escape"]
 
     def test_probe_prefer_engine_divergence_logged(self, tmp_path: Path) -> None:
-        """fontspec → prefer_engine=xelatex 与 ctx.engine_name=hjfy-pdflatex 分歧记行。"""
-        ctx, worker, store = _ctx(tmp_path, index=TlpdbIndex({}), engine=_ProbeEngine())
-        _zh_tree(
-            ctx,
+        lines, _eng, _bdir = _run_build(
+            tmp_path,
             "\\documentclass{article}\n\\usepackage{fontspec}\n"
             "\\begin{document}x\\end{document}\n",
+            index=TlpdbIndex({}),
+            engine_name="hjfy-pdflatex",
         )
-        worker._compile_zh(ctx)  # noqa: SLF001
-        lines = _lines(worker, ctx, store)
         assert any("prefer_engine=xelatex" in line for line in lines)
         assert any("不一致" in line and "hjfy-pdflatex" in line for line in lines)
 
     def test_deps_diff_authoritative(self, tmp_path: Path) -> None:
-        """``res.deps`` 权威集在场 → seen/unread/undeclared 聚合行 + missing 复核。"""
         eng = _ProbeEngine(deps=["main.tex", "sub.tex", "texlive/amsmath.sty"])
-        ctx, worker, store = _ctx(tmp_path, index=TlpdbIndex({}), engine=eng)
-        _zh_tree(ctx, _TEX_INPUT)
-        (ctx.zh_dir / "sub.tex").write_text(
-            "Sub file body paragraph.\n", encoding="utf-8"
+        lines, _eng, _bdir = _run_build(
+            tmp_path,
+            _TEX_INPUT,
+            index=TlpdbIndex({}),
+            engine=eng,
+            extra_files={"sub.tex": "Sub file body paragraph.\n"},
         )
-        worker._compile_zh(ctx)  # noqa: SLF001
-        lines = _lines(worker, ctx, store)
         diff = [line for line in lines if line.startswith("probe diff:")]
-        assert diff, f"差分行缺席: {lines}"
-        assert "seen=2" in diff[0]  # main.tex + sub.tex
-        assert "undeclared=1" in diff[0]  # texlive/amsmath.sty 期望集外
-        # ghost.tex 未被权威集记录 → 真缺失；amsmath.sty 被记录 → 路径/时序
+        assert diff, f"probe diff missing: {lines}"
+        assert "seen=2" in diff[0]
+        assert "undeclared=1" in diff[0]
         assert any("ghost.tex=unseen" in line for line in lines)
         assert any("amsmath.sty=recorded" in line for line in lines)
 
     def test_deps_diff_not_authoritative(self, tmp_path: Path) -> None:
-        """``res.deps=None`` → 差分不可判行（非全缺误报）。"""
-        ctx, worker, store = _ctx(
-            tmp_path, index=TlpdbIndex({}), engine=_ProbeEngine(deps=None)
+        lines, _eng, _bdir = _run_build(
+            tmp_path,
+            _TEX_MINTED,
+            index=TlpdbIndex({}),
+            engine=_ProbeEngine(deps=None),
         )
-        _zh_tree(ctx, _TEX_MINTED)
-        worker._compile_zh(ctx)  # noqa: SLF001
-        lines = _lines(worker, ctx, store)
         assert any("差分不可判" in line for line in lines)
 
     def test_probe_crash_fail_open(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """探针崩溃 → 编译照常、无 flags、crash 记行（绝不阻塞编译）。"""
-        import texlate.server.worker as worker_mod  # noqa: PLC0415
-
         def _boom(*_a: object, **_k: object) -> None:
             msg = "probe exploded"
             raise RuntimeError(msg)
 
-        monkeypatch.setattr(worker_mod.seams, "target_probe", _boom)
-        eng = _ProbeEngine()
-        ctx, worker, store = _ctx(tmp_path, engine=eng)
-        _zh_tree(ctx, _TEX_MINTED)
-        ok = worker._compile_zh(ctx)  # noqa: SLF001
-        assert ok
+        monkeypatch.setattr(pipe_tex, "target_probe", _boom)
+        lines, eng, _bdir = _run_build(tmp_path, _TEX_MINTED)
         assert eng.calls
         assert eng.calls[0]["flags"] == []
-        lines = _lines(worker, ctx, store)
         assert any("probe crashed" in line for line in lines)
         assert not any(line.startswith("probe diff:") for line in lines)
 
 
 class TestCompileEnProbe:
-    """``_compile_en`` 侧接线：base/ 树同款预扫（en 失败归因的 missing 情报）。"""
+    """``pipeline.tex`` EN compile probe wiring + reuse skip."""
 
     def test_en_side_probe_and_flags(self, tmp_path: Path) -> None:
-        eng = _ProbeEngine()
-        ctx, worker, store = _ctx(tmp_path, index=TlpdbIndex({}), engine=eng)
-        ctx.base_dir.mkdir(parents=True)
-        (ctx.base_dir / "main.tex").write_text(_TEX_MINTED, encoding="utf-8")
-        worker._compile_en(ctx)  # noqa: SLF001
-        lines = _lines(worker, ctx, store)
+        lines, eng, bdir = _run_build(
+            tmp_path, _TEX_MINTED, index=TlpdbIndex({}), compile_en=True
+        )
         assert any(line.startswith("probe: deps=") for line in lines)
         assert any("ghostpkg.sty" in line for line in lines)
         assert eng.calls[0]["flags"] == ["-shell-escape"]
-        assert (ctx.root / "en.pdf").is_file()
+        assert (bdir / "en.pdf").is_file()
 
-    def test_en_skip_when_pdf_registered(self, tmp_path: Path) -> None:
-        """en_pdf 已登记 → 整段跳过，探针不跑（幂等面）。"""
-        eng = _ProbeEngine()
-        ctx, worker, store = _ctx(tmp_path, index=TlpdbIndex({}), engine=eng)
-        ctx.base_dir.mkdir(parents=True)
-        (ctx.base_dir / "main.tex").write_text(_TEX_MINTED, encoding="utf-8")
-        (ctx.root / "en.pdf").write_bytes(b"%PDF-1.4\nfake\n")
-        worker._register(ctx, "en_pdf", "en.pdf")  # noqa: SLF001
-        worker._compile_en(ctx)  # noqa: SLF001
-        assert eng.calls == []
-        lines = _lines(worker, ctx, store)
-        assert not any(line.startswith("probe:") for line in lines)
+    def test_en_skip_when_existing_pdf_provided(self, tmp_path: Path) -> None:
+        prior_en = tmp_path / "prior-en.pdf"
+        prior_en.write_bytes(b"%PDF-1.4\nfake\n")
+        _lines, eng, bdir = _run_build(
+            tmp_path,
+            _TEX_MINTED,
+            index=TlpdbIndex({}),
+            compile_en=True,
+            existing_en_pdf=prior_en,
+        )
+        # Only ZH compile should run (1 call), EN copied from existing_en_pdf
+        assert len(eng.calls) == 1
+        assert (bdir / "en.pdf").read_bytes() == b"%PDF-1.4\nfake\n"
 
 
 class TestProbeIndexReuse:
-    """``deps_index`` 注入面：显式索引透传探针（tl_pkg 命中路径）。"""
+    """Explicit ``deps_index`` forwarded into ``target_probe``."""
 
     def test_tl_pkg_hit_via_injected_index(self, tmp_path: Path) -> None:
-        """注入表命中 → tl_pkg 计数 + tl_packages 进 notes 行。"""
         index = TlpdbIndex({"amsmath.sty": ["amsmath"]})
-        ctx, worker, store = _ctx(tmp_path, index=index, engine=_ProbeEngine())
-        _zh_tree(ctx, _TEX_INPUT)
-        worker._compile_zh(ctx)  # noqa: SLF001
-        lines = _lines(worker, ctx, store)
+        lines, _eng, _bdir = _run_build(tmp_path, _TEX_INPUT, index=index)
         summary = [line for line in lines if line.startswith("probe: deps=")]
         assert summary
         assert "tl_pkg=1" in summary[0]

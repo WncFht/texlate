@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 from conftest import mk_chunk_row, mk_task_row
 
+from texlate.server._bridge import Secrets
 from texlate.server.events import EventBus
 from texlate.server.settings import (
     _FIELD_SPECS,
@@ -37,7 +38,6 @@ from texlate.server.store import (
     slim_task_dir,
 )
 from texlate.server.store._common import _dir_size, _retention_drop_order
-from texlate.server.worker import Secrets
 
 if TYPE_CHECKING:
     import sqlite3

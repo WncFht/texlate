@@ -90,19 +90,16 @@ class TestRetryEngineWipe:
         assert r.status_code == HTTPStatus.ACCEPTED, r.text
 
         async def inspect() -> None:
-            assert store.all_chunks(tid) == []
-            for kind in ("en_pdf", "zh_pdf"):
-                assert store.file_record(tid, kind) is None, kind
+            # Phase 4 engine-agnostic base/: engine switch preserves chunks & base/ (zero re-translation!)
+            assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子保留免重译
             assert store.file_record(tid, "src_tar") is not None
             assert store.get(tid)["status"] == "queued"
             opts = json.loads(str(store.get(tid)["options_json"]))
             assert opts["engine"] == "xelatex"
+            assert "engine_resolved" not in opts
 
         client.portal.call(inspect)
-        for d in ("base", "zh", "build-en", "build-zh"):
-            assert not (tdir / d).exists(), d
-        for name in ("en.pdf", "zh.pdf"):
-            assert not (tdir / name).exists(), name
+        assert (tdir / "base").is_dir()
         assert (tdir / "src.tar").is_file()
         assert (tdir / "src").is_dir()
 
@@ -149,11 +146,14 @@ class TestRetryEngineWipe:
         assert r.status_code == HTTPStatus.ACCEPTED, r.text
 
         async def inspect() -> None:
-            assert store.all_chunks(tid) == []
-            assert store.file_record(tid, "zh_pdf") is None
+            # Phase 4: engine-agnostic base/ preserves translated chunks across engine switches
+            assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子保留免重译
+            opts = json.loads(str(store.get(tid)["options_json"]))
+            assert opts["engine"] == "xelatex"
+            assert "engine_resolved" not in opts
 
         client.portal.call(inspect)
-        assert not (tdir / "base").exists()
+        assert (tdir / "base").is_dir()
 
     def test_retry_engine_auto_keeps_chunks(
         self, client: TestClient, tmp_path: Path

@@ -92,7 +92,7 @@ import pytest
 import yaml
 from _fuzzkit import fuzz_rng
 
-from texlate.repair import resolve_glossary_path  # 私有函数即被测对象
+from texlate.pipeline.config import resolve_glossary_path
 from texlate.xlat.glossary import (
     Glossary,
     TermEntry,

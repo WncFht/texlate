@@ -18,7 +18,7 @@ import pytest
 
 import texlate.server.app as app_mod
 import texlate.server.http as http_mod
-from texlate.server import babeldoc as bd
+from texlate.pipeline import pdf as bd
 from texlate.server.settings import SettingsStore
 
 if TYPE_CHECKING:

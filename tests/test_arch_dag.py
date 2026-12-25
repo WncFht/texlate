@@ -25,18 +25,23 @@ import pytest
 
 SRC_ROOT: Final = Path(__file__).resolve().parent.parent / "src" / "texlate"
 
-#: L1 隔离禁令表：包名 → 禁止依赖的顶层包名集合。
+#: L1 隔离禁令表：包名 → 禁止依赖的顶层包名集合（含上层 L2 ``pipeline`` 与 L3 ``server``/``cli``）。
 L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
     "compile": frozenset(
-        {"arxiv", "xlat", "repair", "pipecore", "server", "cli", "e2e"}
+        {"arxiv", "xlat", "pipeline", "repair", "pipecore", "server", "cli", "e2e"}
     ),
-    "latex": frozenset({"arxiv", "xlat", "compile", "export", "server", "cli"}),
-    "arxiv": frozenset({"latex", "xlat", "compile", "export", "server", "cli"}),
+    "latex": frozenset(
+        {"arxiv", "xlat", "compile", "export", "pipeline", "server", "cli"}
+    ),
+    "arxiv": frozenset(
+        {"latex", "xlat", "compile", "export", "pipeline", "server", "cli"}
+    ),
     "export": frozenset(
         {
             "arxiv",
             "latex",
             "compile",
+            "pipeline",
             "repair",
             "pipecore",
             "e2e",
@@ -45,15 +50,13 @@ L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
             "cli",
         }
     ),
-    "xlat": frozenset({"arxiv", "compile", "export", "server", "cli"}),
+    "xlat": frozenset({"arxiv", "compile", "export", "pipeline", "server", "cli"}),
 }
 
-#: 常青无 ``def __getattr__`` 范围（目录整树 + 单文件）。
-NO_GETATTR_DIRS: Final = ("core", "compile", "arxiv", "latex", "xlat", "export", "cli")
-NO_GETATTR_FILES: Final = (
-    "server/__init__.py",
-    "server/store/__init__.py",
-)
+#: L2 隔离禁令表：唯一编排层 ``pipeline`` 严禁依赖 L3（``server`` / ``cli``）。
+L2_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
+    "pipeline": frozenset({"server", "cli"}),
+}
 
 #: 必须永久不存在的历史文件/目录（相对 ``src/texlate/``）。
 FORBIDDEN_PATHS: Final = (
@@ -76,6 +79,12 @@ FORBIDDEN_PATHS: Final = (
     "redlines.py",
     "logsetup.py",
     "texlog.py",
+    "e2e.py",
+    "share.py",
+    "pipecore",
+    "repair",
+    "server/worker",
+    "server/babeldoc.py",
 )
 
 
@@ -250,15 +259,20 @@ def test_l1_layer_isolation(pkg: str) -> None:
     assert not violations, f"L1 isolation violation in {pkg}:\n" + "\n".join(details)
 
 
-def test_no_getattr_facades_in_evergreen_modules() -> None:
-    """常青包与入口模块不得存在任何 ``def __getattr__``（模块级或类级）。"""
-    targets: list[Path] = []
-    for d in NO_GETATTR_DIRS:
-        targets.extend(sorted((SRC_ROOT / d).rglob("*.py")))
-    targets.extend(SRC_ROOT / rel for rel in NO_GETATTR_FILES)
+@pytest.mark.parametrize("pkg", sorted(L2_FORBIDDEN))
+def test_l2_layer_isolation(pkg: str) -> None:
+    """L2 唯一编排层 ``pipeline`` 严格单向，零导入 ``server``/``cli``。"""
+    edges, locs = _build_package_graph()
+    actual = edges.get(pkg, set())
+    violations = sorted(actual & L2_FORBIDDEN[pkg])
+    details = [f"{pkg} -> {tgt}: {locs[(pkg, tgt)]}" for tgt in violations]
+    assert not violations, f"L2 isolation violation in {pkg}:\n" + "\n".join(details)
 
+
+def test_zero_getattr_across_entire_src_tree() -> None:
+    """全仓 ``src/texlate/**/*.py`` 永久零 ``def __getattr__``（模块级或类级）。"""
     offenders: list[str] = []
-    for py_file in targets:
+    for py_file in sorted(SRC_ROOT.rglob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         offenders.extend(
             f"{py_file.relative_to(SRC_ROOT).as_posix()}:{node.lineno}"
@@ -267,7 +281,7 @@ def test_no_getattr_facades_in_evergreen_modules() -> None:
             and node.name == "__getattr__"
         )
     assert not offenders, (
-        "Forbidden `def __getattr__` in evergreen modules:\n" + "\n".join(offenders)
+        "Forbidden `def __getattr__` in src/texlate/:\n" + "\n".join(offenders)
     )
 
 

@@ -7,12 +7,14 @@ support 文件（bundled pstricks/epsf/tikzlibrary、宏定义件、gnuplot 转�
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
-from texlate import e2e
 from texlate.latex.model import Chunk
 from texlate.latex.prose import file_has_prose, is_prose
-from texlate.xlat.pipeline import MOCK_ZH, MockTranslator
+from texlate.pipeline.config import delivered
+from texlate.pipeline.tex import parse_base, ph_frag_map_for_scans, splice_zh_tree
+from texlate.xlat.pipeline import MOCK_ZH, ChunkIn, MockTranslator, XlatPipeline
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,6 +33,38 @@ _MAIN = (
     "And a second paragraph here.\n"
     "\\end{document}\n"
 )
+
+
+def _translate_tree(root: Path, *, translator: MockTranslator | None = None) -> dict:
+    """Parse ``root`` via ``pipeline.tex.parse_base``, translate, and splice back."""
+    parsed = parse_base(root, "main.tex")
+    tr = translator or MockTranslator()
+    frag_of = ph_frag_map_for_scans(parsed.scans)
+    inputs = [
+        ChunkIn(
+            chunk_id=str(r["chunk_id"]),
+            content=str(r["src_text"]),
+            kind=str(r["kind"]),
+            ph_fragments=frag_of.get(str(r["chunk_id"])),
+        )
+        for r in parsed.chunk_rows
+    ]
+    results = asyncio.run(XlatPipeline(tr).run(inputs)) if inputs else []
+    trans = {
+        r.chunk_id: r.translation for r in results if delivered(r.status, r.translation)
+    }
+    zh_dir = root.parent / (root.name + "_zh")
+    n_files, _leftover, _spans = splice_zh_tree(
+        root, zh_dir, parsed.scans, trans, seq_marks=False
+    )
+    for rel in parsed.scans:
+        (root / rel).write_text((zh_dir / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    return {
+        "files": n_files,
+        "support_files": parsed.support_files,
+        "support_skipped": len(parsed.support_files),
+        "fault_files": parsed.fault_files,
+    }
 
 
 def _project(root: Path) -> Path:
@@ -115,7 +149,7 @@ def test_translate_tree_code_tex_skipped(tmp_path: Path) -> None:
     body = f"\\pgfkeys{{/{sentinel}/.code={{moveto def set}}}}\n"
     (tmp_path / "tikzlibraryzz.code.tex").write_text(body, encoding="utf-8")
     tr = MockTranslator()
-    stats = e2e.translate_tree(tmp_path, translator=tr)
+    stats = _translate_tree(tmp_path, translator=tr)
 
     assert stats["support_files"] == ["tikzlibraryzz.code.tex"]
     assert stats["support_skipped"] == 1
@@ -129,7 +163,7 @@ def test_translate_tree_support_file_dropped(tmp_path: Path) -> None:
     _project(tmp_path)
     machinery = "\\psset{unit=1cm}\npstverb moveto neg def set newpath lineto stroke\n"
     (tmp_path / "pssupport.tex").write_text(machinery, encoding="utf-8")
-    stats = e2e.translate_tree(tmp_path)
+    stats = _translate_tree(tmp_path)
 
     assert stats["support_files"] == ["pssupport.tex"]
     assert stats["support_skipped"] == 1
@@ -152,7 +186,7 @@ def test_translate_tree_real_content_still_translated(tmp_path: Path) -> None:
         "effective and that the theory holds.\n",
         encoding="utf-8",
     )
-    stats = e2e.translate_tree(tmp_path)
+    stats = _translate_tree(tmp_path)
 
     assert stats["support_files"] == []
     assert stats["support_skipped"] == 0
@@ -164,7 +198,7 @@ def test_translate_tree_support_vs_fault_partition(tmp_path: Path) -> None:
     """support（有意跳过）与 fault（解析崩）分流记名——两表不混。"""
     _project(tmp_path)
     (tmp_path / "machinery.tex").write_text("\\psset{unit=1cm}\n", encoding="utf-8")
-    stats = e2e.translate_tree(tmp_path)
+    stats = _translate_tree(tmp_path)
 
     assert stats["support_files"] == ["machinery.tex"]
     assert stats["fault_files"] == []
@@ -177,7 +211,7 @@ def test_translate_tree_dotfile_silently_skipped(tmp_path: Path) -> None:
         "This hidden file has prose that would otherwise be sent.\n",
         encoding="utf-8",
     )
-    stats = e2e.translate_tree(tmp_path)
+    stats = _translate_tree(tmp_path)
 
     assert stats["support_files"] == []
     assert stats["fault_files"] == []
@@ -189,7 +223,7 @@ def test_translate_tree_nonregular_tex_skipped(tmp_path: Path) -> None:
     """``foo.tex`` 目录名伪装：is_file 闸滤掉，不进 fault_files。"""
     _project(tmp_path)
     (tmp_path / "dirlike.tex").mkdir()
-    stats = e2e.translate_tree(tmp_path)
+    stats = _translate_tree(tmp_path)
 
     assert stats["fault_files"] == []
     assert stats["files"] == 1

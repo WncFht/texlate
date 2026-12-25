@@ -19,15 +19,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from _workerkit import mk_ctx
 from conftest import check_invariants
 
 from texlate.latex import parse_tex, reconstruct
-from texlate.pipecore import (
+from texlate.pipeline.config import (
     ENV_FRONT_MATTER,
     default_front_matter,
     front_matter_of,
 )
+from texlate.pipeline.tex import parse_base
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -251,10 +251,10 @@ def test_worker_parse_all_front_matter(
     """``options.front_matter`` 经 ``ctx.options()`` 进 ``scan_tex_tree``：
     kind=abstract 行出现与否即开/关裁决；title 开时 kind=caption 行 ≥1。
     """
-    ctx, worker, _store = mk_ctx(tmp_path, options=fm_opt)
-    ctx.base_dir.mkdir(parents=True)
-    (ctx.base_dir / "main.tex").write_text(PRE_DOC, encoding="utf-8")
-    rows, _scans = worker.run_stage(ctx, "parse_all")
-    kinds = [r["kind"] for r in rows]
+    base_dir = tmp_path / "base"
+    base_dir.mkdir(parents=True)
+    (base_dir / "main.tex").write_text(PRE_DOC, encoding="utf-8")
+    parsed = parse_base(base_dir, "main.tex", front_matter=front_matter_of(fm_opt))
+    kinds = [r["kind"] for r in parsed.chunk_rows]
     assert ("abstract" in kinds) is expect_abs
     assert sum(1 for k in kinds if k == "caption") >= expect_caption_min

@@ -23,9 +23,9 @@ import pytest
 from conftest import MINI_TEX, force_status, make_app, mk_api_task
 from starlette.testclient import TestClient
 
+from texlate.pipeline.share import SHARE_FORMAT, share_key
+from texlate.server.runner import share_pack_manifest_for_row
 from texlate.server.settings import SettingsStore
-from texlate.server.worker import Secrets, TaskCtx
-from texlate.share import SHARE_FORMAT, share_key
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -758,15 +758,7 @@ class TestSharePackIndexHostility:
         store = client.app.state.store
         row = client.portal.call(partial(store.get, tid))
         root = client.app.state.data_dir
-        ctx = TaskCtx(
-            store=store,
-            bus=client.app.state.bus,
-            task_id=tid,
-            row=row,
-            secrets=Secrets(),
-            root=root / "tasks" / tid,
-        )
-        mf = client.app.state.runner.worker.share_pack_manifest(ctx, row)
+        mf = share_pack_manifest_for_row(root / "tasks" / tid, row)
         assert mf is not None
         key = share_key(
             str(mf["arxiv_id"]),

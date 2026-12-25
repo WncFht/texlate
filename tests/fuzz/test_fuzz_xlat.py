@@ -863,7 +863,7 @@ def test_file_cache_key_oracle() -> None:
 
 def test_cache_key_for_scope_and_secret() -> None:
     """``worker.cache_key_for``：成分敏感；shared scope 忽略 api_key。"""
-    from texlate.server.worker import PIPELINE_VERSION, cache_key_for  # noqa: PLC0415
+    from texlate.pipeline.share import PIPELINE_VERSION, cache_key_for  # noqa: PLC0415
 
     kw = {"arxiv_id": "1706.03762", "version": 2, "model": "m", "target_lang": "zh"}
     material = f"1706.03762@v2|m|{PIPELINE_VERSION}|zh"
@@ -882,7 +882,7 @@ def test_cache_key_for_scope_and_secret() -> None:
 
 def test_cache_key_for_per_key_scope(clean_env: pytest.MonkeyPatch) -> None:
     """``TEXLATE_CACHE_SCOPE=per_key``：key 进材料但永不明文。"""
-    from texlate.server.worker import cache_key_for  # noqa: PLC0415
+    from texlate.pipeline.share import cache_key_for  # noqa: PLC0415
 
     clean_env.setenv("TEXLATE_CACHE_SCOPE", "per_key")
     kw = {"arxiv_id": "a", "version": 1, "model": "m", "target_lang": "zh"}

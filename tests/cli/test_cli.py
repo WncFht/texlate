@@ -21,9 +21,10 @@ import pytest
 from conftest import failing_engine, mk_task_dir
 from typer.testing import CliRunner
 
-from texlate import cli, e2e
+from texlate import cli
 from texlate.arxiv.cache import SourceCache
 from texlate.cli import app
+from texlate.pipeline import tex as pipe_tex
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -132,7 +133,7 @@ class TestRun:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """编译无 pdf → status fail → exit 1（修复链走尽仍无 pdf）。"""
-        monkeypatch.setattr(e2e, "engine_for", failing_engine)
+        monkeypatch.setattr(pipe_tex, "engine_for", failing_engine)
         for key in ("TEXLATE_ENV_JUDGE", "TEXLATE_NO_LOGFIX", "TEXLATE_NO_FIXLOOP"):
             monkeypatch.delenv(key, raising=False)
         src = _src(tmp_path)

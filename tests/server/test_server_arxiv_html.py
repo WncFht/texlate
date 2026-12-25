@@ -30,7 +30,7 @@ def html_client(
 ) -> Iterator[TestClient]:
     """arxiv_html 路 e2e：``seams.fetch_html`` 缝回 FIXTURE，Mock 翻译。"""
     clean_env.setattr(
-        "texlate.server.worker.seams.fetch_html", lambda *_a, **_k: FIXTURE
+        "texlate.pipeline.html.fetch_html", lambda *_a, **_k: FIXTURE
     )
     app = make_app(
         tmp_path,
@@ -123,7 +123,7 @@ class TestArxivHtmlE2E:
             aid = "2401.00010"
             raise HtmlNotAvailableError(aid, status=HTTPStatus.NOT_FOUND)
 
-        clean_env.setattr("texlate.server.worker.seams.fetch_html", _na)
+        clean_env.setattr("texlate.pipeline.html.fetch_html", _na)
         tid = _post_html(html_client, "2401.00010")
         snap = wait_terminal(html_client, tid)
         assert snap["status"] == "fault"
