@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from texlate.align import extract_landmarks
+from texlate.compile.align import extract_landmarks
 from texlate.compile.inject import THEOREM_ANCHOR_SHIM, inject_cjk
 
 DOC = (

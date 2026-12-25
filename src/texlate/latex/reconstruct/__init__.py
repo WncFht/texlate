@@ -2,7 +2,11 @@ r"""splice 重建 + DAG 递归展开 + validate（静态导出，无 PEP 562 门
 
 from __future__ import annotations
 
-from texlate.latex.reconstruct.core import _Expander, reconstruct
+from texlate.latex.reconstruct.core import (
+    _Expander,
+    reconstruct,
+    reconstruct_with_spans,
+)
 from texlate.latex.reconstruct.emit import (
     _C1_CTRL_RX,
     _ENV_TOKEN_COUNT_RX,
@@ -54,6 +58,7 @@ from texlate.latex.reconstruct.mark import (
     SEQ_MARK_OPEN_RX,
     SEQ_MARK_RX,
     SEQ_MARK_TAG,
+    AnchorStyle,
     _brace_events,
     _in_align_preamble,
     _mark_open,
@@ -62,6 +67,7 @@ from texlate.latex.reconstruct.mark import (
     _piece_site_map,
     _split_arg_head,
     _wrap_seq_mark,
+    emit_anchor,
     in_env_args,
     seq_mark_issues,
     strip_seq_marks,
@@ -110,6 +116,7 @@ __all__ = [
     "_TEXT_TO_MATH",
     "_TRANS_PH_RX",
     "_UNICODE_MATH_RX",
+    "AnchorStyle",
     "TranslationVerdict",
     "_Expander",
     "_brace_events",
@@ -125,8 +132,10 @@ __all__ = [
     "cjk_glue_fix",
     "cjk_punct_close_guard",
     "dblbrace_arg_fix",
+    "emit_anchor",
     "in_env_args",
     "reconstruct",
+    "reconstruct_with_spans",
     "seg_join",
     "seq_mark_issues",
     "splice_emit_issues",

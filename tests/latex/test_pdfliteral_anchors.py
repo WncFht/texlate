@@ -1,0 +1,218 @@
+"""Phase 2 锚点（``pdfliteral`` / ``xdvipdfmx``）+ ``reconstruct_with_spans`` + ``seqpos_for_build`` 测试。"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+from texlate.compile.align import SEQPOS_CACHE_VERSION, seqpos_for_build
+from texlate.latex.api import parse_tex
+from texlate.latex.reconstruct import (
+    SEQ_MARK_BASE,
+    SEQ_MARK_OPEN_RX,
+    SEQ_MARK_RX,
+    _pending_arg,
+    _wrap_seq_mark,
+    emit_anchor,
+    reconstruct,
+    reconstruct_with_spans,
+    seq_mark_issues,
+    strip_seq_marks,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def test_emit_anchor_both_styles_and_never_direct() -> None:
+    o_pdf, c_pdf = emit_anchor("pdfliteral", 7)
+    assert o_pdf == f"\\pdfliteral page {{/TLXC <</MCID {SEQ_MARK_BASE + 7}>> BDC}}"
+    assert c_pdf == "\\pdfliteral page {EMC}"
+    assert "direct" not in o_pdf
+    assert "direct" not in c_pdf
+
+    o_xdv, c_xdv = emit_anchor("xdvipdfmx", 7)
+    assert o_xdv == f"\\special{{pdf:code /TLXC <</MCID {SEQ_MARK_BASE + 7}>> BDC}}"
+    assert c_xdv == "\\special{pdf:code EMC}"
+
+    with pytest.raises(ValueError, match="unknown anchor style"):
+        emit_anchor("unknown", 0)  # type: ignore[arg-type]
+
+
+def test_pdfliteral_regexes_lint_and_strip() -> None:
+    o0, c0 = emit_anchor("pdfliteral", 0)
+    o1, c1 = emit_anchor("pdfliteral", 1)
+    doc = f"{o0}第一段{c0}\n\n{o1}第二段{c1}"
+    assert SEQ_MARK_OPEN_RX.findall(doc) == [
+        str(SEQ_MARK_BASE),
+        str(SEQ_MARK_BASE + 1),
+    ]
+    assert seq_mark_issues(doc) == []
+    assert strip_seq_marks(doc) == "第一段\n\n第二段"
+    expected_marks = 4
+    assert len(SEQ_MARK_RX.findall(doc)) == expected_marks
+
+    # Imbalanced / duplicate MCID detection works for pdfliteral too
+    assert seq_mark_issues(f"{o0}A{o0}B{c0}") == [
+        "bdc=2 emc=1",
+        f"dup_mcid={SEQ_MARK_BASE}",
+    ]
+
+
+def test_pending_arg_strips_pdfliteral_tail_for_href() -> None:
+    """高危防回归：``\\href{url}\\pdfliteral page {EMC}`` 后紧接 ``{text}`` 必须挪进 arg2。"""
+    prev_out = r"\href{https://example.com}\pdfliteral page {EMC}"
+    pend = _pending_arg(prev_out)
+    assert pend is not None
+    assert pend[0] == "text"
+
+    wrapped = _wrap_seq_mark(
+        "{click here}",
+        3,
+        prev_out,
+        arg_zone=False,
+        mark_style="pdfliteral",
+    )
+    o3, c3 = emit_anchor("pdfliteral", 3)
+    assert wrapped == f"{{{o3}click here}}{c3}"
+
+
+def test_reconstruct_pdfliteral_end_to_end() -> None:
+    src = (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "First paragraph about quantum mechanics.\n\n"
+        "Second paragraph about relativity.\n"
+        "\\end{document}\n"
+    )
+    res = parse_tex(src)
+    trans = {0: "第一段关于量子力学。", 1: "第二段关于相对论。"}
+    out = reconstruct(res, trans, mark_seq0=0, mark_style="pdfliteral")
+    assert "\\pdfliteral page {/TLXC <</MCID 50000>> BDC}" in out
+    assert "\\pdfliteral page {/TLXC <</MCID 50001>> BDC}" in out
+    assert "\\special{pdf:code" not in out
+    assert seq_mark_issues(out) == []
+
+
+def test_reconstruct_with_spans_exact_alignment() -> None:
+    src = (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "Alpha paragraph text here.\n\n"
+        "Beta paragraph text here.\n"
+        "\\end{document}\n"
+    )
+    res = parse_tex(src)
+    # Identity
+    txt_id, spans_id = reconstruct_with_spans(res, None)
+    assert txt_id == reconstruct(res, None)
+    assert len(spans_id) == len(res.chunks)
+    for c in res.chunks:
+        s, e = spans_id[c.id]
+        assert txt_id[s:e] == c.content
+
+    # Translated (including cjk_glue_fix trigger \emph中文 -> \emph 中文)
+    trans = {0: r"\emph中文段落一。", 1: "第二个中文段落。"}
+    txt_zh, spans_zh = reconstruct_with_spans(res, trans)
+    assert txt_zh == reconstruct(res, trans)
+    assert len(spans_zh) == len(res.chunks)
+    s0, e0 = spans_zh[0]
+    s1, e1 = spans_zh[1]
+    assert txt_zh[s0:e0] == r"\emph 中文段落一。"
+    assert txt_zh[s1:e1] == "第二个中文段落。"
+
+
+def _make_simple_pdf(path: Path, text: str, *, seq: int | None = None) -> Path:
+    w = PdfWriter()
+    page = w.add_blank_page(width=612, height=792)
+    ops = ["BT", "/F1 12 Tf", "72 700 Td"]
+    if seq is not None:
+        ops.append(f"/TLXC << /MCID {SEQ_MARK_BASE + seq} >> BDC")
+    ops.append(f"({text}) Tj")
+    if seq is not None:
+        ops.append("EMC")
+    ops.append("ET")
+    stream = DecodedStreamObject()
+    stream.set_data(" ".join(ops).encode())
+    page[NameObject("/Contents")] = w._add_object(stream)  # noqa: SLF001
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject(
+                {
+                    NameObject("/F1"): DictionaryObject(
+                        {
+                            NameObject("/Type"): NameObject("/Font"),
+                            NameObject("/Subtype"): NameObject("/Type1"),
+                            NameObject("/BaseFont"): NameObject("/Helvetica"),
+                        }
+                    )
+                }
+            )
+        }
+    )
+    with path.open("wb") as fh:
+        w.write(fh)
+    return path
+
+
+def test_seqpos_for_build_sha256_hit_and_invalidation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    en_pdf = _make_simple_pdf(tmp_path / "en.pdf", "Hello world paragraph", seq=0)
+    zh_pdf = _make_simple_pdf(tmp_path / "zh.pdf", "Hello world translated", seq=0)
+    dual_path = tmp_path / "dual.json"
+    cache_path = tmp_path / "builds" / "rev-1" / "seqpos.json"
+    dual = {
+        "chunks": [
+            {
+                "seq": 0,
+                "src_file": "main.tex",
+                "en": "Hello world paragraph",
+                "zh": "Hello world translated",
+            }
+        ],
+        "alignment": {"kind": "pages"},
+    }
+    dual_path.write_text(json.dumps(dual), encoding="utf-8")
+
+    calls = 0
+    from texlate.compile.align import assemble as asm  # noqa: PLC0415
+
+    orig = asm.compute_seqpos
+
+    def _spy(*args: object, **kwargs: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(asm, "compute_seqpos", _spy)
+
+    # First call computes & writes sha256-fingerprinted cache
+    sp1 = seqpos_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    assert sp1 is not None
+    assert "0" in sp1
+    assert calls == 1
+    cached_doc = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert cached_doc["v"] == SEQPOS_CACHE_VERSION
+    assert set(cached_doc["fingerprint"]) == {
+        "v",
+        "en_sha256",
+        "zh_sha256",
+        "dual_sha256",
+    }
+
+    # Second call hits cache without recomputing
+    sp2 = seqpos_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    assert sp2 == sp1
+    assert calls == 1
+
+    # Modifying zh_pdf invalidates cache by sha256 (even if mtime wasn't bumped)
+    _make_simple_pdf(zh_pdf, "Hello world updated text", seq=0)
+    sp3 = seqpos_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    assert sp3 is not None
+    expected_recompute_calls = 2
+    assert calls == expected_recompute_calls

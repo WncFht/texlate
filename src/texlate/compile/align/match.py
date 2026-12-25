@@ -15,7 +15,7 @@ import re
 from difflib import SequenceMatcher
 from itertools import pairwise
 
-from texlate.server.seqpos.stream import _norm_chars
+from texlate.compile.align.stream import _norm_chars
 
 #: _min_cov 针长分档
 _COV_SHORT = 30

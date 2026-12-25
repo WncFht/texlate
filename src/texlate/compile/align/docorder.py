@@ -78,7 +78,8 @@ def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
         seqs.sort()
 
     flat: list[str] = []
-    for root_dir in (task_dir / "base", task_dir / "zh"):
+    candidates = [task_dir / "base", task_dir / "zh", task_dir]
+    for root_dir in candidates:
         if not root_dir.is_dir():
             continue
         texs = {

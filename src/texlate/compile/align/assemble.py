@@ -12,13 +12,13 @@ alignment.pairs 插值兜底。``seqpos_for_task`` 懒算 + 缓存
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from texlate.core.fs import atomic_json
-from texlate.server.seqpos.docorder import _doc_order
-from texlate.server.seqpos.match import (
+from texlate.compile.align.docorder import _doc_order
+from texlate.compile.align.match import (
     _CITE_GAP,
     _COL_SPLIT_X,
     _MARK_HEAD_LEAD,
@@ -31,12 +31,13 @@ from texlate.server.seqpos.match import (
     _sm_cov,
     _text_cov,
 )
-from texlate.server.seqpos.stream import (
+from texlate.compile.align.stream import (
     _char_stream,
     _font_cache_ctx,
     _norm_chars,
     _tex_strip,
 )
+from texlate.core.fs import atomic_json
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -45,7 +46,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
-_VERSION = 25
+SEQPOS_CACHE_VERSION: Final = 3
+_VERSION = SEQPOS_CACHE_VERSION
 
 #: 孤儿 snap 判据：BDC 裹字形数下限（页断沉底错锚）/ 针长下限 / 双向寻位页窗
 _ORPHAN_CHARS = 4
@@ -325,12 +327,14 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
     return trusted, gidx
 
 
-def compute_seqpos(  # noqa: C901, PLR0912, PLR0915 -- 装配阶梯单流：marks 校验→snap→双侧匹配→降级
+def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单流：marks 校验→snap→双侧匹配→降级
     en_pdf: Path,
     zh_pdf: Path,
     chunks: list[dict[str, Any]],
     task_dir: Path | None = None,
     pairs: list[dict[str, Any]] | None = None,
+    *,
+    source_root: Path | None = None,
 ) -> dict[str, Any]:
     """两侧位置合成 → ``{"seq": {"o"?: Pos, "t"?: Pos}}``（seq 字符串键）。
 
@@ -352,7 +356,8 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0915 -- 装配阶梯单流：mark
         s: occs for s, occs in zh_marks.items() if any(o.get("chars") for o in occs)
     }
 
-    order = _doc_order(task_dir, chunks) if task_dir is not None else {}
+    doc_root = source_root if source_root is not None else task_dir
+    order = _doc_order(doc_root, chunks) if doc_root is not None else {}
     en_needles = _needles(chunks, "en")
     zh_needles = _needles(chunks, "zh")
     if order:
@@ -528,43 +533,117 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0915 -- 装配阶梯单流：mark
     return out
 
 
-def seqpos_for_task(task_dir: Path, dual: dict[str, Any]) -> dict[str, Any] | None:
-    """懒算 + 缓存 ``task_dir/seqpos.json``。
-
-    输入件（dual/en.pdf/zh.pdf）任一更新即重算；不可算（缺 PDF/无
-    chunks）→ None，调用方降级。
-    """
-    chunks = dual.get("chunks")
-    if not isinstance(chunks, list) or not chunks:
-        return None
-    en_pdf, zh_pdf = task_dir / "en.pdf", task_dir / "zh.pdf"
-    if not en_pdf.is_file() or not zh_pdf.is_file():
-        return None
-    cache = task_dir / _CACHE
-    src_mtime = max(
-        en_pdf.stat().st_mtime,
-        zh_pdf.stat().st_mtime,
-        (task_dir / "dual.json").stat().st_mtime
-        if (task_dir / "dual.json").is_file()
-        else 0,
-    )
+def _sha256_file(path: Path) -> str:
+    """流式计算文件 sha256 十六进制摘要；不可读返回空串。"""
+    h = hashlib.sha256()
     try:
-        if cache.is_file() and cache.stat().st_mtime >= src_mtime:
-            cached = json.loads(cache.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("v") == _VERSION:
-                sp = cached.get("seqpos")
-                return sp if isinstance(sp, dict) else None
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()
+
+
+def _load_dual_dict(
+    dual_path: Path, dual: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    if dual is not None:
+        return dual
+    try:
+        loaded = json.loads(dual_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        pass  # 缓存坏→重算
-    al = dual.get("alignment")
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _read_seqpos_cache(
+    cache_path: Path, fingerprint: dict[str, Any]
+) -> dict[str, Any] | None:
+    try:
+        if not cache_path.is_file():
+            return None
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if (
+        isinstance(cached, dict)
+        and cached.get("fingerprint") == fingerprint
+        and isinstance(cached.get("seqpos"), dict)
+    ):
+        return cached["seqpos"]
+    return None
+
+
+def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
+    en_pdf: Path,
+    zh_pdf: Path,
+    dual_path: Path,
+    cache_path: Path,
+    *,
+    dual: dict[str, Any] | None = None,
+    source_root: Path | None = None,
+) -> dict[str, Any] | None:
+    """按显式构建路径懒算并缓存 ``seqpos.json``（基于 sha256 指纹校验）。
+
+    输入文件（``en_pdf`` / ``zh_pdf`` / ``dual_path``）任一内容哈希变化或缓存
+    损坏即重算，并通过 ``atomic_json`` 原子落盘。
+    """
+    loaded_dual = _load_dual_dict(dual_path, dual)
+    chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
+    if (
+        loaded_dual is None
+        or not isinstance(chunks, list)
+        or not chunks
+        or not en_pdf.is_file()
+        or not zh_pdf.is_file()
+    ):
+        return None
+    dual_sha = (
+        _sha256_file(dual_path)
+        if dual_path.is_file()
+        else hashlib.sha256(
+            json.dumps(loaded_dual, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+    )
+    fingerprint = {
+        "v": SEQPOS_CACHE_VERSION,
+        "en_sha256": _sha256_file(en_pdf),
+        "zh_sha256": _sha256_file(zh_pdf),
+        "dual_sha256": dual_sha,
+    }
+    if (hit := _read_seqpos_cache(cache_path, fingerprint)) is not None:
+        return hit
+    al = loaded_dual.get("alignment")
     pairs = al.get("pairs") if isinstance(al, dict) else None
     try:
-        seqpos = compute_seqpos(en_pdf, zh_pdf, chunks, task_dir=task_dir, pairs=pairs)
+        seqpos = compute_seqpos(
+            en_pdf,
+            zh_pdf,
+            chunks,
+            source_root=source_root,
+            pairs=pairs,
+        )
     except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
-        log.warning("seqpos: compute failed for %s: %s", task_dir.name, exc)
+        log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)
         return None
     try:
-        atomic_json(cache, {"v": _VERSION, "seqpos": seqpos})
+        atomic_json(
+            cache_path,
+            {"v": SEQPOS_CACHE_VERSION, "fingerprint": fingerprint, "seqpos": seqpos},
+        )
     except OSError as exc:
         log.debug("seqpos: cache write failed: %s", exc)
     return seqpos
+
+
+def seqpos_for_task(task_dir: Path, dual: dict[str, Any]) -> dict[str, Any] | None:
+    """兼容包装：对传统 ``task_dir/{en.pdf,zh.pdf,dual.json,seqpos.json}`` 委托 ``seqpos_for_build``。"""
+    return seqpos_for_build(
+        task_dir / "en.pdf",
+        task_dir / "zh.pdf",
+        task_dir / "dual.json",
+        task_dir / _CACHE,
+        dual=dual,
+        source_root=task_dir,
+    )
