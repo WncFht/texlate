@@ -14,7 +14,7 @@ import { errText, fieldText } from "../utils/misc";
 
 /** `texlate: t_xxx` mark line in Extra (full-width colon tolerated). */
 const MARK_RE = /^texlate\s*[:：]\s*(t_[a-z0-9]+)\s*$/im;
-const MARK_LINE_RE = /^texlate\s*[:：]/i;
+const MARK_LINE_RE = /^texlate\s*[:：]\s*t_[a-z0-9]+\s*$/i;
 
 const KIND_LABELS: Record<string, string> = {
   "zh.pdf": "中文",
@@ -96,7 +96,7 @@ export async function attachArtifacts(
           kind: urlKind,
           itemID: dup,
           title,
-          bytes: info.bytes,
+          bytes: info.bytes ?? null,
         });
         continue;
       }

@@ -9,24 +9,21 @@
  *
  * The check/start buttons act on the CURRENT field values, not saved
  * prefs — a user can type a URL and probe it before blurring the field.
- *
- * ftl: field/button labels live in preferences.ftl (DOM l10n inside the
- * xhtml); runtime status strings live in addon.ftl for t() —
- *   prefs-checking · prefs-health-ok {version} · prefs-health-bad ·
- *   prefs-health-down · prefs-probing · prefs-probe-ok {detail} ·
- *   prefs-probe-bad {detail} · prefs-probe-none · prefs-probe-forbidden ·
- *   flow-error-bootstrap {detail}
  */
 import { config, homepage } from "../../package.json";
-import type {
-  ChannelProbeReport,
-  ChannelsView,
-  TexlatePrefs,
+import {
+  ApiError,
+  CancelledError,
+  isLocalHealth,
+  NetworkError,
+  type ChannelsViewResponse,
+  type ProbeReport,
+  type TexlatePrefs,
 } from "../contracts";
-import { ApiError, NetworkError } from "../contracts";
 import { createClient } from "./client";
 import { ensureServer } from "./bootstrap";
 import { t } from "../utils/locale";
+import { pluginSignal } from "../utils/misc";
 import { getPref, setPref } from "../utils/prefs";
 
 type PrefKey = keyof _ZoteroTypes.Prefs["PluginPrefsMap"];
@@ -152,8 +149,10 @@ function writeField(
 }
 
 /** Read live control values (unsaved edits included) into TexlatePrefs. */
-function panePrefs(doc: Document): TexlatePrefs {
-  const raw: Record<string, unknown> = {};
+export function panePrefs(doc: Document): TexlatePrefs {
+  const raw: Record<string, unknown> = {
+    bootstrapDataDir: getPref("bootstrapDataDir"),
+  };
   for (const [key, kind] of FIELDS) {
     const el = doc.getElementById(fieldId(key));
     if (el) raw[key] = fieldValue(el, kind);
@@ -161,20 +160,32 @@ function panePrefs(doc: Document): TexlatePrefs {
   return prefsFrom(raw);
 }
 
+function isAliveDoc(doc: Document): boolean {
+  return !doc.defaultView?.closed;
+}
+
 function say(doc: Document, msg: string): void {
+  if (!isAliveDoc(doc)) return;
   const el = doc.getElementById(STATUS_ID);
   if (el) el.textContent = msg;
+}
+
+function setButtonsDisabled(doc: Document, disabled: boolean): void {
+  if (!isAliveDoc(doc)) return;
+  for (const id of Object.values(BUTTON_IDS)) {
+    const btn = doc.getElementById(id) as HTMLButtonElement | null;
+    if (btn) btn.disabled = disabled;
+  }
 }
 
 async function checkConnection(doc: Document): Promise<void> {
   say(doc, t("prefs-checking"));
   try {
     const res = await createClient(panePrefs(doc)).health();
+    const version = isLocalHealth(res) ? res.version : "unknown";
     say(
       doc,
-      res.ok
-        ? t("prefs-health-ok", { version: res.version ?? "unknown" })
-        : t("prefs-health-bad"),
+      res.ok ? t("prefs-health-ok", { version }) : t("prefs-health-bad"),
     );
   } catch (e) {
     say(
@@ -191,12 +202,22 @@ async function checkConnection(doc: Document): Promise<void> {
 const PROBE_OK_STAGE1 = new Set(["ok", "no_models_dir"]);
 const PROBE_LINE_MAX = 3;
 
+function currentLocale(): string {
+  try {
+    return typeof Zotero !== "undefined" && typeof Zotero.locale === "string"
+      ? Zotero.locale
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
- * ChannelsView → 探针目标 id：路由钉死渠道优先（测用户实际生效渠道），
+ * ChannelsViewResponse → 探针目标 id：路由钉死渠道优先（测用户实际生效渠道），
  * 退 active_id（resolve_route 真实决议），退首个启用条目，再退表头。
  * 空表 → ""。
  */
-export function pickProbeTarget(view: ChannelsView): string {
+export function pickProbeTarget(view: ChannelsViewResponse): string {
   const pinned = view.route?.channel_id;
   if (pinned && pinned !== "auto") return pinned;
   return (
@@ -212,13 +233,19 @@ export function pickProbeTarget(view: ChannelsView): string {
  * 不进 i18n——由 prefs-probe-ok/-bad 模板包 { $detail }）。stage1 死全灭；
  * 模型面只看 usable 计数，非 usable 行列成 `uid=verdict`。
  */
-export function summarizeProbe(rep: ChannelProbeReport): {
+export function summarizeProbe(
+  rep: ProbeReport,
+  locale: string = currentLocale(),
+): {
   ok: boolean;
   label: string;
 } {
+  const zh = locale.toLowerCase().startsWith("zh");
+  const colon = zh ? "：" : ": ";
+  const sep = zh ? "、" : ", ";
   const s1 = rep.stage1;
   const verdict = s1?.verdict || "unreachable";
-  const detail = s1?.detail ? `：${s1.detail}` : "";
+  const detail = s1?.detail ? `${colon}${s1.detail}` : "";
   if (!PROBE_OK_STAGE1.has(verdict))
     return { ok: false, label: `stage1=${verdict}${detail}` };
   const models = Object.entries(rep.models ?? {});
@@ -232,10 +259,10 @@ export function summarizeProbe(rep: ChannelProbeReport): {
     };
   const parts = usable
     .slice(0, PROBE_LINE_MAX)
-    .map(([u, m]) => (m.latency_s ? `${u} ${m.latency_s}s` : u));
+    .map(([u, m]) => (m.latency_s != null ? `${u} ${m.latency_s}s` : u));
   if (usable.length > PROBE_LINE_MAX)
     parts.push(`+${usable.length - PROBE_LINE_MAX}`);
-  return { ok: true, label: parts.join("、") };
+  return { ok: true, label: parts.join(sep) };
 }
 
 async function checkChannel(doc: Document): Promise<void> {
@@ -270,15 +297,15 @@ async function startServer(doc: Document): Promise<void> {
   const prefs = panePrefs(doc);
   try {
     const client = createClient(prefs);
-    await ensureServer(prefs, (msg) => say(doc, msg));
+    await ensureServer(prefs, (msg) => say(doc, msg), pluginSignal());
     const res = await client.health();
+    const version = isLocalHealth(res) ? res.version : "unknown";
     say(
       doc,
-      res.ok
-        ? t("prefs-health-ok", { version: res.version ?? "unknown" })
-        : t("prefs-health-bad"),
+      res.ok ? t("prefs-health-ok", { version }) : t("prefs-health-bad"),
     );
   } catch (e) {
+    if (e instanceof CancelledError) return;
     say(
       doc,
       t("flow-error-bootstrap", {
@@ -290,7 +317,8 @@ async function startServer(doc: Document): Promise<void> {
 
 /**
  * preferences.xhtml groupbox onload entry: hydrate controls from prefs,
- * write back on `change` (auto-save), wire the two action buttons.
+ * write back on `change` (auto-save), wire the three action buttons with an
+ * in-flight lock so concurrent clicks can't race status writes.
  */
 export function initPrefsPane(doc: Document): void {
   for (const [key, kind] of FIELDS) {
@@ -302,15 +330,25 @@ export function initPrefsPane(doc: Document): void {
       if (v !== undefined) setPref(key as PrefKey, v as never);
     });
   }
+  let busy = false;
+  const runAction = (fn: (d: Document) => Promise<void>) => {
+    if (busy) return;
+    busy = true;
+    setButtonsDisabled(doc, true);
+    void fn(doc).finally(() => {
+      busy = false;
+      setButtonsDisabled(doc, false);
+    });
+  };
   doc
     .getElementById(BUTTON_IDS.check)
-    ?.addEventListener("click", () => void checkConnection(doc));
+    ?.addEventListener("click", () => runAction(checkConnection));
   doc
     .getElementById(BUTTON_IDS.endpoint)
-    ?.addEventListener("click", () => void checkChannel(doc));
+    ?.addEventListener("click", () => runAction(checkChannel));
   doc
     .getElementById(BUTTON_IDS.start)
-    ?.addEventListener("click", () => void startServer(doc));
+    ?.addEventListener("click", () => runAction(startServer));
 }
 
 export function registerPrefsPane(): void {

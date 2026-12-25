@@ -2,15 +2,10 @@
 #
 # Key convention: zotero-plugin-scaffold prefixes every message id with the
 # addonRef at build (`<key>` -> `texlate-<key>`) and renames this file to
-# `texlate-addon.ftl`. This is the ONLY file getString() resolves against
-# (initLocale loads `texlate-addon.ftl`), so every programmatic string lives
-# here; declarative window l10n lives in mainWindow.ftl, the prefs pane in
+# `texlate-addon.ftl`. This is the ONLY file t() resolves against (initLocale
+# loads `texlate-addon.ftl`), so every programmatic string lives here;
+# declarative window l10n lives in mainWindow.ftl, the prefs pane in
 # preferences.ftl.
-
-# Item context-menu labels — mirrored in mainWindow.ftl; kept here so
-# getString() callers can resolve them too.
-translate = TeXlate: Translate to Chinese
-open-reader = TeXlate: Open in Reader
 
 # Preference pane label (Zotero settings sidebar). Field/button labels are
 # DOM l10n in preferences.ftl; only the runtime t() strings live here.

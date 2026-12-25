@@ -1,6 +1,6 @@
 import {
   ApiError,
-  type FileInfo,
+  isLocalHealth,
   NetworkError,
   type SelftestResult,
   type SelftestStep,
@@ -10,11 +10,11 @@ import { extractArxivId } from "./arxivId";
 import { attachArtifacts, getTexlateMark } from "./attach";
 import { createClient } from "./client";
 import { healthOrBootstrap } from "./bootstrap";
-import { FILES_GRACE_MS } from "./flow";
+import { awaitFiles } from "./flow";
 import { computeMenuState } from "./menu";
 import { loadPrefs } from "./prefs";
 import { pollTask } from "./poller";
-import { fieldText, sleep } from "../utils/misc";
+import { fieldText } from "../utils/misc";
 
 /**
  * selftest.ts — e2e chain verification for dev-verify (RDP eval). Same modules
@@ -104,7 +104,8 @@ async function run(itemID: number, negative: boolean): Promise<SelftestResult> {
       // phase flips it on so this step exercises the real spawn path.
       const h = await healthOrBootstrap(c, prefs);
       if (!h.ok) throw new StepError("unhealthy");
-      return [c, `ok version=${h.version ?? "unknown"}`];
+      const version = isLocalHealth(h) ? h.version : "unknown";
+      return [c, `ok version=${version}`];
     });
     const arxivId = await step(steps, "extract", (): Out<string> => {
       const id = extractArxivId(item);
@@ -141,27 +142,7 @@ async function run(itemID: number, negative: boolean): Promise<SelftestResult> {
       return [snap, d];
     });
     await step(steps, "files", async () => {
-      // Mirror of flow.awaitFiles (private there — export it and this step
-      // can call it directly): terminal status races /api/files visibility,
-      // so retry while the map is empty, or while zh_pdf is absent despite
-      // zh.pdf being requested, until the grace deadline.
-      const fetchArts = async (): Promise<Record<string, FileInfo>> => {
-        try {
-          return await client.listFiles(created);
-        } catch {
-          return {};
-        }
-      };
-      const needZh = prefs.attachKinds.includes("zh.pdf");
-      const deadline = Date.now() + FILES_GRACE_MS;
-      let arts = await fetchArts();
-      while (
-        (Object.keys(arts).length === 0 || (needZh && !("zh_pdf" in arts))) &&
-        Date.now() < deadline
-      ) {
-        await sleep(2000); // flow.FILES_GRACE_INTERVAL_MS (private there)
-        arts = await fetchArts();
-      }
+      const arts = await awaitFiles(client, created, prefs.attachKinds);
       if (Object.keys(arts).length === 0) {
         const e = finalSnap.error?.message ?? "-";
         throw new StepError(

@@ -1,12 +1,8 @@
 # TeXlate 插件字符串（zh-CN）。
 # 键名约定见 en-US/addon.ftl 头部注释：构建时 scaffold 为每个消息 id
-# 加 `texlate-` 前缀。本文件是 getString() 唯一解析来源（initLocale
-# 只加载 `texlate-addon.ftl`），故所有编程式字符串集中在此；
-# 窗口声明式 l10n 在 mainWindow.ftl，设置面板在 preferences.ftl。
-
-# 条目右键菜单标签——与 mainWindow.ftl 保持一致，getString() 亦可解析。
-translate = TeXlate：翻译为中文
-open-reader = TeXlate：在阅读器打开
+# 加 `texlate-` 前缀。本文件是 t() 唯一解析来源（initLocale 只加载
+# `texlate-addon.ftl`），故所有编程式字符串集中在此；窗口声明式 l10n
+# 在 mainWindow.ftl，设置面板在 preferences.ftl。
 
 # 设置面板名（Zotero 设置侧栏）。字段与按钮标签走 preferences.ftl 的
 # DOM l10n；此处仅留 t() 运行时字符串。
