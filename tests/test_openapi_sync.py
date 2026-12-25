@@ -27,11 +27,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from starlette.testclient import TestClient
 
+from texlate.channels.schema import ChannelInput, ModelEntry, RouteConfig
+from texlate.channels.store import ChannelStore
 from texlate.compile.engine.route import ENGINE_NAMES as ROUTE_ENGINE_NAMES
 from texlate.server import http, runner
 from texlate.server.app import create_app
-from texlate.server.channels.schema import ChannelInput, ModelEntry
-from texlate.server.channels.store import ChannelStore
 from texlate.server.routers.files import _MEDIA
 from texlate.server.schemas import (
     ENGINE_NAMES,
@@ -334,7 +334,7 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
         route={"channel_id": "auto", "model": ""},
     )
     loaded = store.load()
-    assert loaded["channels"][0]["api_key"] == "sk-secret-value-1234"
+    assert loaded.channels[0].api_key == "sk-secret-value-1234"
 
     # Mutually exclusive with api_key / key_env
     with pytest.raises(ValueError, match="clear_credentials"):
@@ -347,8 +347,8 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
 
     # update_route updates route without disturbing channel credentials
     updated = store.update_route({"channel_id": "ch-one", "model": "gpt-4o-mini"})
-    assert updated["route"] == {"channel_id": "ch-one", "model": "gpt-4o-mini"}
-    assert updated["channels"][0]["api_key"] == "sk-secret-value-1234"
+    assert updated.route == RouteConfig(channel_id="ch-one", model="gpt-4o-mini")
+    assert updated.channels[0].api_key == "sk-secret-value-1234"
 
     # clear_credentials=True explicitly wipes inline key & key_env
     cleared = store.save(
@@ -363,8 +363,8 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
             )
         ]
     )
-    assert cleared["channels"][0]["api_key"] == ""
-    assert cleared["channels"][0]["key_env"] == ""
+    assert cleared.channels[0].api_key == ""
+    assert cleared.channels[0].key_env == ""
 
 
 def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(

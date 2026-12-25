@@ -18,6 +18,7 @@ from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
+from texlate.channels.validate import validate_model
 from texlate.pipeline.config import FRONT_MATTER_NAMES
 from texlate.pipeline.share import (
     REQUIRED_ARTIFACTS,
@@ -47,7 +48,6 @@ from texlate.server.schemas.share import SharePackResponse
 from texlate.server.schemas.tasks import AcceptedResponse
 from texlate.server.settings import share_dir
 from texlate.server.store import new_task_id, row_json
-from texlate.server.validate import validate_model
 
 if TYPE_CHECKING:
     from pathlib import Path

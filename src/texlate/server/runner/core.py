@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.unpack import UnpackError
+from texlate.channels import ChannelStore
 from texlate.compile.engine import InjectRejectError
 from texlate.export.common import ExportError
 from texlate.pipeline.config import (
@@ -31,8 +32,7 @@ from texlate.pipeline.config import (
     row_json,
 )
 from texlate.pipeline.share import cache_key_for
-from texlate.server.auth import env_base_url, env_model, resolve_auth
-from texlate.server.channels import ChannelStore, routed_auth
+from texlate.server.auth import env_base_url, env_model, resolve_auth, routed_auth
 from texlate.server.logredact import scrub
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
 from texlate.server.runner.state import (
@@ -115,9 +115,9 @@ class TaskRunner:
         return self._translator_factory is not None
 
     def reasoning_effort_for(self, secrets: Secrets) -> str:
-        """Resolve configured ``reasoning_effort`` for a channel+model pair."""
+        """解析渠道与模型条目配置的 ``reasoning_effort``。"""
         _ch, entry = channel_of(self.data_dir, secrets)
-        return str((entry or {}).get("reasoning_effort") or "")
+        return entry.reasoning_effort if entry is not None else ""
 
     # ------------------------------------------------------------ lifecycle
 

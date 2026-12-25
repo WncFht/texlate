@@ -392,7 +392,7 @@
         "type": "object"
       },
       "ChannelInput": {
-        "description": "写径单条渠道输入模型（``PUT /api/channels`` / ``ChannelStore.save`` 归一化前）。",
+        "description": "写入路径的单条渠道输入模型（``PUT /api/channels`` 与 ``ChannelStore.save`` 入参）。",
         "properties": {
           "api_key": {
             "default": "",
@@ -469,7 +469,7 @@
         "type": "object"
       },
       "ChannelPresetItem": {
-        "description": "单条服务商预设出参（附当前环境 ``has_env_key`` 探测位）。",
+        "description": "单条服务商预设及对应环境变量检测结果。",
         "properties": {
           "base_url": {
             "title": "Base Url",
@@ -516,7 +516,7 @@
         "type": "object"
       },
       "ChannelPresetsResponse": {
-        "description": "``GET /api/channels/presets`` 预设目录响应。",
+        "description": "``GET /api/channels/presets`` 预设列表响应。",
         "properties": {
           "presets": {
             "items": {
@@ -533,7 +533,7 @@
         "type": "object"
       },
       "ChannelProbeBareRequest": {
-        "description": "``POST /api/channels/probe`` 裸端点直探请求体（强制显式 ``api_key`` 防 exfil）。",
+        "description": "``POST /api/channels/probe`` 裸端点直探请求体（须显式提供 ``api_key``）。",
         "properties": {
           "api_key": {
             "title": "Api Key",
@@ -625,7 +625,7 @@
         "type": "object"
       },
       "ChannelsViewResponse": {
-        "description": "``GET/PUT /api/channels`` 与 ``POST /api/channels/route`` 统一出参。",
+        "description": "``GET/PUT /api/channels`` 与 ``POST /api/channels/route`` 响应。",
         "properties": {
           "active_id": {
             "title": "Active Id",
@@ -2225,7 +2225,7 @@
         "type": "object"
       },
       "ModelEntry": {
-        "description": "渠道内单条模型配置（本地展示名 + 可选上游重定向名 + 开关/并发/effort）。",
+        "description": "渠道内单条模型配置（本地展示名、可选上游重定向名、开关、并发与推理强度）。",
         "properties": {
           "enabled": {
             "default": true,
@@ -2265,7 +2265,7 @@
         "type": "object"
       },
       "ModelProbeResult": {
-        "description": "探针段 2 单模型翻译行为探测结果。",
+        "description": "探针第二阶段单模型翻译行为探测结果。",
         "properties": {
           "detail": {
             "default": "",
@@ -2376,7 +2376,7 @@
         "type": "object"
       },
       "ProbeReport": {
-        "description": "两段行为探针完整报告（落盘于渠道 ``last_probe`` 及 ``/api/channels/probe`` 出参）。",
+        "description": "两阶段行为探针完整报告（记录于渠道 ``last_probe`` 与探测接口响应）。",
         "properties": {
           "at": {
             "title": "At",
@@ -2405,7 +2405,7 @@
         "type": "object"
       },
       "PublicChannel": {
-        "description": "API 公开渠道出参：不含 ``api_key``，仅报凭据状态与 env 变量名。",
+        "description": "对外公开的脱敏渠道视图：不含 ``api_key``，仅返回凭据配置状态与变量名。",
         "properties": {
           "base_url": {
             "title": "Base Url",
@@ -2995,7 +2995,7 @@
         "type": "object"
       },
       "RouteConfig": {
-        "description": "路由选择小节（``channel_id`` 钉死渠道或 ``\"auto\"`` + 逻辑模型名）。",
+        "description": "路由配置（指定固定渠道 id 或 ``\"auto\"``，以及期望逻辑模型名）。",
         "properties": {
           "channel_id": {
             "default": "auto",
@@ -3012,7 +3012,7 @@
         "type": "object"
       },
       "RouteUpdateRequest": {
-        "description": "``POST /api/channels/route`` 路由选择写请求体。",
+        "description": "``POST /api/channels/route`` 路由更新请求体。",
         "properties": {
           "channel_id": {
             "default": "auto",
@@ -3422,7 +3422,7 @@
         "type": "object"
       },
       "Stage1ProbeResult": {
-        "description": "探针段 1（``/v1/models`` 列表探测）结果。",
+        "description": "探针第一阶段（``/v1/models`` 列表探测）结果。",
         "properties": {
           "detail": {
             "default": "",

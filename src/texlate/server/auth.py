@@ -23,16 +23,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from texlate.channels.routing import RoutedChannel
+
+from texlate.channels.validate import (
+    validate_base_url,
+    validate_dialect,
+    validate_model,
+)
 from texlate.core.config import (
     ENV_BASE_URL,
     ENV_DIALECT,
     ENV_MODEL,
     env_raw,
-)
-from texlate.server.validate import (
-    validate_base_url,
-    validate_dialect,
-    validate_model,
 )
 from texlate.xlat.client import (
     DEFAULT_BASE_URL,
@@ -304,4 +306,32 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
         source=source,
         tenant=tenant_for(api_key, mode=mode, salt=salt),
         settings=settings,
+    )
+
+
+def routed_auth(
+    routed: RoutedChannel,
+    *,
+    settings: dict[str, Any] | None = None,
+    mode: str = "local",
+    salt: str = "",
+) -> AuthContext:
+    """将渠道路由结果转换为 ``AuthContext``（``TEXLATE_DIALECT`` 优先于渠道 protocol）。"""
+    ch = routed.channel
+    key = routed.api_key
+    src = routed.key_source
+    source = {
+        "channel": "channel",
+        "provider_env": "env",
+        "none": "none",
+    }.get(src, "env" if src.startswith("env:") else src)
+    return AuthContext(
+        api_key=key,
+        base_url=ch.base_url,
+        model=routed.wire_model,
+        dialect=str(env_dialect() or ch.protocol or "auto"),
+        source=source,
+        tenant=tenant_for(key, mode=mode, salt=salt),
+        channel_id=ch.id,
+        settings=settings or {},
     )

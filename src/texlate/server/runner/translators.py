@@ -6,18 +6,20 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.core.config import opt_switch, translator_mode
-from texlate.pipeline.config import auto_glossary_fn, load_glossary
-from texlate.server._ttlcache import LoopClientPool
-from texlate.server.channels import (
+from texlate.channels import (
+    ChannelRecord,
     ChannelStore,
+    ModelEntry,
     cooldowns,
     credential_for,
     local_model_name,
     wire_model,
 )
+from texlate.channels.validate import validate_model
+from texlate.core.config import opt_switch, translator_mode
+from texlate.pipeline.config import auto_glossary_fn, load_glossary
+from texlate.server._ttlcache import LoopClientPool
 from texlate.server.settings import SettingsStore, server_mode
-from texlate.server.validate import validate_model
 from texlate.xlat.client import (
     DEFAULT_MODEL,
     AuthError,
@@ -296,32 +298,32 @@ class PerCallTranslator:
 
 def channel_of(
     data_dir: Path, secrets: Secrets
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Resolve ``(channel_dict, model_entry)`` from v2 ``channels.json``."""
+) -> tuple[ChannelRecord | None, ModelEntry | None]:
+    """从 v2 ``channels.json`` 解析 ``(ChannelRecord, ModelEntry)``。"""
     cstore = ChannelStore(data_dir)
     if not cstore.path.is_file():
         return None, None
-    channels = cstore.load()["channels"]
+    channels = cstore.load().channels
     cid = str(secrets.channel_id or "")
-    ch = next((c for c in channels if c["id"] == cid), None) if cid else None
+    ch = next((c for c in channels if c.id == cid), None) if cid else None
     if ch is None:
         url = normalize_base_url(secrets.base_url)
         ch = next(
-            (c for c in channels if normalize_base_url(str(c["base_url"])) == url),
+            (c for c in channels if normalize_base_url(c.base_url) == url),
             None,
         )
     if ch is None:
         return None, None
     model = str(secrets.model or "")
-    entry = next((e for e in ch["models"] if wire_model(e) == model), None) or next(
-        (e for e in ch["models"] if local_model_name(e) == model), None
+    entry = next((e for e in ch.models if wire_model(e) == model), None) or next(
+        (e for e in ch.models if local_model_name(e) == model), None
     )
     return ch, entry
 
 
 def _scope_limits(
-    ch: dict[str, Any] | None,
-    entry: dict[str, Any] | None,
+    ch: ChannelRecord | None,
+    entry: ModelEntry | None,
     wire: str,
     gcap: int,
 ) -> tuple[tuple[str, int | None], ...]:
@@ -329,15 +331,14 @@ def _scope_limits(
     if gcap > 0:
         scopes.append(("global", gcap))
     if ch is not None:
-        cap = ch.get("max_concurrency")
-        if cap:
-            scopes.append((f"ch:{ch['id']}", int(cap)))
-        if entry is not None and entry.get("max_concurrency"):
-            scopes.append((f"ch:{ch['id']}:{wire}", int(entry["max_concurrency"])))
+        if ch.max_concurrency:
+            scopes.append((f"ch:{ch.id}", ch.max_concurrency))
+        if entry is not None and entry.max_concurrency:
+            scopes.append((f"ch:{ch.id}:{wire}", entry.max_concurrency))
     return tuple(scopes)
 
 
-def _channel_arms(  # noqa: C901 -- channel fallback priority ordering
+def _channel_arms(  # noqa: C901 -- 渠道回退优先级遍历
     data_dir: Path,
     secrets: Secrets,
     client: ChatClient,
@@ -350,58 +351,58 @@ def _channel_arms(  # noqa: C901 -- channel fallback priority ordering
     if not cstore.path.is_file():
         return []
     channels = sorted(
-        (c for c in cstore.load()["channels"] if c.get("enabled")),
-        key=lambda c: -int(c["priority"]),
+        (c for c in cstore.load().channels if c.enabled),
+        key=lambda c: -c.priority,
     )
     active_id = str(secrets.channel_id or "")
     active_url = normalize_base_url(secrets.base_url)
 
-    def _is_active(ch: dict[str, Any]) -> bool:
+    def _is_active(ch: ChannelRecord) -> bool:
         if active_id:
-            return str(ch["id"]) == active_id
-        return normalize_base_url(str(ch["base_url"])) == active_url
+            return ch.id == active_id
+        return normalize_base_url(ch.base_url) == active_url
 
     arms: list[GatewayTranslator] = []
     for ch in channels:
-        if not _is_active(ch) or cooldowns.is_cooled(ch["id"], ""):
+        if not _is_active(ch) or cooldowns.is_cooled(ch.id, ""):
             continue
-        for entry in ch["models"]:
-            if not entry.get("enabled"):
+        for entry in ch.models:
+            if not entry.enabled:
                 continue
             wire = wire_model(entry)
-            if wire in exclude or cooldowns.is_cooled(ch["id"], wire):
+            if wire in exclude or cooldowns.is_cooled(ch.id, wire):
                 continue
             exclude.add(wire)
             arms.append(
                 GatewayTranslator(
                     client,
                     wire,
-                    channel_id=str(ch["id"]),
+                    channel_id=ch.id,
                     limits=_scope_limits(ch, entry, wire, gcap),
-                    reasoning_effort=str(entry.get("reasoning_effort") or ""),
+                    reasoning_effort=entry.reasoning_effort,
                 )
             )
     for ch in channels:
-        if _is_active(ch) or cooldowns.is_cooled(ch["id"], ""):
+        if _is_active(ch) or cooldowns.is_cooled(ch.id, ""):
             continue
-        entry = next((e for e in ch["models"] if e.get("enabled")), None)
+        entry = next((e for e in ch.models if e.enabled), None)
         if entry is None:
             continue
         wire = wire_model(entry)
-        if cooldowns.is_cooled(ch["id"], wire):
+        if cooldowns.is_cooled(ch.id, wire):
             continue
-        base_url = str(ch["base_url"])
+        base_url = ch.base_url
         key, _src = credential_for(ch)
         if not key and provider_for_url(base_url) != "gateway":
             continue
-        arm_client = ChatClient(base_url, key, dialect=str(ch["protocol"] or "auto"))
+        arm_client = ChatClient(base_url, key, dialect=ch.protocol or "auto")
         arms.append(
             GatewayTranslator(
                 arm_client,
                 wire,
-                channel_id=str(ch["id"]),
+                channel_id=ch.id,
                 limits=_scope_limits(ch, entry, wire, gcap),
-                reasoning_effort=str(entry.get("reasoning_effort") or ""),
+                reasoning_effort=entry.reasoning_effort,
             )
         )
     return arms
@@ -481,10 +482,10 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
                 if on_warning is not None:
                     on_warning("retry_model", f"options.retry_model {rm!r} 非法，忽略")
     ch, ch_entry = channel_of(data_dir, secrets)
-    cid = str(ch["id"]) if ch is not None else ""
+    cid = ch.id if ch is not None else ""
     gcap = int(SettingsStore(data_dir).load().get("concurrency") or 0)
     limits = _scope_limits(ch, ch_entry, model, gcap)
-    effort = str((ch_entry or {}).get("reasoning_effort") or "")
+    effort = ch_entry.reasoning_effort if ch_entry is not None else ""
 
     if sink is not None:
         return PerCallTranslator(
@@ -518,7 +519,7 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
     if retry:
         if retry_model:
             rentry = (
-                next((e for e in ch["models"] if wire_model(e) == retry_model), None)
+                next((e for e in ch.models if wire_model(e) == retry_model), None)
                 if ch is not None
                 else None
             )
@@ -528,7 +529,9 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
                     retry_model,
                     channel_id=cid,
                     limits=_scope_limits(ch, rentry, retry_model, gcap),
-                    reasoning_effort=str((rentry or {}).get("reasoning_effort") or ""),
+                    reasoning_effort=rentry.reasoning_effort
+                    if rentry is not None
+                    else "",
                 )
             )
         arms.extend(

@@ -1,27 +1,25 @@
-"""渠道数据层包：Pydantic v2 schema + 原子持久化 store + 两段探针 + 路由/冷却。
+"""L1 渠道数据层包：模型定义、原子存储、路由选择、两阶段探针与参数校验。
 
-本包静态导出全部公开符号（零 ``__getattr__`` / 零动态导入），供 HTTP 路由
-``server/routers/channels.py``、请求依赖 ``server/routers/deps.py``、worker 与
-CLI ``cli/channels.py`` / ``cli/doctor.py`` 共享消费。
+供服务端路由、任务执行器与 CLI 共享使用，仅依赖 L0 ``core`` 与 L1 ``xlat``。
 """
 
 from __future__ import annotations
 
-from texlate.server.channels.probe import (
+from texlate.channels.probe import (
     PROBE_MAX_TOKENS,
     PROBE_SENTENCE,
     PROBE_TIMEOUT,
     discover_models,
     probe_channel,
 )
-from texlate.server.channels.routing import (
+from texlate.channels.routing import (
     Cooldowns,
+    RoutedChannel,
     cooldowns,
     credential_for,
-    routed_auth,
     select_route,
 )
-from texlate.server.channels.schema import (
+from texlate.channels.schema import (
     CHANNEL_PRESETS,
     CHANNELS_FILE,
     MAX_CHANNELS,
@@ -57,7 +55,13 @@ from texlate.server.channels.schema import (
     local_model_name,
     wire_model,
 )
-from texlate.server.channels.store import ChannelStore
+from texlate.channels.store import ChannelStore
+from texlate.channels.validate import (
+    MODEL_MAX_LEN,
+    validate_base_url,
+    validate_dialect,
+    validate_model,
+)
 
 __all__ = [
     "CHANNELS_FILE",
@@ -65,6 +69,7 @@ __all__ = [
     "MAX_CHANNELS",
     "MAX_CONCURRENCY_CAP",
     "MAX_MODELS_PER_CHANNEL",
+    "MODEL_MAX_LEN",
     "NAME_MAX_LEN",
     "PRIORITY_STEP",
     "PROBE_MAX_TOKENS",
@@ -92,6 +97,7 @@ __all__ = [
     "PublicChannel",
     "RouteConfig",
     "RouteUpdateRequest",
+    "RoutedChannel",
     "Stage1ProbeResult",
     "Stage1Verdict",
     "check_model_names",
@@ -102,7 +108,9 @@ __all__ = [
     "key_fingerprint",
     "local_model_name",
     "probe_channel",
-    "routed_auth",
     "select_route",
+    "validate_base_url",
+    "validate_dialect",
+    "validate_model",
     "wire_model",
 ]

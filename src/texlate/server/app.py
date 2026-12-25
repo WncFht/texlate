@@ -33,9 +33,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from texlate import __version__
+from texlate.channels import ChannelStore
 from texlate.core.config import ENV_COMPILE_TIMEOUT
 from texlate.server.auth import BYOK_FIELDS, server_salt
-from texlate.server.channels import ChannelStore
 from texlate.server.events import EventBus
 from texlate.server.http import (
     _allowed_local_host,
@@ -135,8 +135,8 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     )
 
     def _key_provider() -> list[str]:
-        """当前该抹的 key 集合：渠道 inline key + 运行中 header key。"""
-        keys = [str(c.get("api_key") or "") for c in channels_store.load()["channels"]]
+        """当前需脱敏的 key 集合：渠道内联 key 与运行中请求头 key。"""
+        keys = [c.api_key for c in channels_store.load().channels if c.api_key]
         keys.extend(s.api_key for s in runner.secrets.values())
         return [k for k in keys if k]
 

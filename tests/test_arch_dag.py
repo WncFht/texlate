@@ -27,6 +27,9 @@ SRC_ROOT: Final = Path(__file__).resolve().parent.parent / "src" / "texlate"
 
 #: L1 隔离禁令表：包名 → 禁止依赖的顶层包名集合（含上层 L2 ``pipeline`` 与 L3 ``server``/``cli``）。
 L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
+    "channels": frozenset(
+        {"arxiv", "latex", "compile", "export", "pipeline", "server", "cli"}
+    ),
     "compile": frozenset(
         {"arxiv", "xlat", "pipeline", "repair", "pipecore", "server", "cli", "e2e"}
     ),
@@ -85,7 +88,9 @@ FORBIDDEN_PATHS: Final = (
     "repair",
     "server/worker",
     "server/babeldoc.py",
+    "server/channels",
     "server/routers/compat.py",
+    "server/validate.py",
 )
 
 
@@ -303,16 +308,14 @@ def test_zero_yaml_rules_in_compile() -> None:
     assert not yamls, f"YAML files forbidden in compile/: {yamls}"
 
 
-#: L3 CLI -> Server 严格白名单：仅 web/doctor/channels 允许按需引入 app/settings/channels。
+#: L3 CLI -> Server 严格白名单：仅 ``cli/web.py`` 允许按需引入 ``server`` 启动 Web 服务。
 CLI_TO_SERVER_ALLOWLIST: Final[dict[str, frozenset[str]]] = {
     "cli/web.py": frozenset({"app", "http", "settings"}),
-    "cli/doctor.py": frozenset({"auth", "channels", "validate"}),
-    "cli/channels.py": frozenset({"channels"}),
 }
 
 
 def test_cli_to_server_import_allowlist() -> None:
-    """L3 ``cli/`` 仅允许 ``cli/{web,doctor,channels}.py`` 导入 ``server.{app,settings,channels}``。"""
+    """L3 ``cli/`` 仅允许 ``cli/web.py`` 导入 ``server.{app,http,settings}``。"""
     violations: list[str] = []
     cli_dir = SRC_ROOT / "cli"
     for py_file in sorted(cli_dir.rglob("*.py")):

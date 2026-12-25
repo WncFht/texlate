@@ -91,23 +91,27 @@ def ch_env(clean_env: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def _stub_probe(
     monkeypatch: pytest.MonkeyPatch, report: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """桩 ``texlate.server.channels.probe_channel``；返回调用记录。"""
+    """桩 ``texlate.channels.probe_channel``；返回调用记录。"""
+    from texlate.channels import ProbeReport  # noqa: PLC0415
+
     calls: list[dict[str, Any]] = []
 
     async def fake(
-        base_url: str, api_key: str, protocol: str, models: list[dict[str, Any]]
-    ) -> dict[str, Any]:
+        base_url: str, api_key: str, protocol: str, models: list[Any]
+    ) -> ProbeReport:
         calls.append(
             {
                 "base_url": base_url,
                 "api_key": api_key,
                 "protocol": protocol,
-                "models": models,
+                "models": [
+                    m.model_dump() if hasattr(m, "model_dump") else m for m in models
+                ],
             }
         )
-        return report
+        return ProbeReport.model_validate(report)
 
-    monkeypatch.setattr("texlate.server.channels.probe_channel", fake)
+    monkeypatch.setattr("texlate.channels.probe_channel", fake)
     return calls
 
 
