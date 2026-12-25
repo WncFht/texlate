@@ -138,37 +138,32 @@ class TestGetPut:
         assert body["active_id"] == ""
         assert body["route"]["channel_id"] == "ch-a"
 
-    def test_legacy_file_serves_migrated_view(self, tmp_path: Path) -> None:
-        """endpoints.json v1 在场：bootstrap 物化为渠道表（app 创建前落盘）。"""
-        from conftest import make_app  # noqa: PLC0415
-        from starlette.testclient import TestClient  # noqa: PLC0415
-
-        (tmp_path / "data").mkdir(parents=True)
-        (tmp_path / "data" / "endpoints.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "profiles": [
-                        {
-                            "id": "p1",
-                            "label": "DeepSeek",
-                            "base_url": "https://api.deepseek.com",
-                            "dialect": "openai",
-                            "models": [{"model": "m1", "redirect_model": ""}],
-                            "enabled": True,
-                            "api_key": "sk-ds",
-                            "key_env": "",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
+    def test_put_non_json_content_type_415(self, client: TestClient) -> None:
+        """非 application/json 写请求 → 415（CSRF Content-Type 闸不回退）。"""
+        r = client.put(
+            "/api/channels",
+            content="channels=[]",
+            headers={"Content-Type": "text/plain"},
         )
-        with TestClient(make_app(tmp_path)) as client:
-            body = client.get("/api/channels").json()
-        assert [c["id"] for c in body["channels"]] == ["p1"]
-        assert body["channels"][0]["has_api_key"] is True
-        assert "sk-ds" not in json.dumps(body)
+        assert r.status_code == HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+
+    def test_openapi_exposes_typed_channel_dtos(self, client: TestClient) -> None:
+        """OpenAPI schema 完整导出强类型渠道 DTO，且 PublicChannel 不含 api_key。"""
+        spec = client.get("/openapi.json").json()
+        schemas = spec["components"]["schemas"]
+        for name in (
+            "ChannelsViewResponse",
+            "ChannelsPutRequest",
+            "RouteUpdateRequest",
+            "ChannelPresetsResponse",
+            "ChannelProbeByIdRequest",
+            "ChannelProbeBareRequest",
+            "ProbeReport",
+            "PublicChannel",
+        ):
+            assert name in schemas, f"missing OpenAPI schema: {name}"
+        assert "api_key" not in schemas["PublicChannel"]["properties"]
+        assert "has_api_key" in schemas["PublicChannel"]["properties"]
 
 
 class TestRouteEndpoint:
@@ -295,6 +290,7 @@ class TestProbe:
             "redirect_model": "",
             "enabled": True,
             "max_concurrency": None,
+            "reasoning_effort": "",
         }
 
     def test_probe_ghost_404(

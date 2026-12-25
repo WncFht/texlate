@@ -1,7 +1,7 @@
-"""``server.channels`` 数据层单测：store 读写径 + 迁移 + 冷却 + 路由决议 + 探针。
+"""``server.channels`` 数据层单测：Pydantic schema + v2 store 原子持久化 + 冷却 + 路由 + 探针/发现。
 
-探针侧 ``ChatClient`` 整类打桩（``channels_mod.ChatClient``）——``probe_channel``
-自造 client，不走 MockTransport 注入面；verdict 断言全在报告 dict 上。
+探针侧 ``ChatClient`` 整类打桩（``probe_mod.ChatClient``）——``probe_channel`` /
+``discover_models`` 自造 client，不走 MockTransport 注入面；verdict 断言在报告上。
 冷却测试一律用本地 ``Cooldowns()`` 实例或 monkeypatch 模块单例——不污染
 跨用例的进程级 ``cooldowns``。
 """
@@ -14,8 +14,10 @@ import stat
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
+from pydantic import ValidationError
 
 from texlate.server import channels as ch
+from texlate.server.channels import probe as probe_mod
 from texlate.xlat._dialects import ChatResult, Usage
 from texlate.xlat._errors import (
     AuthError,
@@ -25,6 +27,7 @@ from texlate.xlat._errors import (
     EndpointNotFoundError,
     RetryableHTTPError,
 )
+from texlate.xlat.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -87,7 +90,7 @@ def _stub_client(monkeypatch: pytest.MonkeyPatch) -> type[_StubClient]:
     _StubClient.list_ids = ["m1", "m2"]
     _StubClient.chat_results = {}
     _StubClient.seen_uids = []
-    monkeypatch.setattr(ch, "ChatClient", _StubClient)
+    monkeypatch.setattr(probe_mod, "ChatClient", _StubClient)
     return _StubClient
 
 
@@ -266,15 +269,15 @@ class TestSaveRules:
         assert _saved_channels(out)[0]["key_env"] == ""
 
     def test_models_cap_and_type(self, store: ch.ChannelStore) -> None:
-        with pytest.raises(ValueError, match="至多"):
+        with pytest.raises(ValidationError, match="至多"):
             store.save([_channel(models=[_m(f"m{i}") for i in range(9)])])
-        with pytest.raises(TypeError, match="对象"):
+        with pytest.raises(ValidationError):
             store.save([_channel(models=["m1"])])  # 裸 str 不收
-        with pytest.raises(TypeError, match="对象"):
+        with pytest.raises(ValidationError):
             store.save([_channel(models=[42])])
-        with pytest.raises(TypeError, match="model"):
+        with pytest.raises(ValidationError, match="model"):
             store.save([_channel(models=[{"redirect_model": "m"}])])  # 缺 model
-        with pytest.raises(TypeError, match="redirect_model"):
+        with pytest.raises(ValidationError, match="redirect_model"):
             store.save([_channel(models=[{"model": "m", "redirect_model": 1}])])
 
     def test_models_normalize_dict(self, store: ch.ChannelStore) -> None:
@@ -485,7 +488,7 @@ class TestRecordProbe:
 
 
 def _fp(key: str) -> str:
-    return ch._key_fp(key)  # noqa: SLF001 -- 测本叶私有件同文件直取
+    return ch.key_fingerprint(key)
 
 
 def _probe_report(key: str = "k") -> dict[str, Any]:
@@ -499,147 +502,75 @@ def _probe_report(key: str = "k") -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------- 迁移
+# ---------------------------------------------------------------- Pydantic v2 schema
 
 
-class TestLegacyMigration:
-    """v1 ``endpoints.json`` → v2 读径转形 + save 收尾改名。"""
-
-    def _v1(self, tmp_path: Path, profiles: list[dict[str, Any]]) -> None:
-        (tmp_path / "endpoints.json").write_text(
-            json.dumps({"version": 1, "profiles": profiles}, ensure_ascii=False),
-            encoding="utf-8",
+class TestPydanticSchema:
+    def test_model_entry_validation_and_normalization(self) -> None:
+        e = ch.ModelEntry.model_validate(
+            {
+                "model": "m1",
+                "redirect_model": "m1",
+                "max_concurrency": 0,
+                "reasoning_effort": "HIGH",
+            }
         )
+        assert e.redirect_model == ""  # 同名冗余清空
+        assert e.max_concurrency is None  # 0 → 不限
+        assert e.reasoning_effort == "high"
+        with pytest.raises(ValidationError, match="reasoning_effort"):
+            ch.ModelEntry.model_validate({"model": "m1", "reasoning_effort": "ultra"})
+        with pytest.raises(ValidationError):
+            ch.ModelEntry.model_validate({"model": "m1", "enabled": "yes"})
 
-    def test_legacy_reads_as_channels(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """label→name、dialect→protocol、档案序→priority 差 10 递减、不落盘。"""
-        self._v1(
-            tmp_path,
-            [
-                {
-                    "id": "p1",
-                    "label": "DeepSeek 主",
-                    "base_url": "https://api.deepseek.com",
-                    "dialect": "openai",
-                    "models": [{"model": "m1", "redirect_model": "wire-m1"}],
-                    "enabled": True,
-                    "api_key": "sk-ds",
-                    "key_env": "",
-                },
-                {
-                    "id": "p2",
-                    "label": "",
-                    "base_url": "https://api.anthropic.com",
-                    "dialect": "auto",
-                    "models": [],
-                    "enabled": False,
-                    "api_key": "",
-                    "key_env": "ANT_KEY",
-                },
-            ],
+    def test_channel_input_validation(self) -> None:
+        c = ch.ChannelInput.model_validate(
+            {
+                "base_url": "https://api.deepseek.com/",
+                "models": [{"model": "a"}, {"model": "a", "redirect_model": "b"}],
+                "last_probe": {"at": "spoofed"},
+            }
         )
-        data = store.load()
-        assert data["version"] == ch.SCHEMA_VERSION
-        assert [c["id"] for c in data["channels"]] == ["p1", "p2"]
-        c0 = data["channels"][0]
-        assert c0["name"] == "DeepSeek 主"
-        assert c0["protocol"] == "openai"
-        assert c0["models"][0]["redirect_model"] == "wire-m1"
-        assert c0["models"][0]["enabled"] is True  # 缺省键归一补齐
-        assert c0["priority"] == 2 * ch.PRIORITY_STEP  # 序 0 → (2-0)*step
-        assert data["channels"][1]["priority"] == ch.PRIORITY_STEP
-        assert data["route"] == {"channel_id": "auto", "model": ""}
-        assert not store.path.exists()  # 读径转形不落盘
+        assert c.name == "deepseek"
+        assert c.base_url == "https://api.deepseek.com"
+        assert len(c.models) == 1
+        assert not hasattr(c, "last_probe")
 
-    def test_save_materializes_and_renames_legacy(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """首个 save 落 channels.json + 旧件改名 ``endpoints-migrated-*`` 留档。"""
-        self._v1(
-            tmp_path,
-            [
-                {
-                    "id": "p1",
-                    "label": "x",
-                    "base_url": "https://api.deepseek.com",
-                    "dialect": "auto",
-                    "models": [],
-                    "enabled": True,
-                    "api_key": "sk-ds",
-                    "key_env": "",
-                }
-            ],
+    def test_probe_request_union_mutual_exclusion(self) -> None:
+        by_id = ch.ChannelProbeByIdRequest.model_validate(
+            {"id": "ch-a", "models": ["m1", "m1", "m2"]}
         )
-        out = store.save(store.load()["channels"])
-        assert store.path.exists()
-        assert _saved_channels(out)[0]["id"] == "p1"
-        migrated = list(tmp_path.glob("endpoints-migrated-*.json"))
-        assert len(migrated) == 1
-        assert not (tmp_path / "endpoints.json").exists()
-
-    def test_record_probe_also_renames_legacy(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """探针回钉同样物化 channels.json + 改名旧件——只探不 PUT 不留复活陷阱。"""
-        self._v1(
-            tmp_path,
-            [
-                {
-                    "id": "p1",
-                    "label": "x",
-                    "base_url": "https://api.deepseek.com",
-                    "dialect": "auto",
-                    "models": [{"model": "m1"}],
-                    "enabled": True,
-                    "api_key": "sk-ds",
-                    "key_env": "",
-                }
-            ],
+        assert by_id.models == ["m1", "m2"]
+        bare = ch.ChannelProbeBareRequest.model_validate(
+            {
+                "base_url": "https://api.deepseek.com",
+                "api_key": "sk-live",
+                "models": [{"model": "m1"}],
+            }
         )
-        store.record_probe("p1", {"at": "t", "key_fp": "fp", "models": {}})
-        assert store.path.exists()
-        assert not (tmp_path / "endpoints.json").exists()
-        assert len(list(tmp_path.glob("endpoints-migrated-*.json"))) == 1
-
-    def test_legacy_corrupt_or_wrong_version_ignored(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        (tmp_path / "endpoints.json").write_text("{bad", encoding="utf-8")
-        assert store.load()["channels"] == []
-        (tmp_path / "endpoints.json").write_text(
-            json.dumps({"version": 9, "profiles": []}), encoding="utf-8"
-        )
-        assert store.load()["channels"] == []
+        assert bare.protocol == "auto"
+        assert len(bare.models) == 1
+        with pytest.raises(ValidationError, match="api_key"):
+            ch.ChannelProbeBareRequest.model_validate(
+                {"base_url": "https://api.deepseek.com", "api_key": ""}
+            )
 
 
-# ---------------------------------------------------------------- bootstrap 迁移
+# ---------------------------------------------------------------- bootstrap 初始化
 
 
 class TestBootstrap:
-    """``bootstrap()`` 一次性物化：v1 ∪ settings BYOK ∪ connections → channels.json + 清源。"""
-
-    def _settings(self, tmp_path: Path, **over: object) -> None:
-        (tmp_path / "settings.json").write_text(
-            json.dumps(over, ensure_ascii=False), encoding="utf-8"
-        )
-
-    def _connections(self, tmp_path: Path, slots: dict[str, Any]) -> None:
-        (tmp_path / "connections.json").write_text(
-            json.dumps(slots, ensure_ascii=False), encoding="utf-8"
-        )
+    """``bootstrap()``：缺席时播种内建网关渠道（纯净 v2，零历史迁移）。"""
 
     def test_seeds_default_when_empty(self, store: ch.ChannelStore) -> None:
-        """零旧料（全新安装）→ 播种内建网关渠道，对齐旧 settings 缺省语义。"""
         assert store.bootstrap() is True
         data = store.load()
         assert len(data["channels"]) == 1
         c = data["channels"][0]
         assert c["id"] == "default"
-        assert c["base_url"] == ch.DEFAULT_BASE_URL
-        assert c["models"][0]["model"] == ch.DEFAULT_MODEL
-        assert c["key_env"] == ch.PROVIDER_KEY_ENV["gateway"]
+        assert c["base_url"] == DEFAULT_BASE_URL
+        assert c["models"][0]["model"] == DEFAULT_MODEL
+        assert c["key_env"] == PROVIDER_KEY_ENV["gateway"]
         assert data["route"] == {"channel_id": "auto", "model": ""}
 
     def test_noop_when_file_exists(self, store: ch.ChannelStore) -> None:
@@ -647,177 +578,17 @@ class TestBootstrap:
         assert store.bootstrap() is False
         assert [c["id"] for c in store.load()["channels"]] == ["ch-mine"]
 
-    def test_materializes_settings_and_connections(
+    def test_ignores_legacy_files_on_load_and_bootstrap(
         self, store: ch.ChannelStore, tmp_path: Path
     ) -> None:
-        """settings BYOK 四键映 ``default`` 渠道、其余槽位映稳定 id 渠道；清源剥键+改名。"""
-        self._settings(
-            tmp_path,
-            base_url="https://api.deepseek.com",
-            api_key="sk-ds",
-            model="deepseek-chat",
-            dialect="openai",
-            target_lang="zh-TW",  # 非 BYOK 键原样保留
-        )
-        self._connections(
-            tmp_path,
-            {
-                "https://api.deepseek.com": {
-                    "api_key": "sk-ds",
-                    "model": "deepseek-chat",
-                    "dialect": "openai",
-                },
-                "https://openrouter.ai/api": {
-                    "api_key": "sk-or",
-                    "model": "some/free",
-                    "dialect": "openai",
-                },
-            },
-        )
-        assert store.bootstrap() is True
-        data = store.load()
-        assert [c["id"] for c in data["channels"]] == [
-            "default",
-            ch._stable_id("https://openrouter.ai/api"),  # noqa: SLF001
-        ]
-        c0 = data["channels"][0]
-        assert c0["api_key"] == "sk-ds"
-        assert c0["protocol"] == "openai"
-        assert c0["models"] == [_norm_m("deepseek-chat")]
-        assert c0["priority"] == 2 * ch.PRIORITY_STEP  # 合并序重排差
-        assert data["channels"][1]["api_key"] == "sk-or"
-        assert data["route"]["model"] == "deepseek-chat"
-        # 清源：settings 剥 BYOK 四键留其余；connections 改名留档
-        raw = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
-        assert raw == {"target_lang": "zh-TW"}
-        assert not (tmp_path / "connections.json").exists()
-        assert len(list(tmp_path.glob("connections-migrated-*.json"))) == 1
-
-    def test_merges_v1_dedupe_by_url(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """endpoints v1 与 settings 撞 base_url → v1 赢（先见序），单渠道。"""
+        """历史 v1 ``endpoints.json`` 不再参与读径或 bootstrap 迁移。"""
         (tmp_path / "endpoints.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "active": "p1",
-                    "profiles": [
-                        {
-                            "id": "p1",
-                            "label": "V1 档",
-                            "base_url": "https://api.deepseek.com/",
-                            "dialect": "openai",
-                            "models": [{"model": "m1"}],
-                            "enabled": True,
-                            "api_key": "sk-v1",
-                            "key_env": "",
-                        }
-                    ],
-                }
-            ),
+            json.dumps({"version": 1, "profiles": [{"id": "legacy"}]}),
             encoding="utf-8",
         )
-        self._settings(
-            tmp_path, base_url="https://api.deepseek.com", api_key="sk-settings"
-        )
-        assert store.bootstrap() is True
-        data = store.load()
-        assert len(data["channels"]) == 1
-        assert data["channels"][0]["id"] == "p1"
-        assert data["channels"][0]["api_key"] == "sk-v1"
-        assert data["route"]["channel_id"] == "p1"  # v1 active 钉选
-        assert not (tmp_path / "endpoints.json").exists()
-        assert len(list(tmp_path.glob("endpoints-migrated-*.json"))) == 1
-
-    def test_dedupe_backfills_loser_material(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """撞 url 弃条的料回填赢家空位：settings BYOK 的 key 随摘键蒸发是事故面——
-        赢家空凭据位被回填、缺名模型并入、auto 方言补弃条显式值。"""
-        (tmp_path / "endpoints.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "profiles": [
-                        {
-                            "id": "p1",
-                            "base_url": "https://api.deepseek.com",
-                            "dialect": "auto",
-                            "models": [{"model": "m1"}],
-                            "enabled": True,
-                            "api_key": "",
-                            "key_env": "",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
-        self._settings(
-            tmp_path,
-            base_url="https://api.deepseek.com",
-            api_key="sk-settings",
-            model="m-settings",
-            dialect="openai",
-        )
-        assert store.bootstrap() is True
-        data = store.load()
-        assert len(data["channels"]) == 1
-        c0 = data["channels"][0]
-        assert c0["id"] == "p1"
-        assert c0["api_key"] == "sk-settings"  # 弃条凭据回填赢家空位
-        assert c0["protocol"] == "openai"
-        assert [m["model"] for m in c0["models"]] == ["m1", "m-settings"]
-
-    def test_id_collision_rerolled(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """v1 档已占 ``default`` id → settings 投影件重骰 ``ch-*``。"""
-        (tmp_path / "endpoints.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "profiles": [
-                        {
-                            "id": "default",
-                            "base_url": "https://api.anthropic.com",
-                            "dialect": "auto",
-                            "models": [],
-                            "enabled": True,
-                            "api_key": "",
-                            "key_env": "",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
-        self._settings(tmp_path, api_key="sk-x", base_url="https://api.deepseek.com")
-        assert store.bootstrap() is True
-        ids = [c["id"] for c in store.load()["channels"]]
-        assert ids[0] == "default"
-        assert ids[1].startswith("ch-")
-        assert len(ids[1]) == 11  # noqa: PLR2004
-
-    def test_corrupt_sources_tolerated(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """坏 settings/坏 connections → 跳过该源不炸，仍播种缺省渠道。"""
-        (tmp_path / "settings.json").write_text("{bad", encoding="utf-8")
-        (tmp_path / "connections.json").write_text("[1,2]", encoding="utf-8")
+        assert store.load()["channels"] == []
         assert store.bootstrap() is True
         assert [c["id"] for c in store.load()["channels"]] == ["default"]
-
-    def test_settings_without_byok_no_default_channel(
-        self, store: ch.ChannelStore, tmp_path: Path
-    ) -> None:
-        """settings.json 在但无 BYOK 键 → 不映 ``default``（零料走播种臂）。"""
-        self._settings(tmp_path, target_lang="zh-CN")
-        assert store.bootstrap() is True
-        assert [c["id"] for c in store.load()["channels"]] == ["default"]
-        # 播种件的 base_url 是内建网关而非 settings 材料
-        assert store.load()["channels"][0]["base_url"] == ch.DEFAULT_BASE_URL
 
 
 class TestPublicChannel:
@@ -1196,3 +967,40 @@ class TestProbeChannel:
         )
         assert "sk-SECRET123" not in json.dumps(report)
         assert report["models"]["m1"]["verdict"] == "auth_failed"
+
+    def test_discover_models(self) -> None:
+        _StubClient.list_ids = ["m1", "m2"]
+        res = asyncio.run(ch.discover_models("https://x.test", "sk-k", "openai"))
+        assert res.verdict == "ok"
+        assert res.models == ["m1", "m2"]
+        assert _StubClient.instances[0].closed
+
+        _StubClient.list_error = AuthError("HTTP 401 sk-SECRET", status=401)
+        res_err = asyncio.run(ch.discover_models("https://x.test", "sk-SECRET"))
+        assert res_err.verdict == "auth_failed"
+        assert res_err.models == []
+        assert "sk-SECRET" not in res_err.detail
+
+
+class TestRoutingHelpers:
+    def test_routed_auth_and_cooldown_clear(self) -> None:
+        cd = ch.Cooldowns()
+        cd.mark("ch-a", "", 300.0)
+        assert cd.cooled_channel_ids([{"id": "ch-a"}, {"id": "ch-b"}]) == ["ch-a"]
+        cd.clear()
+        assert cd.cooled_channel_ids([{"id": "ch-a"}]) == []
+
+        routed = ch.select_route(
+            [
+                _channel(
+                    "ch-a", api_key="", key_env="", models=[_norm_m("m1", "wire-1")]
+                )
+            ],
+            {"channel_id": "auto", "model": "m1"},
+            active_cooldowns=cd,
+        )
+        assert routed is not None
+        auth = ch.routed_auth(routed, mode="local")
+        assert auth.channel_id == "ch-a"
+        assert auth.model == "wire-1"
+        assert auth.base_url == "https://api.deepseek.com"

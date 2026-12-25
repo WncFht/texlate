@@ -271,33 +271,3 @@ class TestRoute:
         assert r.exit_code == 0, r.output
         data = json.loads((ch_env / "channels.json").read_text(encoding="utf-8"))
         assert data["route"] == {"channel_id": "ch-b", "model": "deepseek-chat"}
-
-
-class TestLegacyCliView:
-    def test_endpoints_v1_serves_list(self, ch_env: Path) -> None:
-        """只写旧 endpoints.json：CLI list 直接读径转形，渠道照常列出。"""
-        ch_env.mkdir(parents=True, exist_ok=True)
-        (ch_env / "endpoints.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "profiles": [
-                        {
-                            "id": "p1",
-                            "label": "旧档",
-                            "base_url": _P1_URL,
-                            "dialect": "auto",
-                            "models": [{"model": "m1", "redirect_model": ""}],
-                            "enabled": True,
-                            "api_key": "sk-x",
-                            "key_env": "",
-                        }
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
-        r = _RUNNER.invoke(app, ["channels", "list"])
-        assert r.exit_code == 0, r.output
-        assert "p1" in r.output
-        assert "旧档" in r.output
