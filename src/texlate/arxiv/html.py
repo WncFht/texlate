@@ -119,7 +119,7 @@ class HtmlDoc:
 class _InlineCtx:
     """行内抽取共享态：签发器 + 保留字面集 + 全局 ph_map + 迟发 footnote 队列。
 
-    ``issuer`` = 裸名 ``[[TYPE_n]]`` 签发器（单源 :class:`texlate.textutil.
+    ``issuer`` = 裸名 ``[[TYPE_n]]`` 签发器（单源 :class:`texlate.core.models.
     PhIssuer`——``NOTE``/``TABLE`` 等枚举外 TYPE 不经 ``PhType`` 强类型面）。
     ``reserved`` = 源文自带 ``[[X_n]]`` 字面集——签发撞上会让 reconstruct
     把原文当占位符展开，遇撞顺延编号。``title_el`` = pre-2000 兜底题元

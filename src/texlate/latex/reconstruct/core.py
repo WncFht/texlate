@@ -373,7 +373,7 @@ def reconstruct_with_spans(
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
 
-    ``repair/attr.py`` 直接消费本入口做零重扫归因，不再偷导私有 ``_Expander``。
+    ``pipeline/logfix.py`` 直接消费本入口做零重扫归因，不再偷导私有 ``_Expander``。
     """
     glue_latin = translations is not None
     marking = mark_seq0 is not None

@@ -338,7 +338,7 @@ class TestCache:
         cache: dict[str, str] = {}
         c = mk_chunk(_SRC, "c1")
         pipe = pl.XlatPipeline(translator=pl.MockTranslator(), cache=cache)
-        key = pipe._seg_key(c)  # noqa: SLF001
+        key = pipe.seg_key(c)
         cache[key] = _ZH_ECHO
 
         t2 = pl.MockTranslator()

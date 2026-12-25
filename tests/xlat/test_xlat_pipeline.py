@@ -517,7 +517,7 @@ class TestCachePoisonGuard:
         cache: dict[str, str] = {}
         c = big_para("c1", tail=" [[MATH_1]]")
         pipe = pl.XlatPipeline(translator=pl.MockTranslator(), cache=cache)
-        key = pipe._seg_key(c)  # noqa: SLF001
+        key = pipe.seg_key(c)
         cache[key] = "译文 \\fo[[MATH_1]]o 其余照旧"
 
         t2 = pl.MockTranslator()

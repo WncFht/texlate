@@ -213,7 +213,7 @@ def test_is_project_file_absolute_escape_via_dotdot(tmp_path: Path) -> None:
 
 
 def test_is_project_file_bare_name_with_root(tmp_path: Path) -> None:
-    """裸名（tectonic bundle 日志形态）：``root`` 内存在 → 工程，缺席 → 系统。"""
+    """裸名：``root`` 内存在 → 工程，缺席 → 系统。"""
     (tmp_path / "main.tex").write_text("x", encoding="utf-8")
     assert is_project_file("main.tex", tmp_path)
     assert not is_project_file("missing.sty", tmp_path)
@@ -228,11 +228,10 @@ def test_is_project_file_usertree_inside_root_is_sys(tmp_path: Path) -> None:
     assert not is_project_file(str(f), tmp_path)
 
 
-def test_is_project_file_tectonic_case_sensitive() -> None:
-    """``/Tectonic/`` 大写缓存目录 → 系统；小写 ``tectonic/`` 是 fixloop 编译
-    工作段名（``wdir/tectonic``），root 缺席时保守归工程不误吃。"""
-    assert not is_project_file("/home/u/.cache/Tectonic/bundle/x.sty")
-    assert is_project_file("/work/tectonic/x.tex")
+def test_is_project_file_texmf_sys_tree() -> None:
+    """``texmf`` 系统树目录 → 系统；无 root 时普通绝对路径保守归工程。"""
+    assert not is_project_file("/usr/local/texlive/2026/texmf-dist/tex/latex/x.sty")
+    assert is_project_file("/work/paper/x.tex")
 
 
 def test_is_project_file_nul_token_conservative(tmp_path: Path) -> None:

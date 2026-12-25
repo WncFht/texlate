@@ -82,7 +82,7 @@ class RulesReport:
         return d
 
     def to_dict(self) -> dict[str, object]:
-        """序列化（state.json / errors_report 可落盘）。"""
+        """序列化（state.jsonl / errors_report 可落盘）。"""
         return {
             "ok": self.ok,
             "src_len": self.src_len,

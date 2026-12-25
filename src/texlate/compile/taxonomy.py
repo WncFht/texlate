@@ -2,7 +2,7 @@ r"""纯 Python 编译错误分类学（Clean-Slate ``compile/taxonomy.py``，0 Y
 
 替代原 ``rules/10-taxonomy.yaml`` 与 ``compile/logparse.py:Taxonomy``，直接消费
 ``core.texlog.ParsedLog``，供 ``compile/judge.py``、``compile/fixloop.py`` 与
-``repair/attr.py``（经 ``logfix_bucket_rx``）三端单源共享。
+``pipeline/logfix.py``（经 ``logfix_bucket_rx``）三端单源共享。
 """
 
 from __future__ import annotations

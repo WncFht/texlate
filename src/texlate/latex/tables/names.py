@@ -13,7 +13,7 @@ from texlate.core.texscan import DEAD_ENVS as _DEAD_ENVS
 from texlate.core.texscan import VERBATIM_ENVS as _VERBATIM_ENVS
 
 # 三常量 = 兼容再出口：定义已上归 model 数据层
-# （``ARG_TRANSPARENT_ENVS`` 为 repair/segmenter 旧调用面保持）。
+# （``ARG_TRANSPARENT_ENVS`` 为 segmenter / logfix 调用面保持）。
 from texlate.latex.model import (  # noqa: F401
     ARG_TRANSPARENT_ENVS,
     OPT_FMT_CHARS,
@@ -67,7 +67,7 @@ MATH_ENVS = {
 MATH_ENVS |= {e + "*" for e in list(MATH_ENVS)}
 
 # 逐字环境：整体跳过，% 不是注释，内部不挖 caption
-# 名单单源在 texlate.textutil（逐字族 ∪ 失活族——对 scanner 都是不透体）
+# 名单单源在 texlate.core.texscan（逐字族 ∪ 失活族——对 scanner 都是不透体）
 VERBATIM_ENVS = set(_VERBATIM_ENVS) | set(_DEAD_ENVS)
 
 # 保护环境：整段 → [[ENV_n]]，但内部递归挖 \caption/\footnote 为 chunk

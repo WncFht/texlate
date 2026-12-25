@@ -1,9 +1,7 @@
 """ctan — ``ctan_fetch`` 原语：tlpdb 离线索引 → tlnet 拉包 → cwd 平铺遮蔽 (compile 层共享件，F2 归位)。
 
-原 ``fixloop/ctan.py``——CTAN 拉包/索引是 compile 层共享件
-(``probe``/``engine._xelatex``/``pipecore``/``worker`` 同层消费), 上提后
-fixloop 向下消费 (旧 ``fixloop.ctan`` 路径 2026-09-20 退场，
-全仓直引本模块)。
+CTAN 拉包/索引是 compile 层共享件
+(``probe``/``engine``/``fixloop`` 同层消费)，全仓直引本模块。
 
 实证基础 ``docs/research/2026-10-16-编译与修复实验.md``:
   - tlpdb 正确路径 ``tlpkg/texlive.tlpdb.xz`` (~2.8MB xz → 20.7MB),

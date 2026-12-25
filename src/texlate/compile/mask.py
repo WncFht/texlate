@@ -11,7 +11,7 @@ r"""遮蔽视图与 TeX 词法小件：normalize/inject 所有正则定位都打
 
 from __future__ import annotations
 
-# TeX 换行扫描正则与 ``textutil.mask`` 同一编译态单源——私名直引，
+# TeX 换行扫描正则与 ``core.texscan`` 同一编译态单源——私名直引，
 # facade 私有转口未收此件。
 from texlate.core.texscan import (
     _NL_RX,
@@ -36,7 +36,7 @@ def without_comments(text: str) -> str:
 def visible_tex(text: str, *, mask_comment_environments: bool = True) -> str:
     r"""注释 + 逐字环境的等长遮盖视图；offset/行号与原文字节级对齐。
 
-    实现单源在 :func:`texlate.textutil.mask_tex`。
+    实现单源在 :func:`texlate.core.texscan.mask_tex`。
     `mask_comment_environments=False` 用于 comment.sty 手术自身——
     `\end{comment}` 行尾空白修复需要看见 comment 环境内部。
     """

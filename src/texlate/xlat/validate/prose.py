@@ -4,7 +4,7 @@
 回显（规范化等值 + 拉丁主导，BIB 直通/短残段/纯非语言成分/人名专名列
 豁免）、``_check_length`` token 代理长度比带 + CJK 占比疑似未翻译
 warn、``_check_residual_en`` 段内残英 run（行级修复原文回退/半译
-标记，判定口径 ``textutil.residual_en_net`` 与 pipeline 逐字节一致）。
+标记，判定口径 ``core.nets.residual_en_net`` 与 pipeline 逐字节一致）。
 ``_cjk_latin_counts`` 双侧计数口径与长度带/豁免常量同域共置。
 """
 
@@ -142,7 +142,7 @@ def _check_residual_en(ctx: _Ctx) -> None:
     ``_check_same_source`` 只拦整段回显、``_check_length`` CJK 占比是
     warn 且要拉丁主导——行级修复把 audit 失败的行按原文装回、或模型
     半译应答，都会在中文段里留下整句英文而两网全盲（阶梯 ``recovered``
-    落 DB ``ok`` 静默出货）。判定口径全在 ``textutil.residual_en_net``
+    落 DB ``ok`` 静默出货）。判定口径全在 ``core.nets.residual_en_net``
     （CJK 切 run / verbatim 子串 + 混血长句 / 人名豁免 / BIB 直通豁免），
     与 pipeline ``_intercept_residual_en`` 逐字节一致。
     """

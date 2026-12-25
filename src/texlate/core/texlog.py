@@ -1,7 +1,6 @@
 r"""L0 TeX ``.log`` 词法原语 + 四合一单遍 ``ParsedLog``（Clean-Slate）。
 
-整合原 ``texlog.py``（词法/文件栈/归因原语）、``compile/loginfo.py``、
-``compile/logparse.py``（事件流 + runaway 判据）与 ``validate/logattr.py``
+整合原日志词法/文件栈/归因原语、事件流与 runaway 判据以及警告红线归因
 为单一零回环 L0 模块，严格保住 5+1 项语义口径：
 
 1. 首错文件栈双口径：``stack_before``/``popped_before``（排他）与

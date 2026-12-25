@@ -226,7 +226,7 @@ class TestSplitAttemptsAccounting:
         p2 = xp.XlatPipeline(_T(), config=_cfg(), validator=_bad_validator, cache={})
         c = xp.ChunkIn("c", "y" * 100, "para")
         assert p2.cache is not None
-        p2.cache[p2._seg_key(c)] = "缓存译文"  # noqa: SLF001
+        p2.cache[p2.seg_key(c)] = "缓存译文"
         asyncio.run(p2.run([c]))
         assert p2.auth_gate.non_auth == 0
 
@@ -424,7 +424,7 @@ class TestBatchCacheBypass:
         p = xp.XlatPipeline(t, config=_cfg(), validator=_bad_validator, cache={})
         c_cached = xp.ChunkIn("cached", "already translated text", "para")
         assert p.cache is not None
-        p.cache[p._seg_key(c_cached)] = "缓存译文"  # noqa: SLF001
+        p.cache[p.seg_key(c_cached)] = "缓存译文"
         res = asyncio.run(
             p.run([c_cached, xp.ChunkIn("fresh", "brand new text", "para")])
         )
@@ -442,7 +442,7 @@ class TestBatchCacheBypass:
         p = xp.XlatPipeline(_T(), config=_cfg(), validator=_bad_validator, cache={})
         c = xp.ChunkIn("c", "y" * 100, "para")
         assert p.cache is not None
-        p.cache[p._seg_key(c)] = "缓存译文"  # noqa: SLF001
+        p.cache[p.seg_key(c)] = "缓存译文"
         res = asyncio.run(p.run([c, xp.ChunkIn("f", "z" * 100, "caption")]))
         assert res[0].translation == "缓存译文"
         assert res[0].attempts == 0
@@ -463,7 +463,7 @@ class TestBatchCacheBypass:
         )
         c_cached = xp.ChunkIn("cached", "already translated text", "para")
         assert p.cache is not None
-        p.cache[p._seg_key(c_cached)] = "缓存译文"  # noqa: SLF001
+        p.cache[p.seg_key(c_cached)] = "缓存译文"
         res = asyncio.run(
             p.run([c_cached, xp.ChunkIn("fresh", "brand new text", "para")])
         )

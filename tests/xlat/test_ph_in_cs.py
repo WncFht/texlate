@@ -141,7 +141,7 @@ class TestCacheAndResume:
         cache: dict[str, str] = {}
         t = pl.MockTranslator()
         pipe = pl.XlatPipeline(t, cache=cache)
-        key = pipe._seg_key(c)  # noqa: SLF001 -- 造毒须触键
+        key = pipe.seg_key(c)
         cache[key] = "这是译文 \\te[[MATH_1]]xtbf"
         out = asyncio.run(pipe.run([c]))
         r = out[0]

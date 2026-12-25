@@ -82,7 +82,7 @@ def match_brace(  # noqa: C901, PLR0913 — 栈配四旋钮（openers/nest/cap/e
     ``nest`` = 体内可嵌套的开符集（缺省 = ``openers``——``{`` 组内
     ``[`` 是字面，``[`` 组内 ``{`` 是否配对由 nest 决定）。
     ``%..EOL`` 内括号不计（``verbatim=True`` 关闭——``%`` 按字面过）；
-    EOL 定界缺省 ``\n``，``eol`` 给正则可扩到 ``\r``（``textutil.mask``
+    EOL 定界缺省 ``\n``，``eol`` 给正则可扩到 ``\r``（``core.texscan``
     的 ``[\r\n]`` 口径）。``\X`` 跳两字符。
     """
     if i >= len(tex) or tex[i] not in openers:
