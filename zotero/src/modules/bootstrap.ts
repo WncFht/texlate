@@ -348,7 +348,7 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
   const argv = texlateArgv(uv, a);
   try {
     if (Zotero.isWin) {
-      const argList = argv.map((s) => `'${s.replace(/'/g, "''")}'`).join(",");
+      const argList = argv.map(psQuote).join(",");
       const ps =
         `Start-Process -WindowStyle Hidden -FilePath ${psQuote(uv.cmd)} ` +
         `-ArgumentList ${argList} ` +
@@ -473,7 +473,10 @@ export function ensureServer(
       settled = true;
       detach();
       current.activeWaiters -= 1;
-      if (current.activeWaiters <= 0) current.cancel.abort();
+      if (current.activeWaiters <= 0) {
+        if (inflight.get(key) === current) inflight.delete(key);
+        current.cancel.abort();
+      }
       reject(new CancelledError());
     });
     current.promise.then(

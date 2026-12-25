@@ -24,9 +24,9 @@
 #   适用条件 — dev-server/dev-zotero/rdp 三件套就位；fixture 条目由
 #     dev-profile 注入（标题含 [texlate-fixture]，本脚本按标题重发现并
 #     分类，不信固定 id——isRegularItem 过滤掉撞名附件）；uv sync +
-#     tectonic 同 dev-server；
+#     hjfy-pdflatex/xelatex 同 dev-server；
 #   变换方法 — dev-server run 起 mock 翻译服（TEXLATE_TRANSLATOR=mock，
-#     fetch/parse/tectonic 全真）→ dev-zotero verify 断言插件 loaded +
+#     fetch/parse/编译 全真）→ dev-zotero verify 断言插件 loaded +
 #     data.initialized → rdp 设 serverUrl/pollInterval/pollTimeout
 #     prefs（必须带 global 位 true——getPref 读全局支，裸 set 只写
 #     profile 支、默认值 8765 仍生效）→ reset 清 fixture 的 texlate:
@@ -50,7 +50,7 @@
 #
 # 用法：dev-verify [full|quick|sabotage]（缺省 full）
 #   full      全矩阵：协议 e2e + 插件加载 + 6 fixture selftest + 负例 +
-#             菜单态 + xpi + 幂等重跑（~5-15min，真实 arXiv+tectonic）
+#             菜单态 + xpi + 幂等重跑（~5-15min，真实 arXiv+LaTeX 编译）
 #   quick     协议 e2e + 插件加载 + 1 fixture + 负例 + 菜单态 + xpi
 #   sabotage  三例破坏各要求可归因 FAIL + 恢复验证；期望 FAIL 原样打印，
 #             全程 exit 码只反映「破坏没生效/恢复失败」这类真失败

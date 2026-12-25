@@ -222,4 +222,81 @@ describe("bootstrap regressions", function () {
       "both concurrent callers must receive identical onPhase broadcasts",
     );
   });
+
+  it("ensureServer deletes inflight entry synchronously before aborting when last waiter cancels", async function () {
+    this.timeout(5000);
+    const z = Zotero as unknown as Record<string, unknown>;
+    z.isWin = false;
+    g.Ci = { nsIFile: {} };
+    g.Services = {
+      dirsvc: { get: () => ({ path: "/home/test" }) },
+    };
+    g.PathUtils = {
+      join: (...p: string[]) => p.join("/"),
+      parent: (p: string) => p.slice(0, p.lastIndexOf("/")),
+    };
+    g.IOUtils = {
+      exists: async (p: string) => p.endsWith("/uvx"),
+      makeDirectory: async () => {},
+    };
+    z.Utilities = {
+      Internal: {
+        exec: async () => true,
+      },
+    };
+
+    let spawnCalls = 0;
+    g.ChromeUtils = {
+      importESModule: () => ({
+        Subprocess: {
+          call: async () => {
+            spawnCalls += 1;
+            return { wait: async () => ({ exitCode: 0 }) };
+          },
+          pathSearch: async () => "/usr/bin/uvx",
+        },
+      }),
+    };
+
+    let healthCalls = 0;
+    z.HTTP = {
+      request: async () => {
+        healthCalls += 1;
+        // First attempt stays down so waiter 1 parks in sleep; second attempt succeeds immediately.
+        if (healthCalls === 1) {
+          return { status: 0, responseText: "" };
+        }
+        return {
+          status: 200,
+          responseText: JSON.stringify({ ok: true, db: true }),
+        };
+      },
+    };
+
+    const target = prefs({
+      serverUrl: "http://127.0.0.1:18769",
+      bootstrapDataDir: "/tmp/dir-sync-del",
+    });
+
+    const c1 = new CancelSource();
+    const p1 = ensureServer(target, undefined, c1.signal);
+    // Let first attempt enter health poll sleep
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Abort last waiter, then IMMEDIATELY (synchronously, before microtasks flush) start a new caller.
+    // Without synchronous inflight.delete(key), p2 would attach to the doomed aborted entry and reject!
+    c1.abort();
+    const p2 = ensureServer(target);
+
+    let err1: unknown;
+    try {
+      await p1;
+    } catch (e) {
+      err1 = e;
+    }
+    assert.instanceOf(err1, CancelledError);
+
+    await p2;
+    assert.strictEqual(spawnCalls, 2);
+  });
 });
