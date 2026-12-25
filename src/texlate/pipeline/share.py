@@ -1,0 +1,776 @@
+"""Unified L2 ``pipeline.share`` — shared-cache addressing, packing, verification, and engine-agnostic reconciliation.
+
+Absorbs top-level ``src/texlate/share.py`` + ``server/worker/share.py`` reconciliation logic
+into strict L2 (zero ``server`` imports). Supports both flat artifact directories and
+isolated ``builds/rev-N-<eng>/`` artifact path maps.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import secrets
+import shutil
+import tempfile
+import zipfile
+import zlib
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+from texlate import __version__
+from texlate.core.config import ENV_CACHE_SCOPE, env_str, utc_now
+from texlate.core.fs import safe_is_file
+from texlate.core.text import CJK_RX, append_jsonl
+from texlate.pipeline.config import ShareRejectError, ran_front_matter
+from texlate.xlat.prompts import PROMPT_VERSION
+from texlate.xlat.validate import validate_pair
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+log = logging.getLogger(__name__)
+
+SHARE_FORMAT: Final = "texlate-share/1"
+MANIFEST_NAME: Final = "manifest.json"
+ARTIFACT_NAMES: Final = ("zh-src.zip", "zh.pdf", "dual.json")
+REQUIRED_ARTIFACTS: Final = ("zh-src.zip", "dual.json")
+KEY_PART_FIELDS: Final = (
+    "arxiv_id",
+    "version",
+    "model",
+    "prompt_ver",
+    "target_lang",
+    "glossary_hash",
+    "pipeline_ver",
+)
+_EMPTY_OK: Final = frozenset({"version", "glossary_hash"})
+PIPELINE_VERSION: Final = f"texlate-{__version__}|{PROMPT_VERSION}"
+_MANIFEST_MAX: Final = 1 << 20
+_MEMBER_MAX: Final = 256 << 20
+_ARTIFACT_MAX: Final = 64
+_INFLATED_MAX: Final = 300 << 20
+_DUAL_JSON_MAX: Final = 32 << 20
+_SHA256_HEX_LEN: Final = 64
+_NAME_MAX: Final = 255
+_MANIFEST_FIELD_MAX: Final = 256
+_ZIP_ERRORS: Final = (
+    OSError,
+    zipfile.BadZipFile,
+    RuntimeError,
+    NotImplementedError,
+    zlib.error,
+)
+OPTION_FALSE_WORDS: Final = frozenset({"", "0", "false", "no", "off"})
+
+
+class ShareError(Exception):
+    """Shared-cache bundle validation/packaging error."""
+
+
+@dataclass(frozen=True)
+class ShareArtifact:
+    """Verified artifact metadata entry inside ``manifest.json``."""
+
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class ShareManifest:
+    """Verified view of ``manifest.json`` returned by ``unpack_share``."""
+
+    fmt: str
+    share_key: str
+    key_parts: dict[str, str]
+    artifacts: dict[str, ShareArtifact]
+    contributor: str
+    created_at: str
+
+
+def _norm_version(version: object) -> str:
+    if version is None:
+        return ""
+    v = str(version).strip()
+    if not v:
+        return ""
+    return v if v.startswith("v") else f"v{v}"
+
+
+def share_key(  # noqa: PLR0913, PLR0917
+    arxiv_id: str,
+    version: int | str | None,
+    model: str,
+    prompt_ver: str,
+    target_lang: str,
+    glossary_hash: str,
+    pipeline_ver: str,
+    *,
+    front_matter: str = "",
+) -> str:
+    """Compute public content-addressable ``share_key``."""
+    ver = _norm_version(version)
+    parts = [
+        arxiv_id.strip(),
+        ver,
+        model.strip(),
+        prompt_ver.strip(),
+        target_lang.strip(),
+        glossary_hash.strip(),
+    ]
+    fm = front_matter.strip()
+    if fm:
+        parts.append(fm)
+    parts.append(pipeline_ver.strip())
+    for part in parts[:-1]:
+        if "|" in part:
+            msg = f"share_key component must not contain '|': {part!r}"
+            raise ShareError(msg)
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def cache_scope() -> str:
+    """``TEXLATE_CACHE_SCOPE``: ``shared`` (default) or ``per_key``."""
+    v = env_str(ENV_CACHE_SCOPE) or "shared"
+    if v == "per_key":
+        return "per_key"
+    if v != "shared":
+        log.warning("TEXLATE_CACHE_SCOPE=%r invalid, falling back to shared", v)
+    return "shared"
+
+
+def cache_key_for(  # noqa: PLR0913
+    *,
+    arxiv_id: str,
+    version: int | None,
+    model: str,
+    target_lang: str,
+    api_key: str = "",
+    source: str = "eprint",
+    front_matter: frozenset[str] | None = None,
+    reasoning_effort: str = "",
+) -> str:
+    """Artifact-level deduplication cache key."""
+    ver = f"v{version}" if version else ""
+    material = f"{arxiv_id}@{ver}|{model}|{PIPELINE_VERSION}|{target_lang}"
+    if source != "eprint":
+        material += f"|src:{source}"
+    if front_matter:
+        material += f"|fm:{','.join(sorted(front_matter))}"
+    if reasoning_effort:
+        material += f"|re:{reasoning_effort}"
+    if cache_scope() == "per_key":
+        material += f"|k:{hashlib.sha256(api_key.encode()).hexdigest()[:16]}"
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def glossary_content_hash(
+    *,
+    user_layer: Path | None,
+    local_layer: Path | None,
+    fallback_user: Path | None = None,
+    strict_layers: frozenset[Path] = frozenset(),
+) -> str:
+    """Composite sha256 fingerprint of active custom glossary layers."""
+    gfile = user_layer if user_layer is not None and safe_is_file(user_layer) else None
+    if gfile is None and fallback_user is not None and safe_is_file(fallback_user):
+        gfile = fallback_user
+    files = [f for f in (gfile, local_layer) if f is not None and safe_is_file(f)]
+    if not files:
+        return ""
+    strict = frozenset(strict_layers)
+    h = hashlib.sha256()
+    hashed = 0
+    for f in files:
+        try:
+            h.update(hashlib.sha256(f.read_bytes()).digest())
+        except OSError as e:
+            if f in strict:
+                msg = f"glossary layer {f} unreadable: {e}"
+                raise ShareError(msg) from e
+            log.warning("glossary layer %s unreadable (%s) — treated as absent", f, e)
+        else:
+            hashed += 1
+    return h.hexdigest() if hashed else ""
+
+
+def _key_parts(manifest: Mapping[str, object]) -> dict[str, str]:
+    parts: dict[str, str] = {}
+    for field_name in KEY_PART_FIELDS:
+        if field_name not in manifest:
+            msg = f"manifest missing key part: {field_name}"
+            raise ShareError(msg)
+        raw = manifest[field_name]
+        if raw is None:
+            if field_name in _EMPTY_OK:
+                parts[field_name] = ""
+                continue
+            msg = f"manifest key part empty: {field_name}"
+            raise ShareError(msg)
+        value = _norm_version(raw) if field_name == "version" else str(raw).strip()
+        if not value and field_name not in _EMPTY_OK:
+            msg = f"manifest key part empty: {field_name}"
+            raise ShareError(msg)
+        if len(value.encode("utf-8", "replace")) > _MANIFEST_FIELD_MAX:
+            msg = f"manifest key part too large: {field_name} > {_MANIFEST_FIELD_MAX}B"
+            raise ShareError(msg)
+        parts[field_name] = value
+    fm_raw = manifest.get("front_matter")
+    fm = "" if fm_raw is None else str(fm_raw).strip()
+    if len(fm.encode("utf-8", "replace")) > _MANIFEST_FIELD_MAX:
+        msg = f"manifest key part too large: front_matter > {_MANIFEST_FIELD_MAX}B"
+        raise ShareError(msg)
+    if fm:
+        parts["front_matter"] = fm
+    return parts
+
+
+def _derive_key(parts: Mapping[str, str]) -> str:
+    return share_key(
+        parts["arxiv_id"],
+        parts["version"],
+        parts["model"],
+        parts["prompt_ver"],
+        parts["target_lang"],
+        parts["glossary_hash"],
+        parts["pipeline_ver"],
+        front_matter=parts.get("front_matter") or "",
+    )
+
+
+def share_manifest(  # noqa: PLR0913
+    *,
+    arxiv_base: str,
+    version: int | None,
+    model: str,
+    target_lang: str,
+    glossary_hash: str,
+    options: Mapping[str, Any],
+    contributor: str | None = None,
+) -> dict[str, object]:
+    """Build canonical 7-part + optional front_matter/contributor share manifest dict."""
+    manifest: dict[str, object] = {
+        "arxiv_id": arxiv_base,
+        "version": f"v{version}" if version is not None else "",
+        "model": model,
+        "prompt_ver": PROMPT_VERSION,
+        "target_lang": target_lang,
+        "glossary_hash": glossary_hash,
+        "front_matter": ",".join(sorted(ran_front_matter(options))),
+        "pipeline_ver": PIPELINE_VERSION,
+    }
+    if contributor:
+        manifest["contributor"] = contributor
+    return manifest
+
+
+def _pack_member(
+    zf: zipfile.ZipFile, name: str, src: Path
+) -> tuple[dict[str, object], int]:
+    digest = hashlib.sha256()
+    written = 0
+    with zf.open(name, "w") as member, src.open("rb") as fh:
+        while chunk := fh.read(1 << 20):
+            written += len(chunk)
+            if written > _MEMBER_MAX:
+                msg = f"artifact too large: {name} ({written}B > {_MEMBER_MAX}B)"
+                raise ShareError(msg)
+            member.write(chunk)
+            digest.update(chunk)
+    return {"sha256": digest.hexdigest(), "bytes": written}, written
+
+
+def _manifest_field_str(doc: Mapping[str, Any], name: str) -> str:
+    value = str(doc.get(name) or "")
+    if len(value.encode("utf-8", "replace")) > _MANIFEST_FIELD_MAX:
+        msg = f"manifest {name} too large: >{_MANIFEST_FIELD_MAX}B"
+        raise ShareError(msg)
+    return value
+
+
+def pack_share(
+    work_dir: Path,
+    manifest: Mapping[str, object],
+    *,
+    out_dir: Path | None = None,
+    artifact_paths: Mapping[str, Path] | None = None,
+) -> Path:
+    """Pack present artifacts + self-verified ``manifest.json`` -> ``{share_key}.share.zip``.
+
+    ``artifact_paths`` optionally maps artifact names (``"zh-src.zip"``, ``"zh.pdf"``,
+    ``"dual.json"``) to explicit paths (e.g. inside ``builds/rev-N-<eng>/``); omitted
+    names fall back to ``work_dir / name``.
+    """
+    parts = _key_parts(manifest)
+    key = _derive_key(parts)
+    given = manifest.get("share_key")
+    if given is not None and str(given) != key:
+        msg = f"share_key mismatch: given {given!r} != derived {key}"
+        raise ShareError(msg)
+    planned: list[tuple[str, Path]] = []
+    for name in ARTIFACT_NAMES:
+        src = (
+            artifact_paths[name]
+            if artifact_paths is not None and name in artifact_paths
+            else work_dir / name
+        )
+        if not src.is_file():
+            if name in REQUIRED_ARTIFACTS:
+                msg = f"artifact missing in work_dir: {name}"
+                raise ShareError(msg)
+            log.info("optional artifact absent, omitted from bundle: %s", name)
+            continue
+        if src.stat().st_size > _MEMBER_MAX:
+            msg = f"artifact too large: {name}"
+            raise ShareError(msg)
+        planned.append((name, src))
+    doc: dict[str, object] = {
+        "format": SHARE_FORMAT,
+        "share_key": key,
+        "key_parts": parts,
+        "artifacts": {},
+        "contributor": _manifest_field_str(manifest, "contributor")
+        or f"c-{secrets.token_hex(8)}",
+        "created_at": _manifest_field_str(manifest, "created_at") or utc_now(),
+    }
+    out = (out_dir or work_dir) / f"{key}.share.zip"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(f".{out.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            artifacts: dict[str, dict[str, object]] = {}
+            total = 0
+            for name, src in planned:
+                entry, written = _pack_member(zf, name, src)
+                artifacts[name] = entry
+                total += written
+                if total > _INFLATED_MAX:
+                    msg = f"artifacts too large in aggregate: {total}B > {_INFLATED_MAX}B"
+                    raise ShareError(msg)
+            doc["artifacts"] = artifacts
+            manifest_blob = (
+                json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+            ).encode()
+            if len(manifest_blob) > _MANIFEST_MAX:
+                msg = f"manifest too large: {len(manifest_blob)}B > {_MANIFEST_MAX}B"
+                raise ShareError(msg)
+            zf.writestr(MANIFEST_NAME, manifest_blob)
+        scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.verify.", dir=out.parent))
+        try:
+            unpack_share(tmp, scratch)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return out
+
+
+def _name_ok(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and name not in (".", "..")
+        and "/" not in name
+        and "\\" not in name
+        and "\x00" not in name
+        and len(os.fsencode(name)) <= _NAME_MAX
+    )
+
+
+def _read_member_capped(
+    zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int, what: str
+) -> bytes:
+    try:
+        with zf.open(info) as fp:
+            return fp.read(cap + 1)
+    except _ZIP_ERRORS as e:
+        msg = f"{what}: {e}"
+        raise ShareError(msg) from e
+
+
+def _read_manifest(zf: zipfile.ZipFile) -> dict[str, Any]:
+    try:
+        info = zf.getinfo(MANIFEST_NAME)
+    except KeyError as e:
+        msg = f"{MANIFEST_NAME} missing from bundle"
+        raise ShareError(msg) from e
+    if info.file_size > _MANIFEST_MAX:
+        msg = f"{MANIFEST_NAME} too large: {info.file_size}B"
+        raise ShareError(msg)
+    blob = _read_member_capped(zf, info, _MANIFEST_MAX, f"{MANIFEST_NAME} unreadable")
+    if len(blob) > _MANIFEST_MAX:
+        msg = f"{MANIFEST_NAME} too large: {len(blob)}B"
+        raise ShareError(msg)
+    try:
+        doc = json.loads(blob)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
+        msg = f"{MANIFEST_NAME} unreadable: {e}"
+        raise ShareError(msg) from e
+    if not isinstance(doc, dict):
+        msg = f"{MANIFEST_NAME} is not a JSON object"
+        raise ShareError(msg)
+    return doc
+
+
+def _artifact_checked(name: object, entry: object) -> ShareArtifact:
+    if not _name_ok(name):
+        msg = f"unsafe artifact name: {name!r}"
+        raise ShareError(msg)
+    if not isinstance(entry, dict):
+        msg = f"artifact entry not an object: {name}"
+        raise ShareError(msg)
+    sha, size = entry.get("sha256"), entry.get("bytes")
+    hex_ok = isinstance(sha, str) and len(sha) == _SHA256_HEX_LEN
+    if hex_ok:
+        try:
+            bytes.fromhex(sha)
+        except ValueError:
+            hex_ok = False
+    size_ok = (
+        isinstance(size, int)
+        and not isinstance(size, bool)
+        and 0 <= size <= _MEMBER_MAX
+    )
+    if not (hex_ok and size_ok):
+        msg = f"artifact entry malformed: {name}"
+        raise ShareError(msg)
+    return ShareArtifact(sha256=str(sha), size=int(size))
+
+
+def _manifest_checked(doc: Mapping[str, Any]) -> ShareManifest:
+    fmt = doc.get("format")
+    if fmt != SHARE_FORMAT:
+        msg = f"unsupported share format: {fmt!r}"
+        raise ShareError(msg)
+    raw_parts = doc.get("key_parts")
+    if not isinstance(raw_parts, dict):
+        msg = "key_parts missing or not an object"
+        raise ShareError(msg)
+    parts = _key_parts(raw_parts)
+    derived = _derive_key(parts)
+    if doc.get("share_key") != derived:
+        msg = "share_key missing or does not match key_parts"
+        raise ShareError(msg)
+    raw_arts = doc.get("artifacts")
+    if not isinstance(raw_arts, dict) or not raw_arts:
+        msg = "artifacts missing or not an object"
+        raise ShareError(msg)
+    if len(raw_arts) > _ARTIFACT_MAX:
+        msg = f"too many artifacts: {len(raw_arts)} > {_ARTIFACT_MAX}"
+        raise ShareError(msg)
+    missing = [n for n in REQUIRED_ARTIFACTS if n not in raw_arts]
+    if missing:
+        msg = f"required artifacts absent from manifest: {missing}"
+        raise ShareError(msg)
+    arts = {str(n): _artifact_checked(n, a) for n, a in raw_arts.items()}
+    total = sum(a.size for a in arts.values())
+    if total > _INFLATED_MAX:
+        msg = f"artifacts too large in aggregate: {total}B > {_INFLATED_MAX}B"
+        raise ShareError(msg)
+    return ShareManifest(
+        fmt=SHARE_FORMAT,
+        share_key=derived,
+        key_parts=parts,
+        artifacts=arts,
+        contributor=_manifest_field_str(doc, "contributor"),
+        created_at=_manifest_field_str(doc, "created_at"),
+    )
+
+
+def _extract_verified(
+    zf: zipfile.ZipFile, name: str, art: ShareArtifact, dest: Path
+) -> None:
+    try:
+        info = zf.getinfo(name)
+    except KeyError as e:
+        msg = f"artifact member missing from bundle: {name}"
+        raise ShareError(msg) from e
+    if info.file_size != art.size:
+        msg = (
+            f"size mismatch for {name}: "
+            f"manifest {art.size}B != member {info.file_size}B"
+        )
+        raise ShareError(msg)
+    blob = _read_member_capped(zf, info, art.size, f"corrupt member: {name}")
+    if len(blob) != art.size or hashlib.sha256(blob).hexdigest() != art.sha256:
+        msg = f"sha256 mismatch for artifact: {name}"
+        raise ShareError(msg)
+    (dest / name).write_bytes(blob)
+
+
+def _publish_artifacts(
+    artifacts: dict[str, ShareArtifact], tmp: Path, dest: Path
+) -> None:
+    for name in artifacts:
+        if (dest / name).is_dir():
+            msg = f"publish target is a directory: {dest / name}"
+            raise IsADirectoryError(msg)
+    backup = Path(tempfile.mkdtemp(prefix=f".{dest.name}.bak.", dir=dest))
+    published: list[str] = []
+    try:
+        for name in artifacts:
+            target = dest / name
+            if target.is_symlink() or target.exists():
+                target.replace(backup / name)
+        for name in artifacts:
+            (tmp / name).replace(dest / name)
+            published.append(name)
+    except BaseException:
+        for name in published:
+            with contextlib.suppress(OSError):
+                (dest / name).unlink()
+        for name in artifacts:
+            rescued = backup / name
+            if rescued.is_symlink() or rescued.exists():
+                with contextlib.suppress(OSError):
+                    rescued.replace(dest / name)
+        raise
+    finally:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def unpack_share(path: Path, dest: Path) -> ShareManifest:
+    """Verify and transactionally unpack ``.share.zip`` into ``dest``."""
+    try:
+        zf = zipfile.ZipFile(path)
+    except (*_ZIP_ERRORS, UnicodeDecodeError) as e:
+        msg = f"not a readable share bundle: {path}"
+        raise ShareError(msg) from e
+    with zf:
+        mf = _manifest_checked(_read_manifest(zf))
+        fresh = not dest.exists()
+        dest.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest))
+        try:
+            for name, art in mf.artifacts.items():
+                _extract_verified(zf, name, art, tmp)
+            _publish_artifacts(mf.artifacts, tmp, dest)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if fresh:
+                with contextlib.suppress(OSError):
+                    dest.rmdir()
+        extra = set(zf.namelist()) - {MANIFEST_NAME, *mf.artifacts}
+        if extra:
+            log.debug("share bundle extra members ignored: %s", sorted(extra))
+        return mf
+
+
+# ---------------------------------------------------------------- index
+
+
+def index_append(
+    index_path: Path, manifest: ShareManifest, url: str, package_bytes: int
+) -> dict[str, Any]:
+    """Append a verified bundle row to ``index.jsonl``."""
+    row: dict[str, Any] = {
+        "share_key": manifest.share_key,
+        "url": url,
+        "key_parts": manifest.key_parts,
+        "bytes": package_bytes,
+        "created_at": manifest.created_at,
+        "contributor": manifest.contributor,
+    }
+    append_jsonl(index_path, row)
+    return row
+
+
+_INDEX_CACHE_MAX: Final = 8
+_INDEX_CACHE: dict[Path, tuple[int, int, dict[str, dict[str, Any]]]] = {}
+
+
+def _index_rows(text: str) -> tuple[dict[str, dict[str, Any]], list[int]]:
+    rows: dict[str, dict[str, Any]] = {}
+    bad_lines: list[int] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            bad_lines.append(lineno)
+            continue
+        if not isinstance(row, dict):
+            bad_lines.append(lineno)
+            continue
+        key = row.get("share_key")
+        if isinstance(key, str):
+            rows[key] = row
+    return rows, bad_lines
+
+
+def index_lookup(index_path: Path, share_key: str) -> dict[str, Any] | None:
+    """Lookup ``share_key`` in ``index.jsonl`` (last-wins, stat-cached)."""
+    try:
+        st = index_path.stat()
+    except FileNotFoundError:
+        return None
+    hit = _INDEX_CACHE.get(index_path)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2].get(share_key)
+    try:
+        text = index_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    rows, bad_lines = _index_rows(text)
+    if bad_lines:
+        log.warning("share index %s: skipped malformed lines %s", index_path, bad_lines)
+    if len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
+        _INDEX_CACHE.clear()
+    _INDEX_CACHE[index_path] = (st.st_mtime_ns, st.st_size, rows)
+    return rows.get(share_key)
+
+
+def share_pack_publish(
+    work_dir: Path,
+    manifest: Mapping[str, object],
+    out_dir: Path,
+    *,
+    artifact_paths: Mapping[str, Path] | None = None,
+) -> tuple[Path, ShareManifest]:
+    """Pack -> verify unpack -> append ``index.jsonl`` in ``out_dir``."""
+    bundle = pack_share(
+        work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
+    )
+    scratch = Path(tempfile.mkdtemp(prefix=".share-verify-", dir=work_dir))
+    try:
+        mf = unpack_share(bundle, scratch)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    index_append(
+        out_dir / "index.jsonl",
+        mf,
+        url=bundle.name,
+        package_bytes=bundle.stat().st_size,
+    )
+    return bundle, mf
+
+
+# ---------------------------------------------------------------- engine-agnostic chunk reconciliation
+
+
+def _share_pool(raw: list[object]) -> dict[tuple[str, str], deque[str]]:
+    pool: dict[tuple[str, str], deque[str]] = defaultdict(deque)
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        src_file, en, zh = c.get("src_file"), c.get("en"), c.get("zh")
+        if not (isinstance(src_file, str) and isinstance(en, str)):
+            continue
+        if not isinstance(zh, str) or not zh.strip():
+            continue
+        if zh == en and not CJK_RX.search(zh):
+            continue
+        pool[(src_file, en)].append(zh)
+    return pool
+
+
+def _share_row(
+    r: Mapping[str, Any], pool: dict[tuple[str, str], deque[str]]
+) -> tuple[str, dict[str, Any] | None]:
+    if r["status"] != "pending":
+        return ("resumed_ok" if r["status"] == "ok" else "resumed", None)
+    q = pool.get((str(r["src_file"]), str(r["src_text"])))
+    if not q:
+        return "missed", {
+            "status": "fallback_orig",
+            "translation": str(r["src_text"]),
+            "error_code": "share_miss",
+        }
+    zh = q.popleft()
+    rep = validate_pair(str(r["src_text"]), zh)
+    if rep.ok:
+        return "ok", {"status": "ok", "translation": zh}
+    return "dropped", {
+        "status": "fallback_orig",
+        "translation": str(r["src_text"]),
+        "error_code": "validate",
+        "warnings": json.dumps(
+            [f"share_validate: {rep.feedback()}"], ensure_ascii=False
+        ),
+    }
+
+
+def reconcile_share_chunks(  # noqa: C901 -- reconciliation decision matrix
+    dual_path: Path,
+    local_rows: Sequence[Mapping[str, Any]],
+    *,
+    should_cancel: Callable[[], bool] | None = None,
+) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, int]]:
+    """Engine-agnostic reconciliation of shared ``dual.json`` against local ``base/`` chunks.
+
+    Returns ``(chunk_updates, stats)`` where ``chunk_updates`` is ``[(chunk_id, fields)]``
+    and ``stats`` is ``{total, matched, dropped, missed, extra}``. Raises
+    :class:`ShareRejectError` on malformed JSON or zero matched chunks.
+    """
+    try:
+        if dual_path.stat().st_size > _DUAL_JSON_MAX:
+            msg = f"dual.json too large: >{_DUAL_JSON_MAX}B"
+            raise ShareRejectError(msg)
+        doc = json.loads(dual_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        msg = f"dual.json unreadable: {e}"
+        raise ShareRejectError(msg) from e
+    raw = doc.get("chunks") if isinstance(doc, dict) else None
+    if not isinstance(raw, list):
+        msg = "dual.json missing chunks[]"
+        raise ShareRejectError(msg)
+    pool = _share_pool(raw)
+    updates: list[tuple[str, dict[str, Any]]] = []
+    total = matched = dropped = missed = 0
+    for r in local_rows:
+        if should_cancel is not None and should_cancel():
+            raise KeyboardInterrupt
+        total += 1
+        outcome, upd = _share_row(r, pool)
+        if upd is not None:
+            updates.append((str(r["chunk_id"]), upd))
+        if outcome in ("ok", "resumed_ok"):
+            matched += 1
+        elif outcome == "dropped":
+            dropped += 1
+        elif outcome == "missed":
+            missed += 1
+    if matched == 0:
+        msg = (
+            f"share chunks 对账零命中（包内 {len(raw)} 条 vs 本地 "
+            f"{total} 块）——包与本源不对应"
+        )
+        raise ShareRejectError(msg)
+    return updates, {
+        "total": total,
+        "matched": matched,
+        "dropped": dropped,
+        "missed": missed,
+        "extra": sum(len(q) for q in pool.values()),
+    }
+
+
+__all__ = [
+    "ARTIFACT_NAMES",
+    "KEY_PART_FIELDS",
+    "MANIFEST_NAME",
+    "OPTION_FALSE_WORDS",
+    "PIPELINE_VERSION",
+    "REQUIRED_ARTIFACTS",
+    "SHARE_FORMAT",
+    "ShareArtifact",
+    "ShareError",
+    "ShareManifest",
+    "cache_key_for",
+    "cache_scope",
+    "glossary_content_hash",
+    "index_append",
+    "index_lookup",
+    "pack_share",
+    "reconcile_share_chunks",
+    "share_key",
+    "share_manifest",
+    "share_pack_publish",
+    "unpack_share",
+]

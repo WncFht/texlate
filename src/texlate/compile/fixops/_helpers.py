@@ -161,7 +161,8 @@ def install_via_engine(
     for name in candidates:
         if not name:
             continue
-        ok, pkg = eng.install_file(name)
+        inst = eng.install_file(name)
+        ok, pkg = inst if isinstance(inst, tuple) else (bool(inst), None)
         if not ok:
             continue
         if font_related:
