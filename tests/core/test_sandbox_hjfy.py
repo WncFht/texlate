@@ -180,3 +180,41 @@ def test_core_fs_unified_helpers(
     ):
         safe_extract(tf, dest_bad)
     assert not (dest_bad / "good.tex").exists()
+
+
+def test_safe_extract_prefix_stripping_preserves_dotfiles_and_rejects_traversal(
+    tmp_path: Path,
+) -> None:
+    """``_safe_tar_rel`` 精准剥 ``./`` 前缀：保留点文件、拒收 ``./../`` 与 ``.//`` 穿越。"""
+    # 1. 合法点文件 "./.latexmkrc" 保留前导点原名落盘
+    dot_buf = io.BytesIO()
+    with tarfile.open(fileobj=dot_buf, mode="w") as tf:
+        info = tarfile.TarInfo("./.latexmkrc")
+        payload = b"$pdf_mode = 1;\n"
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    dest_dot = tmp_path / "dot"
+    dest_dot.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(dot_buf.getvalue()), mode="r:") as tf:
+        landed = safe_extract(tf, dest_dot)
+    assert landed == [".latexmkrc"]
+    assert (dest_dot / ".latexmkrc").read_bytes() == payload
+
+    # 2. "./../escape.tex" 与 ".//etc/passwd" 均抛 ValueError 并回滚已落盘文件
+    for bad_name in ("./../escape.tex", ".//etc/passwd"):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            ok_info = tarfile.TarInfo("good.tex")
+            ok_info.size = 2
+            tf.addfile(ok_info, io.BytesIO(b"ok"))
+            bad_info = tarfile.TarInfo(bad_name)
+            bad_info.size = 4
+            tf.addfile(bad_info, io.BytesIO(b"evil"))
+        dest = tmp_path / f"reject_{abs(hash(bad_name))}"
+        dest.mkdir()
+        with (
+            tarfile.open(fileobj=io.BytesIO(buf.getvalue()), mode="r:") as tf,
+            pytest.raises(ValueError, match="unsafe tar member"),
+        ):
+            safe_extract(tf, dest)
+        assert not (dest / "good.tex").exists()

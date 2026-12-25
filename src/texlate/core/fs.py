@@ -179,7 +179,7 @@ def _safe_tar_rel(raw_name: str) -> PurePosixPath | None:
         return None
     if _DRIVE_PREFIX_RX.match(raw_name):
         return None
-    cleaned = raw_name.lstrip("./") if raw_name.startswith("./") else raw_name
+    cleaned = raw_name
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
     if not cleaned or cleaned in (".", "/"):
