@@ -5,12 +5,11 @@
 ``task_events`` 落盘即 SSE 重放凭据（``Last-Event-ID`` → ``events_since``）。
 
 包布局：``_common`` 持 DDL/迁移/状态机枚举单源；``_tasks``/``_chunks``/
-``_files``/``_cache``/``_events``/``_usage`` 六个聚合 repo 共享门面同一
-连接（构造只回指 Store，conn 惰性经 ``store.conn`` 取）。``Store`` 留
-组合门面：连接生命周期 + 跨聚合编排（``flush_chunk_batch``/``snapshot``；
-retention 淘汰序/剪停判定单源 ``_common._retention_drop_order``，生产面
-``app._sweep_delete`` 持行），其余 ``store.X`` 一律经 ``__getattr__``
-透传到对应 repo——调用面/私有名/monkeypatch 实例遮蔽语义全保。
+``_files``/``_cache``/``_events``/``_usage``/``_kept`` 七个聚合 repo 共享门面同一
+连接（构造只回指 Store，conn 惰性经 ``store.conn`` 取）。``Store`` 持
+连接生命周期、跨聚合编排（``flush_chunk_batch``/``snapshot``；retention
+淘汰序/剪停判定单源 ``_common._retention_drop_order``，生产面
+``app._sweep_delete`` 持行）以及全量显式强类型委托方法。
 """
 
 from __future__ import annotations
@@ -21,12 +20,14 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
+from texlate.pipeline.config import row_json
 from texlate.server.store._cache import CacheRepo
 from texlate.server.store._chunks import ChunkRepo
 from texlate.server.store._common import (
     _COLUMN_MIGRATIONS,
     _POST_DDL,
     _SNAPSHOT_OPTS_DROP,
+    _UNSET,
     ACTIVE_STATUSES,
     CHUNKS_PAGE_MAX,
     DDL,
@@ -48,7 +49,7 @@ from texlate.server.store._tasks import TaskRepo
 from texlate.server.store._usage import UsageRepo
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
 __all__ = [
@@ -64,22 +65,10 @@ __all__ = [
     "StoreError",
     "TransitionError",
     "new_task_id",
+    "row_json",
     "slim_task_dir",
     "valid_task_id",
 ]
-
-
-def row_json(row: dict[str, Any], key: str) -> dict[str, Any]:
-    """任务行 ``*_json`` 文本列容错反序列化——坏 JSON/非 dict 一律 ``{}``。
-
-    ``options_json``/``config_json`` 列共享口径：行可经直写腐化，单格
-    坏值不许拖垮消费点（snapshot/retry/share 打包/worker 同款防护）。
-    """
-    try:
-        data = json.loads(str(row.get(key) or "{}"))
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 class Store:
@@ -378,29 +367,331 @@ class Store:
         if cfg.get("glossary"):
             snap["glossary"] = cfg["glossary"]
 
+    # ------------------------------------------------------------ TaskRepo delegation
 
-def _make_repo_forwarder(repo_attr: str, method_name: str) -> Any:  # noqa: ANN401 -- 通用转发透传原方法签名
-    """构造显式静态方法转发器（替代 ``Store.__getattr__``）。"""
+    def create_task(  # noqa: PLR0913 -- mirrors TaskRepo.create_task
+        self,
+        *,
+        task_id: str,
+        kind: str,
+        target_lang: str,
+        model: str,
+        arxiv_id: str | None = None,
+        source_name: str = "",
+        title: str = "",
+        config: dict[str, Any] | None = None,
+        options: dict[str, Any] | None = None,
+        auth_source: str = "none",
+        tenant: str = "local",
+        cache_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a queued task row."""
+        return self._tasks.create_task(
+            task_id=task_id,
+            kind=kind,
+            target_lang=target_lang,
+            model=model,
+            arxiv_id=arxiv_id,
+            source_name=source_name,
+            title=title,
+            config=config,
+            options=options,
+            auth_source=auth_source,
+            tenant=tenant,
+            cache_key=cache_key,
+        )
 
-    def _forward(self: Store, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
-        return getattr(getattr(self, repo_attr), method_name)(*args, **kwargs)
+    def get(self, task_id: str) -> dict[str, Any] | None:
+        """Fetch task row by ID."""
+        return self._tasks.get(task_id)
 
-    _forward.__name__ = method_name
-    _forward.__qualname__ = f"Store.{method_name}"
-    return _forward
+    def _list_tasks_all(
+        self, tenant: str, status: str | None = None
+    ) -> list[dict[str, Any]]:
+        return self._tasks._list_tasks_all(tenant, status)  # noqa: SLF001
 
+    def list_tasks_page(
+        self,
+        tenant: str,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[sqlite3.Row], int]:
+        """Return paginated task rows and total count for ``tenant``."""
+        return self._tasks.list_tasks_page(
+            tenant, status=status, limit=limit, offset=offset
+        )
 
-_REPO_BINDINGS: tuple[tuple[str, type[Any]], ...] = (
-    ("_tasks", TaskRepo),
-    ("_chunks", ChunkRepo),
-    ("_files", FileRepo),
-    ("_cache", CacheRepo),
-    ("_events", EventRepo),
-    ("_usage", UsageRepo),
-    ("_kept", KeptRepo),
-)
-for _repo_attr, _repo_cls in _REPO_BINDINGS:
-    for _mname, _mobj in _repo_cls.__dict__.items():
-        if _mname.startswith("__") or hasattr(Store, _mname) or not callable(_mobj):
-            continue
-        setattr(Store, _mname, _make_repo_forwarder(_repo_attr, _mname))
+    def find_active_by_cache_key(self, cache_key: str) -> dict[str, Any] | None:
+        """Find active/interrupted task matching ``cache_key``."""
+        return self._tasks.find_active_by_cache_key(cache_key)
+
+    def find_needs_auth_by_cache_key(self, cache_key: str) -> dict[str, Any] | None:
+        """Find ``needs_auth`` task matching ``cache_key``."""
+        return self._tasks.find_needs_auth_by_cache_key(cache_key)
+
+    def find_reusable(self, cache_key: str) -> dict[str, Any] | None:
+        """Find completed reusable task matching ``cache_key``."""
+        return self._tasks.find_reusable(cache_key)
+
+    def find_by_idempotency(
+        self, tenant: str, idem_key: str
+    ) -> dict[str, Any] | None:
+        """Find latest task matching ``(tenant, idem_key)``."""
+        return self._tasks.find_by_idempotency(tenant, idem_key)
+
+    def task_ids(self) -> list[str]:
+        """Return all task IDs in the database."""
+        return self._tasks.task_ids()
+
+    def terminal_task_ids(self, tenant: str | None = None) -> list[str]:
+        """Return terminal task IDs (optionally filtered by ``tenant``)."""
+        return self._tasks.terminal_task_ids(tenant)
+
+    def retention_candidates(self, cutoff: float) -> list[str]:
+        """Return terminal task IDs older than ``cutoff``."""
+        return self._tasks.retention_candidates(cutoff)
+
+    def terminal_oldest_first(self) -> list[str]:
+        """Return terminal task IDs ordered oldest-first."""
+        return self._tasks.terminal_oldest_first()
+
+    def queued_rows(self) -> list[dict[str, Any]]:
+        """Return persisted non-header queued tasks for restart replay."""
+        return self._tasks.queued_rows()
+
+    def delete_task(self, task_id: str) -> bool:
+        """Delete a task row unconditionally."""
+        return self._tasks.delete_task(task_id)
+
+    def delete_task_guard(
+        self, task_id: str, *, blocked: frozenset[str]
+    ) -> bool:
+        """Conditionally delete a task if its status is not in ``blocked``."""
+        return self._tasks.delete_task_guard(task_id, blocked=blocked)
+
+    def transition(  # noqa: PLR0913 -- mirrors TaskRepo.transition
+        self,
+        task_id: str,
+        to: str,
+        *,
+        stage: str | object | None = _UNSET,
+        progress: int | None = None,
+        message: str | None = None,
+        error: dict[str, Any] | object | None = _UNSET,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Transition task status with state-machine guard."""
+        return self._tasks.transition(
+            task_id,
+            to,
+            stage=stage,
+            progress=progress,
+            message=message,
+            error=error,
+            force=force,
+        )
+
+    def _set_fields(self, task_id: str, fields: dict[str, Any]) -> None:
+        self._tasks._set_fields(task_id, fields)  # noqa: SLF001
+
+    def update_fields(self, task_id: str, **fields: object) -> None:
+        """Update non-status columns on a task row and commit."""
+        self._tasks.update_fields(task_id, **fields)
+
+    def claim(self, task_id: str, worker_id: str) -> None:
+        """Record worker ownership on a task row."""
+        self._tasks.claim(task_id, worker_id)
+
+    def heartbeat(self, task_id: str) -> None:
+        """Touch ``tasks.updated_at`` for an active task."""
+        self._tasks.heartbeat(task_id)
+
+    def recover_startup(self) -> dict[str, int]:
+        """Recover leftover active tasks on process startup."""
+        return self._tasks.recover_startup()
+
+    # ------------------------------------------------------------ ChunkRepo delegation
+
+    def insert_chunks(self, task_id: str, rows: list[dict[str, Any]]) -> None:
+        """Bulk-insert parsed chunk rows for ``task_id``."""
+        self._chunks.insert_chunks(task_id, rows)
+
+    def has_chunks(self, task_id: str) -> bool:
+        """Return whether ``task_id`` already has persisted chunks."""
+        return self._chunks.has_chunks(task_id)
+
+    def chunk_exists(self, task_id: str, seq: int) -> bool:
+        """Return whether ``(task_id, seq)`` exists in ``chunks``."""
+        return self._chunks.chunk_exists(task_id, seq)
+
+    def all_chunks(self, task_id: str) -> list[dict[str, Any]]:
+        """Return all chunk rows for ``task_id`` ordered by ``seq``."""
+        return self._chunks.all_chunks(task_id)
+
+    def delete_chunks(self, task_id: str) -> int:
+        """Delete all chunk rows for ``task_id`` and return deleted count."""
+        return self._chunks.delete_chunks(task_id)
+
+    def chunks_page(
+        self, task_id: str, *, offset: int = 0, limit: int = 100
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Return paginated preview chunk rows and total count."""
+        return self._chunks.chunks_page(task_id, offset=offset, limit=limit)
+
+    def chunks_by_seqs(
+        self, task_id: str, seqs: list[int]
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Return preview chunk rows for ``seqs`` and total chunk count."""
+        return self._chunks.chunks_by_seqs(task_id, seqs)
+
+    def spans_by_seqs(
+        self, task_id: str, seqs: list[int]
+    ) -> list[dict[str, Any]]:
+        """Return source span metadata for ``seqs``."""
+        return self._chunks.spans_by_seqs(task_id, seqs)
+
+    def _count(self, task_id: str) -> int:
+        return self._chunks._count(task_id)  # noqa: SLF001
+
+    def update_chunk(
+        self, task_id: str, chunk_id: str, fields: dict[str, Any]
+    ) -> None:
+        """Update a single chunk row without committing."""
+        self._chunks.update_chunk(task_id, chunk_id, fields)
+
+    def chunk_counts(self, task_id: str) -> dict[str, int]:
+        """Return aggregate ``{total, done, failed}`` chunk counts."""
+        return self._chunks.chunk_counts(task_id)
+
+    # ------------------------------------------------------------ FileRepo delegation
+
+    def put_file(  # noqa: PLR0913 -- mirrors FileRepo.put_file
+        self,
+        task_id: str,
+        kind: str,
+        path: str,
+        *,
+        data_dir: Path | None = None,
+        size: int | None = None,
+        sha256: str | None = None,
+        rev: int = 0,
+    ) -> dict[str, Any]:
+        """Register or update a file artifact row."""
+        return self._files.put_file(
+            task_id, kind, path, data_dir=data_dir, size=size, sha256=sha256, rev=rev
+        )
+
+    def files(self, task_id: str) -> dict[str, dict[str, Any]]:
+        """Return registered files mapping ``{kind: record}``."""
+        return self._files.files(task_id)
+
+    def file_record(self, task_id: str, kind: str) -> dict[str, Any] | None:
+        """Return a single file artifact record or ``None``."""
+        return self._files.file_record(task_id, kind)
+
+    def delete_file(self, task_id: str, kind: str) -> str | None:
+        """Delete a registered file row and return its relative path."""
+        return self._files.delete_file(task_id, kind)
+
+    def tenant_usage(self, tenant: str) -> dict[str, int]:
+        """Return ``{tasks, bytes}`` quota usage for ``tenant``."""
+        return self._files.tenant_usage(tenant)
+
+    # ------------------------------------------------------------ CacheRepo delegation
+
+    def count_hit(self, key: str) -> None:
+        """Buffer a segment-cache hit increment."""
+        self._cache.count_hit(key)
+
+    def cache_get(self, key: str) -> str | None:
+        """Fetch a cached segment translation and record a hit."""
+        return self._cache.cache_get(key)
+
+    def cache_get_many(self, keys: Iterable[str]) -> dict[str, str]:
+        """Batch-fetch cached segment translations without recording hits."""
+        return self._cache.cache_get_many(keys)
+
+    def cache_contains(self, key: str) -> bool:
+        """Check segment-cache existence without recording a hit."""
+        return self._cache.cache_contains(key)
+
+    def cache_delete(self, key: str) -> bool:
+        """Delete a poisoned segment-cache entry."""
+        return self._cache.cache_delete(key)
+
+    def cache_put_batch(
+        self, cache_puts: list[tuple[str, str, str, str]]
+    ) -> None:
+        """Upsert segment-cache entries inside the caller's transaction."""
+        self._cache.cache_put_batch(cache_puts)
+
+    def _flush_cache_hits(self) -> None:
+        self._cache._flush_cache_hits()  # noqa: SLF001
+
+    def _drain_cache_hits(self) -> None:
+        self._cache._drain_cache_hits()  # noqa: SLF001
+
+    # ------------------------------------------------------------ EventRepo delegation
+
+    def append_event(
+        self, task_id: str, etype: str, data: dict[str, Any]
+    ) -> int:
+        """Append an SSE event row and return its sequence number."""
+        return self._events.append_event(task_id, etype, data)
+
+    def events_since(self, task_id: str, seq: int) -> list[dict[str, Any]]:
+        """Return persisted events with sequence number greater than ``seq``."""
+        return self._events.events_since(task_id, seq)
+
+    def last_seq(self, task_id: str) -> int:
+        """Return latest event sequence number for ``task_id``."""
+        return self._events.last_seq(task_id)
+
+    def _warnings(self, task_id: str) -> list[str]:
+        return self._events._warnings(task_id)  # noqa: SLF001
+
+    # ------------------------------------------------------------ UsageRepo delegation
+
+    def record_usage(  # noqa: PLR0913 -- mirrors UsageRepo.record_usage
+        self,
+        task_id: str,
+        *,
+        model: str,
+        calls: int,
+        prompt_tokens: int,
+        completion_tokens: int,
+        latency_s: float,
+        cached_tokens: int = 0,
+    ) -> None:
+        """Accumulate real LLM usage and latency for ``task_id``."""
+        self._usage.record_usage(
+            task_id,
+            model=model,
+            calls=calls,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            latency_s=latency_s,
+            cached_tokens=cached_tokens,
+        )
+
+    def usage_for(self, task_id: str) -> dict[str, Any] | None:
+        """Return aggregated LLM usage row for ``task_id``."""
+        return self._usage.usage_for(task_id)
+
+    # ------------------------------------------------------------ KeptRepo delegation
+
+    def kept_list(self, task_id: str) -> dict[str, dict[str, Any]]:
+        """Return saved kept-ref snapshots for ``task_id``."""
+        return self._kept.kept_list(task_id)
+
+    def kept_put(
+        self, task_id: str, ref_key: str, payload: dict[str, Any]
+    ) -> None:
+        """Upsert a kept-ref snapshot."""
+        self._kept.kept_put(task_id, ref_key, payload)
+
+    def kept_delete(self, task_id: str, ref_key: str) -> bool:
+        """Delete a kept-ref snapshot and return whether a row was removed."""
+        return self._kept.kept_delete(task_id, ref_key)

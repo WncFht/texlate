@@ -21,8 +21,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 from conftest import mk_chunk_row, mk_task_row
 
-from texlate.server._bridge import Secrets
 from texlate.server.events import EventBus
+from texlate.server.runner import Secrets
 from texlate.server.settings import (
     _FIELD_SPECS,
     BYOK_FIELDS,

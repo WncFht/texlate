@@ -5,6 +5,7 @@ Absorbs legacy ``server/worker/html.py`` cleanly into L2 (zero server dependenci
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from dataclasses import dataclass
@@ -191,17 +192,17 @@ def emit_html_artifacts(  # noqa: PLR0913
     en_path.write_text(str(zh), encoding="utf-8", newline="")
 
     zh_index: dict[str, Any] = {}
-    for el in zh.find_all(attrs={"data-chunk": True}):
+    for el in zh.find_all(name=True, attrs={"data-chunk": True}):
         zh_index.setdefault(str(el["data-chunk"]), el)
 
     missed = 0
     for r in chunk_rows:
         if should_cancel is not None and should_cancel():
-            raise KeyboardInterrupt
+            raise asyncio.CancelledError
         key = str(r["chunk_id"])
         el = zh_index.get(key)
         if el is not None and not _attached_to(zh, el):
-            el = zh.find(attrs={"data-chunk": key})
+            el = zh.find(name=True, attrs={"data-chunk": key})
             if el is not None:
                 zh_index[key] = el
         if el is None:

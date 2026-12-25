@@ -6,6 +6,7 @@ Directly ``await``s ``texlate.export.aexport_document(...)`` (no nested ``asynci
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -21,12 +22,8 @@ if TYPE_CHECKING:
     from texlate.xlat.pipeline import ChunkResult, Translator
 
 
-class _CancelAbortError(RuntimeError):
-    """Internal cooperative cancellation signal raised inside ``translate()``."""
-
-
 class _CancellableTranslator:
-    """Zero-``__getattr__`` cancellation wrapper around a ``Translator``."""
+    """Explicit cooperative-cancellation wrapper around a ``Translator``."""
 
     def __init__(
         self,
@@ -66,8 +63,7 @@ class _CancellableTranslator:
         response_format: dict[str, str] | None = None,
     ) -> str:
         if self._should_cancel():
-            msg = "task cancelled"
-            raise _CancelAbortError(msg)
+            raise asyncio.CancelledError
         return await self._inner.translate(
             system=system,
             user=user,

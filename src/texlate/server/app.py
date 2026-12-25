@@ -1,9 +1,9 @@
 """FastAPI app factory（web-layer §2 全部端点 + §4 BYOK 接线）。
 
 ``create_app()`` 组装：``Store``(SQLite 单写者) + ``EventBus``(SSE 扇出)
-+ ``TaskRunner``/``PipelineWorker``（``start_worker=False`` 供测试按住
++ ``TaskRunner``（``start_worker=False`` 供测试按住
 dispatcher）→ ``AppDeps`` 注入 ``server/routers/`` 各域路由叶（端点面
-按域分叶：tasks/compat/files/upload/share/meta/reader/settings/discover）。
+按域分叶：tasks/files/upload/share/meta/reader/settings/channels/discover/refs/srccut）。
 横切：``/api`` 一律 ``Cache-Control: no-store``；入站闸
 （``request_gate_mw``）做 local Host 白名单 + mutating 请求
 ``Origin``/``Sec-Fetch-Site`` 同源检查 + server 形态匿名写 401。

@@ -85,6 +85,7 @@ FORBIDDEN_PATHS: Final = (
     "repair",
     "server/worker",
     "server/babeldoc.py",
+    "server/routers/compat.py",
 )
 
 
@@ -300,3 +301,46 @@ def test_zero_yaml_rules_in_compile() -> None:
         if p.suffix.lower() in {".yaml", ".yml"}
     )
     assert not yamls, f"YAML files forbidden in compile/: {yamls}"
+
+
+#: L3 CLI -> Server 严格白名单：仅 web/doctor/channels 允许按需引入 app/settings/channels。
+CLI_TO_SERVER_ALLOWLIST: Final[dict[str, frozenset[str]]] = {
+    "cli/web.py": frozenset({"app", "settings"}),
+    "cli/doctor.py": frozenset({"channels", "settings"}),
+    "cli/channels.py": frozenset({"channels"}),
+}
+
+
+def test_cli_to_server_import_allowlist() -> None:
+    """L3 ``cli/`` 仅允许 ``cli/{web,doctor,channels}.py`` 导入 ``server.{app,settings,channels}``。"""
+    violations: list[str] = []
+    cli_dir = SRC_ROOT / "cli"
+    for py_file in sorted(cli_dir.rglob("*.py")):
+        rel = py_file.relative_to(SRC_ROOT).as_posix()
+        allowed = CLI_TO_SERVER_ALLOWLIST.get(rel, frozenset())
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            targets: list[tuple[int, str]] = []
+            if isinstance(node, ast.Import):
+                targets.extend(
+                    (node.lineno, alias.name)
+                    for alias in node.names
+                    if alias.name == "texlate.server"
+                    or alias.name.startswith("texlate.server.")
+                )
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                if node.module == "texlate.server":
+                    targets.extend(
+                        (node.lineno, f"texlate.server.{alias.name}")
+                        for alias in node.names
+                    )
+                elif node.module.startswith("texlate.server."):
+                    targets.append((node.lineno, node.module))
+            for lineno, mod in targets:
+                parts = mod.split(".")
+                sub = parts[2] if len(parts) > 2 else ""  # noqa: PLR2004
+                if sub not in allowed:
+                    violations.append(f"{rel}:{lineno} -> {mod} (allowed={sorted(allowed)})")
+    assert not violations, (
+        "Forbidden cli -> server import(s):\n" + "\n".join(violations)
+    )

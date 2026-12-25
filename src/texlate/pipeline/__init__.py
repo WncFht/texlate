@@ -41,7 +41,6 @@ from texlate.pipeline.logfix import (
     chunk_spans,
     err_signature,
     err_signatures,
-    logfix_round,
     make_llm_hook,
 )
 from texlate.pipeline.pdf import BabeldocJob, BabeldocRun, run_babeldoc
@@ -132,7 +131,6 @@ __all__ = [
     "html_ph_frag_map",
     "index_append",
     "index_lookup",
-    "logfix_round",
     "make_llm_hook",
     "pack_share",
     "parse_base",

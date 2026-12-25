@@ -1,12 +1,12 @@
 """Unified L2 ``pipeline.share`` — shared-cache addressing, packing, verification, and engine-agnostic reconciliation.
 
-Absorbs top-level ``src/texlate/share.py`` + ``server/worker/share.py`` reconciliation logic
-into strict L2 (zero ``server`` imports). Supports both flat artifact directories and
+Strict L2 module (zero ``server`` imports). Supports both flat artifact directories and
 isolated ``builds/rev-N-<eng>/`` artifact path maps.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -292,19 +292,14 @@ def _manifest_field_str(doc: Mapping[str, Any], name: str) -> str:
     return value
 
 
-def pack_share(
+def _pack_share_with_manifest(
     work_dir: Path,
     manifest: Mapping[str, object],
     *,
     out_dir: Path | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
-) -> Path:
-    """Pack present artifacts + self-verified ``manifest.json`` -> ``{share_key}.share.zip``.
-
-    ``artifact_paths`` optionally maps artifact names (``"zh-src.zip"``, ``"zh.pdf"``,
-    ``"dual.json"``) to explicit paths (e.g. inside ``builds/rev-N-<eng>/``); omitted
-    names fall back to ``work_dir / name``.
-    """
+) -> tuple[Path, ShareManifest]:
+    """Pack present artifacts + self-verified ``manifest.json`` -> ``(bundle_path, ShareManifest)``."""
     parts = _key_parts(manifest)
     key = _derive_key(parts)
     given = manifest.get("share_key")
@@ -361,13 +356,32 @@ def pack_share(
             zf.writestr(MANIFEST_NAME, manifest_blob)
         scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.verify.", dir=out.parent))
         try:
-            unpack_share(tmp, scratch)
+            verified_mf = unpack_share(tmp, scratch)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         tmp.replace(out)
     finally:
         tmp.unlink(missing_ok=True)
-    return out
+    return out, verified_mf
+
+
+def pack_share(
+    work_dir: Path,
+    manifest: Mapping[str, object],
+    *,
+    out_dir: Path | None = None,
+    artifact_paths: Mapping[str, Path] | None = None,
+) -> Path:
+    """Pack present artifacts + self-verified ``manifest.json`` -> ``{share_key}.share.zip``.
+
+    ``artifact_paths`` optionally maps artifact names (``"zh-src.zip"``, ``"zh.pdf"``,
+    ``"dual.json"``) to explicit paths (e.g. inside ``builds/rev-N-<eng>/``); omitted
+    names fall back to ``work_dir / name``.
+    """
+    bundle, _mf = _pack_share_with_manifest(
+        work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
+    )
+    return bundle
 
 
 def _name_ok(name: object) -> bool:
@@ -633,15 +647,10 @@ def share_pack_publish(
     *,
     artifact_paths: Mapping[str, Path] | None = None,
 ) -> tuple[Path, ShareManifest]:
-    """Pack -> verify unpack -> append ``index.jsonl`` in ``out_dir``."""
-    bundle = pack_share(
+    """Pack (with built-in single verification unpack) -> append ``index.jsonl`` in ``out_dir``."""
+    bundle, mf = _pack_share_with_manifest(
         work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
     )
-    scratch = Path(tempfile.mkdtemp(prefix=".share-verify-", dir=work_dir))
-    try:
-        mf = unpack_share(bundle, scratch)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
     index_append(
         out_dir / "index.jsonl",
         mf,
@@ -725,7 +734,7 @@ def reconcile_share_chunks(  # noqa: C901 -- reconciliation decision matrix
     total = matched = dropped = missed = 0
     for r in local_rows:
         if should_cancel is not None and should_cancel():
-            raise KeyboardInterrupt
+            raise asyncio.CancelledError
         total += 1
         outcome, upd = _share_row(r, pool)
         if upd is not None:

@@ -314,7 +314,7 @@ class TestPerCallAutoGlossaryWiring:
         import asyncio  # noqa: PLC0415
 
         from texlate.pipeline.doc import _CancellableTranslator  # noqa: PLC0415
-        from texlate.server._bridge import (  # noqa: PLC0415
+        from texlate.server.runner import (  # noqa: PLC0415
             PerCallTranslator,
             RunContext,
             Secrets,

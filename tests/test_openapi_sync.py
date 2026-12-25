@@ -28,7 +28,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from texlate.compile.engine.route import ENGINE_NAMES as ROUTE_ENGINE_NAMES
-from texlate.server import _bridge, http
+from texlate.server import http, runner
 from texlate.server.app import create_app
 from texlate.server.channels.schema import ChannelInput, ModelEntry
 from texlate.server.channels.store import ChannelStore
@@ -61,10 +61,10 @@ def _load_exporter() -> ModuleType:
 
 
 def _emitted_sse_event_types() -> set[str]:
-    """Scan ``server/{runner,events,routers/tasks}.py`` AST for every emitted SSE event name."""
+    """Scan ``server/{runner/*.py,events.py,routers/tasks.py}`` AST for every emitted SSE event name."""
     emitted: set[str] = set()
     targets = (
-        REPO_ROOT / "src" / "texlate" / "server" / "runner.py",
+        *sorted((REPO_ROOT / "src" / "texlate" / "server" / "runner").glob("*.py")),
         REPO_ROOT / "src" / "texlate" / "server" / "events.py",
         REPO_ROOT / "src" / "texlate" / "server" / "routers" / "tasks.py",
     )
@@ -195,8 +195,8 @@ def test_single_source_constants_and_layer0_schemas_isolation() -> None:
     assert http._RESERVED_OPTION_KEYS is RESERVED_OPTION_KEYS  # noqa: SLF001 -- single-source identity gate
     assert store_common._SNAPSHOT_OPTS_DROP is SNAPSHOT_OPTS_DROP  # noqa: SLF001 -- single-source identity gate
     assert RESERVED_OPTION_KEYS | frozenset({"idempotency_key"}) == SNAPSHOT_OPTS_DROP
-    assert _bridge.KIND_URL is KIND_URL
-    assert _bridge.URL_KIND is URL_KIND
+    assert runner.KIND_URL is KIND_URL
+    assert runner.URL_KIND is URL_KIND
 
     # Layer-0 purity: server/schemas/* imports ZERO higher server layers
     forbidden_server_mods = {

@@ -62,6 +62,31 @@ _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 _JSON_GUARD_DEP = Depends(json_body_guard)
 
 
+async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
+    """Wipe parsed chunks, ``base/``, ``builds/``, and derived file records on main/mock retry."""
+    deps.store.delete_chunks(task_id)
+    task_root = deps.task_dir(task_id)
+    recs = [
+        (kind, rec)
+        for kind, rec in deps.store.files(task_id).items()
+        if kind != "src_tar"
+    ]
+
+    def _wipe() -> None:
+        for d in ("base", "builds"):
+            shutil.rmtree(task_root / d, ignore_errors=True)
+        resolved_root = task_root.resolve()
+        for _kind, rec in recs:
+            stale = (task_root / str(rec["path"])).resolve()
+            if stale.is_relative_to(resolved_root):
+                with suppress(OSError):
+                    stale.unlink(missing_ok=True)
+
+    await asyncio.to_thread(_wipe)
+    for kind, _rec in recs:
+        deps.store.delete_file(task_id, kind)
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
     """挂载任务域端点（§2.1/§2.2/§2.5 + retranslate）。"""
     # ------------------------------------------------------------ §2.1 arxiv
@@ -410,32 +435,19 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             ):
                 # 换主文件或 mock 重跑 → 解析产物作废（base/、builds/、chunks 清空，src/ 保留）；
                 # 换引擎则直接复用引擎无关的 base/ 与已译 chunks，零重译！
-                deps.store.delete_chunks(task_id)
-                task_root = deps.task_dir(task_id)
-                recs = [
-                    (kind, rec)
-                    for kind, rec in deps.store.files(task_id).items()
-                    if kind != "src_tar"
-                ]
-
-                def _wipe() -> None:
-                    for d in ("base", "builds"):
-                        shutil.rmtree(task_root / d, ignore_errors=True)
-                    resolved_root = task_root.resolve()
-                    for _kind, rec in recs:
-                        stale = (task_root / str(rec["path"])).resolve()
-                        if stale.is_relative_to(resolved_root):
-                            with suppress(OSError):
-                                stale.unlink(missing_ok=True)
-
-                await asyncio.to_thread(_wipe)
-                for kind, _rec in recs:
-                    deps.store.delete_file(task_id, kind)
-            elif engine_stale:
-                # base/ 是引擎无关的：仅清历史 engine_resolved 标记，保留 base/ 与 chunks，零重译！
-                opts.pop("engine_resolved", None)
-                options_json = _options_json_checked(opts)
-            deps.store.update_fields(task_id, options_json=options_json)
+                await _wipe_retry_artifacts(deps, task_id)
+                upd_fields: dict[str, object] = {
+                    "options_json": options_json,
+                    "published_rev": 0,
+                    "published_engine": None,
+                }
+            else:
+                if engine_stale:
+                    # base/ 是引擎无关的：仅清历史 engine_resolved 标记，保留 base/ 与 chunks，零重译！
+                    opts.pop("engine_resolved", None)
+                    options_json = _options_json_checked(opts)
+                upd_fields = {"options_json": options_json}
+            deps.store.update_fields(task_id, **upd_fields)
         except Exception:
             # 已抢 queued 但清理/写 options 折了——不留 queued 半成品给
             # dispatcher 捡，转 fault 把责任落回行状态

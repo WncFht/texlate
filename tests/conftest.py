@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from texlate.latex.gullet import Gullet
     from texlate.latex.model import ScanResult
     from texlate.latex.mouth import Tok
-    from texlate.server._bridge import RunContext
+    from texlate.server.runner import RunContext
     from texlate.server.store import Store
     from texlate.xlat.pipeline import ChunkIn, ChunkResult
     from texlate.xlat.validate import RulesReport

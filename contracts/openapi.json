@@ -1801,104 +1801,6 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
-      "HjfyFilesData": {
-        "description": "Nested ``data`` payload for ``GET /api/arxivFiles/{arxiv_id}``.",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "isDeepSeek": {
-            "title": "Isdeepseek",
-            "type": "boolean"
-          },
-          "origin": {
-            "title": "Origin",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "zhCN": {
-            "title": "Zhcn",
-            "type": "string"
-          },
-          "zhCNTar": {
-            "title": "Zhcntar",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "origin",
-          "zhCN",
-          "zhCNTar",
-          "isDeepSeek"
-        ],
-        "title": "HjfyFilesData",
-        "type": "object"
-      },
-      "HjfyFilesResponse": {
-        "description": "Response for ``GET /api/arxivFiles/{arxiv_id}``.",
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/HjfyFilesData"
-          },
-          "msg": {
-            "title": "Msg",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "status",
-          "msg",
-          "data"
-        ],
-        "title": "HjfyFilesResponse",
-        "type": "object"
-      },
-      "HjfyStatusResponse": {
-        "description": "Response for ``GET /api/arxivStatus/{arxiv_id}``.",
-        "properties": {
-          "info": {
-            "title": "Info",
-            "type": "string"
-          },
-          "progress": {
-            "title": "Progress",
-            "type": "integer"
-          },
-          "status": {
-            "enum": [
-              "start",
-              "finished",
-              "failed",
-              "error",
-              "fault"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "task_id": {
-            "title": "Task Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "info",
-          "progress",
-          "task_id"
-        ],
-        "title": "HjfyStatusResponse",
-        "type": "object"
-      },
       "KeptRef": {
         "additionalProperties": true,
         "description": "Self-contained kept-reference snapshot persisted per task.",
@@ -3894,7 +3796,9 @@
               {
                 "enum": [
                   "hjfy-pdflatex",
-                  "xelatex"
+                  "xelatex",
+                  "html",
+                  "babeldoc"
                 ],
                 "type": "string"
               },
@@ -4107,7 +4011,9 @@
               {
                 "enum": [
                   "hjfy-pdflatex",
-                  "xelatex"
+                  "xelatex",
+                  "html",
+                  "babeldoc"
                 ],
                 "type": "string"
               },
@@ -4442,86 +4348,6 @@
           }
         },
         "summary": "Arxiv Translate"
-      }
-    },
-    "/api/arxivFiles/{arxiv_id}": {
-      "get": {
-        "description": "``hjfy`` 产物面：``{status, msg, data:{id,title,origin,zhCN,zhCNTar,isDeepSeek}}``。\n\n``status:0`` + ``data.zhCN`` 非空是客户端的「译好」判据；\n``101`` + 「请登录」= 需认证；其余态 ``msg`` 载任务行 message\n（进行中/失败文案驱动 pending/dead 判定）。产物 URL 指到\n``/api/files/{id}/{kind}`` 下载路由——en.pdf→origin、\nzh.pdf→zhCN、zh-src.zip→zhCNTar；未产出的 kind 给空串。",
-        "operationId": "arxiv_files_api_arxivFiles__arxiv_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "arxiv_id",
-            "required": true,
-            "schema": {
-              "title": "Arxiv Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HjfyFilesResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Arxiv Files"
-      }
-    },
-    "/api/arxivStatus/{arxiv_id}": {
-      "get": {
-        "description": "``hjfy`` 轮询面（2026-09-14-competitors.md §4）：``{status, info}`` + 扩展键。\n\n状态词汇按 hjfy 插件轮询协议映射（``_HJFY_STATUS``）；\n``progress``/``task_id`` 是附加信息——只读 status/info 的客户端\n不受影响。",
-        "operationId": "arxiv_status_api_arxivStatus__arxiv_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "arxiv_id",
-            "required": true,
-            "schema": {
-              "title": "Arxiv Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HjfyStatusResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Arxiv Status"
       }
     },
     "/api/channels": {

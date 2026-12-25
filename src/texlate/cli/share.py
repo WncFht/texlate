@@ -14,7 +14,11 @@ import typer
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.cli._common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
 from texlate.core.fs import data_root
-from texlate.pipeline.config import ran_front_matter
+from texlate.pipeline.config import (
+    ran_front_matter,
+    resolve_glossary_layers,
+    row_json,
+)
 from texlate.pipeline.share import (
     KEY_PART_FIELDS,
     ShareError,
@@ -191,20 +195,19 @@ def _share_glossary_hash(
     CLI 侧解析策略（``expanduser`` 直收绝对/相对路径、死径即拒）。
     """
     from texlate.xlat.glossary import (  # noqa: PLC0415 -- share 子命令局部依赖
-        LOCAL_GLOSSARY_NAME,
         _default_user_path,
     )
 
     gpath = str(cfg.get("glossary") or options.get("glossary") or "")
-    gfile: Path | None = None
-    if gpath:
-        gfile = Path(gpath).expanduser()
-        if not _is_file(gfile):
-            msg = f"任务配置了 glossary 但文件不可读: {gpath}"
-            raise ShareError(msg)
+    gfile, local_layer, rejected = resolve_glossary_layers(
+        task_dir / "base", gpath=gpath, confined=False
+    )
+    if rejected:
+        msg = f"任务配置了 glossary 但文件不可读: {gpath}"
+        raise ShareError(msg)
     return glossary_content_hash(
         user_layer=gfile,
-        local_layer=task_dir / "base" / LOCAL_GLOSSARY_NAME,
+        local_layer=local_layer,
         fallback_user=_default_user_path(),
         strict_layers=frozenset({gfile}) if gfile is not None else frozenset(),
     )
@@ -310,10 +313,6 @@ def share_pack(
     ``prompt_ver``/``pipeline_ver`` 取本装管线常量、``glossary_hash`` 由
     自定义术语表层内容派生——取不到一律显式报错，不编造进键。
     """
-    from texlate.server.store import (  # noqa: PLC0415 -- server 层件按子命令惰载
-        row_json,
-    )
-
     task_dir = _share_task_dir(task, data_dir)
     db = _share_db(task_dir, data_dir)
     if db is None:

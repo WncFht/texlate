@@ -183,9 +183,8 @@ def channels_route(
         typer.echo(f"渠道不存在：{cid}", err=True)
         raise typer.Exit(2)
     try:
-        saved = cstore.save(
-            cstore.load()["channels"],
-            {"channel_id": cid, "model": model or route["model"]},
+        saved = cstore.update_route(
+            {"channel_id": cid, "model": model or route["model"]}
         )
     except (TypeError, ValueError) as e:
         typer.echo(f"路由失败：{e}", err=True)

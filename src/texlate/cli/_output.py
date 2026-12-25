@@ -7,7 +7,7 @@ Console 抢同一 stderr 的 Live 刷新区会错乱。Console 不绑文件对�
 非 tty 自动无色、``is_terminal=False`` 时 Progress 走 ``disable``
 退化线输出。
 
-事件面与 server SSE 同源（``pipecore.ReportSink``）：``stage`` 边界帧、
+事件面与 server SSE 同源（``pipeline.config.ReportSink``）：``stage`` 边界帧、
 ``translate`` start/chunk/done 进度帧、``logfix``/``fixloop`` done/round
 帧、``log()`` 自由行——瘦客户端 ``thin.py`` SSE 渲染吃同形状 payload，
 帧→行（``logfix_done_line``/``fixloop_frame_line``）与 chunk 进度策略件
@@ -198,7 +198,7 @@ class CliSink:
     """``ReportSink`` → stderr 渲染：stage 行 + translate 进度条 + 修复帧。
 
     Protocol 结构化满足（不显式继承——本模块保持轻 import，不拖
-    pipecore 依赖栈进 ``texlate version`` 等轻命令）。tty 下 translate
+    pipeline 依赖栈进 ``texlate version`` 等轻命令）。tty 下 translate
     走 Live 进度条；非 tty（管道/CliRunner/CI）退化为每 ~1/10 一行 +
     起止行——行数有界不刷屏。``log()`` 自由行一律 dim。
     """

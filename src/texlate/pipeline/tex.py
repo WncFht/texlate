@@ -23,18 +23,11 @@ Shared by CLI, Server, and Bench with zero semantic drift:
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import difflib
-import hashlib
-import json
 import logging
 import shutil
-import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
-from texlate.compile.align import build_alignment, seqpos_for_build
 from texlate.compile.engine import (
     CompRes,
     Engine,
@@ -44,12 +37,7 @@ from texlate.compile.engine import (
     route_project,
 )
 from texlate.compile.fixloop import FixOutcome, precheck_pass, run_fixloop
-from texlate.compile.judge import (
-    Verdict,
-    judge,
-    log_died_mid_doc,
-    paired_slot_diff,
-)
+from texlate.compile.judge import Verdict, judge
 from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.prepare import prepare_common
 from texlate.compile.probe import deps_diff, target_probe
@@ -61,21 +49,23 @@ from texlate.core.config import (
     env_flag,
     env_switch,
 )
-from texlate.core.fs import atomic_json, safe_resolve
-from texlate.core.texlog import log_text_of, parse_comp_log
+from texlate.core.fs import safe_resolve
+from texlate.core.texlog import log_text_of
 from texlate.latex.api import scan_tex_tree
-from texlate.latex.placeholder import PH_RX
-from texlate.latex.reconstruct import (
-    AnchorStyle,
-    reconstruct,
-    reconstruct_with_spans,
-    seq_mark_issues,
-    splice_emit_issues,
-    strip_seq_marks,
+from texlate.pipeline._artifacts import (
+    build_dual_and_seqpos,
+    build_md_zip,
+    compile_en_pdf,
+    ph_frag_map_for_scans,
+    splice_zh_tree,
+    zip_zh_sources,
+)
+from texlate.pipeline._overlay import (
+    apply_fix_overlay,
+    capture_fix_overlay,
+    snapshot_sources,
 )
 from texlate.pipeline.config import (
-    FIX_OVERLAY_EXTS,
-    SENTINELS,
     BuildArtifacts,
     PipelineCallbacks,
     RepairPolicy,
@@ -87,25 +77,19 @@ from texlate.pipeline.config import (
     chunk_db_id,
     default_front_matter,
     delivered,
-    dual_chunk_row,
-    md_member_name,
-    pdf_pages,
+    load_glossary,
     precheck_reject,
     reject_verdict,
-    resolve_glossary_path,
     tgt_lang_name,
-    zh_slot,
 )
 from texlate.pipeline.logfix import (
     VERDICT_RANK,
     TreeRun,
     alogfix_round,
-    err_signatures,
     fixloop_cell_parts,
     judge_unknown_envs,
     merge_flags,
 )
-from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME, Glossary
 from texlate.xlat.pipeline import (
     ChunkIn,
     ChunkResult,
@@ -121,13 +105,14 @@ from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
 
     from texlate.latex.model import ScanResult
+    from texlate.latex.reconstruct import AnchorStyle
+    from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import Translator
 
 log = logging.getLogger(__name__)
-
-_TEX_PATCH_EXTS: Final[frozenset[str]] = frozenset({".tex", ".ltx", ".latex"})
 
 
 # ---------------------------------------------------------------- helpers
@@ -144,10 +129,6 @@ def _make_engine(config: RunConfig, name: str) -> Engine:
     return engine_for(name)
 
 
-def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _seq_marks_enabled(config: RunConfig) -> bool:
     if config.seq_marks is not None:
         return config.seq_marks
@@ -160,25 +141,6 @@ def _resid_sweep_enabled(config: RunConfig) -> bool:
     if config.resid_sweep is not None:
         return config.resid_sweep
     return not env_flag(ENV_NO_RESID_SWEEP, default=False)
-
-
-def _en_died(res: CompRes) -> bool:
-    return bool(res.has_pdf) and (
-        bool(log_died_mid_doc(log_text_of(res)))
-        or res.killed_signal is not None
-        or bool(res.timed_out)
-    )
-
-
-def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
-    if suffix != ".tex" or b"TLXC" not in blob:
-        return blob
-    text = blob.decode("utf-8", errors="replace")
-    issues = seq_mark_issues(text)
-    if not issues:
-        return blob
-    log.warning("seq marks imbalanced in %s (%s); stripped", rel, "; ".join(issues))
-    return strip_seq_marks(text).encode("utf-8")
 
 
 # ---------------------------------------------------------------- stage 1: engine-agnostic base/
@@ -291,371 +253,7 @@ def parse_base(
     )
 
 
-def ph_frag_map_for_scans(scans: Mapping[str, ScanResult]) -> dict[str, dict[str, str]]:
-    """Build ``chunk_db_id -> ph_fragments`` across parsed ``scans``."""
-    frag_of: dict[str, dict[str, str]] = {}
-    for rel, res in scans.items():
-        for c in res.chunks:
-            cid = chunk_db_id(rel, c.span.start, c.span.end)
-            ci = chunk_to_in(c, chunk_id=cid, ph_map=res.ph_map)
-            if ci.ph_fragments:
-                frag_of[cid] = ci.ph_fragments
-    return frag_of
-
-
-# ---------------------------------------------------------------- fix-overlay capture & replay
-
-
-def _snapshot_sources(root: Path) -> dict[str, bytes]:
-    snap: dict[str, bytes] = {}
-    for f in sorted(root.rglob("*"), key=lambda p: p.as_posix()):
-        if not f.is_file() or f.is_symlink():
-            continue
-        rel = f.relative_to(root)
-        if (len(rel.parts) > 1 and rel.parts[0].startswith("_")) or f.name in SENTINELS:
-            continue
-        if f.suffix.lower() not in FIX_OVERLAY_EXTS:
-            continue
-        with contextlib.suppress(OSError):
-            snap[rel.as_posix()] = f.read_bytes()
-    return snap
-
-
-def _compute_text_hunks(before: str, after: str) -> list[dict[str, str]]:
-    """Compute minimal verbatim ``(old, new)`` replacement hunks with context lines."""
-    b_lines = before.splitlines(keepends=True)
-    a_lines = after.splitlines(keepends=True)
-    sm = difflib.SequenceMatcher(None, b_lines, a_lines, autojunk=False)
-    hunks: list[dict[str, str]] = []
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal":
-            continue
-        ctx_lo = max(0, i1 - 1)
-        ctx_hi = min(len(b_lines), i2 + 1)
-        old_blk = "".join(b_lines[ctx_lo:ctx_hi])
-        new_blk = (
-            "".join(b_lines[ctx_lo:i1])
-            + "".join(a_lines[j1:j2])
-            + "".join(b_lines[i2:ctx_hi])
-        )
-        if old_blk and old_blk != new_blk:
-            hunks.append({"old": old_blk, "new": new_blk})
-    return hunks
-
-
-def capture_fix_overlay(  # noqa: PLR0913 -- full overlay metadata
-    pre_snapshot: Mapping[str, bytes],
-    post_dir: Path,
-    overlay_dir: Path,
-    *,
-    engine: str,
-    engine_flags: Sequence[str] = (),
-    actions: Sequence[dict[str, Any]] = (),
-    explicit_rels: Sequence[str] = (),
-) -> Path:
-    """Diff ``post_dir`` against ``pre_snapshot`` and persist replayable ``fix-overlay/``."""
-    post_snapshot = _snapshot_sources(post_dir)
-    added: list[str] = []
-    modified: list[str] = []
-    deleted: list[str] = []
-    patches: dict[str, list[dict[str, str]]] = {}
-
-    files_root = overlay_dir / "files"
-    if overlay_dir.exists():
-        shutil.rmtree(overlay_dir)
-    overlay_dir.mkdir(parents=True, exist_ok=True)
-
-    candidate_rels = sorted(set(post_snapshot) | set(explicit_rels))
-    for rel in candidate_rels:
-        post_blob = post_snapshot.get(rel)
-        if post_blob is None:
-            p = post_dir / rel
-            if p.is_file():
-                post_blob = p.read_bytes()
-            else:
-                continue
-        pre_blob = pre_snapshot.get(rel)
-        if pre_blob is None:
-            added.append(rel)
-            dst = files_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(post_blob)
-        elif post_blob != pre_blob:
-            modified.append(rel)
-            dst = files_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(post_blob)
-            if Path(rel).suffix.lower() in _TEX_PATCH_EXTS:
-                hunks = _compute_text_hunks(
-                    pre_blob.decode("utf-8", errors="replace"),
-                    post_blob.decode("utf-8", errors="replace"),
-                )
-                if hunks:
-                    patches[rel] = hunks
-
-    deleted = [rel for rel in sorted(pre_snapshot) if rel not in post_snapshot]
-
-    manifest = {
-        "version": 1,
-        "engine": engine,
-        "engine_flags": list(engine_flags),
-        "added_files": added,
-        "modified_files": modified,
-        "deleted_files": deleted,
-        "actions": list(actions),
-    }
-    atomic_json(overlay_dir / "manifest.json", manifest)
-    if patches:
-        atomic_json(overlay_dir / "patches.json", patches)
-    return overlay_dir
-
-
-def apply_fix_overlay(  # noqa: C901, PLR0912, PLR0915 -- deterministic replay stages
-    overlay_dir: Path,
-    target_dir: Path,
-    *,
-    spliced_rels: set[str] | None = None,
-) -> dict[str, Any]:
-    """Replay a captured ``fix-overlay/`` onto a fresh revision's ``zh/`` directory.
-
-    - ``added_files`` are copied verbatim.
-    - ``deleted_files`` are removed.
-    - ``modified_files`` NOT in ``spliced_rels`` are copied verbatim.
-    - ``modified_files`` IN ``spliced_rels`` replay non-overlapping text hunks from
-      ``patches.json`` so newly retranslated chunks are preserved while preamble/macro
-      fixes survive intact.
-    """
-    mpath = overlay_dir / "manifest.json"
-    if not mpath.is_file():
-        return {"applied_files": [], "applied_hunks": 0, "engine_flags": []}
-    try:
-        manifest = json.loads(mpath.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {"applied_files": [], "applied_hunks": 0, "engine_flags": []}
-    if not isinstance(manifest, dict):
-        return {"applied_files": [], "applied_hunks": 0, "engine_flags": []}
-
-    patches: dict[str, list[dict[str, str]]] = {}
-    ppath = overlay_dir / "patches.json"
-    if ppath.is_file():
-        with contextlib.suppress(OSError, json.JSONDecodeError):
-            raw_p = json.loads(ppath.read_text(encoding="utf-8"))
-            if isinstance(raw_p, dict):
-                patches = raw_p
-
-    files_root = overlay_dir / "files"
-    target_r = target_dir.resolve()
-    spliced = spliced_rels or set()
-    applied_files: list[str] = []
-    applied_hunks = 0
-
-    def _safe_target(rel: str) -> Path | None:
-        if Path(rel).is_absolute() or ".." in Path(rel).parts:
-            return None
-        cand = (target_dir / rel).resolve()
-        return cand if cand.is_relative_to(target_r) else None
-
-    for rel in manifest.get("deleted_files") or []:
-        tgt = _safe_target(str(rel))
-        if tgt is not None:
-            tgt.unlink(missing_ok=True)
-
-    for rel in manifest.get("added_files") or []:
-        src = files_root / str(rel)
-        tgt = _safe_target(str(rel))
-        if src.is_file() and tgt is not None:
-            tgt.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, tgt)
-            applied_files.append(str(rel))
-
-    for rel_raw in manifest.get("modified_files") or []:
-        rel = str(rel_raw)
-        src = files_root / rel
-        tgt = _safe_target(rel)
-        if not src.is_file() or tgt is None:
-            continue
-        if rel not in spliced:
-            tgt.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, tgt)
-            applied_files.append(rel)
-            continue
-        hunks = patches.get(rel) or []
-        if not hunks or not tgt.is_file():
-            continue
-        text = tgt.read_text(encoding="utf-8", errors="replace")
-        changed = False
-        for h in hunks:
-            old_blk = str(h.get("old") or "")
-            new_blk = str(h.get("new") or "")
-            if old_blk and text.count(old_blk) == 1:
-                text = text.replace(old_blk, new_blk, 1)
-                applied_hunks += 1
-                changed = True
-        if changed:
-            tgt.write_text(text, encoding="utf-8", newline="")
-            applied_files.append(rel)
-
-    return {
-        "applied_files": applied_files,
-        "applied_hunks": applied_hunks,
-        "engine_flags": list(manifest.get("engine_flags") or []),
-    }
-
-
-# ---------------------------------------------------------------- materialization & artifacts
-
-
-def splice_zh_tree(  # noqa: PLR0913
-    base_dir: Path,
-    zh_dir: Path,
-    scans: Mapping[str, ScanResult],
-    translations: Mapping[str, str],
-    *,
-    mark_style: AnchorStyle = "pdfliteral",
-    seq_marks: bool = True,
-    callbacks: PipelineCallbacks | None = None,
-) -> tuple[int, int, dict[int, dict[int, tuple[int, int]]]]:
-    """Copy immutable ``base/`` -> ``zh_dir`` and splice translated chunks with engine anchors."""
-    cb = callbacks or PipelineCallbacks()
-    _check_cancelled(cb)
-    if zh_dir.exists():
-        shutil.rmtree(zh_dir)
-    shutil.copytree(base_dir, zh_dir)
-
-    n_files = 0
-    leftover_ph = 0
-    spans_by_fidx: dict[int, dict[int, tuple[int, int]]] = {}
-    seq0 = 0
-    for fidx, (rel, res) in enumerate(scans.items()):
-        _check_cancelled(cb)
-        cur0 = seq0
-        seq0 += len(res.chunks)
-        by_int: dict[int, str] = {}
-        for c in res.chunks:
-            cid = chunk_db_id(rel, c.span.start, c.span.end)
-            zh = translations.get(cid)
-            if zh is not None:
-                by_int[c.id] = zh
-        if not by_int:
-            continue
-        out, spans = reconstruct_with_spans(
-            res,
-            by_int,
-            mark_seq0=cur0 if seq_marks else None,
-            mark_moving=seq_marks,
-            mark_style=mark_style,
-        )
-        if seq_marks and (issues := seq_mark_issues(out)):
-            cb.log(f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
-            out = strip_seq_marks(out)
-            spans = {}
-        if notes := paired_slot_diff(res.vtex, out, rel):
-            cb.log(f"slotdiff {rel}: {'; '.join(notes)}")
-        if emit_notes := splice_emit_issues(res.vtex, out, by_int, rel):
-            msg = f"splice_emit {rel}: {'; '.join(emit_notes)}"
-            cb.log(msg)
-            cb.warning("splice_emit", msg)
-        (zh_dir / rel).write_text(out, encoding="utf-8", newline="")
-        spans_by_fidx[fidx] = spans
-        leftover_ph += len(PH_RX.findall(out))
-        n_files += 1
-    cb.log(f"splice: {n_files} files rewritten (style={mark_style})")
-    return n_files, leftover_ph, spans_by_fidx
-
-
-def _compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- explicit build paths
-    base_dir: Path,
-    en_work: Path,
-    out_en_pdf: Path,
-    main_rel: str,
-    eng: Engine,
-    scans: Mapping[str, ScanResult],
-    *,
-    seq_marks: bool,
-    timeout: float,
-    fixloop_on: bool,
-    callbacks: PipelineCallbacks,
-    deps_index: Any = None,  # noqa: ANN401
-) -> tuple[Path | None, set[str]]:
-    """Compile ``en.pdf`` from immutable ``base/`` with engine-specific identity anchors."""
-    _check_cancelled(callbacks)
-    if en_work.exists():
-        shutil.rmtree(en_work)
-    shutil.copytree(base_dir, en_work)
-
-    if seq_marks and scans:
-        seq0 = 0
-        n_marked = 0
-        for rel, res in scans.items():
-            cur0 = seq0
-            seq0 += len(res.chunks)
-            if not res.chunks:
-                continue
-            en_mark_style: AnchorStyle = (
-                "xdvipdfmx"
-                if getattr(eng, "mark_style", "pdfliteral") == "xdvipdfmx"
-                else "pdfliteral"
-            )
-            try:
-                out = reconstruct(
-                    res,
-                    None,
-                    mark_seq0=cur0,
-                    mark_moving=True,
-                    mark_style=en_mark_style,
-                )
-            except Exception as e:  # noqa: BLE001
-                callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")
-                continue
-            if issues := seq_mark_issues(out):
-                callbacks.log(f"seqmarks-en {rel} 失衡({'; '.join(issues)})——剥锚降级")
-                out = strip_seq_marks(out)
-            (en_work / rel).write_text(out, encoding="utf-8", newline="")
-            n_marked += 1
-        callbacks.log(f"seqmarks-en: {n_marked} files marked")
-
-    probe_rep = _safe_probe(
-        en_work,
-        main_rel,
-        callbacks,
-        engine_name=getattr(eng, "name", ""),
-        deps_index=deps_index,
-    )
-    probe_flags = [str(f) for f in (probe_rep.flags if probe_rep else [])]
-    res = eng.compile(
-        en_work,
-        main_rel,
-        timeout=timeout,
-        sandbox=True,
-        flags=probe_flags or None,
-        should_cancel=callbacks.should_cancel,
-    )
-    _check_cancelled(callbacks)
-    en_sigs = err_signatures(res)
-    if (not res.has_pdf or _en_died(res)) and fixloop_on:
-        fl = run_fixloop(
-            en_work,
-            eng,
-            main_rel=main_rel,
-            src_dir=base_dir,
-            expect_cjk=False,
-            compile_timeout=timeout,
-            should_cancel=callbacks.should_cancel,
-        )
-        if fl.res is not None:
-            res = fl.res
-    if res.has_pdf and res.pdf is not None:
-        shutil.copyfile(res.pdf, out_en_pdf)
-        if _en_died(res):
-            callbacks.warning(
-                "en_compile",
-                "原文编译中途死亡，en.pdf 为截断残件（fixloop 未救回）",
-            )
-        return out_en_pdf, en_sigs
-    fe = parse_comp_log(res).first_error
-    err_msg = (fe.head if fe is not None else "") or res.stdout_tail[:120]
-    callbacks.warning("en_compile", f"原文编译未出 pdf（{err_msg}）")
-    return None, en_sigs
+# ---------------------------------------------------------------- probe helpers
 
 
 def _safe_probe(
@@ -707,105 +305,6 @@ def _log_probe_diff(probe_rep: Any, res: CompRes, cb: PipelineCallbacks) -> None
             for m in probe_rep.missing
         ]
         cb.log("probe missing check: " + ", ".join(status))
-
-
-def zip_zh_sources(
-    zh_dir: Path, zip_path: Path, *, should_cancel: Callable[[], bool] | None = None
-) -> Path:
-    """Package ``zh_dir`` into ``zh-src.zip`` (excluding sentinels and aux build dirs)."""
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in sorted(zh_dir.rglob("*"), key=lambda p: p.as_posix()):
-            if should_cancel is not None and should_cancel():
-                raise asyncio.CancelledError
-            if not f.is_file() or f.is_symlink():
-                continue
-            rel = f.relative_to(zh_dir)
-            if f.name in SENTINELS or (
-                len(rel.parts) > 1 and rel.parts[0].startswith("_")
-            ):
-                continue
-            blob = _scrub_imbalanced_marks(rel.as_posix(), f.suffix.lower(), f.read_bytes())
-            zf.writestr(rel.as_posix(), blob)
-    return zip_path
-
-
-def build_dual_and_seqpos(  # noqa: PLR0913
-    build_dir: Path,
-    *,
-    en_pdf: Path | None,
-    zh_pdf: Path | None,
-    chunk_rows: Sequence[Mapping[str, Any]],
-    scans: Mapping[str, ScanResult],
-    zh_dir: Path,
-    callbacks: PipelineCallbacks,
-) -> tuple[Path, Path | None]:
-    """Write ``dual.json`` and precompute ``seqpos.json`` inside ``build_dir``."""
-    doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
-    if en_pdf is not None and en_pdf.is_file():
-        doc["documents"]["original"] = {
-            "version": _file_sha256(en_pdf),
-            "pages": pdf_pages(en_pdf),
-        }
-    if zh_pdf is not None and zh_pdf.is_file():
-        doc["documents"]["translated"] = {
-            "version": _file_sha256(zh_pdf),
-            "pages": pdf_pages(zh_pdf),
-        }
-    doc["alignment"] = (
-        build_alignment(en_pdf, zh_pdf)
-        if en_pdf is not None and en_pdf.is_file() and zh_pdf is not None and zh_pdf.is_file()
-        else {"kind": "pages"}
-    )
-    frag_of = ph_frag_map_for_scans(scans) if scans else {}
-    for r in chunk_rows:
-        ch = dual_chunk_row(r)
-        ph = frag_of.get(str(r["chunk_id"]))
-        if ph:
-            ch["ph"] = ph
-        doc["chunks"].append(ch)
-    dual_path = build_dir / "dual.json"
-    atomic_json(dual_path, doc)
-
-    seqpos_path = build_dir / "seqpos.json"
-    seqpos_out: Path | None = None
-    if en_pdf is not None and en_pdf.is_file() and zh_pdf is not None and zh_pdf.is_file():
-        try:
-            sp = seqpos_for_build(
-                en_pdf,
-                zh_pdf,
-                dual_path,
-                seqpos_path,
-                dual=doc,
-                source_root=zh_dir,
-            )
-            if sp is not None and seqpos_path.is_file():
-                seqpos_out = seqpos_path
-        except Exception as e:  # noqa: BLE001
-            callbacks.log(f"seqpos precompute failed: {e}")
-    return dual_path, seqpos_out
-
-
-def build_md_zip(
-    build_dir: Path, chunk_rows: Sequence[Mapping[str, Any]]
-) -> Path | None:
-    """Build fallback ``md.zip`` when no ``zh.pdf`` was produced."""
-    if not chunk_rows or not any(zh_slot(r) for r in chunk_rows):
-        return None
-    by_file: dict[str, list[Mapping[str, Any]]] = {}
-    for r in chunk_rows:
-        by_file.setdefault(str(r["src_file"]), []).append(r)
-    seen: set[str] = set()
-    md_path = build_dir / "md.zip"
-    with zipfile.ZipFile(md_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for src_file in sorted(by_file):
-            parts = [
-                f"<!-- chunk:{r['seq']} kind:{r['kind']} -->\n\n"
-                f"{r['src_text']}\n\n---\n\n"
-                f"{zh_slot(r)}\n"
-                for r in sorted(by_file[src_file], key=lambda x: int(x["seq"]))
-            ]
-            zf.writestr(md_member_name(src_file, seen), "\n".join(parts))
-    return md_path
 
 
 # ---------------------------------------------------------------- single-engine build attempt
@@ -927,7 +426,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             updated_translations=cur_trans,
         )
 
-    pre_snapshot = await asyncio.to_thread(_snapshot_sources, zh_dir)
+    pre_snapshot = await asyncio.to_thread(snapshot_sources, zh_dir)
 
     en_pdf: Path | None = None
     en_sigs: set[str] = set(existing_en_sigs or ())
@@ -936,7 +435,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         await asyncio.to_thread(shutil.copyfile, existing_en_pdf, en_pdf)
     elif config.compile_en:
         en_pdf, en_sigs = await asyncio.to_thread(
-            _compile_en_pdf,
+            compile_en_pdf,
             base_dir,
             build_dir / "en",
             build_dir / "en.pdf",
@@ -947,6 +446,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             timeout=config.compile_timeout,
             fixloop_on=policy.fixloop,
             callbacks=callbacks,
+            probe_fn=_safe_probe,
             deps_index=config.deps_index,
         )
 
@@ -1444,24 +944,14 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
 def _load_glossary(base_dir: Path, config: RunConfig, cb: PipelineCallbacks) -> Glossary | None:
     if config.glossary is not None:
         return config.glossary
-    local = base_dir / LOCAL_GLOSSARY_NAME
-    local_path = local if local.is_file() else None
-    user_path: Path | None = None
-    if config.glossary_path:
-        user_path = resolve_glossary_path(config.glossary_path, config.glossary_dir, base_dir)
-        if user_path is None:
-            cb.warning("glossary_rejected", f"glossary 不在允许根内或不存在: {config.glossary_path!r}")
-    try:
-        if user_path is not None:
-            return Glossary.load(
-                user_path=user_path,
-                local_path=local_path,
-                categories=list(config.categories),
-            )
-        return Glossary.load(local_path=local_path, categories=list(config.categories))
-    except Exception as e:  # noqa: BLE001
-        cb.log(f"glossary load failed: {e}")
-        return None
+    return load_glossary(
+        base_dir,
+        gpath=config.glossary_path,
+        gdir=config.glossary_dir,
+        categories=config.categories,
+        on_warning=cb.warning,
+        on_error=lambda e: cb.log(f"glossary load failed: {e}"),
+    )
 
 
 async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 TeX pipeline
@@ -1655,8 +1145,8 @@ def run_tex_pipeline_sync(  # noqa: PLR0913 -- clean sync CLI/bench entrypoint
 ) -> dict[str, Any]:
     """Run the unified TeX pipeline synchronously for CLI ``texlate run`` and bench.
 
-    Replaces legacy ``texlate.e2e.pipeline_run`` using the exact same ``run_tex_pipeline``
-    engine (immutable ``base/`` + isolated ``builds/rev-1-<eng>/`` + zero-retranslation fallback).
+    Drives ``run_tex_pipeline`` with immutable ``base/``, isolated ``builds/rev-1-<eng>/``,
+    and zero-retranslation cross-engine fallback.
     """
     src_copy = work / "_src_input"
     if not src_copy.exists():
@@ -1725,6 +1215,7 @@ __all__ = [
     "build_md_zip",
     "capture_fix_overlay",
     "compile_and_align_revision",
+    "engine_for",
     "parse_base",
     "ph_frag_map_for_scans",
     "prepare_base",

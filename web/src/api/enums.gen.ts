@@ -9,6 +9,13 @@ export const ACTIVE_STATUSES = [
   "compiling",
 ] as const;
 
+export const API_DIALECTS = [
+  "auto",
+  "anthropic",
+  "openai",
+  "responses",
+] as const;
+
 export const CHUNK_STATUSES = [
   "pending",
   "ok",
@@ -32,7 +39,7 @@ export const ERROR_CODES = [
   "invalid_arxiv_id",
   "no_latex_source",
   "no_html_source",
-  "pdf_wrapper",
+  "not_found",
   "parse",
   "translate",
   "provider_auth",

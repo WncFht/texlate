@@ -1,0 +1,826 @@
+"""Lean async ``TaskRunner`` directly driving L2 ``texlate.pipeline.*`` (zero Mixins)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import secrets as secrets_mod
+import shutil
+import sqlite3
+import threading
+import time
+from collections import Counter
+from concurrent.futures import Future
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, TypeVar
+
+from texlate.arxiv.cache import SourceCache
+from texlate.arxiv.unpack import UnpackError
+from texlate.compile.engine import InjectRejectError
+from texlate.export.common import ExportError
+from texlate.pipeline.config import (
+    BuildArtifacts,
+    RouteRejectError,
+    ShareRejectError,
+    StageError,
+    front_matter_of,
+    row_json,
+)
+from texlate.pipeline.share import cache_key_for
+from texlate.server.channels import ChannelStore, routed_auth
+from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
+from texlate.server.runner.state import (
+    COMPILE_TIMEOUT,
+    RunContext,
+    Secrets,
+    artifact_urls,
+    file_meta,
+    scrub_deep,
+)
+from texlate.server.runner.tex import execute_retranslate, run_tex_or_share
+from texlate.server.runner.translators import channel_of
+from texlate.server.settings import (
+    SettingsStore,
+    env_base_url,
+    env_model,
+    resolve_auth,
+    scrub,
+    server_mode,
+)
+from texlate.server.store import ACTIVE_STATUSES, TERMINAL_STATUSES, Store
+from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
+
+    from texlate.arxiv.fetch import Fetcher
+    from texlate.compile.engine import Engine
+    from texlate.server.events import EventBus
+    from texlate.xlat.pipeline import Translator
+
+log = logging.getLogger(__name__)
+_T = TypeVar("_T")
+
+_HEARTBEAT_S: Final = 15.0
+
+
+@dataclass(frozen=True, slots=True)
+class _RetranslateJob:
+    task_id: str
+    seq: int
+    secrets: Secrets | None = None
+
+
+class TaskRunner:
+    """Single-slot async task queue + SSE/store bridge driving ``texlate.pipeline.*``."""
+
+    def __init__(  # noqa: PLR0913 -- explicit dependency injection
+        self,
+        store: Store,
+        bus: EventBus,
+        data_dir: Path,
+        *,
+        translator_factory: Callable[[RunContext], Translator] | None = None,
+        fetcher: Fetcher | None = None,
+        source_cache: SourceCache | None = None,
+        engine_factory: Callable[[str], Engine] | None = None,
+        babeldoc: str | None = None,
+        compile_timeout: float = COMPILE_TIMEOUT,
+        worker_id: str | None = None,
+    ) -> None:
+        """Initialize the single-slot task runner."""
+        self.store = store
+        self.bus = bus
+        self.data_dir = data_dir
+        self._translator_factory = translator_factory
+        self._fetcher = fetcher
+        self._src_cache = source_cache
+        self._engine_factory = engine_factory
+        self._babeldoc = babeldoc
+        self._compile_timeout = compile_timeout
+        self.worker_id = worker_id or f"w-{secrets_mod.token_hex(6)}"
+        self.secrets: dict[str, Secrets] = {}
+        self._queue: asyncio.Queue[str | _RetranslateJob] | None = None
+        self._pending_enqueue: list[str | _RetranslateJob] = []
+        self._queued_counts: Counter[str] = Counter()
+        self._retr_pending: set[tuple[str, int]] = set()
+        self._dispatcher: asyncio.Task[None] | None = None
+        self._ticker: asyncio.Task[None] | None = None
+        self._current: tuple[str, threading.Event, asyncio.Task[None]] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_tid: int = 0
+
+    @property
+    def has_translator_factory(self) -> bool:
+        """Whether a custom ``translator_factory`` test/embed hook was injected."""
+        return self._translator_factory is not None
+
+    def reasoning_effort_for(self, secrets: Secrets) -> str:
+        """Resolve configured ``reasoning_effort`` for a channel+model pair."""
+        _ch, entry = channel_of(self.data_dir, secrets)
+        return str((entry or {}).get("reasoning_effort") or "")
+
+    # ------------------------------------------------------------ lifecycle
+
+    def start(self) -> None:
+        """Start the dispatcher and heartbeat tasks on the active event loop."""
+        self._loop = asyncio.get_running_loop()
+        self._loop_tid = threading.get_ident()
+        self._queue = asyncio.Queue()
+        pending, self._pending_enqueue = self._pending_enqueue, []
+        for item in pending:
+            self._queue.put_nowait(item)
+        self._replay_queued()
+        self._dispatcher = asyncio.create_task(
+            self._dispatch_loop(), name="texlate-dispatch"
+        )
+        self._ticker = asyncio.create_task(
+            self._heartbeat_loop(), name="texlate-heartbeat"
+        )
+
+    def _replay_queued(self) -> None:
+        rows = self.store.queued_rows()
+        if not rows:
+            return
+        cstore = ChannelStore(self.data_dir)
+        auth = resolve_auth(
+            SettingsStore(self.data_dir).load(),
+            key_env_lookup=cstore.key_env_for,
+        )
+        if server_mode() == "local" and not (env_base_url() or env_model()):
+            routed = cstore.resolve_route()
+            if routed is not None:
+                auth = routed_auth(routed, settings=auth.settings, mode=server_mode())
+        for r in rows:
+            self.enqueue(str(r["id"]), Secrets.from_auth(auth, model=str(r["model"])))
+        log.info("replayed %d queued task(s) after restart", len(rows))
+
+    async def stop(self) -> None:
+        """Stop dispatcher/heartbeat tasks and signal cancellation to active work."""
+        for t in (self._ticker, self._dispatcher):
+            if t is not None:
+                t.cancel()
+        if self._current is not None:
+            self._current[1].set()
+        for t in (self._ticker, self._dispatcher):
+            if t is None:
+                continue
+            try:
+                await t
+            except asyncio.CancelledError:
+                cur = asyncio.current_task()
+                if cur is not None and cur.cancelling() > 0:
+                    raise
+            except Exception:  # noqa: BLE001, S112
+                continue
+
+    # ------------------------------------------------------------ queue ops
+
+    def enqueue(self, task_id: str, secrets: Secrets | None = None) -> None:
+        """Enqueue a task ID for execution."""
+        if secrets is not None:
+            self.secrets[task_id] = secrets
+        self._queued_counts[task_id] += 1
+        if self._queue is not None:
+            self._queue.put_nowait(task_id)
+        else:
+            self._pending_enqueue.append(task_id)
+
+    def enqueue_retranslate(
+        self, task_id: str, seq: int, secrets: Secrets | None = None
+    ) -> None:
+        """Validate and enqueue a single-chunk retranslation job."""
+        row = self.store.get(task_id)
+        if row is None:
+            msg = f"unknown task {task_id}"
+            raise KeyError(msg)
+        if row["status"] not in ("done", "partial"):
+            msg = f"task {task_id} status {row['status']} not retranslatable"
+            raise ValueError(msg)
+        base_dir = self.data_dir / "tasks" / task_id / "base"
+        if not base_dir.is_dir():
+            msg = f"task {task_id} has no base/ tree"
+            raise ValueError(msg)
+        if not self.store.chunk_exists(task_id, seq):
+            msg = f"task {task_id} has no chunk seq={seq}"
+            raise ValueError(msg)
+        key = (task_id, seq)
+        if key in self._retr_pending:
+            return
+        self._retr_pending.add(key)
+        job = _RetranslateJob(task_id=task_id, seq=seq, secrets=secrets)
+        self._queued_counts[task_id] += 1
+        if self._queue is not None:
+            self._queue.put_nowait(job)
+        else:
+            self._pending_enqueue.append(job)
+
+    def cancel_running(self, task_id: str) -> bool:
+        """Cancel ``task_id`` if it is currently executing."""
+        if self._current is not None and self._current[0] == task_id:
+            self._current[1].set()
+            self._current[2].cancel()
+            return True
+        return False
+
+    def inflight_task_ids(self) -> set[str]:
+        """Return task IDs currently queued or running."""
+        ids = {tid for tid, count in self._queued_counts.items() if count > 0}
+        if self._current is not None:
+            ids.add(self._current[0])
+        return ids
+
+    # ------------------------------------------------------------ loop bridge & store helpers
+
+    def _on_loop(self, fn: Callable[..., _T], *args: object, **kw: object) -> _T:
+        if self._loop is None or threading.get_ident() == self._loop_tid:
+            return fn(*args, **kw)
+        fut: Future[_T] = Future()
+
+        def _run() -> None:
+            try:
+                fut.set_result(fn(*args, **kw))
+            except Exception as e:  # noqa: BLE001
+                fut.set_exception(e)
+
+        self._loop.call_soon_threadsafe(_run)
+        return fut.result()
+
+    def _task_dir(self, task_id: str) -> Path:
+        return self.data_dir / "tasks" / task_id
+
+    def _status_of(self, task_id: str) -> str:
+        row = self._on_loop(self.store.get, task_id)
+        return str(row["status"]) if row else "fault"
+
+    def _merge_options(
+        self,
+        task_id: str,
+        row: dict[str, Any],
+        *,
+        remove: Iterable[str] = (),
+        extra_fields: Mapping[str, object] | None = None,
+        **updates: Any,  # noqa: ANN401 -- arbitrary JSON option values
+    ) -> dict[str, Any]:
+        """Read fresh ``options_json`` from DB, apply updates/removals, persist and sync ``row``."""
+        fresh = self.store.get(task_id) or row
+        opts = row_json(fresh, "options_json")
+        for key in remove:
+            opts.pop(key, None)
+        opts.update(updates)
+        raw_opts = json.dumps(opts, ensure_ascii=False)
+        fields: dict[str, object] = {"options_json": raw_opts}
+        if extra_fields:
+            fields.update(extra_fields)
+        self.store.update_fields(task_id, **fields)
+        row.update(fields)
+        return opts
+
+    def _source_cache(self) -> SourceCache:
+        if self._src_cache is None:
+            self._src_cache = SourceCache(self.data_dir / "src-cache")
+        return self._src_cache
+
+    def _materialize_reuse(
+        self, task_id: str, task_root: Path, hit: Mapping[str, Any]
+    ) -> int:
+        hit_id = str(hit["id"])
+        hit_root = self._task_dir(hit_id)
+        n = 0
+        rev = int(hit.get("published_rev") or 0)
+        engine = hit.get("published_engine")
+        file_specs: dict[str, dict[str, Any]] = {}
+        for kind, f in self.store.files(hit_id).items():
+            rel = Path(str(f["path"]))
+            src = hit_root / rel
+            dst = task_root / rel
+            if (
+                rel.is_absolute()
+                or ".." in rel.parts
+                or not dst.resolve().is_relative_to(task_root.resolve())
+                or not src.is_file()
+            ):
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            size, sha = file_meta(dst)
+            file_specs[kind] = {"path": rel.as_posix(), "bytes": size, "sha256": sha}
+            n += 1
+        if n > 0:
+            self.store.publish_revision(
+                task_id, rev, str(engine) if engine else None, file_specs
+            )
+        return n
+
+    def _try_post_resolve_reuse(  # noqa: PLR0913
+        self,
+        task_id: str,
+        row: dict[str, Any],
+        secrets: Secrets,
+        base_id: str,
+        ver: int | None,
+        *,
+        source: str = "eprint",
+    ) -> dict[str, Any] | None:
+        if row["kind"] not in ("arxiv", "arxiv_html"):
+            return None
+        opts = row_json(row, "options_json")
+        stored = str(row.get("cache_key") or "")
+        if not stored or str(opts.get("prefer") or "reuse") == "fresh":
+            return None
+        effort = self.reasoning_effort_for(secrets)
+        resolved_key = cache_key_for(
+            arxiv_id=base_id,
+            version=ver,
+            model=str(row["model"]),
+            target_lang=str(row["target_lang"]),
+            api_key=secrets.api_key,
+            source=source,
+            front_matter=front_matter_of(opts),
+            reasoning_effort=effort,
+        )
+        if resolved_key == stored:
+            return None
+        hit = self.store.find_reusable(resolved_key)
+        if hit is not None:
+            return hit
+        if self.store.find_active_by_cache_key(resolved_key) is None:
+            with contextlib.suppress(sqlite3.IntegrityError):
+                self.store.update_fields(task_id, cache_key=resolved_key)
+                row["cache_key"] = resolved_key
+        return None
+
+    # ------------------------------------------------------------ SSE & publish helpers
+
+    def _emit_stage(
+        self, task_id: str, stage: str, message: str, progress: int
+    ) -> None:
+        def _do() -> None:
+            if self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.store.transition(
+                task_id, stage, message=message, progress=progress, force=True
+            )
+            self.bus.publish(
+                task_id,
+                "stage",
+                {
+                    "stage": stage,
+                    "progress": progress,
+                    "message": message,
+                    "at": time.time(),
+                },
+            )
+
+        self._on_loop(_do)
+
+    def _emit_progress(self, task_id: str, value: int) -> None:
+        def _do() -> None:
+            if self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.store.update_fields(task_id, progress=value)
+
+        self._on_loop(_do)
+
+    def _emit_log(
+        self, task_id: str, line: str, api_key: str, *, force: bool = False
+    ) -> None:
+        clean = scrub(line, api_key)
+
+        def _do() -> None:
+            if not force and self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.bus.publish(task_id, "log", {"line": clean})
+
+        self._on_loop(_do)
+
+    def _emit_warning(
+        self,
+        task_id: str,
+        code: str,
+        message: str,
+        api_key: str,
+        *,
+        force: bool = False,
+    ) -> None:
+        clean = scrub(message, api_key)
+
+        def _do() -> None:
+            if not force and self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.bus.publish(task_id, "warning", {"code": code, "message": clean})
+
+        self._on_loop(_do)
+
+    def _emit_logfix(
+        self, task_id: str, report: dict[str, Any], api_key: str
+    ) -> None:
+        clean = scrub_deep(report, api_key)
+
+        def _do() -> None:
+            if self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.bus.publish(task_id, "logfix", {"phase": "done", **clean})
+
+        self._on_loop(_do)
+
+    def _emit_fixloop(
+        self, task_id: str, cell: dict[str, Any], api_key: str
+    ) -> None:
+        clean = scrub_deep(cell, api_key)
+
+        def _do() -> None:
+            if self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": clean})
+
+        self._on_loop(_do)
+
+    def _publish_artifacts_atomic(
+        self,
+        task_id: str,
+        rev: int,
+        engine: str | None,
+        artifacts: BuildArtifacts,
+        *,
+        force: bool = False,
+    ) -> None:
+        """Compute hashes off-loop if needed, then atomically flip ``published_rev`` in SQLite."""
+        task_root = self._task_dir(task_id).resolve()
+        file_specs: dict[str, dict[str, Any]] = {}
+        for kind, path in artifacts.files.items():
+            if not path.is_file():
+                continue
+            rel = path.resolve().relative_to(task_root).as_posix()
+            size, sha = file_meta(path)
+            file_specs[kind] = {"path": rel, "bytes": size, "sha256": sha}
+
+        def _commit() -> None:
+            if not force and self._status_of(task_id) in TERMINAL_STATUSES:
+                return
+            self.store.publish_revision(
+                task_id,
+                rev,
+                engine,
+                file_specs,
+                remove_kinds=("md_zip",) if "zh_pdf" in file_specs else (),
+            )
+
+        self._on_loop(_commit)
+
+    def _finish_terminal(  # noqa: PLR0913
+        self,
+        task_id: str,
+        row: Mapping[str, Any],
+        status: str,
+        *,
+        err: dict[str, Any] | None = None,
+        message: str | None = None,
+        emit_error: bool = False,
+        stage: str | None = None,
+        progress: int | None = 100,
+        stats_extra: dict[str, Any] | None = None,
+    ) -> None:
+        if self._status_of(task_id) in TERMINAL_STATUSES:
+            return
+        cur_row = self.store.get(task_id) or dict(row)
+        eff_prog = progress
+        if eff_prog is None:
+            try:
+                eff_prog = int(cur_row.get("progress") or 0)
+            except (TypeError, ValueError):
+                eff_prog = 0
+        self.store.transition(
+            task_id,
+            status,
+            progress=eff_prog,
+            error=err,
+            force=True,
+            message=(
+                message
+                if message is not None
+                else ("完成" if status == "done" else "部分完成")
+            ),
+        )
+        if emit_error and err is not None:
+            st = str(cur_row.get("stage") or stage or "") or None
+            self.bus.publish(task_id, "error", {**err, "stage": st, "chunk_seq": None})
+        counts = self.store.chunk_counts(task_id)
+        try:
+            seconds = round(time.time() - float(cur_row.get("created_at") or 0), 1)
+        except (TypeError, ValueError):
+            seconds = 0.0
+        stats: dict[str, Any] = {
+            "tokens": int(cur_row.get("tokens") or 0),
+            "seconds": seconds,
+            "chunks_failed": counts["failed"],
+        }
+        if stats_extra:
+            stats.update(stats_extra)
+        self.bus.publish(
+            task_id,
+            "done",
+            {
+                "status": status,
+                "artifacts": artifact_urls(self.store, task_id),
+                "stats": stats,
+            },
+        )
+
+    # ------------------------------------------------------------ dispatcher
+
+    def _pop_queued_count(self, task_id: str) -> None:
+        remaining = self._queued_counts.get(task_id, 0) - 1
+        if remaining > 0:
+            self._queued_counts[task_id] = remaining
+        else:
+            self._queued_counts.pop(task_id, None)
+
+    async def _dispatch_loop(self) -> None:
+        assert self._queue is not None  # noqa: S101
+        while True:
+            item = await self._queue.get()
+            item_tid = item.task_id if isinstance(item, _RetranslateJob) else item
+            self._pop_queued_count(item_tid)
+            try:
+                if isinstance(item, _RetranslateJob):
+                    await self._dispatch_retranslate(item)
+                    continue
+                task_id = item
+                row = self.store.get(task_id)
+                if row is None or row["status"] != "queued":
+                    self.secrets.pop(task_id, None)
+                    continue
+                sec = self.secrets.get(task_id) or Secrets(model=str(row["model"]))
+                self.store.claim(task_id, self.worker_id)
+                cancel_flag = threading.Event()
+                task = asyncio.create_task(
+                    self._execute_task(task_id, row, sec, cancel_flag),
+                    name=f"texlate-task-{task_id}",
+                )
+                self._current = (task_id, cancel_flag, task)
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    cur = asyncio.current_task()
+                    if cur is not None and cur.cancelling() > 0:
+                        raise
+                except Exception:
+                    log.exception("task %s escaped", task_id)
+                finally:
+                    self._current = None
+                    self.secrets.pop(task_id, None)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("dispatch setup failed for %s", item)
+                self.secrets.pop(item_tid, None)
+                self._dispatch_fault(item_tid)
+            finally:
+                self._queue.task_done()
+
+    def _dispatch_fault(self, task_id: str) -> None:
+        with contextlib.suppress(Exception):
+            row = self.store.get(task_id)
+            if row is None or row["status"] != "queued":
+                return
+            err = {
+                "code": "internal",
+                "message": "dispatch setup failed",
+                "retryable": True,
+            }
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err=err,
+                message="dispatch setup failed",
+                emit_error=True,
+                progress=None,
+            )
+
+    async def _dispatch_retranslate(self, job: _RetranslateJob) -> None:
+        self._retr_pending.discard((job.task_id, job.seq))
+        row = self.store.get(job.task_id)
+        if row is None or row["status"] not in ("done", "partial"):
+            return
+        sec = job.secrets or Secrets(model=str(row["model"]))
+        cancel_flag = threading.Event()
+        task = asyncio.create_task(
+            self._execute_retranslate(job.task_id, row, job.seq, sec, cancel_flag),
+            name=f"texlate-retr-{job.task_id}-{job.seq}",
+        )
+        self._current = (job.task_id, cancel_flag, task)
+        try:
+            await task
+        except asyncio.CancelledError:
+            cur = asyncio.current_task()
+            if cur is not None and cur.cancelling() > 0:
+                raise
+        except Exception:
+            log.exception("retranslate %s seq=%d escaped", job.task_id, job.seq)
+        finally:
+            self._current = None
+
+    async def _execute_retranslate(
+        self,
+        task_id: str,
+        row: dict[str, Any],
+        seq: int,
+        secrets: Secrets,
+        cancel_flag: threading.Event,
+    ) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._loop_tid = threading.get_ident()
+        await execute_retranslate(self, task_id, row, seq, secrets, cancel_flag)
+
+    async def _heartbeat_loop(self) -> None:
+        while True:
+            await asyncio.sleep(_HEARTBEAT_S)
+            cur = self._current
+            if cur is None:
+                continue
+            with contextlib.suppress(Exception):
+                self.store.heartbeat(cur[0])
+
+    # ------------------------------------------------------------ top-level task execution
+
+    async def _execute_task(  # noqa: C901, PLR0912, PLR0915 -- task kind & error router
+        self,
+        task_id: str,
+        row: dict[str, Any],
+        secrets: Secrets,
+        cancel_flag: threading.Event,
+    ) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._loop_tid = threading.get_ident()
+        kind = str(row["kind"])
+        if cancel_flag.is_set() or self._status_of(task_id) == "cancelled":
+            if self._status_of(task_id) != "cancelled":
+                self._finish_terminal(
+                    task_id,
+                    row,
+                    "cancelled",
+                    message="已取消",
+                    progress=None,
+                )
+            return
+        try:
+            if kind == "upload_pdf":
+                await run_pdf_task(self, task_id, row, secrets, cancel_flag)
+            elif kind in ("docx", "epub"):
+                await run_doc_task(self, task_id, row, secrets, cancel_flag)
+            elif kind == "arxiv_html":
+                await run_html_task(self, task_id, row, secrets, cancel_flag)
+            elif kind == "share":
+                await run_tex_or_share(
+                    self, task_id, row, secrets, cancel_flag, is_share_import=True
+                )
+            else:
+                await run_tex_or_share(
+                    self, task_id, row, secrets, cancel_flag, is_share_import=False
+                )
+        except asyncio.CancelledError:
+            cancel_flag.set()
+            if self._status_of(task_id) in ACTIVE_STATUSES:
+                self._finish_terminal(
+                    task_id,
+                    row,
+                    "interrupted",
+                    message="worker cancelled",
+                    progress=None,
+                )
+            raise
+        except StageError as e:
+            clean = scrub(str(e), secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": e.code, "message": clean, "retryable": e.retryable},
+                message=clean,
+                emit_error=True,
+                stage=e.stage,
+                progress=None,
+            )
+        except AuthError as e:
+            clean = scrub(str(e), secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": "provider_auth", "message": clean, "retryable": False},
+                message=clean,
+                emit_error=True,
+                progress=None,
+            )
+        except RetryableHTTPError as e:
+            code = (
+                "provider_rate"
+                if e.status == HTTPStatus.TOO_MANY_REQUESTS
+                else "provider_timeout"
+            )
+            clean = scrub(str(e), secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": code, "message": clean, "retryable": True},
+                message=clean,
+                emit_error=True,
+                progress=None,
+            )
+        except ChatError as e:
+            clean = scrub(str(e), secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": "provider_error", "message": clean, "retryable": e.retryable},
+                message=clean,
+                emit_error=True,
+                progress=None,
+            )
+        except RouteRejectError as e:
+            self._finish_terminal(
+                task_id,
+                row,
+                "partial",
+                err={
+                    "code": "route_reject",
+                    "message": f"route reject: {e}",
+                    "retryable": False,
+                    "reject_at": "route",
+                },
+                message="部分完成",
+                progress=None,
+            )
+        except ShareRejectError as e:
+            self._finish_terminal(
+                task_id,
+                row,
+                "partial",
+                err={
+                    "code": "share_verify",
+                    "message": f"share verify: {e}",
+                    "retryable": False,
+                    "reject_at": "share_verify",
+                },
+                message="部分完成",
+                progress=None,
+            )
+        except InjectRejectError as e:
+            self._finish_terminal(
+                task_id,
+                row,
+                "partial",
+                err={
+                    "code": "inject_reject",
+                    "message": f"inject reject: {e.reason}",
+                    "retryable": False,
+                    "reject_at": "inject",
+                },
+                message="部分完成",
+                progress=None,
+            )
+        except ExportError as e:
+            clean = scrub(str(e), secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": "unsupported_format", "message": clean, "retryable": False},
+                message=clean,
+                emit_error=True,
+                progress=None,
+            )
+        except (UnpackError, ValueError, OSError) as e:
+            clean = scrub(str(e), secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": "parse", "message": clean, "retryable": False},
+                message=clean,
+                emit_error=True,
+                progress=None,
+            )
+        except Exception as e:
+            log.exception("task %s crashed", task_id)
+            clean = scrub(f"{type(e).__name__}: {e}", secrets.api_key)
+            self._finish_terminal(
+                task_id,
+                row,
+                "fault",
+                err={"code": "internal", "message": clean, "retryable": True},
+                message=clean,
+                emit_error=True,
+                progress=None,
+            )
+
+
+__all__ = ["TaskRunner"]

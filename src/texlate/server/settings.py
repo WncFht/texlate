@@ -196,19 +196,23 @@ def _check_cors_origins(value: object) -> list[str]:
 
 def _check_concurrency(value: object) -> int:
     """``concurrency`` 校验：可转 int 并 clamp 1–16。"""
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        msg = "concurrency 须为可转 int 的值（clamp 1–16）"
+        raise ValueError(msg)  # noqa: TRY004 -- settings write contract normalizes to ValueError
     try:
-        return max(1, min(16, int(value)))  # type: ignore[arg-type]
+        return max(1, min(16, int(value)))
     except (TypeError, ValueError, OverflowError):
-        # ``int()`` 对 ``None``/``[3]`` 抛 TypeError、对 ``1e999`` 抛
-        # OverflowError——都归一成 ValueError，否则 PUT 500
         msg = "concurrency 须为可转 int 的值（clamp 1–16）"
         raise ValueError(msg) from None
 
 
 def _check_quota(value: object, name: str) -> int:
     """配额字段校验：非负 int（0=不限）。"""
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        msg = f"{name} 必须是非负整数"
+        raise ValueError(msg)  # noqa: TRY004 -- settings write contract normalizes to ValueError
     try:
-        n = int(value)  # type: ignore[arg-type]
+        n = int(value)
     except (TypeError, ValueError, OverflowError):
         msg = f"{name} 必须是非负整数"
         raise ValueError(msg) from None
@@ -290,8 +294,10 @@ def _load_enum(value: object, allowed: Collection[str], default: str) -> str:
 
 def _load_quota(value: object) -> int:
     """配额字段容错读：非法/负值 → 0（不限）。"""
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
     try:
-        return max(0, int(value))  # type: ignore[arg-type]
+        return max(0, int(value))
     except (TypeError, ValueError, OverflowError):
         return 0
 
@@ -306,16 +312,21 @@ def _load_concurrency(value: object) -> int:
     升任服务级在飞总闸（``_scope_limits`` global scope），缺省守住
     单任务历史吞吐。
     """
+    raw = value or 10
+    if not isinstance(raw, (str, bytes, bytearray, int, float)):
+        return 10
     try:
-        return max(1, min(16, int(value or 10)))
+        return max(1, min(16, int(raw)))
     except (TypeError, ValueError, OverflowError):
         return 10
 
 
 def _load_compile_timeout(value: object) -> float:
     """``compile_timeout`` 容错读：非法/越界 → ``DEFAULT_COMPILE_TIMEOUT_S``。"""
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return DEFAULT_COMPILE_TIMEOUT_S
     try:
-        v = float(value)  # type: ignore[arg-type]
+        v = float(value)
     except (TypeError, ValueError, OverflowError):
         return DEFAULT_COMPILE_TIMEOUT_S
     return v if 0.0 < v <= COMPILE_TIMEOUT_MAX_S else DEFAULT_COMPILE_TIMEOUT_S
@@ -407,7 +418,7 @@ _FIELD_SPECS: tuple[_FieldSpec, ...] = (
 _FIELD_NAMES = tuple(spec.name for spec in _FIELD_SPECS)
 
 #: 标量闸报错文案——``str``/``bool`` 之外出现新 scalar 须先扩表
-_SCALAR_LABEL: Final = {str: "字符串", bool: "布尔值"}
+_SCALAR_LABEL: Final[dict[type, str]] = {str: "字符串", bool: "布尔值"}
 
 
 def _normalize_updates(values: dict[str, Any]) -> None:
@@ -482,7 +493,7 @@ class SettingsStore:
                 except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
                     # UnicodeDecodeError 是 ValueError 非 JSONDecodeError——
                     # GBK 存盘的手改文件漏它会炸穿 load()（每请求经 deps.auth
-                    # 调用），连带 save() 修复路径一并锁死；与 worker/share.py
+                    # 调用），连带 save() 修复路径一并锁死；与 pipeline/share.py
                     # ``dual.json`` 读径同口径
                     log.warning("settings.json 损坏（%s）→ 用默认值", e)
             out = self._normalize(data)

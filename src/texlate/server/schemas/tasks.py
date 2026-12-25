@@ -1,4 +1,4 @@
-"""Task lifecycle, chunk pagination, slim, and hjfy-compat Pydantic v2 schemas."""
+"""Task lifecycle, chunk pagination, and slim Pydantic v2 schemas."""
 
 from __future__ import annotations
 
@@ -184,39 +184,8 @@ class SlimReport(BaseModel):
     freed_bytes: int
 
 
-class HjfyStatusResponse(BaseModel):
-    """Response for ``GET /api/arxivStatus/{arxiv_id}``."""
-
-    status: Literal["start", "finished", "failed", "error", "fault"]
-    info: str
-    progress: int
-    task_id: str
-
-
-class HjfyFilesData(BaseModel):
-    """Nested ``data`` payload for ``GET /api/arxivFiles/{arxiv_id}``."""
-
-    id: str
-    title: str
-    origin: str
-    zhCN: str  # noqa: N815 -- hjfy compat wire key
-    zhCNTar: str  # noqa: N815 -- hjfy compat wire key
-    isDeepSeek: bool  # noqa: N815 -- hjfy compat wire key
-
-
-class HjfyFilesResponse(BaseModel):
-    """Response for ``GET /api/arxivFiles/{arxiv_id}``."""
-
-    status: int
-    msg: str
-    data: HjfyFilesData
-
-
 __all__ = [
     "AcceptedResponse",
-    "HjfyFilesData",
-    "HjfyFilesResponse",
-    "HjfyStatusResponse",
     "RetranslateChunkResponse",
     "RetryRequest",
     "SlimReport",

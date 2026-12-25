@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import json
 import re
@@ -26,7 +27,7 @@ import tarfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Self
 
 from texlate.core.encoding import decode_tex
 from texlate.core.nets import PH_RX
@@ -159,6 +160,23 @@ class _BlobSrc:
         self._names: dict[str, Any] = {}
         self._indexed = False
 
+    def close(self) -> None:
+        """Close any open ``TarFile`` or ``ZipFile`` archive handles."""
+        if self._tf is not None:
+            with contextlib.suppress(OSError):
+                self._tf.close()
+            self._tf = None
+        if self._zf is not None:
+            with contextlib.suppress(OSError):
+                self._zf.close()
+            self._zf = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
     def _open(self) -> None:
         """三形态探测：tarfile 判魔数不吃扩展名；zip 次之；末位按裸文本。"""
         try:
@@ -275,8 +293,10 @@ def _unmask(text: str, ph: dict[str, str]) -> str:
     return text
 
 
-def _dual_map(dual_path: Path) -> dict[int, dict[str, Any]]:
+def _dual_map(dual_path: Path | None) -> dict[int, dict[str, Any]]:
     """``dual.json`` → ``{seq: chunk 行}``；缺席/坏 JSON/非表 → ``{}``。"""
+    if dual_path is None:
+        return {}
     try:
         data: Any = json.loads(dual_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -414,12 +434,25 @@ def _decode_file(path: Path) -> str | None:
 class _Cutter:
     """单次 ``cut_latex`` 调用的解析上下文：源文本缓存 + 切片/拼接件。"""
 
-    def __init__(self, task_dir: Path, src_tar: Path | None, dual_path: Path) -> None:
+    def __init__(
+        self, task_dir: Path, src_tar: Path | None, dual_path: Path | None
+    ) -> None:
         """钉产物路径；dual 表与 blob 索引惰性。"""
         self._base_root = (task_dir / "base").resolve()
         self._blob = _BlobSrc(src_tar) if src_tar is not None else None
         self._dual = _dual_map(dual_path)
         self._texts: dict[str, tuple[str | None, str]] = {}
+
+    def close(self) -> None:
+        """Release any open archive handles held by ``_BlobSrc``."""
+        if self._blob is not None:
+            self._blob.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def resolve(self, src_file: str) -> tuple[str | None, str]:
         """``src_file`` → ``(decode_tex 文本，arm)``；``arm ∈ {base,tar,""}``。"""
@@ -645,26 +678,28 @@ def _join_pieces(
             i += 1
             continue
         j = i
+        end_piece = piece
         if req.gaps:
             while (
                 j + 1 < len(rows)
-                and pieces[j + 1] is not None
-                and pieces[j + 1].src_key == piece.src_key
+                and (nxt := pieces[j + 1]) is not None
+                and nxt.src_key == piece.src_key
                 and str(rows[j + 1]["src_file"]) == src_file
                 and int(rows[j + 1]["seq"]) == int(rows[j]["seq"]) + 1
-                and pieces[j].span_end <= int(rows[j + 1]["byte_start"])
+                and end_piece.span_end <= int(rows[j + 1]["byte_start"])
             ):
                 j += 1
+                end_piece = nxt
         text, _arm = cutter.resolve(src_file)
         if text is None:
             out.append(piece.text)
         else:
             lo = (
-                pieces[i].span_start
-                if pieces[i].clip_lo
-                else cutter.edge_lo(src_file, pieces[i].span_start)
+                piece.span_start
+                if piece.clip_lo
+                else cutter.edge_lo(src_file, piece.span_start)
             )
-            hi = _run_hi(cutter, text, src_file, lo, pieces[j])
+            hi = _run_hi(cutter, text, src_file, lo, end_piece)
             out.append(text[lo:hi])
         i = j + 1
     return "\n\n".join(out), files_seen
@@ -674,7 +709,7 @@ def cut_latex(
     *,
     task_dir: Path,
     src_tar: Path | None,
-    dual_path: Path,
+    dual_path: Path | None,
     rows: list[dict[str, Any]],
     req: LatexRequest,
 ) -> dict[str, Any]:
@@ -686,17 +721,17 @@ def cut_latex(
     """
     if not rows:
         raise SrcCutError(422, "源全不可得：seqs 无命中 chunk", "no_source")
-    cutter = _Cutter(task_dir, src_tar, dual_path)
-    pieces = [cutter.slice(row) for row in rows]
-    resolved = sum(1 for p in pieces if p is not None)
-    if resolved == 0:
-        raise SrcCutError(422, "源全不可得", "no_source")
+    with _Cutter(task_dir, src_tar, dual_path) as cutter:
+        pieces = [cutter.slice(row) for row in rows]
+        resolved = sum(1 for p in pieces if p is not None)
+        if resolved == 0:
+            raise SrcCutError(422, "源全不可得", "no_source")
 
-    # ---------------- sent 档：边界块 anchor 定位 → 句界外扩 ----------------
-    clipped = _apply_sent_clips(rows, pieces, req)
+        # ---------------- sent 档：边界块 anchor 定位 → 句界外扩 ----------------
+        clipped = _apply_sent_clips(rows, pieces, req)
 
-    # ---------------- 拼接：连续 run verbatim + 壳边扩展 + 跨文件界标 -------
-    latex, files_seen = _join_pieces(cutter, rows, pieces, req)
+        # ---------------- 拼接：连续 run verbatim + 壳边扩展 + 跨文件界标 -------
+        latex, files_seen = _join_pieces(cutter, rows, pieces, req)
 
     # ---------------- 输出帽 + 响应面 ----------------
     data = latex.encode("utf-8")

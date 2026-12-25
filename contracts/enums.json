@@ -6,6 +6,12 @@
     "translating",
     "compiling"
   ],
+  "API_DIALECTS": [
+    "auto",
+    "anthropic",
+    "openai",
+    "responses"
+  ],
   "CHUNK_STATUSES": [
     "pending",
     "ok",
@@ -26,7 +32,7 @@
     "invalid_arxiv_id",
     "no_latex_source",
     "no_html_source",
-    "pdf_wrapper",
+    "not_found",
     "parse",
     "translate",
     "provider_auth",

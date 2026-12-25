@@ -26,7 +26,7 @@ from starlette.testclient import TestClient
 from texlate.compile.engine import CompRes
 from texlate.core.texlog import parse_log_text
 from texlate.pipeline.share import cache_key_for
-from texlate.server._bridge import RunContext, Secrets, make_segment_cache
+from texlate.server.runner import RunContext, Secrets, make_segment_cache
 from texlate.server.settings import (
     RedactFilter,
     cache_scope,

@@ -88,7 +88,7 @@ def _thin_run(  # noqa: C901, PLR0911, PLR0913 -- 与 run 的 --server 选项面
     opts: dict[str, object] = {"engine": engine}
     if front_matter is not None:
         # 显式全集 dict——未列名 = 关（不落服务端缺省，CLI 白名单语义）；
-        # 键集单源 ``pipecore.FRONT_MATTER_NAMES``，sorted 保 wire 字节确定
+        # 键集单源 ``pipeline.config.FRONT_MATTER_NAMES``，sorted 保 wire 字节确定
         opts["front_matter"] = {
             k: k in front_matter for k in sorted(FRONT_MATTER_NAMES)
         }
