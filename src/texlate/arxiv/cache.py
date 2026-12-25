@@ -25,7 +25,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from texlate.core.fs import cache_root, safe_is_file, safe_resolve
+
 log = logging.getLogger(__name__)
+
+
+def default_cache_root() -> Path:
+    """统一 source-tier 缓存根：``texlate.core.fs.cache_root() / "src"``。"""
+    return cache_root() / "src"
+
 
 #: find_versions 的 glob 消毒：id 只许这些字符（glob 元字符 ``*?[]`` 全拒）
 _SAFE_GLOB_ID: re.Pattern[str] = re.compile(r"[A-Za-z0-9._/-]+")
@@ -75,29 +83,28 @@ class CacheError(Exception):
 class SourceCache:
     """``{id}v{n}`` 钉版目录的存取与原子发布。"""
 
-    def __init__(self, root: Path | str) -> None:
-        """Root = source-tier 缓存根（如 ``cache/src``）。"""
-        self.root = Path(root)
+    def __init__(self, root: Path | str | None = None) -> None:
+        """Root = source-tier 缓存根（缺省统一落 ``cache_root() / "src"``）。"""
+        self.root = Path(root) if root is not None else default_cache_root()
 
     def entry_dir(self, arxiv_id: str, resolved_version: int) -> Path:
         """条目目录（旧式 id 自带 archive/ 段，自然嵌套）。
 
         id 逃逸 root → ``CacheError``（路径穿越必响，入路径前最后拦截点）。
-        NUL/ENAMETOOLONG/symlink loop 等病态 id → 同 ``CacheError``（resolve
-        裸 ``ValueError``/``OSError``/``RuntimeError`` 按 textutil
-        ``safe_resolve`` 同款口径收口——调用方错误语义与逃逸臂一致）。
+        NUL/ENAMETOOLONG/symlink loop 等病态 id → 同 ``CacheError``（经
+        ``core.fs.safe_resolve`` 收口——调用方错误语义与逃逸臂一致）。
         版本号越界（<1 或超 ``_MAX_RESOLVED_VERSION``）→ 哨兵
         ``_UNREPR_DIR``：高位版本把目录名吹超 NAME_MAX，不可表示即
         「无此条目」——``get`` 归 miss、``.exists()`` 归 False；写路径
         由 ``commit`` 硬拒，不会写到哨兵名。
         """
         d = self.root / f"{arxiv_id}v{resolved_version}"
-        try:
-            resolved = d.resolve()
-        except (OSError, RuntimeError, ValueError) as e:
+        resolved = safe_resolve(d)
+        root_resolved = safe_resolve(self.root)
+        if resolved is None or root_resolved is None:
             msg = f"arxiv_id not path-representable: {arxiv_id!r}"
-            raise CacheError(msg) from e
-        if not resolved.is_relative_to(self.root.resolve()):
+            raise CacheError(msg)
+        if not resolved.is_relative_to(root_resolved):
             msg = f"arxiv_id escapes cache root: {arxiv_id!r}"
             raise CacheError(msg)
         if not 1 <= resolved_version <= _MAX_RESOLVED_VERSION:
@@ -127,7 +134,7 @@ class SourceCache:
         """按钉版读条目；meta.json 缺失/损坏/非对象视为未命中。"""
         d = self.entry_dir(arxiv_id, resolved_version)
         meta_p = d / "meta.json"
-        if not meta_p.is_file():
+        if not safe_is_file(meta_p):
             return None
         try:
             meta = json.loads(meta_p.read_text(encoding="utf-8"))
@@ -160,7 +167,7 @@ class SourceCache:
     def commit(self, staging: Path, arxiv_id: str, resolved_version: int) -> CacheEntry:
         """Staging → 目标目录原子换入。meta.json 必须已写好。"""
         meta_p = staging / "meta.json"
-        if not meta_p.is_file():
+        if not safe_is_file(meta_p):
             msg = f"staging missing meta.json: {staging}"
             raise CacheError(msg)
         meta = json.loads(meta_p.read_text(encoding="utf-8"))

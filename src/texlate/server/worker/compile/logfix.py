@@ -41,13 +41,13 @@ from texlate.server.worker.compile.splice import (
 from texlate.server.worker.share import (
     _share_sourced,
 )
-from texlate.validate.rules import pair_feedback
 from texlate.xlat.pipeline import (
     ChunkIn,
     PipelineConfig,
     XlatPipeline,
     chunk_to_in,
 )
+from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable

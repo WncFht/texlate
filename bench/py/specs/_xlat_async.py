@@ -20,11 +20,11 @@ from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import reconstruct
 from texlate.pipecore import delivered
 from texlate.pipecore import scan_tree as _scan_tree
-from texlate.validate.rules import pair_feedback
 from texlate.xlat.pipeline import PipelineConfig, XlatPipeline
 from texlate.xlat.resid import SweepOpts
 from texlate.xlat.resid import sweep_tree as _resid_sweep_tree
 from texlate.xlat.state import StateStore
+from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Callable

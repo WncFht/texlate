@@ -65,7 +65,6 @@ from _fuzzkit import (
 )
 
 from texlate.core.nets import residual_en_net
-from texlate.validate.rules import validate_pair
 from texlate.xlat import batch as xb
 from texlate.xlat import placeholders as ph
 from texlate.xlat.client import AuthError, ChatClient, ChatError, redact
@@ -84,6 +83,7 @@ from texlate.xlat.state import (
     load_cache,
     segment_key,
 )
+from texlate.xlat.validate import validate_pair
 
 if TYPE_CHECKING:
     import random

@@ -302,7 +302,7 @@ async def _stream_rescue(
     if not client._stream_fallback or not _stream_rescuable(err):  # noqa: SLF001 -- 出叶委托面（同模块实现组）
         return None
     try:
-        return await client._chat_via_stream(model, messages, opts)  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+        return await _chat_via_stream(client, model, messages, opts)
     except ChatError as e:
         if e.status == HTTP_OK:
             raise

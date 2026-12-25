@@ -38,7 +38,6 @@ from texlate.repair import (
     split_cid,
     unknown_env_of,
 )
-from texlate.validate.rules import pair_feedback
 from texlate.xlat.client import DEFAULT_MODEL
 from texlate.xlat.glossary import Glossary
 from texlate.xlat.pipeline import (
@@ -47,6 +46,7 @@ from texlate.xlat.pipeline import (
     XlatPipeline,
 )
 from texlate.xlat.resid import sweep_tree
+from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

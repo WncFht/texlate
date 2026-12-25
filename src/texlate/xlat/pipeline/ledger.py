@@ -1,13 +1,9 @@
-"""pipeline 结果账本域（自 ``pipeline`` 出叶）：skip/直通落形 + 拦截网/auth 闸/emit 双档收账。
+"""pipeline 结果账本域（自 ``pipeline`` 出叶）：skip/直通落形 + 否决网/auth 闸/emit 双档收账。
 
 ``_XlatLedger`` 是 ``XlatPipeline`` 的账本臂 mixin——每个 ChunkResult 走
-「拦截网序列 → auth 闸入账 → state/on_result emit」的统一点列，普通
-``Exception`` 记 log 续走、``BaseException`` 收 ``_FatalLedger`` 由
+「``xlat.validate.apply_veto`` → auth 闸入账 → state/on_result emit」的统一点列，
+普通 ``Exception`` 记 log 续走、``BaseException`` 收 ``_FatalLedger`` 由
 ``_drain``/``run()`` 序章尾重抛（worker 不死 → ``queue.join()`` 不锁，E3）。
-
-``_net_apply_fn`` 经 ``.pipeline`` 门面回取——其 ``globals()`` 晚绑定钉在
-门面命名空间，tests ``setattr(pl, _intercept_*)`` 补丁照常触达账本调用点
-（docs/dev/conventions.md「已登记接缝」）。
 """
 
 from __future__ import annotations
@@ -15,9 +11,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from texlate.xlat.intercept import _INTERCEPT_NETS
-from texlate.xlat.pipeline import _net_apply_fn
 from texlate.xlat.pipeline.types import ChunkResult
+from texlate.xlat.validate.veto import apply_veto
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -133,14 +128,13 @@ class _XlatLedger:
             log.exception("%s crashed fatally for %s", name, r.chunk_id)
             fatal.append(e)
 
-    def _ledger_intercepts(self, fatal: _FatalLedger, r: ChunkResult) -> None:
-        """升格拦截网注册表的统一账本序列（``_load_resumed`` 与 ``_ledger_outcome`` 共用）。"""
-        for net in _INTERCEPT_NETS:
-            self._ledger_call(fatal, r, f"{net.name} intercept", _net_apply_fn(net))
+    def _ledger_veto(self, fatal: _FatalLedger, r: ChunkResult) -> None:
+        """直连 ``xlat.validate.apply_veto`` 的账本收口（``_load_resumed`` 与 ``_ledger_outcome`` 共用）。"""
+        self._ledger_call(fatal, r, "validate veto", apply_veto)
 
     def _ledger_outcome(self, fatal: _FatalLedger, r: ChunkResult) -> None:
-        """拦截网 + auth 闸 + emit 的账本序列（``_route_chunks`` 与 ``_collect`` 共用；点数随 ``_INTERCEPT_NETS`` 注册表走）。"""
-        self._ledger_intercepts(fatal, r)
+        """否决网 + auth 闸 + emit 的账本序列（``_route_chunks`` 与 ``_collect`` 共用）。"""
+        self._ledger_veto(fatal, r)
         self._ledger_call(fatal, r, "auth_gate.record", self.auth_gate.record)
         self._ledger_call(fatal, r, "emit", self._emit)
 

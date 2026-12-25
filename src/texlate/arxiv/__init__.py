@@ -4,13 +4,13 @@
 
     from texlate.arxiv import Fetcher, RateLimiter, SourceCache, acquire_source
 
-    cache = SourceCache("cache/src")
+    cache = SourceCache()
     fetcher = Fetcher(RateLimiter(cache.root / "ratelimit.json"))
     res = acquire_source("1412.6980", fetcher=fetcher, cache=cache)
 """
 
 from texlate.arxiv.acquire import acquire_source
-from texlate.arxiv.cache import CacheEntry, CacheError, SourceCache
+from texlate.arxiv.cache import CacheEntry, CacheError, SourceCache, default_cache_root
 from texlate.arxiv.fetch import (
     AcquireResult,
     AcquireStatus,
@@ -85,6 +85,7 @@ __all__ = [
     "WrapperVerdict",
     "acquire_source",
     "check_pdf_wrapper",
+    "default_cache_root",
     "degrade",
     "fetch_metadata",
     "locate",

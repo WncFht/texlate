@@ -270,7 +270,7 @@ class TestEndToEnd:
 
     def test_pipeline_rules_catches_sabotage(self) -> None:
         """真 rules 校验器下破坏块三振回退 → caught 不 escaped（产品链自证）。"""
-        from texlate.validate.rules import (  # noqa: PLC0415 -- 延迟到用点：重链
+        from texlate.xlat.validate import (  # noqa: PLC0415 -- 延迟到用点：重链
             validate_pair,
         )
 

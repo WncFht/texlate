@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from texlate.arxiv.cache import CacheError, SourceCache
+from texlate.arxiv.cache import CacheError, SourceCache, default_cache_root
 
 
 def _stage_with_meta(cache: SourceCache, tag: str = "m") -> Path:
@@ -130,3 +130,17 @@ def test_entry_dir_nul_raises_cache_error(tmp_path: Path) -> None:
             cache.entry_dir(bad, 1)
         with pytest.raises(CacheError, match="not path-representable"):
             cache.get(bad, 1)
+
+
+def test_default_cache_root_unifies_onto_core_cache_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``SourceCache()`` 缺省根统一落 ``texlate.core.fs.cache_root() / 'src'``。"""
+    monkeypatch.delenv("TEXLATE_CACHE", raising=False)
+    monkeypatch.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
+    assert default_cache_root() == tmp_path / "data" / "cache" / "src"
+    assert SourceCache().root == tmp_path / "data" / "cache" / "src"
+
+    monkeypatch.setenv("TEXLATE_CACHE", str(tmp_path / "custom-cache"))
+    assert default_cache_root() == tmp_path / "custom-cache" / "src"
+    assert SourceCache().root == tmp_path / "custom-cache" / "src"

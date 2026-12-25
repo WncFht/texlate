@@ -11,26 +11,26 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from texlate.validate.rules.cs import (
+from texlate.xlat.validate.cs import (
     _check_bare_cs,
     _check_dangerous_cs,
     _check_item_glue,
     _check_macro,
     _check_ph_in_cs,
 )
-from texlate.validate.rules.guard import (
+from texlate.xlat.validate.guard import (
     _check_comment_eof,
     _check_protocol_echo,
 )
-from texlate.validate.rules.lex import _Ctx
-from texlate.validate.rules.ph import _check_placeholder
-from texlate.validate.rules.prose import (
+from texlate.xlat.validate.lex import _Ctx
+from texlate.xlat.validate.ph import _check_placeholder
+from texlate.xlat.validate.prose import (
     _check_length,
     _check_residual_en,
     _check_same_source,
 )
-from texlate.validate.rules.report import RulesReport
-from texlate.validate.rules.struct import (
+from texlate.xlat.validate.report import RulesReport
+from texlate.xlat.validate.struct import (
     _check_brace,
     _check_env,
     _check_key,

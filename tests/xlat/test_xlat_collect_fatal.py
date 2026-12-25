@@ -32,6 +32,7 @@ from collections.abc import Callable
 import pytest
 
 from texlate.xlat import pipeline as pl
+from texlate.xlat.pipeline import ledger as ledger_mod
 
 #: 测试侧以 ``batch_max_items=1`` 压每块成 ``("single", c)`` 工作单元——
 #: 不装箱进 batch，注入点火位计数才确定。
@@ -86,25 +87,23 @@ def _tag_recorder(
 
 
 class TestCollectLedgerUnit:
-    """单元面：直调 ``_collect``，interceptor 逐点注入。"""
+    """单元面：直调 ``_collect``，否决网注入致命异常。"""
 
     @pytest.mark.parametrize("exc_cls", [KeyboardInterrupt, SystemExit])
     def test_base_exception_ledgered_and_loop_continues(
         self, monkeypatch: pytest.MonkeyPatch, exc_cls: type[BaseException]
     ) -> None:
-        """首点（leftover_ph）抛致命 → 收 fatal；同 r 剩余点与次 r 照常跑完。"""
+        """首点（apply_veto）抛致命 → 收 fatal；同 r 剩余点与次 r 照常跑完。"""
         emitted: list[str] = []
         p = pl.XlatPipeline(
             pl.MockTranslator(), on_result=lambda r: emitted.append(r.chunk_id)
         )
-        boom = exc_cls("injected at leftover_ph")
+        boom = exc_cls("injected at apply_veto")
         calls: list[tuple[str, str]] = []
 
         monkeypatch.setattr(
-            pl, "_intercept_leftover_ph", _tag_recorder(calls, "leftover_ph", boom)
+            ledger_mod, "apply_veto", _tag_recorder(calls, "apply_veto", boom)
         )
-        monkeypatch.setattr(pl, "_intercept_ph_in_cs", _tag_recorder(calls, "ph_in_cs"))
-        monkeypatch.setattr(pl, "_intercept_bare_cs", _tag_recorder(calls, "bare_cs"))
 
         fatal = pl._FatalLedger()  # noqa: SLF001
         done_map: dict[str, pl.ChunkResult] = {}
@@ -114,12 +113,8 @@ class TestCollectLedgerUnit:
         assert list(fatal) == [boom, boom]  # 逐调用点独立收账：两 r 各记一笔
         assert set(done_map) == {"a", "b"}  # 结果入账先于账本调用，两 r 都在
         assert calls == [  # 调用点序与 r 循环双双不中断
-            ("leftover_ph", "a"),
-            ("ph_in_cs", "a"),
-            ("bare_cs", "a"),
-            ("leftover_ph", "b"),
-            ("ph_in_cs", "b"),
-            ("bare_cs", "b"),
+            ("apply_veto", "a"),
+            ("apply_veto", "b"),
         ]
         assert emitted == ["a", "b"]  # _emit 槽位（末点）也照常触达
 
@@ -200,15 +195,15 @@ class TestPrologueFatalLedger:
     """
 
     @pytest.mark.parametrize("exc_cls", [KeyboardInterrupt, SystemExit])
-    def test_route_placeholder_intercept_fatal(
+    def test_route_placeholder_veto_fatal(
         self, monkeypatch: pytest.MonkeyPatch, exc_cls: type[BaseException]
     ) -> None:
-        """placeholder-only 块走豁免臂——interceptor 点火 → 序章尾重抛原实例。"""
+        """placeholder-only 块走豁免臂——apply_veto 点火 → 序章尾重抛原实例。"""
         t = pl.MockTranslator()
         p = pl.XlatPipeline(t, config=pl.PipelineConfig(concurrency=1))
-        boom = exc_cls("injected at bare_cs prologue")
+        boom = exc_cls("injected at apply_veto prologue")
 
-        monkeypatch.setattr(pl, "_intercept_bare_cs", _raiser(boom))
+        monkeypatch.setattr(ledger_mod, "apply_veto", _raiser(boom))
         with pytest.raises(exc_cls) as ei:
             _run(p, [pl.ChunkIn("p1", "[[X_1]]", "para")])
         assert ei.value is boom
@@ -252,25 +247,23 @@ class TestPrologueFatalLedger:
         p = pl.XlatPipeline(t, config=pl.PipelineConfig(concurrency=1))
 
         monkeypatch.setattr(
-            pl, "_intercept_bare_cs", _raiser(ValueError("plain failure"))
+            ledger_mod, "apply_veto", _raiser(ValueError("plain failure"))
         )
         out = _run(p, [pl.ChunkIn("p1", "[[X_1]]", "para")])
         assert [r.translation for r in out] == ["[[X_1]]"]  # 直落盘透传
 
     def test_route_chunks_unit_ledger(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """单元面：豁免臂首点收账后余五点照常触达，done_map 入账不丢。"""
+        """单元面：豁免臂首点收账后余点照常触达，done_map 入账不丢。"""
         emitted: list[str] = []
         p = pl.XlatPipeline(
             pl.MockTranslator(), on_result=lambda r: emitted.append(r.chunk_id)
         )
-        boom = KeyboardInterrupt("injected at leftover_ph prologue")
+        boom = KeyboardInterrupt("injected at apply_veto prologue")
         calls: list[tuple[str, str]] = []
 
         monkeypatch.setattr(
-            pl, "_intercept_leftover_ph", _tag_recorder(calls, "leftover_ph", boom)
+            ledger_mod, "apply_veto", _tag_recorder(calls, "apply_veto", boom)
         )
-        monkeypatch.setattr(pl, "_intercept_ph_in_cs", _tag_recorder(calls, "ph_in_cs"))
-        monkeypatch.setattr(pl, "_intercept_bare_cs", _tag_recorder(calls, "bare_cs"))
 
         fatal = pl._FatalLedger()  # noqa: SLF001
         done_map: dict[str, pl.ChunkResult] = {}
@@ -281,15 +274,11 @@ class TestPrologueFatalLedger:
         assert set(done_map) == {"p1"}
         assert not pending
         assert not split_items
-        assert calls == [
-            ("leftover_ph", "p1"),
-            ("ph_in_cs", "p1"),
-            ("bare_cs", "p1"),
-        ]
+        assert calls == [("apply_veto", "p1")]
         assert emitted == ["p1"]  # auth_gate.record(真件) + _emit 末点照常
 
     def test_load_resumed_unit_ledger(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """单元面：``_load_resumed`` 逐记录四点收账——KI 记账不外泄。"""
+        """单元面：``_load_resumed`` 逐记录收账——KI 记账不外泄。"""
         recs = {
             cid: pl.ChunkRecord(
                 chunk_id=cid, source=f"src {cid}", translation=f"zh {cid}"
@@ -309,7 +298,7 @@ class TestPrologueFatalLedger:
             calls.append(r.chunk_id)
             raise boom
 
-        monkeypatch.setattr(pl, "_intercept_ph_in_cs", _boom)
+        monkeypatch.setattr(ledger_mod, "apply_veto", _boom)
         fatal = pl._FatalLedger()  # noqa: SLF001
         _completed, done_map = p._load_resumed(fatal)  # noqa: SLF001
         assert list(fatal) == [boom, boom]  # 两记录各记一笔，循环不中断
@@ -340,7 +329,7 @@ class TestPrologueFatalLedger:
         p = pl.XlatPipeline(t, state=stub)
         boom = exc_cls("injected at load_resumed run")
 
-        monkeypatch.setattr(pl, "_intercept_leftover_ph", _raiser(boom))
+        monkeypatch.setattr(ledger_mod, "apply_veto", _raiser(boom))
         with pytest.raises(exc_cls) as ei:
             _run(p, [_chunk("c0")])
         assert ei.value is boom

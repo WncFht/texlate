@@ -18,10 +18,10 @@ from texlate.core.nets import (
     residual_en_net,
 )
 from texlate.core.text import CJK_RX
-from texlate.validate.rules.report import Issue, Severity
+from texlate.xlat.validate.report import Issue, Severity
 
 if TYPE_CHECKING:
-    from texlate.validate.rules.lex import _Ctx
+    from texlate.xlat.validate.lex import _Ctx
 
 #: 长度比带（E24 token 代理口径）：剥占位符/cs 后 est_token 比出带 →
 #: error。char 级旧带 [0.25,2.5] 因 CJK 密度 241 假离群弃用；本带经

@@ -191,14 +191,14 @@ class _XlatOrch:
         completed, recs = self.state.load()
         # completed 只认 ok/partial：skipped/fault（三振回退原文、网关抖动 skip）
         # 在续跑里必须重试——否则一次瞬时失败会把该块永久冻结成英文原文。
-        # state.json 里 completed 仍记全部已尝试块（审计口径不变），过滤只在
+        # state.jsonl 里仍追加记录全部已尝试块（审计口径不变），过滤只在
         # 编排侧生效；重试结果经 record() 追加覆盖 done_map。
         done_map: dict[str, ChunkResult] = {}
         for cid, rec in recs.items():
             res = ChunkResult.from_record(rec)
             # warning 时代落盘的 ok 残留（zh 带源外占位符）→ 就地降 fault，
             # 不进 completed → 本轮重翻自愈；否则旧档会把字面 [[X_n]] 带进 splice。
-            self._ledger_intercepts(fatal, res)
+            self._ledger_veto(fatal, res)
             done_map[cid] = res
         completed = {
             cid

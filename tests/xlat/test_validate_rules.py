@@ -2,7 +2,7 @@
 
 from conftest import _issues, l0_sev
 
-from texlate.validate.rules import Severity, validate_pair
+from texlate.xlat.validate import Severity, validate_pair
 
 # ---------------------------------------------------------------- 干净对
 

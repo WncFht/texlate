@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from typer.models import TyperPath
 
+from texlate.arxiv.cache import default_cache_root
 from texlate.core.fs import (
-    cache_root,
     safe_is_dir,
     safe_is_file,
 )
@@ -26,7 +26,7 @@ app = typer.Typer(
 )
 
 
-_DEFAULT_CACHE = cache_root() / "src"
+_DEFAULT_CACHE = default_cache_root()
 
 #: 路径串控制字符（C0/C1——NUL 为代表）。
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")

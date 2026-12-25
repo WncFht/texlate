@@ -8,13 +8,13 @@ from typing import Any
 import pytest
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
-from texlate.validate.rules import CACHE_VETO_RULES, Severity, validate_pair
 from texlate.xlat import pipeline as pl
 from texlate.xlat import prompts
 from texlate.xlat.client import AuthError
 from texlate.xlat.glossary import Glossary, TermEntry
 from texlate.xlat.retry import SLOTS_MAX_ROUNDS
 from texlate.xlat.state import StateStore
+from texlate.xlat.validate import CACHE_VETO_RULES, Severity, validate_pair
 
 
 def fail_validate(_src: str, _zh: str) -> str:
@@ -545,12 +545,12 @@ class TestCachePoisonGuard:
         assert len(cache) == 1
 
 
-class TestInterceptRegistry:
-    """升格拦截网注册表钉：唯一枚举面 + 三消费形同表 + rules 否决规则双向钉。"""
+class TestVetoRegistry:
+    """升格否决网注册表钉：唯一枚举面 + 与 rules 否决规则双向钉 + 直连 pipeline。"""
 
     def test_registry_membership_pinned(self) -> None:
         """注册表成员集钉——加网/除网必过本钉，防静默漂移。"""
-        assert {n.name for n in pl._INTERCEPT_NETS} == {  # noqa: SLF001
+        assert {n.name for n in pl.VETO_NETS} == {
             "leftover_ph",
             "ph_in_cs",
             "bare_cs",
@@ -560,13 +560,7 @@ class TestInterceptRegistry:
 
     def test_mirror_rule_set_matches_cache_veto(self) -> None:
         """``mirror_rule`` 集 ≡ rules ``CACHE_VETO_RULES``——加网改镜像任一侧漏更即红。"""
-        assert {n.mirror_rule for n in pl._INTERCEPT_NETS} == CACHE_VETO_RULES  # noqa: SLF001
-
-    def test_every_net_has_apply_wrapper(self) -> None:
-        """``_intercept_<name>`` 包装函存在钉——消费形经词根晚绑定取件，
-        缺席即 ``_net_apply_fn`` KeyError 的静默漏网。"""
-        for net in pl._INTERCEPT_NETS:  # noqa: SLF001
-            assert callable(getattr(pl, f"_intercept_{net.name}"))
+        assert {n.mirror_rule for n in pl.VETO_NETS} == CACHE_VETO_RULES
 
     @pytest.mark.parametrize(
         ("net_name", "src", "zh"),
@@ -591,27 +585,29 @@ class TestInterceptRegistry:
     def test_net_detect_mirrors_rule(self, net_name: str, src: str, zh: str) -> None:
         """每网一对实证料：``net.detect`` 命中 ⇒ ``validate_pair`` 必报
         ``net.mirror_rule`` error——镜像关系语义钉而非仅名钉。"""
-        net = next(n for n in pl._INTERCEPT_NETS if n.name == net_name)  # noqa: SLF001
+        net = next(n for n in pl.VETO_NETS if n.name == net_name)
         assert net.detect(src, zh)
+        assert pl.has_veto(src, zh)
         rep = validate_pair(src, zh)
         assert any(
             i.rule == net.mirror_rule and i.severity is Severity.ERROR
             for i in rep.issues
         )
 
-    def test_retranslate_consumes_registry_late_binding(
+    def test_retranslate_calls_apply_veto_directly(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """裸形 apply 臂与账本形同表晚绑定——补丁模块属性后 ``retranslate_chunk``
-        仍触达，第 5 网不会在本臂漏挂。"""
+        """``retranslate_chunk`` 直调 ``xlat.validate.veto.apply_veto``。"""
+        import texlate.xlat.pipeline.single as single_mod  # noqa: PLC0415
+
         calls: list[str] = []
-        orig = pl._intercept_leftover_ph  # noqa: SLF001 -- 私有拦截网正是注入面
+        orig = single_mod.apply_veto
 
-        def _spy(r: pl.ChunkResult) -> None:
+        def _spy(r: pl.ChunkResult) -> bool:
             calls.append(r.chunk_id)
-            orig(r)
+            return orig(r)
 
-        monkeypatch.setattr(pl, "_intercept_leftover_ph", _spy)
+        monkeypatch.setattr(single_mod, "apply_veto", _spy)
         pipe = pl.XlatPipeline(translator=pl.MockTranslator())
         r = asyncio.run(
             pipe.retranslate_chunk(pl.ChunkIn("c", "plain src text", "para"), "err")

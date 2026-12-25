@@ -182,7 +182,7 @@ class ChunkRecord:
 
     @classmethod
     def from_dict(cls, r: dict[str, Any]) -> ChunkRecord:
-        """state.json ``results[]`` 一条 → ``ChunkRecord``（字段级容错解析的唯一入口）。
+        """``state.jsonl`` chunk 记录 dict → ``ChunkRecord``（字段级容错解析的唯一入口）。
 
         坏字段抛 ``KeyError``/``TypeError``/``ValueError``——调用方逐条隔离跳记。
         """
@@ -202,7 +202,7 @@ class ChunkRecord:
         )
 
     def as_dict(self) -> dict[str, Any]:
-        """→ state.json ``results[]`` 条目 dict（``record()`` 落盘形态的唯一出处）。"""
+        """→ ``state.jsonl`` chunk 记录 dict（``record()`` 落盘形态的唯一出处）。"""
         return {
             "chunk_id": self.chunk_id,
             "source": self.source,

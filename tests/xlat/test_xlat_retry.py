@@ -5,7 +5,6 @@ import asyncio
 import pytest
 
 from texlate.core.nets import residual_en_net
-from texlate.validate.rules import validate_pair
 from texlate.xlat import retry as rt
 from texlate.xlat.client import (
     AuthError,
@@ -13,6 +12,7 @@ from texlate.xlat.client import (
     EmptyContentError,
     RetryableHTTPError,
 )
+from texlate.xlat.validate import validate_pair
 
 
 def _policy(

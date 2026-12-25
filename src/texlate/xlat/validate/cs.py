@@ -23,11 +23,11 @@ from texlate.core.nets import (
     dangerous_cs_net,
     ph_in_cs_net,
 )
-from texlate.validate.rules.lex import _lex
-from texlate.validate.rules.report import Issue, Severity
+from texlate.xlat.validate.lex import _lex
+from texlate.xlat.validate.report import Issue, Severity
 
 if TYPE_CHECKING:
-    from texlate.validate.rules.lex import _Ctx
+    from texlate.xlat.validate.lex import _Ctx
 
 #: 非 ASCII 控制序列名 = 融合产物（`\ `+中文 → `\和`，未定义 cs 编译炸弹）。
 _NONASCII_RX: Final = re.compile(r"[^\x00-\x7f]")

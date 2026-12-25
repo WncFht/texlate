@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from texlate.core.models import ChunkIn
 from texlate.core.nets import JSON_FENCE_RX
@@ -28,51 +27,19 @@ from texlate.xlat.client import (
     ChatOptions,
     LengthTruncatedError,
 )
-from texlate.xlat.intercept import (
-    _INTERCEPT_NETS,
-    _intercept_bare_cs,
-    _intercept_dangerous_cs,
-    _intercept_leftover_ph,
-    _intercept_ph_in_cs,
-    _intercept_residual_en,
-    _interceptable,
-)
 from texlate.xlat.mock import MOCK_ZH, MockTranslator, _mock_translate_text
-from texlate.xlat.retry import (
-    RetryPolicy,
-    assess_answer,
-    bare_token_audit,
-    call_with_backoff,
-    translate_with_ladder,
-)
-from texlate.xlat.state import ChunkRecord, StateStore, segment_key
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from texlate.xlat.intercept import _InterceptNet
-
-log = logging.getLogger(__name__)
-
-
-def _net_apply_fn(net: _InterceptNet) -> Callable[[ChunkResult], None]:
-    """``net`` 的模块级 apply 包装函（``_intercept_<name>`` 词根约定）。"""
-    return globals()[f"_intercept_{net.name}"]
-
-
-# 以下子叶中 ``single`` / ``ledger`` 依赖 ``_net_apply_fn``，故在函数定义后再静态导入。
-from texlate.xlat.pipeline.batch import _merged_value_frags, _XlatBatch  # noqa: E402
-from texlate.xlat.pipeline.ledger import _FatalLedger, _XlatLedger  # noqa: E402
-from texlate.xlat.pipeline.materialize import _XlatMaterialize  # noqa: E402
-from texlate.xlat.pipeline.orch import WorkItem, XlatPipeline, _XlatOrch  # noqa: E402
-from texlate.xlat.pipeline.single import _slots_user_obj, _XlatSingle  # noqa: E402
-from texlate.xlat.pipeline.translator import (  # noqa: E402
+from texlate.xlat.pipeline.batch import _merged_value_frags, _XlatBatch
+from texlate.xlat.pipeline.ledger import _FatalLedger, _XlatLedger
+from texlate.xlat.pipeline.materialize import _XlatMaterialize
+from texlate.xlat.pipeline.orch import WorkItem, XlatPipeline, _XlatOrch
+from texlate.xlat.pipeline.single import _slots_user_obj, _XlatSingle
+from texlate.xlat.pipeline.translator import (
     _C0_RX,
     GatewayTranslator,
     Translator,
     _strip_json_fence,
 )
-from texlate.xlat.pipeline.types import (  # noqa: E402
+from texlate.xlat.pipeline.types import (
     DEFAULT_CONCURRENCY,
     LENGTH_RETRY_MAX_TOKENS,
     PAPER_CTX_MAX_CHARS,
@@ -82,6 +49,17 @@ from texlate.xlat.pipeline.types import (  # noqa: E402
     PipelineConfig,
     chunk_to_in,
 )
+from texlate.xlat.retry import (
+    RetryPolicy,
+    assess_answer,
+    bare_token_audit,
+    call_with_backoff,
+    translate_with_ladder,
+)
+from texlate.xlat.state import ChunkRecord, StateStore, segment_key
+from texlate.xlat.validate.veto import VETO_NETS, apply_veto, check_veto, has_veto
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "BATCH_MAX_CHARS",
@@ -97,8 +75,8 @@ __all__ = [
     "REASONING_MIN_MAX_TOKENS",
     "TRANSLATE_MAX_TOKENS",
     "TRANSLATE_TEMPERATURE",
+    "VETO_NETS",
     "_C0_RX",
-    "_INTERCEPT_NETS",
     "AuthGate",
     "AuthTrippedError",
     "ChatClient",
@@ -122,24 +100,20 @@ __all__ = [
     "_XlatMaterialize",
     "_XlatOrch",
     "_XlatSingle",
-    "_intercept_bare_cs",
-    "_intercept_dangerous_cs",
-    "_intercept_leftover_ph",
-    "_intercept_ph_in_cs",
-    "_intercept_residual_en",
-    "_interceptable",
     "_kind_of",
     "_merged_value_frags",
     "_mock_translate_text",
-    "_net_apply_fn",
     "_slots_user_obj",
     "_strip_json_fence",
+    "apply_veto",
     "assess_answer",
     "bare_token_audit",
     "batch_member_overhead",
     "call_with_backoff",
+    "check_veto",
     "chunk_to_in",
     "encode_batch_members",
+    "has_veto",
     "pack_batches",
     "parse_batch_response",
     "placeholders",

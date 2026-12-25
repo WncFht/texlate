@@ -230,8 +230,8 @@ def _selfcheck() -> None:
     import tempfile  # noqa: PLC0415
 
     from texlate.latex.api import parse_file  # noqa: PLC0415
-    from texlate.validate.rules import validate_pair  # noqa: PLC0415
     from texlate.xlat.pipeline import XlatPipeline, chunk_to_in  # noqa: PLC0415
+    from texlate.xlat.validate import validate_pair  # noqa: PLC0415
 
     # 破坏决策 = f(段内容哈希) 确定性——60 段 ~30% 命中，无随机源
     paras = "\n\n".join(

@@ -43,12 +43,12 @@ from texlate.server.worker.translate.envjudge import _TranslateEnvJudge
 from texlate.server.worker.translate.glossary import _TranslateGlossary
 from texlate.server.worker.translate.usage import _TranslateUsage
 from texlate.server.worker.translate.xlator import _TranslateXlator
-from texlate.validate.rules import pair_feedback
 from texlate.xlat.pipeline import (
     ChunkIn,
     PipelineConfig,
     XlatPipeline,
 )
+from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from texlate.server.events import EventBus

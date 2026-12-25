@@ -19,10 +19,10 @@ from texlate.core.nets import (
     PH_FUZZY_RX,
     lev_capped,
 )
-from texlate.validate.rules.report import Issue, Severity
+from texlate.xlat.validate.report import Issue, Severity
 
 if TYPE_CHECKING:
-    from texlate.validate.rules.lex import _Ctx
+    from texlate.xlat.validate.lex import _Ctx
 
 #: 从模糊候选里剥出核心 token（去括号/空白），供 lev 配对。
 _PH_CORE_RX: Final = re.compile(r"[A-Za-z0-9_]+")

@@ -40,8 +40,8 @@ if TYPE_CHECKING:
     from texlate.latex.mouth import Tok
     from texlate.server.store import Store
     from texlate.server.worker import TaskCtx
-    from texlate.validate.rules import RulesReport
     from texlate.xlat.pipeline import ChunkIn, ChunkResult
+    from texlate.xlat.validate import RulesReport
 
 #: BYOK/行为相关 env——测试必须拿到确定性无凭证环境。
 #: ``TEXLATE_`` 前缀由 ``clean_env`` 全扫覆盖（新行为旗标自动免疫）；

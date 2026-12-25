@@ -54,7 +54,6 @@ if TYPE_CHECKING:
         chunk_error_code,
         opt_bool,
     )
-    from texlate.validate.rules import pair_feedback
     from texlate.xlat.client import (
         DEFAULT_MODEL,
         AuthError,
@@ -75,6 +74,7 @@ if TYPE_CHECKING:
         XlatPipeline,
     )
     from texlate.xlat.prompts import PROMPT_VERSION
+    from texlate.xlat.validate import pair_feedback
 
 log = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ _TEXLATE_EXPORTS = {
     "env_flag": "texlate.core.config",
     "env_judge_all": "texlate.repair",
     "opt_bool": "texlate.server.worker._common",
-    "pair_feedback": "texlate.validate.rules",
+    "pair_feedback": "texlate.xlat.validate",
     "resolve_glossary_path": "texlate.repair",
     "translator_mode": "texlate.core.config",
     "unknown_env_of": "texlate.repair",

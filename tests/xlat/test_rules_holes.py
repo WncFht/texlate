@@ -18,7 +18,7 @@
 import pytest
 from conftest import _issues
 
-from texlate.validate.rules import RulesReport, Severity, validate_pair
+from texlate.xlat.validate import RulesReport, Severity, validate_pair
 
 
 def _comment_ph_issues(rep: RulesReport) -> list:

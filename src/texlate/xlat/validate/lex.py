@@ -18,7 +18,7 @@ from texlate.core.nets import prose_text as _prose
 from texlate.core.texscan import mask_comments
 
 if TYPE_CHECKING:
-    from texlate.validate.rules.report import Issue
+    from texlate.xlat.validate.report import Issue
 
 
 def _lex(s: str) -> list[tuple[str, str, int]]:

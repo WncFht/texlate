@@ -3,8 +3,6 @@ r"""取源编排：HEAD → 缓存命中/重验证 → GET → sniff → unpack 
 ``fetch.py`` 是线缆层（``Fetcher``/HEAD/GET/退避/id 归一/``_body_result``）；
 本叶是 ``acquire_source`` 的 phase 编排——``_head_phase``/``_get_phase``/
 ``_commit_phase``/``_offline_phase`` 与缓存命中终态映射。
-``fetch.acquire_source`` 经模块 ``__getattr__`` 惰性回指本叶——
-``from texlate.arxiv.fetch import acquire_source`` 引用面不变。
 
 规格：docs/spec/arxiv-source.md 状态机（失败终态对齐 ``AcquireStatus``）。
 """
@@ -12,7 +10,6 @@ r"""取源编排：HEAD → 缓存命中/重验证 → GET → sniff → unpack 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from dataclasses import dataclass, replace
 from typing import Final
@@ -42,6 +39,7 @@ from texlate.arxiv.unpack import (
     write_manifest,
 )
 from texlate.core.config import utc_now
+from texlate.core.fs import atomic_json
 
 log = logging.getLogger(__name__)
 
@@ -276,11 +274,7 @@ def _commit_phase(
         "locate": _locate_meta(loc_res),
     }
     try:
-        (staging / "meta.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8",
-            newline="",
-        )
+        atomic_json(staging / "meta.json", meta)
         entry = cache.commit(staging, ids.base, ids.ver)
     except (OSError, KeyError, TypeError, ValueError, CacheError) as e:
         SourceCache.cleanup(staging)

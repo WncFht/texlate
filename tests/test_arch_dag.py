@@ -32,12 +32,24 @@ L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
     ),
     "latex": frozenset({"arxiv", "xlat", "compile", "export", "server", "cli"}),
     "arxiv": frozenset({"latex", "xlat", "compile", "export", "server", "cli"}),
-    "export": frozenset({"arxiv", "latex", "compile", "server", "cli"}),
+    "export": frozenset(
+        {
+            "arxiv",
+            "latex",
+            "compile",
+            "repair",
+            "pipecore",
+            "e2e",
+            "validate",
+            "server",
+            "cli",
+        }
+    ),
     "xlat": frozenset({"arxiv", "compile", "export", "server", "cli"}),
 }
 
 #: 常青无 ``def __getattr__`` 范围（目录整树 + 单文件）。
-NO_GETATTR_DIRS: Final = ("core", "arxiv", "latex", "xlat", "cli")
+NO_GETATTR_DIRS: Final = ("core", "arxiv", "latex", "xlat", "export", "cli")
 NO_GETATTR_FILES: Final = (
     "server/__init__.py",
     "server/store/__init__.py",
@@ -47,6 +59,8 @@ NO_GETATTR_FILES: Final = (
 #: 必须永久不存在的历史文件/目录（相对 ``src/texlate/``）。
 FORBIDDEN_PATHS: Final = (
     "compile/patchseams.py",
+    "validate/rules",
+    "xlat/intercept.py",
     "textutil",
     "chunk.py",
     "redlines.py",
