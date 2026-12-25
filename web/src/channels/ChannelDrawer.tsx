@@ -160,19 +160,18 @@ export default function ChannelDrawer(props: {
     const exportModels = async () => {
         const d = props.draft;
         if (!d) return;
-        const lines = d.models
+        const rows = d.models
             .filter((m) => m.model.trim())
             .map((m) =>
                 m.redirect_model.trim()
                     ? `${m.model.trim()},${m.redirect_model.trim()}`
                     : m.model.trim(),
-            )
-            .join("\n");
+            );
+        if (!rows.length) return;
+        const lines = rows.join("\n");
         try {
             await navigator.clipboard.writeText(lines);
-            props.onMessage(
-                fmt(ep().exported, { n: lines.split("\n").length }),
-            );
+            props.onMessage(fmt(ep().exported, { n: rows.length }));
         } catch {
             const ta = document.createElement("textarea");
             ta.value = lines;
@@ -180,10 +179,7 @@ export default function ChannelDrawer(props: {
             ta.select();
             const copied = document.execCommand("copy");
             ta.remove();
-            if (copied)
-                props.onMessage(
-                    fmt(ep().exported, { n: lines.split("\n").length }),
-                );
+            if (copied) props.onMessage(fmt(ep().exported, { n: rows.length }));
             else props.onMessage(ep().exportFail, true);
         }
     };

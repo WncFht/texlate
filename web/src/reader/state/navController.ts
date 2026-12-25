@@ -43,6 +43,14 @@ export function createNavController(store: ReaderStore) {
     let guideReturn: { from: DocId; pos: Pos } | null = null;
 
     const pendingMirror = new Map<DocId, { dest: unknown; pair: number }>();
+    const mirrorTimers = new Map<DocId, number>();
+    const clearMirrorTimer = (side: DocId) => {
+        const id = mirrorTimers.get(side);
+        if (id != null) {
+            window.clearTimeout(id);
+            mirrorTimers.delete(side);
+        }
+    };
     const navStacks: Record<DocId, NavStack> = {
         original: new NavStack(),
         translated: new NavStack(),
@@ -57,6 +65,7 @@ export function createNavController(store: ReaderStore) {
         return j;
     };
     const consumePendingMirror = (side: DocId) => {
+        clearMirrorTimer(side);
         const pd = pendingMirror.get(side);
         if (pd !== undefined) pendingMirror.delete(side);
         return pd;
@@ -204,6 +213,7 @@ export function createNavController(store: ReaderStore) {
                 r = null;
             }
             if (r) {
+                clearMirrorTimer(dstSide);
                 pendingMirror.delete(dstSide);
                 if (!samePos(r.pre, r.post)) {
                     navStacks[dstSide].recordJump(r.pre, r.post, pair);
@@ -213,13 +223,18 @@ export function createNavController(store: ReaderStore) {
                 return;
             }
             if (store.mode() === "split" && tries > 0) {
+                clearMirrorTimer(dstSide);
                 const item = { dest, pair };
                 pendingMirror.set(dstSide, item);
-                window.setTimeout(() => {
+                const timer = window.setTimeout(() => {
+                    if (mirrorTimers.get(dstSide) === timer) {
+                        mirrorTimers.delete(dstSide);
+                    }
                     if (pendingMirror.get(dstSide) !== item) return;
                     pendingMirror.delete(dstSide);
                     mirrorTo(dstSide, dest, tries - 1, pair);
                 }, 1200);
+                mirrorTimers.set(dstSide, timer);
             }
         })();
     };
@@ -434,6 +449,9 @@ export function createNavController(store: ReaderStore) {
     onCleanup(() => {
         engine?.dispose();
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
+        for (const id of mirrorTimers.values()) window.clearTimeout(id);
+        mirrorTimers.clear();
+        pendingMirror.clear();
         flushSave();
     });
 

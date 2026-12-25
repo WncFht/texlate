@@ -91,7 +91,7 @@ describe("createHomeOptions —— collectOptions/byok/uploadFields", () => {
         o.setOptLang("zh-TW");
         o.setOptConcurrency("99");
         o.setOptGuidance("on");
-        o.setOptEngine("tectonic");
+        o.setOptEngine("hjfy-pdflatex");
         o.setOptPrefer("fresh");
         o.setOptSource("html");
         o.setOptShare("on");
@@ -102,7 +102,7 @@ describe("createHomeOptions —— collectOptions/byok/uploadFields", () => {
             options: {
                 context_guidance: true,
                 concurrency: 16,
-                engine: "tectonic",
+                engine: "hjfy-pdflatex",
                 prefer: "fresh",
                 source: "html",
                 share_pack: true,

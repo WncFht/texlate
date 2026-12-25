@@ -269,11 +269,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                 onRetranslate={(seq) =>
                                     store.retranslateChunk(seq)
                                 }
-                                retxPending={
-                                    store.retxTick() >= 0
-                                        ? store.retxPending
-                                        : store.retxPending
-                                }
+                                isRetxPending={store.isRetxPending}
                                 active={store.active() === side}
                                 onReady={(h) => paneReady(side, h)}
                                 onDispose={(h) => paneDisposed(side, h)}

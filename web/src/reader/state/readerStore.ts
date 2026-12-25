@@ -17,15 +17,12 @@ import {
     apiErrText,
     errText,
     isTerminal,
-    landingHash,
     REQUEST_TIMEOUT_MS,
     type DualJson,
     type FileKind,
     type FileManifest,
     type ReaderInfo,
-    type SharePackResponse,
     type TaskSnapshot,
-    type TaskStatus,
 } from "../../api/client";
 import { keptRefs } from "../../stores/keptRefs";
 import { settingsStore } from "../../stores/settings";
@@ -48,160 +45,22 @@ import type { HtmlPaneHandle } from "../panes/HtmlPane";
 import type { DomPaneHandle } from "../panes/DomPane";
 import type { DownloadItem, Mode } from "../chrome/Toolbar";
 import type { HitCtx } from "../cmd/hitctx";
+import {
+    createHtmlFallback,
+    createSharePack,
+    createTaskRetry,
+    pollChunkRetranslate,
+    type RetryError,
+    type ShareError,
+} from "./terminalActions";
 
-// ---------- 终态任务编排工厂（纯 TS 无 JSX，Node 环境可直测） ----------
-
-export interface RetryError {
-    status: number;
-    code?: string;
-    message: string;
-}
-
-export interface ShareError {
-    code?: string;
-    message: string;
-}
-
-export function createTaskRetry(deps: {
-    taskId(): string;
-    nav(to: string): void;
-    onAccepted(status: TaskStatus): void;
-}) {
-    const [retrying, setRetrying] = createSignal(false);
-    const [retryError, setRetryError] = createSignal<RetryError | null>(null);
-    const [authKey, setAuthKey] = createSignal("");
-
-    const run = async () => {
-        if (retrying()) return;
-        setRetrying(true);
-        setRetryError(null);
-        const taskId = deps.taskId();
-        try {
-            const res = await api.retry(
-                taskId,
-                undefined,
-                authKey() ? { apiKey: authKey() } : undefined,
-            );
-            if (res.task_id !== taskId) {
-                deps.nav(`#/reader/${res.task_id}`);
-                return;
-            }
-            batch(() => {
-                taskStore.resetLive(taskId, { pin: true });
-                taskStore.patch(taskId, {
-                    status: res.status,
-                    stage: undefined,
-                    message: undefined,
-                    error: null,
-                    progress: 0,
-                });
-                deps.onAccepted(res.status);
-            });
-            setAuthKey("");
-        } catch (e) {
-            const ae = e instanceof ApiError ? e : null;
-            setRetryError({
-                status: ae?.status ?? 0,
-                code: ae?.code,
-                message: apiErrText(e),
-            });
-        } finally {
-            setRetrying(false);
-        }
-    };
-
-    return { retrying, retryError, authKey, setAuthKey, run };
-}
-
-const HTML_FALLBACK_CODES: ReadonlySet<string> = new Set([
-    "arxiv_fetch",
-    "no_latex_source",
-    "pdf_wrapper",
-]);
-
-export function createHtmlFallback(deps: {
-    task(): TaskSnapshot | null;
-    nav(to: string): void;
-}) {
-    const [htmlBusy, setHtmlBusy] = createSignal(false);
-    const [htmlErr, setHtmlErr] = createSignal("");
-
-    const can = () => {
-        const s = deps.task();
-        return (
-            s?.kind === "arxiv" &&
-            !!s.arxiv_id &&
-            HTML_FALLBACK_CODES.has(s.error?.code ?? "")
-        );
-    };
-
-    const run = async () => {
-        const s = deps.task();
-        if (!s?.arxiv_id || htmlBusy()) return;
-        setHtmlBusy(true);
-        setHtmlErr("");
-        try {
-            const options: Record<string, unknown> = { ...(s.options ?? {}) };
-            delete options.idempotency_key;
-            options.source = "html";
-            const res = await api.translate(s.arxiv_id, {
-                model: s.model,
-                target_lang: s.target_lang,
-                glossary: s.glossary,
-                options,
-            });
-            deps.nav(landingHash(res));
-        } catch (e) {
-            setHtmlErr(apiErrText(e));
-        } finally {
-            setHtmlBusy(false);
-        }
-    };
-
-    return { htmlBusy, htmlErr, can, run };
-}
-
-const SHARE_ERR_TEXT: Record<string, string> = {
-    share_pack_rejected: t.reader.shareErrRejected,
-    share_pack_artifacts: t.reader.shareErrArtifacts,
-    share_pack_failed: t.reader.shareErrFailed,
+export {
+    createHtmlFallback,
+    createSharePack,
+    createTaskRetry,
+    type RetryError,
+    type ShareError,
 };
-
-const shareErrText = (ae: ApiError | null, e: unknown) => {
-    const detail = ae?.detail ?? errText(e);
-    const mapped =
-        ae?.status === 409
-            ? t.reader.shareErrState
-            : SHARE_ERR_TEXT[ae?.code ?? ""];
-    return mapped ? (detail ? `${mapped}（${detail}）` : mapped) : detail;
-};
-
-export function createSharePack(taskId: () => string) {
-    const [busy, setBusy] = createSignal(false);
-    const [result, setResult] = createSignal<SharePackResponse | null>(null);
-    const [error, setError] = createSignal<ShareError | null>(null);
-
-    const pack = async () => {
-        if (busy() || result()) return;
-        setBusy(true);
-        setError(null);
-        try {
-            setResult(await api.sharePack(taskId()));
-        } catch (e) {
-            const ae = e instanceof ApiError ? e : null;
-            setError({ code: ae?.code, message: shareErrText(ae, e) });
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const reset = () => {
-        setResult(null);
-        setError(null);
-    };
-
-    return { busy, result, error, pack, reset };
-}
 
 /** 三种窗格上报的 handle 联合 */
 export type AnyHandle = PaneHandle | HtmlPaneHandle | DomPaneHandle;
@@ -435,34 +294,31 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     // ---------- P0 #4 Store 托管单段重译（try/finally + 原子 patch + PDF 版本刷新） ----------
     const retxPending = new Set<number>();
     const [retxTick, setRetxTick] = createSignal(0);
+    const isRetxPending = (seq: number): boolean => {
+        retxTick();
+        return retxPending.has(seq);
+    };
 
     const retranslateChunk = async (seq: number): Promise<void> => {
         if (retxPending.has(seq)) return;
         const id = taskId();
         const prevRow = dual()?.chunks?.find((c) => c.seq === seq);
-        const prevZh = prevRow?.zh ?? "";
-        const prevStatus = prevRow?.status;
         retxPending.add(seq);
         setRetxTick((n) => n + 1);
         try {
-            await api.retranslateChunk(id, seq);
-            let updated: { zh?: string; status?: string } | null = null;
-            for (let i = 0; i < RETX_MAX_POLLS && alive; i++) {
-                await new Promise((r) => window.setTimeout(r, RETX_POLL_MS));
-                if (!alive) return;
-                const page = await api
-                    .taskChunksSeqs(id, [seq])
-                    .catch(() => null);
-                const row = page?.chunks?.find((c) => c.seq === seq);
-                if (!row) continue;
-                const changed =
-                    (row.zh ?? "") !== prevZh ||
-                    (row.status === "ok" && prevStatus !== "ok");
-                if (changed) {
-                    updated = row;
-                    break;
-                }
-            }
+            const updated = await pollChunkRetranslate({
+                taskId: id,
+                seq,
+                prevZh: prevRow?.zh ?? "",
+                prevStatus: prevRow?.status,
+                pollMs: RETX_POLL_MS,
+                maxPolls: RETX_MAX_POLLS,
+                alive: () => alive,
+                fetchRow: async () => {
+                    const page = await api.taskChunksSeqs(id, [seq]);
+                    return page.chunks?.find((c) => c.seq === seq);
+                },
+            });
             if (!alive) return;
             if (updated) {
                 setDual((cur) => {
@@ -473,8 +329,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                             c.seq === seq
                                 ? {
                                       ...c,
-                                      zh: updated!.zh ?? c.zh,
-                                      status: updated!.status ?? c.status,
+                                      zh: updated.zh ?? c.zh,
+                                      status: updated.status ?? c.status,
                                   }
                                 : c,
                         ),
@@ -778,7 +634,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         retry,
         html,
         retxPending,
-        retxTick,
+        isRetxPending,
         retranslateChunk,
         title,
         view,

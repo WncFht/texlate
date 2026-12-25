@@ -4,10 +4,7 @@
 
 import type { components } from "./schema.gen";
 import {
-    ENGINE_NAMES,
-    ERROR_CODES,
     KIND_URL,
-    PROBE_VERDICTS,
     REASONING_EFFORTS,
     STAGES,
     TARGET_LANGS,
@@ -41,16 +38,15 @@ type DeepNoNull<T> = unknown extends T
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type TaskStage = (typeof STAGES)[number];
-export type TaskKind = (typeof TASK_KINDS)[number] | string;
-export type ErrorCode = (typeof ERROR_CODES)[number] | string;
-export type EngineName = (typeof ENGINE_NAMES)[number];
-export type TargetLang = (typeof TARGET_LANGS)[number];
+export type TaskKind = (typeof TASK_KINDS)[number] | (string & {});
 export type ReasoningEffort = "" | (typeof REASONING_EFFORTS)[number];
+
+type TargetLang = (typeof TARGET_LANGS)[number];
+type ChunkStatus = S["ChunkEventItem"]["status"] | (string & {});
 
 export type TaskCounters = S["TaskCounters"];
 export type TaskError = DeepNoNull<S["TaskError"]>;
 export type TaskUsage = S["TaskUsage"];
-export type TaskListItem = S["TaskListItem"];
 
 export type TaskSnapshot = Omit<
     DeepNoNull<S["TaskSnapshot"]>,
@@ -68,7 +64,6 @@ export type TaskSnapshot = Omit<
 // ---------- 10-event SSE 帧（与 schema.gen.ts TaskEventFrame 严格对齐） ----------
 export type TaskEventFrame = S["TaskEventFrame"];
 export type StageEvent = S["StageEventData"];
-export type ChunkStatus = S["ChunkEventItem"]["status"] | string;
 export type ChunkItem = Omit<DeepNoNull<S["ChunkEventItem"]>, "status"> & {
     status: ChunkStatus;
 };
@@ -82,7 +77,6 @@ export type DoneStats = S["DoneStats"];
 export type DoneEvent = S["DoneEventData"];
 export type ResyncEvent = S["ResyncEventData"];
 export type FixloopRound = DeepNoNull<S["FixloopRound"]>;
-export type FixloopCell = DeepNoNull<S["FixloopCell"]>;
 export type FixloopEvent = DeepNoNull<S["FixloopEventData"]> & {
     rounds?: FixloopRound[];
     verdict?: string;
@@ -90,10 +84,11 @@ export type FixloopEvent = DeepNoNull<S["FixloopEventData"]> & {
 };
 export type LogfixEvent = DeepNoNull<S["LogfixEventData"]>;
 
-export interface TranslateOptions {
-    model?: string;
-    target_lang?: string;
-    glossary?: string;
+export type TranslateOptions = Omit<
+    DeepNoNull<S["TranslateRequest"]>,
+    "target_lang" | "options"
+> & {
+    target_lang?: TargetLang | (string & {});
     options?: {
         context_guidance?: boolean;
         concurrency?: number;
@@ -108,7 +103,7 @@ export interface TranslateOptions {
         };
         [key: string]: unknown;
     };
-}
+};
 
 export interface ByokHeaders {
     apiKey?: string;
@@ -126,7 +121,6 @@ export type LatexCutResponse = S["LatexCutResponse"];
 
 export type FileKind = (typeof KIND_URL)[keyof typeof KIND_URL];
 export const DB_TO_URL_KIND: Record<string, FileKind> = KIND_URL;
-export type FileEntry = S["FileEntry"];
 export type FileManifest = S["FileManifestResponse"];
 
 // ---------- Reader & Dual ----------
@@ -135,15 +129,12 @@ export type RegionCoord = S["RegionCoord"];
 export type AlignmentPair = DeepNoNull<S["AlignmentPair"]>;
 export type AlignmentRegion = DeepNoNull<S["AlignmentRegion"]>;
 export type Alignment = DeepNoNull<S["Alignment"]>;
-export type ReaderDoc = S["ReaderDoc"];
-export type ReaderViewKind = S["ReaderInfoResponse"]["view"];
 export type ReadingState = DeepNoNull<S["ReadingState"]>;
-export type ReaderKeep = ReadingState;
 export type ReaderInfo = Omit<
     DeepNoNull<S["ReaderInfoResponse"]>,
     "view" | "alignment" | "reading"
 > & {
-    view?: ReaderViewKind;
+    view?: S["ReaderInfoResponse"]["view"];
     alignment?: Alignment;
     reading?: ReadingState | null;
 };
@@ -161,11 +152,8 @@ export type TaskChunksPage = Omit<S["TaskChunksPage"], "chunks"> & {
 // ---------- Settings & Channels ----------
 export type Settings = Partial<DeepNoNull<S["SettingsResponse"]>> &
     S["SettingsPutRequest"];
-export type ProbeVerdict = (typeof PROBE_VERDICTS)[number] | string;
 export type ProbeModelReport = S["ModelProbeResult"];
-export type ProbeReport = Omit<S["ProbeReport"], "stage1"> & {
-    stage1?: { verdict: ProbeVerdict; models?: string[]; detail?: string };
-};
+export type ProbeReport = DeepNoNull<S["ProbeReport"]>;
 export type ChannelModel = Omit<
     S["ModelEntry"],
     "redirect_model" | "enabled" | "max_concurrency" | "reasoning_effort"
@@ -202,8 +190,8 @@ export type ChannelProbeReq =
       });
 
 // ---------- Health（local vs server 形态判别） ----------
-export type LocalHealthResponse = S["LocalHealthResponse"];
-export type ServerHealthResponse = S["ServerHealthResponse"];
+type LocalHealthResponse = S["LocalHealthResponse"];
+type ServerHealthResponse = S["ServerHealthResponse"];
 export type Health = LocalHealthResponse | ServerHealthResponse;
 
 export function isLocalHealth(
@@ -234,13 +222,10 @@ export type DiscoverFeed = OmitKnown<
     papers?: DiscoverPaper[];
 };
 export type DiscoverHit = DeepNoNull<S["DiscoverHit"]>;
-export type AxSummary = OmitKnown<
-    DeepNoNull<S["AxSummary"]>,
-    "feedDescription"
-> & {
+type AxSummary = OmitKnown<DeepNoNull<S["AxSummary"]>, "feedDescription"> & {
     feedDescription?: string | null;
 };
-export type AxCitation = DeepNoNull<S["AxCitation"]>;
+type AxCitation = DeepNoNull<S["AxCitation"]>;
 export type AxOverview = Omit<
     S["DiscoverOverviewResponse"],
     "overview" | "summary" | "citations" | "lang" | "arxiv_id" | "alphaxiv_url"
@@ -254,14 +239,9 @@ export type AxOverview = Omit<
 };
 export type RefLookupItem = DeepNoNull<S["RefLookupItem"]>;
 export type RefMeta = DeepNoNull<S["RefMeta"]>;
-export type RefsLookupResponse = {
-    meta: Record<string, RefMeta>;
-    degraded?: boolean;
-};
+export type RefsLookupResponse = DeepNoNull<S["RefsLookupResponse"]>;
 export type KeptRef = DeepNoNull<S["KeptRef"]>;
-export type KeptRefsResponse = {
-    kept: Record<string, KeptRef>;
-};
+export type KeptRefsResponse = DeepNoNull<S["KeptRefsResponse"]>;
 
 // ---------- 客户端错误与状态守卫 ----------
 export class ApiError extends Error {

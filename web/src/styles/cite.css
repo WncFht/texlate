@@ -293,10 +293,6 @@
     color: inherit;
 }
 
-.refs-id-none {
-    color: var(--ink-3);
-}
-
 /* ---- 跨任务返回浮钮 ---- */
 
 .from-task-btn {

@@ -293,8 +293,8 @@ export default function PdfPane(props: PdfPaneProps) {
         });
     });
 
-    // 纸面色板变化 → applyTheme（切回 "none" 时自动 detach Blender）
-    let prevPaletteKey = "";
+    // 纸面色板变化 → applyTheme（切回 "none" 时自动 detach Blender；首挂已按当前色板渲染，跳过冗余 2× 重绘）
+    let prevPaletteKey: string | null = null;
     createEffect(() => {
         const s = session();
         if (!s || !s.loaded()) return;
@@ -302,6 +302,10 @@ export default function PdfPane(props: PdfPaneProps) {
         const key = th
             ? `${th.background}|${th.foreground}|${!!th.invertImages}`
             : "";
+        if (prevPaletteKey === null) {
+            prevPaletteKey = key;
+            return;
+        }
         if (key === prevPaletteKey) return;
         prevPaletteKey = key;
         s.applyTheme();

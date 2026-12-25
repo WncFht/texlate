@@ -116,7 +116,7 @@ describe("FindBar", () => {
         });
     });
 
-    it("Escape → findbarclose+onClose，document 级监听吃不到（DocInfo 双关回归）", () => {
+    it("Escape 不由 FindBar 局部截断，放行交统一 EscStack 按优先级塌层", () => {
         const onClose = mount();
         const docSpy = vi.fn();
         document.addEventListener("keydown", docSpy);
@@ -130,9 +130,8 @@ describe("FindBar", () => {
         } finally {
             document.removeEventListener("keydown", docSpy);
         }
-        expect(bus.dispatch).toHaveBeenCalledWith("findbarclose", {});
-        expect(onClose).toHaveBeenCalledTimes(1);
-        expect(docSpy).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(docSpy).toHaveBeenCalledTimes(1);
     });
 
     it("✕ 关闭钮 → findbarclose+onClose", () => {

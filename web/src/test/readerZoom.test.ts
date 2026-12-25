@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Reader 缩放持久化落地回归：reading.zoom 恢复后必须应用到新挂载的
-// PdfPane handle——usePDFSlick 初值恒 page-width，不落 handle 就只有
+// PdfPane handle——pdfSession 初值恒 page-width，不落 handle 就只有
 // Toolbar select 显示变了。PdfPane/HtmlPane 桩掉（pdfjs 不进 jsdom）。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => {
             return h.el;
         };
     const pdfStub = stub({
-        slick: null,
+        session: null,
         numPages: () => 3,
         pageNumber: () => 1,
         setScaleValue: vi.fn(),

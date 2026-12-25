@@ -120,12 +120,6 @@
     background: var(--page-bg-color);
 }
 
-/* 缩略图占位是「页的替身」——落纸面本色而非下沉 chrome 面 */
-.thumb-ph {
-    display: block;
-    background: var(--page-bg-color);
-}
-
 .thumb-num {
     font-variant-numeric: tabular-nums;
 }

@@ -783,9 +783,3 @@
     gap: 2px;
     flex: none;
 }
-
-/* 删除确认主按钮染红 */
-.ch-danger {
-    background: var(--cinnabar-deep);
-    border-color: var(--cinnabar-deep);
-}

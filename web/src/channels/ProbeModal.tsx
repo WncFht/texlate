@@ -78,7 +78,7 @@ export default function ProbeModal(props: {
             if (!nextRows.length && r.stage1) {
                 nextRows.push({
                     name: "stage1",
-                    verdict: r.stage1.verdict,
+                    verdict: r.stage1.verdict ?? "unreachable",
                     detail: r.stage1.detail,
                 });
             }

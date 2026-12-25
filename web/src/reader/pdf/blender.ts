@@ -472,6 +472,16 @@ export class Blender {
         return new Color(fs).deltaE(this.background) <= 2.3;
     }
 
+    private pushBgRect(box: BBox) {
+        if (this.hasUnknownFill) return;
+        if (this.bgRects.length >= 512) {
+            this.bgRects.length = 0;
+            this.hasUnknownFill = true;
+            return;
+        }
+        this.bgRects.push(box);
+    }
+
     private recordBgRect(box: BBox) {
         // 尚无任何非底色块时，纯页面底色（白纸映射为 background）清屏不入 bgRects，
         // 避免纯正文页触发像素采样；一旦画过彩色底纹/图片，则保留后续覆盖记录。
@@ -481,7 +491,7 @@ export class Blender {
             this.isPageBgFill()
         )
             return;
-        this.bgRects.push(box);
+        this.pushBgRect(box);
     }
 
     private transformPt(x: number, y: number): { x: number; y: number } {
@@ -716,7 +726,7 @@ export class Blender {
                 g = 255;
                 b = 255;
             }
-            sum = (sum + 2126 * r + 7152 * g + 722 * b) >>> 0;
+            sum += 2126 * r + 7152 * g + 722 * b;
         }
         return Math.round(sum / (data.length >> 2) / 10000);
     }
@@ -789,7 +799,7 @@ export class Blender {
         }
 
         const box = this.rectBBox(dx, dy, dWidth, dHeight);
-        this.bgRects.push(box);
+        this.pushBgRect(box);
 
         const pageWidth = this.pageWidth || this.ctx.canvas.width;
         const pageHeight = this.pageHeight || this.ctx.canvas.height;

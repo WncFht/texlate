@@ -158,6 +158,18 @@ export function createPdfDestIndex(deps: {
                     }
                 ).getAnnotations?.({ intent: "display" });
                 if (aborted) return;
+
+                const tc = await (
+                    pg as PdfPageLike & {
+                        getTextContent?(o: {
+                            includeMarkedContent: boolean;
+                        }): Promise<{ items?: unknown[] }>;
+                    }
+                ).getTextContent?.({ includeMarkedContent: true });
+                if (aborted) return;
+
+                // 原子提交：annotations + seqPageMap + scannedPages 同帧落盘，
+                // 避免 getTextContent 抛错或中途 abort 后留半提交重复 destSites
                 const pview = (pg as unknown as { view?: number[] }).view;
                 const vw =
                     pview && pview.length >= 4 ? pview[2]! - pview[0]! : 0;
@@ -194,15 +206,6 @@ export function createPdfDestIndex(deps: {
                                 : undefined,
                     });
                 }
-
-                const tc = await (
-                    pg as PdfPageLike & {
-                        getTextContent?(o: {
-                            includeMarkedContent: boolean;
-                        }): Promise<{ items?: unknown[] }>;
-                    }
-                ).getTextContent?.({ includeMarkedContent: true });
-                if (aborted) return;
 
                 // P0 #5：单页多片段 /TLXC BDC 锚聚合——先收集本页每个 seq 的完整
                 // [min(begin), max(end)]，再与全局 seqPageMap 按 min(page) 合并
@@ -372,6 +375,8 @@ export function createPdfDestIndex(deps: {
 
     const abort = () => {
         aborted = true;
+        pageObjCache.clear();
+        resolvedSingle.clear();
     };
 
     return {

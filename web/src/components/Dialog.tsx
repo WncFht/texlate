@@ -30,6 +30,7 @@ function closeNative(el: HTMLDialogElement) {
 
 function DialogBody(props: Omit<DialogProps, "open">) {
     let dialogEl!: HTMLDialogElement;
+    let backdropDown = false;
     const prevFocus =
         typeof document !== "undefined"
             ? (document.activeElement as HTMLElement | null)
@@ -62,8 +63,13 @@ function DialogBody(props: Omit<DialogProps, "open">) {
                     e.preventDefault();
                     if (!props.busy) props.onClose();
                 }}
+                onPointerDown={(e) => {
+                    backdropDown = e.target === e.currentTarget;
+                }}
                 onClick={(e) => {
-                    if (e.target === e.currentTarget && !props.busy) {
+                    const allow = backdropDown && e.target === e.currentTarget;
+                    backdropDown = false;
+                    if (allow && !props.busy) {
                         props.onClose();
                     }
                 }}

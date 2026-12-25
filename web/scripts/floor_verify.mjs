@@ -16,8 +16,8 @@
 //   overflow  桌面 1280px 与移动端 375px 无横向溢出
 //
 // 用法（web/scripts/ 下）：
-//   npm run dev 起 mock（端口 5199），再 node scripts/floor_verify.mjs
-//   node scripts/floor_verify.mjs --reader              # + mock 种子 reader 腿
+//   先起后端（`uv run texlate web`）+ `npm run dev`（端口 5199），再 node scripts/floor_verify.mjs
+//   node scripts/floor_verify.mjs --reader t_xxx        # + reader 腿
 //   WEB_BASE=http://127.0.0.1:8765 node scripts/floor_verify.mjs --reader t_xxx
 //   PW_EXE 覆盖 chromium（默认探测 ~/.cache/ms-playwright/chromium-*/）。
 
@@ -62,7 +62,7 @@ const exempt = (url, status) =>
 
 // tokens 归属判定——var(--x) 无 fallback 引用且 --x 无定义时，若引用全部
 // 来自 vendored 样式表（data-vite-dev-id/href 含 node_modules/pdf_viewer），
-// 是上游主题钩子（pdfslick dist 不船 :root 块、宿主负责）→ WARN 豁免；
+// 是上游 pdfjs-dist 主题钩子（宿主负责按需覆写）→ WARN 豁免；
 // 只要有一处来自 app 样式 → FAIL（stray */ 吞 :root / clamp 缺空格丢声明）。
 const VENDOR_ORIGIN = /node_modules|pdf_viewer/;
 

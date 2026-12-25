@@ -22,7 +22,7 @@ import {
     type LatexCutResponse,
     type ProbeReport,
     type ReaderInfo,
-    type ReaderKeep,
+    type ReadingState,
     type RefLookupItem,
     type RefsLookupResponse,
     type Settings,
@@ -382,7 +382,7 @@ export const api = {
      */
     putPosition(
         taskId: string,
-        keep: ReaderKeep,
+        keep: ReadingState,
         opts?: { keepalive?: boolean },
     ) {
         return request<void>(`/task/${taskId}/reader/position`, {

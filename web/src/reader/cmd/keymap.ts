@@ -207,25 +207,17 @@ export function attachReaderKeys(
             done("ui:find");
             return;
         }
-        // 2. findbar 内 Esc（含 checkbox/按钮）
-        if (e.key === "Escape" && inFindbar(e.target)) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            hooks.close?.("find");
-            done("esc:find");
-            return;
-        }
-        // 3. IME 组合期
+        // 2. IME 组合期
         if (e.isComposing) {
             pass();
             return;
         }
-        // 4. 输入控件
-        if (inInput(e.target)) {
+        // 3. 输入控件（.findbar 内 Esc 放行入统一 EscStack，按 editor > cite > find 塌层）
+        if (inInput(e.target) && !(e.key === "Escape" && inFindbar(e.target))) {
             pass();
             return;
         }
-        // 5. Esc 层栈：一次恰好塌一层
+        // 4. Esc 层栈：一次恰好塌一层
         if (e.key === "Escape") {
             const col = stack.collapseTop();
             if (!col) {

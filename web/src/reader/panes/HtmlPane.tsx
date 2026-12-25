@@ -44,11 +44,12 @@ import {
     type UsagesSource,
 } from "../cite/usages";
 import UsagesCard from "../cards/UsagesCard";
+import { pollChunkRetranslate } from "../state/terminalActions";
 import { api, apiErrText, type DualChunk } from "../../api/client";
 import { t } from "../../i18n";
 
 const RETX_POLL_MS = 2000;
-const RETX_TIMEOUT_MS = 60_000;
+const RETX_MAX_POLLS = 30;
 const RETX_TOAST_MS = 4500;
 
 export interface HtmlPaneHandle extends ChunkPaneHandle {
@@ -72,8 +73,8 @@ interface Props {
     canRetranslate?: boolean;
     /** 宿主 readerStore.retranslateChunk(seq) —— 单段重译唯一主路 */
     onRetranslate?(seq: number): Promise<void> | void;
-    /** 在飞重译 seq 集（由 readerStore 持有，响应式刷新按钮禁用态） */
-    retxPending?: ReadonlySet<number>;
+    /** 宿主响应式 pending 查询器（由 readerStore.isRetxPending 注入） */
+    isRetxPending?(seq: number): boolean;
     active?: boolean;
     onReady?(h: HtmlPaneHandle): void;
     onDispose?(h: HtmlPaneHandle): void;
@@ -101,7 +102,7 @@ export default function HtmlPane(props: Props) {
 
     const isPending = (seq: number): boolean => {
         localTick();
-        return (props.retxPending?.has(seq) ?? false) || localPending.has(seq);
+        return (props.isRetxPending?.(seq) ?? false) || localPending.has(seq);
     };
 
     const handle = makeChunkPaneHandle({
@@ -299,43 +300,44 @@ export default function HtmlPane(props: Props) {
         geom.invalidate();
     };
 
-    /** 独立挂载时的轻量重译兜底（带 try/finally 防卸载泄漏） */
+    /** 独立挂载时的轻量重译兜底（复用 pollChunkRetranslate，零重复轮询逻辑） */
     const retranslateStandalone = async (seq: number) => {
         const taskId = props.taskId;
         if (!taskId || isPending(seq)) return;
         localPending.add(seq);
         setLocalTick((n) => n + 1);
         try {
-            await api.retranslateChunk(taskId, seq);
             const cur = props.chunks.find((c) => c.seq === seq);
             const before = renderedSnap.get(seq)?.zh ?? cur?.zh ?? "";
-            const deadline = Date.now() + RETX_TIMEOUT_MS;
-            while (!disposed && Date.now() < deadline) {
-                await new Promise((r) => window.setTimeout(r, RETX_POLL_MS));
-                if (disposed) return;
-                try {
-                    let row = (
+            const row = await pollChunkRetranslate({
+                taskId,
+                seq,
+                prevZh: before,
+                prevStatus: renderedSnap.get(seq)?.status ?? cur?.status,
+                pollMs: RETX_POLL_MS,
+                maxPolls: RETX_MAX_POLLS,
+                alive: () => !disposed,
+                fetchRow: async () => {
+                    const direct = (
                         await api.taskChunks(taskId, seq, 1)
                     ).chunks.find((r) => r.seq === seq);
-                    if (!row) {
-                        row = (
-                            await api.taskChunks(taskId, 0, CHUNK_WINDOW)
-                        ).chunks.find((r) => r.seq === seq);
-                    }
-                    if (row && row.zh !== before) {
-                        repaintChunk({
-                            ...(cur ?? { seq }),
-                            zh: row.zh,
-                            status: row.status,
-                        });
-                        showNote(t.live.retxDone);
-                        return;
-                    }
-                } catch {
-                    /* retry */
-                }
+                    if (direct) return direct;
+                    return (
+                        await api.taskChunks(taskId, 0, CHUNK_WINDOW)
+                    ).chunks.find((r) => r.seq === seq);
+                },
+            });
+            if (disposed) return;
+            if (row) {
+                repaintChunk({
+                    ...(cur ?? { seq }),
+                    zh: row.zh,
+                    status: row.status,
+                });
+                showNote(t.live.retxDone);
+            } else {
+                showNote(t.live.retxTimeout);
             }
-            if (!disposed) showNote(t.live.retxTimeout);
         } catch (e) {
             if (!disposed) showNote(`${t.live.retxFail}：${apiErrText(e)}`);
         } finally {
@@ -367,9 +369,8 @@ export default function HtmlPane(props: Props) {
         }
     });
 
-    // 同步按钮 pending 禁用态（宿主 retxPending 或 localPending）
+    // 同步按钮 pending 禁用态（宿主 isRetxPending 或 localPending）
     createEffect(() => {
-        const hostPending = props.retxPending;
         localTick();
         if (!ready() || disposed) return;
         for (const btn of bodyEl.querySelectorAll<HTMLButtonElement>(
@@ -378,7 +379,7 @@ export default function HtmlPane(props: Props) {
             const seq = Number(btn.dataset.retx);
             if (!Number.isInteger(seq)) continue;
             const busy =
-                (hostPending?.has(seq) ?? false) || localPending.has(seq);
+                (props.isRetxPending?.(seq) ?? false) || localPending.has(seq);
             btn.disabled = busy;
             btn.textContent = busy ? t.live.retranslating : t.live.retranslate;
         }

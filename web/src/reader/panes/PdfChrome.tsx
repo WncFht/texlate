@@ -49,7 +49,7 @@ function ThumbTile(props: {
     let canvasEl!: HTMLCanvasElement;
     let hostEl!: HTMLDivElement;
     const [visible, setVisible] = createSignal(false);
-    const [renderedKey, setRenderedKey] = createSignal("");
+    let renderedKey = "";
 
     onMount(() => {
         if (typeof IntersectionObserver !== "function") {
@@ -60,6 +60,7 @@ function ThumbTile(props: {
             (entries) => {
                 if (entries.some((e) => e.isIntersecting)) {
                     setVisible(true);
+                    io.disconnect();
                 }
             },
             { rootMargin: "200px 0px" },
@@ -74,7 +75,7 @@ function ThumbTile(props: {
         const epoch = props.session.themeEpoch();
         if (!doc) return;
         const key = `${props.pageNum}|${epoch}`;
-        if (renderedKey() === key) return;
+        if (renderedKey === key) return;
 
         let cancelled = false;
         let renderTask: { cancel(): void; promise: Promise<void> } | null =
@@ -99,7 +100,7 @@ function ThumbTile(props: {
                     viewport: vp,
                 });
                 return renderTask.promise.then(() => {
-                    if (!cancelled) setRenderedKey(key);
+                    if (!cancelled) renderedKey = key;
                 });
             })
             .catch(() => {
@@ -552,6 +553,10 @@ export function FindBar(props: {
     createEffect(() => {
         const now = props.open;
         if (now && !wasOpen && query()) emit();
+        else if (!now && wasOpen) {
+            setCount(null);
+            setState(null);
+        }
         wasOpen = now;
     });
 
@@ -559,10 +564,6 @@ export function FindBar(props: {
         if (e.key === "Enter") {
             e.preventDefault();
             emit("again", e.shiftKey);
-        } else if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            close();
         }
     };
 

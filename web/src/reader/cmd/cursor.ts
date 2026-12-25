@@ -7,6 +7,7 @@
 //     的 span.ens/zhs[data-sid] 零冲突！
 
 import { splitSentences, type SaSide } from "../align/sentseg";
+import { other, type DocId } from "../logic/alignment";
 
 export type SegSide = SaSide;
 
@@ -493,5 +494,109 @@ export function makeCursor(deps: CursorDeps): Cursor {
         enter,
         exit,
         dispose: () => doc.removeEventListener("keydown", onKey, cap),
+    };
+}
+
+// ---------------------------------------------------------------- 句游标宿主
+
+export interface CursorHostDeps {
+    bodyOf(side: DocId): HTMLElement | null;
+    paneOf(side: DocId): HTMLElement | undefined;
+    liveEl(): HTMLElement | null;
+    suppressed(): boolean;
+}
+
+export interface CursorHost {
+    wire(side: DocId): void;
+    unwire(side: DocId): void;
+    dispose(): void;
+}
+
+/** 管理双栏分句哨兵 + MutationObserver 防抖重切 + capture 句游标生命周期。 */
+export function createCursorHost(deps: CursorHostDeps): CursorHost {
+    const sents: Record<DocId, SentMark[]> = { original: [], translated: [] };
+    const cursors: Partial<Record<DocId, Cursor>> = {};
+    const segMOs = new Map<DocId, MutationObserver>();
+    const segTimers = new Map<DocId, number>();
+
+    const segSideOf = (side: DocId): SegSide =>
+        side === "translated" ? "zh" : "en";
+
+    const resegment = (side: DocId) => {
+        const body = deps.bodyOf(side);
+        if (!body) return;
+        for (const el of body.querySelectorAll(".sb")) el.remove();
+        const marks = segmentDoc(body, segSideOf(side));
+        sents[side].length = 0;
+        sents[side].push(...marks);
+    };
+
+    const ensureCursor = (side: DocId) => {
+        if (cursors[side] || !sents[side].length) return;
+        const pane = deps.paneOf(side);
+        const body = deps.bodyOf(side);
+        if (!pane || !body) return;
+        cursors[side] = makeCursor({
+            pane,
+            body,
+            sents: sents[side],
+            otherSents: sents[other(side)],
+            live: deps.liveEl(),
+            variant: "roving",
+            capture: true,
+            suppressed: deps.suppressed,
+        });
+    };
+
+    const dropCursor = (side: DocId) => {
+        cursors[side]?.dispose();
+        delete cursors[side];
+        sents[side].length = 0;
+    };
+
+    const rebuildCursor = (side: DocId) => {
+        const cur = cursors[side];
+        if (cur) {
+            if (cur.state.mode !== "idle") cur.exit(false);
+            cur.dispose();
+            delete cursors[side];
+        }
+        ensureCursor(side);
+    };
+
+    const wire = (side: DocId) => {
+        const body = deps.bodyOf(side);
+        if (!body) return;
+        resegment(side);
+        segMOs.get(side)?.disconnect();
+        const mo = new MutationObserver(() => {
+            window.clearTimeout(segTimers.get(side));
+            segTimers.set(
+                side,
+                window.setTimeout(() => {
+                    resegment(side);
+                    rebuildCursor(side);
+                }, 120),
+            );
+        });
+        mo.observe(body, { childList: true });
+        segMOs.set(side, mo);
+        ensureCursor(side);
+    };
+
+    const unwire = (side: DocId) => {
+        segMOs.get(side)?.disconnect();
+        segMOs.delete(side);
+        window.clearTimeout(segTimers.get(side));
+        segTimers.delete(side);
+        dropCursor(side);
+    };
+
+    return {
+        wire,
+        unwire,
+        dispose() {
+            for (const s of ["original", "translated"] as const) unwire(s);
+        },
     };
 }

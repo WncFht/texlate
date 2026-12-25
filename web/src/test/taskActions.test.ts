@@ -23,7 +23,7 @@ import { ApiError, type TaskSnapshot } from "../api/client";
 import {
     createHtmlFallback,
     createTaskRetry,
-} from "../reader/state/readerStore";
+} from "../reader/state/terminalActions";
 import { resetHomeMocks } from "./_homekit";
 import { snap as fakeSnap } from "./fakes";
 
@@ -61,7 +61,7 @@ beforeEach(() => {
 
 describe("createHtmlFallback.can()", () => {
     it("放行：arxiv kind + arxiv_id + 取源段错误码", () => {
-        for (const code of ["arxiv_fetch", "no_latex_source", "pdf_wrapper"]) {
+        for (const code of ["arxiv_fetch", "no_latex_source"]) {
             const a = createHtmlFallback({
                 task: () => snap({ error: { code, message: "x" } }),
                 nav: vi.fn(),

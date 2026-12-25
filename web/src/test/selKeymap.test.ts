@@ -316,9 +316,8 @@ const CELLS: Cell[] = [
     {
         ctx: "fbInputEd",
         key: "Escape",
-        P: "esc:find",
-        pdfjs: null,
-        closed: ["find"],
+        P: "esc:editor",
+        pdfjs: "unselect",
     },
     { ctx: "setInputEd", key: "Escape", P: "pass", pdfjs: "unselect" },
     { ctx: "setInputEd", key: "t", P: "pass", pdfjs: null },
@@ -437,11 +436,14 @@ describe("STACKS — Esc 层叠剧本（每 Esc 恰塌一层）", () => {
             ["cite"],
         ]);
     });
-    it("editor+find(focus fb) → [[find],[editor]]（findbar Esc 先行）", () => {
+    it("editor+find(focus fb) → [[editor],[find]]（尊重 EscStack editor > find 优先级）", () => {
         expect(escSeq(["find"], { edSel: true })).toEqual([
-            ["find"],
             ["editor"],
+            ["find"],
         ]);
+    });
+    it("cite+find(focus fb) → [[cite],[find]]（findbar 内 Esc 尊重 EscStack cite > find）", () => {
+        expect(escSeq(["cite", "find"])).toEqual([["cite"], ["find"]]);
     });
 });
 

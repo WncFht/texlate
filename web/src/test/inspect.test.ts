@@ -11,7 +11,7 @@ import {
     attachInspect,
     type InspectDeps,
     type InspectHandle,
-} from "../reader/state/commandBus";
+} from "../reader/cmd/inspect";
 import type { DocId } from "../reader/logic/alignment";
 
 const IS_MAC = /mac/i.test(

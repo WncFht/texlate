@@ -131,14 +131,6 @@ export function selectionCopyText(rangeOrSel: Range | SelLike): string {
     return rangeOrSel.cloneContents().textContent ?? "";
 }
 
-export function selectionText(sel: SelLike): string {
-    if (!sel || sel.rangeCount === 0) return "";
-    let out = "";
-    for (let i = 0; i < sel.rangeCount; i++)
-        out += sel.getRangeAt(i).toString();
-    return out;
-}
-
 export function anchorAfterFocus(
     sel: Pick<
         Selection,

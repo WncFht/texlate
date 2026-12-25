@@ -1,9 +1,9 @@
-// web 前端 e2e 冒烟:playwright-core + 本机 chromium,打 vite dev(mock 后端)。
-// 用法:web/ 下 `npm run dev`(mock 默认开)跑着,再 `node scripts/smoke.mjs`
-//      (本目录自带 package.json,先 `npm ci --prefix scripts` 装 playwright-core)。
-// 产物:scripts/shots/*.png + stdout 断言报告,失败 exit 1。
-// 环境:WEB_BASE 覆盖端口(默认 5173,vite 端口漂移时看 dev log);
-//      PW_EXE 覆盖 chromium 路径(默认探测 ~/.cache/ms-playwright/chromium-*/)。
+// web 前端 e2e 冒烟：playwright-core + 本机 chromium，打 vite dev（后端代理 http://127.0.0.1:8765）。
+// 用法：先起 `TEXLATE_TRANSLATOR=mock uv run texlate web` + `web/` 下 `npm run dev`（端口 5199），
+//      再 `node scripts/smoke.mjs`（本目录自带 package.json，先 `npm ci --prefix scripts` 装 playwright-core）。
+// 产物：scripts/shots/*.png + stdout 断言报告，失败 exit 1。
+// 环境：WEB_BASE 覆盖端口（默认 http://localhost:5199）；
+//      PW_EXE 覆盖 chromium 路径（默认探测 ~/.cache/ms-playwright/chromium-*/）。
 
 import { check, launch, results, SHOTS } from "./lib/pwkit.mjs";
 

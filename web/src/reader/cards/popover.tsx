@@ -6,7 +6,7 @@
 //   - 所有悬停卡宿主（PdfCards / DomPane / Usages）共享一套 dwell 150ms / 宽限关 350ms /
 //     滚动宽限 600ms / 触屏 tap / :focus-visible / Tab 送焦 / 定时器全清控制器。
 
-import { onMount, type JSX } from "solid-js";
+import { createEffect, onCleanup, type JSX } from "solid-js";
 
 export type RectLike = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 
@@ -83,18 +83,27 @@ export function PopoverCard(props: PopoverCardProps) {
             CARD_GAP,
         );
 
-    onMount(() => {
-        const p = cardPlacement(
-            props.rect,
-            el.offsetHeight,
-            window.innerWidth,
-            window.innerHeight,
-            cardW(),
-            CARD_GAP,
-        );
-        el.style.top = `${p.top}px`;
-        el.style.left = `${p.left}px`;
-        el.dataset.placement = p.flipped ? "top" : "bottom";
+    createEffect(() => {
+        const rect = props.rect;
+        const width = cardW();
+        let cancelled = false;
+        queueMicrotask(() => {
+            if (cancelled || !el) return;
+            const p = cardPlacement(
+                rect,
+                el.offsetHeight,
+                window.innerWidth,
+                window.innerHeight,
+                width,
+                CARD_GAP,
+            );
+            el.style.top = `${p.top}px`;
+            el.style.left = `${p.left}px`;
+            el.dataset.placement = p.flipped ? "top" : "bottom";
+        });
+        onCleanup(() => {
+            cancelled = true;
+        });
     });
 
     return (

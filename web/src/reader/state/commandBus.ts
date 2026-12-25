@@ -1,53 +1,31 @@
-// state/commandBus —— 命令总线、单一 EscStack、右键菜单、FloatBar、copy-latex、
-// cite-translate、⌘-Inspect 与句游标控制器（Strict DAG 第 3 层，仅依赖 readerStore + navController）。
+// state/commandBus —— 命令总线、单一 EscStack、右键菜单、FloatBar、cite-translate
+// 编排（Strict DAG 第 3 层，仅依赖 readerStore + navController）。
 //
-// 重构要点：
-//   - 全阅读器单一 EscStack：所有浮层（editor > cite > find > menu > info > help > sel）
-//     统一由此栈塌层，彻底移除卡片/面板/DocInfo/ContextMenu 零散 Escape 监听；
-//   - copy-latex 接入 api.taskLatex(taskId, body)（删除手写 defaultPost fetch），
-//     公式卡走声明式 latexCard 信号（删除命令式 openLatexCard DOM render()）；
-//   - cite-translate 直接消费 citeTranslate.ts 内置 pendingAuth 回放（删除 setAuthHost monkeypatch）；
-//   - cursorHost 使用 cmd/cursor.ts 的 capture + suppressed 选项（零晚期绑定闭包技巧）；
-//   - ⌘-Inspect 按下 accel 时按需调用 h.armInspect?.() 触发 pdfDestIndex 懒扫描。
+// 拆分后职责：
+//   - ⌘-Inspect → cmd/inspect.ts (attachInspect)
+//   - copy-latex + 公式卡委托 → state/copyLatexHost.ts (createCopyLatexHost)
+//   - 句游标宿主 → cmd/cursor.ts (createCursorHost)
+//   - 本模块聚焦命令注册、命中快照（O(1) dualBySeq 索引）、EscStack 与键盘分发。
 
-import { createSignal, onCleanup, onMount } from "solid-js";
-import {
-    api,
-    errText,
-    type KeptRef,
-    type LatexCutRequest,
-    type LatexCutResponse,
-} from "../../api/client";
+import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { api, type DualChunk, type KeptRef } from "../../api/client";
 import { settingsStore } from "../../stores/settings";
 import { toast } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
-import { other, type DocId } from "../logic/alignment";
+import type { DocId } from "../logic/alignment";
 import { chunkUntranslated } from "../logic/markdown";
-import { paneSide } from "../logic/paneUtils";
 import { capturePos } from "../logic/sync";
 import type { BibEntry } from "../cite/citations";
 import {
     createCiteTranslate,
     type CiteSubmitOutcome,
-    type RefItem,
 } from "../cite/citeTranslate";
-import {
-    copyLatexMode,
-    copyText,
-    mathIsInline,
-    mathTexFrom,
-    mathTexSync,
-    pdfSeqsForText,
-    selChunks,
-    type MathTex,
-} from "../cite/copylatex";
 import {
     makeCmdCtx,
     registerCommands,
     Registry,
     type CmdCtx,
     type CmdDeps,
-    type Command,
 } from "../cmd/commands";
 import {
     collapseSelection,
@@ -57,264 +35,20 @@ import {
     type PaneSide,
 } from "../cmd/hitctx";
 import { attachReaderKeys, EscStack } from "../cmd/keymap";
-import {
-    makeCursor,
-    segmentDoc,
-    type Cursor,
-    type SegSide,
-    type SentMark,
-} from "../cmd/cursor";
+import { createCursorHost } from "../cmd/cursor";
+import { attachInspect, type InspectHandle } from "../cmd/inspect";
 import { cmdLabel, menuItemsFor, useContextMenu } from "../chrome/ContextMenu";
 import type { FloatBarApi, FloatBarItem } from "../chrome/FloatBar";
 import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { DomPaneHandle } from "../panes/DomPane";
+import {
+    createCopyLatexHost,
+    type LatexCardState,
+} from "./copyLatexHost";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
 
-export interface LatexCardState {
-    rect: DOMRect;
-    tex: MathTex | null;
-    load?: () => Promise<MathTex | null>;
-    inline: boolean;
-}
-
-const MATH_SEL = "math, .katex, mjx-container";
-const ANCHOR_SEL =
-    "a[href^='#'], .cite-ref, [data-bib-key], section.linkAnnotation a";
-const CARD_CHROME_SEL =
-    ".cite-card, .usage-card, .latex-card, button, input, textarea, select, [contenteditable='true']";
-const EXT_LINK_SEL = "a[href^='http']";
-const TITLE_SEL = ".ltx_title, h1, h2, h3, h4, h5, h6";
-
-const ACCEL_IS_MAC = (() => {
-    const nav = navigator as Navigator & {
-        userAgentData?: { platform?: string };
-    };
-    const plat = nav.userAgentData?.platform ?? nav.platform ?? "";
-    return /mac/i.test(plat);
-})();
-
-const isAccel = (e: MouseEvent | KeyboardEvent) =>
-    ACCEL_IS_MAC ? e.metaKey : e.ctrlKey;
-
-const normSide = (v: string | null | undefined): DocId | null =>
-    v === "original" || v === "translated" ? v : null;
-
-export interface InspectHandle {
-    el: HTMLElement;
-    bodyEl?(): HTMLElement | undefined;
-    usageIndex?():
-        | {
-              forEl(
-                  el: Element | null,
-              ): { target: { el?: HTMLElement; kind: string } } | undefined;
-          }
-        | undefined;
-    destAtPoint?(x: number, y: number, tol?: number): string | null;
-    destHotAt?(
-        x: number,
-        y: number,
-    ): { dest: string; els: HTMLElement[] } | null;
-    inspectAt?(x: number, y: number): boolean;
-    inspectDestAt?(x: number, y: number): { dest: unknown } | null;
-    armInspect?(): void;
-}
-
-export interface InspectDeps {
-    rootEl(): HTMLElement | undefined;
-    handleOf(side: DocId): InspectHandle | undefined;
-    pdfjsArmed?(side: DocId): boolean;
-    anyPdfjsArmed?(): boolean;
-    hasLiveSelection?(): boolean;
-    mirror(dst: DocId, dest: unknown): void;
-    enabled?(): boolean;
-}
-
-export function attachInspect(deps: InspectDeps): { dispose(): void } {
-    let armed = false;
-    let lastX = 0;
-    let lastY = 0;
-    let hotEls: Element[] = [];
-    let curEl: HTMLElement | null = null;
-    let moveTimer = 0;
-    let pend: { x: number; y: number } | null = null;
-
-    const clearFx = () => {
-        for (const e of hotEls) e.classList.remove("insp-hot");
-        hotEls = [];
-        if (curEl) {
-            curEl.style.cursor = "";
-            curEl = null;
-        }
-    };
-
-    const isTitleHit = (host: Element, el: Element | null) => {
-        const titleEl = el?.closest?.(TITLE_SEL);
-        return titleEl != null && host.contains(titleEl);
-    };
-
-    const hoverEval = (x: number, y: number) => {
-        let hots: Element[] = [];
-        let cur: HTMLElement | null = null;
-        const el = document.elementFromPoint?.(x, y) ?? null;
-        const side = normSide(
-            el?.closest?.(".pane")?.getAttribute("data-side"),
-        );
-        const h = side ? deps.handleOf(side) : undefined;
-        if (h && side && !deps.pdfjsArmed?.(side)) {
-            const body = h.bodyEl?.();
-            if (body) {
-                if (el && body.contains(el)) {
-                    const a = el.closest(ANCHOR_SEL);
-                    if (a && body.contains(a)) {
-                        hots = [a];
-                    } else {
-                        const entry = h.usageIndex?.()?.forEl(el);
-                        const host = entry?.target.el;
-                        if (
-                            entry &&
-                            host &&
-                            (entry.target.kind !== "section" ||
-                                isTitleHit(host, el))
-                        ) {
-                            hots = [host];
-                        }
-                    }
-                }
-            } else {
-                const a = el?.closest?.("section.linkAnnotation a");
-                if (a) {
-                    hots = [a];
-                } else if (el?.closest?.("[data-page-number]")) {
-                    const hit = h.destHotAt?.(x, y);
-                    if (hit) {
-                        cur = h.el;
-                        hots = hit.els;
-                    }
-                }
-            }
-        }
-        if (hots.length !== hotEls.length || hots[0] !== hotEls[0]) {
-            for (const e of hotEls) e.classList.remove("insp-hot");
-            for (const e of hots) e.classList.add("insp-hot");
-            hotEls = hots;
-        }
-        if (cur !== curEl) {
-            if (curEl) curEl.style.cursor = "";
-            if (cur) cur.style.cursor = "pointer";
-            curEl = cur;
-        }
-    };
-
-    const setArmed = (v: boolean) => {
-        if (v === armed) return;
-        armed = v;
-        const root = deps.rootEl();
-        const reveal = v && !(deps.anyPdfjsArmed?.() ?? false);
-        root?.classList.toggle("insp-armed", reveal);
-        if (v) {
-            for (const s of ["original", "translated"] as const) {
-                deps.handleOf(s)?.armInspect?.();
-            }
-            hoverEval(lastX, lastY);
-        } else {
-            clearFx();
-        }
-    };
-
-    const onInspKey = (e: KeyboardEvent) => {
-        const a = isAccel(e);
-        if (a !== armed) setArmed(a);
-    };
-    const onInspMove = (e: PointerEvent) => {
-        lastX = e.clientX;
-        lastY = e.clientY;
-        if (!armed) return;
-        if (moveTimer) {
-            pend = { x: e.clientX, y: e.clientY };
-            return;
-        }
-        hoverEval(e.clientX, e.clientY);
-        moveTimer = window.setTimeout(() => {
-            moveTimer = 0;
-            const p = pend;
-            pend = null;
-            if (p) hoverEval(p.x, p.y);
-        }, 60);
-    };
-    const onInspBlur = () => setArmed(false);
-    const onInspVis = () => {
-        if (document.visibilityState !== "visible") setArmed(false);
-    };
-    const onInspClick = (e: MouseEvent) => {
-        if (deps.enabled && !deps.enabled()) return;
-        if (!isAccel(e) || e.detail === 0 || e.shiftKey) return;
-        const target = e.target as Element | null;
-        if (!target?.closest) return;
-        if (target.closest(CARD_CHROME_SEL) || target.closest(EXT_LINK_SEL))
-            return;
-        if (deps.hasLiveSelection?.()) return;
-        const side = normSide(target.closest(".pane")?.getAttribute("data-side"));
-        if (!side) return;
-        const h = deps.handleOf(side);
-        if (!h || deps.pdfjsArmed?.(side)) return;
-        const swallow = () => {
-            e.preventDefault();
-            e.stopPropagation();
-        };
-        const onMath = target.closest(MATH_SEL) != null;
-        const inSurface = () => {
-            const body = h.bodyEl?.();
-            if (body) return body.contains(target);
-            return (
-                h.el.contains(target) &&
-                target.closest("[data-page-number]") != null
-            );
-        };
-        if (e.altKey) {
-            const r = h.inspectDestAt?.(e.clientX, e.clientY) ?? null;
-            if (r?.dest != null) {
-                swallow();
-                deps.mirror(other(side), r.dest);
-                return;
-            }
-            if (onMath) return;
-            if (inSurface()) swallow();
-            return;
-        }
-        if (h.inspectAt?.(e.clientX, e.clientY)) {
-            swallow();
-            return;
-        }
-        if (onMath) return;
-        if (inSurface()) swallow();
-    };
-
-    document.addEventListener("keydown", onInspKey, true);
-    document.addEventListener("keyup", onInspKey, true);
-    document.addEventListener("pointermove", onInspMove, true);
-    document.addEventListener("click", onInspClick, true);
-    window.addEventListener("blur", onInspBlur);
-    document.addEventListener("visibilitychange", onInspVis);
-
-    return {
-        dispose() {
-            document.removeEventListener("keydown", onInspKey, true);
-            document.removeEventListener("keyup", onInspKey, true);
-            document.removeEventListener("pointermove", onInspMove, true);
-            document.removeEventListener("click", onInspClick, true);
-            window.removeEventListener("blur", onInspBlur);
-            document.removeEventListener("visibilitychange", onInspVis);
-            if (moveTimer) {
-                window.clearTimeout(moveTimer);
-                moveTimer = 0;
-            }
-            setArmed(false);
-            deps.rootEl()?.classList.remove("insp-armed");
-            clearFx();
-        },
-    };
-}
+export type { LatexCardState } from "./copyLatexHost";
 
 export function createCommandBus(
     store: ReaderStore,
@@ -442,14 +176,13 @@ export function createCommandBus(
         onNeedAuth: () => setRefsOpen(true),
     });
 
-    const translatableRefs = (): RefItem[] =>
-        store
-            .citeIndex()
-            .entries()
-            .flatMap((entry) => {
-                const id = entry.arxivId ?? store.citeMeta(entry.key)?.arxivId;
-                return id ? [{ arxivId: id, entry }] : [];
-            });
+    const refsCount = (): number => {
+        let n = 0;
+        for (const entry of store.citeIndex().entries()) {
+            if (entry.arxivId ?? store.citeMeta(entry.key)?.arxivId) n++;
+        }
+        return n;
+    };
 
     const translateEntry = (
         e: Pick<BibEntry, "arxivId"> & { key?: string },
@@ -481,208 +214,24 @@ export function createCommandBus(
         },
     });
 
-    // ---------- copy-latex（接入 api.taskLatex + 声明式 LatexCard） ----------
-    const clPanes = () => {
-        const out: { kind: string; bodyEl?: HTMLElement; side: string }[] = [];
-        for (const side of ["original", "translated"] as const) {
-            const h = store.handles()[side];
-            if (!h) continue;
-            out.push({
-                kind: store.view(),
-                bodyEl: "bodyEl" in h ? h.bodyEl() : undefined,
-                side: side === "translated" ? "zh" : "en",
-            });
-        }
-        const live = store.liveBodyEl();
-        if (live) out.push({ kind: "live", bodyEl: live, side: "zh" });
-        return out;
-    };
+    // ---------- copy-latex 宿主 ----------
+    const copyLatex = createCopyLatexHost({ store, reg, setLatexCard });
 
-    const copiedCharsMsg = (n: number, approx: boolean) =>
-        fmt(t.reader.copyLatex.copiedChars, { n }) +
-        (approx ? t.reader.copyLatex.approxTag : "");
-    const copiedChunksMsg = (chunks: number, chars: number, approx: boolean) =>
-        fmt(t.reader.copyLatex.copiedChunks, { n: chunks, m: chars }) +
-        (approx ? t.reader.copyLatex.approxTag : "");
-
-    const finishLatexRes = async (
-        res: LatexCutResponse,
-        reqSeqs: number[],
-    ): Promise<void> => {
-        const ok = await copyText(res.latex);
-        if (!ok) {
-            toast.err(t.reader.copyLatex.failed);
-            return;
-        }
-        toast.ok(
-            copiedChunksMsg(
-                typeof res.chunks === "number" ? res.chunks : reqSeqs.length,
-                res.latex.length,
-                !!res.approx,
-            ),
-        );
-    };
-
-    const copyMath = async (el: Element): Promise<void> => {
-        const r = await mathTexFrom(el);
-        if (!r) {
-            toast.err(t.reader.copyLatex.noSrc);
-            return;
-        }
-        const ok = await copyText(r.tex);
-        if (!ok) {
-            toast.err(t.reader.copyLatex.failed);
-            return;
-        }
-        toast.ok(copiedCharsMsg(r.tex.length, r.approx));
-    };
-
-    const openMathCard = (el: Element) => {
-        const rect = el.getClientRects()[0] ?? el.getBoundingClientRect();
-        const sync = mathTexSync(el);
-        setLatexCard({
-            rect,
-            tex: sync,
-            inline: mathIsInline(el),
-            load: sync ? undefined : () => mathTexFrom(el),
-        });
-    };
-
-    const paneOfNode = (n: Node | null) => {
-        const el = n
-            ? n.nodeType === 3
-                ? n.parentElement
-                : (n as Element)
-            : null;
-        if (!el) return undefined;
-        return clPanes().find((p) => p.bodyEl && p.bodyEl.contains(el));
-    };
-
-    const runSelLatex = async (c: CmdCtx): Promise<void> => {
-        const id = store.taskId();
-        if (!id) {
-            toast.err(t.reader.copyLatex.failed);
-            return;
-        }
-        const hit = c.hit;
-        const req: LatexCutRequest = { seqs: [] };
-
-        if (hit.view === "pdf") {
-            const p0 = paneOfNode(hit.sel.range?.startContainer ?? null);
-            const side: "en" | "zh" =
-                hit.paneSide === "zh" ||
-                p0?.side === "zh" ||
-                p0?.side === "translated"
-                    ? "zh"
-                    : "en";
-            const marked = (hit.sel.chunks ?? [])
-                .map((k) => Number(k))
-                .filter((n) => Number.isInteger(n));
-            req.seqs = marked.length
-                ? [...new Set(marked)].sort((a, b) => a - b)
-                : pdfSeqsForText(store.dual(), hit.sel.text, side);
-            req.mode = "whole";
-        } else {
-            const range = hit.sel.range;
-            if (!range) {
-                toast.err(t.reader.copyLatex.noSel);
-                return;
-            }
-            const seqSet = new Set<number>();
-            const headSide = paneOfNode(range.startContainer);
-            const tailSide = paneOfNode(range.endContainer);
-            let head: string | undefined;
-            let tail: string | undefined;
-            for (const p of clPanes()) {
-                if (!p.bodyEl) continue;
-                const r = selChunks(p.bodyEl, range);
-                for (const s of r.seqs) seqSet.add(s);
-                if (paneSide(p) !== "en") continue;
-                if (p === headSide && r.head) head = r.head;
-                if (p === tailSide && r.tail) tail = r.tail;
-            }
-            req.seqs = [...seqSet].sort((a, b) => a - b);
-            const zhSide =
-                hit.paneSide === "zh" ||
-                (headSide != null && paneSide(headSide) === "zh");
-            if (zhSide) {
-                req.mode = "whole";
-            } else {
-                req.mode = copyLatexMode();
-                if (req.mode === "sent") {
-                    if (head) req.head = head;
-                    if (tail) req.tail = tail;
-                }
-            }
-        }
-        if (!req.seqs.length) {
-            toast.err(t.reader.copyLatex.noChunks);
-            return;
-        }
-        try {
-            const res = await api.taskLatex(id, req);
-            await finishLatexRes(res, req.seqs);
-        } catch (e) {
-            toast.err(errText(e));
-        }
-    };
-
-    const latexCmds: Command<CmdCtx>[] = [
-        {
-            id: "math.copyTex",
-            title: "menu.math.copyTex",
-            sec: "math",
-            when: "math.tex || math.mathml",
-            run: (c) => {
-                const el = c.hit.math.el;
-                if (!el) return;
-                return copyMath(el).catch((e) => {
-                    toast.err(errText(e));
-                });
-            },
-        },
-        {
-            id: "chunk.copyTex",
-            title: "menu.chunk.copyTex",
-            sec: "chunk",
-            when: "chunk.intSeq && view != 'dom'",
-            run: async (c) => {
-                const id = store.taskId();
-                const seq = c.hit.chunk.intSeq;
-                if (!id || seq == null) {
-                    toast.err(t.reader.copyLatex.failed);
-                    return;
-                }
-                try {
-                    const res = await api.taskLatex(id, {
-                        seqs: [seq],
-                        mode: "whole",
-                    });
-                    await finishLatexRes(res, [seq]);
-                } catch (e) {
-                    toast.err(errText(e));
-                }
-            },
-        },
-        {
-            id: "sel.copyTex",
-            title: "menu.sel.copyTex",
-            sec: "sel",
-            bar: true,
-            when: "sel.text && view != 'dom' && (sel.inChunk || view == 'pdf')",
-            run: (c) => runSelLatex(c),
-        },
-    ];
-    for (const cmd of latexCmds) reg.register(cmd);
-
-    // ---------- 命中快照 + 依赖面 ----------
+    // ---------- 命中快照 + O(1) dualBySeq 索引 + 依赖面 ----------
     let barApi: FloatBarApi | null = null;
     let barCtx: CmdCtx | null = null;
 
+    const dualBySeq = createMemo(() => {
+        const m = new Map<string, DualChunk>();
+        for (const c of store.dual()?.chunks ?? []) {
+            m.set(String(c.seq), c);
+            if (c.chunk_id) m.set(c.chunk_id, c);
+        }
+        return m;
+    });
+
     const chunkText = (key: string, lang: PaneSide): string | null => {
-        const row = (store.dual()?.chunks ?? []).find(
-            (c) => String(c.seq) === key || c.chunk_id === key,
-        );
+        const row = dualBySeq().get(key);
         if (row) {
             const raw = lang === "en" ? row.en : row.zh;
             return raw?.trim() || null;
@@ -693,9 +242,7 @@ export function createCommandBus(
     };
 
     const zhUntranslated = (key: string): boolean => {
-        const row = (store.dual()?.chunks ?? []).find(
-            (c) => String(c.seq) === key || c.chunk_id === key,
-        );
+        const row = dualBySeq().get(key);
         return row ? chunkUntranslated(row) : false;
     };
 
@@ -986,84 +533,13 @@ export function createCommandBus(
         escStack.isOpen("info") ||
         escStack.isOpen("help");
 
-    // ---------- 句游标宿主（capture: true + unified EscStack，零晚期绑定） ----------
-    const sents: Record<DocId, SentMark[]> = { original: [], translated: [] };
-    const cursors: Partial<Record<DocId, Cursor>> = {};
-    const segMOs = new Map<DocId, MutationObserver>();
-    const segTimers = new Map<DocId, number>();
-
-    const segSideOf = (side: DocId): SegSide =>
-        side === "translated" ? "zh" : "en";
-
-    const resegment = (side: DocId) => {
-        const body = store.bodyOf(side);
-        if (!body) return;
-        for (const el of body.querySelectorAll(".sb")) el.remove();
-        const marks = segmentDoc(body, segSideOf(side));
-        sents[side].length = 0;
-        sents[side].push(...marks);
-    };
-
-    const ensureCursor = (side: DocId) => {
-        if (cursors[side] || !sents[side].length) return;
-        const h = store.handles()[side];
-        const body = store.bodyOf(side);
-        if (!h || !body) return;
-        cursors[side] = makeCursor({
-            pane: h.el,
-            body,
-            sents: sents[side],
-            otherSents: sents[other(side)],
-            live: refs.liveEl() ?? null,
-            variant: "roving",
-            capture: true,
-            suppressed: cursorSuppressed,
-        });
-    };
-
-    const dropCursor = (side: DocId) => {
-        cursors[side]?.dispose();
-        delete cursors[side];
-        sents[side].length = 0;
-    };
-
-    const rebuildCursor = (side: DocId) => {
-        const cur = cursors[side];
-        if (cur) {
-            if (cur.state.mode !== "idle") cur.exit(false);
-            cur.dispose();
-            delete cursors[side];
-        }
-        ensureCursor(side);
-    };
-
-    const wireSelPane = (side: DocId) => {
-        const body = store.bodyOf(side);
-        if (!body) return;
-        resegment(side);
-        segMOs.get(side)?.disconnect();
-        const mo = new MutationObserver(() => {
-            window.clearTimeout(segTimers.get(side));
-            segTimers.set(
-                side,
-                window.setTimeout(() => {
-                    resegment(side);
-                    rebuildCursor(side);
-                }, 120),
-            );
-        });
-        mo.observe(body, { childList: true });
-        segMOs.set(side, mo);
-        ensureCursor(side);
-    };
-
-    const unwireSelPane = (side: DocId) => {
-        segMOs.get(side)?.disconnect();
-        segMOs.delete(side);
-        window.clearTimeout(segTimers.get(side));
-        segTimers.delete(side);
-        dropCursor(side);
-    };
+    // ---------- 句游标宿主 ----------
+    const cursorHost = createCursorHost({
+        bodyOf: store.bodyOf,
+        paneOf: (side) => store.handles()[side]?.el,
+        liveEl: () => refs.liveEl() ?? null,
+        suppressed: cursorSuppressed,
+    });
 
     // ---------- 键盘分发 + ⌘-Inspect + 公式点击委托 ----------
     const dispatchAction = (action: string) => {
@@ -1116,23 +592,8 @@ export function createCommandBus(
     };
 
     onMount(() => {
-        // 1. 公式点击委托（Alt+Click 直复制；Click 开声明式 LatexCard）
-        const onDocClick = (e: MouseEvent) => {
-            const target = e.target as Element | null;
-            if (!target?.closest) return;
-            const el = target.closest(MATH_SEL);
-            if (!el) return;
-            const host = clPanes().find((p) => p.bodyEl?.contains(el));
-            if (!host) return;
-            if (e.altKey) {
-                void copyMath(el).catch((err) => toast.err(errText(err)));
-                return;
-            }
-            openMathCard(el);
-        };
-        document.addEventListener("click", onDocClick);
+        const detachMath = copyLatex.attachMathClick();
 
-        // 2. 单一键盘分发器（绑定统一 EscStack）
         const keys = attachReaderKeys(
             {
                 act: (kind, detail) => {
@@ -1140,9 +601,6 @@ export function createCommandBus(
                     const a = (detail as { action?: string } | undefined)
                         ?.action;
                     if (a) dispatchAction(a);
-                },
-                close: (layer) => {
-                    if (layer === "find") forEachEsc("escClose", "find");
                 },
                 hasSelection: () => hasLiveSelection(document),
                 onCite: (tgt) =>
@@ -1154,7 +612,6 @@ export function createCommandBus(
             { stack: escStack },
         );
 
-        // 3. ⌘-Inspect 修饰键检视层（按下 accel 时按需预热 pdfDestIndex）
         const insp = attachInspect({
             rootEl: () => refs.panesEl(),
             handleOf: (side) =>
@@ -1168,15 +625,13 @@ export function createCommandBus(
         });
 
         onCleanup(() => {
-            document.removeEventListener("click", onDocClick);
+            detachMath();
             keys.dispose();
             insp.dispose();
         });
     });
 
-    onCleanup(() => {
-        for (const s of ["original", "translated"] as const) unwireSelPane(s);
-    });
+    onCleanup(() => cursorHost.dispose());
 
     return {
         reg,
@@ -1192,14 +647,14 @@ export function createCommandBus(
         setMenuCard,
         latexCard,
         setLatexCard,
-        copiedCharsMsg,
+        copiedCharsMsg: copyLatex.copiedCharsMsg,
         citeEntryOf,
         citeKeyOf,
         citeKeepPayload,
         jumpToCite,
         ct,
         refsTotal: () => store.citeIndex().size,
-        refsCount: () => translatableRefs().length,
+        refsCount,
         translateEntry,
         refsPanelProps: () => ({
             entries: store.citeIndex().entries(),
@@ -1215,8 +670,8 @@ export function createCommandBus(
         barApiRef: (a: FloatBarApi | null) => {
             barApi = a;
         },
-        wireSelPane,
-        unwireSelPane,
+        wireSelPane: cursorHost.wire,
+        unwireSelPane: cursorHost.unwire,
     };
 }
 
