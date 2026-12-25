@@ -1,6 +1,5 @@
 import { initLocale } from "./utils/locale";
-import { createZToolkit } from "./utils/ztoolkit";
-import { registerMenus } from "./modules/menu";
+import { registerMenus, unregisterMenus } from "./modules/menu";
 import { initPrefsPane, registerPrefsPane } from "./modules/prefs";
 import { installSelftest } from "./modules/selftest";
 import { installBootstrap } from "./modules/bootstrap";
@@ -19,6 +18,7 @@ async function onStartup() {
   installBootstrap();
   registerPrefsPane();
   registerTaskPane();
+  registerMenus();
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -30,24 +30,23 @@ async function onStartup() {
 }
 
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
-  // Create ztoolkit for every window
-  addon.data.ztoolkit = createZToolkit();
-
   win.MozXULElement.insertFTLIfNeeded(
     `${addon.data.config.addonRef}-mainWindow.ftl`,
   );
 
-  registerMenus(win);
+  registerMenus();
 }
 
-async function onMainWindowUnload(win: Window): Promise<void> {
-  ztoolkit.unregisterAll();
+async function onMainWindowUnload(_win: Window): Promise<void> {
+  // Closing one main window must NOT tear down shared ztoolkit or menus for
+  // remaining windows; full teardown happens once in onShutdown().
 }
 
 function onShutdown(): void {
-  ztoolkit.unregisterAll();
-  // Remove addon object
   addon.data.alive = false;
+  addon.data.cancel.abort();
+  unregisterMenus();
+  ztoolkit.unregisterAll();
   // @ts-expect-error - Plugin instance is not typed
   delete Zotero[addon.data.config.addonInstance];
 }

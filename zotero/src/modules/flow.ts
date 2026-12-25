@@ -6,29 +6,17 @@
  * optional ": detail" suffix — e.g. "server-unreachable", "task-fault: …").
  * Localized text goes to the item-pane task list (+ completion toast);
  * selftest/dev-verify match on the code prefix.
- *
- * ftl keys used (locale agent — all under the addonRef prefix):
- *   phase-<status|stage> for the 11 statuses (queued,
- *   fetching, parsing, translating, compiling, done, partial, fault,
- *   cancelled, interrupted, needs_auth) · flow-error-not-regular ·
- *   flow-error-no-arxiv-id · flow-error-inflight · flow-already-translated ·
- *   flow-error-server-down {serverUrl} (hint "uvx texlate web") ·
- *   flow-error-server-unhealthy · flow-error-invalid-arxiv-id {detail} ·
- *   flow-error-api {status, detail} · flow-error-poll-timeout ·
- *   flow-error-task-fault {detail} · flow-error-task-cancelled ·
- *   flow-error-task-interrupted · flow-error-unexpected {message} ·
- *   flow-needs-auth {serverUrl} · flow-done · flow-done-missing {kinds} ·
- *   flow-partial-warn · flow-attach-failed {detail} ·
- *   flow-batch-summary {ok, failed, total}
  */
 
 import {
   ApiError,
   BootstrapError,
+  CancelledError,
   NetworkError,
   TimeoutError,
   type AttachResult,
-  type FileInfo,
+  type CancelSignal,
+  type FileEntry,
   type FlowResult,
   type TaskSnapshot,
   type TerminalStatus,
@@ -53,7 +41,13 @@ import {
   type ItemLine,
 } from "./progress";
 import { t } from "../utils/locale";
-import { errText, fieldText, sleep } from "../utils/misc";
+import {
+  errText,
+  fieldText,
+  pluginSignal,
+  sleep,
+  throwIfAborted,
+} from "../utils/misc";
 
 /** Post-terminal retry window for /api/files visibility (design §二 竞态宽限). */
 export const FILES_GRACE_MS = 20000;
@@ -86,17 +80,20 @@ export async function awaitFiles(
   client: TexlateClient,
   taskId: string,
   kinds: string[],
-): Promise<Record<string, FileInfo>> {
+  signal: CancelSignal | undefined = pluginSignal(),
+): Promise<Record<string, FileEntry>> {
   const needZh = kinds.includes("zh.pdf");
   const deadline = Date.now() + FILES_GRACE_MS;
-  let artifacts: Record<string, FileInfo>;
+  let artifacts: Record<string, FileEntry>;
   for (;;) {
+    throwIfAborted(signal);
     try {
       artifacts = await client.listFiles(taskId);
     } catch {
       artifacts = {};
     }
-    // Match the FileInfo.url tail like attach.ts rather than spelling the
+    throwIfAborted(signal);
+    // Match the FileEntry.url tail like attach.ts rather than spelling the
     // zh.pdf ↔ zh_pdf db-kind map a second way (server builds the url as
     // /api/files/{id}/{urlKind}).
     const hasZh = Object.values(artifacts).some((f) =>
@@ -104,7 +101,7 @@ export async function awaitFiles(
     );
     const ok = Object.keys(artifacts).length > 0 && (!needZh || hasZh);
     if (ok || Date.now() >= deadline) return artifacts;
-    await sleep(FILES_GRACE_INTERVAL_MS);
+    await sleep(FILES_GRACE_INTERVAL_MS, signal);
   }
 }
 
@@ -116,6 +113,7 @@ async function finish(
   taskId: string,
   snap: TaskSnapshot,
   prefs: TexlatePrefs,
+  signal?: CancelSignal,
 ): Promise<FlowResult> {
   const itemID = item.id;
   const status = snap.status as TerminalStatus;
@@ -123,7 +121,13 @@ async function finish(
   switch (status) {
     case "done":
     case "partial": {
-      const artifacts = await awaitFiles(client, taskId, prefs.attachKinds);
+      const artifacts = await awaitFiles(
+        client,
+        taskId,
+        prefs.attachKinds,
+        signal,
+      );
+      throwIfAborted(signal);
       const attach: AttachResult =
         Object.keys(artifacts).length === 0
           ? { attached: [], missing: [...prefs.attachKinds], failed: [] }
@@ -150,10 +154,11 @@ async function finish(
           { args: { detail: reasons }, ...at },
         );
       }
-      // attachArtifacts owns the mark when it runs; when it was skipped
-      // (empty artifacts) or nothing was requested, write it here so
-      // "Open in Reader" still works.
-      if (getTexlateMark(item) !== taskId) await setTexlateMark(item, taskId);
+      // Guard mark on attach.failed.length === 0 so partial attachment download
+      // failures stay retryable instead of stranding the failed kind.
+      if (attach.failed.length === 0 && getTexlateMark(item) !== taskId) {
+        await setTexlateMark(item, taskId);
+      }
       // Partial attach (≥1 attached, but some kinds missing/failed) still
       // succeeds — name the skipped kinds so e.g. a dead option isn't silent.
       const missed = [...attach.missing, ...attach.failed.map((f) => f.kind)];
@@ -200,8 +205,13 @@ async function finish(
   }
 }
 
-async function run(item: Zotero.Item, batch: Batch): Promise<FlowResult> {
+async function run(
+  item: Zotero.Item,
+  batch: Batch,
+  signal?: CancelSignal,
+): Promise<FlowResult> {
   const itemID = item.id;
+  throwIfAborted(signal);
   const prefs = loadPrefs();
   const client = createClient(prefs);
   // Row opens before any check so early exits (untranslatable, already
@@ -231,9 +241,13 @@ async function run(item: Zotero.Item, batch: Batch): Promise<FlowResult> {
 
   let taskId: string | undefined;
   try {
-    const health = await healthOrBootstrap(client, prefs, (text) =>
-      setLineStatus(line, text),
+    const health = await healthOrBootstrap(
+      client,
+      prefs,
+      (text) => setLineStatus(line, text),
+      signal,
     );
+    throwIfAborted(signal);
     if (!health.ok)
       return fail(
         line,
@@ -247,9 +261,21 @@ async function run(item: Zotero.Item, batch: Batch): Promise<FlowResult> {
       intervalMs: prefs.pollIntervalMs,
       timeoutMs: prefs.pollTimeoutMs,
       onProgress: (s) => setPhase(line, s),
+      signal,
     });
-    return await finish(line, item, client, accepted.task_id, snap, prefs);
+    return await finish(
+      line,
+      item,
+      client,
+      accepted.task_id,
+      snap,
+      prefs,
+      signal,
+    );
   } catch (e) {
+    if (e instanceof CancelledError) {
+      return { itemID, ok: false, taskId, error: "cancelled" };
+    }
     const x = { taskId };
     if (e instanceof NetworkError)
       return fail(
@@ -272,7 +298,12 @@ async function run(item: Zotero.Item, batch: Batch): Promise<FlowResult> {
         "flow-error-bootstrap",
         { args: { detail: e.detail }, ...x },
       );
-    if (e instanceof ApiError && e.status === 400 && taskId === undefined)
+    if (
+      e instanceof ApiError &&
+      e.status === 400 &&
+      taskId === undefined &&
+      (e.code === "invalid_arxiv_id" || /\binvalid arxiv id\b/i.test(e.detail))
+    )
       return fail(
         line,
         itemID,
@@ -307,8 +338,12 @@ async function run(item: Zotero.Item, batch: Batch): Promise<FlowResult> {
 export async function translateItem(
   item: Zotero.Item,
   batch?: Batch,
+  signal: CancelSignal | undefined = pluginSignal(),
 ): Promise<FlowResult> {
   const itemID = item.id;
+  if (signal?.aborted) {
+    return { itemID, ok: false, error: "cancelled" };
+  }
   const own = batch ?? createBatch();
   let result: FlowResult;
   if (inflight.has(itemID)) {
@@ -324,34 +359,49 @@ export async function translateItem(
   } else {
     inflight.add(itemID);
     try {
-      result = await run(item, own);
+      result = await run(item, own, signal);
     } catch (e) {
-      const m = errText(e);
-      // run() already wrote a row for every reachable failure; this catch is
-      // for throws before the row existed (pref/field plumbing) — add one.
-      const line = openLine(own, itemID, `#${itemID}`);
-      endLine(line, "fail", t("flow-error-unexpected", { message: m }));
-      result = { itemID, ok: false, error: `unexpected: ${m}` };
+      if (e instanceof CancelledError) {
+        result = { itemID, ok: false, error: "cancelled" };
+      } else {
+        const m = errText(e);
+        // run() already wrote a row for every reachable failure; this catch is
+        // for throws before the row existed (pref/field plumbing) — add one.
+        const line = openLine(own, itemID, `#${itemID}`);
+        endLine(line, "fail", t("flow-error-unexpected", { message: m }));
+        result = { itemID, ok: false, error: `unexpected: ${m}` };
+      }
     } finally {
       inflight.delete(itemID);
     }
   }
-  if (!batch) closeBatch(own, [result]);
+  if (!batch && result.error !== "cancelled") closeBatch(own, [result]);
   return result;
 }
 
 /** Sequential batch: one shared window, batchDelayMs between items. */
 export async function translateItems(
   items: Zotero.Item[],
+  signal: CancelSignal | undefined = pluginSignal(),
 ): Promise<FlowResult[]> {
   const { batchDelayMs } = loadPrefs();
   const batch = createBatch();
   const results: FlowResult[] = [];
   for (let i = 0; i < items.length; i++) {
-    results.push(await translateItem(items[i], batch));
-    if (i < items.length - 1) await sleep(batchDelayMs);
+    if (signal?.aborted) break;
+    const res = await translateItem(items[i], batch, signal);
+    results.push(res);
+    if (signal?.aborted || res.error === "cancelled") break;
+    if (i < items.length - 1) {
+      try {
+        await sleep(batchDelayMs, signal);
+      } catch (e) {
+        if (e instanceof CancelledError) break;
+        throw e;
+      }
+    }
   }
-  closeBatch(batch, results);
+  if (!signal?.aborted) closeBatch(batch, results);
   return results;
 }
 

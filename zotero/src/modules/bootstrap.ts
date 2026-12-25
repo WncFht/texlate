@@ -4,9 +4,9 @@
  * Trigger contract (healthOrBootstrap): health() NetworkError + loopback
  * serverUrl + prefs.autoStart → ensureServer() → one health retry. The only
  * external prerequisite is `uv`: uvx texlate web resolves Python + deps, and
- * texlate auto-installs its tectonic toolchain on first compile — so when no
- * uv/uvx is on PATH we download the pinned standalone binary once into
- * ~/.texlate/bin/ (sha256-verified, same discipline as compile/toolchain.py).
+ * texlate auto-installs its hjfy-pdflatex / xelatex toolchain on first compile
+ * — so when no uv/uvx is on PATH we download the pinned standalone binary once
+ * into ~/.texlate/bin/ (sha256-verified, same discipline as compile/toolchain.py).
  *
  * The server is spawned DETACHED: `sh -c 'nohup … &'` (or PowerShell
  * Start-Process on Windows) so the sh exits immediately and the grandchild
@@ -20,14 +20,22 @@
 
 import {
   BootstrapError,
+  CancelledError,
   NetworkError,
+  type CancelSignal,
   type HealthResponse,
   type TexlateClient,
   type TexlatePrefs,
 } from "../contracts";
 import { createClient } from "./client";
 import { t } from "../utils/locale";
-import { errText, sleep } from "../utils/misc";
+import {
+  CancelSource,
+  errText,
+  pluginSignal,
+  sleep,
+  throwIfAborted,
+} from "../utils/misc";
 
 export const BOOTSTRAP_TIMEOUT_MS = 300_000;
 const HEALTH_POLL_MS = 1500;
@@ -47,16 +55,12 @@ interface SubprocessApi {
   pathSearch(name: string): Promise<string>;
 }
 
-let _subprocess: SubprocessApi | null = null;
 function subprocess(): SubprocessApi {
-  if (!_subprocess) {
-    _subprocess = (
-      ChromeUtils.importESModule(
-        "resource://gre/modules/Subprocess.sys.mjs",
-      ) as { Subprocess: SubprocessApi }
-    ).Subprocess;
-  }
-  return _subprocess;
+  return (
+    ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs") as {
+      Subprocess: SubprocessApi;
+    }
+  ).Subprocess;
 }
 
 /** `{cmd, args}` — uvx runs `texlate web` directly; uv needs `tool run`. */
@@ -188,11 +192,16 @@ function sha256Hex(buf: ArrayBuffer): Promise<string> {
   );
 }
 
-async function extractArchive(tar: string, archive: string, dest: string) {
+/** Extract `.tar.gz` (`-xzf`) or Windows `.zip` (`-xf`, never `-z`). */
+export async function extractArchive(
+  tar: string,
+  archive: string,
+  dest: string,
+): Promise<void> {
+  const flags = Zotero.isWin || archive.endsWith(".zip") ? "-xf" : "-xzf";
   const proc = await subprocess().call({
     command: tar,
-    arguments: ["-xzf", archive, "-C", dest],
-    stderr: "pipe",
+    arguments: [flags, archive, "-C", dest],
   });
   const { exitCode } = await proc.wait();
   if (exitCode !== 0) {
@@ -288,19 +297,21 @@ export function bootstrapLogPath(): string {
   return PathUtils.join(homeDir(), ".texlate", "bootstrap-server.log");
 }
 
-interface ServerArgs {
+export interface ServerArgs {
   host: string;
   port: string;
   dataDir: string;
 }
 
-function serverArgs(serverUrl: string, dataDir: string): ServerArgs {
+export function serverArgs(serverUrl: string, dataDir: string): ServerArgs {
   let host = "127.0.0.1";
   let port = "8765";
   try {
     const u = new URL(serverUrl);
     host = u.hostname.replace(/^\[|\]$/g, "") || host;
-    port = u.port || port;
+    port =
+      u.port ||
+      (u.protocol === "http:" ? "80" : u.protocol === "https:" ? "443" : port);
   } catch {
     /* malformed — fall back to defaults */
   }
@@ -365,30 +376,48 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
 
 // -------------------------------------------------------------------- ensure
 
-let inflight: Promise<void> | null = null;
+interface InflightEntry {
+  promise: Promise<void>;
+  listeners: Set<(text: string) => void>;
+  activeWaiters: number;
+  cancel: CancelSource;
+}
+
+const inflight = new Map<string, InflightEntry>();
+
+function inflightKey(prefs: TexlatePrefs): string {
+  return `${prefs.serverUrl}\0${prefs.bootstrapDataDir}`;
+}
 
 async function doEnsureServer(
   prefs: TexlatePrefs,
   onPhase?: (text: string) => void,
+  signal?: CancelSignal,
 ): Promise<void> {
+  throwIfAborted(signal);
   let uv = await findUv();
+  throwIfAborted(signal);
   if (!uv) {
     onPhase?.(t("flow-boot-prepare"));
     uv = await downloadUv();
+    throwIfAborted(signal);
   }
   await spawnServer(uv, prefs);
+  throwIfAborted(signal);
   const client = createClient(prefs);
   const deadline = Date.now() + BOOTSTRAP_TIMEOUT_MS;
   const t0 = Date.now();
   while (Date.now() < deadline) {
+    throwIfAborted(signal);
     try {
       const h = await client.health();
       if (h.ok) return;
     } catch {
       /* not up yet — keep polling */
     }
+    throwIfAborted(signal);
     onPhase?.(t("flow-boot-wait", { s: Math.floor((Date.now() - t0) / 1000) }));
-    await sleep(HEALTH_POLL_MS);
+    await sleep(HEALTH_POLL_MS, signal);
   }
   throw new BootstrapError(
     `server not healthy within ${BOOTSTRAP_TIMEOUT_MS / 1000}s — ` +
@@ -396,15 +425,74 @@ async function doEnsureServer(
   );
 }
 
-/** Batch dedupe: N concurrent callers share one spawn attempt. */
+/**
+ * Batch dedupe keyed by `serverUrl\0bootstrapDataDir`: concurrent callers for
+ * the same target share one spawn attempt and ALL receive `onPhase` broadcasts.
+ */
 export function ensureServer(
   prefs: TexlatePrefs,
   onPhase?: (text: string) => void,
+  signal: CancelSignal | undefined = pluginSignal(),
 ): Promise<void> {
-  inflight ??= doEnsureServer(prefs, onPhase).finally(() => {
-    inflight = null;
+  if (signal?.aborted) return Promise.reject(new CancelledError());
+  const key = inflightKey(prefs);
+  let entry = inflight.get(key);
+  if (!entry) {
+    const listeners = new Set<(text: string) => void>();
+    const cancel = new CancelSource();
+    const broadcast = (text: string) => {
+      for (const fn of [...listeners]) {
+        try {
+          fn(text);
+        } catch {
+          /* phase listener errors must not abort bootstrap */
+        }
+      }
+    };
+    const promise = doEnsureServer(prefs, broadcast, cancel.signal).finally(
+      () => {
+        if (inflight.get(key) === entry) inflight.delete(key);
+      },
+    );
+    entry = { promise, listeners, activeWaiters: 0, cancel };
+    inflight.set(key, entry);
+  }
+
+  const current = entry;
+  current.activeWaiters += 1;
+  if (onPhase) current.listeners.add(onPhase);
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const detach = () => {
+      if (onPhase) current.listeners.delete(onPhase);
+      off?.();
+    };
+    const off = signal?.onAbort(() => {
+      if (settled) return;
+      settled = true;
+      detach();
+      current.activeWaiters -= 1;
+      if (current.activeWaiters <= 0) current.cancel.abort();
+      reject(new CancelledError());
+    });
+    current.promise.then(
+      () => {
+        if (settled) return;
+        settled = true;
+        detach();
+        current.activeWaiters -= 1;
+        resolve();
+      },
+      (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        detach();
+        current.activeWaiters -= 1;
+        reject(err);
+      },
+    );
   });
-  return inflight;
 }
 
 /**
@@ -416,7 +504,9 @@ export async function healthOrBootstrap(
   client: TexlateClient,
   prefs: TexlatePrefs,
   onPhase?: (text: string) => void,
+  signal: CancelSignal | undefined = pluginSignal(),
 ): Promise<HealthResponse> {
+  throwIfAborted(signal);
   try {
     return await client.health();
   } catch (e) {
@@ -427,7 +517,8 @@ export async function healthOrBootstrap(
     ) {
       throw e;
     }
-    await ensureServer(prefs, onPhase);
+    await ensureServer(prefs, onPhase, signal);
+    throwIfAborted(signal);
     return await client.health();
   }
 }

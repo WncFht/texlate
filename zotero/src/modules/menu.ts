@@ -1,13 +1,11 @@
 /**
  * menu.ts — "TeXlate" submenu on the library-item context menu.
  *
- * Mechanism (b): Zotero.MenuManager.registerMenu, the native Zotero 7 API —
- * ztoolkit.Menu is deprecated upstream, and MenuManager re-runs `onShowing`
- * with the live selection (`context.items`) on every popup, which is exactly
- * the per-popup visibility recompute this UX needs. `main/library/item` is a
- * GROUPED_TARGET: Zotero prepends one separator shared by all plugins (and
- * rejects plugin-supplied top-level separators), so both actions sit under a
- * single submenu — one group chrome, hidden as a whole when neither applies.
+ * Uses native Zotero 7 `Zotero.MenuManager.registerMenu` — MenuManager re-runs
+ * `onShowing` with the live selection (`context.items`) on every popup, and
+ * `unregisterMenus()` explicitly calls `Zotero.MenuManager.unregisterMenu` on
+ * plugin shutdown because `ztoolkit.unregisterAll()` does not unregister native
+ * MenuManager entries.
  */
 import { config } from "../../package.json";
 import type { MenuState } from "../contracts";
@@ -16,6 +14,8 @@ import { getTexlateMark } from "./attach";
 import { openInReader, translateItems } from "./flow";
 
 type ItemContext = _ZoteroTypes.MenuManager.LibraryMenuContext;
+
+const MENU_ID = `${config.addonRef}-itemmenu`;
 
 let registered = false;
 
@@ -32,25 +32,20 @@ export function computeMenuState(items: Zotero.Item[]): MenuState {
   };
 }
 
-/** Raw selection — MenuManager supplies it; ZoteroPane is the fallback. */
-function selectedItems(
-  context: ItemContext,
-  win: _ZoteroTypes.MainWindow,
-): Zotero.Item[] {
+/** Raw selection — MenuManager supplies it; active ZoteroPane is the fallback. */
+function selectedItems(context: ItemContext): Zotero.Item[] {
   if (context.items) return context.items;
   try {
-    // `win` is the first window menus were registered on — possibly closed.
-    return win.ZoteroPane.getSelectedItems();
+    return Zotero.getActiveZoteroPane()?.getSelectedItems() ?? [];
   } catch {
     return [];
   }
 }
 
-export function registerMenus(win: _ZoteroTypes.MainWindow): void {
-  // addon.api.computeMenuState is wired once by installSelftest (onStartup).
+export function registerMenus(): void {
   if (registered) return; // MenuManager is global; covers every main window.
   const ok = Zotero.MenuManager.registerMenu({
-    menuID: `${config.addonRef}-itemmenu`,
+    menuID: MENU_ID,
     pluginID: config.addonID,
     target: "main/library/item",
     menus: [
@@ -61,7 +56,7 @@ export function registerMenus(win: _ZoteroTypes.MainWindow): void {
         // 位图 favicon 缩到 16px 发糊且暗色不变色（MenuManager 官方约定）。
         icon: `chrome://${config.addonRef}/content/icons/menu-icon.svg`,
         onShowing: (_event, context) => {
-          const state = computeMenuState(selectedItems(context, win));
+          const state = computeMenuState(selectedItems(context));
           context.setVisible(state.translate || state.reader);
         },
         onShown: (_event, context) => {
@@ -96,11 +91,11 @@ export function registerMenus(win: _ZoteroTypes.MainWindow): void {
             l10nID: `${config.addonRef}-translate`,
             onShowing: (_event, context) => {
               context.setVisible(
-                computeMenuState(selectedItems(context, win)).translate,
+                computeMenuState(selectedItems(context)).translate,
               );
             },
             onCommand: (_event, context) => {
-              const items = selectedItems(context, win).filter(
+              const items = selectedItems(context).filter(
                 (item) => item.isRegularItem() && isTranslatable(item),
               );
               if (!items.length) return;
@@ -113,11 +108,11 @@ export function registerMenus(win: _ZoteroTypes.MainWindow): void {
             l10nID: `${config.addonRef}-open-reader`,
             onShowing: (_event, context) => {
               context.setVisible(
-                computeMenuState(selectedItems(context, win)).reader,
+                computeMenuState(selectedItems(context)).reader,
               );
             },
             onCommand: (_event, context) => {
-              const item = selectedItems(context, win).find(
+              const item = selectedItems(context).find(
                 (it) => it.isRegularItem() && isMarked(it),
               );
               if (item) openInReader(item);
@@ -128,4 +123,15 @@ export function registerMenus(win: _ZoteroTypes.MainWindow): void {
     ],
   });
   if (ok) registered = true;
+}
+
+/** Explicit MenuManager teardown on plugin shutdown (`ztoolkit.unregisterAll` skips it). */
+export function unregisterMenus(): void {
+  if (!registered) return;
+  try {
+    Zotero.MenuManager.unregisterMenu(MENU_ID);
+  } catch (e) {
+    ztoolkit.log("menu: unregisterMenu failed", e);
+  }
+  registered = false;
 }

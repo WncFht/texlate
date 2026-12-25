@@ -21,3 +21,4 @@ declare const __env__: "production" | "development";
 // it); Zotero.setTimeout is declared in zotero.d.ts but ABSENT in Zotero 9 —
 // calling it throws "Zotero.setTimeout is not a function".
 declare function setTimeout(func: () => void, ms: number): number;
+declare function clearTimeout(id: number): void;

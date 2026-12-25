@@ -9,15 +9,15 @@ import {
   type TaskSnapshot,
   type TexlateClient,
 } from "../contracts";
-import { sleep } from "../utils/misc";
+import { sleep, throwIfAborted } from "../utils/misc";
 
 /**
  * poller.ts — setTimeout polling of GET /api/task/{id} until terminal status.
  * Plugin sandbox has no EventSource/AbortController — polling is the only
  * progress channel. Transport failures (NetworkError, request TimeoutError,
  * ApiError 5xx) retry up to MAX_CONSECUTIVE_FAILURES in a row — the server
- * may restart mid-task. ApiError 4xx and unknown status strings fail fast:
- * bad id / protocol bug, never retryable.
+ * may restart mid-task. ApiError 4xx, CancelledError, and unknown status
+ * strings fail fast.
  */
 
 const MAX_CONSECUTIVE_FAILURES = 5;
@@ -38,6 +38,7 @@ export async function pollTask(
   let lastStatus = "unseen";
 
   for (;;) {
+    throwIfAborted(opts.signal);
     if (Date.now() - start > opts.timeoutMs) {
       throw new TimeoutError(
         `task ${taskId} still ${lastStatus} after ${opts.timeoutMs}ms`,
@@ -49,11 +50,13 @@ export async function pollTask(
       snap = await client.getTask(taskId);
     } catch (err) {
       if (!isRetryableError(err)) throw err;
+      throwIfAborted(opts.signal);
       consecutiveFailures += 1;
       if (consecutiveFailures > MAX_CONSECUTIVE_FAILURES) throw err;
-      await sleep(opts.intervalMs);
+      await sleep(opts.intervalMs, opts.signal);
       continue;
     }
+    throwIfAborted(opts.signal);
     consecutiveFailures = 0;
 
     if (!isActiveStatus(snap.status) && !isTerminalStatus(snap.status)) {
@@ -63,7 +66,7 @@ export async function pollTask(
     opts.onProgress?.(snap);
     if (isTerminalStatus(snap.status)) return snap;
 
-    await sleep(opts.intervalMs);
+    await sleep(opts.intervalMs, opts.signal);
   }
 }
 

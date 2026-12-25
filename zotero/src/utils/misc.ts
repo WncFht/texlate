@@ -1,14 +1,81 @@
 /**
- * misc.ts — small shared helpers (async sleep, error→text, item field read).
+ * misc.ts — small shared helpers (sandbox-safe cancellation, async sleep,
+ * error→text, item field read).
  */
 
-import { NetworkError } from "../contracts";
+import { CancelledError, NetworkError, type CancelSignal } from "../contracts";
 
-export function sleep(ms: number): Promise<void> {
-  // Bare setTimeout is the real runtime function — Zotero.setTimeout is
-  // declared in zotero.d.ts but absent in Zotero 9 (dev-verify caught it:
-  // TypeError on the first poll sleep). Declared in typings/global.d.ts.
-  return new Promise((r) => setTimeout(r, ms));
+/**
+ * Tiny sandbox-safe cancellation source (no reliance on global AbortController,
+ * which is absent in Zotero's plugin sandbox).
+ */
+export class CancelSource {
+  private _aborted = false;
+  private readonly listeners = new Set<() => void>();
+  readonly signal: CancelSignal;
+
+  constructor() {
+    const getAborted = () => this._aborted;
+    this.signal = {
+      get aborted(): boolean {
+        return getAborted();
+      },
+      onAbort: (cb: () => void): (() => void) => {
+        if (this._aborted) {
+          cb();
+          return () => {};
+        }
+        this.listeners.add(cb);
+        return () => {
+          this.listeners.delete(cb);
+        };
+      },
+    };
+  }
+
+  get aborted(): boolean {
+    return this._aborted;
+  }
+
+  abort(): void {
+    if (this._aborted) return;
+    this._aborted = true;
+    for (const cb of [...this.listeners]) {
+      try {
+        cb();
+      } catch {
+        /* abort listeners must not throw out of shutdown */
+      }
+    }
+    this.listeners.clear();
+  }
+}
+
+export function pluginSignal(): CancelSignal | undefined {
+  return typeof addon !== "undefined" ? addon?.data?.cancel?.signal : undefined;
+}
+
+export function throwIfAborted(signal?: CancelSignal): void {
+  if (signal?.aborted) throw new CancelledError();
+}
+
+export function sleep(ms: number, signal?: CancelSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new CancelledError());
+  // Bare setTimeout/clearTimeout are the real runtime functions —
+  // Zotero.setTimeout is declared in zotero.d.ts but absent in Zotero 9.
+  return new Promise((resolve, reject) => {
+    let off: (() => void) | undefined;
+    const id = setTimeout(() => {
+      off?.();
+      resolve();
+    }, ms);
+    if (signal) {
+      off = signal.onAbort(() => {
+        clearTimeout(id);
+        reject(new CancelledError());
+      });
+    }
+  });
 }
 
 /**
