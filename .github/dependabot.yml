@@ -61,14 +61,3 @@ updates:
         applies-to: version-updates
         patterns:
           - "*"
-
-  - package-ecosystem: npm
-    directory: /bench/ts
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-    groups:
-      bench-ts:
-        applies-to: version-updates
-        patterns:
-          - "*"

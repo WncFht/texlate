@@ -252,8 +252,10 @@ def test_fixloop_qc_wanted_in_metrics(
     monkeypatch.setattr(er.flb, "_make_engine", lambda *_a, **_k: None)
     monkeypatch.setattr(
         er,
-        "fixloop",
-        lambda *_a, **_k: {"verdict": "clean", "rounds": [], "actions": []},
+        "run_fixloop",
+        lambda *_a, **_k: SimpleNamespace(
+            to_cell_dict=lambda: {"verdict": "clean", "rounds": [], "actions": []}
+        ),
     )
     monkeypatch.setattr(
         er,

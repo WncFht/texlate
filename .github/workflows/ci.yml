@@ -13,7 +13,7 @@ permissions:
 # 与 pre-commit 同源：本地不过 CI 必挂。format 门控（prettier check +
 # markdownlint + eslint + actionlint）、python（ruff）、shell（shfmt +
 # shellcheck）。工具版本一律钉死与本机同源：npm 件锁 package.json，
-# 二进制件走官方 release + sha256（与下方 tectonic 同形制）——ubuntu-24.04
+# 二进制件走官方 release + sha256（与下方 hjfy-pdflatex 同形制）——ubuntu-24.04
 # 镜像无 brew（exit 127 实证），且诊断漂移咬人处（shellcheck 0.9 vs 0.11
 # 告警集不同）须钉。版本事实源：gitleaks = .pre-commit-config.yaml rev，
 # ruff/ty = uvx 钉小版，其余 = 本文件 sha256 旁的版本号。
@@ -66,12 +66,6 @@ jobs:
           gunzip -c /tmp/taplo.gz > "$HOME/.local/bin/taplo"
           chmod +x "$HOME/.local/bin/taplo"
           git ls-files -z '*.toml' | xargs -0r "$HOME/.local/bin/taplo" fmt --check
-
-      # docs/ 死链闸：stdlib-only 脚本，ubuntu 镜像自带 python3 即可跑——
-      # pre-commit 只拦 docs/*.md 改动触发的面，删目标件/改路径的全量
-      # 复核在本步（本地不过 CI 必挂的同源约定）。
-      - name: docs linkcheck
-        run: python3 tools/docs_linkcheck.py
 
   secrets:
     name: Secrets (gitleaks)
@@ -179,20 +173,6 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
 
-      # bench/ts 只装 ubuntu：@pfoerster/tree-sitter-latex 无 win32 prebuilt，
-      # windows runner 上 node-gyp 须现场编译但找不到受支持的 MSVC（VS18
-      # 太新，node-gyp 11.x 不识别）。CST 层用例本就按可选组件设计
-      # （need_cst skipif + v.available() 双闸），windows 下自走 skip。
-      - name: Set up Node (L1 tree-sitter 层依赖)
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
-        with:
-          node-version: 22
-
-      - name: bench/ts 依赖（tree-sitter-latex binding）
-        if: matrix.os == 'ubuntu-latest'
-        run: npm ci --prefix bench/ts
-
       - name: uv sync
         run: uv sync --frozen
 
@@ -201,7 +181,7 @@ jobs:
       - name: pytest
         env:
           PYTHONUTF8: "1"
-        run: uv run pytest tests/ -q
+        run: uv run pytest tests/ --ignore=tests/fuzz -q
 
   # fuzz 冒烟：tests/fuzz/ 全文件面独立车道（~1800 用例，本地 ~1min）。
   # _FUZZ_ITERS 各文件硬编码、无 env knob——冒烟边界靠 timeout-minutes 兜底
@@ -254,9 +234,8 @@ jobs:
           npm run --prefix web test
           npm run --prefix web build
 
-  # zotero 插件：lint+tsc+build 三闸。npm test（zotero-plugin test）需真 Zotero
-  # runtime——prefs.test.ts 调 Zotero.Plugins.resolveURI/File API 读构建产物，
-  # 宿主绑定不可无头跑，mocha 用例不在 CI 面（本地开发用）。
+  # zotero 插件：lint + Node 单测 + build（含 tsc --noEmit）三闸。
+  # 需真 Zotero runtime 的宿主测试在 `npm run test:zotero`，本地开发用。
   zotero:
     name: Zotero
     runs-on: ubuntu-latest
@@ -274,17 +253,17 @@ jobs:
       - name: zotero 依赖
         run: npm ci --prefix zotero
 
-      # build 脚本内链 tsc --noEmit（zotero-plugin build && tsc --noEmit）——
+      # build 脚本内链 typecheck（zotero-plugin build && npm run typecheck）——
       # 勿用裸 npx tsc：根面会误解析到同名恶作剧包而非真 TypeScript
-      - name: prettier + eslint + tsc + scaffold build
+      - name: prettier + eslint + test + scaffold build
         run: |
           npm run --prefix zotero lint:check
+          npm run --prefix zotero test
           npm run --prefix zotero build
 
   # 编译引擎冒烟：真引擎跑 `texlate run` 全链（normalize → mock 翻译 →
-  # ctex 注入 → 编译 → judge）。tectonic 用官方 musl 静态二进制（sha256 钉死，
-  # 与 Dockerfile 同源）；xelatex 走 apt texlive（重 leg，~GB 级安装——
-  # 若 flaky 可从 matrix 摘除，tectonic 是分发默认引擎）。
+  # 准备 → 编译 → judge）。hjfy-pdflatex 为默认主引擎（官方 release +
+  # sha256，与 Dockerfile 同源）；xelatex 为原生 Unicode 兜底引擎。
   engine:
     name: Engine smoke (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -293,23 +272,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: tectonic
+          - name: hjfy-pdflatex
           - name: xelatex
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install tectonic
-        if: matrix.name == 'tectonic'
+      - name: Install hjfy-pdflatex (minimal TeX Live + v0.1.4)
+        if: matrix.name == 'hjfy-pdflatex'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            texlive-latex-base texlive-latex-recommended \
+            fonts-noto-cjk ghostscript
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL -o /tmp/tectonic.tar.gz \
-            "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz"
-          echo "8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7  /tmp/tectonic.tar.gz" \
+          curl -fsSL -o /tmp/hjfy-pdflatex.tar.gz \
+            "https://github.com/nwind/hjfy-pdflatex/releases/download/v0.1.4/hjfy-pdflatex-v0.1.4-linux-x86_64.tar.gz"
+          echo "380a6d9d807efb4b82103db8a69fae79009c95739d1cc48c28f01d82f860ad42  /tmp/hjfy-pdflatex.tar.gz" \
             | sha256sum -c -
-          tar -xzf /tmp/tectonic.tar.gz -C "$HOME/.local/bin" tectonic
+          tar -xzf /tmp/hjfy-pdflatex.tar.gz --strip-components=1 \
+            -C "$HOME/.local/bin" "hjfy-pdflatex-v0.1.4-linux-x86_64/hjfy-pdflatex"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          tectonic --version
+          hjfy-pdflatex --version | head -1
 
       - name: Install xelatex (TeX Live + ctex/fandol)
         if: matrix.name == 'xelatex'

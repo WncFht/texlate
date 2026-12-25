@@ -722,26 +722,6 @@ def server_client(
 
 
 @pytest.fixture
-def live_client(
-    tmp_path: Path,
-    clean_env: pytest.MonkeyPatch,  # noqa: ARG001 -- fixture 副作用
-) -> Iterator[TestClient]:
-    """worker 跑全链的 TestClient：MockTranslator + FakeEngine。"""
-    from starlette.testclient import TestClient  # noqa: PLC0415
-
-    from texlate.xlat.pipeline import MockTranslator  # noqa: PLC0415
-
-    engine = FakeEngine()
-    app = live_app(
-        tmp_path,
-        lambda _ctx: MockTranslator(),
-        engine_factory=lambda _name: engine,
-    )
-    with TestClient(app) as c:
-        yield c
-
-
-@pytest.fixture
 def recorded_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """``asyncio.sleep`` 录制——退避节奏断言靠录不靠真睡。"""
     import asyncio  # noqa: PLC0415
@@ -1108,10 +1088,3 @@ def write_tex(root: Path, rel: str, text: str) -> Path:
 
 #: ``_write`` 原位名同体——既有 ``from conftest import _write`` 取用面不改名。
 _write = write_tex
-
-
-def make_project(root: Path, main: str = MINI_TEX) -> Path:
-    """单文件 tex 工程：``root/main.tex`` 落 ``main`` 并返回 root。"""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "main.tex").write_text(main, encoding="utf-8")
-    return root

@@ -8,11 +8,11 @@ TeXlate 是「幻觉翻译」的开源复现：获取 arXiv LaTeX 源码，只�
 
 ## 安装与首次运行
 
-需要 Python 3.12+；安装后再准备 tectonic 或带中文支持的 XeLaTeX：
+需要 Python 3.12+；安装后再准备 hjfy-pdflatex 或带中文支持的 XeLaTeX：
 
 ```bash
 uv tool install texlate
-texlate tools install-tectonic
+texlate tools install-hjfy
 texlate doctor
 texlate run 1706.03762
 ```
@@ -34,7 +34,7 @@ texlate web
 
 双语阅读器提供滚动同步、句级高亮、引用卡片、文献翻译队列、源码复制和 PDF 主题。其定位能力受源标记和 PDF 结构限制。共享包可复用已翻译内容；导入方校验后本地重建。Zotero 7 插件把服务产出的中文 PDF 回挂到文献条目，见[插件说明](zotero/README.md)。
 
-Docker 镜像包含前端、tectonic 和中文字体；BabelDOC 侧车独立安装，不随镜像分发：
+Docker 镜像包含前端、hjfy-pdflatex、XeLaTeX 和中文字体；BabelDOC 侧车独立安装，不随镜像分发：
 
 ```bash
 docker run -p 8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest

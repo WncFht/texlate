@@ -33,7 +33,6 @@ def _have(mod: str) -> bool:
 
 HAS_KERNEL = _have("kernel.kernel")
 HAS_SPEC = _have("kernel.spec")
-HAS_SWEEP = _have("kernel.sweep")
 
 
 def _fake(name: str, **attrs: object) -> types.ModuleType:
@@ -435,13 +434,6 @@ def test_sweep_fake_module(
     assert '"zombies": 0' in capsys.readouterr().out
 
 
-@pytest.mark.skipif(HAS_SWEEP, reason="kernel.sweep landed — real module used")
-@pytest.mark.usefixtures("broot")
-def test_sweep_unavailable_exit_2(capsys: pytest.CaptureFixture) -> None:
-    assert cli.main(["sweep"]) == cli.EXIT_REFUSED
-    assert "unavailable" in capsys.readouterr().err
-
-
 # --- run / plan dispatch ---------------------------------------------------------------
 
 
@@ -532,13 +524,6 @@ def test_run_unknown_spec(monkeypatch: pytest.MonkeyPatch) -> None:
         _fake("kernel.kernel", run=lambda *_a, **_k: {"ok": True}),
     )
     assert cli.main(["run", "no-such-spec-xyz"]) == cli.EXIT_REFUSED
-
-
-@pytest.mark.skipif(HAS_KERNEL, reason="kernel.kernel landed — real path runs")
-@pytest.mark.usefixtures("broot")
-def test_run_unavailable_exit_2(capsys: pytest.CaptureFixture) -> None:
-    assert cli.main(["run", "smoke"]) == cli.EXIT_REFUSED
-    assert "unavailable" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("broot")

@@ -152,7 +152,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # 先单架 --load 本地冒烟，再多架 --push（buildx 缓存命中，二段很快）。
-      # Dockerfile 内 uname -m 选 tectonic 档——QEMU 下报目标架构，无需改文件。
+      # Dockerfile 按 uname -m 选 hjfy-pdflatex——QEMU 报目标架构，无需改文件。
       - name: Build amd64（本地冒烟用）
         run: |
           IMAGE=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')

@@ -1,19 +1,17 @@
 # syntax=docker/dockerfile:1
 # TeXlate 服务端形态（docs/guide/web.md）：
-#   阶段 1 node 构建 SPA → 阶段 2 取 tectonic musl 静态二进制（sha256 钉死）
-#   → 阶段 3 python:3.12-slim + uv sync + fonts-noto-cjk。
+#   阶段 1 node 构建 SPA → 阶段 2 python:3.12-slim + 最小 TeX Live +
+#   hjfy-pdflatex（官方 release + sha256 钉死，不支持架构回退 xelatex）+
+#   uv sync + fonts-noto-cjk。
 #
 #   构建:  docker build -t texlate .   （需 buildx/BuildKit：`COPY --from=<外部镜像>`
 #   是 BuildKit-only；代理宿主的 RUN 要走宿主网络：`--network=host`）
 #   运行:  docker run -p 8765:8765 -v texlate-data:/data texlate
 #   其他子命令: docker run --rm texlate fetch 1706.03762
 #
-# TeXLive xelatex 变体（texlate:full，高成功率编译档，镜像 ~4GB）：
-# 在 runtime 阶段追加——必须加在 `USER texlate` 之前（或临时 USER root）：
-#   RUN apt-get update && apt-get install -y --no-install-recommends \
-#         texlive-xetex texlive-lang-chinese texlive-latex-extra latexmk \
-#       && rm -rf /var/lib/apt/lists/*
-# `route_project` 的 [tectonic, xelatex] 双引擎序即自动生效。
+# 镜像已预装 hjfy-pdflatex 与 xelatex，`route_project` 的
+# [hjfy-pdflatex, xelatex] 双引擎序即自动生效。如需额外宏包，可在 runtime
+# 阶段 `USER texlate` 之前追加 `texlive-latex-extra` 等 apt 包。
 
 ARG NODE_VERSION=22
 ARG PYTHON_VERSION=3.12
@@ -26,40 +24,39 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# ------------------------------------------------------ tectonic 二进制
-# 官方 GitHub release musl 静态构建，校验和钉死（linux amd64/arm64 两档；
-# 全五平台矩阵见 docs/spec/compile.md 分发规格）。
-FROM python:${PYTHON_VERSION}-slim AS tectonic
-ARG TECTONIC_VERSION=0.17.0
-ARG TECTONIC_SHA256_AMD64=8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7
-ARG TECTONIC_SHA256_ARM64=b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && set -eu; \
-    case "$(uname -m)" in \
-        x86_64) sha="$TECTONIC_SHA256_AMD64"; arch=x86_64 ;; \
-        aarch64) sha="$TECTONIC_SHA256_ARM64"; arch=aarch64 ;; \
-        *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL -o /tmp/tectonic.tar.gz \
-        "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-${arch}-unknown-linux-musl.tar.gz"; \
-    echo "${sha}  /tmp/tectonic.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/tectonic.tar.gz -C /usr/local/bin tectonic; \
-    rm /tmp/tectonic.tar.gz; \
-    tectonic --version
-
 # ------------------------------------------------------------- 运行时
 FROM python:${PYTHON_VERSION}-slim AS runtime
 
-# fontconfig：消 tectonic 内置 fontconfig 的 default-config 噪音（~2MB）；
-# poppler-utils：judge 的 pdftotext CJK 字数核验依赖它，缺席降级 cjk_unverified。
+ARG HJFY_VERSION=0.1.4
+ARG HJFY_SHA256_AMD64=380a6d9d807efb4b82103db8a69fae79009c95739d1cc48c28f01d82f860ad42
+ARG HJFY_SHA256_ARM64=dee337b571ab21a674dab626d08f27fe37db03740db0d726dcafc90eeddc0428
+
+# 最小 TeX Live（hjfy-pdflatex 依赖宏包与 xelatex 兜底）+ ghostscript（EPS 预转）
+# + fonts-noto-cjk / fontconfig + poppler-utils（judge 的 pdftotext CJK 核验）。
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates fonts-noto-cjk fontconfig poppler-utils \
-    && rm -rf /var/lib/apt/lists/*
+        ca-certificates curl \
+        texlive-latex-base texlive-latex-recommended texlive-fonts-recommended \
+        texlive-xetex texlive-lang-chinese \
+        ghostscript fonts-noto-cjk fontconfig poppler-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && set -eu; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+        x86_64) sha="$HJFY_SHA256_AMD64" ;; \
+        aarch64) sha="$HJFY_SHA256_ARM64" ;; \
+        *) echo "skip hjfy-pdflatex on unsupported arch: $arch (fallback to xelatex)" >&2; sha="" ;; \
+    esac; \
+    if [ -n "$sha" ]; then \
+        curl -fsSL -o /tmp/hjfy-pdflatex.tar.gz \
+            "https://github.com/nwind/hjfy-pdflatex/releases/download/v${HJFY_VERSION}/hjfy-pdflatex-v${HJFY_VERSION}-linux-${arch}.tar.gz"; \
+        echo "${sha}  /tmp/hjfy-pdflatex.tar.gz" | sha256sum -c -; \
+        tar -xzf /tmp/hjfy-pdflatex.tar.gz --strip-components=1 \
+            -C /usr/local/bin "hjfy-pdflatex-v${HJFY_VERSION}-linux-${arch}/hjfy-pdflatex"; \
+        rm -f /tmp/hjfy-pdflatex.tar.gz; \
+        hjfy-pdflatex --version | head -1; \
+    fi
 
-COPY --from=tectonic /usr/local/bin/tectonic /usr/local/bin/tectonic
 COPY --from=ghcr.io/astral-sh/uv:0.11.29 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
