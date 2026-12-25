@@ -27,9 +27,9 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 try:
-    import python_multipart as _pymp
+    from python_multipart.exceptions import ParseError as _MultipartParseError
 except ModuleNotFoundError:  # pragma: no cover -- 旧式包名回落（同 starlette）
-    import multipart as _pymp  # type: ignore[no-redef]
+    from multipart.exceptions import ParseError as _MultipartParseError  # type: ignore[import-not-found,no-redef]
 
 from texlate.core.config import utc_now
 from texlate.server.schemas.common import ENGINE_NAMES, RESERVED_OPTION_KEYS
@@ -212,7 +212,7 @@ async def _parse_multipart(
                 break
     try:
         form = await request.form()
-    except _pymp.exceptions.ParseError as e:
+    except _MultipartParseError as e:
         # python-multipart 引擎错（boundary 不符/伪 boundary 行/参数畸形）——
         # starlette 只包自家回调侧 MultiPartException，引擎错直穿成 500
         raise _api_error(400, f"malformed multipart: {e}", "invalid_request") from e

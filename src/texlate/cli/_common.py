@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from typer.models import TyperPath
@@ -17,8 +17,6 @@ from texlate.core.fs import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import click
 
 app = typer.Typer(
     help="arXiv LaTeX 源码 → LLM 段落级翻译 → ctex 重编译中文 PDF。",
@@ -44,8 +42,8 @@ class _CliPath(TyperPath):
     def convert(
         self,
         value: str | os.PathLike[str],
-        param: click.Parameter | None,
-        ctx: click.Context | None,
+        param: Any,  # noqa: ANN401 -- typer bundles internal _click.Parameter
+        ctx: Any,  # noqa: ANN401 -- typer bundles internal _click.Context
     ) -> str | bytes | os.PathLike[str]:
         """先查控制字符再走父类 ``os.stat`` 探针。"""
         if isinstance(value, (str, bytes, os.PathLike)):

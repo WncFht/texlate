@@ -346,7 +346,7 @@ class AppDeps:
         try:
             row = store.create_task(**kw)
         except sqlite3.IntegrityError:
-            if prefer != "fresh":
+            if prefer != "fresh" and cache_key is not None:
                 # 检查 - 建行之间并发插入撞 ACTIVE 唯一索引——归 duplicate_active
                 # （原来裸 re-raise 出 FastAPI 成无码 500）
                 active = store.find_active_by_cache_key(cache_key)
