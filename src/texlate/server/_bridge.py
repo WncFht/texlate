@@ -173,6 +173,7 @@ class RunContext:
     row: dict[str, Any]
     secrets: Secrets
     root: Path
+    memo: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- DBStateBridge & SegmentCache
@@ -737,6 +738,47 @@ def _channel_arms(  # noqa: C901 -- channel fallback priority ordering
     return arms
 
 
+def ephemeral_auto_glossary_fn(
+    run_ctx: RunContext,
+    options: Mapping[str, Any],
+    *,
+    sink: Callable[[UsageRecord], None],
+    model: str,
+    reasoning_effort: str = "",
+) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
+    """Build lazy ephemeral-client ``auto_glossary_fn`` for ``PerCallTranslator``.
+
+    Opens a short-lived ``ChatClient(..., usage_sink=sink)`` on demand inside the
+    active event loop and caches extracted terms in ``run_ctx.memo["autogloss_terms"]``.
+    """
+    if not opt_switch(options, "auto_glossary", lambda: False):
+        return None
+    base_url = run_ctx.secrets.base_url
+    api_key = run_ctx.secrets.api_key
+    dialect = run_ctx.secrets.dialect
+    memo = run_ctx.memo
+
+    async def _fn(texts: list[str]) -> dict[str, str]:
+        from texlate.xlat.autogloss import extract_terms  # noqa: PLC0415
+
+        if "autogloss_terms" not in memo:
+            async with ChatClient(
+                base_url,
+                api_key,
+                usage_sink=sink,
+                dialect=dialect,
+            ) as tmp_client:
+                memo["autogloss_terms"] = await extract_terms(
+                    texts,
+                    tmp_client,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                )
+        return memo["autogloss_terms"]
+
+    return _fn
+
+
 def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
     *,
     data_dir: Path,
@@ -788,6 +830,13 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
             channel_id=cid,
             limits=limits,
             reasoning_effort=effort,
+            auto_glossary_fn=ephemeral_auto_glossary_fn(
+                run_ctx,
+                options,
+                sink=sink,
+                model=model,
+                reasoning_effort=effort,
+            ),
         )
 
     client = ChatClient(secrets.base_url, secrets.api_key, dialect=secrets.dialect)

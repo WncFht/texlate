@@ -181,6 +181,39 @@ class Store:
             conn.rollback()
             raise
 
+    def update_chunk_and_recount(  # noqa: PLR0913 -- atomic single-chunk update + recount
+        self,
+        task_id: str,
+        chunk_id: str,
+        fields: dict[str, Any],
+        *,
+        cached: int,
+        tokens: int,
+        progress: int,
+    ) -> dict[str, int]:
+        """Update one chunk row, recount ``chunks`` post-update, and persist ``tasks`` counters atomically."""
+        conn = self.conn
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            self.update_chunk(task_id, chunk_id, fields)
+            counts = self.chunk_counts(task_id)
+            self._set_fields(
+                task_id,
+                {
+                    "total_chunks": counts["total"],
+                    "done_chunks": counts["done"],
+                    "cached_chunks": cached,
+                    "failed_chunks": counts["failed"],
+                    "tokens": tokens,
+                    "progress": progress,
+                },
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return counts
+
     @staticmethod
     def _prepare_revision_files(
         files: Mapping[str, Mapping[str, Any] | str], data_dir: Path | None

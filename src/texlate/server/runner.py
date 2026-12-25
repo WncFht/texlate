@@ -2103,19 +2103,13 @@ class TaskRunner:
                 upd_fields["warnings"] = json.dumps(
                     res.chunk_result.warnings, ensure_ascii=False
                 )
-            counts = self.store.chunk_counts(task_id)
-            self.store.flush_chunk_batch(
+            counts = self.store.update_chunk_and_recount(
                 task_id,
-                [(res.chunk_id, upd_fields)],
-                [],
-                {
-                    "total": counts["total"],
-                    "done": counts["done"],
-                    "cached": int(row.get("cached_chunks") or 0),
-                    "failed": counts["failed"],
-                    "tokens": int(row.get("tokens") or 0),
-                    "progress": int(row.get("progress") or 100),
-                },
+                res.chunk_id,
+                upd_fields,
+                cached=int(row.get("cached_chunks") or 0),
+                tokens=int(row.get("tokens") or 0),
+                progress=int(row.get("progress") or 100),
             )
             self.bus.publish(
                 task_id,
@@ -2129,19 +2123,13 @@ class TaskRunner:
                 },
             )
         elif res.chunk_id and res.error_code:
-            counts = self.store.chunk_counts(task_id)
-            self.store.flush_chunk_batch(
+            self.store.update_chunk_and_recount(
                 task_id,
-                [(res.chunk_id, {"error_code": res.error_code})],
-                [],
-                {
-                    "total": counts["total"],
-                    "done": counts["done"],
-                    "cached": int(row.get("cached_chunks") or 0),
-                    "failed": counts["failed"],
-                    "tokens": int(row.get("tokens") or 0),
-                    "progress": int(row.get("progress") or 100),
-                },
+                res.chunk_id,
+                {"error_code": res.error_code},
+                cached=int(row.get("cached_chunks") or 0),
+                tokens=int(row.get("tokens") or 0),
+                progress=int(row.get("progress") or 100),
             )
         self._emit_log(task_id, f"retranslate: {res.message}", secrets.api_key, force=True)
         self.store.heartbeat(task_id)

@@ -221,3 +221,186 @@ class TestRunnerEndToEndRevisions:
             assert snap2["published_rev"] == 2  # noqa: PLR2004 -- rev-1 -> rev-2
             assert snap2["published_engine"] == "xelatex"
             assert len(mock.calls) == calls_before_retry
+
+    def test_retranslate_failed_and_pending_chunk_recounts_tasks_and_sse(
+        self, tmp_path: Path, clean_env: pytest.MonkeyPatch  # noqa: ARG002
+    ) -> None:
+        """P2 regression: retranslate updates chunk row BEFORE recounting tasks & SSE chunk event."""
+        app = make_app(
+            tmp_path,
+            start_worker=True,
+            translator_factory=lambda _ctx: MockTranslator(zh="修复译文"),
+            engine_factory=lambda _name: FakeEngine(),
+        )
+        with TestClient(app) as c:
+            tid = upload_tex(c, MINI_TEX)["task_id"]
+            snap = wait_terminal(c, tid)
+            assert snap["status"] == "done"
+            store = c.app.state.store
+            chunks = c.portal.call(partial(store.all_chunks, tid))
+            assert chunks
+            total = len(chunks)
+            c0_id = str(chunks[0]["chunk_id"])
+
+            def _wait_chunk_ev(after_idx: int) -> dict:
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline:
+                    evs = c.portal.call(partial(store.events_since, tid, 0))[after_idx:]
+                    hit = next((e for e in evs if e["type"] == "chunk"), None)
+                    if hit is not None:
+                        return hit
+                    time.sleep(0.05)
+                pytest.fail("timed out waiting for retranslate chunk SSE event")
+
+            # Case 1: mark chunk 0 as failed -> tasks.failed_chunks = 1; retranslate -> failed_chunks = 0
+            c.portal.call(
+                partial(
+                    store.update_chunk_and_recount,
+                    tid,
+                    c0_id,
+                    {"status": "failed", "error_code": "provider_error"},
+                    cached=0,
+                    tokens=0,
+                    progress=100,
+                )
+            )
+            before_fail = c.get(f"/api/task/{tid}").json()
+            assert before_fail["counters"]["failed"] == 1
+            assert before_fail["counters"]["done"] == total
+
+            ev_before = len(c.portal.call(partial(store.events_since, tid, 0)))
+            c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
+            ev1 = _wait_chunk_ev(ev_before)
+            assert ev1["data"]["failed"] == 0
+            assert ev1["data"]["done"] == total
+            after_fail = c.get(f"/api/task/{tid}").json()
+            assert after_fail["counters"]["failed"] == 0
+            assert after_fail["counters"]["done"] == total
+
+            # Case 2: mark chunk 0 as pending -> tasks.done_chunks = total - 1; retranslate -> done_chunks = total
+            c.portal.call(
+                partial(
+                    store.update_chunk_and_recount,
+                    tid,
+                    c0_id,
+                    {"status": "pending", "translation": None},
+                    cached=0,
+                    tokens=0,
+                    progress=100,
+                )
+            )
+            before_pend = c.get(f"/api/task/{tid}").json()
+            assert before_pend["counters"]["done"] == total - 1
+
+            ev_before2 = len(c.portal.call(partial(store.events_since, tid, 0)))
+            c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
+            ev2 = _wait_chunk_ev(ev_before2)
+            assert ev2["data"]["done"] == total
+            assert ev2["data"]["failed"] == 0
+            after_pend = c.get(f"/api/task/{tid}").json()
+            assert after_pend["counters"]["done"] == total
+            assert after_pend["counters"]["failed"] == 0
+
+
+class TestPerCallAutoGlossaryWiring:
+    """P1 regression: ``resolve_translator(sink=...)`` -> ``_CancellableTranslator`` -> ``XlatPipeline``."""
+
+    def test_ephemeral_auto_glossary_fn_flows_through_cancellable_to_xlat_pipeline(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import asyncio  # noqa: PLC0415
+
+        from texlate.pipeline.doc import _CancellableTranslator  # noqa: PLC0415
+        from texlate.server._bridge import (  # noqa: PLC0415
+            PerCallTranslator,
+            RunContext,
+            Secrets,
+            new_usage_meter,
+            resolve_translator,
+        )
+        from texlate.xlat import autogloss as ag_mod  # noqa: PLC0415
+        from texlate.xlat.client import ChatClient  # noqa: PLC0415
+        from texlate.xlat.pipeline import XlatPipeline  # noqa: PLC0415
+
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        secrets = Secrets(
+            api_key="sk-test-autogloss",
+            base_url="http://127.0.0.1:9999/v1",
+            model="deepseek-chat",
+        )
+        run_ctx = RunContext(
+            task_id=new_task_id(),
+            row={},
+            secrets=secrets,
+            root=tmp_path / "task",
+        )
+        _meter, sink = new_usage_meter()
+
+        # Disabled by default -> auto_glossary_fn is None
+        tr_off = resolve_translator(
+            data_dir=data_dir,
+            run_ctx=run_ctx,
+            options={"auto_glossary": False},
+            sink=sink,
+        )
+        assert isinstance(tr_off, PerCallTranslator)
+        assert tr_off.auto_glossary_fn is None
+
+        # Enabled -> PerCallTranslator -> _CancellableTranslator -> XlatPipeline picks it up!
+        tr = resolve_translator(
+            data_dir=data_dir,
+            run_ctx=run_ctx,
+            options={"auto_glossary": True},
+            sink=sink,
+        )
+        assert isinstance(tr, PerCallTranslator)
+        assert tr.auto_glossary_fn is not None
+
+        wrapped = _CancellableTranslator(tr, lambda: False, model="deepseek-chat")
+        assert hasattr(wrapped, "auto_glossary_fn")
+        assert wrapped.auto_glossary_fn is tr.auto_glossary_fn
+
+        pipe = XlatPipeline(wrapped)
+        assert pipe.cfg.auto_glossary_fn is tr.auto_glossary_fn
+
+        extract_calls: list[dict[str, object]] = []
+
+        async def _fake_extract(
+            texts: list[str],
+            client: ChatClient,
+            *,
+            model: str = "",
+            reasoning_effort: str = "",
+        ) -> dict[str, str]:
+            extract_calls.append(
+                {
+                    "texts": list(texts),
+                    "client_is_chat": isinstance(client, ChatClient),
+                    "sink_matches": client.usage_sink is sink,
+                    "model": model,
+                    "reasoning_effort": reasoning_effort,
+                }
+            )
+            return {"attention": "注意力"}
+
+        monkeypatch.setattr(ag_mod, "extract_terms", _fake_extract)
+
+        async def _invoke() -> tuple[dict[str, str], dict[str, str]]:
+            fn = pipe.cfg.auto_glossary_fn
+            assert fn is not None
+            first = await fn(["Attention is all you need"])
+            second = await fn(["Second call should hit memo"])
+            return first, second
+
+        r1, r2 = asyncio.run(_invoke())
+        assert r1 == {"attention": "注意力"}
+        assert r2 == {"attention": "注意力"}
+        assert run_ctx.memo["autogloss_terms"] == {"attention": "注意力"}
+        assert len(extract_calls) == 1
+        assert extract_calls[0]["client_is_chat"] is True
+        assert extract_calls[0]["sink_matches"] is True
+        assert extract_calls[0]["model"] == "deepseek-chat"

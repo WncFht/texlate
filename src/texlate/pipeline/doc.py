@@ -47,6 +47,10 @@ class _CancellableTranslator:
         raw = getattr(self._inner, "clients", None)
         return list(raw) if raw is not None else []
 
+    @property
+    def auto_glossary_fn(self) -> object:
+        return getattr(self._inner, "auto_glossary_fn", None)
+
     async def aclose(self) -> None:
         fn = getattr(self._inner, "aclose", None)
         if fn is not None:
