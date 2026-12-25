@@ -5,12 +5,12 @@
 // 终点恰落下一锚首文本 offset0（白字相交计入）/ select-all。
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { makeChunkResolver } from "../reader/sel/coveredChunks";
 import {
     anchorAfterFocus,
     coveredChunksAcross,
+    makeChunkResolver,
     selectionCopyText,
-} from "../reader/sel/selection";
+} from "../reader/cmd/hitctx";
 
 // ------------------------------------------------------------- fixture
 // 40 个顶层锚 + 嵌套锚（p12 内含 footnote 锚）+ 无锚区（裸文本行）。

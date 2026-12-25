@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveReaderView } from "../reader/logic/view";
+import { resolveReaderView } from "../reader/logic/paneUtils";
 
 const chunk = { seq: 1, en: "a", zh: "甲" };
 

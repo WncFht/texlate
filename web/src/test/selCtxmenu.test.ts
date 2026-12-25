@@ -22,9 +22,12 @@ import {
     type CtxMenuOpts,
     type CtxOpen,
 } from "../reader/chrome/ContextMenu";
-import { Registry, type Command } from "../reader/cmd/cmdreg";
-import { MENU_LABELS, type CmdCtx } from "../reader/cmd/commands";
-import { currentLang, t } from "../i18n";
+import {
+    Registry,
+    type CmdCtx,
+    type Command,
+} from "../reader/cmd/commands";
+import { t } from "../i18n";
 
 // ------------------------------------------------------------ 纯函数
 
@@ -444,14 +447,13 @@ describe("menuItemsFor", () => {
         expect(items.filter((i) => !i.sep)[1]!.label).toBe("x.y");
     });
 
-    it("cmdLabel：t-path 命中 / MENU_LABELS 镜像 / id 兜底", () => {
-        // t-path 命中 = i18n 当前语言串（测试环境 en——与菜单实渲染同源）
+    it("cmdLabel：t-path 命中 / id 兜底", () => {
         expect(cmdLabel({ id: "sel.copy", title: "menu.sel.copy" })).toBe(
             t.menu.sel.copy,
         );
         expect(cmdLabel({ id: "sel.copy", title: "no.such.path" })).toBe(
-            MENU_LABELS["sel.copy"]![currentLang()],
-        ); // MENU_LABELS 镜像
+            "sel.copy",
+        );
         expect(cmdLabel({ id: "nope.x", title: "nope.y" })).toBe("nope.x");
     });
 

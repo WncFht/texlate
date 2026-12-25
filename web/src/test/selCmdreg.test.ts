@@ -8,18 +8,16 @@ import {
     auditWhenKeys,
     compileWhen,
     evalWhen,
+    makeCmdCtx,
+    registerCommands,
     Registry,
+    SECTION_ORDER,
     whenCacheSize,
     whenKeys,
-    type Command,
-} from "../reader/cmd/cmdreg";
-import {
-    makeCmdCtx,
-    MENU_LABELS,
-    registerCommands,
-    SECTION_ORDER,
     type CmdCtx,
+    type Command,
 } from "../reader/cmd/commands";
+import { tPath } from "../i18n";
 import { CTX_KEYS, snapshotHit } from "../reader/cmd/hitctx";
 
 // ============================================================ when 求值器
@@ -228,9 +226,7 @@ describe("registerCommands (menu-spec 18)", () => {
     it("every id has MENU_LABELS zh+en and a known sec", () => {
         const secs = new Set<string>(SECTION_ORDER);
         for (const c of reg().all()) {
-            expect(MENU_LABELS[c.id], c.id).toBeTruthy();
-            expect(MENU_LABELS[c.id]!.zh).toBeTruthy();
-            expect(MENU_LABELS[c.id]!.en).toBeTruthy();
+            expect(tPath(c.title), c.id).toBeTruthy();
             expect(secs.has(c.sec!), `${c.id}.sec`).toBe(true);
             expect(c.title).toBe(`menu.${c.id}`);
         }

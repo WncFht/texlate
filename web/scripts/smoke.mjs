@@ -132,7 +132,7 @@ await page.click('button:has-text("左右互换")');
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${SHOTS}06-swapped.png` });
 
-// 页码输入:填入 3 回车——真断言页号落地（pdfslick store 或输入框回显），非空转
+// 页码输入:填入 3 回车——真断言页号落地（输入框回显），非空转
 const pageInput = page.locator(".tb-page input");
 await pageInput.fill("3");
 await pageInput.press("Enter");
@@ -140,7 +140,6 @@ await page.waitForTimeout(800);
 const pageNow = await page.evaluate(() => {
     const inp = document.querySelector(".tb-page input");
     const v = inp ? inp.value : "";
-    // pdfslick store 挂在模块里——DOM 面取输入框回显值（跳转后组件会回填 currentPage）
     return { inputVal: v, scrollY: window.scrollY };
 });
 check(

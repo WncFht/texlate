@@ -11,10 +11,9 @@
 //   landmark  main/[role=main] 缺失或 h1 ≠ 1 → WARN
 //   live      真 wheel 无可滚区 + 真 hover 首个可交互件无响应 → WARN
 // reader 模式（--reader [taskId]，默认 mock 种子 t_0000000000000a01）追加：
-//   probe     window.__saAnim 探针缺席 → FAIL
-//   anim      demo() 走真 land → hold 中间帧 dashoffset 介于两端 +
-//             两帧截图像素不同 → release 后自清。
-//             全链 FAIL 即「动效是硬切」——终态断言抓不到这种死法。
+//   errors    reader 路由无 pageerror / console.error
+//   viewer    直连 pdfjs-dist@6.3 容器（.pdf-stage > .pdf-container > .pdfViewer）或 DOM/HTML 窗格就位
+//   overflow  桌面 1280px 与移动端 375px 无横向溢出
 //
 // 用法（web/scripts/ 下）：
 //   npm run dev 起 mock（端口 5199），再 node scripts/floor_verify.mjs
@@ -65,7 +64,7 @@ const exempt = (url, status) =>
 // 来自 vendored 样式表（data-vite-dev-id/href 含 node_modules/pdf_viewer），
 // 是上游主题钩子（pdfslick dist 不船 :root 块、宿主负责）→ WARN 豁免；
 // 只要有一处来自 app 样式 → FAIL（stray */ 吞 :root / clamp 缺空格丢声明）。
-const VENDOR_ORIGIN = /node_modules|pdf_viewer|pdfslick/;
+const VENDOR_ORIGIN = /node_modules|pdf_viewer/;
 
 const browser = await launch({ args: ["--no-sandbox"] });
 
@@ -322,15 +321,11 @@ async function floorLegs(route, hash) {
 
 for (const [route, hash] of ROUTES) await floorLegs(route, hash);
 
-// ---------- reader 模式：探针面 + 真动效中间帧 ----------
+// ---------- reader 模式：阅读器容器与零溢出校验 ----------
 if (READER) {
     const route = "reader";
     const page = await browser.newPage({
         viewport: { width: 1280, height: 800 },
-    });
-    // 生产构建下 __saAnim 探针默认不挂（anim.ts 门控）——导航前预置请求旗
-    await page.addInitScript(() => {
-        window.__saAnimOn = true;
     });
     const errs = [];
     watchErrors(page, errs);
@@ -354,78 +349,41 @@ if (READER) {
         errs.slice(0, 3).join(" | ") || "clean",
     );
 
-    const hasProbe = await page.evaluate(
-        () => typeof window.__saAnim === "object",
+    const viewer = await page.evaluate(() => ({
+        pdfStage: document.querySelectorAll(".pdf-stage > .pdf-container > .pdfViewer").length,
+        pdfPages: document.querySelectorAll(".pdfViewer .page").length,
+        domBody: document.querySelectorAll(".pane-html-body").length,
+        legacySlick: document.querySelectorAll(".pdfSlickContainer, .pdfSlickViewer").length,
+    }));
+    const viewerOk =
+        viewer.legacySlick === 0 && (viewer.pdfStage > 0 || viewer.domBody > 0);
+    leg(
+        route,
+        "viewer",
+        viewerOk ? "PASS" : "FAIL",
+        `pdfStage=${viewer.pdfStage} pages=${viewer.pdfPages} dom=${viewer.domBody} legacy=${viewer.legacySlick}`,
     );
-    leg(route, "probe", hasProbe ? "PASS" : "FAIL", "__saAnim");
 
-    if (hasProbe) {
-        // landTimer 1100ms 实钟自清——本条腿必须在该窗内打完
-        const st = await page.evaluate(() => {
-            window.__saAnim.demo(120, innerHeight * 0.55);
-            return new Promise((res) =>
-                setTimeout(() => res(window.__saAnim.state()), 30),
-            );
-        });
-        if (!st.arc || !st.wipes) {
-            leg(
-                route,
-                "anim",
-                "FAIL",
-                `demo 未产件 state=${JSON.stringify(st)}`,
-            );
-        } else {
-            const dashAt = (t) =>
-                page.evaluate(async (t) => {
-                    window.__saAnim.hold(t);
-                    await new Promise((r) => requestAnimationFrame(r));
-                    return getComputedStyle(
-                        document.querySelector(".sa-arc-path"),
-                    ).strokeDashoffset;
-                }, t);
-            const shotAt = async (t) => {
-                await page.evaluate((t) => window.__saAnim.hold(t), t);
-                return page.screenshot({
-                    clip: {
-                        x: 0,
-                        y: 0,
-                        width: 360,
-                        height: 800,
-                    },
-                });
-            };
-            const dEarly = parseFloat(await dashAt(120));
-            const shotA = await shotAt(120);
-            const dLate = parseFloat(await dashAt(500));
-            const shotB = await shotAt(500);
-            const st2 = await page.evaluate(() => window.__saAnim.state());
-            const dashMoved = dEarly > 0.05 && dLate < 0.02 && dEarly > dLate;
-            const pixMoved = !shotA.equals(shotB);
-            leg(
-                route,
-                "anim",
-                dashMoved && pixMoved && st2.arc ? "PASS" : "FAIL",
-                `dashoffset 120ms=${dEarly} 500ms=${dLate} ` +
-                    `像素${pixMoved ? "有差" : "无差（硬切嫌疑）"}`,
-            );
-            await page.evaluate(() => window.__saAnim.release());
-            await page.waitForTimeout(1300);
-            const st3 = await page.evaluate(() => window.__saAnim.state());
-            leg(
-                route,
-                "cleanup",
-                !st3.arc && !st3.wipes && !st3.ripple ? "PASS" : "FAIL",
-                JSON.stringify(st3),
-            );
-        }
-    }
+    const ov = await page.evaluate(
+        () =>
+            Math.max(
+                document.documentElement.scrollWidth,
+                document.body?.scrollWidth ?? 0,
+            ) - innerWidth,
+    );
+    leg(
+        route,
+        "overflow",
+        ov > 1 ? "FAIL" : "PASS",
+        ov > 1 ? `1280px +${ov}` : "1280px 无横溢",
+    );
     await page.close();
 }
 
 await browser.close();
 console.log(
     `\n${fails ? `${fails} 条 FAIL` : "全过"}${
-        READER ? "" : "（--reader 可加 anim/probe 腿）"
+        READER ? "" : "（--reader 可加阅读器容器腿）"
     }`,
 );
 process.exit(fails ? 1 : 0);

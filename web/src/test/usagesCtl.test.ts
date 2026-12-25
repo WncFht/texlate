@@ -6,8 +6,11 @@
 // jsdom 无 PointerEvent——用普通 Event + 手工塞 pointerType。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { attachUsages, type UsagesOpen } from "../reader/features/findusages";
-import { buildUsageIndex } from "../reader/cite/usages";
+import {
+    attachUsages,
+    buildUsageIndex,
+    type UsagesOpen,
+} from "../reader/cite/usages";
 
 const DOC = `
     <nav><p><a href="#F1">toc</a></p></nav>

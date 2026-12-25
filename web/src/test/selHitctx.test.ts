@@ -5,7 +5,7 @@
 // pending 闸、counterpartAvail、zh badge、caps 缺省、flattenCtx 谓词键。
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { classifyDestName, classifyLtxEl } from "../reader/logic/citekind";
+import { classifyDestName, classifyLtxEl } from "../reader/logic/paneUtils";
 import { flattenCtx, snapshotHit, CTX_KEYS } from "../reader/cmd/hitctx";
 
 const FIXTURE = `

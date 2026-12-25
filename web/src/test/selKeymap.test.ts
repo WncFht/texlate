@@ -8,7 +8,7 @@
 // jsdom 无默认打字/链接导航默认动作——input/clicks 断言只取动作面。
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { attachReaderKeys, ctxName } from "../reader/chrome/keymap";
+import { attachReaderKeys, ctxName } from "../reader/cmd/keymap";
 
 // ------------------------------------------------------------- fixture
 
@@ -232,19 +232,19 @@ interface Cell {
 // 键位预研 CELLS 的 proposed 列（input 插入/clicks 面 jsdom 无默认动作，
 // 略；全 66 格动作面保留）
 const CELLS: Cell[] = [
-    { ctx: "body", key: "t", P: "noop:sel" },
+    { ctx: "body", key: "t", P: "pass" },
     { ctx: "body", key: "l", P: "noop:sel" },
     { ctx: "body", key: "c", P: "noop:sel" },
     { ctx: "body", key: "[", P: "page:-1" },
     { ctx: "body", key: "]", P: "page:+1" },
     { ctx: "body", key: "Escape", P: "pass" },
-    { ctx: "selZh", key: "t", P: "sel:xlat" },
+    { ctx: "selZh", key: "t", P: "pass" },
     { ctx: "selZh", key: "l", P: "sel:lookup" },
     { ctx: "selZh", key: "c", P: "sel:copy" },
-    { ctx: "selZh", key: "T", P: "sel:xlat" },
+    { ctx: "selZh", key: "T", P: "pass" },
     { ctx: "selZh", key: "[", P: "page:-1" },
     { ctx: "selZh", key: "Escape", P: "esc:sel", selGone: true },
-    { ctx: "selZhBtn", key: "t", P: "sel:xlat" },
+    { ctx: "selZhBtn", key: "t", P: "pass" },
     { ctx: "selZhBtn", key: "c", P: "sel:copy" },
     { ctx: "fbInput", key: "t", P: "pass" },
     { ctx: "fbInput", key: "c", P: "pass" },
@@ -260,12 +260,12 @@ const CELLS: Cell[] = [
     { ctx: "ce", key: "t", P: "pass" },
     { ctx: "ce", key: "Escape", P: "pass" },
     { ctx: "setInput", key: "Escape", P: "pass" },
-    { ctx: "btn", key: "t", P: "noop:sel" },
+    { ctx: "btn", key: "t", P: "pass" },
     { ctx: "btn", key: "[", P: "page:-1" },
     { ctx: "btn", key: "Escape", P: "pass" },
     { ctx: "citeA", key: "c", P: "cite:open" },
-    { ctx: "citeA", key: "t", P: "noop:sel" },
-    { ctx: "viewer", key: "t", P: "noop:sel" },
+    { ctx: "citeA", key: "t", P: "pass" },
+    { ctx: "viewer", key: "t", P: "pass" },
     { ctx: "viewer", key: "[", P: "page:-1" },
     { ctx: "card", key: "Escape", P: "esc:cite", closed: ["cite"] },
     { ctx: "card", key: "c", P: "noop:sel" },
@@ -298,7 +298,7 @@ const CELLS: Cell[] = [
     { ctx: "edSel", key: "Escape", P: "esc:editor", pdfjs: "unselect" },
     { ctx: "edOn", key: "Backspace", P: "nav:back", pdfjs: "delete" },
     { ctx: "edSel", key: "[", P: "page:-1", pdfjs: null },
-    { ctx: "edSel", key: "t", P: "noop:sel", pdfjs: null },
+    { ctx: "edSel", key: "t", P: "pass", pdfjs: null },
     { ctx: "edSel", key: "l", P: "noop:sel", pdfjs: null },
     { ctx: "edSel", key: "ArrowLeft", P: "pass", pdfjs: "translate" },
     {

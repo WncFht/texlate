@@ -23,7 +23,7 @@ import { ApiError, type TaskSnapshot } from "../api/client";
 import {
     createHtmlFallback,
     createTaskRetry,
-} from "../reader/chrome/taskActions";
+} from "../reader/state/readerStore";
 import { resetHomeMocks } from "./_homekit";
 import { snap as fakeSnap } from "./fakes";
 

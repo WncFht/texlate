@@ -1,17 +1,12 @@
 // 单轴合并实测:8 档色板 = 唯一外观轴,驱动整站 chrome + PDF 纸面。
-// 活服 127.0.0.1:8765(须已 build)+ done 任务 t_d7c669e8b3c92149。
-// OS 明暗走 playwright context colorScheme;色板经 addInitScript 预置
-// texlate-paper-theme(首绘前落,含旧 texlate-theme 迁移场景)。
-// 断言 data-theme 归类/documentElement computed token/meta theme-color/
-// --page-bg-color/顶栏与非阅读面同色。
-// /tmp tmpfs 与 chromium 坑同 cite_verify.mjs(TMPDIR 挪出 + --disable-gpu)。
-// 用法:node scripts/theme_verify.mjs   (cwd=web/scripts)
+// 参数化用法:
+//   WEB_BASE=http://127.0.0.1:5199 TASK=t_0000000000000a01 node scripts/theme_verify.mjs
 
 import { join } from "node:path";
 import { check, launch, results, SHOTS } from "./lib/pwkit.mjs";
 
-const BASE = process.env.WEB_BASE ?? "http://127.0.0.1:8765";
-const TASK = process.env.TASK ?? "t_d7c669e8b3c92149";
+const BASE = process.env.WEB_BASE ?? "http://127.0.0.1:5199";
+const TASK = process.env.TASK ?? "t_0000000000000a01";
 
 // computed 可能是 rgb(0-255) 也可能是 color(srgb 0-1)——color-mix 的
 // 结算形是后者,统一归一到 0-255 再做亮度/近似断言
@@ -156,7 +151,7 @@ async function run() {
         await page.waitForSelector(".reader .reader-toolbar", {
             timeout: 20000,
         });
-        await page.waitForSelector(".pdfSlickViewer .page", {
+        await page.waitForSelector(".pdfViewer .page", {
             timeout: 30000,
         });
         await page.waitForTimeout(400); // effect 落覆写一帧
@@ -172,9 +167,9 @@ async function run() {
                         .querySelector('meta[name="theme-color"]')
                         ?.getAttribute("content") ?? "",
                 toolbarBg: cs(".reader-toolbar").backgroundColor,
-                containerBg: cs(".pdfSlickContainer").backgroundColor,
+                containerBg: cs(".pdf-container").backgroundColor,
                 bodyBg: cs("body").backgroundColor,
-                pageVar: cs(".pdfSlickViewer")
+                pageVar: cs(".pdfViewer")
                     .getPropertyValue("--page-bg-color")
                     .trim(),
                 topnavBtns: document.querySelectorAll(".topnav button").length,

@@ -7,8 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
-import type { PDFSlick } from "@pdfslick/solid";
-import FindBar from "../reader/panes/FindBar";
+import { FindBar, type EventBusLike } from "../reader/panes/PdfChrome";
 
 interface Bus {
     dispatch: ReturnType<typeof vi.fn>;
@@ -19,7 +18,7 @@ interface Bus {
 let dispose: (() => void) | undefined;
 let bus: Bus;
 
-const slickOf = () => ({ eventBus: bus }) as unknown as PDFSlick;
+const busOf = () => bus as unknown as EventBusLike;
 const input = () => document.body.querySelector<HTMLInputElement>(".fb-input")!;
 
 const type = (v: string) => {
@@ -30,7 +29,7 @@ const type = (v: string) => {
 
 const mount = (onClose = vi.fn()) => {
     dispose = render(
-        () => FindBar({ slick: slickOf, open: true, onClose }),
+        () => FindBar({ eventBus: busOf, open: true, onClose }),
         document.body,
     );
     return onClose;

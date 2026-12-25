@@ -16,21 +16,19 @@ import {
     buildCiteUsageMap,
     buildUsageIndex,
     cardPlacement,
+    citeKeys,
     classifyTarget,
     fillPairZh,
-    pdfCiteDests,
-    usageEntryFromCiteMap,
-    usageHostOf,
-} from "../reader/cite/usages";
-import {
-    citeKeys,
     maskedSentenceAt,
     maskedSentenceStarts,
+    pdfCiteDests,
     sentenceAround,
     sentenceStarts,
     unmaskText,
+    usageEntryFromCiteMap,
+    usageHostOf,
     zhTokenSentence,
-} from "../reader/cite/uscontext";
+} from "../reader/cite/usages";
 import type { DualChunk } from "../api/client";
 
 const HTML = readFileSync(
@@ -368,19 +366,19 @@ describe("fillPairZh — (id,ord) 跨 pane 对", () => {
     const side = (lang: string, word: string) =>
         mini(`
             <figure id="F1" class="ltx_figure"><figcaption>${word} caption</figcaption></figure>
-            <p>${lang} <a href="#F1">r1</a> one. ${lang} <a href="#F1">r2</a> two.</p>
+            <p>${lang} <a href="#F1">r1</a> first. ${lang} <a href="#F1">r2</a> second.</p>
         `);
     it("同 id zh 条目按锚 ord 配对句", () => {
-        const en = buildUsageIndex(side("en", "fig"));
+        const en = buildUsageIndex(side("See", "fig"));
         const zh = buildUsageIndex(side("中文", "图"));
         const e = en.forId("F1")!;
         fillPairZh(e, zh);
         expect(e.paired).toBe(true);
-        expect(e.sites[0].zhText).toBe("中文 r1 one.");
-        expect(e.sites[1].zhText).toBe("中文 r2 two.");
+        expect(e.sites[0].zhText).toBe("中文 r1 first.");
+        expect(e.sites[1].zhText).toBe("中文 r2 second.");
     });
     it("zh 侧缺条目/缺 ord → 该句 zhText 留 null；幂等", () => {
-        const en = buildUsageIndex(side("en", "fig"));
+        const en = buildUsageIndex(side("See", "fig"));
         const zh = buildUsageIndex(
             mini(
                 `<p>仅 <a href="#F1">一</a> 处。</p><figure id="F1" class="ltx_figure"></figure>`,

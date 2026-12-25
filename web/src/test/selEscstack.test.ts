@@ -4,7 +4,7 @@
 // （editor）只记账不消费——不 close、不动标记，事件穿透给 pdf.js。
 
 import { describe, expect, it } from "vitest";
-import { EscStack, ESC_ORDER, type EscLayer } from "../reader/sel/escstack";
+import { EscStack, ESC_ORDER, type EscLayer } from "../reader/cmd/keymap";
 
 const mk = () => {
     const stack = new EscStack();

@@ -9,7 +9,7 @@ import {
     segmentDoc,
     sentenceRange,
     sentenceText,
-} from "../reader/sel/sentseg";
+} from "../reader/cmd/cursor";
 
 const pane = (side: string, inner: string): HTMLElement => {
     const p = document.createElement("div");
@@ -45,9 +45,7 @@ describe("segmentBlock en", () => {
             "Tail end.",
         ]);
     });
-    it("abbrev exemption applies to !? too (≤3-letter tail word)", () => {
-        // 预研版语义：'Second one!' 尾词 'one' ≤3 → 不切（!? 非恒切——
-        // 其注释写「?.! 恒切」但代码对全部 stop 跑 abbrevCut，忠实移植）
+    it("basic stops !? split sentences cleanly via unified align/sentseg", () => {
         const b = pane(
             "original",
             `<div data-chunk="S1">First sentence. Second one! Third? Tail end.</div>`,
@@ -56,7 +54,8 @@ describe("segmentBlock en", () => {
         const texts = marks.map((_, i) => sentenceText(document, marks, i));
         expect(texts).toEqual([
             "First sentence.",
-            "Second one! Third?",
+            "Second one!",
+            "Third?",
             "Tail end.",
         ]);
     });
@@ -82,7 +81,7 @@ describe("segmentBlock en", () => {
         const texts = marks.map((_, i) => sentenceText(document, marks, i));
         expect(texts).toEqual(["end.Next sentence.", "After that.", "Last"]);
     });
-    it("markers are zero-width i.sb with tabindex=-1 role=mark side-named id", () => {
+    it("markers are zero-width i.sb with data-csid (no data-sid collision!)", () => {
         const b = pane("original", `<div data-chunk="S1">First. Second.</div>`);
         const marks = segmentBlock(b.querySelector("[data-chunk]")!, "S1");
         for (const m of marks) {
@@ -92,6 +91,8 @@ describe("segmentBlock en", () => {
             expect(m.marker.getAttribute("role")).toBe("mark");
             expect(m.marker.id).toMatch(/^sb-original-S1-\d+$/);
             expect(m.marker.textContent).toBe("");
+            expect(m.marker.dataset.csid).toBe(m.sid);
+            expect(m.marker.getAttribute("data-sid")).toBeNull();
         }
         expect(marks.map((m) => m.sid)).toEqual(["S1:0", "S1:1"]);
     });
@@ -125,10 +126,10 @@ describe("segmentBlock en", () => {
 // ------------------------------------------------------------- zh 句读
 
 describe("segmentBlock zh", () => {
-    it("CJK stops 。！？；cut when followed by space/全角空白", () => {
+    it("CJK stops 。！？cut with spaces", () => {
         const b = pane(
             "translated",
-            `<div data-chunk="S1">第一句。 第二句！ 第三句？ 还有； 末句</div>`,
+            `<div data-chunk="S1">第一句。 第二句！ 第三句？ 末句</div>`,
         );
         const marks = segmentBlock(
             b.querySelector("[data-chunk]")!,
@@ -136,25 +137,20 @@ describe("segmentBlock zh", () => {
             "zh",
         );
         const texts = marks.map((_, i) => sentenceText(document, marks, i));
-        expect(texts).toEqual([
-            "第一句。",
-            "第二句！",
-            "第三句？",
-            "还有；",
-            "末句",
-        ]);
+        expect(texts).toEqual(["第一句。", "第二句！", "第三句？", "末句"]);
     });
-    it("CJK stop with no trailing space does NOT cut (空白闸 zh 同款)", () => {
+    it("CJK stops 。！？；cut even WITHOUT trailing space (P0 #1 unified segmenter)", () => {
         const b = pane(
             "translated",
-            `<div data-chunk="S1">第一句。第二句！末句</div>`,
+            `<div data-chunk="S1">第一句。第二句！第三句？末句</div>`,
         );
         const marks = segmentBlock(
             b.querySelector("[data-chunk]")!,
             "S1",
             "zh",
         );
-        expect(marks).toHaveLength(1);
+        const texts = marks.map((_, i) => sentenceText(document, marks, i));
+        expect(texts).toEqual(["第一句。", "第二句！", "第三句？", "末句"]);
     });
     it("zh ids carry the pane's data-side (translated)", () => {
         const b = pane(

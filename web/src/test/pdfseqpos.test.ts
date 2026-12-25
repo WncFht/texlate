@@ -7,7 +7,7 @@ import {
     seqLands,
     seqPairs,
     seqPos,
-} from "../reader/pdf/pdfseqpos";
+} from "../reader/pdf/pdfSeq";
 
 const MAP = {
     "3": {

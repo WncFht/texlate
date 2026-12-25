@@ -13,8 +13,13 @@ import {
     vi,
     type Mock,
 } from "vitest";
-import { makeCursor, type Cursor } from "../reader/sel/cursor";
-import { segmentDoc, sentenceText, type SentMark } from "../reader/sel/sentseg";
+import {
+    makeCursor,
+    segmentDoc,
+    sentenceText,
+    type Cursor,
+    type SentMark,
+} from "../reader/cmd/cursor";
 
 const EN_HTML =
     `<div data-chunk="S0">Alpha four. Beta five.</div>` +

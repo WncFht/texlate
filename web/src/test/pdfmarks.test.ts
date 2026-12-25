@@ -12,8 +12,8 @@ import {
     MCID_BASE,
     seqOfMarkedSpan,
     seqOfTextItem,
-} from "../reader/pdf/pdfmarks";
-import { makeChunkResolver } from "../reader/sel/coveredChunks";
+} from "../reader/pdf/pdfSeq";
+import { makeChunkResolver } from "../reader/cmd/hitctx";
 
 // ------------------------------------------------------------- 解码面
 

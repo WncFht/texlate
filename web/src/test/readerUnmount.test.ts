@@ -30,9 +30,8 @@ vi.mock("../api/client", async (importOriginal) => {
     };
 });
 
-// ReaderView → PdfPane → @pdfslick/core（UMD 顶层要 DOMMatrix，jsdom 没有）；
-// 本文件只走进行中/终态面板路径，阅读视图 stub 掉即可
-vi.mock("../reader/ReaderView", () => ({ default: () => null }));
+// PdfPane 依赖 pdfjs-dist worker；本文件只测 ReaderShell 外壳编排与 title/unwatch
+vi.mock("../reader/panes/PdfPane", () => ({ default: () => null }));
 
 import type { TaskEventHandlers, TaskSnapshot } from "../api/client";
 import Reader from "../pages/Reader";

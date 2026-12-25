@@ -18,7 +18,7 @@ vi.mock("../api/client", async (importOriginal) =>
 );
 
 import { render } from "solid-js/web";
-import DocInfo from "../reader/panes/DocInfo";
+import { DocInfo } from "../reader/panes/PdfChrome";
 import TaskList from "../components/TaskList";
 import type { TaskSnapshot } from "../api/client";
 import { flush, resetHomeMocks } from "./_homekit";
@@ -40,22 +40,23 @@ afterEach(() => {
 });
 
 describe("DocInfo 文档信息弹层", () => {
-    const store = { numPages: 5, filename: "a.pdf" } as never;
+    const meta = { filename: "a.pdf", title: "Demo Paper" };
 
-    it("Escape → onClose", async () => {
+    it("渲染 dialog 与文档元数据，点击关闭钮触发 onClose（Esc 由统一 EscStack 托管）", async () => {
         const onClose = vi.fn();
-        dispose = render(() => DocInfo({ store, onClose }), document.body);
+        dispose = render(
+            () => DocInfo({ meta, numPages: 5, onClose }),
+            document.body,
+        );
         await flush();
+        expect(document.body.querySelector("[role='dialog']")).not.toBeNull();
+        expect(document.body.textContent).toContain("a.pdf");
+        expect(document.body.textContent).toContain("5");
+        // 不挂独立 document Escape 监听（Esc 归全局 EscStack）
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-        expect(onClose).toHaveBeenCalledTimes(1);
-    });
-
-    it("非 Escape 键不触发关闭", async () => {
-        const onClose = vi.fn();
-        dispose = render(() => DocInfo({ store, onClose }), document.body);
-        await flush();
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
         expect(onClose).not.toHaveBeenCalled();
+        document.body.querySelector<HTMLButtonElement>(".docinfo .fb-btn")?.click();
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 });
 

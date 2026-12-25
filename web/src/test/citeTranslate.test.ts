@@ -17,7 +17,6 @@ import { canonRefId, extractRefIds } from "../reader/cite/citations";
 import {
     createCiteTranslate,
     createRefStatus,
-    ctText,
     estimateEta,
     fmtEta,
     refViewOf,
@@ -25,12 +24,9 @@ import {
     type CiteTranslateDeps,
     type RefItem,
 } from "../reader/cite/citeTranslate";
-import { registerCiteTranslate } from "../reader/features/citetranslate";
-import { Registry } from "../reader/cmd/cmdreg";
-import type { CmdCtx } from "../reader/cmd/commands";
-import RefTaskChip from "../reader/cards/RefTaskChip";
+import { RefTaskChip } from "../reader/cards/RefsPanel";
 import { render } from "solid-js/web";
-import { currentLang } from "../i18n";
+import { fmt, t } from "../i18n";
 import { snap } from "./fakes";
 
 const tid = (n: number) => `t_${String(n).padStart(16, "0")}`;
@@ -410,7 +406,7 @@ describe("submit 七态分派", () => {
         });
         const o = await createCiteTranslate(deps).submit("2401.00015");
         expect(o.kind).toBe("auth");
-        expect(err).toHaveBeenCalledWith(ctText("toastAuth"));
+        expect(err).toHaveBeenCalledWith(t.citeTran.toastAuth);
     });
 
     it("400/网络错 → error 回执携 message", async () => {
@@ -468,7 +464,7 @@ describe("submitAll 批聚合", () => {
         });
         expect(post).toHaveBeenCalledTimes(2); // 第三条不发
         expect(err).toHaveBeenCalledWith(
-            ctText("toastBatchQuota", { k: 1, n: 3 }),
+            fmt(t.citeTran.toastBatchQuota, { k: 1, n: 3 }),
         );
     });
 
@@ -602,153 +598,32 @@ describe("preflight 三桶（canon 双侧）", () => {
     });
 });
 
-// ---------------------------------------------------------------- 文案
+// ---------------------------------------------------------------- setAuthHost pendingAuth 内置回放
 
-describe("ctText 双语兜底与计数模板", () => {
-    const zh = currentLang() === "zh"; // jsdom navigator=en-US → en 兜底
-    it("cite 扩展键（未合入走内置兜底）", () => {
-        expect(ctText("cite.translate")).toBe(zh ? "翻译此文" : "Translate");
-        expect(ctText("cite.openZh")).toBe(
-            zh ? "打开译文" : "Open translation",
-        );
-    });
-    it("counts 模板计数插值", () => {
-        const s = ctText("counts", {
-            total: 7,
-            n_new: 4,
-            n_active: 2,
-            n_done: 1,
-        });
-        expect(s).toContain("7");
-        expect(s).toContain("4");
-        expect(s).toContain("2");
-        expect(s).toContain("1");
-        expect(s).not.toContain("{");
-    });
-    it("warnBig / cta / waitEta 模板", () => {
-        expect(ctText("cta", { n: 5 })).toBe(zh ? "翻译 5 篇" : "Translate 5");
-        expect(ctText("waitEta", { lo: "47s", hi: "4min" })).toContain("47s");
-        expect(ctText("warnBig", { n: 20, lo: "15min", hi: "1.3h" })).toContain(
-            "20",
-        );
-    });
-});
-
-// ---------------------------------------------------------------- features 桥
-
-describe("registerCiteTranslate 桥", () => {
-    const mkIndex = (entries: { key: string; arxivId?: string }[]) => ({
-        size: entries.length,
-        entries: () =>
-            entries.map(
-                (e, i) =>
-                    ({
-                        key: e.key,
-                        order: i + 1,
-                        label: `[${i + 1}]`,
-                        text: `text ${e.key}`,
-                        arxivId: e.arxivId,
-                    }) as never,
-            ),
-        lookup: () => undefined,
-    });
-
-    it("注册 2 命令 + dispose 幂等摘除", () => {
-        const reg = new Registry<CmdCtx>();
-        const f = registerCiteTranslate(reg, {
-            citeIndex: () => mkIndex([{ key: "a", arxivId: "2401.1" }]),
-            postTranslate: vi.fn(async () => accepted(1)),
-        });
-        expect(reg.get("cite.translate")).toBeTruthy();
-        expect(reg.get("cite.refsAll")).toBeTruthy();
-        f.dispose();
-        expect(reg.get("cite.translate")).toBeUndefined();
-        expect(reg.get("cite.refsAll")).toBeUndefined();
-    });
-
-    it("refsCount=本地抽取+远端反补并集（DOI-only 经 meta.arxivId 计入）", () => {
-        const idx = mkIndex([
-            { key: "a", arxivId: "2401.1" },
-            { key: "b" }, // DOI-only——远端 meta 反补
-            { key: "c" }, // 无 id 不计
-        ]);
-        const f = registerCiteTranslate(new Registry<CmdCtx>(), {
-            citeIndex: () => idx,
-            citeMeta: (k) =>
-                k === "b" ? ({ arxivId: "2401.2" } as never) : undefined,
-        });
-        expect(f.refsTotal()).toBe(3);
-        expect(f.refsCount()).toBe(2);
-        expect(f.translatable().map((i) => i.arxivId)).toEqual([
-            "2401.1",
-            "2401.2",
-        ]);
-    });
-
-    it("cite.translate 命令 run → ct.submit(hit.cite.arxivId)", async () => {
-        const post = vi.fn(async () => accepted(3));
-        const reg = new Registry<CmdCtx>();
-        registerCiteTranslate(reg, {
-            citeIndex: () => mkIndex([]),
+describe("setAuthHost 内置 pendingAuth 回放（零 monkeypatch）", () => {
+    it("onNeedAuth 在 authHost 未注册时暂存 retry，注册 authHost 后自动回放", async () => {
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(new ApiError(401, "need key", "auth_required"))
+            .mockResolvedValueOnce(accepted(9));
+        const openPanel = vi.fn();
+        const ct = createCiteTranslate({
+            listTasks: async () => [],
             postTranslate: post,
+            onNeedAuth: openPanel,
+            toastOk: vi.fn(),
+            toastErr: vi.fn(),
+            track: vi.fn(),
         });
-        const ctx = {
-            hit: { cite: { arxivId: "2401.00001" } },
-            deps: {},
-        } as unknown as CmdCtx;
-        await reg.get("cite.translate")!.run(ctx);
-        expect(post).toHaveBeenCalledWith(
-            "2401.00001",
-            expect.anything(),
-            undefined,
-        );
-    });
-
-    it("cite.refsAll → openRefsPanel 信号", () => {
-        const open = vi.fn();
-        const reg = new Registry<CmdCtx>();
-        registerCiteTranslate(reg, {
-            citeIndex: () => mkIndex([]),
-            openRefsPanel: open,
+        await ct.submit("2401.99999");
+        expect(openPanel).toHaveBeenCalledOnce();
+        let capturedRetry: ((key: string) => Promise<void>) | undefined;
+        ct.setAuthHost((retry) => {
+            capturedRetry = retry;
         });
-        reg.get("cite.refsAll")!.run({} as CmdCtx);
-        expect(open).toHaveBeenCalledOnce();
-    });
-
-    it("task() 行透传翻译体（model/lang/glossary/options）", async () => {
-        const post = vi.fn(async () => accepted(4));
-        const f = registerCiteTranslate(new Registry<CmdCtx>(), {
-            citeIndex: () => mkIndex([{ key: "a", arxivId: "2401.9" }]),
-            task: () =>
-                snap(tid(0), {
-                    model: "m-x",
-                    target_lang: "zh",
-                    glossary: "g.tex",
-                    options: { concurrency: 2, idempotency_key: "STRIP" },
-                }),
-            postTranslate: post,
-        });
-        await f.translateEntry({ arxivId: "2401.9" });
-        expect(post).toHaveBeenCalledWith(
-            "2401.9",
-            {
-                model: "m-x",
-                target_lang: "zh",
-                glossary: "g.tex",
-                options: { concurrency: 2 }, // idempotency_key 已摘
-            },
-            undefined,
-        );
-    });
-
-    it("translateEntry 无 id 条目 → undefined 不发帖", async () => {
-        const post = vi.fn(async () => accepted(5));
-        const f = registerCiteTranslate(new Registry<CmdCtx>(), {
-            citeIndex: () => mkIndex([]),
-            postTranslate: post,
-        });
-        expect(await f.translateEntry({ key: "noid" })).toBeUndefined();
-        expect(post).not.toHaveBeenCalled();
+        expect(capturedRetry).toBeTypeOf("function");
+        await capturedRetry!("sk-test-key");
+        expect(post).toHaveBeenCalledTimes(2);
     });
 });
 
@@ -777,7 +652,7 @@ describe("RefTaskChip 行投影渲染", () => {
         });
         const el = chipEl()!;
         expect(el.tagName).toBe("BUTTON");
-        expect(el.textContent).toContain(ctText("cite.translate"));
+        expect(el.textContent).toContain(t.cite.translate);
         el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         expect(onT).toHaveBeenCalledOnce();
         d();
@@ -792,7 +667,7 @@ describe("RefTaskChip 行投影渲染", () => {
         const el = chipEl()!;
         expect(el.tagName).toBe("A");
         expect(el.getAttribute("href")).toBe(`#/reader/${tid(4)}`);
-        expect(el.textContent).toContain(ctText("cite.openZh"));
+        expect(el.textContent).toContain(t.cite.openZh);
         d();
     });
 
@@ -820,7 +695,7 @@ describe("RefTaskChip 行投影渲染", () => {
             live: () => undefined,
         });
         const el = chipEl()!;
-        expect(el.textContent).toContain(ctText("authKeyCta"));
+        expect(el.textContent).toContain(t.citeTran.authKeyCta);
         const onAuth = vi.fn();
         d();
         const d2 = mount({
@@ -842,7 +717,7 @@ describe("RefTaskChip 行投影渲染", () => {
         });
         const el = chipEl()!;
         expect(el.classList.contains("is-failed")).toBe(true);
-        expect(el.textContent).toContain(ctText("cite.retryRef"));
+        expect(el.textContent).toContain(t.cite.retryRef);
         d();
     });
 
@@ -856,7 +731,7 @@ describe("RefTaskChip 行投影渲染", () => {
         });
         const el = chipEl() as HTMLButtonElement;
         expect(el.disabled).toBe(true);
-        expect(el.textContent).toContain(ctText("cite.queued"));
+        expect(el.textContent).toContain(t.cite.queued);
         el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         expect(onT).not.toHaveBeenCalled();
         d();
