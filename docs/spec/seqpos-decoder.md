@@ -1,139 +1,77 @@
-# seqpos 解码层契约（`src/texlate/server/seqpos/` 包）
+# seqpos 解码层契约（`src/texlate/compile/align/`）
 
-> **定位**：`spec/reader-alignment.md` 记的是生产侧（编译期 BDC/EMC 注锚）；
-> 本文记消费侧——把 marked PDF + dual.json 解码成「seq ↔ 双侧 PDF 位置」映射的
-> 整条算法链。reader 点击定位/滚动同步/copy-latex pdf 臂全部吃这份产出。
+定位：[reader-alignment.md](reader-alignment.md) 描述生产侧的编译期 BDC/EMC 锚点注入；本文描述消费侧——`src/texlate/compile/align/` 将带标记 PDF 与 `dual.json` 解码为「`seq` ↔ 双侧 PDF 位置」映射的完整算法链，供阅读器点击定位、滚动同步与 PDF 侧 LaTeX 复制共同消费。
+
+模块分工：`stream.py`（pymupdf 文本层与 pypdf 内容流标记双提取）、`docorder.py`（文档序与阅读序排布）、`landmarks.py`（页眉重放过滤与地标提取）、`match.py`（倒排索引与有界模糊匹配）、`assemble.py`（总装配 `compute_seqpos` 与任务/构建级缓存入口 `seqpos_for_task` / `seqpos_for_build`）。
 
 ## 1. 产出与缓存
 
 ```python
 seqpos_for_task(task_dir: Path, dual: dict) -> dict | None
+seqpos_for_build(...) -> dict | None
 # {"seq_str": {"o"?: Pos, "t"?: Pos}}   Pos = {page, fraction, x?, x1?}
 ```
 
-- `o` = en.pdf 侧位置，`t` = zh.pdf 侧位置；单侧命中也入库（双要条件在
-  无标记任务上丢 36~43% seq，实证）。
-- `fraction` = 行顶页高分位；`x` = 行左缘页宽分位；`x1` = 行右缘
-  （`_row_extent` 补，栏判定消费原料）。
-- 缓存 `task_dir/seqpos.json` = `{v: _VERSION, seqpos: {...}}`，输入三件
-  （dual.json/en.pdf/zh.pdf）mtime 或 `_VERSION` 任一漂移即重算。
-  **语义每动必 bump `_VERSION`**——否则旧缓存按 mtime 命中、新逻辑不生效。
-  预热：`tools/seqpos_warm.py`（幂等，命中秒回）。
-- 不可算（缺 PDF/无 chunks/compute 抛错）→ None，调用方降级不炸 reader。
+- `o` 为 `en.pdf` 侧位置，`t` 为 `zh.pdf` 侧位置；单侧命中同样保留，避免在无标记任务上丢失大量可用锚点。
+- `fraction` 为行顶页高分位，`x` 为行左缘页宽分位，`x1` 为行右缘分位（由 `_row_extent` 补齐，供前端栏判定消费）。
+- 缓存文件 `seqpos.json` 存储版本号 `_VERSION` 与映射结果；当 `dual.json`、`en.pdf`、`zh.pdf` 的摘要/mtime 或 `_VERSION` 任一变化时自动重算。**算法语义每次变更必须递增 `_VERSION`**，确保旧缓存失效。可使用 `tools/seqpos_warm.py` 幂等预热。
+- 缺少 PDF、无块数据或计算异常时返回 `None`，调用方优雅降级，不阻断阅读器打开。
 
-## 2. 装配阶梯（`compute_seqpos`）
+## 2. 装配流水线（`assemble.py::compute_seqpos`）
 
-```
-_char_stream×2(en,zh) → 剥 0 字形空壳标 → _doc_order 排针序
-→ zh 乱码降级判定(zh_dead) → _mark_trusted×2 → dead_seqs 候选集
-→ zh 无标针配(_match_side) → en 无标针配（zh 锚按流长比映 en 先验带）
-→ dead_seqs 碰撞滤 → 双侧合成 + _row_extent 补 x1
+```text
+stream.py 双提取 (en, zh) → 剥除零字形空壳标记 → docorder.py 排针序
+  → 中文乱码降级判定 (zh_dead) → 双侧 _mark_trusted 标记可信校验 → dead_seqs 候选集
+  → zh 无标段匹配 → en 无标段匹配（按 zh 锚与流长比确定先验带）
+  → dead_seqs 碰撞过滤 → 双侧合成 + _row_extent 补齐 x1
 ```
 
-- **0 字形空壳标先剥**：`\iftoggle` 吞参/弃置盒会留下 BDC/EMC 执行了但
-  裹零字形的标——无位置证据，留着会被孤儿 snap 拿针撞上近重复孪生段
-  （t_f748 seq161 `\icra{}` 空壳 snap 到 `\arxiv` 段实证）。
-- **zh_dead**：textLayer 无 ToUnicode 时 CJK 全错码点，文本匹配是死路——
-  密度阈判定（`zh_cjk < max(100, len//20)` 且针面 CJK 占比 >1/4）。
-  判死后 zh 侧靠 `_interp_t`（pairs 对齐插值）猜；zh==en 未译任务
-  针面 CJK≈0 不误判（t_e300 实证）。
+- **剥除零字形空壳标记**：条件宏吞参或弃置盒可能产生执行了 BDC/EMC 但包裹零字形的标记；提前剥除可避免孤儿匹配把空壳段错误吸附到近似重复段。
+- **中文乱码降级（`zh_dead`）**：当 PDF 文本层缺少有效 ToUnicode 导致 CJK 码点错乱时，基于文本层 CJK 密度与针面 CJK 占比判定降级，随后改由 `_interp_t` 基于对齐对插值估算译文侧位置；未译任务（`zh == en`）因针面 CJK 占比极低而不会误触发。
 
-## 3. 双解码器 `_char_stream`
+## 3. 双引擎流提取（`stream.py`）
 
-一条流三个产物：`(stream, bounds, marks)`。
+单侧提取返回 `(stream, bounds, marks)` 三元组：
 
-- **stream**：全文阅读序字符串。`_reading_order` 把行界按栏分组排序
-  （双栏左栏先行），bounds = `[(stream_offset, page, frac, x, x1)]` 行界表。
-- **文本层**：pymupdf `page.get_text("dict")` 逐 span 收字形、`_est_w` 估宽
-  定行幅面 x0/x1。
-- **标记层**：pypdf `visitor_operand_before` 解内容流 `BDC/EMC`，
-  `/TLXC <</MCID 50000+seq>>` → `marks[seq] += [{page, fraction, x, text, chars}]`。
-  occurrence 按文档序收集（TOC/hyperref 重放的在前，正文真标在后）。
+- **`stream` 与 `bounds`**：按阅读序拼接的全文字符串（双栏按左栏先行排列）及行界表 `[(stream_offset, page, frac, x, x1)]`。
+- **文本层（PyMuPDF）**：通过 `page.get_text("dict")` 逐 span 提取字形并估算行幅面 `[x, x1]`。
+- **标记层（pypdf）**：解析内容流 `BDC`/`EMC` 操作符，将 `/TLXC <</MCID 50000+seq>>`（由 `pdfliteral` 或 `xdvipdfmx` 注入）按文档序收集至 `marks[seq]`（目录与 hyperref 重放位于前，正文真实标记位于后）。
 
-## 4. 标记可信链 `_mark_trusted`（双侧同件）
+## 4. 标记可信校验链（`assemble.py::_mark_trusted`）
 
-occurrence 级校验 → seq 级兜底，三级阶梯：
+对双侧执行同一套三级校验：
 
-1. **cov 闸**：标内文本对 needle 的 SM 覆盖 ≥ `_MARK_COV`(0.35) 为 good；
-   good 里取**末个** anchored（TOC 重放落前、真标在后）。
-2. **孤儿 snap**：不可信或裹字 < `_ORPHAN_CHARS`(4) 的 suspect，针长
-   ≥ `_ORPHAN_MIN_ND`(8) 时在标称页 ±`_ORPHAN_PAGES`(5) `_match_bounded`
-   寻真位，命中行界换新锚。
-3. **实标兜底**（snap 失败后）：裹足量字形的末锚定 occurrence 按位兜底——
-   BDC/EMC 落点随字形走，cov 低是针被渲染汤稀释而非位置错：
-    - 主车道：`chars ≥ _MARK_FALLBACK_CHARS`(48) 且针微命
-      `_text_cov ≥ _MARK_FB_COV`(0.10)（微命防 splice 错位裹进全无关段）；
-    - 副车道：`chars ≥ _MARK_FB_CHARS_LO`(8) 且 `fraction < _MARK_FB_MAXFRAC`
-      (0.92)——十几字形段首残件针覆盖全是噪声；folio 区（≥0.92）小碎片
-      多为页码残件不兜（t_5248 seq87 "19" 实证）。
+1. **覆盖率门槛**：标内文本对目标针的匹配覆盖率达到 `_MARK_COV`（0.35）视为可信；多个可信出现取末次（避开前置目录重放，同时经 `landmarks.py` 剔除跨多页同纵坐标的运行页眉重放）。
+2. **孤儿重定位（snap）**：标记不可信或包裹字形少于 `_ORPHAN_CHARS`（4）且针长达到 `_ORPHAN_MIN_ND`（8）时，在标称页 ±`_ORPHAN_PAGES`（5）页窗口内执行有界文本匹配，命中则更新至真实行界。
+3. **实标位置保底**：重定位未命中但标记包裹足量字形时，保留末次锚定位置（低覆盖率常因数学公式或排版符号稀释，而非位置错误）：
+   - 主通道：`chars >= _MARK_FALLBACK_CHARS`（48）且具备最低文本覆盖率 `_MARK_FB_COV`（0.10）；
+   - 副通道：`chars >= _MARK_FB_CHARS_LO`（8）且 `fraction < _MARK_FB_MAXFRAC`（0.92），排除页脚页码区碎片。
 
-返回 `(trusted, gidx)`——gidx 复用于 `_match_side` 补缺。
+## 5. 有界文本匹配（`match.py`）
 
-## 5. 针配 `_match_side` / `_match_bounded`
+- **针构建（`_needles`）**：剥离 LaTeX 命令、花括号与占位符标记并去除空白；中文针最短长度 2，英文针最短长度 4。
+- **倒排与打分**：以 6-gram 倒排索引定位候选窗口，按针长分段应用最小覆盖率门槛与锚序单调性约束；verbatim 完全匹配优先评估以避开候选截断。
+- **缝隙桥接**：允许跨越匹配块间的非词渲染残片（数字、引用标号、单字母数学符号），禁止跨越 ≥ 3 字母的实词插入。
+- **短针纯插入通道**：长度 < 30 的短针除完全匹配外，仅接受针侧全序连续且流侧缝隙不超 `_CITE_GAP`（20）的插入形匹配，拒绝替换型近似以防误锚。
 
-- **针构建** `_needles`：`_tex_strip`（命令/花括号/`[[MATH_n]]` 等占位符剥除）
-  → `_norm_chars`（去空白）。zh 针 min_len=2、en=4（信息量差）。
-- **有界匹配**：gram(_GRAM=6) 倒排定候选窗 → `_sm_cov` 打分
-  （SequenceMatcher 最长块 `need_blk` 按针长分档 `_min_cov`：
-  <30 全等、<80 0.6、长针递减）+ 锚序连续性约束。
-- **缝桥接**：`_sm_cov` 内部把匹配块间缝「渲染件残件」视作可桥——
-  判据 `not _GAP_WORD_RX.search(gap)`：数字/bib 标签 (b2/e1)/单字母符号
-  (π θ ukl) 全可桥；≥3 字母连跑 = 真词插入不桥。
-- **短针纯插入车道**（ln < `_COV_SHORT`=30）：verbatim 之外只收
-  「针侧全序连续 + 流侧缝皆 ≤ `_CITE_GAP`(20)」的匹配——逐字模渲染件
-  插入；替换型近似仍弃（projectwho≈projectlead 冤锚前科）。
+## 6. 行幅面与分栏判定（`assemble.py::_row_extent`）
 
-## 6. 行幅面与栏判定 `_row_extent`
+1. **先按纵坐标圈定同行**：筛选 `|b.frac - frac| <= _ROW_EPS`（0.012，约半行高）的行界；
+2. **再按横坐标选定分栏**：在同行候选中选取锚点 `x` 到 `[x, x1]` 距离最小者，距离超过 `_ROW_EPSX`（0.03）视为离群返回 `None`。
 
-`bounds` 行界自带 `[x, x1]` 幅面。锚（行顶 frac + 标内首字形 x）→ 同行幅面：
-
-1. frac 先筛：`|b.frac - frac| ≤ _ROW_EPS`(0.012，~半行高) 圈同视觉行；
-2. x 后定栏：在圈内按「锚 x 到行幅面距离」argmin 选行，
-   距离 > `_ROW_EPSX`(0.03) 判离群返 None。
-
-**顺序不可换**：双栏同行左右两段 frac 全同，先比 x 会撞错栏（37 处锚
-右缘贴左栏实证）；先圈行再比 x 才对。
+上述顺序不可互换：双栏同行左右两栏纵坐标一致，必须先圈定视觉行再按横坐标分栏。
 
 ## 7. 死区抑制
 
-双侧都无标的 seq = 死区候选（`\iftoggle` 吞参/声明点不渲染）。针配命中后滤：
+双侧均无标记的 `seq` 作为死区候选（例如被条件宏吞掉而未渲染的段落）。文本匹配命中后按落点过滤：落入其他可信标记半开区间 `[a, b)` 内部视为近似重复段误锚并剔除；落于无标记自渲染区域（如 `\maketitle` 延迟排版内容）则保留。半开右端确保紧邻下一段起始位置的合法文本不被误删。
 
-- 落**别家 trusted 标幅面内**（`a ≤ o < b` 半开）= 近重复孪生段误锚 → 剥；
-- 落**无标自渲区**（`\maketitle` 收集 - 迟发文本）→ 留（t_32fc seq1 署名实证）。
+## 8. 度量工具与已知边界
 
-半开边界是刻意的：命中恰贴别家标幅面右端属邻位文本不算侵占
-（t_32fc seq1 offset==seq0 span end 实证）。
+度量工具集中在 `tools/seqpos_*`（`seqpos_warm.py` 缓存预热、`seqpos_audit.py` 字面真值精度审计、`seqpos_clicksim.py` 点击挑选仿真、`seqpos_verify_mask.py` 歧义遮蔽检验、`seqpos_e2e_sim.py` 端到端点击正确率评估）。死区段、未译段、页脚页码碎片以及纯图/公式无锚区属于正当无锚，不计入错误分母。
 
-## 8. 度量链（tools/seqpos_*）
+已知边界：
 
-| 工具                    | 面                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------ |
-| `seqpos_warm.py`        | 全任务 seqpos.json 预热（幂等）                                                      |
-| `seqpos_audit.py`       | 精度 oracle：`search_for` 字面真值，按侧×臂报 cov/wrong_page/p50/p90                 |
-| `seqpos_clicksim.py`    | 点击→seq 仿真：nearest/floor_y/floor_c 三 picker 对照                                |
-| `seqpos_verify_mask.py` | occurrence 遮蔽：ambig 命中是否把错 occurrence 洗成 0 误差                           |
-| `seqpos_e2e_sim.py`     | **端对端**：每裹字形标位造点击，报 pick/pg/e2e@.10/e2e@.25/null/nodst/wrong_rows/inv |
-
-e2e 指标口径：pick=点击选中率、pg=页正确率、e2e@ε=选中段 frac 误差 ≤ε、null=点击落无锚段、wrong_rows=选错段数、nearest=最近标=选中标比率（软密度指标非缺陷闸）、inv=阅读序逆序（浮动体重排属正常，inv_big>阈才算）、tnd=dst 无真值探针（测量盲区，不入 e2e 分母）。
-**正当缺席**不算缺陷：死区段、未译段（zh=''）、folio 区页码残件、图/公式
-非锚区点击不入 eval。
-
-## 9. 修复沿革与基线
-
-| _VERSION | 轮                  | 内容                                                                                                                                                                  |
-| -------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ≤17      | v9/v10              | 栏感知锚（行顶 frac+x+ 中缝 + 块阈 64）落地（fd789c23+d5ed5b15）                                                                                                      |
-| 20       | 死区抑制            | 0 字形空壳剥标记层、dead_seqs 碰撞滤、gutter 半步外扩（545e55af）                                                                                                     |
-| 23       | 数学汤三件套        | 实标兜底车道×2、缝桥接放宽（数字→非词）、短针纯插入（4462fda0）                                                                                                       |
-| 24       | 栏错配              | `_row_extent` frac 先筛 x 后定栏（63474133）                                                                                                                          |
-| 25       | 锚验收三闸 + 针首 x | 周期 replay 剔页眉模板标（同 frac 跨 ≥3 页判运行头重打）、针起点投影纯化 occurrence、verbatim 先评免 `_CAND_CAP` 截断；`_pos_at` 行内字位 x 内插（dedcfea9+a86b4df9） |
-
-基线：v24（19 任务）双侧 pick/pg/e2e@.10/e2e@.25 = 100%、wrong_rows=0、唯一 null=t_f748 死区两段（正确抑制）。v25 三任务复测（bbb/a7c5/bedd，真值探针扩面后的真实口径）：pick 双 100%、e2e@.25 o 91.4% / t 97.3%；tnd（dst 无真值探针的测量盲区，不入 e2e 分母）o ~1%、t 0%——bedd t 侧 45% 为源文真缺字盲区非错锚。修复实证：a7c5 seq0 双侧 p21→p1（页眉宏标不再淹没真标）、bbb seq0 引文行→p1 标题位、a7c5 zh seq1 snap 错锚→真位。
-
-## 10. 已知边界
-
-- 标裹字形不足 8 又 snap 不回的小碎片段仍无锚（位置证据真没有，宁缺勿滥）；
-- `_interp_t` 降级臂吃 pairs 对齐质量；
-- est_w 估宽噪声下贴中缝的锚行幅面判栏有 `_ROW_EPSX` 内不确定带；
-- 上游 splice 注锚覆盖率（为何有的段标只裹段首十几字形）未在本层追，
-  兜底车道已消化，根修属 reconstruct 侧问题。
+- 标记包裹不足 8 字形且重定位失败的极短片段保持无锚（宁缺勿错）；
+- 译文侧文本层完全乱码时依赖插值回退，精度受双语对位稀疏度限制；
+- 紧贴双栏中缝的锚点在字宽估算噪声下存在 `_ROW_EPSX` 容差带；
+- 上游段落锚点包裹字形过少的问题须在 `latex/reconstruct/mark.py` 根治，解码层仅通过保底通道兜底。

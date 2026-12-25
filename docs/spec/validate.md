@@ -1,134 +1,91 @@
-# spec · 校验层
+# 校验与日志归因契约
 
-> 范围：`validate/`（rules 规则 / cst tree-sitter / logattr log 归因 / 聚合报告）+ `redlines.py`（红线概念注册表）+ `repair/`（logfix 归因 - 重译簇 / env judge）+ `repair/mech.py`（修复衔接低层）+ scan 层内建校验指针。翻译编排归 `translate.md`；编译引擎与 fixloop 归 `compile.md`；chunk 产出与层内校验规则语义归 `latex-pipeline.md`。
-> 口径：现行实现描述，符号引用为「模块 + `::符号`」粒度；实测证据引 `research/` 档。
+范围：`src/texlate/xlat/validate/`（纯 Python 规则校验与缓存拦截网）、`src/texlate/core/texlog.py`（编译日志解析与红线告警单源）、`src/texlate/pipeline/logfix.py`（编译日志归因与点名重译）、`src/texlate/latex/reconstruct/validate.py`（解析与回写结构校验）。翻译编排归 [translate.md](translate.md)；编译引擎与修复循环归 [compile.md](compile.md)；解析与占位符语义归 [latex-pipeline.md](latex-pipeline.md)。
 
 ## 0. 总则
 
-校验链的根本立场：**出 PDF ≠ 成功**——占位符大面积丢失可产生零编译错误而静默删内容，亦有出 8 页 PDF 但零中文字节的实测案例[^texglot]，故校验必须独立于编译存在。
+校验链的基本立场是**“出 PDF 不等于成功”**：占位符大面积丢失仍可能零错误编译而静默删除正文，也可能产出无中文字节的异常 PDF[^texglot]，因此校验必须独立于编译运行。
 
-三条共同原则：
+共同原则：
 
-- **全部 src↔zh 相对判定**——「译文不得比原文更坏」：src 自带不平衡继承容忍，只报新增损伤（baseline 相对判定在 rules/cst/logattr 三层同构）。
-- **异构校验**——rules 用 stdlib 正则、cst 用 tree-sitter CST、logattr 用编译 log 三种不同实现互为正交证据，不共享解析器防同源盲区[^cst-ts]。
-- **缺层不罚**——`report.py::ValidationReport.ok` = 所有在场层过；缺层（无 node 的 cst、`log_missing` 的 logattr）不计负。
+- **原文 - 译文相对判定**：译文不得比原文更差；原文自带的语法不平衡允许继承，仅拦截译文引入的新增损伤。
+- **纯 Python 零外部运行时依赖**：块级校验完全由标准库实现的静态规则与拦截网完成（不依赖外部 Node/tree-sitter 子进程），保证 CLI、服务端、评测与 Zotero 本地自启行为一致且无环境漂移。
+- **跨层正交验证**：解析回写校验、块级规则校验、编译日志归因与成品文字层判定分属不同层次，互为补充。
 
-## 1. scan 层内建校验（指针）
+## 1. 解析与回写层校验（`latex/reconstruct/validate.py`）
 
-chunk 产出层自带两件校验器（`latex/reconstruct/validate.py`），属上游解析域、完整语义见 `latex-pipeline.md` §9：
+上游解析与回写层提供两项基础校验（完整语义见 [latex-pipeline.md](latex-pipeline.md)）：
 
-- `validate_result(res)`——结构校验：pieces 无缝平铺（`pieces_gap`）、protected_tex→ph/chunk 递归可达性（`dangling_ph`/`dangling_chunk_ref`/`orphan_chunk`/`dead_ph`），`ph_reserved` 字面豁免。
-- `validate_translation(chunk, text)`——译文契约：`chunk.placeholders` 多重集逐枚在译文出现（`missing`/`extra` 差集）。
+- `validate_result(res)`：验证切片无缝覆盖原始文档（无 `pieces_gap`），检查保护模板到占位符与子块的引用完整性（无悬空占位符、孤儿块或死引用）。
+- `validate_translation(chunk, text)`：验证 `chunk.placeholders` 多重集在译文中完整保留，输出缺失与多余集合。
 
-下游消费：pipeline `_INTERCEPT_NETS` 的 `leftover_ph` 网与 rules `placeholder` 规则是同概念在不同层的复判（§2 的 `CACHE_VETO_RULES` 镜像面）。
+## 2. 块级规则校验（`xlat/validate/`）
 
-## 2. rules 规则层（`validate/rules/`，stdlib always-on）
+`xlat/validate/main.py::validate_pair(src, zh) -> RulesReport` 整合以下子模块：`ph.py`（占位符与行锚）、`struct.py`（花括号、环境与数学定界符）、`cs.py`（控制序列、危险宏与粘连）、`prose.py`（回声、长度比例、残余英文与标点）、`guard.py`（协议回显与注释/EOF 边界）、`lex.py`（词法扫描原语）与 `report.py`（`RulesReport` 与结构化反馈）。
 
-`validate_pair(src, zh) -> RulesReport` 跑 **15 项顶层 `_check_*`**（`_check_ph_anchor` 内嵌于 `_check_placeholder` 调用，合计 16 个定义）。`report.ok` 为 True 即可送 cst/拼回；False 时 `feedback()` 文本直接进 corrector `previous_validation_error` 字段。
+`report.ok` 为 `True` 时译文进入回写；为 `False` 时经 `pair_feedback(src, zh)` 生成结构化纠错提示，注入重试阶梯的 `previous_validation_error` 字段。
 
-| check                                                                               | 语义                                                                                                                                                                                                                                                                                                                                                                  | error / warn                                                                                                                     |
-| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `_check_placeholder`（含 `_check_ph_anchor` 子检查：BIBITEM 行锚 + COMMENT 行纯度） | `[[A-Z_]+_\d+]` 多重集 diff + lev≤2 Kuhn 模糊配对（`[[..]`/`[X_1]`/`【..】` 变体）；注释区多余                                                                                                                                                                                                                                                                        | 缺失/多余/拼错/锚定→error（附修复建议）；序乱→warn                                                                               |
-| `_check_brace`                                                                      | `{}` 平衡（`\{\}` 转义、`%` 注释豁免）：zh 前缀深度 < src 或净余额 ≠ src                                                                                                                                                                                                                                                                                              | error；计数不同但净额一致→warn                                                                                                   |
-| `_check_env`                                                                        | `\begin/\end` 栈配对 + env 名 multiset diff                                                                                                                                                                                                                                                                                                                           | 多余 end/不匹配/未闭合/新增 env→error；end 名偏多→warn（cap 50）                                                                 |
-| `_check_key`                                                                        | `\cite*/\*ref/\label/\bibitem/\bibliography` key multiset（逗号拆分、`[..]` 豁免）                                                                                                                                                                                                                                                                                    | src−zh 漏 key→error；zh−src 新增（幻觉引用）→warn                                                                                |
-| `_check_math`                                                                       | 未转义 `$` 计数 + `\(\)\[\]` 成对                                                                                                                                                                                                                                                                                                                                     | 计数≠→error；`$` 奇数（继承自 src）→warn                                                                                         |
-| `_check_same_source`                                                                | 归一化后 zh≈src 回声（BIB/<10tok/人名专名列豁免）                                                                                                                                                                                                                                                                                                                     | error                                                                                                                            |
-| `_check_length`                                                                     | zh/src token 比 + CJK 占比                                                                                                                                                                                                                                                                                                                                            | 比出 [0.30,3.00]→error（名单列 src 上界 4.00）；CJK<0.30→warn                                                                    |
-| `_check_residual_en`                                                                | 英文残段净量（残句未翻漏网）                                                                                                                                                                                                                                                                                                                                          | error                                                                                                                            |
-| `_check_macro`                                                                      | zh 控制序列集合 − src 集合 + src cs 多重集 ⊆ zh 方向                                                                                                                                                                                                                                                                                                                  | 新增 cs（含非 ASCII 融合、STRUCT_CMDS 结构族）→error；脆弱间距命令（`\`/`\,`/`\;`/`~` 等）丢失 `cs_dropped`→error；其余丢失→warn |
-| `_check_item_glue`                                                                  | `\item` 与后文粘连形态                                                                                                                                                                                                                                                                                                                                                | warn                                                                                                                             |
-| `_check_ph_in_cs`                                                                   | 占位符落进控制序列内（`\foo[[MATH_1]]` 融合）                                                                                                                                                                                                                                                                                                                         | error                                                                                                                            |
-| `_check_bare_cs`                                                                    | 数学 cs 入文本 / 粘连 cs                                                                                                                                                                                                                                                                                                                                              | error                                                                                                                            |
-| `_check_dangerous_cs`                                                               | `DANGEROUS_CS` 表名净差（IO/定义覆写/catcode/装包逃逸族；数学域不豁免；env 名写文件如 `\begin{filecontents}` 属盲区另网）                                                                                                                                                                                                                                             | error                                                                                                                            |
-| `_check_protocol_echo`                                                              | 协议回显守卫（`_ECHO_SIGS`：corrector 三段式节标 `[Original]`/`[Translation]`/`[Error]` + rules 反馈行话 `占位符缺失:`/`占位符疑似拼错`/`多余/未识别占位符:`/`结构占位符`/`注释区内臆造占位符` + 重试协议字面 `previous_validation_error`/`slot_validation_failures`/`[compile_error]`；`[n]`/`@@`/`placeholder_values` 批协议残渣由 `xlat/batch.py` 剥除，不经本查） | error                                                                                                                            |
-| `_check_comment_eof`                                                                | 注释/EOF 边界形态                                                                                                                                                                                                                                                                                                                                                     | error                                                                                                                            |
+| 检查项           | 校验内容                                                                                  | 级别                                 |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------------------ |
+| 占位符与行锚     | `[[TYPE_n]]` 多重集比对、编辑距离 ≤ 2 拼错配对、BIBITEM/COMMENT 行锚保护与注释区多余检测  | 缺失/多余/拼错/锚错→error；乱序→warn |
+| 花括号平衡       | 转义 `\{\}` 与 `%` 注释豁免后的 `{}` 前缀深度与净余额（相对原文）                         | 失衡→error；净额一致但次数异→warn    |
+| 环境配对         | `\begin`/`\end` 栈配对与环境名多重集相对比对                                              | 未闭合/错配/新增环境→error           |
+| 引用与标签键     | `\cite*`、`\*ref`、`\label`、`\bibitem`、`\bibliography` 键集合比对                       | 漏键→error；新增键→warn              |
+| 数学定界符       | 未转义 `$` 与 `\(...\)`/`\[...\]` 相对配对检查                                            | 数量不匹配→error                     |
+| 原文回声         | 归一化后译文几乎等同原文（豁免极短段、参考文献与专名列）                                  | error                                |
+| 长度与中文占比   | 译文/原文长度比边界及 CJK 占比下限                                                        | 越界→error；低 CJK→warn              |
+| 残余英文         | 译文中大段未翻译英文净量检测                                                              | error                                |
+| 控制序列完整性   | 新增未知控制序列（含非 ASCII 融合）、结构宏损坏及脆弱间距命令（`\`/`\,`/`\;`/`~` 等）丢失 | 新增/关键丢失→error；其余丢失→warn   |
+| 列表粘连         | `\item` 与后续正文异常粘连                                                                | warn                                 |
+| 占位符入控制序列 | 占位符与控制序列融合（如 `\cmd[[MATH_1]]`）                                               | error                                |
+| 裸控制序列       | 数学控制序列泄露至文本模式或命令粘连                                                      | error                                |
+| 危险控制序列     | 净增 IO/定义覆写/catcode/外部执行等 `DANGEROUS_CS`                                        | error                                |
+| 协议回显         | 拦截纠错提示模板段标（`[Original]`/`[Translation]`/`[Error]`）及内部校验报错词回显到译文  | error                                |
+| 注释与 EOF 边界  | 行尾 `%` 注释截断或 EOF 异常吞并                                                          | error                                |
 
-`CACHE_VETO_RULES = {placeholder, ph_in_cs, bare_cs, residual_en, dangerous_cs}`（`rules/main.py`）——缓存写入/命中否决面，与 `xlat/intercept.py::_INTERCEPT_NETS` 五张升格拦截网镜像同源（`leftover_ph`/`ph_in_cs`/`bare_cs`/`residual_en`/`dangerous_cs`）；`placeholder` 网只镜像 zh−src 净多出臂，缺失/锚定臂归阶梯修复管辖。漂移由 `tests/compile/test_redlines.py` 系 pin 拦截。实测 10 类破坏全检出、干净对零 error-FP、拼错高比例给出 lev≤2 修复建议[^rules-lab]。
+`CACHE_VETO_RULES`（`xlat/validate/main.py`）定义缓存写入与读取的五类硬否决规则：`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`。实测验证见 [解析与校验实验](../research/2026-10-16-解析与校验实验.md)[^rules-lab]。
 
-`pair_feedback(src, zh)` = `validate_pair(...).feedback()`——pipeline.validator 签名对齐版，e2e/pipecore/worker 四臂共用。
+## 3. 拦截网（`xlat/validate/veto.py`）
 
-## 3. cst tree-sitter CST 层（可选，`validate/cst.py` + `validate/ts/`）
+`veto.py` 定义统一拦截注册表（`VetoNet`），与 `CACHE_VETO_RULES` 保持五项镜像：`leftover_ph`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`。公开入口：
 
-`TsValidator` + node 子进程 `ts/validator.js`（`@pfoerster/tree-sitter-latex` + `tree-sitter` npm 依赖，均有 prebuilt；`ts-validator` extra 是 python 侧空占位）[^cst-ts]。
+- `has_veto(src, zh) -> bool`：用于段级缓存命中/写入过滤，阻止异常译文进入或污染缓存。
+- `check_veto(src, zh) -> tuple[str, str, str] | None`：返回命中的网名、告警代码与诊断摘要，供重译与日志归因调用。
+- `apply_veto(r: ChunkResult) -> bool`：在翻译编排收尾与断点续跑恢复时对 `ChunkResult` 执行兜底拦截，命中则标记失败并回退原文。
 
-- **必须 baseline 相对判定**：`sign()` 产 `TsBaseline{parse_errors, env_mismatches, unclosed_math, brace_balance}`，`validate(tex, baseline, expect)`→`ok_relative` = 四项计数 ≤ baseline ∧ 无 placeholder_bad——约七成真实主文件 baseline 自带 grammar ERROR，绝对判定不可用；生产裁决经 `verdict_ok`。
-- 检查项：ERROR/MISSING 节点（含位置/snippet）、env 配对（Query 抓 begin/end/generic_command/裸叶）、定界符叶计数、占位符契约 diff（expect↔found 差集 + lev≤2 typo 配对）。verbatim/comment 内 `{}`/`$` 经 CST 叶天然免疫；`\end` 改名属语法合法 generic_environment，靠名字比对抓。
-- IPC 双模：spawn-per-batch（~37ms 摊薄）与 `--repl` 常驻（`open()` + pump 线程）；`_BATCH_TIMEOUT_S=30`。
-- 降级：`available()` 需 node+validator.js+node_modules 三件，缺席优雅降级 rules；`TEXLATE_NODE`/`TEXLATE_TS_WORKER`/`TEXLATE_TS_NODE_PATH` env 覆盖。env 白名单 `_ENV_PASS_EXACT`+`LC_*`+注入 NODE_PATH（不继承 secrets）。协议/schema 违例抛 `CstError`。
+## 4. 编译日志解析与告警（`core/texlog.py`）
 
-## 4. logattr 编译 log 归因（`validate/logattr.py`）
+`core/texlog.py` 统一承担 `.log` 文本解析与告警抽取，供 `compile/judge.py`、`compile/taxonomy.py`、`compile/fixloop.py` 与 `pipeline/logfix.py` 共享：
 
-`parse_log`/`parse_log_text` → `LogVerdict{n_errors, first_error, errors, warnings, tail, engine, log_missing}`；`ok` = `n_errors==0`。
+- **双格式错误识别**：同时识别传统 `^!` 行与 `-file-line-error` 输出的 `file:line:` 行，并排除各类 `Warning` 与汇总尾行。
+- **文件栈与 EOF 归因**：按括号栈跟踪出错时的活动文件；面对 `File ended while scanning` 等弹栈错误，从错误行前邻近弹出的文件恢复肇事文件（`eof_file`）。
+- **关键警告扫描**：识别非法 UTF-8、U+FFFD 替换符、缺失字形（排除 `nullfont` 试排，区分 CJK 码位）、缺失图片、overfull hbox 与超大浮动体，并将来自系统 texmf 或 DOS-EPS 的噪声降级为系统观察项（`warnings_sys`），不误罚论文工程。
 
-- 错误计数**双格式**：`^!` + `file:line:`（只数 `!` 漏全部引擎级错误）；判定单源在 `texlog.match_error_line`——`file:line:` 扩展名字符集放宽到任意短字母数字串（`.eps`/`.pdf_t`/`.lbx`/`.tikz`/`.end` 实测全真错），反向剔除非错误形（`{LaTeX,Package,Class} … Warning` 行与 `==> Fatal error` 汇总尾行）。
-- `LogError{line_no, head, tex_file, tex_line, ctx, file_stack, eof_file}`：首个 `^!` + 其后 ctx（截于下一错）；`l.N` 行号 + `(` 开括号文件栈追踪定位肇事文件；`File ended while scanning` 单列 `eof_file`——`)` 弹栈已把肇事文件退栈，取错误行前 ≤16 行内最后弹出文件当真凶。
-- 红线分类经 `redlines.py` 单源注册（`LOGATTR_REDLINE_CLASSES`：`invalid_utf8`、`fffd_glyph`、`missing_glyph`、`missing_glyph_cjk`、`file_not_found`；`missing_glyph_nullfont` 良性试排吞字**不入**红线，见 §5）。`Missing character` 码点形态双收：老 TL `("8FD9)`、新 TL `(U+8FD9)`（`_MISSING_CHAR_RX`）。系统 texmf/bundle 件与 DOS-EPS（魔数 `\xc5\xd0\xd3\xc6`）红线命中降级进 `sys_hits`/`warnings_sys` 观察项——老 CTAN 包自带坏字节非工程红线。
-- 存储面：`errors ≤ _MAX_STORED_ERRORS=200` 条（`n_errors` 仍精确计数）、每类 warning 样例 ≤5、归因 hits ≤50；`attribution_dict()` 产 records 紧凑 hits。
-- tectonic 有时**不写 .log**——`log_missing=True` 非异常，监控不能假设 log 存在。
+## 5. 日志归因与点名重译（`pipeline/logfix.py`）
 
-`WarningSummary` 分类序：invalid_utf8、missing_glyph_nullfont、missing_glyph（码点细分 fffd/cjk）、citation、reference、rerun、font_subst、file_not_found、overfull、generic。
+当首次编译报错时，`pipeline/logfix.py` 在确定性 `fixloop` 之前先尝试把编译错误定位回具体译文块并点名重译（避免 `fixloop` 的源码改写被重回写覆盖）：
 
-## 5. 红线概念注册表（`redlines.py`）
+1. **跨度映射（`chunk_spans`）**：重建各源文件与译文块的字符/行偏移索引。
+2. **错误归因（`LogAttr` / `attr_localize`）**：将日志错误定位到目标文件与行号窗口，并应用豁免规则：
+   - 基础设施类错误（缺失宏包/字体/图片等）不归罪于译文；
+   - 原文基线已存在的错误签名（`err_signatures`）予以豁免；
+   - 单轮受控重译块数设上限（`LOGFIX_MAX_CHUNKS`）。
+3. **重译与重回写（`retranslate_hits` / `resplice_files`）**：对命中块带编译错误上下文定向重译（每块至多一次，失败或校验不通过则回退原文），随后重新回写并重新执行预处理与中文注入。
+4. **回退验证**：若重译后效果不及预期或回退原文，重新编译判定以确保交付树状态准确。环境变量 `TEXLATE_NO_LOGFIX=1` 可关闭该阶段。
 
-同一红线概念在多层（engine warning 扫描 / fixloop `warnings:` 段 / logattr 行级类 / judge 门控探针）**有真分歧**而非纯拼写问题——注册表按 concept 行登记各层 `(发射名, pattern)` 切片，消费者各取本层、分歧并列可见防再漂（`tests/compile/test_redlines.py` pin 住 rules yaml 镜像）。导出切片：`ENGINE_RED_LINES`（登记序）、`RULES_WARNINGS`（镜像期望）、`LOGATTR_REDLINE_CLASSES`（红线集）、`LOGATTR_WARNING_RULES`（行级 pattern 托管）、`REDLINES_BY_ID`（归因面引 id）。
+## 6. 修复链顺序与状态词表
 
-| concept id                   | engine            | rules(warnings:)                   | logattr                                               | judge                      | 备注                                                                                               |
-| ---------------------------- | ----------------- | ---------------------------------- | ----------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `invalid_utf8`               | invalid_utf8      | invalid_utf8（折叠 FFFD misschar） | invalid_utf8，红线                                    | —                          | 裸串 + `replaced by U+FFFD` 变体                                                                   |
-| `fffd_glyph`                 | fffd_glyph        | （并入 invalid_utf8）              | fffd_glyph（missing_glyph 码点=0xFFFD 派生），红线    | —                          | engine 独占 gate 窗 pattern                                                                        |
-| `missing_char`               | missing_chars     | missing_char                       | missing_glyph，红线                                   | missing_character          | 三层同 `_MISSCHAR_GATE` tempered 窗：排除 `in font nullfont`，至多跨一个 79 列折行                 |
-| `missing_char_nullfont`      | —（负向前瞻内嵌） | —                                  | missing_glyph_nullfont，**非红线**                    | missing_character_nullfont | 良性试排吞字：judge/logattr 只记观察项                                                             |
-| `missing_char_sweep`         | —                 | —                                  | —                                                     | missing_character_sweep    | C0 测量扫掠豁免是算法标记（同字体 ≥25 条严格升序链），无行级 pattern                               |
-| `missing_glyph_cjk`          | —                 | —                                  | missing_glyph_cjk，红线                               | —                          | logattr 派生类：码点 `is_cjk_cp` 细分，中文静默丢失信号                                            |
-| `missing_graphic`            | missing_graphic   | missing_graphic                    | file_not_found（本行 + degraded_file 粒度并集），红线 | —                          | logattr 行级不分 graphic/包文件                                                                    |
-| `degraded_file`              | degraded_file     | tectonic_degrade                   | —（`^!` 行在 logattr 计错误）                         | —                          | tectonic 跳包降级暗雷：continue-on-errors 出残页 pdf                                               |
-| `restatable_loss`            | —                 | —                                  | —                                                     | thm_restate_loaded         | thm-restate env-name 参被译→`\csname` 零消息静默丢定理；唯一可检信号=包加载痕迹，只记 notes 观察项 |
-| `upstream_asset_absent`      | —                 | —                                  | —                                                     | —                          | concept_only 锚点：e-print 未 ship 的图档，log 面与可修 missing_graphic 同形不可切，判据在清单核对 |
-| `perpage_fnsymbol_firstpass` | —                 | —                                  | —                                                     | —                          | concept_only 锚点：perpage+fnsymbol 首遍计数器溢出（warm aux 次遍自愈），判据在 .aux 新鲜度        |
-| `latex209_class_absent`      | —                 | —                                  | —                                                     | —                          | concept_only 锚点：`\documentstyle` 类缺席类表属能力边界正确 reject，判据在类表核对                |
+L2 编排层（`pipeline/tex.py`）的编译修复顺序固定为：**`precheck` → `logfix` 日志归因重译 → `fixloop`（含可选 `llmfix` 升级）→ 跨引擎回退（`hjfy-pdflatex` → `xelatex`）**。跨阶段比较使用单调等级防退化，确保最终交付不劣于已获得的更优编译结果。
 
-## 6. logfix 归因 - 重译簇（`repair/`）
-
-编译不过时把 log 错误定位回 chunk 点名重译：`LogAttr.attribute`（tex_line→offset→chunk）、`_attr_localize`→hits、`retranslate_hits`（每块限 1 次：ok→adopt，否则 revert→原文）、`_resplice` 重建 + `prepare_chinese` 再注入。
-
-归因豁免与窗口：`LOGFIX_MAX_CHUNKS=10`、`_ATTR_WINDOW=4000`、`_ATTR_MAX_ERRORS=50`（宏展开现经共享 `_Expander`（`latex/reconstruct/core.py`）token 入口，memo + `active` 环检取代旧 `_EXPAND_MAX_DEPTH` 深度保险丝）；`_INFRA_ERR_RX` 永不归因（基建错不归罪译文）、`_STRUCT_ERR_RX` 严格 in-span、`_FILELEVEL_ERR_RX` 文件级兜底白名单、`_UNDEF_CS_*` culprit 提取 + `_cs_source_carried` 豁免（src 自带错不罚 zh）、`err_signature` en-baseline 豁免。
-
-回退后**补一次裸编**：logfix 回落原文并重 splice 后双臂对回落交付树再编译判定，`rep["fallback_verdict"]` 记三态 verdict（clean/partial/fail）——回落态即交付树，不再有代验兜底。env：`TEXLATE_NO_LOGFIX`（回灌总闸）、`TEXLATE_ENV_JUDGE`。
-
-### 6.1 env judge（可译性判定）
-
-未知 env（不在 MATH|VERBATIM|PROTECTED|ARG_TRANSPARENT 已知集）是否含可译散文由 LLM 判定：`repair.unknown_env_of` → `_env_judge_one`（content 送判非 env name，`_ENV_JUDGE_MAX_CHARS=2000`）→ `env_judge_all` 顺序判定。判 False → 整体 `[[ENV_n]]`；判 True → `env_text` chunk 送翻。
-
-参数（`xlat/prompts.py`）：`ENV_JUDGE_TEMPERATURE=0.01`（本意 0，本网关 temp=0 返回 502，0.01 近确定性且通行）、`ENV_JUDGE_MAX_TOKENS=16`、`ENV_JUDGE_RETRIES=3`；`_ENV_JUDGE_SYSTEM` 6 组 few-shot（含 `\caption` 内嵌→True、纯公式/绘图→False 灰区）；`parse_env_judge_answer` **fail-open**——精确 `false` 才判 False，其余一律 True（宁翻勿漏）。
-
-## 7. 修复衔接（`repair/mech.py`）
-
-e2e 与 server worker 双编排器共享的低层件；链序 = **precheck → logfix 回灌 → fixloop**（`pipecore.repair_chain`）——logfix 先跑因 fixloop 的 regex_rewrite 会被 logfix resplice 冲掉。
-
-- `log_text_of`：.log 非空优先、stdout_tail 兜底。
-- `run_fixloop`/`run_precheck`/`ruleset_with_baseline`：fixloop 双臂调用面（ruleset 装载缓存 + baseline 注入）。
-- `cross_engine_retry`/`consume_engine_flags`：tectonic→xelatex 换引擎重试；`VERDICT_RANK={clean:3, partial:2, fail:1, reject:0}` 跨臂退化闸——终态不得低于上游。
-- `embed_tounicode_quiet`/`resolve_glossary_path`/`ResProxy`。
-- env 开关：`TEXLATE_NO_FIXLOOP`（默认开）、`TEXLATE_FIXLOOP_LLM`（e2e 默认关 opt-in；worker 默认开但 BYOK 计费面门控，见 compile.md §6.9）、`TEXLATE_NO_LOGFIX`、`TEXLATE_ENV_JUDGE`。
-
-## 8. 聚合与状态词表
-
-`report.py::ValidationReport`：`ok`=所有在场层过（缺层不罚；`logattr.log_missing` 豁免）；`feedback()`/`hard_failures()`/`summary()` 供 pipeline validator 与修复链消费。
-
-| 域       | 字段                                | 取值                                                                        | 产出                       |
-| -------- | ----------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
-| rules    | `RulesReport.ok` / Issue `severity` | `error` / `warn`（§2 表逐条定级）                                           | `validate/rules/report.py` |
-| cst      | `ok_relative`                       | 四项计数 ≤ baseline ∧ 无 placeholder_bad                                    | `validate/cst.py`          |
-| logattr  | `LogVerdict.ok`                     | `n_errors==0`；`log_missing` 单列                                           | `validate/logattr.py`      |
-| 聚合     | `ValidationReport.ok`               | 所有在场层过                                                                | `validate/report.py`       |
-| 回灌     | `fallback_verdict`                  | `clean` / `partial` / `fail`                                                | `repair/rounds.py`         |
-| 编译判决 | `Verdict.status`                    | `clean` / `partial` / `fail`（拒绝统一 partial+`reject_at`，见 compile.md） | `compile/judge.py`         |
+| 域       | 字段                      | 取值                                             | 定义位置                  |
+| -------- | ------------------------- | ------------------------------------------------ | ------------------------- |
+| 规则校验 | `RulesReport.ok` / 严重级 | `error` / `warn`                                 | `xlat/validate/report.py` |
+| 拦截网   | `check_veto`              | 5 类硬否决网（命中即拒绝缓存/回退原文）          | `xlat/validate/veto.py`   |
+| 日志解析 | `ParsedLog`               | `n_errors`、`errors`、`warnings`、`warnings_sys` | `core/texlog.py`          |
+| 编译判决 | `Verdict.status`          | `clean` / `partial` / `fail`                     | `compile/judge.py`        |
 
 ### 参考文献
 
-[^texglot]: TeXlate 调研档案：texglot 模式实录——归一化层/缓存键/重试阶梯/沙箱与网关实测。[research/2026-10-16-编译与修复实验.md](../research/2026-10-16-编译与修复实验.md)
+[^texglot]: TeXlate 调研档案：归一化、缓存键、重试阶梯与沙箱实测。[research/2026-10-16-编译与修复实验.md](../research/2026-10-16-编译与修复实验.md)
 
-[^rules-lab]: TeXlate 调研档案：L0 校验规则设计与对抗实测。[research/2026-10-16-解析与校验实验.md](../research/2026-10-16-解析与校验实验.md)
-
-[^cst-ts]: TeXlate 调研档案：tree-sitter 校验层与 baseline 相对判定。[research/2026-10-16-解析与校验实验.md](../research/2026-10-16-解析与校验实验.md)
+[^rules-lab]: TeXlate 调研档案：校验规则设计与对抗实测。[research/2026-10-16-解析与校验实验.md](../research/2026-10-16-解析与校验实验.md)

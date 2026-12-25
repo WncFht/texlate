@@ -1,45 +1,44 @@
 # 服务端与渠道契约
 
-FastAPI 应用由 `server/app.py` 装配，路由、SQLite store 和任务 worker 分层。HTTP schema 可从运行服务的 `/openapi.json` 查询；这里说明跨模块语义，不复制完整字段清单。用户配置见 [BYOK](../guide/byok.md)，阅读器消费契约见 [reader.md](reader.md)。
+FastAPI 应用由 `server/app.py` 装配，路由（`server/routers/`）、Pydantic DTO（`server/schemas/`）、SQLite 持久化层（`server/store/`）与任务运行器（`server/runner/`）职责分层；渠道配置与路由数据层位于 L1 `channels/`，供服务端、CLI 与翻译装配共享。HTTP 接口字段以运行服务的 `/openapi.json` 及自动生成的 TypeScript 契约为准，本文说明跨模块语义与不变量。用户配置见 [BYOK](../guide/byok.md)，阅读器契约见 [reader.md](reader.md)。
 
 ## 任务与事件
 
-任务输入包括 arXiv 源码、上传源码、HTML、PDF、电子书与共享包；worker 按 kind 选择管线。LaTeX 臂消费 `pipecore/` 共享步骤，避免 API、CLI 和 bench 各自维护翻译与修复策略。
+任务输入涵盖 arXiv LaTeX 源码、arXiv HTML、上传 LaTeX 工程、上传 PDF、DOCX/EPUB 文档与 `.share.zip` 共享包；`server/runner/` 按任务 `kind` 分发至 L2 `pipeline/`（`pipeline/tex.py`、`html.py`、`pdf.py`、`doc.py`、`share.py`），避免 API、CLI 与评测各自维护分叉的翻译与修复策略。
 
-任务状态包括 `queued`、`fetching`、`parsing`、`translating`、`compiling`、`done`、`partial`、`fault`、`cancelled`、`interrupted`、`needs_auth`。`partial` 允许降级产物，不能当作完整译文或无缺陷 PDF 的证明。重试可让终态任务重新进入执行态；客户端不能把首次终态当作任务永久结束。
+任务生命周期状态分为活跃态（`queued`、`fetching`、`parsing`、`translating`、`compiling`）与终态（`done`、`partial`、`fault`、`cancelled`、`interrupted`、`needs_auth`）。`partial` 表示带降级交付，不能当作完整译文或无缺陷 PDF 的证明；重试可将可重试终态（除 `done` 外的所有终态）重新迁回执行态，客户端不得假定首次终态即永久结束。
 
-任务快照与 SSE 事件共享 task id；事件序号用于断线重放，终态重试保留同一任务标识。进度展示必须按阶段与轮次解释计数，不能把 `done/total` 当跨阶段单调百分比。单块重译保留源 span，更新译文后重新装配相应产物。
+任务快照与 SSE 事件（`server/events.py`）共享 `task_id` 与递增事件序号用于断线重放；终态重试保留原 `task_id`。进度展示须结合阶段与轮次解读计数，不得把单阶段 `done/total` 当作全流程单调百分比。单块重译（`pipeline/retranslate.py`）保留原块跨度，更新译文并重编对齐后刷新产物登记。
 
-同缓存键的活跃任务通过去重槽防止重复消费；`duplicate_active` 返回现存任务，客户端可收养其 task id。缓存键与共享格式由 `share.py` 定义，不能在客户端自行推算替代服务端值。`task_usage` 聚合真实 `calls`、输入 `prompt_tokens`、输出 `completion_tokens`、缓存读取 `cached_tokens` 与 API `latency_s`；老库打开时自动补缓存列，旧行按 0 读取。
+同缓存键的活跃任务通过数据库去重索引避免重复执行；冲突时返回 HTTP 409 与现存 `task_id`，客户端可收养并继续跟踪。任务级缓存键与共享包指纹统一由 `pipeline/share.py` 定义。`task_usage` 聚合真实调用次数、输入/输出/缓存命中 token 与 API 延迟。
 
-## 认证与隔离
+## 认证、内网信任与隔离
 
-`local` 模式用于本机，依靠回环对端与 Host 校验；绑定非回环不提供完整的多用户认证保证。`server` 模式通过 `X-Texlate-Key` 认证写操作，任务访问还经过租户检查；知道 task id 不等于获得访问权限。
+- **`local` 模式（默认）**：面向个人单机使用，API 不要求请求头鉴权，通过回环对端地址与 Host 头校验阻断外部直连和 DNS rebinding。当用户显式传入 `--trust-tailnet` 或设置 `TEXLATE_TRUST_TAILNET=1` 时，`local` 模式在回环来源之外额外放行 Tailscale 内网对端（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）与 `*.ts.net` 主机头，同时继续拦截普通局域网与公网访问。
+- **`server` 模式（`TEXLATE_MODE=server`）**：面向多用户部署，所有写操作须携带 `X-Texlate-Key`，任务访问经租户校验；仅知晓 `task_id` 不授予访问权。渠道管理 API 与 settings 写路径在 `server` 模式下整面关闭，公开 settings 读面仅返回白名单字段。
 
-请求 BYOK 覆盖仅用于对应请求或任务，不得作为明文写入事件、日志和产物。渠道配置属于部署拓扑，`server` 模式关闭渠道 API 与 settings 写面。公开 settings 读面只暴露允许字段。
+请求头传入的一次性 BYOK 凭据仅用于当前请求或任务，不以明文落盘至事件、日志或产物。上传接口（`server/upload.py`）按流式体积上限落盘并按文件魔数分类；源码解包与产物下载分别执行路径安全检查与白名单 `urlKind` 映射，禁止任意路径拼接。
 
-上传按流式体积限制落盘，按魔数分类；源码解包执行路径、链接、成员数量与展开大小限制。产物下载使用白名单 kind 和登记路径，不能拼接任意请求路径。远程取源与重定向也须经过网络目标策略。
+## 渠道持久化与凭据（L1 `channels/`）
 
-## 渠道持久化与凭据
+渠道数据层位于 L1 `src/texlate/channels/`（`schema.py`、`store.py`、`routing.py`、`probe.py`），打破原先 L3 `cli` 反向依赖 `server` 的跨层耦合，由 HTTP 路由、CLI `texlate channels` 与任务运行器统一消费。
 
-`server/channels.py` 是 HTTP、CLI 和 worker 共享的数据层。`channels.json` 为 version 2，原子写入且文件权限为 0600。配置包括渠道、模型与单一路由选择；`settings.json` 只保存任务策略和外观等字段。
-
-渠道 id 创建后稳定，不随 URL 修改。模型的本地名与上游重定向名分开：展示、选择使用本地名，请求使用 `wire_model`。`api_key` 与 `key_env` 互斥，后者仅保存环境变量名。写入空 key 保留同 id 旧值，切换凭据形态时清除另一形态。探测摘要由服务端维护，客户端载荷不能伪造该状态。
-
-首次缺少渠道文件时，bootstrap 合并旧端点档、settings 中的 BYOK 键与连接槽；旧文件迁移留档，settings 移除 BYOK 键。此后旧源不再参与日常路由。迁移保留旧凭据与去重语义，不能因文档清理撤掉兼容路径。
+- `channels.json` 采用版本 2 schema，原子写入且权限为 0600，包含渠道列表、模型条目与单一 `route` 选择；`settings.json` 仅保存任务策略键，不再承载 BYOK 端点/密钥字段。
+- 渠道 `id` 创建后保持稳定。模型条目区分本地展示名 `model` 与上游请求名 `redirect_model`（空串时直发 `model`），`wire_model` 为实际发往上游的模型名；可选 `reasoning_effort`（`low|medium|high|max`）透传至支持推理档的端点。
+- `api_key` 与 `key_env` 互斥：前者为内联密钥，后者仅存环境变量名。更新同 `id` 渠道时留空密钥保留旧值，切换凭据形式时清除另一种形态。探测摘要 `last_probe` 由服务端探针维护，客户端提交不得伪造。
 
 ## 路由、并发与冷却
 
-自动路由优先级大者优先，过滤停用和冷却组合。指定模型时先找显式包含该本地名的渠道，无法匹配时使用可用默认选择。钉渠道限制候选渠道；失败回退与模型重定向均由同一数据层决议。
+自动路由按渠道优先级降序选择，过滤停用与冷却中的（渠道，模型）组合；指定模型时优先匹配显式包含该本地名的渠道。显式钉选渠道时限定候选范围。
 
-渠道级传输或认证故障与模型级限流、服务错误分别记冷却。冷却采用进程内 monotonic 到期戳，重启清空，不等于永久禁用。并发限制包含全局、渠道和模型约束，客户端显示模型清单不代表全部模型当前可用。
+渠道级故障（认证、计费、传输失败）与模型级故障（404、限流、服务错误）分别记录进程内单调时钟冷却期（`Cooldowns`），重启清空，不等于永久禁用；内容审查拒答不触发冷却。并发控制由全局、渠道级与模型级三层信号量共同约束。
 
 ## 产物与清理
 
-files 表登记产物种类、路径与摘要；下载方可按 sha256 验证内容。中文 PDF 缺席时仍可能交付译后源码或诊断材料，不能仅以任务终态推断全部文件存在。
+`files` 表按规范 `kind` 登记产物路径、字节数与 `sha256` 摘要，客户端按 OpenAPI 生成的 `KIND_URL`/`URL_KIND` 映射请求与校验。中文 PDF 缺失时仍可能保留译后源码或编译日志，客户端不得仅凭终态假定全部文件齐备。
 
-保留期与容量清理面向终态任务。任务目录中的未登记 sidecar 可能被瘦身删除；用户收藏因此使用数据库快照，不依赖临时展开树。任务删除同时清理相关行和目录，恢复、取消与清理都应停止新工作并等待已有工作结束后释放资源。
+`server/sweep.py` 基于 `retention_days` 与 `retention_max_gb` 对终态任务执行过期与容量清理。用户文献收藏存储在 SQLite `kept_refs` 表中并保存条目快照，不受任务工作目录清理影响。任务删除同步清理数据库记录与产物目录；取消、恢复与清理流程均先停止新任务再等待活跃工作退出后释放资源。
 
 ## 验证入口
 
-`tests/server/` 覆盖租户、上传、路由、事件与渠道语义；`scripts/server-smoke.sh` 验证真实 HTTP、SSE、产物清单和下载摘要。外部模型探测会产生实际请求，不能以静态 schema 验证代替。
+`tests/server/` 覆盖租户隔离、上传校验、路由与冷却、SSE 事件与单块重译；`scripts/export_openapi.py` 导出并校验后端 OpenAPI 与 `web/`、`zotero/` 生成契约零漂移；`scripts/server-smoke.sh` 验证真实 HTTP、SSE、产物清单与下载摘要。

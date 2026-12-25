@@ -15,7 +15,7 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 
 根 npm 依赖负责格式和 lint。安装钩子前准备 pre-commit、AutoCorrect、Ruff、shfmt、shellcheck、actionlint、taplo 与 gitleaks；本仓 Python 开发依赖由 uv 管理，外部工具按本机包管理器安装。配置文件与 CI 定义检查行为和版本，避免另建一份版本表。
 
-产品编译需要 tectonic 或带中文支持的 XeLaTeX；用户安装入口为 `uv run texlate tools install-tectonic`。`uv run texlate doctor` 检查实际环境，缺失的可选件只影响相应路径。
+产品编译需要 `hjfy-pdflatex` 或带中文支持的 XeLaTeX；用户安装入口为 `uv run texlate tools install-hjfy`。`uv run texlate doctor` 检查实际环境，缺失的可选件只影响相应路径。
 
 源码服务不携带已构建的 SPA；需要浏览器界面时执行 `bash scripts/build-web.sh`。只使用 API 或 `run --server` 时可不构建前端。
 
@@ -42,6 +42,6 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 
 `scripts/server-smoke.sh` 验证 HTTP、SSE 和产物摘要；`scripts/dev-smoke.sh` 验证前端实际服务。运行前读脚本参数，使用隔离数据目录和本次创建的进程，退出时只清理自己拥有的资源。
 
-日志由 `logsetup.py` 统一脱敏与装配。编译错误从文件栈和首错定位；进程无进展时可用 `scripts/pyspy-triage.sh` 对照多次调用栈与 CPU 变化。固定调用栈加 CPU 增长提示计算循环，固定调用栈无 CPU 增长更接近等待，仍需结合实际调用判断。
+日志由 `core/logging.py` 统一脱敏与装配。编译错误从文件栈和首错定位；进程无进展时可用 `scripts/pyspy-triage.sh` 对照多次调用栈与 CPU 变化。固定调用栈加 CPU 增长提示计算循环，固定调用栈无 CPU 增长更接近等待，仍需结合实际调用判断。
 
 本机预览与诊断工具不是产品运行依赖。完整工具用途见 `tools/README.md`；模块和 CLI 的最新清单直接查询源码、help 与生成 API，不再维护平行目录大全。
