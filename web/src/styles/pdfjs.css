@@ -1,26 +1,34 @@
-/* ---------- pdfjs viewer 微调（pdfslick pdf_viewer.css 之上） ---------- */
+/* ---------- pdfjs viewer 微调（pdfjs-dist/web/pdf_viewer.css 之上） ---------- */
 
-.pdfSlickContainer {
+.pdf-stage {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.pdf-container {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
     /* 页周衬底=纸面压暗色（--gutter），不是下沉 chrome 面 --paper-2：
        暗板下后者比纸亮会出「亮框裱暗纸」，null 主题下它是暖米色、
        与原生白纸色相不同源 */
-    background: var(--gutter) !important;
+    background: var(--gutter);
 }
 
-.pdfSlickViewer .page {
+.pdf-container .pdfViewer .page {
     box-shadow: var(--shadow);
-    border: 0 !important;
+    border: 0;
     /* 上游 --page-margin:1px auto -8px——负底边距原本被 9px 透明
        border 吸收（11px 视觉缝）；border:0 后页底 ~7px 与下一页
        叠合，elementFromPoint 命中错页（点击归隔壁页 seq）。
-       补 10px 底边距复原缝距；!important 因本表先于
-       pdf_viewer.css 加载（app.css @import vs PdfPane 组件内
-       import），同优先级须权重压 */
-    margin-bottom: 10px !important;
+       补 10px 底边距复原缝距 */
+    margin: 1px auto 10px;
 }
 
 /* ---------- 页面对位 ----------
-   canvas 像素由 Blender 渲染期接管（web/src/reader/blender.ts + pdfTheme.ts,
-   ADR-0020)——中性色映射色板 ramp、彩色保 Lab 色相、图片按类分治。
+   canvas 像素由 Blender 渲染期接管（web/src/reader/pdf/blender.ts + pdfTheme.ts,
+   ADR-0020）——中性色映射色板 ramp、彩色保 Lab 色相、图片按类分治。
    .page 底色 --page-bg-color 与 --gutter 是全局文档面 token，
    由 applyPaletteChrome 在 documentElement 落（null 主题回 base.css 默认）。 */

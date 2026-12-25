@@ -96,25 +96,6 @@ function pdfjsDevAssets(): Plugin {
     };
 }
 
-/**
- * @pdfslick/core 的 dist 在模块顶层写了
- * `workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url)`——
- * 指向其 vendored 副本，build 时被静态分析产出第二份 ~1.26MB worker 资产。
- * （Wave 2B 移除 @pdfslick/solid 时一并删除本插件。）
- */
-function pdfslickWorkerDedup(): Plugin {
-    const WORKER_URL =
-        /new URL\(['"]pdfjs-dist\/build\/pdf\.worker\.min\.mjs['"],\s*import\.meta\.url\)\.toString\(\)/;
-    return {
-        name: "texlate-pdfslick-worker-dedup",
-        transform(code, id) {
-            if (!id.includes("@pdfslick") || !WORKER_URL.test(code))
-                return null;
-            return { code: code.replace(WORKER_URL, '""'), map: null };
-        },
-    };
-}
-
 /** KaTeX 字体只留 woff2（es2022 现代浏览器命中即停，ttf/woff 从未被请求） */
 function katexWoff2Only(): Plugin {
     return {
@@ -134,7 +115,6 @@ export default defineConfig({
     plugins: [
         solid(),
         pdfjsDevAssets(),
-        pdfslickWorkerDedup(),
         katexWoff2Only(),
         pdfjsAssetsPlugin(),
     ],

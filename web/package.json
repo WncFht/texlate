@@ -12,7 +12,6 @@
         "lint": "eslint ."
     },
     "dependencies": {
-        "@pdfslick/solid": "^4.0.2",
         "dompurify": "^3.4.16",
         "katex": "^0.18.10",
         "marked": "^18.0.14",

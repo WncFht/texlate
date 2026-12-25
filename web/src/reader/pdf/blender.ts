@@ -1,22 +1,27 @@
-// Blender —— PDF 暗色渲染的图元级改色器(Zotero pdf.js fork 同款算法的
-// 独立实现,非逐行 vendor:AGPL 规避 + TS 化 + 接我们的主题信号)。
+// Blender —— PDF 暗色渲染的图元级改色器（Zotero pdf.js fork 同款算法的独立 TS 实现）。
 //
-// 原理:包住页面的 CanvasRenderingContext2D,在 draw 调用侧改色——
-//   fillStyle/strokeStyle setter 拦截:中性色按亮度映到 bg→fg ramp;
-//     彩色(chroma>10)走 Lab 空间保色相、chroma×1.2、亮度重定可读带。
-//   fillText 前读文字中心处画布实际像素(局部底色感知),彩色高亮框
-//     上的字从 {原色,bg,fg} 里挑对比最大者,不会糊。
-//   drawImage 逐张分类:整页大图(扫描件)按亮度 invert 或 gradient
-//     (白纸黑字扫描件直接纸色化);≤2 色小图(公式截图)近白→bg 近黑
-//     →fg 替换;invertImages 档全反;其余(照片/彩图)0.8α 压暗保原色。
-//
-// 接入点见 pdfTheme.ts(实例级 pdfPage.render patch,免 fork pdf.js)。
-// 打印/区域截图类逃生路径在 ctx 上置 skipBlender 即绕过。
+// P0 #6 修复与性能重构：
+//   1. customDrawImage overlay 分支包 ctx.save()/restore()——根治 globalAlpha=0.8 泄漏；
+//   2. sWidth > 0 && sHeight > 0 && Number.isFinite(...) 守卫——拦截退化尺寸防 getImageData 崩溃；
+//   3. 路径包络追踪（beginPath/moveTo/lineTo/rect/bezierCurveTo/quadraticCurveTo/arc）：
+//      ctx.fill()（覆盖 \colorbox/\rowcolor/tcolorbox/Beamer 块；遇 Path2D 置 hasUnknownFill=true）、
+//      ctx.fillRect()、ctx.drawImage() 时写入变换后 bgRects；
+//      fillText 命中 bgRects（或 hasUnknownFill）时仅做 1×1 像素采样（4 字节）+ 4px 量化缓存
+//      （绘制即清缓存），彻底淘汰 14MB 全页 GPU 回读；
+//   4. 提供 resetRender() 与 detach()（完整还原 fillStyle/strokeStyle descriptor 与全部 canvas 方法），
+//      切换回 "none" 主题时零残留彻底解绑。
 
 interface LabTheme {
     background: string;
     foreground: string;
     invertImages?: boolean;
+}
+
+interface BBox {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
 }
 
 const Matrices = {
@@ -49,15 +54,15 @@ const Matrices = {
         if (!Array.isArray(B[0])) B = (B as number[]).map((x) => [x]);
         const aM = A as number[][];
         const bM = B as number[][];
-        const p = bM[0].length;
-        const bCols = bM[0].map((_, i) => bM.map((x) => x[i]));
+        const p = bM[0]!.length;
+        const bCols = bM[0]!.map((_, i) => bM.map((x) => x[i]!));
         let product: number[] | number[][] = aM.map((row) =>
             bCols.map((col) =>
                 row.reduce((a, c, i) => a + c * (col[i] || 0), 0),
             ),
         );
         if (m === 1) product = product[0] as number[];
-        if (p === 1) return (product as number[][]).map((x) => x[0]);
+        if (p === 1) return (product as number[][]).map((x) => x[0]!);
         return product;
     },
 };
@@ -91,24 +96,26 @@ const sRGB = {
     },
     XYZtoLab(xyz: number[]): number[] {
         const f = xyz.map((v, i) => {
-            const x = v / this.D50[i];
+            const x = v / this.D50[i]!;
             return x > this.EPS ? Math.cbrt(x) : (this.KAPPA * x + 16) / 116;
         });
-        return [116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])];
+        return [116 * f[1]! - 16, 500 * (f[0]! - f[1]!), 200 * (f[1]! - f[2]!)];
     },
     fromLab(lab: number[]): number[] {
         return this.toGamma(this.fromXYZ(this.LabToXYZ(lab)));
     },
     LabToXYZ(lab: number[]): number[] {
-        const f1 = (lab[0] + 16) / 116;
-        const f0 = lab[1] / 500 + f1;
-        const f2 = f1 - lab[2] / 200;
+        const f1 = (lab[0]! + 16) / 116;
+        const f0 = lab[1]! / 500 + f1;
+        const f2 = f1 - lab[2]! / 200;
         const xyz = [
             f0 > this.EPS3 ? f0 ** 3 : (116 * f0 - 16) / this.KAPPA,
-            lab[0] > 8 ? Math.pow((lab[0] + 16) / 116, 3) : lab[0] / this.KAPPA,
+            lab[0]! > 8
+                ? Math.pow((lab[0]! + 16) / 116, 3)
+                : lab[0]! / this.KAPPA,
             f2 > this.EPS3 ? f2 ** 3 : (116 * f2 - 16) / this.KAPPA,
         ];
-        return xyz.map((v, i) => v * this.D50[i]);
+        return xyz.map((v, i) => v * this.D50[i]!);
     },
     fromXYZ(xyz: number[]): number[] {
         return Matrices.multiply(this.fromXYZ_M, xyz) as number[];
@@ -151,8 +158,6 @@ class Color {
             } else if (str.startsWith("rgba(")) {
                 [this._rgb, this._alpha] = Color.parseRGBA(str);
             }
-            // 字符串解析失败的兜底只在字符串路径生效——lab 构造走惰性
-            // _rgb??=fromLab,提前填黑会短路换算(gradient 恒黑的根因)
             this._rgb ??= [0, 0, 0];
         }
     }
@@ -170,11 +175,11 @@ class Color {
         return this._lab;
     }
     get lightness(): number {
-        return this.lab[0];
+        return this.lab[0]!;
     }
     get chroma(): number {
         const [, a, b] = this.lab;
-        return Math.sqrt(a ** 2 + b ** 2);
+        return Math.sqrt(a! ** 2 + b! ** 2);
     }
     get alpha(): number {
         return this._alpha ?? 1;
@@ -184,9 +189,9 @@ class Color {
         return Math.sqrt(
             this.lab.reduce(
                 (acc, c, i) =>
-                    isNaN(c) || isNaN(other.lab[i])
+                    isNaN(c) || isNaN(other.lab[i]!)
                         ? acc
-                        : acc + (other.lab[i] - c) ** 2,
+                        : acc + (other.lab[i]! - c) ** 2,
                 0,
             ),
         );
@@ -196,7 +201,7 @@ class Color {
         return (p) =>
             new Color(
                 this.lab.map((s, i) => {
-                    const e = other.lab[i];
+                    const e = other.lab[i]!;
                     if (isNaN(s)) return e;
                     if (isNaN(e)) return s;
                     return s + (e - s) * p;
@@ -222,9 +227,7 @@ class Color {
     }
     static parseRGBA(str: string): [number[], number] {
         const parts = str.slice(str.indexOf("(") + 1, -1).split(",");
-        // rgb() 只有三分量:alpha 缺省=1,否则 NaN 会经 toHex 拼出非法串
-        // 被 canvas 静默忽略(保持旧值=默认黑,整页漆黑的根因)
-        const alpha = parts.length > 3 ? parseFloat(parts[3]) : 1;
+        const alpha = parts.length > 3 ? parseFloat(parts[3]!) : 1;
         return [
             parts.slice(0, 3).map((c) => parseInt(c) / 255),
             isNaN(alpha) ? 1 : alpha,
@@ -238,32 +241,71 @@ class Color {
     static white = new Color([1, 1, 1]);
 }
 
+type SavedProp = {
+    hadOwn: boolean;
+    desc?: PropertyDescriptor;
+};
+
 export class Blender {
     pageWidth = 0;
     pageHeight = 0;
 
     private ctx: CanvasRenderingContext2D;
+    private theme!: LabTheme;
     private styleCache = new Map<string, Color>();
+    private pixelCache = new Map<number, Color>();
+    private bgRects: BBox[] = [];
+    private pathBounds: BBox | null = null;
+    private hasUnknownFill = false;
     private background!: Color;
     private foreground!: Color;
     private gradient!: (p: number) => Color;
     private dark = false;
     private forceInversion = false;
     private fullPageImageDetected = false;
-    private hasBackgrounds = false;
-    private cachedImage?: ImageData;
+    private detached = false;
 
+    private savedProps = new Map<string, SavedProp>();
     private origFill: (...a: unknown[]) => void;
     private origFillRect: CanvasRenderingContext2D["fillRect"];
     private origStroke: (...a: unknown[]) => void;
     private origStrokeRect: CanvasRenderingContext2D["strokeRect"];
     private origFillText: CanvasRenderingContext2D["fillText"];
     private origDrawImage: (...a: unknown[]) => void;
+    private origBeginPath: CanvasRenderingContext2D["beginPath"];
+    private origMoveTo: CanvasRenderingContext2D["moveTo"];
+    private origLineTo: CanvasRenderingContext2D["lineTo"];
+    private origRect: CanvasRenderingContext2D["rect"];
+    private origBezierCurveTo: CanvasRenderingContext2D["bezierCurveTo"];
+    private origQuadraticCurveTo: CanvasRenderingContext2D["quadraticCurveTo"];
+    private origArc: CanvasRenderingContext2D["arc"];
     private origFillStyle: (v: string | CanvasGradient | CanvasPattern) => void;
 
     constructor(ctx: CanvasRenderingContext2D, theme: LabTheme) {
         this.ctx = ctx;
         this.setTheme(theme);
+
+        // 保存原始属性描述符供 detach() 完整还原
+        for (const prop of [
+            "fillStyle",
+            "strokeStyle",
+            "fill",
+            "fillRect",
+            "stroke",
+            "strokeRect",
+            "fillText",
+            "drawImage",
+            "beginPath",
+            "moveTo",
+            "lineTo",
+            "rect",
+            "bezierCurveTo",
+            "quadraticCurveTo",
+            "arc",
+        ]) {
+            const desc = Object.getOwnPropertyDescriptor(ctx, prop);
+            this.savedProps.set(prop, { hadOwn: desc !== undefined, desc });
+        }
 
         this.origFill = ctx.fill.bind(ctx) as (...a: unknown[]) => void;
         this.origFillRect = ctx.fillRect.bind(ctx);
@@ -273,24 +315,95 @@ export class Blender {
         this.origDrawImage = ctx.drawImage.bind(ctx) as (
             ...a: unknown[]
         ) => void;
+        this.origBeginPath = ctx.beginPath.bind(ctx);
+        this.origMoveTo = ctx.moveTo.bind(ctx);
+        this.origLineTo = ctx.lineTo.bind(ctx);
+        this.origRect = ctx.rect.bind(ctx);
+        this.origBezierCurveTo = ctx.bezierCurveTo.bind(ctx);
+        this.origQuadraticCurveTo = ctx.quadraticCurveTo.bind(ctx);
+        this.origArc = ctx.arc.bind(ctx);
+
         this.origFillStyle = this.interceptStyle(ctx, "fillStyle");
         this.interceptStyle(ctx, "strokeStyle");
 
+        // 路径包络追踪（在调用点按当前 CTM 投影进设备坐标）
+        ctx.beginPath = () => {
+            this.pathBounds = null;
+            this.origBeginPath();
+        };
+        ctx.moveTo = (x: number, y: number) => {
+            this.expandPathPoint(x, y);
+            this.origMoveTo(x, y);
+        };
+        ctx.lineTo = (x: number, y: number) => {
+            this.expandPathPoint(x, y);
+            this.origLineTo(x, y);
+        };
+        ctx.rect = (x: number, y: number, w: number, h: number) => {
+            this.expandPathRect(x, y, w, h);
+            this.origRect(x, y, w, h);
+        };
+        ctx.bezierCurveTo = (
+            cp1x: number,
+            cp1y: number,
+            cp2x: number,
+            cp2y: number,
+            x: number,
+            y: number,
+        ) => {
+            this.expandPathPoint(cp1x, cp1y);
+            this.expandPathPoint(cp2x, cp2y);
+            this.expandPathPoint(x, y);
+            this.origBezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y);
+        };
+        ctx.quadraticCurveTo = (
+            cpx: number,
+            cpy: number,
+            x: number,
+            y: number,
+        ) => {
+            this.expandPathPoint(cpx, cpy);
+            this.expandPathPoint(x, y);
+            this.origQuadraticCurveTo(cpx, cpy, x, y);
+        };
+        ctx.arc = (
+            x: number,
+            y: number,
+            r: number,
+            s: number,
+            e: number,
+            ccw?: boolean,
+        ) => {
+            this.expandPathRect(x - r, y - r, r * 2, r * 2);
+            this.origArc(x, y, r, s, e, ccw);
+        };
+
         ctx.fill = ((...a: unknown[]) => {
             this.origFill(...a);
-            delete this.cachedImage;
+            this.pixelCache.clear();
+            const first = a[0];
+            if (
+                (typeof Path2D !== "undefined" && first instanceof Path2D) ||
+                (first != null && typeof first === "object")
+            ) {
+                this.hasUnknownFill = true;
+            } else if (this.pathBounds) {
+                this.recordBgRect(this.pathBounds);
+            }
         }) as typeof ctx.fill;
+
         ctx.fillRect = (x: number, y: number, w: number, h: number) => {
             this.origFillRect(x, y, w, h);
-            delete this.cachedImage;
+            this.pixelCache.clear();
+            this.recordBgRect(this.rectBBox(x, y, w, h));
         };
         ctx.stroke = ((...a: unknown[]) => {
             this.origStroke(...a);
-            delete this.cachedImage;
+            this.pixelCache.clear();
         }) as typeof ctx.stroke;
         ctx.strokeRect = (x: number, y: number, w: number, h: number) => {
             this.origStrokeRect(x, y, w, h);
-            delete this.cachedImage;
+            this.pixelCache.clear();
         };
         ctx.fillText = (
             text: string,
@@ -310,8 +423,19 @@ export class Blender {
             this.customDrawImage(a)) as typeof ctx.drawImage;
     }
 
-    // 主题换代:不重装拦截器,只换色板——PdfPane 主题切换后既有 ctx 直接续用
+    /** 每次 pg.render() 前复位单页绘制态（清底色块/缓存/扫描检测旗） */
+    resetRender() {
+        this.bgRects.length = 0;
+        this.pathBounds = null;
+        this.hasUnknownFill = false;
+        this.pixelCache.clear();
+        this.fullPageImageDetected = false;
+        this.forceInversion = !!this.theme.invertImages;
+    }
+
+    /** 主题换代：不重装拦截器，只换色板 */
     setTheme(theme: LabTheme) {
+        this.theme = theme;
         this.background = new Color(theme.background);
         this.foreground = new Color(theme.foreground);
         this.gradient = this.background.range(this.foreground);
@@ -319,21 +443,128 @@ export class Blender {
         this.forceInversion = !!theme.invertImages;
         this.fullPageImageDetected = false;
         this.styleCache.clear();
+        this.pixelCache.clear();
+    }
+
+    /** 彻底解绑：恢复原 fillStyle/strokeStyle descriptor 与全部 canvas 方法 */
+    detach() {
+        if (this.detached) return;
+        this.detached = true;
+        const target = this.ctx as unknown as Record<string, unknown>;
+        for (const [prop, saved] of this.savedProps) {
+            if (saved.hadOwn && saved.desc) {
+                Object.defineProperty(this.ctx, prop, saved.desc);
+            } else {
+                delete target[prop];
+            }
+        }
+        this.savedProps.clear();
+        this.styleCache.clear();
+        this.pixelCache.clear();
+        this.bgRects.length = 0;
+        this.pathBounds = null;
+        this.hasUnknownFill = false;
+    }
+
+    private isPageBgFill(): boolean {
+        const fs = this.ctx.fillStyle;
+        if (typeof fs !== "string") return false;
+        return new Color(fs).deltaE(this.background) <= 2.3;
+    }
+
+    private recordBgRect(box: BBox) {
+        // 尚无任何非底色块时，纯页面底色（白纸映射为 background）清屏不入 bgRects，
+        // 避免纯正文页触发像素采样；一旦画过彩色底纹/图片，则保留后续覆盖记录。
+        if (
+            this.bgRects.length === 0 &&
+            !this.hasUnknownFill &&
+            this.isPageBgFill()
+        )
+            return;
+        this.bgRects.push(box);
+    }
+
+    private transformPt(x: number, y: number): { x: number; y: number } {
+        const m = this.ctx.getTransform();
+        return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+    }
+
+    private expandPathPoint(x: number, y: number) {
+        const p = this.transformPt(x, y);
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+        if (!this.pathBounds) {
+            this.pathBounds = {
+                minX: p.x,
+                minY: p.y,
+                maxX: p.x,
+                maxY: p.y,
+            };
+        } else {
+            if (p.x < this.pathBounds.minX) this.pathBounds.minX = p.x;
+            if (p.y < this.pathBounds.minY) this.pathBounds.minY = p.y;
+            if (p.x > this.pathBounds.maxX) this.pathBounds.maxX = p.x;
+            if (p.y > this.pathBounds.maxY) this.pathBounds.maxY = p.y;
+        }
+    }
+
+    private expandPathRect(x: number, y: number, w: number, h: number) {
+        this.expandPathPoint(x, y);
+        this.expandPathPoint(x + w, y);
+        this.expandPathPoint(x, y + h);
+        this.expandPathPoint(x + w, y + h);
+    }
+
+    private rectBBox(x: number, y: number, w: number, h: number): BBox {
+        const p1 = this.transformPt(x, y);
+        const p2 = this.transformPt(x + w, y);
+        const p3 = this.transformPt(x, y + h);
+        const p4 = this.transformPt(x + w, y + h);
+        return {
+            minX: Math.min(p1.x, p2.x, p3.x, p4.x),
+            minY: Math.min(p1.y, p2.y, p3.y, p4.y),
+            maxX: Math.max(p1.x, p2.x, p3.x, p4.x),
+            maxY: Math.max(p1.y, p2.y, p3.y, p4.y),
+        };
     }
 
     private interceptStyle(
         ctx: CanvasRenderingContext2D,
         prop: "fillStyle" | "strokeStyle",
     ) {
-        const proto = Object.getPrototypeOf(ctx) as CanvasRenderingContext2D;
-        const descriptor = Object.getOwnPropertyDescriptor(proto, prop)!;
-        const originalGet = descriptor.get!;
-        const originalSet = descriptor.set!;
+        let proto: object | null = ctx;
+        let descriptor: PropertyDescriptor | undefined;
+        while (proto && !descriptor) {
+            descriptor = Object.getOwnPropertyDescriptor(proto, prop);
+            if (!descriptor?.get || !descriptor?.set) {
+                descriptor = undefined;
+                proto = Object.getPrototypeOf(proto) as object | null;
+            }
+        }
+        if (!descriptor?.get || !descriptor?.set) {
+            let cur: string | CanvasGradient | CanvasPattern = "#000000";
+            Object.defineProperty(ctx, prop, {
+                get: () => cur,
+                set: (v: string | CanvasGradient | CanvasPattern) => {
+                    const mapped = this.getCanvasStyle(v);
+                    cur = mapped ?? v;
+                },
+                configurable: true,
+                enumerable: true,
+            });
+            return (v: string | CanvasGradient | CanvasPattern) => {
+                cur = v;
+            };
+        }
+        const originalGet = descriptor.get;
+        const originalSet = descriptor.set;
         Object.defineProperty(ctx, prop, {
             get: () => originalGet.call(ctx),
             set: (v: string | CanvasGradient | CanvasPattern) => {
                 originalSet.call(ctx, v);
-                const cur = originalGet.call(ctx);
+                const cur = originalGet.call(ctx) as
+                    | string
+                    | CanvasGradient
+                    | CanvasPattern;
                 const mapped = this.getCanvasStyle(cur);
                 if (mapped !== undefined) originalSet.call(ctx, mapped);
             },
@@ -345,12 +576,50 @@ export class Blender {
         };
     }
 
-    private updateTextStyle(text: string, x: number, y: number) {
+    private hitsBackground(x: number, y: number): boolean {
+        if (this.hasUnknownFill) return true;
+        for (let i = this.bgRects.length - 1; i >= 0; i--) {
+            const b = this.bgRects[i]!;
+            if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY)
+                return true;
+        }
+        return false;
+    }
+
+    private updateTextStyle(text: string, tx: number, ty: number) {
         const style = this.ctx.fillStyle;
-        if (!this.hasBackgrounds) return;
-        const bg = this.getCanvasColor(text, x, y);
+        if (!this.hasUnknownFill && this.bgRects.length === 0) return;
+        const mtr = this.ctx.measureText(text);
+        const dx = mtr.width / 2;
+        const dy =
+            ((mtr.actualBoundingBoxAscent ?? 0) -
+                (mtr.actualBoundingBoxDescent ?? 0)) /
+            2;
+        const { x, y } = this.transformPt(tx + dx, ty - dy);
+        if (!this.hitsBackground(x, y)) return;
+        const bg = this.samplePixel(x, y);
         const mapped = this.getCanvasStyle(style, bg);
-        if (mapped !== style) this.origFillStyle(mapped!);
+        if (mapped !== undefined && mapped !== style)
+            this.origFillStyle(mapped);
+    }
+
+    private samplePixel(x: number, y: number): Color {
+        const xi = Math.round(x);
+        const yi = Math.round(y);
+        const cw = this.ctx.canvas.width;
+        const ch = this.ctx.canvas.height;
+        if (xi < 0 || yi < 0 || xi >= cw || yi >= ch)
+            return new Color([0, 0, 0]);
+        const qx = xi >> 2;
+        const qy = yi >> 2;
+        const key = (qx << 16) ^ qy;
+        const hit = this.pixelCache.get(key);
+        if (hit) return hit;
+        // 仅回读 1×1 像素（4 字节），彻底消灭 14MB 全页 GPU 回读抖动
+        const d = this.ctx.getImageData(xi, yi, 1, 1).data;
+        const c = new Color([d[0]! / 255, d[1]! / 255, d[2]! / 255]);
+        this.pixelCache.set(key, c);
+        return c;
     }
 
     private getCanvasStyle(
@@ -400,9 +669,9 @@ export class Blender {
         const set = new Set<number>();
         for (let i = 0; i < data.length; i += 4) {
             const key =
-                (((data[i] & 0xff) << 24) |
-                    ((data[i + 1] & 0xff) << 16) |
-                    ((data[i + 2] & 0xff) << 8) |
+                (((data[i]! & 0xff) << 24) |
+                    ((data[i + 1]! & 0xff) << 16) |
+                    ((data[i + 2]! & 0xff) << 8) |
                     0xff) >>>
                 0;
             set.add(key);
@@ -420,9 +689,16 @@ export class Blender {
         let neutral = 0;
         let total = 0;
         for (let i = 0; i < data.length; i += 4 * step) {
-            if (data[i + 3] < 32) continue;
+            if (data[i + 3]! < 32) continue;
             total++;
-            if (this.isNeutral(data[i], data[i + 1], data[i + 2], deviation))
+            if (
+                this.isNeutral(
+                    data[i]!,
+                    data[i + 1]!,
+                    data[i + 2]!,
+                    deviation,
+                )
+            )
                 neutral++;
         }
         return total ? neutral / total : 0;
@@ -432,10 +708,10 @@ export class Blender {
         const { data } = imageData;
         let sum = 0;
         for (let i = 0; i < data.length; i += 4) {
-            let r = data[i];
-            let g = data[i + 1];
-            let b = data[i + 2];
-            if (data[i + 3] < 64) {
+            let r = data[i]!;
+            let g = data[i + 1]!;
+            let b = data[i + 2]!;
+            if (data[i + 3]! < 64) {
                 r = 255;
                 g = 255;
                 b = 255;
@@ -445,30 +721,8 @@ export class Blender {
         return Math.round(sum / (data.length >> 2) / 10000);
     }
 
-    private transformedBBox(
-        dx: number,
-        dy: number,
-        dWidth: number,
-        dHeight: number,
-    ) {
-        const tp = (x: number, y: number) => {
-            const m = this.ctx.getTransform();
-            return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
-        };
-        const p1 = tp(dx, dy);
-        const p2 = tp(dx + dWidth, dy);
-        const p3 = tp(dx, dy + dHeight);
-        const p4 = tp(dx + dWidth, dy + dHeight);
-        const minX = Math.min(p1.x, p2.x, p3.x, p4.x);
-        const maxX = Math.max(p1.x, p2.x, p3.x, p4.x);
-        const minY = Math.min(p1.y, p2.y, p3.y, p4.y);
-        const maxY = Math.max(p1.y, p2.y, p3.y, p4.y);
-        return { width: maxX - minX, height: maxY - minY };
-    }
-
     private customDrawImage(args: unknown[]) {
-        this.hasBackgrounds = true;
-        delete this.cachedImage;
+        this.pixelCache.clear();
         const img = args[0] as CanvasImageSource | null;
         if (!img) {
             this.origDrawImage(...args);
@@ -480,10 +734,12 @@ export class Blender {
         let dx: number, dy: number, dWidth: number, dHeight: number;
         const iw =
             (img as HTMLImageElement).naturalWidth ||
-            (img as HTMLCanvasElement).width;
+            (img as HTMLCanvasElement).width ||
+            0;
         const ih =
             (img as HTMLImageElement).naturalHeight ||
-            (img as HTMLCanvasElement).height;
+            (img as HTMLCanvasElement).height ||
+            0;
         if (args.length === 3) {
             [dx, dy] = args.slice(1) as [number, number];
             sWidth = iw;
@@ -516,19 +772,58 @@ export class Blender {
             this.origDrawImage(...args);
             return;
         }
+
+        // 尺寸守卫：0/负/非有限尺寸直接透传，避免 offCanvas/getImageData 抛 IndexSizeError
+        if (
+            !(sWidth > 0) ||
+            !(sHeight > 0) ||
+            !Number.isFinite(sWidth) ||
+            !Number.isFinite(sHeight) ||
+            !Number.isFinite(dx) ||
+            !Number.isFinite(dy) ||
+            !Number.isFinite(dWidth) ||
+            !Number.isFinite(dHeight)
+        ) {
+            this.origDrawImage(...args);
+            return;
+        }
+
+        const box = this.rectBBox(dx, dy, dWidth, dHeight);
+        this.bgRects.push(box);
+
         const pageWidth = this.pageWidth || this.ctx.canvas.width;
         const pageHeight = this.pageHeight || this.ctx.canvas.height;
-        const { width, height } = this.transformedBBox(dx, dy, dWidth, dHeight);
+        const width = box.maxX - box.minX;
+        const height = box.maxY - box.minY;
         const entirePage =
             Math.abs(pageWidth * pageHeight - width * height) <
             pageWidth * pageHeight * 0.25;
 
         const offCanvas = document.createElement("canvas");
-        offCanvas.width = sWidth;
-        offCanvas.height = sHeight;
-        const offCtx = offCanvas.getContext("2d")!;
-        offCtx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, sWidth, sHeight);
-        const imageData = offCtx.getImageData(0, 0, sWidth, sHeight);
+        offCanvas.width = Math.max(1, Math.round(sWidth));
+        offCanvas.height = Math.max(1, Math.round(sHeight));
+        const offCtx = offCanvas.getContext("2d");
+        if (!offCtx) {
+            this.origDrawImage(...args);
+            return;
+        }
+        offCtx.drawImage(
+            img,
+            sx,
+            sy,
+            sWidth,
+            sHeight,
+            0,
+            0,
+            offCanvas.width,
+            offCanvas.height,
+        );
+        const imageData = offCtx.getImageData(
+            0,
+            0,
+            offCanvas.width,
+            offCanvas.height,
+        );
 
         let type: "gradient" | "invert" | "replace" | "overlay" = "overlay";
         if (this.forceInversion) {
@@ -563,8 +858,8 @@ export class Blender {
                     offCanvas,
                     0,
                     0,
-                    sWidth,
-                    sHeight,
+                    offCanvas.width,
+                    offCanvas.height,
                     dx,
                     dy,
                     dWidth,
@@ -575,55 +870,55 @@ export class Blender {
         if (type === "gradient") {
             for (let i = 0; i < data.length; i += 4) {
                 if (!data[i + 3]) continue;
-                const r = data[i];
-                const g = data[i + 1];
-                const b = data[i + 2];
+                const r = data[i]!;
+                const g = data[i + 1]!;
+                const b = data[i + 2]!;
                 if (!this.isNeutral(r, g, b, 12)) continue;
                 const br = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-                data[i] = Math.round(bgR + (fgR - bgR) * (1 - br));
-                data[i + 1] = Math.round(bgG + (fgG - bgG) * (1 - br));
-                data[i + 2] = Math.round(bgB + (fgB - bgB) * (1 - br));
+                data[i] = Math.round(bgR! + (fgR! - bgR!) * (1 - br));
+                data[i + 1] = Math.round(bgG! + (fgG! - bgG!) * (1 - br));
+                data[i + 2] = Math.round(bgB! + (fgB! - bgB!) * (1 - br));
             }
             offCtx.putImageData(imageData, 0, 0);
             drawBack();
         } else if (type === "replace") {
             for (let i = 0; i < data.length; i += 4) {
-                const r = data[i];
-                const g = data[i + 1];
-                const b = data[i + 2];
+                const r = data[i]!;
+                const g = data[i + 1]!;
+                const b = data[i + 2]!;
                 const avg = (r + g + b) / 3;
                 const neutral = this.isNeutral(r, g, b, 1);
                 if (neutral && avg > 200) {
-                    data[i] = bgR;
-                    data[i + 1] = bgG;
-                    data[i + 2] = bgB;
+                    data[i] = bgR!;
+                    data[i + 1] = bgG!;
+                    data[i + 2] = bgB!;
                 } else if (neutral && avg < 50) {
-                    data[i] = fgR;
-                    data[i + 1] = fgG;
-                    data[i + 2] = fgB;
+                    data[i] = fgR!;
+                    data[i + 1] = fgG!;
+                    data[i + 2] = fgB!;
                 }
             }
             offCtx.putImageData(imageData, 0, 0);
             drawBack();
         } else if (type === "invert") {
             for (let i = 0; i < data.length; i += 4) {
-                const invR = 255 - data[i];
-                const invG = 255 - data[i + 1];
-                const invB = 255 - data[i + 2];
+                const invR = 255 - data[i]!;
+                const invG = 255 - data[i + 1]!;
+                const invB = 255 - data[i + 2]!;
                 const br = (invR * 0.299 + invG * 0.587 + invB * 0.114) / 255;
                 const factor = (br - 0.5) * 2;
                 let oR = invR;
                 let oG = invG;
                 let oB = invB;
                 if (factor > 0) {
-                    oR = invR + factor * (fgR - invR);
-                    oG = invG + factor * (fgG - invG);
-                    oB = invB + factor * (fgB - invB);
+                    oR = invR + factor * (fgR! - invR);
+                    oG = invG + factor * (fgG! - invG);
+                    oB = invB + factor * (fgB! - invB);
                 } else if (factor < 0) {
                     const t = -factor;
-                    oR = invR + t * (bgR - invR);
-                    oG = invG + t * (bgG - invG);
-                    oB = invB + t * (bgB - invB);
+                    oR = invR + t * (bgR! - invR);
+                    oG = invG + t * (bgG! - invG);
+                    oB = invB + t * (bgB! - invB);
                 }
                 data[i] = Math.min(255, Math.max(0, Math.round(oR)));
                 data[i + 1] = Math.min(255, Math.max(0, Math.round(oG)));
@@ -632,9 +927,12 @@ export class Blender {
             offCtx.putImageData(imageData, 0, 0);
             drawBack();
         } else {
+            // save/restore 隔离 globalAlpha=0.8 与 globalCompositeOperation，杜绝泄漏到后续文字/线条
+            this.ctx.save();
             this.ctx.globalCompositeOperation = "source-over";
             this.ctx.globalAlpha = entirePage ? 1 : 0.8;
             this.origDrawImage(...args);
+            this.ctx.restore();
         }
     }
 
@@ -646,36 +944,12 @@ export class Blender {
         );
     }
 
-    private getCanvasColor(text: string, tx: number, ty: number): Color {
-        this.cachedImage ??= this.ctx.getImageData(
-            0,
-            0,
-            this.ctx.canvas.width,
-            this.ctx.canvas.height,
-        );
-        const mtr = this.ctx.measureText(text);
-        const dx = mtr.width / 2;
-        const dy =
-            (mtr.actualBoundingBoxAscent - mtr.actualBoundingBoxDescent) / 2;
-        const tfm = this.ctx.getTransform();
-        const { x, y } = tfm.transformPoint({ x: tx + dx, y: ty - dy });
-        const xi = Math.round(x);
-        const yi = Math.round(y);
-        const cw = this.ctx.canvas.width;
-        const ch = this.ctx.canvas.height;
-        if (xi < 0 || yi < 0 || xi >= cw || yi >= ch)
-            return new Color([0, 0, 0]);
-        const idx = (yi * cw + xi) * 4;
-        const d = this.cachedImage.data;
-        return new Color([d[idx] / 255, d[idx + 1] / 255, d[idx + 2] / 255]);
-    }
-
     private adjustColorForVisibility(background: string, color: string): Color {
         const bg = new Color(background);
         const fg = new Color(color);
         const [, origA, origB] = fg.lab;
-        const origChroma = Math.sqrt(origA ** 2 + origB ** 2);
-        const hue = origChroma > 0 ? Math.atan2(origB, origA) : 0;
+        const origChroma = Math.sqrt(origA! ** 2 + origB! ** 2);
+        const hue = origChroma > 0 ? Math.atan2(origB!, origA!) : 0;
         const targetL =
             bg.lightness < 50
                 ? 50 + (100 - bg.lightness) * 0.3

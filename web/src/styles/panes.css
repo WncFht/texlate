@@ -7,6 +7,7 @@
 .pane-body {
     position: relative;
     isolation: isolate;
+    display: flex;
     flex: 1;
     min-width: 0;
     min-height: 0;
@@ -78,9 +79,9 @@
     padding: 8px 6px;
 }
 
-/* 常驻挂载（pdfslick 构造期要拿 thumbs 元素）；off 只控显隐 */
-.side-thumbs.off {
-    display: none;
+.side-thumbs {
+    overflow: auto;
+    padding: 6px 0;
 }
 
 .side-empty {
@@ -89,12 +90,11 @@
     font-size: 12px;
 }
 
-/* 缩略图：pdfjs 给 .thumbnail.pdfSlickThumbHolder 写 --thumbnail-width/height
-   与 .selected 类，图片本体由 render-prop 提供 */
-.pane-side .thumbnail {
+/* 缩略图条：IntersectionObserver 懒渲 page.render(...) canvas */
+.pane-side .thumb-item {
     display: flex;
     justify-content: center;
-    padding: 7px 0 2px;
+    padding: 5px 0 2px;
 }
 
 .thumb-btn {
@@ -115,8 +115,9 @@
     border-color: var(--line-strong);
 }
 
-.thumb-btn img {
+.thumb-btn canvas {
     display: block;
+    background: var(--page-bg-color);
 }
 
 /* 缩略图占位是「页的替身」——落纸面本色而非下沉 chrome 面 */
@@ -129,7 +130,7 @@
     font-variant-numeric: tabular-nums;
 }
 
-.thumbnail.selected .thumb-btn {
+.thumb-item.selected .thumb-btn {
     border-color: var(--cinnabar);
     color: var(--cinnabar);
 }

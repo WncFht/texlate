@@ -1,9 +1,8 @@
-// pdfTheme —— PDF 页面渲染期与 Blender 的接线层。
-// 全站色板与 Chrome Token 单一事实源已抽出至 ../../theme/palette.ts；
-// 本件只负责 PDFPageProxy / PDFDocument 拦截与主题切换重渲。
+// pdfTheme —— PDF 页面渲染期与 Blender 的接线层（无 @pdfslick 依赖）。
+// 切回 "none"（currentPdfTheme() === null）时彻底调用 blender.detach() 恢复
+// canvas 原始方法与 fillStyle/strokeStyle descriptor。
 
 import { untrack } from "solid-js";
-import type { PDFSlick } from "@pdfslick/core";
 import { Blender } from "./blender";
 import { currentPdfTheme } from "../../theme/palette";
 
@@ -12,7 +11,7 @@ export { currentPdfTheme };
 const blenders = new WeakMap<CanvasRenderingContext2D, Blender>();
 const PATCHED = Symbol("texlate-render-patched");
 
-interface PdfPageLike {
+export interface PdfPageRenderLike {
     render(params: {
         canvasContext?: CanvasRenderingContext2D;
         canvas?: HTMLCanvasElement;
@@ -21,7 +20,18 @@ interface PdfPageLike {
     [PATCHED]?: boolean;
 }
 
-export function patchPdfPage(pg: PdfPageLike) {
+export function detachCanvasBlender(
+    ctx: CanvasRenderingContext2D | null | undefined,
+): void {
+    if (!ctx) return;
+    const b = blenders.get(ctx);
+    if (b) {
+        b.detach();
+        blenders.delete(ctx);
+    }
+}
+
+export function patchPdfPage(pg: PdfPageRenderLike) {
     if (pg[PATCHED]) return;
     pg[PATCHED] = true;
     const orig = pg.render.bind(pg);
@@ -29,34 +39,40 @@ export function patchPdfPage(pg: PdfPageLike) {
         const theme = untrack(currentPdfTheme);
         const ctx =
             params?.canvasContext ?? params?.canvas?.getContext?.("2d") ?? null;
-        if (
-            theme &&
-            ctx &&
-            !(ctx as CanvasRenderingContext2D & { skipBlender?: boolean })
-                .skipBlender
-        ) {
-            let b = blenders.get(ctx);
-            if (!b) {
-                b = new Blender(ctx, theme);
-                blenders.set(ctx, b);
+        if (ctx) {
+            if (
+                theme &&
+                !(ctx as CanvasRenderingContext2D & { skipBlender?: boolean })
+                    .skipBlender
+            ) {
+                let b = blenders.get(ctx);
+                if (!b) {
+                    b = new Blender(ctx, theme);
+                    blenders.set(ctx, b);
+                } else {
+                    b.setTheme(theme);
+                }
+                b.resetRender();
+                const vp = params.viewport;
+                b.pageWidth = vp?.width ?? ctx.canvas.width;
+                b.pageHeight = vp?.height ?? ctx.canvas.height;
             } else {
-                b.setTheme(theme);
+                // 切回 "none" 主题或 skipBlender：彻底解绑，防止旧 Blender 残留在复用 canvas 上
+                detachCanvasBlender(ctx);
             }
-            const vp = params.viewport;
-            b.pageWidth = vp?.width ?? ctx.canvas.width;
-            b.pageHeight = vp?.height ?? ctx.canvas.height;
         }
         return orig(params);
     };
 }
 
 const DOC_PATCHED = Symbol("texlate-getpage-patched");
-interface PdfDocumentLike {
-    getPage(n: number): Promise<PdfPageLike>;
+
+export interface PdfDocPatchLike {
+    getPage(n: number): Promise<PdfPageRenderLike>;
     [DOC_PATCHED]?: boolean;
 }
 
-export function patchPdfDocument(doc: PdfDocumentLike | null | undefined) {
+export function patchPdfDocument(doc: PdfDocPatchLike | null | undefined) {
     if (!doc || doc[DOC_PATCHED]) return;
     doc[DOC_PATCHED] = true;
     const origGetPage = doc.getPage.bind(doc);
@@ -68,38 +84,34 @@ export function patchPdfDocument(doc: PdfDocumentLike | null | undefined) {
 }
 
 interface PageViewLike {
-    pdfPage?: PdfPageLike;
+    pdfPage?: PdfPageRenderLike;
+    canvas?: HTMLCanvasElement | null;
     reset(opts?: Record<string, boolean>): void;
 }
-interface ThumbViewLike {
-    pdfPage?: PdfPageLike;
-    reset(): void;
-}
-interface ViewerLike {
-    _pages?: PageViewLike[];
-    update(): void;
-}
-interface ThumbViewerLike {
-    _thumbnails?: ThumbViewLike[];
-    forceRendering(): boolean;
+
+export interface PdfThemeTarget {
+    document?: PdfDocPatchLike | null;
+    viewer?: {
+        _pages?: PageViewLike[];
+        update(): void;
+    } | null;
+    onThemeChanged?(): void;
 }
 
-export function applyPdfTheme(slick: PDFSlick | null | undefined) {
-    patchPdfDocument(slick?.document as PdfDocumentLike | null | undefined);
-    const viewer = slick?.viewer as unknown as ViewerLike | undefined;
-    if (!viewer?._pages) return;
-    for (const pv of viewer._pages) {
-        if (pv?.pdfPage) patchPdfPage(pv.pdfPage);
-        pv?.reset?.({ keepTextLayer: true });
-    }
-    const tv = slick?.thumbnailViewer as unknown as ThumbViewerLike | undefined;
-    for (const t of tv?._thumbnails ?? []) {
-        if (t?.pdfPage) patchPdfPage(t.pdfPage);
-        t?.reset?.();
-    }
-    viewer.update();
-    if (tv)
-        while (tv.forceRendering()) {
-            /* 逐次排队可见缩略图,直到没有可渲的 */
+export function applyPdfTheme(target: PdfThemeTarget | null | undefined) {
+    if (!target) return;
+    patchPdfDocument(target.document);
+    const viewer = target.viewer;
+    const theme = untrack(currentPdfTheme);
+    if (viewer?._pages) {
+        for (const pv of viewer._pages) {
+            if (!theme && pv?.canvas) {
+                detachCanvasBlender(pv.canvas.getContext("2d"));
+            }
+            if (pv?.pdfPage) patchPdfPage(pv.pdfPage);
+            pv?.reset?.({ keepTextLayer: true });
         }
+        viewer.update();
+    }
+    target.onThemeChanged?.();
 }

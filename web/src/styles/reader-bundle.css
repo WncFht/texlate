@@ -3,6 +3,7 @@
 @import "./progress.css"; /* 进行中视图 / 流式预览 / 棋盘格 */
 @import "./reader.css"; /* 阅读器壳 / 双栏 / 拖拽条 / 跳回 / 窄屏阅读器适配 */
 @import "./panes.css"; /* PDF 侧件（rail/侧栏/findbar/信息）+ HTML 降级视图 + 边译边读 */
+@import "pdfjs-dist/web/pdf_viewer.css"; /* pdf.js 6.3 原生 viewer 样式——须在 pdfjs.css 之前 */
 @import "./pdfjs.css"; /* pdfjs viewer 微调 */
 @import "./observability.css"; /* 统计条 / 时间线 / 连接徽章 / 结果面板 / share */
 @import "./filelist.css"; /* 产物下载清单 */
