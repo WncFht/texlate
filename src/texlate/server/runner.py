@@ -1227,7 +1227,7 @@ class TaskRunner:
         fl_cell = result.stats.get("fixloop")
         if fl_cell:
             if not fixloop_emitted:
-                self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": fl_cell})
+                self._emit_fixloop(task_id, fl_cell, secrets.api_key)
             with contextlib.suppress(OSError):
                 cases_path = self.data_dir / "fixloop-cases.jsonl"
                 cases_path.parent.mkdir(parents=True, exist_ok=True)

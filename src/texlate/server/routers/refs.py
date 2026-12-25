@@ -23,6 +23,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Depends, Request, Response
+from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server import bibexport
@@ -417,8 +418,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model=KeptRefsResponse,
         response_model_exclude_none=True,
     )
-    async def refs_kept_list(request: Request, task_id: str) -> dict[str, Any]:
-        return _kept_list(deps, request, task_id)
+    async def refs_kept_list(request: Request, task_id: str) -> Response:
+        return JSONResponse(_kept_list(deps, request, task_id))
 
     @app.put(
         "/api/task/{task_id}/refs/kept",

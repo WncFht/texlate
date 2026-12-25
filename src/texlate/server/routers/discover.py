@@ -15,6 +15,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server._ttlcache import LoopClientPool, _TtlCache
@@ -196,7 +197,7 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         interval: str = "7 Days",
         page: int = 1,
         page_size: int = 12,
-    ) -> dict[str, Any]:
+    ) -> Response:
         """首页 feed 透传（sort/interval 白名单 + 分页 clamp）。"""
         if sort not in _FEED_SORTS:
             raise _api_error(400, f"sort ∈ {sorted(_FEED_SORTS)}", "invalid_request")
@@ -209,7 +210,7 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         key = f"{sort}|{interval}|{page}|{page_size}"
         cached = _feed_cache.get(key)
         if cached is not None:
-            return cached
+            return JSONResponse(cached)
         resp = await _ax_get(
             "/papers/v3/feed",
             params={
@@ -222,21 +223,21 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         _check_2xx(resp, "feed")
         body: dict[str, Any] = _ax_json(resp, "feed", dict)
         _feed_cache.put(key, body)
-        return body
+        return JSONResponse(body)
 
     @app.get(
         "/api/discover/search",
         response_model=list[DiscoverHit],
         response_model_exclude_none=True,
     )
-    async def discover_search(q: str = "") -> list[dict[str, Any]]:
+    async def discover_search(q: str = "") -> Response:
         """快搜建议代理（``search/v2/paper/fast``，``{paperId,title,snippet,link}`` 列表）。"""
         q = q.strip()
         if not q or len(q) > _SEARCH_Q_MAX:
             raise _api_error(400, f"q 须为 1–{_SEARCH_Q_MAX} 字符", "invalid_request")
         cached = _search_cache.get(q)
         if cached is not None:
-            return cached
+            return JSONResponse(cached)
         resp = await _ax_get(
             "/search/v2/paper/fast",
             params={"q": q, "includePrivate": "false"},
@@ -244,14 +245,14 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         _check_2xx(resp, "search")
         body: list[dict[str, Any]] = _ax_json(resp, "search", list)
         _search_cache.put(q, body)
-        return body
+        return JSONResponse(body)
 
     @app.get(
         "/api/discover/overview/{arxiv_id:path}",
         response_model=DiscoverOverviewResponse,
         response_model_exclude_none=True,
     )
-    async def discover_overview(arxiv_id: str) -> dict[str, Any]:
+    async def discover_overview(arxiv_id: str) -> Response:
         """机会型 AI 导读（zh 优先/en 兜底）。
 
         未收录或未生成 → ``{"available": false}``（非错误，前端静默隐藏）。
@@ -260,13 +261,13 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         aid = _checked_arxiv_id(arxiv_id)
         cached = _overview_cache.get(aid)
         if cached is not None:
-            return cached
+            return JSONResponse(cached)
         body = await _fetch_overview(aid)
         if body is None:
             body = {"available": False}
         # 负结果同进 30min 缓存——否则未收录论文每次首页加载都打穿三步上游链
         _overview_cache.put(aid, body)
-        return body
+        return JSONResponse(body)
 
     @app.get("/api/discover/og/{arxiv_id:path}")
     async def discover_og(request: Request, arxiv_id: str) -> Response:

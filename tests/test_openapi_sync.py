@@ -359,3 +359,88 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
     )
     assert cleared["channels"][0]["api_key"] == ""
     assert cleared["channels"][0]["key_env"] == ""
+
+
+def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass-through discover & client-persisted kept refs must never 500 on type quirks."""
+    from texlate.server.routers import discover as disc_mod  # noqa: PLC0415
+
+    class _FakeResp:
+        def __init__(self, body: object) -> None:
+            self.status_code = HTTPStatus.OK
+            self._body = body
+
+        def json(self) -> object:
+            return self._body
+
+    class _FakeClient:
+        async def get(
+            self, path: str, params: dict[str, object] | None = None
+        ) -> _FakeResp:
+            _ = params
+            if path == "/papers/v3/feed":
+                return _FakeResp({"papers": [{"github_stars": "42", "paper_summary": "raw"}]})
+            if path == "/search/v2/paper/fast":
+                return _FakeResp([{"paperId": 12345, "title": ["nested"]}])
+            if path == "/papers/v3/legacy/2401.00099":
+                return _FakeResp({"paper": {"paper_version": {"id": "pv99"}}})
+            if path == "/papers/v3/pv99/overview/status":
+                return _FakeResp({"translations": {"zh": {"state": "done"}}})
+            if path == "/papers/v3/pv99/overview/zh":
+                return _FakeResp(
+                    {
+                        "title": "Weird Upstream",
+                        "summary": "plain-string-not-object",
+                        "citations": ["raw-citation-string"],
+                    }
+                )
+            pytest.fail(f"unexpected path: {path}")
+
+    from texlate.server._ttlcache import _TtlCache  # noqa: PLC0415
+
+    monkeypatch.setattr(disc_mod, "_feed_cache", _TtlCache(ttl=60, max_entries=8))
+    monkeypatch.setattr(disc_mod, "_search_cache", _TtlCache(ttl=60, max_entries=8))
+    monkeypatch.setattr(disc_mod, "_overview_cache", _TtlCache(ttl=60, max_entries=8))
+    monkeypatch.setattr(disc_mod, "_client", _FakeClient)
+
+    app = create_app(data_dir=tmp_path, start_worker=False)
+    with TestClient(app) as client:
+        assert client.portal is not None
+        r_feed = client.get("/api/discover/feed")
+        assert r_feed.status_code == HTTPStatus.OK
+        assert r_feed.json()["papers"][0]["github_stars"] == "42"
+
+        r_search = client.get("/api/discover/search", params={"q": "quirk"})
+        assert r_search.status_code == HTTPStatus.OK
+        assert r_search.json()[0]["paperId"] == 12345  # noqa: PLR2004 -- exact wire echo
+
+        r_ov = client.get("/api/discover/overview/2401.00099")
+        assert r_ov.status_code == HTTPStatus.OK
+        assert r_ov.json()["summary"] == "plain-string-not-object"
+        assert r_ov.json()["citations"] == ["raw-citation-string"]
+
+        # Arbitrary client-persisted kept-ref dict round-trips without 500
+        tid = "t_0011223344556677"
+
+        def _seed_task() -> None:
+            app.state.store.create_task(
+                task_id=tid,
+                kind="arxiv",
+                target_lang="zh-CN",
+                model="gpt-4o-mini",
+                arxiv_id="2401.00099",
+            )
+
+        client.portal.call(_seed_task)
+        weird_payload = {"label": 1, "meta": {"year": "2024"}, "extra_list": [True, None]}
+        r_put = client.put(
+            f"/api/task/{tid}/refs/kept",
+            json={"key": "k1", "payload": weird_payload},
+        )
+        assert r_put.status_code == HTTPStatus.OK
+        r_get = client.get(f"/api/task/{tid}/refs/kept")
+        assert r_get.status_code == HTTPStatus.OK
+        assert r_get.json() == {"kept": {"k1": weird_payload}}
+
