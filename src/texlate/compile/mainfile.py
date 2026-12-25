@@ -30,8 +30,8 @@ from texlate.core.texscan import (
 )
 
 from .mask import visible_tex
-from .normalize import _read_tex
-from .transcode import _iter_files
+from .prepare import iter_project_files as _iter_files
+from .prepare import read_tex_safe as _read_tex
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
