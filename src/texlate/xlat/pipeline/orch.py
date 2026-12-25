@@ -191,7 +191,7 @@ class _XlatOrch:
         completed, recs = self.state.load()
         # completed 只认 ok/partial：skipped/fault（三振回退原文、网关抖动 skip）
         # 在续跑里必须重试——否则一次瞬时失败会把该块永久冻结成英文原文。
-        # state.json 里 completed 仍记全部已尝试块（审计口径不变），过滤只在
+        # state.jsonl 里仍追加记录全部已尝试块（审计口径不变），过滤只在
         # 编排侧生效；重试结果经 record() 追加覆盖 done_map。
         done_map: dict[str, ChunkResult] = {}
         for cid, rec in recs.items():

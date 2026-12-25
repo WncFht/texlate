@@ -54,35 +54,22 @@ from texlate.core.config import (
     env_flag,
     env_raw,
 )
-from texlate.xlat._dialects import (  # noqa: F401 -- 出叶回引：方言编解码与结果载具迁 _dialects，钉点名守恒
-    _ANTHROPIC_FINISH,
+from texlate.xlat._dialects import (  # noqa: F401 -- 静态重导出：方言编解码纯函数与结果载具
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
     ChatResult,
     Usage,
-    _anthropic_blocks,
-    _anthropic_body,
-    _anthropic_headers,
-    _anthropic_usage,
-    _list_field,
-    _openai_body,
-    _openai_headers,
-    _openai_usage,
-    _parse_anthropic,
-    _parse_openai,
-    _parse_responses,
-    _require_ascii_key,
-    _resp_has_refusal,
-    _responses_blocks,
-    _responses_body,
-    _responses_message_blocks,
-    _responses_reasoning_blocks,
-    _responses_status_gate,
-    _responses_stream_finish,
-    _responses_usage,
-    _str_field,
-    _usage_int,
+    anthropic_body,
+    anthropic_headers,
+    build_request,
     dialect_headers,
+    openai_body,
+    openai_headers,
+    parse_anthropic,
+    parse_openai,
+    parse_response,
+    parse_responses,
+    responses_body,
 )
 from texlate.xlat._discovery import (  # noqa: F401 -- 出叶回引：发现链与端点闸迁 _discovery，钉点名守恒
     _LOOPBACK_HOSTS,
@@ -360,127 +347,6 @@ class ChatClient:
         if self._own:
             await self._http.aclose()
 
-    # ------------------------------------------------------------ 方言薄委托（实现体出叶 _dialects）
-
-    def _require_ascii_key(self) -> None:
-        """非 ASCII api_key 前置类型化——实现体出叶 ``_dialects._require_ascii_key``。"""
-        _require_ascii_key(self.api_key)
-
-    def _openai_headers(self) -> dict[str, str]:
-        """OpenAI Bearer 头——实现体出叶 ``_dialects._openai_headers``。"""
-        return _openai_headers(self.api_key)
-
-    @staticmethod
-    def _openai_body(
-        model: str,
-        messages: list[dict[str, str]],
-        options: ChatOptions,
-        *,
-        stream: bool,
-    ) -> dict[str, Any]:
-        """OpenAI 请求体组装——实现体出叶 ``_dialects._openai_body``。"""
-        return _openai_body(model, messages, options, stream=stream)
-
-    @staticmethod
-    def _openai_usage(usage_raw: object) -> Usage:
-        """OpenAI ``usage`` → ``Usage``——实现体出叶 ``_dialects._openai_usage``。"""
-        return _openai_usage(usage_raw)
-
-    def _parse_openai(self, payload: dict[str, Any], latency: float) -> ChatResult:
-        """OpenAI 200 体 → ``ChatResult``——实现体出叶 ``_dialects._parse_openai``。"""
-        return _parse_openai(payload, latency)
-
-    def _anthropic_headers(self) -> dict[str, str]:
-        """Anthropic 头——实现体出叶 ``_dialects._anthropic_headers``。"""
-        return _anthropic_headers(self.api_key)
-
-    @staticmethod
-    def _anthropic_body(
-        model: str,
-        messages: list[dict[str, str]],
-        options: ChatOptions,
-        *,
-        stream: bool,
-    ) -> dict[str, Any]:
-        """Anthropic 请求体——实现体出叶 ``_dialects._anthropic_body``。"""
-        return _anthropic_body(model, messages, options, stream=stream)
-
-    @staticmethod
-    def _anthropic_blocks(payload: dict[str, Any]) -> tuple[str, str]:
-        """Content 块列 → (text 合，thinking 合)——实现体出叶 ``_dialects._anthropic_blocks``。"""
-        return _anthropic_blocks(payload)
-
-    @staticmethod
-    def _anthropic_usage(u: object, field: str) -> Usage | None:
-        """``usage`` 子帧 → ``Usage``——实现体出叶 ``_dialects._anthropic_usage``。"""
-        return _anthropic_usage(u, field)
-
-    def _parse_anthropic(self, payload: dict[str, Any], latency: float) -> ChatResult:
-        """Anthropic 200 体 → ``ChatResult``——实现体出叶 ``_dialects._parse_anthropic``。"""
-        return _parse_anthropic(payload, latency, self.api_key)
-
-    @staticmethod
-    def _responses_body(
-        model: str,
-        messages: list[dict[str, str]],
-        options: ChatOptions,
-        *,
-        stream: bool,
-    ) -> dict[str, Any]:
-        """Responses 请求体——实现体出叶 ``_dialects._responses_body``。"""
-        return _responses_body(model, messages, options, stream=stream)
-
-    @staticmethod
-    def _list_field(value: object, what: str) -> list[Any]:
-        """列表字段形状闸——实现体出叶 ``_dialects._list_field``。"""
-        return _list_field(value, what)
-
-    @staticmethod
-    def _str_field(blk: dict[str, Any], key: str, what: str) -> str:
-        """标量字段形状闸——实现体出叶 ``_dialects._str_field``。"""
-        return _str_field(blk, key, what)
-
-    @staticmethod
-    def _responses_message_blocks(
-        item: dict[str, Any], texts: list[str], refusals: list[str]
-    ) -> None:
-        """``message`` item content 块累加——实现体出叶 ``_dialects._responses_message_blocks``。"""
-        _responses_message_blocks(item, texts, refusals)
-
-    @staticmethod
-    def _responses_reasoning_blocks(item: dict[str, Any], thinks: list[str]) -> None:
-        """``reasoning`` item summary 块累加——实现体出叶 ``_dialects._responses_reasoning_blocks``。"""
-        _responses_reasoning_blocks(item, thinks)
-
-    @staticmethod
-    def _responses_blocks(payload: dict[str, Any]) -> tuple[str, str, list[str]]:
-        """``output`` items → (text 合，reasoning 合，refusal 列)——实现体出叶 ``_dialects._responses_blocks``。"""
-        return _responses_blocks(payload)
-
-    @staticmethod
-    def _responses_usage(usage_raw: object) -> Usage:
-        """Responses ``usage`` → ``Usage``——实现体出叶 ``_dialects._responses_usage``。"""
-        return _responses_usage(usage_raw)
-
-    def _responses_status_gate(
-        self,
-        payload: dict[str, Any],
-        status: str,
-        content: str,
-        refusals: list[str],
-    ) -> None:
-        """``status``/refusal 终态闸——实现体出叶 ``_dialects._responses_status_gate``。"""
-        _responses_status_gate(payload, status, content, refusals, self.api_key)
-
-    def _parse_responses(self, payload: dict[str, Any], latency: float) -> ChatResult:
-        """Responses 200 体 → ``ChatResult``——实现体出叶 ``_dialects._parse_responses``。"""
-        return _parse_responses(payload, latency, self.api_key)
-
-    @staticmethod
-    def _responses_stream_finish(resp: object, *, incomplete: bool) -> str:
-        """Responses 终帧 → openai 词表 finish_reason——实现体出叶 ``_dialects._responses_stream_finish``。"""
-        return _responses_stream_finish(resp, incomplete=incomplete)
-
     # ------------------------------------------------------------ 公开 API
 
     async def chat(
@@ -526,7 +392,7 @@ class ChatClient:
         err: ChatError,
     ) -> ChatResult:
         """非切模型级错误的流式臂兜底——补发成功回结果，否则原错误上抛。"""
-        rescued = await self._stream_rescue(model, messages, opts, err)
+        rescued = await _stream_rescue(self, model, messages, opts, err)
         if rescued is not None:
             return rescued
         raise err
@@ -562,8 +428,8 @@ class ChatClient:
                 log.warning("model %s 失败（%s）→ 换下一免费集候选", uid, e)
                 last = e
         if rescue_target is not None:
-            rescued = await self._stream_rescue(
-                rescue_target[0], messages, opts, rescue_target[1]
+            rescued = await _stream_rescue(
+                self, rescue_target[0], messages, opts, rescue_target[1]
             )
             if rescued is not None:
                 return rescued
@@ -578,31 +444,19 @@ class ChatClient:
         stream: bool,
     ) -> tuple[str, dict[str, str], dict[str, Any]]:
         """方言 → (url, headers, body) 三元组——``_chat_once``/``chat_stream`` 同源。"""
-        if self.dialect == "anthropic":
-            return (
-                f"{self.base_url}/v1/messages",
-                self._anthropic_headers(),
-                self._anthropic_body(model, messages, opts, stream=stream),
-            )
-        if self.dialect == "responses":
-            return (
-                f"{self.base_url}/v1/responses",
-                self._openai_headers(),
-                self._responses_body(model, messages, opts, stream=stream),
-            )
-        return (
-            f"{self.base_url}/v1/chat/completions",
-            self._openai_headers(),
-            self._openai_body(model, messages, opts, stream=stream),
+        return build_request(
+            self.dialect,
+            base_url=self.base_url,
+            api_key=self.api_key,
+            model=model,
+            messages=messages,
+            options=opts,
+            stream=stream,
         )
 
     def _parse_payload(self, payload: dict[str, Any], latency: float) -> ChatResult:
         """方言 → 解析器分发。"""
-        if self.dialect == "anthropic":
-            return self._parse_anthropic(payload, latency)
-        if self.dialect == "responses":
-            return self._parse_responses(payload, latency)
-        return self._parse_openai(payload, latency)
+        return parse_response(self.dialect, payload, latency, self.api_key)
 
     def _status_gate(self, resp: httpx.Response) -> None:
         """非 200 → ``classify_status`` 分类抛错；``_chat_once``/``chat_stream``/``_get_json`` 同源。"""
@@ -664,69 +518,7 @@ class ChatClient:
         self._emit_usage(result)
         return result
 
-    # ------------------------------------------------------------ SSE 薄委托（实现体出叶 stream）
-
-    async def _stream_rescue(
-        self,
-        model: str,
-        messages: list[dict[str, str]],
-        opts: ChatOptions,
-        err: ChatError,
-    ) -> ChatResult | None:
-        """流式兜底臂入口——实现体出叶 ``stream._stream_rescue``。"""
-        return await _stream_rescue(self, model, messages, opts, err)
-
-    async def _chat_via_stream(
-        self,
-        model: str,
-        messages: list[dict[str, str]],
-        opts: ChatOptions,
-    ) -> ChatResult:
-        """聚 ``chat_stream`` deltas → ``ChatResult``——实现体出叶 ``stream._chat_via_stream``。"""
-        return await _chat_via_stream(self, model, messages, opts)
-
-    @staticmethod
-    def _sse_choice_events(ch: dict[str, Any]) -> list[StreamEvent]:
-        """单个 SSE choice 成员 → 事件列——实现体出叶 ``stream._sse_choice_events``。"""
-        return _sse_choice_events(ch)
-
-    @staticmethod
-    def _sse_events(line: str) -> tuple[list[StreamEvent], bool]:
-        """一行 SSE ``data:`` → (events, done?)——实现体出叶 ``stream._sse_events``。"""
-        return _sse_events(line)
-
-    def _sse_line_events(self, line: str) -> tuple[list[StreamEvent], bool]:
-        """一行 SSE → (events, done?) 按方言分发——实现体出叶 ``stream._sse_line_events``。"""
-        return _sse_line_events(self.dialect, self.api_key, line)
-
-    def _sse_anthropic_data(
-        self, chunk: dict[str, Any]
-    ) -> tuple[list[StreamEvent], bool]:
-        """Anthropic SSE payload → (events, done?)——实现体出叶 ``stream._sse_anthropic_data``。"""
-        return _sse_anthropic_data(chunk, self.api_key)
-
-    @staticmethod
-    def _anthropic_delta_events(chunk: dict[str, Any]) -> list[StreamEvent]:
-        """``content_block_delta`` 帧 → 增量事件——实现体出叶 ``stream._anthropic_delta_events``。"""
-        return _anthropic_delta_events(chunk)
-
-    @staticmethod
-    def _anthropic_start_events(chunk: dict[str, Any]) -> list[StreamEvent]:
-        """``message_start`` 帧 → ``input_tokens`` 载体事件——实现体出叶 ``stream._anthropic_start_events``。"""
-        return _anthropic_start_events(chunk)
-
-    @staticmethod
-    def _anthropic_tail_events(
-        chunk: dict[str, Any],
-    ) -> tuple[list[StreamEvent], bool]:
-        """``message_delta`` 帧 → 终态/usage 载体事件——实现体出叶 ``stream._anthropic_tail_events``。"""
-        return _anthropic_tail_events(chunk)
-
-    def _sse_responses_data(
-        self, chunk: dict[str, Any]
-    ) -> tuple[list[StreamEvent], bool]:
-        """Responses SSE payload → (events, done?)——实现体出叶 ``stream._sse_responses_data``。"""
-        return _sse_responses_data(chunk, self.api_key)
+    # ------------------------------------------------------------ 流式 API
 
     async def chat_stream(
         self,
@@ -758,7 +550,7 @@ class ChatClient:
                     await resp.aread()  # 流式响应须先收齐 body 才有 .text 拼错误消息
                 self._status_gate(resp)
                 async for line in resp.aiter_lines():
-                    events, done = self._sse_line_events(line)
+                    events, done = _sse_line_events(self.dialect, self.api_key, line)
                     for ev in events:
                         yield ev
                     if done:

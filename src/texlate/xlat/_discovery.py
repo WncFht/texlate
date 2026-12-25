@@ -29,6 +29,7 @@ from texlate.xlat._dialects import (
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
     ChatResult,
+    openai_headers,
 )
 from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
@@ -142,7 +143,7 @@ async def _get_json(client: ChatClient, path: str) -> tuple[Any, str]:
     try:
         resp = await client._http.get(  # noqa: SLF001 -- 出叶委托面（同模块实现组）
             f"{client.base_url}{path}",
-            headers=client._openai_headers(),  # noqa: SLF001 -- 同上
+            headers=openai_headers(client.api_key),
         )
     except _TRANSPORT_ERRORS as e:
         raise _transport_error(e) from e

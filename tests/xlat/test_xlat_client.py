@@ -486,7 +486,7 @@ def test_classify_429_deep_json_body() -> None:
 
 def test_sse_events_deep_json_line_skipped() -> None:
     """SSE ``data:`` 行超深嵌套 → 按坏行跳过（同坏 JSON 口径），不杀流。"""
-    events, done = cl.ChatClient._sse_events(f"data: {_DEEP_JSON}")  # noqa: SLF001
+    events, done = cl._sse_events(f"data: {_DEEP_JSON}")  # noqa: SLF001
     assert events == []
     assert done is False
 
@@ -514,3 +514,111 @@ def test_client_deep_json_success_body_is_malformed(call: str) -> None:
         await c.aclose()
 
     asyncio.run(go())
+
+
+class TestStatelessDialects:
+    """扁平无状态方言纯函数：openai / anthropic / responses 与 reasoning_effort。"""
+
+    def test_build_request_and_reasoning_effort_per_dialect(self) -> None:
+        max_tok = 1024
+        msgs = [
+            {"role": "system", "content": "You translate."},
+            {"role": "user", "content": "Hello"},
+        ]
+        opts = cl.ChatOptions(
+            temperature=0.2,
+            max_tokens=max_tok,
+            reasoning_effort="high",
+        )
+
+        url_oa, hdr_oa, body_oa = cl.build_request(
+            "openai",
+            base_url="https://api.example.com",
+            api_key="sk-1",
+            model="gpt-5",
+            messages=msgs,
+            options=opts,
+            stream=False,
+        )
+        assert url_oa == "https://api.example.com/v1/chat/completions"
+        assert hdr_oa == {"Authorization": "Bearer sk-1"}
+        assert body_oa["reasoning_effort"] == "high"
+        assert body_oa["max_tokens"] == max_tok
+
+        url_rp, hdr_rp, body_rp = cl.build_request(
+            "responses",
+            base_url="https://api.example.com",
+            api_key="sk-1",
+            model="o3",
+            messages=msgs,
+            options=opts,
+            stream=False,
+        )
+        assert url_rp == "https://api.example.com/v1/responses"
+        assert hdr_rp == {"Authorization": "Bearer sk-1"}
+        assert body_rp["reasoning"] == {"effort": "high"}
+        assert body_rp["instructions"] == "You translate."
+        assert body_rp["max_output_tokens"] == max_tok
+
+        url_an, hdr_an, body_an = cl.build_request(
+            "anthropic",
+            base_url="https://api.anthropic.com",
+            api_key="sk-ant",
+            model="claude-4",
+            messages=msgs,
+            options=opts,
+            stream=False,
+        )
+        assert url_an == "https://api.anthropic.com/v1/messages"
+        assert hdr_an["x-api-key"] == "sk-ant"
+        assert "reasoning_effort" not in body_an
+        assert "reasoning" not in body_an
+        assert body_an["system"] == "You translate."
+        assert body_an["messages"] == [{"role": "user", "content": "Hello"}]
+
+    def test_parse_response_dispatch_stateless(self) -> None:
+        want_oa_in, want_an_out, want_rp_in = 3, 5, 6
+        oa = cl.parse_response(
+            "openai",
+            {
+                "model": "gpt-5",
+                "choices": [{"message": {"content": "你好"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": want_oa_in, "completion_tokens": 2},
+            },
+            0.1,
+        )
+        assert oa.content == "你好"
+        assert oa.usage.prompt_tokens == want_oa_in
+
+        an = cl.parse_response(
+            "anthropic",
+            {
+                "model": "claude-4",
+                "content": [{"type": "text", "text": "你好"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 4, "output_tokens": want_an_out},
+            },
+            0.2,
+            "sk-ant",
+        )
+        assert an.content == "你好"
+        assert an.usage.completion_tokens == want_an_out
+
+        rp = cl.parse_response(
+            "responses",
+            {
+                "model": "o3",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": "你好"}],
+                    }
+                ],
+                "usage": {"input_tokens": want_rp_in, "output_tokens": 7},
+            },
+            0.3,
+            "sk-1",
+        )
+        assert rp.content == "你好"
+        assert rp.usage.prompt_tokens == want_rp_in

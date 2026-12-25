@@ -1,11 +1,10 @@
-"""xlat 方言编解码：openai/anthropic/responses 三族的请求头/请求体/响应解析。
+"""xlat 方言编解码：openai / anthropic / responses 三族的无状态纯函数。
 
-``client.py`` 出叶（hoist）：原 ``ChatClient`` 方法体转模块级纯函数——
-要凭证的吃 ``api_key`` 形参，``ChatClient`` 侧留薄委托方法（钉点名不变）。
-usage/结果载具 ``Usage``/``ChatResult``/``ChatOptions`` 同驻本叶——三族
-解析器与 ``stream``/``client`` 的共用词汇表；``_ANTHROPIC_FINISH`` 词表
-与 ``_responses_stream_finish`` 归一亦在此（非流式 status 闸与
-``stream`` 的 SSE 终帧两侧共用）。叶子不引 ``client``（环断）。
+请求头、请求体、端点路径与响应解析全部扁平为无状态纯函数（``build_request`` /
+``parse_response`` 统一分发，三族 ``openai_*`` / ``anthropic_*`` /
+``responses_*`` 可直接单测与复用）；``ChatOptions.reasoning_effort`` 为一等字段
+（OpenAI 写 ``reasoning_effort``、Responses 写 ``reasoning.effort``、Anthropic
+刻意剥除不发送）。
 """
 
 from __future__ import annotations
@@ -101,7 +100,7 @@ def _require_ascii_key(api_key: str) -> None:
 # ---------------------------------------------------------------- OpenAI 方言
 
 
-def _openai_headers(api_key: str) -> dict[str, str]:
+def openai_headers(api_key: str) -> dict[str, str]:
     """OpenAI Bearer 头——空 key 不发 Authorization。"""
     if not api_key:
         return {}
@@ -109,7 +108,7 @@ def _openai_headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
-def _openai_body(
+def openai_body(
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
@@ -137,7 +136,7 @@ def _openai_body(
 
 
 def _openai_usage(usage_raw: object) -> Usage:
-    """OpenAI ``usage`` 对象 → ``Usage``——``_parse_openai`` 与 SSE 末帧同闸。"""
+    """OpenAI ``usage`` 对象 → ``Usage``——``parse_openai`` 与 SSE 末帧同闸。"""
     if not isinstance(usage_raw, dict):
         msg = "usage field is not an object"
         raise MalformedResponseError(msg)
@@ -153,7 +152,7 @@ def _openai_usage(usage_raw: object) -> Usage:
     )
 
 
-def _parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
+def parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
     """OpenAI 200 体 → ``ChatResult``；结构形状不符一律 ``MalformedResponseError``。
 
     强校验只覆盖结构形状（choices/message/usage 容器类型、content 为
@@ -203,7 +202,7 @@ _ANTHROPIC_FINISH: dict[str, str] = {
 }
 
 
-def _anthropic_headers(api_key: str) -> dict[str, str]:
+def anthropic_headers(api_key: str) -> dict[str, str]:
     """Anthropic 头——恒发 ``x-api-key``（空 key 也发空值）+ 版本钉。"""
     _require_ascii_key(api_key)
     return {
@@ -215,15 +214,15 @@ def _anthropic_headers(api_key: str) -> dict[str, str]:
 def dialect_headers(dialect: str, api_key: str) -> dict[str, str]:
     """生效方言 → 鉴权头分派——``anthropic`` 走 ``x-api-key``，其余 Bearer。
 
-    ``ChatClient._request_plan`` 与外部探活面（cli ``doctor``）的同口径件；
+    ``build_request`` 与外部探活面（cli ``doctor``）的同口径件；
     空 key 语义由各方言头函数自理（openai 不发头、anthropic 发空值）。
     """
     if dialect == "anthropic":
-        return _anthropic_headers(api_key)
-    return _openai_headers(api_key)
+        return anthropic_headers(api_key)
+    return openai_headers(api_key)
 
 
-def _anthropic_body(
+def anthropic_body(
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
@@ -296,8 +295,8 @@ def _anthropic_usage(u: object, field: str) -> Usage | None:
     return Usage(completion_tokens=n, raw=u)
 
 
-def _parse_anthropic(
-    payload: dict[str, Any], latency: float, api_key: str
+def parse_anthropic(
+    payload: dict[str, Any], latency: float, api_key: str = ""
 ) -> ChatResult:
     """Anthropic 200 体 → ``ChatResult``；结构形状不符一律 ``MalformedResponseError``。"""
     if payload.get("type") == "error":
@@ -337,7 +336,7 @@ def _parse_anthropic(
 # ---------------------------------------------------------------- Responses 方言
 
 
-def _responses_body(
+def responses_body(
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
@@ -515,8 +514,8 @@ def _responses_status_gate(
     _raise_for_finish(finish, content, detail=detail)
 
 
-def _parse_responses(
-    payload: dict[str, Any], latency: float, api_key: str
+def parse_responses(
+    payload: dict[str, Any], latency: float, api_key: str = ""
 ) -> ChatResult:
     """Responses 200 体 → ``ChatResult``；``finish_reason`` 归一成 openai 词表。"""
     if payload.get("type") == "error":
@@ -538,3 +537,50 @@ def _parse_responses(
         model=payload.get("model") or "",
         latency_s=round(latency, 3),
     )
+
+
+# ---------------------------------------------------------------- 统一无状态分发
+
+
+def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面
+    dialect: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, str]],
+    options: ChatOptions,
+    stream: bool,
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """无状态方言请求构造 → ``(url, headers, body)``。"""
+    if dialect == "anthropic":
+        return (
+            f"{base_url}/v1/messages",
+            anthropic_headers(api_key),
+            anthropic_body(model, messages, options, stream=stream),
+        )
+    if dialect == "responses":
+        return (
+            f"{base_url}/v1/responses",
+            openai_headers(api_key),
+            responses_body(model, messages, options, stream=stream),
+        )
+    return (
+        f"{base_url}/v1/chat/completions",
+        openai_headers(api_key),
+        openai_body(model, messages, options, stream=stream),
+    )
+
+
+def parse_response(
+    dialect: str,
+    payload: dict[str, Any],
+    latency: float,
+    api_key: str = "",
+) -> ChatResult:
+    """无状态方言响应解析 → ``ChatResult``。"""
+    if dialect == "anthropic":
+        return parse_anthropic(payload, latency, api_key)
+    if dialect == "responses":
+        return parse_responses(payload, latency, api_key)
+    return parse_openai(payload, latency)

@@ -476,7 +476,7 @@ class TestModelSwitchable:
 
 
 class TestSseEvents:
-    _sse = staticmethod(cl.ChatClient._sse_events)  # noqa: SLF001
+    _sse = staticmethod(cl._sse_events)  # noqa: SLF001
 
     def test_fuzz_non_data_lines_never_done(self) -> None:
         """非 ``data:`` 前缀行恒 ``([], False)``。"""
@@ -615,12 +615,11 @@ class TestParseOpenaiFuzz:
     def test_fuzz_payload_escape_family(self) -> None:
         """随机协议形状载荷 → ChatResult | ChatError | C3 逃逸族，三分天下。"""
         rng = fuzz_rng(20261108)
-        c = _mock(lambda _r: json_resp({}))
         outcomes: dict[str, int] = {"result": 0, "chaterror": 0, "escape": 0}
         for _ in range(_FUZZ_ITERS):
             payload = _gen_openai_payload(rng)
             try:
-                r = c._parse_openai(payload, 0.5)  # noqa: SLF001
+                r = cl.parse_openai(payload, 0.5)
             except cl.ChatError:
                 outcomes["chaterror"] += 1
             except _PARSE_ESCAPES:
@@ -679,8 +678,7 @@ class TestParseOpenaiFuzz:
     def test_result_field_type_pollution_observed(self) -> None:
         """P9 观测：``model``/``finish_reason``/``reasoning_content`` 非 str
         原样进 ``ChatResult``——不校验不强转。"""
-        c = _mock(lambda _r: json_resp({}))
-        r = c._parse_openai(  # noqa: SLF001
+        r = cl.parse_openai(
             {
                 "choices": [
                     {
@@ -732,7 +730,7 @@ class TestParseAnthropicFuzz:
         for _ in range(_FUZZ_ITERS):
             payload = _gen_anthropic_payload(rng)
             try:
-                r = c._parse_anthropic(payload, 0.5)  # noqa: SLF001
+                r = cl.parse_anthropic(payload, 0.5, c.api_key)
             except cl.ChatError:
                 outcomes["chaterror"] += 1
             except _PARSE_ESCAPES:
@@ -1209,19 +1207,17 @@ class TestRedactFuzz:
 class TestRequestAssembly:
     def test_openai_headers_empty_key(self) -> None:
         """空 key → 零 Authorization 头（不发明凭证）。"""
-        c = _mock(lambda _r: json_resp({}), api_key="")
-        assert c._openai_headers() == {}  # noqa: SLF001
+        assert cl.openai_headers("") == {}
 
     def test_anthropic_headers_always_send_key_observed(self) -> None:
         """观测：anthropic 头恒发 ``x-api-key``——空 key 也发空值。"""
-        c = _mock(lambda _r: json_resp({}), api_key="")
-        h = c._anthropic_headers()  # noqa: SLF001
+        h = cl.anthropic_headers("")
         assert h["x-api-key"] == ""
         assert h["anthropic-version"] == "2023-06-01"
 
     def test_extra_overrides_protocol_keys_observed(self) -> None:
         """P5 观测：``extra`` 可覆盖 ``model``/``messages``/``stream``。"""
-        body = cl.ChatClient._openai_body(  # noqa: SLF001
+        body = cl.openai_body(
             "m1",
             _MSGS,
             cl.ChatOptions(extra={"model": "evil", "messages": [], "stream": False}),
