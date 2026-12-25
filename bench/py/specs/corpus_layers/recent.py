@@ -43,7 +43,8 @@ def _eprint_fetch_fn(pid, cand, prefix, layer, fetcher, cache, holder):
     其余非 OK → cc.TransientMiss 逐件跳过。meta 层字段在
     materialize_entry_into_stage 通用产物上覆写（cluster_id={prefix}-R /
     stratum_cell={layer}|recent / figures_stripped=false）。"""
-    from texlate.arxiv.fetch import AcquireStatus, acquire_source
+    from texlate.arxiv.acquire import acquire_source
+    from texlate.arxiv.fetch import AcquireStatus
 
     permanent = {
         AcquireStatus.NOT_FOUND,

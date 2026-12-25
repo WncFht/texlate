@@ -57,13 +57,14 @@ def user_glossary_path() -> Path:
     return data_root() / "glossary.yaml"
 
 
-def _default_user_path() -> Path:
-    """``Glossary.load`` 缺省 user 层路径：走模块 attr ``USER_GLOSSARY_PATH``。
+#: 用户级术语表覆盖钩（None 时实时求值 ``user_glossary_path()``）。
+USER_GLOSSARY_PATH: Path | None = None
 
-    setattr 补丁点命中落下的真 attr；未补丁经 ``__getattr__`` 按 env 现算——
-    写模块 attr / 钉 ``TEXLATE_DATA_DIR`` 两条补丁通道都有效。
-    """
-    return sys.modules[__name__].USER_GLOSSARY_PATH
+
+def _default_user_path() -> Path:
+    """``Glossary.load`` 缺省 user 层路径：显式覆盖优先，否则按 env 现算。"""
+    override = getattr(sys.modules[__name__], "USER_GLOSSARY_PATH", None)
+    return override if override is not None else user_glossary_path()
 
 
 #: 文档级过滤用的词边界正则模板（IGNORECASE|ASCII，照 ieeA `_build_glossary_hints`）
@@ -367,12 +368,3 @@ def flatten_terms(data: object, *, name: str) -> dict[str, str]:
             zh = str(v).strip() or en
         out[en] = zh
     return out
-
-
-def __getattr__(name: str) -> object:
-    # ``USER_GLOSSARY_PATH`` 历史常量形的兼容出口——from-import/属性读/
-    # setattr 补丁点全兼容；动态求值让 ``TEXLATE_DATA_DIR`` 运行期写入
-    # 生效。setattr 落真 attr 后本函数不再被调，补丁语义与旧常量一致。
-    if name == "USER_GLOSSARY_PATH":
-        return user_glossary_path()
-    raise AttributeError(name)

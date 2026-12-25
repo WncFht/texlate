@@ -39,16 +39,10 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
-from texlate.compile import (
-    TectonicEngine,
-    XelatexEngine,
-    child_env,
-    find_tool,
-    run_process,
-)
 from texlate.compile.ctan import CtanFetcher, TlpdbIndex
-from texlate.compile.engine import TECTONIC_BUNDLE_PIN
+from texlate.compile.engine import TECTONIC_BUNDLE_PIN, TectonicEngine, XelatexEngine
 from texlate.compile.fixloop import load_ruleset
+from texlate.core.sandbox import child_env, find_tool, run_process
 
 #: RS 惰性装载：旧 stagerun/e2e_real 顶层 ``import fixloop_bench`` 只为取配方
 #: (_NoSandbox/_init_usertree/_index/TUNA_TLNET), import-time 读 rules.yaml

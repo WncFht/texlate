@@ -578,7 +578,8 @@ def _eprint_env(ctx):
 
 
 def _hydrate_eprint(ctx) -> dict:
-    from texlate.arxiv.fetch import AcquireStatus, acquire_source
+    from texlate.arxiv.acquire import acquire_source
+    from texlate.arxiv.fetch import AcquireStatus
     from texlate.arxiv.ratelimit import BudgetExhaustedError, ParkedError
 
     cell = ctx.cell

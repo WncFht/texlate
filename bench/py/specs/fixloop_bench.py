@@ -81,7 +81,7 @@ from specs import _benchlite as benchlib
 from specs import _fixloop as _flx
 from specs import _select as _sel  # run 期收窄单源（ids/only/n 管道）
 from specs._shared import case_bridge
-from texlate.compile import route_project
+from texlate.compile.engine import route_project
 from texlate.compile.fixloop import fixloop
 
 ROOT = Path(__file__).resolve().parents[3]

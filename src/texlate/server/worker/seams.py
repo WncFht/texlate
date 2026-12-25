@@ -17,7 +17,8 @@ import sys
 from typing import TYPE_CHECKING
 
 from texlate.align import build_alignment
-from texlate.arxiv.fetch import Fetcher, acquire_source
+from texlate.arxiv.acquire import acquire_source
+from texlate.arxiv.fetch import Fetcher
 from texlate.arxiv.html import fetch_html, marked_html, parse_arxiv_html
 from texlate.arxiv.meta import fetch_metadata
 from texlate.compile.engine import engine_for, route_project

@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 import httpx
 
@@ -767,18 +767,3 @@ def _refresh_head(resp: httpx.Response, head: HeadInfo) -> HeadInfo | None:
         etag=resp.headers.get("etag", head.etag),
         last_modified=resp.headers.get("last-modified", head.last_modified),
     )
-
-
-def __getattr__(name: str) -> Any:  # noqa: ANN401 -- 惰性 facade 回指，类型须透传给全部 `from fetch import acquire_source` 消费点
-    """``acquire_source`` 惰性回指 ``acquire.py``——本模块引用面不变。
-
-    端到端编排（``_head_phase``/``_get_phase``/``_commit_phase``/缓存命中
-    映射）已迁 ``texlate.arxiv.acquire`` 叶；``from texlate.arxiv.fetch
-    import acquire_source`` 与各 ``fetch.acquire_source`` 消费点照旧。
-    """
-    if name == "acquire_source":
-        from texlate.arxiv.acquire import acquire_source  # noqa: PLC0415
-
-        return acquire_source
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)

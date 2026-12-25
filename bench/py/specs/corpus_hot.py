@@ -316,7 +316,8 @@ def _make_fetch_fn(cand: dict, slot: dict, fetcher, cache):
     """闭包 fetch_fn：cand 语义 + acquire 结果槽随 hydrate 进 cell。"""
 
     def _fn(idc: str, stage: Path) -> dict:
-        from texlate.arxiv.fetch import AcquireStatus, acquire_source
+        from texlate.arxiv.acquire import acquire_source
+        from texlate.arxiv.fetch import AcquireStatus
 
         slot["ran"] = True
         res = acquire_source(idc, fetcher=fetcher, cache=cache)

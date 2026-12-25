@@ -33,13 +33,13 @@ _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
 
+from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.fetch import (
     ARXIV_HOST,
     EXPORT_HOST,
     AcquireStatus,
     Fetcher,
-    acquire_source,
 )
 from texlate.arxiv.ratelimit import RateLimiter, RatePolicy
 

@@ -9,6 +9,7 @@
     res = acquire_source("1412.6980", fetcher=fetcher, cache=cache)
 """
 
+from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import CacheEntry, CacheError, SourceCache
 from texlate.arxiv.fetch import (
     AcquireResult,
@@ -17,7 +18,6 @@ from texlate.arxiv.fetch import (
     FetchStatus,
     HeadInfo,
     SrcResult,
-    acquire_source,
     normalize_arxiv_id,
 )
 from texlate.arxiv.locate import DocKind, InputRef, LocateResult, locate

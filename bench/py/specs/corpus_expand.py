@@ -355,7 +355,8 @@ def _eprint_fetch_fn(pid: str, cand: dict, fm: dict, fetcher, cache, holder):
 
     永久负态（not_found/pdf_only/unknown_format）→ {} 走 lake 'empty'
     耐久负答；瞬态（error/budget/网络异常）→ raise 不留 cell 可重试。"""
-    from texlate.arxiv.fetch import AcquireStatus, acquire_source
+    from texlate.arxiv.acquire import acquire_source
+    from texlate.arxiv.fetch import AcquireStatus
 
     # 钉版负答：同 version 重试结果不变，走 lake 'empty' 耐久态省预算；
     # PARKED/BUDGET/ERROR 瞬态 raise 不留 cell。

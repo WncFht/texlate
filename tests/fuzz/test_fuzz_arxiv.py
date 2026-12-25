@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 from conftest import FakeClock, make_targz, mk_fetcher
 
 from texlate.arxiv._texutil import strip_comments
+from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import CacheError, SourceCache
 from texlate.arxiv.fetch import (
     DL_CAP,
@@ -67,7 +68,6 @@ from texlate.arxiv.fetch import (
     HeadInfo,
     _parse_head,
     _retry_delay,
-    acquire_source,
     normalize_arxiv_id,
     valid_id,
 )

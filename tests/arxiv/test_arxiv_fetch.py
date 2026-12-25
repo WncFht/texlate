@@ -10,12 +10,12 @@ import pytest
 from conftest import FakeClock, make_targz, mk_fetcher
 
 from texlate.arxiv import fetch as fetch_mod
+from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.fetch import (
     AcquireStatus,
     Fetcher,
     FetchStatus,
-    acquire_source,
     normalize_arxiv_id,
 )
 from texlate.arxiv.ratelimit import RateLimiter

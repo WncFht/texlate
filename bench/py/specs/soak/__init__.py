@@ -94,7 +94,6 @@ from specs._shared import (
 from specs._xlat_async import translate_tree_async
 from texlate.compile.engine import XelatexEngine, route_project
 from texlate.compile.fixloop import Ruleset, fixloop
-from texlate.repair.llm_hook import make_llm_hook
 from texlate.compile.inject import (
     InjectRejectError,
     classify_no_main,
@@ -106,6 +105,7 @@ from texlate.latex.api import scan_tex_tree
 from texlate.pipecore import delivered
 from texlate.pipecore import scan_tree as _scan_tree
 from texlate.repair import ResProxy
+from texlate.repair.llm_hook import make_llm_hook
 from texlate.validate.rules import validate_pair
 from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME, Glossary
 from texlate.xlat.pipeline import (

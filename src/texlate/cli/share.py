@@ -193,7 +193,7 @@ def _share_glossary_hash(
     """
     from texlate.xlat.glossary import (  # noqa: PLC0415 -- share 子命令局部依赖
         LOCAL_GLOSSARY_NAME,
-        USER_GLOSSARY_PATH,
+        _default_user_path,
     )
 
     gpath = str(cfg.get("glossary") or options.get("glossary") or "")
@@ -206,7 +206,7 @@ def _share_glossary_hash(
     return glossary_content_hash(
         user_layer=gfile,
         local_layer=task_dir / "base" / LOCAL_GLOSSARY_NAME,
-        fallback_user=USER_GLOSSARY_PATH,
+        fallback_user=_default_user_path(),
         strict_layers=frozenset({gfile}) if gfile is not None else frozenset(),
     )
 

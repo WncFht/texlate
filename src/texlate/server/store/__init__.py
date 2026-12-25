@@ -98,28 +98,6 @@ class Store:
         self._usage = UsageRepo(self)
         self._kept = KeptRepo(self)
 
-    def __getattr__(self, name: str) -> object:
-        """``store.X`` 透传：未命中门面本体时按序查聚合 repo。
-
-        只在常规查找失败时触发——门面实属性（``conn``/``path``/
-        ``_cache_hits``/各 ``_*Repo``）与 monkeypatch 的实例遮蔽
-        （``setattr(store, "get", ...)``）一律优先，调用面语义不变。
-        """
-        for key in (
-            "_tasks",
-            "_chunks",
-            "_files",
-            "_cache",
-            "_events",
-            "_usage",
-            "_kept",
-        ):
-            repo = self.__dict__.get(key)
-            if repo is not None and hasattr(repo, name):
-                return getattr(repo, name)
-        msg = f"{type(self).__name__!r} object has no attribute {name!r}"
-        raise AttributeError(msg)
-
     # ------------------------------------------------------------ 连接
 
     def open(self) -> None:
@@ -272,3 +250,30 @@ class Store:
         cfg = row_json(row, "config_json")
         if cfg.get("glossary"):
             snap["glossary"] = cfg["glossary"]
+
+
+def _make_repo_forwarder(repo_attr: str, method_name: str) -> Any:  # noqa: ANN401 -- 通用转发透传原方法签名
+    """构造显式静态方法转发器（替代 ``Store.__getattr__``）。"""
+
+    def _forward(self: Store, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+        return getattr(getattr(self, repo_attr), method_name)(*args, **kwargs)
+
+    _forward.__name__ = method_name
+    _forward.__qualname__ = f"Store.{method_name}"
+    return _forward
+
+
+_REPO_BINDINGS: tuple[tuple[str, type[Any]], ...] = (
+    ("_tasks", TaskRepo),
+    ("_chunks", ChunkRepo),
+    ("_files", FileRepo),
+    ("_cache", CacheRepo),
+    ("_events", EventRepo),
+    ("_usage", UsageRepo),
+    ("_kept", KeptRepo),
+)
+for _repo_attr, _repo_cls in _REPO_BINDINGS:
+    for _mname, _mobj in _repo_cls.__dict__.items():
+        if _mname.startswith("__") or hasattr(Store, _mname) or not callable(_mobj):
+            continue
+        setattr(Store, _mname, _make_repo_forwarder(_repo_attr, _mname))
