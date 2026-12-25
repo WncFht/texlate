@@ -21,7 +21,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { ApiError, type Channel } from "../api/client";
-import ChannelsPanel from "../components/ChannelsPanel";
+import ChannelsPanel from "../channels/ChannelsPanel";
 import { t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import { flush } from "./_taskkit";
@@ -768,7 +768,7 @@ describe("排序/删除弹窗", () => {
         btnByText(cards[1], ".btn-ghost", EP().del)?.click();
         await flush();
 
-        const box = document.body.querySelector(".ch-box")!;
+        const box = document.body.querySelector(".tx-confirm-box")!;
         expect(box.textContent).toContain(EP().delTitle);
         btnByText(box, ".btn-primary", EP().del)?.click();
         await flush();

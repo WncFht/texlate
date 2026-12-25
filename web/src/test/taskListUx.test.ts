@@ -27,6 +27,7 @@ import type { TaskSnapshot } from "../api/client";
 import { snap as fakeSnap } from "./fakes";
 import { flush } from "./_taskkit";
 import { renderList } from "./_taskdom";
+import "./helpers";
 
 let dispose: (() => void) | undefined;
 
@@ -112,15 +113,16 @@ describe("删除互斥", () => {
             document.body.querySelectorAll<HTMLButtonElement>(".task-del");
         expect(dels.length).toBe(2);
 
-        // 两击确认：第一击进 armed 态（文字变「确认删除？」），第二击才执行
+        // 原生 <ConfirmDialog> 确认删除：第一击打开确认框，点击确认钮后执行
         dels[0].click();
         await flush();
-        const armed =
-            document.body.querySelectorAll<HTMLButtonElement>(".task-del");
-        expect(armed[0].classList.contains("armed")).toBe(true);
+        const confirmBtn = document.body.querySelector<HTMLButtonElement>(
+            "dialog.tx-dialog .tx-confirm-foot .btn-primary",
+        );
+        expect(confirmBtn).toBeTruthy();
         expect(mocks.deleteTask).not.toHaveBeenCalled();
 
-        armed[0].click();
+        confirmBtn!.click();
         await flush();
         const after =
             document.body.querySelectorAll<HTMLButtonElement>(".task-del");

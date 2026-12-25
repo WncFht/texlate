@@ -1,14 +1,29 @@
 // helpers —— 测试共享挂载臂（jsdom 专属：顶层引 solid-js/web，node-env
 // 文件勿引；node 侧共用件在 _taskkit.ts，flush/api 模块 mock 工厂也在那）。
-// vite include `src/**/*.test.ts` 不会把本文件当测试跑。
-//
-// 清理走模块级 disposers 桶 + 顶层 afterEach：afterEach 在导入文件的收集期
-// 注册、绑到该文件根 suite——勿挪进 mountToBody（it 内注册会绑到过期 suite
-// 并逐次叠加）。同 _homekit 约定。
+// 包含 jsdom HTMLDialogElement.prototype.{showModal,close} polyfill。
 
 import { render } from "solid-js/web";
 import { afterEach } from "vitest";
 import type { JSX } from "solid-js";
+
+// jsdom 尚未原生实现 <dialog>.showModal() / .close() —— 挂轻量 polyfill
+if (typeof HTMLDialogElement !== "undefined") {
+    if (typeof HTMLDialogElement.prototype.showModal !== "function") {
+        HTMLDialogElement.prototype.showModal = function showModal(
+            this: HTMLDialogElement,
+        ) {
+            this.setAttribute("open", "");
+        };
+    }
+    if (typeof HTMLDialogElement.prototype.close !== "function") {
+        HTMLDialogElement.prototype.close = function close(
+            this: HTMLDialogElement,
+        ) {
+            this.removeAttribute("open");
+            this.dispatchEvent(new Event("close"));
+        };
+    }
+}
 
 const disposers: (() => void)[] = [];
 

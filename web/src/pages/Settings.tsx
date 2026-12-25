@@ -3,7 +3,7 @@
 
 import { createSignal, onCleanup, onMount, Show, For } from "solid-js";
 import { settingsStore } from "../stores/settings";
-import ChannelsPanel from "../components/ChannelsPanel";
+import ChannelsPanel from "../channels/ChannelsPanel";
 import Segmented from "../components/Segmented";
 import { errText } from "../api/client";
 import {

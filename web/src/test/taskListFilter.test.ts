@@ -40,6 +40,7 @@ import type { TaskSnapshot } from "../api/client";
 import { t } from "../i18n";
 import { flush, snap } from "./_taskkit";
 import { renderList as mountList } from "./_taskdom";
+import "./helpers";
 
 let dispose: (() => void) | undefined;
 let root: HTMLDivElement;
@@ -138,8 +139,7 @@ describe("U5：搜索 + 筛选 + 活动置顶", () => {
 });
 
 describe("U8：行内快捷臂", () => {
-    it("在途行有 ⏻ 取消钮 → confirm 确认后 api.cancel", async () => {
-        vi.spyOn(window, "confirm").mockReturnValue(true);
+    it("在途行有 ⏻ 取消钮 → ConfirmDialog 确认后 api.cancel", async () => {
         renderList();
         const row = [...root.querySelectorAll(".task-wrap")].find((w) =>
             w.textContent?.includes("active alpha"),
@@ -148,21 +148,30 @@ describe("U8：行内快捷臂", () => {
         expect(btn.getAttribute("aria-label")).toBe(t.home.cancelTask);
         click(btn);
         await flush();
+        const confirmBtn = document.body.querySelector(
+            "dialog.tx-dialog .tx-confirm-foot .btn-primary",
+        )!;
+        click(confirmBtn);
+        await flush();
         expect(mocks.cancel).toHaveBeenCalledWith("a1");
     });
 
-    it("⏻ confirm 拒绝 → 不调 api.cancel", async () => {
-        vi.spyOn(window, "confirm").mockReturnValue(false);
+    it("⏻ ConfirmDialog 取消 → 不调 api.cancel", async () => {
         renderList();
         const row = [...root.querySelectorAll(".task-wrap")].find((w) =>
             w.textContent?.includes("active alpha"),
         )!;
         click(row.querySelector(".task-act") as HTMLButtonElement);
         await flush();
+        const cancelBtn = document.body.querySelector(
+            "dialog.tx-dialog .tx-confirm-foot .btn-ghost",
+        )!;
+        click(cancelBtn);
+        await flush();
         expect(mocks.cancel).not.toHaveBeenCalled();
     });
 
-    it("fault 行有 ↻ 重试钮 → 迷你菜单选「重试」→ api.retry + resetLive 重订阅", async () => {
+    it("fault 行有 ↻ 重试钮 → 迷你菜单选「重试」→ api.retry + resetLive(pin:false) 重订阅", async () => {
         renderList();
         const row = [...root.querySelectorAll(".task-wrap")].find((w) =>
             w.textContent?.includes("fault gamma"),
@@ -177,14 +186,13 @@ describe("U8：行内快捷臂", () => {
         expect(items.map((x) => x.textContent)).toEqual([
             t.home.retry,
             retryAs(t.home.engineAuto),
-            retryAs("tectonic"),
+            retryAs("hjfy-pdflatex"),
             retryAs("xelatex"),
-            retryAs("pdflatex"),
         ]);
         click(items[0] as HTMLElement);
         await flush();
         expect(mocks.retry).toHaveBeenCalledWith("a3");
-        expect(mocks.resetLive).toHaveBeenCalledWith("a3");
+        expect(mocks.resetLive).toHaveBeenCalledWith("a3", { pin: false });
     });
 
     it("↻ 菜单引擎子项 → api.retry 带 options.engine（auto 不带 engine 键）", async () => {
@@ -280,9 +288,9 @@ describe("U5：清理菜单 + 删除确认框", () => {
         await openMenu();
         click(root.querySelector(".maint-purge") as HTMLElement);
         await flush();
-        expect(root.querySelector(".purge-box")).not.toBeNull();
+        expect(document.body.querySelector(".purge-box")).not.toBeNull();
         expect(root.querySelector(".maint-menu")).toBeNull();
-        click(root.querySelector(".purge-confirm") as HTMLElement);
+        click(document.body.querySelector(".purge-confirm") as HTMLElement);
         await flush();
         // a2/a5 done + a3 fault + a4 needs_auth——终态全口径
         expect(mocks.remove.mock.calls.map((c) => c[0]).sort()).toEqual([
@@ -291,7 +299,7 @@ describe("U5：清理菜单 + 删除确认框", () => {
             "a4",
             "a5",
         ]);
-        expect(root.querySelector(".purge-box")).toBeNull();
+        expect(document.body.querySelector(".purge-box")).toBeNull();
         expect(root.querySelector(".task-note")?.textContent).toBe(
             t.home.purgeDone.replace("{n}", "4"),
         );
@@ -302,15 +310,17 @@ describe("U5：清理菜单 + 删除确认框", () => {
         await openMenu();
         click(root.querySelector(".maint-purge") as HTMLElement);
         await flush();
-        const cb = root.querySelector(".purge-opt input") as HTMLInputElement;
+        const cb = document.body.querySelector(
+            ".purge-opt input",
+        ) as HTMLInputElement;
         cb.checked = false;
         cb.dispatchEvent(new Event("change", { bubbles: true }));
         await flush();
         expect(
-            (root.querySelector(".purge-confirm") as HTMLButtonElement)
+            (document.body.querySelector(".purge-confirm") as HTMLButtonElement)
                 .textContent,
         ).toBe(t.home.purgeDo.replace("{n}", "2"));
-        click(root.querySelector(".purge-confirm") as HTMLElement);
+        click(document.body.querySelector(".purge-confirm") as HTMLElement);
         await flush();
         expect(mocks.remove.mock.calls.map((c) => c[0]).sort()).toEqual([
             "a3",
@@ -323,9 +333,9 @@ describe("U5：清理菜单 + 删除确认框", () => {
         await openMenu();
         click(root.querySelector(".maint-purge") as HTMLElement);
         await flush();
-        click(root.querySelector(".purge-cancel") as HTMLElement);
+        click(document.body.querySelector(".purge-cancel") as HTMLElement);
         await flush();
-        expect(root.querySelector(".purge-box")).toBeNull();
+        expect(document.body.querySelector(".purge-box")).toBeNull();
         expect(mocks.remove).not.toHaveBeenCalled();
     });
 

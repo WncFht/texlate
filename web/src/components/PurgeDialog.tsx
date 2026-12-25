@@ -1,13 +1,9 @@
-// PurgeDialog —— 「删除已结束任务」确认框。自 TaskList.tsx 拆出。
+// PurgeDialog —— 「删除已结束任务」确认框（复用原生 <Dialog>）。
 
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createSignal, onMount } from "solid-js";
+import Dialog from "./Dialog";
 import { t } from "../i18n";
 
-/**
- * 「删除已结束任务」确认框——docker prune 式：明说删什么、可选范围、
- * 显式确认，替代旧的工具行两击臂（按钮文案当确认太隐晦）。
- * 焦点默认落取消钮防 Enter 误触；busy 期禁取消（删除已在飞）。
- */
 export default function PurgeDialog(props: {
     doneCount: number;
     failedCount: number;
@@ -23,27 +19,16 @@ export default function PurgeDialog(props: {
     let cancelBtn: HTMLButtonElement | undefined;
     onMount(() => {
         cancelBtn?.focus();
-        const esc = (e: KeyboardEvent) => {
-            if (e.key === "Escape" && !props.busy) props.onCancel();
-        };
-        document.addEventListener("keydown", esc);
-        onCleanup(() => document.removeEventListener("keydown", esc));
     });
     return (
-        <div
-            class="purge-veil"
-            onClick={(e) => {
-                if (e.target === e.currentTarget && !props.busy) {
-                    props.onCancel();
-                }
-            }}
+        <Dialog
+            open={true}
+            onClose={props.onCancel}
+            busy={props.busy}
+            role="alertdialog"
+            ariaLabel={t.home.purgeTitle}
         >
-            <div
-                class="purge-box"
-                role="alertdialog"
-                aria-modal="true"
-                aria-label={t.home.purgeTitle}
-            >
+            <div class="purge-box">
                 <h2 class="purge-title">{t.home.purgeTitle}</h2>
                 <p class="purge-desc">{t.home.purgeDesc}</p>
                 <div class="purge-opts">
@@ -88,7 +73,7 @@ export default function PurgeDialog(props: {
                     </button>
                     <button
                         type="button"
-                        class="btn-primary purge-confirm"
+                        class="btn-primary btn-danger purge-confirm"
                         disabled={props.busy || n() === 0}
                         onClick={() =>
                             props.onConfirm({
@@ -103,6 +88,6 @@ export default function PurgeDialog(props: {
                     </button>
                 </div>
             </div>
-        </div>
+        </Dialog>
     );
 }
