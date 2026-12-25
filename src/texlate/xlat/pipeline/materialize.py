@@ -118,8 +118,6 @@ class _XlatMaterialize:
         ]
         return segment_key(c.content, c.kind, masked_snapshot=repr(ph_types))
 
-    _seg_key = seg_key
-
     def _cache_store(self, c: ChunkIn, zh: str) -> None:
         """段级缓存写入；过不了否决网的译文不入缓存——防毒化续跑。
 

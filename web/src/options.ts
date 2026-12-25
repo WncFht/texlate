@@ -1,6 +1,7 @@
 // options —— 任务选项共享常量，直接派生自 OpenAPI 生成枚举（api/client）。
 
 import {
+    API_DIALECTS as GENERATED_API_DIALECTS,
     ENGINE_NAMES,
     TARGET_LANGS as GENERATED_TARGET_LANGS,
 } from "./api/client";
@@ -11,13 +12,8 @@ export const TARGET_LANGS: string[] = [...GENERATED_TARGET_LANGS];
 /** 编译引擎选项（与 server ENGINE_NAMES 同源：auto / hjfy-pdflatex / xelatex） */
 export const ENGINES: string[] = [...ENGINE_NAMES];
 
-/** LLM 网关方言（server API_DIALECTS 同集）——auto=按端点 host 推导 */
-export const API_DIALECTS: string[] = [
-    "auto",
-    "openai",
-    "anthropic",
-    "responses",
-];
+/** LLM 网关方言（与 server API_DIALECTS 同源）——auto=按端点 host 推导 */
+export const API_DIALECTS: string[] = [...GENERATED_API_DIALECTS];
 
 /** 并发夹取 1..16 整数——Home 任务选项与 Settings 共用同一口径 */
 export const clampConcurrency = (v: number): number =>

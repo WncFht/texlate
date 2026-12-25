@@ -476,7 +476,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         cache=cast("Any", seg_cache),
         on_result=on_result,
     )
-    seg_cache.prewarm(pipe._seg_key(c) for c in inputs)  # noqa: SLF001
+    seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
 
     def _flush_now() -> None:
         counts = flush_chunk_updates(
@@ -517,7 +517,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 last_flush = time.monotonic()
         await run_task
         _flush_now()
-        doc_gloss = pipe._doc_glossary  # noqa: SLF001
+        doc_gloss = pipe.doc_glossary
         if doc_gloss:
             with contextlib.suppress(Exception):
                 state.save_maps(term_dict=doc_gloss)

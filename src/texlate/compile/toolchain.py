@@ -74,7 +74,11 @@ HJFY_PDFLATEX_SPEC: Final = ToolSpec(
     assets={
         ("Linux", "x86_64"): (
             "hjfy-pdflatex-v0.1.4-linux-x86_64.tar.gz",
-            "",
+            "380a6d9d807efb4b82103db8a69fae79009c95739d1cc48c28f01d82f860ad42",
+        ),
+        ("Linux", "aarch64"): (
+            "hjfy-pdflatex-v0.1.4-linux-aarch64.tar.gz",
+            "dee337b571ab21a674dab626d08f27fe37db03740db0d726dcafc90eeddc0428",
         ),
         ("Darwin", "arm64"): (
             "hjfy-pdflatex-v0.1.4-macos-arm64.tar.gz",
@@ -86,7 +90,7 @@ HJFY_PDFLATEX_SPEC: Final = ToolSpec(
         ),
     },
     url_template=(
-        "https://github.com/hjfy-tex/hjfy-pdflatex/releases/download/"
+        "https://github.com/nwind/hjfy-pdflatex/releases/download/"
         "v{version}/{filename}"
     ),
     env_override=ENV_HJFY_PDFLATEX_BIN,

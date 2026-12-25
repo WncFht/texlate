@@ -91,7 +91,7 @@ def _xlat(ctx) -> dict:
             return
         # term_dict 落盘（state.-/term_dict.json）——观测件不毁账。
         with contextlib.suppress(Exception):
-            pipe.state.save_maps(term_dict=pipe._doc_glossary)
+            pipe.state.save_maps(term_dict=pipe.doc_glossary)
 
     state_dir = ctx.asset_dir("state")
     staging = ctx.paper_dir() / ".zh-xlat"

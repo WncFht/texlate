@@ -344,3 +344,13 @@ def test_cli_to_server_import_allowlist() -> None:
     assert not violations, (
         "Forbidden cli -> server import(s):\n" + "\n".join(violations)
     )
+
+
+def test_pyproject_ty_exclude_is_empty() -> None:
+    """全仓 ``[tool.ty.src].exclude`` 永久清零，防类型检查回退。"""
+    import tomllib  # noqa: PLC0415
+
+    pyproject = SRC_ROOT.parent.parent / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    excluded = data.get("tool", {}).get("ty", {}).get("src", {}).get("exclude", [])
+    assert excluded == [], f"[tool.ty.src].exclude must stay empty, got: {excluded}"

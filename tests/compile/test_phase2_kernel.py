@@ -344,8 +344,21 @@ def test_toolchain_hjfy_env_override_and_refuses_unhashed_download(
     monkeypatch.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TEXLATE_NO_DOWNLOAD", "0")
     monkeypatch.setattr(toolchain, "find_tool", lambda _n: None)
+    # 生产 Linux 资产必须已钉 64 位 sha256 指向 nwind/hjfy-pdflatex
+    assert "github.com/nwind/hjfy-pdflatex/" in toolchain.HJFY_PDFLATEX_SPEC.url_template
+    sha256_hex_len = 64
+    for arch in ("x86_64", "aarch64"):
+        _, sha = toolchain.HJFY_PDFLATEX_SPEC.assets[("Linux", arch)]
+        assert len(sha) == sha256_hex_len
+
+    unhashed = toolchain.ToolSpec(
+        name="hjfy-pdflatex",
+        version="0.1.4",
+        assets={("Linux", "x86_64"): ("hjfy-pdflatex-v0.1.4-linux-x86_64.tar.gz", "")},
+        url_template=toolchain.HJFY_PDFLATEX_SPEC.url_template,
+    )
     with pytest.raises(RuntimeError, match="sha256"):
-        toolchain.install_tool(toolchain.HJFY_PDFLATEX_SPEC)
+        toolchain.install_tool(unhashed, system="Linux", machine="x86_64")
 
 
 def test_align_bdc_strict_tlxc_tag_and_thread_safety() -> None:
