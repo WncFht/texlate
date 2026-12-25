@@ -2,7 +2,6 @@ r"""修复规则共用纯工具函数（Clean-Slate ``compile/fixops/_helpers.py
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -188,16 +187,11 @@ def run_tool_in_wdir(
     exe = find_tool(cmd[0])
     if exe is None:
         return -1, "", False
-    env = child_env(os.environ)
-    env["openout_any"] = "p"
-    env["openin_any"] = "p"
-    r = run_process(
+    env = child_env()
+    rc, out, _sec, timed_out = run_process(
         [exe, *cmd[1:]],
         cwd=ctx.wdir,
         env=env,
         timeout=timeout,
     )
-    out = (r.stdout or b"").decode("utf-8", errors="replace") + (
-        r.stderr or b""
-    ).decode("utf-8", errors="replace")
-    return r.rc, out, r.timed_out
+    return (rc if rc is not None else -1), out, bool(timed_out)
