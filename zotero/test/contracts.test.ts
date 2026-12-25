@@ -1,10 +1,14 @@
 import { assert } from "chai";
 import {
   ApiError,
+  CancelledError,
+  DB_TO_URL_KIND,
   isActiveStatus,
+  isLocalHealth,
   isRetryableStatus,
   isTerminalStatus,
   NetworkError,
+  TASK_STATUSES,
   TimeoutError,
 } from "../src/contracts";
 
@@ -114,10 +118,37 @@ describe("contracts", function () {
       assert.isUndefined(e.payload);
     });
 
-    it("is an Error; NetworkError/TimeoutError carry their names", function () {
+    it("is an Error; NetworkError/TimeoutError/CancelledError carry their names", function () {
       assert.instanceOf(new ApiError(400, ""), Error);
       assert.strictEqual(new NetworkError("x").name, "NetworkError");
       assert.strictEqual(new TimeoutError("x").name, "TimeoutError");
+      assert.strictEqual(new CancelledError().name, "CancelledError");
+    });
+  });
+
+  describe("generated OpenAPI contracts", function () {
+    it("re-exports DB_TO_URL_KIND and TASK_STATUSES from enums.gen", function () {
+      assert.strictEqual(DB_TO_URL_KIND.zh_pdf, "zh.pdf");
+      assert.strictEqual(DB_TO_URL_KIND.src_html, "src.html");
+      assert.include(TASK_STATUSES, "needs_auth");
+    });
+
+    it("isLocalHealth discriminates LocalHealthResponse vs ServerHealthResponse", function () {
+      assert.isTrue(
+        isLocalHealth({
+          ok: true,
+          version: "1.0.0",
+          commit: "abc",
+          started_at: "2026-01-01T00:00:00Z",
+          data_dir: "/tmp/texlate",
+          compilers: {
+            babeldoc: false,
+            "hjfy-pdflatex": true,
+            xelatex: true,
+          },
+        }),
+      );
+      assert.isFalse(isLocalHealth({ ok: true, db: true, queue_depth: 0 }));
     });
   });
 });

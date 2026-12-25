@@ -1,5 +1,6 @@
 import { assert } from "chai";
-import { errText, fieldText, sleep } from "../src/utils/misc";
+import { CancelledError } from "../src/contracts";
+import { CancelSource, errText, fieldText, sleep } from "../src/utils/misc";
 
 /** getField-only item stub — fieldText must never touch anything else. */
 function item(fields: Record<string, unknown>): Zotero.Item {
@@ -64,5 +65,29 @@ describe("utils/misc", function () {
 
   it("sleep resolves via bare setTimeout (Zotero.setTimeout is absent)", async function () {
     await sleep(1);
+  });
+
+  it("CancelSource aborts sleep immediately and clears the timer", async function () {
+    const cancel = new CancelSource();
+    const t0 = Date.now();
+    const p = sleep(60_000, cancel.signal);
+    cancel.abort();
+    let caught: unknown;
+    try {
+      await p;
+    } catch (e) {
+      caught = e;
+    }
+    assert.instanceOf(caught, CancelledError);
+    assert.isBelow(Date.now() - t0, 1000);
+
+    // Pre-aborted signal rejects immediately as well.
+    let preCaught: unknown;
+    try {
+      await sleep(10, cancel.signal);
+    } catch (e) {
+      preCaught = e;
+    }
+    assert.instanceOf(preCaught, CancelledError);
   });
 });

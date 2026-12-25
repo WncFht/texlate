@@ -1,7 +1,7 @@
 import { assert } from "chai";
 import { config } from "../package.json";
 import type { TexlatePrefs } from "../src/contracts";
-import { loadPrefs } from "../src/modules/prefs";
+import { initPrefsPane, loadPrefs, panePrefs } from "../src/modules/prefs";
 
 /**
  * addon/prefs.js ⇆ prefs.ts prefsFrom fallback parity.
@@ -56,19 +56,123 @@ function loadPrefsBlank(): TexlatePrefs {
   }
 }
 
-describe("prefs defaults parity (addon/prefs.js vs prefs.ts fallbacks)", function () {
-  it("pref() keys match the TS fallback field set", async function () {
-    const jsDefaults = await readPrefsJs();
-    assert.sameMembers(Object.keys(jsDefaults), Object.keys(PREF_TO_FIELD));
+interface FakeEl {
+  value: string;
+  checked: boolean;
+  disabled: boolean;
+  textContent: string;
+  listeners: Record<string, Array<() => void>>;
+  addEventListener(ev: string, fn: () => void): void;
+  click(): void;
+}
+
+function makeFakeDoc(opts: { closed?: boolean } = {}) {
+  const els = new Map<string, FakeEl>();
+  const make = (id: string, init: Partial<FakeEl> = {}): FakeEl => {
+    const el: FakeEl = {
+      value: "",
+      checked: false,
+      disabled: false,
+      textContent: "",
+      listeners: {},
+      addEventListener(ev, fn) {
+        (this.listeners[ev] ??= []).push(fn);
+      },
+      click() {
+        for (const fn of this.listeners.click ?? []) fn();
+      },
+      ...init,
+    };
+    els.set(id, el);
+    return el;
+  };
+  const win = { closed: opts.closed ?? false };
+  const doc = {
+    defaultView: win,
+    getElementById: (id: string) => els.get(id) ?? null,
+  } as unknown as Document;
+  return { doc, win, els, make };
+}
+
+describe("prefs", function () {
+  describe("defaults parity (addon/prefs.js vs prefs.ts fallbacks)", function () {
+    it("pref() keys match the TS fallback field set", async function () {
+      const jsDefaults = await readPrefsJs();
+      assert.sameMembers(Object.keys(jsDefaults), Object.keys(PREF_TO_FIELD));
+    });
+
+    it("every pref() literal equals its TS fallback", async function () {
+      const jsDefaults = await readPrefsJs();
+      const tsDefaults = loadPrefsBlank();
+      for (const [key, value] of Object.entries(jsDefaults)) {
+        const project = PREF_TO_FIELD[key];
+        if (!project) assert.fail(`unmapped pref key "${key}"`);
+        assert.strictEqual(project(tsDefaults), value, key);
+      }
+    });
   });
 
-  it("every pref() literal equals its TS fallback", async function () {
-    const jsDefaults = await readPrefsJs();
-    const tsDefaults = loadPrefsBlank();
-    for (const [key, value] of Object.entries(jsDefaults)) {
-      const project = PREF_TO_FIELD[key];
-      if (!project) assert.fail(`unmapped pref key "${key}"`);
-      assert.strictEqual(project(tsDefaults), value, key);
-    }
+  describe("pane regressions", function () {
+    it("panePrefs preserves bootstrapDataDir from Zotero.Prefs", function () {
+      const prefs = Zotero.Prefs as unknown as { get: unknown };
+      const origGet = prefs.get;
+      prefs.get = (k: string) =>
+        k.endsWith(".bootstrapDataDir") ? "/tmp/custom-data-dir" : undefined;
+      try {
+        const { doc, make } = makeFakeDoc();
+        make("texlate-serverUrl", { value: "http://127.0.0.1:9999/" });
+        const out = panePrefs(doc);
+        assert.strictEqual(out.serverUrl, "http://127.0.0.1:9999");
+        assert.strictEqual(out.bootstrapDataDir, "/tmp/custom-data-dir");
+      } finally {
+        prefs.get = origGet;
+      }
+    });
+
+    it("initPrefsPane locks all 3 buttons while async check is in flight and guards closed doc", async function () {
+      const z = Zotero as unknown as {
+        HTTP?: { request: unknown };
+      };
+      const origHttp = z.HTTP;
+      let resolveReq!: (v: unknown) => void;
+      let reqCount = 0;
+      z.HTTP = {
+        request: () => {
+          reqCount += 1;
+          return new Promise((r) => {
+            resolveReq = r;
+          });
+        },
+      };
+      try {
+        const { doc, win, make } = makeFakeDoc();
+        const checkBtn = make("texlate-check");
+        const endpointBtn = make("texlate-check-endpoint");
+        const startBtn = make("texlate-start");
+        const status = make("texlate-health-status");
+        initPrefsPane(doc);
+
+        checkBtn.click();
+        // Second click while busy must be ignored.
+        endpointBtn.click();
+        assert.strictEqual(reqCount, 1);
+        assert.isTrue(checkBtn.disabled);
+        assert.isTrue(endpointBtn.disabled);
+        assert.isTrue(startBtn.disabled);
+
+        // Simulate user closing the preferences window before the request settles.
+        win.closed = true;
+        const beforeCloseText = status.textContent;
+        resolveReq({
+          status: 200,
+          responseText: JSON.stringify({ ok: true, db: true }),
+        });
+        await new Promise((r) => setTimeout(r, 10));
+        // Closed-doc guard prevents post-close DOM mutation.
+        assert.strictEqual(status.textContent, beforeCloseText);
+      } finally {
+        z.HTTP = origHttp;
+      }
+    });
   });
 });

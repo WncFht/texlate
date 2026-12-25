@@ -19,11 +19,14 @@
   "license": "Apache-2.0",
   "scripts": {
     "start": "zotero-plugin serve",
-    "build": "zotero-plugin build && tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p test/tsconfig.json --noEmit",
+    "build": "zotero-plugin build && npm run typecheck",
+    "lint": "eslint .",
     "lint:check": "prettier --check . && eslint .",
     "lint:fix": "prettier --write . && eslint . --fix",
     "release": "zotero-plugin release",
-    "test": "zotero-plugin test",
+    "test": "npm run typecheck && node test/run-unit.mjs",
+    "test:zotero": "zotero-plugin test",
     "update-deps": "npm update --save"
   },
   "dependencies": {
@@ -31,7 +34,7 @@
   },
   "devDependencies": {
     "@types/chai": "^5.2.3",
-    "@types/mocha": "^10.0.10",
+    "@types/mocha": "^11.7.5",
     "@types/node": "^26.6.3",
     "@zotero-plugin/eslint-config": "^0.6.7",
     "chai": "^6.2.1",

@@ -1,12 +1,14 @@
 import { assert } from "chai";
 import {
   ApiError,
+  CancelledError,
   NetworkError,
   TimeoutError,
   type TaskSnapshot,
   type TexlateClient,
 } from "../src/contracts";
 import { phaseKey, pollTask } from "../src/modules/poller";
+import { CancelSource } from "../src/utils/misc";
 
 function snap(status: string, stage?: string): TaskSnapshot {
   return {
@@ -129,5 +131,21 @@ describe("poller", function () {
     // Unknown/absent stage falls back to the status name.
     assert.equal(phaseKey(snap("translating", "bogus-stage")), "translating");
     assert.equal(phaseKey(snap("translating")), "translating");
+  });
+
+  it("stops immediately with CancelledError when signal aborts during sleep", async function () {
+    const cancel = new CancelSource();
+    const { client, calls } = fakeClient([snap("translating")]);
+    const started = Date.now();
+    const p = pollTask(client, "t_test", {
+      intervalMs: 60_000,
+      timeoutMs: 10_800_000,
+      signal: cancel.signal,
+    });
+    setTimeout(() => cancel.abort(), 10);
+    const err = await rejection(p);
+    assert.instanceOf(err, CancelledError);
+    assert.equal(calls(), 1);
+    assert.isBelow(Date.now() - started, 1000);
   });
 });

@@ -72,5 +72,15 @@ describe("attach marks", function () {
         "tail\ntexlate: t_new4\n",
       );
     });
+
+    it("preserves unrelated user `texlate:` Extra notes instead of clobbering them", async function () {
+      const it_ = item({ extra: "texlate: my personal reading note\nPMID: 7" });
+      await setTexlateMark(it_, "t_new5");
+      assert.strictEqual(
+        it_.getField("extra" as _ZoteroTypes.Item.ItemField),
+        "texlate: my personal reading note\nPMID: 7\ntexlate: t_new5",
+      );
+      assert.strictEqual(getTexlateMark(it_), "t_new5");
+    });
   });
 });
