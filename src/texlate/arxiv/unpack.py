@@ -36,6 +36,7 @@ from typing import Final
 
 from texlate.arxiv._texutil import TEX_EXT
 from texlate.arxiv.sniff import BlobKind, SniffResult
+from texlate.core.fs import atomic_write, safe_rel, safe_resolve
 
 #: 资源上限（docs/spec/arxiv-source.md）
 MAX_MEMBERS: Final = 20_000
@@ -130,16 +131,13 @@ def _norm_member(name: str) -> str | None:
     剥离 ``./`` 与空段；拒绝控制字符（含 NUL）、代理区（非 UTF-8 原名）、
     绝对路径（``/`` 或 ``C:`` 盘符）、``..``。
     """
-    if _CTRL_RE.search(name) or _SURROGATE_RE.search(name):
+    if _CTRL_RE.search(name) or _SURROGATE_RE.search(name) or _DRIVE_RE.match(name):
         return None
-    if name.startswith("/") or _DRIVE_RE.match(name):
+    rel = safe_rel(name)
+    if rel is None:
         return None
-    parts = [p for p in name.split("/") if p not in ("", ".")]
-    if not parts:
-        return ""
-    if any(p == ".." for p in parts):
-        return None
-    return "/".join(parts)
+    parts = [p for p in rel.parts if p not in ("", ".")]
+    return "/".join(parts) if parts else ""
 
 
 def _in_tree(rel: str) -> bool:
@@ -211,9 +209,8 @@ def _dir_clash(res: UnpackResult, rel: str, target: Path) -> bool:
 def _member_loc(dest_res: Path, rel: str) -> Path:
     """成员的物理落点：父级 resolve（可穿 kept symlink 祖先）+ 末段名。"""
     p = dest_res / rel
-    try:
-        parent = p.parent.resolve()
-    except (RuntimeError, OSError):
+    parent = safe_resolve(p.parent)
+    if parent is None:
         # 自环/环链 symlink 祖先（POSIX RuntimeError、win32 ACCESS_DENIED
         # 等 OSError）——无法解析时按未解析路径当独立落点
         parent = p.parent.absolute()
@@ -594,10 +591,10 @@ def unpack_sniffed(s: SniffResult, dest: Path, *, stem_hint: str) -> UnpackResul
 def write_manifest(res: UnpackResult, out_dir: Path) -> None:
     """写 ``files.txt`` 与 ``mtree.txt``（TSV：path size sha256 kind [-> target][stub]）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "files.txt").write_text(
+    atomic_write(
+        out_dir / "files.txt",
         "\n".join(res.files) + ("\n" if res.files else ""),
-        encoding="utf-8",
-        newline="",
+        mode=None,
     )
     lines = []
     for m in sorted(res.members, key=lambda m: m.path):
@@ -607,8 +604,8 @@ def write_manifest(res: UnpackResult, out_dir: Path) -> None:
         if m.stub:
             line += "\tstub"
         lines.append(line)
-    (out_dir / "mtree.txt").write_text(
+    atomic_write(
+        out_dir / "mtree.txt",
         "\n".join(lines) + ("\n" if lines else ""),
-        encoding="utf-8",
-        newline="",
+        mode=None,
     )

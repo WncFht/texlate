@@ -28,7 +28,7 @@ from typing import Final
 from texlate.arxiv._texutil import TEX_EXT, strip_comments
 from texlate.arxiv.sniff import check_pdf_wrapper
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import safe_rel  # noqa: F401 -- 保持 locate.safe_rel 导出面
+from texlate.core.fs import safe_rel
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     CMD_BOUNDARY,
@@ -199,12 +199,13 @@ def _norm_arg(arg: str) -> str | None:
     if not arg:
         return None
     arg = arg.replace("\\", "/")
-    if arg.startswith(("/", "~")) or re.match(r"^[A-Za-z]:", arg):
+    if arg.startswith("~") or re.match(r"^[A-Za-z]:", arg):
         return None
-    parts = [p for p in arg.split("/") if p not in ("", ".")]
-    if not parts or any(p == ".." for p in parts):
+    rel = safe_rel(arg)
+    if rel is None:
         return None
-    return "/".join(parts)
+    parts = [p for p in rel.parts if p not in ("", ".")]
+    return "/".join(parts) if parts else None
 
 
 def _parent_dir(rel: str) -> str:
