@@ -13,7 +13,7 @@ import type {
     AlignmentRegion,
     Pos,
     RegionCoord,
-} from "../../api/types";
+} from "../../api/client";
 
 export type { Alignment, AlignmentPair, AlignmentRegion, Pos, RegionCoord };
 
