@@ -13,9 +13,10 @@ import shutil
 import zipfile
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.inject import (
+from texlate.compile.engine import (
     InjectRejectError,
-    prepare_chinese,
+    engine_for,
+    prepare_build,
 )
 from texlate.compile.judge import (
     paired_slot_diff,
@@ -153,6 +154,7 @@ class _CompileSplice:
         rows = self._on_loop(self._all_chunks, ctx)
         trans = self._env_judge_filter(ctx, _delivered_map(rows), rows)
         marks_on = _seq_marks_on(ctx.options())
+        mark_style = engine_for(ctx.engine_name or "hjfy-pdflatex").mark_style
         # moving-arg 全量放行（废 .tex 面 RX 闸）：hyperref 常经 .cls/.sty 传递
         # 加载，.tex 扫描必漏检——漏检时同 MCID 被 .toc 重放成双 BDC，命中又
         # 误杀全部标题/图题锚。实证注入仅换 pdfstring 期 hyperref
@@ -177,6 +179,7 @@ class _CompileSplice:
                 by_int,
                 mark_seq0=cur0 if marks_on else None,
                 mark_moving=marks_on,
+                mark_style=mark_style,
             )
             if marks_on and (issues := seq_mark_issues(out)):
                 self._log(ctx, f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
@@ -194,7 +197,12 @@ class _CompileSplice:
         self._abort_if_cancelled(ctx)  # 清扫臂烧 BYOK token——先核取消再烧
         self._resid_sweep(ctx)
         try:
-            info = prepare_chinese(ctx.zh_dir, ctx.main_rel)
+            info = prepare_build(
+                ctx.zh_dir,
+                ctx.main_rel,
+                ctx.engine_name or "hjfy-pdflatex",
+                expect_cjk=bool(trans),
+            )
         except InjectRejectError:
             # F3 降级交付：译文已 splice——zh-src.zip 先落盘，再由
             # run() 归 partial+reject_at=inject（不落 .splice-done，

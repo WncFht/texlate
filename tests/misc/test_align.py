@@ -19,8 +19,8 @@ from pypdf.generic import (
     TextStringObject,
 )
 
-from texlate import align
-from texlate.align import build_alignment, extract_landmarks
+from texlate.compile.align import build_alignment, extract_landmarks
+from texlate.compile.align import landmarks as align
 
 if TYPE_CHECKING:
     from pathlib import Path

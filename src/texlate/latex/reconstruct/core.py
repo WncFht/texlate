@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from texlate.core.nets import needs_seam_space
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,
@@ -33,6 +34,7 @@ from texlate.latex.reconstruct.mark import (
     _MARK_SOUL_CS,
     _PH_EDGE_HEAD_RX,
     _PH_EDGE_TAIL_RX,
+    AnchorStyle,
     _in_align_preamble,
     _open_cs,
     _piece_site_map,
@@ -56,7 +58,7 @@ class _Expander:
     查无实体的 token 记 ``dangling``（``ph_reserved`` 豁免）。
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 -- 展开器配置旋钮集中声明
         self,
         res: ScanResult,
         trans_map: dict[str, str],
@@ -64,6 +66,8 @@ class _Expander:
         glue_latin: bool,
         mark_seq0: int | None = None,
         mark_moving: bool = False,
+        mark_style: AnchorStyle = "xdvipdfmx",
+        record_spans: bool = False,
     ) -> None:
         self.res = res
         self.trans = trans_map
@@ -77,6 +81,9 @@ class _Expander:
             else None
         )
         self.mark_moving = mark_moving
+        self.mark_style: AnchorStyle = mark_style
+        self.record_spans = record_spans
+        self._chunk_spans: dict[int, tuple[int, int]] = {}
         # piece 级 site 上下文（顶层 expand_body 前由 reconstruct 逐 piece 写入）
         self._site_cs: frozenset[str] = frozenset()
         self._site_prev = ""
@@ -96,19 +103,18 @@ class _Expander:
         }
 
     def expand(self, token: str) -> str:  # token 形如 [[X_n]]
-        """单 token → 展开体（memo 命中直返）。
+        """单 token → 展开体（memo 命中直返）。"""
+        text, _spans = self._expand_tracked(token)
+        return text
 
-        注锚开启时停用 memo：嵌套 ``[[CHUNK_n]]`` 的注锚判定吃
-        ``_ctx_chain`` 站点语境——memo 会把首站判定冻结进缓存体，
-        同 token 第二引用点不再重估（锚随首站语境错放/丢失）。
-        ``active`` 环检不受影响；ph 图引用低重展开实测廉价。
-        """
-        memoize = self.mark is None
+    def _expand_tracked(self, token: str) -> tuple[str, dict[int, tuple[int, int]]]:
+        """单 token 展开并返回相对返回文本的 chunk span 映射。"""
+        memoize = self.mark is None and not self.record_spans
         memo = self.memo
         if memoize and token in memo:
-            return memo[token]
+            return memo[token], {}
         if token in self.active:
-            return token  # 译文侧自指/互指环（ph_map 构造上无环）→ 留字面
+            return token, {}  # 译文侧自指/互指环（ph_map 构造上无环）→ 留字面
         self.active.add(token)
         body = self.trans.get(token)
         if body is None:
@@ -122,11 +128,13 @@ class _Expander:
                 if token not in self.res.ph_reserved:
                     self.dangling.add(token)
                 body = token
-        expanded = self.expand_body(body, fold_par=token in self.short_arg)
+        expanded, spans = self.expand_body_tracked(
+            body, fold_par=token in self.short_arg
+        )
         if memoize:
             memo[token] = expanded
         self.active.discard(token)
-        return expanded
+        return expanded, spans
 
     def set_site(self, cs: frozenset[str], prev: str, nxt: str) -> None:
         """Piece 级 site 上下文写入——``reconstruct`` 逐顶层 piece 调用。"""
@@ -215,16 +223,15 @@ class _Expander:
         return body
 
     def expand_body(self, body: str, *, fold_par: bool = False) -> str:
-        r"""字面+ph 交错体展开——token 递归展开后过接缝守卫。
+        r"""字面+ph 交错体展开——token 递归展开后过接缝守卫。"""
+        text, _spans = self.expand_body_tracked(body, fold_par=fold_par)
+        return text
 
-        ``fold_par`` 折叠域 = 本层字面段 + 字面↔ph 接缝；嵌套 ph 展开体
-        **内部**的 ``\\n\\n`` 不动——受保环境体的真段落界不属短参 arg 上
-        下文（S3）。接缝处理一律剥字面侧（foldable 面），ph 体只读：
-        字面尾 ``\\n`` + ph 头 ``\\n`` → 字面退一格；ph 尾 ``\\n`` +
-        字面头 ``\\n`` → 字面退一格。ph↔ph 直邻接缝不处理（双侧皆不可
-        折叠面，存残留记档）。
-        """
+    def expand_body_tracked(  # noqa: C901, PLR0915 -- 展平+注锚+span 累加一体化单流
+        self, body: str, *, fold_par: bool = False
+    ) -> tuple[str, dict[int, tuple[int, int]]]:
         segs: list[str] = []
+        seg_spans: list[dict[int, tuple[int, int]]] = []
         prev_ph = False  # segs[-1] 是否 ph 展开体（ph↔ph 接缝无字面侧可剥）
 
         def push_literal(seg: str) -> None:
@@ -234,12 +241,11 @@ class _Expander:
                 if seg.startswith("\n") and segs and segs[-1].endswith("\n"):
                     seg = seg[1:]
             segs.append(seg)
+            seg_spans.append({})
             prev_ph = False
 
         def push_ph(tok: str, mstart: int, mend: int) -> None:
             nonlocal prev_ph
-            # 本引用点上下文：本层字面邻居优先，空缘回落外层已解析邻居
-            # （顶层空链 → piece site 三元组）
             pre, post = body[:mstart], body[mend:]
             outer = (
                 self._ctx_chain[-1]
@@ -251,7 +257,7 @@ class _Expander:
             head = post if post.strip() else outer[2]
             self._ctx_chain.append((site_cs, tail, head))
             try:
-                exp = self.expand(tok)
+                exp, child_spans = self._expand_tracked(tok)
             finally:
                 self._ctx_chain.pop()
             if (
@@ -265,12 +271,30 @@ class _Expander:
             mark_hit = self._mark_seq(tok, site_cs, tail, head)
             if mark_hit is not None and exp != tok:
                 seq, arg_zone = mark_hit
-                # 前缘判据取已发出字面尾——倒扫 segs 首个非空段 (相邻 token
-                # 间空字面段/纯空白会占末位); 空缘回落 piece site 源文近似。
-                # ``pre`` 是源侧 ph-token 注释体不可用。
                 prev_out = next((s for s in reversed(segs) if s.strip()), tail)
-                exp = _wrap_seq_mark(exp, seq, prev_out, arg_zone=arg_zone)
+                wrapped = _wrap_seq_mark(
+                    exp,
+                    seq,
+                    prev_out,
+                    arg_zone=arg_zone,
+                    mark_style=self.mark_style,
+                )
+                if self.record_spans and child_spans and wrapped != exp:
+                    shift = wrapped.find(exp)
+                    if shift > 0:
+                        child_spans = {
+                            k: (s + shift, e + shift)
+                            for k, (s, e) in child_spans.items()
+                        }
+                exp = wrapped
+            if self.record_spans:
+                cm = CHUNK_RX.fullmatch(tok)
+                if cm is not None:
+                    cid = int(cm.group(1))
+                    if 0 <= cid < len(self.res.chunks) and exp:
+                        child_spans = {**child_spans, cid: (0, len(exp))}
             segs.append(exp)
+            seg_spans.append(child_spans if self.record_spans else {})
             prev_ph = True
 
         pos = 0
@@ -279,26 +303,77 @@ class _Expander:
             push_ph(mm.group(0), mm.start(), mm.end())
             pos = mm.end()
         push_literal(body[pos:])
-        return seg_join(segs) if self.glue_latin else "".join(segs)
+        if not self.record_spans:
+            return (seg_join(segs) if self.glue_latin else "".join(segs)), {}
+        return _join_with_spans(segs, seg_spans, glue_latin=self.glue_latin)
 
 
-def reconstruct(
+def _join_with_spans(
+    segs: list[str],
+    seg_spans: list[dict[int, tuple[int, int]]],
+    *,
+    glue_latin: bool,
+) -> tuple[str, dict[int, tuple[int, int]]]:
+    """与 ``seg_join`` / ``"".join`` 逐字节等价拼接，同时精确累加 chunk 偏移。"""
+    out_parts: list[str] = []
+    merged: dict[int, tuple[int, int]] = {}
+    offset = 0
+    for seg, sp in zip(segs, seg_spans, strict=True):
+        if glue_latin and out_parts and seg and needs_seam_space(out_parts[-1], seg):
+            out_parts.append(" ")
+            offset += 1
+        if sp:
+            for cid, (s, e) in sp.items():
+                merged.setdefault(cid, (offset + s, offset + e))
+        if seg:
+            out_parts.append(seg)
+            offset += len(seg)
+    return "".join(out_parts), merged
+
+
+def _realign_spans(
+    raw: str,
+    final: str,
+    spans: dict[int, tuple[int, int]],
+) -> dict[int, tuple[int, int]]:
+    """后处理微改（``cjk_glue_fix`` 等）后按原 span 邻域微调对齐到 ``final``。"""
+    if raw == final or not spans:
+        return spans
+    aligned: dict[int, tuple[int, int]] = {}
+    delta = 0
+    for cid, (s, e) in sorted(spans.items(), key=lambda kv: kv[1][0]):
+        orig = raw[s:e]
+        if not orig:
+            continue
+        post = dblbrace_arg_fix(cjk_punct_close_guard(cjk_glue_fix(orig)))
+        lo = max(0, s + delta - 64)
+        hi = min(len(final), e + delta + 64 + max(0, len(post) - len(orig)))
+        hit = final.find(post, lo, hi)
+        matched_len = len(post)
+        if hit < 0 and post != orig:
+            hit = final.find(orig, lo, hi)
+            matched_len = len(orig)
+        if hit >= 0:
+            aligned[cid] = (hit, hit + matched_len)
+            delta = (hit + matched_len) - e
+        else:
+            ns = min(max(0, s + delta), len(final))
+            ne = min(max(ns, e + delta), len(final))
+            aligned[cid] = (ns, ne)
+    return aligned
+
+
+def reconstruct_with_spans(
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
-) -> str:
-    r"""按 pieces splice + 占位符 DAG 递归展开（docs/spec/latex-pipeline.md 伪码原样）。
+    mark_style: AnchorStyle = "xdvipdfmx",
+) -> tuple[str, dict[int, tuple[int, int]]]:
+    """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
 
-    ``translations``：``{chunk_id: 译文}``；None → identity 重建（回落
-    ``chunks[idx].content`` 原文，字节等价）。``mark_seq0`` 给本文件 seq
-    基址——非 None 即注锚：``[[CHUNK_n]]`` 引用点按安全谓词包
-    ``/TLXC <</MCID 50000+seq>> BDC`` marked-content 锚（seq = mark_seq0
-    + chunk 下标）；identity 面同样可注（en.pdf 源侧锚——glue/cjk 修正
-    仍随译文缺席而关，产物 = 原文 + 纯锚）。``mark_moving`` 由调用方
-    证明无 ``\\tableofcontents``/``\\listof*``/hyperref 后放行
-    moving-arg chunk。
+    ``repair/attr.py`` 直接消费本入口做零重扫归因，不再偷导私有 ``_Expander``。
     """
     glue_latin = translations is not None
     marking = mark_seq0 is not None
@@ -308,8 +383,62 @@ def reconstruct(
         glue_latin=glue_latin,
         mark_seq0=mark_seq0 if marking else None,
         mark_moving=mark_moving,
+        mark_style=mark_style,
+        record_spans=True,
     )
-    # LITERAL 段也可能内嵌 ph（短 run / MINED_ONLY run 发渲染文本）——全段展开。
+    out: list[str] = []
+    out_spans: list[dict[int, tuple[int, int]]] = []
+    if marking:
+        sites = _piece_site_map(res)
+        for i, p in enumerate(res.pieces):
+            ex.set_site(
+                sites.get(p.span.start, frozenset()),
+                res.pieces[i - 1].text[-64:] if i else "",
+                res.pieces[i + 1].text[:64] if i + 1 < len(res.pieces) else "",
+            )
+            txt, sp = ex.expand_body_tracked(p.text)
+            out.append(txt)
+            out_spans.append(sp)
+    else:
+        for p in res.pieces:
+            txt, sp = ex.expand_body_tracked(p.text)
+            out.append(txt)
+            out_spans.append(sp)
+    raw, spans = _join_with_spans(out, out_spans, glue_latin=glue_latin)
+    if ex.dangling:
+        log.warning(
+            "splice unresolved placeholders left literal: %d kinds (e.g. %s)",
+            len(ex.dangling),
+            ", ".join(sorted(ex.dangling)[:8]),
+        )
+    result = raw
+    if translations:
+        result = cjk_glue_fix(result)
+        result = cjk_punct_close_guard(result)
+        result = dblbrace_arg_fix(result)
+        spans = _realign_spans(raw, result, spans)
+    return result, spans
+
+
+def reconstruct(
+    res: ScanResult,
+    translations: dict[int, str] | None = None,
+    *,
+    mark_seq0: int | None = None,
+    mark_moving: bool = False,
+    mark_style: AnchorStyle = "xdvipdfmx",
+) -> str:
+    r"""按 pieces splice + 占位符 DAG 递归展开（docs/spec/latex-pipeline.md 伪码原样）。"""
+    glue_latin = translations is not None
+    marking = mark_seq0 is not None
+    ex = _Expander(
+        res,
+        translation_tokens(res, translations),
+        glue_latin=glue_latin,
+        mark_seq0=mark_seq0 if marking else None,
+        mark_moving=mark_moving,
+        mark_style=mark_style,
+    )
     if marking:
         sites = _piece_site_map(res)
         out = []

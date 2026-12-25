@@ -41,9 +41,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.cjkmap import embed_cjk_mappings
-from texlate.compile.fixloop.engine import (
-    Ruleset,
+from texlate.compile.fixloop import (
+    LlmHook,
     fixloop,
     precheck_pass,
 )
@@ -62,21 +61,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
     from texlate.compile.engine import CompRes, Engine
-    from texlate.compile.fixloop.engine import LlmHook
     from texlate.compile.judge import Verdict
 
 log = logging.getLogger(__name__)
 
 VERDICT_RANK = {"clean": 3, "partial": 2, "fail": 1, "reject": 0}
 
-#: 环境开关名（``ENV_NO_FIXLOOP``/``ENV_FIXLOOP_LLM``）本体注册在
-#: ``textutil.osutil``——本模块同名回引保 ``repair.ENV_*`` 钉点面
+
+def _noop_embed_cjk(_pdf: Path) -> int:
+    """Clean-Slate stub: ``hjfy-pdflatex`` / ``xelatex`` 原生写 ToUnicode。"""
+    return 0
 
 
 def embed_tounicode_quiet(
     pdf: Path,
     *,
-    embed_fn: Callable[[Path], int] = embed_cjk_mappings,
+    embed_fn: Callable[[Path], int] = _noop_embed_cjk,
     on_error: Callable[[Exception], None] | None = None,
 ) -> int:
     """``embed_cjk_mappings`` best-effort 壳：后处理崩不拖管线，返注入字体数。
@@ -189,31 +189,27 @@ def run_fixloop(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
     *,
     engine_name: str,
     main_rel: str | None = None,
+    src_dir: Path | None = None,
     llm_hook: LlmHook | None = None,
     compile_timeout: float | None = None,
     should_cancel: Callable[[], bool] | None = None,
     **kw: Any,  # noqa: ANN401 -- fixloop 开关面透传，键集由 fixloop 签名定
 ) -> tuple[dict[str, Any], CompRes | None]:
-    """``ResProxy`` 包装 + ``fixloop()`` 调用 + 末次 ``CompRes`` 取回。
-
-    ``main_rel`` 透传 fixloop 的指定主档——调用方已知正确主档时必须
-    显式给（译后树语种重排会让 ``find_main_tex`` 误选 standalone
-    英文档，ds209diag #191）；None 走内部双档探测。``**kw`` 透传其余
-    开关面（``ruleset``/``corpus_id``/``cond``/``case_sink``/``on_round``
-    等，worker 臂使用）。异常不吞——两臂各自决定兜底形态（e2e 产
-    error dict、worker 记日志返回原 res）。``should_cancel`` 双落：
-    ``fixloop`` 轮顶轮询 + ``ResProxy.compile`` 注入引擎进程级杀树。
-    """
+    """``ResProxy`` 包装 + ``fixloop()`` 调用 + 末次 ``CompRes`` 取回。"""
+    _ = engine_name
     proxy = ResProxy(engine, should_cancel)
+    call_kw = dict(kw)
+    call_kw.pop("ruleset", None)
+    if compile_timeout is not None:
+        call_kw["compile_timeout"] = compile_timeout
     cell = fixloop(
         work,
         proxy,
-        engine_name=engine_name,
         main_rel=main_rel,
+        src_dir=src_dir,
         llm_hook=llm_hook,
-        compile_timeout=compile_timeout,
         should_cancel=should_cancel,
-        **kw,
+        **call_kw,
     )
     return cell, proxy.last
 
@@ -224,41 +220,16 @@ def run_precheck(
     *,
     engine_name: str,
     main_rel: str | None = None,
+    src_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """``precheck_pass`` 委托——编译链前的静态预检（两臂共享件）。
-
-    fixloop precheck 相独立跑一轮：scan_install 装缺件 / tar_blob_extract
-    解嵌套 tar / build_directive_harvest 收割构建 flag——全增量件不碰
-    .tex 源，对 logfix resplice 安全。缺包类失败在 logfix 归因前就消掉
-    （``t_f74894ebc691aaf4`` algpseudocodex 实证：missing_file 进 logfix
-    兜底只会把块拖去重译/回退）。``main_rel`` 同 ``run_fixloop``——
-    调用方持有正确主档时透传（subfile_docclass_strip 等 precheck 规则
-    以 ctx 主档判豁免，译后树自动探测会误选）。无编译发生，不需
-    ``ResProxy``；异常不吞——同 ``run_fixloop`` 契约，两臂各自决定兜底形态。
-    """
-    return precheck_pass(
-        work, engine, engine_name=engine_name, main_rel=main_rel
-    )
+    """``precheck_pass`` 委托——编译链前的静态预检（两臂共享件）。"""
+    _ = engine_name
+    return precheck_pass(work, engine, main_rel=main_rel, src_dir=src_dir)
 
 
-def ruleset_with_baseline(baseline: Path) -> Ruleset:
-    """加载默认 ruleset 并把 ``baseline`` 注入 baseline 消费型 transform 的 params。
-
-    ``baseline_dir`` 是运行时路径（任务级 pristine base 树——worker 传
-    ``ctx.base_dir``，e2e/bench 传 ``baseline_snapshot`` 的译前快照），
-    ``_substitute`` 只展开 ``{payload}`` 模板，故按 transform 名直接
-    改写加载后的规则 raw dict。规则行未落地时为空转 no-op。
-    """
-    rs = Ruleset.load(tolerant=True)
-    for rule in rs.rules:
-        act = rule.raw.get("action") or {}
-        if act.get("kind") == "builtin_transform" and act.get("function") in {
-            "primitive_clobber_rename",
-            "restore_support_from_src",
-            "slot_arg_revert",
-        }:
-            act.setdefault("params", {})["baseline_dir"] = str(baseline)
-    return rs
+def ruleset_with_baseline(baseline: Path) -> Path:
+    """Clean-Slate 兼容：直接返回 ``baseline`` 路径供 ``src_dir`` 透传。"""
+    return baseline
 
 
 @dataclass(slots=True)
@@ -305,7 +276,7 @@ def cross_engine_retry(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
     routed = reject_route == "xelatex"
     if (
         not (dropped or routed)
-        or engine_name != "tectonic"
+        or engine_name != "hjfy-pdflatex"
         or "xelatex" not in route_engines
     ):
         return None
@@ -322,7 +293,7 @@ def cross_engine_retry(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
     )
     xv = judge(xres, expect_cjk=expect_cjk, log_text=log_text_of(xres))
     why = (
-        f"engine_flags {dropped} tectonic 不支持"
+        f"engine_flags {dropped} {engine_name} 不支持"
         if dropped
         else f"fixloop route {reject_route}"
     )

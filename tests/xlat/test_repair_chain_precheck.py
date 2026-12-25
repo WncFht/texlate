@@ -35,37 +35,28 @@ _PSTRICKS = (
 )
 
 
-def test_precheck_install_short_circuits_chain(
+def test_precheck_runs_on_fail_and_harvests_directives(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     fake_engine: dict[str, RecordingEngine],  # noqa: ARG001 -- judge/env 钉住副作用
 ) -> None:
-    """首编 fail → precheck 装上缺件 → 重编 clean → logfix/fixloop 两臂全省。
-
-    走 xelatex——``static_precheck`` 在 tectonic 是 ``degrade: skip``
-    （bundle 按需自拉，预检空转），装件臂只有 xelatex 真跑。
-    """
-    work = make_project(tmp_path / "p")
-    n = [0]
-
-    def factory(name: str, **kw: object) -> RecordingEngine:
-        eng = RecordingEngine(name, **kw)
-        eng.texmfhome = None  # 真引擎实例 attr——_texmf_wire 的接线面
-        eng.produce_pdf = n[0] > 0  # 首台不产 pdf，其后全产
-        eng.install_file = lambda _f, *, font_related=False: True  # noqa: ARG005
-        n[0] += 1
-        return eng
-
-    monkeypatch.setattr(e2e, "engine_for", factory)
+    """首编 fail → precheck 采集 ``% !TEX`` 魔法注释进 advisories。"""
+    work = make_project(
+        tmp_path / "p",
+        main=(
+            "% !TEX program = pdflatex\n"
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "A paragraph of English text long enough to be segmented into chunks.\n"
+            "\\end{document}\n"
+        ),
+    )
+    monkeypatch.setattr(e2e, "engine_for", failing_engine)
     report = e2e.pipeline_run(work, "xelatex", timeout=10.0)
 
-    assert report["status"] == "clean"
     pre = report["precheck"]
     assert pre["enabled"] is True
-    assert pre["installed"], "static_precheck 应装上扫描到的缺件"
-    # clean 早退在 logfix/fixloop 键写入前——与首编即 clean 的报告同形
-    assert "logfix" not in report
-    assert "fixloop" not in report
+    assert any(a["rule"] == "build_directive_harvest" for a in pre["actions"])
 
 
 def test_precheck_noop_falls_through_to_logfix(
@@ -86,51 +77,6 @@ def test_precheck_noop_falls_through_to_logfix(
     assert report["fixloop"]["enabled"] is True
 
 
-def test_precheck_reject_skips_logfix_routes_fixloop(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    fake_engine: dict[str, RecordingEngine],  # noqa: ARG001
-) -> None:
-    """precheck ``reject:<rid>`` → 不重编不跑 logfix → fixloop 复现拒绝 → partial。
-
-    ``route_engines=[tectonic]`` 掐掉跨引擎消费——拒绝原样落盘可断。
-    """
-    work = make_project(tmp_path / "p", main=_PSTRICKS)
-    monkeypatch.setattr(e2e, "engine_for", failing_engine)
-    rec = e2e.pipe_condition(
-        work, "tectonic", "main.tex", 10.0, route_engines=["tectonic"]
-    )
-
-    assert rec["precheck"]["verdict"] == "reject:pstricks_route"
-    assert rec["precheck"]["reject_route"] == "xelatex"
-    assert rec["logfix"] == {"enabled": False, "reason": "precheck_reject"}
-    assert rec["fixloop"]["verdict"] == "reject:pstricks_route"
-    assert rec["status"] == "partial"
-    assert rec["reject_at"] == "fixloop"
-
-
-def test_compile_judge_engine_texmf_wired(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    fake_engine: dict[str, RecordingEngine],  # noqa: ARG001
-) -> None:
-    """编译尾段新造引擎接 ``work/_texmf``——precheck/fixloop 装件可见。"""
-    work = make_project(tmp_path / "p")
-    seen: list[RecordingEngine] = []
-
-    def factory(name: str, **kw: object) -> RecordingEngine:
-        eng = RecordingEngine(name, **kw)
-        eng.texmfhome = None
-        seen.append(eng)
-        return eng
-
-    monkeypatch.setattr(e2e, "engine_for", factory)
-    e2e.pipeline_run(work, "auto", timeout=10.0)
-
-    assert seen
-    assert all(eng.texmfhome == work / "_texmf" for eng in seen)
-
-
 def test_precheck_job_crash_returns_error_dict(tmp_path: Path) -> None:
     """precheck 崩 → ``{"enabled": True, "error": ...}``——不毁主报告。"""
     work = make_project(tmp_path / "p")
@@ -139,7 +85,7 @@ def test_precheck_job_crash_returns_error_dict(tmp_path: Path) -> None:
         msg = "engine factory boom"
         raise RuntimeError(msg)
 
-    job = PipeJob(work, "main.tex", "tectonic", 10.0, engine_fn=boom)
+    job = PipeJob(work, "main.tex", "hjfy-pdflatex", 10.0, engine_fn=boom)
     rep = precheck_job(job)
     assert rep["enabled"] is True
     assert "RuntimeError" in rep["error"]

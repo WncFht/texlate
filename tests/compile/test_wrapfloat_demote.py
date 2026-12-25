@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from texlate.compile.inject import (
-    _demote_wrapfloats_text,
+from texlate.compile.layout import (
+    apply_shared_layout,
     demote_wrapfloats,
-    prepare_chinese,
 )
+from texlate.compile.layout import demote_wrapfloats_text as _demote_wrapfloats_text
+
+prepare_chinese = apply_shared_layout
 
 if TYPE_CHECKING:
     from pathlib import Path

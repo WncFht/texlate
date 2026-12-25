@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-import texlate.compile.engine as eng_mod
+import texlate.compile.engine.base as eng_mod
 import texlate.core.sandbox as sb
-from texlate.compile.engine import TectonicEngine, XelatexEngine
+from texlate.compile.engine import HjfyPdflatexEngine, XelatexEngine
 from texlate.core.sandbox import (
     child_env,
     find_tool,
@@ -182,24 +182,25 @@ def test_bwrap_wraps_xelatex_argv(
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="bwrap 兜底仅 linux")
-def test_bwrap_wraps_tectonic_keeps_net(
+def test_bwrap_wraps_hjfy_with_unshare_net(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """tectonic 冷拉 bundle 走进程内 HTTPS——包裹保留网络、仍有 --untrusted。"""
+    """hjfy-pdflatex 沙箱断网（``--unshare-net``）+ ``--unshare-pid`` + ``-no-shell-escape``。"""
     monkeypatch.setattr(sb, "_bwrap_capable", lambda: True)
     monkeypatch.setattr(sb, "find_tool", lambda n: f"/fake/{n}")
     calls = _capture_calls(monkeypatch, tmp_path)
-    res = TectonicEngine(binary="/fake/tectonic", bundle="").compile(
-        tmp_path, "main.tex", sandbox=True
-    )
+    eng = HjfyPdflatexEngine(binary="/fake/hjfy-pdflatex")
+    monkeypatch.setattr(eng, "ensure_fmt", lambda _b: tmp_path / "fmt")
+    monkeypatch.setattr(eng, "resolve_cjk_fonts", lambda: (None, None))
+    res = eng.compile(tmp_path, "main.tex", passes=1, sandbox=True)
     cmd: list[str] = calls[-1]["cmd"]
     assert res.sandbox_mode == "bwrap"
     assert cmd[0] == "/fake/bwrap"
-    assert "--unshare-net" not in cmd
+    assert "--unshare-net" in cmd
     assert "--unshare-pid" in cmd
-    assert "--untrusted" in cmd
     sep = cmd.index("--")
-    assert cmd[sep + 1] == "/fake/tectonic"
+    assert cmd[sep + 1] == "/fake/hjfy-pdflatex"
+    assert "-no-shell-escape" in cmd
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="bwrap 兜底仅 linux")
@@ -333,24 +334,6 @@ def test_write18_ran_but_contained_by_bwrap(tmp_path: Path) -> None:
     finally:
         outside.unlink(missing_ok=True)
         home_target.unlink(missing_ok=True)
-
-
-@pytest.mark.integration
-def test_tectonic_real_compile_sandboxed(tmp_path: Path) -> None:
-    """tectonic 实跑：binary 在系统前缀外时按文件挂入 + 留网拉 bundle。"""
-    eng = TectonicEngine()
-    if eng.detect() is None:
-        pytest.skip("无 tectonic")
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "main.tex").write_text(
-        "\\documentclass{article}\\begin{document}hi tectonic\\end{document}\n"
-    )
-    res = eng.compile(work, "main.tex", timeout=240, sandbox=True)
-    assert res.rc is not None
-    assert not res.timed_out
-    if sys.platform == "linux" and sb._bwrap_capable():  # noqa: SLF001
-        assert res.sandbox_mode == "bwrap"
 
 
 # ---------------------------------------------------------------- 审计修复面

@@ -44,7 +44,7 @@ class TestRetryEngineWipe:
         store: Store,
         tmp_path: Path,
         *,
-        engine_resolved: str | None = "tectonic",
+        engine_resolved: str | None = "hjfy-pdflatex",
     ) -> tuple[str, Path]:
         """fault 任务 + engine_resolved + chunks + 目录 + 产物行/磁盘件。"""
         tid = new_task_id()
@@ -111,7 +111,7 @@ class TestRetryEngineWipe:
         store = client.app.state.store
         tid, tdir = self._seed(client, store, tmp_path)
         r = client.post(
-            f"/api/task/{tid}/retry", json={"options": {"engine": "tectonic"}}
+            f"/api/task/{tid}/retry", json={"options": {"engine": "hjfy-pdflatex"}}
         )
         assert r.status_code == HTTPStatus.ACCEPTED, r.text
 

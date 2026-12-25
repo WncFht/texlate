@@ -11,7 +11,8 @@ sys_hits/redlines 去重、``parse_log`` OSError→log_missing、畸形码点
 
 from pathlib import Path
 
-from texlate.validate.logattr import parse_log, parse_log_text
+from texlate.core.texlog import parse_log_file as parse_log
+from texlate.core.texlog import parse_log_text
 
 WARN_SAMPLE_CAP = 5  # _MAX_WARN_SAMPLES 同值：每类 warning 样例留存上限
 N_CITATION_WARNS = 7  # 超上限的同类 warning 条数

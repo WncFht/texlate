@@ -5,11 +5,11 @@ from __future__ import annotations
 import shutil
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.inject import (
+from texlate.compile.mainfile import (
     classify_no_main,
     find_main_tex,
 )
-from texlate.compile.normalize import normalize_project
+from texlate.compile.prepare import prepare_common
 from texlate.latex.api import scan_tex_tree
 from texlate.pipecore import front_matter_of
 from texlate.xlat.pipeline import chunk_to_in
@@ -104,7 +104,7 @@ class _Parse:
                 msg = f"no main tex:{sub}" if sub else "no main tex"
                 raise _RouteRejectError(msg)
             ctx.main_rel = main.relative_to(ctx.base_dir).as_posix()
-        stats = normalize_project(ctx.base_dir, ctx.engine_name, ctx.main_rel)
+        stats = prepare_common(ctx.base_dir, ctx.main_rel)
         self._abort_if_cancelled(ctx)
         self._log(ctx, f"normalize: {stats}")
         # 引擎路由与主文件持久化——resume 后编译段还要用同一台引擎；

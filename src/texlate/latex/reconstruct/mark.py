@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from texlate.core.texscan import mask_tex
 
@@ -22,37 +22,54 @@ if TYPE_CHECKING:
 
     from texlate.latex.model import ScanResult
 
+AnchorStyle = Literal["xdvipdfmx", "pdfliteral"]
+
 # ---------------------------------------------------------------- seq 锚标记
-#: zh.pdf seq 注锚（docs/spec/reader-alignment.md）：xdvipdfmx
-#: 血统引擎（xelatex/tectonic）把 ``\special{pdf:code ...}`` 原样落内容流；
-#: pdf.js ``includeMarkedContent`` 透出 ``{tag,id}`` → textLayer 产
-#: ``span.markedContent[id$="_mc<N>"]``——``N - SEQ_MARK_BASE`` 即 chunk
-#: seq。whatsit 排版代价实测：块界 vmode 零漂移、段内 hmode ≤2.3bp；跨页
-#: 不配平 pdf.js 容忍（页尾自闭合/页首孤儿丢弃）——DOM 不损，最差=部分锚。
+#: zh.pdf seq 注锚（docs/spec/reader-alignment.md）：
+#: - xdvipdfmx (xelatex): ``\special{pdf:code /TLXC <</MCID 50000+seq>> BDC}``
+#: - pdfliteral (hjfy-pdflatex): ``\pdfliteral page {/TLXC <</MCID 50000+seq>> BDC}``
+#: 两者落入 PDF 页面 content stream 的算子字节完全等价，pdf.js 与 pypdf
+#: 对位逻辑零感知差异。严禁使用 ``\pdfliteral direct``（跳过字体/文本矩阵
+#: 状态保护会破坏 pdfTeX 文本流）。
 SEQ_MARK_TAG = "TLXC"
 SEQ_MARK_BASE = 50000  # mcid = SEQ_MARK_BASE + seq；避开文档自有 tagpdf MCID
 
 
+def emit_anchor(style: AnchorStyle, seq: int) -> tuple[str, str]:
+    """按引擎血统产出成对 ``(BDC_open, EMC_close)`` 锚点 token。"""
+    mcid = SEQ_MARK_BASE + seq
+    if style == "pdfliteral":
+        return (
+            f"\\pdfliteral page {{/{SEQ_MARK_TAG} <</MCID {mcid}>> BDC}}",
+            "\\pdfliteral page {EMC}",
+        )
+    if style == "xdvipdfmx":
+        return (
+            f"\\special{{pdf:code /{SEQ_MARK_TAG} <</MCID {mcid}>> BDC}}",
+            "\\special{pdf:code EMC}",
+        )
+    msg = f"unknown anchor style: {style!r}"
+    raise ValueError(msg)
+
+
 def _mark_open(seq: int) -> str:
-    """BDC 头——``/TLXC`` 恒定 tag + ``/MCID`` 载 seq（pdf.js 须 MCID 才发 DOM id）。"""
-    return (
-        "\\special{pdf:code /"
-        + SEQ_MARK_TAG
-        + " <</MCID "
-        + str(SEQ_MARK_BASE + seq)
-        + ">> BDC}"
-    )
+    """BDC 头（xdvipdfmx 默认形态，供既有单测调用）。"""
+    return emit_anchor("xdvipdfmx", seq)[0]
 
 
 _MARK_CLOSE = "\\special{pdf:code EMC}"
 
-#: lint/剥面 token 集——inline 形态可不在行首，剥 token 非剥行。
+#: lint/剥面 token 集——双引擎形态（``\special{pdf:code ...}`` 与
+#: ``\pdfliteral page {...}``）同收，剥 token 非剥行。
 SEQ_MARK_OPEN_RX = re.compile(
-    r"\\special\{pdf:code /" + SEQ_MARK_TAG + r" <</MCID (\d+)>> BDC\}"
+    r"(?:\\special\{pdf:code |\\pdfliteral\s+page\s*\{)/"
+    + SEQ_MARK_TAG
+    + r" <</MCID (\d+)>> BDC\}"
 )
-_SEQ_MARK_EMC_RX = re.compile(r"\\special\{pdf:code EMC\}")
+_SEQ_MARK_EMC_RX = re.compile(r"(?:\\special\{pdf:code |\\pdfliteral\s+page\s*\{)EMC\}")
 SEQ_MARK_RX = re.compile(
-    r"\\special\{pdf:code (?:/" + SEQ_MARK_TAG + r" <</MCID \d+>> BDC|EMC)\}"
+    r"(?:\\special\{pdf:code |\\pdfliteral\s+page\s*\{)"
+    r"(?:/" + SEQ_MARK_TAG + r" <</MCID \d+>> BDC|EMC)\}"
 )
 
 #: soul/ulem 族逐 token 重扫参数——whatsit 进参 = "Reconstruction failed"
@@ -403,8 +420,11 @@ _MARK_ARG_CS: dict[str, tuple[str, ...]] = {
 _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")
 
 #: 参区尾端已发锚的 whatsit 剥除——``segs`` 侧前块刚落的 EMC/BDC 不挡
-#: 其前悬宏检出 (``\href{u}\special{EMC}`` 尾 = 参区内)。
-_MARK_SPECIAL_TAIL_RX = re.compile(r"(?:\\special\{pdf:code[^{}]*\}|\s)*$")
+#: 其前悬宏检出（双引擎形态 ``\href{u}\special{EMC}`` 与
+#: ``\href{u}\pdfliteral page {EMC}`` 尾均判参区内）。
+_MARK_SPECIAL_TAIL_RX = re.compile(
+    r"(?:\\special\{pdf:code[^{}]*\}|\\pdfliteral\s+page\s*\{[^{}]*\}|\s)*$"
+)
 
 _ARG_TOK_RX = re.compile(r"\[[^\]]*\]|\{[^{}]*\}|\*")
 
@@ -447,7 +467,14 @@ _PH_EDGE_HEAD_RX = re.compile(r"^\s*(\[\[[A-Z]+_\d+\]\])")
 _PH_EDGE_TAIL_RX = re.compile(r"(\[\[[A-Z]+_\d+\]\])\s*$")
 
 
-def _wrap_seq_mark(exp: str, seq: int, prev_out: str, *, arg_zone: bool) -> str:
+def _wrap_seq_mark(
+    exp: str,
+    seq: int,
+    prev_out: str,
+    *,
+    arg_zone: bool,
+    mark_style: AnchorStyle = "xdvipdfmx",
+) -> str:
     r"""``BDC…exp…EMC`` 包裹——宏参扫描区双臂处置 (t_e547 ``\href{u}|{t}`` 劈点硬毙实证)。
 
     - EMC 臂: 展开体尾悬宏 → EMC 截到悬宏前 (锚缩域不丢, 待填参由 head
@@ -457,6 +484,7 @@ def _wrap_seq_mark(exp: str, seq: int, prev_out: str, *, arg_zone: bool) -> str:
       合法), 否则裸发不注;
     - ``arg_zone`` 仍走 env 参串后挪锚; 三臂之外常规全包。
     """
+    open_tok, close_tok = emit_anchor(mark_style, seq)
     pend_prev = _pending_arg(prev_out)
     pend_exp = _pending_arg(exp)
     emc_at = len(exp) if pend_exp is None else pend_exp[1]
@@ -465,14 +493,14 @@ def _wrap_seq_mark(exp: str, seq: int, prev_out: str, *, arg_zone: bool) -> str:
         lead = re.match(r"\s*\{", core)
         if pend_prev[0] == "text" and lead is not None:
             i = lead.end()
-            return core[:i] + _mark_open(seq) + core[i:] + _MARK_CLOSE + tail_seg
+            return core[:i] + open_tok + core[i:] + close_tok + tail_seg
         return exp  # nontext/数学参或无 ``{`` 参头 → 裸发不注
     if arg_zone:
         a_head, a_rest = _split_arg_head(core)
         if a_rest.strip():
-            return a_head + _mark_open(seq) + a_rest + _MARK_CLOSE + tail_seg
+            return a_head + open_tok + a_rest + close_tok + tail_seg
         return exp  # 展开体纯 env 参串——锚无体可罩，裸发不注
-    return _mark_open(seq) + core + _MARK_CLOSE + tail_seg
+    return open_tok + core + close_tok + tail_seg
 
 
 _BRACE_TOK_RX = re.compile(r"\\([a-zA-Z@]+\*?)[ \t]*\{|[{}]")

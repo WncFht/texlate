@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING, Any, cast
 from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import JSONResponse
 
+from texlate.compile.align import seqpos_for_task
 from texlate.core.fs import atomic_json
 from texlate.server.http import _json_error, _read_body
-from texlate.server.seqpos import seqpos_for_task
 
 if TYPE_CHECKING:
     from fastapi import FastAPI

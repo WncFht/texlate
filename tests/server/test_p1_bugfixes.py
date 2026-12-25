@@ -211,7 +211,9 @@ def test_build_zh_invokes_splice_emit_issues_sentinel(
     ctx.main_rel = "main.tex"
     ctx.scans = scans
 
-    monkeypatch.setattr(splice_mod, "prepare_chinese", lambda _d, _m: {"ok": True})
+    monkeypatch.setattr(
+        splice_mod, "prepare_build", lambda _d, _m, *_a, **_kw: {"ok": True}
+    )
     host = _DummySpliceHost(rows)
     host._build_zh(ctx)  # noqa: SLF001
 

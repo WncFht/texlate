@@ -30,8 +30,7 @@ from specs._shared import (
     _swap_in,
     case_bridge,
 )
-from texlate.compile.fixloop import Ruleset
-from texlate.compile.inject import classify_no_main, find_main_tex
+from texlate.compile.mainfile import classify_no_main, find_main_tex
 
 # ---------------------------------------------------------------- stage: fixloop
 
@@ -180,27 +179,15 @@ def _fixloop(ctx) -> dict:
     # baseline_dir 逐格注入（soak 同式）——restore_support_from_src/
     # slot_arg_revert 需要 src/ 原件树。
     src = ctx.src_path()
-    rs = flb.RS
-    if src is not None and src.is_dir():
-        rs = Ruleset.load()
-        for rule in rs.rules:
-            act = rule.raw.get("action") or {}
-            if act.get("kind") == "builtin_transform" and act.get("function") in {
-                "restore_support_from_src",
-                "slot_arg_revert",
-            }:
-                act.setdefault("params", {})["baseline_dir"] = str(src)
     timeout = float(ctx.params["timeout"])
     try:
         cell = _er.fixloop(
             work,
             eng,
-            ruleset=rs,
-            engine_name="xelatex",
             main_rel=main_rel,
+            src_dir=src if src is not None and src.is_dir() else None,
             corpus_id=ctx.idc,
             cond="pipe-fix",
-            runner=flb._texmf_runner(texmf),
             case_sink=case_bridge(ctx),
             llm_hook=None,  # 付费面归 sibling spec（paid 静态旗标）
             compile_timeout=timeout,

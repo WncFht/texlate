@@ -10,7 +10,7 @@ _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
 from specs._shared import _gate, _last_done
-from texlate.compile.inject import classify_no_main, find_main_tex
+from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.marks import inject_layout_marks
 from texlate.e2e import base_condition
 

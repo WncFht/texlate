@@ -106,7 +106,7 @@ class _CompileArtifacts:
         # seqpos 预算：reader 首开的懒算峰（39pp 实测 ~11s pypdf CMap
         # 重解析）挪进编译尾段——此处本就在 _to_thread 里，首开即缓存命中
         try:
-            from texlate.server.seqpos import seqpos_for_task  # noqa: PLC0415
+            from texlate.compile.align import seqpos_for_task  # noqa: PLC0415
 
             seqpos_for_task(ctx.root, doc)
         except Exception as e:  # noqa: BLE001 -- 对位是增强件，失败不挡交付

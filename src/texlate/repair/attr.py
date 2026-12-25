@@ -19,14 +19,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from texlate.compile.fixloop.ruleset import RulesetError, load_ruleset
-from texlate.core.texlog import log_text_of
+from texlate.compile.taxonomy import logfix_bucket_rx
+from texlate.core.texlog import (
+    LogErrorRecord,
+    ParsedLog,
+    log_text_of,
+    parse_comp_log,
+    parse_log_text,
+)
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
     _Expander,
     translation_tokens,
 )
-from texlate.validate import logattr
 
 if TYPE_CHECKING:
     from typing import Any
@@ -153,32 +158,10 @@ _ARM_FLAG_RX = re.compile(r"^\(\?([aiLmsux]+)\)")
 
 
 def _bucket_rx(name: str) -> re.Pattern[str]:
-    """桶 regex 惰性构建——ruleset 装载推迟到首个归因请求（import 期零 IO）。
-
-    桶 = 成员类别全部 head-scope arm 的 pattern 并集（``use_pre``/
-    ``use_post`` 臂的检索窗条件已编进 pattern 本体，扁平并集天然自门；
-    行首裸旗逐臂收编成作用域组）+ 扁平语义补遗 ``_*_EXTRA``。成员类别
-    在 taxonomy 缺席（改名/删除）即炸——单源契约的机器闸，不许静默
-    脱钩。
-    """
+    """桶 regex 惰性构建——委托 ``compile.taxonomy.logfix_bucket_rx`` 单源表。"""
     if name in _BUCKET_RX_CACHE:
         return _BUCKET_RX_CACHE[name]
-    cats, extra = _BUCKETS[name]
-    tax = load_ruleset(tolerant=True).taxonomy
-    missing = cats - {e.get("id") for e, _ in tax.head}
-    if missing:
-        msg = f"logfix 归因桶成员类别在 taxonomy 缺席: {sorted(missing)}"
-        raise RulesetError(msg)
-    scoped = [
-        f"(?{m.group(1)}:{p[m.end() :]})" if (m := _ARM_FLAG_RX.match(p)) else p
-        for e, _ in tax.head
-        if e.get("id") in cats
-        for p in (e["pattern"],)
-    ]
-    rx = re.compile(
-        "|".join(scoped) + f"|{extra}",
-        re.IGNORECASE,  # taxonomy head 臂同口径装载旗
-    )
+    rx = logfix_bucket_rx(name)  # type: ignore[arg-type]
     _BUCKET_RX_CACHE[name] = rx
     return rx
 
@@ -192,9 +175,9 @@ _UNDEF_CS_CULPRIT_RXS: tuple[re.Pattern[str], ...] = (
 )
 
 
-def _undef_cs_culprit(err: logattr.LogError) -> str | None:
+def _undef_cs_culprit(err: LogErrorRecord) -> str | None:
     r"""``Undefined control sequence`` 的肇事 cs 名（``\\rowcolor`` 形）。"""
-    blob = "\n".join(err.ctx)
+    blob = "\n".join(err.ctx_after)
     for rx in _UNDEF_CS_CULPRIT_RXS:
         if m := rx.search(blob):
             return m.group(1)
@@ -207,7 +190,7 @@ def _sig_head(head: str) -> str:
     return re.sub(r"\d+", "#", h)
 
 
-def err_signature(err: logattr.LogError) -> str:
+def err_signature(err: LogErrorRecord) -> str:
     r"""错误标记——en/zh 双编译间稳定（``head|culprit`` 形）。
 
     ``Undefined control sequence`` 头恒定、罪魁全在 ctx——标记键必须是
@@ -221,19 +204,15 @@ def err_signature(err: logattr.LogError) -> str:
     return f"{_sig_head(err.head)}|{culprit}"
 
 
-def _sig_set(verdict: logattr.LogVerdict) -> set[str]:
-    """LogVerdict → 错误标记集（``log_missing``/无错 → 空集）。"""
+def _sig_set(verdict: ParsedLog) -> set[str]:
+    """ParsedLog → 错误标记集（``log_missing``/无错 → 空集）。"""
     if verdict.log_missing or not verdict.errors:
         return set()
     return {err_signature(e) for e in verdict.errors}
 
 
 def err_signatures(res: CompRes) -> set[str]:
-    """CompRes → 错误标记集（en 基线快照——worker 原文编译后取）。
-
-    标记在 en 侧出现 = 源生错（无译文时已犯）——zh 侧同标记错误不归
-    chunk（logfix 归因面消费；基线缺席返回空集=无过滤）。
-    """
+    """CompRes → 错误标记集（en 基线快照——worker 原文编译后取）。"""
     return err_signatures_text(log_text_of(res), project_root=res.workdir)
 
 
@@ -241,20 +220,12 @@ def err_signatures_text(log_text: str, *, project_root: Path | None = None) -> s
     """Log 文本 → 错误标记集——``build-en`` 残存 .log 回扫臂（resume 路径）。"""
     if not log_text:
         return set()
-    return _sig_set(logattr.parse_log_text(log_text, project_root=project_root))
+    return _sig_set(parse_log_text(log_text, project_root=project_root))
 
 
-def _log_parse(res: CompRes) -> logattr.LogVerdict:
-    """CompRes → LogVerdict：``texlog.log_text_of`` 全文 → ``parse_log_text``。
-
-    被杀编译留 0 字节 ``.log``——``exists()`` 判据下 0 错返回 logfix 臂
-    静默空转（``log_text_of`` 单源同口径：``.log`` 非空优先、缺席/
-    空文件/读失败退 ``stdout_tail``，worker 共享本函数同愈）。
-    """
-    text = log_text_of(res)
-    if text:
-        return logattr.parse_log_text(text, project_root=res.workdir)
-    return logattr.LogVerdict(log_missing=True)
+def _log_parse(res: CompRes) -> ParsedLog:
+    """CompRes → 单遍 ``ParsedLog``（复用 ``res.parsed_log`` 或从全文解析）。"""
+    return parse_comp_log(res)
 
 
 def chunk_spans(
@@ -396,10 +367,10 @@ class LogAttr:
         )
 
     def attr_error(  # noqa: PLR0911 -- 归因阶梯：豁免→结构→eof→白名单逐档直铺
-        self, err: logattr.LogError
+        self, err: LogErrorRecord
     ) -> tuple[int, list[int]] | None:
         """单条 log 错误 → (fidx, chunk.id 列表)；不可归因 → None。"""
-        blob = err.head + "\n" + "\n".join(err.ctx)
+        blob = err.head + "\n" + "\n".join(err.ctx_after)
         # 基建/资源缺失错永不归译文块——修归 fixloop install/filemap/
         # toolchain 面；重译造不出 .sty/字体/图片，归了只会白烧块。
         if _bucket_rx("infra").search(blob):
@@ -413,7 +384,7 @@ class LogAttr:
         src_tok = (
             err.eof_file
             or err.tex_file
-            or (err.file_stack[-1] if err.file_stack else None)
+            or (err.stack_before[-1] if err.stack_before else None)
         )
         fidx = _resolve_fidx(src_tok, self.run, self.work) if src_tok else None
         if fidx is None:

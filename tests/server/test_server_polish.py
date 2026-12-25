@@ -16,7 +16,6 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
-from texlate.compile.cjkmap import embed_cjk_mappings
 from texlate.server.events import EventBus
 from texlate.server.store import ERROR_CODES, Store
 from texlate.server.worker import (
@@ -201,90 +200,6 @@ class TestLocalGlossary:
         kc = worker_c._make_cache(ctx_c)  # noqa: SLF001
         kc["s"] = "t"
         assert kc.drain()[0][0] != key_b
-
-
-# ------------------------------------------------------------ ToUnicode 注入
-
-
-class TestEmbedCjkMappings:
-    """embed_cjk_mappings：GB1/Identity-H 无 ToUnicode → 注 Adobe-GB1-UCS2。"""
-
-    def _pdf(self, tmp_path: Path, **kw: object) -> Path:
-        from pypdf import PdfWriter  # noqa: PLC0415
-        from pypdf.generic import (  # noqa: PLC0415
-            ArrayObject,
-            DecodedStreamObject,
-            DictionaryObject,
-            NameObject,
-            NumberObject,
-            TextStringObject,
-        )
-
-        w = PdfWriter()
-        w.add_blank_page(width=200, height=200)
-        page = w.pages[0]
-        cid_sys = DictionaryObject(
-            {
-                NameObject("/Registry"): TextStringObject("Adobe"),
-                NameObject("/Ordering"): TextStringObject(str(kw["ordering"])),
-                NameObject("/Supplement"): NumberObject(5),
-            }
-        )
-        cid_font = w._add_object(  # noqa: SLF001
-            DictionaryObject(
-                {
-                    NameObject("/Type"): NameObject("/Font"),
-                    NameObject("/Subtype"): NameObject("/CIDFontType0"),
-                    NameObject("/BaseFont"): NameObject("/FandolSong-Regular"),
-                    NameObject("/CIDSystemInfo"): cid_sys,
-                }
-            )
-        )
-        font = DictionaryObject(
-            {
-                NameObject("/Type"): NameObject("/Font"),
-                NameObject("/Subtype"): NameObject("/Type0"),
-                NameObject("/BaseFont"): NameObject("/Fandol-Regular-Identity-H"),
-                NameObject("/Encoding"): NameObject("/Identity-H"),
-                NameObject("/DescendantFonts"): ArrayObject([cid_font]),
-            }
-        )
-        if kw["with_tu"]:
-            tu = DecodedStreamObject()
-            tu.set_data(b"begincmap\nendcmap\n")
-            font[NameObject("/ToUnicode")] = w._add_object(  # noqa: SLF001
-                tu.flate_encode()
-            )
-        page[NameObject("/Resources")] = DictionaryObject(
-            {NameObject("/Font"): DictionaryObject({NameObject("/F5"): font})}
-        )
-        out = tmp_path / "probe.pdf"
-        with out.open("wb") as fh:
-            w.write(fh)
-        w.close()
-        return out
-
-    def test_injects_gb1_font(self, tmp_path: Path) -> None:
-        from pypdf import PdfReader  # noqa: PLC0415
-
-        pdf = self._pdf(tmp_path, ordering="GB1", with_tu=False)
-        assert embed_cjk_mappings(pdf) == 1
-        font = PdfReader(str(pdf)).pages[0]["/Resources"]["/Font"]["/F5"].get_object()
-        tu = font["/ToUnicode"].get_object()
-        assert b"Adobe-GB1-UCS2" in tu.get_data()
-
-    def test_skips_identity_ordering(self, tmp_path: Path) -> None:
-        """Ordering=Identity（CID=GID）字体注 GB1 cmap 反而写错——不碰。"""
-        pdf = self._pdf(tmp_path, ordering="Identity", with_tu=False)
-        assert embed_cjk_mappings(pdf) == 0
-        from pypdf import PdfReader  # noqa: PLC0415
-
-        font = PdfReader(str(pdf)).pages[0]["/Resources"]["/Font"]["/F5"].get_object()
-        assert "/ToUnicode" not in font
-
-    def test_skips_existing_tounicode(self, tmp_path: Path) -> None:
-        pdf = self._pdf(tmp_path, ordering="GB1", with_tu=True)
-        assert embed_cjk_mappings(pdf) == 0
 
 
 # ------------------------------------------------------------ 任务删除端点

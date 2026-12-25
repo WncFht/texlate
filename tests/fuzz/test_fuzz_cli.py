@@ -1272,10 +1272,10 @@ class TestTools:
         monkeypatch.setattr(toolchain, "find_managed", lambda: Path("/nope"))
         monkeypatch.setattr(
             toolchain,
-            "install_tectonic",
+            "ensure_hjfy_pdflatex",
             lambda: called.append(True) or Path("/fake/t"),
         )
-        result = _RUNNER.invoke(app, ["tools", "install-tectonic"])
+        result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         _clean(result)
         assert result.exit_code == 0
         assert called, "非真值 NO_DOWNLOAD 应放行下载"
@@ -1293,10 +1293,10 @@ class TestTools:
         monkeypatch.setattr(toolchain, "find_managed", lambda: Path("/nope"))
         monkeypatch.setattr(
             toolchain,
-            "install_tectonic",
+            "ensure_hjfy_pdflatex",
             lambda: called.append(True) or Path("/fake/t"),
         )
-        result = _RUNNER.invoke(app, ["tools", "install-tectonic"])
+        result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         _clean(result)
         assert result.exit_code == 1
         assert not called
@@ -1442,7 +1442,7 @@ class TestHelpSurface:
         ["share", "pack"],
         ["share", "unpack"],
         ["tools"],
-        ["tools", "install-tectonic"],
+        ["tools", "install-hjfy"],
     ]
 
     @pytest.mark.parametrize("cmd", _CMDS)

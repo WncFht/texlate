@@ -8,7 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from texlate.compile.normalize import normalize_project, use_bundled_bibliography
+from texlate.compile.prepare import (
+    prepare_common,
+    use_bundled_bibliography,
+)
+
+
+def normalize_project(root: Path, _engine: str, main: str) -> object:
+    return prepare_common(root, main)
 
 
 # 11. bundled .bbl
@@ -144,7 +151,7 @@ def test_normalize_project_bbl_eacces_keeps_other_surgery(
     (tmp_path / "main.bbl").write_text("\\begin{thebibliography}{9}x\n")
     _deny_bytes(monkeypatch, tmp_path / "main.bbl")
     stats = normalize_project(tmp_path, "xelatex", "main.tex")
-    assert stats["rewritten"] == 1  # 转码手术没丢
+    assert stats.rewritten == 1  # 转码手术没丢
     text = main.read_text()
     assert "café" in text
     assert r"\bibliography{gone}" in text  # 书目步跳过——未注入 \input

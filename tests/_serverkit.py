@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING
 
 from conftest import MINI_TEX, FakeEngine, make_app
 
-from texlate.compile.engine import CompRes, parse_log
+from texlate.compile.engine import CompRes
+from texlate.core.texlog import parse_log_text
 from texlate.server.settings import SettingsStore
 from texlate.xlat.pipeline import MockTranslator
 
@@ -52,6 +53,8 @@ class FlakyEngine:
     """
 
     name = "flaky"
+    family = "xetex"
+    mark_style = "xdvipdfmx"
     caps: frozenset[str] = frozenset()
 
     def __init__(self, *, always_fail: bool = False) -> None:
@@ -60,17 +63,24 @@ class FlakyEngine:
         self.seen: set[str] = set()
         self.calls: list[dict[str, object]] = []
 
-    def probe_file(self, fname: str, cwd: Path | None = None) -> bool:  # noqa: ARG002
-        return False
+    def probe_file(self, fname: str, cwd: Path | None = None) -> str | None:  # noqa: ARG002
+        return None
 
-    def install_file(self, fname: str, *, font_related: bool = False) -> bool:  # noqa: ARG002
-        return False
+    def install_file(
+        self, fname: str, *, font_related: bool = False  # noqa: ARG002
+    ) -> tuple[bool, str | None]:
+        return False, None
 
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
         return []
 
-    def rebuild_fontmaps(self) -> None:
-        return None
+    def rebuild_fontmaps(self) -> bool:
+        return False
+
+    def prepare(
+        self, root: Path, main: str, *, expect_cjk: bool = True  # noqa: ARG002
+    ) -> dict[str, object]:
+        return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
         self,
@@ -110,7 +120,8 @@ class FlakyEngine:
             ok=ok,
             pdf=pdf if ok else None,
             pdf_bytes=pdf.stat().st_size if ok else 0,
-            log=parse_log(text),
+            log_text=text,
+            parsed_log=parse_log_text(text, project_root=wdir),
             log_path=log_path,
             rc=0 if ok else 1,
             passes=passes,
@@ -242,6 +253,8 @@ class LogfixFlakyEngine:
     """
 
     name = "logfixflaky"
+    family = "xetex"
+    mark_style = "xdvipdfmx"
     caps: frozenset[str] = frozenset()
 
     def __init__(self, n_fail: int = 1) -> None:
@@ -249,26 +262,31 @@ class LogfixFlakyEngine:
         self.n_fail = n_fail
         self.calls: list[dict[str, object]] = []
 
-    def probe_file(self, fname: str, cwd: Path | None = None) -> bool:  # noqa: ARG002
+    def probe_file(self, fname: str, cwd: Path | None = None) -> str | None:  # noqa: ARG002
         """Protocol：永远找不到。"""
-        return False
+        return None
 
     def install_file(
         self,
         fname: str,  # noqa: ARG002
         *,
         font_related: bool = False,  # noqa: ARG002
-    ) -> bool:
+    ) -> tuple[bool, str | None]:
         """Protocol：装不了。"""
-        return False
+        return False, None
 
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
         """Protocol：空。"""
         return []
 
-    def rebuild_fontmaps(self) -> None:
+    def rebuild_fontmaps(self) -> bool:
         """Protocol: noop."""
-        return
+        return False
+
+    def prepare(
+        self, root: Path, main: str, *, expect_cjk: bool = True  # noqa: ARG002
+    ) -> dict[str, object]:
+        return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
         self,
@@ -302,7 +320,8 @@ class LogfixFlakyEngine:
             ok=ok,
             pdf=pdf if ok else None,
             pdf_bytes=pdf.stat().st_size if ok else 0,
-            log=parse_log(text),
+            log_text=text,
+            parsed_log=parse_log_text(text, project_root=wdir),
             log_path=log_path,
             rc=0 if ok else 1,
             passes=passes,

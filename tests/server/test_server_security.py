@@ -23,7 +23,8 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
-from texlate.compile.engine import CompRes, parse_log
+from texlate.compile.engine import CompRes
+from texlate.core.texlog import parse_log_text
 from texlate.server.events import EventBus
 from texlate.server.settings import (
     RedactFilter,
@@ -58,6 +59,8 @@ class FlakyEngine:
     """
 
     name = "flaky"
+    family = "xetex"
+    mark_style = "xdvipdfmx"
     caps: frozenset[str] = frozenset()
 
     def __init__(self, *, always_fail: bool = False) -> None:
@@ -66,17 +69,24 @@ class FlakyEngine:
         self.seen: set[str] = set()
         self.calls: list[dict[str, object]] = []
 
-    def probe_file(self, fname: str, cwd: Path | None = None) -> bool:  # noqa: ARG002
-        return False
+    def probe_file(self, fname: str, cwd: Path | None = None) -> str | None:  # noqa: ARG002
+        return None
 
-    def install_file(self, fname: str, *, font_related: bool = False) -> bool:  # noqa: ARG002
-        return False
+    def install_file(
+        self, fname: str, *, font_related: bool = False  # noqa: ARG002
+    ) -> tuple[bool, str | None]:
+        return False, None
 
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
         return []
 
-    def rebuild_fontmaps(self) -> None:
-        return None
+    def rebuild_fontmaps(self) -> bool:
+        return False
+
+    def prepare(
+        self, root: Path, main: str, *, expect_cjk: bool = True  # noqa: ARG002
+    ) -> dict[str, object]:
+        return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
         self,
@@ -116,7 +126,8 @@ class FlakyEngine:
             ok=ok,
             pdf=pdf if ok else None,
             pdf_bytes=pdf.stat().st_size if ok else 0,
-            log=parse_log(text),
+            log_text=text,
+            parsed_log=parse_log_text(text, project_root=wdir),
             log_path=log_path,
             rc=0 if ok else 1,
             passes=passes,

@@ -106,9 +106,9 @@ def _eng(
     monkeypatch: pytest.MonkeyPatch, run: Callable, *, tools: bool = True
 ) -> XelatexEngine:
     """patch 引擎缝 + 返回 binary 钉死的引擎实例。"""
-    monkeypatch.setattr("texlate.compile.engine.run_process", run)
+    monkeypatch.setattr("texlate.compile.engine.base.run_process", run)
     monkeypatch.setattr(
-        "texlate.compile.engine.find_tool",
+        "texlate.compile.engine.base.find_tool",
         lambda n: f"/x/{n}" if tools and n in {"bibtex", "biber"} else None,
     )
     return XelatexEngine(binary=_XE)

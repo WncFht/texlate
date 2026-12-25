@@ -64,14 +64,12 @@ from specs._sabotage import (
     _seg_of,
 )
 from texlate import repair as repair_mod
-from texlate.compile.engine import route_project
-from texlate.compile.inject import (
-    InjectRejectError,
-    classify_no_main,
-    find_main_tex,
-    prepare_chinese,
-)
-from texlate.compile.normalize import normalize_project
+from texlate.compile.engine import InjectRejectError, prepare_build, route_project
+from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.prepare import prepare_common
+
+prepare_chinese = prepare_build
+normalize_project = prepare_common
 from texlate.core.config import env_flag
 from texlate.e2e import base_condition, pipe_condition
 from texlate.latex.placeholder import PH_RX

@@ -35,7 +35,7 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     source: Annotated[str, typer.Argument(help="arXiv id 或本地工程目录")],
     *,
     engine: Annotated[
-        str, typer.Option("--engine", "-e", help="auto|xelatex|tectonic")
+        str, typer.Option("--engine", "-e", help="auto|hjfy-pdflatex|xelatex")
     ] = "auto",
     work_dir: Annotated[
         Path | None,
@@ -156,9 +156,10 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     if not source.strip():
         typer.echo("source 为空——需要 arXiv id 或本地工程目录", err=True)
         raise typer.Exit(2)
-    if engine not in ("auto", "xelatex", "tectonic"):
+    if engine not in ("auto", "hjfy-pdflatex", "xelatex"):
         typer.echo(
-            f"unknown --engine {engine!r} (expect auto|xelatex|tectonic)", err=True
+            f"unknown --engine {engine!r} (expect auto|hjfy-pdflatex|xelatex)",
+            err=True,
         )
         raise typer.Exit(2)
     dialect = _dialect_opt(dialect)

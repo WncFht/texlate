@@ -29,15 +29,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from texlate.compile import engine as _engine_mod
-from texlate.compile.cjkmap import embed_cjk_mappings
-from texlate.compile.engine import route_project
-from texlate.compile.inject import (
-    InjectRejectError,
-    classify_no_main,
-    find_main_tex,
-    prepare_chinese,
-)
-from texlate.compile.normalize import normalize_project
+from texlate.compile.engine import InjectRejectError, prepare_build, route_project
+from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.prepare import prepare_common
 from texlate.core.config import (
     ENV_AUTO_GLOSSARY,
     env_switch,
@@ -159,13 +153,16 @@ def _probe_flags_of(work: Path, main_rel: str) -> tuple[str, ...]:
     return tuple(rep.flags) if rep is not None else ()
 
 
-def _embed_tounicode(pdf: Path) -> int:
-    """``repair.embed_tounicode_quiet`` 委托——bench(``e2e_mock_bench``) 钉住名保签名。
+def _noop_embed_cjk(_pdf: Path) -> int:
+    """Clean-Slate stub: ``hjfy-pdflatex`` / ``xelatex`` 原生写 ToUnicode。"""
+    return 0
 
-    显式传本模块 ``embed_cjk_mappings`` 全局名——调用时查名使
-    ``monkeypatch.setattr(e2e, "embed_cjk_mappings", …)`` 缝继续生效
-    （test_e2e_wiring 三钉）。
-    """
+
+embed_cjk_mappings = _noop_embed_cjk
+
+
+def _embed_tounicode(pdf: Path) -> int:
+    """``repair.embed_tounicode_quiet`` 委托——保持兼容签名。"""
     return embed_tounicode_quiet(pdf, embed_fn=embed_cjk_mappings)
 
 
@@ -201,7 +198,7 @@ def pipe_condition(  # noqa: PLR0913 -- 修复链开关面（env 缺省，显式
     （CLI ``CliSink`` 渲染；bench/测试臂 NULL 静默同重构前）。
     """
     rec: dict[str, object] = {"engine": eng_name}
-    rec["normalize"] = normalize_project(work, eng_name, main_rel)
+    rec["normalize"] = prepare_common(work, main_rel).to_dict()
     sink.event("stage", {"stage": "normalize"})
     ej = env_switch(ENV_ENV_JUDGE, explicit=env_judge, default=False)
     fl = RepairPolicy.resolve(fixloop_on=fixloop_on).fixloop
@@ -224,8 +221,11 @@ def pipe_condition(  # noqa: PLR0913 -- 修复链开关面（env 缺省，显式
     rec["translate"] = stats
     try:
         sink.event("stage", {"stage": "inject"})
+        expect_cjk = stats.get("chunks") != 0
         try:
-            rec["inject"] = prepare_chinese(work, main_rel)
+            rec["inject"] = prepare_build(
+                work, main_rel, eng_name, expect_cjk=expect_cjk
+            )
         except InjectRejectError as e:
             # 策略拒绝 → partial (降级链交付), reject_at+reason 留审计 (F3)
             rec["status"] = "partial"
@@ -245,9 +245,6 @@ def pipe_condition(  # noqa: PLR0913 -- 修复链开关面（env 缺省，显式
             engine_fn=engine_for,
             sink=sink,
         )
-        # 0-chunk 主文档 (includepdf 壳等) 无译文产出 → 不期待 CJK 渲染，
-        # cjk_chars=0 是其正确终态而非静默失败 (scout-cjk0 F 桶 11 格假阳)
-        expect_cjk = stats.get("chunks") != 0
         sink.event("stage", {"stage": "compile", "engine": eng_name})
         tail, res = compile_judge_tail(job, expect_cjk=expect_cjk)
         rec.update(tail)
@@ -315,11 +312,10 @@ def pipeline_run(  # noqa: PLR0913 -- 同上：开关面穿透到 pipe_condition
     report: dict[str, object] = {"work": str(work)}
     route = route_project(work)
     report["route"] = {
-        "engines": route.engines,
+        "engines": list(route.engines),
         "reject": route.reject,
-        "reasons": route.reasons,
-        "non_utf8": route.non_utf8,
-        "latex209_suspect": route.latex209_suspect,
+        "reasons": list(route.reasons),
+        "requires_xetex": route.requires_xetex,
     }
     sink.event(
         "stage",

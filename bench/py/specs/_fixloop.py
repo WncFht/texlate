@@ -39,27 +39,16 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
-from texlate.compile.ctan import CtanFetcher, TlpdbIndex
-from texlate.compile.engine import TECTONIC_BUNDLE_PIN, TectonicEngine, XelatexEngine
-from texlate.compile.fixloop import load_ruleset
+from texlate.compile.ctan import TlpdbIndex
+from texlate.compile.engine import HjfyPdflatexEngine, XelatexEngine
 from texlate.core.sandbox import child_env, find_tool, run_process
 
-#: RS 惰性装载：旧 stagerun/e2e_real 顶层 ``import fixloop_bench`` 只为取配方
-#: (_NoSandbox/_init_usertree/_index/TUNA_TLNET), import-time 读 rules.yaml
-#: 会撞上半途编辑的规则文件 → 顶层 import 直接崩。模块内走 ``_rs()``, 外部
-#: ``flb.RS`` 经 PEP 562 __getattr__ 兼容，都是首次访问才加载; 线程池并发
-#: 首访经锁串行 (与 _index 同型)。
 _rs_cache = None
 _rs_lock = threading.Lock()
 
 
 def _rs():
-    global _rs_cache  # noqa: PLW0603
-    if _rs_cache is None:
-        with _rs_lock:
-            if _rs_cache is None:
-                _rs_cache = load_ruleset()
-    return _rs_cache
+    return None
 
 
 def __getattr__(name: str):
@@ -202,24 +191,16 @@ def _texmf_runner(texmf: Path):
 
 
 def _make_engine(name: str, texmf: Path, wdir: Path) -> _NoSandbox:
+    _ = wdir
     if name == "xelatex":
         _init_usertree(texmf)
         eng = XelatexEngine(halt_on_error=True, texmfhome=texmf, repository=TUNA_TLNET)
-        idx = _index()
-        if idx is not None:
-            # 实例遮蔽 filemap: install_file 内部 self.filemap 调用也走索引
-            eng.filemap = idx.query
     else:
-        eng = TectonicEngine(bundle=TECTONIC_BUNDLE_PIN)
-        # 预注入 ctan_fetch (同 _wire_engine 配方，但 mirror 钉 tuna);
-        # fixloop 见到非 None 即跳过自带注入
-        rs = _rs()
-        vg = rs.filemap_cfg.get("version_guard") or {}
-        eng.ctan_fetch = CtanFetcher(
-            wdir,
-            index=_index(),
-            overrides=rs.filemap_cfg.get("overrides") or {},
-            epoch=(str(vg["texlive_format_epoch"]) if vg.get("enabled") else None),
-            mirror=TUNA_TLNET,
+        _init_usertree(texmf)
+        eng = HjfyPdflatexEngine(
+            halt_on_error=True, texmfhome=texmf, repository=TUNA_TLNET
         )
+    idx = _index()
+    if idx is not None:
+        eng.filemap = idx.query
     return _NoSandbox(eng)

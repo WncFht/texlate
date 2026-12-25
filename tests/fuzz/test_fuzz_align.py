@@ -61,8 +61,9 @@ from pypdf.generic import (
     TextStringObject,
 )
 
-from texlate import align
-from texlate.align import _WEIGHT, build_alignment, extract_landmarks
+from texlate.compile.align import build_alignment, extract_landmarks
+from texlate.compile.align import landmarks as align
+from texlate.compile.align.landmarks import _WEIGHT
 
 if TYPE_CHECKING:
     import random

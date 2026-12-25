@@ -92,15 +92,18 @@ from specs._shared import (
     devin_factory,
 )
 from specs._xlat_async import translate_tree_async
-from texlate.compile.engine import XelatexEngine, route_project
-from texlate.compile.fixloop import Ruleset, fixloop
-from texlate.compile.inject import (
+from texlate.compile.engine import (
     InjectRejectError,
-    classify_no_main,
-    find_main_tex,
-    prepare_chinese,
+    XelatexEngine,
+    prepare_build,
+    route_project,
 )
-from texlate.compile.normalize import normalize_project
+from texlate.compile.fixloop import fixloop
+from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.prepare import prepare_common
+
+prepare_chinese = prepare_build
+normalize_project = prepare_common
 from texlate.latex.api import scan_tex_tree
 from texlate.pipecore import delivered
 from texlate.pipecore import scan_tree as _scan_tree

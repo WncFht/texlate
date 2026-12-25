@@ -48,7 +48,7 @@ if TYPE_CHECKING:
         CompRes,
         Engine,
     )
-    from texlate.compile.fixloop.engine import LlmHook
+    from texlate.compile.fixloop import LlmHook
     from texlate.compile.judge import Verdict
     from texlate.server.worker._common import TaskCtx
     from texlate.xlat.client import ChatClient

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from texlate.server import seqpos as M  # noqa: N812 -- 测试惯例模块别名
+from texlate.compile import align as M  # noqa: N812 -- 测试惯例模块别名
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -661,7 +661,7 @@ class TestFontCacheConcurrency:
 
         from pypdf._font import Font  # noqa: PLC0415
 
-        from texlate.server.seqpos import stream as stream_mod  # noqa: PLC0415
+        from texlate.compile.align import stream as stream_mod  # noqa: PLC0415
 
         pdf = _mk_pdf(tmp_path / "c.pdf", [[(72, 700, "Hello concurrent font cache")]])
         with stream_mod._font_cache_ctx():  # noqa: SLF001
@@ -697,7 +697,7 @@ class TestBdcTagStrict:
     """Bug 2 回归：``_bdc_seq`` 与两处 ``vob`` 严格校验首参 ``/TLXC``，忽略外来 MCID>=50000。"""
 
     def test_bdc_seq_rejects_foreign_tag(self) -> None:
-        from texlate.server.seqpos.stream import _bdc_seq  # noqa: PLC0415
+        from texlate.compile.align.stream import _bdc_seq  # noqa: PLC0415
 
         assert _bdc_seq(["/TLXC", {"/MCID": 50000}]) == 0
         assert _bdc_seq(["/TLXC", {"/MCID": 50042}]) == 42  # noqa: PLR2004
@@ -709,7 +709,7 @@ class TestBdcTagStrict:
     def test_foreign_mcid_ignored_in_pypdf_and_marks_layer(
         self, tmp_path: Path
     ) -> None:
-        from texlate.server.seqpos import stream as stream_mod  # noqa: PLC0415
+        from texlate.compile.align import stream as stream_mod  # noqa: PLC0415
 
         pdf = _write_pdf(
             tmp_path / "foreign.pdf",

@@ -35,8 +35,8 @@ from texlate.latex.chars import match_brace, match_bracket
 from ._docseams import _splice_before_document
 from .mainfile import _MAIN_TEX_SUFFIXES
 from .mask import visible_tex
-from .normalize import _read_tex
-from .transcode import _iter_files
+from .prepare import iter_project_files as _iter_files
+from .prepare import read_tex_safe as _read_tex
 
 #: 挂钩的环境清单——浮体/表体/展示数学/定位盒全覆盖；algorithm/
 #: lstlisting 等自定义浮体 env 名不在内核钩子清单里的会被

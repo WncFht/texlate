@@ -190,34 +190,21 @@ def test_clean_name_filters_noise_tokens(tmp_path: Path) -> None:
     assert rep.missing == []
 
 
-def test_signal_pstricks_prefers_xelatex(tmp_path: Path) -> None:
-    """pstricks 声明 → prefer_engine=xelatex（xdvipdfmx 硬墙）。"""
+def test_signal_unicode_pkg_prefers_xelatex(tmp_path: Path) -> None:
+    """fontspec / xeCJK 声明 → prefer_engine=xelatex。"""
     _write(
         tmp_path,
         "main.tex",
-        "\\documentclass{article}\n\\usepackage{pstricks}\n"
+        "\\documentclass{article}\n\\usepackage{fontspec}\n"
         "\\begin{document}x\\end{document}\n",
     )
     rep = target_probe(tmp_path, "main.tex", _INDEX)
     assert rep.prefer_engine == "xelatex"
-    assert any("pstricks" in n for n in rep.notes)
-
-
-def test_signal_eps_input_prefers_xelatex(tmp_path: Path) -> None:
-    """.eps 声明输入 → prefer_engine=xelatex。"""
-    _write(
-        tmp_path,
-        "main.tex",
-        "\\documentclass{article}\n\\input{plot.eps}\n"
-        "\\begin{document}x\\end{document}\n",
-    )
-    _write(tmp_path, "plot.eps", "%!PS-Adobe\n")
-    rep = target_probe(tmp_path, "main.tex", _INDEX)
-    assert rep.prefer_engine == "xelatex"
+    assert any("fontspec" in n for n in rep.notes)
 
 
 def test_signal_minted_shell_escape_and_frozencache(tmp_path: Path) -> None:
-    """minted → -shell-escape；frozencache 在源 → tectonic 优先无 flag。"""
+    """minted → -shell-escape；frozencache 在源 → 不加 -shell-escape。"""
     _write(
         tmp_path,
         "main.tex",
@@ -235,21 +222,7 @@ def test_signal_minted_shell_escape_and_frozencache(tmp_path: Path) -> None:
         "\\begin{document}x\\end{document}\n",
     )
     rep2 = target_probe(tmp_path, "frozen.tex", _INDEX)
-    assert rep2.prefer_engine == "tectonic"
     assert "-shell-escape" not in rep2.flags
-
-
-def test_signal_bitmap_font_note_only(tmp_path: Path) -> None:
-    """bbm 位图字体包 → tectonic 高风险 note，不直接改路由。"""
-    _write(
-        tmp_path,
-        "main.tex",
-        "\\documentclass{article}\n\\usepackage{bbm}\n"
-        "\\begin{document}x\\end{document}\n",
-    )
-    rep = target_probe(tmp_path, "main.tex", _INDEX)
-    assert rep.prefer_engine is None
-    assert any("高风险" in n for n in rep.notes)
 
 
 def test_documentstyle_latex209_note(tmp_path: Path) -> None:

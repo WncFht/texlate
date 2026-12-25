@@ -49,18 +49,28 @@ L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
 }
 
 #: 常青无 ``def __getattr__`` 范围（目录整树 + 单文件）。
-NO_GETATTR_DIRS: Final = ("core", "arxiv", "latex", "xlat", "export", "cli")
+NO_GETATTR_DIRS: Final = ("core", "compile", "arxiv", "latex", "xlat", "export", "cli")
 NO_GETATTR_FILES: Final = (
     "server/__init__.py",
     "server/store/__init__.py",
-    "compile/__init__.py",
 )
 
 #: 必须永久不存在的历史文件/目录（相对 ``src/texlate/``）。
 FORBIDDEN_PATHS: Final = (
     "compile/patchseams.py",
-    "validate/rules",
+    "compile/fixloop",
+    "compile/normalize",
+    "compile/inject.py",
+    "compile/cjkmap.py",
+    "compile/loginfo.py",
+    "compile/logparse.py",
+    "compile/_yamlish.py",
+    "compile/engine/_tectonic.py",
+    "compile/engine/_xelatex",
+    "validate",
     "xlat/intercept.py",
+    "align.py",
+    "server/seqpos",
     "textutil",
     "chunk.py",
     "redlines.py",
@@ -265,3 +275,14 @@ def test_deleted_legacy_modules_do_not_exist() -> None:
     """废弃模块与目录永久不存在，防历史兼容壳死灰复燃。"""
     still_present = [rel for rel in FORBIDDEN_PATHS if (SRC_ROOT / rel).exists()]
     assert not still_present, f"Deleted legacy paths still exist: {still_present}"
+
+
+def test_zero_yaml_rules_in_compile() -> None:
+    """``src/texlate/compile/`` 永久零 ``.yaml``/``.yml`` 规则文件。"""
+    comp = SRC_ROOT / "compile"
+    yamls = sorted(
+        p.relative_to(SRC_ROOT).as_posix()
+        for p in comp.rglob("*")
+        if p.suffix.lower() in {".yaml", ".yml"}
+    )
+    assert not yamls, f"YAML files forbidden in compile/: {yamls}"
