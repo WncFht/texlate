@@ -106,7 +106,7 @@ export interface ConfirmDialogProps {
 export function ConfirmDialog(props: ConfirmDialogProps) {
     let cancelBtn: HTMLButtonElement | undefined;
     createEffect(() => {
-        if (props.open) cancelBtn?.focus();
+        if (props.open) queueMicrotask(() => cancelBtn?.focus());
     });
     return (
         <Dialog
@@ -123,6 +123,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
                     <button
                         type="button"
                         class="btn-ghost"
+                        autofocus
                         ref={(el) => (cancelBtn = el)}
                         disabled={props.busy}
                         onClick={() => props.onCancel()}

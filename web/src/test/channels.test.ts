@@ -963,4 +963,62 @@ describe("Wave 2A 渠道回归修复", () => {
         await flush();
         expect(closeBtn.disabled).toBe(false);
     });
+
+    it("ProbeModal 同渠道 refreshChannels 返回新对象引用时不重置 runSeq/选中模型且正常渲染结果行", async () => {
+        const twoModels = () =>
+            viewOf([
+                channel({
+                    models: [
+                        modelOf("deepseek-chat"),
+                        modelOf("deepseek-reasoner"),
+                    ],
+                }),
+            ]);
+        // 每次 getChannels 均返回全新深拷贝对象（模拟真实 HTTP 反序列化）
+        mocks.getChannels.mockImplementation(() =>
+            Promise.resolve(twoModels()),
+        );
+        mocks.probeChannel.mockResolvedValue({
+            at: "2026-10-07T01:00:00+00:00",
+            key_fp: "abcd1234",
+            stage1: {
+                verdict: "ok",
+                models: ["deepseek-chat", "deepseek-reasoner"],
+                detail: "",
+            },
+            models: {
+                "deepseek-reasoner": {
+                    verdict: "usable",
+                    latency_s: 0.7,
+                    detail: "",
+                    listed: true,
+                },
+            },
+        });
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        await flush();
+
+        const box = document.body.querySelector(".ch-box")!;
+        const sel = box.querySelector<HTMLSelectElement>("select")!;
+        sel.value = "deepseek-reasoner";
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+
+        btnByText(box, ".btn-primary", EP().testRun)!.click();
+        await flush();
+        await flush();
+
+        expect(mocks.probeChannel).toHaveBeenCalledWith({
+            id: "p1",
+            models: ["deepseek-reasoner"],
+        });
+        expect(sel.value).toBe("deepseek-reasoner");
+        const row = box.querySelector(".ch-test-row");
+        expect(row).not.toBeNull();
+        expect(row!.textContent).toContain("deepseek-reasoner");
+        expect(row!.textContent).toContain(EP().verdicts.usable);
+    });
 });

@@ -26,6 +26,8 @@ export default function Settings() {
     const [saving, setSaving] = createSignal(false);
     // store.refresh 内部吞错——settings() 仍 null 即加载失败（与"还没配置"区分）
     const [loadErr, setLoadErr] = createSignal(false);
+    // 本次挂载的 refresh() 结案标志——确保已判别 local/server 形态再挂 ChannelsPanel
+    const [ready, setReady] = createSignal(false);
     // 任务完成通知权限态（localStorage 无关——浏览器 Notification 权限；
     // 非 default 态按钮即禁，「开启」只在用户手势里 requestPermission）
     const [notifyPerm, setNotifyPerm] = createSignal<string>(
@@ -40,6 +42,7 @@ export default function Settings() {
     const load = async () => {
         setLoadErr(false);
         await settingsStore.refresh();
+        setReady(true);
         const s = settingsStore.settings();
         if (!s) {
             setLoadErr(true);
@@ -110,9 +113,13 @@ export default function Settings() {
     return (
         <main class="settings">
             <h1>{t.settings.title}</h1>
-            {/* 渠道是唯一端点/凭据配置面，居首；在 form 外——卡内输入不进
-                主表单提交链（Enter 隐式提交隔离），路由走 POST /channels/route */}
-            <ChannelsPanel />
+            {/* 渠道是唯一端点/凭据配置面，居首；等 settingsStore.refresh() 判别
+                local vs server 形态后再挂载，避免 server 形态直达 #/settings 仍发 403 */}
+            <Show when={ready() && !settingsStore.serverMode()}>
+                <ChannelsPanel
+                    skipInitialLoad={settingsStore.channels() !== null}
+                />
+            </Show>
             <h2>{t.settings.taskPolicy}</h2>
             <form
                 class="settings-form"

@@ -18,7 +18,7 @@ export default function PurgeDialog(props: {
         (selFailed() ? props.failedCount : 0);
     let cancelBtn: HTMLButtonElement | undefined;
     onMount(() => {
-        cancelBtn?.focus();
+        queueMicrotask(() => cancelBtn?.focus());
     });
     return (
         <Dialog
@@ -65,6 +65,7 @@ export default function PurgeDialog(props: {
                     <button
                         type="button"
                         class="btn-ghost purge-cancel"
+                        autofocus
                         ref={(el) => (cancelBtn = el)}
                         disabled={props.busy}
                         onClick={() => props.onCancel()}

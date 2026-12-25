@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+    health: vi.fn(),
     getSettings: vi.fn(),
     putSettings: vi.fn(),
     getChannels: vi.fn(),
@@ -44,6 +45,14 @@ beforeEach(() => {
     // 统一复位 + channels 空视图走 _homekit（Settings 页挂 ChannelsPanel——
     // onMount 拉 getChannels/getChannelPresets，缺桩会穿透真 fetch）
     resetHomeMocks(mocks);
+    mocks.health.mockResolvedValue({
+        ok: true,
+        version: "1.0",
+        commit: "abc",
+        started_at: "2026-01-01T00:00:00Z",
+        data_dir: "/tmp",
+        compilers: { babeldoc: true, "hjfy-pdflatex": true, xelatex: true },
+    });
     mocks.getSettings.mockResolvedValue({
         target_lang: "zh-CN",
         concurrency: 3,
@@ -123,5 +132,28 @@ describe("Settings 表单提交", () => {
         ]) {
             expect(k in sent).toBe(false);
         }
+    });
+
+    it("server 形态直达 Settings：跳过 getChannels/getChannelPresets（0 次 403），后端字段与保存钮只读禁用", async () => {
+        mocks.health.mockResolvedValue({ ok: true, db: true, queue_depth: 0 });
+        const { form } = mount();
+        await flush();
+        await flush();
+
+        expect(mocks.getChannels).not.toHaveBeenCalled();
+        expect(mocks.getChannelPresets).not.toHaveBeenCalled();
+        expect(document.body.querySelector(".chs")).toBeNull();
+        expect(document.body.querySelector(".settings-readonly")).not.toBeNull();
+        const fs = form.querySelector<HTMLFieldSetElement>(
+            "fieldset.settings-server-fields",
+        )!;
+        expect(fs.disabled).toBe(true);
+        const submitBtn = form.querySelector<HTMLButtonElement>(
+            'button[type="submit"]',
+        )!;
+        expect(submitBtn.disabled).toBe(true);
+        // 本地外观控件保持可编辑
+        const themeSel = form.querySelector<HTMLSelectElement>("select")!;
+        expect(themeSel.disabled).toBe(false);
     });
 });

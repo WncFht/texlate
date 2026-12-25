@@ -1,6 +1,15 @@
 // channels/ProbeModal —— 逐模型测试弹窗（带 runSeq 跨渠道防串数据守卫 + 忙碌禁关）。
 
-import { createEffect, createSignal, For, Show } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    For,
+    Index,
+    on,
+    Show,
+    untrack,
+} from "solid-js";
 import { apiErrText, type Channel, type ProbeReport } from "../api/client";
 import Dialog from "../components/Dialog";
 import { t } from "../i18n";
@@ -17,17 +26,32 @@ export default function ProbeModal(props: {
     const [model, setModel] = createSignal("");
     const [rows, setRows] = createSignal<TestRow[]>([]);
     const [probing, setProbing] = createSignal(false);
+    let selEl: HTMLSelectElement | undefined;
     // 跨渠道/关闭防串数据代次闸：切换渠道或关窗递增 runSeq，迟到探针结果自动丢弃
     let runSeq = 0;
     const ep = () => t.settings.channels;
 
+    // createMemo 对字符串 id 做 === 去重：同渠道 refreshChannels() 返回新对象引用时
+    // channelId() 不变，绝不触发重置 effect / 递增 runSeq / 丢弃探针结果
+    const channelId = createMemo(() => props.channel?.id ?? "");
+    createEffect(
+        on(channelId, () => {
+            const c = untrack(() => props.channel);
+            runSeq++;
+            setModel(c?.models[0]?.model ?? "");
+            setRows([]);
+            setProbing(false);
+            props.onProbingChange?.(false);
+        }),
+    );
+
+    // 同渠道刷新产生新 models 数组对象时，保持 select DOM 值与 model() 信号一致
     createEffect(() => {
-        const c = props.channel;
-        runSeq++;
-        setModel(c?.models[0]?.model ?? "");
-        setRows([]);
-        setProbing(false);
-        props.onProbingChange?.(false);
+        void props.channel?.models;
+        const m = model();
+        queueMicrotask(() => {
+            if (selEl && m) selEl.value = m;
+        });
     });
 
     const run = async () => {
@@ -85,6 +109,7 @@ export default function ProbeModal(props: {
                         </h3>
                         <div class="ch-test-bar">
                             <select
+                                ref={(el) => (selEl = el)}
                                 class="tx-select"
                                 value={model()}
                                 disabled={probing()}
@@ -92,13 +117,16 @@ export default function ProbeModal(props: {
                                     setModel(e.currentTarget.value)
                                 }
                             >
-                                <For each={c().models}>
+                                <Index each={c().models}>
                                     {(m) => (
-                                        <option value={m.model}>
-                                            {chipText(m)}
+                                        <option
+                                            value={m().model}
+                                            selected={m().model === model()}
+                                        >
+                                            {chipText(m())}
                                         </option>
                                     )}
-                                </For>
+                                </Index>
                             </select>
                             <button
                                 type="button"

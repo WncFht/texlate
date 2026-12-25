@@ -26,7 +26,7 @@ import {
     type Draft,
 } from "./model";
 
-export default function ChannelsPanel() {
+export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {}) {
     const [draft, setDraft] = createSignal<Draft | null>(null);
     const [busy, setBusy] = createSignal("");
     const [probing, setProbing] = createSignal(false);
@@ -51,7 +51,7 @@ export default function ChannelsPanel() {
 
     onMount(() => {
         if (!settingsStore.serverMode()) {
-            void loadChannels();
+            if (!props.skipInitialLoad) void loadChannels();
             void settingsStore.refreshChannelPresets();
         }
     });
