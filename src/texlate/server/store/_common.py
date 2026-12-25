@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   tokens        INTEGER NOT NULL DEFAULT 0,
   error_json    TEXT,
   worker_id     TEXT,
+  published_rev INTEGER NOT NULL DEFAULT 0,
+  published_engine TEXT,
   created_at    REAL NOT NULL, updated_at REAL NOT NULL,
   started_at REAL, finished_at REAL
 );
@@ -87,6 +89,7 @@ CREATE TABLE IF NOT EXISTS files (
   kind     TEXT NOT NULL,
   path     TEXT NOT NULL,
   bytes    INTEGER, sha256 TEXT,
+  rev      INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL,
   PRIMARY KEY (task_id, kind)
 );
@@ -157,6 +160,24 @@ _COLUMN_MIGRATIONS: tuple[tuple[str, str, str, str | None], ...] = (
             " json_extract(options_json, '$.idempotency_key')"
             " WHERE json_extract(options_json, '$.idempotency_key') IS NOT NULL"
         ),
+    ),
+    (
+        "tasks",
+        "published_rev",
+        "ALTER TABLE tasks ADD COLUMN published_rev INTEGER NOT NULL DEFAULT 0",
+        None,
+    ),
+    (
+        "tasks",
+        "published_engine",
+        "ALTER TABLE tasks ADD COLUMN published_engine TEXT",
+        None,
+    ),
+    (
+        "files",
+        "rev",
+        "ALTER TABLE files ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
+        None,
     ),
 )
 

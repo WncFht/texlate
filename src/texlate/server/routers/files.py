@@ -15,7 +15,7 @@ from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import FileResponse, JSONResponse
 
 from texlate.server.http import _json_error
-from texlate.server.worker import KIND_URL, URL_KIND
+from texlate.server.runner import KIND_URL, URL_KIND
 
 if TYPE_CHECKING:
     from pathlib import Path

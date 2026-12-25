@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server.http import _api_error, _ApiError
+from texlate.server.runner import KIND_URL
 from texlate.server.store import TERMINAL_STATUSES
-from texlate.server.worker import KIND_URL
 
 if TYPE_CHECKING:
     from fastapi import FastAPI

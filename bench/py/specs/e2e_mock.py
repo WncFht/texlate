@@ -63,7 +63,6 @@ from specs._sabotage import (
     _dirty_hits,
     _seg_of,
 )
-from texlate import repair as repair_mod
 from texlate.compile.engine import InjectRejectError, prepare_build, route_project
 from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.prepare import prepare_common
@@ -71,22 +70,11 @@ from texlate.compile.prepare import prepare_common
 prepare_chinese = prepare_build
 normalize_project = prepare_common
 from texlate.core.config import env_flag
-from texlate.e2e import base_condition, pipe_condition
 from texlate.latex.placeholder import PH_RX
-from texlate.pipecore import (
-    PipeJob,
-    RepairPolicy,
-    baseline_snapshot,
-    compile_judge_tail,
-    delivered,
-    probe_report,
-    repair_chain,
-    translate_tree_run,
-)
-from texlate.pipecore import (
-    scan_tree as _scan_tree,
-)
-from texlate.repair import embed_tounicode_quiet
+from texlate.pipeline import logfix as logfix_mod
+from texlate.pipeline.config import RepairPolicy, delivered
+from texlate.pipeline.config import scan_tree as _scan_tree
+from texlate.pipeline.tex import base_condition, run_tex_pipeline_sync
 from texlate.xlat.validate import validate_pair
 
 if TYPE_CHECKING:
@@ -247,7 +235,7 @@ def _pipe_mode(
     env_judge: bool | None = None,
     logfix_on: bool | None = None,
     fixloop_on: bool | None = None,
-    logfix_max_chunks: int = repair_mod.LOGFIX_MAX_CHUNKS,
+    logfix_max_chunks: int = logfix_mod.LOGFIX_MAX_CHUNKS,
     route_engines: list[str] | None = None,
 ) -> dict:
     """pipe_condition 变体：翻译层换 Mode B/C 破坏 translator，其余全链同
@@ -258,7 +246,7 @@ def _pipe_mode(
     rec["normalize"] = normalize_project(work, eng_name, main_rel)
     tr = SabotageTranslator() if mode == "B" else PerturbTranslator()
     ej = (
-        env_flag(repair_mod.ENV_ENV_JUDGE, default=False)
+        env_flag(logfix_mod.ENV_ENV_JUDGE, default=False)
         if env_judge is None
         else env_judge
     )
@@ -524,7 +512,7 @@ def _run(ctx):
         "logfix_on": p.get("logfix_on"),
         "fixloop_on": p.get("fixloop_on"),
         "logfix_max_chunks": int(
-            p.get("logfix_max_chunks") or repair_mod.LOGFIX_MAX_CHUNKS
+            p.get("logfix_max_chunks") or logfix_mod.LOGFIX_MAX_CHUNKS
         ),
         "route_engines": _route_engines(p),
     }
@@ -559,7 +547,7 @@ spec = Spec(
         "env_judge": Param(bool, default=None, fp=True),
         "logfix_on": Param(bool, default=None, fp=True),
         "fixloop_on": Param(bool, default=None, fp=True),
-        "logfix_max_chunks": Param(int, default=repair_mod.LOGFIX_MAX_CHUNKS, fp=True),
+        "logfix_max_chunks": Param(int, default=logfix_mod.LOGFIX_MAX_CHUNKS, fp=True),
         "route_engines": Param(str, default="", fp=True),
         "conditions": Param(str, default=DEFAULT_CONDITIONS, fp=False),
         "layers": Param(str, default="core", fp=False),
@@ -575,7 +563,7 @@ spec = Spec(
     env_probes=["xelatex", "tectonic", "pdftotext"],
     code_deps=[
         "src/texlate/e2e.py",
-        "src/texlate/pipecore",
+        "src/texlate/pipeline",
         "src/texlate/compile",
         "src/texlate/xlat",
         "src/texlate/validate",

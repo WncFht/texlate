@@ -105,10 +105,9 @@ from texlate.compile.prepare import prepare_common
 prepare_chinese = prepare_build
 normalize_project = prepare_common
 from texlate.latex.api import scan_tex_tree
-from texlate.pipecore import delivered
-from texlate.pipecore import scan_tree as _scan_tree
-from texlate.repair import ResProxy
-from texlate.repair.llm_hook import make_llm_hook
+from texlate.pipeline.config import delivered
+from texlate.pipeline.config import scan_tree as _scan_tree
+from texlate.pipeline.logfix import make_llm_hook
 from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME, Glossary
 from texlate.xlat.pipeline import (
     AuthTrippedError,

@@ -101,15 +101,15 @@ from texlate.compile import toolchain
 from texlate.core.config import env_flag, env_raw, env_str
 from texlate.core.fs import data_root
 from texlate.core.sandbox import find_tool
-from texlate.e2e import pipeline_run as mock_pipeline_run
 from texlate.latex.api import parse_file
-from texlate.share import (
+from texlate.pipeline.share import (
     KEY_PART_FIELDS,
     ShareError,
     glossary_content_hash,
     pack_share,
     unpack_share,
 )
+from texlate.pipeline.tex import run_tex_pipeline_sync as mock_pipeline_run
 
 __all__ = [
     "KEY_PART_FIELDS",

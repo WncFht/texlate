@@ -52,6 +52,12 @@ from texlate.server.http import (
     _same_origin,
 )
 from texlate.server.routers import AppDeps, discover, refs, register_routers
+from texlate.server.runner import (
+    URL_KIND,
+    RunContext,
+    TaskRunner,
+    env_timeout,
+)
 from texlate.server.settings import (
     BYOK_FIELDS,
     SettingsStore,
@@ -71,12 +77,6 @@ from texlate.server.sweep import (
     retention_loop,
     sweep_once,
 )
-from texlate.server.worker import (
-    URL_KIND,
-    PipelineWorker,
-    TaskRunner,
-    _env_timeout,
-)
 from texlate.xlat.client import LOOPBACK_HOSTS
 
 if TYPE_CHECKING:
@@ -86,7 +86,6 @@ if TYPE_CHECKING:
     from texlate.arxiv.cache import SourceCache
     from texlate.arxiv.fetch import Fetcher
     from texlate.compile.engine import Engine
-    from texlate.server.worker import TaskCtx
     from texlate.xlat.pipeline import Translator
 
 #: ``texlate.server.app.X`` 可达性契约——测试 patch/读面与 cli/``__main__``
@@ -115,7 +114,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     *,
     data_dir: Path | None = None,
     start_worker: bool = True,
-    translator_factory: Callable[[TaskCtx], Translator] | None = None,
+    translator_factory: Callable[[RunContext], Translator] | None = None,
     fetcher: Fetcher | None = None,
     source_cache: SourceCache | None = None,
     engine_factory: Callable[[str], Engine] | None = None,
@@ -132,7 +131,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     salt = server_salt(root)
     store = Store(root / "texlate.db")
     bus = EventBus(store)
-    worker = PipelineWorker(
+    runner = TaskRunner(
         store,
         bus,
         root,
@@ -141,12 +140,10 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         source_cache=source_cache,
         engine_factory=engine_factory,
         babeldoc=babeldoc,
-        # env ``TEXLATE_COMPILE_TIMEOUT`` > settings.json compile_timeout > 240
-        compile_timeout=_env_timeout(
+        compile_timeout=env_timeout(
             ENV_COMPILE_TIMEOUT, settings_store.load()["compile_timeout"]
         ),
     )
-    runner = TaskRunner(store, bus, worker)
     #: multipart 文件字段流式落盘目录（``_parse_multipart`` 写入面）；
     #: 残骸由 lifespan 启动段清扫。
     spool_dir = root / "tmp" / "upload-spool"
@@ -155,7 +152,6 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         store=store,
         bus=bus,
         runner=runner,
-        worker=worker,
         settings_store=settings_store,
         channels_store=channels_store,
         salt=salt,

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 class FileRepo(_Repo):
     """files 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
 
-    def put_file(  # noqa: PLR0913 -- 登记面五元组 + 可选预算值即 spec 定案字段
+    def put_file(  # noqa: PLR0913 -- 登记面 + rev 字段
         self,
         task_id: str,
         kind: str,
@@ -28,13 +28,9 @@ class FileRepo(_Repo):
         data_dir: Path | None = None,
         size: int | None = None,
         sha256: str | None = None,
+        rev: int = 0,
     ) -> dict[str, Any]:
-        """登记产物（upsert）。
-
-        ``size``/``sha256`` 调用方预算传入即只写库（worker ``_register``
-        在 worker 线程算好——大文件哈希不占 loop）；缺省则给 ``data_dir``
-        就地实测（读全文件+sha256，相对 ``tasks/{id}/``）。
-        """
+        """登记产物（upsert）。"""
         sha = sha256
         if size is None and sha is None and data_dir is not None:
             full = data_dir / path
@@ -43,20 +39,20 @@ class FileRepo(_Repo):
                 size = len(blob)
                 sha = hashlib.sha256(blob).hexdigest()
         self.conn.execute(
-            "INSERT INTO files (task_id, kind, path, bytes, sha256, created_at)"
-            " VALUES (?,?,?,?,?,?)"
+            "INSERT INTO files (task_id, kind, path, bytes, sha256, rev, created_at)"
+            " VALUES (?,?,?,?,?,?,?)"
             " ON CONFLICT(task_id, kind) DO UPDATE SET"
             " path=excluded.path, bytes=excluded.bytes,"
-            " sha256=excluded.sha256, created_at=excluded.created_at",
-            (task_id, kind, path, size, sha, time.time()),
+            " sha256=excluded.sha256, rev=excluded.rev, created_at=excluded.created_at",
+            (task_id, kind, path, size, sha, int(rev), time.time()),
         )
         self.conn.commit()
-        return {"kind": kind, "path": path, "bytes": size, "sha256": sha}
+        return {"kind": kind, "path": path, "bytes": size, "sha256": sha, "rev": int(rev)}
 
     def files(self, task_id: str) -> dict[str, dict[str, Any]]:
-        """产物清单 ``{kind: {bytes, sha256, created_at, path}}``。"""
+        """产物清单 ``{kind: {bytes, sha256, rev, created_at, path}}``。"""
         rows = self.conn.execute(
-            "SELECT kind, path, bytes, sha256, created_at FROM files WHERE task_id = ?",
+            "SELECT kind, path, bytes, sha256, rev, created_at FROM files WHERE task_id = ?",
             (task_id,),
         ).fetchall()
         return {
@@ -64,6 +60,7 @@ class FileRepo(_Repo):
                 "path": r["path"],
                 "bytes": r["bytes"],
                 "sha256": r["sha256"],
+                "rev": int(r["rev"] or 0),
                 "created_at": r["created_at"],
             }
             for r in rows
@@ -72,7 +69,7 @@ class FileRepo(_Repo):
     def file_record(self, task_id: str, kind: str) -> dict[str, Any] | None:
         """单条产物记录——``(task_id, kind)`` PK 直查，不拉全 kind 清单。"""
         row = self.conn.execute(
-            "SELECT path, bytes, sha256, created_at FROM files"
+            "SELECT path, bytes, sha256, rev, created_at FROM files"
             " WHERE task_id = ? AND kind = ?",
             (task_id, kind),
         ).fetchone()
@@ -82,6 +79,7 @@ class FileRepo(_Repo):
             "path": row["path"],
             "bytes": row["bytes"],
             "sha256": row["sha256"],
+            "rev": int(row["rev"] or 0),
             "created_at": row["created_at"],
         }
 

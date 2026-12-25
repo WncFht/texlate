@@ -15,8 +15,10 @@ retention 淘汰序/剪停判定单源 ``_common._retention_drop_order``，生�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
+import time
 from typing import TYPE_CHECKING, Any
 
 from texlate.server.store._cache import CacheRepo
@@ -46,6 +48,7 @@ from texlate.server.store._tasks import TaskRepo
 from texlate.server.store._usage import UsageRepo
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 __all__ = [
@@ -178,6 +181,94 @@ class Store:
             conn.rollback()
             raise
 
+    @staticmethod
+    def _prepare_revision_files(
+        files: Mapping[str, Mapping[str, Any] | str], data_dir: Path | None
+    ) -> list[tuple[str, str, int | None, str | None]]:
+        prepared: list[tuple[str, str, int | None, str | None]] = []
+        for kind, spec in files.items():
+            if isinstance(spec, str):
+                path, size, sha = spec, None, None
+            else:
+                path = str(spec["path"])
+                size = spec.get("bytes")
+                sha = spec.get("sha256")
+            if size is None and sha is None and data_dir is not None:
+                full = data_dir / path
+                if full.is_file():
+                    blob = full.read_bytes()
+                    size = len(blob)
+                    sha = hashlib.sha256(blob).hexdigest()
+            prepared.append((str(kind), path, size, sha))
+        return prepared
+
+    def publish_revision(  # noqa: PLR0913 -- atomic revision publish contract
+        self,
+        task_id: str,
+        rev: int,
+        engine: str | None,
+        files: Mapping[str, Mapping[str, Any] | str],
+        *,
+        data_dir: Path | None = None,
+        remove_kinds: tuple[str, ...] = (),
+    ) -> dict[str, dict[str, Any]]:
+        """Single-transaction atomic revision publish: upsert ``files`` + flip ``tasks.published_rev``.
+
+        Either all revision file pointers AND ``tasks.published_rev``/``published_engine``
+        commit together, or the entire transaction rolls back — zero split-brain.
+        """
+        prepared = self._prepare_revision_files(files, data_dir)
+
+        now = time.time()
+        conn = self.conn
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            found = exists is not None
+            if not found:
+                conn.rollback()
+            else:
+                for stale_kind in remove_kinds:
+                    if stale_kind not in files:
+                        conn.execute(
+                            "DELETE FROM files WHERE task_id = ? AND kind = ?",
+                            (task_id, stale_kind),
+                        )
+                for kind, path, size, sha in prepared:
+                    conn.execute(
+                        "INSERT INTO files (task_id, kind, path, bytes, sha256, rev, created_at)"
+                        " VALUES (?,?,?,?,?,?,?)"
+                        " ON CONFLICT(task_id, kind) DO UPDATE SET"
+                        " path=excluded.path, bytes=excluded.bytes,"
+                        " sha256=excluded.sha256, rev=excluded.rev, created_at=excluded.created_at",
+                        (task_id, kind, path, size, sha, int(rev), now),
+                    )
+                conn.execute(
+                    "UPDATE tasks SET published_rev = ?, published_engine = ?, updated_at = ?"
+                    " WHERE id = ?",
+                    (int(rev), engine, now, task_id),
+                )
+                conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        if not found:
+            msg = f"task not found: {task_id}"
+            raise StoreError(msg)
+
+        return {
+            kind: {
+                "path": path,
+                "bytes": size,
+                "sha256": sha,
+                "rev": int(rev),
+                "created_at": now,
+            }
+            for kind, path, size, sha in prepared
+        }
+
     # ------------------------------------------------------------ snapshot
 
     def snapshot(self, task_id: str, *, artifacts: dict[str, str]) -> dict[str, Any]:
@@ -211,8 +302,11 @@ class Store:
             "warnings": self._warnings(task_id),
             "error": error,
             "artifacts": artifacts,
+            "published_rev": int(row.get("published_rev") or 0),
             "last_seq": self.last_seq(task_id),
         }
+        if row.get("published_engine"):
+            snap["published_engine"] = row["published_engine"]
         usage = self.usage_for(task_id)
         if usage is not None:
             snap["usage"] = usage

@@ -26,8 +26,8 @@ from texlate.server.store._common import _dir_size, _retention_drop_order
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from texlate.server.runner import TaskRunner
     from texlate.server.settings import SettingsStore
-    from texlate.server.worker import TaskRunner
 
 log = logging.getLogger(__name__)
 

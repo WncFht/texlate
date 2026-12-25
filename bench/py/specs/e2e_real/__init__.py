@@ -136,8 +136,8 @@ from texlate.compile.prepare import prepare_common
 
 prepare_chinese = prepare_build
 normalize_project = prepare_common
-from texlate.e2e import base_condition
-from texlate.pipecore import scan_tree as _scan_tree
+from texlate.pipeline.config import scan_tree as _scan_tree
+from texlate.pipeline.tex import base_condition
 from texlate.xlat.pipeline import (
     AuthTrippedError,
     GatewayTranslator,

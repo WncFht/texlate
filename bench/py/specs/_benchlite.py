@@ -240,7 +240,7 @@ def judge_dict(res, *, expect_cjk: bool) -> dict:
     聚合桶 (other/errors>3/syntax) 由 dossier/triage 直读细分。
     """
     from texlate.compile.judge import judge
-    from texlate.repair import _log_parse
+    from texlate.core.texlog import parse_comp_log as _log_parse
 
     v = judge(res, expect_cjk=expect_cjk)
     return {

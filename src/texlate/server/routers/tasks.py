@@ -19,7 +19,8 @@ from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.pipecore import front_matter_of
+from texlate.pipeline.config import front_matter_of
+from texlate.pipeline.share import cache_key_for
 from texlate.server._common import slim_terminal_tasks
 from texlate.server.events import sse_frame
 from texlate.server.http import (
@@ -29,6 +30,7 @@ from texlate.server.http import (
     _options_json_checked,
     _read_body,
 )
+from texlate.server.runner import artifact_urls
 from texlate.server.store import (
     ACTIVE_STATUSES,
     CHUNKS_PAGE_MAX,
@@ -38,7 +40,6 @@ from texlate.server.store import (
     TransitionError,
     row_json,
 )
-from texlate.server.worker import artifact_urls, cache_key_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -377,28 +378,20 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         try:
             if (
                 (main_req and main_req != str(row.get("main_tex") or ""))
-                or engine_stale
                 or mock_done
             ):
-                # 换主文件（body.main 与 options.main 同口径）或显式换引擎 →
-                # 解析产物作废（chunks/base/zh 重建，src/ 保留）；派生产物行
-                # 与磁盘件并删——残行会让 files/reader 照发上一轮产物
-                # （en.pdf 也随 base/ 同死：换 main/引擎后它编译自另一棵树）
-                # mock_done 同臂：mock 行的 chunks 全是 status=ok 占位译文，
-                # 不删则 DBStateBridge.load 全收 completed、重跑零重译——
-                # 清 chunks 逼重解析（src/.fetch-done 在，fetch 不重取），
-                # 产物行同清防 retry 期间照发 mock 产物。
+                # 换主文件或 mock 重跑 → 解析产物作废（base/、builds/、chunks 清空，src/ 保留）；
+                # 换引擎则直接复用引擎无关的 base/ 与已译 chunks，零重译！
                 deps.store.delete_chunks(task_id)
                 task_root = deps.task_dir(task_id)
                 recs = [
                     (kind, rec)
                     for kind, rec in deps.store.files(task_id).items()
-                    if kind != "src_tar"  # 取源产物不受影响——e-print/上传件仍有效
+                    if kind != "src_tar"
                 ]
 
                 def _wipe() -> None:
-                    """FS 侧清理（rmtree×4 + 失效产物 unlink）——重 I/O 离 loop。"""
-                    for d in ("base", "zh", "build-en", "build-zh"):
+                    for d in ("base", "builds"):
                         shutil.rmtree(task_root / d, ignore_errors=True)
                     resolved_root = task_root.resolve()
                     for _kind, rec in recs:
@@ -410,6 +403,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 await asyncio.to_thread(_wipe)
                 for kind, _rec in recs:
                     deps.store.delete_file(task_id, kind)
+            elif engine_stale:
+                # base/ 是引擎无关的：仅清历史 engine_resolved 标记，保留 base/ 与 chunks，零重译！
+                opts.pop("engine_resolved", None)
+                options_json = _options_json_checked(opts)
             deps.store.update_fields(task_id, options_json=options_json)
         except Exception:
             # 已抢 queued 但清理/写 options 折了——不留 queued 半成品给

@@ -18,7 +18,16 @@ from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.pipecore import FRONT_MATTER_NAMES
+from texlate.pipeline.config import FRONT_MATTER_NAMES
+from texlate.pipeline.share import (
+    REQUIRED_ARTIFACTS,
+    ShareError,
+    cache_key_for,
+    index_lookup,
+    share_key,
+    share_pack_publish,
+    unpack_share,
+)
 from texlate.server.http import (
     _accepted,
     _api_error,
@@ -29,33 +38,24 @@ from texlate.server.http import (
     _parse_multipart,
     _require_file_part,
 )
+from texlate.server.runner import (
+    share_artifact_paths,
+    share_pack_manifest_for_row,
+)
 from texlate.server.settings import (
     TARGET_LANGS,
     share_dir,
     validate_model,
 )
 from texlate.server.store import new_task_id, row_json
-from texlate.server.worker import (
-    Secrets,
-    TaskCtx,
-    cache_key_for,
-    share_pack_publish,
-)
-from texlate.share import (
-    REQUIRED_ARTIFACTS,
-    ShareError,
-    index_lookup,
-    share_key,
-    unpack_share,
-)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from fastapi import FastAPI
 
+    from texlate.pipeline.share import ShareManifest
     from texlate.server.routers.deps import AppDeps
-    from texlate.share import ShareManifest
 
 log = logging.getLogger(__name__)
 
@@ -267,17 +267,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "invalid_state",
             )
         task_root = deps.task_dir(task_id)
-        ctx = TaskCtx(
-            store=deps.store,
-            bus=deps.bus,
-            task_id=task_id,
-            row=row,
-            secrets=Secrets(),
-            root=task_root,
-        )
-        # manifest 派生会读生效术语表文件算 hash（重 I/O）——卸出 loop；
-        # 与 worker 侧 ``_share_pack_try`` 的 ``_to_thread`` 口径对齐
-        manifest = await asyncio.to_thread(deps.worker.share_pack_manifest, ctx, row)
+        manifest = await asyncio.to_thread(share_pack_manifest_for_row, task_root, row)
         if manifest is None:
             return _json_error(
                 422,
@@ -321,7 +311,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 if size >= 0:
                     await _register_share_zip(deps, task_id, out_dir / name)
                     return JSONResponse({"share_key": key, "url": name, "bytes": size})
-        missing = [n for n in REQUIRED_ARTIFACTS if not (task_root / n).is_file()]
+        art_paths = share_artifact_paths(deps.store, task_id, task_root)
+        missing = [
+            n
+            for n in REQUIRED_ARTIFACTS
+            if n not in art_paths and not (task_root / n).is_file()
+        ]
         if missing:
             return _json_error(
                 422,
@@ -330,7 +325,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             )
         try:
             bundle, mf = await asyncio.to_thread(
-                share_pack_publish, task_root, manifest, out_dir
+                share_pack_publish,
+                task_root,
+                manifest,
+                out_dir,
+                artifact_paths=art_paths or None,
             )
         except ShareError as e:
             return _json_error(422, f"share 打包失败: {e}", "share_pack_failed")
