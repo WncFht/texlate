@@ -1,8 +1,8 @@
 """verbs.dossier 环境/依赖叶 —— 常量面 + texlate taxonomy 桥 + triage 桥 +
-ruleset 懒装 + venv 重入 + registry 装载（dossier.py 拆分叶）。
+规则表访问 + venv 重入 + registry 装载（dossier.py 拆分叶）。
 
-``load_ruleset``/``parse_log``/``parse_text`` 在 texlate 缺席时绑 None
-（``_ruleset()`` 先于调用面闸住），与原「名未绑」的差异只在降级面可见。
+``classify_parsed_log``/``parse_log_file``/``parse_log_text`` 在 texlate 缺席时
+绑 None（``_TAX_OK`` 先于调用面闸住）。
 门面回引名单见 ``verbs.dossier._LEAF_EXPORTS``。
 """
 
@@ -23,12 +23,14 @@ CORPUS = BENCH / "corpus"
 
 try:  # taxonomy 需 texlate 系依赖——bare python3 下由 main() 里
     # _maybe_reexec_venv 切仓内 .venv 重入；仍不可用时降级 sig 级
-    from texlate.compile.fixloop.engine import load_ruleset
-    from texlate.compile.logparse import parse_log, parse_text
+    from texlate.compile.fixops import GATE_RULES, LOOP_RULES, PRECHECK_RULES
+    from texlate.compile.taxonomy import classify_parsed_log
+    from texlate.core.texlog import parse_log_file, parse_log_text
 
     _TAX_OK = True
 except Exception:
-    load_ruleset = parse_log = parse_text = None
+    GATE_RULES = LOOP_RULES = PRECHECK_RULES = ()
+    classify_parsed_log = parse_log_file = parse_log_text = None
     _TAX_OK = False
 
 try:  # triage 动词产物复用（bucket_sig/classify/retired_names——缺席降级）
@@ -48,18 +50,11 @@ _SUBCLASS_SIGS = ("other", "syntax", "unfixable:other")
 _WONTFIX_CATS = {"early_eof", "capacity", "latex209", "inject"}
 _EXCERPT_HEAD = 600
 
-_RULESET: list = [None]  # 懒装格：[None]=未装 [False]=装败（免 global）
-
 
 def _ruleset():
     if not _TAX_OK:
         return None
-    if _RULESET[0] is None:
-        try:
-            _RULESET[0] = load_ruleset()
-        except Exception:
-            _RULESET[0] = False
-    return _RULESET[0] or None
+    return (*GATE_RULES, *PRECHECK_RULES, *LOOP_RULES)
 
 
 def _maybe_reexec_venv() -> None:

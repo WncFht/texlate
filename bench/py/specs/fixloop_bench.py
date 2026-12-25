@@ -82,7 +82,7 @@ from specs import _fixloop as _flx
 from specs import _select as _sel  # run 期收窄单源（ids/only/n 管道）
 from specs._shared import case_bridge
 from texlate.compile.engine import route_project
-from texlate.compile.fixloop import fixloop
+from texlate.compile.fixloop import run_fixloop
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = Path(os.environ.get("TEXLATE_CORPUS", str(ROOT / "bench/corpus")))
@@ -97,7 +97,7 @@ BASELINE_RUN = (
     "import-archive-2026-09-20_results_compilebench-corpusv2-2026-09-15_cells-recovered"
 )
 
-ENGINES = ("xelatex", "tectonic")
+ENGINES = ("xelatex", "hjfy-pdflatex")
 COND = "b3"
 
 # ---------------------------------------------------------------- tier 映射
@@ -239,7 +239,7 @@ def _sample_idcs(n: int, seed: int) -> set[str]:
 
 
 def _engines(ctx: _sel.Ctx) -> bool:
-    engs = _sel.csv_set(ctx.rp.get("engines") or "xelatex,tectonic")
+    engs = _sel.csv_set(ctx.rp.get("engines") or "xelatex,hjfy-pdflatex")
     return not engs or str((ctx.item.get("params") or {}).get("engine")) in engs
 
 
@@ -271,8 +271,7 @@ def _route_of(wdir: Path) -> dict:
         "engines": [],
         "reject": None,
         "reasons": [],
-        "non_utf8": False,
-        "latex209_suspect": False,
+        "requires_xetex": False,
     }
     with contextlib.suppress(Exception):
         r = route_project(wdir, prefer="xelatex")
@@ -280,8 +279,7 @@ def _route_of(wdir: Path) -> dict:
             "engines": list(r.engines or []),
             "reject": r.reject,
             "reasons": list(r.reasons or []),
-            "non_utf8": bool(r.non_utf8),
-            "latex209_suspect": bool(r.latex209_suspect),
+            "requires_xetex": bool(r.requires_xetex),
         }
     return out
 
@@ -345,21 +343,15 @@ def _fl_b3(ctx) -> dict:
     t0 = time.time()
     try:
         eng = _flx._make_engine(eng_name, texmf, wdir)
-        cell = fixloop(
+        timeout_v = float(ctx.params.get("timeout") or 0)
+        cell = run_fixloop(
             wdir,
             eng,
-            ruleset=_flx._rs(),
-            engine_name=eng_name,
             corpus_id=ctx.idc,
             cond=COND,
-            runner=_flx._texmf_runner(texmf) if eng_name == "xelatex" else None,
             case_sink=case_bridge(ctx),
-            compile_timeout=(
-                float(ctx.params["timeout"]) or None
-                if float(ctx.params.get("timeout") or 0) > 0
-                else None
-            ),
-        )
+            compile_timeout=timeout_v if timeout_v > 0 else 120.0,
+        ).to_cell_dict()
     except Exception as e:
         # fault(terminal)：旧世 fut.result() 崩丢格的缺陷修正——分母保格。
         return {
@@ -433,7 +425,7 @@ spec = Spec(
     params={
         "ids": Param(str, default="", fp=False),
         "only": Param(str, default="", fp=False),
-        "engines": Param(str, default="xelatex,tectonic", fp=False),
+        "engines": Param(str, default="xelatex,hjfy-pdflatex", fp=False),
         "n": Param(int, default=0),
         "seed": Param(int, default=0),
         # >0 → fixloop compile_timeout 覆盖（0 = ruleset/引擎缺省 240s）
@@ -460,17 +452,19 @@ spec = Spec(
     same_id_serial=True,  # 同 idc 双引擎格共享 paper_dir/_texmf——串行防互踩
     lake=True,
     eval=False,
-    env_probes=["xelatex", "tectonic", "tlmgr", "pdftotext"],
+    env_probes=["xelatex", "hjfy-pdflatex", "tlmgr", "pdftotext"],
     code_deps=[
         # 被测面进 fp：fixloop 引擎 + 规则库 + 配方层 + 引擎/装包/路由件——
         # 任一改动 → stale 标记（重测 = bump EPOCH 换 cell 键）。
-        "src/texlate/compile/fixloop",
+        "src/texlate/compile/fixloop.py",
+        "src/texlate/compile/fixops",
         "bench/py/specs/_fixloop.py",
         "src/texlate/compile/engine",
         "src/texlate/compile/ctan.py",
         "src/texlate/compile/mainfile.py",
         "src/texlate/compile/judge.py",
-        "src/texlate/compile/logparse.py",
+        "src/texlate/compile/taxonomy.py",
+        "src/texlate/core/texlog.py",
         "src/texlate/compile/toolchain.py",
     ],
 )

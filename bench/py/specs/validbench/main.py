@@ -281,7 +281,7 @@ spec = Spec(
     lake=True,
     env_probes=["python"],
     code_deps=[
-        "src/texlate/validate",
+        "src/texlate/xlat/validate",
         "src/texlate/latex",
         "src/texlate/compile/mainfile.py",
         "bench/py/specs/validbench/pseudo.py",

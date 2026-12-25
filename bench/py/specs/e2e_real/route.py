@@ -46,8 +46,7 @@ def _route(ctx) -> dict:
         "engines": route.engines,
         "reject": route.reject,
         "reasons": route.reasons,
-        "non_utf8": route.non_utf8,
-        "latex209_suspect": route.latex209_suspect,
+        "requires_xetex": route.requires_xetex,
     }
     if route.reject:
         metrics["reject_at"] = "route"

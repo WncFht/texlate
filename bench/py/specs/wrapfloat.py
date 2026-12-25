@@ -528,9 +528,9 @@ spec = Spec(
     ],
     eval=True,
     lake=True,
-    env_probes=["python", "tectonic", "xelatex", "pdftohtml", "pdftotext"],
+    env_probes=["python", "hjfy-pdflatex", "xelatex", "pdftohtml", "pdftotext"],
     code_deps=[
-        "src/texlate/compile/inject.py",
+        "src/texlate/compile/prepare.py",
         "src/texlate/compile/layout.py",
         "src/texlate/compile/mainfile.py",
         "src/texlate/compile/engine",

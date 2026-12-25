@@ -370,9 +370,9 @@ spec = Spec(
     select=_select,
     freeze_plan=True,
     code_deps=[
-        "src/texlate/align.py",
+        "src/texlate/compile/align",
         "src/texlate/xlat/glossary.py",
-        "src/texlate/textutil",
+        "src/texlate/core",
     ],
     stages=[
         Stage(

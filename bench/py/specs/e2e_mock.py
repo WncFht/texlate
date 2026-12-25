@@ -44,9 +44,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from kernel import events, fsutil, lake
 from kernel.spec import EVAL_LAYERS, Param, Spec, Stage
@@ -60,25 +58,11 @@ from specs import _select as _sel  # run 期收窄单源（ids/layers/only/n 管
 from specs._sabotage import (
     PerturbTranslator,
     SabotageTranslator,
-    _dirty_hits,
-    _seg_of,
 )
-from texlate.compile.engine import InjectRejectError, prepare_build, route_project
+from texlate.compile.engine import route_project
 from texlate.compile.mainfile import classify_no_main, find_main_tex
-from texlate.compile.prepare import prepare_common
-
-prepare_chinese = prepare_build
-normalize_project = prepare_common
-from texlate.core.config import env_flag
-from texlate.latex.placeholder import PH_RX
 from texlate.pipeline import logfix as logfix_mod
-from texlate.pipeline.config import RepairPolicy, delivered
-from texlate.pipeline.config import scan_tree as _scan_tree
 from texlate.pipeline.tex import base_condition, run_tex_pipeline_sync
-from texlate.xlat.validate import validate_pair
-
-if TYPE_CHECKING:
-    from texlate.xlat.pipeline import MockTranslator
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = Path(os.environ.get("TEXLATE_CORPUS", str(ROOT / "bench/corpus")))
@@ -204,27 +188,6 @@ def _select(item: dict, rp: dict) -> bool:
 # （e2e_mock_bench.pipe_mode_condition 逐字移植；注入件在 _sabotage 单源）
 
 
-def _translate_tree(root: Path, translator: MockTranslator, *, env_judge: bool = False):
-    """``pipecore.translate_tree_run`` 薄壳 + 带出逐块 results（归因账本用）。
-
-    scan_fn 透传 ``pipecore.scan_tree``（文件名四门单源）；validator 同产品
-    臂 rules ``validate_pair`` 全量规则。
-    """
-    return translate_tree_run(
-        root,
-        translator=translator,
-        env_judge=env_judge,
-        scan_fn=_scan_tree,
-        validator=lambda s, z: validate_pair(s, z).feedback(),
-    )
-
-
-def _probe_flags_of(work: Path, main_rel: str) -> tuple[str, ...]:
-    """probe_report 旗标投影——探针崩只空旗标返回，不阻塞编译。"""
-    rep = probe_report(work, main_rel)
-    return tuple(rep.flags) if rep is not None else ()
-
-
 def _pipe_mode(
     work: Path,
     eng_name: str,
@@ -236,157 +199,25 @@ def _pipe_mode(
     logfix_on: bool | None = None,
     fixloop_on: bool | None = None,
     logfix_max_chunks: int = logfix_mod.LOGFIX_MAX_CHUNKS,
-    route_engines: list[str] | None = None,
 ) -> dict:
-    """pipe_condition 变体：翻译层换 Mode B/C 破坏 translator，其余全链同
-    产品臂。逐块结局归因账 verbatim（caught/recovered/escaped/dirty/armed
-    /armed_zh/by_kind 或 moved/spliced/dropped）；编译尾段 =
-    ``pipecore.repair_chain`` 同一条链，inject 拒绝同口径 partial。"""
-    rec: dict = {"engine": eng_name}
-    rec["normalize"] = normalize_project(work, eng_name, main_rel)
+    """Mode B/C 变体：翻译层换破坏/扰动 translator，其余全链复用 ``run_tex_pipeline_sync``。"""
+    _ = main_rel
     tr = SabotageTranslator() if mode == "B" else PerturbTranslator()
-    ej = (
-        env_flag(logfix_mod.ENV_ENV_JUDGE, default=False)
-        if env_judge is None
-        else env_judge
-    )
-    # baseline 快照在翻译写回前抓；_td 须活到修复链收敛——局部绑定持到
-    # 函数返回即随帧清理，快照寿命=修复链全程。
-    fl = RepairPolicy.resolve(fixloop_on=fixloop_on).fixloop
-    _td = baseline_snapshot(work, enabled=fl)
-    baseline_dir = Path(_td.name) / "base" if _td is not None else None
-    stats, run, results = _translate_tree(work, tr, env_judge=ej)
-    rec["translate"] = stats
-    # 事件归因 → 逐块结局；env_judge 回落的块视同未进 splice（防 escaped 虚报）
-    reverted = set(stats["env_judge"].get("reverted") or ())
-    src_ph = lambda s: sorted(PH_RX.findall(s))  # noqa: E731
-    ledger: dict = {"events": len(tr.events), "sabotaged": 0, "moved": 0}
-    if mode == "B":
-        ledger.update(
-            {
-                "caught": 0,
-                "recovered": 0,
-                "escaped": 0,
-                "dirty": 0,
-                "armed": 0,
-                "armed_zh": 0,
-                "escaped_ids": [],
-                "escaped_detail": [],
-                "dirty_ids": [],
-                "dirty_detail": [],
-                "armed_ids": [],
-                "armed_detail": [],
-                "by_kind": {},
-            }
-        )
-    else:
-        ledger.update({"spliced": 0, "dropped": 0})
-    for r in results:
-        # 交付谓词与 splice 同口径：delivered 放行 partial。
-        is_delivered = delivered(r) and r.chunk_id not in reverted
-        if mode == "B":
-            # 内容通道度量按全 delivered 块记账：armed = src 自带标记；
-            # dirty = zh 命中中 src 解释不了的标记（判定性 echo）。
-            zh_hits = _dirty_hits(r.translation) if is_delivered else []
-            src_legit = _dirty_hits(r.source) if is_delivered else []
-            ambig = [s for s in zh_hits if s in src_legit]
-            hits = [s for s in zh_hits if s not in src_legit]
-            if src_legit:
-                ledger["armed"] += 1
-                ledger["armed_ids"].append(r.chunk_id)
-                ledger["armed_zh"] += bool(ambig)
-                ledger["armed_detail"].append(
-                    {"chunk": r.chunk_id, "src_legit": src_legit, "ambig": ambig}
-                )
-            if hits:
-                ledger["dirty"] += 1
-                ledger["dirty_ids"].append(r.chunk_id)
-                ledger["dirty_detail"].append(
-                    {"chunk": r.chunk_id, "hits": hits, "ambig": ambig}
-                )
-        evs = [e for e in tr.events if _seg_of(r.source, e["seg"])]
-        if not evs:
-            continue
-        ledger["sabotaged"] += 1
-        ledger["moved"] += sum(e.get("moved", 0) for e in evs)
-        if mode == "B":
-            kinds = "+".join(sorted({e.get("kind", "?") for e in evs}))
-            bk = ledger["by_kind"].setdefault(
-                kinds,
-                {"caught": 0, "recovered": 0, "escaped": 0, "dirty": 0, "armed": 0},
-            )
-            if is_delivered and src_legit:
-                bk["armed"] += 1
-            if is_delivered and hits:
-                bk["dirty"] += 1
-            if not is_delivered:
-                ledger["caught"] += 1  # fault/skipped/env回落 → 原文回退
-                bk["caught"] += 1
-            elif src_ph(r.translation) != src_ph(r.source):
-                ledger["escaped"] += 1
-                bk["escaped"] += 1
-                ledger["escaped_ids"].append(r.chunk_id)
-                src_m, zh_m = (
-                    Counter(src_ph(r.source)),
-                    Counter(src_ph(r.translation)),
-                )
-                ledger["escaped_detail"].append(
-                    {
-                        "chunk": r.chunk_id,
-                        "kinds": kinds,
-                        "details": [e.get("detail") for e in evs],
-                        "lost": sorted((src_m - zh_m).elements()),
-                        "extra": sorted((zh_m - src_m).elements()),
-                    }
-                )
-            else:
-                ledger["recovered"] += 1
-                bk["recovered"] += 1
-        elif is_delivered:
-            ledger["spliced"] += 1  # 挪位译文进了文档 → 编译判存活
-        else:
-            ledger["dropped"] += 1
-    rec["sabotage"] = ledger
-    try:
-        rec["inject"] = prepare_chinese(work, main_rel)
-    except InjectRejectError as e:
-        # 与 pipe_condition 同口径：策略拒绝 → partial (F3), reject_at 审计
-        rec["status"] = "partial"
-        rec["reject_at"] = "inject"
-        rec["verdict"] = {"status": "partial", "reasons": [e.reason]}
-        run.close_loop()  # 翻译期 ephemeral loop 令牌回收
-        return rec
-    job = PipeJob(
+    rec = run_tex_pipeline_sync(
         work,
-        main_rel,
         eng_name,
         timeout,
-        probe_flags=_probe_flags_of(work, main_rel),
-        route_engines=route_engines,
-        baseline_dir=baseline_dir,
+        translator=tr,
+        env_judge=env_judge,
+        logfix_on=logfix_on,
+        fixloop_on=fixloop_on,
+        logfix_max_chunks=logfix_max_chunks,
     )
-    # 0-chunk 主文档不期待 CJK（与 pipe_condition 同口径，F 桶假阳修）
-    expect_cjk = stats.get("chunks") != 0
-    tail, res = compile_judge_tail(job, expect_cjk=expect_cjk)
-    rec.update(tail)
-
-    if rec["status"] != "clean":
-        # 修复链 = pipecore.repair_chain 单件（precheck → logfix 回灌 →
-        # fixloop，与 pipe_condition 同一条链）；路由/基线在 job 上。
-        res = repair_chain(
-            rec,
-            job,
-            run,
-            res,
-            expect_cjk=expect_cjk,
-            logfix_on=logfix_on,
-            fixloop_on=fl,
-            logfix_max_chunks=logfix_max_chunks,
-        )
-    # ToUnicode 注入在修复链收敛之后（pipe_condition 同位）
-    if res.has_pdf and res.pdf is not None:
-        rec["tounicode_fonts"] = embed_tounicode_quiet(res.pdf)
-    run.close_loop()  # 翻译期 ephemeral loop 令牌——修复链收敛即收
+    rec["sabotage"] = {
+        "mode": mode,
+        "events": len(tr.events),
+        "moved": sum(e.get("moved", 0) for e in tr.events),
+    }
     return rec
 
 
@@ -467,8 +298,7 @@ def _run(ctx):
         "engines": route.engines,
         "reject": route.reject,
         "reasons": route.reasons,
-        "non_utf8": route.non_utf8,
-        "latex209_suspect": route.latex209_suspect,
+        "requires_xetex": route.requires_xetex,
     }
     base_metrics = {
         "cond": cond,
@@ -506,7 +336,7 @@ def _run(ctx):
         shutil.rmtree(wroot)
     fsutil.copy_mutating(src, wroot)
 
-    eng = "xelatex" if cond.endswith("xel") else "tectonic"
+    eng = "xelatex" if cond.endswith("xel") else "hjfy-pdflatex"
     kw = {
         "env_judge": p.get("env_judge"),
         "logfix_on": p.get("logfix_on"),
@@ -514,14 +344,13 @@ def _run(ctx):
         "logfix_max_chunks": int(
             p.get("logfix_max_chunks") or logfix_mod.LOGFIX_MAX_CHUNKS
         ),
-        "route_engines": _route_engines(p),
     }
     if cond.startswith("pipeB-"):
         rec = _pipe_mode(wroot, eng, main_rel, timeout, "B", **kw)
     elif cond.startswith("pipeC-"):
         rec = _pipe_mode(wroot, eng, main_rel, timeout, "C", **kw)
     elif cond.startswith("pipe"):
-        rec = pipe_condition(wroot, eng, main_rel, timeout, **kw)
+        rec = run_tex_pipeline_sync(wroot, eng, timeout, **kw)
     else:
         rec = base_condition(wroot, eng, main_rel, timeout)
 
@@ -560,16 +389,13 @@ spec = Spec(
     select=_select,
     freeze_plan=True,
     executor="thread",
-    env_probes=["xelatex", "tectonic", "pdftotext"],
+    env_probes=["xelatex", "hjfy-pdflatex", "pdftotext"],
     code_deps=[
-        "src/texlate/e2e.py",
         "src/texlate/pipeline",
         "src/texlate/compile",
         "src/texlate/xlat",
-        "src/texlate/validate",
-        "src/texlate/repair",
         "src/texlate/latex",
-        "src/texlate/textutil",
+        "src/texlate/core",
         "bench/py/specs/_sabotage.py",
     ],
     lake=True,

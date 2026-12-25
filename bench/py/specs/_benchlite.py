@@ -14,7 +14,6 @@ _taxonomy_of、verdict_sig、MAX_TOTAL_CHARS、misschar_partial——口径/
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import os
@@ -273,23 +272,15 @@ def judge_dict(res, *, expect_cjk: bool) -> dict:
     }
 
 
-@functools.lru_cache(maxsize=1)
-def _fixloop_rs():
-    """fixloop Ruleset 懒载单例——taxonomy 物化逐格调，yaml 只解一次。"""
-    from texlate.compile.fixloop import Ruleset
-
-    return Ruleset.load()
-
-
 def _taxonomy_of(res) -> dict:
-    """CompileResult → fixloop taxonomy ``{cat, pay}`` (first_error 二级类)。"""
+    """CompRes → taxonomy ``{cat, pay}`` (first_error 二级类)。"""
     try:
-        from texlate.compile.fixloop.engine import _report_of
+        from texlate.compile.taxonomy import classify_parsed_log
+        from texlate.core.texlog import parse_comp_log
 
-        rs = _fixloop_rs()
-        rep = _report_of(res, rs.warn_patterns)
-        cat, pay = rs.taxonomy.classify(
-            rep, timed_out=bool(getattr(res, "timed_out", False))
+        pl = parse_comp_log(res)
+        cat, pay = classify_parsed_log(
+            pl, timed_out=bool(getattr(res, "timed_out", False))
         )
     except Exception:
         return {"cat": None, "pay": None}  # advisory 字段——分类故障不毁卷宗

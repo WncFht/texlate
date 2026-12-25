@@ -13,7 +13,12 @@ import json
 from typing import TYPE_CHECKING
 
 from verbs._common import _iter_jsonl
-from verbs.dossier.env import _ruleset, parse_log, parse_text
+from verbs.dossier.env import (
+    _TAX_OK,
+    classify_parsed_log,
+    parse_log_file,
+    parse_log_text,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -64,31 +69,36 @@ def _texmf_installed(texmf: Path) -> list[str]:
 
 
 def _classify_log(log_path: Path | None, *, timed_out: bool = False) -> dict | None:
-    rs = _ruleset()
-    if rs is None or log_path is None or not log_path.is_file():
+    if (
+        not _TAX_OK
+        or parse_log_file is None
+        or classify_parsed_log is None
+        or log_path is None
+        or not log_path.is_file()
+    ):
         return None
     try:
-        rep = parse_log(log_path, warn_patterns=rs.warn_patterns)
-        cat, pay = rs.taxonomy.classify(rep, timed_out=timed_out)
+        pl = parse_log_file(log_path)
+        cat, pay = classify_parsed_log(pl, timed_out=timed_out)
     except Exception:
         return None
+    fe = pl.first_error
     return {
         "category": cat,
         "payload": pay,
-        "n_bang": rep.n_bang,
-        "warnings": rep.warnings,
-        "line_no": rep.line_no,
-        "file_stack": rep.file_stack[-3:],
+        "n_bang": pl.n_errors,
+        "warnings": list(pl.warnings.rules_hits),
+        "line_no": fe.tex_line if fe is not None else None,
+        "file_stack": list(fe.stack_after[-3:]) if fe is not None else [],
     }
 
 
 def _classify_text(text: str) -> dict | None:
-    rs = _ruleset()
-    if rs is None or not text:
+    if not _TAX_OK or parse_log_text is None or classify_parsed_log is None or not text:
         return None
     try:
-        rep = parse_text(text, warn_patterns=rs.warn_patterns)
-        cat, pay = rs.taxonomy.classify(rep)
+        pl = parse_log_text(text)
+        cat, pay = classify_parsed_log(pl)
     except Exception:
         return None
     return {"category": cat, "payload": pay}

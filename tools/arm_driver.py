@@ -27,8 +27,8 @@ from pathlib import Path
 
 import _env  # noqa: F401 -- src 登程须先于 texlate import
 from _arm_lib import hms
+from texlate.core.config import DEFAULT_BIND_PORT
 from texlate.server.store import TERMINAL_STATUSES
-from texlate.textutil import DEFAULT_BIND_PORT
 
 TERMINAL = TERMINAL_STATUSES | {"failed", "error", "canceled"}
 

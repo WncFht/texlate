@@ -176,21 +176,14 @@ def _history(
 
 
 def _candidate_rules(cat: str | None, payload: str | None) -> list[str]:
-    rs = _ruleset()
-    if rs is None or not cat:
+    rules = _ruleset()
+    if not rules or not cat:
         return []
     out = []
-    for rule in rs.rules:
-        w = rule.when
-        hit = w.get("category") == cat or w.get("always") is True
-        if not hit:
-            for c in w.get("any") or []:
-                if isinstance(c, dict) and c.get("category") == cat:
-                    hit = True
-                    break
-        if hit:
+    for rule in rules:
+        if not rule.categories or cat in rule.categories:
             pay_note = ""
-            if w.get("payload_required") and not payload:
+            if rule.requires_payload and not payload:
                 pay_note = "（payload_required 无 payload）"
             out.append(f"{rule.id}[{rule.phase}]{pay_note}")
     return out

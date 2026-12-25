@@ -368,7 +368,7 @@ spec = Spec(
     env_probes=["python"],
     code_deps=[
         "src/texlate/latex",
-        "src/texlate/textutil",
+        "src/texlate/core",
         "bench/py/specs/_benchlite.py",
         "bench/py/specs/_leak.py",
         "bench/py/specs/parsebench/measure.py",

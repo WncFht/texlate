@@ -15,16 +15,15 @@ import sys
 import time
 
 from _env import DB, TASKS, TEXLATE_ROOT
-from texlate.chunk import ChunkIn
-from texlate.pipecore import PIPE_TO_DB, delivered_db
-from texlate.server.worker._common import chunk_error_code
-from texlate.validate.rules import pair_feedback
+from texlate.core.models import ChunkIn
+from texlate.pipeline.config import PIPE_TO_DB, chunk_error_code, delivered_db
 from texlate.xlat.client import ChatClient
 from texlate.xlat.pipeline import (
     GatewayTranslator,
     PipelineConfig,
     XlatPipeline,
 )
+from texlate.xlat.validate.main import pair_feedback
 
 
 async def translate_pending(db: sqlite3.Connection, tid: str) -> str:

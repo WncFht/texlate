@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from _env import DB
-from texlate.textutil import PH_RX
+from texlate.latex.placeholder import PH_RX
 
 
 def ph_ids(text: str) -> list[str]:

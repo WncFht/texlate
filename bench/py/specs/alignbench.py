@@ -710,6 +710,7 @@ spec = Spec(
         "src/texlate/compile/engine",
         "src/texlate/compile/judge.py",
         "src/texlate/compile/mainfile.py",
-        "src/texlate/compile/logparse.py",
+        "src/texlate/core/texlog.py",
+        "src/texlate/compile/taxonomy.py",
     ],
 )

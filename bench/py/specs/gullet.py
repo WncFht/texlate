@@ -229,7 +229,7 @@ spec = Spec(
         "src/texlate/latex/gullet",
         "src/texlate/latex/tables",
         "src/texlate/arxiv/locate.py",
-        "src/texlate/textutil",
+        "src/texlate/core",
     ],
     allowed_layers=["core"],
     lake=True,

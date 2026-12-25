@@ -608,6 +608,6 @@ spec = Spec(
         "bench/py/specs/_corpus_common/scan.py",
         "bench/py/specs/_corpus_common/select.py",
         "src/texlate/arxiv",
-        "src/texlate/textutil/osutil.py",
+        "src/texlate/core/fs.py",
     ],
 )

@@ -25,23 +25,18 @@ from pathlib import Path
 
 from _env import DB, TASKS
 from _seqpos_lib import _char_stream
-from texlate.align import build_alignment
-from texlate.compile.engine._route import engine_for
-from texlate.compile.inject import prepare_chinese
+from texlate.compile.align import build_alignment
+from texlate.compile.engine import engine_for, prepare_build
+from texlate.compile.fixloop import run_fixloop
+from texlate.compile.probe import target_probe
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.reconstruct import (
     reconstruct,
     seq_mark_issues,
     strip_seq_marks,
 )
-from texlate.pipecore import (
-    delivered_db,
-    fixloop_round,
-    probe_report,
-    ran_front_matter,
-)
+from texlate.pipeline.config import chunk_db_id, delivered_db, ran_front_matter
 from texlate.server.upload import pdf_pages
-from texlate.server.worker._common import chunk_db_id
 
 COMPILE_TIMEOUT = 600.0
 
@@ -60,7 +55,7 @@ def _task_meta(db: sqlite3.Connection, tid: str) -> dict | None:
 
 
 def _engine(meta: dict, task_root: Path):
-    name = meta["options"].get("engine_resolved") or "tectonic"
+    name = meta["options"].get("engine_resolved") or "hjfy-pdflatex"
     kw = {"halt_on_error": False} if name == "xelatex" else {}
     eng = engine_for(name, **kw)
     texmf = task_root / "_texmf"
@@ -145,13 +140,9 @@ def _zh_trans(
     return out
 
 
-def _compile(eng, work: Path, main_rel: str, log_tag: str, eng_name: str):
-    """单发编译；败则走 ``fixloop_round`` 修复环兜底（worker 同路）。
-
-    生产 zh 臂本就过 fixloop——option_clash_merge 这类规则会把
-    todonotes→xcolor 早载撞 ``\\usepackage[table]{xcolor}`` 之类的伤
-    修平；重注锚只跑单发等于把修复面砍掉，固定失败档须补回。"""
-    rep = probe_report(work, main_rel, deps_index=None)
+def _compile(eng, work: Path, main_rel: str, log_tag: str):
+    """单发编译；败则走 ``run_fixloop`` 修复环兜底（worker 同路）。"""
+    rep = target_probe(work, main_rel, deps_index=None)
     res = eng.compile(
         work,
         main_rel,
@@ -159,25 +150,28 @@ def _compile(eng, work: Path, main_rel: str, log_tag: str, eng_name: str):
         sandbox=True,
         flags=rep.flags if rep else None,
     )
-    print(
-        f"    {log_tag} compile: has_pdf={res.has_pdf} err={res.log.first_error or '-'}"
+    fe = (
+        res.parsed_log.first_error.head
+        if (res.parsed_log and res.parsed_log.first_error)
+        else "-"
     )
+    print(f"    {log_tag} compile: has_pdf={res.has_pdf} err={fe}")
     if not res.has_pdf:
         try:
-            cell, last = fixloop_round(
+            outcome = run_fixloop(
                 work,
                 eng,
-                engine_name=eng_name,
                 main_rel=main_rel,
                 compile_timeout=COMPILE_TIMEOUT,
             )
         except Exception as e:  # noqa: BLE001 -- 修复环自身异常不留空档
             print(f"    {log_tag} fixloop crash: {type(e).__name__}: {e}")
             return res
-        n_act = len(cell.get("actions") or [])
+        n_act = len(outcome.actions)
+        last = outcome.res
         ok = bool(last is not None and last.has_pdf and last.pdf is not None)
         print(f"    {log_tag} fixloop: {n_act} actions → has_pdf={ok}")
-        if ok:
+        if ok and last is not None:
             res = last
     return res
 
@@ -288,7 +282,7 @@ def rebuild_task(
         return f"skip: parity {why}"
 
     eng = _engine(meta, tdir)
-    eng_name = meta["options"].get("engine_resolved") or "tectonic"
+    eng_name = meta["options"].get("engine_resolved") or "hjfy-pdflatex"
     did: list[str] = []
 
     en_marks_now = _mark_count(tdir / "en.pdf")
@@ -299,7 +293,7 @@ def rebuild_task(
         shutil.copytree(tdir / "base", work)
         nf, nm = _splice_marked(scans, work, None)
         print(f"  en remark: {nf} files ~{nm} anchors")
-        res = _compile(eng, work, meta["main_tex"], "en", eng_name)
+        res = _compile(eng, work, meta["main_tex"], "en")
         if res.has_pdf and res.pdf is not None:
             dst = tdir / "en.pdf"
             tmp = tdir / "en.pdf.new"
@@ -324,13 +318,13 @@ def rebuild_task(
             nf, nm = _splice_marked(scans, work, trans)
             print(f"  zh remark: {nf} files ~{nm} anchors (was {zh_marks_now})")
             try:
-                info = prepare_chinese(work, meta["main_tex"])
+                info = prepare_build(work, meta["main_tex"], eng_name)
                 print(f"  inject: {info}")
             except Exception as e:  # noqa: BLE001
                 print(f"  zh inject failed: {e}——弃 zh 臂")
                 shutil.rmtree(work, ignore_errors=True)
                 return "; ".join(did) + "; zh(inject fail)"
-            res = _compile(eng, work, meta["main_tex"], "zh", eng_name)
+            res = _compile(eng, work, meta["main_tex"], "zh")
             if res.has_pdf and res.pdf is not None:
                 dst = tdir / "zh.pdf"
                 tmp = tdir / "zh.pdf.new"

@@ -129,7 +129,7 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fixloop import fixloop
+from texlate.compile.fixloop import run_fixloop
 from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.marks import inject_layout_marks
 from texlate.compile.prepare import prepare_common
@@ -223,7 +223,6 @@ __all__ = [
     "Path",
     "PipelineConfig",
     "RetryPolicy",
-    "Ruleset",
     "SessionClient",
     "Spec",
     "Stage",
@@ -260,7 +259,6 @@ __all__ = [
     "datetime",
     "devin_factory",
     "find_main_tex",
-    "fixloop",
     "flb",
     "fsutil",
     "functools",
@@ -272,6 +270,7 @@ __all__ = [
     "prepare_chinese",
     "qc_paper",
     "route_project",
+    "run_fixloop",
     "shutil",
     "spec",
     "time",

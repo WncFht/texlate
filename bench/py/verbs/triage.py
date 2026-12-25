@@ -30,7 +30,6 @@ from verbs import _vocab
 
 BENCH = Path(__file__).resolve().parents[2]
 REPO = BENCH.parent
-RULES_DIR = REPO / "src/texlate/compile/fixloop/rules"
 
 OK_STATUS = _vocab.OK_STATUS
 SKIP_STATUS = _vocab.SKIP_STATUS
@@ -231,22 +230,17 @@ def parse_sig(sig):
 
 
 def retired_names():
-    """rules/ 分片 legacy_pkg_shim.shim_map 键 ∪ 常识集; yaml 不可用时退回常识集。"""
+    """fixops ``LEGACY_JOURNAL_SHIMS`` 键 ∪ 常识集；texlate 不可用时退回常识集。"""
     names = set(KNOWN_RETIRED)
     try:
-        import yaml
+        from texlate.compile.fixops.shims import LEGACY_JOURNAL_SHIMS
 
-        rules: list[dict] = []
-        for part in sorted(RULES_DIR.glob("*.yaml")):
-            rules.extend((yaml.safe_load(part.read_text()) or {}).get("rules") or [])
-        for rule in rules:
-            if rule.get("id") == "legacy_pkg_shim":
-                names |= set(
-                    ((rule.get("action") or {}).get("params") or {}).get("shim_map")
-                    or {}
-                )
+        names |= set(LEGACY_JOURNAL_SHIMS)
     except Exception as e:  # shim 表只是归类提示，读不到不致命
-        print(f"  warn: rules/ shim_map 读取失败 ({e}); 用内置退役表", file=sys.stderr)
+        print(
+            f"  warn: LEGACY_JOURNAL_SHIMS 读取失败 ({e}); 用内置退役表",
+            file=sys.stderr,
+        )
     return names
 
 

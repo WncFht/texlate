@@ -51,8 +51,7 @@ def _parse(ctx) -> dict:
         "engines": route.engines,
         "reject": route.reject,
         "reasons": route.reasons,
-        "non_utf8": route.non_utf8,
-        "latex209_suspect": route.latex209_suspect,
+        "requires_xetex": route.requires_xetex,
     }
     doc: dict = {"id": ctx.idc, "route": metrics["route"]}
     if route.reject:

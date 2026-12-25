@@ -25,6 +25,7 @@ from specs._shared import (
 )
 from texlate.compile.engine import InjectRejectError, prepare_build, route_project
 from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.marks import inject_layout_marks
 
 prepare_chinese = prepare_build
 
@@ -158,9 +159,10 @@ def _compile(ctx) -> dict:
     metrics["engine"] = eng
     metrics["main_rel"] = main_rel
     try:
-        metrics["inject"] = prepare_chinese(
-            splice, main_rel, layout_marks=bool(ctx.params["marks"])
-        )
+        inj = prepare_chinese(splice, main_rel, eng)
+        if bool(ctx.params["marks"]):
+            inj["layout_marks"] = inject_layout_marks(splice)
+        metrics["inject"] = inj
     except InjectRejectError as e:
         metrics["verdict"] = {"status": "reject", "reasons": [e.reason]}
         return _gate("reject", "inject_reject", "inject", e.reason, metrics)

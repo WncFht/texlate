@@ -76,7 +76,7 @@ SEED = 20260915
 
 #: 旧 CONDS/引擎面。grid 枚举恒定全集，run 期收窄走 select 参数。
 CONDS = ("baseline", "zh")
-ENGINES = ("xelatex", "tectonic")
+ENGINES = ("xelatex", "hjfy-pdflatex")
 
 #: 旧 --manifest 默认 <corpus>/manifest.jsonl（core 卷是唯一无偏分层框；
 #: booster/dev/holdout 卷不进基线分母）。
@@ -382,8 +382,7 @@ def _case_base(ctx, eng: str, main_rel: str | None, route: dict) -> dict:
         "engine": eng,
         "main": main_rel,
         "route_reject": route.get("reject"),
-        "route_non_utf8": route.get("non_utf8"),
-        "route_latex209_suspect": route.get("latex209_suspect"),
+        "route_requires_xetex": route.get("requires_xetex"),
     }
 
 
@@ -409,13 +408,12 @@ def _cb_compile(ctx) -> dict:
         ctx.emit_note(f"{ctx.idc}: lake cell unavailable -> skip", level="warn")
         return "skip"
 
-    route = route_project(src)  # prefer 默认 tectonic（旧同）
+    route = route_project(src)
     route_d = {
         "engines": route.engines,
         "reject": route.reject,
         "reasons": route.reasons,
-        "non_utf8": route.non_utf8,
-        "latex209_suspect": route.latex209_suspect,
+        "requires_xetex": route.requires_xetex,
     }
     base_metrics = {
         "route": route_d,
@@ -541,7 +539,7 @@ spec = Spec(
     params={
         # 全 selector 族（fp=False）——只收窄执行集，不进指纹。
         "condition": Param(default="baseline", fp=False),
-        "engines": Param(default="xelatex,tectonic", fp=False),
+        "engines": Param(default="xelatex,hjfy-pdflatex", fp=False),
         "ids": Param(default="", fp=False),
         "only": Param(default="", fp=False),
         "n": Param(type=int, default=0, fp=False),
@@ -570,6 +568,6 @@ spec = Spec(
     eval=False,  # canon 闸必须过（manifest 混 archive 前缀旧式 id）
     same_id_serial=True,  # 同 paper 格共享 _texmf 冷沙箱——装包串行
     executor="thread",
-    env_probes=["xelatex", "tectonic", "pdftotext"],
+    env_probes=["xelatex", "hjfy-pdflatex", "pdftotext"],
     code_deps=["src/texlate/compile", "src/texlate/latex"],
 )

@@ -20,8 +20,9 @@ from specs._shared import (
 )
 from specs.soak.compile import _ensure_translated, _main_rel, _rebuild
 from texlate.compile.engine import InjectRejectError, XelatexEngine, prepare_build
-from texlate.compile.fixloop import fixloop
+from texlate.compile.fixloop import run_fixloop
 from texlate.compile.mainfile import classify_no_main
+from texlate.compile.marks import inject_layout_marks
 
 prepare_chinese = prepare_build
 from texlate.pipeline.logfix import make_llm_hook
@@ -76,9 +77,10 @@ def _fixloop(ctx) -> dict:
         return _gate("error", "no_main_tex", "fixloop", classify_no_main(splice) or "")
     metrics: dict = {"splice_rebuilt": True}
     try:
-        metrics["inject"] = prepare_chinese(
-            splice, main_rel, layout_marks=bool(ctx.params["marks"])
-        )
+        inj = prepare_chinese(splice, main_rel, "xelatex")
+        if bool(ctx.params["marks"]):
+            inj["layout_marks"] = inject_layout_marks(splice)
+        metrics["inject"] = inj
     except InjectRejectError as e:
         metrics["verdict"] = {"status": "reject", "reasons": [e.reason]}
         return _gate("reject", "inject_reject", "inject", e.reason, metrics)
@@ -87,19 +89,7 @@ def _fixloop(ctx) -> dict:
     if texmf.exists():
         shutil.rmtree(texmf)  # 冷启动——防半成品 usertree 偏暖
     eng = flb._make_engine("xelatex", texmf, splice)
-    # baseline_dir 逐格注入：params 在共享 flb.RS 上无法按 pid 注入，
-    # 故每格 Ruleset.load() 后按 transform 名注入 src/ 原件树。
     src = ctx.src_path()
-    rs = flb.RS
-    if src is not None and src.is_dir():
-        rs = Ruleset.load()
-        for rule in rs.rules:
-            act = rule.raw.get("action") or {}
-            if act.get("kind") == "builtin_transform" and act.get("function") in {
-                "restore_support_from_src",
-                "slot_arg_revert",
-            }:
-                act.setdefault("params", {})["baseline_dir"] = str(src)
     timeout = float(ctx.params["timeout"])
     llm_hook = None
     if ctx.params.get("llm"):
@@ -107,21 +97,19 @@ def _fixloop(ctx) -> dict:
             translator=SessionTranslator(ctx.gateway(), str(ctx.params["model"]))
         )
     try:
-        proxy = ResProxy(eng)
-        cell = fixloop(
+        outcome = run_fixloop(
             splice,
-            proxy,
-            ruleset=rs,
-            engine_name="xelatex",
+            eng,
             main_rel=main_rel,
+            src_dir=src if src is not None and src.is_dir() else None,
             corpus_id=ctx.idc,
             cond="fixloop",
-            runner=flb._texmf_runner(texmf),
             case_sink=case_bridge(ctx),
             llm_hook=llm_hook,
             compile_timeout=timeout,
         )
-        fix_last = proxy.last
+        cell = outcome.to_cell_dict()
+        fix_last = outcome.res
     except PaidEscape as e:
         raise e.orig from e  # 拆舱交内核——harness_crash 兜底绝不收付费族
     except Exception as e:

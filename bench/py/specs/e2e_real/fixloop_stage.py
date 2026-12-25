@@ -181,7 +181,7 @@ def _fixloop(ctx) -> dict:
     src = ctx.src_path()
     timeout = float(ctx.params["timeout"])
     try:
-        cell = _er.fixloop(
+        outcome = _er.run_fixloop(
             work,
             eng,
             main_rel=main_rel,
@@ -192,6 +192,7 @@ def _fixloop(ctx) -> dict:
             llm_hook=None,  # 付费面归 sibling spec（paid 静态旗标）
             compile_timeout=timeout,
         )
+        cell = outcome.to_cell_dict() if hasattr(outcome, "to_cell_dict") else outcome
         crashed = False
     except PaidEscape as e:
         raise e.orig from e  # 拆舱交内核——harness_crash 兜底绝不收付费族

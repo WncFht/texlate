@@ -98,7 +98,7 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fixloop import fixloop
+from texlate.compile.fixloop import run_fixloop
 from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.prepare import prepare_common
 
@@ -226,9 +226,7 @@ __all__ = [
     "Param",
     "Path",
     "PipelineConfig",
-    "ResProxy",
     "RetryPolicy",
-    "Ruleset",
     "SessionClient",
     "SessionTranslator",
     "Spec",
@@ -269,7 +267,6 @@ __all__ = [
     "delivered",
     "devin_factory",
     "find_main_tex",
-    "fixloop",
     "flb",
     "fsutil",
     "json",
@@ -282,6 +279,7 @@ __all__ = [
     "prepare_chinese",
     "qp",
     "route_project",
+    "run_fixloop",
     "scan_tex_tree",
     "shutil",
     "spec",

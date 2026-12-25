@@ -19,7 +19,7 @@
 
 依赖关系：audit/clicksim/verify_mask/e2e_sim 读 `~/.texlate/tasks/*/seqpos.json`+`dual.json`+双 PDF；
 仿真共用件已收 `_seqpos_lib.py`（mapper/picker/真值探针单一事实源），并 import
-`texlate.server.seqpos` 叶内私件（`seqpos.stream` 的 `_char_stream`/`_tex_strip` 等——私名经叶直引不经门面回引）——签名漂移时同步改这里。
+`texlate.compile.align`（`align.stream` 的 `_char_stream`/`_tex_strip` 等）——签名漂移时同步改这里。
 
 ## bench 质检重放
 
@@ -32,23 +32,19 @@
 
 ## 存量任务手术与湖账普查
 
-| 工具                | 作用                                                                                                                                        | 用法                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `remark_rebuild.py` | 存量任务离线重注锚 + 重编译：base/ 重扫→双侧 marked splice→重编译→pdf/DB/dual 原子更新；parity 闸拒收 seq 错位任务（宁缺勿滥）              | `.venv/bin/python tools/remark_rebuild.py [task_id...] [--en-only\|--zh-only\|--zh-min-rate X\|--force]` |
-| `reseg_rekey.py`    | 分段器演进致 rescan≠dual 时把 chunks 表/dual.json 重键到当前 chunk 流（remark parity 闸放行前置；单事务 + 旧行备份 `tmp/rekey-<tid>.json`） | `.venv/bin/python tools/reseg_rekey.py [task_id...]`（缺省=parity 失配全量）                             |
-| `ph_remap.py`       | rekey 遗留 ph id 修复：读 rekey 备份按解析序逐位把译文 `[[X_n]]` 重映射到新编号（失配即弃映，幂等空转）                                     | `.venv/bin/python tools/ph_remap.py <task_id>...`                                                        |
-| `xlat_pending.py`   | 存量任务 pending chunks 离线补译：XlatPipeline 走真实网关回写 chunks/dual.json/tasks（凭证取任务 config+settings 同构装配）                 | `.venv/bin/python tools/xlat_pending.py <task_id>...`                                                    |
-| `repair_census.py`  | 修复普查：台账 events 驱动，never-passed 修复池按标记聚类 → `tmp/repair-census.json`+簇表                                                   | `.venv/bin/python tools/repair_census.py [--out ...] [--stage compile,fixloop]`                          |
-| `arms_tokens.py`    | 双臂 token 对账：按任务时间窗切网关 `logs` 表（api+key+ms 窗隔离），逐臂逐篇出 calls/input/cache_read/output JSON                           | `.venv/bin/python tools/arms_tokens.py [--arms arms.json] [--out tmp/arms-tokens.json]`                  |
+| 工具                | 作用                                                                                                                           | 用法                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `remark_rebuild.py` | 存量任务离线重注锚 + 重编译：base/ 重扫→双侧 marked splice→重编译→pdf/DB/dual 原子更新；parity 闸拒收 seq 错位任务（宁缺勿滥） | `.venv/bin/python tools/remark_rebuild.py [task_id...] [--en-only\|--zh-only\|--zh-min-rate X\|--force]` |
+| `xlat_pending.py`   | 存量任务 pending chunks 离线补译：XlatPipeline 走真实网关回写 chunks/dual.json/tasks（凭证取任务 config+settings 同构装配）    | `.venv/bin/python tools/xlat_pending.py <task_id>...`                                                    |
+| `repair_census.py`  | 修复普查：台账 events 驱动，never-passed 修复池按标记聚类 → `tmp/repair-census.json`+簇表                                      | `.venv/bin/python tools/repair_census.py [--out ...] [--stage compile,fixloop]`                          |
 
 ## 文档与文本工具
 
-| 工具                   | 作用                                                                                                                 | 用法                                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `docs_linkcheck.py`    | Markdown 本地链接与图片检查；从统一 README 检查全部 docs 页面的导航可达性，失败返回 1                                | `uv run python tools/docs_linkcheck.py [--root docs]`                                    |
-| `md_table_align.py`    | MD060 aligned 表风格重排器：按显示宽度（CJK=2，wcwidth 口径）把表块各列重排到统一列位，原位改写                      | `.venv/bin/python tools/md_table_align.py FILE [FILE ...]`                               |
-| `vendor_census.py`     | fixloop `vendor/` 资产普查 + 可达性扫描：`vendor/MANIFEST.md` 的生成数据源（逐件 \ProvidesX 头 + 引用分类）          | `.venv/bin/python tools/vendor_census.py [out.jsonl]` → `tmp/vendor-census-<日期>.jsonl` |
-| `make_readme_shots.py` | README 数据图再生：`shots/bench-token.png`（管线 vs agent 逐篇/总量账）+ `shots/bench-e2e.png`（留出集逐篇终态分解） | `uv run --with matplotlib python tools/make_readme_shots.py`                             |
+| 工具                   | 作用                                                                                                                 | 用法                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `docs_linkcheck.py`    | Markdown 本地链接与图片检查；从统一 README 检查全部 docs 页面的导航可达性，失败返回 1                                | `uv run python tools/docs_linkcheck.py [--root docs]`        |
+| `md_table_align.py`    | MD060 aligned 表风格重排器：按显示宽度（CJK=2，wcwidth 口径）把表块各列重排到统一列位，原位改写                      | `.venv/bin/python tools/md_table_align.py FILE [FILE ...]`   |
+| `make_readme_shots.py` | README 数据图再生：`shots/bench-token.png`（管线 vs agent 逐篇/总量账）+ `shots/bench-e2e.png`（留出集逐篇终态分解） | `uv run --with matplotlib python tools/make_readme_shots.py` |
 
 ## lib 件与系统级巡检（非手跑入口）
 
@@ -61,16 +57,15 @@
 
 ## 对照臂实验与网关对账
 
-driver→wins→usage 两步链 + 离线臂重放/存活率审计；网关 `logs.time` 是毫秒 epoch，窗切按 api+key_hash 隔离（同 key 面须带 `--key` 防串窗）。
+driver→wins→usage 两步链 + ph id 存活率审计；网关 `logs.time` 是毫秒 epoch，窗切按 api+key_hash 隔离（同 key 面须带 `--key` 防串窗）。
 
 | 工具             | 作用                                                                                                                       | 用法                                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `arm_driver.py`  | 对照臂驱动：逐篇 POST translate + 轮询终态落窗口 JSON（串行提交=窗不重叠，下游窗切前提）                                   | `.venv/bin/python tools/arm_driver.py --papers id1,id2[@file] [--prefer fresh] [--out tmp/arm-wins.json]`                  |
-| `arm_usage.py`   | 逐臂逐篇网关账本对账（取代 `arms_tokens.py`）：ms 窗切 logs + task_usage/chunks 富化 + window_balanced 校验                | `.venv/bin/python tools/arm_usage.py --wins tmp/arm-wins.json --key <hash> [--date YYYY-MM-DD]`（多臂 `--arms arms.json`） |
-| `replay_arm.py`  | prompt 臂离线重放：extract 树→kind 装箱→臂注册表 system/user→网关→parse+member 审计+raw 落盘                               | `.venv/bin/python tools/replay_arm.py <extract_dir> <kind> <arm> <all\|N\|NxR>` → `tmp/replay_raw_<arm>_<kind>/`           |
+| `arm_usage.py`   | 逐臂逐篇网关账本对账：ms 窗切 logs + task_usage/chunks 富化 + window_balanced 校验                                         | `.venv/bin/python tools/arm_usage.py --wins tmp/arm-wins.json --key <hash> [--date YYYY-MM-DD]`（多臂 `--arms arms.json`） |
 | `ph_survival.py` | ph id 存活率对照（只读统计）：`chunks.src_text` vs `translation` 的 `[[TYPE_n]]` 集合差分，同篇双臂配对 kept/missing/extra | `.venv/bin/python tools/ph_survival.py <a> <b> [...] [--labels v4,v5] [--out ...]`                                         |
 
-lib 件（非入口）：`_arm_lib.py`（arm 组 +0800 hms 窗契约 TZ8/hms/hms_ms/DAY_MS 单源）、`_prompts_v4.py`/`_prompts_v5.py`（FROZEN prompt 套件快照——replay_arm v4/v5/v6 实验臂唯一事实源，刻意不随 `src/texlate/xlat/prompts.py` 漂移；产线现行形态走 `prod` 臂）。
+lib 件（非入口）：`_arm_lib.py`（arm 组 +0800 hms 窗契约 TZ8/hms/hms_ms/DAY_MS 单源）。
 
 ## 批量接力与源码 codemod
 

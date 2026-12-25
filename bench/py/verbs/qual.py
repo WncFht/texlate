@@ -370,9 +370,9 @@ def _meta_of(idx, run_name: str, rdir: Path | None, recs: list[dict]) -> dict:
         "SELECT ts_start FROM runs WHERE run=?", (run_name,)
     ).fetchone()
     if r and r["ts_start"]:
-        import datetime as _dt
+        import datetime as dt
 
-        started = _dt.datetime.fromtimestamp(r["ts_start"], _dt.UTC).isoformat(
+        started = dt.datetime.fromtimestamp(r["ts_start"], dt.UTC).isoformat(
             timespec="seconds"
         )
     return {

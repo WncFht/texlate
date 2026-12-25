@@ -32,7 +32,7 @@ from pathlib import Path
 import _env
 from _arm_lib import DAY_MS, hms_ms
 from texlate.arxiv.fetch import normalize_arxiv_id
-from texlate.textutil import PH_RX
+from texlate.latex.placeholder import PH_RX
 
 GW_DB = Path.home() / ".local/state/devin-2api/devin-2api.db"
 
