@@ -52,16 +52,13 @@ def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- �
         inflated = 0
         for info in infos:
             if info.filename not in members:  # zip 重名条目只取首个
-                if info.file_size > _EPUB_MEMBER_MAX:
-                    msg = (
-                        f"zip 成员 {info.filename} 声明解压大小超限:"
-                        f" {info.file_size}B > {_EPUB_MEMBER_MAX}B"
-                    )
-                    raise MalformedEpubError(msg)
                 try:
                     blob = bounded_zip_read(zf, info, _EPUB_MEMBER_MAX)
                 except ValueError as e:
-                    msg = f"zip 成员 {info.filename} 解压超限: {e}"
+                    kind = (
+                        "声明解压大小超限" if "declared size" in str(e) else "解压超限"
+                    )
+                    msg = f"zip 成员 {info.filename} {kind}: {e}"
                     raise MalformedEpubError(msg) from e
                 except (
                     OSError,

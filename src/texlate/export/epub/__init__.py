@@ -33,7 +33,7 @@ only/exclude_filelist。
 
 from __future__ import annotations
 
-from .driver import translate_epub
+from .driver import atranslate_epub, translate_epub
 from .insert import insert_translation
 from .load import _EPUB_INFLATED_MAX, _EPUB_MEMBER_MAX, load_epub
 from .model import EpubBook, Unit
@@ -48,6 +48,7 @@ __all__ = [
     "EpubBook",
     "Unit",
     "_sanitize_dom",
+    "atranslate_epub",
     "book_soups",
     "insert_translation",
     "iter_units",

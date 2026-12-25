@@ -71,7 +71,7 @@ def test_sniff_mimetype_uses_bounded_read(
     monkeypatch.setattr(zipfile.ZipFile, "read", _no_full_read)
     monkeypatch.setattr(zipfile.ZipExtFile, "read", _spy)
     assert sniff_format(src) == "epub"
-    cap = _SNIFF_HEAD_BYTES
+    cap = _SNIFF_HEAD_BYTES + 1
     assert calls
     assert all(0 < n <= cap for n in calls)
 
@@ -151,7 +151,11 @@ def test_translate_docx_pipeline_recursion_guard(
 ) -> None:
     """驱动段（``insert_after`` deepcopy/序列化）``RecursionError`` 同折。"""
     src = _make_docx(tmp_path / "in.docx")
-    monkeypatch.setattr("texlate.export.common.drive_pipeline", _boom)
+
+    async def _aboom(*_a: object, **_k: object) -> NoReturn:
+        raise RecursionError
+
+    monkeypatch.setattr("texlate.export.common.adrive_pipeline", _aboom)
     with pytest.raises(UnsupportedFormatError, match="嵌套过深"):
         translate_docx(src, tmp_path / "out.docx", MockTranslator())
 

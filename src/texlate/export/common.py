@@ -208,7 +208,25 @@ def _export_validator(src: str, zh: str) -> str:
     return _ph_diff(src, reconcile_markers(src, zh)).describe()
 
 
-def drive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（chunks/翻译/断点/回调/apply/save 七件）
+def _translator_model(translator: Translator, model: str | None = None) -> str:
+    """从显式 ``model`` 或 translator（含包装链）解析真实模型名（告别硬编码 ``"export"``）。"""
+    if model:
+        return model
+    seen: set[int] = set()
+    cur: object = translator
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        m = getattr(cur, "model", None)
+        if isinstance(m, str) and m.strip():
+            return m.strip()
+        nxt = getattr(cur, "_inner", None)
+        if nxt is None:
+            nxt = getattr(cur, "translator", None)
+        cur = nxt
+    return type(translator).__name__
+
+
+async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（chunks/翻译/断点/回调/apply/save）
     chunks: list[ChunkIn],
     *,
     translator: Translator,
@@ -217,13 +235,15 @@ def drive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（chunks/
     on_result: Callable[[ChunkResult], None] | None,
     apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
     save_fn: Callable[[int], None],
+    close_translator: bool = False,
 ) -> tuple[dict[str, ChunkResult], ApplyCounts]:
-    """``XlatPipeline`` 全编排 + 半成品落盘——EPUB/DOCX 两驱动共用骨架。
+    """原生异步 ``XlatPipeline`` 全编排 + 半成品落盘——EPUB/DOCX 两驱动共用核心。
 
-    ``apply_fn`` 把结果表插进文档模型返回计数；``save_fn`` 按插译成功数出包。
+    直接 ``await pipe.run(chunks)``，不在运行中事件循环内嵌套 ``asyncio.run``。
+    ``close_translator=True`` 供同步桥接（ephemeral loop 收尾前 in-loop
+    关闭 loop-bound httpx 连接池）使用。
     Ctrl-C/异常按 ``store`` 已落盘译文回放 apply+save 后再抛（bbm
-    ``_save_temp_book`` 语义——半成品双语件总比没有强）。返回
-    ``(结果表，计数)`` 供调用方组 ``ExportReport``。
+    ``_save_temp_book`` 语义——半成品双语件总比没有强）。
     """
     g = coerce_glossary(glossary)
     pipe = XlatPipeline(
@@ -233,22 +253,18 @@ def drive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（chunks/
         validator=_export_validator,
         on_result=on_result,
     )
-
-    async def _run() -> list[ChunkResult]:
-        try:
-            return await pipe.run(chunks)
-        finally:
-            # loop 绑定 client（worker._PerCallTranslator）的回收——
-            # aclose 须在本 ephemeral loop 存活时于其内 await
-            aclose = getattr(translator, "aclose", None)
-            if aclose is not None:
-                try:
-                    await aclose()
-                except Exception:
-                    log.debug("translator aclose failed", exc_info=True)
-
     try:
-        results = {r.chunk_id: r for r in asyncio.run(_run())}
+        try:
+            raw_results = await pipe.run(chunks)
+        finally:
+            if close_translator:
+                aclose = getattr(translator, "aclose", None)
+                if aclose is not None:
+                    try:
+                        await aclose()
+                    except Exception:
+                        log.debug("translator aclose failed", exc_info=True)
+        results = {r.chunk_id: r for r in raw_results}
     except BaseException:
         _completed, recs = store.load()
         partial = {cid: ChunkResult.from_record(rec) for cid, rec in recs.items()}
@@ -256,7 +272,6 @@ def drive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（chunks/
             save_fn(apply_fn(partial).translated)
         except Exception as e:
             # salvage 失败给用户一行 warning 就够；traceback 细节留 DEBUG
-            # （CLI stderr 面不再接受裸 traceback——_clean oracle 钉死）
             log.warning("partial export save failed: %s", e)
             log.debug("partial export save detail", exc_info=True)
         raise
@@ -265,7 +280,32 @@ def drive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（chunks/
     return results, counts
 
 
-def run_export(  # noqa: PLR0913 -- 双驱共享参数面（drive_pipeline 先例）
+def drive_pipeline(  # noqa: PLR0913 -- 同步桥接，委托原生异步 adrive_pipeline
+    chunks: list[ChunkIn],
+    *,
+    translator: Translator,
+    store: StateStore,
+    glossary: GlossaryArg | None,
+    on_result: Callable[[ChunkResult], None] | None,
+    apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
+    save_fn: Callable[[int], None],
+) -> tuple[dict[str, ChunkResult], ApplyCounts]:
+    """``adrive_pipeline`` 同步桥接（在 ephemeral loop 内关闭 translator 连接池）。"""
+    return asyncio.run(
+        adrive_pipeline(
+            chunks,
+            translator=translator,
+            store=store,
+            glossary=glossary,
+            on_result=on_result,
+            apply_fn=apply_fn,
+            save_fn=save_fn,
+            close_translator=True,
+        )
+    )
+
+
+async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeline 先例）
     src: Path,
     dst: Path,
     translator: Translator,
@@ -281,19 +321,18 @@ def run_export(  # noqa: PLR0913 -- 双驱共享参数面（drive_pipeline 先�
     fmt: str,
     documents: int,
     pipeline_version: str,
+    model: str | None = None,
+    close_translator: bool = False,
 ) -> ExportReport:
-    """枚举后段公共尾：``StateStore`` → ``drive_pipeline`` → 清理 → ``ExportReport``。
-
-    DOCX/EPUB 两驱动的枚举后段逐行同构（``state_dir`` 缺省、嵌套护栏、
-    state 清理、skipped 计数、报告装配）——``epub.driver.translate_epub``
-    直接复用本件；``err_cls``/``fmt``/``documents`` 是仅存的差异
-    参数面。``lang`` 属驱动侧闭包词法语境，本尾不读——签名留槽与 EPUB 臂
-    对齐（preamble 上收变体的挂点）。
-    """
+    """原生异步枚举后段公共尾：``StateStore`` → ``adrive_pipeline`` → 清理 → ``ExportReport``。"""
     state_dir = state_dir or dst.with_name(dst.name + ".state")
-    store = StateStore(state_dir, model="export", pipeline_version=pipeline_version)
+    store = StateStore(
+        state_dir,
+        model=_translator_model(translator, model),
+        pipeline_version=pipeline_version,
+    )
     try:
-        results, counts = drive_pipeline(
+        results, counts = await adrive_pipeline(
             chunks,
             translator=translator,
             store=store,
@@ -301,6 +340,7 @@ def run_export(  # noqa: PLR0913 -- 双驱共享参数面（drive_pipeline 先�
             on_result=on_result,
             apply_fn=apply_fn,
             save_fn=save_fn,
+            close_translator=close_translator,
         )
     except RecursionError as e:
         # 超深 ``w:p`` 子树在 ``insert_after`` 的 deepcopy/序列化路径同样
@@ -322,4 +362,45 @@ def run_export(  # noqa: PLR0913 -- 双驱共享参数面（drive_pipeline 先�
         fault=counts.fault,
         documents=documents,
         warnings=counts.warnings,
+    )
+
+
+def run_export(  # noqa: PLR0913 -- 同步桥接，委托原生异步 arun_export
+    src: Path,
+    dst: Path,
+    translator: Translator,
+    *,
+    lang: str | None,
+    state_dir: Path | None,
+    glossary: GlossaryArg | None,
+    on_result: Callable[[ChunkResult], None] | None,
+    chunks: list[ChunkIn],
+    apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
+    save_fn: Callable[[int], None],
+    err_cls: type[ExportError],
+    fmt: str,
+    documents: int,
+    pipeline_version: str,
+    model: str | None = None,
+) -> ExportReport:
+    """``arun_export`` 同步桥接。"""
+    return asyncio.run(
+        arun_export(
+            src,
+            dst,
+            translator,
+            lang=lang,
+            state_dir=state_dir,
+            glossary=glossary,
+            on_result=on_result,
+            chunks=chunks,
+            apply_fn=apply_fn,
+            save_fn=save_fn,
+            err_cls=err_cls,
+            fmt=fmt,
+            documents=documents,
+            pipeline_version=pipeline_version,
+            model=model,
+            close_translator=True,
+        )
     )

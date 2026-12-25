@@ -29,6 +29,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from copy import deepcopy
@@ -54,7 +55,7 @@ from .common import (
     GlossaryArg,
     UnsupportedFormatError,
     apply_translations,
-    run_export,
+    arun_export,
     safe_language,
 )
 from .filters import (
@@ -359,7 +360,7 @@ def insert_after(p_el: _Element, zh_text: str, language: str) -> None:
 # ---------------------------------------------------------------- 驱动
 
 
-def translate_docx(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + apply/commit 闭包
+async def atranslate_docx(  # noqa: PLR0913 -- 原生异步驱动主链：公共 API 参数面
     src: Path | str,
     dst: Path | str,
     translator: Translator,
@@ -368,8 +369,10 @@ def translate_docx(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + ap
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
     on_result: Callable[[ChunkResult], None] | None = None,
+    model: str | None = None,
+    close_translator: bool = False,
 ) -> ExportReport:
-    """DOCX → 双语 DOCX 全链（断点/批量/阶梯与 EPUB 同构，见 ``epub/driver.py``）。
+    """原生异步 DOCX → 双语 DOCX 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。
 
     ``glossary`` 入参归一见 ``common.coerce_glossary``。
     Ctrl-C/异常时按已完成译文写一本半成品双语书再抛出（bbm ``_save_temp_book``
@@ -415,7 +418,7 @@ def translate_docx(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + ap
         doc.save(str(dst))
 
     chunks = [ChunkIn(u.job_id, u.text, "para") for u in units]
-    return run_export(
+    return await arun_export(
         src,
         dst,
         translator,
@@ -430,4 +433,33 @@ def translate_docx(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + ap
         fmt="docx",
         documents=len(parts_to_commit) + 1,
         pipeline_version=_PIPELINE_VERSION,
+        model=model,
+        close_translator=close_translator,
+    )
+
+
+def translate_docx(  # noqa: PLR0913 -- 同步桥接，委托原生异步 atranslate_docx
+    src: Path | str,
+    dst: Path | str,
+    translator: Translator,
+    *,
+    target_lang: str = "zh-CN",
+    state_dir: Path | None = None,
+    glossary: GlossaryArg | None = None,
+    on_result: Callable[[ChunkResult], None] | None = None,
+    model: str | None = None,
+) -> ExportReport:
+    """``atranslate_docx`` 同步桥接（供同步 CLI/调用方使用）。"""
+    return asyncio.run(
+        atranslate_docx(
+            src,
+            dst,
+            translator,
+            target_lang=target_lang,
+            state_dir=state_dir,
+            glossary=glossary,
+            on_result=on_result,
+            model=model,
+            close_translator=True,
+        )
     )

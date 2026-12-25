@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,7 +15,7 @@ from texlate.export.common import (
     GlossaryArg,
     MalformedEpubError,
     apply_translations,
-    run_export,
+    arun_export,
     safe_language,
 )
 from texlate.export.filters import sanitize_xml_text
@@ -39,7 +40,7 @@ _PIPELINE_VERSION = "export-epub-2026-10"
 #: 不属本模块），EPUB 散文用 para 的最宽条款 + 占位符契约已够
 
 
-def translate_epub(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + apply/flush 闭包，语句数即编排步骤数
+async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共 API 参数面
     src: Path | str,
     dst: Path | str,
     translator: Translator,
@@ -48,8 +49,10 @@ def translate_epub(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + ap
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
     on_result: Callable[[ChunkResult], None] | None = None,
+    model: str | None = None,
+    close_translator: bool = False,
 ) -> ExportReport:
-    """EPUB → 双语 EPUB 全链。
+    """原生异步 EPUB → 双语 EPUB 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。
 
     ``translator`` 走 ``XlatPipeline`` 全编排（批量/阶梯/断点复用，零改动）；
     ``state_dir`` 缺省 ``{dst}.state/``——中断残留自动续跑，成功即清理。
@@ -110,8 +113,8 @@ def translate_epub(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + ap
         )
 
     chunks = [ChunkIn(u.job_id, u.text, u.kind) for u in units]
-    # 枚举后段（state/pipeline/清理/报告）与 DOCX 臂逐行同构——共享 common.run_export
-    return run_export(
+    # 枚举后段（state/pipeline/清理/报告）与 DOCX 臂逐行同构——共享 common.arun_export
+    return await arun_export(
         src,
         dst,
         translator,
@@ -126,4 +129,33 @@ def translate_epub(  # noqa: PLR0913 -- 驱动主链：公共 API 参数面 + ap
         fmt="epub",
         documents=len(book.doc_paths),
         pipeline_version=_PIPELINE_VERSION,
+        model=model,
+        close_translator=close_translator,
+    )
+
+
+def translate_epub(  # noqa: PLR0913 -- 同步桥接，委托原生异步 atranslate_epub
+    src: Path | str,
+    dst: Path | str,
+    translator: Translator,
+    *,
+    target_lang: str = "zh-CN",
+    state_dir: Path | None = None,
+    glossary: GlossaryArg | None = None,
+    on_result: Callable[[ChunkResult], None] | None = None,
+    model: str | None = None,
+) -> ExportReport:
+    """``atranslate_epub`` 同步桥接（供同步 CLI/调用方使用）。"""
+    return asyncio.run(
+        atranslate_epub(
+            src,
+            dst,
+            translator,
+            target_lang=target_lang,
+            state_dir=state_dir,
+            glossary=glossary,
+            on_result=on_result,
+            model=model,
+            close_translator=True,
+        )
     )
