@@ -40,6 +40,7 @@ from texlate.server.channels import (
     local_model_name,
     wire_model,
 )
+from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
@@ -84,25 +85,6 @@ PROGRESS: Final[dict[str, tuple[int, int]]] = {
     "translating": (25, 85),
     "compiling": (90, 99),
 }
-
-#: DB artifact kind <-> HTTP URL kind bidirectional allowlist.
-KIND_URL: Final[dict[str, str]] = {
-    "src_tar": "src.tar",
-    "en_pdf": "en.pdf",
-    "zh_pdf": "zh.pdf",
-    "dual_pdf": "dual.pdf",
-    "dual_json": "dual.json",
-    "zh_src_zip": "zh-src.zip",
-    "compile_log": "compile.log",
-    "md_zip": "md",
-    "zh_docx": "zh.docx",
-    "zh_epub": "zh.epub",
-    "src_html": "src.html",
-    "en_html": "en.html",
-    "zh_html": "zh.html",
-    "share_zip": "share.zip",
-}
-URL_KIND: Final[dict[str, str]] = {v: k for k, v in KIND_URL.items()}
 
 
 def env_timeout(name: str, default: float) -> float:

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from fastapi import Request  # noqa: TC002 -- FastAPI Depends runtime annotation
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -30,15 +31,14 @@ try:
 except ModuleNotFoundError:  # pragma: no cover -- 旧式包名回落（同 starlette）
     import multipart as _pymp  # type: ignore[no-redef]
 
-from texlate.compile.engine import ENGINE_NAMES
 from texlate.core.config import utc_now
+from texlate.server.schemas.common import ENGINE_NAMES, RESERVED_OPTION_KEYS
 from texlate.server.settings import UPLOAD_CAP, server_mode
 from texlate.xlat.client import LOOPBACK_HOSTS
 
 if TYPE_CHECKING:
     from typing import BinaryIO
 
-    from fastapi import Request
     from starlette.datastructures import FormData
     from starlette.types import Message, Scope
 
@@ -288,6 +288,19 @@ def _form_options(form: dict[str, str | UploadPart]) -> dict[str, Any]:
     return _clean_task_options(options)
 
 
+async def json_body_guard(request: Request) -> None:
+    """FastAPI 依赖级 JSON 写端点体闸：4MB 流式上界 + 非空体须 ``application/json``。"""
+    _cap_request_body(request, _JSON_BODY_CAP, "body_too_large", "body")
+    raw = await request.body()
+    if not raw:
+        return
+    ctype = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if ctype != "application/json":
+        raise _api_error(
+            415, "Content-Type 须为 application/json", "unsupported_media_type"
+        )
+
+
 async def _read_body(request: Request) -> dict[str, Any]:
     """可选 JSON body；坏 JSON → 400；非空 body 须 ``application/json``。
 
@@ -319,28 +332,10 @@ async def _read_body(request: Request) -> dict[str, Any]:
     return data
 
 
-#: 任务 options 的系统保留键——worker/app 自写字段（provenance/审计/持久化）。
-#: options_json 无 schema、用户可写任意键进库：伪造 ``reuse_hit`` 让 share_pack
-#: 永 422（自伤方向，但脏审计行）；``engine_resolved``/``route_engines``/
-#: ``arxiv_categories`` 是 worker 运行期持久化值；``share`` 是 share_import
-#: 的强制覆盖审计载荷。入参侧一律摘除（idempotency_key/prefer/main/glossary
-#: 等用户合法键不在列）。
-_RESERVED_OPTION_KEYS = frozenset(
-    {
-        "reuse_hit",
-        "arxiv_categories",
-        "engine_resolved",
-        "route_engines",
-        "share",
-        "mock_run",
-        "no_seg_cache",
-        "served_by",
-        "reasoning_effort",
-    }
-)
+#: 任务 options 的系统保留键（单源在 ``server.schemas.common``）。
+_RESERVED_OPTION_KEYS = RESERVED_OPTION_KEYS
 
-#: options.engine 白名单（settings ``_normalize_updates`` 同口径——
-#: ``engine_for`` 只认两台真机 + auto 路由；单源 ``compile.engine.ENGINE_NAMES``）。
+#: options.engine 白名单（单源在 ``server.schemas.common`` / ``compile.engine.route``）。
 _ENGINE_NAMES = ENGINE_NAMES
 
 #: ``options`` 落库序列化上限——body 闸放到 UPLOAD_CAP 级，options_json

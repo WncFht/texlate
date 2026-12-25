@@ -34,9 +34,9 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
-from texlate.compile.engine import DEFAULT_TIMEOUT, ENGINE_NAMES
+from texlate.compile.engine import DEFAULT_TIMEOUT
 from texlate.core.config import (
     ENV_MODE,
     ENV_SHARE_DIR,
@@ -65,6 +65,7 @@ from texlate.server.logredact import (  # noqa: F401 -- 脱敏关切出叶
     install_log_scrub,
     scrub,
 )
+from texlate.server.schemas.common import ENGINE_NAMES, TARGET_LANGS
 from texlate.server.validate import (  # noqa: F401 -- 边界校验出叶
     MODEL_MAX_LEN,
     _is_plaintext_ok_host,
@@ -85,11 +86,7 @@ UPLOAD_CAP = 80 * 1024 * 1024
 INFLATED_CAP = 300 * 1024 * 1024
 MAX_FILES = 4000
 
-#: 目标语言白名单（M0 只做中译向；UI 表单项）
-TARGET_LANGS = frozenset({"zh-CN", "zh-TW", "en"})
-
-#: 编译引擎白名单（``_normalize_updates`` 与 ``load`` 容错回落同口径；
-#: 单源 ``compile.engine.ENGINE_NAMES``，app 侧 ``_ENGINE_NAMES`` 同件转口）
+#: 编译引擎白名单（单源在 ``server.schemas.common`` / ``compile.engine.route``）
 ENGINES = ENGINE_NAMES
 
 #: 编译超时秒数：默认单源 ``compile.engine.DEFAULT_TIMEOUT``（docs/spec/
@@ -233,7 +230,7 @@ def _check_compile_timeout(value: object) -> float:
         raise ValueError(msg) from None
 
 
-def _check_enum(name: str, allowed: frozenset[str]) -> Callable[[Any], Any]:
+def _check_enum(name: str, allowed: Collection[str]) -> Callable[[Any], Any]:
     """写径枚举闸工厂：非白名单值 → ValueError（读径容错由 ``_load_enum`` 对称）。"""
 
     def check(value: object) -> object:
@@ -278,7 +275,7 @@ def _load_str(value: object, default: str) -> str:
     return s
 
 
-def _load_enum(value: object, allowed: frozenset[str], default: str) -> str:
+def _load_enum(value: object, allowed: Collection[str], default: str) -> str:
     """枚举字段容错读：非白名单值（手改文件）→ 默认。
 
     ``engine``/``target_lang`` 非法值若 ``str()`` 原样透传，``public()``

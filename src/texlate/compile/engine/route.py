@@ -34,7 +34,7 @@ __all__ = [
     "route_project",
 ]
 
-ENGINE_NAMES: Final[frozenset[str]] = frozenset({"auto", "hjfy-pdflatex", "xelatex"})
+ENGINE_NAMES: Final[tuple[str, ...]] = ("auto", "hjfy-pdflatex", "xelatex")
 
 UNICODE_ENGINE_PKG_RX: Final = re.compile(
     r"\\(?:usepackage|RequirePackage|LoadClass)\s*(?:\[[^\]]*\])?\s*"
@@ -111,7 +111,7 @@ def engine_for(name: str, **kwargs: object) -> Engine:
         return HjfyPdflatexEngine(**kwargs)  # type: ignore[arg-type]
     if name == "xelatex":
         return XelatexEngine(**kwargs)  # type: ignore[arg-type]
-    valid = sorted(ENGINE_NAMES - {"auto"})
+    valid = [e for e in ENGINE_NAMES if e != "auto"]
     msg = f"unsupported engine: {name!r} (expected one of {valid})"
     raise ValueError(msg)
 

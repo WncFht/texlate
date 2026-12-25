@@ -10,7 +10,26 @@ import contextlib
 import secrets
 import stat as stat_mod
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
+
+from texlate.server.schemas.common import (
+    ACTIVE_STATUSES as _ACTIVE_STATUSES,
+)
+from texlate.server.schemas.common import (
+    ERROR_CODES as _ERROR_CODES,
+)
+from texlate.server.schemas.common import (
+    RETRYABLE_STATUSES as _RETRYABLE_STATUSES,
+)
+from texlate.server.schemas.common import (  # noqa: F401 -- re-exported by server.store
+    SNAPSHOT_OPTS_DROP as _SNAPSHOT_OPTS_DROP,
+)
+from texlate.server.schemas.common import (  # noqa: F401 -- re-exported by server.store
+    STAGES,
+)
+from texlate.server.schemas.common import (
+    TERMINAL_STATUSES as _TERMINAL_STATUSES,
+)
 
 if TYPE_CHECKING:
     import sqlite3
@@ -189,21 +208,12 @@ CREATE INDEX IF NOT EXISTS idx_tasks_idem
   WHERE idempotency_key IS NOT NULL;
 """
 
-#: 11 态机（§3.3）
-ACTIVE_STATUSES = frozenset(
-    {"queued", "fetching", "parsing", "translating", "compiling"}
-)
-TERMINAL_STATUSES = frozenset(
-    {"done", "partial", "fault", "cancelled", "interrupted", "needs_auth"}
-)
+#: 11 态机（§3.3，单源在 ``server.schemas.common``）
+ACTIVE_STATUSES: Final[frozenset[str]] = frozenset(_ACTIVE_STATUSES)
+TERMINAL_STATUSES: Final[frozenset[str]] = frozenset(_TERMINAL_STATUSES)
 
-#: ACTIVE stage 名（snapshot.stage 枚举）
-STAGES = ("fetching", "parsing", "translating", "compiling")
-
-#: retry 允许的源态（§3.3 迁移守卫）
-RETRYABLE_FROM = frozenset(
-    {"fault", "partial", "cancelled", "interrupted", "needs_auth"}
-)
+#: retry 允许的源态（§3.3 迁移守卫，单源在 ``server.schemas.common``）
+RETRYABLE_FROM: Final[frozenset[str]] = frozenset(_RETRYABLE_STATUSES)
 
 #: task_events 每任务滚动上限（§3.2 表注）
 EVENT_CAP = 2000
@@ -216,65 +226,8 @@ CHUNKS_PAGE_MAX = 500
 #: ``snapshot.warnings`` 回放上限——只留最近 N 条 warning 事件
 _WARNINGS_CAP = 200
 
-#: ``snapshot.options`` 摘除键——app._RESERVED_OPTION_KEYS 的镜像
-#: （worker 写入的内部审计字段）+ ``idempotency_key`` 一次性入参。
-#: 环形依赖不许反向 import app，键集漂移时两侧同步改。
-#: ``mock_run``/``no_seg_cache`` 同列：M1 审计/缓存围栅键（worker 与
-#: retry 端点写入面），透出会让前端克隆任务把内部标记带进新任务。
-_SNAPSHOT_OPTS_DROP = frozenset(
-    {
-        "reuse_hit",
-        "arxiv_categories",
-        "engine_resolved",
-        "route_engines",
-        "share",
-        "idempotency_key",
-        "mock_run",
-        "no_seg_cache",
-        "served_by",
-        "reasoning_effort",
-    }
-)
-
-#: 错误码枚举（§2.2）
-ERROR_CODES = frozenset(
-    {
-        "arxiv_fetch",
-        "no_latex_source",
-        "no_html_source",
-        "pdf_wrapper",
-        "parse",
-        "translate",
-        "provider_auth",
-        "provider_rate",
-        "provider_timeout",
-        "provider_error",
-        "validate",
-        "placeholder_mismatch",
-        "compile",
-        "inject_reject",
-        "route_reject",
-        "fixloop_exhausted",
-        "fixloop_reject",
-        "internal",
-        "auth_required",
-        "unsupported_format",
-        "upload_too_large",
-        # BabelDOC sidecar 判定码（pdf-path.md §4.2 assess → _run_pdf 透传）
-        "timeout",
-        "scanned_pdf",
-        "babeldoc_translate",
-        "zero_tokens",
-        "degraded",
-        # 编译段块级回落码（worker _env_judge_filter / _logfix_writeback → chunks.error_code）
-        "env_judge",
-        "logfix_reverted",
-        # share 导入重验（worker _share_apply/_stage_compile share 臂）：
-        # share_verify=任务级 reject code+reject_at；share_miss=块级未命中回落
-        "share_verify",
-        "share_miss",
-    }
-)
+#: 错误码枚举（§2.2，单源在 ``server.schemas.common``）
+ERROR_CODES: Final[frozenset[str]] = frozenset(_ERROR_CODES)
 
 _TASK_ID_PREFIX = "t_"
 _TASK_ID_LEN = len(_TASK_ID_PREFIX) + 16  # t_ + 16 hex
