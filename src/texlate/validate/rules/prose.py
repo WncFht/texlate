@@ -113,7 +113,7 @@ def _check_length(ctx: _Ctx) -> None:
                 Issue(
                     "length",
                     Severity.ERROR,
-                    f"长度比(token 代理) {r:.2f} 超出 "
+                    f"长度比 (token 代理) {r:.2f} 超出 "
                     f"[{TOKEN_RATIO_LO},{hi}] "
                     f"(src~{ts:.0f} zh~{tz:.0f})",
                 )

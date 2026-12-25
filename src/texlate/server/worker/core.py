@@ -120,7 +120,7 @@ class _Core:
         （``await``/``asyncio.run`` 收），同步子段直回结果。
         """
         if name not in _DRIVABLE:
-            msg = f"unknown stage {name!r}——可选: {sorted(_DRIVABLE)}"
+            msg = f"unknown stage {name!r}——可选：{sorted(_DRIVABLE)}"
             raise ValueError(msg)
         fn = getattr(self, f"_{name}")
         # ``ctx`` 在个别段件签名里是 keyword-only（如 _teardown_translate）——
@@ -252,7 +252,7 @@ class _Core:
             try:
                 await self._stage_share_apply(ctx)
             except _ShareRejectError as e:
-                self._warning(ctx, "share_apply", f"共享包对账失败，回退自译: {e}")
+                self._warning(ctx, "share_apply", f"共享包对账失败，回退自译：{e}")
                 await self._to_thread(ctx, self._share_unmark)
             else:
                 await self._stage_compile(ctx, share=True)

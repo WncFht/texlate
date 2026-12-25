@@ -26,9 +26,11 @@ if TYPE_CHECKING:
 #: 改写脱离了 emit 串）。交付 zh 出现即 prompt/反馈被当正文回显；
 #: ``[这是译文]``/``[word]`` 行内合法产出不在表内不误伤。
 _ECHO_SIGS: Final = (
-    "占位符缺失:",  # _pair_placeholder_typos
+    "占位符缺失:",  # _pair_placeholder_typos (half-width)
+    "占位符缺失：",  # _pair_placeholder_typos
     "占位符疑似拼错",  # _pair_placeholder_typos lev 配对臂
-    "多余/未识别占位符:",  # _check_placeholder
+    "多余/未识别占位符:",  # _check_placeholder (half-width)
+    "多余/未识别占位符：",  # _check_placeholder
     "结构占位符",  # _check_ph_anchor "脱离行首位置"
     "注释区内臆造占位符",  # _check_placeholder 注释区专项
     "[Original]",  # prompts.corrector_user 三段式
@@ -83,7 +85,7 @@ def _check_comment_eof(ctx: _Ctx) -> None:
         Issue(
             "comment_eof",
             Severity.ERROR,
-            f"译文尾段注释未终结到行尾: {tok}"
+            f"译文尾段注释未终结到行尾：{tok}"
             f"（splice 后紧随字面首行被注释吞掉——}} 类结构字节死字节化，"
             f"\\caption{{ 类参数不闭合 → runaway）",
             found=tok,

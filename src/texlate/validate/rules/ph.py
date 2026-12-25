@@ -116,7 +116,7 @@ def _pair_placeholder_typos(
         ci = paired.get(mi)
         if ci is None:
             issues.append(
-                Issue("placeholder", Severity.ERROR, f"占位符缺失: {ph}", expected=ph)
+                Issue("placeholder", Severity.ERROR, f"占位符缺失：{ph}", expected=ph)
             )
             continue
         used.add(ci)
@@ -124,7 +124,7 @@ def _pair_placeholder_typos(
             Issue(
                 "placeholder",
                 Severity.ERROR,
-                f"占位符疑似拼错: '{cands[ci]}' 应为 '{ph}' "
+                f"占位符疑似拼错：'{cands[ci]}' 应为 '{ph}' "
                 f"(lev={cost[mi][ci]}, 可自动修复)",
                 expected=ph,
                 found=cands[ci],
@@ -247,7 +247,7 @@ def _check_placeholder(ctx: _Ctx) -> None:
     cands += list((Counter(zh_fuzzy) - src_literal).elements())
     used = _pair_placeholder_typos(missing, cands, issues)
     issues.extend(
-        Issue("placeholder", Severity.ERROR, f"多余/未识别占位符: {cand}", found=cand)
+        Issue("placeholder", Severity.ERROR, f"多余/未识别占位符：{cand}", found=cand)
         for ci, cand in enumerate(cands)
         if ci not in used
     )
@@ -270,7 +270,7 @@ def _check_placeholder(ctx: _Ctx) -> None:
         Issue(
             "placeholder",
             Severity.ERROR,
-            f"注释区内臆造占位符: {tok} ×{n}（splice 后字面残留）",
+            f"注释区内臆造占位符：{tok} ×{n}（splice 后字面残留）",
             found=tok,
         )
         for tok, n in sorted(extra_cmt.items())
