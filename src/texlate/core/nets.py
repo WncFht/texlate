@@ -650,8 +650,6 @@ def lev_capped(a: str, b: str, cap: int) -> int:
 # ``latex.reconstruct``/``segmenter.core`` 消费，迁往任一消费层都破坏
 # import 面，下沉本叶。
 cs_letter_tail_rx: Final = re.compile(r"\\[a-zA-Z@]*[a-zA-Z]\Z")
-#: 旧锚名——canonical 名 ``cs_letter_tail_rx``。
-_LETTER_TAIL_RX = cs_letter_tail_rx
 
 
 def _starts_letter(s: str) -> bool:

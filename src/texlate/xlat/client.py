@@ -72,8 +72,6 @@ from texlate.xlat._dialects import (  # noqa: F401 -- 静态重导出：方言�
     responses_body,
 )
 from texlate.xlat._discovery import (  # noqa: F401 -- 出叶回引：发现链与端点闸迁 _discovery，钉点名守恒
-    _LOOPBACK_HOSTS,
-    _TAILNET_V4,
     DEFAULT_MODEL_DENYLIST,
     DEFAULT_MODEL_PREFERENCE,
     FALLBACK_MAX_CANDIDATES,

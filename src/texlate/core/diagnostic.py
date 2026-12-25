@@ -109,7 +109,7 @@ REDLINES: Final[tuple[RedLine, ...]] = (
     RedLine(
         id="degraded_file",
         engine=LayerSpec("degraded_file", r"^!.*(?:File|package)[^\n]*not found"),
-        rules=LayerSpec("tectonic_degrade", r"^!+ .*not found"),
+        rules=LayerSpec("degraded_file", r"^!+ .*not found"),
     ),
     RedLine(
         id="overfull_hbox",

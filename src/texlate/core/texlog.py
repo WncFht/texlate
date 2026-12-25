@@ -66,7 +66,6 @@ __all__ = [
     "TAIL_LINES",
     "TEX_FILE_EXTS",
     "WARN_MSG_SRC",
-    "_PS_GRAPHIC_EXTS",
     "_RUNAWAY_PAGE_MAX",
     "_RUNAWAY_PAGE_RX",
     "_RUNAWAY_VBOX_DENSITY",
@@ -77,7 +76,6 @@ __all__ = [
     "LogEvent",
     "ParsedLog",
     "WarningSummary",
-    "_is_runaway_output",
     "_mc_parse_log",
     "driver_fatal_line",
     "file_stack_at",
@@ -89,7 +87,6 @@ __all__ = [
     "looks_like_input_file",
     "match_error_line",
     "misschar_sweep_hits",
-    "normalize_stderr_errors",
     "parse_comp_log",
     "parse_log_file",
     "parse_log_text",
@@ -142,7 +139,6 @@ TEX_FILE_EXTS: Final[frozenset[str]] = frozenset(
 PS_GRAPHIC_EXTS: Final[frozenset[str]] = frozenset(
     {".eps", ".epsf", ".epsi", ".ps", ".mps"}
 )
-_PS_GRAPHIC_EXTS = PS_GRAPHIC_EXTS
 DOS_EPS_MAGIC: Final[bytes] = b"\xc5\xd0\xd3\xc6"
 
 _OPEN_TOKEN_RX: Final = re.compile(r"[^\s(){}]+")
@@ -224,7 +220,7 @@ def file_stack_at(
 
 
 # ================================================================ 产生者归因
-_SYS_TREE_RX: Final = re.compile(r"[^/]*texmf[^/]*/|/Tectonic/")
+_SYS_TREE_RX: Final = re.compile(r"[^/]*texmf[^/]*/")
 
 
 @lru_cache(maxsize=64)
@@ -305,7 +301,6 @@ NONERR_MSG_RE = re.compile(r"^" + _NONERR_MSG_SRC)
 NONERR_FILELINE_RE = re.compile(r"^" + ERR_FNAME + r":\d+:\s*" + _NONERR_MSG_SRC)
 ERR_BANG_RE = re.compile(r"^!")
 DRIVER_FATAL_RE = re.compile(r"(?m)^\s*(\w+:\s*fatal:[^\n]*)$")
-_STDERR_ERROR_RX: Final = re.compile(r"(?m)^error:\s*")
 
 L_NUM_SRC = r"l\.(\d+)"
 L_NUM_ROW_SRC = r"l\.\d+"
@@ -316,11 +311,6 @@ def driver_fatal_line(text: str) -> str | None:
     """``text`` 里首个驱动 fatal 行（strip + ≤300 字符）；无则 ``None``。"""
     m = DRIVER_FATAL_RE.search(text)
     return m.group(1).strip()[:300] if m else None
-
-
-def normalize_stderr_errors(tail: str) -> str:
-    """Stderr 尾巴上的 ``error:``/``<tool>: fatal:`` 行 → ``! `` 行归一文本。"""
-    return DRIVER_FATAL_RE.sub(r"! \1", _STDERR_ERROR_RX.sub("! ", tail))
 
 
 # ================================================================ Runaway 判据
@@ -350,9 +340,6 @@ def is_runaway_output(text: str) -> bool:
         vbox_hits >= _RUNAWAY_VBOX_MIN
         and vbox_hits > _RUNAWAY_VBOX_DENSITY * page_marks
     )
-
-
-_is_runaway_output = is_runaway_output
 
 
 # ================================================================ 缺字扫掠豁免

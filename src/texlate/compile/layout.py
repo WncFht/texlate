@@ -412,9 +412,6 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
     return apply_edits(tex, edits), n_demoted
 
 
-_demote_wrapfloats_text = demote_wrapfloats_text
-
-
 def demote_wrapfloats(root: Path) -> int:
     """全树将 wrapfigure/wraptable/wrapfloat 降级为普通浮体 + 清理负间距。"""
     n = 0
@@ -469,9 +466,6 @@ def relax_float_specs_text(tex: str) -> tuple[str, int]:
     if not edits:
         return tex, 0
     return apply_edits(tex, edits), len(edits)
-
-
-_relax_float_specs_text = relax_float_specs_text
 
 
 def relax_float_specs(root: Path) -> int:
