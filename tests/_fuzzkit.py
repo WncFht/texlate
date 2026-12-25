@@ -25,7 +25,7 @@
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import io
 import json
 import random
@@ -130,7 +130,7 @@ def write_findings(  # noqa: PLR0913 -- 台账每 kwarg 即一节，拆 dataclas
     ``date`` 缺省取当天——台账头随重跑日滚动，不烙历史戳。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    head = f"{title} — {date or datetime.datetime.now(datetime.UTC).date().isoformat()}"
+    head = f"{title} — {date or dt.datetime.now(dt.UTC).date().isoformat()}"
     lines = [
         head,
         "=" * len(head),

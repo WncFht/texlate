@@ -3,8 +3,6 @@
 import subprocess
 import sys
 
-import pytest
-
 from texlate.xlat import placeholders as ph
 
 
@@ -385,19 +383,13 @@ class TestFuzzyRxCjkBrackets:
         assert d.ok
 
 
-class TestLazyFacade:
-    """包级 PEP 562 惰门面：平名解析 = 子模块同名对象；子模块 import 零重依赖。"""
+class TestMinimalPackageInit:
+    """``texlate.xlat`` 精简包入口：无 PEP 562 惰门面，子模块 import 零重依赖。"""
 
-    def test_flat_names_resolve(self) -> None:
-        import texlate.xlat as x  # noqa: PLC0415 -- 惰门面解析在测试函数内
-        from texlate.xlat import state as st  # noqa: PLC0415
+    def test_no_lazy_getattr_facade(self) -> None:
+        import texlate.xlat as x  # noqa: PLC0415
 
-        assert x.StateStore is st.StateStore
-        assert x.encode_newlines is ph.encode_newlines
-        assert "StateStore" in x.__all__
-        assert x.__all__ == sorted(x.__all__)
-        with pytest.raises(AttributeError, match="NO_SUCH_NAME"):
-            getattr(x, "NO_SUCH_NAME")  # noqa: B009 -- 动态探测 __getattr__ 面
+        assert not hasattr(x, "__getattr__")
 
     def test_placeholders_import_no_httpx(self) -> None:
         """``import texlate.xlat.placeholders`` 不经包 init 拉 httpx。"""
