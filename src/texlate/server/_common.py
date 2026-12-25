@@ -102,12 +102,9 @@ def norm_doi(raw: object) -> str | None:
     return d.lower() if _DOI_RX.match(d) else None
 
 
-def src_tar_path(deps: AppDeps, task_id: str) -> Path | None:
-    """``src_tar`` 登记 blob 落盘定位：files 表登记 + resolve/is_relative_to 防逃逸。
-
-    ``file_get`` 同款口径——登记路径可能脏，resolve 后必须仍在 task 目录内。
-    """
-    rec = deps.store.file_record(task_id, "src_tar")
+def task_file_path(deps: AppDeps, task_id: str, kind: str) -> Path | None:
+    """Resolve registered ``files`` record for ``(task_id, kind)`` confined inside ``task_dir``."""
+    rec = deps.store.file_record(task_id, kind)
     if rec is None:
         return None
     task_root = deps.task_dir(task_id).resolve()
@@ -115,3 +112,8 @@ def src_tar_path(deps: AppDeps, task_id: str) -> Path | None:
     if cand.is_relative_to(task_root) and cand.is_file():
         return cand
     return None
+
+
+def src_tar_path(deps: AppDeps, task_id: str) -> Path | None:
+    """``src_tar`` 登记 blob 落盘定位：files 表登记 + resolve/is_relative_to 防逃逸。"""
+    return task_file_path(deps, task_id, "src_tar")

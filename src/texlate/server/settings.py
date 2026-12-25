@@ -482,7 +482,7 @@ class SettingsStore:
                 except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
                     # UnicodeDecodeError 是 ValueError 非 JSONDecodeError——
                     # GBK 存盘的手改文件漏它会炸穿 load()（每请求经 deps.auth
-                    # 调用），连带 save() 修复路径一并锁死；与 worker/share.py
+                    # 调用），连带 save() 修复路径一并锁死；与 pipeline/share.py
                     # ``dual.json`` 读径同口径
                     log.warning("settings.json 损坏（%s）→ 用默认值", e)
             out = self._normalize(data)

@@ -487,10 +487,10 @@ class TestDoctor:
         tmp_path: Path,
         doctor_env: pytest.MonkeyPatch,  # noqa: ARG002 -- fixture 副作用
     ) -> None:
-        """无渠道档但有隔离残件（旧 endpoints-invalid-*）→ warn 引人看一眼。"""
+        """无渠道档但有隔离残件（channels-invalid-*）→ warn 引人看一眼；不再扫 v1 endpoints-invalid-*。"""
         data = tmp_path / "data"
         data.mkdir(parents=True)
-        (data / "endpoints-invalid-deadbeef.json").write_text("{x", encoding="utf-8")
+        (data / "channels-invalid-deadbeef.json").write_text("{x", encoding="utf-8")
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
         assert _statuses(r.stdout)["channels"] == "warn"

@@ -548,7 +548,7 @@ async def _spawn(argv: list[str]) -> tuple[asyncio.subprocess.Process, int]:
                     with contextlib.suppress(OSError):
                         os.close(fd)
             read_fd = write_fd = None
-    if read_fd is None:
+    if read_fd is None or write_fd is None:
         read_fd, write_fd = os.pipe()
     try:
         proc = await asyncio.create_subprocess_exec(

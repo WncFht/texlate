@@ -66,7 +66,7 @@ ERROR_CODES: Final[tuple[str, ...]] = (
     "invalid_arxiv_id",
     "no_latex_source",
     "no_html_source",
-    "pdf_wrapper",
+    "not_found",
     "parse",
     "translate",
     "provider_auth",
@@ -186,14 +186,14 @@ TaskKind = Literal[
     "share",
 ]
 EngineName = Literal["auto", "hjfy-pdflatex", "xelatex"]
-PublishedEngine = Literal["hjfy-pdflatex", "xelatex"]
+PublishedEngine = Literal["hjfy-pdflatex", "xelatex", "html", "babeldoc"]
 TargetLang = Literal["zh-CN", "zh-TW", "en"]
 ErrorCode = Literal[
     "arxiv_fetch",
     "invalid_arxiv_id",
     "no_latex_source",
     "no_html_source",
-    "pdf_wrapper",
+    "not_found",
     "parse",
     "translate",
     "provider_auth",

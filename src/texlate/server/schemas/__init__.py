@@ -130,9 +130,6 @@ from texlate.server.schemas.srccut import (
 )
 from texlate.server.schemas.tasks import (
     AcceptedResponse,
-    HjfyFilesData,
-    HjfyFilesResponse,
-    HjfyStatusResponse,
     RetranslateChunkResponse,
     RetryRequest,
     SlimReport,
@@ -294,9 +291,6 @@ __all__ = [
     "FixloopEventFrame",
     "FixloopRound",
     "HealthResponse",
-    "HjfyFilesData",
-    "HjfyFilesResponse",
-    "HjfyStatusResponse",
     "KeptRef",
     "KeptRefPutRequest",
     "KeptRefStatusResponse",

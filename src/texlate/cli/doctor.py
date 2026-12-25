@@ -129,7 +129,7 @@ def _doc_cjk_fonts() -> _Check:
     """CJK 字体：fandol 是 TeX 包（``kpsewhich`` 核），系统字体走 ``fc-list :lang=zh``。
 
     两探测器均缺 → n/a；确认到任一中文字体通路 → ok；可探但全空 → warn
-    （xelatex 中文路径断；tectonic bundle 按需拉取或可自救）。
+    （xelatex 中文路径不可用；hjfy-pdflatex 内置中文字体仍可编译）。
     """
     kp = _cli.find_tool("kpsewhich")
     fc = _cli.find_tool("fc-list")
@@ -167,7 +167,7 @@ def _doc_cjk_fonts() -> _Check:
     return _Check(
         "cjk-fonts",
         "warn",
-        f"{miss}——xelatex 中文路径不可用（tectonic bundle 按需拉取或可自救）",
+        f"{miss}——xelatex 中文路径不可用（hjfy-pdflatex 仍可编译中文）",
     )
 
 
@@ -338,7 +338,6 @@ def _doc_channels() -> _Check:
     root = toolchain.data_root()
     cstore = ChannelStore(root)
     quarantined = sorted(root.glob("channels-invalid-*.json"))
-    quarantined += sorted(root.glob("endpoints-invalid-*.json"))
     if not _is_file(cstore.path):
         tail = f"；隔离残件 {len(quarantined)}" if quarantined else ""
         return _Check(
@@ -348,7 +347,6 @@ def _doc_channels() -> _Check:
         )
     data = cstore.load()  # load 先跑——坏表此刻才改名隔离
     quarantined = sorted(root.glob("channels-invalid-*.json"))
-    quarantined += sorted(root.glob("endpoints-invalid-*.json"))
     tail = f"；隔离残件 {len(quarantined)}" if quarantined else ""
     channels = data["channels"]
     enabled = sum(1 for c in channels if c.get("enabled"))

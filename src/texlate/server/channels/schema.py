@@ -54,7 +54,7 @@ PRIORITY_STEP: Final = 10
 #: 渠道/模型并发上限域（``None`` = 只受全局池约束）。
 MAX_CONCURRENCY_CAP: Final = 64
 #: 模型条目可选 Responses reasoning effort——空串表示请求不携带该参数。
-REASONING_EFFORTS: Final = frozenset({"low", "medium", "high", "max"})
+REASONING_EFFORTS: Final[tuple[str, ...]] = ("low", "medium", "high", "max")
 
 _ID_RX: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _KEY_ENV_RX: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")

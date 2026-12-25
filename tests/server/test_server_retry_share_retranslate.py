@@ -1,10 +1,8 @@
-"""api-compat 批：retry 换引擎清废 + hjfy 兼容端点 + share.zip 登记 + 单块重译。
+"""Retry engine-switch preservation, ``share.zip`` artifact registration, and chunk retranslate.
 
 - ``POST /api/task/{id}/retry`` body ``options.engine`` ≠ 上轮持久化的
-  ``engine_resolved`` → 与换 main 同档清废（chunks/base/zh/build-*/
-  派生产物行全抹，src/ 与 src_tar 保留）；同值/未带 engine 不动现场。
-- ``GET /api/arxivStatus/{id}`` / ``GET /api/arxivFiles/{id}``：hjfy
-  轮询兼容面——状态词汇映射、``{status,msg,data}`` 产物信封、404。
+  ``engine_resolved`` → 保留引擎无关的 ``base/`` 与已译 chunks，清 ``engine_resolved``；
+  换 ``main`` 或 ``mock_run`` 则清 ``base/``+``builds/``+派生产物并重置 ``published_rev``。
 - ``POST /api/task/{id}/share/pack`` 成功后 ``tasks/{id}/share.zip``
   落盘 + files 登记 ``share_zip`` → manifest/下载路由可达。
 - ``POST /api/task/{id}/chunk/{seq}/retranslate``：202 入队 + 守卫
@@ -17,7 +15,7 @@ import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import make_zip, mk_api_task, mk_chunk_row
+from conftest import make_zip, mk_chunk_row
 
 from texlate.server.store import new_task_id
 
@@ -30,9 +28,6 @@ if TYPE_CHECKING:
     from texlate.server.store import Store
 
 ARXIV = "2401.00001"
-#: M1 缺 key 硬闸后，无 key 建行即 ``needs_auth`` 终态——需要 ``queued``/ACTIVE
-#: 语义承载的用例统一带此头走 keyed 路径（local 形态 tenant 恒 "local"）。
-KEY = {"X-Texlate-Key": "sk-test"}
 
 
 class TestRetryEngineWipe:
@@ -160,7 +155,7 @@ class TestRetryEngineWipe:
     ) -> None:
         """Bug 5 回归：retry 传 ``engine='auto'`` 不清盘（无论是否已落 engine_resolved）。"""
         store = client.app.state.store
-        for resolved in ("tectonic", None):
+        for resolved in ("hjfy-pdflatex", None):
             tid, tdir = self._seed(client, store, tmp_path, engine_resolved=resolved)
             r = client.post(
                 f"/api/task/{tid}/retry", json={"options": {"engine": "auto"}}
@@ -174,190 +169,6 @@ class TestRetryEngineWipe:
             client.portal.call(inspect)
             assert (tdir / "zh.pdf").is_file()
             assert (tdir / "base").is_dir()
-
-
-class TestArxivStatusCompat:
-    """``GET /api/arxivStatus/{id}`` → hjfy ``{status, info}`` 词汇面。"""
-
-    def test_active_maps_start(self, client: TestClient) -> None:
-        tid = mk_api_task(client, ARXIV, headers=KEY)
-        r = client.get(f"/api/arxivStatus/{ARXIV}")
-        assert r.status_code == HTTPStatus.OK
-        body = r.json()
-        assert body["status"] == "start"
-        assert body["task_id"] == tid
-        assert "info" in body
-        assert "progress" in body
-
-    def test_done_maps_finished(self, client: TestClient) -> None:
-        store = client.app.state.store
-        tid = mk_api_task(client, ARXIV)
-
-        async def done() -> None:
-            store.transition(tid, "done", force=True)
-
-        client.portal.call(done)
-        assert client.get(f"/api/arxivStatus/{ARXIV}").json()["status"] == ("finished")
-
-    def test_fault_maps_fault(self, client: TestClient) -> None:
-        store = client.app.state.store
-        tid = mk_api_task(client, ARXIV)
-
-        async def fault() -> None:
-            store.transition(tid, "fault", force=True)
-
-        client.portal.call(fault)
-        assert client.get(f"/api/arxivStatus/{ARXIV}").json()["status"] == "fault"
-
-    def test_versioned_lookup(self, client: TestClient) -> None:
-        """钉版查询精确行；裸 id 经 GLOB 罩住 ``{base}vN`` 行。"""
-        store = client.app.state.store
-        tid = new_task_id()
-
-        async def setup() -> None:
-            store.create_task(
-                task_id=tid,
-                kind="share",
-                target_lang="zh-CN",
-                model="m",
-                arxiv_id="2401.00002v2",
-            )
-
-        client.portal.call(setup)
-        r = client.get("/api/arxivStatus/2401.00002v2")
-        assert r.status_code == HTTPStatus.OK
-        assert r.json()["task_id"] == tid
-        r2 = client.get("/api/arxivStatus/2401.00002")
-        assert r2.status_code == HTTPStatus.OK
-        assert r2.json()["task_id"] == tid
-
-    def test_latest_wins(self, client: TestClient) -> None:
-        """同 arxiv_id 多行取 ``created_at`` 最新。"""
-        store = client.app.state.store
-        t1, t2 = new_task_id(), new_task_id()
-
-        async def setup() -> None:
-            for tid, ts in ((t1, 1000.0), (t2, 2000.0)):
-                store.create_task(
-                    task_id=tid,
-                    kind="arxiv",
-                    target_lang="zh-CN",
-                    model="m",
-                    arxiv_id="2401.00003",
-                )
-                store.update_fields(tid, created_at=ts)
-
-        client.portal.call(setup)
-        assert client.get("/api/arxivStatus/2401.00003").json()["task_id"] == t2
-
-    def test_not_found(self, client: TestClient) -> None:
-        r = client.get("/api/arxivStatus/2401.99999")
-        assert r.status_code == HTTPStatus.NOT_FOUND
-        assert r.json() == {"error": "not_found"}
-
-    def test_invalid_id(self, client: TestClient) -> None:
-        r = client.get("/api/arxivStatus/bad%20id%21")
-        assert r.status_code == HTTPStatus.BAD_REQUEST
-
-
-class TestArxivFilesCompat:
-    """``GET /api/arxivFiles/{id}`` → hjfy ``{status, msg, data}`` 产物面。"""
-
-    def _seed_done(self, client: TestClient) -> str:
-        """done 任务 + en/zh pdf + zh-src.zip 产物行。"""
-        store = client.app.state.store
-        tid = new_task_id()
-
-        async def setup() -> None:
-            store.create_task(
-                task_id=tid,
-                kind="arxiv",
-                target_lang="zh-CN",
-                model="m",
-                arxiv_id=ARXIV,
-                title="T",
-            )
-            store.transition(tid, "done", force=True)
-            store.put_file(tid, "en_pdf", "en.pdf", size=1, sha256="e")
-            store.put_file(tid, "zh_pdf", "zh.pdf", size=1, sha256="z")
-            store.put_file(tid, "zh_src_zip", "zh-src.zip", size=1, sha256="s")
-
-        client.portal.call(setup)
-        return tid
-
-    def test_done_shape(self, client: TestClient) -> None:
-        tid = self._seed_done(client)
-        r = client.get(f"/api/arxivFiles/{ARXIV}")
-        assert r.status_code == HTTPStatus.OK
-        body = r.json()
-        assert body["status"] == 0
-        data = body["data"]
-        assert data["id"] == ARXIV
-        assert data["title"] == "T"
-        assert data["origin"] == f"/api/files/{tid}/en.pdf"
-        assert data["zhCN"] == f"/api/files/{tid}/zh.pdf"
-        assert data["zhCNTar"] == f"/api/files/{tid}/zh-src.zip"
-        assert data["isDeepSeek"] is False
-
-    def test_active_pending(self, client: TestClient) -> None:
-        """进行中：status 0 + 「正在处理中」，产物 URL 空串。"""
-        mk_api_task(client, ARXIV, headers=KEY)
-        body = client.get(f"/api/arxivFiles/{ARXIV}").json()
-        assert body["status"] == 0
-        assert body["msg"] == "正在处理中"
-        assert body["data"]["zhCN"] == ""
-        assert body["data"]["origin"] == ""
-
-    def test_needs_auth_101(self, client: TestClient) -> None:
-        """needs_auth → status 101 + 「请登录」（hjfy 认证态词汇）。"""
-        store = client.app.state.store
-        tid = new_task_id()
-
-        async def setup() -> None:
-            store.create_task(
-                task_id=tid,
-                kind="arxiv",
-                target_lang="zh-CN",
-                model="m",
-                arxiv_id=ARXIV,
-                auth_source="header",
-            )
-            store.transition(tid, "needs_auth", force=True)
-
-        client.portal.call(setup)
-        body = client.get(f"/api/arxivFiles/{ARXIV}").json()
-        assert body["status"] == 101  # noqa: PLR2004 -- hjfy 协议认证态码
-        assert body["msg"] == "请登录"
-
-    def test_fault_msg(self, client: TestClient) -> None:
-        """终态无 zh_pdf → status 0 + message（hjfy dead 判定驱动文案）。"""
-        store = client.app.state.store
-        tid = new_task_id()
-
-        async def setup() -> None:
-            store.create_task(
-                task_id=tid,
-                kind="arxiv",
-                target_lang="zh-CN",
-                model="m",
-                arxiv_id=ARXIV,
-            )
-            store.transition(tid, "fault", force=True, message="编译失败")
-
-        client.portal.call(setup)
-        body = client.get(f"/api/arxivFiles/{ARXIV}").json()
-        assert body["status"] == 0
-        assert body["msg"] == "编译失败"
-        assert body["data"]["zhCN"] == ""
-
-    def test_not_found(self, client: TestClient) -> None:
-        r = client.get("/api/arxivFiles/2401.99999")
-        assert r.status_code == HTTPStatus.NOT_FOUND
-        assert r.json() == {"error": "not_found"}
-
-    def test_invalid_id(self, client: TestClient) -> None:
-        r = client.get("/api/arxivFiles/bad%20id%21")
-        assert r.status_code == HTTPStatus.BAD_REQUEST
 
 
 class TestShareZipArtifact:

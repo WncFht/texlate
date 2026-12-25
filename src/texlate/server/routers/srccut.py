@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Depends, Request
 
 from texlate.server import srccut
-from texlate.server._common import src_tar_path
+from texlate.server._common import src_tar_path, task_file_path
 from texlate.server.http import _api_error, _read_body, json_body_guard
 from texlate.server.schemas.srccut import LatexCutResponse
 
@@ -64,7 +64,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
                 srccut.cut_latex,
                 task_dir=task_dir,
                 src_tar=src_tar_path(deps, task_id),
-                dual_path=task_dir / "dual.json",
+                dual_path=task_file_path(deps, task_id, "dual_json"),
                 rows=rows,
                 req=req,
             )

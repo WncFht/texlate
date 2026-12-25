@@ -441,12 +441,6 @@ class Store:
         """Find latest task matching ``(tenant, idem_key)``."""
         return self._tasks.find_by_idempotency(tenant, idem_key)
 
-    def find_latest_by_arxiv(
-        self, tenant: str, base_id: str, version: int | None = None
-    ) -> dict[str, Any] | None:
-        """Find latest task matching arXiv base ID."""
-        return self._tasks.find_latest_by_arxiv(tenant, base_id, version)
-
     def task_ids(self) -> list[str]:
         """Return all task IDs in the database."""
         return self._tasks.task_ids()

@@ -101,12 +101,20 @@ def _mk_main_task(client: TestClient, **kw: object) -> str:
     )
 
 
-def _write_dual(client: TestClient, tid: str, chunks: list[dict]) -> None:
-    """``tasks/{tid}/dual.json`` 落盘（approx 臂物料）。"""
-    tdir: Path = client.app.state.data_dir / "tasks" / tid
-    tdir.mkdir(parents=True, exist_ok=True)
-    (tdir / "dual.json").write_text(
-        json.dumps({"version": 1, "chunks": chunks}), encoding="utf-8"
+def _write_dual(
+    client: TestClient,
+    tid: str,
+    chunks: list[dict],
+    *,
+    rel: str = "builds/rev-1-hjfy-pdflatex/dual.json",
+) -> None:
+    """``tasks/{tid}/{rel}`` 落盘并登记 ``dual_json``（approx 臂物料）。"""
+    reg_artifact(
+        client,
+        tid,
+        "dual_json",
+        rel,
+        json.dumps({"version": 1, "chunks": chunks}).encode("utf-8"),
     )
 
 
