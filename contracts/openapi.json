@@ -1,0 +1,5813 @@
+{
+  "components": {
+    "schemas": {
+      "AcceptedResponse": {
+        "description": "Unified 202/200 response for task creation, upload, share import, and retry.",
+        "properties": {
+          "cache": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache"
+          },
+          "events_url": {
+            "title": "Events Url",
+            "type": "string"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "reused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "fetching",
+              "parsing",
+              "translating",
+              "compiling",
+              "done",
+              "partial",
+              "fault",
+              "cancelled",
+              "interrupted",
+              "needs_auth"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "status",
+          "events_url"
+        ],
+        "title": "AcceptedResponse",
+        "type": "object"
+      },
+      "Alignment": {
+        "description": "Cross-pane alignment table embedded in ``dual.json`` and reader info.",
+        "properties": {
+          "heights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlignmentHeights"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "pairs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AlignmentPair"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs"
+          },
+          "regions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AlignmentRegion"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regions"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "Alignment",
+        "type": "object"
+      },
+      "AlignmentHeights": {
+        "description": "Per-page height arrays for original and translated PDFs.",
+        "properties": {
+          "original": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original"
+          },
+          "translated": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated"
+          }
+        },
+        "title": "AlignmentHeights",
+        "type": "object"
+      },
+      "AlignmentPair": {
+        "description": "Matched original/translated landmark coordinate pair.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "original": {
+            "$ref": "#/components/schemas/Pos"
+          },
+          "translated": {
+            "$ref": "#/components/schemas/Pos"
+          }
+        },
+        "required": [
+          "original",
+          "translated"
+        ],
+        "title": "AlignmentPair",
+        "type": "object"
+      },
+      "AlignmentRegion": {
+        "description": "Matched original/translated page region pair.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "original": {
+            "$ref": "#/components/schemas/RegionCoord"
+          },
+          "translated": {
+            "$ref": "#/components/schemas/RegionCoord"
+          }
+        },
+        "required": [
+          "original",
+          "translated"
+        ],
+        "title": "AlignmentRegion",
+        "type": "object"
+      },
+      "ApiErrorBody": {
+        "additionalProperties": true,
+        "description": "Unified JSON error payload returned on non-2xx responses.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ApiErrorBody",
+        "type": "object"
+      },
+      "AxCitation": {
+        "additionalProperties": true,
+        "description": "Related citation entry in alphaXiv overview.",
+        "properties": {
+          "alphaxivLink": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alphaxivlink"
+          },
+          "fullCitation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fullcitation"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "AxCitation",
+        "type": "object"
+      },
+      "AxSummary": {
+        "additionalProperties": true,
+        "description": "Structured AI overview summary card.",
+        "properties": {
+          "feedDescription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feeddescription"
+          },
+          "keyInsights": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyinsights"
+          },
+          "originalProblem": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Originalproblem"
+          },
+          "results": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Results"
+          },
+          "solution": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solution"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "AxSummary",
+        "type": "object"
+      },
+      "ChannelInput": {
+        "description": "写径单条渠道输入模型（``PUT /api/channels`` / ``ChannelStore.save`` 归一化前）。",
+        "properties": {
+          "api_key": {
+            "default": "",
+            "title": "Api Key",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "clear_credentials": {
+            "default": false,
+            "title": "Clear Credentials",
+            "type": "boolean"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "key_env": {
+            "default": "",
+            "title": "Key Env",
+            "type": "string"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEntry"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "default": "custom",
+            "title": "Preset",
+            "type": "string"
+          },
+          "priority": {
+            "default": 0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "protocol": {
+            "default": "auto",
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url"
+        ],
+        "title": "ChannelInput",
+        "type": "object"
+      },
+      "ChannelPresetItem": {
+        "description": "单条服务商预设出参（附当前环境 ``has_env_key`` 探测位）。",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "has_env_key": {
+            "title": "Has Env Key",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key_env": {
+            "title": "Key Env",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "protocol": {
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "base_url",
+          "models",
+          "key_env",
+          "has_env_key"
+        ],
+        "title": "ChannelPresetItem",
+        "type": "object"
+      },
+      "ChannelPresetsResponse": {
+        "description": "``GET /api/channels/presets`` 预设目录响应。",
+        "properties": {
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelPresetItem"
+            },
+            "title": "Presets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "presets"
+        ],
+        "title": "ChannelPresetsResponse",
+        "type": "object"
+      },
+      "ChannelProbeBareRequest": {
+        "description": "``POST /api/channels/probe`` 裸端点直探请求体（强制显式 ``api_key`` 防 exfil）。",
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "id": {
+            "const": "",
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEntry"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "protocol": {
+            "default": "auto",
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url",
+          "api_key"
+        ],
+        "title": "ChannelProbeBareRequest",
+        "type": "object"
+      },
+      "ChannelProbeByIdRequest": {
+        "description": "``POST /api/channels/probe`` 按渠道 id 探测请求体。",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ChannelProbeByIdRequest",
+        "type": "object"
+      },
+      "ChannelsPutRequest": {
+        "description": "``PUT /api/channels`` 整表替换请求体。",
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelInput"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "channels"
+        ],
+        "title": "ChannelsPutRequest",
+        "type": "object"
+      },
+      "ChannelsViewResponse": {
+        "description": "``GET/PUT /api/channels`` 与 ``POST /api/channels/route`` 统一出参。",
+        "properties": {
+          "active_id": {
+            "title": "Active Id",
+            "type": "string"
+          },
+          "active_model": {
+            "title": "Active Model",
+            "type": "string"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/PublicChannel"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "cooling": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cooling",
+            "type": "array"
+          },
+          "route": {
+            "$ref": "#/components/schemas/RouteConfig"
+          }
+        },
+        "required": [
+          "channels",
+          "route",
+          "active_id",
+          "active_model",
+          "cooling"
+        ],
+        "title": "ChannelsViewResponse",
+        "type": "object"
+      },
+      "ChunkEventData": {
+        "description": "Payload for ``event: chunk``.",
+        "properties": {
+          "cached": {
+            "title": "Cached",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkEventItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total",
+          "cached",
+          "failed",
+          "items"
+        ],
+        "title": "ChunkEventData",
+        "type": "object"
+      },
+      "ChunkEventFrame": {
+        "description": "SSE ``chunk`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ChunkEventData"
+          },
+          "event": {
+            "const": "chunk",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "ChunkEventFrame",
+        "type": "object"
+      },
+      "ChunkEventItem": {
+        "description": "Per-chunk status delta inside ``event: chunk``.",
+        "properties": {
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "ok",
+              "fallback_orig",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "status"
+        ],
+        "title": "ChunkEventItem",
+        "type": "object"
+      },
+      "CompilerAvailability": {
+        "description": "Local compiler / sidecar availability flags.",
+        "properties": {
+          "babeldoc": {
+            "title": "Babeldoc",
+            "type": "boolean"
+          },
+          "hjfy-pdflatex": {
+            "title": "Hjfy-Pdflatex",
+            "type": "boolean"
+          },
+          "xelatex": {
+            "title": "Xelatex",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hjfy-pdflatex",
+          "xelatex",
+          "babeldoc"
+        ],
+        "title": "CompilerAvailability",
+        "type": "object"
+      },
+      "DiscoverFeedResponse": {
+        "additionalProperties": true,
+        "description": "Response for ``GET /api/discover/feed`` (transparent upstream pass-through).",
+        "properties": {
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "papers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoverPaper"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Papers"
+          }
+        },
+        "title": "DiscoverFeedResponse",
+        "type": "object"
+      },
+      "DiscoverHit": {
+        "additionalProperties": true,
+        "description": "Fast-search suggestion entry returned by ``GET /api/discover/search``.",
+        "properties": {
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "paperId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paperid"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "DiscoverHit",
+        "type": "object"
+      },
+      "DiscoverOverviewResponse": {
+        "description": "Response for ``GET /api/discover/overview/{arxiv_id}``.",
+        "properties": {
+          "abstract": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstract"
+          },
+          "alphaxiv_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alphaxiv Url"
+          },
+          "arxiv_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxiv Id"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "citations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AxCitation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citations"
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang"
+          },
+          "overview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overview"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AxSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "DiscoverOverviewResponse",
+        "type": "object"
+      },
+      "DiscoverPaper": {
+        "additionalProperties": true,
+        "description": "Single paper card returned by alphaXiv feed proxy.",
+        "properties": {
+          "abstract": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstract"
+          },
+          "authors": {
+            "title": "Authors"
+          },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
+          "feed_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Description"
+          },
+          "github_stars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Stars"
+          },
+          "github_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Url"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics"
+          },
+          "organization_info": {
+            "title": "Organization Info"
+          },
+          "paper_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Group Id"
+          },
+          "paper_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Summary"
+          },
+          "publication_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Date"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "topics": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topics"
+          },
+          "universal_paper_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Universal Paper Id"
+          }
+        },
+        "title": "DiscoverPaper",
+        "type": "object"
+      },
+      "DoneEventData": {
+        "description": "Payload for ``event: done``.",
+        "properties": {
+          "artifacts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Artifacts",
+            "type": "object"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/DoneStats"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "fetching",
+                  "parsing",
+                  "translating",
+                  "compiling",
+                  "done",
+                  "partial",
+                  "fault",
+                  "cancelled",
+                  "interrupted",
+                  "needs_auth"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "deleted",
+                "type": "string"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "status",
+          "artifacts",
+          "stats"
+        ],
+        "title": "DoneEventData",
+        "type": "object"
+      },
+      "DoneEventFrame": {
+        "description": "SSE ``done`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DoneEventData"
+          },
+          "event": {
+            "const": "done",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "DoneEventFrame",
+        "type": "object"
+      },
+      "DoneStats": {
+        "additionalProperties": true,
+        "description": "Completion stats summary inside ``event: done``.",
+        "properties": {
+          "chunks_failed": {
+            "default": 0,
+            "title": "Chunks Failed",
+            "type": "integer"
+          },
+          "seconds": {
+            "default": 0.0,
+            "title": "Seconds",
+            "type": "number"
+          },
+          "tokens": {
+            "default": 0,
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "DoneStats",
+        "type": "object"
+      },
+      "DualChunk": {
+        "description": "Single bilingual chunk entry in ``dual.json``.",
+        "properties": {
+          "chunk_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chunk Id"
+          },
+          "en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "En"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kind"
+          },
+          "ph": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ph"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "src_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Src File"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Zh"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "title": "DualChunk",
+        "type": "object"
+      },
+      "DualDocMeta": {
+        "description": "Document metadata entry inside ``dual.json``.",
+        "properties": {
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "pages"
+        ],
+        "title": "DualDocMeta",
+        "type": "object"
+      },
+      "DualDocuments": {
+        "description": "Original/translated document metadata in ``dual.json``.",
+        "properties": {
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DualDocMeta"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "translated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DualDocMeta"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "DualDocuments",
+        "type": "object"
+      },
+      "DualJson": {
+        "description": "Published ``dual.json`` artifact schema.",
+        "properties": {
+          "alignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Alignment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "chunks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DualChunk"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chunks"
+          },
+          "documents": {
+            "$ref": "#/components/schemas/DualDocuments"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "documents"
+        ],
+        "title": "DualJson",
+        "type": "object"
+      },
+      "ErrorEventData": {
+        "additionalProperties": true,
+        "description": "Payload for ``event: error``.",
+        "properties": {
+          "chunk_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chunk Seq"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fetching",
+                  "parsing",
+                  "translating",
+                  "compiling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "title": "ErrorEventData",
+        "type": "object"
+      },
+      "ErrorEventFrame": {
+        "description": "SSE ``error`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ErrorEventData"
+          },
+          "event": {
+            "const": "error",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "ErrorEventFrame",
+        "type": "object"
+      },
+      "FileEntry": {
+        "description": "Single registered task artifact entry.",
+        "properties": {
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "url"
+        ],
+        "title": "FileEntry",
+        "type": "object"
+      },
+      "FileManifestResponse": {
+        "description": "Artifact manifest keyed by DB artifact kind (``GET /api/files/{task_id}``).",
+        "properties": {
+          "artifacts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FileEntry"
+            },
+            "title": "Artifacts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "artifacts"
+        ],
+        "title": "FileManifestResponse",
+        "type": "object"
+      },
+      "FixloopCell": {
+        "additionalProperties": true,
+        "description": "Completed fixloop summary cell.",
+        "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actions"
+          },
+          "fallback_engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fallback Engine"
+          },
+          "floor_restored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Floor Restored"
+          },
+          "installed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Installed"
+          },
+          "overlay_files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Overlay Files"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/FixloopRound"
+            },
+            "title": "Rounds",
+            "type": "array"
+          },
+          "setup": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Setup"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Verdict"
+          }
+        },
+        "title": "FixloopCell",
+        "type": "object"
+      },
+      "FixloopEventData": {
+        "additionalProperties": true,
+        "description": "Payload for ``event: fixloop``.",
+        "properties": {
+          "cell": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FixloopCell"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "phase": {
+            "default": "done",
+            "enum": [
+              "round",
+              "done"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "round": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FixloopRound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "FixloopEventData",
+        "type": "object"
+      },
+      "FixloopEventFrame": {
+        "description": "SSE ``fixloop`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FixloopEventData"
+          },
+          "event": {
+            "const": "fixloop",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "FixloopEventFrame",
+        "type": "object"
+      },
+      "FixloopRound": {
+        "additionalProperties": true,
+        "description": "Single fixloop iteration summary.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category"
+          },
+          "died": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Died"
+          },
+          "n_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "N Errors"
+          },
+          "round": {
+            "title": "Round",
+            "type": "integer"
+          },
+          "sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sec"
+          }
+        },
+        "required": [
+          "round"
+        ],
+        "title": "FixloopRound",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HjfyFilesData": {
+        "description": "Nested ``data`` payload for ``GET /api/arxivFiles/{arxiv_id}``.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "isDeepSeek": {
+            "title": "Isdeepseek",
+            "type": "boolean"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "zhCN": {
+            "title": "Zhcn",
+            "type": "string"
+          },
+          "zhCNTar": {
+            "title": "Zhcntar",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "zhCN",
+          "zhCNTar",
+          "isDeepSeek"
+        ],
+        "title": "HjfyFilesData",
+        "type": "object"
+      },
+      "HjfyFilesResponse": {
+        "description": "Response for ``GET /api/arxivFiles/{arxiv_id}``.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HjfyFilesData"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "data"
+        ],
+        "title": "HjfyFilesResponse",
+        "type": "object"
+      },
+      "HjfyStatusResponse": {
+        "description": "Response for ``GET /api/arxivStatus/{arxiv_id}``.",
+        "properties": {
+          "info": {
+            "title": "Info",
+            "type": "string"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "start",
+              "finished",
+              "failed",
+              "error",
+              "fault"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "info",
+          "progress",
+          "task_id"
+        ],
+        "title": "HjfyStatusResponse",
+        "type": "object"
+      },
+      "KeptRef": {
+        "additionalProperties": true,
+        "description": "Self-contained kept-reference snapshot persisted per task.",
+        "properties": {
+          "arxivId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxivid"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "KeptRef",
+        "type": "object"
+      },
+      "KeptRefPutRequest": {
+        "description": "Request body for ``PUT /api/task/{task_id}/refs/kept``.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeptRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "KeptRefPutRequest",
+        "type": "object"
+      },
+      "KeptRefStatusResponse": {
+        "description": "Mutation response for ``PUT`` / ``DELETE`` kept-reference endpoints.",
+        "properties": {
+          "kept": {
+            "title": "Kept",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "title": "KeptRefStatusResponse",
+        "type": "object"
+      },
+      "KeptRefsResponse": {
+        "description": "Response for ``GET /api/task/{task_id}/refs/kept``.",
+        "properties": {
+          "kept": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KeptRef"
+            },
+            "title": "Kept",
+            "type": "object"
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "title": "KeptRefsResponse",
+        "type": "object"
+      },
+      "LatexCutRequest": {
+        "description": "Request body for ``POST /api/task/{task_id}/latex``.",
+        "properties": {
+          "gaps": {
+            "default": true,
+            "title": "Gaps",
+            "type": "boolean"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Head"
+          },
+          "mode": {
+            "default": "sent",
+            "enum": [
+              "sent",
+              "whole"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "seqs": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Seqs",
+            "type": "array"
+          },
+          "tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tail"
+          }
+        },
+        "required": [
+          "seqs"
+        ],
+        "title": "LatexCutRequest",
+        "type": "object"
+      },
+      "LatexCutResponse": {
+        "description": "Response for ``POST /api/task/{task_id}/latex``.",
+        "properties": {
+          "approx": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approx"
+          },
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "latex": {
+            "title": "Latex",
+            "type": "string"
+          },
+          "mode_used": {
+            "enum": [
+              "sent",
+              "whole"
+            ],
+            "title": "Mode Used",
+            "type": "string"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
+          }
+        },
+        "required": [
+          "latex",
+          "chunks",
+          "files",
+          "mode_used"
+        ],
+        "title": "LatexCutResponse",
+        "type": "object"
+      },
+      "LocalHealthResponse": {
+        "description": "``GET /api/health`` payload in ``local`` mode.",
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "compilers": {
+            "$ref": "#/components/schemas/CompilerAvailability"
+          },
+          "data_dir": {
+            "title": "Data Dir",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "version",
+          "commit",
+          "started_at",
+          "compilers",
+          "data_dir"
+        ],
+        "title": "LocalHealthResponse",
+        "type": "object"
+      },
+      "LogEventData": {
+        "description": "Payload for ``event: log``.",
+        "properties": {
+          "line": {
+            "title": "Line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line"
+        ],
+        "title": "LogEventData",
+        "type": "object"
+      },
+      "LogEventFrame": {
+        "description": "SSE ``log`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LogEventData"
+          },
+          "event": {
+            "const": "log",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "LogEventFrame",
+        "type": "object"
+      },
+      "LogfixEventData": {
+        "additionalProperties": true,
+        "description": "Payload for ``event: logfix``.",
+        "properties": {
+          "cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cap"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Enabled"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Errors"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fallback"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "phase": {
+            "default": "done",
+            "enum": [
+              "start",
+              "progress",
+              "done"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "retranslated": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Retranslated"
+          }
+        },
+        "title": "LogfixEventData",
+        "type": "object"
+      },
+      "LogfixEventFrame": {
+        "description": "SSE ``logfix`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LogfixEventData"
+          },
+          "event": {
+            "const": "logfix",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "LogfixEventFrame",
+        "type": "object"
+      },
+      "ModelEntry": {
+        "description": "渠道内单条模型配置（本地展示名 + 可选上游重定向名 + 开关/并发/effort）。",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "default": "",
+            "title": "Reasoning Effort",
+            "type": "string"
+          },
+          "redirect_model": {
+            "default": "",
+            "title": "Redirect Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ModelEntry",
+        "type": "object"
+      },
+      "ModelProbeResult": {
+        "description": "探针段 2 单模型翻译行为探测结果。",
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "latency_s": {
+            "default": 0.0,
+            "title": "Latency S",
+            "type": "number"
+          },
+          "listed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed"
+          },
+          "verdict": {
+            "enum": [
+              "usable",
+              "placeholder_lost",
+              "no_cjk",
+              "empty",
+              "refused",
+              "auth_failed",
+              "http_error",
+              "timeout",
+              "unreachable",
+              "skipped"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "ModelProbeResult",
+        "type": "object"
+      },
+      "OkResponse": {
+        "description": "Simple boolean acknowledgement payload.",
+        "properties": {
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "title": "OkResponse",
+        "type": "object"
+      },
+      "Pos": {
+        "description": "Document reading / anchor coordinate.",
+        "properties": {
+          "fraction": {
+            "title": "Fraction",
+            "type": "number"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewport"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "x1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X1"
+          }
+        },
+        "required": [
+          "page",
+          "fraction"
+        ],
+        "title": "Pos",
+        "type": "object"
+      },
+      "ProbeReport": {
+        "description": "两段行为探针完整报告（落盘于渠道 ``last_probe`` 及 ``/api/channels/probe`` 出参）。",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "key_fp": {
+            "default": "",
+            "title": "Key Fp",
+            "type": "string"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelProbeResult"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "stage1": {
+            "$ref": "#/components/schemas/Stage1ProbeResult"
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "title": "ProbeReport",
+        "type": "object"
+      },
+      "PublicChannel": {
+        "description": "API 公开渠道出参：不含 ``api_key``，仅报凭据状态与 env 变量名。",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_api_key": {
+            "title": "Has Api Key",
+            "type": "boolean"
+          },
+          "has_env_key": {
+            "title": "Has Env Key",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key_env": {
+            "title": "Key Env",
+            "type": "string"
+          },
+          "last_probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProbeReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEntry"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "protocol": {
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "preset",
+          "base_url",
+          "protocol",
+          "models",
+          "priority",
+          "enabled",
+          "has_api_key",
+          "key_env",
+          "has_env_key"
+        ],
+        "title": "PublicChannel",
+        "type": "object"
+      },
+      "ReaderDoc": {
+        "description": "Single reader pane document descriptor.",
+        "properties": {
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "pages",
+          "url"
+        ],
+        "title": "ReaderDoc",
+        "type": "object"
+      },
+      "ReaderDocuments": {
+        "description": "Original and/or translated document descriptors.",
+        "properties": {
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderDoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "translated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReaderDoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ReaderDocuments",
+        "type": "object"
+      },
+      "ReaderInfoResponse": {
+        "description": "Response for ``GET /api/task/{task_id}/reader``.",
+        "properties": {
+          "alignment": {
+            "$ref": "#/components/schemas/Alignment"
+          },
+          "documents": {
+            "$ref": "#/components/schemas/ReaderDocuments"
+          },
+          "reading": {
+            "$ref": "#/components/schemas/ReadingState"
+          },
+          "seqpos": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeqPosEntry"
+            },
+            "title": "Seqpos",
+            "type": "object"
+          },
+          "view": {
+            "enum": [
+              "pdf",
+              "html",
+              "dom"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "documents",
+          "alignment",
+          "view"
+        ],
+        "title": "ReaderInfoResponse",
+        "type": "object"
+      },
+      "ReadingPositions": {
+        "description": "Per-pane persisted reading positions.",
+        "properties": {
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "translated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ReadingPositions",
+        "type": "object"
+      },
+      "ReadingState": {
+        "description": "Persisted reader viewport / layout state (``reading.json`` & ``PUT .../position``).",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "enum": [
+                  "original",
+                  "translated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active"
+          },
+          "document_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Document Version"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "original",
+                  "translated",
+                  "split",
+                  "guide"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mode"
+          },
+          "positions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadingPositions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "swapped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Swapped"
+          },
+          "sync": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sync"
+          },
+          "zoom": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Zoom"
+          }
+        },
+        "title": "ReadingState",
+        "type": "object"
+      },
+      "RefLookupItem": {
+        "description": "Single citation clue sent to ``POST /api/refs/lookup``.",
+        "properties": {
+          "arxivId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Arxivid"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Doi"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "RefLookupItem",
+        "type": "object"
+      },
+      "RefMeta": {
+        "description": "Resolved remote bibliographic metadata for a reference.",
+        "properties": {
+          "arxivId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxivid"
+          },
+          "authors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authors"
+          },
+          "citationCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citationcount"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tldr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tldr"
+          },
+          "venue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "title": "RefMeta",
+        "type": "object"
+      },
+      "RefsLookupRequest": {
+        "description": "Request body for ``POST /api/refs/lookup``.",
+        "properties": {
+          "refs": {
+            "items": {
+              "$ref": "#/components/schemas/RefLookupItem"
+            },
+            "title": "Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "refs"
+        ],
+        "title": "RefsLookupRequest",
+        "type": "object"
+      },
+      "RefsLookupResponse": {
+        "description": "Response for ``POST /api/refs/lookup``.",
+        "properties": {
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "meta": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RefMeta"
+            },
+            "title": "Meta",
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta"
+        ],
+        "title": "RefsLookupResponse",
+        "type": "object"
+      },
+      "RegionCoord": {
+        "description": "Vertical fraction range on a single page.",
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "number"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          }
+        },
+        "required": [
+          "page",
+          "start",
+          "end"
+        ],
+        "title": "RegionCoord",
+        "type": "object"
+      },
+      "ResyncEventData": {
+        "description": "Payload for ``event: resync`` when ``Last-Event-ID`` fell behind retention.",
+        "properties": {
+          "gap_after": {
+            "title": "Gap After",
+            "type": "integer"
+          },
+          "resume_from": {
+            "title": "Resume From",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gap_after",
+          "resume_from"
+        ],
+        "title": "ResyncEventData",
+        "type": "object"
+      },
+      "ResyncEventFrame": {
+        "description": "SSE ``resync`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ResyncEventData"
+          },
+          "event": {
+            "const": "resync",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "ResyncEventFrame",
+        "type": "object"
+      },
+      "RetranslateChunkResponse": {
+        "description": "Response for ``POST /api/task/{task_id}/chunk/{seq}/retranslate``.",
+        "properties": {
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "const": "queued",
+            "default": "queued",
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "seq"
+        ],
+        "title": "RetranslateChunkResponse",
+        "type": "object"
+      },
+      "RetryRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/task/{task_id}/retry``.",
+        "properties": {
+          "main": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Main"
+          },
+          "options": {
+            "additionalProperties": true,
+            "title": "Options",
+            "type": "object"
+          }
+        },
+        "title": "RetryRequest",
+        "type": "object"
+      },
+      "RouteConfig": {
+        "description": "路由选择小节（``channel_id`` 钉死渠道或 ``\"auto\"`` + 逻辑模型名）。",
+        "properties": {
+          "channel_id": {
+            "default": "auto",
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "title": "RouteConfig",
+        "type": "object"
+      },
+      "RouteUpdateRequest": {
+        "description": "``POST /api/channels/route`` 路由选择写请求体。",
+        "properties": {
+          "channel_id": {
+            "default": "auto",
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "title": "RouteUpdateRequest",
+        "type": "object"
+      },
+      "SeqPosEntry": {
+        "description": "Per-chunk original/translated anchor coordinates in ``seqpos.json``.",
+        "properties": {
+          "o": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "t": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SeqPosEntry",
+        "type": "object"
+      },
+      "ServerHealthResponse": {
+        "description": "``GET /api/health`` payload in ``server`` (multi-tenant) mode.",
+        "properties": {
+          "db": {
+            "title": "Db",
+            "type": "boolean"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "queue_depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Queue Depth"
+          }
+        },
+        "required": [
+          "ok",
+          "db"
+        ],
+        "title": "ServerHealthResponse",
+        "type": "object"
+      },
+      "SettingsPutRequest": {
+        "additionalProperties": true,
+        "description": "Partial settings update payload; unknown keys are echoed in ``ignored``.",
+        "properties": {
+          "compile_timeout": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Compile Timeout"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Concurrency"
+          },
+          "context_guidance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Guidance"
+          },
+          "cors_origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cors Origins"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "hjfy-pdflatex",
+                  "xelatex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Engine"
+          },
+          "glossary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Glossary"
+          },
+          "glossary_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Glossary Dir"
+          },
+          "quota_max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Quota Max Bytes"
+          },
+          "quota_max_tasks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Quota Max Tasks"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Retention Days"
+          },
+          "retention_max_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Retention Max Gb"
+          },
+          "target_lang": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh-CN",
+                  "zh-TW",
+                  "en"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Lang"
+          }
+        },
+        "title": "SettingsPutRequest",
+        "type": "object"
+      },
+      "SettingsResponse": {
+        "description": "Normalized settings payload (12 policy/quota fields + optional ``ignored`` echo).",
+        "properties": {
+          "compile_timeout": {
+            "title": "Compile Timeout",
+            "type": "number"
+          },
+          "concurrency": {
+            "title": "Concurrency",
+            "type": "integer"
+          },
+          "context_guidance": {
+            "title": "Context Guidance",
+            "type": "boolean"
+          },
+          "cors_origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cors Origins"
+          },
+          "engine": {
+            "enum": [
+              "auto",
+              "hjfy-pdflatex",
+              "xelatex"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "glossary": {
+            "title": "Glossary",
+            "type": "string"
+          },
+          "glossary_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Glossary Dir"
+          },
+          "ignored": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ignored"
+          },
+          "quota_max_bytes": {
+            "title": "Quota Max Bytes",
+            "type": "integer"
+          },
+          "quota_max_tasks": {
+            "title": "Quota Max Tasks",
+            "type": "integer"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "retention_max_gb": {
+            "title": "Retention Max Gb",
+            "type": "integer"
+          },
+          "target_lang": {
+            "enum": [
+              "zh-CN",
+              "zh-TW",
+              "en"
+            ],
+            "title": "Target Lang",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_lang",
+          "glossary",
+          "concurrency",
+          "compile_timeout",
+          "engine",
+          "context_guidance",
+          "quota_max_tasks",
+          "quota_max_bytes",
+          "retention_days",
+          "retention_max_gb"
+        ],
+        "title": "SettingsResponse",
+        "type": "object"
+      },
+      "SharePackResponse": {
+        "description": "Response for ``POST /api/task/{task_id}/share/pack``.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "share_key": {
+            "title": "Share Key",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_key",
+          "url",
+          "bytes"
+        ],
+        "title": "SharePackResponse",
+        "type": "object"
+      },
+      "SlimReport": {
+        "description": "Response for ``POST /api/tasks/slim``.",
+        "properties": {
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "slimmed": {
+            "title": "Slimmed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slimmed",
+          "freed_bytes"
+        ],
+        "title": "SlimReport",
+        "type": "object"
+      },
+      "SnapshotEventFrame": {
+        "description": "SSE ``snapshot`` frame (synthetic initial frame, ``id: 0``).",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TaskSnapshot"
+          },
+          "event": {
+            "const": "snapshot",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "SnapshotEventFrame",
+        "type": "object"
+      },
+      "Stage1ProbeResult": {
+        "description": "探针段 1（``/v1/models`` 列表探测）结果。",
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "verdict": {
+            "default": "unreachable",
+            "enum": [
+              "ok",
+              "no_models_dir",
+              "auth_failed",
+              "unreachable",
+              "timeout",
+              "http_error"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "title": "Stage1ProbeResult",
+        "type": "object"
+      },
+      "StageEventData": {
+        "description": "Payload for ``event: stage``.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "number"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "fetching",
+              "parsing",
+              "translating",
+              "compiling"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "progress",
+          "message",
+          "at"
+        ],
+        "title": "StageEventData",
+        "type": "object"
+      },
+      "StageEventFrame": {
+        "description": "SSE ``stage`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StageEventData"
+          },
+          "event": {
+            "const": "stage",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "StageEventFrame",
+        "type": "object"
+      },
+      "TaskCancelResponse": {
+        "description": "Response for ``POST /api/task/{task_id}/cancel``.",
+        "properties": {
+          "status": {
+            "const": "cancelled",
+            "default": "cancelled",
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "title": "TaskCancelResponse",
+        "type": "object"
+      },
+      "TaskChunkRow": {
+        "description": "Single chunk projection returned by ``GET /api/task/{task_id}/chunks``.",
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "en": {
+            "title": "En",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "ok",
+              "fallback_orig",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "zh": {
+            "title": "Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "chunk_id",
+          "kind",
+          "status",
+          "en",
+          "zh"
+        ],
+        "title": "TaskChunkRow",
+        "type": "object"
+      },
+      "TaskChunksPage": {
+        "description": "Paginated or seq-filtered chunks response.",
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskChunkRow"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chunks",
+          "total"
+        ],
+        "title": "TaskChunksPage",
+        "type": "object"
+      },
+      "TaskCounters": {
+        "description": "Chunk progress and token counter summary.",
+        "properties": {
+          "cached": {
+            "default": 0,
+            "title": "Cached",
+            "type": "integer"
+          },
+          "done": {
+            "default": 0,
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "tokens": {
+            "default": 0,
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "TaskCounters",
+        "type": "object"
+      },
+      "TaskDeleteResponse": {
+        "description": "Response for ``DELETE /api/task/{task_id}``.",
+        "properties": {
+          "status": {
+            "const": "deleted",
+            "default": "deleted",
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "title": "TaskDeleteResponse",
+        "type": "object"
+      },
+      "TaskError": {
+        "additionalProperties": true,
+        "description": "Structured task error payload persisted in ``tasks.error_json``.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reject_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject At"
+          },
+          "retryable": {
+            "default": false,
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "TaskError",
+        "type": "object"
+      },
+      "TaskEventFrame": {
+        "discriminator": {
+          "mapping": {
+            "chunk": "#/components/schemas/ChunkEventFrame",
+            "done": "#/components/schemas/DoneEventFrame",
+            "error": "#/components/schemas/ErrorEventFrame",
+            "fixloop": "#/components/schemas/FixloopEventFrame",
+            "log": "#/components/schemas/LogEventFrame",
+            "logfix": "#/components/schemas/LogfixEventFrame",
+            "resync": "#/components/schemas/ResyncEventFrame",
+            "snapshot": "#/components/schemas/SnapshotEventFrame",
+            "stage": "#/components/schemas/StageEventFrame",
+            "warning": "#/components/schemas/WarningEventFrame"
+          },
+          "propertyName": "event"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SnapshotEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/StageEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ChunkEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/LogEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/WarningEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/DoneEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ResyncEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FixloopEventFrame"
+          },
+          {
+            "$ref": "#/components/schemas/LogfixEventFrame"
+          }
+        ]
+      },
+      "TaskListItem": {
+        "description": "Compact task row returned by ``GET /api/tasks``.",
+        "properties": {
+          "arxiv_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxiv Id"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/TaskCounters"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "arxiv",
+              "arxiv_html",
+              "upload_tex",
+              "upload_pdf",
+              "docx",
+              "epub",
+              "share"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seq": {
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "integer"
+          },
+          "published_engine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hjfy-pdflatex",
+                  "xelatex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Engine"
+          },
+          "published_rev": {
+            "default": 0,
+            "title": "Published Rev",
+            "type": "integer"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fetching",
+                  "parsing",
+                  "translating",
+                  "compiling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "fetching",
+              "parsing",
+              "translating",
+              "compiling",
+              "done",
+              "partial",
+              "fault",
+              "cancelled",
+              "interrupted",
+              "needs_auth"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_lang": {
+            "title": "Target Lang",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "status",
+          "progress",
+          "message",
+          "title",
+          "source_name",
+          "target_lang",
+          "model",
+          "created_at",
+          "updated_at",
+          "counters",
+          "last_seq"
+        ],
+        "title": "TaskListItem",
+        "type": "object"
+      },
+      "TaskListResponse": {
+        "description": "Paginated tenant task list response (``GET /api/tasks``).",
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskListItem"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tasks",
+          "total"
+        ],
+        "title": "TaskListResponse",
+        "type": "object"
+      },
+      "TaskSnapshot": {
+        "description": "Full single-task snapshot (``GET /api/task/{task_id}`` and SSE ``snapshot`` frame).",
+        "properties": {
+          "artifacts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Artifacts",
+            "type": "object"
+          },
+          "arxiv_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxiv Id"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/TaskCounters"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "glossary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Glossary"
+          },
+          "kind": {
+            "enum": [
+              "arxiv",
+              "arxiv_html",
+              "upload_tex",
+              "upload_pdf",
+              "docx",
+              "epub",
+              "share"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seq": {
+            "default": 0,
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "integer"
+          },
+          "published_engine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hjfy-pdflatex",
+                  "xelatex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Engine"
+          },
+          "published_rev": {
+            "default": 0,
+            "title": "Published Rev",
+            "type": "integer"
+          },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Position"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fetching",
+                  "parsing",
+                  "translating",
+                  "compiling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "fetching",
+              "parsing",
+              "translating",
+              "compiling",
+              "done",
+              "partial",
+              "fault",
+              "cancelled",
+              "interrupted",
+              "needs_auth"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Lang"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "number"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "status",
+          "progress",
+          "message",
+          "created_at",
+          "updated_at",
+          "counters"
+        ],
+        "title": "TaskSnapshot",
+        "type": "object"
+      },
+      "TaskUsage": {
+        "description": "Aggregated LLM call / token / latency metrics for a task.",
+        "properties": {
+          "cached_tokens": {
+            "default": 0,
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "default": 0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "completion_tokens": {
+            "default": 0,
+            "title": "Completion Tokens",
+            "type": "integer"
+          },
+          "latency_s": {
+            "default": 0.0,
+            "title": "Latency S",
+            "type": "number"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "default": 0,
+            "title": "Prompt Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "TaskUsage",
+        "type": "object"
+      },
+      "TranslateRequest": {
+        "description": "Request body for ``POST /api/arxiv/{arxiv_id}/translate``.",
+        "properties": {
+          "glossary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Glossary"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model"
+          },
+          "options": {
+            "additionalProperties": true,
+            "title": "Options",
+            "type": "object"
+          },
+          "target_lang": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh-CN",
+                  "zh-TW",
+                  "en"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Lang"
+          }
+        },
+        "title": "TranslateRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WarningEventData": {
+        "description": "Payload for ``event: warning``.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WarningEventData",
+        "type": "object"
+      },
+      "WarningEventFrame": {
+        "description": "SSE ``warning`` frame.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WarningEventData"
+          },
+          "event": {
+            "const": "warning",
+            "title": "Event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "WarningEventFrame",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "texlate-server",
+    "version": "0.1.1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/arxiv/{arxiv_id}/translate": {
+      "post": {
+        "description": "建 arxiv 任务：202 + cache_key dedup/reuse（§2.1）。",
+        "operationId": "arxiv_translate_api_arxiv__arxiv_id__translate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "arxiv_id",
+            "required": true,
+            "schema": {
+              "title": "Arxiv Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arxiv Translate"
+      }
+    },
+    "/api/arxivFiles/{arxiv_id}": {
+      "get": {
+        "description": "``hjfy`` 产物面：``{status, msg, data:{id,title,origin,zhCN,zhCNTar,isDeepSeek}}``。\n\n``status:0`` + ``data.zhCN`` 非空是客户端的「译好」判据；\n``101`` + 「请登录」= 需认证；其余态 ``msg`` 载任务行 message\n（进行中/失败文案驱动 pending/dead 判定）。产物 URL 指到\n``/api/files/{id}/{kind}`` 下载路由——en.pdf→origin、\nzh.pdf→zhCN、zh-src.zip→zhCNTar；未产出的 kind 给空串。",
+        "operationId": "arxiv_files_api_arxivFiles__arxiv_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "arxiv_id",
+            "required": true,
+            "schema": {
+              "title": "Arxiv Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HjfyFilesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arxiv Files"
+      }
+    },
+    "/api/arxivStatus/{arxiv_id}": {
+      "get": {
+        "description": "``hjfy`` 轮询面（2026-09-14-competitors.md §4）：``{status, info}`` + 扩展键。\n\n状态词汇按 hjfy 插件轮询协议映射（``_HJFY_STATUS``）；\n``progress``/``task_id`` 是附加信息——只读 status/info 的客户端\n不受影响。",
+        "operationId": "arxiv_status_api_arxivStatus__arxiv_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "arxiv_id",
+            "required": true,
+            "schema": {
+              "title": "Arxiv Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HjfyStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arxiv Status"
+      }
+    },
+    "/api/channels": {
+      "get": {
+        "description": "获取脱敏渠道列表、期望路由、当前生效决议与冷却中的渠道 id。",
+        "operationId": "channels_get_api_channels_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelsViewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Channels Get",
+        "tags": [
+          "channels"
+        ]
+      },
+      "put": {
+        "description": "整表替换写渠道配置（``ChannelStore.save`` 归一化与凭据保留语义）。",
+        "operationId": "channels_put_api_channels_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelsPutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelsViewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channels Put",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/channels/presets": {
+      "get": {
+        "description": "返回服务商预设目录及对应 env 凭据是否已配置状态。",
+        "operationId": "channels_presets_api_channels_presets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelPresetsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Channels Presets",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/channels/probe": {
+      "post": {
+        "description": "两段行为探针：按渠道 id 探（含回钉 ``last_probe``）或裸端点显式 key 直探。",
+        "operationId": "channels_probe_api_channels_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ChannelProbeByIdRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChannelProbeBareRequest"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channels Probe",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/channels/route": {
+      "post": {
+        "description": "更新路由选择（``channel_id`` + ``model``），渠道本体与凭据保持不动。",
+        "operationId": "channels_route_api_channels_route_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelsViewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Channels Route",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/discover/feed": {
+      "get": {
+        "description": "首页 feed 透传（sort/interval 白名单 + 分页 clamp）。",
+        "operationId": "discover_feed_api_discover_feed_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "Hot",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "7 Days",
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverFeedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Feed"
+      }
+    },
+    "/api/discover/og/{arxiv_id}": {
+      "get": {
+        "description": "OG 分享卡 PNG 代理（``open-graph/v1/paper/{id}``，任意 id 实时渲染）。",
+        "operationId": "discover_og_api_discover_og__arxiv_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "arxiv_id",
+            "required": true,
+            "schema": {
+              "title": "Arxiv Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Og"
+      }
+    },
+    "/api/discover/overview/{arxiv_id}": {
+      "get": {
+        "description": "机会型 AI 导读（zh 优先/en 兜底）。\n\n未收录或未生成 → ``{\"available\": false}``（非错误，前端静默隐藏）。\n回包裁掉 ``intermediateReport``（25KB 纯英文中间件，非用户内容）。",
+        "operationId": "discover_overview_api_discover_overview__arxiv_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "arxiv_id",
+            "required": true,
+            "schema": {
+              "title": "Arxiv Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoverOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Overview"
+      }
+    },
+    "/api/discover/search": {
+      "get": {
+        "description": "快搜建议代理（``search/v2/paper/fast``，``{paperId,title,snippet,link}`` 列表）。",
+        "operationId": "discover_search_api_discover_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiscoverHit"
+                  },
+                  "title": "Response Discover Search Api Discover Search Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discover Search"
+      }
+    },
+    "/api/files/{task_id}": {
+      "get": {
+        "description": "产物清单（db kind → bytes/sha256/created_at/url）。",
+        "operationId": "files_list_api_files__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileManifestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Files List"
+      }
+    },
+    "/api/files/{task_id}/{kind}": {
+      "get": {
+        "description": "产物下载：kind 白名单 + ``?version=`` sha256 校验 + download=1。",
+        "operationId": "file_get_api_files__task_id___kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Download",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Get"
+      }
+    },
+    "/api/health": {
+      "get": {
+        "description": "``{ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocalHealthResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServerHealthResponse"
+                    }
+                  ],
+                  "title": "Response Health Api Health Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/api/refs/lookup": {
+      "post": {
+        "operationId": "refs_lookup_api_refs_lookup_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefsLookupResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refs Lookup"
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "description": "public_settings：server 摘部署拓扑键。",
+        "operationId": "settings_get_api_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settings Get"
+      },
+      "put": {
+        "description": "合并更新（0600 原子写）。\n\n键白名单 = ``SettingsStore.FIELDS``；未识别键不落盘——在响应\n``ignored`` 字段原样回显：静默丢弃的 200 会让调用方以为写入\n生效（前端可凭 ``ignored`` 出告警）。",
+        "operationId": "settings_put_api_settings_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settings Put"
+      }
+    },
+    "/api/share/import": {
+      "post": {
+        "description": "``.share.zip`` → 校验解包 → ``kind=\"share\"`` 任务入队。\n\n端点只做机械校验（``unpack_share``：format/share_key 自洽/逐产物\nsha256 对账）+ key_parts 白名单（arxiv_id 形态、target_lang ∈\nTARGET_LANGS、model 合法性、version 钉版形 ``vN``）；译文可信度\n由 worker ``_run_share`` 全链重跑承担（2026-09-16-shared-cache.md §5）。\nmodel/lang/arxiv_id/version 一律取 manifest key_parts（内容生产\n者口径）——与上传者自身 model 设置不同**不拒**：包自描述，任务行\n记 manifest 真值，上传者配置不进寻址。``cache_key`` 按钉版形态\n重算——后来的 ``id@vN`` 请求经 ``find_reusable`` 真命中本产物。",
+        "operationId": "share_import_api_share_import_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Share Import"
+      }
+    },
+    "/api/task/{task_id}": {
+      "delete": {
+        "description": "终态任务删除：DB 行（FK 级联子表）+ ``tasks/{id}/`` 工作目录。\n\nACTIVE 态 409——进行中任务先 ``POST cancel`` 收敛再删；删前补一条\n``done{status:\"deleted\"}`` 事件让在听的 SSE 流正常收尾（事件随\n行级联删，只服务实时订阅者）。内存 ``secrets`` 一并摘。",
+        "operationId": "task_delete_api_task__task_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Delete"
+      },
+      "get": {
+        "description": "快照 or SSE 流（Accept: text/event-stream；Last-Event-ID 重放）。",
+        "operationId": "task_get_api_task__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSnapshot"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEventFrame"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Get"
+      }
+    },
+    "/api/task/{task_id}/cancel": {
+      "post": {
+        "description": "ACTIVE → cancelled；跑中任务 cancel asyncio task + done 事件。",
+        "operationId": "task_cancel_api_task__task_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Cancel"
+      }
+    },
+    "/api/task/{task_id}/chunk/{seq}/retranslate": {
+      "post": {
+        "description": "终态任务单块重译入队——202 ``{task_id, seq, status:\"queued\"}``。\n\n守卫阶梯：任务存在 + tenant 隔离（``get_task`` 404）→ 状态须\ndone/partial（reader 消费面——ACTIVE 与其余终态 409）→ seq 须\n命中 chunks 表（404）→ ``auth_source=header`` 重带 key（401，\nretry 同口径：内存 secrets 随终态已摘）。``enqueue_retranslate``\n的 KeyError/ValueError 归一 404/409——检查到入队之间行被并发\n删/改态的竞态兜底。",
+        "operationId": "chunk_retranslate_api_task__task_id__chunk__seq__retranslate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "seq",
+            "required": true,
+            "schema": {
+              "title": "Seq",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetranslateChunkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chunk Retranslate"
+      }
+    },
+    "/api/task/{task_id}/chunks": {
+      "get": {
+        "description": "Chunk 窄列分页（翻译中流式预览面，fe-U1 配套）。\n\n返回 ``{chunks: [{seq, kind, status, en, zh}], total}``——pending\n块 ``zh`` 为空串；``total`` 是全集大小供前端翻页/进度条。\n``?seqs=1,2,3`` 定点模式：只回命中 seq 的行（个数 ≤CHUNKS_PAGE_MAX，\n非整数/超限 400），total 语义不变。",
+        "operationId": "task_chunks_api_task__task_id__chunks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "seqs",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Seqs",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskChunksPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Chunks"
+      }
+    },
+    "/api/task/{task_id}/latex": {
+      "post": {
+        "description": "选区 → 原始 LaTeX 切片（三级回落 + sentclip + gap 回收）。\n\n400 seqs 非法/超帽；404 task（``get_task`` 租户闸）；\n422 ``arxiv_html``（无 tex 源——DOM 链 ``src/`` 只有 index.html）\n或源全不可得。",
+        "operationId": "task_latex_api_task__task_id__latex_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LatexCutResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Latex"
+      }
+    },
+    "/api/task/{task_id}/reader": {
+      "get": {
+        "description": "``{documents, alignment, seqpos, reading, view}``.",
+        "operationId": "reader_get_api_task__task_id__reader_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderInfoResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reader Get"
+      }
+    },
+    "/api/task/{task_id}/reader/position": {
+      "put": {
+        "description": "阅读位置落盘（``tasks/{id}/reading.json``）；版本不符 409。",
+        "operationId": "reader_put_api_task__task_id__reader_position_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reader Put"
+      }
+    },
+    "/api/task/{task_id}/refs.bib": {
+      "get": {
+        "description": "``.bib`` 导出：Lane A verbatim + Lane B 远端 + Lane C 合成。\n\n``?keys=a,b`` 显式子集；缺省=kept 全集（无 kept 则全可解 key）；\n``?all=1`` 无视 kept 出全量。超 ``_MAX_REFS`` 截短 +\n``X-Refs-Truncated``；远端降级数 ``X-Refs-Degraded`` + 文件头注释；\n``?download=1`` 附 ``Content-Disposition``。绝不 502。",
+        "operationId": "refs_bib_api_task__task_id__refs_bib_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refs Bib"
+      }
+    },
+    "/api/task/{task_id}/refs/kept": {
+      "get": {
+        "operationId": "refs_kept_list_api_task__task_id__refs_kept_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptRefsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refs Kept List"
+      },
+      "put": {
+        "operationId": "refs_kept_put_api_task__task_id__refs_kept_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptRefStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refs Kept Put"
+      }
+    },
+    "/api/task/{task_id}/refs/kept/{key}": {
+      "delete": {
+        "operationId": "refs_kept_delete_api_task__task_id__refs_kept__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptRefStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refs Kept Delete"
+      }
+    },
+    "/api/task/{task_id}/retry": {
+      "post": {
+        "description": "终态/needs_auth → queued 重入队；body 只收 ``{main, options}``。\n\n``model``/``target_lang`` 是 cache_key 口径成员——换值得新建任务，\n静默丢弃比报错糟，故 body 白名单外的键一律 400。",
+        "operationId": "task_retry_api_task__task_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Retry"
+      }
+    },
+    "/api/task/{task_id}/share/pack": {
+      "post": {
+        "description": "终态任务事后打 ``.share.zip``（2026-09-16-shared-cache.md §6「完成后提示分享」服务端面）。\n\n与 worker ``_maybe_share_pack`` 完成钩同口径：key_parts 由\n``worker.share_pack_manifest`` 从任务行现值派生，产物取\n``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial\n包）。幂等：share_key 已入 ``index.jsonl`` 且包文件在场 → 直接\n200 不重打。``kind=share``（导入产物不自包）/``arxiv_html``\n（html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk\n不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表\n不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。\n响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径\n（包文件名）。",
+        "operationId": "share_pack_api_task__task_id__share_pack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Share Pack"
+      }
+    },
+    "/api/tasks": {
+      "get": {
+        "description": "Tenant 过滤任务列表（``?status=`` 枚举校验再过滤；``limit``/``offset`` 分页）。\n\n``total`` = 过滤后全集大小（非本页行数），前端分页条用。\n非法 ``status`` 值 400——不校验会静默返空 200，调用方无从分辨\n「无匹配」与「参数打错」。",
+        "operationId": "tasks_list_api_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tasks List"
+      }
+    },
+    "/api/tasks/slim": {
+      "post": {
+        "description": "批量瘦身：终态任务 ``tasks/{id}/`` 清未登记字节，产物/记录全留。\n\n白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial\n追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析\nbase/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。\nrmtree 级重 I/O 逐任务卸出 loop；retry 竞窗靠 runner 在飞集 +\n逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，下拍再瘦）。\n\n``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。",
+        "operationId": "tasks_slim_api_tasks_slim_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlimReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tasks Slim"
+      }
+    },
+    "/api/upload": {
+      "post": {
+        "description": "Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub（§2.4）。",
+        "operationId": "upload_api_upload_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload"
+      }
+    }
+  }
+}
