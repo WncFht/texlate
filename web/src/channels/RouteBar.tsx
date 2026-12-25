@@ -1,0 +1,89 @@
+// channels/RouteBar —— 渠道路由选择器 + 下一请求真实决议行。
+// 仅列出已启用渠道下的已启用模型（m.enabled）；停用/已删旧档走 disabled 合成项回显。
+
+import { For, Show } from "solid-js";
+import type { Channel, ChannelsView } from "../api/client";
+import { fmt, t } from "../i18n";
+import { chipText, routeSelKnown, routeSelOf, routeSelPick } from "./model";
+
+export default function RouteBar(props: {
+    view: ChannelsView;
+    channels: Channel[];
+    busy: boolean;
+    onSelect(channelId: string, model: string): Promise<boolean>;
+}) {
+    let routeSelEl: HTMLSelectElement | undefined;
+    const ep = () => t.settings.channels;
+    const selVal = () => routeSelOf(props.view.route);
+    const known = () => routeSelKnown(props.view.route, props.channels);
+
+    const synthLabel = () => {
+        const r = props.view.route;
+        if (r.channel_id === "auto")
+            return fmt(ep().autoModel, { model: r.model });
+        const c = props.channels.find((x) => x.id === r.channel_id);
+        const nm = c?.name || r.channel_id;
+        return r.model ? `${nm} · ${r.model}` : fmt(ep().chAuto, { name: nm });
+    };
+
+    const activeName = () => {
+        const id = props.view.active_id;
+        return props.channels.find((c) => c.id === id)?.name || id;
+    };
+
+    const pinCooling = () =>
+        props.view.route.channel_id !== "auto" &&
+        props.view.cooling.includes(props.view.route.channel_id);
+
+    const onChange = async (value: string) => {
+        const [cid, model] = routeSelPick(value);
+        const saved = await props.onSelect(cid, model);
+        if (!saved && routeSelEl) routeSelEl.value = selVal();
+    };
+
+    return (
+        <>
+            <div class="ch-route">
+                <span class="ch-route-label">{ep().route}</span>
+                <select
+                    ref={(el) => (routeSelEl = el)}
+                    class="tx-select"
+                    value={selVal()}
+                    disabled={props.busy}
+                    onChange={(e) => void onChange(e.currentTarget.value)}
+                >
+                    <option value="auto">{ep().routeAuto}</option>
+                    <For each={props.channels.filter((c) => c.enabled)}>
+                        {(c) => (
+                            <optgroup label={c.name || c.id}>
+                                <option value={`${c.id}|`}>
+                                    {fmt(ep().chAuto, { name: c.name || c.id })}
+                                </option>
+                                <For each={c.models.filter((m) => m.enabled)}>
+                                    {(m) => (
+                                        <option value={`${c.id}|${m.model}`}>
+                                            {chipText(m)}
+                                        </option>
+                                    )}
+                                </For>
+                            </optgroup>
+                        )}
+                    </For>
+                    <Show when={!known()}>
+                        <option value={selVal()} disabled>
+                            {synthLabel()}
+                        </option>
+                    </Show>
+                </select>
+                <em class="muted ch-route-hint">{ep().routeHint}</em>
+            </div>
+            <p class="ch-active muted">
+                {ep().activeNow}：
+                {props.view.active_id
+                    ? `${activeName()} · ${props.view.active_model}`
+                    : ep().activeNone}
+                <Show when={pinCooling()}>{ep().activeCooling}</Show>
+            </p>
+        </>
+    );
+}

@@ -249,7 +249,7 @@ describe("taskStore ensureFresh / patch", () => {
         expect(mocks.tasks).toHaveBeenCalledTimes(2);
     });
 
-    it("patch：undefined 键跳过不清值；行引用不变；未知 id 空转", async () => {
+    it("patch：显式 undefined 清字段、省略键保留；行引用不变；未知 id 空转", async () => {
         mocks.tasks.mockResolvedValue([snap("pt1", "translating", 50)]);
         used.push("pt1");
         await taskStore.refresh();
@@ -258,9 +258,10 @@ describe("taskStore ensureFresh / patch", () => {
         taskStore.patch("pt1", { progress: 77, message: "m1" });
         expect(row.progress).toBe(77);
         expect(row.message).toBe("m1");
-        // undefined 值跳过而非清字段——patch 只带要改的键
+        // 显式传 undefined 清字段（retry 清 stage/message），省略键不动
         taskStore.patch("pt1", { message: undefined });
-        expect(row.message).toBe("m1");
+        expect(row.message).toBeUndefined();
+        expect(row.progress).toBe(77);
         // 字段级写——行对象引用保持（M9：<For> 不整行重挂）
         expect(taskStore.task("pt1")).toBe(row);
 

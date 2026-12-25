@@ -21,7 +21,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { ApiError, type Channel } from "../api/client";
-import ChannelsPanel from "../components/ChannelsPanel";
+import ChannelsPanel from "../channels/ChannelsPanel";
 import { t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import { flush } from "./_taskkit";
@@ -768,7 +768,7 @@ describe("排序/删除弹窗", () => {
         btnByText(cards[1], ".btn-ghost", EP().del)?.click();
         await flush();
 
-        const box = document.body.querySelector(".ch-box")!;
+        const box = document.body.querySelector(".tx-confirm-box")!;
         expect(box.textContent).toContain(EP().delTitle);
         btnByText(box, ".btn-primary", EP().del)?.click();
         await flush();
@@ -779,5 +779,246 @@ describe("排序/删除弹窗", () => {
         >[];
         expect(rows.length).toBe(1);
         expect(rows[0].id).toBe("p1");
+    });
+
+    it("排序弹窗 ↑/↓ 按钮支持键盘/触控重排并保存新顺序", async () => {
+        mocks.getChannels.mockResolvedValue(
+            viewOf([
+                channel({ id: "p1", name: "First", priority: 20 }),
+                channel({
+                    id: "p2",
+                    name: "Second",
+                    base_url: "https://or.ai",
+                    priority: 10,
+                }),
+            ]),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-foot .btn-ghost", EP().sort)?.click();
+        await flush();
+
+        const items = document.body.querySelectorAll(".ch-sort-item");
+        // 点击第二行的 ↑ 按钮移到首位
+        btnByText(items[1], ".ch-op", "↑")?.click();
+        await flush();
+
+        btnByText(document.body, ".ch-box .btn-primary", EP().save)?.click();
+        await flush();
+
+        const rows = mocks.putChannels.mock.calls[0][0] as Record<
+            string,
+            unknown
+        >[];
+        expect(rows.map((r) => r.id)).toEqual(["p2", "p1"]);
+        expect(rows.map((r) => r.priority)).toEqual([20, 10]);
+    });
+});
+
+describe("Wave 2A 渠道回归修复", () => {
+    it("batchLower 保留 reasoning_effort 不丢失", async () => {
+        mocks.getChannels.mockResolvedValue(
+            viewOf([
+                channel({
+                    models: [
+                        {
+                            model: "GPT-5-PRO",
+                            redirect_model: "OPENAI/GPT-5",
+                            enabled: true,
+                            max_concurrency: 2,
+                            reasoning_effort: "high",
+                        },
+                    ],
+                }),
+            ]),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().edit)?.click();
+        await flush();
+        const drawer = document.body.querySelector(".ch-drawer")!;
+        drawerNav(2).click();
+        await flush();
+
+        const selAll = drawer.querySelector<HTMLInputElement>(
+            ".ch-mtable thead input[type='checkbox']",
+        )!;
+        selAll.click();
+        await flush();
+        btnByText(drawer, ".ch-mbatch .btn-ghost", EP().batchLower)!.click();
+        await flush();
+
+        btnByText(drawer, ".btn-primary", EP().save)!.click();
+        await flush();
+
+        const rows = mocks.putChannels.mock.calls[0][0] as {
+            models: Record<string, unknown>[];
+        }[];
+        expect(rows[0].models[0]).toEqual({
+            model: "gpt-5-pro",
+            redirect_model: "openai/gpt-5",
+            enabled: true,
+            max_concurrency: 2,
+            reasoning_effort: "high",
+        });
+    });
+
+    it("路由下拉过滤停用模型（m.enabled=false 不出现在 optgroup）", async () => {
+        mocks.getChannels.mockResolvedValue(
+            viewOf([
+                channel({
+                    models: [
+                        modelOf("m-on"),
+                        { ...modelOf("m-off"), enabled: false },
+                    ],
+                }),
+            ]),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        const sel = document.body.querySelector<HTMLSelectElement>(
+            ".ch-route select",
+        )!;
+        const vals = [...sel.querySelectorAll("option")].map((o) => o.value);
+        expect(vals).toContain("p1|m-on");
+        expect(vals).not.toContain("p1|m-off");
+    });
+
+    it("凭据节显式清空凭据 → PUT 携带 clear_credentials: true 且清空 api_key/key_env", async () => {
+        mocks.getChannels.mockResolvedValue(
+            viewOf([channel({ has_api_key: true, key_env: "" })]),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().edit)?.click();
+        await flush();
+        const drawer = document.body.querySelector(".ch-drawer")!;
+        drawerNav(1).click();
+        await flush();
+
+        btnByText(drawer, ".btn-ghost", EP().credClear)!.click();
+        await flush();
+        btnByText(drawer, ".btn-primary", EP().save)!.click();
+        await flush();
+
+        const rows = mocks.putChannels.mock.calls[0][0] as Record<
+            string,
+            unknown
+        >[];
+        expect(rows[0].clear_credentials).toBe(true);
+        expect(rows[0].api_key).toBe("");
+        expect(rows[0].key_env).toBe("");
+    });
+
+    it("非 403 加载失败展示错误与重试按钮，点击重试后恢复渲染", async () => {
+        mocks.getChannels
+            .mockRejectedValueOnce(new ApiError(500, "db boom"))
+            .mockResolvedValueOnce(viewOf([channel()]));
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        const err = document.body.querySelector(".chs .form-error");
+        expect(err?.textContent).toContain("db boom");
+        const retryBtn = err?.querySelector<HTMLButtonElement>("button");
+        expect(retryBtn?.textContent).toBe(t.home.retry);
+
+        retryBtn!.click();
+        await flush();
+
+        expect(document.body.querySelector(".chs .form-error")).toBeNull();
+        expect(document.body.querySelectorAll(".ch-card").length).toBe(1);
+    });
+
+    it("ProbeModal 忙碌期间关闭按钮禁用，且跨渠道迟到结果被 runSeq 丢弃", async () => {
+        let resolveProbe!: (r: unknown) => void;
+        mocks.probeChannel.mockImplementationOnce(
+            () => new Promise((r) => (resolveProbe = r)),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        await flush();
+
+        const box = document.body.querySelector(".ch-box")!;
+        btnByText(box, ".btn-primary", EP().testRun)!.click();
+        await flush();
+
+        const closeBtn = btnByText(box, ".btn-ghost", EP().close)!;
+        expect(closeBtn.disabled).toBe(true);
+
+        resolveProbe({
+            at: "2026-10-07T01:00:00+00:00",
+            key_fp: "abcd1234",
+            stage1: { verdict: "ok", models: ["deepseek-chat"], detail: "" },
+            models: {
+                "deepseek-chat": { verdict: "usable", latency_s: 0.3 },
+            },
+        });
+        await flush();
+        await flush();
+        expect(closeBtn.disabled).toBe(false);
+    });
+
+    it("ProbeModal 同渠道 refreshChannels 返回新对象引用时不重置 runSeq/选中模型且正常渲染结果行", async () => {
+        const twoModels = () =>
+            viewOf([
+                channel({
+                    models: [
+                        modelOf("deepseek-chat"),
+                        modelOf("deepseek-reasoner"),
+                    ],
+                }),
+            ]);
+        // 每次 getChannels 均返回全新深拷贝对象（模拟真实 HTTP 反序列化）
+        mocks.getChannels.mockImplementation(() =>
+            Promise.resolve(twoModels()),
+        );
+        mocks.probeChannel.mockResolvedValue({
+            at: "2026-10-07T01:00:00+00:00",
+            key_fp: "abcd1234",
+            stage1: {
+                verdict: "ok",
+                models: ["deepseek-chat", "deepseek-reasoner"],
+                detail: "",
+            },
+            models: {
+                "deepseek-reasoner": {
+                    verdict: "usable",
+                    latency_s: 0.7,
+                    detail: "",
+                    listed: true,
+                },
+            },
+        });
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        await flush();
+
+        const box = document.body.querySelector(".ch-box")!;
+        const sel = box.querySelector<HTMLSelectElement>("select")!;
+        sel.value = "deepseek-reasoner";
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+
+        btnByText(box, ".btn-primary", EP().testRun)!.click();
+        await flush();
+        await flush();
+
+        expect(mocks.probeChannel).toHaveBeenCalledWith({
+            id: "p1",
+            models: ["deepseek-reasoner"],
+        });
+        expect(sel.value).toBe("deepseek-reasoner");
+        const row = box.querySelector(".ch-test-row");
+        expect(row).not.toBeNull();
+        expect(row!.textContent).toContain("deepseek-reasoner");
+        expect(row!.textContent).toContain(EP().verdicts.usable);
     });
 });

@@ -85,6 +85,7 @@ export default function Home(props: {
         busy,
         setBusy,
         setError,
+        setAuthErr,
         alive: () => alive,
         options: opts,
         onResult: openRes,

@@ -1,46 +1,8 @@
-/* ---------- 响应式 ---------- */
-/* .tb-title 不再 display:none——base min-width:0 + ellipsis 截断保住标题可见 */
+/* ---------- Shell 响应式（Reader 响应式已迁入 reader.css） ---------- */
 
 @media (max-width: 640px) {
-    /* 工具栏瘦身：次级控件（同步/互换/缩放/arXiv/下载/帮助）收进 ⋯ 菜单 */
-    .reader-toolbar .tb-opt {
-        display: none;
-    }
-
-    .reader-toolbar .tb-more-wrap {
-        display: block;
-    }
-
-    /* 两行收口：gap/分段钮内边距收紧，seg+页码与 ⋯ 不抢行 */
-    .reader-toolbar {
-        gap: 6px;
-    }
-
     .segmented-item {
         padding: 4px 9px;
-    }
-
-    /* 双栏纵排:每栏仍内部滚动,SyncEngine 用 scrollTop 不受影响 */
-    .panes {
-        flex-direction: column;
-    }
-
-    .panes.swapped {
-        flex-direction: column-reverse;
-    }
-
-    .panes .pane-slot + .pane-slot {
-        border-inline: 0;
-        border-block-start: 1px solid var(--line-strong);
-    }
-
-    .panes.swapped .pane-slot + .pane-slot {
-        border-block-start: 0;
-        border-block-end: 1px solid var(--line-strong);
-    }
-
-    .pane-html-body {
-        padding: 36px 20px 60vh;
     }
 }
 

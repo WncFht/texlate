@@ -5,6 +5,7 @@ import { createSignal } from "solid-js";
 import {
     api,
     ApiError,
+    isLocalHealth,
     type ChannelModel,
     type ChannelPreset,
     type ChannelRoute,
@@ -16,6 +17,8 @@ import {
 
 const [settings, setSettings] = createSignal<Settings | null>(null);
 const [loaded, setLoaded] = createSignal(false);
+/** 服务端形态标志（!isLocalHealth(health)）：为 true 时只读禁用服务端策略字段并跳过 /api/channels */
+const [serverMode, setServerMode] = createSignal(false);
 
 // ---- 渠道（channels.json UI 面；local 形态限定）----
 // server 形态整面 403：channelsOff 置位后 Settings 页隐藏整块。
@@ -99,6 +102,7 @@ const [sentAlign, setSentAlignSig] = createSignal<boolean>(readSentAlign());
 export const settingsStore = {
     settings,
     loaded,
+    serverMode,
     paperTheme,
     floatbar,
     sentAlign,
@@ -134,14 +138,23 @@ export const settingsStore = {
     },
 
     async refresh() {
-        // getSettings 失败也要放 loaded——否则 Settings 页永远停在空表单；
-        // channels 同帧尽力拉（凭证门/模型占位都吃它），非 403 失败留空不阻塞
+        // 先经 /api/health 判别 local vs server 形态：server 形态跳过 /api/channels（避免无谓 403），
+        // 且标志 serverMode 供 Settings 页只读禁用后端持久化字段。
         try {
-            const [s] = await Promise.all([
-                api.getSettings(),
-                this.refreshChannels().catch(() => {}),
-            ]);
-            setSettings(s);
+            const h = await api.health().catch(() => null);
+            const isServer = h !== null && !isLocalHealth(h);
+            setServerMode(isServer);
+            if (isServer) {
+                setChannelsOff(true);
+                setChannels(null);
+                setSettings(await api.getSettings());
+            } else {
+                const [s] = await Promise.all([
+                    api.getSettings(),
+                    this.refreshChannels().catch(() => {}),
+                ]);
+                setSettings(s);
+            }
         } catch {
             /* 页面层按 settings()==null 自行提示 */
         } finally {
@@ -189,6 +202,7 @@ export const settingsStore = {
                 setChannels(null);
                 return;
             }
+            setChannelsOff(false);
             throw e;
         }
     },

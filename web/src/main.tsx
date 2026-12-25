@@ -9,10 +9,17 @@ document.title = `${t.appName} — ${t.tagline}`;
 render(
     () => (
         <ErrorBoundary
-            fallback={(err) => (
+            fallback={(err, reset) => (
                 <main class="reader-fatal">
                     <p>{err instanceof Error ? err.message : String(err)}</p>
-                    <a class="btn-ghost" href="#/">
+                    <a
+                        class="btn-ghost"
+                        href="#/"
+                        onClick={() => {
+                            window.location.hash = "#/";
+                            reset();
+                        }}
+                    >
                         ← {t.reader.back}
                     </a>
                 </main>

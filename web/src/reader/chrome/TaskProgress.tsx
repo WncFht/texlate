@@ -6,6 +6,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { TaskSnapshot, TaskStage } from "../../api/client";
 import type { TaskLive } from "../../stores/tasks";
+import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
 import LivePane from "../panes/LivePane";
 import { fmtClock, fmtElapsed } from "../logic/timefmt";
@@ -25,6 +26,7 @@ interface Props {
 }
 
 export default function TaskProgress(props: Props) {
+    const [cancelOpen, setCancelOpen] = createSignal(false);
     // 已用时秒表的走时源（created_at 为 epoch 秒）
     const [now, setNow] = createSignal(Date.now());
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
@@ -462,14 +464,23 @@ export default function TaskProgress(props: Props) {
                 <button
                     type="button"
                     class="btn-ghost"
-                    onClick={() => {
-                        if (window.confirm(t.progress.cancelConfirm))
-                            props.onCancel();
-                    }}
+                    onClick={() => setCancelOpen(true)}
                 >
                     {t.reader.cancel}
                 </button>
             </div>
+            <ConfirmDialog
+                open={cancelOpen()}
+                title={t.home.cancelTitle}
+                description={t.progress.cancelConfirm}
+                confirmLabel={t.home.cancelTask}
+                danger={true}
+                onCancel={() => setCancelOpen(false)}
+                onConfirm={() => {
+                    setCancelOpen(false);
+                    props.onCancel();
+                }}
+            />
         </main>
     );
 }

@@ -102,7 +102,7 @@ describe("终态收敛兜底（live.done 合成）", () => {
         used.push("f1");
         await taskStore.refresh();
         mocks.snapshot.mockResolvedValue(snap("f1", "done"));
-        handlersOf(0).transport?.("closed");
+        handlersOf(0).transport?.("closed", "remote");
         await vi.advanceTimersByTimeAsync(0);
         expect(taskStore.live("f1")!.done?.status).toBe("done");
     });

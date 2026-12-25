@@ -50,16 +50,22 @@ export default function SuggestList(props: {
                                         </span>
                                     </Show>
                                 </button>
-                                <button
-                                    type="button"
-                                    class="btn-ghost ax-suggest-go"
-                                    onMouseDown={(e) => e.preventDefault()}
-                                    onClick={() =>
-                                        props.nav(`#/arxiv/${h.paperId}`)
-                                    }
-                                >
-                                    {t.home.translate}
-                                </button>
+                                <Show when={h.paperId}>
+                                    {(pid) => (
+                                        <button
+                                            type="button"
+                                            class="btn-ghost ax-suggest-go"
+                                            onMouseDown={(e) =>
+                                                e.preventDefault()
+                                            }
+                                            onClick={() =>
+                                                props.nav(`#/arxiv/${pid()}`)
+                                            }
+                                        >
+                                            {t.home.translate}
+                                        </button>
+                                    )}
+                                </Show>
                             </li>
                         )}
                     </For>

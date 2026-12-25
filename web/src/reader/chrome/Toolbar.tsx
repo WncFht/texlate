@@ -4,7 +4,7 @@ import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import Segmented from "../../components/Segmented";
 import { settingsStore } from "../../stores/settings";
 import { taskStore } from "../../stores/tasks";
-import { PAPER_LABEL, PAPER_THEME_IDS } from "../pdf/pdfTheme";
+import { PAPER_LABEL, PAPER_THEME_IDS } from "../../theme/palette";
 import {
     bindMenuDismiss,
     menuRoving,

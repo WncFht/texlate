@@ -28,6 +28,7 @@ export const t = {
         healthOk: "Backend connected",
         healthBad: "Backend unreachable",
         compilers: "Compilers",
+        serverQueue: "Queue {n}",
         loadFailed: "Failed to load task list",
         retry: "Retry",
         options: "Task options",
@@ -62,7 +63,7 @@ export const t = {
         preferFresh: "Rerun",
         engineAuto: "Auto route",
         del: "Delete task",
-        delArm: "Confirm delete?",
+        delTitle: "Delete task",
         delTip: "Delete the task and all its artifacts (PDF / workdir) — unrecoverable",
         delBusy: "Task in progress — cancel it in the reader first",
         delConfirm:
@@ -105,6 +106,7 @@ export const t = {
         purgeTip:
             "Permanently delete finished tasks and their artifacts (PDFs unrecoverable)",
         cancelTask: "Cancel task",
+        cancelTitle: "Cancel task",
         cancelTip: "Cancel this task — progress so far is kept; retry later",
         retryTip: "Retry this task",
         goSettings: "Go to settings",
@@ -423,6 +425,8 @@ export const t = {
         saved: "Saved",
         saveFailed: "Save failed",
         loadFailed: "Failed to load settings",
+        serverReadonly:
+            "Connected in server mode: backend policy settings are read-only; appearance, reader, and language controls remain editable locally.",
         ignoredWarn: "Backend ignored unrecognized fields: {names}",
         appearance: "Appearance",
         appearanceHint:
@@ -459,7 +463,6 @@ export const t = {
             coolingBadge: "cooling",
             pinRoute: "Pin channel",
             probe: "Probe",
-            probing: "Probing…",
             edit: "Edit",
             del: "Delete",
             delConfirm:
@@ -470,13 +473,14 @@ export const t = {
             name: "Name",
             namePh: "Blank = auto-named from endpoint",
             preset: "Provider preset",
-            presetPh: "Pick a preset to prefill",
             maxConc: "Concurrency cap",
             maxConcPh: "Blank = unlimited",
             cred: "Credential",
             credKey: "Inline key",
             credEnv: "Env var",
             credHint: "Blank credential fields keep current values",
+            credClear: "Clear credential",
+            credCleared: "Stored credential will be cleared on save",
             credKeySet: "Key stored",
             credEnvSet: "env {name} is set",
             credEnvUnset: "env {name} is not set",
@@ -486,6 +490,7 @@ export const t = {
             save: "Save channel",
             cancel: "Cancel",
             saveFailed: "Save failed",
+            loadFailed: "Failed to load channels",
             probeFailed: "Probe failed",
             routeFailed: "Route save failed",
             routeSaved: "Route saved",
@@ -497,7 +502,6 @@ export const t = {
             autoModel: "auto · {model}",
             at: "Probed at {at}",
             concN: "conc ≤{n}",
-            disabledTag: "disabled",
             // ---- ccLoad-style cards / drawer / models table / modals ----
             sort: "Sort",
             moreN: "+{n}",

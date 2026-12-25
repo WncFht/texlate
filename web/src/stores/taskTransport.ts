@@ -141,6 +141,7 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
     function unwant(taskId: string) {
         wanted.delete(taskId);
         listPolled.delete(taskId);
+        watchHandles.delete(taskId);
         closeChannel(taskId);
         stopPoll(taskId);
         syncListPoll();
@@ -258,12 +259,14 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         // 首连/重建都先报 connecting——reconnecting 专指传输错误后的自动重连
         hooks.setTransport(taskId, "connecting");
         const ch = openTaskEvents(taskId, {
-            transport: (s) => {
+            transport: (s, reason) => {
                 hooks.setTransport(taskId, s);
-                // 服务端终拒（404 等 readyState=CLOSED）：仍 wanted 说明非
-                // 本侧主动关——标记 sseDead 防 rebalance 复活，探活定去留
+                // 仅远端终拒（reason === "remote"，如 404/5xx readyState=CLOSED）
+                // 才标 sseDead 并探活——本地主动关流/3 槽淘汰（reason === "local"）
+                // 绝不毒化 sseDead，避免被挤下槽的任务永久降级轮询
                 if (
                     s === "closed" &&
+                    reason === "remote" &&
                     wanted.has(taskId) &&
                     !sseDead.has(taskId)
                 ) {

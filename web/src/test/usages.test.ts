@@ -31,7 +31,7 @@ import {
     unmaskText,
     zhTokenSentence,
 } from "../reader/cite/uscontext";
-import type { DualChunk } from "../api/types";
+import type { DualChunk } from "../api/client";
 
 const HTML = readFileSync(
     `${process.cwd()}/src/test/fixtures/arxiv_html_1706.html`,

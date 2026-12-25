@@ -14,7 +14,7 @@
 // zh 配对（dom 臂）：双侧 pane 各建索引挂模块级注册表，开卡时按
 //   (目标 id, 同 href 锚序 ord) 惰性配 zh 句——挂载序不敏感。
 
-import type { DualChunk, DualJson } from "../../api/types";
+import type { DualChunk, DualJson } from "../../api/client";
 import { tLane } from "../../i18n";
 import { classifyLtxEl, type CiteKind } from "../logic/citekind";
 import { PH_TOKEN_RX } from "../logic/markdown";

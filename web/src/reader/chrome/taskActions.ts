@@ -2,7 +2,7 @@
 // 与 arXiv HTML 换链降级（F 桶取源失败 → 新任务）。自 pages/Reader.tsx
 // 拆出：编排是「信号 + store + api」的纯逻辑层，页面只留装配与渲染。
 
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import {
     api,
     ApiError,
@@ -45,15 +45,19 @@ export function createTaskRetry(deps: {
                 deps.nav(`#/reader/${res.task_id}`);
                 return;
             }
-            deps.onAccepted(res.status);
-            taskStore.patch(taskId, {
-                status: res.status,
-                stage: undefined,
-                message: undefined,
-                error: null,
-                progress: 0,
+            // batch() 内先 resetLive（清旧 live.done）再 patch & onAccepted，
+            // 避免 setInfo(null) 立即触发 Reader effect 看到旧 done 而抢拉旧结果
+            batch(() => {
+                taskStore.resetLive(taskId, { pin: true });
+                taskStore.patch(taskId, {
+                    status: res.status,
+                    stage: undefined,
+                    message: undefined,
+                    error: null,
+                    progress: 0,
+                });
+                deps.onAccepted(res.status);
             });
-            taskStore.resetLive(taskId);
             setAuthKey(""); // 已用毕即弃，不留组件态
         } catch (e) {
             const ae = e instanceof ApiError ? e : null;

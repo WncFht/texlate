@@ -18,6 +18,8 @@ import {
     type Health,
     type KeptRef,
     type KeptRefsResponse,
+    type LatexCutRequest,
+    type LatexCutResponse,
     type ProbeReport,
     type ReaderInfo,
     type ReaderKeep,
@@ -208,15 +210,10 @@ export const api = {
                 offset: String(i * PAGE),
             });
             if (status) q.set("status", status);
-            const res = await request<
-                TaskSnapshot[] | { tasks: TaskSnapshot[]; total?: number }
-            >(`/tasks?${q}`);
-            // 裸数组无 {tasks,total} 分页契约——按全量一页收齐即停；
-            // 继续 offset 对无视参数的对端只会重复累积或空转
-            if (Array.isArray(res)) {
-                out.push(...res);
-                break;
-            }
+            const res = await request<{
+                tasks: TaskSnapshot[];
+                total?: number;
+            }>(`/tasks?${q}`);
             const page = res.tasks ?? [];
             out.push(...page);
             if (
@@ -351,6 +348,17 @@ export const api = {
             },
         ),
 
+    /** POST /api/task/{id}/latex —— 切取选中段/句的 LaTeX 源码 */
+    taskLatex: (taskId: string, body: LatexCutRequest) =>
+        request<LatexCutResponse>(
+            `/task/${encodeURIComponent(taskId)}/latex`,
+            {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+            },
+        ),
+
     files: (taskId: string) => request<FileManifest>(`/files/${taskId}`),
     fileUrl(
         taskId: string,
@@ -422,40 +430,23 @@ export const api = {
     /** 任务 kept 全集 {key: payload}——reader mount 时一次取回 */
     refsKept: (taskId: string) =>
         request<KeptRefsResponse>(`/task/${taskId}/refs/kept`),
-    /**
-     * kept 写——payload=null 即 unkeep。契约两形并行期兼容：先试
-     * keyed path（PUT/DELETE /refs/kept/{key}），404/405 回退设计
-     * 文档的 collection PUT（{key,payload}/{key,payload:null}）。
-     */
-    async refsKeepWrite(
+    /** kept 写：写走 PUT /task/{id}/refs/kept，删走 DELETE /task/{id}/refs/kept/{key} */
+    refsKeepWrite(
         taskId: string,
         key: string,
         payload: KeptRef | null,
     ): Promise<void> {
-        const keyed = `/task/${taskId}/refs/kept/${encodeURIComponent(key)}`;
-        const json = (b: unknown): RequestInit => ({
+        if (payload === null) {
+            return request<void>(
+                `/task/${taskId}/refs/kept/${encodeURIComponent(key)}`,
+                { method: "DELETE" },
+            );
+        }
+        return request<void>(`/task/${taskId}/refs/kept`, {
             method: "PUT",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify(b),
+            body: JSON.stringify({ key, payload }),
         });
-        try {
-            return await request<void>(
-                keyed,
-                payload === null
-                    ? { method: "DELETE" }
-                    : json({ key, payload }),
-            );
-        } catch (e) {
-            if (
-                !(e instanceof ApiError) ||
-                (e.status !== 404 && e.status !== 405)
-            )
-                throw e;
-        }
-        return request<void>(
-            `/task/${taskId}/refs/kept`,
-            json({ key, payload }),
-        );
     },
     /**
      * refs.bib 导出直链——keys 缺省=kept 全集（无 kept 则全可解 key），
@@ -509,6 +500,18 @@ export const api = {
             body: JSON.stringify(req),
         }),
 };
+
+/** URL 安全拼接 download=1，兼容已带 ?rev=... 等查询串与 #hash */
+export function appendDownloadParam(url: string): string {
+    const hashIdx = url.indexOf("#");
+    const base = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+    const hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+    const qIdx = base.indexOf("?");
+    const path = qIdx >= 0 ? base.slice(0, qIdx) : base;
+    const params = new URLSearchParams(qIdx >= 0 ? base.slice(qIdx + 1) : "");
+    params.set("download", "1");
+    return `${path}?${params.toString()}${hash}`;
+}
 
 /**
  * translate/upload 202 → 落地 hash 路由。reader_url 可能缺席（doc 类任务

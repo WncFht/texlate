@@ -46,7 +46,6 @@ export default function TaskRow(props: {
     acting(): string | null;
     deleting(): string | null;
     cleaning(): boolean;
-    armedId(): string | null;
     retryMenu(): string | null;
     setRetryMenu: Setter<string | null>;
     onOpen(taskId: string): void;
@@ -70,7 +69,17 @@ export default function TaskRow(props: {
             <a
                 class="task-row"
                 href={`#/reader/${props.task.task_id}`}
-                onClick={() => props.onOpen(props.task.task_id)}
+                onClick={(e) => {
+                    if (
+                        e.metaKey ||
+                        e.ctrlKey ||
+                        e.shiftKey ||
+                        e.altKey ||
+                        e.button !== 0
+                    )
+                        return;
+                    props.onOpen(props.task.task_id);
+                }}
             >
                 <span class="task-title">
                     {props.task.title ||
@@ -225,7 +234,6 @@ export default function TaskRow(props: {
                 class="task-del"
                 classList={{
                     busy: props.deleting() === props.task.task_id,
-                    armed: props.armedId() === props.task.task_id,
                 }}
                 disabled={
                     !isTerminal(props.task.status) ||
@@ -234,18 +242,16 @@ export default function TaskRow(props: {
                     props.cleaning()
                 }
                 title={
-                    props.armedId() === props.task.task_id
-                        ? t.home.delConfirm
-                        : !isTerminal(props.task.status)
-                          ? t.home.delBusy
-                          : props.deleting() !== null
-                            ? t.home.delWait
-                            : t.home.delTip
+                    !isTerminal(props.task.status)
+                        ? t.home.delBusy
+                        : props.deleting() !== null
+                          ? t.home.delWait
+                          : t.home.delTip
                 }
                 aria-label={t.home.del}
                 onClick={() => void props.onDelete(props.task)}
             >
-                {props.armedId() === props.task.task_id ? t.home.delArm : "✕"}
+                ✕
             </button>
         </div>
     );

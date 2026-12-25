@@ -6,10 +6,11 @@ import {
     onCleanup,
     Show,
 } from "solid-js";
-import type { TaskSnapshot, TaskStatus } from "../api/client";
-import { api, errText, isTerminal } from "../api/client";
+import type { TaskSnapshot } from "../api/client";
+import { api, errText, isFailed, isTerminal } from "../api/client";
 import { taskStore } from "../stores/tasks";
 import { fmtBytes } from "../taskFiles";
+import { ConfirmDialog } from "./Dialog";
 import { bindMenuDismiss, menuRoving, menuTriggerKey } from "./menuNav";
 import PurgeDialog from "./PurgeDialog";
 import TaskRow, { RETRYABLE } from "./TaskRow";
@@ -22,10 +23,6 @@ interface Props {
 
 type Filter = "all" | "active" | "done" | "failed";
 
-/** 「未完成」筛选桶：终态里非 done 的全部——由 TERMINAL 派生不另立清单
- *  （TaskRow RETRYABLE = 本桶 − needs_auth；单源待 hoist 到 api/types.ts） */
-const isFailed = (s: TaskStatus): boolean => isTerminal(s) && s !== "done";
-
 export default function TaskList(props: Props) {
     const [deleting, setDeleting] = createSignal<string | null>(null);
     const [delError, setDelError] = createSignal("");
@@ -34,18 +31,11 @@ export default function TaskList(props: Props) {
     const [query, setQuery] = createSignal("");
     const [acting, setActing] = createSignal<string | null>(null);
     const [cleaning, setCleaning] = createSignal(false);
-    // 删除两击确认：第一击进 armed 态 ~3.2s（超时自动复位），第二击才执行
-    const [armedId, setArmedId] = createSignal<string | null>(null);
-    let disarmTimer = 0;
-    const armConfirm = (key: string) => {
-        setArmedId(key);
-        window.clearTimeout(disarmTimer);
-        disarmTimer = window.setTimeout(() => setArmedId(null), 3200);
-    };
-    const disarm = () => {
-        window.clearTimeout(disarmTimer);
-        setArmedId(null);
-    };
+    // 删除 / 取消确认框目标（统一走原生 <ConfirmDialog>，替代两击 armed 与 window.confirm）
+    const [delTarget, setDelTarget] = createSignal<TaskSnapshot | null>(null);
+    const [cancelTarget, setCancelTarget] = createSignal<TaskSnapshot | null>(
+        null,
+    );
     // ↻ 重试迷你菜单：打开的 task_id（null=全收）；wrap/trigger ref
     // 随 TaskRow 收进行内局部量（Escape 回焦/外点判定契约不变）
     const [retryMenu, setRetryMenu] = createSignal<string | null>(null);
@@ -77,7 +67,6 @@ export default function TaskList(props: Props) {
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     onCleanup(() => {
         clearInterval(tick);
-        window.clearTimeout(disarmTimer);
     });
 
     const FILTERS: { value: Filter; label: string }[] = [
@@ -133,20 +122,19 @@ export default function TaskList(props: Props) {
      *  slim/purge/删除入口共用一把锁，防并行提交互相踩 */
     const busy = () => cleaning() || deleting() !== null || acting() !== null;
 
-    const confirmDelete = async (task: TaskSnapshot) => {
-        if (!isTerminal(task.status) || busy()) {
-            return;
-        }
-        if (armedId() !== task.task_id) {
-            armConfirm(task.task_id);
-            return;
-        }
-        disarm();
+    const requestDelete = (task: TaskSnapshot) => {
+        if (!isTerminal(task.status) || busy()) return;
+        setDelTarget(task);
+    };
+
+    const runDelete = async () => {
+        const task = delTarget();
+        if (!task || !isTerminal(task.status) || busy()) return;
+        setDelTarget(null);
         setDeleting(task.task_id);
         setDelError("");
         try {
             await taskStore.remove(task.task_id);
-            // 防御：若正开着该任务的 Reader，跳回首页（列表只在首页渲染，正常不可达）
             if (window.location.hash.startsWith(`#/reader/${task.task_id}`)) {
                 window.location.hash = "#/";
             }
@@ -157,10 +145,15 @@ export default function TaskList(props: Props) {
         }
     };
 
-    /** 行内 ⏻：取消在途任务——终态由 SSE/轮询回推，不做本地乐观写 */
-    const cancelTask = async (task: TaskSnapshot) => {
+    const requestCancel = (task: TaskSnapshot) => {
         if (isTerminal(task.status) || acting() !== null) return;
-        if (!window.confirm(t.progress.cancelConfirm)) return;
+        setCancelTarget(task);
+    };
+
+    const runCancel = async () => {
+        const task = cancelTarget();
+        if (!task || isTerminal(task.status) || acting() !== null) return;
+        setCancelTarget(null);
         setActing(task.task_id);
         setDelError("");
         try {
@@ -186,7 +179,7 @@ export default function TaskList(props: Props) {
                 : api.retry(task.task_id, {
                       options: engine === null ? {} : { engine },
                   }));
-            taskStore.resetLive(task.task_id);
+            taskStore.resetLive(task.task_id, { pin: false });
             void taskStore.refresh();
         } catch (e) {
             setDelError(errText(e));
@@ -365,13 +358,12 @@ export default function TaskList(props: Props) {
                         acting={acting}
                         deleting={deleting}
                         cleaning={cleaning}
-                        armedId={armedId}
                         retryMenu={retryMenu}
                         setRetryMenu={setRetryMenu}
                         onOpen={props.onOpen}
-                        onCancel={cancelTask}
+                        onCancel={requestCancel}
                         onRetry={retryTask}
-                        onDelete={confirmDelete}
+                        onDelete={requestDelete}
                     />
                 )}
             </For>
@@ -383,6 +375,26 @@ export default function TaskList(props: Props) {
             <Show when={notice()}>
                 <p class="task-note">{notice()}</p>
             </Show>
+            <ConfirmDialog
+                open={delTarget() !== null}
+                title={t.home.delTitle}
+                description={t.home.delConfirm}
+                confirmLabel={t.home.del}
+                danger={true}
+                busy={deleting() !== null}
+                onCancel={() => setDelTarget(null)}
+                onConfirm={() => void runDelete()}
+            />
+            <ConfirmDialog
+                open={cancelTarget() !== null}
+                title={t.home.cancelTitle}
+                description={t.progress.cancelConfirm}
+                confirmLabel={t.home.cancelTask}
+                danger={true}
+                busy={acting() !== null}
+                onCancel={() => setCancelTarget(null)}
+                onConfirm={() => void runCancel()}
+            />
             <Show when={purgeOpen()}>
                 <PurgeDialog
                     doneCount={counts().done}

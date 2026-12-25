@@ -1,0 +1,376 @@
+// channels/ModelTable —— 渠道抽屉内的模型行式表格（批处理 / 行内搜索 / 重定向 / 推理档 / 并发 / 启用）。
+
+import { createSignal, For, Show } from "solid-js";
+import type {
+    ChannelModel,
+    ProbeModelReport,
+    ReasoningEffort,
+} from "../api/client";
+import { fmt, t } from "../i18n";
+import {
+    blankModel,
+    concOf,
+    lowerModel,
+    MAX_CONC,
+    MAX_MODELS,
+    stripPrefix,
+    verdictCls,
+    verdictText,
+} from "./model";
+
+export default function ModelTable(props: {
+    models: ChannelModel[];
+    baseUrl: string;
+    fetching: boolean;
+    modelStatus(name: string): ProbeModelReport | null;
+    onChange(next: ChannelModel[]): void;
+    onFetch(): void;
+    onExport(): void;
+}) {
+    const [sel, setSel] = createSignal<Set<number>>(new Set());
+    const [filter, setFilter] = createSignal("");
+    const ep = () => t.settings.channels;
+
+    const setModel = (i: number, patch: Partial<ChannelModel>) =>
+        props.onChange(
+            props.models.map((m, j) => (j === i ? { ...m, ...patch } : m)),
+        );
+
+    const moveModel = (i: number, dir: -1 | 1) => {
+        const j = i + dir;
+        if (j < 0 || j >= props.models.length) return;
+        const next = [...props.models];
+        [next[i], next[j]] = [next[j], next[i]];
+        setSel(new Set<number>());
+        props.onChange(next);
+    };
+
+    const removeModels = (idxs: ReadonlySet<number>) => {
+        props.onChange(props.models.filter((_, i) => !idxs.has(i)));
+        setSel(new Set<number>());
+    };
+
+    const addModel = () => {
+        if (props.models.length >= MAX_MODELS) return;
+        props.onChange([...props.models, blankModel()]);
+    };
+
+    const batchMap = (f: (m: ChannelModel) => ChannelModel) => {
+        const cur = sel();
+        props.onChange(props.models.map((m, i) => (cur.has(i) ? f(m) : m)));
+    };
+
+    const batchLower = () => batchMap(lowerModel);
+    const batchStrip = () =>
+        batchMap((m) => ({ ...m, model: stripPrefix(m.model) }));
+    const batchEnable = (on: boolean) =>
+        batchMap((m) => ({ ...m, enabled: on }));
+
+    const visibleIdx = (): number[] => {
+        const q = filter().trim().toLowerCase();
+        return props.models
+            .map((m, i) => ({ m, i }))
+            .filter(
+                ({ m }) =>
+                    !q ||
+                    m.model.toLowerCase().includes(q) ||
+                    m.redirect_model.toLowerCase().includes(q),
+            )
+            .map(({ i }) => i);
+    };
+
+    const selAllChecked = () => {
+        const vis = visibleIdx();
+        return vis.length > 0 && vis.every((i) => sel().has(i));
+    };
+
+    const toggleSelAll = (on: boolean) => {
+        const next = new Set(sel());
+        for (const i of visibleIdx()) {
+            if (on) next.add(i);
+            else next.delete(i);
+        }
+        setSel(next);
+    };
+
+    const toggleSel = (i: number, on: boolean) => {
+        const next = new Set(sel());
+        if (on) next.add(i);
+        else next.delete(i);
+        setSel(next);
+    };
+
+    return (
+        <>
+            <div class="ch-mtools">
+                <button
+                    type="button"
+                    class="btn-ghost"
+                    disabled={!props.baseUrl.trim() || props.fetching}
+                    onClick={() => props.onFetch()}
+                >
+                    {props.fetching ? ep().fetchLoading : ep().fetchModels}
+                </button>
+                <button
+                    type="button"
+                    class="btn-ghost"
+                    disabled={props.models.length >= MAX_MODELS}
+                    onClick={addModel}
+                >
+                    {ep().addModel}
+                </button>
+                <button
+                    type="button"
+                    class="btn-ghost"
+                    disabled={!props.models.length}
+                    title={ep().exportTip}
+                    onClick={() => props.onExport()}
+                >
+                    {ep().exportModels}
+                </button>
+                <span class="ch-spacer" />
+                <span class="muted">
+                    {fmt(ep().modelsCount, { n: props.models.length })}
+                </span>
+            </div>
+            <Show when={sel().size > 0}>
+                <div class="ch-mbatch">
+                    <span>{fmt(ep().selN, { n: sel().size })}</span>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        onClick={() => batchEnable(true)}
+                    >
+                        {ep().batchEnable}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        onClick={() => batchEnable(false)}
+                    >
+                        {ep().batchDisable}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        onClick={batchLower}
+                    >
+                        {ep().batchLower}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        onClick={batchStrip}
+                    >
+                        {ep().batchStrip}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        onClick={() => removeModels(sel())}
+                    >
+                        {ep().batchDel}
+                    </button>
+                </div>
+            </Show>
+            <table class="ch-mtable">
+                <thead>
+                    <tr>
+                        <th class="ch-cb">
+                            <input
+                                type="checkbox"
+                                checked={selAllChecked()}
+                                onChange={(e) =>
+                                    toggleSelAll(e.currentTarget.checked)
+                                }
+                            />
+                        </th>
+                        <th class="ch-idx">#</th>
+                        <th>
+                            {ep().colName}
+                            <input
+                                class="ch-th-search"
+                                placeholder={ep().searchPh}
+                                value={filter()}
+                                onInput={(e) => setFilter(e.currentTarget.value)}
+                            />
+                        </th>
+                        <th>{ep().colRedirect}</th>
+                        <th>{ep().colEffort}</th>
+                        <th class="ch-conc">{ep().colConc}</th>
+                        <th class="ch-on">{ep().colEnabled}</th>
+                        <th>{ep().colStatus}</th>
+                        <th />
+                    </tr>
+                </thead>
+                <tbody>
+                    <Show
+                        when={visibleIdx().length > 0}
+                        fallback={
+                            <tr>
+                                <td colspan={9} class="muted">
+                                    {ep().modelsEmpty}
+                                </td>
+                            </tr>
+                        }
+                    >
+                        <For each={visibleIdx()}>
+                            {(i) => (
+                                <tr classList={{ off: !props.models[i].enabled }}>
+                                    <td class="ch-cb">
+                                        <input
+                                            type="checkbox"
+                                            checked={sel().has(i)}
+                                            onChange={(e) =>
+                                                toggleSel(
+                                                    i,
+                                                    e.currentTarget.checked,
+                                                )
+                                            }
+                                        />
+                                    </td>
+                                    <td class="ch-idx">{i + 1}</td>
+                                    <td>
+                                        <input
+                                            class="ch-cell-in"
+                                            value={props.models[i].model}
+                                            onInput={(e) =>
+                                                setModel(i, {
+                                                    model: e.currentTarget.value,
+                                                })
+                                            }
+                                        />
+                                    </td>
+                                    <td>
+                                        <input
+                                            class="ch-cell-in"
+                                            placeholder={ep().redirectPh}
+                                            value={
+                                                props.models[i].redirect_model
+                                            }
+                                            onInput={(e) =>
+                                                setModel(i, {
+                                                    redirect_model:
+                                                        e.currentTarget.value,
+                                                })
+                                            }
+                                        />
+                                    </td>
+                                    <td>
+                                        <select
+                                            class="ch-cell-in"
+                                            value={
+                                                props.models[i]
+                                                    .reasoning_effort ?? ""
+                                            }
+                                            onChange={(e) =>
+                                                setModel(i, {
+                                                    reasoning_effort: e
+                                                        .currentTarget
+                                                        .value as ReasoningEffort,
+                                                })
+                                            }
+                                        >
+                                            <option value="">—</option>
+                                            <option value="low">low</option>
+                                            <option value="medium">
+                                                medium
+                                            </option>
+                                            <option value="high">high</option>
+                                            <option value="max">max</option>
+                                        </select>
+                                    </td>
+                                    <td class="ch-conc">
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            max={MAX_CONC}
+                                            class="ch-cell-in"
+                                            placeholder="∞"
+                                            value={
+                                                props.models[i]
+                                                    .max_concurrency ?? ""
+                                            }
+                                            onInput={(e) =>
+                                                setModel(i, {
+                                                    max_concurrency: concOf(
+                                                        e.currentTarget.value,
+                                                    ),
+                                                })
+                                            }
+                                        />
+                                    </td>
+                                    <td class="ch-on">
+                                        <input
+                                            type="checkbox"
+                                            checked={props.models[i].enabled}
+                                            onChange={(e) =>
+                                                setModel(i, {
+                                                    enabled:
+                                                        e.currentTarget.checked,
+                                                })
+                                            }
+                                        />
+                                    </td>
+                                    <td>
+                                        <Show
+                                            when={props.modelStatus(
+                                                props.models[i].model,
+                                            )}
+                                        >
+                                            {(mr) => (
+                                                <i
+                                                    class={`ch-badge ${verdictCls(
+                                                        mr().verdict,
+                                                    )}`}
+                                                    title={mr().detail || ""}
+                                                >
+                                                    {verdictText(mr().verdict)}
+                                                    {mr().latency_s
+                                                        ? ` ${mr().latency_s}s`
+                                                        : ""}
+                                                </i>
+                                            )}
+                                        </Show>
+                                    </td>
+                                    <td class="ch-rowops">
+                                        <button
+                                            type="button"
+                                            class="ch-op"
+                                            title={ep().rowMoveUp}
+                                            disabled={i === 0}
+                                            onClick={() => moveModel(i, -1)}
+                                        >
+                                            ↑
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="ch-op"
+                                            title={ep().rowMoveDown}
+                                            disabled={
+                                                i === props.models.length - 1
+                                            }
+                                            onClick={() => moveModel(i, 1)}
+                                        >
+                                            ↓
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="ch-op"
+                                            title={ep().rowDel}
+                                            onClick={() =>
+                                                removeModels(new Set([i]))
+                                            }
+                                        >
+                                            ×
+                                        </button>
+                                    </td>
+                                </tr>
+                            )}
+                        </For>
+                    </Show>
+                </tbody>
+            </table>
+        </>
+    );
+}

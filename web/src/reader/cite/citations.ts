@@ -10,8 +10,7 @@
 // 远端元数据不进本模块——服务端 refs 代理回包由 ReaderView 持有、
 // 以 citeMeta 回调注入卡片。
 
-import type { DualJson } from "../../api/client";
-import type { RefMeta } from "../../api/types";
+import type { DualJson, RefMeta } from "../../api/client";
 import { canonArxivKey } from "../../arxidcanon";
 import { PH_TOKEN_RX, phText, RESIDUE_RULES } from "../logic/markdown";
 

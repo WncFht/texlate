@@ -2,16 +2,17 @@
 // 自 TaskList.tsx 拆出（组件抽取）。
 
 import { For } from "solid-js";
+import { ENGINE_NAMES } from "../api/client";
 import { bindMenuDismiss, menuRoving } from "./menuNav";
 import { t } from "../i18n";
 
-/** ↻ 迷你菜单引擎子项：null=auto（options 不带 engine 键，后端按已存决议） */
-const RETRY_ENGINES: { key: string | null; label: string }[] = [
-    { key: null, label: t.home.engineAuto },
-    { key: "tectonic", label: "tectonic" },
-    { key: "xelatex", label: "xelatex" },
-    { key: "pdflatex", label: "pdflatex" },
-];
+/** ↻ 迷你菜单引擎子项：auto 对应 null（options 不带 engine 键，后端按已存决议） */
+const RETRY_ENGINES: { key: string | null; label: string }[] = ENGINE_NAMES.map(
+    (eng) => ({
+        key: eng === "auto" ? null : eng,
+        label: eng === "auto" ? t.home.engineAuto : eng,
+    }),
+);
 
 /**
  * ↻ 重试迷你菜单本体——仅打开期挂载，dismiss 监听（外点/Escape）随
