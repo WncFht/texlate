@@ -21,7 +21,7 @@ from specs._shared import (
 from specs.soak.compile import _ensure_translated, _main_rel, _rebuild
 from texlate.compile.engine import XelatexEngine
 from texlate.compile.fixloop import Ruleset, fixloop
-from texlate.compile.fixloop.llm_hook import make_llm_hook
+from texlate.repair.llm_hook import make_llm_hook
 from texlate.compile.inject import (
     InjectRejectError,
     classify_no_main,

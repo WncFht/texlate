@@ -78,7 +78,7 @@ def _cross_engine_ctx(
     ctx.zh_dir.mkdir(parents=True)
     (work / "main.tex").write_text(MINI_TEX, encoding="utf-8")
     (ctx.zh_dir / "main.tex").write_text(MINI_TEX, encoding="utf-8")
-    monkeypatch.setattr("texlate.repair.fixloop", lambda *_a, **_kw: cell)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", lambda *_a, **_kw: cell)
     first = CompRes(engine="tectonic", ok=True, pdf=None, log=LogInfo(n_errors=2))
     return ctx, worker, work, first
 
@@ -224,7 +224,7 @@ class TestRunFixloopWiring:
             captured.update(kw)
             return {"verdict": "clean", "rounds": [], "actions": []}
 
-        monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
         work = tmp_path / "build-zh"
         work.mkdir()
         first = object()
@@ -281,7 +281,7 @@ class TestRunFixloopWiring:
             return {"verdict": "clean", "rounds": [], "actions": []}
 
         monkeypatch.setattr(worker_mod.seams, "engine_for", fake_engine_for)
-        monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
         work = tmp_path / "build-zh"
         work.mkdir()
         main_eng = RecordingEngine("xelatex")
@@ -305,7 +305,7 @@ class TestRunFixloopWiring:
         def forbidden(*_a: object, **_kw: object) -> None:
             raise AssertionError
 
-        monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
         monkeypatch.setattr(worker_mod.seams, "engine_for", forbidden)
         work = tmp_path / "build-zh"
         work.mkdir()
@@ -337,7 +337,7 @@ class TestRunFixloopWiring:
         def forbidden(*_a: object, **_kw: object) -> None:
             raise AssertionError
 
-        monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
         monkeypatch.setattr(worker_mod.seams, "engine_for", forbidden)
         work = tmp_path / "build-zh"
         work.mkdir()

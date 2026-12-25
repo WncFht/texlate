@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.fixloop import CaseSink
-from texlate.compile.fixloop.llm_hook import make_llm_hook
 from texlate.core.config import env_flag, translator_mode
 from texlate.pipecore import (
     PipeJob,
@@ -28,6 +27,7 @@ from texlate.repair import (
     fixloop_cell_parts,
     merge_flags,
 )
+from texlate.repair.llm_hook import make_llm_hook
 from texlate.server.worker._common import (
     _new_usage_meter,
     _scrub_deep,

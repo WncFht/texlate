@@ -142,7 +142,7 @@ class TestWorkerFixloopFrames:
                     on_round(entry)
             return cell
 
-        monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
         first = CompRes(engine="tectonic", ok=True, pdf=None, log=LogInfo(n_errors=2))
         worker._run_fixloop(ctx, work, RecordingEngine("tectonic"), first)  # noqa: SLF001
         fix_evs = [
@@ -172,7 +172,7 @@ class TestWorkerFixloopFrames:
             msg = "fixloop exploded"
             raise RuntimeError(msg)
 
-        monkeypatch.setattr("texlate.repair.fixloop", boom)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", boom)
         first = CompRes(engine="tectonic", ok=True, pdf=None, log=LogInfo(n_errors=2))
         res = worker._run_fixloop(  # noqa: SLF001
             ctx, work, RecordingEngine("tectonic"), first

@@ -14,17 +14,17 @@ import re
 import shutil  # noqa: F401 -- 测试锚：tests patch ``shadow.shutil.which`` 落共享模块对象，``patchseams.find_tool`` 内部同拦
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-from texlate.compile import patchseams
 from texlate.core.encoding import (
     decode_tex,
     decode_tex_with,
 )
+from texlate.core.sandbox import find_tool
 from texlate.core.texscan import DECL_TAIL
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from .mask import TEX_SOURCE_SUFFIXES, visible_tex
 from .transcode import _iter_files
@@ -257,9 +257,7 @@ def _shadow_broken_system_packages(
     """
     if engine not in ("xelatex", "lualatex"):
         return []
-    # 工具发现单源走 patchseams（macOS 落点回退 + patchseams/toolchain 双锚
-    # patch 面）。patchseams.__getattr__ 惰性回指返 object——cast 只补 ty 签名视图。
-    kpse = cast("Callable[[str], str | None]", patchseams.find_tool)("kpsewhich")
+    kpse = find_tool("kpsewhich")
     if not kpse:
         return []
     root = root.resolve()

@@ -46,15 +46,8 @@ from texlate.compile.loginfo import (
     parse_log,
 )
 from texlate.compile.mask import visible_tex
-
-# 测试 patch 缝（叶内经 ``_eng.`` 运行期回查，worker ``_w.`` 同款）——
-# 名单单源 ``texlate.compile.patchseams``；本包 eager 回引是 ``_eng.``
-# 消费侧确定性锚：``engine.X`` patch 拦叶消费点，``patchseams.X`` patch
-# 拦 patchseams 路由消费点，两平面不互通。
-from texlate.compile.patchseams import (
+from texlate.compile.toolchain import (
     ensure_tectonic,
-    find_tool,
-    run_process,
     tectonic_version,
 )
 from texlate.core.config import (
@@ -71,6 +64,8 @@ from texlate.core.sandbox import (
     _rc_to_signal,
     _texmfdist,
     child_env,
+    find_tool,
+    run_process,
 )
 from texlate.core.texscan import DOCSTYLE_RX
 

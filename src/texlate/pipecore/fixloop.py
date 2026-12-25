@@ -181,7 +181,7 @@ def fixloop_job(
     """
     eng_fn = engine_for if job.engine_fn is None else job.engine_fn
     if llm_hook is None and env_flag(ENV_FIXLOOP_LLM, default=False):
-        from texlate.compile.fixloop.llm_hook import make_llm_hook  # noqa: PLC0415
+        from texlate.repair.llm_hook import make_llm_hook  # noqa: PLC0415
 
         llm_hook = make_llm_hook()
     try:

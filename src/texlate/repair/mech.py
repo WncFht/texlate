@@ -41,12 +41,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile import patchseams
 from texlate.compile.cjkmap import embed_cjk_mappings
 from texlate.compile.fixloop.engine import (
     Ruleset,
-    fixloop,  # noqa: F401 -- repair.fixloop 锚位（patchseams.__getattr__ 回指面）
-    precheck_pass,  # noqa: F401 -- repair.precheck_pass 锚位（patchseams.__getattr__ 回指面）
+    fixloop,
+    precheck_pass,
 )
 from texlate.compile.judge import judge
 from texlate.core.config import (  # noqa: F401 -- env 名钉点回引
@@ -206,7 +205,7 @@ def run_fixloop(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
     ``fixloop`` 轮顶轮询 + ``ResProxy.compile`` 注入引擎进程级杀树。
     """
     proxy = ResProxy(engine, should_cancel)
-    cell = patchseams.fixloop(
+    cell = fixloop(
         work,
         proxy,
         engine_name=engine_name,
@@ -237,7 +236,7 @@ def run_precheck(
     以 ctx 主档判豁免，译后树自动探测会误选）。无编译发生，不需
     ``ResProxy``；异常不吞——同 ``run_fixloop`` 契约，两臂各自决定兜底形态。
     """
-    return patchseams.precheck_pass(
+    return precheck_pass(
         work, engine, engine_name=engine_name, main_rel=main_rel
     )
 

@@ -214,7 +214,7 @@ def test_fixloop_crash_does_not_atexit(
         msg = "simulated fixloop crash"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr("texlate.repair.fixloop", boom)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", boom)
     report = e2e.pipeline_run(work, "xelatex", timeout=30.0)
 
     assert report["status"] == "fail"
@@ -364,7 +364,7 @@ def test_engine_flags_cross_engine_consumed(
             "log_excerpt": "! stub",
         }
 
-    monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
     report = e2e.pipeline_run(work, "auto", timeout=30.0)
 
     fl = report["fixloop"]
@@ -406,7 +406,7 @@ def test_route_engines_narrowed_by_explicit_engine(
             "engine_flags_dropped": ["-shell-escape"],  # tectonic 不收 → 换编原料
         }
 
-    monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
     report = e2e.pipeline_run(work, engine_opt, timeout=30.0)
 
     fl = report["fixloop"]
@@ -448,7 +448,7 @@ def test_reject_route_cross_engine_consumed(
             "engine_flags_dropped": [],
         }
 
-    monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
     report = e2e.pipeline_run(work, engine_opt, timeout=30.0)
 
     fl = report["fixloop"]
@@ -472,7 +472,7 @@ def test_reject_verdict_without_route_no_cross(
     def fake_fixloop(proj, eng, **kw) -> dict:  # noqa: ANN001, ANN003, ARG001
         return {"verdict": "reject:latex209_reject", "engine_flags_dropped": []}
 
-    monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
     report = e2e.pipeline_run(work, "auto", timeout=30.0)
 
     assert "cross_engine" not in report["fixloop"]
@@ -503,7 +503,7 @@ def test_fixloop_ruleset_receives_presplice_baseline(
                 seen["main"] = (base / "main.tex").read_text(encoding="utf-8")
         return {"verdict": "unfixable:probe"}
 
-    monkeypatch.setattr("texlate.repair.fixloop", fake_fixloop)
+    monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)
     report = e2e.pipeline_run(work, "xelatex", timeout=30.0)
 
     assert report["fixloop"]["verdict"] == "unfixable:probe"

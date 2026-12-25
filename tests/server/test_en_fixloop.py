@@ -110,7 +110,7 @@ class TestEnFixloop:
                 "actions": [],
             }
 
-        monkeypatch.setattr("texlate.repair.fixloop", _stub)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", _stub)
         worker._compile_en(ctx)  # noqa: SLF001
         assert conds == ["en"]
         assert (ctx.root / "en.pdf").is_file()
@@ -137,7 +137,7 @@ class TestEnFixloop:
             proxy.compile(work, "main.tex")  # type: ignore[attr-defined]
             return {"verdict": "clean", "final_pdf": "main.pdf", "rounds": []}
 
-        monkeypatch.setattr("texlate.repair.fixloop", _stub)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", _stub)
         worker._compile_en(ctx)  # noqa: SLF001
         assert (ctx.root / "en.pdf").is_file()
         # base/ 保持 pristine——落件与改写都留在 build-en 一次性树
@@ -156,7 +156,7 @@ class TestEnFixloop:
         eng.produce_pdf = False
         ctx, worker, store = _mk(tmp_path, request, engine=eng)
         monkeypatch.setattr(
-            "texlate.repair.fixloop",
+            "texlate.repair.mech.fixloop",
             lambda *_a, **_kw: {"verdict": "fail", "rounds": [], "actions": []},
         )
         worker._compile_en(ctx)  # noqa: SLF001
@@ -181,7 +181,7 @@ class TestEnFixloop:
             tmp_path, request, engine=eng, options={"fixloop": False}
         )
         calls, _spy = _fixloop_spy()
-        monkeypatch.setattr("texlate.repair.fixloop", _spy)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", _spy)
         worker._compile_en(ctx)  # noqa: SLF001
         assert calls == []
         assert not (ctx.root / "en.pdf").exists()
@@ -196,7 +196,7 @@ class TestEnFixloop:
         """首编即出 pdf → 不触发 fixloop（无无谓救援轮）。"""
         ctx, worker, _store = _mk(tmp_path, request)
         calls, _spy = _fixloop_spy()
-        monkeypatch.setattr("texlate.repair.fixloop", _spy)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", _spy)
         worker._compile_en(ctx)  # noqa: SLF001
         assert calls == []
         assert (ctx.root / "en.pdf").is_file()
@@ -232,7 +232,7 @@ class TestEnFixloop:
             conds.append(kw.get("cond"))
             return {"verdict": "fail", "rounds": [], "actions": []}
 
-        monkeypatch.setattr("texlate.repair.fixloop", _stub)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", _stub)
         worker._compile_en(ctx)  # noqa: SLF001
         assert conds == ["en"]
         assert (ctx.root / "en.pdf").is_file()  # 救不回——残件照登
@@ -258,7 +258,7 @@ class TestEnFixloop:
             conds.append(kw.get("cond"))
             return {"verdict": "fail", "rounds": [], "actions": []}
 
-        monkeypatch.setattr("texlate.repair.fixloop", _stub)
+        monkeypatch.setattr("texlate.repair.mech.fixloop", _stub)
         for mode in ("signal", "timeout"):
             eng = RecordingEngine("tectonic")
             ctx, worker, _store = _mk(tmp_path / mode, request, engine=eng)

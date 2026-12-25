@@ -31,7 +31,7 @@ from texlate.compile.fixloop.builtins.docfix import (
     premature_cs_guard,
 )
 from texlate.compile.fixloop.builtins.pkgload import font_sub_shim
-from texlate.compile.fixloop.llm_hook import _banned
+from texlate.repair.llm_hook import _banned
 
 # ═══════════ _drop_pkg_loads 元素级判 ═══════════
 

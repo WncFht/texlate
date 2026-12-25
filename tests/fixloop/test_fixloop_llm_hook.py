@@ -15,11 +15,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from _fixloopkit import CLEAN_LOG, MockEngine, make_proj
 
-import texlate.compile.fixloop.llm_hook as llm_hook_mod
+import texlate.repair.llm_hook as llm_hook_mod
 from texlate.compile.fixloop import fixloop
 from texlate.compile.fixloop.engine import LoopCtx
-from texlate.compile.fixloop.llm_hook import make_llm_hook
 from texlate.compile.logparse import ErrReport, parse_text
+from texlate.repair.llm_hook import make_llm_hook
 
 if TYPE_CHECKING:
     from pathlib import Path

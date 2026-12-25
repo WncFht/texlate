@@ -94,7 +94,7 @@ from specs._shared import (
 from specs._xlat_async import translate_tree_async
 from texlate.compile.engine import XelatexEngine, route_project
 from texlate.compile.fixloop import Ruleset, fixloop
-from texlate.compile.fixloop.llm_hook import make_llm_hook
+from texlate.repair.llm_hook import make_llm_hook
 from texlate.compile.inject import (
     InjectRejectError,
     classify_no_main,
