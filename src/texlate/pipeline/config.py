@@ -7,6 +7,7 @@ NEVER ``server`` or ``cli``.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from texlate.latex.api import scan_tex_tree
 from texlate.xlat.pipeline import chunk_to_in
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from texlate.compile.engine import Engine
     from texlate.compile.fixops.types import LlmHook
@@ -289,6 +290,15 @@ def scan_tree(
     return scans, chunks, [rel for rel, _exc in tree.fault], tree.support
 
 
+def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """Fault-tolerant JSON object loader for task ``*_json`` columns (corrupt/non-dict -> ``{}``)."""
+    try:
+        data = json.loads(str(row.get(key) or "{}"))
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def resolve_glossary_path(gpath: str, glossary_dir: str, base_dir: Path) -> Path | None:
     """Confined relative glossary path resolver (checks ``base_dir`` then ``glossary_dir``)."""
     rel = Path(gpath)
@@ -305,6 +315,66 @@ def resolve_glossary_path(gpath: str, glossary_dir: str, base_dir: Path) -> Path
         if cand is not None and cand.is_relative_to(base) and safe_is_file(cand):
             return cand
     return None
+
+
+def resolve_glossary_layers(
+    base_dir: Path,
+    *,
+    gpath: str = "",
+    gdir: str = "",
+    confined: bool = True,
+) -> tuple[Path | None, Path | None, bool]:
+    """Resolve ``(user_layer, local_layer, user_rejected)`` for a task's ``base_dir``.
+
+    When ``confined=True`` (server/pipeline default), ``gpath`` is resolved strictly
+    within ``base_dir`` / ``gdir`` via :func:`resolve_glossary_path`. When ``confined=False``
+    (CLI local pack), ``gpath`` allows ``expanduser()`` paths.
+    """
+    from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME  # noqa: PLC0415
+
+    user_layer: Path | None = None
+    user_rejected = False
+    if gpath:
+        if confined:
+            user_layer = resolve_glossary_path(gpath, gdir, base_dir)
+        else:
+            cand = Path(gpath).expanduser()
+            user_layer = cand if safe_is_file(cand) else None
+        if user_layer is None:
+            user_rejected = True
+    local = base_dir / LOCAL_GLOSSARY_NAME
+    local_layer = local if safe_is_file(local) else None
+    return user_layer, local_layer, user_rejected
+
+
+def load_glossary(  # noqa: PLR0913 -- explicit layered glossary inputs
+    base_dir: Path,
+    *,
+    gpath: str = "",
+    gdir: str = "",
+    categories: Sequence[str] = (),
+    on_warning: Callable[[str, str], None] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
+) -> Glossary | None:
+    """Load layered ``Glossary`` (builtin + categories + user + local) with confined checks."""
+    from texlate.xlat.glossary import Glossary  # noqa: PLC0415
+
+    user_path, local_path, rejected = resolve_glossary_layers(
+        base_dir, gpath=gpath, gdir=gdir, confined=True
+    )
+    if rejected and on_warning is not None:
+        on_warning("glossary_rejected", f"glossary 不在允许根内或不存在: {gpath!r}")
+    cats = [c for c in categories if isinstance(c, str)]
+    try:
+        if user_path is not None:
+            return Glossary.load(
+                user_path=user_path, local_path=local_path, categories=cats
+            )
+        return Glossary.load(local_path=local_path, categories=cats)
+    except Exception as e:  # noqa: BLE001
+        if on_error is not None:
+            on_error(e)
+        return None
 
 
 def auto_glossary_fn(
@@ -529,12 +599,15 @@ __all__ = [
     "delivered_db",
     "dual_chunk_row",
     "front_matter_of",
+    "load_glossary",
     "md_member_name",
     "pdf_pages",
     "precheck_reject",
     "ran_front_matter",
     "reject_verdict",
+    "resolve_glossary_layers",
     "resolve_glossary_path",
+    "row_json",
     "scan_tree",
     "tgt_lang_name",
     "zh_slot",
