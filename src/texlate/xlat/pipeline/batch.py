@@ -44,10 +44,24 @@ class _XlatBatch:
     """编号批量协议 mixin（实例状态由 ``XlatPipeline.__init__`` 初始化）。"""
 
     if TYPE_CHECKING:
-        # 组合根 ``.orch.XlatPipeline.__init__`` 注入的共享态契约
+        # 组合根 ``.orch.XlatPipeline.__init__`` 注入的共享态与兄弟 mixin 契约
         cfg: PipelineConfig
         translator: Translator
         validator: Callable[[str, str], str]
+
+        def _system_prompt(
+            self, kind: str, *, batch: bool = False, paper_ctx: bool = True
+        ) -> str: ...
+        def _cache_hit(self, c: ChunkIn, batch_id: str) -> ChunkResult | None: ...
+        def _cache_store(self, c: ChunkIn, zh: str) -> None: ...
+        def _repair_fn(
+            self, c: ChunkIn
+        ) -> Callable[[str, str], tuple[str, list[str]]] | None: ...
+        async def _one_chunk(self, c: ChunkIn, *, batch_id: str = "") -> ChunkResult: ...
+        @staticmethod
+        def _skip(
+            c: ChunkIn, reason: str, batch_id: str = "", *, kind: str = ""
+        ) -> ChunkResult: ...
 
     # ------------------------------------------------------------ 批量路径
 

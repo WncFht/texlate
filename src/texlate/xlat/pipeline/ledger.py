@@ -112,7 +112,7 @@ class _XlatLedger:
         fatal: _FatalLedger,
         r: ChunkResult,
         name: str,
-        fn: Callable[[ChunkResult], None],
+        fn: Callable[[ChunkResult], object],
     ) -> None:
         """账本调用统一双档网。
 

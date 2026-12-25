@@ -35,7 +35,6 @@ __all__ = [
     "FixOutcome",
     "FixRule",
     "LlmHook",
-    "fixloop",
     "precheck_pass",
     "run_fixloop",
 ]
@@ -474,9 +473,10 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
             break
 
         cands: list[tuple[str | None, str | None]] = [(cat, pay)]
-        for extra in err_candidates(pl)[1:]:
-            if extra not in cands:
-                cands.append(extra)
+        for c_cat, c_pay, *_ in err_candidates(pl)[1:]:
+            pair = (c_cat, c_pay)
+            if pair not in cands:
+                cands.append(pair)
         applied = _dispatch_loop_rules(ctx, eng, cands, rnd)
         if applied is None and llm_hook is not None:
             llm_out = llm_hook(ctx, pl)
@@ -520,8 +520,3 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
         project=proj_id,
         cond=cond,
     )
-
-
-def fixloop(wdir: Path, eng: Engine, **kwargs: Any) -> dict[str, Any]:  # noqa: ANN401 -- 透传 run_fixloop 旋钮
-    """兼容包装：运行 ``run_fixloop`` 并返回 ``to_cell_dict()``。"""
-    return run_fixloop(wdir, eng, **kwargs).to_cell_dict()

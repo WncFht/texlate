@@ -1,7 +1,6 @@
 r"""L0 TeX ``.log`` 词法原语 + 四合一单遍 ``ParsedLog``（Clean-Slate）。
 
-整合原 ``texlog.py``（词法/文件栈/归因原语）、``compile/loginfo.py``、
-``compile/logparse.py``（事件流 + runaway 判据）与 ``validate/logattr.py``
+整合原日志词法/文件栈/归因原语、事件流与 runaway 判据以及警告红线归因
 为单一零回环 L0 模块，严格保住 5+1 项语义口径：
 
 1. 首错文件栈双口径：``stack_before``/``popped_before``（排他）与
@@ -66,7 +65,6 @@ __all__ = [
     "TAIL_LINES",
     "TEX_FILE_EXTS",
     "WARN_MSG_SRC",
-    "_PS_GRAPHIC_EXTS",
     "_RUNAWAY_PAGE_MAX",
     "_RUNAWAY_PAGE_RX",
     "_RUNAWAY_VBOX_DENSITY",
@@ -77,7 +75,6 @@ __all__ = [
     "LogEvent",
     "ParsedLog",
     "WarningSummary",
-    "_is_runaway_output",
     "_mc_parse_log",
     "driver_fatal_line",
     "file_stack_at",
@@ -89,7 +86,6 @@ __all__ = [
     "looks_like_input_file",
     "match_error_line",
     "misschar_sweep_hits",
-    "normalize_stderr_errors",
     "parse_comp_log",
     "parse_log_file",
     "parse_log_text",
@@ -142,7 +138,6 @@ TEX_FILE_EXTS: Final[frozenset[str]] = frozenset(
 PS_GRAPHIC_EXTS: Final[frozenset[str]] = frozenset(
     {".eps", ".epsf", ".epsi", ".ps", ".mps"}
 )
-_PS_GRAPHIC_EXTS = PS_GRAPHIC_EXTS
 DOS_EPS_MAGIC: Final[bytes] = b"\xc5\xd0\xd3\xc6"
 
 _OPEN_TOKEN_RX: Final = re.compile(r"[^\s(){}]+")
@@ -224,7 +219,7 @@ def file_stack_at(
 
 
 # ================================================================ 产生者归因
-_SYS_TREE_RX: Final = re.compile(r"[^/]*texmf[^/]*/|/Tectonic/")
+_SYS_TREE_RX: Final = re.compile(r"[^/]*texmf[^/]*/")
 
 
 @lru_cache(maxsize=64)
@@ -305,7 +300,6 @@ NONERR_MSG_RE = re.compile(r"^" + _NONERR_MSG_SRC)
 NONERR_FILELINE_RE = re.compile(r"^" + ERR_FNAME + r":\d+:\s*" + _NONERR_MSG_SRC)
 ERR_BANG_RE = re.compile(r"^!")
 DRIVER_FATAL_RE = re.compile(r"(?m)^\s*(\w+:\s*fatal:[^\n]*)$")
-_STDERR_ERROR_RX: Final = re.compile(r"(?m)^error:\s*")
 
 L_NUM_SRC = r"l\.(\d+)"
 L_NUM_ROW_SRC = r"l\.\d+"
@@ -316,11 +310,6 @@ def driver_fatal_line(text: str) -> str | None:
     """``text`` 里首个驱动 fatal 行（strip + ≤300 字符）；无则 ``None``。"""
     m = DRIVER_FATAL_RE.search(text)
     return m.group(1).strip()[:300] if m else None
-
-
-def normalize_stderr_errors(tail: str) -> str:
-    """Stderr 尾巴上的 ``error:``/``<tool>: fatal:`` 行 → ``! `` 行归一文本。"""
-    return DRIVER_FATAL_RE.sub(r"! \1", _STDERR_ERROR_RX.sub("! ", tail))
 
 
 # ================================================================ Runaway 判据
@@ -350,9 +339,6 @@ def is_runaway_output(text: str) -> bool:
         vbox_hits >= _RUNAWAY_VBOX_MIN
         and vbox_hits > _RUNAWAY_VBOX_DENSITY * page_marks
     )
-
-
-_is_runaway_output = is_runaway_output
 
 
 # ================================================================ 缺字扫掠豁免
@@ -706,7 +692,9 @@ class ParsedLog:
         ]
         for cls, bucket in ws.hits.items():
             hits.extend({"kind": cls, **h} for h in bucket)
-        hits.sort(key=lambda h: int(h["log_line"]))  # type: ignore[arg-type]
+        hits.sort(
+            key=lambda h: v if isinstance(v := h["log_line"], int) else 0
+        )
         return {
             "n_errors": self.n_errors,
             "log_missing": self.log_missing,

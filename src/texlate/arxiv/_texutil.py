@@ -5,7 +5,7 @@ unpack（tex_files 计数）共用。
 口径见 docs/research/2026-10-16-获取与语料实验.md：逐行剥注释，奇数前导 \ 的
 \% 视为转义不剥。
 
-实现单源在 ``texlate.textutil.mask_tex``（等长遮盖视图）——本模块在其上
+实现单源在 ``texlate.core.texscan.mask_tex``（等长遮盖视图）——本模块在其上
 逐行 rstrip 还原"剥除"形态，只为定位/搜索消费，offset 语义不需要。
 """
 

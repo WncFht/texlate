@@ -2,7 +2,7 @@ r"""纯 Python 编译错误分类学（Clean-Slate ``compile/taxonomy.py``，0 Y
 
 替代原 ``rules/10-taxonomy.yaml`` 与 ``compile/logparse.py:Taxonomy``，直接消费
 ``core.texlog.ParsedLog``，供 ``compile/judge.py``、``compile/fixloop.py`` 与
-``repair/attr.py``（经 ``logfix_bucket_rx``）三端单源共享。
+``pipeline/logfix.py``（经 ``logfix_bucket_rx``）三端单源共享。
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ __all__ = [
     "TAXONOMY_WARN",
     "WARN_CATEGORIES",
     "TaxonomyRule",
-    "classify_error",
     "classify_head",
     "classify_parsed_log",
     "err_candidates",
@@ -904,29 +903,6 @@ def classify_parsed_log(
         if rule.warn_id and rule.warn_id in rules_hits:
             return rule.id, None
     return ("other" if fe is not None else "clean"), None
-
-
-def classify_error(
-    first: str | None,
-    ctx: str | None,
-    tail: str,
-    *,
-    timed_out: bool = False,
-) -> tuple[str | None, str | None]:
-    """轻量直调分类（兼容按首错/上下文/尾部三字符串查询）。"""
-    if timed_out:
-        if is_runaway_output(tail):
-            return "runaway_output", None
-        return "timeout", None
-    if first:
-        head_hit = classify_head(first, ctx)
-        if head_hit is not None:
-            return _tail_preempt(head_hit, tail)
-    for rule in TAXONOMY_TAIL:
-        m = rule.pattern.search(tail)
-        if m and (rule.guard is None or rule.guard.search(tail)):
-            return rule.id, _extract_payload(rule, m)
-    return ("other" if first else "clean"), None
 
 
 def err_candidates(

@@ -23,7 +23,7 @@ from texlate.xlat.pipeline.single import _XlatSingle
 from texlate.xlat.pipeline.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline.translator import Translator
@@ -89,6 +89,35 @@ class WorkItem(NamedTuple):
 class _XlatOrch:
     """asyncio.Queue 编排 mixin（实例状态由 ``XlatPipeline.__init__`` 初始化）。"""
 
+    if TYPE_CHECKING:
+        # 组合根 ``XlatPipeline`` 继承的兄弟 mixin 方法契约
+        async def _one_batch(
+            self, members: list[ChunkIn], batch_id: str
+        ) -> list[ChunkResult]: ...
+        async def _one_chunk(self, c: ChunkIn, *, batch_id: str = "") -> ChunkResult: ...
+        async def _auto_glossary(
+            self, chunks: list[ChunkIn], pending: list[ChunkIn]
+        ) -> dict[str, str]: ...
+        def _materialize(
+            self, chunks: list[ChunkIn], auto_terms: dict[str, str] | None = None
+        ) -> None: ...
+        @staticmethod
+        def _skip(
+            c: ChunkIn, reason: str, batch_id: str = "", *, kind: str = ""
+        ) -> ChunkResult: ...
+        @staticmethod
+        def _passthrough_result(
+            c: ChunkIn, *, warnings: list[str] | None = None
+        ) -> ChunkResult: ...
+        def _ledger_veto(self, fatal: _FatalLedger, r: ChunkResult) -> None: ...
+        def _ledger_outcome(self, fatal: _FatalLedger, r: ChunkResult) -> None: ...
+        def _collect(
+            self,
+            results: list[ChunkResult],
+            done_map: dict[str, ChunkResult],
+            fatal: _FatalLedger,
+        ) -> None: ...
+
     def __init__(  # noqa: PLR0913 -- 依赖注入面（docs/spec/translate.md 可插拔点全集）
         self,
         translator: Translator,
@@ -103,8 +132,12 @@ class _XlatOrch:
         """组装编排器；`state`/`cache`/`validator`/`on_result` 均可选。"""
         self.translator = translator
         self.cfg = config or PipelineConfig()
-        if config is None and hasattr(translator, "auto_glossary_fn"):
-            self.cfg.auto_glossary_fn = translator.auto_glossary_fn
+        if config is None:
+            auto_fn = getattr(translator, "auto_glossary_fn", None)
+            if auto_fn is not None:
+                self.cfg.auto_glossary_fn = cast(
+                    "Callable[[list[str]], Awaitable[dict[str, str]]]", auto_fn
+                )
         self.glossary = glossary
         self.state = state
         self.validator = validator or (lambda s, z: placeholders.diff(s, z).describe())
@@ -357,7 +390,7 @@ class _XlatOrch:
 
     async def _drain(
         self,
-        work_items: list[WorkItem | tuple[str, WorkPayload]],
+        work_items: Sequence[WorkItem | tuple[str, WorkPayload]],
         done_map: dict[str, ChunkResult],
     ) -> None:
         """首发单飞暖前缀缓存 → N worker 消费 queue（哨兵收尾）。

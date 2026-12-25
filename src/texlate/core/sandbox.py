@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Final
 from texlate.core.config import (
     _ENV_KEEP_PREFIXES,
     ENV_NO_BWRAP,
-    ENV_TEX_BUNDLE,
     env_flag,
     filtered_env,
 )
@@ -380,14 +379,12 @@ _ENV_PASS_EXACT = {
     "USER",
     "LOGNAME",
     "SOURCE_DATE_EPOCH",
-    ENV_TEX_BUNDLE,
 }
 
 #: 透传父进程的 env 前缀（单源 ``core.config._ENV_KEEP_PREFIXES``，含 ``HJFY_`` / ``TEXFORMATS``）。
 _ENV_PASS_PREFIX: Final[tuple[str, ...]] = _ENV_KEEP_PREFIXES
 
 _ENV_FORCED = {
-    "TECTONIC_UNTRUSTED_MODE": "1",
     "openin_any": "p",
     "openout_any": "p",
     "shell_escape": "f",
@@ -418,12 +415,9 @@ def sandbox_wrap(  # noqa: PLR0913 -- 沙箱决策参数面
     root = Path(root).resolve()
     out = Path(out).resolve()
     home = Path.home()
-    cache = home / "Library/Caches/TectonicProject.Tectonic"
-    cache.mkdir(parents=True, exist_ok=True)
     read = [
         str(root),
         str(out),
-        str(cache),
         str(home / "Library/texmf"),
         str(home / "Library/texlive"),
         str(home / "texmf"),
@@ -444,7 +438,6 @@ def sandbox_wrap(  # noqa: PLR0913 -- 沙箱决策参数面
     write = [
         str(root),
         str(out),
-        str(cache),
         str(home / "Library/texmf"),
         str(home / "Library/texlive"),
         os.path.realpath(tempfile.gettempdir()),
@@ -522,7 +515,6 @@ _BWRAP_ENV_RO: Final = {
     "HJFY_CJK_SANS_BOLD",
     "HJFY_CJK_MONO",
     "HJFY_CJK_ITALIC",
-    ENV_TEX_BUNDLE,
 }
 _BWRAP_KPSE_RW: Final = ("TEXMFHOME", "TEXMFVAR", "TEXMFCONFIG")
 _BWRAP_KPSE_RO: Final = (
@@ -626,8 +618,6 @@ def _bwrap_mounts(  # noqa: PLR0913 -- 挂载面组装参数即签名
         str(home / "texmf"),
         str(home / ".cache" / "fontconfig"),
         str(cache_root()),
-        str(home / ".cache" / "Tectonic"),
-        str(home / ".cache" / "TectonicProject.Tectonic"),
         *(str(Path(p).resolve()) for p in extra_rw),
     ]
     ro: list[str] = [
@@ -742,8 +732,6 @@ def _bwrap_wrap(  # noqa: PLR0913 -- 挂载面组装参数即签名
     xdg = os.environ.get("XDG_CACHE_HOME")
     if xdg and Path(xdg).is_absolute() and not Path(xdg).is_relative_to(_SANDBOX_TMP):
         argv += ["--setenv", "XDG_CACHE_HOME", xdg]
-        cache = str(Path(xdg) / "Tectonic")
-        argv += ["--bind-try", cache, cache]
     for key in _BWRAP_TMP_KEYS:
         if env.get(key):
             argv += ["--setenv", key, _SANDBOX_TMP]

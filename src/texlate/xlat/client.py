@@ -72,8 +72,6 @@ from texlate.xlat._dialects import (  # noqa: F401 -- 静态重导出：方言�
     responses_body,
 )
 from texlate.xlat._discovery import (  # noqa: F401 -- 出叶回引：发现链与端点闸迁 _discovery，钉点名守恒
-    _LOOPBACK_HOSTS,
-    _TAILNET_V4,
     DEFAULT_MODEL_DENYLIST,
     DEFAULT_MODEL_PREFERENCE,
     FALLBACK_MAX_CANDIDATES,
@@ -165,7 +163,7 @@ DEFAULT_MODEL = DEFAULT_MODEL_PREFERENCE[0]
 #: ``chat`` 流式兜底臂开关 env（``ChatClient(stream_fallback=)`` 显式值优先）。
 #: 默认关：失败路径请求数钉在降级臂合同内（半死网关不放大）；网关非流式
 #: 路由退化（2026-09-19 非流式全模型 502、stream 独活形态）时操作员一键开——
-#: 名本体注册在 ``textutil.osutil``，同名回引
+#: 名本体注册在 ``core.config``，同名回引
 
 
 # ---------------------------------------------------------------- provider 识别（host→provider，照 texglot providers.py）

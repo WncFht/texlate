@@ -992,7 +992,7 @@ class TestPipelineBatch:
         # observed: 批解析失败 → 回炉先查段级缓存，命中即免重发
         chunks = [xp.ChunkIn("a", "ma", "para"), xp.ChunkIn("b", "mb", "para")]
         p = xp.XlatPipeline(_T(lambda _u: "garbage"), config=_cfg(), cache={})
-        key = p._seg_key(chunks[0])  # noqa: SLF001
+        key = p.seg_key(chunks[0])
         assert p.cache is not None
         p.cache[key] = "cached zh"
         res = asyncio.run(p.run(chunks))

@@ -113,7 +113,7 @@ def dblbrace_arg_fix(s: str) -> str:
 
 #: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上即成更长 cs 名
 #: （``\item FSU`` → ``\itemFSU``，realarm bug-B LLM 回显侧融合）。
-#: 接缝判据 ``needs_seam_space`` 走 ``textutil.nets`` 单源——cs 尾形
+#: 接缝判据 ``needs_seam_space`` 走 ``core.nets`` 单源——cs 尾形
 #: ``cs_letter_tail_rx`` + ASCII 字母头（``\item\n`` 尾已自带分隔不算
 #: 接缝命中；孤 ``\@`` 控制符号不收）。头字符 ASCII-only 是严口径：
 #: 本处 TeX 吸收空格本无所谓，统一即消 ``isalpha`` 双侧漂移。
@@ -273,7 +273,7 @@ def translation_tokens(
 ) -> dict[str, str]:
     r"""``{chunk_id: 译文}`` → ``{"[[CHUNK_k]]": 落盘位译文本}`` token 映射。
 
-    ``reconstruct``/``repair.chunk_spans`` 同一构造——译文侧变换链
+    ``reconstruct``/``logfix`` 同一构造——译文侧变换链
     ``_restore_linestarts`` 行首 ``\cs`` 归位 → ``unicode_math_fix`` →
     ``LATIN_ITEM_RX`` 保险丝逐条同序施加；``res.chunks`` 界外/非 int
     键直通原值。``None`` → 空映射（identity 面无译文本）。

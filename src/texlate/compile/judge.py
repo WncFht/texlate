@@ -47,7 +47,6 @@ __all__ = [
     "log_died_mid_doc",
     "machine_slot_audit",
     "paired_slot_diff",
-    "pdf_cjk_chars",
     "pdf_text_stats",
 ]
 
@@ -155,12 +154,6 @@ def pdf_text_stats(pdf: Path, *, timeout: float = 60.0) -> tuple[int, int] | Non
     if to or rc != 0:
         return None
     return len(CJK_RX.findall(out)), out.count("\ufffd")
-
-
-def pdf_cjk_chars(pdf: Path, *, timeout: float = 60.0) -> int:
-    """用 ``pdftotext`` 统计 CJK 字符数；缺席/失败返回 ``-1``。"""
-    st = pdf_text_stats(pdf, timeout=timeout)
-    return -1 if st is None else st[0]
 
 
 def count_missing_chars(log_text: str) -> int:

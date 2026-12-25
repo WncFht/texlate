@@ -55,7 +55,7 @@ def _cmd(name: str, tail: str) -> re.Pattern[str]:
 
 # (command, pattern, arg_group, dir_group)。八形态 + bibliography；
 # 全部带控制词边界（\\include 不会误吞 \includegraphics）。
-# 对 textutil INPUT_BRACED_RX/INPUT_BARE_RX 是有意超集而非漂移复抄：
+# 对 core.texscan.INPUT_BRACED_RX/INPUT_BARE_RX 是有意超集而非漂移复抄：
 # 那对服务 compile probe/inject，只盖 input/include/InputIfFileExists
 # 的 braced/bare 高频形（\b 词界、named-group 取参）；本表做拓扑全扫，
 # 多收 subfile/includestandalone/CatchFileBetweenTags/双参 import 族/

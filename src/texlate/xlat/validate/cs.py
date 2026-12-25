@@ -7,7 +7,7 @@ error——结构族/非 ASCII 融合 cs 同档；src 丢失方向脆弱间距�
 双侧夹持标记、``_check_bare_cs`` 裸 cs 两子类（数学域外数学 cs +
 前缀+大写后缀粘合，与 macro 泛条目有意分层双报）、
 ``_check_dangerous_cs`` ``DANGEROUS_CS`` 表名净差（IO/定义覆写/
-catcode/装包逃逸族）。判定口径单源 ``textutil.*_net`` 与 pipeline
+catcode/装包逃逸族）。判定口径单源 ``core.nets.*_net`` 与 pipeline
 拦截副层逐字节一致。
 """
 
@@ -166,7 +166,7 @@ def _check_item_glue(ctx: _Ctx) -> None:
     r"""``\item``+ASCII 字母粘合标记（``\itemFSU`` 类，管线引入，编译炸弹）。
 
     走 ``_lex`` cs 流而非裸正则：``\\itemX``（``\\`` 断行 + 文本）不误判，
-    注释区天然豁免。后缀须含大写字母——与 ``textutil.bare_cs_net`` 同口径，
+    注释区天然豁免。后缀须含大写字母——与 ``core.nets.bare_cs_net`` 同口径，
     全小写延申按真实 cs 豁免（``\itemsep``/``\itemize``/``\itemindent``）。
     src 自带粘连靠 src↔zh 净差豁免；只报 zh 多出计数。
     """
@@ -235,7 +235,7 @@ def _check_bare_cs(ctx: _Ctx) -> None:
     报表同现一条泛条目：有意分层而非重复缺陷——泛条目不带文本域/
     粘合前缀定位，corrector 反馈与子类聚类需要本条的诊断载荷；
     ``macro`` 的全名覆盖由 fuzz 分类 oracle 钉死，剔除会破坏钉面）。
-    判定口径单源在 ``textutil.bare_cs_net``（pipeline ``_intercept_bare_cs``
+    判定口径单源在 ``core.nets.bare_cs_net``（pipeline ``_intercept_bare_cs``
     副层共用），``nme in MATH_CS`` 拆子类：
 
     - **数学域外数学 cs**：``\alpha``/``\to`` 类数学模式命令出现在 zh
@@ -295,7 +295,7 @@ def _check_dangerous_cs(ctx: _Ctx) -> None:
     ``bare_cs`` 未管的良形非数学危险 cs：``\input{/etc/passwd}``/
     ``\write18``（词法 ``write``+``18``）/``\def``/``\catcode``/
     ``\csname`` 逃逸族——数学域不豁免（``$\input$`` 照样执行）。判定口径
-    单源在 ``textutil.dangerous_cs_net``（pipeline
+    单源在 ``core.nets.dangerous_cs_net``（pipeline
     ``_intercept_dangerous_cs`` 副层共用）。已知盲区挂账：
     ``\begin{filecontents}`` 类 env 名参数写文件不产 cs 事件，归 env
     名面另网。

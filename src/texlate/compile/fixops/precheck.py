@@ -12,6 +12,7 @@ from texlate.compile.fixops.slotrev import revert_file_slots
 from texlate.compile.fixops.types import FixActionResult, FixContext, FixRule
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files
+from texlate.core.texscan import BEGIN_DOC_RX, END_DOC_RX
 from texlate.core.text import CJK_RX
 
 if TYPE_CHECKING:
@@ -36,8 +37,6 @@ _DIRECTIVE_RX: Final = re.compile(
     r"(?im)^[ \t]*%+\s*(?:arara:|!\s*TEX\s+(?:program|TS-program|root|encoding|spellcheck)\b)[^\n]*"
 )
 _DOCCLASS_RX: Final = re.compile(r"\\documentclass\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}")
-_BEGIN_DOC_RX: Final = re.compile(r"\\begin\s*\{document\}")
-_END_DOC_RX: Final = re.compile(r"\\end\s*\{document\}")
 
 
 def _is_tar_blob(p: Path) -> bool:
@@ -121,13 +120,13 @@ def tar_blob_extract(
 def _strip_subfile_docclass(text: str) -> str | None:
     vis = visible_tex(text)
     m_cls = _DOCCLASS_RX.search(vis)
-    m_bgn = _BEGIN_DOC_RX.search(vis)
+    m_bgn = BEGIN_DOC_RX.search(vis)
     if m_cls is None or m_bgn is None:
         return None
     edits: list[tuple[int, int, str]] = [
         (m_cls.start(), m_bgn.end(), "% texlate: stripped subfile preamble\n")
     ]
-    m_end = _END_DOC_RX.search(vis, m_bgn.end())
+    m_end = END_DOC_RX.search(vis, m_bgn.end())
     if m_end is not None:
         edits.append((m_end.start(), m_end.end(), "% texlate: stripped subfile end\n"))
     return splice_edits(text, edits)

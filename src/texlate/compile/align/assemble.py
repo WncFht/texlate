@@ -47,7 +47,6 @@ log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
 SEQPOS_CACHE_VERSION: Final = 3
-_VERSION = SEQPOS_CACHE_VERSION
 
 #: 孤儿 snap 判据：BDC 裹字形数下限（页断沉底错锚）/ 针长下限 / 双向寻位页窗
 _ORPHAN_CHARS = 4

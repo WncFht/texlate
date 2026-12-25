@@ -16,7 +16,7 @@ r"""全引擎共享版式增强层（Clean-Slate ``compile/layout.py``）。
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, TypedDict
 
 from texlate.compile._docseams import (
     _sentinel_wrap,
@@ -326,7 +326,15 @@ def _wrap_args(
     return None
 
 
-def _pop_to(stack: list[str], pending: dict[int, dict[str, object]], name: str) -> None:
+class _WrapRec(TypedDict):
+    name: str
+    begin_end: int
+    begin_start: int
+    captype: str | None
+    width: str | None
+
+
+def _pop_to(stack: list[str], pending: dict[int, _WrapRec], name: str) -> None:
     while stack and stack[-1] != name:
         stack.pop()
         pending.pop(len(stack), None)
@@ -355,14 +363,14 @@ def _neg_space_edits(vis: str, lo: int, hi: int) -> list[tuple[int, int, str]]:
     return out
 
 
-def _demote_pair(rec: dict[str, object]) -> tuple[str, str]:
-    name = str(rec["name"])
+def _demote_pair(rec: _WrapRec) -> tuple[str, str]:
+    name = rec["name"]
     star = "*" if name.endswith("*") else ""
-    captype = str(rec["captype"] or _WRAP_CAPTYPE.get(name.rstrip("*"), "figure"))
+    captype = rec["captype"] or _WRAP_CAPTYPE.get(name.rstrip("*"), "figure")
     env = captype + star
     place = "[!tb]" if star else "[!htb]"
-    width = rec.get("width")
-    if isinstance(width, str) and width and not _ZERO_DIM_RX.fullmatch(width):
+    width = rec["width"]
+    if width and not _ZERO_DIM_RX.fullmatch(width):
         return (
             f"\\begin{{{env}}}{place}\\centering\\begin{{minipage}}{{{width}}}",
             f"\\end{{minipage}}\\end{{{env}}}",
@@ -375,7 +383,7 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
     vis = visible_tex(tex)
     edits: list[tuple[int, int, str]] = []
     stack: list[str] = []
-    pending: dict[int, dict[str, object]] = {}
+    pending: dict[int, _WrapRec] = {}
     n_demoted = 0
     for m in _ENV_TOKEN_RX.finditer(vis):
         tag, name = m.group(1), m.group(2)
@@ -399,8 +407,8 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
             if rec is None:
                 continue
             begin_repl, end_repl = _demote_pair(rec)
-            b_start = int(rec["begin_start"])  # type: ignore[arg-type]
-            b_end = int(rec["begin_end"])  # type: ignore[arg-type]
+            b_start = rec["begin_start"]
+            b_end = rec["begin_end"]
             edits.append((b_start, b_end, begin_repl))
             edits.append((m.start(), m.end(), end_repl))
             edits.extend(_neg_space_edits(vis, b_end, m.start()))
@@ -410,9 +418,6 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
     if not edits:
         return tex, 0
     return apply_edits(tex, edits), n_demoted
-
-
-_demote_wrapfloats_text = demote_wrapfloats_text
 
 
 def demote_wrapfloats(root: Path) -> int:
@@ -469,9 +474,6 @@ def relax_float_specs_text(tex: str) -> tuple[str, int]:
     if not edits:
         return tex, 0
     return apply_edits(tex, edits), len(edits)
-
-
-_relax_float_specs_text = relax_float_specs_text
 
 
 def relax_float_specs(root: Path) -> int:

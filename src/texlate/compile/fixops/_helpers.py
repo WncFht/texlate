@@ -2,17 +2,18 @@ r"""修复规则共用纯工具函数（Clean-Slate ``compile/fixops/_helpers.py
 
 from __future__ import annotations
 
-import os
-import re
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fixops.types import FixActionResult, FixContext
 from texlate.compile.mask import visible_tex
+from texlate.core.fs import safe_rel
 from texlate.core.sandbox import child_env, find_tool, run_process
+from texlate.core.texscan import BEGIN_DOC_RX
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Callable, Iterator, Sequence
+    from pathlib import Path
 
     from texlate.compile.engine.base import Engine
 
@@ -22,32 +23,17 @@ __all__ = [
     "live_matches",
     "rewrite_tree",
     "run_tool_in_wdir",
-    "safe_rel_path",
     "safe_wdir_target",
     "source_contains",
     "splice_edits",
 ]
 
-_BEGIN_DOC_RX: Final = re.compile(r"\\begin\s*\{document\}")
 _NOT_APPLIED: Final = FixActionResult(applied=False)
 
 
-def safe_rel_path(raw: str) -> Path | None:
-    """校验相对路径无 ``..`` / 绝对前缀 / NUL，安全则返回 ``Path``。"""
-    if not raw or "\x00" in raw:
-        return None
-    norm = raw.replace("\\", "/")
-    if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
-        return None
-    rel = Path(norm)
-    if rel.is_absolute() or any(part == ".." for part in rel.parts):
-        return None
-    return rel
-
-
 def safe_wdir_target(base: Path, raw_rel: str) -> Path | None:
-    """将相对路径解析到 ``base`` 内，防目录穿越与软链逃逸。"""
-    rel = safe_rel_path(raw_rel)
+    """将相对路径解析到 ``base`` 内，防目录穿越、反斜杠/盘符与软链逃逸。"""
+    rel = safe_rel(raw_rel)
     if rel is None:
         return None
     try:
@@ -97,7 +83,7 @@ def rewrite_tree(
             continue
         edits: list[tuple[int, int, str]] = []
         for m in matches:
-            new = repl(m) if callable(repl) else m.expand(repl)
+            new = m.expand(repl) if isinstance(repl, str) else repl(m)
             orig = t[m.start() : m.end()]
             if new != orig:
                 edits.append((m.start(), m.end(), new))
@@ -139,7 +125,7 @@ def inject_before_doc(
     if text is None or sentinel in text:
         return False, ""
     vis = visible_tex(text)
-    m = _BEGIN_DOC_RX.search(vis)
+    m = BEGIN_DOC_RX.search(vis)
     if m is None:
         return False, ""
     tagged = f"% {sentinel}\n{block}" if sentinel not in block else block
@@ -161,19 +147,12 @@ def install_via_engine(
     for name in candidates:
         if not name:
             continue
-        inst = eng.install_file(name)
-        ok, pkg = inst if isinstance(inst, tuple) else (bool(inst), None)
-        if not ok:
+        if not eng.install_file(name, font_related=font_related):
             continue
-        if font_related:
-            eng.rebuild_fontmaps()
-        tag = pkg or name
-        if tag not in ctx.installed:
-            ctx.installed.append(tag)
+        if name not in ctx.installed:
+            ctx.installed.append(name)
         still_present = eng.probe_file(name) is not None
-        detail = f"installed {tag} for {name}" + (
-            "" if still_present else " (unprobed)"
-        )
+        detail = f"installed {name}" + ("" if still_present else " (unprobed)")
         return FixActionResult(applied=True, detail=detail, needs_pass=True)
     return _NOT_APPLIED
 
@@ -188,16 +167,11 @@ def run_tool_in_wdir(
     exe = find_tool(cmd[0])
     if exe is None:
         return -1, "", False
-    env = child_env(os.environ)
-    env["openout_any"] = "p"
-    env["openin_any"] = "p"
-    r = run_process(
+    env = child_env()
+    rc, out, _sec, timed_out = run_process(
         [exe, *cmd[1:]],
         cwd=ctx.wdir,
         env=env,
         timeout=timeout,
     )
-    out = (r.stdout or b"").decode("utf-8", errors="replace") + (
-        r.stderr or b""
-    ).decode("utf-8", errors="replace")
-    return r.rc, out, r.timed_out
+    return (rc if rc is not None else -1), out, bool(timed_out)

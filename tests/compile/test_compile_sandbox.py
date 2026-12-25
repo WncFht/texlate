@@ -117,7 +117,7 @@ def test_child_env_strips_realistic_secret_names(
     assert env["shell_escape"] == "f"
     assert env["openin_any"] == "p"
     assert env["openout_any"] == "p"
-    assert env["TECTONIC_UNTRUSTED_MODE"] == "1"
+    assert "TECTONIC_UNTRUSTED_MODE" not in env
 
 
 def test_child_env_whitelist_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,7 +126,7 @@ def test_child_env_whitelist_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> 
     assert "TEST_TEXLATE_MUST_STRIP" not in env
     assert env["openin_any"] == "p"
     assert env["shell_escape"] == "f"
-    assert env["TECTONIC_UNTRUSTED_MODE"] == "1"
+    assert "TECTONIC_UNTRUSTED_MODE" not in env
 
 
 def test_compile_subprocess_env_has_no_secrets(

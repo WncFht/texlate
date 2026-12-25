@@ -277,8 +277,10 @@ def eps_to_pdf(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionRe
     from texlate.compile.engine.hjfy import HjfyPdflatexEngine  # noqa: PLC0415
 
     info = HjfyPdflatexEngine().preconvert_eps_ps(ctx.wdir)
-    conv = int(info.get("converted", 0) or 0)  # type: ignore[call-overload]
-    refs = int(info.get("rewritten_refs", 0) or 0)  # type: ignore[call-overload]
+    raw_conv = info.get("converted", 0)
+    raw_refs = info.get("rewritten_refs", 0)
+    conv = raw_conv if isinstance(raw_conv, int) else 0
+    refs = raw_refs if isinstance(raw_refs, int) else 0
     ctx.invalidate()
     return _res(conv + refs > 0, f"gs converted {conv}, rewrote {refs} refs")
 

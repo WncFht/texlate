@@ -1,8 +1,8 @@
 r"""校验域知识件 —— net 检测器簇与共享口径件（validate/xlat/fixloop 跨层宿主）。
 
 消费方在 validate/xlat/fixloop 层，迁往任何一层都会破坏 import 面
-（validate 不能 import xlat），故宿于 textutil 底叶，叶间只引
-``cjk``/``mask`` 兄弟件不回引 facade：
+（validate 不能 import xlat），故宿于 ``core`` 底叶，叶间只引
+``core.text``/``core.texscan`` 兄弟件：
 
 - net 检测器：``ph_in_cs_net``/``bare_cs_net``/``residual_en_net`` 译文
   缺陷标记件 + ``cs_events_spans`` 单遍扫描件 + ``MATH_CS`` 数学命令表。
@@ -650,8 +650,6 @@ def lev_capped(a: str, b: str, cap: int) -> int:
 # ``latex.reconstruct``/``segmenter.core`` 消费，迁往任一消费层都破坏
 # import 面，下沉本叶。
 cs_letter_tail_rx: Final = re.compile(r"\\[a-zA-Z@]*[a-zA-Z]\Z")
-#: 旧锚名——canonical 名 ``cs_letter_tail_rx``。
-_LETTER_TAIL_RX = cs_letter_tail_rx
 
 
 def _starts_letter(s: str) -> bool:

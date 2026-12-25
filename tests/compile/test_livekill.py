@@ -105,11 +105,11 @@ def test_sentry_tripped_is_sticky() -> None:
 def test_run_process_livekill_vbox_flood(tmp_path: Path) -> None:
     """40 行 vbox 标记 + 挂死 → 秒级 killpg（非等满 timeout）+ 输出留证。
 
-    输出须仍含标记——事后 ``_is_runaway_output``/``runaway_output`` 归因
+    输出须仍含标记——事后 ``is_runaway_output``/``runaway_output`` 归因
     靠它命中（``timed_out`` + 标记文本 → ``runaway_output`` 而非 ``timeout``）。
     """
     from texlate.core.texlog import (  # noqa: PLC0415  # 与哨件同源
-        _is_runaway_output,
+        is_runaway_output,
     )
 
     payload = (_SIG + "\n") * 40
@@ -119,7 +119,7 @@ def test_run_process_livekill_vbox_flood(tmp_path: Path) -> None:
     assert to == "vbox_flood"  # timed_out 槽回吐截杀臂名 → sentry_reason 归因
     assert rc == -signal.SIGKILL
     assert sec < 30  # noqa: PLR2004 - 越阈即杀；慢机余量下仍远早于 60s 墙钟
-    assert _is_runaway_output(out)  # 标记随已读片带出 → runaway_output 归因可命中
+    assert is_runaway_output(out)  # 标记随已读片带出 → runaway_output 归因可命中
 
 
 @pytest.mark.integration

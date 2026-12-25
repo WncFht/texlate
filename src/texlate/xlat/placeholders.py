@@ -198,7 +198,7 @@ def ph_type(ph: str) -> str:
     """占位符 token → 类型名：``[[REF_5]]``→``REF``，无 ``_`` 前缀段时原样返回。
 
     刻意裸 ``rpartition``——``_`` 尾段不做数字守卫，``[[NBSP_RAW]]``→``NBSP``。
-    ``_BENIGN_EXTRA_TYPES`` 豁免与 ``pipeline._seg_key`` 段键快照（=缓存键）
+    ``_BENIGN_EXTRA_TYPES`` 豁免与 ``pipeline.seg_key`` 段键快照（=缓存键）
     均依赖此口径，勿加 ``isdigit`` 守卫；``sort_key`` 是另一解析，见下。
     """
     body = ph.strip("[]")

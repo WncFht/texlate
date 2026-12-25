@@ -10,7 +10,7 @@ r"""docclass/bd 注入缝原语 —— inject.py 出叶（C4 拆分）。
 ``_sentinel_wrap`` 多缝/多锚幂等哨兵包裹。
 消费侧 ``inject``（CJK 注入）/``layout``（FLOAT_SIZING）/
 ``normalize``（XETEX_EARLY_DEFS）/fixloop builtins 单向取用——本叶仅
-依赖 textutil/mask，零 compile 内回引，无环。
+依赖 ``core.texscan`` 与 ``compile.mask``，零 compile 内回引，无环。
 """
 
 from __future__ import annotations

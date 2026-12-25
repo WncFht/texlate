@@ -64,10 +64,16 @@ class _XlatSingle:
     """单块阶梯 + logfix 回灌 mixin（实例状态由 ``XlatPipeline.__init__`` 初始化）。"""
 
     if TYPE_CHECKING:
-        # 组合根 ``.orch.XlatPipeline.__init__`` 注入的共享态契约
+        # 组合根 ``.orch.XlatPipeline.__init__`` 注入的共享态与兄弟 mixin 契约
         cfg: PipelineConfig
         translator: Translator
         validator: Callable[[str, str], str]
+
+        def _system_prompt(
+            self, kind: str, *, batch: bool = False, paper_ctx: bool = True
+        ) -> str: ...
+        def _cache_hit(self, c: ChunkIn, batch_id: str) -> ChunkResult | None: ...
+        def _cache_store(self, c: ChunkIn, zh: str) -> None: ...
 
     # ------------------------------------------------------------ 单块路径
 
@@ -78,12 +84,13 @@ class _XlatSingle:
         frags = c.ph_fragments
         if not frags:
             return None
+        frags_map = frags
 
         def _repair(src_text: str, zh: str) -> tuple[str, list[str]]:
             todo = {
-                ph: frags[ph]
+                ph: frags_map[ph]
                 for ph in placeholders.diff(src_text, zh).missing
-                if ph in frags
+                if ph in frags_map
             }
             return placeholders.recover_copied_tokens(zh, todo)
 

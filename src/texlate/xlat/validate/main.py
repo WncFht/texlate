@@ -88,7 +88,7 @@ def validate_pair(src: str, zh: str) -> RulesReport:
 def pair_feedback(src: str, zh: str) -> str:
     """``validate_pair(src, zh).feedback()``——pipeline.validator 签名对齐版。
 
-    四个调用臂（e2e/pipecore/worker×2）曾各手写同一 RulesReport→str lambda
+    多个调用臂（pipeline / server runner）曾各手写同一 RulesReport→str lambda
     适配；反馈文本语义归本层。
     """
     return validate_pair(src, zh).feedback()

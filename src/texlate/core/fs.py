@@ -63,10 +63,15 @@ def safe_is_dir(path: Path) -> bool:
     return _safe_pred(path, Path.is_dir)
 
 
+_DRIVE_PREFIX_RX: Final = re.compile(r"^[A-Za-z]:")
+
+
 def safe_rel(name: str) -> PurePosixPath | None:
-    """``name`` → ``PurePosixPath``; 空名/绝对路径/``..`` 段/NUL → ``None``。"""
+    """``name`` → ``PurePosixPath``; 空名/绝对路径/反斜杠/盘符/``..`` 段/NUL → ``None``。"""
+    if not name or "\x00" in name or "\\" in name or _DRIVE_PREFIX_RX.match(name):
+        return None
     rel = PurePosixPath(name)
-    if not name or rel.is_absolute() or ".." in rel.parts or "\x00" in name:
+    if rel.is_absolute() or ".." in rel.parts:
         return None
     return rel
 
@@ -170,14 +175,9 @@ def bounded_zip_read(
     return blob
 
 
-_DRIVE_PREFIX_RX: Final = re.compile(r"^[A-Za-z]:")
-
-
 def _safe_tar_rel(raw_name: str) -> PurePosixPath | None:
-    """校验 tar 成员相对路径：拒绝反斜杠、盘符、NUL、绝对路径、``..`` 穿越。"""
+    """校验 tar 成员相对路径：剥前导 ``./`` 后委托 ``safe_rel``。"""
     if not raw_name or "\x00" in raw_name or "\\" in raw_name:
-        return None
-    if _DRIVE_PREFIX_RX.match(raw_name):
         return None
     cleaned = raw_name
     while cleaned.startswith("./"):

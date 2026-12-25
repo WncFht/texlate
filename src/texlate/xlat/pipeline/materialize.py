@@ -106,12 +106,19 @@ class _XlatMaterialize:
         # 同实例二次 run 换了文档 → 术语块变了，prompt memo 必须失效重渲染
         self._prompts.clear()
 
-    def _seg_key(self, c: ChunkIn) -> str:
+    @property
+    def doc_glossary(self) -> dict[str, str]:
+        """当前文档物化后的术语表只读视图（公开访问面）。"""
+        return self._doc_glossary
+
+    def seg_key(self, c: ChunkIn) -> str:
         """段级缓存键：source + role + masked 快照（占位符布局变则 key 变）。"""
         ph_types = [
             placeholders.ph_type(p) for p in placeholders.ANY_PH_RX.findall(c.content)
         ]
         return segment_key(c.content, c.kind, masked_snapshot=repr(ph_types))
+
+    _seg_key = seg_key
 
     def _cache_store(self, c: ChunkIn, zh: str) -> None:
         """段级缓存写入；过不了否决网的译文不入缓存——防毒化续跑。
@@ -121,7 +128,7 @@ class _XlatMaterialize:
         """
         if self.cache is None or has_veto(c.content, zh):
             return
-        self.cache[self._seg_key(c)] = zh
+        self.cache[self.seg_key(c)] = zh
 
     def _cache_hit(self, c: ChunkIn, batch_id: str) -> ChunkResult | None:
         """缓存命中解析 → ok 结果；命中旧毒条目则清除并返回 None（落回重翻自愈）。
@@ -131,7 +138,7 @@ class _XlatMaterialize:
         """
         if self.cache is None:
             return None
-        key = self._seg_key(c)
+        key = self.seg_key(c)
         if key not in self.cache:
             return None
         zh = self.cache[key]
