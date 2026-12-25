@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
 from texlate.compile.engine.xelatex import XelatexEngine
@@ -105,12 +105,12 @@ def route_project(
     )
 
 
-def engine_for(name: str, **kwargs: object) -> Engine:
+def engine_for(name: str, **kwargs: Any) -> Engine:  # noqa: ANN401 -- 透传引擎构造旋钮
     """按引擎名构造实例；未知引擎名直接抛 ``ValueError``。"""
     if name == "hjfy-pdflatex":
-        return HjfyPdflatexEngine(**kwargs)  # type: ignore[arg-type]
+        return HjfyPdflatexEngine(**kwargs)
     if name == "xelatex":
-        return XelatexEngine(**kwargs)  # type: ignore[arg-type]
+        return XelatexEngine(**kwargs)
     valid = [e for e in ENGINE_NAMES if e != "auto"]
     msg = f"unsupported engine: {name!r} (expected one of {valid})"
     raise ValueError(msg)

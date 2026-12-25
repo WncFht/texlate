@@ -83,7 +83,7 @@ def rewrite_tree(
             continue
         edits: list[tuple[int, int, str]] = []
         for m in matches:
-            new = repl(m) if callable(repl) else m.expand(repl)
+            new = m.expand(repl) if isinstance(repl, str) else repl(m)
             orig = t[m.start() : m.end()]
             if new != orig:
                 edits.append((m.start(), m.end(), new))

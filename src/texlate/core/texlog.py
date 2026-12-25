@@ -692,7 +692,9 @@ class ParsedLog:
         ]
         for cls, bucket in ws.hits.items():
             hits.extend({"kind": cls, **h} for h in bucket)
-        hits.sort(key=lambda h: int(h["log_line"]))  # type: ignore[arg-type]
+        hits.sort(
+            key=lambda h: v if isinstance(v := h["log_line"], int) else 0
+        )
         return {
             "n_errors": self.n_errors,
             "log_missing": self.log_missing,

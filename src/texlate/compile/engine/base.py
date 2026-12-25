@@ -561,7 +561,11 @@ class _TeXLiveBase(_TeXLivePkgMixin):
             if (sig := _rc_to_signal(rc, res.sandbox_mode)) is not None:
                 res.killed_signal = sig
             res.seconds += sec
-            res.timed_out = res.timed_out or to  # type: ignore[assignment]
+            if isinstance(to, str):
+                res.sentry_reason = res.sentry_reason or to
+                res.timed_out = True
+            elif to:
+                res.timed_out = True
             res.passes = p
             outputs.append(out_s)
             hint = _RERUN_HINT_RX.search(out_s) is not None

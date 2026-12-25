@@ -21,7 +21,7 @@ import logging
 import re
 import threading
 import unicodedata
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from texlate.latex.reconstruct.mark import SEQ_MARK_BASE, SEQ_MARK_TAG
 
@@ -54,10 +54,14 @@ def _bdc_seq(args: list[object]) -> int:
     if len(args) < _BDC_ARGC or str(args[0]) != _SEQ_MARK_NAME:
         return -1
     prop = args[1]
-    d = prop.get_object() if hasattr(prop, "get_object") else prop
-    mcid = d.get("/MCID") if hasattr(d, "get") else None
+    get_obj = getattr(prop, "get_object", None)
+    d = get_obj() if callable(get_obj) else prop
+    get_fn = getattr(d, "get", None)
+    mcid = get_fn("/MCID") if callable(get_fn) else None
+    if not isinstance(mcid, (int, str, float)):
+        return -1
     try:
-        seq = int(mcid) - SEQ_MARK_BASE  # type: ignore[arg-type]
+        seq = int(mcid) - SEQ_MARK_BASE
     except (TypeError, ValueError):
         return -1
     return seq if seq >= 0 else -1
@@ -649,7 +653,7 @@ def _install_font_cache_hook() -> None:
                 fcache[key] = call(cls, d)
             return fcache[key]
 
-        Font.from_font_resource = classmethod(_ffr)
+        cast("Any", Font).from_font_resource = classmethod(_ffr)
         _FONT_HOOK_INSTALLED = True
 
 
