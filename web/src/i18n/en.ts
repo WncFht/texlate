@@ -424,6 +424,8 @@ export const t = {
         saved: "Saved",
         saveFailed: "Save failed",
         loadFailed: "Failed to load settings",
+        serverReadonly:
+            "Connected in server mode: backend policy settings are read-only; appearance, reader, and language controls remain editable locally.",
         ignoredWarn: "Backend ignored unrecognized fields: {names}",
         appearance: "Appearance",
         appearanceHint:

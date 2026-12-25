@@ -6,13 +6,14 @@ import { settingsStore } from "../stores/settings";
 import ChannelsPanel from "../components/ChannelsPanel";
 import Segmented from "../components/Segmented";
 import { errText } from "../api/client";
-import { ENGINES, segOptsWithCurrent, TARGET_LANGS } from "../options";
+import {
+    clampConcurrency,
+    ENGINES,
+    segOptsWithCurrent,
+    TARGET_LANGS,
+} from "../options";
 import { t, langChoice, setLang, type LangChoice } from "../i18n";
 import { PAPER_LABEL, PAPER_THEME_IDS } from "../theme/palette";
-
-/** 并发夹取 1..16——与 Home 任务选项（home/options.ts）同一口径 */
-const clampConcurrency = (v: number) =>
-    Math.max(1, Math.min(16, Math.floor(v)));
 
 export default function Settings() {
     const [targetLang, setTargetLang] = createSignal("zh-CN");
@@ -68,8 +69,8 @@ export default function Settings() {
     };
 
     const save = async () => {
-        // Enter 隐式提交不走 disabled 按钮——saving 门防重入
-        if (saving()) return;
+        // Enter 隐式提交不走 disabled 按钮——saving/serverMode 门防重入
+        if (saving() || settingsStore.serverMode()) return;
         setSaving(true);
         setMsg("");
         const patch: Record<string, unknown> = {
@@ -120,6 +121,11 @@ export default function Settings() {
                     void save();
                 }}
             >
+                <Show when={settingsStore.serverMode()}>
+                    <p class="settings-readonly" role="status">
+                        {t.settings.serverReadonly}
+                    </p>
+                </Show>
                 <Show when={loadErr()}>
                     <p class="form-error" role="alert">
                         {t.settings.loadFailed}{" "}
@@ -143,66 +149,81 @@ export default function Settings() {
                         )}
                     </p>
                 </Show>
-                <div class="settings-field">
-                    <span>{t.settings.targetLang}</span>
-                    <Segmented
-                        options={segOptsWithCurrent(TARGET_LANGS, targetLang())}
-                        value={targetLang()}
-                        onChange={setTargetLang}
-                        ariaLabel={t.settings.targetLang}
-                    />
-                </div>
-                <div class="settings-field">
-                    <span>{t.settings.engine}</span>
-                    <Segmented
-                        options={segOptsWithCurrent(ENGINES, engine(), (en) =>
-                            en === "auto" ? t.home.engineAuto : en,
-                        )}
-                        value={engine()}
-                        onChange={setEngine}
-                        ariaLabel={t.settings.engine}
-                    />
-                </div>
-                <label>
-                    <span>
-                        {t.settings.concurrency}
-                        <em class="muted">{t.settings.concurrencyHint}</em>
-                    </span>
-                    <input
-                        type="number"
-                        name="concurrency"
-                        min={1}
-                        max={16}
-                        value={concurrency()}
-                        onInput={(e) => setConcurrency(e.currentTarget.value)}
-                    />
-                </label>
-                <div class="settings-field">
-                    <span>
-                        {t.settings.contextGuidance}
-                        <em class="muted">{t.settings.contextGuidanceHint}</em>
-                    </span>
-                    <Segmented
-                        options={[
-                            { value: "on", label: t.home.optOn },
-                            { value: "off", label: t.home.optOff },
-                        ]}
-                        value={guidance()}
-                        onChange={setGuidance}
-                        ariaLabel={t.settings.contextGuidance}
-                    />
-                </div>
-                <label>
-                    <span>
-                        {t.settings.glossary}
-                        <em class="muted">{t.settings.glossaryHint}</em>
-                    </span>
-                    <textarea
-                        rows={6}
-                        value={glossary()}
-                        onInput={(e) => setGlossary(e.currentTarget.value)}
-                    />
-                </label>
+                <fieldset
+                    class="settings-server-fields"
+                    disabled={settingsStore.serverMode()}
+                >
+                    <div class="settings-field">
+                        <span>{t.settings.targetLang}</span>
+                        <Segmented
+                            options={segOptsWithCurrent(
+                                TARGET_LANGS,
+                                targetLang(),
+                            )}
+                            value={targetLang()}
+                            onChange={setTargetLang}
+                            ariaLabel={t.settings.targetLang}
+                        />
+                    </div>
+                    <div class="settings-field">
+                        <span>{t.settings.engine}</span>
+                        <Segmented
+                            options={segOptsWithCurrent(
+                                ENGINES,
+                                engine(),
+                                (en) =>
+                                    en === "auto" ? t.home.engineAuto : en,
+                            )}
+                            value={engine()}
+                            onChange={setEngine}
+                            ariaLabel={t.settings.engine}
+                        />
+                    </div>
+                    <label>
+                        <span>
+                            {t.settings.concurrency}
+                            <em class="muted">{t.settings.concurrencyHint}</em>
+                        </span>
+                        <input
+                            type="number"
+                            name="concurrency"
+                            min={1}
+                            max={16}
+                            value={concurrency()}
+                            onInput={(e) =>
+                                setConcurrency(e.currentTarget.value)
+                            }
+                        />
+                    </label>
+                    <div class="settings-field">
+                        <span>
+                            {t.settings.contextGuidance}
+                            <em class="muted">
+                                {t.settings.contextGuidanceHint}
+                            </em>
+                        </span>
+                        <Segmented
+                            options={[
+                                { value: "on", label: t.home.optOn },
+                                { value: "off", label: t.home.optOff },
+                            ]}
+                            value={guidance()}
+                            onChange={setGuidance}
+                            ariaLabel={t.settings.contextGuidance}
+                        />
+                    </div>
+                    <label>
+                        <span>
+                            {t.settings.glossary}
+                            <em class="muted">{t.settings.glossaryHint}</em>
+                        </span>
+                        <textarea
+                            rows={6}
+                            value={glossary()}
+                            onInput={(e) => setGlossary(e.currentTarget.value)}
+                        />
+                    </label>
+                </fieldset>
                 {/* 外观=色板即全站主题(ADR-0020 二次追加):纸面+chrome 同源
                     配对,唯一外观轴——不再存在独立的界面亮暗选择 */}
                 <label>
@@ -299,7 +320,7 @@ export default function Settings() {
                     <button
                         type="submit"
                         class="btn-primary"
-                        disabled={saving()}
+                        disabled={saving() || settingsStore.serverMode()}
                     >
                         {saving() ? t.settings.saving : t.settings.save}
                     </button>

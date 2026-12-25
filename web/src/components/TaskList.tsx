@@ -186,7 +186,7 @@ export default function TaskList(props: Props) {
                 : api.retry(task.task_id, {
                       options: engine === null ? {} : { engine },
                   }));
-            taskStore.resetLive(task.task_id);
+            taskStore.resetLive(task.task_id, { pin: false });
             void taskStore.refresh();
         } catch (e) {
             setDelError(errText(e));

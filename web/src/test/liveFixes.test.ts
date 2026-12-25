@@ -119,7 +119,7 @@ describe("M6：SSE 服务端终结 → 探活定去留，不复活", () => {
         await taskStore.refresh();
         expect(openedFor(mocks)).toEqual(["g1", "g2"]);
 
-        handlersOf(mocks, 0).transport?.("closed"); // g1 的 ES readyState=CLOSED
+        handlersOf(mocks, 0).transport?.("closed", "remote"); // g1 的 ES readyState=CLOSED
         await vi.advanceTimersByTimeAsync(0);
         expect(taskStore.task("g1")).toBeUndefined();
         expect(taskStore.live("g1")).toBeUndefined();
@@ -135,7 +135,7 @@ describe("M6：SSE 服务端终结 → 探活定去留，不复活", () => {
         mocks.tasks.mockResolvedValue([snap("a1", "translating", 50)]);
         used.push("a1");
         await taskStore.refresh();
-        handlersOf(mocks, 0).transport?.("closed");
+        handlersOf(mocks, 0).transport?.("closed", "remote");
         await vi.advanceTimersByTimeAsync(0);
         expect(taskStore.live("a1")!.transport).toBe("polling");
         expect(mocks.openTaskEvents).toHaveBeenCalledTimes(1); // 未复活
@@ -150,7 +150,7 @@ describe("M6：SSE 服务端终结 → 探活定去留，不复活", () => {
         used.push("f1");
         await taskStore.refresh();
         mocks.snapshot.mockResolvedValue(snap("f1", "done"));
-        handlersOf(mocks, 0).transport?.("closed");
+        handlersOf(mocks, 0).transport?.("closed", "remote");
         await vi.advanceTimersByTimeAsync(0);
         expect(taskStore.task("f1")!.status).toBe("done");
         mocks.snapshot.mockClear();

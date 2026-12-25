@@ -410,6 +410,8 @@ export const t = {
         saved: "已保存",
         saveFailed: "保存失败",
         loadFailed: "设置加载失败",
+        serverReadonly:
+            "当前连接的是远程服务模式：服务端策略设置只读，外观、阅读器与界面语言仍可在本地调整。",
         ignoredWarn: "后端忽略了以下未识别字段：{names}",
         appearance: "外观",
         appearanceHint: "纸面配色即全局主题——界面与阅读器随纸面配对",

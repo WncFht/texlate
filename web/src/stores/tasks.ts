@@ -28,7 +28,7 @@ import {
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
 import { canonArxivKey } from "../arxidcanon";
-import { currentLang, fmt, t, tPath } from "../i18n";
+import { fmt, t } from "../i18n";
 
 // 门面再导出：live 面类型与传输调参常量是 store 公开面的一部分——
 // 消费方（TaskProgress/tests）从 tasks.ts 单点拿，不追内部文件布局
@@ -168,29 +168,13 @@ function settleLive(taskId: string) {
  * deleted 帧；retry 新轮 resetLive 清 done rearm 后再报一次。
  */
 
-/**
- * i18n 键 t.taskNotify.* 由 misc-frontend lane 合入——合入前经 tPath 安全
- * 取键拿模板/按钮文案，缺席回落拼装串（类型面不报错的运行期兜底）。
- */
-function notifyTpl(): { done?: string; failed?: string; view: string } {
-    return {
-        done: tPath("taskNotify.done") ?? undefined,
-        failed: tPath("taskNotify.failed") ?? undefined,
-        view:
-            tPath("taskNotify.view") ??
-            (currentLang() === "zh" ? "查看" : "View"),
-    };
-}
-
 function notifyDone(task: TaskSnapshot): void {
     // node 测试环境无通知面——store 状态路径不受影响
     if (typeof window === "undefined" || typeof document === "undefined")
         return;
-    const keys = notifyTpl();
     const status = task.status;
     const title = task.title ?? task.arxiv_id ?? task.task_id;
-    const tpl =
-        (isFailed(status) ? keys.failed : keys.done) ?? "{title} · {status}";
+    const tpl = isFailed(status) ? t.taskNotify.failed : t.taskNotify.done;
     const text = fmt(tpl, {
         title,
         status: t.status[status] ?? status,
@@ -213,7 +197,10 @@ function notifyDone(task: TaskSnapshot): void {
             /* 构造被拒（非安全上下文等）——回落 toast */
         }
     }
-    const action = { label: keys.view, href: `#/reader/${task.task_id}` };
+    const action = {
+        label: t.taskNotify.view,
+        href: `#/reader/${task.task_id}`,
+    };
     if (isFailed(status)) toast.err(text, { key, action });
     else toast.ok(text, { key, action });
 }
@@ -490,14 +477,15 @@ export const taskStore = {
     },
 
     /** 本地补丁任务行（retry 后乐观更新；SSE snapshot 随后来覆盖为准）。
-     *  逐字段写——行引用保持（M9）；undefined 值跳过（patch 只带要改的键） */
+     *  在 batch() 内逐字段写——行引用保持（M9）；显式传 undefined 的键清为 undefined */
     patch(taskId: string, p: Partial<TaskSnapshot>) {
         const i = rowIndex(taskId);
         if (i < 0) return;
-        for (const [k, v] of Object.entries(p)) {
-            if (v === undefined) continue;
-            (setState as (...a: unknown[]) => void)("tasks", i, k, v);
-        }
+        batch(() => {
+            for (const [k, v] of Object.entries(p)) {
+                (setState as (...a: unknown[]) => void)("tasks", i, k, v);
+            }
+        });
     },
 
     /** 删除任务：先 DELETE 后端（404 视为已删同样本地移除），再清 SSE/列表/live */
@@ -511,28 +499,33 @@ export const taskStore = {
         tp.rebalance();
     },
 
-    /** retry 复用同一 task_id：清掉上一轮 SSE 痕迹再重新订阅（seq 水位线保留——旧轮重放帧照丢） */
-    resetLive(taskId: string) {
+    /** retry 复用同一 task_id：清掉上一轮 SSE 痕迹再重新订阅（seq 水位线保留——旧轮重放帧照丢）。
+     *  pin 默认 true（Reader 聚焦）；列表行内重试传 { pin: false } 防 SSE pin 槽泄漏。 */
+    resetLive(taskId: string, opts?: { pin?: boolean }) {
+        const pin = opts?.pin ?? true;
         tp.revive(taskId); // 新轮给 SSE 一次复活机会
-        tp.unwant(taskId); // watchHandles 保留——watch() 复用同一句柄
-        setState("live", taskId, freshLive());
-        // merge 语义不清缺席键——上一轮散叶残件显式清：陈旧 live.done
-        // 泄进新轮会让 Reader 拿旧 artifacts、完成通知守卫恒真不再 rearm
-        for (const k of [
-            "stage",
-            "chunk",
-            "done",
-            "error",
-            "fixloop",
-            "logfix",
-        ] as const)
-            (setState as (...a: unknown[]) => void)(
-                "live",
-                taskId,
-                k,
-                undefined,
-            );
-        taskStore.watch(taskId);
+        tp.unwant(taskId);
+        batch(() => {
+            setState("live", taskId, freshLive());
+            // merge 语义不清缺席键——上一轮散叶残件显式清：陈旧 live.done
+            // 泄进新轮会让 Reader 拿旧 artifacts、完成通知守卫恒真不再 rearm
+            for (const k of [
+                "stage",
+                "chunk",
+                "done",
+                "error",
+                "fixloop",
+                "logfix",
+            ] as const)
+                (setState as (...a: unknown[]) => void)(
+                    "live",
+                    taskId,
+                    k,
+                    undefined,
+                );
+        });
+        if (pin) taskStore.watch(taskId);
+        else taskStore.track(taskId);
     },
 
     live(taskId: string): TaskLive | undefined {

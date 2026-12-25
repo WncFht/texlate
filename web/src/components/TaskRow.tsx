@@ -70,7 +70,17 @@ export default function TaskRow(props: {
             <a
                 class="task-row"
                 href={`#/reader/${props.task.task_id}`}
-                onClick={() => props.onOpen(props.task.task_id)}
+                onClick={(e) => {
+                    if (
+                        e.metaKey ||
+                        e.ctrlKey ||
+                        e.shiftKey ||
+                        e.altKey ||
+                        e.button !== 0
+                    )
+                        return;
+                    props.onOpen(props.task.task_id);
+                }}
             >
                 <span class="task-title">
                     {props.task.title ||

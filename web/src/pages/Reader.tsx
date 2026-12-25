@@ -16,6 +16,7 @@ import {
 import {
     api,
     ApiError,
+    apiErrText,
     errText,
     isTerminal,
     REQUEST_TIMEOUT_MS,
@@ -27,6 +28,7 @@ import {
 } from "../api/client";
 import { keptRefs } from "../stores/keptRefs";
 import { taskStore } from "../stores/tasks";
+import { toast } from "../stores/toastStore";
 import { downloadItems } from "../taskFiles";
 import { mergeResultStats } from "../taskStats";
 import ProgressGrid from "../components/ProgressGrid";
@@ -100,27 +102,26 @@ export default function Reader(props: {
     });
     const html = createHtmlFallback({ task, nav: (to) => props.nav(to) });
 
-    // loadReader 一次性闸：readerGone/无 reader 数据的终态任务上，SSE
-    // effect 每次 store 更新都重入——标志位挡住（onRetry 复位后重开）
+    // loadReader 一次性闸 + 卸载闸（防止卸载后在飞 boot() 落地反手 watch(pin:true) 泄漏槽位）
     let readerRequested = false;
+    let alive = true;
+    onCleanup(() => {
+        alive = false;
+    });
 
     // ---------- 数据装载 ----------
 
     const loadReader = async () => {
-        if (readerRequested) return;
+        if (readerRequested || !alive) return;
         readerRequested = true;
         try {
-            // manifest 先行：dual.json 的 sha256 在里面——带 ?version= 的
-            // 内容寻址 URL 可命中浏览器/中间缓存，重复打开不再全量重拉。
-            // manifest 失败则退无版本直拉（no_store 大文件，行为同旧版）
             const m = await api.files(props.taskId).catch(() => null);
+            if (!alive) return;
             setManifest(m);
             const dualSha = m?.artifacts["dual_json"]?.sha256;
             const dualUrl = api.fileUrl(props.taskId, "dual.json", {
                 version: dualSha || undefined,
             });
-            // reader 与 dual.json 无相互依赖——并行省 1 RTT
-            // （dual.json 同时提供 alignment 兜底与 chunks，HTML 视图必需）
             const [r, dj] = await Promise.all([
                 api.reader(props.taskId),
                 fetch(dualUrl, {
@@ -131,6 +132,7 @@ export default function Reader(props: {
                     )
                     .catch(() => null),
             ]);
+            if (!alive) return;
             setInfo(r);
             setDual(dj);
             const rd = r.reading;
@@ -141,7 +143,6 @@ export default function Reader(props: {
                 if (rd.active) setActive(rd.active);
                 if (typeof rd.swapped === "boolean") setSwapped(rd.swapped);
             }
-            // 窄屏（≤640px）无已存偏好 → 默认单栏译文（U14；分栏在手机上不可读）
             if (
                 !rd?.mode &&
                 typeof window.matchMedia === "function" &&
@@ -149,7 +150,7 @@ export default function Reader(props: {
             )
                 setMode("translated");
         } catch (e) {
-            // 终态任务无 reader 数据 → reader 404 属预期，交给结果/产物面板；其余仍 fatal
+            if (!alive) return;
             const s = task()?.status;
             if (
                 e instanceof ApiError &&
@@ -167,6 +168,7 @@ export default function Reader(props: {
     const boot = async () => {
         try {
             const snap = await api.snapshot(props.taskId);
+            if (!alive) return;
             setTask(snap);
             if (isTerminal(snap.status)) {
                 await loadReader();
@@ -174,8 +176,13 @@ export default function Reader(props: {
                 taskStore.watch(props.taskId);
             }
         } catch (e) {
+            if (!alive) return;
             setFatal(errText(e));
         }
+    };
+
+    const cancelCurrent = () => {
+        void api.cancel(props.taskId).catch((e) => toast.err(apiErrText(e)));
     };
 
     /** fatal 死路页重试：清闸重走装载（U7） */
@@ -438,7 +445,7 @@ export default function Reader(props: {
                     task={task()}
                     live={live()}
                     title={title()}
-                    onCancel={() => void api.cancel(props.taskId)}
+                    onCancel={cancelCurrent}
                     onBack={() => props.nav("#/")}
                 />
             </Show>
@@ -471,7 +478,7 @@ export default function Reader(props: {
                     swapped={swapped()}
                     onSwap={() => setSwapped((v) => !v)}
                     onRetry={() => void retry.run()}
-                    onCancel={() => void api.cancel(props.taskId)}
+                    onCancel={cancelCurrent}
                     onBack={() => props.nav("#/")}
                     onDocTitle={(side, ti) =>
                         setDocTitles((m) => ({ ...m, [side]: ti }))
