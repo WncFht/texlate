@@ -1,7 +1,7 @@
 /**
  * progress.ts — per-item progress plumbing between flow.ts and the UI.
  *
- * Live progress renders into the item-pane task list (taskpane.ts) — the
+ * Live progress renders into the item-pane task list (taskPane.ts) — the
  * floating ProgressWindow is `dependent=yes` and buries under the main
  * window on macOS, so it only survives as a completion toast: `pw` is
  * created lazily on the first terminal line, collect one row per item,
@@ -11,7 +11,7 @@
  * helpers swallow toolkit exceptions and return null/void.
  */
 import { phaseKey } from "./poller";
-import { endTask, openTask, updateTask } from "./taskpane";
+import { endTask, openTask, updateTask } from "./taskPane";
 import { t } from "../utils/locale";
 import type { FlowResult, TaskSnapshot } from "../contracts";
 import type { ProgressWindowHelper } from "zotero-plugin-toolkit";

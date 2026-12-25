@@ -17,7 +17,7 @@ import { pollTask } from "./poller";
 import { fieldText } from "../utils/misc";
 
 /**
- * selftest.ts — e2e chain verification for dev-verify (RDP eval). Same modules
+ * selfTest.ts — e2e chain verification for dev-verify (RDP eval). Same modules
  * as production; per-step attributable evidence in SelftestResult. NEVER throws.
  *
  * The module ships in the production xpi by design — dev-verify validates the

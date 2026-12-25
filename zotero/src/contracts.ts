@@ -88,8 +88,8 @@ export class ApiError extends Error {
     let payload: Record<string, unknown> | undefined;
     try {
       const j = JSON.parse(body) as Record<string, unknown>;
-      code = String(j.code ?? j.error ?? code);
-      detail = String(j.detail ?? j.message ?? body);
+      if (j.code != null) code = String(j.code);
+      if (j.detail != null) detail = String(j.detail);
       payload = j;
     } catch {
       /* body wasn't JSON — keep raw */

@@ -1,9 +1,9 @@
 import { initLocale } from "./utils/locale";
 import { registerMenus, unregisterMenus } from "./modules/menu";
 import { initPrefsPane, registerPrefsPane } from "./modules/prefs";
-import { installSelftest } from "./modules/selftest";
+import { installSelftest } from "./modules/selfTest";
 import { installBootstrap } from "./modules/bootstrap";
-import { registerTaskPane } from "./modules/taskpane";
+import { registerTaskPane } from "./modules/taskPane";
 
 async function onStartup() {
   await Promise.all([

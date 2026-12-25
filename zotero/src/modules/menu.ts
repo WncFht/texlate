@@ -52,8 +52,8 @@ export function registerMenus(): void {
       {
         menuType: "submenu",
         l10nID: `${config.addonRef}-menu`,
-        // 16px SVG + context-fill——随菜单文字色自动适配 hover/暗色，
-        // 位图 favicon 缩到 16px 发糊且暗色不变色（MenuManager 官方约定）。
+        // 16px SVG with context-fill adapts to hover and dark-mode menu text
+        // colors, unlike a downscaled bitmap favicon (MenuManager convention).
         icon: `chrome://${config.addonRef}/content/icons/menu-icon.svg`,
         onShowing: (_event, context) => {
           const state = computeMenuState(selectedItems(context));

@@ -100,14 +100,14 @@ describe("contracts", function () {
       assert.strictEqual(e.payload?.task_id, "t_abc123");
     });
 
-    it("falls back to error/message keys and the http_error default", function () {
-      const e = new ApiError(500, '{"error":"boom","message":"kaput"}');
-      assert.strictEqual(e.code, "boom");
-      assert.strictEqual(e.detail, "kaput");
-
+    it("defaults code to http_error and detail to raw body when omitted", function () {
       const bare = new ApiError(502, "{}");
       assert.strictEqual(bare.code, "http_error");
       assert.strictEqual(bare.detail, "{}");
+
+      const detailOnly = new ApiError(500, '{"detail":"kaput"}');
+      assert.strictEqual(detailOnly.code, "http_error");
+      assert.strictEqual(detailOnly.detail, "kaput");
     });
 
     it("keeps the raw body when it is not JSON", function () {

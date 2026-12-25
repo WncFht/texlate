@@ -14,6 +14,7 @@ import {
   CancelledError,
   NetworkError,
   TimeoutError,
+  URL_KIND,
   type AttachResult,
   type CancelSignal,
   type FileEntry,
@@ -49,7 +50,7 @@ import {
   throwIfAborted,
 } from "../utils/misc";
 
-/** Post-terminal retry window for /api/files visibility (design §二 竞态宽限). */
+/** Post-terminal retry window for /api/files visibility. */
 export const FILES_GRACE_MS = 20000;
 export const FILES_GRACE_INTERVAL_MS = 2000;
 
@@ -93,19 +94,14 @@ export async function awaitFiles(
       artifacts = {};
     }
     throwIfAborted(signal);
-    // Match the FileEntry.url tail like attach.ts rather than spelling the
-    // zh.pdf ↔ zh_pdf db-kind map a second way (server builds the url as
-    // /api/files/{id}/{urlKind}).
-    const hasZh = Object.values(artifacts).some((f) =>
-      f.url.endsWith("/zh.pdf"),
-    );
+    const hasZh = artifacts[URL_KIND["zh.pdf"]] !== undefined;
     const ok = Object.keys(artifacts).length > 0 && (!needZh || hasZh);
     if (ok || Date.now() >= deadline) return artifacts;
     await sleep(FILES_GRACE_INTERVAL_MS, signal);
   }
 }
 
-/** Terminal dispatch (design §二 状态映射). `snap.status` is terminal per pollTask. */
+/** Terminal status dispatch (`snap.status` is guaranteed terminal by pollTask). */
 async function finish(
   line: ItemLine,
   item: Zotero.Item,
@@ -302,7 +298,7 @@ async function run(
       e instanceof ApiError &&
       e.status === 400 &&
       taskId === undefined &&
-      (e.code === "invalid_arxiv_id" || /\binvalid arxiv id\b/i.test(e.detail))
+      e.code === "invalid_arxiv_id"
     )
       return fail(
         line,

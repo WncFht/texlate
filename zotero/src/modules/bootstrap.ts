@@ -318,7 +318,7 @@ export function serverArgs(serverUrl: string, dataDir: string): ServerArgs {
   return { host, port, dataDir };
 }
 
-/** uvx/uv 实参序列：args 前缀 + texlate web + 可选 --data-dir。 */
+/** Build argv for uv/uvx: prefix args + texlate web + optional --data-dir. */
 function texlateArgv(uv: UvCommand, a: ServerArgs): string[] {
   const argv = [
     ...uv.args,
