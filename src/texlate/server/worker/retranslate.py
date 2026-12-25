@@ -82,7 +82,7 @@ class _Retranslate:
         self._loop = asyncio.get_running_loop()
         self._loop_tid = threading.get_ident()
         ctx.main_rel = str(ctx.row.get("main_tex") or "")
-        ctx.engine_name = str(ctx.options().get("engine_resolved") or "tectonic")
+        ctx.engine_name = str(ctx.options().get("engine_resolved") or "hjfy-pdflatex")
 
     async def run_retranslate(self, ctx: TaskCtx, seq: int) -> None:
         """``TaskRunner._retranslate_job`` 派发入口：loop 装配 → job 体 → 线程排空。

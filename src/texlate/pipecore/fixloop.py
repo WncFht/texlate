@@ -24,7 +24,6 @@ from texlate.repair import (
     ENV_FIXLOOP_LLM,
     consume_engine_flags,
     fixloop_cell_parts,
-    ruleset_with_baseline,
     run_fixloop,
 )
 
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.compile.engine import CompRes, Engine
-    from texlate.compile.fixloop.engine import LlmHook
+    from texlate.compile.fixloop import LlmHook
     from texlate.pipecore.state import ReportSink
     from texlate.pipecore.tail import PipeJob
     from texlate.repair import CrossRetry
@@ -86,11 +85,9 @@ def fixloop_round(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
     cell, fix_last = run_fixloop(
         work,
         eng,
-        ruleset=(
-            ruleset_with_baseline(baseline_dir) if baseline_dir is not None else None
-        ),
         engine_name=engine_name,
         main_rel=main_rel,
+        src_dir=baseline_dir,
         llm_hook=llm_hook,
         compile_timeout=compile_timeout,
         should_cancel=should_cancel,
@@ -136,6 +133,9 @@ def fixloop_flags_tail(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
     rep["engine_flags_dropped"] = dropped
     if dropped:
         rep["flags_unapplied"] = True
+    reject_route = cell.get("reject_route") or (
+        "xelatex" if cell.get("fallback_engine") == "xelatex" else None
+    )
     xr, note = consume_engine_flags(
         engine_name=engine_name,
         route_engines=route_engines,
@@ -146,7 +146,7 @@ def fixloop_flags_tail(  # noqa: PLR0913 -- 开关面穿透两臂同一契约
         probe_flags=probe_flags,
         flags=flags,
         dropped=dropped,
-        reject_route=cell.get("reject_route"),
+        reject_route=reject_route,
         expect_cjk=expect_cjk,
         make_engine=make_engine,
         should_cancel=should_cancel,

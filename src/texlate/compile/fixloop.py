@@ -77,8 +77,8 @@ def _log_excerpt(pl: ParsedLog | None, limit: int = 1200) -> str:
     if pl is None:
         return ""
     if pl.first_error is not None:
-        return (pl.first_error.head + "\n" + pl.first_error.ctx)[:limit]
-    return "\n".join(pl.tail_lines[-20:])[:limit]
+        return (pl.first_error.head + "\n" + pl.first_error.ctx_text)[:limit]
+    return "\n".join(pl.tail[-20:])[:limit]
 
 
 def _rule_matches_engine(rule: FixRule, eng: Engine) -> bool:
@@ -264,7 +264,7 @@ def _compile_round(  # noqa: PLR0913 -- 编译回合参数面
     pl = parse_comp_log(res)
     ctx.last_log = pl
     ctx.err_head = pl.first_error.head if pl.first_error else ""
-    ctx.err_ctx = pl.first_error.ctx if pl.first_error else ""
+    ctx.err_ctx = pl.first_error.ctx_text if pl.first_error else ""
     return res, pl
 
 

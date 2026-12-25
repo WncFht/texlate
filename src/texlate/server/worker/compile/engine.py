@@ -71,7 +71,7 @@ class _CompileEngine:
 
     def _engine(self, ctx: TaskCtx) -> Engine:
         """按注入面/默认构造引擎（xelatex 走 best-effort nonstopmode）。"""
-        eng = ctx.engine_name or "tectonic"
+        eng = ctx.engine_name or "hjfy-pdflatex"
         kw: dict[str, Any] = {"halt_on_error": False} if eng == "xelatex" else {}
         return self._new_engine(ctx, eng, **kw)
 

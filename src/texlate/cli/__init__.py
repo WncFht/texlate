@@ -94,7 +94,7 @@ from texlate.cli.thin import (  # noqa: F401
     _thin_submit,
     _thin_wait,
 )
-from texlate.cli.tools import tools_app, tools_install_tectonic
+from texlate.cli.tools import tools_app, tools_install_hjfy
 from texlate.cli.version import version
 from texlate.cli.web import _connect_url, _service_lock, web  # noqa: F401
 from texlate.compile import toolchain
@@ -150,7 +150,7 @@ __all__ = [
     "share_unpack",
     "toolchain",
     "tools_app",
-    "tools_install_tectonic",
+    "tools_install_hjfy",
     "unpack_share",
     "version",
     "web",

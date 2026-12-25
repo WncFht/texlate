@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from texlate.compile.fixops.types import FixActionResult
 from texlate.core.config import (
     ENV_BASE_URL,
     ENV_DIALECT,
@@ -51,8 +52,8 @@ from texlate.core.nets import JSON_FENCE_RX
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
 
-    from texlate.compile.fixloop.engine import LlmHook, LoopCtx
-    from texlate.compile.logparse import ErrReport
+    from texlate.compile.fixops.types import FixContext, LlmHook
+    from texlate.core.texlog import ParsedLog
     from texlate.xlat.pipeline import Translator
 
 __all__ = ["LlmFixer", "Patch", "make_llm_hook"]
@@ -180,15 +181,18 @@ def _drive(coro_fn: Callable[[], Coroutine[Any, Any, str]], wait_s: float) -> st
     return str(box.get("v") or "")
 
 
-def _log_excerpt(rep: ErrReport) -> str:
+def _log_excerpt(pl: ParsedLog) -> str:
     """首错 + ctx + tail 拼 ~4KB 摘要 (tail 偏置：错误细节常在尾部)。"""
-    blob = "\n".join(x for x in (rep.first, rep.ctx, "[log tail]", rep.tail) if x)
+    first = pl.first_error.head if pl.first_error else ""
+    ctx = pl.first_error.ctx_text if pl.first_error else ""
+    tail = pl.tail_text
+    blob = "\n".join(x for x in (first, ctx, "[log tail]", tail) if x)
     if len(blob) > _LOG_BUDGET:
         blob = "…" + blob[-_LOG_BUDGET:]
     return blob
 
 
-def _err_tok_path(ctx: LoopCtx, tok: str) -> Path | None:
+def _err_tok_path(ctx: FixContext, tok: str) -> Path | None:
     """file_stack/popped_files 单 token → 可落盘路径 (工程内优先，系统侧作上下文)。"""
     cand = Path(tok)
     if not cand.is_absolute():
@@ -202,22 +206,16 @@ def _err_tok_path(ctx: LoopCtx, tok: str) -> Path | None:
     return cand if cand.is_file() else None
 
 
-def _resolve_err_file(ctx: LoopCtx, rep: ErrReport) -> Path | None:
-    """file_stack 顶→底找工程内出错文件; 再不中退主文件。
-
-    栈全不命中并入 ``reversed(popped_files)`` 递补——
-    ``File ended while scanning`` 类 runaway 错报位在最近关闭帧
-    (``popped_files[-1]`` = 肇事候选，#78)。帧序单源
-    ``ErrReport.site_frames``。
-    """
-    for tok in rep.site_frames():
+def _resolve_err_file(ctx: FixContext, pl: ParsedLog) -> Path | None:
+    """file_stack 顶→底找工程内出错文件; 再不中退主文件。"""
+    for tok in pl.site_frames():
         t = tok.strip()
         if t and (hit := _err_tok_path(ctx, t)) is not None:
             return hit
     return ctx.main_path()
 
 
-def _fragment(ctx: LoopCtx, f: Path | None, line_no: int | None) -> str:
+def _fragment(ctx: FixContext, f: Path | None, line_no: int | None) -> str:
     """出错文件片段：``l.N`` ±25 行带行号; 无行号取头 80 行。不可读 → 占位。"""
     if f is None:
         return "(no file identified)"
@@ -234,7 +232,7 @@ def _fragment(ctx: LoopCtx, f: Path | None, line_no: int | None) -> str:
     return blob[:_FRAG_BUDGET]
 
 
-def _history(ctx: LoopCtx) -> str:
+def _history(ctx: FixContext) -> str:
     """已尝试动作历史 (round/rule/detail 截断) —— 让模型避开已失败路径。"""
     lines = [
         f"r{a.get('round')} {a.get('rule')}: {str(a.get('detail', ''))[:160]}"
@@ -243,7 +241,7 @@ def _history(ctx: LoopCtx) -> str:
     return "\n".join(lines) or "(none)"
 
 
-def _rel_label(ctx: LoopCtx, f: Path | None) -> str:
+def _rel_label(ctx: FixContext, f: Path | None) -> str:
     """工程内文件给相对路径，工程外给绝对串。"""
     if f is None:
         return "?"
@@ -331,7 +329,9 @@ def _banned(new: str) -> str | None:
     return None
 
 
-def _apply_patches(ctx: LoopCtx, patches: list[Patch]) -> tuple[list[str], list[str]]:
+def _apply_patches(
+    ctx: FixContext, patches: list[Patch]
+) -> tuple[list[str], list[str]]:
     """逐 patch 过路径闸 + 精确一次匹配 → ``ctx.write`` 落盘。"""
     applied: list[str] = []
     rejects: list[str] = []
@@ -441,32 +441,34 @@ class LlmFixer:
             )
             return r.content
 
-    def _prompt(self, ctx: LoopCtx, rep: ErrReport) -> tuple[str, str]:
+    def _prompt(self, ctx: FixContext, pl: ParsedLog) -> tuple[str, str]:
         """装配 (system, user): 类别/payload + log 摘要 + 出错片段 + 历史。"""
-        cat = getattr(ctx, "err_cat", None) or "?"  # 字段挂载前优雅降级
-        pay = getattr(ctx, "err_pay", None) or "(none)"
-        err_file = _resolve_err_file(ctx, rep)
+        cat = ctx.err_cat or "?"
+        pay = ctx.err_pay or "(none)"
+        err_file = _resolve_err_file(ctx, pl)
+        fstack = pl.first_error.stack_before if pl.first_error else ()
+        line_no = pl.first_error.tex_line if pl.first_error else None
         user = "\n\n".join(
             [
                 f"ERROR CATEGORY: {cat}\nPAYLOAD: {pay}",
-                "FIRST ERROR + LOG EXCERPT:\n" + _log_excerpt(rep),
+                "FIRST ERROR + LOG EXCERPT:\n" + _log_excerpt(pl),
                 "FILE STACK AT ERROR: "
-                + (" -> ".join(rep.file_stack) if rep.file_stack else "(empty)"),
+                + (" -> ".join(fstack) if fstack else "(empty)"),
                 f"ERRORING FILE FRAGMENT ({_rel_label(ctx, err_file)}):\n"
-                + _fragment(ctx, err_file, rep.line_no),
+                + _fragment(ctx, err_file, line_no),
                 "TRIED FIXES THIS RUN:\n" + _history(ctx),
                 "Respond with the JSON patch object only.",
             ]
         )
         return _SYSTEM, user
 
-    def __call__(self, ctx: LoopCtx, rep: ErrReport) -> tuple[bool, str]:
-        """LlmHook 入口：``(applied, note)`` —— note 以 ``llm_hook`` 打头供追溯。"""
-        # 全空 rep (precheck 的 dummy) 才不烧 token; warn_* 伪类别轮有 tail
-        # 可喂 —— missing_char 类 escalate 不该被这道闸误杀。
-        if not (rep.first or rep.ctx or rep.tail.strip()):
-            return False, "llm_hook: no error context"
-        system, user = self._prompt(ctx, rep)
+    def __call__(self, ctx: FixContext, pl: ParsedLog) -> FixActionResult:
+        """LlmHook 入口：返回 ``FixActionResult`` —— detail 以 ``llm_hook`` 打头。"""
+        first = pl.first_error.head if pl.first_error else ""
+        ectx = pl.first_error.ctx_text if pl.first_error else ""
+        if not (first or ectx or pl.tail):
+            return FixActionResult(applied=False, detail="llm_hook: no error context")
+        system, user = self._prompt(ctx, pl)
         try:
             with _GATEWAY_SEM:
                 raw = _drive(
@@ -474,14 +476,18 @@ class LlmFixer:
                     self.timeout_s + _ABANDON_GRACE_S,
                 )
         except Exception as e:  # noqa: BLE001  # 调用失败=未修复，主循环继续
-            return False, f"llm_hook: call failed {type(e).__name__}: {e}"
+            return FixActionResult(
+                applied=False, detail=f"llm_hook: call failed {type(e).__name__}: {e}"
+            )
         patches, rejects = _parse_patches(raw, self.max_patches)
         if not patches:
             why = "; ".join(rejects) or "empty patches"
-            return False, f"llm_hook: no usable patch ({why})"
+            return FixActionResult(
+                applied=False, detail=f"llm_hook: no usable patch ({why})"
+            )
         applied, apply_rejects = _apply_patches(ctx, patches)
         rejects += apply_rejects
-        pay = getattr(ctx, "err_pay", None) or getattr(ctx, "err_cat", None) or "?"
+        pay = ctx.err_pay or ctx.err_cat or "?"
         if applied:
             note = (
                 f"llm_hook[{self.model}]({pay}): applied "
@@ -489,10 +495,10 @@ class LlmFixer:
             )
             if rejects:
                 note += f"; dropped: {'; '.join(rejects)}"
-            return True, note
-        return (
-            False,
-            f"llm_hook({pay}): 0/{len(patches)} applied: {'; '.join(rejects)}",
+            return FixActionResult(applied=True, detail=note)
+        return FixActionResult(
+            applied=False,
+            detail=f"llm_hook({pay}): 0/{len(patches)} applied: {'; '.join(rejects)}",
         )
 
 

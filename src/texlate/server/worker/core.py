@@ -9,7 +9,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from texlate.arxiv.unpack import UnpackError
-from texlate.compile.inject import InjectRejectError
+from texlate.compile.engine import InjectRejectError
 from texlate.server.store import (
     ACTIVE_STATUSES,
     Store,

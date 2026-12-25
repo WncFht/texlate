@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.inject import find_main_tex
+from texlate.compile.mainfile import find_main_tex
 from texlate.core.config import ENV_FRONT_MATTER, env_str
 from texlate.latex.api import scan_tex_tree
 from texlate.xlat.pipeline import chunk_to_in

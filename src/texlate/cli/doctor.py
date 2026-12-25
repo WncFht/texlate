@@ -78,24 +78,24 @@ def _doc_python() -> _Check:
 
 
 def _doc_engines() -> list[_Check]:
-    """编译引擎双探：tectonic（``resolve_tool`` 含托管件）+ xelatex（``find_tool``）。
+    """编译引擎双探：hjfy-pdflatex（``resolve_tool`` 含托管件）+ xelatex（``find_tool``）。
 
     与 ``/api/health`` 同探测函数。单缺记 warn（auto 路由还有另一腿）；
     双双缺席升级 fail——``texlate run`` 无引擎可编译。
     """
-    tectonic = toolchain.resolve_tool("tectonic")
+    hjfy = toolchain.resolve_tool("hjfy-pdflatex")
     xelatex = _cli.find_tool("xelatex")
-    none = tectonic is None and xelatex is None
+    none = hjfy is None and xelatex is None
     out: list[_Check] = []
-    if tectonic is not None:
-        kind = "托管件" if tectonic == toolchain.find_managed() else "系统件"
-        ver = _doc_tool_version(tectonic) or "?"
-        out.append(_Check("tectonic", "ok", f"{ver}（{kind} {tectonic}）"))
+    if hjfy is not None:
+        kind = "托管件" if hjfy == toolchain.find_managed("hjfy-pdflatex") else "系统件"
+        ver = _doc_tool_version(hjfy) or "?"
+        out.append(_Check("hjfy-pdflatex", "ok", f"{ver}（{kind} {hjfy}）"))
     else:
-        hint = "缺失——`texlate tools install-tectonic`"
+        hint = "缺失——`texlate tools install-hjfy` 或设 `HJFY_PDFLATEX_BIN`"
         out.append(
             _Check(
-                "tectonic",
+                "hjfy-pdflatex",
                 "fail" if none else "warn",
                 hint + ("" if none else "（xelatex 仍可编译）"),
             )
@@ -105,7 +105,9 @@ def _doc_engines() -> list[_Check]:
         out.append(_Check("xelatex", "ok", f"{ver} @ {xelatex}"))
     else:
         hint = (
-            "不在 PATH——无任何可用编译引擎" if none else "不在 PATH（auto 走 tectonic）"
+            "不在 PATH——无任何可用编译引擎"
+            if none
+            else "不在 PATH（auto 走 hjfy-pdflatex）"
         )
         out.append(_Check("xelatex", "fail" if none else "warn", hint))
     return out
@@ -368,7 +370,7 @@ def _doc_channels() -> _Check:
 def doctor() -> None:
     """环境自检：逐项 ``ok``/``warn``/``fail``/``n/a`` + 一行说明。
 
-    覆盖：python≥3.12、编译引擎（tectonic/xelatex）、CJK 字体
+    覆盖：python≥3.12、编译引擎（hjfy-pdflatex/xelatex）、CJK 字体
     （kpsewhich/fc-list）、pdftotext、BYOK 网关连通、数据目录可写、
     babeldoc、本地服务实况、渠道盘点。任一 ``fail`` → 退出码 1；
     全 ok/warn/n/a → 0。

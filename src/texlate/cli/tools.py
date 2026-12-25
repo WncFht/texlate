@@ -18,21 +18,19 @@ tools_app = typer.Typer(
 app.add_typer(tools_app, name="tools")
 
 
-@tools_app.command("install-tectonic")
-def tools_install_tectonic() -> None:
-    """探测 tectonic（系统件/托管件/缺失）；缺失时下载安装到托管目录。
-
-    走 ``compile.toolchain``：sha256 钉值校验 → 单文件提取 → 原子落位，
-    托管落点 ``<data>/tools/``（``TEXLATE_DATA_DIR`` > ``~/.texlate``）。
-    已可用即报落点退出；``TEXLATE_NO_DOWNLOAD``/CI 默认关自动下载——
-    显式 ``TEXLATE_NO_DOWNLOAD=0`` 可在 CI 强制开。
-    """
-    resolved = toolchain.resolve_tool("tectonic")
+@tools_app.command("install-hjfy")
+def tools_install_hjfy() -> None:
+    """探测 ``hjfy-pdflatex``（env/PATH/托管件/缺失）；缺失时下载安装到托管目录。"""
+    resolved = toolchain.resolve_tool("hjfy-pdflatex")
     if resolved is not None:
-        kind = "托管件" if resolved == toolchain.find_managed() else "系统件"
-        typer.echo(f"tectonic: {kind} {resolved} —— 无需安装")
+        kind = (
+            "托管件"
+            if resolved == toolchain.find_managed("hjfy-pdflatex")
+            else "系统件"
+        )
+        typer.echo(f"hjfy-pdflatex: {kind} {resolved} —— 无需安装")
         return
-    typer.echo("tectonic: 缺失（PATH 与托管目录均未命中）")
+    typer.echo("hjfy-pdflatex: 缺失（HJFY_PDFLATEX_BIN / PATH / 托管目录均未命中）")
     if not toolchain.download_allowed():
         typer.echo(
             "自动下载已关闭（TEXLATE_NO_DOWNLOAD / CI）；"
@@ -41,7 +39,7 @@ def tools_install_tectonic() -> None:
         )
         raise typer.Exit(1)
     try:
-        path = toolchain.install_tectonic()
+        path = toolchain.ensure_hjfy_pdflatex()
     except (
         OSError,
         RuntimeError,
@@ -49,6 +47,8 @@ def tools_install_tectonic() -> None:
         zipfile.BadZipFile,
         httpx.HTTPError,
     ) as e:
-        typer.echo(f"tectonic 安装失败：{e}", err=True)
+        typer.echo(f"hjfy-pdflatex 安装失败：{e}", err=True)
         raise typer.Exit(1) from None
-    typer.echo(f"tectonic: 已安装 {toolchain.TECTONIC_VERSION} → {path}")
+    typer.echo(
+        f"hjfy-pdflatex: 已安装 {toolchain.HJFY_PDFLATEX_SPEC.version} → {path}"
+    )

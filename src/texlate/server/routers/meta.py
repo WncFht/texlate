@@ -43,7 +43,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             "commit": _BUILD_COMMIT,
             "started_at": _STARTED_AT,
             "compilers": {
-                "tectonic": resolve_tool("tectonic") is not None,
+                "hjfy-pdflatex": resolve_tool("hjfy-pdflatex") is not None,
                 "xelatex": find_tool("xelatex") is not None,
                 "babeldoc": (deps.babeldoc or find_tool("babeldoc")) is not None,
             },

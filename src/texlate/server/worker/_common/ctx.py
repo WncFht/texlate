@@ -78,7 +78,7 @@ class TaskCtx:
     # ---- parse 段 ----
     scans: dict[str, ScanResult] = field(default_factory=dict)
     main_rel: str = ""
-    engine_name: str = "tectonic"
+    engine_name: str = "hjfy-pdflatex"
     #: 散文门分流出的 support 文件（.code.tex 机制件/无散文宏件转储）——
     #: 按原文保留不进翻译集，送译即腐蚀（同 e2e._scan_tree 三级分流）；
     #: _stats 审计面消费

@@ -13,7 +13,7 @@ import logging
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from texlate.compile.inject import InjectRejectError, prepare_chinese
+from texlate.compile.engine import InjectRejectError, prepare_build
 from texlate.compile.judge import paired_slot_diff
 from texlate.core.config import ENV_NO_SEQ_MARKS, env_flag
 from texlate.latex.reconstruct import (
@@ -128,7 +128,7 @@ def _resplice_and_diffs(  # noqa: PLR0913 -- 注入面穿透（写盘/diff/锚�
     if touched_main:
         # 首注已过——同文件重注不会再触发 \documentstyle 拒绝
         with suppress(InjectRejectError):
-            prepare_chinese(work, main_rel)
+            prepare_build(work, main_rel, "xelatex")
     return rewritten, diff_map
 
 

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from texlate.compile.engine import engine_for
 from texlate.compile.judge import judge
 from texlate.compile.probe import target_probe
-from texlate.core.texlog import log_text_of
+from texlate.core.texlog import log_text_of, parse_comp_log
 from texlate.pipecore.state import NULL_SINK
 from texlate.repair import merge_flags, run_precheck
 
@@ -117,6 +117,7 @@ def compile_judge(  # noqa: PLR0913 -- 编译开关面穿透（worker should_can
 
 def tail_dict(res: CompRes, v: Verdict) -> dict:
     """CompRes + Verdict → 报告尾段（compile/verdict/status 三键）。"""
+    pl = parse_comp_log(res)
     return {
         "compile": {
             "ok": res.ok,
@@ -126,7 +127,7 @@ def tail_dict(res: CompRes, v: Verdict) -> dict:
             "rc": res.rc,
             "killed_signal": res.killed_signal,
             "pdf_bytes": res.pdf_bytes,
-            "first_error": res.log.first_error,
+            "first_error": pl.first_error.head if pl.first_error else "",
         },
         "verdict": {
             "status": v.status,
