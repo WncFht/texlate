@@ -9,7 +9,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from test_compile_engine_judge import _res
+from conftest import make_comp_res as _res
 
 from texlate.compile.engine import CompRes
 from texlate.compile.judge import count_missing_chars, judge, log_died_mid_doc

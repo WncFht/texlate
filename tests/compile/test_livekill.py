@@ -108,7 +108,7 @@ def test_run_process_livekill_vbox_flood(tmp_path: Path) -> None:
     输出须仍含标记——事后 ``_is_runaway_output``/``runaway_output`` 归因
     靠它命中（``timed_out`` + 标记文本 → ``runaway_output`` 而非 ``timeout``）。
     """
-    from texlate.compile.logparse import (  # noqa: PLC0415  # 与哨件同源
+    from texlate.core.texlog import (  # noqa: PLC0415  # 与哨件同源
         _is_runaway_output,
     )
 

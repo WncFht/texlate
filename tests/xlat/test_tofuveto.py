@@ -14,13 +14,13 @@ from pathlib import Path
 import pytest
 from conftest import judge_mod, make_comp_res
 
-from texlate.compile.inject import prepare_chinese
+from texlate.compile.engine.xelatex import inject_xetex_cjk
 from texlate.compile.judge import judge
 
 
 def _prep(root: Path, name: str = "main.tex") -> dict:
-    """``prepare_chinese`` 定参面——float_sizing/demote_wrap 全关。"""
-    return prepare_chinese(root, name, float_sizing=False, demote_wrap=False)
+    """``inject_xetex_cjk`` 定参面。"""
+    return inject_xetex_cjk(root, name)
 
 
 def test_tofu_veto_partial_to_fail(

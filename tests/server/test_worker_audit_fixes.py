@@ -27,8 +27,7 @@ import texlate.server.worker as worker_mod
 from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.meta import PaperMeta
 from texlate.arxiv.unpack import UnpackError
-from texlate.compile.cjkmap import embed_cjk_mappings
-from texlate.compile.engine import CompRes, LogInfo
+from texlate.compile.engine import CompRes
 from texlate.pipecore import front_matter_of
 from texlate.server.events import EventBus
 from texlate.server.store import Store, StoreError, new_task_id
@@ -420,66 +419,6 @@ class TestUnpackZipClash:
         assert (tmp_path / "a" / "b" / "c.txt").read_bytes() == b"y"
 
 
-class TestIndirectFontDict:
-    """Fix10：``/Font`` 值为 IndirectObject 时不再 AttributeError 静默丢 ToUnicode。"""
-
-    def test_indirect_font_resources(self, tmp_path: Path) -> None:
-        from pypdf import PdfReader, PdfWriter  # noqa: PLC0415
-        from pypdf.generic import (  # noqa: PLC0415
-            ArrayObject,
-            DictionaryObject,
-            NameObject,
-            NumberObject,
-            TextStringObject,
-        )
-
-        w = PdfWriter()
-        w.add_blank_page(width=200, height=200)
-        page = w.pages[0]
-        cid_sys = DictionaryObject(
-            {
-                NameObject("/Registry"): TextStringObject("Adobe"),
-                NameObject("/Ordering"): TextStringObject("GB1"),
-                NameObject("/Supplement"): NumberObject(5),
-            }
-        )
-        cid_font = w._add_object(  # noqa: SLF001
-            DictionaryObject(
-                {
-                    NameObject("/Type"): NameObject("/Font"),
-                    NameObject("/Subtype"): NameObject("/CIDFontType0"),
-                    NameObject("/BaseFont"): NameObject("/FandolSong-Regular"),
-                    NameObject("/CIDSystemInfo"): cid_sys,
-                }
-            )
-        )
-        font = DictionaryObject(
-            {
-                NameObject("/Type"): NameObject("/Font"),
-                NameObject("/Subtype"): NameObject("/Type0"),
-                NameObject("/BaseFont"): NameObject("/Fandol-Regular-Identity-H"),
-                NameObject("/Encoding"): NameObject("/Identity-H"),
-                NameObject("/DescendantFonts"): ArrayObject([cid_font]),
-            }
-        )
-        # 关键差异：/Font 整体作为间接对象挂进 Resources（真实生成器常态）；
-        # /F5 值也走间接引用——两层 deref 都得走
-        f5_ref = w._add_object(font)  # noqa: SLF001
-        fonts_ref = w._add_object(  # noqa: SLF001
-            DictionaryObject({NameObject("/F5"): f5_ref})
-        )
-        page[NameObject("/Resources")] = DictionaryObject(
-            {NameObject("/Font"): fonts_ref}
-        )
-        pdf = tmp_path / "indirect.pdf"
-        with pdf.open("wb") as fh:
-            w.write(fh)
-        w.close()
-        assert embed_cjk_mappings(pdf) == 1
-        got = PdfReader(str(pdf)).pages[0]["/Resources"]["/Font"]["/F5"].get_object()
-        assert "/ToUnicode" in got
-
-
 class TestPostResolveDedup:
     """#74：latest-alias 任务 fetch 定版后按钉版键二次 dedup + re-key。"""
 
@@ -641,7 +580,7 @@ class TestLogattrEofAttribution:
 
     def test_eof_file_recorded(self) -> None:
         """``parse_log_text``：File-ended 错回填最近弹出的文件 token。"""
-        from texlate.validate.logattr import parse_log_text  # noqa: PLC0415
+        from texlate.core.texlog import parse_log_text  # noqa: PLC0415
 
         v = parse_log_text(_EOF_LOG)
         assert v.n_errors == 2  # noqa: PLR2004 -- fixture 形态断言
@@ -652,9 +591,9 @@ class TestLogattrEofAttribution:
 
     def test_attr_eof_remap(self, tmp_path: Path) -> None:
         """``LogAttr.attr_error``：eof_file 改派肇事文件，行号丢弃。"""
+        from texlate.core.texlog import LogErrorRecord as LogError  # noqa: PLC0415
         from texlate.latex.api import parse_file  # noqa: PLC0415
         from texlate.repair import LogAttr, TreeRun  # noqa: PLC0415
-        from texlate.validate.logattr import LogError  # noqa: PLC0415
 
         work = tmp_path / "work"
         (work / "lib").mkdir(parents=True)
@@ -677,11 +616,11 @@ class TestLogattrEofAttribution:
         assert blob_cids, "fixture 应产出 blob chunk"
 
         err = LogError(
-            line_no=7,
+            log_line=7,
             head="./preprint.cls:163: File ended while scanning use of \\pgffor@var@add",
             tex_file="./preprint.cls",
             tex_line=163,
-            file_stack=("./main.tex", "./preprint.cls"),
+            stack_before=("./main.tex", "./preprint.cls"),
             eof_file="./lib/blob.tex",
         )
         fidx, cids = st.attr_error(err)  # type: ignore[misc]
@@ -690,9 +629,9 @@ class TestLogattrEofAttribution:
 
     def test_attr_forward_exclusion(self, tmp_path: Path) -> None:
         """起点越过错误行行尾的块被顺序读取不变量排除（repro-2501 形态）。"""
+        from texlate.core.texlog import LogErrorRecord as LogError  # noqa: PLC0415
         from texlate.latex.api import parse_file  # noqa: PLC0415
         from texlate.repair import LogAttr, TreeRun  # noqa: PLC0415
-        from texlate.validate.logattr import LogError  # noqa: PLC0415
 
         work = tmp_path / "work"
         work.mkdir(parents=True)
@@ -709,7 +648,7 @@ class TestLogattrEofAttribution:
         # preamble 错（l.3 \\definecolor）——首个 chunk 在 \\begin{document} 之后
         got = st.attr_error(
             LogError(
-                line_no=1,
+                log_line=1,
                 head="./main.tex:3: Undefined control sequence.",
                 tex_file="./main.tex",
                 tex_line=3,
@@ -722,7 +661,7 @@ class TestLogattrEofAttribution:
         )
         got2 = st.attr_error(
             LogError(
-                line_no=2,
+                log_line=2,
                 head="./main.tex:5: Undefined control sequence.",
                 tex_file="./main.tex",
                 tex_line=para_line,
@@ -1057,6 +996,7 @@ class TestSpawnPtyFdCleanup:
         import fcntl  # noqa: PLC0415 -- POSIX-only（skipif 已闸 Windows）
         import pty  # noqa: PLC0415
 
+        before = _pty_dev_fds()
         master, slave = pty.openpty()
         monkeypatch.setattr(pty, "openpty", lambda: (master, slave))
 
@@ -1070,7 +1010,7 @@ class TestSpawnPtyFdCleanup:
             proc, feed_fd = await babeldoc_mod._spawn(["/bin/true"])  # noqa: SLF001
             try:
                 pts = await asyncio.to_thread(_pty_dev_fds)
-                assert pts == [], f"pty fd 泄漏（master/slave 未关）: {pts}"
+                assert pts == before, f"pty fd 泄漏（master/slave 未关）: {pts}"
             finally:
                 os.close(feed_fd)  # 测里没有泵——读端手动收
                 await proc.wait()
@@ -1355,7 +1295,6 @@ class TestLogTextOfFallback:
             engine="xelatex",
             ok=False,
             pdf=None,
-            log=LogInfo(),
             log_path=log_path,
             stdout_tail=tail,
         )

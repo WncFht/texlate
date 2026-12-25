@@ -140,8 +140,8 @@ def doctor_env(tmp_path: Path, clean_env: pytest.MonkeyPatch) -> pytest.MonkeyPa
     自己写 channels 并桩 ``httpx.get``。
     """
     clean_env.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
-    clean_env.setattr(toolchain, "resolve_tool", lambda _n: "/fake/tectonic")
-    clean_env.setattr(toolchain, "find_managed", lambda: None)
+    clean_env.setattr(toolchain, "resolve_tool", lambda _n: "/fake/hjfy-pdflatex")
+    clean_env.setattr(toolchain, "find_managed", lambda _n="hjfy-pdflatex": None)
     clean_env.setattr(cli, "find_tool", lambda name: f"/fake/{name}")
 
     clean_env.setattr(
@@ -195,7 +195,7 @@ class TestDoctor:
         st = _statuses(r.stdout)
         assert set(st) == {
             "python",
-            "tectonic",
+            "hjfy-pdflatex",
             "xelatex",
             "cjk-fonts",
             "pdftotext",
@@ -225,11 +225,11 @@ class TestDoctor:
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 1
         st = _statuses(r.stdout)
-        assert st["tectonic"] == "fail"
+        assert st["hjfy-pdflatex"] == "fail"
         assert st["xelatex"] == "fail"
 
     def test_engine_single_missing_warn(self, doctor_env: pytest.MonkeyPatch) -> None:
-        """tectonic 在、xelatex 缺 → warn 不 fail（auto 仍有腿），exit 0。"""
+        """hjfy-pdflatex 在、xelatex 缺 → warn 不 fail（auto 仍有腿），exit 0。"""
         doctor_env.setattr(
             cli,
             "find_tool",
@@ -238,18 +238,24 @@ class TestDoctor:
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
         st = _statuses(r.stdout)
-        assert st["tectonic"] == "ok"
+        assert st["hjfy-pdflatex"] == "ok"
         assert st["xelatex"] == "warn"
         assert "系统件" in r.stdout
         assert "托管件" not in r.stdout
 
     def test_managed_tectonic_label(self, doctor_env: pytest.MonkeyPatch) -> None:
         """resolve 命中托管目录 → detail 标托管件。"""
-        doctor_env.setattr(toolchain, "resolve_tool", lambda _n: "/data/tools/tectonic")
-        doctor_env.setattr(toolchain, "find_managed", lambda: "/data/tools/tectonic")
+        doctor_env.setattr(
+            toolchain, "resolve_tool", lambda _n: "/data/tools/hjfy-pdflatex"
+        )
+        doctor_env.setattr(
+            toolchain,
+            "find_managed",
+            lambda _n="hjfy-pdflatex": "/data/tools/hjfy-pdflatex",
+        )
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
-        assert "托管件 /data/tools/tectonic" in r.stdout
+        assert "托管件 /data/tools/hjfy-pdflatex" in r.stdout
 
     def test_cjk_fonts_na(self, doctor_env: pytest.MonkeyPatch) -> None:
         """kpsewhich/fc-list 双缺 → n/a。"""

@@ -15,7 +15,8 @@ from conftest import MINI_TEX, RecordingEngine
 
 import texlate.repair as repair_mod
 import texlate.server.worker as worker_mod
-from texlate.compile.engine import CompRes, LogInfo
+from texlate.compile.engine import CompRes
+from texlate.core.texlog import parse_log_text
 from texlate.server.store import ERROR_CODES
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ def _prime_terminal_compile(
 ) -> None:
     """终态分派哨兵旁路：splice/compile 产物预置 + 登记，直抵 ``stage_compile`` 终判。"""
     ctx.main_rel = "main.tex"
-    ctx.engine_name = "tectonic"
+    ctx.engine_name = "hjfy-pdflatex"
     ctx.base_dir.mkdir(parents=True, exist_ok=True)
     ctx.zh_dir.mkdir(parents=True, exist_ok=True)
     (ctx.zh_dir / ".splice-done").write_text("", encoding="utf-8")
@@ -47,10 +48,10 @@ def _prime_terminal_compile(
 def _engine_pair() -> tuple[RecordingEngine, RecordingEngine, dict[str, object]]:
     """xelatex/tectonic 双 RecordingEngine + 路由 ``engine_factory`` 的 worker_kw。"""
     xeng = RecordingEngine("xelatex")
-    teng = RecordingEngine("tectonic")
+    teng = RecordingEngine("hjfy-pdflatex")
 
     def factory(name: str, **_kw: object) -> RecordingEngine:
-        return {"xelatex": xeng, "tectonic": teng}[name]
+        return {"xelatex": xeng, "hjfy-pdflatex": teng}[name]
 
     return xeng, teng, {"engine_factory": factory}
 
@@ -66,20 +67,25 @@ def _cross_engine_ctx(
     ctx, worker, _store = mk_ctx(
         tmp_path,
         options={
-            "engine_resolved": "tectonic",
-            "route_engines": ["tectonic", "xelatex"],
+            "engine_resolved": "hjfy-pdflatex",
+            "route_engines": ["hjfy-pdflatex", "xelatex"],
         },
         worker_kw=worker_kw,
     )
     ctx.main_rel = "main.tex"
-    ctx.engine_name = "tectonic"
+    ctx.engine_name = "hjfy-pdflatex"
     work = ctx.root / "build-zh"
     work.mkdir(parents=True)
     ctx.zh_dir.mkdir(parents=True)
     (work / "main.tex").write_text(MINI_TEX, encoding="utf-8")
     (ctx.zh_dir / "main.tex").write_text(MINI_TEX, encoding="utf-8")
     monkeypatch.setattr("texlate.repair.mech.fixloop", lambda *_a, **_kw: cell)
-    first = CompRes(engine="tectonic", ok=True, pdf=None, log=LogInfo(n_errors=2))
+    first = CompRes(
+        engine="hjfy-pdflatex",
+        ok=True,
+        pdf=None,
+        parsed_log=parse_log_text("! e1\n! e2\n"),
+    )
     return ctx, worker, work, first
 
 
@@ -153,7 +159,7 @@ class TestFixloopFix:
         )
         monkeypatch.setattr("texlate.server.worker.seams.engine_for", fake_engine_for)
         res = worker.run_stage(
-            ctx, "run_fixloop", work, RecordingEngine("tectonic"), first
+            ctx, "run_fixloop", work, RecordingEngine("hjfy-pdflatex"), first
         )
         assert {"name": "xelatex", "halt_on_error": False} in built
         assert res.engine == "xelatex"  # 救回 partial/clean > fail → adopted

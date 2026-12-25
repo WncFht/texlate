@@ -225,20 +225,20 @@ def caption_present(pdf: Path, frag: str) -> bool:
 def _engine():
     from texlate.compile.engine import engine_for
 
-    return engine_for("tectonic")
+    return engine_for("hjfy-pdflatex")
 
 
 def _demote(root: Path) -> int | None:
     """lazy-import zh 侧降级手术——函数缺席（fix 未落）返 None 记 skip。"""
     try:
-        from texlate.compile.inject import demote_wrapfloats
+        from texlate.compile.layout import demote_wrapfloats
     except ImportError:
         return None
     return demote_wrapfloats(root)
 
 
 def _find_main(root: Path) -> str:
-    from texlate.compile.inject import find_main_tex
+    from texlate.compile.mainfile import find_main_tex
 
     m = find_main_tex(root)
     return m.relative_to(root).as_posix() if m else "main.tex"

@@ -399,7 +399,7 @@ class TestStoreSemantics:
             {
                 "glossary": "g-x.yaml",
                 "concurrency": 7,
-                "engine": "tectonic",
+                "engine": "hjfy-pdflatex",
                 "target_lang": "zh-TW",
                 "quota_max_tasks": "5",
                 "cors_origins": ["http://a.com", "https://b.com:9"],
@@ -1270,34 +1270,3 @@ class TestMainEntry:
         with pytest.raises(SystemExit) as ei:
             m.main()
         assert ei.value.code == 2  # noqa: PLR2004 -- argparse usage 退出码
-
-
-# ---------------------------------------------------------------- cmap 资源
-
-
-class TestCmapResource:
-    """``compile/cmaps/Adobe-GB1-UCS2`` 注入共享资源的完整性闸。"""
-
-    def test_resource_wellformed(self, tmp_path: Path) -> None:
-        from pypdf import PdfWriter  # noqa: PLC0415
-
-        from texlate.compile import cjkmap  # noqa: PLC0415
-        from texlate.compile.cjkmap import embed_cjk_mappings  # noqa: PLC0415
-
-        path = cjkmap._GB1_UCS2_CMAP  # noqa: SLF001
-        assert path.is_file()
-        blob = path.read_bytes()
-        assert blob.startswith(b"%!PS-Adobe-3.0 Resource-CMap")
-        assert b"%%BeginResource: CMap (Adobe-GB1-UCS2)" in blob
-        assert b"begincmap" in blob
-        assert b"endcmap" in blob
-        assert b"beginbfchar" in blob or b"beginbfrange" in blob
-        assert len(blob) > 200_000  # noqa: PLR2004 -- ~221KB 全量 GB1 映射
-        # 无 CID 字体的 PDF → 0 处注入（不瞎挂 cmap）
-        w = PdfWriter()
-        w.add_blank_page(width=100, height=100)
-        pdf = tmp_path / "blank.pdf"
-        with pdf.open("wb") as fh:
-            w.write(fh)
-        w.close()
-        assert embed_cjk_mappings(pdf) == 0

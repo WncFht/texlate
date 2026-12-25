@@ -18,12 +18,10 @@ from specs._shared import (
     _last_done,
     _xlat_marker,
 )
-from texlate.compile.inject import (
-    InjectRejectError,
-    classify_no_main,
-    find_main_tex,
-    prepare_chinese,
-)
+from texlate.compile.engine import InjectRejectError, prepare_build
+from texlate.compile.mainfile import classify_no_main, find_main_tex
+
+prepare_chinese = prepare_build
 
 # ---------------------------------------------------------------- stage: compile
 

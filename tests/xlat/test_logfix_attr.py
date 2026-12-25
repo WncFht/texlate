@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 from conftest import DOC, scan_doc
 
 from texlate.compile.engine import CompRes
+from texlate.core.texlog import LogErrorRecord as LogError
 from texlate.repair import TreeRun, _attr_localize, err_signature, err_signatures
-from texlate.validate.logattr import LogError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -286,13 +286,15 @@ def test_undef_cs_translation_introduced_attributed(tmp_path: Path) -> None:
 def test_err_signature_keys_undef_cs_on_culprit() -> None:
     r"""undefined_cs 标记键 = ``head|cs``——同 head 异 cs 不互豁免（否则
     en 任一 undefined_cs 会误放 zh 全部译文幻觉 cs）；其余类 culprit 位留空。"""
-    e1 = LogError(line_no=1, head="! Undefined control sequence.", ctx=("l.4 \\badcs",))
+    e1 = LogError(
+        log_line=1, head="! Undefined control sequence.", ctx_after=("l.4 \\badcs",)
+    )
     e2 = LogError(
-        line_no=2, head="! Undefined control sequence.", ctx=("l.4 \\othercs",)
+        log_line=2, head="! Undefined control sequence.", ctx_after=("l.4 \\othercs",)
     )
     assert err_signature(e1) != err_signature(e2)
     assert err_signature(e1).endswith("|\\badcs")
-    e3 = LogError(line_no=3, head="! LaTeX Error: File `x.sty' not found.")
+    e3 = LogError(log_line=3, head="! LaTeX Error: File `x.sty' not found.")
     assert err_signature(e3).endswith("|")
 
 

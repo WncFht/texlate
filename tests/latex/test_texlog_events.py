@@ -10,15 +10,13 @@ r"""texlog 单遍事件流钉点。
 
 from __future__ import annotations
 
-import texlate.compile.logparse as clp
-from texlate.compile.loginfo import parse_log as eng_parse_log
 from texlate.core.texlog import (
     iter_log_events,
     match_error_line,
+    parse_log_text,
     patch_graphic_top,
     update_file_stack,
 )
-from texlate.validate.logattr import _match_error_line, parse_log_text
 
 
 def _oracle(lines: list[str]) -> list[tuple]:
@@ -102,40 +100,25 @@ _LATE_OPEN_LOG = "(./main.tex\n! err (./late.tex\n"
 
 
 def test_stack_snapshot_semantics_pinned() -> None:
-    """错误行自携 ``(`` 开帧：含行快照（logattr/loginfo）vs 排他栈（logparse）。"""
+    """错误行自携 ``(`` 开帧：含行快照（stack_after）vs 排他栈（stack_before）。"""
     v = parse_log_text(_LATE_OPEN_LOG)
     assert v.first_error is not None
-    assert v.first_error.file_stack == ("./main.tex", "./late.tex")
-
-    info = eng_parse_log(_LATE_OPEN_LOG)
-    assert info.file_stack == ["./main.tex", "./late.tex"]
-
-    rep = clp.parse_text(_LATE_OPEN_LOG)
-    assert rep.file_stack == ["./main.tex"]
+    assert v.first_error.stack_after == ("./main.tex", "./late.tex")
+    assert v.first_error.stack_before == ("./main.tex",)
 
 
 def test_logparse_popped_files_runaway() -> None:
-    """runaway 排他口径：首错行前 ``)`` 弹出的真肇事件进 popped_files（#78）。"""
+    """runaway 排他口径：首错行前 ``)`` 弹出的真肇事件进 popped_before 与 eof_file。"""
     log = "(./main.tex\n(./bad.tex\n) pop\n! File ended while scanning use of \\x.\n"
-    rep = clp.parse_text(log)
-    assert rep.file_stack == ["./main.tex"]
-    assert rep.popped_files == ["./bad.tex"]
-
     v = parse_log_text(log)
     assert v.first_error is not None
+    assert v.first_error.stack_before == ("./main.tex",)
+    assert v.first_error.popped_before == ("./bad.tex",)
     assert v.first_error.eof_file == "./bad.tex"
 
 
-def test_logattr_match_error_line_delegate() -> None:
-    """bench ``extract_logfix_fixture`` 钉点标记守恒——``(head, tex_file)``。"""
-    assert _match_error_line("! e") == ("! e", None)
-    assert _match_error_line("./a.tex:9: m") == ("./a.tex:9: m", "./a.tex")
-    assert _match_error_line("x.tex:1: LaTeX Warning: w") is None
-
-
 def test_parse_text_attr_warns_projection() -> None:
-    """归因警告投影并进主遍——工程源进 warnings、系统件降 warnings_sys。"""
-    pats = [{"id": "invalid_utf8", "pattern": "Invalid UTF-8"}]
+    """归因警告投影并进主遍——系统件源降级 sys_hits。"""
     log = (
         "(/usr/share/texmf-dist/tex/latex/old/pkg.sty\n"
         "Invalid UTF-8 byte sequence\n"
@@ -143,6 +126,5 @@ def test_parse_text_attr_warns_projection() -> None:
         "(./main.tex\n"
         "! Undefined control sequence.\n"
     )
-    rep = clp.parse_text(log, pats, project_root=None)
-    assert rep.warnings == []  # texmf 系统件源不驱 warn_*
-    assert rep.warnings_sys == ["invalid_utf8@pkg.sty"]
+    v = parse_log_text(log, project_root=None)
+    assert any("invalid_utf8@pkg.sty" in s for s in v.warnings.sys_hits)

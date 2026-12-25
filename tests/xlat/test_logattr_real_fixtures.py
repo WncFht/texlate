@@ -11,24 +11,16 @@ skip 门。manifest.json 每行即该件的断言面——字段由 extractor �
 
 import json
 import re
-from functools import lru_cache
 from pathlib import Path
 
 import pytest
 
-from texlate.compile.fixloop import Ruleset, load_ruleset
-from texlate.compile.logparse import parse_log as fl_parse_log
-from texlate.validate.logattr import parse_log
+from texlate.compile.taxonomy import classify_parsed_log
+from texlate.core.texlog import parse_log_file as parse_log
 
 LOGS = Path(__file__).resolve().parents[1] / "fixtures" / "logs"
 REPO = Path(__file__).resolve().parents[2]
 _ROWS: list[dict] = json.loads((LOGS / "manifest.json").read_text(encoding="utf-8"))
-
-
-@lru_cache(maxsize=1)
-def _rs() -> Ruleset:
-    """ruleset 首用时加载——收集期不 IO。"""
-    return load_ruleset()
 
 
 @pytest.mark.parametrize("row", _ROWS, ids=[r["file"] for r in _ROWS])
@@ -48,7 +40,7 @@ def test_manifest_row(row: dict) -> None:
         assert root.is_dir(), f"{row['file']}: project_root {pr!r} does not exist"
     v = parse_log(LOGS / row["file"], project_root=root)
     assert not v.log_missing
-    assert v.engine == row["engine"]
+    assert v.engine_banner == row["engine"]
     assert v.n_errors == row["n_errors"]
     assert v.ok == row["ok"]
 
@@ -62,7 +54,7 @@ def test_manifest_row(row: dict) -> None:
         assert fe.tex_file == fe_exp["tex_file"]
         assert fe.tex_line == fe_exp["tex_line"]
         assert fe.eof_file == fe_exp["eof_file"]
-        got_suffix = fe.file_stack[-1] if fe.file_stack else None
+        got_suffix = fe.stack_after[-1] if fe.stack_after else None
         assert got_suffix == fe_exp["stack_suffix"]
 
     w_exp = row["warnings"]
@@ -78,9 +70,7 @@ def test_manifest_row(row: dict) -> None:
     assert (v.tail[-1] if v.tail else None) == row["tail_last"]
 
     fx = row["fixloop"]
-    rep = fl_parse_log(LOGS / row["file"], _rs().warn_patterns)
-    assert rep.n_bang == fx["n_bang"]
-    cat, pay = _rs().taxonomy.classify(rep)
+    cat, pay = classify_parsed_log(v)
     assert (cat, pay) == (fx["category"], fx["payload"])
 
 
@@ -123,7 +113,7 @@ def test_fileline_only_zero_bang() -> None:
 def test_tectonic_engine_none() -> None:
     """tectonic log 无 ``This is`` 标记行——engine=None 不得误判。"""
     for name in ("tectonic-bare-stack.log", "tectonic-citation-warn.log"):
-        assert parse_log(LOGS / name).engine is None
+        assert parse_log(LOGS / name).engine_banner is None
 
 
 def test_manifest_covers_all_fixtures() -> None:

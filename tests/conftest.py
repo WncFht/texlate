@@ -332,10 +332,14 @@ class RecordingEngine:
     """
 
     caps: frozenset[str] = frozenset()
+    family: str = "xetex"
+    mark_style: str = "xdvipdfmx"
 
     def __init__(self, name: str, **kwargs: object) -> None:
         """记构造参数（halt_on_error 等引擎旋钮从此透传）。"""
         self.name = name
+        self.family = "pdftex" if name == "hjfy-pdflatex" else "xetex"
+        self.mark_style = "pdfliteral" if name == "hjfy-pdflatex" else "xdvipdfmx"
         self.ctor_kwargs = kwargs
         self.calls: list[dict[str, object]] = []
         self.produce_pdf = True
@@ -343,6 +347,16 @@ class RecordingEngine:
     def detect(self) -> str:
         """Protocol：返回假二进制路径（非 None = 可用）。"""
         return "/fake/engine"
+
+    def prepare(
+        self,
+        root: Path,  # noqa: ARG002
+        main: str,  # noqa: ARG002
+        *,
+        expect_cjk: bool = True,  # noqa: ARG002
+    ) -> dict[str, object]:
+        """Protocol: noop prepare."""
+        return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
         self,
@@ -362,6 +376,7 @@ class RecordingEngine:
         import asyncio  # noqa: PLC0415
 
         from texlate.compile.engine import CompRes  # noqa: PLC0415
+        from texlate.core.texlog import parse_log_text  # noqa: PLC0415
 
         if should_cancel is not None and should_cancel():
             raise asyncio.CancelledError
@@ -373,9 +388,8 @@ class RecordingEngine:
             pdf.write_bytes(b"%PDF-1.4\n% fake pdf for tests\n")
             pdf_bytes = pdf.stat().st_size
         log = wdir / f"{stem}.log"
-        log.write_text(
-            "This is a fake log\nOutput written on disk.\n", encoding="utf-8"
-        )
+        log_text = "This is a fake log\nOutput written on disk.\n"
+        log.write_text(log_text, encoding="utf-8")
         self.calls.append(
             {
                 "wdir": str(wdir),
@@ -391,6 +405,7 @@ class RecordingEngine:
             pdf=pdf,
             pdf_bytes=pdf_bytes,
             log_path=log,
+            parsed_log=parse_log_text(log_text, project_root=wdir),
             rc=0,
             passes=passes,
             seconds=0.01,
@@ -405,9 +420,9 @@ class RecordingEngine:
         fname: str,  # noqa: ARG002
         *,
         font_related: bool = False,  # noqa: ARG002
-    ) -> bool:
+    ) -> tuple[bool, str | None]:
         """Protocol：装不了。"""
-        return False
+        return False, None
 
     def rebuild_fontmaps(self) -> bool:
         """Protocol: noop False."""
@@ -416,17 +431,6 @@ class RecordingEngine:
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
         """Protocol：file→包索引空。"""
         return []
-
-    def parse_log(self, res: CompRes) -> object:
-        """Protocol：log_path 在则真解析，否则退 stdout_tail。"""
-        from texlate.compile.engine import parse_log  # noqa: PLC0415
-
-        text = (
-            res.log_path.read_text(errors="replace")
-            if res.log_path and res.log_path.exists()
-            else res.stdout_tail
-        )
-        return parse_log(text)
 
 
 def failing_engine(name: str, **kw: object) -> RecordingEngine:
@@ -457,7 +461,7 @@ def make_comp_res(
     钉 ``/nonexistent.pdf`` + 1024（fuzz/misschar 臂只读 log，不碰 pdf 路径）。
     """
     from texlate.compile.engine import CompRes  # noqa: PLC0415
-    from texlate.compile.loginfo import parse_log  # noqa: PLC0415
+    from texlate.core.texlog import parse_log_text  # noqa: PLC0415
 
     res = CompRes(engine="xelatex")
     res.ok = not timed_out
@@ -472,7 +476,8 @@ def make_comp_res(
             p.write_bytes(b"%PDF-fake")
             res.pdf = p
             res.pdf_bytes = p.stat().st_size
-    res.log = parse_log(log_text)
+    res.log_text = log_text
+    res.parsed_log = parse_log_text(log_text, project_root=tmp_path)
     return res
 
 

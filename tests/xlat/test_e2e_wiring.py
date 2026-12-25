@@ -75,10 +75,17 @@ class ScriptedEngine:
     def __init__(self, name: str, scripts: list[object]) -> None:
         """``scripts`` 用尽后重复末条。"""
         self.name = name
+        self.family = "pdftex" if name == "hjfy-pdflatex" else "xetex"
+        self.mark_style = "pdfliteral" if name == "hjfy-pdflatex" else "xdvipdfmx"
         self.caps: frozenset[str] = frozenset()
         self.scripts = list(scripts)
         self.calls: list[dict[str, object]] = []
         self.ctor_kwargs: dict[str, object] = {}
+
+    def prepare(
+        self, root: Path, main: str, *, expect_cjk: bool = True  # noqa: ARG002
+    ) -> dict[str, object]:
+        return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名
         self,
@@ -96,7 +103,7 @@ class ScriptedEngine:
     ) -> CompRes:
         """按剧本写 ``<stem>.log``（+可选 pdf）→ CompRes。"""
         from texlate.compile.engine import CompRes  # noqa: PLC0415
-        from texlate.compile.loginfo import parse_log  # noqa: PLC0415
+        from texlate.core.texlog import parse_log_text  # noqa: PLC0415
 
         i = min(len(self.calls), len(self.scripts) - 1)
         spec = self.scripts[i]
@@ -119,22 +126,27 @@ class ScriptedEngine:
             pdf=pdf,
             pdf_bytes=pdf_bytes,
             log_path=log,
-            log=parse_log(log_text),
+            parsed_log=parse_log_text(log_text, project_root=wdir),
             log_text=log_text,
             rc=0,
             passes=passes,
             seconds=0.01,
         )
 
-    def probe_file(self, fname: str, *, cwd: Path | None = None) -> None:
+    def probe_file(self, fname: str, *, cwd: Path | None = None) -> str | None:
         """全 miss——fixloop scan_install 走 install_file 分支。"""
+        _ = (fname, cwd)
+        return None
 
-    def install_file(self, fname: str, *, font_related: bool = False) -> bool:  # noqa: ARG002
+    def install_file(
+        self, fname: str, *, font_related: bool = False  # noqa: ARG002
+    ) -> tuple[bool, str | None]:
         """装不上——advisories 记账但不阻塞。"""
-        return False
+        return False, None
 
-    def rebuild_fontmaps(self) -> None:
+    def rebuild_fontmaps(self) -> bool:
         """noop."""
+        return False
 
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
         """无索引。"""
@@ -334,7 +346,7 @@ def test_engine_flags_cross_engine_consumed(
 ) -> None:
     """fixloop 产 engine_flags + tectonic 仍挂 → 换 xelatex 重编取优。"""
     work = make_project(tmp_path / "p")
-    engines["tectonic"] = ScriptedEngine("tectonic", [_fail_unattributable])
+    engines["hjfy-pdflatex"] = ScriptedEngine("hjfy-pdflatex", [_fail_unattributable])
     engines["xelatex"] = ScriptedEngine("xelatex", [_clean])
 
     def fake_fixloop(proj, eng, **kw) -> dict:  # noqa: ANN001, ANN003, ARG001
@@ -380,7 +392,7 @@ def test_engine_flags_cross_engine_consumed(
 
 
 @pytest.mark.parametrize(
-    ("engine_opt", "expect_cross"), [("auto", True), ("tectonic", False)]
+    ("engine_opt", "expect_cross"), [("auto", True), ("hjfy-pdflatex", False)]
 )
 def test_route_engines_narrowed_by_explicit_engine(
     tmp_path: Path,
@@ -396,7 +408,7 @@ def test_route_engines_narrowed_by_explicit_engine(
     dropped engine_flags 也不许把显式选型换掉；auto 则保留全量候选。
     """
     work = make_project(tmp_path / "p")
-    engines["tectonic"] = ScriptedEngine("tectonic", [_fail_unattributable])
+    engines["hjfy-pdflatex"] = ScriptedEngine("hjfy-pdflatex", [_fail_unattributable])
     engines["xelatex"] = ScriptedEngine("xelatex", [_clean])
 
     def fake_fixloop(proj, eng, **kw) -> dict:  # noqa: ANN001, ANN003, ARG001
@@ -420,7 +432,7 @@ def test_route_engines_narrowed_by_explicit_engine(
 
 
 @pytest.mark.parametrize(
-    ("engine_opt", "expect_cross"), [("auto", True), ("tectonic", False)]
+    ("engine_opt", "expect_cross"), [("auto", True), ("hjfy-pdflatex", False)]
 )
 def test_reject_route_cross_engine_consumed(
     tmp_path: Path,
@@ -437,7 +449,7 @@ def test_reject_route_cross_engine_consumed(
     adopted。显式 engine= 收窄 route_engines 时臂自熄（尊重显式选型）。
     """
     work = make_project(tmp_path / "p")
-    engines["tectonic"] = ScriptedEngine("tectonic", [_fail_unattributable])
+    engines["hjfy-pdflatex"] = ScriptedEngine("hjfy-pdflatex", [_fail_unattributable])
     engines["xelatex"] = ScriptedEngine("xelatex", [_clean])
 
     def fake_fixloop(proj, eng, **kw) -> dict:  # noqa: ANN001, ANN003, ARG001
@@ -466,7 +478,7 @@ def test_reject_verdict_without_route_no_cross(
 ) -> None:
     """裸 ``reject:*``（无 route 令牌）→ 不触发跨引擎臂，死路标签原样。"""
     work = make_project(tmp_path / "p")
-    engines["tectonic"] = ScriptedEngine("tectonic", [_fail_unattributable])
+    engines["hjfy-pdflatex"] = ScriptedEngine("hjfy-pdflatex", [_fail_unattributable])
     engines["xelatex"] = ScriptedEngine("xelatex", [_clean])
 
     def fake_fixloop(proj, eng, **kw) -> dict:  # noqa: ANN001, ANN003, ARG001
@@ -495,12 +507,9 @@ def test_fixloop_ruleset_receives_presplice_baseline(
     seen: dict[str, str] = {}
 
     def fake_fixloop(proj, eng, **kw) -> dict:  # noqa: ANN001, ANN003, ARG001
-        for rule in kw["ruleset"].rules:
-            act = rule.raw.get("action") or {}
-            if act.get("function") == "restore_support_from_src":
-                base = Path((act.get("params") or {})["baseline_dir"])
-                seen["dir"] = str(base)
-                seen["main"] = (base / "main.tex").read_text(encoding="utf-8")
+        base = Path(kw["src_dir"])
+        seen["dir"] = str(base)
+        seen["main"] = (base / "main.tex").read_text(encoding="utf-8")
         return {"verdict": "unfixable:probe"}
 
     monkeypatch.setattr("texlate.repair.mech.fixloop", fake_fixloop)

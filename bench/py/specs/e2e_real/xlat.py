@@ -25,8 +25,10 @@ from specs._shared import (
     _swap_in,
 )
 from specs._xlat_async import translate_tree_async
-from texlate.compile.inject import classify_no_main, find_main_tex
-from texlate.compile.normalize import normalize_project
+from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.prepare import prepare_common
+
+normalize_project = prepare_common
 from texlate.pipecore import scan_tree as _scan_tree
 from texlate.validate.rules import validate_pair
 from texlate.xlat.pipeline import (

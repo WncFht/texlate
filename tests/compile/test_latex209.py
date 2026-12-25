@@ -6,18 +6,20 @@ from pathlib import Path
 
 import pytest
 
-from texlate.compile.inject import (
+from texlate.compile.engine.xelatex import (
     CTEX_LINE,
     InjectRejectError,
-    inject_cjk,
-    prepare_chinese,
+    inject_xetex_cjk,
 )
+from texlate.compile.engine.xelatex import _inject_cjk_text as inject_cjk
 from texlate.compile.latex209 import (
     COMPAT_SHIM,
     _target_resolvable,
     upgrade_209,
 )
 from texlate.compile.latex209 import main as latex209_main
+
+prepare_chinese = inject_xetex_cjk
 
 
 @pytest.fixture(autouse=True)

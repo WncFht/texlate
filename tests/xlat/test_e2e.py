@@ -189,19 +189,19 @@ def test_pipeline_run_happy(
     assert report["status"] == "clean"
     assert report["main"] == "main.tex"
     assert report["route"]["reject"] is None
-    assert report["route"]["engines"][0] == "tectonic"  # 默认 prefer
+    assert report["route"]["engines"][0] == "hjfy-pdflatex"  # 默认 prefer
     assert report["translate"]["files"] >= 1
     assert report["translate"]["leftover_ph"] == 0
-    assert report["inject"]["status"] == "injected"
+    assert report["inject"]["prepare"]["zh_localization"] == "injected"
     assert report["compile"]["ok"] is True
     assert report["verdict"]["cjk_chars"] == 500  # noqa: PLR2004 -- 钉住的假计数
 
     out = (work / "main.tex").read_text(encoding="utf-8")
     assert MOCK_ZH in out
-    assert "{ctex}" in out  # ctex 注入生效
+    assert "表格目录" in out  # hjfy 轻中文标签注入生效
 
-    eng = fake_engine["tectonic"]  # auto → 路由首选
-    assert eng.ctor_kwargs == {}  # tectonic 无 halt_on_error 旋钮
+    eng = fake_engine["hjfy-pdflatex"]  # auto → 路由首选
+    assert eng.ctor_kwargs == {}
     assert eng.calls[0]["timeout"] == 60.0  # noqa: PLR2004 -- timeout 透传
 
 
@@ -306,7 +306,6 @@ def test_pipeline_run_inject_reject_documentstyle(
     assert report["reject_at"] == "inject"
     assert report["verdict"]["status"] == "partial"
     assert report["verdict"]["reasons"] == ["latex209_ds_at"]
-    assert report["route"]["latex209_suspect"] is True  # route 不拒、只标记
     assert fake_engine == {}  # 拒在编译前——引擎没被构造
 
 
@@ -316,7 +315,7 @@ def test_base_condition(
 ) -> None:
     """base：不动源码编译 + 判定（expect_cjk=False → 无 CJK 检查）。"""
     work = make_project(tmp_path / "p")
-    rec = e2e.base_condition(work, "tectonic", "main.tex", timeout=45.0)
+    rec = e2e.base_condition(work, "hjfy-pdflatex", "main.tex", timeout=45.0)
 
     assert rec["status"] == "clean"
     assert rec["compile"]["ok"] is True

@@ -182,13 +182,17 @@ class TestCompileZhProbe:
         assert eng.calls[0]["flags"] == ["-shell-escape"]
 
     def test_probe_prefer_engine_divergence_logged(self, tmp_path: Path) -> None:
-        """pstricks → prefer_engine=xelatex 与 ctx.engine_name=tectonic 分歧记行。"""
+        """fontspec → prefer_engine=xelatex 与 ctx.engine_name=hjfy-pdflatex 分歧记行。"""
         ctx, worker, store = _ctx(tmp_path, index=TlpdbIndex({}), engine=_ProbeEngine())
-        _zh_tree(ctx, _TEX_PSTRICKS)
+        _zh_tree(
+            ctx,
+            "\\documentclass{article}\n\\usepackage{fontspec}\n"
+            "\\begin{document}x\\end{document}\n",
+        )
         worker._compile_zh(ctx)  # noqa: SLF001
         lines = _lines(worker, ctx, store)
         assert any("prefer_engine=xelatex" in line for line in lines)
-        assert any("不一致" in line and "tectonic" in line for line in lines)
+        assert any("不一致" in line and "hjfy-pdflatex" in line for line in lines)
 
     def test_deps_diff_authoritative(self, tmp_path: Path) -> None:
         """``res.deps`` 权威集在场 → seen/unread/undeclared 聚合行 + missing 复核。"""

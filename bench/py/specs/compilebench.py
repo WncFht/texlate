@@ -393,14 +393,12 @@ def _case_base(ctx, eng: str, main_rel: str | None, route: dict) -> dict:
 def _cb_compile(ctx) -> dict:
     """run_paper 单格化：src 投影 → route/find_main 检测 → （zh 臂
     normalize+inject）→ 产品引擎编译 + judge → case+metrics 全字段。"""
-    from texlate.compile.engine import route_project
-    from texlate.compile.inject import (
-        InjectRejectError,
-        classify_no_main,
-        find_main_tex,
-        prepare_chinese,
-    )
-    from texlate.compile.normalize import normalize_project
+    from texlate.compile.engine import InjectRejectError, prepare_build, route_project
+    from texlate.compile.mainfile import classify_no_main, find_main_tex
+    from texlate.compile.prepare import prepare_common
+
+    prepare_chinese = prepare_build
+    normalize_project = prepare_common
 
     cond = ctx.arm
     eng = ctx.variant.split("@", 1)[0]

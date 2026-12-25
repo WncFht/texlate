@@ -123,16 +123,19 @@ from specs._shared import (
     devin_factory,
 )
 from specs._xlat_async import translate_tree_async
-from texlate.compile.engine import XelatexEngine, route_project
-from texlate.compile.fixloop import Ruleset, fixloop
-from texlate.compile.inject import (
+from texlate.compile.engine import (
     InjectRejectError,
-    classify_no_main,
-    find_main_tex,
-    prepare_chinese,
+    XelatexEngine,
+    prepare_build,
+    route_project,
 )
+from texlate.compile.fixloop import fixloop
+from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.marks import inject_layout_marks
-from texlate.compile.normalize import normalize_project
+from texlate.compile.prepare import prepare_common
+
+prepare_chinese = prepare_build
+normalize_project = prepare_common
 from texlate.e2e import base_condition
 from texlate.pipecore import scan_tree as _scan_tree
 from texlate.validate.rules import validate_pair

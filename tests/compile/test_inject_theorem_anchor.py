@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from texlate.compile.align import extract_landmarks
-from texlate.compile.inject import THEOREM_ANCHOR_SHIM, inject_cjk
+from texlate.compile.layout import THEOREM_ANCHOR_SHIM, inject_shared_preamble
 
 DOC = (
     "\\documentclass{amsart}\n"
@@ -40,15 +40,15 @@ DOC = (
 )
 
 
-def test_shim_injected_both_modes() -> None:
-    """ctex 与 xecjk 两条注入路径都带 shim（锚点分叉是工具链差异，与 CJK 引擎无关）。"""
+def test_shim_injected_both_modes(tmp_path: Path) -> None:
+    """共享版式前导注块包含 theorem 双锚点 shim（全引擎共享）。"""
     tex = "\\documentclass{article}\n\\begin{document}\nx\\end{document}\n"
-    for mode in ("ctex", "xecjk"):
-        out, info = inject_cjk(tex, mode=mode)
-        assert info["status"] == "injected"
-        assert "cmd/@begintheorem/before" in out
-        assert "cmd/@opargbegintheorem/before" in out
-        assert "MakeLinkTarget" in out
+    (tmp_path / "main.tex").write_text(tex, encoding="utf-8")
+    inject_shared_preamble(tmp_path, "main.tex")
+    out = (tmp_path / "main.tex").read_text(encoding="utf-8")
+    assert "cmd/@begintheorem/before" in out
+    assert "cmd/@opargbegintheorem/before" in out
+    assert "MakeLinkTarget" in out
 
 
 def test_shim_no_hardcoded_env_names() -> None:
@@ -65,10 +65,9 @@ def test_shim_emits_twin_dests(tmp_path: Path) -> None:
     旧内核（本机 <2026-06）原生出 `definition.N`，shim 补 `lemma.N`；
     `own` 自有计数器 env 不得出孪生（`own.1` 唯一锚）。
     """
-    out, info = inject_cjk(DOC, mode="ctex")
-    assert info["status"] == "injected"
     main = tmp_path / "main.tex"
-    main.write_text(out, encoding="utf-8")
+    main.write_text(DOC, encoding="utf-8")
+    inject_shared_preamble(tmp_path, "main.tex")
     xelatex = shutil.which("xelatex")
     assert xelatex is not None
     for _ in range(2):

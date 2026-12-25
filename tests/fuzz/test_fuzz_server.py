@@ -476,7 +476,7 @@ class TestCleanTaskOptions:
         assert out == {"keep": 1, "source": "eprint", "auto_glossary": True}
 
     def test_engine_whitelist(self) -> None:
-        for eng in ("auto", "xelatex", "tectonic"):
+        for eng in ("auto", "xelatex", "hjfy-pdflatex"):
             _clean_task_options({"engine": eng})
         for bad in ("weasyprint", "pdflatex", {"e": 1}, ["x"]):
             with pytest.raises(_ApiError, match="engine"):
