@@ -4,7 +4,8 @@ r"""``latex.reconstruct.fix`` — splice 译文侧修正链。
 ``\cs`` 归位 → ``unicode_math_fix`` → ``LATIN_ITEM_RX`` 保险丝（
 ``translation_tokens`` 逐条同序施加）；splice 后 ``cjk_glue_fix`` /
 ``post_display_math_punct_fix`` / ``cjk_mixed_paren_fix`` /
-``cjk_punct_close_guard`` / ``dblbrace_arg_fix`` / ``cjk_macro_space_fix``
+``cjk_punct_close_guard`` / ``dblbrace_arg_fix`` / ``cjk_macro_space_fix`` /
+``cjk_punct_macro_break_fix``
 全局修正；``seg_join`` 接缝守卫平铺/展开两级共用。全部只在有译文时启用
 ——identity 路径保持逐字节。
 """
@@ -690,6 +691,121 @@ def cjk_macro_space_fix(s: str) -> str:
         ):
             dels.append(after)
     return _apply_deletions(s, dels)
+
+
+#: CJK 标点与紧随内联文本宏之间注入的零宽可断胶水（``\relax`` 防止 TeX 继续向前扫描 ``plus``/``minus``）。
+_CJK_PUNCT_BREAK_GLUE = r"\hskip 0pt\relax"
+#: 仅匹配未遮盖 CJK 标点 ``[、；，。：]`` 紧邻内联文本格式化宏（自然排除已插入的 ``\hskip``/``\hspace``/``\allowbreak``，严格幂等）。
+_CJK_PUNCT_MACRO_BREAK_RX = re.compile(
+    r"[、；，。：](?=\\(?:texttt|textbf|textit|emph|url|nolinkurl|path|code|textsf|textsc)(?![a-zA-Z@]))"
+)
+#: 参数会进入标题/目录/PDF 书签等移动参数或 ``\pdfstringdef`` 的宏 → 必选 ``{...}`` 参数个数。
+#: 在其参数内跳过 ``\hskip 0pt\relax`` 注入，避免旧版 hyperref 报 ``Token not allowed in a PDF string``。
+_PDFSTRING_MACRO_BRACES: dict[str, int] = {
+    "part": 1,
+    "chapter": 1,
+    "section": 1,
+    "subsection": 1,
+    "subsubsection": 1,
+    "paragraph": 1,
+    "subparagraph": 1,
+    "title": 1,
+    "author": 1,
+    "shorttitle": 1,
+    "titlerunning": 1,
+    "authorrunning": 1,
+    "markright": 1,
+    "hypersetup": 1,
+    "markboth": 2,
+    "texorpdfstring": 2,
+    "pdfbookmark": 2,
+}
+_PDFSTRING_MACRO_RX = re.compile(
+    r"\\(?P<name>"
+    + "|".join(sorted(_PDFSTRING_MACRO_BRACES, key=len, reverse=True))
+    + r"|pdfstringdef)\*?(?![a-zA-Z@])"
+)
+
+
+def _skip_ws(s: str, pos: int) -> int:
+    """跳过水平空白、回车与换行（用于扫描宏参数之间的间隙）。"""
+    n = len(s)
+    while pos < n and s[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _skip_delimited_seq(masked: str, pos: int, open_ch: str, count: int | None) -> int:
+    """从 ``pos`` 起连续跳过可选 ``[...]``（``count=None``）或最多 ``count`` 个 ``{...}`` 参数。"""
+    n = len(masked)
+    skip_fn = _skip_bracket_arg if open_ch == "[" else _skip_brace_arg
+    done = 0
+    while pos < n and masked[pos] == open_ch and (count is None or done < count):
+        nxt = skip_fn(masked, pos)
+        if nxt is None:
+            return n
+        pos = _skip_ws(masked, nxt)
+        done += 1
+    return pos
+
+
+def _scan_pdfstring_args_end(masked: str, name: str, start: int) -> int | None:
+    """从宏名结尾起扫描可选与必选参数，返回遮盖结束位置（无参数返回 ``None``）。"""
+    n = len(masked)
+    pos = _skip_ws(masked, start)
+    if name == "pdfstringdef" and pos < n and masked[pos] == "\\":
+        pos += 1
+        while pos < n and (masked[pos].isalpha() or masked[pos] == "@"):
+            pos += 1
+        pos = _skip_ws(masked, pos)
+    n_braces = 1 if name == "pdfstringdef" else _PDFSTRING_MACRO_BRACES[name]
+    arg_start = pos
+    pos = _skip_delimited_seq(masked, pos, "[", None)
+    pos = _skip_delimited_seq(masked, pos, "{", n_braces)
+    return min(pos, n) if pos > arg_start else None
+
+
+def _mask_pdfstring_args(masked: str, s: str) -> str:
+    r"""在 ``masked`` 副本上将章节标题/书签/``\texorpdfstring`` 等宏的参数区等长遮盖为 ``\x00``。"""
+    out: list[str] | None = None
+    for m in _PDFSTRING_MACRO_RX.finditer(masked):
+        if masked[m.start() : m.end()] != s[m.start() : m.end()]:
+            continue
+        end = _scan_pdfstring_args_end(masked, m.group("name"), m.end())
+        if end is None:
+            continue
+        if out is None:
+            out = list(masked)
+        out[m.start() : end] = ["\x00"] * (end - m.start())
+    return "".join(out) if out is not None else masked
+
+
+def cjk_punct_macro_break_fix(s: str) -> str:
+    r"""在 CJK 标点 ``[、；，。：]`` 与紧邻 ``\texttt``/``\textbf``/``\emph``/``\url`` 等宏间插入 ``\hskip 0pt\relax``。
+
+    ``hjfy-pdflatex`` 在 ``、；，。：`` 后紧接内联文本宏时不插入可断胶水（即使有
+    ``\allowbreak`` 也可能在长链上严重溢出右页边距）；插入零宽纯胶水
+    ``\hskip 0pt\relax`` 在不断行时零视觉变化，在需要断行时可彻底消除 overfull hbox。
+
+    安全边界：
+    - 使用 ``_mask_tex_and_math`` 跳过注释、verbatim 与行内/显示数学；
+    - 额外跳过章节标题/``\title``/``\author``/``\pdfbookmark``/``\texorpdfstring`` 等
+      PDF 字符串/书签宏参数区；
+    - 仅当标点紧邻目标宏（前面不是 ``\hskip``/``\hspace``/``\allowbreak``）时触发，严格幂等。
+    """
+    if "\\" not in s or not any(ch in s for ch in "、；，。："):
+        return s
+    masked = _mask_pdfstring_args(_mask_tex_and_math(s), s)
+    hits: list[int] = []
+    for m in _CJK_PUNCT_MACRO_BREAK_RX.finditer(masked):
+        pos = m.end()
+        if masked[m.start()] == s[m.start()] and masked[pos] == s[pos]:
+            hits.append(pos)
+    if not hits:
+        return s
+    for pos in reversed(hits):
+        s = s[:pos] + _CJK_PUNCT_BREAK_GLUE + s[pos:]
+    return s
 
 
 #: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上即成更长 cs 名

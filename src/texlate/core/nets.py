@@ -557,6 +557,42 @@ def name_list_prose(s: str) -> bool:
     return _keep_verbatim_run(s)
 
 
+#: 源段顶层 ``\ttfamily`` 等宽代码声明识别（不含行内 ``\texttt``）。
+_TTFAMILY_CS_RX: Final = re.compile(r"\\ttfamily(?![a-zA-Z@])")
+#: 明确源代码语句特征（Python/C/JS 声明或导入语句）——须同时配合代码符号或辅助关键字，
+#: 避免误放普通英文散句。
+_CODE_DECL_RX: Final = re.compile(
+    r"\bfrom\s+[A-Za-z_][\w.]*\s+import\s+[A-Za-z_*]"
+    r"|\bdef\s+[A-Za-z_]\w*\s*\("
+    r"|\bclass\s+[A-Za-z_]\w*\s*[:(]"
+    r"|\bfunction\s+[A-Za-z_$]\w*\s*\("
+    r"|\b(?:const|let|var)\s+[A-Za-z_$]\w*\s*="
+)
+_CODE_HINT_RX: Final = re.compile(
+    r"\b(?:import|return|yield|def|class|async|await|lambda|elif|except|finally)\b"
+)
+_CODE_MIN_HINTS: Final = 2
+
+
+def _is_ttfamily_block(src_nc: str) -> bool:
+    r"""源段是否以顶层 ``\ttfamily`` 等宽声明起首（声明前无散文词）。"""
+    m = _TTFAMILY_CS_RX.search(src_nc)
+    if m is None:
+        return False
+    return not prose_text(src_nc[: m.start()]).strip(" {}[]")
+
+
+def _code_stmt_run(core: str) -> bool:
+    """Verbatim run 是否明确源代码片段（声明/导入句 + 代码符号或语句关键字）。"""
+    decls = list(_CODE_DECL_RX.finditer(core))
+    if not decls:
+        return False
+    if _RESID_EN_TECH_RX.search(core) is not None:
+        return True
+    hints = set(_CODE_HINT_RX.findall(core))
+    return len(hints) >= _CODE_MIN_HINTS
+
+
 def residual_en_net(src: str, zh: str) -> list[str]:
     r"""译文段内残留英文 run 检测（半译/原文回退的出货标记）。
 
@@ -588,7 +624,9 @@ def residual_en_net(src: str, zh: str) -> list[str]:
     """
     if "[[BIB_" in src:
         return []
-    ss = prose_text(mask_comments(src))
+    src_nc = mask_comments(src)
+    is_ttfamily = _is_ttfamily_block(src_nc)
+    ss = prose_text(src_nc)
     sz = prose_text(mask_comments(zh))
     if not CJK_RX.search(sz):
         return []
@@ -601,7 +639,9 @@ def residual_en_net(src: str, zh: str) -> list[str]:
         words = _RESID_EN_WORD_RX.findall(run)
         if _tech_run(core) or _keep_verbatim_run(run):
             continue
-        if core in ss and _ident_list_run(core):
+        if core in ss and (
+            is_ttfamily or _ident_list_run(core) or _code_stmt_run(core)
+        ):
             continue
         if est_tokens(core) >= _RESID_EN_MIN_EST and core in ss:
             hits.append(run)

@@ -16,6 +16,7 @@ from texlate.latex.mouth import Mouth, Tok
 from texlate.latex.reconstruct import (
     cjk_glue_fix,
     cjk_macro_space_fix,
+    cjk_punct_macro_break_fix,
     reconstruct,
     reconstruct_with_spans,
     splice_emit_issues,
@@ -348,3 +349,95 @@ def test_emit_trans_dropped_strips_tie_tilde() -> None:
     zh = "这是一段包含引用\\cite{a}~[[PH_1]]的长译文。\n"
     issues = splice_emit_issues(src, zh, trans, "main.tex")
     assert not any(i.startswith("emit_trans_dropped") for i in issues), issues
+
+
+# ---------------------------------------------------------------- CJK punct + macro break
+
+
+def test_cjk_punct_macro_break_fix_cases_and_safety() -> None:
+    """``cjk_punct_macro_break_fix``：CJK 标点后紧接内联文本宏插 ``\\hskip 0pt\\relax``。"""
+    # 真实论文 2612.11484v1 p50 链
+    chain = (
+        r"\texttt{grafana}（Go/TypeScript）；\texttt{roundcubemail}（PHP）；"
+        r"\texttt{django}（Python）；\texttt{rails}（Ruby）；"
+    )
+    want = (
+        r"\texttt{grafana}（Go/TypeScript）；\hskip 0pt\relax\texttt{roundcubemail}（PHP）；"
+        r"\hskip 0pt\relax\texttt{django}（Python）；\hskip 0pt\relax\texttt{rails}（Ruby）；"
+    )
+    got = cjk_punct_macro_break_fix(chain)
+    assert got == want
+    # 严格幂等
+    assert cjk_punct_macro_break_fix(got) == got
+
+    # 覆盖全部 5 个标点与目标宏族
+    for punc in "、；，。：":
+        for macro in (
+            r"\texttt{a}",
+            r"\textbf{b}",
+            r"\textit{c}",
+            r"\emph{d}",
+            r"\url{https://example.com}",
+            r"\nolinkurl{x/y}",
+            r"\path{a/b}",
+            r"\code{z}",
+            r"\textsf{s}",
+            r"\textsc{k}",
+        ):
+            src = f"甲{punc}{macro}乙"
+            assert cjk_punct_macro_break_fix(src) == f"甲{punc}\\hskip 0pt\\relax{macro}乙"
+
+    # 已有胶水/断行宏、非目标宏、前缀撞名均不动
+    for keep in (
+        r"甲；\hskip 0pt\relax\texttt{a}",
+        r"甲；\hspace{0pt}\texttt{a}",
+        r"甲；\allowbreak\texttt{a}",
+        r"甲；\ref{a}",
+        r"甲；\cite{a}",
+        r"甲；\textttfoo{a}",
+        r"甲； \texttt{a}",
+    ):
+        assert cjk_punct_macro_break_fix(keep) == keep
+
+    # 注释、verbatim、数学、标题/书签/PDF 字符串参数均不动
+    for skip in (
+        r"甲 % ；\texttt{a}",
+        r"\begin{verbatim}甲；\texttt{a}\end{verbatim}",
+        r"$甲；\texttt{a}$",
+        r"\(甲；\texttt{a}\)",
+        r"\[甲；\texttt{a}\]",
+        r"\begin{equation}甲；\texttt{a}\end{equation}",
+        r"\section{测试；\texttt{foo} 标题}",
+        r"\subsection*{测试；\textbf{bar}}",
+        r"\section[短；\texttt{s}]{长；\texttt{l}}",
+        r"\title{题目：\emph{x}}",
+        r"\pdfbookmark[1]{书签；\texttt{b}}{bm:1}",
+        r"\texorpdfstring{甲；\texttt{a}}{甲；a}",
+        r"\pdfstringdef\foo{甲；\texttt{a}}",
+    ):
+        assert cjk_punct_macro_break_fix(skip) == skip
+
+
+def test_cjk_punct_macro_break_fix_emit_symmetric() -> None:
+    """``reconstruct`` 与 ``splice_emit_issues`` 对正文及章节标题均无 ``emit_trans_dropped`` 误报。"""
+    src = (
+        "\\documentclass{article}\n\\begin{document}\n"
+        "\\section{Case \\texttt{foo}}\n"
+        "We test \\texttt{grafana}, \\texttt{roundcubemail}, \\texttt{django}, and \\texttt{rails}.\n"
+        "\\end{document}\n"
+    )
+    scan = parse_tex(src)
+    trans = {}
+    for c in scan.chunks:
+        if "Case" in c.content:
+            trans[c.id] = r"案例；\texttt{foo} 实验"
+        else:
+            trans[c.id] = (
+                r"我们测试：\texttt{grafana}（Go/TypeScript）；\texttt{roundcubemail}（PHP）；"
+                r"\texttt{django}（Python）；\texttt{rails}（Ruby）。"
+            )
+    zh_tex = reconstruct(scan, trans, mark_seq0=0)
+    # 正文注入零宽胶水，章节标题保持干净不注入
+    assert r"；\hskip 0pt\relax\texttt{roundcubemail}" in zh_tex
+    assert r"\section{案例；\texttt{foo} 实验}" in zh_tex
+    assert splice_emit_issues(src, zh_tex, trans, "main.tex") == []

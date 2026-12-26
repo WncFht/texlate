@@ -234,6 +234,94 @@ class TestNet:
         )
         assert residual_en_net(_SRC, zh) == []
 
+    def test_ttfamily_python_code_block_exempt(self) -> None:
+        # 2611.23397v1 chunk 53 实案：\ttfamily 代码块保留英文代码并仅翻译注释
+        src = (
+            r"[[CMD_170]][[CMD_171]]\ttfamily\frenchspacing [[CMD_172]]\\ "
+            r"from datasets import IterableDataset\\ "
+            r"def generate_training_examples():\\ "
+            r"yield {'text': 'hello'}"
+        )
+        zh = (
+            r"[[CMD_170]][[CMD_171]]\ttfamily\frenchspacing [[CMD_172]]\\ "
+            r"from datasets import IterableDataset\\ "
+            r"def generate_training_examples():\\ "
+            r"# 生成训练样本\\ "
+            r"yield {'text': 'hello'}"
+        )
+        assert residual_en_net(src, zh) == []
+
+    def test_ttfamily_with_size_wrapper_exempt(self) -> None:
+        src = (
+            r"{\small\ttfamily "
+            r"from transformers import AutoModelForCausalLM\\ "
+            r"def load_backbone(): return None}"
+        )
+        zh = (
+            r"{\small\ttfamily "
+            r"from transformers import AutoModelForCausalLM\\ "
+            r"# 加载骨干网络\\ "
+            r"def load_backbone(): return None}"
+        )
+        assert residual_en_net(src, zh) == []
+
+    def test_ttfamily_hallucinated_prose_still_hit(self) -> None:
+        # \ttfamily 仅豁免 verbatim 源文回显，译文凭空新增英文散句仍须拦下
+        src = r"[[CMD_1]]\ttfamily def foo(): return 1"
+        zh = (
+            r"[[CMD_1]]\ttfamily def foo(): return 1 "
+            r"# 说明。This extra English sentence was never present in the source block at all."
+        )
+        assert len(residual_en_net(src, zh)) == 1
+
+    def test_inline_texttt_prose_still_hit(self) -> None:
+        # 含行内 \texttt{foo} 的普通散句绝不豁免
+        src = (
+            r"We evaluate \texttt{foo}. The quick brown fox jumps over the lazy dog "
+            r"repeatedly near the barn."
+        )
+        zh = (
+            r"我们评估 \texttt{foo}。The quick brown fox jumps over the lazy dog "
+            r"repeatedly near the barn."
+        )
+        assert len(residual_en_net(src, zh)) == 1
+
+    def test_inline_ttfamily_in_prose_still_hit(self) -> None:
+        # 散文中间局部使用 {\ttfamily foo} 不构成代码块声明，残英仍须拦下
+        src = (
+            r"We use {\ttfamily foo} here. The quick brown fox jumps over the lazy dog "
+            r"repeatedly near the barn."
+        )
+        zh = (
+            r"此处使用 {\ttfamily foo}。The quick brown fox jumps over the lazy dog "
+            r"repeatedly near the barn."
+        )
+        assert len(residual_en_net(src, zh)) == 1
+
+    def test_verbatim_code_stmt_without_ttfamily_exempt(self) -> None:
+        # 无 \ttfamily 时，明确的多语句源代码 verbatim 照抄同样豁免
+        src = (
+            "Consider the snippet: from datasets import IterableDataset "
+            "def generate_training_examples(): yield sample and stop."
+        )
+        zh = (
+            "示例片段：from datasets import IterableDataset "
+            "def generate_training_examples(): yield sample。完成。"
+        )
+        assert residual_en_net(src, zh) == []
+
+    def test_prose_with_code_keywords_still_hit(self) -> None:
+        # 普通散文包含 from/return/yield 等自然英语词仍须拦下
+        src = (
+            "Intro. This method returns from earlier datasets and yields a tighter "
+            "upper bound for all inputs during evaluation."
+        )
+        zh = (
+            "介绍。This method returns from earlier datasets and yields a tighter "
+            "upper bound for all inputs during evaluation."
+        )
+        assert len(residual_en_net(src, zh)) == 1
+
 
 class TestRulesRule:
     def test_residual_en_error(self) -> None:

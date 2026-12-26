@@ -15,6 +15,7 @@ from typing import Final
 from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct.fix import (
+    _CJK_PUNCT_BREAK_GLUE,
     cjk_macro_space_fix,
     cjk_mixed_paren_fix,
     cjk_punct_close_guard,
@@ -89,14 +90,16 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
         issues.append(f"emit_env_unpaired:{rel}:{','.join(new_unpaired[:6])}")
 
     if translations:
-        zh_plain = _WS_TIE_RX.sub("", strip_seq_marks(zh_tex))
+        zh_plain = _WS_TIE_RX.sub(
+            "", strip_seq_marks(zh_tex).replace(_CJK_PUNCT_BREAK_GLUE, "")
+        )
         total = hit = 0
         for t in translations.values():
             # 与 reconstruct 译文侧确定性后处理保持双侧对称归一，避免 post-fix 引发误报
             t_norm = _POST_DMATH_PH_PUNCT_RX.sub(r"\1", unicode_math_fix(t))
             t_norm = cjk_macro_space_fix(
                 dblbrace_arg_fix(cjk_punct_close_guard(cjk_mixed_paren_fix(t_norm)))
-            )
+            ).replace(_CJK_PUNCT_BREAK_GLUE, "")
             for seg in PH_RX.split(t_norm):
                 seg_s = _WS_TIE_RX.sub("", seg)
                 if len(seg_s) < _SEG_HIT_MIN_CHARS:
