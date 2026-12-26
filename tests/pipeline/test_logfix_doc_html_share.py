@@ -57,8 +57,8 @@ class TestLogfix:
         trans = {0: "第一段译文。", 1: "第二段译文。"}
         from texlate.latex.reconstruct import reconstruct  # noqa: PLC0415
 
-        disk = reconstruct(res, trans, mark_seq0=0, mark_style="pdfliteral")
-        spans = chunk_spans(disk, res, trans, mark_seq0=0, mark_style="pdfliteral")
+        disk = reconstruct(res, trans, mark_seq0=0)
+        spans = chunk_spans(disk, res, trans, mark_seq0=0)
         assert spans[0] is not None
         assert spans[1] is not None
         assert "第一段译文。" in disk[spans[0][0] : spans[0][1]]
@@ -76,7 +76,7 @@ class TestLogfix:
         bad_trans = {0: "坏译文 \\badcs{}", 1: "第二段正常译文。"}
         from texlate.latex.reconstruct import reconstruct  # noqa: PLC0415
 
-        disk = reconstruct(res, bad_trans, mark_seq0=0, mark_style="pdfliteral")
+        disk = reconstruct(res, bad_trans, mark_seq0=0)
         main.write_text(disk, encoding="utf-8")
         bad_line = next(
             i + 1 for i, ln in enumerate(disk.splitlines()) if "\\badcs" in ln
@@ -100,7 +100,6 @@ class TestLogfix:
             chunk_ins=chunk_ins,
             pipe=pipe,
             engine_name="hjfy-pdflatex",
-            mark_style="pdfliteral",
         )
         recompiled = CompRes(
             engine="hjfy-pdflatex",
@@ -138,7 +137,9 @@ class TestLogfix:
             engine_name="hjfy-pdflatex",
             engine_family="pdftex",
         )
-        pl = parse_log_text("! Undefined control sequence.\nl.3 \\foo\n", project_root=tmp_path)
+        pl = parse_log_text(
+            "! Undefined control sequence.\nl.3 \\foo\n", project_root=tmp_path
+        )
         fixer = make_llm_hook(
             translator=_JsonMockTranslator(
                 {
@@ -272,7 +273,9 @@ class TestHtmlAndSharePipelines:
             json.dumps(dual_payload, ensure_ascii=False), encoding="utf-8"
         )
         with zipfile.ZipFile(bdir / "zh-src.zip", "w") as zf:
-            zf.writestr("main.tex", "\\documentclass{article}\\begin{document}x\\end{document}")
+            zf.writestr(
+                "main.tex", "\\documentclass{article}\\begin{document}x\\end{document}"
+            )
 
         parts = {
             "arxiv_id": "2401.00001",

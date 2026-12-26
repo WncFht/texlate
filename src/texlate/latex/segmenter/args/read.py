@@ -214,8 +214,8 @@ class _ArgsRead:
                 out.append(_ArgTok.empty(fid, end, s))
                 continue
             if s.kind in ("m", "v"):
-                if x.kind == "lbrace" or (x.kind == "other" and x.text == "["):
-                    hit = self._collect_group(src, x, brace=x.kind == "lbrace")
+                if x.kind == "lbrace":
+                    hit = self._collect_group(src, x, brace=True)
                     if hit is None:
                         # 组 token 已退回；ws 回放（v1 pos 停原位的等价物）
                         self._unread_pulled(src, pulled)
@@ -223,8 +223,12 @@ class _ArgsRead:
                     inner, closer = hit
                     out.append(_ArgTok.group(fid, x, closer, inner, pulled, s))
                     end = closer.pos[2]
-                elif x.kind == "cs" or not allow_single_token:
-                    # 单 token 参数不跨 '\'（BUG1）；禁用即停
+                elif (
+                    x.kind == "cs"
+                    or (x.kind == "other" and x.text == "[")
+                    or not allow_single_token
+                ):
+                    # 必选槽位严格只认 '{'（绝不吞 '['）；单 token 参不跨 '\'，禁用即停
                     self._unread_pulled(src, pulled, x)
                     break
                 else:
@@ -232,12 +236,12 @@ class _ArgsRead:
                     end = x.pos[2]
             elif s.kind == "n":
                 # 裸 cs 名参（``\setlength\parskip{4pt}``）：cs token 直收、
-                # 或 {..}/[..] 组——其余形失配即终止（强制参同 m）
+                # 或 {..} 组（绝不吞 '['）——其余形失配即终止（强制参同 m）
                 if x.kind == "cs":
                     out.append(_ArgTok.single(fid, x, pulled, s))
                     end = x.pos[2]
-                elif x.kind == "lbrace" or (x.kind == "other" and x.text == "["):
-                    hit = self._collect_group(src, x, brace=x.kind == "lbrace")
+                elif x.kind == "lbrace":
+                    hit = self._collect_group(src, x, brace=True)
                     if hit is None:
                         self._unread_pulled(src, pulled)
                         break

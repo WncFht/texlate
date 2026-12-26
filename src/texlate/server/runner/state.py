@@ -18,7 +18,6 @@ from texlate.pipeline.config import (
     row_json,
 )
 from texlate.pipeline.share import (
-    PIPELINE_VERSION,
     cache_scope,
     glossary_content_hash,
     share_manifest,
@@ -29,7 +28,6 @@ from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
 )
-from texlate.xlat.client import normalize_base_url
 from texlate.xlat.glossary import _default_user_path as user_glossary_path
 from texlate.xlat.prompts import PROMPT_VERSION
 from texlate.xlat.state import ChunkRecord, StateStore
@@ -245,8 +243,13 @@ class DBStateBridge:
         self.buffer.append(rec)
 
     def start(self, total_chunks: int) -> None:
-        """翻译启动时持久化总分块数。"""
-        self._store.tasks.update_fields(self._task_id, total_chunks=total_chunks)
+        """翻译启动时持久化总分块数（保留已被 env_judge 拦截的全量基数）。"""
+        total = (
+            max(total_chunks, len(self._rows))
+            if self._rows is not None
+            else total_chunks
+        )
+        self._store.tasks.update_fields(self._task_id, total_chunks=total)
 
     def finish(self) -> None:
         """满足 ``StateStore`` 协议的空收尾钩子。"""
@@ -401,6 +404,10 @@ class NullSegmentCache:
         """空回滚恢复实现。"""
 
 
+#: 段级缓存前缀语义版本——与包版本号 ``__version__`` 和上游 ``base_url`` 完全解耦
+CACHE_SCHEMA_VERSION: Final = "v2"
+
+
 def make_segment_cache(  # noqa: PLR0913
     store: Store,
     *,
@@ -427,8 +434,8 @@ def make_segment_cache(  # noqa: PLR0913
     )
     ag = opt_switch(options, "auto_glossary", lambda: False)
     material = (
-        f"{model}|{PROMPT_VERSION}|{PIPELINE_VERSION}|{target_lang}|"
-        f"{normalize_base_url(secrets.base_url)}|{ghash}|ag={int(ag)}|re={reasoning_effort}"
+        f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|{model}|{target_lang}|"
+        f"{ghash}|ag={int(ag)}|re={reasoning_effort}"
     )
     prefix = hashlib.sha256(material.encode()).hexdigest()[:16]
     if cache_scope() == "per_key":
@@ -443,7 +450,7 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
     state: DBStateBridge,
     cache: SegmentCache | NullSegmentCache,
     status_map: dict[str, str],
-    tokens_est: int,
+    tokens_est: int | None = None,
 ) -> dict[str, int] | None:
     """在单次 SQLite 事务中批量刷入暂存的分块结果与段级缓存写入项。"""
     if not state.buffer:
@@ -470,14 +477,15 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
         )
     n_done = sum(v in DB_TO_PIPE for v in status_map.values())
     n_failed = sum(v in FAILED_DB for v in status_map.values())
-    counts = {
+    counts: dict[str, int] = {
         "total": len(status_map),
         "done": n_done,
         "cached": cache.hits,
         "failed": n_failed,
-        "tokens": tokens_est,
         "progress": translate_progress(n_done, len(status_map)),
     }
+    if tokens_est is not None:
+        counts["tokens"] = tokens_est
     puts = cache.drain()
     try:
         store.flush_chunk_batch(task_id, updates, puts, counts)
@@ -489,6 +497,7 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
 
 
 __all__ = [
+    "CACHE_SCHEMA_VERSION",
     "COMPILE_TIMEOUT",
     "KIND_URL",
     "PROGRESS",

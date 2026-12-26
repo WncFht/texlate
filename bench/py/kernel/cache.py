@@ -30,15 +30,21 @@ miss only on a KeyError (a hit-read after ``in`` is not double-counted).
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import logging
 import os
 import re
+import secrets
 from typing import TYPE_CHECKING
 
 from kernel import fsutil, locks, paths
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "FLUSH_STATUSES",
@@ -71,17 +77,21 @@ def file_key_of(
     glossary=None,
     context: str = "",
 ) -> str:
-    """The 16-hex bucket key — texlate.xlat.state.file_cache_key verbatim."""
-    from texlate.xlat.state import file_cache_key
-
-    return file_cache_key(
-        prompt_version=prompt_version,
-        base_url=base_url,
-        model=model,
-        lang=lang,
-        glossary=glossary,
-        context=context,
+    """计算 16 位十六进制 bench 缓存桶键（按 6 成分稳定哈希）。"""
+    payload = json.dumps(
+        {
+            "version": prompt_version,
+            "base": base_url,
+            "model": model,
+            "language": lang,
+            "glossary": glossary,
+            "context": context,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
     )
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
 def bucket_path(file_key: str) -> Path:
@@ -100,11 +110,33 @@ def _bucket_lock(file_key: str):
     return locks.flock(lp)
 
 
-def _load_bucket(path: Path) -> dict:
-    """load_cache semantics: str→str dict, corrupt -> quarantined."""
-    from texlate.xlat.state import load_cache
-
-    return load_cache(path)
+def _load_bucket(path: Path) -> dict[str, str]:
+    """读取 JSON 缓存桶；损坏文件改名隔离后返回空字典。"""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        bad = path.with_name(f"{path.stem}-invalid-{secrets.token_hex(4)}{path.suffix}")
+        with contextlib.suppress(OSError):
+            path.rename(bad)
+        log.warning(
+            "cache bucket %s corrupted (%s) -> quarantined as %s", path, e, bad.name
+        )
+        return {}
+    if not isinstance(data, dict):
+        bad = path.with_name(f"{path.stem}-invalid-{secrets.token_hex(4)}{path.suffix}")
+        with contextlib.suppress(OSError):
+            path.rename(bad)
+        log.warning(
+            "cache bucket %s not a JSON object -> quarantined as %s", path, bad.name
+        )
+        return {}
+    return {
+        str(k): str(v)
+        for k, v in data.items()
+        if isinstance(k, str) and isinstance(v, str)
+    }
 
 
 class SegCache(dict):

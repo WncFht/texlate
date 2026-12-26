@@ -17,8 +17,13 @@ from texlate.channels import (
 )
 from texlate.channels.validate import validate_model
 from texlate.core.config import opt_switch, translator_mode
-from texlate.pipeline.config import auto_glossary_fn, load_glossary
-from texlate.server._ttlcache import LoopClientPool
+from texlate.pipeline.config import (
+    auto_glossary_fn,
+    drain_usage_meter,
+    load_glossary,
+    merge_usage_meters,
+    new_usage_meter,
+)
 from texlate.server.settings import SettingsStore, server_mode
 from texlate.xlat.client import (
     DEFAULT_MODEL,
@@ -44,40 +49,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FALLBACK_ARM_MAX: Final = 4
-
-
-def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
-    """创建用量累计字典及对应的 ``ChatClient.usage_sink`` 回调。
-
-    ``UsageRecord`` 是 ``TypedDict``（运行时为 ``dict``），按键名直接累加字段。
-    """
-    meter: dict[str, Any] = {
-        "calls": 0,
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "cached_tokens": 0,
-        "latency_s": 0.0,
-    }
-
-    def sink(rec: UsageRecord) -> None:
-        meter["calls"] += 1
-        meter["prompt_tokens"] += int(rec["prompt_tokens"])
-        meter["completion_tokens"] += int(rec["completion_tokens"])
-        meter["cached_tokens"] += int(rec.get("cached_tokens", 0) or 0)
-        meter["latency_s"] += float(rec["latency_s"])
-
-    return meter, sink
-
-
-def merge_usage_meters(dst: dict[str, Any], src: Mapping[str, Any] | None) -> None:
-    """将 ``src`` 中的用量计数就地累加到 ``dst``。"""
-    if not src:
-        return
-    dst["calls"] += int(src.get("calls", 0) or 0)
-    dst["prompt_tokens"] += int(src.get("prompt_tokens", 0) or 0)
-    dst["completion_tokens"] += int(src.get("completion_tokens", 0) or 0)
-    dst["cached_tokens"] += int(src.get("cached_tokens", 0) or 0)
-    dst["latency_s"] += float(src.get("latency_s", 0.0) or 0.0)
 
 
 def translator_clients(tr: object) -> list[ChatClient]:
@@ -143,6 +114,7 @@ class FallbackTranslator:
         self._on_served = on_served
         self.client = getattr(primary, "client", None)
         self.model = primary.model
+        self.auto_glossary_fn = getattr(primary, "auto_glossary_fn", None)
 
     @property
     def clients(self) -> list[object]:
@@ -154,7 +126,11 @@ class FallbackTranslator:
                 out.append(c)
         return out
 
-    async def translate(
+    async def aclose(self) -> None:
+        """安全关闭主路径与全部回退路径持有的 ``ChatClient`` 连接池。"""
+        await aclose_clients([c for c in self.clients if isinstance(c, ChatClient)])
+
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -162,8 +138,9 @@ class FallbackTranslator:
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
     ) -> str:
-        """依次尝试主路径与回退路径，在可重试或跨渠道错误时自动切换。"""
+        """依次尝试主路径与回退路径，透传 ``prompt_cache_key``，在可重试或跨渠道错误时自动切换。"""
         arms = [self._primary, *self._fallbacks]
         for idx, tr in enumerate(arms):
             try:
@@ -173,6 +150,7 @@ class FallbackTranslator:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
                 )
             except ChatError as e:
                 if self._on_error is not None:
@@ -191,108 +169,6 @@ class FallbackTranslator:
                 return out
         msg = "unreachable"
         raise ChatError(msg)  # pragma: no cover
-
-
-class PerCallTranslator:
-    """按事件循环隔离 ``ChatClient`` 连接池的翻译器（供 ``LlmFixer`` 与文档异步翻译使用）。"""
-
-    def __init__(  # noqa: PLR0913
-        self,
-        base_url: str,
-        api_key: str,
-        model: str,
-        sink: Callable[[UsageRecord], None],
-        *,
-        retry_model: str = "",
-        dialect: str = "auto",
-        channel_id: str = "",
-        limits: tuple[tuple[str, int | None], ...] = (),
-        reasoning_effort: str = "",
-        auto_glossary_fn: Callable[[list[str]], Awaitable[dict[str, str]]]
-        | None = None,
-    ) -> None:
-        """配置事件循环级连接池翻译器参数。"""
-        self._base_url = base_url
-        self._api_key = api_key
-        self._model = model
-        self.model = model
-        self._retry_model = retry_model
-        self._dialect = dialect
-        self._channel_id = channel_id
-        self._limits = limits
-        self._reasoning_effort = reasoning_effort
-        self.auto_glossary_fn = auto_glossary_fn
-        self._sink = sink
-        self._pool: LoopClientPool[ChatClient] = LoopClientPool(
-            self._make_client, label="per-call"
-        )
-
-    @property
-    def clients(self) -> list[ChatClient]:
-        """返回当前存活的事件循环级 ``ChatClient`` 列表。"""
-        return self._pool.live()
-
-    def _make_client(self) -> ChatClient:
-        return ChatClient(
-            self._base_url,
-            self._api_key,
-            usage_sink=self._sink,
-            dialect=self._dialect,
-        )
-
-    async def aclose(self) -> None:
-        """关闭绑定到当前事件循环的客户端。"""
-        await self._pool.aclose_current()
-
-    async def translate(
-        self,
-        *,
-        system: str,
-        user: str,
-        temperature: float,
-        max_tokens: int,
-        response_format: dict[str, str] | None = None,
-    ) -> str:
-        """通过事件循环级客户端执行翻译，可重试失败时回退至 ``retry_model``。"""
-        client = self._pool.get()
-        primary = GatewayTranslator(
-            client,
-            self._model,
-            channel_id=self._channel_id,
-            limits=self._limits,
-            reasoning_effort=self._reasoning_effort,
-            auto_glossary_fn=self.auto_glossary_fn,
-        )
-        try:
-            return await primary.translate(
-                system=system,
-                user=user,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                response_format=response_format,
-            )
-        except ChatError as e:
-            if not self._retry_model or not e.retryable:
-                raise
-            log.warning(
-                "retry_model: primary %s failed (%s) -> %s",
-                self._model,
-                e,
-                self._retry_model,
-            )
-        return await GatewayTranslator(
-            client,
-            self._retry_model,
-            channel_id=self._channel_id,
-            limits=self._limits,
-            reasoning_effort=self._reasoning_effort,
-        ).translate(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format=response_format,
-        )
 
 
 def channel_of(
@@ -348,6 +224,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
     gcap: int,
     *,
     channels_store: ChannelStore | None = None,
+    usage_sink: Callable[[UsageRecord], None] | None = None,
 ) -> list[GatewayTranslator]:
     if secrets.source == "header" or server_mode() != "local":
         return []
@@ -399,7 +276,9 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
         key, _src = credential_for(ch)
         if not key and provider_for_url(base_url) != "gateway":
             continue
-        arm_client = ChatClient(base_url, key, dialect=ch.protocol or "auto")
+        arm_client = ChatClient(
+            base_url, key, dialect=ch.protocol or "auto", usage_sink=usage_sink
+        )
         arms.append(
             GatewayTranslator(
                 arm_client,
@@ -410,43 +289,6 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
             )
         )
     return arms
-
-
-def ephemeral_auto_glossary_fn(
-    run_ctx: RunContext,
-    options: Mapping[str, Any],
-    *,
-    sink: Callable[[UsageRecord], None],
-    model: str,
-    reasoning_effort: str = "",
-) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
-    """为 ``PerCallTranslator`` 构造按需创建临时客户端的自动术语抽取回调。"""
-    if not opt_switch(options, "auto_glossary", lambda: False):
-        return None
-    base_url = run_ctx.secrets.base_url
-    api_key = run_ctx.secrets.api_key
-    dialect = run_ctx.secrets.dialect
-    memo = run_ctx.memo
-
-    async def _fn(texts: list[str]) -> dict[str, str]:
-        from texlate.xlat.autogloss import extract_terms  # noqa: PLC0415
-
-        if "autogloss_terms" not in memo:
-            async with ChatClient(
-                base_url,
-                api_key,
-                usage_sink=sink,
-                dialect=dialect,
-            ) as tmp_client:
-                memo["autogloss_terms"] = await extract_terms(
-                    texts,
-                    tmp_client,
-                    model=model,
-                    reasoning_effort=reasoning_effort,
-                )
-        return memo["autogloss_terms"]
-
-    return _fn
 
 
 def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
@@ -494,33 +336,30 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
     limits = _scope_limits(ch, ch_entry, model, gcap)
     effort = ch_entry.reasoning_effort if ch_entry is not None else ""
 
-    if sink is not None:
-        return PerCallTranslator(
-            secrets.base_url,
-            secrets.api_key,
+    client = ChatClient(
+        secrets.base_url,
+        secrets.api_key,
+        dialect=secrets.dialect,
+        usage_sink=sink,
+    )
+    ag_fn = (
+        auto_glossary_fn(
+            client,
             model,
-            sink,
-            retry_model=retry_model,
-            dialect=secrets.dialect,
-            channel_id=cid,
-            limits=limits,
+            run_ctx.memo,
+            "autogloss_terms",
             reasoning_effort=effort,
-            auto_glossary_fn=ephemeral_auto_glossary_fn(
-                run_ctx,
-                options,
-                sink=sink,
-                model=model,
-                reasoning_effort=effort,
-            ),
         )
-
-    client = ChatClient(secrets.base_url, secrets.api_key, dialect=secrets.dialect)
+        if opt_switch(options, "auto_glossary", lambda: False)
+        else None
+    )
     primary = GatewayTranslator(
         client,
         model,
         channel_id=cid,
         limits=limits,
         reasoning_effort=effort,
+        auto_glossary_fn=ag_fn,
     )
     arms: list[GatewayTranslator] = []
     if retry:
@@ -549,6 +388,7 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
                 exclude={model, retry_model},
                 gcap=gcap,
                 channels_store=channels_store,
+                usage_sink=sink,
             )
         )
 
@@ -623,11 +463,10 @@ def make_auto_glossary_fn(
 __all__ = [
     "FALLBACK_ARM_MAX",
     "FallbackTranslator",
-    "PerCallTranslator",
     "aclose_clients",
     "aclose_translator",
     "channel_of",
-    "ephemeral_auto_glossary_fn",
+    "drain_usage_meter",
     "load_task_glossary",
     "make_auto_glossary_fn",
     "merge_usage_meters",

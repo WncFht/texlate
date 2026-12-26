@@ -113,6 +113,20 @@ class CacheRepo(_Repo):
                 (key, translation, model, lang, now, now),
             )
 
+    def flush_puts(self, cache_puts: list[tuple[str, str, str, str]]) -> None:
+        """在独立事务中提交一批段缓存写入（供 resid_sweep/logfix/retranslate 阶段落盘）。"""
+        if not cache_puts:
+            return
+        conn = self.conn
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            self.cache_put_batch(cache_puts)
+            self._flush_cache_hits()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
     def _flush_cache_hits(self) -> None:
         """挂起命中记账 executemany——不 commit，骑调用方事务。"""
         if not self._hits:

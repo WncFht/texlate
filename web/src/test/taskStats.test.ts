@@ -69,4 +69,38 @@ describe("mergeResultStats（done.stats 优先 + counters/usage 兜底）", () =
             latency: undefined,
         });
     });
+
+    it("usage 扩展字段透传：cache_hit_rate / reasoning / truncated / cache_write / by_stage", () => {
+        const r = mergeResultStats(undefined, undefined, {
+            calls: 10,
+            prompt_tokens: 1000,
+            completion_tokens: 400,
+            cached_tokens: 517,
+            cache_write_tokens: 120,
+            reasoning_tokens: 250,
+            truncated_calls: 2,
+            cache_hit_rate: 0.517,
+            by_stage: {
+                translate: {
+                    calls: 8,
+                    prompt_tokens: 800,
+                    completion_tokens: 300,
+                    cached_tokens: 450,
+                    cache_write_tokens: 120,
+                    reasoning_tokens: 200,
+                    truncated_calls: 1,
+                    latency_s: 12.5,
+                },
+            },
+            latency_s: 15.2,
+        });
+        expect(r).toMatchObject({
+            calls: 10,
+            cacheHitRate: 0.517,
+            cacheWrite: 120,
+            reasoning: 250,
+            truncated: 2,
+        });
+        expect(r?.byStage?.translate?.calls).toBe(8);
+    });
 });

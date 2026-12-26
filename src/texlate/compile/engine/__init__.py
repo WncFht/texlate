@@ -6,7 +6,6 @@ from texlate.compile.engine.base import (
     ADAPTIVE_PASS_CAP,
     DEFAULT_TIMEOUT,
     MAX_PASSES,
-    AnchorStyle,
     CompRes,
     Engine,
     EngineFamily,
@@ -14,6 +13,7 @@ from texlate.compile.engine.base import (
     driver_fatal_of,
 )
 from texlate.compile.engine.hjfy import (
+    HJFY_CJK_DEFAULT_LANG,
     HJFY_CJK_DEFAULT_SCALE,
     HJFY_ZH_LOCALIZATION,
     HjfyPdflatexEngine,
@@ -50,6 +50,7 @@ __all__ = [
     "CTEX_LINE",
     "DEFAULT_TIMEOUT",
     "ENGINE_NAMES",
+    "HJFY_CJK_DEFAULT_LANG",
     "HJFY_CJK_DEFAULT_SCALE",
     "HJFY_ZH_LOCALIZATION",
     "MAX_PASSES",
@@ -58,7 +59,6 @@ __all__ = [
     "UNICODE_ENGINE_PKG_RX",
     "XECJK_BLOCK",
     "XETEX_EARLY_DEFS",
-    "AnchorStyle",
     "CompRes",
     "Engine",
     "EngineFamily",

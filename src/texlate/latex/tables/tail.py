@@ -256,6 +256,9 @@ BOX_TAIL_NAMES = {"hbox", "vbox", "vtop", "vcenter"}
 TRANSPARENT_HEAD_SPEC: dict[str, list[ArgSpec]] = {
     "textcolor": [ArgSpec("o"), ArgSpec("m")],
     "colorbox": [ArgSpec("o"), ArgSpec("m")],
+    "fcolorbox": [ArgSpec("o"), ArgSpec("m"), ArgSpec("m")],
+    # \foreignquote*{lang}{text}（csquotes：语言名参保护，正文留主流）
+    "foreignquote": [ArgSpec("s"), ArgSpec("m")],
     # \resizebox*{w}{h}{text}（graphicx，* 变体同形）
     "resizebox": [ArgSpec("s"), ArgSpec("m"), ArgSpec("m")],
     # \scalebox{h}[v]{text}

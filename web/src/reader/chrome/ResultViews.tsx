@@ -171,6 +171,35 @@ export function ResultBody(props: {
                                 <dd class="stat-num">{s().cached}</dd>
                             </div>
                         </Show>
+                        <Show
+                            when={
+                                s().cacheHitRate != null &&
+                                (s().prompt ?? 0) > 0
+                            }
+                        >
+                            <div class="stat">
+                                <dt>{t.reader.statsCacheHitRate}</dt>
+                                <dd class="stat-num">
+                                    {`${((s().cacheHitRate ?? 0) * 100).toFixed(1)}%`}
+                                </dd>
+                            </div>
+                        </Show>
+                        <Show when={(s().reasoning ?? 0) > 0}>
+                            <div class="stat">
+                                <dt>{t.reader.statsReasoning}</dt>
+                                <dd class="stat-num">{s().reasoning}</dd>
+                            </div>
+                        </Show>
+                        <Show when={(s().truncated ?? 0) > 0}>
+                            <div class="stat">
+                                <dt>{t.reader.statsTruncated}</dt>
+                                <dd class="stat-num">
+                                    <span class="fx-badge">
+                                        {s().truncated}
+                                    </span>
+                                </dd>
+                            </div>
+                        </Show>
                         <Show when={s().calls != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsCalls}</dt>

@@ -9,7 +9,6 @@
 from pathlib import Path
 
 from texlate.latex.api import parse_tex, scan_tex_tree
-from texlate.pipeline.config import scan_tree
 
 _MAIN = "\\documentclass{article}\n\\begin{document}\n%CMD%\n\\end{document}\n"
 _PROSE = (
@@ -138,6 +137,8 @@ def test_import_dyn_dir(tmp_path: Path) -> None:
 def test_pipecore_scan_tree_auto_main(tmp_path: Path) -> None:
     """e2e 臂 ``pipecore.scan_tree`` 缺省 ``find_main_tex`` 自检出——
     worker/e2e 闭包口径同源（检出失败即不裁）。"""
+    from texlate.pipeline.config import scan_tree  # noqa: PLC0415
+
     _mk_tree(tmp_path)
     scans, chunks, fault, support = scan_tree(tmp_path)
     scan_files = [f.name for f, _res in scans]

@@ -1,20 +1,10 @@
-r"""批量协议（docs/spec/translate.md + batchmodel-2026-09-18 修订）：全量入批 + K 量化等大装箱 + `[n]` 编号 + `@@` 兜底 + 整批退单翻。
+r"""批量协议：全量入批 + K 量化等大装箱 + ``[n]`` 编号 + ``@@`` 兜底 + 句界切分。
 
-- 分桶：**取消 short/long 分桶，全量入批**——产线 129K chunk 对账：批成员
-  per-placeholder 错率 0.32% vs 单发 8.93%，批质量全面 ≥ 单发；34% 单发
-  chunk 占 89% 请求数纯烧 ~2.9s/发 的固定开销。
-- 装箱：顺序等大填充——``n_req`` 由 ``cap`` 下限与 ``workers`` 并行填充
-  共同决定，>workers 时向上取 workers 整数倍（K 量化，不留半空波次），
-  批目标大小 ``total/n_req``。字符硬顶 12000（实测 [n] 协议 19K/53 条
-  干净解析；12K 字符 ≈ 4.2K 输出 token，8192 max_tokens 留足 reasoning
-  余量），条数软顶 32（只为整批退单翻的爆炸半径兜底，非协议需要）。
-- 协议：请求 `[1] keep: [[X_1]] … | xxx\n[2] yyy`——ph 成员的序号行挂
-  ``keep:`` 名单点名该成员须保真的占位符集合，``|`` 分隔名单与成员正文
-  （夜跑归因：ph 密集成员是梯级重试风暴源，点名是枚举辅助；
-  keep-roster-and-values-truncation-2026-09-29 实证回显零发生）——响应按
-  行首锚定 `[n]` 解析，`@@` 独占行分隔兜底；数量不符/序号越界/解析歧义
-  → `None`，调用方整批退化逐条单翻。
-- 跳过：纯占位符 chunk（`placeholders.is_placeholder_only`）不发请求。
+- 分桶：取消 short/long 分桶，全量入批以削减固定请求开销。
+- 装箱：顺序等大填充 + K 量化波次对齐（``max_chars=12000``、``max_items=32``）。
+- 协议：请求 ``[1] xxx\n[2] yyy``（已移除冗余的 ``keep:`` 名单前缀与回声剥离，
+  省去每批 15%–28% 未命中缓存的用户输入 token）；响应按行首锚定 ``[n]`` 解析，
+  ``@@`` 独占行兜底；解析失败返回 ``None`` 交由上层二分拆批。
 """
 
 from __future__ import annotations
@@ -30,7 +20,6 @@ from .placeholders import (
     PARA_NEWLINE,
     SOFT_NEWLINE,
     encode_newlines,
-    find_all,
 )
 
 if TYPE_CHECKING:
@@ -63,16 +52,6 @@ _ATAT_ONLY_RX = re.compile(r"\s*@@\s*")
 #: `@@` 段的空槽判定：裸 `[n]` 序号桩 = 实质空译——同
 #: export.common.STUB_ONLY_RE 语义（xlat 不反向依赖 export，正则不贵）。
 _STUB_ONLY_RX = re.compile(r"\s*(?:\[\d+\]\s*)+")
-#: 段首 `keep:` 名单回显——协议元数据被镜像回译文首行/段首内联时剥除；
-#: 紧跟只收 ph token 列 + 可选 `|` 分隔符（``keep:`` 撞真实译文开头的
-#: 概率≈0，中文译文不会以纯 ``keep: [[X_n]]`` 序列起头）。
-_KEEP_ECHO_RX = re.compile(
-    r"^keep:(?:[ \t]*\[\[[A-Z][A-Z_]*_?\d*\]\])+[ \t]*\|?[ \t]*\n?"
-)
-#: 名单独占段判定（名单回显后零译文——见 _strip_keep_echo）
-_KEEP_ONLY_RX = re.compile(
-    r"^keep:(?:[ \t]*\[\[[A-Z][A-Z_]*_?\d*\]\])+[ \t]*\|?[ \t]*$"
-)
 #: `@@` 段内的协议序号泄漏闸：非嵌套 `[k]`——`[[k]]` 双括号属占位符族字面、
 #: 不吃内层（`[k]` k∉{1..n} 不可能是序号分隔符，按引用号内容放行，见
 #: parse_batch_response 安全侧裁定）。
@@ -153,60 +132,15 @@ def encode_batch(contents: Sequence[str]) -> str:
     return payload
 
 
-def _keep_prefix(enc: str) -> str:
-    """``[n]`` 序号行内嵌的 ``keep:`` 名单前缀——该成员须保真的占位符集合（首见序）。
-
-    ph-free 成员返回 ``""``——名单只在有占位符可丢时出现，不给纯文本段
-    添协议噪声。裸族 token（``[[SL]]``/``[[NBSP]]`` 等）与类型化
-    ``[[X_n]]`` 同列——点名覆盖八族锻造型丢失的全部案面。行形保持单行：
-    名单与正文同行、``|`` 分隔——``[k]``/``@@`` 等协议形起头的成员编码
-    留在行中永不误锚定（两行式曾把它们拱上行首吃掉整个多重集）。
-    """
-    ids = find_all(enc)
-    return f"keep: {' '.join(ids)} | " if ids else ""
-
-
-def batch_member_overhead(text: str) -> int:
-    """``pack`` 容量口径的 per-member 行开销 = ``[n] `` 编号 + keep 前缀（精确按编码后 token 集）。
-
-    keep 前缀长随成员 ph 密度浮动（ph 最重成员 ~60 id ≈ 660c），装箱不计会
-    把超硬顶的批发出去——``max_tokens`` 击穿面换来的正是解析失败退单翻。
-    ``encode_newlines`` 此处重跑一次（发件子集在 ``_batch_call`` 再编），
-    换来 keep 名单与线发字节的严格同源。
-    """
-    enc = encode_newlines(text)[0]
-    return BATCH_ITEM_OVERHEAD + len(_keep_prefix(enc))
-
-
 def encode_batch_members(contents: Sequence[str]) -> tuple[str, list[str]]:
     r"""``encode_batch`` 的成员级形态：``(拼接 payload, 各成员编码后文本)``。
 
-    ph 成员行形 ``[i] keep: <ids> | <enc>``——``keep:`` 名单点名保真集、
-    ``|`` 分隔名单与正文（枚举辅助，实测夜跑降级面全是 ph 密集成员）；
-    ph-free 行形保持 ``[i] <enc>``。成员编码只跑一次——调用方
-    （``pipeline._batch_call``）取 ``members[k]`` 直作 ``bare_token_audit``
-    基线，基线字节与线发字节结构性同源，免逐成员二次
-    ``encode_newlines`` 重推导。
+    行形统一为 ``[i] <enc>``（无冗余 ``keep:`` 名单前缀）。成员编码只跑一次，
+    调用方可直接拿 ``members[k]`` 作为 ``bare_token_audit`` 的同源基线。
     """
     members = [encode_newlines(text)[0] for text in contents]
-    lines = [f"[{i}] {_keep_prefix(enc)}{enc}" for i, enc in enumerate(members, 1)]
+    lines = [f"[{i}] {enc}" for i, enc in enumerate(members, 1)]
     return "\n".join(lines), members
-
-
-def _strip_keep_echo(seg: str) -> str:
-    """剥段首 ``keep:`` 名单回显（``|`` 分隔符可有可无、可接换行）。
-
-    名单独占段 → ``""``——回显不是译文，空段信号走 ``all(out)`` 让整批退
-    单翻：名单与成员 ph 多重集天然同集，留下非空段会骗过 ``diff`` 把
-    ``keep: [[X_n]]`` 原文漏成译文。
-    """
-    if _KEEP_ONLY_RX.fullmatch(seg):
-        return ""
-    if m := _KEEP_ECHO_RX.match(seg):
-        rest = seg[m.end() :]
-        if rest.strip():
-            return rest
-    return seg
 
 
 def _parse_numbered(text: str, n: int, rx: re.Pattern[str]) -> list[str] | None:
@@ -214,8 +148,7 @@ def _parse_numbered(text: str, n: int, rx: re.Pattern[str]) -> list[str] | None:
 
     段内 ``@@`` 独占行按协议残码剥除——``@@`` 是 spec 兜底分隔符而非译文
     内容，编号响应里混入的 ``@@`` 行保留原文即字面泄漏进 PDF；剥除后段空
-    视同空段，整批拒收。段首 ``keep:`` 回显同按残码剥除（独占段判空，
-    名单与成员 ph 同集会骗过 ``diff`` 漏成译文——宁整批退不静默放行）。
+    视同空段，整批拒收。
     """
     matches = list(rx.finditer(text))
     if not matches:
@@ -228,24 +161,15 @@ def _parse_numbered(text: str, n: int, rx: re.Pattern[str]) -> list[str] | None:
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         seg = text[m.end() : end]
         seg = "\n".join(ln for ln in seg.split("\n") if not _ATAT_ONLY_RX.fullmatch(ln))
-        out[int(m.group(1)) - 1] = _strip_keep_echo(seg.strip()).strip()
+        out[int(m.group(1)) - 1] = seg.strip()
     return out if all(out) else None
 
 
 def parse_batch_response(text: str, n: int) -> list[str] | None:
-    """解析批量响应为 n 段译文；失败返回 `None`（调用方整批退单翻）。
+    """解析批量响应为 n 段译文；失败返回 ``None``（调用方按二分拆批处理）。
 
-    主协议 `[n]`：只认行首锚定匹配（行内 `[12]` 引用号天然免疫）；编号
-    缺席时 `@@` 独占行兜底切分。
-
-    安全侧裁定——歧义一律 `None` 退单翻（烧调用），绝不静默错配/泄漏：
-
-    - 行内 `[k]` 不做编号解析：协议序号与正文引用号在 token 层不可区分
-      （`[1] 结果如文献 [2] 所示` 中 `[2]` 恰好凑齐多重集时，引用残段会
-      被静默配给成员 2 落进 PDF）。单行全挤/行内混编响应整体拒收。
-    - `@@` 段内出现非嵌套 `[k]`（1≤k≤n）按序号泄漏判歧义拒收——剥掉会
-      腐蚀真实引用号、保留则协议标记原文进译文，两头都不可接受；
-      `[0]`/`[k]`（k>n）/`[[k]]` 非序号形态，按内容字面放行。
+    主协议 ``[n]``：只认行首锚定匹配（行内 ``[12]`` 引用号天然免疫）；编号
+    缺席时 ``@@`` 独占行兜底切分。
     """
     text = _EOL_RX.sub("\n", text).strip()
     if not text or n <= 0:
@@ -255,9 +179,7 @@ def parse_batch_response(text: str, n: int) -> list[str] | None:
     if out is not None:
         return out
 
-    # 段首 `keep:` 回显同剥——`@@` 模式模型已弃编号，名单镜像率更低但同残码待遇
-    # （独占段剥成空串 → 下方 stub 过滤后段数不足 → 整批退，同安全侧裁定）
-    parts = [_strip_keep_echo(p.strip()).strip() for p in _ATAT_LINE_RX.split(text)]
+    parts = [p.strip() for p in _ATAT_LINE_RX.split(text)]
     # 裸 `[n]` 桩段按空槽丢弃——否则 n=1 时 `[1]` 回显会原样漏成译文
     parts = [p for p in parts if p and not _STUB_ONLY_RX.fullmatch(p)]
     if len(parts) != n:

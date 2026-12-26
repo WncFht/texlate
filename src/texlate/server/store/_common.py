@@ -134,17 +134,20 @@ CREATE TABLE IF NOT EXISTS task_events (
   PRIMARY KEY (task_id, seq)
 );
 
--- T4：翻译阶段真实 usage/latency 聚合（ChatClient.usage_sink → worker 记账；
--- CREATE IF NOT EXISTS 自带迁移——老库补建即得，不用 ALTER）
+-- T4：全阶段真实 usage/latency 聚合（ChatClient.usage_sink → worker 单源记账）
 CREATE TABLE IF NOT EXISTS task_usage (
-  task_id           TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-  model             TEXT NOT NULL DEFAULT '',
-  calls             INTEGER NOT NULL DEFAULT 0,
-  prompt_tokens     INTEGER NOT NULL DEFAULT 0,
-  completion_tokens INTEGER NOT NULL DEFAULT 0,
-  cached_tokens     INTEGER NOT NULL DEFAULT 0,
-  latency_s         REAL NOT NULL DEFAULT 0,
-  updated_at        REAL NOT NULL
+  task_id            TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  model              TEXT NOT NULL DEFAULT '',
+  calls              INTEGER NOT NULL DEFAULT 0,
+  prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+  completion_tokens  INTEGER NOT NULL DEFAULT 0,
+  cached_tokens      INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
+  truncated_calls    INTEGER NOT NULL DEFAULT 0,
+  by_stage_json      TEXT NOT NULL DEFAULT '{}',
+  latency_s          REAL NOT NULL DEFAULT 0,
+  updated_at         REAL NOT NULL
 );
 
 -- M4 Phase B：kept refs 收藏（misc-pack 实现文档 §M4）。payload 是自含

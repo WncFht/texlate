@@ -40,7 +40,6 @@ from texlate.xlat import pipeline as xp
 from texlate.xlat import placeholders as ph
 from texlate.xlat import retry as rt
 from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
-from texlate.xlat.mock import MockTranslator
 
 # ---------------------------------------------------------------- 私有面薄封装
 
@@ -121,19 +120,14 @@ class TestEncodeBatch:
 
     def test_per_member_newline_codec(self) -> None:
         # observed: 每成员独立过 encode_newlines——\n→[[SL]]、\n\n→[[PL]]、~→[[NBSP]]；
-        # ph 成员序号行内嵌 ``keep:`` 名单点名保真集（v6 批协议）
+        # 移除冗余 keep: 名单前缀后行形统一为 ``[i] <enc>``
         out = xb.encode_batch(["a\nb", "c\n\nd", "x~y"])
-        assert out == (
-            "[1] keep: [[SL]] | a[[SL]]b\n"
-            "[2] keep: [[PL]] | c[[PL]]d\n"
-            "[3] keep: [[NBSP]] | x[[NBSP]]y"
-        )
+        assert out == "[1] a[[SL]]b\n[2] c[[PL]]d\n[3] x[[NBSP]]y"
 
     def test_member_literal_ph_escaped(self) -> None:
-        # observed: 成员字面 [[SL]] 升级 [[SL_RAW]]——编码面不产裸换行也不碰撞
-        # token；[[SL_RAW]] 匹配类型化占位符形 → keep 名单照点
+        # observed: 成员字面 [[SL]] 升级 [[SL_RAW]]——编码面不产裸换行也不碰撞 token
         out = xb.encode_batch(["lit [[SL]] here"])
-        assert out == "[1] keep: [[SL_RAW]] | lit [[SL_RAW]] here"
+        assert out == "[1] lit [[SL_RAW]] here"
 
     def test_empty_member_emits_marker_only_line(self) -> None:
         # observed: 空成员 → ``[k] `` 裸行（响应侧 strip 成空段 → 整批解析失败）
@@ -349,63 +343,17 @@ class TestParseNonAnchored:
 # ---------------------------------------------------------------- parse keep 回显剥除
 
 
-class TestParseKeepEcho:
-    """``keep:`` 名单回显按协议残码剥除——名单是元数据不是译文。
-
-    实测回显率≈0（keep-roster-and-values-truncation-2026-09-29），剥除是
-    防 ``diff`` 同集漏检的保险：名单与成员 ph 天然同集，残留 ``keep:``
-    行可能多重集相等静默放行。
-    """
-
-    def test_keep_echo_own_line_stripped(self) -> None:
-        # observed: 名单镜像回段首独占行——剥除后取正文
-        out = xb.parse_batch_response(
-            "[1] keep: [[MATH_1]] [[CITE_2]]\n译文 [[MATH_1]] [[CITE_2]]\n[2] 乙",
-            2,
-        )
-        assert out == ["译文 [[MATH_1]] [[CITE_2]]", "乙"]
-
-    def test_keep_echo_inline_pipe_stripped(self) -> None:
-        # observed: `keep: ids |` 内联镜像（与请求同形）——名单+分隔符剥除
-        out = xb.parse_batch_response("[1] keep: [[NBSP]] | 译文正文~尾\n[2] 乙", 2)
-        assert out == ["译文正文~尾", "乙"]
-
-    def test_keep_echo_inline_no_pipe_stripped(self) -> None:
-        # observed: 名单回显不带 ``|`` 也剥——模型丢分隔符不挡名单剥除
-        out = xb.parse_batch_response("[1] keep: [[MATH_1]] 译文甲\n[2] 乙", 2)
-        assert out == ["译文甲", "乙"]
-
-    def test_keep_echo_only_member_kills_batch(self) -> None:
-        # observed: 名单独占段（回显后零译文）→ 整批 None 退单翻——
-        # 名单 ph 多重集与成员同集，留下非空会骗过 diff 漏成译文
-        assert xb.parse_batch_response("[1] keep: [[MATH_1]]\n[2] 乙", 2) is None
-        assert xb.parse_batch_response("[1] keep: [[MATH_1]] |\n[2] 乙", 2) is None
-
-    def test_keep_echo_in_atat_sections(self) -> None:
-        # observed: ``@@`` 兜底段首同款剥除
-        out = xb.parse_batch_response("keep: [[MATH_1]]\n译文甲\n@@\n乙", 2)
-        assert out == ["译文甲", "乙"]
-        # 独占段 → 段数不足 → None
-        assert xb.parse_batch_response("keep: [[MATH_1]]\n@@\n乙", 2) is None
+class TestNoKeepPrefix:
+    """已移除冗余 ``keep:`` 名单前缀与回声剥离，批载荷纯净无协议冗余。"""
 
     def test_member_content_leading_keep_text_kept(self) -> None:
-        # observed: 段首 ``keep:`` 后无 ph token 列不是名单——按内容收
         out = xb.parse_batch_response("[1] keep: the result\n[2] 乙", 2)
         assert out == ["keep: the result", "乙"]
 
-    def test_mock_translator_swallows_keep_roster(self) -> None:
-        # observed: mock 应答不回显名单——真实线发请求形态下批往返仍过
-        user = xb.encode_batch(["see [[MATH_1]] now", "plain text"])
-        assert "keep:" in user  # 前提：真实请求面含名单前缀
-        out = asyncio.run(
-            MockTranslator().translate(
-                system="", user=user, temperature=0.0, max_tokens=8192
-            )
-        )
-        assert "keep:" not in out
-        parts = xb.parse_batch_response(out, 2)
-        assert parts is not None
-        assert "[[MATH_1]]" in parts[0]
+    def test_keep_helpers_removed(self) -> None:
+        assert not hasattr(xb, "_keep_prefix")
+        assert not hasattr(xb, "batch_member_overhead")
+        assert not hasattr(xb, "_strip_keep_echo")
 
 
 # ---------------------------------------------------------------- bare_token_audit NBSP 宽容
@@ -415,19 +363,15 @@ class TestBareTokenAudit:
     """八族 token 多重集对账 + ``_BENIGN_MISS_TOKENS`` 丢失向宽容。"""
 
     def test_missing_nbsp_forgiven(self) -> None:
-        # observed: [[NBSP]] 丢失（in>out）赦免——decode 后只少 ``~``
-        # 是良性排版伤；夜跑唯一存活失败类、对一切 keep 变体免疫
         assert rt.bare_token_audit("a[[NBSP]]b", "译文") == ""
         assert rt.bare_token_audit("a[[NBSP]]b[[NBSP]]c", "译[[NBSP]]文") == ""
 
     def test_extra_nbsp_hard_fail(self) -> None:
-        # observed: 凭空铸 [[NBSP]]（in<out）仍硬败——锻造是幻觉标记
         err = rt.bare_token_audit("ab", "译[[NBSP]]文")
         assert "structural token multiset mismatch" in err
         assert "NBSP" in err
 
     def test_other_families_missing_hard_fail(self) -> None:
-        # observed: 宽容只给 NBSP——[[SL]]/[[PL]] 同向丢失仍硬败
         assert "[[SL]]" in rt.bare_token_audit("a[[SL]]b", "译文")
         assert "[[PL]]" in rt.bare_token_audit("a[[PL]]b", "译文")
 
@@ -436,16 +380,7 @@ class TestBareTokenAudit:
 
 
 class TestMemberOverhead:
-    def test_batch_member_overhead_counts_keep(self) -> None:
-        # observed: ph-free 恒 BATCH_ITEM_OVERHEAD；ph 成员加 keep 前缀实长
-        assert xb.batch_member_overhead("plain text") == xb.BATCH_ITEM_OVERHEAD
-        text = "a~b"
-        enc = ph.encode_newlines(text)[0]
-        keep = f"keep: {' '.join(ph.find_all(enc))} | "
-        assert xb.batch_member_overhead(text) == xb.BATCH_ITEM_OVERHEAD + len(keep)
-
     def test_overheads_per_item_replaces_default(self) -> None:
-        # observed: overheads 逐项顶替 item_overhead——keep 头长计入容量
         assert xb.pack_batches(["x" * 5, "y" * 5], max_chars=20, overheads=[9, 9]) == [
             [0],
             [1],
@@ -814,21 +749,18 @@ class TestBuildWorkItems:
 
 class TestPipelineBatch:
     def test_request_payload_and_prompt_variant(self) -> None:
-        # observed: user = encode_batch 原文；批请求不带 response_format
-        # （对照 slots 请求的 json_object）
+        # observed: body = encode_batch 原文包裹在 <untrusted_source> 中；批请求不带 response_format
         t = _T(lambda u: u)
         chunks = [
             xp.ChunkIn("a", "first text", "para"),
             xp.ChunkIn("b", "second\nline", "para"),
         ]
         _run(chunks, t)
-        assert t.calls[0]["user"] == (
-            "[1] first text\n[2] keep: [[SL]] | second[[SL]]line"
-        )
+        assert t.calls[0]["body"] == "[1] first text\n[2] second[[SL]]line"
+        assert "[Mode: para | batch]" in t.calls[0]["user"]
         assert t.calls[0]["rf"] is None
 
     def test_pure_ph_chunks_never_requested(self) -> None:
-        # observed: is_placeholder_only 块零请求直落 ok + translation=原文逐字
         t = _T(lambda u: u)
         res = _run(
             [
@@ -845,43 +777,32 @@ class TestPipelineBatch:
         assert not res[0].fell_back
         assert res[0].batch_id == ""
         assert not res[0].batched
-        assert res[1].translation == "  [[MATH_3]]  "  # strip 判定、原文落盘
-        assert [c["user"] for c in t.calls] == [
+        assert res[1].translation == "  [[MATH_3]]  "
+        assert [c["body"] for c in t.calls] == [
             "[1] some real text\n[2] more real text"
         ]
 
-    def test_whitespace_member_poisons_batch_pipeline(self) -> None:
-        # observed: 空白成员（非 ph-only）编码成 ``[k] `` 空段 → 整批解析失败
-        # → 全员退单翻各烧一次调用（批 1 发 + N 单发）
+    def test_non_lexical_whitespace_and_newline_passthrough(self) -> None:
+        """L2 非词法直通网：纯空白与纯换行块零请求直通原文，不污染批载荷。"""
         t = _T(lambda u: u, lambda u: f"zh {u}")
         res = _run(
             [
                 xp.ChunkIn("m1", "   ", "para"),
+                xp.ChunkIn("nl", "\n\n", "para"),
                 xp.ChunkIn("m2", "real member", "para"),
             ],
             t,
         )
-        assert [r.batched for r in res] == [False, False]
-        assert t.calls[0]["user"].startswith("[1]")
-        assert sorted(c["user"] for c in t.calls[1:]) == ["   ", "real member"]
-
-    def test_newline_only_member_batches_fine(self) -> None:
-        # observed: 纯换行成员不是 ph-only、编码成 [[PL]] 正常进批往返
-        t = _T(lambda u: u)
-        res = _run(
-            [
-                xp.ChunkIn("nl", "\n\n", "para"),
-                xp.ChunkIn("tail", "tail member", "para"),
-            ],
-            t,
-        )
         assert res[0].status == "ok"
-        assert res[0].batched
-        assert res[0].translation == "\n\n"
+        assert res[0].translation == "   "
+        assert res[1].status == "ok"
+        assert res[1].translation == "\n\n"
+        assert "non_lexical_passthrough" in res[0].warnings
+        assert "non_lexical_passthrough" in res[1].warnings
+        assert [c["body"] for c in t.calls] == ["real member"]
 
-    def test_parse_failure_degrades_all_to_singles(self) -> None:
-        # observed: 解析失败 → 全员各自走单翻（无 [n] 包裹、非批 system），
-        # batch_id 仍记 batch_0000、batched=False、attempts 只记单翻阶梯
+    def test_parse_failure_bisects_to_singles(self) -> None:
+        # observed: 解析失败 → 二分拆批直至单块，再走热前缀单块翻译
         t = _T(lambda _u: "garbage no markers", lambda u: f"zh {u}")
         res = _run(
             [
@@ -893,17 +814,19 @@ class TestPipelineBatch:
         )
         assert [r.status for r in res] == ["ok"] * 3
         assert all(not r.batched for r in res)
-        assert {r.batch_id for r in res} == {"batch_0000"}
+        assert all(r.batch_id.startswith("batch_0000") for r in res)
         assert all(r.attempts == 1 for r in res)
-        users = [c["user"] for c in t.calls]
-        assert users[0].startswith("[1]")
-        assert sorted(users[1:]) == ["ma", "mb", "mc"]
+        bodies = [c["body"] for c in t.calls]
+        assert bodies[0].startswith("[1]")
+        assert sorted(b for b in bodies if not b.startswith("[1]")) == [
+            "ma",
+            "mb",
+            "mc",
+        ]
 
     def test_partial_validation_failure_reasks_only_failed(self) -> None:
-        """批成功但该块校验败 → 只回炉失败成员，形态=裸编码单翻。"""
+        """批成功但该块校验败 → 仅失败成员进热前缀修复，且与批共享字节一致的 system。"""
 
-        # observed: member2 译文丢 [[CITE_2]] → 独走阶梯（user=原文无编号、
-        # system 非批变体）；member1 保 batched=True/attempts=1
         def batch_reply(_u: str) -> str:
             return "[1] 译文一 [[MATH_1]]\n[2] 译文二丢了占位符"
 
@@ -920,17 +843,28 @@ class TestPipelineBatch:
         assert res[0].translation == "译文一 [[MATH_1]]"
         assert not res[1].batched
         assert res[1].batch_id == "batch_0000"
-        assert len(t.calls) == 2  # noqa: PLR2004 -- 批 1 + 回炉 1
-        assert t.calls[1]["user"] == "second text [[CITE_2]]"
-        assert t.calls[1]["system"] != t.calls[0]["system"]  # 批/单 system 分体
+        assert len(t.calls) == 2  # noqa: PLR2004 -- 批 1 + 热前缀修复 1
+        assert t.calls[1]["body"] == "second text [[CITE_2]]"
+        assert t.calls[1]["system"] == t.calls[0]["system"]  # 100% 共享冻结前缀
 
     def test_retryable_error_degrades_all(self) -> None:
-        # observed: retryable ChatError/裸崩 → 全员单翻；
-        # non-retryable → 全 skip 连坐不再重发
+        from texlate.xlat.client import (  # noqa: PLC0415
+            LengthTruncatedError,
+            MalformedResponseError,
+        )
+
         for exc, want_status, want_kind, extra_calls in [
-            (RetryableHTTPError("b", status=500, retryable=True), "ok", "", 2),
+            # R2-m1: 仅载荷/内容/格式错误二分；429/5xx 与非协议崩溃绝不二分放大负载
+            (LengthTruncatedError("trunc"), "ok", "", 2),
+            (MalformedResponseError("bad json"), "ok", "", 2),
+            (
+                RetryableHTTPError("b", status=500, retryable=True),
+                "skipped",
+                "provider",
+                0,
+            ),
             (ChatError("noauth", status=401, retryable=False), "skipped", "auth", 0),
-            (RuntimeError("bare"), "ok", "", 2),
+            (RuntimeError("bare"), "skipped", "crash", 0),
         ]:
 
             def boom(_u: str, _e: BaseException = exc) -> str:
@@ -949,19 +883,17 @@ class TestPipelineBatch:
             assert len(t.calls) == 1 + extra_calls
 
     def test_strict_all_or_nothing_no_partial_salvage(self) -> None:
-        # observed: 响应少一个标记 → 已有段不救，全员回炉
+        # observed: 3 成员响应少 1 标记 → 二分（1 单 + 2 批），2 批成功仍返回译文或再分
         t = _T(lambda _u: "[1] 一\n[2] 二", lambda u: f"zh {u}")
         res = _run(
             [xp.ChunkIn(c, f"m{c}", "para") for c in "abc"],
             t,
         )
-        assert all(r.batched is False for r in res)
-        assert len(t.calls) == 4  # noqa: PLR2004 -- 批 1 + 单 3
+        assert [r.status for r in res] == ["ok"] * 3
+        # 二分后 [b, c] 恰好 2 条可被 "[1] 一\n[2] 二" 成功解析！总调用=批(3)+单(a)+批(bc)=3
+        assert len(t.calls) == 3  # noqa: PLR2004
 
     def test_batch_marker_decode_applied(self) -> None:
-        # observed: 段内 [[SL]] token 经 decode_newlines → 译文含真换行
-        # （源带真换行使应答的 [[SL]] 成合法 echo——bare_token_audit 要求
-        #   八族 token 多重集相等，无源 token 的 [[SL]] 属锻造必拒）
         t = _T(lambda _u: "[1] a[[SL]]b\n[2] c")
         res = _run(
             [xp.ChunkIn("a", "m\na", "para"), xp.ChunkIn("b", "mb", "para")],
@@ -970,9 +902,7 @@ class TestPipelineBatch:
         assert res[0].translation == "a\nb"
 
     def test_single_line_misattribution_e2e(self) -> None:
-        """was CONFIRMED wrong-attribution e2e——修复后整批退单翻。"""
-        # observed: 单行 ``[1] .. [2] ..`` 响应判歧义 → 全员各自走单翻
-        # （批 1 发 + 单 N 发），batched=False、batch_id 仍记批号
+        """单行 ``[1] .. [2] ..`` 歧义响应 → 二分降级至单块，零错配。"""
         t = _T(lambda _u: "[1] 结果如文献 [2] 所示成立", lambda u: f"zh {u}")
         res = _run(
             [
@@ -983,13 +913,12 @@ class TestPipelineBatch:
         )
         assert [r.status for r in res] == ["ok", "ok"]
         assert all(not r.batched for r in res)
-        assert {r.batch_id for r in res} == {"batch_0000"}
+        assert all(r.batch_id.startswith("batch_0000") for r in res)
         assert res[0].translation == "zh First member text here"
         assert res[1].translation == "zh Second member text here"
         assert len(t.calls) == 3  # noqa: PLR2004 -- 批 1 + 单翻 2
 
     def test_degraded_member_consults_cache(self) -> None:
-        # observed: 批解析失败 → 回炉先查段级缓存，命中即免重发
         chunks = [xp.ChunkIn("a", "ma", "para"), xp.ChunkIn("b", "mb", "para")]
         p = xp.XlatPipeline(_T(lambda _u: "garbage"), config=_cfg(), cache={})
         key = p.seg_key(chunks[0])
@@ -997,11 +926,9 @@ class TestPipelineBatch:
         p.cache[key] = "cached zh"
         res = asyncio.run(p.run(chunks))
         assert res[0].translation == "cached zh"
-        assert res[0].attempts == 0  # 缓存命中没发请求
+        assert res[0].attempts == 0
 
     def test_leftover_ph_intercept_on_batch_member(self) -> None:
-        # observed: 批成员译文带 src 外 token → 松 validator 放行也被
-        # _collect 升格拦截 → fault + skipped + 回退原文 + error_kind=validate
         def batch_reply(_u: str) -> str:
             return "[1] 译文 [[MATH_9]]\n[2] 译文二"
 
@@ -1012,7 +939,7 @@ class TestPipelineBatch:
                 xp.ChunkIn("b", "second text", "para"),
             ],
             t,
-            validator=lambda _s, _z: "",  # 松 validator——拦截网是唯一闸
+            validator=lambda _s, _z: "",
         )
         assert res[0].status == "fault"
         assert res[0].fell_back

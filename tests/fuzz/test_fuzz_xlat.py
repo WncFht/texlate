@@ -80,8 +80,6 @@ from texlate.xlat.pipeline import (
 from texlate.xlat.state import (
     StateStore,
     atomic_json,
-    file_cache_key,
-    load_cache,
     segment_key,
 )
 from texlate.xlat.validate import validate_pair
@@ -497,7 +495,7 @@ def _exp_single(content: str) -> _Exp:
     return _Exp("ok", translation=zh, attempts=1)
 
 
-def _simulate(  # noqa: C901, PLR0912 -- oracle 复刻编排路由，分支即语义面
+def _simulate(  # noqa: C901 -- oracle 复刻编排路由，分支即语义面
     chunks: list[ChunkIn], cfg: PipelineConfig, *, done: set[str]
 ) -> dict[str, _Exp]:
     """路由 + 批内连坐语义的独立重放——只调公开契约（pack/split/codec）。
@@ -540,6 +538,57 @@ def _simulate(  # noqa: C901, PLR0912 -- oracle 复刻编排路由，分支即�
     by_kind: dict[str, list[ChunkIn]] = {}
     for c in pending:
         by_kind.setdefault(c.kind, []).append(c)
+
+    def _eval_batch(members: list[ChunkIn]) -> None:
+        if len(members) == 1:
+            exp[members[0].chunk_id] = _exp_single(members[0].content)
+            return
+        kinds = {_marker_of(m.content) for m in members}
+        # 批级异常优先级与 ScriptedTranslator 一致：AUTH → E500/E5XX → CRASH（均整批跳过不二分）
+        skip_kind = (
+            "auth"
+            if _M_AUTH in kinds
+            else "provider"
+            if (_M_E500 in kinds or _M_E5XX in kinds)
+            else "crash"
+            if _M_CRASH in kinds
+            else None
+        )
+        if skip_kind is not None:
+            for m in members:
+                exp[m.chunk_id] = _Exp(
+                    "skipped",
+                    skip_kind,
+                    skipped=True,
+                    translation=m.content,
+                    attempts=0,
+                )
+            return
+        for m in members:
+            if _marker_of(m.content) == _M_BAD:
+                exp[m.chunk_id] = _Exp(
+                    "fault", "validate", skipped=True, translation=m.content
+                )
+                continue
+            enc = ph.encode_newlines(m.content)[0]
+            zh = ph.decode_newlines(enc.strip())
+            if residual_en_net(m.content, zh):
+                exp[m.chunk_id] = _Exp(
+                    "fault",
+                    "validate",
+                    skipped=True,
+                    batched=True,
+                    translation=m.content,
+                    attempts=1,
+                )
+            else:
+                exp[m.chunk_id] = _Exp(
+                    "ok",
+                    batched=True,
+                    translation=zh,
+                    attempts=1,
+                )
+
     for grp in by_kind.values():
         contents = [c.content for c in grp]
         groups = xb.pack_batches(
@@ -547,66 +596,10 @@ def _simulate(  # noqa: C901, PLR0912 -- oracle 复刻编排路由，分支即�
             max_chars=cfg.batch_max_chars,
             max_items=cfg.batch_max_items,
             min_chars=cfg.batch_min_chars,
-            # v6 keep 前缀逐项实长——管线同口径，oracle 不复刻会假报批路由分歧
-            overheads=[xb.batch_member_overhead(t) for t in contents],
             workers=cfg.concurrency,
         )
         for idxs in groups:
-            members = [grp[j] for j in idxs]
-            if len(members) == 1:
-                # 独员组退化成 single 阶梯路径
-                exp[members[0].chunk_id] = _exp_single(members[0].content)
-                continue
-            kinds = {_marker_of(m.content) for m in members}
-            if _M_AUTH in kinds:
-                # 非 retryable ChatError → 全批同罪 skip（连坐语义）
-                for m in members:
-                    exp[m.chunk_id] = _Exp(
-                        "skipped",
-                        "auth",
-                        skipped=True,
-                        translation=m.content,
-                        attempts=0,
-                    )
-            elif _M_E500 in kinds:
-                for m in members:
-                    exp[m.chunk_id] = _Exp(
-                        "skipped",
-                        "provider",
-                        skipped=True,
-                        translation=m.content,
-                        attempts=0,
-                    )
-            elif kinds & {_M_E5XX, _M_CRASH}:
-                # retryable/裸崩 → 整批降级单翻，按成员各自定罪
-                for m in members:
-                    exp[m.chunk_id] = _exp_single(m.content)
-            else:
-                for m in members:
-                    if _marker_of(m.content) == _M_BAD:
-                        exp[m.chunk_id] = _Exp(
-                            "fault", "validate", skipped=True, translation=m.content
-                        )
-                    else:
-                        enc = ph.encode_newlines(m.content)[0]
-                        zh = ph.decode_newlines(enc.strip())
-                        if residual_en_net(m.content, zh):
-                            # 批成员同样过 _collect 残英网——batched/batch_id 不动
-                            exp[m.chunk_id] = _Exp(
-                                "fault",
-                                "validate",
-                                skipped=True,
-                                batched=True,
-                                translation=m.content,
-                                attempts=1,
-                            )
-                        else:
-                            exp[m.chunk_id] = _Exp(
-                                "ok",
-                                batched=True,
-                                translation=zh,
-                                attempts=1,
-                            )
+            _eval_batch([grp[j] for j in idxs])
     return exp
 
 
@@ -835,39 +828,13 @@ def test_segment_key_sensitivity() -> None:
     assert segment_key("src", "para") == segment_key("src", "para")
 
 
-def test_file_cache_key_oracle() -> None:
-    """``file_cache_key`` == sort_keys JSON 的 sha256[:16] 独立重算。"""
-    payload = json.dumps(
-        {
-            "version": "pv",
-            "base": "http://x",
-            "model": "m",
-            "language": "zh",
-            "glossary": None,
-            "context": "c",
-        },
-        sort_keys=True,
-        ensure_ascii=False,
-        default=str,
-    )
-    want = hashlib.sha256(payload.encode()).hexdigest()[:16]
-    got = file_cache_key(
-        prompt_version="pv",
-        base_url="http://x",
-        model="m",
-        lang="zh",
-        glossary=None,
-        context="c",
-    )
-    assert got == want
-
-
 def test_cache_key_for_scope_and_secret() -> None:
     """``worker.cache_key_for``：成分敏感；shared scope 忽略 api_key。"""
-    from texlate.pipeline.share import PIPELINE_VERSION, cache_key_for  # noqa: PLC0415
+    from texlate.pipeline.share import PIPELINE_SCHEMA, cache_key_for  # noqa: PLC0415
+    from texlate.xlat.prompts import PROMPT_VERSION  # noqa: PLC0415
 
     kw = {"arxiv_id": "1706.03762", "version": 2, "model": "m", "target_lang": "zh"}
-    material = f"1706.03762@v2|m|{PIPELINE_VERSION}|zh"
+    material = f"1706.03762@v2|m|{PIPELINE_SCHEMA}|{PROMPT_VERSION}|zh"
     assert cache_key_for(**kw) == hashlib.sha256(material.encode()).hexdigest()
     assert cache_key_for(**{**kw, "arxiv_id": "x"}) != cache_key_for(**kw)
     assert cache_key_for(**{**kw, "version": 3}) != cache_key_for(**kw)
@@ -1022,14 +989,11 @@ def test_fuzz_state_load_never_raises(tmp_path: Path) -> None:
 
 
 def test_state_load_non_utf8_quarantines(tmp_path: Path) -> None:
-    """回归钉：非 UTF-8 state/cache 文件隔离回空而非抛。"""
+    """回归钉：非 UTF-8 state 文件隔离回空而非抛。"""
     d1 = tmp_path / "state"
     d1.mkdir()
     (d1 / "state.jsonl").write_bytes(b"\xff\xfe\x00garbage")
     assert StateStore(d1).load() == (set(), {})
-    p2 = tmp_path / "cache-k.json"
-    p2.write_bytes(b"\x80\x81not-utf8")
-    assert load_cache(p2) == {}
 
 
 @pytest.mark.parametrize(
@@ -1049,23 +1013,3 @@ def test_state_load_malformed_fields_quarantine(
     d.mkdir()
     (d / "state.jsonl").write_text(json.dumps(doc) + "\n", encoding="utf-8")
     assert StateStore(d).load() == (set(), {})
-
-
-def test_fuzz_load_cache_never_raises(tmp_path: Path) -> None:
-    """cache-*.json 变异：坏 JSON → 隔离改名 + {}；非 dict JSON → {} 不隔离。"""
-    rng = fuzz_rng(20261017)
-    for i in range(300):
-        d = tmp_path / f"c{i}"
-        d.mkdir()
-        p = d / "cache-k.json"
-        r = rng.random()
-        if r < _P_LC_GARBAGE:
-            # ASCII 垃圾必可解码——非 UTF-8 由 test_state_load_non_utf8_* 钉
-            p.write_bytes(bytes(rng.randrange(128) for _ in range(rng.randint(0, 120))))
-        elif r < _P_LC_SCALAR:
-            p.write_text(json.dumps(rng.choice([[], "x", 42, 3.5])))
-        else:
-            p.write_text(json.dumps({"a": rng.choice(["t", 1, None, []]), "b": "keep"}))
-        out = load_cache(p)
-        assert isinstance(out, dict)
-        assert all(isinstance(k, str) and isinstance(v, str) for k, v in out.items())

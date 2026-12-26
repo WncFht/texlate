@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from texlate.export import aexport_document
 from texlate.export.common import ExportError, ExportReport
 from texlate.pipeline.config import PipelineCallbacks
+from texlate.xlat.pipeline.translator import call_translator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,7 +56,7 @@ class _CancellableTranslator:
         if fn is not None:
             await fn()
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -63,15 +64,18 @@ class _CancellableTranslator:
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
     ) -> str:
         if self._should_cancel():
             raise asyncio.CancelledError
-        return await self._inner.translate(
+        return await call_translator(
+            self._inner,
             system=system,
             user=user,
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            prompt_cache_key=prompt_cache_key,
         )
 
 

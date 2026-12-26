@@ -63,14 +63,30 @@ from texlate.core.nets import (
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RX
 from texlate.latex.tables import MATH_ENVS
+from texlate.xlat import prompts
+from texlate.xlat.batch import (
+    encode_batch_members,
+    pack_batches,
+    parse_batch_response,
+)
+from texlate.xlat.client import usage_stage
+from texlate.xlat.pipeline.translator import call_translator
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.xlat.pipeline import Translator
+    from texlate.xlat.prompts import PaperPromptPrefix
 
-__all__ = ["DEFAULT_OPTS", "SweepOpts", "find_resid_spans", "sweep_tree"]
+__all__ = [
+    "DEFAULT_OPTS",
+    "RESID_BATCH_MAX_CHARS",
+    "RESID_BATCH_MAX_ITEMS",
+    "SweepOpts",
+    "find_resid_spans",
+    "sweep_tree",
+]
 
 
 #: span 分切字符族——cs/组/单元格/数学/注释/上下标/粘连/vert 界一律断；
@@ -349,6 +365,30 @@ def _brace_arg_spans(masked: str) -> list[tuple[int, int]]:
     return out
 
 
+#: 残英微批默认容量（4000 字符 / 16 条，避免 1 span = 1 HTTP 请求开销）
+RESID_BATCH_MAX_CHARS: Final = 4000
+RESID_BATCH_MAX_ITEMS: Final = 16
+
+#: 行内无害排版包裹命令白名单——``find_resid_spans`` 对这些单参数排版壳做
+#: 等长透传，防止 ``\mbox{...}`` / ``\textbf{...}`` 把完整英文句从中间劈碎。
+_TRANSPARENT_INLINE_CS: Final = (
+    "mbox",
+    "textup",
+    "textnormal",
+    "textbf",
+    "textit",
+    "emph",
+    "textsc",
+    "textsf",
+    "textrm",
+)
+_TRANSPARENT_WRAP_RX: Final = re.compile(
+    r"\\(?:"
+    + "|".join(sorted(_TRANSPARENT_INLINE_CS, key=len, reverse=True))
+    + r")[ \t]*\{([^{}\\\x00&$%#^_~|]*)\}"
+)
+_TRANSPARENT_MAX_DEPTH: Final = 3
+
 _SYS_PROMPT: Final = (
     "Translate the English text to Simplified Chinese. The text is a fragment "
     "from a LaTeX document. Output ONLY the translated text on one line — "
@@ -356,21 +396,28 @@ _SYS_PROMPT: Final = (
     "Keep proper nouns, numbers and units as appropriate for an academic "
     "translation."
 )
+_SYS_BATCH_PROMPT: Final = (
+    "Translate each numbered English fragment ([1], [2], ...) from a LaTeX "
+    "document into Simplified Chinese. Output one [n] section per input in the "
+    "same order, each translation on one line — no LaTeX commands, no math "
+    "delimiters, no quotes, no explanations. Keep proper nouns, numbers and "
+    "units as appropriate for an academic translation."
+)
 #: role 里压版本——改 prompt/口径直接 bump，旧桶条目自然失效免逐桶清。
 _CACHE_ROLE: Final = "resid"
 
 
 @dataclasses.dataclass(frozen=True)
 class SweepOpts:
-    """``sweep_tree`` 调参束——并发/温度/上限随调用方 PipelineConfig 对齐。"""
+    """``sweep_tree`` 调参束——并发/温度/上限与微批容量随调用方对齐。"""
 
     concurrency: int = 8
     temperature: float = 0.2
     max_tokens: int = 2048
-    #: 单 span 调用超时秒——断流/挂起连接受 ``wait_for`` 强收归 kept_en，
-    #: 防一颗死 span 把整篇 sweep 与 ``_run_ephemeral`` 壳一并固定
-    #: （``_one`` 内 httpx read 闸只数字节间隔，流式悬挂可无限续命）。
+    #: 单次请求超时秒——断流/挂起连接受 ``wait_for`` 强收归 kept_en
     span_timeout: float = 300.0
+    batch_max_chars: int = RESID_BATCH_MAX_CHARS
+    batch_max_items: int = RESID_BATCH_MAX_ITEMS
 
 
 #: B008——默认 opts 走模块级单例，默认参位不落调用形。
@@ -512,34 +559,103 @@ def _mask_zones(text: str, base: str) -> str:
     return "".join(chars)
 
 
-def find_resid_spans(text: str) -> list[tuple[int, int, str]]:
-    """残英 span 抽取：zh ``.tex`` 文本 → ``(start, end, span_text)`` 列表。
+def _is_escaped_bs(text: str, pos: int) -> bool:
+    r"""判断 ``text[pos] == '\\'`` 之前是否有奇数个反斜杠（即转义反斜杠 ``\\``）。"""
+    cnt = 0
+    i = pos - 1
+    while i >= 0 and text[i] == "\\":
+        cnt += 1
+        i -= 1
+    return (cnt % 2) == 1
 
-    ``mask_tex`` 等长遮盖取位——span 落在原文坐标系，调用方按 ``end``
-    降序回写。span 文本保留原换行（送译前折叠，回写整段替换）。
+
+def _unwrap_transparent_inline(
+    masked: str,
+) -> tuple[str, list[tuple[int, int]]]:
+    r"""等长透传无害行内排版包裹（``\mbox``/``\textbf``/``\emph`` 等），防句中劈碎。
+
+    将合法的 ``\cmd{inner}`` 壳（``\cmd{`` 与配对 ``}``）替换为等长空格，
+    保留 ``len(masked) == len(text)`` 坐标严格对齐，并返回全部被展开包裹的
+    ``(ws, we)`` 区间表供后续括号平衡边界对齐使用。
+    """
+    wrappers: list[tuple[int, int]] = []
+    cur = masked
+    for _ in range(_TRANSPARENT_MAX_DEPTH):
+        chars = list(cur)
+        found = False
+        for m in _TRANSPARENT_WRAP_RX.finditer(cur):
+            if "\n\n" in m.group(1) or _PARA_BOUND_RX.search(m.group(1)) is not None:
+                continue
+            ws, we = m.start(), m.end()
+            if _is_escaped_bs(cur, ws):
+                continue
+            body_s = m.start(1)
+            body_e = m.end(1)
+            for idx in range(ws, body_s):
+                if chars[idx] not in "\r\n":
+                    chars[idx] = " "
+            for idx in range(body_e, we):
+                if chars[idx] not in "\r\n":
+                    chars[idx] = " "
+            wrappers.append((ws, we))
+            found = True
+        if not found:
+            break
+        cur = "".join(chars)
+    return cur, wrappers
+
+
+def _balance_wrapper_span(
+    start: int, end: int, wrappers: list[tuple[int, int]]
+) -> tuple[int, int]:
+    r"""确保替换区间 ``[start, end)`` 不半截劈开任何已透传行内包裹的 ``{``/``}``。
+
+    - 若区间完全落在包裹内部（``ws <= start and end <= we``），保持不动（外层
+      ``\textbf{...}`` 完整保留）；
+    - 若区间跨越包裹边界（如 ``\textbf{Hello world} and more``），自动扩张到
+      完整吞下 ``[ws, we)``，保证回写后 0 未闭合花括号。
+    """
+    if not wrappers:
+        return start, end
+    changed = True
+    while changed:
+        changed = False
+        for ws, we in wrappers:
+            if start < we and end > ws and not (ws <= start and end <= we):
+                ns = min(start, ws)
+                ne = max(end, we)
+                if ns != start or ne != end:
+                    start, end = ns, ne
+                    changed = True
+    return start, end
+
+
+def find_resid_spans(text: str) -> list[tuple[int, int, str]]:
+    r"""残英 span 抽取：zh ``.tex`` 文本 → ``(start, end, span_text)`` 列表。
+
+    ``mask_tex`` 等长遮盖 + 行内无害排版壳（``\mbox``/``\textbf``/``\emph``
+    等）等长透传取位——span 落在原文坐标系，调用方按 ``end`` 降序回写。
     """
     base = mask_tex(text)
     if len(base) != len(text):  # mask_tex 等长契约违约——坐标系不可用，整文弃扫
         return []
-    # mask_tex 遮区（注释/verbatim 族/``\verb``/死环境）逐位转哨兵——span
-    # 回写按原文坐标进行，遮区一旦跨进 run，替换会把 ``% 注释 ``/``\verb|x|``
-    # 的原始文本一并吃掉（``\verb`` 内可见文本丢失是成品级损毁）。
     masked = _mask_zones(text, base)
+    unwrapped, wrappers = _unwrap_transparent_inline(masked)
 
     spans: list[tuple[int, int, str]] = []
     p_start = 0
-    bounds = [(m.start(), m.end()) for m in _PARA_BOUND_RX.finditer(masked)]
-    bounds.append((len(masked), len(masked)))
+    bounds = [(m.start(), m.end()) for m in _PARA_BOUND_RX.finditer(unwrapped)]
+    bounds.append((len(unwrapped), len(unwrapped)))
     for pb, pe in bounds:
-        para = masked[p_start:pb]
-        base = p_start
+        para = unwrapped[p_start:pb]
+        base_off = p_start
         p_start = pe
         pos = 0
         for piece in _SPAN_DELIM_RX.split(para):
-            start = base + pos
+            start = base_off + pos
             pos += len(piece) + 1  # +1 = 被吃掉的分切字符
             body = piece
-            if start > 0 and masked[start - 1] == "\\":
+            if start > 0 and unwrapped[start - 1] == "\\":
                 nm = _CS_NAME_RX.match(body)
                 cs = nm.group(0).rstrip("*") if nm is not None else ""
                 cm = (
@@ -553,10 +669,20 @@ def find_resid_spans(text: str) -> list[tuple[int, int, str]]:
             run = body.strip()
             i0, i1 = _edge_bounds(run)
             core = run[i0:i1]
-            if _span_ok(core):
-                # strip+edge 位差：span 按 alnum 核心记，边沿标点留原文
+            # 对经透传拼接出的多空格核心先折叠空白再校验词数与豁免
+            norm_core = re.sub(r"[ \t]+", " ", core) if wrappers else core
+            if _span_ok(norm_core):
                 lead = len(body) - len(body.lstrip())
-                spans.append((start + lead + i0, start + lead + i1, core))
+                s0 = start + lead + i0
+                e0 = start + lead + i1
+                s1, e1 = _balance_wrapper_span(s0, e0, wrappers)
+                if wrappers and (s1 != s0 or e1 != e0):
+                    core_out = re.sub(r"[ \t]+", " ", unwrapped[s1:e1]).strip()
+                else:
+                    core_out = norm_core
+                if spans and s1 < spans[-1][1]:
+                    continue
+                spans.append((s1, e1, core_out))
     return spans
 
 
@@ -599,25 +725,43 @@ def _apply_jobs(
             if zh is None:
                 metrics["kept_en"] += 1
                 continue
+            if (
+                start > 0
+                and text[start - 1].isascii()
+                and text[start - 1].isalpha()
+                and zh
+                and zh[0].isascii()
+                and zh[0].isalpha()
+            ):
+                i = start - 1
+                while (
+                    i >= 0
+                    and text[i].isascii()
+                    and (text[i].isalpha() or text[i] == "@")
+                ):
+                    i -= 1
+                if i >= 0 and text[i] == "\\" and not _is_escaped_bs(text, i):
+                    zh = " " + zh
             text = text[:start] + zh + text[end:]
             metrics["replaced"] += 1
         if text != raw:
             p.write_text(text, encoding="utf-8", newline="")
 
 
-async def sweep_tree(
+async def sweep_tree(  # noqa: C901, PLR0915 -- 缓存预热 + 微批/二分残英清扫编排
     root: Path,
     translator: Translator,
     opts: SweepOpts = DEFAULT_OPTS,
     *,
     cache: dict | None = None,
+    prefix: PaperPromptPrefix | None = None,
 ) -> dict:
-    """``sweep_tree``——``root`` 下全部 ``.tex`` 残英清扫回写；返回 metrics。
+    """``sweep_tree``——``root`` 下全部 ``.tex`` 残英微批清扫回写；返回 metrics。
 
-    ``translator`` 复用 ``XlatPipeline`` 同款 ``.translate(system=, user=,
-    temperature=, max_tokens=)`` 面；``cache`` 传段级缓存桶（span 以
-    ``resid_env`` role 入键，与 chunk 键同桶不同名域）。文件 IO 全
-    走 ``to_thread``——async 体不落阻塞 pathlib（ASYNC240）。
+    - 支持传入论文冻结 ``prefix: PaperPromptPrefix`` 以 100% 复用主翻译 KV 缓存与术语表；
+    - 唯一未命中缓存的残英按 ``[n]`` 协议微批发送（默认 4000 字符 / 16 条），
+      批失败或解析失败自动二分，不再 1 span = 1 请求；
+    - 所有调用统一打标 ``usage_stage("resid")``。
     """
     jobs, uniq = await asyncio.to_thread(_collect_jobs, root)
     metrics = {
@@ -632,37 +776,123 @@ async def sweep_tree(
     if not jobs:
         return metrics
 
-    sem = asyncio.Semaphore(max(1, opts.concurrency))
     table: dict[str, str | None] = {}
-
-    async def _one(run: str) -> None:
+    pending: list[str] = []
+    for run in uniq:
         key = segment_key(run, _CACHE_ROLE)
         if cache is not None and key in cache:
             zh = _clean_zh(str(cache[key]))
             if zh is not None:
                 metrics["cache_hits"] += 1
                 table[run] = zh
-                return
+                continue
+        pending.append(run)
+
+    sem = asyncio.Semaphore(max(1, opts.concurrency))
+
+    async def _translate_single(run: str) -> None:
+        clean_src = re.sub(r"\s+", " ", run)
+        if prefix is not None:
+            system = prefix.system
+            directive = prompts.mode_directive(
+                "para",
+                "resid",
+                src_lang=prefix.src_lang,
+                tgt_lang=prefix.tgt_lang,
+            )
+            user = prompts.compose_user_message("resid | single", directive, clean_src)
+            cache_key: str | None = prefix.cache_key
+        else:
+            system = _SYS_PROMPT
+            user = clean_src
+            cache_key = None
         async with sem:
             try:
-                out = await asyncio.wait_for(
-                    translator.translate(
-                        system=_SYS_PROMPT,
-                        user=re.sub(r"\s+", " ", run),
-                        temperature=opts.temperature,
-                        max_tokens=opts.max_tokens,
-                    ),
-                    timeout=opts.span_timeout,
-                )
+                with usage_stage("resid"):
+                    out = await asyncio.wait_for(
+                        call_translator(
+                            translator,
+                            system=system,
+                            user=user,
+                            temperature=opts.temperature,
+                            max_tokens=opts.max_tokens,
+                            prompt_cache_key=cache_key,
+                        ),
+                        timeout=opts.span_timeout,
+                    )
             except Exception:  # noqa: BLE001 — 单 span 败不拖篇，留英文
                 table[run] = None
                 return
         metrics["calls"] += 1
         zh = _clean_zh(str(out))
         if zh is not None and cache is not None:
-            cache[key] = zh
+            cache[segment_key(run, _CACHE_ROLE)] = zh
         table[run] = zh
 
-    await asyncio.gather(*(_one(run) for run in uniq))
+    async def _translate_batch(runs: list[str]) -> None:
+        if len(runs) == 1:
+            await _translate_single(runs[0])
+            return
+        clean_srcs = [re.sub(r"\s+", " ", r) for r in runs]
+        payload, _members = encode_batch_members(clean_srcs)
+        if prefix is not None:
+            system = prefix.system
+            directive = prompts.mode_directive(
+                "para",
+                "resid_batch",
+                src_lang=prefix.src_lang,
+                tgt_lang=prefix.tgt_lang,
+            )
+            user = prompts.compose_user_message("resid | batch", directive, payload)
+            cache_key: str | None = prefix.cache_key
+        else:
+            system = _SYS_BATCH_PROMPT
+            user = payload
+            cache_key = None
+        raw: str | None = None
+        async with sem:
+            try:
+                with usage_stage("resid"):
+                    raw = await asyncio.wait_for(
+                        call_translator(
+                            translator,
+                            system=system,
+                            user=user,
+                            temperature=opts.temperature,
+                            max_tokens=opts.max_tokens,
+                            prompt_cache_key=cache_key,
+                        ),
+                        timeout=opts.span_timeout,
+                    )
+                metrics["calls"] += 1
+            except Exception:  # noqa: BLE001 — 批失败→二分降级
+                raw = None
+        parts = parse_batch_response(str(raw), len(runs)) if raw is not None else None
+        if parts is None:
+            mid = len(runs) // 2
+            await asyncio.gather(
+                _translate_batch(runs[:mid]),
+                _translate_batch(runs[mid:]),
+            )
+            return
+        for run, part in zip(runs, parts, strict=True):
+            zh = _clean_zh(part)
+            if zh is not None and cache is not None:
+                cache[segment_key(run, _CACHE_ROLE)] = zh
+            table[run] = zh
+
+    if pending:
+        clean_for_pack = [re.sub(r"\s+", " ", r) for r in pending]
+        batches = pack_batches(
+            clean_for_pack,
+            max_chars=opts.batch_max_chars,
+            max_items=opts.batch_max_items,
+            min_chars=1,
+            workers=1,
+        )
+        await asyncio.gather(
+            *(_translate_batch([pending[i] for i in grp]) for grp in batches)
+        )
+
     await asyncio.to_thread(_apply_jobs, jobs, table, metrics)
     return metrics

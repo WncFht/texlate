@@ -274,9 +274,7 @@ def test_chunk_arg_key_stays_literal() -> None:
 
 
 def test_chunk_arg_hyperref_bracket_label() -> None:
-    r"""``\hyperref[label]{text}``（hyperref ``m m`` key+text）：``m`` 位
-    兼收 ``[`` 组——文档形 key 留字面、text 出 chunk；路19 前须在分派
-    row7 把 ``hyperref`` 从 ``*ref`` 后缀规则放出（mand=1 会吞 text）。"""
+    r"""``\hyperref[label]{text}``（``o m`` key+text）与 4 参 ``\hyperref{URL}{cat}{name}{text}``。"""
     res = scan(
         "Text \\hyperref[sec:x]{Ref Words Here} end.",
         "\\usepackage{hyperref}\n",
@@ -284,6 +282,17 @@ def test_chunk_arg_hyperref_bracket_label() -> None:
     [c] = [c for c in res.chunks if c.context == "hyperref"]
     assert c.content == "Ref Words Here"
     assert "\\hyperref[sec:x]{[[CHUNK_0]]}" in res.protected_tex
+
+    res4 = scan(
+        "Text \\hyperref{https://example.com}{section}{intro}{Link Words Here} end.",
+        "\\usepackage{hyperref}\n",
+    )
+    [c4] = [c for c in res4.chunks if c.context == "hyperref"]
+    assert c4.content == "Link Words Here"
+    assert (
+        "\\hyperref{https://example.com}{section}{intro}{[[CHUNK_0]]}"
+        in res4.protected_tex
+    )
 
 
 def test_chunk_arg_beamer_subtitle() -> None:

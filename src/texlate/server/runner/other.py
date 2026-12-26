@@ -170,7 +170,7 @@ async def run_html_task(
         )
 
 
-async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
+async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
     runner: TaskRunner,
     task_id: str,
     row: dict[str, Any],
@@ -218,24 +218,38 @@ async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
     for c in translator_clients(translator):
         c.usage_sink = usage_sink
 
+    is_mock = isinstance(translator, MockTranslator)
+    prior_usage = runner.store.usage.usage_for(task_id)
+    prior_real_tokens = (
+        int(prior_usage["prompt_tokens"]) + int(prior_usage["completion_tokens"])
+        if prior_usage is not None
+        else 0
+    )
     done_cnt = 0
     failed_cnt = 0
-    tokens_est = 0
+    tokens_est = int(row.get("tokens") or 0)
 
     def on_result(r: ChunkResult) -> None:
         nonlocal done_cnt, failed_cnt, tokens_est
         done_cnt += 1
         if r.status in ("skipped", "fault"):
             failed_cnt += 1
-        tokens_est += (len(r.source) + len(r.translation)) // 4
         lo, hi = PROGRESS["translating"]
-        runner.store.tasks.update_fields(
-            task_id,
-            done_chunks=done_cnt,
-            failed_chunks=failed_cnt,
-            tokens=tokens_est,
-            progress=min(hi - 1, lo + done_cnt),
-        )
+        upd_fields: dict[str, Any] = {
+            "done_chunks": done_cnt,
+            "failed_chunks": failed_cnt,
+            "progress": min(hi - 1, lo + done_cnt),
+        }
+        if is_mock:
+            tokens_est += (len(r.source) + len(r.translation)) // 4
+            upd_fields["tokens"] = tokens_est
+        else:
+            live_real = int(usage.get("prompt_tokens", 0) or 0) + int(
+                usage.get("completion_tokens", 0) or 0
+            )
+            if live_real > 0:
+                upd_fields["tokens"] = prior_real_tokens + live_real
+        runner.store.tasks.update_fields(task_id, **upd_fields)
         runner.bus.publish(
             task_id,
             "chunk",
@@ -282,6 +296,10 @@ async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
                 prompt_tokens=usage["prompt_tokens"],
                 completion_tokens=usage["completion_tokens"],
                 cached_tokens=usage["cached_tokens"],
+                cache_write_tokens=usage["cache_write_tokens"],
+                reasoning_tokens=usage["reasoning_tokens"],
+                truncated_calls=usage["truncated_calls"],
+                by_stage=usage["by_stage"],
                 latency_s=usage["latency_s"],
             )
         await aclose_translator(translator)
@@ -292,13 +310,14 @@ async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
     )
     report = doc_res.report
     n_bad = report.skipped + report.fault
-    runner.store.tasks.update_fields(
-        task_id,
-        total_chunks=report.units,
-        done_chunks=report.translated + report.unchanged,
-        failed_chunks=n_bad,
-        tokens=tokens_est,
-    )
+    final_fields: dict[str, Any] = {
+        "total_chunks": report.units,
+        "done_chunks": report.translated + report.unchanged,
+        "failed_chunks": n_bad,
+    }
+    if is_mock:
+        final_fields["tokens"] = tokens_est
+    runner.store.tasks.update_fields(task_id, **final_fields)
     err = (
         {
             "code": doc_res.error_code or "validate",

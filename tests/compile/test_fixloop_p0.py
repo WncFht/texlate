@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from texlate.compile.engine.base import AnchorStyle, CompRes, EngineFamily
+from texlate.compile.engine.base import CompRes, EngineFamily
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.fixops import _helpers as fix_helpers
 from texlate.compile.fixops.types import FixContext
@@ -21,7 +21,6 @@ class _StubEngine:
     """最小 Engine 桩：按轮次回调产出 ``CompRes``。"""
 
     family: EngineFamily = "pdftex"
-    mark_style: AnchorStyle = "pdfliteral"
     caps: frozenset[str] = frozenset()
 
     def __init__(self, handler: Callable[[Path, str, int], CompRes]) -> None:
@@ -52,7 +51,16 @@ class _StubEngine:
         flags: Iterable[str] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> CompRes:
-        _ = (passes, timeout, outdir, sandbox, env_extra, best_effort, flags, should_cancel)
+        _ = (
+            passes,
+            timeout,
+            outdir,
+            sandbox,
+            env_extra,
+            best_effort,
+            flags,
+            should_cancel,
+        )
         self.round_n += 1
         return self._handler(wdir, main, self.round_n)
 

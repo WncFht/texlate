@@ -10,10 +10,10 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+from texlate.latex.api import scan_tex_tree
 from texlate.latex.model import Chunk
 from texlate.latex.prose import file_has_prose, is_prose
-from texlate.pipeline.config import delivered
-from texlate.pipeline.tex import parse_base, ph_frag_map_for_scans, splice_zh_tree
+from texlate.latex.reconstruct import reconstruct
 from texlate.xlat.pipeline import MOCK_ZH, ChunkIn, MockTranslator, XlatPipeline
 
 if TYPE_CHECKING:
@@ -36,34 +36,38 @@ _MAIN = (
 
 
 def _translate_tree(root: Path, *, translator: MockTranslator | None = None) -> dict:
-    """Parse ``root`` via ``pipeline.tex.parse_base``, translate, and splice back."""
-    parsed = parse_base(root, "main.tex")
+    """Scan ``root`` via ``latex.api.scan_tex_tree``, translate, and splice back."""
+    tree = scan_tex_tree(root, main=root / "main.tex")
     tr = translator or MockTranslator()
-    frag_of = ph_frag_map_for_scans(parsed.scans)
     inputs = [
         ChunkIn(
-            chunk_id=str(r["chunk_id"]),
-            content=str(r["src_text"]),
-            kind=str(r["kind"]),
-            ph_fragments=frag_of.get(str(r["chunk_id"])),
+            chunk_id=f"{rel}:{c.id}",
+            content=c.content,
+            kind=c.context,
         )
-        for r in parsed.chunk_rows
+        for _f, rel, res in tree.parsed
+        for c in res.chunks
     ]
     results = asyncio.run(XlatPipeline(tr).run(inputs)) if inputs else []
     trans = {
-        r.chunk_id: r.translation for r in results if delivered(r.status, r.translation)
+        r.chunk_id: r.translation
+        for r in results
+        if r.status in ("ok", "partial")
+        and isinstance(r.translation, str)
+        and r.translation
     }
-    zh_dir = root.parent / (root.name + "_zh")
-    n_files, _leftover, _spans = splice_zh_tree(
-        root, zh_dir, parsed.scans, trans, seq_marks=False
-    )
-    for rel in parsed.scans:
-        (root / rel).write_text((zh_dir / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    n_files = 0
+    for f, rel, res in tree.parsed:
+        file_trans = {
+            c.id: t for c in res.chunks if (t := trans.get(f"{rel}:{c.id}")) is not None
+        }
+        f.write_text(reconstruct(res, file_trans), encoding="utf-8")
+        n_files += 1
     return {
         "files": n_files,
-        "support_files": parsed.support_files,
-        "support_skipped": len(parsed.support_files),
-        "fault_files": parsed.fault_files,
+        "support_files": list(tree.support),
+        "support_skipped": len(tree.support),
+        "fault_files": [rel for rel, _exc in tree.fault],
     }
 
 

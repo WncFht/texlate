@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, Any
 from texlate.compile.align import build_alignment, seqpos_for_build
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.judge import log_died_mid_doc, paired_slot_diff
+from texlate.compile.layout import inject_anchor_preamble
 from texlate.core.fs import atomic_json
 from texlate.core.texlog import log_text_of, parse_comp_log
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
-    AnchorStyle,
     reconstruct,
     reconstruct_with_spans,
     seq_mark_issues,
@@ -95,11 +95,10 @@ def splice_zh_tree(  # noqa: PLR0913
     scans: Mapping[str, ScanResult],
     translations: Mapping[str, str],
     *,
-    mark_style: AnchorStyle = "pdfliteral",
     seq_marks: bool = True,
     callbacks: PipelineCallbacks | None = None,
 ) -> tuple[int, int, dict[int, dict[int, tuple[int, int]]]]:
-    """复制不可变 ``base/`` 至 ``zh_dir``，按引擎锚点风格将译文拼接回源码。"""
+    """复制不可变 ``base/`` 至 ``zh_dir``，按引擎无关安全锚点将译文拼接回源码。"""
     cb = callbacks or PipelineCallbacks()
     _check_cancelled(cb)
     if zh_dir.exists():
@@ -126,8 +125,7 @@ def splice_zh_tree(  # noqa: PLR0913
             res,
             by_int,
             mark_seq0=cur0 if seq_marks else None,
-            mark_moving=seq_marks,
-            mark_style=mark_style,
+            mark_moving=False,
         )
         if seq_marks and (issues := seq_mark_issues(out)):
             cb.log(f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
@@ -143,7 +141,7 @@ def splice_zh_tree(  # noqa: PLR0913
         spans_by_fidx[fidx] = spans
         leftover_ph += len(PH_RX.findall(out))
         n_files += 1
-    cb.log(f"splice: {n_files} files rewritten (style={mark_style})")
+    cb.log(f"splice: {n_files} files rewritten")
     return n_files, leftover_ph, spans_by_fidx
 
 
@@ -162,7 +160,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     probe_fn: Callable[..., Any],
     deps_index: Any = None,  # noqa: ANN401
 ) -> tuple[Path | None, set[str]]:
-    """基于不可变 ``base/`` 注入引擎锚点并编译原文 ``en.pdf``。"""
+    """基于不可变 ``base/`` 注入引擎无关安全锚点并编译原文 ``en.pdf``。"""
     _check_cancelled(callbacks)
     if en_work.exists():
         shutil.rmtree(en_work)
@@ -176,18 +174,12 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
             seq0 += len(res.chunks)
             if not res.chunks:
                 continue
-            en_mark_style: AnchorStyle = (
-                "xdvipdfmx"
-                if getattr(eng, "mark_style", "pdfliteral") == "xdvipdfmx"
-                else "pdfliteral"
-            )
             try:
                 out = reconstruct(
                     res,
                     None,
                     mark_seq0=cur0,
-                    mark_moving=True,
-                    mark_style=en_mark_style,
+                    mark_moving=False,
                 )
             except Exception as e:  # noqa: BLE001
                 callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")
@@ -198,6 +190,9 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
             (en_work / rel).write_text(out, encoding="utf-8", newline="")
             n_marked += 1
         callbacks.log(f"seqmarks-en: {n_marked} files marked")
+    if seq_marks:
+        anchor_info = inject_anchor_preamble(en_work, main_rel)
+        callbacks.log(f"seqmarks-en preamble: {anchor_info}")
 
     probe_rep = probe_fn(
         en_work,

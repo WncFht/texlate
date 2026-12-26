@@ -1,14 +1,17 @@
-r"""全引擎共享版式增强层（``compile/layout.py``）。
+r"""全引擎共享版式与锚点导言层（``compile/layout.py``）。
 
-完全引擎无关（零 ``\XeTeXversion`` / ``\Umathcode`` 依赖），供
-``hjfy-pdflatex`` 与 ``xelatex`` 100% 共享，仅作用于构建目录：
+以 ``hjfy-pdflatex`` 为第一公民的零侵入版式策略：
 
-- ``OVERFLOW_MITIGATION``：``\emergencystretch=1.5em`` 段落级溢出缓解；
-- ``FLOAT_RELAX``：只松不紧放宽 ``\topfraction`` 等 6 个浮体参数；
-- ``THEOREM_ANCHOR_SHIM``：共享计数器 theorem 双 named-dest 锚点补丁；
-- ``FLOAT_SIZING``：``\@endfloatbox`` shrink-only 缩进版心；
-- ``demote_wrapfloats``：wrapfigure/wraptable/wrapfloat 降级为普通浮体；
-- ``relax_float_specs``：浮体可选 spec 缺 ``p`` 时补 ``p``；
+- ``ANCHOR_PREAMBLE`` / ``inject_anchor_preamble``：引擎无关 ``\TLXCB`` / ``\TLXCE``
+  安全标记内容宏（垂直模式自动跳过、嵌套深度计数保证 ``BDC``/``EMC`` 100% 配对、
+  ``\pdfstringdefDisableCommands`` 彻底消除书签乱码与 ``hyperref`` 警告），
+  供 ``zh.pdf`` 与 ``en.pdf`` 共用；
+- ``OVERFLOW_MITIGATION``：非收紧 ``\emergencystretch`` 段落溢出缓解；
+- ``THEOREM_ANCHOR_SHIM``：共享计数器 theorem 双 named-dest 锚点补丁（仅 ``xelatex``）；
+- ``demote_wrapfloats``：wrapfigure/wraptable/wrapfloat 降级（仅 ``xelatex``）；
+- ``FLOAT_SIZING`` / ``relax_float_specs``：仅保留供被动 ``fixops`` 在日志明确报错
+  （``Float too large`` / ``Too many unprocessed floats`` / ``Float(s) lost``）时触发，
+  永不主动注入；
 - ``apply_shared_layout``：总编排入口。
 """
 
@@ -41,34 +44,62 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
-    "FLOAT_RELAX",
+    "ANCHOR_PREAMBLE",
     "FLOAT_SIZING",
     "OVERFLOW_MITIGATION",
     "THEOREM_ANCHOR_SHIM",
     "apply_shared_layout",
     "demote_wrapfloats",
     "demote_wrapfloats_text",
+    "inject_anchor_preamble",
     "inject_float_sizing",
     "inject_shared_preamble",
     "relax_float_specs",
     "relax_float_specs_text",
 ]
 
-OVERFLOW_MITIGATION: Final[str] = r"""
-% texlate: emergencystretch for unbreakable zh+math paragraphs
-\AtBeginDocument{\emergencystretch=1.5em\relax}%
+ANCHOR_PREAMBLE: Final[str] = r"""
+% texlate: safe /TLXC marked-content anchors
+\makeatletter
+\def\@tlx@stk{}%
+\def\@tlx@push#1{\xdef\@tlx@stk{#1\@tlx@stk}}%
+\def\@tlx@pop#1#2\@nil{%
+  \gdef\@tlx@stk{#2}%
+  \ifnum#1=\@ne
+    \ifdefined\pdfliteral
+      \pdfliteral page {EMC}%
+    \else
+      \special{pdf:code EMC}%
+    \fi
+  \fi
+}%
+\DeclareRobustCommand{\TLXCB}[1]{%
+  \ifmmode
+    \@tlx@push{0}%
+  \else\ifhmode
+    \@tlx@push{1}%
+    \ifdefined\pdfliteral
+      \pdfliteral page {/TLXC <</MCID #1>> BDC}%
+    \else
+      \special{pdf:code /TLXC <</MCID #1>> BDC}%
+    \fi
+  \else
+    \@tlx@push{0}%
+  \fi\fi}
+\DeclareRobustCommand{\TLXCE}[1]{%
+  \ifx\@tlx@stk\@empty\else
+    \expandafter\@tlx@pop\@tlx@stk\@nil
+  \fi}
+\AtBeginDocument{%
+  \@ifundefined{pdfstringdefDisableCommands}{}{%
+    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble}}%
+}
+\makeatother
 """
 
-FLOAT_RELAX: Final[str] = r"""
-% texlate: loosen float fractions only where tighter (CJK-tall floats)
-\AtBeginDocument{%
-\ifdim\topfraction pt<.9pt\relax\renewcommand\topfraction{.9}\fi
-\ifdim\bottomfraction pt<.8pt\relax\renewcommand\bottomfraction{.8}\fi
-\ifdim\textfraction pt>.1pt\relax\renewcommand\textfraction{.1}\fi
-\ifdim\floatpagefraction pt>.25pt\relax\renewcommand\floatpagefraction{.25}\fi
-\ifdim\dbltopfraction pt<.9pt\relax\renewcommand\dbltopfraction{.9}\fi
-\ifdim\dblfloatpagefraction pt>.25pt\relax\renewcommand\dblfloatpagefraction{.25}\fi
-}
+OVERFLOW_MITIGATION: Final[str] = r"""
+% texlate: emergencystretch for unbreakable zh+math paragraphs
+\AtBeginDocument{\ifdim\emergencystretch<1.5em\emergencystretch=1.5em\fi}%
 """
 
 THEOREM_ANCHOR_SHIM: Final[str] = r"""
@@ -100,18 +131,19 @@ THEOREM_ANCHOR_SHIM: Final[str] = r"""
 \makeatother
 """
 
-FLOAT_SIZING: Final[str] = r"""% texlate: fit complete oversized float boxes v2
-\RequirePackage{graphicx}
-\begingroup
+FLOAT_SIZING: Final[str] = r"""% texlate: reactive fit for oversized float boxes v3
 \makeatletter
+\@ifpackageloaded{graphicx}{}{\RequirePackage{graphicx}}
 \AtBeginDocument{%
 \let\texlate@endfloatbox\@endfloatbox
 \def\@endfloatbox{%
+\xdef\texlate@maxw{\the\hsize}%
 \texlate@endfloatbox
+\ifdefined\resizebox
 \expandafter\ifx\csname @captype\endcsname\relax\else
-\ifdim\wd\@currbox>\textwidth
-\typeout{TeXlate-Float-Fit: \@captype\space \csname the\@captype\endcsname; width \the\wd\@currbox; limit \the\textwidth}%
-\global\setbox\@currbox=\vbox{\resizebox{\textwidth}{!}{\box\@currbox}}%
+\ifdim\wd\@currbox>\texlate@maxw
+\typeout{TeXlate-Float-Fit: \@captype\space \csname the\@captype\endcsname; width \the\wd\@currbox; limit \texlate@maxw}%
+\global\setbox\@currbox=\vbox{\resizebox{\texlate@maxw}{!}{\box\@currbox}}%
 \fi
 \ifdim\dimexpr\ht\@currbox+\dp\@currbox\relax>\textheight
 \edef\texlate@floatwidth{\the\wd\@currbox}%
@@ -119,27 +151,48 @@ FLOAT_SIZING: Final[str] = r"""% texlate: fit complete oversized float boxes v2
 \ifdim\texlate@floatheight>0pt
 \typeout{TeXlate-Float-Fit: \@captype\space \csname the\@captype\endcsname; height \the\dimexpr\ht\@currbox+\dp\@currbox\relax; limit \texlate@floatheight}%
 \global\setbox\@currbox=\vbox{\hbox to\texlate@floatwidth{\hfil\resizebox*{!}{\texlate@floatheight}{\box\@currbox}\hfil}}%
-\fi\fi\fi}%
+\fi\fi\fi\fi}%
 }
-\endgroup
+\makeatother
 """
 
 _SHARED_SENTINEL: Final = "TeXlateSharedLayout"
+_ANCHOR_SENTINEL: Final = "TeXlateAnchorPreamble"
+_ANCHOR_COMMENT_MARKER: Final = "% texlate: safe /TLXC"
 _INPUT_HOP_CAP: Final = 64
 
 
-def _inject_block_on_text(text: str, block: str, sentinel: str) -> str:
+def _is_xetex_family(engine_family: str) -> bool:
+    """判断引擎族或引擎名是否属于 XeTeX/XeLaTeX 路径。"""
+    return engine_family in {"xelatex", "xetex"}
+
+
+def _splice_after_docclass(text: str, block: str, sentinel: str) -> str | None:
+    hits = find_docclass_ends(text)
+    if not hits:
+        return None
+    payload = _sentinel_wrap(block, sentinel, what=sentinel) if len(hits) > 1 else block
+    return _splice_after_seams(text, hits, payload)
+
+
+def _inject_block_on_text(
+    text: str, block: str, sentinel: str, *, prefer_docclass: bool = False
+) -> str:
     r"""在 ``\begin{document}`` 前（或 ``\documentclass`` 缝后）幂等注入块。"""
     if sentinel in text or block.strip() in text:
         return text
     vis = visible_tex(text)
-    if next(iter_depth0(BEGIN_DOC_RX, vis), None) is not None:
+    has_bd = next(iter_depth0(BEGIN_DOC_RX, vis), None) is not None
+    if prefer_docclass:
+        spliced = _splice_after_docclass(text, block, sentinel)
+        if spliced is not None:
+            return spliced
+        return (
+            _splice_before_document(text, block, sentinel=sentinel) if has_bd else text
+        )
+    if has_bd:
         return _splice_before_document(text, block, sentinel=sentinel)
-    hits = find_docclass_ends(text)
-    if not hits:
-        return text
-    payload = _sentinel_wrap(block, sentinel, what=sentinel) if len(hits) > 1 else block
-    return _splice_after_seams(text, hits, payload)
+    return _splice_after_docclass(text, block, sentinel) or text
 
 
 def _first_hop_preamble(root: Path, main_path: Path, main_text: str) -> Path | None:
@@ -175,11 +228,19 @@ def _first_hop_preamble(root: Path, main_path: Path, main_text: str) -> Path | N
     return None
 
 
-def _resolve_preamble_target(
-    root: Path, main_path: Path, text: str, block: str
+def _resolve_preamble_target(  # noqa: PLR0913 -- 导言区注入定位参数
+    root: Path,
+    main_path: Path,
+    text: str,
+    block: str,
+    *,
+    sentinel: str,
+    prefer_docclass: bool = False,
 ) -> tuple[str, Path | None, str]:
-    r"""定位共享前导注入目标（主文件优先，无缝时查一跳 ``\input`` 前导子件）。"""
-    new_text = _inject_block_on_text(text, block, _SHARED_SENTINEL)
+    r"""定位导言区注入目标（主文件优先，无缝时查一跳 ``\input`` 前导子件）。"""
+    new_text = _inject_block_on_text(
+        text, block, sentinel, prefer_docclass=prefer_docclass
+    )
     if new_text != text:
         return "ready", main_path, new_text
     hop = _first_hop_preamble(root, main_path, text)
@@ -188,10 +249,40 @@ def _resolve_preamble_target(
     sub = read_tex_safe(hop)
     if sub is None:
         return "no-seam", None, text
-    new_sub = _inject_block_on_text(sub, block, _SHARED_SENTINEL)
+    new_sub = _inject_block_on_text(
+        sub, block, sentinel, prefer_docclass=prefer_docclass
+    )
     if new_sub == sub:
         return "already", None, text
     return "ready", hop, new_sub
+
+
+def inject_anchor_preamble(root: Path, main_rel: str) -> dict[str, object]:
+    r"""向主文件（或一跳 ``\input`` 前导子件）幂等注入 ``\TLXCB``/``\TLXCE`` 安全锚点宏。"""
+    main_path = root / main_rel
+    text = read_tex_safe(main_path)
+    if text is None:
+        return {"status": "unreadable"}
+    if _ANCHOR_COMMENT_MARKER in text or _ANCHOR_SENTINEL in text:
+        return {"status": "already"}
+    status, target, new_text = _resolve_preamble_target(
+        root,
+        main_path,
+        text,
+        ANCHOR_PREAMBLE,
+        sentinel=_ANCHOR_SENTINEL,
+        prefer_docclass=True,
+    )
+    if status != "ready" or target is None:
+        return {"status": status}
+    try:
+        target.write_text(new_text, encoding="utf-8", newline="")
+    except OSError:
+        return {"status": "write-failed"}
+    return {
+        "status": "injected",
+        "target": target.relative_to(root).as_posix(),
+    }
 
 
 def inject_shared_preamble(
@@ -199,16 +290,14 @@ def inject_shared_preamble(
     main: str,
     *,
     overflow: bool = True,
-    float_relax: bool = True,
     theorem_anchor: bool = True,
 ) -> dict[str, object]:
-    r"""向主文件（及一跳 ``\input`` preamble）注入共享前导增强块（幂等）。"""
+    r"""向主文件（或一跳 ``\input`` preamble）注入共享前导增强块（幂等）。"""
     parts = [
         blk
         for enabled, blk in (
             (theorem_anchor, THEOREM_ANCHOR_SHIM),
             (overflow, OVERFLOW_MITIGATION),
-            (float_relax, FLOAT_RELAX),
         )
         if enabled
     ]
@@ -221,7 +310,11 @@ def inject_shared_preamble(
     if _SHARED_SENTINEL in text or (theorem_anchor and "TeXlate@thmtwin" in text):
         return {"status": "already"}
     status, target, new_text = _resolve_preamble_target(
-        root, main_path, text, "".join(parts)
+        root,
+        main_path,
+        text,
+        "".join(parts),
+        sentinel=_SHARED_SENTINEL,
     )
     if status != "ready" or target is None:
         return {"status": status}
@@ -233,7 +326,6 @@ def inject_shared_preamble(
         "status": "injected",
         "target": target.relative_to(root).as_posix(),
         "overflow": overflow,
-        "float_relax": float_relax,
         "theorem_anchor": theorem_anchor,
     }
 
@@ -258,7 +350,7 @@ def _float_sized(text: str) -> str:
 
 
 def inject_float_sizing(root: Path) -> int:
-    """仅在工程含浮体环境时注入 ``FLOAT_SIZING``，返回注入文件数。"""
+    """被动兜底：仅在工程含浮体环境且日志报过大浮体时注入 ``FLOAT_SIZING``，返回注入文件数。"""
     sources: dict[Path, str] = {}
     for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
         text = read_tex_safe(path)
@@ -418,7 +510,7 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
 
 
 def demote_wrapfloats(root: Path) -> int:
-    """全树将 wrapfigure/wraptable/wrapfloat 降级为普通浮体 + 清理负间距。"""
+    """全树将 wrapfigure/wraptable/wrapfloat 降级为普通浮体 + 清理负间距（仅 XeLaTeX）。"""
     n = 0
     for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
         text = read_tex_safe(path)
@@ -474,7 +566,7 @@ def relax_float_specs_text(tex: str) -> tuple[str, int]:
 
 
 def relax_float_specs(root: Path) -> int:
-    """全树浮体环境可选 spec 缺 ``p`` 时补 ``p``（排在 ``demote_wrapfloats`` 之后）。"""
+    """被动兜底：全树浮体环境可选 spec 缺 ``p`` 时补 ``p``（仅浮体队列溢出时触发）。"""
     n = 0
     for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
         text = read_tex_safe(path)
@@ -490,29 +582,37 @@ def relax_float_specs(root: Path) -> int:
     return n
 
 
-def apply_shared_layout(  # noqa: PLR0913 -- 版式总入口独立开关面
+def apply_shared_layout(
     root: Path,
-    main: str,
+    main_rel: str,
     *,
     expect_cjk: bool = True,
-    float_sizing: bool = True,
-    demote_wrap: bool = True,
-    float_p: bool = True,
+    engine_family: str = "hjfy-pdflatex",
+    seq_marks: bool = False,
 ) -> dict[str, object]:
-    """全引擎共享版式总入口（在构建目录物化后统一调用）。"""
-    info: dict[str, object] = {
-        "preamble": inject_shared_preamble(
-            root,
-            main,
-            overflow=expect_cjk,
-            float_relax=expect_cjk,
-            theorem_anchor=True,
-        )
-    }
-    if expect_cjk and demote_wrap:
+    r"""按引擎族执行最小侵入版式与锚点导言注入（仅作用于构建目录）。
+
+    - ``seq_marks=True``：幂等注入 ``ANCHOR_PREAMBLE``（``\TLXCB``/``\TLXCE``）；
+    - ``expect_cjk=False``：跳过一切 CJK 版式补丁；
+    - ``hjfy-pdflatex`` / ``pdftex``（``expect_cjk=True``）：仅注入 ``OVERFLOW_MITIGATION``，
+      零浮体改写、零 ``wrapfigure`` 降级、零 ``\@endfloatbox`` 劫持、零定理锚点补丁；
+    - ``xelatex`` / ``xetex``（``expect_cjk=True``）：注入 ``OVERFLOW_MITIGATION`` +
+      ``THEOREM_ANCHOR_SHIM`` + ``demote_wrapfloats``。
+    """
+    info: dict[str, object] = {}
+    if seq_marks:
+        info["anchor_preamble"] = inject_anchor_preamble(root, main_rel)
+    if not expect_cjk:
+        info["preamble"] = {"status": "skipped"}
+        return info
+
+    is_xetex = _is_xetex_family(engine_family)
+    info["preamble"] = inject_shared_preamble(
+        root,
+        main_rel,
+        overflow=True,
+        theorem_anchor=is_xetex,
+    )
+    if is_xetex:
         info["wrapfloats_demoted"] = demote_wrapfloats(root)
-    if expect_cjk and float_p:
-        info["float_spec_p"] = relax_float_specs(root)
-    if expect_cjk and float_sizing:
-        info["float_sizing"] = inject_float_sizing(root)
     return info

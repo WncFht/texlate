@@ -265,45 +265,10 @@ class TestCache:
         assert st.segment_key("src", "para", invalidation_tags=["accent"]) != k1
         assert st.segment_key("src", "para", masked_snapshot="x") != k1
 
-    def test_file_cache_key_16hex(self) -> None:
-        k = st.file_cache_key(prompt_version="v1", base_url="b", model="m", lang="zh")
-        assert len(k) == 16  # noqa: PLR2004 -- 键长契约
-        assert all(c in "0123456789abcdef" for c in k)
-        k2 = st.file_cache_key(prompt_version="v2", base_url="b", model="m", lang="zh")
-        assert k2 != k
-
-    def test_cache_roundtrip(self, tmp_path: Path) -> None:
-        store = st.StateStore(tmp_path)
-        store.save_cache("k", {"seg1": "译1"})
-        assert store.load_cache("k") == {"seg1": "译1"}
-        assert store.cache_path("k").name == "cache-k.json"
-
-    def test_corrupt_cache_quarantined(self, tmp_path: Path) -> None:
-        bad = tmp_path / "cache-x.json"
-        bad.write_text("{broken", encoding="utf-8")
-        store = st.StateStore(tmp_path)
-        assert store.load_cache("x") == {}
-        assert not bad.exists()
-        quarantined = list(tmp_path.glob("cache-x-invalid-*.json"))
-        assert len(quarantined) == 1
-
-    def test_deep_cache_quarantined(self, tmp_path: Path) -> None:
-        """超深嵌套 JSON → RecursionError 逃出 except → 曾 load_cache 硬炸。"""
-        bad = tmp_path / "cache-x.json"
-        bad.write_text("[" * 50000 + "]" * 50000, encoding="utf-8")
-        store = st.StateStore(tmp_path)
-        assert store.load_cache("x") == {}
-        assert not bad.exists()
-        assert len(list(tmp_path.glob("cache-x-invalid-*.json"))) == 1
-
-    def test_cache_filters_non_str(self, tmp_path: Path) -> None:
-        f = tmp_path / "cache-y.json"
-        f.write_text(
-            json.dumps({"a": "b", "bad": 1, "also_bad": {"x": 1}}),
-            encoding="utf-8",
-        )
-        store = st.StateStore(tmp_path)
-        assert store.load_cache("y") == {"a": "b"}
-
-    def test_cache_missing_returns_empty(self, tmp_path: Path) -> None:
-        assert st.load_cache(tmp_path / "nope.json") == {}
+    def test_dead_json_disk_cache_removed(self) -> None:
+        """遗留 JSON 磁盘缓存原型已删除，统一由上层 SQLite / 内存缓存承载。"""
+        assert not hasattr(st, "file_cache_key")
+        assert not hasattr(st, "load_cache")
+        assert not hasattr(st.StateStore, "cache_path")
+        assert not hasattr(st.StateStore, "load_cache")
+        assert not hasattr(st.StateStore, "save_cache")

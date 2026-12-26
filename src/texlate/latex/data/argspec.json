@@ -1293,9 +1293,9 @@
             "name": "abstract",
             "kind": "macro",
             "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
+            "signature": "o m",
+            "arg_roles": ["skip", "text"],
+            "policy": "chunk-arg",
             "source": ["ctan:latex2e", "default-skip"]
         },
         "abstractname": {
@@ -1387,6 +1387,15 @@
             "arg_roles": ["key", "skip"],
             "policy": "key",
             "source": ["ctan:latex2e", "manual"]
+        },
+        "adjustbox": {
+            "name": "adjustbox",
+            "kind": "macro",
+            "package": "adjustbox",
+            "signature": "m m",
+            "arg_roles": ["skip", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
         },
         "ae": {
             "name": "ae",
@@ -2591,8 +2600,8 @@
             "name": "captionof",
             "kind": "macro",
             "package": "miniscanner",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
+            "signature": "s m o m",
+            "arg_roles": ["skip", "key", "opt-text", "text"],
             "policy": "chunk-arg",
             "source": ["miniscanner-family", "guessed-signature"]
         },
@@ -2649,6 +2658,15 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
+        },
+        "cellcolor": {
+            "name": "cellcolor",
+            "kind": "macro",
+            "package": "colortbl",
+            "signature": "o m o o",
+            "arg_roles": ["skip", "key", "skip", "skip"],
+            "policy": "protect",
+            "source": ["manual"]
         },
         "centerdot": {
             "name": "centerdot",
@@ -3102,6 +3120,15 @@
             "policy": "boundary",
             "source": ["ctan:multicol", "miniscanner-family"]
         },
+        "columncolor": {
+            "name": "columncolor",
+            "kind": "macro",
+            "package": "colortbl",
+            "signature": "o m o o",
+            "arg_roles": ["skip", "key", "skip", "skip"],
+            "policy": "protect",
+            "source": ["manual"]
+        },
         "columnsep": {
             "name": "columnsep",
             "kind": "macro",
@@ -3534,6 +3561,15 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
+        "dashuline": {
+            "name": "dashuline",
+            "kind": "macro",
+            "package": "ulem",
+            "signature": "m",
+            "arg_roles": ["text"],
+            "policy": "transparent",
+            "source": ["manual"]
+        },
         "dashv": {
             "name": "dashv",
             "kind": "macro",
@@ -3758,6 +3794,15 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
+        },
+        "diagbox": {
+            "name": "diagbox",
+            "kind": "macro",
+            "package": "diagbox",
+            "signature": "o m m",
+            "arg_roles": ["skip", "text", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
         },
         "diam": {
             "name": "diam",
@@ -4038,6 +4083,15 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
+        "dotuline": {
+            "name": "dotuline",
+            "kind": "macro",
+            "package": "ulem",
+            "signature": "m",
+            "arg_roles": ["text"],
+            "policy": "transparent",
+            "source": ["manual"]
+        },
         "doublebarwedge": {
             "name": "doublebarwedge",
             "kind": "macro",
@@ -4226,6 +4280,15 @@
             "arg_roles": ["skip"],
             "policy": "protect",
             "source": ["ctan:latex2e", "default-skip"]
+        },
+        "enquote": {
+            "name": "enquote",
+            "kind": "macro",
+            "package": "csquotes",
+            "signature": "s m",
+            "arg_roles": ["skip", "text"],
+            "policy": "transparent",
+            "source": ["manual"]
         },
         "enskip": {
             "name": "enskip",
@@ -4483,9 +4546,9 @@
             "name": "fcolorbox",
             "kind": "macro",
             "package": "latex2e",
-            "signature": "o m m",
-            "arg_roles": ["skip", "key", "key"],
-            "policy": "key",
+            "signature": "o m m m",
+            "arg_roles": ["skip", "key", "key", "text"],
+            "policy": "chunk-arg",
             "source": ["ctan:latex2e", "manual (m_roles 未用尽)"],
             "also_in": "xcolor"
         },
@@ -4740,6 +4803,15 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
+        },
+        "foreignquote": {
+            "name": "foreignquote",
+            "kind": "macro",
+            "package": "csquotes",
+            "signature": "s m m",
+            "arg_roles": ["skip", "key", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
         },
         "frac": {
             "name": "frac",
@@ -5474,7 +5546,7 @@
             "name": "hyperref",
             "kind": "macro",
             "package": "hyperref",
-            "signature": "m m",
+            "signature": "o m",
             "arg_roles": ["key", "text"],
             "policy": "chunk-arg",
             "source": ["ctan:hyperref", "manual"]
@@ -7129,6 +7201,15 @@
             "policy": "protect",
             "source": ["ctan:latex2e", "manual (m_roles 未用尽)"]
         },
+        "makecell": {
+            "name": "makecell",
+            "kind": "macro",
+            "package": "makecell",
+            "signature": "o o m",
+            "arg_roles": ["skip", "skip", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
+        },
         "makeemptybox": {
             "name": "makeemptybox",
             "kind": "macro",
@@ -7723,6 +7804,15 @@
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
         },
+        "mkbibquote": {
+            "name": "mkbibquote",
+            "kind": "macro",
+            "package": "biblatex",
+            "signature": "m",
+            "arg_roles": ["text"],
+            "policy": "transparent",
+            "source": ["manual"]
+        },
         "mkern": {
             "name": "mkern",
             "kind": "macro",
@@ -7835,14 +7925,19 @@
             "name": "multirow",
             "kind": "macro",
             "package": "manual",
-            "signature": "s m o m o m",
-            "arg_roles": ["skip", "skip", "skip", "skip", "skip", "text"],
+            "signature": "s o m o m o m",
+            "arg_roles": ["skip", "skip", "skip", "skip", "skip", "skip", "text"],
             "policy": "chunk-arg",
-            "source": [
-                "manual",
-                "guessed-signature",
-                "illegal-unit-wave:fixup-opt"
-            ]
+            "source": ["manual", "guessed-signature", "illegal-unit-wave:fixup-opt"]
+        },
+        "multirowcell": {
+            "name": "multirowcell",
+            "kind": "macro",
+            "package": "makecell",
+            "signature": "m o m",
+            "arg_roles": ["skip", "skip", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
         },
         "multispan": {
             "name": "multispan",
@@ -9224,7 +9319,7 @@
             "kind": "macro",
             "package": "hyperref",
             "signature": "o m m",
-            "arg_roles": ["key", "skip", "text"],
+            "arg_roles": ["skip", "text", "key"],
             "policy": "chunk-arg",
             "source": ["ctan:hyperref", "manual"]
         },
@@ -10156,6 +10251,24 @@
             "policy": "chunk-arg",
             "source": ["ctan:latex2e", "manual"]
         },
+        "rothead": {
+            "name": "rothead",
+            "kind": "macro",
+            "package": "makecell",
+            "signature": "o o m",
+            "arg_roles": ["skip", "skip", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
+        },
+        "rowcolor": {
+            "name": "rowcolor",
+            "kind": "macro",
+            "package": "colortbl",
+            "signature": "o m o o",
+            "arg_roles": ["skip", "key", "skip", "skip"],
+            "policy": "protect",
+            "source": ["manual"]
+        },
         "rowcolors": {
             "name": "rowcolors",
             "kind": "macro",
@@ -10689,6 +10802,15 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
+        "slashbox": {
+            "name": "slashbox",
+            "kind": "macro",
+            "package": "slashbox",
+            "signature": "o m m",
+            "arg_roles": ["skip", "text", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
+        },
         "sloppy": {
             "name": "sloppy",
             "kind": "macro",
@@ -11057,6 +11179,15 @@
             "arg_roles": ["opt-text", "text"],
             "policy": "chunk-arg",
             "source": ["miniscanner-family", "guessed-signature"]
+        },
+        "subcaptionbox": {
+            "name": "subcaptionbox",
+            "kind": "macro",
+            "package": "subcaption",
+            "signature": "s o m o o m",
+            "arg_roles": ["skip", "opt-text", "text", "skip", "skip", "skip"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
         },
         "subject": {
             "name": "subject",
@@ -12642,8 +12773,8 @@
             "name": "thanks",
             "kind": "macro",
             "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
+            "signature": "o m",
+            "arg_roles": ["skip", "text"],
             "policy": "chunk-arg",
             "source": ["ctan:latex2e", "manual"]
         },
@@ -12655,6 +12786,15 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
+        },
+        "thead": {
+            "name": "thead",
+            "kind": "macro",
+            "package": "makecell",
+            "signature": "o o m",
+            "arg_roles": ["skip", "skip", "text"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
         },
         "thealgorithm": {
             "name": "thealgorithm",
@@ -14330,6 +14470,15 @@
             "arg_roles": ["skip", "skip"],
             "policy": "protect",
             "source": ["ctan:mathtools", "default-skip"]
+        },
+        "xout": {
+            "name": "xout",
+            "kind": "macro",
+            "package": "ulem",
+            "signature": "m",
+            "arg_roles": ["text"],
+            "policy": "transparent",
+            "source": ["manual"]
         },
         "xrightarrow": {
             "name": "xrightarrow",
@@ -16480,8 +16629,8 @@
             "name": "restatable",
             "kind": "env",
             "package": "thmtools",
-            "signature": "m m m",
-            "arg_roles": ["skip", "skip", "skip"],
+            "signature": "o m m",
+            "arg_roles": ["key", "skip", "skip"],
             "body_role": "text",
             "policy": "text",
             "source": ["ctan:thmtools", "manual-env"]
@@ -16490,8 +16639,8 @@
             "name": "restatable*",
             "kind": "env",
             "package": "thmtools",
-            "signature": "m m m",
-            "arg_roles": ["skip", "skip", "skip"],
+            "signature": "o m m",
+            "arg_roles": ["key", "skip", "skip"],
             "body_role": "text",
             "policy": "text",
             "source": ["ctan:thmtools", "manual-env"]
@@ -16650,8 +16799,8 @@
             "name": "subfigure",
             "kind": "env",
             "package": "manual",
-            "signature": "",
-            "arg_roles": [],
+            "signature": "o o o m",
+            "arg_roles": ["skip", "skip", "skip", "skip"],
             "body_role": "protect",
             "policy": "protect",
             "source": ["manual-env", "no-signature"]
@@ -16802,8 +16951,8 @@
             "name": "tabulary",
             "kind": "env",
             "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
+            "signature": "m o m",
+            "arg_roles": ["skip", "skip", "skip"],
             "body_role": "protect",
             "policy": "protect",
             "source": ["miniscanner protected-env (挖 caption)", "no-signature"]

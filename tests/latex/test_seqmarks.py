@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 from conftest import DOC, scan_doc
 
+from texlate.compile.layout import ANCHOR_PREAMBLE as _ANCHOR_PREAMBLE
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
     reconstruct,
@@ -28,8 +29,6 @@ from texlate.latex.reconstruct import (
 )
 from texlate.latex.reconstruct.core import _Expander
 from texlate.latex.reconstruct.mark import emit_anchor
-from texlate.pipeline.logfix import LogAttr, TreeRun
-from texlate.pipeline.logfix import resplice_files as _resplice
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -43,15 +42,15 @@ _PROSE_B = (
 _BODY2 = _PROSE_A + "\n\n" + _PROSE_B + "\n"
 _ZH2 = {0: "第一段译文。", 1: "第二段译文。"}
 _BASE = 50000  # SEQ_MARK_BASE
-_MARK_CLOSE = emit_anchor("xdvipdfmx", 0)[1]
+_MARK_CLOSE = emit_anchor(0)[1]
 
 
 def _mark_open(seq: int) -> str:
-    return emit_anchor("xdvipdfmx", seq)[0]
+    return emit_anchor(seq)[0]
 
 
 def _mcid(seq: int) -> str:
-    return f"<</MCID {_BASE + seq}>>"
+    return f"\\TLXCB{{{_BASE + seq}}}"
 
 
 def _mk_exp(
@@ -441,6 +440,9 @@ def test_strip_seq_marks_all() -> None:
 
 # ---------------------------------------------------------------- resplice 面
 
+from texlate.pipeline.logfix import LogAttr, TreeRun  # noqa: E402
+from texlate.pipeline.logfix import resplice_files as _resplice  # noqa: E402
+
 
 def _mk_run(
     tmp_path: Path, files: dict[str, tuple[str, dict[int, str]]]
@@ -460,9 +462,8 @@ def _mk_run(
         scans=scans,
         trans=trans,
         chunk_ins={},
-        pipe=None,
+        pipe=None,  # type: ignore[arg-type]
         engine_name="xelatex",
-        mark_style="xdvipdfmx",
     )
 
 
@@ -507,8 +508,7 @@ def test_resplice_env_flag_default(
 
 
 def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
-    r"""vtex 含 ``\tableofcontents`` 也全量注锚——moving ctx 照注（目录重放
-    出的重复 occurrence 由读侧 seqpos occurrence 校验收敛）、para 同注。"""
+    r"""vtex 含 ``\tableofcontents`` 时默认仅注正文，不污染移动参数。"""
     body = "\\tableofcontents\n\n" + _BODY2
     work, run = _mk_run(tmp_path, {"main.tex": (body, dict(_ZH2))})
     run.scans[0][1].chunks[
@@ -516,14 +516,14 @@ def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
     ].context = "section"  # post-parse 改面（谓词直读 Chunk.context）
     _resplice(run, work, "main.tex", {0}, seq_marks=True)
     zh = (work / "main.tex").read_text(encoding="utf-8")
-    assert _mcid(0) in zh  # section chunk 照注
+    assert _mcid(0) not in zh  # section 移动参数不注锚
     assert _mcid(1) in zh  # para chunk 照注
 
 
 def test_resplice_imbalance_self_heal(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """译文夹带游离 EMC → BDC≠EMC 失衡 → 剥净降级（锚全丢换编译面干净）。"""
+    """译文夹带游离 ``\\TLXCE`` → BDC≠EMC 失衡 → 剥净降级（锚全丢换编译面干净）。"""
     work, run = _mk_run(
         tmp_path,
         {"main.tex": (_BODY2, {0: "译文 " + _MARK_CLOSE + " 尾", 1: "二段。"})},
@@ -531,17 +531,14 @@ def test_resplice_imbalance_self_heal(
     with caplog.at_level(logging.WARNING):
         _resplice(run, work, "main.tex", {0}, seq_marks=True)
     zh = (work / "main.tex").read_text(encoding="utf-8")
-    assert "TLXC" not in zh
-    assert "pdf:code EMC" not in zh
+    assert SEQ_MARK_RX.findall(zh) == []
+    assert "\\TLXCB{" not in zh
+    assert "\\TLXCE{}" not in zh
     assert "imbalanced" in caplog.text
 
 
 def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
-    """行首 BDC 前缀把 span 起点推出行首 off——attribute 须视同含行首。
-
-    回归钉：标记态 file:line 归因曾 forward-fallback 错贴前块（e2e
-    ``test_logfix_retranslate_then_recompile`` 实证 hits '0:1' 而非 '0:2'）。
-    """
+    """行首 BDC 前缀把 span 起点推出行首 off——attribute 须视同含行首。"""
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
     _resplice(run, work, "main.tex", {0}, seq_marks=True)
     lines = (work / "main.tex").read_text(encoding="utf-8").splitlines()
@@ -569,18 +566,14 @@ _XELATEX = shutil.which("xelatex")
 @pytest.mark.integration
 @pytest.mark.skipif(_XELATEX is None, reason="xelatex not installed")
 def test_xelatex_marked_content_stream(tmp_path: Path) -> None:
-    r"""注锚稿真编译 → pypdf 解内容流 ``/TLXC <</MCID \d+>> BDC`` 在场 + log 无错位错。
-
-    ``\special{pdf:code}`` 经 xdvipdfmx 原样落流；ASCII 伪译文避开 CJK 字体面，
-    本钉只证 marked-content 存活与 ``Misplaced \noalign``/``Reconstruction failed``
-    缺席（pdf.js DOM 侧锚面由 web/scripts/pdfanchor_verify.mjs 覆盖）。
-    """
+    r"""注锚稿配导言区 ``\TLXCB``/``\TLXCE`` 宏真编译 → pypdf 解流验证 MCID 与配对。"""
     res = scan_doc(_BODY2)
     zh = reconstruct(
         res,
         {0: "Translated paragraph one.", 1: "Translated paragraph two."},
         mark_seq0=0,
     )
+    zh = zh.replace("\\begin{document}", _ANCHOR_PREAMBLE + "\\begin{document}", 1)
     main = tmp_path / "main.tex"
     main.write_text(zh, encoding="utf-8")
     subprocess.run(  # noqa: S603 -- argv[0] 来自 shutil.which 绝对路径

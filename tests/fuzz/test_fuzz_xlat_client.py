@@ -448,10 +448,11 @@ class TestModelSwitchable:
         # 非 retryable ChatError 不切；裸 retryable ChatError 切
         assert not sw(cl.ChatError("x", status=500, retryable=False))
         assert sw(cl.ChatError("x", status=500, retryable=True))
-        # 200-合同违约族全切
-        assert sw(cl.EmptyContentError("x"))
+        # 截断与空响应严禁静默切模（交语义二分层）；畸形响应与内容过滤允许切模
+        assert not sw(cl.EmptyContentError("x"))
         assert sw(cl.MalformedResponseError("x"))
-        assert sw(cl.LengthTruncatedError("x"))
+        assert not sw(cl.LengthTruncatedError("x"))
+        assert sw(cl.ContentFilterError("x"))
 
     def test_fuzz_oracle(self) -> None:
         """随机 ChatError 组合 → 与独立判据一致。"""
@@ -1369,8 +1370,8 @@ class TestFallbackArm:
 
 
 class TestUsageSinkFuzz:
-    def test_fuzz_sink_once_per_success(self) -> None:
-        """任意 (status, body) 下 sink 恰记一笔 iff 拿到 ChatResult。"""
+    def test_fuzz_sink_accounting_iron_law(self) -> None:
+        """先记账后抛错铁律：正常 200 记 outcome=ok；200 截断/空返回/过滤在抛错前同样记一笔；非 200/畸形不记账。"""
         rng = fuzz_rng(20261116)
         for _ in range(_FUZZ_ITERS_WIRE):
             recs: list[cl.UsageRecord] = []
@@ -1383,15 +1384,29 @@ class TestUsageSinkFuzz:
             )
             try:
                 r = asyncio.run(c.chat("m1", _MSGS))
+            except (
+                cl.LengthTruncatedError,
+                cl.EmptyContentError,
+                cl.ContentFilterError,
+            ) as e:
+                assert len(recs) == 1
+                want_outcome = (
+                    "truncated"
+                    if isinstance(e, cl.LengthTruncatedError)
+                    else "empty"
+                    if isinstance(e, cl.EmptyContentError)
+                    else "filtered"
+                )
+                assert recs[0]["outcome"] == want_outcome
             except cl.ChatError:
                 assert recs == []
             except _PARSE_ESCAPES:
-                # C3 已修——残余逃逸兜底断言：裸逃同样不得记账
                 assert recs == []
             else:
                 _result_invariants(r, r.latency_s)
                 assert len(recs) == 1
                 rec = recs[0]
+                assert rec["outcome"] == "ok"
                 assert rec["prompt_tokens"] == r.usage.prompt_tokens
                 assert rec["completion_tokens"] == r.usage.completion_tokens
                 assert rec["cached_tokens"] == r.usage.cached_tokens
@@ -1459,14 +1474,12 @@ class TestErrorFieldSemantics:
         assert cl.EmptyContentError("x").status == 200  # noqa: PLR2004
         assert cl.MalformedResponseError("x").status == 200  # noqa: PLR2004
 
-    def test_length_backoff_base_delay(self) -> None:
-        """P1 次生修复：status=200 → ``base·2^attempt``——合同违约不再吃传输级 ``timeout_floor``。"""
+    def test_length_no_blind_backoff_retry(self) -> None:
+        """``LengthTruncatedError.max_tries == 1``：传输层不做同参数盲重试，直交语义二分层。"""
         p = RetryPolicy()
-        d_length = _backoff_delay(cl.LengthTruncatedError("x"), 0, p)
+        assert _backoff_delay(cl.LengthTruncatedError("x"), 0, p) is None
         d_empty = _backoff_delay(cl.EmptyContentError("x"), 0, p)
-        assert d_length is not None
-        assert d_empty is not None
-        assert d_length == p.base_delay == d_empty  # 合同违约同档退避
+        assert d_empty == p.base_delay
 
     def test_error_fields_roundtrip(self) -> None:
         """``ChatError`` 字段构造面：status/retryable/retry_after/max_tries。"""
@@ -1482,7 +1495,7 @@ class TestErrorFieldSemantics:
         assert cl.RetryableHTTPError("x", retryable=True).max_tries is None
         e2 = cl.LengthTruncatedError("x", partial_content="半")
         assert e2.partial_content == "半"
-        assert e2.max_tries == 2  # noqa: PLR2004
+        assert e2.max_tries == 1
 
 
 # ---------------------------------------------------------------- chat() 综合不变量

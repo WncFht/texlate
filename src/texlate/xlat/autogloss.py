@@ -20,6 +20,7 @@ read timeout 沿用 ``ChatClient`` 默认 300s。网关地址/密钥不进本模
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -27,7 +28,13 @@ from collections import Counter
 from functools import partial
 from typing import TYPE_CHECKING
 
-from .client import DEFAULT_MODEL, REASONING_MIN_MAX_TOKENS, ChatError, ChatOptions
+from .client import (
+    DEFAULT_MODEL,
+    REASONING_MIN_MAX_TOKENS,
+    ChatError,
+    ChatOptions,
+    usage_stage,
+)
 from .retry import RetryPolicy, call_with_backoff
 
 if TYPE_CHECKING:
@@ -37,13 +44,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 术语抽取路径默认模型——非 judge 面（judge 用 swe-2-max）；引 ``DEFAULT_MODEL``
-#: 钉在免费集池首，防 preference 轮换后字面量漂移（client.py 常量注同约定）
+#: 术语抽取路径默认模型——非 judge 面；引 ``DEFAULT_MODEL`` 钉在免费集池首
 EXTRACT_MODEL = DEFAULT_MODEL
-#: 一批打包上限（字）。小样本 2400 / 扩样 4000 两档实测均净，产品取保守档
-EXTRACT_BATCH_CHARS = 2400
-#: 单篇抽取调用封顶——巨篇防烧量（扩样实测 ~6 calls/paper）
-EXTRACT_MAX_BATCHES = 6
+#: 单批打包上限（字符）——合并为 1–2×8k 并发批以大幅压缩墙钟耗时
+EXTRACT_BATCH_CHARS = 8000
+#: 单篇抽取调用封顶（最多 2 批并发）
+EXTRACT_MAX_BATCHES = 2
 #: 枚举任务低温即可（探针定案值）
 EXTRACT_TEMPERATURE = 0.1
 #: reasoning 模型思考也吃预算——单源引 client 下限
@@ -61,10 +67,8 @@ _PLURAL_SAFE_TAILS = ("ss", "us", "is")
 #: prompt 占位符条款的约定关键词——钉测与 prompt 引同一常量，防条款漂移
 MASK_CLAUSE_KEYWORD = "opaque"
 
-#: 抽取 prompt——探针定案原文（zh 目标、无参照表、含 [[X_n]] 掩码条款）。
-#: 组装走 ``.replace("{text_to_process}", …)``——模板内含 JSON 花括号，
-#: 不能用 ``.format``。
-PROMPT_TEMPLATE = """
+#: 静态 system 抽取指令（跨批复用同一 system 前缀以命中 KV 缓存）
+SYSTEM_PROMPT = """\
 You are an expert multilingual terminologist. Extract key terms from the text and translate them into Simplified Chinese.
 
 ### Extraction Rules
@@ -91,16 +95,18 @@ For terms "LLM", "GPT":
 [
   {"src": "LLM", "tgt": "大语言模型"},
   {"src": "GPT", "tgt": "GPT"}
-]
+]"""
 
+#: 兼容别名（静态抽取指令主体，含掩码条款）
+PROMPT_TEMPLATE = SYSTEM_PROMPT
+
+_USER_TEMPLATE = """\
 Input Text:
 ```
 {text_to_process}
 ```
 
-Return JSON ONLY. NO OTHER TEXT.
-Result:
-"""
+Return JSON ONLY. NO OTHER TEXT."""
 
 #: 围栏标签剥除序——``<json>``/``````json``/`````` 前缀 + ``</json>``/`````` 尾
 _FENCE_HEADS = ("<json>", "```json", "```")
@@ -224,17 +230,21 @@ async def _ask(
     batch: str,
     reasoning_effort: str = "",
 ) -> ChatResult:
-    """单批一次抽取调用（prompt 组装 + chat）；重试由调用方 ``call_with_backoff`` 包。"""
-    prompt = PROMPT_TEMPLATE.replace("{text_to_process}", batch)
-    return await client.chat(
-        model,
-        [{"role": "user", "content": prompt}],
-        options=ChatOptions(
-            temperature=EXTRACT_TEMPERATURE,
-            max_tokens=EXTRACT_MAX_TOKENS,
-            reasoning_effort=reasoning_effort,
-        ),
-    )
+    """单批一次抽取调用（静态 system 指令 + 动态 user 文本）；重试由 ``call_with_backoff`` 包。"""
+    user_msg = _USER_TEMPLATE.replace("{text_to_process}", batch)
+    with usage_stage("autogloss"):
+        return await client.chat(
+            model,
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_msg},
+            ],
+            options=ChatOptions(
+                temperature=EXTRACT_TEMPERATURE,
+                max_tokens=EXTRACT_MAX_TOKENS,
+                reasoning_effort=reasoning_effort,
+            ),
+        )
 
 
 async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独立旋钮
@@ -246,16 +256,12 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
     max_batches: int = EXTRACT_MAX_BATCHES,
     reasoning_effort: str = "",
 ) -> dict[str, str]:
-    """Masked chunk 文列 → ``{en: zh}`` 术语表（``Glossary.doc_filter`` 可直接消费）。
+    """Masked chunk 文列 → ``{en: zh}`` 术语表（并发多批抽取 + 确定性多数表决）。
 
     流程：``_pick_corpus`` 等距抽样到 ``batch_chars*max_batches`` 字内 →
-    ``_pack_batches`` 打包 → 逐批 ``_ask``（``call_with_backoff`` 3 试）→
-    ``_parse_pairs`` 解析 → 归一键下逐 src 多数表决
-    （``Counter.most_common``，BabelDOC finalize 同款）；返回键取归一组内
-    最常见的 src 原文形（并列取首见——``doc_filter`` 匹配要实形）。
-
-    单批失败（``ChatError`` 重试尽 / ``TermParseError``）记 warning 跳过，
-    不炸整篇；一篇至多 ``max_batches`` 次调用；零命中返 ``{}``。
+    ``_pack_batches`` 打包 → ``asyncio.gather`` 并发执行各批 ``_ask``
+    （``call_with_backoff`` 3 试 + ``usage_stage("autogloss")``）→
+    按原批序合并 ``_parse_pairs`` 并多数表决，确保并发下结果仍完全确定。
     """
     if batch_chars < 1 or max_batches < 1:
         msg = f"batch_chars={batch_chars} / max_batches={max_batches} must be >= 1"
@@ -267,17 +273,23 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
         :max_batches
     ]
     policy = RetryPolicy(max_tries=EXTRACT_TRIES)
-    votes: dict[str, list[str]] = {}
-    forms: dict[str, list[str]] = {}
-    for i, batch in enumerate(batches):
+
+    async def _run_batch(i: int, batch: str) -> list[tuple[str, str]]:
         try:
             r = await call_with_backoff(
                 partial(_ask, client, model, batch, reasoning_effort), policy=policy
             )
-            pairs = _parse_pairs(r.content)
+            return _parse_pairs(r.content)
         except (ChatError, TermParseError) as e:
             log.warning("autogloss: 第 %d/%d 批放弃（%s）", i + 1, len(batches), e)
-            continue
+            return []
+
+    batch_results = await asyncio.gather(
+        *(_run_batch(i, batch) for i, batch in enumerate(batches))
+    )
+    votes: dict[str, list[str]] = {}
+    forms: dict[str, list[str]] = {}
+    for pairs in batch_results:
         for src, tgt in pairs:
             key = _norm_key(src)
             if not key:

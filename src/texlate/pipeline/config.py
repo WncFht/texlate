@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from texlate.compile.judge import Verdict
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
-    from texlate.xlat.client import ChatClient
+    from texlate.xlat.client import ChatClient, UsageRecord
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import ChunkResult
     from texlate.xlat.state import ChunkRecord
@@ -412,6 +412,137 @@ def auto_glossary_fn(
     return _fn
 
 
+def _blank_stage_usage() -> dict[str, Any]:
+    return {
+        "calls": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "truncated_calls": 0,
+        "latency_s": 0.0,
+    }
+
+
+def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
+    """创建用量累计字典及对应的 ``ChatClient.usage_sink`` 回调。
+
+    统一累计调用次数、输入/输出/缓存读取/缓存写入/思考 token、截断次数与分阶段明细 ``by_stage``。
+    """
+    meter: dict[str, Any] = {
+        **_blank_stage_usage(),
+        "by_stage": {},
+    }
+
+    def sink(rec: UsageRecord) -> None:
+        prompt = int(rec.get("prompt_tokens", 0) or 0)
+        completion = int(rec.get("completion_tokens", 0) or 0)
+        cached = int(rec.get("cached_tokens", 0) or 0)
+        cache_write = int(rec.get("cache_write_tokens", 0) or 0)
+        reasoning = int(rec.get("reasoning_tokens", 0) or 0)
+        latency = float(rec.get("latency_s", 0.0) or 0.0)
+        stage = str(rec.get("stage") or "translate")
+        outcome = str(rec.get("outcome") or "ok")
+        is_trunc = 1 if outcome == "truncated" else 0
+
+        meter["calls"] += 1
+        meter["prompt_tokens"] += prompt
+        meter["completion_tokens"] += completion
+        meter["cached_tokens"] += cached
+        meter["cache_write_tokens"] += cache_write
+        meter["reasoning_tokens"] += reasoning
+        meter["truncated_calls"] += is_trunc
+        meter["latency_s"] += latency
+
+        by_stage: dict[str, dict[str, Any]] = meter["by_stage"]
+        st = by_stage.get(stage)
+        if st is None:
+            st = _blank_stage_usage()
+            by_stage[stage] = st
+        st["calls"] += 1
+        st["prompt_tokens"] += prompt
+        st["completion_tokens"] += completion
+        st["cached_tokens"] += cached
+        st["cache_write_tokens"] += cache_write
+        st["reasoning_tokens"] += reasoning
+        st["truncated_calls"] += is_trunc
+        st["latency_s"] += latency
+
+    return meter, sink
+
+
+def merge_usage_meters(dst: dict[str, Any], src: Mapping[str, Any] | None) -> None:
+    """将 ``src`` 中的用量计数与分阶段明细就地累加到 ``dst``。"""
+    if not src:
+        return
+    for k in (
+        "calls",
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
+        "cache_write_tokens",
+        "reasoning_tokens",
+        "truncated_calls",
+    ):
+        dst[k] = int(dst.get(k, 0) or 0) + int(src.get(k, 0) or 0)
+    dst["latency_s"] = float(dst.get("latency_s", 0.0) or 0.0) + float(
+        src.get("latency_s", 0.0) or 0.0
+    )
+    src_stages = src.get("by_stage")
+    if isinstance(src_stages, dict):
+        dst_stages: dict[str, dict[str, Any]] = dst.setdefault("by_stage", {})
+        for stage, vals in src_stages.items():
+            if not isinstance(vals, dict):
+                continue
+            cur = dst_stages.get(stage)
+            if cur is None:
+                cur = _blank_stage_usage()
+                dst_stages[stage] = cur
+            for k in (
+                "calls",
+                "prompt_tokens",
+                "completion_tokens",
+                "cached_tokens",
+                "cache_write_tokens",
+                "reasoning_tokens",
+                "truncated_calls",
+            ):
+                cur[k] = int(cur.get(k, 0) or 0) + int(vals.get(k, 0) or 0)
+            cur["latency_s"] = float(cur.get("latency_s", 0.0) or 0.0) + float(
+                vals.get("latency_s", 0.0) or 0.0
+            )
+
+
+def drain_usage_meter(meter: dict[str, Any]) -> dict[str, Any]:
+    """取出当前用量快照并清零计数器，确保多阶段增量落库不重复计账。"""
+    snap: dict[str, Any] = {
+        "calls": int(meter.get("calls", 0) or 0),
+        "prompt_tokens": int(meter.get("prompt_tokens", 0) or 0),
+        "completion_tokens": int(meter.get("completion_tokens", 0) or 0),
+        "cached_tokens": int(meter.get("cached_tokens", 0) or 0),
+        "cache_write_tokens": int(meter.get("cache_write_tokens", 0) or 0),
+        "reasoning_tokens": int(meter.get("reasoning_tokens", 0) or 0),
+        "truncated_calls": int(meter.get("truncated_calls", 0) or 0),
+        "latency_s": float(meter.get("latency_s", 0.0) or 0.0),
+        "by_stage": {
+            str(k): dict(v)
+            for k, v in (meter.get("by_stage") or {}).items()
+            if isinstance(v, dict)
+        },
+    }
+    meter.update(_blank_stage_usage())
+    meter["by_stage"] = {}
+    return snap
+
+
+def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
+    """计算输入缓存命中率（范围 ``0.0..1.0``，保留 4 位小数）。"""
+    if prompt_tokens <= 0 or cached_tokens <= 0:
+        return 0.0
+    return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
+
+
 def pdf_pages(pdf: Path) -> int:
     """使用 pypdf 统计 PDF 页数（读取失败或缺失时返回 0）。"""
     try:
@@ -605,10 +736,13 @@ __all__ = [
     "default_front_matter",
     "delivered",
     "delivered_db",
+    "drain_usage_meter",
     "dual_chunk_row",
     "front_matter_of",
     "load_glossary",
     "md_member_name",
+    "merge_usage_meters",
+    "new_usage_meter",
     "pdf_pages",
     "precheck_reject",
     "reject_verdict",
@@ -617,5 +751,6 @@ __all__ = [
     "row_json",
     "scan_tree",
     "tgt_lang_name",
+    "usage_cache_hit_rate",
     "zh_slot",
 ]

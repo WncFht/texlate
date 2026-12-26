@@ -9,21 +9,17 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-import httpx
-
 from texlate.compile.fixops.types import FixActionResult
-from texlate.core.config import ENV_BASE_URL, ENV_DIALECT, ENV_MODEL, env_raw
 from texlate.core.fs import safe_resolve
 from texlate.core.nets import JSON_FENCE_RX
+from texlate.xlat.client import usage_stage
+from texlate.xlat.pipeline.translator import call_translator
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
-
     from texlate.compile.fixops.types import FixContext, LlmHook
     from texlate.core.texlog import ParsedLog
     from texlate.xlat.pipeline import Translator
@@ -37,7 +33,6 @@ _FRAG_CTX_LINES: Final = 25
 _FRAG_HEAD_LINES: Final = 80
 _HISTORY_MAX: Final = 12
 _ABANDON_GRACE_S: Final = 10.0
-_GATEWAY_SEM = threading.BoundedSemaphore(4)
 _PATCHABLE_EXTS: Final = frozenset({".tex", ".sty", ".cls"})
 
 _PATH_MACRO: Final = (
@@ -98,26 +93,6 @@ def _path_arg_escape(arg: str) -> bool:
         return True
     parts = s.split("/")
     return "." in parts or ".." in parts
-
-
-def _drive(coro_fn: Callable[[], Coroutine[Any, Any, str]], wait_s: float) -> str:
-    box: dict[str, Any] = {}
-
-    def _go() -> None:
-        try:
-            box["v"] = asyncio.run(coro_fn())
-        except BaseException as e:  # noqa: BLE001
-            box["e"] = e
-
-    t = threading.Thread(target=_go, name="fixloop-llm", daemon=True)
-    t.start()
-    t.join(wait_s)
-    if t.is_alive():
-        msg = f"llm call exceeded {wait_s:.0f}s (abandoned)"
-        raise TimeoutError(msg)
-    if "e" in box:
-        raise box["e"]
-    return str(box.get("v") or "")
 
 
 def _log_excerpt(pl: ParsedLog) -> str:
@@ -288,69 +263,74 @@ def _apply_patches(
 
 
 class LlmFixer:
-    """面向 ``compile.fixloop`` 的 LLM 回退补丁执行器（``LlmHook`` 实现）。"""
+    """面向 ``compile.fixloop`` 的统一 LLM 回退补丁执行器（``LlmHook`` 实现）。
 
-    def __init__(  # noqa: PLR0913
+    直接复用任务级 ``Translator``，在同步 ``to_thread`` 修复线程内通过
+    ``asyncio.run_coroutine_threadsafe`` 桥接回主事件循环，零私有 ``ChatClient``、
+    零守护线程、零全局信号量，并统一打标 ``usage_stage("llmfix")``。
+    """
+
+    def __init__(  # noqa: PLR0913 -- 显式配置钩子参数面
         self,
         *,
-        translator: Translator | None = None,
-        base_url: str | None = None,
-        api_key: str | None = None,
+        translator: Translator,
+        loop: asyncio.AbstractEventLoop | None = None,
         model: str | None = None,
-        dialect: str | None = None,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         temperature: float = 0.2,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         max_patches: int = DEFAULT_MAX_PATCHES,
     ) -> None:
-        """初始化 LLM 修复钩子的模型、端点与安全上限配置。"""
-        from texlate.xlat.client import (  # noqa: PLC0415
-            DEFAULT_BASE_URL,
-            DEFAULT_MODEL,
-            env_key_for_url,
-        )
-
+        """绑定任务级 ``translator`` 与主事件循环 ``loop``，配置采样与补丁上限。"""
         self.translator = translator
-        self.base_url = base_url or env_raw(ENV_BASE_URL) or DEFAULT_BASE_URL
-        self.api_key = (
-            api_key if api_key is not None else env_key_for_url(self.base_url)
-        )
-        self.model = model or env_raw(ENV_MODEL) or DEFAULT_MODEL
-        self.dialect = dialect or env_raw(ENV_DIALECT) or "auto"
+        self.loop = loop
+        self.model = model or str(getattr(translator, "model", "") or "")
         self.timeout_s = timeout_s
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.max_patches = max_patches
 
     async def _ask(self, system: str, user: str) -> str:
-        if self.translator is not None:
-            return await self.translator.translate(
+        with usage_stage("llmfix"):
+            return await call_translator(
+                self.translator,
                 system=system,
                 user=user,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
                 response_format={"type": "json_object"},
             )
-        from texlate.xlat.client import ChatClient, ChatOptions  # noqa: PLC0415
 
-        timeout = httpx.Timeout(self.timeout_s, connect=10.0)
-        msgs = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ]
-        async with ChatClient(
-            self.base_url, self.api_key, timeout=timeout, dialect=self.dialect
-        ) as c:
-            r = await c.chat(
-                self.model,
-                msgs,
-                options=ChatOptions(
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    response_format={"type": "json_object"},
-                ),
+    def _run_ask(self, system: str, user: str) -> str:
+        """将异步补丁请求桥接到运行中事件循环（仅未绑定 loop 时退回 ``asyncio.run``）。"""
+        wait_s = self.timeout_s + _ABANDON_GRACE_S
+        if self.loop is not None:
+            if not self.loop.is_running():
+                msg = "LlmFixer bound event loop is not running"
+                raise RuntimeError(msg)
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is self.loop:
+                msg = "LlmFixer called synchronously on its bound event loop thread"
+                raise RuntimeError(msg)
+            fut = asyncio.run_coroutine_threadsafe(
+                asyncio.wait_for(self._ask(system, user), timeout=self.timeout_s),
+                self.loop,
             )
-            return r.content
+            try:
+                return str(fut.result(timeout=wait_s) or "")
+            except TimeoutError:
+                fut.cancel()
+                msg = f"llm call exceeded {wait_s:.0f}s (cancelled)"
+                raise TimeoutError(msg) from None
+        return str(
+            asyncio.run(
+                asyncio.wait_for(self._ask(system, user), timeout=self.timeout_s)
+            )
+            or ""
+        )
 
     def _prompt(self, ctx: FixContext, pl: ParsedLog) -> tuple[str, str]:
         cat = ctx.err_cat or "?"
@@ -380,11 +360,7 @@ class LlmFixer:
             return FixActionResult(applied=False, detail="llm_hook: no error context")
         system, user = self._prompt(ctx, pl)
         try:
-            with _GATEWAY_SEM:
-                raw = _drive(
-                    lambda: self._ask(system, user),
-                    self.timeout_s + _ABANDON_GRACE_S,
-                )
+            raw = self._run_ask(system, user)
         except Exception as e:  # noqa: BLE001
             return FixActionResult(
                 applied=False, detail=f"llm_hook: call failed {type(e).__name__}: {e}"

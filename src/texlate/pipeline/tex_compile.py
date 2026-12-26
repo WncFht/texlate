@@ -79,9 +79,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.latex.model import ScanResult
-    from texlate.latex.reconstruct import AnchorStyle
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import Translator
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 log = logging.getLogger(__name__)
 
@@ -177,6 +177,8 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     translator: Translator | None,
     glossary: Glossary | None,
     policy: RepairPolicy,
+    prefix: PaperPromptPrefix | None = None,
+    cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
 ) -> _EngineBuildOutcome:
@@ -190,21 +192,20 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     seq_marks = _seq_marks_enabled(config)
     cur_trans = dict(translations)
 
-    eng_mark_style: AnchorStyle = (
-        "xdvipdfmx"
-        if getattr(eng, "mark_style", "pdfliteral") == "xdvipdfmx"
-        else "pdfliteral"
-    )
     _n_files, leftover_ph, spans_by_fidx = await asyncio.to_thread(
         splice_zh_tree,
         base_dir,
         zh_dir,
         scans,
         cur_trans,
-        mark_style=eng_mark_style,
         seq_marks=seq_marks,
         callbacks=callbacks,
     )
+    splice_lens: dict[int, int] = {
+        fidx: len((zh_dir / rel).read_text(encoding="utf-8", errors="replace"))
+        for fidx, rel in enumerate(scans)
+        if fidx in spans_by_fidx and (zh_dir / rel).is_file()
+    }
 
     if (
         _resid_sweep_enabled(config)
@@ -212,7 +213,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         and not isinstance(translator, MockTranslator)
     ):
         try:
-            metrics = await sweep_tree(zh_dir, translator)
+            metrics = await sweep_tree(zh_dir, translator, cache=cache, prefix=prefix)
             if metrics.get("spans"):
                 callbacks.log(
                     f"resid_sweep: {metrics['replaced']}/{metrics['spans']} spans 补译"
@@ -226,9 +227,18 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     callbacks.sink_event("stage", {"stage": "inject"})
     try:
         inject_info = await asyncio.to_thread(
-            prepare_build, zh_dir, main_rel, engine_name, expect_cjk=expect_cjk
+            prepare_build,
+            zh_dir,
+            main_rel,
+            engine_name,
+            expect_cjk=expect_cjk,
+            seq_marks=seq_marks,
         )
         callbacks.log(f"inject({engine_name}): {inject_info}")
+        # prepare_build 会向主文件（及可能的前导/浮体文件）注入内容，立即失效主文件区间缓存
+        for fidx, rel in enumerate(scans):
+            if rel == main_rel:
+                spans_by_fidx.pop(fidx, None)
     except InjectRejectError as e:
         return _EngineBuildOutcome(
             engine=engine_name,
@@ -338,14 +348,24 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             ),
             glossary=glossary,
             validator=pair_feedback,
+            cache=cache,
+            prefix=prefix,
         )
+        # 若 resid_sweep / prepare_build / precheck_pass 改动了任意扫描文件长度，失效其区间缓存以强制 chunk_spans 重对齐
+        for fidx, (rel, _sres) in enumerate(scans.items()):
+            if fidx not in spans_by_fidx:
+                continue
+            p = zh_dir / rel
+            if not p.is_file() or len(
+                p.read_text(encoding="utf-8", errors="replace")
+            ) != splice_lens.get(fidx):
+                spans_by_fidx.pop(fidx, None)
         trun = TreeRun(
             scans=scan_list,
             trans=trans_by_fidx,
             chunk_ins=chunk_ins,
             pipe=lf_pipe,
             engine_name=engine_name,
-            mark_style=eng.mark_style,
             spans=spans_by_fidx,
         )
         logfix_rep, res, v_lf = await alogfix_round(
@@ -454,6 +474,8 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     translator: Translator | None = None,
     glossary: Glossary | None = None,
     policy: RepairPolicy | None = None,
+    prefix: PaperPromptPrefix | None = None,
+    cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
 ) -> RunResult:
@@ -504,6 +526,8 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         translator=translator,
         glossary=glossary,
         policy=pol,
+        prefix=prefix,
+        cache=cache,
         existing_en_pdf=existing_en_pdf,
         existing_en_sigs=existing_en_sigs,
     )
@@ -528,6 +552,8 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             translator=translator,
             glossary=glossary,
             policy=pol,
+            prefix=prefix,
+            cache=cache,
             existing_en_pdf=attempt.en_pdf
             if existing_en_pdf is None
             else existing_en_pdf,
@@ -551,6 +577,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             x_rank > p_rank
             or (gate_forced and xe_attempt.zh_pdf is not None)
             or (attempt.zh_pdf is None and xe_attempt.zh_pdf is not None)
+            or (attempt.zh_pdf is None and xe_attempt.inject_rejected is not None)
         ):
             winner = xe_attempt
             fallback_used = True

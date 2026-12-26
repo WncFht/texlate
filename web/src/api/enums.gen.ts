@@ -131,6 +131,8 @@ export const PROBE_VERDICTS = [
 ] as const;
 
 export const REASONING_EFFORTS = [
+  "none",
+  "minimal",
   "low",
   "medium",
   "high",

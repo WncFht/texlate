@@ -22,12 +22,6 @@ import pytest
 from conftest import check_invariants
 
 from texlate.latex import parse_tex, reconstruct
-from texlate.pipeline.config import (
-    ENV_FRONT_MATTER,
-    default_front_matter,
-    front_matter_of,
-)
-from texlate.pipeline.tex import parse_base
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -183,6 +177,13 @@ def test_fm_abstract_env_unclosed() -> None:
 
 
 # ------------------------------------------------------------- 选项面
+
+from texlate.pipeline.config import (  # noqa: E402
+    ENV_FRONT_MATTER,
+    default_front_matter,
+    front_matter_of,
+)
+from texlate.pipeline.tex_base import parse_base  # noqa: E402
 
 
 def test_front_matter_of_defaults() -> None:

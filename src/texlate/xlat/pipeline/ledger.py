@@ -1,9 +1,8 @@
-"""pipeline 结果账本域：skip/直通落形 + 否决网/auth 闸/emit 双档收账。
+"""pipeline 结果账本域：``_FatalLedger`` + skip/直通落形 + 双档收账辅助。
 
-``_XlatLedger`` 是 ``XlatPipeline`` 的账本分支 mixin——每个 ChunkResult 走
-「``xlat.validate.apply_veto`` → auth 闸入账 → state/on_result emit」的统一点列，
-普通 ``Exception`` 记 log 续走、``BaseException`` 收 ``_FatalLedger`` 由
-``_drain``/``run()`` 序章尾重抛（worker 不死 → ``queue.join()`` 不锁，E3）。
+扁平无状态函数取代旧 ``_XlatLedger`` mixin（消除假 ``TYPE_CHECKING`` 桩）。
+普通 ``Exception`` 记 log 续走、``BaseException`` 收进 ``_FatalLedger`` 由
+``_drain``/``run()`` 序章尾重抛，防 worker 死亡导致 ``queue.join()`` 死锁。
 """
 
 from __future__ import annotations
@@ -18,19 +17,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from texlate.core.models import ChunkIn
-    from texlate.xlat.authgate import AuthGate
-    from texlate.xlat.state import StateStore
 
 log = logging.getLogger(__name__)
 
 
 class _FatalLedger:
-    """``BaseException`` 收账本——双档网的致命档归集位（替代裸 ``list`` 穿透）。
+    """``BaseException`` 收账本——双档网的致命档归集位。
 
     普通 ``Exception`` 逐点 log 续走；``BaseException``（KI/SE/GE）收进本账
-    绝不外泄——逃逸即杀 worker → ``queue.join()`` 死锁（E3）。消费约定：
-    ``bool(fatal)`` 为「已挂」判据（worker 排空分支只摘不做），``raise_first``
-    在 ``_drain`` 收敛后 / ``run()`` 序章尾统一重抛首笔。
+    绝不外泄——逃逸即杀 worker → ``queue.join()`` 死锁。消费约定：
+    ``bool(fatal)`` 为「已挂」判据，``raise_first`` 在收敛位重抛首笔。
     """
 
     __slots__ = ("_items",)
@@ -39,7 +35,7 @@ class _FatalLedger:
         self._items: list[BaseException] = []
 
     def append(self, exc: BaseException) -> None:
-        """收一笔致命异常（账本语义等价于旧裸 ``list.append``）。"""
+        """收一笔致命异常。"""
         self._items.append(exc)
 
     def raise_first(self) -> None:
@@ -57,100 +53,52 @@ class _FatalLedger:
         return iter(self._items)
 
 
-class _XlatLedger:
-    """结果入账/拦截网/auth 闸 mixin（实例状态由 ``XlatPipeline.__init__`` 初始化）。"""
+def make_skip_result(
+    c: ChunkIn, reason: str, batch_id: str = "", *, kind: str = ""
+) -> ChunkResult:
+    """失败回退原文——不阻塞整批。``kind`` 记失败成因。"""
+    return ChunkResult(
+        chunk_id=c.chunk_id,
+        source=c.content,
+        translation=c.content,
+        kind=c.kind,
+        status="skipped",
+        batch_id=batch_id,
+        skip_reason=reason,
+        error_kind=kind,
+    )
 
-    if TYPE_CHECKING:
-        # 组合根 ``.orch.XlatPipeline.__init__`` 注入的共享态契约
-        state: StateStore | None
-        on_result: Callable[[ChunkResult], None] | None
-        auth_gate: AuthGate
 
-    # ------------------------------------------------------------ 账本
+def make_passthrough_result(
+    c: ChunkIn, *, warnings: list[str] | None = None
+) -> ChunkResult:
+    """zh≡src 直通结果——placeholder_only、非词法块与 ``[[BIB_`` 文献域共用落形。"""
+    return ChunkResult(
+        chunk_id=c.chunk_id,
+        source=c.content,
+        translation=c.content,
+        kind=c.kind,
+        status="ok",
+        warnings=warnings or [],
+    )
 
-    @staticmethod
-    def _skip(
-        c: ChunkIn, reason: str, batch_id: str = "", *, kind: str = ""
-    ) -> ChunkResult:
-        """失败回退原文——不阻塞整批（docs/spec/translate.md）。``kind`` 记失败成因。"""
-        return ChunkResult(
-            chunk_id=c.chunk_id,
-            source=c.content,
-            translation=c.content,
-            kind=c.kind,
-            status="skipped",
-            batch_id=batch_id,
-            skip_reason=reason,
-            error_kind=kind,
-        )
 
-    @staticmethod
-    def _passthrough_result(
-        c: ChunkIn, *, warnings: list[str] | None = None
-    ) -> ChunkResult:
-        """zh≡src 直通结果——placeholder_only 与 ``[[BIB_`` 文献域共用落形。"""
-        return ChunkResult(
-            chunk_id=c.chunk_id,
-            source=c.content,
-            translation=c.content,
-            kind=c.kind,
-            status="ok",
-            warnings=warnings or [],
-        )
+def ledger_call(
+    fatal: _FatalLedger,
+    r: ChunkResult,
+    name: str,
+    fn: Callable[[ChunkResult], object],
+) -> None:
+    """账本调用统一双档网：``Exception`` 记日志续走，``BaseException`` 入 ``fatal``。"""
+    try:
+        fn(r)
+    except Exception:
+        log.exception("%s failed for %s", name, r.chunk_id)
+    except BaseException as e:
+        log.exception("%s crashed fatally for %s", name, r.chunk_id)
+        fatal.append(e)
 
-    def _emit(self, r: ChunkResult) -> None:
-        if self.state is not None:
-            self.state.record(
-                r.to_record(),
-                error=({"error": r.skip_reason} if r.fell_back else None),
-            )
-        if self.on_result is not None:
-            self.on_result(r)
 
-    @staticmethod
-    def _ledger_call(
-        fatal: _FatalLedger,
-        r: ChunkResult,
-        name: str,
-        fn: Callable[[ChunkResult], object],
-    ) -> None:
-        """账本调用统一双档网。
-
-        普通 ``Exception`` 记 log 续走（绝不外泄）；``BaseException``
-        （KI/SE/GE）收 ``fatal`` 账本——逃逸即杀 worker → ``queue.join()``
-        死锁（E3），由 ``_drain`` 收敛后重抛。
-        """
-        try:
-            fn(r)
-        except Exception:
-            log.exception("%s failed for %s", name, r.chunk_id)
-        except BaseException as e:
-            log.exception("%s crashed fatally for %s", name, r.chunk_id)
-            fatal.append(e)
-
-    def _ledger_veto(self, fatal: _FatalLedger, r: ChunkResult) -> None:
-        """直连 ``xlat.validate.apply_veto`` 的账本收口（``_load_resumed`` 与 ``_ledger_outcome`` 共用）。"""
-        self._ledger_call(fatal, r, "validate veto", apply_veto)
-
-    def _ledger_outcome(self, fatal: _FatalLedger, r: ChunkResult) -> None:
-        """否决网 + auth 闸 + emit 的账本序列（``_route_chunks`` 与 ``_collect`` 共用）。"""
-        self._ledger_veto(fatal, r)
-        self._ledger_call(fatal, r, "auth_gate.record", self.auth_gate.record)
-        self._ledger_call(fatal, r, "emit", self._emit)
-
-    def _collect(
-        self,
-        results: list[ChunkResult],
-        done_map: dict[str, ChunkResult],
-        fatal: _FatalLedger,
-    ) -> None:
-        """结果入账 + 落盘（worker 与 warmup 共用）。
-
-        state.record/on_result 抛错绝不外泄——worker 一死，队列里剩余 item
-        永远等不到 task_done，``queue.join()`` 挂死；warmup 侧则直接炸掉整 run。
-        ``BaseException`` 族（KI/SE）同此理：逃逸即杀 worker → join 死锁，
-        逐调用收进 ``fatal`` 由 ``_drain`` 收敛后重抛（E3 同族第二注入点）。
-        """
-        for r in results:
-            done_map[r.chunk_id] = r
-            self._ledger_outcome(fatal, r)
+def ledger_veto(fatal: _FatalLedger, r: ChunkResult) -> None:
+    """直连 ``xlat.validate.apply_veto`` 的账本收口。"""
+    ledger_call(fatal, r, "validate veto", apply_veto)

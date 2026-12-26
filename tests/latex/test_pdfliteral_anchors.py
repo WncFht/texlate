@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
@@ -27,26 +26,20 @@ from texlate.latex.reconstruct import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-
-def test_emit_anchor_both_styles_and_never_direct() -> None:
-    o_pdf, c_pdf = emit_anchor("pdfliteral", 7)
-    assert o_pdf == f"\\pdfliteral page {{/TLXC <</MCID {SEQ_MARK_BASE + 7}>> BDC}}"
-    assert c_pdf == "\\pdfliteral page {EMC}"
-    assert "direct" not in o_pdf
-    assert "direct" not in c_pdf
-
-    o_xdv, c_xdv = emit_anchor("xdvipdfmx", 7)
-    assert o_xdv == f"\\special{{pdf:code /TLXC <</MCID {SEQ_MARK_BASE + 7}>> BDC}}"
-    assert c_xdv == "\\special{pdf:code EMC}"
-
-    with pytest.raises(ValueError, match="unknown anchor style"):
-        emit_anchor("unknown", 0)  # type: ignore[arg-type]
+    import pytest
 
 
-def test_pdfliteral_regexes_lint_and_strip() -> None:
-    o0, c0 = emit_anchor("pdfliteral", 0)
-    o1, c1 = emit_anchor("pdfliteral", 1)
-    doc = f"{o0}第一段{c0}\n\n{o1}第二段{c1}"
+def test_emit_anchor_engine_agnostic() -> None:
+    """锚点发射引擎无关，统一产出 ``\\TLXCB{mcid}`` 与 ``\\TLXCE{}``。"""
+    o_tok, c_tok = emit_anchor(7)
+    assert o_tok == f"\\TLXCB{{{SEQ_MARK_BASE + 7}}}"
+    assert c_tok == "\\TLXCE{}"
+
+
+def test_tlxc_regexes_lint_and_strip() -> None:
+    o0, c0 = emit_anchor(0)
+    o1, c1 = emit_anchor(1)
+    doc = f"\\leavevmode{o0}第一段{c0}\n\n{o1}第二段{c1}"
     assert SEQ_MARK_OPEN_RX.findall(doc) == [
         str(SEQ_MARK_BASE),
         str(SEQ_MARK_BASE + 1),
@@ -56,16 +49,16 @@ def test_pdfliteral_regexes_lint_and_strip() -> None:
     expected_marks = 4
     assert len(SEQ_MARK_RX.findall(doc)) == expected_marks
 
-    # Imbalanced / duplicate MCID detection works for pdfliteral too
+    # 失衡与重复 MCID 诊断同样覆盖引擎无关宏
     assert seq_mark_issues(f"{o0}A{o0}B{c0}") == [
         "bdc=2 emc=1",
         f"dup_mcid={SEQ_MARK_BASE}",
     ]
 
 
-def test_pending_arg_strips_pdfliteral_tail_for_href() -> None:
-    """高危防回归：``\\href{url}\\pdfliteral page {EMC}`` 后紧接 ``{text}`` 必须挪进 arg2。"""
-    prev_out = r"\href{https://example.com}\pdfliteral page {EMC}"
+def test_pending_arg_strips_tlxce_tail_for_href() -> None:
+    """高危防回归：``\\href{url}\\TLXCE{}`` 后紧接 ``{text}`` 必须挪进 arg2。"""
+    prev_out = r"\href{https://example.com}\TLXCE{}"
     pend = _pending_arg(prev_out)
     assert pend is not None
     assert pend[0] == "text"
@@ -75,13 +68,12 @@ def test_pending_arg_strips_pdfliteral_tail_for_href() -> None:
         3,
         prev_out,
         arg_zone=False,
-        mark_style="pdfliteral",
     )
-    o3, c3 = emit_anchor("pdfliteral", 3)
+    o3, c3 = emit_anchor(3)
     assert wrapped == f"{{{o3}click here}}{c3}"
 
 
-def test_reconstruct_pdfliteral_end_to_end() -> None:
+def test_reconstruct_tlxc_end_to_end() -> None:
     src = (
         "\\documentclass{article}\n"
         "\\begin{document}\n"
@@ -91,10 +83,11 @@ def test_reconstruct_pdfliteral_end_to_end() -> None:
     )
     res = parse_tex(src)
     trans = {0: "第一段关于量子力学。", 1: "第二段关于相对论。"}
-    out = reconstruct(res, trans, mark_seq0=0, mark_style="pdfliteral")
-    assert "\\pdfliteral page {/TLXC <</MCID 50000>> BDC}" in out
-    assert "\\pdfliteral page {/TLXC <</MCID 50001>> BDC}" in out
+    out = reconstruct(res, trans, mark_seq0=0)
+    assert "\\leavevmode\\TLXCB{50000}第一段关于量子力学。\\TLXCE{}" in out
+    assert "\\leavevmode\\TLXCB{50001}第二段关于相对论。\\TLXCE{}" in out
     assert "\\special{pdf:code" not in out
+    assert "\\pdfliteral" not in out
     assert seq_mark_issues(out) == []
 
 

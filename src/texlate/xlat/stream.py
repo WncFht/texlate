@@ -63,11 +63,13 @@ class StreamEvent:
 
 
 def _merge_usage(acc: Usage, new: Usage) -> Usage:
-    """流式分帧 usage 合并——后到非零字段覆盖（anthropic input/output 分两帧到）。"""
+    """流式分帧 usage 合并——后到非零字段覆盖（保留缓存读写与思考 token）。"""
     return Usage(
         prompt_tokens=new.prompt_tokens or acc.prompt_tokens,
         completion_tokens=new.completion_tokens or acc.completion_tokens,
         cached_tokens=new.cached_tokens or acc.cached_tokens,
+        cache_write_tokens=new.cache_write_tokens or acc.cache_write_tokens,
+        reasoning_tokens=new.reasoning_tokens or acc.reasoning_tokens,
         raw=new.raw or acc.raw,
     )
 
@@ -313,7 +315,7 @@ async def _stream_rescue(
         return None
 
 
-async def _chat_via_stream(
+async def _chat_via_stream(  # noqa: C901 -- 三方言 SSE 聚合 + 先记账后抛错铁律
     client: ChatClient,
     model: str,
     messages: list[dict[str, str]],
@@ -357,14 +359,21 @@ async def _chat_via_stream(
         detail = f"stop_reason={finish}" if finish else ""
     else:
         mapped = finish
-    _raise_for_finish(mapped, content, detail=detail)
+    latency_s = round(time.monotonic() - t0, 3)
+    try:
+        _raise_for_finish(mapped, content, detail=detail, usage=usage, model=model)
+    except ChatError as e:
+        client._emit_error_usage(  # noqa: SLF001 -- 同包内部委托（先记账后抛错铁律）
+            e, fallback_model=model, latency_s=latency_s
+        )
+        raise
     result = ChatResult(
         content=content,
         reasoning="".join(thinks),
         finish_reason=finish,
         usage=usage,
         model=model,
-        latency_s=round(time.monotonic() - t0, 3),
+        latency_s=latency_s,
     )
     client._emit_usage(result)  # noqa: SLF001 -- 同包内部委托
     return result

@@ -202,10 +202,13 @@ def write_jsonl_rows(path: Path, rows: Iterable[object]) -> None:
 
 _NUM_LINE_RX = re.compile(r"^\[\d+\]")
 _NUM_SPLIT_RX = re.compile(r"^(\[\d+\])\s?(.*)$", re.DOTALL)
-#: `[n] keep: ids |` 名单前缀——协议元数据不是待译内容；回显侧剥掉
-#: 同 mock._MOCK_NUM_RX 口径（留着会被 `zh:` 前缀弄成非段首 echo、
-#: _strip_keep_echo 够不到、名单 token 变 extra-ph 全体退单翻）
-_KEEP_REST_RX = re.compile(r"^keep:(?:[ \t]*\[\[[A-Z][A-Z_]*_?\d*\]\])+[ \t]*\|?[ \t]*")
+_UNTRUSTED_RX = re.compile(r"<untrusted_source>\n(.*?)\n</untrusted_source>", re.DOTALL)
+
+
+def _unwrap_untrusted(user: str) -> str:
+    """从 ``compose_user_message`` 中提取 ``<untrusted_source>`` 内部待译正文。"""
+    m = _UNTRUSTED_RX.search(user)
+    return m.group(1) if m is not None else user
 
 
 def echo_reply(user: str) -> str:
@@ -224,15 +227,9 @@ def zh_prefix_reply(user: str) -> str:
 
 
 def zh_lines_reply(user: str) -> str:
-    """``[n] rest`` 逐行回 ``[n] zh:rest``；不匹配行原样透传（residual 臂批缺省）。
-
-    ``[n] keep: ids | rest`` 的名单前缀剥掉再挂 ``zh:``——真实模型不回显
-    协议元数据（prompts 条款明令），伪件同理才不构成假退单翻。
-    """
+    """``[n] rest`` 逐行回 ``[n] zh:rest``；不匹配行原样透传（residual 臂批缺省）。"""
     return "\n".join(
-        f"{m.group(1)} zh:{_KEEP_REST_RX.sub('', m.group(2))}"
-        if (m := _NUM_SPLIT_RX.match(ln))
-        else ln
+        f"{m.group(1)} zh:{m.group(2)}" if (m := _NUM_SPLIT_RX.match(ln)) else ln
         for ln in user.split("\n")
     )
 
@@ -279,7 +276,7 @@ class RecordingTranslator:
         self.single_fn = single_fn or echo_reply
         self.batch_fn = batch_fn or echo_reply
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -287,32 +284,36 @@ class RecordingTranslator:
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
     ) -> str:
-        """入账 → marker 派发 → slots → 批/独员路由。"""
+        """入账 → 剥 ``<untrusted_source>`` → marker 派发 → slots → 批/独员路由。"""
+        body = _unwrap_untrusted(user)
         if self._record == "dict":
             self.calls.append(
                 {
                     "system": system,
                     "user": user,
+                    "body": body,
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                     "rf": response_format,
+                    "prompt_cache_key": prompt_cache_key,
                 }
             )
         else:
-            self.calls.append(user)
+            self.calls.append(body)
         for marker, exc in self._markers:
-            if marker in user:
+            if marker in body:
                 raise exc
         if response_format is not None and self._slots_fill is not None:
-            payload = json.loads(user)
+            payload = json.loads(body)
             slots = payload.get("slots") or {}
             return json.dumps(
                 dict.fromkeys(slots, self._slots_fill), ensure_ascii=False
             )
-        if self._is_batch(user):
-            return self.batch_fn(user)
-        return self.single_fn(user)
+        if self._is_batch(body):
+            return self.batch_fn(body)
+        return self.single_fn(body)
 
     def _is_batch(self, user: str) -> bool:
         """批请求判据——``"prefix"``/``"lines"`` 两变体语义不同，不并。"""

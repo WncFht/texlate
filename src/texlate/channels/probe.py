@@ -137,15 +137,23 @@ async def _probe_model_chat(
     client: ChatClient,
     uid: str,
     listed: set[str] | None,
+    *,
+    reasoning_effort: str = "",
 ) -> ModelProbeResult:
-    """第二阶段单模型行为探测。"""
+    """第二阶段单模型行为探测（遵循模型 ``reasoning_effort``，非思考模式使用 ``temperature=0.1``）。"""
     t0 = time.monotonic()
     detail = ""
+    effort = (reasoning_effort or "").strip().lower()
+    temperature = None if effort not in ("", "none") else 0.1
     try:
         r = await client.probe_chat(
             uid,
             [{"role": "user", "content": PROBE_SENTENCE}],
-            ChatOptions(temperature=0.0, max_tokens=PROBE_MAX_TOKENS),
+            ChatOptions(
+                temperature=temperature,
+                max_tokens=PROBE_MAX_TOKENS,
+                reasoning_effort=effort,
+            ),
             req_timeout=PROBE_TIMEOUT,
         )
     except Exception as e:  # noqa: BLE001 -- 探针对任意失败返回 verdict 不抛出
@@ -207,7 +215,10 @@ async def probe_channel(
         async def _one(entry: ModelEntry) -> tuple[str, ModelProbeResult]:
             async with sem:
                 return local_model_name(entry), await _probe_model_chat(
-                    client, wire_model(entry), listed
+                    client,
+                    wire_model(entry),
+                    listed,
+                    reasoning_effort=entry.reasoning_effort,
                 )
 
         rows = await asyncio.gather(

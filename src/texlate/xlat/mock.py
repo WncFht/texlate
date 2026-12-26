@@ -29,12 +29,28 @@ _MOCK_TOKEN_RX = re.compile(
 #: 本件是 bench ``specs/_qualframe._mock_translate`` 的同名同源单源——
 #: bench 侧应 import 本叶而非自持副本（token/prose-run/zh 串三件套漂移面）。
 _PROSE_RUN_RX = re.compile(r"[a-zA-Z][^\n]*[a-zA-Z]|[a-zA-Z]")
-#: 批行 `[n]` 前缀识别（mock 回显编号用）——`[n] keep: ids |` 名单前缀是
-#: 协议元数据非待译内容，剥到只剩序号（回显 ids 会成 extra-ph）。
-_MOCK_NUM_RX = re.compile(
-    r"^(\[\d+\])\s?(?:keep:(?:[ \t]*\[\[[A-Z][A-Z_]*_?\d*\]\])+[ \t]*\|?[ \t]*)?(.*)$",
+#: 批行 ``[n]`` 前缀识别（mock 回显编号用）
+_MOCK_NUM_RX = re.compile(r"^(\[\d+\])\s?(.*)$", re.DOTALL)
+#: ``compose_user_message`` 的 ``<untrusted_source>...</untrusted_source>`` 提取正则（保留 group(1)=正文兼容旧调用点）
+_UNTRUSTED_RX = re.compile(
+    re.escape(prompts.UNTRUSTED_OPEN)
+    + r"\n(.*?)\n"
+    + re.escape(prompts.UNTRUSTED_CLOSE),
     re.DOTALL,
 )
+#: 配对提取正则：同时支持默认标签与防碰撞 nonce 标签 ``<untrusted_source_<hex>>``
+_UNTRUSTED_PAIRED_RX = re.compile(
+    r"<(?P<tag>untrusted_source(?:_[0-9a-f]+)?)>\n(?P<body>.*?)\n</(?P=tag)>",
+    re.DOTALL,
+)
+
+
+def unwrap_untrusted(user: str) -> str:
+    """剥除 ``compose_user_message`` 的 ``<untrusted_source[_nonce]>`` 配对隔离外壳。"""
+    m = _UNTRUSTED_PAIRED_RX.search(user)
+    return m.group("body") if m is not None else user
+
+
 #: 批输入判定：首行是序号头且全文 ≥2 个序号头行（单 chunk 开头字面 `[1]`
 #: 只有 1 头仍走整体回译；批恒 ≥2 成员）
 _MOCK_HEAD_RX = re.compile(r"^\[\d+\](?:[ \t]|$)")
@@ -84,7 +100,7 @@ class MockTranslator:
         self.zh = zh
         self.calls: list[dict[str, Any]] = []  # 测试可断言调用次数/内容
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -92,19 +108,22 @@ class MockTranslator:
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
     ) -> str:
-        """返回 mock 译文。"""
+        """返回 mock 译文（自动剥离 ``<untrusted_source>`` 外壳与参考块）。"""
         self.calls.append(
             {
                 "system": system,
                 "user": user,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
+                "prompt_cache_key": prompt_cache_key,
             }
         )
+        inner = unwrap_untrusted(user)
         if response_format is not None and response_format.get("type") == "json_object":
             try:
-                payload = json.loads(user)
+                payload = json.loads(inner)
                 slots = payload.get("slots") or {}
                 return json.dumps(
                     {k: _mock_zh(str(v), self.zh) for k, v in slots.items()},
@@ -112,10 +131,8 @@ class MockTranslator:
                 )
             except (json.JSONDecodeError, AttributeError):
                 return "{}"
-        # user 尾挂的 [placeholder_values] 参考块（及其后 [compile_error] 等
-        # 反馈段）不是待译内容——剥掉再回显，否则块内 token 二次出现触发
-        # extra-placeholder 校验失败、批回显路径也走不到（整批退单翻）。
-        body = user.partition("\n\n" + prompts.VALUE_CONTEXT_HEADER)[0]
+        # user 尾挂的 [placeholder_values] 参考块不是待译内容——剥掉再回显
+        body = inner.partition("\n\n" + prompts.VALUE_CONTEXT_HEADER)[0]
         lines = body.split("\n")
         n_heads = sum(1 for ln in lines if _MOCK_HEAD_RX.match(ln))
         if lines and n_heads >= _MOCK_BATCH_MIN_HEADS and _MOCK_HEAD_RX.match(lines[0]):

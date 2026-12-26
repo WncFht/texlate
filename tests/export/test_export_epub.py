@@ -66,11 +66,15 @@ def _epub_raw(xhtml: str) -> bytes:
 
 
 class _EchoTranslator:
-    """原样回显（剥掉批行 ``[n]`` 前缀）——译文 == 原文走 unchanged 分支。"""
+    """原样回显（剥掉 ``<untrusted_source>`` 外壳与批行 ``[n]`` 前缀）——译文 == 原文走 unchanged 分支。"""
 
     async def translate(self, **_kw: object) -> str:
+        from texlate.xlat.mock import _UNTRUSTED_RX  # noqa: PLC0415
+
         user = str(_kw["user"])
-        return "\n".join(re.sub(r"^\[\d+\]\s?", "", ln) for ln in user.split("\n"))
+        m = _UNTRUSTED_RX.search(user)
+        body = m.group(1) if m is not None else user
+        return "\n".join(re.sub(r"^\[\d+\]\s?", "", ln) for ln in body.split("\n"))
 
 
 def test_translate_epub_bilingual(tmp_path: Path) -> None:

@@ -28,6 +28,7 @@ export type ReasoningEffort = "" | (typeof REASONING_EFFORTS)[number];
 
 export type TaskCounters = S["TaskCounters"];
 export type TaskError = S["TaskError"];
+export type StageUsage = S["StageUsage"];
 export type TaskUsage = S["TaskUsage"];
 export type TaskOptions = S["TaskOptions"];
 export type FrontMatterOptions = S["FrontMatterOptions"];

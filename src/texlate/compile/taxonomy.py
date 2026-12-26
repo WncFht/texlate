@@ -321,6 +321,7 @@ _INFRA_CATS: Final[frozenset[str]] = frozenset(
         "babel_undef",
         "hyperref_driver",
         "float_opt",
+        "float_unprocessed",
         "pkg_order",
         "key_unknown",
         "cannot_patch_macro",

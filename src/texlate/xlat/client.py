@@ -15,7 +15,10 @@ import json
 import logging
 import re
 import time
-from typing import TYPE_CHECKING, Any, Self, TypedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Literal, Self, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
@@ -31,9 +34,12 @@ from texlate.core.config import (
     env_raw,
 )
 from texlate.xlat._dialects import (
+    REASONING_EFFORTS,
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
     ChatResult,
+    Usage,
+    apply_reasoning_policy,
     build_request,
     dialect_headers,
     parse_response,
@@ -54,6 +60,7 @@ from texlate.xlat._discovery import (
 )
 from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
+    HTTP_BAD_REQUEST,
     HTTP_OK,
     AuthError,
     BillingError,
@@ -75,15 +82,17 @@ from texlate.xlat._errors import (
 from texlate.xlat.stream import StreamEvent, _sse_line_events, _stream_rescue
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Iterator
 
 __all__ = [
     "API_DIALECTS",
+    "CURRENT_USAGE_STAGE",
     "DEFAULT_BASE_URL",
     "DEFAULT_MODEL",
     "DEFAULT_TIMEOUT",
     "LOOPBACK_HOSTS",
     "PROVIDER_KEY_ENV",
+    "REASONING_EFFORTS",
     "REASONING_MIN_MAX_TOKENS",
     "TAILNET_V4",
     "AuthError",
@@ -101,14 +110,18 @@ __all__ = [
     "MalformedResponseError",
     "RetryableHTTPError",
     "StreamEvent",
+    "Usage",
+    "UsageOutcome",
     "UsageRecord",
     "XlatError",
+    "apply_reasoning_policy",
     "dialect_for_url",
     "dialect_headers",
     "env_credentials",
     "env_key_for_url",
     "normalize_base_url",
     "provider_for_url",
+    "usage_stage",
 ]
 
 log = logging.getLogger(__name__)
@@ -230,18 +243,78 @@ def dialect_for_url(base_url: str, dialect: str | None = None) -> str:
     return _dialect_for(provider_for_url(base_url), dialect)
 
 
-class UsageRecord(TypedDict):
-    """``usage_sink`` 回调载荷——一次成功 ``chat()`` 的记账单元（T4）。
+#: 单次 HTTP 200 记账终态词表
+UsageOutcome = Literal["ok", "truncated", "empty", "filtered"]
 
-    ``Translator`` 协议只回 ``str``，token/延迟在边界被丢弃；挂 sink 后
-    每次成功响应把 usage+latency 递出（失败的 HTTP 调用无 usage 可报）。
-    """
+#: 当前调用所属阶段上下文变量（默认 ``translate``），各调用面经 ``usage_stage`` 打标
+CURRENT_USAGE_STAGE: ContextVar[str] = ContextVar(
+    "texlate_usage_stage", default="translate"
+)
+
+
+@contextmanager
+def usage_stage(stage: str) -> Iterator[None]:
+    """在上下文内标记 LLM 用量记账阶段（autogloss/env_judge/translate/retry/resid/logfix/llmfix/retranslate）。"""
+    token = CURRENT_USAGE_STAGE.set(stage)
+    try:
+        yield
+    finally:
+        CURRENT_USAGE_STAGE.reset(token)
+
+
+class UsageRecord(TypedDict):
+    """``usage_sink`` 回调载荷——每次 HTTP 200 往返（含截断/空返回/过滤）的记账单元。"""
 
     model: str
     prompt_tokens: int
     completion_tokens: int
     cached_tokens: int
+    cache_write_tokens: int
+    reasoning_tokens: int
     latency_s: float
+    stage: str
+    outcome: UsageOutcome
+
+
+_CONTEXT_LIMIT_MARKERS: tuple[str, ...] = (
+    "context_length_exceeded",
+    "maximum context length",
+    "context window",
+    "exceeds the limit",
+    "too many tokens",
+)
+_PARAM_REJECT_MARKERS: tuple[str, ...] = (
+    "unknown",
+    "unsupported",
+    "unrecognized",
+    "invalid",
+    "unexpected",
+    "not allowed",
+    "not supported",
+    "extra_forbidden",
+    "additional properties",
+)
+
+
+def _detect_unsupported_params(body: dict[str, Any], err_text: str) -> set[str]:
+    """从 HTTP 400 响应体识别被上游拒绝的可选请求参数（仅检查本次实际发送的字段）。"""
+    low = err_text.lower()
+    if any(m in low for m in _CONTEXT_LIMIT_MARKERS):
+        return set()
+    bad: set[str] = set()
+    if "prompt_cache_key" in body and "prompt_cache_key" in low:
+        bad.add("prompt_cache_key")
+    if ("reasoning_effort" in body or "reasoning" in body or "thinking" in body) and (
+        "reasoning_effort" in low
+        or (
+            any(tok in low for tok in ("reasoning", "thinking"))
+            and any(sig in low for sig in _PARAM_REJECT_MARKERS)
+        )
+    ):
+        bad.add("reasoning_effort")
+    if "temperature" in body and "temperature" in low:
+        bad.add("temperature")
+    return bad
 
 
 # ---------------------------------------------------------------- 客户端
@@ -297,6 +370,8 @@ class ChatClient:
         #: 免费集回退路径 memoize：None=未跑过发现；[]=非内置网关或发现失败
         self._free_uids: list[str] | None = None
         self._discovery_lock = asyncio.Lock()
+        #: 按 ``(base_url, model)`` 记忆 HTTP 400 拒收的可选参数集合（自动降级剥离）
+        self._unsupported_params: dict[tuple[str, str], set[str]] = {}
 
     async def __aenter__(self) -> Self:
         """进入 async with——返回自身。"""
@@ -429,23 +504,86 @@ class ChatClient:
                 resp.status_code, redact(resp.text, self.api_key), resp.headers
             )
 
-    def _emit_usage(self, result: ChatResult) -> None:
-        """``usage_sink`` 记账——成功往返恰一笔；回调炸不拖垮调用。"""
+    def _apply_capability_cache(self, model: str, opts: ChatOptions) -> ChatOptions:
+        """按 ``(base_url, model)`` 能力降级缓存剥离已知不支持的可选参数。"""
+        bad = self._unsupported_params.get((self.base_url, model))
+        if not bad:
+            return opts
+        return replace(
+            opts,
+            prompt_cache_key=(
+                None if "prompt_cache_key" in bad else opts.prompt_cache_key
+            ),
+            reasoning_effort=(
+                "" if "reasoning_effort" in bad else opts.reasoning_effort
+            ),
+            temperature=None if "temperature" in bad else opts.temperature,
+        )
+
+    def _emit_usage_record(
+        self,
+        *,
+        model: str,
+        usage: Usage,
+        latency_s: float,
+        outcome: UsageOutcome = "ok",
+    ) -> None:
+        """向 ``usage_sink`` 发射一条完整记账记录；回调异常绝不拖垮主调用。"""
         sink = self.usage_sink
         if sink is None:
             return
         try:
             sink(
                 {
-                    "model": result.model,
-                    "prompt_tokens": result.usage.prompt_tokens,
-                    "completion_tokens": result.usage.completion_tokens,
-                    "cached_tokens": result.usage.cached_tokens,
-                    "latency_s": result.latency_s,
+                    "model": model,
+                    "prompt_tokens": usage.prompt_tokens,
+                    "completion_tokens": usage.completion_tokens,
+                    "cached_tokens": usage.cached_tokens,
+                    "cache_write_tokens": usage.cache_write_tokens,
+                    "reasoning_tokens": usage.reasoning_tokens,
+                    "latency_s": latency_s,
+                    "stage": CURRENT_USAGE_STAGE.get(),
+                    "outcome": outcome,
                 }
             )
         except Exception:
             log.exception("usage_sink failed")  # 记账回调绝不拖垮调用
+
+    def _emit_usage(self, result: ChatResult) -> None:
+        """``usage_sink`` 记账——成功往返恰一笔；回调炸不拖垮调用。"""
+        self._emit_usage_record(
+            model=result.model,
+            usage=result.usage,
+            latency_s=result.latency_s,
+            outcome="ok",
+        )
+
+    def _emit_error_usage(
+        self,
+        err: ChatError,
+        *,
+        fallback_model: str,
+        latency_s: float,
+    ) -> None:
+        """先记账后抛错铁律：HTTP 200 终态违约（截断/空返回/过滤）在重抛前入账。"""
+        usage = err.usage
+        if not isinstance(usage, Usage):
+            return
+        outcome: UsageOutcome | None = None
+        if isinstance(err, LengthTruncatedError):
+            outcome = "truncated"
+        elif isinstance(err, EmptyContentError):
+            outcome = "empty"
+        elif isinstance(err, ContentFilterError):
+            outcome = "filtered"
+        if outcome is None:
+            return
+        self._emit_usage_record(
+            model=err.model or fallback_model,
+            usage=usage,
+            latency_s=latency_s,
+            outcome=outcome,
+        )
 
     async def _chat_once(
         self,
@@ -455,32 +593,69 @@ class ChatClient:
         *,
         req_timeout: httpx.Timeout | None = None,
     ) -> ChatResult:
-        """单模型单次 chat 往返。错误已按 `classify_status` 分类；length/empty 也抛错。
+        """单模型单次 chat 往返。支持按 ``(base_url, model)`` 自动降级 400 可选参数与先记账后抛错。
 
         ``req_timeout`` 为单次请求覆盖（探活收紧用）；None = 跟随 client 默认——
         绝不传 ``None`` 进 ``post()``（httpx 的 None 是「关超时」而非「默认」）。
         """
-        t0 = time.monotonic()
         kw: dict[str, Any] = {"timeout": req_timeout} if req_timeout is not None else {}
-        url, headers, body = self._request_plan(model, messages, opts, stream=False)
-        try:
-            resp = await self._http.post(url, headers=headers, json=body, **kw)
-        except _TRANSPORT_ERRORS as e:
-            raise _transport_error(e) from e
-        latency = time.monotonic() - t0
+        effective_opts = self._apply_capability_cache(model, opts)
 
-        self._status_gate(resp)
-        try:
-            payload = resp.json()
-        except (json.JSONDecodeError, RecursionError) as e:
-            msg = f"non-JSON response: {redact(resp.text[:200], self.api_key)}"
-            raise MalformedResponseError(msg) from e
-        if not isinstance(payload, dict):
-            msg = f"non-object JSON response: {redact(resp.text[:200], self.api_key)}"
-            raise MalformedResponseError(msg)
-        result = self._parse_payload(payload, latency)
-        self._emit_usage(result)
-        return result
+        for _ in range(4):
+            t0 = time.monotonic()
+            url, headers, body = self._request_plan(
+                model, messages, effective_opts, stream=False
+            )
+            try:
+                resp = await self._http.post(url, headers=headers, json=body, **kw)
+            except _TRANSPORT_ERRORS as e:
+                raise _transport_error(e) from e
+            latency = time.monotonic() - t0
+
+            if resp.status_code == HTTP_BAD_REQUEST:
+                redacted = redact(resp.text, self.api_key)
+                err = classify_status(resp.status_code, redacted, resp.headers)
+                if isinstance(err, ClientRejectedError):
+                    # 仅提取受控参数名枚举，直接检原始 resp.text 防短 api_key 脱敏误伤参数名
+                    bad = _detect_unsupported_params(body, resp.text)
+                    if bad:
+                        cap_key = (self.base_url, model)
+                        self._unsupported_params.setdefault(cap_key, set()).update(bad)
+                        next_opts = self._apply_capability_cache(model, opts)
+                        if next_opts != effective_opts:
+                            log.info(
+                                "endpoint (%s, %s) 拒收可选参数 %s → 缓存并剥离重试",
+                                self.base_url,
+                                model,
+                                sorted(bad),
+                            )
+                            effective_opts = next_opts
+                            continue
+                raise err
+
+            self._status_gate(resp)
+            try:
+                payload = resp.json()
+            except (json.JSONDecodeError, RecursionError) as e:
+                msg = f"non-JSON response: {redact(resp.text[:200], self.api_key)}"
+                raise MalformedResponseError(msg) from e
+            if not isinstance(payload, dict):
+                msg = (
+                    f"non-object JSON response: {redact(resp.text[:200], self.api_key)}"
+                )
+                raise MalformedResponseError(msg)
+            try:
+                result = self._parse_payload(payload, latency)
+            except ChatError as e:
+                self._emit_error_usage(
+                    e, fallback_model=model, latency_s=round(latency, 3)
+                )
+                raise
+            self._emit_usage(result)
+            return result
+
+        msg = "_chat_once: unreachable"
+        raise ChatError(msg)
 
     # ------------------------------------------------------------ 流式 API
 
@@ -501,7 +676,7 @@ class ChatClient:
         opt-in：``stream_fallback``/``TEXLATE_STREAM_FALLBACK`` 开才生效，
         见模块 docstring 注记）；其余仍仅 tests/smoke 消费。
         """
-        opts = options or ChatOptions()
+        opts = self._apply_capability_cache(model, options or ChatOptions())
         url, headers, body = self._request_plan(model, messages, opts, stream=True)
         try:
             async with self._http.stream(

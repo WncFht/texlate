@@ -293,6 +293,7 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
                             "fraction": pos["fraction"],
                             "x": pos["x"],
                             "chars": occ["chars"],
+                            "text": occ.get("text", ""),
                         }
                         continue
             # 实标兜底：snap 寻不到针（数学符号/引文渲染汤把针切碎，
@@ -322,6 +323,7 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
                             "fraction": last["fraction"],
                             "x": last.get("x"),
                             "chars": last["chars"],
+                            "text": last.get("text", ""),
                         }
     return trusted, gidx
 
@@ -458,6 +460,12 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
     # 段误锚，剥（锚应属标主）；落无标区 = 声明点迟发文本真渲染，留。
     if dead_seqs:
 
+        def _span_norm_len(occ: dict[str, Any]) -> int:
+            txt = occ.get("text")
+            if isinstance(txt, str) and txt:
+                return len(_norm_chars(txt))
+            return int(occ.get("chars") or 0)
+
         def _mk_spans(
             mk: dict[int, dict[str, Any]],
             bs: list[tuple[int, int, float, float, float]],
@@ -466,7 +474,7 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
                 (
                     s,
                     (o0 := _offset_at(bs, occ["page"], occ["fraction"], occ.get("x"))),
-                    o0 + (occ.get("chars") or 0),
+                    o0 + _span_norm_len(occ),
                 )
                 for s, occ in mk.items()
             ]

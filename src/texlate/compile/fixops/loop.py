@@ -1,6 +1,6 @@
 r"""编译修复循环规则注册表（``compile/fixops/loop.py``）。
 
-聚合 38 条按 ``(category, payload)`` 与 ``order`` 派发的修复规则，具体算子实现按领域拆分在：
+聚合 40 条按 ``(category, payload)`` 与 ``order`` 派发的修复规则，具体算子实现按领域拆分在：
 ``ops_fs``（文件发现/宏包安装/编码与中间件）、``ops_graphics``（图形资源）、
 ``ops_pkg``（宏包冲突与常见语法）、``ops_bib``（书目与支持文件）与 ``ops_layout``（版面溢出）。
 """
@@ -41,6 +41,8 @@ from texlate.compile.fixops.ops_graphics import (
 from texlate.compile.fixops.ops_layout import (
     bib_para_loosen,
     float_big_h_demote,
+    float_oversize_fit,
+    float_unprocessed_relax,
     para_loosen_overfull,
     tabular_overfull_fit,
     url_literal_break,
@@ -209,11 +211,23 @@ LOOP_RULES: Final[tuple[FixRule, ...]] = tuple(
             _rule(
                 "bib_backend_biber_swap", 195.5, ("warn_utf8",), bib_backend_biber_swap
             ),
-            # H. 版面溢出兜底
+            # H. 版面溢出与浮体被动兜底
             _rule(
                 "para_loosen_overfull", 210.0, ("warn_overfull",), para_loosen_overfull
             ),
+            _rule(
+                "float_unprocessed_relax",
+                210.5,
+                ("float_unprocessed",),
+                float_unprocessed_relax,
+            ),
             _rule("float_big_h_demote", 211.0, ("warn_float_big",), float_big_h_demote),
+            _rule(
+                "float_oversize_fit",
+                211.5,
+                ("warn_float_big",),
+                float_oversize_fit,
+            ),
             _rule(
                 "tabular_overfull_fit", 212.0, ("warn_overfull",), tabular_overfull_fit
             ),

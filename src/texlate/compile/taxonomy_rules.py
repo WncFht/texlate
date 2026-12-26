@@ -293,6 +293,10 @@ TAXONOMY_HEAD: Final[tuple[TaxonomyRule, ...]] = (
         payload_group=1,
     ),
     TaxonomyRule(
+        id="float_unprocessed",
+        pattern=_rx(r"Too many unprocessed floats|Float\(s\) lost"),
+    ),
+    TaxonomyRule(
         id="pkg_order",
         pattern=_rx(r"Package (\w+) Error: \w+ must be loaded (?:before|after)"),
         payload_group=1,

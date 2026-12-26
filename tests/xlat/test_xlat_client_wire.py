@@ -230,13 +230,19 @@ class TestAnthropicDialect:
         assert "authorization" not in req.headers
 
         body = json.loads(req.content)
-        assert body["system"] == "sys prompt"  # system 抽顶层
+        assert body["system"] == [
+            {
+                "type": "text",
+                "text": "sys prompt",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]  # system 抽顶层并标 cache_control: ephemeral
         assert [m["role"] for m in body["messages"]] == ["user"]
         assert body["max_tokens"] == cl.REASONING_MIN_MAX_TOKENS  # 默认预算
 
         assert r.content == "译"
         assert r.reasoning == "想"
-        assert r.usage.prompt_tokens == 9  # noqa: PLR2004
+        assert r.usage.prompt_tokens == 12  # noqa: PLR2004 -- 9 + 3 总输入归一
         assert r.usage.cached_tokens == 3  # noqa: PLR2004
 
     def test_error_payload(self) -> None:
