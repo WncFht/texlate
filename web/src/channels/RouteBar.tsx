@@ -19,11 +19,12 @@ export default function RouteBar(props: {
 
     const synthLabel = () => {
         const r = props.view.route;
-        if (r.channel_id === "auto")
-            return fmt(ep().autoModel, { model: r.model });
-        const c = props.channels.find((x) => x.id === r.channel_id);
-        const nm = c?.name || r.channel_id;
-        return r.model ? `${nm} · ${r.model}` : fmt(ep().chAuto, { name: nm });
+        const cid = r.channel_id ?? "auto";
+        const model = r.model ?? "";
+        if (cid === "auto") return fmt(ep().autoModel, { model });
+        const c = props.channels.find((x) => x.id === cid);
+        const nm = c?.name || cid;
+        return model ? `${nm} · ${model}` : fmt(ep().chAuto, { name: nm });
     };
 
     const activeName = () => {
@@ -31,9 +32,14 @@ export default function RouteBar(props: {
         return props.channels.find((c) => c.id === id)?.name || id;
     };
 
-    const pinCooling = () =>
-        props.view.route.channel_id !== "auto" &&
-        props.view.cooling.includes(props.view.route.channel_id);
+    const pinCooling = () => {
+        const cid = props.view.route.channel_id;
+        return (
+            cid != null &&
+            cid !== "auto" &&
+            props.view.cooling.includes(cid)
+        );
+    };
 
     const onChange = async (value: string) => {
         const [cid, model] = routeSelPick(value);

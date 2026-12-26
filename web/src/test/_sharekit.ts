@@ -47,6 +47,7 @@ export const mkPaneStub = (className: string) => () => {
 /** pdf 视图 ReaderInfo——双栏 3/4 页，文件 URL 按 tid 参数化 */
 export const shareReaderInfo = (tid: string): ReaderInfo => ({
     view: "pdf",
+    alignment: { kind: "pages" },
     documents: {
         original: {
             version: "v-en",
@@ -59,7 +60,6 @@ export const shareReaderInfo = (tid: string): ReaderInfo => ({
             url: `/api/files/${tid}/zh.pdf`,
         },
     },
-    reading: null,
 });
 
 /** 分享族快照桩：fakes.snap 归一 status↔progress，补 arxiv_id（canShare 门要） */

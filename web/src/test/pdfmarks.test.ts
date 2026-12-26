@@ -13,7 +13,7 @@ import {
     seqOfMarkedSpan,
     seqOfTextItem,
 } from "../reader/pdf/pdfSeq";
-import { makeChunkResolver } from "../reader/cmd/hitctx";
+import { makeChunkResolver } from "../reader/cmd/hitContext";
 
 // ------------------------------------------------------------- 解码面
 

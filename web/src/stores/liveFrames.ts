@@ -24,9 +24,9 @@ export interface FixloopLive {
     done: boolean;
 }
 
-/** logfix 校验重译 live 面：整帧存，phase 缺省按 done 归一 */
+/** logfix 校验重译实时状态 */
 export interface LogfixLive {
-    phase: string;
+    phase?: LogfixEvent["phase"];
     message?: string;
     enabled?: boolean;
     errors?: number;
@@ -95,10 +95,9 @@ export function mergeChunkItems(
 }
 
 /**
- * fixloop 帧折叠：round 帧按 round.round upsert 进 rounds；done 帧落定
- * verdict/floor_restored（cell 兼容旧服务端裸 cell 平铺顶层）。
- * 非法 round 帧（phase="round" 却无 round 载荷）返回 null——折叠层
- * 不物化空面板，调用方跳过写。
+ * fixloop 帧折叠：round 帧按 round.round upsert 进 rounds；done 帧由 e.cell 落定
+ * verdict/floor_restored。非法 round 帧（phase="round" 却无 round 载荷）返回 null，
+ * 调用方跳过写入。
  */
 export function foldFixloop(
     prev: FixloopLive | undefined,
@@ -114,19 +113,19 @@ export function foldFixloop(
         else rounds.push(r);
         return { ...cur, rounds };
     }
-    const cell = e.cell ?? e;
+    const cell = e.cell;
     return {
-        rounds: cell.rounds ?? prev?.rounds ?? [],
-        verdict: cell.verdict,
-        floor_restored: cell.floor_restored,
+        rounds: cell?.rounds ?? prev?.rounds ?? [],
+        verdict: cell?.verdict,
+        floor_restored: cell?.floor_restored,
         done: true,
     };
 }
 
-/** logfix 帧归一：phase 缺省按 done（旧服务端只发一次结果负载） */
+/** logfix 帧归一 */
 export function normalizeLogfix(e: LogfixEvent): LogfixLive {
     return {
-        phase: e.phase ?? "done",
+        phase: e.phase,
         message: e.message,
         enabled: e.enabled,
         errors: e.errors,

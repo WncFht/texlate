@@ -10,7 +10,7 @@ import {
     type Command,
     type Registry,
 } from "../cmd/commands";
-import type { HitCtx } from "../cmd/hitctx";
+import type { HitCtx } from "../cmd/hitContext";
 
 export const MENU_MARGIN = 4;
 const EST_W = 220;

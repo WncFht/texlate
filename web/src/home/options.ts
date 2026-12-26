@@ -5,7 +5,12 @@
 // 装配）；控件渲染（optControl/optRow）在同簇 OptionsForm.tsx。
 
 import { createSignal } from "solid-js";
-import type { ByokHeaders, TranslateOptions } from "../api/client";
+import type {
+    ByokHeaders,
+    TargetLang,
+    TaskOptions,
+    TranslateOptions,
+} from "../api/client";
 import { t } from "../i18n";
 import { clampConcurrency, ENGINES, TARGET_LANGS } from "../options";
 import { settingsStore } from "../stores/settings";
@@ -78,7 +83,7 @@ export function createHomeOptions() {
         const o: TranslateOptions = {};
         const opts: NonNullable<TranslateOptions["options"]> = {};
         if (optModel().trim()) o.model = optModel().trim();
-        if (optLang()) o.target_lang = optLang();
+        if (optLang()) o.target_lang = optLang() as TargetLang;
         if (optGlossary().trim()) o.glossary = optGlossary().trim();
         if (optGuidance()) opts.context_guidance = optGuidance() === "on";
         const conc = Number(optConcurrency());
@@ -87,7 +92,8 @@ export function createHomeOptions() {
             // 另行省略 sub-1，两站守卫语义各自保留）
             opts.concurrency = clampConcurrency(conc);
         }
-        if (optEngine()) opts.engine = optEngine();
+        if (optEngine())
+            opts.engine = optEngine() as NonNullable<TaskOptions["engine"]>;
         if (optShare()) opts.share_pack = optShare() === "on";
         const pref = optPrefer();
         if (pref === "reuse" || pref === "fresh") opts.prefer = pref;

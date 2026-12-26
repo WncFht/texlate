@@ -1,26 +1,7 @@
-// citeTranslate —— 引用文献翻译编排层（纯逻辑，无 JSX）。
-// 规格：docs/spec/reader.md「引用内容、收藏与翻译」。
-//
-// 三件面：
-//   ① 状态机——createRefStatus（SSE 帧参考归约器，cardbutton.py 移植）+
-//      refViewOf（行投影：taskByArxiv 行 + live 帧面 → chip 视图态）。
-//      行投影是主路（4.3% 任务零事件帧，纯 SSE 永不收敛——行状态兜底必须）；
-//      归约器供帧流宿主（卡脚按钮若要接 live 帧逐帧喂）与测试面。
-//   ② 提交——createCiteTranslate 工厂：单条 submit（202/200/409/401/429/400
-//      六路分派）+ 批量 submitAll（new 臂串行 await，429 即停）+ preflight
-//      三桶（GET /api/tasks 一拍，双侧 canonRefId 归一——免钉版重提的幽灵
-//      202 行）+ 凭证门（hasCredential()===false / 401 → onNeedAuth 内联回调）。
-//   ③ i18n——ctText：t.citeTran / t.cite 扩展键安全取键（键未合入前双语
-//      兜底直渲）；键清单=CT_I18N 两份表，整合期照抄进 zh.ts/en.ts。
-//
-// 幂等：api.translate 内部 createFp("translate",{arxivId,body},byok)——fp
-// 天然含 arxivId，每条独立 Idempotency-Key（绝不跨条目复用：同 key 异 id
-// 会回旧行，V5 实证）。401 补 key 重发同 fp 换新 key（ApiError 已结案）。
-//
-// 观测：回包 task_id 一律 taskStore.track(taskId,{arxivId})——wanted(pin:false)
-// 登记 + intents 竞态桥（列表行物化前 taskByArxiv 已可解）。批任务不开独立
-// SSE（MAX_SSE_TASKS=3 硬顶）——槽空时 transport 自分配，槽满骑共享列表
-// 3s 轮询，面板行不显示位次（queue_position 仅单任务快照有）。
+/**
+ * 引用文献一键翻译编排层：负责单条/批量提交、preflight 去重分桶、凭证校验、
+ * 状态归约（createRefStatus / refViewOf）与本地化提示文案。
+ */
 
 import {
     api,

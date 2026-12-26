@@ -1,6 +1,6 @@
-// pdfTheme —— PDF 页面渲染期与 Blender 的接线层（无 @pdfslick 依赖）。
-// 切回 "none"（currentPdfTheme() === null）时彻底调用 blender.detach() 恢复
-// canvas 原始方法与 fillStyle/strokeStyle descriptor。
+/**
+ * PDF 页面渲染期与 Blender 调色层的接线模块；切回原纸模式时卸载 Blender 并还原 canvas 原始方法。
+ */
 
 import { untrack } from "solid-js";
 import { Blender } from "./blender";

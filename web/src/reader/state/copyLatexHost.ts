@@ -19,7 +19,7 @@ import {
     pdfSeqsForText,
     selChunks,
     type MathTex,
-} from "../cite/copylatex";
+} from "../cite/copyLatex";
 import type { CmdCtx, Command, Registry } from "../cmd/commands";
 import { MATH_SEL } from "../cmd/inspect";
 import type { ReaderStore } from "./readerStore";

@@ -70,7 +70,7 @@ export default function GuidePane(props: { arxivId?: string }) {
         const l = libs();
         const md = ov()?.overview;
         const el = bodyEl();
-        if (!l || !md || !el) {
+        if (!l || typeof md !== "string" || !md || !el) {
             // overview 缺席的重取/remount 间隙：清锚清文，不残留上一篇
             setToc([]);
             if (el) el.innerHTML = "";

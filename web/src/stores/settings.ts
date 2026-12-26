@@ -50,13 +50,6 @@ const readPaperTheme = (): PaperThemeChoice => {
             v === "paper"
         )
             return v;
-        if (v === null) {
-            // 单轴合并迁移：旧全局主题键折成语义等价的锁定色板档
-            // （light→暖纸=旧亮 chrome 原值；dark→暖黑=旧暗 chrome+暗纸对）
-            const t0 = localStorage.getItem("texlate-theme");
-            if (t0 === "dark") return "dark";
-            if (t0 === "light") return "paper";
-        }
     } catch {
         /* localStorage 禁用/node 环境 */
     }

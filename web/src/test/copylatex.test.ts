@@ -12,7 +12,7 @@ import {
     pdfSeqsForText,
     selChunks,
     setCopyLatexMode,
-} from "../reader/cite/copylatex";
+} from "../reader/cite/copyLatex";
 
 const q = <T extends Element = Element>(sel: string): T =>
     document.querySelector<T>(sel)!;

@@ -26,14 +26,14 @@ describe("isDocKind（无对照阅读器的插译产物路）", () => {
         expect(isDocKind("epub")).toBe(true);
     });
 
-    it("tex/pdf 路与未知 kind → false（upload_pdf 产 dual.json 有阅读器）", () => {
+    it("tex/pdf 路与非 doc kind → false（upload_pdf 产 dual.json 有阅读器）", () => {
         for (const k of [
             "arxiv",
+            "arxiv_html",
             "upload_tex",
             "upload_pdf",
             "share",
-            "mystery",
-        ]) {
+        ] as const) {
             expect(isDocKind(k)).toBe(false);
         }
     });
@@ -91,28 +91,13 @@ describe("downloadItems（db kind → 有序直链）", () => {
     });
 });
 
-describe("landingHash（reader_url 缺席降级）", () => {
-    it("reader_url 在 → 按其 task_id 落地阅读器路由", () => {
-        expect(
-            landingHash({
-                task_id: "t_aaaaaaaaaaaaaaaa",
-                reader_url: "/api/task/t_aaaaaaaaaaaaaaaa/reader",
-            }),
-        ).toBe("#/reader/t_aaaaaaaaaaaaaaaa");
-    });
-
-    it("reader_url 缺席（docx/epub 上传）→ 回 task_id 详情面", () => {
+describe("landingHash", () => {
+    it("直接由 task_id 生成阅读器/详情页路由", () => {
+        expect(landingHash({ task_id: "t_aaaaaaaaaaaaaaaa" })).toBe(
+            "#/reader/t_aaaaaaaaaaaaaaaa",
+        );
         expect(landingHash({ task_id: "t_bbbbbbbbbbbbbbbb" })).toBe(
             "#/reader/t_bbbbbbbbbbbbbbbb",
         );
-    });
-
-    it("reader_url 形状异常 → 回 task_id，不崩", () => {
-        expect(
-            landingHash({ task_id: "t_cccccccccccccccc", reader_url: "/oops" }),
-        ).toBe("#/reader/t_cccccccccccccccc");
-        expect(
-            landingHash({ task_id: "t_cccccccccccccccc", reader_url: "" }),
-        ).toBe("#/reader/t_cccccccccccccccc");
     });
 });

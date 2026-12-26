@@ -1,5 +1,7 @@
-// pdfCards —— PdfPane 悬浮卡族（CiteCard + UsagesCard），基于统一 attachHoverCard。
-// 零 @pdfslick 依赖，按需触发 pdfDestIndex.ensureAllPages()，MO 增量给 linkAnnotation 补 aria-label。
+/**
+ * PDF 悬浮卡片控制器（CiteCard 与 UsagesCard）：基于 attachHoverCard 管理悬停与点击交互，
+ * 按需触发 pdfDestIndex.ensureAllPages() 并为链接注解补充 aria-label。
+ */
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import {
@@ -25,7 +27,7 @@ import {
     attachHoverCard,
     type HoverCardCtl,
     type RectLike,
-} from "../cards/popover";
+} from "../cards/PopoverCard";
 import type { KeptRef } from "../../api/client";
 import { t } from "../../i18n";
 

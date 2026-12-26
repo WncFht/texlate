@@ -162,11 +162,12 @@ export default function ChannelDrawer(props: {
         if (!d) return;
         const rows = d.models
             .filter((m) => m.model.trim())
-            .map((m) =>
-                m.redirect_model.trim()
-                    ? `${m.model.trim()},${m.redirect_model.trim()}`
-                    : m.model.trim(),
-            );
+            .map((m) => {
+                const red = (m.redirect_model ?? "").trim();
+                return red
+                    ? `${m.model.trim()},${red}`
+                    : m.model.trim();
+            });
         if (!rows.length) return;
         const lines = rows.join("\n");
         try {

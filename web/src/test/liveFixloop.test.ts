@@ -1,6 +1,5 @@
-// progress chrome 一轮覆盖：fixloop/logfix SSE 帧 → TaskLive 合并语义。
-//  round 帧按 round 号去重 append；done 帧 cell/旧裸 cell 两形态归一；
-//  logfix 整帧存、phase 缺省按 done；终态收敛不清这两个字段。
+// fixloop/logfix SSE 帧 → TaskLive 合并语义回归测试：
+// round 帧按 round 号去重 append；done 帧由 cell 落定；logfix 按 phase 透传；终态收敛不清这两个字段。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -95,21 +94,6 @@ describe("fixloop 帧合并", () => {
         expect(f.rounds).toHaveLength(2);
     });
 
-    it("旧裸 cell（无 phase，键平铺顶层）按 done 处理", async () => {
-        used.push("f3");
-        taskStore.watch("f3");
-        handlersOf(mocks, 0).fixloop?.({
-            rounds: [{ round: 1, n_errors: 1 }],
-            verdict: "max_rounds",
-            floor_restored: true,
-        });
-        const f = taskStore.live("f3")!.fixloop!;
-        expect(f.done).toBe(true);
-        expect(f.verdict).toBe("max_rounds");
-        expect(f.floor_restored).toBe(true);
-        expect(f.rounds).toEqual([{ round: 1, n_errors: 1 }]);
-    });
-
     it("done 帧 cell 不带 rounds → 保留 round 帧累积的 rounds", async () => {
         used.push("f4");
         taskStore.watch("f4");
@@ -151,10 +135,11 @@ describe("logfix 帧合并", () => {
         });
     });
 
-    it("phase 缺省按 done 归一；统计键平铺", async () => {
+    it("done 帧透传 phase 与统计字段", async () => {
         used.push("logfix");
         taskStore.watch("logfix");
         const ev: LogfixEvent = {
+            phase: "done",
             enabled: true,
             errors: 4,
             retranslated: 3,

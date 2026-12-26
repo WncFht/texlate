@@ -37,10 +37,7 @@ import {
 
 const BASE = "/api";
 
-/** 默认请求超时——health 挂起→首页恒「检测中」之类的裸挂收敛到 15s。
- *  request() 内留有 init?.signal 覆盖臂，但 api.* 公开面无任一方法透传
- *  init——现状全量调用都吃此默认（上传不走此路——xhrRequest 用自带
- *  UPLOAD_TIMEOUT_MS，80MB 慢链要远比 15s 宽）。 */
+/** 默认请求超时（15s）；request() 支持通过 init.signal 覆盖（上传请求单独走 UPLOAD_TIMEOUT_MS）。 */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
 /** /reader 首开的宽限——seqpos 缓存未命中时服务端懒算要重解析整本
@@ -513,14 +510,7 @@ export function appendDownloadParam(url: string): string {
     return `${path}?${params.toString()}${hash}`;
 }
 
-/**
- * translate/upload 202 → 落地 hash 路由。reader_url 可能缺席（doc 类任务
- * 无 dual.json）——此时回 task_id 拼详情面：#/reader/:id 即任务详情页，
- * 在途出进度、终态无 reader 自动落产物下载面板，不 404 不白屏。
- */
-export function landingHash(
-    res: Pick<TranslateResponse, "task_id" | "reader_url">,
-): string {
-    const m = res.reader_url?.match(/\/task\/([A-Za-z0-9_-]+)\/reader/);
-    return `#/reader/${m?.[1] ?? res.task_id}`;
+/** 将任务创建回执转换为阅读器/详情页 hash 路由。 */
+export function landingHash(res: Pick<TranslateResponse, "task_id">): string {
+    return `#/reader/${res.task_id}`;
 }

@@ -16,7 +16,7 @@ vi.mock("../api/client", () => ({
 }));
 
 import type { DiscoverHit } from "../api/client";
-import { createDebouncedAxSearch } from "../axsearch";
+import { createDebouncedAxSearch } from "../arxivSearch";
 
 type Deps = Parameters<typeof createDebouncedAxSearch>[0];
 

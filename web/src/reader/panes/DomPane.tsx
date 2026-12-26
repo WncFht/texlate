@@ -27,7 +27,7 @@ import {
 } from "../logic/sync";
 import CiteCard, { CiteCardBody } from "../cards/CiteCard";
 import UsagesCard from "../cards/UsagesCard";
-import { attachHoverCard, type HoverCardCtl } from "../cards/popover";
+import { attachHoverCard, type HoverCardCtl } from "../cards/PopoverCard";
 import { extractRefIds, type RefMeta } from "../cite/citations";
 import {
     attachUsages,

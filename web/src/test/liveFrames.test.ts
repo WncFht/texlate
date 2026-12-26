@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { mergeChunkItems } from "../stores/liveFrames";
-import type { ChunkItem } from "../api/client";
+import type { ChunkItem, ChunkStatus } from "../api/client";
 
-const it_ = (seq: number, status = "ok"): ChunkItem => ({ seq, status });
+const it_ = (seq: number, status: ChunkStatus = "ok"): ChunkItem => ({
+    seq,
+    status,
+});
 
 describe("mergeChunkItems（SSE 增量帧 → dense 累积数组）", () => {
     it("增量帧按 seq 覆盖合并，不动未携带的段", () => {
@@ -24,9 +27,9 @@ describe("mergeChunkItems（SSE 增量帧 → dense 累积数组）", () => {
 
     it("乱序到达：后到的低 seq 回填空洞", () => {
         let cur = mergeChunkItems([], [it_(5)]);
-        cur = mergeChunkItems(cur, [it_(2, "cached"), it_(4, "failed")]);
+        cur = mergeChunkItems(cur, [it_(2, "fallback_orig"), it_(4, "failed")]);
         expect(cur).toHaveLength(6);
-        expect(cur[2].status).toBe("cached");
+        expect(cur[2].status).toBe("fallback_orig");
         expect(cur[4].status).toBe("failed");
         expect(cur[3].status).toBe("pending");
     });

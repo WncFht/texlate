@@ -1,17 +1,18 @@
-// axsearch —— alphaXiv 快搜的防抖搜索状态机：Discover 全页搜与 Home 输入
-// 即搜共用（300ms 防抖 + seq 代次闸 + alive 卸载闸）。两侧差异收进三出口：
-// onClear=空查询/被 gate 拦、onResult=命中落地、onError=失败映射。
+/**
+ * alphaXiv 防抖快搜状态机：供 Discover 页与 Home 输入建议共用，
+ * 提供 300ms 防抖、请求序号去重与卸载守卫。
+ */
 
 import { api, type DiscoverHit } from "./api/client";
 
 /**
- * 300ms 防抖打 alphaXiv 快搜：trim 后空串或 gate 判非检索输入即清场不发起；
- * seq 代次闸丢被顶替的慢响应，alive 闸挡卸载后落地。
+ * 300ms 防抖发起 alphaXiv 快搜：空查询或被 gate 拦截时直接清空结果；
+ * 通过序号丢弃过期响应，通过 alive 卸载守卫阻止卸载后更新状态。
  */
 export const createDebouncedAxSearch = (deps: {
-    /** 返回 true 视为非检索输入（同空查询——清结果不发起） */
+    /** 返回 true 视为非检索输入（清空结果不发起请求） */
     gate?(q: string): boolean;
-    /** 迟到响应落地前的存活闸；缺省恒真（组件内态卸载即毁） */
+    /** 卸载守卫：响应到达前检查宿主是否仍存活，缺省恒真 */
     alive?(): boolean;
     onClear(): void;
     onResult(res: DiscoverHit[]): void;

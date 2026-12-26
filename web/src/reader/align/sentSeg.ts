@@ -1,16 +1,7 @@
-// sentseg —— 句级切分叶（w4 自 sentalign.ts 拆出；全 lane 规格注释见
-// sentalign.ts 头）。三段：
-//   splitZh   zhseg.py 的正则臂移植（「。！？!?…+闭引号」run、ASCII '.'
-//             过 _abbrev_dot 闸、_GUARD_RX 保护区、{} 深度>0 抑制、\\
-//             双跳、句尾吸收随行空白）——Intl.Segmenter zh 对 Latin
-//             缩写系统性过切，禁用（实施文档 §风险 15）。
-//   splitEn   Intl.Segmenter("en",sentence)，输入先扁平化（\n 等长
-//             换空格——RAW 变体在 \n 处乱切 4571 vs 4025，禁直切原文）。
-//   sentLen   去掩码可见长——splitEn 的占位片判与 inject 的 len/对位
-//             cost 共口径（随切句走：en 臂 carry 判调用它，留在对位叶
-//             会造 sentseg→sentbeads 反向边）。
-// 模块级 g-flag 正则（ZH_*_RX）靠函数内 lastIndex=0 复位、enSeg 是
-// Intl.Segmenter 单例——必须与所属函数同文件，拆半留跨文件可变共享态。
+/**
+ * 句级文本切分模块：提供中文正则分句（splitZh，保护缩写/公式/占位符）、
+ * 英文 Intl.Segmenter 分句（splitEn）与可见句长统计（sentLen）。
+ */
 
 // ------------------------------------------------------------------ 类型
 
@@ -18,7 +9,7 @@ export type SaSide = "en" | "zh";
 /** 句区间（半开 [start,end)，拼接文本坐标） */
 export type SentSpan = readonly [number, number];
 
-// ---- zh 正则臂（zhseg.py 逐行移植） ----
+// 中文正则分句规则
 const ZH_TERM_RUN_RX = /[。！？!?…]+["'’”』」》）)\]】>]*/g;
 const ZH_ASCII_DOT_RX = /\.["'’”』」》）)\]】>]*(?=\s|$)/g;
 const ZH_ABBREV_TAIL_RX = /[A-Za-z.]+$/;
