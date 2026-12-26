@@ -9,6 +9,7 @@ export default function SortModal(props: {
     ids: string[] | null;
     channels: Channel[];
     busy: boolean;
+    error?: string;
     onReorder(nextIds: string[]): void;
     onSave(): void;
     onClose(): void;
@@ -48,6 +49,9 @@ export default function SortModal(props: {
                                             draggable
                                             onDragStart={() => {
                                                 dragIdx = i();
+                                            }}
+                                            onDragEnd={() => {
+                                                dragIdx = -1;
                                             }}
                                             onDragOver={(e) =>
                                                 e.preventDefault()
@@ -106,6 +110,11 @@ export default function SortModal(props: {
                                 }}
                             </For>
                         </ul>
+                        <Show when={props.error}>
+                            <p class="form-error" role="alert">
+                                {props.error}
+                            </p>
+                        </Show>
                         <div class="ch-box-foot">
                             <button
                                 type="button"

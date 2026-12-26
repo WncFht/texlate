@@ -184,9 +184,36 @@ function settleLive(taskId: string) {
  * deleted 帧；retry 新轮 resetLive 清 done rearm 后再报一次。
  */
 
+/** 从 hash 精确解析当前正在浏览的 reader taskId，避免前缀误判 */
+function readerTaskIdOfHash(hash: string): string | null {
+    const m = /^#\/reader\/([A-Za-z0-9_-]+)(?:[/?#]|$)/.exec(hash);
+    return m ? m[1] : null;
+}
+
+/** 列表请求代次与已删任务标记：防止删除前发起的在途列表响应回填复活已删任务 */
+let listEpoch = 0;
+const removedIds = new Map<string, number>();
+
+function isBlockedByRemoval(taskId: string, reqEpoch: number): boolean {
+    const rmEpoch = removedIds.get(taskId);
+    return rmEpoch !== undefined && rmEpoch > reqEpoch;
+}
+
+function pruneRemovedIds(reqEpoch: number): void {
+    for (const [id, rmEpoch] of removedIds) {
+        if (rmEpoch <= reqEpoch) removedIds.delete(id);
+    }
+}
+
 function notifyDone(task: TaskSnapshot): void {
     // node 测试环境无通知面——store 状态路径不受影响
     if (typeof window === "undefined" || typeof document === "undefined")
+        return;
+    // 用户前台正停留在该任务的阅读页时不再弹应用内完成 toast，避免打断阅读
+    if (
+        !document.hidden &&
+        readerTaskIdOfHash(window.location.hash) === task.task_id
+    )
         return;
     const status = task.status;
     const title = task.title ?? task.arxiv_id ?? task.task_id;
@@ -250,6 +277,7 @@ function convergeTerminal(taskId: string, s: TaskSnapshot) {
 
 /** 任务行已删（本地 remove / 服务端 deleted 帧 / 轮询 404 / SSE 探活 404）——观测+状态+水位线全清 */
 function dropTask(taskId: string) {
+    removedIds.set(taskId, ++listEpoch);
     tp.drop(taskId);
     forgetTaskEvents(taskId);
     // 竞态桥里指向已删任务的登记一并清——否则 taskByArxiv 在 TTL 内
@@ -281,12 +309,14 @@ const tp = createTransport({
     // 消失行收敛为已删（pin 行除外——其 404 生命周期由自有通道探活管，
     // 列表可能因翻页/竞态短暂缺席，不能一帧缺席就拆 reader 的聚焦）。
     pollListWanted: async () => {
+        const reqEpoch = listEpoch;
         const list = await api.tasks();
         const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
         const ids = new Set<string>();
         let dirty = false;
         for (const s of list) {
             if (!ids.add(s.task_id)) continue; // 翻页重复行兜底（refresh 同口径）
+            if (isBlockedByRemoval(s.task_id, reqEpoch)) continue;
             const cur = byId.get(s.task_id);
             const m = mergeRow(s, cur);
             if (m !== cur) {
@@ -304,6 +334,7 @@ const tp = createTransport({
                 dirty = true;
             }
         }
+        pruneRemovedIds(reqEpoch);
         // 列表里消失的行 = 已删：pin 行留着（reader 聚焦面的 404 由
         // settleSnapshot/探活精确收敛），其余整行清
         for (const row of [...state.tasks]) {
@@ -414,7 +445,9 @@ const tp = createTransport({
     }),
 });
 
+const FAILURE_BACKOFF_MS = 3_000;
 let lastFreshAt = 0;
+let lastFreshOk = true;
 
 export const taskStore = {
     state,
@@ -422,15 +455,18 @@ export const taskStore = {
     /**
      * TTL 门下的 refresh：多页（Home 进行中提示/Tasks 列表/App 徽标）
      * 挂载时都调——同一资源一处 TTL，路由往返不再各页各拉一份。
-     * 时间戳先落再 await：并发挂载只放一马；refresh 失败同样记时防连打。
+     * 时间戳先落再 await：并发挂载只放一马；refresh 失败改走短退避（3s）而非锁死 30s。
      */
     async ensureFresh(ttlMs = 30_000) {
-        if (Date.now() - lastFreshAt < ttlMs) return;
+        const gate = lastFreshOk ? ttlMs : Math.min(ttlMs, FAILURE_BACKOFF_MS);
+        if (Date.now() - lastFreshAt < gate) return;
         lastFreshAt = Date.now();
+        lastFreshOk = true;
         await taskStore.refresh();
     },
 
     async refresh() {
+        const reqEpoch = listEpoch;
         try {
             const list = await api.tasks();
             const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
@@ -442,8 +478,10 @@ export const taskStore = {
             for (const t of list) {
                 if (seen.has(t.task_id)) continue;
                 seen.add(t.task_id);
+                if (isBlockedByRemoval(t.task_id, reqEpoch)) continue;
                 merged.push(mergeRow(t, byId.get(t.task_id)));
             }
+            pruneRemovedIds(reqEpoch);
             // reconcile 按 task_id 匹配：在册行字段级合并（引用不变，
             // <For> 行不重挂）；新行插入、消失行移除——一次原子替换
             setState("tasks", reconcile(merged, { key: "task_id" }));
@@ -454,6 +492,7 @@ export const taskStore = {
             setState("tasks", (l) => l.filter((x) => x != null));
             setState("loaded", true);
             setState("loadError", undefined);
+            lastFreshOk = true;
             const ids = new Set(merged.map((t) => t.task_id));
             for (const t of merged) {
                 if (!isTerminal(t.status)) {
@@ -471,6 +510,8 @@ export const taskStore = {
             }
             tp.rebalance();
         } catch (e) {
+            lastFreshOk = false;
+            lastFreshAt = Date.now();
             setState({
                 loaded: true,
                 loadError: errText(e),
@@ -493,6 +534,7 @@ export const taskStore = {
 
     /** 本地写入完整快照（例如 readerStore 拉取 api.snapshot 后同步回列表 store） */
     upsert(snap: TaskSnapshot) {
+        removedIds.delete(snap.task_id);
         upsertTask(snap);
     },
 
@@ -522,6 +564,7 @@ export const taskStore = {
     /** retry 复用同一 task_id：清掉上一轮 SSE 痕迹再重新订阅（seq 水位线保留——旧轮重放帧照丢）。
      *  pin 默认 true（Reader 聚焦）；列表行内重试传 { pin: false } 防 SSE pin 槽泄漏。 */
     resetLive(taskId: string, opts?: { pin?: boolean }) {
+        removedIds.delete(taskId);
         const pin = opts?.pin ?? true;
         tp.revive(taskId); // 新轮给 SSE 一次复活机会
         tp.unwant(taskId);
@@ -566,6 +609,7 @@ export const taskStore = {
      * 走本件而非 watch()。
      */
     track(taskId: string, opts: { arxivId?: string } = {}) {
+        removedIds.delete(taskId);
         if (!tp.wanted.has(taskId)) tp.wanted.set(taskId, { pin: false });
         if (opts.arxivId) {
             const key = canonArxivKey(opts.arxivId);

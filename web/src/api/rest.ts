@@ -111,7 +111,13 @@ function xhrRequest<T>(
                     onProgress(e.loaded, e.total);
             };
         }
+        const sig = init.signal;
+        const onAbort = () => xhr.abort();
+        const cleanupAbort = () => {
+            sig?.removeEventListener("abort", onAbort);
+        };
         xhr.onload = () => {
+            cleanupAbort();
             const ct = xhr.getResponseHeader("content-type") ?? "";
             let body: unknown = xhr.responseText;
             if (ct.includes("json") && xhr.responseText) {
@@ -133,20 +139,28 @@ function xhrRequest<T>(
                 ),
             );
         };
-        xhr.onerror = () => reject(new TypeError("failed to fetch"));
-        xhr.onabort = () => reject(new TypeError("upload aborted"));
+        xhr.onerror = () => {
+            cleanupAbort();
+            reject(new TypeError("failed to fetch"));
+        };
+        xhr.onabort = () => {
+            cleanupAbort();
+            reject(new TypeError("upload aborted"));
+        };
         // 上传裸挂（连接滞留）此前无超时——用户只能干等。TypeError 与
         // onerror 同类：createRequest 按「未决」留 idem key，重试复用不双建
         xhr.timeout = UPLOAD_TIMEOUT_MS;
-        xhr.ontimeout = () => reject(new TypeError("upload timeout"));
+        xhr.ontimeout = () => {
+            cleanupAbort();
+            reject(new TypeError("upload timeout"));
+        };
         // init.signal 接 abort——上传路此前丢 signal，取消语义传不进 XHR
-        const sig = init.signal;
         if (sig) {
             if (sig.aborted) {
                 reject(new TypeError("upload aborted"));
                 return;
             }
-            sig.addEventListener("abort", () => xhr.abort(), { once: true });
+            sig.addEventListener("abort", onAbort, { once: true });
         }
         xhr.send((init.body as XMLHttpRequestBodyInit | null) ?? null);
     });
@@ -291,11 +305,15 @@ export const api = {
 
     /** 终态任务事后打 .share.zip 入共享目录（§6；幂等——已打过直返同 share_key） */
     sharePack: (taskId: string) =>
-        request<SharePackResponse>(`/task/${taskId}/share/pack`, {
-            method: "POST",
-        }),
+        request<SharePackResponse>(
+            `/task/${encodeURIComponent(taskId)}/share/pack`,
+            {
+                method: "POST",
+            },
+        ),
 
-    snapshot: (taskId: string) => request<TaskSnapshot>(`/task/${taskId}`),
+    snapshot: (taskId: string) =>
+        request<TaskSnapshot>(`/task/${encodeURIComponent(taskId)}`),
     /** 段落正文分页（进度页流式预览用；offset/limit 服务端夹取） */
     taskChunks(taskId: string, offset = 0, limit?: number) {
         const q = new URLSearchParams();
@@ -303,18 +321,24 @@ export const api = {
         if (limit != null) q.set("limit", String(limit));
         const qs = q.toString();
         return request<TaskChunksPage>(
-            `/task/${taskId}/chunks${qs ? `?${qs}` : ""}`,
+            `/task/${encodeURIComponent(taskId)}/chunks${qs ? `?${qs}` : ""}`,
         );
     },
     /** 按 seq 集定点取块——增量轮询只拉脏 seq（chunkPoll；≤CHUNKS_PAGE_MAX 个） */
     taskChunksSeqs(taskId: string, seqs: number[]) {
         const q = new URLSearchParams({ seqs: seqs.join(",") });
-        return request<TaskChunksPage>(`/task/${taskId}/chunks?${q}`);
+        return request<TaskChunksPage>(
+            `/task/${encodeURIComponent(taskId)}/chunks?${q}`,
+        );
     },
     cancel: (taskId: string) =>
-        request(`/task/${taskId}/cancel`, { method: "POST" }),
+        request(`/task/${encodeURIComponent(taskId)}/cancel`, {
+            method: "POST",
+        }),
     deleteTask: (taskId: string) =>
-        request<void>(`/task/${taskId}`, { method: "DELETE" }),
+        request<void>(`/task/${encodeURIComponent(taskId)}`, {
+            method: "DELETE",
+        }),
     /** 批量瘦身：终态任务 workdir 清未登记字节——产物/记录全留，非破坏；
      *  dry=true 只算不删，给清理 UI 出「约可释放 X」预估 */
     slimTasks: (opts?: { dry?: boolean }) =>
@@ -327,7 +351,7 @@ export const api = {
         body?: { main?: string; options?: object },
         byok?: ByokHeaders,
     ) =>
-        request<TranslateResponse>(`/task/${taskId}/retry`, {
+        request<TranslateResponse>(`/task/${encodeURIComponent(taskId)}/retry`, {
             method: "POST",
             headers: {
                 "content-type": "application/json",
@@ -338,7 +362,7 @@ export const api = {
     /** 单段重译（M8 用户侧入口）——202 入队 worker 重译 job，完成后前端轮询 chunks 刷新 */
     retranslateChunk: (taskId: string, seq: number, byok?: ByokHeaders) =>
         request<{ task_id: string; seq: number; status: string }>(
-            `/task/${taskId}/chunk/${seq}/retranslate`,
+            `/task/${encodeURIComponent(taskId)}/chunk/${seq}/retranslate`,
             {
                 method: "POST",
                 headers: byokHeaders(byok),
@@ -356,7 +380,8 @@ export const api = {
             },
         ),
 
-    files: (taskId: string) => request<FileManifest>(`/files/${taskId}`),
+    files: (taskId: string) =>
+        request<FileManifest>(`/files/${encodeURIComponent(taskId)}`),
     fileUrl(
         taskId: string,
         kind: FileKind,
@@ -366,11 +391,11 @@ export const api = {
         if (opts?.download) q.set("download", "1");
         if (opts?.version) q.set("version", opts.version);
         const qs = q.toString();
-        return `${BASE}/files/${taskId}/${kind}${qs ? `?${qs}` : ""}`;
+        return `${BASE}/files/${encodeURIComponent(taskId)}/${kind}${qs ? `?${qs}` : ""}`;
     },
 
     reader: (taskId: string) =>
-        request<ReaderInfo>(`/task/${taskId}/reader`, {
+        request<ReaderInfo>(`/task/${encodeURIComponent(taskId)}/reader`, {
             signal: AbortSignal.timeout?.(READER_TIMEOUT_MS) ?? null,
         }),
     /**
@@ -382,12 +407,15 @@ export const api = {
         keep: ReadingState,
         opts?: { keepalive?: boolean },
     ) {
-        return request<void>(`/task/${taskId}/reader/position`, {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(keep),
-            keepalive: opts?.keepalive,
-        });
+        return request<void>(
+            `/task/${encodeURIComponent(taskId)}/reader/position`,
+            {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(keep),
+                keepalive: opts?.keepalive,
+            },
+        );
     },
 
     // ---------- discover：alphaXiv 代理面（上游挂 → 502，调用方整块隐藏） ----------
@@ -426,7 +454,9 @@ export const api = {
     // ---------- kept refs：文献收藏（M4 Phase B；refs.bib 的 keys 子集源） ----------
     /** 任务 kept 全集 {key: payload}——reader mount 时一次取回 */
     refsKept: (taskId: string) =>
-        request<KeptRefsResponse>(`/task/${taskId}/refs/kept`),
+        request<KeptRefsResponse>(
+            `/task/${encodeURIComponent(taskId)}/refs/kept`,
+        ),
     /** kept 写：写走 PUT /task/{id}/refs/kept，删走 DELETE /task/{id}/refs/kept/{key} */
     refsKeepWrite(
         taskId: string,
@@ -435,15 +465,18 @@ export const api = {
     ): Promise<void> {
         if (payload === null) {
             return request<void>(
-                `/task/${taskId}/refs/kept/${encodeURIComponent(key)}`,
+                `/task/${encodeURIComponent(taskId)}/refs/kept/${encodeURIComponent(key)}`,
                 { method: "DELETE" },
             );
         }
-        return request<void>(`/task/${taskId}/refs/kept`, {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ key, payload }),
-        });
+        return request<void>(
+            `/task/${encodeURIComponent(taskId)}/refs/kept`,
+            {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ key, payload }),
+            },
+        );
     },
     /**
      * refs.bib 导出直链——keys 缺省=kept 全集（无 kept 则全可解 key），
@@ -458,7 +491,7 @@ export const api = {
         if (opts?.all) q.set("all", "1");
         if (opts?.download) q.set("download", "1");
         const qs = q.toString();
-        return `${BASE}/task/${taskId}/refs.bib${qs ? `?${qs}` : ""}`;
+        return `${BASE}/task/${encodeURIComponent(taskId)}/refs.bib${qs ? `?${qs}` : ""}`;
     },
 
     getSettings: () => request<Settings>("/settings"),

@@ -78,9 +78,12 @@ export default function Settings() {
         setMsg(text);
     };
 
+    const serverLocked = () =>
+        settingsStore.serverMode() || loadErr() || !settingsStore.settings();
+
     const save = async () => {
-        // Enter 隐式提交不走 disabled 按钮——saving/serverMode 门防重入
-        if (saving() || settingsStore.serverMode()) return;
+        // Enter 隐式提交不走 disabled 按钮——saving/serverLocked 门防重入或用默认值覆盖服务端配置
+        if (saving() || serverLocked()) return;
         setSaving(true);
         setMsg("");
         const patch: Record<string, unknown> = {
@@ -163,7 +166,7 @@ export default function Settings() {
                 </Show>
                 <fieldset
                     class="settings-server-fields"
-                    disabled={settingsStore.serverMode()}
+                    disabled={serverLocked()}
                 >
                     <div class="settings-field">
                         <span>{t.settings.targetLang}</span>
@@ -332,7 +335,7 @@ export default function Settings() {
                     <button
                         type="submit"
                         class="btn-primary"
-                        disabled={saving() || settingsStore.serverMode()}
+                        disabled={saving() || serverLocked()}
                     >
                         {saving() ? t.settings.saving : t.settings.save}
                     </button>

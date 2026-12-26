@@ -135,7 +135,10 @@ export default function TaskList(props: Props) {
         setDelError("");
         try {
             await taskStore.remove(task.task_id);
-            if (window.location.hash.startsWith(`#/reader/${task.task_id}`)) {
+            const m = /^#\/reader\/([A-Za-z0-9_-]+)(?:[/?#]|$)/.exec(
+                window.location.hash,
+            );
+            if (m && m[1] === task.task_id) {
                 window.location.hash = "#/";
             }
         } catch {

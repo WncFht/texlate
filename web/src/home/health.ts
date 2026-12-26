@@ -7,8 +7,26 @@ import { api, isLocalHealth, type Health } from "../api/client";
 
 const HOME_TTL_MS = 30_000;
 let lastHealthAt = 0;
+let activeCheck: Promise<void> | null = null;
 const [health, setHealth] = createSignal<Health | null>(null);
 const [healthPending, setHealthPending] = createSignal(true);
+// 活跃实例的定时器挂载回调集合：快速卸载/重挂载时旧 check 结案也能唤醒新实例的自动复测定时器
+const healthListeners = new Set<() => void>();
+
+function runHealthCheck(): Promise<void> {
+    if (activeCheck) return activeCheck;
+    activeCheck = (async () => {
+        try {
+            setHealth(await api.health());
+        } catch {
+            setHealth(null);
+        }
+        setHealthPending(false);
+        activeCheck = null;
+        for (const fn of healthListeners) fn();
+    })();
+    return activeCheck;
+}
 
 export function createHomeHealth() {
     let healthTimer = 0;
@@ -17,37 +35,33 @@ export function createHomeHealth() {
     const armTimer = () => {
         window.clearInterval(healthTimer);
         healthTimer =
-            !disposed && !health()?.ok
-                ? window.setInterval(() => void check(), HOME_TTL_MS)
+            !disposed && !healthPending() && !health()?.ok
+                ? window.setInterval(() => void runHealthCheck(), HOME_TTL_MS)
                 : 0;
     };
 
-    const check = async () => {
-        try {
-            setHealth(await api.health());
-        } catch {
-            setHealth(null);
-        }
-        setHealthPending(false);
-        armTimer();
+    const ensureSubscribed = () => {
+        if (!disposed) healthListeners.add(armTimer);
     };
 
     /** 挂载入口——TTL 窗内不重打，但若处于不健康态仍须重启 30s 自动复测定时器 */
     const ensure = () => {
+        ensureSubscribed();
         const now = Date.now();
         if (now - lastHealthAt <= HOME_TTL_MS) {
             if (!healthPending() && !health()?.ok) armTimer();
             return;
         }
         lastHealthAt = now;
-        void check();
+        void runHealthCheck();
     };
 
     /** 手动重试：回 pending 态走同一检查路径；重置 TTL 窗 */
     const recheck = () => {
+        ensureSubscribed();
         lastHealthAt = Date.now();
         setHealthPending(true);
-        void check();
+        void runHealthCheck();
     };
 
     /** local 形态 health.compilers 可用数/总数；server 形态无 compilers → "" */
@@ -60,6 +74,7 @@ export function createHomeHealth() {
 
     const dispose = () => {
         disposed = true;
+        healthListeners.delete(armTimer);
         window.clearInterval(healthTimer);
     };
 

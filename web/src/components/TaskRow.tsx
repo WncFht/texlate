@@ -76,6 +76,7 @@ export default function TaskRow(props: {
                         e.button !== 0
                     )
                         return;
+                    e.preventDefault();
                     props.onOpen(props.task.task_id);
                 }}
             >

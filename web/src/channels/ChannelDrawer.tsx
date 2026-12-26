@@ -31,6 +31,7 @@ export default function ChannelDrawer(props: {
     channels: Channel[];
     presets: ChannelPreset[];
     busy: boolean;
+    error?: string;
     reportOf(c: Channel): ProbeReport | null;
     onReport?(channelId: string, report: ProbeReport): void;
     onUpdate(patch: Partial<Draft>): void;
@@ -43,7 +44,7 @@ export default function ChannelDrawer(props: {
     const [testingModel, setTestingModel] = createSignal<string | null>(null);
     const ep = () => t.settings.channels;
 
-    // 仅在抽屉从关闭→打开沿重置分节与获取弹窗态（草稿字段更新不重置当前分节）
+    // 打开沿重置分节与获取弹窗态；关闭沿清理 fetchSt/testingModel，防止下次进入残留旧状态
     let wasOpen = false;
     createEffect(() => {
         const isOpen = props.draft !== null;
@@ -51,9 +52,18 @@ export default function ChannelDrawer(props: {
             setSec("basic");
             setFetchSt(null);
             setTestingModel(null);
+        } else if (!isOpen && wasOpen) {
+            setFetchSt(null);
+            setTestingModel(null);
         }
         wasOpen = isOpen;
     });
+
+    const handleClose = () => {
+        if (props.busy || fetchSt() !== null) return;
+        setFetchSt(null);
+        props.onClose();
+    };
 
     const presetOf = (id: string) => props.presets.find((p) => p.id === id);
 
@@ -220,7 +230,7 @@ export default function ChannelDrawer(props: {
         <>
             <Dialog
                 open={props.draft !== null}
-                onClose={props.onClose}
+                onClose={handleClose}
                 busy={props.busy || fetchSt() !== null}
                 variant="drawer"
                 ariaLabel={props.draft?.id ? ep().editTitle : ep().addTitle}
@@ -236,8 +246,8 @@ export default function ChannelDrawer(props: {
                                     type="button"
                                     class="ch-x"
                                     aria-label={ep().close}
-                                    disabled={props.busy}
-                                    onClick={() => props.onClose()}
+                                    disabled={props.busy || fetchSt() !== null}
+                                    onClick={handleClose}
                                 >
                                     ×
                                 </button>
@@ -527,6 +537,18 @@ export default function ChannelDrawer(props: {
                                     </Show>
                                 </div>
                             </div>
+                            <Show when={props.error}>
+                                <p
+                                    class="form-error"
+                                    style={{
+                                        padding: "0 20px",
+                                        margin: "8px 0 0",
+                                    }}
+                                    role="alert"
+                                >
+                                    {props.error}
+                                </p>
+                            </Show>
                             <footer class="ch-drawer-foot">
                                 <button
                                     type="button"
@@ -540,7 +562,7 @@ export default function ChannelDrawer(props: {
                                     type="button"
                                     class="btn-ghost"
                                     disabled={props.busy}
-                                    onClick={() => props.onClose()}
+                                    onClick={handleClose}
                                 >
                                     {ep().cancel}
                                 </button>

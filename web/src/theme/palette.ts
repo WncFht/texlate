@@ -238,7 +238,8 @@ export function applyPaletteChrome(el: HTMLElement): void {
     const vars = paletteChromeVars(th);
     if (!vars) {
         for (const name of CHROME_VAR_NAMES) el.style.removeProperty(name);
-        el.style.removeProperty("color-scheme");
+        // 显式落 inline colorScheme，避免懒加载 pdf_viewer.css 的 :root color-scheme: light dark 渗漏
+        el.style.colorScheme = cls;
     } else {
         for (const [name, value] of Object.entries(vars)) {
             if (name === "color-scheme") el.style.colorScheme = value;

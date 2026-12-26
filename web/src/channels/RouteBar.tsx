@@ -1,7 +1,7 @@
 // channels/RouteBar —— 渠道路由选择器 + 下一请求真实决议行。
 // 仅列出已启用渠道下的已启用模型（m.enabled）；停用/已删旧档走 disabled 合成项回显。
 
-import { For, Show } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
 import type { Channel, ChannelsView } from "../api/client";
 import { fmt, labelColon, t } from "../i18n";
 import { chipText, routeSelKnown, routeSelOf, routeSelPick } from "./model";
@@ -16,6 +16,15 @@ export default function RouteBar(props: {
     const ep = () => t.settings.channels;
     const selVal = () => routeSelOf(props.view.route);
     const known = () => routeSelKnown(props.view.route, props.channels);
+
+    // 渠道列表刷新导致 <optgroup>/<option> 重建后，显式回写 select DOM 值保持与 selVal() 一致
+    createEffect(() => {
+        void props.channels;
+        const v = selVal();
+        queueMicrotask(() => {
+            if (routeSelEl) routeSelEl.value = v;
+        });
+    });
 
     const synthLabel = () => {
         const r = props.view.route;
