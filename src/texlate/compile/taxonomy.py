@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 __all__ = [
+    "DIRTY_FIRST_CATEGORIES",
     "FILEMAP_OVERRIDES",
     "TAXONOMY_HEAD",
     "TAXONOMY_TAIL",
@@ -37,6 +38,32 @@ __all__ = [
     "is_runaway_output",
     "logfix_bucket_rx",
 ]
+
+#: 首错即判脏（``judge.py`` 与 ``fixloop.py`` 共享唯一事实源）。
+DIRTY_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset(
+    {
+        "emergency",
+        "early_eof",
+        "fatal",
+        "missing_file",
+        "missing_tfm",
+        "missing_pfb",
+        "missing_graphic",
+        "fontspec_missing",
+        "undefined_cs",
+        "ps_image",
+        "latex209",
+        "driver_fatal",
+        "pkg_engine",
+        "invalid_char",
+        "aux_scan_eof",
+        "runaway_scan",
+        "option_clash",
+        "minted_froz",
+        "babel_opt",
+        "timeout",
+    }
+)
 
 
 # ================================================================ payload_scan 提取器

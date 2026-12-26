@@ -90,19 +90,25 @@ def hjfy_unicode_pkg_fallback(
 def hjfy_missing_glyph_fallback(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
-    """G3: 非 CJK Unicode 缺字红线或 ``not set up for use with LaTeX`` → 切 ``xelatex``。"""
+    """G3: 净增缺字红线（含字体槽已装载下的 CJK 缺字）或 ``not set up for use with LaTeX`` → 切 ``xelatex``。"""
     _ = payload
     if eng.family != "pdftex":
         return _NOT_APPLIED
     pl: ParsedLog | None = ctx.last_log
     if pl is not None:
         w = pl.warnings
-        if w.misschar_gate > 0 and w.cjk_missing == 0:
-            return FixActionResult(
-                applied=True,
-                fallback_engine="xelatex",
-                detail=f"misschar_gate={w.misschar_gate}",
+        net_missing = max(0, w.misschar_gate - max(0, ctx.baseline_missing_chars))
+        if net_missing > 0:
+            resolve_fonts = getattr(eng, "resolve_cjk_fonts", None)
+            fonts_loaded = (
+                True if not callable(resolve_fonts) else bool(resolve_fonts())
             )
+            if w.cjk_missing == 0 or fonts_loaded:
+                return FixActionResult(
+                    applied=True,
+                    fallback_engine="xelatex",
+                    detail=f"misschar_gate={w.misschar_gate}(net={net_missing},cjk={w.cjk_missing})",
+                )
     if _LATEX_UNICODE_ERR_RX.search(ctx.err_head + "\n" + ctx.err_ctx):
         return FixActionResult(
             applied=True,

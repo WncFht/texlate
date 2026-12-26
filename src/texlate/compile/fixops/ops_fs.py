@@ -117,11 +117,14 @@ def fileset_relocate(
     return _NOT_APPLIED
 
 
+_PGF_OR_TIKZ_LIB_RX: Final = re.compile(r"(?:tikz|pgf)\s+library", re.IGNORECASE)
+
+
 def tikz_library_install(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
     """``did not find the tikz library 'X'`` → 安装 ``tikzlibraryX.code.tex``。"""
-    if not payload or "tikz library" not in ctx.err_head + ctx.err_ctx:
+    if not payload or "tikz library" not in (ctx.err_head + ctx.err_ctx).lower():
         return _NOT_APPLIED
     return install_via_engine(ctx, eng, (f"tikzlibrary{payload}.code.tex",))
 
@@ -129,8 +132,8 @@ def tikz_library_install(
 def pgf_library_install(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
-    """Tikz 库缺失时兜底安装同名 ``pgflibraryX.code.tex``。"""
-    if not payload or "tikz library" not in ctx.err_head + ctx.err_ctx:
+    """TikZ/PGF 库缺失时安装 ``pgflibraryX.code.tex``。"""
+    if not payload or not _PGF_OR_TIKZ_LIB_RX.search(ctx.err_head + ctx.err_ctx):
         return _NOT_APPLIED
     return install_via_engine(ctx, eng, (f"pgflibrary{payload}.code.tex",))
 

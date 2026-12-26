@@ -14,6 +14,9 @@ import posixpath
 import re
 from typing import TYPE_CHECKING
 
+from texlate.compile.mainfile import find_main_tex
+from texlate.core.texscan import mask_tex
+
 if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
@@ -37,7 +40,7 @@ def _dfs_flat(texs: dict[str, Path], root: str) -> list[str]:
         # \input{sec} 无后缀；目标对根相对，少数对含入文件目录相对
         tgt = tgt.strip().replace("\\", "/")
         base_dir = posixpath.dirname(base)
-        for t in (tgt, f"{tgt}.tex"):
+        for t in (tgt, f"{tgt}.tex", f"{tgt}.ltx"):
             for c_ in (t, posixpath.normpath(f"{base_dir}/{t}")):
                 if c_ in texs:
                     return c_
@@ -48,13 +51,35 @@ def _dfs_flat(texs: dict[str, Path], root: str) -> list[str]:
             return
         seen.add(rel)
         flat.append(rel)
-        for m in _INPUT_RX.finditer(_read_tex(texs[rel])):
+        # 经 mask_tex 屏蔽注释与 verbatim，避免被 %\input 误导顺序
+        masked = mask_tex(_read_tex(texs[rel]))
+        for m in _INPUT_RX.finditer(masked):
             r = resolve(m.group(1), rel)
             if r is not None:
                 dfs(r)
 
     dfs(root)
     return flat
+
+
+def _find_doc_root(root_dir: Path, texs: dict[str, Path]) -> str | None:
+    """在源码目录内定位主文档相对路径（优先 ``find_main_tex``，缺失时退回遮蔽视图扫描）。"""
+    main_path = find_main_tex(root_dir)
+    if main_path is not None:
+        try:
+            rel = main_path.relative_to(root_dir).as_posix()
+        except ValueError:
+            rel = None
+        if rel in texs:
+            return rel
+    return next(
+        (
+            rel
+            for rel, p in sorted(texs.items())
+            if "\\documentclass" in mask_tex(_read_tex(p))
+        ),
+        None,
+    )
 
 
 def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
@@ -64,8 +89,8 @@ def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
     experiments/introduction 的字典序 ≠ PDF 阅读序，pass-A 光标与
     pass-B ``s < seq`` 夹逼全建立在线性假设上，乱序即级联塌方（实测
     2/85 覆盖）。这里从 ``base/``（缺则 ``zh/``）源码树重建真序：
-    ``\documentclass`` 根起 DFS 展平 ``\input/\include``，文件序 ×
-    文件内 seq 序合成全局 rank。无根 → 文件按 min-seq 兜底排。
+    经 ``find_main_tex`` 定位主文档根并 DFS 展平 ``\input/\include``，
+    文件序 × 文件内 seq 序合成全局 rank。无根 → 文件按 min-seq 兜底排。
     """
     by_file: dict[str, list[int]] = {}
     for c in chunks:
@@ -78,19 +103,15 @@ def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
         seqs.sort()
 
     flat: list[str] = []
-    candidates = [task_dir / "base", task_dir / "zh", task_dir]
-    for root_dir in candidates:
+    for root_dir in (task_dir / "base", task_dir / "zh", task_dir):
         if not root_dir.is_dir():
             continue
         texs = {
             p.relative_to(root_dir).as_posix(): p
             for p in root_dir.rglob("*")
-            if p.suffix.lower() == ".tex"
+            if p.suffix.lower() in {".tex", ".ltx"}
         }
-        doc_root = next(
-            (rel for rel, p in texs.items() if "\\documentclass" in _read_tex(p)),
-            None,
-        )
+        doc_root = _find_doc_root(root_dir, texs) if texs else None
         if doc_root is not None:
             flat = _dfs_flat(texs, doc_root)
             break

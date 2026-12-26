@@ -38,6 +38,7 @@ from texlate.compile.align.stream import (
     _tex_strip,
 )
 from texlate.core.fs import atomic_json
+from texlate.core.text import is_cjk_cp
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -95,7 +96,7 @@ def _nd_unmatchable(nd: str, *, starved: bool) -> bool:
     """CJK 重针在错码点饥荒流上必死——剔出免拖垮夹逼界（半译混合档）。"""
     if not starved:
         return False
-    return sum(1 for ch in nd if "一" <= ch <= "鿿") > max(4, len(nd) // 2)
+    return sum(1 for ch in nd if is_cjk_cp(ord(ch))) > max(4, len(nd) // 2)
 
 
 def _pos_at(
@@ -246,7 +247,10 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
         pool = [o for o in anchored if round(o["fraction"], 2) not in replay]
         pools[seq] = pool
         nd = nd_map.get(seq) or ""
-        if nd and not dead:
+        if len(pool) == 1 and (pool[0].get("chars") or 0) >= _ORPHAN_CHARS:
+            # 唯一非 replay 且非孤儿的 TeX BDC 锚点直接可信（数学密集块免受文本覆盖稀释误杀）
+            good = pool
+        elif nd and not dead:
             good = []
             for o in pool:
                 m = _norm_chars(o["text"])
@@ -371,11 +375,11 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
     # zh 乱码降级判定提前（snap/匹配共用短路）：textLayer 无 ToUnicode
     # 时 CJK 全错码点，文本匹配是死路。密度阈而非 any()——错码点面也
     # 会零星撞上 CJK 区（85234 字符混 156 个 CJK 照样全废实证）
-    zh_cjk = sum(1 for ch in zh_stream if "一" <= ch <= "鿿")
+    zh_cjk = sum(1 for ch in zh_stream if is_cjk_cp(ord(ch)))
     zh_starved = zh_cjk < max(100, len(zh_stream) // 20)
     # 按待匹配段自身的 CJK 占比判断译文流是否失效，避免未翻译英文任务被误判导致锚点大幅漂移
     zh_nd_len = sum(len(nd) for _s, nd in zh_needles)
-    zh_nd_cjk = sum(1 for _s, nd in zh_needles for ch in nd if "一" <= ch <= "鿿")
+    zh_nd_cjk = sum(1 for _s, nd in zh_needles for ch in nd if is_cjk_cp(ord(ch)))
     zh_dead = zh_starved and zh_nd_cjk > max(100, zh_nd_len // 4)
 
     # zh/en 标记共走 ``_mark_trusted``：cov 校验 + 孤儿 snap——救回的

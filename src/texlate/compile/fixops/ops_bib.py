@@ -19,7 +19,7 @@ from texlate.compile.fixops.ops_fs import (
     _res,
 )
 from texlate.compile.prepare import iter_project_files
-from texlate.core.sandbox import find_tool
+from texlate.core.sandbox import child_env, find_tool
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -57,8 +57,20 @@ def _run_biber_all(ctx: FixContext) -> FixActionResult:
         return _NOT_APPLIED
     done: list[str] = []
     for bcf in sorted(iter_project_files(ctx.wdir, {".bcf"})):
-        stem = bcf.relative_to(ctx.wdir).with_suffix("").as_posix()
-        rc, _out, to = run_tool_in_wdir(ctx, ["biber", stem], timeout=60.0)
+        bcf_dir = bcf.parent
+        base_env = child_env()
+        extra_env = {
+            key: f"{ctx.wdir}:{bcf_dir}:{base_env.get(key, '')}"
+            for key in ("BIBINPUTS", "BSTINPUTS")
+        }
+        rc, _out, to = run_tool_in_wdir(
+            ctx,
+            ["biber", bcf.stem],
+            timeout=60.0,
+            cwd=bcf_dir,
+            sandbox=True,
+            extra_env=extra_env,
+        )
         if rc == 0 and not to:
             done.append(bcf.name)
     return _res(bool(done), f"biber regenerated: {', '.join(done)}", needs_pass=True)

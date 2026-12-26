@@ -1,6 +1,6 @@
 r"""编译修复循环规则注册表（``compile/fixops/loop.py``）。
 
-聚合 40 条按 ``(category, payload)`` 与 ``order`` 派发的修复规则，具体算子实现按领域拆分在：
+聚合 41 条按 ``(category, payload)`` 与 ``order`` 派发的修复规则，具体算子实现按领域拆分在：
 ``ops_fs``（文件发现/宏包安装/编码与中间件）、``ops_graphics``（图形资源）、
 ``ops_pkg``（宏包冲突与常见语法）、``ops_bib``（书目与支持文件）与 ``ops_layout``（版面溢出）。
 """
@@ -57,6 +57,7 @@ from texlate.compile.fixops.ops_pkg import (
     option_clash_merge,
     option_clash_passopts,
     para_longize,
+    soul_cjk_shim,
 )
 from texlate.compile.fixops.shims import legacy_journal_shim
 from texlate.compile.fixops.types import FixActionResult, FixContext, FixRule
@@ -192,6 +193,7 @@ LOOP_RULES: Final[tuple[FixRule, ...]] = tuple(
                 payload=True,
             ),
             _rule("para_longize", 194.0, ("syntax",), para_longize),
+            _rule("soul_cjk_shim", 198.0, ("soul_err",), soul_cjk_shim),
             _rule(
                 "big_fullwidth_delim_fix", 199.76, ("syntax",), big_fullwidth_delim_fix
             ),

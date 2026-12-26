@@ -2,11 +2,6 @@ r"""LaTeX 2.09 ``\documentstyle`` → LaTeX2e ``\documentclass`` 受限升级器
 
 from __future__ import annotations
 
-import re
-import shutil
-import subprocess
-from typing import Final, NamedTuple
-
 from texlate.compile.latex209.main import (
     DOCSTYLE_DECL_RX,
     DOCSTYLE_RX,
@@ -104,8 +99,6 @@ __all__ = [
     "_TEXTARG_CS_209",
     "_TEXTARG_CS_RE",
     "_TOPSKIP_ASSIGN_RE",
-    "Final",
-    "NamedTuple",
     "_ClassSpec",
     "_cite_call_end",
     "_cite_mbox_edits",
@@ -129,9 +122,6 @@ __all__ = [
     "decode_tex",
     "group_end",
     "iter_depth0",
-    "re",
-    "shutil",
-    "subprocess",
     "upgrade_209",
     "visible_tex",
     "wrap_math_cites",

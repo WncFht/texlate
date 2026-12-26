@@ -5,7 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.cases import CaseSink
-from texlate.compile.engine.base import CompRes, Engine, driver_fatal_of
+from texlate.compile.engine.base import (
+    _RERUN_HINT_RX,
+    CompRes,
+    Engine,
+    driver_fatal_of,
+)
 from texlate.compile.fixops import (
     GATE_RULES,
     LOOP_RULES,
@@ -18,6 +23,7 @@ from texlate.compile.fixops import (
 )
 from texlate.compile.mainfile import find_main_tex
 from texlate.compile.taxonomy import (
+    DIRTY_FIRST_CATEGORIES,
     classify_parsed_log,
     err_candidates,
 )
@@ -39,26 +45,6 @@ __all__ = [
     "run_fixloop",
 ]
 
-DIRTY_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset(
-    {
-        "emergency",
-        "early_eof",
-        "fatal",
-        "missing_file",
-        "missing_tfm",
-        "missing_graphic",
-        "ps_image",
-        "driver_fatal",
-        "pkg_engine",
-        "invalid_char",
-        "aux_scan_eof",
-        "runaway_scan",
-        "option_clash",
-        "minted_froz",
-        "babel_opt",
-        "timeout",
-    }
-)
 _CONV_WARN_CATS: Final[frozenset[str]] = frozenset(
     {
         "warn_utf8",
@@ -363,6 +349,16 @@ def _finalize_tail(  # noqa: PLR0913 -- 尾段抢救与回滚上下文
     return outcome
 
 
+def _needs_final_pass(rnd: int, res: CompRes, pl: ParsedLog) -> bool:
+    """首轮零错且无 rerun / 未定义引用 / 书目补跑提示时，跳过冗余终编趟。"""
+    if rnd != 1 or pl.n_errors != 0 or res.bib_ran:
+        return True
+    if "undef_ref_warn" in pl.warnings.rules_hits:
+        return True
+    hay = (pl.raw_text or res.log_text or "") + "\n" + (res.stdout_tail or "")
+    return _RERUN_HINT_RX.search(hay) is not None
+
+
 def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状态机
     wdir: Path,
     eng: Engine,
@@ -373,6 +369,7 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     max_rounds: int = 8,
     clean_err_max: int = 3,
     compile_timeout: float = 120.0,
+    baseline_missing_chars: int = 0,
     llm_hook: LlmHook | None = None,
     case_sink: CaseSink | None = None,
     should_cancel: Callable[[], bool] | None = None,
@@ -381,7 +378,7 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     corpus_id: str | None = None,
     cond: str | None = None,
 ) -> FixOutcome:
-    """运行纯 Python 编译修复循环（3 Gate + 4 Precheck + 38 Loop 规则）。"""
+    """运行纯 Python 编译修复循环（3 Gate + 4 Precheck + 41 Loop 规则）。"""
     _ = expect_cjk
     proj_id = corpus_id or project
     rel = _resolve_main_rel(wdir, main_rel)
@@ -397,6 +394,7 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
         engine_name=getattr(eng, "name", eng.family),
         engine_family=eng.family,
         src_dir=src_dir,
+        baseline_missing_chars=baseline_missing_chars,
         llm_hook=llm_hook,
     )
     floor_bytes, floor_size = _snapshot_floor(wdir, rel)
@@ -464,11 +462,12 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
             return out
 
         if _is_converged(res, pl, cat, clean_err_max):
-            # 自适应终编收敛趟（解齐交叉引用与书目）
-            ctx.needs_pass = True
-            last_res, last_pl = _compile_round(
-                wdir, eng, ctx, timeout=compile_timeout, should_cancel=should_cancel
-            )
+            if _needs_final_pass(rnd, res, pl):
+                # 自适应终编收敛趟（解齐交叉引用与书目）
+                ctx.needs_pass = True
+                last_res, last_pl = _compile_round(
+                    wdir, eng, ctx, timeout=compile_timeout, should_cancel=should_cancel
+                )
             last_verdict = "clean" if last_pl.n_errors == 0 else "acceptable_pdf"
             break
 
