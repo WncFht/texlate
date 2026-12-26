@@ -261,3 +261,76 @@ async def test_stage3_shared_helpers(tmp_path: Path) -> None:
     )
     assert all(ci.chunk_id != first_cid for ci in inputs)
     assert len(inputs) == len(parsed.chunk_rows) - 1
+
+
+@pytest.mark.asyncio
+async def test_translate_persists_prefix_then_retranslate_reuses_exact_prefix(
+    tmp_path: Path,
+) -> None:
+    """E2E：``run_tex_pipeline`` 持久化 ``prefix.json`` → ``retranslate_chunk`` 精确复用同前缀。"""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "main.tex").write_text(
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "\\begin{abstract}\n"
+        "We study the Transformer model for scientific machine translation tasks.\n"
+        "\\end{abstract}\n"
+        "The Transformer architecture achieves state-of-the-art results across benchmarks.\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    work_dir = tmp_path / "work"
+    gloss = Glossary(
+        {"transformer": TermEntry(en="Transformer", zh="变换器", source="user")}
+    )
+    cfg = RunConfig(
+        work_dir=work_dir,
+        engine="hjfy-pdflatex",
+        compile_en=False,
+        fixloop_on=False,
+        logfix_on=False,
+        glossary=gloss,
+        engine_factory=RecordingEngine,
+    )
+    run_res = await run_tex_pipeline(src_dir, cfg)
+    assert run_res.status in ("clean", "partial")
+
+    prefix_path = work_dir / "export-state" / PROMPT_PREFIX_FILE
+    persisted = load_prompt_prefix(prefix_path)
+    assert isinstance(persisted, PaperPromptPrefix)
+    assert persisted.doc_glossary == {"Transformer": "变换器"}
+    assert "Transformer model" in persisted.paper_ctx
+    assert persisted.prompt_domain == "latex"
+    assert persisted.cache_key.startswith("texlate:")
+
+    base_dir = work_dir / "base"
+    parsed = parse_base(base_dir, run_res.main_rel)
+    assert parsed.chunk_rows
+    translations: dict[str, str] = {}
+    for r in parsed.chunk_rows:
+        r["status"] = "ok"
+        r["translation"] = "初始中文译文。"
+        translations[str(r["chunk_id"])] = "初始中文译文。"
+
+    tr = _RecordingTranslator()
+    ret_res = await retranslate_chunk(
+        work_dir=work_dir,
+        base_dir=base_dir,
+        main_rel=run_res.main_rel,
+        target_seq=0,
+        chunk_rows=parsed.chunk_rows,
+        translations=translations,
+        published_rev=run_res.rev or 1,
+        engine_name="hjfy-pdflatex",
+        translator=tr,  # type: ignore[arg-type]
+        config=cfg,
+        prior_had_zh_pdf=False,
+    )
+    assert ret_res.ok
+    assert ret_res.published
+    assert tr.calls
+    assert tr.calls[0]["system"] == persisted.system
+    assert tr.calls[0]["prompt_cache_key"] == persisted.cache_key
+    reloaded = load_prompt_prefix(prefix_path)
+    assert reloaded == persisted

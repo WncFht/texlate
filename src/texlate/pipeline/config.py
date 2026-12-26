@@ -478,75 +478,28 @@ def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
 
 def save_prompt_prefix(path: Path, prefix: PaperPromptPrefix) -> None:
     """将冻结的 ``PaperPromptPrefix`` 原子持久化至 ``export-state/prefix.json``。"""
-    to_dict = getattr(prefix, "to_dict", None)
-    if callable(to_dict):
-        data = to_dict()
-    else:
-        data = {
-            "src_lang": prefix.src_lang,
-            "tgt_lang": prefix.tgt_lang,
-            "doc_glossary": dict(prefix.doc_glossary),
-            "paper_ctx": prefix.paper_ctx,
-            "ph_manifest": prefix.ph_manifest,
-            "system": prefix.system,
-            "cache_key": prefix.cache_key,
-            "prompt_domain": str(getattr(prefix, "prompt_domain", "latex")),
-        }
-    atomic_json(path, data)
-
-
-def _parse_prompt_prefix(raw: dict[str, Any]) -> PaperPromptPrefix | None:
-    """将已反序列化的字典还原为 ``PaperPromptPrefix``，字段非法时返回 ``None``。"""
-    from texlate.xlat.prompts import PaperPromptPrefix  # noqa: PLC0415
-
-    from_dict = getattr(PaperPromptPrefix, "from_dict", None)
-    if callable(from_dict):
-        try:
-            loaded = from_dict(raw)
-        except (KeyError, TypeError, ValueError):
-            return None
-        return loaded if isinstance(loaded, PaperPromptPrefix) else None
-    system = raw.get("system")
-    cache_key = raw.get("cache_key")
-    src_lang = raw.get("src_lang")
-    tgt_lang = raw.get("tgt_lang")
-    if not (
-        isinstance(system, str)
-        and system
-        and isinstance(cache_key, str)
-        and cache_key
-        and isinstance(src_lang, str)
-        and isinstance(tgt_lang, str)
-    ):
-        return None
-    raw_gloss = raw.get("doc_glossary")
-    doc_glossary = (
-        {str(k): str(v) for k, v in raw_gloss.items()}
-        if isinstance(raw_gloss, dict)
-        else {}
-    )
-    paper_ctx = raw.get("paper_ctx")
-    ph_manifest = raw.get("ph_manifest")
-    return PaperPromptPrefix(
-        system=system,
-        cache_key=cache_key,
-        src_lang=src_lang,
-        tgt_lang=tgt_lang,
-        doc_glossary=doc_glossary,
-        paper_ctx=paper_ctx if isinstance(paper_ctx, str) else "",
-        ph_manifest=ph_manifest if isinstance(ph_manifest, str) else "",
-    )
+    atomic_json(path, prefix.to_dict())
 
 
 def load_prompt_prefix(path: Path) -> PaperPromptPrefix | None:
     """从磁盘加载已持久化的 ``PaperPromptPrefix``；文件缺失或损坏时返回 ``None``。"""
+    from texlate.xlat.prompts import PaperPromptPrefix  # noqa: PLC0415
+
     if not safe_is_file(path):
         return None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return _parse_prompt_prefix(raw) if isinstance(raw, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    try:
+        loaded = PaperPromptPrefix.from_dict(raw)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not loaded.system or not loaded.cache_key:
+        return None
+    return loaded
 
 
 def materialize_prompt_prefix(
