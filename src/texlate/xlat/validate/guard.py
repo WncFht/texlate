@@ -1,4 +1,4 @@
-r"""validate.rules.guard — 交付守卫规则域叶 (validate.rules 域缝叶)。
+r"""``xlat.validate.guard`` — 交付守卫校验规则。
 
 两族交付面守卫：``_check_protocol_echo`` 协议字面回显（corrector
 三段式节标/rules 反馈消息/``slot_validation_failures``/``[compile_error]``
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 _ECHO_SIGS: Final = (
     "占位符缺失:",  # _pair_placeholder_typos (half-width)
     "占位符缺失：",  # _pair_placeholder_typos
-    "占位符疑似拼错",  # _pair_placeholder_typos lev 配对臂
+    "占位符疑似拼错",  # _pair_placeholder_typos lev 配对分支
     "多余/未识别占位符:",  # _check_placeholder (half-width)
     "多余/未识别占位符：",  # _check_placeholder
     "结构占位符",  # _check_ph_anchor "脱离行首位置"
@@ -70,7 +70,7 @@ def _check_comment_eof(ctx: _Ctx) -> None:
 
     ``[[COMMENT_n]]``/字面 ``%`` 到 zh EOF 无 ``\n``：splice 接缝把 chunk 后
     字面首行吞进注释——``\caption{`` 的 ``}`` 落进 ``%`` 行 → ``\@xdblarg``
-    runaway（1109.5754/0905.1718/1306.5799/2003.10917：corrector 臂丢尾
+    runaway（1109.5754/0905.1718/1306.5799/2003.10917：corrector 分支丢尾
     ``\n``，``bare_token_audit`` 对未编码 src 的 ``[[SL]]`` 基线恒 0 看不见）。
     src 尾段同形豁免——源 chunk 以未终结注释收尾时后随字面本就以该注释的
     ``\n`` 终结符起头，zh 同形即忠实复现。

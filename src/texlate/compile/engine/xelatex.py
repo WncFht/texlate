@@ -1,4 +1,4 @@
-r"""精简兜底引擎 ``XelatexEngine``（Clean-Slate ``compile/engine/xelatex.py``）。
+r"""精简兜底引擎 ``XelatexEngine``（``compile/engine/xelatex.py``）。
 
 承接 ``fontspec``/``unicode-math``/``xeCJK`` 原生 Unicode 稿与 ``hjfy-pdflatex``
 缺字/崩溃快速回退。彻底剥离旧 20k XeTeX 补丁海（无 ``cjkmap``/``latin.py``/

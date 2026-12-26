@@ -1,7 +1,4 @@
-"""Unified L2 ``pipeline.html`` — arXiv HTML DOM translation and emission pipeline.
-
-Absorbs legacy ``server/worker/html.py`` cleanly into L2 (zero server dependencies).
-"""
+"""L2 arXiv HTML DOM 翻译与产物输出管线（``pipeline/html.py``）。"""
 
 from __future__ import annotations
 
@@ -81,13 +78,13 @@ def _attached_to(soup: BeautifulSoup, el: Tag) -> bool:
 
 
 def resolved_html_version(html: str, base: str) -> int | None:
-    """Best-effort extract ``vN`` from canonical/self links inside arXiv HTML."""
+    """尽可能从 arXiv HTML 的 canonical/self 链接中提取 ``vN`` 版本号。"""
     m = re.search(rf"arxiv\.org/(?:abs|html)/{re.escape(base)}v(\d+)", html)
     return int(m.group(1)) if m else None
 
 
 def sanitize_dom(soup: BeautifulSoup, base_url: str) -> None:
-    """Strip active tags/handlers/dangerous URLs and absolutize relative URLs."""
+    """移除脚本/危险事件属性与不安全 URL，并将相对 URL 转为绝对路径。"""
     for tag in soup.find_all(list(_DROP_TAGS)):
         tag.decompose()
     for el in soup.find_all():
@@ -109,7 +106,7 @@ def sanitize_dom(soup: BeautifulSoup, base_url: str) -> None:
 
 @dataclass(slots=True)
 class HtmlFetchResult:
-    """Fetched arXiv HTML payload and parsed ``HtmlDoc``."""
+    """拉取到的 arXiv HTML 原文及解析后的 ``HtmlDoc``。"""
 
     base_id: str
     version: int | None
@@ -120,7 +117,7 @@ class HtmlFetchResult:
 def fetch_arxiv_html_doc(
     arxiv_id: str, *, fetcher: Fetcher | None = None
 ) -> HtmlFetchResult:
-    """Fetch arXiv HTML and parse into ``HtmlDoc``."""
+    """拉取 arXiv HTML 并解析为 ``HtmlDoc``。"""
     try:
         base, pin = req_base_ver(arxiv_id)
     except ValueError as e:
@@ -140,7 +137,7 @@ def fetch_arxiv_html_doc(
 
 
 def html_chunk_rows(doc: HtmlDoc) -> list[dict[str, Any]]:
-    """Convert ``HtmlDoc`` into store-compatible chunk rows."""
+    """将 ``HtmlDoc`` 转为与存储层兼容的分块行列表。"""
     ordinal = {b.key: i for i, b in enumerate(doc.blocks)}
     rows: list[dict[str, Any]] = []
     for ci in doc_chunks(doc):
@@ -160,7 +157,7 @@ def html_chunk_rows(doc: HtmlDoc) -> list[dict[str, Any]]:
 
 
 def html_ph_frag_map(doc: HtmlDoc) -> dict[str, dict[str, str]]:
-    """Map ``block.key -> ph_fragments`` for placeholder recovery."""
+    """构建 ``block.key -> ph_fragments`` 映射，供占位符恢复使用。"""
     return {b.key: dict(b.ph) for b in doc.blocks if b.ph}
 
 
@@ -178,7 +175,7 @@ def emit_html_artifacts(  # noqa: PLR0913
     should_cancel: Callable[[], bool] | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> dict[str, Path]:
-    """Serialize sanitized ``en.html``, translated ``zh.html``, and ``dual.json`` into ``out_dir``."""
+    """在 ``out_dir`` 中写出净化后的 ``en.html``、回填译文的 ``zh.html`` 与 ``dual.json``。"""
     cb = callbacks or PipelineCallbacks()
     out_dir.mkdir(parents=True, exist_ok=True)
     html = src_html_path.read_text(encoding="utf-8")

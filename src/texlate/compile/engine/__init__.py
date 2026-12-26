@@ -1,4 +1,4 @@
-"""Clean-Slate 编译引擎内核出口（静态导出，零 PEP 562 门面）。"""
+"""编译引擎内核出口（静态导出）。"""
 
 from __future__ import annotations
 

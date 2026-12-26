@@ -1,4 +1,4 @@
-r"""``latex.reconstruct.core`` — pieces splice + 占位符 DAG 递归展开（``reconstruct`` god-file 机械拆分叶）。
+r"""``latex.reconstruct.core`` — pieces splice + 占位符 DAG 递归展开。
 
 ``_Expander``：``trans_map → ph_map → chunks[idx].content → 字面``
 优先级展开器，memo + ``active`` 环检内建；注锚开启时停用 memo

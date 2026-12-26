@@ -1,4 +1,4 @@
-r"""精简机位实参复原（Clean-Slate ``compile/fixops/slotrev``）。"""
+r"""精简机位实参复原（``compile/fixops/slotrev``）。"""
 
 from __future__ import annotations
 
@@ -46,7 +46,9 @@ def _edits_for_kind(
     if len(uniq) != 1:
         return []
     only = next(iter(uniq))
-    return [(zs, ze, only) for zs, ze, zval in z_hits if CJK_RX.search(zval) is not None]
+    return [
+        (zs, ze, only) for zs, ze, zval in z_hits if CJK_RX.search(zval) is not None
+    ]
 
 
 def revert_file_slots(src: str, zh: str) -> tuple[str, int]:

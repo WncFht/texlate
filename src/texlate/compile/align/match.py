@@ -359,7 +359,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
     会把夹逼界算反（乱序塌方实证 2/85）。缺省落 seq 序旧行为。
 
     先验带的存在理由：局部窗口无法识别「贴脸的误锚」——seq174 在
-    cursor 后 200 字符处以 cov 0.55+ 命中相似文本，把补缺上界钉死在
+    cursor 后 200 字符处以 cov 0.55+ 命中相似文本，把补缺上界固定在
     57k、78k+ 的补充材料 TOC 全灭（实证）。zh marks 是序真值，按
     流长比例映射到本侧后 est±20% 足以排掉 40k 级错位。
     """
@@ -379,9 +379,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
 
     hit: dict[int, tuple[int, int]] = {}  # seq → (pos, end)
     miss: list[tuple[int, str]] = []
-    # 补缺重试的 est 用序位比例而非裸 key 比——``_doc_order`` 的
-    # r*big+j 编码下 key/max_key 对早文件 seq 恒≈0，重试窗钉死文首
-    # （t_e300 seq72 真位 33557 窗外 MISS 实证）
+    # 补缺重试的估计位置使用序位比例而非裸 key 比例，避免早期文件 seq 的窗口被锁定在文首
     sorted_keys = sorted(order.values()) if order else []
     if lo_known:
         # 有已知锚才够格全走夹逼；空锚（marks=0 的任务）走 pass-A
@@ -463,9 +461,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
             lo, hi = mid - pad, mid + pad
         p, cov, e = _match_bounded(nd, stream, gidx, lo, max(hi, lo + 200))
         if not (p >= 0 and cov >= _min_cov(len(nd))) and order:
-            # 夹逼窗全斥——邻锚是假锚或整段浮动体重排（实证：单一假锚
-            # 把整文件区钉死在窗外，114 针全真位 cov≈1 全灭）。退到
-            # rank 序位比例估计带 est±band 再试一次
+            # 夹逼窗口全部落空时（如假锚或整段浮动体重排），退回序位比例估计带 est±band 再试一次
             est = int(
                 bisect.bisect_left(sorted_keys, key(seq))
                 / max(1, len(sorted_keys))
@@ -478,11 +474,8 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
             # 它要当后续缺口的夹逼下界——截到 p+3ln 防界膨胀塌窗
             hit[seq] = (p, min(e, p + 3 * len(nd)))
 
-    # pass-C 全局兜底：段级转置/漂移让所有窗口假设同时失效时（dual 旧
-    # 分段编号 vs 渲染序——t_e300 整段 19 针灭实证），对仍未中的针做
-    # 全流扫描。短针只收 verbatim 命中，长针收 cov 达阈候选；多候选
-    # 取离已命中邻位夹逼中点最近者消歧。阈值抬到 0.9——无窗先验下
-    # 弱 fuzzy 命中宁缺勿滥。
+    # pass-C 全局回退：当段级重排导致全部局部窗口失效时，对仍未命中的条目做
+    # 全流扫描。短串仅收精确命中，长串按高阈值 0.9 收候选，多候选取离邻锚中点最近者。
     still = [(seq, nd) for seq, nd in miss if seq not in hit]
     for seq, nd in sorted(still, key=lambda sn: key(sn[0])):
         ln = len(nd)

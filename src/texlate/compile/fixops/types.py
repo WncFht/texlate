@@ -1,4 +1,4 @@
-r"""强类型修复循环数据结构（Clean-Slate ``compile/fixops/types.py``）。"""
+r"""强类型修复循环数据结构（``compile/fixops/types.py``）。"""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ class LlmHook(Protocol):
 
 @dataclass(slots=True)
 class FixContext:
-    """扁平强类型修复上下文（零 ``__getattr__`` 门面）。"""
+    """扁平强类型修复上下文。"""
 
     wdir: Path
     main_rel: str

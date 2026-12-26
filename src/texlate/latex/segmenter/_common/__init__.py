@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 共享层——常量/helper/数据类（静态导出，无 PEP 562 门面）。"""
+r"""``latex/segmenter`` 共享层——常量/helper/数据类（静态导出）。"""
 
 from __future__ import annotations
 

@@ -1,9 +1,9 @@
-r"""compile.latex209.math — 数学域模态走查与两族受限转写叶 (compile.latex209 域缝叶)。
+r"""``compile.latex209.math`` — 数学域模态走查与两类受限转写。
 
 模态域判定单源：``$`` 系定界 + 数学环境体为数学域、``_TEXTARG_CS_209``
 命令实参为文本域，嵌套域按 ``_innermost`` 最内层判。两族转写：
 ``{\em/\it/\bf X}`` switch 组 → 数学字母命令、数学域裸 cite 族调用
-``\mbox{}`` 包裹；``wrap_math_cites`` 是 cite 臂的独立出口（fixloop
+``\mbox{}`` 包裹；``wrap_math_cites`` 是 cite 分支的独立出口（fixloop
 ``cite_in_math_mbox`` 规则复用同走查）。
 """
 
@@ -327,7 +327,7 @@ def _cite_mbox_edits(
 def wrap_math_cites(tex: str) -> tuple[str, int]:
     r"""数学域内裸 cite 族调用 ``\cite[..]{k}`` → ``\mbox{\cite[..]{k}}``；返回 ``(new_tex, n)``。
 
-    ``_fix_math_209`` cite 臂的独立出口——非 209 时代稿 (fixloop
+    ``_fix_math_209`` cite 分支的独立出口——非 209 时代稿 (fixloop
     ``cite_in_math_mbox`` 规则, invalid_in_math 标记) 复用同一模态域
     走查；机制/清单论证见 ``_MATH_CITE_CS_209`` 注。``visible_tex``
     遮盖面定位 + ``apply_edits`` 回填保行号。幂等——已裹调用居

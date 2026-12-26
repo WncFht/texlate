@@ -39,7 +39,7 @@ JSON_FENCE_RX: Final = re.compile(
 PH_RX: Final = re.compile(r"\[\[[A-Z_]+_\d+\]\]")
 
 #: 模糊占位符候选（zh 侧变体）：完整 ``[[..]]`` / 缺右括号 / 单层 ``[X_n]``
-#: / 全角 ``【..】``。各臂 lookahead 要求内部至少一枚 ASCII 字母——纯数字/
+#: / 全角 ``【..】``。各分支 lookahead 要求内部至少一枚 ASCII 字母——纯数字/
 #: 纯 CJK 的 ``【1】`` ``【图 1】`` ``[[图]]`` 是中文正文的自然全角括号用法，
 #: 非占位符变体。rules ``_check_placeholder`` 与 xlat ``placeholders.diff``
 #: 共用本口径（validate 不能 import xlat，单源落本模块）。

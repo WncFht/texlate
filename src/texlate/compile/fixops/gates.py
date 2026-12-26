@@ -1,4 +1,4 @@
-r"""3 条 ``hjfy-pdflatex -> xelatex`` 零重译快速退出 Gate（Clean-Slate ``compile/fixops/gates.py``）。"""
+r"""3 条 ``hjfy-pdflatex -> xelatex`` 零重译快速退出 Gate（``compile/fixops/gates.py``）。"""
 
 from __future__ import annotations
 

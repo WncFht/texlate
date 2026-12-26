@@ -127,7 +127,7 @@ def openai_body(
         body["reasoning_effort"] = options.reasoning_effort
     if stream:
         body["stream"] = True
-        # 末帧 usage 是流式唯一的记账来源——``chat`` 流式兜底臂靠它回填
+        # 末帧 usage 是流式唯一的记账来源——``chat`` 流式回退路径靠它回填
         # ``usage_sink``（不带此参的端点静默不返 usage 帧，兜底按零记账）
         body["stream_options"] = {"include_usage": True}
     if options.extra:

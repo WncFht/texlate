@@ -1,4 +1,4 @@
-"""Unified L2 orchestration layer (static exports, zero ``def __getattr__``)."""
+"""L2 统一业务编排层（静态导出）。"""
 
 from __future__ import annotations
 

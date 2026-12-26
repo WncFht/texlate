@@ -277,7 +277,7 @@ EOL_RX = re.compile("\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 def decode_newlines(text: str) -> str:
     r"""`[[SL]]`→`\n`、`[[PL]]`→`\n\n`、空白族 token→字面，随后还原被转义的字面 token。
 
-    先经 ``EOL_RX`` 归一裸行界符——单块阶梯臂（73ffa4c 前 1-member 组走
+    先经 ``EOL_RX`` 归一裸行界符——单块阶梯分支（73ffa4c 前 1-member 组走
     批解析自带 ``_EOL_RX``）曾漏此步，``\x0b`` 直落 export 被 sanitize
     抹平而非归一成 ``\n``（export 控制符契约钉）。
     """

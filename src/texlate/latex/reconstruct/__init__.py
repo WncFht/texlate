@@ -1,4 +1,4 @@
-r"""splice 重建 + DAG 递归展开 + validate（静态导出，无 PEP 562 门面）。"""
+r"""splice 重建 + DAG 递归展开 + validate（静态导出）。"""
 
 from __future__ import annotations
 

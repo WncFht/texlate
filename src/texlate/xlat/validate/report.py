@@ -1,4 +1,4 @@
-"""validate.rules.report — rules 校验 verdict 类型叶 (validate.rules 域缝叶)。
+"""``xlat.validate.report`` — 规则校验结果与告警数据结构。
 
 ``Severity``/``Issue``/``RulesReport``：一对 (src, zh) 校验发现的结构化
 verdict——``Issue`` 单条发现（``pos`` zh 侧字符偏移/``expected``/``found``

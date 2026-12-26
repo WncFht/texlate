@@ -1,8 +1,7 @@
-"""TeX revision materialization and artifact packaging helpers.
+"""TeX 修订版物化与产物打包辅助（``pipeline/_artifacts.py``）。
 
-Extracted from ``pipeline.tex``: splicing translated chunks into ``zh/``,
-compiling ``en.pdf`` from immutable ``base/``, packaging ``zh-src.zip``,
-generating ``dual.json``/``seqpos.json``, and fallback ``md.zip``.
+负责将译文拼接至 ``zh/``、基于不可变 ``base/`` 编译 ``en.pdf``、打包 ``zh-src.zip``、
+生成 ``dual.json``/``seqpos.json``，以及在无 PDF 时生成回退 ``md.zip``。
 """
 
 from __future__ import annotations
@@ -79,7 +78,7 @@ def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
 
 
 def ph_frag_map_for_scans(scans: Mapping[str, ScanResult]) -> dict[str, dict[str, str]]:
-    """Build ``chunk_db_id -> ph_fragments`` across parsed ``scans``."""
+    """为已解析的 ``scans`` 构建 ``chunk_db_id -> ph_fragments`` 映射。"""
     frag_of: dict[str, dict[str, str]] = {}
     for rel, res in scans.items():
         for c in res.chunks:
@@ -100,7 +99,7 @@ def splice_zh_tree(  # noqa: PLR0913
     seq_marks: bool = True,
     callbacks: PipelineCallbacks | None = None,
 ) -> tuple[int, int, dict[int, dict[int, tuple[int, int]]]]:
-    """Copy immutable ``base/`` -> ``zh_dir`` and splice translated chunks with engine anchors."""
+    """复制不可变 ``base/`` 至 ``zh_dir``，按引擎锚点风格将译文拼接回源码。"""
     cb = callbacks or PipelineCallbacks()
     _check_cancelled(cb)
     if zh_dir.exists():
@@ -148,7 +147,7 @@ def splice_zh_tree(  # noqa: PLR0913
     return n_files, leftover_ph, spans_by_fidx
 
 
-def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- explicit build paths
+def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路径
     base_dir: Path,
     en_work: Path,
     out_en_pdf: Path,
@@ -163,7 +162,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- explicit build paths
     probe_fn: Callable[..., Any],
     deps_index: Any = None,  # noqa: ANN401
 ) -> tuple[Path | None, set[str]]:
-    """Compile ``en.pdf`` from immutable ``base/`` with engine-specific identity anchors."""
+    """基于不可变 ``base/`` 注入引擎锚点并编译原文 ``en.pdf``。"""
     _check_cancelled(callbacks)
     if en_work.exists():
         shutil.rmtree(en_work)
@@ -247,7 +246,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- explicit build paths
 def zip_zh_sources(
     zh_dir: Path, zip_path: Path, *, should_cancel: Callable[[], bool] | None = None
 ) -> Path:
-    """Package ``zh_dir`` into ``zh-src.zip`` (excluding sentinels and aux build dirs)."""
+    """将 ``zh_dir`` 打包为 ``zh-src.zip``（跳过哨兵文件与下划线辅助目录）。"""
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(zh_dir.rglob("*"), key=lambda p: p.as_posix()):
             if should_cancel is not None and should_cancel():
@@ -276,7 +275,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913
     zh_dir: Path,
     callbacks: PipelineCallbacks,
 ) -> tuple[Path, Path | None]:
-    """Write ``dual.json`` and precompute ``seqpos.json`` inside ``build_dir``."""
+    """在 ``build_dir`` 内生成 ``dual.json`` 并预计算 ``seqpos.json``。"""
     doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
     if en_pdf is not None and en_pdf.is_file():
         doc["documents"]["original"] = {
@@ -333,7 +332,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913
 def build_md_zip(
     build_dir: Path, chunk_rows: Sequence[Mapping[str, Any]]
 ) -> Path | None:
-    """Build fallback ``md.zip`` when no ``zh.pdf`` was produced."""
+    """未产出 ``zh.pdf`` 时构建 Markdown 回退包 ``md.zip``。"""
     if not chunk_rows or not any(zh_slot(r) for r in chunk_rows):
         return None
     by_file: dict[str, list[Mapping[str, Any]]] = {}

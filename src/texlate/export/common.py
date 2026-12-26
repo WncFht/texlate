@@ -156,7 +156,7 @@ def apply_translations[U: _ApplyUnit](
     insert: Callable[[U, ChunkResult, str], str | None],
     counts_unchanged: Callable[[U], bool] = _all_units,
 ) -> ApplyCounts:
-    """``_apply`` 公共骨架——EPUB/DOCX 两臂的回放 - 预判 - 插译 - 计数全同构。
+    """``_apply`` 公共骨架——EPUB/DOCX 两分支的回放 - 预判 - 插译 - 计数全同构。
 
     差异三点经参数面注入：
 
@@ -195,7 +195,7 @@ def apply_translations[U: _ApplyUnit](
 
 
 def _export_validator(src: str, zh: str) -> str:
-    """``XlatPipeline`` 校验臂的 export 变体：marker 差异先调和再对账。
+    """``XlatPipeline`` 校验回调的 export 变体：marker 差异先调和再对账。
 
     EPUB 单元签发的 ``[[TAG_n]]`` marker 由 ``reconcile_markers`` 宽容调和
     （markers.py pinned 规则：绝不因 marker 重试——丢的句尾补回、臆造剥掉）。
@@ -285,7 +285,7 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
     dst: Path,
     translator: Translator,
     *,
-    lang: str | None,  # noqa: ARG001 -- preamble 上收预留槽，与 EPUB 臂签名对齐（本尾不读）
+    lang: str | None,  # noqa: ARG001 -- preamble 上收预留槽，与 EPUB 分支签名对齐（本尾不读）
     state_dir: Path | None,
     glossary: GlossaryArg | None,
     on_result: Callable[[ChunkResult], None] | None,

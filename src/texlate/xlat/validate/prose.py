@@ -1,4 +1,4 @@
-"""validate.rules.prose — 散文质量规则域叶 (validate.rules 域缝叶)。
+"""``xlat.validate.prose`` — 散文质量校验规则。
 
 剥占位符/cs 后散文本体的三族判定：``_check_same_source`` 整段原文
 回显（规范化等值 + 拉丁主导，BIB 直通/短残段/纯非语言成分/人名专名列
@@ -77,7 +77,7 @@ def _check_same_source(ctx: _Ctx) -> None:
     if "[[BIB_" in ctx.src:
         return
     # ``est_tokens`` 只数 CJK + 非空白字符，大小写不变——共享未小写视图的
-    # est 与 ``ss`` 上重算同值（length 臂消费同一 ``ctx.est_src``）。
+    # est 与 ``ss`` 上重算同值（length 分支消费同一 ``ctx.est_src``）。
     # ``name_list_prose`` 须吃未小写 ``prose_src``——首字母大写占比是判据本体。
     ss, sz = ctx.prose_src.lower(), ctx.prose_zh.lower()
     if ctx.est_src < _MIN_PROSE_TOKENS or ss != sz or name_list_prose(ctx.prose_src):

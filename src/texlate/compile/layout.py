@@ -1,4 +1,4 @@
-r"""全引擎共享版式增强层（Clean-Slate ``compile/layout.py``）。
+r"""全引擎共享版式增强层（``compile/layout.py``）。
 
 完全引擎无关（零 ``\XeTeXversion`` / ``\Umathcode`` 依赖），供
 ``hjfy-pdflatex`` 与 ``xelatex`` 100% 共享，仅作用于构建目录：

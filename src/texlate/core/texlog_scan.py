@@ -296,7 +296,7 @@ _RUNAWAY_VBOX_DENSITY: Final = 4
 
 
 def is_runaway_output(text: str) -> bool:
-    """Log 输出例程暴走判据——与 ``sandbox._RunawaySentry`` 活哨同语义双臂。"""
+    """Log 输出例程暴走判据——与 ``sandbox._RunawaySentry`` 活哨同语义双分支。"""
     page_marks = 0
     env = 0
     last = -1

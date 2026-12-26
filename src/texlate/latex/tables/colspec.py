@@ -1,4 +1,4 @@
-r"""``latex.tables.colspec`` — 列型前导启发（``tables`` god-file 机械拆分叶）。
+r"""``latex.tables.colspec`` — 列型前导启发。
 
 未注册环境 ``\\begin{env}{preamble}`` 第一参的列型判据：剥 cs 名与
 内层花括号组（``*{n}{spec}`` 先解卷）后只剩列型字符且含列型字母 →
@@ -32,7 +32,7 @@ def looks_like_colspec(content: str) -> bool:
 
     未注册环境 ``\begin{env}{preamble}`` 的第一参：剥掉 cs 名与内层
     花括号组后只剩列型字符且含至少一个列型字母 → 判列参吃掉；否则
-    回吐随主流进 chunk。``*{n}{spec}`` 纯重复型先解卷 spec 再走同判。
+    退回随主流进 chunk。``*{n}{spec}`` 纯重复型先解卷 spec 再走同判。
     ``{Title}`` 形含表外字母自然落空；``{c}``/``{l}`` 单字母文本参是
     已知误伤面（代价低于列参裸泄，罕见——真 ``tabular`` 族走
     ``ENV_MANDATORY_ARG`` 不经此路）。

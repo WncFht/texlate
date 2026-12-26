@@ -1,7 +1,6 @@
-"""Unified L2 ``pipeline.share`` — shared-cache addressing, packing, verification, and engine-agnostic reconciliation.
+"""L2 共享缓存寻址、打包、校验与引擎无关分块对账（``pipeline/share.py``）。
 
-Strict L2 module (zero ``server`` imports). Supports both flat artifact directories and
-isolated ``builds/rev-N-<eng>/`` artifact path maps.
+严格位于 L2 层（零 ``server`` 依赖），兼容扁平产物目录与 ``builds/rev-N-<eng>/`` 路径映射。
 """
 
 from __future__ import annotations
@@ -69,12 +68,12 @@ OPTION_FALSE_WORDS: Final = frozenset({"", "0", "false", "no", "off"})
 
 
 class ShareError(Exception):
-    """Shared-cache bundle validation/packaging error."""
+    """共享缓存包校验或打包失败异常。"""
 
 
 @dataclass(frozen=True)
 class ShareArtifact:
-    """Verified artifact metadata entry inside ``manifest.json``."""
+    """``manifest.json`` 中经校验的单个产物元信息条目。"""
 
     sha256: str
     size: int
@@ -82,7 +81,7 @@ class ShareArtifact:
 
 @dataclass(frozen=True)
 class ShareManifest:
-    """Verified view of ``manifest.json`` returned by ``unpack_share``."""
+    """``unpack_share`` 返回的已校验 ``manifest.json`` 视图。"""
 
     fmt: str
     share_key: str
@@ -112,7 +111,7 @@ def share_key(  # noqa: PLR0913, PLR0917
     *,
     front_matter: str = "",
 ) -> str:
-    """Compute public content-addressable ``share_key``."""
+    """计算公开内容寻址的 ``share_key``。"""
     ver = _norm_version(version)
     parts = [
         arxiv_id.strip(),
@@ -134,7 +133,7 @@ def share_key(  # noqa: PLR0913, PLR0917
 
 
 def cache_scope() -> str:
-    """``TEXLATE_CACHE_SCOPE``: ``shared`` (default) or ``per_key``."""
+    """读取 ``TEXLATE_CACHE_SCOPE``：``shared``（默认）或 ``per_key``。"""
     v = env_str(ENV_CACHE_SCOPE) or "shared"
     if v == "per_key":
         return "per_key"
@@ -154,7 +153,7 @@ def cache_key_for(  # noqa: PLR0913
     front_matter: frozenset[str] | None = None,
     reasoning_effort: str = "",
 ) -> str:
-    """Artifact-level deduplication cache key."""
+    """计算产物级去重缓存键。"""
     ver = f"v{version}" if version else ""
     material = f"{arxiv_id}@{ver}|{model}|{PIPELINE_VERSION}|{target_lang}"
     if source != "eprint":
@@ -175,7 +174,7 @@ def glossary_content_hash(
     fallback_user: Path | None = None,
     strict_layers: frozenset[Path] = frozenset(),
 ) -> str:
-    """Composite sha256 fingerprint of active custom glossary layers."""
+    """计算生效自定义术语表各层的组合 SHA-256 指纹。"""
     gfile = user_layer if user_layer is not None and safe_is_file(user_layer) else None
     if gfile is None and fallback_user is not None and safe_is_file(fallback_user):
         gfile = fallback_user
@@ -252,7 +251,7 @@ def share_manifest(  # noqa: PLR0913
     options: Mapping[str, Any],
     contributor: str | None = None,
 ) -> dict[str, object]:
-    """Build canonical 7-part + optional front_matter/contributor share manifest dict."""
+    """构造规范的 7 段（含可选 ``front_matter``/``contributor``）共享清单字典。"""
     manifest: dict[str, object] = {
         "arxiv_id": arxiv_base,
         "version": f"v{version}" if version is not None else "",
@@ -299,7 +298,7 @@ def _pack_share_with_manifest(
     out_dir: Path | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
 ) -> tuple[Path, ShareManifest]:
-    """Pack present artifacts + self-verified ``manifest.json`` -> ``(bundle_path, ShareManifest)``."""
+    """打包现有产物与自校验 ``manifest.json``，返回 ``(bundle_path, ShareManifest)``。"""
     parts = _key_parts(manifest)
     key = _derive_key(parts)
     given = manifest.get("share_key")
@@ -374,11 +373,10 @@ def pack_share(
     out_dir: Path | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
 ) -> Path:
-    """Pack present artifacts + self-verified ``manifest.json`` -> ``{share_key}.share.zip``.
+    """打包现有产物与自校验 ``manifest.json``，产出 ``{share_key}.share.zip``。
 
-    ``artifact_paths`` optionally maps artifact names (``"zh-src.zip"``, ``"zh.pdf"``,
-    ``"dual.json"``) to explicit paths (e.g. inside ``builds/rev-N-<eng>/``); omitted
-    names fall back to ``work_dir / name``.
+    ``artifact_paths`` 可显式指定 ``"zh-src.zip"`` / ``"zh.pdf"`` / ``"dual.json"``
+    的路径（例如 ``builds/rev-N-<eng>/`` 下的产物）；未指定时默认从 ``work_dir`` 读取。
     """
     bundle, _mf = _pack_share_with_manifest(
         work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
@@ -551,7 +549,7 @@ def _publish_artifacts(
 
 
 def unpack_share(path: Path, dest: Path) -> ShareManifest:
-    """Verify and transactionally unpack ``.share.zip`` into ``dest``."""
+    """校验并事务化解压 ``.share.zip`` 到 ``dest`` 目录。"""
     try:
         zf = zipfile.ZipFile(path)
     except (*_ZIP_ERRORS, UnicodeDecodeError) as e:
@@ -577,13 +575,13 @@ def unpack_share(path: Path, dest: Path) -> ShareManifest:
         return mf
 
 
-# ---------------------------------------------------------------- index
+# ---------------------------------------------------------------- 索引读写
 
 
 def index_append(
     index_path: Path, manifest: ShareManifest, url: str, package_bytes: int
 ) -> dict[str, Any]:
-    """Append a verified bundle row to ``index.jsonl``."""
+    """向 ``index.jsonl`` 追加一条已校验的共享包索引记录。"""
     row: dict[str, Any] = {
         "share_key": manifest.share_key,
         "url": url,
@@ -621,7 +619,7 @@ def _index_rows(text: str) -> tuple[dict[str, dict[str, Any]], list[int]]:
 
 
 def index_lookup(index_path: Path, share_key: str) -> dict[str, Any] | None:
-    """Lookup ``share_key`` in ``index.jsonl`` (last-wins, stat-cached)."""
+    """在 ``index.jsonl`` 中按 ``share_key`` 查表（后写覆盖，按文件 stat 缓存）。"""
     try:
         st = index_path.stat()
     except FileNotFoundError:
@@ -649,7 +647,7 @@ def share_pack_publish(
     *,
     artifact_paths: Mapping[str, Path] | None = None,
 ) -> tuple[Path, ShareManifest]:
-    """Pack (with built-in single verification unpack) -> append ``index.jsonl`` in ``out_dir``."""
+    """打包并完成内置单次解压自检，随后追加写入 ``out_dir/index.jsonl``。"""
     bundle, mf = _pack_share_with_manifest(
         work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
     )
@@ -662,7 +660,7 @@ def share_pack_publish(
     return bundle, mf
 
 
-# ---------------------------------------------------------------- engine-agnostic chunk reconciliation
+# ---------------------------------------------------------------- 引擎无关分块对账
 
 
 def _share_pool(raw: list[object]) -> dict[tuple[str, str], deque[str]]:
@@ -707,17 +705,17 @@ def _share_row(
     }
 
 
-def reconcile_share_chunks(  # noqa: C901 -- reconciliation decision matrix
+def reconcile_share_chunks(  # noqa: C901 -- 对账决策矩阵
     dual_path: Path,
     local_rows: Sequence[Mapping[str, Any]],
     *,
     should_cancel: Callable[[], bool] | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, int]]:
-    """Engine-agnostic reconciliation of shared ``dual.json`` against local ``base/`` chunks.
+    """将共享包中的 ``dual.json`` 与本地 ``base/`` 分块执行引擎无关对账。
 
-    Returns ``(chunk_updates, stats)`` where ``chunk_updates`` is ``[(chunk_id, fields)]``
-    and ``stats`` is ``{total, matched, dropped, missed, extra}``. Raises
-    :class:`ShareRejectError` on malformed JSON or zero matched chunks.
+    返回 ``(chunk_updates, stats)``，其中 ``chunk_updates`` 为 ``[(chunk_id, fields)]``，
+    ``stats`` 为 ``{total, matched, dropped, missed, extra}``。若 JSON 损坏或零命中，
+    抛出 :class:`ShareRejectError`。
     """
     try:
         if dual_path.stat().st_size > _DUAL_JSON_MAX:

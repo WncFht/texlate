@@ -1,4 +1,4 @@
-r"""``latex/segmenter.args.protect`` — 保护调用（``args`` god-file 机械拆分叶）。
+r"""``latex/segmenter.args.protect`` — 保护调用。
 
 ``_protect_cs``：命令 + ``*?`` + ``[opt]*`` + ``{args}*`` 整段 →
 ``[[typ_n]]`` 进 run（``mand`` = ``{...}`` 组上限，verbatim 走字节级
@@ -83,7 +83,7 @@ class _ArgsProtect(_ArgsRead):
                 self._skip_past(src, fid, end)
                 return
         if x is not None:
-            src.unread([x])  # 未消费位回吐——opt/mand 走 ws_skip peek
+            src.unread([x])  # 未消费位退回——opt/mand 走 ws_skip peek
         pulled: list[Tok] = []
         for _ in range(3):
             x = self._peek_nonspace(src, pulled)
@@ -93,7 +93,7 @@ class _ArgsProtect(_ArgsRead):
                     end = hit[1].pos[2]
                     pulled.clear()
                     continue
-                self._unread_pulled(src, pulled)  # 组 token 已回吐；ws 回放
+                self._unread_pulled(src, pulled)  # 组 token 已退回；ws 回放
                 break
             self._unread_pulled(src, pulled, x)
             break
@@ -114,7 +114,7 @@ class _ArgsProtect(_ArgsRead):
                     continue
                 hit = self._collect_group(src, x, brace=True)
                 if hit is None:
-                    self._unread_pulled(src, pulled)  # 组 token 已回吐
+                    self._unread_pulled(src, pulled)  # 组 token 已退回
                     break
                 key_span = (x.pos[2], hit[1].pos[1])
                 end = hit[1].pos[2]
@@ -187,7 +187,7 @@ class _ArgsProtect(_ArgsRead):
                 return end
             hit = self._collect_group(src, x, brace=is_brace)
             if hit is None:
-                self._unread_pulled(src, pulled)  # 组 token 已回吐；ws/``=`` 回放
+                self._unread_pulled(src, pulled)  # 组 token 已退回；ws/``=`` 回放
                 return end
             inner, closer = hit
             if closer.pos[0] != x.pos[0] or not _kv_list_shaped(

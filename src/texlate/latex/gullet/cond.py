@@ -97,9 +97,9 @@ class _Cond:
             # \ifmmode 不经本求值（测试已钉：test_latex_cond.py）
             return False
         if name == "ifhmode":
-            return True  # plasTeX 常量（Primitives.py:253-257），tables.IF_CONST 同值
+            return True  # plasTeX 常量（参照 plasTeX ``Primitives``），tables.IF_CONST 同值
         if name == "ifvmode":
-            return False  # 同上（Primitives.py:247-251）
+            return False  # 同上（参照 plasTeX ``Primitives``）
         if name == "ifinner":
             return False
         if name in ("ifeof", "ifvoid", "ifhbox", "ifvbox"):
@@ -174,7 +174,7 @@ class _Cond:
                 return t
 
     def _read_relation(self: Gullet) -> str | None:
-        """``<``/``>``/``=`` 关系符（非符 → 回吐）。"""
+        """``<``/``>``/``=`` 关系符（非符 → 退回）。"""
         t = self._read_if_tok()
         if t is not None and t.kind != "cs" and t.text in _REL_CHARS:
             return t.text
@@ -188,7 +188,7 @@ class _Cond:
         r"""``pred`` 命中的连续 token 文本（共用 read-while-pred 循环）。
 
         ``_read_number`` 各进制串/``\input`` 裸文件名同形。首个不命中
-        token 回吐——``trace`` 在时走 ``_rt``/``_pushback`` 销账（同
+        token 退回——``trace`` 在时走 ``_rt``/``_pushback`` 销账（同
         ``args.py`` 读参约定），缺席走裸 ``read``/``unread``。
         """
         chars: list[str] = []
@@ -207,7 +207,7 @@ class _Cond:
         return "".join(chars)
 
     def _read_number(self: Gullet) -> float | None:  # noqa: C901, PLR0911, PLR0912 — TeX <number> 各形态一分支
-        r"""读 TeX 数（``readInteger`` TeX.py:1592-1643 砍半）。
+        r"""读 TeX 数（参照 plasTeX ``TeX.readInteger`` 的精简实现）。
 
         可选符号 + 数字串 / ``'77`` 八进制 / ``"ff`` 十六进制 / ``` `` `x`` 字符码 /
         ``\cs`` 寄存器（消费但不求值）/ ``{..}`` 组（同）。不可求值 → ``None``。
@@ -267,14 +267,14 @@ class _Cond:
         self.unread([t])
         return None
 
-    def process_if(  # noqa: C901 — 案例收集循环分支平铺即 TeX.py:531-585
+    def process_if(  # noqa: C901 — 案例收集循环分支平铺（对应 plasTeX ``TeX.processIfContent``）
         self: Gullet,
         which: bool | int,  # noqa: FBT001 — \ifcase 值与 True/False 同槽（plasTeX which 同形）
         *,
         trig: Tok,
         tail_tag: str = "",
     ) -> int | None:
-        r"""``processIfContent`` 移植（TeX.py:531-585）+ 界标夹心。
+        r"""``processIfContent`` 移植（参照 plasTeX ``TeX.processIfContent``）+ 界标夹心。
 
         原始流收集 case 到 ``\fi``（``\else/\or`` 分案例；只计**真条件**
         嵌套——``\newif`` 注册的 ``IfCond``、``\let`` 到 if 原语的别名、
@@ -338,7 +338,7 @@ class _Cond:
             cases[-1].append(t)
         if not terminated:
             self._warn("if_unterminated", None, "if")
-        cases.append([])  # 无 else 支的默认（TeX.py:582）
+        cases.append([])  # 无 else 支的默认（参照 plasTeX ``TeX``）
         idx = (
             which
             if isinstance(which, int) and not isinstance(which, bool)

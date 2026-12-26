@@ -1,4 +1,4 @@
-r"""``latex/segmenter.args.handlers`` — 各行 handler（``args`` god-file 机械拆分叶）。
+r"""``latex/segmenter.args.handlers`` — 各行 handler。
 
 ``\href``/``\input`` 族漏网/protect-block/边界命令（``BOUNDARY_TAIL``/
 dimen 尾参/``\item`` 置 ``force_chunk``）/``\textcolor`` 透明头/
@@ -135,7 +135,7 @@ class _ArgsHandlers(_ArgsChunk):
             x = self._peek_nonspace(src, pulled)
             if x is not None and x.kind in ("letter", "other") and x.text == '"':
                 # 引号裸名 ``\input"a b.tex"``：收至闭引号并入保护段（同
-                # 非 in_arg 臂）。子扫源界即 arg 界——无闭引号时「缺席」
+                # 非 in_arg 分支）。子扫源界即 arg 界——无闭引号时「缺席」
                 # 只说明本 arg 内无配对，不吞尾（否则引号后散文全进
                 # CMD），全量回放退 ``_protect_cs`` 只护 ``\input``。
                 qtoks, qend = self._eat_quoted_toks(src, x)
@@ -199,13 +199,13 @@ class _ArgsHandlers(_ArgsChunk):
                             ].strip()
                             end = closer2.pos[2]
                         else:
-                            self._unread_pulled(src, p2)  # 组 token 已回吐
+                            self._unread_pulled(src, p2)  # 组 token 已退回
                     else:
                         self._unread_pulled(src, p2, y)
                 else:
                     fname = self.file_texts[fid][x.pos[2] : closer.pos[1]].strip()
             else:
-                self._unread_pulled(src, pulled)  # 组已回吐；ws 回放（v1 end=j 重扫）
+                self._unread_pulled(src, pulled)  # 组已退回；ws 回放（v1 end=j 重扫）
         elif x is not None and x.kind in ("letter", "other") and x.text == '"':
             # 引号裸名 ``\input"a b.tex"``（web2c 带空格名）——连同双引号
             # 收至闭引号 token，缺席收到流尾；span 须整吞否则文件名漏成散文
@@ -266,7 +266,7 @@ class _ArgsHandlers(_ArgsChunk):
                 pulled.clear()
                 x = self._peek_nonspace(src, pulled)
             else:
-                self._unread_pulled(src, pulled)  # 组已回吐
+                self._unread_pulled(src, pulled)  # 组已退回
                 x = None
         if x is not None and x.kind == "lbrace":
             hit = self._collect_group(src, x, brace=True)
@@ -274,7 +274,7 @@ class _ArgsHandlers(_ArgsChunk):
                 end = hit[1].pos[2]
                 opt_toks = []
             else:
-                self._unread_pulled(src, pulled)  # `{` 组已回吐；opt 段随下方回放
+                self._unread_pulled(src, pulled)  # `{` 组已退回；opt 段随下方回放
             pulled.clear()
             x = None
         src.unread([*opt_toks, *pulled, *([x] if x is not None else [])])
@@ -391,7 +391,7 @@ class _ArgsHandlers(_ArgsChunk):
         参形：``{x}`` 组或单 token（``\~n``/``\~\i``——undelimited 参前导
         空格由 TeX 规则跳过，参判定同款；cs 参只收单字符名，``\begin``
         类多字符名不算参）。参缺席（``eol_par``/跨 fid/无参 token 种）
-        → 裸名回吐按旧规内联字面。参在位则基字随 cs 进占位——``c``/``n``
+        → 裸名退回按旧规内联字面。参在位则基字随 cs 进占位——``c``/``n``
         落 chunk 被译成 ``\c{这是译文}`` 是 0806.3144 的 misschar 根因
         （accent+CJK 语义上恒无意义）。
         """
@@ -408,7 +408,7 @@ class _ArgsHandlers(_ArgsChunk):
                 x = None  # 组 token 由 ``_collect_group`` 结账（成败皆已回放/消费）
             if end < 0:
                 # peek/组扫的 None 三分支（eol_par/异 fid/真 EOF）以重探分流：
-                # 回吐过的 token 原样读出 → 回放走普通 bail；真 EOF → hit_eof
+                # 退回过的 token 原样读出 → 回放走普通 bail；真 EOF → hit_eof
                 x2 = src.read()
                 if x2 is None:
                     hit_eof = True
@@ -451,7 +451,7 @@ class _ArgsHandlers(_ArgsChunk):
         self._rappend_tok(t)
 
     def _find_math_close_tok(self, src: TokenSource, closer: str) -> int | None:
-        r"""``\]``/``\)`` 闭符 token 拉取：``eol_par``/EOF → 回吐放弃。
+        r"""``\]``/``\)`` 闭符 token 拉取：``eol_par``/EOF → 退回放弃。
 
         字节版 ``_find_math_close`` 的 token 等价：注释已由 Mouth 吞掉；
         ``eol_par`` = 段界逃逸信号（假闭合不吃进 MATH）。``\text`` 族
@@ -483,7 +483,7 @@ class _ArgsHandlers(_ArgsChunk):
           透明分流会把命令名放进 run surface → conditional 泄漏）；
         - 不可求值 ``\ifX``（``\ifx`` 宏比较/未知 if*/溢界 IfCond）→
           条件段已被 gullet 按语法吃掉（字节成 gap），界标 LITERAL 盖
-          ``\ifX`` + 条件区（``read()`` 窥下一 raw token 取起点后回吐）；
+          ``\ifX`` + 条件区（``read()`` 窥下一 raw token 取起点后退回）；
           **双支自流**——``\else``/``\fi`` 各自再到此出 LITERAL 界标，
           与 v1 收集+回放的逐 piece 序列等价（嵌套免计深、verb 体假
           ``\fi`` 由 verb 处理器 ``skip_past`` 天然挡）；
@@ -515,7 +515,7 @@ class _ArgsHandlers(_ArgsChunk):
                 break
             hit = self._collect_group(src, x, brace=True)
             if hit is None:
-                self._unread_pulled(src, pulled)  # 组 token 已回吐；ws 回放
+                self._unread_pulled(src, pulled)  # 组 token 已退回；ws 回放
                 break
             inner, closer = hit
             if closer.gen != 0 or closer.pos[0] != fid:
@@ -535,8 +535,8 @@ class _ArgsHandlers(_ArgsChunk):
         gullet ``Arg`` → ``ArgSpec`` 映射：``m``→m、``o``→o、``star``→s、
         ``e``→e（delim toks → 字符表）、``delim``→u（``delim_toks`` 原样携带
         目标序列——滑窗命中止、delim 消费）、``until_group``→g（读到
-        ``lbrace`` 回吐不消费）；``brace_after`` 不传递——gullet 侧也只是
-        读一枚随即回吐，净效应零。其余（literal_match/eq 等）→ 零宽占位。
+        ``lbrace`` 退回不消费）；``brace_after`` 不传递——gullet 侧也只是
+        读一枚随即退回，净效应零。其余（literal_match/eq 等）→ 零宽占位。
 
         散文参挖掘（cat9 @-cs 面 + 全 opaque 散文面共享本点）：``{..}`` 组参
         命中散文判据时抠出 ``[[MACRO]]`` 覆盖、子扫渲进 run surface——
@@ -590,7 +590,7 @@ class _ArgsHandlers(_ArgsChunk):
         宏表未命中（``m is None``）先查 ``argspec_lookup``——已加载包
         的签名驱动 policy 分派；表外维持探针：参数命中 → ``[[CMD]]``
         进 run（``{散文}`` 参抠出子扫渲 surface——``_opaque_arg_prose``
-        判据同 opaque 宏臂），否则逐字。``allow_single_token=False``
+        判据同 opaque 宏分支），否则逐字。``allow_single_token=False``
         （泄漏机制 A：禁单 token 参——``\foo x`` 的 ``x`` 是正文）；
         参数搜索不跨 ``eol_par``。
         """

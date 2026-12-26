@@ -1,4 +1,4 @@
-r"""占位译文 Translator（mock 臂）：E2E/bench/干跑路径专用，不触网、确定性。
+r"""占位译文 Translator（mock 分支）：E2E/bench/干跑路径专用，不触网、确定性。
 
 ``MockTranslator`` 实现 ``pipeline.Translator`` 协议：占位符/控制字/括号
 原位保留，非空散文段 → 按比例固定中文串——占位符契约天然成立，且批输入

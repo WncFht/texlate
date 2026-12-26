@@ -1,4 +1,4 @@
-"""翻译编排骨架（静态导出，无 PEP 562 门面）。"""
+"""翻译编排骨架（静态导出）。"""
 
 from __future__ import annotations
 

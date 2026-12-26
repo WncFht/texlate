@@ -1,4 +1,4 @@
-r"""validate.rules.cs — 控制序列安全规则域叶 (validate.rules 域缝叶)。
+r"""``xlat.validate.cs`` — 控制序列安全校验规则。
 
 五族 cs 级注入/丢失判定：``_check_macro`` 双向 diff（zh 新增全档
 error——结构族/非 ASCII 融合 cs 同档；src 丢失方向脆弱间距命令
@@ -199,10 +199,9 @@ def _check_item_glue(ctx: _Ctx) -> None:
 def _check_ph_in_cs(ctx: _Ctx) -> None:
     r"""``\cs名[..[[PH]]..]字母`` 双侧夹持标记（``\fo[[CMD_1]]o`` 类）。
 
-    译文把占位符嵌进 cs 名中段 → splice 逐字节替换后断 cs
-    （``\te[[PH]]xtbf``→``\te\cite{…}xtbf``、``\noind[[PH]]ent``→
-    ``\noind\Cref{…}ent``——modec 两波实测标记）：未定义 cs 编译炸弹
-    且断名 payload 不可复原，不进 fixloop、走重译/回退原文。
+    译文把占位符嵌进控制序列名中段会导致拼接替换后截断命令名
+    （如 ``\te[[PH]]xtbf``→``\te\cite{…}xtbf``、``\noind[[PH]]ent``→
+    ``\noind\Cref{…}ent``），属于不可恢复的未定义控制序列错误，需触发重译或回退原文。
 
     双侧夹持是硬判据：``\cs[[PH]]`` 尾邻是合法高频形（corpus 271 处
     ——``\protect[[REF_n]]``/``\em[[CMD_n]]``/``\S[[REF_n]]``），只查
@@ -234,7 +233,7 @@ def _check_bare_cs(ctx: _Ctx) -> None:
     **编译即炸**的两个子类再以位置标记单列 error（命中名在 macro
     报表同现一条泛条目：有意分层而非重复缺陷——泛条目不带文本域/
     粘合前缀定位，corrector 反馈与子类聚类需要本条的诊断载荷；
-    ``macro`` 的全名覆盖由 fuzz 分类 oracle 钉死，剔除会破坏钉面）。
+    ``macro`` 的全名覆盖由 fuzz 分类 oracle 固定，剔除会破坏钉面）。
     判定口径单源在 ``core.nets.bare_cs_net``（pipeline ``_intercept_bare_cs``
     副层共用），``nme in MATH_CS`` 拆子类：
 

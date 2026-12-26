@@ -1,4 +1,4 @@
-r"""Clean-Slate 纯 Python 修复循环（``compile/fixloop.py``，0 YAML / 0 DSL）。"""
+r"""纯 Python 修复循环（``compile/fixloop.py``）。"""
 
 from __future__ import annotations
 

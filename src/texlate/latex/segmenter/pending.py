@@ -117,7 +117,7 @@ _PEND_SPEC_FAMS: tuple[tuple[str, object], ...] = _fams(
     "transparent-head",
     "accent",
     "inline-literal",  # 无参——不吸界外 token
-    "opaque",  # opaque/math 宏 spec 走参（_grp_spec_walk 余量臂）
+    "opaque",  # opaque/math 宏 spec 走参（_grp_spec_walk 余量分支）
     "pair-block",  # 对界 cs 无槽形——不吸界外 token
     "argspec",
     "keyarg",  # _keyarg_tail 宏体尾 key-arg
@@ -163,8 +163,8 @@ class _Pending(_GrpScan):
 
         ``_absorb_slots``/``_absorb_spec`` 的组参拉取半（``_pull_cursor``
         是回放/前瞻半）：``x`` = 已读开界 token（``{``/``[``）；``fid`` 逐
-        枚界检——组内混进异 fid token 即整组回吐。组未闭/异 fid → ``None``
-        （``_collect_group`` 已全量回吐——调用方 ``unpull`` 收未提交尾即可）。
+        枚界检——组内混进异 fid token 即整组退回。组未闭/异 fid → ``None``
+        （``_collect_group`` 已全量退回——调用方 ``unpull`` 收未提交尾即可）。
         """
         hit = self._collect_group(src, x, brace=brace, fid=fid)
         if hit is None:
@@ -322,7 +322,7 @@ class _Pending(_GrpScan):
         r"""跨界已开 ``{``/``[`` 组的流侧续收 → 新拉 token 列 / ``None``。
 
         ``_collect_group`` 的续段对价：``eol_par`` 是组内容物不判界；
-        ``gen>0``/异 fid/EOF 先至 → 已读全量回吐、``None``（组未闭即参
+        ``gen>0``/异 fid/EOF 先至 → 已读全量退回、``None``（组未闭即参
         失配）。``depth`` 承 ``_grp_open_tail`` 组末残深从此续计。
         """
         seq: list[Tok] = []
@@ -363,7 +363,7 @@ class _Pending(_GrpScan):
         位续决）；界 token（``eol_par``/``gen>0``/异 fid）与未提交 ws 全量
         ``unread`` 回放。``m``/``o`` 组参走 ``_collect_group``（``eol_par``
         组内是内容物）、``delim`` 滑窗 ``_tok_eq``（runaway = 整调用止）、
-        ``until_group`` 读到 ``lbrace`` 回吐不消费、其余 kind 零宽位。
+        ``until_group`` 读到 ``lbrace`` 退回不消费、其余 kind 零宽位。
         """
         pulled: list[Tok] = []
         committed = 0
@@ -607,7 +607,7 @@ class _Pending(_GrpScan):
         数学定界/env 端点宏/env 尾参另一机制）。``MacroDef`` 首元 =
         opaque/math 宏——探针槽形表达不了 spec fidelity（``m`` 可吃单
         token/``[`` 组、``delim``/``e``/``until_group`` 无槽字母），交
-        ``_grp_spec_walk`` 余量臂。key-arg 名非空 = cite/ref/PROTECT/
+        ``_grp_spec_walk`` 余量分支。key-arg 名非空 = cite/ref/PROTECT/
         宏体尾 key-arg——吸纳后仍未绑到 ``{key}`` 时 ``keyarg_unbound``
         告警。
         """
@@ -739,7 +739,7 @@ class _Pending(_GrpScan):
             return (rem2, rem2.ka) if rem2 is not None else None
         return None
 
-    def _absorb_pending(  # noqa: C901 — 槽列/spec 双臂各一序，平铺即规则
+    def _absorb_pending(  # noqa: C901 — 槽列/spec 双分支各一序，平铺即规则
         self: Segmenter, t: Tok, src: TokenSource
     ) -> bool:
         r"""组尾待绑参吸纳：``t``（界外首 token）回流作首候选，拉参入组。
@@ -787,7 +787,7 @@ class _Pending(_GrpScan):
                 ScanWarning("keyarg_unbound", len(self.vt), f"\\{ka} 尾参缺席")
             )
         if not got:
-            x = src.read()  # 回吐复原后队首即 t——取回交主流分派
+            x = src.read()  # 退回复原后队首即 t——取回交主流分派
             if x is not None and x is not t:
                 src.unread([x])
             return False

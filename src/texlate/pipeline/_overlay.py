@@ -1,8 +1,4 @@
-"""Fix-overlay snapshot, diff capture, and deterministic replay for TeX revisions.
-
-Extracted from ``pipeline.tex`` to keep revision build orchestration separate
-from patch-overlay persistence.
-"""
+"""TeX 修订版的修复补丁（fix-overlay）快照、差异采集与确定性回放。"""
 
 from __future__ import annotations
 
@@ -23,7 +19,7 @@ _TEX_PATCH_EXTS: Final[frozenset[str]] = frozenset({".tex", ".ltx", ".latex"})
 
 
 def snapshot_sources(root: Path) -> dict[str, bytes]:
-    """Read eligible TeX/support files under ``root`` into a ``{rel: bytes}`` map."""
+    """读取 ``root`` 下纳入补丁追踪的 TeX 与支持文件，返回 ``{相对路径: 字节内容}``。"""
     snap: dict[str, bytes] = {}
     for f in sorted(root.rglob("*"), key=lambda p: p.as_posix()):
         if not f.is_file() or f.is_symlink():
@@ -39,7 +35,7 @@ def snapshot_sources(root: Path) -> dict[str, bytes]:
 
 
 def _compute_text_hunks(before: str, after: str) -> list[dict[str, str]]:
-    """Compute minimal verbatim ``(old, new)`` replacement hunks with context lines."""
+    """计算带上下文行的最小原文 ``(old, new)`` 替换块列表。"""
     b_lines = before.splitlines(keepends=True)
     a_lines = after.splitlines(keepends=True)
     sm = difflib.SequenceMatcher(None, b_lines, a_lines, autojunk=False)
@@ -60,7 +56,7 @@ def _compute_text_hunks(before: str, after: str) -> list[dict[str, str]]:
     return hunks
 
 
-def capture_fix_overlay(  # noqa: PLR0913 -- full overlay metadata
+def capture_fix_overlay(  # noqa: PLR0913 -- 补丁元数据完整参数面
     pre_snapshot: Mapping[str, bytes],
     post_dir: Path,
     overlay_dir: Path,
@@ -70,7 +66,7 @@ def capture_fix_overlay(  # noqa: PLR0913 -- full overlay metadata
     actions: Sequence[dict[str, Any]] = (),
     explicit_rels: Sequence[str] = (),
 ) -> Path:
-    """Diff ``post_dir`` against ``pre_snapshot`` and persist replayable ``fix-overlay/``."""
+    """对比 ``post_dir`` 与 ``pre_snapshot``，落盘可回放的 ``fix-overlay/`` 目录。"""
     post_snapshot = snapshot_sources(post_dir)
     added: list[str] = []
     modified: list[str] = []
@@ -127,20 +123,19 @@ def capture_fix_overlay(  # noqa: PLR0913 -- full overlay metadata
     return overlay_dir
 
 
-def apply_fix_overlay(  # noqa: C901, PLR0912, PLR0915 -- deterministic replay stages
+def apply_fix_overlay(  # noqa: C901, PLR0912, PLR0915 -- 确定性回放多阶段流程
     overlay_dir: Path,
     target_dir: Path,
     *,
     spliced_rels: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Replay a captured ``fix-overlay/`` onto a fresh revision's ``zh/`` directory.
+    """将已采集的 ``fix-overlay/`` 回放到新修订版的 ``zh/`` 目录。
 
-    - ``added_files`` are copied verbatim.
-    - ``deleted_files`` are removed.
-    - ``modified_files`` NOT in ``spliced_rels`` are copied verbatim.
-    - ``modified_files`` IN ``spliced_rels`` replay non-overlapping text hunks from
-      ``patches.json`` so newly retranslated chunks are preserved while preamble/macro
-      fixes survive intact.
+    - ``added_files``：原样复制；
+    - ``deleted_files``：直接删除；
+    - 不在 ``spliced_rels`` 中的 ``modified_files``：原样复制；
+    - 在 ``spliced_rels`` 中的 ``modified_files``：按 ``patches.json`` 逐块重放
+      文本差异，保留新重译段落同时保留导言区与宏修复。
     """
     mpath = overlay_dir / "manifest.json"
     if not mpath.is_file():

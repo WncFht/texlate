@@ -1,4 +1,4 @@
-r"""``latex.tables.tail`` — 结构尾参表（``tables`` god-file 机械拆分叶）。
+r"""``latex.tables.tail`` — 结构尾参表。
 
 ``BOUNDARY_TAIL`` BOUNDARY 命令的结构尾参 spec、``DIMEN_TAIL_KIND``
 裸操作数/赋值形命令的尾参种别（dimen/count/arith/rule/font/assign/
@@ -246,7 +246,7 @@ BOX_TAIL_NAMES = {"hbox", "vbox", "vtop", "vcenter"}
 # 是 chunk-arg policy 但 ``textcolor`` 只挂 xcolor 包（文档靠 color/类定义
 # 引入时门控失效），族表先行为确定性修正。
 #
-# graphicx/内核盒族同理且更强：argspec ``chunk-arg`` 的 in_arg 臂把字面
+# graphicx/内核盒族同理且更强：argspec ``chunk-arg`` 的 in_arg 分支把字面
 # 参段裸字节并进 run surface（``\multirow{5}{*}{\rotatebox[origin=c]{90}``
 # 的 ``[origin=c]`` 进 chunk 被译——2310.16788 实证），本表 in_arg/组内
 # 两路都是 spec 驱动 ``[[CMD]]``，确定性盖过签名表。spec 只列到头参为

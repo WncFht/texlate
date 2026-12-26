@@ -1,4 +1,4 @@
-r"""主力引擎 ``HjfyPdflatexEngine``（Clean-Slate ``compile/engine/hjfy.py``）。
+r"""主力引擎 ``HjfyPdflatexEngine``（``compile/engine/hjfy.py``）。
 
 基于 TeX Live 原生 pdfTeX 内核的 CJK 透明支持引擎：
 

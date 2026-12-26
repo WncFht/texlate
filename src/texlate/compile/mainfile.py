@@ -1,10 +1,9 @@
-r"""主文件定位与 ``\input`` 闭包 —— inject.py C4 拆分出叶。
+r"""主 TeX 文件定位与 ``\input`` 依赖闭包遍历。
 
-概念归属：主 .tex 发现启发式（``find_main_tex`` 候选过滤+排序）、空池归因
-（``classify_no_main`` P-D 细分）、``\input``/``\include`` 传递闭包遍历
-（``_walk_inputs``/``_resolve_input``）与 ``filecontents`` 自解包虚拟成员表
-（``_filecontents_bodies``/``_resolve_virtual``——成员物理不在包内但编译时
-TeX 落盘再 ``\input``）。公共名经 ``compile.inject`` 门面回引，import 面守恒。
+负责主 ``.tex`` 文件启发式发现（``find_main_tex``）、空候选归因
+（``classify_no_main``）、``\input``/``\include`` 传递闭包遍历
+（``_walk_inputs`` / ``_resolve_input``）以及 ``filecontents`` 虚拟成员表
+（``_filecontents_bodies`` / ``_resolve_virtual``）。
 """
 
 from __future__ import annotations

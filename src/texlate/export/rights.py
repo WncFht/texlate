@@ -91,12 +91,12 @@ def check_epub(path: Path | str) -> str:  # noqa: PLR0911 -- 每条 return 即�
                 KeyError,
                 RuntimeError,
                 NotImplementedError,  # 未知压缩方法
-                zipfile.BadZipFile,  # 成员级坏 CRC——此前漏进外层归 ok，与本臂契约相悖
+                zipfile.BadZipFile,  # 成员级坏 CRC——此前漏进外层归 ok，与本分支契约相悖
                 zlib.error,  # deflate 流中段坏
             ):
                 return "drm"
     except (OSError, ValueError, zipfile.BadZipFile):
-        # ValueError 两臂分工：内层=声明读不出按有害判 drm；外层=文件开不了
+        # ValueError 两分支分工：内层=声明读不出按有害判 drm；外层=文件开不了
         # （内嵌 NUL 的路径走 io.open 抛 ValueError，非 OSError 子类）归 ok。
         return "ok"
 

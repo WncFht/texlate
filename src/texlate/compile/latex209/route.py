@@ -1,6 +1,6 @@
-r"""compile.latex209.route — 选项分派与随源 ds@ 桥叶 (compile.latex209 域缝叶)。
+r"""``compile.latex209.route`` — 选项分派与随源 ``ds@`` 桥接路由。
 
-``upgrade_209`` 的工程树判定臂：选项段拆解、随源 ``<opt>.sty``/``<cls>.sty``
+``upgrade_209`` 的工程树判定分支：选项段拆解、随源 ``<opt>.sty``/``<cls>.sty``
 检出、``ds@`` 分发探测、随源 documentstyle 桥体（``\input`` + ``\@options``
 分发件复刻）、三路选项分派（剥除硬不兼容 → 内核/类内建 → 宏包/随源 →
 默认落类选项）。

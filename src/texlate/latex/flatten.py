@@ -151,7 +151,7 @@ def read_input_blob(path: str) -> bytes:
     blob = Path(path).read_bytes()
     if _tar_disguised(blob):
         # tar 伪装件——成员字节经 decode_tex（永不抛）解出假散文，内联进
-        # 展平输出即污染翻译面；按 OSError 走 missing_input 非展开回吐
+        # 展平输出即污染翻译面；按 OSError 走 missing_input 非展开退回
         raise OSError(errno.EINVAL, "tar archive disguised as tex", path)
     return blob
 
@@ -203,7 +203,7 @@ def flatten_inputs(  # noqa: C901, PLR0912, PLR0913, PLR0915 — 单遍逐字符
         if verb_env is not None:
             pat = "\\end{" + verb_env + "}"
             if verb_env in DEAD_ENVS:
-                # comment 族行锚整行终结（_env_stop dead 臂同式）——行中
+                # comment 族行锚整行终结（_env_stop 忽略分支同式）——行中
                 # \end{comment} 是体字面，不闭合
                 k = dead_env_end(tex, verb_env, i)
             elif verb_env.startswith("filecontents"):
@@ -305,7 +305,7 @@ def _try_input(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — �
             fname, end = strip_brace_comments(tex[pos + 1 : e - 1]).strip(), e
         elif name in ("input", "@input") and pos < n and tex[pos] == '"':
             # 引号裸名 \input"a b.tex"（web2c 带空格名）——收到闭引号，
-            # 缺席按非输入尝试回吐（同未配对花括号）
+            # 缺席按非输入尝试退回（同未配对花括号）
             k = tex.find('"', pos + 1)
             if k < 0:
                 return None
@@ -342,7 +342,7 @@ def _try_input(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — �
                     return None
                 fname, end = strip_brace_comments(tex[p2 + 1 : e3 - 1]).strip(), e3
                 # TeX 语义 join 须 POSIX 分隔——win Path join 吐 ``sub\deep``
-                # 会撞上 ``"\\" in fname`` 计算式闸静默回吐 (\import 死区)
+                # 会撞上 ``"\\" in fname`` 计算式闸静默退回 (\import 死区)
                 fname = str(PurePosixPath(subdir) / fname) if subdir else fname
             else:
                 return None
@@ -384,7 +384,7 @@ def _try_input(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — �
     fname = strip_fname_quotes(fname)
     if not fname or "\\" in fname:
         # 含 cs 的文件名是计算式（\@journal\substyle@ext）——无法按字面
-        # 解析，非输入尝试：回吐走普通逐字面，不计 missing_input
+        # 解析，非输入尝试：退回走普通逐字面，不计 missing_input
         # （与 v2 ``_do_input`` 同点滤除，W104 诚实降级口径）
         return None
     hit = _resolve(fname, file_dir, root_dir, top_dir=top_dir)

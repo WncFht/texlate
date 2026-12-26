@@ -1,6 +1,6 @@
-r"""``latex.reconstruct.emit`` — splice 落稿哨兵（``reconstruct`` god-file 机械拆分叶）。
+r"""``latex.reconstruct.emit`` — splice 落稿哨兵。
 
-``splice_emit_issues`` 四臂体检：``emit_brace_skew`` 花括净深背离 /
+``splice_emit_issues`` 四分支体检：``emit_brace_skew`` 花括净深背离 /
 ``emit_env_unpaired`` env 配对崩坏 / ``emit_trans_dropped`` 交付译文
 字符加权覆盖 <90% / ``emit_fffd``+``emit_c1_ctrl`` 解码腐坏烙渣。
 只报不拦——note 串由调用方并入 ``slot_diffs`` 对账通道。
@@ -26,7 +26,7 @@ _C1_CTRL_RX = re.compile(r"[\x80-\x9f]")
 _SEG_HIT_MIN_CHARS: Final = 6
 
 
-def splice_emit_issues(  # noqa: C901 — 四臂哨兵平铺即清单
+def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
     src_tex: str,
     zh_tex: str,
     translations: dict[int, str] | None,

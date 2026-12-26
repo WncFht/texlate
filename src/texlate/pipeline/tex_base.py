@@ -61,10 +61,10 @@ def prepare_base(
     main_override: str = "",
     callbacks: PipelineCallbacks | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Create immutable engine-agnostic ``base/`` from ``src_dir``.
+    """从 ``src_dir`` 创建不可变、引擎无关的 ``base/`` 目录。
 
-    Runs ONLY ``compile.prepare.prepare_common()`` — NEVER bakes engine-specific
-    ``fontspec``/``xeCJK``/``ctex``/anchor patches into ``base/``.
+    仅执行 ``compile.prepare.prepare_common()``，绝不将 ``fontspec``/``xeCJK``/
+    ``ctex`` 或引擎专属锚点写入 ``base/``。
     """
     cb = callbacks or PipelineCallbacks()
     _check_cancelled(cb)
@@ -97,12 +97,12 @@ def prepare_base(
     return main_rel, stats
 
 
-# ---------------------------------------------------------------- stage 2: parse base/
+# ---------------------------------------------------------------- 阶段 2：解析 base/
 
 
 @dataclass(slots=True)
 class ParseOutcome:
-    """Engine-agnostic scan output over immutable ``base/``."""
+    """对不可变 ``base/`` 执行引擎无关扫描的结构化结果。"""
 
     scans: dict[str, ScanResult]
     chunk_rows: list[dict[str, Any]]
@@ -118,7 +118,7 @@ def parse_base(
     front_matter: frozenset[str] | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> ParseOutcome:
-    """Parse immutable ``base/`` into stable engine-agnostic chunks."""
+    """解析不可变 ``base/``，产出稳定的引擎无关待翻译分块。"""
     cb = callbacks or PipelineCallbacks()
     fm = default_front_matter() if front_matter is None else front_matter
     tree = scan_tex_tree(
@@ -161,7 +161,7 @@ def parse_base(
     )
 
 
-# ---------------------------------------------------------------- probe helpers
+# ---------------------------------------------------------------- 依赖探针辅助
 
 
 def _safe_probe(
@@ -214,6 +214,3 @@ def _log_probe_diff(probe_rep: Any, res: CompRes, cb: PipelineCallbacks) -> None
             f"{m}={'recorded' if diff.saw(m) else 'unseen'}" for m in probe_rep.missing
         ]
         cb.log("probe missing check: " + ", ".join(status))
-
-
-# ---------------------------------------------------------------- single-engine build attempt

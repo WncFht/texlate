@@ -1,7 +1,7 @@
-"""pipeline 单块路径域（自 ``pipeline`` 出叶）：阶梯调用点 + logfix 回灌重译 + 抄回修复臂。
+"""pipeline 单块路径域：阶梯调用点 + logfix 回灌重译 + 抄回修复分支。
 
-``_XlatSingle`` 是 ``XlatPipeline`` 的单块臂 mixin——每块经 retry 阶梯
-（corrector/slots/repair 全套修复臂）；``retranslate_chunk`` 是 logfix 回灌
+``_XlatSingle`` 是 ``XlatPipeline`` 的单块分支 mixin——每块经 retry 阶梯
+（corrector/slots/repair 全套修复分支）；``retranslate_chunk`` 是 logfix 回灌
 单发重译，不走阶梯，直连 ``xlat.validate.apply_veto`` 兜底。
 """
 
@@ -80,7 +80,7 @@ class _XlatSingle:
     def _repair_fn(
         self, c: ChunkIn
     ) -> Callable[[str, str], tuple[str, list[str]]] | None:
-        """阶梯修复臂：译文缺 token 且 fragment 唯一命中 → 抄回（placeholders 层）。"""
+        """阶梯修复分支：译文缺 token 且 fragment 唯一命中 → 抄回（placeholders 层）。"""
         frags = c.ph_fragments
         if not frags:
             return None

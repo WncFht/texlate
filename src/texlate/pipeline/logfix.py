@@ -1,8 +1,8 @@
-r"""Unified L2 ``pipeline.logfix`` — compile-error attribution, chunk feedback retranslation, and fixloop helpers.
+r"""L2 编译错误归因、分块反馈重译与修复循环辅助（``pipeline/logfix.py``）。
 
-Consumes ``latex.reconstruct.reconstruct_with_spans``, ``core.texlog.ParsedLog``, and
-``compile.taxonomy.logfix_bucket_rx`` directly with engine-aware resplicing.
-Re-exports ``LlmFixer``, ``Patch``, and ``make_llm_hook`` from ``pipeline.llmfix``.
+直接消费 ``latex.reconstruct.reconstruct_with_spans``、``core.texlog.ParsedLog`` 与
+``compile.taxonomy.logfix_bucket_rx``，支持按引擎锚点风格重拼接，并导出
+``pipeline.llmfix`` 中的 ``LlmFixer``、``Patch`` 与 ``make_llm_hook``。
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: Default per-document cap on chunks retranslated in one logfix round.
+#: 单轮 logfix 对单篇文档允许重译的分块上限。
 LOGFIX_MAX_CHUNKS: Final = 10
 _ATTR_WINDOW: Final = 4000
 _ATTR_MAX_ERRORS: Final = 50
@@ -70,18 +70,18 @@ _UNDEF_CS_CULPRIT_RXS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"(?m)^\s*l\.\d+\s*(\\[A-Za-z@]+|\\[^\sA-Za-z])"),
 )
 
-# ---------------------------------------------------------------- runstate
+# ---------------------------------------------------------------- 运行态
 
 
 def split_cid(cid: str) -> tuple[int, int]:
-    """``"fidx:chunk_id"`` -> ``(fidx, chunk_id)``."""
+    """将 ``"fidx:chunk_id"`` 拆分为 ``(fidx, chunk_id)``。"""
     a, b = cid.split(":", 1)
     return int(a), int(b)
 
 
 @dataclass
 class TreeRun:
-    """In-memory scan + translation + span state for logfix rounds."""
+    """供 logfix 轮次使用的内存扫描、译文与区间状态。"""
 
     scans: list[tuple[Path, ScanResult]]
     trans: dict[int, dict[int, str]]
@@ -92,7 +92,7 @@ class TreeRun:
     spans: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
 
 
-# ---------------------------------------------------------------- signatures & attribution
+# ---------------------------------------------------------------- 签名与归因
 
 
 def _bucket_rx(name: str) -> re.Pattern[str]:
@@ -115,7 +115,7 @@ def _sig_head(head: str) -> str:
 
 
 def err_signature(err: LogErrorRecord) -> str:
-    """Stable error signature ``head|culprit`` across en/zh compiles."""
+    """构造跨原文/译文编译稳定的错误签名 ``head|culprit``。"""
     culprit = ""
     if _UNDEF_CS_HEAD_RX.search(err.head):
         culprit = _undef_cs_culprit(err) or ""
@@ -129,18 +129,18 @@ def _sig_set(pl: ParsedLog) -> set[str]:
 
 
 def err_signatures(res: CompRes) -> set[str]:
-    """Extract baseline error signatures from ``CompRes``."""
+    """从 ``CompRes`` 提取基线编译错误签名集合。"""
     return err_signatures_text(log_text_of(res), project_root=res.workdir)
 
 
 def err_signatures_text(log_text: str, *, project_root: Path | None = None) -> set[str]:
-    """Extract error signatures from raw TeX log text."""
+    """从原始 TeX 日志文本提取错误签名集合。"""
     if not log_text:
         return set()
     return _sig_set(parse_log_text(log_text, project_root=project_root))
 
 
-def chunk_spans(  # noqa: PLR0913 -- explicit anchor/reconstruct controls
+def chunk_spans(  # noqa: PLR0913 -- 显式传入锚点与重建参数
     text: str,
     res: ScanResult,
     trans: dict[int, str],
@@ -149,11 +149,9 @@ def chunk_spans(  # noqa: PLR0913 -- explicit anchor/reconstruct controls
     mark_moving: bool = False,
     mark_style: AnchorStyle = "pdfliteral",
 ) -> dict[int, tuple[int, int] | None]:
-    """Compute ``{chunk_id: (start, end) | None}`` using ``reconstruct_with_spans``.
+    """调用 ``reconstruct_with_spans`` 计算 ``{chunk_id: (start, end) | None}``。
 
-    Directly consumes ``latex.reconstruct.reconstruct_with_spans`` — zero private
-    ``_Expander`` imports. If ``text`` on disk differs from freshly reconstructed text
-    (e.g. due to preamble injection), realigns each span via greedy search in ``text``.
+    当磁盘文本因导言区注入等原因与重新拼接结果不一致时，按顺序贪心重对齐区间。
     """
     rebuilt, raw_spans = reconstruct_with_spans(
         res,
@@ -177,7 +175,7 @@ def chunk_spans(  # noqa: PLR0913 -- explicit anchor/reconstruct controls
         if idx < 0:
             idx = text.find(body)
         if idx < 0:
-            # Strip anchors and retry when disk text was scrubbed or unanchored
+            # 磁盘文本已剥除或未注锚时，去除锚点后再重试匹配
             stripped = SEQ_MARK_RX.sub("", body)
             if stripped and stripped != body:
                 idx = text.find(stripped, cur)
@@ -214,7 +212,7 @@ def _resolve_fidx(token: str, run: TreeRun, work: Path) -> int | None:
 
 @dataclass
 class LogAttr:
-    """Lazy per-file text, line-offset, and chunk-span ledger for error attribution."""
+    """按需缓存文件文本、行偏移与分块区间的错误归因器。"""
 
     run: TreeRun
     work: Path
@@ -223,7 +221,7 @@ class LogAttr:
     spans: dict[int, dict[int, tuple[int, int] | None]] = field(default_factory=dict)
 
     def file_state(self, fidx: int) -> None:
-        """Lazily load text, line offsets, and chunk spans for ``fidx``."""
+        """懒加载文件 ``fidx`` 的正文、行首偏移表与分块区间。"""
         if fidx in self.texts:
             return
         f, sres = self.run.scans[fidx]
@@ -249,7 +247,7 @@ class LogAttr:
     def attribute(
         self, fidx: int, tex_line: int, *, nearest: bool = True
     ) -> int | None:
-        """Map a 1-based TeX line number in ``fidx`` to a chunk id."""
+        """将 ``fidx`` 内的 1-based TeX 行号映射到对应分块 ID。"""
         offs = self.line_off[fidx]
         if not (1 <= tex_line <= len(offs) - 1):
             return None
@@ -293,7 +291,7 @@ class LogAttr:
         )
 
     def attr_error(self, err: LogErrorRecord) -> tuple[int, list[int]] | None:  # noqa: PLR0911
-        """Attribute a parsed log error record to ``(fidx, [chunk_ids])``."""
+        """将单条日志错误记录归因到 ``(fidx, [chunk_ids])``。"""
         blob = err.head + "\n" + "\n".join(err.ctx_after)
         if _bucket_rx("infra").search(blob):
             return None
@@ -336,7 +334,7 @@ def attr_localize(
     *,
     baseline_sigs: set[str] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """Attribute ``CompRes`` compile errors -> ``({fidx:cid: {file,line,head}}, n_errors)``."""
+    """将 ``CompRes`` 编译错误定位到分块，返回 ``({fidx:cid: {file,line,head}}, n_errors)``。"""
     pl = parse_comp_log(res)
     if pl.log_missing or not pl.errors:
         return {}, pl.n_errors
@@ -358,13 +356,13 @@ def attr_localize(
     return hits, pl.n_errors
 
 
-# ---------------------------------------------------------------- logfix round
+# ---------------------------------------------------------------- logfix 执行轮次
 
 
 async def retranslate_hits(
     run: TreeRun, hits: dict[str, dict[str, Any]], cap: int
 ) -> dict[str, Any]:
-    """Retranslate attributed chunks one by one via ``run.pipe.retranslate_chunk``."""
+    """逐个经 ``run.pipe.retranslate_chunk`` 重译已归因的出错分块。"""
     rep: dict[str, Any] = {
         "retranslated": [],
         "reverted_rules": [],
@@ -399,7 +397,7 @@ async def retranslate_hits(
     return rep
 
 
-def resplice_files(  # noqa: PLR0913 -- explicit parameters, zero hidden globals
+def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     run: TreeRun,
     work: Path,
     main_rel: str,
@@ -409,7 +407,7 @@ def resplice_files(  # noqa: PLR0913 -- explicit parameters, zero hidden globals
     diffs: bool = True,
     seq_marks: bool | None = None,
 ) -> tuple[list[str], dict[str, list[str]]]:
-    """Reconstruct affected files with engine-specific anchors + refresh build preamble."""
+    """按引擎锚点风格重建受影响文件，并在改动主文件时刷新构建导言区。"""
     marks_on = (
         not env_flag(ENV_NO_SEQ_MARKS, default=False)
         if seq_marks is None
@@ -451,7 +449,7 @@ def resplice_files(  # noqa: PLR0913 -- explicit parameters, zero hidden globals
     return rewritten, diff_map
 
 
-async def alogfix_round(  # noqa: C901, PLR0913 -- explicit dependencies
+async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
     run: TreeRun,
     work: Path,
     main_rel: str,
@@ -463,7 +461,7 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- explicit dependencies
     baseline_sigs: set[str] | None = None,
     seq_marks: bool | None = None,
 ) -> tuple[dict[str, Any], CompRes, Verdict | None]:
-    """Native-async logfix round: localize -> retranslate -> resplice -> recompile -> revert stubborn."""
+    """执行一轮原生异步日志级修复：定位 → 重译 → 重拼接 → 重编译 → 顽固块回退原文。"""
     rep: dict[str, Any] = {"enabled": True, "cap": cap}
     hits, n_err = attr_localize(work, run, res, baseline_sigs=baseline_sigs)
     rep["errors"] = n_err
@@ -528,7 +526,7 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- explicit dependencies
     return rep, last_res, v2
 
 
-# ---------------------------------------------------------------- env_judge
+# ---------------------------------------------------------------- 未知环境判定
 
 
 _ENV_JUDGE_PROMPT = """\
@@ -556,7 +554,7 @@ def _parse_env_verdicts(raw: str, names: Iterable[str]) -> dict[str, bool]:
 async def judge_unknown_envs(
     samples: dict[str, str], translator: Translator
 ) -> dict[str, bool]:
-    """Ask LLM whether unknown LaTeX environments contain translatable prose."""
+    """询问 LLM 未知 LaTeX 环境是否包含应翻译的自然语言正文。"""
     if not samples:
         return {}
     user = "\n\n".join(
@@ -577,20 +575,20 @@ async def judge_unknown_envs(
     return _parse_env_verdicts(raw, samples.keys())
 
 
-# ---------------------------------------------------------------- fixloop helpers
+# ---------------------------------------------------------------- 修复循环辅助
 
 
 def merge_flags(
     probe_flags: Iterable[str], flags: Iterable[str] | None
 ) -> list[str] | None:
-    """Merge and deduplicate probe flags with fixloop engine flags."""
+    """合并并去重探针标志与修复循环产生的引擎标志。"""
     return list(dict.fromkeys([*probe_flags, *(flags or [])])) or None
 
 
 def fixloop_cell_parts(
     cell: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Split a fixloop cell dict into ``(rounds_summary, setup_actions)``."""
+    """将修复循环明细字典拆分为 ``(轮次摘要, 初始化动作)``。"""
     by_round: dict[str, list[dict[str, Any]]] = {}
     for a in cell.get("actions") or []:
         by_round.setdefault(str(a.get("round")), []).append(a)

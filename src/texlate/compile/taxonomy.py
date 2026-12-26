@@ -376,7 +376,7 @@ _ARM_FLAG_RX: Final = re.compile(r"^\(\?([aiLmsux]+)\)")
 def logfix_bucket_rx(
     bucket: Literal["infra", "struct", "filelevel"],
 ) -> re.Pattern[str]:
-    """基于 ``TAXONOMY_HEAD`` 单源构建并缓存 logfix 归因桶正则（0 YAML）。"""
+    """基于 ``TAXONOMY_HEAD`` 单源构建并缓存 logfix 归因桶正则。"""
     cats, extra = _BUCKETS[bucket]
     known = {r.id for r in TAXONOMY_HEAD}
     missing = cats - known

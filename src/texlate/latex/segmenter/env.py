@@ -101,7 +101,7 @@ class _Env:
                 return
         else:
             env, close_t = m.target_env, t
-        # env 非 None ⟹ close_t 非 None（_env_name 不变式；宏端点臂取 t）
+        # env 非 None ⟹ close_t 非 None（_env_name 不变式；宏端点分支取 t）
         close_t = cast("Tok", close_t)
         if env == "document":
             self._doc_opened = True  # 防中段 \documentclass 重入 preamble 档
@@ -109,7 +109,7 @@ class _Env:
         # 环境表未命中且族表全不知 → argspec env 条目：body_role 决定体路由
         # （verbatim/math/protect 走同名路径；text 落下方透明尾）。族表已
         # 知的 env（含 ARG_TRANSPARENT/ENV_MANDATORY_ARG）不交给 argspec——
-        # 既有语义钉死（如 thebibliography 透明体 @X1 trap），数据侧
+        # 既有语义固定（如 thebibliography 透明体 @X1 trap），数据侧
         # body_role 不覆盖族表分类。
         ae = self._argspec_env(env, reg)
         # \begin/\end 宏端点前间隙先剖字面项——不进 v_begin，否则 ENV/
@@ -138,7 +138,7 @@ class _Env:
                 return
             pat = "\\end{" + env + "}"
             if env in DEAD_ENVS:
-                # comment 族行锚整行终结（_env_stop dead 臂同式）——行中
+                # comment 族行锚整行终结（_env_stop 忽略分支同式）——行中
                 # \end{comment} 是体字面，不闭合
                 k = dead_env_end(self.file_texts[fid], env, close_t.pos[2])
             elif env.startswith("filecontents"):
@@ -225,7 +225,7 @@ class _Env:
         self.env_stack.append(env)
         src.scope_push()
 
-    def _unclosed_env(  # noqa: PLR0913, PLR0917 — 尾参四件 + 区间 + 发射开关随调用臂平铺
+    def _unclosed_env(  # noqa: PLR0913, PLR0917 — 尾参四件 + 区间 + 发射开关随调用分支平铺
         self: Segmenter,
         src: TokenSource,
         fid: int,
@@ -239,9 +239,9 @@ class _Env:
     ) -> None:
         r"""未闭合 env 尾：吃环境尾参 → 盖 begin 行 → ``unclosed_env`` 告警。
 
-        ``{cc}`` preamble/版式 ``[opt]`` 尾参不裸进 chunk（R2，全臂同规）。
+        ``{cc}`` preamble/版式 ``[opt]`` 尾参不裸进 chunk（R2，全分支同规）。
         ``emit=False`` = in_arg 面——``_emit`` 换 ENVTAG run 项（界延到
-        preamble 后）。``_flush_run`` 由调用方按臂先行。
+        preamble 后）。``_flush_run`` 由调用方按分支先行。
         """
         end = self._eat_env_args(src, fid, close_t.pos[2], env, reg, ae)
         vspan = self._cover_to(fid, end)
@@ -294,10 +294,8 @@ class _Env:
         for _ in range(self._env_pop(env, vspan.start)):
             src.scope_pop()
         if not self._doc_opened and not self.env_stack and self._doc_begin >= 0:
-            # 前置发射 env（preamble abstract 等）弹空栈 → 回 preamble 档
-            # 直到 ``\begin{document}``；document 已开则永不回档。
-            # ``_doc_begin<0``（\input 散件全篇无 document）不回档——
-            # 无档可回，否则顶层 env 一弹栈余文全灭（t_e300 实证 13 段丢）。
+            # 导言区前置环境弹空栈时恢复导言区状态直至 \begin{document}；
+            # 若整篇无 \begin{document}（如 \input 子文件）则不恢复，以免吞掉后续正文。
             self._preamble = True
 
     def _env_pop(self: Segmenter, env: str, vpos: int) -> int:
@@ -367,7 +365,7 @@ class _Env:
         ``read()`` 原始流前瞻找闭名 cs 或 ``\end{open}`` env 闭形——
         块不嵌套、首命中即闭合（``\end{labellist}`` 混搭形是 TeX 合法
         ``\end{X}``→``\endX`` 展开的对价）。``\verb`` 定界体/``\input``
-        前瞻展开两分支与 ``_find_env_end`` 同规。未命中回吐全部已收
+        前瞻展开两分支与 ``_find_env_end`` 同规。未命中退回全部已收
         token 返回 ``None``（调用方落 unknown-cs 保守路径）。
         """
         collected: list[Tok] = []
@@ -406,7 +404,7 @@ class _Env:
         r"""``\begin`` 行尾 token 版：版式 ``[opt]`` + 强制 ``{arg}`` 数。
 
         ``[opt]`` 内容过 ``env_opt_is_format``——版式参吃掉进 LITERAL，
-        定理类标题正文回吐随主流进 chunk（F6 修复语义）。mand =
+        定理类标题正文退回随主流进 chunk（F6 修复语义）。mand =
         ``ENV_MANDATORY_ARG`` ∪ 登记 ``spec`` 的 ``m`` 槽数。v1
         ``ws_skip_arg`` 结果恒入 ``pos``——ws token 拉出即消费（字节
         随 ``_cover_to`` 进 begin 行），只参数 token 未中才 ``unread``。
@@ -422,13 +420,13 @@ class _Env:
         elif x.kind == "other" and x.text == "[":
             hit = self._collect_group(src, x, brace=False)
             if hit is None:
-                return x.pos[1]  # `[` 未闭——组已回吐主流重扫；ws 在 pos 内
+                return x.pos[1]  # `[` 未闭——组已退回主流重扫；ws 在 pos 内
             inner, closer = hit
             content = self.file_texts[fid][x.pos[2] : closer.pos[1]]
             if env_opt_is_format(env, content):
                 pos = closer.pos[2]
             else:
-                src.unread([x, *inner, closer])  # 标题正文回吐进 chunk
+                src.unread([x, *inner, closer])  # 标题正文退回进 chunk
                 return x.pos[1]
         else:
             src.unread([x])
@@ -447,20 +445,20 @@ class _Env:
                 break
             hit = self._collect_group(src, x, brace=True)
             if hit is None:
-                pos = x.pos[1]  # `{` 未闭已回吐；ws 消费进 pos
+                pos = x.pos[1]  # `{` 未闭已退回；ws 消费进 pos
                 break
             pos = hit[1].pos[2]
         if mand == 0:
             # 未注册环境的列型前导参（``\begin{mytable}{>{\raggedright}
             # p{4cm}}`` 形）——无 ``ENV_MANDATORY_ARG``/签名可据，首 ``{..}``
             # 形似列参即吃进 begin 行字面段（R3；``{Title}`` 形文本参
-            # 回吐主流——判据/误伤面见 ``looks_like_colspec``）
+            # 退回主流——判据/误伤面见 ``looks_like_colspec``）
             p3: list[Tok] = []
             x = self._peek_nonspace(src, p3)
             if x is not None and x.kind == "lbrace":
                 hit = self._collect_group(src, x, brace=True)
                 if hit is None:
-                    return x.pos[1]  # `{` 未闭——组已回吐；ws 在 pos 内
+                    return x.pos[1]  # `{` 未闭——组已退回；ws 在 pos 内
                 inner, closer = hit
                 if looks_like_colspec(self.file_texts[fid][x.pos[2] : closer.pos[1]]):
                     return closer.pos[2]
@@ -479,7 +477,7 @@ class _Env:
     ) -> int:
         r"""Argspec 签名驱动的 ``\begin`` 尾参：非文本参吃掉进 LITERAL。
 
-        ``text``/``opt-text`` 角色参回吐主流——beamer
+        ``text``/``opt-text`` 角色参退回主流——beamer
         ``\\begin{frame}{Title}`` 的 ``d{}`` 标题吃进字面段就永不进
         chunk（今日 ``{title}`` 组随正文流的召回面不能回退）。可选位
         （``o``/``O``/``d``/``D``）仍过 ``env_opt_is_format``——数据里
@@ -496,7 +494,7 @@ class _Env:
             role = e.arg_roles[k] if k < len(e.arg_roles) else "skip"
             if kind in ("o", "O", "d", "D"):
                 # 可选位：role=text 的定界参是标题（frame ``{Title}``）
-                # 直接回吐——``env_opt_is_format`` 会把单字符标题误判
+                # 直接退回——``env_opt_is_format`` 会把单字符标题误判
                 # 成位置字母；``d<>`` 叠层 spec 恒版式（``+-`` 内容不在
                 # 版式字符表）；其余角色过版式判定（``skip`` 对 ``[opt]``
                 # 只是缺省标注，定理 ``[Name]`` 不归其管——F6 语义保持）。
@@ -576,7 +574,7 @@ class _Env:
         ``tag_span`` = ``(fid, tag_start, tag_end)``——回放期事件 token 与
         录制期同一批（raw 流子集保序）。失效检测：同 fid raw token 越过
         ``tag_end``（end tag 已被中间展开/消费吃掉）、tag 区被外来 token
-        打断、tag 首 token 缺失、流尽——一律回吐已拉 token 返回 None，
+        打断、tag 首 token 缺失、流尽——一律退回已拉 token 返回 None，
         由 ``_find_env_end`` 正常续扫（事件重录，墓标保持完备）。
         """
         tfid, ts, te = tag_span
@@ -612,7 +610,7 @@ class _Env:
         r"""Dead 族闭合判据：``\end`` cs 与 ``{env}`` rbrace 同 fid + 行锚字面。
 
         comment 族终结是纯字面行锚——行中 ``\end{env}`` 是体字面不闭合
-        （``_env_stop`` dead 臂同式）。``_find_env_end``/
+        （``_env_stop`` 忽略分支同式）。``_find_env_end``/
         ``_skip_verbatim_env_toks`` 与组内 ``_grp_find_env_end`` 三处同判；
         名等（``n == env``）与 ``\end`` 名判留给调用方。
         """
@@ -627,7 +625,7 @@ class _Env:
 
         命中返回 ``(end_cs_or_macro_tok, 末位 token, body_toks)``——tag
         起点 = 首元 ``pos[1]``、体 token 列供 ``_env_with_mined`` 重放；
-        未命中回吐全部已收 token 返回 None。
+        未命中退回全部已收 token 返回 None。
         ``*`` 两侧归一（泄漏 C1）；verb 定界体/嵌套 verbatim env 体内
         假 ``\end`` 不计（v1 ``skip_verb_at``/VERBATIM 跳的 token 版）。
 
@@ -654,7 +652,7 @@ class _Env:
                         hit = self._replay_dead(src, dead.end_tag[k])
                         if hit is not None:
                             return hit
-                        break  # 失效已回吐 → 落正常扫描（事件重录）
+                        break  # 失效已退回 → 落正常扫描（事件重录）
                 else:
                     return None  # 事件流完备——无配对即真未闭合
         collected: list[Tok] = []
@@ -686,14 +684,14 @@ class _Env:
             if x.text in ("begin", "end"):
                 n, c, grp = self._env_name(src)
                 if n is None:
-                    # 失败 token 回吐重分派——grp 里可能藏着真 \end{target}
+                    # 失败 token 退回重分派——grp 里可能藏着真 \end{target}
                     # （``\begin \end{figure}`` 形），v1 pos 不动等价
                     src.unread(grp)
                     continue
                 c = cast("Tok", c)  # n 非 None ⟹ c 非 None（_env_name 不变式）
                 collected.extend(grp)
                 if env in DEAD_ENVS:
-                    # comment 族行锚整行终结、体不嵌套（_env_stop dead 臂
+                    # comment 族行锚整行终结、体不嵌套（_env_stop 忽略分支
                     # 同式）——行中/断序列 \end{env}、异名交叉 \end、体内
                     # \begin{env} 与 verb/verbatim 跳读资格全不落，纯体字面
                     if (
@@ -837,7 +835,7 @@ class _Env:
         r"""嵌套 verbatim env 体整段跳读（体内 ``\end{target}`` 是字面）。
 
         comment 族体不嵌套、仅行锚 ``\\end{env}`` 终结（``_env_stop`` dead
-        臂同式）——行中 ``\\end{comment}`` 与体内 ``\\begin{comment}``
+        分支同式）——行中 ``\\end{comment}`` 与体内 ``\\begin{comment}``
         全是体字面。
         """
         dead = env in DEAD_ENVS
@@ -851,7 +849,7 @@ class _Env:
                 continue
             n, c, grp = self._env_name(src)
             if n is None:
-                src.unread(grp)  # 回吐重分派（同 _find_env_end）
+                src.unread(grp)  # 退回重分派（同 _find_env_end）
                 continue
             c = cast("Tok", c)  # n 非 None ⟹ c 非 None（_env_name 不变式）
             collected.extend(grp)

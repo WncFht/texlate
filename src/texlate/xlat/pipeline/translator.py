@@ -1,4 +1,4 @@
-"""pipeline Translator 协议 + 网关适配域（自 ``pipeline`` 出叶）。
+"""pipeline Translator 协议 + 网关适配域。
 
 ``Translator`` 是协议：真路径 = ``GatewayTranslator``（ChatClient + prompts），
 mock 路径 = ``.mock.MockTranslator``（占位译文供 E2E/bench，不触网、确定性）。
@@ -126,7 +126,7 @@ _C0_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 class GatewayTranslator:
     """`ChatClient` 的 Translator 适配：HTTP 退避 + length 截断放大重试 + scope 限流。
 
-    ``channel_id`` 是路由归属性——渠道级冷却落戳/切臂归因的键，空串 =
+    ``channel_id`` 是路由归属性——渠道级冷却落戳/切分支归因的键，空串 =
     非渠道路径（header/env 直配）。``limits`` 是 ``(scope, cap)`` 元组
     序列（global → channel → model 定序），仅在单次 HTTP attempt 内
     acquire——退避 sleep 期间释放并发槽，避免 429 风暴饿死同池请求。

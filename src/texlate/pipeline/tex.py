@@ -84,24 +84,24 @@ def _load_glossary(
     )
 
 
-async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 TeX pipeline
+async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L2 TeX 管线编排
     src_dir: Path,
     config: RunConfig,
     *,
     translator: Translator | None = None,
     callbacks: PipelineCallbacks | None = None,
     rev: int = 1,
-    state: Any = None,  # noqa: ANN401 -- StateStore or DBStateBridge duck type
-    cache: Any = None,  # noqa: ANN401 -- MutableMapping or SegmentCache duck type
+    state: Any = None,  # noqa: ANN401 -- 兼容 StateStore 或 DBStateBridge 鸭子类型
+    cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
     pre_translations: Mapping[str, str] | None = None,
 ) -> RunResult:
-    """Full unified L2 TeX pipeline: ``src -> base/ -> parse -> translate -> builds/rev-N-eng/ -> publish``."""
+    """L2 统一 TeX 全流程：``src -> base/ -> parse -> translate -> builds/rev-N-eng/ -> publish``。"""
     cb = callbacks or PipelineCallbacks()
     work_dir = config.work_dir
     work_dir.mkdir(parents=True, exist_ok=True)
     base_dir = work_dir / "base"
 
-    # 1. Immutable engine-agnostic base/
+    # 1. 准备不可变、引擎无关的 base/
     cb.stage("parsing", "规范化源工程", 10)
     try:
         main_rel, norm_stats = await asyncio.to_thread(
@@ -125,7 +125,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
             },
         )
 
-    # 2. Engine-agnostic parse
+    # 2. 引擎无关源码解析
     parsed = await asyncio.to_thread(
         parse_base,
         base_dir,
@@ -135,7 +135,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
     )
     cb.stage("parsing", "解析完成", 25)
 
-    # 3. Translate (or adopt pre_translations for share-sourced runs)
+    # 3. 翻译阶段（共享缓存命中时直接复用 pre_translations）
     tr = translator if translator is not None else MockTranslator()
     glossary = _load_glossary(base_dir, config, cb)
     translations: dict[str, str] = {}
@@ -223,7 +223,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
         )
         cb.stage("translating", "翻译完成", 85)
 
-        # Optional env_judge filter for unknown envs
+        # 可选的未知环境翻译判定过滤
         ej_on = env_switch(ENV_ENV_JUDGE, explicit=config.env_judge, default=False)
         if ej_on and not isinstance(tr, MockTranslator) and translations:
             samples: dict[str, str] = {}
@@ -242,7 +242,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- full L2 
                                     chunk_db_id(rel, c.span.start, c.span.end), None
                                 )
 
-    # 4. Isolated per-engine revision build + zero-retranslation fallback + align + atomic publish
+    # 4. 隔离修订版编译 + 跨引擎零重译回退 + 对齐 + 原子发布
     cb.stage("compiling", "编译", 90)
     result = await compile_and_align_revision(
         base_dir=base_dir,
@@ -278,7 +278,7 @@ def base_condition(
     *,
     engine_factory: Callable[[str], Engine] | None = None,
 ) -> dict[str, Any]:
-    """Compile untranslated source tree directly (bench attribution baseline)."""
+    """直接编译未翻译源码树（用于基准测试归因对照）。"""
     eng = (
         engine_factory(eng_name) if engine_factory is not None else engine_for(eng_name)
     )

@@ -1,6 +1,6 @@
-"""pipeline 结果账本域（自 ``pipeline`` 出叶）：skip/直通落形 + 否决网/auth 闸/emit 双档收账。
+"""pipeline 结果账本域：skip/直通落形 + 否决网/auth 闸/emit 双档收账。
 
-``_XlatLedger`` 是 ``XlatPipeline`` 的账本臂 mixin——每个 ChunkResult 走
+``_XlatLedger`` 是 ``XlatPipeline`` 的账本分支 mixin——每个 ChunkResult 走
 「``xlat.validate.apply_veto`` → auth 闸入账 → state/on_result emit」的统一点列，
 普通 ``Exception`` 记 log 续走、``BaseException`` 收 ``_FatalLedger`` 由
 ``_drain``/``run()`` 序章尾重抛（worker 不死 → ``queue.join()`` 不锁，E3）。
@@ -29,7 +29,7 @@ class _FatalLedger:
 
     普通 ``Exception`` 逐点 log 续走；``BaseException``（KI/SE/GE）收进本账
     绝不外泄——逃逸即杀 worker → ``queue.join()`` 死锁（E3）。消费约定：
-    ``bool(fatal)`` 为「已挂」判据（worker 排空臂只摘不做），``raise_first``
+    ``bool(fatal)`` 为「已挂」判据（worker 排空分支只摘不做），``raise_first``
     在 ``_drain`` 收敛后 / ``run()`` 序章尾统一重抛首笔。
     """
 

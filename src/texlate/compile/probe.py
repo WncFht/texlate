@@ -1,4 +1,4 @@
-r"""声明依赖静态探针 + ``compiled_dependencies`` 权威集差分（Clean-Slate）。
+r"""声明依赖静态探针 + ``compiled_dependencies`` 权威集差分。
 
 - ``target_probe``：编译前扫主文件 preamble 的 ``\usepackage``/``\documentclass``/
   ``\input`` 声明依赖，区分 ``local`` / ``tl_pkg`` / ``missing`` 并提取

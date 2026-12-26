@@ -101,7 +101,7 @@ def classify_body(body: str) -> tuple[MacroKind, str]:
     的真 ``\\end`` 也永远够不着，登记成 env_end 只会召回双输。
     ``\\begin`` 不做头匹配同理（``\\wrap{…\\begin{c}…\\end{c}}``
     被误登记 env_begin 会把调用点当 ``\\begin`` 处理）。
-    ``\\csname endX\\endcsname`` 臂同走 R7 尾匹配（``\\def\\eea{
+    ``\\csname endX\\endcsname`` 分支同走 R7 尾匹配（``\\def\\eea{
     \\relax\\csname endeqnarray\\endcsname}`` 前缀闸同口径）。
     """
     stripped = body.strip()
@@ -256,11 +256,11 @@ def parse_argspec(spec_str: str) -> list[ArgSpec]:  # noqa: C901, PLR0912 — sp
     ``v`` 逐字；``e{}/t<>`` 修饰/测试（解析即跳过语义）；``u{}`` 读至
     token 列（``delim_toks`` 以**默认猫码**物化——签名串是静态数据无
     活体猫码可取，gullet ``u`` 位由调用点 ``self._lex`` 同形物化）；
-    ``l`` → ``g``（读到 ``{`` 回吐不消费）；``b`` 环境体零宽占位。
+    ``l`` → ``g``（读到 ``{`` 退回不消费）；``b`` 环境体零宽占位。
 
     xparse ``g``（可选 ``{..}`` 组）→ ``ArgSpec("G")`` 零宽占位——
     不可落 ``"g"`` 位（那是 ``l`` 的 until-group 语义），亦不可丢
-    （槽位序与 ``arg_roles``/``#i`` 对齐，``_args_tok`` else 臂零宽
+    （槽位序与 ``arg_roles``/``#i`` 对齐，``_args_tok`` else 分支零宽
     不消费同 ``b`` 先例）；真实消费待 ``_args_tok`` 对价槽型。
     ``E``/``x``（带缺省修饰/可展开参）表路无对价 → 跳过不产位。
     """

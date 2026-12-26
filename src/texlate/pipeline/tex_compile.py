@@ -180,7 +180,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
 ) -> _EngineBuildOutcome:
-    """Build isolated ``builds/rev-<rev>-<engine_name>/`` from immutable ``base/``."""
+    """基于不可变 ``base/`` 构建单引擎隔离目录 ``builds/rev-<rev>-<engine_name>/``。"""
     build_dir = work_dir / "builds" / f"rev-{rev}-{engine_name}"
     if build_dir.exists():
         shutil.rmtree(build_dir)
@@ -363,7 +363,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         callbacks.sink_event("logfix", logfix_rep)
         if v_lf is not None:
             verdict = v_lf
-        # Sync any retranslated or reverted chunks back to cur_trans
+        # 将 logfix 重译或回退的分块同步回 cur_trans
         for key, db_cid in db_of.items():
             fidx_s, ccid_s = key.split(":", 1)
             fidx_i, ccid_i = int(fidx_s), int(ccid_s)
@@ -437,7 +437,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
 
 
-# ---------------------------------------------------------------- stage 4: compile, fallback, align & publish
+# ---------------------------------------------------------------- 阶段 4：编译、回退、对齐与发布
 
 
 async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
@@ -457,12 +457,11 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
 ) -> RunResult:
-    """Compile isolated ``builds/rev-<rev>-<eng>/`` with zero-retranslation cross-engine fallback.
+    """构建隔离目录 ``builds/rev-<rev>-<eng>/``，支持跨引擎零重译回退与双语对齐。
 
-    If primary ``hjfy-pdflatex`` hits ``fontspec`` / missing CJK glyph / SIGSEGV / unrecoverable
-    compile failure and ``xelatex`` is in route candidates, immediately builds
-    ``builds/rev-<rev>-xelatex/`` from the exact same immutable ``base/`` and already-translated
-    chunks (ZERO re-translation!).
+    若主力引擎 ``hjfy-pdflatex`` 遇到 ``fontspec``、中文缺字、段错误或不可恢复编译失败，
+    且路由候选包含 ``xelatex``，则直接复用同一不可变 ``base/`` 与已翻译分块构建
+    ``builds/rev-<rev>-xelatex/``，无需重新翻译。
     """
     cb = callbacks or PipelineCallbacks()
     pol = policy or RepairPolicy.resolve(
@@ -522,7 +521,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             engine_name="xelatex",
             main_rel=main_rel,
             scans=scans,
-            translations=translations,  # Exact same translations — ZERO re-translation!
+            translations=translations,  # 复用同一份译文，零重译
             chunk_rows=chunk_rows,
             config=config,
             callbacks=cb,
@@ -622,7 +621,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             },
         )
 
-    # Package final build artifacts inside winner.build_dir
+    # 在胜出构建目录 winner.build_dir 内打包最终产物
     zh_zip = await asyncio.to_thread(
         zip_zh_sources,
         winner.zh_dir,
@@ -634,7 +633,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         compile_log = winner.build_dir / "compile.log"
         compile_log.write_text(log_text_of(winner.res), encoding="utf-8", newline="")
 
-    # Update chunk_rows view with any logfix retranslations/reverts before dual.json
+    # 生成 dual.json 前同步 logfix 的重译与回退结果到分块视图
     effective_rows = []
     for r in chunk_rows:
         cid = str(r["chunk_id"])
@@ -686,7 +685,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         files=files_map,
     )
 
-    # Atomic publish callback
+    # 原子发布回调
     if cb.on_publish is not None:
         cb.on_publish(rev, winner.engine, artifacts)
 
@@ -755,6 +754,3 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         stats=stats,
         report=report,
     )
-
-
-# ---------------------------------------------------------------- full TeX pipeline entrypoint

@@ -43,25 +43,25 @@ class _Input:
     # ------------------------------------------------------------ \input 族
 
     def input_expand(self: Gullet, trig: Tok) -> tuple[bool, Tok | None]:
-        r"""前瞻臂 ``\input`` 族展开（``TokenSource`` 契约）→ ``(True, hit)``。
+        r"""前瞻分支 ``\input`` 族展开（``TokenSource`` 契约）→ ``(True, hit)``。
 
         分段器 env/verbatim 体配对用 ``read()`` 原始前瞻、不触发展开——
         ``\input`` 族 cs 交回此口正常内联（marker 顶顶替已入列的 cs，
         新源 token 由后续 ``read()`` 照常进收集）。``ArgMismatch``（流尽
-        残参/必需组缺席/解析失败）→ ``_trace`` 回吐 + ``hit=None``
+        残参/必需组缺席/解析失败）→ ``_trace`` 退回 + ``hit=None``
         （cs 留 literal）。
         """
         try:
             return True, self._do_input(trig, trig.text)
         except ArgMismatch:
-            self.unread(self._trace)  # ArgMismatch 回吐协议（§3.5）
+            self.unread(self._trace)  # ArgMismatch 退回协议（§3.5）
             return True, None
 
     def _do_input(self: Gullet, trig: Tok, name: str) -> Tok | None:  # noqa: C901, PLR0912, PLR0915 — 八形态参数语法平铺即 §7 触发面
         r"""``\input`` 族：解析文件名 → 压新 Mouth 进 ``inputs``（§10）。
 
         失败（参数缺席/不存在/超深/已见）→ ``ArgMismatch``——§3.5 协议由
-        ``input_expand``/``_exec_prim`` 统一回吐已读 + 交出 ``\input`` 本体；
+        ``input_expand``/``_exec_prim`` 统一退回已读 + 交出 ``\input`` 本体；
         warning 在 raise 前按序记。
         """
         trace = self._trace = []
@@ -104,7 +104,7 @@ class _Input:
             fname = strip_fname_quotes(fname)
         if not fname or "\\" in fname:
             # 含 cs 的文件名是计算式（\@journal\substyle@ext）——无法按
-            # 字面解析，非输入尝试：回吐走普通 token 流，不计 missing_input
+            # 字面解析，非输入尝试：退回走普通 token 流，不计 missing_input
             raise ArgMismatch
         file_dir = self._file_dir_of(trig)
         hit = self._resolve_input(fname, file_dir, self.root_dir, top_dir=self.top_dir)

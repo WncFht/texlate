@@ -78,10 +78,10 @@ class _DefCmd:
         eager: bool = False,
         head: Tok | None = None,
     ) -> Tok | None:
-        r"""``\def\name<参数文本>{体}``（``DefCommand`` Primitives.py:127-168）。
+        r"""``\def\name<参数文本>{体}``（参照 plasTeX ``DefCommand``）。
 
         参数文本 = ``\name`` 与首个 ``{`` 间全部 token，定义时编译为 spec；
-        ``##`` 检出后体/参数文本同折叠一层（Primitives.py:146-160）。
+        ``##`` 检出后体/参数文本同折叠一层（参照 plasTeX ``Primitives``）。
         ``\edef/\xdef``（``eager``）先对体跑一遍展开再登记（哨兵界标法）。
         ``head`` = ``\long/\outer/\global`` 前缀链首 token（marker span
         从它起算；缺省 = ``trig``）。
@@ -114,7 +114,7 @@ class _DefCmd:
             return self._def_fail(trig, trace, "param text illegal")
         if self._has_double_hash(ptext):
             # `##` 在**参数文本**（非体）出现 → 该 def 写深了一层，ptext+ 体同折
-            # （Primitives.py:146-160 的判定域是 args；体里的 ## 归 expand_def 管）
+            # （参照 plasTeX ``DefCommand``，判定域为 args；体里的 ## 归 expand_def 管）
             ptext = self._fold_hashes(ptext)
             body = self._fold_hashes(body)
             spec = self._compile_param_text(ptext, has_brace=True)
@@ -199,7 +199,7 @@ class _DefCmd:
                     out = self._exec_prim(t)
                 except ArgMismatch:
                     self.unread(self._trace)
-                    return t  # §3.5：回吐已读 + 本体交出
+                    return t  # §3.5：退回已读 + 本体交出
                 if out is None:
                     continue
                 return out
@@ -211,7 +211,7 @@ class _DefCmd:
         return trace[-1].pos[2] if trace else -1
 
     def _def_fail(self: Gullet, trig: Tok, trace: list[Tok], why: str) -> Tok:
-        r"""定义解析失败（§3.5）：不登记 + 全部回吐 + ``\def`` 本体交出。"""
+        r"""定义解析失败（§3.5）：不登记 + 全部退回 + ``\def`` 本体交出。"""
         self._warn("def_parse_fail", trig, why)
         self.unread(trace)
         return trig
@@ -222,7 +222,7 @@ class _DefCmd:
         链目标 = ``\def`` 族 + ``\let`` + ``\newif``（任意序前缀均可叠）；
         ``\global`` 传 scope（``\global\let`` 组内写底帧），
         ``\long/\outer/\protected`` 消费不传递（语义未建模——吞掉字节防
-        前缀泄 literal）。链外目标 → 回吐 + 本体交出（保守：``\global``
+        前缀泄 literal）。链外目标 → 退回 + 本体交出（保守：``\global``
         续 ``\catcode`` 这类写透未实现，见 ``CatTable.set`` 注）。
         """
         trace = self._trace = []
@@ -261,7 +261,7 @@ class _DefCmd:
 
     @staticmethod
     def _fold_hashes(toks: list[Tok]) -> list[Tok]:
-        r"""``##`` 折叠一层（Primitives.py:146-160）：每段 ``#`` 连跑去一。
+        r"""``##`` 折叠一层（参照 plasTeX ``Primitives``）：每段 ``#`` 连跑去一。
 
         k 个连续 ``#`` + 非 ``#`` → k−1 个 ``#`` 留下。
         """

@@ -114,7 +114,7 @@ def _pos_at(
             # 针首字按行内字位内插：同视觉行多 seq 锚（TOC 行/行内多标）
             # 行级 x0 并列时 x 序失效——containing 同排格段规取 x0≤点击
             # 最右者会吸错邻（bedd seq76/79 同 TOC 行同幅面锚实证）。
-            # 栏身份钉死行左缘：col0 行内插越中缝会把通栏行针记成 col1。
+            # 栏身份固定行左缘：col0 行内插越中缝会把通栏行针记成 col1。
             xi = x + (off - b[0]) / ln * (b[4] - b[3])
             x = min(xi, _COL_SPLIT_X - 0.001) if b[3] < _COL_SPLIT_X else xi
     return {"page": b[1], "fraction": b[2], "x": x, "x1": b[4]}
@@ -371,9 +371,7 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
     # 会零星撞上 CJK 区（85234 字符混 156 个 CJK 照样全废实证）
     zh_cjk = sum(1 for ch in zh_stream if "一" <= ch <= "鿿")
     zh_starved = zh_cjk < max(100, len(zh_stream) // 20)
-    # 死活判据看针面 CJK 占比而非 chunks any()——zh==en 未译任务流面
-    # CJK 必饥荒，旧判据把可匹配的英文针全灭、锚全靠 _interp_t 猜
-    # （t_e300 实证 zh 锚 0.45 frac 级错位）
+    # 按待匹配段自身的 CJK 占比判断译文流是否失效，避免未翻译英文任务被误判导致锚点大幅漂移
     zh_nd_len = sum(len(nd) for _s, nd in zh_needles)
     zh_nd_cjk = sum(1 for _s, nd in zh_needles for ch in nd if "一" <= ch <= "鿿")
     zh_dead = zh_starved and zh_nd_cjk > max(100, zh_nd_len // 4)

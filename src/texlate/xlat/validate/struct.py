@@ -1,4 +1,4 @@
-r"""validate.rules.struct — 结构配对规则域叶 (validate.rules 域缝叶)。
+r"""``xlat.validate.struct`` — 结构配对校验规则。
 
 四族 src↔zh 结构相对判定：``{}`` 平衡（``_check_brace``）、
 ``\\begin/\\end`` 栈配对 + 环境名 multiset 标记（``_check_env``）、
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 #: 连写抓一组，消费端逐对剥）/ *ref 族 / *refrange 双 key 族
 #: （crefrange/cpagerefrange）/ *label 族（label/zlabel……）/ bibitem /
 #: addbibresource / addglobalbib / bibliography 族。只抓 {..} key
-#: 参数，可选 [..] 先吃掉；refrange 臂多抓第二个 {..}。
+#: 参数，可选 [..] 先吃掉；refrange 分支多抓第二个 {..}。
 KEY_CMD_RX: Final = re.compile(
     r"\\[a-zA-Z@]*[Cc]ites\*?"
     r"(?:\s*\[[^\]\n]*\])*"
@@ -41,7 +41,7 @@ KEY_CMD_RX: Final = re.compile(
     r"\s*\{([^{}]*)\}(?:\{([^{}]*)\})?"  # 第二参相邻才算——带空格多为正文 {..}
 )
 
-#: ``*cites`` 臂组内逐对 ``{..}`` 剥 key 用（其余臂组内容本就不含花括号，
+#: ``*cites`` 分支组内逐对 ``{..}`` 剥 key 用（其余分支组内容本就不含花括号，
 #: findall 空集时回落整组原文）。
 _BRACE_SEQ_RX: Final = re.compile(r"\{([^{}]*)\}")
 
@@ -194,7 +194,7 @@ def _check_env(ctx: _Ctx) -> None:
 def _key_multiset_masked(snc: str) -> Counter[str]:
     r"""cite/ref/label/bib key 多重集（逗号拆分，[..] 可选参豁免）——遮盖视图入参。
 
-    refrange 臂的第二 {..} 也是 key 参数（``\crefrange{a}{b}``），
+    refrange 分支的第二 {..} 也是 key 参数（``\crefrange{a}{b}``），
     group 1-3 逐组点算。
     """
     c: Counter[str] = Counter()

@@ -6,7 +6,7 @@ finalize_auto_extracted_glossary`` 的逐 src ``Counter.most_common`` 多数表�
 小样本探针（5 篇跨域 113 词 ~96% 正确）与扩样 A/B
 （term_inconsistency 100%→43%）定案后产品化。
 
-调用约定（抽取臂、非 judge 面）：默认模型 ``swe-2-medium``、temperature 0.1、
+调用约定（术语抽取路径、非 judge 面）：默认模型 ``swe-2-medium``、temperature 0.1、
 max_tokens 8192（reasoning 预算下限）；传输错误 ``call_with_backoff`` 3 试，
 read timeout 沿用 ``ChatClient`` 默认 300s。网关地址/密钥不进本模块——
 ``client`` 由调用方注入。
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 抽取臂默认模型——非 judge 面（judge 用 swe-2-max）；引 ``DEFAULT_MODEL``
+#: 术语抽取路径默认模型——非 judge 面（judge 用 swe-2-max）；引 ``DEFAULT_MODEL``
 #: 钉在免费集池首，防 preference 轮换后字面量漂移（client.py 常量注同约定）
 EXTRACT_MODEL = DEFAULT_MODEL
 #: 一批打包上限（字）。小样本 2400 / 扩样 4000 两档实测均净，产品取保守档

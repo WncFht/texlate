@@ -1,6 +1,6 @@
-r"""compile.latex209.main — 升级编排主入口叶 (compile.latex209 域缝叶)。
+r"""``compile.latex209.main`` — LaTeX 2.09 升级编排主入口。
 
-``upgrade_209`` 主编排 + 其私有臂：改名目标类可解析性守卫
+``upgrade_209`` 主编排 + 其私有分支：改名目标类可解析性守卫
 ``_target_resolvable``（本叶命名空间即 monkeypatch 锚点——patch
 ``latex209.main._target_resolvable`` 才改 ``upgrade_209`` 的调用解析）、
 revtex4-2 ``\topskip`` 活赋值删除、首个深度 0 ``\documentstyle`` 定位。

@@ -1,4 +1,4 @@
-r"""``latex.tables.argspec`` — ``data/argspec.json`` 装载与查表（``tables`` god-file 机械拆分叶）。
+r"""``latex.tables.argspec`` — ``data/argspec.json`` 装载与查表。
 
 ``argspec_tables`` 懒加载 + 进程级缓存 → ``(macros, envs)`` 两张
 ``name → ArgspecEntry`` 表；``argspec_lookup``/``argspec_lookup_env``
@@ -30,7 +30,7 @@ def argspec_tables() -> tuple[dict[str, ArgspecEntry], dict[str, ArgspecEntry]]:
     ``\\usepackage``/``\\documentclass``——工程按 ``\\input`` 拆开后
     体文件查不到导言区包名，包门必假阴 → 门控已退役，两侧查表
     均不按包过滤（``pkgs`` 收集端已拆，``ScanState.pkgs`` 只剩
-    ClassVar 空集保读口形态——外部测试钉死）。
+    ClassVar 空集保读口形态——外部测试固定）。
     """
     raw = resources.files("texlate.latex").joinpath("data/argspec.json")
     data = json.loads(raw.read_text(encoding="utf-8"))
@@ -61,7 +61,7 @@ def argspec_lookup(name: str, _pkgs: set[str]) -> ArgspecEntry | None:
     器），cite/ref 词族按名先行、签名只决定保护参目。不吃签名会把
     key 参漏成散文送译——``\\crefrange{a}{b}`` 第二参、``\\joref``
     尾四组实证泄漏 → cleveref ``\\cref@resetstack`` 递归炸栈
-    （2105.00111）。``text``/``opt-text`` 角色参回吐主流不受影响；
+    （2105.00111）。``text``/``opt-text`` 角色参退回主流不受影响；
     最坏形态 = 未加载包同名 cs 按签名多吞若干组（有界少译，无腐蚀
     面）。``_pkgs`` 死参——旧门控签名留位（调用面仍传
     ``state.pkgs``），不读。
@@ -78,7 +78,7 @@ def argspec_lookup_env(name: str, _pkgs: set[str]) -> ArgspecEntry | None:
     漏成散文送译——thmtools ``restatable`` 实证：
     ``\\begin{restatable}{theorem}{main}`` 的两参进 chunk 被译成
     ``{这是译文}{这是译文}`` → cleveref ``\\cref@resetstack`` 递归炸栈
-    （2105.00111）。``text``/``opt-text`` 角色参回吐主流不受影响；
+    （2105.00111）。``text``/``opt-text`` 角色参退回主流不受影响；
     最坏形态 = 未定义/撞名 env 按签名多吞若干组（有界少译，无腐蚀
     面）。``_pkgs`` 死参——旧门控签名留位（调用面仍传
     ``state.pkgs``），不读。

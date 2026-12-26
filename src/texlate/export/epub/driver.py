@@ -112,7 +112,7 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         )
 
     chunks = [ChunkIn(u.job_id, u.text, u.kind) for u in units]
-    # 枚举后段（state/pipeline/清理/报告）与 DOCX 臂逐行同构——共享 common.arun_export
+    # 枚举后段（state/pipeline/清理/报告）与 DOCX 分支逐行同构——共享 common.arun_export
     return await arun_export(
         src,
         dst,

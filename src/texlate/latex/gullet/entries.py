@@ -28,7 +28,7 @@ class Arg:
     open: str = "["  # 'o' 自定界 opener（xparse d<>/g 用）
     close: str = "]"
     char: str = "*"  # 'star' 期待字符
-    brace_after: bool = False  # `\def\foo#1 abc#{`：delim 命中后仍要求 `{` 回吐
+    brace_after: bool = False  # `\def\foo#1 abc#{`：delim 命中后仍要求 `{` 退回
 
 
 @dataclass(slots=True)
@@ -90,7 +90,7 @@ Entry = MacroDef | Alias | IfCond | IfSetter
 
 
 class ArgMismatch(Exception):  # noqa: N818 — 规格 §3.5 定名（非 Error 语义而是控制流信号）
-    """调用点参数不匹配（§3.5）：调用方 ``unread(trace)`` 后回吐触发 token。"""
+    """调用点参数不匹配（§3.5）：调用方 ``unread(trace)`` 后退回触发 token。"""
 
 
 # ------------------------------------------------------------------ 宏表

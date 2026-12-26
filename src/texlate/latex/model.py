@@ -189,8 +189,8 @@ class ScanState:
     r"""一切可变状态的共享容器（spawn 只共享这一个引用，W7 扶正）。
 
     ``pkgs`` 是死管残位：argspec 查表永不按包门控（``tables.argspec_lookup*``
-    的 ``_pkgs`` 是死参，外部测试钉死 ``state.pkgs`` 读口与两参调用形），
-    写侧机械（segmenter ``\usepackage`` 登记臂）已拆除——ClassVar 空集
+    的 ``_pkgs`` 是死参，外部测试固定 ``state.pkgs`` 读口与两参调用形），
+    写侧机械（segmenter ``\usepackage`` 登记分支）已拆除——ClassVar 空集
     只保属性形态，不再有写方。
     """
 
@@ -209,7 +209,7 @@ class ScanState:
     #: preamble 整段盖过（缺省空集 = 历史行为）。
     front_matter: frozenset[str] = frozenset()
     #: 动态文件名 ``\\input`` 族命中计数——``ScanResult.input_dyn`` 的写侧
-    #: （``args._handle_input_cs``/``grpscan`` 漏网臂累加）。
+    #: （``args._handle_input_cs``/``grpscan`` 漏网分支累加）。
     input_dyn: int = 0
 
 

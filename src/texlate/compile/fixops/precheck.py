@@ -1,4 +1,4 @@
-r"""4 条常青 Precheck 阶段规则（Clean-Slate ``compile/fixops/precheck.py``）。"""
+r"""4 条常青 Precheck 阶段规则（``compile/fixops/precheck.py``）。"""
 
 from __future__ import annotations
 
@@ -69,7 +69,11 @@ def _extract_tar_safely(
             for member in tf.getmembers():
                 if count >= max_members:
                     break
-                if not member.isfile() or member.size < 0 or member.size > max_member_bytes:
+                if (
+                    not member.isfile()
+                    or member.size < 0
+                    or member.size > max_member_bytes
+                ):
                     continue
                 if total_bytes + member.size > max_total_bytes:
                     break

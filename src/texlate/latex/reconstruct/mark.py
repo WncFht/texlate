@@ -1,4 +1,4 @@
-r"""``latex.reconstruct.mark`` — zh.pdf seq 注锚机械（``reconstruct`` god-file 机械拆分叶）。
+r"""``latex.reconstruct.mark`` — zh.pdf seq 注锚机械。
 
 ``/TLXC <</MCID 50000+seq>> BDC … EMC`` marked-content 锚的 token
 工厂 + 五闸谓词面（soul 栈/对齐 env/skip context/moving-arg/行间界，
@@ -240,11 +240,9 @@ def _in_align_preamble(tail: str) -> bool:
     return not any(t in seg for t in ("}", "&", "\\\\"))
 
 
-#: env 头参 token——``[opt]``/``{arg}``/``*``/空白序列即 env 参扫描区。未知
-#: env 的强制参（``\newtcolorbox`` 族 ``\begin{env}{arg}``）不落 env 头而
-#: 进首体 chunk——whatsit 插 ``\begin`` 与参间 = ``Missing { inserted``
-#: 编译错（t_e300 ``atriaopenquestion`` 实证，余波 ``Incomplete \iffalse``
-#: 吞到 EOF）。判区/切参共用本形；参内嵌 ``{}`` 保守不判（错位注优于断编）。
+#: 环境头参数模式（``[opt]``/``{arg}``/``*``/空白序列）：未知环境的必选参数
+#: （如 ``\newtcolorbox`` 类环境）若落入首体块，将 whatsit 插入 ``\begin`` 与参数间会引发
+#: ``Missing { inserted`` 错误，因此需识别并将锚点挪至参数串后。
 _MARK_ENV_ARG_RX = re.compile(r"(?:\s|\*|\[[^\]]*\]|\{[^{}]*\})*")
 
 
@@ -469,14 +467,14 @@ def _wrap_seq_mark(
     arg_zone: bool,
     mark_style: AnchorStyle = "xdvipdfmx",
 ) -> str:
-    r"""``BDC…exp…EMC`` 包裹——宏参扫描区双臂处置 (t_e547 ``\href{u}|{t}`` 劈点硬毙实证)。
+    r"""``BDC…exp…EMC`` 包裹——宏参扫描区双分支处置 (t_e547 ``\href{u}|{t}`` 劈点硬毙实证)。
 
-    - EMC 臂: 展开体尾悬宏 → EMC 截到悬宏前 (锚缩域不丢, 待填参由 head
+    - EMC 分支: 展开体尾悬宏 → EMC 截到悬宏前 (锚缩域不丢, 待填参由 head
       侧字面续供);
-    - BDC 臂: 前缘尾悬宏 (``prev_out`` = 已发出字面尾) → 待填参是
+    - BDC 分支: 前缘尾悬宏 (``prev_out`` = 已发出字面尾) → 待填参是
       ``text`` 且展开体以 ``{`` 起时 BDC 挪进其参内 (whatsit 居正文参
       合法), 否则裸发不注;
-    - ``arg_zone`` 仍走 env 参串后挪锚; 三臂之外常规全包。
+    - ``arg_zone`` 仍走 env 参串后挪锚; 三分支之外常规全包。
     """
     open_tok, close_tok = emit_anchor(mark_style, seq)
     pend_prev = _pending_arg(prev_out)

@@ -281,7 +281,7 @@ def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内元素→token/跳过
         if href.startswith("#"):
             parts.append(ctx.tok("REF", node))
             return None
-        # 外链：锚文本照译（latex ``\href{url}{text}`` 文本臂同口径）
+        # 外链：锚文本照译（latex ``\href{url}{text}`` 文本参数分支同口径）
     if name in {"ul", "ol"}:
         return None  # item 体自带 ltx_para 块，列表节点不吞文本
     if name == "br":
@@ -551,7 +551,7 @@ def doc_chunks(doc: HtmlDoc, *, id_prefix: str = "") -> list[ChunkIn]:
 
     白名单 context + 非空文本才产块；``kind`` 经 ``normalize_kind`` 归一
     （与 latex scanner chunk 同族——para/caption/section_title/abstract），
-    ``ph_fragments`` 携块内 token→片段武装抄回修复臂。
+    ``ph_fragments`` 携块内 token→片段武装抄回修复分支。
     """
     out: list[ChunkIn] = []
     for b in doc.blocks:

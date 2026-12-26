@@ -1,4 +1,4 @@
-r"""极简两态静态引擎路由（Clean-Slate ``compile/engine/route.py``）。
+r"""极简两态静态引擎路由（``compile/engine/route.py``）。
 
 - 显式指定 ``prefer in ("hjfy-pdflatex", "xelatex")``：首选指定引擎，另一引擎作兜底；
 - 扫描全树 ``.tex/.ltx/.sty/.cls``（``visible_tex`` 遮蔽视图）：

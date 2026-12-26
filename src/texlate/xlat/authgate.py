@@ -1,4 +1,4 @@
-"""auth 失败分类 + 连续熔断闸（自 ``pipeline`` 出叶）。
+"""auth 失败分类 + 连续熔断闸。
 
 ``_kind_of`` 把异常归一成 ``ChunkResult.error_kind``（auth|provider|crash），
 是 ``AuthGate`` 计数与落库簿记的共同输入；``AuthGate`` 逐结果入账，连续

@@ -1,8 +1,4 @@
-"""Unified L2 ``pipeline.pdf`` — BabelDOC sidecar PDF translation pipeline.
-
-Absorbs legacy ``server/babeldoc.py`` + ``server/worker/pdf.py`` PDF branch into L2
-with zero ``server`` imports.
-"""
+"""L2 BabelDOC 外部进程 PDF 翻译管线（``pipeline/pdf.py``）。"""
 
 from __future__ import annotations
 
@@ -115,19 +111,19 @@ _AUTH_RE: Final = re.compile(
 
 
 def lang_out_for(target_lang: str) -> str:
-    """Map product ``target_lang`` -> babeldoc ``--lang-out`` (default ``zh-CN``)."""
+    """将产品语言码映射为 babeldoc 的 ``--lang-out`` 参数（默认 ``zh-CN``）。"""
     return target_lang if target_lang in TARGET_LANGS else "zh-CN"
 
 
 def default_timeout() -> float:
-    """Read ``TEXLATE_BABELDOC_TIMEOUT`` seconds or ``DEFAULT_TIMEOUT_S``."""
+    """读取 ``TEXLATE_BABELDOC_TIMEOUT`` 秒数，未配置或非正值时返回 ``DEFAULT_TIMEOUT_S``。"""
     v = env_float(ENV_BABELDOC_TIMEOUT, 0.0)
     return v if v > 0 else DEFAULT_TIMEOUT_S
 
 
 @dataclass(slots=True)
 class BabeldocJob:
-    """Parameters for a single ``babeldoc`` sidecar invocation."""
+    """单次 ``babeldoc`` 子进程调用的参数配置。"""
 
     src: Path
     outdir: Path
@@ -150,11 +146,11 @@ class BabeldocJob:
 
 @dataclass(slots=True)
 class BabeldocRun:
-    """Outcome of a ``babeldoc`` sidecar run."""
+    """单次 ``babeldoc`` 子进程执行结果。"""
 
     rc: int
     seconds: float
-    status: str  # "ok" | "degraded" | "failed"
+    status: str  # 取值："ok" | "degraded" | "failed"
     error_code: str | None = None
     error: str = ""
     retryable: bool = True
@@ -164,7 +160,7 @@ class BabeldocRun:
 
 
 def write_config(job: BabeldocJob) -> Path:
-    """Write 0600 TOML credential file ``babeldoc.toml`` inside ``job.workdir``."""
+    """在 ``job.workdir`` 中以 0600 权限写出 TOML 凭证文件 ``babeldoc.toml``。"""
     cfg = job.workdir / _CONFIG_FILENAME
     cfg.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -182,7 +178,7 @@ def _openai_sdk_root(base_url: str) -> str:
 
 
 def build_argv(job: BabeldocJob, binary: str) -> list[str]:
-    """Assemble ``babeldoc`` CLI argv (API key passed only via ``-c`` TOML)."""
+    """组装 ``babeldoc`` 命令行参数（API Key 仅通过 ``-c`` TOML 文件传递）。"""
     argv = [
         binary,
         "--files",
@@ -225,7 +221,7 @@ def build_argv(job: BabeldocJob, binary: str) -> list[str]:
 
 
 def write_glossary_csv(path: Path, terms: list[tuple[str, str]]) -> Path | None:
-    """Write ``source,target,tgt_lng`` CSV for ``babeldoc --glossary-files``."""
+    """写出供 ``babeldoc --glossary-files`` 使用的 ``source,target,tgt_lng`` CSV 文件。"""
     if not terms:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -237,7 +233,7 @@ def write_glossary_csv(path: Path, terms: list[tuple[str, str]]) -> Path | None:
 
 
 def tracking_paths(workdir: Path, stem: str) -> list[Path]:
-    """Locate ``translate_tracking.json`` files produced by babeldoc."""
+    """查找 babeldoc 产出的 ``translate_tracking.json`` 路径列表。"""
     base = workdir / stem
     out: list[Path] = []
     main = base / "translate_tracking.json"
@@ -270,7 +266,7 @@ def _count_trackers(data: dict[str, Any], samples: list[str]) -> tuple[int, int,
 
 
 def assess_tracking(workdir: Path, stem: str) -> dict[str, Any]:
-    """Aggregate paragraph error/fallback counts from babeldoc tracking JSON."""
+    """汇总 babeldoc 追踪 JSON 中的段落总数、错误数与回退数。"""
     total = errors = fallbacks = 0
     samples: list[str] = []
     paths = tracking_paths(workdir, stem)
@@ -296,7 +292,7 @@ def assess_tracking(workdir: Path, stem: str) -> dict[str, Any]:
 
 
 def cjk_ratio(pdf_path: Path, *, max_pages: int = 8) -> float | None:
-    """Compute CJK/(CJK+Latin) ratio on the first ``max_pages`` of a PDF."""
+    """计算 PDF 前 ``max_pages`` 页中 CJK/(CJK+Latin) 字符占比。"""
     try:
         from pypdf import PdfReader  # noqa: PLC0415
 
@@ -314,7 +310,7 @@ def cjk_ratio(pdf_path: Path, *, max_pages: int = 8) -> float | None:
 
 
 class _Feed:
-    """Incremental stdout/stderr parser for babeldoc progress, stats, and errors."""
+    """增量解析 babeldoc 标准输出/错误流中的进度、统计与报错信息。"""
 
     def __init__(
         self,
@@ -432,7 +428,7 @@ def _classify_rc(
 
 
 def harvest_outputs(job: BabeldocJob) -> dict[str, Path]:
-    """Harvest mono/dual PDFs, glossary CSV, and tracking JSON from ``job.outdir``."""
+    """从 ``job.outdir`` 收集单语/双语 PDF、术语表 CSV 与追踪 JSON 产物。"""
     stem = job.src.stem
     pat = f"{glob.escape(stem)}*.{glob.escape(job.lang_out)}."
     pdfs = sorted(job.outdir.glob(f"{pat}*.pdf"))
@@ -588,7 +584,7 @@ async def run_babeldoc(
     on_log: Callable[[str], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
 ) -> BabeldocRun:
-    """Spawn BabelDOC sidecar, stream progress/logs, harvest outputs, and judge."""
+    """启动 BabelDOC 子进程，流式上报进度与日志，收集产物并裁决结果。"""
     job.outdir.mkdir(parents=True, exist_ok=True)
     job.workdir.mkdir(parents=True, exist_ok=True)
     write_config(job)

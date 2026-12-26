@@ -126,8 +126,8 @@ DEFAULT_TIMEOUT = httpx.Timeout(180.0, connect=10.0, read=300.0)
 DEFAULT_BASE_URL = "http://127.0.0.1:3033"
 DEFAULT_MODEL = DEFAULT_MODEL_PREFERENCE[0]
 
-#: ``chat`` 流式兜底臂开关 env（``ChatClient(stream_fallback=)`` 显式值优先）。
-#: 默认关：失败路径请求数钉在降级臂合同内（半死网关不放大）；网关非流式
+#: ``chat`` 流式回退路径开关 env（``ChatClient(stream_fallback=)`` 显式值优先）。
+#: 默认关：失败路径请求数钉在回退路径合同内（半死网关不放大）；网关非流式
 #: 路由退化（2026-09-19 非流式全模型 502、stream 独活形态）时操作员一键开——
 #: 名本体注册在 ``core.config``，同名回引
 
@@ -274,7 +274,7 @@ class ChatClient:
         （``_DIALECT_VALUES``）面向 host 识别不了的 BYOK 异形端点——
         responses-only 反代、非 ``api.anthropic.com`` 的 anthropic 兼容代理。
         ``stream_fallback``：``None`` → ``TEXLATE_STREAM_FALLBACK`` env
-        （默认关——失败路径请求数钉在降级臂合同内）；开则 ``chat`` 在
+        （默认关——失败路径请求数钉在回退路径合同内）；开则 ``chat`` 在
         「非流式路由死亡」形错误上经 ``chat_stream`` 兜底补发。
         """
         self.base_url = normalize_base_url(base_url)
@@ -288,13 +288,13 @@ class ChatClient:
         )
         #: 每次成功 ``chat()`` 后调用的记账回调（可后挂——worker 侧接线点）
         self.usage_sink = usage_sink
-        #: ``chat`` 流式兜底臂开关（见 ``ENV_STREAM_FALLBACK`` 注记）
+        #: ``chat`` 流式回退路径开关（见 ``ENV_STREAM_FALLBACK`` 注记）
         self._stream_fallback = (
             stream_fallback
             if stream_fallback is not None
             else env_flag(ENV_STREAM_FALLBACK, default=False)
         )
-        #: 免费集降级臂 memoize：None=未跑过发现；[]=非内置网关或发现失败
+        #: 免费集回退路径 memoize：None=未跑过发现；[]=非内置网关或发现失败
         self._free_uids: list[str] | None = None
         self._discovery_lock = asyncio.Lock()
 
@@ -320,21 +320,21 @@ class ChatClient:
         *,
         options: ChatOptions | None = None,
     ) -> ChatResult:
-        """一次 chat 调用；模型降级臂 + 流式兜底臂双保险。
+        """一次 chat 调用；模型回退链 + 流式回退路径双保险。
 
         候选序 = 请求模型 → ``fallback_candidates`` 的免费集（偏好序、
         惰性发现、memoize；BYOK/公网端点恒空、零探测）。模型级失败
         （``_model_switchable``：404 摘除/429/5xx/空响应/截断）按序
         换候选各补一发；传输/auth/计费/请求级错误不切模直接上抛。
 
-        流式兜底臂（opt-in：``stream_fallback`` 旋钮/``TEXLATE_STREAM_FALLBACK``
-        开才生效，默认关——失败路径请求数钉在降级臂合同内）：对
+        流式回退路径（opt-in：``stream_fallback`` 旋钮/``TEXLATE_STREAM_FALLBACK``
+        开才生效，默认关——失败路径请求数钉在回退路径合同内）：对
         ``_stream_rescuable`` 判定的「非流式路由死亡」形错误（传输族/5xx，
         2026-09-19 网关非流式全模型 502、stream 独活实证），非切模型级
         错误原地经 ``chat_stream`` 补一发（无候选可枚举）；切模型级错误
         先走降级枚举，非流式链全员阵亡后再给最后一个路由死亡形的模型
         补一发。补发失败一律回落原错误链语义（``last`` 上抛不变）。
-        ``probe_model`` 走 ``_chat_once`` 直发、刻意不经此臂——流式
+        ``probe_model`` 走 ``_chat_once`` 直发、刻意不经此路径——流式
         半死网关上探活会挂死，须保持单发快败。
         """
         opts = options or ChatOptions()
@@ -342,7 +342,7 @@ class ChatClient:
             return await self._chat_once(model, messages, opts)
         except ChatError as e:
             if not _model_switchable(e):
-                # 非切模型级错误只有「路由死亡」形（传输族）值得流式臂原地
+                # 非切模型级错误只有「路由死亡」形（传输族）值得流式回退路径原地
                 # 补一发；auth/计费/4xx/畸形 URL 等判死错误直接上抛
                 return await self._rescue_or_raise(model, messages, opts, e)
             log.warning("model %s 失败（%s）→ 枚举免费集降级候选", model, e)
@@ -355,7 +355,7 @@ class ChatClient:
         opts: ChatOptions,
         err: ChatError,
     ) -> ChatResult:
-        """非切模型级错误的流式臂兜底——补发成功回结果，否则原错误上抛。"""
+        """非切模型级错误的流式回退路径兜底——补发成功回结果，否则原错误上抛。"""
         rescued = await _stream_rescue(self, model, messages, opts, err)
         if rescued is not None:
             return rescued
@@ -368,7 +368,7 @@ class ChatClient:
         opts: ChatOptions,
         first_err: ChatError,
     ) -> ChatResult:
-        """模型降级臂执行体：枚举免费集逐候选补发，全灭后流式补最后一发。
+        """模型回退链执行体：枚举免费集逐候选补发，全灭后流式补最后一发。
 
         中途见过「路由死亡」形错误（``_stream_rescuable``）就记下该模型，
         非流式链全员阵亡后给它经 ``chat_stream`` 补一发（2026-09-19 网关
@@ -497,7 +497,7 @@ class ChatClient:
         TTFT≈总时长，stream 不能当进度信号；价值在两块——``stream_options.
         include_usage`` 拿末帧 usage 记账、非流式路由死亡时独活兜底。
 
-        现状：生产消费方 = ``chat`` 的流式兜底臂（``_chat_via_stream``，
+        现状：生产消费方 = ``chat`` 的流式回退路径（``_chat_via_stream``，
         opt-in：``stream_fallback``/``TEXLATE_STREAM_FALLBACK`` 开才生效，
         见模块 docstring 注记）；其余仍仅 tests/smoke 消费。
         """
@@ -522,22 +522,22 @@ class ChatClient:
         except _TRANSPORT_ERRORS as e:
             raise _transport_error(e) from e
 
-    # ------------------------------------------------------------ 发现薄委托（实现体出叶 _discovery）
+    # ------------------------------------------------------------ 发现薄委托（委托 _discovery）
 
     async def _get_json(self, path: str) -> tuple[Any, str]:
-        """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)——实现体出叶 ``_discovery._get_json``。"""
+        """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)，委托 ``_discovery._get_json``。"""
         return await _get_json(self, path)
 
     async def list_models(self) -> list[str]:
-        """`GET /v1/models` → 模型 id 列表——实现体出叶 ``_discovery.list_models``。"""
+        """`GET /v1/models` → 模型 id 列表，委托 ``_discovery.list_models``。"""
         return await list_models(self)
 
     async def panel_models(self) -> list[dict[str, Any]]:
-        """`GET /panel/api/models` → 面板模型表——实现体出叶 ``_discovery.panel_models``。"""
+        """`GET /panel/api/models` → 面板模型表，委托 ``_discovery.panel_models``。"""
         return await panel_models(self)
 
     async def probe_model(self, uid: str) -> FreeModel:
-        """探活单模型：一次最小 chat 往返——实现体出叶 ``_discovery.probe_model``。"""
+        """探活单模型：一次最小 chat 往返，委托 ``_discovery.probe_model``。"""
         return await probe_model(self, uid)
 
     async def probe_chat(
@@ -548,15 +548,15 @@ class ChatClient:
         *,
         req_timeout: httpx.Timeout | None = None,
     ) -> ChatResult:
-        """指定模型直发一次 chat（绕开 ``chat`` 降级臂）——实现体出叶 ``_discovery.probe_chat``。"""
+        """指定模型直发一次 chat（绕开 ``chat`` 回退路径），委托 ``_discovery.probe_chat``。"""
         return await probe_chat(self, uid, messages, opts, req_timeout=req_timeout)
 
     async def discover_free_models(
         self, *, probe: bool = True, max_probe: int = 12
     ) -> list[FreeModel]:
-        """免费集动态发现——实现体出叶 ``_discovery.discover_free_models``。"""
+        """免费集动态发现，委托 ``_discovery.discover_free_models``。"""
         return await discover_free_models(self, probe=probe, max_probe=max_probe)
 
     async def fallback_candidates(self) -> list[str]:
-        """免费集降级候选 uid 表——实现体出叶 ``_discovery.fallback_candidates``。"""
+        """免费集降级候选 uid 表，委托 ``_discovery.fallback_candidates``。"""
         return await fallback_candidates(self)

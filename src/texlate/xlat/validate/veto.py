@@ -1,8 +1,8 @@
-"""译文升格否决网（``xlat.validate.veto``）：直连 ``xlat.pipeline``，替代旧 6 文件镜像墙。
+"""译文交付否决网（``xlat.validate.veto``）。
 
-``VETO_NETS`` 与 ``CACHE_VETO_RULES`` 双向对齐：段级缓存命中与续跑装载旁路
-``validate_pair`` 时，这五条否决网兜底防毒译出货（``has_veto`` 用于段级缓存
-写/读否决，``apply_veto`` 用于结果账本与 ``retranslate_chunk`` 降级回退原文）。
+``VETO_NETS`` 与 ``CACHE_VETO_RULES`` 一一对应：当段级缓存命中或断点续跑绕过
+``validate_pair`` 时，由这五条否决规则拦截异常译文（``has_veto`` 用于段级缓存
+读写过滤，``apply_veto`` 用于结果账本与 ``retranslate_chunk`` 回退原文）。
 """
 
 from __future__ import annotations

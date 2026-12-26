@@ -1,4 +1,4 @@
-r"""命令族常量表（纯数据，静态导出，无 PEP 562 门面）。"""
+r"""命令族常量表（纯数据常量表）。"""
 
 from __future__ import annotations
 

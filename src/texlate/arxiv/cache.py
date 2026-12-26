@@ -92,7 +92,7 @@ class SourceCache:
 
         id 逃逸 root → ``CacheError``（路径穿越必响，入路径前最后拦截点）。
         NUL/ENAMETOOLONG/symlink loop 等病态 id → 同 ``CacheError``（经
-        ``core.fs.safe_resolve`` 收口——调用方错误语义与逃逸臂一致）。
+        ``core.fs.safe_resolve`` 收口——调用方错误语义与越界分支一致）。
         版本号越界（<1 或超 ``_MAX_RESOLVED_VERSION``）→ 哨兵
         ``_UNREPR_DIR``：高位版本把目录名吹超 NAME_MAX，不可表示即
         「无此条目」——``get`` 归 miss、``.exists()`` 归 False；写路径

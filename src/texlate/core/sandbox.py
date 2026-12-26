@@ -130,7 +130,7 @@ _PAGE_MARK_RX: Final = re.compile(_RUNAWAY_PAGE_RX.pattern.encode())
 
 
 class _RunawaySentry:
-    r"""``\output`` 暴走活哨：drain 流片喂入、行界扫描，双臂越阈即报。"""
+    r"""``\output`` 暴走活哨：drain 流片喂入、行界扫描，双分支越阈即报。"""
 
     def __init__(self) -> None:
         self._vbox_rx = re.compile(_RUNAWAY_VBOX_RX.pattern.encode())
@@ -276,7 +276,7 @@ def _communicate_cancellable(
     timeout: float,
     should_cancel: Callable[[], bool] | None,
 ) -> bytes | None:
-    """win32 退化臂：``_CANCEL_POLL_S`` 分片 communicate——单调钟 deadline。"""
+    """win32 降级分支：``_CANCEL_POLL_S`` 分片 communicate——单调钟 deadline。"""
     deadline = time.monotonic() + timeout
     while True:
         if should_cancel is not None and should_cancel():

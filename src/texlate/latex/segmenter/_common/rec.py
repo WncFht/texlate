@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.rec`` — 记录型与 env/vtex helper（``_common`` god-file 机械拆分叶）。
+r"""``latex.segmenter._common.rec`` — 记录型与 env/vtex helper。
 
 ``_Vtex`` 叙事序虚拟文本 + ``_RunItem``/``_EnvDeadTok``/``_ArgTok`` run/
 墓标/参数记录型 + env 族三件（``_env_ph_type``/``_env_mand_count``/
@@ -200,7 +200,7 @@ class _ArgTok:
     spec: ArgSpec | None = None
 
     @classmethod
-    def group(  # noqa: PLR0913, PLR0917 — 组参记录构造面（fid/开闭符/内体/回吐/spec）六件原位
+    def group(  # noqa: PLR0913, PLR0917 — 组参记录构造面（fid/开闭符/内体/退回/spec）六件原位
         cls,
         fid: int,
         open_t: Tok,

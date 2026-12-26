@@ -1,7 +1,6 @@
-"""Unified L2 ``pipeline.config`` — typed configs, callbacks, status maps, and scan helpers.
+"""L2 管线类型化配置、回调接口、状态映射与扫描/术语表辅助（``pipeline/config.py``）。
 
-Strict L2 layer: imports ONLY ``core`` and L1 (``arxiv``/``latex``/``xlat``/``compile``/``export``),
-NEVER ``server`` or ``cli``.
+严格位于 L2 层：仅导入 ``core`` 与 L1 领域包，不依赖 ``server`` 或 ``cli``。
 """
 
 from __future__ import annotations
@@ -40,10 +39,10 @@ if TYPE_CHECKING:
     from texlate.xlat.pipeline import ChunkResult
     from texlate.xlat.state import ChunkRecord
 
-#: Target language allowlist shared by L2 pipelines (TeX / HTML / DOCX / EPUB / PDF).
+#: L2 各管线共享的目标语言白名单（TeX / HTML / DOCX / EPUB / PDF）。
 TARGET_LANGS: Final[frozenset[str]] = frozenset({"zh-CN", "zh-TW", "en"})
 
-#: Preamble front-matter allowlist for ``options.front_matter`` / ``TEXLATE_FRONT_MATTER``.
+#: 前言要素开关白名单（供 ``options.front_matter`` 与 ``TEXLATE_FRONT_MATTER`` 使用）。
 FRONT_MATTER_NAMES: Final[frozenset[str]] = frozenset({"abstract", "title", "author"})
 
 _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
@@ -52,7 +51,7 @@ _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
     "author": False,
 }
 
-#: Chunk DB status <-> XlatPipeline status bidirectional maps.
+#: 数据库分块状态与 XlatPipeline 状态的双向映射。
 DB_TO_PIPE: Final[dict[str, str]] = {
     "ok": "ok",
     "fallback_orig": "skipped",
@@ -66,12 +65,12 @@ PIPE_TO_DB: Final[dict[str, str]] = {
 }
 FAILED_DB: Final[frozenset[str]] = frozenset({"fallback_orig", "failed"})
 
-#: Sentinels excluded from zh-src.zip and fix-overlay diffs.
+#: 不纳入 zh-src.zip 与 fix-overlay 差异对比的阶段哨兵文件。
 SENTINELS: Final[frozenset[str]] = frozenset(
     {".fetch-done", ".base-done", ".splice-done", ".compile-done"}
 )
 
-#: TeX/support file extensions eligible for fix-overlay capture and replay.
+#: 允许纳入 fix-overlay 快照与回放的 TeX 及支持文件后缀。
 FIX_OVERLAY_EXTS: Final[frozenset[str]] = frozenset(
     {
         ".tex",
@@ -103,15 +102,15 @@ FIX_OVERLAY_EXTS: Final[frozenset[str]] = frozenset(
 )
 
 
-# ---------------------------------------------------------------- exceptions
+# ---------------------------------------------------------------- 异常定义
 
 
 class PipelineError(Exception):
-    """Base error for unified L2 pipeline orchestration."""
+    """L2 统一管线编排基类异常。"""
 
 
 class StageError(PipelineError):
-    """Typed pipeline stage failure with server/CLI error code."""
+    """带结构化错误码的管线阶段失败异常。"""
 
     def __init__(
         self,
@@ -121,7 +120,7 @@ class StageError(PipelineError):
         retryable: bool = False,
         stage: str | None = None,
     ) -> None:
-        """Store typed error metadata alongside message."""
+        """保存结构化错误元信息与消息文本。"""
         self.code = code
         self.retryable = retryable
         self.stage = stage
@@ -129,18 +128,18 @@ class StageError(PipelineError):
 
 
 class RouteRejectError(PipelineError):
-    """Project routing rejected (e.g. no main .tex or policy reject)."""
+    """工程路由拒收异常（如缺少主 .tex 文件或触发策略拒收）。"""
 
 
 class ShareRejectError(PipelineError):
-    """Shared-cache bundle reconciliation rejected."""
+    """共享缓存包对账拒收异常。"""
 
 
-# ---------------------------------------------------------------- front-matter & policy
+# ---------------------------------------------------------------- 前言要素与修复策略
 
 
 def default_front_matter() -> frozenset[str]:
-    """Env default front-matter set (``TEXLATE_FRONT_MATTER`` or abstract+title)."""
+    """解析默认前言要素集合（读取 ``TEXLATE_FRONT_MATTER``，默认 abstract+title）。"""
     raw = env_str(ENV_FRONT_MATTER)
     if not raw:
         return frozenset(k for k, v in _FRONT_MATTER_DEFAULT.items() if v)
@@ -148,7 +147,7 @@ def default_front_matter() -> frozenset[str]:
 
 
 def front_matter_of(options: Mapping[str, Any]) -> frozenset[str]:
-    """Resolve submission-time front-matter set from ``options.front_matter``."""
+    """从 ``options.front_matter`` 解析本次任务生效的前言要素集合。"""
     fm = options.get("front_matter")
     if not isinstance(fm, dict):
         return default_front_matter()
@@ -158,7 +157,7 @@ def front_matter_of(options: Mapping[str, Any]) -> frozenset[str]:
 
 
 def tgt_lang_name(target_lang: str) -> str:
-    """Product ``target_lang`` code -> human language name for translation prompts."""
+    """将产品语言码映射为翻译提示词使用的自然语言名称。"""
     return {"zh-TW": "Traditional Chinese", "en": "English"}.get(target_lang, "Chinese")
 
 
@@ -179,7 +178,7 @@ def _opt_switch(
 
 @dataclass(frozen=True, slots=True)
 class RepairPolicy:
-    """Resolved repair switches: explicit > options > ``TEXLATE_NO_*`` env (default on)."""
+    """解析后的修复开关（优先级：显式参数 > options > ``TEXLATE_NO_*``，默认开启）。"""
 
     fixloop: bool
     logfix: bool
@@ -192,7 +191,7 @@ class RepairPolicy:
         fixloop_on: bool | None = None,
         logfix_on: bool | None = None,
     ) -> RepairPolicy:
-        """Resolve ``fixloop`` and ``logfix`` switches."""
+        """统一解析 ``fixloop`` 与 ``logfix`` 开关。"""
         return cls(
             fixloop=_opt_switch(
                 options, "fixloop", ENV_NO_FIXLOOP, explicit=fixloop_on
@@ -202,27 +201,27 @@ class RepairPolicy:
 
 
 def reject_verdict(verdict: object) -> bool:
-    """Whether a fixloop/precheck verdict string is a policy ``reject:<rid>``."""
+    """判断修复或预检裁决字符串是否为 ``reject:<rid>`` 策略拒收。"""
     return str(verdict or "").startswith("reject:")
 
 
 def precheck_reject(rep: Mapping[str, Any] | None) -> bool:
-    """Whether a precheck report returned a ``reject:<rid>`` verdict."""
+    """判断预检报告是否返回 ``reject:<rid>`` 拒收结论。"""
     return reject_verdict((rep or {}).get("verdict"))
 
 
-# ---------------------------------------------------------------- chunk status helpers
+# ---------------------------------------------------------------- 分块状态辅助
 
 
 def chunk_db_id(src_file: str, byte_start: int, byte_end: int) -> str:
-    """Stable 24-hex chunk identifier derived from ``src_file:byte_start:byte_end``."""
+    """由 ``src_file:byte_start:byte_end`` 生成稳定的 24 位十六进制分块 ID。"""
     return hashlib.sha256(f"{src_file}:{byte_start}:{byte_end}".encode()).hexdigest()[
         :24
     ]
 
 
 def delivered(status: str, translation: object) -> bool:
-    """XlatPipeline status delivery check (``ok``/``partial`` with non-empty str)."""
+    """判定 XlatPipeline 结果是否已交付有效译文（``ok``/``partial`` 且非空）。"""
     return (
         status in ("ok", "partial")
         and isinstance(translation, str)
@@ -231,12 +230,12 @@ def delivered(status: str, translation: object) -> bool:
 
 
 def delivered_db(status: str, translation: object) -> bool:
-    """DB chunks row delivery check (``status == 'ok'`` with non-empty str)."""
+    """判定数据库分块行是否已交付有效译文（``status == 'ok'`` 且非空）。"""
     return status == "ok" and isinstance(translation, str) and bool(translation)
 
 
 def zh_slot(row: Mapping[str, Any]) -> str:
-    """Extract deliverable translated text from a chunk row (non-ok/non-str -> ``""``)."""
+    """从分块行提取可交付译文，非 ok 或非字符串返回空串。"""
     t = row.get("translation")
     return (
         t
@@ -246,7 +245,7 @@ def zh_slot(row: Mapping[str, Any]) -> str:
 
 
 def chunk_error_code(rec: ChunkResult | ChunkRecord) -> str | None:
-    """Map ``ChunkResult``/``ChunkRecord`` failure state to canonical error_code."""
+    """将 ``ChunkResult``/``ChunkRecord`` 的失败状态映射为规范错误码。"""
     if rec.error_kind in ("auth", "provider", "crash"):
         return {
             "auth": "provider_auth",
@@ -263,7 +262,7 @@ def chunk_error_code(rec: ChunkResult | ChunkRecord) -> str | None:
 
 
 def dual_chunk_row(r: Mapping[str, Any]) -> dict[str, Any]:
-    """Project a chunk row dict to ``dual.json`` ``chunks[]`` entry format."""
+    """将分块行字典投影为 ``dual.json`` 的 ``chunks[]`` 条目格式。"""
     return {
         "seq": r["seq"],
         "chunk_id": r["chunk_id"],
@@ -275,7 +274,7 @@ def dual_chunk_row(r: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------- scan & glossary helpers
+# ---------------------------------------------------------------- 扫描与术语表辅助
 
 
 def scan_tree(
@@ -284,7 +283,7 @@ def scan_tree(
     front_matter: frozenset[str] = frozenset(),
     main: Path | None = None,
 ) -> tuple[list[tuple[Path, ScanResult]], list[ChunkIn], list[str], list[str]]:
-    """Scan ``.tex`` tree via ``latex.api.scan_tex_tree`` -> ``(scans, chunks, fault, support)``."""
+    """调用 ``latex.api.scan_tex_tree`` 扫描 ``.tex`` 工程，返回 ``(scans, chunks, fault, support)``。"""
     if main is None:
         main = find_main_tex(root)
     tree = scan_tex_tree(root, main=main, front_matter=front_matter)
@@ -301,7 +300,7 @@ def scan_tree(
 
 
 def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
-    """Fault-tolerant JSON object loader for task ``*_json`` columns (corrupt/non-dict -> ``{}``)."""
+    """容错解析任务表 ``*_json`` 字段为字典（损坏或非对象返回 ``{}``）。"""
     try:
         data = json.loads(str(row.get(key) or "{}"))
     except json.JSONDecodeError:
@@ -310,7 +309,7 @@ def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
 
 
 def resolve_glossary_path(gpath: str, glossary_dir: str, base_dir: Path) -> Path | None:
-    """Confined relative glossary path resolver (checks ``base_dir`` then ``glossary_dir``)."""
+    """在受限根目录（依次为 ``base_dir``、``glossary_dir``）内解析相对术语表路径。"""
     rel = Path(gpath)
     if rel.is_absolute() or ".." in rel.parts:
         return None
@@ -334,11 +333,10 @@ def resolve_glossary_layers(
     gdir: str = "",
     confined: bool = True,
 ) -> tuple[Path | None, Path | None, bool]:
-    """Resolve ``(user_layer, local_layer, user_rejected)`` for a task's ``base_dir``.
+    """解析任务的 ``(user_layer, local_layer, user_rejected)`` 术语表路径。
 
-    When ``confined=True`` (server/pipeline default), ``gpath`` is resolved strictly
-    within ``base_dir`` / ``gdir`` via :func:`resolve_glossary_path`. When ``confined=False``
-    (CLI local pack), ``gpath`` allows ``expanduser()`` paths.
+    ``confined=True``（服务端/管线默认）严格限制 ``gpath`` 在 ``base_dir`` / ``gdir`` 内；
+    ``confined=False``（CLI 本地打包）允许展开用户主目录路径。
     """
     from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME  # noqa: PLC0415
 
@@ -357,7 +355,7 @@ def resolve_glossary_layers(
     return user_layer, local_layer, user_rejected
 
 
-def load_glossary(  # noqa: PLR0913 -- explicit layered glossary inputs
+def load_glossary(  # noqa: PLR0913 -- 显式分层术语表入参
     base_dir: Path,
     *,
     gpath: str = "",
@@ -366,7 +364,7 @@ def load_glossary(  # noqa: PLR0913 -- explicit layered glossary inputs
     on_warning: Callable[[str, str], None] | None = None,
     on_error: Callable[[Exception], None] | None = None,
 ) -> Glossary | None:
-    """Load layered ``Glossary`` (builtin + categories + user + local) with confined checks."""
+    """按内建 + 学科分类 + 用户层 + 工程本地层加载并合并 ``Glossary``。"""
     from texlate.xlat.glossary import Glossary  # noqa: PLC0415
 
     user_path, local_path, rejected = resolve_glossary_layers(
@@ -394,7 +392,7 @@ def auto_glossary_fn(
     memo_key: str = "terms",
     reasoning_effort: str = "",
 ) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
-    """Build memoized ``auto_glossary_fn`` callback for ``XlatPipeline``."""
+    """为 ``XlatPipeline`` 构造带缓存的自动术语抽取回调。"""
     if client is None:
         return None
     store: dict[str, Any] = {} if memo is None else memo
@@ -415,7 +413,7 @@ def auto_glossary_fn(
 
 
 def pdf_pages(pdf: Path) -> int:
-    """Best-effort PDF page count via pypdf (returns 0 on error/missing)."""
+    """使用 pypdf 统计 PDF 页数（读取失败或缺失时返回 0）。"""
     try:
         from pypdf import PdfReader  # noqa: PLC0415
 
@@ -425,7 +423,7 @@ def pdf_pages(pdf: Path) -> int:
 
 
 def md_member_name(src_file: str, seen: set[str]) -> str:
-    """Convert TeX ``src_file`` path to safe unique ``.md`` zip member name."""
+    """将 TeX 源文件路径规范化为安全且唯一的 ``.md`` 压缩包成员名。"""
     parts = [
         p
         for p in PurePosixPath(src_file.replace("\\", "/")).parts
@@ -442,14 +440,14 @@ def md_member_name(src_file: str, seen: set[str]) -> str:
     return cand
 
 
-# ---------------------------------------------------------------- sink / callbacks / config / result
+# ---------------------------------------------------------------- 报告槽、回调、配置与结果
 
 
 class ReportSink(Protocol):
-    """Lightweight event sink for CLI / bench live progress reporting."""
+    """面向 CLI 与基准测试的轻量级进度事件接收槽。"""
 
     def event(self, kind: str, payload: dict[str, Any]) -> None:
-        """Emit a structured event."""
+        """上报一条结构化事件。"""
         ...
 
 
@@ -463,7 +461,7 @@ NULL_SINK: Final[ReportSink] = _NullSink()
 
 @dataclass(slots=True)
 class BuildArtifacts:
-    """Deliverables materialized inside ``builds/rev-<N>-<engine>/``."""
+    """落盘在 ``builds/rev-<N>-<engine>/`` 内的可交付构建产物集合。"""
 
     rev: int
     engine: str
@@ -476,13 +474,13 @@ class BuildArtifacts:
     compile_log: Path | None = None
     md_zip: Path | None = None
     fix_overlay_dir: Path | None = None
-    #: Mapping of DB file kind (``en_pdf``, ``zh_pdf``, ``dual_json``, ...) -> absolute Path.
+    #: 数据库产物类型（``en_pdf``、``zh_pdf``、``dual_json`` 等）到绝对路径的映射。
     files: dict[str, Path] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
 class PipelineCallbacks:
-    """Optional hooks connecting L2 ``pipeline`` to L3 ``cli`` or ``server``."""
+    """连接 L2 ``pipeline`` 与 L3 ``cli`` / ``server`` 的可选回调集合。"""
 
     on_stage: Callable[[str, str, int], None] | None = None
     on_progress: Callable[[int], None] | None = None
@@ -496,47 +494,47 @@ class PipelineCallbacks:
     sink: ReportSink = NULL_SINK
 
     def stage(self, stage: str, message: str, progress: int = 0) -> None:
-        """Emit a stage transition event."""
+        """上报阶段切换事件。"""
         if self.on_stage is not None:
             self.on_stage(stage, message, progress)
 
     def progress(self, value: int) -> None:
-        """Emit a numeric progress update."""
+        """上报百分比进度更新。"""
         if self.on_progress is not None:
             self.on_progress(value)
 
     def log(self, line: str) -> None:
-        """Emit a diagnostic log line."""
+        """上报诊断日志行。"""
         if self.on_log is not None:
             self.on_log(line)
 
     def warning(self, code: str, message: str) -> None:
-        """Emit a typed user-facing warning."""
+        """上报面向用户的结构化告警。"""
         if self.on_warning is not None:
             self.on_warning(code, message)
 
     def fixloop(self, payload: dict[str, Any]) -> None:
-        """Emit a structured fixloop completion payload."""
+        """上报修复循环完成后的结构化摘要。"""
         if self.on_fixloop is not None:
             self.on_fixloop(payload)
 
     def logfix(self, payload: dict[str, Any]) -> None:
-        """Emit a structured logfix completion payload."""
+        """上报日志级修复完成后的结构化摘要。"""
         if self.on_logfix is not None:
             self.on_logfix(payload)
 
     def cancelled(self) -> bool:
-        """Return True when cooperative cancellation has been requested."""
+        """若已触发协作式取消则返回 ``True``。"""
         return bool(self.should_cancel is not None and self.should_cancel())
 
     def sink_event(self, kind: str, payload: dict[str, Any]) -> None:
-        """Emit a structured telemetry event to the configured sink."""
+        """向已配置的事件槽发送结构化遥测事件。"""
         self.sink.event(kind, payload)
 
 
 @dataclass(slots=True)
 class RunConfig:
-    """Typed execution configuration for unified L2 pipelines."""
+    """L2 统一管线的强类型运行配置。"""
 
     work_dir: Path
     engine: str = "auto"
@@ -566,9 +564,9 @@ class RunConfig:
 
 @dataclass(slots=True)
 class RunResult:
-    """Structured outcome of a unified L2 pipeline execution."""
+    """L2 统一管线执行的结构化返回结果。"""
 
-    status: str  # "clean" | "partial" | "fail" | "done" | "fault"
+    status: str  # 取值："clean" | "partial" | "fail" | "done" | "fault"
     engine: str = ""
     rev: int = 0
     main_rel: str = ""

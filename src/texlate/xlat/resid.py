@@ -368,7 +368,7 @@ class SweepOpts:
     temperature: float = 0.2
     max_tokens: int = 2048
     #: 单 span 调用超时秒——断流/挂起连接受 ``wait_for`` 强收归 kept_en，
-    #: 防一颗死 span 把整篇 sweep 与 ``_run_ephemeral`` 壳一并钉死
+    #: 防一颗死 span 把整篇 sweep 与 ``_run_ephemeral`` 壳一并固定
     #: （``_one`` 内 httpx read 闸只数字节间隔，流式悬挂可无限续命）。
     span_timeout: float = 300.0
 
@@ -574,7 +574,7 @@ def _collect_jobs(root: Path) -> tuple[list[tuple[Path, str, list]], dict[str, N
     uniq: dict[str, None] = {}
     for p in sorted(
         (f for f in root.rglob("*") if f.suffix.lower() == ".tex"),
-        key=lambda f: f.as_posix(),  # win Path 排序大小写不敏感——钉死字节序
+        key=lambda f: f.as_posix(),  # win Path 排序大小写不敏感——固定字节序
     ):
         raw = p.read_text(encoding="utf-8", errors="replace")
         spans = find_resid_spans(raw)

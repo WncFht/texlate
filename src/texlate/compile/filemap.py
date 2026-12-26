@@ -1,4 +1,4 @@
-"""纯 Python 静态 file→TeX Live 包映射与 babel 别名表（Clean-Slate，0 YAML）。
+"""纯 Python 静态 file→TeX Live 包映射与 babel 别名表。
 
 替代原 ``rules/00-base.yaml`` 的 ``filemap`` 段与 ``40-install.yaml`` 的
 ``file_aliases``，零启动 IO，支持 ``None`` 显式屏蔽已知毒件（如 ``graphicx.tex``）。
