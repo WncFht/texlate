@@ -30,6 +30,7 @@ _C1_CTRL_RX = re.compile(r"[\x80-\x9f]")
 #: ``emit_trans_dropped`` 覆盖加权的片段长度下限——短片段对 post-fix
 #: 触碰过敏，低于此长不进字符加权口径。
 _SEG_HIT_MIN_CHARS: Final = 6
+_WS_TIE_RX: Final = re.compile(r"[\s~]+")
 
 
 def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
@@ -81,7 +82,7 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
         issues.append(f"emit_env_unpaired:{rel}:{','.join(new_unpaired[:6])}")
 
     if translations:
-        zh_plain = re.sub(r"\s+", "", strip_seq_marks(zh_tex))
+        zh_plain = _WS_TIE_RX.sub("", strip_seq_marks(zh_tex))
         total = hit = 0
         for t in translations.values():
             # 与 reconstruct 译文侧确定性后处理保持双侧对称归一，避免 post-fix 引发误报
@@ -89,7 +90,7 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
                 dblbrace_arg_fix(cjk_punct_close_guard(unicode_math_fix(t)))
             )
             for seg in PH_RX.split(t_norm):
-                seg_s = re.sub(r"\s+", "", seg)
+                seg_s = _WS_TIE_RX.sub("", seg)
                 if len(seg_s) < _SEG_HIT_MIN_CHARS:
                     continue
                 total += len(seg_s)

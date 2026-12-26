@@ -68,7 +68,7 @@ _TEX_ENGINE_IF_RX: Final = re.compile(
     r"\\(?:"
     r"(?P<non_pdf>ifxetex|ifXeTeX|ifluatex|ifLuaTeX|iftutex|ifTUTeX"
     r"|ifxetexorluatex|ifXeTeXorLuaTeX)\b"
-    r"|(?P<pdf>ifpdftex|ifPDFTeX)\b"
+    r"|(?P<pdf>ifpdftex|ifPDFTeX|ifpdf)\b"
     r"|(?P<def_non_pdf>ifdefined|ifdef)\s*\\(?:XeTeXrevision|XeTeXversion|luatexversion|directlua)\b"
     r"|(?P<cs_non_pdf>ifcsname)\s*(?:XeTeXrevision|XeTeXversion|luatexversion|directlua)\s*\\endcsname\b"
     r"|(?P<ifx_pdf>ifx)\s*\\(?:XeTeXrevision|XeTeXversion|luatexversion|directlua)\s*\\undefined\b"
@@ -80,9 +80,43 @@ _IF_DECL_PREFIX_RX: Final = re.compile(
     r"\\(?:newif|def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand)\s*\*?\s*$"
 )
 
-#: 条件嵌套扫描 token（仅匹配条件开关与 ``\else``/``\fi``）。
-_COND_TOK_RX: Final = re.compile(r"\\(if[A-Za-z@]+|else|fi)(?![A-Za-z@])")
-_NON_COND_IF_CS: Final = frozenset({"iff", "ifthenelse", "ifboolexpr"})
+#: 条件嵌套扫描 token（仅匹配条件开关与 ``\else``/``\fi``，含裸 TeX 原语 ``\if``）。
+_COND_TOK_RX: Final = re.compile(r"\\(if[A-Za-z@]*|else|fi)(?![A-Za-z@])")
+_NON_COND_IF_CS: Final = frozenset(
+    {
+        "iff",
+        "ifthenelse",
+        "ifboolexpr",
+        "iftoggle",
+        "ifbool",
+        "ifstrequal",
+        "ifstrempty",
+        "ifcsdef",
+        "ifundef",
+        "ifdef",
+        "ifdefstring",
+        "ifdefempty",
+        "ifdefvoid",
+        "ifnumcomp",
+        "ifdimcomp",
+        "ifblank",
+        "ifnotblank",
+        "ifempty",
+        "ifcsvoid",
+        "ifdefequal",
+        "ifcsstring",
+        "ifcsequal",
+        "ifdefmacro",
+        "ifcsdim",
+        "ifdefstrequal",
+        "ifdimgreater",
+        "ifdimless",
+        "ifnumgreater",
+        "ifnumless",
+        "ifnumequal",
+        "ifnumodd",
+    }
+)
 
 #: 本地宏包/文档类依赖提取正则。
 _LOCAL_DEP_RX: Final = re.compile(

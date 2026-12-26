@@ -42,8 +42,12 @@ const HEALTH_POLL_MS = 1500;
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 const UV_VERSION = "0.12.23";
 
+const LOG_TAIL_BYTES = 64 * 1024;
+const LOOPBACK_IPV4_RX =
+  /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+
 interface SubprocessProc {
-  wait(): Promise<{ exitCode: number }>;
+  wait(): Promise<{ exitCode: number | null; signal?: string }>;
 }
 interface SubprocessApi {
   call(opts: {
@@ -69,12 +73,13 @@ export interface UvCommand {
   args: string[];
 }
 
-/** hostname ∈ {localhost, ::1, 127.*} — remote servers never get spawned. */
+/** hostname ∈ {localhost, [::1], 127.0.0.0/8} — remote servers never get spawned. */
 export function isLoopbackUrl(serverUrl: string): boolean {
   try {
-    // URL.hostname keeps the IPv6 brackets: "[::1]" — strip before compare.
     const host = new URL(serverUrl).hostname.toLowerCase();
-    return host === "localhost" || host === "[::1]" || host.startsWith("127.");
+    return (
+      host === "localhost" || host === "[::1]" || LOOPBACK_IPV4_RX.test(host)
+    );
   } catch {
     return false;
   }
@@ -203,9 +208,10 @@ export async function extractArchive(
     command: tar,
     arguments: [flags, archive, "-C", dest],
   });
-  const { exitCode } = await proc.wait();
+  const { exitCode, signal: termSignal } = await proc.wait();
   if (exitCode !== 0) {
-    throw new BootstrapError(`tar exited ${exitCode} extracting ${archive}`);
+    const reason = exitCode ?? termSignal ?? "unknown";
+    throw new BootstrapError(`tar exited ${reason} extracting ${archive}`);
   }
 }
 
@@ -341,7 +347,25 @@ async function readLogTail(
 ): Promise<string> {
   try {
     if (!(await IOUtils.exists(path))) return "";
-    const raw = await IOUtils.readUTF8(path);
+    let raw: string;
+    if (
+      typeof IOUtils.stat === "function" &&
+      typeof IOUtils.read === "function"
+    ) {
+      const info = await IOUtils.stat(path);
+      const size = typeof info?.size === "number" ? info.size : 0;
+      if (size > LOG_TAIL_BYTES) {
+        const bytes = await IOUtils.read(path, {
+          offset: size - LOG_TAIL_BYTES,
+          maxBytes: LOG_TAIL_BYTES,
+        });
+        raw = new TextDecoder("utf-8").decode(bytes);
+      } else {
+        raw = await IOUtils.readUTF8(path);
+      }
+    } else {
+      raw = await IOUtils.readUTF8(path);
+    }
     const lines = raw
       .split(/\r?\n/)
       .map((l) => l.trimEnd())
@@ -368,7 +392,8 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
   });
   const argv = texlateArgv(uv, a);
   try {
-    let exitCode: number;
+    let exitCode: number | null;
+    let termSignal: string | undefined;
     if (Zotero.isWin) {
       const argList = argv.map(psQuote).join(",");
       const ps =
@@ -380,7 +405,7 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
         command: "powershell",
         arguments: ["-NoProfile", "-Command", ps],
       });
-      ({ exitCode } = await proc.wait());
+      ({ exitCode, signal: termSignal } = await proc.wait());
     } else {
       const cmd =
         `nohup ${shQuote(uv.cmd)} ${argv.map(shQuote).join(" ")} ` +
@@ -389,12 +414,13 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
         command: "/bin/sh",
         arguments: ["-c", cmd],
       });
-      ({ exitCode } = await proc.wait());
+      ({ exitCode, signal: termSignal } = await proc.wait());
     }
     if (exitCode !== 0) {
+      const reason = exitCode ?? termSignal ?? "unknown";
       const tail = await readLogTail(log);
       throw new BootstrapError(
-        `spawn exited ${exitCode}` + (tail ? ` — ${tail}` : ` — see ${log}`),
+        `spawn exited ${reason}` + (tail ? ` — ${tail}` : ` — see ${log}`),
       );
     }
   } catch (e) {
@@ -466,6 +492,13 @@ export function ensureServer(
   signal: CancelSignal | undefined = pluginSignal(),
 ): Promise<void> {
   if (signal?.aborted) return Promise.reject(new CancelledError());
+  if (!isLoopbackUrl(prefs.serverUrl)) {
+    return Promise.reject(
+      new BootstrapError(
+        `refusing to spawn server for non-loopback URL: ${prefs.serverUrl}`,
+      ),
+    );
+  }
   const key = inflightKey(prefs);
   let entry = inflight.get(key);
   if (!entry) {

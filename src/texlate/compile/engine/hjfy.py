@@ -90,7 +90,12 @@ def _build_zh_localization(
     )
     chap_format_lines = (
         f"      \\crefformat{{chapter}}{{第##2##1##3{chap_unit}}}%\n"
-        f"      \\Crefformat{{chapter}}{{第##2##1##3{chap_unit}}}%"
+        f"      \\Crefformat{{chapter}}{{第##2##1##3{chap_unit}}}%\n"
+        f"      \\crefrangeformat{{chapter}}{{第##3##1##4--##5##2##6{chap_unit}}}%\n"
+        f"      \\crefmultiformat{{chapter}}{{第##2##1##3{chap_unit}}}"
+        f"{{{conj_and}第##2##1##3{chap_unit}}}"
+        f"{{、第##2##1##3{chap_unit}}}"
+        f"{{{conj_last}第##2##1##3{chap_unit}}}%"
     )
     return (
         f"\n% texlate: lightweight {tag} localization (hjfy-pdflatex, babel + cleveref safe)\n"

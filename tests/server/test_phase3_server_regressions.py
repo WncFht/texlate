@@ -444,3 +444,114 @@ def test_middleware_enforces_413_415_and_refs_uses_invalid_request(
         r_bad = client.get(f"/api/task/{tid}/refs.bib?all=notanint")
         assert r_bad.status_code == HTTPStatus.BAD_REQUEST
         assert r_bad.json()["code"] == "invalid_request"
+
+
+def test_retry_task_rejects_inflight_retranslate(tmp_path: Path) -> None:
+    """R2 Major #1：``POST /api/task/{id}/retry`` 遇在途重译任务须在转态与清理前返回 409。"""
+    tid = new_task_id()
+    seed = Store(tmp_path / "texlate.db")
+    seed.open()
+    try:
+        seed.create_task(
+            task_id=tid,
+            kind="upload_tex",
+            target_lang="zh-CN",
+            model="stub",
+        )
+        seed.transition(tid, "done", force=True)
+        seed.chunks.insert_chunks(
+            tid,
+            [
+                {
+                    "seq": 0,
+                    "chunk_id": "c0",
+                    "src_file": "main.tex",
+                    "byte_start": 0,
+                    "byte_end": 5,
+                    "kind": "para",
+                    "src_text": "Hello",
+                }
+            ],
+        )
+    finally:
+        seed.close()
+    base_dir = tmp_path / "tasks" / tid / "base"
+    base_dir.mkdir(parents=True)
+    (base_dir / "main.tex").write_text("Hello", encoding="utf-8")
+
+    app = create_app(data_dir=tmp_path, start_worker=False)
+    with TestClient(app) as client:
+        r_retr = client.post(f"/api/task/{tid}/chunk/0/retranslate")
+        assert r_retr.status_code == HTTPStatus.ACCEPTED
+        assert tid in app.state.runner.inflight_task_ids()
+
+        resp = client.post(f"/api/task/{tid}/retry", json={"main": "other.tex"})
+        assert resp.status_code == HTTPStatus.CONFLICT
+        assert resp.json()["code"] == "invalid_transition"
+        assert client.get(f"/api/task/{tid}").json()["status"] == "done"
+        assert (base_dir / "main.tex").is_file()
+
+
+def test_cache_prune_step_chunks_deletions(tmp_path: Path) -> None:
+    """R2 Major #4：``prune_step`` 每事务最多删 ``batch_size`` 行，``prune`` 分批清空。"""
+    store = Store(tmp_path / "chunk_prune.db")
+    store.open()
+    try:
+        old_ts = time.time() - 120 * 86400
+        store.cache.flush_puts(
+            [(f"old_{i}", f"t{i}", "m", "zh-CN") for i in range(5)]
+        )
+        store.conn.execute(
+            "UPDATE translation_cache SET last_hit_at = ?", (old_ts,)
+        )
+        assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 2  # noqa: PLR2004
+        assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 2  # noqa: PLR2004
+        assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 1
+        assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 0
+    finally:
+        store.close()
+
+
+def test_store_tx_savepoint_isolates_inner_rollback(tmp_path: Path) -> None:
+    """R2 Minor：嵌套 ``_tx()`` 捕获内层异常仅回滚 ``SAVEPOINT``，外层事务仍正常提交。"""
+    store = Store(tmp_path / "sp.db")
+    store.open()
+    try:
+        tid_outer = new_task_id()
+        tid_inner = new_task_id()
+        def _inner_fail() -> None:
+            with store._tx():  # noqa: SLF001
+                store.create_task(
+                    task_id=tid_inner,
+                    kind="arxiv",
+                    target_lang="zh-CN",
+                    model="m1",
+                )
+                msg = "inner-boom"
+                raise RuntimeError(msg)
+
+        with store._tx():  # noqa: SLF001
+            store.create_task(
+                task_id=tid_outer, kind="arxiv", target_lang="zh-CN", model="m1"
+            )
+            with pytest.raises(RuntimeError, match="inner-boom"):
+                _inner_fail()
+            store.tasks.update_fields(tid_outer, title="outer-survived")
+        assert (store.get(tid_outer) or {}).get("title") == "outer-survived"
+        assert store.get(tid_inner) is None
+    finally:
+        store.close()
+
+
+def test_unpack_zip_rejects_existing_symlink_target(tmp_path: Path) -> None:
+    """R2 Minor：``unpack_zip`` 不得跟随已存在的符号链接目标覆写外部文件。"""
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("KEEP", encoding="utf-8")
+    (dest / "evil.tex").symlink_to(outside)
+
+    archive = _make_zip([("evil.tex", b"OVERWRITE")])
+    warnings = upload.unpack_zip(archive, dest)
+    assert "reject_dir_clash:evil.tex" in warnings
+    assert outside.read_text(encoding="utf-8") == "KEEP"

@@ -100,16 +100,23 @@ function makeSnap(over: Partial<TaskSnapshot> = {}): TaskSnapshot {
 }
 
 describe("P0 #17: mergeRichTask protects rich snapshot against sparse /api/tasks", () => {
-    it("retains usage, warnings, artifacts, options, glossary when incoming row is sparse", () => {
+    it("retains usage, warnings, artifacts, options, glossary when incoming row omits those keys", () => {
         const rich = makeSnap();
-        const sparse = makeSnap({
-            usage: undefined,
-            warnings: [],
-            artifacts: {},
-            options: undefined,
-            glossary: undefined,
+        const sparse = {
+            task_id: rich.task_id,
+            kind: rich.kind,
+            status: rich.status,
+            progress: rich.progress,
+            message: rich.message,
+            counters: rich.counters,
+            error: null,
+            published_rev: rich.published_rev,
+            published_engine: rich.published_engine,
+            last_seq: rich.last_seq,
+            created_at: rich.created_at,
             updated_at: 1700000200,
-        });
+            model: rich.model,
+        } as TaskSnapshot;
         const merged = mergeRichTask(rich, sparse);
         expect(merged.usage).toEqual(rich.usage);
         expect(merged.warnings).toEqual(rich.warnings);
@@ -117,6 +124,48 @@ describe("P0 #17: mergeRichTask protects rich snapshot against sparse /api/tasks
         expect(merged.options).toEqual(rich.options);
         expect(merged.glossary).toEqual(rich.glossary);
         expect(merged.updated_at).toBe(1700000200);
+    });
+
+    it("updates/clears fields when full snapshot explicitly provides keys", () => {
+        const rich = makeSnap();
+        const fullCleared = makeSnap({
+            usage: undefined,
+            warnings: [],
+            artifacts: {},
+            options: undefined,
+            glossary: undefined,
+            updated_at: 1700000300,
+        });
+        const merged = mergeRichTask(rich, fullCleared);
+        expect(merged.usage).toBeUndefined();
+        expect(merged.warnings).toEqual([]);
+        expect(merged.artifacts).toEqual({});
+        expect(merged.options).toBeUndefined();
+        expect(merged.glossary).toBeUndefined();
+    });
+
+    it("never inherits usage, warnings, or artifacts on terminal -> active rerun", () => {
+        const rich = makeSnap({ status: "done" });
+        const rerunSparse = {
+            task_id: rich.task_id,
+            kind: rich.kind,
+            status: "queued",
+            progress: 0,
+            message: "re-queued",
+            counters: {},
+            error: null,
+            published_rev: 0,
+            last_seq: 43,
+            created_at: rich.created_at,
+            updated_at: 1700000400,
+        } as TaskSnapshot;
+        const merged = mergeRichTask(rich, rerunSparse);
+        expect(merged.status).toBe("queued");
+        expect(merged.usage).toBeUndefined();
+        expect(merged.warnings).toBeUndefined();
+        expect(merged.artifacts).toBeUndefined();
+        expect(merged.options).toEqual(rich.options);
+        expect(merged.glossary).toEqual(rich.glossary);
     });
 
     it("replaces snapshot cleanly when task_id differs", () => {

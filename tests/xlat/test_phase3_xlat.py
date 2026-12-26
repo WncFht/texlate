@@ -386,7 +386,7 @@ class TestRepairBudgetAndConcurrency:
 
 class TestPhase3SpeedAndCleanups:
     def test_adaptive_batch_shrinking_prebisects_subsequent_batches(self) -> None:
-        """首批 6000 字截断 → 有效批上限缩至 3600 → 次批 6000 字在发 LLM 前本地预二分，0 次额外截断。"""
+        """前 2 批约 6000 字截断 → 有效批上限按 0.75 缩至 ~4500 → 第 3 批本地预二分，0 次额外截断。"""
         sent_lens: list[int] = []
         trunc_count = 0
 
@@ -419,9 +419,10 @@ class TestPhase3SpeedAndCleanups:
                     prompt_cache_key=prompt_cache_key,
                 )
 
-        # 构造 2 个约 6000 字的批（每块 1500 字 × 4 块 = 6000 字，共 8 块 → 2 批）
+        # 构造 3 个约 6000 字的批（每块 1500 字 × 4 块 = 6000 字，共 12 块 → 3 批）
         chunks = [
-            ChunkIn(f"b{i}", f"Chunk {i} " + ("word " * 298), "para") for i in range(8)
+            ChunkIn(f"b{i}", f"Chunk {i} " + ("word " * 298), "para")
+            for i in range(12)
         ]
         cfg = pl.PipelineConfig(
             concurrency=1,
@@ -432,9 +433,65 @@ class TestPhase3SpeedAndCleanups:
         pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
         assert all(r.status == "ok" for r in res)
-        # 仅首批触发 1 次截断，第二批 6000 字直接预二分，不再撞截断！
+        # 前 2 批触发 2 次截断后才收缩，第 3 批直接预二分，不再撞截断
+        assert trunc_count == 2  # noqa: PLR2004
+        assert pipe._truncation_events == 2  # noqa: PLR2004, SLF001
+        assert pipe._effective_batch_chars <= 4600  # noqa: PLR2004, SLF001
+
+    def test_single_hard_chunk_truncation_does_not_shrink_healthy_batches(self) -> None:
+        """单次异常硬块截断不得收缩有效批上限或拖累后续健康批触发 ``budget_guard_exceeded``。"""
+        trunc_count = 0
+
+        class _OneHardBatchTr(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                nonlocal trunc_count
+                body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
+                    "\n" + prompts.UNTRUSTED_CLOSE, 1
+                )[0]
+                if "HARD_SPIKE" in body and "\n[2]" in body:
+                    trunc_count += 1
+                    msg = "one-off spike"
+                    raise cl.LengthTruncatedError(msg)
+                return await super().translate(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                )
+
+        # 第 1 批含 HARD_SPIKE 触发 1 次截断；后续 6 批全部健康
+        chunks = [
+            ChunkIn(
+                f"h{i}",
+                ("HARD_SPIKE " if i == 0 else "") + f"Chunk {i} " + ("word " * 296),
+                "para",
+            )
+            for i in range(28)
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=1,
+            batch_max_chars=6500,
+            batch_min_chars=2500,
+            batch_max_items=4,
+            max_calls=12,
+        )
+        pipe = pl.XlatPipeline(_OneHardBatchTr(), config=cfg)
+        res = asyncio.run(pipe.run(chunks))
         assert trunc_count == 1
-        assert pipe._effective_batch_chars <= 4000  # noqa: PLR2004, SLF001
+        assert pipe._effective_batch_chars == cfg.batch_max_chars  # noqa: SLF001
+        assert all(r.status == "ok" for r in res)
+        assert not any("budget_guard_exceeded" in r.skip_reason for r in res)
 
     def test_echo_sigs_cover_round2_protocol_markers(self) -> None:
         for sig in (

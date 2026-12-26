@@ -6,6 +6,7 @@ import io
 import re
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from texlate.arxiv.sniff import (
     BlobKind,
@@ -31,6 +32,16 @@ _ZIP_CHUNK_BYTES = 64 * 1024
 # ---------------------------------------------------------------- 上传解包
 
 
+def _open_zip_target(target: Path, rel_s: str) -> tuple[BinaryIO | None, str | None]:
+    """在写入前再次拒绝符号链接目标，避免跟随已存在的链接覆写外部文件。"""
+    if target.is_symlink():
+        return None, f"reject_dir_clash:{rel_s}"
+    try:
+        return target.open("wb"), None
+    except OSError:
+        return None, f"reject_io:{rel_s}"
+
+
 def _zip_member_stream_write(  # noqa: C901, PLR0913 -- 流式解压、限额校验与落盘原子收口
     zf: zipfile.ZipFile,
     info: zipfile.ZipInfo,
@@ -50,9 +61,13 @@ def _zip_member_stream_write(  # noqa: C901, PLR0913 -- 流式解压、限额校
     t_parts = PurePosixPath(rel_s).parts
     target = dest.joinpath(*t_parts)
     try:
-        clash = target.is_dir() or any(
-            (p := dest.joinpath(*t_parts[:i])).is_file() or p.is_symlink()
-            for i in range(1, len(t_parts))
+        clash = (
+            target.is_dir()
+            or target.is_symlink()
+            or any(
+                (p := dest.joinpath(*t_parts[:i])).is_file() or p.is_symlink()
+                for i in range(1, len(t_parts))
+            )
         )
         if clash:
             return 0, f"reject_dir_clash:{rel_s}"
@@ -76,10 +91,9 @@ def _zip_member_stream_write(  # noqa: C901, PLR0913 -- 流式解压、限额校
     overflow_msg: str | None = None
     try:
         with src:
-            try:
-                out_fh = target.open("wb")
-            except OSError:
-                return 0, f"reject_io:{rel_s}"
+            out_fh, open_err = _open_zip_target(target, rel_s)
+            if out_fh is None:
+                return 0, open_err
             with out_fh:
                 while True:
                     to_read = min(_ZIP_CHUNK_BYTES, max(1, limit - written + 1))

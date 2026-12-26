@@ -236,6 +236,12 @@ class TaskRunner:
             ids.add(self._current[0])
         return ids
 
+    def has_blocking_job(self, task_id: str) -> bool:
+        """返回任务是否正在执行或仍有待处理的单块重译作业（用于 retry 并发护栏）。"""
+        if self._current is not None and self._current[0] == task_id:
+            return True
+        return any(tid == task_id for tid, _seq in self._retr_pending)
+
     # ------------------------------------------------------------ 运行时公开接口（线程桥接、存储与事件推送）
 
     def on_loop(self, fn: Callable[..., _T], *args: object, **kw: object) -> _T:

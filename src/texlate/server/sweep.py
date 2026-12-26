@@ -160,7 +160,13 @@ async def sweep_once(
         skip=runner.inflight_task_ids(),
         runner=runner,
     )
-    pruned = store.cache.prune()
+    pruned = 0
+    while True:
+        step = store.cache.prune_step()
+        pruned += step
+        if step == 0:
+            break
+        await asyncio.sleep(0)
     if pruned:
         log.info("cache prune: removed %d stale/overflow entry(ies)", pruned)
     store.wal_checkpoint()

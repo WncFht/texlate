@@ -108,31 +108,42 @@ function upsertTask(snap: TaskSnapshot) {
 /**
  * /api/tasks 列表行是 TaskSnapshot 子集（缺 artifacts/warnings/usage/
  * queue_position/options/glossary）——reconcile 快照语义会把缺席键清
- * undefined，从现行行继承防清缺（refresh 与共享列表轮询共用）。
+ * undefined，按 key 是否存在决定是否从现行行继承（显式传键的完整快照
+ * 可正常更新/清空）；终态→非终态重跑时绝不继承旧轮次的 artifacts / warnings / usage。
  */
 function inheritRich(
     s: TaskSnapshot,
     cur: TaskSnapshot | undefined,
 ): TaskSnapshot {
     if (!cur) return s;
-    const hasArt = s.artifacts != null && Object.keys(s.artifacts).length > 0;
-    const curArt =
-        cur.artifacts != null && Object.keys(cur.artifacts).length > 0;
-    const hasWarn = s.warnings != null && s.warnings.length > 0;
-    const curWarn = cur.warnings != null && cur.warnings.length > 0;
+    const isRerun = isTerminal(cur.status) && !isTerminal(s.status);
     return {
         ...s,
-        artifacts: hasArt ? s.artifacts : curArt ? cur.artifacts : s.artifacts,
-        warnings: hasWarn ? s.warnings : curWarn ? cur.warnings : s.warnings,
-        usage: s.usage ?? cur.usage,
+        artifacts: isRerun
+            ? s.artifacts
+            : Object.hasOwn(s, "artifacts")
+              ? s.artifacts
+              : cur.artifacts,
+        warnings: isRerun
+            ? s.warnings
+            : Object.hasOwn(s, "warnings")
+              ? s.warnings
+              : cur.warnings,
+        usage: isRerun
+            ? s.usage
+            : Object.hasOwn(s, "usage")
+              ? s.usage
+              : cur.usage,
         // 仅排队中继承——离队后 queue_position 语义是「缺席」，
         // 照搬旧读会让已起跑/终态行永挂死位次
         queue_position:
             s.status === "queued"
-                ? (s.queue_position ?? cur.queue_position)
+                ? Object.hasOwn(s, "queue_position")
+                    ? s.queue_position
+                    : cur.queue_position
                 : undefined,
-        options: s.options ?? cur.options,
-        glossary: s.glossary ?? cur.glossary,
+        options: Object.hasOwn(s, "options") ? s.options : cur.options,
+        glossary: Object.hasOwn(s, "glossary") ? s.glossary : cur.glossary,
     };
 }
 

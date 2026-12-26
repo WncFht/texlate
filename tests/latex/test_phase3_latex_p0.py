@@ -207,8 +207,8 @@ def test_tcolorbox_mdframed_longtblr_talltblr_subfloat() -> None:
     assert argspec_lookup_env("mdframed", set()) is not None
     sf = argspec_lookup("subfloat", set())
     assert sf is not None
-    assert sf.signature == "o m"
-    assert sf.arg_roles == ("opt-text", "skip")
+    assert sf.signature == "o o m"
+    assert sf.arg_roles == ("opt-text", "opt-text", "skip")
     assert sf.policy == "chunk-arg"
 
     tcb_src = (
@@ -244,10 +244,12 @@ def test_tcolorbox_mdframed_longtblr_talltblr_subfloat() -> None:
     subf_src = (
         "\\begin{figure}\n"
         "\\subfloat[First subfigure caption text]{\\includegraphics{a.pdf}}\n"
+        "\\subfloat[List entry][Detailed sub-caption text]{\\includegraphics{b.pdf}}\n"
         "\\end{figure}\n"
     )
     r_sf = parse_tex(subf_src)
     assert any("First subfigure caption text" in c.content for c in r_sf.chunks)
+    assert any("Detailed sub-caption text" in c.content for c in r_sf.chunks)
     assert not any("includegraphics" in c.content for c in r_sf.chunks)
     assert reconstruct(r_sf) == subf_src
 
@@ -283,6 +285,10 @@ def test_cjk_macro_space_fix_cases_and_safety() -> None:
     assert (
         cjk_macro_space_fix("见 \\Cref{s} 和 \\ref{r} 与 \\eqref{e} 等")
         == "见\\Cref{s}和\\ref{r}与\\eqref{e}等"
+    )
+    assert (
+        cjk_macro_space_fix("见 \\ref*{r} 和 \\cref*{s} 与 \\eqref*{e} 等")
+        == "见\\ref*{r}和\\cref*{s}与\\eqref*{e}等"
     )
     # 纯西文逐字节不变
     for en in (
@@ -325,3 +331,12 @@ def test_cjk_macro_space_fix_emit_symmetric_no_false_drop() -> None:
     assert "传统图景\\citep{wen2025understanding}相反" in zh_tex
     assert "参见\\cref{sec:a}的\\mbox{\\cref{fig:b}}中" in zh_tex
     assert splice_emit_issues(src, zh_tex, trans, "main.tex") == []
+
+
+def test_emit_trans_dropped_strips_tie_tilde() -> None:
+    """``emit.py`` 剥离 ``~`` 后比对，避免 ``\\cite{a} ~[[PH_1]]`` 类接缝误报。"""
+    src = "Background text with a citation \\cite{a} and value $x$.\n"
+    trans = {0: "这是一段包含引用\\cite{a} ~[[PH_1]]的长译文。"}
+    zh = "这是一段包含引用\\cite{a}~[[PH_1]]的长译文。\n"
+    issues = splice_emit_issues(src, zh, trans, "main.tex")
+    assert not any(i.startswith("emit_trans_dropped") for i in issues), issues

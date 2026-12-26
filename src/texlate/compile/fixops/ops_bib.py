@@ -2,6 +2,7 @@ r"""循环修复算子：书目再生与随源支持文件恢复（``compile/fix
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -55,12 +56,12 @@ def restore_support_from_src(
 def _run_biber_all(ctx: FixContext) -> FixActionResult:
     if find_tool("biber") is None:
         return _NOT_APPLIED
+    base_env = child_env()
     done: list[str] = []
     for bcf in sorted(iter_project_files(ctx.wdir, {".bcf"})):
         bcf_dir = bcf.parent
-        base_env = child_env()
         extra_env = {
-            key: f"{ctx.wdir}:{bcf_dir}:{base_env.get(key, '')}"
+            key: os.pathsep.join((str(ctx.wdir), str(bcf_dir), base_env.get(key, "")))
             for key in ("BIBINPUTS", "BSTINPUTS")
         }
         rc, _out, to = run_tool_in_wdir(

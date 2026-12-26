@@ -115,18 +115,32 @@ class CacheRepo(_Repo):
             self.cache_put_batch(cache_puts)
             self._flush_cache_hits()
 
-    def prune(self, *, max_age_days: int = 90, max_rows: int = 100_000) -> int:
-        """按过期天数与总行数上限淘汰 ``translation_cache`` 旧条目，返回删除行数。"""
+    def prune_step(
+        self,
+        *,
+        max_age_days: int = 90,
+        max_rows: int = 100_000,
+        batch_size: int = 1000,
+    ) -> int:
+        """单事务分块淘汰最多 ``batch_size`` 条过期或超容的 ``translation_cache`` 记录。"""
+        if batch_size <= 0:
+            msg = f"batch_size must be positive, got {batch_size}"
+            raise ValueError(msg)
         removed = 0
         with self._tx() as conn:
             if max_age_days > 0:
                 cutoff = time.time() - max_age_days * 86400
                 cur = conn.execute(
-                    "DELETE FROM translation_cache WHERE last_hit_at < ?",
-                    (cutoff,),
+                    "DELETE FROM translation_cache WHERE key IN ("
+                    "  SELECT key FROM translation_cache"
+                    "  WHERE last_hit_at < ?"
+                    "  LIMIT ?"
+                    ")",
+                    (cutoff, batch_size),
                 )
                 removed += cur.rowcount
-            if max_rows > 0:
+            remaining = batch_size - removed
+            if max_rows > 0 and remaining > 0:
                 total = int(
                     conn.execute(
                         "SELECT COUNT(*) AS c FROM translation_cache"
@@ -139,10 +153,30 @@ class CacheRepo(_Repo):
                         "  SELECT key FROM translation_cache"
                         "  ORDER BY last_hit_at ASC LIMIT ?"
                         ")",
-                        (excess,),
+                        (min(excess, remaining),),
                     )
                     removed += cur.rowcount
         return removed
+
+    def prune(
+        self,
+        *,
+        max_age_days: int = 90,
+        max_rows: int = 100_000,
+        batch_size: int = 1000,
+    ) -> int:
+        """按过期天数与总行数上限分批淘汰 ``translation_cache`` 旧条目，返回删除总行数。"""
+        total_removed = 0
+        while True:
+            step = self.prune_step(
+                max_age_days=max_age_days,
+                max_rows=max_rows,
+                batch_size=batch_size,
+            )
+            total_removed += step
+            if step == 0:
+                break
+        return total_removed
 
     def _flush_cache_hits(self) -> None:
         """挂起命中记账 executemany——不另启外层事务，骑调用方事务。"""

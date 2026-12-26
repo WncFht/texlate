@@ -74,6 +74,8 @@ class Store:
         self._conn: sqlite3.Connection | None = None
         #: 段缓存命中计数缓冲 ``{key: 待累加次数}``，随块批量落盘或关闭时统一刷入。
         self._cache_hits: dict[str, int] = {}
+        #: 嵌套事务 ``SAVEPOINT`` 递增序号。
+        self._sp_seq: int = 0
         self.tasks = TaskRepo(self)
         self.chunks = ChunkRepo(self)
         self.files = FileRepo(self)
@@ -140,10 +142,20 @@ class Store:
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
-        """可重入的写事务上下文（``BEGIN IMMEDIATE``）：嵌套调用复用外层事务。"""
+        """可重入的写事务上下文（``BEGIN IMMEDIATE``）：嵌套调用使用 ``SAVEPOINT`` 隔离回滚。"""
         conn = self.conn
         if conn.in_transaction:
-            yield conn
+            self._sp_seq += 1
+            sp = f"tlx_sp_{self._sp_seq}"
+            conn.execute(f"SAVEPOINT {sp}")
+            try:
+                yield conn
+                conn.execute(f"RELEASE SAVEPOINT {sp}")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                raise
             return
         conn.execute("BEGIN IMMEDIATE")
         try:

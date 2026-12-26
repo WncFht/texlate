@@ -111,7 +111,9 @@ def dblbrace_arg_fix(s: str) -> str:
     return s
 
 
-_CJK_MACRO_RX = re.compile(r"\\(?:cite[a-z*]*|mbox|cref|Cref|ref|eqref)(?![a-zA-Z@])")
+_CJK_MACRO_RX = re.compile(
+    r"\\(?:cite[a-z*]*|mbox|(?:cref|Cref|ref|eqref)\*?)(?![a-zA-Z@])"
+)
 
 
 def _find_math_end(masked: str, start: int, close: str) -> int:
@@ -205,17 +207,19 @@ def _scan_macro_end(masked: str, start: int) -> int | None:
 
 
 def _apply_deletions(s: str, dels: list[tuple[int, int]]) -> str:
-    """逆序删除互不重叠的 ``[start, end)`` 区间。"""
+    """删除互不重叠的 ``[start, end)`` 区间（O(N) 切片拼接）。"""
     if not dels:
         return s
-    dels.sort(reverse=True)
-    prev_start = len(s) + 1
+    dels.sort()
+    parts: list[str] = []
+    cursor = 0
     for start, end in dels:
-        if end > prev_start:
+        if start < cursor:
             continue
-        s = s[:start] + s[end:]
-        prev_start = start
-    return s
+        parts.append(s[cursor:start])
+        cursor = end
+    parts.append(s[cursor:])
+    return "".join(parts)
 
 
 def _space_run_before(masked: str, pos: int) -> tuple[int, int] | None:

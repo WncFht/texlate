@@ -7,6 +7,7 @@ import {
 import {
   ensureServer,
   extractArchive,
+  isLoopbackUrl,
   serverArgs,
 } from "../src/modules/bootstrap";
 import { CancelSource } from "../src/utils/misc";
@@ -360,5 +361,101 @@ describe("bootstrap regressions", function () {
       healthPolled,
       "must not enter 300s health poll after non-zero spawn exit",
     );
+  });
+
+  it("isLoopbackUrl strictly validates IPv4 127.0.0.0/8 and rejects lookalikes", function () {
+    assert.isTrue(isLoopbackUrl("http://127.0.0.1:8765"));
+    assert.isTrue(isLoopbackUrl("http://127.255.255.254:8765"));
+    assert.isTrue(isLoopbackUrl("http://localhost:8765"));
+    assert.isTrue(isLoopbackUrl("http://[::1]:8765"));
+    assert.isFalse(isLoopbackUrl("http://127.evil.com:8000"));
+    assert.isFalse(isLoopbackUrl("http://127.999.0.1:8000"));
+    assert.isFalse(isLoopbackUrl("https://example.com"));
+    assert.isFalse(isLoopbackUrl("not a url"));
+  });
+
+  it("ensureServer fails fast for non-loopback URLs without spawning", async function () {
+    let spawned = false;
+    g.ChromeUtils = {
+      importESModule: () => ({
+        Subprocess: {
+          call: async () => {
+            spawned = true;
+            return { wait: async () => ({ exitCode: 0 }) };
+          },
+          pathSearch: async () => "/usr/bin/uvx",
+        },
+      }),
+    };
+    let caught: unknown;
+    try {
+      await ensureServer(prefs({ serverUrl: "http://127.evil.com:8000" }));
+    } catch (e) {
+      caught = e;
+    }
+    assert.instanceOf(caught, BootstrapError);
+    assert.include((caught as BootstrapError).detail, "non-loopback");
+    assert.isFalse(spawned);
+  });
+
+  it("reports termination signal when exitCode is null and reads tail 64 KiB via IOUtils.stat+read", async function () {
+    const z = Zotero as unknown as Record<string, unknown>;
+    z.isWin = false;
+    g.Ci = { nsIFile: {} };
+    g.Services = {
+      dirsvc: { get: () => ({ path: "/home/test" }) },
+    };
+    g.PathUtils = {
+      join: (...p: string[]) => p.join("/"),
+      parent: (p: string) => p.slice(0, p.lastIndexOf("/")),
+    };
+    let readOffset: number | undefined;
+    g.IOUtils = {
+      exists: async (p: string) =>
+        p.endsWith("/uvx") || p.endsWith("bootstrap-server.log"),
+      makeDirectory: async () => {},
+      stat: async () => ({ size: 128 * 1024 }),
+      read: async (
+        _p: string,
+        opts?: { offset?: number; maxBytes?: number },
+      ) => {
+        readOffset = opts?.offset;
+        return new TextEncoder().encode("old\nkilled-by-oom\n");
+      },
+      readUTF8: async () => {
+        throw new Error("should not read full large log");
+      },
+    };
+    z.Utilities = {
+      Internal: {
+        exec: async () => true,
+      },
+    };
+    g.ChromeUtils = {
+      importESModule: () => ({
+        Subprocess: {
+          call: async () => ({
+            wait: async () => ({ exitCode: null, signal: "SIGKILL" }),
+          }),
+          pathSearch: async () => "/usr/bin/uvx",
+        },
+      }),
+    };
+
+    let caught: unknown;
+    try {
+      await ensureServer(
+        prefs({
+          serverUrl: "http://127.0.0.1:18779",
+          bootstrapDataDir: "/tmp/dir-sigkill",
+        }),
+      );
+    } catch (e) {
+      caught = e;
+    }
+    assert.instanceOf(caught, BootstrapError);
+    assert.include((caught as BootstrapError).detail, "spawn exited SIGKILL");
+    assert.include((caught as BootstrapError).detail, "killed-by-oom");
+    assert.strictEqual(readOffset, 64 * 1024);
   });
 });

@@ -11193,8 +11193,8 @@
             "name": "subfloat",
             "kind": "macro",
             "package": "subfig",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "skip"],
+            "signature": "o o m",
+            "arg_roles": ["opt-text", "opt-text", "skip"],
             "policy": "chunk-arg",
             "source": ["manual"]
         },

@@ -2,6 +2,7 @@ r"""纯 Python 修复循环（``compile/fixloop.py``）。"""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.cases import CaseSink
@@ -31,7 +32,6 @@ from texlate.core.texlog import ParsedLog, parse_comp_log
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
 __all__ = [
     "DIRTY_FIRST_CATEGORIES",
@@ -349,12 +349,36 @@ def _finalize_tail(  # noqa: PLR0913 -- 尾段抢救与回滚上下文
     return outcome
 
 
-def _needs_final_pass(rnd: int, res: CompRes, pl: ParsedLog) -> bool:
-    """首轮零错且无 rerun / 未定义引用 / 书目补跑提示时，跳过冗余终编趟。"""
+_FINAL_PASS_SIDECAR_EXTS: Final[tuple[str, ...]] = (
+    ".toc",
+    ".lof",
+    ".lot",
+    ".out",
+    ".nav",
+    ".snm",
+)
+
+
+def _needs_final_pass(
+    rnd: int,
+    res: CompRes,
+    pl: ParsedLog,
+    *,
+    wdir: Path | None = None,
+    main_rel: str | None = None,
+) -> bool:
+    """首轮零错且无 rerun / 未定义引用 / 书目补跑 / 非空目录侧车提示时，跳过冗余终编趟。"""
     if rnd != 1 or pl.n_errors != 0 or res.bib_ran:
         return True
     if "undef_ref_warn" in pl.warnings.rules_hits:
         return True
+    if wdir is not None and main_rel is not None:
+        main_path = wdir / main_rel
+        stem = Path(main_rel).stem
+        for ext in _FINAL_PASS_SIDECAR_EXTS:
+            for sidecar in (main_path.with_suffix(ext), wdir / f"{stem}{ext}"):
+                if sidecar.is_file() and sidecar.stat().st_size > 0:
+                    return True
     hay = (pl.raw_text or res.log_text or "") + "\n" + (res.stdout_tail or "")
     return _RERUN_HINT_RX.search(hay) is not None
 
@@ -462,7 +486,7 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
             return out
 
         if _is_converged(res, pl, cat, clean_err_max):
-            if _needs_final_pass(rnd, res, pl):
+            if _needs_final_pass(rnd, res, pl, wdir=wdir, main_rel=rel):
                 # 自适应终编收敛趟（解齐交叉引用与书目）
                 ctx.needs_pass = True
                 last_res, last_pl = _compile_round(

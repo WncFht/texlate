@@ -66,8 +66,10 @@ log = logging.getLogger(__name__)
 WorkPayload = ChunkIn | tuple[int, list[ChunkIn]] | tuple[ChunkIn, list[ChunkIn]]
 #: 无 ``abstract`` 块时回退收集开篇标题与首段作为 ``_paper_ctx`` 的字符上限（保 KV 缓存过阈值）
 PAPER_CTX_FALLBACK_MAX_CHARS = 2000
-#: 批截断后自适应缩批系数（将有效批上限缩至触发截断批字符数的 60%）
-_ADAPTIVE_SHRINK_RATIO = 0.6
+#: 批截断后自适应缩批系数（连续≥2次截断后将有效批上限缩至触发截断批字符数的 75%）
+_ADAPTIVE_SHRINK_RATIO = 0.75
+#: 触发自适应缩批所需的最小多成员截断事件数（防止单次硬块截断拖垮健康批与预算）
+_ADAPTIVE_SHRINK_MIN_EVENTS = 2
 
 
 class WorkItem(NamedTuple):
@@ -179,6 +181,8 @@ class XlatPipeline:
         )
         #: 运行时自适应批字符上限（遇截断后自动收缩，避免后续同规模批重复撞截断）
         self._effective_batch_chars: int = self.cfg.batch_max_chars
+        #: 多成员批截断事件计数（≥2 次才缩批，避免单次异常硬块拖垮后续健康批）
+        self._truncation_events: int = 0
         self._doc_glossary: dict[str, str] = (
             dict(prefix.doc_glossary) if prefix is not None else {}
         )
@@ -414,6 +418,24 @@ class XlatPipeline:
         merged.update(right_res)
         return merged
 
+    def _on_batch_truncated(self, batch_id: str, batch_chars: int) -> None:
+        """记录多成员批截断事件；第 2 次起按 0.75 温和缩批。"""
+        self._truncation_events += 1
+        if self._truncation_events < _ADAPTIVE_SHRINK_MIN_EVENTS:
+            return
+        floor = max(self.cfg.batch_min_chars, self.cfg.batch_max_chars // 4)
+        shrunk = max(floor, int(batch_chars * _ADAPTIVE_SHRINK_RATIO))
+        if shrunk < self._effective_batch_chars:
+            log.info(
+                "batch %s (%d chars) truncated (event #%d) → adaptive batch cap %d → %d",
+                batch_id,
+                batch_chars,
+                self._truncation_events,
+                self._effective_batch_chars,
+                shrunk,
+            )
+            self._effective_batch_chars = shrunk
+
     async def _batch_exec(  # noqa: C901, PLR0911, PLR0912 -- 批执行 + 自适应预二分 + 截断/解析失败二分 + 并发成员修复
         self, send: list[tuple[int, ChunkIn]], batch_id: str
     ) -> dict[int, ChunkResult]:
@@ -475,18 +497,7 @@ class XlatPipeline:
                     prompt_cache_key=prefix.cache_key,
                 )
         except LengthTruncatedError:
-            shrunk = max(
-                self.cfg.batch_min_chars, int(batch_chars * _ADAPTIVE_SHRINK_RATIO)
-            )
-            if shrunk < self._effective_batch_chars:
-                log.info(
-                    "batch %s (%d chars) truncated → adaptive batch cap %d → %d",
-                    batch_id,
-                    batch_chars,
-                    self._effective_batch_chars,
-                    shrunk,
-                )
-                self._effective_batch_chars = shrunk
+            self._on_batch_truncated(batch_id, batch_chars)
             should_bisect = True
         except (
             EmptyContentError,

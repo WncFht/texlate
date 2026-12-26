@@ -103,6 +103,9 @@ class _StubEngine:
         "\\ifLuaTeX\n  \\usepackage{fontspec}\n\\fi\n",
         "\\ifPDFTeX\n  \\usepackage[utf8]{inputenc}\n\\else\n  \\usepackage{fontspec}\n\\fi\n",
         "\\ifpdftex\n  \\usepackage[T1]{fontenc}\n\\else\n  \\RequirePackage{xeCJK}\n\\fi\n",
+        "\\ifpdf\n  \\usepackage[T1]{fontenc}\n\\else\n  \\usepackage{fontspec}\n\\fi\n",
+        "\\ifxetex\n  \\iftoggle{foo}{a}{b}\n  \\usepackage{fontspec}\n\\fi\n",
+        "\\ifxetex\n  \\if\\relax a\\fi\n  \\usepackage{fontspec}\n\\fi\n",
         "\\sys_if_engine_xetex:T { \\RequirePackage{fontspec} }\n",
         "\\sys_if_engine_pdftex:TF { \\usepackage[utf8]{inputenc} } { \\RequirePackage{fontspec} }\n",
     ],
@@ -287,6 +290,30 @@ def test_fixloop_skips_redundant_final_pass_on_clean_round1(tmp_path: Path) -> N
     out2 = fixloop.run_fixloop(tmp_path, eng2, main_rel="main.tex")
     assert out2.verdict == "clean"
     assert eng2.round_n == 2  # noqa: PLR2004
+
+    # 空 .toc 仍跳过终编；非空 .toc 与 .out 必须触发第 2 趟
+    empty_toc = tmp_path / "empty_toc"
+    empty_toc.mkdir()
+    (empty_toc / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    (empty_toc / "main.toc").write_text("", encoding="utf-8")
+    eng_empty = _StubEngine(_clean_no_rerun)
+    assert fixloop.run_fixloop(empty_toc, eng_empty, main_rel="main.tex").verdict == "clean"
+    assert eng_empty.round_n == 1
+
+    for ext in (".toc", ".out"):
+        sc_dir = tmp_path / f"sidecar_{ext.lstrip('.')}"
+        sc_dir.mkdir()
+        (sc_dir / "main.tex").write_text(
+            "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
+            encoding="utf-8",
+        )
+        (sc_dir / f"main{ext}").write_text("\\contentsline {section}{Intro}{1}\n", encoding="utf-8")
+        eng_sc = _StubEngine(_clean_no_rerun)
+        assert fixloop.run_fixloop(sc_dir, eng_sc, main_rel="main.tex").verdict == "clean"
+        assert eng_sc.round_n == 2, ext  # noqa: PLR2004
 
 
 # ---------------------------------------------------------------- P0 #5: align
@@ -603,6 +630,13 @@ def test_hjfy_zh_localization_cleveref_formats(tmp_path: Path) -> None:
     )
     assert r"\crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_LOCALIZATION
     assert r"\Crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_LOCALIZATION
+    assert (
+        r"\crefrangeformat{chapter}{第##3##1##4--##5##2##6章}" in HJFY_ZH_LOCALIZATION
+    )
+    assert (
+        r"\crefmultiformat{chapter}{第##2##1##3章}{与第##2##1##3章}{、第##2##1##3章}{及第##2##1##3章}"
+        in HJFY_ZH_LOCALIZATION
+    )
     assert r"\crefname{remark}{注}{注}" in HJFY_ZH_LOCALIZATION
 
     # TC 常量断言
@@ -618,6 +652,14 @@ def test_hjfy_zh_localization_cleveref_formats(tmp_path: Path) -> None:
     )
     assert r"\crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_TW_LOCALIZATION
     assert r"\Crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_TW_LOCALIZATION
+    assert (
+        r"\crefrangeformat{chapter}{第##3##1##4--##5##2##6章}"
+        in HJFY_ZH_TW_LOCALIZATION
+    )
+    assert (
+        r"\crefmultiformat{chapter}{第##2##1##3章}{與第##2##1##3章}{、第##2##1##3章}{及第##2##1##3章}"
+        in HJFY_ZH_TW_LOCALIZATION
+    )
     assert r"\crefname{remark}{註}{註}" in HJFY_ZH_TW_LOCALIZATION
 
     # 若宿主机装有 hjfy-pdflatex 与 pdftotext，则实编验证 cleveref + hyperref 零报错

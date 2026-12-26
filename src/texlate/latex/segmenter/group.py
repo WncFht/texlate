@@ -47,6 +47,7 @@ from ._common import (
     _WalkRes,
     _WSpec,
 )
+from .args.read import delim_step
 
 if TYPE_CHECKING:
     import re
@@ -235,15 +236,12 @@ class _Group:
         return None
 
     @staticmethod
-    def _grp_bal(  # noqa: C901 — 两定界族各一段，平铺即规则
-        toks: list[Tok], i: int, *, brace: bool
-    ) -> int | None:
+    def _grp_bal(toks: list[Tok], i: int, *, brace: bool) -> int | None:
         """``{…}``/``[…]`` 平衡组 → 闭界 j（含）；``eol_par``/EOF 止 None。
 
         主流对价：``_collect_group``（源侧拉取版，``eol_par`` 当内容不判
         段界——两侧 par 规则刻意不同，改一侧前先核对另一侧调用语境）。
-        扫描 ``[...]`` 时同步跟踪嵌套 ``{...}`` 深度 ``g_depth``，仅在
-        ``g_depth == 0`` 时计数 ``[``/``]``。
+        扫描 ``[...]`` 时复用 ``delim_step`` 同步跟踪嵌套 ``{...}`` 深度。
         """
         depth = 0
         g_depth = 0
@@ -251,24 +249,11 @@ class _Group:
             x = toks[j]
             if x.kind == "eol_par":
                 return None
-            if brace:
-                if x.kind == "lbrace":
-                    depth += 1
-                elif x.kind == "rbrace":
-                    depth -= 1
-                    if depth == 0:
-                        return j + 1
-            elif x.kind == "lbrace":
-                g_depth += 1
-            elif x.kind == "rbrace" and g_depth > 0:
-                g_depth -= 1
-            elif g_depth == 0 and x.kind == "other":
-                if x.text == "[":
-                    depth += 1
-                elif x.text == "]":
-                    depth -= 1
-                    if depth == 0:
-                        return j + 1
+            delta, g_depth = delim_step(x, brace=brace, g_depth=g_depth)
+            if delta:
+                depth += delta
+                if depth == 0:
+                    return j + 1
         return None
 
     def _walk_spec_toks(  # noqa: C901, PLR0911, PLR0912, PLR0915 — 归一槽型各一分支，平铺即三字母表语义并集

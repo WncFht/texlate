@@ -76,36 +76,38 @@ export function revKeyOf(
 /**
  * 合并 taskStore.task(id) → 本地 task：保护富 TaskSnapshot 字段
  * （usage / warnings / artifacts / options / glossary），避免稀疏
- * /api/tasks 列表刷新抹掉已有非空字段。
+ * /api/tasks 列表刷新（缺席这些键）抹掉已有字段；显式传键的完整快照
+ * 可正常更新/清空；终态→非终态重跑时绝不继承旧轮次的 usage / warnings / artifacts。
  */
 export function mergeRichTask(
     cur: TaskSnapshot | null,
     incoming: TaskSnapshot,
 ): TaskSnapshot {
     if (!cur || cur.task_id !== incoming.task_id) return incoming;
-    const inHasArt =
-        incoming.artifacts != null &&
-        Object.keys(incoming.artifacts).length > 0;
-    const curHasArt =
-        cur.artifacts != null && Object.keys(cur.artifacts).length > 0;
-    const inHasWarn =
-        incoming.warnings != null && incoming.warnings.length > 0;
-    const curHasWarn = cur.warnings != null && cur.warnings.length > 0;
+    const isRerun = isTerminal(cur.status) && !isTerminal(incoming.status);
     return {
         ...incoming,
-        usage: incoming.usage ?? cur.usage,
-        warnings: inHasWarn
+        usage: isRerun
+            ? incoming.usage
+            : Object.hasOwn(incoming, "usage")
+              ? incoming.usage
+              : cur.usage,
+        warnings: isRerun
             ? incoming.warnings
-            : curHasWarn
-              ? cur.warnings
-              : incoming.warnings,
-        artifacts: inHasArt
+            : Object.hasOwn(incoming, "warnings")
+              ? incoming.warnings
+              : cur.warnings,
+        artifacts: isRerun
             ? incoming.artifacts
-            : curHasArt
-              ? cur.artifacts
-              : incoming.artifacts,
-        options: incoming.options ?? cur.options,
-        glossary: incoming.glossary ?? cur.glossary,
+            : Object.hasOwn(incoming, "artifacts")
+              ? incoming.artifacts
+              : cur.artifacts,
+        options: Object.hasOwn(incoming, "options")
+            ? incoming.options
+            : cur.options,
+        glossary: Object.hasOwn(incoming, "glossary")
+            ? incoming.glossary
+            : cur.glossary,
     };
 }
 

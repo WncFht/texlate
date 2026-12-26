@@ -87,6 +87,22 @@ async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
         deps.store.files.delete_file(task_id, kind)
 
 
+def _merge_retry_options(
+    opts: dict[str, Any], payload: RetryRequest, *, mock_done: bool
+) -> tuple[str, str]:
+    """合并 retry 增量选项并校验序列化上限，返回 ``(options_json, main_req)``。"""
+    body_opts = payload.options.model_dump(exclude_unset=True)
+    if body_opts:
+        # 合并路径不注入默认值，保留存量任务原有 source 等选项
+        opts.update(_clean_task_options(body_opts, inject_defaults=False))
+    if mock_done:
+        opts["prefer"] = "fresh"
+        opts["no_seg_cache"] = 1
+    if payload.main:
+        opts["main"] = payload.main
+    return _options_json_checked(opts), str(opts.get("main") or "")
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
     """挂载任务域端点（§2.1/§2.2/§2.5 + retranslate）。"""
     # ------------------------------------------------------------ §2.1 arxiv
@@ -370,21 +386,17 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "auth_source=header：重试必须重带 X-Texlate-Key",
                 "auth_required",
             )
-        body_opts = payload.options.model_dump(exclude_unset=True)
-        if body_opts:
-            # 合并路径不注入默认值，保留存量任务原有 source 等选项
-            opts.update(_clean_task_options(body_opts, inject_defaults=False))
-        if mock_done:
-            opts["prefer"] = "fresh"
-            opts["no_seg_cache"] = 1
-        if payload.main:
-            opts["main"] = payload.main
-        # 合并结果再次校验总大小上限，防止存量与增量合并后超出 _OPTIONS_JSON_CAP。
-        # 必须先于 transition——超帽 400 拒在抢 queued 前，任务行不动
-        options_json = _options_json_checked(opts)
-        main_req = str(opts.get("main") or "")
-        # 原子守卫先行——抢到 queued 前不做任何破坏清理。双发 retry 时后者
-        # 在此 409 出局，不再抹掉 worker 已重插的 chunks / 覆盖 options（B3）
+        options_json, main_req = _merge_retry_options(
+            opts, payload, mock_done=mock_done
+        )
+        # 原子守卫先行——抢到 queued 前不做任何破坏清理。正在执行或待重译
+        # 的任务与双发 retry 均在此 409 出局；已取消的陈旧排队项由 dispatcher 跳过
+        if deps.runner.has_blocking_job(task_id):
+            return _json_error(
+                409,
+                f"task {task_id} has an inflight job: wait or cancel first",
+                "invalid_transition",
+            )
         try:
             deps.store.transition(
                 task_id, "queued", message="重试入队", force=mock_done
