@@ -26,7 +26,14 @@ from texlate.server.runner.fetch import (
     maybe_share_pack,
     try_implicit_share_lookup,
 )
-from texlate.server.runner.state import PROGRESS, RunContext, Secrets
+from texlate.server.runner.state import (
+    PROGRESS,
+    NullSegmentCache,
+    RunContext,
+    Secrets,
+    SegmentCache,
+    make_segment_cache,
+)
 from texlate.server.runner.translate import (
     apply_share_reconcile,
     run_translate_stage,
@@ -34,8 +41,8 @@ from texlate.server.runner.translate import (
 )
 from texlate.server.runner.translators import (
     aclose_translator,
+    drain_usage_meter,
     load_task_glossary,
-    merge_usage_meters,
     new_usage_meter,
     resolve_translator,
     translator_clients,
@@ -50,6 +57,7 @@ if TYPE_CHECKING:
     from texlate.pipeline.config import RunResult
     from texlate.server.runner.core import TaskRunner
     from texlate.xlat.pipeline import Translator
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 
 def _delivered_translations(db_rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -67,28 +75,41 @@ def _record_usage_delta(
     task_id: str,
     row: Mapping[str, Any],
     usage: Mapping[str, Any],
-    *,
-    bump_tokens: bool = False,
 ) -> None:
-    """将阶段用量写入 ``task_usage``，按需累加至 ``tasks.tokens``。"""
-    if usage["calls"] <= 0:
+    """将阶段用量单源写入 ``task_usage``（同事务自动同步 ``tasks.tokens``）。"""
+    if int(usage.get("calls", 0) or 0) <= 0:
         return
     runner.store.usage.record_usage(
         task_id,
         model=str(row["model"]),
-        calls=usage["calls"],
-        prompt_tokens=usage["prompt_tokens"],
-        completion_tokens=usage["completion_tokens"],
-        cached_tokens=usage["cached_tokens"],
-        latency_s=usage["latency_s"],
+        calls=int(usage.get("calls", 0) or 0),
+        prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+        completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+        cached_tokens=int(usage.get("cached_tokens", 0) or 0),
+        cache_write_tokens=int(usage.get("cache_write_tokens", 0) or 0),
+        reasoning_tokens=int(usage.get("reasoning_tokens", 0) or 0),
+        truncated_calls=int(usage.get("truncated_calls", 0) or 0),
+        by_stage=usage.get("by_stage")
+        if isinstance(usage.get("by_stage"), dict)
+        else None,
+        latency_s=float(usage.get("latency_s", 0.0) or 0.0),
     )
-    if bump_tokens:
-        fresh_row = runner.store.get(task_id) or row
-        added = usage["prompt_tokens"] + usage["completion_tokens"]
-        if added > 0:
-            runner.store.tasks.update_fields(
-                task_id, tokens=int(fresh_row.get("tokens") or 0) + added
-            )
+
+
+def _flush_seg_cache(
+    runner: TaskRunner,
+    seg_cache: SegmentCache | NullSegmentCache | None,
+) -> None:
+    """将编译/重译阶段新写入的段级缓存条目落盘。"""
+    if seg_cache is None:
+        return
+    puts = seg_cache.drain()
+    if puts:
+        try:
+            runner.store.cache.flush_puts(puts)
+        except Exception:
+            seg_cache.repend(puts)
+            raise
 
 
 def _make_stage_translator(
@@ -304,89 +325,128 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 rem.append("reuse_hit")
             opts = runner.merge_options(task_id, row, remove=rem)
 
-    if not share_sourced:
-        await run_translate_stage(
-            runner, task_id, row, secrets, task_root, scans, glossary, cancel_flag
-        )
+    task_translator: Translator | None = None
+    task_usage, task_usage_sink = new_usage_meter()
+    served_by: dict[str, int] = {}
+    prefix: PaperPromptPrefix | None = None
+    seg_cache: SegmentCache | NullSegmentCache | None = None
 
-    runner.emit_stage(task_id, "compiling", "编译", PROGRESS["compiling"][0])
-    opts = row_json(runner.store.get(task_id) or row, "options_json")
-    db_rows = runner.store.all_chunks(task_id)
-    translations = _delivered_translations(db_rows)
-    next_rev = int(row.get("published_rev") or 0) + 1
-    policy = RepairPolicy.resolve(opts)
-    resid_sweep_enabled = opt_switch(
-        opts, "resid_sweep", lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False)
-    )
-
-    compile_usage, _ = new_usage_meter()
-    llm_tr: Translator | None = None
-    llm_usage: dict[str, Any] | None = None
-    llm_hook = None
-    if (
-        not share_sourced
-        and opt_switch(opts, "fixloop_llm", lambda: False)
-        and (runner.translator_factory is not None or secrets.api_key)
-    ):
-        llm_usage, llm_sink = new_usage_meter()
-        llm_tr = _make_stage_translator(
-            runner, RunContext(task_id, row, secrets, task_root), opts, sink=llm_sink
-        )
-        for c in translator_clients(llm_tr):
-            c.usage_sink = llm_sink
-        llm_hook = make_llm_hook(
-            translator=llm_tr, model=secrets.model or str(row["model"])
-        )
-
-    run_cfg = RunConfig(
-        work_dir=task_root,
-        engine=str(opts.get("engine") or cfg_json.get("engine") or "auto"),
-        target_lang=str(row["target_lang"]),
-        model=str(row["model"]),
-        front_matter=fm,
-        compile_timeout=runner.compile_timeout,
-        concurrency=int(opts.get("concurrency") or cfg_json.get("concurrency") or 10),
-        seq_marks=opts.get("seq_marks") if "seq_marks" in opts else None,
-        resid_sweep=opts.get("resid_sweep") if "resid_sweep" in opts else None,
-        logfix_on=policy.logfix,
-        fixloop_on=policy.fixloop,
-        glossary=glossary,
-        share_sourced=share_sourced,
-        compile_en=True,
-        engine_factory=runner.engine_factory,
-        llm_hook=llm_hook,
-    )
-
-    fixloop_emitted = False
-
-    def _on_fixloop(cell: dict[str, Any]) -> None:
-        nonlocal fixloop_emitted
-        fixloop_emitted = True
-        runner.emit_fixloop(task_id, cell, secrets.api_key)
-
-    publish_cb = PipelineCallbacks(
-        on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
-        on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
-        on_fixloop=_on_fixloop,
-        on_logfix=lambda rep: runner.emit_logfix(task_id, rep, secrets.api_key),
-        on_publish=lambda rev, eng, arts: runner.publish_artifacts_atomic(
-            task_id, rev, eng, arts
-        ),
-        should_cancel=cancel_flag.is_set,
-    )
-
-    lf_translator: Translator | None = None
-    lf_usage: dict[str, Any] | None = None
-    if not share_sourced and (policy.logfix or resid_sweep_enabled):
-        with contextlib.suppress(AuthError):
-            lf_usage, lf_sink = new_usage_meter()
-            lf_translator = _make_stage_translator(
-                runner, RunContext(task_id, row, secrets, task_root), opts
-            )
-            for c in translator_clients(lf_translator):
-                c.usage_sink = lf_sink
+    def _on_served(label: str) -> None:
+        served_by[label] = served_by.get(label, 0) + 1
 
     try:
+        if not share_sourced and runner.store.chunks.has_chunks(task_id):
+            task_translator = resolve_translator(
+                data_dir=runner.data_dir,
+                run_ctx=RunContext(task_id, row, secrets, task_root),
+                options=opts,
+                settings_store=runner.settings_store,
+                channels_store=runner.channels_store,
+                translator_factory=runner.translator_factory,
+                sink=task_usage_sink,
+                on_warning=lambda c, m: runner.emit_warning(
+                    task_id, c, m, secrets.api_key
+                ),
+                on_served=_on_served,
+            )
+            for c in translator_clients(task_translator):
+                c.usage_sink = task_usage_sink
+
+        if not share_sourced:
+            tr_out = await run_translate_stage(
+                runner,
+                task_id,
+                row,
+                secrets,
+                task_root,
+                scans,
+                glossary,
+                cancel_flag,
+                translator=task_translator,
+                usage_meter=(task_usage, task_usage_sink),
+            )
+            if isinstance(tr_out, tuple) and len(tr_out) == 2:  # noqa: PLR2004 -- (prefix, seg_cache)
+                prefix, seg_cache = tr_out
+
+        runner.emit_stage(task_id, "compiling", "编译", PROGRESS["compiling"][0])
+        opts = row_json(runner.store.get(task_id) or row, "options_json")
+        db_rows = runner.store.all_chunks(task_id)
+        translations = _delivered_translations(db_rows)
+        next_rev = int(row.get("published_rev") or 0) + 1
+        policy = RepairPolicy.resolve(opts)
+        resid_sweep_enabled = opt_switch(
+            opts, "resid_sweep", lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False)
+        )
+
+        # 若编译期需 LLM 但译前未建翻译器（例如 0 块工程开启 fixloop_llm），按需补建单实例
+        need_compile_llm = not share_sourced and (
+            policy.logfix
+            or resid_sweep_enabled
+            or opt_switch(opts, "fixloop_llm", lambda: False)
+        )
+        if task_translator is None and need_compile_llm:
+            with contextlib.suppress(AuthError):
+                task_translator = _make_stage_translator(
+                    runner,
+                    RunContext(task_id, row, secrets, task_root),
+                    opts,
+                    sink=task_usage_sink,
+                )
+                for c in translator_clients(task_translator):
+                    c.usage_sink = task_usage_sink
+
+        llm_hook = None
+        if (
+            not share_sourced
+            and task_translator is not None
+            and opt_switch(opts, "fixloop_llm", lambda: False)
+            and (runner.translator_factory is not None or secrets.api_key)
+        ):
+            llm_hook = make_llm_hook(
+                translator=task_translator,
+                loop=asyncio.get_running_loop(),
+                model=secrets.model or str(row["model"]),
+            )
+
+        run_cfg = RunConfig(
+            work_dir=task_root,
+            engine=str(opts.get("engine") or cfg_json.get("engine") or "auto"),
+            target_lang=str(row["target_lang"]),
+            model=str(row["model"]),
+            front_matter=fm,
+            compile_timeout=runner.compile_timeout,
+            concurrency=int(
+                opts.get("concurrency") or cfg_json.get("concurrency") or 10
+            ),
+            seq_marks=opts.get("seq_marks") if "seq_marks" in opts else None,
+            resid_sweep=opts.get("resid_sweep") if "resid_sweep" in opts else None,
+            logfix_on=policy.logfix,
+            fixloop_on=policy.fixloop,
+            glossary=glossary,
+            share_sourced=share_sourced,
+            compile_en=True,
+            engine_factory=runner.engine_factory,
+            llm_hook=llm_hook,
+        )
+
+        fixloop_emitted = False
+
+        def _on_fixloop(cell: dict[str, Any]) -> None:
+            nonlocal fixloop_emitted
+            fixloop_emitted = True
+            runner.emit_fixloop(task_id, cell, secrets.api_key)
+
+        publish_cb = PipelineCallbacks(
+            on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
+            on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
+            on_fixloop=_on_fixloop,
+            on_logfix=lambda rep: runner.emit_logfix(task_id, rep, secrets.api_key),
+            on_publish=lambda rev, eng, arts: runner.publish_artifacts_atomic(
+                task_id, rev, eng, arts
+            ),
+            should_cancel=cancel_flag.is_set,
+        )
+
         result = await compile_and_align_revision(
             base_dir=base_dir,
             work_dir=task_root,
@@ -397,16 +457,19 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             chunk_rows=db_rows,
             config=run_cfg,
             callbacks=publish_cb,
-            translator=lf_translator,
+            translator=task_translator if not share_sourced else None,
             glossary=glossary,
             policy=policy,
+            prefix=prefix,
+            cache=seg_cache,
         )
     finally:
-        merge_usage_meters(compile_usage, lf_usage)
-        merge_usage_meters(compile_usage, llm_usage)
-        _record_usage_delta(runner, task_id, row, compile_usage, bump_tokens=True)
-        await aclose_translator(lf_translator)
-        await aclose_translator(llm_tr)
+        with contextlib.suppress(Exception):
+            _flush_seg_cache(runner, seg_cache)
+        _record_usage_delta(runner, task_id, row, drain_usage_meter(task_usage))
+        if served_by:
+            runner.merge_options(task_id, row, served_by=served_by)
+        await aclose_translator(task_translator)
 
     sync_logfix_chunks(
         runner,
@@ -455,7 +518,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
     usage, usage_sink = new_usage_meter()
     try:
         translator = _make_stage_translator(
-            runner, RunContext(task_id, row, secrets, task_root), opts
+            runner, RunContext(task_id, row, secrets, task_root), opts, sink=usage_sink
         )
     except AuthError as e:
         runner.emit_log(
@@ -467,6 +530,16 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
 
     db_rows = runner.store.all_chunks(task_id)
     glossary = load_task_glossary(base_dir, cfg_json, opts)
+    seg_cache = make_segment_cache(
+        runner.store,
+        base_dir=base_dir,
+        model=str(row["model"]),
+        target_lang=str(row["target_lang"]),
+        secrets=secrets,
+        cfg=cfg_json,
+        options=opts,
+        reasoning_effort=runner.reasoning_effort_for(secrets),
+    )
     run_cfg = RunConfig(
         work_dir=task_root,
         engine=engine_name,
@@ -503,15 +576,19 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             prior_build_dir=prior_build_dir,
             prior_had_zh_pdf="zh_pdf" in files,
             glossary=glossary,
+            cache=seg_cache,
             callbacks=cb,
         )
     finally:
-        _record_usage_delta(runner, task_id, row, usage)
+        with contextlib.suppress(Exception):
+            _flush_seg_cache(runner, seg_cache)
+        _record_usage_delta(runner, task_id, row, drain_usage_meter(usage))
         await aclose_translator(translator)
 
-    cached = int(row.get("cached_chunks") or 0)
-    tokens = int(row.get("tokens") or 0)
-    progress = int(row.get("progress") or 100)
+    fresh_row = runner.store.get(task_id) or row
+    cached = int(fresh_row.get("cached_chunks") or 0)
+    tokens = int(fresh_row.get("tokens") or 0)
+    progress = int(fresh_row.get("progress") or 100)
     if res.ok and res.published and res.translation is not None:
         upd_fields: dict[str, Any] = {
             "status": "ok",

@@ -1,10 +1,11 @@
 // channels/ModelTable —— 渠道抽屉内的模型行式表格（批处理 / 行内搜索 / 重定向 / 推理档 / 并发 / 启用）。
 
 import { createSignal, For, Show } from "solid-js";
-import type {
-    ChannelModel,
-    ProbeModelReport,
-    ReasoningEffort,
+import {
+    REASONING_EFFORTS,
+    type ChannelModel,
+    type ProbeModelReport,
+    type ReasoningEffort,
 } from "../api/client";
 import { fmt, t } from "../i18n";
 import {
@@ -272,12 +273,13 @@ export default function ModelTable(props: {
                                             }
                                         >
                                             <option value="">—</option>
-                                            <option value="low">low</option>
-                                            <option value="medium">
-                                                medium
-                                            </option>
-                                            <option value="high">high</option>
-                                            <option value="max">max</option>
+                                            <For each={REASONING_EFFORTS}>
+                                                {(eff) => (
+                                                    <option value={eff}>
+                                                        {eff}
+                                                    </option>
+                                                )}
+                                            </For>
                                         </select>
                                     </td>
                                     <td class="ch-conc">

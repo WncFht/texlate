@@ -56,21 +56,29 @@ if TYPE_CHECKING:
 
 
 def test_p0_1_new_usage_meter_indexes_typed_dict() -> None:
-    """P0 #1: ``new_usage_meter`` reads ``UsageRecord`` TypedDict keys instead of attributes."""
+    """P0 #1: ``new_usage_meter`` reads ``UsageRecord`` TypedDict keys and tracks stage breakdown."""
     meter, sink = new_usage_meter()
     rec1: UsageRecord = {
         "model": "gpt-4o-mini",
         "prompt_tokens": 120,
         "completion_tokens": 45,
         "cached_tokens": 30,
+        "cache_write_tokens": 15,
+        "reasoning_tokens": 10,
         "latency_s": 0.42,
+        "stage": "translate",
+        "outcome": "ok",
     }
     rec2: UsageRecord = {
         "model": "gpt-4o-mini",
         "prompt_tokens": 80,
         "completion_tokens": 25,
         "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 20,
         "latency_s": 0.18,
+        "stage": "retry",
+        "outcome": "truncated",
     }
     sink(rec1)
     sink(rec2)
@@ -79,7 +87,32 @@ def test_p0_1_new_usage_meter_indexes_typed_dict() -> None:
         "prompt_tokens": 200,
         "completion_tokens": 70,
         "cached_tokens": 30,
+        "cache_write_tokens": 15,
+        "reasoning_tokens": 30,
+        "truncated_calls": 1,
         "latency_s": pytest.approx(0.60),
+        "by_stage": {
+            "translate": {
+                "calls": 1,
+                "prompt_tokens": 120,
+                "completion_tokens": 45,
+                "cached_tokens": 30,
+                "cache_write_tokens": 15,
+                "reasoning_tokens": 10,
+                "truncated_calls": 0,
+                "latency_s": pytest.approx(0.42),
+            },
+            "retry": {
+                "calls": 1,
+                "prompt_tokens": 80,
+                "completion_tokens": 25,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "reasoning_tokens": 20,
+                "truncated_calls": 1,
+                "latency_s": pytest.approx(0.18),
+            },
+        },
     }
 
 
@@ -327,7 +360,7 @@ def test_p0_6_unexpected_exception_scrubs_tasks_message(
 # ---------------------------------------------------------------- P0 #7 & #8: usage/close + logfix sync
 
 
-def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chunks(
+def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chunks(  # noqa: PLR0915
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """P0 #7 & #8: close ``llm_tr``/``lf_translator``, record both usages, and sync logfix chunks."""
@@ -392,18 +425,28 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
     async def _fake_translate_stage(*_a: object, **_k: object) -> None:
         return None
 
-    async def _fake_compile(**_kw: object) -> RunResult:
-        # Simulate both llm_tr (created[0]) and lf_translator (created[1]) emitting UsageRecord
-        assert len(created) == 2  # noqa: PLR2004 -- llm_tr + lf_translator
-        for tr, p_tok in ((created[0], 111), (created[1], 222)):
-            assert tr.client.usage_sink is not None
+    async def _fake_compile(**kw: object) -> RunResult:
+        # 单任务唯一 Translator 共享给 translate / resid_sweep / logfix / llm_hook
+        assert len(created) == 1
+        tr = created[0]
+        assert kw.get("translator") is tr
+        cfg = kw.get("config")
+        assert cfg is not None
+        assert getattr(cfg, "llm_hook", None) is not None
+        assert getattr(cfg.llm_hook, "translator", None) is tr  # type: ignore[union-attr]
+        assert tr.client.usage_sink is not None
+        for stage, p_tok in (("llmfix", 111), ("logfix", 222)):
             tr.client.usage_sink(
                 {
                     "model": "gpt-4o-mini",
                     "prompt_tokens": p_tok,
                     "completion_tokens": 10,
                     "cached_tokens": 5,
+                    "cache_write_tokens": 0,
+                    "reasoning_tokens": 0,
                     "latency_s": 0.25,
+                    "stage": stage,
+                    "outcome": "ok",
                 }
             )
         # Logfix repaired cid-0 and reverted cid-1 (removed from updated_translations)
@@ -431,8 +474,8 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
         )
     )
 
-    # P0 #7: Both llm_tr and lf_translator clients closed + usage merged into task_usage
-    assert set(closed_clients) == {"tr-0", "tr-1"}
+    # P0 #7: 单任务唯一 translator 正确关闭且全阶段用量并入 task_usage + tasks.tokens
+    assert closed_clients == ["tr-0"]
     usage = store.usage.usage_for(tid)
     assert usage is not None
     assert {
@@ -446,6 +489,11 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
         "completion_tokens": 20,
         "cached_tokens": 10,
     }
+    assert set(usage["by_stage"]) == {"llmfix", "logfix"}
+    task_row = store.get(tid)
+    assert task_row is not None
+    expected_total_tokens = 333 + 20
+    assert task_row["tokens"] == expected_total_tokens
 
     # P0 #8: SQLite chunks synced with logfix repair (cid-0) & revert (cid-1)
     by_cid = {r["chunk_id"]: r for r in store.all_chunks(tid)}

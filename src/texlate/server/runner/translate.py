@@ -21,13 +21,16 @@ from texlate.pipeline.tex import ph_frag_map_for_scans
 from texlate.server.runner.state import (
     PROGRESS,
     DBStateBridge,
+    NullSegmentCache,
     RunContext,
     Secrets,
+    SegmentCache,
     flush_chunk_updates,
     make_segment_cache,
 )
 from texlate.server.runner.translators import (
     aclose_translator,
+    drain_usage_meter,
     make_auto_glossary_fn,
     new_usage_meter,
     resolve_translator,
@@ -44,11 +47,13 @@ from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from texlate.server.runner.core import TaskRunner
+    from texlate.xlat.client import UsageRecord
     from texlate.xlat.pipeline import Translator
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 _FLUSH_N: Final = 8
 _FLUSH_MS: Final = 0.5
@@ -111,24 +116,24 @@ async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定
     scans: Mapping[str, Any],
     translator: Translator,
     opts: Mapping[str, Any],
-) -> None:
-    """按需调用 LLM 判定未知 LaTeX 环境是否为非正文，并将被拦截块回退原文。"""
+) -> set[str]:
+    """在翻译前按需判定未知 LaTeX 环境是否为非正文，将拦截块标为 ``fallback_orig/env_judge`` 并返回其 ``chunk_id`` 集合。"""
     ej_on = opt_switch(
         opts, "env_judge", lambda: env_flag(ENV_ENV_JUDGE, default=False)
     )
     if not ej_on or isinstance(translator, MockTranslator) or not scans:
-        return
+        return set()
     samples: dict[str, str] = {}
     for sres in scans.values():
         for c in sres.chunks:
             if c.env and c.env not in samples:
                 samples[c.env] = c.content
     if not samples:
-        return
+        return set()
     verdicts = await judge_unknown_envs(samples, translator)
     blocked_envs = {e for e, ok in verdicts.items() if not ok}
     if not blocked_envs:
-        return
+        return set()
     blocked_cids = {
         chunk_db_id(rel, c.span.start, c.span.end)
         for rel, sres in scans.items()
@@ -136,14 +141,14 @@ async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定
         if c.env in blocked_envs
     }
     if not blocked_cids:
-        return
+        return set()
     db_rows = runner.store.all_chunks(task_id)
     updates: list[tuple[str, dict[str, Any]]] = []
     status_by_cid: dict[str, str] = {}
     for r in db_rows:
         cid = str(r["chunk_id"])
         st = str(r["status"])
-        if cid in blocked_cids and st == "ok":
+        if cid in blocked_cids and st in ("pending", "ok"):
             updates.append(
                 (
                     cid,
@@ -157,7 +162,7 @@ async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定
             st = "fallback_orig"
         status_by_cid[cid] = st
     if not updates:
-        return
+        return blocked_cids
     fresh = runner.store.get(task_id) or row
     counters = {
         "total": len(status_by_cid),
@@ -167,9 +172,10 @@ async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定
         "cached": int(fresh.get("cached_chunks") or 0),
         "failed": sum(v in ("fallback_orig", "failed") for v in status_by_cid.values()),
         "tokens": int(fresh.get("tokens") or 0),
-        "progress": PROGRESS["translating"][1],
+        "progress": int(fresh.get("progress") or PROGRESS["translating"][0]),
     }
     runner.store.flush_chunk_batch(task_id, updates, [], counters)
+    return blocked_cids
 
 
 async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 翻译阶段主循环与落盘桥接
@@ -183,14 +189,16 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     cancel_flag: threading.Event,
     *,
     extra_ph_frags: Mapping[str, dict[str, str]] | None = None,
-) -> None:
-    """驱动 ``XlatPipeline`` 翻译待译块，并周期性将进度、缓存与用量刷新到 SQLite。"""
+    translator: Translator | None = None,
+    usage_meter: tuple[dict[str, Any], Callable[[UsageRecord], None]] | None = None,
+) -> tuple[PaperPromptPrefix | None, SegmentCache | NullSegmentCache]:
+    """驱动 ``XlatPipeline`` 翻译待译块，周期性刷新进度与用量，返回冻结前缀与段级缓存供后续阶段复用。"""
     rows = runner.store.all_chunks(task_id)
     if not rows:
         runner.emit_stage(
             task_id, "translating", "无可译块", PROGRESS["translating"][1]
         )
-        return
+        return None, NullSegmentCache()
     runner.emit_stage(task_id, "translating", "翻译中", PROGRESS["translating"][0])
     opts = row_json(row, "options_json")
     cfg_json = row_json(row, "config_json")
@@ -199,16 +207,20 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     def _on_served(label: str) -> None:
         served_by[label] = served_by.get(label, 0) + 1
 
-    translator = resolve_translator(
-        data_dir=runner.data_dir,
-        run_ctx=RunContext(task_id, row, secrets, task_root),
-        options=opts,
-        settings_store=runner.settings_store,
-        channels_store=runner.channels_store,
-        translator_factory=runner.translator_factory,
-        on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
-        on_served=_on_served,
-    )
+    own_translator = translator is None
+    usage, usage_sink = usage_meter if usage_meter is not None else new_usage_meter()
+    if translator is None:
+        translator = resolve_translator(
+            data_dir=runner.data_dir,
+            run_ctx=RunContext(task_id, row, secrets, task_root),
+            options=opts,
+            settings_store=runner.settings_store,
+            channels_store=runner.channels_store,
+            translator_factory=runner.translator_factory,
+            sink=usage_sink,
+            on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
+            on_served=_on_served,
+        )
     if isinstance(translator, MockTranslator):
         if not opts.get("mock_run") or not row.get("is_mock"):
             opts = runner.merge_options(
@@ -222,9 +234,13 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         )
 
     clients = translator_clients(translator)
-    usage, usage_sink = new_usage_meter()
     for c in clients:
         c.usage_sink = usage_sink
+
+    # 译前未知环境判定：拦截环境直接跳过翻译，不送入 XlatPipeline
+    blocked_cids = await apply_env_judge(runner, task_id, row, scans, translator, opts)
+    if blocked_cids:
+        rows = runner.store.all_chunks(task_id)
 
     frag_of = (
         dict(extra_ph_frags)
@@ -239,6 +255,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             ph_fragments=frag_of.get(str(r["chunk_id"])),
         )
         for r in rows
+        if str(r["chunk_id"]) not in blocked_cids
     ]
     seq_map = {str(r["chunk_id"]): int(r["seq"]) for r in rows}
     status_map = {str(r["chunk_id"]): str(r["status"]) for r in rows}
@@ -321,49 +338,53 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 },
             )
 
-    run_task = asyncio.create_task(pipe.run(inputs))
+    frozen_prefix: PaperPromptPrefix | None = None
+    run_task = asyncio.create_task(pipe.run(inputs)) if inputs else None
     try:
-        while not run_task.done():
-            await asyncio.wait({run_task}, timeout=0.5)
-            if cancel_flag.is_set() or runner.status_of(task_id) == "cancelled":
-                cancel_flag.set()
-                raise asyncio.CancelledError
-            if (
-                len(state.buffer) >= _FLUSH_N
-                or time.monotonic() - last_flush >= _FLUSH_MS
-            ):
-                _flush_now()
-                last_flush = time.monotonic()
-        await run_task
+        if run_task is not None:
+            while not run_task.done():
+                await asyncio.wait({run_task}, timeout=0.5)
+                if cancel_flag.is_set() or runner.status_of(task_id) == "cancelled":
+                    cancel_flag.set()
+                    raise asyncio.CancelledError
+                if (
+                    len(state.buffer) >= _FLUSH_N
+                    or time.monotonic() - last_flush >= _FLUSH_MS
+                ):
+                    _flush_now()
+                    last_flush = time.monotonic()
+            await run_task
+            frozen_prefix = pipe.prefix
         _flush_now()
         doc_gloss = pipe.doc_glossary
         if doc_gloss:
             with contextlib.suppress(Exception):
                 state.save_maps(term_dict=doc_gloss)
-        await apply_env_judge(runner, task_id, row, scans, translator, opts)
     finally:
-        if not run_task.done():
+        if run_task is not None and not run_task.done():
             run_task.cancel()
             await asyncio.wait({run_task})
-        if usage["calls"] > 0:
-            real_tokens = usage["prompt_tokens"] + usage["completion_tokens"]
-            if real_tokens > 0:
-                tokens_est = real_tokens
+        with contextlib.suppress(Exception):
+            _flush_now()
+        snap = drain_usage_meter(usage)
+        if snap["calls"] > 0:
             runner.store.usage.record_usage(
                 task_id,
                 model=str(row["model"]),
-                calls=usage["calls"],
-                prompt_tokens=usage["prompt_tokens"],
-                completion_tokens=usage["completion_tokens"],
-                cached_tokens=usage["cached_tokens"],
-                latency_s=usage["latency_s"],
+                calls=snap["calls"],
+                prompt_tokens=snap["prompt_tokens"],
+                completion_tokens=snap["completion_tokens"],
+                cached_tokens=snap["cached_tokens"],
+                cache_write_tokens=snap["cache_write_tokens"],
+                reasoning_tokens=snap["reasoning_tokens"],
+                truncated_calls=snap["truncated_calls"],
+                by_stage=snap["by_stage"],
+                latency_s=snap["latency_s"],
             )
-            runner.store.tasks.update_fields(task_id, tokens=tokens_est)
         if served_by:
             runner.merge_options(task_id, row, served_by=served_by)
-        with contextlib.suppress(Exception):
-            _flush_now()
-        await aclose_translator(translator)
+        if own_translator:
+            await aclose_translator(translator)
 
     runner.emit_stage(task_id, "translating", "翻译完成", PROGRESS["translating"][1])
     counts = runner.store.chunks.chunk_counts(task_id)
@@ -374,6 +395,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             f"{counts['failed']} 块回退原文（fallback_orig/failed）",
             secrets.api_key,
         )
+    return frozen_prefix, seg_cache
 
 
 async def apply_share_reconcile(

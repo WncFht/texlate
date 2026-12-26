@@ -37,7 +37,9 @@ from texlate.pipeline.config import (
     chunk_db_id,
     delivered,
     load_glossary,
+    new_usage_meter,
     tgt_lang_name,
+    usage_cache_hit_rate,
 )
 from texlate.pipeline.logfix import judge_unknown_envs
 from texlate.pipeline.tex_base import (
@@ -49,6 +51,7 @@ from texlate.pipeline.tex_base import (
 from texlate.pipeline.tex_compile import (
     compile_and_align_revision,
 )
+from texlate.xlat.client import ChatClient
 from texlate.xlat.pipeline import (
     ChunkIn,
     ChunkResult,
@@ -63,8 +66,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from texlate.xlat.client import UsageRecord
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import Translator
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +87,70 @@ def _load_glossary(
         on_warning=cb.warning,
         on_error=lambda e: cb.log(f"glossary load failed: {e}"),
     )
+
+
+def _translator_clients(tr: object) -> list[ChatClient]:
+    """收集翻译器下挂的全部 ``ChatClient`` 实例（用于 CLI 用量计量挂载）。"""
+    raw = getattr(tr, "clients", None)
+    if raw is not None:
+        return [c for c in raw if isinstance(c, ChatClient)]
+    single = getattr(tr, "client", None)
+    return [single] if isinstance(single, ChatClient) else []
+
+
+def _attach_usage_meter(
+    tr: object,
+) -> tuple[
+    dict[str, Any], list[tuple[ChatClient, Callable[[UsageRecord], None] | None]]
+]:
+    """向真实翻译器的 ``ChatClient`` 挂载组合 ``usage_sink``，返回计量字典与恢复清单。"""
+    usage, sink = new_usage_meter()
+    saved: list[tuple[ChatClient, Callable[[UsageRecord], None] | None]] = []
+    for client in _translator_clients(tr):
+        prev = client.usage_sink
+        saved.append((client, prev))
+        if prev is None:
+            client.usage_sink = sink
+        else:
+
+            def _chained(
+                rec: UsageRecord,
+                _p: Callable[[UsageRecord], None] = prev,
+                _s: Callable[[UsageRecord], None] = sink,
+            ) -> None:
+                _p(rec)
+                _s(rec)
+
+            client.usage_sink = _chained
+    return usage, saved
+
+
+def _usage_report_dict(model: str, usage: Mapping[str, Any]) -> dict[str, Any]:
+    """将计量字典投影为 CLI JSON 报告的 ``usage`` 摘要对象。"""
+    prompt = int(usage.get("prompt_tokens", 0) or 0)
+    cached = int(usage.get("cached_tokens", 0) or 0)
+    by_stage_raw = usage.get("by_stage")
+    by_stage: dict[str, dict[str, Any]] = {}
+    if isinstance(by_stage_raw, dict):
+        for st, vals in by_stage_raw.items():
+            if isinstance(vals, dict):
+                by_stage[str(st)] = {
+                    **vals,
+                    "latency_s": round(float(vals.get("latency_s", 0.0) or 0.0), 3),
+                }
+    return {
+        "model": model,
+        "calls": int(usage.get("calls", 0) or 0),
+        "prompt_tokens": prompt,
+        "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
+        "cached_tokens": cached,
+        "cache_write_tokens": int(usage.get("cache_write_tokens", 0) or 0),
+        "reasoning_tokens": int(usage.get("reasoning_tokens", 0) or 0),
+        "truncated_calls": int(usage.get("truncated_calls", 0) or 0),
+        "cache_hit_rate": usage_cache_hit_rate(prompt, cached),
+        "latency_s": round(float(usage.get("latency_s", 0.0) or 0.0), 3),
+        "by_stage": by_stage,
+    }
 
 
 async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L2 TeX 管线编排
@@ -137,126 +206,147 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
 
     # 3. 翻译阶段（共享缓存命中时直接复用 pre_translations）
     tr = translator if translator is not None else MockTranslator()
+    usage, saved_sinks = (
+        _attach_usage_meter(tr)
+        if not isinstance(tr, MockTranslator)
+        else (new_usage_meter()[0], [])
+    )
     glossary = _load_glossary(base_dir, config, cb)
     translations: dict[str, str] = {}
     chunk_rows = parsed.chunk_rows
+    frozen_prefix: PaperPromptPrefix | None = None
 
-    if pre_translations is not None:
-        for r in chunk_rows:
-            cid = str(r["chunk_id"])
-            if cid in pre_translations:
-                translations[cid] = pre_translations[cid]
-                r["status"] = "ok"
-                r["translation"] = pre_translations[cid]
-            else:
-                r["status"] = "fallback_orig"
-                r["translation"] = r["src_text"]
-    elif chunk_rows:
-        cb.stage("translating", "翻译中", 25)
-        cb.sink_event("stage", {"stage": "translate"})
-        frag_of = ph_frag_map_for_scans(parsed.scans)
-        inputs = [
-            ChunkIn(
-                chunk_id=str(r["chunk_id"]),
-                content=str(r["src_text"]),
-                kind=str(r["kind"]),
-                ph_fragments=frag_of.get(str(r["chunk_id"])),
-            )
-            for r in chunk_rows
-        ]
-        state_store = state
-        if state_store is None:
-            model_name = (
-                config.model
-                or getattr(tr, "model", None)
-                or getattr(tr, "_model", None)
-                or type(tr).__name__
-            )
-            state_store = StateStore(
-                work_dir / "state",
-                model=str(model_name),
-                pipeline_version="pipeline-v2",
-            )
-        ag_on = env_switch(
-            ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False
-        )
-        client = getattr(tr, "client", None)
-        ag_fn = (
-            auto_glossary_fn(client, config.model or getattr(tr, "model", ""))
-            if ag_on and client is not None
-            else None
-        )
-        pipe = XlatPipeline(
-            tr,
-            config=PipelineConfig(
-                concurrency=config.concurrency,
-                tgt_lang=tgt_lang_name(config.target_lang),
-                auto_glossary_fn=ag_fn,
-            ),
-            glossary=glossary,
-            state=state_store,
-            validator=pair_feedback,
-            cache=cache,
-            on_result=cb.on_chunk_result,
-        )
-        results: list[ChunkResult] = await pipe.run(inputs)
-        by_cid = {r.chunk_id: r for r in results}
-        for row in chunk_rows:
-            cid = str(row["chunk_id"])
-            res_c = by_cid.get(cid)
-            if res_c is not None and delivered(res_c.status, res_c.translation):
-                translations[cid] = res_c.translation
-                row["status"] = "ok"
-                row["translation"] = res_c.translation
-            elif res_c is not None:
-                row["status"] = (
-                    "fallback_orig" if res_c.status == "skipped" else "failed"
+    try:
+        if pre_translations is not None:
+            for r in chunk_rows:
+                cid = str(r["chunk_id"])
+                if cid in pre_translations:
+                    translations[cid] = pre_translations[cid]
+                    r["status"] = "ok"
+                    r["translation"] = pre_translations[cid]
+                else:
+                    r["status"] = "fallback_orig"
+                    r["translation"] = r["src_text"]
+        elif chunk_rows:
+            cb.stage("translating", "翻译中", 25)
+            cb.sink_event("stage", {"stage": "translate"})
+
+            # 译前未知环境判定：被拦截环境直接跳过翻译，不白烧 token
+            blocked_cids: set[str] = set()
+            ej_on = env_switch(ENV_ENV_JUDGE, explicit=config.env_judge, default=False)
+            if ej_on and not isinstance(tr, MockTranslator):
+                samples: dict[str, str] = {}
+                for res in parsed.scans.values():
+                    for c in res.chunks:
+                        if c.env and c.env not in samples:
+                            samples[c.env] = c.content
+                if samples:
+                    verdicts = await judge_unknown_envs(samples, tr)
+                    blocked_envs = {e for e, ok in verdicts.items() if not ok}
+                    if blocked_envs:
+                        blocked_cids = {
+                            chunk_db_id(rel, c.span.start, c.span.end)
+                            for rel, sres in parsed.scans.items()
+                            for c in sres.chunks
+                            if c.env in blocked_envs
+                        }
+
+            frag_of = ph_frag_map_for_scans(parsed.scans)
+            inputs = [
+                ChunkIn(
+                    chunk_id=str(r["chunk_id"]),
+                    content=str(r["src_text"]),
+                    kind=str(r["kind"]),
+                    ph_fragments=frag_of.get(str(r["chunk_id"])),
                 )
-                row["translation"] = res_c.translation or row["src_text"]
-        cb.sink_event(
-            "translate",
-            {
-                "chunks": len(chunk_rows),
-                "ok": len(translations),
-                "failed": len(chunk_rows) - len(translations),
-            },
+                for r in chunk_rows
+                if str(r["chunk_id"]) not in blocked_cids
+            ]
+            state_store = state
+            if state_store is None:
+                model_name = (
+                    config.model
+                    or getattr(tr, "model", None)
+                    or getattr(tr, "_model", None)
+                    or type(tr).__name__
+                )
+                state_store = StateStore(
+                    work_dir / "state",
+                    model=str(model_name),
+                    pipeline_version="pipeline-v2",
+                )
+            ag_on = env_switch(
+                ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False
+            )
+            client = getattr(tr, "client", None)
+            ag_fn = (
+                auto_glossary_fn(client, config.model or getattr(tr, "model", ""))
+                if ag_on and client is not None
+                else None
+            )
+            pipe = XlatPipeline(
+                tr,
+                config=PipelineConfig(
+                    concurrency=config.concurrency,
+                    tgt_lang=tgt_lang_name(config.target_lang),
+                    auto_glossary_fn=ag_fn,
+                ),
+                glossary=glossary,
+                state=state_store,
+                validator=pair_feedback,
+                cache=cache,
+                on_result=cb.on_chunk_result,
+            )
+            results: list[ChunkResult] = await pipe.run(inputs) if inputs else []
+            frozen_prefix = pipe.prefix
+            by_cid = {r.chunk_id: r for r in results}
+            for row in chunk_rows:
+                cid = str(row["chunk_id"])
+                if cid in blocked_cids:
+                    row["status"] = "fallback_orig"
+                    row["translation"] = row["src_text"]
+                    continue
+                res_c = by_cid.get(cid)
+                if res_c is not None and delivered(res_c.status, res_c.translation):
+                    translations[cid] = res_c.translation
+                    row["status"] = "ok"
+                    row["translation"] = res_c.translation
+                elif res_c is not None:
+                    row["status"] = (
+                        "fallback_orig" if res_c.status == "skipped" else "failed"
+                    )
+                    row["translation"] = res_c.translation or row["src_text"]
+            cb.sink_event(
+                "translate",
+                {
+                    "chunks": len(chunk_rows),
+                    "ok": len(translations),
+                    "failed": len(chunk_rows) - len(translations),
+                },
+            )
+            cb.stage("translating", "翻译完成", 85)
+
+        # 4. 隔离修订版编译 + 跨引擎零重译回退 + 对齐 + 原子发布
+        cb.stage("compiling", "编译", 90)
+        result = await compile_and_align_revision(
+            base_dir=base_dir,
+            work_dir=work_dir,
+            rev=rev,
+            main_rel=main_rel,
+            scans=parsed.scans,
+            translations=translations,
+            chunk_rows=chunk_rows,
+            config=config,
+            callbacks=cb,
+            translator=tr,
+            glossary=glossary,
+            prefix=frozen_prefix,
+            cache=cache,
         )
-        cb.stage("translating", "翻译完成", 85)
+    finally:
+        for client, prev_sink in saved_sinks:
+            client.usage_sink = prev_sink
 
-        # 可选的未知环境翻译判定过滤
-        ej_on = env_switch(ENV_ENV_JUDGE, explicit=config.env_judge, default=False)
-        if ej_on and not isinstance(tr, MockTranslator) and translations:
-            samples: dict[str, str] = {}
-            for res in parsed.scans.values():
-                for c in res.chunks:
-                    if c.env and c.env not in samples:
-                        samples[c.env] = c.content
-            if samples:
-                verdicts = await judge_unknown_envs(samples, tr)
-                blocked_envs = {e for e, ok in verdicts.items() if not ok}
-                if blocked_envs:
-                    for rel, sres in parsed.scans.items():
-                        for c in sres.chunks:
-                            if c.env in blocked_envs:
-                                translations.pop(
-                                    chunk_db_id(rel, c.span.start, c.span.end), None
-                                )
-
-    # 4. 隔离修订版编译 + 跨引擎零重译回退 + 对齐 + 原子发布
-    cb.stage("compiling", "编译", 90)
-    result = await compile_and_align_revision(
-        base_dir=base_dir,
-        work_dir=work_dir,
-        rev=rev,
-        main_rel=main_rel,
-        scans=parsed.scans,
-        translations=translations,
-        chunk_rows=chunk_rows,
-        config=config,
-        callbacks=cb,
-        translator=tr,
-        glossary=glossary,
-    )
     result.stats["normalize"] = norm_stats
     result.stats["support_files"] = parsed.support_files
     result.stats["fault_files"] = parsed.fault_files
@@ -267,6 +357,11 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
         "ok": len(translations),
         "failed": len(chunk_rows) - len(translations),
     }
+    if usage["calls"] > 0:
+        usage_model = str(config.model or getattr(tr, "model", "") or "")
+        usage_summary = _usage_report_dict(usage_model, usage)
+        result.stats["usage"] = usage_summary
+        result.report["usage"] = usage_summary
     return result
 
 

@@ -20,6 +20,7 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from texlate.latex.placeholder import PH_RX
+from texlate.xlat.mock import _UNTRUSTED_RX
 from texlate.xlat.pipeline import MockTranslator
 from texlate.xlat.placeholders import decode_newlines, is_placeholder_only
 from texlate.xlat.validate import _ECHO_SIGS
@@ -49,16 +50,23 @@ def _h(*parts: str) -> int:
     return int.from_bytes(hashlib.blake2s("|".join(parts).encode()).digest()[:4], "big")
 
 
+def _strip_untrusted(user: str) -> str:
+    """剥除 ``compose_user_message`` 的 ``<untrusted_source>`` 隔离外壳。"""
+    m = _UNTRUSTED_RX.search(user)
+    return m.group(1) if m is not None else user
+
+
 def _unwrap_seg(user: str) -> str:
-    """单块/阶梯/corrector 调用面里恢复被译段原文。
+    """单块/阶梯/corrector 调用面里恢复被译段原文（自动剥离 ``<untrusted_source>`` 外壳）。
 
     translate_fn 收到的是 encode_newlines 后文本 (retry.py ``ctx.encoded``),
     重试尾部拼 ``\\n\\n[previous_validation_error]\\n...``; corrector =
     ``[Original]\\n{original}\\n[Translation]...`` (original 是未编码原文)。
     """
-    if user.startswith("[Original]\n"):
-        return user[len("[Original]\n") :].split("\n[Translation]", 1)[0]
-    return user.split("\n\n[previous_validation_error]", 1)[0].split(
+    inner = _strip_untrusted(user)
+    if inner.startswith("[Original]\n"):
+        return inner[len("[Original]\n") :].split("\n[Translation]", 1)[0]
+    return inner.split("\n\n[previous_validation_error]", 1)[0].split(
         "\n\n[compile_error]", 1
     )[0]
 
@@ -133,8 +141,11 @@ def _apply_c(out: str, seg: str) -> tuple[str, int]:
 
 
 def _is_batch_user(lines_u: list[str]) -> bool:
-    """与 MockTranslator 批判别同口径：全部非空行都是 ``[n] `` 前缀."""
-    return bool(lines_u) and all(_NUM_LINE_RX.match(ln) for ln in lines_u if ln.strip())
+    """与 MockTranslator 批判别同口径：剥离 ``<untrusted_source>`` 后全部非空行都是 ``[n] `` 前缀。"""
+    joined = "\n".join(lines_u)
+    stripped_lines = _strip_untrusted(joined).split("\n")
+    non_empty = [ln for ln in stripped_lines if ln.strip()]
+    return bool(non_empty) and all(_NUM_LINE_RX.match(ln) for ln in non_empty)
 
 
 class SabotageTranslator(MockTranslator):
@@ -148,7 +159,8 @@ class SabotageTranslator(MockTranslator):
         raw = await super().translate(user=user, response_format=response_format, **kw)
         if response_format is not None:
             return raw
-        lines_u, lines_o = user.split("\n"), raw.split("\n")
+        inner = _strip_untrusted(user)
+        lines_u, lines_o = inner.split("\n"), raw.split("\n")
         if _is_batch_user(lines_u) and len(lines_u) == len(lines_o):
             for i, lu in enumerate(lines_u):
                 mu = _NUM_LINE_RX.match(lu)
@@ -183,7 +195,8 @@ class PerturbTranslator(MockTranslator):
         raw = await super().translate(user=user, response_format=response_format, **kw)
         if response_format is not None:
             return raw
-        lines_u, lines_o = user.split("\n"), raw.split("\n")
+        inner = _strip_untrusted(user)
+        lines_u, lines_o = inner.split("\n"), raw.split("\n")
         if _is_batch_user(lines_u) and len(lines_u) == len(lines_o):
             for i, lu in enumerate(lines_u):
                 mu = _NUM_LINE_RX.match(lu)

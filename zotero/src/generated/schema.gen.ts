@@ -516,6 +516,16 @@ export interface components {
       data: components["schemas"]["StageEventData"];
       event: "stage";
     };
+    StageUsage: {
+      cache_write_tokens?: number;
+      cached_tokens?: number;
+      calls?: number;
+      completion_tokens?: number;
+      latency_s?: number;
+      prompt_tokens?: number;
+      reasoning_tokens?: number;
+      truncated_calls?: number;
+    };
     TaskCancelResponse: {
       status?: "cancelled";
       task_id: string;
@@ -628,12 +638,17 @@ export interface components {
       warnings: string[];
     };
     TaskUsage: {
+      by_stage?: Record<string, components["schemas"]["StageUsage"]>;
+      cache_hit_rate?: number;
+      cache_write_tokens?: number;
       cached_tokens?: number;
       calls?: number;
       completion_tokens?: number;
       latency_s?: number;
       model?: string;
       prompt_tokens?: number;
+      reasoning_tokens?: number;
+      truncated_calls?: number;
     };
     TranslateRequest: {
       glossary?: string;

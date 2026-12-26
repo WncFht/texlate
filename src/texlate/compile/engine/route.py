@@ -14,8 +14,9 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.compile._docseams import find_docclass_ends
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
-from texlate.compile.engine.xelatex import XelatexEngine
+from texlate.compile.engine.xelatex import InjectRejectError, XelatexEngine
 from texlate.compile.layout import apply_shared_layout, inject_anchor_preamble
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files, read_tex_safe
@@ -125,7 +126,12 @@ def prepare_build(  # noqa: PLR0913 -- 构建准备总入口独立开关面
     apply_layout: bool = True,
     seq_marks: bool = False,
 ) -> dict[str, object]:
-    """统一构建期准备入口：引擎专属 ``prepare`` + 按引擎族分发 ``apply_shared_layout``。"""
+    """统一构建期准备入口：校验不可升级 LaTeX 2.09 + 引擎专属 ``prepare`` + 共享布局与锚点导言注入。"""
+    main_text = read_tex_safe(root / main_rel)
+    if main_text is not None:
+        hits = find_docclass_ends(main_text)
+        if hits and all(cmd == "documentstyle" for _pos, _ln, cmd in hits):
+            raise InjectRejectError(reason="latex209")
     eng = engine_for(engine_name)
     out: dict[str, object] = {"engine": engine_name}
     out["prepare"] = eng.prepare(root, main_rel, expect_cjk=expect_cjk)

@@ -35,6 +35,9 @@ from texlate.xlat.client import (
     PROVIDER_KEY_ENV,
     provider_for_url,
 )
+from texlate.xlat.client import (
+    REASONING_EFFORTS as _XLAT_REASONING_EFFORTS,
+)
 
 # ---------------------------------------------------------------- 文件契约常量
 
@@ -47,8 +50,8 @@ NAME_MAX_LEN: Final = 48
 PRIORITY_STEP: Final = 10
 #: 渠道与模型并发上限（``None`` 表示仅受全局并发池约束）。
 MAX_CONCURRENCY_CAP: Final = 64
-#: 模型条目可选推理强度；空串表示不携带该参数。
-REASONING_EFFORTS: Final[tuple[str, ...]] = ("low", "medium", "high", "max")
+#: 模型条目可选推理强度（与 ``xlat.client.REASONING_EFFORTS`` 同源；空串表示不携带该参数）。
+REASONING_EFFORTS: Final[tuple[str, ...]] = _XLAT_REASONING_EFFORTS
 
 _ID_RX: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _KEY_ENV_RX: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")

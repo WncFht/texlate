@@ -5,6 +5,7 @@ from __future__ import annotations
 from texlate.pipeline.share import cache_key_for
 from texlate.server.runner.core import TaskRunner
 from texlate.server.runner.state import (
+    CACHE_SCHEMA_VERSION,
     COMPILE_TIMEOUT,
     KIND_URL,
     PROGRESS,
@@ -26,11 +27,10 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translators import (
     FALLBACK_ARM_MAX,
     FallbackTranslator,
-    PerCallTranslator,
     aclose_clients,
     aclose_translator,
     channel_of,
-    ephemeral_auto_glossary_fn,
+    drain_usage_meter,
     load_task_glossary,
     make_auto_glossary_fn,
     merge_usage_meters,
@@ -40,6 +40,7 @@ from texlate.server.runner.translators import (
 )
 
 __all__ = [
+    "CACHE_SCHEMA_VERSION",
     "COMPILE_TIMEOUT",
     "FALLBACK_ARM_MAX",
     "KIND_URL",
@@ -48,7 +49,6 @@ __all__ = [
     "DBStateBridge",
     "FallbackTranslator",
     "NullSegmentCache",
-    "PerCallTranslator",
     "RunContext",
     "Secrets",
     "SegmentCache",
@@ -58,8 +58,8 @@ __all__ = [
     "artifact_urls",
     "cache_key_for",
     "channel_of",
+    "drain_usage_meter",
     "env_timeout",
-    "ephemeral_auto_glossary_fn",
     "flush_chunk_updates",
     "load_task_glossary",
     "make_auto_glossary_fn",

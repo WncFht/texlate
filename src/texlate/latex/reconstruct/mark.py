@@ -51,10 +51,12 @@ def emit_anchor(seq: int) -> tuple[str, str]:
     return (f"\\TLXCB{{{mcid}}}", "\\TLXCE")
 
 
-#: 锚点完整性检查与剥离正则（含前置 ``\leavevmode``，剥离后逐字节还原原文）。
+#: 锚点完整性检查与剥离正则（含前置 ``\leavevmode``，跳过导言区宏定义与禁用声明，剥离后逐字节还原原文）。
 SEQ_MARK_OPEN_RX = re.compile(r"(?:\\leavevmode)?\\TLXCB\{(\d+)\}")
-_SEQ_MARK_EMC_RX = re.compile(r"\\TLXCE")
-SEQ_MARK_RX = re.compile(r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE)")
+_SEQ_MARK_EMC_RX = re.compile(r"(?<!\\DeclareRobustCommand\{)(?<!\\let)\\TLXCE")
+SEQ_MARK_RX = re.compile(
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|(?<!\\DeclareRobustCommand\{)(?<!\\let)\\TLXCE)"
+)
 
 #: soul/ulem 族逐 token 重扫参数——whatsit 进参会触发 "Reconstruction failed" 编译错。
 _MARK_SOUL_CS = frozenset(

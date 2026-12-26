@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.compile.engine import InjectRejectError, engine_for, prepare_build
+from texlate.compile.engine import InjectRejectError, prepare_build
 from texlate.compile.judge import paired_slot_diff
 from texlate.compile.taxonomy import logfix_bucket_rx
 from texlate.core.config import (
@@ -33,12 +33,13 @@ from texlate.core.texlog import (
 )
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
-    AnchorStyle,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
 )
 from texlate.pipeline.llmfix import LlmFixer, Patch, make_llm_hook
+from texlate.xlat.client import usage_stage
+from texlate.xlat.pipeline.translator import call_translator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -88,7 +89,6 @@ class TreeRun:
     chunk_ins: dict[str, ChunkIn]
     pipe: XlatPipeline
     engine_name: str = "hjfy-pdflatex"
-    mark_style: AnchorStyle = "pdfliteral"
     spans: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
 
 
@@ -140,14 +140,13 @@ def err_signatures_text(log_text: str, *, project_root: Path | None = None) -> s
     return _sig_set(parse_log_text(log_text, project_root=project_root))
 
 
-def chunk_spans(  # noqa: PLR0913 -- 显式传入锚点与重建参数
+def chunk_spans(
     text: str,
     res: ScanResult,
     trans: dict[int, str],
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
-    mark_style: AnchorStyle = "pdfliteral",
 ) -> dict[int, tuple[int, int] | None]:
     """调用 ``reconstruct_with_spans`` 计算 ``{chunk_id: (start, end) | None}``。
 
@@ -158,7 +157,6 @@ def chunk_spans(  # noqa: PLR0913 -- 显式传入锚点与重建参数
         trans,
         mark_seq0=mark_seq0,
         mark_moving=mark_moving,
-        mark_style=mark_style,
     )
     if rebuilt == text:
         return dict(raw_spans)
@@ -241,7 +239,6 @@ class LogAttr:
                 text,
                 sres,
                 self.run.trans.get(fidx) or {},
-                mark_style=self.run.mark_style,
             )
 
     def attribute(
@@ -285,8 +282,10 @@ class LogAttr:
             found_in_span = True
         if not found_in_span:
             return False
+        pat = re.escape(cs) + tail
         return any(
-            re.search(re.escape(cs) + tail, c.content or "") is not None
+            re.search(pat, c.content or "") is not None
+            or re.search(pat, sres.vtex[c.span.start : c.span.end]) is not None
             for c in sres.chunks
         )
 
@@ -382,7 +381,8 @@ async def retranslate_hits(
         tried += 1
         fidx, ccid = split_cid(cid)
         loc = f"{info['file']}:{info['line']}" if info["line"] else info["file"]
-        r = await run.pipe.retranslate_chunk(ci, f"{info['head']}\n(at {loc})")
+        with usage_stage("logfix"):
+            r = await run.pipe.retranslate_chunk(ci, f"{info['head']}\n(at {loc})")
         if r is None:
             rep["kept_transport_err"].append(cid)
             continue
@@ -407,19 +407,18 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     diffs: bool = True,
     seq_marks: bool | None = None,
 ) -> tuple[list[str], dict[str, list[str]]]:
-    """按引擎锚点风格重建受影响文件，并在改动主文件时刷新构建导言区。"""
+    """按引擎无关安全锚点重建受影响文件，并在改动主文件时刷新构建导言区。"""
     marks_on = (
         not env_flag(ENV_NO_SEQ_MARKS, default=False)
         if seq_marks is None
         else seq_marks
     )
     eng_name = engine_name or run.engine_name or "hjfy-pdflatex"
-    mark_style = engine_for(eng_name).mark_style
-    run.mark_style = mark_style
     main_path = work / main_rel
     rewritten: list[str] = []
     diff_map: dict[str, list[str]] = {}
     touched_main = False
+    main_stripped = False
     for fidx in sorted(fidxs):
         f, res = run.scans[fidx]
         seq0 = sum(len(run.scans[j][1].chunks) for j in range(fidx))
@@ -427,8 +426,7 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
             res,
             run.trans.get(fidx) or {},
             mark_seq0=seq0 if marks_on else None,
-            mark_moving=marks_on,
-            mark_style=mark_style,
+            mark_moving=False,
         )
         if marks_on and (issues := seq_mark_issues(zh)):
             log.warning(
@@ -436,6 +434,8 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
             )
             zh = strip_seq_marks(zh)
             spans = {}
+            if f == main_path:
+                main_stripped = True
         f.write_text(zh, encoding="utf-8", newline="")
         run.spans[fidx] = spans
         rel = f.relative_to(work).as_posix()
@@ -445,7 +445,9 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
         touched_main = touched_main or f == main_path
     if touched_main:
         with suppress(InjectRejectError):
-            prepare_build(work, main_rel, eng_name)
+            prepare_build(
+                work, main_rel, eng_name, seq_marks=marks_on and not main_stripped
+            )
     return rewritten, diff_map
 
 
@@ -562,13 +564,15 @@ async def judge_unknown_envs(
         for name, body in sorted(samples.items())
     )
     try:
-        raw = await translator.translate(
-            system=_ENV_JUDGE_PROMPT,
-            user=user,
-            temperature=0.0,
-            max_tokens=512,
-            response_format={"type": "json_object"},
-        )
+        with usage_stage("env_judge"):
+            raw = await call_translator(
+                translator,
+                system=_ENV_JUDGE_PROMPT,
+                user=user,
+                temperature=0.1,
+                max_tokens=2048,
+                response_format={"type": "json_object"},
+            )
     except Exception as exc:  # noqa: BLE001
         log.warning("env_judge failed (%s); keeping all unknown envs", exc)
         return {}

@@ -834,10 +834,11 @@ def test_segment_key_sensitivity() -> None:
 
 def test_cache_key_for_scope_and_secret() -> None:
     """``worker.cache_key_for``：成分敏感；shared scope 忽略 api_key。"""
-    from texlate.pipeline.share import PIPELINE_VERSION, cache_key_for  # noqa: PLC0415
+    from texlate.pipeline.share import PIPELINE_SCHEMA, cache_key_for  # noqa: PLC0415
+    from texlate.xlat.prompts import PROMPT_VERSION  # noqa: PLC0415
 
     kw = {"arxiv_id": "1706.03762", "version": 2, "model": "m", "target_lang": "zh"}
-    material = f"1706.03762@v2|m|{PIPELINE_VERSION}|zh"
+    material = f"1706.03762@v2|m|{PIPELINE_SCHEMA}|{PROMPT_VERSION}|zh"
     assert cache_key_for(**kw) == hashlib.sha256(material.encode()).hexdigest()
     assert cache_key_for(**{**kw, "arxiv_id": "x"}) != cache_key_for(**kw)
     assert cache_key_for(**{**kw, "version": 3}) != cache_key_for(**kw)

@@ -118,6 +118,8 @@
     "skipped"
   ],
   "REASONING_EFFORTS": [
+    "none",
+    "minimal",
     "low",
     "medium",
     "high",

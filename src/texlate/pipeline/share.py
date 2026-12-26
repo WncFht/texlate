@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate import __version__
 from texlate.core.config import ENV_CACHE_SCOPE, env_str, utc_now
 from texlate.core.fs import safe_is_file
 from texlate.core.text import CJK_RX, append_jsonl
@@ -48,7 +47,10 @@ KEY_PART_FIELDS: Final = (
     "pipeline_ver",
 )
 _EMPTY_OK: Final = frozenset({"version", "glossary_hash"})
-PIPELINE_VERSION: Final = f"texlate-{__version__}|{PROMPT_VERSION}"
+#: 管线产物与共享包语义纪元——与包版本号 ``__version__`` 解耦，仅在产物协议演进时升级
+PIPELINE_SCHEMA: Final = "texlate-p2"
+#: 共享清单 ``pipeline_ver`` 字段值（不再重复嵌套 ``PROMPT_VERSION``，由 ``prompt_ver`` 独立承载）
+PIPELINE_VERSION: Final = PIPELINE_SCHEMA
 _MANIFEST_MAX: Final = 1 << 20
 _MEMBER_MAX: Final = 256 << 20
 _ARTIFACT_MAX: Final = 64
@@ -153,9 +155,11 @@ def cache_key_for(  # noqa: PLR0913
     front_matter: frozenset[str] | None = None,
     reasoning_effort: str = "",
 ) -> str:
-    """计算产物级去重缓存键。"""
+    """计算产物级去重缓存键（按显式 ``PIPELINE_SCHEMA`` + ``PROMPT_VERSION`` 寻址）。"""
     ver = f"v{version}" if version else ""
-    material = f"{arxiv_id}@{ver}|{model}|{PIPELINE_VERSION}|{target_lang}"
+    material = (
+        f"{arxiv_id}@{ver}|{model}|{PIPELINE_SCHEMA}|{PROMPT_VERSION}|{target_lang}"
+    )
     if source != "eprint":
         material += f"|src:{source}"
     if front_matter:
@@ -765,6 +769,7 @@ __all__ = [
     "KEY_PART_FIELDS",
     "MANIFEST_NAME",
     "OPTION_FALSE_WORDS",
+    "PIPELINE_SCHEMA",
     "PIPELINE_VERSION",
     "REQUIRED_ARTIFACTS",
     "SHARE_FORMAT",

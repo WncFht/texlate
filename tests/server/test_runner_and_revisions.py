@@ -312,10 +312,10 @@ class TestRunnerEndToEndRevisions:
             assert after_pend["counters"]["failed"] == 0
 
 
-class TestPerCallAutoGlossaryWiring:
+class TestUnifiedAutoGlossaryWiring:
     """P1 regression: ``resolve_translator(sink=...)`` -> ``_CancellableTranslator`` -> ``XlatPipeline``."""
 
-    def test_ephemeral_auto_glossary_fn_flows_through_cancellable_to_xlat_pipeline(
+    def test_auto_glossary_fn_flows_through_cancellable_to_xlat_pipeline(
         self,
         tmp_path: Path,
         clean_env: pytest.MonkeyPatch,  # noqa: ARG002
@@ -325,7 +325,7 @@ class TestPerCallAutoGlossaryWiring:
 
         from texlate.pipeline.doc import _CancellableTranslator  # noqa: PLC0415
         from texlate.server.runner import (  # noqa: PLC0415
-            PerCallTranslator,
+            FallbackTranslator,
             RunContext,
             Secrets,
             new_usage_meter,
@@ -357,17 +357,17 @@ class TestPerCallAutoGlossaryWiring:
             options={"auto_glossary": False},
             sink=sink,
         )
-        assert isinstance(tr_off, PerCallTranslator)
+        assert isinstance(tr_off, FallbackTranslator)
         assert tr_off.auto_glossary_fn is None
 
-        # Enabled -> PerCallTranslator -> _CancellableTranslator -> XlatPipeline picks it up!
+        # Enabled -> FallbackTranslator -> _CancellableTranslator -> XlatPipeline picks it up!
         tr = resolve_translator(
             data_dir=data_dir,
             run_ctx=run_ctx,
             options={"auto_glossary": True},
             sink=sink,
         )
-        assert isinstance(tr, PerCallTranslator)
+        assert isinstance(tr, FallbackTranslator)
         assert tr.auto_glossary_fn is not None
 
         wrapped = _CancellableTranslator(tr, lambda: False, model="deepseek-chat")

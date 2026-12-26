@@ -2565,6 +2565,53 @@
         "title": "StageEventFrame",
         "type": "object"
       },
+      "StageUsage": {
+        "description": "单个调用阶段（translate/retry/autogloss/env_judge/resid/logfix/llmfix/retranslate）的用量明细。",
+        "properties": {
+          "cache_write_tokens": {
+            "default": 0,
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
+          "cached_tokens": {
+            "default": 0,
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "default": 0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "completion_tokens": {
+            "default": 0,
+            "title": "Completion Tokens",
+            "type": "integer"
+          },
+          "latency_s": {
+            "default": 0.0,
+            "title": "Latency S",
+            "type": "number"
+          },
+          "prompt_tokens": {
+            "default": 0,
+            "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "reasoning_tokens": {
+            "default": 0,
+            "title": "Reasoning Tokens",
+            "type": "integer"
+          },
+          "truncated_calls": {
+            "default": 0,
+            "title": "Truncated Calls",
+            "type": "integer"
+          }
+        },
+        "title": "StageUsage",
+        "type": "object"
+      },
       "TaskCancelResponse": {
         "description": "``POST /api/task/{task_id}/cancel`` 响应。",
         "properties": {
@@ -3247,8 +3294,25 @@
         "type": "object"
       },
       "TaskUsage": {
-        "description": "任务级 LLM 调用次数、token 与耗时聚合统计。",
+        "description": "任务级 LLM 调用次数、token、缓存命中率、分阶段明细与耗时聚合统计。",
         "properties": {
+          "by_stage": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StageUsage"
+            },
+            "title": "By Stage",
+            "type": "object"
+          },
+          "cache_hit_rate": {
+            "default": 0.0,
+            "title": "Cache Hit Rate",
+            "type": "number"
+          },
+          "cache_write_tokens": {
+            "default": 0,
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
           "cached_tokens": {
             "default": 0,
             "title": "Cached Tokens",
@@ -3277,6 +3341,16 @@
           "prompt_tokens": {
             "default": 0,
             "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "reasoning_tokens": {
+            "default": 0,
+            "title": "Reasoning Tokens",
+            "type": "integer"
+          },
+          "truncated_calls": {
+            "default": 0,
+            "title": "Truncated Calls",
             "type": "integer"
           }
         },

@@ -439,24 +439,14 @@ def test_strip_seq_marks_all() -> None:
 
 # ---------------------------------------------------------------- resplice 面
 
-
-def _import_logfix() -> tuple[object, object, object]:
-    """延迟导入 ``pipeline.logfix``；在 Wave 2 Track D 移除其旧 ``AnchorStyle`` 引用前温和跳过。"""
-    try:
-        from texlate.pipeline.logfix import LogAttr, TreeRun  # noqa: PLC0415
-        from texlate.pipeline.logfix import resplice_files as _resplice  # noqa: PLC0415
-    except ImportError as exc:
-        pytest.skip(
-            f"等待 Track D 更新 pipeline.logfix 移除 AnchorStyle/mark_style: {exc}"
-        )
-    return LogAttr, TreeRun, _resplice
+from texlate.pipeline.logfix import LogAttr, TreeRun  # noqa: E402
+from texlate.pipeline.logfix import resplice_files as _resplice  # noqa: E402
 
 
 def _mk_run(
     tmp_path: Path, files: dict[str, tuple[str, dict[int, str]]]
-) -> tuple[Path, object]:
+) -> tuple[Path, TreeRun]:
     """``{rel: (body, trans)}`` → workdir 落盘 + TreeRun（pipe 空——resplice 不触）。"""
-    _log_attr, tree_run_cls, _resplice = _import_logfix()
     work = tmp_path / "w"
     scans = []
     trans: dict[int, dict[int, str]] = {}
@@ -467,18 +457,17 @@ def _mk_run(
         scans.append((f, scan_doc(body)))
         if tr:
             trans[i] = tr
-    return work, tree_run_cls(  # type: ignore[operator]
+    return work, TreeRun(
         scans=scans,
         trans=trans,
         chunk_ins={},
-        pipe=None,
+        pipe=None,  # type: ignore[arg-type]
         engine_name="xelatex",
     )
 
 
 def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:
     """seq0 = 前序文件 chunk 累计——sub.tex 首块 MCID = 50000+2+0。"""
-    _, _, _resplice = _import_logfix()
     work, run = _mk_run(
         tmp_path,
         {
@@ -497,7 +486,6 @@ def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:
 
 def test_resplice_seq_marks_off(tmp_path: Path) -> None:
     """``seq_marks=False`` → 重写零锚（显式关优先级高于 env 决议）。"""
-    _, _, _resplice = _import_logfix()
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
     _resplice(run, work, "main.tex", {0}, seq_marks=False)
     zh = (work / "main.tex").read_text(encoding="utf-8")
@@ -509,7 +497,6 @@ def test_resplice_env_flag_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``seq_marks=None`` → ``TEXLATE_NO_SEQ_MARKS`` env 决议（缺省开）。"""
-    _, _, _resplice = _import_logfix()
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
     monkeypatch.setenv("TEXLATE_NO_SEQ_MARKS", "1")
     _resplice(run, work, "main.tex", {0})
@@ -521,7 +508,6 @@ def test_resplice_env_flag_default(
 
 def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
     r"""vtex 含 ``\tableofcontents`` 时默认仅注正文，不污染移动参数。"""
-    _, _, _resplice = _import_logfix()
     body = "\\tableofcontents\n\n" + _BODY2
     work, run = _mk_run(tmp_path, {"main.tex": (body, dict(_ZH2))})
     run.scans[0][1].chunks[
@@ -529,6 +515,7 @@ def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
     ].context = "section"  # post-parse 改面（谓词直读 Chunk.context）
     _resplice(run, work, "main.tex", {0}, seq_marks=True)
     zh = (work / "main.tex").read_text(encoding="utf-8")
+    assert _mcid(0) not in zh  # section 移动参数不注锚
     assert _mcid(1) in zh  # para chunk 照注
 
 
@@ -536,7 +523,6 @@ def test_resplice_imbalance_self_heal(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """译文夹带游离 ``\\TLXCE`` → BDC≠EMC 失衡 → 剥净降级（锚全丢换编译面干净）。"""
-    _, _, _resplice = _import_logfix()
     work, run = _mk_run(
         tmp_path,
         {"main.tex": (_BODY2, {0: "译文 " + _MARK_CLOSE + " 尾", 1: "二段。"})},
@@ -550,12 +536,11 @@ def test_resplice_imbalance_self_heal(
 
 def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
     """行首 BDC 前缀把 span 起点推出行首 off——attribute 须视同含行首。"""
-    log_attr_cls, _, _resplice = _import_logfix()
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
-    _resplice(run, work, "main.tex", {0}, seq_marks=True)  # type: ignore[operator]
+    _resplice(run, work, "main.tex", {0}, seq_marks=True)
     lines = (work / "main.tex").read_text(encoding="utf-8").splitlines()
     line2 = next(i + 1 for i, ln in enumerate(lines) if _mcid(1) in ln)
-    attr = log_attr_cls(run=run, work=work)  # type: ignore[operator]
+    attr = LogAttr(run=run, work=work)
     attr.file_state(0)
     assert attr.attribute(0, line2) == 1
     # 对照：剥锚重写后同位置仍归 1——修复不破坏无锚归因
@@ -563,7 +548,7 @@ def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
         SEQ_MARK_RX.sub("", (work / "main.tex").read_text(encoding="utf-8")),
         encoding="utf-8",
     )
-    attr2 = log_attr_cls(run=run, work=work)  # type: ignore[operator]
+    attr2 = LogAttr(run=run, work=work)
     attr2.file_state(0)
     stripped = (work / "main.tex").read_text(encoding="utf-8").splitlines()
     line2s = next(i + 1 for i, ln in enumerate(stripped) if _ZH2[1] in ln)

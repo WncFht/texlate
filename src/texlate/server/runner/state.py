@@ -18,7 +18,6 @@ from texlate.pipeline.config import (
     row_json,
 )
 from texlate.pipeline.share import (
-    PIPELINE_VERSION,
     cache_scope,
     glossary_content_hash,
     share_manifest,
@@ -29,7 +28,6 @@ from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
 )
-from texlate.xlat.client import normalize_base_url
 from texlate.xlat.glossary import _default_user_path as user_glossary_path
 from texlate.xlat.prompts import PROMPT_VERSION
 from texlate.xlat.state import ChunkRecord, StateStore
@@ -401,6 +399,10 @@ class NullSegmentCache:
         """空回滚恢复实现。"""
 
 
+#: 段级缓存前缀语义版本——与包版本号 ``__version__`` 和上游 ``base_url`` 完全解耦
+CACHE_SCHEMA_VERSION: Final = "v2"
+
+
 def make_segment_cache(  # noqa: PLR0913
     store: Store,
     *,
@@ -427,8 +429,8 @@ def make_segment_cache(  # noqa: PLR0913
     )
     ag = opt_switch(options, "auto_glossary", lambda: False)
     material = (
-        f"{model}|{PROMPT_VERSION}|{PIPELINE_VERSION}|{target_lang}|"
-        f"{normalize_base_url(secrets.base_url)}|{ghash}|ag={int(ag)}|re={reasoning_effort}"
+        f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|{model}|{target_lang}|"
+        f"{ghash}|ag={int(ag)}|re={reasoning_effort}"
     )
     prefix = hashlib.sha256(material.encode()).hexdigest()[:16]
     if cache_scope() == "per_key":
@@ -489,6 +491,7 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
 
 
 __all__ = [
+    "CACHE_SCHEMA_VERSION",
     "COMPILE_TIMEOUT",
     "KIND_URL",
     "PROGRESS",

@@ -52,7 +52,6 @@ class FlakyEngine:
 
     name = "flaky"
     family = "xetex"
-    mark_style = "xdvipdfmx"
     caps: frozenset[str] = frozenset()
 
     def __init__(self, *, always_fail: bool = False) -> None:

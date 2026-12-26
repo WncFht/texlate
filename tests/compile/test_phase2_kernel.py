@@ -414,15 +414,18 @@ def test_real_hjfy_pdflatex_chinese_and_pdfliteral_tlxc_anchors(
         scan,
         trans,
         mark_seq0=0,
-        mark_moving=True,
-        mark_style="pdfliteral",
+        mark_moving=False,
     )
-    assert "\\pdfliteral page {/TLXC" in zh_tex
+    assert "\\TLXCB{" in zh_tex
     assert "\\pdfliteral direct" not in zh_tex
 
     (tmp_path / "main.tex").write_text(zh_tex, encoding="utf-8")
+    from texlate.compile.engine import prepare_build  # noqa: PLC0415
+
+    prepare_build(
+        tmp_path, "main.tex", "hjfy-pdflatex", expect_cjk=True, seq_marks=True
+    )
     eng = HjfyPdflatexEngine()
-    eng.prepare(tmp_path, "main.tex", expect_cjk=True)
     res = eng.compile(tmp_path, "main.tex", passes=1, timeout=60.0)
     assert res.has_pdf
     assert res.pdf is not None

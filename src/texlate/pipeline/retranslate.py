@@ -39,6 +39,7 @@ from texlate.pipeline.tex import (
     splice_zh_tree,
     zip_zh_sources,
 )
+from texlate.xlat.client import usage_stage
 from texlate.xlat.pipeline import (
     ChunkResult,
     PipelineConfig,
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     from texlate.latex.model import ScanResult
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import Translator
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +100,8 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
     prior_had_zh_pdf: bool = True,
     scans: Mapping[str, ScanResult] | None = None,
     glossary: Glossary | None = None,
+    prefix: PaperPromptPrefix | None = None,
+    cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
     feedback: str = DEFAULT_RETRANSLATE_FEEDBACK,
     callbacks: PipelineCallbacks | None = None,
 ) -> RetranslateResult:
@@ -148,7 +152,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             message=f"seq={target_seq} 不在 base/ 扫描集",
         )
 
-    # 1. 经 XlatPipeline 重译单个文本块
+    # 1. 经 XlatPipeline 重译单个文本块（复用冻结前缀与段级缓存，打标 retranslate 阶段）
     pipe = XlatPipeline(
         translator,
         config=PipelineConfig(
@@ -157,8 +161,11 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         ),
         glossary=glossary,
         validator=pair_feedback,
+        cache=cache,
+        prefix=prefix,
     )
-    chunk_res = await pipe.retranslate_chunk(target_ci, feedback)
+    with usage_stage("retranslate"):
+        chunk_res = await pipe.retranslate_chunk(target_ci, feedback)
     if chunk_res is None:
         return RetranslateResult(
             ok=False,
@@ -219,7 +226,6 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         zh_dir,
         scans,
         updated_trans,
-        mark_style=eng.mark_style,
         seq_marks=seq_marks,
         callbacks=cb,
     )
@@ -231,6 +237,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             main_rel,
             engine_name,
             expect_cjk=bool(updated_trans),
+            seq_marks=seq_marks,
         )
     except InjectRejectError as e:
         return RetranslateResult(

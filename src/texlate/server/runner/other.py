@@ -282,6 +282,10 @@ async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
                 prompt_tokens=usage["prompt_tokens"],
                 completion_tokens=usage["completion_tokens"],
                 cached_tokens=usage["cached_tokens"],
+                cache_write_tokens=usage["cache_write_tokens"],
+                reasoning_tokens=usage["reasoning_tokens"],
+                truncated_calls=usage["truncated_calls"],
+                by_stage=usage["by_stage"],
                 latency_s=usage["latency_s"],
             )
         await aclose_translator(translator)
@@ -292,12 +296,14 @@ async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
     )
     report = doc_res.report
     n_bad = report.skipped + report.fault
+    fresh_doc_row = runner.store.get(task_id) or row
+    final_tokens = int(fresh_doc_row.get("tokens") or tokens_est)
     runner.store.tasks.update_fields(
         task_id,
         total_chunks=report.units,
         done_chunks=report.translated + report.unchanged,
         failed_chunks=n_bad,
-        tokens=tokens_est,
+        tokens=final_tokens,
     )
     err = (
         {

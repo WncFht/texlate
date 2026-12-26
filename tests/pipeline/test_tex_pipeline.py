@@ -56,7 +56,9 @@ class _FallbackTriggerEngine(RecordingEngine):
     ) -> CompRes:
         if self.name == "hjfy-pdflatex" and wdir.name == "zh":
             self.calls.append({"wdir": str(wdir), "main": main, "engine": self.name})
-            log_text = "! Package fontspec Error: The fontspec package requires XeTeX.\n"
+            log_text = (
+                "! Package fontspec Error: The fontspec package requires XeTeX.\n"
+            )
             log = wdir / (Path(main).stem + ".log")
             log.write_text(log_text, encoding="utf-8")
             return CompRes(
@@ -98,7 +100,13 @@ class TestBaseAndIsolatedBuilds:
         before_bytes = (base_dir / "main.tex").read_bytes()
         base_text = before_bytes.decode("utf-8")
         # ZERO engine-specific patches or anchors in base/
-        for forbidden in ("fontspec", "xeCJK", "ctex", "\\pdfliteral", "\\special{pdf:code"):
+        for forbidden in (
+            "fontspec",
+            "xeCJK",
+            "ctex",
+            "\\pdfliteral",
+            "\\special{pdf:code",
+        ):
             assert forbidden not in base_text
 
         published: list[tuple[int, str, Path]] = []
@@ -130,15 +138,20 @@ class TestBaseAndIsolatedBuilds:
         assert (res.artifacts.build_dir / "dual.json").is_file()
         assert (res.artifacts.build_dir / "zh-src.zip").is_file()
         assert (res.artifacts.build_dir / "fix-overlay" / "manifest.json").is_file()
-        # hjfy-pdflatex build uses pdfliteral anchors
-        zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(encoding="utf-8")
-        assert "\\pdfliteral" in zh_tex
-        assert "\\special{pdf:code" not in zh_tex
+        # 引擎无关安全锚点 + 导言区自适配宏（pdfTeX / XeTeX 统一输出）
+        zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
+            encoding="utf-8"
+        )
+        assert "\\TLXCB{" in zh_tex
+        assert "\\TLXCE" in zh_tex
+        assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
         # base/ remains completely engine-agnostic
         assert (work / "base" / "main.tex").read_bytes() == before_bytes
-        assert published == [(1, "hjfy-pdflatex", work / "builds" / "rev-1-hjfy-pdflatex")]
+        assert published == [
+            (1, "hjfy-pdflatex", work / "builds" / "rev-1-hjfy-pdflatex")
+        ]
 
-    def test_xelatex_build_uses_xdvipdfmx_anchors(self, tmp_path: Path) -> None:
+    def test_xelatex_build_uses_engine_agnostic_anchors(self, tmp_path: Path) -> None:
         src = _write_src(tmp_path)
         work = tmp_path / "work"
         cfg = RunConfig(
@@ -153,9 +166,12 @@ class TestBaseAndIsolatedBuilds:
         assert res.engine == "xelatex"
         assert res.artifacts is not None
         assert res.artifacts.build_dir == work / "builds" / "rev-1-xelatex"
-        zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(encoding="utf-8")
-        assert "\\special{pdf:code" in zh_tex
-        assert "\\pdfliteral" not in zh_tex
+        zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
+            encoding="utf-8"
+        )
+        assert "\\TLXCB{" in zh_tex
+        assert "\\TLXCE" in zh_tex
+        assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
 
 
 class TestZeroRetranslationFallback:

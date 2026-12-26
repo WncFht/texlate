@@ -284,7 +284,6 @@ class FakeEngine:
 
     name: str = "fake"
     family: str = "pdftex"
-    mark_style: str = "pdfliteral"
     caps: frozenset[str] = frozenset()
 
     def __init__(self) -> None:
@@ -368,13 +367,11 @@ class RecordingEngine:
 
     caps: frozenset[str] = frozenset()
     family: str = "xetex"
-    mark_style: str = "xdvipdfmx"
 
     def __init__(self, name: str, **kwargs: object) -> None:
         """记构造参数（halt_on_error 等引擎旋钮从此透传）。"""
         self.name = name
         self.family = "pdftex" if name == "hjfy-pdflatex" else "xetex"
-        self.mark_style = "pdfliteral" if name == "hjfy-pdflatex" else "xdvipdfmx"
         self.ctor_kwargs = kwargs
         self.calls: list[dict[str, object]] = []
         self.produce_pdf = True

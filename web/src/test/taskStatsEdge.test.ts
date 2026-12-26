@@ -44,7 +44,7 @@ describe("mergeResultStats 边界", () => {
         expect(r).toMatchObject({ seconds: 61, tokens: undefined });
     });
 
-    it("返回形状固定十键：未中字段显式 undefined 而非缺键", () => {
+    it("返回形状固定全键：未中字段显式 undefined 而非缺键", () => {
         const r = mergeResultStats({ tokens: 1 }, { failed: 2 }, { calls: 3 });
         expect(r).toStrictEqual({
             tokens: 1,
@@ -54,6 +54,11 @@ describe("mergeResultStats 边界", () => {
             prompt: undefined,
             completion: undefined,
             cached: undefined,
+            cacheWrite: undefined,
+            reasoning: undefined,
+            truncated: undefined,
+            cacheHitRate: undefined,
+            byStage: undefined,
             latency: undefined,
             stageSeconds: undefined,
             fixloop: undefined,

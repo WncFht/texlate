@@ -95,6 +95,18 @@ class Store:
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(DDL)
+        if int(conn.execute("PRAGMA user_version").fetchone()[0]) < 2:  # noqa: PLR2004 -- schema 版本 2
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(task_usage)")}
+            for col, col_def in (
+                ("cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
+                ("reasoning_tokens", "INTEGER NOT NULL DEFAULT 0"),
+                ("truncated_calls", "INTEGER NOT NULL DEFAULT 0"),
+                ("by_stage_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE task_usage ADD COLUMN {col} {col_def}")
+            conn.execute("PRAGMA user_version = 2")
+            conn.commit()
         self._conn = conn
 
     def close(self) -> None:

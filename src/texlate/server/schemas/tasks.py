@@ -39,15 +39,33 @@ class TaskError(BaseModel):
     reject_at: str | None = omit_none()
 
 
+class StageUsage(BaseModel):
+    """单个调用阶段（translate/retry/autogloss/env_judge/resid/logfix/llmfix/retranslate）的用量明细。"""
+
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    truncated_calls: int = 0
+    latency_s: float = 0.0
+
+
 class TaskUsage(BaseModel):
-    """任务级 LLM 调用次数、token 与耗时聚合统计。"""
+    """任务级 LLM 调用次数、token、缓存命中率、分阶段明细与耗时聚合统计。"""
 
     model: str = ""
     calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    truncated_calls: int = 0
+    cache_hit_rate: float = 0.0
     latency_s: float = 0.0
+    by_stage: dict[str, StageUsage] = Field(default_factory=dict)
 
 
 class FrontMatterOptions(BaseModel):
@@ -248,6 +266,7 @@ __all__ = [
     "RetranslateChunkResponse",
     "RetryRequest",
     "SlimReport",
+    "StageUsage",
     "TaskCancelResponse",
     "TaskChunkRow",
     "TaskChunksPage",
