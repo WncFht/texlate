@@ -11,6 +11,7 @@ from texlate.latex.reconstruct import (
     splice_emit_issues,
     validate_result,
 )
+from texlate.latex.reconstruct.fix import _scan_dmath_tail
 from texlate.xlat import placeholders, prompts
 
 _DOC = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"
@@ -163,6 +164,149 @@ class TestPostDisplayMathPunctFix:
         lb = "a \\\\[4pt] b \\] 。文本。"
         assert post_display_math_punct_fix(lb) == lb
 
+    def test_control_space_before_end_not_fused(self) -> None:
+        # Blocker #1：\ / \<tab> / \<nl> 控制空格前插入标点，绝不把 \ 与 . 融合成 \.
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\ \\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1.\\ \\end{equation}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\ \\end{equation}, where"
+            )
+            == "\\begin{equation}x = 1,\\ \\end{equation} where"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\\t\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1.\\\t\\end{equation}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\\n\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1.\\\n\\end{equation}后续"
+        )
+        # \\ 换行符前折入标点；孤立尾随反斜杠（防守分支）直接放弃，绝不融合 \.
+        bare = "\\begin{equation}x = 1\\\\\\end{equation}。后续"
+        assert (
+            post_display_math_punct_fix(bare)
+            == "\\begin{equation}x = 1.\\\\\\end{equation}后续"
+        )
+        lone_body = "x = 1\\"
+        assert _scan_dmath_tail(lone_body, lone_body, 0, len(lone_body)) == (None, 0)
+
+    def test_right_null_delimiter_folds_punct(self) -> None:
+        # Major #1：\right. 是不可见空定界符而非句号，分支 B 应折入标点
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}f(x)=\\left\\{\\begin{array}{l}a\\\\b\\end{array}\\right.\\end{equation}。后续"
+            )
+            == "\\begin{equation}f(x)=\\left\\{\\begin{array}{l}a\\\\b\\end{array}\\right..\\end{equation}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}\\left. x \\right.\\end{equation}，其中"
+            )
+            == "\\begin{equation}\\left. x \\right.,\\end{equation}其中"
+        )
+
+    def test_escaped_spacing_inside_text_wrapper(self) -> None:
+        # Major #2：\text{\,} / \text{\:} / \text{\;} 是间距命令而非标点
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\text{\\,}\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1.\\text{\\,}\\end{equation}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\text{\\:}\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1.\\text{\\:}\\end{equation}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\text{\\;}\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1.\\text{\\;}\\end{equation}后续"
+        )
+        # 转义句号 \text{\.} 不是标点，不应误判为重复
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\text{\\.}\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1\\text{\\.}.\\end{equation}后续"
+        )
+        # \mathrm{.} 也识别为文本包裹标点
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1\\mathrm{.}\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1\\mathrm{.}\\end{equation}后续"
+        )
+
+    def test_single_source_display_math_envs(self) -> None:
+        # Major #3：覆盖 DISPLAY_MATH_ENVS 扩展环境
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{displaymath}x = 1.\\end{displaymath}。后续"
+            )
+            == "\\begin{displaymath}x = 1.\\end{displaymath}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{IEEEeqnarray}{rCl}x &=& 1.\\end{IEEEeqnarray}。后续"
+            )
+            == "\\begin{IEEEeqnarray}{rCl}x &=& 1.\\end{IEEEeqnarray}后续"
+        )
+        assert (
+            post_display_math_punct_fix("\\begin{dmath}x = 1.\\end{dmath}。后续")
+            == "\\begin{dmath}x = 1.\\end{dmath}后续"
+        )
+
+    def test_idempotency_consecutive_punct_and_minor_guards(self) -> None:
+        # Minor #1：连续标点单次消费，严格幂等
+        dup = "\\begin{equation}x = 1.\\end{equation}。。后续"
+        once_dup = post_display_math_punct_fix(dup)
+        assert once_dup == "\\begin{equation}x = 1.\\end{equation}后续"
+        assert post_display_math_punct_fix(once_dup) == once_dup
+
+        fold = "\\begin{equation}x = 1\\end{equation}.,后续"
+        once_fold = post_display_math_punct_fix(fold)
+        assert once_fold == "\\begin{equation}x = 1.\\end{equation}后续"
+        assert post_display_math_punct_fix(once_fold) == once_fold
+
+        # 省略号（含前导标点）不被吞掉
+        for ell in (
+            "\\begin{equation}x = 1.\\end{equation}.. 省略",
+            "\\begin{equation}x = 1.\\end{equation}... 省略",
+            "\\begin{equation}x = 1.\\end{equation}，... 省略",
+        ):
+            assert post_display_math_punct_fix(ell) == ell
+
+        # Minor #3：$$...$$ 内部的 \[4pt] 不破坏配对栈
+        assert post_display_math_punct_fix("$$a \\\\[4pt] b.$$。后续") == (
+            "$$a \\\\[4pt] b.$$后续"
+        )
+
+        # Minor #4：\\ 与 [opt] 间允许空白间距
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1. \\\\ [4pt]\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1. \\\\ [4pt]\\end{equation}后续"
+        )
+        assert (
+            post_display_math_punct_fix(
+                "\\begin{equation}x = 1. \\\\* [4pt]\\end{equation}。后续"
+            )
+            == "\\begin{equation}x = 1. \\\\* [4pt]\\end{equation}后续"
+        )
+
 
 # ---------------------------------------------------------------- cjk_mixed_paren_fix
 
@@ -181,6 +325,7 @@ class TestCjkMixedParenFix:
             "见（图 1(b)）所示。",
             "（\\mbox{\\cref{fig:a}(\\subref{fig:b})}）",
             "行内公式 $f(x）=1$ 不改。",
+            r"\begin{equation}\text{f(x）}=1\end{equation}",
             "% 注释里 (a）不改\n正文。",
             "\\begin{verbatim}(a）\\end{verbatim}",
             "全角（中文）与（b–c）不动。",

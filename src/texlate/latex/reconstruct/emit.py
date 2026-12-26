@@ -32,10 +32,11 @@ _C1_CTRL_RX = re.compile(r"[\x80-\x9f]")
 #: 触碰过敏，低于此长不进字符加权口径。
 _SEG_HIT_MIN_CHARS: Final = 6
 _WS_TIE_RX: Final = re.compile(r"[\s~]+")
-#: 数学占位符（``[[DMATH_n]]`` / ``[[MATH_n]]``）后紧跟的后置标点：
-#: ``post_display_math_punct_fix`` 会删除或折入公式体，归一化时一并剥除以免误报丢译文
+#: 显示数学占位符（``[[DMATH_n]]``）后紧跟的后置标点：
+#: ``post_display_math_punct_fix`` 会删除或折入公式体，归一化时一并剥除以免误报丢译文；
+#: 排除 ``..``/``...`` 省略号与连续标点残余
 _POST_DMATH_PH_PUNCT_RX: Final = re.compile(
-    r"(\[\[(?:D?MATH)_\d+\]\])[ \t]*(?:\n[ \t]*)?[，。；：、,.;:]"
+    r"(\[\[DMATH_\d+\]\])[ \t]*(?:\n[ \t]*)?(?![，。；：、,.;:]*\.\.)[，。；：、,.;:]+"
 )
 
 

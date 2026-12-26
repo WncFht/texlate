@@ -18,6 +18,7 @@ from texlate.core.nets import needs_seam_space
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RANGES, is_cjk_cp
 from texlate.latex.placeholder import PH_RX
+from texlate.latex.tables import DISPLAY_MATH_ENVS, MATH_ENVS
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult, Span
@@ -132,8 +133,44 @@ def _find_math_end(masked: str, start: int, close: str) -> int:
     return n
 
 
+#: 遮盖视图使用的数学环境名（单源取自 ``MATH_ENVS``，显式排除外层编号容器 ``subequations``）
+_MASK_MATH_ENV_BASE = sorted(
+    {e.rstrip("*") for e in MATH_ENVS if e.rstrip("*") != "subequations"},
+    key=len,
+    reverse=True,
+)
+_MASK_MATH_BEGIN_RX = re.compile(
+    rf"\\begin\{{((?:{'|'.join(re.escape(e) for e in _MASK_MATH_ENV_BASE)})\*?)\}}"
+)
+
+
+def _find_math_env_end(masked: str, body_start: int, env: str) -> int:
+    r"""从 ``\begin{env}`` 之后扫描到配对 ``\end{env}`` 结尾（支持同名嵌套，未闭合则到 EOF）。"""
+    open_tok = f"\\begin{{{env}}}"
+    close_tok = f"\\end{{{env}}}"
+    depth = 1
+    j, n = body_start, len(masked)
+    while j < n:
+        if masked[j] == "\\":
+            if _count_backslashes(masked, j) % 2 == 0:
+                if masked.startswith(open_tok, j):
+                    depth += 1
+                    j += len(open_tok)
+                    continue
+                if masked.startswith(close_tok, j):
+                    depth -= 1
+                    j += len(close_tok)
+                    if depth == 0:
+                        return j
+                    continue
+            j += 2
+            continue
+        j += 1
+    return n
+
+
 def _mask_tex_and_math(s: str) -> str:
-    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]``。"""
+    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]`` 与 ``MATH_ENVS``。"""
     masked = mask_tex(s)
     out = list(masked)
     i, n = 0, len(masked)
@@ -145,6 +182,14 @@ def _mask_tex_and_math(s: str) -> str:
             if i + 1 < n and masked[i + 1] in ("(", "["):
                 close = "\\)" if masked[i + 1] == "(" else "\\]"
                 body_start = i + 2
+            elif (
+                masked.startswith("\\begin{", i)
+                and (em := _MASK_MATH_BEGIN_RX.match(masked, i)) is not None
+            ):
+                end = _find_math_env_end(masked, em.end(), em.group(1))
+                out[i:end] = "\x00" * (end - i)
+                i = end
+                continue
             else:
                 i += 2
                 continue
@@ -277,16 +322,22 @@ def _find_matching_open(
     return None
 
 
-#: 显示数学环境名（与外层扫描配对；含 ``*`` 变体）
-_DMATH_ENV_NAMES = "equation|align|gather|multline|flalign|alignat|eqnarray"
+#: 参与后置标点修复的显示数学环境（源自 ``DISPLAY_MATH_ENVS`` 单源）：
+#: 显式排除 ``subequations``（外层编号包装容器，包裹内部 equation/align，本身并非公式体）
+_DMATH_BASE_ENVS = sorted(
+    {e.rstrip("*") for e in DISPLAY_MATH_ENVS if e.rstrip("*") != "subequations"},
+    key=len,
+    reverse=True,
+)
+_DMATH_ENV_NAMES = "|".join(re.escape(e) for e in _DMATH_BASE_ENVS)
 #: 显示数学开/闭定界符扫描正则（环境 / ``\[`` / ``\]`` / ``$$``）
 _DISPLAY_MATH_TOK_RX = re.compile(
     rf"\\(?P<kind>begin|end)\{{(?P<env>(?:{_DMATH_ENV_NAMES})\*?)\}}"
     r"|\\(?P<brk>[\[\]])"
     r"|(?P<dd>\$\$)"
 )
-#: 紧随显示数学闭合符后的标点（绝不跨空行 ``\n\n``）
-_POST_DMATH_PUNCT_RX = re.compile(r"([ \t]*(?:\n[ \t]*)?)([，。；：、,.;:])")
+#: 紧随显示数学闭合符后的标点串（绝不跨空行 ``\n\n``；连续标点单次消费以保幂等）
+_POST_DMATH_PUNCT_RX = re.compile(r"([ \t]*(?:\n[ \t]*)?)([，。；：、,.;:]+)")
 #: 数学体末尾已有标点集合（分支 A：视为重复，直接删后置标点）
 _DMATH_TRAILING_PUNCT = frozenset({",", ".", ";", ":"})
 #: 分支 B：后置标点折入数学体时的 ASCII 映射（排除 ``：`` / ``、``）
@@ -310,7 +361,9 @@ _DMATH_TRIVIAL_CS_RX = re.compile(
 #: 可跳过带花括参数尾随命令（\label / \tag / \tag* / \hspace / \hspace* / \phantom 族）
 _DMATH_BRACED_SKIP_RX = re.compile(r"\\(?:label|tag|hspace|[hv]?phantom)\*?[ \t]*$")
 #: 末尾文本包裹命令（提取内部去除空白后的末字符判重）
-_DMATH_TEXT_WRAP_RX = re.compile(r"\\(?:text|mbox|textrm)[ \t]*$")
+_DMATH_TEXT_WRAP_RX = re.compile(r"\\(?:text|mbox|textrm|mathrm)[ \t]*$")
+#: ``\right.`` 不可见空定界符（末尾的 ``.`` 不是句号）
+_DMATH_RIGHT_NULL_RX = re.compile(r"\\right[ \t]*\.$")
 
 
 #: 短控制序列尾随间距/换行（反斜杠 + 单符 / 双反斜杠 / 星形双反斜杠）
@@ -325,15 +378,18 @@ _DMATH_SHORT_TAILS: tuple[tuple[str, int], ...] = (
 
 
 def _skip_dmath_linebreak_opt(masked: str, body_start: int, pos: int) -> int | None:
-    r"""若 ``pos`` 之前是 ``\\[opt]`` 或 ``\\*[opt]``，返回其起始偏移。"""
+    r"""若 ``pos`` 之前是 ``\\[opt]`` 或 ``\\*[opt]``（允许空白间距），返回其起始偏移。"""
     lb = _find_matching_open(masked, body_start, pos - 1, "[", "]")
     if lb is None:
         return None
+    before_lb = lb
+    while before_lb > body_start and masked[before_lb - 1] in " \t":
+        before_lb -= 1
     for tok, width in ((r"\\*", 3), (r"\\", 2)):
-        start = lb - width
+        start = before_lb - width
         if (
             start >= body_start
-            and masked[start:lb] == tok
+            and masked[start:before_lb] == tok
             and _count_backslashes(masked, start) % 2 == 0
         ):
             return start
@@ -345,8 +401,8 @@ def _skip_dmath_braced_skip(masked: str, body_start: int, pos: int) -> int | Non
     lb = _find_matching_open(masked, body_start, pos - 1, "{", "}")
     if lb is None:
         return None
-    if (m := _DMATH_BRACED_SKIP_RX.search(masked[body_start:lb])) is not None:
-        start = body_start + m.start()
+    if (m := _DMATH_BRACED_SKIP_RX.search(masked, body_start, lb)) is not None:
+        start = m.start()
         if _count_backslashes(masked, start) % 2 == 0:
             return start
     return None
@@ -359,11 +415,10 @@ def _skip_dmath_tail_atom(
 
     返回 ``(new_pos, update_insert_pos)``；未命中返回 ``(None, False)``。
     """
-    sub = masked[body_start:pos]
-    if (m := _DMATH_INNER_ENV_ALL_RX.search(sub)) is not None:
-        return body_start + m.start(), m.group("inner") in _DMATH_INNER_ENV_FOLD_NAMES
-    if (m := _DMATH_TRIVIAL_CS_RX.search(sub)) is not None:
-        start = body_start + m.start()
+    if (m := _DMATH_INNER_ENV_ALL_RX.search(masked, body_start, pos)) is not None:
+        return m.start(), m.group("inner") in _DMATH_INNER_ENV_FOLD_NAMES
+    if (m := _DMATH_TRIVIAL_CS_RX.search(masked, body_start, pos)) is not None:
+        start = m.start()
         if _count_backslashes(masked, start) % 2 == 0:
             return start, True
     for tok, width in _DMATH_SHORT_TAILS:
@@ -391,27 +446,50 @@ def _skip_dmath_tail_atom(
 def _unwrap_dmath_text_tail(
     s: str, masked: str, body_start: int, pos: int
 ) -> tuple[str, int | None]:
-    r"""解析末尾 ``\text{...}`` / ``\mbox{...}`` / ``\textrm{...}``。
+    r"""解析末尾 ``\text{...}`` / ``\mbox{...}`` / ``\textrm{...}`` / ``\mathrm{...}``。
 
-    返回 ``("skip", start)``（空文本继续回退）、``("hit", ord)``（命中末字符）
-    或 ``("none", None)``（非文本包裹）。
+    返回 ``("skip", start)``（空文本或纯间距继续回退）、``("hit", ord)``（命中末字符）
+    或 ``("none", None)``（非文本包裹或末字符为转义标点）。
     """
     lb = (
         _find_matching_open(masked, body_start, pos - 1, "{", "}")
         if masked[pos - 1] == "}" and _count_backslashes(masked, pos - 1) % 2 == 0
         else None
     )
-    m = _DMATH_TEXT_WRAP_RX.search(masked[body_start:lb]) if lb is not None else None
-    start = body_start + m.start() if m is not None else -1
+    m = _DMATH_TEXT_WRAP_RX.search(masked, body_start, lb) if lb is not None else None
+    start = m.start() if m is not None else -1
     if lb is None or start < 0 or _count_backslashes(masked, start) % 2 == 1:
         return "none", None
     inner = masked[lb + 1 : pos - 1].strip()
-    if not inner:
+    if not inner or inner in (r"\,", r"\:", r"\;", r"\!"):
         return "skip", start
     eff_ch = inner[-1]
+    if _count_backslashes(inner, len(inner) - 1) % 2 == 1:
+        return "none", None
+    if eff_ch == "\\" and _count_backslashes(inner, len(inner) - 1) % 2 == 0:
+        return "none", None
     if s[lb + 1 : pos - 1].strip()[-1:] == eff_ch:
         return "hit", ord(eff_ch)
     return "none", None
+
+
+def _rstrip_dmath_ws_and_ctrl_space(masked: str, body_start: int, pos: int) -> int:
+    r"""向左剥离末尾空白及 ``\ `` / ``\<tab>`` / ``\<nl>`` 控制空格。"""
+    while pos > body_start:
+        skipped_ws = False
+        while pos > body_start and masked[pos - 1] in " \t\r\n":
+            pos -= 1
+            skipped_ws = True
+        if (
+            skipped_ws
+            and pos > body_start
+            and masked[pos - 1] == "\\"
+            and _count_backslashes(masked, pos - 1) % 2 == 0
+        ):
+            pos -= 1
+            continue
+        break
+    return pos
 
 
 def _scan_dmath_tail(
@@ -420,15 +498,17 @@ def _scan_dmath_tail(
     r"""向左扫描显示数学体，返回 ``(有效末字符, 分支 B 安全插入点)``。
 
     ``masked`` 自动将 ``%...`` 注释与 verbatim 置为空格，向左跳空白即可
-    同时跳过注释与空白；遇到末尾 ``\text{...}`` / ``\mbox{...}`` /
-    ``\textrm{...}`` 时，若去除空白后为空则继续跳过，若末字符为标点则视作
-    数学体有效末字符。
+    同时跳过注释与空白；遇到末尾 ``\ `` / ``\<tab>`` / ``\<nl>`` 控制空格
+    时一并跳过（绝不将 ``\`` 与插入标点融合成 ``\.``）；遇到 ``\right.``
+    空定界符时返回非标点哨兵 ``")"`` 以便分支 B 折入标点；遇到末尾
+    ``\text{...}`` / ``\mbox{...}`` / ``\textrm{...}`` / ``\mathrm{...}``
+    时，若去除空白后为空或纯间距则继续跳过，若末字符为标点则视作数学体
+    有效末字符。
     """
     pos = close_start
     insert_pos: int | None = None
     while pos > body_start:
-        while pos > body_start and masked[pos - 1] in " \t\r\n":
-            pos -= 1
+        pos = _rstrip_dmath_ws_and_ctrl_space(masked, body_start, pos)
         if pos <= body_start:
             break
         nxt, upd_ins = _skip_dmath_tail_atom(masked, body_start, pos)
@@ -445,8 +525,14 @@ def _scan_dmath_tail(
             continue
         if kind == "hit" and val is not None:
             return chr(val), (insert_pos if insert_pos is not None else pos)
+        if (
+            m := _DMATH_RIGHT_NULL_RX.search(masked, body_start, pos)
+        ) is not None and _count_backslashes(masked, m.start()) % 2 == 0:
+            return ")", (insert_pos if insert_pos is not None else pos)
         eff_idx = pos - 1
-        if masked[eff_idx] != s[eff_idx]:
+        if masked[eff_idx] != s[eff_idx] or (
+            masked[eff_idx] == "\\" and _count_backslashes(masked, eff_idx) % 2 == 0
+        ):
             return None, body_start
         return s[eff_idx], (insert_pos if insert_pos is not None else pos)
     return None, body_start
@@ -475,7 +561,8 @@ def _step_dmath_stack(
         return (bs, start, end) if bs is not None else None
     brk = m.group("brk")
     if brk == "[":
-        stack.append(("brk", "", end))
+        if not (stack and stack[-1][0] == "dd"):
+            stack.append(("brk", "", end))
         return None
     if brk == "]":
         return (stack.pop()[2], start, end) if stack and stack[-1][0] == "brk" else None
@@ -506,23 +593,24 @@ def _dmath_span_edits(
     am = _POST_DMATH_PUNCT_RX.match(masked, close_end)
     if am is None:
         return []
-    p = am.end(2) - 1
-    post_ch = s[p]
-    ws = s[close_end:p]
-    is_ellipsis = post_ch == "." and (
-        (p + 1 < len(s) and s[p + 1] == ".") or (p > 0 and s[p - 1] == ".")
-    )
-    if masked[p] != post_ch or masked[close_end:p] != ws or is_ellipsis:
+    p_start, p_end = am.start(2), am.end(2)
+    post_run = s[p_start:p_end]
+    ws = s[close_end:p_start]
+    if (
+        masked[p_start:p_end] != post_run
+        or masked[close_end:p_start] != ws
+        or ".." in post_run
+    ):
         return []
     del_start = close_end + ws.rfind("\n") + 1 if "\n" in ws else close_end
     tail_ch, insert_pos = _scan_dmath_tail(s, masked, body_start, close_start)
     if tail_ch is None:
         return []
     if tail_ch in _DMATH_TRAILING_PUNCT:
-        return [(del_start, p + 1, "")]
-    mapped = _DMATH_PUNCT_MAP.get(post_ch)
+        return [(del_start, p_end, "")]
+    mapped = _DMATH_PUNCT_MAP.get(post_run[0])
     return (
-        [(insert_pos, insert_pos, mapped), (del_start, p + 1, "")]
+        [(insert_pos, insert_pos, mapped), (del_start, p_end, "")]
         if mapped is not None
         else []
     )
@@ -531,10 +619,10 @@ def _dmath_span_edits(
 def post_display_math_punct_fix(s: str) -> str:
     r"""清理显示数学块闭合符后孤立的标点（分支 A 删重复，分支 B 折入公式体）。
 
-    仅在 ``mask_tex`` 遮盖视图上配对 ``equation``/``align``/``gather``/
-    ``multline``/``flalign``/``alignat``/``eqnarray``（含 ``*``）、
-    ``\[...\]`` 与 ``$$...$$``（开 ``$$`` 绝不误判为闭 ``$$``），且不跨
-    空行、不碰省略号 ``..``/``...``、不改动注释与 verbatim 体内字面。
+    仅在 ``mask_tex`` 遮盖视图上配对 ``DISPLAY_MATH_ENVS``（排除外层
+    ``subequations`` 容器）、``\[...\]`` 与 ``$$...$$``（开 ``$$`` 绝不
+    误判为闭 ``$$``），且不跨空行、不碰省略号 ``..``/``...``、不改动注释
+    与 verbatim 体内字面；连续标点单次消费以保证严格幂等。
     """
     if not any(ch in s for ch in "，。；：、,.;:"):
         return s

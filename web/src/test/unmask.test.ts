@@ -28,6 +28,22 @@ describe("unmaskLatex：掩码反查", () => {
         );
     });
 
+    it("DMATH：显示数学环境包 $$ 且保留 data-ph", () => {
+        const el = host(`<p>disp [[DMATH_1]] brk [[DMATH_2]]</p>`);
+        unmaskLatex(el, {
+            "[[DMATH_1]]": "\\begin{equation}y=mx\\end{equation}",
+            "[[DMATH_2]]": "\\[a+b=c\\]",
+        });
+        expect(el.textContent).toBe(
+            "disp $$\\begin{equation}y=mx\\end{equation}$$ brk \\[a+b=c\\]",
+        );
+        const spans = el.querySelectorAll("span[data-ph]");
+        expect([...spans].map((s) => (s as HTMLElement).dataset.ph)).toEqual([
+            "[[DMATH_1]]",
+            "[[DMATH_2]]",
+        ]);
+    });
+
     it("CITE/REF/BIB：剥壳成 [key] / (label)", () => {
         const el = host(`<p>see [[CITE_1]] cf [[REF_2]] entry [[BIB_3]]</p>`);
         unmaskLatex(el, {
