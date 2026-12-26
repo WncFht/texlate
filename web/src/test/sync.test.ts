@@ -8,25 +8,36 @@ import {
 } from "../reader/logic/sync";
 import type { Pos } from "../reader/logic/alignment";
 
-/** 假滚动容器：scrollTop/clientHeight + EventTarget 语义的最小实现 */
+/** 假滚动容器：scrollTop/clientHeight + 按事件类型分派的 EventTarget 最小实现 */
 class FakeEl {
     scrollTop = 0;
     clientHeight = 500;
-    private listeners = new Set<() => void>();
-    addEventListener(_t: string, l: () => void) {
-        this.listeners.add(l);
+    private listeners = new Map<string, Set<(e?: unknown) => void>>();
+    addEventListener(type: string, l: (e?: unknown) => void) {
+        let set = this.listeners.get(type);
+        if (!set) {
+            set = new Set();
+            this.listeners.set(type, set);
+        }
+        set.add(l);
     }
-    removeEventListener(_t: string, l: () => void) {
-        this.listeners.delete(l);
+    removeEventListener(type: string, l: (e?: unknown) => void) {
+        this.listeners.get(type)?.delete(l);
+    }
+    listenerCount(type: string): number {
+        return this.listeners.get(type)?.size ?? 0;
+    }
+    dispatch(type: string, event?: unknown) {
+        for (const l of [...(this.listeners.get(type) ?? [])]) l(event);
     }
     /** 模拟浏览器：写 scrollTop 后派发 scroll 事件（同步派发是测试替身
      *  简化——真实浏览器 scroll 事件异步，flush() 的 25ms 等待掩盖差异） */
     scrollTo(top: number) {
         this.scrollTop = top;
-        for (const l of this.listeners) l();
+        this.dispatch("scroll");
     }
     dispatchScroll() {
-        for (const l of this.listeners) l();
+        this.dispatch("scroll");
     }
 }
 
@@ -173,5 +184,64 @@ describe("SyncEngine", () => {
         A.fel.scrollTo(400);
         await flush();
         expect(B.fel.scrollTop).toBe(0);
+        for (const ev of ["scroll", "wheel", "touchstart", "pointerdown", "keydown"]) {
+            expect(A.fel.listenerCount(ev)).toBe(0);
+            expect(B.fel.listenerCount(ev)).toBe(0);
+        }
+    });
+
+    it("holdAfterJump 挂起反向同步，直到 wheel/touchstart/pointerdown/导航按键触发才恢复", async () => {
+        const A = fakePane("original", [0, 800, 1600]);
+        const B = fakePane("translated", [0, 800, 1600]);
+        const e = new SyncEngine(A, B, identity);
+
+        e.holdAfterJump();
+        // 跳转后的程序/微调滚动不得反向拉回对侧
+        A.fel.scrollTo(500);
+        await flush();
+        expect(B.fel.scrollTop).toBe(0);
+
+        // 非导航按键不解除挂起
+        A.fel.dispatch("keydown", { key: "Escape" });
+        A.fel.scrollTo(600);
+        await flush();
+        expect(B.fel.scrollTop).toBe(0);
+
+        // wheel 立即解除挂起
+        A.fel.dispatch("wheel");
+        A.fel.scrollTo(700);
+        await flush();
+        expect(B.fel.scrollTop).toBe(700);
+
+        // touchstart / pointerdown / 导航键均可解除（双侧容器均生效）
+        e.holdAfterJump();
+        B.fel.dispatch("touchstart");
+        A.fel.scrollTo(900);
+        await flush();
+        expect(B.fel.scrollTop).toBe(900);
+
+        e.holdAfterJump();
+        A.fel.dispatch("pointerdown");
+        A.fel.scrollTo(1000);
+        await flush();
+        expect(B.fel.scrollTop).toBe(1000);
+
+        e.holdAfterJump();
+        B.fel.dispatch("keydown", { key: "PageDown" });
+        A.fel.scrollTo(1100);
+        await flush();
+        expect(B.fel.scrollTop).toBe(1100);
+
+        // releaseJumpHold 显式立即解除（供 [ / ] 翻页或工具栏跳页调用）
+        e.holdAfterJump();
+        A.fel.scrollTo(1200);
+        await flush();
+        expect(B.fel.scrollTop).toBe(1100);
+        e.releaseJumpHold();
+        A.fel.scrollTo(1250);
+        await flush();
+        expect(B.fel.scrollTop).toBe(1250);
+
+        e.dispose();
     });
 });

@@ -7,6 +7,7 @@ import {
     type ProbeModelReport,
     type ReasoningEffort,
 } from "../api/client";
+import Icon from "../components/Icon";
 import { fmt, t } from "../i18n";
 import {
     blankModel,
@@ -187,6 +188,7 @@ export default function ModelTable(props: {
                     </button>
                 </div>
             </Show>
+            <div class="ch-mtable-scroll">
             <table class="ch-mtable">
                 <thead>
                     <tr>
@@ -435,7 +437,7 @@ export default function ModelTable(props: {
                                                 removeModels(new Set([i]))
                                             }
                                         >
-                                            ×
+                                            <Icon name="close" size={14} />
                                         </button>
                                     </td>
                                 </tr>
@@ -444,6 +446,7 @@ export default function ModelTable(props: {
                     </Show>
                 </tbody>
             </table>
+            </div>
         </>
     );
 }

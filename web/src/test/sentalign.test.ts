@@ -842,10 +842,10 @@ describe("SentAlignSession", () => {
             new MouseEvent("click", { bubbles: true, clientX: 1, clientY: 1 }),
         );
         await tick();
-        // u=Second半句起点/24≈0.5 → target 6 → 第二句 [4,8) → 叶1
-        // fraction=112/800=0.14
+        // DP alignBeads：EN 2 句 vs ZH 3 句，第二句 c0.1 对位 1:2 bead [乙句二。, 丙句三。]
+        // 首叶仍为叶 1（fraction=112/800=0.14），句域闪覆盖 2 片叶
         expect(calls).toContain("pdfDest:3@0.14");
-        expect(calls).toContain("pdfFlashEls:1");
+        expect(calls).toContain("pdfFlashEls:2");
         expect(calls).not.toContain("pdfFlashSeq");
         s.destroy();
     });

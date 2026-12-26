@@ -44,7 +44,7 @@ const reduceMotion = (): boolean =>
     matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const WIPE_MAX_LINES = 8;
+const WIPE_MAX_LINES = 16;
 const WIPE_STAGGER_MS = 40;
 const ARC_TOTAL_MS = 1100;
 

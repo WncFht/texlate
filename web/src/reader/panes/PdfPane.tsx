@@ -40,6 +40,9 @@ import { usePdfCards } from "../pdf/pdfCards";
 import { DocInfo, FindBar, PdfSidebar } from "./PdfChrome";
 import { t } from "../../i18n";
 
+const clampViewportFrac = (v?: number): number =>
+    v != null && Number.isFinite(v) ? Math.min(Math.max(v, 0.12), 0.78) : 0.18;
+
 export default function PdfPane(props: PdfPaneProps) {
     let paneEl!: HTMLDivElement;
     let containerEl!: HTMLDivElement;
@@ -162,7 +165,14 @@ export default function PdfPane(props: PdfPaneProps) {
         capture() {
             return capturePos(this);
         },
-        jump(pos) {
+        jump(pos, viewportFrac) {
+            if (viewportFrac != null && Number.isFinite(viewportFrac)) {
+                jumpTo(this, {
+                    ...pos,
+                    viewport: clampViewportFrac(viewportFrac),
+                });
+                return;
+            }
             jumpTo(this, pos);
         },
         scrollTopFor(pos) {
@@ -235,7 +245,7 @@ export default function PdfPane(props: PdfPaneProps) {
         openUsagesFor: cards.openUsagesFor,
         mirrorDest: nav.mirrorDest,
         dests: () => destIndex.destNames,
-        async posDest(pos) {
+        async posDest(pos, viewportFrac) {
             const doc = pdfDoc();
             if (!doc) return null;
             try {
@@ -253,8 +263,9 @@ export default function PdfPane(props: PdfPaneProps) {
                         ? (s?.viewer.container.clientHeight ?? 0) / scale
                         : 0;
                 const y0 = view && view.length >= 4 ? view[1]! : 0;
+                const vf = clampViewportFrac(viewportFrac);
                 const y = Math.min(
-                    y0 + (1 - pos.fraction) * h + 0.18 * visH,
+                    y0 + (1 - pos.fraction) * h + vf * visH,
                     y0 + h,
                 );
                 return [pos.page - 1, { name: "XYZ" }, null, y, null];
@@ -262,6 +273,9 @@ export default function PdfPane(props: PdfPaneProps) {
                 return null;
             }
         },
+        waitForPageTextLayer: (page, timeoutMs) =>
+            session()?.waitForPageTextLayer(page, timeoutMs) ??
+            Promise.resolve(false),
     };
 
     onMount(() => {
@@ -380,6 +394,7 @@ export default function PdfPane(props: PdfPaneProps) {
                       }
                       if (wasHidden) {
                           reapplyFit();
+                          invalidateGeom();
                       } else {
                           fitTimer = window.setTimeout(() => {
                               fitTimer = undefined;

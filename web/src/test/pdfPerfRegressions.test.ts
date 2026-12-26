@@ -854,6 +854,49 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
             fireResize(1024);
             vi.advanceTimersByTime(80);
             expect(scaleWrites).toEqual(["page-width", "page-width", "page-fit"]);
+
+            // 6. posDest 支持可选 viewportFrac 并钳制在 [0.12, 0.78]（缺省 0.18）
+            const handle = readyHandle as unknown as {
+                posDest(pos: { page: number; fraction: number }, vf?: number): Promise<unknown[] | null>;
+                waitForPageTextLayer(page: number, timeoutMs?: number): Promise<boolean>;
+                pages(): { page: number; top: number; height: number }[];
+            };
+            const container = readyHandle!.session!.viewer.container;
+            Object.defineProperty(container, "clientHeight", {
+                configurable: true,
+                get: () => 500,
+            });
+            // page height = 800, fraction = 0.5 → baseY = 400, visH = 500
+            const dDefault = await handle.posDest({ page: 1, fraction: 0.5 });
+            expect(dDefault?.[3]).toBeCloseTo(400 + 0.18 * 500, 5);
+            const dMid = await handle.posDest({ page: 1, fraction: 0.5 }, 0.5);
+            expect(dMid?.[3]).toBeCloseTo(400 + 0.5 * 500, 5);
+            const dLow = await handle.posDest({ page: 1, fraction: 0.5 }, 0.01);
+            expect(dLow?.[3]).toBeCloseTo(400 + 0.12 * 500, 5);
+            const dHigh = await handle.posDest({ page: 1, fraction: 0.5 }, 0.99);
+            expect(dHigh?.[3]).toBeCloseTo(400 + 0.78 * 500, 5);
+
+            // 7. wasHidden 切可见时立即失效几何缓存，后续读取不拿旧 offsetTop
+            const p1Div = document.createElement("div");
+            let p1Top = 10;
+            Object.defineProperty(p1Div, "offsetTop", {
+                configurable: true,
+                get: () => p1Top,
+            });
+            Object.defineProperty(p1Div, "offsetHeight", {
+                configurable: true,
+                get: () => 800,
+            });
+            (
+                readyHandle!.session!.viewer as unknown as {
+                    _pages: { div: HTMLElement }[];
+                }
+            )._pages = [{ div: p1Div }];
+            expect(handle.pages()[0]?.top).toBe(10);
+            fireResize(0);
+            p1Top = 42;
+            fireResize(720);
+            expect(handle.pages()[0]?.top).toBe(42);
         } finally {
             dispose?.();
             vi.useRealTimers();
@@ -866,5 +909,150 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
             }
             globalThis.ResizeObserver = origRO;
         }
+    });
+});
+
+describe("Track 1: pdfSession 隐藏态缩放守卫与 waitForPageTextLayer", () => {
+    it("容器 clientWidth <= 0 时跳过相对适配缩放，但不拦截数值缩放", async () => {
+        mockEventBusState.fakeDoc = {
+            numPages: 2,
+            annotationStorage: null,
+            getOutline: () => Promise.resolve(null),
+            getAttachments: () => Promise.resolve(null),
+            getMetadata: () => Promise.resolve({ info: {} }),
+            getDownloadInfo: () => Promise.resolve({ length: 100 }),
+            getPage: () =>
+                Promise.resolve({
+                    getViewport: () => ({ width: 595, height: 842 }),
+                    render: () => undefined,
+                }),
+            saveDocument: () => Promise.resolve(new Uint8Array()),
+        };
+
+        const container = document.createElement("div");
+        const viewerEl = document.createElement("div");
+        let w = 0;
+        Object.defineProperty(container, "clientWidth", {
+            configurable: true,
+            get: () => w,
+        });
+        document.body.appendChild(container);
+        container.appendChild(viewerEl);
+
+        const session = createPdfSession({
+            url: "/api/hidden.pdf",
+            container,
+            viewerEl,
+            scaleValue: "page-width",
+        });
+        await vi.waitFor(() => expect(session.loaded()).toBe(true));
+
+        const viewer = session.viewer as unknown as {
+            currentScaleValue: string;
+            currentScale: number;
+        };
+        const writes: string[] = [];
+        let sv = viewer.currentScaleValue;
+        Object.defineProperty(viewer, "currentScaleValue", {
+            configurable: true,
+            get: () => sv,
+            set: (v: string) => {
+                sv = v;
+                writes.push(v);
+            },
+        });
+
+        // 隐藏态：pagesinit 与相对缩放均被守卫跳过
+        session.eventBus.dispatch("pagesinit", {});
+        session.setScaleValue("page-width");
+        session.setScaleValue("page-fit");
+        session.setScaleValue("auto");
+        expect(writes).toEqual([]);
+
+        // 数值缩放不受隐藏态拦截
+        session.setScaleValue("1.25");
+        session.setScale(1.5);
+        expect(writes).toEqual(["1.25"]);
+        expect(viewer.currentScale).toBe(1.5);
+
+        // 容器可见后相对缩放恢复生效
+        w = 720;
+        session.setScaleValue("page-width");
+        expect(writes).toEqual(["1.25", "page-width"]);
+
+        session.dispose();
+    });
+
+    it("waitForPageTextLayer：已就绪秒返、订阅 textlayerrendered 在索引后结算、超时与 dispose 均返回 false", async () => {
+        mockEventBusState.fakeDoc = {
+            numPages: 3,
+            annotationStorage: null,
+            getOutline: () => Promise.resolve(null),
+            getAttachments: () => Promise.resolve(null),
+            getMetadata: () => Promise.resolve({ info: {} }),
+            getDownloadInfo: () => Promise.resolve({ length: 100 }),
+            getPage: () =>
+                Promise.resolve({
+                    getViewport: () => ({ width: 595, height: 842 }),
+                    render: () => undefined,
+                }),
+            saveDocument: () => Promise.resolve(new Uint8Array()),
+        };
+
+        const container = document.createElement("div");
+        const viewerEl = document.createElement("div");
+        document.body.appendChild(container);
+        container.appendChild(viewerEl);
+
+        const session = createPdfSession({
+            url: "/api/wait.pdf",
+            container,
+            viewerEl,
+        });
+        await vi.waitFor(() => expect(session.loaded()).toBe(true));
+
+        // 1. 即使 textlayerrendered 前 DOM 已出现中间态 .textLayer span，waitForPageTextLayer 也不得提前结算
+        const p2Div = document.createElement("div");
+        const tl = document.createElement("div");
+        tl.className = "textLayer";
+        const sp = document.createElement("span");
+        sp.className = "markedContent";
+        sp.id = `p2_mc${MCID_BASE + 12}`;
+        tl.appendChild(sp);
+        p2Div.appendChild(tl);
+        container.appendChild(p2Div);
+        (
+            session.viewer as unknown as {
+                _pages: Array<{ div: HTMLElement } | undefined>;
+            }
+        )._pages = [undefined, { div: p2Div }];
+
+        let resolvedBeforeEvent = false;
+        const waitP2 = session.waitForPageTextLayer(2, 500).then((ok) => {
+            resolvedBeforeEvent = true;
+            return ok;
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(resolvedBeforeEvent).toBe(false);
+        expect(session.seqEls(12)).toEqual([]);
+
+        session.eventBus.dispatch("textlayerrendered", {
+            pageNumber: 2,
+            source: { div: p2Div },
+        });
+        expect(await waitP2).toBe(true);
+        expect(session.seqEls(12)).toEqual([sp]);
+
+        // 2. 已就绪页立即返回 true
+        expect(await session.waitForPageTextLayer(2, 10)).toBe(true);
+
+        // 3. 超时返回 false
+        expect(await session.waitForPageTextLayer(3, 15)).toBe(false);
+
+        // 4. dispose 立即以 false 结算所有挂起等待
+        const waitP3 = session.waitForPageTextLayer(3, 5000);
+        session.dispose();
+        expect(await waitP3).toBe(false);
     });
 });

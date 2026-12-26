@@ -9,6 +9,11 @@
         appearance: base-select;
     }
 
+    select.tx-select {
+        align-items: center;
+        gap: 4px;
+    }
+
     /* 弹层面板：与 .tb-menu/.kbd-help 同套 token（panel + 强线 + 圆角 + pop 阴影）。
      * min-inline-size 保证至少与闭合控件同宽（anchor-size 参照锚点自身）；
      * flip-* 回退覆盖上下/左右溢出（避开 Firefox 尚未支持的 position-try-order） */

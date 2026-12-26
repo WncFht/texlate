@@ -197,6 +197,134 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
         expect(labels).toContain(t.reader.zoom);
         expect(menu.querySelectorAll("a svg.tx-icon, button svg.tx-icon").length).toBeGreaterThanOrEqual(4);
     });
+
+    it("stats 胶囊包裹 .tb-stats-text、桌面下载项包裹 span、guide 模式隐藏翻页与缩放、numPages=0 不写非法 max", () => {
+        const [mode, setMode] = createSignal<"split" | "guide">("split");
+        const [numPages, setNumPages] = createSignal(0);
+
+        dispose = render(
+            () => (
+                <Toolbar
+                    title="Paper"
+                    mode={mode()}
+                    syncing={true}
+                    zoom="100%"
+                    page={1}
+                    numPages={numPages()}
+                    downloads={[
+                        {
+                            kind: "dual.pdf",
+                            label: "双语 PDF",
+                            url: "/dl/dual.pdf",
+                        },
+                    ]}
+                    statsPill="368.7k tok · 61%"
+                    onStats={() => {}}
+                    onMode={() => {}}
+                    onSync={() => {}}
+                    onZoom={() => {}}
+                    onGotoPage={() => {}}
+                    onSwap={() => {}}
+                    onRetry={() => {}}
+                    onCancel={() => {}}
+                />
+            ),
+            document.body,
+        );
+
+        const statsText = document.querySelector<HTMLSpanElement>(
+            ".tb-stats > .tb-stats-text",
+        );
+        expect(statsText?.textContent?.trim()).toBe("368.7k tok · 61%");
+
+        // numPages === 0 时不写非法 max="0"（min=1）
+        const pageInput = document.querySelector<HTMLInputElement>(
+            ".tb-page input[type='number']",
+        )!;
+        expect(pageInput.hasAttribute("max")).toBe(false);
+        setNumPages(12);
+        expect(pageInput.getAttribute("max")).toBe("12");
+
+        // 桌面下载菜单链接文字包裹在 <span> 内，确保 ellipsis 生效
+        const dlBtn = document.querySelector<HTMLButtonElement>(
+            `button[aria-label="${t.reader.download}"]`,
+        )!;
+        dlBtn.click();
+        const dlSpan = document.querySelector(".tb-menu a > span");
+        expect(dlSpan?.textContent?.trim()).toBe("双语 PDF");
+
+        // guide 模式隐藏翻页与缩放控件（含 ⋯ 窄屏菜单内缩放项）
+        setMode("guide");
+        expect(document.querySelector(".tb-page")).toBeNull();
+        expect(
+            document.querySelector(`select[aria-label="${t.reader.zoom}"]`),
+        ).toBeNull();
+        const moreBtn = document.querySelector<HTMLButtonElement>(
+            `button[aria-label="${t.reader.more}"]`,
+        )!;
+        moreBtn.click();
+        expect(
+            document.querySelector(
+                `.tb-more-wrap select[aria-label="${t.reader.zoom}"]`,
+            ),
+        ).toBeNull();
+    });
+
+    it("guide 模式无 onStats/onShare 时无孤立 .tb-sep 或重复 .tb-menu-sep", () => {
+        const [downloads, setDownloads] = createSignal<
+            { kind: "dual.pdf"; label: string; url: string }[]
+        >([]);
+        const [withStats, setWithStats] = createSignal(false);
+
+        dispose = render(
+            () => (
+                <Toolbar
+                    title="Paper"
+                    mode="guide"
+                    syncing={true}
+                    zoom="100%"
+                    page={1}
+                    numPages={10}
+                    downloads={downloads()}
+                    onStats={withStats() ? () => {} : undefined}
+                    onMode={() => {}}
+                    onSync={() => {}}
+                    onZoom={() => {}}
+                    onGotoPage={() => {}}
+                    onSwap={() => {}}
+                    onRetry={() => {}}
+                    onCancel={() => {}}
+                />
+            ),
+            document.body,
+        );
+
+        // 无 onStats、无 onShare、无 downloads：桌面无 .tb-sep，窄屏折叠段无 .tb-menu-sep
+        expect(document.querySelectorAll(".reader-toolbar .tb-sep")).toHaveLength(0);
+        const moreBtn = document.querySelector<HTMLButtonElement>(
+            `button[aria-label="${t.reader.more}"]`,
+        )!;
+        moreBtn.click();
+        expect(
+            document.querySelectorAll(".tb-menu-narrow .tb-menu-sep"),
+        ).toHaveLength(0);
+
+        // 有 downloads 但仍无 onStats/onShare：桌面仍无 .tb-sep，窄屏仅 1 条分隔线（不双画）
+        setDownloads([
+            { kind: "dual.pdf", label: "双语 PDF", url: "/dl/dual.pdf" },
+        ]);
+        expect(document.querySelectorAll(".reader-toolbar .tb-sep")).toHaveLength(0);
+        expect(
+            document.querySelectorAll(".tb-menu-narrow .tb-menu-sep"),
+        ).toHaveLength(1);
+
+        // 开启 onStats：桌面恢复 1 条 .tb-sep，窄屏顶部与下载前各 1 条分隔线
+        setWithStats(true);
+        expect(document.querySelectorAll(".reader-toolbar .tb-sep")).toHaveLength(1);
+        expect(
+            document.querySelectorAll(".tb-menu-narrow .tb-menu-sep"),
+        ).toHaveLength(2);
+    });
 });
 
 describe("Track 1A: HelpOverlay", () => {
@@ -211,6 +339,8 @@ describe("Track 1A: HelpOverlay", () => {
             ".kbd-help .pop-close",
         );
         expect(closeBtn).not.toBeNull();
+        expect(closeBtn!.querySelector("svg.tx-icon")).not.toBeNull();
+        expect(closeBtn!.textContent?.trim()).toBe("");
         closeBtn!.click();
         expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -417,6 +547,13 @@ describe("Track 1A: RefsPanel 遮罩关闭与搜索过滤", () => {
         search!.dispatchEvent(new Event("input", { bubbles: true }));
         expect(document.querySelectorAll(".refs-row")).toHaveLength(0);
         expect(document.querySelector(".refs-empty")).not.toBeNull();
+
+        const refsClose = document.querySelector<HTMLButtonElement>(
+            ".refs-panel-head .pop-close",
+        );
+        expect(refsClose).not.toBeNull();
+        expect(refsClose!.querySelector("svg.tx-icon")).not.toBeNull();
+        expect(refsClose!.textContent?.trim()).toBe("");
 
         document
             .querySelector<HTMLElement>(".refs-backdrop")!

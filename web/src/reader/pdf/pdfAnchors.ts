@@ -36,11 +36,12 @@ export interface PaneHandle extends PaneLike {
     setScaleValue(v: string): void;
     setScale(v: number): void;
     capture(): Pos;
-    jump(pos: Pos): void;
+    jump(pos: Pos, viewportFrac?: number): void;
     scrollTopFor(pos: Pos): number | null;
     openFind(query?: string): void;
     mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
-    posDest?(pos: Pos): Promise<unknown[] | null>;
+    posDest?(pos: Pos, viewportFrac?: number): Promise<unknown[] | null>;
+    waitForPageTextLayer?(page: number, timeoutMs?: number): Promise<boolean>;
     dests?(): ReadonlySet<string>;
     escOpen?(layer: string): boolean;
     escClose?(layer: string): void;
@@ -104,6 +105,7 @@ export interface PdfPaneProps {
 // ================================================================ DOM 纯工具
 
 export const leafEls = (el: HTMLElement): HTMLElement[] => {
+    if (el.tagName === "BR") return [];
     const kids = el.children;
     if (!kids.length) return [el];
     const out: HTMLElement[] = [];

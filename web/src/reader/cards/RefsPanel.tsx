@@ -22,6 +22,7 @@ import {
     type RefItem,
 } from "../cite/citeTranslate";
 import type { BibEntry, RefMeta } from "../cite/citations";
+import Icon from "../../components/Icon";
 import Link from "../../components/Link";
 import {
     RefTaskChip,
@@ -208,11 +209,12 @@ export default function RefsPanel(props: Props) {
                 </button>
                 <button
                     type="button"
-                    class="tb-btn"
+                    class="pop-close"
                     aria-label={t.citeTran.close}
+                    title={t.citeTran.close}
                     onClick={() => props.onClose()}
                 >
-                    ×
+                    <Icon name="close" size={14} />
                 </button>
             </div>
 

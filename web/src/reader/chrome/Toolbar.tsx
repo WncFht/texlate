@@ -152,6 +152,10 @@ export default function Toolbar(props: Props) {
     };
 
     const showRefs = () => Boolean(props.onRefs && (props.refsTotal ?? 0) > 0);
+    const hasNarrowControls = () =>
+        props.mode !== "guide" ||
+        Boolean(props.onStats) ||
+        Boolean(props.onShare);
     const closeMore = () => setMoreOpen(false);
 
     const renderThemeSelect = (inMenu: boolean) => (
@@ -300,54 +304,56 @@ export default function Toolbar(props: Props) {
                     </button>
                 </Show>
 
-                <span class="tb-page">
-                    <button
-                        type="button"
-                        class="tb-btn tb-page-btn"
-                        disabled={props.page <= 1}
-                        title={t.reader.prevPage}
-                        aria-label={t.reader.prevPage}
-                        onClick={() => stepPage(-1)}
-                    >
-                        <Icon name="chevronLeft" size={14} />
-                    </button>
-                    <input
-                        type="number"
-                        min={1}
-                        max={props.numPages}
-                        value={draft()}
-                        onInput={(e) => setDraft(e.currentTarget.value)}
-                        onFocus={() => setEditing(true)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                <Show when={props.mode !== "guide"}>
+                    <span class="tb-page">
+                        <button
+                            type="button"
+                            class="tb-btn tb-page-btn"
+                            disabled={props.page <= 1}
+                            title={t.reader.prevPage}
+                            aria-label={t.reader.prevPage}
+                            onClick={() => stepPage(-1)}
+                        >
+                            <Icon name="chevronLeft" size={14} />
+                        </button>
+                        <input
+                            type="number"
+                            min={1}
+                            max={props.numPages > 0 ? props.numPages : undefined}
+                            value={draft()}
+                            onInput={(e) => setDraft(e.currentTarget.value)}
+                            onFocus={() => setEditing(true)}
+                            onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                    commitPage();
+                                    e.currentTarget.blur();
+                                } else if (e.key === "Escape") {
+                                    setDraft(String(props.page));
+                                    e.currentTarget.blur();
+                                }
+                            }}
+                            onBlur={() => {
                                 commitPage();
-                                e.currentTarget.blur();
-                            } else if (e.key === "Escape") {
-                                setDraft(String(props.page));
-                                e.currentTarget.blur();
-                            }
-                        }}
-                        onBlur={() => {
-                            commitPage();
-                            setEditing(false);
-                        }}
-                        aria-label={props.pageUnit ?? t.reader.page}
-                    />
-                    <span class="tb-page-total">/ {props.numPages || "—"}</span>
-                    <button
-                        type="button"
-                        class="tb-btn tb-page-btn"
-                        disabled={!props.numPages || props.page >= props.numPages}
-                        title={t.reader.nextPage}
-                        aria-label={t.reader.nextPage}
-                        onClick={() => stepPage(1)}
-                    >
-                        <Icon name="chevronRight" size={14} />
-                    </button>
-                </span>
+                                setEditing(false);
+                            }}
+                            aria-label={props.pageUnit ?? t.reader.page}
+                        />
+                        <span class="tb-page-total">/ {props.numPages || "—"}</span>
+                        <button
+                            type="button"
+                            class="tb-btn tb-page-btn"
+                            disabled={!props.numPages || props.page >= props.numPages}
+                            title={t.reader.nextPage}
+                            aria-label={t.reader.nextPage}
+                            onClick={() => stepPage(1)}
+                        >
+                            <Icon name="chevronRight" size={14} />
+                        </button>
+                    </span>
 
-                <span class="tb-sep tb-opt" aria-hidden="true" />
-                {renderZoomSelect(false)}
+                    <span class="tb-sep tb-opt" aria-hidden="true" />
+                    {renderZoomSelect(false)}
+                </Show>
 
                 <Show when={props.onStats}>
                     <button
@@ -360,11 +366,15 @@ export default function Toolbar(props: Props) {
                         title={t.reader.statsBtn}
                         onClick={() => props.onStats?.()}
                     >
-                        {props.statsPill || t.reader.statsBtn}
+                        <span class="tb-stats-text">
+                            {props.statsPill || t.reader.statsBtn}
+                        </span>
                     </button>
                 </Show>
 
-                <span class="tb-sep tb-opt" aria-hidden="true" />
+                <Show when={props.mode !== "guide" || Boolean(props.onStats)}>
+                    <span class="tb-sep tb-opt" aria-hidden="true" />
+                </Show>
 
                 <Show when={props.onShare}>
                     <button
@@ -425,7 +435,7 @@ export default function Toolbar(props: Props) {
                                             )
                                         }
                                     >
-                                        {d.label}
+                                        <span>{d.label}</span>
                                     </a>
                                 )}
                             </For>
@@ -537,7 +547,14 @@ export default function Toolbar(props: Props) {
                             </button>
 
                             <div class="tb-menu-narrow">
-                                <div class="tb-menu-sep" />
+                                <Show
+                                    when={
+                                        hasNarrowControls() ||
+                                        props.downloads.length > 0
+                                    }
+                                >
+                                    <div class="tb-menu-sep" />
+                                </Show>
                                 <Show when={props.mode === "split"}>
                                     <For each={splitControls()}>
                                         {(c) => (
@@ -557,12 +574,14 @@ export default function Toolbar(props: Props) {
                                         )}
                                     </For>
                                 </Show>
-                                <label class="tb-menu-row">
-                                    <span class="tb-menu-label">
-                                        {t.reader.zoom}
-                                    </span>
-                                    {renderZoomSelect(true)}
-                                </label>
+                                <Show when={props.mode !== "guide"}>
+                                    <label class="tb-menu-row">
+                                        <span class="tb-menu-label">
+                                            {t.reader.zoom}
+                                        </span>
+                                        {renderZoomSelect(true)}
+                                    </label>
+                                </Show>
                                 <Show when={props.onStats}>
                                     <button
                                         type="button"
@@ -592,7 +611,9 @@ export default function Toolbar(props: Props) {
                                     </button>
                                 </Show>
                                 <Show when={props.downloads.length > 0}>
-                                    <div class="tb-menu-sep" />
+                                    <Show when={hasNarrowControls()}>
+                                        <div class="tb-menu-sep" />
+                                    </Show>
                                     <For each={props.downloads}>
                                         {(d) => (
                                             <a

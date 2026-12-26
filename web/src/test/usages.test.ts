@@ -208,7 +208,7 @@ describe("句界护栏", () => {
         expect(sentenceAround(p, stray)).toBeNull();
     });
     it("掩码路：depth/转义/缩写/SL-PL 边界", () => {
-        // depth>0 的 "." 不切；尾词 ≤3 字母按缩写豁免（batch.abbrev_cut）
+        // depth>0 的 "." 不切；学术缩写豁免，普通短词不再误吞
         expect(maskedSentenceStarts("Done. Two {in.depth x. y} end.")).toEqual([
             0, 6,
         ]);
@@ -216,8 +216,9 @@ describe("句界护栏", () => {
         expect(maskedSentenceStarts(esc)).toEqual([0, 11]);
         expect(maskedSentenceStarts("Fig. 2 works. Next.")).toEqual([0, 14]);
         expect(maskedSentenceStarts("Done.[[SL]]Next.")).toEqual([0, 11]);
-        // 短词被 abbreviation 豁免——欠切不毁句
-        expect(maskedSentenceStarts("A ok. B.")).toEqual([0]);
+        // 学术缩写豁免；普通短词 "x." 正常切句
+        expect(maskedSentenceStarts("Dr. B.")).toEqual([0]);
+        expect(maskedSentenceStarts("A e.g. x. B.")).toEqual([0, 10]);
     });
     it("maskedSentenceAt：token 位所在句 unmask + 硬界", () => {
         const en = "First [[CITE_1]] here. Second one.";

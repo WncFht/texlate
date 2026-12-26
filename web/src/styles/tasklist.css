@@ -510,6 +510,21 @@
     background: var(--ink-3);
 }
 
+@media (max-width: 640px) {
+    .task-chips {
+        flex-wrap: wrap;
+    }
+
+    /* 窄屏下「清理 ▾」贴右排布，菜单保持右对齐向左展开避免探出两侧视口 */
+    .task-maint {
+        margin-left: auto;
+    }
+
+    .task-maint .retry-menu {
+        max-width: calc(100vw - 32px);
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .task-wrap,
     .task-row,

@@ -137,6 +137,7 @@ describe("EscStack single-collapse", () => {
             "info",
             "help",
             "sel",
+            "sent",
         ]);
     });
 });

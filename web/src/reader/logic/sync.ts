@@ -163,7 +163,7 @@ export function bindChunkGeom(
 export interface ChunkPaneHandle extends PaneLike {
     gotoPage?(n: number): void;
     capture(): Pos;
-    jump(pos: Pos): void;
+    jump(pos: Pos, viewportFrac?: number): void;
     scrollTopFor(pos: Pos): number | null;
     setFontSize?(px: number): void;
     gotoAnchor?(id: string): { pre: Pos; post: Pos } | null;
@@ -189,7 +189,14 @@ export function makeChunkPaneHandle(opts: {
         gotoPage(n) {
             jumpTo(this, { page: n, fraction: 0, viewport: 0 });
         },
-        jump(pos) {
+        jump(pos, viewportFrac) {
+            if (viewportFrac != null && Number.isFinite(viewportFrac)) {
+                jumpTo(this, {
+                    ...pos,
+                    viewport: Math.min(Math.max(viewportFrac, 0.12), 0.78),
+                });
+                return;
+            }
             jumpTo(this, pos);
         },
         scrollTopFor(pos) {
@@ -206,9 +213,24 @@ interface IgnoreRec {
     until: number;
 }
 
+/** 键盘滚动意图按键集合（触发时解除跳后静音锁） */
+const NAV_SCROLL_KEYS = new Set([
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "PageUp",
+    "PageDown",
+    "Home",
+    "End",
+    " ",
+    "Spacebar",
+]);
+
 export class SyncEngine {
     syncing = true;
     private dead = false;
+    private jumpHeld = false;
     private scheduled = false;
     private pendingSrc: PaneLike | null = null;
     private ignoreTop = new WeakMap<HTMLElement, IgnoreRec>();
@@ -220,12 +242,43 @@ export class SyncEngine {
         private map: PosMap,
         private navHoldUntil?: () => number,
     ) {
+        const onUserIntent = () => {
+            this.jumpHeld = false;
+        };
+        const onKeyDown = (e: Event) => {
+            const key = (e as KeyboardEvent | undefined)?.key;
+            if (typeof key === "string" && NAV_SCROLL_KEYS.has(key)) {
+                this.jumpHeld = false;
+            }
+        };
         for (const p of [A, B]) {
             const listener = () => this.onScroll(p);
             p.el.addEventListener("scroll", listener, { passive: true });
-            this.disposers.push(() =>
-                p.el.removeEventListener("scroll", listener),
-            );
+            for (const ev of ["wheel", "touchstart", "pointerdown"] as const) {
+                p.el.addEventListener(ev, onUserIntent, {
+                    passive: true,
+                    capture: true,
+                });
+            }
+            p.el.addEventListener("keydown", onKeyDown, {
+                passive: true,
+                capture: true,
+            });
+            this.disposers.push(() => {
+                p.el.removeEventListener("scroll", listener);
+                for (const ev of [
+                    "wheel",
+                    "touchstart",
+                    "pointerdown",
+                ] as const) {
+                    p.el.removeEventListener(ev, onUserIntent, {
+                        capture: true,
+                    });
+                }
+                p.el.removeEventListener("keydown", onKeyDown, {
+                    capture: true,
+                });
+            });
         }
     }
 
@@ -237,6 +290,16 @@ export class SyncEngine {
 
     get navMuted(): boolean {
         return (this.navHoldUntil?.() ?? 0) > performance.now();
+    }
+
+    /** 句级/锚点跳转后挂起反向同步，直到用户主动滚动/滚轮/触控/按键才解除 */
+    holdAfterJump() {
+        this.jumpHeld = true;
+    }
+
+    /** 显式解除跳后挂起锁（如 [ / ] 翻页或工具栏跳页时立即恢复双向同步） */
+    releaseJumpHold() {
+        this.jumpHeld = false;
     }
 
     private armIgnore(el: HTMLElement) {
@@ -256,6 +319,7 @@ export class SyncEngine {
 
     /** 立即把 dst 对齐到 src 当前位置（开同步、模式切换、初次挂载后用） */
     alignNow(src: PaneLike) {
+        this.jumpHeld = false;
         const dst = src === this.A ? this.B : this.A;
         const target = this.map(capturePos(src), src.side);
         jumpTo(dst, target);
@@ -263,7 +327,7 @@ export class SyncEngine {
     }
 
     private onScroll(src: PaneLike) {
-        if (!this.syncing || this.navMuted) return;
+        if (!this.syncing || this.navMuted || this.jumpHeld) return;
         const it = this.ignoreTop.get(src.el);
         if (it !== undefined) {
             this.ignoreTop.delete(src.el);
@@ -280,7 +344,14 @@ export class SyncEngine {
             this.scheduled = false;
             const s = this.pendingSrc;
             this.pendingSrc = null;
-            if (!s || this.dead || !this.syncing || this.navMuted) return;
+            if (
+                !s ||
+                this.dead ||
+                !this.syncing ||
+                this.navMuted ||
+                this.jumpHeld
+            )
+                return;
             const pos = capturePos(s);
             const dst = s === this.A ? this.B : this.A;
             const target = this.map(pos, s.side);

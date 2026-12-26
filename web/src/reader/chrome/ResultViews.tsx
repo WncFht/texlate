@@ -3,6 +3,7 @@
 
 import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
 import type { SharePackResponse, TaskSnapshot } from "../../api/client";
+import Icon from "../../components/Icon";
 import {
     fmtInt,
     fmtThroughput,
@@ -616,7 +617,7 @@ export function HelpOverlay(props: {
                         title={t.pane.close}
                         onClick={() => props.onClose()}
                     >
-                        ×
+                        <Icon name="close" size={14} />
                     </button>
                 </div>
                 <dl class="kbd-help-list">

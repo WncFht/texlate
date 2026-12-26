@@ -236,7 +236,7 @@
     border-color: var(--cinnabar);
 }
 
-@media (max-width: 560px) {
+@media (max-width: 680px) {
     .tp-grid-legend {
         position: static;
         margin-bottom: 6px;

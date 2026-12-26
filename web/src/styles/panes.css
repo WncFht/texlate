@@ -245,6 +245,7 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
+    max-width: calc(100% - 24px);
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
@@ -257,10 +258,12 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
 }
 
 .fb-input {
-    width: 170px;
+    flex: 1 1 110px;
+    min-width: 80px;
     padding: 5px 8px;
     font-size: 13px;
     border: 1px solid var(--line-strong);
@@ -281,6 +284,7 @@
 }
 
 .fb-btn {
+    flex: none;
     width: 24px;
     height: 24px;
     display: grid;

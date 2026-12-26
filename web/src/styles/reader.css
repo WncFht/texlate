@@ -119,16 +119,6 @@
 }
 
 /* 统计与诊断弹层（顶栏触发，宽于分享弹层以容纳 stat-strip + by_stage 表格） */
-.tb-stats {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    max-width: 155px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .stats-pop {
     position: absolute;
     top: 100%;
@@ -154,12 +144,26 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+}
+
+.stats-pop-head > strong {
+    flex: none;
+}
+
+.stats-pop-head > .pop-close {
+    flex: none;
+    align-self: flex-start;
 }
 
 .stats-pop-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+    margin-left: auto;
     gap: 8px;
     font-size: 12px;
 }
@@ -167,6 +171,11 @@
 .stats-pop-model {
     font-family: var(--font-mono);
     font-size: 11px;
+    max-width: 180px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .stats-pop .stat-strip {
@@ -234,6 +243,23 @@
     position: relative;
 }
 
+/* 放在 .reader-toolbar .tb-btn 之后并以同等权重声明，确保 11px 字号与宽度上限不被覆盖 */
+.reader-toolbar .tb-stats {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    max-width: 170px;
+    min-width: 0;
+}
+
+.tb-stats-text {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .tb-dot {
     position: absolute;
     top: 4px;
@@ -283,7 +309,8 @@
 .reader-toolbar .tb-select {
     height: 28px;
     line-height: 26px;
-    padding: 0 6px;
+    gap: 4px;
+    padding: 0 8px;
     font-size: 12px;
     border: 1px solid transparent;
     border-radius: 6px;
@@ -392,7 +419,6 @@
     border-radius: 5px;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .tb-menu a > span:not(.nav-badge),
@@ -400,11 +426,6 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.tb-menu a:not(:has(> *)),
-.tb-menu button:not(:has(> *)) {
-    display: block;
 }
 
 .tb-menu a .tx-icon,
@@ -611,8 +632,8 @@
 }
 
 @media (max-width: 1399px) {
-    .tb-stats {
-        max-width: 124px;
+    .reader-toolbar .tb-stats {
+        max-width: 140px;
     }
 }
 

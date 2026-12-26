@@ -44,7 +44,7 @@ export function cardPlacement(
     } else {
         top = Math.min(top, vh - cardH - 8);
     }
-    return { left, top, flipped, width };
+    return { left, top: Math.max(8, top), flipped, width };
 }
 
 /** 夹取矩形进当前视口（长 figure/超屏锚防 0 可见像素） */
@@ -88,24 +88,39 @@ export function PopoverCard(props: PopoverCardProps) {
 
     createEffect(() => {
         const rect = props.rect;
-        const width = cardW();
+        // 显式追踪 props.width（cardW），宽度变更时重跑 effect 刷新位置
+        void cardW();
         let cancelled = false;
-        queueMicrotask(() => {
+        const reposition = () => {
             if (cancelled || !el) return;
             const p = cardPlacement(
                 rect,
                 el.offsetHeight,
                 window.innerWidth,
                 window.innerHeight,
-                width,
+                cardW(),
                 CARD_GAP,
             );
             el.style.top = `${p.top}px`;
             el.style.left = `${p.left}px`;
             el.dataset.placement = p.flipped ? "top" : "bottom";
+        };
+        // 异步内容（如远端引用元信息）撑高弹层时重新钳位，避免裁出视口下沿；
+        // <Portal> 内 ref 在其内部 effect 赋值，须放进微任务确保 el 已就绪再挂载观察者
+        let ro: ResizeObserver | undefined;
+        const observe = () => {
+            if (cancelled || !el || ro || typeof ResizeObserver !== "function")
+                return;
+            ro = new ResizeObserver(reposition);
+            ro.observe(el);
+        };
+        queueMicrotask(() => {
+            reposition();
+            observe();
         });
         onCleanup(() => {
             cancelled = true;
+            ro?.disconnect();
         });
     });
 

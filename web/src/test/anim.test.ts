@@ -76,22 +76,12 @@ describe("anim 句对位动效层", () => {
         );
     });
 
-    it("land 行数封顶 8——九行落句只擦前八", () => {
+    it("land 行数封顶 16——十八行落句只擦前十六", () => {
         const els = [
-            elWithRects([
-                rect(0),
-                rect(10),
-                rect(20),
-                rect(30),
-                rect(40),
-                rect(50),
-                rect(60),
-                rect(70),
-                rect(80),
-            ]),
+            elWithRects(Array.from({ length: 18 }, (_, i) => rect(i * 10))),
         ];
         land({ x: 1, y: 1 }, els);
-        expect(document.querySelectorAll(".sa-wipe")).toHaveLength(8);
+        expect(document.querySelectorAll(".sa-wipe")).toHaveLength(16);
     });
 
     it("land 单轨——在飞连线/擦入被新 land 当场清算", () => {

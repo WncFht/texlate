@@ -276,8 +276,13 @@
     padding: 0;
 }
 
-/* 窄屏：卡内动作组只留主按钮 */
+/* 窄屏：搜索框独占一行，卡内动作组只留主按钮 */
 @media (max-width: 640px) {
+    .disc-search {
+        margin-left: 0;
+        width: 100%;
+    }
+
     .ax-card-foot .ax-link {
         display: none;
     }

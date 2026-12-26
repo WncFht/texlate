@@ -82,9 +82,14 @@ export function createNavController(store: ReaderStore) {
         return pd;
     };
 
+    const holdAfterJump = () => {
+        engine?.holdAfterJump();
+    };
+
     const onNavBegin = () => {
         navHolds++;
         muteUntilAt = performance.now() + 600;
+        engine?.holdAfterJump();
         window.setTimeout(() => {
             navHolds = Math.max(0, navHolds - 1);
         }, 600);
@@ -395,6 +400,7 @@ export function createNavController(store: ReaderStore) {
     };
 
     const gotoPage = (n: number) => {
+        engine?.releaseJumpHold();
         store.handles()[store.active()]?.gotoPage?.(n);
     };
 
@@ -443,9 +449,16 @@ export function createNavController(store: ReaderStore) {
         }
     };
 
-    const planModeChange = (next: Mode) => {
+    const planModeChange = (
+        next: Mode,
+        opts?: { skipAutoJump?: boolean },
+    ) => {
         if (next === store.mode()) return;
         closeHiddenOverlays(next);
+        if (modeJumpRaf) {
+            window.cancelAnimationFrame(modeJumpRaf);
+            modeJumpRaf = 0;
+        }
         if (next === "guide") {
             if (!store.task()?.arxiv_id) return;
             const src =
@@ -464,33 +477,50 @@ export function createNavController(store: ReaderStore) {
         }
         const ticket = store.mode() === "guide" ? guideReturn : null;
         guideReturn = null;
-        const src = ticket
-            ? null
-            : (store.handles()[store.active()] ??
-              store.handles().original ??
-              store.handles().translated);
-        const from = ticket?.from ?? src?.side;
-        const pos = ticket?.pos ?? (src ? capturePos(src) : null);
-        if (from && pos) {
-            const target: DocId = next === "split" ? other(from) : next;
-            const dst = store.handles()[target];
-            if (dst) {
-                const to = from === target ? pos : store.mapper()(pos, from);
-                if (modeJumpRaf) window.cancelAnimationFrame(modeJumpRaf);
-                modeJumpRaf = requestAnimationFrame(() => {
-                    modeJumpRaf = 0;
-                    if (store.handles()[target] !== dst) return;
-                    try {
-                        dst.jump(to);
-                    } catch {
-                        /* 窗格已卸载，跳过迟到跳转 */
+        if (opts?.skipAutoJump) {
+            pendingJump = null;
+        } else {
+            const src = ticket
+                ? null
+                : (store.handles()[store.active()] ??
+                  store.handles().original ??
+                  store.handles().translated);
+            const from = ticket?.from ?? src?.side;
+            const pos = ticket?.pos ?? (src ? capturePos(src) : null);
+            if (from && pos) {
+                const target: DocId = next === "split" ? other(from) : next;
+                const dst = store.handles()[target];
+                if (dst) {
+                    const to =
+                        from === target ? pos : store.mapper()(pos, from);
+                    const wasHidden = !store.paneVisible(target);
+                    const runJump = () => {
+                        modeJumpRaf = 0;
+                        if (store.handles()[target] !== dst) return;
+                        try {
+                            onNavBegin();
+                            dst.jump(to);
+                            engine?.holdAfterJump();
+                        } catch {
+                            /* 窗格已卸载，跳过迟到跳转 */
+                        }
+                    };
+                    if (wasHidden) {
+                        // 等待双帧 rAF：让 PdfPane 的 ResizeObserver 先完成 wasHidden -> reapplyFit + invalidateGeom
+                        modeJumpRaf = requestAnimationFrame(() => {
+                            modeJumpRaf = requestAnimationFrame(runJump);
+                        });
+                    } else {
+                        modeJumpRaf = requestAnimationFrame(runJump);
                     }
-                });
-            } else {
-                pendingJump = { from, pos };
+                } else {
+                    pendingJump = { from, pos };
+                }
             }
         }
+        onNavBegin();
         store.setMode(next);
+        if (next === "split") engine?.holdAfterJump();
         if (next !== "split") store.setActive(next as DocId);
         persistPosition();
     };
@@ -558,6 +588,7 @@ export function createNavController(store: ReaderStore) {
         nextNavPair,
         consumePendingJump,
         consumePendingMirror,
+        holdAfterJump,
         onNavBegin,
         samePos,
         mirrorTo,

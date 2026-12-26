@@ -1,6 +1,6 @@
 // keymap + EscStack —— 阅读器唯一键盘分发器与统一 Esc 层栈。
 // 合并原 chrome/keymap.ts + sel/escstack.ts，删除死键 t / sel:xlat。
-// 所有浮层（editor > cite > find > menu > info > help > sel）经此单一 EscStack
+// 所有浮层（editor > cite > find > menu > info > help > sel > sent）经此单一 EscStack
 // 逐层塌陷，不再在卡片/面板/DocInfo/ContextMenu 里各自挂零散 Escape 监听。
 
 import { collapseSelection, hasLiveSelection } from "./hitContext";
@@ -15,6 +15,7 @@ export const ESC_ORDER = [
     "info",
     "help",
     "sel",
+    "sent",
 ] as const;
 export type EscLayer = (typeof ESC_ORDER)[number];
 

@@ -10,6 +10,7 @@ import type {
 } from "../api/client";
 import { apiErrText } from "../api/client";
 import Dialog, { ConfirmDialog } from "../components/Dialog";
+import Icon from "../components/Icon";
 import Segmented from "../components/Segmented";
 import { colonJoin, fmt, t } from "../i18n";
 import { API_DIALECTS, segOptsWithCurrent } from "../options";
@@ -340,10 +341,11 @@ export default function ChannelDrawer(props: {
                                     type="button"
                                     class="ch-x"
                                     aria-label={ep().close}
+                                    title={ep().close}
                                     disabled={props.busy || fetchSt() !== null}
                                     onClick={handleClose}
                                 >
-                                    ×
+                                    <Icon name="close" size={14} />
                                 </button>
                             </header>
                             <div class="ch-drawer-body">

@@ -212,6 +212,8 @@
 .ch-head {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
     gap: 8px;
 }
 
@@ -379,17 +381,29 @@
 }
 
 .ch-x {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
     border: none;
+    border-radius: 5px;
     background: none;
-    font-size: 20px;
     line-height: 1;
     color: var(--ink-3);
     cursor: pointer;
-    padding: 4px 8px;
+    padding: 0;
 }
 
-.ch-x:hover {
+.ch-x:hover:not(:disabled) {
     color: var(--ink);
+    background: var(--paper-2);
+}
+
+.ch-x:disabled {
+    opacity: 0.35;
+    cursor: default;
 }
 
 .ch-drawer-body {
@@ -518,6 +532,7 @@
 
 .ch-mtools {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
 }
@@ -529,6 +544,7 @@
 
 .ch-mbatch {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     padding: 7px 10px;
@@ -542,6 +558,12 @@
 .ch-mbatch .btn-ghost {
     padding: 4px 10px;
     font-size: 12px;
+}
+
+.ch-mtable-scroll {
+    flex: none;
+    overflow-x: auto;
+    max-width: 100%;
 }
 
 .ch-mtable {
@@ -645,10 +667,17 @@
 }
 
 .ch-op {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    min-width: 24px;
+    height: 24px;
     border: none;
     background: none;
-    padding: 3px 6px;
+    padding: 0 4px;
     font-size: 13px;
+    line-height: 1;
     color: var(--ink-3);
     cursor: pointer;
     border-radius: 4px;
@@ -777,6 +806,7 @@
 
 .ch-test-bar select {
     flex: 1;
+    min-width: 0;
     padding: 7px 10px;
     font-size: 13px;
     font-family: var(--font-mono);
@@ -816,6 +846,8 @@
 
 .ch-test-row code {
     font-size: 12px;
+    max-width: 48%;
+    flex: none;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -876,4 +908,33 @@
     display: inline-flex;
     gap: 2px;
     flex: none;
+}
+
+@media (max-width: 640px) {
+    .ch-drawer-body {
+        flex-direction: column;
+    }
+
+    .ch-nav {
+        width: auto;
+        flex-direction: row;
+        overflow-x: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--line);
+        padding: 8px 12px;
+        gap: 6px;
+    }
+
+    .ch-nav-item {
+        flex: none;
+        white-space: nowrap;
+    }
+
+    .ch-nav-item.on {
+        box-shadow: inset 0 -2px 0 var(--cinnabar);
+    }
+
+    .ch-sec {
+        padding: 14px 16px;
+    }
 }

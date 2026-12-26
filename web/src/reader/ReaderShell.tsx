@@ -18,8 +18,9 @@ import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
 import { toast } from "../stores/toastStore";
 import { bindMenuDismiss } from "../components/menuNav";
+import Icon from "../components/Icon";
 import ProgressGrid from "../components/ProgressGrid";
-import { fmtCompactTokens } from "../taskStats";
+import { fmtCompactTokens, type ResultStats } from "../taskStats";
 import { t } from "../i18n";
 import { other, type DocId, type Pos } from "./logic/alignment";
 import { annotFileName } from "./logic/paneUtils";
@@ -72,6 +73,22 @@ const writeSavedSplit = (v: number): void => {
         /* 忽略 storage 限制 */
     }
 };
+
+/** 顶栏统计胶囊文案：有 token 用量时仅展示紧凑用量（及缓存命中率），否则回退引擎名 */
+export function formatStatsPill(
+    st: ResultStats | null | undefined,
+    publishedEngine?: string | null,
+): string {
+    const tok = st?.tokens ?? (st?.prompt ?? 0) + (st?.completion ?? 0);
+    if (tok > 0) {
+        const parts = [`${fmtCompactTokens(tok)} tok`];
+        if (st?.cacheHitRate != null && (st.prompt ?? 0) > 0) {
+            parts.push(`${Math.round(st.cacheHitRate * 100)}%`);
+        }
+        return parts.join(" · ");
+    }
+    return publishedEngine ?? "";
+}
 
 export interface ReaderShellProps {
     taskId: string;
@@ -519,18 +536,8 @@ export default function ReaderShell(props: ReaderShellProps) {
         );
     };
 
-    const statsPill = () => {
-        const s = store.task();
-        const st = store.resultStats();
-        const parts: string[] = [];
-        if (s?.published_engine) parts.push(s.published_engine);
-        const tok = st?.tokens ?? ((st?.prompt ?? 0) + (st?.completion ?? 0));
-        if (tok > 0) parts.push(`${fmtCompactTokens(tok)} tok`);
-        if (st?.cacheHitRate != null && (st.prompt ?? 0) > 0) {
-            parts.push(`${Math.round(st.cacheHitRate * 100)}%`);
-        }
-        return parts.join(" · ");
-    };
+    const statsPill = () =>
+        formatStatsPill(store.resultStats(), store.task()?.published_engine);
 
     // ---------- 渲染 ----------
     return (
@@ -623,22 +630,22 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         {(m) => (
                                             <span
                                                 class="muted stats-pop-model"
-                                                title={t.reader.statsModel}
+                                                title={`${t.reader.statsModel}: ${m()}`}
                                             >
                                                 {m()}
                                             </span>
                                         )}
                                     </Show>
-                                    <button
-                                        type="button"
-                                        class="pop-close"
-                                        aria-label={t.pane.close}
-                                        title={t.pane.close}
-                                        onClick={() => cmd.setStatsOpen(false)}
-                                    >
-                                        ×
-                                    </button>
                                 </div>
+                                <button
+                                    type="button"
+                                    class="pop-close"
+                                    aria-label={t.pane.close}
+                                    title={t.pane.close}
+                                    onClick={() => cmd.setStatsOpen(false)}
+                                >
+                                    <Icon name="close" size={14} />
+                                </button>
                             </div>
                             <StatsDetails stats={store.resultStats()} />
                             <WarningsList
@@ -664,7 +671,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                     title={t.pane.close}
                                     onClick={() => cmd.setShareOpen(false)}
                                 >
-                                    ×
+                                    <Icon name="close" size={14} />
                                 </button>
                             </div>
                             {renderShare()}
