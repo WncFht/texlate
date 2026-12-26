@@ -909,13 +909,12 @@ class TestSettingsChurn:
             r = raw_client.put("/api/settings", json={"quota_max_tasks": bad})
             assert r.status_code == HTTPStatus.BAD_REQUEST, bad
 
-    def test_lenient_coercions(self, client: TestClient) -> None:
-        """宽容归一钉：float 截断（语义钉非缺陷）；标量字段非 str → 400。"""
+    def test_strict_type_rejections(self, client: TestClient) -> None:
+        """强类型 Pydantic DTO 校验：非整型 float 与非字符串标量均返回 400。"""
         r = client.put("/api/settings", json={"concurrency": 3.9})
-        assert r.json()["concurrency"] == 3  # noqa: PLR2004 -- 截断钉
+        assert r.status_code == HTTPStatus.BAD_REQUEST
         r = client.put("/api/settings", json={"quota_max_tasks": 3.7})
-        assert r.json()["quota_max_tasks"] == 3  # noqa: PLR2004 -- 同上
-        # 标量闸：str 字段收 int 不再 str() 强转持久化字面量
+        assert r.status_code == HTTPStatus.BAD_REQUEST
         r = client.put("/api/settings", json={"glossary": 42})
         assert r.status_code == HTTPStatus.BAD_REQUEST
 
@@ -931,14 +930,11 @@ class TestMethodSurface:
         r = client.request(method, "/api/upload")
         assert r.status_code == HTTPStatus.METHOD_NOT_ALLOWED
 
-    def test_reader_position_lenient_values(self, client: TestClient) -> None:
-        """白名单键内值不做类型闸——positions 非 dict 也原样落盘（语义钉）。"""
+    def test_reader_position_strict_validation(self, client: TestClient) -> None:
+        """Pydantic DTO 强类型校验：positions 非 dict、zoom 非法或 sync 非 bool 返回 400。"""
         tid = mk_api_task(client, ARXIV)
         r = client.put(
             f"/api/task/{tid}/reader/position",
             json={"positions": "not-a-dict", "zoom": "high", "sync": 7},
         )
-        assert r.status_code == HTTPStatus.OK
-        tdir = client.app.state.data_dir / "tasks" / tid
-        saved = json.loads((tdir / "reading.json").read_text(encoding="utf-8"))
-        assert saved == {"positions": "not-a-dict", "zoom": "high", "sync": 7}
+        assert r.status_code == HTTPStatus.BAD_REQUEST

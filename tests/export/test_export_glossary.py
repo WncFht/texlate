@@ -21,8 +21,8 @@ from _exportkit import _epub, _write_epub
 from docx import Document
 from typer.testing import CliRunner
 
-from texlate import cli
 from texlate.cli import app
+from texlate.cli import export as cli_export
 from texlate.export import aexport_document
 from texlate.export.common import ExportError, coerce_glossary
 from texlate.export.docx import atranslate_docx
@@ -202,7 +202,7 @@ class TestCliGlossary:
         gfile.write_text("transformer: 变形金刚\n", encoding="utf-8")
         tr = MockTranslator()
         monkeypatch.setattr(
-            cli,
+            cli_export,
             "_export_translator",
             lambda _model, *, mock: tr,  # noqa: ARG005
         )

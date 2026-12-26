@@ -35,9 +35,13 @@ from _fuzzkit import fuzz_rng
 from conftest import FakeFetcher, make_targz, mk_task_dir
 from typer.testing import CliRunner, Result
 
-from texlate import cli
 from texlate.cli import app
+from texlate.cli import fetch as cli_fetch
+from texlate.cli import run as cli_run
+from texlate.cli import share as cli_share
 from texlate.compile import toolchain
+from texlate.pipeline.config import RunResult
+from texlate.pipeline.share import ShareError
 from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME
 
 if TYPE_CHECKING:
@@ -100,7 +104,7 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> _TripwireFetcher:
         def __exit__(self, *_args: object) -> bool:
             return False
 
-    monkeypatch.setattr(cli, "Fetcher", _CM)
+    monkeypatch.setattr(cli_fetch, "Fetcher", _CM)
     return tw
 
 
@@ -108,9 +112,10 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> _TripwireFetcher:
 def pipeline_stub(monkeypatch: pytest.MonkeyPatch) -> None:
     """``run`` 本地管线 stub——不触真引擎，只验证 CLI 侧分流/退出码。"""
 
-    monkeypatch.setattr(
-        cli, "mock_pipeline_run", lambda *_args, **_kw: {"status": "clean"}
-    )
+    async def _stub(*_args: object, **_kw: object) -> RunResult:
+        return RunResult(status="clean", report={"status": "clean"})
+
+    monkeypatch.setattr(cli_run, "run_tex_pipeline", _stub)
 
 
 def _src_dir(tmp_path: Path) -> Path:
@@ -1201,8 +1206,8 @@ class TestShare:
         g.write_text("a: b\n", encoding="utf-8")
         g.chmod(0)
         try:
-            with pytest.raises(cli.ShareError, match="glossary"):
-                cli._share_glossary_hash(  # noqa: SLF001 -- 白盒钉 hash 组分
+            with pytest.raises(ShareError, match="glossary"):
+                cli_share._share_glossary_hash(  # noqa: SLF001 -- 白盒钉 hash 组分
                     tmp_path, {"glossary": str(g)}, {}
                 )
         finally:
@@ -1220,7 +1225,7 @@ class TestShare:
         g.write_text("a: b\n", encoding="utf-8")
         g.chmod(0)
         try:
-            got = cli._share_glossary_hash(tmp_path, {}, {})  # noqa: SLF001 -- 同上
+            got = cli_share._share_glossary_hash(tmp_path, {}, {})  # noqa: SLF001 -- 同上
             assert got == ""
         finally:
             g.chmod(0o644)
@@ -1377,7 +1382,7 @@ class TestEnvFlags:
             def __exit__(self, *_args: object) -> bool:
                 return False
 
-        monkeypatch.setattr(cli, "Fetcher", _CM)
+        monkeypatch.setattr(cli_fetch, "Fetcher", _CM)
         result = _RUNNER.invoke(
             app, ["fetch", "2001.00001", "--cache", str(tmp_path / "c")]
         )

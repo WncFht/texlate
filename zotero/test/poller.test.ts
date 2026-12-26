@@ -24,6 +24,7 @@ function snap(status: string, stage?: string): TaskSnapshot {
     error: null,
     warnings: [],
     artifacts: {},
+    published_rev: 0,
     last_seq: 0,
   } as TaskSnapshot;
 }
