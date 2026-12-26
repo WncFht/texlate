@@ -154,7 +154,7 @@ def _mask_tex_and_math(s: str) -> str:
             i += 1
             continue
         end = _find_math_end(masked, body_start, close)
-        out[i:end] = " " * (end - i)
+        out[i:end] = "\x00" * (end - i)
         i = end
     return "".join(out)
 
@@ -222,22 +222,27 @@ def _apply_deletions(s: str, dels: list[tuple[int, int]]) -> str:
     return "".join(parts)
 
 
-def _space_run_before(masked: str, pos: int) -> tuple[int, int] | None:
-    r"""若 ``pos`` 之前是紧跟 CJK 的 ``[ \t~]+``，返回该空白区间。"""
+def _space_run_before(s: str, masked: str, pos: int) -> tuple[int, int] | None:
+    r"""若 ``pos`` 之前是紧跟 CJK 的未遮盖 ``[ \t~]+``，返回该空白区间。"""
     start = pos
-    while start > 0 and masked[start - 1] in " \t~":
+    while start > 0 and masked[start - 1] == s[start - 1] and s[start - 1] in " \t~":
         start -= 1
-    if start < pos and start > 0 and is_cjk_cp(ord(masked[start - 1])):
+    if (
+        start < pos
+        and start > 0
+        and masked[start - 1] == s[start - 1]
+        and is_cjk_cp(ord(s[start - 1]))
+    ):
         return (start, pos)
     return None
 
 
-def _space_run_after(masked: str, pos: int) -> tuple[int, int] | None:
-    r"""若 ``pos`` 之后是紧接 CJK 的 ``[ \t~]+``，返回该空白区间。"""
+def _space_run_after(s: str, masked: str, pos: int) -> tuple[int, int] | None:
+    r"""若 ``pos`` 之后是紧接 CJK 的未遮盖 ``[ \t~]+``，返回该空白区间。"""
     end, n = pos, len(masked)
-    while end < n and masked[end] in " \t~":
+    while end < n and masked[end] == s[end] and s[end] in " \t~":
         end += 1
-    if end > pos and end < n and is_cjk_cp(ord(masked[end])):
+    if end > pos and end < n and masked[end] == s[end] and is_cjk_cp(ord(s[end])):
         return (pos, end)
     return None
 
@@ -246,19 +251,19 @@ def cjk_macro_space_fix(s: str) -> str:
     r"""清除紧邻 CJK 汉字与 ``\cite*`` / ``\mbox`` / ``\cref`` / ``\Cref`` / ``\ref`` / ``\eqref`` 的多余 ``[ \t~]+``。
 
     只在 ``mask_tex`` + 数学定界遮盖视图上定位（注释/verbatim/数学均不动），
-    不吃换行、不影响任何纯西文文本。支持 ``\mbox{\cref{fig:a}}`` 等嵌套花括参数。
+    且只删除原文 ``s`` 中本身就是未遮盖 ``[ \t~]`` 的字符，绝不误删行内公式或注释。
     """
     if "\\" not in s or (" " not in s and "\t" not in s and "~" not in s):
         return s
     masked = _mask_tex_and_math(s)
     dels: list[tuple[int, int]] = []
     for m in _CJK_MACRO_RX.finditer(masked):
-        if (before := _space_run_before(masked, m.start())) is not None:
+        if (before := _space_run_before(s, masked, m.start())) is not None:
             dels.append(before)
         arg_end = _scan_macro_end(masked, m.end())
         if (
             arg_end is not None
-            and (after := _space_run_after(masked, arg_end)) is not None
+            and (after := _space_run_after(s, masked, arg_end)) is not None
         ):
             dels.append(after)
     return _apply_deletions(s, dels)

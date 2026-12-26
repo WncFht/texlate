@@ -307,6 +307,14 @@ def test_cjk_macro_space_fix_cases_and_safety() -> None:
     assert cjk_macro_space_fix("$中文 \\ref{b} 中文$") == "$中文 \\ref{b} 中文$"
     assert cjk_macro_space_fix("\\(中文 \\ref{b} 中文\\)") == "\\(中文 \\ref{b} 中文\\)"
     assert cjk_macro_space_fix("中文\n\\cite{a}\n中文") == "中文\n\\cite{a}\n中文"
+    # 回归：CJK 与 \cite/\cref 之间夹着行内数学公式或 verbatim 时，绝不能跨越遮盖区误删公式！
+    for math_case in (
+        "在正定二次目标上，只要 \\(\\eta\\lambda_{\\max}(H)>2\\)~\\citep{cohen2021edge}，梯度下降就会发散。",
+        "模型合并达到的渐近速率为 $T^{-1}$~\\cite{a}，严格快于其他调度。",
+        "学习率与沿梯度方向的曲率之积 \\(\\eta\\lambda_{\\mathrm{dir}}(\\theta_t)\\)~\\cite{a,b}则持续振荡。",
+        "参见\\cite{a} $x=1$ 相反，以及中文 \\verb|foo| \\cref{sec:1}。",
+    ):
+        assert cjk_macro_space_fix(math_case) == math_case
     # 幂等性
     mixed = "传统图景~\\citep{wen2025understanding}相反，见 \\mbox{\\cref{fig:b}} 中。"
     once = cjk_macro_space_fix(mixed)
