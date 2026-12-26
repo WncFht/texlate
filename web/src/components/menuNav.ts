@@ -47,14 +47,16 @@ export function menuTriggerKey(
 
 /**
  * dismiss 监听（须在组件作用域调用）：菜单打开时外部 pointerdown 收；
- * Escape 收且焦点回触发钮。监听只在 open() 期间挂——菜单从不打开的
- * 组件不再为 document 级 listener 付全生命周期成本。
+ * 默认 Escape 收且焦点回触发钮（并 stopImmediatePropagation 避免与 EscStack 双塌）；
+ * 若弹层已纳入统一 EscStack，传 handleEscape: false 仅保留外部点击关闭。
+ * 监听只在 open() 期间挂——菜单从不打开的组件不再为 document 级 listener 付全生命周期成本。
  */
 export function bindMenuDismiss(opts: {
     open(): boolean;
     close(): void;
     wrap(): HTMLElement | undefined;
     trigger(): HTMLElement | undefined;
+    handleEscape?: boolean;
 }): void {
     createEffect(() => {
         if (!opts.open()) return;
@@ -62,17 +64,19 @@ export function bindMenuDismiss(opts: {
             const w = opts.wrap();
             if (w && !w.contains(e.target as Node)) opts.close();
         };
+        const handleEsc = opts.handleEscape !== false;
         const onKey = (e: KeyboardEvent) => {
             if (e.key === "Escape") {
+                e.stopImmediatePropagation();
                 opts.close();
                 opts.trigger()?.focus();
             }
         };
         document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
+        if (handleEsc) document.addEventListener("keydown", onKey);
         onCleanup(() => {
             document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("keydown", onKey);
+            if (handleEsc) document.removeEventListener("keydown", onKey);
         });
     });
 }

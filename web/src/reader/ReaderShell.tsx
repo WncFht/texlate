@@ -12,7 +12,7 @@ import { bindMenuDismiss } from "../components/menuNav";
 import ProgressGrid from "../components/ProgressGrid";
 import { fmtCompactTokens } from "../taskStats";
 import { t } from "../i18n";
-import { other, type DocId } from "./logic/alignment";
+import { other, type DocId, type Pos } from "./logic/alignment";
 import { annotFileName } from "./logic/paneUtils";
 import Toolbar from "./chrome/Toolbar";
 import TaskProgress from "./chrome/TaskProgress";
@@ -65,18 +65,46 @@ export default function ReaderShell(props: ReaderShellProps) {
     });
     const align = createAlignController(store, nav, cmd);
 
-    // 分享/统计弹层外部点击收起（Escape 由统一 EscStack 接管）
+    // 分享/统计弹层外部点击收起（Escape 由统一 EscStack 接管，避免双塌两层）
     bindMenuDismiss({
         open: cmd.shareOpen,
         close: () => cmd.setShareOpen(false),
         wrap: () => sharePop,
         trigger: () => shareBtnEl,
+        handleEscape: false,
     });
     bindMenuDismiss({
         open: cmd.statsOpen,
         close: () => cmd.setStatsOpen(false),
         wrap: () => statsPop,
         trigger: () => statsBtnEl,
+        handleEscape: false,
+    });
+
+    // 返回进入阅读器前的非阅读器路由，避免循环跳回 #/reader/...
+    const goBack = () => {
+        let target = "#/";
+        try {
+            const saved = sessionStorage.getItem("texlate:backHref");
+            if (
+                saved &&
+                saved.startsWith("#/") &&
+                !saved.startsWith("#/reader/")
+            ) {
+                target = saved;
+            }
+        } catch {
+            /* 隐私模式或存储受限，回退首页 */
+        }
+        props.nav(target);
+    };
+
+    let alive = true;
+    const pendingRafs = new Set<number>();
+    onCleanup(() => {
+        alive = false;
+        for (const id of pendingRafs) window.cancelAnimationFrame(id);
+        pendingRafs.clear();
     });
 
     // 每个 PDF 侧的错误重试 nonce（重挂刷新 pdfSession）
@@ -110,16 +138,35 @@ export default function ReaderShell(props: ReaderShellProps) {
     // ---------- 窗格生命周期枢纽 ----------
     const paneReady = (side: DocId, h: AnyHandle) => {
         store.setHandles((prev) => ({ ...prev, [side]: h }));
+        const safeJump = (target: Pos) => {
+            if (!alive || store.handles()[side] !== h) return;
+            try {
+                h.jump(target);
+            } catch {
+                /* PDF 会话已卸载，跳过迟到跳转 */
+            }
+        };
         const pj = nav.consumePendingJump();
+        const rp = store.consumePendingRestorePos(side);
         if (pj) {
             const target =
                 pj.from === side ? pj.pos : store.mapper()(pj.pos, pj.from);
-            requestAnimationFrame(() => h.jump(target));
+            const rafId = requestAnimationFrame(() => {
+                pendingRafs.delete(rafId);
+                safeJump(target);
+            });
+            pendingRafs.add(rafId);
+        } else if (rp) {
+            const rafId = requestAnimationFrame(() => {
+                pendingRafs.delete(rafId);
+                safeJump(rp);
+            });
+            pendingRafs.add(rafId);
         } else if (!store.restoredSides.has(side)) {
             const ds = nav.deepSeqTarget(side);
             const saved = ds ? null : store.info()?.reading?.positions?.[side];
             const target = ds ?? saved;
-            if (target) queueMicrotask(() => h.jump(target));
+            if (target) queueMicrotask(() => safeJump(target));
         } else if (nav.engine()?.syncing && side !== store.active()) {
             nav.engine()?.alignNow(store.handles()[store.active()] ?? h);
         }
@@ -319,6 +366,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                     <PdfPane
                                         url={store.docUrl(side)}
                                         side={side}
+                                        scaleValue={store.zoom()}
                                         annotName={annotFileName(
                                             props.taskId,
                                             side,
@@ -443,7 +491,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <button
                         type="button"
                         class="tb-btn"
-                        onClick={() => props.nav("#/")}
+                        onClick={goBack}
                     >
                         ← {t.reader.back}
                     </button>
@@ -463,7 +511,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                     live={store.live()}
                     title={store.title()}
                     onCancel={store.cancelCurrent}
-                    onBack={() => props.nav("#/")}
+                    onBack={goBack}
                 />
             </Show>
 
@@ -489,7 +537,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                         onSwap={() => store.setSwapped((v) => !v)}
                         onRetry={() => void store.retry.run()}
                         onCancel={store.cancelCurrent}
-                        onBack={() => props.nav("#/")}
+                        onBack={goBack}
                         onHelp={() => cmd.setHelpOpen(true)}
                         onShare={
                             showDoneShare()
@@ -567,22 +615,18 @@ export default function ReaderShell(props: ReaderShellProps) {
                     </Show>
                 </div>
 
-                <Show when={nav.fromTask}>
-                    <button
-                        type="button"
-                        class="tb-btn from-task-btn"
-                        title={
-                            taskStore.task(nav.fromTask!)?.title ??
-                            nav.fromTask!
-                        }
-                        onClick={nav.returnToSrc}
-                    >
-                        ← {t.reader.back} ·{" "}
-                        {(
-                            taskStore.task(nav.fromTask!)?.title ??
-                            nav.fromTask!
-                        ).slice(0, 24)}
-                    </button>
+                <Show when={nav.fromTask()}>
+                    {(ft) => (
+                        <button
+                            type="button"
+                            class="tb-btn from-task-btn"
+                            title={taskStore.task(ft())?.title ?? ft()}
+                            onClick={nav.returnToSrc}
+                        >
+                            ← {t.reader.back} ·{" "}
+                            {(taskStore.task(ft())?.title ?? ft()).slice(0, 24)}
+                        </button>
+                    )}
                 </Show>
 
                 <Show
@@ -766,7 +810,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                         <button
                             type="button"
                             class="btn-ghost"
-                            onClick={() => props.nav("#/")}
+                            onClick={goBack}
                         >
                             ← {t.reader.back}
                         </button>
@@ -796,7 +840,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                         <button
                             type="button"
                             class="btn-ghost"
-                            onClick={() => props.nav("#/")}
+                            onClick={goBack}
                         >
                             ← {t.reader.back}
                         </button>

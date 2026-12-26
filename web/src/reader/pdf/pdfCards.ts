@@ -53,7 +53,12 @@ export interface PdfCardsDeps {
     pageDiv: PdfPageDivOf;
     citeIndex(): CiteIndex | undefined;
     citeMeta(key: string): RefMeta | undefined;
-    destAtPoint(x: number, y: number, tol?: number): string | null;
+    destAtPoint(
+        x: number,
+        y: number,
+        tol?: number,
+        opts?: { kinds?: ReadonlySet<string>; maxDx?: number },
+    ): string | null;
 }
 
 export interface PdfCards {
@@ -327,10 +332,21 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         });
         hoverCtl = ctl;
 
-        // 本体右键直开 UsagesCard
+        // 本体右键直开 UsagesCard（仅紧贴章节/图表/公式锚点时拦截，正文段落放行给 ReaderShell 右键菜单）
+        const USAGE_FLOAT_KINDS = new Set(["figure", "table", "equation"]);
         const onCtxMenu = (e: MouseEvent) => {
             if (e.shiftKey || citeAnchorOf(e.target)) return;
-            const dest = deps.destAtPoint(e.clientX, e.clientY);
+            const tgt = e.target as Element | null;
+            const onText = tgt?.closest?.(".textLayer span") != null;
+            const dest = onText
+                ? (deps.destAtPoint(e.clientX, e.clientY, 0.02) ??
+                  deps.destAtPoint(e.clientX, e.clientY, 0.045, {
+                      kinds: USAGE_FLOAT_KINDS,
+                  }))
+                : deps.destAtPoint(e.clientX, e.clientY, 0.06, {
+                      kinds: USAGE_FLOAT_KINDS,
+                      maxDx: 0.45,
+                  });
             if (!dest) return;
             e.preventDefault();
             e.stopPropagation();

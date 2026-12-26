@@ -1,21 +1,20 @@
 /* usages —— find-usages 悬浮卡 + html 视图引用标记件。
-   卡体复用 cite.css 的 cite-card 形态（fixed 弹层/半径/阴影同口径）；
+   卡体复用 cite.css 的 cite-card 形态与 base.css 语义变量，
+   确保浅色（paper/sepia/snow）与暗色主题下均具备清晰对比度；
    .cite-flash 复用既有类（cite.css）。 */
 
 .usage-card {
     position: fixed;
-    z-index: 30; /* 与 .cite-card 同层——两卡互斥不会同框 */
+    z-index: var(--z-card, 30); /* 与 .cite-card 同层——两卡互斥不会同框 */
     max-height: min(420px, 60vh);
     overflow: auto;
-    background: var(--card-bg, #1e2126);
-    color: var(--fg, #e8eaed);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
     border-radius: 10px;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--shadow);
     padding: 10px 12px;
-    font:
-        13px/1.5 system-ui,
-        sans-serif;
+    font: 13px/1.5 var(--font-ui);
 }
 .usage-card-head {
     display: flex;
@@ -31,7 +30,7 @@
     white-space: nowrap;
 }
 .usage-card-count {
-    opacity: 0.6;
+    color: var(--ink-2);
     font-weight: 400;
     flex: none;
 }
@@ -58,11 +57,15 @@
 }
 .usage-card-item:hover,
 .usage-card-item:focus-visible {
-    background: rgba(120, 160, 255, 0.14);
+    background: color-mix(in srgb, var(--cinnabar) 12%, transparent);
     outline: none;
 }
+.usage-card-item:focus-visible {
+    outline: 2px solid var(--cinnabar);
+    outline-offset: -2px;
+}
 .usage-card-idx {
-    opacity: 0.55;
+    color: var(--ink-3);
     flex: none;
 }
 .usage-card-sents {
@@ -72,11 +75,11 @@
     min-width: 0;
 }
 .usage-card-sent-zh {
-    opacity: 0.62;
+    color: var(--ink-2);
     font-size: 12px;
 }
 .usage-card-empty {
-    opacity: 0.6;
+    color: var(--ink-2);
     padding: 4px 2px;
 }
 .usage-card-foot {
@@ -84,12 +87,12 @@
     gap: 8px;
     margin-top: 8px;
     padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.09);
+    border-top: 1px solid var(--line);
 }
 .usage-card-jump {
     background: none;
     border: 0;
-    color: var(--accent, #7aa2ff);
+    color: var(--cinnabar-deep);
     cursor: pointer;
     padding: 2px 0;
     font: inherit;
@@ -105,7 +108,7 @@
 .cite-card-usages {
     background: none;
     border: 0;
-    color: var(--accent, #7aa2ff);
+    color: var(--cinnabar-deep);
     cursor: pointer;
     padding: 0;
     font: inherit;
@@ -121,7 +124,7 @@
    点线指示可点（fu-jump click.mjs 提案面）；BIB→.bib-anchor 是
    整合期待落件（markdown.ts marks 模式），样式先行无副作用。 */
 .cite-ref {
-    color: var(--accent, #7aa2ff);
+    color: var(--cinnabar-deep);
     text-decoration: underline dotted;
     text-underline-offset: 2px;
     cursor: pointer;

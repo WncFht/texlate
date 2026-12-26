@@ -508,6 +508,8 @@ export function FindBar(props: {
     onCleanup(() => window.clearTimeout(debTimer));
 
     const emit = (type?: string, findPrevious = false) => {
+        window.clearTimeout(debTimer);
+        debTimer = 0;
         const bus = props.eventBus();
         if (!bus || !props.open) return;
         bus.dispatch("find", {
@@ -546,6 +548,8 @@ export function FindBar(props: {
     });
 
     const close = () => {
+        window.clearTimeout(debTimer);
+        debTimer = 0;
         props.eventBus()?.dispatch("findbarclose", {});
         setCount(null);
         setState(null);

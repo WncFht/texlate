@@ -31,6 +31,7 @@ export default function UsagesCard(props: CardProps) {
                 label: props.entry.target.label,
             })}
             width={380}
+            onClose={props.onClose}
             onCardEnter={props.onCardEnter}
             onCardLeave={props.onCardLeave}
         >

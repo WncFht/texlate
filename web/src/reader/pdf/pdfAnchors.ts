@@ -60,7 +60,12 @@ export interface PaneHandle extends PaneLike {
         x: number,
         y: number,
     ): { dest: string; els: HTMLElement[] } | null;
-    destAtPoint?(x: number, y: number, tol?: number): string | null;
+    destAtPoint?(
+        x: number,
+        y: number,
+        tol?: number,
+        opts?: { kinds?: ReadonlySet<string>; maxDx?: number },
+    ): string | null;
     openUsagesFor?(
         target: Element | string | null,
         anchor: Element | null,
@@ -77,6 +82,8 @@ export interface PdfPaneProps {
     side: DocId;
     annotName?: string;
     active?: boolean;
+    /** 初始/当前缩放值（例如 "page-width"、"page-fit"、"150%"），供 pagesinit 读取 */
+    scaleValue?: string;
     citeIndex?: CiteIndex;
     citeMeta?(key: string): RefMeta | undefined;
     citeKept?(key: string): boolean;

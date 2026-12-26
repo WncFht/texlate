@@ -138,7 +138,8 @@ export function createPdfSession(opts: {
     url: string;
     container: HTMLDivElement;
     viewerEl: HTMLDivElement;
-    scaleValue?: string;
+    /** 静态缩放值或实时缩放 getter（pagesinit 时按当前保存/选中值恢复，避免回退 page-width） */
+    scaleValue?: string | (() => string);
     onReady?(doc: PDFDocumentProxy): void;
 }): PdfSession {
     const ac = new AbortController();
@@ -235,7 +236,18 @@ export function createPdfSession(opts: {
 
     const onPagesInit = () => {
         if (disposed) return;
-        viewer.currentScaleValue = opts.scaleValue ?? "page-width";
+        const sv =
+            (typeof opts.scaleValue === "function"
+                ? opts.scaleValue()
+                : opts.scaleValue) || "page-width";
+        if (sv.endsWith("%")) {
+            const pct = Number(sv.slice(0, -1));
+            if (Number.isFinite(pct) && pct > 0) {
+                viewer.currentScale = pct / 100;
+                return;
+            }
+        }
+        viewer.currentScaleValue = sv;
     };
     const onPageChanging = (e: { pageNumber?: number }) => {
         if (typeof e?.pageNumber === "number") setPageNumber(e.pageNumber);

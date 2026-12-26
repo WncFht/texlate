@@ -35,7 +35,9 @@ import {
     createPositionMapper,
     type Alignment,
     type DocId,
+    type Pos,
 } from "../logic/alignment";
+import { capturePos } from "../logic/sync";
 import { resolveReaderView, type ReaderViewState } from "../logic/paneUtils";
 import { buildCiteIndex, type RefMeta } from "../cite/citations";
 import type { UsageIndex } from "../cite/usages";
@@ -148,6 +150,12 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         Partial<Record<DocId, AnyHandle>>
     >({});
     const restoredSides = new Set<DocId>();
+    const pendingRestorePos = new Map<DocId, Pos>();
+    const consumePendingRestorePos = (side: DocId): Pos | null => {
+        const p = pendingRestorePos.get(side) ?? null;
+        pendingRestorePos.delete(side);
+        return p;
+    };
     const paneUsageIndexes = new Map<DocId, UsageIndex>();
 
     const setUsageIndex = (side: DocId, idx: UsageIndex | null) => {
@@ -185,6 +193,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     onCleanup(() => {
         alive = false;
         loadEpoch++;
+        pendingRestorePos.clear();
         paneUsageIndexes.clear();
     });
 
@@ -225,6 +234,23 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             loadedRevKey =
                 revKeyOf(freshSnap) ?? rk ?? revKeyOf(task()) ?? "loaded";
             inFlightRevKey = null;
+            // 版本号变化会导致 PdfPane/DomPane 通过 keyed 重挂，提前快照各侧滚动位以便恢复
+            if (preserveReading) {
+                const prevInfo = info();
+                for (const side of ["original", "translated"] as const) {
+                    const h = handles()[side];
+                    if (!h) continue;
+                    const prevVer = prevInfo?.documents[side]?.version;
+                    const nextVer = r.documents[side]?.version;
+                    if (prevVer !== nextVer) {
+                        try {
+                            pendingRestorePos.set(side, capturePos(h));
+                        } catch {
+                            /* 拆解期跳过 */
+                        }
+                    }
+                }
+            }
             batch(() => {
                 if (freshSnap) {
                     taskStore.upsert(freshSnap);
@@ -418,7 +444,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 preserveReading: loadedRevKey !== null,
                 revKey: rk,
             });
-        } else if (done && !info() && !inFlightRevKey) {
+        } else if (done && !info() && !inFlightRevKey && !readerGone()) {
             void loadReader({ preserveReading: false });
         }
     });
@@ -667,6 +693,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         handles,
         setHandles,
         restoredSides,
+        consumePendingRestorePos,
         setUsageIndex,
         usageIndexOf,
         sideOfHit,
