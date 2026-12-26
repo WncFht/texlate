@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from fastapi import Request  # noqa: TC002 -- FastAPI Depends runtime annotation
 from fastapi.responses import JSONResponse
 from python_multipart.exceptions import ParseError as _MultipartParseError
+from starlette.datastructures import Headers
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from texlate.core.config import ENV_TRUST_TAILNET, env_flag, utc_now
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
     from starlette.datastructures import FormData
-    from starlette.types import Message, Scope
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 def _probe_git_commit() -> str:
@@ -284,10 +285,111 @@ def _form_options(form: dict[str, str | UploadPart]) -> dict[str, Any]:
     return _clean_task_options(options)
 
 
+#: 使用 multipart 上传上限而非 JSON 上限的写路径。
+_MULTIPART_PATHS = frozenset({"/api/upload", "/api/share/import"})
+
+
+async def _read_bounded_json_body(
+    receive: Receive, cap: int, ctype: str
+) -> tuple[bytes, bool, JSONResponse | None]:
+    """有界读取 JSON 写端点请求体；超限返回 413 响应，非法媒体类型返回 415 响应。"""
+    chunks: list[bytes] = []
+    seen = 0
+    disconnected = False
+    while True:
+        msg = await receive()
+        if msg.get("type") == "http.disconnect":
+            disconnected = True
+            break
+        chunk = msg.get("body", b"")
+        if chunk:
+            seen += len(chunk)
+            if seen > cap:
+                return (
+                    b"",
+                    False,
+                    _json_error(413, f"body > {cap}B", "body_too_large"),
+                )
+            if ctype != "application/json":
+                return (
+                    b"",
+                    False,
+                    _json_error(
+                        415,
+                        "Content-Type 须为 application/json",
+                        "unsupported_media_type",
+                    ),
+                )
+            chunks.append(chunk)
+        if not msg.get("more_body", False):
+            break
+    body = b"".join(chunks)
+    if body.strip() == b"null":
+        return b"", False, _json_error(400, "body 须为 JSON object", "invalid_request")
+    return body, disconnected, None
+
+
+class JsonBodyCapMiddleware:
+    """ASGI 层 JSON 写端点体长与媒体类型保护。
+
+    在 FastAPI 解析请求体前生效（避免 FastAPI 捕获底层异常并改写为 400）：
+    - 含 ``Content-Length`` 且超 ``_JSON_BODY_CAP`` 直接返回 413；
+    - 否则有界读取请求体（累计超 ``_JSON_BODY_CAP`` 即中止并返回 413）；
+    - 非空请求体须为 ``application/json``，否则返回 415；
+    - 通过校验后将已读字节一次性重放给下游路由。
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        """保存下游 ASGI 应用。"""
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """拦截超限或非 JSON 写请求，其余透传至下游应用。"""
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        method = scope.get("method", "")
+        path = _route_path(scope)
+        if (
+            method not in ("POST", "PUT", "DELETE", "PATCH")
+            or not path.startswith("/api")
+            or path in _MULTIPART_PATHS
+        ):
+            await self.app(scope, receive, send)
+            return
+        cap = _JSON_BODY_CAP
+        headers = Headers(scope=scope)
+        clen = headers.get("content-length", "")
+        if clen.isdigit() and int(clen) > cap:
+            resp = _json_error(413, f"body > {cap}B", "body_too_large")
+            await resp(scope, receive, send)
+            return
+        ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        body, disconnected, err_resp = await _read_bounded_json_body(
+            receive, cap, ctype
+        )
+        if err_resp is not None:
+            await err_resp(scope, receive, send)
+            return
+        sent = False
+
+        async def replay_receive() -> Message:
+            nonlocal sent
+            if not sent:
+                sent = True
+                if disconnected:
+                    return {"type": "http.disconnect"}
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
+
+
 async def json_body_guard(request: Request) -> None:
-    """FastAPI 依赖级 JSON 写端点体闸：4MB 流式上界 + 非空体须 ``application/json``。"""
-    _cap_request_body(request, _JSON_BODY_CAP, "body_too_large", "body")
+    """路由级 JSON 写端点守卫：体长不超 ``_JSON_BODY_CAP`` 且非空体为 ``application/json``。"""
     raw = await request.body()
+    if len(raw) > _JSON_BODY_CAP:
+        raise _api_error(413, f"body > {_JSON_BODY_CAP}B", "body_too_large")
     if not raw:
         return
     ctype = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -295,37 +397,6 @@ async def json_body_guard(request: Request) -> None:
         raise _api_error(
             415, "Content-Type 须为 application/json", "unsupported_media_type"
         )
-
-
-async def _read_body(request: Request) -> dict[str, Any]:
-    """可选 JSON body；坏 JSON → 400；非空 body 须 ``application/json``。
-
-    Content-Type 闸是 CSRF 面的另一半：浏览器 simple-request 只能发
-    ``text/plain``/``application/x-www-form-urlencoded``/``multipart``——
-    闸死后跨站表单构造不了有效 JSON mutation。空 body（无 CT 的
-    curl 式 POST）照旧放行。
-    """
-    # JSON 端点独立小闸（_JSON_BODY_CAP）——无 CL 时 body() 原是无界读
-    _cap_request_body(request, _JSON_BODY_CAP, "body_too_large", "body")
-    raw = await request.body()
-    if not raw:
-        return {}
-    ctype = request.headers.get("content-type", "").split(";", 1)[0].strip()
-    if ctype.lower() != "application/json":
-        raise _api_error(
-            415, "Content-Type 须为 application/json", "unsupported_media_type"
-        )
-    try:
-        data = json.loads(raw)
-    except (ValueError, RecursionError) as e:
-        # ValueError 含 JSONDecodeError 与巨 int 字面量（int↔str 上限）；
-        # RecursionError 是超深嵌套——不入网即 500
-        raise _api_error(400, f"bad json: {e}", "invalid_request") from e
-    if not isinstance(data, dict):
-        # 非 object JSON（[1]/"x"/null）——静默当 {} 会让 PUT settings 等
-        # 端点 200 无操作，调用方无从察觉体被整个丢弃
-        raise _api_error(400, "json body 须为 object", "invalid_request")
-    return data
 
 
 #: 任务 options 的系统保留键（单源在 ``server.schemas.common``）。

@@ -8,14 +8,13 @@ server 形态写路径由 ``_settings_write_gate`` 关闭（settings.json/env �
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-# FastAPI 注册期 eval_str 解析端点签名注解——Request/Response 须驻运行时
-from fastapi import Depends, Request, Response
+from fastapi import Body, Depends, Response
 from fastapi.responses import JSONResponse
 
-from texlate.server.http import _api_error, _json_error, _read_body, json_body_guard
-from texlate.server.schemas.settings import SettingsResponse
+from texlate.server.http import _api_error, _json_error, json_body_guard
+from texlate.server.schemas.settings import SettingsPutRequest, SettingsResponse
 from texlate.server.settings import (
     SettingsStore,
     server_mode,
@@ -49,6 +48,7 @@ def _settings_write_gate() -> None:
 
 _WRITE_GATE_DEP = Depends(_settings_write_gate)
 _JSON_GUARD_DEP = Depends(json_body_guard)
+_SETTINGS_BODY_DEFAULT = Body(default_factory=SettingsPutRequest)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:
@@ -73,24 +73,21 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model_exclude_none=True,
         dependencies=[_WRITE_GATE_DEP, _JSON_GUARD_DEP],
     )
-    async def settings_put(request: Request) -> Response:
+    async def settings_put(
+        payload: Annotated[SettingsPutRequest, _SETTINGS_BODY_DEFAULT],
+    ) -> Response:
         """合并更新（0600 原子写）。
 
-        键白名单 = ``SettingsStore.FIELDS``；未识别键不落盘——在响应
-        ``ignored`` 字段原样回显：静默丢弃的 200 会让调用方以为写入
-        生效（前端可凭 ``ignored`` 出告警）。
+        键白名单 = ``SettingsStore.FIELDS``；未识别键不落盘，并在响应
+        ``ignored`` 字段中回显。
         """
-        body = await _read_body(request)
         allowed = set(SettingsStore.FIELDS)
-        ignored = sorted(set(body) - allowed)
-        for k in ignored:
-            body.pop(k)
+        raw = payload.model_dump(exclude_unset=True)
+        ignored = sorted(set(raw) - allowed)
+        body = {k: v for k, v in raw.items() if k in allowed}
         try:
-            # merge 串行语义由 SettingsStore._save_lock 接管
             await asyncio.to_thread(deps.settings_store.save, body)
         except (TypeError, ValueError) as e:
-            # 字段值类型错（concurrency 收 None/dict/list 时 int() TypeError）
-            # 与校验错同归 400——非数值输入是客户端错误非服务端故障
             return _json_error(400, str(e), "invalid_request")
         resp = deps.settings_store.public()
         if ignored:

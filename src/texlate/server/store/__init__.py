@@ -308,6 +308,7 @@ class Store:
         for opt_key, snap_key in (
             ("title", "title"),
             ("arxiv_id", "arxiv_id"),
+            ("source_name", "source_name"),
             ("target_lang", "target_lang"),
             ("model", "model"),
         ):

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from fastapi import Depends, Request, Response
+from fastapi import Body, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.compile.align import seqpos_for_build
 from texlate.core.fs import atomic_json
-from texlate.server.http import _json_error, _read_body, json_body_guard
+from texlate.server.http import _json_error, json_body_guard
 from texlate.server.schemas.common import OkResponse
-from texlate.server.schemas.reader import ReaderInfoResponse
+from texlate.server.schemas.reader import ReaderInfoResponse, ReadingState
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,6 +38,7 @@ def _confined_file(task_root: Path, rec: dict[str, Any] | None) -> Path | None:
 
 
 _JSON_GUARD_DEP = Depends(json_body_guard)
+_READING_BODY_DEFAULT = Body(default_factory=ReadingState)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
@@ -135,11 +136,14 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         response_model=OkResponse,
         dependencies=[_JSON_GUARD_DEP],
     )
-    async def reader_put(request: Request, task_id: str) -> Response:
+    async def reader_put(
+        request: Request,
+        task_id: str,
+        payload: Annotated[ReadingState, _READING_BODY_DEFAULT],
+    ) -> Response:
         """阅读位置落盘（``tasks/{id}/reading.json``）；版本不符 409。"""
         deps.get_task(request, task_id)
-        body = await _read_body(request)
-        want = str(body.get("document_version") or "")
+        want = payload.document_version or ""
         if want:
             files = deps.store.files.list_files(task_id)
             rec = files.get("zh_pdf") or files.get("zh_html")
@@ -147,9 +151,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
             if cur and want != cur:
                 return _json_error(409, "document_version mismatch", "version_mismatch")
         keep = {
-            k: body[k]
-            for k in ("positions", "active", "mode", "zoom", "sync", "swapped")
-            if k in body
+            k: v
+            for k, v in payload.model_dump(
+                exclude_unset=True, exclude_none=True
+            ).items()
+            if k in ("positions", "active", "mode", "zoom", "sync", "swapped")
         }
 
         def _persist() -> None:

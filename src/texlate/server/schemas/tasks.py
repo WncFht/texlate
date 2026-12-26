@@ -1,23 +1,25 @@
-"""Task lifecycle, chunk pagination, and slim Pydantic v2 schemas."""
+"""任务生命周期、分块分页、任务选项与清理接口的 Pydantic v2 模型。"""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from texlate.server.schemas.common import (  # noqa: TC001 -- Pydantic runtime schema evaluation
+from texlate.server.schemas.common import (
     ChunkStatus,
+    EngineName,
     PublishedEngine,
     TargetLang,
     TaskKind,
     TaskStage,
     TaskStatus,
+    omit_none,
 )
 
 
 class TaskCounters(BaseModel):
-    """Chunk progress and token counter summary."""
+    """任务分块进度与 token 计数摘要。"""
 
     total: int = 0
     done: int = 0
@@ -27,18 +29,18 @@ class TaskCounters(BaseModel):
 
 
 class TaskError(BaseModel):
-    """Structured task error payload persisted in ``tasks.error_json``."""
+    """持久化在 ``tasks.error_json`` 中的结构化错误对象。"""
 
     model_config = ConfigDict(extra="allow")
 
     code: str
     message: str
     retryable: bool = False
-    reject_at: str | None = None
+    reject_at: str | None = omit_none()
 
 
 class TaskUsage(BaseModel):
-    """Aggregated LLM call / token / latency metrics for a task."""
+    """任务级 LLM 调用次数、token 与耗时聚合统计。"""
 
     model: str = ""
     calls: int = 0
@@ -48,8 +50,53 @@ class TaskUsage(BaseModel):
     latency_s: float = 0.0
 
 
+class FrontMatterOptions(BaseModel):
+    """论文前置内容（摘要/标题/作者）翻译开关。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    abstract: bool | None = omit_none()
+    title: bool | None = omit_none()
+    author: bool | None = omit_none()
+
+
+class TaskOptions(BaseModel):
+    """任务提交、重试与快照回显的强类型可选参数集合。"""
+
+    model_config = ConfigDict(extra="allow")
+
+    context_guidance: bool | None = omit_none()
+    auto_glossary: bool | None = omit_none()
+    concurrency: int | None = omit_none()
+    engine: EngineName | None = omit_none()
+    prefer: Literal["reuse", "fresh"] | None = omit_none()
+    source: Literal["eprint", "html"] | None = omit_none()
+    share_pack: bool | None = omit_none()
+    front_matter: FrontMatterOptions | None = omit_none()
+    main: str | None = omit_none()
+    glossary: str | None = omit_none()
+    retry_model: str | None = omit_none()
+    fixloop: bool | None = omit_none()
+    logfix: bool | None = omit_none()
+    fixloop_llm: bool | None = omit_none()
+    env_judge: bool | None = omit_none()
+    resid_sweep: bool | None = omit_none()
+    seq_marks: bool | None = omit_none()
+    qps: int | None = omit_none()
+    pages: str | None = omit_none()
+    dual: bool | None = omit_none()
+    alternating: bool | None = omit_none()
+    send_temperature: bool | None = omit_none()
+    custom_system_prompt: str | None = omit_none()
+
+    @field_validator("engine", "prefer", "source", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v: object) -> object:
+        return None if v == "" else v
+
+
 class TaskSnapshot(BaseModel):
-    """Full single-task snapshot (``GET /api/task/{task_id}`` and SSE ``snapshot`` frame)."""
+    """单任务完整快照（``GET /api/task/{task_id}`` 与 SSE ``snapshot`` 帧）。"""
 
     task_id: str
     kind: TaskKind
@@ -59,86 +106,97 @@ class TaskSnapshot(BaseModel):
     created_at: float
     updated_at: float
     counters: TaskCounters
-    warnings: list[str] = Field(default_factory=list)
-    error: TaskError | None = None
-    artifacts: dict[str, str] = Field(default_factory=dict)
-    published_rev: int = 0
-    published_engine: PublishedEngine | None = None
-    last_seq: int = 0
-    stage: TaskStage | None = None
-    title: str | None = None
-    arxiv_id: str | None = None
-    target_lang: str | None = None
-    model: str | None = None
-    usage: TaskUsage | None = None
-    queue_position: int | None = None
-    options: dict[str, Any] | None = None
-    glossary: str | None = None
+    warnings: list[str]
+    error: TaskError | None
+    artifacts: dict[str, str]
+    published_rev: int
+    last_seq: int
+    published_engine: PublishedEngine | None = omit_none()
+    stage: TaskStage | None = omit_none()
+    title: str | None = omit_none()
+    arxiv_id: str | None = omit_none()
+    source_name: str | None = omit_none()
+    target_lang: TargetLang | None = omit_none()
+    model: str | None = omit_none()
+    usage: TaskUsage | None = omit_none()
+    queue_position: int | None = omit_none()
+    options: TaskOptions | None = omit_none()
+    glossary: str | None = omit_none()
 
 
 class TaskListItem(BaseModel):
-    """Compact task row returned by ``GET /api/tasks``."""
+    """任务列表精简行（``GET /api/tasks``）。"""
 
     task_id: str
     kind: TaskKind
     status: TaskStatus
-    stage: TaskStage | None = None
+    stage: TaskStage | None
     progress: int
     message: str
     title: str
-    arxiv_id: str | None = None
+    arxiv_id: str | None
     source_name: str
-    target_lang: str
+    target_lang: TargetLang
     model: str
     created_at: float
     updated_at: float
     counters: TaskCounters
-    error: TaskError | None = None
-    published_rev: int = 0
-    published_engine: PublishedEngine | None = None
+    error: TaskError | None
+    published_rev: int
+    published_engine: PublishedEngine | None
     last_seq: int
 
 
 class TaskListResponse(BaseModel):
-    """Paginated tenant task list response (``GET /api/tasks``)."""
+    """分页任务列表响应（``GET /api/tasks``）。"""
 
     tasks: list[TaskListItem]
     total: int
 
 
 class TranslateRequest(BaseModel):
-    """Request body for ``POST /api/arxiv/{arxiv_id}/translate``."""
+    """``POST /api/arxiv/{arxiv_id}/translate`` 请求体。"""
 
     model_config = ConfigDict(extra="ignore")
 
-    model: str | None = None
-    target_lang: TargetLang | None = None
-    glossary: str | None = None
-    options: dict[str, Any] = Field(default_factory=dict)
+    model: str | None = omit_none()
+    target_lang: TargetLang | None = omit_none()
+    glossary: str | None = omit_none()
+    options: TaskOptions = Field(default_factory=TaskOptions)
+
+    @field_validator("target_lang", mode="before")
+    @classmethod
+    def _empty_lang_to_none(cls, v: object) -> object:
+        return None if v == "" else v
+
+    @field_validator("options", mode="before")
+    @classmethod
+    def _none_options_to_dict(cls, v: object) -> object:
+        return {} if v is None else v
 
 
 class RetryRequest(BaseModel):
-    """Request body for ``POST /api/task/{task_id}/retry``."""
+    """``POST /api/task/{task_id}/retry`` 请求体。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    main: str | None = None
-    options: dict[str, Any] = Field(default_factory=dict)
+    main: str | None = omit_none()
+    options: TaskOptions = Field(default_factory=TaskOptions)
 
 
 class AcceptedResponse(BaseModel):
-    """Unified 202/200 response for task creation, upload, share import, and retry."""
+    """任务创建、上传、共享导入与重试的统一 202/200 响应。"""
 
     task_id: str
     status: TaskStatus
     events_url: str
-    reader_url: str | None = None
-    cache: str | None = None
-    reused: bool | None = None
+    reader_url: str | None = omit_none()
+    cache: str | None = omit_none()
+    reused: bool | None = omit_none()
 
 
 class TaskChunkRow(BaseModel):
-    """Single chunk projection returned by ``GET /api/task/{task_id}/chunks``."""
+    """``GET /api/task/{task_id}/chunks`` 返回的单条分块视图。"""
 
     seq: int
     chunk_id: str
@@ -149,28 +207,28 @@ class TaskChunkRow(BaseModel):
 
 
 class TaskChunksPage(BaseModel):
-    """Paginated or seq-filtered chunks response."""
+    """分块分页或按序号集合查询响应。"""
 
     chunks: list[TaskChunkRow]
     total: int
 
 
 class TaskCancelResponse(BaseModel):
-    """Response for ``POST /api/task/{task_id}/cancel``."""
+    """``POST /api/task/{task_id}/cancel`` 响应。"""
 
     task_id: str
     status: Literal["cancelled"] = "cancelled"
 
 
 class TaskDeleteResponse(BaseModel):
-    """Response for ``DELETE /api/task/{task_id}``."""
+    """``DELETE /api/task/{task_id}`` 响应。"""
 
     task_id: str
     status: Literal["deleted"] = "deleted"
 
 
 class RetranslateChunkResponse(BaseModel):
-    """Response for ``POST /api/task/{task_id}/chunk/{seq}/retranslate``."""
+    """``POST /api/task/{task_id}/chunk/{seq}/retranslate`` 响应。"""
 
     task_id: str
     seq: int
@@ -178,7 +236,7 @@ class RetranslateChunkResponse(BaseModel):
 
 
 class SlimReport(BaseModel):
-    """Response for ``POST /api/tasks/slim``."""
+    """``POST /api/tasks/slim`` 产物瘦身统计响应。"""
 
     slimmed: int
     freed_bytes: int
@@ -186,6 +244,7 @@ class SlimReport(BaseModel):
 
 __all__ = [
     "AcceptedResponse",
+    "FrontMatterOptions",
     "RetranslateChunkResponse",
     "RetryRequest",
     "SlimReport",
@@ -197,6 +256,7 @@ __all__ = [
     "TaskError",
     "TaskListItem",
     "TaskListResponse",
+    "TaskOptions",
     "TaskSnapshot",
     "TaskUsage",
     "TranslateRequest",

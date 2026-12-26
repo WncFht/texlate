@@ -19,8 +19,8 @@ from fastapi import Depends, Request
 
 from texlate.server import srccut
 from texlate.server._common import src_tar_path, task_file_path
-from texlate.server.http import _api_error, _read_body, json_body_guard
-from texlate.server.schemas.srccut import LatexCutResponse
+from texlate.server.http import _api_error, json_body_guard
+from texlate.server.schemas.srccut import LatexCutRequest, LatexCutResponse
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -40,22 +40,24 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model_exclude_none=True,
         dependencies=[_JSON_GUARD_DEP],
     )
-    async def task_latex(request: Request, task_id: str) -> dict[str, Any]:
-        """选区 → 原始 LaTeX 切片（三级回落 + sentclip + gap 回收）。
+    async def task_latex(
+        request: Request, task_id: str, payload: LatexCutRequest
+    ) -> dict[str, Any]:
+        """选区 → 原始 LaTeX 切片（三级回落 + 句级裁剪 + 间隙回收）。
 
-        400 seqs 非法/超帽；404 task（``get_task`` 租户闸）；
-        422 ``arxiv_html``（无 tex 源——DOM 链 ``src/`` 只有 index.html）
-        或源全不可得。
+        400 seqs 非法/超限；404 task（租户隔离）；
+        422 ``arxiv_html``（无 tex 源）或源码均不可得。
         """
         row = deps.get_task(request, task_id)
         if str(row["kind"]) == "arxiv_html":
             raise _api_error(422, "arxiv_html 链无 LaTeX 源", "no_latex_source")
-        # _read_body 一口价：4MB 闸 + CT 415 + 坏 JSON→400——勿手搓 req.json()
-        body = await _read_body(request)
-        try:
-            req = srccut.parse_request(body)
-        except srccut.SrcCutError as e:
-            raise _api_error(e.status, e.detail, e.code) from e
+        req = srccut.LatexRequest(
+            seqs=tuple(payload.seqs),
+            head=(payload.head or "")[: srccut.ANCHOR_MAX],
+            tail=(payload.tail or "")[: srccut.ANCHOR_MAX],
+            mode=payload.mode,
+            gaps=payload.gaps,
+        )
         rows = deps.store.chunks.spans_by_seqs(task_id, list(req.seqs))
         task_dir = deps.task_dir(task_id)
         try:

@@ -69,56 +69,13 @@ class SrcCutError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class LatexRequest:
-    """``POST /latex`` 请求体决议结果（``parse_request`` 产物）。"""
+    """``POST /latex`` 请求参数对象（由路由层 Pydantic DTO 构造）。"""
 
     seqs: tuple[int, ...]
     head: str
     tail: str
     mode: str  # "sent"|"whole"
     gaps: bool
-
-
-def _anchor_field(body: dict[str, Any], name: str) -> str:
-    """``head``/``tail`` 入参闸：非 str → 400；超 ``ANCHOR_MAX`` 钳断不拒。"""
-    val = body.get(name)
-    if val is None:
-        return ""
-    if not isinstance(val, str):
-        raise SrcCutError(400, f"{name}: str ≤{ANCHOR_MAX}", "bad_request")
-    return val[:ANCHOR_MAX]
-
-
-def parse_request(body: dict[str, Any]) -> LatexRequest:
-    """请求体 → ``LatexRequest``；非法输入 → ``SrcCutError(400)``。
-
-    ``seqs`` 非空 ≤300、元素非负 int（bool 拒收）、去重保序；
-    ``mode`` 严格 ``sent|whole``（缺省 sent）；``gaps`` 严格 bool（缺省 true）；
-    ``head``/``tail`` 非 str 拒收、超帽钳断。
-    """
-    raw = body.get("seqs")
-    if not isinstance(raw, list) or not raw or len(raw) > SEQS_MAX:
-        raise SrcCutError(400, f"seqs: int 数组（1..{SEQS_MAX}）", "bad_request")
-    seqs: list[int] = []
-    seen: set[int] = set()
-    for v in raw:
-        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-            raise SrcCutError(400, "seqs: 元素须为非负 int", "bad_request")
-        if v not in seen:
-            seen.add(v)
-            seqs.append(v)
-    mode = body.get("mode", "sent")
-    if mode not in ("sent", "whole"):
-        raise SrcCutError(400, 'mode ∈ "sent"|"whole"', "bad_request")
-    gaps = body.get("gaps", True)
-    if not isinstance(gaps, bool):
-        raise SrcCutError(400, "gaps: bool", "bad_request")
-    return LatexRequest(
-        seqs=tuple(seqs),
-        head=_anchor_field(body, "head"),
-        tail=_anchor_field(body, "tail"),
-        mode=str(mode),
-        gaps=gaps,
-    )
 
 
 # ------------------------------------------------------------------ 路径/成员

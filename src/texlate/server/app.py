@@ -38,6 +38,7 @@ from texlate.core.config import ENV_COMPILE_TIMEOUT
 from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.events import EventBus
 from texlate.server.http import (
+    JsonBodyCapMiddleware,
     _allowed_local_host,
     _ApiError,
     _json_error,
@@ -187,6 +188,10 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
 
     # ------------------------------------------------------------ 横切
 
+    # 最内层用户中间件：位于 request_gate_mw 内侧、ExceptionMiddleware 外侧，
+    # 在 FastAPI 读取请求体前拦截超 4MB 的 JSON 载荷与非法 Content-Type。
+    app.add_middleware(JsonBodyCapMiddleware)
+
     @app.middleware("http")
     async def request_gate_mw(  # noqa: PLR0911 -- 闸序列每层一个早退 return
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -307,10 +312,13 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     async def _validation_400(
         _req: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        """Pydantic 错误列表转可读 detail（``loc: msg``；截前 3 条）。"""
+        """Pydantic 校验错误转为统一 400 错误体（畸形 JSON 归为 ``bad json``）。"""
+        errors = exc.errors()
+        if any(e.get("type") == "json_invalid" for e in errors):
+            return _json_error(400, "bad json", "invalid_request")
         msgs = "; ".join(
             f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg', '')}"
-            for e in exc.errors()[:3]
+            for e in errors[:3]
         )
         return _json_error(400, msgs or "请求参数校验失败", "invalid_request")
 

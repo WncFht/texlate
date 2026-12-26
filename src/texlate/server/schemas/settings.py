@@ -1,50 +1,51 @@
-"""Settings schemas for ``GET / PUT /api/settings``."""
+"""``GET / PUT /api/settings`` 读写接口的 Pydantic v2 模型。"""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 
-from texlate.server.schemas.common import (  # noqa: TC001 -- Pydantic runtime schema evaluation
+from texlate.server.schemas.common import (
     EngineName,
     TargetLang,
+    omit_none,
 )
 
 
 class SettingsResponse(BaseModel):
-    """Normalized settings payload (12 policy/quota fields + optional ``ignored`` echo)."""
+    """归一化设置出参（12 项策略/配额键及可选 ``ignored`` 回显）。"""
 
     target_lang: TargetLang
     glossary: str
-    glossary_dir: str | None = None
+    glossary_dir: str | None = omit_none()
     concurrency: int
     compile_timeout: float
     engine: EngineName
     context_guidance: bool
-    cors_origins: list[str] | None = None
+    cors_origins: list[str] | None = omit_none()
     quota_max_tasks: int
     quota_max_bytes: int
     retention_days: int
     retention_max_gb: int
-    ignored: list[str] | None = None
+    ignored: list[str] | None = omit_none()
 
 
 class SettingsPutRequest(BaseModel):
-    """Partial settings update payload; unknown keys are echoed in ``ignored``."""
+    """设置局部更新请求体；未识别的额外键不落盘并在响应 ``ignored`` 中回显。"""
 
     model_config = ConfigDict(extra="allow")
 
-    target_lang: TargetLang | None = None
-    glossary: str | None = None
-    glossary_dir: str | None = None
-    concurrency: int | None = None
-    compile_timeout: float | None = None
-    engine: EngineName | None = None
-    context_guidance: bool | None = None
-    cors_origins: list[str] | None = None
-    quota_max_tasks: int | None = None
-    quota_max_bytes: int | None = None
-    retention_days: int | None = None
-    retention_max_gb: int | None = None
+    target_lang: TargetLang | None = omit_none()
+    glossary: StrictStr | None = omit_none()
+    glossary_dir: StrictStr | None = omit_none()
+    concurrency: int | None = omit_none()
+    compile_timeout: float | None = omit_none()
+    engine: EngineName | None = omit_none()
+    context_guidance: StrictBool | None = omit_none()
+    cors_origins: list[StrictStr] | None = omit_none()
+    quota_max_tasks: int | None = omit_none()
+    quota_max_bytes: int | None = omit_none()
+    retention_days: int | None = omit_none()
+    retention_max_gb: int | None = omit_none()
 
 
 __all__ = [

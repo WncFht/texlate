@@ -222,51 +222,68 @@ class TestReaderPutMerge:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def test_field_level_merge(self, client: TestClient) -> None:
-        """body 出现的键更新、缺席的保留；``positions`` 按侧键深合并（fe-M4）。"""
+        """body 出现的键更新、缺席的保留；``positions`` 按侧键深合并。"""
         tid = mk_api_task(client, ARXIV)
         r1 = client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"en": {"page": 3}}, "zoom": 1.25},
+            json={
+                "positions": {"original": {"page": 3, "fraction": 0.2}},
+                "zoom": "125%",
+            },
         )
         assert r1.status_code == HTTPStatus.OK
         r2 = client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"zh": {"page": 7}}, "mode": "single"},
+            json={
+                "positions": {"translated": {"page": 7, "fraction": 0.4}},
+                "mode": "original",
+            },
         )
         assert r2.status_code == HTTPStatus.OK
         data = self._read_json(client, tid)
-        assert data["positions"] == {"en": {"page": 3}, "zh": {"page": 7}}
-        assert data["zoom"] == 1.25  # noqa: PLR2004 -- 上写值保留
-        assert data["mode"] == "single"
+        assert data["positions"] == {
+            "original": {"page": 3, "fraction": 0.2},
+            "translated": {"page": 7, "fraction": 0.4},
+        }
+        assert data["zoom"] == "125%"
+        assert data["mode"] == "original"
 
     def test_same_side_overwrites_other_side_kept(self, client: TestClient) -> None:
-        """单栏保存只改本侧——旧整覆写会把对侧位置抹掉。"""
+        """单栏保存只改本侧——保留另一侧位置。"""
         tid = mk_api_task(client, ARXIV)
         client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"en": {"page": 3}, "zh": {"page": 7}}},
+            json={
+                "positions": {
+                    "original": {"page": 3, "fraction": 0.0},
+                    "translated": {"page": 7, "fraction": 0.5},
+                }
+            },
         )
         client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"en": {"page": 9}}},
+            json={"positions": {"original": {"page": 9, "fraction": 0.25}}},
         )
         assert self._read_json(client, tid)["positions"] == {
-            "en": {"page": 9},
-            "zh": {"page": 7},
+            "original": {"page": 9, "fraction": 0.25},
+            "translated": {"page": 7, "fraction": 0.5},
         }
 
-    def test_non_dict_positions_replaces(self, client: TestClient) -> None:
-        """新 positions 非 dict 时整体生效（reset 语义）——不做交叉合并。"""
+    def test_invalid_positions_rejected_400(self, client: TestClient) -> None:
+        """非结构化 positions 被 Pydantic DTO 拒绝并返回 400，不覆盖已有状态。"""
         tid = mk_api_task(client, ARXIV)
+        init_pos = {"original": {"page": 3, "fraction": 0.0}}
         client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"en": {"page": 3}}},
+            json={"positions": init_pos},
         )
-        client.put(
+        bad = client.put(
             f"/api/task/{tid}/reader/position",
             json={"positions": "reset"},
         )
-        assert self._read_json(client, tid)["positions"] == "reset"
+        assert bad.status_code == HTTPStatus.BAD_REQUEST
+        assert bad.json()["code"] == "invalid_request"
+        assert self._read_json(client, tid)["positions"] == init_pos
 
 
 # ---------------------------------------------------------------- share manifest 字段上限

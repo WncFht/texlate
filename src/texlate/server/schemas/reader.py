@@ -1,10 +1,12 @@
-"""Reader, alignment, seqpos, reading state, and ``dual.json`` schemas."""
+"""阅读器、双栏对齐、锚点索引、阅读进度与 ``dual.json`` 契约模型。"""
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from texlate.server.schemas.common import omit_none
 
 ReaderViewKind = Literal["pdf", "html", "dom"]
 ReaderSide = Literal["original", "translated"]
@@ -12,17 +14,17 @@ ReaderMode = Literal["original", "translated", "split", "guide"]
 
 
 class Pos(BaseModel):
-    """Document reading / anchor coordinate."""
+    """文档阅读或锚点坐标。"""
 
     page: int
     fraction: float
-    x: float | None = None
-    x1: float | None = None
-    viewport: float | None = None
+    x: float | None = omit_none()
+    x1: float | None = omit_none()
+    viewport: float | None = omit_none()
 
 
 class RegionCoord(BaseModel):
-    """Vertical fraction range on a single page."""
+    """单页内的纵向比例区间。"""
 
     page: int
     start: float
@@ -30,39 +32,39 @@ class RegionCoord(BaseModel):
 
 
 class AlignmentPair(BaseModel):
-    """Matched original/translated landmark coordinate pair."""
+    """原文与译文匹配的地标坐标对。"""
 
-    id: str | None = None
+    id: str | None = omit_none()
     original: Pos
     translated: Pos
 
 
 class AlignmentRegion(BaseModel):
-    """Matched original/translated page region pair."""
+    """原文与译文匹配的页面区间对。"""
 
-    id: str | None = None
+    id: str | None = omit_none()
     original: RegionCoord
     translated: RegionCoord
 
 
 class AlignmentHeights(BaseModel):
-    """Per-page height arrays for original and translated PDFs."""
+    """原文与译文 PDF 各页高度数组。"""
 
-    original: list[float] | None = None
-    translated: list[float] | None = None
+    original: list[float] | None = omit_none()
+    translated: list[float] | None = omit_none()
 
 
 class Alignment(BaseModel):
-    """Cross-pane alignment table embedded in ``dual.json`` and reader info."""
+    """嵌入在 ``dual.json`` 与阅读器元数据中的跨栏对齐表。"""
 
     kind: str
-    heights: AlignmentHeights | None = None
-    pairs: list[AlignmentPair] | None = None
-    regions: list[AlignmentRegion] | None = None
+    heights: AlignmentHeights | None = omit_none()
+    pairs: list[AlignmentPair] | None = omit_none()
+    regions: list[AlignmentRegion] | None = omit_none()
 
 
 class ReaderDoc(BaseModel):
-    """Single reader pane document descriptor."""
+    """阅读器单侧文档描述。"""
 
     version: str
     pages: int
@@ -70,40 +72,42 @@ class ReaderDoc(BaseModel):
 
 
 class ReaderDocuments(BaseModel):
-    """Original and/or translated document descriptors."""
+    """阅读器原文与译文文档集合。"""
 
-    original: ReaderDoc | None = None
-    translated: ReaderDoc | None = None
+    original: ReaderDoc | None = omit_none()
+    translated: ReaderDoc | None = omit_none()
 
 
 class SeqPosEntry(BaseModel):
-    """Per-chunk original/translated anchor coordinates in ``seqpos.json``."""
+    """``seqpos.json`` 中单分块的原文与译文锚点。"""
 
-    o: Pos | None = None
-    t: Pos | None = None
+    o: Pos | None = omit_none()
+    t: Pos | None = omit_none()
 
 
 class ReadingPositions(BaseModel):
-    """Per-pane persisted reading positions."""
+    """双栏持久化的阅读位置。"""
 
-    original: Pos | None = None
-    translated: Pos | None = None
+    original: Pos | None = omit_none()
+    translated: Pos | None = omit_none()
 
 
 class ReadingState(BaseModel):
-    """Persisted reader viewport / layout state (``reading.json`` & ``PUT .../position``)."""
+    """阅读器视口与布局持久化状态（``reading.json`` 及 ``PUT .../position``）。"""
 
-    positions: ReadingPositions | None = None
-    active: ReaderSide | None = None
-    mode: ReaderMode | None = None
-    zoom: str | None = None
-    sync: bool | None = None
-    swapped: bool | None = None
-    document_version: str | None = None
+    model_config = ConfigDict(extra="ignore")
+
+    positions: ReadingPositions | None = omit_none()
+    active: ReaderSide | None = omit_none()
+    mode: ReaderMode | None = omit_none()
+    zoom: str | None = omit_none()
+    sync: bool | None = omit_none()
+    swapped: bool | None = omit_none()
+    document_version: str | None = omit_none()
 
 
 class ReaderInfoResponse(BaseModel):
-    """Response for ``GET /api/task/{task_id}/reader``."""
+    """``GET /api/task/{task_id}/reader`` 响应。"""
 
     documents: ReaderDocuments
     alignment: Alignment
@@ -113,39 +117,39 @@ class ReaderInfoResponse(BaseModel):
 
 
 class DualDocMeta(BaseModel):
-    """Document metadata entry inside ``dual.json``."""
+    """``dual.json`` 中的单文档元信息。"""
 
     version: str
     pages: int
 
 
 class DualDocuments(BaseModel):
-    """Original/translated document metadata in ``dual.json``."""
+    """``dual.json`` 中的原文/译文元信息集合。"""
 
-    original: DualDocMeta | None = None
-    translated: DualDocMeta | None = None
+    original: DualDocMeta | None = omit_none()
+    translated: DualDocMeta | None = omit_none()
 
 
 class DualChunk(BaseModel):
-    """Single bilingual chunk entry in ``dual.json``."""
+    """``dual.json`` 中的单条双语分块记录。"""
 
     seq: int
-    chunk_id: str | None = None
-    src_file: str | None = None
-    en: str | None = None
-    zh: str | None = None
-    kind: str | None = None
-    status: str | None = None
-    ph: dict[str, str] | None = None
+    chunk_id: str | None = omit_none()
+    src_file: str | None = omit_none()
+    en: str | None = omit_none()
+    zh: str | None = omit_none()
+    kind: str | None = omit_none()
+    status: str | None = omit_none()
+    ph: dict[str, str] | None = omit_none()
 
 
 class DualJson(BaseModel):
-    """Published ``dual.json`` artifact schema."""
+    """发布的 ``dual.json`` 产物契约模型。"""
 
     version: int
     documents: DualDocuments
-    alignment: Alignment | None = None
-    chunks: list[DualChunk] | None = None
+    alignment: Alignment | None = omit_none()
+    chunks: list[DualChunk] | None = omit_none()
 
 
 __all__ = [

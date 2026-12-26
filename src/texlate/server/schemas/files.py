@@ -1,4 +1,4 @@
-"""Artifact manifest schemas for ``/api/files/{task_id}``."""
+"""``/api/files/{task_id}`` 产物清单响应模型。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 
 class FileEntry(BaseModel):
-    """Single registered task artifact entry."""
+    """单条已登记的任务产物元数据。"""
 
     bytes: int | None = None
     sha256: str | None = None
@@ -15,7 +15,7 @@ class FileEntry(BaseModel):
 
 
 class FileManifestResponse(BaseModel):
-    """Artifact manifest keyed by DB artifact kind (``GET /api/files/{task_id}``)."""
+    """按数据库产物类型索引的产物清单响应（``GET /api/files/{task_id}``）。"""
 
     artifacts: dict[str, FileEntry]
 
