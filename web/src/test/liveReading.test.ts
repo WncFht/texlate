@@ -98,7 +98,7 @@ describe("mergeLive —— taskChunks 页增量合并", () => {
 // ---------- chunkUntranslated：徽标判定 ----------
 
 describe("chunkUntranslated —— 未翻译判定", () => {
-    it("status 在场以 !=ok 为准；ok+空 zh 也标（实际显原文）", () => {
+    it("status != ok 或 zh 为空均视为未翻译", () => {
         expect(chunkUntranslated({ status: "ok", zh: "译" })).toBe(false);
         expect(chunkUntranslated({ status: "fallback_orig", zh: "src" })).toBe(
             true,
@@ -106,13 +106,7 @@ describe("chunkUntranslated —— 未翻译判定", () => {
         expect(chunkUntranslated({ status: "failed", zh: "" })).toBe(true);
         expect(chunkUntranslated({ status: "pending", zh: "" })).toBe(true);
         expect(chunkUntranslated({ status: "ok", zh: "" })).toBe(true);
-    });
-
-    it("status 缺席（旧 dual.json）按 zh 是否为空兜底", () => {
-        expect(chunkUntranslated({ zh: "译文" })).toBe(false);
-        expect(chunkUntranslated({ zh: "" })).toBe(true);
-        expect(chunkUntranslated({ zh: "   " })).toBe(true);
-        expect(chunkUntranslated({})).toBe(true);
+        expect(chunkUntranslated({ status: "ok", zh: "   " })).toBe(true);
     });
 });
 
@@ -273,12 +267,12 @@ describe("HtmlPane —— 未翻译徽标", () => {
             }),
         );
 
-    it("译文侧：status!=ok 与旧文件空 zh 带徽标；ok 段不标；原文侧恒不标", async () => {
+    it("译文侧：status!=ok 或空 zh 带徽标；ok 段不标；原文侧恒不标", async () => {
         mount("translated", [
             { seq: 0, en: "e0", zh: "译文0", status: "ok" },
             { seq: 1, en: "e1", zh: "e1", status: "fallback_orig" },
-            { seq: 2, en: "e2", zh: "" }, // status 缺席 + zh 空 → 标
-            { seq: 3, en: "e3", zh: "译文3" }, // status 缺席 + zh 有 → 不标
+            { seq: 2, en: "e2", zh: "", status: "ok" }, // status=ok 但 zh 空 → 标
+            { seq: 3, en: "e3", zh: "译文3", status: "ok" }, // ok + zh 有 → 不标
         ]);
         await vi.waitFor(() =>
             expect(document.body.querySelectorAll("[data-chunk]").length).toBe(

@@ -238,11 +238,11 @@ describe("P2：chunk 帧按 seq 增量写（不再整组重建）", () => {
             done: 3,
             cached: 1,
             failed: 1,
-            items: [{ seq: 1, status: "cached" }],
+            items: [{ seq: 1, status: "fallback_orig" }],
         });
         expect(taskStore.live("k1")!.chunkItems.map((i) => i.status)).toEqual([
             "pending",
-            "cached",
+            "fallback_orig",
             "pending",
             "failed",
         ]);

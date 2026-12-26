@@ -21,7 +21,6 @@ vi.mock("../api/client", async (importOriginal) => {
 import { createHomeOptions } from "../home/options";
 import { createHomeSuggest, parseArxivId } from "../home/search";
 import { MAX_UPLOAD_BYTES, precheckUpload } from "../home/upload";
-import { parseArxivId as parseArxivIdViaPage } from "../pages/Home";
 
 beforeEach(() => {
     mocks.discoverSearch.mockReset().mockResolvedValue([]);
@@ -31,10 +30,7 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-describe("parseArxivId —— 本家 home/search，pages/Home 门面同源", () => {
-    it("门面再导出指向同一实现", () => {
-        expect(parseArxivIdViaPage).toBe(parseArxivId);
-    });
+describe("parseArxivId —— home/search 冒烟", () => {
     it("裸 id / URL / 拒绝冒烟", () => {
         expect(parseArxivId("2501.14787")).toBe("2501.14787");
         expect(parseArxivId("https://arxiv.org/abs/hep-th/9901001")).toBe(

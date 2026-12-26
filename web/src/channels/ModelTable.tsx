@@ -74,7 +74,7 @@ export default function ModelTable(props: {
                 ({ m }) =>
                     !q ||
                     m.model.toLowerCase().includes(q) ||
-                    m.redirect_model.toLowerCase().includes(q),
+                    (m.redirect_model ?? "").toLowerCase().includes(q),
             )
             .map(({ i }) => i);
     };

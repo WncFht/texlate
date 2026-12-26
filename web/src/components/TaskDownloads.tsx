@@ -19,9 +19,13 @@ export default function TaskDownloads(props: { task: TaskSnapshot }) {
     const [fetching, setFetching] = createSignal(false);
     let tried = false;
 
-    /** 幂等懒拉：首悬停/聚焦即预热，点开时多半已就绪；失败不留死闸可重试 */
+    const hasSnapArtifacts = () =>
+        props.task.artifacts != null &&
+        Object.keys(props.task.artifacts).length > 0;
+
+    /** 幂等懒拉：首次悬停或聚焦即预热，点开时多半已就绪；失败后可重试 */
     const ensure = () => {
-        if (tried || props.task.artifacts) return;
+        if (tried || hasSnapArtifacts()) return;
         tried = true;
         setFetching(true);
         api.files(props.task.task_id)
@@ -34,8 +38,7 @@ export default function TaskDownloads(props: { task: TaskSnapshot }) {
     };
 
     const items = () => {
-        const snap = props.task.artifacts;
-        if (snap) return downloadItems(snap);
+        if (hasSnapArtifacts()) return downloadItems(props.task.artifacts);
         const m = manifest();
         if (!m) return [];
         return downloadItems(

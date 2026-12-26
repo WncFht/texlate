@@ -235,11 +235,13 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
     it("published_rev 递增触发原子重载且 preserveReading 保留用户模式/缩放", async () => {
         const info1: ReaderInfo = {
             view: "html",
+            alignment: { kind: "pages" },
             documents: {},
             reading: { mode: "split", zoom: "100%", sync: true },
         };
         const info2: ReaderInfo = {
             view: "html",
+            alignment: { kind: "pages" },
             documents: {},
             reading: { mode: "original", zoom: "75%", sync: false },
         };
@@ -308,6 +310,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "reader").mockResolvedValue({
             view: "html",
+            alignment: { kind: "pages" },
             documents: {},
         });
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
@@ -355,6 +358,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
             total: 1,
             chunks: [
                 {
+                    chunk_id: "c_5",
                     seq: 5,
                     kind: "paragraph",
                     en: "src",

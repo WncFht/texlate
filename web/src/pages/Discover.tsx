@@ -52,16 +52,24 @@ let feedSeq = 0;
 
 const feedCacheKey = () => `${sort()}|${interval()}`;
 
-const cardDesc = (p: DiscoverPaper) =>
-    p.feed_description ||
-    p.paper_summary?.feedDescription ||
-    p.paper_summary?.summary ||
-    "";
+const cardDesc = (p: DiscoverPaper): string => {
+    const summary = p.paper_summary as
+        | { feedDescription?: string; summary?: string }
+        | undefined;
+    return (
+        p.feed_description ||
+        summary?.feedDescription ||
+        summary?.summary ||
+        ""
+    );
+};
 
 /** meta 行：浏览数 · 发表日期 · GitHub stars（有啥出啥，拼一行） */
 const cardMeta = (p: DiscoverPaper): string => {
     const parts: string[] = [];
-    const v = p.metrics?.visits_count;
+    const v = p.metrics?.visits_count as
+        | { last_7_days?: number; all?: number }
+        | undefined;
     const visits = v?.last_7_days ?? v?.all;
     if (visits != null) {
         parts.push(t.discover.views.replace("{n}", String(visits)));
@@ -122,8 +130,7 @@ export default function Discover(props: { nav(to: string): void }) {
     const [query, setQuery] = createSignal("");
     // hits=null=未发起/已清空；[]=搜过无匹配——两态驱动结果区显隐
     const [hits, setHits] = createSignal<DiscoverHit[] | null>(null);
-    // 组件内瞬态——卸载中飞不残留卡死（旧版挂模块级，fetch finally 被 alive
-    // 闸跳过后 loading 永真、chips 全瘫）
+    // 组件级加载态，随组件卸载自动释放
     const [loading, setLoading] = createSignal(false);
     const [failed, setFailed] = createSignal(false);
     const axSearch = createDebouncedAxSearch({

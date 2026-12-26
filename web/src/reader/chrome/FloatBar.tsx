@@ -1,27 +1,7 @@
-// FloatBar —— selectionchange→getBoundingClientRect→浮动工具条
-// （floatbar 预研版移植落地，TS + Solid 包装）。
-//
-// 行为锁定项（预研实证面，逐行对应）：
-//  * selectionchange → rAF 合帧 → 单次 getBoundingClientRect → fixed 定位；
-//  * 拖拽期压制：pointerDown 时 selectionchange 只记 pending，pointerup 才
-//    排程（'release' 默认）；非拖拽走 40ms 静默 debounce（键盘选区）；
-//  * 滚动跟随：document capture scroll（pane 内滚动容器不冒泡），每帧重算
-//    锚 rect 重放 place；锚出视口→藏（curRange 留存），滚回→重现；
-//  * 条自身 pointerdown/mousedown preventDefault——点钮不收选区；
-//    user-select:none 由 .floatbar 皮肤承担；
-//  * 仪器面 stats{events,schedules,positions,rectReads,shows,hides,
-//    lastShowMs,lastPlaceMs} + el.dataset.placement/flipped/state。
-//
-// 落地增量（实现文档三处对抗修复 + 仓内差异）：
-//  1) pointercancel 按 pointerup 同语义解卡——拖拽被打断（触摸滚动夺手势）
-//     不再永久卡死 pointerDown 压制位；
-//  2) opts.allowShow(range) 展示闸——空命令集/菜单开单期不示条；veto 时
-//     保锚（keepAnchor）以便 refresh() 在闸松后免 selectionchange 重现；
-//  3) 跨 pane 选区锚取 anchor 侧 rect 而非并集——union 会跨双栏缝把条
-//     悬到 gutter 上；实现=range.getClientRects() 滤 anchorNode 所在 pane
-//     盒内的 rect 再取并集，滤空回退 range.getBoundingClientRect()。
-//  ResizeObserver 属组件层（props.observeEls）——非滚动布局漂移
-// （pane 拉宽/字体回流）经 api.refresh() 全量重估。
+/**
+ * 划词浮动工具条：监听 selectionchange 并按选区锚点计算 fixed 视口定位，
+ * 支持拖拽延迟展示、滚动/缩放跟随以及跨栏选区单侧锚定。
+ */
 
 import {
     createEffect,
@@ -416,11 +396,9 @@ export function createFloatBar(opts: CreateFloatBarOpts = {}): FloatBarApi {
         show();
     }
 
-    // 条上按下不夺焦/不收选区（preventDefault 同时挡掉兼容 mouse 事件
-    // 的默认行为；mousedown 再兜一道旧路径）。
+    // 工具条上按下 pointerdown 时阻止默认行为，避免夺焦或收起选区
     const keepSel = (e: Event) => e.preventDefault();
     el.addEventListener("pointerdown", keepSel);
-    el.addEventListener("mousedown", keepSel);
 
     doc.addEventListener("selectionchange", onSelChange);
     doc.addEventListener("pointerdown", onPointerDown, true);
@@ -443,7 +421,6 @@ export function createFloatBar(opts: CreateFloatBarOpts = {}): FloatBarApi {
             clearTimeout(debounceT);
             if (rafId) win.cancelAnimationFrame(rafId);
             el.removeEventListener("pointerdown", keepSel);
-            el.removeEventListener("mousedown", keepSel);
             doc.removeEventListener("selectionchange", onSelChange);
             doc.removeEventListener("pointerdown", onPointerDown, true);
             doc.removeEventListener("pointerup", onPointerUp, true);

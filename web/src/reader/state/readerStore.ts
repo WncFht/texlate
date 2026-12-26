@@ -65,18 +65,12 @@ export {
 /** 三种窗格上报的 handle 联合 */
 export type AnyHandle = PaneHandle | HtmlPaneHandle | DomPaneHandle;
 
-/**
- * 计算终态任务的版本指纹（P0 #4：替代一次性 readerRequested 锁存）。
- * 优先使用服务端发布版本号 published_rev；缺失时回退 status + updated_at。
- */
+/** 计算终态任务的版本指纹，用于原子重载 reader 视图。 */
 export function revKeyOf(
     snap: TaskSnapshot | null | undefined,
 ): string | null {
     if (!snap || !isTerminal(snap.status)) return null;
-    if (snap.published_rev != null) {
-        return `rev:${snap.published_rev}:${snap.status}`;
-    }
-    return `${snap.status}:${snap.updated_at ?? 0}`;
+    return `rev:${snap.published_rev}:${snap.status}`;
 }
 
 const RETX_POLL_MS = 1500;
@@ -269,7 +263,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                           ...cur,
                           status,
                           stage: undefined,
-                          message: undefined,
+                          message: "",
                           error: null,
                           progress: 0,
                       }
@@ -432,7 +426,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     });
 
     const mapper = createMemo(() => {
-        const al = dual()?.alignment ?? info()?.alignment;
+        const al = info()?.alignment;
         const sp = seqPairs(seqposMap());
         if (!sp.length) return createPositionMapper(al, pageCounts());
         const merged: Alignment = {

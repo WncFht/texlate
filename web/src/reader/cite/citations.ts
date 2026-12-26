@@ -163,10 +163,8 @@ export function buildCiteIndex(dual: DualJson | null | undefined): CiteIndex {
 
 export interface PdfDocLike {
     getDestination(name: string): Promise<unknown[] | null>;
-    /** pdf.js≥4 返回 Map（含 name-tree 锚）；老版本为 Record——消费方须两形兼容 */
-    getDestinations?(): Promise<
-        Map<string, unknown> | Record<string, unknown> | null
-    >;
+    /** pdf.js v6 返回命名目标映射表（含 name-tree 锚） */
+    getDestinations?(): Promise<Map<string, unknown[]>>;
     getPageIndex(ref: unknown): Promise<number>;
     getPage(n: number): Promise<PdfPageLike>;
 }

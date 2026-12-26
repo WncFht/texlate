@@ -513,14 +513,7 @@ export function appendDownloadParam(url: string): string {
     return `${path}?${params.toString()}${hash}`;
 }
 
-/**
- * translate/upload 202 → 落地 hash 路由。reader_url 可能缺席（doc 类任务
- * 无 dual.json）——此时回 task_id 拼详情面：#/reader/:id 即任务详情页，
- * 在途出进度、终态无 reader 自动落产物下载面板，不 404 不白屏。
- */
-export function landingHash(
-    res: Pick<TranslateResponse, "task_id" | "reader_url">,
-): string {
-    const m = res.reader_url?.match(/\/task\/([A-Za-z0-9_-]+)\/reader/);
-    return `#/reader/${m?.[1] ?? res.task_id}`;
+/** 将任务创建回执转换为阅读器/详情页 hash 路由。 */
+export function landingHash(res: Pick<TranslateResponse, "task_id">): string {
+    return `#/reader/${res.task_id}`;
 }

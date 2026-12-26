@@ -31,9 +31,10 @@ import {
     pollChunksOnce,
     subscribeChunks,
 } from "../reader/logic/chunkPoll";
-import type { TaskChunkRow, TaskChunksPage } from "../api/client";
+import type { ChunkStatus, TaskChunkRow, TaskChunksPage } from "../api/client";
 
-const row = (seq: number, status: string, zh = ""): TaskChunkRow => ({
+const row = (seq: number, status: ChunkStatus, zh = ""): TaskChunkRow => ({
+    chunk_id: `c_${seq}`,
     seq,
     kind: "p",
     status,

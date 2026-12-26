@@ -221,17 +221,13 @@ export function chunkSideText(
 }
 
 /**
- * 段是否「未翻译」（呈现原文）：status 在场以 !ok 为准
- * （fallback_orig/failed/pending 均视为未译）；status 缺席（旧 dual.json）
- * 或 zh 空 → 实际显示的就是原文 → 同样标记。
+ * 判断段落是否呈现原文：status 非 "ok"（fallback_orig/failed/pending）或译文为空时返回 true。
  */
 export function chunkUntranslated(c: {
     status?: string;
     zh?: string;
 }): boolean {
-    return (
-        (c.status !== undefined && c.status !== "ok") || !(c.zh ?? "").trim()
-    );
+    return c.status !== "ok" || !(c.zh ?? "").trim();
 }
 
 // ---------------------------------------------------------------- LaTeX 适配
