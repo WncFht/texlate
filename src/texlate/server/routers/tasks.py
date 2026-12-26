@@ -417,6 +417,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     upd_fields["is_mock"] = 0
             else:
                 upd_fields = {"options_json": options_json}
+            deps.store.events.clear_warnings(task_id)
             deps.store.tasks.update_fields(task_id, **upd_fields)
         except Exception:
             # 已抢 queued 但清理/写 options 折了——不留 queued 半成品给

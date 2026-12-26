@@ -270,6 +270,7 @@ export const t = {
         statsStageNames: {
             autogloss: "Auto-glossary",
             translate: "Translate",
+            retry: "Chunk repair",
             resid: "Residual",
             logfix: "Logfix",
             llmfix: "LLM fix",

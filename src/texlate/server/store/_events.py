@@ -78,6 +78,15 @@ class EventRepo(_Repo):
         ).fetchone()
         return int(row["mx"])
 
+    def clear_warnings(self, task_id: str) -> int:
+        """清除任务历史 ``warning`` 事件（``retry`` 重跑时避免旧轮次告警叠新轮次）。"""
+        with self._tx() as conn:
+            cur = conn.execute(
+                "DELETE FROM task_events WHERE task_id = ? AND type = 'warning'",
+                (task_id,),
+            )
+            return cur.rowcount
+
     def _warnings(self, task_id: str) -> list[str]:
         """task_events 重放 warning 事件 → snapshot ``warnings`` 串列。
 

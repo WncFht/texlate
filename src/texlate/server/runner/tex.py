@@ -286,6 +286,15 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         parsed = await asyncio.to_thread(
             parse_base, base_dir, main_rel, front_matter=fm, callbacks=cb
         )
+        _total_c, reset_c = runner.store.chunks.reconcile_parsed_chunks(
+            task_id, parsed.chunk_rows
+        )
+        if reset_c > 0:
+            runner.emit_log(
+                task_id,
+                f"解析占位符更新：重置 {reset_c} 个变动分块为待译（保留其余已译分块）",
+                secrets.api_key,
+            )
     scans = parsed.scans
 
     share_sourced = is_share_import or bool(opts.get("share"))

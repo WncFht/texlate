@@ -74,8 +74,90 @@ class ChunkRepo(_Repo):
 
     def delete_chunks(self, task_id: str) -> int:
         """清任务全部 chunks（retry 换 main 等解析产物作废面）→ 删行数。"""
-        cur = self.conn.execute("DELETE FROM chunks WHERE task_id = ?", (task_id,))
-        return cur.rowcount
+        with self._tx() as conn:
+            cur = conn.execute("DELETE FROM chunks WHERE task_id = ?", (task_id,))
+            return cur.rowcount
+
+    def reconcile_parsed_chunks(
+        self, task_id: str, parsed_rows: list[dict[str, Any]]
+    ) -> tuple[int, int]:
+        """断点恢复时将库内旧 chunks 与最新 ``parse_base`` 产物对齐。
+
+        - 若 ``(chunk_id, src_text)`` 列表完全一致，零写盘直接返回 ``(len, 0)``；
+        - 若解析器演进（如 ``[[MATH_n]]`` → ``[[DMATH_n]]``）导致部分块 ``src_text`` 变化，
+          则在单事务内以 ``parsed_rows`` 重建 ``chunks``，仅保留 ``(chunk_id, src_text)``
+          完全未变的 ``ok`` 译文，变化块归位 ``pending`` 并同步刷新 ``tasks`` 计数。
+        """
+        existing = self.all_chunks(task_id)
+        old_sig = [(str(r["chunk_id"]), str(r["src_text"])) for r in existing]
+        new_sig = [(str(r["chunk_id"]), str(r["src_text"])) for r in parsed_rows]
+        if old_sig == new_sig:
+            return len(parsed_rows), 0
+
+        preserved = {
+            (str(r["chunk_id"]), str(r["src_text"])): r
+            for r in existing
+            if str(r["status"]) == "ok" and isinstance(r.get("translation"), str)
+        }
+        rebuilt: list[tuple[Any, ...]] = []
+        done_n = 0
+        for r in parsed_rows:
+            cid = str(r["chunk_id"])
+            src = str(r["src_text"])
+            prev = preserved.get((cid, src))
+            if prev is not None:
+                done_n += 1
+                rebuilt.append(
+                    (
+                        task_id,
+                        r["seq"],
+                        cid,
+                        r["src_file"],
+                        r["byte_start"],
+                        r["byte_end"],
+                        r["kind"],
+                        src,
+                        "ok",
+                        prev["translation"],
+                        None,
+                        int(prev.get("attempts") or 0),
+                        prev.get("warnings"),
+                    )
+                )
+            else:
+                rebuilt.append(
+                    (
+                        task_id,
+                        r["seq"],
+                        cid,
+                        r["src_file"],
+                        r["byte_start"],
+                        r["byte_end"],
+                        r["kind"],
+                        src,
+                        "pending",
+                        None,
+                        None,
+                        0,
+                        None,
+                    )
+                )
+        reset_n = len(parsed_rows) - done_n
+        with self._tx() as conn:
+            conn.execute("DELETE FROM chunks WHERE task_id = ?", (task_id,))
+            conn.executemany(
+                "INSERT INTO chunks (task_id, seq, chunk_id, src_file,"
+                " byte_start, byte_end, kind, src_text,"
+                " status, translation, error_code, attempts, warnings)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                rebuilt,
+            )
+            conn.execute(
+                "UPDATE tasks SET total_chunks = ?, done_chunks = ?, failed_chunks = 0"
+                " WHERE id = ?",
+                (len(parsed_rows), done_n, task_id),
+            )
+        return len(parsed_rows), reset_n
 
     def chunks_page(
         self, task_id: str, *, offset: int = 0, limit: int = 100

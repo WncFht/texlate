@@ -498,12 +498,8 @@ def test_cache_prune_step_chunks_deletions(tmp_path: Path) -> None:
     store.open()
     try:
         old_ts = time.time() - 120 * 86400
-        store.cache.flush_puts(
-            [(f"old_{i}", f"t{i}", "m", "zh-CN") for i in range(5)]
-        )
-        store.conn.execute(
-            "UPDATE translation_cache SET last_hit_at = ?", (old_ts,)
-        )
+        store.cache.flush_puts([(f"old_{i}", f"t{i}", "m", "zh-CN") for i in range(5)])
+        store.conn.execute("UPDATE translation_cache SET last_hit_at = ?", (old_ts,))
         assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 2  # noqa: PLR2004
         assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 2  # noqa: PLR2004
         assert store.cache.prune_step(max_age_days=90, max_rows=100, batch_size=2) == 1
@@ -519,6 +515,7 @@ def test_store_tx_savepoint_isolates_inner_rollback(tmp_path: Path) -> None:
     try:
         tid_outer = new_task_id()
         tid_inner = new_task_id()
+
         def _inner_fail() -> None:
             with store._tx():  # noqa: SLF001
                 store.create_task(
@@ -555,3 +552,90 @@ def test_unpack_zip_rejects_existing_symlink_target(tmp_path: Path) -> None:
     warnings = upload.unpack_zip(archive, dest)
     assert "reject_dir_clash:evil.tex" in warnings
     assert outside.read_text(encoding="utf-8") == "KEEP"
+
+
+def test_reconcile_parsed_chunks_resets_changed_placeholders_and_preserves_unchanged(
+    tmp_path: Path,
+) -> None:
+    """解析器升级（如 ``[[MATH_0]]``→``[[DMATH_0]]``）时，仅重置变化块并保留未变 ``ok`` 译文。"""
+    store = Store(tmp_path / "rec.db")
+    store.open()
+    try:
+        tid = new_task_id()
+        store.create_task(task_id=tid, kind="arxiv", target_lang="zh-CN", model="m1")
+        old_rows = [
+            {
+                "seq": 0,
+                "chunk_id": "c0",
+                "src_file": "main.tex",
+                "byte_start": 0,
+                "byte_end": 20,
+                "kind": "para",
+                "src_text": "Pure prose chunk.",
+            },
+            {
+                "seq": 1,
+                "chunk_id": "c1",
+                "src_file": "main.tex",
+                "byte_start": 21,
+                "byte_end": 50,
+                "kind": "para",
+                "src_text": "Equation [[MATH_0]] end.",
+            },
+        ]
+        store.chunks.insert_chunks(tid, old_rows)
+        store.flush_chunk_batch(
+            tid,
+            [
+                ("c0", {"status": "ok", "translation": "纯正文分块。"}),
+                ("c1", {"status": "ok", "translation": "公式 [[MATH_0]] 结束。"}),
+            ],
+            [],
+            {"total": 2, "done": 2, "cached": 0, "failed": 0, "progress": 85},
+        )
+        # 相同签名 → 零写盘无重置
+        total, reset = store.chunks.reconcile_parsed_chunks(tid, old_rows)
+        assert (total, reset) == (2, 0)
+
+        # c1 占位符升级为 [[DMATH_0]] → c0 保留 ok，c1 归位 pending
+        new_rows = [
+            old_rows[0],
+            {**old_rows[1], "src_text": "Equation [[DMATH_0]] end."},
+        ]
+        total, reset = store.chunks.reconcile_parsed_chunks(tid, new_rows)
+        assert (total, reset) == (2, 1)
+        after = {r["chunk_id"]: r for r in store.all_chunks(tid)}
+        assert after["c0"]["status"] == "ok"
+        assert after["c0"]["translation"] == "纯正文分块。"
+        assert after["c1"]["status"] == "pending"
+        assert after["c1"]["translation"] is None
+        assert after["c1"]["src_text"] == "Equation [[DMATH_0]] end."
+        snap = store.snapshot(tid, artifacts={}) or {}
+        assert snap["counters"]["done"] == 1
+        assert snap["counters"]["failed"] == 0
+    finally:
+        store.close()
+
+
+def test_events_clear_warnings_drops_stale_warnings_on_retry(tmp_path: Path) -> None:
+    """``retry`` 重跑清除上轮遗留 ``warning`` 事件，避免旧轮次告警与新轮次叠加显示。"""
+    store = Store(tmp_path / "warn.db")
+    store.open()
+    try:
+        tid = new_task_id()
+        store.create_task(task_id=tid, kind="arxiv", target_lang="zh-CN", model="m1")
+        store.events.append_event(
+            tid, "warning", {"code": "chunks_failed", "message": "53 块回退原文"}
+        )
+        assert len((store.snapshot(tid, artifacts={}) or {})["warnings"]) == 1
+        removed = store.events.clear_warnings(tid)
+        assert removed == 1
+        assert (store.snapshot(tid, artifacts={}) or {})["warnings"] == []
+        store.events.append_event(
+            tid, "warning", {"code": "chunks_failed", "message": "1 块回退原文"}
+        )
+        assert (store.snapshot(tid, artifacts={}) or {})["warnings"] == [
+            "[chunks_failed] 1 块回退原文"
+        ]
+    finally:
+        store.close()

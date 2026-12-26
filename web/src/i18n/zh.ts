@@ -260,6 +260,7 @@ export const t = {
         statsStageNames: {
             autogloss: "自动术语",
             translate: "正文翻译",
+            retry: "单块修复",
             resid: "残余补译",
             logfix: "校验重译",
             llmfix: "编译修复",
