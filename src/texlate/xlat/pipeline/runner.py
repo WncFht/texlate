@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
@@ -29,7 +28,6 @@ from texlate.xlat.batch import (
 )
 from texlate.xlat.client import (
     CURRENT_USAGE_STAGE,
-    REASONING_MIN_MAX_TOKENS,
     ChatError,
     ContentFilterError,
     EmptyContentError,
@@ -183,8 +181,6 @@ class XlatPipeline:
         )
         #: 运行时自适应批字符上限（遇截断后自动收缩，避免后续同规模批重复撞截断）
         self._effective_batch_chars: int = self.cfg.batch_max_chars
-        #: 运行时有效 ``max_tokens``（截断时若低于推理模型下限自动抬升至 ``REASONING_MIN_MAX_TOKENS``）
-        self._effective_max_tokens: int = self.cfg.max_tokens
         #: 多成员批截断事件计数（≥2 次才缩批，避免单次异常硬块拖垮后续健康批）
         self._truncation_events: int = 0
         self._doc_glossary: dict[str, str] = (
@@ -422,20 +418,8 @@ class XlatPipeline:
         merged.update(right_res)
         return merged
 
-    def _bump_max_tokens_on_truncation(self, batch_id: str) -> None:
-        """截断时若有效 ``max_tokens`` 低于推理模型下限，单次抬升至 ``REASONING_MIN_MAX_TOKENS``。"""
-        if self._effective_max_tokens < REASONING_MIN_MAX_TOKENS:
-            log.info(
-                "batch %s truncated → raising effective max_tokens %d → %d",
-                batch_id,
-                self._effective_max_tokens,
-                REASONING_MIN_MAX_TOKENS,
-            )
-            self._effective_max_tokens = REASONING_MIN_MAX_TOKENS
-
     def _on_batch_truncated(self, batch_id: str, batch_chars: int) -> None:
-        """记录多成员批截断事件；首次截断守住 ``max_tokens`` 下限，第 2 次起按 0.75 温和缩批。"""
-        self._bump_max_tokens_on_truncation(batch_id)
+        """记录多成员批截断事件；第 2 次起按 0.75 温和缩批。"""
         self._truncation_events += 1
         if self._truncation_events < _ADAPTIVE_SHRINK_MIN_EVENTS:
             return
@@ -462,6 +446,22 @@ class XlatPipeline:
 
         batch_chars = sum(len(c.content) for _i, c in send)
         if batch_chars > self._effective_batch_chars:
+            if self.budget.exhausted and self.budget.max_calls >= self.budget.hard_cap:
+                log.warning(
+                    "batch %s budget_guard_exceeded (%d/%d) → fallback_orig",
+                    batch_id,
+                    self.budget.calls_used,
+                    self.budget.max_calls,
+                )
+                return {
+                    i: self._skip(
+                        c,
+                        "budget_guard_exceeded: fallback to original",
+                        batch_id,
+                        kind="validate",
+                    )
+                    for i, c in send
+                }
             log.debug(
                 "batch %s (%d chars > effective %d) → pre-bisect before LLM call",
                 batch_id,
@@ -510,7 +510,7 @@ class XlatPipeline:
                     system=prefix.system,
                     user=user,
                     temperature=self.cfg.temperature,
-                    max_tokens=self._effective_max_tokens,
+                    max_tokens=self.cfg.max_tokens,
                     prompt_cache_key=prefix.cache_key,
                 )
         except LengthTruncatedError:
@@ -599,16 +599,11 @@ class XlatPipeline:
         """单块入口：缓存命中短路 → KV 温热有界翻译/修复。"""
         if initial_failure is None and (hit := self._cache_hit(c, batch_id)):
             return hit
-        cfg = (
-            self.cfg
-            if self._effective_max_tokens == self.cfg.max_tokens
-            else replace(self.cfg, max_tokens=self._effective_max_tokens)
-        )
         res = await translate_or_repair_chunk(
             c,
             translator=self.translator,
             prefix=self._ensure_prefix(),
-            cfg=cfg,
+            cfg=self.cfg,
             validator=self.validator,
             repair_fn=self._repair_fn(c),
             budget=self.budget,
@@ -673,7 +668,7 @@ class XlatPipeline:
                     system=prefix.system,
                     user=user,
                     temperature=self.cfg.temperature,
-                    max_tokens=self._effective_max_tokens,
+                    max_tokens=self.cfg.max_tokens,
                     prompt_cache_key=prefix.cache_key,
                 )
         except Exception as e:  # noqa: BLE001 -- 传输崩=保留原译，不算一次有效修复
@@ -971,12 +966,15 @@ class XlatPipeline:
         if not work_items:
             return
         items = [it if isinstance(it, WorkItem) else WorkItem(*it) for it in work_items]
-        # 确保直接调用 _drain 的单测同样持有足额 BudgetGuard
-        if self.budget.max_calls < len(items):
-            total_chunks = sum(
-                len(it.pieces) if it.kind == "split" else len(it.affected())
-                for it in items
-            )
+        # 确保直接调用 _drain 的单测同样持有足额 BudgetGuard（含 hard_cap）
+        total_chunks = sum(
+            len(it.pieces) if it.kind == "split" else len(it.affected()) for it in items
+        )
+        if self.budget.max_calls < len(items) or (
+            self.cfg.max_calls is None
+            and self.budget.calls_used == 0
+            and self.budget.hard_cap < 2 * total_chunks + 24
+        ):
             self.budget = BudgetGuard.for_work_items(
                 len(items), override=self.cfg.max_calls, total_chunks=total_chunks
             )
@@ -1022,7 +1020,6 @@ class XlatPipeline:
         """跑完整篇翻译并返回与输入同序的结果表。"""
         self.auth_gate = AuthGate(self.cfg.auth_fail_threshold)
         self._effective_batch_chars = self.cfg.batch_max_chars
-        self._effective_max_tokens = self.cfg.max_tokens
         self._truncation_events = 0
         fatal = _FatalLedger()
         completed, done_map = self._load_resumed(fatal)

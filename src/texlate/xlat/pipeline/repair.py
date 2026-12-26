@@ -147,7 +147,7 @@ class BudgetGuard:
         self.hard_cap = (
             max(self.max_calls, hard_cap)
             if hard_cap is not None
-            else max(self.max_calls, 6 * self.max_calls)
+            else max(self.max_calls, 4 * self.max_calls)
         )
         self.calls_used = 0
 

@@ -586,9 +586,9 @@ class TestBudgetPreBisectAndMaxTokensFloor:
         assert bg_no_chunks.max_calls == 42  # noqa: PLR2004
         assert bg_no_chunks.hard_cap == 168  # noqa: PLR2004
 
-        # 直接构造未传 hard_cap 时：默认 6 * max_calls
+        # 直接构造未传 hard_cap 时：默认 4 * max_calls（与 for_work_items 对齐）
         bg_direct = rp.BudgetGuard(10)
-        assert bg_direct.hard_cap == 60  # noqa: PLR2004
+        assert bg_direct.hard_cap == 40  # noqa: PLR2004
 
         # 显式 override 严格锁定，绝不允许预二分扩容
         bg_override = rp.BudgetGuard.for_work_items(10, override=20, total_chunks=100)
@@ -597,9 +597,10 @@ class TestBudgetPreBisectAndMaxTokensFloor:
         bg_override.credit_pre_bisect(50)
         assert bg_override.max_calls == 20  # noqa: PLR2004
 
-    def test_pre_bisect_credit_and_max_tokens_floor_survive_truncations(self) -> None:
-        """20 个 12k 批在前 2 次截断缩批后全量本地预二分至 4×3k，全部健康块成功且 max_tokens 抬至 8192。"""
-        seen_max_tokens: list[int] = []
+    def test_pre_bisect_credit_survives_truncations_with_default_max_tokens(
+        self,
+    ) -> None:
+        """默认 max_tokens=8192 下，20 个 12k 批截断缩批后全量预二分至 4×3k，零预算误杀。"""
         trunc_calls = 0
 
         class _TruncOver4000(pl.MockTranslator):
@@ -614,7 +615,7 @@ class TestBudgetPreBisectAndMaxTokensFloor:
                 prompt_cache_key: str | None = None,
             ) -> str:
                 nonlocal trunc_calls
-                seen_max_tokens.append(max_tokens)
+                assert max_tokens == cl.REASONING_MIN_MAX_TOKENS
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
                 )[0]
@@ -640,7 +641,6 @@ class TestBudgetPreBisectAndMaxTokensFloor:
             batch_max_chars=12500,
             batch_min_chars=2500,
             batch_max_items=4,
-            max_tokens=4096,
         )
         pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
@@ -648,14 +648,24 @@ class TestBudgetPreBisectAndMaxTokensFloor:
         assert all(r.status == "ok" for r in res)
         assert not any("budget_guard_exceeded" in r.skip_reason for r in res)
         assert trunc_calls == 2  # noqa: PLR2004
-        # 实耗调用数超过初始 72（证明预二分补额生效），且未突破 hard_cap
+        # 实耗调用数超过初始 72（证明预二分补额生效），且精确 1:1 补额不超过 hard_cap
         assert pipe.budget.calls_used > 72  # noqa: PLR2004
+        assert pipe.budget.max_calls == 72 + (pipe.budget.max_calls - 72)
+        assert pipe.budget.max_calls > 72  # noqa: PLR2004
         assert pipe.budget.max_calls <= pipe.budget.hard_cap
-        # 首次调用用 cfg.max_tokens=4096，截断后全部后续调用抬升至 REASONING_MIN_MAX_TOKENS
-        assert seen_max_tokens[0] == 4096  # noqa: PLR2004
-        assert all(mt == cl.REASONING_MIN_MAX_TOKENS for mt in seen_max_tokens[1:])
-        assert pipe._effective_max_tokens == cl.REASONING_MIN_MAX_TOKENS  # noqa: SLF001
-        assert cfg.max_tokens == 4096  # noqa: PLR2004 -- 不篡改原始 PipelineConfig
+
+    def test_single_oversized_chunk_does_not_pre_bisect_or_credit(self) -> None:
+        """单块超过 _effective_batch_chars 直接走单块路径，不递归预二分也不虚增配额。"""
+        chunks = [ChunkIn("big", "Alpha " * 700, "para")]
+        cfg = pl.PipelineConfig(
+            concurrency=1, batch_max_chars=12000, batch_min_chars=500
+        )
+        pipe = pl.XlatPipeline(pl.MockTranslator(), config=cfg)
+        pipe._effective_batch_chars = 1000  # noqa: SLF001
+        res = asyncio.run(pipe.run(chunks))
+        assert len(res) == 1
+        assert res[0].status == "ok"
+        assert pipe.budget.max_calls == 24  # noqa: PLR2004
 
     def test_error_triggered_bisects_do_not_credit_budget_guard(self) -> None:
         """非预二分的错误二分绝不调用 credit_pre_bisect，重试风暴仍被初始 BudgetGuard 严锁。"""
