@@ -57,6 +57,7 @@ from ._common import (
     _pull_cursor,
     _slot_elem,
 )
+from .args.read import delim_step
 from .grpscan import (
     _IMPORT2,
     _GrpScan,
@@ -317,13 +318,18 @@ class _Pending(_GrpScan):
 
     @staticmethod
     def _absorb_grp_tail(
-        src: TokenSource, fid: int, *, brace: bool, depth: int
+        src: TokenSource,
+        fid: int,
+        *,
+        brace: bool,
+        depth: int,
+        g_depth: int = 0,
     ) -> list[Tok] | None:
         r"""跨界已开 ``{``/``[`` 组的流侧续收 → 新拉 token 列 / ``None``。
 
         ``_collect_group`` 的续段对价：``eol_par`` 是组内容物不判界；
         ``gen>0``/异 fid/EOF 先至 → 已读全量退回、``None``（组未闭即参
-        失配）。``depth`` 承 ``_grp_open_tail`` 组末残深从此续计。
+        失配）。``depth`` 与 ``g_depth`` 承 ``_grp_open_tail`` 组末残深从此续计。
         """
         seq: list[Tok] = []
         while True:
@@ -334,16 +340,8 @@ class _Pending(_GrpScan):
                 src.unread(seq)
                 return None
             seq.append(y)
-            if brace:
-                is_open = y.kind == "lbrace"
-                is_close = y.kind == "rbrace"
-            else:
-                is_open = y.kind == "other" and y.text == "["
-                is_close = y.kind == "other" and y.text == "]"
-            if is_open:
-                depth += 1
-            elif is_close:
-                depth -= 1
+            delta, g_depth = delim_step(y, brace=brace, g_depth=g_depth)
+            depth += delta
             if depth == 0:
                 return seq
 
@@ -393,7 +391,14 @@ class _Pending(_GrpScan):
             kind = a.kind
             if kind in ("m", "o"):
                 if ai == 0 and cont is not None and cont[0] == "grp":
-                    hit0 = self._absorb_grp_tail(src, fid, brace=cont[1], depth=cont[2])
+                    _tag, c_brace, c_depth, *c_rest = cont
+                    hit0 = self._absorb_grp_tail(
+                        src,
+                        fid,
+                        brace=c_brace,
+                        depth=c_depth,
+                        g_depth=c_rest[0] if c_rest else 0,
+                    )
                     if hit0 is None:
                         unpull()
                         break
@@ -769,8 +774,13 @@ class _Pending(_GrpScan):
             ks = pend.ka_slots
             if pend.ka_cont is not None:
                 # key-arg 首槽 ``[`` 组跨界续收——``]`` 落位后余槽照走
+                _tag, k_brace, k_depth, *k_rest = pend.ka_cont
                 tail = self._absorb_grp_tail(
-                    src, o[0], brace=pend.ka_cont[1], depth=pend.ka_cont[2]
+                    src,
+                    o[0],
+                    brace=k_brace,
+                    depth=k_depth,
+                    g_depth=k_rest[0] if k_rest else 0,
                 )
                 if tail is None:
                     ks = []

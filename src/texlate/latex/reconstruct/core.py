@@ -371,17 +371,15 @@ def _realign_spans(
     return aligned
 
 
-def reconstruct_with_spans(
+def _reconstruct_impl(
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
+    record_spans: bool = False,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
-    """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
-
-    ``pipeline/logfix.py`` 直接消费本入口做零重扫归因，不再偷导私有 ``_Expander``。
-    """
+    r"""``reconstruct`` 与 ``reconstruct_with_spans`` 共享的单源重建实现。"""
     glue_latin = translations is not None
     marking = mark_seq0 is not None
     ex = _Expander(
@@ -390,27 +388,28 @@ def reconstruct_with_spans(
         glue_latin=glue_latin,
         mark_seq0=mark_seq0 if marking else None,
         mark_moving=mark_moving,
-        record_spans=True,
+        record_spans=record_spans,
     )
     out: list[str] = []
     out_spans: list[dict[int, tuple[int, int]]] = []
-    if marking:
-        sites = _piece_site_map(res)
-        for i, p in enumerate(res.pieces):
+    sites = _piece_site_map(res) if marking else None
+    for i, p in enumerate(res.pieces):
+        if sites is not None:
             ex.set_site(
                 sites.get(p.span.start, frozenset()),
                 res.pieces[i - 1].text[-64:] if i else "",
                 res.pieces[i + 1].text[:64] if i + 1 < len(res.pieces) else "",
             )
+        if record_spans:
             txt, sp = ex.expand_body_tracked(p.text)
             out.append(txt)
             out_spans.append(sp)
+        else:
+            out.append(ex.expand_body(p.text))
+    if record_spans:
+        raw, spans = _join_with_spans(out, out_spans, glue_latin=glue_latin)
     else:
-        for p in res.pieces:
-            txt, sp = ex.expand_body_tracked(p.text)
-            out.append(txt)
-            out_spans.append(sp)
-    raw, spans = _join_with_spans(out, out_spans, glue_latin=glue_latin)
+        raw, spans = (seg_join(out) if glue_latin else "".join(out)), {}
     if ex.dangling:
         log.warning(
             "splice unresolved placeholders left literal: %d kinds (e.g. %s)",
@@ -422,8 +421,29 @@ def reconstruct_with_spans(
         result = cjk_glue_fix(result)
         result = cjk_punct_close_guard(result)
         result = dblbrace_arg_fix(result)
-        spans = _realign_spans(raw, result, spans)
+        if record_spans:
+            spans = _realign_spans(raw, result, spans)
     return result, spans
+
+
+def reconstruct_with_spans(
+    res: ScanResult,
+    translations: dict[int, str] | None = None,
+    *,
+    mark_seq0: int | None = None,
+    mark_moving: bool = False,
+) -> tuple[str, dict[int, tuple[int, int]]]:
+    """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
+
+    ``pipeline/logfix.py`` 直接消费本入口做零重扫归因，不再偷导私有 ``_Expander``。
+    """
+    return _reconstruct_impl(
+        res,
+        translations,
+        mark_seq0=mark_seq0,
+        mark_moving=mark_moving,
+        record_spans=True,
+    )
 
 
 def reconstruct(
@@ -434,36 +454,11 @@ def reconstruct(
     mark_moving: bool = False,
 ) -> str:
     r"""按 pieces splice + 占位符 DAG 递归展开（docs/spec/latex-pipeline.md 伪码原样）。"""
-    glue_latin = translations is not None
-    marking = mark_seq0 is not None
-    ex = _Expander(
+    result, _spans = _reconstruct_impl(
         res,
-        translation_tokens(res, translations),
-        glue_latin=glue_latin,
-        mark_seq0=mark_seq0 if marking else None,
+        translations,
+        mark_seq0=mark_seq0,
         mark_moving=mark_moving,
+        record_spans=False,
     )
-    if marking:
-        sites = _piece_site_map(res)
-        out = []
-        for i, p in enumerate(res.pieces):
-            ex.set_site(
-                sites.get(p.span.start, frozenset()),
-                res.pieces[i - 1].text[-64:] if i else "",
-                res.pieces[i + 1].text[:64] if i + 1 < len(res.pieces) else "",
-            )
-            out.append(ex.expand_body(p.text))
-    else:
-        out = [ex.expand_body(p.text) for p in res.pieces]
-    result = seg_join(out) if glue_latin else "".join(out)
-    if ex.dangling:
-        log.warning(
-            "splice unresolved placeholders left literal: %d kinds (e.g. %s)",
-            len(ex.dangling),
-            ", ".join(sorted(ex.dangling)[:8]),
-        )
-    if translations:
-        result = cjk_glue_fix(result)
-        result = cjk_punct_close_guard(result)
-        result = dblbrace_arg_fix(result)
     return result

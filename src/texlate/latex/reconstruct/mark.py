@@ -472,23 +472,40 @@ def _first_next_slot(spec: tuple[str, ...], toks: list[str]) -> str | None:
     return None
 
 
-def _pending_opt_arg(text: str) -> bool:
-    r"""判定尾端宏的下一个未填槽位是否为可选参数 ``opt``（如 ``\item`` 后的 ``[label]``）。"""
+def _pending_slot(text: str, *, include_opt: bool = False) -> tuple[str, int] | None:
+    r"""判定尾端是否处于宏参数扫描区，返回 ``(待填槽型, 宏起点)`` 或 ``None``。
+
+    使用平衡括号扫描器消费 ``*`` / ``[...]`` / ``{...}``（支持 ``\multicolumn{2}
+    {>{\centering}p{3cm}}`` 等嵌套花括号），再按 ``_mark_arg_spec`` 逐参匹配；
+    ``include_opt=True`` 时同时识别下一个可接受的可选参数槽 ``opt``（如 ``\item`` 后的 ``[label]``）。
+    """
     win = text[-4096:]
     seg = _MARK_SPECIAL_TAIL_RX.sub("", win)
     stripped = seg.rstrip()
     matches = list(_MARK_CS_TAIL_RX.finditer(seg)) if stripped else []
     if not matches or (stripped[-1] not in "}*]" and matches[-1].end() < len(stripped)):
-        return False
+        return None
+    base = len(text) - len(win)
     for m in reversed(matches):
         toks, end = _scan_arg_prefix(seg, m.end())
         if end != len(seg):
             continue
         spec = _mark_arg_spec(m.group(0)[1:])
         if spec is None:
-            return False
-        return _first_next_slot(spec, toks) == "opt"
-    return False
+            return None
+        slot = (
+            _first_next_slot(spec, toks)
+            if include_opt
+            else _first_missing_arg(spec, toks)
+        )
+        return (slot, base + m.start()) if slot is not None else None
+    return None
+
+
+def _pending_opt_arg(text: str) -> bool:
+    r"""判定尾端宏的下一个未填槽位是否为可选参数 ``opt``（如 ``\item`` 后的 ``[label]``）。"""
+    hit = _pending_slot(text, include_opt=True)
+    return hit is not None and hit[0] == "opt"
 
 
 def _split_trailing_comment(s: str) -> tuple[str, str]:
@@ -510,28 +527,8 @@ def _split_trailing_comment(s: str) -> tuple[str, str]:
 
 
 def _pending_arg(text: str) -> tuple[str, int] | None:
-    r"""判定尾端是否处于宏参数扫描区，返回 ``(待填参型, 宏起点)`` 或 ``None``。
-
-    使用平衡括号扫描器消费 ``*`` / ``[...]`` / ``{...}``（支持 ``\multicolumn{2}
-    {>{\centering}p{3cm}}`` 等嵌套花括号），再按 ``_mark_arg_spec`` 逐参匹配。
-    """
-    win = text[-4096:]
-    seg = _MARK_SPECIAL_TAIL_RX.sub("", win)
-    stripped = seg.rstrip()
-    matches = list(_MARK_CS_TAIL_RX.finditer(seg)) if stripped else []
-    if not matches or (stripped[-1] not in "}*]" and matches[-1].end() < len(stripped)):
-        return None
-    base = len(text) - len(win)
-    for m in reversed(matches):
-        toks, end = _scan_arg_prefix(seg, m.end())
-        if end != len(seg):
-            continue
-        spec = _mark_arg_spec(m.group(0)[1:])
-        if spec is None:
-            return None
-        missing = _first_missing_arg(spec, toks)
-        return (missing, base + m.start()) if missing is not None else None
-    return None
+    r"""判定尾端是否处于必选宏参数扫描区，返回 ``(待填参型, 宏起点)`` 或 ``None``。"""
+    return _pending_slot(text, include_opt=False)
 
 
 _PH_EDGE_HEAD_RX = re.compile(r"^\s*(\[\[[A-Z]+_\d+\]\])")

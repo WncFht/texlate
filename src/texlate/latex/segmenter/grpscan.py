@@ -58,6 +58,7 @@ from ._common import (
     _verb_delim_tok,
     _WSpec,
 )
+from .args.read import delim_step
 
 if TYPE_CHECKING:
     from texlate.latex.segmenter import Segmenter
@@ -142,31 +143,23 @@ class _GrpScan:
     @staticmethod
     def _grp_open_tail(
         toks: list[Tok], i: int, *, brace: bool
-    ) -> tuple[str, bool, int] | None:
+    ) -> tuple[str, bool, int, int] | None:
         r"""``_grp_bal`` 否决的细分 → 跨界续扫态 / ``None``（失配终止）。
 
         同口径重数深度：``eol_par`` 穿组 → ``None``（参扫终界同规）；
-        深度未归零走到列尾 = 组真跨界 → ``("grp", 定界族, 残深)`` 交
-        ``_absorb_grp_tail`` 流侧续收（``[..]`` 版式组在 def 体内不需
-        配平——``\vv{pre \foo[ww}`` 实形，``{`` 组同理备齐）。
+        深度未归零走到列尾 = 组真跨界 → ``("grp", 定界族, 残深, 花括号残深)``
+        交 ``_absorb_grp_tail`` 流侧续收（``[..]`` 扫描时同样跟踪嵌套 ``{...}``）。
         """
         depth = 0
+        g_depth = 0
         for x in toks[i:]:
             if x.kind == "eol_par":
                 return None
-            if brace:
-                if x.kind == "lbrace":
-                    depth += 1
-                elif x.kind == "rbrace":
-                    depth -= 1
-            elif x.kind == "other":
-                if x.text == "[":
-                    depth += 1
-                elif x.text == "]":
-                    depth -= 1
+            delta, g_depth = delim_step(x, brace=brace, g_depth=g_depth)
+            depth += delta
             if depth == 0:
                 return None
-        return ("grp", brace, depth) if depth else None
+        return ("grp", brace, depth, g_depth) if depth else None
 
     def _grp_spec_walk(
         self: Segmenter, toks: list[Tok], i: int, m: object

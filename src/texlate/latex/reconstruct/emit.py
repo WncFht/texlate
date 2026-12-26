@@ -14,6 +14,11 @@ from typing import Final
 
 from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
+from texlate.latex.reconstruct.fix import (
+    cjk_punct_close_guard,
+    dblbrace_arg_fix,
+    unicode_math_fix,
+)
 from texlate.latex.reconstruct.mark import _brace_events, strip_seq_marks
 
 _ENV_TOKEN_COUNT_RX = re.compile(r"\\(begin|end)\s*\{([^{}\s]+)\}")
@@ -78,7 +83,9 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
         zh_plain = re.sub(r"\s+", "", strip_seq_marks(zh_tex))
         total = hit = 0
         for t in translations.values():
-            for seg in PH_RX.split(t):
+            # 与 reconstruct 译文侧确定性后处理保持双侧对称归一，避免 post-fix 引发误报
+            t_norm = dblbrace_arg_fix(cjk_punct_close_guard(unicode_math_fix(t)))
+            for seg in PH_RX.split(t_norm):
                 seg_s = re.sub(r"\s+", "", seg)
                 if len(seg_s) < _SEG_HIT_MIN_CHARS:
                     continue
