@@ -56,7 +56,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             req = srccut.parse_request(body)
         except srccut.SrcCutError as e:
             raise _api_error(e.status, e.detail, e.code) from e
-        rows = deps.store.spans_by_seqs(task_id, list(req.seqs))
+        rows = deps.store.chunks.spans_by_seqs(task_id, list(req.seqs))
         task_dir = deps.task_dir(task_id)
         try:
             # 文件 IO（base 树读/tar 成员拆/dual.json 解析）卸出事件循环

@@ -46,7 +46,7 @@ def _mk_chunks(client: TestClient, tid: str, n: int) -> None:
     """插 n 条 pending chunk（seq 0..n-1）。"""
     client.portal.call(
         partial(
-            client.app.state.store.insert_chunks,
+            client.app.state.store.chunks.insert_chunks,
             tid,
             [
                 mk_chunk_row(

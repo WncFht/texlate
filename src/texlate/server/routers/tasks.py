@@ -64,11 +64,11 @@ _JSON_GUARD_DEP = Depends(json_body_guard)
 
 async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
     """Wipe parsed chunks, ``base/``, ``builds/``, and derived file records on main/mock retry."""
-    deps.store.delete_chunks(task_id)
+    deps.store.chunks.delete_chunks(task_id)
     task_root = deps.task_dir(task_id)
     recs = [
         (kind, rec)
-        for kind, rec in deps.store.files(task_id).items()
+        for kind, rec in deps.store.files.list_files(task_id).items()
         if kind != "src_tar"
     ]
 
@@ -84,7 +84,7 @@ async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
 
     await asyncio.to_thread(_wipe)
     for kind, _rec in recs:
-        deps.store.delete_file(task_id, kind)
+        deps.store.files.delete_file(task_id, kind)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
@@ -225,9 +225,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     f"seqs 个数 ≤{CHUNKS_PAGE_MAX}",
                     "invalid_request",
                 )
-            rows, total = deps.store.chunks_by_seqs(task_id, sorted(wanted))
+            rows, total = deps.store.chunks.chunks_by_seqs(task_id, sorted(wanted))
         else:
-            rows, total = deps.store.chunks_page(task_id, offset=offset, limit=limit)
+            rows, total = deps.store.chunks.chunks_page(task_id, offset=offset, limit=limit)
         return JSONResponse(
             {
                 "chunks": [
@@ -266,7 +266,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 f"status ∈ {sorted(_ALL_STATUSES)}",
                 "invalid_request",
             )
-        rows, total = deps.store.list_tasks_page(
+        rows, total = deps.store.tasks.list_tasks_page(
             deps.auth(request).tenant,
             status=status or None,
             limit=limit,
@@ -363,7 +363,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         # 后用户无任何重跑入口（done ∉ RETRYABLE_FROM 是故意的常规闸，
         # mock 行是例外）。下方 transition 须 force（store 层守卫不认
         # mock 例外——本端点已验标记，属端点授权越闸）。
-        mock_done = row["status"] == "done" and bool(opts.get("mock_run"))
+        mock_done = row["status"] == "done" and (
+            bool(row.get("is_mock")) or bool(opts.get("mock_run"))
+        )
         # 状态守卫必须在一切 mutation 之前——done 任务 retry 只许纯 409，
         # 不得先清 chunks/删目录/写 options（B3）
         if row["status"] not in RETRYABLE_FROM and not mock_done:
@@ -424,9 +426,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     "published_rev": 0,
                     "published_engine": None,
                 }
+                if mock_done:
+                    upd_fields["is_mock"] = 0
             else:
                 upd_fields = {"options_json": options_json}
-            deps.store.update_fields(task_id, **upd_fields)
+            deps.store.tasks.update_fields(task_id, **upd_fields)
         except Exception:
             # 已抢 queued 但清理/写 options 折了——不留 queued 半成品给
             # dispatcher 捡，转 fault 把责任落回行状态
@@ -459,7 +463,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 f"任务状态 {row['status']}：仅 done/partial 终态可单块重译",
                 "invalid_state",
             )
-        if seq < 0 or not deps.store.chunk_exists(task_id, seq):
+        if seq < 0 or not deps.store.chunks.chunk_exists(task_id, seq):
             return _json_error(404, f"no chunk seq {seq}", "not_found")
         if row["auth_source"] == "header" and not request.headers.get("x-texlate-key"):
             return _json_error(
@@ -502,7 +506,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             "done",
             {"status": "deleted", "artifacts": {}, "stats": {}},
         )
-        if not deps.store.delete_task_guard(task_id, blocked=ACTIVE_STATUSES):
+        if not deps.store.tasks.delete_task_guard(task_id, blocked=ACTIVE_STATUSES):
             # 读时终态、删前被并发 retry 激活（跨进程/极端时序）——条件写兜底
             return _json_error(
                 409,

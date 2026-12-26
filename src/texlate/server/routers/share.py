@@ -122,7 +122,7 @@ async def _register_share_zip(deps: AppDeps, task_id: str, bundle: Path) -> None
     except OSError as e:
         log.warning("share.zip 镜像登记失败 %s: %s", task_id, e)
         return
-    deps.store.put_file(task_id, "share_zip", "share.zip", size=size, sha256=sha)
+    deps.store.files.put_file(task_id, "share_zip", "share.zip", size=size, sha256=sha)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺

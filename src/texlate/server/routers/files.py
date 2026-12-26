@@ -91,7 +91,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
                 "created_at": rec["created_at"],
                 "url": f"/api/files/{task_id}/{KIND_URL.get(kind, kind)}",
             }
-            for kind, rec in deps.store.files(task_id).items()
+            for kind, rec in deps.store.files.list_files(task_id).items()
         }
         return JSONResponse({"artifacts": out})
 
@@ -108,7 +108,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         db_kind = URL_KIND.get(kind)
         if db_kind is None:
             return _json_error(404, f"unknown kind {kind!r}", "not_found")
-        rec = deps.store.file_record(task_id, db_kind)
+        rec = deps.store.files.file_record(task_id, db_kind)
         if rec is None:
             return _json_error(404, f"no artifact {kind}", "not_found")
         if version and rec.get("sha256") and version != rec["sha256"]:

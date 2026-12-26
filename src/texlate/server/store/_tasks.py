@@ -60,14 +60,8 @@ assert f"({_sql_str_list(_CACHE_KEY_HELD_STATUSES)})" in DDL  # noqa: S101 -- �
 _TERMINAL_IN = f"({_qmarks(TERMINAL_STATUSES)})"
 _TERMINAL_ARGS: tuple[str, ...] = tuple(sorted(TERMINAL_STATUSES))
 
-#: mock 审计键排除谓词（M1）：``options_json`` 内嵌 ``mock_run`` 标记的行
-#: 不进 reuse/active 命中集——mock 产物跨请求复用即毒传播。``json_extract``
-#: 遇坏 JSON 会炸整条查询（存量 options_json 可经直写腐化）——``json_valid``
-#: 先行，坏格按无标记收编（腐化行先于 mock_run 时代，无标记可读）。
-_MOCK_RUN_EXCLUDE = (
-    " AND CASE WHEN json_valid(options_json)"
-    " THEN json_extract(options_json, '$.mock_run') IS NULL ELSE 1 END"
-)
+#: 排除 mock 任务行：使用强类型整型列 ``is_mock`` 替代 ``json_extract``。
+_MOCK_RUN_EXCLUDE = " AND is_mock = 0"
 
 
 class TaskRepo(_Repo):
@@ -88,15 +82,17 @@ class TaskRepo(_Repo):
         auth_source: str = "none",
         tenant: str = "local",
         cache_key: str | None = None,
+        is_mock: bool = False,
     ) -> dict[str, Any]:
         """插入 queued 任务行；cache_key 唯一索引撞 → IntegrityError 上抛。"""
         now = time.time()
         idem_raw = (options or {}).get("idempotency_key")
+        mock_flag = 1 if (is_mock or bool((options or {}).get("mock_run"))) else 0
         self.conn.execute(
             "INSERT INTO tasks (id, kind, status, title, arxiv_id, source_name,"
             " target_lang, model, config_json, options_json, auth_source,"
-            " tenant, cache_key, idempotency_key, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " tenant, cache_key, idempotency_key, is_mock, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 task_id,
                 kind,
@@ -112,6 +108,7 @@ class TaskRepo(_Repo):
                 tenant,
                 cache_key,
                 str(idem_raw) if idem_raw else None,
+                mock_flag,
                 now,
                 now,
             ),

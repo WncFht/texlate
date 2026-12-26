@@ -314,7 +314,7 @@ async def _lookup(body: dict[str, Any]) -> dict[str, Any]:
 def _kept_list(deps: AppDeps, request: Request, task_id: str) -> dict[str, Any]:
     """任务 kept 全集 ``{kept: {key: payload}}``——ReaderView mount 一次取回。"""
     deps.get_task(request, task_id)
-    return {"kept": deps.store.kept_list(task_id)}
+    return {"kept": deps.store.kept.kept_list(task_id)}
 
 
 async def _kept_put(deps: AppDeps, request: Request, task_id: str) -> dict[str, Any]:
@@ -327,12 +327,12 @@ async def _kept_put(deps: AppDeps, request: Request, task_id: str) -> dict[str, 
     payload = body.get("payload")
     if payload is None:
         # unkeep——幂等（未存在也 200，乐观写回滚不区分先态）
-        deps.store.kept_delete(task_id, key)
+        deps.store.kept.kept_delete(task_id, key)
         return {"kept": False}
     if not isinstance(payload, dict):
         raise _api_error(400, "payload: object|null", "bad_request")
     try:
-        deps.store.kept_put(task_id, key, payload)
+        deps.store.kept.kept_put(task_id, key, payload)
     except StoreError as e:
         raise _api_error(400, str(e), "bad_request") from e
     return {"kept": True}
@@ -343,7 +343,7 @@ def _kept_delete(
 ) -> dict[str, Any]:
     """按 key 删 kept（``:path`` 容纳 key 内 ``/``）；未命中 → 404。"""
     deps.get_task(request, task_id)
-    if not deps.store.kept_delete(task_id, key):
+    if not deps.store.kept.kept_delete(task_id, key):
         raise _api_error(404, "kept ref not found", "not_found")
     return {"kept": False}
 
@@ -363,7 +363,7 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
     keys = request.query_params.get("keys") or ""
     all_flag = _qint(request, "all")
     download = _qint(request, "download")
-    kept = deps.store.kept_list(task_id)
+    kept = deps.store.kept.kept_list(task_id)
     idx = await asyncio.to_thread(bibexport.load_src_index, src_tar_path(deps, task_id))
 
     if keys:

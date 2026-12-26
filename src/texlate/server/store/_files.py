@@ -55,7 +55,7 @@ class FileRepo(_Repo):
             "rev": int(rev),
         }
 
-    def files(self, task_id: str) -> dict[str, dict[str, Any]]:
+    def list_files(self, task_id: str) -> dict[str, dict[str, Any]]:
         """产物清单 ``{kind: {bytes, sha256, rev, created_at, path}}``。"""
         rows = self.conn.execute(
             "SELECT kind, path, bytes, sha256, rev, created_at FROM files WHERE task_id = ?",

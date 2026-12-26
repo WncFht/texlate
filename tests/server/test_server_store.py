@@ -105,20 +105,20 @@ class TestRecoverStartup:
     def test_active_to_interrupted(self, store: Store) -> None:
         row = mk_task_row(store)
         store.transition(row["id"], "translating", force=True)
-        out = store.recover_startup()
+        out = store.tasks.recover_startup()
         assert out == {"interrupted": 1, "needs_auth": 0}
         assert store.get(row["id"])["status"] == "interrupted"
 
     def test_header_source_to_needs_auth(self, store: Store) -> None:
         row = mk_task_row(store, auth_source="header")
         store.transition(row["id"], "compiling", force=True)
-        out = store.recover_startup()
+        out = store.tasks.recover_startup()
         assert out == {"interrupted": 0, "needs_auth": 1}
         assert store.get(row["id"])["status"] == "needs_auth"
 
     def test_queued_untouched(self, store: Store) -> None:
         row = mk_task_row(store)
-        store.recover_startup()
+        store.tasks.recover_startup()
         assert store.get(row["id"])["status"] == "queued"
 
 
@@ -135,19 +135,19 @@ class TestCacheKey:
 
     def test_find_active_and_reusable(self, store: Store) -> None:
         row = mk_task_row(store, cache_key="ck3")
-        assert store.find_active_by_cache_key("ck3")["id"] == row["id"]
-        assert store.find_reusable("ck3") is None
+        assert store.tasks.find_active_by_cache_key("ck3")["id"] == row["id"]
+        assert store.tasks.find_reusable("ck3") is None
         store.transition(row["id"], "done", force=True)
-        assert store.find_active_by_cache_key("ck3") is None
-        assert store.find_reusable("ck3")["id"] == row["id"]
+        assert store.tasks.find_active_by_cache_key("ck3") is None
+        assert store.tasks.find_reusable("ck3")["id"] == row["id"]
 
     def test_find_reusable_excludes_partial(self, store: Store) -> None:
         """partial 是降级交付不克隆——毒传播先例 t_f74894ebc691aaf4。"""
         row = mk_task_row(store, cache_key="ckp")
         store.transition(row["id"], "partial", force=True)
-        assert store.find_reusable("ckp") is None
+        assert store.tasks.find_reusable("ckp") is None
         store.transition(row["id"], "done", force=True)
-        assert store.find_reusable("ckp")["id"] == row["id"]
+        assert store.tasks.find_reusable("ckp")["id"] == row["id"]
 
 
 def _chunk(seq: int) -> dict:
@@ -165,14 +165,14 @@ def _chunk(seq: int) -> dict:
 class TestChunks:
     def test_insert_and_counts(self, store: Store) -> None:
         row = mk_task_row(store)
-        store.insert_chunks(row["id"], [_chunk(0), _chunk(1)])
-        assert store.has_chunks(row["id"])
-        counts = store.chunk_counts(row["id"])
+        store.chunks.insert_chunks(row["id"], [_chunk(0), _chunk(1)])
+        assert store.chunks.has_chunks(row["id"])
+        counts = store.chunks.chunk_counts(row["id"])
         assert counts == {"total": 2, "done": 0, "failed": 0}
 
     def test_flush_batch_counters(self, store: Store) -> None:
         row = mk_task_row(store)
-        store.insert_chunks(row["id"], [_chunk(i) for i in range(3)])
+        store.chunks.insert_chunks(row["id"], [_chunk(i) for i in range(3)])
         store.flush_chunk_batch(
             row["id"],
             [
@@ -183,7 +183,7 @@ class TestChunks:
             [("k1", "译0", "m", "zh-CN")],
             {"total": 3, "done": 3, "cached": 1, "failed": 2, "tokens": 7},
         )
-        counts = store.chunk_counts(row["id"])
+        counts = store.chunks.chunk_counts(row["id"])
         # done = 已处理（ok+fallback_orig+failed）；failed = fallback_orig+failed
         assert counts == {"total": 3, "done": 3, "failed": 2}
         out = store.get(row["id"])
@@ -195,12 +195,12 @@ class TestChunks:
         assert chunks["c0"]["translation"] == "译0"
         assert chunks["c1"]["status"] == "fallback_orig"
         assert chunks["c2"]["error_code"] == "validate"
-        assert store.cache_get("k1") == "译0"
+        assert store.cache.cache_get("k1") == "译0"
 
     def test_warnings_persisted(self, store: Store) -> None:
         """T3：chunk warnings 落 chunks.warnings（JSON 列）。"""
         row = mk_task_row(store)
-        store.insert_chunks(row["id"], [_chunk(0)])
+        store.chunks.insert_chunks(row["id"], [_chunk(0)])
         store.flush_chunk_batch(
             row["id"],
             [
@@ -233,9 +233,9 @@ class TestIdempotencyKey:
         """options.idempotency_key 建行时提升为一等列（find_by_idempotency 走列查）。"""
         row = mk_task_row(store, options={"idempotency_key": "k-new"})
         assert row["idempotency_key"] == "k-new"
-        assert store.find_by_idempotency("local", "k-new")["id"] == row["id"]
-        assert store.find_by_idempotency("local", "nope") is None
-        assert store.find_by_idempotency("other", "k-new") is None  # 租户隔离
+        assert store.tasks.find_by_idempotency("local", "k-new")["id"] == row["id"]
+        assert store.tasks.find_by_idempotency("local", "nope") is None
+        assert store.tasks.find_by_idempotency("other", "k-new") is None  # 租户隔离
         assert mk_task_row(store)["idempotency_key"] is None
 
 
@@ -270,10 +270,10 @@ class TestUsage:
     def test_record_and_snapshot(self, store: Store) -> None:
         """T4：record_usage upsert 累加 + snapshot 带 usage。"""
         row = mk_task_row(store)
-        assert store.usage_for(row["id"]) is None
+        assert store.usage.usage_for(row["id"]) is None
         snap = store.snapshot(row["id"], artifacts={})
         assert "usage" not in snap
-        store.record_usage(
+        store.usage.record_usage(
             row["id"],
             model="m1",
             calls=2,
@@ -282,7 +282,7 @@ class TestUsage:
             cached_tokens=20,
             latency_s=1.5,
         )
-        store.record_usage(
+        store.usage.record_usage(
             row["id"],
             model="m1",
             calls=1,
@@ -291,7 +291,7 @@ class TestUsage:
             cached_tokens=4,
             latency_s=0.5,
         )
-        u = store.usage_for(row["id"])
+        u = store.usage.usage_for(row["id"])
         assert u is not None
         assert u["calls"] == 3  # noqa: PLR2004 -- 2+1 upsert 累加
         assert u["prompt_tokens"] == 110  # noqa: PLR2004
@@ -328,17 +328,17 @@ class TestUsage:
 class TestEvents:
     def test_seq_monotonic(self, store: Store) -> None:
         row = mk_task_row(store)
-        s1 = store.append_event(row["id"], "stage", {"stage": "parsing"})
-        s2 = store.append_event(row["id"], "chunk", {"done": 1})
+        s1 = store.events.append_event(row["id"], "stage", {"stage": "parsing"})
+        s2 = store.events.append_event(row["id"], "chunk", {"done": 1})
         assert s1 == 1
         assert s2 == s1 + 1
-        assert store.last_seq(row["id"]) == s2
+        assert store.events.last_seq(row["id"]) == s2
 
     def test_events_since(self, store: Store) -> None:
         row = mk_task_row(store)
-        store.append_event(row["id"], "a", {})
-        store.append_event(row["id"], "b", {"x": 1})
-        evs = store.events_since(row["id"], 1)
+        store.events.append_event(row["id"], "a", {})
+        store.events.append_event(row["id"], "b", {"x": 1})
+        evs = store.events.events_since(row["id"], 1)
         assert [e["type"] for e in evs] == ["b"]
         assert evs[0]["data"] == {"x": 1}
 
@@ -358,11 +358,11 @@ class TestSnapshot:
         """snapshot.warnings 重放 task_events 的 warning 事件（非恒空）。"""
         row = mk_task_row(store)
         assert store.snapshot(row["id"], artifacts={})["warnings"] == []
-        store.append_event(row["id"], "stage", {"stage": "translating"})
-        store.append_event(
+        store.events.append_event(row["id"], "stage", {"stage": "translating"})
+        store.events.append_event(
             row["id"], "warning", {"code": "chunks_failed", "message": "2 块回退原文"}
         )
-        store.append_event(
+        store.events.append_event(
             row["id"], "warning", {"code": "mock_translator", "message": "占位"}
         )
         snap = store.snapshot(row["id"], artifacts={})

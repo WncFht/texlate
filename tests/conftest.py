@@ -985,7 +985,7 @@ def store_call[T](client: TestClient, fn: Callable[..., T], *args: object) -> T:
 
 def task_events(client: TestClient, tid: str) -> list[dict]:
     """task_events 全量回放（portal 回 loop 线程读 store）。"""
-    return store_call(client, client.app.state.store.events_since, tid, 0)
+    return store_call(client, client.app.state.store.events.events_since, tid, 0)
 
 
 def force_status(client: TestClient, tid: str, status: str) -> None:
@@ -1013,7 +1013,7 @@ def reg_artifact(
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(blob)
     return client.portal.call(
-        partial(client.app.state.store.put_file, tid, kind, name, data_dir=tdir)
+        partial(client.app.state.store.files.put_file, tid, kind, name, data_dir=tdir)
     )
 
 

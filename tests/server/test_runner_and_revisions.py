@@ -66,7 +66,7 @@ class TestPublishRevisionAtomicity:
             assert got is not None
             assert got["published_rev"] == 1
             assert got["published_engine"] == "hjfy-pdflatex"
-            files = store.files("t_rev0000000000001")
+            files = store.files.list_files("t_rev0000000000001")
             assert files["zh_pdf"]["rev"] == 1
             assert files["zh_pdf"]["path"] == "builds/rev-1-hjfy-pdflatex/zh.pdf"
             assert files["dual_json"]["rev"] == 1
@@ -79,7 +79,7 @@ class TestPublishRevisionAtomicity:
                     "xelatex",
                     {"zh_pdf": "builds/rev-1-xelatex/zh.pdf"},
                 )
-            assert store.files("t_missing000000000") == {}
+            assert store.files.list_files("t_missing000000000") == {}
         finally:
             store.close()
 
@@ -197,7 +197,7 @@ class TestRunnerEndToEndRevisions:
             c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
             deadline = time.monotonic() + 15.0
             while time.monotonic() < deadline:
-                evs = c.portal.call(partial(c.app.state.store.events_since, tid, 0))
+                evs = c.portal.call(partial(c.app.state.store.events.events_since, tid, 0))
                 if any(
                     e["type"] == "log"
                     and ("未出 pdf" in str(e["data"]) or "重译编译" in str(e["data"]))
@@ -251,7 +251,7 @@ class TestRunnerEndToEndRevisions:
             def _wait_chunk_ev(after_idx: int) -> dict:
                 deadline = time.monotonic() + 15.0
                 while time.monotonic() < deadline:
-                    evs = c.portal.call(partial(store.events_since, tid, 0))[after_idx:]
+                    evs = c.portal.call(partial(store.events.events_since, tid, 0))[after_idx:]
                     hit = next((e for e in evs if e["type"] == "chunk"), None)
                     if hit is not None:
                         return hit
@@ -274,7 +274,7 @@ class TestRunnerEndToEndRevisions:
             assert before_fail["counters"]["failed"] == 1
             assert before_fail["counters"]["done"] == total
 
-            ev_before = len(c.portal.call(partial(store.events_since, tid, 0)))
+            ev_before = len(c.portal.call(partial(store.events.events_since, tid, 0)))
             c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
             ev1 = _wait_chunk_ev(ev_before)
             assert ev1["data"]["failed"] == 0
@@ -298,7 +298,7 @@ class TestRunnerEndToEndRevisions:
             before_pend = c.get(f"/api/task/{tid}").json()
             assert before_pend["counters"]["done"] == total - 1
 
-            ev_before2 = len(c.portal.call(partial(store.events_since, tid, 0)))
+            ev_before2 = len(c.portal.call(partial(store.events.events_since, tid, 0)))
             c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
             ev2 = _wait_chunk_ev(ev_before2)
             assert ev2["data"]["done"] == total

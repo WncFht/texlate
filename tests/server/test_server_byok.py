@@ -125,7 +125,7 @@ class TestNoKeyLeak:
             partial(
                 lambda: {
                     "task": store.get(tid),
-                    "events": store.events_since(tid, 0),
+                    "events": store.events.events_since(tid, 0),
                 }
             )
         )

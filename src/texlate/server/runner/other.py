@@ -91,7 +91,7 @@ async def run_html_task(
             ),
             "title": fetched.doc.title,
         }
-        runner.store.update_fields(task_id, **upd)
+        runner.store.tasks.update_fields(task_id, **upd)
         row.update(upd)
         hit = runner._try_post_resolve_reuse(  # noqa: SLF001
             task_id, row, secrets, fetched.base_id, fetched.version, source="html"
@@ -109,7 +109,7 @@ async def run_html_task(
         src_html = src_dir / "index.html"
         src_html.write_text(fetched.html, encoding="utf-8", newline="")
         size, sha = file_meta(src_html)
-        runner.store.put_file(
+        runner.store.files.put_file(
             task_id, "src_html", "src/index.html", size=size, sha256=sha
         )
         (src_dir / ".fetch-done").write_text("", encoding="utf-8", newline="")
@@ -123,9 +123,9 @@ async def run_html_task(
             arxiv_id=str(row["arxiv_id"]),
         )
 
-    if not runner.store.has_chunks(task_id):
+    if not runner.store.chunks.has_chunks(task_id):
         runner._emit_stage(task_id, "parsing", "解析工程", PROGRESS["parsing"][0])  # noqa: SLF001
-        runner.store.insert_chunks(task_id, html_chunk_rows(html_doc))
+        runner.store.chunks.insert_chunks(task_id, html_chunk_rows(html_doc))
         runner._emit_stage(task_id, "parsing", "解析完成", PROGRESS["parsing"][1])  # noqa: SLF001
 
     await run_translate_stage(
@@ -154,7 +154,7 @@ async def run_html_task(
     )
     arts = BuildArtifacts(rev=rev, engine="html", build_dir=build_dir, files=emitted)
     runner._publish_artifacts_atomic(task_id, rev, "html", arts)  # noqa: SLF001
-    failed = runner.store.chunk_counts(task_id)["failed"]
+    failed = runner.store.chunks.chunk_counts(task_id)["failed"]
     if failed == 0:
         runner._finish_terminal(task_id, row, "done")  # noqa: SLF001
     else:
@@ -185,7 +185,7 @@ async def run_doc_task(  # noqa: PLR0915 -- full doc export lifecycle
         raise StageError(code, msg, stage="translating")
     src = uploads[0]
     size, sha = await asyncio.to_thread(file_meta, src)
-    runner.store.put_file(
+    runner.store.files.put_file(
         task_id, "src_tar", f"upload/{src.name}", size=size, sha256=sha
     )
     runner._emit_stage(task_id, "translating", "文档插译", PROGRESS["translating"][0])  # noqa: SLF001
@@ -227,7 +227,7 @@ async def run_doc_task(  # noqa: PLR0915 -- full doc export lifecycle
             failed_cnt += 1
         tokens_est += (len(r.source) + len(r.translation)) // 4
         lo, hi = PROGRESS["translating"]
-        runner.store.update_fields(
+        runner.store.tasks.update_fields(
             task_id,
             done_chunks=done_cnt,
             failed_chunks=failed_cnt,
@@ -273,7 +273,7 @@ async def run_doc_task(  # noqa: PLR0915 -- full doc export lifecycle
             real_tok = usage["prompt_tokens"] + usage["completion_tokens"]
             if real_tok > 0:
                 tokens_est = real_tok
-            runner.store.record_usage(
+            runner.store.usage.record_usage(
                 task_id,
                 model=str(row["model"]),
                 calls=usage["calls"],
@@ -285,12 +285,12 @@ async def run_doc_task(  # noqa: PLR0915 -- full doc export lifecycle
         await aclose_translator(translator)
 
     d_size, d_sha = await asyncio.to_thread(file_meta, dst)
-    runner.store.put_file(
+    runner.store.files.put_file(
         task_id, f"zh_{row['kind']}", dst.name, size=d_size, sha256=d_sha
     )
     report = doc_res.report
     n_bad = report.skipped + report.fault
-    runner.store.update_fields(
+    runner.store.tasks.update_fields(
         task_id,
         total_chunks=report.units,
         done_chunks=report.translated + report.unchanged,
@@ -387,9 +387,9 @@ async def run_pdf_task(  # noqa: C901, PLR0915 -- full babeldoc lifecycle
         should_cancel=cancel_flag.is_set,
     )
     tokens = int(run.stats.get("total_tokens") or 0)
-    runner.store.update_fields(task_id, tokens=tokens)
+    runner.store.tasks.update_fields(task_id, tokens=tokens)
     if tokens:
-        runner.store.record_usage(
+        runner.store.usage.record_usage(
             task_id,
             model=str(row["model"]),
             calls=0,

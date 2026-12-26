@@ -33,7 +33,8 @@ from texlate.server.store import (
     row_json,
     slim_task_dir,
 )
-from texlate.server.store._common import _dir_size, _retention_drop_order
+from texlate.server.sweep import dir_size as _dir_size
+from texlate.server.sweep import retention_drop_order as _retention_drop_order
 
 if TYPE_CHECKING:
     import sqlite3
@@ -112,24 +113,24 @@ class TestListTasksPage:
                 "UPDATE tasks SET created_at = ? WHERE id = ?", (100.0 + i, tid)
             )
         store.conn.commit()
-        rows, total = store.list_tasks_page("local", limit=2, offset=0)
+        rows, total = store.tasks.list_tasks_page("local", limit=2, offset=0)
         assert total == 5  # noqa: PLR2004 -- 样本量
         assert len(rows) == 2  # noqa: PLR2004 -- page size
         ids = [r["id"] for r in rows]
-        rows2, total2 = store.list_tasks_page("local", limit=2, offset=2)
+        rows2, total2 = store.tasks.list_tasks_page("local", limit=2, offset=2)
         assert total2 == total
         assert not set(ids) & {r["id"] for r in rows2}
         # created_at 倒序与 _list_tasks_all（测试专用全量版）同口径
-        all_rows, _ = store.list_tasks_page("local", limit=100)
+        all_rows, _ = store.tasks.list_tasks_page("local", limit=100)
         assert [r["id"] for r in all_rows] == [
             r["id"]
-            for r in store._list_tasks_all("local")  # noqa: SLF001 -- 私有测试专用方法正是本测试对账对象
+            for r in store.tasks._list_tasks_all("local")  # noqa: SLF001 -- 私有测试专用方法正是本测试对账对象
         ]
 
     def test_columns_cover_serializer(self, store: Store) -> None:
         """序列化消费的每个键都可从 Row 取到（缺列即 KeyError）。"""
         mk_task_row(store)
-        rows, _ = store.list_tasks_page("local")
+        rows, _ = store.tasks.list_tasks_page("local")
         (r,) = rows
         for col in _LIST_COLS:
             r[col]
@@ -137,43 +138,43 @@ class TestListTasksPage:
     def test_tenant_isolation(self, store: Store) -> None:
         ta = mk_task_row(store, tenant="a")["id"]
         mk_task_row(store, tenant="b")
-        rows, total = store.list_tasks_page("a")
+        rows, total = store.tasks.list_tasks_page("a")
         assert total == 1
         assert rows[0]["id"] == ta
 
     def test_last_seq_column(self, store: Store) -> None:
         """last_seq = 任务已落事件 seq 上限（无事件 0）——前端 refresh 守卫数据源。"""
         tid = mk_task_row(store)["id"]
-        (r,) = store.list_tasks_page("local")[0]
+        (r,) = store.tasks.list_tasks_page("local")[0]
         assert r["last_seq"] == 0
-        store.append_event(tid, "stage", {"stage": "translating"})
-        store.append_event(tid, "chunk", {"done": 1})
-        (r,) = store.list_tasks_page("local")[0]
+        store.events.append_event(tid, "stage", {"stage": "translating"})
+        store.events.append_event(tid, "chunk", {"done": 1})
+        (r,) = store.tasks.list_tasks_page("local")[0]
         assert r["last_seq"] == 2  # noqa: PLR2004 -- 两条事件后水位
 
 
 class TestDeleteTaskGuard:
     def test_active_blocked(self, store: Store) -> None:
         row = mk_task_row(store)
-        assert not store.delete_task_guard(row["id"], blocked=ACTIVE_STATUSES)
+        assert not store.tasks.delete_task_guard(row["id"], blocked=ACTIVE_STATUSES)
         assert store.get(row["id"]) is not None
 
     def test_terminal_deleted_cascade(self, store: Store) -> None:
         row = mk_task_row(store)
         store.transition(row["id"], "done", force=True)
-        store.append_event(row["id"], "stage", {"stage": "parsing"})
-        store.put_file(row["id"], "en_pdf", "en.pdf", size=3, sha256="x")
-        assert store.delete_task_guard(row["id"], blocked=ACTIVE_STATUSES)
+        store.events.append_event(row["id"], "stage", {"stage": "parsing"})
+        store.files.put_file(row["id"], "en_pdf", "en.pdf", size=3, sha256="x")
+        assert store.tasks.delete_task_guard(row["id"], blocked=ACTIVE_STATUSES)
         assert store.get(row["id"]) is None
-        assert store.events_since(row["id"], 0) == []
-        assert store.files(row["id"]) == {}
+        assert store.events.events_since(row["id"], 0) == []
+        assert store.files.list_files(row["id"]) == {}
 
     def test_missing_returns_false(self, store: Store) -> None:
-        assert not store.delete_task_guard(new_task_id(), blocked=ACTIVE_STATUSES)
+        assert not store.tasks.delete_task_guard(new_task_id(), blocked=ACTIVE_STATUSES)
 
     def test_empty_blocked_unconditional(self, store: Store) -> None:
         row = mk_task_row(store)
-        assert store.delete_task_guard(row["id"], blocked=frozenset())
+        assert store.tasks.delete_task_guard(row["id"], blocked=frozenset())
         assert store.get(row["id"]) is None
 
 
@@ -340,7 +341,7 @@ class TestRecoverStartupTerminalFields:
     def test_interrupted_clears_stage_sets_finished(self, store: Store) -> None:
         row = mk_task_row(store)
         store.transition(row["id"], "translating", force=True)
-        store.recover_startup()
+        store.tasks.recover_startup()
         got = store.get(row["id"])
         assert got["status"] == "interrupted"
         assert got["stage"] is None
@@ -348,7 +349,7 @@ class TestRecoverStartupTerminalFields:
 
     def test_needs_auth_queued_clears_stage_sets_finished(self, store: Store) -> None:
         row = mk_task_row(store, auth_source="header")
-        store.recover_startup()
+        store.tasks.recover_startup()
         got = store.get(row["id"])
         assert got["status"] == "needs_auth"
         assert got["stage"] is None
@@ -356,7 +357,7 @@ class TestRecoverStartupTerminalFields:
 
     def test_queued_settings_untouched(self, store: Store) -> None:
         row = mk_task_row(store)
-        store.recover_startup()
+        store.tasks.recover_startup()
         got = store.get(row["id"])
         assert got["status"] == "queued"
         assert got["finished_at"] is None
@@ -366,8 +367,8 @@ class TestCacheHitBatching:
     def test_hits_flush_with_batch(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
         _seed_cache_row(store.conn)
-        assert store.cache_get("k") == "v"
-        assert store.cache_get("k") == "v"
+        assert store.cache.cache_get("k") == "v"
+        assert store.cache.cache_get("k") == "v"
         store.flush_chunk_batch(tid, [], [], {})
         hit = store.conn.execute(
             "SELECT hit_count FROM translation_cache WHERE key = 'k'"
@@ -378,7 +379,7 @@ class TestCacheHitBatching:
         s = Store(tmp_path / "t.db")
         s.open()
         _seed_cache_row(s.conn)
-        assert s.cache_get("k") == "v"
+        assert s.cache.cache_get("k") == "v"
         s.close()
         s2 = Store(tmp_path / "t.db")
         s2.open()
@@ -460,7 +461,7 @@ class TestConnDisciplineMethods:
     def test_task_ids(self, store: Store) -> None:
         a = mk_task_row(store)["id"]
         b = mk_task_row(store)["id"]
-        assert set(store.task_ids()) == {a, b}
+        assert set(store.tasks.task_ids()) == {a, b}
 
     def test_queued_rows_filters_and_orders(self, store: Store) -> None:
         first = mk_task_row(store)["id"]
@@ -476,17 +477,17 @@ class TestConnDisciplineMethods:
             "UPDATE tasks SET created_at = ? WHERE id = ?", (200.0, second)
         )
         store.conn.commit()
-        rows = store.queued_rows()
+        rows = store.tasks.queued_rows()
         assert [r["id"] for r in rows] == [first, second]
         assert set(rows[0]) == {"id", "model"}  # 窄列钉住
         assert rows[0]["model"] == "m"
 
     def test_delete_chunks_count_and_idempotent(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
-        store.insert_chunks(tid, _mk_chunks(3))
-        assert store.delete_chunks(tid) == 3  # noqa: PLR2004 -- 行数回执
+        store.chunks.insert_chunks(tid, _mk_chunks(3))
+        assert store.chunks.delete_chunks(tid) == 3  # noqa: PLR2004 -- 行数回执
         assert store.all_chunks(tid) == []
-        assert store.delete_chunks(tid) == 0
+        assert store.chunks.delete_chunks(tid) == 0
 
 
 class TestChunksPage:
@@ -501,11 +502,11 @@ class TestChunksPage:
 
     def test_narrow_columns_order_and_total(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
-        store.insert_chunks(tid, _mk_chunks(_N_CHUNKS))
+        store.chunks.insert_chunks(tid, _mk_chunks(_N_CHUNKS))
         store.flush_chunk_batch(
             tid, [("c2", {"status": "ok", "translation": "译2"})], [], {}
         )
-        rows, total = store.chunks_page(tid, offset=2, limit=3)
+        rows, total = store.chunks.chunks_page(tid, offset=2, limit=3)
         assert total == _N_CHUNKS
         assert [r["seq"] for r in rows] == [2, 3, 4]
         assert set(rows[0]) == self._COLS
@@ -515,40 +516,40 @@ class TestChunksPage:
 
     def test_limit_clamped(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
-        store.insert_chunks(tid, _mk_chunks(_CLAMP_N))
-        rows, total = store.chunks_page(tid, limit=99999)
+        store.chunks.insert_chunks(tid, _mk_chunks(_CLAMP_N))
+        rows, total = store.chunks.chunks_page(tid, limit=99999)
         assert len(rows) == _CLAMP_MAX
         assert total == _CLAMP_N
 
     def test_clamp_edges(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
-        store.insert_chunks(tid, _mk_chunks(2))
-        rows, total = store.chunks_page(tid, offset=-9, limit=10)
+        store.chunks.insert_chunks(tid, _mk_chunks(2))
+        rows, total = store.chunks.chunks_page(tid, offset=-9, limit=10)
         assert [r["seq"] for r in rows] == [0, 1]
         assert total == 2  # noqa: PLR2004 -- 样本量
-        rows, total = store.chunks_page(tid, limit=0)
+        rows, total = store.chunks.chunks_page(tid, limit=0)
         assert rows == []
         assert total == 2  # noqa: PLR2004 -- 同上
-        rows, _ = store.chunks_page(tid, limit=-5)
+        rows, _ = store.chunks.chunks_page(tid, limit=-5)
         assert rows == []
-        rows, _ = store.chunks_page(tid, offset=99)
+        rows, _ = store.chunks.chunks_page(tid, offset=99)
         assert rows == []
 
     def test_by_seqs_picks_orders_and_keeps_total(self, store: Store) -> None:
         """定点取块（增量轮询供）：乱序/重复 seq 归一去重升序，total 仍是全集。"""
         tid = mk_task_row(store)["id"]
-        store.insert_chunks(tid, _mk_chunks(_N_CHUNKS))
+        store.chunks.insert_chunks(tid, _mk_chunks(_N_CHUNKS))
         store.flush_chunk_batch(
             tid, [("c7", {"status": "ok", "translation": "译7"})], [], {}
         )
-        rows, total = store.chunks_by_seqs(tid, [9, 0, 7, 7])
+        rows, total = store.chunks.chunks_by_seqs(tid, [9, 0, 7, 7])
         assert total == _N_CHUNKS
         assert [r["seq"] for r in rows] == [0, 7, 9]
         assert rows[1]["translation"] == "译7"
-        rows, total = store.chunks_by_seqs(tid, [])
+        rows, total = store.chunks.chunks_by_seqs(tid, [])
         assert rows == []
         assert total == _N_CHUNKS
-        rows, _ = store.chunks_by_seqs(tid, [98, 99])
+        rows, _ = store.chunks.chunks_by_seqs(tid, [98, 99])
         assert rows == []
 
 
@@ -557,17 +558,17 @@ class TestAppendEventDropped:
 
     def test_deleted_task_returns_zero(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
-        store.append_event(tid, "a", {})  # seq1 落盘
-        store.delete_task(tid)  # CASCADE 带走事件
-        assert store.append_event(tid, "late", {}) == 0
-        assert store.events_since(tid, 0) == []
-        assert store.last_seq(tid) == 0
+        store.events.append_event(tid, "a", {})  # seq1 落盘
+        store.tasks.delete_task(tid)  # CASCADE 带走事件
+        assert store.events.append_event(tid, "late", {}) == 0
+        assert store.events.events_since(tid, 0) == []
+        assert store.events.last_seq(tid) == 0
 
     def test_publish_no_fanout_on_drop(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
         bus = EventBus(store)
         q = bus.subscribe(tid)
-        store.delete_task(tid)
+        store.tasks.delete_task(tid)
         assert bus.publish(tid, "progress", {}) == 0
         assert q.empty()
 
@@ -589,7 +590,7 @@ def _sweep_retention(
     freed = 0
 
     def _drop(tid: str) -> int:
-        if not store.delete_task_guard(tid, blocked=ACTIVE_STATUSES):
+        if not store.tasks.delete_task_guard(tid, blocked=ACTIVE_STATUSES):
             return 0
         sz = _dir_size(tasks_dir / tid)
         shutil.rmtree(tasks_dir / tid, ignore_errors=True)
@@ -597,13 +598,13 @@ def _sweep_retention(
         return sz
 
     if max_age_s > 0:
-        for tid in store.retention_candidates(time.time() - max_age_s):
+        for tid in store.tasks.retention_candidates(time.time() - max_age_s):
             freed += _drop(tid)
     if max_total_bytes > 0:
         total = _dir_size(tasks_dir)
         if total > max_total_bytes:
             order = _retention_drop_order(
-                store.terminal_oldest_first(),
+                store.tasks.terminal_oldest_first(),
                 total_bytes=total,
                 cap_bytes=max_total_bytes,
             )
@@ -767,10 +768,10 @@ class TestTerminalTaskIds:
         fault = mk_task_row(store, tenant="other")["id"]
         store.transition(fault, "fault", force=True)
         active = mk_task_row(store)["id"]  # queued 原样
-        assert set(store.terminal_task_ids()) == {done, fault}
-        assert store.terminal_task_ids("local") == [done]
-        assert store.terminal_task_ids("other") == [fault]
-        assert active not in store.terminal_task_ids()
+        assert set(store.tasks.terminal_task_ids()) == {done, fault}
+        assert store.tasks.terminal_task_ids("local") == [done]
+        assert store.tasks.terminal_task_ids("other") == [fault]
+        assert active not in store.tasks.terminal_task_ids()
 
 
 class TestResyncGapFrame:
@@ -902,7 +903,7 @@ class TestSnapshotUserOptions:
     def test_bad_json_no_crash(self, store: Store) -> None:
         """腐化 options_json/config_json → 跳过回显不炸 snapshot。"""
         tid = mk_task_row(store)["id"]
-        store.update_fields(tid, options_json="{bad", config_json="[1]")
+        store.tasks.update_fields(tid, options_json="{bad", config_json="[1]")
         snap = store.snapshot(tid, artifacts={})
         assert "options" not in snap
         assert "glossary" not in snap

@@ -51,7 +51,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
     async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901
         """``{documents, alignment, seqpos, reading, view}``."""
         row = deps.get_task(request, task_id)
-        files = deps.store.files(task_id)
+        files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
         dual_path = _confined_file(task_root, files.get("dual_json"))
         if dual_path is None:
@@ -141,7 +141,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         body = await _read_body(request)
         want = str(body.get("document_version") or "")
         if want:
-            files = deps.store.files(task_id)
+            files = deps.store.files.list_files(task_id)
             rec = files.get("zh_pdf") or files.get("zh_html")
             cur = str((rec or {}).get("sha256") or "")
             if cur and want != cur:

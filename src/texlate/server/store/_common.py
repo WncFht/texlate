@@ -33,7 +33,7 @@ from texlate.server.schemas.common import (
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Generator, Iterable, Sized
+    from collections.abc import Iterable, Sized
     from pathlib import Path
 
     from texlate.server.store import Store
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   tenant        TEXT NOT NULL DEFAULT 'local',
   cache_key     TEXT,
   idempotency_key TEXT,
+  is_mock       INTEGER NOT NULL DEFAULT 0,
   total_chunks  INTEGER NOT NULL DEFAULT 0,
   done_chunks   INTEGER NOT NULL DEFAULT 0,
   cached_chunks INTEGER NOT NULL DEFAULT 0,
@@ -208,20 +209,6 @@ def _sql_str_list(items: Iterable[str]) -> str:
     return ",".join(f"'{s}'" for s in items)
 
 
-def _dir_size(d: Path) -> int:
-    """目录树文件字节合计（扫描期单文件 OSError 跳过，整目录缺席→0）。"""
-    total = 0
-    try:
-        for p in d.rglob("*"):
-            with contextlib.suppress(OSError):
-                st = p.stat()
-                if stat_mod.S_ISREG(st.st_mode):
-                    total += st.st_size
-    except OSError:
-        pass
-    return total
-
-
 def slim_task_dir(
     task_root: Path,
     keep: set[str],
@@ -282,23 +269,6 @@ def slim_task_dir(
             with contextlib.suppress(OSError):
                 d.rmdir()
     return freed
-
-
-def _retention_drop_order(
-    candidates: Iterable[str], *, total_bytes: int, cap_bytes: int
-) -> Generator[str, int, None]:
-    """驱动 retention 容量阶段淘汰序（``app._sweep_delete`` 单源）。
-
-    send-协议生成器：每轮 ``yield`` 一个候选 tid → 调用方执行删减 →
-    ``send(实释字节)`` 回喂；``total <= cap`` 或候选穷尽即停。删减本体
-    两侧 IO 形态不同（同步直跑 vs 逐段 ``to_thread``）留在调用方——本
-    生成器只单源「下一个候选 + 累计剪停」判定，防孪生阶梯漂移。
-    """
-    for tid in candidates:
-        if total_bytes <= cap_bytes:
-            break
-        freed = yield tid
-        total_bytes -= freed
 
 
 def new_task_id() -> str:

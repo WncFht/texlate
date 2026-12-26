@@ -173,7 +173,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
                 task_id, row, extra_fields=extra, arxiv_categories=cats
             )
         else:
-            runner.store.update_fields(task_id, **extra)
+            runner.store.tasks.update_fields(task_id, **extra)
             row.update(extra)
 
         hit = runner._try_post_resolve_reuse(  # noqa: SLF001
@@ -208,7 +208,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
             dst_tar = task_root / "src.tar"
             await asyncio.to_thread(shutil.copyfile, entry.raw_path, dst_tar)
             size, sha = await asyncio.to_thread(file_meta, dst_tar)
-            runner.store.put_file(task_id, "src_tar", "src.tar", size=size, sha256=sha)
+            runner.store.files.put_file(task_id, "src_tar", "src.tar", size=size, sha256=sha)
     else:
         uploads = sorted((task_root / "upload").glob("*"))
         if not uploads:
@@ -233,7 +233,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
 
         await asyncio.to_thread(_do_upload)
         size, sha = await asyncio.to_thread(file_meta, blob_path)
-        runner.store.put_file(
+        runner.store.files.put_file(
             task_id, "src_tar", f"upload/{blob_path.name}", size=size, sha256=sha
         )
 
@@ -396,8 +396,10 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         on_served=_on_served,
     )
     if isinstance(translator, MockTranslator):
-        if not opts.get("mock_run"):
-            opts = runner._merge_options(task_id, row, mock_run=1)  # noqa: SLF001
+        if not opts.get("mock_run") or not row.get("is_mock"):
+            opts = runner._merge_options(  # noqa: SLF001
+                task_id, row, extra_fields={"is_mock": 1}, mock_run=1
+            )
         runner._emit_warning(  # noqa: SLF001
             task_id,
             "mock_translator",
@@ -533,7 +535,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             real_tokens = usage["prompt_tokens"] + usage["completion_tokens"]
             if real_tokens > 0:
                 tokens_est = real_tokens
-            runner.store.record_usage(
+            runner.store.usage.record_usage(
                 task_id,
                 model=str(row["model"]),
                 calls=usage["calls"],
@@ -542,7 +544,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 cached_tokens=usage["cached_tokens"],
                 latency_s=usage["latency_s"],
             )
-            runner.store.update_fields(task_id, tokens=tokens_est)
+            runner.store.tasks.update_fields(task_id, tokens=tokens_est)
         if served_by:
             runner._merge_options(task_id, row, served_by=served_by)  # noqa: SLF001
         with contextlib.suppress(Exception):
@@ -550,7 +552,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         await aclose_translator(translator)
 
     runner._emit_stage(task_id, "translating", "翻译完成", PROGRESS["translating"][1])  # noqa: SLF001
-    counts = runner.store.chunk_counts(task_id)
+    counts = runner.store.chunks.chunk_counts(task_id)
     if counts["failed"]:
         runner._emit_warning(  # noqa: SLF001
             task_id,
@@ -722,7 +724,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
 
     main_rel = str(row.get("main_tex") or "")
-    if not runner.store.has_chunks(task_id):
+    if not runner.store.chunks.has_chunks(task_id):
         runner._emit_stage(task_id, "parsing", "解析工程", PROGRESS["parsing"][0])  # noqa: SLF001
         if not (base_dir / ".base-done").is_file():
             main_rel, _norm = await asyncio.to_thread(
@@ -742,7 +744,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
             extra_fields={"main_tex": main_rel},
             front_matter={k: k in fm for k in ("abstract", "title", "author")},
         )
-        runner.store.insert_chunks(task_id, parsed.chunk_rows)
+        runner.store.chunks.insert_chunks(task_id, parsed.chunk_rows)
         scans = parsed.scans
         runner._emit_stage(task_id, "parsing", "解析完成", PROGRESS["parsing"][1])  # noqa: SLF001
     else:
@@ -905,7 +907,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
         merge_usage_meters(compile_usage, lf_usage)
         merge_usage_meters(compile_usage, llm_usage)
         if compile_usage["calls"] > 0:
-            runner.store.record_usage(
+            runner.store.usage.record_usage(
                 task_id,
                 model=str(row["model"]),
                 calls=compile_usage["calls"],
@@ -919,7 +921,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 compile_usage["prompt_tokens"] + compile_usage["completion_tokens"]
             )
             if added_tokens > 0:
-                runner.store.update_fields(
+                runner.store.tasks.update_fields(
                     task_id, tokens=int(fresh_row.get("tokens") or 0) + added_tokens
                 )
         await aclose_translator(lf_translator)
@@ -971,7 +973,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 )
 
     has_zh_pdf = bool(result.artifacts and result.artifacts.zh_pdf is not None)
-    failed = runner.store.chunk_counts(task_id)["failed"]
+    failed = runner.store.chunks.chunk_counts(task_id)["failed"]
     stats_extra: dict[str, Any] = {}
     if share_stats is not None:
         stats_extra["share"] = share_stats
@@ -1049,7 +1051,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- explicit job inputs
     cfg_json = row_json(row, "config_json")
     pub_rev = int(row.get("published_rev") or 0)
     engine_name = str(row.get("published_engine") or "hjfy-pdflatex")
-    files = runner.store.files(task_id)
+    files = runner.store.files.list_files(task_id)
     prior_had_zh_pdf = "zh_pdf" in files
     prior_build_dir: Path | None = None
     if "dual_json" in files:
@@ -1121,7 +1123,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- explicit job inputs
         )
     finally:
         if usage["calls"] > 0:
-            runner.store.record_usage(
+            runner.store.usage.record_usage(
                 task_id,
                 model=str(row["model"]),
                 calls=usage["calls"],
@@ -1173,7 +1175,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- explicit job inputs
     runner._emit_log(  # noqa: SLF001
         task_id, f"retranslate: {res.message}", secrets.api_key, force=True
     )
-    runner.store.heartbeat(task_id)
+    runner.store.tasks.heartbeat(task_id)
 
 
 __all__ = [

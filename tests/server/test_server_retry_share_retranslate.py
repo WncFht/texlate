@@ -52,10 +52,10 @@ class TestRetryEngineWipe:
                 model="m",
                 arxiv_id=ARXIV,
             )
-            store.update_fields(
+            store.tasks.update_fields(
                 tid, main_tex="main.tex", published_engine=published_engine
             )
-            store.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
+            store.chunks.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
             store.transition(tid, "fault", force=True, error={"code": "compile"})
 
         client.portal.call(setup)
@@ -70,7 +70,7 @@ class TestRetryEngineWipe:
                 ("zh_pdf", "zh.pdf"),
             ):
                 (tdir / name).write_bytes(b"old")
-                store.put_file(tid, kind, name, data_dir=tdir)
+                store.files.put_file(tid, kind, name, data_dir=tdir)
 
         client.portal.call(register)
         return tid, tdir
@@ -87,7 +87,7 @@ class TestRetryEngineWipe:
         async def inspect() -> None:
             # Phase 4 engine-agnostic base/: engine switch preserves chunks & base/ (zero re-translation!)
             assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子保留免重译
-            assert store.file_record(tid, "src_tar") is not None
+            assert store.files.file_record(tid, "src_tar") is not None
             assert store.get(tid)["status"] == "queued"
             opts = json.loads(str(store.get(tid)["options_json"]))
             assert opts["engine"] == "xelatex"
@@ -109,7 +109,7 @@ class TestRetryEngineWipe:
 
         async def inspect() -> None:
             assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
-            assert store.file_record(tid, "zh_pdf") is not None
+            assert store.files.file_record(tid, "zh_pdf") is not None
 
         client.portal.call(inspect)
         assert (tdir / "zh.pdf").is_file()
@@ -124,7 +124,7 @@ class TestRetryEngineWipe:
 
         async def inspect() -> None:
             assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
-            assert store.file_record(tid, "zh_pdf") is not None
+            assert store.files.file_record(tid, "zh_pdf") is not None
 
         client.portal.call(inspect)
         assert (tdir / "base").is_dir()
@@ -164,7 +164,7 @@ class TestRetryEngineWipe:
 
             async def inspect(tid: str = tid) -> None:
                 assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
-                assert store.file_record(tid, "zh_pdf") is not None
+                assert store.files.file_record(tid, "zh_pdf") is not None
 
             client.portal.call(inspect)
             assert (tdir / "zh.pdf").is_file()
@@ -210,7 +210,7 @@ class TestShareZipArtifact:
         assert (tdir / "share.zip").is_file()
 
         async def inspect() -> None:
-            rec = store.file_record(tid, "share_zip")
+            rec = store.files.file_record(tid, "share_zip")
             assert rec is not None
             assert rec["path"] == "share.zip"
             assert rec["bytes"] == (tdir / "share.zip").stat().st_size
@@ -233,7 +233,7 @@ class TestShareZipArtifact:
         assert client.post(f"/api/task/{tid}/share/pack").status_code == (HTTPStatus.OK)
 
         async def wipe() -> None:
-            store.delete_file(tid, "share_zip")
+            store.files.delete_file(tid, "share_zip")
             (tdir / "share.zip").unlink()
 
         client.portal.call(wipe)
@@ -243,7 +243,7 @@ class TestShareZipArtifact:
         assert (tdir / "share.zip").is_file()
 
         async def inspect() -> None:
-            assert store.file_record(tid, "share_zip") is not None
+            assert store.files.file_record(tid, "share_zip") is not None
 
         client.portal.call(inspect)
 
@@ -259,7 +259,7 @@ class TestRetranslate:
             store.create_task(
                 task_id=tid, kind="arxiv", target_lang="zh-CN", model="m", **kw
             )
-            store.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
+            store.chunks.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
             store.transition(tid, status, force=True)
 
         client.portal.call(setup)

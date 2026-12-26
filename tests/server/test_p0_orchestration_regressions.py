@@ -128,7 +128,7 @@ def test_p0_3_srccut_resolves_revisioned_dual_json_and_closes_archives(
     # Chunk has NO base/ file and NO root dual.json; only revisioned builds/rev-2-xelatex/dual.json
     store_call(
         client,
-        store.insert_chunks,
+        store.chunks.insert_chunks,
         tid,
         [
             {
@@ -372,13 +372,13 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
     (tdir / "base").mkdir(parents=True)
     (tdir / "base" / ".base-done").write_text("", encoding="utf-8")
     (tdir / "base" / "main.tex").write_text(MINI_TEX, encoding="utf-8")
-    store.update_fields(tid, main_tex="main.tex")
+    store.tasks.update_fields(tid, main_tex="main.tex")
     row["main_tex"] = "main.tex"
     c0 = mk_chunk_row(0, chunk_id="cid-0", src_text="First para.", status="ok")
     c0["translation"] = "旧译文"
     c1 = mk_chunk_row(1, chunk_id="cid-1", src_text="Second para.", status="ok")
     c1["translation"] = "坏译文"
-    store.insert_chunks(tid, [c0, c1])
+    store.chunks.insert_chunks(tid, [c0, c1])
     store.flush_chunk_batch(
         tid,
         [
@@ -433,7 +433,7 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
 
     # P0 #7: Both llm_tr and lf_translator clients closed + usage merged into task_usage
     assert set(closed_clients) == {"tr-0", "tr-1"}
-    usage = store.usage_for(tid)
+    usage = store.usage.usage_for(tid)
     assert usage is not None
     assert {
         "calls": usage["calls"],
@@ -464,7 +464,7 @@ def test_sync_logfix_chunks_noop_when_unchanged(tmp_path: Path) -> None:
     runner = TaskRunner(store, bus, tmp_path)
     row = mk_task_row(store)
     tid = str(row["id"])
-    store.insert_chunks(tid, [mk_chunk_row(0, chunk_id="c0", src_text="Hi")])
+    store.chunks.insert_chunks(tid, [mk_chunk_row(0, chunk_id="c0", src_text="Hi")])
     store.flush_chunk_batch(
         tid,
         [("c0", {"status": "ok", "translation": "你好"})],
@@ -495,7 +495,7 @@ def test_task_retry_main_wipe_resets_published_rev_and_engine(
             model="m",
             arxiv_id="2401.00001",
         )
-        store.update_fields(tid, main_tex="old.tex")
+        store.tasks.update_fields(tid, main_tex="old.tex")
         store.publish_revision(
             tid,
             3,
@@ -570,7 +570,7 @@ def test_env_judge_drops_blocked_env_chunk_in_sqlite(tmp_path: Path) -> None:
 
     cid_code = chunk_db_id("main.tex", 0, 12)
     cid_prose = chunk_db_id("main.tex", 20, 35)
-    store.insert_chunks(
+    store.chunks.insert_chunks(
         tid,
         [
             mk_chunk_row(

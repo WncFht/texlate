@@ -138,7 +138,7 @@ class TaskRunner:
         )
 
     def _replay_queued(self) -> None:
-        rows = self.store.queued_rows()
+        rows = self.store.tasks.queued_rows()
         if not rows:
             return
         cstore = ChannelStore(self.data_dir)
@@ -200,7 +200,7 @@ class TaskRunner:
         if not base_dir.is_dir():
             msg = f"task {task_id} has no base/ tree"
             raise ValueError(msg)
-        if not self.store.chunk_exists(task_id, seq):
+        if not self.store.chunks.chunk_exists(task_id, seq):
             msg = f"task {task_id} has no chunk seq={seq}"
             raise ValueError(msg)
         key = (task_id, seq)
@@ -271,7 +271,7 @@ class TaskRunner:
         fields: dict[str, object] = {"options_json": raw_opts}
         if extra_fields:
             fields.update(extra_fields)
-        self.store.update_fields(task_id, **fields)
+        self.store.tasks.update_fields(task_id, **fields)
         row.update(fields)
         return opts
 
@@ -289,7 +289,7 @@ class TaskRunner:
         rev = int(hit.get("published_rev") or 0)
         engine = hit.get("published_engine")
         file_specs: dict[str, dict[str, Any]] = {}
-        for kind, f in self.store.files(hit_id).items():
+        for kind, f in self.store.files.list_files(hit_id).items():
             rel = Path(str(f["path"]))
             src = hit_root / rel
             dst = task_root / rel
@@ -340,12 +340,12 @@ class TaskRunner:
         )
         if resolved_key == stored:
             return None
-        hit = self.store.find_reusable(resolved_key)
+        hit = self.store.tasks.find_reusable(resolved_key)
         if hit is not None:
             return hit
-        if self.store.find_active_by_cache_key(resolved_key) is None:
+        if self.store.tasks.find_active_by_cache_key(resolved_key) is None:
             with contextlib.suppress(sqlite3.IntegrityError):
-                self.store.update_fields(task_id, cache_key=resolved_key)
+                self.store.tasks.update_fields(task_id, cache_key=resolved_key)
                 row["cache_key"] = resolved_key
         return None
 
@@ -377,7 +377,7 @@ class TaskRunner:
         def _do() -> None:
             if self._status_of(task_id) in TERMINAL_STATUSES:
                 return
-            self.store.update_fields(task_id, progress=value)
+            self.store.tasks.update_fields(task_id, progress=value)
 
         self._on_loop(_do)
 
@@ -500,7 +500,7 @@ class TaskRunner:
         if emit_error and err is not None:
             st = str(cur_row.get("stage") or stage or "") or None
             self.bus.publish(task_id, "error", {**err, "stage": st, "chunk_seq": None})
-        counts = self.store.chunk_counts(task_id)
+        counts = self.store.chunks.chunk_counts(task_id)
         try:
             seconds = round(time.time() - float(cur_row.get("created_at") or 0), 1)
         except (TypeError, ValueError):
@@ -547,7 +547,7 @@ class TaskRunner:
                     self.secrets.pop(task_id, None)
                     continue
                 sec = self.secrets.get(task_id) or Secrets(model=str(row["model"]))
-                self.store.claim(task_id, self.worker_id)
+                self.store.tasks.claim(task_id, self.worker_id)
                 cancel_flag = threading.Event()
                 task = asyncio.create_task(
                     self._execute_task(task_id, row, sec, cancel_flag),
@@ -636,7 +636,7 @@ class TaskRunner:
             if cur is None:
                 continue
             with contextlib.suppress(Exception):
-                self.store.heartbeat(cur[0])
+                self.store.tasks.heartbeat(cur[0])
 
     # ------------------------------------------------------------ top-level task execution
 

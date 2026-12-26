@@ -173,7 +173,7 @@ class TestKeptCrud:
         force_status(client, tid, "done")
         assert client.delete(f"/api/task/{tid}").status_code == HTTPStatus.OK
         store = client.app.state.store
-        assert store_call(client, store.kept_list, tid) == {}
+        assert store_call(client, store.kept.kept_list, tid) == {}
 
 
 class TestKeptTenant:

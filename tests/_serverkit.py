@@ -176,7 +176,7 @@ def upload(
 def events(client: TestClient, tid: str) -> list[dict]:
     """task_events 全量回放（portal 回 loop 线程读 store）。"""
     store = client.app.state.store
-    return client.portal.call(partial(store.events_since, tid, 0))  # type: ignore[no-any-return]
+    return client.portal.call(partial(store.events.events_since, tid, 0))  # type: ignore[no-any-return]
 
 
 def preset_settings(data_root: Path, **updates: object) -> None:

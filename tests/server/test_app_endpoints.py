@@ -96,7 +96,7 @@ def _insert_chunk(client: TestClient, tid: str) -> None:
         "status": "pending",
         "translation": None,
     }
-    client.portal.call(partial(client.app.state.store.insert_chunks, tid, [row]))
+    client.portal.call(partial(client.app.state.store.chunks.insert_chunks, tid, [row]))
 
 
 def _mk_kind_task(client: TestClient, kind: str, arxiv_id: str | None = ARXIV) -> str:
@@ -307,7 +307,7 @@ class TestFileGet:
     def test_record_without_disk_file_404(self, client: TestClient) -> None:
         """files 行在、磁盘文件不在 → 404 artifact file missing。"""
         tid = mk_api_task(client, ARXIV)
-        store_call(client, client.app.state.store.put_file, tid, "zh_pdf", "zh.pdf")
+        store_call(client, client.app.state.store.files.put_file, tid, "zh_pdf", "zh.pdf")
         r = client.get(f"/api/files/{tid}/zh.pdf")
         assert r.status_code == HTTPStatus.NOT_FOUND
         assert "missing" in r.json()["detail"]
@@ -318,7 +318,7 @@ class TestFileGet:
         root = client.app.state.data_dir
         (root / "evil.pdf").write_bytes(b"%PDF-1.4 outside")
         store_call(
-            client, client.app.state.store.put_file, tid, "zh_pdf", "../../evil.pdf"
+            client, client.app.state.store.files.put_file, tid, "zh_pdf", "../../evil.pdf"
         )
         r = client.get(f"/api/files/{tid}/zh.pdf")
         assert r.status_code == HTTPStatus.NOT_FOUND
@@ -743,7 +743,7 @@ class TestRetryEdges:
             (tdir / d).mkdir(parents=True)
         _insert_chunk(client, tid)
         client.portal.call(
-            partial(client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(client.app.state.store.tasks.update_fields, tid, main_tex="main.tex")
         )
         client.post(f"/api/task/{tid}/cancel")
         r = client.post(f"/api/task/{tid}/retry", json={"main": "other.tex"})
@@ -759,7 +759,7 @@ class TestRetryEdges:
         tid = mk_api_task(client, ARXIV, headers=KEY)
         _insert_chunk(client, tid)
         client.portal.call(
-            partial(client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(client.app.state.store.tasks.update_fields, tid, main_tex="main.tex")
         )
         client.post(f"/api/task/{tid}/cancel")
         r = client.post(f"/api/task/{tid}/retry", json={"main": "main.tex"})
@@ -773,7 +773,7 @@ class TestRetryEdges:
         (tdir / "base").mkdir(parents=True)
         _insert_chunk(raw_client, tid)
         raw_client.portal.call(
-            partial(raw_client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(raw_client.app.state.store.tasks.update_fields, tid, main_tex="main.tex")
         )
         force_status(raw_client, tid, "done")
         before = get_row(raw_client, tid)["options_json"]
@@ -828,7 +828,7 @@ def _write_dual(client: TestClient, tid: str, doc: dict) -> Path:
     p.write_text(json.dumps(doc), encoding="utf-8")
     client.portal.call(
         partial(
-            client.app.state.store.put_file,
+            client.app.state.store.files.put_file,
             tid,
             "dual_json",
             "dual.json",
@@ -1396,7 +1396,7 @@ class TestOptionsGate:
             opts_saved = json.loads(row["options_json"])
             opts_saved["served_by"] = {"m@http://x": 1}
             opts_saved["reasoning_effort"] = "medium"
-            store.update_fields(tid, options_json=json.dumps(opts_saved))
+            store.tasks.update_fields(tid, options_json=json.dumps(opts_saved))
 
         client.portal.call(seed_internal)
         snap = client.get(f"/api/task/{tid}").json()

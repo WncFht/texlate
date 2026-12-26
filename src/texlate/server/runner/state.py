@@ -69,7 +69,7 @@ def artifact_urls(store: Store, task_id: str) -> dict[str, str]:
     """Build ``{db_kind: /api/files/{task_id}/{url_kind}}`` from registered files."""
     return {
         kind: f"/api/files/{task_id}/{KIND_URL.get(kind, kind)}"
-        for kind in store.files(task_id)
+        for kind in store.files.list_files(task_id)
     }
 
 
@@ -126,8 +126,8 @@ def share_pack_manifest_for_row(
 def share_artifact_paths(
     store: Store, task_id: str, task_root: Path
 ) -> dict[str, Path]:
-    """Resolve ``{zh-src.zip, zh.pdf, dual.json}`` from ``store.files(task_id)``."""
-    files = store.files(task_id)
+    """Resolve ``{zh-src.zip, zh.pdf, dual.json}`` from ``store.files.list_files(task_id)``."""
+    files = store.files.list_files(task_id)
     out: dict[str, Path] = {}
     root_r = task_root.resolve()
     for db_kind, arcname in (
@@ -246,7 +246,7 @@ class DBStateBridge:
 
     def start(self, total_chunks: int) -> None:
         """Persist total chunk count at translation start."""
-        self._store.update_fields(self._task_id, total_chunks=total_chunks)
+        self._store.tasks.update_fields(self._task_id, total_chunks=total_chunks)
 
     def finish(self) -> None:
         """No-op hook satisfying ``StateStore`` protocol."""
@@ -300,7 +300,7 @@ class SegmentCache:
         """Batch-fetch candidate keys in one SQLite pass."""
         full = [self._full(k) for k in dict.fromkeys(seg_keys)]
         cut = len(self._prefix) + 1
-        self._pre = {k[cut:]: v for k, v in self._store.cache_get_many(full).items()}
+        self._pre = {k[cut:]: v for k, v in self._store.cache.cache_get_many(full).items()}
 
     def __contains__(self, seg_key: object) -> bool:
         """Return whether ``seg_key`` exists in memory or SQLite."""
@@ -310,7 +310,7 @@ class SegmentCache:
             return True
         if self._pre is not None:
             return seg_key in self._pre
-        return self._store.cache_contains(self._full(seg_key))
+        return self._store.cache.cache_contains(self._full(seg_key))
 
     def __getitem__(self, seg_key: str) -> str:
         """Fetch cached translation for ``seg_key`` and record a hit."""
@@ -323,10 +323,10 @@ class SegmentCache:
         if self._pre is not None:
             if seg_key not in self._pre:
                 raise KeyError(seg_key)
-            self._store.count_hit(self._full(seg_key))
+            self._store.cache.count_hit(self._full(seg_key))
             self.hits += 1
             return self._pre[seg_key]
-        hit = self._store.cache_get(self._full(seg_key))
+        hit = self._store.cache.cache_get(self._full(seg_key))
         if hit is None:
             raise KeyError(seg_key)
         self.hits += 1
@@ -342,7 +342,7 @@ class SegmentCache:
         self._written.pop(seg_key, None)
         if self._pre is not None:
             self._pre.pop(seg_key, None)
-        self._store.cache_delete(self._full(seg_key))
+        self._store.cache.cache_delete(self._full(seg_key))
 
     def __len__(self) -> int:
         """Return number of pending unflushed puts."""

@@ -188,7 +188,7 @@ class AppDeps:
         q_bytes = int(st.get("quota_max_bytes") or 0)
         if not (q_tasks or q_bytes):
             return
-        usage = self.store.tenant_usage(auth.tenant)
+        usage = self.store.files.tenant_usage(auth.tenant)
         if q_tasks and usage["tasks"] >= q_tasks:
             raise _api_error(
                 429, f"tenant 任务配额已用尽（{q_tasks}）", "quota_exceeded"
@@ -252,7 +252,7 @@ class AppDeps:
         explicit_mock = mock_env or self.runner.has_translator_factory
         idem = request.headers.get("idempotency-key") or options.get("idempotency_key")
         if idem:
-            hit = store.find_by_idempotency(auth.tenant, str(idem))
+            hit = store.tasks.find_by_idempotency(auth.tenant, str(idem))
             if hit is not None:
                 return hit, 202, {"cache": "idempotent"}
             options = {**options, "idempotency_key": str(idem)}
@@ -261,7 +261,7 @@ class AppDeps:
             # （「这篇论文是否译过」存在性侧信道）——hjfy 对等共享缓存是
             # 既定产品特性，须消除时 TEXLATE_CACHE_SCOPE=per_key 按
             # 凭证指纹分桶（见 settings.cache_scope）。
-            active = store.find_active_by_cache_key(cache_key)
+            active = store.tasks.find_active_by_cache_key(cache_key)
             if active is not None:
                 raise _api_error(
                     409,
@@ -269,7 +269,7 @@ class AppDeps:
                     "duplicate_active",
                     task_id=active["id"],
                 )
-            done = store.find_reusable(cache_key)
+            done = store.tasks.find_reusable(cache_key)
             if done is not None:
                 if server_mode() == "server" and str(done["tenant"]) != auth.tenant:
                     # 跨租户命中——直接回 hit 行的 task_id 对本租户是死链
@@ -296,7 +296,7 @@ class AppDeps:
             # IntegrityError，须显式查收编：缺 key 用户重交同论文回
             # 既有 needs_auth 行（200 + task_id），补 key 走该行 retry
             # 通道，而非再堆一条新死行（misc-pack §M1 风险 1）。
-            needs = store.find_needs_auth_by_cache_key(cache_key)
+            needs = store.tasks.find_needs_auth_by_cache_key(cache_key)
             if needs is not None:
                 return needs, 200, {"reused": True}
         self.check_quota(
@@ -349,7 +349,7 @@ class AppDeps:
             if prefer != "fresh" and cache_key is not None:
                 # 检查 - 建行之间并发插入撞 ACTIVE 唯一索引——归 duplicate_active
                 # （原来裸 re-raise 出 FastAPI 成无码 500）
-                active = store.find_active_by_cache_key(cache_key)
+                active = store.tasks.find_active_by_cache_key(cache_key)
                 if active is not None:
                     raise _api_error(
                         409,
@@ -360,7 +360,7 @@ class AppDeps:
                 # 持槽行已迁出 ACTIVE（查 - 写窗内完成/取消）：needs_auth
                 # 撞键行收编 200——缺 key 重交指向可补 key 的既有行，
                 # 不发无 task_id 的 409 死信（misc-pack §M1 风险 1）
-                needs = store.find_needs_auth_by_cache_key(cache_key)
+                needs = store.tasks.find_needs_auth_by_cache_key(cache_key)
                 if needs is not None:
                     return needs, 200, {"reused": True}
                 # 剩余撞键面：持槽行是 mock_run 排除集内行（唯一索引不含

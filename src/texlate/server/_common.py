@@ -56,13 +56,13 @@ async def slim_terminal_tasks(
     """
     slimmed = 0
     freed = 0
-    for tid in store.terminal_task_ids(tenant):
+    for tid in store.tasks.terminal_task_ids(tenant):
         if tid in skip:
             continue
         row = store.get(tid)
         if row is None or str(row["status"]) not in TERMINAL_STATUSES:
             continue
-        files = store.files(tid)
+        files = store.files.list_files(tid)
         keep = {str(rec["path"]) for rec in files.values()} | _TASK_LOCAL_KEEP
         keep_dirs_list: list[str] = []
         if str(row["status"]) in ("done", "partial"):
@@ -104,7 +104,7 @@ def norm_doi(raw: object) -> str | None:
 
 def task_file_path(deps: AppDeps, task_id: str, kind: str) -> Path | None:
     """Resolve registered ``files`` record for ``(task_id, kind)`` confined inside ``task_dir``."""
-    rec = deps.store.file_record(task_id, kind)
+    rec = deps.store.files.file_record(task_id, kind)
     if rec is None:
         return None
     task_root = deps.task_dir(task_id).resolve()

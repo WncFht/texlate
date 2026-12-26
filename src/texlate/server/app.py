@@ -146,7 +146,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         # root+uvicorn 全部 handler（传播链上各 handler 独立判定）。
         install_log_scrub(_key_provider)
         store.open()
-        recovered = store.recover_startup()
+        recovered = store.tasks.recover_startup()
         orphans = _sweep_orphan_task_dirs(store, root)
         # 上传 spool 目录只收流式落盘的临时件——进程被杀留的残骸启动即清
         spool_dir.mkdir(parents=True, exist_ok=True)
