@@ -297,10 +297,13 @@ class PerCallTranslator:
 
 
 def channel_of(
-    data_dir: Path, secrets: Secrets
+    data_dir: Path,
+    secrets: Secrets,
+    *,
+    channels_store: ChannelStore | None = None,
 ) -> tuple[ChannelRecord | None, ModelEntry | None]:
     """从 v2 ``channels.json`` 解析 ``(ChannelRecord, ModelEntry)``。"""
-    cstore = ChannelStore(data_dir)
+    cstore = channels_store or ChannelStore(data_dir)
     if not cstore.path.is_file():
         return None, None
     channels = cstore.load().channels
@@ -338,16 +341,18 @@ def _scope_limits(
     return tuple(scopes)
 
 
-def _channel_arms(  # noqa: C901 -- 渠道回退优先级遍历
+def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
     data_dir: Path,
     secrets: Secrets,
     client: ChatClient,
     exclude: set[str],
     gcap: int,
+    *,
+    channels_store: ChannelStore | None = None,
 ) -> list[GatewayTranslator]:
     if secrets.source == "header" or server_mode() != "local":
         return []
-    cstore = ChannelStore(data_dir)
+    cstore = channels_store or ChannelStore(data_dir)
     if not cstore.path.is_file():
         return []
     channels = sorted(
@@ -445,11 +450,13 @@ def ephemeral_auto_glossary_fn(
     return _fn
 
 
-def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
+def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
     *,
     data_dir: Path,
     run_ctx: RunContext,
     options: Mapping[str, Any],
+    settings_store: SettingsStore | None = None,
+    channels_store: ChannelStore | None = None,
     translator_factory: Callable[[RunContext], Translator] | None = None,
     sink: Callable[[UsageRecord], None] | None = None,
     retry: bool = True,
@@ -481,9 +488,10 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
             except ValueError:
                 if on_warning is not None:
                     on_warning("retry_model", f"options.retry_model {rm!r} 非法，忽略")
-    ch, ch_entry = channel_of(data_dir, secrets)
+    ch, ch_entry = channel_of(data_dir, secrets, channels_store=channels_store)
     cid = ch.id if ch is not None else ""
-    gcap = int(SettingsStore(data_dir).load().get("concurrency") or 0)
+    sstore = settings_store or SettingsStore(data_dir)
+    gcap = int(sstore.load().get("concurrency") or 0)
     limits = _scope_limits(ch, ch_entry, model, gcap)
     effort = ch_entry.reasoning_effort if ch_entry is not None else ""
 
@@ -536,7 +544,12 @@ def resolve_translator(  # noqa: C901, PLR0913 -- translator resolution policy
             )
         arms.extend(
             _channel_arms(
-                data_dir, secrets, client, exclude={model, retry_model}, gcap=gcap
+                data_dir,
+                secrets,
+                client,
+                exclude={model, retry_model},
+                gcap=gcap,
+                channels_store=channels_store,
             )
         )
 

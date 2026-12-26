@@ -1,4 +1,4 @@
-"""Lean async ``TaskRunner`` directly driving L2 ``texlate.pipeline.*`` (zero Mixins)."""
+"""异步任务执行器：单槽队列调度、事件推送与 L2 管线驱动。"""
 
 from __future__ import annotations
 
@@ -71,14 +71,16 @@ class _RetranslateJob:
 
 
 class TaskRunner:
-    """Single-slot async task queue + SSE/store bridge driving ``texlate.pipeline.*``."""
+    """单槽异步任务队列与事件/存储运行时，直接驱动 ``texlate.pipeline.*``。"""
 
-    def __init__(  # noqa: PLR0913 -- explicit dependency injection
+    def __init__(  # noqa: PLR0913 -- 显式依赖注入
         self,
         store: Store,
         bus: EventBus,
         data_dir: Path,
         *,
+        settings_store: SettingsStore | None = None,
+        channels_store: ChannelStore | None = None,
         translator_factory: Callable[[RunContext], Translator] | None = None,
         fetcher: Fetcher | None = None,
         source_cache: SourceCache | None = None,
@@ -87,16 +89,18 @@ class TaskRunner:
         compile_timeout: float = COMPILE_TIMEOUT,
         worker_id: str | None = None,
     ) -> None:
-        """Initialize the single-slot task runner."""
+        """初始化单槽异步任务执行器。"""
         self.store = store
         self.bus = bus
         self.data_dir = data_dir
-        self._translator_factory = translator_factory
-        self._fetcher = fetcher
+        self.settings_store = settings_store or SettingsStore(data_dir)
+        self.channels_store = channels_store or ChannelStore(data_dir)
+        self.translator_factory = translator_factory
+        self.fetcher = fetcher
         self._src_cache = source_cache
-        self._engine_factory = engine_factory
-        self._babeldoc = babeldoc
-        self._compile_timeout = compile_timeout
+        self.engine_factory = engine_factory
+        self.babeldoc = babeldoc
+        self.compile_timeout = compile_timeout
         self.worker_id = worker_id or f"w-{secrets_mod.token_hex(6)}"
         self.secrets: dict[str, Secrets] = {}
         self._queue: asyncio.Queue[str | _RetranslateJob] | None = None
@@ -111,18 +115,20 @@ class TaskRunner:
 
     @property
     def has_translator_factory(self) -> bool:
-        """Whether a custom ``translator_factory`` test/embed hook was injected."""
-        return self._translator_factory is not None
+        """是否注入了自定义 ``translator_factory``（测试或嵌入场景）。"""
+        return self.translator_factory is not None
 
     def reasoning_effort_for(self, secrets: Secrets) -> str:
         """解析渠道与模型条目配置的 ``reasoning_effort``。"""
-        _ch, entry = channel_of(self.data_dir, secrets)
+        _ch, entry = channel_of(
+            self.data_dir, secrets, channels_store=self.channels_store
+        )
         return entry.reasoning_effort if entry is not None else ""
 
-    # ------------------------------------------------------------ lifecycle
+    # ------------------------------------------------------------ 生命周期
 
     def start(self) -> None:
-        """Start the dispatcher and heartbeat tasks on the active event loop."""
+        """在当前事件循环上启动调度协程与心跳协程。"""
         self._loop = asyncio.get_running_loop()
         self._loop_tid = threading.get_ident()
         self._queue = asyncio.Queue()
@@ -141,13 +147,12 @@ class TaskRunner:
         rows = self.store.tasks.queued_rows()
         if not rows:
             return
-        cstore = ChannelStore(self.data_dir)
         auth = resolve_auth(
-            SettingsStore(self.data_dir).load(),
-            key_env_lookup=cstore.key_env_for,
+            self.settings_store.load(),
+            key_env_lookup=self.channels_store.key_env_for,
         )
         if server_mode() == "local" and not (env_base_url() or env_model()):
-            routed = cstore.resolve_route()
+            routed = self.channels_store.resolve_route()
             if routed is not None:
                 auth = routed_auth(routed, settings=auth.settings, mode=server_mode())
         for r in rows:
@@ -155,7 +160,7 @@ class TaskRunner:
         log.info("replayed %d queued task(s) after restart", len(rows))
 
     async def stop(self) -> None:
-        """Stop dispatcher/heartbeat tasks and signal cancellation to active work."""
+        """停止调度与心跳协程，并向正在运行的任务发出取消信号。"""
         for t in (self._ticker, self._dispatcher):
             if t is not None:
                 t.cancel()
@@ -229,9 +234,10 @@ class TaskRunner:
             ids.add(self._current[0])
         return ids
 
-    # ------------------------------------------------------------ loop bridge & store helpers
+    # ------------------------------------------------------------ 运行时公开接口（线程桥接、存储与事件推送）
 
-    def _on_loop(self, fn: Callable[..., _T], *args: object, **kw: object) -> _T:
+    def on_loop(self, fn: Callable[..., _T], *args: object, **kw: object) -> _T:
+        """确保回调在事件循环线程执行（工作线程通过 ``call_soon_threadsafe`` 投递）。"""
         if self._loop is None or threading.get_ident() == self._loop_tid:
             return fn(*args, **kw)
         fut: Future[_T] = Future()
@@ -245,23 +251,25 @@ class TaskRunner:
         self._loop.call_soon_threadsafe(_run)
         return fut.result()
 
-    def _task_dir(self, task_id: str) -> Path:
+    def task_dir(self, task_id: str) -> Path:
+        """返回任务工作目录 ``<data_dir>/tasks/<task_id>``。"""
         return self.data_dir / "tasks" / task_id
 
-    def _status_of(self, task_id: str) -> str:
-        row = self._on_loop(self.store.get, task_id)
+    def status_of(self, task_id: str) -> str:
+        """查询任务当前状态；记录不存在时返回 ``"fault"``。"""
+        row = self.on_loop(self.store.get, task_id)
         return str(row["status"]) if row else "fault"
 
-    def _merge_options(
+    def merge_options(
         self,
         task_id: str,
         row: dict[str, Any],
         *,
         remove: Iterable[str] = (),
         extra_fields: Mapping[str, object] | None = None,
-        **updates: Any,  # noqa: ANN401 -- arbitrary JSON option values
+        **updates: Any,  # noqa: ANN401 -- 任意 JSON 选项值
     ) -> dict[str, Any]:
-        """Read fresh ``options_json`` from DB, apply updates/removals, persist and sync ``row``."""
+        """从数据库读取最新 ``options_json``，合并变更后写回并同步内存 ``row``。"""
         fresh = self.store.get(task_id) or row
         opts = row_json(fresh, "options_json")
         for key in remove:
@@ -275,16 +283,18 @@ class TaskRunner:
         row.update(fields)
         return opts
 
-    def _source_cache(self) -> SourceCache:
+    def source_cache(self) -> SourceCache:
+        """返回共享 arXiv 源码缓存实例（按需初始化）。"""
         if self._src_cache is None:
             self._src_cache = SourceCache(self.data_dir / "src-cache")
         return self._src_cache
 
-    def _materialize_reuse(
+    def materialize_reuse(
         self, task_id: str, task_root: Path, hit: Mapping[str, Any]
     ) -> int:
+        """将命中复用任务的已发布产物复制到当前任务目录并原子发布。"""
         hit_id = str(hit["id"])
-        hit_root = self._task_dir(hit_id)
+        hit_root = self.task_dir(hit_id)
         n = 0
         rev = int(hit.get("published_rev") or 0)
         engine = hit.get("published_engine")
@@ -311,7 +321,7 @@ class TaskRunner:
             )
         return n
 
-    def _try_post_resolve_reuse(  # noqa: PLR0913
+    def try_post_resolve_reuse(  # noqa: PLR0913
         self,
         task_id: str,
         row: dict[str, Any],
@@ -321,6 +331,7 @@ class TaskRunner:
         *,
         source: str = "eprint",
     ) -> dict[str, Any] | None:
+        """在解析出 arXiv 具体版本号后重算缓存键并尝试复用已完成任务。"""
         if row["kind"] not in ("arxiv", "arxiv_html"):
             return None
         opts = row_json(row, "options_json")
@@ -349,13 +360,13 @@ class TaskRunner:
                 row["cache_key"] = resolved_key
         return None
 
-    # ------------------------------------------------------------ SSE & publish helpers
+    # ------------------------------------------------------------ SSE 事件推送与产物发布
 
-    def _emit_stage(
-        self, task_id: str, stage: str, message: str, progress: int
-    ) -> None:
+    def emit_stage(self, task_id: str, stage: str, message: str, progress: int) -> None:
+        """推进任务阶段并广播 ``stage`` 事件。"""
+
         def _do() -> None:
-            if self._status_of(task_id) in TERMINAL_STATUSES:
+            if self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.store.transition(
                 task_id, stage, message=message, progress=progress, force=True
@@ -371,29 +382,32 @@ class TaskRunner:
                 },
             )
 
-        self._on_loop(_do)
+        self.on_loop(_do)
 
-    def _emit_progress(self, task_id: str, value: int) -> None:
+    def emit_progress(self, task_id: str, value: int) -> None:
+        """更新任务进度百分比（仅在非终态下写入）。"""
+
         def _do() -> None:
-            if self._status_of(task_id) in TERMINAL_STATUSES:
+            if self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.store.tasks.update_fields(task_id, progress=value)
 
-        self._on_loop(_do)
+        self.on_loop(_do)
 
-    def _emit_log(
+    def emit_log(
         self, task_id: str, line: str, api_key: str, *, force: bool = False
     ) -> None:
+        """脱敏后推送 ``log`` 事件。"""
         clean = scrub(line, api_key)
 
         def _do() -> None:
-            if not force and self._status_of(task_id) in TERMINAL_STATUSES:
+            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.bus.publish(task_id, "log", {"line": clean})
 
-        self._on_loop(_do)
+        self.on_loop(_do)
 
-    def _emit_warning(
+    def emit_warning(
         self,
         task_id: str,
         code: str,
@@ -402,36 +416,39 @@ class TaskRunner:
         *,
         force: bool = False,
     ) -> None:
+        """脱敏后推送 ``warning`` 事件。"""
         clean = scrub(message, api_key)
 
         def _do() -> None:
-            if not force and self._status_of(task_id) in TERMINAL_STATUSES:
+            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.bus.publish(task_id, "warning", {"code": code, "message": clean})
 
-        self._on_loop(_do)
+        self.on_loop(_do)
 
-    def _emit_logfix(self, task_id: str, report: dict[str, Any], api_key: str) -> None:
+    def emit_logfix(self, task_id: str, report: dict[str, Any], api_key: str) -> None:
+        """脱敏后推送 ``logfix`` 完成事件。"""
         clean = scrub_deep(report, api_key)
 
         def _do() -> None:
-            if self._status_of(task_id) in TERMINAL_STATUSES:
+            if self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.bus.publish(task_id, "logfix", {"phase": "done", **clean})
 
-        self._on_loop(_do)
+        self.on_loop(_do)
 
-    def _emit_fixloop(self, task_id: str, cell: dict[str, Any], api_key: str) -> None:
+    def emit_fixloop(self, task_id: str, cell: dict[str, Any], api_key: str) -> None:
+        """脱敏后推送 ``fixloop`` 完成事件。"""
         clean = scrub_deep(cell, api_key)
 
         def _do() -> None:
-            if self._status_of(task_id) in TERMINAL_STATUSES:
+            if self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": clean})
 
-        self._on_loop(_do)
+        self.on_loop(_do)
 
-    def _publish_artifacts_atomic(
+    def publish_artifacts_atomic(
         self,
         task_id: str,
         rev: int,
@@ -440,8 +457,8 @@ class TaskRunner:
         *,
         force: bool = False,
     ) -> None:
-        """Compute hashes off-loop if needed, then atomically flip ``published_rev`` in SQLite."""
-        task_root = self._task_dir(task_id).resolve()
+        """计算产物文件大小与哈希后，在事件循环线程原子发布修订版。"""
+        task_root = self.task_dir(task_id).resolve()
         file_specs: dict[str, dict[str, Any]] = {}
         for kind, path in artifacts.files.items():
             if not path.is_file():
@@ -451,7 +468,7 @@ class TaskRunner:
             file_specs[kind] = {"path": rel, "bytes": size, "sha256": sha}
 
         def _commit() -> None:
-            if not force and self._status_of(task_id) in TERMINAL_STATUSES:
+            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
                 return
             self.store.publish_revision(
                 task_id,
@@ -461,9 +478,9 @@ class TaskRunner:
                 remove_kinds=("md_zip",) if "zh_pdf" in file_specs else (),
             )
 
-        self._on_loop(_commit)
+        self.on_loop(_commit)
 
-    def _finish_terminal(  # noqa: PLR0913
+    def finish_terminal(  # noqa: PLR0913
         self,
         task_id: str,
         row: Mapping[str, Any],
@@ -476,7 +493,8 @@ class TaskRunner:
         progress: int | None = 100,
         stats_extra: dict[str, Any] | None = None,
     ) -> None:
-        if self._status_of(task_id) in TERMINAL_STATUSES:
+        """将任务推进至终态并推送 ``error``（按需）与 ``done`` 事件。"""
+        if self.status_of(task_id) in TERMINAL_STATUSES:
             return
         cur_row = self.store.get(task_id) or dict(row)
         eff_prog = progress
@@ -584,7 +602,7 @@ class TaskRunner:
                 "message": "dispatch setup failed",
                 "retryable": True,
             }
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -650,9 +668,9 @@ class TaskRunner:
         self._loop = asyncio.get_running_loop()
         self._loop_tid = threading.get_ident()
         kind = str(row["kind"])
-        if cancel_flag.is_set() or self._status_of(task_id) == "cancelled":
-            if self._status_of(task_id) != "cancelled":
-                self._finish_terminal(
+        if cancel_flag.is_set() or self.status_of(task_id) == "cancelled":
+            if self.status_of(task_id) != "cancelled":
+                self.finish_terminal(
                     task_id,
                     row,
                     "cancelled",
@@ -677,8 +695,8 @@ class TaskRunner:
                 )
         except asyncio.CancelledError:
             cancel_flag.set()
-            if self._status_of(task_id) in ACTIVE_STATUSES:
-                self._finish_terminal(
+            if self.status_of(task_id) in ACTIVE_STATUSES:
+                self.finish_terminal(
                     task_id,
                     row,
                     "interrupted",
@@ -688,7 +706,7 @@ class TaskRunner:
             raise
         except StageError as e:
             clean = scrub(str(e), secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -700,7 +718,7 @@ class TaskRunner:
             )
         except AuthError as e:
             clean = scrub(str(e), secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -716,7 +734,7 @@ class TaskRunner:
                 else "provider_timeout"
             )
             clean = scrub(str(e), secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -727,7 +745,7 @@ class TaskRunner:
             )
         except ChatError as e:
             clean = scrub(str(e), secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -741,7 +759,7 @@ class TaskRunner:
                 progress=None,
             )
         except RouteRejectError as e:
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "partial",
@@ -755,7 +773,7 @@ class TaskRunner:
                 progress=None,
             )
         except ShareRejectError as e:
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "partial",
@@ -769,7 +787,7 @@ class TaskRunner:
                 progress=None,
             )
         except InjectRejectError as e:
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "partial",
@@ -784,7 +802,7 @@ class TaskRunner:
             )
         except ExportError as e:
             clean = scrub(str(e), secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -799,7 +817,7 @@ class TaskRunner:
             )
         except (UnpackError, ValueError, OSError) as e:
             clean = scrub(str(e), secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",
@@ -811,7 +829,7 @@ class TaskRunner:
         except Exception as e:
             log.exception("task %s crashed", task_id)
             clean = scrub(f"{type(e).__name__}: {e}", secrets.api_key)
-            self._finish_terminal(
+            self.finish_terminal(
                 task_id,
                 row,
                 "fault",

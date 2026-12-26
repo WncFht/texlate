@@ -110,6 +110,8 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         store,
         bus,
         root,
+        settings_store=settings_store,
+        channels_store=channels_store,
         translator_factory=translator_factory,
         fetcher=fetcher,
         source_cache=source_cache,

@@ -38,10 +38,10 @@ from texlate.server.runner import (
     TaskRunner,
     new_usage_meter,
 )
-from texlate.server.runner.tex import (
-    _apply_env_judge,
-    _sync_logfix_chunks,
-    run_tex_or_share,
+from texlate.server.runner.tex import run_tex_or_share
+from texlate.server.runner.translate import (
+    apply_env_judge,
+    sync_logfix_chunks,
 )
 from texlate.server.store import new_task_id
 from texlate.xlat.client import ChatClient, UsageRecord
@@ -274,10 +274,10 @@ def test_p0_5_merge_options_preserves_mock_run_and_served_by(tmp_path: Path) -> 
     stale_row = dict(row)
 
     # Simulate another stage persisting mock_run and served_by directly to DB
-    runner._merge_options(tid, dict(row), mock_run=1, served_by={"m@u": 3})  # noqa: SLF001
+    runner.merge_options(tid, dict(row), mock_run=1, served_by={"m@u": 3})
 
     # Now update prefer using the stale_row snapshot
-    merged = runner._merge_options(tid, stale_row, prefer="fresh")  # noqa: SLF001
+    merged = runner.merge_options(tid, stale_row, prefer="fresh")
     assert merged["mock_run"] == 1
     assert merged["served_by"] == {"m@u": 3}
     assert merged["prefer"] == "fresh"
@@ -471,7 +471,7 @@ def test_sync_logfix_chunks_noop_when_unchanged(tmp_path: Path) -> None:
         [],
         {"total": 1, "done": 1, "cached": 0, "failed": 0, "tokens": 0, "progress": 85},
     )
-    _sync_logfix_chunks(
+    sync_logfix_chunks(
         runner, tid, row, store.all_chunks(tid), {"c0": "你好"}, {"c0": "你好"}
     )
     assert store.all_chunks(tid)[0]["translation"] == "你好"
@@ -624,7 +624,7 @@ def test_env_judge_drops_blocked_env_chunk_in_sqlite(tmp_path: Path) -> None:
             return json.dumps({"mycode": False, "myprose": True})
 
     asyncio.run(
-        _apply_env_judge(
+        apply_env_judge(
             runner,
             tid,
             row,

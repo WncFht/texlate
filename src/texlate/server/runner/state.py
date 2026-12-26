@@ -300,7 +300,9 @@ class SegmentCache:
         """Batch-fetch candidate keys in one SQLite pass."""
         full = [self._full(k) for k in dict.fromkeys(seg_keys)]
         cut = len(self._prefix) + 1
-        self._pre = {k[cut:]: v for k, v in self._store.cache.cache_get_many(full).items()}
+        self._pre = {
+            k[cut:]: v for k, v in self._store.cache.cache_get_many(full).items()
+        }
 
     def __contains__(self, seg_key: object) -> bool:
         """Return whether ``seg_key`` exists in memory or SQLite."""
