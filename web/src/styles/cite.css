@@ -293,11 +293,9 @@
     color: inherit;
 }
 
-/* ---- 跨任务返回浮钮 ---- */
+/* ---- 跨任务返回条钮（流式置于 .tb-host 下方，避免遮挡双栏内容） ---- */
 
 .from-task-btn {
-    position: fixed;
-    top: 56px;
-    left: 12px;
-    z-index: 28;
+    align-self: flex-start;
+    margin: 6px 12px 0;
 }

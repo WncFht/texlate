@@ -79,7 +79,7 @@ describe("TaskList 进度条 a11y", () => {
             updated_at: 1_700_000_000,
         };
         dispose = render(
-            () => TaskList({ tasks: [task], onOpen: vi.fn() }),
+            () => TaskList({ tasks: [task] }),
             document.body,
         );
         const bar = document.body.querySelector(".task-bar");

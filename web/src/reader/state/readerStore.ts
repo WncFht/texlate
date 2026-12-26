@@ -118,7 +118,6 @@ const RETX_MAX_POLLS = 45;
 
 export interface ReaderStoreDeps {
     taskId(): string;
-    nav(to: string): void;
 }
 
 export function createReaderStore(deps: ReaderStoreDeps) {
@@ -322,7 +321,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const share = createSharePack(taskId);
     const retry = createTaskRetry({
         taskId,
-        nav: deps.nav,
         onAccepted: (status) => {
             loadEpoch++;
             loadedRevKey = null;
@@ -350,7 +348,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             share.reset();
         },
     });
-    const html = createHtmlFallback({ task, nav: deps.nav });
+    const html = createHtmlFallback({ task });
 
     const cancelCurrent = () => {
         void api.cancel(taskId()).catch((e) => toast.err(apiErrText(e)));
@@ -669,7 +667,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     return {
         taskId,
-        nav: deps.nav,
         task,
         info,
         dual,

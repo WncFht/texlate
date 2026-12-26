@@ -10,5 +10,4 @@ import TaskList from "../components/TaskList";
 export const renderList = (
     tasks: TaskSnapshot[],
     root: HTMLElement = document.body,
-    onOpen: (taskId: string) => void = () => {},
-) => render(() => TaskList({ tasks, onOpen }), root);
+) => render(() => TaskList({ tasks }), root);

@@ -35,7 +35,8 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { ApiError, type Channel, type DiscoverPaper } from "../api/client";
-import { parseHash } from "../App";
+import * as router from "../router";
+import { parseHash } from "../router";
 import ChannelsPanel from "../channels/ChannelsPanel";
 import ModelTable from "../channels/ModelTable";
 import SortModal from "../channels/SortModal";
@@ -125,6 +126,7 @@ beforeEach(() => {
     }));
     toast.clear();
     window.location.hash = "#/";
+    router.resetRouterForTest();
     sessionStorage.clear();
 });
 
@@ -284,7 +286,7 @@ describe("P1: Discover 模块状态与翻页空去重", () => {
             .mockResolvedValueOnce({ papers: page1 })
             .mockResolvedValueOnce({ papers: page1 });
 
-        mountToBody(() => Discover({ nav: vi.fn() }));
+        mountToBody(() => Discover());
         await flush();
 
         const moreBtn = [...document.body.querySelectorAll<HTMLButtonElement>(".disc-more button")]
@@ -363,6 +365,7 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         used.push("r_stay");
         window.location.hash = "#/reader/r_stay";
         await taskStore.refresh();
+        taskStore.watch("r_stay");
 
         handlersOf(mocks, 0).done?.({
             status: "done",
@@ -372,8 +375,8 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         expect(toast.toasts()).toHaveLength(0);
     });
 
-    it("TaskRow 左键点击调用 preventDefault 并触发 onOpen", () => {
-        const onOpen = vi.fn();
+    it("TaskRow 左键点击调用 preventDefault 并通过 router.navigate 跳转", () => {
+        const navSpy = vi.spyOn(router, "navigate");
         mountToBody(() =>
             TaskRow({
                 task: snap("row1", "done"),
@@ -383,7 +386,6 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
                 cleaning: () => false,
                 retryMenu: () => null,
                 setRetryMenu: vi.fn(),
-                onOpen,
                 onCancel: vi.fn(),
                 onRetry: vi.fn(),
                 onDelete: vi.fn(),
@@ -397,7 +399,10 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         });
         link.dispatchEvent(ev);
         expect(ev.defaultPrevented).toBe(true);
-        expect(onOpen).toHaveBeenCalledWith("row1");
+        expect(navSpy).toHaveBeenCalledWith("#/reader/row1", {
+            replace: undefined,
+        });
+        navSpy.mockRestore();
     });
 });
 
@@ -426,7 +431,7 @@ describe("P1: Settings / SuggestList / home/health / api/rest", () => {
             alive: () => true,
             fillId: vi.fn(),
         });
-        const nav = vi.fn();
+        const nav = vi.spyOn(router, "navigate");
         const closeSpy = vi.spyOn(sg, "close");
         // 手动触发一次 search 写入建议
         mocks.discoverSearch.mockResolvedValueOnce([
@@ -434,13 +439,14 @@ describe("P1: Settings / SuggestList / home/health / api/rest", () => {
         ]);
         sg.feed("algebra");
         return vi.advanceTimersByTimeAsync(350).then(() => {
-            mountToBody(() => SuggestList({ sg, nav }));
+            mountToBody(() => SuggestList({ sg }));
             const goBtn = document.body.querySelector<HTMLButtonElement>(
                 ".ax-suggest-go",
             )!;
             goBtn.click();
             expect(closeSpy).toHaveBeenCalledTimes(1);
             expect(nav).toHaveBeenCalledWith("#/arxiv/math%2F0601234");
+            nav.mockRestore();
         });
     });
 

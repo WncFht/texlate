@@ -8,6 +8,7 @@ import {
 } from "solid-js";
 import type { TaskSnapshot } from "../api/client";
 import { api, errText, isFailed, isTerminal } from "../api/client";
+import { navigate, readerTaskIdOfHash } from "../router";
 import { taskStore } from "../stores/tasks";
 import { fmtBytes } from "../taskFiles";
 import { ConfirmDialog } from "./Dialog";
@@ -18,7 +19,6 @@ import { fmt, t } from "../i18n";
 
 interface Props {
     tasks: TaskSnapshot[];
-    onOpen(taskId: string): void;
 }
 
 type Filter = "all" | "active" | "done" | "failed";
@@ -135,11 +135,8 @@ export default function TaskList(props: Props) {
         setDelError("");
         try {
             await taskStore.remove(task.task_id);
-            const m = /^#\/reader\/([A-Za-z0-9_-]+)(?:[/?#]|$)/.exec(
-                window.location.hash,
-            );
-            if (m && m[1] === task.task_id) {
-                window.location.hash = "#/";
+            if (readerTaskIdOfHash(window.location.hash) === task.task_id) {
+                navigate({ page: "home" });
             }
         } catch {
             setDelError(t.home.delFailed);
@@ -363,7 +360,6 @@ export default function TaskList(props: Props) {
                         cleaning={cleaning}
                         retryMenu={retryMenu}
                         setRetryMenu={setRetryMenu}
-                        onOpen={props.onOpen}
                         onCancel={requestCancel}
                         onRetry={retryTask}
                         onDelete={requestDelete}

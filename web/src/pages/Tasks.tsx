@@ -6,7 +6,7 @@ import { taskStore } from "../stores/tasks";
 import TaskList from "../components/TaskList";
 import { labelColon, t } from "../i18n";
 
-export default function Tasks(props: { nav(to: string): void }) {
+export default function Tasks() {
     onMount(() => void taskStore.ensureFresh());
 
     return (
@@ -50,10 +50,7 @@ export default function Tasks(props: { nav(to: string): void }) {
                     </div>
                 }
             >
-                <TaskList
-                    tasks={taskStore.state.tasks}
-                    onOpen={(taskId) => props.nav(`#/reader/${taskId}`)}
-                />
+                <TaskList tasks={taskStore.state.tasks} />
             </Show>
         </main>
     );

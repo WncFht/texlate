@@ -28,6 +28,7 @@ import {
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
 import { canonArxivKey } from "../arxivId";
+import { hrefOf, readerTaskIdOfHash } from "../router";
 import { fmt, t } from "../i18n";
 
 // 门面再导出：live 面类型与传输调参常量是 store 公开面的一部分——
@@ -184,12 +185,6 @@ function settleLive(taskId: string) {
  * deleted 帧；retry 新轮 resetLive 清 done rearm 后再报一次。
  */
 
-/** 从 hash 精确解析当前正在浏览的 reader taskId，避免前缀误判 */
-function readerTaskIdOfHash(hash: string): string | null {
-    const m = /^#\/reader\/([A-Za-z0-9_-]+)(?:[/?#]|$)/.exec(hash);
-    return m ? m[1] : null;
-}
-
 /** 列表请求代次、单调序号与已删任务标记：防止乱序旧列表响应回填复活已删任务 */
 let listEpoch = 0;
 let listReqSeq = 0;
@@ -235,7 +230,7 @@ function notifyDone(task: TaskSnapshot): void {
             const n = new Notification(text, { tag: key });
             n.onclick = () => {
                 window.focus();
-                location.hash = `#/reader/${task.task_id}`;
+                location.hash = hrefOf({ page: "reader", taskId: task.task_id });
             };
             return;
         } catch {
@@ -244,7 +239,7 @@ function notifyDone(task: TaskSnapshot): void {
     }
     const action = {
         label: t.taskNotify.view,
-        href: `#/reader/${task.task_id}`,
+        href: hrefOf({ page: "reader", taskId: task.task_id }),
     };
     if (isFailed(status)) toast.err(text, { key, action });
     else toast.ok(text, { key, action });

@@ -5,6 +5,7 @@
 
 import { For, Show } from "solid-js";
 import { toast } from "../stores/toastStore";
+import Link from "./Link";
 
 export default function ToastHost() {
     return (
@@ -20,16 +21,14 @@ export default function ToastHost() {
                         <Show when={x.action}>
                             {(a) =>
                                 a().href !== undefined ? (
-                                    <a
+                                    <Link
                                         class="toast-act"
-                                        href={a().href}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            toast.dismiss(x.id);
-                                        }}
+                                        to={a().href!}
+                                        stopPropagation={true}
+                                        onNavigate={() => toast.dismiss(x.id)}
                                     >
                                         {a().label}
-                                    </a>
+                                    </Link>
                                 ) : (
                                     <button
                                         type="button"

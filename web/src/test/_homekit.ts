@@ -9,6 +9,7 @@
 import { render } from "solid-js/web";
 import { afterEach, vi, type Mock } from "vitest";
 import type { Component } from "solid-js";
+import * as router from "../router";
 
 /** translate/upload/shareImport 共用回执（queued 建行形，t_…0f01） */
 export const RESP = {
@@ -92,10 +93,11 @@ export function resetHomeMocks(mocks: Record<string, Mock>) {
 
 let dispose: (() => void) | undefined;
 
-/** 挂载 Home 并返回全集选择器（各文件按需解构） */
-export function mountHome(Home: Component<{ nav: (hash: string) => void }>) {
-    const nav = vi.fn();
-    dispose = render(() => Home({ nav }), document.body);
+/** 挂载 Home 并返回全集选择器（各文件按需解构；nav 为 router.navigate spy） */
+export function mountHome(Home: Component) {
+    router.resetRouterForTest();
+    const nav = vi.spyOn(router, "navigate");
+    dispose = render(() => Home({}), document.body);
     const q = <T extends Element>(sel: string) =>
         document.body.querySelector<T>(sel);
     const input = q<HTMLInputElement>(".arxiv-input");

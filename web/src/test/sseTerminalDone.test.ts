@@ -73,6 +73,7 @@ describe("终态收敛兜底（live.done 合成）", () => {
         mocks.tasks.mockResolvedValue([snap("t1", "translating")]);
         used.push("t1");
         await taskStore.refresh();
+        taskStore.watch("t1");
 
         handlersOf(0).snapshot?.(snap("t1", "done"));
 
@@ -84,23 +85,21 @@ describe("终态收敛兜底（live.done 合成）", () => {
 
     it("槽外轮询任务探到终态 → 合成 live.done（轮询路本无 done 帧）", async () => {
         mocks.tasks.mockResolvedValue([]);
-        // done impl 必须先挂——watch→rebalance→startPoll 的首轮 tick 同步发起
         mocks.snapshot.mockImplementation((id: string) =>
             Promise.resolve(snap(id, "done")),
         );
-        used.push("p1", "p2", "p3", "p4");
+        used.push("p1", "p2");
         taskStore.watch("p1");
-        taskStore.watch("p2");
-        taskStore.watch("p3");
-        taskStore.watch("p4"); // 第 4 个 pin——槽满降级轮询
-        await vi.advanceTimersByTimeAsync(0); // p4 首轮 tick
-        expect(taskStore.live("p4")!.done?.status).toBe("done");
+        taskStore.watch("p2"); // 第 2 个 pin——单槽已满降级轮询
+        await vi.advanceTimersByTimeAsync(0);
+        expect(taskStore.live("p2")!.done?.status).toBe("done");
     });
 
     it("SSE 服务端终结 + 探活终态 → 合成 live.done", async () => {
         mocks.tasks.mockResolvedValue([snap("f1", "translating")]);
         used.push("f1");
         await taskStore.refresh();
+        taskStore.watch("f1");
         mocks.snapshot.mockResolvedValue(snap("f1", "done"));
         handlersOf(0).transport?.("closed", "remote");
         await vi.advanceTimersByTimeAsync(0);
@@ -111,6 +110,7 @@ describe("终态收敛兜底（live.done 合成）", () => {
         mocks.tasks.mockResolvedValue([snap("d1", "translating")]);
         used.push("d1");
         await taskStore.refresh();
+        taskStore.watch("d1");
         const h = handlersOf(0);
         h.done?.({
             status: "done",

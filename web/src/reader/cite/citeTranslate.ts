@@ -20,7 +20,7 @@ import { taskStore, type TaskLive } from "../../stores/tasks";
 import { toast, type ToastAction } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
 import { canonRefId, type BibEntry } from "./citations";
-import { readerHashWithFrom } from "../logic/paneUtils";
+import { navigate, readerHrefWithFrom } from "../../router";
 
 // ---------------------------------------------------------------- 状态机
 // cardbutton.py 移植（ct-card-states 实证）：带环非 DAG——终态帧后再见
@@ -312,7 +312,7 @@ export interface CiteTranslateDeps {
     ): Promise<TranslateResponse>;
 }
 
-const OPEN_HASH = (taskId: string) => readerHashWithFrom(taskId);
+const OPEN_HASH = (taskId: string) => readerHrefWithFrom(taskId);
 
 export interface CiteTranslate {
     submit(
@@ -360,7 +360,7 @@ export function createCiteTranslate(
         ((text: string, action?: ToastAction) =>
             toast.ok(text, action ? { action } : {}));
     const toastErr = deps.toastErr ?? ((text: string) => toast.err(text));
-    const nav = deps.nav ?? ((to: string) => (location.hash = to));
+    const nav = deps.nav ?? ((to: string) => navigate(to));
     const viewAction = (tid: string): ToastAction =>
         deps.nav
             ? {

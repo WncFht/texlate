@@ -3,13 +3,11 @@
 // 状态机（hits/activeHit/pickHit/键盘契约）在同簇 search.ts。
 
 import { For, Show } from "solid-js";
+import { hrefOf, navigate } from "../router";
 import { t } from "../i18n";
 import type { HomeSuggest } from "./search";
 
-export default function SuggestList(props: {
-    sg: HomeSuggest;
-    nav(to: string): void;
-}) {
+export default function SuggestList(props: { sg: HomeSuggest }) {
     return (
         <Show when={props.sg.hits() !== null}>
             <ul class="ax-suggest" id="ax-suggest" role="listbox">
@@ -60,8 +58,11 @@ export default function SuggestList(props: {
                                             }
                                             onClick={() => {
                                                 props.sg.close();
-                                                props.nav(
-                                                    `#/arxiv/${encodeURIComponent(pid())}`,
+                                                navigate(
+                                                    hrefOf({
+                                                        page: "home",
+                                                        arxivId: pid(),
+                                                    }),
                                                 );
                                             }}
                                         >

@@ -542,8 +542,3 @@ export function appendDownloadParam(url: string): string {
     params.set("download", "1");
     return `${path}?${params.toString()}${hash}`;
 }
-
-/** 将任务创建回执转换为阅读器/详情页 hash 路由。 */
-export function landingHash(res: Pick<TranslateResponse, "task_id">): string {
-    return `#/reader/${res.task_id}`;
-}

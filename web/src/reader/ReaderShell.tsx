@@ -11,7 +11,6 @@ import { toast } from "../stores/toastStore";
 import { bindMenuDismiss } from "../components/menuNav";
 import ProgressGrid from "../components/ProgressGrid";
 import { fmtCompactTokens } from "../taskStats";
-import { BACK_HREF_KEY } from "../App";
 import { t } from "../i18n";
 import { other, type DocId, type Pos } from "./logic/alignment";
 import { annotFileName } from "./logic/paneUtils";
@@ -41,7 +40,6 @@ const PdfPane = lazy(() => import("./panes/PdfPane"));
 
 export interface ReaderShellProps {
     taskId: string;
-    nav(to: string): void;
 }
 
 export default function ReaderShell(props: ReaderShellProps) {
@@ -55,7 +53,6 @@ export default function ReaderShell(props: ReaderShellProps) {
     // 4 个严格 DAG 控制器：readerStore → navController → commandBus → alignController
     const store = createReaderStore({
         taskId: () => props.taskId,
-        nav: (to) => props.nav(to),
     });
     const nav = createNavController(store);
     const cmd = createCommandBus(store, nav, {
@@ -81,24 +78,6 @@ export default function ReaderShell(props: ReaderShellProps) {
         trigger: () => statsBtnEl,
         handleEscape: false,
     });
-
-    // 返回进入阅读器前的非阅读器路由，避免循环跳回 #/reader/...
-    const goBack = () => {
-        let target = "#/";
-        try {
-            const saved = sessionStorage.getItem(BACK_HREF_KEY);
-            if (
-                saved &&
-                saved.startsWith("#/") &&
-                !saved.startsWith("#/reader/")
-            ) {
-                target = saved;
-            }
-        } catch {
-            /* 隐私模式或存储受限，回退首页 */
-        }
-        props.nav(target);
-    };
 
     let alive = true;
     const pendingRafs = new Set<number>();
@@ -491,13 +470,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <p>{store.fatal()}</p>
                     <button
                         type="button"
-                        class="tb-btn"
-                        onClick={goBack}
-                    >
-                        ← {t.reader.back}
-                    </button>
-                    <button
-                        type="button"
                         class="btn-ghost"
                         onClick={store.reload}
                     >
@@ -512,7 +484,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                     live={store.live()}
                     title={store.title()}
                     onCancel={store.cancelCurrent}
-                    onBack={goBack}
                 />
             </Show>
 
@@ -538,7 +509,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                         onSwap={() => store.setSwapped((v) => !v)}
                         onRetry={() => void store.retry.run()}
                         onCancel={store.cancelCurrent}
-                        onBack={goBack}
                         onHelp={() => cmd.setHelpOpen(true)}
                         onShare={
                             showDoneShare()
@@ -808,13 +778,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <section class={`result-panel st-${store.resultStatus()}`}>
                         {renderResultBody(store.resultStatus()!)}
                         {renderDownloads()}
-                        <button
-                            type="button"
-                            class="btn-ghost"
-                            onClick={goBack}
-                        >
-                            ← {t.reader.back}
-                        </button>
                     </section>
                 </main>
             </Show>
@@ -838,13 +801,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                             {renderDownloads()}
                         </Show>
                         {renderShare()}
-                        <button
-                            type="button"
-                            class="btn-ghost"
-                            onClick={goBack}
-                        >
-                            ← {t.reader.back}
-                        </button>
                     </section>
                 </main>
             </Show>

@@ -170,9 +170,8 @@ describe("keptRefs 跨任务回滚守卫与并发 load-merge", () => {
     });
 });
 
-describe("taskTransport 3 槽淘汰不毒化 sseDead", () => {
-    it("第 4 任务挤下第 3 槽（local close）→ 不标 sseDead，槽空后可重回 SSE", async () => {
-        // 模拟真实 openTaskEvents：close() 触发 transport("closed", "local")
+describe("taskTransport 单槽 SSE 与 local close 不毒化 sseDead", () => {
+    it("第 2 个 pin 挤下或 hidden 主动关流（local close）→ 不标 sseDead，恢复后可重回 SSE", async () => {
         mocks.openTaskEvents.mockImplementation(
             (_id: string, h: TaskEventHandlers) => {
                 const ch = {
@@ -187,25 +186,24 @@ describe("taskTransport 3 槽淘汰不毒化 sseDead", () => {
                 return ch;
             },
         );
-        mocks.tasks.mockResolvedValue([
-            snap("e1", "translating", 50),
-            snap("e2", "translating", 40),
-            snap("e3", "translating", 30),
-        ]);
-        used.push("e1", "e2", "e3", "e4");
+        mocks.tasks.mockResolvedValue([snap("e1", "translating", 50)]);
+        used.push("e1", "e2");
         await taskStore.refresh();
-        expect(openedFor(mocks)).toEqual(["e1", "e2", "e3"]);
-        expect(MAX_SSE_TASKS).toBe(3);
+        // 非 pin 任务不占 SSE
+        expect(mocks.openTaskEvents).not.toHaveBeenCalled();
+        expect(MAX_SSE_TASKS).toBe(1);
 
-        // 第 4 任务 pin 抢占 → e3 被本地 close("local") 挤下槽
-        taskStore.watch("e4");
-        expect(openedFor(mocks)).toEqual(["e1", "e2", "e3", "e4"]);
-        // 本地淘汰不得触发 probeAfterClose(snapshot)
+        // watch e1 → 占用唯一 SSE 槽
+        taskStore.watch("e1");
+        expect(openedFor(mocks)).toEqual(["e1"]);
+
+        // 显式 unwatch（local close）不得触发 probeAfterClose(snapshot)
+        taskStore.unwatch("e1");
         expect(mocks.snapshot).not.toHaveBeenCalled();
 
-        // e4 摘除 → 槽位空出，e3 未被 sseDead 毒化，立即重回 SSE
-        taskStore.unwatch("e4");
-        expect(openedFor(mocks)).toEqual(["e1", "e2", "e3", "e4", "e3"]);
+        // 重新 watch e1 → 未被 sseDead 毒化，立即重回 SSE
+        taskStore.watch("e1");
+        expect(openedFor(mocks)).toEqual(["e1", "e1"]);
     });
 });
 
@@ -248,7 +246,6 @@ describe("createTaskRetry batch() 竞态修复", () => {
 
             const r = createTaskRetry({
                 taskId: () => "rt1",
-                nav: vi.fn(),
                 onAccepted: () => setInfo(null),
             });
             await r.run();

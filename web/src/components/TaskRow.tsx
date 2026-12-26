@@ -4,6 +4,7 @@ import { Show, type Setter } from "solid-js";
 import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
 import { isDocKind } from "../taskFiles";
+import Link from "./Link";
 import { menuTriggerKey } from "./menuNav";
 import RetryMenu from "./RetryMenu";
 import TaskDownloads from "./TaskDownloads";
@@ -46,7 +47,6 @@ export default function TaskRow(props: {
     cleaning(): boolean;
     retryMenu(): string | null;
     setRetryMenu: Setter<string | null>;
-    onOpen(taskId: string): void;
     onCancel(task: TaskSnapshot): void;
     onRetry(task: TaskSnapshot, engine?: string | null): void;
     onDelete(task: TaskSnapshot): void;
@@ -62,23 +62,10 @@ export default function TaskRow(props: {
     let retryBtn: HTMLButtonElement | undefined;
     return (
         <div class="task-wrap">
-            {/* 真链接 href——中键/复制链接/新标签打开可用；
-                onOpen 仍走 hash 路由（同值单 hashchange） */}
-            <a
+            {/* 统一 Link 路由：保留中键/修饰键/复制链接原生行为 */}
+            <Link
                 class="task-row"
-                href={`#/reader/${props.task.task_id}`}
-                onClick={(e) => {
-                    if (
-                        e.metaKey ||
-                        e.ctrlKey ||
-                        e.shiftKey ||
-                        e.altKey ||
-                        e.button !== 0
-                    )
-                        return;
-                    e.preventDefault();
-                    props.onOpen(props.task.task_id);
-                }}
+                to={{ page: "reader", taskId: props.task.task_id }}
             >
                 <span class="task-title">
                     {props.task.title ||
@@ -150,7 +137,7 @@ export default function TaskRow(props: {
                         }}
                     />
                 </span>
-            </a>
+            </Link>
             {/* 行内快捷臂（U8）：在途 ⏻ 取消；可重试终态 ↻；
             needs_auth 缺 key——↻ 原地打转，给 ⚙ 设置入口 */}
             <Show when={!isTerminal(props.task.status)}>
@@ -166,14 +153,14 @@ export default function TaskRow(props: {
                 </button>
             </Show>
             <Show when={props.task.status === "needs_auth"}>
-                <a
+                <Link
                     class="task-act"
-                    href="#/settings"
+                    to={{ page: "settings" }}
                     title={t.home.authTip}
                     aria-label={t.home.goSettings}
                 >
                     ⚙
-                </a>
+                </Link>
             </Show>
             <Show when={RETRYABLE.has(props.task.status)}>
                 <span class="task-retry" ref={(el) => (retryWrap = el)}>

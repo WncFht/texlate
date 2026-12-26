@@ -120,7 +120,7 @@ afterEach(() => {
 describe("Reader 缩放恢复落地", () => {
     it("reading.zoom=150% → 两侧窗格挂载即收 setScale(1.5)", async () => {
         dispose = render(
-            () => Reader({ taskId: "t_zoom", nav: vi.fn() }),
+            () => Reader({ taskId: "t_zoom" }),
             document.body,
         );
 
@@ -146,7 +146,7 @@ describe("Reader 缩放恢复落地", () => {
             reading: { mode: "split", zoom: "page-fit", sync: true },
         });
         dispose = render(
-            () => Reader({ taskId: "t_zoom", nav: vi.fn() }),
+            () => Reader({ taskId: "t_zoom" }),
             document.body,
         );
 
@@ -172,7 +172,7 @@ describe("Reader 缩放恢复落地", () => {
             }),
         );
         dispose = render(
-            () => Reader({ taskId: "t_zoom", nav: vi.fn() }),
+            () => Reader({ taskId: "t_zoom" }),
             document.body,
         );
 

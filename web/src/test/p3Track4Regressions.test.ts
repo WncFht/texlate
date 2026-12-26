@@ -30,6 +30,7 @@ import {
 } from "../taskStats";
 import { StatsDetails, WarningsList } from "../reader/chrome/ResultViews";
 import TaskRow from "../components/TaskRow";
+import { resetRouterForTest } from "../router";
 import FetchModelsModal from "../channels/FetchModelsModal";
 import type { FetchState } from "../channels/model";
 import {
@@ -249,7 +250,6 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
                     cleaning: () => false,
                     retryMenu: () => null,
                     setRetryMenu: vi.fn(),
-                    onOpen: vi.fn(),
                     onCancel: vi.fn(),
                     onRetry: vi.fn(),
                     onDelete: vi.fn(),
@@ -312,6 +312,7 @@ describe("P0 #19: PDF view chunk hitContext, retx capability & ?seq=N deep link"
 
     it("resolves ?seq=N deep links in PDF view via seqposMap", () => {
         window.location.hash = "#/reader/t_1?seq=15";
+        resetRouterForTest();
         createRoot((d) => {
             dispose = d;
             const fakeStore = {

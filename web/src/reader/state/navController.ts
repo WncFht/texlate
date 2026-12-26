@@ -2,12 +2,21 @@
 // 收拢原 host/navPosition + host/syncZoom + host/modeSwitch：
 // 零 {at}/{n}/{cur} 共享可变箱，全部改用清晰方法（navMuteUntil/nextNavPair/consumePendingJump）。
 
-import { createEffect, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    on,
+    onCleanup,
+    onMount,
+    untrack,
+} from "solid-js";
 import { api, type ReadingState } from "../../api/client";
+import { hrefOf, navigate, route } from "../../router";
 import { taskStore } from "../../stores/tasks";
 import type { Mode } from "../chrome/Toolbar";
 import { other, type DocId, type Pos } from "../logic/alignment";
-import { fromParamOf, zoomToFontPx } from "../logic/paneUtils";
+import { zoomToFontPx } from "../logic/paneUtils";
 import {
     capturePos,
     jumpTo,
@@ -248,34 +257,21 @@ export function createNavController(store: ReaderStore) {
         mirrorTo(other(side), dest, 2, pair);
     };
 
-    const parseFromTask = (hash: string): string | null => {
-        const f = fromParamOf(hash);
-        return f && f !== store.taskId() ? f : null;
-    };
-    const parseDeepSeq = (hash: string): number | null => {
-        const qi = hash.indexOf("?");
-        if (qi < 0) return null;
-        const raw = new URLSearchParams(hash.slice(qi + 1)).get("seq");
-        return raw && /^\d+$/.test(raw) ? Number(raw) : null;
-    };
-
-    const [fromTask, setFromTask] = createSignal<string | null>(
-        parseFromTask(window.location.hash),
-    );
-    const [deepSeq, setDeepSeq] = createSignal<number | null>(
-        parseDeepSeq(window.location.hash),
-    );
+    const fromTask = createMemo<string | null>(() => {
+        const r = route();
+        if (r.page !== "reader" || r.taskId !== store.taskId()) return null;
+        return r.from && r.from !== store.taskId() ? r.from : null;
+    });
+    const deepSeq = createMemo<number | null>(() => {
+        const r = route();
+        if (r.page !== "reader" || r.taskId !== store.taskId()) return null;
+        return r.seq ?? null;
+    });
 
     const returnToSrc = () => {
         const f = fromTask();
         if (!f) return;
-        const target = `#/reader/${f}`;
-        if (typeof window.history?.replaceState === "function") {
-            window.history.replaceState(null, "", target);
-            window.dispatchEvent(new Event("hashchange"));
-        } else {
-            location.hash = target;
-        }
+        navigate(hrefOf({ page: "reader", taskId: f }), { replace: true });
     };
 
     const navBack = (side: DocId) => {
@@ -499,21 +495,15 @@ export function createNavController(store: ReaderStore) {
         persistPosition();
     };
 
-    // ---------- 浏览器事件与清理 ----------
-    onMount(() => {
-        const onHide = () => saveNow({ keepalive: true });
-        const onVis = () => {
-            if (!document.hidden) void taskStore.ensureFresh();
-        };
-        const onHashChange = () => {
-            const h = window.location.hash;
-            const m = h.match(/^#\/reader\/([A-Za-z0-9_-]+)/);
-            if (!m || m[1] !== store.taskId()) return;
-            setFromTask(parseFromTask(h));
-            const nextSeq = parseDeepSeq(h);
-            const prevSeq = deepSeq();
-            setDeepSeq(nextSeq);
-            if (nextSeq != null && nextSeq !== prevSeq) {
+    // 同任务切换 ?seq=N 时立即跳转已挂载窗格（初始挂载交由 paneReady 处理）
+    let prevDeepSeq = untrack(deepSeq);
+    createEffect(
+        on(
+            deepSeq,
+            (nextSeq) => {
+                const prevSeq = prevDeepSeq;
+                prevDeepSeq = nextSeq;
+                if (nextSeq == null || nextSeq === prevSeq) return;
                 onNavBegin();
                 for (const side of ["original", "translated"] as const) {
                     if (!store.paneVisible(side)) continue;
@@ -527,14 +517,21 @@ export function createNavController(store: ReaderStore) {
                         /* 窗格拆解期忽略 */
                     }
                 }
-            }
+            },
+            { defer: true },
+        ),
+    );
+
+    // ---------- 浏览器事件与清理 ----------
+    onMount(() => {
+        const onHide = () => saveNow({ keepalive: true });
+        const onVis = () => {
+            if (!document.hidden) void taskStore.ensureFresh();
         };
         window.addEventListener("pagehide", onHide);
-        window.addEventListener("hashchange", onHashChange);
         document.addEventListener("visibilitychange", onVis);
         onCleanup(() => {
             window.removeEventListener("pagehide", onHide);
-            window.removeEventListener("hashchange", onHashChange);
             document.removeEventListener("visibilitychange", onVis);
         });
     });

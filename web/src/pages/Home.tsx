@@ -5,7 +5,9 @@
 // 本页只留表单态、布局 JSX 与装配。
 
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { landingHash } from "../api/client";
+import type { TranslateResponse } from "../api/client";
+import Link from "../components/Link";
+import { hrefOf, navigate } from "../router";
 import ActiveLine from "../home/ActiveLine";
 import HealthLine from "../home/HealthLine";
 import OptionsForm from "../home/OptionsForm";
@@ -27,7 +29,6 @@ import { taskStore } from "../stores/tasks";
 const UPLOAD_ACCEPT = UPLOAD_EXTS.map((e) => `.${e}`).join(",");
 
 export default function Home(props: {
-    nav(to: string): void;
     /** #/arxiv/{id} 深链——预填输入框 + 聚焦翻译钮，不自动提交 */
     arxivId?: string;
 }) {
@@ -60,11 +61,10 @@ export default function Home(props: {
             }
         },
     });
-    const open = (taskId: string) => props.nav(`#/reader/${taskId}`);
-    // 202 落地：reader_url 仅产 dual.json 的 kind 下发，缺席（docx/epub）
-    // 回 task_id——#/reader/:id 即任务详情面，终态自动落产物下载面板
-    const openRes = (res: Parameters<typeof landingHash>[0]) =>
-        props.nav(landingHash(res));
+    const open = (taskId: string) => navigate(hrefOf({ page: "reader", taskId }));
+    // 202 落地：统一进入 #/reader/:id（终态无正文自动落产物下载面板）
+    const openRes = (res: Pick<TranslateResponse, "task_id">) =>
+        open(res.task_id);
     const sub = createHomeSubmit({
         id: arxivId,
         busy,
@@ -173,7 +173,7 @@ export default function Home(props: {
                             onKeyDown={sg.onSuggestKey}
                             spellcheck={false}
                         />
-                        <SuggestList sg={sg} nav={props.nav} />
+                        <SuggestList sg={sg} />
                     </div>
                     <button
                         type="submit"
@@ -227,7 +227,9 @@ export default function Home(props: {
                                     opts.setOptKey(e.currentTarget.value)
                                 }
                             />
-                            <a href="#/settings">{t.home.goSettings}</a>
+                            <Link to={{ page: "settings" }}>
+                                {t.home.goSettings}
+                            </Link>
                         </div>
                     )}
                 </Show>
@@ -242,7 +244,9 @@ export default function Home(props: {
                     }
                 >
                     <p class="muted">
-                        <a href="#/settings">{t.home.noKeyHint}</a>
+                        <Link to={{ page: "settings" }}>
+                            {t.home.noKeyHint}
+                        </Link>
                     </p>
                 </Show>
                 <UploadBar uploading={up.uploading} upPct={up.upPct} />

@@ -11,6 +11,7 @@ import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { api, type DualChunk, type KeptRef } from "../../api/client";
 import { settingsStore } from "../../stores/settings";
 import { toast } from "../../stores/toastStore";
+import { hrefOf } from "../../router";
 import { fmt, t } from "../../i18n";
 import type { DocId, Pos } from "../logic/alignment";
 import { chunkUntranslated } from "../logic/markdown";
@@ -326,7 +327,7 @@ export function createCommandBus(
             chunkText,
             chunkLink: (chunk) =>
                 chunk.intSeq != null
-                    ? `${window.location.origin}${window.location.pathname}#/reader/${store.taskId()}?seq=${chunk.intSeq}`
+                    ? `${window.location.origin}${window.location.pathname}${hrefOf({ page: "reader", taskId: store.taskId(), seq: chunk.intSeq })}`
                     : null,
             toastOk: (m) => toast.ok(m),
             toastErr: (m) => toast.err(m),

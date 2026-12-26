@@ -90,7 +90,7 @@ describe("Reader 编排", () => {
         const unwatch = vi.spyOn(taskStore, "unwatch");
         const prevTitle = document.title;
         dispose = render(
-            () => Reader({ taskId: "t1", nav: vi.fn() }),
+            () => Reader({ taskId: "t1" }),
             document.body,
         );
         await vi.waitFor(() =>
@@ -109,7 +109,7 @@ describe("Reader 编排", () => {
 
     it("后台 tab 收到 done → 标题闪【完成】", async () => {
         dispose = render(
-            () => Reader({ taskId: "t1", nav: vi.fn() }),
+            () => Reader({ taskId: "t1" }),
             document.body,
         );
         await vi.waitFor(() => expect(mocks.openTaskEvents).toHaveBeenCalled());

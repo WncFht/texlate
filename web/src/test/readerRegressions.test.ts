@@ -278,7 +278,6 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
             dispose = d;
             store = createReaderStore({
                 taskId: () => "t_rev",
-                nav: vi.fn(),
             });
         });
 
@@ -332,7 +331,6 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
             dispose = d;
             store = createReaderStore({
                 taskId: () => "t_retx",
-                nav: vi.fn(),
             });
         });
         await store.loadReader({

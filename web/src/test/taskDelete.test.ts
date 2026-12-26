@@ -49,6 +49,7 @@ describe("taskStore.remove（DELETE /task/{id} + 本地移除）", () => {
     it("在途任务删除：同时断开 SSE channel 并清 live 条目", async () => {
         mocks.tasks.mockResolvedValue([snap("t_live", "translating")]);
         await taskStore.refresh();
+        taskStore.watch("t_live");
         expect(mocks.openTaskEvents).toHaveBeenCalledWith(
             "t_live",
             expect.anything(),

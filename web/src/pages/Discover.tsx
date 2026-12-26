@@ -9,6 +9,7 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, type DiscoverHit, type DiscoverPaper } from "../api/client";
 import { createDebouncedAxSearch } from "../arxivSearch";
+import { hrefOf, navigate } from "../router";
 import {
     cardId,
     dedup,
@@ -132,7 +133,7 @@ const SkelCards = (props: { n: number }) => (
 // ---- 300ms 防抖快搜（axsearch.ts 共享工厂——与 home/search.ts 的
 //      输入即搜同构）：onClear=清场、onResult=落地、onError=无结果态 ----
 
-export default function Discover(props: { nav(to: string): void }) {
+export default function Discover() {
     const axSearch = createDebouncedAxSearch({
         onClear: () => setHits(null),
         onResult: setHits,
@@ -344,8 +345,11 @@ export default function Discover(props: { nav(to: string): void }) {
                                             type="button"
                                             class="btn-ghost ax-go"
                                             onClick={() =>
-                                                props.nav(
-                                                    `#/arxiv/${encodeURIComponent(h.paperId!)}`,
+                                                navigate(
+                                                    hrefOf({
+                                                        page: "home",
+                                                        arxivId: h.paperId!,
+                                                    }),
                                                 )
                                             }
                                         >
@@ -436,8 +440,11 @@ export default function Discover(props: { nav(to: string): void }) {
                                                     type="button"
                                                     class="btn-ghost ax-go"
                                                     onClick={() =>
-                                                        props.nav(
-                                                            `#/arxiv/${encodeURIComponent(id)}`,
+                                                        navigate(
+                                                            hrefOf({
+                                                                page: "home",
+                                                                arxivId: id,
+                                                            }),
                                                         )
                                                     }
                                                 >

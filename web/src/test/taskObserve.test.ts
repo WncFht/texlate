@@ -74,7 +74,7 @@ describe("pollListWanted 整表归并", () => {
         );
         used.push("m1", "m2", "m3", "m4");
         await taskStore.refresh();
-        expect(openedFor(mocks)).toEqual(["m1", "m2", "m3"]); // m4 溢出→列表轮询
+        expect(mocks.openTaskEvents).not.toHaveBeenCalled(); // 非 pin 全走共享列表轮询
 
         // 下一拍响应多出外部新任务 x1（别处提交）——整表归并落行+登记观测
         mocks.tasks.mockImplementation(() =>
@@ -247,6 +247,7 @@ describe("完成通知（恰一次）", () => {
         ]);
         used.push("n1");
         await taskStore.refresh();
+        taskStore.watch("n1");
         handlersOf(mocks, 0).done?.({
             status: "done",
             artifacts: {},
@@ -266,6 +267,7 @@ describe("完成通知（恰一次）", () => {
         ]);
         used.push("n2");
         await taskStore.refresh();
+        taskStore.watch("n2");
         const h = handlersOf(mocks, 0);
         // snapshot 帧先报终态——convergeTerminal 合成 done 并发通知
         h.snapshot?.(fakeSnap("n2", { status: "done" }));
@@ -325,6 +327,7 @@ describe("完成通知（恰一次）", () => {
         ]);
         used.push("n5");
         await taskStore.refresh();
+        taskStore.watch("n5");
         handlersOf(mocks, 0).done?.({
             status: "deleted",
             artifacts: {},
@@ -340,6 +343,7 @@ describe("完成通知（恰一次）", () => {
         ]);
         used.push("n6");
         await taskStore.refresh();
+        taskStore.watch("n6");
         const okSpy = vi.spyOn(toast, "ok");
         handlersOf(mocks, 0).done?.({
             status: "done",
@@ -368,6 +372,7 @@ describe("完成通知（恰一次）", () => {
         ]);
         used.push("n8");
         await taskStore.refresh();
+        taskStore.watch("n8");
         const errSpy = vi.spyOn(toast, "err");
         handlersOf(mocks, 0).done?.({
             status: "fault",
@@ -385,6 +390,7 @@ describe("完成通知（恰一次）", () => {
         ]);
         used.push("n7");
         await taskStore.refresh();
+        taskStore.watch("n7");
         const created: { body: string; tag?: string }[] = [];
         class FakeNotification {
             static permission = "granted";

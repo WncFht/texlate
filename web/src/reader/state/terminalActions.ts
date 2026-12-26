@@ -6,11 +6,11 @@ import {
     ApiError,
     apiErrText,
     errText,
-    landingHash,
     type SharePackResponse,
     type TaskSnapshot,
     type TaskStatus,
 } from "../../api/client";
+import { hrefOf, navigate } from "../../router";
 import { taskStore } from "../../stores/tasks";
 import { parenText, t } from "../../i18n";
 
@@ -27,7 +27,6 @@ export interface ShareError {
 
 export function createTaskRetry(deps: {
     taskId(): string;
-    nav(to: string): void;
     onAccepted(status: TaskStatus): void;
 }) {
     const [retrying, setRetrying] = createSignal(false);
@@ -46,7 +45,7 @@ export function createTaskRetry(deps: {
                 authKey() ? { apiKey: authKey() } : undefined,
             );
             if (res.task_id !== taskId) {
-                deps.nav(`#/reader/${res.task_id}`);
+                navigate(hrefOf({ page: "reader", taskId: res.task_id }));
                 return;
             }
             batch(() => {
@@ -83,7 +82,6 @@ const HTML_FALLBACK_CODES: ReadonlySet<string> = new Set([
 
 export function createHtmlFallback(deps: {
     task(): TaskSnapshot | null;
-    nav(to: string): void;
 }) {
     const [htmlBusy, setHtmlBusy] = createSignal(false);
     const [htmlErr, setHtmlErr] = createSignal("");
@@ -112,7 +110,7 @@ export function createHtmlFallback(deps: {
                 glossary: s.glossary,
                 options,
             });
-            deps.nav(landingHash(res));
+            navigate(hrefOf({ page: "reader", taskId: res.task_id }));
         } catch (e) {
             setHtmlErr(apiErrText(e));
         } finally {

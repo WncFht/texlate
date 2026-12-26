@@ -11,6 +11,7 @@ import type { Component } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, vi, type Mock } from "vitest";
 import type { ReaderInfo, TaskSnapshot } from "../api/client";
+import * as router from "../router";
 import { snap } from "./fakes";
 import { flush, mkChannel } from "./_taskkit";
 
@@ -106,13 +107,14 @@ export const settle = async () => {
 
 let dispose: (() => void) | undefined;
 
-/** 挂载 Reader 返 {nav}——组件由调用方注入（静态引会与 api/client mock 成环） */
+/** 挂载 Reader 返 {nav}（router.navigate spy）——组件由调用方注入（静态引会与 api/client mock 成环） */
 export function mountReader(
-    Reader: Component<{ taskId: string; nav(to: string): void }>,
+    Reader: Component<{ taskId: string }>,
     tid: string,
 ) {
-    const nav = vi.fn();
-    dispose = render(() => Reader({ taskId: tid, nav }), document.body);
+    router.resetRouterForTest();
+    const nav = vi.spyOn(router, "navigate");
+    dispose = render(() => Reader({ taskId: tid }), document.body);
     return { nav };
 }
 

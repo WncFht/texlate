@@ -1,8 +1,18 @@
 // 阅读器顶栏：三模式 Segmented + 同步开关 + 缩放 + 页码 + 外观 + 下载菜单 + 重试/取消。
 // 桌面端与移动端 ⋯ 溢出菜单共用同一组数据驱动的动作与控件渲染器，避免双份漂移。
 
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+import {
+    createEffect,
+    createSignal,
+    For,
+    onCleanup,
+    onMount,
+    Show,
+    untrack,
+} from "solid-js";
+import Link from "../../components/Link";
 import Segmented from "../../components/Segmented";
+import { goBack, setImmersive } from "../../router";
 import { settingsStore } from "../../stores/settings";
 import { taskStore } from "../../stores/tasks";
 import { PAPER_LABEL, PAPER_THEME_IDS } from "../../theme/palette";
@@ -41,7 +51,6 @@ interface Props {
     onSwap(): void;
     onRetry(): void;
     onCancel(): void;
-    onBack(): void;
     onHelp?(): void;
     onShare?(): void;
     shareOpen?: boolean;
@@ -87,6 +96,10 @@ function stopMenuSelectNav(e: KeyboardEvent) {
 }
 
 export default function Toolbar(props: Props) {
+    // 仅阅读器工作区顶栏挂载期间进入沉浸态，隐藏全站 .topnav
+    onMount(() => setImmersive(true));
+    onCleanup(() => setImmersive(false));
+
     const [menuOpen, setMenuOpen] = createSignal(false);
     const [moreOpen, setMoreOpen] = createSignal(false);
     const [draft, setDraft] = createSignal(untrack(() => String(props.page)));
@@ -209,17 +222,17 @@ export default function Toolbar(props: Props) {
             <button
                 type="button"
                 class="tb-btn"
-                onClick={() => props.onBack()}
+                onClick={goBack}
                 title={t.reader.back}
             >
                 ← {t.reader.back}
             </button>
-            <a class="tb-btn" href="#/tasks" title={t.nav.tasks}>
+            <Link class="tb-btn" to={{ page: "tasks" }} title={t.nav.tasks}>
                 {t.nav.tasks}
                 <Show when={taskStore.activeCount() > 0}>
                     <span class="nav-badge">{taskStore.activeCount()}</span>
                 </Show>
-            </a>
+            </Link>
             <Show when={showRefs()}>
                 <button
                     type="button"
@@ -267,11 +280,11 @@ export default function Toolbar(props: Props) {
                         role="menu"
                         onKeyDown={(e) => menuRoving(e, closeMore)}
                     >
-                        <a
+                        <Link
                             role="menuitem"
                             tabIndex={-1}
-                            href="#/tasks"
-                            onClick={closeMore}
+                            to={{ page: "tasks" }}
+                            onNavigate={closeMore}
                         >
                             {t.nav.tasks}
                             <Show when={taskStore.activeCount() > 0}>
@@ -279,7 +292,7 @@ export default function Toolbar(props: Props) {
                                     {taskStore.activeCount()}
                                 </span>
                             </Show>
-                        </a>
+                        </Link>
                         <Show when={showRefs()}>
                             <button
                                 type="button"
@@ -333,7 +346,7 @@ export default function Toolbar(props: Props) {
                                     href={`https://arxiv.org/abs/${id()}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    onClick={closeMore}
+                                    onClick={() => queueMicrotask(closeMore)}
                                 >
                                     arXiv ↗
                                 </a>
@@ -374,7 +387,7 @@ export default function Toolbar(props: Props) {
                                         download=""
                                         role="menuitem"
                                         tabIndex={-1}
-                                        onClick={closeMore}
+                                        onClick={() => queueMicrotask(closeMore)}
                                     >
                                         {d.label}
                                     </a>
@@ -554,7 +567,6 @@ export default function Toolbar(props: Props) {
                     <div
                         class="tb-menu"
                         role="menu"
-                        onClick={() => setMenuOpen(false)}
                         onKeyDown={(e) =>
                             menuRoving(e, () => setMenuOpen(false))
                         }
@@ -566,6 +578,9 @@ export default function Toolbar(props: Props) {
                                     download=""
                                     role="menuitem"
                                     tabIndex={-1}
+                                    onClick={() =>
+                                        queueMicrotask(() => setMenuOpen(false))
+                                    }
                                 >
                                     {d.label}
                                 </a>

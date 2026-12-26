@@ -1,6 +1,6 @@
 // 阅读器纯工具集合 —— 零 pdfjs-dist/web/pdf_viewer.mjs 依赖（Node 环境 vitest 直测）。
 // 收拢：查找计数/大纲颜色/页面尺寸/缩放字号/外链处理、视图状态 resolveReaderView、
-// 引用目标分类 citekind、跨任务回程票 tasknav、时间格式化 timefmt。
+// 引用目标分类 citekind、时间格式化 timefmt。
 
 import type { DualJson, ReaderInfo } from "../../api/client";
 import type { DocId } from "./alignment";
@@ -181,21 +181,6 @@ export function classifyDestName(name: string): Exclude<CiteKind, null> {
     )
         return "section";
     return "other";
-}
-
-// ------------------------------------------------------------ 跨任务回程票
-
-export function curReaderTask(): string | undefined {
-    return /^#\/reader\/([A-Za-z0-9_-]+)/.exec(window.location.hash)?.[1];
-}
-
-export function fromParamOf(hash: string): string | undefined {
-    return /[?&]from=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
-}
-
-export function readerHashWithFrom(taskId: string): string {
-    const cur = curReaderTask();
-    return `#/reader/${taskId}${cur && cur !== taskId ? `?from=${cur}` : ""}`;
 }
 
 // ------------------------------------------------------------ 时间格式化

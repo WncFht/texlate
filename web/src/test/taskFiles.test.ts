@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { landingHash } from "../api/client";
 import { t } from "../i18n";
 import { downloadItems, fmtBytes, isDocKind } from "../taskFiles";
 
@@ -88,16 +87,5 @@ describe("downloadItems（db kind → 有序直链）", () => {
 
     it("空 artifacts → 空清单（不渲染下载入口）", () => {
         expect(downloadItems({})).toEqual([]);
-    });
-});
-
-describe("landingHash", () => {
-    it("直接由 task_id 生成阅读器/详情页路由", () => {
-        expect(landingHash({ task_id: "t_aaaaaaaaaaaaaaaa" })).toBe(
-            "#/reader/t_aaaaaaaaaaaaaaaa",
-        );
-        expect(landingHash({ task_id: "t_bbbbbbbbbbbbbbbb" })).toBe(
-            "#/reader/t_bbbbbbbbbbbbbbbb",
-        );
     });
 });

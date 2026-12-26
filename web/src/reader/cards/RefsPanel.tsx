@@ -18,7 +18,8 @@ import {
     type RefView,
 } from "../cite/citeTranslate";
 import type { BibEntry, RefMeta } from "../cite/citations";
-import { readerHashWithFrom } from "../logic/paneUtils";
+import Link from "../../components/Link";
+import { navigate, readerHrefWithFrom } from "../../router";
 import { fmt, t } from "../../i18n";
 
 // ================================================================ RefTaskChip
@@ -72,10 +73,9 @@ export function RefTaskChip(props: RefTaskChipProps) {
                 (props.retry ?? retryDefault)(v.taskId),
             ).finally(() => setBusy(false));
         } else if (v.phase === "needsAuth" && v.taskId) {
-            (
-                props.onAuth ??
-                ((id) => (location.hash = readerHashWithFrom(id)))
-            )(v.taskId);
+            (props.onAuth ?? ((id) => navigate(readerHrefWithFrom(id))))(
+                v.taskId,
+            );
         }
     };
 
@@ -131,9 +131,9 @@ export function RefTaskChip(props: RefTaskChipProps) {
                     </button>
                 }
             >
-                <a
+                <Link
                     class="ref-task-chip is-done"
-                    href={readerHashWithFrom(view().taskId ?? "")}
+                    to={readerHrefWithFrom(view().taskId ?? "")}
                 >
                     {label()}
                     <Show when={view().failedChunks > 0}>
@@ -143,7 +143,7 @@ export function RefTaskChip(props: RefTaskChipProps) {
                             })}
                         </span>
                     </Show>
-                </a>
+                </Link>
             </Show>
         </Show>
     );
@@ -453,12 +453,12 @@ export default function RefsPanel(props: Props) {
                                         }
                                     >
                                         {(tid) => (
-                                            <a
-                                                href={readerHashWithFrom(tid())}
+                                            <Link
+                                                to={readerHrefWithFrom(tid())}
                                                 class="refs-row-text"
                                             >
                                                 {e.text}
-                                            </a>
+                                            </Link>
                                         )}
                                     </Show>
                                     <Show when={m()?.title}>

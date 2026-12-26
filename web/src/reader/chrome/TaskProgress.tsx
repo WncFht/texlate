@@ -21,8 +21,6 @@ interface Props {
     live: TaskLive | undefined;
     title: string;
     onCancel(): void;
-    /** 返回任务列表——进度页此前无 UI 出口（只剩浏览器后退/取消） */
-    onBack?(): void;
 }
 
 export default function TaskProgress(props: Props) {
@@ -157,18 +155,6 @@ export default function TaskProgress(props: Props) {
 
     return (
         <main class="task-progress">
-            <Show when={props.onBack}>
-                <div class="tp-nav">
-                    <button
-                        type="button"
-                        class="tb-btn"
-                        onClick={() => props.onBack?.()}
-                        title={t.reader.back}
-                    >
-                        ← {t.reader.back}
-                    </button>
-                </div>
-            </Show>
             <h1 class="tp-title">{props.title}</h1>
             <Show
                 when={props.live?.transport && props.live!.transport !== "live"}

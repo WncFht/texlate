@@ -6,7 +6,6 @@ export * from "./types";
 export {
     api,
     appendDownloadParam,
-    landingHash,
     REQUEST_TIMEOUT_MS,
 } from "./rest";
 export {

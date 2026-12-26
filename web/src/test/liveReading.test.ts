@@ -36,7 +36,7 @@ import { createSignal } from "solid-js";
 import LivePane, { mergeLive, type LiveChunk } from "../reader/panes/LivePane";
 import HtmlPane from "../reader/panes/HtmlPane";
 import { chunkUntranslated } from "../reader/logic/markdown";
-import { parseHash } from "../App";
+import { parseHash } from "../router";
 import Home from "../pages/Home";
 import { taskStore } from "../stores/tasks";
 import { t } from "../i18n";
@@ -395,8 +395,7 @@ describe("HtmlPane —— 单段重译", () => {
 
 describe("Home —— #/arxiv/{id} 深链", () => {
     it("arxivId prop → 预填输入框 + 聚焦翻译钮，用户拍板才提交", async () => {
-        const nav = vi.fn();
-        mountToBody(() => Home({ nav, arxivId: "2501.14787" }));
+        mountToBody(() => Home({ arxivId: "2501.14787" }));
         await flush();
         // 挂载触发 ensureFresh→refresh：api.tasks 裸数组契约下成功路径
         // 不挂 loadError（信封形 mock 会让 refresh 抛错留下 loadError）
@@ -428,11 +427,9 @@ describe("Home —— #/arxiv/{id} 深链", () => {
     });
 
     it("无 arxivId 不预填不提交；prop 变化到新 id 再预填", async () => {
-        const nav = vi.fn();
         const [aid, setAid] = createSignal<string | undefined>(undefined);
         // JSX props 编译成 getter——直调组件要保持反应性须手写 getter
         const props = {
-            nav,
             get arxivId() {
                 return aid();
             },

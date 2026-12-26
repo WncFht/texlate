@@ -12,11 +12,6 @@
     margin: 0 0 24px;
 }
 
-/* 返回钮：进度页唯一 UI 出口（topnav 在 reader 路由下隐藏） */
-.tp-nav {
-    margin: -8px 0 16px;
-}
-
 .stage-stepper {
     display: flex;
     list-style: none;

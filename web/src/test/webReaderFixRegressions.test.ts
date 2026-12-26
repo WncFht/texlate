@@ -19,6 +19,7 @@ import { usePdfCards } from "../reader/pdf/pdfCards";
 import type { PdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import type { PdfSession } from "../reader/pdf/pdfSession";
 import { createReaderStore } from "../reader/state/readerStore";
+import { resetRouterForTest } from "../router";
 import { createNavController } from "../reader/state/navController";
 import { createCommandBus } from "../reader/state/commandBus";
 import { SentAlignSession } from "../reader/align/sentAlign";
@@ -379,7 +380,6 @@ describe("W2 P1: commandBus stats/share 互斥与隐藏栏 EscStack 过滤", () 
         createRoot((dispose) => {
             const store = createReaderStore({
                 taskId: () => "t_cmd",
-                nav: vi.fn(),
             });
             store.setMode("translated");
             const hiddenOrig = fakePane("original", true);
@@ -425,6 +425,7 @@ describe("W2 P1: commandBus stats/share 互斥与隐藏栏 EscStack 过滤", () 
 describe("W2 P1: navController 同任务 ?seq= / ?from= 响应式与 returnToSrc", () => {
     it("hashchange 动态更新 fromTask 并在同任务切换 ?seq=N 时立即跳转已挂载窗格", async () => {
         window.history.replaceState(null, "", "#/reader/t_nav?from=t_src");
+        resetRouterForTest();
         const jump = vi.fn();
         const handle = {
             side: "translated" as const,
@@ -464,7 +465,6 @@ describe("W2 P1: navController 同任务 ?seq= / ?from= 响应式与 returnToSrc
         await createRoot(async (dispose) => {
             const store = createReaderStore({
                 taskId: () => "t_nav",
-                nav: vi.fn(),
             });
             store.setHandles({ translated: handle as never });
             const nav = createNavController(store);
@@ -534,7 +534,6 @@ describe("W2 P1: readerStore preserveReading 版本变更保留滚动位 + reade
         await createRoot(async (dispose) => {
             const store = createReaderStore({
                 taskId: () => "t_keep",
-                nav: vi.fn(),
             });
             // 等待首次 boot 完成，避免与手动 preserveReading 重载竞态
             await new Promise((r) => setTimeout(r, 20));
