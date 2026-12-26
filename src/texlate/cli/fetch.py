@@ -26,7 +26,7 @@ def fetch(
     *,
     version: Annotated[
         int | None,
-        typer.Option("--version", "-v", help="钉版本号", min=1),
+        typer.Option("--version", help="钉版本号", min=1),
     ] = None,
     cache: Annotated[
         Path,

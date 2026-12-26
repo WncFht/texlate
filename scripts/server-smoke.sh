@@ -13,6 +13,10 @@ DIR=${2:-${TMPDIR:-/tmp}/tw-$PORT}
 BASE=http://127.0.0.1:$PORT
 LOG=$DIR/server.log
 mkdir -p "$DIR"
+# 未配置 API key 且未显式指定翻译器时自动切 mock，确保冒烟可零凭据跑通
+if [ -z "${TEXLATE_TRANSLATOR:-}" ] && [ -z "${TEXLATE_API_KEY:-}" ]; then
+  export TEXLATE_TRANSLATOR=mock
+fi
 fail() {
   echo "FAIL: $1" >&2
   exit 1

@@ -122,16 +122,45 @@ def _doc_fc_list_zh(fc_list: str) -> bool:
     return r is not None and bool(r.stdout.strip())
 
 
-def _doc_cjk_fonts() -> _Check:
-    """CJK 字体：fandol 是 TeX 包（``kpsewhich`` 核），系统字体走 ``fc-list :lang=zh``。
+#: ``hjfy-pdflatex`` 6 槽中文字体环境变量全集
+_HJFY_CJK_SLOTS = (
+    "HJFY_CJK_SERIF",
+    "HJFY_CJK_SERIF_BOLD",
+    "HJFY_CJK_SANS",
+    "HJFY_CJK_SANS_BOLD",
+    "HJFY_CJK_MONO",
+    "HJFY_CJK_ITALIC",
+)
 
-    两探测器均缺 → n/a；确认到任一中文字体通路 → ok；可探但全空 → warn
-    （xelatex 中文路径不可用；hjfy-pdflatex 内置中文字体仍可编译）。
+
+def _doc_hjfy_cjk_slots() -> tuple[int, list[str]]:
+    """探测 ``hjfy-pdflatex`` 的 6 个中文字体槽位，返回 ``(已解析数, 缺失槽位列表)``。"""
+    from texlate.compile.engine.hjfy import HjfyPdflatexEngine  # noqa: PLC0415
+
+    try:
+        resolved = HjfyPdflatexEngine().resolve_cjk_fonts()
+    except Exception:  # noqa: BLE001 -- doctor 探测绝不抛出未捕获异常
+        return 0, list(_HJFY_CJK_SLOTS)
+    missing = [s for s in _HJFY_CJK_SLOTS if s not in resolved]
+    return len(_HJFY_CJK_SLOTS) - len(missing), missing
+
+
+def _doc_cjk_fonts() -> _Check:
+    """CJK 字体：检查 TeX Live/系统 CJK 字体及 ``hjfy-pdflatex`` 6 槽中文字体。
+
+    ``kpsewhich``/``fc-list`` 双缺 → ``n/a``；确认中文字体通路且 ``hjfy`` 6 槽齐全 → ``ok``；
+    若存在缺槽或 ``xelatex`` 字体不可用则降级为 ``warn`` 并列出缺失槽位。
     """
     kp = find_tool("kpsewhich")
     fc = find_tool("fc-list")
     if kp is None and fc is None:
         return _Check("cjk-fonts", "n/a", "kpsewhich/fc-list 均不在 PATH——无法探测")
+    n_slots, missing_slots = _doc_hjfy_cjk_slots()
+    hjfy_note = (
+        f"hjfy {n_slots}/{len(_HJFY_CJK_SLOTS)} 槽"
+        if not missing_slots
+        else f"hjfy {n_slots}/{len(_HJFY_CJK_SLOTS)} 槽（缺 {','.join(missing_slots)}）"
+    )
     ctex = kp is not None and _doc_kpsewhich(kp, "ctex.sty")
     fandol = kp is not None and _doc_kpsewhich(kp, "FandolSong-Regular.otf")
     sys_zh = fc is not None and _doc_fc_list_zh(fc)
@@ -143,20 +172,26 @@ def _doc_cjk_fonts() -> _Check:
         )
         if not ctex:
             found += "（ctex.sty 未命中——TeX 集不全？）"
-        return _Check("cjk-fonts", "ok", found)
+        st = "warn" if missing_slots else "ok"
+        return _Check("cjk-fonts", st, f"{found}；{hjfy_note}")
     if sys_zh:
         if kp is not None and not ctex:
             return _Check(
                 "cjk-fonts",
                 "warn",
-                "系统 zh 字体在但 kpsewhich 查无 ctex.sty——xelatex 中文路径断",
+                f"系统 zh 字体在但 kpsewhich 查无 ctex.sty——xelatex 中文路径断；{hjfy_note}",
             )
+        st = "warn" if missing_slots else "ok"
         return _Check(
-            "cjk-fonts", "ok", "系统 zh 字体在（fandol 缺——ctex fontset 可回落）"
+            "cjk-fonts",
+            st,
+            f"系统 zh 字体在（fandol 缺——ctex fontset 可回落）；{hjfy_note}",
         )
     if ctex:
         return _Check(
-            "cjk-fonts", "warn", "ctex 在但 fandol/系统 zh 字体均缺——中文无字可排"
+            "cjk-fonts",
+            "warn",
+            f"ctex 在但 fandol/系统 zh 字体均缺——中文无字可排；{hjfy_note}",
         )
     miss = "kpsewhich 查无 ctex/fandol" if kp else ""
     if fc:
@@ -164,7 +199,7 @@ def _doc_cjk_fonts() -> _Check:
     return _Check(
         "cjk-fonts",
         "warn",
-        f"{miss}——xelatex 中文路径不可用（hjfy-pdflatex 仍可编译中文）",
+        f"{miss}——xelatex 中文路径不可用；{hjfy_note}",
     )
 
 
@@ -325,13 +360,13 @@ def _doc_service() -> _Check:
 
 
 def _doc_channels() -> _Check:
-    """``channels.json`` 渠道静态面——只盘点不联网（探针是 ``channels test`` 的活）。
+    """``channels.json`` 渠道静态面——盘点条数、活动路由、``key_env`` 状态与 ``reasoning_effort``。
 
     缺席 → n/a（首个写点会 ``bootstrap`` 播种缺省渠道）；
-    在场 → 条数/启用数/路由决议命中；load 隔离出的 ``*-invalid-*``
-    兄弟在场 → warn（坏表被 quarantine 过，值得人看一眼）。
+    在场 → 条数/启用数/路由决议命中；存在隔离残件或活动渠道 ``key_env`` 未设时记 ``warn``。
     """
     from texlate.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
+    from texlate.core.config import env_raw  # noqa: PLC0415
 
     root = toolchain.data_root()
     cstore = ChannelStore(root)
@@ -351,11 +386,29 @@ def _doc_channels() -> _Check:
     resolved = cstore.resolve_route()
     act = resolved.channel.id if resolved else ""
     route = data.route.channel_id
+    extras: list[str] = []
+    warn = bool(quarantined)
+    if resolved is not None:
+        ch = resolved.channel
+        if ch.key_env:
+            env_set = bool(env_raw(ch.key_env))
+            extras.append(f"key_env={ch.key_env}（{'已设' if env_set else '未设'}）")
+            if not env_set and not ch.api_key:
+                warn = True
+        efforts = [
+            f"{m.model}:{m.reasoning_effort}"
+            for m in ch.models
+            if m.enabled and m.reasoning_effort
+        ]
+        if efforts:
+            extras.append("effort=" + ",".join(efforts))
+    extra_s = f"；{'，'.join(extras)}" if extras else ""
     return _Check(
         "channels",
-        "warn" if quarantined else "ok",
+        "warn" if warn else "ok",
         f"{len(channels)} 条渠道（{enabled} 启用）"
         + (f"，路由钉 {route}" if route != "auto" else f"，活动={act or '无命中'}")
+        + extra_s
         + tail,
     )
 

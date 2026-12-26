@@ -12,7 +12,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -57,18 +57,27 @@ def _fake_run(
     版本串（``default`` 缺省 ``<tool> 1.2.3``）。
     """
 
-    def _run(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+    def _run(argv: list[str], **kw: object) -> subprocess.CompletedProcess[Any]:
         tool = argv[0].rsplit("/", 1)[-1]
         resp = tools.get(tool)
         if callable(resp):
-            return resp(argv)
-        if isinstance(resp, bytes):
-            return _cp(stdout=resp)
-        if resp is not None:
-            return resp
-        return _cp(
-            stdout=default if default is not None else f"{tool} 1.2.3\n".encode()
-        )
+            out = resp(argv)
+        elif isinstance(resp, bytes):
+            out = _cp(stdout=resp)
+        elif resp is not None:
+            out = resp
+        else:
+            out = _cp(
+                stdout=default if default is not None else f"{tool} 1.2.3\n".encode()
+            )
+        if kw.get("text"):
+            return subprocess.CompletedProcess(
+                args=out.args,
+                returncode=out.returncode,
+                stdout=out.stdout.decode("utf-8", "replace"),
+                stderr=out.stderr.decode("utf-8", "replace"),
+            )
+        return out
 
     return _run
 
@@ -143,6 +152,7 @@ def doctor_env(tmp_path: Path, clean_env: pytest.MonkeyPatch) -> pytest.MonkeyPa
     clean_env.setattr(toolchain, "resolve_tool", lambda _n: "/fake/hjfy-pdflatex")
     clean_env.setattr(toolchain, "find_managed", lambda _n="hjfy-pdflatex": None)
     clean_env.setattr(doctor_mod, "find_tool", lambda name: f"/fake/{name}")
+    clean_env.setattr(doctor_mod, "_doc_hjfy_cjk_slots", lambda: (6, []))
 
     clean_env.setattr(
         subprocess,
