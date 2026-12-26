@@ -18,7 +18,10 @@
 }
 
 .pdf-container .pdfViewer .page {
-    box-shadow: var(--shadow);
+    /* 暗色主题下补 1px 淡描边，防止近黑页面融入衬底 */
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent),
+        var(--shadow);
     border: 0;
     /* 上游 --page-margin:1px auto -8px——负底边距原本被 9px 透明
        border 吸收（11px 视觉缝）；border:0 后页底 ~7px 与下一页

@@ -5,6 +5,7 @@
     font-family: var(--font-ui);
     font-size: 13px;
     font-weight: 400;
+    font-variant-numeric: tabular-nums;
     color: var(--ink-3);
     margin-left: 8px;
 }
@@ -12,9 +13,21 @@
 .task-wrap {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
     margin-bottom: 8px;
+    padding-right: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    transition:
+        border-color 0.14s ease,
+        box-shadow 0.14s ease;
+}
+
+.task-wrap:hover {
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow);
 }
 
 .task-row {
@@ -25,13 +38,14 @@
     grid-template-areas: "title status time" "meta meta meta" "bar bar bar";
     gap: 4px 14px;
     text-align: left;
-    padding: 12px 14px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    padding: 12px 10px 12px 14px;
+    background: transparent;
+    border: 0;
     border-radius: 8px;
     /* <a> 化（可新标签打开/复制链接）——压掉 UA 链接样 */
     color: inherit;
     text-decoration: none;
+    transition: color 0.14s ease;
 }
 
 /* 同 id 重复任务的模型徽标 */
@@ -67,7 +81,10 @@
     border-radius: 6px;
     /* 破坏性操作收敛存在感：平时淡出，行 hover/聚焦才回来 */
     opacity: 0.45;
-    transition: opacity 0.15s;
+    transition:
+        opacity 0.14s ease,
+        color 0.14s ease,
+        border-color 0.14s ease;
 }
 
 .task-wrap:hover .task-del:not(:disabled),
@@ -133,6 +150,10 @@
     background: transparent;
     border: 0;
     border-radius: 5px;
+    transition:
+        background 0.14s ease,
+        color 0.14s ease,
+        box-shadow 0.14s ease;
 }
 
 .task-chip.on {
@@ -145,6 +166,7 @@
 .chip-n {
     margin-left: 5px;
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
     color: var(--ink-3);
 }
 
@@ -253,14 +275,7 @@
     font-size: 13px;
 }
 
-/* 瘦身结果行（非错误，与 .task-del-err 同级呈现） */
-.task-note {
-    font-size: 12px;
-    color: var(--ink-2);
-    margin-top: 4px;
-}
-
-/* 行内快捷臂（U8）：⏻ 取消 / ↻ 重试 / ⚙ 设置链——与 .task-del 同一克制存在级 */
+/* 行内快捷臂（U8）：取消 / 重试 / 设置链——与 .task-del 同一克制存在级 */
 .task-act {
     flex: none;
     width: 26px;
@@ -275,7 +290,10 @@
     border: 1px solid var(--line-strong);
     border-radius: 6px;
     opacity: 0.45;
-    transition: opacity 0.15s;
+    transition:
+        opacity 0.14s ease,
+        color 0.14s ease,
+        border-color 0.14s ease;
 }
 
 .task-wrap:hover .task-act:not(:disabled),
@@ -291,12 +309,6 @@
 .task-act:disabled {
     opacity: 0.3;
     cursor: default;
-}
-
-.task-del-err {
-    font-size: 12px;
-    color: var(--cinnabar-deep);
-    margin-top: 4px;
 }
 
 .task-meta {
@@ -348,6 +360,17 @@
     background: transparent;
     border: 1px solid var(--line-strong);
     border-radius: 6px;
+    opacity: 0.45;
+    transition:
+        opacity 0.14s ease,
+        color 0.14s ease,
+        border-color 0.14s ease;
+}
+
+.task-wrap:hover .task-dlt,
+.task-dlt:focus-visible,
+.task-dlt[aria-expanded="true"] {
+    opacity: 1;
 }
 
 .task-dlt:hover {
@@ -369,11 +392,13 @@
 
 .task-dls {
     order: 10;
-    flex-basis: 100%;
+    flex: 1 0 100%;
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    padding: 2px 4px 4px;
+    margin-right: -12px;
+    padding: 8px 14px 10px;
+    border-top: 1px solid var(--line);
 }
 
 .task-dl {
@@ -388,21 +413,20 @@
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--panel);
+    transition:
+        color 0.14s ease,
+        border-color 0.14s ease,
+        box-shadow 0.14s ease;
 }
 
 .task-dl::before {
-    content: "⬇";
+    content: "↓";
     font-size: 11px;
     color: var(--ink-3);
 }
 
 .task-dl:hover {
     color: var(--ink);
-    border-color: var(--line-strong);
-    box-shadow: var(--shadow);
-}
-
-.task-row:hover {
     border-color: var(--line-strong);
     box-shadow: var(--shadow);
 }
@@ -448,6 +472,7 @@
 .task-time {
     grid-area: time;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     color: var(--ink-2);
     white-space: nowrap;
 }
@@ -455,6 +480,7 @@
 /* 窄屏换位副本（meta 行内）：宽屏藏，≤480px 由 responsive.css 翻出 */
 .task-time-m {
     display: none;
+    font-variant-numeric: tabular-nums;
 }
 
 .task-bar {
@@ -482,4 +508,16 @@
 
 .task-bar i.dead {
     background: var(--ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .task-wrap,
+    .task-row,
+    .task-del,
+    .task-act,
+    .task-dlt,
+    .task-chip,
+    .task-dl {
+        transition: none;
+    }
 }

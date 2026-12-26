@@ -37,12 +37,12 @@
     }
 }
 
-/* 暗色——淡染比例上调一档才压得住深底（暗底吸收色料） */
-[data-theme="dark"] .sa-hot {
+/* 暗纸面——淡染比例上调一档才压得住深底（按 data-page-theme 解耦，避免暗 OS 下白纸变脏） */
+[data-page-theme="dark"] .sa-hot {
     background: color-mix(in srgb, var(--cinnabar) 20%, transparent);
 }
 
-[data-theme="dark"] .sa-peer {
+[data-page-theme="dark"] .sa-peer {
     background: color-mix(in srgb, var(--ochre) 24%, transparent);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--ochre) 32%, transparent);
 }
@@ -58,7 +58,7 @@
     border-radius: 50%;
     background: color-mix(in srgb, var(--cinnabar) 45%, transparent);
     pointer-events: none;
-    z-index: 90;
+    z-index: var(--z-overlay);
     animation: sa-ripple 0.38s ease-out forwards;
 }
 
@@ -77,7 +77,7 @@
     transform: scaleX(0);
     transform-origin: left center;
     pointer-events: none;
-    z-index: 89;
+    z-index: calc(var(--z-overlay) - 1);
     animation: sa-wipe 0.55s ease-out forwards;
 }
 
@@ -99,7 +99,7 @@
     width: 100vw;
     height: 100vh;
     pointer-events: none;
-    z-index: 90;
+    z-index: var(--z-overlay);
     overflow: visible;
     animation: sa-arc-fade 0.28s ease-in 0.82s forwards;
 }

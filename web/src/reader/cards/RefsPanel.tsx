@@ -2,152 +2,35 @@
 // 样式全部收进 styles/cite.css（零内联样式），文案直读 t.cite.* / t.citeTran.*，
 // Esc 塌层经 onRegisterDismiss 接入单一 EscStack（零独立 document keydown 监听）。
 
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import {
+    createMemo,
+    createSignal,
+    For,
+    onCleanup,
+    onMount,
+    Show,
+} from "solid-js";
 import { api, apiErrText, type TaskSnapshot } from "../../api/client";
 import { taskStore } from "../../stores/tasks";
-import type { TaskLive } from "../../stores/liveFrames";
 import { toast } from "../../stores/toastStore";
 import {
     estimateEta,
     fmtEta,
     REF_WARN_BIG,
-    refViewOf,
     type CiteTranslate,
     type PreflightBuckets,
     type RefItem,
-    type RefView,
 } from "../cite/citeTranslate";
 import type { BibEntry, RefMeta } from "../cite/citations";
 import Link from "../../components/Link";
-import { navigate, readerHrefWithFrom } from "../../router";
+import {
+    RefTaskChip,
+    type RefTaskChipProps,
+} from "../../components/RefTaskChip";
+import { readerHrefWithFrom } from "../../router";
 import { fmt, t } from "../../i18n";
 
-// ================================================================ RefTaskChip
-
-export interface RefTaskChipProps {
-    arxivId: string;
-    task?(): TaskSnapshot | undefined;
-    live?(): TaskLive | undefined;
-    onTranslate?(): void | Promise<unknown>;
-    onAuth?(taskId: string): void;
-    retry?(taskId: string): void | Promise<unknown>;
-}
-
-export function RefTaskChip(props: RefTaskChipProps) {
-    const [busy, setBusy] = createSignal(false);
-
-    const row = () => props.task?.() ?? taskStore.taskByArxiv(props.arxivId);
-    const liveOf = (r: TaskSnapshot | undefined) =>
-        r ? taskStore.live(r.task_id) : undefined;
-    const view = (): RefView =>
-        refViewOf(row(), props.live?.() ?? liveOf(row()));
-
-    const retryDefault = async (taskId: string) => {
-        try {
-            const res = await api.retry(taskId);
-            taskStore.resetLive(taskId, { pin: false });
-            taskStore.patch(taskId, {
-                status: res.status,
-                stage: undefined,
-                message: undefined,
-                error: null,
-                progress: 0,
-            });
-        } catch (e) {
-            toast.err(apiErrText(e));
-        }
-    };
-
-    const onClick = () => {
-        const v = view();
-        if (v.phase === "idle") {
-            if (!props.onTranslate || busy()) return;
-            setBusy(true);
-            void Promise.resolve(props.onTranslate()).finally(() =>
-                setBusy(false),
-            );
-        } else if (v.phase === "failed" && v.taskId) {
-            if (busy()) return;
-            setBusy(true);
-            void Promise.resolve(
-                (props.retry ?? retryDefault)(v.taskId),
-            ).finally(() => setBusy(false));
-        } else if (v.phase === "needsAuth" && v.taskId) {
-            (props.onAuth ?? ((id) => navigate(readerHrefWithFrom(id))))(
-                v.taskId,
-            );
-        }
-    };
-
-    const label = (): string => {
-        const v = view();
-        switch (v.phase) {
-            case "queued":
-                return t.cite.queued;
-            case "running":
-                return v.stage === "compiling"
-                    ? t.citeTran.compiling
-                    : t.cite.translating;
-            case "done":
-                return t.cite.openZh;
-            case "failed":
-                return `↻ ${t.cite.retryRef}`;
-            case "needsAuth":
-                return t.citeTran.authKeyCta;
-            default:
-                return t.cite.translate;
-        }
-    };
-
-    return (
-        <Show
-            when={view().phase !== "idle" || props.onTranslate}
-            fallback={null}
-        >
-            <Show
-                when={view().phase === "done" && view().taskId}
-                fallback={
-                    <button
-                        type="button"
-                        class="ref-task-chip"
-                        classList={{
-                            [`is-${view().phase}`]: true,
-                            busy: busy(),
-                        }}
-                        disabled={
-                            busy() ||
-                            view().phase === "queued" ||
-                            view().phase === "running"
-                        }
-                        title={
-                            view().phase === "running"
-                                ? `${view().pct}%`
-                                : undefined
-                        }
-                        onClick={onClick}
-                    >
-                        {label()}
-                        <Show when={view().phase === "queued"}>…</Show>
-                    </button>
-                }
-            >
-                <Link
-                    class="ref-task-chip is-done"
-                    to={readerHrefWithFrom(view().taskId ?? "")}
-                >
-                    {label()}
-                    <Show when={view().failedChunks > 0}>
-                        <span class="ref-chip-badge">
-                            {fmt(t.citeTran.failedChunks, {
-                                n: view().failedChunks,
-                            })}
-                        </span>
-                    </Show>
-                </Link>
-            </Show>
-        </Show>
-    );
-}
+export { RefTaskChip, type RefTaskChipProps };
 
 // ================================================================ RefsPanel
 
@@ -171,7 +54,29 @@ export default function RefsPanel(props: Props) {
         run: (apiKey: string) => Promise<unknown>;
     } | null>(null);
     const [authBusy, setAuthBusy] = createSignal(false);
+    const [query, setQuery] = createSignal("");
     let panelEl!: HTMLDivElement;
+
+    const filteredEntries = createMemo(() => {
+        const q = query().trim().toLowerCase();
+        if (!q) return props.entries;
+        return props.entries.filter((e) => {
+            const m = props.meta?.(e.key);
+            const hay = [
+                e.label,
+                e.text,
+                e.arxivId,
+                e.doi,
+                m?.title,
+                m?.arxivId,
+                m?.doi,
+            ]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase();
+            return hay.includes(q);
+        });
+    });
 
     const dismissOne = () => {
         if (confirm()) setConfirm(null);
@@ -271,14 +176,20 @@ export default function RefsPanel(props: Props) {
     };
 
     return (
-        <div
-            ref={(el) => (panelEl = el)}
-            class="refs-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t.citeTran.panelTitle}
-            tabIndex={-1}
-        >
+        <>
+            <div
+                class="refs-backdrop"
+                aria-hidden="true"
+                onClick={() => props.onClose()}
+            />
+            <div
+                ref={(el) => (panelEl = el)}
+                class="refs-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t.citeTran.panelTitle}
+                tabIndex={-1}
+            >
             <div class="refs-panel-head">
                 <strong class="refs-panel-title">
                     {t.citeTran.panelTitle}
@@ -422,8 +333,24 @@ export default function RefsPanel(props: Props) {
                 )}
             </Show>
 
+            <Show when={props.entries.length > 5}>
+                <div class="refs-panel-search">
+                    <input
+                        type="search"
+                        class="tx-select refs-panel-input"
+                        placeholder={t.citeTran.searchPlaceholder}
+                        aria-label={t.citeTran.searchPlaceholder}
+                        value={query()}
+                        onInput={(e) => setQuery(e.currentTarget.value)}
+                    />
+                </div>
+            </Show>
+
             <div class="refs-panel-list">
-                <For each={props.entries}>
+                <Show when={filteredEntries().length === 0}>
+                    <p class="refs-empty muted">{t.citeTran.searchEmpty}</p>
+                </Show>
+                <For each={filteredEntries()}>
                     {(e, i) => {
                         const aid = () => entryArxiv(e, props.meta);
                         const m = () => props.meta?.(e.key);
@@ -496,6 +423,7 @@ export default function RefsPanel(props: Props) {
                     }}
                 </For>
             </div>
-        </div>
+            </div>
+        </>
     );
 }

@@ -97,10 +97,20 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     overflow: hidden;
+    transition:
+        border-color 0.14s ease,
+        box-shadow 0.14s ease;
 }
 
 .ax-card:hover {
     border-color: var(--line-strong);
+    box-shadow: var(--shadow);
+}
+
+/* 高密度（≥5 列）：收起摘要与次要外链，防卡底操作行溢出 */
+.ax-grid.dense .ax-card-desc,
+.ax-grid.dense .ax-link {
+    display: none;
 }
 
 /* 卡体整区成链（可新标签打开/复制）——预览图出血到卡边；动作留
@@ -127,6 +137,25 @@
     transition: opacity 0.3s ease;
 }
 
+/* 缩略图缺席/失败占位：保持 16:9 高度对齐，展示等宽 arXiv ID */
+.ax-thumb-ph {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    display: grid;
+    place-items: center;
+    padding: 12px;
+    background: linear-gradient(
+        135deg,
+        var(--paper-2),
+        color-mix(in srgb, var(--paper-2) 60%, var(--panel))
+    );
+    border-bottom: 1px solid var(--line);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    color: var(--ink-3);
+}
+
 .ax-card-head {
     display: flex;
     align-items: baseline;
@@ -140,6 +169,7 @@
     flex: none;
     font-family: var(--font-serif);
     font-size: 13px;
+    font-variant-numeric: tabular-nums;
     color: var(--ink-3);
 }
 
@@ -304,6 +334,14 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 8px;
+    transition:
+        border-color 0.14s ease,
+        box-shadow 0.14s ease;
+}
+
+.disc-hit:hover {
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow);
 }
 
 .disc-hit-body {
@@ -317,6 +355,14 @@
 .disc-hit-title {
     font-size: 13px;
     font-weight: 600;
+    color: inherit;
+    text-decoration: none;
+    transition: color 0.14s ease;
+}
+
+a.disc-hit-title:hover {
+    color: var(--cinnabar-deep);
+    text-decoration: underline;
 }
 
 .disc-hit-snippet {

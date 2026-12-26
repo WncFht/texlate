@@ -13,17 +13,34 @@ const [healthPending, setHealthPending] = createSignal(true);
 // 活跃实例的定时器挂载回调集合：快速卸载/重挂载时旧 check 结案也能唤醒新实例的自动复测定时器
 const healthListeners = new Set<() => void>();
 
+let inFlightHealth: Promise<Health | null> | null = null;
+
+/**
+ * 并发去重拉取 /api/health：多个调用方（Home 健康探测、settingsStore.refresh）
+ * 共享同一在途请求；结案即清空（finally），绝不永久缓存失败结果，确保重试与自愈照常工作。
+ */
+export function fetchHealthShared(): Promise<Health | null> {
+    if (inFlightHealth) return inFlightHealth;
+    const p = api
+        .health()
+        .catch(() => null)
+        .finally(() => {
+            if (inFlightHealth === p) inFlightHealth = null;
+        });
+    inFlightHealth = p;
+    return p;
+}
+
 function runHealthCheck(): Promise<void> {
     if (activeCheck) return activeCheck;
     activeCheck = (async () => {
         try {
-            setHealth(await api.health());
-        } catch {
-            setHealth(null);
+            setHealth(await fetchHealthShared());
+        } finally {
+            setHealthPending(false);
+            activeCheck = null;
+            for (const fn of healthListeners) fn();
         }
-        setHealthPending(false);
-        activeCheck = null;
-        for (const fn of healthListeners) fn();
     })();
     return activeCheck;
 }

@@ -23,7 +23,7 @@
 }
 
 .file-list a::before {
-    content: "⬇";
+    content: "↓";
     color: var(--ink-3);
 }
 

@@ -7,9 +7,20 @@ import { t } from "../i18n";
 export default function UploadBar(props: {
     uploading(): boolean;
     upPct(): number;
+    batchLabel?(): string;
 }) {
     // 不定态闸：<0（无进度事件）或 ≥100（字节送完、服务端建单中）→ 扫条
     const indet = () => props.upPct() < 0 || props.upPct() >= 100;
+    const statusText = () =>
+        props.upPct() >= 100
+            ? t.home.processing
+            : props.upPct() >= 0
+              ? t.home.uploadPct.replace("{n}", String(props.upPct()))
+              : t.home.uploading;
+    const labelText = () => {
+        const prefix = props.batchLabel?.();
+        return prefix ? `${prefix} · ${statusText()}` : statusText();
+    };
     return (
         <Show when={props.uploading()}>
             <div class="up-progress">
@@ -28,16 +39,9 @@ export default function UploadBar(props: {
                         }}
                     />
                 </div>
-                <span class="up-label" aria-live="polite">
+                <span class="up-label" aria-live="polite" title={labelText()}>
                     {/* 100% = 字节已送完、服务端建单中——回不定态防「卡 100%」错觉 */}
-                    {props.upPct() >= 100
-                        ? t.home.processing
-                        : props.upPct() >= 0
-                          ? t.home.uploadPct.replace(
-                                "{n}",
-                                String(props.upPct()),
-                            )
-                          : t.home.uploading}
+                    {labelText()}
                 </span>
             </div>
         </Show>

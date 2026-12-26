@@ -3,6 +3,7 @@
 import { createSignal, For, Show } from "solid-js";
 import type { FileManifest, TaskSnapshot } from "../api/client";
 import { api } from "../api/client";
+import Icon from "../components/Icon";
 import { downloadItems } from "../taskFiles";
 import { t } from "../i18n";
 
@@ -63,7 +64,7 @@ export default function TaskDownloads(props: { task: TaskSnapshot }) {
                     setOpen((v) => !v);
                 }}
             >
-                ⬇
+                <Icon name="download" size={14} />
             </button>
             <Show when={open()}>
                 <span class="task-dls">

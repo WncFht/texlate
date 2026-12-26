@@ -3,8 +3,8 @@
 //（wanted/SSE 槽/轮询/探活）在 taskTransport.ts——本层是状态面与门面：
 // tasks 行 reconcile/patch、TaskLive 写入、终态收敛、公开 API。
 
-import { batch } from "solid-js";
-import { createStore, produce, reconcile } from "solid-js/store";
+import { batch, createMemo, createRoot } from "solid-js";
+import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import {
     api,
     ApiError,
@@ -93,6 +93,37 @@ function rowOf(id: string): TaskSnapshot | undefined {
 }
 
 /**
+ * canonArxivKey → 最佳任务行索引（O(1) 查表，取代 N_refs × N_tasks × regex 全扫）。
+ * 优先级：可读终态(done|partial) > 在跑 > 败终态，同档取 updated_at 最新。
+ */
+const arxivIndex = createRoot(() =>
+    createMemo(() => {
+        const map = new Map<string, { row: TaskSnapshot; rank: number }>();
+        for (const row of state.tasks) {
+            if (!row?.arxiv_id) continue;
+            const key = canonArxivKey(row.arxiv_id);
+            if (!key) continue;
+            const rank =
+                row.status === "done" || row.status === "partial"
+                    ? 2
+                    : isTerminal(row.status)
+                      ? 0
+                      : 1;
+            const prev = map.get(key);
+            if (
+                !prev ||
+                rank > prev.rank ||
+                (rank === prev.rank &&
+                    (row.updated_at ?? 0) > (prev.row.updated_at ?? 0))
+            ) {
+                map.set(key, { row, rank });
+            }
+        }
+        return map;
+    }),
+);
+
+/**
  * 字段级写回行——行对象引用不变，TaskList 的 <For> 不整行重挂（M9）。
  * reconcile 对对象节点 in-place 合并：新增键落位、缺席键清 undefined
  * （快照语义——服务端不发即无此值）、等值叶不触写。
@@ -104,6 +135,85 @@ function upsertTask(snap: TaskSnapshot) {
         return;
     }
     setState("tasks", i, reconcile(snap));
+}
+
+/**
+ * 合并 error 字段：后端 /api/tasks 列表行会剔除嵌套诊断包并截断 error.message。
+ * 同一任务非重跑、且 last_seq 与 error.code 均未变化时，保留既有较完整的诊断字段与
+ * 较长的 error.message，避免 3s 列表轮询覆盖 GET /api/task/{id} 取回的完整日志。
+ */
+export function mergeTaskError(
+    incoming: TaskSnapshot,
+    cur: TaskSnapshot,
+    isRerun: boolean,
+): TaskSnapshot["error"] {
+    if (isRerun) return incoming.error;
+    const inErr = incoming.error;
+    const curErr = cur.error;
+    if (
+        inErr &&
+        curErr &&
+        (incoming.last_seq ?? 0) === (cur.last_seq ?? 0) &&
+        inErr.code === curErr.code
+    ) {
+        const keepMsg =
+            (curErr.message?.length ?? 0) > (inErr.message?.length ?? 0);
+        const hasExtra = Object.keys(curErr).some((k) => !(k in inErr));
+        if (keepMsg || hasExtra) {
+            return {
+                ...curErr,
+                ...inErr,
+                message: keepMsg ? curErr.message : inErr.message,
+            };
+        }
+    }
+    return inErr;
+}
+
+function shallowEqualRecord(
+    a: Record<string, unknown> | null | undefined,
+    b: Record<string, unknown> | null | undefined,
+): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    for (const k of ka) {
+        if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
+    }
+    return true;
+}
+
+/** 索引遍历检测 null/undefined 与真稀疏空洞（some() 会跳过空洞，按索引读取则得 undefined）。 */
+function hasHoleOrNull(list: readonly unknown[]): boolean {
+    for (let i = 0; i < list.length; i++) {
+        if (list[i] == null) return true;
+    }
+    return false;
+}
+
+/** 关键列表字段未变化时保留原行引用，避免 reconcile 触发无谓 diff 与下游重算。 */
+function taskRowUnchanged(cur: TaskSnapshot, next: TaskSnapshot): boolean {
+    return (
+        cur.last_seq === next.last_seq &&
+        cur.updated_at === next.updated_at &&
+        cur.status === next.status &&
+        cur.stage === next.stage &&
+        cur.progress === next.progress &&
+        cur.message === next.message &&
+        cur.title === next.title &&
+        cur.model === next.model &&
+        cur.target_lang === next.target_lang &&
+        cur.kind === next.kind &&
+        cur.source_name === next.source_name &&
+        cur.arxiv_id === next.arxiv_id &&
+        cur.queue_position === next.queue_position &&
+        cur.published_rev === next.published_rev &&
+        cur.published_engine === next.published_engine &&
+        shallowEqualRecord(cur.counters, next.counters) &&
+        shallowEqualRecord(cur.error, next.error)
+    );
 }
 
 /**
@@ -120,6 +230,7 @@ function inheritRich(
     const isRerun = isTerminal(cur.status) && !isTerminal(s.status);
     return {
         ...s,
+        error: mergeTaskError(s, cur, isRerun),
         artifacts: isRerun
             ? s.artifacts
             : Object.hasOwn(s, "artifacts")
@@ -272,21 +383,26 @@ function convergeTerminal(taskId: string, s: TaskSnapshot) {
     tp.unwant(taskId);
 }
 
-/** 任务行已删（本地 remove / 服务端 deleted 帧 / 轮询 404 / SSE 探活 404）——观测+状态+水位线全清 */
-function dropTask(taskId: string) {
+/** 清理已删任务的观测、水位线、intents 竞态桥与 live 状态（不含 tasks 数组移行）。 */
+function cleanDroppedTaskMeta(taskId: string) {
     removedIds.set(taskId, ++listEpoch);
     tp.drop(taskId);
     forgetTaskEvents(taskId);
     // 竞态桥里指向已删任务的登记一并清——否则 taskByArxiv 在 TTL 内
     // 继续合成「幽灵 queued 占位行」
     for (const [k, it] of intents) if (it.taskId === taskId) intents.delete(k);
-    setState("tasks", (list) => list.filter((t) => t.task_id !== taskId));
     setState(
         "live",
         produce((l) => {
             delete l[taskId];
         }),
     );
+}
+
+/** 任务行已删（本地 remove / 服务端 deleted 帧 / 轮询 404 / SSE 探活 404）——观测+状态+水位线全清 */
+function dropTask(taskId: string) {
+    cleanDroppedTaskMeta(taskId);
+    setState("tasks", (list) => list.filter((t) => t.task_id !== taskId));
 }
 
 // 帧→状态归约 handlers（transport/resync 两键是传输自留地，不在此表）。
@@ -313,20 +429,21 @@ const tp = createTransport({
         lastAppliedListSeq = reqSeq;
         const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
         const ids = new Set<string>();
+        const merged: TaskSnapshot[] = [];
+        const toConverge: TaskSnapshot[] = [];
         let dirty = false;
         for (const s of list) {
             if (!ids.add(s.task_id)) continue; // 翻页重复行兜底（refresh 同口径）
             if (isBlockedByRemoval(s.task_id, reqEpoch)) continue;
             const cur = byId.get(s.task_id);
-            const m = mergeRow(s, cur);
-            if (m !== cur) {
-                upsertTask(m);
-                if (isTerminal(m.status) && tp.wanted.has(s.task_id)) {
-                    // 收敛喂归并后行——原始列表行缺 artifacts，直喂会把
-                    // live.done 的 artifacts 合成成 {}（refresh 路同口径）
-                    convergeTerminal(s.task_id, m);
-                    dirty = true;
-                }
+            let m = mergeRow(s, cur);
+            if (cur && m !== cur && taskRowUnchanged(cur, m)) m = cur;
+            merged.push(m === cur ? unwrap(cur) : m);
+            if (m !== cur && isTerminal(m.status) && tp.wanted.has(s.task_id)) {
+                // 收敛喂归并后行——原始列表行缺 artifacts，直喂会把
+                // live.done 的 artifacts 合成成 {}（refresh 路同口径）
+                toConverge.push(m);
+                dirty = true;
             }
             if (!isTerminal(m.status) && !tp.wanted.has(s.task_id)) {
                 // 外来在跑行——登记非 pin 观测（下拍起在归并面内）
@@ -335,14 +452,26 @@ const tp = createTransport({
             }
         }
         pruneRemovedIds(reqEpoch);
-        // 列表里消失的行 = 已删：pin 行留着（reader 聚焦面的 404 由
-        // settleSnapshot/探活精确收敛），其余整行清
-        for (const row of [...state.tasks]) {
+        // 列表里消失的行 = 已删：pin 行保留在 merged（reader 聚焦面的 404 由
+        // settleSnapshot/探活精确收敛），其余在一次 batch 内随 reconcile 移除
+        const removed: string[] = [];
+        for (const row of state.tasks) {
             if (ids.has(row.task_id)) continue;
-            if (tp.wanted.get(row.task_id)?.pin) continue;
-            dropTask(row.task_id);
+            if (tp.wanted.get(row.task_id)?.pin) {
+                merged.push(unwrap(row));
+                continue;
+            }
+            removed.push(row.task_id);
             dirty = true;
         }
+        batch(() => {
+            setState("tasks", reconcile(merged, { key: "task_id" }));
+            if (hasHoleOrNull(state.tasks)) {
+                setState("tasks", (l) => l.filter((x) => x != null));
+            }
+            for (const id of removed) cleanDroppedTaskMeta(id);
+            for (const m of toConverge) convergeTerminal(m.task_id, m);
+        });
         if (dirty) tp.rebalance();
     },
     clearChunkLive: (taskId) => {
@@ -490,9 +619,11 @@ export const taskStore = {
             setState("tasks", reconcile(merged, { key: "task_id" }));
             // reconcile 收缩路径可产稀疏数组洞——下游 find/forEach 遇洞
             // 拿 undefined 行即 TypeError（sparse 实证；retention_loop
-            // 周期性删终态行后首次 refresh 就触发）。一次 filter 压紧：
+            // 周期性删终态行后首次 refresh 就触发）。仅在确实存在空洞时压紧：
             // 元素引用原样保留，<For> 不整行重挂
-            setState("tasks", (l) => l.filter((x) => x != null));
+            if (hasHoleOrNull(state.tasks)) {
+                setState("tasks", (l) => l.filter((x) => x != null));
+            }
             setState("loaded", true);
             setState("loadError", undefined);
             lastFreshOk = true;
@@ -639,27 +770,8 @@ export const taskStore = {
     taskByArxiv(arxivId: string): TaskSnapshot | undefined {
         const key = canonArxivKey(arxivId);
         if (!key) return undefined;
-        let best: TaskSnapshot | undefined;
-        let bestRank = -1;
-        for (const row of state.tasks) {
-            if (!row.arxiv_id) continue;
-            if (canonArxivKey(row.arxiv_id) !== key) continue;
-            const rank =
-                row.status === "done" || row.status === "partial"
-                    ? 2
-                    : isTerminal(row.status)
-                      ? 0
-                      : 1;
-            if (
-                rank > bestRank ||
-                (rank === bestRank &&
-                    (row.updated_at ?? 0) > (best?.updated_at ?? 0))
-            ) {
-                best = row;
-                bestRank = rank;
-            }
-        }
-        if (best) return best;
+        const hit = arxivIndex().get(key);
+        if (hit) return hit.row;
         const it = intents.get(key);
         if (!it) return undefined;
         if (Date.now() - it.at > INTENT_TTL_MS) {

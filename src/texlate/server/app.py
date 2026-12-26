@@ -27,7 +27,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.gzip import GZipMiddleware
 
 from texlate import __version__
 from texlate.channels import ChannelStore
@@ -36,6 +35,7 @@ from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.events import EventBus
 from texlate.server.http import (
     JsonBodyCapMiddleware,
+    SelectiveGZipMiddleware,
     _allowed_local_host,
     _ApiError,
     _json_error,
@@ -271,8 +271,9 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             )
     app.state.cors_origins = _origins
 
-    # GZip 出站压缩位于最外层（Starlette 后注册先执行），同时覆盖 CORS 与安全拦截响应。
-    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    # 选择性 GZip 出站压缩位于最外层（Starlette 后注册先执行）：跳过 Range/206、
+    # 二进制与 SSE 响应，其余 JSON/HTML/JS/CSS 仍按阈值压缩。
+    app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
     @app.exception_handler(_ApiError)
     async def _api_error(_req: Request, exc: _ApiError) -> JSONResponse:

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -22,6 +23,7 @@ from fastapi.responses import JSONResponse
 from python_multipart.exceptions import ParseError as _MultipartParseError
 from starlette.datastructures import Headers
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.middleware.gzip import GZipResponder
 
 from texlate.core.config import ENV_TRUST_TAILNET, env_flag, utc_now
 from texlate.server.schemas.common import ENGINE_NAMES, RESERVED_OPTION_KEYS
@@ -374,6 +376,95 @@ class JsonBodyCapMiddleware:
             return await receive()
 
         await self.app(scope, replay_receive, send)
+
+
+#: 跳过 GZip 压缩的精确媒体类型（已压缩二进制、通用字节流与 SSE 流式响应）。
+_GZIP_SKIP_TYPES = frozenset(
+    {
+        "application/pdf",
+        "application/zip",
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-tar",
+        "application/octet-stream",
+        "text/event-stream",
+    }
+)
+
+#: 跳过 GZip 压缩的媒体类型前缀（保留 ``image/svg+xml`` 等文本矢量可压缩）。
+_GZIP_SKIP_PREFIXES = ("image/", "font/", "audio/", "video/")
+
+
+def _should_skip_gzip(content_type: str) -> bool:
+    """判断响应 ``Content-Type`` 是否应跳过 GZip 压缩。"""
+    media = content_type.partition(";")[0].strip().lower()
+    if media == "image/svg+xml":
+        return False
+    return media in _GZIP_SKIP_TYPES or media.startswith(_GZIP_SKIP_PREFIXES)
+
+
+#: 跳过 GZip 压缩的响应状态码（无响应体或字节范围分段响应）。
+_GZIP_SKIP_STATUSES = frozenset(
+    {
+        HTTPStatus.NO_CONTENT,
+        HTTPStatus.NOT_MODIFIED,
+        HTTPStatus.PARTIAL_CONTENT,
+    }
+)
+
+
+class SelectiveGZipMiddleware:
+    """选择性 GZip 出站压缩中间件。
+
+    - ``HEAD`` 请求、携带 ``Range`` 头或未声明支持 ``gzip`` 时直接透传，避免破坏
+      ``206 Partial Content`` 与字节范围流式读取；
+    - 在 ``http.response.start`` 阶段检查状态码（跳过 204/304/206）、已有
+      ``Content-Encoding`` 与 ``Content-Type``，对 PDF、压缩包、音视频、字体、
+      栅格图片及 SSE 跳过压缩，保留 ``Accept-Ranges`` 与原始 ``Content-Length``；
+    - 其余符合条件的响应交由 Starlette ``GZipResponder`` 压缩。
+    """
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1000) -> None:
+        """保存下游 ASGI 应用与最小压缩字节阈值。"""
+        self.app = app
+        self.minimum_size = minimum_size
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """按请求方法、请求头与响应头决定是否启用 GZip 压缩。"""
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        if (
+            scope.get("method") == "HEAD"
+            or "range" in headers
+            or "gzip" not in headers.get("accept-encoding", "").lower()
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        responder: GZipResponder | None = None
+        decided = False
+
+        async def selective_send(message: Message) -> None:
+            nonlocal responder, decided
+            if not decided and message["type"] == "http.response.start":
+                decided = True
+                resp_headers = Headers(raw=message.get("headers", []))
+                ctype = resp_headers.get("content-type", "")
+                if (
+                    message["status"] not in _GZIP_SKIP_STATUSES
+                    and "content-encoding" not in resp_headers
+                    and not _should_skip_gzip(ctype)
+                ):
+                    responder = GZipResponder(self.app, self.minimum_size)
+                    responder.send = send
+            if responder is not None:
+                await responder.send_with_compression(message)
+            else:
+                await send(message)
+
+        await self.app(scope, receive, selective_send)
 
 
 #: 任务 options 的系统保留键（单源在 ``server.schemas.common``）。

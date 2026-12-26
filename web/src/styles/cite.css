@@ -3,7 +3,7 @@
 
 .cite-card {
     position: fixed;
-    z-index: 30;
+    z-index: var(--z-card);
     background: var(--paper);
     color: var(--ink);
     border: 1px solid var(--line-strong);
@@ -140,7 +140,7 @@
     position: absolute;
     bottom: 22px;
     right: 14px;
-    z-index: 10;
+    z-index: var(--z-sticky);
     display: flex;
     gap: 8px;
 }
@@ -185,13 +185,20 @@
 
 /* ---- 文献抽屉面板（RefsPanel） ---- */
 
+.refs-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-drawer) - 1);
+    background: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
 .refs-panel {
     position: fixed;
     top: 0;
     right: 0;
     bottom: 0;
     width: min(460px, 94vw);
-    z-index: var(--z-drawer, 45);
+    z-index: var(--z-drawer);
     display: flex;
     flex-direction: column;
     background: var(--panel, #fff);
@@ -211,6 +218,20 @@
 .refs-panel-title {
     flex: 1;
     font-size: 14px;
+}
+
+.refs-panel-search {
+    padding: 8px 14px 4px;
+}
+
+.refs-panel-search .refs-panel-input {
+    margin-top: 0;
+}
+
+.refs-empty {
+    margin: 24px 0;
+    text-align: center;
+    font-size: 13px;
 }
 
 .refs-panel-box {
@@ -287,10 +308,30 @@
 .refs-id {
     flex: none;
     font-size: 11px;
+    line-height: 1.4;
     padding: 1px 6px;
     border-radius: 999px;
-    border: 1px solid var(--line);
-    color: inherit;
+    border: 1px solid var(--line-strong);
+    color: var(--ink-2);
+    white-space: nowrap;
+}
+
+.refs-id-arxiv {
+    color: var(--pine);
+    border-color: color-mix(in srgb, var(--pine) 45%, transparent);
+    background: color-mix(in srgb, var(--pine) 8%, transparent);
+}
+
+.refs-id-doi {
+    color: var(--ochre-deep);
+    border-color: color-mix(in srgb, var(--ochre) 45%, transparent);
+    background: color-mix(in srgb, var(--ochre) 10%, transparent);
+}
+
+.refs-id-none {
+    color: var(--ink-3);
+    border-color: var(--line);
+    background: transparent;
 }
 
 /* ---- 跨任务返回条钮（流式置于 .tb-host 下方，避免遮挡双栏内容） ---- */

@@ -17,6 +17,7 @@ import {
     readFeedCache,
     writeFeedCache,
 } from "../discover/feed";
+import { RefTaskChip } from "../components/RefTaskChip";
 import { t } from "../i18n";
 
 const PAGE_SIZE = 24;
@@ -107,6 +108,17 @@ const readDensity = () => {
 };
 
 const [density, setDensity] = createSignal(readDensity());
+// 缩略图加载失败 URL 集：退回 16:9 arXiv ID 占位框，避免行高塌陷
+const [brokenImgs, setBrokenImgs] = createSignal<Set<string>>(new Set());
+
+const markBrokenImg = (url: string) => {
+    setBrokenImgs((prev) => {
+        if (prev.has(url)) return prev;
+        const next = new Set(prev);
+        next.add(url);
+        return next;
+    });
+};
 
 /** 密度持久化——+/- 两钮共用（sessionStorage 失败仅丢持久，不挡交互） */
 const persistDensity = () => {
@@ -239,7 +251,11 @@ export default function Discover() {
                 <span class="ax-via">{t.discover.via}</span>
             </h1>
             <div class="disc-controls">
-                <div class="task-chips" role="group" aria-label="sort">
+                <div
+                    class="task-chips"
+                    role="group"
+                    aria-label={t.discover.sort}
+                >
                     <For each={SORTS}>
                         {(s) => (
                             <button
@@ -254,7 +270,11 @@ export default function Discover() {
                         )}
                     </For>
                 </div>
-                <div class="task-chips" role="group" aria-label="interval">
+                <div
+                    class="task-chips"
+                    role="group"
+                    aria-label={t.discover.interval}
+                >
                     <For each={INTERVALS}>
                         {(i) => (
                             <button
@@ -281,7 +301,7 @@ export default function Discover() {
                         type="button"
                         class="ax-den-btn"
                         disabled={density() <= 2}
-                        aria-label="−"
+                        aria-label={`${t.discover.density} −`}
                         onClick={() => {
                             setDensity((d) => Math.max(2, d - 1));
                             persistDensity();
@@ -294,7 +314,7 @@ export default function Discover() {
                         type="button"
                         class="ax-den-btn"
                         disabled={density() >= 6}
-                        aria-label="+"
+                        aria-label={`${t.discover.density} +`}
                         onClick={() => {
                             setDensity((d) => Math.min(6, d + 1));
                             persistDensity();
@@ -331,9 +351,25 @@ export default function Discover() {
                             {(h) => (
                                 <div class="disc-hit">
                                     <div class="disc-hit-body">
-                                        <span class="disc-hit-title">
-                                            {h.title ?? h.paperId}
-                                        </span>
+                                        <Show
+                                            when={h.paperId}
+                                            fallback={
+                                                <span class="disc-hit-title">
+                                                    {h.title ?? h.paperId}
+                                                </span>
+                                            }
+                                        >
+                                            {(pid) => (
+                                                <a
+                                                    class="disc-hit-title"
+                                                    href={`https://arxiv.org/abs/${pid()}`}
+                                                    target="_blank"
+                                                    rel="noopener"
+                                                >
+                                                    {h.title ?? pid()}
+                                                </a>
+                                            )}
+                                        </Show>
                                         <Show when={h.snippet}>
                                             <span class="disc-hit-snippet">
                                                 {h.snippet}
@@ -341,20 +377,19 @@ export default function Discover() {
                                         </Show>
                                     </div>
                                     <Show when={h.paperId}>
-                                        <button
-                                            type="button"
-                                            class="btn-ghost ax-go"
-                                            onClick={() =>
-                                                navigate(
-                                                    hrefOf({
-                                                        page: "home",
-                                                        arxivId: h.paperId!,
-                                                    }),
-                                                )
-                                            }
-                                        >
-                                            {t.home.translate}
-                                        </button>
+                                        {(pid) => (
+                                            <RefTaskChip
+                                                arxivId={pid()}
+                                                onTranslate={() =>
+                                                    navigate(
+                                                        hrefOf({
+                                                            page: "home",
+                                                            arxivId: pid(),
+                                                        }),
+                                                    )
+                                                }
+                                            />
+                                        )}
                                     </Show>
                                 </div>
                             )}
@@ -376,6 +411,8 @@ export default function Discover() {
                 </Show>
                 <div
                     class="ax-grid"
+                    classList={{ dense: density() >= 5 }}
+                    data-dense={density() >= 5 ? "true" : undefined}
                     aria-busy={loading()}
                     style={{ "--ax-min": `${COL_MIN[density()]}px` }}
                 >
@@ -383,10 +420,15 @@ export default function Discover() {
                         {(p, i) => {
                             const id = cardId(p);
                             const meta = cardMeta(p);
+                            const showThumb = () =>
+                                Boolean(
+                                    p.image_url &&
+                                        !brokenImgs().has(p.image_url),
+                                );
                             return (
                                 <article class="ax-card">
                                     {/* 卡体 → arXiv 摘要页（新标签看英文原文）；
-                                        翻译入口在卡底「翻译」按钮 */}
+                                        翻译入口在卡底 RefTaskChip 实时态按钮 */}
                                     <a
                                         class="ax-card-top"
                                         href={
@@ -395,9 +437,19 @@ export default function Discover() {
                                                 : undefined
                                         }
                                         target="_blank"
-                                        rel="noreferrer"
+                                        rel="noopener"
                                     >
-                                        <Show when={p.image_url}>
+                                        <Show
+                                            when={showThumb()}
+                                            fallback={
+                                                <div
+                                                    class="ax-thumb-ph"
+                                                    aria-hidden="true"
+                                                >
+                                                    <span>{id || "arXiv"}</span>
+                                                </div>
+                                            }
+                                        >
                                             <img
                                                 class="ax-thumb"
                                                 src={p.image_url}
@@ -407,9 +459,12 @@ export default function Discover() {
                                                     e.currentTarget.style.opacity =
                                                         "1";
                                                 }}
-                                                onError={(e) => {
-                                                    e.currentTarget.style.display =
-                                                        "none";
+                                                onError={() => {
+                                                    if (p.image_url) {
+                                                        markBrokenImg(
+                                                            p.image_url,
+                                                        );
+                                                    }
                                                 }}
                                             />
                                         </Show>
@@ -436,10 +491,9 @@ export default function Discover() {
                                         </span>
                                         <Show when={id}>
                                             <span class="ax-foot-actions">
-                                                <button
-                                                    type="button"
-                                                    class="btn-ghost ax-go"
-                                                    onClick={() =>
+                                                <RefTaskChip
+                                                    arxivId={id}
+                                                    onTranslate={() =>
                                                         navigate(
                                                             hrefOf({
                                                                 page: "home",
@@ -447,14 +501,12 @@ export default function Discover() {
                                                             }),
                                                         )
                                                     }
-                                                >
-                                                    {t.home.translate}
-                                                </button>
+                                                />
                                                 <a
                                                     class="ax-link"
                                                     href={`https://www.alphaxiv.org/abs/${id}`}
                                                     target="_blank"
-                                                    rel="noreferrer"
+                                                    rel="noopener"
                                                 >
                                                     alphaXiv ↗
                                                 </a>

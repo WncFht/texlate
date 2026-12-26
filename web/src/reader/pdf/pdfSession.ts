@@ -85,6 +85,8 @@ export interface PdfSession {
     numPages(): number;
     pageNumber(): number;
     meta(): PdfDocMeta;
+    /** 懒加载 PDF 文件字节数并写入 meta().filesize，避免打开文档时挂起下载承诺 */
+    ensureDownloadInfo(): Promise<number | undefined>;
     outline(): PdfOutlineNode[] | null;
     attachments(): PdfAttachmentItem[];
     annotationEditorMode(): number;
@@ -190,6 +192,7 @@ export function createPdfSession(opts: {
     const pageMarkedMap = new Map<number, Map<number, HTMLElement[]>>();
     let disposed = false;
     let loadingTask: PDFDocumentLoadingTask | null = null;
+    let downloadInfoPromise: Promise<number | undefined> | null = null;
     let annotStorageRef:
         | { onAnnotationEditor: ((type: string | null) => void) | null }
         | undefined;
@@ -211,6 +214,15 @@ export function createPdfSession(opts: {
         }
         if (perSeq.size) pageMarkedMap.set(pageNum, perSeq);
         else pageMarkedMap.delete(pageNum);
+    };
+
+    const pruneDetachedMarks = () => {
+        for (const [pageNum, perSeq] of pageMarkedMap) {
+            const firstEl = perSeq.values().next().value?.[0];
+            if (!firstEl || !firstEl.isConnected) {
+                pageMarkedMap.delete(pageNum);
+            }
+        }
     };
 
     const pageViews = (): PdfPageViewLike[] =>
@@ -253,6 +265,7 @@ export function createPdfSession(opts: {
     };
     const onPageChanging = (e: { pageNumber?: number }) => {
         if (typeof e?.pageNumber === "number") setPageNumber(e.pageNumber);
+        pruneDetachedMarks();
     };
     const onTextLayerRendered = (e: {
         pageNumber?: number;
@@ -261,6 +274,7 @@ export function createPdfSession(opts: {
         if (typeof e?.pageNumber === "number") {
             indexPageMarks(e.pageNumber, e.source?.div ?? null);
         }
+        pruneDetachedMarks();
     };
     const onPagesDestroy = () => {
         pageMarkedMap.clear();
@@ -317,14 +331,13 @@ export function createPdfSession(opts: {
             setLoaded(true);
             opts.onReady?.(pdfDocument);
 
-            // 后台拉取大纲/附件/元数据（不阻塞首屏就绪）
+            // 后台拉取大纲/附件/元数据（不阻塞首屏就绪；filesize 延后至 ensureDownloadInfo 按需获取）
             void Promise.allSettled([
                 pdfDocument.getOutline(),
                 pdfDocument.getAttachments(),
                 pdfDocument.getMetadata(),
-                pdfDocument.getDownloadInfo(),
                 pdfDocument.getPage(1),
-            ]).then(([olRes, attRes, metaRes, dlRes, p1Res]) => {
+            ]).then(([olRes, attRes, metaRes, p1Res]) => {
                 if (disposed) return;
                 if (olRes.status === "fulfilled" && olRes.value) {
                     setOutline(olRes.value as unknown as PdfOutlineNode[]);
@@ -372,14 +385,15 @@ export function createPdfSession(opts: {
                         ? PDFDateString.toDateObject(mDate)
                         : null;
                 }
-                if (dlRes.status === "fulfilled" && dlRes.value) {
-                    nextMeta.filesize = dlRes.value.length;
-                }
                 if (p1Res.status === "fulfilled" && p1Res.value) {
                     const vp = p1Res.value.getViewport({ scale: 1 });
                     nextMeta.pageSize = parsePageSize(vp.width, vp.height);
                 }
-                setMeta(nextMeta);
+                setMeta((prev) =>
+                    prev.filesize != null
+                        ? { ...nextMeta, filesize: prev.filesize }
+                        : nextMeta,
+                );
             });
         })
         .catch((err) => {
@@ -400,6 +414,28 @@ export function createPdfSession(opts: {
         },
     };
 
+    const ensureDownloadInfo = (): Promise<number | undefined> => {
+        if (disposed) return Promise.resolve(undefined);
+        const cur = meta().filesize;
+        if (typeof cur === "number") return Promise.resolve(cur);
+        const doc = docSig();
+        if (!doc) return Promise.resolve(undefined);
+        if (!downloadInfoPromise) {
+            downloadInfoPromise = doc
+                .getDownloadInfo()
+                .then((dl) => {
+                    if (disposed || !dl) return undefined;
+                    setMeta((prev) => ({ ...prev, filesize: dl.length }));
+                    return dl.length;
+                })
+                .catch(() => {
+                    downloadInfoPromise = null;
+                    return undefined;
+                });
+        }
+        return downloadInfoPromise;
+    };
+
     return {
         eventBus,
         linkService,
@@ -412,6 +448,7 @@ export function createPdfSession(opts: {
         numPages,
         pageNumber,
         meta,
+        ensureDownloadInfo,
         outline,
         attachments,
         annotationEditorMode: editorMode,

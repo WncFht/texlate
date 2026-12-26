@@ -217,19 +217,36 @@ export default function Home(props: {
                     {(msg) => (
                         <div class="form-error" role="alert">
                             <p>{msg()}</p>
-                            <input
-                                type="password"
-                                class="auth-key-input"
-                                placeholder={t.reader.authKeyPlaceholder}
-                                aria-label={t.reader.authKeyPlaceholder}
-                                value={opts.optKey()}
-                                onInput={(e) =>
-                                    opts.setOptKey(e.currentTarget.value)
-                                }
-                            />
-                            <Link to={{ page: "settings" }}>
-                                {t.home.goSettings}
-                            </Link>
+                            <form
+                                class="auth-inline"
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    void sub.run();
+                                }}
+                            >
+                                <input
+                                    type="password"
+                                    class="auth-key-input"
+                                    placeholder={t.reader.authKeyPlaceholder}
+                                    aria-label={t.reader.authKeyPlaceholder}
+                                    value={opts.optKey()}
+                                    onInput={(e) =>
+                                        opts.setOptKey(e.currentTarget.value)
+                                    }
+                                />
+                                <button
+                                    type="submit"
+                                    class="btn-ghost"
+                                    disabled={busy()}
+                                >
+                                    {t.home.retry}
+                                </button>
+                                <Show when={!settingsStore.serverMode()}>
+                                    <Link to={{ page: "settings" }}>
+                                        {t.home.goSettings}
+                                    </Link>
+                                </Show>
+                            </form>
                         </div>
                     )}
                 </Show>
@@ -243,13 +260,17 @@ export default function Home(props: {
                         !authErr()
                     }
                 >
-                    <p class="muted">
+                    <p class="home-nokey">
                         <Link to={{ page: "settings" }}>
                             {t.home.noKeyHint}
                         </Link>
                     </p>
                 </Show>
-                <UploadBar uploading={up.uploading} upPct={up.upPct} />
+                <UploadBar
+                    uploading={up.uploading}
+                    upPct={up.upPct}
+                    batchLabel={up.batchLabel}
+                />
                 <p class="muted upload-formats">
                     {t.home.formats}
                     <span class="drop-hint">{t.home.dropHint}</span>

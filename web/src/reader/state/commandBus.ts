@@ -8,7 +8,7 @@
 //   - 本模块聚焦命令注册、命中快照（O(1) dualBySeq 索引）、EscStack 与键盘分发。
 
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { api, type DualChunk, type KeptRef } from "../../api/client";
+import { type DualChunk, type KeptRef } from "../../api/client";
 import { settingsStore } from "../../stores/settings";
 import { toast } from "../../stores/toastStore";
 import { hrefOf } from "../../router";
@@ -320,7 +320,6 @@ export function createCommandBus(
             navFwd: () => nav.navFwd(staticSide),
             citeCard: () => openMenuCard(hit),
             citeJump: () => jumpToCite(hit),
-            discoverOverview: (id) => api.discoverOverview(id),
             retranslate: (seq) => {
                 void store.retranslateChunk(seq);
             },
@@ -610,16 +609,39 @@ export function createCommandBus(
                 nav.stepPage(1);
                 return;
             case "mode:1":
-                nav.planModeChange("split");
+                nav.planModeChange("original");
                 return;
             case "mode:2":
                 nav.planModeChange("translated");
                 return;
             case "mode:3":
-                nav.planModeChange("original");
+                nav.planModeChange("split");
                 return;
             case "mode:4":
                 nav.planModeChange("guide");
+                return;
+            case "zoom:+":
+            case "zoom:-": {
+                const steps = [50, 75, 100, 125, 150, 200];
+                const raw = store.zoom();
+                const cur = raw.endsWith("%") ? Number(raw.slice(0, -1)) : 100;
+                const dir = action === "zoom:+" ? 1 : -1;
+                const idx = steps.findIndex((s) => s >= cur);
+                const base = idx < 0 ? steps.length - 1 : idx;
+                const next =
+                    dir > 0
+                        ? steps[
+                              Math.min(
+                                  steps.length - 1,
+                                  steps[base] === cur ? base + 1 : base,
+                              )
+                          ]
+                        : steps[Math.max(0, base - 1)];
+                nav.applyZoom(`${next}%`);
+                return;
+            }
+            case "zoom:reset":
+                nav.applyZoom("page-width");
                 return;
             case "sel:copy":
                 runKeyCmd("sel.copy");

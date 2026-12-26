@@ -26,6 +26,8 @@ export default function ProbeModal(props: {
     const [model, setModel] = createSignal("");
     const [rows, setRows] = createSignal<TestRow[]>([]);
     const [probing, setProbing] = createSignal(false);
+    // 弹层内联错误——<dialog> top layer 会遮蔽外层 .form-msg，须在弹窗内部直接呈现
+    const [err, setErr] = createSignal("");
     let selEl: HTMLSelectElement | undefined;
     // 跨渠道/关闭防串数据代次闸：切换渠道或关窗递增 runSeq，迟到探针结果自动丢弃
     let runSeq = 0;
@@ -40,6 +42,7 @@ export default function ProbeModal(props: {
             runSeq++;
             setModel(c?.models[0]?.model ?? "");
             setRows([]);
+            setErr("");
             setProbing(false);
             props.onProbingChange?.(false);
         }),
@@ -59,6 +62,7 @@ export default function ProbeModal(props: {
         if (!c || !names.length || probing()) return;
         const cid = c.id;
         const mySeq = ++runSeq;
+        setErr("");
         setProbing(true);
         props.onProbingChange?.(true);
         try {
@@ -84,7 +88,9 @@ export default function ProbeModal(props: {
             setRows((cur) => [...nextRows, ...cur]);
         } catch (e) {
             if (mySeq !== runSeq || props.channel?.id !== cid) return;
-            props.onError(colonJoin(ep().probeFailed, apiErrText(e)));
+            const text = colonJoin(ep().probeFailed, apiErrText(e));
+            setErr(text);
+            props.onError(text);
         } finally {
             if (mySeq === runSeq) {
                 setProbing(false);
@@ -123,46 +129,61 @@ export default function ProbeModal(props: {
                         <h3 class="ch-box-title">
                             {dashJoin(ep().testTitle, c().name || c().id)}
                         </h3>
-                        <div class="ch-test-bar">
-                            <select
-                                ref={(el) => (selEl = el)}
-                                class="tx-select"
-                                value={model()}
-                                disabled={probing()}
-                                onChange={(e) =>
-                                    setModel(e.currentTarget.value)
-                                }
-                            >
-                                <Index each={c().models}>
-                                    {(m) => (
-                                        <option
-                                            value={m().model}
-                                            selected={m().model === model()}
-                                        >
-                                            {chipText(m())}
-                                        </option>
-                                    )}
-                                </Index>
-                            </select>
-                            <button
-                                type="button"
-                                class="btn-primary"
-                                disabled={probing() || !model()}
-                                onClick={() => void run()}
-                            >
-                                {probing() ? ep().testRunning : ep().testRun}
-                            </button>
-                            <Show when={c().models.length > 1}>
+                        <Show
+                            when={c().models.length > 0}
+                            fallback={
+                                <p class="muted ch-test-empty">
+                                    {ep().testNoModels}
+                                </p>
+                            }
+                        >
+                            <div class="ch-test-bar">
+                                <select
+                                    ref={(el) => (selEl = el)}
+                                    class="tx-select"
+                                    aria-label={ep().colName}
+                                    value={model()}
+                                    disabled={probing()}
+                                    onChange={(e) =>
+                                        setModel(e.currentTarget.value)
+                                    }
+                                >
+                                    <Index each={c().models}>
+                                        {(m) => (
+                                            <option
+                                                value={m().model}
+                                                selected={m().model === model()}
+                                            >
+                                                {chipText(m())}
+                                            </option>
+                                        )}
+                                    </Index>
+                                </select>
                                 <button
                                     type="button"
-                                    class="btn-ghost"
-                                    disabled={probing()}
-                                    onClick={() => void runAll()}
+                                    class="btn-primary"
+                                    disabled={probing() || !model()}
+                                    onClick={() => void run()}
                                 >
-                                    {ep().testAll}
+                                    {probing() ? ep().testRunning : ep().testRun}
                                 </button>
-                            </Show>
-                        </div>
+                                <Show when={c().models.length > 1}>
+                                    <button
+                                        type="button"
+                                        class="btn-ghost"
+                                        disabled={probing()}
+                                        onClick={() => void runAll()}
+                                    >
+                                        {ep().testAll}
+                                    </button>
+                                </Show>
+                            </div>
+                        </Show>
+                        <Show when={err()}>
+                            <p class="form-error" role="alert">
+                                {err()}
+                            </p>
+                        </Show>
                         <div class="ch-test-rows">
                             <Show
                                 when={rows().length > 0}

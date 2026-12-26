@@ -2,6 +2,7 @@
 // 是 channels.json（channels 段即其 UI 面）。
 
 import { createSignal } from "solid-js";
+import { fetchHealthShared } from "../home/health";
 import {
     api,
     ApiError,
@@ -134,7 +135,7 @@ export const settingsStore = {
         // 先经 /api/health 判别 local vs server 形态：server 形态跳过 /api/channels（避免无谓 403），
         // 且标志 serverMode 供 Settings 页只读禁用后端持久化字段。
         try {
-            const h = await api.health().catch(() => null);
+            const h = await fetchHealthShared();
             const isServer = h !== null && !isLocalHealth(h);
             setServerMode(isServer);
             if (isServer) {

@@ -24,6 +24,7 @@ import { ApiError, type Channel } from "../api/client";
 import ChannelsPanel from "../channels/ChannelsPanel";
 import { t } from "../i18n";
 import { settingsStore } from "../stores/settings";
+import { toast } from "../stores/toastStore";
 import { flush } from "./_taskkit";
 import { mountToBody } from "./helpers";
 
@@ -123,6 +124,26 @@ beforeEach(() => {
         },
     });
     document.body.innerHTML = "";
+    toast.clear();
+});
+
+describe("ChannelsPanel 骨架屏与首载", () => {
+    it("加载中渲染 2 行 .skel-rows 骨架屏而非裸文本", async () => {
+        let resolveLoad!: (v: ReturnType<typeof viewOf>) => void;
+        mocks.getChannels.mockImplementationOnce(
+            () => new Promise((r) => (resolveLoad = r)),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        expect(document.body.querySelectorAll(".skel-rows i").length).toBe(2);
+
+        resolveLoad(viewOf([channel()]));
+        await flush();
+        await flush();
+        expect(document.body.querySelector(".skel-rows")).toBeNull();
+        expect(document.body.querySelectorAll(".ch-card").length).toBe(1);
+    });
 });
 
 describe("settingsStore 渠道面", () => {
@@ -1031,5 +1052,134 @@ describe("Wave 2A 渠道回归修复", () => {
         expect(row).not.toBeNull();
         expect(row!.textContent).toContain("deepseek-reasoner");
         expect(row!.textContent).toContain(EP().verdicts.usable);
+    });
+
+    it("ProbeModal 探针失败在弹窗内显示内联错误；0 模型时显示空态引导而非空白下拉", async () => {
+        mocks.getChannels.mockResolvedValue(
+            viewOf([channel({ id: "p-empty", name: "Empty", models: [] })]),
+        );
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        await flush();
+
+        const emptyBox = document.body.querySelector(".ch-box")!;
+        expect(emptyBox.querySelector("select")).toBeNull();
+        expect(emptyBox.querySelector(".ch-test-empty")?.textContent).toContain(
+            EP().testNoModels,
+        );
+        btnByText(emptyBox, ".btn-ghost", EP().close)?.click();
+        await flush();
+
+        mocks.getChannels.mockResolvedValue(viewOf([channel()]));
+        mocks.probeChannel.mockRejectedValueOnce(new ApiError(500, "probe boom"));
+        document.body.innerHTML = "";
+        mountToBody(ChannelsPanel);
+        await flush();
+
+        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        await flush();
+        const box = document.body.querySelector(".ch-box")!;
+        expect(box.querySelector("select")?.getAttribute("aria-label")).toBe(
+            EP().colName,
+        );
+        btnByText(box, ".btn-primary", EP().testRun)!.click();
+        await flush();
+        await flush();
+
+        expect(box.querySelector(".form-error")?.textContent).toContain(
+            "probe boom",
+        );
+    });
+
+    it("ChannelsPanel 保存/启停/排序/删除均发 toast.ok，新建抽屉首屏直显 Key 且有脏态关闭确认", async () => {
+        const two = viewOf([
+            channel({ priority: 20 }),
+            channel({ id: "p2", name: "OR", priority: 10 }),
+        ]);
+        mocks.getChannels.mockResolvedValue(two);
+        mocks.putChannels.mockResolvedValue(two);
+        mountToBody(ChannelsPanel);
+        await flush();
+        await flush();
+
+        // 停用 toggle → toast.ok
+        document.body
+            .querySelector<HTMLInputElement>(
+                ".ch-card .ch-toggle input[type='checkbox']",
+            )!
+            .click();
+        await flush();
+        expect(toast.toasts().some((x) => x.text === EP().toggledOff)).toBe(
+            true,
+        );
+
+        // 排序保存 → toast.ok
+        toast.clear();
+        btnByText(document.body, ".ch-foot .btn-ghost", EP().sort)?.click();
+        await flush();
+        btnByText(document.body, ".ch-box .btn-primary", EP().save)?.click();
+        await flush();
+        expect(toast.toasts().some((x) => x.text === EP().sortSavedOk)).toBe(
+            true,
+        );
+
+        // 删除保存 → toast.ok
+        toast.clear();
+        const cards = document.body.querySelectorAll(".ch-card");
+        btnByText(cards[1], ".btn-ghost", EP().del)?.click();
+        await flush();
+        btnByText(
+            document.body.querySelector(".tx-confirm-box")!,
+            ".btn-primary",
+            EP().del,
+        )?.click();
+        await flush();
+        expect(toast.toasts().some((x) => x.text === EP().deletedOk)).toBe(
+            true,
+        );
+
+        // 新建抽屉首屏直显 API Key + dirty 关闭走 <ConfirmDialog>
+        toast.clear();
+        btnByText(document.body, ".ch-foot .btn-ghost", EP().add)?.click();
+        await flush();
+        const drawer = document.body.querySelector(".ch-drawer")!;
+        expect(drawer.querySelector('input[type="password"]')).not.toBeNull();
+
+        typeInto(
+            drawer.querySelector<HTMLInputElement>('input[type="url"]')!,
+            "https://example.com/v1",
+        );
+        btnByText(drawer, ".ch-drawer-foot .btn-ghost", EP().cancel)?.click();
+        await flush();
+        const confirmBox1 = document.body.querySelector(".tx-confirm-box")!;
+        expect(confirmBox1).not.toBeNull();
+        expect(confirmBox1.textContent).toContain(EP().discardConfirm);
+        btnByText(confirmBox1, ".btn-ghost", EP().cancel)?.click();
+        await flush();
+        expect(document.body.querySelector(".tx-confirm-box")).toBeNull();
+        expect(document.body.querySelector(".ch-drawer")).not.toBeNull();
+
+        btnByText(drawer, ".ch-drawer-foot .btn-ghost", EP().cancel)?.click();
+        await flush();
+        const confirmBox2 = document.body.querySelector(".tx-confirm-box")!;
+        expect(confirmBox2).not.toBeNull();
+        btnByText(confirmBox2, ".btn-primary", EP().close)?.click();
+        await flush();
+        expect(document.body.querySelector(".tx-confirm-box")).toBeNull();
+        expect(document.body.querySelector(".ch-drawer")).toBeNull();
+
+        // 保存新渠道 → toast.ok
+        btnByText(document.body, ".ch-foot .btn-ghost", EP().add)?.click();
+        await flush();
+        const d2 = document.body.querySelector(".ch-drawer")!;
+        typeInto(
+            d2.querySelector<HTMLInputElement>('input[type="url"]')!,
+            "https://example.com/v1",
+        );
+        btnByText(d2, ".ch-drawer-foot .btn-primary", EP().save)?.click();
+        await flush();
+        expect(toast.toasts().some((x) => x.text === EP().savedOk)).toBe(true);
     });
 });

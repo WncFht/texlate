@@ -81,6 +81,19 @@ export default function Settings() {
     const serverLocked = () =>
         settingsStore.serverMode() || loadErr() || !settingsStore.settings();
 
+    // 对比服务端已加载快照判断任务策略是否存在未保存更改
+    const isDirty = () => {
+        const s = settingsStore.settings();
+        if (!ready() || !s || serverLocked()) return false;
+        return (
+            targetLang() !== (s.target_lang ?? "zh-CN") ||
+            glossary() !== (s.glossary ?? "") ||
+            engine() !== (s.engine ?? "auto") ||
+            concurrency() !== String(s.concurrency ?? 3) ||
+            guidance() !== (s.context_guidance === false ? "off" : "on")
+        );
+    };
+
     const save = async () => {
         // Enter 隐式提交不走 disabled 按钮——saving/serverLocked 门防重入或用默认值覆盖服务端配置
         if (saving() || serverLocked()) return;
@@ -98,7 +111,13 @@ export default function Settings() {
             patch.concurrency = clampConcurrency(conc);
         }
         try {
-            await settingsStore.save(patch);
+            const saved = await settingsStore.save(patch);
+            const snap = settingsStore.settings() ?? saved;
+            setTargetLang(snap.target_lang ?? "zh-CN");
+            setGlossary(snap.glossary ?? "");
+            setEngine(snap.engine ?? "auto");
+            setConcurrency(String(snap.concurrency ?? 3));
+            setGuidance(snap.context_guidance === false ? "off" : "on");
             flash(t.settings.saved);
         } catch (e) {
             fail(colonJoin(t.settings.saveFailed, errText(e)));
@@ -239,6 +258,36 @@ export default function Settings() {
                         />
                     </label>
                 </fieldset>
+                <div class="settings-actions">
+                    <button
+                        type="submit"
+                        class="btn-primary"
+                        disabled={saving() || serverLocked()}
+                    >
+                        {saving() ? t.settings.saving : t.settings.save}
+                    </button>
+                    <Show when={isDirty()}>
+                        <span class="settings-dirty" role="status">
+                            {t.settings.unsavedChanges}
+                        </span>
+                    </Show>
+                    <Show when={msg()}>
+                        <span
+                            class="form-msg"
+                            classList={{ err: msgErr() }}
+                            role={msgErr() ? "alert" : "status"}
+                        >
+                            {msg()}
+                        </span>
+                    </Show>
+                </div>
+            </form>
+            {/* 本地偏好独立成区：即时写入 localStorage，server 形态下同样可编辑 */}
+            <h2>{t.settings.readingPrefs}</h2>
+            <section
+                class="settings-local"
+                aria-label={t.settings.readingPrefs}
+            >
                 {/* 外观=色板即全站主题(ADR-0020 二次追加):纸面+chrome 同源
                     配对,唯一外观轴——不再存在独立的界面亮暗选择 */}
                 <label>
@@ -331,25 +380,7 @@ export default function Settings() {
                         ariaLabel={t.settings.lang}
                     />
                 </div>
-                <div class="settings-actions">
-                    <button
-                        type="submit"
-                        class="btn-primary"
-                        disabled={saving() || serverLocked()}
-                    >
-                        {saving() ? t.settings.saving : t.settings.save}
-                    </button>
-                    <Show when={msg()}>
-                        <span
-                            class="form-msg"
-                            classList={{ err: msgErr() }}
-                            role={msgErr() ? "alert" : "status"}
-                        >
-                            {msg()}
-                        </span>
-                    </Show>
-                </div>
-            </form>
+            </section>
         </main>
     );
 }

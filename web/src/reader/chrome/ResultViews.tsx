@@ -32,7 +32,7 @@ export function ShareBlock(props: {
             setCopied(true);
             window.setTimeout(() => setCopied(false), 1500);
         } catch {
-            /* ignore */
+            /* 剪贴板不可用时忽略 */
         }
     };
     return (
@@ -90,6 +90,13 @@ export const RESULT_TEXT: Record<string, string> = {
     needs_auth: t.reader.resultNeedsAuth,
     done: t.reader.resultDone,
 };
+
+/** 折叠态横幅单行摘要文案：done 含警告时附带条数，避免误以为无告警 */
+export function foldedBannerLabel(st: string, warnCount: number): string {
+    const base = RESULT_TEXT[st] ?? t.status[st] ?? st;
+    if (st === "done" && warnCount > 0) return `${base} (${warnCount})`;
+    return base;
+}
 
 const STAGE_LABEL: Record<string, string> = {
     fetch: t.status.fetching,
@@ -543,11 +550,16 @@ export function HelpOverlay(props: {
         ["4", t.reader.helpGuide],
         ["S", t.reader.helpSync],
         ["[ / ]", t.reader.helpPages],
+        ["+ / - / 0", t.reader.helpZoom],
         ["Ctrl+F", t.reader.helpFind],
+        ["L", t.reader.helpFindSel],
+        ["C", t.reader.helpCopy],
         ["Backspace", t.reader.helpNavBack],
         ["Alt+←/→", t.reader.helpNavHist],
-        ["⌘+Click / Ctrl+Click", t.reader.helpInspect],
+        ["⌘/Ctrl+Click", t.reader.helpInspect],
+        [t.reader.helpContextMenuKey, t.reader.helpContextMenu],
         ["V", t.reader.helpCursor],
+        ["Esc", t.reader.helpEsc],
         ["?", t.reader.helpHelp],
     ];
 
@@ -556,7 +568,28 @@ export function HelpOverlay(props: {
         if (props.open()) queueMicrotask(() => helpCard?.focus());
     });
     const onHelpKey = (e: KeyboardEvent) => {
-        if (e.key === "Tab") e.preventDefault();
+        if (e.key !== "Tab") return;
+        const focusables = [
+            ...helpCard.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+            ),
+        ];
+        if (!focusables.length) {
+            e.preventDefault();
+            return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement;
+        if (e.shiftKey) {
+            if (active === first || active === helpCard || !helpCard.contains(active)) {
+                e.preventDefault();
+                last.focus();
+            }
+        } else if (active === last || active === helpCard || !helpCard.contains(active)) {
+            e.preventDefault();
+            first.focus();
+        }
     };
 
     return (
@@ -574,7 +607,18 @@ export function HelpOverlay(props: {
                 tabIndex={-1}
                 onClick={(e) => e.stopPropagation()}
             >
-                <h2 class="rp-status">{t.reader.helpTitle}</h2>
+                <div class="kbd-help-head">
+                    <h2 class="rp-status">{t.reader.helpTitle}</h2>
+                    <button
+                        type="button"
+                        class="pop-close"
+                        aria-label={t.pane.close}
+                        title={t.pane.close}
+                        onClick={() => props.onClose()}
+                    >
+                        ×
+                    </button>
+                </div>
                 <dl class="kbd-help-list">
                     <For each={HELP_ITEMS}>
                         {([k, d]) => (

@@ -366,6 +366,13 @@ export default function PdfPane(props: PdfPaneProps) {
         });
     });
 
+    // 文档信息面板打开时按需拉取文件大小，避免打开 PDF 即触发 getDownloadInfo
+    createEffect(() => {
+        if (infoOpen()) {
+            void session()?.ensureDownloadInfo();
+        }
+    });
+
     // 文档标题上报
     createEffect(() => {
         const title = session()?.meta().title;

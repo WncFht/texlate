@@ -85,7 +85,10 @@ export default function PurgeDialog(props: {
                     >
                         {props.busy
                             ? t.home.purgeBusy
-                            : t.home.purgeDo.replace("{n}", String(n()))}
+                            : (n() === 1
+                                  ? t.home.purgeDoOne
+                                  : t.home.purgeDo
+                              ).replace("{n}", String(n()))}
                     </button>
                 </div>
             </div>

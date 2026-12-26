@@ -258,12 +258,14 @@ export class Blender {
     private pathBounds: BBox | null = null;
     private hasUnknownFill = false;
     private background!: Color;
+    private backgroundHex = "";
     private foreground!: Color;
     private gradient!: (p: number) => Color;
     private dark = false;
     private forceInversion = false;
     private fullPageImageDetected = false;
     private detached = false;
+    private renderToken = 0;
     private scratchCanvas: HTMLCanvasElement | null = null;
     private scratchCtx: CanvasRenderingContext2D | null = null;
 
@@ -353,9 +355,10 @@ export class Blender {
             x: number,
             y: number,
         ) => {
-            this.expandPathPoint(cp1x, cp1y);
-            this.expandPathPoint(cp2x, cp2y);
-            this.expandPathPoint(x, y);
+            const m = ctx.getTransform();
+            this.expandPathPointWith(m, cp1x, cp1y);
+            this.expandPathPointWith(m, cp2x, cp2y);
+            this.expandPathPointWith(m, x, y);
             this.origBezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y);
         };
         ctx.quadraticCurveTo = (
@@ -364,8 +367,9 @@ export class Blender {
             x: number,
             y: number,
         ) => {
-            this.expandPathPoint(cpx, cpy);
-            this.expandPathPoint(x, y);
+            const m = ctx.getTransform();
+            this.expandPathPointWith(m, cpx, cpy);
+            this.expandPathPointWith(m, x, y);
             this.origQuadraticCurveTo(cpx, cpy, x, y);
         };
         ctx.arc = (
@@ -401,11 +405,11 @@ export class Blender {
         };
         ctx.stroke = ((...a: unknown[]) => {
             this.origStroke(...a);
-            this.pixelCache.clear();
+            if (this.effectiveLineWidth() >= 2) this.pixelCache.clear();
         }) as typeof ctx.stroke;
         ctx.strokeRect = (x: number, y: number, w: number, h: number) => {
             this.origStrokeRect(x, y, w, h);
-            this.pixelCache.clear();
+            if (this.effectiveLineWidth() >= 2) this.pixelCache.clear();
         };
         ctx.fillText = (
             text: string,
@@ -413,13 +417,23 @@ export class Blender {
             y: number,
             maxWidth?: number,
         ) => {
-            if (typeof ctx.fillStyle !== "string") {
+            if (
+                (!this.hasUnknownFill && this.bgRects.length === 0) ||
+                typeof ctx.fillStyle !== "string"
+            ) {
                 return this.origFillText(text, x, y, maxWidth);
             }
-            ctx.save();
-            this.updateTextStyle(text, x, y);
-            this.origFillText(text, x, y, maxWidth);
-            ctx.restore();
+            const style = ctx.fillStyle;
+            const mapped = this.resolveTextFillOverride(text, x, y, style);
+            if (mapped === undefined) {
+                return this.origFillText(text, x, y, maxWidth);
+            }
+            this.origFillStyle(mapped);
+            try {
+                this.origFillText(text, x, y, maxWidth);
+            } finally {
+                this.origFillStyle(style);
+            }
         };
         ctx.drawImage = ((...a: unknown[]) =>
             this.customDrawImage(a)) as typeof ctx.drawImage;
@@ -437,8 +451,14 @@ export class Blender {
         }
     }
 
-    /** 每次 pg.render() 前复位单页绘制态（清底色块/缓存/扫描检测旗/scratch 显存） */
-    resetRender() {
+    /** 仅当令牌仍匹配当前渲染代次时释放 scratch canvas（防并发重渲误释放） */
+    releaseScratchIf(tok: number) {
+        if (tok === this.renderToken) this.releaseScratch(false);
+    }
+
+    /** 每次 pg.render() 前复位单页绘制态并返回渲染令牌 */
+    resetRender(): number {
+        const tok = ++this.renderToken;
         this.bgRects.length = 0;
         this.pathBounds = null;
         this.hasUnknownFill = false;
@@ -446,12 +466,14 @@ export class Blender {
         this.fullPageImageDetected = false;
         this.forceInversion = !!this.theme.invertImages;
         this.releaseScratch(false);
+        return tok;
     }
 
     /** 主题换代：不重装拦截器，只换色板 */
     setTheme(theme: LabTheme) {
         this.theme = theme;
         this.background = new Color(theme.background);
+        this.backgroundHex = this.background.hex.toLowerCase();
         this.foreground = new Color(theme.foreground);
         this.gradient = this.background.range(this.foreground);
         this.dark = this.background.lightness < this.foreground.lightness;
@@ -465,6 +487,7 @@ export class Blender {
     detach() {
         if (this.detached) return;
         this.detached = true;
+        this.renderToken++;
         const target = this.ctx as unknown as Record<string, unknown>;
         for (const [prop, saved] of this.savedProps) {
             if (saved.hadOwn && saved.desc) {
@@ -482,10 +505,20 @@ export class Blender {
         this.releaseScratch(true);
     }
 
+    private effectiveLineWidth(): number {
+        const lw = this.ctx.lineWidth;
+        if (!Number.isFinite(lw) || !(lw > 0)) return 0;
+        const m = this.ctx.getTransform();
+        const scale = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
+        return scale > 0 ? lw * scale : lw;
+    }
+
     private isPageBgFill(): boolean {
         const fs = this.ctx.fillStyle;
         if (typeof fs !== "string") return false;
-        return new Color(fs).deltaE(this.background) <= 2.3;
+        const norm = fs.trim().toLowerCase();
+        if (norm === this.backgroundHex) return true;
+        return new Color(norm).deltaE(this.background) <= 2.3;
     }
 
     private pushBgRect(box: BBox) {
@@ -515,41 +548,56 @@ export class Blender {
         return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
     }
 
-    private expandPathPoint(x: number, y: number) {
-        const p = this.transformPt(x, y);
-        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    private expandPathPointWith(
+        m: DOMMatrixReadOnly,
+        x: number,
+        y: number,
+    ) {
+        const px = m.a * x + m.c * y + m.e;
+        const py = m.b * x + m.d * y + m.f;
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
         if (!this.pathBounds) {
             this.pathBounds = {
-                minX: p.x,
-                minY: p.y,
-                maxX: p.x,
-                maxY: p.y,
+                minX: px,
+                minY: py,
+                maxX: px,
+                maxY: py,
             };
         } else {
-            if (p.x < this.pathBounds.minX) this.pathBounds.minX = p.x;
-            if (p.y < this.pathBounds.minY) this.pathBounds.minY = p.y;
-            if (p.x > this.pathBounds.maxX) this.pathBounds.maxX = p.x;
-            if (p.y > this.pathBounds.maxY) this.pathBounds.maxY = p.y;
+            if (px < this.pathBounds.minX) this.pathBounds.minX = px;
+            if (py < this.pathBounds.minY) this.pathBounds.minY = py;
+            if (px > this.pathBounds.maxX) this.pathBounds.maxX = px;
+            if (py > this.pathBounds.maxY) this.pathBounds.maxY = py;
         }
     }
 
+    private expandPathPoint(x: number, y: number) {
+        this.expandPathPointWith(this.ctx.getTransform(), x, y);
+    }
+
     private expandPathRect(x: number, y: number, w: number, h: number) {
-        this.expandPathPoint(x, y);
-        this.expandPathPoint(x + w, y);
-        this.expandPathPoint(x, y + h);
-        this.expandPathPoint(x + w, y + h);
+        const m = this.ctx.getTransform();
+        this.expandPathPointWith(m, x, y);
+        this.expandPathPointWith(m, x + w, y);
+        this.expandPathPointWith(m, x, y + h);
+        this.expandPathPointWith(m, x + w, y + h);
     }
 
     private rectBBox(x: number, y: number, w: number, h: number): BBox {
-        const p1 = this.transformPt(x, y);
-        const p2 = this.transformPt(x + w, y);
-        const p3 = this.transformPt(x, y + h);
-        const p4 = this.transformPt(x + w, y + h);
+        const m = this.ctx.getTransform();
+        const x1 = m.a * x + m.c * y + m.e;
+        const y1 = m.b * x + m.d * y + m.f;
+        const x2 = m.a * (x + w) + m.c * y + m.e;
+        const y2 = m.b * (x + w) + m.d * y + m.f;
+        const x3 = m.a * x + m.c * (y + h) + m.e;
+        const y3 = m.b * x + m.d * (y + h) + m.f;
+        const x4 = m.a * (x + w) + m.c * (y + h) + m.e;
+        const y4 = m.b * (x + w) + m.d * (y + h) + m.f;
         return {
-            minX: Math.min(p1.x, p2.x, p3.x, p4.x),
-            minY: Math.min(p1.y, p2.y, p3.y, p4.y),
-            maxX: Math.max(p1.x, p2.x, p3.x, p4.x),
-            maxY: Math.max(p1.y, p2.y, p3.y, p4.y),
+            minX: Math.min(x1, x2, x3, x4),
+            minY: Math.min(y1, y2, y3, y4),
+            maxX: Math.max(x1, x2, x3, x4),
+            maxY: Math.max(y1, y2, y3, y4),
         };
     }
 
@@ -612,9 +660,12 @@ export class Blender {
         return false;
     }
 
-    private updateTextStyle(text: string, tx: number, ty: number) {
-        const style = this.ctx.fillStyle;
-        if (!this.hasUnknownFill && this.bgRects.length === 0) return;
+    private resolveTextFillOverride(
+        text: string,
+        tx: number,
+        ty: number,
+        style: string,
+    ): string | undefined {
         const mtr = this.ctx.measureText(text);
         const dx = mtr.width / 2;
         const dy =
@@ -622,11 +673,10 @@ export class Blender {
                 (mtr.actualBoundingBoxDescent ?? 0)) /
             2;
         const { x, y } = this.transformPt(tx + dx, ty - dy);
-        if (!this.hitsBackground(x, y)) return;
+        if (!this.hitsBackground(x, y)) return undefined;
         const bg = this.samplePixel(x, y);
         const mapped = this.getCanvasStyle(style, bg);
-        if (mapped !== undefined && mapped !== style)
-            this.origFillStyle(mapped);
+        return mapped !== undefined && mapped !== style ? mapped : undefined;
     }
 
     private samplePixel(x: number, y: number): Color {
@@ -799,10 +849,13 @@ export class Blender {
             return;
         }
 
-        // 尺寸守卫：0/负/非有限尺寸直接透传，避免 offCanvas/getImageData 抛 IndexSizeError
+        // 尺寸守卫：0/负/非有限尺寸直接透传，避免 offCanvas/getImageData 抛 IndexSizeError；
+        // dWidth/dHeight 为 0 时绘制不可见，跳过 scratch 分配与像素回读。
         if (
             !(sWidth > 0) ||
             !(sHeight > 0) ||
+            dWidth === 0 ||
+            dHeight === 0 ||
             !Number.isFinite(sWidth) ||
             !Number.isFinite(sHeight) ||
             !Number.isFinite(dx) ||
@@ -825,8 +878,30 @@ export class Blender {
             Math.abs(pageWidth * pageHeight - width * height) <
             pageWidth * pageHeight * 0.25;
 
-        const targetW = Math.max(1, Math.round(sWidth));
-        const targetH = Math.max(1, Math.round(sHeight));
+        // 按当前 CTM 列范数计算实际设备像素（兼容 HiDPI/缩放/旋转），
+        // 不超过源图尺寸（不放大）并将最长边封顶 2048px 以控显存与回读耗时。
+        const MAX_SCRATCH_EDGE = 2048;
+        const m = this.ctx.getTransform();
+        const devW = Math.hypot(m.a, m.b) * Math.abs(dWidth);
+        const devH = Math.hypot(m.c, m.d) * Math.abs(dHeight);
+        let targetW =
+            devW > 0 && Number.isFinite(devW) ? Math.min(sWidth, devW) : sWidth;
+        let targetH =
+            devH > 0 && Number.isFinite(devH)
+                ? Math.min(sHeight, devH)
+                : sHeight;
+        if (!(targetW > 0) || !(targetH > 0)) {
+            targetW = sWidth;
+            targetH = sHeight;
+        }
+        const maxEdge = Math.max(targetW, targetH);
+        if (maxEdge > MAX_SCRATCH_EDGE) {
+            const k = MAX_SCRATCH_EDGE / maxEdge;
+            targetW *= k;
+            targetH *= k;
+        }
+        targetW = Math.max(1, Math.round(targetW));
+        targetH = Math.max(1, Math.round(targetH));
         if (!this.scratchCanvas) {
             this.scratchCanvas = document.createElement("canvas");
             this.scratchCtx = this.scratchCanvas.getContext("2d", {
@@ -888,7 +963,8 @@ export class Blender {
 
         const data = imageData.data;
         const drawBack = () => {
-            if (args.length === 3) this.origDrawImage(offCanvas, dx, dy);
+            if (args.length === 3)
+                this.origDrawImage(offCanvas, dx, dy, dWidth, dHeight);
             else if (args.length === 5)
                 this.origDrawImage(offCanvas, dx, dy, dWidth, dHeight);
             else

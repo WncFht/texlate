@@ -1,0 +1,734 @@
+// @vitest-environment jsdom
+// Batch 1 — Track 2A: PDF 运行时性能与内存生命周期回归测试
+//   1. Blender: CTM 设备像素图片缩放与 2048 封顶、零缩放回退、renderToken/releaseScratchIf 竞态安全
+//   2. Blender: 细线 stroke/strokeRect 不清 pixelCache，粗线/HiDPI 放大 >= 2px 正常清空
+//   3. Blender: fillText 无底色块时零 save/restore；rectBBox/expandPathRect 单次读取 getTransform()
+//   4. pdfTheme: pg.render 返回 undefined 时安全可选链；返回 { promise } 时结算后按令牌释放 scratch
+//   5. pdfSession: pageMarkedMap 剪枝已脱离 DOM 的旧页；getDownloadInfo 延后至 ensureDownloadInfo 按需获取
+//   6. pdfCards: 使用 PDF.js annotationlayerrendered 事件而非全局 MutationObserver
+//   7. pdfDestIndex: pageObjCache LRU 上限 12 页；needSeq: false 跳过 getTextContent，后续 needSeq: true 不重复拉 annots
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+
+const mockEventBusState = vi.hoisted(() => {
+    const handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+    const makeBus = () => ({
+        handlers,
+        on(name: string, fn: (...args: unknown[]) => void) {
+            let s = handlers.get(name);
+            if (!s) {
+                s = new Set();
+                handlers.set(name, s);
+            }
+            s.add(fn);
+        },
+        off(name: string, fn: (...args: unknown[]) => void) {
+            handlers.get(name)?.delete(fn);
+        },
+        dispatch(name: string, payload?: unknown) {
+            for (const fn of [...(handlers.get(name) ?? [])]) fn(payload);
+        },
+    });
+    return {
+        handlers,
+        makeBus,
+        fakeDoc: null as Record<string, unknown> | null,
+    };
+});
+
+vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
+    default: "/mock-worker.js",
+}));
+
+vi.mock("pdfjs-dist", () => ({
+    AnnotationEditorType: { NONE: 0 },
+    GlobalWorkerOptions: { workerSrc: "" },
+    PDFDateString: { toDateObject: () => null },
+    getDocument: () => ({
+        promise: Promise.resolve(mockEventBusState.fakeDoc),
+        destroy: () => Promise.resolve(),
+    }),
+}));
+
+vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
+    DownloadManager: class {
+        openOrDownloadData() {}
+        downloadData() {}
+    },
+    EventBus: class {
+        private b = mockEventBusState.makeBus();
+        on(name: string, fn: (...args: unknown[]) => void) {
+            this.b.on(name, fn);
+        }
+        off(name: string, fn: (...args: unknown[]) => void) {
+            this.b.off(name, fn);
+        }
+        dispatch(name: string, payload?: unknown) {
+            this.b.dispatch(name, payload);
+        }
+    },
+    PDFFindController: class {
+        setDocument() {}
+    },
+    PDFLinkService: class {
+        setViewer() {}
+        setDocument() {}
+    },
+    PDFViewer: class {
+        container: HTMLElement;
+        _pages: unknown[] = [];
+        currentScale = 1;
+        currentScaleValue = "page-width";
+        currentPageNumber = 1;
+        constructor(opts: { container: HTMLElement }) {
+            this.container = opts.container;
+        }
+        setDocument() {}
+        update() {}
+    },
+}));
+
+import { Blender } from "../reader/pdf/blender";
+import { detachCanvasBlender, patchPdfPage } from "../reader/pdf/pdfTheme";
+import { createPdfSession } from "../reader/pdf/pdfSession";
+import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
+import { usePdfCards } from "../reader/pdf/pdfCards";
+import { MCID_BASE } from "../reader/pdf/pdfSeq";
+import { settingsStore } from "../stores/settings";
+import type { PdfDocLike } from "../reader/cite/citations";
+
+afterEach(() => {
+    document.body.innerHTML = "";
+    mockEventBusState.handlers.clear();
+    mockEventBusState.fakeDoc = null;
+    vi.restoreAllMocks();
+});
+
+function makeFakeCtx(opts?: {
+    transform?: { a: number; b: number; c: number; d: number; e: number; f: number };
+    lineWidth?: number;
+}) {
+    let m = opts?.transform ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const getImageData = vi.fn(
+        (_x: number, _y: number, w: number, h: number) => ({
+            data: new Uint8ClampedArray(w * h * 4).fill(240),
+            width: w,
+            height: h,
+        }),
+    );
+    const getTransform = vi.fn(() => m);
+    let fillStyleVal = "#000000";
+    let strokeStyleVal = "#000000";
+    const ctx: Record<string, unknown> = {
+        canvas: { width: 1000, height: 1400 },
+        globalAlpha: 1,
+        globalCompositeOperation: "source-over",
+        lineWidth: opts?.lineWidth ?? 1,
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        rect: vi.fn(),
+        bezierCurveTo: vi.fn(),
+        quadraticCurveTo: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        fillRect: vi.fn(),
+        fillText: vi.fn(),
+        measureText: vi.fn(() => ({
+            width: 40,
+            actualBoundingBoxAscent: 10,
+            actualBoundingBoxDescent: 2,
+        })),
+        stroke: vi.fn(),
+        strokeRect: vi.fn(),
+        strokeText: vi.fn(),
+        drawImage: vi.fn(),
+        putImageData: vi.fn(),
+        getImageData,
+        getTransform,
+    };
+    Object.defineProperty(ctx, "fillStyle", {
+        configurable: true,
+        get: () => fillStyleVal,
+        set: (v: string) => {
+            fillStyleVal = v;
+        },
+    });
+    Object.defineProperty(ctx, "strokeStyle", {
+        configurable: true,
+        get: () => strokeStyleVal,
+        set: (v: string) => {
+            strokeStyleVal = v;
+        },
+    });
+    return {
+        ctx: ctx as unknown as CanvasRenderingContext2D,
+        getImageData,
+        getTransform,
+        setTransform: (next: typeof m) => {
+            m = next;
+        },
+    };
+}
+
+function stubScratchCanvas() {
+    const scratchCtx = {
+        clearRect: vi.fn(),
+        drawImage: vi.fn(),
+        getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+            data: new Uint8ClampedArray(w * h * 4).fill(240),
+            width: w,
+            height: h,
+        })),
+        putImageData: vi.fn(),
+    };
+    const origCreate = document.createElement.bind(document);
+    let lastCanvas: HTMLCanvasElement | null = null;
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+        const el = origCreate(tag);
+        if (tag === "canvas") {
+            lastCanvas = el as HTMLCanvasElement;
+            vi.spyOn(lastCanvas, "getContext").mockReturnValue(
+                scratchCtx as unknown as CanvasRenderingContext2D,
+            );
+        }
+        return el;
+    });
+    return {
+        getLastCanvas: () => lastCanvas,
+    };
+}
+
+describe("Track 2A: Blender 性能与 scratch 生命周期", () => {
+    it("customDrawImage 按 CTM 列范数缩放 scratch（HiDPI/旋转/不放大/2048 封顶/零缩放回退）", () => {
+        const { getLastCanvas } = stubScratchCanvas();
+        const { ctx, setTransform } = makeFakeCtx();
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+            invertImages: false,
+        });
+        blender.pageWidth = 1000;
+        blender.pageHeight = 1400;
+
+        const bigImg = { width: 4000, height: 3000 } as HTMLCanvasElement;
+
+        // 1. 1× CTM 绘制到 400×300 → scratch 为 400×300
+        ctx.drawImage(bigImg, 0, 0, 400, 300);
+        expect(getLastCanvas()?.width).toBe(400);
+        expect(getLastCanvas()?.height).toBe(300);
+
+        // 2. 90° 旋转 + 2× HiDPI CTM (0, 2, -2, 0) → scratch 为 800×600
+        setTransform({ a: 0, b: 2, c: -2, d: 0, e: 100, f: 0 });
+        ctx.drawImage(bigImg, 0, 0, 400, 300);
+        expect(getLastCanvas()?.width).toBe(800);
+        expect(getLastCanvas()?.height).toBe(600);
+
+        // 3. 小图放大绘制不超源图尺寸 (100×80 → 1000×800)
+        setTransform({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+        const smallImg = { width: 100, height: 80 } as HTMLCanvasElement;
+        ctx.drawImage(smallImg, 0, 0, 1000, 800);
+        expect(getLastCanvas()?.width).toBe(100);
+        expect(getLastCanvas()?.height).toBe(80);
+
+        // 4. 超大图 6000×3000 最长边封顶 2048 且保纵横比 (2048×1024)
+        const hugeImg = { width: 6000, height: 3000 } as HTMLCanvasElement;
+        ctx.drawImage(hugeImg, 0, 0, 6000, 3000);
+        expect(getLastCanvas()?.width).toBe(2048);
+        expect(getLastCanvas()?.height).toBe(1024);
+
+        // 5. 退化零缩放 CTM 回退到源图尺寸并封顶 2048
+        setTransform({ a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 });
+        ctx.drawImage(hugeImg, 0, 0, 400, 200);
+        expect(getLastCanvas()?.width).toBe(2048);
+        expect(getLastCanvas()?.height).toBe(1024);
+
+        blender.detach();
+    });
+
+    it("renderToken / releaseScratchIf 竞态安全，且 pdfTheme 安全处理 undefined 与 promise", async () => {
+        const { getLastCanvas } = stubScratchCanvas();
+        const { ctx } = makeFakeCtx();
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+        });
+
+        const tok1 = blender.resetRender();
+        ctx.drawImage(
+            { width: 200, height: 100 } as HTMLCanvasElement,
+            0,
+            0,
+            200,
+            100,
+        );
+        expect(getLastCanvas()?.width).toBe(200);
+
+        // 新渲染开始后，旧令牌不得释放新渲染的 scratch
+        const tok2 = blender.resetRender();
+        ctx.drawImage(
+            { width: 300, height: 150 } as HTMLCanvasElement,
+            0,
+            0,
+            300,
+            150,
+        );
+        expect(getLastCanvas()?.width).toBe(300);
+
+        blender.releaseScratchIf(tok1);
+        expect(getLastCanvas()?.width).toBe(300);
+
+        blender.releaseScratchIf(tok2);
+        expect(getLastCanvas()?.width).toBe(0);
+        expect(getLastCanvas()?.height).toBe(0);
+        blender.detach();
+
+        // pdfTheme: 返回 undefined 不抛错；返回 { promise } 结束后释放 scratch
+        settingsStore.setPaperTheme("dark");
+        let resolveRender!: () => void;
+        const pg = {
+            render: vi
+                .fn()
+                .mockReturnValueOnce(undefined)
+                .mockImplementationOnce(() => ({
+                    promise: new Promise<void>((r) => {
+                        resolveRender = r;
+                    }),
+                })),
+        };
+        patchPdfPage(pg);
+        expect(() =>
+            pg.render({
+                canvasContext: ctx,
+                viewport: { width: 800, height: 1000 },
+            }),
+        ).not.toThrow();
+
+        pg.render({
+            canvasContext: ctx,
+            viewport: { width: 800, height: 1000 },
+        });
+        ctx.drawImage(
+            { width: 240, height: 120 } as HTMLCanvasElement,
+            0,
+            0,
+            240,
+            120,
+        );
+        expect(getLastCanvas()?.width).toBe(240);
+
+        resolveRender();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(getLastCanvas()?.width).toBe(0);
+        detachCanvasBlender(ctx);
+        settingsStore.setPaperTheme("none");
+    });
+
+    it("pdfTheme 渲染 promise 被 reject 时仍释放 scratch 且不产生 unhandledRejection", async () => {
+        const { getLastCanvas } = stubScratchCanvas();
+        const { ctx } = makeFakeCtx();
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", onUnhandled);
+        try {
+            settingsStore.setPaperTheme("dark");
+            let rejectRender!: (err: Error) => void;
+            const pg = {
+                render: vi.fn((_params: unknown) => ({
+                    promise: new Promise<void>((_, rej) => {
+                        rejectRender = rej;
+                    }),
+                })),
+            };
+            patchPdfPage(pg);
+
+            const task = pg.render({
+                canvasContext: ctx,
+                viewport: { width: 800, height: 1000 },
+            }) as { promise: Promise<void> };
+            ctx.drawImage(
+                { width: 220, height: 110 } as HTMLCanvasElement,
+                0,
+                0,
+                220,
+                110,
+            );
+            expect(getLastCanvas()?.width).toBe(220);
+
+            const err = new Error("RenderingCancelledException");
+            const callerHandled = task.promise.catch(() => "caught");
+            rejectRender(err);
+            expect(await callerHandled).toBe("caught");
+            await new Promise((r) => setTimeout(r, 0));
+
+            expect(getLastCanvas()?.width).toBe(0);
+            expect(getLastCanvas()?.height).toBe(0);
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+            detachCanvasBlender(ctx);
+            settingsStore.setPaperTheme("none");
+        }
+    });
+
+    it("customDrawImage 在 dWidth/dHeight 为 0 时跳过 scratch，quadraticCurveTo 仅读取 1 次 getTransform()", () => {
+        const { getLastCanvas } = stubScratchCanvas();
+        const { ctx, getTransform, getImageData } = makeFakeCtx();
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+        });
+
+        const img = { width: 200, height: 100 } as HTMLCanvasElement;
+        ctx.drawImage(img, 0, 0, 0, 100);
+        ctx.drawImage(img, 0, 0, 200, 0);
+        expect(getLastCanvas()).toBeNull();
+        expect(getImageData).not.toHaveBeenCalled();
+
+        getTransform.mockClear();
+        ctx.quadraticCurveTo(10, 20, 30, 40);
+        expect(getTransform).toHaveBeenCalledTimes(1);
+
+        blender.detach();
+    });
+
+    it("细线 stroke/strokeRect (<2px) 保留 pixelCache，粗线/HiDPI >=2px 清空缓存", () => {
+        const { ctx, getImageData, setTransform } = makeFakeCtx({
+            lineWidth: 1,
+        });
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+        });
+
+        ctx.fillStyle = "#e0e0e0";
+        ctx.fillRect(0, 0, 400, 200);
+        ctx.fillStyle = "#000000";
+        ctx.fillText("a", 50, 50);
+        expect(getImageData).toHaveBeenCalledTimes(1);
+
+        // 细线 (1px @ 1×) 不清缓存
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.strokeRect(10, 10, 50, 50);
+        ctx.fillText("b", 51, 51);
+        expect(getImageData).toHaveBeenCalledTimes(1);
+
+        // 粗线 (2px @ 1×) 清空缓存
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillText("c", 51, 51);
+        expect(getImageData).toHaveBeenCalledTimes(2);
+
+        // 1px @ 2× HiDPI (有效设备线宽 2px) 清空缓存
+        ctx.lineWidth = 1;
+        setTransform({ a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 });
+        ctx.strokeRect(0, 0, 10, 10);
+        ctx.fillText("d", 25, 25);
+        expect(getImageData).toHaveBeenCalledTimes(3);
+
+        blender.detach();
+    });
+
+    it("fillText 无底色块跳过 save/restore，且 rectBBox/expandPathRect 仅调 1 次 getTransform()", () => {
+        const { ctx, getTransform } = makeFakeCtx();
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+        });
+
+        // 纯正文页（bgRects 为空）→ fillText 零 save/restore
+        ctx.fillText("hello", 10, 20);
+        expect(ctx.save).not.toHaveBeenCalled();
+        expect(ctx.restore).not.toHaveBeenCalled();
+
+        // rect() 调 expandPathRect → 只读 1 次 getTransform
+        getTransform.mockClear();
+        ctx.rect(10, 20, 100, 50);
+        expect(getTransform).toHaveBeenCalledTimes(1);
+
+        // 纯底色 fillRect 走 backgroundHex 快路径，不写入 bgRects
+        ctx.fillStyle = "#FFFFFF"; // 映射为 #17140f
+        getTransform.mockClear();
+        ctx.fillRect(0, 0, 1000, 1400);
+        expect(getTransform).toHaveBeenCalledTimes(1);
+        ctx.fillText("after-bg", 10, 20);
+        expect(ctx.save).not.toHaveBeenCalled();
+        expect(ctx.restore).not.toHaveBeenCalled();
+
+        blender.detach();
+    });
+});
+
+describe("Track 2A: pdfSession pageMarkedMap 剪枝与懒加载 downloadInfo", () => {
+    it("剪枝已脱离 DOM 的旧页（重挂不复活），且 getDownloadInfo 仅在 ensureDownloadInfo 时触发", async () => {
+        const getDownloadInfo = vi.fn().mockResolvedValue({ length: 4242 });
+        mockEventBusState.fakeDoc = {
+            numPages: 3,
+            annotationStorage: null,
+            getOutline: () => Promise.resolve(null),
+            getAttachments: () => Promise.resolve(null),
+            getMetadata: () => Promise.resolve({ info: { Title: "Test" } }),
+            getDownloadInfo,
+            getPage: () =>
+                Promise.resolve({
+                    getViewport: () => ({ width: 595, height: 842 }),
+                    render: () => undefined,
+                }),
+            saveDocument: () => Promise.resolve(new Uint8Array()),
+        };
+
+        const container = document.createElement("div");
+        const viewerEl = document.createElement("div");
+        document.body.appendChild(container);
+        container.appendChild(viewerEl);
+
+        const session = createPdfSession({
+            url: "/api/test.pdf",
+            container,
+            viewerEl,
+        });
+        await vi.waitFor(() => expect(session.loaded()).toBe(true));
+
+        // 打开 PDF 时绝不急切拉取 getDownloadInfo
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(getDownloadInfo).not.toHaveBeenCalled();
+        expect(session.meta().filesize).toBeUndefined();
+
+        // 按需获取并缓存
+        const size1 = await session.ensureDownloadInfo();
+        const size2 = await session.ensureDownloadInfo();
+        expect(size1).toBe(4242);
+        expect(size2).toBe(4242);
+        expect(session.meta().filesize).toBe(4242);
+        expect(getDownloadInfo).toHaveBeenCalledTimes(1);
+
+        // 构造第 1、2 页 markedContent
+        const mkPageDiv = (pageNum: number, seq: number) => {
+            const div = document.createElement("div");
+            const sp = document.createElement("span");
+            sp.className = "markedContent";
+            sp.id = `p${pageNum}_mc${MCID_BASE + seq}`;
+            div.appendChild(sp);
+            container.appendChild(div);
+            return { div, sp };
+        };
+        const p1 = mkPageDiv(1, 5);
+        const p2 = mkPageDiv(2, 6);
+
+        session.eventBus.dispatch("textlayerrendered", {
+            pageNumber: 1,
+            source: { div: p1.div },
+        });
+        session.eventBus.dispatch("textlayerrendered", {
+            pageNumber: 2,
+            source: { div: p2.div },
+        });
+        expect(session.seqEls(5)).toEqual([p1.sp]);
+        expect(session.seqEls(6)).toEqual([p2.sp]);
+
+        // 模拟 PDF.js 卸载第 1 页并触发 pagechanging → pageMarkedMap 必须真正删除第 1 页条目
+        p1.div.remove();
+        session.eventBus.dispatch("pagechanging", { pageNumber: 2 });
+        // 重新挂回 DOM 后若仍返回空，说明条目已被剪枝而非仅读取时过滤
+        container.appendChild(p1.div);
+        expect(session.seqEls(5)).toEqual([]);
+        expect(session.seqEls(6)).toEqual([p2.sp]);
+
+        // 模拟卸载第 2 页并触发第 3 页 textlayerrendered → 同样剪枝
+        p2.div.remove();
+        const p3 = mkPageDiv(3, 7);
+        session.eventBus.dispatch("textlayerrendered", {
+            pageNumber: 3,
+            source: { div: p3.div },
+        });
+        container.appendChild(p2.div);
+        expect(session.seqEls(6)).toEqual([]);
+        expect(session.seqEls(7)).toEqual([p3.sp]);
+
+        session.dispose();
+    });
+});
+
+describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 MutationObserver", () => {
+    it("挂载时扫描既有链接注解，后续按事件标注并在清理时解绑", () => {
+        const container = document.createElement("div");
+        const existingPage = document.createElement("div");
+        existingPage.innerHTML = `<section class="linkAnnotation"><a href="#cite.alpha">1</a></section>`;
+        container.appendChild(existingPage);
+        document.body.appendChild(container);
+
+        const bus = mockEventBusState.makeBus();
+        const destNames = new Set<string>();
+        let dispose!: () => void;
+        createRoot((d) => {
+            dispose = d;
+            usePdfCards({
+                session: () =>
+                    ({
+                        loaded: () => true,
+                        eventBus: bus,
+                        viewer: { container },
+                    }) as unknown as ReturnType<typeof createPdfSession>,
+                paneEl: () => container,
+                pdfDoc: () => null,
+                destIndex: {
+                    destNames,
+                    destSites: new Map(),
+                    destPos: new Map(),
+                    destPoint: new Map(),
+                    seqPageMap: new Map(),
+                    scanWindow: () => {},
+                    scanPage: async () => {},
+                    resolveDest: async () => null,
+                    ensureAllPages: async () => {},
+                    ensureAllDestPoints: async () => {},
+                    abort: () => {},
+                },
+                pageDiv: () => undefined,
+                citeIndex: () => undefined,
+                citeMeta: () => undefined,
+                destAtPoint: () => null,
+            });
+        });
+
+        // 挂载前已存在的链接被立即标注
+        expect(destNames.has("cite.alpha")).toBe(true);
+        expect(
+            existingPage.querySelector("a")?.hasAttribute("aria-label"),
+        ).toBe(true);
+
+        // 仅插入 textLayer span（不派发 annotationlayerrendered）不应触发任何扫描
+        const page2 = document.createElement("div");
+        page2.innerHTML = `<section class="linkAnnotation"><a href="#cite.beta">2</a></section>`;
+        container.appendChild(page2);
+        expect(destNames.has("cite.beta")).toBe(false);
+
+        // 派发 PDF.js 原生 annotationlayerrendered → 立即标注
+        bus.dispatch("annotationlayerrendered", {
+            pageNumber: 2,
+            source: { div: page2 },
+        });
+        expect(destNames.has("cite.beta")).toBe(true);
+        expect(page2.querySelector("a")?.hasAttribute("aria-label")).toBe(true);
+
+        // cleanup 注销事件监听
+        dispose();
+        const page3 = document.createElement("div");
+        page3.innerHTML = `<section class="linkAnnotation"><a href="#cite.gamma">3</a></section>`;
+        container.appendChild(page3);
+        bus.dispatch("annotationlayerrendered", {
+            pageNumber: 3,
+            source: { div: page3 },
+        });
+        expect(destNames.has("cite.gamma")).toBe(false);
+    });
+});
+
+describe("Track 2A: pdfDestIndex LRU(12) 与 needSeq 懒扫", () => {
+    it("pageObjCache 上限 12 且按 LRU 淘汰（命中页保活，最久未用页淘汰）", async () => {
+        const getPageCalls: number[] = [];
+        const doc = {
+            getPage: async (n: number) => {
+                getPageCalls.push(n);
+                return {
+                    view: [0, 0, 600, 800],
+                    getViewport: () => ({ width: 600, height: 800 }),
+                    getAnnotations: async () => [],
+                    getTextContent: async () => ({ items: [] }),
+                };
+            },
+            getDestination: async (name: string) => [
+                { num: Number(name), gen: 0 },
+                { name: "FitH" },
+                400,
+            ],
+            getPageIndex: async (ref: { num: number }) => ref.num - 1,
+        } as unknown as PdfDocLike;
+
+        const idx = createPdfDestIndex({
+            pdfDoc: () => doc,
+            numPages: () => 20,
+            currentPage: () => 1,
+        });
+
+        // 填满 1..12
+        for (let p = 1; p <= 12; p++) await idx.resolveDest(String(p));
+        expect(getPageCalls).toHaveLength(12);
+
+        // 命中第 1 页（经由 scanPage 走 getCachedPage）将其提升为 MRU
+        await idx.scanPage(1, { needSeq: false });
+        expect(getPageCalls).toHaveLength(12);
+
+        // 载入第 13 页 → 淘汰最久未用的第 2 页（第 1 页保留）
+        await idx.resolveDest("13");
+        expect(getPageCalls).toHaveLength(13);
+
+        // 访问第 1 页仍命中缓存；访问第 2 页重新调用 doc.getPage(2)
+        await idx.scanPage(1, { needSeq: true });
+        expect(getPageCalls).toHaveLength(13);
+
+        await idx.scanPage(2, { needSeq: false });
+        expect(getPageCalls).toHaveLength(14);
+        expect(getPageCalls.at(-1)).toBe(2);
+    });
+
+    it("ensureAllPages({ needSeq: false }) 跳过 getTextContent，后续 needSeq: true 补扫 seq 且不重复写 destSites", async () => {
+        const annotCalls = new Map<number, number>();
+        const textCalls = new Map<number, number>();
+        const id = `p0_mc${MCID_BASE + 9}`;
+        const doc = {
+            getPage: async (n: number) => ({
+                view: [0, 0, 600, 800],
+                getViewport: () => ({ width: 600, height: 800 }),
+                getAnnotations: async () => {
+                    annotCalls.set(n, (annotCalls.get(n) ?? 0) + 1);
+                    return [{ dest: "cite.x", rect: [10, 700, 40, 720] }];
+                },
+                getTextContent: async () => {
+                    textCalls.set(n, (textCalls.get(n) ?? 0) + 1);
+                    return {
+                        items:
+                            n === 2
+                                ? [
+                                      {
+                                          type: "beginMarkedContentProps",
+                                          tag: "TLXC",
+                                          id,
+                                      },
+                                      { type: "endMarkedContent" },
+                                  ]
+                                : [],
+                    };
+                },
+            }),
+            getDestination: async () => null,
+            getPageIndex: async () => 0,
+        } as unknown as PdfDocLike;
+
+        const idx = createPdfDestIndex({
+            pdfDoc: () => doc,
+            numPages: () => 2,
+            currentPage: () => 1,
+        });
+
+        await idx.ensureAllPages({ needSeq: false });
+        expect(idx.destSites.get("cite.x")?.length).toBe(2);
+        expect(textCalls.size).toBe(0);
+        expect(idx.seqPageMap.get(9)).toBeUndefined();
+
+        await idx.ensureAllPages({ needSeq: true });
+        expect(textCalls.get(1)).toBe(1);
+        expect(textCalls.get(2)).toBe(1);
+        expect(idx.seqPageMap.get(9)?.page).toBe(2);
+        // 绝不重复拉取 annotations 或重复写入 destSites
+        expect(annotCalls.get(1)).toBe(1);
+        expect(annotCalls.get(2)).toBe(1);
+        expect(idx.destSites.get("cite.x")?.length).toBe(2);
+    });
+});

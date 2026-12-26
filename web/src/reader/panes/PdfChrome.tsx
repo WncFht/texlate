@@ -20,6 +20,7 @@ import type {
     PdfSession,
 } from "../pdf/pdfSession";
 import { parenText, t } from "../../i18n";
+import Icon from "../../components/Icon";
 import { fmtBytes } from "../../taskFiles";
 import {
     FIND_STATE,
@@ -115,7 +116,7 @@ function ThumbTile(props: {
             try {
                 renderTask?.cancel();
             } catch {
-                /* ignore */
+                /* 取消渲染异常可忽略 */
             }
         });
     });
@@ -209,22 +210,6 @@ function OutlineItem(props: { item: PdfOutlineNode; session: PdfSession }) {
 
 // ================================================================ 侧栏 Rail + Drawer
 
-const RI = (props: { children: JSX.Element }) => (
-    <svg
-        viewBox="0 0 24 24"
-        width="15"
-        height="15"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-    >
-        {props.children}
-    </svg>
-);
-
 export function PdfSidebar(props: {
     session(): PdfSession | null;
     onOpenFind(): void;
@@ -257,6 +242,20 @@ export function PdfSidebar(props: {
             );
     const hasAnnot = () => props.session()?.hasAnnot() ?? false;
 
+    // 存在未下载的高亮批注时拦截离开页面，避免会话内批注意外丢失
+    createEffect(() => {
+        if (!hasAnnot()) return;
+        const onBeforeUnload = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = t.pane.annotLeaveConfirm;
+            return e.returnValue;
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        onCleanup(() =>
+            window.removeEventListener("beforeunload", onBeforeUnload),
+        );
+    });
+
     const annotFile = () => {
         if (props.annotName) return props.annotName;
         const base = (props.session()?.meta().filename ?? "document").replace(
@@ -280,37 +279,17 @@ export function PdfSidebar(props: {
     const TABS: { key: SideTab; icon: JSX.Element; label: string }[] = [
         {
             key: "thumbs",
-            icon: (
-                <RI>
-                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="14" width="7" height="7" rx="1" />
-                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                </RI>
-            ),
+            icon: <Icon name="grid" size={15} />,
             label: t.pane.thumbs,
         },
         {
             key: "outline",
-            icon: (
-                <RI>
-                    <line x1="8" y1="6" x2="21" y2="6" />
-                    <line x1="8" y1="12" x2="21" y2="12" />
-                    <line x1="8" y1="18" x2="21" y2="18" />
-                    <line x1="3" y1="6" x2="3.01" y2="6" />
-                    <line x1="3" y1="12" x2="3.01" y2="12" />
-                    <line x1="3" y1="18" x2="3.01" y2="18" />
-                </RI>
-            ),
+            icon: <Icon name="list" size={15} />,
             label: t.pane.outline,
         },
         {
             key: "attach",
-            icon: (
-                <RI>
-                    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                </RI>
-            ),
+            icon: <Icon name="paperclip" size={15} />,
             label: t.pane.attach,
         },
     ];
@@ -342,10 +321,7 @@ export function PdfSidebar(props: {
                     aria-label={t.pane.find}
                     onClick={() => props.onOpenFind()}
                 >
-                    <RI>
-                        <circle cx="11" cy="11" r="8" />
-                        <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                    </RI>
+                    <Icon name="search" size={15} />
                 </button>
                 <button
                     type="button"
@@ -354,7 +330,7 @@ export function PdfSidebar(props: {
                     aria-label={t.pane.info}
                     onClick={() => props.onToggleInfo()}
                 >
-                    ⓘ
+                    <Icon name="info" size={15} />
                 </button>
                 <button
                     type="button"
@@ -365,19 +341,25 @@ export function PdfSidebar(props: {
                     aria-pressed={annotOn()}
                     onClick={toggleAnnot}
                 >
-                    ✎
+                    <Icon name="edit" size={15} />
                 </button>
                 <button
                     type="button"
                     class="rail-btn"
+                    classList={{ "has-annot": hasAnnot() }}
                     disabled={!hasAnnot() || saving()}
                     title={
-                        hasAnnot() ? t.pane.annotSave : t.pane.annotSaveEmpty
+                        hasAnnot()
+                            ? t.pane.annotUnsaved
+                            : t.pane.annotSaveEmpty
                     }
                     aria-label={t.pane.annotSave}
                     onClick={() => void saveAnnot()}
                 >
-                    ⬇
+                    <Icon name="download" size={15} />
+                    <Show when={hasAnnot()}>
+                        <span class="rail-dot" aria-hidden="true" />
+                    </Show>
                 </button>
             </nav>
             <Show when={tab()}>
@@ -604,7 +586,7 @@ export function FindBar(props: {
                         disabled={!query()}
                         onClick={() => emit("again", true)}
                     >
-                        ↑
+                        <Icon name="arrowUp" size={14} />
                     </button>
                     <button
                         type="button"
@@ -614,7 +596,7 @@ export function FindBar(props: {
                         disabled={!query()}
                         onClick={() => emit("again")}
                     >
-                        ↓
+                        <Icon name="arrowDown" size={14} />
                     </button>
                     <span class="fb-count" aria-live="polite">
                         {findCountText(
@@ -630,7 +612,7 @@ export function FindBar(props: {
                         aria-label={t.pane.findClose}
                         onClick={close}
                     >
-                        ✕
+                        <Icon name="close" size={14} />
                     </button>
                 </div>
                 <div class="fb-opts">
@@ -748,7 +730,7 @@ export function DocInfo(props: {
                     aria-label={t.pane.close}
                     onClick={() => props.onClose()}
                 >
-                    ✕
+                    <Icon name="close" size={14} />
                 </button>
             </div>
             <dl class="docinfo-grid">

@@ -307,6 +307,17 @@ export function attachReaderKeys(
             case "]":
                 done("page:+1");
                 return;
+            case "+":
+            case "=":
+                done("zoom:+");
+                return;
+            case "-":
+            case "_":
+                done("zoom:-");
+                return;
+            case "0":
+                done("zoom:reset");
+                return;
             case "?":
                 done("ui:help");
                 return;

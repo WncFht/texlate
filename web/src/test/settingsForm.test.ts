@@ -152,8 +152,61 @@ describe("Settings 表单提交", () => {
             'button[type="submit"]',
         )!;
         expect(submitBtn.disabled).toBe(true);
-        // 本地外观控件保持可编辑
-        const themeSel = form.querySelector<HTMLSelectElement>("select")!;
+        // 本地外观控件位于独立 .settings-local 分区且保持可编辑
+        const themeSel = document.body.querySelector<HTMLSelectElement>(
+            ".settings-local select",
+        )!;
         expect(themeSel.disabled).toBe(false);
+        expect(form.querySelector("select")).toBeNull();
+    });
+
+    it("脏态提示：修改后端策略字段后显示未保存提示，恢复原值即消", async () => {
+        const { form, num } = mount();
+        await flush();
+        expect(form.querySelector(".settings-dirty")).toBeNull();
+
+        type(num, "8");
+        await flush();
+        expect(form.querySelector(".settings-dirty")?.textContent).toBeTruthy();
+
+        type(num, "3");
+        await flush();
+        expect(form.querySelector(".settings-dirty")).toBeNull();
+    });
+
+    it("保存后回填规范化快照并清除脏态提示；refresh 未完成前不闪脏态", async () => {
+        let resolveRefresh!: (v: Record<string, unknown>) => void;
+        mocks.getSettings.mockImplementationOnce(
+            () => new Promise((r) => (resolveRefresh = r)),
+        );
+        mocks.putSettings.mockResolvedValue({
+            target_lang: "zh-CN",
+            concurrency: 16,
+            engine: "auto",
+            context_guidance: true,
+        });
+        const { form, num } = mount();
+        // refresh 尚未结案时即便 store 内已有旧快照也不能误闪 .settings-dirty
+        await vi.waitFor(() => expect(resolveRefresh).toBeTypeOf("function"));
+        expect(form.querySelector(".settings-dirty")).toBeNull();
+
+        resolveRefresh({
+            target_lang: "zh-CN",
+            concurrency: 3,
+            engine: "auto",
+            context_guidance: true,
+        });
+        await flush();
+        expect(form.querySelector(".settings-dirty")).toBeNull();
+
+        type(num, "99");
+        await flush();
+        expect(form.querySelector(".settings-dirty")).not.toBeNull();
+
+        submit(form);
+        await vi.waitFor(() => expect(mocks.putSettings).toHaveBeenCalled());
+        await flush();
+        expect(num.value).toBe("16");
+        expect(form.querySelector(".settings-dirty")).toBeNull();
     });
 });

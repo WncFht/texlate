@@ -37,7 +37,10 @@ vi.mock("../stores/tasks", () => ({
 }));
 
 import type { TaskSnapshot } from "../api/client";
-import { t } from "../i18n";
+import { resetTaskListUiState } from "../components/TaskList";
+import { settingsStore } from "../stores/settings";
+import { toast } from "../stores/toastStore";
+import { colonJoin, t } from "../i18n";
 import { flush, snap } from "./_taskkit";
 import { renderList as mountList } from "./_taskdom";
 import "./helpers";
@@ -60,6 +63,8 @@ const seed: TaskSnapshot[] = [
 ];
 
 beforeEach(() => {
+    resetTaskListUiState();
+    toast.clear();
     root = document.createElement("div");
     document.body.appendChild(root);
     mocks.cancel.mockReset().mockResolvedValue({ task_id: "x" });
@@ -76,7 +81,9 @@ beforeEach(() => {
 afterEach(() => {
     dispose?.();
     dispose = undefined;
-    root.remove();
+    root?.remove();
+    toast.clear();
+    resetTaskListUiState();
     vi.restoreAllMocks();
 });
 
@@ -135,6 +142,46 @@ describe("U5：搜索 + 筛选 + 活动置顶", () => {
         expect(root.querySelector(".task-empty")?.textContent).toContain(
             t.home.searchEmpty,
         );
+    });
+
+    it("模块级筛选/搜索/滚动位跨卸载保留，resetTaskListUiState 可复位", async () => {
+        const scroller = document.createElement("main");
+        scroller.className = "page";
+        root.appendChild(scroller);
+        dispose = mountList(seed, scroller);
+
+        const chip = [...scroller.querySelectorAll(".task-chip")].find((b) =>
+            b.textContent?.startsWith(t.home.fDone),
+        )!;
+        click(chip);
+        const inp = scroller.querySelector(".task-search") as HTMLInputElement;
+        inp.value = "epsilon";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        scroller.scrollTop = 180;
+        scroller.dispatchEvent(new Event("scroll"));
+        await flush();
+
+        expect(titles()).toEqual(["done epsilon"]);
+        dispose();
+
+        // 重挂新实例：筛选、搜索与 scrollTop 均保留
+        dispose = mountList(seed, scroller);
+        await flush();
+        expect(
+            (scroller.querySelector(".task-search") as HTMLInputElement).value,
+        ).toBe("epsilon");
+        expect(titles()).toEqual(["done epsilon"]);
+        expect(scroller.scrollTop).toBe(180);
+
+        // 显式复位后清空
+        dispose();
+        resetTaskListUiState();
+        dispose = mountList(seed, scroller);
+        await flush();
+        expect(
+            (scroller.querySelector(".task-search") as HTMLInputElement).value,
+        ).toBe("");
+        expect(rows()).toHaveLength(5);
     });
 });
 
@@ -218,14 +265,42 @@ describe("U8：行内快捷臂", () => {
         expect(mocks.retry).toHaveBeenCalledWith("a3", { options: {} });
     });
 
-    it("needs_auth 行给 ⚙ 设置链接而非 ↻", () => {
+    it("needs_auth 行在本地跳 #/settings，在 serverMode 跳 #/reader/:id", async () => {
+        renderList();
+        const row = () =>
+            [...root.querySelectorAll(".task-wrap")].find((w) =>
+                w.textContent?.includes("auth delta"),
+            )!;
+        const link = () => row().querySelector("a.task-act") as HTMLAnchorElement;
+        expect(link().getAttribute("href")).toBe("#/settings");
+        expect(row().querySelector("button.task-act")).toBeNull();
+
+        dispose?.();
+        vi.spyOn(settingsStore, "serverMode").mockReturnValue(true);
+        renderList();
+        await flush();
+        expect(link().getAttribute("href")).toBe("#/reader/a4");
+    });
+
+    it("删除失败时全局 toast 报错并包含任务标题", async () => {
+        mocks.remove.mockRejectedValueOnce(new Error("boom"));
         renderList();
         const row = [...root.querySelectorAll(".task-wrap")].find((w) =>
-            w.textContent?.includes("auth delta"),
+            w.textContent?.includes("done beta"),
         )!;
-        const link = row.querySelector("a.task-act") as HTMLAnchorElement;
-        expect(link.getAttribute("href")).toBe("#/settings");
-        expect(row.querySelector("button.task-act")).toBeNull();
+        click(row.querySelector(".task-del") as HTMLButtonElement);
+        await flush();
+        click(
+            document.body.querySelector(
+                "dialog.tx-dialog .tx-confirm-foot .btn-primary",
+            )!,
+        );
+        await flush();
+        expect(toast.toasts()).toHaveLength(1);
+        expect(toast.toasts()[0]?.kind).toBe("err");
+        expect(toast.toasts()[0]?.text).toBe(
+            colonJoin(t.home.delFailed, "done beta"),
+        );
     });
 
     it("done 行无快捷臂（只有下载/删除）", () => {
@@ -266,7 +341,8 @@ describe("U5：清理菜单 + 删除确认框", () => {
         expect(mocks.slimTasks).toHaveBeenCalledTimes(1);
         expect(mocks.slimTasks.mock.calls[0]?.[0]?.dry).toBeFalsy();
         expect(mocks.remove).not.toHaveBeenCalled();
-        expect(root.querySelector(".task-note")?.textContent).toBe(
+        expect(toast.toasts().at(-1)?.kind).toBe("ok");
+        expect(toast.toasts().at(-1)?.text).toBe(
             t.home.slimFreed.replace("{size}", "1.4 MB"),
         );
     });
@@ -278,9 +354,8 @@ describe("U5：清理菜单 + 删除确认框", () => {
         mocks.slimTasks.mockResolvedValue({ slimmed: 0, freed_bytes: 0 });
         click(root.querySelector(".maint-slim") as HTMLElement);
         await flush();
-        expect(root.querySelector(".task-note")?.textContent).toBe(
-            t.home.slimNone,
-        );
+        expect(toast.toasts().at(-1)?.kind).toBe("ok");
+        expect(toast.toasts().at(-1)?.text).toBe(t.home.slimNone);
     });
 
     it("「删除已结束」出确认框，确认后删全部终态行", async () => {
@@ -300,7 +375,8 @@ describe("U5：清理菜单 + 删除确认框", () => {
             "a5",
         ]);
         expect(document.body.querySelector(".purge-box")).toBeNull();
-        expect(root.querySelector(".task-note")?.textContent).toBe(
+        expect(toast.toasts().at(-1)?.kind).toBe("ok");
+        expect(toast.toasts().at(-1)?.text).toBe(
             t.home.purgeDone.replace("{n}", "4"),
         );
     });

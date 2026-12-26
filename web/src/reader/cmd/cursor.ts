@@ -8,6 +8,8 @@
 
 import { splitSentences, type SaSide } from "../align/sentSeg";
 import { other, type DocId } from "../logic/alignment";
+import { toast } from "../../stores/toastStore";
+import { fmt, t } from "../../i18n";
 
 export type SegSide = SaSide;
 
@@ -195,6 +197,8 @@ export interface CursorDeps {
     /** 捕获期挂点与浮层让路判定（缺省自动挂 document bubble） */
     capture?: boolean;
     suppressed?(): boolean;
+    /** 视觉反馈回调（未传时仅走 aria-live say） */
+    onNotify?(kind: "info" | "ok" | "err", msg: string): void;
 }
 
 export interface CursorState {
@@ -365,6 +369,7 @@ export function makeCursor(deps: CursorDeps): Cursor {
         const oi = otherSents.findIndex((s) => s.sid === m.sid);
         if (oi < 0) {
             say("no aligned sentence");
+            deps.onNotify?.("info", t.reader.cursorNoAligned);
             return;
         }
         const hit = otherSents[oi]!;
@@ -381,6 +386,10 @@ export function makeCursor(deps: CursorDeps): Cursor {
                 hit.marker.closest(".pane")?.getAttribute("data-side") ?? null,
         };
         say(`translation: ${alt.slice(0, 80)}`);
+        deps.onNotify?.(
+            "info",
+            alt.length > 140 ? `${alt.slice(0, 140)}…` : alt,
+        );
         hooks?.act?.("translate", { sid: m.sid, len: alt.length });
     };
 
@@ -396,6 +405,14 @@ export function makeCursor(deps: CursorDeps): Cursor {
             ok = false;
         }
         say(`copied ${p.side}: ${p.text.slice(0, 60)}`);
+        if (ok) {
+            deps.onNotify?.(
+                "ok",
+                fmt(t.reader.copyLatex.copiedChars, { n: p.text.length }),
+            );
+        } else {
+            deps.onNotify?.("err", t.reader.copyLatex.failed);
+        }
         hooks?.act?.("copy", { side: p.side, len: p.text.length, ok });
     };
 
@@ -545,6 +562,10 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
             variant: "roving",
             capture: true,
             suppressed: deps.suppressed,
+            onNotify: (kind, msg) =>
+                kind === "err"
+                    ? toast.err(msg)
+                    : toast.ok(msg, kind === "info" ? { key: "cursor-peek" } : undefined),
         });
     };
 

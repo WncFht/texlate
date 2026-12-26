@@ -23,7 +23,7 @@
     padding: 8px 0;
     background: var(--panel);
     border-inline-end: 1px solid var(--line);
-    z-index: 6;
+    z-index: var(--z-sticky);
 }
 
 .rail-btn {
@@ -67,6 +67,17 @@
 
 .pane-side[hidden] {
     display: none;
+}
+
+/* 窄屏下侧栏改为贴 rail 外侧浮出的抽屉，层级低于 findbar/docinfo 与各类弹层 */
+@media (max-width: 960px) {
+    .pane-side {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 34px;
+        z-index: calc(var(--z-menu) - 1);
+        box-shadow: var(--shadow-pop);
+    }
 }
 
 .side-fill {
@@ -230,14 +241,14 @@
     position: absolute;
     top: 10px;
     right: 12px;
-    z-index: 8;
+    z-index: var(--z-menu);
     display: flex;
     flex-direction: column;
     gap: 5px;
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
     padding: 7px 9px;
     font-size: 13px;
 }
@@ -322,14 +333,14 @@
     position: absolute;
     top: 10px;
     right: 12px;
-    z-index: 9;
+    z-index: calc(var(--z-menu) + 1);
     width: min(330px, calc(100% - 30px));
     max-height: calc(100% - 44px);
     overflow: auto;
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
     padding: 12px 14px;
     font-size: 13px;
 }
@@ -383,6 +394,135 @@
     outline-offset: -2px;
 }
 
+/* ---------- 共享学术正文排版（零权重 :where，不覆盖 LaTeXML .ltx_*） ---------- */
+
+:where(.pane-html-body, .guide-body) {
+    --prose-link: var(--cinnabar);
+    --prose-line: var(--line);
+    --prose-line-strong: var(--line-strong);
+    --prose-muted: var(--ink-2);
+    --prose-code-bg: var(--paper-2);
+    --prose-media-bg: var(--panel);
+}
+
+:where(.pane-html .pane-html-body) {
+    --prose-link: var(--page-danger);
+    --prose-line: var(--page-line);
+    --prose-line-strong: var(--page-line);
+    --prose-muted: var(--page-fg-2);
+    --prose-code-bg: var(--page-chip);
+    --prose-media-bg: var(--page-bg-color);
+}
+
+:where(.pane-html-body, .guide-body) h1 {
+    margin: 26px 0 10px;
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+:where(.pane-html-body, .guide-body) h2 {
+    margin: 28px 0 10px;
+    padding-top: 10px;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.4;
+    border-top: 1px solid var(--prose-line);
+    scroll-margin-top: 12px;
+}
+
+:where(.pane-html-body, .guide-body) h3 {
+    margin: 18px 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+:where(.pane-html-body, .guide-body) h4,
+:where(.pane-html-body, .guide-body) h5,
+:where(.pane-html-body, .guide-body) h6 {
+    margin: 14px 0 6px;
+    font-size: 14.5px;
+    font-weight: 600;
+}
+
+:where(.pane-html-body, .guide-body) a {
+    color: var(--prose-link);
+}
+
+:where(.pane-html-body, .guide-body) img {
+    display: block;
+    margin: 14px auto;
+    max-width: 100%;
+    max-height: 64vh;
+    object-fit: contain;
+    border: 1px solid var(--prose-line);
+    border-radius: 6px;
+    background: var(--prose-media-bg);
+}
+
+:where(.pane-html-body, .guide-body) ul,
+:where(.pane-html-body, .guide-body) ol {
+    margin: 10px 0;
+    padding-left: 24px;
+}
+
+:where(.pane-html-body, .guide-body) li + li {
+    margin-top: 4px;
+}
+
+:where(.pane-html-body, .guide-body) blockquote {
+    margin: 12px 0;
+    padding: 2px 14px;
+    border-inline-start: 3px solid var(--prose-line-strong);
+    color: var(--prose-muted);
+}
+
+:where(.pane-html-body, .guide-body) table {
+    margin: 14px 0;
+    border-collapse: collapse;
+    font-size: 13px;
+    max-width: 100%;
+}
+
+:where(.pane-html-body, .guide-body) th,
+:where(.pane-html-body, .guide-body) td {
+    padding: 6px 10px;
+    border: 1px solid var(--prose-line-strong);
+    text-align: left;
+}
+
+:where(.pane-html-body, .guide-body) th {
+    background: var(--prose-code-bg);
+    font-weight: 600;
+}
+
+:where(.pane-html-body, .guide-body) pre {
+    margin: 12px 0;
+    padding: 10px 14px;
+    background: var(--prose-code-bg);
+    border: 1px solid var(--prose-line);
+    border-radius: 6px;
+    overflow: auto;
+    font-size: 13px;
+}
+
+:where(.pane-html-body, .guide-body) code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+}
+
+:where(.pane-html-body, .guide-body) :not(pre) > code {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--prose-code-bg);
+}
+
+:where(.pane-html-body, .guide-body) hr {
+    margin: 22px 0;
+    border: 0;
+    border-top: 1px solid var(--prose-line);
+}
+
 .pane-html-body {
     max-width: 720px;
     margin: 0 auto;
@@ -401,6 +541,10 @@
     contain-intrinsic-size: auto 300px;
 }
 
+.pane-html .pane-html-body .chunk {
+    border-bottom-color: var(--page-line);
+}
+
 .pane-html-body .chunk:last-child {
     border-bottom: 0;
 }
@@ -416,6 +560,11 @@
     background: color-mix(in srgb, var(--cinnabar) 8%, transparent);
     padding: 0 3px;
     border-radius: 3px;
+}
+
+.pane-html .pane-html-body .katex-error {
+    color: var(--page-danger);
+    background: color-mix(in srgb, var(--page-danger) 8%, transparent);
 }
 
 .chunk-empty {
@@ -453,6 +602,12 @@
     vertical-align: baseline;
 }
 
+/* 文档面内的占位符与重译钮跟随纸面 token，避免暗 chrome 下白纸出现深色块 */
+.pane-html .ph-tok {
+    color: var(--page-fg-3);
+    background: var(--page-chip);
+}
+
 /* 单段重译钮：贴段右上角，hover 才现（焦点同现——键盘可达） */
 .chunk-retx {
     position: absolute;
@@ -474,6 +629,12 @@
         border-color 0.12s ease;
 }
 
+.pane-html .chunk-retx {
+    color: var(--page-fg-3);
+    background: var(--page-bg-color);
+    border-color: var(--page-line);
+}
+
 .chunk:hover .chunk-retx,
 .chunk-retx:focus-visible,
 .chunk-retx:disabled {
@@ -485,6 +646,11 @@
     border-color: var(--cinnabar);
 }
 
+.pane-html .chunk-retx:hover:not(:disabled) {
+    color: var(--page-danger);
+    border-color: var(--page-danger);
+}
+
 .chunk-retx:disabled {
     cursor: default;
     color: var(--ochre-deep);
@@ -494,7 +660,7 @@
 .pane-toast {
     position: sticky;
     bottom: 14px;
-    z-index: 6;
+    z-index: var(--z-sticky);
     width: fit-content;
     max-width: 80%;
     margin: 0 auto;

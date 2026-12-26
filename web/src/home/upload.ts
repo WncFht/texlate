@@ -1,7 +1,7 @@
 // upload —— Home 上传编排：客户端预检（80MB 上限 + 扩展名白名单，早于
 // XHR 失败给出本地错）→ 单件/批量顺序提交（.share.zip 是社区缓存包走
 // share/import 自描述包，其余 api.upload）→ XHR 进度回调喂 upPct。
-// 401/auth_required 走 setAuthErr 富错误面；批量仅在至少 1 件成功时才清临时 key。
+// 401/auth_required 走 setAuthErr 富错误面；批量仅在全部成功时才清临时 key。
 
 import { createSignal } from "solid-js";
 import {
@@ -11,7 +11,8 @@ import {
     type TranslateResponse,
     type UploadProgress,
 } from "../api/client";
-import { colonJoin, listJoin, t } from "../i18n";
+import { colonJoin, fmt, listJoin, t } from "../i18n";
+import { toast } from "../stores/toastStore";
 import type { HomeOptions, UploadFields } from "./options";
 
 export const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
@@ -54,6 +55,7 @@ export function createHomeUpload(deps: {
 }) {
     const [uploading, setUploading] = createSignal(false);
     const [upPct, setUpPct] = createSignal(-1);
+    const [batchLabel, setBatchLabel] = createSignal("");
 
     const onUpProgress: UploadProgress = (loaded, total) =>
         setUpPct(Math.min(100, Math.round((loaded / total) * 100)));
@@ -97,6 +99,7 @@ export function createHomeUpload(deps: {
 
     const upload = async (file: File) => {
         if (deps.busy()) return;
+        setBatchLabel("");
         const r = await runOne(file, deps.options.uploadFields());
         if (!deps.alive()) return;
         if ("authErr" in r) {
@@ -119,27 +122,47 @@ export function createHomeUpload(deps: {
         }
         const errs: string[] = [];
         let authErr: string | null = null;
-        let anyOk = false;
+        let okCount = 0;
         const snap = deps.options.uploadFields();
-        for (const f of files) {
-            const r = await runOne(f, snap);
-            if ("res" in r) {
-                anyOk = true;
-            } else if ("authErr" in r) {
-                authErr = r.authErr;
-                errs.push(colonJoin(f.name, r.authErr));
-            } else {
-                errs.push(r.err);
+        try {
+            for (let i = 0; i < files.length; i++) {
+                const f = files[i];
+                setBatchLabel(`${i + 1}/${files.length} · ${f.name}`);
+                const r = await runOne(f, snap);
+                if ("res" in r) {
+                    okCount++;
+                } else if ("authErr" in r) {
+                    authErr = r.authErr;
+                    errs.push(colonJoin(f.name, r.authErr));
+                } else {
+                    errs.push(r.err);
+                }
+                if (!deps.alive()) return;
             }
-            if (!deps.alive()) return;
+        } finally {
+            setBatchLabel("");
         }
-        if (anyOk) deps.options.clearKey();
+        // 仅在全部成功时清空临时 Key——部分失败保留以便用户补传
+        if (okCount === files.length) {
+            deps.options.clearKey();
+            toast.ok(fmt(t.home.uploadBatchOk, { n: okCount }));
+        } else if (okCount > 0 && errs.length > 0) {
+            toast.err(
+                fmt(t.home.uploadBatchPartial, {
+                    ok: okCount,
+                    fail: errs.length,
+                    total: files.length,
+                }),
+            );
+        } else if (errs.length > 0) {
+            toast.err(fmt(t.home.uploadBatchFail, { n: errs.length }));
+        }
         if (authErr) deps.setAuthErr?.(authErr);
         else if (errs.length) deps.setError(listJoin(errs, "semi"));
         deps.onBatchDone();
     };
 
-    return { uploading, upPct, upload, uploadBatch };
+    return { uploading, upPct, batchLabel, upload, uploadBatch };
 }
 
 export type HomeUpload = ReturnType<typeof createHomeUpload>;

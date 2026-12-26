@@ -39,20 +39,22 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
         const theme = untrack(currentPdfTheme);
         const ctx =
             params?.canvasContext ?? params?.canvas?.getContext?.("2d") ?? null;
+        let b: Blender | undefined;
+        let tok: number | undefined;
         if (ctx) {
             if (
                 theme &&
                 !(ctx as CanvasRenderingContext2D & { skipBlender?: boolean })
                     .skipBlender
             ) {
-                let b = blenders.get(ctx);
+                b = blenders.get(ctx);
                 if (!b) {
                     b = new Blender(ctx, theme);
                     blenders.set(ctx, b);
                 } else {
                     b.setTheme(theme);
                 }
-                b.resetRender();
+                tok = b.resetRender();
                 const vp = params.viewport;
                 b.pageWidth = vp?.width ?? ctx.canvas.width;
                 b.pageHeight = vp?.height ?? ctx.canvas.height;
@@ -61,7 +63,14 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                 detachCanvasBlender(ctx);
             }
         }
-        return orig(params);
+        const task = orig(params) as { promise?: Promise<unknown> } | undefined;
+        if (b && tok !== undefined) {
+            const blender = b;
+            const renderTok = tok;
+            const cleanup = () => blender.releaseScratchIf(renderTok);
+            task?.promise?.then?.(cleanup, cleanup);
+        }
+        return task;
     };
 }
 

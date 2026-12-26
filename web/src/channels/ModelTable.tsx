@@ -193,6 +193,7 @@ export default function ModelTable(props: {
                         <th class="ch-cb">
                             <input
                                 type="checkbox"
+                                aria-label={ep().colSelectAll}
                                 checked={selAllChecked()}
                                 onChange={(e) =>
                                     toggleSelAll(e.currentTarget.checked)
@@ -204,6 +205,7 @@ export default function ModelTable(props: {
                             {ep().colName}
                             <input
                                 class="ch-th-search"
+                                aria-label={ep().searchPh}
                                 placeholder={ep().searchPh}
                                 value={filter()}
                                 onInput={(e) => setFilter(e.currentTarget.value)}
@@ -234,6 +236,9 @@ export default function ModelTable(props: {
                                     <td class="ch-cb">
                                         <input
                                             type="checkbox"
+                                            aria-label={fmt(ep().colSelectRow, {
+                                                n: i + 1,
+                                            })}
                                             checked={sel().has(i)}
                                             onChange={(e) =>
                                                 toggleSel(
@@ -247,6 +252,7 @@ export default function ModelTable(props: {
                                     <td>
                                         <input
                                             class="ch-cell-in"
+                                            aria-label={ep().colName}
                                             value={props.models[i].model}
                                             onInput={(e) =>
                                                 setModel(i, {
@@ -258,6 +264,7 @@ export default function ModelTable(props: {
                                     <td>
                                         <input
                                             class="ch-cell-in"
+                                            aria-label={ep().colRedirect}
                                             placeholder={ep().redirectPh}
                                             value={
                                                 props.models[i]
@@ -274,6 +281,7 @@ export default function ModelTable(props: {
                                     <td>
                                         <select
                                             class="ch-cell-in"
+                                            aria-label={ep().colEffort}
                                             title={ep().colEffortTip}
                                             value={
                                                 props.models[i]
@@ -303,6 +311,7 @@ export default function ModelTable(props: {
                                             min={1}
                                             max={MAX_CONC}
                                             class="ch-cell-in"
+                                            aria-label={ep().colConc}
                                             placeholder="∞"
                                             value={
                                                 props.models[i]
@@ -320,6 +329,7 @@ export default function ModelTable(props: {
                                     <td class="ch-on">
                                         <input
                                             type="checkbox"
+                                            aria-label={ep().colEnabled}
                                             checked={props.models[i].enabled}
                                             onChange={(e) =>
                                                 setModel(i, {
@@ -380,6 +390,11 @@ export default function ModelTable(props: {
                                         <button
                                             type="button"
                                             class="ch-op"
+                                            aria-label={
+                                                filterActive()
+                                                    ? ep().rowReorderDisabled
+                                                    : ep().rowMoveUp
+                                            }
                                             title={
                                                 filterActive()
                                                     ? ep().rowReorderDisabled
@@ -393,6 +408,11 @@ export default function ModelTable(props: {
                                         <button
                                             type="button"
                                             class="ch-op"
+                                            aria-label={
+                                                filterActive()
+                                                    ? ep().rowReorderDisabled
+                                                    : ep().rowMoveDown
+                                            }
                                             title={
                                                 filterActive()
                                                     ? ep().rowReorderDisabled
@@ -409,6 +429,7 @@ export default function ModelTable(props: {
                                         <button
                                             type="button"
                                             class="ch-op"
+                                            aria-label={ep().rowDel}
                                             title={ep().rowDel}
                                             onClick={() =>
                                                 removeModels(new Set([i]))

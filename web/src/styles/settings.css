@@ -3,7 +3,7 @@
 .settings {
     flex: 1;
     overflow: auto;
-    padding: 36px max(24px, calc((100% - 560px) / 2));
+    padding: 36px max(24px, calc((100% - 680px) / 2));
 }
 
 .settings h1 {
@@ -12,13 +12,24 @@
     margin: 0 0 22px;
 }
 
-.settings-form {
+.settings > h2 {
+    font-family: var(--font-serif);
+    font-size: 17px;
+    font-weight: 600;
+    margin: 30px 0 14px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+}
+
+.settings-form,
+.settings-local {
     display: flex;
     flex-direction: column;
     gap: 16px;
 }
 
 .settings-form label,
+.settings-local label,
 .settings-field {
     display: flex;
     flex-direction: column;
@@ -33,7 +44,12 @@
     font-weight: 400;
 }
 
+.settings-local .btn-ghost {
+    align-self: flex-start;
+}
+
 .settings-form label em,
+.settings-local label em,
 .settings-field em {
     font-style: normal;
     font-weight: 400;
@@ -43,7 +59,8 @@
 
 .settings-form input,
 .settings-form select,
-.settings-form textarea {
+.settings-form textarea,
+.settings-local select {
     padding: 9px 12px;
     font-size: 14px;
     font-family: inherit;
@@ -54,9 +71,15 @@
     outline: none;
 }
 
+.settings-form input[type="number"] {
+    max-width: 120px;
+    font-variant-numeric: tabular-nums;
+}
+
 .settings-form input:focus,
 .settings-form select:focus,
-.settings-form textarea:focus {
+.settings-form textarea:focus,
+.settings-local select:focus {
     border-color: var(--cinnabar);
     box-shadow: 0 0 0 3px var(--ring);
 }
@@ -69,8 +92,14 @@
 
 .settings-actions {
     display: flex;
+    align-items: center;
     gap: 10px;
     margin-top: 6px;
+}
+
+.settings-dirty {
+    font-size: 12px;
+    color: var(--ochre-deep);
 }
 
 .settings-readonly {
@@ -468,6 +497,11 @@
     width: auto;
 }
 
+.ch-drawer-err {
+    padding: 0 20px;
+    margin: 8px 0 0;
+}
+
 .ch-drawer-foot {
     display: flex;
     gap: 10px;
@@ -537,11 +571,13 @@
 .ch-idx {
     width: 34px;
     color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
 }
 
 /* 并发/启用窄列——数字格收宽、勾选格居中 */
 .ch-conc {
     width: 72px;
+    font-variant-numeric: tabular-nums;
 }
 
 .ch-conc .ch-cell-in {
@@ -762,6 +798,11 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+.ch-test-empty {
+    margin: 0 0 12px;
+    font-size: 13px;
 }
 
 .ch-test-row {

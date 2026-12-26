@@ -53,20 +53,20 @@
     border-radius: 2px;
     cursor: pointer;
 }
-[data-theme="dark"] .panes.insp-armed .textLayer span.insp-hot {
+[data-page-theme="dark"] .panes.insp-armed .textLayer span.insp-hot {
     background: color-mix(in srgb, var(--cinnabar) 20%, transparent);
 }
 
-/* ── 深色面：揭示强度整体上调一档 ── */
-[data-theme="dark"] .panes.insp-armed a[href^="#"] {
+/* ── 深色纸面：揭示强度整体上调一档（按 data-page-theme 解耦） ── */
+[data-page-theme="dark"] .panes.insp-armed a[href^="#"] {
     text-decoration-color: color-mix(in srgb, var(--cinnabar) 65%, transparent);
 }
-[data-theme="dark"] .panes.insp-armed .insp-t {
+[data-page-theme="dark"] .panes.insp-armed .insp-t {
     outline-color: color-mix(in srgb, var(--cinnabar) 26%, transparent);
 }
-[data-theme="dark"] .panes.insp-armed .insp-hot {
+[data-page-theme="dark"] .panes.insp-armed .insp-hot {
     outline-color: color-mix(in srgb, var(--cinnabar) 42%, transparent);
 }
-[data-theme="dark"] .panes.insp-armed section.linkAnnotation > a {
+[data-page-theme="dark"] .panes.insp-armed section.linkAnnotation > a {
     background: color-mix(in srgb, var(--cinnabar) 14%, transparent);
 }

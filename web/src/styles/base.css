@@ -7,8 +7,8 @@
     --panel: #fdfbf5;
     --ink: #211b12;
     --ink-2: #6e6454;
-    /* ink-3 三级弱化文本:#9a8f7c 在 panel 上仅 3.08:1,压到 #857b66 得 4.04 */
-    --ink-3: #857b66;
+    /* ink-3 三级弱化文本：panel 5.15:1、paper 4.73:1，满足 WCAG AA */
+    --ink-3: #746a57;
     --line: #ddd3c0;
     --line-strong: #c9bda4;
     --cinnabar: #b23a1f;
@@ -32,10 +32,14 @@
     --page-fg: #1a1a1a;
     --page-fg-2: #595959;
     --page-fg-3: #737373;
+    --page-line: #e2e2e2;
+    --page-chip: #f1f1f1;
+    --page-danger: #9e2a16;
     --gutter: #e8e8e8;
     --font-ui:
-        "Inter", "PingFang SC", "Source Han Sans SC", "Noto Sans CJK SC",
-        system-ui, sans-serif;
+        -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+        "Source Han Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
     --font-serif:
         "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC",
         "Songti SC", "STSong", "SimSun", Georgia, serif;
@@ -46,6 +50,7 @@
     --z-card: 30;
     --z-float: 35;
     --z-modal: 40;
+    --z-drawer: 45;
     --z-modal-top: 50;
     --z-toast: 60;
     --z-overlay: 90;
@@ -60,13 +65,13 @@ html[data-theme="dark"] {
     --panel: #26211a;
     --ink: #e6ddcb;
     --ink-2: #a89b85;
-    /* 同上:7d7462→8d8473,panel 上 3.46→4.32 */
-    --ink-3: #8d8473;
+    /* ink-3 三级弱化文本：panel 4.74:1、paper 5.45:1，满足 WCAG AA */
+    --ink-3: #948b79;
     --line: #3b342a;
     --line-strong: #4d4436;
-    --cinnabar: #d45b41;
+    --cinnabar: #df6a50;
     --cinnabar-deep: #ec8468;
-    /* 暗色 accent 提亮后白字仅 3.91:1 不及格;暖黑字 4.85:1,hover 态 7.11 */
+    /* 暗色 accent 提亮后白字对比度不足；暖黑字 5.70:1，hover 态 7.28:1 */
     --on-accent: #170f08;
     --pine: #63a884;
     --ochre: #cfa226;
@@ -88,6 +93,29 @@ html[data-theme="light"] {
 
 * {
     box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--line-strong);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--ink-3);
+    background-clip: content-box;
 }
 
 html,
@@ -121,6 +149,42 @@ button {
     font: inherit;
     color: inherit;
     cursor: pointer;
+}
+
+/* 全站零权重焦点环兜底：保证任意可交互控件具备键盘焦点可见性 */
+:where(button, a, summary, [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--cinnabar);
+    outline-offset: 2px;
+}
+
+/* 常用交互控件统一微过渡（遵循 prefers-reduced-motion） */
+:where(
+    .btn-primary,
+    .btn-ghost,
+    .topnav a,
+    .segmented-item,
+    .rail-btn,
+    .fb-btn
+) {
+    transition:
+        color 0.14s ease,
+        background-color 0.14s ease,
+        border-color 0.14s ease,
+        box-shadow 0.14s ease,
+        filter 0.14s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :where(
+        .btn-primary,
+        .btn-ghost,
+        .topnav a,
+        .segmented-item,
+        .rail-btn,
+        .fb-btn
+    ) {
+        transition: none;
+    }
 }
 
 /* 全站统一焦点环:button 此前全靠 UA 默认 outline,风格不一且 Firefox 表现差 */
@@ -218,6 +282,7 @@ button {
     margin-left: 5px;
     font-size: 11px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 16px;
     text-align: center;
     color: var(--on-accent);
@@ -365,4 +430,101 @@ dialog.tx-dialog.tx-dialog-drawer {
 .btn-danger {
     background: var(--cinnabar-deep);
     border-color: var(--cinnabar-deep);
+}
+
+.btn-danger:hover:not(:disabled) {
+    filter: brightness(0.92);
+}
+
+html[data-theme="dark"] .btn-danger:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
+/* ---------- 跨页面共享图标与文献翻译状态钮（单源定义） ---------- */
+
+.tx-icon {
+    display: block;
+    flex: none;
+}
+
+.ref-task-chip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 9px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    background: var(--paper);
+    color: var(--ink-2);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        color 0.14s ease,
+        border-color 0.14s ease,
+        background 0.14s ease;
+}
+
+.ref-task-chip:hover:not(:disabled) {
+    color: var(--ink);
+    border-color: var(--cinnabar);
+}
+
+.ref-task-chip:disabled {
+    cursor: default;
+    opacity: 0.85;
+}
+
+.ref-task-chip.is-done {
+    color: var(--pine);
+    border-color: color-mix(in srgb, var(--pine) 50%, transparent);
+    background: color-mix(in srgb, var(--pine) 10%, transparent);
+}
+
+.ref-task-chip.is-done:hover {
+    border-color: var(--pine);
+    background: color-mix(in srgb, var(--pine) 16%, transparent);
+}
+
+.ref-task-chip.is-running {
+    color: var(--ochre-deep);
+    border-color: color-mix(in srgb, var(--ochre) 50%, transparent);
+    background: color-mix(in srgb, var(--ochre) 12%, transparent);
+}
+
+.ref-task-chip.is-queued {
+    color: var(--ink-2);
+    border-color: var(--line-strong);
+    background: var(--paper-2);
+}
+
+.ref-task-chip.is-failed {
+    color: var(--cinnabar-deep);
+    border-color: color-mix(in srgb, var(--cinnabar) 50%, transparent);
+    background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
+}
+
+.ref-task-chip.is-needsAuth {
+    color: var(--cinnabar-deep);
+    border-color: var(--cinnabar);
+    background: color-mix(in srgb, var(--cinnabar) 8%, transparent);
+}
+
+.ref-chip-badge {
+    display: inline-block;
+    padding: 0 5px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cinnabar) 15%, transparent);
+    color: var(--cinnabar-deep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ref-task-chip {
+        transition: none;
+    }
 }

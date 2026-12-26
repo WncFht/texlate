@@ -221,17 +221,28 @@ describe("<App /> 端到端导航与沉浸态顶栏", () => {
         expect(immersive()).toBe(true);
         expect(topnav().classList.contains("hidden")).toBe(true);
 
-        // 桌面顶栏「任务」链接返回 #/tasks（Toolbar 卸载 → topnav 恢复）
-        const deskTasks = document.body.querySelector<HTMLAnchorElement>(
-            '.reader-toolbar > a.tb-btn[href="#/tasks"]',
+        // 顶栏「任务」统一收拢至 ⋯ 菜单（避免与 ← 返回重复），点击后返回 #/tasks（Toolbar 卸载 → topnav 恢复）
+        expect(
+            document.body.querySelector(
+                '.reader-toolbar > a.tb-btn[href="#/tasks"]',
+            ),
+        ).toBeNull();
+        clickLeft(
+            document.body.querySelector(
+                `.reader-toolbar .tb-more-wrap button[aria-haspopup="menu"]`,
+            ),
         );
-        clickLeft(deskTasks);
+        await settle();
+        const menuTasks = document.body.querySelector<HTMLAnchorElement>(
+            '.tb-more-wrap .tb-menu a[href="#/tasks"]',
+        );
+        clickLeft(menuTasks);
         await settle();
         expect(window.location.hash).toBe("#/tasks");
         expect(immersive()).toBe(false);
         expect(topnav().classList.contains("hidden")).toBe(false);
 
-        // 再次进入 #/reader/t1，通过移动端 ⋯ 溢出菜单的「任务」<Link> 返回
+        // 再次进入 #/reader/t1，通过 ⋯ 溢出菜单的「任务」<Link> 返回
         clickLeft(
             document.body.querySelector('a.task-row[href="#/reader/t1"]'),
         );

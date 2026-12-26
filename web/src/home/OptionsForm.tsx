@@ -2,9 +2,9 @@
 // 行描述（label/hint/控件形/信号绑定）由 options.ts 的 optCommon/optAdv
 // 出——本件只留控件渲染（optControl/optRow）与折叠组 JSX。
 
-import { For, type JSX, Show } from "solid-js";
+import { createMemo, For, type JSX, Show } from "solid-js";
 import Segmented from "../components/Segmented";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 import type { HomeOptions, OptRow } from "./options";
 
 /** 单 options 行的控件部分——label/span 由调用点统一渲染 */
@@ -70,9 +70,42 @@ const optRow = (row: OptRow) => {
 };
 
 export default function OptionsForm(props: { opts: HomeOptions }) {
+    // 统计与默认态不同的覆盖项数量，折叠态下也能一眼看到生效中的自定义选项
+    const overrideCount = createMemo(() => {
+        const o = props.opts;
+        return [
+            o.optModel().trim() !== "",
+            o.optLang() !== "",
+            o.optEngine() !== "",
+            o.optConcurrency().trim() !== "",
+            o.optGuidance() !== "",
+            o.optFmAbstract() !== "on",
+            o.optFmTitle() !== "on",
+            o.optFmAuthor() !== "off",
+            o.optPrefer() !== "",
+            o.optSource() !== "eprint",
+            o.optShare() !== "",
+            o.optMain().trim() !== "",
+            o.optGlossary().trim() !== "",
+            o.optKey().trim() !== "",
+        ].filter(Boolean).length;
+    });
+
     return (
         <details class="task-opts">
-            <summary>{t.home.options}</summary>
+            <summary>
+                {t.home.options}
+                <Show when={overrideCount() > 0}>
+                    <span class="opts-badge">
+                        {fmt(
+                            overrideCount() === 1
+                                ? t.home.optsOverrideOne
+                                : t.home.optsOverrideN,
+                            { n: overrideCount() },
+                        )}
+                    </span>
+                </Show>
+            </summary>
             <div class="opts-grid">
                 <For each={props.opts.optCommon}>{optRow}</For>
             </div>

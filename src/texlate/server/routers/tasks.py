@@ -59,6 +59,9 @@ if TYPE_CHECKING:
 
 #: ``/api/tasks?status=`` 过滤的合法值域——11 态机全集（ACTIVE+TERMINAL）。
 _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
+#: ``GET /api/tasks`` 列表项 ``error.message`` 截断上限（字符数），
+#: 避免轮询重复传输完整编译日志；完整内容仍经 ``GET /api/task/{id}`` 获取。
+_LIST_ERROR_MESSAGE_MAX = 300
 _TRANSLATE_BODY_DEFAULT = Body(default_factory=TranslateRequest)
 _RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
 
@@ -286,13 +289,23 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         )
 
         # error_json 列可经直写腐化——坏 JSON/非 dict 按「无错」None 收，
-        # 不许单格坏值 500 掉列表端点（store.snapshot/row_json 同款容错口径）
+        # 不许单格坏值 500 掉列表端点（store.snapshot/row_json 同款容错口径）。
+        # 列表仅保留标量错误摘要（并截断超长 message），剔除 fixloop/precheck 等
+        # 嵌套诊断大包，完整日志经 /api/task/{id} 查看。
         def _err_obj(raw: str | None) -> dict[str, Any] | None:
             try:
                 obj = json.loads(raw) if raw else None
             except json.JSONDecodeError:
                 return None
-            return obj if isinstance(obj, dict) else None
+            if not isinstance(obj, dict):
+                return None
+            out: dict[str, Any] = {
+                k: v for k, v in obj.items() if not isinstance(v, (dict, list))
+            }
+            msg = out.get("message")
+            if isinstance(msg, str) and len(msg) > _LIST_ERROR_MESSAGE_MAX:
+                out["message"] = msg[:_LIST_ERROR_MESSAGE_MAX] + "…"
+            return out
 
         return JSONResponse(
             {

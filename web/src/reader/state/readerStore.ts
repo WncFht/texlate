@@ -10,6 +10,7 @@ import {
     createSignal,
     onCleanup,
     onMount,
+    untrack,
 } from "solid-js";
 import {
     api,
@@ -26,7 +27,7 @@ import {
 } from "../../api/client";
 import { keptRefs } from "../../stores/keptRefs";
 import { settingsStore } from "../../stores/settings";
-import { taskStore } from "../../stores/tasks";
+import { mergeTaskError, taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import { downloadItems } from "../../taskFiles";
 import { mergeResultStats } from "../../taskStats";
@@ -89,6 +90,7 @@ export function mergeRichTask(
     const isRerun = isTerminal(cur.status) && !isTerminal(incoming.status);
     return {
         ...incoming,
+        error: mergeTaskError(incoming, cur, isRerun),
         usage: isRerun
             ? incoming.usage
             : Object.hasOwn(incoming, "usage")
@@ -209,30 +211,15 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         const epoch = ++loadEpoch;
         inFlightRevKey = rk;
         const id = taskId();
-        try {
-            const m = await api.files(id).catch(() => null);
+        let streamAFailed = false;
+        const snapPromise = opts?.skipSnapshot
+            ? Promise.resolve(null)
+            : api.snapshot(id).catch(() => null);
+
+        // 流 A：优先取 reader 元信息并立即挂载 PdfPane/DomPane，不被 files/dual.json 阻塞
+        const streamA = (async () => {
+            const r = await api.reader(id);
             if (!alive || epoch !== loadEpoch) return;
-            const dualSha = m?.artifacts["dual_json"]?.sha256;
-            const dualUrl = api.fileUrl(id, "dual.json", {
-                version: dualSha || undefined,
-            });
-            const [r, dj, freshSnap] = await Promise.all([
-                api.reader(id),
-                fetch(dualUrl, {
-                    signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
-                })
-                    .then((res) =>
-                        res.ok ? (res.json() as Promise<DualJson>) : null,
-                    )
-                    .catch(() => null),
-                opts?.skipSnapshot
-                    ? Promise.resolve(null)
-                    : api.snapshot(id).catch(() => null),
-            ]);
-            if (!alive || epoch !== loadEpoch) return;
-            loadedRevKey =
-                revKeyOf(freshSnap) ?? rk ?? revKeyOf(task()) ?? "loaded";
-            inFlightRevKey = null;
             // 版本号变化会导致 PdfPane/DomPane 通过 keyed 重挂，提前快照各侧滚动位以便恢复
             if (preserveReading) {
                 const prevInfo = info();
@@ -251,13 +238,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 }
             }
             batch(() => {
-                if (freshSnap) {
-                    taskStore.upsert(freshSnap);
-                    setTask(freshSnap);
-                }
-                setManifest(m);
                 setInfo(r);
-                setDual(dj);
                 setReaderGone(false);
                 if (!preserveReading) {
                     const rd = r.reading;
@@ -278,27 +259,110 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     }
                 }
             });
+        })();
+
+        // 流 B：并行拉取文件清单与 dual.json；manifest 先在本地暂存，待 streamA 校验通过后再落盘，
+        // 避免 streamA 失败或重跑切回非终态时残留过期 manifest。
+        let pendingManifest: FileManifest | null = null;
+        let hasPendingManifest = false;
+        const streamB = (async () => {
+            try {
+                const m = await api.files(id).catch(() => null);
+                if (!alive || epoch !== loadEpoch || streamAFailed) return;
+                pendingManifest = m;
+                hasPendingManifest = true;
+                const dualSha = m?.artifacts["dual_json"]?.sha256;
+                const dualUrl = api.fileUrl(id, "dual.json", {
+                    version: dualSha || undefined,
+                });
+                const dj = await fetch(dualUrl, {
+                    signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
+                })
+                    .then((res) =>
+                        res.ok ? (res.json() as Promise<DualJson>) : null,
+                    )
+                    .catch(() => null);
+                if (!alive || epoch !== loadEpoch || streamAFailed) return;
+                setDual((cur) =>
+                    dj !== null ? dj : preserveReading ? (cur ?? null) : null,
+                );
+            } catch {
+                if (!alive || epoch !== loadEpoch || streamAFailed) return;
+                setDual((cur) => cur ?? null);
+            }
+        })();
+
+        try {
+            const [, , freshSnap] = await Promise.all([
+                streamA,
+                streamB,
+                snapPromise,
+            ]);
+            if (!alive || epoch !== loadEpoch) return;
+            const freshRk = revKeyOf(freshSnap);
+            // 先落 loadedRevKey 与 inFlightRevKey，再写 taskStore/task：
+            // 若 freshSnap 携带更新的终态 rev，按本次实际加载的 rk 标记，
+            // 让响应式 effect 正常触发新一轮重载而非误盖成新 rev。
+            if (freshSnap && !isTerminal(freshSnap.status)) {
+                inFlightRevKey = null;
+                taskStore.upsert(freshSnap);
+                setTask((cur) =>
+                    cur ? mergeRichTask(cur, freshSnap) : freshSnap,
+                );
+                taskStore.watch(id);
+                return;
+            }
+            if (hasPendingManifest) setManifest(pendingManifest);
+            loadedRevKey = rk ?? freshRk ?? revKeyOf(task()) ?? "loaded";
+            inFlightRevKey = null;
+            if (freshSnap) {
+                taskStore.upsert(freshSnap);
+                setTask((cur) =>
+                    cur ? mergeRichTask(cur, freshSnap) : freshSnap,
+                );
+            }
         } catch (e) {
+            streamAFailed = true;
             if (!alive || epoch !== loadEpoch) return;
             inFlightRevKey = null;
-            const s = task()?.status;
-            if (
-                e instanceof ApiError &&
-                e.status === 404 &&
-                s &&
-                isTerminal(s)
-            ) {
-                loadedRevKey = rk ?? "gone";
-                setReaderGone(true);
-            } else {
-                setFatal(errText(e));
+            if (e instanceof ApiError && e.status === 404) {
+                const freshSnap = await snapPromise;
+                if (!alive || epoch !== loadEpoch) return;
+                const s = freshSnap?.status ?? task()?.status;
+                const isTerminalGone = !!s && isTerminal(s);
+                if (isTerminalGone) {
+                    loadedRevKey = rk ?? "gone";
+                    setReaderGone(true);
+                }
+                if (freshSnap) {
+                    taskStore.upsert(freshSnap);
+                    setTask((cur) =>
+                        cur ? mergeRichTask(cur, freshSnap) : freshSnap,
+                    );
+                    if (!isTerminal(freshSnap.status)) {
+                        taskStore.watch(id);
+                    }
+                }
+                if (isTerminalGone || (s && !isTerminal(s))) return;
             }
+            setFatal(errText(e));
         }
     };
 
     const boot = async () => {
+        const id = taskId();
+        const cached = taskStore.task(id);
+        if (cached && isTerminal(cached.status)) {
+            setTask((cur) => (cur ? mergeRichTask(cur, cached) : cached));
+            await loadReader({
+                preserveReading: false,
+                revKey: revKeyOf(cached),
+                skipSnapshot: false,
+            });
+            return;
+        }
         try {
-            const snap = await api.snapshot(taskId());
+            const snap = await api.snapshot(id);
             if (!alive) return;
             taskStore.upsert(snap);
             setTask(snap);
@@ -309,7 +373,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     skipSnapshot: true,
                 });
             } else {
-                taskStore.watch(taskId());
+                taskStore.watch(id);
             }
         } catch (e) {
             if (!alive) return;
@@ -584,19 +648,33 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const [refMeta, setRefMeta] = createSignal<Record<string, RefMeta>>({});
     const citeMeta = (key: string) => refMeta()[key];
 
-    createEffect(() => {
-        const idx = citeIndex();
-        setRefMeta({});
-        const refs = idx
+    // 归一化引用签名（排序后的 key\0arxivId\0doi）：单段重译替换 chunks 数组时只要引用集未变，
+    // 就不清空 refMeta、也不重打 POST /api/refs/lookup。
+    const refsSig = createMemo(() =>
+        citeIndex()
             .entries()
             .filter((e) => e.arxivId || e.doi)
-            .map((e) => ({ key: e.key, arxivId: e.arxivId, doi: e.doi }));
+            .map((e) => `${e.key}\0${e.arxivId ?? ""}\0${e.doi ?? ""}`)
+            .sort()
+            .join("\n"),
+    );
+
+    createEffect(() => {
+        const sig = refsSig();
+        setRefMeta({});
+        if (!sig) return;
+        const refs = untrack(() =>
+            citeIndex()
+                .entries()
+                .filter((e) => e.arxivId || e.doi)
+                .map((e) => ({ key: e.key, arxivId: e.arxivId, doi: e.doi })),
+        );
         if (!refs.length) return;
         void api
             .refsLookup(refs)
             // eslint-disable-next-line solid/reactivity -- 异步回包判迟到
             .then((res) => {
-                if (citeIndex() !== idx) return;
+                if (refsSig() !== sig) return;
                 setRefMeta(res.meta ?? {});
             })
             .catch(() => undefined);

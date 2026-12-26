@@ -15,8 +15,6 @@ import {
 } from "solid-js";
 import Home from "./pages/Home";
 import Tasks from "./pages/Tasks";
-import Discover from "./pages/Discover";
-import Settings from "./pages/Settings";
 import ErrorFallback from "./components/ErrorFallback";
 import Link from "./components/Link";
 import ToastHost from "./components/ToastHost";
@@ -26,6 +24,19 @@ import { taskStore } from "./stores/tasks";
 import { t } from "./i18n";
 
 const Reader = lazy(() => import("./pages/Reader"));
+const Discover = lazy(() => import("./pages/Discover"));
+const Settings = lazy(() => import("./pages/Settings"));
+
+let readerPrefetched = false;
+
+/** 按需幂等预取 Reader 懒加载块（避免首页无活跃任务时冷启动白下重包） */
+export function prefetchReader(): void {
+    if (readerPrefetched) return;
+    readerPrefetched = true;
+    void import("./pages/Reader").catch(() => {
+        readerPrefetched = false;
+    });
+}
 
 export default function App() {
     // 色板即全站主题（单轴合并）：chrome 唯一写者，跟随 paperTheme/osDark 自动重放
@@ -35,14 +46,16 @@ export default function App() {
         // 任务列表全局面：徽标/进行中提示/Tasks 页共享一份 store——
         // TTL 门内幂等，落地 #/reader 直开也顺手预热
         void taskStore.ensureFresh();
-        const prefetch = () => {
-            void import("./pages/Reader").catch(() => undefined);
-        };
+    });
+
+    // 仅在有活跃任务时空闲预取 Reader；已完成预取或无活跃任务时不再调度空回调
+    createEffect(() => {
+        if (readerPrefetched || taskStore.activeCount() <= 0) return;
         if (typeof window.requestIdleCallback === "function") {
-            const id = window.requestIdleCallback(prefetch);
+            const id = window.requestIdleCallback(prefetchReader);
             onCleanup(() => window.cancelIdleCallback?.(id));
         } else {
-            const id = window.setTimeout(prefetch, 1500);
+            const id = window.setTimeout(prefetchReader, 1500);
             onCleanup(() => window.clearTimeout(id));
         }
     });

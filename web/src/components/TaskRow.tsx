@@ -3,7 +3,9 @@
 import { Show, type Setter } from "solid-js";
 import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
+import { settingsStore } from "../stores/settings";
 import { isDocKind } from "../taskFiles";
+import Icon from "./Icon";
 import Link from "./Link";
 import { menuTriggerKey } from "./menuNav";
 import RetryMenu from "./RetryMenu";
@@ -138,8 +140,8 @@ export default function TaskRow(props: {
                     />
                 </span>
             </Link>
-            {/* 行内快捷臂（U8）：在途 ⏻ 取消；可重试终态 ↻；
-            needs_auth 缺 key——↻ 原地打转，给 ⚙ 设置入口 */}
+            {/* 行内快捷臂（U8）：统一收进卡片右缘，在途取消 / 可重试终态重试 /
+            needs_auth 缺 key（远程服务模式直跳阅读器内联填 Key，本地跳设置） */}
             <Show when={!isTerminal(props.task.status)}>
                 <button
                     type="button"
@@ -149,17 +151,29 @@ export default function TaskRow(props: {
                     aria-label={t.home.cancelTask}
                     onClick={() => void props.onCancel(props.task)}
                 >
-                    ⏻
+                    <Icon name="power" size={14} />
                 </button>
             </Show>
             <Show when={props.task.status === "needs_auth"}>
                 <Link
                     class="task-act"
-                    to={{ page: "settings" }}
-                    title={t.home.authTip}
-                    aria-label={t.home.goSettings}
+                    to={
+                        settingsStore.serverMode()
+                            ? { page: "reader", taskId: props.task.task_id }
+                            : { page: "settings" }
+                    }
+                    title={
+                        settingsStore.serverMode()
+                            ? t.reader.retryHintAuth
+                            : t.home.authTip
+                    }
+                    aria-label={
+                        settingsStore.serverMode()
+                            ? t.reader.retryHintAuth
+                            : t.home.goSettings
+                    }
                 >
-                    ⚙
+                    <Icon name="settings" size={14} />
                 </Link>
             </Show>
             <Show when={RETRYABLE.has(props.task.status)}>
@@ -188,7 +202,7 @@ export default function TaskRow(props: {
                             )
                         }
                     >
-                        ↻
+                        <Icon name="retry" size={14} />
                     </button>
                     <Show when={props.retryMenu() === props.task.task_id}>
                         <RetryMenu
@@ -212,7 +226,7 @@ export default function TaskRow(props: {
                     title={t.home.shareZipTip}
                     aria-label={t.home.shareZip}
                 >
-                    ⤓
+                    <Icon name="download" size={14} />
                 </a>
             </Show>
             <Show when={isTerminal(props.task.status)}>
@@ -240,7 +254,7 @@ export default function TaskRow(props: {
                 aria-label={t.home.del}
                 onClick={() => void props.onDelete(props.task)}
             >
-                ✕
+                <Icon name="close" size={14} />
             </button>
         </div>
     );

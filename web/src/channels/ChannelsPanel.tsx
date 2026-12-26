@@ -12,6 +12,7 @@ import {
 import Dialog from "../components/Dialog";
 import { colonJoin, fmt, labelColon, t } from "../i18n";
 import { settingsStore } from "../stores/settings";
+import { toast } from "../stores/toastStore";
 import ChannelCard from "./ChannelCard";
 import ChannelDrawer from "./ChannelDrawer";
 import ProbeModal from "./ProbeModal";
@@ -138,6 +139,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                     enabled: x.id === c.id ? !x.enabled : x.enabled,
                 })),
             );
+            toast.ok(c.enabled ? ep().toggledOff : ep().toggledOn);
         } catch (e) {
             showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
         } finally {
@@ -159,6 +161,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             );
             setDelTarget(null);
             setDelErr("");
+            toast.ok(ep().deletedOk);
         } catch (e) {
             const text = colonJoin(ep().saveFailed, apiErrText(e));
             setDelErr(text);
@@ -183,6 +186,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             await saveTable(rows);
             setDraft(null);
             setDrawerErr("");
+            toast.ok(ep().savedOk);
         } catch (e) {
             const text = colonJoin(ep().saveFailed, apiErrText(e));
             setDrawerErr(text);
@@ -206,6 +210,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             await saveTable(rows);
             setSortIds(null);
             setSortErr("");
+            toast.ok(ep().sortSavedOk);
         } catch (e) {
             const text = colonJoin(ep().saveFailed, apiErrText(e));
             setSortErr(text);
@@ -239,7 +244,14 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                     when={view()}
                     fallback={
                         <Show when={!loadErr()}>
-                            <p class="muted">{t.pane.loading}</p>
+                            <div
+                                class="skel-rows"
+                                aria-busy="true"
+                                aria-label={t.pane.loading}
+                            >
+                                <i />
+                                <i />
+                            </div>
                         </Show>
                     }
                 >

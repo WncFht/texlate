@@ -17,7 +17,7 @@
     border: 1px solid var(--line-strong);
     border-radius: 8px;
     background: var(--panel);
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
 }
 
 .retry-item {

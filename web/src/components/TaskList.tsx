@@ -4,18 +4,20 @@ import {
     createSignal,
     For,
     onCleanup,
+    onMount,
     Show,
 } from "solid-js";
 import type { TaskSnapshot } from "../api/client";
 import { api, errText, isFailed, isTerminal } from "../api/client";
 import { navigate, readerTaskIdOfHash } from "../router";
 import { taskStore } from "../stores/tasks";
+import { toast } from "../stores/toastStore";
 import { fmtBytes } from "../taskFiles";
 import { ConfirmDialog } from "./Dialog";
 import { bindMenuDismiss, menuRoving, menuTriggerKey } from "./menuNav";
 import PurgeDialog from "./PurgeDialog";
 import TaskRow, { RETRYABLE } from "./TaskRow";
-import { fmt, t } from "../i18n";
+import { colonJoin, fmt, t } from "../i18n";
 
 interface Props {
     tasks: TaskSnapshot[];
@@ -23,14 +25,26 @@ interface Props {
 
 type Filter = "all" | "active" | "done" | "failed";
 
+// ---- 模块级 UI 状态：进出阅读器保留筛选/搜索与滚动位 ----
+const [filter, setFilter] = createSignal<Filter>("all");
+const [query, setQuery] = createSignal("");
+let savedScrollY = 0;
+
+/** 测试隔离专用：清空任务列表的模块级筛选、搜索与滚动状态。 */
+export function resetTaskListUiState(): void {
+    setFilter("all");
+    setQuery("");
+    savedScrollY = 0;
+}
+
+const taskLabelOf = (task: TaskSnapshot): string =>
+    task.title || task.arxiv_id || task.task_id;
+
 export default function TaskList(props: Props) {
     const [deleting, setDeleting] = createSignal<string | null>(null);
-    const [delError, setDelError] = createSignal("");
-    const [notice, setNotice] = createSignal("");
-    const [filter, setFilter] = createSignal<Filter>("all");
-    const [query, setQuery] = createSignal("");
     const [acting, setActing] = createSignal<string | null>(null);
     const [cleaning, setCleaning] = createSignal(false);
+    let listEl: HTMLDivElement | undefined;
     // 删除 / 取消确认框目标（统一走原生 <ConfirmDialog>，替代两击 armed 与 window.confirm）
     const [delTarget, setDelTarget] = createSignal<TaskSnapshot | null>(null);
     const [cancelTarget, setCancelTarget] = createSignal<TaskSnapshot | null>(
@@ -61,6 +75,26 @@ export default function TaskList(props: Props) {
                 estTried = false; // 失败不锁死——下次开菜单重拉 dry-run
                 setEstBytes(null);
             });
+    });
+    // 恢复与记录列表宿主（main.page）滚动位
+    onMount(() => {
+        const scroller = listEl?.closest("main.page") ?? null;
+        if (!scroller) return;
+        const onScroll = () => {
+            savedScrollY = scroller.scrollTop;
+        };
+        if (savedScrollY > 0) {
+            const targetY = savedScrollY;
+            scroller.scrollTop = targetY;
+            requestAnimationFrame(() => {
+                scroller.scrollTop = targetY;
+            });
+        }
+        scroller.addEventListener("scroll", onScroll, { passive: true });
+        onCleanup(() => {
+            savedScrollY = scroller.scrollTop;
+            scroller.removeEventListener("scroll", onScroll);
+        });
     });
     // fmtRel 60s tick——相对时间随墙钟刷新，不靠任务事件顺带更新
     const [now, setNow] = createSignal(Date.now());
@@ -132,14 +166,13 @@ export default function TaskList(props: Props) {
         if (!task || !isTerminal(task.status) || busy()) return;
         setDelTarget(null);
         setDeleting(task.task_id);
-        setDelError("");
         try {
             await taskStore.remove(task.task_id);
             if (readerTaskIdOfHash(window.location.hash) === task.task_id) {
                 navigate({ page: "home" });
             }
         } catch {
-            setDelError(t.home.delFailed);
+            toast.err(colonJoin(t.home.delFailed, taskLabelOf(task)));
         } finally {
             setDeleting(null);
         }
@@ -155,11 +188,10 @@ export default function TaskList(props: Props) {
         if (!task || isTerminal(task.status) || acting() !== null) return;
         setCancelTarget(null);
         setActing(task.task_id);
-        setDelError("");
         try {
             await api.cancel(task.task_id);
         } catch (e) {
-            setDelError(errText(e));
+            toast.err(errText(e));
         } finally {
             setActing(null);
         }
@@ -172,7 +204,6 @@ export default function TaskList(props: Props) {
         if (!RETRYABLE.has(task.status) || acting() !== null) return;
         setActing(task.task_id);
         setRetryMenu(null);
-        setDelError("");
         try {
             await (engine === undefined
                 ? api.retry(task.task_id)
@@ -182,29 +213,27 @@ export default function TaskList(props: Props) {
             taskStore.resetLive(task.task_id, { pin: false });
             void taskStore.refresh();
         } catch (e) {
-            setDelError(errText(e));
+            toast.err(errText(e));
         } finally {
             setActing(null);
         }
     };
 
     /** 清理中间文件：POST /tasks/slim——只清 workdir 未登记字节
-     *  （产物/记录全留），非破坏操作不需要确认；结果落 notice 行。 */
+     *  （产物/记录全留），非破坏操作不需要确认；结果走全局 toast。 */
     const slimAll = async () => {
         if (busy()) return;
         setCleaning(true);
-        setDelError("");
-        setNotice("");
         try {
             const r = await api.slimTasks();
             setEstBytes(0); // 预估失效——刚清完下拍近乎为 0
-            setNotice(
+            toast.ok(
                 r.freed_bytes > 0
                     ? fmt(t.home.slimFreed, { size: fmtBytes(r.freed_bytes) })
                     : t.home.slimNone,
             );
         } catch (e) {
-            setDelError(errText(e));
+            toast.err(errText(e));
         } finally {
             setCleaning(false);
         }
@@ -216,8 +245,6 @@ export default function TaskList(props: Props) {
     const purge = async (sel: { done: boolean; failed: boolean }) => {
         if (busy()) return;
         setCleaning(true);
-        setDelError("");
-        setNotice("");
         let n = 0;
         try {
             for (const task of props.tasks) {
@@ -229,11 +256,15 @@ export default function TaskList(props: Props) {
                     await taskStore.remove(task.task_id);
                     n++;
                 } catch {
-                    setDelError(t.home.delFailed);
+                    toast.err(colonJoin(t.home.delFailed, taskLabelOf(task)));
                 }
             }
             if (n) {
-                setNotice(fmt(t.home.purgeDone, { n }));
+                toast.ok(
+                    fmt(n === 1 ? t.home.purgeDoneOne : t.home.purgeDone, {
+                        n,
+                    }),
+                );
             }
         } finally {
             setCleaning(false);
@@ -242,7 +273,7 @@ export default function TaskList(props: Props) {
     };
 
     return (
-        <div class="task-list">
+        <div class="task-list" ref={(el) => (listEl = el)}>
             <div class="task-tools">
                 <input
                     class="task-search"
@@ -336,7 +367,12 @@ export default function TaskList(props: Props) {
                             >
                                 {t.home.maintPurge}
                                 <span class="menu-hint">
-                                    {fmt(t.home.purgeN, { n: termCount() })}
+                                    {fmt(
+                                        termCount() === 1
+                                            ? t.home.purgeNOne
+                                            : t.home.purgeN,
+                                        { n: termCount() },
+                                    )}
                                 </span>
                             </button>
                         </span>
@@ -366,14 +402,6 @@ export default function TaskList(props: Props) {
                     />
                 )}
             </For>
-            <Show when={delError()}>
-                <p class="task-del-err" role="alert">
-                    {delError()}
-                </p>
-            </Show>
-            <Show when={notice()}>
-                <p class="task-note">{notice()}</p>
-            </Show>
             <ConfirmDialog
                 open={delTarget() !== null}
                 title={t.home.delTitle}

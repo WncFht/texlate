@@ -9,6 +9,7 @@ import {
     type TranslateResponse,
 } from "../api/client";
 import { t } from "../i18n";
+import { toast } from "../stores/toastStore";
 import type { HomeOptions } from "./options";
 import { parseArxivId } from "./search";
 
@@ -58,6 +59,7 @@ export function createHomeSubmit(deps: {
                 const existing =
                     e.taskId ?? e.detail.match(/t_[0-9a-f]{16}/)?.[0];
                 if (existing) {
+                    toast.ok(t.home.duplicateJumped);
                     deps.onExisting(existing);
                     return;
                 }

@@ -4,12 +4,12 @@
 
 .latex-card {
     position: fixed;
-    z-index: 30;
+    z-index: var(--z-card);
     background: var(--paper);
     color: var(--ink);
     border: 1px solid var(--line-strong);
     border-radius: 10px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
     font-size: 13px;
     line-height: 1.55;
     max-height: min(420px, 60vh);

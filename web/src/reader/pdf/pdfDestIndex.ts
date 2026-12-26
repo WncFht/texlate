@@ -50,12 +50,12 @@ export interface PdfDestIndex {
     readonly seqPageMap: Map<number, SeqPageRow>;
     /** Tier 1：扫描 [centerPage - 2, centerPage + 2] 视口窗（已扫页 O(1) 跳过） */
     scanWindow(centerPage: number): void;
-    /** 扫描单页（已扫/在扫去重） */
-    scanPage(page: number): Promise<void>;
+    /** 扫描单页（已扫/在扫去重；needSeq=false 时跳过 getTextContent） */
+    scanPage(page: number, opts?: { needSeq?: boolean }): Promise<void>;
     /** Tier 2：单 dest 按需解析落点（缓存进 destPoint/destPos） */
     resolveDest(name: string): Promise<DestPointRow | null>;
-    /** Tier 3a：按需触发全文档剩余页扫描（UsagesCard / seqPage 缺失） */
-    ensureAllPages(): Promise<void>;
+    /** Tier 3a：按需触发全文档剩余页扫描（needSeq=false 仅扫引用站点） */
+    ensureAllPages(opts?: { needSeq?: boolean }): Promise<void>;
     /** Tier 3b：按需触发 getDestinations() 全词表落点解析（⌘-Inspect / 右键本体） */
     ensureAllDestPoints(): Promise<void>;
     /** 卸载置旗即止 */
@@ -73,20 +73,34 @@ export function createPdfDestIndex(deps: {
     const destPoint = new Map<string, DestPointRow>();
     const seqPageMap = new Map<number, SeqPageRow>();
 
-    const scannedPages = new Set<number>();
-    const inflightPages = new Map<number, Promise<void>>();
+    const PAGE_OBJ_CACHE_LIMIT = 12;
+    const annotScannedPages = new Set<number>();
+    const seqScannedPages = new Set<number>();
+    const inflightPages = new Map<
+        number,
+        { needSeq: boolean; promise: Promise<void> }
+    >();
     const resolvedSingle = new Map<string, Promise<DestPointRow | null>>();
     const pageObjCache = new Map<number, Promise<PdfPageLike>>();
 
     let aborted = false;
-    let allPagesPromise: Promise<void> | null = null;
+    let allAnnotPromise: Promise<void> | null = null;
+    let allSeqPromise: Promise<void> | null = null;
     let allDestPointsPromise: Promise<void> | null = null;
 
     const getCachedPage = (doc: PdfDocLike, n: number) => {
-        let p = pageObjCache.get(n);
-        if (!p) {
-            p = doc.getPage(n);
-            pageObjCache.set(n, p);
+        const hit = pageObjCache.get(n);
+        if (hit) {
+            pageObjCache.delete(n);
+            pageObjCache.set(n, hit);
+            return hit;
+        }
+        const p = doc.getPage(n);
+        pageObjCache.set(n, p);
+        while (pageObjCache.size > PAGE_OBJ_CACHE_LIMIT) {
+            const oldest = pageObjCache.keys().next().value;
+            if (oldest === undefined) break;
+            pageObjCache.delete(oldest);
         }
         return p;
     };
@@ -135,13 +149,101 @@ export function createPdfDestIndex(deps: {
         }
     };
 
-    const scanPage = (page: number): Promise<void> => {
+    const commitAnnots = (
+        page: number,
+        pg: PdfPageLike,
+        annots: { dest?: unknown; rect?: number[] }[] | undefined,
+    ) => {
+        const pview = (pg as unknown as { view?: number[] }).view;
+        const vw = pview && pview.length >= 4 ? pview[2]! - pview[0]! : 0;
+        const vh = pview && pview.length >= 4 ? pview[3]! - pview[1]! : 0;
+        for (const a of annots ?? []) {
+            if (typeof a?.dest !== "string") continue;
+            destNames.add(a.dest);
+            const arr =
+                destSites.get(a.dest) ?? destSites.set(a.dest, []).get(a.dest)!;
+            arr.push({
+                page,
+                y: Array.isArray(a.rect) ? (a.rect[3] ?? 0) : 0,
+                frac:
+                    vh > 0 && Array.isArray(a.rect)
+                        ? Math.min(
+                              Math.max(1 - (a.rect[3]! - pview![1]!) / vh, 0),
+                              1,
+                          )
+                        : undefined,
+                fx:
+                    vw > 0 && Array.isArray(a.rect)
+                        ? Math.min(
+                              Math.max((a.rect[0]! - pview![0]!) / vw, 0),
+                              1,
+                          )
+                        : undefined,
+            });
+        }
+    };
+
+    const commitSeq = (page: number, items: unknown[] | undefined) => {
+        // P0 #5：单页多片段 /TLXC BDC 锚聚合——先收集本页每个 seq 的完整
+        // [min(begin), max(end)]，再与全局 seqPageMap 按 min(page) 合并
+        const pageSpans = new Map<number, { begin: number; end: number }>();
+        const mcStack: (number | null)[] = [];
+        (items ?? []).forEach((it, i) => {
+            const ty = (it as { type?: unknown }).type;
+            if (
+                ty === "beginMarkedContent" ||
+                ty === "beginMarkedContentProps"
+            ) {
+                const s = seqOfTextItem(it);
+                if (s != null) {
+                    const cur = pageSpans.get(s);
+                    if (!cur) pageSpans.set(s, { begin: i, end: i });
+                    else if (i > cur.end) cur.end = i;
+                }
+                mcStack.push(s);
+            } else if (ty === "endMarkedContent") {
+                const s = mcStack.pop();
+                if (s != null) {
+                    const cur = pageSpans.get(s);
+                    if (cur && i > cur.end) cur.end = i;
+                }
+            }
+        });
+        for (const [s, span] of pageSpans) {
+            const prev = seqPageMap.get(s);
+            if (!prev || page < prev.page) {
+                seqPageMap.set(s, {
+                    page,
+                    begin: span.begin,
+                    end: span.end,
+                });
+            } else if (page === prev.page) {
+                prev.begin = Math.min(prev.begin, span.begin);
+                prev.end = Math.max(prev.end, span.end);
+            }
+        }
+    };
+
+    const scanPage = (
+        page: number,
+        opts?: { needSeq?: boolean },
+    ): Promise<void> => {
         if (aborted) return Promise.resolve();
         const total = deps.numPages();
         if (page < 1 || (total > 0 && page > total)) return Promise.resolve();
-        if (scannedPages.has(page)) return Promise.resolve();
+        const needSeq = opts?.needSeq ?? true;
+        const needAnnot = !annotScannedPages.has(page);
+        const wantSeq = needSeq && !seqScannedPages.has(page);
+        if (!needAnnot && !wantSeq) return Promise.resolve();
+
         const pending = inflightPages.get(page);
-        if (pending) return pending;
+        if (pending) {
+            if (!wantSeq || pending.needSeq) return pending.promise;
+            // 在途仅扫了 annot，等其结束后再补扫 seq
+            return pending.promise.then(() =>
+                scanPage(page, { needSeq: true }),
+            );
+        }
 
         const doc = deps.pdfDoc();
         if (!doc) return Promise.resolve();
@@ -150,112 +252,48 @@ export function createPdfDestIndex(deps: {
             try {
                 const pg = await getCachedPage(doc, page);
                 if (aborted) return;
-                const annots = await (
-                    pg as PdfPageLike & {
-                        getAnnotations?(o: {
-                            intent: string;
-                        }): Promise<{ dest?: unknown; rect?: number[] }[]>;
-                    }
-                ).getAnnotations?.({ intent: "display" });
-                if (aborted) return;
 
-                const tc = await (
-                    pg as PdfPageLike & {
-                        getTextContent?(o: {
-                            includeMarkedContent: boolean;
-                        }): Promise<{ items?: unknown[] }>;
-                    }
-                ).getTextContent?.({ includeMarkedContent: true });
-                if (aborted) return;
+                let annots: { dest?: unknown; rect?: number[] }[] | undefined;
+                if (needAnnot) {
+                    annots = await (
+                        pg as PdfPageLike & {
+                            getAnnotations?(o: {
+                                intent: string;
+                            }): Promise<{ dest?: unknown; rect?: number[] }[]>;
+                        }
+                    ).getAnnotations?.({ intent: "display" });
+                    if (aborted) return;
+                }
 
-                // 原子提交：annotations + seqPageMap + scannedPages 同帧落盘，
+                let tc: { items?: unknown[] } | undefined;
+                if (wantSeq) {
+                    tc = await (
+                        pg as PdfPageLike & {
+                            getTextContent?(o: {
+                                includeMarkedContent: boolean;
+                            }): Promise<{ items?: unknown[] }>;
+                        }
+                    ).getTextContent?.({ includeMarkedContent: true });
+                    if (aborted) return;
+                }
+
+                // 原子提交：本次请求的 annots / seq 与对应已扫集合同帧落盘，
                 // 避免 getTextContent 抛错或中途 abort 后留半提交重复 destSites
-                const pview = (pg as unknown as { view?: number[] }).view;
-                const vw =
-                    pview && pview.length >= 4 ? pview[2]! - pview[0]! : 0;
-                const vh =
-                    pview && pview.length >= 4 ? pview[3]! - pview[1]! : 0;
-                for (const a of annots ?? []) {
-                    if (typeof a?.dest !== "string") continue;
-                    destNames.add(a.dest);
-                    const arr =
-                        destSites.get(a.dest) ??
-                        destSites.set(a.dest, []).get(a.dest)!;
-                    arr.push({
-                        page,
-                        y: Array.isArray(a.rect) ? (a.rect[3] ?? 0) : 0,
-                        frac:
-                            vh > 0 && Array.isArray(a.rect)
-                                ? Math.min(
-                                      Math.max(
-                                          1 - (a.rect[3]! - pview![1]!) / vh,
-                                          0,
-                                      ),
-                                      1,
-                                  )
-                                : undefined,
-                        fx:
-                            vw > 0 && Array.isArray(a.rect)
-                                ? Math.min(
-                                      Math.max(
-                                          (a.rect[0]! - pview![0]!) / vw,
-                                          0,
-                                      ),
-                                      1,
-                                  )
-                                : undefined,
-                    });
+                if (needAnnot) {
+                    commitAnnots(page, pg, annots);
+                    annotScannedPages.add(page);
                 }
-
-                // P0 #5：单页多片段 /TLXC BDC 锚聚合——先收集本页每个 seq 的完整
-                // [min(begin), max(end)]，再与全局 seqPageMap 按 min(page) 合并
-                const pageSpans = new Map<
-                    number,
-                    { begin: number; end: number }
-                >();
-                const mcStack: (number | null)[] = [];
-                (tc?.items ?? []).forEach((it, i) => {
-                    const ty = (it as { type?: unknown }).type;
-                    if (
-                        ty === "beginMarkedContent" ||
-                        ty === "beginMarkedContentProps"
-                    ) {
-                        const s = seqOfTextItem(it);
-                        if (s != null) {
-                            const cur = pageSpans.get(s);
-                            if (!cur) pageSpans.set(s, { begin: i, end: i });
-                            else if (i > cur.end) cur.end = i;
-                        }
-                        mcStack.push(s);
-                    } else if (ty === "endMarkedContent") {
-                        const s = mcStack.pop();
-                        if (s != null) {
-                            const cur = pageSpans.get(s);
-                            if (cur && i > cur.end) cur.end = i;
-                        }
-                    }
-                });
-                for (const [s, span] of pageSpans) {
-                    const prev = seqPageMap.get(s);
-                    if (!prev || page < prev.page) {
-                        seqPageMap.set(s, {
-                            page,
-                            begin: span.begin,
-                            end: span.end,
-                        });
-                    } else if (page === prev.page) {
-                        prev.begin = Math.min(prev.begin, span.begin);
-                        prev.end = Math.max(prev.end, span.end);
-                    }
+                if (wantSeq) {
+                    commitSeq(page, tc?.items);
+                    seqScannedPages.add(page);
                 }
-                scannedPages.add(page);
             } catch {
                 /* 单页拉取失败不阻塞后续页 */
             } finally {
                 inflightPages.delete(page);
             }
         })();
-        inflightPages.set(page, run);
+        inflightPages.set(page, { needSeq: wantSeq, promise: run });
         return run;
     };
 
@@ -293,9 +331,11 @@ export function createPdfDestIndex(deps: {
     };
 
     /** Tier 3a：按需扫描全部剩余页（螺旋外扫 + idle 切片） */
-    const ensureAllPages = (): Promise<void> => {
+    const ensureAllPages = (opts?: { needSeq?: boolean }): Promise<void> => {
         if (aborted) return Promise.resolve();
-        if (allPagesPromise) return allPagesPromise;
+        const needSeq = opts?.needSeq ?? true;
+        if (allSeqPromise) return allSeqPromise;
+        if (!needSeq && allAnnotPromise) return allAnnotPromise;
         const total = deps.numPages();
         if (!total) return Promise.resolve();
         const cur = Math.min(Math.max(deps.currentPage() || 1, 1), total);
@@ -310,22 +350,25 @@ export function createPdfDestIndex(deps: {
                 ? (f: () => void) => window.requestIdleCallback(f)
                 : (f: () => void) => window.setTimeout(f, 16);
 
-        allPagesPromise = new Promise<void>((resolve) => {
+        const doneSet = needSeq ? seqScannedPages : annotScannedPages;
+        const p = new Promise<void>((resolve) => {
             let oi = 0;
             const step = async () => {
-                while (oi < order.length && scannedPages.has(order[oi]!)) oi++;
+                while (oi < order.length && doneSet.has(order[oi]!)) oi++;
                 if (aborted || oi >= order.length) {
                     resolve();
                     return;
                 }
                 const page = order[oi++]!;
-                await scanPage(page);
+                await scanPage(page, { needSeq });
                 if (!aborted && oi < order.length) idle(() => void step());
                 else resolve();
             };
             void step();
         });
-        return allPagesPromise;
+        if (needSeq) allSeqPromise = p;
+        else allAnnotPromise = p;
+        return p;
     };
 
     /** Tier 3b：按需拉取 getDestinations() 全词表落点（idle 24 名/帧） */

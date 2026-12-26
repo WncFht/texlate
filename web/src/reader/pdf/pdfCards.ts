@@ -244,10 +244,10 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         usageJumps = built.jumps;
         setUcard({ rect, entry: built.entry });
 
-        // Tier 3a 懒扫：按需补齐全文档引用站点并在扫完后原位刷新卡面
+        // Tier 3a 懒扫：打开 UsagesCard 仅需引用站点，跳过全文档 getTextContent
         const snapDest = destName;
         // eslint-disable-next-line solid/reactivity -- 异步补扫完成回调，现读当前 ucard 快照
-        void deps.destIndex.ensureAllPages().then(() => {
+        void deps.destIndex.ensureAllPages({ needSeq: false }).then(() => {
             const cur = ucard();
             if (!cur || cur.entry.target.id !== snapDest) return;
             const refreshed = buildUsageEntry(snapDest, key, anchor);
@@ -380,23 +380,22 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             );
         };
         const ANCHOR_SEL = "section.linkAnnotation a[href^='#']";
-        const mo = new MutationObserver((records) => {
-            for (const rec of records) {
-                for (const node of rec.addedNodes) {
-                    if (!(node instanceof Element)) continue;
-                    if (
-                        node instanceof HTMLAnchorElement &&
-                        node.matches(ANCHOR_SEL)
-                    )
-                        labelAnchor(node);
-                    for (const a of node.querySelectorAll<HTMLAnchorElement>(
-                        ANCHOR_SEL,
-                    ))
-                        labelAnchor(a);
-                }
-            }
-        });
-        mo.observe(container, { childList: true, subtree: true });
+        const scanAnnotRoot = (root: Element | null | undefined) => {
+            if (!root) return;
+            for (const a of root.querySelectorAll<HTMLAnchorElement>(ANCHOR_SEL))
+                labelAnchor(a);
+        };
+        const onAnnotLayerRendered = (e?: {
+            source?: {
+                div?: HTMLElement | null;
+                annotationLayer?: { div?: HTMLElement | null } | null;
+            };
+        }) => {
+            scanAnnotRoot(e?.source?.annotationLayer?.div ?? e?.source?.div);
+        };
+        // 先扫一次已渲染的批注层，再订阅 PDF.js 原生单页事件（取代全局 subtree MutationObserver）
+        scanAnnotRoot(container);
+        s.eventBus.on("annotationlayerrendered", onAnnotLayerRendered);
 
         onCleanup(() => {
             ctl.dispose();
@@ -404,7 +403,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             container.removeEventListener("contextmenu", onCtxMenu);
             s.eventBus.off("scalechanging", closeAll);
             s.eventBus.off("pagesdestroy", closeAll);
-            mo.disconnect();
+            s.eventBus.off("annotationlayerrendered", onAnnotLayerRendered);
         });
     });
 

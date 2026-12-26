@@ -10,6 +10,7 @@ import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
 import LivePane from "../panes/LivePane";
 import { fmtClock, fmtElapsed } from "../logic/paneUtils";
+import { fmtInt, parseWarningTag } from "../../taskStats";
 import { t } from "../../i18n";
 
 const STAGES: TaskStage[] = ["fetching", "parsing", "translating", "compiling"];
@@ -231,7 +232,7 @@ export default function TaskProgress(props: Props) {
                 </div>
                 <div class="stat">
                     <dt>{t.progress.tokens}</dt>
-                    <dd class="stat-num">{progStats().tokens}</dd>
+                    <dd class="stat-num">{fmtInt(progStats().tokens)}</dd>
                 </div>
                 <div class="stat">
                     <dt>{t.progress.elapsed}</dt>
@@ -240,14 +241,30 @@ export default function TaskProgress(props: Props) {
             </dl>
             <Show when={props.live?.chunk}>
                 {(c) => (
-                    <ProgressGrid
-                        total={c().total}
-                        done={c().done}
-                        cached={c().cached}
-                        failed={c().failed}
-                        items={props.live?.chunkItems ?? []}
-                        onCellClick={jumpLog}
-                    />
+                    <div class="tp-grid-block">
+                        <div class="tp-grid-legend" aria-hidden="true">
+                            <span>
+                                <i class="lg-dot cell-ok" />
+                                {t.progress.doneChunks}
+                            </span>
+                            <span>
+                                <i class="lg-dot cell-fallback" />
+                                {t.progress.logfixFallback}
+                            </span>
+                            <span>
+                                <i class="lg-dot cell-failed" />
+                                {t.progress.failed}
+                            </span>
+                        </div>
+                        <ProgressGrid
+                            total={c().total}
+                            done={c().done}
+                            cached={c().cached}
+                            failed={c().failed}
+                            items={props.live?.chunkItems ?? []}
+                            onCellClick={jumpLog}
+                        />
+                    </div>
                 )}
             </Show>
             {/* === live reading === 边译边读：已译段全渲染面板（LivePane 经
@@ -278,7 +295,14 @@ export default function TaskProgress(props: Props) {
                 警告 + 日志抽屉）——主区只留态势件；失败格跳转会连本组一起展开 */}
             <Show when={hasDetails()}>
                 <details class="tp-details" ref={(el) => (tpDetails = el)}>
-                    <summary>{t.progress.details}</summary>
+                    <summary>
+                        {t.progress.details}
+                        <Show when={(props.live?.warnings.length ?? 0) > 0}>
+                            <span class="tp-details-warn-badge">
+                                {props.live!.warnings.length}
+                            </span>
+                        </Show>
+                    </summary>
                     <Show when={(props.live?.stages.length ?? 0) > 0}>
                         <ol class="stage-timeline">
                             <For each={props.live!.stages}>
@@ -409,11 +433,25 @@ export default function TaskProgress(props: Props) {
                         <p class="warn-title muted">{t.progress.warnings}</p>
                         <ul class="warn-list">
                             <For each={props.live!.warnings}>
-                                {(w) => (
-                                    <li>
-                                        [{w.code}] {w.message}
-                                    </li>
-                                )}
+                                {(w) => {
+                                    const parsed = parseWarningTag(w.message);
+                                    const code = w.code || parsed.code;
+                                    const body = w.code
+                                        ? w.message
+                                        : parsed.body;
+                                    return (
+                                        <li>
+                                            <Show when={code}>
+                                                {(c) => (
+                                                    <span class="warn-code">
+                                                        {c()}
+                                                    </span>
+                                                )}
+                                            </Show>
+                                            <span>{body}</span>
+                                        </li>
+                                    );
+                                }}
                             </For>
                         </ul>
                     </Show>

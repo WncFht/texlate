@@ -3,6 +3,7 @@
 // （所有 menu.* 键已 100% 落地 i18n/zh.ts 与 en.ts）。
 
 import { flattenCtx, type HitCtx, type PaneSide } from "./hitContext";
+import { t } from "../../i18n";
 
 // ================================================================ when 求值
 
@@ -306,10 +307,20 @@ export interface CmdDeps {
     toastErr?(msg: string): void;
 }
 
-const writeText = (deps: CmdDeps, text: string) =>
-    void (deps.writeText
-        ? deps.writeText(text)
-        : navigator.clipboard?.writeText(text));
+const writeText = async (deps: CmdDeps, text: string): Promise<void> => {
+    try {
+        if (deps.writeText) {
+            await deps.writeText(text);
+        } else if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            throw new Error("clipboard unavailable");
+        }
+        deps.toastOk?.(t.reader.copied);
+    } catch {
+        deps.toastErr?.(t.reader.copyLatex.failed);
+    }
+};
 
 const openUrl = (deps: CmdDeps, url: string): void => {
     if (deps.openUrl) deps.openUrl(url);
@@ -418,16 +429,9 @@ export function registerCommands(
             title: "menu.cite.alphaxiv",
             sec: "cite",
             when: "cite.targetKind == 'bib' && cite.arxivId && caps.discover",
-            run: async (c) => {
-                const res = await c.deps.discoverOverview?.(
-                    c.hit.cite.arxivId ?? "",
-                );
-                if (
-                    res != null &&
-                    typeof res === "object" &&
-                    (res as { available?: boolean }).available === false
-                )
-                    c.deps.toastErr?.("alphaxiv: not indexed");
+            run: (c) => {
+                const id = c.hit.cite.arxivId;
+                if (id) openUrl(c.deps, `https://www.alphaxiv.org/abs/${id}`);
             },
         },
         {

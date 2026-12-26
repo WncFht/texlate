@@ -37,20 +37,11 @@
         var(--panel) 60%
     );
     background-size: 200% 100%;
-    animation: guide-sweep 1.4s ease-in-out infinite;
+    animation: skel-sweep 1.4s ease-in-out infinite;
 }
 
 .guide-skel i:first-child {
     height: 26px;
-}
-
-@keyframes guide-sweep {
-    from {
-        background-position: 120% 0;
-    }
-    to {
-        background-position: -80% 0;
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -231,103 +222,10 @@
     color: var(--ink);
 }
 
-.guide-body h1 {
-    margin: 26px 0 10px;
-    font-size: 21px;
-    font-weight: 700;
-    line-height: 1.4;
-}
-
-.guide-body h2 {
-    margin: 28px 0 10px;
-    padding-top: 10px;
-    font-size: 19px;
-    font-weight: 700;
-    line-height: 1.4;
-    border-top: 1px solid var(--line);
-    scroll-margin-top: 12px;
-}
-
-.guide-body h3 {
-    margin: 18px 0 8px;
-    font-size: 16px;
-    font-weight: 600;
-}
-
+/* 导读正文的 h1–h6/blockquote/table/pre/code/ul/ol/img/a/hr 排版
+   已抽离至 panes.css 的 :where(.pane-html-body, .guide-body) 共用 */
 .guide-body p {
     margin: 10px 0;
-}
-
-.guide-body a {
-    color: var(--cinnabar);
-}
-
-.guide-body img {
-    display: block;
-    margin: 14px auto;
-    max-width: 100%;
-    max-height: 64vh;
-    object-fit: contain;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--panel);
-}
-
-.guide-body ul,
-.guide-body ol {
-    margin: 10px 0;
-    padding-left: 24px;
-}
-
-.guide-body li + li {
-    margin-top: 4px;
-}
-
-.guide-body blockquote {
-    margin: 12px 0;
-    padding: 2px 14px;
-    border-inline-start: 3px solid var(--line-strong);
-    color: var(--ink-2);
-}
-
-.guide-body table {
-    margin: 14px 0;
-    border-collapse: collapse;
-    font-size: 13px;
-    max-width: 100%;
-}
-
-.guide-body th,
-.guide-body td {
-    padding: 6px 10px;
-    border: 1px solid var(--line-strong);
-    text-align: left;
-}
-
-.guide-body th {
-    background: var(--paper-2);
-    font-weight: 600;
-}
-
-.guide-body pre {
-    margin: 12px 0;
-    padding: 10px 14px;
-    background: var(--paper-2);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    overflow: auto;
-    font-size: 13px;
-}
-
-.guide-body code {
-    font-family: var(--font-mono);
-    font-size: 0.92em;
-}
-
-.guide-body hr {
-    margin: 22px 0;
-    border: 0;
-    border-top: 1px solid var(--line);
 }
 
 /* ---------- 引用页脚 ---------- */

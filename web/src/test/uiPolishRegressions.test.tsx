@@ -72,6 +72,8 @@ function makeFakeCanvasCtx() {
         rect: vi.fn(),
         fill: vi.fn(),
         fillRect: vi.fn(),
+        stroke: vi.fn(),
+        strokeRect: vi.fn(),
         fillText: vi.fn(),
         strokeText: vi.fn(),
         drawImage: vi.fn(),

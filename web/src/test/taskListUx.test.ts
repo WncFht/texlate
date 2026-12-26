@@ -24,6 +24,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import type { TaskSnapshot } from "../api/client";
+import { resetTaskListUiState } from "../components/TaskList";
 import { snap as fakeSnap } from "./fakes";
 import { flush } from "./_taskkit";
 import { renderList } from "./_taskdom";
@@ -36,6 +37,7 @@ const snap = (id: string, over: Partial<TaskSnapshot> = {}): TaskSnapshot =>
     fakeSnap(id, { kind: "docx", ...over });
 
 beforeEach(() => {
+    resetTaskListUiState();
     mocks.files.mockReset().mockResolvedValue({
         artifacts: {
             zh_docx: {

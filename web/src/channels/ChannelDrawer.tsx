@@ -9,7 +9,7 @@ import type {
     ProbeReport,
 } from "../api/client";
 import { apiErrText } from "../api/client";
-import Dialog from "../components/Dialog";
+import Dialog, { ConfirmDialog } from "../components/Dialog";
 import Segmented from "../components/Segmented";
 import { colonJoin, fmt, t } from "../i18n";
 import { API_DIALECTS, segOptsWithCurrent } from "../options";
@@ -42,25 +42,38 @@ export default function ChannelDrawer(props: {
     const [sec, setSec] = createSignal<DrawerSec>("basic");
     const [fetchSt, setFetchSt] = createSignal<FetchState | null>(null);
     const [testingModel, setTestingModel] = createSignal<string | null>(null);
+    const [confirmDiscard, setConfirmDiscard] = createSignal(false);
     const ep = () => t.settings.channels;
 
     // 打开沿重置分节与获取弹窗态；关闭沿清理 fetchSt/testingModel，防止下次进入残留旧状态
     let wasOpen = false;
+    let initialSnap = "";
     createEffect(() => {
         const isOpen = props.draft !== null;
         if (isOpen && !wasOpen) {
+            initialSnap = JSON.stringify(props.draft);
             setSec("basic");
             setFetchSt(null);
             setTestingModel(null);
+            setConfirmDiscard(false);
         } else if (!isOpen && wasOpen) {
+            initialSnap = "";
             setFetchSt(null);
             setTestingModel(null);
+            setConfirmDiscard(false);
         }
         wasOpen = isOpen;
     });
 
+    const isDirty = () =>
+        props.draft !== null && JSON.stringify(props.draft) !== initialSnap;
+
     const handleClose = () => {
-        if (props.busy || fetchSt() !== null) return;
+        if (props.busy || fetchSt() !== null || confirmDiscard()) return;
+        if (isDirty()) {
+            setConfirmDiscard(true);
+            return;
+        }
         setFetchSt(null);
         props.onClose();
     };
@@ -76,6 +89,87 @@ export default function ChannelDrawer(props: {
         const s = savedChannel();
         return !!(s && (s.has_api_key || s.key_env));
     };
+
+    // 凭据字段块：新建模式在「基本」首屏直显，与「凭据」节共享同一渲染逻辑
+    const renderCredFields = (d: () => Draft) => (
+        <div class="settings-field">
+            <span>
+                {ep().cred}
+                <Show when={d().id}>
+                    <em class="muted">{ep().credHint}</em>
+                </Show>
+            </span>
+            <Segmented
+                options={[
+                    { value: "key", label: ep().credKey },
+                    { value: "env", label: ep().credEnv },
+                ]}
+                value={d().cred}
+                onChange={(v) =>
+                    props.onUpdate({
+                        cred: v as Draft["cred"],
+                        clear_credentials: false,
+                    })
+                }
+                ariaLabel={ep().cred}
+            />
+            <div class="ch-cred-row">
+                <Show
+                    when={d().cred === "key"}
+                    fallback={
+                        <input
+                            value={d().key_env}
+                            placeholder={ep().envPh}
+                            aria-label={ep().credEnv}
+                            onInput={(e) =>
+                                props.onUpdate({
+                                    key_env: e.currentTarget.value,
+                                    clear_credentials: false,
+                                })
+                            }
+                        />
+                    }
+                >
+                    <input
+                        type="password"
+                        autocomplete="off"
+                        value={d().api_key}
+                        aria-label={t.settings.apiKey}
+                        placeholder={
+                            savedChannel()?.has_api_key
+                                ? ep().keyPh
+                                : t.settings.apiKey
+                        }
+                        onInput={(e) =>
+                            props.onUpdate({
+                                api_key: e.currentTarget.value,
+                                clear_credentials: false,
+                            })
+                        }
+                    />
+                </Show>
+                <Show when={hasStoredCred()}>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        disabled={d().clear_credentials}
+                        onClick={() =>
+                            props.onUpdate({
+                                api_key: "",
+                                key_env: "",
+                                clear_credentials: true,
+                            })
+                        }
+                    >
+                        {ep().credClear}
+                    </button>
+                </Show>
+            </div>
+            <Show when={d().clear_credentials}>
+                <em class="muted">{ep().credCleared}</em>
+            </Show>
+        </div>
+    );
 
     const applyPreset = (presetId: string) => {
         const d = props.draft;
@@ -231,7 +325,7 @@ export default function ChannelDrawer(props: {
             <Dialog
                 open={props.draft !== null}
                 onClose={handleClose}
-                busy={props.busy || fetchSt() !== null}
+                busy={props.busy || fetchSt() !== null || confirmDiscard()}
                 variant="drawer"
                 ariaLabel={props.draft?.id ? ep().editTitle : ep().addTitle}
             >
@@ -355,6 +449,10 @@ export default function ChannelDrawer(props: {
                                                 }
                                             />
                                         </label>
+                                        {/* 新建渠道首屏直显凭据输入，避免初次配置误存无 Key 渠道 */}
+                                        <Show when={!d().id}>
+                                            {renderCredFields(d)}
+                                        </Show>
                                         <div class="settings-field">
                                             <span>{t.settings.dialect}</span>
                                             <Segmented
@@ -413,102 +511,7 @@ export default function ChannelDrawer(props: {
                                     </Show>
 
                                     <Show when={sec() === "cred"}>
-                                        <div class="settings-field">
-                                            <span>
-                                                {ep().cred}
-                                                <em class="muted">
-                                                    {ep().credHint}
-                                                </em>
-                                            </span>
-                                            <Segmented
-                                                options={[
-                                                    {
-                                                        value: "key",
-                                                        label: ep().credKey,
-                                                    },
-                                                    {
-                                                        value: "env",
-                                                        label: ep().credEnv,
-                                                    },
-                                                ]}
-                                                value={d().cred}
-                                                onChange={(v) =>
-                                                    props.onUpdate({
-                                                        cred: v as Draft["cred"],
-                                                        clear_credentials: false,
-                                                    })
-                                                }
-                                                ariaLabel={ep().cred}
-                                            />
-                                            <div class="ch-cred-row">
-                                                <Show
-                                                    when={d().cred === "key"}
-                                                    fallback={
-                                                        <input
-                                                            value={d().key_env}
-                                                            placeholder={
-                                                                ep().envPh
-                                                            }
-                                                            onInput={(e) =>
-                                                                props.onUpdate({
-                                                                    key_env:
-                                                                        e
-                                                                            .currentTarget
-                                                                            .value,
-                                                                    clear_credentials: false,
-                                                                })
-                                                            }
-                                                        />
-                                                    }
-                                                >
-                                                    <input
-                                                        type="password"
-                                                        autocomplete="off"
-                                                        value={d().api_key}
-                                                        placeholder={
-                                                            savedChannel()
-                                                                ?.has_api_key
-                                                                ? ep().keyPh
-                                                                : t.settings
-                                                                      .apiKey
-                                                        }
-                                                        onInput={(e) =>
-                                                            props.onUpdate({
-                                                                api_key:
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value,
-                                                                clear_credentials: false,
-                                                            })
-                                                        }
-                                                    />
-                                                </Show>
-                                                <Show when={hasStoredCred()}>
-                                                    <button
-                                                        type="button"
-                                                        class="btn-ghost"
-                                                        disabled={
-                                                            d()
-                                                                .clear_credentials
-                                                        }
-                                                        onClick={() =>
-                                                            props.onUpdate({
-                                                                api_key: "",
-                                                                key_env: "",
-                                                                clear_credentials: true,
-                                                            })
-                                                        }
-                                                    >
-                                                        {ep().credClear}
-                                                    </button>
-                                                </Show>
-                                            </div>
-                                            <Show when={d().clear_credentials}>
-                                                <em class="muted">
-                                                    {ep().credCleared}
-                                                </em>
-                                            </Show>
-                                        </div>
+                                        {renderCredFields(d)}
                                     </Show>
 
                                     <Show when={sec() === "models"}>
@@ -538,14 +541,7 @@ export default function ChannelDrawer(props: {
                                 </div>
                             </div>
                             <Show when={props.error}>
-                                <p
-                                    class="form-error"
-                                    style={{
-                                        padding: "0 20px",
-                                        margin: "8px 0 0",
-                                    }}
-                                    role="alert"
-                                >
+                                <p class="form-error ch-drawer-err" role="alert">
                                     {props.error}
                                 </p>
                             </Show>
@@ -578,6 +574,20 @@ export default function ChannelDrawer(props: {
                 onToggle={fetchToggle}
                 onConfirm={fetchConfirm}
                 onClose={() => setFetchSt(null)}
+            />
+            <ConfirmDialog
+                open={confirmDiscard()}
+                title={ep().close}
+                description={ep().discardConfirm}
+                confirmLabel={ep().close}
+                cancelLabel={ep().cancel}
+                danger
+                onCancel={() => setConfirmDiscard(false)}
+                onConfirm={() => {
+                    setConfirmDiscard(false);
+                    setFetchSt(null);
+                    props.onClose();
+                }}
             />
         </>
     );

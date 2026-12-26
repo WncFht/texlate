@@ -2,7 +2,16 @@
 // 装配 4 个严格有向无环控制器：readerStore → navController → commandBus → alignController。
 // 删除死 .live-pane 右键委托、删除重复 buildCiteIndex、公式卡走声明式 <LatexCard>。
 
-import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
+import {
+    createEffect,
+    createSignal,
+    For,
+    lazy,
+    onCleanup,
+    onMount,
+    Show,
+    Suspense,
+} from "solid-js";
 import type { KeptRef } from "../api/client";
 import { keptRefs } from "../stores/keptRefs";
 import { settingsStore } from "../stores/settings";
@@ -18,8 +27,8 @@ import Toolbar from "./chrome/Toolbar";
 import TaskProgress from "./chrome/TaskProgress";
 import { FloatBar } from "./chrome/FloatBar";
 import {
+    foldedBannerLabel,
     HelpOverlay,
-    RESULT_TEXT,
     ResultBody,
     ShareBlock,
     StatsDetails,
@@ -37,6 +46,32 @@ import { createCommandBus } from "./state/commandBus";
 import { createAlignController } from "./state/alignController";
 
 const PdfPane = lazy(() => import("./panes/PdfPane"));
+
+const SPLIT_PCT_KEY = "texlate.reader.splitPct";
+const SPLIT_PCT_MIN = 0.25;
+const SPLIT_PCT_MAX = 0.75;
+
+const clampSplit = (v: number): number =>
+    Math.min(SPLIT_PCT_MAX, Math.max(SPLIT_PCT_MIN, v));
+
+const readSavedSplit = (): number | null => {
+    try {
+        const raw = localStorage.getItem(SPLIT_PCT_KEY);
+        if (raw == null) return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? clampSplit(n) : null;
+    } catch {
+        return null;
+    }
+};
+
+const writeSavedSplit = (v: number): void => {
+    try {
+        localStorage.setItem(SPLIT_PCT_KEY, String(clampSplit(v)));
+    } catch {
+        /* 忽略 storage 限制 */
+    }
+};
 
 export interface ReaderShellProps {
     taskId: string;
@@ -62,6 +97,41 @@ export default function ReaderShell(props: ReaderShellProps) {
         statsBtnEl: () => statsBtnEl,
     });
     const align = createAlignController(store, nav, cmd);
+
+    // 恢复用户偏好的分栏比例，并持久化后续调整
+    const savedSplit = readSavedSplit();
+    if (savedSplit !== null) nav.setSplitPct(savedSplit);
+    createEffect(() => {
+        writeSavedSplit(nav.splitPct());
+    });
+
+    // done 含警告默认收起为单行摘要条，避免每次打开成品论文都把 PDF 往下挤；
+    // partial / failed 等异常终态维持默认展开
+    let lastDoneFoldTaskId: string | null = null;
+    createEffect(() => {
+        const s = store.task();
+        if (!s || s.status !== "done" || !store.doneWarnings()) {
+            if (!s || s.status !== "done") lastDoneFoldTaskId = null;
+            return;
+        }
+        if (lastDoneFoldTaskId === s.task_id) return;
+        lastDoneFoldTaskId = s.task_id;
+        store.setBannerFold(true);
+    });
+
+    const onDividerKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Home") {
+            e.preventDefault();
+            nav.setSplitPct(0.5);
+            return;
+        }
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const step = e.shiftKey ? 0.05 : 0.02;
+        const dir = e.key === "ArrowLeft" ? -1 : 1;
+        const logicalDir = store.swapped() ? -dir : dir;
+        nav.setSplitPct((cur) => clampSplit(cur + logicalDir * step));
+    };
 
     // 分享/统计弹层外部点击收起（Escape 由统一 EscStack 接管，避免双塌两层）
     bindMenuDismiss({
@@ -559,6 +629,15 @@ export default function ReaderShell(props: ReaderShellProps) {
                                             </span>
                                         )}
                                     </Show>
+                                    <button
+                                        type="button"
+                                        class="pop-close"
+                                        aria-label={t.pane.close}
+                                        title={t.pane.close}
+                                        onClick={() => cmd.setStatsOpen(false)}
+                                    >
+                                        ×
+                                    </button>
                                 </div>
                             </div>
                             <StatsDetails stats={store.resultStats()} />
@@ -574,7 +653,20 @@ export default function ReaderShell(props: ReaderShellProps) {
                             role="dialog"
                             aria-label={t.reader.shareBtn}
                         >
-                            <p class="share-pop-text">{t.reader.shareBanner}</p>
+                            <div class="share-pop-head">
+                                <p class="share-pop-text">
+                                    {t.reader.shareBanner}
+                                </p>
+                                <button
+                                    type="button"
+                                    class="pop-close"
+                                    aria-label={t.pane.close}
+                                    title={t.pane.close}
+                                    onClick={() => cmd.setShareOpen(false)}
+                                >
+                                    ×
+                                </button>
+                            </div>
                             {renderShare()}
                         </div>
                     </Show>
@@ -623,9 +715,11 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         }
                                     >
                                         <span>
-                                            {RESULT_TEXT[st()] ??
-                                                t.status[st()] ??
-                                                st()}
+                                            {foldedBannerLabel(
+                                                st(),
+                                                store.task()?.warnings?.length ??
+                                                    0,
+                                            )}
                                         </span>
                                         <span class="rb-fold-hint">
                                             {t.reader.resultExpand} ⌄
@@ -663,8 +757,12 @@ export default function ReaderShell(props: ReaderShellProps) {
                         <div
                             class="pane-divider"
                             role="separator"
+                            tabIndex={0}
                             aria-orientation="vertical"
                             aria-label={t.reader.splitDivider}
+                            aria-valuenow={Math.round(nav.splitPct() * 100)}
+                            aria-valuemin={25}
+                            aria-valuemax={75}
                             title={t.reader.splitDividerTip}
                             style={{
                                 cursor: "col-resize",
@@ -676,6 +774,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                             onPointerDown={(e) => {
                                 if (panesEl) nav.onDividerDown(e, panesEl);
                             }}
+                            onKeyDown={onDividerKeyDown}
                             onDblClick={() => nav.setSplitPct(0.5)}
                         />
                     </Show>
@@ -812,8 +911,27 @@ export default function ReaderShell(props: ReaderShellProps) {
                     store.view() === "loading"
                 }
             >
-                <main class="reader-fatal">
-                    <p class="muted">{t.reader.loading}</p>
+                <main
+                    class="reader-skel"
+                    role="status"
+                    aria-label={t.reader.loading}
+                >
+                    <div class="reader-skel-bar" aria-hidden="true">
+                        <i class="rsk-pill wide" />
+                        <i class="rsk-pill" />
+                        <i class="rsk-pill" />
+                    </div>
+                    <div
+                        class="reader-skel-panes"
+                        classList={{ single: store.mode() !== "split" }}
+                        aria-hidden="true"
+                    >
+                        <div class="reader-skel-pane" />
+                        <Show when={store.mode() === "split"}>
+                            <div class="reader-skel-pane" />
+                        </Show>
+                        <span class="spinner reader-skel-spin" />
+                    </div>
                 </main>
             </Show>
         </div>
