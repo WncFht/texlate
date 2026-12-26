@@ -17,6 +17,7 @@ from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,
     cjk_glue_fix,
+    cjk_macro_space_fix,
     cjk_punct_close_guard,
     dblbrace_arg_fix,
     seg_join,
@@ -353,7 +354,9 @@ def _realign_spans(
         orig = raw[s:e]
         if not orig:
             continue
-        post = dblbrace_arg_fix(cjk_punct_close_guard(cjk_glue_fix(orig)))
+        post = cjk_macro_space_fix(
+            dblbrace_arg_fix(cjk_punct_close_guard(cjk_glue_fix(orig)))
+        )
         lo = max(0, s + delta - 64)
         hi = min(len(final), e + delta + 64 + max(0, len(post) - len(orig)))
         hit = final.find(post, lo, hi)
@@ -421,6 +424,7 @@ def _reconstruct_impl(
         result = cjk_glue_fix(result)
         result = cjk_punct_close_guard(result)
         result = dblbrace_arg_fix(result)
+        result = cjk_macro_space_fix(result)
         if record_spans:
             spans = _realign_spans(raw, result, spans)
     return result, spans

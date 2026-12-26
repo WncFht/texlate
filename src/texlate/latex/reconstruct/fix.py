@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from texlate.core.nets import needs_seam_space
 from texlate.core.texscan import mask_tex
-from texlate.core.text import CJK_RANGES
+from texlate.core.text import CJK_RANGES, is_cjk_cp
 from texlate.latex.placeholder import PH_RX
 
 if TYPE_CHECKING:
@@ -109,6 +109,155 @@ def dblbrace_arg_fix(s: str) -> str:
     for start, end, repl in reversed(edits):
         s = s[:start] + repl + s[end:]
     return s
+
+
+_CJK_MACRO_RX = re.compile(r"\\(?:cite[a-z*]*|mbox|cref|Cref|ref|eqref)(?![a-zA-Z@])")
+
+
+def _find_math_end(masked: str, start: int, close: str) -> int:
+    """从数学定界符之后起扫描到对应闭合定界符结尾（尊重反斜杠转义）。"""
+    j, n = start, len(masked)
+    while j < n:
+        if masked[j] == "\\":
+            if masked.startswith(close, j):
+                return j + len(close)
+            j += 2
+            continue
+        if masked.startswith(close, j):
+            return j + len(close)
+        j += 1
+    return n
+
+
+def _mask_tex_and_math(s: str) -> str:
+    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]``。"""
+    masked = mask_tex(s)
+    out = list(masked)
+    i, n = 0, len(masked)
+    while i < n:
+        ch = masked[i]
+        close: str | None = None
+        body_start = i
+        if ch == "\\":
+            if i + 1 < n and masked[i + 1] in ("(", "["):
+                close = "\\)" if masked[i + 1] == "(" else "\\]"
+                body_start = i + 2
+            else:
+                i += 2
+                continue
+        elif ch == "$":
+            close = "$$" if i + 1 < n and masked[i + 1] == "$" else "$"
+            body_start = i + len(close)
+        if close is None:
+            i += 1
+            continue
+        end = _find_math_end(masked, body_start, close)
+        out[i:end] = " " * (end - i)
+        i = end
+    return "".join(out)
+
+
+def _skip_bracket_arg(masked: str, start: int) -> int | None:
+    """跳过一个平衡 ``[...]`` 可选参数（内部跟踪花括深度 ``gdepth``）。"""
+    j, n = start + 1, len(masked)
+    bdepth, gdepth = 1, 0
+    while j < n and bdepth > 0:
+        ch = masked[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == "{":
+            gdepth += 1
+        elif ch == "}":
+            gdepth = max(0, gdepth - 1)
+        elif gdepth == 0 and ch in "[]":
+            bdepth += 1 if ch == "[" else -1
+        j += 1
+    return j if bdepth == 0 else None
+
+
+def _skip_brace_arg(masked: str, start: int) -> int | None:
+    """跳过一个平衡 ``{...}`` 必需参数（支持任意嵌套）。"""
+    j, n = start + 1, len(masked)
+    depth = 1
+    while j < n and depth > 0:
+        ch = masked[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch in "{}":
+            depth += 1 if ch == "{" else -1
+        j += 1
+    return j if depth == 0 else None
+
+
+def _scan_macro_end(masked: str, start: int) -> int | None:
+    """从宏名结尾位置跳过可选 ``[...]`` 与必需 ``{...}``（支持任意花括嵌套）。"""
+    i, n = start, len(masked)
+    while i < n and masked[i] == "[":
+        nxt = _skip_bracket_arg(masked, i)
+        if nxt is None:
+            return None
+        i = nxt
+    if i >= n or masked[i] != "{":
+        return None
+    return _skip_brace_arg(masked, i)
+
+
+def _apply_deletions(s: str, dels: list[tuple[int, int]]) -> str:
+    """逆序删除互不重叠的 ``[start, end)`` 区间。"""
+    if not dels:
+        return s
+    dels.sort(reverse=True)
+    prev_start = len(s) + 1
+    for start, end in dels:
+        if end > prev_start:
+            continue
+        s = s[:start] + s[end:]
+        prev_start = start
+    return s
+
+
+def _space_run_before(masked: str, pos: int) -> tuple[int, int] | None:
+    r"""若 ``pos`` 之前是紧跟 CJK 的 ``[ \t~]+``，返回该空白区间。"""
+    start = pos
+    while start > 0 and masked[start - 1] in " \t~":
+        start -= 1
+    if start < pos and start > 0 and is_cjk_cp(ord(masked[start - 1])):
+        return (start, pos)
+    return None
+
+
+def _space_run_after(masked: str, pos: int) -> tuple[int, int] | None:
+    r"""若 ``pos`` 之后是紧接 CJK 的 ``[ \t~]+``，返回该空白区间。"""
+    end, n = pos, len(masked)
+    while end < n and masked[end] in " \t~":
+        end += 1
+    if end > pos and end < n and is_cjk_cp(ord(masked[end])):
+        return (pos, end)
+    return None
+
+
+def cjk_macro_space_fix(s: str) -> str:
+    r"""清除紧邻 CJK 汉字与 ``\cite*`` / ``\mbox`` / ``\cref`` / ``\Cref`` / ``\ref`` / ``\eqref`` 的多余 ``[ \t~]+``。
+
+    只在 ``mask_tex`` + 数学定界遮盖视图上定位（注释/verbatim/数学均不动），
+    不吃换行、不影响任何纯西文文本。支持 ``\mbox{\cref{fig:a}}`` 等嵌套花括参数。
+    """
+    if "\\" not in s or (" " not in s and "\t" not in s and "~" not in s):
+        return s
+    masked = _mask_tex_and_math(s)
+    dels: list[tuple[int, int]] = []
+    for m in _CJK_MACRO_RX.finditer(masked):
+        if (before := _space_run_before(masked, m.start())) is not None:
+            dels.append(before)
+        arg_end = _scan_macro_end(masked, m.end())
+        if (
+            arg_end is not None
+            and (after := _space_run_after(masked, arg_end)) is not None
+        ):
+            dels.append(after)
+    return _apply_deletions(s, dels)
 
 
 #: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上即成更长 cs 名

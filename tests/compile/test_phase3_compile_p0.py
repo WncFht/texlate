@@ -514,6 +514,143 @@ def test_hjfy_1hop_preamble_xetex_driver_and_zh_tw(
     )
 
 
+def test_hjfy_single_script_otf_beats_multiscript_ttc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug A 回归：单语种 SC/TC OTF/TTF 严格优先于多语种 ``.ttc``（避免 index 0 日文字形）。"""
+    import texlate.compile.engine.hjfy as hjfy_mod  # noqa: PLC0415
+
+    # 1) 模拟目录中同时存在 .ttc 与单语种 OTF/TTF（SC 与 TC）
+    font_dir = tmp_path / "fonts"
+    font_dir.mkdir()
+    for name in (
+        "NotoSerifCJK-Regular.ttc",
+        "NotoSerifCJK-Bold.ttc",
+        "NotoSansCJK-Regular.ttc",
+        "NotoSansCJK-Bold.ttc",
+        "FandolSong-Regular.otf",
+        "FandolSong-Bold.otf",
+        "FandolHei-Regular.otf",
+        "FandolHei-Bold.otf",
+        "LXGWWenKaiMono-Regular.ttf",
+        "FandolKai-Regular.otf",
+        "NotoSerifCJKtc-Regular.otf",
+        "NotoSerifCJKtc-Bold.otf",
+        "NotoSansCJKtc-Regular.otf",
+        "NotoSansCJKtc-Bold.otf",
+        "NotoSansMonoCJKtc-Regular.otf",
+    ):
+        (font_dir / name).write_bytes(b"FONT")
+
+    for env_key in (
+        "HJFY_CJK_SERIF",
+        "HJFY_CJK_FONT",
+        "HJFY_CJK_SERIF_BOLD",
+        "HJFY_CJK_BOLD_FONT",
+        "HJFY_CJK_SANS",
+        "HJFY_CJK_SANS_BOLD",
+        "HJFY_CJK_MONO",
+        "HJFY_CJK_ITALIC",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+    monkeypatch.setattr(hjfy_mod, "_font_search_roots", lambda: [font_dir])
+
+    sc_fonts = HjfyPdflatexEngine(cjk_lang="SC").resolve_cjk_fonts()
+    assert sc_fonts["HJFY_CJK_SERIF"].name == "FandolSong-Regular.otf"
+    assert sc_fonts["HJFY_CJK_SERIF_BOLD"].name == "FandolSong-Bold.otf"
+    assert sc_fonts["HJFY_CJK_SANS"].name == "FandolHei-Regular.otf"
+    assert sc_fonts["HJFY_CJK_SANS_BOLD"].name == "FandolHei-Bold.otf"
+    assert sc_fonts["HJFY_CJK_MONO"].name == "LXGWWenKaiMono-Regular.ttf"
+    assert sc_fonts["HJFY_CJK_ITALIC"].name == "FandolKai-Regular.otf"
+    assert not any(p.suffix == ".ttc" for p in sc_fonts.values())
+
+    tc_fonts = HjfyPdflatexEngine(cjk_lang="TC").resolve_cjk_fonts()
+    assert tc_fonts["HJFY_CJK_SERIF"].name == "NotoSerifCJKtc-Regular.otf"
+    assert tc_fonts["HJFY_CJK_SERIF_BOLD"].name == "NotoSerifCJKtc-Bold.otf"
+    assert tc_fonts["HJFY_CJK_SANS"].name == "NotoSansCJKtc-Regular.otf"
+    assert tc_fonts["HJFY_CJK_SANS_BOLD"].name == "NotoSansCJKtc-Bold.otf"
+    assert tc_fonts["HJFY_CJK_MONO"].name == "NotoSansMonoCJKtc-Regular.otf"
+    assert not any(p.suffix == ".ttc" for p in tc_fonts.values())
+
+    # 2) 还原真实宿主机解析：若存在 Fandol，6 槽不得回落到 .ttc
+    monkeypatch.undo()
+    real_fonts = HjfyPdflatexEngine(cjk_lang="SC").resolve_cjk_fonts()
+    if Path(
+        "/usr/share/texmf-dist/fonts/opentype/public/fandol/FandolSong-Regular.otf"
+    ).is_file():
+        assert real_fonts["HJFY_CJK_SERIF"].suffix != ".ttc"
+        assert real_fonts["HJFY_CJK_SERIF_BOLD"].suffix != ".ttc"
+        assert real_fonts["HJFY_CJK_SANS"].suffix != ".ttc"
+        assert real_fonts["HJFY_CJK_SANS_BOLD"].suffix != ".ttc"
+        assert real_fonts["HJFY_CJK_MONO"].suffix != ".ttc"
+        assert real_fonts["HJFY_CJK_ITALIC"].suffix != ".ttc"
+
+
+def test_hjfy_zh_localization_cleveref_formats(tmp_path: Path) -> None:
+    """Bug B 回归：SC/TC ``cleveref`` 使用自然的 ``第#1节`` / ``第#1章`` 格式并可通过实编。"""
+    import shutil  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    # SC 常量断言（\def 体内双写 ##）
+    assert r"\crefformat{section}{第##2##1##3节}" in HJFY_ZH_LOCALIZATION
+    assert r"\Crefformat{section}{第##2##1##3节}" in HJFY_ZH_LOCALIZATION
+    assert (
+        r"\crefrangeformat{section}{第##3##1##4--##5##2##6节}" in HJFY_ZH_LOCALIZATION
+    )
+    assert (
+        r"\crefmultiformat{section}{第##2##1##3节}{与第##2##1##3节}{、第##2##1##3节}{及第##2##1##3节}"
+        in HJFY_ZH_LOCALIZATION
+    )
+    assert r"\crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_LOCALIZATION
+    assert r"\Crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_LOCALIZATION
+    assert r"\crefname{remark}{注}{注}" in HJFY_ZH_LOCALIZATION
+
+    # TC 常量断言
+    assert r"\crefformat{section}{第##2##1##3節}" in HJFY_ZH_TW_LOCALIZATION
+    assert r"\Crefformat{section}{第##2##1##3節}" in HJFY_ZH_TW_LOCALIZATION
+    assert (
+        r"\crefrangeformat{section}{第##3##1##4--##5##2##6節}"
+        in HJFY_ZH_TW_LOCALIZATION
+    )
+    assert (
+        r"\crefmultiformat{section}{第##2##1##3節}{與第##2##1##3節}{、第##2##1##3節}{及第##2##1##3節}"
+        in HJFY_ZH_TW_LOCALIZATION
+    )
+    assert r"\crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_TW_LOCALIZATION
+    assert r"\Crefformat{chapter}{第##2##1##3章}" in HJFY_ZH_TW_LOCALIZATION
+    assert r"\crefname{remark}{註}{註}" in HJFY_ZH_TW_LOCALIZATION
+
+    # 若宿主机装有 hjfy-pdflatex 与 pdftotext，则实编验证 cleveref + hyperref 零报错
+    eng = HjfyPdflatexEngine()
+    binary = eng.detect()
+    pdftotext_bin = shutil.which("pdftotext")
+    if not binary or not pdftotext_bin:
+        return
+    tex = (
+        "\\documentclass{article}\n"
+        "\\usepackage{hyperref}\n"
+        "\\usepackage{cleveref}\n"
+        f"{HJFY_ZH_LOCALIZATION}\n"
+        "\\begin{document}\n"
+        "\\section{导言}\\label{sec:a}\n"
+        "\\subsection{子节}\\label{sec:sub}\n"
+        "\\section{方法}\\label{sec:b}\n"
+        "参见\\cref{sec:a}、\\Cref{sec:sub}与\\cref{sec:a,sec:b}。\n"
+        "\\end{document}\n"
+    )
+    (tmp_path / "main.tex").write_text(tex, encoding="utf-8")
+    res = eng.compile(tmp_path, "main.tex", passes=2, timeout=60.0)
+    assert res.ok, res.log_text[-1000:]
+    assert res.pdf is not None
+    txt = subprocess.check_output(  # noqa: S603
+        [pdftotext_bin, str(res.pdf), "-"], text=True, timeout=15
+    )
+    assert "第1节" in txt
+    assert "第1.1节" in txt
+    assert "第1节与第2节" in txt
+    assert "节 1" not in txt
+
+
 # ---------------------------------------------------------------- 高 ROI: soul_cjk_shim & 清理
 
 

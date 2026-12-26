@@ -61,8 +61,12 @@ def _build_zh_localization(
     tag: str,
     captions: dict[str, str],
     crefs: dict[str, str],
+    conj_and: str,
+    conj_last: str,
 ) -> str:
     r"""构造轻量中文本地化宏块（全部经 ``\@ifundefined`` 守卫，兼容 ``babel`` 与 ``cleveref``）。"""
+    sec_unit = crefs["section"]
+    chap_unit = captions["chaptername"]
     cap_lines = "\n".join(
         f"  \\@ifundefined{{{k}}}{{}}{{\\def\\{k}{{{v}}}}}%"
         for k, v in captions.items()
@@ -70,6 +74,23 @@ def _build_zh_localization(
     cref_lines = "\n".join(
         f"      \\crefname{{{k}}}{{{v}}}{{{v}}}\\Crefname{{{k}}}{{{v}}}{{{v}}}%"
         for k, v in crefs.items()
+    )
+    # 在 \def\tlx@zh@localize 体内，cleveref 格式参数须双写为 ##1..##6
+    cref_format_lines = "\n".join(
+        (
+            f"      \\crefformat{{{env}}}{{第##2##1##3{sec_unit}}}%"
+            f"\n      \\Crefformat{{{env}}}{{第##2##1##3{sec_unit}}}%"
+            f"\n      \\crefrangeformat{{{env}}}{{第##3##1##4--##5##2##6{sec_unit}}}%"
+            f"\n      \\crefmultiformat{{{env}}}{{第##2##1##3{sec_unit}}}"
+            f"{{{conj_and}第##2##1##3{sec_unit}}}"
+            f"{{、第##2##1##3{sec_unit}}}"
+            f"{{{conj_last}第##2##1##3{sec_unit}}}%"
+        )
+        for env in ("section", "subsection")
+    )
+    chap_format_lines = (
+        f"      \\crefformat{{chapter}}{{第##2##1##3{chap_unit}}}%\n"
+        f"      \\Crefformat{{chapter}}{{第##2##1##3{chap_unit}}}%"
     )
     return (
         f"\n% texlate: lightweight {tag} localization (hjfy-pdflatex, babel + cleveref safe)\n"
@@ -91,6 +112,10 @@ def _build_zh_localization(
         "  \\@ifpackageloaded{cleveref}{%\n"
         "    \\ifdefined\\crefname\n"
         f"{cref_lines}\n"
+        "    \\fi\n"
+        "    \\ifdefined\\crefformat\n"
+        f"{cref_format_lines}\n"
+        f"{chap_format_lines}\n"
         "    \\fi\n"
         "  }{}%\n"
         "}%\n"
@@ -132,8 +157,11 @@ HJFY_ZH_LOCALIZATION: Final[str] = _build_zh_localization(
         "proposition": "命题",
         "corollary": "推论",
         "definition": "定义",
+        "remark": "注",
         "algorithm": "算法",
     },
+    conj_and="与",
+    conj_last="及",
 )
 
 HJFY_ZH_TW_LOCALIZATION: Final[str] = _build_zh_localization(
@@ -165,8 +193,11 @@ HJFY_ZH_TW_LOCALIZATION: Final[str] = _build_zh_localization(
         "proposition": "命題",
         "corollary": "推論",
         "definition": "定義",
+        "remark": "註",
         "algorithm": "演算法",
     },
+    conj_and="與",
+    conj_last="及",
 )
 
 
@@ -200,28 +231,32 @@ _XETEX_DRIVER_RX: Final = re.compile(
     r"(?P<brace>\{(?P<popts>[^{}]*\bxetex\b[^{}]*)\})"
 )
 
-#: 6 个 CJK 字体环境变量槽位的候选文件名表（优先开源高质量简中字体，兜底 TeX Live Fandol）。
+#: 6 个 CJK 字体环境变量槽位的候选文件名表。
+#: 单语种简中 OTF/TTF 严格排在多语种 .ttc 集合之前：hjfy-pdflatex 固定打开 .ttc 的
+#: face index 0（Arch Linux 的 Noto*CJK-*.ttc 中 index 0 为日文字形，忽略 HJFY_CJK_LANG=SC）。
 _CJK_SLOT_CANDIDATES: Final[dict[str, tuple[str, ...]]] = {
     "HJFY_CJK_SERIF": (
         "NotoSerifCJKsc-Regular.otf",
-        "NotoSerifCJK-Regular.ttc",
-        "FandolSong-Regular.otf",
         "SourceHanSerifSC-Regular.otf",
-        "Songti.ttc",
+        "FandolSong-Regular.otf",
         "STSong.ttf",
         "SimSun.ttf",
+        "SimSun.ttc",
+        "Songti.ttc",
+        "NotoSerifCJK-Regular.ttc",
     ),
     "HJFY_CJK_SERIF_BOLD": (
         "NotoSerifCJKsc-Bold.otf",
-        "NotoSerifCJK-Bold.ttc",
-        "FandolSong-Bold.otf",
         "SourceHanSerifSC-Bold.otf",
+        "FandolSong-Bold.otf",
+        "NotoSerifCJK-Bold.ttc",
     ),
     "HJFY_CJK_SANS": (
         "NotoSansCJKsc-Regular.otf",
-        "NotoSansCJK-Regular.ttc",
-        "FandolHei-Regular.otf",
         "SourceHanSansSC-Regular.otf",
+        "FandolHei-Regular.otf",
+        "HarmonyOS_Sans_SC_Regular.ttf",
+        "NotoSansCJK-Regular.ttc",
         "wqy-zenhei.ttc",
         "wqy-microhei.ttc",
         "PingFang.ttc",
@@ -229,9 +264,10 @@ _CJK_SLOT_CANDIDATES: Final[dict[str, tuple[str, ...]]] = {
     ),
     "HJFY_CJK_SANS_BOLD": (
         "NotoSansCJKsc-Bold.otf",
-        "NotoSansCJK-Bold.ttc",
-        "FandolHei-Bold.otf",
         "SourceHanSansSC-Bold.otf",
+        "FandolHei-Bold.otf",
+        "HarmonyOS_Sans_SC_Bold.ttf",
+        "NotoSansCJK-Bold.ttc",
     ),
     "HJFY_CJK_MONO": (
         "NotoSansMonoCJKsc-Regular.otf",
@@ -244,8 +280,8 @@ _CJK_SLOT_CANDIDATES: Final[dict[str, tuple[str, ...]]] = {
     "HJFY_CJK_ITALIC": (
         "FandolKai-Regular.otf",
         "LXGWWenKai-Regular.ttf",
-        "Kaiti.ttc",
         "STKaiti.ttf",
+        "Kaiti.ttc",
     ),
 }
 
@@ -271,13 +307,15 @@ def _file_sha256_short(path: Path) -> str:
 
 
 def _font_search_roots() -> list[Path]:
-    """宿主机与 TeX Live 字体搜索目录（按确定性优先级排序）。"""
+    """宿主机与 TeX Live 字体搜索目录（按确定性优先级排序并去重）。"""
     roots: list[Path] = [
         Path("/usr/share/fonts/noto-cjk"),
         Path("/usr/share/fonts/opentype/noto"),
         Path("/usr/share/fonts/opentype/noto-cjk"),
+        Path("/usr/share/fonts/OTF"),
         Path("/usr/share/fonts/wenquanyi"),
         Path("/usr/share/fonts/TTF"),
+        Path("/usr/share/fonts"),
         Path("/usr/local/share/fonts"),
         Path.home() / ".local" / "share" / "fonts",
         Path.home() / ".fonts",
@@ -287,30 +325,42 @@ def _font_search_roots() -> list[Path]:
     dist = _texmfdist()
     if dist:
         roots.append(Path(dist) / "fonts" / "opentype" / "public" / "fandol")
-    return roots
+    roots.append(Path("/usr/share/texmf-dist/fonts/opentype/public/fandol"))
+    texlive_root = Path("/usr/local/texlive")
+    if texlive_root.is_dir():
+        with contextlib.suppress(OSError):
+            roots.extend(
+                sorted(
+                    texlive_root.glob("*/texmf-dist/fonts/opentype/public/fandol"),
+                    reverse=True,
+                )
+            )
+    return list(dict.fromkeys(roots))
 
 
-#: 繁体中文（TC）优先字形候选表（找不到独立 TC 字体时自动回落通用 TTC / Fandol）。
+#: 繁体中文（TC）优先字形候选表：单语种繁中 OTF/TTF 严格排在多语种 .ttc 之前。
 _CJK_SLOT_CANDIDATES_TC: Final[dict[str, tuple[str, ...]]] = {
     "HJFY_CJK_SERIF": (
         "NotoSerifCJKtc-Regular.otf",
-        "NotoSerifCJK-Regular.ttc",
         "SourceHanSerifTC-Regular.otf",
+        "NotoSerifCJK-Regular.ttc",
     ),
     "HJFY_CJK_SERIF_BOLD": (
         "NotoSerifCJKtc-Bold.otf",
-        "NotoSerifCJK-Bold.ttc",
         "SourceHanSerifTC-Bold.otf",
+        "NotoSerifCJK-Bold.ttc",
     ),
     "HJFY_CJK_SANS": (
         "NotoSansCJKtc-Regular.otf",
-        "NotoSansCJK-Regular.ttc",
         "SourceHanSansTC-Regular.otf",
+        "IBMPlexSansTC-Regular.ttf",
+        "NotoSansCJK-Regular.ttc",
     ),
     "HJFY_CJK_SANS_BOLD": (
         "NotoSansCJKtc-Bold.otf",
-        "NotoSansCJK-Bold.ttc",
         "SourceHanSansTC-Bold.otf",
+        "IBMPlexSansTC-Bold.ttf",
+        "NotoSansCJK-Bold.ttc",
     ),
     "HJFY_CJK_MONO": (
         "NotoSansMonoCJKtc-Regular.otf",

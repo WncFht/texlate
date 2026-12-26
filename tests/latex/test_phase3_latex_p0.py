@@ -15,6 +15,7 @@ from texlate.latex.model import ArgSpec
 from texlate.latex.mouth import Mouth, Tok
 from texlate.latex.reconstruct import (
     cjk_glue_fix,
+    cjk_macro_space_fix,
     reconstruct,
     reconstruct_with_spans,
     splice_emit_issues,
@@ -249,3 +250,78 @@ def test_tcolorbox_mdframed_longtblr_talltblr_subfloat() -> None:
     assert any("First subfigure caption text" in c.content for c in r_sf.chunks)
     assert not any("includegraphics" in c.content for c in r_sf.chunks)
     assert reconstruct(r_sf) == subf_src
+
+
+# ---------------------------------------------------------------- Bug C: CJK macro spacing
+
+
+def test_cjk_macro_space_fix_cases_and_safety() -> None:
+    """Bug C：清除 CJK 与引用/\\mbox 宏之间多余 ``[ \\t~]+``，绝不损伤西文/注释/数学/换行。"""
+    # 典型真实论文案例
+    assert (
+        cjk_macro_space_fix("传统图景~\\citep{wen2025understanding}相反")
+        == "传统图景\\citep{wen2025understanding}相反"
+    )
+    assert (
+        cjk_macro_space_fix("超越 \\mbox{大步长一阶方法} 的二阶优化器")
+        == "超越\\mbox{大步长一阶方法}的二阶优化器"
+    )
+    assert (
+        cjk_macro_space_fix("在 \\cref{sec:a} 的 \\mbox{\\cref{fig:b}} 中")
+        == "在\\cref{sec:a}的\\mbox{\\cref{fig:b}}中"
+    )
+    # 更深花括嵌套、可选参数与星号变体
+    assert (
+        cjk_macro_space_fix("参见 \\mbox{\\textbf{\\cref{fig:b}}} 中")
+        == "参见\\mbox{\\textbf{\\cref{fig:b}}}中"
+    )
+    assert (
+        cjk_macro_space_fix("文献 \\citep[见][第 1 节]{a} 表明")
+        == "文献\\citep[见][第 1 节]{a}表明"
+    )
+    assert cjk_macro_space_fix("如 \\cite*{k} 所述") == "如\\cite*{k}所述"
+    assert (
+        cjk_macro_space_fix("见 \\Cref{s} 和 \\ref{r} 与 \\eqref{e} 等")
+        == "见\\Cref{s}和\\ref{r}与\\eqref{e}等"
+    )
+    # 纯西文逐字节不变
+    for en in (
+        "Section~\\ref{a}",
+        "Figure \\ref{b}",
+        "word \\cite{a} word",
+        "As shown in \\mbox{\\cref{fig:b}} above.",
+    ):
+        assert cjk_macro_space_fix(en) == en
+    # 注释、verbatim、数学定界与换行不受影响
+    assert cjk_macro_space_fix("中文 % \\cite{a} 中文") == "中文 % \\cite{a} 中文"
+    assert (
+        cjk_macro_space_fix("\\begin{verbatim}中文 \\cite{a} 中文\\end{verbatim}")
+        == "\\begin{verbatim}中文 \\cite{a} 中文\\end{verbatim}"
+    )
+    assert cjk_macro_space_fix("$中文 \\ref{b} 中文$") == "$中文 \\ref{b} 中文$"
+    assert cjk_macro_space_fix("\\(中文 \\ref{b} 中文\\)") == "\\(中文 \\ref{b} 中文\\)"
+    assert cjk_macro_space_fix("中文\n\\cite{a}\n中文") == "中文\n\\cite{a}\n中文"
+    # 幂等性
+    mixed = "传统图景~\\citep{wen2025understanding}相反，见 \\mbox{\\cref{fig:b}} 中。"
+    once = cjk_macro_space_fix(mixed)
+    assert cjk_macro_space_fix(once) == once
+
+
+def test_cjk_macro_space_fix_emit_symmetric_no_false_drop() -> None:
+    """``reconstruct`` 与 ``splice_emit_issues`` 双侧对称应用 ``cjk_macro_space_fix``。"""
+    src = (
+        "\\documentclass{article}\n\\begin{document}\n"
+        "Contrary to the conventional picture~\\citep{wen2025understanding}, "
+        "see \\cref{sec:a} and \\mbox{\\cref{fig:b}}.\n"
+        "\\end{document}\n"
+    )
+    scan = parse_tex(src)
+    assert len(scan.chunks) == 1
+    cid = scan.chunks[0].id
+    trans = {
+        cid: "与传统图景~\\citep{wen2025understanding}相反，参见 \\cref{sec:a} 的 \\mbox{\\cref{fig:b}} 中。"
+    }
+    zh_tex = reconstruct(scan, trans, mark_seq0=0)
+    assert "传统图景\\citep{wen2025understanding}相反" in zh_tex
+    assert "参见\\cref{sec:a}的\\mbox{\\cref{fig:b}}中" in zh_tex
+    assert splice_emit_issues(src, zh_tex, trans, "main.tex") == []

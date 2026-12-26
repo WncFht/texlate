@@ -552,7 +552,7 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
             assert "pdfliteral" not in title
 
         full_text = "\n".join(page.get_text() for page in doc)
-        for token in ("摘要", "节1", "图1", "表1", "式(1)", "定理1", "图2"):
+        for token in ("摘要", "第1节", "图1", "表1", "式(1)", "定理1", "图2"):
             assert token in full_text, (
                 f"missing localized token {token!r} in:\n{full_text}"
             )
