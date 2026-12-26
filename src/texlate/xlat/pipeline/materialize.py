@@ -1,6 +1,6 @@
-"""pipeline 物化域（自 ``pipeline`` 出叶）：system prompt memo + 文档级术语/锚定/点名册 + 段级缓存。
+"""pipeline 物化域：system prompt memo + 文档级术语/锚定/点名册 + 段级缓存。
 
-``_XlatMaterialize`` 是 ``XlatPipeline`` 的物化臂 mixin——文档级过滤
+``_XlatMaterialize`` 是 ``XlatPipeline`` 的物化分支 mixin——文档级过滤
 一次、跑批期间 system prompt 逐字节恒定；段级缓存读写含毒译拒写与
 命中旧毒清除。
 """

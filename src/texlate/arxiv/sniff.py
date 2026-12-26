@@ -94,7 +94,7 @@ def _is_tar(payload: bytes) -> bool:
 
     魔数命中只说明 offset 257 有 ``ustar`` 字面：单文件 .tex 正文撞字面
     曾误判 TAR 致合法 e-print 整包拒收；零成员空 tar 全零无魔数曾落
-    SINGLE 臂写成幻影 ``{stem}.tex``。真值 = ``unpack_tar`` 同口径
+    单文件分支写成幻影 ``{stem}.tex``。真值 = ``unpack_tar`` 同口径
     ``mode="r:"`` 能否开流——与解包端判定天然一致（v7 无魔数 tar 同获
     覆盖）。全零非空 payload 先分流 TAR：零成员包无头可验，且新版
     tarfile 对全零流直接 ReadError——走 unpack 空树不落幻影文件。

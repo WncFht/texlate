@@ -1,6 +1,6 @@
 """xlat 免费集发现面：端点闸判定 + 面板/v1 枚举 + 探活 + 偏好排序。
 
-``client.py`` 出叶（hoist）：``normalize_base_url`` 端点归一、
+``xlat.client`` 内部子模块：``normalize_base_url`` 端点归一、
 ``is_free_gateway_url`` 网络位置闸（loopback/tailnet——发现/探活链只准
 打这个面）、``FreeModel`` 载具、``_get_json``/``list_models``/
 ``panel_models``/``probe_model``/``discover_free_models``/
@@ -57,7 +57,7 @@ PROBE_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 DEFAULT_MODEL_PREFERENCE = ("swe-2-medium", "swe-2-high", "swe-2-max", "glm-5-2")
 #: 免费集禁用名单（契约事故史/不可预算）
 DEFAULT_MODEL_DENYLIST = frozenset({"swe-1-7", "swe-1-7-medium"})
-#: 单次 chat 降级臂最多补发候选数（对齐 §1.7 备选链深度 medium→high→max，
+#: 单次 chat 回退路径最多补发候选数（对齐 §1.7 备选链深度 medium→high→max，
 #: 防半死网关上一次调用放大成十数发——外层 ``call_with_backoff`` 还会整体重试）
 FALLBACK_MAX_CANDIDATES = 3
 
@@ -136,7 +136,7 @@ async def _get_json(client: ChatClient, path: str) -> tuple[Any, str]:
     返回的 ``snippet``（响应体前 200 字符脱敏）留给调用方拼形状错误消息。
     """
     try:
-        resp = await client._http.get(  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+        resp = await client._http.get(  # noqa: SLF001 -- 同包内部委托
             f"{client.base_url}{path}",
             headers=openai_headers(client.api_key),
         )
@@ -164,7 +164,7 @@ def model_ids_from(items: object) -> list[str] | None:
 
 async def list_models(client: ChatClient) -> list[str]:
     """`GET /v1/models` → 模型 id 列表。"""
-    data, snippet = await client._get_json("/v1/models")  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+    data, snippet = await client._get_json("/v1/models")  # noqa: SLF001 -- 同包内部委托
     if not isinstance(data, dict):
         msg = f"non-object JSON response: {snippet}"
         raise MalformedResponseError(msg)
@@ -179,7 +179,7 @@ async def list_models(client: ChatClient) -> list[str]:
 
 async def panel_models(client: ChatClient) -> list[dict[str, Any]]:
     """`GET /panel/api/models` → 面板模型表（含 cost_tier/promo/disabled）。"""
-    data, snippet = await client._get_json("/panel/api/models")  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+    data, snippet = await client._get_json("/panel/api/models")  # noqa: SLF001 -- 同包内部委托
     if isinstance(data, dict):
         models = data.get("models") or []
         # 可迭代但非 list（str/dict）走逐成员过滤回 []；不可迭代标量
@@ -201,13 +201,13 @@ async def probe_chat(
     *,
     req_timeout: httpx.Timeout | None = None,
 ) -> ChatResult:
-    """``_chat_once`` 的公开探活面：指定模型直发，绕开 ``chat`` 降级臂/退避。
+    """``_chat_once`` 的公开探活面：指定模型直发，绕开 ``chat`` 回退路径/退避。
 
     行为探针（server ``channels.probe_channel`` 类消费方）的 verdict 必须
-    归属被测模型本人——经 ``chat`` 会被免费集降级臂静默换模代答，probe
+    归属被测模型本人——经 ``chat`` 会被免费集回退路径静默换模代答，probe
     结果撒谎。与 ``probe_model`` 同缝面（``_chat_once`` 单发出错不放大）。
     """
-    return await client._chat_once(uid, messages, opts, req_timeout=req_timeout)  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+    return await client._chat_once(uid, messages, opts, req_timeout=req_timeout)  # noqa: SLF001 -- 同包内部委托
 
 
 async def probe_model(client: ChatClient, uid: str) -> FreeModel:
@@ -218,7 +218,7 @@ async def probe_model(client: ChatClient, uid: str) -> FreeModel:
     """
     t0 = time.monotonic()
     try:
-        r = await client._chat_once(  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+        r = await client._chat_once(  # noqa: SLF001 -- 同包内部委托
             uid,
             [{"role": "user", "content": "Reply with exactly: OK"}],
             ChatOptions(max_tokens=PROBE_MAX_TOKENS),
@@ -252,7 +252,7 @@ async def discover_free_models(
 
     promo 到期（如 glm-5-2 2026-09-16）后该 uid 自然掉出——绝不硬编码。
     `probe=False` 只做两步交集（清单≠可用，正式选路必须 probe）。
-    生产调用方：``fallback_candidates``（``chat`` 降级臂经此枚举）。
+    生产调用方：``fallback_candidates``（``chat`` 回退路径经此枚举）。
     """
     panel = await client.panel_models()
     try:
@@ -301,12 +301,12 @@ async def fallback_candidates(client: ChatClient) -> list[str]:
 
     非内置网关（``is_free_gateway_url`` False）与发现链任何失败一律
     返回 []——BYOK/公网端点一个探测请求都不发，调用方静默退化为
-    静态模型行为。``chat`` 降级臂与 worker 侧枚举共用此面。
+    静态模型行为。``chat`` 回退路径与 worker 侧枚举共用此面。
     候选数封顶 ``FALLBACK_MAX_CANDIDATES``。
     """
     if not is_free_gateway_url(client.base_url):
         return []
-    if client._free_uids is None:  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+    if client._free_uids is None:  # noqa: SLF001 -- 同包内部委托
         async with client._discovery_lock:  # noqa: SLF001 -- 同上
             if client._free_uids is None:  # noqa: SLF001 -- 同上
                 try:

@@ -1,4 +1,4 @@
-"""pipeline 编排域（自 ``pipeline`` 出叶）：WorkItem + 队列编排/worker/暖缓存 + ``XlatPipeline`` 组合根。
+"""pipeline 编排域：WorkItem + 队列编排/worker/暖缓存 + ``XlatPipeline`` 组合根。
 
 ``_XlatOrch`` 是主编排 mixin——``run()`` 序章（续跑装载/路由/物化）→
 ``_drain``（首发单飞暖前缀缓存 → N worker 消费 queue，哨兵收尾）→
@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
 from texlate.xlat import placeholders
+from texlate.xlat._errors import HTTP_UNAUTHORIZED
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
 from texlate.xlat.batch import batch_member_overhead, pack_batches, split_long_chunk
-from texlate.xlat.client import HTTP_UNAUTHORIZED
 from texlate.xlat.pipeline.batch import _XlatBatch
 from texlate.xlat.pipeline.ledger import _FatalLedger, _XlatLedger
 from texlate.xlat.pipeline.materialize import _XlatMaterialize
@@ -94,7 +94,9 @@ class _XlatOrch:
         async def _one_batch(
             self, members: list[ChunkIn], batch_id: str
         ) -> list[ChunkResult]: ...
-        async def _one_chunk(self, c: ChunkIn, *, batch_id: str = "") -> ChunkResult: ...
+        async def _one_chunk(
+            self, c: ChunkIn, *, batch_id: str = ""
+        ) -> ChunkResult: ...
         async def _auto_glossary(
             self, chunks: list[ChunkIn], pending: list[ChunkIn]
         ) -> dict[str, str]: ...
@@ -311,7 +313,7 @@ class _XlatOrch:
         会让 caption/abstract 等专属条款错配到 para 头上。装箱吃
         ``concurrency`` 做 K 量化等大对齐（batchmodel-2026-09-18 §8）；
         装箱退化成单成员的组走 ``single`` 阶梯路径（比一发批协议多 corrector/
-        slots/repair 全套修复臂）。
+        slots/repair 全套修复分支）。
         """
         by_kind: dict[str, list[ChunkIn]] = {}
         for c in pending:

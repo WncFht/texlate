@@ -27,10 +27,10 @@ if TYPE_CHECKING:
 
 class _Args:
     # ------------------------------------------------------------ 参数读取
-    # 全部走 read()（原始未展开流，TeX.py:704-714 同构）；消费计入 trace。
+    # 全部走 read()（原始未展开流，与 plasTeX ``TeX`` 行为一致）；消费计入 trace。
 
     def _rt(self: Gullet, trace: list[Tok]) -> Tok | None:
-        """``read()`` + 消费计入 ``trace``（回吐账户）。"""
+        """``read()`` + 消费计入 ``trace``（退回账户）。"""
         t = self.read()
         if t is not None:
             trace.append(t)
@@ -44,15 +44,15 @@ class _Args:
                 return t
 
     def _pushback(self: Gullet, trace: list[Tok], t: Tok) -> None:
-        """已读 token 回吐流且销账（防 unread(trace) 双份）。"""
+        """已读 token 退回流且销账（防 unread(trace) 双份）。"""
         trace.pop()
         self.unread([t])
 
     def _read_undelimited(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        r"""不定界参（``readToken`` TeX.py:786-841）。
+        r"""不定界参（参照 plasTeX ``TeX.readToken``）。
 
         跳前导空白后：``{`` → 平衡组（剥外层括号）；``$`` → 到下一 ``$`` 止
-        （含两端）；``eol_par`` → 回吐 + mismatch；其余 → 单 token。
+        （含两端）；``eol_par`` → 退回 + mismatch；其余 → 单 token。
         """
         t = self._rt_skip(trace)
         if t is None:
@@ -92,9 +92,9 @@ class _Args:
     def _read_grouping(  # noqa: C901 — 自定界组三类开符合一
         self: Gullet, trace: list[Tok], open_c: str, close_c: str
     ) -> list[Tok] | None:
-        r"""``[..]``/``<..>`` 可选参（``readGrouping`` TeX.py:863-908）。
+        r"""``[..]``/``<..>`` 可选参（参照 plasTeX ``TeX.readGrouping``）。
 
-        首非空白 token 非 opener → 回吐 + ``None``（缺席）；读到 close 止
+        首非空白 token 非 opener → 退回 + ``None``（缺席）；读到 close 止
         （配对计数；定界 token 消费不入参）。流尽 → ``ArgMismatch``。
         """
         t = self._rt_skip(trace)
@@ -137,7 +137,7 @@ class _Args:
     ) -> list[Tok]:
         r"""``_read_grouping`` 的必需形：首 token 非 opener → ``ArgMismatch``。
 
-        必需 ``{…}``/``[…]`` 参缺席即参数不匹配，与流尽同径走 §3.5 回吐
+        必需 ``{…}``/``[…]`` 参缺席即参数不匹配，与流尽同径走 §3.5 退回
         协议（``_Input._do_input`` 族的 ``{file}`` 必需参同款判据）。
         """
         grp = self._read_grouping(trace, open_c, close_c)
@@ -170,7 +170,7 @@ class _Args:
                 return out
 
     def _read_until_lbrace(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        r"""``#{`` 型：读到 ``lbrace`` 回吐不消费（``__init__.py:1196-1205``）。"""
+        r"""``#{`` 型：读到 ``lbrace`` 退回不消费（``__init__.py:1196-1205``）。"""
         out: list[Tok] = []
         while True:
             t = self._rt(trace)
@@ -182,7 +182,7 @@ class _Args:
             out.append(t)
 
     def _read_star(self: Gullet, trace: list[Tok], char: str) -> list[Tok]:
-        """``*``/``tX`` 可选修饰：命中 → ``[tok]``；否则回吐 + ``[]``。"""
+        """``*``/``tX`` 可选修饰：命中 → ``[tok]``；否则退回 + ``[]``。"""
         t = self._rt_skip(trace)
         if t is not None and t.kind != "cs" and t.text == char:
             return [t]
@@ -204,7 +204,7 @@ class _Args:
         r"""按 ``spec`` 读参 + ``expand_def`` 代入（§5.3/§5.4 统一）。
 
         ``literal_match``/``eq`` 不占参数位；``o`` 缺席 → ``default``
-        （None → 代入时该 ``#i`` 不产出）。``ArgMismatch`` 由调用方回吐。
+        （None → 代入时该 ``#i`` 不产出）。``ArgMismatch`` 由调用方退回。
         """
         if not m.spec:
             return self._stamp_call_origin(expand_def(m.body, {}, trig), trig)
@@ -232,7 +232,7 @@ class _Args:
                 params[slot] = self._read_star(trace, a.char)
             elif k == "delim":
                 params[slot] = self._read_delimited(trace, a.delim)
-                if a.brace_after:  # `#1 abc#{`：delim 后还需 `{`，读一回吐
+                if a.brace_after:  # `#1 abc#{`：delim 后还需 `{`，读一退回
                     t2 = self._rt(trace)
                     if t2 is not None:
                         self._pushback(trace, t2)

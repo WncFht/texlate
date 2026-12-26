@@ -50,6 +50,12 @@ if TYPE_CHECKING:
     from typing import Final
 
     from specs._layoutqc.assemble import qc_paper
+    from specs._layoutqc.marks import (
+        compare_marks,
+        env_inventory,
+        env_sequence,
+        parse_txlm,
+    )
     from specs._layoutqc.thresh import (
         BLANK_INK_MAX,
         BROKEN_BARE_W,
@@ -106,12 +112,6 @@ if TYPE_CHECKING:
         VOID_FRAME_MIN_FRAC,
         VOID_INT_INK_MIN,
         WIDOW_INK_MAX,
-    )
-    from texlate.compile.marks import (
-        compare_marks,
-        env_inventory,
-        env_sequence,
-        parse_txlm,
     )
     from texlate.core.texscan import VERBATIM_ENVS
 
@@ -280,13 +280,13 @@ _EXTRA_BINDINGS = {
     "suppress": "contextlib",
 }
 _TEXLATE_EXPORTS = {
-    "_MARK_ENVS": "texlate.compile.marks",
+    "_MARK_ENVS": "specs._layoutqc.marks",
     "_keep_verbatim_run": "texlate.core.nets",
     "VERBATIM_ENVS": "texlate.core.texscan",
-    "compare_marks": "texlate.compile.marks",
-    "env_inventory": "texlate.compile.marks",
-    "env_sequence": "texlate.compile.marks",
-    "parse_txlm": "texlate.compile.marks",
+    "compare_marks": "specs._layoutqc.marks",
+    "env_inventory": "specs._layoutqc.marks",
+    "env_sequence": "specs._layoutqc.marks",
+    "parse_txlm": "specs._layoutqc.marks",
 }
 
 # 字面列表——拆分前 ``import *`` 面 (无 __all__ 期全量非下划线名) 逐名保留;

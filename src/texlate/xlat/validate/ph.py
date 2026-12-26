@@ -1,4 +1,4 @@
-"""validate.rules.ph — 占位符规则域叶 (validate.rules 域缝叶)。
+"""``xlat.validate.ph`` — 占位符一致性校验规则。
 
 ``_check_placeholder`` 全族：``[[TYPE_n]]``/``[[SL]]``/``[[PL]]`` multiset
 diff + lev≤2 二分最大匹配修复配对（``_ph_typo_adjacency``/``_ph_max_pairs``/

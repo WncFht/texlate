@@ -1,4 +1,4 @@
-r"""splice 重建 + DAG 递归展开 + validate（静态导出，无 PEP 562 门面）。"""
+r"""splice 重建 + DAG 递归展开 + validate（静态导出）。"""
 
 from __future__ import annotations
 
@@ -39,7 +39,6 @@ from texlate.latex.reconstruct.mark import (
     _MARK_ALIGN_ENVS,
     _MARK_ARG_CS,
     _MARK_BEGIN_RX,
-    _MARK_CLOSE,
     _MARK_CS_TAIL_RX,
     _MARK_ENV_ARG_RX,
     _MARK_MOVING_CTX,
@@ -61,7 +60,6 @@ from texlate.latex.reconstruct.mark import (
     AnchorStyle,
     _brace_events,
     _in_align_preamble,
-    _mark_open,
     _open_cs,
     _pending_arg,
     _piece_site_map,
@@ -97,7 +95,6 @@ __all__ = [
     "_MARK_ALIGN_ENVS",
     "_MARK_ARG_CS",
     "_MARK_BEGIN_RX",
-    "_MARK_CLOSE",
     "_MARK_CS_TAIL_RX",
     "_MARK_ENV_ARG_RX",
     "_MARK_MOVING_CTX",
@@ -122,7 +119,6 @@ __all__ = [
     "_brace_events",
     "_in_align_preamble",
     "_insert_masked",
-    "_mark_open",
     "_open_cs",
     "_pending_arg",
     "_piece_site_map",

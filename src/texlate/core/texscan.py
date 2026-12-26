@@ -100,7 +100,7 @@ def _dead_end_rx(env: str) -> re.Pattern[str]:
 def dead_env_end(text: str, env: str, pos: int) -> int:
     r"""``pos`` 起首个行锚 ``\\end{env}`` 的 ``\\`` 起点；无命中 ``-1``。
 
-    ``_env_stop`` dead 臂同一式——scan 视图（flatten/scanner/segmenter）
+    ``_env_stop`` 忽略分支同一式——scan 视图（flatten/scanner/segmenter）
     三消费点共用；返回值给的是 ``\\`` 起点（``\\end{env}`` 段长调用方自加）。
     """
     m = _dead_end_rx(env).search(text, pos)
@@ -108,7 +108,7 @@ def dead_env_end(text: str, env: str, pos: int) -> int:
 
 
 def dead_end_anchored(text: str, env: str, a: int, e: int) -> bool:
-    r"""核验 ``[a, e)`` 恰为行锚 ``\\end{env}``——``_env_stop`` dead 臂的 token 侧等价。
+    r"""核验 ``[a, e)`` 恰为行锚 ``\\end{env}``——``_env_stop`` 忽略分支的 token 侧等价。
 
     ``a`` = ``\\`` 起点、``e`` = ``}`` 后一字符。字面段须逐字节 ==
     ``\\end{env}``（``\\end {env}``/``\\end{ env }`` 断序列不终结）；
@@ -282,12 +282,10 @@ def mask_comments(text: str) -> str:
 _mask_comments_memo = lru_cache(maxsize=_MEMO_MAXSIZE)(_mask_comments)
 
 
-# ---------------------------------------------------------------- 死尾截断
+# ---------------------------------------------------------------- 文件末尾截断
 
-#: 死尾边界：首个 ``\end{document}``/``\endinput`` 之后引擎不再读本文件——
-#: 其后的同形 token 非活 slot，扫它只会报假缺失/假命中。三处旧本地字面量
-#: （``compile.probe._DEAD_TAIL_RE``/``judge._DEAD_TAIL_RX``/
-#: ``fixloop.builtins.slotrev._DEAD_TAIL_RX``）归并本件。
+#: 文档终止边界：首个 ``\end{document}`` 或 ``\endinput`` 之后引擎不再读取，
+#: 扫描阶段需截断后续内容以避免误报缺失或误命中。
 DEAD_TAIL_RX: Final = re.compile(r"\\end\s*\{document\}|\\endinput\b")
 
 
@@ -410,11 +408,7 @@ SUBDOC_CHILD_RX: Final = re.compile(
     + r"\s*(?:\[[^\]]*\])?\s*\{\s*(?:subfiles|standalone)\s*\}"
 )
 
-#: 包/类加载命令名集——全仓各站现有集合的并集单源化（fixloop actions
-#: ``_DEP_DECL_RE`` / normalize ``_PACKAGE_USE_RX``·``_CLASS_USE_RX`` /
-#: probe ``_PKG_RE``·``_CLS_RE`` / inject / fixloop.builtins 逐站归并）。
-#: ``documentclass``/``documentstyle`` 属文档声明族、``DOCCLASS_NAMES``
-#: 已单源，不在此列。
+#: 宏包与文档类加载命令集合（``documentclass``/``documentstyle`` 归 ``DOCCLASS_NAMES``）。
 LOADER_CMDS: Final = frozenset(
     {
         "usepackage",

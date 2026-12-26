@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,10 +23,10 @@ from typer.testing import CliRunner
 
 from texlate import cli
 from texlate.cli import app
-from texlate.export import export_document
+from texlate.export import aexport_document
 from texlate.export.common import ExportError, coerce_glossary
-from texlate.export.docx import translate_docx
-from texlate.export.epub import translate_epub
+from texlate.export.docx import atranslate_docx
+from texlate.export.epub import atranslate_epub
 from texlate.xlat.glossary import Glossary, TermEntry
 from texlate.xlat.pipeline import MockTranslator
 
@@ -111,8 +112,10 @@ class TestGlossaryReachesPrompt:
     def test_epub_dict_terms_in_system(self, tmp_path: Path) -> None:
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False))
         tr = MockTranslator()
-        export_document(
-            src, tmp_path / "out.epub", tr, glossary={"transformer": "变形金刚"}
+        asyncio.run(
+            aexport_document(
+                src, tmp_path / "out.epub", tr, glossary={"transformer": "变形金刚"}
+            )
         )
         assert _systems(tr)
         assert all(_TERM_LINE in s for s in _systems(tr))
@@ -122,7 +125,7 @@ class TestGlossaryReachesPrompt:
         gfile = tmp_path / "g.yaml"
         gfile.write_text("transformer: 变形金刚\n", encoding="utf-8")
         tr = MockTranslator()
-        export_document(src, tmp_path / "out.epub", tr, glossary=gfile)
+        asyncio.run(aexport_document(src, tmp_path / "out.epub", tr, glossary=gfile))
         assert any(_TERM_LINE in s for s in _systems(tr))
 
     def test_epub_glossary_instance(self, tmp_path: Path) -> None:
@@ -131,7 +134,7 @@ class TestGlossaryReachesPrompt:
             terms={"transformer": TermEntry("transformer", "变形金刚", "user")}
         )
         tr = MockTranslator()
-        export_document(src, tmp_path / "out.epub", tr, glossary=g)
+        asyncio.run(aexport_document(src, tmp_path / "out.epub", tr, glossary=g))
         assert any(_TERM_LINE in s for s in _systems(tr))
 
     def test_epub_placeholder_terms_in_system(self, tmp_path: Path) -> None:
@@ -141,7 +144,7 @@ class TestGlossaryReachesPrompt:
             _epub({"ch1.xhtml": "<p>Text <img src='i.png'/> tail.</p>"}, ncx=False),
         )
         tr = MockTranslator()
-        export_document(src, tmp_path / "out.epub", tr)
+        asyncio.run(aexport_document(src, tmp_path / "out.epub", tr))
         assert _systems(tr)
         assert any("[[IMG_1]]" in s for s in _systems(tr))
 
@@ -150,8 +153,10 @@ class TestGlossaryReachesPrompt:
             tmp_path / "in.docx", ["The transformer architecture relies on attention."]
         )
         tr = MockTranslator()
-        translate_docx(
-            src, tmp_path / "out.docx", tr, glossary={"transformer": "变形金刚"}
+        asyncio.run(
+            atranslate_docx(
+                src, tmp_path / "out.docx", tr, glossary={"transformer": "变形金刚"}
+            )
         )
         assert any(_TERM_LINE in s for s in _systems(tr))
 
@@ -159,8 +164,10 @@ class TestGlossaryReachesPrompt:
         """文档级过滤：词条未在正文出现 → 不进 system prompt（逐字节恒定）。"""
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False))
         tr = MockTranslator()
-        export_document(
-            src, tmp_path / "out.epub", tr, glossary={"perceptron": "感知机"}
+        asyncio.run(
+            aexport_document(
+                src, tmp_path / "out.epub", tr, glossary={"perceptron": "感知机"}
+            )
         )
         assert _systems(tr)
         assert all("perceptron" not in s for s in _systems(tr))
@@ -168,18 +175,20 @@ class TestGlossaryReachesPrompt:
     def test_no_glossary_no_block(self, tmp_path: Path) -> None:
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False))
         tr = MockTranslator()
-        translate_epub(src, tmp_path / "out.epub", tr)
+        asyncio.run(atranslate_epub(src, tmp_path / "out.epub", tr))
         assert _systems(tr)
         assert all("<Glossary>" not in s for s in _systems(tr))
 
     def test_export_document_bad_path_raises(self, tmp_path: Path) -> None:
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False))
         with pytest.raises(ExportError, match="glossary"):
-            export_document(
-                src,
-                tmp_path / "out.epub",
-                MockTranslator(),
-                glossary=tmp_path / "ghost.yaml",
+            asyncio.run(
+                aexport_document(
+                    src,
+                    tmp_path / "out.epub",
+                    MockTranslator(),
+                    glossary=tmp_path / "ghost.yaml",
+                )
             )
 
 

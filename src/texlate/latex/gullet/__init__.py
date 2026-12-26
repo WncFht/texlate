@@ -1,4 +1,4 @@
-r"""Gullet：回压式不动点展开（plasTeX ``TeX.__iter__`` TeX.py:281-340 的移植）。
+r"""Gullet：回压式不动点展开（参照 plasTeX ``TeX.__iter__`` 实现）。
 
 宏展开的**唯一**发生地：拉取 Mouth 原始 token → 命中宏表/原语则按预编译
 spec 读参 → 代入 → 推回流前端（不动点，不 return）。行为规格见
@@ -14,7 +14,7 @@ docs/spec/latex-pipeline.md；以下保留与 plasTeX 的实现取舍。
   条件按语法消费 + ``\ifX`` 界标 token 直交分段器，**两分支都进**（召回优先）。
   ``\ifhmode/\ifvmode`` 常量取 plasTeX 真值 True/False（``tables.py``
   ``IF_CONST`` 已同值修正，v1 scanner 消费它）。
-- 参数不匹配 → ``raise ArgMismatch`` + 全部已读 token 回吐；
+- 参数不匹配 → ``raise ArgMismatch`` + 全部已读 token 退回；
   plasTeX 只 log.info 然后 break 继续（``__init__.py:1226``）——"继续"会
   默吞参数字节，对 splice 模型更危险。
 - 三级限制（plasTeX 无任何限制）：``gen>=MAX_GEN`` 不再展开 / ``steps>BUDGET``

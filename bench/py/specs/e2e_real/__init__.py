@@ -107,6 +107,7 @@ from specs import _benchlite as benchlib
 from specs import _fixloop as flb  # 冷 usertree 引擎配方单源
 from specs import _select as _sel  # run 期收窄单源（ids/only 管道）
 from specs._layoutqc import qc_paper
+from specs._layoutqc.marks import inject_layout_marks
 from specs._shared import (
     DEFAULT_MODEL,
     PaidEscape,
@@ -131,7 +132,6 @@ from texlate.compile.engine import (
 )
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.mainfile import classify_no_main, find_main_tex
-from texlate.compile.marks import inject_layout_marks
 from texlate.compile.prepare import prepare_common
 
 prepare_chinese = prepare_build

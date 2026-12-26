@@ -10,6 +10,7 @@ r"""``export.epub`` OPF ``dc:language`` 外科改写 + QName 净化回归。
 
 from __future__ import annotations
 
+import asyncio
 import zipfile
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,7 @@ from _exportkit import _CONTAINER_XML, _XHTML_TMPL, _epub_zip
 from bs4 import BeautifulSoup
 from lxml import etree
 
-from texlate.export.epub import _sanitize_dom, translate_epub
+from texlate.export.epub import _sanitize_dom, atranslate_epub
 from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
@@ -58,7 +59,7 @@ def _run_opf(tmp_path: Path, opf: str) -> bytes:
         )
     )
     dst = tmp_path / "out.epub"
-    translate_epub(src, dst, MockTranslator())
+    asyncio.run(atranslate_epub(src, dst, MockTranslator()))
     with zipfile.ZipFile(dst) as z:
         return z.read("OEBPS/content.opf")
 

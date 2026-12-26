@@ -1,8 +1,8 @@
-r"""译文规则校验层（静态导出，无 PEP 562 门面）。
+r"""译文规则校验层（``xlat.validate``）。
 
-定位：``xlat`` 校验链第一层，LLM 每返回一个 chunk 立即运行 stdlib always-on
-规则检查（src↔zh 相对判定，独立于任何 LaTeX 解析器），并直连 ``xlat.pipeline``
-提供缓存/升格否决网（``VETO_NETS`` / ``has_veto`` / ``apply_veto``）。
+作为 ``xlat`` 校验链第一层，在 LLM 每次返回译文块后运行纯标准库规则检查
+（对照原文与译文的相对差异，独立于 LaTeX 解析器），并提供缓存与结果交付前的
+否决拦截网（``VETO_NETS`` / ``has_veto`` / ``apply_veto``）。
 """
 
 from __future__ import annotations

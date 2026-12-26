@@ -63,7 +63,7 @@ class _Core:
         """
         self.cats = cats if cats is not None else CatTable()
         self.macros = macros if macros is not None else ScopeMacroTable()
-        self.inputs: list[Mouth] = []  # 输入栈 = TeX.inputs (TeX.py:72)
+        self.inputs: list[Mouth] = []  # 输入栈（对应 plasTeX ``TeX.inputs``）
         self.file_texts: list[str] = []  # file_id → 源文本
         self.file_paths: list[str] = []  # file_id → 路径（'' = 内存源）
         self.ifflags: dict[str, bool] = {}  # \newif 旗标
@@ -76,7 +76,7 @@ class _Core:
         self.top_dir = top_dir or root_dir
         self._seen: set[str] = set()  # \input 绝对路径祖先栈（W12：进栈压、弹栈撤）
         self._seen_fid: dict[int, str] = {}  # file_id → 已登记绝对路径
-        self._trace: list[Tok] = []  # 当前 invoke 已消费 token（回吐用）
+        self._trace: list[Tok] = []  # 当前 invoke 已消费 token（退回用）
         # 栈成员变更事件钟：read() 弹栈 / push_source / unread 合成源——
         # 分段器尾字节补盖的 live 快照按此重建（免每 token 全量 diff）。
         # ``TokenSource`` 契约成员（分段器事件门直读）。
@@ -104,7 +104,7 @@ class _Core:
         return fid
 
     def read(self: Gullet) -> Tok | None:
-        """拉原始 token（``itertokens`` TeX.py:249-279）：栈顶耗尽即弹。"""
+        """拉原始 token（参照 plasTeX ``TeX.itertokens``）：栈顶耗尽即弹。"""
         while self.inputs:
             t = self.inputs[-1].next()
             if t is not None:
@@ -118,7 +118,7 @@ class _Core:
         return None
 
     def unread(self: Gullet, toks: list[Tok] | tuple[Tok, ...]) -> None:
-        """推回前端（``pushTokens`` TeX.py:455-467）：栈空 → 新建 token 源。"""
+        """推回前端（参照 plasTeX ``TeX.pushTokens``）：栈空 → 新建 token 源。"""
         if not toks:
             return
         if not self.inputs:
@@ -134,7 +134,7 @@ class _Core:
         推到 ``pos``（=闭合区间末）。坑位：
 
         - 目标源通常即栈顶；栈顶为 ``from_tokens`` 合成源（file_id<0，
-          case 回放/参读回吐所建）时向栈深找 fid——其上方滞留源保持
+          case 回放/参读退回所建）时向栈深找 fid——其上方滞留源保持
           先排，流序不乱。
         - ``tokbuf`` 回压 token：``end<=pos`` → 逐字区残骸丢弃；
           ``start>=pos`` → 保留（闭合符后真内容）；跨界 straddle 实际
@@ -146,7 +146,7 @@ class _Core:
         分段器退化逐字流（与今日无 verb 处理等价）。
 
         残余 fid token 可能躺在**合成回放源**（``file_id<0``——``\\if``
-        选支回放/组收集回吐所建）的 ``tokbuf``——fid 源在栈时同样要清
+        选支回放/组收集退回所建）的 ``tokbuf``——fid 源在栈时同样要清
         （回放源压在 fid 源上方，token 已搬走不在 fid tokbuf）；
         fid 源已弹栈（EOF 前排空被 ``read()`` 弹）时 tokbuf 剔除即
         resync 等价物。
@@ -234,7 +234,7 @@ class _Core:
     # ------------------------------------------------------------ 主循环
 
     def next_expanded(self: Gullet) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — 分派顺序即 §8.2/§8.6（宏表先行）
-        r"""展开主循环（``TeX.__iter__`` TeX.py:281-340）。
+        r"""展开主循环（参照 plasTeX ``TeX.__iter__``）。
 
         拉原始 token → 非 cs 直交 → cs 查宏表（先行：``\ifb`` 单位宏 /
         ``\ifAnonymous{T}{F}`` 双参宏不落入 if 族）→ 命中且可展开则读参代入
@@ -259,7 +259,7 @@ class _Core:
                     continue
                 if out is _BLOCKED or out is _MISMATCH:
                     # _BLOCKED：opaque/math/inline/literal → 调用点保护；
-                    # _MISMATCH：§3.5 失配——助手已回吐已读 token，交本体。
+                    # _MISMATCH：§3.5 失配——助手已退回已读 token，交本体。
                     return t
                 # _NOT_MACRO：续走 IfCond/IfSetter/Tok/str 表项分派
                 if isinstance(r, IfCond):
@@ -295,7 +295,7 @@ class _Core:
                     out = self._exec_prim(t)
                 except ArgMismatch:
                     self.unread(self._trace)
-                    return t  # §3.5：回吐已读 + 本体交出（如 \input{ 流尽）
+                    return t  # §3.5：退回已读 + 本体交出（如 \input{ 流尽）
                 if out is None:
                     continue
                 return out

@@ -1,8 +1,7 @@
-r"""Unified L2 ``pipeline.llmfix`` — LLM-backed fallback patch hook for ``compile.fixloop``.
+r"""L2 编译修复循环的 LLM 回退补丁钩子（``pipeline/llmfix.py``）。
 
-Extracted from ``pipeline.logfix`` so log attribution / chunk retranslation and
-LLM-based source patching live in separate focused modules. Re-exported from
-``pipeline.logfix`` for public ergonomics.
+在规则修复耗尽后，提取报错上下文请求 LLM 产出最小精确替换补丁，经路径与安全
+校验后应用到构建目录；由 ``pipeline.logfix`` 统一对外导出。
 """
 
 from __future__ import annotations
@@ -81,7 +80,7 @@ typo, add a \\usepackage. Do not rewrite whole files.
 
 @dataclass(frozen=True, slots=True)
 class Patch:
-    """Validated LLM source patch candidate."""
+    """通过格式校验的 LLM 源码补丁候选。"""
 
     file: str
     old: str
@@ -289,7 +288,7 @@ def _apply_patches(
 
 
 class LlmFixer:
-    """``LlmHook`` implementation for ``compile.fixloop`` fallback patching."""
+    """面向 ``compile.fixloop`` 的 LLM 回退补丁执行器（``LlmHook`` 实现）。"""
 
     def __init__(  # noqa: PLR0913
         self,
@@ -304,7 +303,7 @@ class LlmFixer:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         max_patches: int = DEFAULT_MAX_PATCHES,
     ) -> None:
-        """Configure LLM-backed fixloop hook."""
+        """初始化 LLM 修复钩子的模型、端点与安全上限配置。"""
         from texlate.xlat.client import (  # noqa: PLC0415
             DEFAULT_BASE_URL,
             DEFAULT_MODEL,
@@ -374,7 +373,7 @@ class LlmFixer:
         return _LLM_FIX_SYSTEM, user
 
     def __call__(self, ctx: FixContext, pl: ParsedLog) -> FixActionResult:
-        """Request and apply validated LLM patches for a fixloop step."""
+        """为单轮修复循环请求并应用经校验的 LLM 源码补丁。"""
         first = pl.first_error.head if pl.first_error else ""
         ectx = pl.first_error.ctx_text if pl.first_error else ""
         if not (first or ectx or pl.tail):
@@ -414,7 +413,7 @@ class LlmFixer:
 
 
 def make_llm_hook(**kwargs: Any) -> LlmHook:  # noqa: ANN401
-    """Create an ``LlmFixer`` compatible with ``compile.fixloop``."""
+    """构造与 ``compile.fixloop`` 兼容的 ``LlmFixer`` 钩子。"""
     return LlmFixer(**kwargs)
 
 

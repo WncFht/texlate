@@ -387,9 +387,9 @@ class _MainLoop:
     def _text_run_end(self: Segmenter, t: Tok, src: TokenSource) -> int | None:
         r"""gen=0 文本头起的连续文本 run 末位（不含）；不可批 → ``None``。
 
-        委托 ``src.text_run_end``（``TokenSource`` 契约）：Gullet 臂走栈顶
-        ``Mouth`` 猫码正则快进，``_ListSource`` 臂 deque 队首相接文本 token
-        出队合并——两臂守卫不齐均 ``None`` 落回逐 token 路径。
+        委托 ``src.text_run_end``（``TokenSource`` 契约）：Gullet 分支走栈顶
+        ``Mouth`` 猫码正则快进，``_ListSource`` 分支 deque 队首相接文本 token
+        出队合并——两分支守卫不齐均 ``None`` 落回逐 token 路径。
         """
         return src.text_run_end(t, self.file_texts)
 
@@ -634,7 +634,7 @@ class _MainLoop:
                 if pictex_open or inner_env:
                     body.append(x)
                     continue
-                src.unread([x])  # 段落边界不吞——回吐由主流断段
+                src.unread([x])  # 段落边界不吞——退回由主流断段
                 break
             if x.kind == "mathshift" and pictex_open:
                 body.append(x)
@@ -788,7 +788,7 @@ class _MainLoop:
                     d = self._read_skipws(src, pulled)
                     if d is not None:
                         pulled.append(d)
-                # hit None：组 token 已回吐且仍在 pulled——``[`` 落定界符路径
+                # hit None：组 token 已退回且仍在 pulled——``[`` 落定界符路径
         if d is None or d.kind in ("space", "eol_par"):
             src.unread(pulled)
             self._rappend_tok(t)

@@ -230,7 +230,7 @@ class _Core:
         新 run 首项的前间隙（``\cs`` 吞空格/``%`` 注释）剖成独立 LITERAL
         piece——折进首项 surface 会留前导空格进 chunk，下游译文去首尾
         空白后命令名与文本粘连（``\item FSU``→``\itemFSU``，real-LLM
-        5 格实证；``\par%note\ni)`` 的注释间隙同形）。
+        5 篇实测案例；``\par%note\ni)`` 的注释间隙同形）。
         """
         fid, _a, b = t.pos
         cons0 = self._cons(fid)

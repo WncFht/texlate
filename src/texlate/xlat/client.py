@@ -1,35 +1,11 @@
-"""LLM 客户端：OpenAI/Anthropic/Responses 三方言、免费集发现、错误分类。
+"""LLM 客户端：OpenAI/Anthropic/Responses 三方言、免费模型发现与错误分类。
 
-规格 docs/spec/translate.md：
-
-- 默认后端 `http://127.0.0.1:3033`（本地 OpenAI 兼容网关，Chat 协议）；
-  **免费集运行时动态筛**——`/panel/api/models` 按 `cost_tier=="free"` ∧
-  `promo.active` ∧ `not disabled` 过滤，∩ `/v1/models`，再逐模型探活，
-  **不得硬编码免费集**（promo 到期自动降级，如 glm-5-2 2026-09-16）。
-- 隐藏开销：网关每请求注入 ~160–566 prompt token 上游系统提示（成本模型计入）。
-- reasoning 模型（swe-2-*/deepseek/kimi-k3/inkling）：`reasoning_content` 与
-  `content` 分字段返回，reasoning 也吃 max_tokens——翻译请求 max_tokens≥8192。
-- BYOK：`provider_for_url` host→provider 预设表（照 texglot providers.py 形状）。
-
-现状注记（2026-09-21）：发现链已接入生产——``chat`` 在内置免费网关上
-附带模型降级臂（``fallback_candidates`` 惰性发现 + memoize，BYOK/公网
-端点零探测短路）；``chat_stream`` 亦接线生产——``chat`` 的流式兜底臂
-（``stream_fallback``/``TEXLATE_STREAM_FALLBACK`` opt-in，默认关）在非
-流式路由疑似死亡（传输族/5xx，如 2026-09-19 网关非流式全模型 502、
-stream 独活事故）时经它兜底补发，终帧 usage 回填 ``usage_sink`` 同口径
-记账。
-
-方言面（2026-09-19）：``dialect`` ∈ ``auto|openai|anthropic|responses``——
-``auto``（默认）按 host 推导（仅 ``api.anthropic.com`` 落 anthropic）；
-显式值面向 BYOK 异形端点（responses-only 反代、anthropic 兼容代理等
-host 识别不了的形态），settings/header/env 三面同源。
-
-出叶（hoist）：错误分类学→``_errors``、三方 dialect 编解码与结果载具
-→``_dialects``、免费集发现链与端点闸→``_discovery``、SSE 行/帧解析与
-流式兜底执行体→``stream``；本文件经 ``from leaf import`` 回引保持
-``texlate.xlat.client.X`` 钉点面不变，``ChatClient`` 原方法名留薄委托
-（monkeypatch 锚点 ``client.discover_free_models`` 等缝随调用链迁移——
-叶内经 ``client.方法`` 回探，patch 语义不变）。
+- 默认后端 ``http://127.0.0.1:3033``（本地 OpenAI 兼容网关），运行时按
+  ``/panel/api/models`` ∩ ``/v1/models`` 动态筛选并探活免费模型；
+- reasoning 模型（swe-2-*/deepseek/kimi-k3/inkling）的 ``reasoning_content``
+  与 ``content`` 分字段返回且共同计入 ``max_tokens``；
+- ``dialect`` 支持 ``auto|openai|anthropic|responses``，``auto`` 按主机名推导；
+- 支持可选流式回退（``stream_fallback`` / ``TEXLATE_STREAM_FALLBACK``，默认关闭）。
 """
 
 from __future__ import annotations
@@ -54,59 +30,31 @@ from texlate.core.config import (
     env_flag,
     env_raw,
 )
-from texlate.xlat._dialects import (  # noqa: F401 -- 静态重导出：方言编解码纯函数与结果载具
+from texlate.xlat._dialects import (
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
     ChatResult,
-    Usage,
-    anthropic_body,
-    anthropic_headers,
     build_request,
     dialect_headers,
-    openai_body,
-    openai_headers,
-    parse_anthropic,
-    parse_openai,
     parse_response,
-    parse_responses,
-    responses_body,
 )
-from texlate.xlat._discovery import (  # noqa: F401 -- 出叶回引：发现链与端点闸迁 _discovery，钉点名守恒
-    DEFAULT_MODEL_DENYLIST,
+from texlate.xlat._discovery import (
     DEFAULT_MODEL_PREFERENCE,
-    FALLBACK_MAX_CANDIDATES,
     LOOPBACK_HOSTS,
-    PROBE_MAX_TOKENS,
-    PROBE_TIMEOUT,
     TAILNET_V4,
     FreeModel,
     _get_json,
-    _safe_int,
     discover_free_models,
     fallback_candidates,
-    is_free_gateway_url,
     list_models,
-    model_ids_from,
     normalize_base_url,
     panel_models,
-    pick_model,
     probe_chat,
     probe_model,
-    rank_models,
 )
-from texlate.xlat._errors import (  # noqa: F401 -- 出叶回引：错误分类学/脱敏/传输包装迁 _errors，钉点名守恒
-    _SECRET_PATTERNS,
+from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
-    HTTP_BAD_REQUEST,
-    HTTP_FORBIDDEN,
-    HTTP_NOT_FOUND,
     HTTP_OK,
-    HTTP_PAYMENT_REQUIRED,
-    HTTP_TOO_MANY_REQUESTS,
-    HTTP_UNAUTHORIZED,
-    MAX_RETRY_AFTER_S,
-    RETRYABLE_4XX,
-    SERVER_ERROR_MIN,
     AuthError,
     BillingError,
     ChatError,
@@ -118,32 +66,50 @@ from texlate.xlat._errors import (  # noqa: F401 -- 出叶回引：错误分类�
     MalformedResponseError,
     RetryableHTTPError,
     XlatError,
-    _body_retry_after,
     _model_switchable,
-    _raise_for_finish,
-    _retry_after,
     _stream_rescuable,
     _transport_error,
     classify_status,
     redact,
 )
-from texlate.xlat.stream import (  # noqa: F401 -- 出叶回引：SSE 面迁 stream
-    StreamEvent,
-    _anthropic_delta_events,
-    _anthropic_start_events,
-    _anthropic_tail_events,
-    _chat_via_stream,
-    _merge_usage,
-    _sse_anthropic_data,
-    _sse_choice_events,
-    _sse_events,
-    _sse_line_events,
-    _sse_responses_data,
-    _stream_rescue,
-)
+from texlate.xlat.stream import StreamEvent, _sse_line_events, _stream_rescue
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
+
+__all__ = [
+    "API_DIALECTS",
+    "DEFAULT_BASE_URL",
+    "DEFAULT_MODEL",
+    "DEFAULT_TIMEOUT",
+    "LOOPBACK_HOSTS",
+    "PROVIDER_KEY_ENV",
+    "REASONING_MIN_MAX_TOKENS",
+    "TAILNET_V4",
+    "AuthError",
+    "BillingError",
+    "ChatClient",
+    "ChatError",
+    "ChatOptions",
+    "ChatResult",
+    "ClientRejectedError",
+    "ContentFilterError",
+    "EmptyContentError",
+    "EndpointNotFoundError",
+    "FreeModel",
+    "LengthTruncatedError",
+    "MalformedResponseError",
+    "RetryableHTTPError",
+    "StreamEvent",
+    "UsageRecord",
+    "XlatError",
+    "dialect_for_url",
+    "dialect_headers",
+    "env_credentials",
+    "env_key_for_url",
+    "normalize_base_url",
+    "provider_for_url",
+]
 
 log = logging.getLogger(__name__)
 
@@ -160,8 +126,8 @@ DEFAULT_TIMEOUT = httpx.Timeout(180.0, connect=10.0, read=300.0)
 DEFAULT_BASE_URL = "http://127.0.0.1:3033"
 DEFAULT_MODEL = DEFAULT_MODEL_PREFERENCE[0]
 
-#: ``chat`` 流式兜底臂开关 env（``ChatClient(stream_fallback=)`` 显式值优先）。
-#: 默认关：失败路径请求数钉在降级臂合同内（半死网关不放大）；网关非流式
+#: ``chat`` 流式回退路径开关 env（``ChatClient(stream_fallback=)`` 显式值优先）。
+#: 默认关：失败路径请求数钉在回退路径合同内（半死网关不放大）；网关非流式
 #: 路由退化（2026-09-19 非流式全模型 502、stream 独活形态）时操作员一键开——
 #: 名本体注册在 ``core.config``，同名回引
 
@@ -308,7 +274,7 @@ class ChatClient:
         （``_DIALECT_VALUES``）面向 host 识别不了的 BYOK 异形端点——
         responses-only 反代、非 ``api.anthropic.com`` 的 anthropic 兼容代理。
         ``stream_fallback``：``None`` → ``TEXLATE_STREAM_FALLBACK`` env
-        （默认关——失败路径请求数钉在降级臂合同内）；开则 ``chat`` 在
+        （默认关——失败路径请求数钉在回退路径合同内）；开则 ``chat`` 在
         「非流式路由死亡」形错误上经 ``chat_stream`` 兜底补发。
         """
         self.base_url = normalize_base_url(base_url)
@@ -322,13 +288,13 @@ class ChatClient:
         )
         #: 每次成功 ``chat()`` 后调用的记账回调（可后挂——worker 侧接线点）
         self.usage_sink = usage_sink
-        #: ``chat`` 流式兜底臂开关（见 ``ENV_STREAM_FALLBACK`` 注记）
+        #: ``chat`` 流式回退路径开关（见 ``ENV_STREAM_FALLBACK`` 注记）
         self._stream_fallback = (
             stream_fallback
             if stream_fallback is not None
             else env_flag(ENV_STREAM_FALLBACK, default=False)
         )
-        #: 免费集降级臂 memoize：None=未跑过发现；[]=非内置网关或发现失败
+        #: 免费集回退路径 memoize：None=未跑过发现；[]=非内置网关或发现失败
         self._free_uids: list[str] | None = None
         self._discovery_lock = asyncio.Lock()
 
@@ -354,21 +320,21 @@ class ChatClient:
         *,
         options: ChatOptions | None = None,
     ) -> ChatResult:
-        """一次 chat 调用；模型降级臂 + 流式兜底臂双保险。
+        """一次 chat 调用；模型回退链 + 流式回退路径双保险。
 
         候选序 = 请求模型 → ``fallback_candidates`` 的免费集（偏好序、
         惰性发现、memoize；BYOK/公网端点恒空、零探测）。模型级失败
         （``_model_switchable``：404 摘除/429/5xx/空响应/截断）按序
         换候选各补一发；传输/auth/计费/请求级错误不切模直接上抛。
 
-        流式兜底臂（opt-in：``stream_fallback`` 旋钮/``TEXLATE_STREAM_FALLBACK``
-        开才生效，默认关——失败路径请求数钉在降级臂合同内）：对
+        流式回退路径（opt-in：``stream_fallback`` 旋钮/``TEXLATE_STREAM_FALLBACK``
+        开才生效，默认关——失败路径请求数钉在回退路径合同内）：对
         ``_stream_rescuable`` 判定的「非流式路由死亡」形错误（传输族/5xx，
         2026-09-19 网关非流式全模型 502、stream 独活实证），非切模型级
         错误原地经 ``chat_stream`` 补一发（无候选可枚举）；切模型级错误
         先走降级枚举，非流式链全员阵亡后再给最后一个路由死亡形的模型
         补一发。补发失败一律回落原错误链语义（``last`` 上抛不变）。
-        ``probe_model`` 走 ``_chat_once`` 直发、刻意不经此臂——流式
+        ``probe_model`` 走 ``_chat_once`` 直发、刻意不经此路径——流式
         半死网关上探活会挂死，须保持单发快败。
         """
         opts = options or ChatOptions()
@@ -376,7 +342,7 @@ class ChatClient:
             return await self._chat_once(model, messages, opts)
         except ChatError as e:
             if not _model_switchable(e):
-                # 非切模型级错误只有「路由死亡」形（传输族）值得流式臂原地
+                # 非切模型级错误只有「路由死亡」形（传输族）值得流式回退路径原地
                 # 补一发；auth/计费/4xx/畸形 URL 等判死错误直接上抛
                 return await self._rescue_or_raise(model, messages, opts, e)
             log.warning("model %s 失败（%s）→ 枚举免费集降级候选", model, e)
@@ -389,7 +355,7 @@ class ChatClient:
         opts: ChatOptions,
         err: ChatError,
     ) -> ChatResult:
-        """非切模型级错误的流式臂兜底——补发成功回结果，否则原错误上抛。"""
+        """非切模型级错误的流式回退路径兜底——补发成功回结果，否则原错误上抛。"""
         rescued = await _stream_rescue(self, model, messages, opts, err)
         if rescued is not None:
             return rescued
@@ -402,7 +368,7 @@ class ChatClient:
         opts: ChatOptions,
         first_err: ChatError,
     ) -> ChatResult:
-        """模型降级臂执行体：枚举免费集逐候选补发，全灭后流式补最后一发。
+        """模型回退链执行体：枚举免费集逐候选补发，全灭后流式补最后一发。
 
         中途见过「路由死亡」形错误（``_stream_rescuable``）就记下该模型，
         非流式链全员阵亡后给它经 ``chat_stream`` 补一发（2026-09-19 网关
@@ -531,7 +497,7 @@ class ChatClient:
         TTFT≈总时长，stream 不能当进度信号；价值在两块——``stream_options.
         include_usage`` 拿末帧 usage 记账、非流式路由死亡时独活兜底。
 
-        现状：生产消费方 = ``chat`` 的流式兜底臂（``_chat_via_stream``，
+        现状：生产消费方 = ``chat`` 的流式回退路径（``_chat_via_stream``，
         opt-in：``stream_fallback``/``TEXLATE_STREAM_FALLBACK`` 开才生效，
         见模块 docstring 注记）；其余仍仅 tests/smoke 消费。
         """
@@ -556,22 +522,22 @@ class ChatClient:
         except _TRANSPORT_ERRORS as e:
             raise _transport_error(e) from e
 
-    # ------------------------------------------------------------ 发现薄委托（实现体出叶 _discovery）
+    # ------------------------------------------------------------ 发现薄委托（委托 _discovery）
 
     async def _get_json(self, path: str) -> tuple[Any, str]:
-        """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)——实现体出叶 ``_discovery._get_json``。"""
+        """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)，委托 ``_discovery._get_json``。"""
         return await _get_json(self, path)
 
     async def list_models(self) -> list[str]:
-        """`GET /v1/models` → 模型 id 列表——实现体出叶 ``_discovery.list_models``。"""
+        """`GET /v1/models` → 模型 id 列表，委托 ``_discovery.list_models``。"""
         return await list_models(self)
 
     async def panel_models(self) -> list[dict[str, Any]]:
-        """`GET /panel/api/models` → 面板模型表——实现体出叶 ``_discovery.panel_models``。"""
+        """`GET /panel/api/models` → 面板模型表，委托 ``_discovery.panel_models``。"""
         return await panel_models(self)
 
     async def probe_model(self, uid: str) -> FreeModel:
-        """探活单模型：一次最小 chat 往返——实现体出叶 ``_discovery.probe_model``。"""
+        """探活单模型：一次最小 chat 往返，委托 ``_discovery.probe_model``。"""
         return await probe_model(self, uid)
 
     async def probe_chat(
@@ -582,15 +548,15 @@ class ChatClient:
         *,
         req_timeout: httpx.Timeout | None = None,
     ) -> ChatResult:
-        """指定模型直发一次 chat（绕开 ``chat`` 降级臂）——实现体出叶 ``_discovery.probe_chat``。"""
+        """指定模型直发一次 chat（绕开 ``chat`` 回退路径），委托 ``_discovery.probe_chat``。"""
         return await probe_chat(self, uid, messages, opts, req_timeout=req_timeout)
 
     async def discover_free_models(
         self, *, probe: bool = True, max_probe: int = 12
     ) -> list[FreeModel]:
-        """免费集动态发现——实现体出叶 ``_discovery.discover_free_models``。"""
+        """免费集动态发现，委托 ``_discovery.discover_free_models``。"""
         return await discover_free_models(self, probe=probe, max_probe=max_probe)
 
     async def fallback_candidates(self) -> list[str]:
-        """免费集降级候选 uid 表——实现体出叶 ``_discovery.fallback_candidates``。"""
+        """免费集降级候选 uid 表，委托 ``_discovery.fallback_candidates``。"""
         return await fallback_candidates(self)

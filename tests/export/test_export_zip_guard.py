@@ -16,6 +16,7 @@ r"""export zip 入口加固钉——A11 成员限量读 + A12 docx ``RecursionEr
 
 from __future__ import annotations
 
+import asyncio
 import struct
 import zipfile
 from typing import TYPE_CHECKING, NoReturn
@@ -26,7 +27,7 @@ from docx import Document
 
 from texlate.export import _SNIFF_HEAD_BYTES, epub, sniff_format
 from texlate.export.common import MalformedEpubError, UnsupportedFormatError
-from texlate.export.docx import translate_docx
+from texlate.export.docx import atranslate_docx
 from texlate.export.rights import check_epub
 from texlate.xlat.pipeline import MockTranslator
 
@@ -143,7 +144,7 @@ def test_translate_docx_iter_units_recursion_guard(
     src = _make_docx(tmp_path / "in.docx")
     monkeypatch.setattr("texlate.export.docx.iter_units", _boom)
     with pytest.raises(UnsupportedFormatError, match="嵌套过深"):
-        translate_docx(src, tmp_path / "out.docx", MockTranslator())
+        asyncio.run(atranslate_docx(src, tmp_path / "out.docx", MockTranslator()))
 
 
 def test_translate_docx_pipeline_recursion_guard(
@@ -157,7 +158,7 @@ def test_translate_docx_pipeline_recursion_guard(
 
     monkeypatch.setattr("texlate.export.common.adrive_pipeline", _aboom)
     with pytest.raises(UnsupportedFormatError, match="嵌套过深"):
-        translate_docx(src, tmp_path / "out.docx", MockTranslator())
+        asyncio.run(atranslate_docx(src, tmp_path / "out.docx", MockTranslator()))
 
 
 # ---------------------------------------------------------------- load_epub 解压闸

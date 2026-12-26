@@ -30,13 +30,12 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+from texlate.compile._docseams import _splice_before_document
+from texlate.compile.mainfile import _MAIN_TEX_SUFFIXES
+from texlate.compile.mask import visible_tex
+from texlate.compile.prepare import iter_project_files as _iter_files
+from texlate.compile.prepare import read_tex_safe as _read_tex
 from texlate.latex.chars import match_brace, match_bracket
-
-from ._docseams import _splice_before_document
-from .mainfile import _MAIN_TEX_SUFFIXES
-from .mask import visible_tex
-from .prepare import iter_project_files as _iter_files
-from .prepare import read_tex_safe as _read_tex
 
 #: 挂钩的环境清单——浮体/表体/展示数学/定位盒全覆盖；algorithm/
 #: lstlisting 等自定义浮体 env 名不在内核钩子清单里的会被
@@ -229,7 +228,7 @@ _BEGIN_ANY_RX: Final = re.compile(r"\\begin\s*\{([^}\s]+)\}")
 _MASK_RX: Final = re.compile(r"[^\n]")
 
 
-def fls_tex_files(fls: Path, root: Path) -> list[str] | None:  # noqa: C901 -- INPUT 行逐条过豁免/后缀/驻树/stale-root 四道闸，分支即契约
+def fls_tex_files(fls: Path, root: Path) -> list[str] | None:
     """``<stem>.fls`` INPUT 行 → ``root`` 相对 ``.tex/.ltx`` 开档序清单。
 
     缺席/零有效行 → ``None``（调用方退回全树口径）。vault 恢复/迁移
@@ -329,7 +328,7 @@ def _if_boundary(vis: str, i: int, depth: int) -> tuple[int, int, bool]:
     return n, n, False
 
 
-def _walk_dead(vis: str) -> tuple[list[tuple[int, int]], bool]:  # noqa: C901 -- char 级 token 分派即分支面
+def _walk_dead(vis: str) -> tuple[list[tuple[int, int]], bool]:
     r"""结构死区一遍扫。
 
     depth-0 ``\\end{document}`` 死尾 + 全深度 ``\\iffalse`` 死支
@@ -372,7 +371,7 @@ def _walk_dead(vis: str) -> tuple[list[tuple[int, int]], bool]:  # noqa: C901 --
     return spans, False
 
 
-def _walk_defs(  # noqa: C901, PLR0912, PLR0915 -- def-族语法分派表：opener/name/opt/body 逐支平铺即 spec
+def _walk_defs(
     vis: str,
 ) -> tuple[list[tuple[int, int]], dict[str, int]]:
     r"""``\\def``-族定义点一遍扫：opener→body 组整段死（体只在调用时执行）。
@@ -750,7 +749,7 @@ def _offpage_findings(zh: dict, offpage_pt: float) -> list[dict]:
     return out
 
 
-def _cross_findings(  # noqa: PLR0913 -- 同 compare_marks 旋钮面直通
+def _cross_findings(
     zh: dict,
     base: dict,
     *,
@@ -806,7 +805,7 @@ def _cross_findings(  # noqa: PLR0913 -- 同 compare_marks 旋钮面直通
     return out
 
 
-def compare_marks(  # noqa: PLR0913 -- 检测旋钮面穿透（decl 主键/页数外推/阈值各臂）
+def compare_marks(
     zh: dict,
     base: dict | None,
     *,

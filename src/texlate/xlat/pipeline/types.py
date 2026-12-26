@@ -1,4 +1,4 @@
-"""pipeline 数据契约域（自 ``pipeline`` 出叶）：常量 + 输入适配 + 结果/配置 dataclass。
+"""pipeline 数据契约域：常量 + 输入适配 + 结果/配置 dataclass。
 
 ``chunk_to_in``/``ChunkResult``/``PipelineConfig`` 是编排三方（编排器、
 worker 侧消费方、export/logfix）的共同词汇；常量定案值见
@@ -50,7 +50,7 @@ def chunk_to_in(
 
     ``chunk_id`` 缺省 ``str(c.id)``；多文件编排时调用方给命名空间 id
     （如 ``f"{file_idx}:{c.id}"``）。``ph_map`` 给 ScanResult.ph_map 时按
-    块内出现的 token 裁出 ``ph_fragments``，武装抄回修复臂。
+    块内出现的 token 裁出 ``ph_fragments``，武装抄回修复分支。
     """
     frags: dict[str, str] | None = None
     if ph_map is not None:
@@ -88,7 +88,7 @@ class ChunkResult:
 
         ``status == "skipped"``，或 ``fault`` + 回退原文 + 记有 ``skip_reason``。
         故名 ``fell_back`` 而非 ``skipped``——覆盖面比 ``status=="skipped"``
-        宽，同名会把 fault 臂读者带偏。``retranslate_chunk`` 仍败的 fault
+        宽，同名会把 fault 分支读者带偏。``retranslate_chunk`` 仍败的 fault
         形同形回退但无簿记（O1 留档异形）——区分键正是 ``skip_reason``
         缺位；写方只落 status/translation/skip_reason 三件事实，本标记
         读其逻辑后果。

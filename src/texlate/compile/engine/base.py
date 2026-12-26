@@ -1,4 +1,4 @@
-r"""唯一 ``Engine`` Protocol + ``CompRes`` + ``_TeXLiveBase``（Clean-Slate ``compile/engine/base.py``）。
+r"""唯一 ``Engine`` Protocol + ``CompRes`` + ``_TeXLiveBase``（``compile/engine/base.py``）。
 
 彻底废除旧 ``_xelatex/`` 四 Mixin、``_eng.`` monkeypatch 缝与 ``_tectonic.py``：
 ``HjfyPdflatexEngine`` 与 ``XelatexEngine`` 共用唯一基座 ``_TeXLiveBase``，

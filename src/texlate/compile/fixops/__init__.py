@@ -1,4 +1,4 @@
-r"""Clean-Slate 纯 Python 修复算子与规则表（0 YAML、0 条件 DSL）。"""
+r"""纯 Python 修复算子与规则表。"""
 
 from __future__ import annotations
 

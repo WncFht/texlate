@@ -54,7 +54,7 @@ class _Classify:
         if not body_has_text(surf):
             if _bare_cs(body) is not None:
                 # 体=单枚 cs 的纯别名（\nc→\newcommand）：opaque 会让调用点
-                # 交出本体、目标 primitive/宏永不执行——回吐走正常分派
+                # 交出本体、目标 primitive/宏永不执行——退回走正常分派
                 return "transparent_expand", "", ()
             return ("math" if self._has_math(body) else "opaque"), "", ()
         rest = _surface(self._strip_param_refs(body))

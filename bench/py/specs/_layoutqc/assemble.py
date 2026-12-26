@@ -20,6 +20,7 @@ _bootstrap.ensure()
 from specs._layoutqc.geocheck import _bbox_pages, _bbox_scan, _page_word_stats
 from specs._layoutqc.logcheck import _collect_overfull, _frontmatter_lines, _logscan
 from specs._layoutqc.markcheck import _marks_scan
+from specs._layoutqc.marks import parse_txlm
 from specs._layoutqc.pagekit import _run
 from specs._layoutqc.rastercheck import _images_per_page, _raster_pages, _raster_scan
 from specs._layoutqc.textcheck import _lcs, _missing_char_counts, _plain_scan, _skeleton
@@ -49,7 +50,6 @@ from specs._layoutqc.thresh import (
     PAGE_RATIO_LO,
     SKELETON_LCS_MIN,
 )
-from texlate.compile.marks import parse_txlm
 
 
 def _tier_of(findings: list[dict], *, marks_era: bool = False) -> str:

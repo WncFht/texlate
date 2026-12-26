@@ -1,13 +1,13 @@
-r"""``latex/segmenter.args.prose`` — 散文参挖掘 + 子扫渲染（``args`` god-file 机械拆分叶）。
+r"""``latex/segmenter.args.prose`` — 散文参挖掘 + 子扫渲染。
 
-散文门三臂共用判定面：``_opaque_arg_prose`` 调用点逐参判据（组参
+散文门三分支共用判定面：``_opaque_arg_prose`` 调用点逐参判据（组参
 剔注释+cs 后 ≥4 连词即散文）→ ``_prose_args_of`` 调用点名闸 →
 ``_prose_args_gated`` ``gen_overflow`` 闸 → ``_emit_prose_args``
 「``{`` 前结构进 ``[[typ]]`` + 参内容子扫渲 surface」逐枚发射。
 ``_subscan_render``/``_rappend_subscan``/``_arg_comment_ph`` 是
 ``_handle_chunk_arg``/``_emit_argspec_chunks`` 共用的子扫渲面；
 ``_PROSE_BLOCK_*`` 白名单驱动 ``_mine_prose_block``（protect-block
-第三臂，界外项核销）。
+第三分支，界外项核销）。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 #: protect-block 散文白名单：``\markright``/``\markboth`` 运行头与
 #: ``\address``/``\institute``/``\affiliation`` 机构隶属段装的是真散文
-#: （界外项「protect-block 第三臂同型蒸发」核销）。``\author`` 不入——
+#: （界外项「protect-block 第三分支同型蒸发」核销）。``\author`` 不入——
 #: ``\and`` 连名过 4 词门会把人名抬进译文面（专名翻译有害 + W56 内嵌
 #: 图面）；``\date``/``\email``/``\orcid``/``\recdate``/``\publishedin``
 #: 等是日期/标识元数据非散文槽位，词链门天然不中也无需挖。
@@ -54,7 +54,7 @@ _PROSE_BLOCK_ARITY = {
     "affiliation": 1,
 }
 
-#: 参内块级信号 cs 名——任一出现即判该参为排版体而非数据槽（探针臂
+#: 参内块级信号 cs 名——任一出现即判该参为排版体而非数据槽（探针分支
 #: ``_arg_body_shaped`` 用）。env 界标/``\item``/节题皆不可能当真参数值。
 _BODY_CS_NAMES = frozenset(
     {
@@ -102,13 +102,13 @@ class _ArgsProse(_ArgsRead):
     # ------------------------------------------------------------ 散文参挖掘 + 子扫渲染
 
     def _mine_prose_block(self, t: Tok, src: TokenSource, fid: int, b: int) -> bool:
-        r"""``_PROSE_BLOCK_NAMES`` 白名单名的散文参挖掘（第三臂，界外项核销）。
+        r"""``_PROSE_BLOCK_NAMES`` 白名单名的散文参挖掘（第三分支，界外项核销）。
 
         ``\markright``/``\markboth`` 运行头与 ``\address``/``\institute``/
         ``\affiliation`` 隶属段的实参装的是真散文——整调用折 ``[[AUTHOR]]``
         会蒸发译文面（``_handle_protect_block`` 与 opaque 蒸发同型）。
         实参逐参过共享判据（``_prose_args_of`` → ``_opaque_arg_prose``，
-        位上限 ``_PROSE_BLOCK_ARITY`` 防尾随正文组误吞）：命中即探针臂同款
+        位上限 ``_PROSE_BLOCK_ARITY`` 防尾随正文组误吞）：命中即探针分支同款
         发射——``[[CMD]]`` 分段护结构 + 子扫渲进 run surface；无命中 /
         ``gen`` 触底 → 全参回放返 False，调用方走 ``[[AUTHOR]]`` 原路径。
         ``\author`` 不入白名单：``\and`` 连名过词链门会把人名抬进译文面。
@@ -163,7 +163,7 @@ class _ArgsProse(_ArgsRead):
         return _prose_text_hit(content)
 
     def _prose_args_of(self, name: str, fid: int, args: list[_ArgTok]) -> list[_ArgTok]:
-        r"""调用点名闸 + 逐参散文门——三臂（opaque/探针/argspec）抠出判定单源。
+        r"""调用点名闸 + 逐参散文门——三分支（opaque/探针/argspec）抠出判定单源。
 
         ``_SWALLOW_ARG_NAMES``（吞块）/``_DEAD_ARG_NAMES``（被删死文本）
         整调用不挖；``_DEAD_TAIL_NAMES`` 只放首个实参——``\replaced{新}{旧}``
@@ -186,7 +186,7 @@ class _ArgsProse(_ArgsRead):
     def _prose_args_gated(
         self, name: str, t: Tok, fid: int, args: list[_ArgTok], tag: str
     ) -> list[_ArgTok]:
-        r"""``_prose_args_of`` + ``gen_overflow`` 闸二连——三臂共用判定面。
+        r"""``_prose_args_of`` + ``gen_overflow`` 闸二连——三分支共用判定面。
 
         子扫代数触底时散文参不挖、整调用维持 protect/opaque 原文
         （``_handle_chunk_arg`` 同款回压：宁可不译也不超代数）；``tag``

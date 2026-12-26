@@ -19,7 +19,7 @@ class ChunkIn:
     content: str
     kind: str = "para"
     #: ``{ph_token: 原文 fragment}``——recover_copied_tokens 的判定底账；
-    #: 给了才启用阶梯的抄回修复臂（None = 不武装，行为同旧版）。
+    #: 给了才启用阶梯的抄回修复分支（None = 不武装，行为同旧版）。
     ph_fragments: dict[str, str] | None = None
 
 

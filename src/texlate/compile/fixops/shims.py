@@ -1,4 +1,4 @@
-r"""~15 族高频老期刊类/退役包轻量替身字典（Clean-Slate ``compile/fixops/shims.py``）。"""
+r"""~15 族高频老期刊类/退役包轻量替身字典（``compile/fixops/shims.py``）。"""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ class LegacyShim:
     body: str = ""
 
 
-#: 15 族最高频 arXiv 老期刊类/退役包替身（取代原 2,488 行 YAML + 5MB vendor/）
+#: 15 族最高频 arXiv 老期刊类/退役包替身
 LEGACY_JOURNAL_SHIMS: Final[dict[str, LegacyShim]] = {
     # 1. Elsevier 老类家族 -> elsarticle
     "elsart.cls": LegacyShim(needs=("elsarticle.cls",), loads="elsarticle"),

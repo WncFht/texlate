@@ -11,7 +11,7 @@ chunk 级 ``is_prose`` 判据（满足其一即散文）：
 
 - **结构上下文救回**：``chunk.context ∈ PROSE_CONTEXTS``（caption/section/
   footnote 等标题脚注类命令名）——短真标题（"TRIS antennas"）零功能词也收，
-  缺这臂短 caption 全灭；
+  缺这分支短 caption 全灭；
 - **功能词计数**：剥 ``[[X_n]]`` 占位符后，正文中 ≥3 字母的词里有
   ≥ ``_MIN_FUNCWORDS`` 个**不同**功能词 ∈ ``FUNCWORDS``。
 

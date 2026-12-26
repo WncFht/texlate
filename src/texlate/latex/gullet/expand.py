@@ -51,7 +51,7 @@ _ROMAN_MAX = 3999
 _NOT_MACRO = object()
 #: ``MacroDef`` 但不可展（kind 非 ``_EXPAND_KINDS`` / 三级限制拒）。
 _BLOCKED = object()
-#: 读参 ``ArgMismatch``——已消费 token 助手侧已回吐，调用点只映返回形。
+#: 读参 ``ArgMismatch``——已消费 token 助手侧已退回，调用点只映返回形。
 _MISMATCH = object()
 
 
@@ -68,9 +68,9 @@ class _Expand:
     # ------------------------------------------------------------ expandafter/csname/ifundefined
 
     def _do_expandafter(self: Gullet, _trig: Tok) -> Tok | None:
-        r"""``\expandafter\t1\t2``：``t2`` 展开一次再推回（Primitives.py:495-512）。
+        r"""``\expandafter\t1\t2``：``t2`` 展开一次再推回（参照 plasTeX ``Primitives``）。
 
-        推回序为 ``[t1]+展开结果``；触发 token 本体已消费不回吐（gap literal）。
+        推回序为 ``[t1]+展开结果``；触发 token 本体已消费不退回（gap literal）。
         """
         t1 = self.read()
         t2 = self.read()
@@ -92,11 +92,11 @@ class _Expand:
         keep_trace: bool = False,
         count_step: bool = False,
     ) -> list[Tok] | object:
-        r"""``MacroDef`` 可展门 + ``_invoke`` + ``ArgMismatch`` 回吐的共用骨架。
+        r"""``MacroDef`` 可展门 + ``_invoke`` + ``ArgMismatch`` 退回的共用骨架。
 
         ``_expand_once``/``_case_expand_cs``/``next_expanded`` 三处单步分派
         平铺同一段 ``isinstance(r, MacroDef)`` → ``_EXPAND_KINDS`` /
-        ``_can_expand`` 门 → ``_invoke``（§3.5 失配回吐）——仅投影面不同，
+        ``_can_expand`` 门 → ``_invoke``（§3.5 失配退回）——仅投影面不同，
         归一为小结果由各点自映：
 
         - ``list[Tok]``：代入产物——``_expand_once`` 直返；``_case_expand_cs``
@@ -107,7 +107,7 @@ class _Expand:
         ``keep_trace``：``_invoke`` 复用 ``self._trace`` 账。``False``
         （``_expand_once``/``next_expanded``）恒开新账不还（败账留待下次
         置新覆盖，与平铺旧码等价）；``True``（``_case_expand_cs``）外层
-        扫 ``{`` 的回吐账先挂起、成败皆还。
+        扫 ``{`` 的退回账先挂起、成败皆还。
 
         ``count_step``：``next_expanded`` 专属的 ``steps`` 预算记账
         （``_invoke`` 前 +1）；两处单步点刻意**不**计——``\expandafter``
@@ -177,7 +177,7 @@ class _Expand:
         return [t]
 
     def _do_csname(self: Gullet, _trig: Tok) -> Tok | None:
-        r"""``\csname..\endcsname`` → 合成 cs token 推回（Primitives.py:413-424）。"""
+        r"""``\csname..\endcsname`` → 合成 cs token 推回（参照 plasTeX ``Primitives``）。"""
         self.unread([self._read_csname()])
         return None
 
@@ -231,7 +231,7 @@ class _Expand:
     # ------------------------------------------------------------ romannumeral/uppercase
 
     def _do_romannumeral(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\romannumeral<num>`` → 罗马字母推回（W28 idiom 的展开臂）。
+        r"""``\romannumeral<num>`` → 罗马字母推回（W28 idiom 的展起始分支）。
 
         产物恒经 ``unread`` 回主流：``n>0`` → 小写罗马 letter token
         （``gen+1``/``origin=调用区间``——与宏代入同构，覆盖由 origin 兜）；
@@ -258,13 +258,13 @@ class _Expand:
         ]
 
     def _do_case(self: Gullet, trig: Tok, *, upper: bool) -> Tok | None:
-        r"""``\uppercase``/``\lowercase{..}``（W28 idiom 的壳臂）。
+        r"""``\uppercase``/``\lowercase{..}``（W28 idiom 的壳分支）。
 
         ``<general text>`` 扫 ``{`` 走 get_x_token 语义——途中可展开 token
         （``\expandafter``/``\csname``/``\romannumeral``/可展宏）就地展开，
         ``\relax``/空白作 filler；组内 letter/other 文本换大小写、gen+1/
         origin=整调用区间推回（产物文本 ``I`` 对源字节 ``i`` 不 reconcilable，
-        gen 抬升即标识）。扫不到开组（非可展 cs/括号/流尽）→ 全回吐 +
+        gen 抬升即标识）。扫不到开组（非可展 cs/括号/流尽）→ 全退回 +
         本体交出——``\uppercase`` 落 literal 比插 ``{`` 纠错安全。
         """
         trace = self._trace = []
@@ -282,7 +282,7 @@ class _Expand:
             if t.kind == "cs" and t.text == "relax":
                 continue
             if t.kind == "cs" and self._case_expand_cs(t):
-                trace.pop()  # 已展开消费——回吐名单剔除（字节由调用 origin 兜）
+                trace.pop()  # 已展开消费——退回名单剔除（字节由调用 origin 兜）
                 continue
             self.unread(trace)
             return trig
@@ -316,7 +316,7 @@ class _Expand:
         r"""``\uppercase`` 扫 ``{`` 途中的单枚 cs：可展开 → 展开推回 ``True``。"""
         name = t.text
         r = self.macros.resolve(self.macros.lookup(name))
-        # _invoke 复用 _trace——扫 { 的回吐账挂起（keep_trace），成败皆还
+        # _invoke 复用 _trace——扫 { 的退回账挂起（keep_trace），成败皆还
         out = self._try_expand_macro(t, r, keep_trace=True)
         if isinstance(out, list):
             self.unread(out)

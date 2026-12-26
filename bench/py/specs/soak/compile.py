@@ -16,6 +16,7 @@ _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
 from specs import _qmetrics as qp
+from specs._layoutqc.marks import inject_layout_marks
 from specs._shared import (
     _compile_judge,
     _ensure_kind,
@@ -25,7 +26,6 @@ from specs._shared import (
 )
 from texlate.compile.engine import InjectRejectError, prepare_build, route_project
 from texlate.compile.mainfile import classify_no_main, find_main_tex
-from texlate.compile.marks import inject_layout_marks
 
 prepare_chinese = prepare_build
 

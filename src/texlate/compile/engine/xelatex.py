@@ -1,4 +1,4 @@
-r"""精简兜底引擎 ``XelatexEngine``（Clean-Slate ``compile/engine/xelatex.py``）。
+r"""精简兜底引擎 ``XelatexEngine``（``compile/engine/xelatex.py``）。
 
 承接 ``fontspec``/``unicode-math``/``xeCJK`` 原生 Unicode 稿与 ``hjfy-pdflatex``
 缺字/崩溃快速回退。彻底剥离旧 20k XeTeX 补丁海（无 ``cjkmap``/``latin.py``/
@@ -20,7 +20,6 @@ from texlate.compile._docseams import (
     find_docclass_ends,
 )
 from texlate.compile.engine.base import AnchorStyle, EngineFamily, _TeXLiveBase
-from texlate.compile.latex209 import upgrade_209
 from texlate.compile.mainfile import _resolve_input
 from texlate.compile.mask import (
     TEX_SOURCE_SUFFIXES,
@@ -360,11 +359,10 @@ def _adapt_xetex_text(text: str, *, doc_source: bool = True) -> str:
 
 
 # ================================================================ 精简 XeTeX CJK 注入
-def _inject_cjk_text(  # noqa: C901 -- ctex/xecjk 双模锚点注入
+def _inject_cjk_text(
     tex: str,
     *,
     mode: Literal["ctex", "xecjk"] = "ctex",
-    root: Path | None = None,
     defer_math_fallback: bool = False,
 ) -> tuple[str, dict[str, object]]:
     if CJK_PRESENT_RE.search(visible_tex(tex)):
@@ -373,15 +371,8 @@ def _inject_cjk_text(  # noqa: C901 -- ctex/xecjk 双模锚点注入
     if not hits:
         return tex, {"status": "no-docline"}
     _pos, lineno, cmd = hits[0]
-    conv: dict[str, object] | None = None
     if cmd == "documentstyle":
-        tex, conv = upgrade_209(tex, root=root)
-        if conv.get("status") != "converted":
-            raise InjectRejectError(str(conv.get("reason") or "latex209"))
-        hits = find_docclass_ends(tex)
-        if not hits:
-            raise InjectRejectError
-        lineno = hits[0][1]
+        raise InjectRejectError(reason="latex209")
     block = (
         CTEX_LINE + "  % [texlate injected]" + ACM_BASELINESTRETCH_GUARD
         if mode == "ctex"
@@ -399,8 +390,6 @@ def _inject_cjk_text(  # noqa: C901 -- ctex/xecjk 双模锚点注入
     if bd_in_main and not defer_math_fallback:
         out = _splice_before_document(out, CJK_MATH_FALLBACK, after=hits[0][0])
     info: dict[str, object] = {"status": "injected", "mode": mode, "line": lineno}
-    if conv is not None:
-        info["upgrade209"] = conv
     if len(hits) > 1:
         info["seams"] = len(hits)
     return out, info
@@ -453,9 +442,7 @@ def _input_hop_inject(
             }
     for tgt, sub, ipos in hops:
         defer = first_bd is not None
-        new_sub, sinfo = _inject_cjk_text(
-            sub, mode=mode, root=rroot, defer_math_fallback=defer
-        )
+        new_sub, sinfo = _inject_cjk_text(sub, mode=mode, defer_math_fallback=defer)
         if sinfo.get("status") == "no-docline":
             continue
         sinfo["input_hop"] = tgt.relative_to(rroot).as_posix()
@@ -483,7 +470,7 @@ def inject_xetex_cjk(
     if _tar_disguised(blob):
         raise InjectRejectError(reason="nontex")
     text = decode_tex(blob)
-    new_text, info = _inject_cjk_text(text, mode=mode, root=root)
+    new_text, info = _inject_cjk_text(text, mode=mode)
     if info.get("status") == "no-docline":
         hop = _input_hop_inject(root, main_path, text, mode=mode)
         if hop is not None:

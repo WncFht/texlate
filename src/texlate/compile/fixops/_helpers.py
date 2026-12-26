@@ -1,4 +1,4 @@
-r"""修复规则共用纯工具函数（Clean-Slate ``compile/fixops/_helpers.py``）。"""
+r"""修复规则共用纯工具函数（``compile/fixops/_helpers.py``）。"""
 
 from __future__ import annotations
 

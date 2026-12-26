@@ -1,4 +1,4 @@
-r"""唯一编译结果裁决内核（Clean-Slate ``compile/judge.py``）。
+r"""唯一编译结果裁决内核（``compile/judge.py``）。
 
 直接消费 ``CompRes.parsed_log``（由 ``core.texlog.parse_comp_log`` 单遍产出），
 彻底消除二次日志重扫与 ``cjkmap`` 耦合：

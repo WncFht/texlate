@@ -35,7 +35,7 @@ __all__ = [
 _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # \begin{env}[opt]{mand}×≤4 —— 未注册 env 尾随机参
     # (translatedabstract{french}/Mizar{x,Y,A} 实证锚点); opt 位与
-    # 尾随 mand 参全收。末臂 ``|_OPTC`` 收 opt-only 站
+    # 尾随 mand 参全收。末尾分支 ``|_OPTC`` 收 opt-only 站
     # (\begin{tikzpicture}[kv] 类)。mand 参用 ``_ARGNL`` 跨行容忍 —
     # 参内字面换行合法 (2609.19556 ``{General\ninstructions}``: src
     # 站捕不进 → envarg 26≠28 整跳，7 站 zh 参全漏)。
@@ -451,25 +451,9 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\\newfloat" + CMD_BOUNDARY + r"\s*" + _ARG + r"\s*" + _ARG + r"\s*" + _ARG
         ),
     ),
-    # ── 2026-09-19 arrayresid 车道：列 spec 机位 ──
-    # envarg 同位收 spec 参但严格 ident 拒收真实 spec (|/空格/\@/</>/!/*
-    # 全不在白名单; \textwidth 含反斜杠同理) —— 1502.01845 ``\betb``
-    # 实证外，env-arg 位 zh 化 spec 是本族结构性盲区。spec-env 的参位
-    # 即机位断言 (该位恒为机参，内核拒 CJK → 参含 CJK 必为译污),
-    # ident 放宽到可打印 ASCII+ 空白 (``_IDENT_SPEC_RX``)。
-    # ``\begin{tabular}`` 系首参 spec; tabularx/tabulary/xltabular/
-    # NiceTabularX 系 ``{dimen}{spec}`` 双参全机位 (dimen 被译同样炸)。
-    # 2026-09-20 zhleakimpl: spec 参 ``_ARG``→``_ARGB`` —— ``>{...}``/
-    # ``!{...}`` 嵌组与跨行 spec (2609.20179 xltabular 多行 ``>{...}
-    # p{0.13\textwidth}...X`` 实证) ``_ARG`` 结构上捕不进，本族第二
-    # 盲区; env 表同步补：xtabular 回单参臂 (xtab.sty
-    # ``\@supertabular[#1]#2`` 实测单 mand 参，原双参臂名单位置错)、
-    # tabu/longtabu (``to``/``spread`` 形天然不匹配，裸 ``{spec}``
-    # 形同盖)、tabularray ``tblr/longtblr/talltblr/booktabs/
-    # longtabs/talltabs`` (``O{} m`` 签名)、nicematrix ``NiceArray``
-    # 系/``NiceTabular`` (``O{} m``; ``NiceMatrix`` 系签名 ``!O{}``
-    # 无显式 spec 参位，``{...}`` 可能为首格散文 → 不收，错位
-    # revert 比不复原更糟)。
+    # 表格/阵列列格式参数（colspec）：允许可打印 ASCII 与空白，支持 >{...}/!{...} 嵌套花括号与跨行定义。
+    # 含 tabular/array/longtable/xtabular/tabu/tabularray/NiceTabular/NiceArray 等单参列格式环境；
+    # NiceMatrix 无显式 spec 必选参，不列入此表以免误伤首格正文。
     (
         "colspec",
         re.compile(

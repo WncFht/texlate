@@ -182,7 +182,7 @@ class _GrpScan:
         失配即终止不追）。
 
         余量 ``None`` = 调用在组内完结/失配终止；``_PendRem`` = toks 走尽
-        而调用未竟（``_grp_pending`` 臂消费）：``spec`` 未走 ``Arg`` 尾段
+        而调用未竟（``_grp_pending`` 分支消费）：``spec`` 未走 ``Arg`` 尾段
         （``e`` 残件只剩未吃定界符）、``cont`` 首参续扫态、``ka_slots``/
         ``ka_cont``/``ka`` = key-arg 剩余槽、``[`` 组续收态与告警名——
         流侧对价 = ``_absorb_spec`` + ``_absorb_slots``。
@@ -223,7 +223,7 @@ class _GrpScan:
     ) -> tuple[int, list[tuple[int, int]]]:
         r"""Opaque/math 宏 ``m.spec`` 的组内位序走参 → ``(参末位, 散文参界列)``。
 
-        走参本体 = ``_grp_spec_walk``（跨界余量归 ``_grp_pending`` 臂，组内
+        走参本体 = ``_grp_spec_walk``（跨界余量归 ``_grp_pending`` 分支，组内
         surface 只见完结调用——``_grp_scan`` 在收组后对完整 toks 重走）。
         散文参界 = 实消费 ``{``/``[``-open 组参过判据的 ``(开位, 闭后位)``
         列——``_prose_arg_hit`` 单源管线（``_opaque_arg_prose`` 的组内
@@ -272,7 +272,7 @@ class _GrpScan:
     ) -> int:
         r"""散文参界列 carve 发射 → 新 ``i``（= ``j2``）。
 
-        ``_grp_scan`` opaque/探针两臂的共享末段（``_walk_spec_toks`` 同款
+        ``_grp_scan`` opaque/探针两分支的共享末段（``_walk_spec_toks`` 同款
         单源化）：``spans`` 非空而 ``depth`` 触底 ``MAX_GEN`` →
         ``gen_overflow`` 告警 + 参维持 opaque；否则逐散文参 ``_grp_scan``
         递归子扫（``None`` = 参内保护族 env 无配对——该参维持 opaque），
@@ -303,7 +303,7 @@ class _GrpScan:
         r"""``_group_surface`` 的 toks 参数化引擎——探针散文参子扫复用。
 
         ``depth`` = 散文参递归代数：``MAX_GEN`` 触底即停挖、参维持
-        ``[[CMD]]`` 并记 ``gen_overflow``（字节臂 ``self.gen`` 回压同义——
+        ``[[CMD]]`` 并记 ``gen_overflow``（字节分支 ``self.gen`` 回压同义——
         宁可不译也不超代数）。
         """
         segs: list[str] = []
@@ -496,7 +496,7 @@ class _GrpScan:
                         j += 1
                 elif k < n and toks[k].kind == "cs":
                     # ``\input \cs`` 动态文件名——cs 随命令进 [[CMD]]
-                    # （主流 else 臂同规，R4）；input_dyn 记闭包 fail-open 信号
+                    # （主流 else 分支同规，R4）；input_dyn 记闭包 fail-open 信号
                     self.state.input_dyn += 1
                     j = k + 1
                 else:
@@ -543,7 +543,7 @@ class _GrpScan:
             if name in CHUNK_ARG_NAMES:
                 # ``\section[opt]{arg}`` 组内对价（``_handle_chunk_arg`` 镜像）：
                 # ``*``?+可译位前头参随名进 ``[[CMD]]``，``{arg}`` 组整体留
-                # surface 续扫（B 臂无独立 chunk piece——参留主流即可见同义，
+                # surface 续扫（B 分支无独立 chunk piece——参留主流即可见同义，
                 # 名不再裸落译文面）。可译槽缺席/非 ``{..}`` 组 → 名逐字回落
                 # （主流 bail→``_rappend_tok`` 同规）；空参 → 整调用逐字。
                 spec_s, tidx = CHUNK_ARG_SPEC.get(name, ("om", 1))
@@ -699,7 +699,7 @@ class _GrpScan:
                 continue
             if name in PAIR_BLOCK_ALL:
                 # cs 对界块（主流 row18b 对价）：组内有配对闭 cs → 整段
-                # [[ENV]]（B 臂无独立 chunk piece——体表面随 ph 保护即同
+                # [[ENV]]（B 分支无独立 chunk piece——体表面随 ph 保护即同
                 # 义）；孤闭 cs → [[CMD]]；开 cs 组内无配对 → 不落本行、
                 # 续走 argspec/探针（未闭合按未知 cs 保守处理，主流
                 # unclosed→unknown 同规）

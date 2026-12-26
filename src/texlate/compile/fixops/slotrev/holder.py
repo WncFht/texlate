@@ -37,7 +37,7 @@ _HOLDER_DEF_RX = re.compile(
     r"\{((?:[^{}]|\{[^{}]*\})*)\}"
 )
 #: def 体尾部 spec-env ``\begin`` 断言 (可带 ``[pos]`` 尾巴); env 表
-#: 与 colspec 双臂同步 (2026-09-20 zhleakimpl 补 xtabular/tabu/tblr
+#: 与 colspec 双分支同步 (2026-09-20 zhleakimpl 补 xtabular/tabu/tblr
 #: 系/nicematrix/xltabular —— 双参 env 结尾的 holder 调用站只收首
 #: 参，参位仍全机位故收之无害)。
 _HOLDER_TAIL_RX = re.compile(

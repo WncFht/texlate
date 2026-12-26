@@ -1,4 +1,4 @@
-r"""``latex/segmenter.args.chunk`` — chunk-arg 族 + argspec 表分派（``args`` god-file 机械拆分叶）。
+r"""``latex/segmenter.args.chunk`` — chunk-arg 族 + argspec 表分派。
 
 ``_chunk_target_args``（``\section`` 族公共头：``*`` + spec 读参 +
 可译位挑取）→ ``_handle_chunk_arg``/``_preamble_chunk_arg`` 双档
@@ -70,7 +70,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         """
         fid, _a, b = t.pos
         # v1：``pos = ws_skip_arg(j)`` 后先吃 ``*``（``\section*{T}``），
-        # 未中回吐走 ``_args_tok`` 的 peek 重拉
+        # 未中退回走 ``_args_tok`` 的 peek 重拉
         pulled: list[Tok] = []
         x = self._peek_nonspace(src, pulled)
         if x is not None and x.kind == "other" and x.text == "*":
@@ -285,7 +285,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             self._flush_run(vspan.start)
             self._emit(vspan.start, vspan.end)
             return
-        # 与 ``_handle_unknown_cs`` 探针臂同款散文参挖掘：protect/key
+        # 与 ``_handle_unknown_cs`` 探针分支同款散文参挖掘：protect/key
         # （+in_arg boundary）签名参消费后整调用 ``[[CMD]]`` 塌缩同型蒸发
         # ——``\marginpar{prose}``/``\only<1>{prose}``/``\frame{prose}`` 面。
         # 逐参 ``_opaque_arg_prose`` 调用点判定（key/良性参天然不命中，
@@ -307,7 +307,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
 
         ``_handle_chunk_arg`` 的推广：consumed 参按位序「字面段（含
         括号与非文本参）→ 子扫渲染 → CHUNK_REF」交替发射；单 token
-        文本参起截停回吐主流（泄漏机制 A 同判）。无文本参但有消费
+        文本参起截停退回主流（泄漏机制 A 同判）。无文本参但有消费
         → 整调用 ``[[CMD]]``；零消费 → 名进 run。
         """
         fid = t.pos[0]

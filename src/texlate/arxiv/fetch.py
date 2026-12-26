@@ -136,14 +136,14 @@ class AcquireResult:
     detail: str = ""
 
 
-#: ``get_src`` 内置 HEAD 臂失败时的占位 HeadInfo——无线缆响应可记，status=0 哨兵
+#: ``get_src`` 内置 HEAD 请求分支失败时的占位 HeadInfo——无线缆响应可记，status=0 哨兵
 _NO_HEAD: Final = HeadInfo(http_status=0, url="")
 
 
 # ---------------------------------------------------------------- canon
 # 单源归一化（契约 docs/spec/arxiv-id-canon.md）：
 # 剥离序管线化——锚定正则前缀剥（不 urlparse 任意 host，端口/双斜杠/怪
-# scheme 结构性拒收），``ar5iv.org``/``alphaxiv.org`` 走显式 host 白名单臂
+# scheme 结构性拒收），``ar5iv.org``/``alphaxiv.org`` 走显式 host 白名单分支
 # （动词限 abs|pdf|html，须带 scheme），LANL 镜像/ADS bibcode/散文形不收。
 
 _VER_RE: Final = re.compile(r"^(?P<base>.+?)[vV](?P<ver>\d{1,3})$", re.ASCII)
@@ -171,7 +171,7 @@ _PREFIX_RES: Final = (
     re.compile(r"^oai\s*:\s*arxiv\.org\s*:\s*", re.IGNORECASE),
     re.compile(r"^arxiv\s*[:.]\s*", re.IGNORECASE),
 )
-#: ar5iv/alphaXiv 显式 host 白名单臂：须带 http(s) scheme，动词白名单收窄。
+#: ar5iv/alphaXiv 显式 host 白名单分支：须带 http(s) scheme，动词白名单收窄。
 _MIRROR_PREFIX_RE: Final = re.compile(
     r"^https?://(?:[\w.-]+\.)?(?:ar5iv|alphaxiv)\.org/(?:abs|pdf|html)/+",
     re.IGNORECASE,
@@ -183,7 +183,7 @@ _TAILNOTE_RE: Final = re.compile(r"\s*\[[^\]]{1,20}\]\s*$", re.ASCII)
 #: base，钉版 ``vN`` 匹配但不入组）。形状 = ``_OLD_ID_RE`` 的 classful
 #: 容忍形（``math.QA/0309136`` 也中）∪ 新形 ``YYMM.NNNNN``——与 canon
 #: 的「剥离 + 校验」分工不同：本件只管在自由文本里捞出候选串，上下文
-#: 前缀闸归消费方（``bibexport.extract_ids`` 的 arxiv.org/arXiv: 臂）。
+#: 前缀闸归消费方（``bibexport.extract_ids`` 的 arxiv.org/arXiv: 分支）。
 #: 其余已知消费点 bench/py booster/iclr.map/corpus_hot/_layoutqc 待接线。
 ARXIV_ID_FIND_RX: Final = re.compile(
     r"\b([A-Za-z-]+(?:\.[A-Za-z][A-Za-z-]*)?/\d{7}|\d{4}\.\d{4,5})"
@@ -412,7 +412,7 @@ def _retry_delay(url: str, attempt: int, resp: httpx.Response | None) -> float:
 
 
 def _make_client(*, trust_env: bool) -> httpx.Client:
-    """Fetcher 默认 client 构型；``trust_env=False`` 即绕 env 代理的直连臂。"""
+    """Fetcher 默认 client 构型；``trust_env=False`` 即绕 env 代理的直连路径。"""
     return httpx.Client(
         headers={"User-Agent": DEFAULT_UA, "Accept": "*/*"},
         timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
@@ -426,7 +426,7 @@ def _env_proxy_set() -> bool:
     """Env 有正向代理（https/all 任一）且未被 ``no_proxy=*`` 全豁免。
 
     粗判——只为「传输层全灭时值得直连兜底」提供开关；host 级 no_proxy
-    豁免不精确展开（那种情况直连臂只是白探一次单发，代价有界）。
+    豁免不精确展开（那种情况直连路径只是白探一次单发，代价有界）。
     """
     if not any(
         os.environ.get(k)
@@ -461,7 +461,7 @@ class Fetcher:
         """关连接池（幂等——重复调用安全）。
 
         当前安装的 ``self.client`` 一律关——含注入件：注入方即把连接池
-        生命周期交给 ``with Fetcher()``/显式 ``close()`` 管；惰性直连臂
+        生命周期交给 ``with Fetcher()``/显式 ``close()`` 管；惰性直连路径
         （若开过）同关。
         """
         self.client.close()
@@ -469,7 +469,7 @@ class Fetcher:
             self._direct_client.close()
 
     def _open_direct(self) -> httpx.Client | None:
-        """惰性直连臂：env 有代理且 client 是内建（注入件不参与）才开。"""
+        """惰性直连路径：env 有代理且 client 是内建（注入件不参与）才开。"""
         if self._direct_client is None and self._owns_client and _env_proxy_set():
             self._direct_client = _make_client(trust_env=False)
         return self._direct_client
@@ -592,7 +592,7 @@ class Fetcher:
     def _across_hosts[T](self, fn: Callable[[str], T]) -> T:
         """按 hosts 序尝试，跳过被 park 的 host；全 park 抛首个 ParkedError。
 
-        全 host 传输层失败且 env 代理在链 → 切 ``trust_env=False`` 直连臂
+        全 host 传输层失败且 env 代理在链 → 切 ``trust_env=False`` 直连路径
         单发重探一轮（代理抽风/断流自救；``self.client is direct`` 防重入，
         必走代理的环境最坏损失每 host 一次 connect 超时）。
         """
@@ -618,10 +618,10 @@ class Fetcher:
             try:
                 result = self._across_hosts(fn)
             except Exception:
-                # 直连也不通 → 恢复代理臂，原异常继续上抛
+                # 直连也不通 → 恢复代理路径，原异常继续上抛
                 self.client, self._attempts = prev_client, prev_attempts
                 raise
-            # 直连探通 → client 粘住余下生命周期（代理臂已证死，head+get 不再各
+            # 直连探通 → client 粘住余下生命周期（代理路径已证死，head+get 不再各
             # 挨一轮代理重试）；attempts 恢复正常退避
             self._attempts = prev_attempts
             return result
@@ -671,8 +671,8 @@ class Fetcher:
     ) -> SrcResult:
         """GET e-print：先 HEAD（可复用传入的），再带条件头 GET，魔数判别。
 
-        ``head=None`` 时内置 HEAD 预检——其 park/传输失败与 GET 臂同归
-        ``PARKED``/``ERROR``；``BudgetExhaustedError`` 同 GET 臂原样上抛。
+        ``head=None`` 时内置 HEAD 预检——其 park/传输失败与 GET 请求分支同归
+        ``PARKED``/``ERROR``；``BudgetExhaustedError`` 同 GET 请求分支原样上抛。
         """
         base, ver = req_base_ver(arxiv_id, version)
         if head is None:

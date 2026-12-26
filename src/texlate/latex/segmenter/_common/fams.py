@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.fams`` — 分派族表与行判据谓词（``_common`` god-file 机械拆分叶）。
+r"""``latex.segmenter._common.fams`` — 分派族表与行判据谓词。
 
 族 tag → 行判据单源 ``_FAM_BIND`` + ``_fams`` 序列表投影：三面分派表
 （``mainloop._DISPATCH_FAMS``/``pending._GRP_SURFACE_FAMS``/
@@ -130,7 +130,7 @@ _FAM_BIND: dict[str, object] = {
     "inline-literal": _inline_lit_cs,
     "macro": None,  # 主流 row18：gullet 宏表 env_begin/env_end/opaque/math
     "env-macro": None,  # 组内对价：env_begin/env_end 宏端点
-    "opaque": None,  # 组内对价：opaque/math 宏 spec 走参（_grp_spec_walk 余量臂）
+    "opaque": None,  # 组内对价：opaque/math 宏 spec 走参（_grp_spec_walk 余量分支）
     "pair-block": PAIR_BLOCK_ALL,  # cs 对界 DSL 块（W29 pinlabel）
     "argspec": None,
     "keyarg": None,  # _keyarg_tail 宏体尾 key-arg（pend 面独有）

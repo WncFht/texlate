@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.slots`` — 待绑参槽列 ↔ 归一走参元（``_common`` god-file 机械拆分叶）。
+r"""``latex.segmenter._common.slots`` — 待绑参槽列 ↔ 归一走参元。
 
 槽字母表（``_PEND_CALL*``/``_PEND_PROBE``/``_HYPERREF_SLOTS``/``_BSBS_SLOTS``/
 ``_ACCENT_SLOTS``/``_KEYARG_*``/``_COND_GROUP_ARGS``）与 ``_WSpec`` 归一投影
@@ -62,7 +62,7 @@ def _call_slots(tail: list[str]) -> list[str]:
     return ["s", "o", "o", "o", *tail]
 
 
-# 字符串宏体尾 cs 提取（``_keyarg_tail`` 的 str-body 臂）
+# 字符串宏体尾 cs 提取（``_keyarg_tail`` 的 str-body 分支）
 _KEYARG_TAIL_RX = re.compile(r"\\([a-zA-Z@]+)\s*$")
 _KEYARG_TAIL_DEPTH = 4  # ``\a``→``\b``→``\ref`` 别名链递归上限（防环）
 
@@ -121,7 +121,7 @@ class _WSpec(NamedTuple):
     ws: bool = True  # 前置 space 跳读——slot ``s``/``_grp_call_end`` ``*`` 唯 False
     req: bool = False  # ``dpair`` r/R 强制位：开符失配即整走终止（d/D/槽 d 过槽）
     single_ok: bool = True  # ``marg`` 单 token 参闸（主流 ``allow_single_token``）
-    role: str = "skip"  # ``text``/``opt-text`` → 不消费停界（主流回吐同位）
+    role: str = "skip"  # ``text``/``opt-text`` → 不消费停界（主流退回同位）
     env: str | None = None  # ``opt``/``dpair`` 的 ``env_opt_is_format`` 闸
     cont_ok: bool = (
         False  # 组未闭 → ``_grp_open_tail`` 跨界续扫态（spec_walk/ka-``o`` 面）

@@ -1,16 +1,14 @@
-"""Unified L2 ``pipeline.retranslate`` — atomic single-chunk retranslation with fix-overlay replay.
+"""L2 单块原子重译与修复补丁回放（``pipeline/retranslate.py``）。
 
-Flow:
-1. Retranslate target chunk via ``XlatPipeline.retranslate_chunk`` (failure returns early,
-   touching neither disk nor ``published_rev``).
-2. Materialize fresh isolated ``builds/rev-<N+1>-<eng>/`` from immutable ``base/`` +
-   updated translations (using the engine's ``mark_style``) + ``prepare_build``.
-3. Replay ``fix-overlay/`` from the prior published revision ``builds/rev-<N>-<prior_eng>/fix-overlay/``
-   so fixloop patches survive without overwriting the newly retranslated chunk.
-4. Recompile + re-align (``dual.json`` + ``seqpos_for_build``).
-5. Invoke ``callbacks.on_publish(next_rev, engine, artifacts)`` ONLY on success —
-   if recompilation fails, the previous ``published_rev`` remains completely untouched
-   (zero split-brain!).
+执行流程：
+1. 调用 ``XlatPipeline.retranslate_chunk`` 重译目标块（失败即提前返回，不改磁盘与
+   ``published_rev``）；
+2. 基于不可变 ``base/``、更新后的译文与当前引擎锚点风格，物化隔离目录
+   ``builds/rev-<N+1>-<eng>/`` 并执行 ``prepare_build``；
+3. 回放上一已发布版本的 ``fix-overlay/``，保留历史修复而不覆盖新重译段落；
+4. 重新编译并重新计算对齐数据（``dual.json`` 与 ``seqpos.json``）；
+5. 仅在成功时调用 ``callbacks.on_publish(next_rev, engine, artifacts)``，失败时
+   旧版 ``published_rev`` 保持完整不变。
 """
 
 from __future__ import annotations
@@ -67,7 +65,7 @@ DEFAULT_RETRANSLATE_FEEDBACK: Final = (
 
 @dataclass(slots=True)
 class RetranslateResult:
-    """Structured outcome of a single-chunk retranslation job."""
+    """单块重译任务的结构化返回结果。"""
 
     ok: bool
     published: bool
@@ -103,7 +101,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
     feedback: str = DEFAULT_RETRANSLATE_FEEDBACK,
     callbacks: PipelineCallbacks | None = None,
 ) -> RetranslateResult:
-    """Retranslate one chunk, materialize ``builds/rev-<N+1>-<eng>/``, replay overlay, and publish atomically."""
+    """重译单个文本块，构建 ``builds/rev-<N+1>-<eng>/``，回放修复补丁并原子发布。"""
     cb = callbacks or PipelineCallbacks()
     target = next((r for r in chunk_rows if int(r["seq"]) == target_seq), None)
     if target is None:
@@ -129,7 +127,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         )
         scans = parsed.scans
 
-    # Locate target ChunkIn with ph_fragments from immutable base/ scan
+    # 从不可变 base/ 扫描结果中定位目标 ChunkIn 及占位符片段
     target_ci = None
     for rel, sres in scans.items():
         for c in sres.chunks:
@@ -150,7 +148,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             message=f"seq={target_seq} 不在 base/ 扫描集",
         )
 
-    # 1. Retranslate single chunk via XlatPipeline
+    # 1. 经 XlatPipeline 重译单个文本块
     pipe = XlatPipeline(
         translator,
         config=PipelineConfig(
@@ -185,7 +183,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             message=f"chunk #{target_seq} 重译未过校验——保留原译与旧版",
         )
 
-    # 2. Materialize fresh isolated builds/rev-(N+1)-<eng>/ from immutable base/
+    # 2. 基于不可变 base/ 物化新的隔离构建目录 builds/rev-(N+1)-<eng>/
     next_rev = published_rev + 1
     build_dir = work_dir / "builds" / f"rev-{next_rev}-{engine_name}"
     if build_dir.exists():
@@ -248,7 +246,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             message=f"重译注入被拒（{e.reason}）——保留旧版 rev={published_rev}",
         )
 
-    # 3. Replay fix-overlay/ from prior published build (preserving newly spliced chunks)
+    # 3. 回放上一已发布版本的 fix-overlay/（不覆盖新拼接的重译块）
     overlay_replay: dict[str, Any] = {
         "applied_files": [],
         "applied_hunks": 0,
@@ -266,7 +264,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             zh_dir,
             spliced_rels=set(scans.keys()),
         )
-        # Preserve overlay into the new revision so subsequent retranslates keep it!
+        # 将 overlay 延续到新版本，确保后续重译仍可复用
         shutil.copytree(
             prior_dir / "fix-overlay",
             build_dir / "fix-overlay",
@@ -277,13 +275,13 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             f"hunks={overlay_replay['applied_hunks']}"
         )
 
-    # Carry forward en.pdf from prior published build if present
+    # 沿用上一已发布版本的 en.pdf（若存在）
     en_pdf: Path | None = None
     if prior_dir is not None and (prior_dir / "en.pdf").is_file():
         en_pdf = build_dir / "en.pdf"
         shutil.copyfile(prior_dir / "en.pdf", en_pdf)
 
-    # 4. Recompile zh_dir
+    # 4. 重新编译 zh_dir
     replayed_flags = merge_flags((), overlay_replay.get("engine_flags"))
     try:
         comp_res = await asyncio.to_thread(
@@ -300,7 +298,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             expect_cjk=bool(updated_trans),
             log_text=log_text_of(comp_res),
         )
-    except Exception as e:  # noqa: BLE001 -- failed recompile leaves old published_rev untouched!
+    except Exception as e:  # noqa: BLE001 -- 重编译失败不改动旧版 published_rev
         log.warning("retranslate recompile crashed: %s", e)
         return RetranslateResult(
             ok=False,
@@ -316,8 +314,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             overlay_replay=overlay_replay,
         )
 
-    # 5. Atomic publish gate: if prior revision had zh.pdf and new build failed to produce zh.pdf,
-    #    DO NOT publish! Leave prior published_rev 100% intact (zero split-brain!).
+    # 5. 原子发布检查：若旧版已有 zh.pdf 而新版未产出，拒绝发布以保旧版完好
     if prior_had_zh_pdf and not (comp_res.has_pdf and comp_res.pdf is not None):
         return RetranslateResult(
             ok=False,

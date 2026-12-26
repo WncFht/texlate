@@ -1,4 +1,4 @@
-"""统一工具链托管分发（Clean-Slate ``compile/toolchain.py``）。
+"""统一工具链托管分发（``compile/toolchain.py``）。
 
 以 ``ToolSpec`` 统一托管便携编译二进制（主含 ``hjfy-pdflatex``）：
 
@@ -90,8 +90,7 @@ HJFY_PDFLATEX_SPEC: Final = ToolSpec(
         ),
     },
     url_template=(
-        "https://github.com/nwind/hjfy-pdflatex/releases/download/"
-        "v{version}/{filename}"
+        "https://github.com/nwind/hjfy-pdflatex/releases/download/v{version}/{filename}"
     ),
     env_override=ENV_HJFY_PDFLATEX_BIN,
 )

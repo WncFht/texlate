@@ -67,7 +67,8 @@ from _fuzzkit import (
 from texlate.core.nets import residual_en_net
 from texlate.xlat import batch as xb
 from texlate.xlat import placeholders as ph
-from texlate.xlat.client import AuthError, ChatClient, ChatError, redact
+from texlate.xlat._errors import redact
+from texlate.xlat.client import AuthError, ChatClient, ChatError
 from texlate.xlat.pipeline import (
     AuthGate,
     AuthTrippedError,

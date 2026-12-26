@@ -1,4 +1,4 @@
-"""Unified L2 orchestration layer (static exports, zero ``def __getattr__``)."""
+"""L2 统一业务编排层（静态导出）。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from texlate.pipeline.config import (
     chunk_db_id,
     default_front_matter,
     front_matter_of,
-    ran_front_matter,
     scan_tree,
 )
 from texlate.pipeline.doc import DocRunResult, run_doc_pipeline
@@ -75,7 +74,6 @@ from texlate.pipeline.tex import (
     parse_base,
     prepare_base,
     run_tex_pipeline,
-    run_tex_pipeline_sync,
 )
 
 __all__ = [
@@ -135,13 +133,11 @@ __all__ = [
     "pack_share",
     "parse_base",
     "prepare_base",
-    "ran_front_matter",
     "reconcile_share_chunks",
     "retranslate_chunk",
     "run_babeldoc",
     "run_doc_pipeline",
     "run_tex_pipeline",
-    "run_tex_pipeline_sync",
     "sanitize_dom",
     "scan_tree",
     "share_key",

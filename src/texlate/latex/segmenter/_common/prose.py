@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.prose`` — 散文参门控（``_common`` god-file 机械拆分叶）。
+r"""``latex.segmenter._common.prose`` — 散文参门控。
 
 调用点散文参判定的单源管线：keyval/逗号名单/裸键列形状门 +
 ``\\index``/``\\label`` 零宽调用剥除 + ≥4 连词词链判据 +
@@ -75,7 +75,7 @@ _OPAQUE_ARG_PROSE_RX = re.compile(
 )
 _OPAQUE_ARG_WORD_RX = re.compile(r"[A-Za-z]{2,}")
 
-#: 吞块宏名闸（opaque 臂 + 探针臂同罩）：``\comment{...}`` 按惯例是隐藏批注
+#: 吞块宏名闸（opaque 分支 + 探针分支同罩）：``\comment{...}`` 按惯例是隐藏批注
 #: 宏（comment.sty / 作者自定义 ``\newcommand{\comment}[1]{}``），参内散文
 #: 抬进译文面会把源 PDF 本不显示的内部注记印进译文 PDF（W50 语义）。
 #: ``todo``/``fixme``/``note`` 不收——todonotes/fixme 包默认内联渲染参数，

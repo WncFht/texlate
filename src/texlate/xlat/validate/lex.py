@@ -1,4 +1,4 @@
-"""validate.rules.lex — rules 词法层 + 共享视图叶 (validate.rules 域缝叶)。
+"""``xlat.validate.lex`` — 规则校验词法扫描与共享上下文视图。
 
 ``_lex`` 逐字符 ``(kind, text, pos)`` 三元组扫描：``cs`` 控制字 /
 ``bs`` 控制符号 / ``cmt`` 注释 / ``ch`` 其余字符——只做转义/注释豁免，

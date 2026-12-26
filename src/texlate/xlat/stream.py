@@ -1,9 +1,9 @@
-"""xlat SSE 流式面：StreamEvent 词汇 + 三方言 SSE 行/帧解析 + 流式兜底臂。
+"""xlat SSE 流式面：StreamEvent 词汇 + 三方言 SSE 行/帧解析 + 流式回退路径。
 
-``client.py`` 出叶（hoist）：``StreamEvent`` 增量事件、openai ``data:``
+``xlat.client`` 内部子模块：``StreamEvent`` 增量事件、openai ``data:``
 行解析（``_sse_events``/``_sse_choice_events``）、anthropic/responses
 ``data:`` payload 帧→事件装配、按方言分发的 ``_sse_line_events``、
-``chat`` 流式兜底臂执行体（``_stream_rescue``/``_chat_via_stream``）。
+``chat`` 流式回退路径执行体（``_stream_rescue``/``_chat_via_stream``）。
 函数吃 ``client``/``api_key``/``dialect`` 形参；``ChatClient`` 侧留薄
 委托（``chat_stream`` 传输循环真身仍在 ``client``——吃 ``self._http``
 stream 上下文）。叶子不引 ``client``（环断）。
@@ -52,7 +52,7 @@ class StreamEvent:
     ``done`` 事件可携 ``usage``——openai 末帧 usage（请求侧
     ``stream_options.include_usage``）与各方言原生 usage 帧（anthropic
     ``message_*``、responses 终帧 ``response.usage``）借 ``done`` 壳递出
-    （事件词表被 fuzz 钉死三类，不扩 kind）；终态判别看
+    （事件词表被 fuzz 固定三类，不扩 kind）；终态判别看
     ``finish_reason``/流终止标记而非 kind——usage 载体帧非终态。
     """
 
@@ -111,7 +111,7 @@ def _sse_events(line: str) -> tuple[list[StreamEvent], bool]:
         if isinstance(ch, dict):
             events.extend(_sse_choice_events(ch))
     # ``include_usage`` 末帧：``choices`` 空、``usage`` 顶置——借 ``done``
-    # 壳递出记账（事件词表被 fuzz 钉死三类，不扩 kind；``done`` flag 不动，
+    # 壳递出记账（事件词表被 fuzz 固定三类，不扩 kind；``done`` flag 不动，
     # 终端判别仍在 ``[DONE]`` 字面）；畸形 usage 帧按行级容错跳过
     # （同坏 JSON 口径）
     u = chunk.get("usage")
@@ -280,7 +280,7 @@ def _sse_responses_data(
     return events, done
 
 
-# ---------------------------------------------------------------- 流式兜底臂
+# ---------------------------------------------------------------- 流式回退路径
 
 
 async def _stream_rescue(
@@ -290,16 +290,16 @@ async def _stream_rescue(
     opts: ChatOptions,
     err: ChatError,
 ) -> ChatResult | None:
-    """流式兜底臂入口——opt-in 旋钮 ∧ ``_stream_rescuable`` 双闸放行才补发。
+    """流式回退路径入口——opt-in 旋钮 ∧ ``_stream_rescuable`` 双闸放行才补发。
 
     ``client._stream_fallback`` 关（默认）恒 ``None``——失败路径请求数
-    钉在降级臂合同内。补发拿到响应级判定（``status==200`` 合同违约族：
+    钉在回退路径合同内。补发拿到响应级判定（``status==200`` 合同违约族：
     截断/过滤/空/畸形）直接上抛——比原始路由死亡错误更新鲜、更可行
     动（带 ``partial_content``/max_tries 语义）；路由级失败（传输/
     HTTP 状态/非 ChatError 逃逸）一律 ``None`` 回落原降级链，绝不放大
     爆炸半径。
     """
-    if not client._stream_fallback or not _stream_rescuable(err):  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+    if not client._stream_fallback or not _stream_rescuable(err):  # noqa: SLF001 -- 同包内部委托
         return None
     try:
         return await _chat_via_stream(client, model, messages, opts)
@@ -308,7 +308,7 @@ async def _stream_rescue(
             raise
         log.warning("model %s 流式兜底失败（%s）——回落原降级链", model, e)
         return None
-    except Exception as e:  # noqa: BLE001 -- 兜底臂绝不挡原降级链（含非 ChatError 逃逸）
+    except Exception as e:  # noqa: BLE001 -- 兜底分支绝不挡原降级链（含非 ChatError 逃逸）
         log.warning("model %s 流式兜底失败（%s）——回落原降级链", model, e)
         return None
 
@@ -319,7 +319,7 @@ async def _chat_via_stream(
     messages: list[dict[str, str]],
     opts: ChatOptions,
 ) -> ChatResult:
-    """聚 ``chat_stream`` deltas → ``ChatResult``——``chat`` 流式兜底臂的执行体。
+    """聚 ``chat_stream`` deltas → ``ChatResult``——``chat`` 流式回退路径的执行体。
 
     终帧 usage 经各方言 usage 帧回填（openai 靠请求侧
     ``stream_options.include_usage``，端点不回则按零记账）；终态
@@ -366,5 +366,5 @@ async def _chat_via_stream(
         model=model,
         latency_s=round(time.monotonic() - t0, 3),
     )
-    client._emit_usage(result)  # noqa: SLF001 -- 出叶委托面（同模块实现组）
+    client._emit_usage(result)  # noqa: SLF001 -- 同包内部委托
     return result

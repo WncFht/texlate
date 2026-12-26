@@ -91,9 +91,9 @@ def _stale_warnings(fetcher: Fetcher, base: str, hit_ver: int) -> list[str]:
     """§1.4 stale 探测：feed 宣告最新版 > 命中版 → 提示新版（不自动升级）。
 
     best-effort——``resolve_version``（Atom→OAI 链）把一切失败归一成
-    None，不挡命中；离线臂零网络不走这里。
+    None，不挡命中；离线分支零网络不走这里。
     """
-    # 鸭子型 fetcher（测试 fake）无 get_url → 无 feed 臂可探，静默跳过
+    # 鸭子型 fetcher（测试 fake）无 get_url → 无 feed 分支可探，静默跳过
     if not hasattr(fetcher, "get_url"):
         return []
     # 保持延迟导入：meta 拉 defusedxml 依赖，本函数是唯一消费点
@@ -119,7 +119,7 @@ def _hit_result(
     )
 
 
-#: ``FetchStatus`` → ``AcquireStatus`` 终态映射（head-gate/get 两臂共用；
+#: ``FetchStatus`` → ``AcquireStatus`` 终态映射（head-gate/get 两分支共用；
 #: head-gate 产不出 PARKED，超集带一键无害、免两表各自发散）
 _FETCH_TO_ACQ: Final = {
     FetchStatus.NOT_FOUND: AcquireStatus.NOT_FOUND,

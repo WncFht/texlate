@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.tok`` — token 源抽象（``_common`` god-file 机械拆分叶）。
+r"""``latex.segmenter._common.tok`` — token 源抽象。
 
 ``TokenSource`` 拉取契约 + 能力面 Protocol（展开源独有 live 栈/宏表/前瞻
 展开，回放源恒定缺省作答）+ ``_ListSource`` in_arg 子扫 deque 源 +
@@ -54,7 +54,7 @@ class TokenSource(Protocol):
         ...
 
     def unread(self, toks: list[Tok]) -> None:
-        """回吐前端。"""
+        """退回前端。"""
         ...
 
     def skip_past(self, fid: int, end: int, /) -> bool:
@@ -71,7 +71,7 @@ class TokenSource(Protocol):
         """组闭回报。"""
         ...
 
-    # ---- 展开源能力面（_ListSource 各臂缺省实现） ----
+    # ---- 展开源能力面（_ListSource 各分支缺省实现） ----
 
     def live_inputs(self) -> list[Mouth] | None:
         """Live 输入栈快照（弹栈尾盖/ph 懒采样用）；``None`` = 非展开源。"""
@@ -82,7 +82,7 @@ class TokenSource(Protocol):
         ...
 
     def input_expand(self, t: Tok, /) -> tuple[bool, Tok | None]:
-        r"""前瞻臂 ``\input`` 族展开 → ``(handled, hit)``；无能力 → ``(False, None)``。"""
+        r"""前瞻分支 ``\input`` 族展开 → ``(handled, hit)``；无能力 → ``(False, None)``。"""
         ...
 
     def text_run_end(self, t: Tok, files: list[str]) -> int | None:
@@ -194,7 +194,7 @@ class _ListSource:
 
 
 class _Unpull(Protocol):
-    """``_pull_cursor`` ``unpull`` 闭包形——可选 ``x`` 附尾回吐（``Callable`` 表达不了缺省参）。"""
+    """``_pull_cursor`` ``unpull`` 闭包形——可选 ``x`` 附尾退回（``Callable`` 表达不了缺省参）。"""
 
     def __call__(self, x: Tok | None = None) -> None: ...
 

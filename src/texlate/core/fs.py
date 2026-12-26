@@ -112,7 +112,7 @@ def _replace_retry(src: Path, dst: Path) -> None:
 
 
 def atomic_write(path: Path, data: bytes | str, *, mode: int | None = 0o600) -> None:
-    """tmp+replace 原子落盘：mkstemp 随机后缀 tmp 名防同路径并发撞名，异常清 tmp 不留尸。"""
+    """tmp+replace 原子落盘：mkstemp 随机后缀 tmp 名防同路径并发撞名，异常时清理临时文件避免残留。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent

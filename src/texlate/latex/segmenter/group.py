@@ -124,13 +124,13 @@ class _Group:
             return kind, getattr(m, "target_env", "")
         return None
 
-    def _grp_find_env_end(  # noqa: C901 — begin/end/cs-end/宏端点四臂单遍深度扫描平铺
+    def _grp_find_env_end(  # noqa: C901 — begin/end/cs-end/宏端点四分支单遍深度扫描平铺
         self: Segmenter, toks: list[Tok], i: int, env: str
     ) -> int | None:
         r"""``i`` 起找配对 ``\\end{env}``（同名 begin/宏端点计深度）→ j_end。
 
         comment 族体不嵌套、仅行锚 ``\\end{env}`` 终结（``_env_stop`` dead
-        臂同式）——行中 ``\\end{comment}``/``\\end<env>`` 字面/宏端点全不算。
+        分支同式）——行中 ``\\end{comment}``/``\\end<env>`` 字面/宏端点全不算。
         """
         target = env.rstrip("*")
         dead = env in DEAD_ENVS
@@ -275,7 +275,7 @@ class _Group:
         列扫走参的单源：``_slots_walk_toks``/``_grp_call_end``/
         ``_grp_probe_end``/``_grp_spec_args_end``/``_grp_spec_walk``（+体尾
         key-arg 槽段）与 ``_grp_bsbs``/``_grp_env_args_end``/``_grp_scan``
-        内嵌臂（hyperref ``s+e``/COND ``m``×N/chunk-arg ``*``/accent ``a``）
+        内嵌分支（hyperref ``s+e``/COND ``m``×N/chunk-arg ``*``/accent ``a``）
         全部投影本机——``_WSpec`` 把 slot 字母（``_common``
         槽形表）、argspec ``ArgSpec``、gullet ``Arg`` 三字母表归一到公共
         槽型（归一投影 = ``_slot_elem``/``_aspec_elem``/``_gspec_elem``）。
@@ -331,7 +331,7 @@ class _Group:
                     if el.env is not None and not env_opt_is_format(
                         el.env, self._grp_surfs(toks[k + 1 : e - 1])
                     ):
-                        break  # 定理标题正文不收——回吐随主流（F6 同规）
+                        break  # 定理标题正文不收——退回随主流（F6 同规）
                     cand.append((nth, k, e))
                     end = e
             elif kind == "mand":  # ``{..}`` 强制组（slot ``m``/call/probe 同形）
@@ -686,7 +686,7 @@ class _Group:
         ``allow_single_token=False``（探针/thead 路同主流
         ``_args_tok`` 同参）：``m``/``v`` 位不吃裸单 token——
         ``\textcolor red`` 的 ``red`` 是散文不是参。text 位单 token
-        恒停（主流 ``_emit_argspec_chunks`` 截停回吐的对价）——
+        恒停（主流 ``_emit_argspec_chunks`` 截停退回的对价）——
         ``\emph p`` 吃掉 ``p`` 会让 ``ost`` 落 surface 而 ``p`` 隐入
         [[CMD]]（签名面看不见的散字母偷吃）。``e``/``b``/``u``/``g``
         位组内不消费（原判保留——``_args_tok`` 流侧才有对价）。

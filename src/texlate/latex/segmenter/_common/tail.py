@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.tail`` — 非文本尾参扫（``_common`` god-file 机械拆分叶）。
+r"""``latex.segmenter._common.tail`` — 非文本尾参扫。
 
 裸操作数/赋值形命令的 dimension 尾：``\\vskip3pt``、``\\[5pt]``、
 ``\\font\\cs=cmr10 at 12pt`` 的非文本槽位不在 ``{}`` 组内——操作数
@@ -42,46 +42,12 @@ _DIMEN_UNIT = (
     r"(?:true[ \t]*)?"
     r"(?:filll|fill|fil|pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu|zw|zh|px|Q|H)"
 )
-# 尾参间隙：TeX 空白语义——空格/制表/单换行/``%`` 行注释皆可分隔操作数
-# （``\hskip\n 1em`` 2105.00030、``\\\n[8pt]`` hep-ph/0307181、
-# ``\\[0pt%\n]`` 1511.06628 实证）；``\n\n`` 段界不跨（par 后是正文）。
-# 原子组：三选一首字符互斥（ws/`%`/`\n`），但 ``%[^\n]*`` 变长片在
-# ``(?:W)*`` 外层星号下对 ``%%%%``/``%====`` 注释墙有 2^N 重分段——
-# ATOM 失配即 ReDoS（illegal_unit 波 held6 实证：老论文头部注释横幅）。
-# ``(?>`` 提交单次选择消重分段，语义不变。
+# 尾参间隙：匹配空格、制表、单换行与行注释（不跨空行段界）。
+# 使用原子组 (?>...) 避免连续注释横幅下的指数回溯（ReDoS）。
 _WS_NOPAR = r"(?>[^\S\n]|%[^\n]*|\n(?![ \t\n]*\n))"
-# cs 名带 ``(?![a-zA-Z@])`` 边界：切片窗可能切在名中（``_TAIL_CAP``），
-# 无边界则 ``\\foo``|``bar`` 斩名半吞。
-# 尾参操作数 = ``[+-]? FACTOR* BASE``（TeX ``<number>/<dimen>/<glue>``
-# 扫描的因子×基复合）：FACTOR = cs 内部量或裸数（``4\fontdimen``、
-# ``\BIBentryALTinterwordstretchfactor\fontdimen``、``0.5\baselineskip``
-# 的前件）；BASE = ``NUM[ \t]*UNIT``（物理单位）/``'oct``/``"hex``/cs/
-# 裸数。``\fontdimen2\font``/``4\fontdimen3\font``/``\count0`` 皆此形
-# （M1-B 残漏实证：natbib ``\BIBentryALTinterwordspacing`` 展开体、
-# ``\multiply\ione by 10`` 族）。两硬界：项间零间隙（邻接才成链——
-# ``\vskip1em \section`` 的空格断链防误吃下行命令）；NUMUNIT 必为链尾
-# （物理单位后 TeX 只续 plus/minus——``2pt\foo`` 的 ``\foo`` 不收）。
-# ``\input`` 族文件参命令永不作操作数 cs——TeX 数/胶扫遇不可展开
-# ``\input`` 即止（xetex 实证 ``\count0=5000\input{f}``：数=5000、
-# ``\input`` 随后照常执行），吃进 FACTOR/BASE 会把 ``{file}`` 组孤儿
-# 化裸落 surface 被译（2403.00100 ``\clubpenalty=5000\input{...}``）。
-# ``\include``/``\import``/``\subfile``/``\@input`` 等同带文件参族全排；
-# ``\endinput`` 同类（换源哨兵语义亦不可被操作数吞掉）。本表推广到
-# 全部扫描终止符：TeX 数/胶扫遇**不可展开命令**即止，下列 cs 永不
-# 是操作数值——吃进只把其后随参孤儿化：``{file}``/``{key}`` 机器参
-# （``\setbox0=\hbox{`` 盒体 corpus 493 命中/216 篇、``\message{``
-# 日志载荷、``\end{env}`` 环境名破对）、断链裸尾（``\vskip3pt
-# plus1pt`` 的 ``plus1pt``、``\setlength\parskip{3pt}`` 的 ``{3pt}``）、
-# 结构子（``\par``/``\item``/``\fi``/``\begin``）。排除后各 cs 回本族
-# 分派（boundary/protect/cond/透明/探针）自收其参；赋值 ``=`` 由
-# arith 臂裸收——rval 是终止符时 ``=`` 不裸落 surface。
-# KEEP 侧（仍是合法操作数不排）：寄存器/内部量（``\count``/``\dimen``/
-# ``\skip``/``\muskip``/``\toks``/``\baselineskip``/``\fontdimen``/
-# ``\skewchar``/``\hyphenchar``/``\catcode`` 族/``\font``）、盒引用
-# （``\box``/``\copy``/``\lastbox``/``\vsplit``/``\hsplit``）、数/胶
-# 产生子（``\the``/``\number``/``\romannumeral``/``\numexpr``/
-# ``\dimexpr`` 族）——``\setbox0=\box1``/``\multiply\i by\count0``/
-# ``\vskip0.5\baselineskip`` 的 cs 因子照吃。
+# 尾参操作数终止符集合：TeX 扫描 <number>/<dimen>/<glue> 时遇到不可展开命令即终止。
+# 排除文件输入、定义、结构边界、引用等命令，避免吞并其后参数导致花括号孤立；
+# 保留寄存器、盒引用以及 \the/\number/\numexpr/\dimexpr 等合法操作数产生子。
 _OPERAND_SCAN_STOP = frozenset(
     INPUT_CMDS
     | DEF_NAMES
@@ -573,7 +539,5 @@ _GRP_BSBS_CONTENT_RX = re.compile(
 )
 # 组内尾参扫的 surface join 字符窗上限
 _GRP_TAIL_CAP = 96
-# 主路尾参扫的字节窗上限——尾参物理上数十字节级（数 + 单位+plus/minus 项），
-# 窗帽让任何未来正则病灶代价有界（held6 ReDoS 教训：嵌 _WS_NOPAR 的匹配
-# 一律不裸跑全文 haystack）
+# 主路径尾参扫描窗口上限，确保含 _WS_NOPAR 的正则匹配耗时有界
 _TAIL_CAP = 512

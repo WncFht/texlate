@@ -1,7 +1,7 @@
-"""Unified L2 ``pipeline.doc`` — native-async DOCX/EPUB bilingual translation pipeline.
+"""L2 DOCX/EPUB 原生异步双语翻译编排（``pipeline/doc.py``）。
 
-Directly ``await``s ``texlate.export.aexport_document(...)`` (no nested ``asyncio.run`` /
-``to_thread`` workaround) and explicitly forwards real ``model=...`` to ``StateStore``.
+直接 ``await texlate.export.aexport_document(...)``，并将实际模型名透传至
+``StateStore``，避免嵌套事件循环。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 class _CancellableTranslator:
-    """Explicit cooperative-cancellation wrapper around a ``Translator``."""
+    """为 ``Translator`` 添加协作式取消检查的包装器。"""
 
     def __init__(
         self,
@@ -33,7 +33,9 @@ class _CancellableTranslator:
     ) -> None:
         self._inner = inner
         self._should_cancel = should_cancel
-        self.model = model or getattr(inner, "model", None) or getattr(inner, "_model", None)
+        self.model = (
+            model or getattr(inner, "model", None) or getattr(inner, "_model", None)
+        )
 
     @property
     def client(self) -> object:
@@ -75,7 +77,7 @@ class _CancellableTranslator:
 
 @dataclass(slots=True)
 class DocRunResult:
-    """Outcome of a DOCX/EPUB bilingual export run."""
+    """DOCX/EPUB 双语导出任务的执行结果。"""
 
     report: ExportReport
     dst: Path
@@ -85,7 +87,7 @@ class DocRunResult:
     retryable: bool = False
 
 
-async def run_doc_pipeline(  # noqa: PLR0913 -- explicit L2 contract
+async def run_doc_pipeline(  # noqa: PLR0913 -- L2 公开契约参数面
     src: Path,
     dst: Path,
     translator: Translator,
@@ -97,7 +99,7 @@ async def run_doc_pipeline(  # noqa: PLR0913 -- explicit L2 contract
     on_result: Callable[[ChunkResult], None] | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> DocRunResult:
-    """Native-async DOCX/EPUB translation via ``export.aexport_document``."""
+    """经 ``export.aexport_document`` 执行原生异步 DOCX/EPUB 双语翻译。"""
     cb = callbacks or PipelineCallbacks()
     eff_translator: Translator = (
         _CancellableTranslator(translator, cb.should_cancel, model=model)

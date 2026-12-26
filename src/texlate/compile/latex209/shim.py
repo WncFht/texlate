@@ -1,4 +1,4 @@
-r"""compile.latex209.shim — compat 垫块字符串叶 (compile.latex209 域缝叶)。
+r"""``compile.latex209.shim`` — LaTeX 2.09 兼容垫片字符串定义。
 
 转换产物注入的 TeX 垫块文本：``COMPAT_SHIM`` 通用 209 残留补位、
 ``_PRE_CLASS_SHIM`` 内核浮体寄存器（``\documentclass`` 之前执行）、
@@ -142,17 +142,8 @@ _MULTICOLS_SHIM = r"""% texlate: multicol incompatible with target class — env
 \makeatother"""
 
 
-#: ``\twocolumn``/``\@makecol``/``\pacs`` 三行共享负载核——本模块
-#: ``_REVTEX209_SHIM`` 与 fixloop ``_REVTEX209_POLYFILL``（builtins/shim.py）
-#: 的同义 TeX 件单源（fixloop 已同链 import ``wrap_math_cites``/
-#: ``upgrade_209``）。两站各自在核前后配自己的包装/守卫行：SHIM 加
-#: ``\makeatletter`` 对 + ``frontmatter@init`` 守护臂 + ``\wideabs``/
-#: ``\abstract`` 复活钩；POLYFILL 加 ``_AT_LETTER_PRE``/``_AT_LETTER_POST``
-#: exact-restore + 裸 ``\frontmatter@init`` 臂——共享负载单源消漂移面。
-#: ``\pacs`` 取 ``\long\def``：实参可含空行/``\and``（revpacs 残案——
-#: 非 ``\long`` 版撞 "Paragraph ended before \pacs"），代价为零；
-#: ``\AtBeginDocument`` 参数内单 ``#1``——hook 逐字存 token（f3f013d2），
-#: ``##`` 双写会字面留下炸 "Parameters must be numbered consecutively"。
+#: revtex 2.09 兼容核心宏定义（``\twocolumn`` / ``\@makecol`` / ``\pacs``）。
+#: ``\pacs`` 使用 ``\long\def`` 以兼容含空行的实参；``\AtBeginDocument`` 内部使用单 ``#1``。
 REVTEX209_CORE = (
     "\\providecommand{\\twocolumn}[1][]{#1}\n"
     "\\@ifundefined{@makecol}"
@@ -161,36 +152,9 @@ REVTEX209_CORE = (
 )
 
 
-#: revtex 2.09 文稿面 polyfill——revtex4-2 刻意删掉的 209 面整块补回。
-#: 与 fixloop ``_REVTEX209_POLYFILL``（builtins/shim.py）同义 + 三个
-#: 实证扩件；共享负载行（``\twocolumn``/``\@makecol``/``\pacs``）单源在
-#: ``REVTEX209_CORE`` 随 init 臂后直接展开——``\AtBeginDocument`` 注册的
-#: ``\pacs`` 迟延至 ``\begin{document}``，核内行序无语义；partial 稿不进
-#: fixloop（``--on fail`` 门），补位只能在这里。
-#: - ``\frontmatter@init``：209 稿序言裸调 ``\author``/``\address`` 时
-#:   ``\collaboration@sw``（cls:2145 在 init 内出生）未定义连锁炸
-#:   ``\@argswap``/``\add@AUCO@grp``（cond-mat/9901276 等 8 格实证）；
-#:   执行后自封防 init 重入。
-#: - ``\twocolumn``（行体在 ``REVTEX209_CORE``）：cls:4512
-#:   ``\let\twocolumn\@undefined``；209 稿用
-#:   ``\twocolumn[\hsize\textwidth...]`` 宽头习惯（cond-mat/0501128:218），
-#:   ``[1][]{#1}` 吞可选宽头参透传正文。
-#: - ``\@makecol``（行体在 ``REVTEX209_CORE``）：cls:3912 同批删；
-#:   ltxgrid 接管前兜底原 kernel 形。
-#: - ``\wideabs``：revtex 3.1 宽摘要命令（hep-ph/0104029 等 5 格实证）。
-#: - ``\abstract``/``\endabstract``：cls:2685 ``\frontmatter@maketitle``
-#:   内清理删——``\maketitle`` 之后正文调用位必死（hep-ph/0104029
-#:   ``\maketitle``:40→``\input{abstract}``:44、cond-mat/9901276
-#:   ``\maketitle``:11→``\begin{abstract}``:13 实证）。双位补：shim 期
-#:   ``\@ifundefined`` 兜未武装的前置调用；``\appdef`` 挂
-#:   ``\frontmatter@maketitle`` 尾在清理后 ``\gdef`` 复活兜后置调用
-#:   （init 先行时 cls:3143 ``\let@environment`` 武装真环境优先）；
-#:   双 ``\appdef`` 因 init 路由用 ``\let`` 拷贝宏体——``\maketitle``
-#:   持旧副本不吃后挂补丁，直挂调用名本身（cls:2702 hyperref 复位
-#:   缝则经 frontmatter@maketitle 那份复得）。
-#: - ``\pacs``（行体在 ``REVTEX209_CORE``）：``\AtBeginDocument`` 重定义
-#:   压过 cls "must be used before ``\maketitle``" 闸门（多格二次错误
-#:   实证）；``\long`` 因实参可含空行。
+#: revtex 2.09 兼容补丁：补回 revtex4-2 移除的 2.09 接口。
+#: 涵盖 ``\frontmatter@init``（初始化后自封防重入）、``REVTEX209_CORE``、
+#: ``\wideabs``，以及 ``\maketitle`` 前后均可调用的 ``\abstract`` 复活钩子。
 _REVTEX209_SHIM = (
     "% texlate: revtex 2.09 surface polyfill (revtex4-2 deletes the 209 surface)\n"
     "\\makeatletter\n"

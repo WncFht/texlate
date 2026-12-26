@@ -11,6 +11,7 @@ _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
 from specs import _fixloop as flb  # 冷 usertree 引擎配方单源
+from specs._layoutqc.marks import inject_layout_marks
 from specs._shared import (
     PaidEscape,
     SessionTranslator,
@@ -22,7 +23,6 @@ from specs.soak.compile import _ensure_translated, _main_rel, _rebuild
 from texlate.compile.engine import InjectRejectError, XelatexEngine, prepare_build
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.mainfile import classify_no_main
-from texlate.compile.marks import inject_layout_marks
 
 prepare_chinese = prepare_build
 from texlate.pipeline.logfix import make_llm_hook

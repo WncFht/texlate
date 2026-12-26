@@ -1,16 +1,9 @@
-r"""docclass/bd 注入缝原语 —— inject.py 出叶（C4 拆分）。
+r"""``\documentclass`` / ``\begin{document}`` 注入位置查找与拼接原语。
 
-原名 ``_seams.py``，改名避与 ``seams.py``（monkeypatch 注册面）撞名——
-本叶是注入缝几何件，非 patch 缝。
-
-概念归属：``\documentclass``/``\documentstyle`` 缝位走查与回填原语——
-``find_docclass_ends``（visible_tex 遮盖视图上的 depth-0 直缝 + 嵌套
-条件构造包容缝 + 宏包声明 proxy 缝）、``_splice_after_seams`` 逐缝回填、
-``_splice_before_document`` ``\begin{document}`` 前 depth-0 锚、
-``_sentinel_wrap`` 多缝/多锚幂等哨兵包裹。
-消费侧 ``inject``（CJK 注入）/``layout``（FLOAT_SIZING）/
-``normalize``（XETEX_EARLY_DEFS）/fixloop builtins 单向取用——本叶仅
-依赖 ``core.texscan`` 与 ``compile.mask``，零 compile 内回引，无环。
+提供 ``find_docclass_ends``（在遮盖视图上定位 depth-0 文档类声明与嵌套条件分支）、
+``_splice_after_seams``、``_splice_before_document`` 与幂等哨兵包裹
+``_sentinel_wrap``，供引擎 CJK 注入、版式增强与修复算子共享。仅依赖
+``core.texscan`` 与 ``compile.mask``，不回引其他编译模块。
 """
 
 from __future__ import annotations
@@ -129,7 +122,7 @@ def _nested_construct_end(vis: str, start: int, depth: int) -> int:
     ``\IfFileExists{cls}{..\doclass..}{..}`` 形（0812.0615 lang10.tex
     实证）：命中点在 arg2 内（depth 1），先扫到 arg2 闭 ``}``（depth→0），
     再吞同构造紧随的 ``{..}``/``[..]`` 实参——缝落整个条件构造之后，
-    任臂执行 prologue 都在真声明后；若停在 arg2 闭 ``}``，注入物会被
+    任一分支执行 prologue 都在真声明后；若停在 arg2 闭 ``}``，注入物会被
     当 arg3 扫走。空白跨行可吞；空行（``\par`` 边界）截断实参扫描。
     """
     n = len(vis)
@@ -183,11 +176,11 @@ def find_docclass_ends(tex: str) -> list[tuple[int, int, str]]:
     ``_macro_proxy_seams``；可执行组/条件实参内命中（`\IfFileExists{cls}
     {..\doclass..}{..}` 形，B5a）缝取**整个构造的 depth-0 收尾**——
     ``_nested_construct_end`` 扫到最外包容组闭 ``}`` 再吞同构造尾随
-    实参，prologue 落构造后任臂皆在真声明后。
+    实参，prologue 落构造后任一分支皆在真声明后。
 
     条件分支内命中**不判死活**（`\ifpdf A \else B \fi` 双 docclass 是
     sigma/jhep 系标准形态；`\ifemulate`/`\ifdefined` 同理）——调用方逐缝
-    注入，哪条臂执行哪条臂生效（loop1 A 桶：旧版取首个命中，落死分支
+    注入，哪条分支执行哪条分支生效（loop1 A 桶：旧版取首个命中，落死分支
     则注入物整段进死代码 → 中文静默缺失）。
     """
     vis = visible_tex(tex)
@@ -265,11 +258,11 @@ def find_docclass_end(tex: str) -> tuple[int, int, str] | None:
     return hits[0] if hits else None
 
 
-#: 条件净深计数（遮盖视图）：``\if*`` 开臂 / ``\fi`` 闭臂。
+#: 条件净深计数（遮盖视图）：``\if*`` 起始分支 / ``\fi`` 结束分支。
 _COND_OPEN_RX = re.compile(r"\\if[a-zA-Z@]*")
 _COND_CLOSE_RX = re.compile(r"\\fi(?![a-zA-Z@])")
-#: ``\newif\iffoo`` 声明位的 ``\if`` token 占开臂名额但不是条件体——
-#: 按 ``\newif`` 数回吐（注入块/稿面自带 ``\newif\iffoo`` 同此例）。
+#: ``\newif\iffoo`` 声明位的 ``\if`` token 占起始分支名额但不是条件体——
+#: 按 ``\newif`` 数退回（注入块/稿面自带 ``\newif\iffoo`` 同此例）。
 _COND_DECL_RX = re.compile(r"\\newif(?![a-zA-Z@])")
 
 
@@ -291,7 +284,7 @@ def _balance_or_fallback(tex: str, out: str, block: str, n: int) -> str:
     r"""注入后条件平衡自检：失衡回退 ``\documentclass`` 缝前位 / 文件头。
 
     注入只追加 ``\n``+块（块内 ``\if/\fi`` 恒成对，净深差应为
-    ``n×block_delta``）；失衡 ⇒ 缝位咬穿逐字遮蔽或条件臂错位
+    ``n×block_delta``）；失衡 ⇒ 缝位咬穿逐字遮蔽或条件分支错位
     （1107.0304 ``Incomplete \iffalse`` 全稿吞没类）。回退重插首个
     ``\documentclass`` **前**（缝前位不在任何条件/逐字遮蔽内）；块内
     ``\usepackage`` 在该位是内核级硬错（latex.ltx ``\usepackage before
@@ -324,7 +317,7 @@ def _splice_after_seams(tex: str, hits: list[tuple[int, int, str]], block: str) 
 def _sentinel_wrap(
     block: str, sentinel: str, *, what: str, why: str = "multi-seam"
 ) -> str:
-    r"""多缝/多锚幂等哨兵包裹：活臂执行立 ``\def\<sentinel>{1}`` 哨，余点整块跳过。
+    r"""多缝/多锚幂等哨兵包裹：生效分支执行立 ``\def\<sentinel>{1}`` 哨，余点整块跳过。
 
     ``\fi`` 配对安全前提：被包块内 ``\if`` 全成对（skip 计数平衡）。
     docclass 多缝（``_splice_after_seams`` 侧消费方）与多 bd 锚
@@ -344,7 +337,7 @@ def _splice_before_document(
     r"""``\begin{document}`` 前逐点 ``\n``+block 回填——preamble 尾锚。
 
     多 bd 形态（条件双 bd/坏档）逐点注入 + 幂等哨兵（``_sentinel_wrap``
-    单源包裹，与 docclass 多缝同款：活臂执行立哨，余点整块跳过）；
+    单源包裹，与 docclass 多缝同款：生效分支执行立哨，余点整块跳过）；
     右向左回填免 offset 簿记。
     只认 ``after``（首个 docclass 缝位）之后的 bd——先于缝位的 bd 不是
     preamble 尾，锚在那里会把声明放到 ``\documentclass`` 行之前。

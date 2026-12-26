@@ -1,8 +1,8 @@
-"""xlat 错误面：ChatError 分类学 + HTTP 状态归类 + 臂级判据 + 脱敏/传输包装。
+"""xlat 错误面：ChatError 分类学 + HTTP 状态归类 + 分支判据 + 脱敏/传输包装。
 
-``client.py`` 出叶（hoist）：HTTP/协议层错误分类学、``classify_status``
+``xlat.client`` 内部子模块：HTTP/协议层错误分类学、``classify_status``
 状态码→异常映射（docs/spec/translate.md HTTP 层）、``_model_switchable``
-（``chat`` 降级臂切模判据）/``_stream_rescuable``（流式兜底臂补发判据）、
+（``chat`` 回退路径切模判据）/``_stream_rescuable``（流式回退路径补发判据）、
 ``_raise_for_finish`` 终态闸、secret 脱敏原语与传输族异常包装——全部经
 ``client`` 门面回引，``from texlate.xlat.client import X`` 钉点面不变。
 叶子不引 ``client``（环断）。
@@ -86,16 +86,16 @@ class ContentFilterError(ChatError):
     """上游内容过滤拒答（400 ``error.code`` / 200 ``finish_reason`` / anthropic ``refusal``）。
 
     按内容判死的确定性拒绝：同模重试必同死，但**换模有救**（过滤策略随
-    provider/模型而异；上游 BabelDOC #580 多模降级臂生产实证同判）。
+    provider/模型而异；上游 BabelDOC #580 多模回退路径生产实证同判）。
     ``retryable=True`` 不为同模退避（``max_tries=1`` 零翻身防放大），
-    是喂两处既有臂：``_model_switchable`` 末行 ``e.retryable`` 放行进
+    是喂两处既有分支：``_model_switchable`` 末行 ``e.retryable`` 放行进
     ``fallback_candidates`` 换模；``_batch_call`` ``not retryable→整批
     skip`` 短路转 degrade-to-singles——一个毒 chunk 不再把整批拖回原文。
     ``status`` 记真实 HTTP 码（200 形=合同违约族，400 形=请求拒绝）。
     """
 
     def __init__(self, message: str, *, status: int = HTTP_OK) -> None:
-        """过滤拒答：retryable + 总尝试数封顶 1（换模臂内消化，不同模重试）。"""
+        """过滤拒答：retryable + 总尝试数封顶 1（切模型分支内消化，不同模重试）。"""
         super().__init__(message, status=status, retryable=True, max_tries=1)
 
 
@@ -108,7 +108,7 @@ class LengthTruncatedError(ChatError):
 
     ``max_tries=2`` 对齐 EmptyContentError：调用点内层已做 8k→32k 放大
     重试，外层再吃满 policy.max_tries 会把慢性截断块放大到 ~10 请求/块
-    （audit 2026-09-16）。封顶后单模型 ≤4 次 API 调用；免费集降级臂命中时
+    （audit 2026-09-16）。封顶后单模型 ≤4 次 API 调用；免费集回退路径命中时
     每个候选再各起一轮（≤ ``FALLBACK_MAX_CANDIDATES`` 个）。
     ``status`` 记 200——与 Empty/Malformed 同族合同违约，退避走
     base·2^attempt 而非 timeout_floor（status<0 会被当传输超时）。
@@ -140,7 +140,7 @@ class MalformedResponseError(ChatError):
     与 ``EmptyContentError`` 同族——200 合同违约而非传输故障：网关/前置
     代理瞬时吐 HTML 错误页或半截 JSON 是实测形态，retryable 才有翻身机会；
     ``max_tries=2`` 封顶（持续畸形 = 端点坏了，不烧满 policy 上限）。
-    ``status`` 记 200 让退避走 base·2^attempt、降级臂判定 switchable。
+    ``status`` 记 200 让退避走 base·2^attempt、回退路径判定 switchable。
     """
 
     def __init__(self, message: str) -> None:
@@ -221,7 +221,7 @@ def classify_status(
 
 
 def _model_switchable(e: ChatError) -> bool:
-    """换模型可能有救的失败（免费集降级臂的切模判据）。
+    """换模型可能有救的失败（免费集回退路径的切模判据）。
 
     404 = 模型从清单摘除（promo 到期形态）；HTTP/合同级 retryable
     （429/5xx/408/409/425/空响应/截断）换候选有救。传输错误
@@ -240,7 +240,7 @@ def _model_switchable(e: ChatError) -> bool:
 
 
 def _stream_rescuable(e: ChatError) -> bool:
-    """非流式路由疑似死亡（传输族/5xx）——``chat`` 流式兜底臂的补发判据。
+    """非流式路由疑似死亡（传输族/5xx）——``chat`` 流式回退路径的补发判据。
 
     200 合同违约族（空响应/截断/畸形/过滤）与 4xx 判定级错误不补——换协议
     不更换算/判定结果，只白多一请求。传输族（``status<0``）与 5xx 才是

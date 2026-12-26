@@ -29,8 +29,8 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ._errors import HTTP_TOO_MANY_REQUESTS, ChatError
 from .batch import sentence_ends, split_long_chunk
-from .client import HTTP_TOO_MANY_REQUESTS, ChatError
 from .placeholders import (
     ANY_PH_RX,
     MEDSP,
@@ -576,7 +576,7 @@ async def translate_with_ladder(  # noqa: PLR0913 -- 阶梯可插拔点全集（
     `slot_validation_failures` 字段（失败槽只重问失败批）。
     `validate_fn(src, zh)` —— 错误描述字符串，空串 = 通过。
     `corrector_fn(original, translation, error)` —— 可选三段式 corrector，
-    提供时替换 stage-1 第二试（corrector 是更强的修复臂）。
+    提供时替换 stage-1 第二试（corrector 是更强的修复分支）。
     `repair_fn(src, zh) -> (zh, recovered)` —— 可选 decode 后/validate 前的
     占位符抄回修复（模型把受保护原文抄进译文时换回 token）。
     """

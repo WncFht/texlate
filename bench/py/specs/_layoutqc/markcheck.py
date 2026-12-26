@@ -1,7 +1,7 @@
 """specs._layoutqc.markcheck — marks 查表叶 (_layoutqc 拆分叶).
 
 .txlm 跨臂对照 + 单侧 offpage + splice/src env 覆盖记账
-(marks_absent/marks_coverage/dropped_env)。texlate.compile.marks
+(marks_absent/marks_coverage/dropped_env)。specs._layoutqc.marks
 真值层全量依赖走本叶。
 """
 
@@ -14,7 +14,7 @@ from specs import _bootstrap
 
 _bootstrap.ensure()
 
-from texlate.compile.marks import (
+from specs._layoutqc.marks import (
     _MARK_ENVS,
     compare_marks,
     env_inventory,

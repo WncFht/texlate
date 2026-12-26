@@ -134,7 +134,7 @@ class _Decls:
         return self._consumed(f"{tag}:{mname}", trig, trace, head)
 
     def _do_newcmd(self: Gullet, trig: Tok, name: str) -> Tok | None:
-        r"""``\newcommand[*]{\n}[N][d]{B}``（``Definitions.py:15-24``）。
+        r"""``\newcommand[*]{\n}[N][d]{B}``（参照 plasTeX ``Definitions``）。
 
         ``*`` 只吃 token；``[N][d]`` 同在 → ``spec=[o(d)]+m×(N-1)``——
         N **含**可选位（plasTeX ``nargs-1`` ``__init__.py:1145-1147``）。
@@ -159,7 +159,7 @@ class _Decls:
         )
 
     def _do_newenv(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\newenvironment[*]{env}[N][d]{before}{after}``（Definitions.py:42-51）。"""
+        r"""``\newenvironment[*]{env}[N][d]{before}{after}``（参照 plasTeX ``Definitions``）。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         envname = self._read_env_name(trace)
@@ -253,7 +253,7 @@ class _Decls:
         return _surface(grp).strip()
 
     def _do_newtheorem(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\newtheorem{n}[c]{cap}[w]``（Definitions.py:61-90）→ 定理类 env。"""
+        r"""``\newtheorem{n}[c]{cap}[w]``（参照 plasTeX ``Definitions``）→ 定理类 env。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         envname = self._read_env_name(trace)
@@ -300,7 +300,7 @@ class _Decls:
     def _do_xparse(self: Gullet, trig: Tok, name: str) -> Tok | None:
         r"""``\NewDocumentCommand{\n}{spec}{B}``（§4.3 xparse 子集）。
 
-        spec 含 ``v/b/e/E/x`` → 整条不登记（体原样回吐走字面）。
+        spec 含 ``v/b/e/E/x`` → 整条不登记（体原样退回走字面）。
         """
         trace = self._trace = []
         mname = self._read_def_name(trace)
@@ -406,7 +406,7 @@ class _Decls:
     def _do_let(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
     ) -> Tok | None:
-        r"""``\let\a[=]\b``（Primitives.py:369-374 + Context.py:1175-1193）。
+        r"""``\let\a[=]\b``（参照 plasTeX ``Primitives`` / ``Context``）。
 
         cs 目标 → 当时表项**快照**（MacroDef/IfCond/IfSetter/原语名 str /
         None）；非 cs → 字面 token 别名。``global_``/``head`` 由
@@ -447,7 +447,7 @@ class _Decls:
     def _do_newif(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
     ) -> Tok | None:
-        r"""``\newif\ifX`` 三项登记（Context.newif Context.py:1008-1041）。
+        r"""``\newif\ifX`` 三项登记（参照 plasTeX ``Context.newif``）。
 
         ``\ifX`` → ``IfCond`` 求值项；``\Xtrue``/``\Xfalse`` → ``IfSetter``
         写 ``ifflags[flag]``，token 本体原样交分段器。``global_``/``head``
@@ -468,10 +468,10 @@ class _Decls:
         return self._consumed(f"newif:{flag}", trig, trace, head)
 
     def _do_catcode(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\catcode<num>=<num>``（Primitives.py:401-411）。
+        r"""``\catcode<num>=<num>``（参照 plasTeX ``Primitives``）。
 
         字符码位 = TeX ``<number>``：``` `` ``x`` 字符码 / 十进制 / ``'`` 八
-        进制 / ``"`` 十六进制；``\cs``/``{`` 起头的寄存器形不求值、回吐保
+        进制 / ``"`` 十六进制；``\cs``/``{`` 起头的寄存器形不求值、退回保
         token（``_read_number`` 账外读，进了它肚的 token ``unread(trace)``
         救不回——gate 只放字面数形首 token）。
         """

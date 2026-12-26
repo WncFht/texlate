@@ -83,7 +83,7 @@ from __future__ import annotations
 import asyncio
 import os
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from _fuzzkit import (
@@ -99,8 +99,8 @@ from texlate.export import sniff_format
 from texlate.export.common import (
     ApplyCounts,
     ExportError,
+    adrive_pipeline,
     coerce_glossary,
-    drive_pipeline,
 )
 from texlate.export.docx import insert_after
 from texlate.export.epub import EpubBook, load_epub, save_epub
@@ -116,6 +116,16 @@ from texlate.xlat.state import StateStore
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from texlate.xlat.pipeline import ChunkResult
+
+
+def drive_pipeline(
+    *args: Any,  # noqa: ANN401
+    **kwargs: Any,  # noqa: ANN401
+) -> tuple[dict[str, ChunkResult], ApplyCounts]:
+    return asyncio.run(adrive_pipeline(*args, close_translator=True, **kwargs))
+
 
 # ---------------------------------------------------------------- 常量
 

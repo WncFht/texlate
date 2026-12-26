@@ -18,6 +18,7 @@ from texlate.compile.latex209 import (
     upgrade_209,
 )
 from texlate.compile.latex209 import main as latex209_main
+from texlate.compile.prepare import prepare_common
 
 prepare_chinese = inject_xetex_cjk
 
@@ -336,20 +337,24 @@ def test_upgrade_target_guard_skips_unmapped(
 def test_inject_cjk_no_target_reject_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """reject reason 透传 inject 层 → ``InjectRejectError.reason`` 裸码。"""
+    """不可解析目标类被 ``upgrade_209`` 拒收，未升级的 2.09 原稿到 inject 层触发拒收。"""
     monkeypatch.setattr(latex209_main, "_target_resolvable", lambda *_a: False)
+    out, conv = upgrade_209("\\documentstyle{jpsj}\nx\n", root=tmp_path)
+    assert conv["status"] == "reject"
+    assert conv["reason"] == "latex209_no_target"
     with pytest.raises(InjectRejectError) as exc:
-        inject_cjk("\\documentstyle{jpsj}\nx\n", root=tmp_path)
-    assert exc.value.reason == "latex209_no_target"
-    assert "inject_reject:latex209_no_target" in str(exc.value)
+        inject_cjk(out)
+    assert exc.value.reason == "latex209"
 
 
 def test_inject_cjk_no_decl_reject_reason() -> None:
-    r"""``latex209_no_decl`` 透传 inject 层——``InjectRejectError.reason`` 裸码。"""
+    r"""裸 ``\documentstyle`` 被 ``upgrade_209`` 拒收（``latex209_no_decl``），inject 层不重复升级。"""
+    out, conv = upgrade_209("\\documentstyle\nx\n")
+    assert conv["status"] == "reject"
+    assert conv["reason"] == "latex209_no_decl"
     with pytest.raises(InjectRejectError) as exc:
-        inject_cjk("\\documentstyle\nx\n")
-    assert exc.value.reason == "latex209_no_decl"
-    assert "inject_reject:latex209_no_decl" in str(exc.value)
+        inject_cjk(out)
+    assert exc.value.reason == "latex209"
 
 
 def test_upgrade_census_whitelist_names() -> None:
@@ -385,11 +390,12 @@ def test_upgrade_no_docstyle() -> None:
 
 
 def test_inject_cjk_converts_209() -> None:
-    r"""可转 ``\documentstyle`` → 升级 + 正常注入；info 挂 upgrade209 台账。"""
+    r"""``upgrade_209`` 升级后再进 ``inject_cjk``，正常注入 ``ctex``。"""
     tex = "\\documentstyle[epsfig]{article}\n\\begin{document}\nx\\end{document}\n"
-    out, info = inject_cjk(tex)
+    upgraded, conv = upgrade_209(tex)
+    assert conv["status"] == "converted"
+    out, info = inject_cjk(upgraded)
     assert info["status"] == "injected"
-    assert info["upgrade209"]["status"] == "converted"
     assert "\\documentclass{article}" in out
     assert "\\usepackage{epsfig}" in out
     assert CTEX_LINE in out
@@ -402,29 +408,34 @@ def test_inject_cjk_converts_209() -> None:
 
 def test_inject_cjk_ds_at_reject_reason() -> None:
     tex = "\\documentstyle{ias}\n\\begin{document}\nx\\end{document}\n"
+    out, conv = upgrade_209(tex)
+    assert conv["status"] == "reject"
+    assert conv["reason"] == "latex209_ds_at"
     with pytest.raises(InjectRejectError) as exc:
-        inject_cjk(tex)
-    assert exc.value.reason == "latex209_ds_at"
+        inject_cjk(out)
+    assert exc.value.reason == "latex209"
 
 
 def test_inject_cjk_209_xecjk_mode() -> None:
     tex = "\\documentstyle{article}\n\\begin{document}\nx\\end{document}\n"
-    out, info = inject_cjk(tex, mode="xecjk")
+    upgraded, conv = upgrade_209(tex)
+    assert conv["status"] == "converted"
+    out, info = inject_cjk(upgraded, mode="xecjk")
     assert info["mode"] == "xecjk"
-    assert info["upgrade209"]["status"] == "converted"
     assert "\\documentclass{article}" in out
     assert "xeCJK" in out
 
 
 def test_prepare_chinese_209(tmp_path: Path) -> None:
-    """prepare_chinese 透传 root：随源 .sty 路由在工程级生效。"""
+    """``prepare_common`` 统一完成 2.09 升级（含随源 .sty 路由），引擎注入直接生效。"""
     (tmp_path / "nips.sty").write_text("\\newcommand{\\nipshead}{x}\n")
     (tmp_path / "main.tex").write_text(
         "\\documentstyle[12pt,nips]{article}\n\\begin{document}\nx\\end{document}\n"
     )
+    stats = prepare_common(tmp_path, "main.tex")
+    assert stats.upgraded_209["shipped"] == ["nips"]
     info = prepare_chinese(tmp_path, "main.tex")
     assert info["status"] == "injected"
-    assert info["upgrade209"]["shipped"] == ["nips"]
     out = (tmp_path / "main.tex").read_text()
     assert "\\documentclass[12pt]{article}" in out
     assert "\\usepackage{nips}" in out

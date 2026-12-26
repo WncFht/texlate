@@ -1,20 +1,17 @@
-"""EPUB/DOCX 双语插译导出（doc-formats.md spec；bbm 蓝图照抄，不碰 EbookLib/AGPL）。
+"""EPUB/DOCX 双语插译导出（不依赖 EbookLib）。
 
-输入是上传的 ``.epub``/``.docx`` 文档（server ``/api/upload`` 的 docx/epub
-路由面）；输出是原文段落后跟译文的双语同构文档。翻译编排原生异步复用
-``xlat.XlatPipeline``（``aexport_document`` / ``aexport_epub`` /
-``aexport_docx``），同时保留薄同步桥接 ``export_document`` /
-``export_epub`` / ``export_docx`` 供同步 CLI 与测试调用。
+输入为 ``.epub`` / ``.docx`` 文档，输出为原文段落后附译文的双语同构文档。
+翻译编排原生异步复用 ``xlat.XlatPipeline``，对外提供 ``aexport_document``、
+``aexport_epub`` 与 ``aexport_docx``。
 
 用法::
 
-    from texlate.export import aexport_document, export_document
+    from texlate.export import aexport_document
     report = await aexport_document(Path("book.epub"), Path("book.zh.epub"), translator)
 """
 
 from __future__ import annotations
 
-import asyncio
 import zipfile
 import zlib
 from pathlib import Path
@@ -31,8 +28,8 @@ from .common import (
     MalformedEpubError,
     UnsupportedFormatError,
 )
-from .docx import atranslate_docx, translate_docx
-from .epub import atranslate_epub, translate_epub
+from .docx import atranslate_docx
+from .epub import atranslate_epub
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,9 +47,6 @@ __all__ = [
     "aexport_document",
     "aexport_docx",
     "aexport_epub",
-    "export_document",
-    "export_docx",
-    "export_epub",
     "sniff_format",
 ]
 
@@ -182,79 +176,4 @@ async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关
         on_result=on_result,
         model=model,
         close_translator=close_translator,
-    )
-
-
-def export_epub(  # noqa: PLR0913 -- 同步桥接公共 API 面，关键字参数
-    src: Path,
-    dst: Path,
-    translator: Translator,
-    *,
-    target_lang: str = "zh-CN",
-    state_dir: Path | None = None,
-    glossary: GlossaryArg | None = None,
-    on_result: Callable[[ChunkResult], None] | None = None,
-    model: str | None = None,
-) -> ExportReport:
-    """EPUB → 双语 EPUB 同步桥接（``epub.translate_epub`` 的转调包装）。"""
-    return translate_epub(
-        src,
-        dst,
-        translator,
-        target_lang=target_lang,
-        state_dir=state_dir,
-        glossary=glossary,
-        on_result=on_result,
-        model=model,
-    )
-
-
-def export_docx(  # noqa: PLR0913 -- 同步桥接公共 API 面，关键字参数
-    src: Path,
-    dst: Path,
-    translator: Translator,
-    *,
-    target_lang: str = "zh-CN",
-    state_dir: Path | None = None,
-    glossary: GlossaryArg | None = None,
-    on_result: Callable[[ChunkResult], None] | None = None,
-    model: str | None = None,
-) -> ExportReport:
-    """DOCX → 双语 DOCX 同步桥接（``docx.translate_docx`` 的转调包装）。"""
-    return translate_docx(
-        src,
-        dst,
-        translator,
-        target_lang=target_lang,
-        state_dir=state_dir,
-        glossary=glossary,
-        on_result=on_result,
-        model=model,
-    )
-
-
-def export_document(  # noqa: PLR0913 -- 同步桥接公共 API 面，关键字参数
-    src: Path,
-    dst: Path | None,
-    translator: Translator,
-    *,
-    target_lang: str = "zh-CN",
-    state_dir: Path | None = None,
-    glossary: GlossaryArg | None = None,
-    on_result: Callable[[ChunkResult], None] | None = None,
-    model: str | None = None,
-) -> ExportReport:
-    """按内容嗅探分派 EPUB/DOCX 同步桥接；``dst`` 缺省 ``{stem}_bilingual.{ext}``。"""
-    return asyncio.run(
-        aexport_document(
-            src,
-            dst,
-            translator,
-            target_lang=target_lang,
-            state_dir=state_dir,
-            glossary=glossary,
-            on_result=on_result,
-            model=model,
-            close_translator=True,
-        )
     )

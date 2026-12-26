@@ -1,6 +1,6 @@
-"""pipeline 批量路径域（自 ``pipeline`` 出叶）：编号批协议 + 解析失败整批退单翻。
+"""pipeline 批量路径域：编号批协议 + 解析失败整批退单翻。
 
-``_XlatBatch`` 是 ``XlatPipeline`` 的批量臂 mixin——成员先过段级缓存短路，
+``_XlatBatch`` 是 ``XlatPipeline`` 的批量分支 mixin——成员先过段级缓存短路，
 实发子集走编号批量协议；批解析失败/批调用可重试失败 → 成员逐个回炉
 单翻（复用并发额度），非可重试错误整块 skip。
 """
@@ -57,7 +57,9 @@ class _XlatBatch:
         def _repair_fn(
             self, c: ChunkIn
         ) -> Callable[[str, str], tuple[str, list[str]]] | None: ...
-        async def _one_chunk(self, c: ChunkIn, *, batch_id: str = "") -> ChunkResult: ...
+        async def _one_chunk(
+            self, c: ChunkIn, *, batch_id: str = ""
+        ) -> ChunkResult: ...
         @staticmethod
         def _skip(
             c: ChunkIn, reason: str, batch_id: str = "", *, kind: str = ""

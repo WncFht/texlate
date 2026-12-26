@@ -193,7 +193,7 @@ def _insert_dom(unit: Unit, zh: str, language: str) -> str | None:
     """净化后译文的 DOM 插入尾：ncx 写回/空壳·echo 闸/三形态插译/marker 复原。
 
     ``zh`` 是已按 ``reconcile_markers``+``sanitize_xml_text`` 同口径净化的
-    译文——``apply_translations`` preview 臂算过的结果直入免双算
+    译文——``apply_translations`` preview 分支算过的结果直入免双算
     （``insert_translation`` 对生译文先净化再交本函数）。返回 DOM 侧
     警告行（无 ``<body>`` 锚定落痕），无警告 ``None``。
     """
@@ -244,7 +244,7 @@ def insert_translation(
 
     ``zh_text`` 是生译文——marker 报告始终按它记调和动作。``zh`` 是调用方
     已按同口径（``reconcile_markers``+``sanitize_xml_text``）净化的译文，
-    给则直入 ``_insert_dom`` 免双算（``apply_translations`` preview 臂复用）；
+    给则直入 ``_insert_dom`` 免双算（``apply_translations`` preview 分支复用）；
     缺省 ``None`` 时本函数自行净化。
     """
     warn = marker_report(unit.job_id, unit.text, zh_text, issued=unit.markers)

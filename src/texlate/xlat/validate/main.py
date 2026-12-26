@@ -1,10 +1,8 @@
-"""validate.rules.main — rules 主入口叶 (validate.rules 域缝叶)。
+"""``xlat.validate.main`` — 规则校验主入口。
 
-``_CHECKERS`` 全量检查表（序即执行序——新增/移除检查只动本表一条目，
-调用点迭代驱动自动并入）+ ``CACHE_VETO_RULES`` 缓存否决级规则集
-（``xlat.intercept._INTERCEPT_NETS`` 各 ``mirror_rule`` 镜像钉，双向钉
-由 ``TestInterceptRegistry`` 拦截漂移）+ ``validate_pair``/
-``pair_feedback`` 对外入口。
+汇总全量规则检查表 ``_CHECKERS``（按序执行）、缓存否决规则集
+``CACHE_VETO_RULES``（与 ``xlat.validate.veto.VETO_NETS`` 对齐），并对外暴露
+``validate_pair`` 与 ``pair_feedback``。
 """
 
 from __future__ import annotations
@@ -40,11 +38,10 @@ from texlate.xlat.validate.struct import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-#: 缓存否决级规则 id 集——pipeline 升格拦截网（``xlat.pipeline._INTERCEPT_NETS``
-#: 各条 ``mirror_rule`` 字段）镜像复判的 rules 规则集：段级缓存命中与续跑装载旁路
-#: ``validate_pair``，这五类 error 级标记由拦截网兜底防毒译出货
-#: （``placeholder`` 网只镜像 zh−src 净多出占位符臂——缺失/锚定臂归阶梯
-#: 修复管辖）。与注册表成员双向钉，漂移由 ``TestInterceptRegistry`` 拦截。
+#: 缓存否决级规则 ID 集合，与 ``xlat.validate.veto.VETO_NETS`` 对应：
+#: 当段级缓存命中或断点续跑绕过 ``validate_pair`` 时，由这五类 error 级规则
+#: 拦截异常译文交付（``placeholder`` 仅检查译文净多出的占位符，缺失与锚定
+#: 问题由重试阶梯处理）。
 CACHE_VETO_RULES: Final = frozenset(
     {"placeholder", "ph_in_cs", "bare_cs", "residual_en", "dangerous_cs"}
 )
@@ -88,7 +85,7 @@ def validate_pair(src: str, zh: str) -> RulesReport:
 def pair_feedback(src: str, zh: str) -> str:
     """``validate_pair(src, zh).feedback()``——pipeline.validator 签名对齐版。
 
-    多个调用臂（pipeline / server runner）曾各手写同一 RulesReport→str lambda
+    多个调用分支（pipeline / server runner）曾各手写同一 RulesReport→str lambda
     适配；反馈文本语义归本层。
     """
     return validate_pair(src, zh).feedback()

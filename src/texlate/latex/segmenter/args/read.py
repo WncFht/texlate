@@ -1,4 +1,4 @@
-r"""``latex/segmenter.args.read`` — 参数读取（``args`` god-file 机械拆分叶）。
+r"""``latex/segmenter.args.read`` — 参数读取。
 
 ``_args`` 的 token 版拉取/回放契约：``pulled``/``committed``/
 ``all_toks`` 账本 + 逐参 ``_ArgTok`` 记录。``_peek_nonspace``/
@@ -30,9 +30,9 @@ class _ArgsRead:
     ) -> Tok | None:
         r"""拉下一非 space token；跳过的 space token 追加进 ``pulled``。
 
-        ``eol_par``/EOF → None（eol_par 立即回吐——``\\par`` 是不定界参数
+        ``eol_par``/EOF → None（eol_par 立即退回——``\\par`` 是不定界参数
         边界，同 ``ws_skip_arg`` 的 par 停语义）。``fid`` 非空时异 fid
-        token 同样回吐返 None（``_handle_accent`` 的 fid-only 判据——
+        token 同样退回返 None（``_handle_accent`` 的 fid-only 判据——
         与 ``_pull_cursor.peek`` 的 gen>0 额外闸不同步）。``pulled``
         约定：space token 拉出即失主流——参数命中时其字节在覆盖区间内
         （``pulled`` 并进 ``all_toks`` 或随调用点覆盖），放弃路径必须
@@ -75,21 +75,21 @@ class _ArgsRead:
     ) -> tuple[list[Tok], Tok] | None:
         r"""``open_t``（lbrace/``[``）之后拉配对组 → ``(inner_toks, closer)``。
 
-        EOF 截断 → 已拉 token（含 open_t）全部回吐、返 None——调用方按
+        EOF 截断 → 已拉 token（含 open_t）全部退回、返 None——调用方按
         参数不匹配处理（字节版 ``match_brace`` 返 None 且 ``pos`` 不动
         的等价物）。``eol_par`` 在组内是普通内容 token（``match_brace``
         不判段界），继续收集。组内对价：``_grp_bal``（展开组 token 列
         版——``eol_par`` 即停返 None，规则不同步过对端须双查）。
 
         ``fid`` 非空时组内逐 token 查 fid——异 fid token 即止：已拉
-        token（含异 fid 者）全部回吐、返 None（``_handle_accent`` 的
+        token（含异 fid 者）全部退回、返 None（``_handle_accent`` 的
         fid-only 判据同款；注意是**逐枚**判据非 closer-only——调用方
         只查 closer fid 的门不能换用本参）。
 
         ``unmatched_open``（``TokenSource`` 契约成员——``_ListSource`` 持
         真集，Gullet 恒 None）：扫到流尽仍未归零时，深度栈上残留的 open
         全是「整流无配对」——配对关系按栈唯一，记入 memo；同 open 再探
-        直返（回吐 open_t 与实扫失败同态）。
+        直返（退回 open_t 与实扫失败同态）。
         """
         dead = src.unmatched_open
         if dead is not None and (open_t.pos, open_t.gen) in dead:
@@ -131,10 +131,10 @@ class _ArgsRead:
         r"""回放 ``pulled`` + 可选尾 token 并清账——bail 惯用式单源。
 
         ``src.unread([*pulled, *tail])`` 的兜底形：放弃路径把跳读 ws 与
-        探得 token 一并回吐主流重扫（字节版「pos 停原位」等价物）；尾参
+        探得 token 一并退回主流重扫（字节版「pos 停原位」等价物）；尾参
         逐个收、``None`` 滤除（peek-bail 的 maybe-None 位直接传）。
         ``pulled`` 回放后即死账——顺手 ``clear()`` 供循环位复用同名
-        列表（``_protect_cs`` opt/mand 轮探臂）。
+        列表（``_protect_cs`` opt/mand 轮探分支）。
         """
         src.unread([*pulled, *(t for t in tail if t is not None)])
         pulled.clear()
@@ -144,8 +144,8 @@ class _ArgsRead:
         r"""引号裸名 ``"a b.tex"`` 收集：``first``（开引号 token）起收至闭引号。
 
         返回 ``(toks, qend)``——``toks`` 含 ``first``；``qend`` = 闭引号
-        token 后界，缺席（EOF/源界先至）为 ``None``：in_arg 臂按此中止
-        回放（无配对不吞尾），literal 臂忽略之整收到流尾。
+        token 后界，缺席（EOF/源界先至）为 ``None``：in_arg 分支按此中止
+        回放（无配对不吞尾），literal 分支忽略之整收到流尾。
         """
         toks = [first]
         while True:
@@ -160,7 +160,7 @@ class _ArgsRead:
     def _eat_fname_toks(src: TokenSource, first: Tok) -> tuple[list[Tok], int]:
         r"""裸文件名连吃：``first`` 起连吃 FILENAME_CHARS token → ``(toks, end)``。
 
-        首个失配 token 回吐不消费；``end`` = 末枚文件名 token 后界。
+        首个失配 token 退回不消费；``end`` = 末枚文件名 token 后界。
         """
         toks = [first]
         while True:
@@ -217,7 +217,7 @@ class _ArgsRead:
                 if x.kind == "lbrace" or (x.kind == "other" and x.text == "["):
                     hit = self._collect_group(src, x, brace=x.kind == "lbrace")
                     if hit is None:
-                        # 组 token 已回吐；ws 回放（v1 pos 停原位的等价物）
+                        # 组 token 已退回；ws 回放（v1 pos 停原位的等价物）
                         self._unread_pulled(src, pulled)
                         break
                     inner, closer = hit
@@ -329,7 +329,7 @@ class _ArgsRead:
                                 inner.extend([z, *g_inner, g_close])
                                 end = g_close.pos[2]
                             else:
-                                self._unread_pulled(src, jp)  # 组 token 已回吐
+                                self._unread_pulled(src, jp)  # 组 token 已退回
                         elif z is not None and z.kind != "cs":
                             etoks.extend(jp)
                             etoks.append(z)
@@ -342,7 +342,7 @@ class _ArgsRead:
                 # ``#1<seq>`` 定界参：滑窗 ``_tok_eq`` 逐枚比对 delim 序列——
                 # delim 消费、不计入 inner；``lbrace`` 起平衡组整收（组内
                 # 定界符不参与滑窗，gullet ``_read_delimited`` 同款屏蔽）。
-                # ``eol_par``/EOF 先至 → 全回吐 ``break``——不跨段界追 delim
+                # ``eol_par``/EOF 先至 → 全退回 ``break``——不跨段界追 delim
                 # （``_find_math_close_tok`` 与 ``d/r`` closer-miss 同款
                 # runaway 防护）。
                 k = len(s.delim_toks)
@@ -351,7 +351,7 @@ class _ArgsRead:
                 if x.kind == "lbrace":
                     grp = self._collect_group(src, x, brace=True)
                     if grp is None:
-                        runaway = True  # 组 token 已由 _collect_group 回吐
+                        runaway = True  # 组 token 已由 _collect_group 退回
                     else:
                         g_inner, g_close = grp
                         dtoks.extend([x, *g_inner, g_close])
@@ -371,7 +371,7 @@ class _ArgsRead:
                     if y.kind == "lbrace":
                         grp = self._collect_group(src, y, brace=True)
                         if grp is None:
-                            runaway = True  # 同上——已拉 token 全回吐
+                            runaway = True  # 同上——已拉 token 全退回
                             break
                         g_inner, g_close = grp
                         dtoks.extend([y, *g_inner, g_close])
@@ -396,9 +396,9 @@ class _ArgsRead:
                 )
                 end = closer.pos[2]
             elif s.kind == "g":
-                # ``#1{`` 形：读到 ``lbrace`` 回吐——``{`` 不消费、不计入
+                # ``#1{`` 形：读到 ``lbrace`` 退回——``{`` 不消费、不计入
                 # inner（TeX ``#{`` 语义：组留主流自行分流）。``eol_par``/
-                # EOF 先至 → 全回吐 ``break``（runaway 防护同 'u'）。
+                # EOF 先至 → 全退回 ``break``（runaway 防护同 'u'）。
                 gtoks: list[Tok] = []
                 hit = x.kind == "lbrace"
                 if hit:
