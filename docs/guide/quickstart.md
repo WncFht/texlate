@@ -6,7 +6,7 @@
 
 - Python 3.12 或更高版本。
 - [uv][^uv]：包管理器（pipx/pip 亦可，命令同理替换）。
-- 一个 TeX 引擎：tectonic（推荐，单文件免配置）或系统 TeX Live 的 xelatex，二选一，装法见下。
+- 一个 TeX 引擎：`hjfy-pdflatex`（推荐，单文件免配置）或系统 TeX Live 的 `xelatex`，二选一，装法见下。
 - 真翻译需要任一 OpenAI 兼容端点的 API key（自建网关或 DeepSeek、OpenAI、Anthropic、Qwen 等服务商均可），没有 key 也能跑 mock 干跑。
 
 ## 安装
@@ -19,13 +19,13 @@ wheel 自带前端阅读器，`texlate web` 开箱即用。开发形态（改代
 
 ## 装 TeX 引擎
 
-推荐用内置安装器拿一份钉版 tectonic：
+推荐用内置安装器安装钉版 `hjfy-pdflatex`：
 
 ```bash
-texlate tools install-tectonic
+texlate tools install-hjfy
 ```
 
-它把校验过 sha256 的单文件引擎放进数据目录的 `tools/` 下，不污染系统。也可以用系统包管理器装 TeX Live（需要 `xelatex` 与中文语言包，例如 Debian/Ubuntu 的 `texlive-xetex` + `texlive-lang-chinese`）。两个引擎都在时 TeXlate 会自己挑合适的用。
+它把校验过 sha256 的单文件引擎放进数据目录的 `tools/` 下，不污染系统。也可以用系统包管理器装 TeX Live（需要 `xelatex` 与中文语言包，例如 Debian/Ubuntu 的 `texlive-xetex` + `texlive-lang-chinese`）。两个引擎都在时 TeXlate 会自动按论文特性路由并在必要时回退。
 
 ## 自检环境
 
@@ -33,7 +33,7 @@ texlate tools install-tectonic
 texlate doctor
 ```
 
-输出逐项 `ok`/`warn`/`fail`/`n/a`：Python 版本、tectonic、xelatex、CJK 字体（ctex/fandol/系统中文字体任一可用）、pdftotext、模型端点连通性、数据目录可写、babeldoc。出现 `fail` 时按该行提示修好再往下走；`warn`/`n/a` 不阻塞（例如没装 babeldoc 只影响 PDF 上传翻译，不影响 arXiv 主链路）。
+输出逐项 `ok`/`warn`/`fail`/`n/a`：Python 版本、`hjfy-pdflatex`、`xelatex`、CJK 字体（ctex/fandol/系统中文字体任一可用）、pdftotext、模型端点连通性、数据目录可写、babeldoc、本地服务实况与渠道状态。出现 `fail` 时按该行提示修好再往下走；`warn`/`n/a` 不阻塞（例如没装 babeldoc 只影响 PDF 上传翻译，不影响 arXiv 主链路）。
 
 ## 第一步：mock 干跑
 

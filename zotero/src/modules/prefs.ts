@@ -24,7 +24,7 @@ import { createClient } from "./client";
 import { ensureServer } from "./bootstrap";
 import { t } from "../utils/locale";
 import { pluginSignal } from "../utils/misc";
-import { getPref, setPref } from "../utils/prefs";
+import { getPref, setPref } from "../utils/prefStore";
 
 type PrefKey = keyof _ZoteroTypes.Prefs["PluginPrefsMap"];
 
@@ -197,7 +197,7 @@ async function checkConnection(doc: Document): Promise<void> {
   }
 }
 
-// ------------------------------------------------------------ 翻译渠道探针
+// -------------------------------------------------------- channel probing
 
 const PROBE_OK_STAGE1 = new Set(["ok", "no_models_dir"]);
 const PROBE_LINE_MAX = 3;
@@ -213,9 +213,9 @@ function currentLocale(): string {
 }
 
 /**
- * ChannelsViewResponse → 探针目标 id：路由钉死渠道优先（测用户实际生效渠道），
- * 退 active_id（resolve_route 真实决议），退首个启用条目，再退表头。
- * 空表 → ""。
+ * Pick the channel id to probe from ChannelsViewResponse: prefer an explicitly
+ * pinned route channel, then active_id, then the first enabled channel, then
+ * the first entry overall. Returns "" when empty.
  */
 export function pickProbeTarget(view: ChannelsViewResponse): string {
   const pinned = view.route?.channel_id;
@@ -229,9 +229,10 @@ export function pickProbeTarget(view: ChannelsViewResponse): string {
 }
 
 /**
- * ProbeReport → { ok, label }：label 是 verdict 令牌摘要（英文 slug 原文，
- * 不进 i18n——由 prefs-probe-ok/-bad 模板包 { $detail }）。stage1 死全灭；
- * 模型面只看 usable 计数，非 usable 行列成 `uid=verdict`。
+ * Format a ProbeReport into { ok, label }. The label contains raw English
+ * verdict tokens embedded into localized prefs-probe-ok/-bad templates.
+ * A failed stage1 fails the probe; otherwise at least one model must be
+ * usable, or every model's `uid=verdict` is listed.
  */
 export function summarizeProbe(
   rep: ProbeReport,

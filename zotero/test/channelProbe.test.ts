@@ -8,10 +8,9 @@ import type {
 import { pickProbeTarget, summarizeProbe } from "../src/modules/prefs";
 
 /**
- * prefs.ts 渠道探针纯函数面：pickProbeTarget（目标 id 四级回退：
- * 路由钉死 → active_id → 首个启用 → 表头）与 summarizeProbe
- * （报告 → { ok, label } verdict 令牌摘要）。
- * 纯函数不进 Zotero HTTP 面——checkChannel 的请求/状态行是它的薄壳。
+ * Pure channel-probing helpers in prefs.ts: pickProbeTarget (4-tier fallback:
+ * pinned route -> active_id -> first enabled -> first entry) and summarizeProbe
+ * (ProbeReport -> { ok, label } verdict summary).
  */
 
 function channel(id: string, over: Partial<PublicChannel> = {}): PublicChannel {
@@ -56,9 +55,9 @@ function report(
   };
 }
 
-describe("prefs 渠道探针纯函数", function () {
+describe("prefs channel probe helpers", function () {
   describe("pickProbeTarget", function () {
-    it("路由钉死渠道优先（测用户实际生效渠道）", function () {
+    it("prefers explicitly pinned route channel", function () {
       const v = view([channel("a"), channel("b")], {
         channel_id: "a",
         model: "",
@@ -66,28 +65,28 @@ describe("prefs 渠道探针纯函数", function () {
       assert.equal(pickProbeTarget(v), "a");
     });
 
-    it("route auto → active_id 优先", function () {
+    it("falls back to active_id when route is auto", function () {
       const v = view([channel("a"), channel("b")], undefined, "b");
       assert.equal(pickProbeTarget(v), "b");
     });
 
-    it("无活动命中 → 首个启用条目", function () {
+    it("falls back to first enabled channel when active_id is empty", function () {
       const v = view([channel("a", { enabled: false }), channel("b")]);
       assert.equal(pickProbeTarget(v), "b");
     });
 
-    it("全停用且无活动 → 表头兜底（disabled 的活动行仍是活动）", function () {
+    it("falls back to first channel when all are disabled and none active", function () {
       const v = view([channel("a", { enabled: false })]);
       assert.equal(pickProbeTarget(v), "a");
     });
 
-    it("空表 → 空串", function () {
+    it("returns empty string when channel list is empty", function () {
       assert.equal(pickProbeTarget(view([])), "");
     });
   });
 
   describe("summarizeProbe", function () {
-    it("stage1 ok + 全 usable → ok + 模型·延迟行（zh-CN 顿号）", function () {
+    it("formats usable models with latencies using zh-CN punctuation", function () {
       const s = summarizeProbe(
         report("ok", {
           "m-a": { verdict: "usable", latency_s: 0.4 },
@@ -122,13 +121,13 @@ describe("prefs 渠道探针纯函数", function () {
       assert.equal(errRes.label, "stage1=http_error: HTTP 502");
     });
 
-    it("stage1 auth_failed → not ok + stage1 令牌", function () {
+    it("returns ok=false with stage1 token on auth_failed", function () {
       const s = summarizeProbe(report("auth_failed"), "zh-CN");
       assert.isFalse(s.ok);
       assert.include(s.label, "stage1=auth_failed");
     });
 
-    it("stage1 带 detail → 摘要附 detail（zh-CN 全角冒号）", function () {
+    it("appends stage1 detail with zh-CN full-width colon", function () {
       const s = summarizeProbe(
         {
           at: "",
@@ -141,13 +140,13 @@ describe("prefs 渠道探针纯函数", function () {
       assert.equal(s.label, "stage1=http_error：HTTP 502");
     });
 
-    it("无模型行 + stage1 ok → ok（空渠道只到段1）", function () {
+    it("returns ok=true with stage1 summary when no models are probed", function () {
       const s = summarizeProbe(report("ok"), "zh-CN");
       assert.isTrue(s.ok);
       assert.equal(s.label, "stage1=ok");
     });
 
-    it("no_models_dir 也当活渠道（异形端点无模型目录）", function () {
+    it("treats no_models_dir as healthy when models are usable", function () {
       const s = summarizeProbe(
         report("no_models_dir", { m1: { verdict: "usable" } }),
         "zh-CN",
@@ -156,7 +155,7 @@ describe("prefs 渠道探针纯函数", function () {
       assert.equal(s.label, "m1");
     });
 
-    it("stage1 ok 但模型全灭 → not ok + 逐 uid=verdict", function () {
+    it("returns ok=false with uid=verdict list when no models are usable", function () {
       const s = summarizeProbe(
         report("ok", {
           "m-a": { verdict: "no_cjk" },
@@ -168,7 +167,7 @@ describe("prefs 渠道探针纯函数", function () {
       assert.equal(s.label, "m-a=no_cjk m-b=empty");
     });
 
-    it("usable 超 3 条折叠 +N", function () {
+    it("collapses more than 3 usable models with +N suffix", function () {
       const s = summarizeProbe(
         report("ok", {
           m1: { verdict: "usable" },
@@ -183,7 +182,7 @@ describe("prefs 渠道探针纯函数", function () {
       assert.equal(s.label, "m1、m2、m3、+2");
     });
 
-    it("缺 stage1 键 → unreachable 兜底不炸", function () {
+    it("defaults missing stage1 to unreachable without throwing", function () {
       const s = summarizeProbe({} as ProbeReport, "zh-CN");
       assert.isFalse(s.ok);
       assert.include(s.label, "unreachable");

@@ -1,5 +1,5 @@
 /**
- * taskpane.ts — "TeXlate" collapsible section in the right item pane: the
+ * taskPane.ts — "TeXlate" collapsible section in the right item pane: the
  * live task list with real progress bars.
  *
  * This is the primary progress surface. The floating ProgressWindow is a

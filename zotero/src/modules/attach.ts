@@ -9,7 +9,7 @@
  * Zotero.File.getValidFileName; `extra` is a shared overflow field — only
  * our `texlate:` line is rewritten, other lines kept byte-for-byte.
  */
-import type { AttachResult, TexlateClient } from "../contracts";
+import { URL_KIND, type AttachResult, type TexlateClient } from "../contracts";
 import { errText, fieldText } from "../utils/misc";
 
 /** `texlate: t_xxx` mark line in Extra (full-width colon tolerated). */
@@ -76,14 +76,8 @@ export async function attachArtifacts(
   const temps: string[] = [];
   try {
     for (const urlKind of opts.kinds) {
-      // artifacts is keyed by db kind (zh_pdf); the url↔db map lives server-
-      // side (worker/_common.py KIND_URL). Don't mirror it — a `.`→`_`
-      // regex gets hyphenated kinds wrong (zh-src.zip → zh_src_zip ≠
-      // "zh-src_zip"). Match the FileInfo.url tail instead: the server
-      // builds it as `/api/files/{id}/{urlKind}`.
-      const info = Object.values(artifacts).find((f) =>
-        f.url.endsWith(`/${urlKind}`),
-      );
+      const dbKind = URL_KIND[urlKind as keyof typeof URL_KIND];
+      const info = dbKind ? artifacts[dbKind] : undefined;
       if (!info) {
         result.missing.push(urlKind);
         continue;
@@ -112,9 +106,9 @@ export async function attachArtifacts(
         const got = await client.downloadFile(taskId, urlKind, tmpPath, {
           expectPdf: urlKind.endsWith(".pdf"),
         });
-        // NULL sha256（登记时产物缺席——worker/emit.py _register 记 NULL）
-        // = 无校验基线，与 server `?version=` 的 `rec.get("sha256")` 空判
-        // 同口径：跳过比对放行；真缺件早在 downloadFile 的 404 落网。
+        // A null sha256 means the server had no digest baseline when
+        // registering the artifact; skip digest verification and rely on
+        // downloadFile's HTTP error handling for genuinely missing files.
         if (
           info.sha256 != null &&
           got.sha256.toLowerCase() !== info.sha256.toLowerCase()

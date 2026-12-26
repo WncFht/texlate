@@ -1,6 +1,6 @@
 # TeXlate 文档
 
-TeXlate 将 arXiv LaTeX 源码翻译并重编译成中文 PDF，提供双语阅读器。使用从[快速开始](guide/quickstart.md)进入，开发从[开发与验证](dev/development.md)进入。本文是统一导航；维护要求见[文档维护契约](MAINTENANCE.md)，Agent 入口见 [AGENTS.md](AGENTS.md)。
+TeXlate 将 arXiv LaTeX 源码翻译并重编译成中文 PDF，提供双语阅读器。使用从[快速开始](guide/quickstart.md)进入，开发从[开发与验证](dev/development.md)进入。本文是统一导航；维护要求见[文档维护契约](MAINTENANCE.md)。
 
 ## 使用
 
