@@ -190,8 +190,10 @@ function readerTaskIdOfHash(hash: string): string | null {
     return m ? m[1] : null;
 }
 
-/** 列表请求代次与已删任务标记：防止删除前发起的在途列表响应回填复活已删任务 */
+/** 列表请求代次、单调序号与已删任务标记：防止乱序旧列表响应回填复活已删任务 */
 let listEpoch = 0;
+let listReqSeq = 0;
+let lastAppliedListSeq = 0;
 const removedIds = new Map<string, number>();
 
 function isBlockedByRemoval(taskId: string, reqEpoch: number): boolean {
@@ -309,8 +311,11 @@ const tp = createTransport({
     // 消失行收敛为已删（pin 行除外——其 404 生命周期由自有通道探活管，
     // 列表可能因翻页/竞态短暂缺席，不能一帧缺席就拆 reader 的聚焦）。
     pollListWanted: async () => {
+        const reqSeq = ++listReqSeq;
         const reqEpoch = listEpoch;
         const list = await api.tasks();
+        if (reqSeq < lastAppliedListSeq) return;
+        lastAppliedListSeq = reqSeq;
         const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
         const ids = new Set<string>();
         let dirty = false;
@@ -466,9 +471,12 @@ export const taskStore = {
     },
 
     async refresh() {
+        const reqSeq = ++listReqSeq;
         const reqEpoch = listEpoch;
         try {
             const list = await api.tasks();
+            if (reqSeq < lastAppliedListSeq) return;
+            lastAppliedListSeq = reqSeq;
             const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
             // 列表行是请求发起时刻的旧快照，进行中的 SSE 事件可能已推进状态：
             // 若行 last_seq 落后于已消费水位线，则保留 store 中更新的行。
@@ -510,6 +518,7 @@ export const taskStore = {
             }
             tp.rebalance();
         } catch (e) {
+            if (reqSeq < lastAppliedListSeq) return;
             lastFreshOk = false;
             lastFreshAt = Date.now();
             setState({

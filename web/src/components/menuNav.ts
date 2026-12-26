@@ -67,16 +67,18 @@ export function bindMenuDismiss(opts: {
         const handleEsc = opts.handleEscape !== false;
         const onKey = (e: KeyboardEvent) => {
             if (e.key === "Escape") {
+                if (e.target instanceof HTMLSelectElement) return;
                 e.stopImmediatePropagation();
+                e.stopPropagation();
                 opts.close();
                 opts.trigger()?.focus();
             }
         };
         document.addEventListener("pointerdown", onDown);
-        if (handleEsc) document.addEventListener("keydown", onKey);
+        if (handleEsc) document.addEventListener("keydown", onKey, true);
         onCleanup(() => {
             document.removeEventListener("pointerdown", onDown);
-            if (handleEsc) document.removeEventListener("keydown", onKey);
+            if (handleEsc) document.removeEventListener("keydown", onKey, true);
         });
     });
 }

@@ -339,9 +339,12 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             const tgt = e.target as Element | null;
             const onText = tgt?.closest?.(".textLayer span") != null;
             const dest = onText
-                ? (deps.destAtPoint(e.clientX, e.clientY, 0.02) ??
+                ? (deps.destAtPoint(e.clientX, e.clientY, 0.02, {
+                      maxDx: 0.45,
+                  }) ??
                   deps.destAtPoint(e.clientX, e.clientY, 0.045, {
                       kinds: USAGE_FLOAT_KINDS,
+                      maxDx: 0.45,
                   }))
                 : deps.destAtPoint(e.clientX, e.clientY, 0.06, {
                       kinds: USAGE_FLOAT_KINDS,

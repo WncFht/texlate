@@ -244,8 +244,10 @@ export function createPdfSession(opts: {
             const pct = Number(sv.slice(0, -1));
             if (Number.isFinite(pct) && pct > 0) {
                 viewer.currentScale = pct / 100;
-                return;
+            } else {
+                viewer.currentScaleValue = "page-width";
             }
+            return;
         }
         viewer.currentScaleValue = sv;
     };

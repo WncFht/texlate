@@ -14,6 +14,7 @@ import CiteCard from "../reader/cards/CiteCard";
 import UsagesCard from "../reader/cards/UsagesCard";
 import { bindMenuDismiss } from "../components/menuNav";
 import { FindBar, type EventBusLike } from "../reader/panes/PdfChrome";
+import { createPdfInspect } from "../reader/pdf/pdfAnchors";
 import { usePdfCards } from "../reader/pdf/pdfCards";
 import type { PdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import type { PdfSession } from "../reader/pdf/pdfSession";
@@ -148,9 +149,12 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
             });
             textSpan.dispatchEvent(evText);
             expect(evText.defaultPrevented).toBe(false);
-            expect(destAtPoint).toHaveBeenCalledWith(120, 300, 0.02);
+            expect(destAtPoint).toHaveBeenCalledWith(120, 300, 0.02, {
+                maxDx: 0.45,
+            });
             expect(destAtPoint).toHaveBeenCalledWith(120, 300, 0.045, {
                 kinds: expect.any(Set),
+                maxDx: 0.45,
             });
 
             destAtPoint.mockClear();
@@ -169,6 +173,87 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
             });
             dispose();
         });
+    });
+
+    it("双栏 PDF 右键 A 栏正文不会被 B 栏邻近高度的锚点劫持", async () => {
+        const container = document.createElement("div");
+        const page = document.createElement("div");
+        page.setAttribute("data-page-number", "1");
+        page.getBoundingClientRect = () =>
+            ({
+                left: 0,
+                top: 0,
+                width: 1000,
+                height: 1000,
+                right: 1000,
+                bottom: 1000,
+            }) as DOMRect;
+        const textLayer = document.createElement("div");
+        textLayer.className = "textLayer";
+        const spanA = document.createElement("span");
+        spanA.textContent = "Column A body paragraph";
+        textLayer.appendChild(spanA);
+        page.appendChild(textLayer);
+        container.appendChild(page);
+        document.body.appendChild(container);
+
+        const origElemFromPoint = document.elementFromPoint;
+        document.elementFromPoint = () => spanA;
+        try {
+            const destIndex = {
+                destNames: new Set(["section.2", "figure.1"]),
+                destSites: new Map(),
+                destPos: new Map([
+                    [
+                        1,
+                        [
+                            { name: "section.2", frac: 0.3, fx: 0.72 },
+                            { name: "figure.1", frac: 0.31, fx: 0.75 },
+                        ],
+                    ],
+                ]),
+                ensureAllDestPoints: async () => undefined,
+            } as unknown as PdfDestIndex;
+            const inspect = createPdfInspect({
+                container: () => container,
+                destIndex,
+                pageDiv: () => page,
+                openCard: vi.fn(),
+                openUsagesFor: vi.fn().mockReturnValue(true),
+            });
+            const fakeSession = {
+                viewer: { container },
+                loaded: () => true,
+                eventBus: { on: vi.fn(), off: vi.fn() },
+            } as unknown as PdfSession;
+
+            await createRoot(async (dispose) => {
+                usePdfCards({
+                    session: () => fakeSession,
+                    paneEl: () => container,
+                    pdfDoc: () => null,
+                    destIndex,
+                    pageDiv: () => page,
+                    citeIndex: () => undefined,
+                    citeMeta: () => undefined,
+                    destAtPoint: inspect.destAtPoint,
+                });
+                await Promise.resolve();
+
+                // 右键点击 A 栏 (fx=0.15, fy=0.30)，B 栏 (fx=0.72/0.75) 存在同高锚点
+                const ev = new MouseEvent("contextmenu", {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: 150,
+                    clientY: 300,
+                });
+                spanA.dispatchEvent(ev);
+                expect(ev.defaultPrevented).toBe(false);
+                dispose();
+            });
+        } finally {
+            document.elementFromPoint = origElemFromPoint;
+        }
     });
 });
 
@@ -227,32 +312,52 @@ describe("W2 P1: bindMenuDismiss handleEscape 与 stopImmediatePropagation", () 
         document.removeEventListener("keydown", laterListener);
     });
 
-    it("默认 handleEscape: true 时 stopImmediatePropagation 防止与后续监听双塌", async () => {
+    it("默认 handleEscape: true 走捕获阶段，先于更早注册的冒泡 EscStack 拦截并防止双塌", async () => {
         const wrap = document.createElement("div");
         const trigger = document.createElement("button");
+        const select = document.createElement("select");
+        wrap.appendChild(select);
         document.body.append(wrap, trigger);
         const close = vi.fn();
-        const laterListener = vi.fn();
+        const escStackSpy = vi.fn();
+        // 模拟真实挂载顺序：ReaderShell/keymap 的冒泡 EscStack 监听先于菜单打开注册
+        document.addEventListener("keydown", escStackSpy);
 
-        await createRoot(async (dispose) => {
-            const [open] = createSignal(true);
-            bindMenuDismiss({
-                open,
-                close,
-                wrap: () => wrap,
-                trigger: () => trigger,
+        try {
+            await createRoot(async (dispose) => {
+                const [open] = createSignal(true);
+                bindMenuDismiss({
+                    open,
+                    close,
+                    wrap: () => wrap,
+                    trigger: () => trigger,
+                });
+                await Promise.resolve();
+
+                // 原生 <select> 内按 Escape 不应劫持下拉关闭
+                select.dispatchEvent(
+                    new KeyboardEvent("keydown", {
+                        key: "Escape",
+                        bubbles: true,
+                    }),
+                );
+                expect(close).not.toHaveBeenCalled();
+
+                // 普通 Escape 捕获阶段收菜单并阻止冒泡到更早注册的 EscStack
+                escStackSpy.mockClear();
+                trigger.dispatchEvent(
+                    new KeyboardEvent("keydown", {
+                        key: "Escape",
+                        bubbles: true,
+                    }),
+                );
+                expect(close).toHaveBeenCalledTimes(1);
+                expect(escStackSpy).not.toHaveBeenCalled();
+                dispose();
             });
-            // 等待 bindMenuDismiss 内 createEffect 挂上监听后再注册后续监听器
-            await Promise.resolve();
-            document.addEventListener("keydown", laterListener);
-            document.dispatchEvent(
-                new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-            );
-            expect(close).toHaveBeenCalledTimes(1);
-            expect(laterListener).not.toHaveBeenCalled();
-            dispose();
-        });
-        document.removeEventListener("keydown", laterListener);
+        } finally {
+            document.removeEventListener("keydown", escStackSpy);
+        }
     });
 });
 

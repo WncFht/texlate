@@ -314,6 +314,32 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         expect(taskStore.task("keep1")).toBeDefined();
     });
 
+    it("乱序旧 refresh #1 在新 refresh #2 清空 removedIds 后落定，仍不会复活已删任务", async () => {
+        let resolveSlow1!: (v: ReturnType<typeof snap>[]) => void;
+        let resolveFast2!: (v: ReturnType<typeof snap>[]) => void;
+        mocks.tasks
+            .mockResolvedValueOnce([snap("keep2", "done"), snap("del2", "done")])
+            .mockImplementationOnce(() => new Promise((r) => (resolveSlow1 = r)))
+            .mockImplementationOnce(() => new Promise((r) => (resolveFast2 = r)));
+        await taskStore.refresh();
+
+        const refresh1 = taskStore.refresh();
+        await taskStore.remove("del2");
+        const refresh2 = taskStore.refresh();
+
+        // refresh #2 先返回并修剪 removedIds
+        resolveFast2([snap("keep2", "done")]);
+        await refresh2;
+        expect(taskStore.task("del2")).toBeUndefined();
+
+        // 迟到的 refresh #1 仍携带 del2，但序号过期，须被整体丢弃
+        resolveSlow1([snap("keep2", "done"), snap("del2", "done")]);
+        await refresh1;
+
+        expect(taskStore.task("del2")).toBeUndefined();
+        expect(taskStore.task("keep2")).toBeDefined();
+    });
+
     it("ensureFresh 失败后只退避 3s 而非锁死 30s", async () => {
         mocks.tasks.mockRejectedValueOnce(new Error("offline"));
         await taskStore.ensureFresh(30_000);

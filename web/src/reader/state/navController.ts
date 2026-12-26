@@ -253,8 +253,10 @@ export function createNavController(store: ReaderStore) {
         return f && f !== store.taskId() ? f : null;
     };
     const parseDeepSeq = (hash: string): number | null => {
-        const m = /[?&]seq=(\d+)/.exec(hash);
-        return m ? Number(m[1]) : null;
+        const qi = hash.indexOf("?");
+        if (qi < 0) return null;
+        const raw = new URLSearchParams(hash.slice(qi + 1)).get("seq");
+        return raw && /^\d+$/.test(raw) ? Number(raw) : null;
     };
 
     const [fromTask, setFromTask] = createSignal<string | null>(

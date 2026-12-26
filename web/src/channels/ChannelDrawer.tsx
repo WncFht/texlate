@@ -561,7 +561,7 @@ export default function ChannelDrawer(props: {
                                 <button
                                     type="button"
                                     class="btn-ghost"
-                                    disabled={props.busy}
+                                    disabled={props.busy || fetchSt() !== null}
                                     onClick={handleClose}
                                 >
                                     {ep().cancel}

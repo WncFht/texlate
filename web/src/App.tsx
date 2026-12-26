@@ -95,8 +95,13 @@ function RouteErrorFallback(props: { err: unknown; reset: () => void }) {
                 href="#/"
                 onClick={(e) => {
                     e.preventDefault();
-                    window.location.hash = "#/";
-                    props.reset();
+                    const h = window.location.hash;
+                    if (h === "#/" || h === "") {
+                        if (h !== "#/") window.location.hash = "#/";
+                        props.reset();
+                    } else {
+                        window.location.hash = "#/";
+                    }
                 }}
             >
                 ← {t.reader.back}

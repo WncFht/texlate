@@ -11,6 +11,7 @@ import { toast } from "../stores/toastStore";
 import { bindMenuDismiss } from "../components/menuNav";
 import ProgressGrid from "../components/ProgressGrid";
 import { fmtCompactTokens } from "../taskStats";
+import { BACK_HREF_KEY } from "../App";
 import { t } from "../i18n";
 import { other, type DocId, type Pos } from "./logic/alignment";
 import { annotFileName } from "./logic/paneUtils";
@@ -85,7 +86,7 @@ export default function ReaderShell(props: ReaderShellProps) {
     const goBack = () => {
         let target = "#/";
         try {
-            const saved = sessionStorage.getItem("texlate:backHref");
+            const saved = sessionStorage.getItem(BACK_HREF_KEY);
             if (
                 saved &&
                 saved.startsWith("#/") &&
