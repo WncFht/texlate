@@ -28,6 +28,7 @@ emb = pytest.importorskip(
 )  # e2e_mock_bench 死后正身（Mode B/C 唯一事实源）
 
 from texlate.latex.placeholder import PH_RX  # noqa: E402
+from texlate.xlat.mock import _UNTRUSTED_RX  # noqa: E402
 from texlate.xlat.pipeline import (  # noqa: E402
     ChunkIn,
     ChunkResult,
@@ -35,6 +36,36 @@ from texlate.xlat.pipeline import (  # noqa: E402
     _mock_translate_text,
 )
 from texlate.xlat.placeholders import encode_newlines  # noqa: E402
+
+
+class _UnwrapProxy:
+    """在 bench 侧同步支持 ``<untrusted_source>`` 前的测试适配薄代理。"""
+
+    def __init__(self, inner: object) -> None:
+        self._inner = inner
+
+    async def translate(
+        self,
+        *,
+        system: str,
+        user: str,
+        temperature: float,
+        max_tokens: int,
+        response_format: dict[str, str] | None = None,
+    ) -> str:
+        m = _UNTRUSTED_RX.search(user)
+        body = m.group(1) if m is not None else user
+        return await self._inner.translate(  # type: ignore[attr-defined]
+            system=system,
+            user=body,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format=response_format,
+        )
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -259,7 +290,7 @@ class TestEndToEnd:
         """校验器全放行的盲区内，破坏译文 ok 交付 → finalize 必须记 escaped。"""
         seg = _corruptible_seg()
         tr = tb.make_translator("sabotage-b")
-        pipe = XlatPipeline(tr, validator=lambda _s, _z: "")
+        pipe = XlatPipeline(_UnwrapProxy(tr), validator=lambda _s, _z: "")
         results = asyncio.run(
             pipe.run([ChunkIn(chunk_id="0:0", content=seg, kind="para")])
         )
@@ -276,7 +307,9 @@ class TestEndToEnd:
 
         seg = _corruptible_seg()
         tr = tb.make_translator("sabotage-b")
-        pipe = XlatPipeline(tr, validator=lambda s, z: validate_pair(s, z).feedback())
+        pipe = XlatPipeline(
+            _UnwrapProxy(tr), validator=lambda s, z: validate_pair(s, z).feedback()
+        )
         results = asyncio.run(
             pipe.run([ChunkIn(chunk_id="0:0", content=seg, kind="para")])
         )
@@ -301,7 +334,7 @@ class TestResumeRecheck:
         # zh⊆src 过 reload 三网，下一轮按 completed 直还原不再发请求）
         tr1 = tb.make_translator("sabotage-b")
         pipe1 = XlatPipeline(
-            tr1, state=StateStore(tmp_path), validator=lambda _s, _z: ""
+            _UnwrapProxy(tr1), state=StateStore(tmp_path), validator=lambda _s, _z: ""
         )
         r1 = asyncio.run(pipe1.run(chunks))
         assert r1[0].status == "ok"
@@ -309,7 +342,7 @@ class TestResumeRecheck:
         # 第二轮（续跑语义）：全新 translator + 同 state → 零调用零事件
         tr2 = tb.make_translator("sabotage-b")
         pipe2 = XlatPipeline(
-            tr2, state=StateStore(tmp_path), validator=lambda _s, _z: ""
+            _UnwrapProxy(tr2), state=StateStore(tmp_path), validator=lambda _s, _z: ""
         )
         r2 = asyncio.run(pipe2.run(chunks))
         assert tr2.calls == []

@@ -1,16 +1,11 @@
-"""断点续跑 state + 段级缓存（docs/spec/translate.md）。
+"""断点续跑 state 与段级缓存键（``segment_key``）。
 
-- `state.jsonl` 五表之一：纯 append-only JSONL（`meta` / `chunk` / `finish`
+- ``state.jsonl`` 五表之一：纯 append-only JSONL（``meta`` / ``chunk`` / ``finish``
   三类行），每块 O(1) 追加写盘彻底消除全表重写 $O(N^2)$ 写放大；崩溃截断
-  末行时只 warn 跳过该行，已完块 100% 保留；其余四表 `chunks_map/
-  placeholders_map/glossary(term_dict)/errors_report` 由 `StateStore` 一并管理。
-- `atomic_json`：tmp+rename+0600（tmp 名带 uuid 防同路径并发写撞）。
-- 缓存双层键（照 texglot §3 教科书结构）：
-    段级 `sha256(source + role + 失效标签 + masked/protected 快照)`——
-    失效 tag 按需追加，masked/protected 快照使 token 布局变则 key 变；
-    文件级 `sha256(prompt_version + base_url + model + lang + glossary + context)`
-    → `cache-{16h}.json`。
-- 缓存读入逐条再校验，损坏文件改名隔离不删（`*-invalid-<rand>.json`）。
+  末行时只 warn 跳过该行，已完块 100% 保留；其余四表 ``chunks_map/
+  placeholders_map/glossary(term_dict)/errors_report`` 由 ``StateStore`` 一并管理。
+- ``segment_key``：段级缓存键 ``sha256(source + role + 失效标签 + masked 快照)``，
+  由上层 SQLite / 内存缓存统一消费（已移除遗留 JSON 磁盘缓存原型）。
 """
 
 from __future__ import annotations
@@ -99,9 +94,9 @@ def segment_key(
 ) -> str:
     """段级缓存键：source + role + 失效标签 + masked/protected 快照。
 
-    失效 tag 按需追加（如 accent/声明/数量级命中才加）；`masked_snapshot`
-    是占位符布局摘要（如 `repr(sorted(ph 位置/类型))`）——token 布局变则
-    key 变，改 prompt 措辞由 `prompt_version` 走文件级键失效。
+    失效 tag 按需追加（如 accent/声明/数量级命中才加）；``masked_snapshot``
+    是占位符布局摘要（如 ``repr(sorted(ph 位置/类型))``）——token 布局变则
+    key 变，改 prompt 措辞由上层版本键失效。
     """
     material = source if not role else f"{role}\x00{source}"
     for tag in invalidation_tags:
@@ -109,54 +104,6 @@ def segment_key(
     if masked_snapshot:
         material += f"\x00masked\x00{masked_snapshot}"
     return hashlib.sha256(material.encode()).hexdigest()
-
-
-def file_cache_key(  # noqa: PLR0913 -- 缓存键六个成分字段，spec 定案公式
-    *,
-    prompt_version: str,
-    base_url: str,
-    model: str,
-    lang: str,
-    glossary: object = None,
-    context: str = "",
-) -> str:
-    """文件级缓存键 → `cache-{16hex}.json` 文件名。"""
-    payload = json.dumps(
-        {
-            "version": prompt_version,
-            "base": base_url,
-            "model": model,
-            "language": lang,
-            "glossary": glossary,
-            "context": context,
-        },
-        sort_keys=True,
-        ensure_ascii=False,
-        default=str,
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()[:16]
-
-
-def load_cache(path: Path) -> dict[str, str]:
-    """读段级缓存；损坏文件改名隔离（不删——留诊断现场），返回干净 dict。"""
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError, RecursionError) as e:
-        _quarantine(path, "cache %s corrupted (%s) → quarantined as %s", path, e)
-        return {}
-    if not isinstance(data, dict):
-        # 顶层非 dict 同属损坏——与 StateStore.load 同口径隔离留诊断现场
-        _quarantine(
-            path,
-            "cache %s malformed (top-level %s) → quarantined as %s",
-            path,
-            type(data).__name__,
-        )
-        return {}
-    # 逐条再校验：只留 str→str 条目
-    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 # ---------------------------------------------------------------- StateStore
@@ -225,12 +172,11 @@ class ChunkRecord:
 
 
 class StateStore:
-    """`output/{paper}/` 五表 + append-only `state.jsonl` + 段级缓存的统一落盘口。
+    """`output/{paper}/` 五表 + append-only `state.jsonl` 的统一落盘口。
 
     - `record(rec)`：completed+results 追加，按 `save_every` 以 O(1) 追加行写入 `state.jsonl`。
     - `save_maps(chunks_map, placeholders_map, glossary)`：物化期一次写三表。
     - `load()`：续跑逐行回放 `state.jsonl` → (completed 集合，results 表)；崩溃截断行仅跳过不丢整档。
-    - 缓存：`cache_path(file_key)` → `load_cache`/`save_cache`。
     """
 
     STATE_FILE = "state.jsonl"
@@ -448,17 +394,3 @@ class StateStore:
             atomic_json(self.outdir / self.PLACEHOLDERS_MAP, placeholders_map)
         if term_dict is not None:
             atomic_json(self.outdir / self.GLOSSARY_FILE, term_dict)
-
-    # ------------------------------------------------------------ 段级缓存
-
-    def cache_path(self, file_key: str) -> Path:
-        """`cache-{file_key16}.json`."""
-        return self.outdir / f"cache-{file_key}.json"
-
-    def load_cache(self, file_key: str) -> dict[str, str]:
-        """读段级缓存（损坏隔离）。"""
-        return load_cache(self.cache_path(file_key))
-
-    def save_cache(self, file_key: str, cache: dict[str, str]) -> None:
-        """写段级缓存（全表原子重写——texglot 的 O(n²) 写放大已知）。"""
-        atomic_json(self.cache_path(file_key), cache)

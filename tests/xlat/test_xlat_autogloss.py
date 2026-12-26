@@ -135,7 +135,9 @@ class TestExtractTerms:
         ]
         client, reqs = _mock(plan)
         texts = ["a" * 2000, "b" * 2000, "c" * 2000]
-        got = asyncio.run(ag.extract_terms(texts, client, batch_chars=2400))
+        got = asyncio.run(
+            ag.extract_terms(texts, client, batch_chars=2400, max_batches=3)
+        )
         assert len(reqs) == 3  # noqa: PLR2004 -- 3 批各 1 调用
         assert got == {"OBC": "开放边界条件", "DMRG": "密度矩阵重整化群"}
 
@@ -172,16 +174,18 @@ class TestExtractTerms:
         assert len(reqs) == 1 + ag.EXTRACT_TRIES
 
     def test_prompt_mask_clause_and_params(self) -> None:
-        """user prompt 含掩码条款关键词 + [[X_n]] 样例；temperature/max_tokens 钉住。"""
+        """静态抽取指令拆至 system 消息（含掩码条款 + [[WORD_n]] 样例）；user 仅载语料。"""
         client, reqs = _mock([_ok("[]")])
         asyncio.run(ag.extract_terms(["a" * 100], client))
         body = json.loads(reqs[0].content)
         assert body["temperature"] == ag.EXTRACT_TEMPERATURE
         assert body["max_tokens"] == ag.EXTRACT_MAX_TOKENS
-        prompt = body["messages"][0]["content"]
-        assert body["messages"][0]["role"] == "user"
-        assert ag.MASK_CLAUSE_KEYWORD in prompt
-        assert "[[" in prompt  # [[WORD_n]] 样例在条款里
+        assert body["messages"][0]["role"] == "system"
+        assert body["messages"][1]["role"] == "user"
+        sys_prompt = body["messages"][0]["content"]
+        assert ag.MASK_CLAUSE_KEYWORD in sys_prompt
+        assert "[[" in sys_prompt  # [[WORD_n]] 样例在条款里
+        assert "a" * 100 in body["messages"][1]["content"]
 
     def test_zero_results(self) -> None:
         client, reqs = _mock([_ok("[]")])

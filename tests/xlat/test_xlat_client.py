@@ -274,7 +274,13 @@ class TestAnthropicEdges:
         ]
         asyncio.run(c.chat("claude-x", msgs))
         body = json.loads(reqs[0].content)
-        assert body["system"] == "a\nb"
+        assert body["system"] == [
+            {
+                "type": "text",
+                "text": "a\nb",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
         assert [m["role"] for m in body["messages"]] == ["user"]
 
     def test_empty_text_block_rejected(self) -> None:
@@ -547,7 +553,8 @@ class TestStatelessDialects:
         assert url_oa == "https://api.example.com/v1/chat/completions"
         assert hdr_oa == {"Authorization": "Bearer sk-1"}
         assert body_oa["reasoning_effort"] == "high"
-        assert body_oa["max_tokens"] == max_tok
+        assert "temperature" not in body_oa
+        assert body_oa["max_tokens"] == cl.REASONING_MIN_MAX_TOKENS
 
         url_rp, hdr_rp, body_rp = dial.build_request(
             "responses",
@@ -561,8 +568,9 @@ class TestStatelessDialects:
         assert url_rp == "https://api.example.com/v1/responses"
         assert hdr_rp == {"Authorization": "Bearer sk-1"}
         assert body_rp["reasoning"] == {"effort": "high"}
+        assert "temperature" not in body_rp
         assert body_rp["instructions"] == "You translate."
-        assert body_rp["max_output_tokens"] == max_tok
+        assert body_rp["max_output_tokens"] == cl.REASONING_MIN_MAX_TOKENS
 
         url_an, hdr_an, body_an = dial.build_request(
             "anthropic",
@@ -577,7 +585,15 @@ class TestStatelessDialects:
         assert hdr_an["x-api-key"] == "sk-ant"
         assert "reasoning_effort" not in body_an
         assert "reasoning" not in body_an
-        assert body_an["system"] == "You translate."
+        assert "temperature" not in body_an
+        assert body_an["thinking"]["type"] == "enabled"
+        assert body_an["system"] == [
+            {
+                "type": "text",
+                "text": "You translate.",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
         assert body_an["messages"] == [{"role": "user", "content": "Hello"}]
 
     def test_parse_response_dispatch_stateless(self) -> None:

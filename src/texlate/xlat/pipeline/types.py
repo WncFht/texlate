@@ -28,16 +28,14 @@ if TYPE_CHECKING:
 
 #: 翻译温度（docs/spec/translate.md：0.2~0.3 保守值；judge/抽取 0）
 TRANSLATE_TEMPERATURE = 0.2
-#: 翻译输出预算（reasoning 模型下限；短输出不亏——按量计费）——
-#: 别名 client 层的 reasoning 地板常量（autogloss.EXTRACT_MAX_TOKENS 同款），
-#: 地板上调时翻译预算随动不滞后
+#: 翻译输出预算（reasoning 模型下限；短输出不亏——按量计费）
 TRANSLATE_MAX_TOKENS = REASONING_MIN_MAX_TOKENS
-#: length 截断重试的放大预算
-LENGTH_RETRY_MAX_TOKENS = 32768
+#: K==1 不可分单块截断时的兜底输出预算（仅不可二分时启用，废除 8k→32k 盲放大）
+SINGLE_TRUNC_FALLBACK_MAX_TOKENS = 16384
 #: 默认并发（provider 限额 10~50 可调）
 DEFAULT_CONCURRENCY = 10
-#: paper-context 锚定块的 abstract 截断上限（texglot ``limit_context`` 同族）
-PAPER_CTX_MAX_CHARS = 6000
+#: paper-context 锚定块的 abstract 截断上限（与 prompts.PAPER_CTX_MAX_CHARS 同源）
+PAPER_CTX_MAX_CHARS = prompts.PAPER_CTX_MAX_CHARS
 
 
 # ---------------------------------------------------------------- 输入/输出
@@ -154,8 +152,12 @@ class PipelineConfig:
     #: 底层（同 key 由既有四层表赢——curated 覆盖 auto）。调用方负责
     #: memoize（worker ctx.memo / e2e 单例），否则 resume 会重抽。
     auto_glossary_fn: Callable[[list[str]], Awaitable[dict[str, str]]] | None = None
+    #: 全局调用预算闸上限覆写（None = 自适应 ``max(24, 3 * n_initial_work_items + 12)``）
+    max_calls: int | None = None
 
     def __post_init__(self) -> None:
         """数值钳位：0/负并发会饿死 worker 让 queue.join 死等；hard_limit<1 让 split 死循环。"""
         self.concurrency = max(1, self.concurrency)
         self.hard_limit = max(1, self.hard_limit)
+        if self.max_calls is not None:
+            self.max_calls = max(1, self.max_calls)
