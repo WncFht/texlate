@@ -178,10 +178,10 @@ class TaskRunner:
             except Exception:  # noqa: BLE001, S112
                 continue
 
-    # ------------------------------------------------------------ queue ops
+    # ------------------------------------------------------------ 队列操作
 
     def enqueue(self, task_id: str, secrets: Secrets | None = None) -> None:
-        """Enqueue a task ID for execution."""
+        """将任务 ID 推入执行队列。"""
         if secrets is not None:
             self.secrets[task_id] = secrets
         self._queued_counts[task_id] += 1
@@ -193,7 +193,7 @@ class TaskRunner:
     def enqueue_retranslate(
         self, task_id: str, seq: int, secrets: Secrets | None = None
     ) -> None:
-        """Validate and enqueue a single-chunk retranslation job."""
+        """校验前置条件并将单分块重译作业推入队列。"""
         row = self.store.get(task_id)
         if row is None:
             msg = f"unknown task {task_id}"
@@ -220,7 +220,7 @@ class TaskRunner:
             self._pending_enqueue.append(job)
 
     def cancel_running(self, task_id: str) -> bool:
-        """Cancel ``task_id`` if it is currently executing."""
+        """若 ``task_id`` 正在执行则触发取消信号并返回 ``True``。"""
         if self._current is not None and self._current[0] == task_id:
             self._current[1].set()
             self._current[2].cancel()
@@ -228,7 +228,7 @@ class TaskRunner:
         return False
 
     def inflight_task_ids(self) -> set[str]:
-        """Return task IDs currently queued or running."""
+        """返回当前排队中或执行中的全部任务 ID 集合。"""
         ids = {tid for tid, count in self._queued_counts.items() if count > 0}
         if self._current is not None:
             ids.add(self._current[0])

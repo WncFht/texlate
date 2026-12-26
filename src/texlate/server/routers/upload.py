@@ -1,7 +1,4 @@
-"""上传路由：``/api/upload`` multipart → 魔数分发 upload_tex/upload_pdf/docx/epub。
-
-§2.4 端点 + 表单字段闸与魔数路由错误面——本域私有，随叶内聚。
-"""
+"""上传路由：``/api/upload`` 接收 multipart 载荷，按内容魔数分发至对应任务类型。"""
 
 from __future__ import annotations
 
@@ -95,7 +92,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             model, target_lang, options = _upload_fields(request, form, deps)
             # re.sub 白名单放行 ``.``——``..`` 原样幸存会打成目录写（500+
             # 孤儿 task 目录），建行前先拒。>255B 名（NAME_MAX）会让落盘
-            # 抛 ENAMETOOLONG 成 500——同闸先拒。
+            # 提前拒绝超长文件名，避免落盘时触发 ENAMETOOLONG 导致 500。
             safe = re.sub(r"[^A-Za-z0-9_.+-]", "_", Path(filename).name)
             if safe in (".", "..") or len(safe) > _FILENAME_MAX:
                 raise _api_error(

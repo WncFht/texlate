@@ -1,6 +1,6 @@
-"""tasks 聚合 repo：建行/查询/状态机迁移/启动恢复（2026-09-15-web-layer.md §3.3-§3.4）。
+"""``tasks`` 表仓储：任务建行、查询、状态机迁移与启动恢复。
 
-所有方法经 ``self.conn`` 走门面共享连接——单写者纪律由 Store 持有。
+所有方法经 ``self.conn`` 复用 ``Store`` 管理的共享 SQLite 连接。
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 #: 同集**且同序**。查询侧渲染字面量 IN 列表（``_sql_str_list``）而非
 #: 绑定参数：SQLite 只对字面量逐项全同的 IN 列表认部分索引蕴涵——
 #: 同集异序或 ``IN (?,?,…)`` 参数化都丢 ``uq_tasks_cachekey_active``
-#: 资格回退 ``idx_tasks_cachekey``（实证）。序按已部署 DDL 钉死：
+#: 复用查询索引列顺序（与 ``DDL`` 保持一致，避免回退扫描）：
 #: ``IF NOT EXISTS`` 不重建老库索引，序漂移 = 存量库永久丢索引。
 _CACHE_KEY_HELD_STATUSES = (
     "queued",
@@ -52,7 +52,7 @@ assert frozenset(_CACHE_KEY_HELD_STATUSES) == ACTIVE_STATUSES | {  # noqa: S101 
     "interrupted"
 }
 #: 序契约压实：渲染字面量须为已部署 DDL 谓词的逐字子串——同集异序
-#: 上面集合 assert 验不出，这里直接对 DDL 文本钉死。
+#: 对 ``DDL`` 文本直接做列序一致性断言。
 assert f"({_sql_str_list(_CACHE_KEY_HELD_STATUSES)})" in DDL  # noqa: S101 -- 序漂移即丢 uq_tasks_cachekey_active 部分索引资格，载入即炸响
 
 #: 终态 IN 列表/绑定参数渲染件——terminal_task_ids/retention_candidates/
@@ -65,7 +65,7 @@ _MOCK_RUN_EXCLUDE = " AND is_mock = 0"
 
 
 class TaskRepo(_Repo):
-    """tasks 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
+    """``tasks`` 表仓储，负责任务增删改查、状态迁移与复用匹配。"""
 
     def create_task(  # noqa: PLR0913 -- 列即参数面，构造任务行的全字段
         self,
@@ -196,7 +196,7 @@ class TaskRepo(_Repo):
         return dict(row) if row else None
 
     def find_needs_auth_by_cache_key(self, cache_key: str) -> dict[str, Any] | None:
-        """同 cache_key 的 ``needs_auth`` 终态行——缺 key 建行闸的撞键查。
+        """查找同 ``cache_key`` 的 ``needs_auth`` 终态任务，供缺 key 重交复用。
 
         ``needs_auth`` 不在 ``uq_tasks_cachekey_active`` 谓词内（不占唯一
         槽），同键重复提交不产生 IntegrityError——建行侧必须显式查本函数
@@ -285,7 +285,7 @@ class TaskRepo(_Repo):
     def delete_task(self, task_id: str) -> bool:
         """删任务行——FK ``ON DELETE CASCADE`` 带走 chunks/files/events/usage。
 
-        无条件臂即 ``delete_task_guard`` 空 blocked 特例——单 DELETE 路径
+        当 ``blocked`` 为空时等价于无条件删除，保持单一 DELETE 实现路径。
         不另滚 SQL。返回是否有行被删（API 层 ``_get_task`` 已做存在性
         检查，这里只是幂等回执）。任务工作目录 ``tasks/{id}/`` 清理由
         调用方负责。

@@ -67,8 +67,7 @@ def _share_parts_checked(
 
     ``arxiv_id`` 必须裸 id（版本只走 ``version`` 键，嵌 ``vN`` 后缀即
     400）；``target_lang`` ∈ TARGET_LANGS；``model`` 过 ``validate_model``；
-    ``version`` 只收 ``vN`` 钉版形或空串（``_norm_version`` 可能的
-    非数字形在此闸死，``int()`` 不会炸）。全数违例 → ``share_invalid``。
+    ``version`` 仅接受 ``vN`` 形式或空串（非数字形式在此直接拒绝）。所有违例返回 ``share_invalid``。
     """
     base, embedded = normalize_arxiv_id(parts["arxiv_id"])
     if embedded is not None or not valid_id(base):
@@ -95,8 +94,7 @@ def _share_parts_checked(
 def _mirror_share_zip(deps: AppDeps, task_id: str, bundle: Path) -> tuple[int, str]:
     """发布包流式拷进 ``tasks/{id}/share.zip`` → ``(bytes, sha256)``。
 
-    ``file_get`` 只服 ``tasks/{id}/`` 相对路径（confine 闸）——share_dir
-    的包对 files manifest 不可达，拷一份任务目录内镜像上产物面。
+    ``file_get`` 仅允许访问 ``tasks/{id}/`` 内的相对路径——因此复制一份镜像至任务目录。
     重 I/O——调用方 ``to_thread`` 卸载。
     """
     dst = deps.task_dir(task_id) / "share.zip"
@@ -164,9 +162,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 parts = mf.key_parts
                 base, ver_s, model, lang, ver = _share_parts_checked(parts)
                 options = _form_options(form)
-                # 审计载荷强制覆盖——调用方 options 不得伪造 share 来源字段。
-                # 注入在 64KB 闸之后发生（manifest 字段已经
-                # ``_manifest_field_max`` 收敛），注入后重跑尺寸闸兜底。
+                # 审计载荷强制覆盖——调用方 options 不得伪造 share 来源字段；
+                # 注入后再次校验序列化大小上限。
                 options["share"] = {
                     "share_key": mf.share_key,
                     "contributor": mf.contributor,

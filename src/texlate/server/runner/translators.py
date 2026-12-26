@@ -1,4 +1,4 @@
-"""Channel-aware translator resolution, usage metering, and client pool lifecycle."""
+"""面向渠道路由的翻译器解析、用量计量与客户端连接池生命周期管理。"""
 
 from __future__ import annotations
 
@@ -47,10 +47,9 @@ FALLBACK_ARM_MAX: Final = 4
 
 
 def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
-    """Create usage accumulator dict + ``ChatClient.usage_sink`` callback.
+    """创建用量累计字典及对应的 ``ChatClient.usage_sink`` 回调。
 
-    ``UsageRecord`` is a ``TypedDict`` (runtime ``dict``), so fields are indexed
-    directly by key.
+    ``UsageRecord`` 是 ``TypedDict``（运行时为 ``dict``），按键名直接累加字段。
     """
     meter: dict[str, Any] = {
         "calls": 0,
@@ -71,7 +70,7 @@ def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
 
 
 def merge_usage_meters(dst: dict[str, Any], src: Mapping[str, Any] | None) -> None:
-    """Accumulate ``src`` usage meter totals into ``dst`` in place."""
+    """将 ``src`` 中的用量计数就地累加到 ``dst``。"""
     if not src:
         return
     dst["calls"] += int(src.get("calls", 0) or 0)
@@ -82,7 +81,7 @@ def merge_usage_meters(dst: dict[str, Any], src: Mapping[str, Any] | None) -> No
 
 
 def translator_clients(tr: object) -> list[ChatClient]:
-    """Collect underlying ``ChatClient`` instances from a translator/wrapper."""
+    """收集翻译器或其包装对象下持有的全部 ``ChatClient`` 实例。"""
     raw = getattr(tr, "clients", None)
     if raw is not None:
         return [c for c in raw if isinstance(c, ChatClient)]
@@ -91,14 +90,14 @@ def translator_clients(tr: object) -> list[ChatClient]:
 
 
 async def aclose_clients(clients: Iterable[ChatClient]) -> None:
-    """Close all ``ChatClient`` httpx pools safely."""
+    """安全关闭全部 ``ChatClient`` 的 HTTP 连接池。"""
     for c in clients:
         with contextlib.suppress(Exception):
             await c.aclose()
 
 
 async def aclose_translator(tr: object | None) -> None:
-    """Close both translator ``aclose()`` hook and any exposed ``ChatClient`` pools."""
+    """关闭翻译器自身的 ``aclose()`` 钩子及暴露的全部 ``ChatClient`` 连接池。"""
     if tr is None:
         return
     clients = translator_clients(tr)
@@ -124,7 +123,7 @@ def _arm_could_help(frm: object, to: object, e: ChatError) -> bool:
 
 
 class FallbackTranslator:
-    """Multi-arm failover translator (primary -> retry_model -> channel arms)."""
+    """多路故障切换翻译器（主模型 → ``retry_model`` → 候选渠道回退路径）。"""
 
     def __init__(
         self,
@@ -136,7 +135,7 @@ class FallbackTranslator:
         on_error: Callable[[GatewayTranslator, ChatError], object] | None = None,
         on_served: Callable[[GatewayTranslator], None] | None = None,
     ) -> None:
-        """Configure primary and ordered fallback translator arms."""
+        """配置主翻译路径与按优先级排列的回退路径列表。"""
         self._primary = primary
         self._fallbacks = list(fallbacks)
         self._on_switch = on_switch
@@ -147,7 +146,7 @@ class FallbackTranslator:
 
     @property
     def clients(self) -> list[object]:
-        """Return unique underlying clients across primary and fallback arms."""
+        """返回主路径与回退路径中去重后的底层客户端列表。"""
         out: list[object] = []
         for tr in (self._primary, *self._fallbacks):
             c = getattr(tr, "client", None)
@@ -164,7 +163,7 @@ class FallbackTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
     ) -> str:
-        """Attempt primary then fallback arms on retryable/cross-channel errors."""
+        """依次尝试主路径与回退路径，在可重试或跨渠道错误时自动切换。"""
         arms = [self._primary, *self._fallbacks]
         for idx, tr in enumerate(arms):
             try:
@@ -195,7 +194,7 @@ class FallbackTranslator:
 
 
 class PerCallTranslator:
-    """Loop-scoped ``ChatClient`` pool translator (for ``LlmFixer`` and native async doc runs)."""
+    """按事件循环隔离 ``ChatClient`` 连接池的翻译器（供 ``LlmFixer`` 与文档异步翻译使用）。"""
 
     def __init__(  # noqa: PLR0913
         self,
@@ -212,7 +211,7 @@ class PerCallTranslator:
         auto_glossary_fn: Callable[[list[str]], Awaitable[dict[str, str]]]
         | None = None,
     ) -> None:
-        """Configure loop-scoped client pool translator."""
+        """配置事件循环级连接池翻译器参数。"""
         self._base_url = base_url
         self._api_key = api_key
         self._model = model
@@ -230,7 +229,7 @@ class PerCallTranslator:
 
     @property
     def clients(self) -> list[ChatClient]:
-        """Return currently open loop-scoped ``ChatClient`` instances."""
+        """返回当前存活的事件循环级 ``ChatClient`` 列表。"""
         return self._pool.live()
 
     def _make_client(self) -> ChatClient:
@@ -242,7 +241,7 @@ class PerCallTranslator:
         )
 
     async def aclose(self) -> None:
-        """Close the client bound to the active event loop."""
+        """关闭绑定到当前事件循环的客户端。"""
         await self._pool.aclose_current()
 
     async def translate(
@@ -254,7 +253,7 @@ class PerCallTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
     ) -> str:
-        """Translate via loop-scoped client with optional ``retry_model`` fallback."""
+        """通过事件循环级客户端执行翻译，可重试失败时回退至 ``retry_model``。"""
         client = self._pool.get()
         primary = GatewayTranslator(
             client,
@@ -421,7 +420,7 @@ def ephemeral_auto_glossary_fn(
     model: str,
     reasoning_effort: str = "",
 ) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
-    """Build lazy ephemeral-client ``auto_glossary_fn`` for ``PerCallTranslator``."""
+    """为 ``PerCallTranslator`` 构造按需创建临时客户端的自动术语抽取回调。"""
     if not opt_switch(options, "auto_glossary", lambda: False):
         return None
     base_url = run_ctx.secrets.base_url
@@ -463,7 +462,7 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
     on_warning: Callable[[str, str], None] | None = None,
     on_served: Callable[[str], None] | None = None,
 ) -> Translator:
-    """Resolve ``Translator``: injected factory -> mock env -> channel gateway -> AuthError."""
+    """按优先级解析翻译器：注入工厂 → 模拟环境 → 渠道网关 → 缺 key 抛 ``AuthError``。"""
     if translator_factory is not None:
         return translator_factory(run_ctx)
     force = translator_mode()
@@ -588,7 +587,7 @@ def load_task_glossary(
     *,
     on_warning: Callable[[str, str], None] | None = None,
 ) -> Glossary | None:
-    """Load task glossary via unified ``pipeline.config.load_glossary``."""
+    """通过统一的 ``pipeline.config.load_glossary`` 加载任务术语表。"""
     gpath = str(cfg.get("glossary") or options.get("glossary") or "")
     gdir = str(cfg.get("glossary_dir") or "")
     raw_cats = options.get("arxiv_categories")
@@ -613,7 +612,7 @@ def make_auto_glossary_fn(
     memo: dict[str, Any],
     reasoning_effort: str = "",
 ) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
-    """Wire ``auto_glossary`` when enabled in options and a ``ChatClient`` exists."""
+    """当选项启用 ``auto_glossary`` 且存在可用 ``ChatClient`` 时装配自动术语抽取回调。"""
     if not opt_switch(options, "auto_glossary", lambda: False) or not clients:
         return None
     return auto_glossary_fn(

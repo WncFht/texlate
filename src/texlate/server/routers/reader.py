@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 
 def _confined_file(task_root: Path, rec: dict[str, Any] | None) -> Path | None:
-    """Resolve registered file path confined inside ``task_root``."""
+    """解析已登记文件路径，并确保其落在 ``task_root`` 目录内。"""
     if rec is None:
         return None
     rel = str(rec.get("path") or "")
@@ -50,7 +50,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         response_model_exclude_none=True,
     )
     async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901
-        """``{documents, alignment, seqpos, reading, view}``."""
+        """返回阅读器元数据 ``{documents, alignment, seqpos, reading, view}``。"""
         row = deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)

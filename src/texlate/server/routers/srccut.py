@@ -1,12 +1,12 @@
-"""srccut 路由：copy-latex 选区 → LaTeX 源切片端点。
+"""LaTeX 源码复制路由：将选区 ``seqs`` 切片为原始 ``.tex`` 片段。
 
-``POST /api/task/{task_id}/latex``（copy-latex 实现文档 §后端改动）：
-seqs + 可选 head/tail anchor → ``{latex,chunks,files,mode_used,approx?,
-truncated?}``。纯逻辑全在 ``texlate.server.srccut``——本叶只持租户闸/
-kind 闸/body 闸与文件 IO 卸载（``asyncio.to_thread``）。
+``POST /api/task/{task_id}/latex``：接收 ``seqs`` 及可选首尾锚点，返回
+``{latex, chunks, files, mode_used, approx?, truncated?}``。
+核心切片逻辑位于 :mod:`texlate.server.srccut`，本模块负责租户校验、任务类型校验、
+请求体绑定与通过 ``asyncio.to_thread`` 卸载文件 I/O。
 
-只读端点：chunks 行与 base/ 树在终态后冻结（单块重译不改 span/src_text），
-无写无锁；在飞任务（translating 中）chunks 已建同样可服务。
+只读接口：终态任务的分块行与 ``base/`` 源码树不可变，翻译进行中的任务在分块落库后
+亦可直接调用。
 """
 
 from __future__ import annotations

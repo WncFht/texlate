@@ -227,13 +227,9 @@ def slim_task_dir(
     （如 done/partial 的 ``zh``/``base``——单块重译与 share 打包的
     glossary 指纹都读活树），其内文件不走白名单逐件判。
 
-    lexically 非法的 keep 项（绝对路径/含 ``..``）不生效——与
-    ``file_get`` 的 resolve+is_relative_to 闸同口径，本就不可服务。
-    symlink 特殊件一律 unlink（不跟随目标、不计字节）；空目录自底
-    向上摘除，根目录本身保留。
-
-    竞删/缺席按 OSError 吞——清扫面撞上并发 rmtree 不炸；在飞任务的
-    排除是调用方职责（runner ``inflight_task_ids``）。
+    lexically 非法的 keep 项（绝对路径或含 ``..``）不生效，与 ``file_get`` 的路径限制一致。
+    符号链接一律删除（不跟随目标、不计字节）；空目录自底向上清理，根目录保留。
+    并发删除或缺失按 OSError 忽略；活跃任务的排除由调用方（``runner.inflight_task_ids``）负责。
     """
     if task_root.is_symlink() or not task_root.is_dir():
         return 0
@@ -277,13 +273,7 @@ def new_task_id() -> str:
 
 
 def valid_task_id(task_id: str) -> bool:
-    """task_id 形态校验（路径参数白名单，绝不进 SQL 拼接）。
-
-    严档=「本库自产 id」形制闸（``t_``+16hex，``new_task_id`` 唯一产口）。
-    ``cli/thin._THIN_TASK_ID_RX`` 的宽档白名单是刻意分层非漂移——cli
-    不引 server 层，且瘦客户端校验的是对端回收值的注入安全而非本库
-    形制（测试桩 ``t_thin*`` 非 hex 合法）。两侧勿互抄口径。
-    """
+    """校验服务端任务 ID 格式（``t_`` + 16 位十六进制，仅匹配 ``new_task_id`` 产出）。"""
     if len(task_id) != _TASK_ID_LEN or not task_id.startswith(_TASK_ID_PREFIX):
         return False
     try:
@@ -309,13 +299,13 @@ class TransitionError(StoreError):
 
 
 class _Repo:
-    """聚合 repo 基类：存门面回指 + 惰性共享连接（单写者纪律由 Store 持有）。"""
+    """存储子仓储基类：持有对 ``Store`` 的引用并复用其共享 SQLite 连接。"""
 
     def __init__(self, store: Store) -> None:
-        """回指门面（conn 惰性经 ``store.conn`` 取，断言即未 open 契约）。"""
+        """保存所属 ``Store`` 引用（连接在 ``open()`` 后通过 ``store.conn`` 访问）。"""
         self._s = store
 
     @property
     def conn(self) -> sqlite3.Connection:
-        """门面共享连接——repo 不持有独立连接（单写者纪律由 Store 持有）。"""
+        """返回 ``Store`` 管理的共享连接（单写者约束由 ``Store`` 统一维护）。"""
         return self._s.conn

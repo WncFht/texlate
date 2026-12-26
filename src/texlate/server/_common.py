@@ -90,10 +90,9 @@ _DOI_RX = re.compile(r"^10\.\d{4,9}/\S+$", re.IGNORECASE)
 
 
 def norm_doi(raw: object) -> str | None:
-    """DOI 归一：剥前缀 + 百分号解码（bbl 编码实证坑）+ ``?#`` 截断 + lowercase。
+    """归一化 DOI：去除前缀、百分号解码、截断查询/锚点并转小写。
 
-    非法形拒收归 ``None``；非 ``str`` 输入同归 ``None``（kept payload/
-    抽取面宽容闸——refs 请求面经 ``isinstance`` 闸后恒 ``str``）。
+    非法形态或非 ``str`` 输入统一返回 ``None``。
     """
     if not isinstance(raw, str):
         return None
@@ -103,7 +102,7 @@ def norm_doi(raw: object) -> str | None:
 
 
 def task_file_path(deps: AppDeps, task_id: str, kind: str) -> Path | None:
-    """Resolve registered ``files`` record for ``(task_id, kind)`` confined inside ``task_dir``."""
+    """解析 ``files`` 表中登记的 ``(task_id, kind)`` 路径，并限制在任务目录内。"""
     rec = deps.store.files.file_record(task_id, kind)
     if rec is None:
         return None

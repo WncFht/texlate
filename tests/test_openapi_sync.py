@@ -303,7 +303,9 @@ def test_src_html_served_with_text_html_and_csp_sandbox(tmp_path: Path) -> None:
                 model="gpt-4o-mini",
                 arxiv_id="2401.00002",
             )
-            store.files.put_file(tid, "src_html", "src.html", size=28, sha256="deadbeef")
+            store.files.put_file(
+                tid, "src_html", "src.html", size=28, sha256="deadbeef"
+            )
 
         client.portal.call(_seed)
 

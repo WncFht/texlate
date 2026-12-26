@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class FileRepo(_Repo):
-    """files 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
+    """``files`` 表仓储，负责产物登记、查询与租户空间统计。"""
 
     def put_file(  # noqa: PLR0913 -- 登记面 + rev 字段
         self,

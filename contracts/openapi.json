@@ -4357,7 +4357,7 @@
     },
     "/api/task/{task_id}/reader": {
       "get": {
-        "description": "``{documents, alignment, seqpos, reading, view}``.",
+        "description": "返回阅读器元数据 ``{documents, alignment, seqpos, reading, view}``。",
         "operationId": "reader_get_api_task__task_id__reader_get",
         "parameters": [
           {
@@ -4771,7 +4771,7 @@
     },
     "/api/tasks/slim": {
       "post": {
-        "description": "批量瘦身：终态任务 ``tasks/{id}/`` 清未登记字节，产物/记录全留。\n\n白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial\n追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析\nbase/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。\nrmtree 级重 I/O 逐任务卸出 loop；retry 竞窗靠 runner 在飞集 +\n逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，下拍再瘦）。\n\n``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。",
+        "description": "批量瘦身：终态任务 ``tasks/{id}/`` 清未登记字节，产物/记录全留。\n\n白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial\n追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析\nbase/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。\n# 将耗时的 rmtree 卸载到工作线程；并发保护依赖执行器活跃集合与存储层守卫。\n逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，下拍再瘦）。\n\n``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。",
         "operationId": "tasks_slim_api_tasks_slim_post",
         "responses": {
           "200": {

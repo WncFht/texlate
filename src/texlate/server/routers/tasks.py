@@ -66,7 +66,7 @@ _RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
 
 
 async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
-    """Wipe parsed chunks, ``base/``, ``builds/``, and derived file records on main/mock retry."""
+    """切换主文件或模拟重试时清理分块、``base/``、``builds/`` 及派生文件记录。"""
     deps.store.chunks.delete_chunks(task_id)
     task_root = deps.task_dir(task_id)
     recs = [
@@ -384,8 +384,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             opts["no_seg_cache"] = 1
         if payload.main:
             opts["main"] = payload.main
-        # 合并结果重跑帽闸——_clean_task_options 只闸 body 增量，存量 + 增量
-        # 可越 _OPTIONS_JSON_CAP（与 share 导入臂 post-merge 重闸同口径）。
+        # 合并结果再次校验总大小上限，防止存量与增量合并后超出 _OPTIONS_JSON_CAP。
         # 必须先于 transition——超帽 400 拒在抢 queued 前，任务行不动
         options_json = _options_json_checked(opts)
         main_req = str(opts.get("main") or "")
@@ -506,7 +505,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial
         追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析
         base/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。
-        rmtree 级重 I/O 逐任务卸出 loop；retry 竞窗靠 runner 在飞集 +
+        # 将耗时的 rmtree 卸载到工作线程；并发保护依赖执行器活跃集合与存储层守卫。
         逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，下拍再瘦）。
 
         ``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。

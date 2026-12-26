@@ -105,7 +105,7 @@ def _check_2xx(resp: httpx.Response, what: str) -> None:
 
 
 def _ax_json[T](resp: httpx.Response, what: str, expect: type[T]) -> T:
-    """上游 ``.json()`` + 顶层形状闸：坏 JSON/非 ``expect`` 型 → 502 ``discover_upstream``。
+    """解析上游 ``.json()`` 并校验顶层类型：非法 JSON 或非 ``expect`` 类型返回 502 ``discover_upstream``。
 
     裸 ``resp.json()`` 的 ``JSONDecodeError``、以及下游 ``.get``/下标撞上
     非标量形状的 ``AttributeError``/``TypeError`` 都会漏成无码 500——

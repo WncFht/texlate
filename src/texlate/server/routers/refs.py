@@ -5,7 +5,7 @@
 UX 调研 §0/§4）：浏览器绝不按 hover 直连 S2/OpenAlex——免 key 池 429
 是常态，必须服务端代理 + TTL + 负缓存。主路上游 S2 ``/paper/batch``
 （``ARXIV:``/``DOI:`` 前缀一批同解两类 id，≤500/批）；S2 漏网的 DOI
-条目走 Crossref ``/works/{doi}`` 补（公共池 5rps，并发闸 4）。
+条目通过 Crossref ``/works/{doi}`` 补齐（公共池限速 5rps，并发上限 4）。
 
 机会型面：任一上游失败 ``degraded=true`` 仍 200 尽力返回——绝不 502
 打错误面（卡字段缺位前端静默隐藏）。缓存 ``_TtlCache``（单源
@@ -232,7 +232,7 @@ async def _s2_resolve(
     todo: list[tuple[str, str, str | None]],
     meta: dict[str, dict[str, Any]],
 ) -> tuple[list[tuple[str, str]], bool]:
-    """S2 批量臂：解 todo → meta（写缓存）；返 DOI 漏网表 + degraded。"""
+    """Semantic Scholar 批量查询：解析 todo 并写入缓存，返回未命中的 DOI 列表与降级标志。"""
     s2_miss_doi: list[tuple[str, str]] = []
     degraded = False
     for i in range(0, len(todo), _S2_BATCH_MAX):
@@ -267,7 +267,7 @@ async def _cr_fallback(
     s2_miss_doi: list[tuple[str, str]],
     meta: dict[str, dict[str, Any]],
 ) -> bool:
-    """Crossref DOI 兜底臂：S2 漏网的 DOI 条目逐条补（并发闸 4，上限 24）。"""
+    """Crossref DOI 兜底查询：对 S2 未命中的 DOI 逐条补齐（并发上限 4，单批上限 24）。"""
     if not s2_miss_doi:
         return False
     sem = asyncio.Semaphore(_CR_CONCURRENCY)
@@ -344,7 +344,7 @@ def _kept_delete(
 
 
 def _qint(request: Request, name: str) -> int:
-    """Query flag → int；非数字 → 400（与 JSON 端点同闸不静默吞）。"""
+    """解析布尔查询参数为 0/1，非数字值返回 400。"""
     raw = request.query_params.get(name) or "0"
     try:
         return int(raw)
@@ -353,7 +353,7 @@ def _qint(request: Request, name: str) -> int:
 
 
 async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
-    """``.bib`` 导出体：key 集裁定 → 物料/远端臂 → build_bib → Response。"""
+    """导出 ``.bib``：确定引用键集合 → 本地/远端解析 → 构造 BibTeX 响应。"""
     deps.get_task(request, task_id)
     keys = request.query_params.get("keys") or ""
     all_flag = _qint(request, "all")

@@ -1,14 +1,8 @@
-"""日志脱敏簇 —— server 侧装配点（2026-09-15-web-layer.md §4.2）。
+"""日志脱敏装配模块（server 侧统一挂载入口）。
 
-四层不落日志防线的两道：异常边界 ``scrub()`` 先过（已知 secret 形态 +
-显式 key 值），logger/handler 挂 :class:`RedactFilter` 同款正则
-scrub——防三方库把请求体打进 traceback。
-
-正则表/``scrub``/``RedactFilter`` 类体已下沉 :mod:`texlate.logsetup`
-（CLI 与 server 共用同一脱敏层——core 侧 ``configure_logging`` 装的
-handler 挂的是同一个类对象，本叶 ``install_log_scrub`` 的卸旧判型对
-其天然生效）；本叶只保留 server 专属的 ``install_log_scrub`` 装配与
-re-export 名字面（``_KEY_PATTERNS``/``scrub``/``RedactFilter`` 原样）。
+核心脱敏正则、``scrub`` 与 :class:`RedactFilter` 定义在 :mod:`texlate.core.logging`
+（CLI 与服务端共用同一脱敏实现）；本模块提供 ``install_log_scrub`` 将脱敏过滤器
+挂载到 root logger 及 uvicorn 相关 logger，并重新导出常用符号供服务端内部调用。
 """
 
 from __future__ import annotations

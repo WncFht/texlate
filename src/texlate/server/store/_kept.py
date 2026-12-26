@@ -2,8 +2,8 @@
 
 payload 列存自含 JSON 文本（``{label,text,arxivId,doi,meta}``——dom 路
 ``bib.bibN`` 序数 key 随版本漂移时导出仍可用快照合成）；表无 tenant
-列——隔离由 ``task_id`` 经 ``deps.get_task`` 租户闸传导，任务删行
-``ON DELETE CASCADE`` 殉葬。
+列——隔离由 ``task_id`` 经 ``deps.get_task`` 租户校验传导，任务删行
+``ON DELETE CASCADE`` 级联清理。
 """
 
 from __future__ import annotations
@@ -14,12 +14,12 @@ from typing import Any
 
 from texlate.server.store._common import StoreError, _Repo
 
-#: payload 序列化后字节上限（与 DDL CHECK 同值——API 层先闸，此处兜底）
+#: payload 序列化后字节上限（与 DDL CHECK 一致，API 层先校验，存储层兜底）。
 KEPT_PAYLOAD_MAX = 65536
 
 
 class KeptRepo(_Repo):
-    """kept_refs 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
+    """``kept_refs`` 表仓储，负责论文级收藏文献的读写。"""
 
     def kept_list(self, task_id: str) -> dict[str, dict[str, Any]]:
         """任务 kept 全集 ``{ref_key: payload}``——坏 JSON 行跳过不炸整表。"""

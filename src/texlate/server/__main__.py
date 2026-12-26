@@ -22,7 +22,7 @@ _PORT_MAX = 65535
 
 
 def _port(s: str) -> int:
-    """``--port`` 值闸：越界/非数字在 argparse 层拒（exit 2）。"""
+    """校验 ``--port`` 合法范围，越界或非数字在 argparse 层直接报错退出。"""
     try:
         p = int(s)
     except ValueError:

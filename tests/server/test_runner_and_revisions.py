@@ -197,7 +197,9 @@ class TestRunnerEndToEndRevisions:
             c.portal.call(partial(c.app.state.runner.enqueue_retranslate, tid, 0))
             deadline = time.monotonic() + 15.0
             while time.monotonic() < deadline:
-                evs = c.portal.call(partial(c.app.state.store.events.events_since, tid, 0))
+                evs = c.portal.call(
+                    partial(c.app.state.store.events.events_since, tid, 0)
+                )
                 if any(
                     e["type"] == "log"
                     and ("未出 pdf" in str(e["data"]) or "重译编译" in str(e["data"]))
@@ -251,7 +253,9 @@ class TestRunnerEndToEndRevisions:
             def _wait_chunk_ev(after_idx: int) -> dict:
                 deadline = time.monotonic() + 15.0
                 while time.monotonic() < deadline:
-                    evs = c.portal.call(partial(store.events.events_since, tid, 0))[after_idx:]
+                    evs = c.portal.call(partial(store.events.events_since, tid, 0))[
+                        after_idx:
+                    ]
                     hit = next((e for e in evs if e["type"] == "chunk"), None)
                     if hit is not None:
                         return hit

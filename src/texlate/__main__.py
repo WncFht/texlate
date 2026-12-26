@@ -9,7 +9,7 @@ from __future__ import annotations
 
 
 def main() -> None:
-    """转交 ``texlate.cli:app``（懒门面首访装齐命令叶）。"""
+    """调用 ``texlate.cli:app`` 命令行入口。"""
     from texlate.cli import app  # noqa: PLC0415 -- 延迟导入保模块加载轻量
 
     app()

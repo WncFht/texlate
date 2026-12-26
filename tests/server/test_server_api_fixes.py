@@ -195,7 +195,9 @@ class TestRetryOrdering:
         """抢到 queued 后清理/写 options 折了 → 转 fault 不留半成品。"""
         tid = mk_api_task(client, ARXIV)
         client.portal.call(
-            partial(client.app.state.store.tasks.update_fields, tid, main_tex="main.tex")
+            partial(
+                client.app.state.store.tasks.update_fields, tid, main_tex="main.tex"
+            )
         )
         force_status(client, tid, "fault")
 

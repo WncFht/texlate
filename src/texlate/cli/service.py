@@ -131,11 +131,11 @@ def _pid_alive_nt(pid: int) -> bool:
 
 
 def _pid_cmdline(pid: int) -> str:
-    """Pid 命令行（进程身份核验）；取不到 → ``""``。
+    """获取指定 PID 的命令行用于进程身份核验；获取失败返回空串。
 
-    stop 的防撞号闸：``service.lock`` meta pid 死后被复用，kill 前须确认
-    对象真是 texlate 系进程。posix 走 ``ps``；nt 走 powershell CIM 查询
-    （``Get-CimInstance Win32_Process``——``wmic`` 已被微软弃用）。
+    停止服务前校验进程身份，防止 ``service.lock`` 中的 PID 被复用后误杀其他进程。
+    POSIX 使用 ``ps``；Windows 使用 PowerShell CIM 查询
+    （``Get-CimInstance Win32_Process``）。
     """
     argv = (
         [

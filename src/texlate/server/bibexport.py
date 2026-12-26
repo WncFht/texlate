@@ -1,22 +1,17 @@
-"""refs.bib 导出组装（M4）：Lane A .bib verbatim + Lane B 远端 bibtex + Lane C 合成兜底。
+"""``refs.bib`` 导出组装：Lane A 原始 ``.bib``、Lane B 远端解析、Lane C 元数据合成。
 
-三臂顺序（docs/spec/reader.md「引用内容、收藏与翻译」）：
+三级解析顺序（参见 ``docs/spec/reader.md``）：
 
-- **Lane A**：key 命中 src.tar/upload blob 内 ``*.bib`` → 原 entry verbatim
-  直出 + 被引 ``@STRING`` defs 闭包置顶（33 条实证依赖宏，不带 defs 导出
-  即断链）；hyperref 把 ``cite.*`` dest 小写化——大小写折叠键表兜底。
-- **Lane B**：无 verbatim 但有 arxiv/doi 线索 → 远端 crosscite
-  （``Accept: application/x-bibtex``）：DOI → ``doi.org/<unquoted>``，
-  arXiv → ``doi.org/10.48550/arXiv.<id>``（DataCite）；无 id 有文本 →
-  Crossref ``query.bibliographic`` 末臂，``title-overlap>=0.5`` 门控
-  （不门控=毒导出，实测 5/12 通过率）。回包 bibtex key 改写成文档 key。
-  **S2 永不进链**（429 常态实证）。并发闸 4、单请求 15s（client 持有）、
-  总 deadline ~20s。
-- **Lane C**：kept payload RefMeta 快照 → ``@misc`` 字段合成；meta 空 →
-  ``note={text}``；text 也空 → ``@misc{key}`` 壳。
+- **Lane A**：key 命中源码包内 ``*.bib`` 时直接输出原条目，并置顶其引用的
+  ``@STRING`` 定义闭包；对 hyperref 小写化的键名提供大小写折叠兜底。
+- **Lane B**：无原始条目但存在 arXiv/DOI 线索时，经 crosscite 获取 BibTeX；
+  无 ID 仅有文本时走 Crossref ``query.bibliographic`` 兜底分支并要求
+  ``title-overlap >= 0.5`` 门控。远端解析限制并发 4、单请求 15s、总超时 ~20s。
+- **Lane C**：根据已收藏的 RefMeta 快照合成 ``@misc``；无元数据时退化为
+  ``note={text}`` 或最小 ``@misc{key}`` 占位。
 
-远端臂失败/超时/低重叠一律自动降级 Lane C——绝不 502；降级 key 由
-``build_bib`` 回报给端点写 ``X-Refs-Degraded`` 头与文件头注释。
+远端分支失败、超时或重叠度不足时自动降级至 Lane C，绝不返回 502；
+降级 key 由 ``build_bib`` 返回，供端点写入 ``X-Refs-Degraded`` 头与文件注释。
 """
 
 from __future__ import annotations
@@ -43,10 +38,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 远端臂总 deadline（实测 p50 2.2s / max 20.3s——总闸 + 并发 + 兜底是硬需求）
+#: 远端解析总超时上限（秒）与并发上限。
 REMOTE_DEADLINE_S = 20.0
 REMOTE_CONCURRENCY = 4
-#: Crossref bibliographic 末臂的 title token 重叠门（实测拐点，钉死防毒）
+#: Crossref bibliographic 兜底分支的标题词重叠门控阈值（防止误匹配）。
 CROSSREF_MIN_OVERLAP = 0.5
 _CROSSREF_API = "https://api.crossref.org/works"
 _BIBTEX_ACCEPT = {"Accept": "application/x-bibtex"}
@@ -292,22 +287,22 @@ def plan_items(
     return items
 
 
-# ------------------------------------------------------------ Lane B 远端臂
+# ------------------------------------------------------------ Lane B 远端解析
 
 
 def rewrite_key(bib: str, key: str) -> str:
-    """远端 bibtex 的首个 ``{key,`` 换成文档自己的 bibkey。"""
+    """将远端 BibTeX 的首个条目键改写为文档内部的引用键。"""
     return re.sub(r"(@[A-Za-z]+\s*[({])\s*[^,\s]+", r"\1" + key, bib, count=1)
 
 
 def bibtex_title(bib: str) -> str:
-    """回包 bibtex 的 title 字段值（门控比较用）。"""
+    """提取 BibTeX 中的 ``title`` 字段值供重叠度门控比较。"""
     m = re.search(r'title\s*=\s*[{"](.+?)[}"]\s*,', bib, re.DOTALL | re.IGNORECASE)
     return re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
 
 
 def token_overlap(a: str, b: str) -> float:
-    """Token 集交叠 ``|∩|/min(|a|，|b|)``——Crossref 末臂质检门。"""
+    """计算标题词集合重叠率 ``|A∩B|/min(|A|, |B|)``，用于 Crossref 结果门控。"""
     ta = set(re.findall(r"[a-z]{3,}", a.lower()))
     tb = set(re.findall(r"[a-z]{3,}", b.lower()))
     return len(ta & tb) / max(1, min(len(ta), len(tb)))
@@ -365,11 +360,7 @@ async def _crossref_top_doi(client: httpx.AsyncClient, text: str) -> str | None:
 
 
 async def _crossref_bib(client: httpx.AsyncClient, text: str, key: str) -> str | None:
-    """Crossref 末臂：检索命中 DOI → crosscite → overlap≥0.5 门控。
-
-    ``title_overlap`` 实测拐点 0.5（12 探 5 过）——不门控即毒导出，门控
-    拒收宁降级。
-    """
+    """Crossref 兜底分支：检索命中 DOI 后经 crosscite 拉取并校验标题重叠率。"""
     doi = await _crossref_top_doi(client, text)
     if doi is None:
         return None
@@ -382,7 +373,7 @@ async def _crossref_bib(client: httpx.AsyncClient, text: str, key: str) -> str |
 async def _resolve_one(
     client: httpx.AsyncClient, sem: asyncio.Semaphore, item: RefItem
 ) -> tuple[str, str | None]:
-    """单 key 远端链：DOI crosscite → arXiv DataCite → Crossref 末臂。"""
+    """单引用远端解析链：DOI crosscite → arXiv DataCite → Crossref 检索兜底。"""
     async with sem:
         try:
             if item.doi:
@@ -397,7 +388,7 @@ async def _resolve_one(
                 bib = await _crossref_bib(client, item.text, item.key)
                 if bib:
                     return item.key, bib
-        except Exception as e:  # noqa: BLE001 -- 单 key 炸不拖全批
+        except Exception as e:  # noqa: BLE001 -- 单条异常不影响整批导出
             log.debug("bibexport resolve %s failed: %s", item.key, e)
         return item.key, None
 
@@ -408,10 +399,9 @@ async def resolve_remote(
     *,
     deadline: float = REMOTE_DEADLINE_S,
 ) -> dict[str, str]:
-    """并发闸 4 + 总 deadline 批量远端解 → ``{key: bibtex}``。
+    """受并发上限 4 与总超时约束的批量远端解析，返回 ``{key: bibtex}``。
 
-    deadline 到点未完成项按失败计（外层 wait_for 撤 gather，子任务随
-    cancellation 收）——降级由 ``build_bib`` 统一兜底，本函数绝不抛。
+    超时未完成项按失败处理，由 ``build_bib`` 统一降级合成，本函数不向上抛出异常。
     """
     sem = asyncio.Semaphore(REMOTE_CONCURRENCY)
     tasks = [asyncio.ensure_future(_resolve_one(client, sem, it)) for it in items]

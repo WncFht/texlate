@@ -79,7 +79,7 @@ def _share_db(task_dir: Path, data_dir: Path | None) -> Path | None:
     if data_dir is not None:
         cands.insert(0, data_dir.expanduser() / "texlate.db")
     else:
-        # 已给 --data-dir 时 insert(0) 即同一路径——缺省臂才补默认数据根
+        # 已指定 --data-dir 时 insert(0) 即为同一路径，仅缺省分支补充默认数据根
         cands.append(_share_data_root(data_dir) / "texlate.db")
     for cand in cands:
         if _is_file(cand):
@@ -190,7 +190,7 @@ def _share_glossary_hash(
     glossary 路径（缺省 ``~/.texlate/glossary.yaml`` 若存在）+ 论文级
     ``base/glossary.local.yaml``。配置路径已死 → ShareError——宁缺不
     串桶，错标 ``""`` 会把自定义译文混进默认池。指纹口径（层序/复合/
-    读失败策略）单源在 ``share.glossary_content_hash``——本臂只保留
+    读失败策略）单源在 ``share.glossary_content_hash``——此处仅保留
     CLI 侧解析策略（``expanduser`` 直收绝对/相对路径、死径即拒）。
     """
     from texlate.xlat.glossary import (  # noqa: PLC0415 -- share 子命令局部依赖
@@ -228,7 +228,7 @@ def _share_final_move(bundle: Path, out: Path) -> Path:
 
 
 def _share_file_paths(db: Path, task_id: str, task_dir: Path) -> dict[str, Path]:
-    """Read registered ``zh-src.zip`` / ``zh.pdf`` / ``dual.json`` paths from ``files`` table."""
+    """从 ``files`` 表读取已登记的 ``zh-src.zip``、``zh.pdf`` 与 ``dual.json`` 路径。"""
     out: dict[str, Path] = {}
     root_r = task_dir.resolve()
     try:

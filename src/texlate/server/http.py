@@ -1,11 +1,7 @@
-"""HTTP 请求层：multipart 流式落盘、body 闸、同源/host 判定、统一错误面。
+"""HTTP 请求层：multipart 流式落盘、请求体上限守卫、同源/Host 校验与统一错误响应。
 
-``server/app.py`` 拆出的横切辅助件——不持 app 状态（Store/runner 经
-``routers/deps.py`` 的 ``AppDeps`` 注入），常量与纯函数供 ``create_app``
-中间件与 ``server/routers/`` 各域叶共用。
-
-注意：本模块经 ``texlate.server`` 包惰性装载延迟导入——
-包本体保持轻依赖，fastapi 件不在 import ``texlate.server`` 时进场。
+与应用状态解耦的纯辅助模块（Store/runner 由 ``routers/deps.py`` 的 ``AppDeps`` 注入），
+供 ``create_app`` 中间件与 ``server/routers/`` 各路由模块共用。
 """
 
 from __future__ import annotations
@@ -142,20 +138,15 @@ def _spool_part(src: BinaryIO, dst: Path, budget: int) -> int:
 _MULTIPART_OVERHEAD = 65536
 _FILENAME_MAX = 255  # POSIX NAME_MAX（字节）——净化名全 ASCII，len 即字节数
 
-#: JSON 端点 body 上限——``_read_body`` 消费面（translate/retry/reader PUT/
-#: settings PUT/settings test）。与 upload 的 ``UPLOAD_CAP`` 分开：JSON
-#: 端点无文件载荷，合法体远小于 4MB（options 本身再受 ``_OPTIONS_JSON_CAP``
-#: 64KB 约束），共享 80MB 闸只放大解析面内存账。
+#: JSON 写端点请求体大小上限（4MB），与 multipart 上传的 ``UPLOAD_CAP`` 独立。
 _JSON_BODY_CAP = 4 << 20
 
 
 def _cap_request_body(request: Request, cap: int, code: str, label: str) -> None:
-    """给 ``request`` 的 receive 通道装字节闸：累计体超 ``cap`` → 413。
+    """为 ``request`` 的 receive 通道附加流式字节上限，累计超 ``cap`` 返回 413。
 
-    ``stream()``/``body()``/``form()`` 全经 ``self._receive``——此处包一层
-    计数即覆盖一切体消费方，且保持流式语义（文件字段仍走 spool，不整读
-    进 RAM）。``Content-Length`` 缺席（chunked/HTTP2）时头部预检失效，
-    本闸是唯一兜底；无 ``body`` 键的消息（disconnect 等）计 0 透传。
+    在 ``Content-Length`` 缺席（chunked / HTTP2）时作为流式读体上限兜底，
+    同时保持文件字段流式写入 spool 而不整块加载进内存。
     """
     inner = request._receive  # noqa: SLF001 -- starlette 无公开 receive 包装口
     seen = 0
@@ -263,7 +254,7 @@ def _discard_part(file: UploadPart) -> None:
 
 
 def _require_file_part(form: dict[str, str | UploadPart]) -> UploadPart:
-    """``file`` 字段闸：缺席/非文件字段 → 400；空文件收掉 spool 件后 → 400。"""
+    """校验 ``file`` 表单字段：缺失、非文件字段或空文件时清理临时文件并返回 400。"""
     file = form.get("file")
     if not isinstance(file, UploadPart):
         raise _api_error(400, "multipart field 'file' required", "invalid_request")
@@ -405,10 +396,7 @@ _RESERVED_OPTION_KEYS = RESERVED_OPTION_KEYS
 #: options.engine 白名单（单源在 ``server.schemas.common`` / ``compile.engine.route``）。
 _ENGINE_NAMES = ENGINE_NAMES
 
-#: ``options`` 落库序列化上限——body 闸放到 UPLOAD_CAP 级，options_json
-#: 是无 schema 自由 KV，巨型 blob 会原样进 ``tasks.options_json``
-#: （每行拖 KB→MB 级垃圾且 ``options()`` 每读全解析）。64KB 远超合法
-#: 键集（glossary/main/source/engine/concurrency/idempotency_key…）。
+#: ``options`` 落库序列化上限（64KB），防止超大自由键值污染 ``tasks.options_json``。
 _OPTIONS_JSON_CAP = 65536
 
 
@@ -430,17 +418,11 @@ def _options_json_checked(options: dict[str, Any]) -> str:
 def _clean_task_options(
     options: dict[str, Any], *, inject_defaults: bool = True
 ) -> dict[str, Any]:
-    """任务 options 入参闸（就地改写 + 返回）：摘保留键 + 白名单校验。
+    """校验并规范化任务 ``options``（就地改写并返回）：剔除保留键并校验白名单字段。
 
-    ``engine`` 此前无入参校验——非法值要跑到编译段 ``engine_for`` 才炸成
-    fault；``concurrency`` 裸 ``int()`` 对非数值输入直接 500。两闸与
-    settings 同口径：engine ∈ ``_ENGINE_NAMES``；concurrency 须可转
-    int 并 clamp 1–16。
-
-    ``inject_defaults=False`` 是 retry 合并臂：只对 body 真实出现的键
-    校验 + 归一，不注 ``source`` 默认——创建侧把 ``source`` 规范化回写
-    无妨，retry 往存量 options 合并时注默认会把 ``html`` 任务的
-    ``source`` 静默改回 ``eprint``。
+    ``engine`` 须在 ``_ENGINE_NAMES`` 白名单内；``concurrency`` 须可转为整数并限制在 1–16。
+    ``inject_defaults=False`` 用于 retry 合并路径：仅校验请求体实际携带的键，
+    不注入默认 ``source``，避免覆盖存量 ``html`` 任务的取源方式。
     """
     for k in _RESERVED_OPTION_KEYS:
         options.pop(k, None)
@@ -449,7 +431,7 @@ def _clean_task_options(
         raise _api_error(
             400, f"options.engine ∈ {sorted(_ENGINE_NAMES)}", "invalid_request"
         )
-    # 取源闸：eprint（默认，e-print tar 链）| html（ar5iv DOM 链）——
+    # 取源方式校验：eprint（默认，源码压缩包链路）或 html（ar5iv DOM 链路）
     # 与 arxiv 获取层「取源」同词；值规范化回写，worker 侧恒可读
     if inject_defaults or "source" in options:
         source = str(options.get("source") or "eprint")

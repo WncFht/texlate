@@ -155,6 +155,8 @@ class TestMockRunGate:
         plain = client.portal.call(
             partial(mk_task_row, store, arxiv_id=ARXIV, cache_key="ck-plain-1")
         )
-        hit = client.portal.call(partial(store.tasks.find_active_by_cache_key, "ck-plain-1"))
+        hit = client.portal.call(
+            partial(store.tasks.find_active_by_cache_key, "ck-plain-1")
+        )
         assert hit is not None
         assert hit["id"] == plain["id"]

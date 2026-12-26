@@ -13,7 +13,7 @@ from texlate.server.store._common import _WARNINGS_CAP, EVENT_CAP, _Repo
 
 
 class EventRepo(_Repo):
-    """task_events 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
+    """``task_events`` 表仓储，负责事件追加与按序号回放。"""
 
     def append_event(self, task_id: str, etype: str, data: dict[str, Any]) -> int:
         """事件落盘 → 分配递增 seq；同事务滚动截断到 EVENT_CAP。
