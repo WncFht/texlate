@@ -19,7 +19,7 @@ from texlate.compile._docseams import (
     _splice_before_document,
     find_docclass_ends,
 )
-from texlate.compile.engine.base import AnchorStyle, EngineFamily, _TeXLiveBase
+from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
 from texlate.compile.mainfile import _resolve_input
 from texlate.compile.mask import (
     TEX_SOURCE_SUFFIXES,
@@ -486,7 +486,6 @@ class XelatexEngine(_TeXLiveBase):
 
     name = "xelatex"
     family: EngineFamily = "xetex"
-    mark_style: AnchorStyle = "xdvipdfmx"
 
     def __init__(
         self,
