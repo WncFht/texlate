@@ -1,5 +1,9 @@
 import { assert } from "chai";
-import { CancelledError, type TexlatePrefs } from "../src/contracts";
+import {
+  BootstrapError,
+  CancelledError,
+  type TexlatePrefs,
+} from "../src/contracts";
 import {
   ensureServer,
   extractArchive,
@@ -298,5 +302,63 @@ describe("bootstrap regressions", function () {
 
     await p2;
     assert.strictEqual(spawnCalls, 2);
+  });
+
+  it("fast-fails when spawnServer exits non-zero and includes bootstrap-server.log tail", async function () {
+    const z = Zotero as unknown as Record<string, unknown>;
+    z.isWin = false;
+    g.Ci = { nsIFile: {} };
+    g.Services = {
+      dirsvc: { get: () => ({ path: "/home/test" }) },
+    };
+    g.PathUtils = {
+      join: (...p: string[]) => p.join("/"),
+      parent: (p: string) => p.slice(0, p.lastIndexOf("/")),
+    };
+    g.IOUtils = {
+      exists: async (p: string) =>
+        p.endsWith("/uvx") || p.endsWith("bootstrap-server.log"),
+      makeDirectory: async () => {},
+      readUTF8: async () => "line1\nAddress already in use\n",
+    };
+    z.Utilities = {
+      Internal: {
+        exec: async () => true,
+      },
+    };
+    g.ChromeUtils = {
+      importESModule: () => ({
+        Subprocess: {
+          call: async () => ({ wait: async () => ({ exitCode: 127 }) }),
+          pathSearch: async () => "/usr/bin/uvx",
+        },
+      }),
+    };
+    let healthPolled = false;
+    z.HTTP = {
+      request: async () => {
+        healthPolled = true;
+        return { status: 0, responseText: "" };
+      },
+    };
+
+    let caught: unknown;
+    try {
+      await ensureServer(
+        prefs({
+          serverUrl: "http://127.0.0.1:18771",
+          bootstrapDataDir: "/tmp/dir-fast-fail",
+        }),
+      );
+    } catch (e) {
+      caught = e;
+    }
+    assert.instanceOf(caught, BootstrapError);
+    assert.include((caught as BootstrapError).detail, "spawn exited 127");
+    assert.include((caught as BootstrapError).detail, "Address already in use");
+    assert.isFalse(
+      healthPolled,
+      "must not enter 300s health poll after non-zero spawn exit",
+    );
   });
 });

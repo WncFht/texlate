@@ -166,6 +166,7 @@ async function finish(
           : status === "partial"
             ? t("flow-partial-warn")
             : t("flow-done"),
+        snap.published_engine ?? undefined,
       );
       return { itemID, ok: true, status, taskId, attach };
     }

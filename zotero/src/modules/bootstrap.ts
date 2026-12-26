@@ -333,6 +333,27 @@ function texlateArgv(uv: UvCommand, a: ServerArgs): string[] {
   return argv;
 }
 
+/** Read the tail of the bootstrap server log (best-effort, empty on error). */
+async function readLogTail(
+  path: string,
+  maxLines = 10,
+  maxChars = 600,
+): Promise<string> {
+  try {
+    if (!(await IOUtils.exists(path))) return "";
+    const raw = await IOUtils.readUTF8(path);
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.trimEnd())
+      .filter((l) => l.length > 0);
+    if (lines.length === 0) return "";
+    const tail = lines.slice(-maxLines).join("\n");
+    return tail.length > maxChars ? tail.slice(-maxChars) : tail;
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Spawn `uvx texlate web` detached, stdout/stderr → bootstrap log. Unix goes
  * through `sh -c 'nohup … &'` so the immediate child exits at once and the
@@ -347,6 +368,7 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
   });
   const argv = texlateArgv(uv, a);
   try {
+    let exitCode: number;
     if (Zotero.isWin) {
       const argList = argv.map(psQuote).join(",");
       const ps =
@@ -358,7 +380,7 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
         command: "powershell",
         arguments: ["-NoProfile", "-Command", ps],
       });
-      await proc.wait();
+      ({ exitCode } = await proc.wait());
     } else {
       const cmd =
         `nohup ${shQuote(uv.cmd)} ${argv.map(shQuote).join(" ")} ` +
@@ -367,9 +389,16 @@ async function spawnServer(uv: UvCommand, prefs: TexlatePrefs): Promise<void> {
         command: "/bin/sh",
         arguments: ["-c", cmd],
       });
-      await proc.wait();
+      ({ exitCode } = await proc.wait());
+    }
+    if (exitCode !== 0) {
+      const tail = await readLogTail(log);
+      throw new BootstrapError(
+        `spawn exited ${exitCode}` + (tail ? ` — ${tail}` : ` — see ${log}`),
+      );
     }
   } catch (e) {
+    if (e instanceof BootstrapError) throw e;
     throw new BootstrapError(`spawn failed: ${errText(e)}`);
   }
 }
@@ -419,9 +448,11 @@ async function doEnsureServer(
     onPhase?.(t("flow-boot-wait", { s: Math.floor((Date.now() - t0) / 1000) }));
     await sleep(HEALTH_POLL_MS, signal);
   }
+  const log = bootstrapLogPath();
+  const tail = await readLogTail(log);
   throw new BootstrapError(
-    `server not healthy within ${BOOTSTRAP_TIMEOUT_MS / 1000}s — ` +
-      `see ${bootstrapLogPath()}`,
+    `server not healthy within ${BOOTSTRAP_TIMEOUT_MS / 1000}s — see ${log}` +
+      (tail ? `\n${tail}` : ""),
   );
 }
 

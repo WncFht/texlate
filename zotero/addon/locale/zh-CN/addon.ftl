@@ -9,13 +9,19 @@
 prefs-title = TeXlate
 prefs-checking = 正在检查…
 prefs-health-ok = 已连接——服务器版本 { $version }
+prefs-health-ok-remote = 已连接——远程服务器（排队：{ $queue }）
 prefs-health-bad = 响应异常——该地址是 TeXlate 服务器吗？
 prefs-health-down = 无法连接服务器——`uvx texlate web` 是否在运行？
+prefs-start-remote-disabled = 仅本地回环地址（localhost / 127.0.0.1 / ::1）支持启动本地服务。
 prefs-probing = 正在探测翻译渠道…
 prefs-probe-ok = 翻译渠道可用：{ $detail }
 prefs-probe-bad = 翻译渠道异常：{ $detail }
 prefs-probe-none = 服务器上没有可探测的渠道。
 prefs-probe-forbidden = 服务器以部署形态运行——渠道由部署方管理，探测不可用。
+
+# 附件类型标签（modules/attach.ts）。
+attach-kind-zh-pdf = 中文
+attach-kind-en-pdf = 英文原文
 
 # 进度阶段——modules/poller.ts 的 phaseKey() 按任务阶段（fetching…compiling）
 # 或状态（queued 及各终态）取后缀；modules/flow.ts 渲染为「{阶段} {进度}%」。

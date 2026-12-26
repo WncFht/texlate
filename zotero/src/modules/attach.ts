@@ -10,16 +10,23 @@
  * our `texlate:` line is rewritten, other lines kept byte-for-byte.
  */
 import { URL_KIND, type AttachResult, type TexlateClient } from "../contracts";
+import { t } from "../utils/locale";
 import { errText, fieldText } from "../utils/misc";
 
 /** `texlate: t_xxx` mark line in Extra (full-width colon tolerated). */
 const MARK_RE = /^texlate\s*[:：]\s*(t_[a-z0-9]+)\s*$/im;
 const MARK_LINE_RE = /^texlate\s*[:：]\s*t_[a-z0-9]+\s*$/i;
 
-const KIND_LABELS: Record<string, string> = {
-  "zh.pdf": "中文",
-  "en.pdf": "英文原文",
+const KIND_FTL_KEYS: Record<string, string> = {
+  "zh.pdf": "attach-kind-zh-pdf",
+  "en.pdf": "attach-kind-en-pdf",
 };
+
+/** Resolve localized display label for an artifact kind via Fluent. */
+export function kindLabel(urlKind: string): string {
+  const key = KIND_FTL_KEYS[urlKind];
+  return key ? t(key) : urlKind;
+}
 
 function readExtra(item: Zotero.Item): string {
   return fieldText(item, "extra");
@@ -33,13 +40,13 @@ function shortTitle(item: Zotero.Item, titleHint?: string): string {
   return st || titleHint || "untitled";
 }
 
-/** `TeXlate {label} - {shortTitle}`; label from KIND_LABELS, fallback = kind. */
-function attachTitle(
+/** `TeXlate {label} - {shortTitle}`; label from Fluent localization, fallback = kind. */
+export function attachTitle(
   item: Zotero.Item,
   urlKind: string,
   titleHint?: string,
 ): string {
-  return `TeXlate ${KIND_LABELS[urlKind] ?? urlKind} - ${shortTitle(item, titleHint)}`;
+  return `TeXlate ${kindLabel(urlKind)} - ${shortTitle(item, titleHint)}`;
 }
 
 /** Title → itemID of the item's existing attachments; missing ids = absent. */

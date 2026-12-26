@@ -52,11 +52,16 @@ export function openLine(
   return { batch, itemID, title };
 }
 
-/** "{phase} {progress}%" on the item's pane row + determinate bar. */
+/** "{phase} {progress}%" (+ " (done/total)" during translating) on the pane row. */
 export function setPhase(line: ItemLine, snap: TaskSnapshot): void {
   try {
+    const phase = phaseKey(snap);
     const pct = Math.max(0, Math.min(100, Math.round(snap.progress)));
-    updateTask(line.itemID, `${t(`phase-${phaseKey(snap)}`)} ${pct}%`, pct);
+    const total = snap.counters?.total ?? 0;
+    const done = snap.counters?.done ?? 0;
+    const chunks =
+      phase === "translating" && total > 0 ? ` (${done}/${total})` : "";
+    updateTask(line.itemID, `${t(`phase-${phase}`)} ${pct}%${chunks}`, pct);
   } catch {
     /* best-effort UI */
   }
@@ -79,9 +84,10 @@ export function endLine(
   line: ItemLine,
   type: "success" | "fail",
   text: string,
+  engine?: string,
 ): void {
   try {
-    endTask(line.itemID, type === "success", text);
+    endTask(line.itemID, type === "success", text, engine);
   } catch {
     /* best-effort UI */
   }
