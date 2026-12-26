@@ -50,6 +50,8 @@ __all__ = [
     "apply_shared_layout",
     "demote_wrapfloats",
     "demote_wrapfloats_text",
+    "float_wrapfloats",
+    "float_wrapfloats_text",
     "inject_anchor_preamble",
     "inject_shared_preamble",
     "relax_float_specs_text",
@@ -459,6 +461,57 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
     return apply_edits(tex, edits), n_demoted
 
 
+_WRAP_STATIC_PLACEMENTS: Final = frozenset({"r", "l", "i", "o"})
+
+
+def float_wrapfloats_text(tex: str) -> tuple[str, int]:
+    r"""将 ``wrapfigure`` / ``wraptable`` / ``wrapfloat`` 的小写原地定位 ``{r/l/i/o}`` 升为浮动 ``{R/L/I/O}``。
+
+    保留原版文字环绕布局，仅允许 ``wrapfig.sty`` 在中译页高变化导致页底放不下时
+    自动浮到下一页顶部，消除撞穿页脚与次页窄栏白洞。注释与 verbatim 内绝不触碰。
+    """
+    vis = visible_tex(tex)
+    edits: list[tuple[int, int, str]] = []
+    for m in _ENV_TOKEN_RX.finditer(vis):
+        if m.group(1) != "begin" or not _WRAP_BEGIN_RX.fullmatch(m.group(0)):
+            continue
+        name = m.group(2)
+        i = ws_skip(vis, m.end())
+        if name.rstrip("*") == "wrapfloat":
+            if i >= len(vis) or vis[i] != "{":
+                continue
+            i = ws_skip(vis, group_end(vis, i))
+        if i < len(vis) and vis[i] == "[":
+            i = ws_skip(vis, group_end(vis, i))
+        if i >= len(vis) or vis[i] != "{":
+            continue
+        end = group_end(vis, i)
+        inner = vis[i + 1 : end - 1]
+        stripped = inner.strip()
+        if stripped in _WRAP_STATIC_PLACEMENTS and tex[i + 1 : end - 1] == inner:
+            edits.append((i + 1, end - 1, inner.replace(stripped, stripped.upper(), 1)))
+    if not edits:
+        return tex, 0
+    return apply_edits(tex, edits), len(edits)
+
+
+def float_wrapfloats(root: Path) -> int:
+    """全树将 ``wrapfigure``/``wraptable``/``wrapfloat`` 小写定位升为大写浮动（用于 pdfTeX/hjfy）。"""
+    n = 0
+    for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
+        text = read_tex_safe(path)
+        if text is None:
+            continue
+        new_text, k = float_wrapfloats_text(text)
+        if new_text != text:
+            try:
+                path.write_text(new_text, encoding="utf-8", newline="")
+            except OSError:
+                continue
+            n += k
+    return n
+
+
 def demote_wrapfloats(root: Path) -> int:
     """全树将 wrapfigure/wraptable/wrapfloat 降级为普通浮体 + 清理负间距（仅 XeLaTeX）。"""
     n = 0
@@ -527,8 +580,9 @@ def apply_shared_layout(
 
     - ``seq_marks=True``：幂等注入 ``ANCHOR_PREAMBLE``（``\TLXCB``/``\TLXCE``）；
     - ``expect_cjk=False``：跳过一切 CJK 版式补丁；
-    - ``hjfy-pdflatex`` / ``pdftex``（``expect_cjk=True``）：仅注入 ``OVERFLOW_MITIGATION``，
-      零浮体改写、零 ``wrapfigure`` 降级、零 ``\@endfloatbox`` 劫持、零定理锚点补丁；
+    - ``hjfy-pdflatex`` / ``pdftex``（``expect_cjk=True``）：注入 ``OVERFLOW_MITIGATION`` +
+      ``float_wrapfloats``（仅将小写原地 ``{r/l/i/o}`` 升为浮动 ``{R/L/I/O}`` 保留环绕布局，
+      零 ``wrapfigure`` 降级、零 ``\@endfloatbox`` 劫持、零定理锚点补丁）；
     - ``xelatex`` / ``xetex``（``expect_cjk=True``）：注入 ``OVERFLOW_MITIGATION`` +
       ``THEOREM_ANCHOR_SHIM`` + ``demote_wrapfloats``。
     """
@@ -548,4 +602,6 @@ def apply_shared_layout(
     )
     if is_xetex:
         info["wrapfloats_demoted"] = demote_wrapfloats(root)
+    else:
+        info["wrapfloats_floated"] = float_wrapfloats(root)
     return info

@@ -300,7 +300,10 @@ def test_fixloop_skips_redundant_final_pass_on_clean_round1(tmp_path: Path) -> N
     )
     (empty_toc / "main.toc").write_text("", encoding="utf-8")
     eng_empty = _StubEngine(_clean_no_rerun)
-    assert fixloop.run_fixloop(empty_toc, eng_empty, main_rel="main.tex").verdict == "clean"
+    assert (
+        fixloop.run_fixloop(empty_toc, eng_empty, main_rel="main.tex").verdict
+        == "clean"
+    )
     assert eng_empty.round_n == 1
 
     for ext in (".toc", ".out"):
@@ -310,9 +313,13 @@ def test_fixloop_skips_redundant_final_pass_on_clean_round1(tmp_path: Path) -> N
             "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
             encoding="utf-8",
         )
-        (sc_dir / f"main{ext}").write_text("\\contentsline {section}{Intro}{1}\n", encoding="utf-8")
+        (sc_dir / f"main{ext}").write_text(
+            "\\contentsline {section}{Intro}{1}\n", encoding="utf-8"
+        )
         eng_sc = _StubEngine(_clean_no_rerun)
-        assert fixloop.run_fixloop(sc_dir, eng_sc, main_rel="main.tex").verdict == "clean"
+        assert (
+            fixloop.run_fixloop(sc_dir, eng_sc, main_rel="main.tex").verdict == "clean"
+        )
         assert eng_sc.round_n == 2, ext  # noqa: PLR2004
 
 
@@ -744,3 +751,43 @@ def test_dead_code_and_all_exports_cleaned() -> None:
     for bad in ("re", "shutil", "subprocess", "Final", "NamedTuple"):
         assert bad not in latex209.__all__
     assert "re" not in slotrev_table.__all__
+
+
+def test_float_wrapfloats_upgrades_stationary_placements_and_preserves_wrapping(
+    tmp_path: Path,
+) -> None:
+    """``float_wrapfloats`` 将小写 ``{r/l/i/o}`` 升为浮动 ``{R/L/I/O}``，不降级且跳过注释/verbatim。"""
+    src = (
+        "\\documentclass{article}\n\\begin{document}\n"
+        "\\begin{wrapfigure}{r}{0.41\\linewidth}A\\end{wrapfigure}\n"
+        "\\begin{wrapfigure}[12]{l}[4pt]{0.4\\linewidth}B\\end{wrapfigure}\n"
+        "\\begin{wraptable}{i}{0.3\\linewidth}C\\end{wraptable}\n"
+        "\\begin{wrapfloat}{figure}[8]{o}{0.3\\linewidth}D\\end{wrapfloat}\n"
+        "\\begin{wrapfigure}{R}{0.4\\linewidth}E\\end{wrapfigure}\n"
+        "% \\begin{wrapfigure}{r}{0.4\\linewidth}commented\\end{wrapfigure}\n"
+        "\\begin{verbatim}\\begin{wrapfigure}{l}{0.4\\linewidth}v\\end{wrapfigure}\\end{verbatim}\n"
+        "\\end{document}\n"
+    )
+    out, count = layout.float_wrapfloats_text(src)
+    assert count == 4  # noqa: PLR2004
+    assert "\\begin{wrapfigure}{R}{0.41\\linewidth}A" in out
+    assert "\\begin{wrapfigure}[12]{L}[4pt]{0.4\\linewidth}B" in out
+    assert "\\begin{wraptable}{I}{0.3\\linewidth}C" in out
+    assert "\\begin{wrapfloat}{figure}[8]{O}{0.3\\linewidth}D" in out
+    assert "\\begin{wrapfigure}{R}{0.4\\linewidth}E" in out
+    assert "% \\begin{wrapfigure}{r}{0.4\\linewidth}commented" in out
+    assert "\\begin{verbatim}\\begin{wrapfigure}{l}{0.4\\linewidth}v" in out
+    # 幂等性
+    out2, count2 = layout.float_wrapfloats_text(out)
+    assert count2 == 0
+    assert out2 == out
+
+    # apply_shared_layout 在 hjfy-pdflatex 路径下启用 float_wrapfloats 而非 demote
+    (tmp_path / "main.tex").write_text(src, encoding="utf-8")
+    info = layout.apply_shared_layout(
+        tmp_path, "main.tex", expect_cjk=True, engine_family="hjfy-pdflatex"
+    )
+    assert info["wrapfloats_floated"] == 4  # noqa: PLR2004
+    assert "wrapfloats_demoted" not in info
+    disk = (tmp_path / "main.tex").read_text(encoding="utf-8")
+    assert "\\begin{wrapfigure}{R}{0.41\\linewidth}A" in disk
