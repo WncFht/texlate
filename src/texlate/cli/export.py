@@ -1,8 +1,4 @@
-"""``export`` 命令：EPUB/DOCX → 双语插译文档 + ``_export_translator`` 构造件。
-
-``_export_translator`` 经 ``_cli.`` 调用期解析——测试 monkeypatch
-``cli._export_translator`` 面守恒。
-"""
+"""``export`` 命令：EPUB/DOCX → 双语插译文档与翻译器构造。"""
 
 from __future__ import annotations
 
@@ -12,7 +8,6 @@ from typing import TYPE_CHECKING, Annotated, Final
 
 import typer
 
-import texlate.cli as _cli
 from texlate.cli._common import _CLI_PATH, app
 from texlate.core.config import (
     ENV_TRANSLATOR,
@@ -20,6 +15,7 @@ from texlate.core.config import (
 )
 
 if TYPE_CHECKING:
+    from texlate.export.common import ExportReport
     from texlate.xlat.pipeline import Translator
 
 #: ``ENV_TRANSLATOR`` 合法值集——空串表缺省自动，非空不在集内即 typo 形。
@@ -63,27 +59,33 @@ def export(
 
     DRM 声明/fixed-layout/畸形包落翻译前拒开；中断留 ``{dst}.state/`` 自动续跑。
     """
-    from texlate.export import export_document  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.export import aexport_document  # noqa: PLC0415 -- 重依赖延迟导入
     from texlate.export.common import ExportError  # noqa: PLC0415
 
-    translator = _cli._export_translator(model, mock=mock)  # noqa: SLF001 -- monkeypatch 缝
+    translator = _export_translator(model, mock=mock)
     path = path.expanduser()
     if out is not None:
         out = out.expanduser()
+
+    async def _run() -> ExportReport:
+        try:
+            return await aexport_document(
+                path,
+                out,
+                translator,
+                glossary=glossary,
+                close_translator=False,
+            )
+        finally:
+            aclose = getattr(translator, "aclose", None)
+            if aclose is not None:
+                await aclose()
+
     try:
-        report = export_document(path, out, translator, glossary=glossary)
+        report = asyncio.run(_run())
     except (ExportError, OSError) as e:
         typer.echo(f"export: {e}", err=True)
         raise typer.Exit(1) from None
-    finally:
-        # GatewayTranslator 自持 ChatClient——不关则 httpx 连接池随进程泄漏。
-        # 管线跑过时 drive_pipeline 的 in-loop finally 已在消费 loop 内关
-        # （aclose 幂等，本 finally 二次关是安全 no-op）；本 finally 兜的是
-        # 管线未起形（ExportError 前置拒）——此时 client 从未绑 loop，
-        # 新 loop 上 aclose 合法。
-        aclose = getattr(translator, "aclose", None)
-        if aclose is not None:
-            asyncio.run(aclose())
     typer.echo(
         f"{report.dst} — 插译 {report.translated}/{report.units}"
         f"（unchanged {report.unchanged} / skipped {report.skipped}"

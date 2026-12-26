@@ -18,7 +18,7 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 import texlate.cli as cli_mod
-from texlate.server.app import _loopback_bind
+from texlate.server.http import _loopback_bind
 from texlate.server.store import StoreError
 
 if TYPE_CHECKING:
@@ -195,7 +195,9 @@ class TestRetryOrdering:
         """抢到 queued 后清理/写 options 折了 → 转 fault 不留半成品。"""
         tid = mk_api_task(client, ARXIV)
         client.portal.call(
-            partial(client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(
+                client.app.state.store.tasks.update_fields, tid, main_tex="main.tex"
+            )
         )
         force_status(client, tid, "fault")
 
@@ -204,7 +206,7 @@ class TestRetryOrdering:
             raise StoreError(msg)
 
         store = client.app.state.store
-        monkeypatch.setattr(store, "update_fields", _boom)
+        monkeypatch.setattr(store.tasks, "update_fields", _boom)
         r = client.post(f"/api/task/{tid}/retry", json={"main": "other.tex"})
         assert r.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
         assert get_row(client, tid)["status"] == "fault"
@@ -245,7 +247,7 @@ class TestDeleteGuard:
         tid = mk_api_task(client, ARXIV)
         force_status(client, tid, "done")
         store = client.app.state.store
-        monkeypatch.setattr(store, "delete_task_guard", lambda *_a, **_k: False)
+        monkeypatch.setattr(store.tasks, "delete_task_guard", lambda *_a, **_k: False)
         r = client.delete(f"/api/task/{tid}")
         assert r.status_code == HTTPStatus.CONFLICT
         assert get_row(client, tid) is not None
@@ -324,14 +326,14 @@ class TestIntegrityErrorMapped:
         """
         mk_api_task(client, ARXIV, headers=KEY)  # queued 同 cache_key 行占位
         store = client.app.state.store
-        real_find = store.find_active_by_cache_key
+        real_find = store.tasks.find_active_by_cache_key
         calls = {"n": 0}
 
         def flaky(*a: object, **k: object) -> object:
             calls["n"] += 1
             return None if calls["n"] == 1 else real_find(*a, **k)
 
-        monkeypatch.setattr(store, "find_active_by_cache_key", flaky)
+        monkeypatch.setattr(store.tasks, "find_active_by_cache_key", flaky)
         r = client.post(f"/api/arxiv/{ARXIV}/translate", json={}, headers=KEY)
         assert r.status_code == HTTPStatus.CONFLICT
         assert r.json()["code"] == "duplicate_active"

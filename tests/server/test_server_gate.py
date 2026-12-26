@@ -17,6 +17,7 @@ import pytest
 from conftest import MINI_TEX, make_app, refused_base_url, upload
 from starlette.testclient import TestClient
 
+from texlate.channels.validate import validate_model
 from texlate.pipeline.share import (
     _ARTIFACT_MAX,
     SHARE_FORMAT,
@@ -24,7 +25,8 @@ from texlate.pipeline.share import (
     share_key,
     unpack_share,
 )
-from texlate.server.settings import SettingsStore, resolve_auth, validate_model
+from texlate.server.auth import resolve_auth
+from texlate.server.settings import SettingsStore
 
 if TYPE_CHECKING:
     from pathlib import Path

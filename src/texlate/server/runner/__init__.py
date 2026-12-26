@@ -1,4 +1,4 @@
-"""Async server task runner package (static re-exports, zero Mixins)."""
+"""异步任务执行器包：任务队列调度、状态桥接与多渠道翻译器解析。"""
 
 from __future__ import annotations
 

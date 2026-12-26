@@ -39,11 +39,10 @@ class TestRetryEngineWipe:
         store: Store,
         tmp_path: Path,
         *,
-        engine_resolved: str | None = "hjfy-pdflatex",
+        published_engine: str | None = "hjfy-pdflatex",
     ) -> tuple[str, Path]:
-        """fault 任务 + engine_resolved + chunks + 目录 + 产物行/磁盘件。"""
+        """fault 任务 + published_engine + chunks + 目录 + 产物行/磁盘件。"""
         tid = new_task_id()
-        options = {"engine_resolved": engine_resolved} if engine_resolved else {}
 
         async def setup() -> None:
             store.create_task(
@@ -52,10 +51,11 @@ class TestRetryEngineWipe:
                 target_lang="zh-CN",
                 model="m",
                 arxiv_id=ARXIV,
-                options=options,
             )
-            store.update_fields(tid, main_tex="main.tex")
-            store.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
+            store.tasks.update_fields(
+                tid, main_tex="main.tex", published_engine=published_engine
+            )
+            store.chunks.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
             store.transition(tid, "fault", force=True, error={"code": "compile"})
 
         client.portal.call(setup)
@@ -70,7 +70,7 @@ class TestRetryEngineWipe:
                 ("zh_pdf", "zh.pdf"),
             ):
                 (tdir / name).write_bytes(b"old")
-                store.put_file(tid, kind, name, data_dir=tdir)
+                store.files.put_file(tid, kind, name, data_dir=tdir)
 
         client.portal.call(register)
         return tid, tdir
@@ -87,7 +87,7 @@ class TestRetryEngineWipe:
         async def inspect() -> None:
             # Phase 4 engine-agnostic base/: engine switch preserves chunks & base/ (zero re-translation!)
             assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子保留免重译
-            assert store.file_record(tid, "src_tar") is not None
+            assert store.files.file_record(tid, "src_tar") is not None
             assert store.get(tid)["status"] == "queued"
             opts = json.loads(str(store.get(tid)["options_json"]))
             assert opts["engine"] == "xelatex"
@@ -109,7 +109,7 @@ class TestRetryEngineWipe:
 
         async def inspect() -> None:
             assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
-            assert store.file_record(tid, "zh_pdf") is not None
+            assert store.files.file_record(tid, "zh_pdf") is not None
 
         client.portal.call(inspect)
         assert (tdir / "zh.pdf").is_file()
@@ -124,7 +124,7 @@ class TestRetryEngineWipe:
 
         async def inspect() -> None:
             assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
-            assert store.file_record(tid, "zh_pdf") is not None
+            assert store.files.file_record(tid, "zh_pdf") is not None
 
         client.portal.call(inspect)
         assert (tdir / "base").is_dir()
@@ -132,9 +132,9 @@ class TestRetryEngineWipe:
     def test_engine_without_resolved_wipes(
         self, client: TestClient, tmp_path: Path
     ) -> None:
-        """上轮未落 ``engine_resolved``（从未跑到编译）→ 显式 engine 即换档。"""
+        """上轮未落 ``published_engine``（从未跑到编译）→ 显式 engine 保留已译块切换引擎。"""
         store = client.app.state.store
-        tid, tdir = self._seed(client, store, tmp_path, engine_resolved=None)
+        tid, tdir = self._seed(client, store, tmp_path, published_engine=None)
         r = client.post(
             f"/api/task/{tid}/retry", json={"options": {"engine": "xelatex"}}
         )
@@ -153,10 +153,10 @@ class TestRetryEngineWipe:
     def test_retry_engine_auto_keeps_chunks(
         self, client: TestClient, tmp_path: Path
     ) -> None:
-        """Bug 5 回归：retry 传 ``engine='auto'`` 不清盘（无论是否已落 engine_resolved）。"""
+        """Bug 5 回归：retry 传 ``engine='auto'`` 不清盘（无论是否已落 published_engine）。"""
         store = client.app.state.store
         for resolved in ("hjfy-pdflatex", None):
-            tid, tdir = self._seed(client, store, tmp_path, engine_resolved=resolved)
+            tid, tdir = self._seed(client, store, tmp_path, published_engine=resolved)
             r = client.post(
                 f"/api/task/{tid}/retry", json={"options": {"engine": "auto"}}
             )
@@ -164,7 +164,7 @@ class TestRetryEngineWipe:
 
             async def inspect(tid: str = tid) -> None:
                 assert len(store.all_chunks(tid)) == 2  # noqa: PLR2004 -- 两块种子
-                assert store.file_record(tid, "zh_pdf") is not None
+                assert store.files.file_record(tid, "zh_pdf") is not None
 
             client.portal.call(inspect)
             assert (tdir / "zh.pdf").is_file()
@@ -210,7 +210,7 @@ class TestShareZipArtifact:
         assert (tdir / "share.zip").is_file()
 
         async def inspect() -> None:
-            rec = store.file_record(tid, "share_zip")
+            rec = store.files.file_record(tid, "share_zip")
             assert rec is not None
             assert rec["path"] == "share.zip"
             assert rec["bytes"] == (tdir / "share.zip").stat().st_size
@@ -233,7 +233,7 @@ class TestShareZipArtifact:
         assert client.post(f"/api/task/{tid}/share/pack").status_code == (HTTPStatus.OK)
 
         async def wipe() -> None:
-            store.delete_file(tid, "share_zip")
+            store.files.delete_file(tid, "share_zip")
             (tdir / "share.zip").unlink()
 
         client.portal.call(wipe)
@@ -243,7 +243,7 @@ class TestShareZipArtifact:
         assert (tdir / "share.zip").is_file()
 
         async def inspect() -> None:
-            assert store.file_record(tid, "share_zip") is not None
+            assert store.files.file_record(tid, "share_zip") is not None
 
         client.portal.call(inspect)
 
@@ -259,7 +259,7 @@ class TestRetranslate:
             store.create_task(
                 task_id=tid, kind="arxiv", target_lang="zh-CN", model="m", **kw
             )
-            store.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
+            store.chunks.insert_chunks(tid, [mk_chunk_row(0), mk_chunk_row(1)])
             store.transition(tid, status, force=True)
 
         client.portal.call(setup)

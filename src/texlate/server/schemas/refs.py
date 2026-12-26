@@ -1,71 +1,75 @@
-"""Citation metadata lookup and kept-reference schemas."""
+"""参考文献元数据查询与收藏（kept refs）接口的 Pydantic v2 模型。"""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+
+from texlate.server.schemas.common import omit_none
 
 
 class RefLookupItem(BaseModel):
-    """Single citation clue sent to ``POST /api/refs/lookup``."""
+    """提交给 ``POST /api/refs/lookup`` 的单条引用线索。"""
 
     key: str
-    arxivId: str | None = None  # noqa: N815 -- refs wire key
-    doi: str | None = None
+    arxivId: str | None = omit_none()  # noqa: N815 -- 线协议键名
+    doi: str | None = omit_none()
 
 
 class RefsLookupRequest(BaseModel):
-    """Request body for ``POST /api/refs/lookup``."""
+    """``POST /api/refs/lookup`` 请求体。"""
 
-    refs: list[RefLookupItem]
+    refs: list[RefLookupItem] = Field(max_length=400)
 
 
 class RefMeta(BaseModel):
-    """Resolved remote bibliographic metadata for a reference."""
+    """远端解析得到的参考文献元数据。"""
 
-    title: str | None = None
-    authors: list[str] | None = None
-    year: int | None = None
-    venue: str | None = None
-    citationCount: int | None = None  # noqa: N815 -- S2/refs wire key
-    tldr: str | None = None
-    arxivId: str | None = None  # noqa: N815 -- S2/refs wire key
-    doi: str | None = None
+    title: str | None = omit_none()
+    authors: list[str] | None = omit_none()
+    year: int | None = omit_none()
+    venue: str | None = omit_none()
+    citationCount: int | None = omit_none()  # noqa: N815 -- S2 线协议键名
+    tldr: str | None = omit_none()
+    arxivId: str | None = omit_none()  # noqa: N815 -- S2 线协议键名
+    doi: str | None = omit_none()
 
 
 class RefsLookupResponse(BaseModel):
-    """Response for ``POST /api/refs/lookup``."""
+    """``POST /api/refs/lookup`` 响应。"""
 
     meta: dict[str, RefMeta]
     degraded: bool = False
 
 
 class KeptRef(BaseModel):
-    """Self-contained kept-reference snapshot persisted per task."""
+    """按任务持久化的自包含收藏文献快照。"""
 
     model_config = ConfigDict(extra="allow")
 
-    label: str | None = None
-    text: str | None = None
-    arxivId: str | None = None  # noqa: N815 -- kept ref wire key
-    doi: str | None = None
-    meta: RefMeta | None = None
+    label: str | None = omit_none()
+    text: str | None = omit_none()
+    arxivId: str | None = omit_none()  # noqa: N815 -- 收藏文献线协议键名
+    doi: str | None = omit_none()
+    meta: RefMeta | None = omit_none()
 
 
 class KeptRefsResponse(BaseModel):
-    """Response for ``GET /api/task/{task_id}/refs/kept``."""
+    """``GET /api/task/{task_id}/refs/kept`` 响应。"""
 
     kept: dict[str, KeptRef]
 
 
 class KeptRefPutRequest(BaseModel):
-    """Request body for ``PUT /api/task/{task_id}/refs/kept``."""
+    """``PUT /api/task/{task_id}/refs/kept`` 请求体（``payload=null`` 表示取消收藏）。"""
 
-    key: str
-    payload: KeptRef | None = None
+    key: StrictStr = Field(min_length=1, max_length=160)
+    payload: KeptRef | dict[str, Any] | None = None
 
 
 class KeptRefStatusResponse(BaseModel):
-    """Mutation response for ``PUT`` / ``DELETE`` kept-reference endpoints."""
+    """收藏写入或删除操作的状态确认响应。"""
 
     kept: bool
 

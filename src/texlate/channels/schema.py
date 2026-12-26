@@ -1,20 +1,14 @@
-"""渠道 Pydantic v2 数据模型、常量、服务商预设与校验原语。
+"""渠道 Pydantic v2 数据模型、常量、服务商预设与校验函数。
 
 定义 ``channels.json`` v2 落盘契约（``ChannelsFile`` / ``ChannelRecord`` /
-``ModelEntry`` / ``RouteConfig``）与 ``/api/channels*`` 请求/响应 DTO
-（``ChannelsPutRequest`` / ``ChannelsViewResponse`` / ``PublicChannel`` /
-``RouteUpdateRequest`` / ``ChannelPresetsResponse`` / ``ChannelProbeRequest`` /
-``ProbeReport`` / ``DiscoverModelsResponse``）。
-
-安全不变量：``PublicChannel`` 结构上不含 ``api_key`` 字段，凭据原值绝不可
-经由公开出参模型序列化泄露。
+``ModelEntry`` / ``RouteConfig``）与 ``/api/channels*`` 请求/响应模型。
+安全不变量：``PublicChannel`` 不含 ``api_key`` 字段，凭据原值绝不经由公开视图泄露。
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
@@ -29,12 +23,12 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from texlate.core.config import env_raw
-from texlate.server.validate import (
+from texlate.channels.validate import (
     validate_base_url,
     validate_dialect,
     validate_model,
 )
+from texlate.core.config import env_raw
 from texlate.xlat.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
@@ -49,11 +43,11 @@ SCHEMA_VERSION: Final = 2
 MAX_CHANNELS: Final = 16
 MAX_MODELS_PER_CHANNEL: Final = 8
 NAME_MAX_LEN: Final = 48
-#: 相邻渠道 priority 间距——拖拽重排后按数组序重发差 10 稀疏序号。
+#: 相邻渠道 priority 间距（拖拽重排后按顺序分配稀疏优先级）。
 PRIORITY_STEP: Final = 10
-#: 渠道/模型并发上限域（``None`` = 只受全局池约束）。
+#: 渠道与模型并发上限（``None`` 表示仅受全局并发池约束）。
 MAX_CONCURRENCY_CAP: Final = 64
-#: 模型条目可选 Responses reasoning effort——空串表示请求不携带该参数。
+#: 模型条目可选推理强度；空串表示不携带该参数。
 REASONING_EFFORTS: Final[tuple[str, ...]] = ("low", "medium", "high", "max")
 
 _ID_RX: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -61,7 +55,7 @@ _KEY_ENV_RX: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 # ---------------------------------------------------------------- 服务商预设
 
-#: 渠道预设目录：``preset`` 字段值域 + 新建渠道表单预填单源。
+#: 服务商预设目录：``preset`` 字段允许值与新建渠道表单预填源。
 CHANNEL_PRESETS: Final[tuple[dict[str, Any], ...]] = (
     {
         "id": "gateway",
@@ -149,7 +143,7 @@ ModelProbeVerdict = Literal[
 
 
 def _none_to_empty(v: object) -> object:
-    """将 ``None`` 归一为空串，其余值交由 Pydantic 严格类型校验。"""
+    """将 ``None`` 归一为空串，其余值交由 Pydantic 严格校验。"""
     return "" if v is None else v
 
 
@@ -167,7 +161,7 @@ def check_channel_id(value: object) -> str:
 
 
 def check_key_env(value: object) -> str:
-    """校验 ``key_env`` 为合法环境变量名；``None``/空串归一为空串。"""
+    """校验 ``key_env`` 为合法环境变量名；``None`` 或空串归一为空串。"""
     if value is None or value == "":
         return ""
     if not isinstance(value, str) or not _KEY_ENV_RX.fullmatch(value):
@@ -177,7 +171,7 @@ def check_key_env(value: object) -> str:
 
 
 def check_max_concurrency(value: object) -> int | None:
-    """并发上限归一：``None``/``0`` → ``None``；正整数 clamp 到 1..64。"""
+    """并发上限归一化：``None``/``0`` → ``None``；正整数限制在 1..64。"""
     if value is None or (not isinstance(value, bool) and value == 0):
         return None
     err_code = "invalid_max_concurrency"
@@ -198,7 +192,7 @@ def check_max_concurrency(value: object) -> int | None:
 
 
 def check_priority(value: object) -> int:
-    """优先级容错解析：可转 int 则取之，非法/缺席退回 0。"""
+    """优先级容错解析：可转整数则取之，非法或缺失时回退为 0。"""
     if isinstance(value, bool) or not isinstance(
         value, (str, bytes, bytearray, int, float)
     ):
@@ -210,7 +204,7 @@ def check_priority(value: object) -> int:
 
 
 def check_model_names(value: object) -> list[str]:
-    """模型名选择器（probe ``{id, models}``）：去重保序并逐条过 ``validate_model``。"""
+    """校验探针模型名选择列表：去重保序并逐项检查模型名合法性。"""
     if value is None:
         return []
     if not isinstance(value, list):
@@ -232,12 +226,12 @@ def check_model_names(value: object) -> list[str]:
 
 
 def key_fingerprint(api_key: str) -> str:
-    """计算 API key 的 sha256 前 8 hex 指纹（``last_probe`` 对账；空 key → ``""``）。"""
+    """计算 API key 的 sha256 前 8 位十六进制指纹（空 key 返回空串）。"""
     return hashlib.sha256(api_key.encode()).hexdigest()[:8] if api_key else ""
 
 
 def default_channel_name(base_url: str) -> str:
-    """空 name 兜底：服务商名；custom 端点取 host。"""
+    """空名称回退：优先取服务商名，自定义端点取主机名。"""
     provider = provider_for_url(base_url)
     if provider != "custom":
         return provider
@@ -248,22 +242,18 @@ def default_channel_name(base_url: str) -> str:
     return host or "endpoint"
 
 
-def wire_model(entry: ModelEntry | Mapping[str, Any]) -> str:
-    """模型条目 → 上游请求名（``redirect_model`` 非空优先，否则模型名）。"""
-    if isinstance(entry, ModelEntry):
-        return entry.redirect_model or entry.model
-    return str(entry.get("redirect_model") or "") or str(entry.get("model") or "")
+def wire_model(entry: ModelEntry) -> str:
+    """返回发往上游的实际模型名（配置了 ``redirect_model`` 时优先使用）。"""
+    return entry.redirect_model or entry.model
 
 
-def local_model_name(entry: ModelEntry | Mapping[str, Any]) -> str:
-    """模型条目 → 渠道内模型名（展示/探针报告键）。"""
-    if isinstance(entry, ModelEntry):
-        return entry.model
-    return str(entry.get("model") or "")
+def local_model_name(entry: ModelEntry) -> str:
+    """返回渠道内展示及探针报告使用的本地模型名。"""
+    return entry.model
 
 
 def _dedupe_and_cap_models(entries: list[ModelEntry]) -> list[ModelEntry]:
-    """按渠道内模型名去重保序，并检查不超过单渠道模型上限。"""
+    """按本地模型名去重保序，并校验不超过单渠道模型数量上限。"""
     seen: set[str] = set()
     out: list[ModelEntry] = []
     for entry in entries:
@@ -280,7 +270,7 @@ def _dedupe_and_cap_models(entries: list[ModelEntry]) -> list[ModelEntry]:
 
 
 class ModelEntry(BaseModel):
-    """渠道内单条模型配置（本地展示名 + 可选上游重定向名 + 开关/并发/effort）。"""
+    """渠道内单条模型配置（本地展示名、可选上游重定向名、开关、并发与推理强度）。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -329,7 +319,7 @@ class ModelEntry(BaseModel):
 
 
 class Stage1ProbeResult(BaseModel):
-    """探针段 1（``/v1/models`` 列表探测）结果。"""
+    """探针第一阶段（``/v1/models`` 列表探测）结果。"""
 
     verdict: Stage1Verdict = "unreachable"
     models: list[str] = Field(default_factory=list)
@@ -337,7 +327,7 @@ class Stage1ProbeResult(BaseModel):
 
 
 class ModelProbeResult(BaseModel):
-    """探针段 2 单模型翻译行为探测结果。"""
+    """探针第二阶段单模型翻译行为探测结果。"""
 
     verdict: ModelProbeVerdict
     latency_s: float = 0.0
@@ -346,7 +336,7 @@ class ModelProbeResult(BaseModel):
 
 
 class ProbeReport(BaseModel):
-    """两段行为探针完整报告（落盘于渠道 ``last_probe`` 及 ``/api/channels/probe`` 出参）。"""
+    """两阶段行为探针完整报告（记录于渠道 ``last_probe`` 与探测接口响应）。"""
 
     at: str
     key_fp: str = ""
@@ -355,7 +345,7 @@ class ProbeReport(BaseModel):
 
 
 class DiscoverModelsResponse(BaseModel):
-    """独立模型发现接口结果（复用段 1 探测逻辑）。"""
+    """上游模型目录发现接口响应。"""
 
     verdict: Stage1Verdict
     models: list[str] = Field(default_factory=list)
@@ -363,7 +353,7 @@ class DiscoverModelsResponse(BaseModel):
 
 
 class ChannelInput(BaseModel):
-    """写径单条渠道输入模型（``PUT /api/channels`` / ``ChannelStore.save`` 归一化前）。"""
+    """写入路径的单条渠道输入模型（``PUT /api/channels`` 与 ``ChannelStore.save`` 入参）。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -461,7 +451,7 @@ class ChannelInput(BaseModel):
 
 
 class ChannelRecord(ChannelInput):
-    """落盘渠道记录（带非空稳定 ``id`` 与服务端独占 ``last_probe``）。"""
+    """落盘渠道记录（含非空稳定 ``id`` 与服务端写入的 ``last_probe``）。"""
 
     id: StrictStr
     clear_credentials: StrictBool = Field(default=False, exclude=True)
@@ -474,7 +464,7 @@ class ChannelRecord(ChannelInput):
 
 
 class RouteConfig(BaseModel):
-    """路由选择小节（``channel_id`` 钉死渠道或 ``"auto"`` + 逻辑模型名）。"""
+    """路由配置（指定固定渠道 id 或 ``"auto"``，以及期望逻辑模型名）。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -509,7 +499,7 @@ class ChannelsFile(BaseModel):
 
 
 class PublicChannel(BaseModel):
-    """API 公开渠道出参：不含 ``api_key``，仅报凭据状态与 env 变量名。"""
+    """对外公开的脱敏渠道视图：不含 ``api_key``，仅返回凭据配置状态与变量名。"""
 
     id: str
     name: str
@@ -526,47 +516,27 @@ class PublicChannel(BaseModel):
     last_probe: ProbeReport | None = None
 
     @classmethod
-    def from_record(cls, c: ChannelRecord | Mapping[str, Any]) -> PublicChannel:
-        """内部渠道记录/dict → 脱敏公开视图（``api_key`` 永不出参）。"""
-        raw = c.model_dump() if isinstance(c, ChannelRecord) else dict(c)
-        key_env = str(raw.get("key_env") or "")
-        last_probe_raw = raw.get("last_probe")
-        last_probe = (
-            last_probe_raw
-            if isinstance(last_probe_raw, ProbeReport)
-            else (
-                ProbeReport.model_validate(last_probe_raw)
-                if isinstance(last_probe_raw, Mapping)
-                else None
-            )
-        )
+    def from_record(cls, c: ChannelRecord) -> PublicChannel:
+        """将内部渠道记录转换为脱敏公开视图。"""
         return cls(
-            id=str(raw["id"]),
-            name=str(raw["name"]),
-            preset=str(raw["preset"]),
-            base_url=str(raw["base_url"]),
-            protocol=str(raw["protocol"]),
-            models=[
-                m if isinstance(m, ModelEntry) else ModelEntry.model_validate(m)
-                for m in raw.get("models") or ()
-            ],
-            priority=int(raw["priority"]),
-            max_concurrency=raw.get("max_concurrency"),
-            enabled=bool(raw["enabled"]),
-            has_api_key=bool(raw.get("api_key")),
-            key_env=key_env,
-            has_env_key=bool(key_env and env_raw(key_env)),
-            last_probe=last_probe,
+            id=c.id,
+            name=c.name,
+            preset=c.preset,
+            base_url=c.base_url,
+            protocol=c.protocol,
+            models=[m.model_copy() for m in c.models],
+            priority=c.priority,
+            max_concurrency=c.max_concurrency,
+            enabled=c.enabled,
+            has_api_key=bool(c.api_key),
+            key_env=c.key_env,
+            has_env_key=bool(c.key_env and env_raw(c.key_env)),
+            last_probe=c.last_probe.model_copy(deep=True) if c.last_probe else None,
         )
-
-
-def public_channel(c: ChannelRecord | Mapping[str, Any]) -> dict[str, Any]:
-    """Channel → 公开脱敏 dict（兼容外部 dict 消费面，底层复用 ``PublicChannel``）。"""
-    return PublicChannel.from_record(c).model_dump()
 
 
 class ChannelsViewResponse(BaseModel):
-    """``GET/PUT /api/channels`` 与 ``POST /api/channels/route`` 统一出参。"""
+    """``GET/PUT /api/channels`` 与 ``POST /api/channels/route`` 响应。"""
 
     channels: list[PublicChannel]
     route: RouteConfig
@@ -593,11 +563,11 @@ class ChannelsPutRequest(BaseModel):
 
 
 class RouteUpdateRequest(RouteConfig):
-    """``POST /api/channels/route`` 路由选择写请求体。"""
+    """``POST /api/channels/route`` 路由更新请求体。"""
 
 
 class ChannelPresetItem(BaseModel):
-    """单条服务商预设出参（附当前环境 ``has_env_key`` 探测位）。"""
+    """单条服务商预设及对应环境变量检测结果。"""
 
     id: str
     name: str
@@ -609,7 +579,7 @@ class ChannelPresetItem(BaseModel):
 
 
 class ChannelPresetsResponse(BaseModel):
-    """``GET /api/channels/presets`` 预设目录响应。"""
+    """``GET /api/channels/presets`` 预设列表响应。"""
 
     presets: list[ChannelPresetItem]
 
@@ -640,7 +610,7 @@ class ChannelProbeByIdRequest(BaseModel):
 
 
 class ChannelProbeBareRequest(BaseModel):
-    """``POST /api/channels/probe`` 裸端点直探请求体（强制显式 ``api_key`` 防 exfil）。"""
+    """``POST /api/channels/probe`` 裸端点直探请求体（须显式提供 ``api_key``）。"""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -688,7 +658,7 @@ ChannelProbeRequest = ChannelProbeByIdRequest | ChannelProbeBareRequest
 
 
 def default_channel() -> ChannelRecord:
-    """全新安装默认播种渠道：内建网关端点（无落盘 key，走约定 env 凭据）。"""
+    """全新安装时的默认渠道记录（指向本地网关，凭据走环境变量）。"""
     return ChannelRecord(
         id="default",
         name=default_channel_name(DEFAULT_BASE_URL),

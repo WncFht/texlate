@@ -20,7 +20,7 @@ _SPAN_COLS = "seq, chunk_id, src_file, byte_start, byte_end, kind, src_text"
 
 
 class ChunkRepo(_Repo):
-    """chunks 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
+    """``chunks`` 表仓储，负责分块写入与查询。"""
 
     def insert_chunks(self, task_id: str, rows: list[dict[str, Any]]) -> None:
         """批量插 chunks（parsing 完成物证，§3.4.1）。
@@ -64,7 +64,7 @@ class ChunkRepo(_Repo):
         return row is not None
 
     def chunk_exists(self, task_id: str, seq: int) -> bool:
-        """``(task_id, seq)`` chunk 存在性——单块重译端点的合法块闸。"""
+        """检查 ``(task_id, seq)`` 分块是否存在，用于单块重译端点校验。"""
         row = self.conn.execute(
             "SELECT 1 FROM chunks WHERE task_id = ? AND seq = ? LIMIT 1",
             (task_id, seq),

@@ -217,20 +217,20 @@ class CliSink:
             return
         console.print(msg, style="dim", highlight=False)
 
-    def event(self, etype: str, payload: dict[str, Any]) -> None:
+    def event(self, kind: str, payload: dict[str, Any]) -> None:
         """实况帧分发——未知类型 dim 折行不丢。"""
-        if etype == "stage":
+        if kind == "stage":
             self._on_stage(payload)
-        elif etype == "translate":
+        elif kind == "translate":
             self._on_translate(payload)
-        elif etype == "logfix":
+        elif kind == "logfix":
             self._on_logfix(payload)
-        elif etype == "fixloop":
+        elif kind == "fixloop":
             self._on_fixloop(payload)
-        elif etype == "verdict":
+        elif kind == "verdict":
             self._on_verdict(payload)
         else:
-            console.print(f"· {etype} {payload}", style="dim", highlight=False)
+            console.print(f"· {kind} {payload}", style="dim", highlight=False)
 
     # ---------------------------------------------------------------- 帧渲染
 

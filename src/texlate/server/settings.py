@@ -1,25 +1,8 @@
-"""本地设置层（2026-09-15-web-layer.md §4）——``settings.json`` 只存任务策略/外观键。
+"""本地设置存储层（``settings.json``），保存任务策略、并发、配额与外观配置。
 
-端点配置（``api_key``/``base_url``/``model``/``dialect``）自渠道改造起
-全部迁往 ``channels.json``（``server/channels.py`` 数据层）——本文件
-不再携带任何 BYOK 字段；旧文件的四键由 ``ChannelStore.bootstrap``
-一次性物化剥走。凭据决议只认两级：请求头 ``X-Texlate-*`` >
-环境变量（``resolve_auth``）；渠道命中的请求再走渠道凭据阶梯。
-
-三关切拆叶（本文件留 SettingsStore 本体与字段 spec 单源）：
-
-- ``validate.py``：``base_url``/``model``/``dialect`` 边界校验——渠道写径
-  与 auth 决议径共用件，独立成叶解开 settings↔auth 双向依赖。
-- ``auth.py``：凭证两级回落（``resolve_auth``/``AuthContext``/env 兜底）
-  + ``tenant_for``/``server_salt`` 指纹盐。
-- ``logredact.py``：日志脱敏（``scrub``/``RedactFilter``/``install_log_scrub``）。
-
-不落日志防线：异常边界 ``scrub()`` 先过、根 logger 挂
-:class:`RedactFilter` 同款正则 scrub、``validate_base_url`` 拒
-userinfo/query + 非 localhost/tailnet 强制 https。
-
-公共面守恒：``settings.X`` 与 ``from texlate.server.settings import X``
-逐名照旧（含 tests/ 白盒钉点 ``_parse_origin``/``_check_cors_origins``）。
+模型端点与密钥配置位于 :mod:`texlate.channels`（``channels.json``）；
+本模块不存储 API key 或渠道凭据。运行时凭据解析由 :mod:`texlate.server.auth`
+负责，日志脱敏装配由 :mod:`texlate.server.logredact` 负责。
 """
 
 from __future__ import annotations
@@ -44,35 +27,7 @@ from texlate.core.config import (
     env_str,
 )
 from texlate.core.fs import atomic_json, data_root
-from texlate.pipeline.share import cache_scope  # noqa: F401 -- 寻址键政策出叶（单源在 pipeline.share）
-from texlate.server.auth import (  # noqa: F401 -- auth 关切出叶，属性面守恒
-    _SALT_LOCK,
-    BYOK_FIELDS,
-    SALT_FILE,
-    AuthContext,
-    env_base_url,
-    env_dialect,
-    env_key_for,
-    env_model,
-    resolve_auth,
-    server_salt,
-    tenant_for,
-)
-from texlate.server.logredact import (  # noqa: F401 -- 脱敏关切出叶
-    _KEY_PATTERNS,
-    _LOG_NAMES,
-    RedactFilter,
-    install_log_scrub,
-    scrub,
-)
 from texlate.server.schemas.common import ENGINE_NAMES, TARGET_LANGS
-from texlate.server.validate import (  # noqa: F401 -- 边界校验出叶
-    MODEL_MAX_LEN,
-    _is_plaintext_ok_host,
-    validate_base_url,
-    validate_dialect,
-    validate_model,
-)
 
 log = logging.getLogger(__name__)
 
@@ -235,7 +190,7 @@ def _check_compile_timeout(value: object) -> float:
 
 
 def _check_enum(name: str, allowed: Collection[str]) -> Callable[[Any], Any]:
-    """写径枚举闸工厂：非白名单值 → ValueError（读径容错由 ``_load_enum`` 对称）。"""
+    """写入端枚举校验工厂：非白名单值抛出 ``ValueError``（与 ``_load_enum`` 对称）。"""
 
     def check(value: object) -> object:
         if value not in allowed:
@@ -280,11 +235,7 @@ def _load_str(value: object, default: str) -> str:
 
 
 def _load_enum(value: object, allowed: Collection[str], default: str) -> str:
-    """枚举字段容错读：非白名单值（手改文件）→ 默认。
-
-    ``engine``/``target_lang`` 非法值若 ``str()`` 原样透传，``public()``
-    回吐脏值、下游任务创建按白名单全 400——手改一行即锁死新建任务面。
-    """
+    """枚举字段容错读：文件被手动改为非白名单值时回退默认，避免对外返回非法值。"""
     s = _load_str(value, default)
     if s not in allowed:
         log.warning("settings.json 非法枚举值已回落默认: %r → %r", s, default)
@@ -308,9 +259,8 @@ def _load_concurrency(value: object) -> int:
     ``load()`` 其余字段的强转（``str``/``bool``）永不炸——唯一会抛的是
     本项 ``int()``；手改文件留个 ``"abc"`` 会炸穿 ``load()`` 连带全部
     ``_auth``/settings 端点 500，与 ``_load_quota`` 同口径容错回落。
-    缺省 10 对齐 translating 段历史每任务 worker 数——本键自渠道改造起
-    升任服务级在飞总闸（``_scope_limits`` global scope），缺省守住
-    单任务历史吞吐。
+    缺省 10 对齐翻译阶段历史每任务并发数，同时作为服务级全局并发上限
+    （``_scope_limits`` global scope）。
     """
     raw = value or 10
     if not isinstance(raw, (str, bytes, bytearray, int, float)):
@@ -335,8 +285,8 @@ def _load_compile_timeout(value: object) -> float:
 def _load_bool(value: object, *, default: bool) -> bool:
     """布尔字段容错读：str 走 falsy 集（``opt_bool`` 同口径）。
 
-    手改 ``"false"``/``"0"`` 若裸 ``bool()`` 反读 True——save 侧
-    写径闸死非 bool，load 侧须解析字符串语义才对称。
+    手改 ``"false"``/``"0"`` 若直接 ``bool()`` 会反读为 True——写入端
+    严格拒绝非 bool，读取端按字符串语义解析以保持对称。
     缺键（None）落 default，其余类型维持 ``bool()`` 语义。
     """
     if value is None:
@@ -351,12 +301,11 @@ def _load_bool(value: object, *, default: bool) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class _FieldSpec:
-    """settings.json 单字段知识单源——``FIELDS``/写径校验/读径容错三面同源。
+    """``settings.json`` 单字段声明（字段列表、写入校验与读取容错单源定义）。
 
-    ``scalar``：写径标量类型闸（``str``/``bool``，``None`` = 容器/数值型
-    字段由 ``check`` 自带类型容错）；``load``：读径容错归一化；``check``：
-    写径校验器（``None`` = 只过标量闸——``api_key``/``glossary``/
-    ``context_guidance``）。新增字段只改 ``_FIELD_SPECS`` 一行。
+    ``scalar``：写入端标量类型校验（``str``/``bool``；``None`` 表示由 ``check``
+    自行处理容器或数值类型）；``load``：读取端容错归一化；``check``：写入端校验器
+    （``None`` 表示仅做标量类型检查）。新增字段只需在 ``_FIELD_SPECS`` 添加一行。
     """
 
     name: str
@@ -417,17 +366,15 @@ _FIELD_SPECS: tuple[_FieldSpec, ...] = (
 
 _FIELD_NAMES = tuple(spec.name for spec in _FIELD_SPECS)
 
-#: 标量闸报错文案——``str``/``bool`` 之外出现新 scalar 须先扩表
+#: 标量类型校验报错文案（``str``/``bool`` 之外新增标量类型时须同步扩充）。
 _SCALAR_LABEL: Final[dict[type, str]] = {str: "字符串", bool: "布尔值"}
 
 
 def _normalize_updates(values: dict[str, Any]) -> None:
-    """``save`` 的逐字段归一化/校验（就地改写 ``values``）。
+    """``save`` 的逐字段校验与归一化（就地改写 ``values``）。
 
-    两段闸序（与原 ``_check_scalar_types`` + 校验链同构）：先全字段标量
-    类型闸（``str`` 字段拒容器——``dict`` 撞枚举 frozenset 校验是
-    TypeError 不是 ValueError、``dict/list`` 落 ``str()`` 成字面量脏持久
-    化），再逐字段 ``check`` 归一化。多字段同坏的报错先后按 spec 表序。
+    先对全字段执行标量类型检查（拒绝将容器误序列化为字符串），再按声明表顺序
+    逐字段运行 ``check`` 校验与归一化。
     """
     for spec in _FIELD_SPECS:
         if (

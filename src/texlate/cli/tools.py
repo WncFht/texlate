@@ -49,6 +49,4 @@ def tools_install_hjfy() -> None:
     ) as e:
         typer.echo(f"hjfy-pdflatex 安装失败：{e}", err=True)
         raise typer.Exit(1) from None
-    typer.echo(
-        f"hjfy-pdflatex: 已安装 {toolchain.HJFY_PDFLATEX_SPEC.version} → {path}"
-    )
+    typer.echo(f"hjfy-pdflatex: 已安装 {toolchain.HJFY_PDFLATEX_SPEC.version} → {path}")

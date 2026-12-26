@@ -26,8 +26,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: SPA 产物目录环境变量覆盖（dev 可直挂 ``web/dist``）——名本体注册在
-#: ``textutil.osutil``（``ENV_SPA_DIR``），本模块历史钉点名 ``SPA_DIR_ENV`` 别名守恒
+#: SPA 产物目录环境变量名（开发期可直接指向 ``web/dist``），定义于 ``texlate.core.config.ENV_SPA_DIR``。
 
 
 def spa_dir() -> Path | None:

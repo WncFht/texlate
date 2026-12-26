@@ -159,7 +159,7 @@ def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | Non
     （``upload_tex`` 解包分派）曾自持一份序相反的级联（``sniff()`` 先于
     ``PK`` 判定），收编目标是同消费本函数。统一序：
     ``%PDF`` → ``PK\x03\x04`` → tar/single_gz(``sniff``) → tex 后缀/可解码
-    文本 → ``unknown``。tar/single 臂的解压载荷随 ``SniffResult`` 带出，
+    文本 → ``unknown``。tar/single 分支的解压载荷随 ``SniffResult`` 返回，
     消费方直喂 ``unpack_sniffed`` 不二次 gunzip。
     """
     if data[:4] == b"%PDF":
@@ -204,7 +204,7 @@ def pdf_pages(pdf: Path) -> int:
 def _looks_text(data: bytes) -> bool:
     """粗糙文本判定：前 64KB 可 UTF-8 解码且无 NUL（NUL 探窗与解码同窗）。
 
-    NUL 是合法 UTF-8 码点——解码闸单独拦不住二进制；探窗此前只有
+    NUL 是合法 UTF-8 码点——仅靠解码校验无法拦截二进制文件；探窗此前只有
     4KB，NUL 落在 (4KB,64KB) 的二进制会误判文本写成 ``.tex``。
     """
     head = data[:65536]

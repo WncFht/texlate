@@ -27,11 +27,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from starlette.testclient import TestClient
 
+from texlate.channels.schema import ChannelInput, ModelEntry, RouteConfig
+from texlate.channels.store import ChannelStore
 from texlate.compile.engine.route import ENGINE_NAMES as ROUTE_ENGINE_NAMES
 from texlate.server import http, runner
 from texlate.server.app import create_app
-from texlate.server.channels.schema import ChannelInput, ModelEntry
-from texlate.server.channels.store import ChannelStore
 from texlate.server.routers.files import _MEDIA
 from texlate.server.schemas import (
     ENGINE_NAMES,
@@ -267,7 +267,13 @@ def test_tasks_list_exposes_published_rev_and_engine(tmp_path: Path) -> None:
                 row["id"],
                 expected_rev,
                 "hjfy-pdflatex",
-                {"zh_pdf": {"path": "builds/rev-2/zh.pdf", "bytes": 123, "sha256": "aa"}},
+                {
+                    "zh_pdf": {
+                        "path": "builds/rev-2/zh.pdf",
+                        "bytes": 123,
+                        "sha256": "aa",
+                    }
+                },
             )
 
         client.portal.call(_publish)
@@ -297,7 +303,9 @@ def test_src_html_served_with_text_html_and_csp_sandbox(tmp_path: Path) -> None:
                 model="gpt-4o-mini",
                 arxiv_id="2401.00002",
             )
-            store.put_file(tid, "src_html", "src.html", size=28, sha256="deadbeef")
+            store.files.put_file(
+                tid, "src_html", "src.html", size=28, sha256="deadbeef"
+            )
 
         client.portal.call(_seed)
 
@@ -328,7 +336,7 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
         route={"channel_id": "auto", "model": ""},
     )
     loaded = store.load()
-    assert loaded["channels"][0]["api_key"] == "sk-secret-value-1234"
+    assert loaded.channels[0].api_key == "sk-secret-value-1234"
 
     # Mutually exclusive with api_key / key_env
     with pytest.raises(ValueError, match="clear_credentials"):
@@ -341,8 +349,8 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
 
     # update_route updates route without disturbing channel credentials
     updated = store.update_route({"channel_id": "ch-one", "model": "gpt-4o-mini"})
-    assert updated["route"] == {"channel_id": "ch-one", "model": "gpt-4o-mini"}
-    assert updated["channels"][0]["api_key"] == "sk-secret-value-1234"
+    assert updated.route == RouteConfig(channel_id="ch-one", model="gpt-4o-mini")
+    assert updated.channels[0].api_key == "sk-secret-value-1234"
 
     # clear_credentials=True explicitly wipes inline key & key_env
     cleared = store.save(
@@ -357,8 +365,8 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
             )
         ]
     )
-    assert cleared["channels"][0]["api_key"] == ""
-    assert cleared["channels"][0]["key_env"] == ""
+    assert cleared.channels[0].api_key == ""
+    assert cleared.channels[0].key_env == ""
 
 
 def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
@@ -381,7 +389,9 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
         ) -> _FakeResp:
             _ = params
             if path == "/papers/v3/feed":
-                return _FakeResp({"papers": [{"github_stars": "42", "paper_summary": "raw"}]})
+                return _FakeResp(
+                    {"papers": [{"github_stars": "42", "paper_summary": "raw"}]}
+                )
             if path == "/search/v2/paper/fast":
                 return _FakeResp([{"paperId": 12345, "title": ["nested"]}])
             if path == "/papers/v3/legacy/2401.00099":
@@ -434,7 +444,11 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
             )
 
         client.portal.call(_seed_task)
-        weird_payload = {"label": 1, "meta": {"year": "2024"}, "extra_list": [True, None]}
+        weird_payload = {
+            "label": 1,
+            "meta": {"year": "2024"},
+            "extra_list": [True, None],
+        }
         r_put = client.put(
             f"/api/task/{tid}/refs/kept",
             json={"key": "k1", "payload": weird_payload},
@@ -443,4 +457,3 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
         r_get = client.get(f"/api/task/{tid}/refs/kept")
         assert r_get.status_code == HTTPStatus.OK
         assert r_get.json() == {"kept": {"k1": weird_payload}}
-

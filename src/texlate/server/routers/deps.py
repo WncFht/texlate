@@ -17,27 +17,27 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
 
+from texlate.channels.validate import validate_model
 from texlate.core.config import ENV_TRANSLATOR, env_str
 from texlate.pipeline.config import front_matter_of
 from texlate.pipeline.share import cache_key_for
-from texlate.server.channels import routed_auth
-from texlate.server.http import _api_error
-from texlate.server.runner import Secrets, artifact_urls
-from texlate.server.settings import (
-    TARGET_LANGS,
+from texlate.server.auth import (
     AuthContext,
     env_base_url,
     env_model,
     resolve_auth,
-    server_mode,
-    validate_model,
+    routed_auth,
 )
+from texlate.server.http import _api_error
+from texlate.server.runner import Secrets, artifact_urls
+from texlate.server.schemas.common import TARGET_LANGS
+from texlate.server.settings import server_mode
 from texlate.server.store import new_task_id, valid_task_id
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from texlate.server.channels import ChannelStore
+    from texlate.channels import ChannelStore
     from texlate.server.events import EventBus
     from texlate.server.runner import TaskRunner
     from texlate.server.settings import SettingsStore
@@ -136,8 +136,7 @@ class AppDeps:
         空值回落 ``auth(request)`` 快照（``.model`` /
         ``settings["target_lang"]``）——一次 auth 决议同时供两侧回落；
         违例 → ``_ApiError(400, invalid_request)``。tasks/upload 两域
-        共用本闸（原 ``tasks._resolve_model_lang``/``_upload_fields``
-        双份实现收编于此）。
+        共用此解析与校验逻辑。
         """
         auth = self.auth(request)
         try:
@@ -170,7 +169,7 @@ class AppDeps:
     def check_quota(
         self, auth: AuthContext, incoming_bytes: int, peer: str = ""
     ) -> None:
-        """Tenant 配额闸（settings.quota_max_*，0=不限）——超限 429。
+        """租户配额校验（``settings.quota_max_*``，0 表示不限），超限时返回 429。
 
         任务数按 ``tasks`` 行全量计（含终态行）；字节按已登记产物
         ``files.bytes`` 合计 + 本次入队载荷。reuse/idempotent 命中不建行，
@@ -188,7 +187,7 @@ class AppDeps:
         q_bytes = int(st.get("quota_max_bytes") or 0)
         if not (q_tasks or q_bytes):
             return
-        usage = self.store.tenant_usage(auth.tenant)
+        usage = self.store.files.tenant_usage(auth.tenant)
         if q_tasks and usage["tasks"] >= q_tasks:
             raise _api_error(
                 429, f"tenant 任务配额已用尽（{q_tasks}）", "quota_exceeded"
@@ -213,7 +212,7 @@ class AppDeps:
             )
         if q_bytes and bucket[1] + incoming_bytes > q_bytes:
             raise _api_error(429, f"同 IP 字节配额超限（{q_bytes}B）", "quota_exceeded")
-        # 过闸才累计——被拒请求不占桶；建行失败的多计是保守方向
+        # 校验通过后再累加计数，确保被拒请求不占用配额桶。
         bucket[0] += 1
         bucket[1] += incoming_bytes
 
@@ -240,19 +239,12 @@ class AppDeps:
         """
         auth = self.auth(request)
         store = self.store
-        # M1 缺 key 硬闸的两块判据（建行前算定，臂内共用）：
-        # ``mock_env`` —— ``TEXLATE_TRANSLATOR=mock`` 显式 opt-in 面
-        # （bench/e2e 夹具），该形态下建行即写 ``mock_run:1`` 审计键
-        # （``_SNAPSHOT_OPTS_DROP`` 同款不透出口径）；
-        # ``explicit_mock`` —— mock 可达即豁免缺 key 闸（env mock 或注入
-        # ``translator_factory`` 测试桩），否则无 key 请求建行即落
-        # ``needs_auth`` 终态不进队列——静默 Mock 译文按 done 交付 +
-        # 毒化段缓存/reuse 链是实测事故面（misc-pack §M1）。
+        # 缺 API key 拦截判据：显式模拟环境或注入测试工厂时豁免，否则建行即置为 needs_auth。
         mock_env = env_str(ENV_TRANSLATOR) == "mock"
         explicit_mock = mock_env or self.runner.has_translator_factory
         idem = request.headers.get("idempotency-key") or options.get("idempotency_key")
         if idem:
-            hit = store.find_by_idempotency(auth.tenant, str(idem))
+            hit = store.tasks.find_by_idempotency(auth.tenant, str(idem))
             if hit is not None:
                 return hit, 202, {"cache": "idempotent"}
             options = {**options, "idempotency_key": str(idem)}
@@ -261,7 +253,7 @@ class AppDeps:
             # （「这篇论文是否译过」存在性侧信道）——hjfy 对等共享缓存是
             # 既定产品特性，须消除时 TEXLATE_CACHE_SCOPE=per_key 按
             # 凭证指纹分桶（见 settings.cache_scope）。
-            active = store.find_active_by_cache_key(cache_key)
+            active = store.tasks.find_active_by_cache_key(cache_key)
             if active is not None:
                 raise _api_error(
                     409,
@@ -269,16 +261,15 @@ class AppDeps:
                     "duplicate_active",
                     task_id=active["id"],
                 )
-            done = store.find_reusable(cache_key)
+            done = store.tasks.find_reusable(cache_key)
             if done is not None:
                 if server_mode() == "server" and str(done["tenant"]) != auth.tenant:
                     # 跨租户命中——直接回 hit 行的 task_id 对本租户是死链
                     # （get_task tenant 检恒 404）。改走建行+worker
                     # post-resolve dedup：_materialize_reuse 把产物真拷进
                     # 本任务目录，租户拿到自己的可读任务句柄。
-                    # 存 alias（无版本）键使 stored≠resolved——钉版请求
-                    # 也能命中物化臂；share/upload 等不走 post_resolve 的
-                    # kind 保留原键（真跑语义不变，dedup 槽位照占）。
+                    # 存无版本别名键，使指定版本请求也可命中产物物化分支；
+                    # share/upload 等不走 post_resolve 的任务保留原键。
                     if kind in ("arxiv", "arxiv_html") and arxiv_id:
                         cache_key = cache_key_for(
                             arxiv_id=arxiv_id,
@@ -296,7 +287,7 @@ class AppDeps:
             # IntegrityError，须显式查收编：缺 key 用户重交同论文回
             # 既有 needs_auth 行（200 + task_id），补 key 走该行 retry
             # 通道，而非再堆一条新死行（misc-pack §M1 风险 1）。
-            needs = store.find_needs_auth_by_cache_key(cache_key)
+            needs = store.tasks.find_needs_auth_by_cache_key(cache_key)
             if needs is not None:
                 return needs, 200, {"reused": True}
         self.check_quota(
@@ -349,7 +340,7 @@ class AppDeps:
             if prefer != "fresh" and cache_key is not None:
                 # 检查 - 建行之间并发插入撞 ACTIVE 唯一索引——归 duplicate_active
                 # （原来裸 re-raise 出 FastAPI 成无码 500）
-                active = store.find_active_by_cache_key(cache_key)
+                active = store.tasks.find_active_by_cache_key(cache_key)
                 if active is not None:
                     raise _api_error(
                         409,
@@ -360,7 +351,7 @@ class AppDeps:
                 # 持槽行已迁出 ACTIVE（查 - 写窗内完成/取消）：needs_auth
                 # 撞键行收编 200——缺 key 重交指向可补 key 的既有行，
                 # 不发无 task_id 的 409 死信（misc-pack §M1 风险 1）
-                needs = store.find_needs_auth_by_cache_key(cache_key)
+                needs = store.tasks.find_needs_auth_by_cache_key(cache_key)
                 if needs is not None:
                     return needs, 200, {"reused": True}
                 # 剩余撞键面：持槽行是 mock_run 排除集内行（唯一索引不含
@@ -374,12 +365,8 @@ class AppDeps:
                 kw["cache_key"] = None
                 row = store.create_task(**kw)
         if auth.source == "none" and not explicit_mock and kind != "share":
-            # 缺 key 硬闸（M1）：建行即落 needs_auth 终态，不进队列——
-            # Mock 兜底译文按 done 静默交付是事故面；needs_auth 行复用
-            # 既有 UX（ResultBody 内联 key + retry 端点带 X-Texlate-Key）。
-            # ``kind=="share`` 豁免：share 链全程不 resolve translator
-            # （``_run_share`` 无 translating 段，compile 各 LLM 臂被
-            # ``_share_sourced`` 闸死）——零 token 消费不需要 key。
+            # 缺少 API key 时直接落 needs_auth 终态而不入队（避免静默回落至 Mock 翻译）。
+            # share 任务全程不调用翻译器，免除 key 校验。
             row = store.transition(
                 tid, "needs_auth", force=True, message="未配置 API Key"
             )

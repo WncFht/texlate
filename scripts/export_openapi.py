@@ -27,12 +27,12 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from texlate.server.app import create_app  # noqa: E402
-from texlate.server.channels.schema import (  # noqa: E402
+from texlate.channels.schema import (  # noqa: E402
     REASONING_EFFORTS,
     ModelProbeVerdict,
     Stage1Verdict,
 )
+from texlate.server.app import create_app  # noqa: E402
 from texlate.server.schemas import (  # noqa: E402
     ACTIVE_STATUSES,
     CHUNK_STATUSES,
@@ -190,7 +190,11 @@ def _schema_to_ts(schema: Any, indent: int = 2) -> str:  # noqa: C901, PLR0911, 
         elem = _schema_to_ts(items, indent) if items is not None else "unknown"
         return f"{_wrap_for_array(elem)}[]"
 
-    if raw_type == "object" or "properties" in schema or "additionalProperties" in schema:
+    if (
+        raw_type == "object"
+        or "properties" in schema
+        or "additionalProperties" in schema
+    ):
         return _object_to_ts(schema, indent)
 
     return "unknown"

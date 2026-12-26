@@ -1,8 +1,4 @@
-"""``fetch`` 命令 + ``_acquire``/``_echo_acquire`` 取源收口件。
-
-``Fetcher`` 经 ``_cli.Fetcher`` 调用期解析——测试 monkeypatch ``cli.Fetcher``
-面守恒（``worker.seams.X`` 同款缝）。
-"""
+"""``fetch`` 命令与源码获取辅助函数。"""
 
 from __future__ import annotations
 
@@ -12,12 +8,12 @@ from typing import Annotated
 
 import typer
 
-import texlate.cli as _cli
 from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.fetch import (
     AcquireResult,
     AcquireStatus,
+    Fetcher,
 )
 from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, app
 from texlate.cli._output import status
@@ -67,7 +63,7 @@ def _acquire(
     JSON + exit 1——不穿透成 traceback。
     """
     try:
-        with _cli.Fetcher() as fetcher:
+        with Fetcher() as fetcher:
             return acquire_source(
                 arxiv_id,
                 fetcher=fetcher,

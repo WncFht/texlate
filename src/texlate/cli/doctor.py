@@ -1,8 +1,4 @@
-"""``doctor`` 命令：环境自检逐项 ok/warn/fail/n/a。
-
-``find_tool``/``find_spec`` 经 ``_cli.`` 调用期解析——测试 monkeypatch
-``cli.find_tool``/``cli.find_spec`` 面守恒。
-"""
+"""``doctor`` 命令：环境自检逐项 ok/warn/fail/n/a。"""
 
 from __future__ import annotations
 
@@ -16,9 +12,10 @@ from http import HTTPStatus
 import httpx
 import typer
 
-import texlate.cli as _cli
 from texlate.cli._common import _is_file, app
+from texlate.cli.service import _probe_service
 from texlate.compile import toolchain
+from texlate.core.sandbox import find_tool
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +81,7 @@ def _doc_engines() -> list[_Check]:
     双双缺席升级 fail——``texlate run`` 无引擎可编译。
     """
     hjfy = toolchain.resolve_tool("hjfy-pdflatex")
-    xelatex = _cli.find_tool("xelatex")
+    xelatex = find_tool("xelatex")
     none = hjfy is None and xelatex is None
     out: list[_Check] = []
     if hjfy is not None:
@@ -131,8 +128,8 @@ def _doc_cjk_fonts() -> _Check:
     两探测器均缺 → n/a；确认到任一中文字体通路 → ok；可探但全空 → warn
     （xelatex 中文路径不可用；hjfy-pdflatex 内置中文字体仍可编译）。
     """
-    kp = _cli.find_tool("kpsewhich")
-    fc = _cli.find_tool("fc-list")
+    kp = find_tool("kpsewhich")
+    fc = find_tool("fc-list")
     if kp is None and fc is None:
         return _Check("cjk-fonts", "n/a", "kpsewhich/fc-list 均不在 PATH——无法探测")
     ctex = kp is not None and _doc_kpsewhich(kp, "ctex.sty")
@@ -173,7 +170,7 @@ def _doc_cjk_fonts() -> _Check:
 
 def _doc_pdftotext() -> _Check:
     """Poppler ``pdftotext``——judge CJK 核验主判据；缺席降级 log 判据（warn）。"""
-    p = _cli.find_tool("pdftotext")
+    p = find_tool("pdftotext")
     if p is None:
         return _Check(
             "pdftotext",
@@ -191,33 +188,34 @@ def _doc_gateway() -> _Check:
     ``resolve_auth`` 同序）；什么都没配 → n/a。key 只进请求头，
     绝不进输出。
     """
-    from texlate.server.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
+    from texlate.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
         ChannelStore,
-    )
-    from texlate.server.settings import (  # noqa: PLC0415
-        env_base_url,
-        env_dialect,
-        env_key_for,
         validate_dialect,
+    )
+    from texlate.core.config import (  # noqa: PLC0415
+        ENV_BASE_URL,
+        ENV_DIALECT,
+        env_raw,
     )
     from texlate.xlat.client import (  # noqa: PLC0415
         DEFAULT_BASE_URL,
         dialect_for_url,
         dialect_headers,
+        env_key_for_url,
         normalize_base_url,
     )
 
     cstore = ChannelStore(toolchain.data_root())
     resolved = cstore.resolve_route()
-    ch = resolved["channel"] if resolved else None
-    env_url = env_base_url()
+    ch = resolved.channel if resolved else None
+    env_url = env_raw(ENV_BASE_URL)
     if env_url:
-        # env 换端点 → 渠道内联 key 绝不跨地址发（exfil 墙），凭据只认 env 阶梯
+        # 环境变量指定新端点时，绝不把渠道内联 key 跨端点发送
         base_url = env_url
-        api_key = env_key_for(env_url)
+        api_key = env_key_for_url(env_url)
     else:
-        base_url = str(ch["base_url"]) if ch else ""
-        api_key = str(resolved["api_key"]) if resolved else ""
+        base_url = ch.base_url if ch else ""
+        api_key = resolved.api_key if resolved else ""
     if not base_url and not api_key:
         return _Check(
             "gateway",
@@ -226,11 +224,13 @@ def _doc_gateway() -> _Check:
             "（或 TEXLATE_BASE_URL/TEXLATE_API_KEY）",
         )
     base_url = normalize_base_url(base_url or DEFAULT_BASE_URL)
-    # env > 渠道（同 resolve_auth 序）——非 openai 方言的 /v1/models
-    # 缺席属端点形态而非配置坏，输出要带方言语境才不误诊
+    # 环境变量方言优先于渠道协议配置
     try:
-        dialect = env_dialect() or validate_dialect(
-            str((ch or {}).get("protocol") or "auto")
+        raw_env_dialect = env_raw(ENV_DIALECT)
+        dialect = (
+            validate_dialect(raw_env_dialect)
+            if raw_env_dialect
+            else validate_dialect((ch.protocol if ch else "") or "auto")
         )
         eff = dialect_for_url(base_url, dialect)
     except ValueError as e:
@@ -286,7 +286,7 @@ def _doc_data_dir() -> _Check:
 
 def _doc_babeldoc() -> _Check:
     """babeldoc——PDF 降级通路可选件；缺席 n/a 不算 fail。"""
-    p = _cli.find_tool("babeldoc")
+    p = find_tool("babeldoc")
     if p is None:
         return _Check(
             "babeldoc",
@@ -304,9 +304,7 @@ def _doc_service() -> _Check:
     pid 活但 health 不应答 → warn（起服中/卡死）；未在运行 → n/a
     （常驻服务是可选项，缺席非环境缺陷）。
     """
-    st = _cli._probe_service(  # noqa: SLF001 -- 调用期解析 monkeypatch 缝（tests 打 cli._probe_service）
-        toolchain.data_root()
-    )
+    st = _probe_service(toolchain.data_root())
     if st.state == "running":
         if st.foreign:
             return _Check(
@@ -333,7 +331,7 @@ def _doc_channels() -> _Check:
     在场 → 条数/启用数/路由决议命中；load 隔离出的 ``*-invalid-*``
     兄弟在场 → warn（坏表被 quarantine 过，值得人看一眼）。
     """
-    from texlate.server.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
+    from texlate.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
 
     root = toolchain.data_root()
     cstore = ChannelStore(root)
@@ -348,11 +346,11 @@ def _doc_channels() -> _Check:
     data = cstore.load()  # load 先跑——坏表此刻才改名隔离
     quarantined = sorted(root.glob("channels-invalid-*.json"))
     tail = f"；隔离残件 {len(quarantined)}" if quarantined else ""
-    channels = data["channels"]
-    enabled = sum(1 for c in channels if c.get("enabled"))
+    channels = data.channels
+    enabled = sum(1 for c in channels if c.enabled)
     resolved = cstore.resolve_route()
-    act = str(resolved["channel"]["id"]) if resolved else ""
-    route = data["route"]["channel_id"]
+    act = resolved.channel.id if resolved else ""
+    route = data.route.channel_id
     return _Check(
         "channels",
         "warn" if quarantined else "ok",

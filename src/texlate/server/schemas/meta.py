@@ -1,12 +1,14 @@
-"""Health / meta schemas for ``GET /api/health``."""
+"""``GET /api/health`` 健康检查响应模型。"""
 
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from texlate.server.schemas.common import omit_none
+
 
 class CompilerAvailability(BaseModel):
-    """Local compiler / sidecar availability flags."""
+    """本地编译引擎与辅助工具可用状态。"""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -16,7 +18,7 @@ class CompilerAvailability(BaseModel):
 
 
 class LocalHealthResponse(BaseModel):
-    """``GET /api/health`` payload in ``local`` mode."""
+    """本地单机模式下的 ``GET /api/health`` 响应。"""
 
     ok: bool
     version: str
@@ -27,11 +29,11 @@ class LocalHealthResponse(BaseModel):
 
 
 class ServerHealthResponse(BaseModel):
-    """``GET /api/health`` payload in ``server`` (multi-tenant) mode."""
+    """多租户服务端模式下的 ``GET /api/health`` 响应。"""
 
     ok: bool
     db: bool
-    queue_depth: int | None = None
+    queue_depth: int | None = omit_none()
 
 
 HealthResponse = LocalHealthResponse | ServerHealthResponse

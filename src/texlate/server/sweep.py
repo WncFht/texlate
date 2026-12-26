@@ -1,9 +1,7 @@
-"""server.sweep — 产物清扫/保留策略簇（自 ``app.py`` 拆出的后台维护叶）。
+"""产物清扫与保留策略后台维护模块。
 
-启动段 ``_sweep_orphan_task_dirs``（建行前落盘残骸孤儿目录清扫）
-+ 周期段 ``sweep_once``/``retention_loop``（终态瘦身 ``_slim_terminal``
-+ retention 淘汰 ``_sweep_delete``）。本叶不依赖 fastapi——``texlate.server``
-轻依赖纪律同 ``store``/``settings`` 面，惰性装载下可直 import。
+包含启动阶段孤儿目录清理（``_sweep_orphan_task_dirs``）与周期性保留策略
+（``sweep_once`` / ``retention_loop``），不依赖 FastAPI。
 """
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import stat as stat_mod
 import time
 from contextlib import suppress
 from typing import TYPE_CHECKING
@@ -21,9 +20,9 @@ from texlate.server.store import (
     Store,
     valid_task_id,
 )
-from texlate.server.store._common import _dir_size, _retention_drop_order
 
 if TYPE_CHECKING:
+    from collections.abc import Generator, Iterable
     from pathlib import Path
 
     from texlate.server.runner import TaskRunner
@@ -32,17 +31,41 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _sweep_orphan_task_dirs(store: Store, root: Path) -> int:
-    """启动清扫：``tasks/{id}`` 无对应 DB 行的孤儿目录 → 清扫数。
+def dir_size(d: Path) -> int:
+    """统计目录树内常规文件的总字节数；目录不存在或单文件不可读时安全忽略。"""
+    total = 0
+    try:
+        for p in d.rglob("*"):
+            with suppress(OSError):
+                st = p.stat()
+                if stat_mod.S_ISREG(st.st_mode):
+                    total += st.st_size
+    except OSError:
+        pass
+    return total
 
-    upload/share_import 在建行前落盘 blob——进程在写盘与 INSERT 之间
-    被杀会留孤儿目录。只在启动窗口跑（尚无并发建行）；名字非法或不
-    是 task-id 形态的条目不碰。
+
+def retention_drop_order(
+    candidates: Iterable[str], *, total_bytes: int, cap_bytes: int
+) -> Generator[str, int, None]:
+    """按容量上限驱动淘汰顺序的协程生成器。
+
+    每轮产出下一个候选 ``task_id``，调用方执行删除后通过 ``send(freed)``
+    反馈释放字节数，直至总占用降至 ``cap_bytes`` 以下或候选耗尽。
     """
+    for tid in candidates:
+        if total_bytes <= cap_bytes:
+            break
+        freed = yield tid
+        total_bytes -= freed
+
+
+def _sweep_orphan_task_dirs(store: Store, root: Path) -> int:
+    """启动清扫：删除 ``tasks/{id}`` 中无对应数据库记录的孤儿目录并返回清理数量。"""
     tasks_root = root / "tasks"
     if not tasks_root.is_dir():
         return 0
-    known = set(store.task_ids())
+    known = set(store.tasks.task_ids())
     n = 0
     for d in tasks_root.iterdir():
         if not (valid_task_id(d.name) and d.name not in known):
@@ -57,12 +80,7 @@ def _sweep_orphan_task_dirs(store: Store, root: Path) -> int:
 
 
 async def _slim_terminal(store: Store, runner: TaskRunner, tasks_dir: Path) -> None:
-    """瘦身段（无条件）：终态任务 ``tasks/{id}/`` 清未登记字节。
-
-    扫描体单源在 ``server/_common.slim_terminal_tasks``（与
-    ``POST /api/tasks/slim`` 同口径）；本段只管 sweep 语义——
-    不区分 tenant（本地库即全集），瘦出量进 log。
-    """
+    """对所有终态任务目录清理未登记的中间文件。"""
     slimmed, slim_freed = await slim_terminal_tasks(
         store, tasks_dir, skip=runner.inflight_task_ids()
     )
@@ -70,16 +88,10 @@ async def _slim_terminal(store: Store, runner: TaskRunner, tasks_dir: Path) -> N
         log.info("slim sweep: %d task(s), freed %d B", slimmed, slim_freed)
 
 
-async def _sweep_delete(  # noqa: C901 -- 两阶段淘汰阶梯平铺
+async def _sweep_delete(  # noqa: C901 -- 两阶段保留策略淘汰顺序清晰平铺
     store: Store, settings_store: SettingsStore, tasks_dir: Path
 ) -> None:
-    """删除段：``retention_days``/``retention_max_gb`` 淘汰整任务（全 0 = 关）。
-
-    retention 淘汰的 loop-native 实现——决策查询（``TaskRepo``
-    单侧化）+ ``delete_task_guard`` 条件写留在 loop，``_dir_size``/
-    ``rmtree`` 重 I/O 逐段 ``to_thread``；阶段二淘汰序/剪停判定单源
-    ``_retention_drop_order``。settings 每拍重读（PUT 即生效，不用重启）。
-    """
+    """按 ``retention_days`` 与 ``retention_max_gb`` 策略淘汰过期或超容的终态任务。"""
     st = settings_store.load()
     days = int(st.get("retention_days") or 0)
     max_gb = int(st.get("retention_max_gb") or 0)
@@ -89,24 +101,24 @@ async def _sweep_delete(  # noqa: C901 -- 两阶段淘汰阶梯平铺
     freed_bytes = 0
 
     async def _drop(tid: str) -> int:
-        """条件删行（loop）+ rmtree（thread）→ 目录字节数。"""
-        if not store.delete_task_guard(tid, blocked=ACTIVE_STATUSES):
+        """条件删除数据库记录并移除对应任务目录，返回释放字节数。"""
+        if not store.tasks.delete_task_guard(tid, blocked=ACTIVE_STATUSES):
             return 0
-        sz = await asyncio.to_thread(_dir_size, tasks_dir / tid)
+        sz = await asyncio.to_thread(dir_size, tasks_dir / tid)
         await asyncio.to_thread(shutil.rmtree, tasks_dir / tid, ignore_errors=True)
         removed.append(tid)
         return sz
 
     if days > 0:
         cutoff = time.time() - days * 86400
-        for tid in store.retention_candidates(cutoff):
+        for tid in store.tasks.retention_candidates(cutoff):
             freed_bytes += await _drop(tid)
     if max_gb > 0:
         cap = max_gb * (1 << 30)
-        total = await asyncio.to_thread(_dir_size, tasks_dir)
+        total = await asyncio.to_thread(dir_size, tasks_dir)
         if total > cap:
-            order = _retention_drop_order(
-                store.terminal_oldest_first(),
+            order = retention_drop_order(
+                store.tasks.terminal_oldest_first(),
                 total_bytes=total,
                 cap_bytes=cap,
             )
@@ -131,7 +143,7 @@ async def sweep_once(
     runner: TaskRunner,
     tasks_dir: Path,
 ) -> None:
-    """Retention sweep 一拍：终态瘦身 + 保留策略淘汰（可测单元）。"""
+    """执行一次保留策略清扫：终态瘦身与超期/超容淘汰。"""
     await _slim_terminal(store, runner, tasks_dir)
     await _sweep_delete(store, settings_store, tasks_dir)
 
@@ -142,13 +154,10 @@ async def retention_loop(
     runner: TaskRunner,
     tasks_dir: Path,
 ) -> None:
-    """产物保留策略周期 sweep（每 10min 一拍：瘦身 + retention 删除）。
-
-    失败只 log——保留策略是后台清扫面，故障绝不拖垮服务。
-    """
+    """周期性后台清理循环（每 10 分钟执行一次，单次异常仅记录日志）。"""
     while True:
         await asyncio.sleep(600)
         try:
             await sweep_once(store, settings_store, runner, tasks_dir)
-        except Exception as e:  # noqa: BLE001 -- 后台清扫失败只留 warning
+        except Exception as e:  # noqa: BLE001 -- 后台清扫失败只记录告警
             log.warning("retention sweep failed: %s", e)

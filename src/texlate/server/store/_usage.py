@@ -9,7 +9,7 @@ from texlate.server.store._common import _Repo
 
 
 class UsageRepo(_Repo):
-    """task_usage 表聚合。构造只存门面回指——连接在 ``open()`` 后才可用。"""
+    """``task_usage`` 表仓储，负责调用与 token 用量记录。"""
 
     def record_usage(  # noqa: PLR0913 -- usage 聚合六元组是 spec 定案字段
         self,

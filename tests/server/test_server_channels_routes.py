@@ -124,7 +124,7 @@ class TestGetPut:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """渠道级冷却中 → cooling 出 id；pin 冷却渠道 → active_id 空（无路由）。"""
-        from texlate.server import channels as ch  # noqa: PLC0415
+        from texlate import channels as ch  # noqa: PLC0415
 
         cd = ch.Cooldowns()
         monkeypatch.setattr(ch, "cooldowns", cd)
@@ -217,20 +217,25 @@ class TestPresets:
 class TestProbe:
     def _stub(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         """打桩路由面 probe_channel；返回调用记录表。"""
+        from texlate.channels import ProbeReport  # noqa: PLC0415
+
         calls: list[dict[str, Any]] = []
 
         async def fake(
-            base_url: str, api_key: str, protocol: str, models: list[dict[str, Any]]
-        ) -> dict[str, Any]:
+            base_url: str, api_key: str, protocol: str, models: list[Any]
+        ) -> ProbeReport:
             calls.append(
                 {
                     "base_url": base_url,
                     "api_key": api_key,
                     "protocol": protocol,
-                    "models": models,
+                    "models": [
+                        m.model_dump() if hasattr(m, "model_dump") else m
+                        for m in models
+                    ],
                 }
             )
-            return _report()
+            return ProbeReport.model_validate(_report())
 
         monkeypatch.setattr("texlate.server.routers.channels.probe_channel", fake)
         return calls

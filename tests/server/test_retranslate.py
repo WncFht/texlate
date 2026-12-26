@@ -69,7 +69,7 @@ def _wait_event(db: Path, tid: str, needle: str, timeout: float = 20.0) -> dict:
     while time.monotonic() < deadline:
         s2 = _store(db)
         try:
-            evs = s2.events_since(tid, 0)
+            evs = s2.events.events_since(tid, 0)
         finally:
             s2.close()
         hit = next(
@@ -168,7 +168,7 @@ class TestRetranslateJob:
             row = s2.get(tid)
             assert row is not None
             assert row["status"] == "done"
-            files = s2.files(tid)
+            files = s2.files.list_files(tid)
         finally:
             s2.close()
         assert "zh_pdf" in files
@@ -233,8 +233,8 @@ class TestRetranslateJob:
             def setup() -> str:
                 row = mk_task_row(store)
                 tid = str(row["id"])
-                store.insert_chunks(tid, [mk_chunk_row(0)])
-                store.update_chunk(
+                store.chunks.insert_chunks(tid, [mk_chunk_row(0)])
+                store.chunks.update_chunk(
                     tid, "c0", {"translation": "这是译文", "status": "ok"}
                 )
                 store.conn.commit()

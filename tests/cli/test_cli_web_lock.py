@@ -82,7 +82,7 @@ class TestServiceLock:
 
     def test_acquire_writes_meta_and_releases(self, tmp_path: Path) -> None:
         """拿锁写 {pid,url}；fd 关闭后锁可重获取（进程死亡释放语义）。"""
-        from texlate.cli import _service_lock  # noqa: PLC0415
+        from texlate.cli.web import _service_lock  # noqa: PLC0415
 
         fh, existing = _service_lock(tmp_path, "127.0.0.1", 8765)
         assert existing is None
@@ -99,7 +99,7 @@ class TestServiceLock:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``TEXLATE_MODE=server`` 多副本部署形态跳过锁（§6）。"""
-        from texlate.cli import _service_lock  # noqa: PLC0415
+        from texlate.cli.web import _service_lock  # noqa: PLC0415
 
         monkeypatch.setenv("TEXLATE_MODE", "server")
         fh, existing = _service_lock(

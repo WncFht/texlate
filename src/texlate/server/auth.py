@@ -23,16 +23,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from texlate.channels.routing import RoutedChannel
+
+from texlate.channels.validate import (
+    validate_base_url,
+    validate_dialect,
+    validate_model,
+)
 from texlate.core.config import (
     ENV_BASE_URL,
     ENV_DIALECT,
     ENV_MODEL,
     env_raw,
-)
-from texlate.server.validate import (
-    validate_base_url,
-    validate_dialect,
-    validate_model,
 )
 from texlate.xlat.client import (
     DEFAULT_BASE_URL,
@@ -169,13 +171,12 @@ def server_salt(root: Path) -> str:
 
 @dataclass(frozen=True, slots=True)
 class AuthContext:
-    """一次请求解析出的有效凭证（只在内存里活过任务生命周期）。
+    """解析单次请求的有效凭据（仅驻留内存，随任务生命周期释放）。
 
-    ``source`` ∈ ``header | channel | env | none``——任务行记
-    ``auth_source``，重启恢复时 header 源任务转 ``needs_auth``；
-    ``channel`` 由 deps 渠道路由臂盖章（渠道档凭据）。
-    ``channel_id`` 是渠道路由命中档的 id（deps 路由臂写入）——worker
-    侧冷却落戳/并发作用域/回退臂建档的归属键；空 = 非渠道路径。
+    ``source`` 取值 ``header | channel | env | none``，记录在任务行 ``auth_source``，
+    用于服务重启恢复时将 ``header`` 来源任务转为 ``needs_auth``。
+    ``channel_id`` 标识渠道路由命中的渠道 ID，供执行器冷却记账、并发限流与回退链路使用；
+    为空表示非渠道路径。
     """
 
     api_key: str = ""
@@ -198,7 +199,7 @@ def _resolve_field(
     env 值统一再过一遍 ``spec.validate``——``env_base_url`` 裸读不自校验；
     ``env_model``/``env_dialect`` 已自校验，``validate_*`` 幂等重跑无副作用。
     """
-    assert spec.validate is not None  # noqa: S101 -- api_key 专径不走本臂，表内约定
+    assert spec.validate is not None  # noqa: S101 -- api_key 走独立分支，表内保证非空
     if header_value:
         return spec.validate(header_value)
     env = spec.env(base_url)
@@ -236,9 +237,8 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
     server 形态例外：无 header key 时 key 不回落 env——匿名
     桶永不携带部署方凭据（匿名 mutation 由 app 中间件 401 挡死，读面
     也绝不外借 key）。
-    跨槽闸：``header_base_url`` 显式指定了端点却没带 key 时，env 存下的
-    凭证只回灌给自己的槽位（env key ↔ env 端点）；异槽一律匿名——防
-    本地任意进程把部署方 key 引到自选端点（exfil oracle）。
+    跨端点隔离：若请求头显式指定 ``header_base_url`` 但未携带 key，则环境变量中的
+    凭据仅在命中同一环境变量端点时生效，否则保持匿名，防止将部署方 key 导向任意外部端点。
     ``headers`` 是请求头面（deps 直传 ``request.headers``）——查名按
     ``BYOK_FIELDS`` 单源；给定时覆盖全部 ``header_*`` kwarg，kwarg 面
     保留给单字段直调/测试。``key_env_lookup`` 是 channels.json
@@ -270,10 +270,7 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
     elif mode == "server":
         api_key, source = "", "none"
     else:
-        # 跨槽闸：header 显式指了别的端点却没带 key 时，env 存下的凭证
-        # 只回灌给它自己的槽位——env key 只在复指 env 端点时放行；
-        # 异槽 → 匿名。否则本地任意可发请求的进程都能把部署方 key
-        # 引到攻击者端点（exfil oracle）。
+        # 跨端点隔离：请求头显式指定了其他端点却未带 key 时，不回灌环境变量凭据。
         try:
             env_norm = validate_base_url(env_url) if env_url else ""
         except ValueError:
@@ -282,10 +279,8 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
         env_ok = not header_in["base_url"] or (bool(env_norm) and base_url == env_norm)
         api_key, source = "", "none"
         if key_env_lookup is not None:
-            # 渠道 key_env 槽：lookup(base_url) 命中即槽自证——渠道仅
-            # 存于拥有者登记的端点，天然免 env_ok 跨槽闸（它不跟攻击者
-            # 端点走）；专名绑定优先于泛用 provider env（同 endpoint 的
-            # 定向轮换 vs TEXLATE_API_KEY 兜底，specific wins）
+            # 渠道专属 key_env 已与渠道注册的端点绑定，不受跨端点隔离限制，
+            # 且优先级高于通用 provider 环境变量。
             env_name = key_env_lookup(base_url)
             if env_name:
                 api_key = env_raw(env_name)
@@ -304,4 +299,32 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
         source=source,
         tenant=tenant_for(api_key, mode=mode, salt=salt),
         settings=settings,
+    )
+
+
+def routed_auth(
+    routed: RoutedChannel,
+    *,
+    settings: dict[str, Any] | None = None,
+    mode: str = "local",
+    salt: str = "",
+) -> AuthContext:
+    """将渠道路由结果转换为 ``AuthContext``（``TEXLATE_DIALECT`` 优先于渠道 protocol）。"""
+    ch = routed.channel
+    key = routed.api_key
+    src = routed.key_source
+    source = {
+        "channel": "channel",
+        "provider_env": "env",
+        "none": "none",
+    }.get(src, "env" if src.startswith("env:") else src)
+    return AuthContext(
+        api_key=key,
+        base_url=ch.base_url,
+        model=routed.wire_model,
+        dialect=str(env_dialect() or ch.protocol or "auto"),
+        source=source,
+        tenant=tenant_for(key, mode=mode, salt=salt),
+        channel_id=ch.id,
+        settings=settings or {},
     )

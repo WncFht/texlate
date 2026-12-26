@@ -14,7 +14,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Depends, FastAPI, Query, Request, Response
+from fastapi import Body, Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 
@@ -28,19 +28,20 @@ from texlate.server.http import (
     _clean_task_options,
     _json_error,
     _options_json_checked,
-    _read_body,
     json_body_guard,
 )
 from texlate.server.runner import artifact_urls
 from texlate.server.schemas.tasks import (
     AcceptedResponse,
     RetranslateChunkResponse,
+    RetryRequest,
     SlimReport,
     TaskCancelResponse,
     TaskChunksPage,
     TaskDeleteResponse,
     TaskListResponse,
     TaskSnapshot,
+    TranslateRequest,
 )
 from texlate.server.store import (
     ACTIVE_STATUSES,
@@ -60,15 +61,17 @@ if TYPE_CHECKING:
 #: ``/api/tasks?status=`` 过滤的合法值域——11 态机全集（ACTIVE+TERMINAL）。
 _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 _JSON_GUARD_DEP = Depends(json_body_guard)
+_TRANSLATE_BODY_DEFAULT = Body(default_factory=TranslateRequest)
+_RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
 
 
 async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
-    """Wipe parsed chunks, ``base/``, ``builds/``, and derived file records on main/mock retry."""
-    deps.store.delete_chunks(task_id)
+    """切换主文件或模拟重试时清理分块、``base/``、``builds/`` 及派生文件记录。"""
+    deps.store.chunks.delete_chunks(task_id)
     task_root = deps.task_dir(task_id)
     recs = [
         (kind, rec)
-        for kind, rec in deps.store.files(task_id).items()
+        for kind, rec in deps.store.files.list_files(task_id).items()
         if kind != "src_tar"
     ]
 
@@ -84,7 +87,7 @@ async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
 
     await asyncio.to_thread(_wipe)
     for kind, _rec in recs:
-        deps.store.delete_file(task_id, kind)
+        deps.store.files.delete_file(task_id, kind)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
@@ -97,31 +100,26 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         response_model_exclude_none=True,
         dependencies=[_JSON_GUARD_DEP],
     )
-    async def arxiv_translate(request: Request, arxiv_id: str) -> Response:
+    async def arxiv_translate(
+        request: Request,
+        arxiv_id: str,
+        payload: Annotated[TranslateRequest, _TRANSLATE_BODY_DEFAULT],
+    ) -> Response:
         """建 arxiv 任务：202 + cache_key dedup/reuse（§2.1）。"""
         base, ver = normalize_arxiv_id(arxiv_id)
         if not valid_id(base):
             return _json_error(
                 400, f"invalid arxiv id: {arxiv_id!r}", "invalid_arxiv_id"
             )
-        body = await _read_body(request)
-        try:
-            options = dict(body.get("options") or {})
-        except (TypeError, ValueError):
-            return _json_error(
-                400, "options 须为 object 或 KV 对列表", "invalid_request"
-            )
-        if body.get("glossary"):
-            # body 级 glossary 覆盖 options 同键——须先于
-            # ``_clean_task_options`` 注入，64KB 序列化闸
-            # （``_options_json_checked``）才罩得住它（后置注入可越帽落库）
-            options["glossary"] = str(body["glossary"])
+        options = payload.options.model_dump(exclude_unset=True)
+        if payload.glossary:
+            # 顶层 glossary 覆盖 options 同键，须在序列化上限校验前注入
+            options["glossary"] = payload.glossary
         options = _clean_task_options(options)
-        # ``_ApiError`` 直抛——app 级 handler 出 ``_json_error`` 同形 400
         model, target_lang = deps.resolve_model_lang(
             request,
-            str(body.get("model") or ""),
-            str(body.get("target_lang") or ""),
+            payload.model or "",
+            payload.target_lang or "",
         )
         prefer = str(options.get("prefer") or "reuse")
         if prefer not in ("reuse", "fresh"):
@@ -225,9 +223,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     f"seqs 个数 ≤{CHUNKS_PAGE_MAX}",
                     "invalid_request",
                 )
-            rows, total = deps.store.chunks_by_seqs(task_id, sorted(wanted))
+            rows, total = deps.store.chunks.chunks_by_seqs(task_id, sorted(wanted))
         else:
-            rows, total = deps.store.chunks_page(task_id, offset=offset, limit=limit)
+            rows, total = deps.store.chunks.chunks_page(
+                task_id, offset=offset, limit=limit
+            )
         return JSONResponse(
             {
                 "chunks": [
@@ -266,7 +266,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 f"status ∈ {sorted(_ALL_STATUSES)}",
                 "invalid_request",
             )
-        rows, total = deps.store.list_tasks_page(
+        rows, total = deps.store.tasks.list_tasks_page(
             deps.auth(request).tenant,
             status=status or None,
             limit=limit,
@@ -351,7 +351,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         response_model_exclude_none=True,
         dependencies=[_JSON_GUARD_DEP],
     )
-    async def task_retry(request: Request, task_id: str) -> Response:  # noqa: C901 -- 校验阶梯平铺
+    async def task_retry(
+        request: Request,
+        task_id: str,
+        payload: Annotated[RetryRequest, _RETRY_BODY_DEFAULT],
+    ) -> Response:
         """终态/needs_auth → queued 重入队；body 只收 ``{main, options}``。
 
         ``model``/``target_lang`` 是 cache_key 口径成员——换值得新建任务，
@@ -359,16 +363,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         """
         row = deps.get_task(request, task_id)
         opts = row_json(row, "options_json")
-        # M1：mock_run 标记的 done 行放行 retry——mock 产物按 done 交付
-        # 后用户无任何重跑入口（done ∉ RETRYABLE_FROM 是故意的常规闸，
-        # mock 行是例外）。下方 transition 须 force（store 层守卫不认
-        # mock 例外——本端点已验标记，属端点授权越闸）。
-        mock_done = row["status"] == "done" and bool(opts.get("mock_run"))
-        # 状态守卫必须在一切 mutation 之前——done 任务 retry 只许纯 409，
-        # 不得先清 chunks/删目录/写 options（B3）
+        mock_done = row["status"] == "done" and (
+            bool(row.get("is_mock")) or bool(opts.get("mock_run"))
+        )
         if row["status"] not in RETRYABLE_FROM and not mock_done:
             raise TransitionError(task_id, row["status"], "queued")
-        body = await _read_body(request)
         header_key = request.headers.get("x-texlate-key", "")
         if row["status"] == "needs_auth" and not header_key:
             return _json_error(
@@ -376,50 +375,19 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "auth_source=header：重试必须重带 X-Texlate-Key",
                 "auth_required",
             )
-        bad_keys = sorted(set(body) - {"main", "options"})
-        if bad_keys:
-            return _json_error(
-                400,
-                f"retry body 仅支持 main/options，不识别: {bad_keys}",
-                "invalid_request",
-            )
-        if "options" in body and not isinstance(body["options"], dict):
-            return _json_error(400, "retry options 须为 object", "invalid_request")
-        if isinstance(body.get("options"), dict):
-            # 合并臂不注默认——``inject_defaults=False`` 只校验 body 真实
-            # 出现的键，缺席的 ``source`` 不会被改回 ``eprint``（html 任务
-            # 的存量 source 原样保留）
-            opts.update(_clean_task_options(body["options"], inject_defaults=False))
+        body_opts = payload.options.model_dump(exclude_unset=True)
+        if body_opts:
+            # 合并路径不注入默认值，保留存量任务原有 source 等选项
+            opts.update(_clean_task_options(body_opts, inject_defaults=False))
         if mock_done:
-            # mock 行重跑强制 fresh 口径：``prefer=fresh`` 跳过 worker 侧
-            # post-resolve dedup/find_reusable（否则新行又撞 mock 行毒
-            # 复用）；``no_seg_cache`` 是内部选项——worker ``_make_cache``
-            # 认它返 NullCache，绕开 mock 期写入的段缓存残毒。两键随
-            # options_json 落库（后续 retry 仍保 fresh 语义），snapshot
-            # 经 ``_SNAPSHOT_OPTS_DROP`` 不透出。
             opts["prefer"] = "fresh"
             opts["no_seg_cache"] = 1
-        if body.get("main"):
-            opts["main"] = str(body["main"])
-        # 合并结果重跑帽闸——_clean_task_options 只闸 body 增量，存量 + 增量
-        # 可越 _OPTIONS_JSON_CAP（与 share 导入臂 post-merge 重闸同口径）。
+        if payload.main:
+            opts["main"] = payload.main
+        # 合并结果再次校验总大小上限，防止存量与增量合并后超出 _OPTIONS_JSON_CAP。
         # 必须先于 transition——超帽 400 拒在抢 queued 前，任务行不动
         options_json = _options_json_checked(opts)
         main_req = str(opts.get("main") or "")
-        # body 显式带 engine 且 ≠ 上轮持久化的 ``engine_resolved`` → 换引擎
-        # 与换 main 同档清废：base/ 树是旧引擎 ``normalize_project`` 产物，
-        # ``.base-done`` 哨兵不抹则 ``_build_base`` 整段跳过、engine_resolved
-        # 原地复活旧引擎（``_clean_task_options`` 已摘 body 内保留键，
-        # 合并后 opts 里读到的 engine_resolved 恒是上轮真值）
-        body_opts = body.get("options")
-        engine_req = (
-            str(body_opts.get("engine") or "") if isinstance(body_opts, dict) else ""
-        )
-        engine_stale = (
-            bool(engine_req)
-            and engine_req != "auto"
-            and engine_req != str(opts.get("engine_resolved") or "")
-        )
         # 原子守卫先行——抢到 queued 前不做任何破坏清理。双发 retry 时后者
         # 在此 409 出局，不再抹掉 worker 已重插的 chunks / 覆盖 options（B3）
         try:
@@ -429,10 +397,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         except TransitionError as e:
             return _json_error(409, str(e), "invalid_transition")
         try:
-            if (
-                (main_req and main_req != str(row.get("main_tex") or ""))
-                or mock_done
-            ):
+            if (main_req and main_req != str(row.get("main_tex") or "")) or mock_done:
                 # 换主文件或 mock 重跑 → 解析产物作废（base/、builds/、chunks 清空，src/ 保留）；
                 # 换引擎则直接复用引擎无关的 base/ 与已译 chunks，零重译！
                 await _wipe_retry_artifacts(deps, task_id)
@@ -441,13 +406,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     "published_rev": 0,
                     "published_engine": None,
                 }
+                if mock_done:
+                    upd_fields["is_mock"] = 0
             else:
-                if engine_stale:
-                    # base/ 是引擎无关的：仅清历史 engine_resolved 标记，保留 base/ 与 chunks，零重译！
-                    opts.pop("engine_resolved", None)
-                    options_json = _options_json_checked(opts)
                 upd_fields = {"options_json": options_json}
-            deps.store.update_fields(task_id, **upd_fields)
+            deps.store.tasks.update_fields(task_id, **upd_fields)
         except Exception:
             # 已抢 queued 但清理/写 options 折了——不留 queued 半成品给
             # dispatcher 捡，转 fault 把责任落回行状态
@@ -480,7 +443,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 f"任务状态 {row['status']}：仅 done/partial 终态可单块重译",
                 "invalid_state",
             )
-        if seq < 0 or not deps.store.chunk_exists(task_id, seq):
+        if seq < 0 or not deps.store.chunks.chunk_exists(task_id, seq):
             return _json_error(404, f"no chunk seq {seq}", "not_found")
         if row["auth_source"] == "header" and not request.headers.get("x-texlate-key"):
             return _json_error(
@@ -523,7 +486,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             "done",
             {"status": "deleted", "artifacts": {}, "stats": {}},
         )
-        if not deps.store.delete_task_guard(task_id, blocked=ACTIVE_STATUSES):
+        if not deps.store.tasks.delete_task_guard(task_id, blocked=ACTIVE_STATUSES):
             # 读时终态、删前被并发 retry 激活（跨进程/极端时序）——条件写兜底
             return _json_error(
                 409,
@@ -542,7 +505,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial
         追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析
         base/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。
-        rmtree 级重 I/O 逐任务卸出 loop；retry 竞窗靠 runner 在飞集 +
+        # 将耗时的 rmtree 卸载到工作线程；并发保护依赖执行器活跃集合与存储层守卫。
         逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，下拍再瘦）。
 
         ``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。

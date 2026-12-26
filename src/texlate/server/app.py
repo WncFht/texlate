@@ -1,21 +1,18 @@
-"""FastAPI app factory（web-layer §2 全部端点 + §4 BYOK 接线）。
+"""FastAPI 应用装配入口（参见 ``docs/spec/web-layer.md``）。
 
-``create_app()`` 组装：``Store``(SQLite 单写者) + ``EventBus``(SSE 扇出)
-+ ``TaskRunner``（``start_worker=False`` 供测试按住
-dispatcher）→ ``AppDeps`` 注入 ``server/routers/`` 各域路由叶（端点面
-按域分叶：tasks/files/upload/share/meta/reader/settings/channels/discover/refs/srccut）。
-横切：``/api`` 一律 ``Cache-Control: no-store``；入站闸
-（``request_gate_mw``）做 local Host 白名单 + mutating 请求
-``Origin``/``Sec-Fetch-Site`` 同源检查 + server 形态匿名写 401。
-请求层纯件（multipart 流式落盘/body 闸/同源判定/统一错误面）在
-``server/http.py``；后台清扫簇（孤儿目录启动清扫 + retention
-瘦身/淘汰 sweep）在 ``server/sweep.py``。
+``create_app()`` 组装 ``Store``（SQLite 单写者）、``EventBus``（SSE 扇出）、
+``TaskRunner``（``start_worker=False`` 供测试控制后台调度）、``SettingsStore`` 与
+``ChannelStore``，通过 ``AppDeps`` 注入 ``server/routers/`` 各业务路由模块。
 
-key 纪律：``X-Texlate-*`` 头只进内存 ``Secrets`` 随任务活，绝不写库/日志；
-``GET /api/channels`` 出参只报 ``has_api_key``/env 名，key 值绝不出叶。
+跨路由横切能力：
+- ``/api`` 响应默认附加 ``Cache-Control: no-store``；
+- ``request_gate_mw`` 负责本地模式 Host 白名单、写操作 ``Origin``/``Sec-Fetch-Site``
+  同源校验与服务端模式匿名写 401 鉴权；
+- ``JsonBodyCapMiddleware`` 与 multipart 流式落盘、统一错误响应位于 :mod:`texlate.server.http`；
+- 孤儿目录清扫与保留策略清理位于 :mod:`texlate.server.sweep`。
 
-注意：本模块经 ``texlate.server`` 包惰性装载延迟导入——包本体保持轻
-依赖（``__init__`` 走 PEP 562 延迟加载，保 CLI 冷启动）。
+凭据安全约定：``X-Texlate-*`` 请求头仅驻留内存 ``Secrets``，绝不落库或写入日志；
+``GET /api/channels`` 仅返回 ``has_api_key`` 与环境变量名，绝不暴露密钥明文。
 """
 
 from __future__ import annotations
@@ -33,40 +30,32 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from texlate import __version__
+from texlate.channels import ChannelStore
 from texlate.core.config import ENV_COMPILE_TIMEOUT
-from texlate.server.channels import ChannelStore
+from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.events import EventBus
 from texlate.server.http import (
-    _BUILD_COMMIT,
-    _OPTIONS_JSON_CAP,
-    _STARTED_AT,
+    JsonBodyCapMiddleware,
     _allowed_local_host,
     _ApiError,
-    _clean_task_options,
-    _exposed_bind_warning,
     _json_error,
-    _loopback_bind,
     _loopback_peer,
-    _probe_git_commit,
     _route_path,
     _same_origin,
     _tailnet_peer,
     trust_tailnet,
 )
+from texlate.server.logredact import install_log_scrub
 from texlate.server.routers import AppDeps, discover, refs, register_routers
 from texlate.server.runner import (
-    URL_KIND,
     RunContext,
     TaskRunner,
     env_timeout,
 )
 from texlate.server.schemas import install_openapi_schemas
 from texlate.server.settings import (
-    BYOK_FIELDS,
     SettingsStore,
-    install_log_scrub,
     server_mode,
-    server_salt,
 )
 from texlate.server.settings import data_dir as default_data_dir
 from texlate.server.staticfiles import mount_spa
@@ -78,7 +67,6 @@ from texlate.server.store import (
 from texlate.server.sweep import (
     _sweep_orphan_task_dirs,
     retention_loop,
-    sweep_once,
 )
 
 if TYPE_CHECKING:
@@ -90,24 +78,7 @@ if TYPE_CHECKING:
     from texlate.compile.engine import Engine
     from texlate.xlat.pipeline import Translator
 
-#: ``texlate.server.app.X`` 可达性契约——测试 patch/读面与 cli/``__main__``
-#: 转口的公共面。写面 patch 目标（``UPLOAD_CAP``/``_JSON_BODY_CAP``/
-#: ``find_tool``）已随消费代码迁出本模块，不收编——留着会是沉默失效的
-#: 假缝，让旧 patch 点 AttributeError 显形。
-__all__ = [
-    "URL_KIND",
-    "_BUILD_COMMIT",
-    "_OPTIONS_JSON_CAP",
-    "_STARTED_AT",
-    "_ApiError",
-    "_clean_task_options",
-    "_exposed_bind_warning",
-    "_loopback_bind",
-    "_probe_git_commit",
-    "create_app",
-    "retention_loop",
-    "sweep_once",
-]
+__all__ = ["create_app"]
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +108,8 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         store,
         bus,
         root,
+        settings_store=settings_store,
+        channels_store=channels_store,
         translator_factory=translator_factory,
         fetcher=fetcher,
         source_cache=source_cache,
@@ -162,8 +135,8 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     )
 
     def _key_provider() -> list[str]:
-        """当前该抹的 key 集合：渠道 inline key + 运行中 header key。"""
-        keys = [str(c.get("api_key") or "") for c in channels_store.load()["channels"]]
+        """当前需脱敏的 key 集合：渠道内联 key 与运行中请求头 key。"""
+        keys = [c.api_key for c in channels_store.load().channels if c.api_key]
         keys.extend(s.api_key for s in runner.secrets.values())
         return [k for k in keys if k]
 
@@ -173,7 +146,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         # root+uvicorn 全部 handler（传播链上各 handler 独立判定）。
         install_log_scrub(_key_provider)
         store.open()
-        recovered = store.recover_startup()
+        recovered = store.tasks.recover_startup()
         orphans = _sweep_orphan_task_dirs(store, root)
         # 上传 spool 目录只收流式落盘的临时件——进程被杀留的残骸启动即清
         spool_dir.mkdir(parents=True, exist_ok=True)
@@ -212,26 +185,23 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
 
     # ------------------------------------------------------------ 横切
 
+    # 最内层用户中间件：位于 request_gate_mw 内侧、ExceptionMiddleware 外侧，
+    # 在 FastAPI 读取请求体前拦截超 4MB 的 JSON 载荷与非法 Content-Type。
+    app.add_middleware(JsonBodyCapMiddleware)
+
     @app.middleware("http")
-    async def request_gate_mw(  # noqa: PLR0911 -- 闸序列每层一个早退 return
+    async def request_gate_mw(  # noqa: PLR0911 -- 逐层安全校验早退返回
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        """入站闸：local 回环对端+Host 白名单 + mutating /api 跨站检查 + server 匿名写 401。
+        """入站安全中间件：本地回环与 Host 白名单、写操作跨站防护与服务端写鉴权。
 
-        - local 形态双闸：TCP 对端须回环（伪造 ``Host: localhost`` 的外网
-          直连在这层死）；``Host`` 剥端口须 loopback 且不可缺席——
-          Host 缺席无法证明浏览器来源合法性（HTTP/1.1 恒有 Host，
-          HTTP/1.0 裸连场景事实上不存在），fail closed。
-        - mutating /api：``Sec-Fetch-Site: cross-site`` 一律拒；``Origin``
-          在时须与请求 scheme+Host（含端口）同源，或命中 server 形态
-          ``cors_origins`` allowlist（部署方显式跨域面）；两头皆无的
-          非浏览器客户端（curl/脚本）放行。
-        - server 形态无 ``X-Texlate-Key`` 的 mutation 一律 401——settings/env
-          的部署方 key 不外借（``resolve_auth`` 同侧不再回落）。
+        - 本地模式双重校验：TCP 对端必须为回环地址（或显式信任的 tailnet），
+          且 ``Host`` 头不能为空并须命中允许的主机列表；
+        - ``/api`` 写操作：拒绝 ``Sec-Fetch-Site: cross-site``；带 ``Origin`` 时
+          须同源或命中服务端 ``cors_origins`` 白名单；无浏览器头的 CLI/脚本放行；
+        - 服务端模式写操作必须携带 ``X-Texlate-Key``，否则返回 401。
 
-        ``/api`` 前缀判定走 ``_route_path``（剥 ``root_path``）而非
-        ``request.url.path``——后者含 ``root_path``，``--root-path``/反代
-        子路径部署下 ``/tex/api/…`` 会骗过前缀闸而路由照样命中。
+        前缀判断统一基于剥离 ``root_path`` 后的 ``_route_path``，防止反代子路径绕过。
         """
         if server_mode() != "server":
             allow_tailnet = trust_tailnet()
@@ -263,7 +233,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         if server_mode() == "server" and not request.headers.get("x-texlate-key"):
             return _json_error(
                 401,
-                "server 形态 mutation 要求 X-Texlate-Key",
+                "服务端模式写操作需要提供 X-Texlate-Key",
                 "auth_required",
             )
         return await call_next(request)
@@ -281,10 +251,8 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             )
         return resp
 
-    # server 形态 CORS allowlist（web-layer §6）：settings.cors_origins 显式配，
-    # 空 = 不挂中间件 = 禁跨域（浏览器同源策略天然拒）。local 形态不读此项——
-    # 跨站防护由 request_gate_mw 的同源检查承担；allowlist 同时喂给该闸作
-    # mutation 的跨域放行面。
+    # 服务端模式 CORS 白名单：配置为空时不挂载中间件（由浏览器同源策略拦截跨域）。
+    # 本地模式不启用此项，由 request_gate_mw 的同源校验负责跨站防护。
     _origins: list[str] = []
     if server_mode() == "server":
         _origins = list(settings_store.load().get("cors_origins") or [])
@@ -303,8 +271,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             )
     app.state.cors_origins = _origins
 
-    # gzip 出站压缩：最后挂即最外层（starlette 后加先跑），CORS/闸响应也
-    # 过它。server 形态远程访问 JSON 端点省 3-10x 流量；local 回环无感。
+    # GZip 出站压缩位于最外层（Starlette 后注册先执行），同时覆盖 CORS 与安全拦截响应。
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     @app.exception_handler(_ApiError)
@@ -332,10 +299,13 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     async def _validation_400(
         _req: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        """Pydantic 错误列表转可读 detail（``loc: msg``；截前 3 条）。"""
+        """Pydantic 校验错误转为统一 400 错误体（畸形 JSON 归为 ``bad json``）。"""
+        errors = exc.errors()
+        if any(e.get("type") == "json_invalid" for e in errors):
+            return _json_error(400, "bad json", "invalid_request")
         msgs = "; ".join(
             f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg', '')}"
-            for e in exc.errors()[:3]
+            for e in errors[:3]
         )
         return _json_error(400, msgs or "请求参数校验失败", "invalid_request")
 

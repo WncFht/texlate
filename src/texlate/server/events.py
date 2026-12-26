@@ -1,7 +1,7 @@
 """SSE 事件总线：``task_events`` 落盘 + 内存订阅扇出（web-layer §2.2/§3.4.3）。
 
-写路径只在 loop 线程：``publish`` → store.append_event（seq 单调）→
-扇出到该任务的订阅队列。断线重放走 ``store.events_since(last_id)``；
+写路径只在 loop 线程：``publish`` → store.events.append_event（seq 单调）→
+扇出到该任务的订阅队列。断线重放走 ``store.events.events_since(last_id)``；
 ``snapshot`` 事件不落盘——连接建立时由任务行现场合成（seq=0）。
 """
 
@@ -73,7 +73,7 @@ class EventBus:
         ``append_event`` 返 ``0`` = 任务行已删、事件未落盘——不扇出
         （订阅侧靠 delete 前的 done 帧已收场，幽灵帧只会污染水位线）。
         """
-        seq = self._store.append_event(task_id, etype, data)
+        seq = self._store.events.append_event(task_id, etype, data)
         if seq == 0:
             return 0
         subs = self._subs.get(task_id)
@@ -122,7 +122,7 @@ class EventBus:
         q = self.subscribe(task_id)
         delivered = last_event_id
         try:
-            replay = self._store.events_since(task_id, delivered)
+            replay = self._store.events.events_since(task_id, delivered)
             gap = _gap_frame(replay, last_event_id)
             if gap is not None:
                 yield gap

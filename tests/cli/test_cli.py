@@ -21,9 +21,10 @@ import pytest
 from conftest import failing_engine, mk_task_dir
 from typer.testing import CliRunner
 
-from texlate import cli
 from texlate.arxiv.cache import SourceCache
+from texlate.arxiv.fetch import Fetcher
 from texlate.cli import app
+from texlate.cli import fetch as fetch_mod
 from texlate.pipeline import tex as pipe_tex
 
 if TYPE_CHECKING:
@@ -288,15 +289,15 @@ class TestFetch:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``acquire_source`` 用完 Fetcher 显式关 httpx.Client 连接池。"""
-        made: list[cli.Fetcher] = []
-        real = cli.Fetcher
+        made: list[Fetcher] = []
+        real = Fetcher
 
-        def _factory(*a: object, **kw: object) -> cli.Fetcher:
+        def _factory(*a: object, **kw: object) -> Fetcher:
             f = real(*a, **kw)
             made.append(f)
             return f
 
-        monkeypatch.setattr(cli, "Fetcher", _factory)
+        monkeypatch.setattr(fetch_mod, "Fetcher", _factory)
         result = _RUNNER.invoke(
             app, ["fetch", "2001.00001", "--offline", "--cache", str(tmp_path)]
         )

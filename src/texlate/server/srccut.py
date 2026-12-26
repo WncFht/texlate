@@ -1,20 +1,17 @@
-"""copy-latex 服务端纯件：选区 seqs → 原始 ``.tex`` 切片。
+"""LaTeX 源码复制服务端纯逻辑：将选区 ``seqs`` 映射为原始 ``.tex`` 切片。
 
-``POST /api/task/{id}/latex`` 的核（docs/spec/reader.md「LaTeX 复制」）：
-请求闸 + 每块三级回落切片 + sent 档 anchor 裁剪 + 连续 run 原文回收 +
-壳边扩展 + 界标拼接，全部同步纯逻辑——文件 IO 由路由叶
-``asyncio.to_thread`` 卸载（``routers/reader.py`` 同款分工）。
+``POST /api/task/{id}/latex`` 的核心实现（见 ``docs/spec/reader.md``）：
+三级回退切片、句子级锚点裁剪、连续区段原文回收、边界扩展与定界符拼接，
+全部为同步纯逻辑；文件 I/O 由路由层通过 ``asyncio.to_thread`` 卸载。
 
-坐标系钉死（cl-seq-map / cl-span-extract 实证）：
+坐标系约定：
 
-- ``byte_start``/``byte_end`` 列名谎称——实为 ``decode_tex`` 后 str 的
-  **字符偏移**（``Mouth.i`` 语义）；对 raw bytes 切在非 ASCII 文件必错
-  （实测 367/400 行分叉）。
-- 权威坐标 = ``base/`` 归一化树；``src.tar`` 原件经 ``decode_tex`` 后仅当
-  normalize 未改写该文件时同形——tar 臂切片必须过校验头闸（``main.tex``
-  被注入 ~1.5KB 头时 span 全漂，不匹配即弃臂）。
-- 三级皆败 → ``dual.json`` ``chunks[seq].en`` + ``ph`` 反掩码重构
-  （``approx:true`` 透出——重构体缺注释/原始空白，前端 toast 须标）。
+- ``byte_start``/``byte_end`` 实际表示 ``decode_tex`` 解码后字符串的
+  **字符偏移**（``Mouth.i`` 语义），不可按原始字节偏移直接切片。
+- 权威坐标以 ``base/`` 归一化源码树为准；``src.tar`` 原件仅在归一化未改写
+  目标文件且通过校验头验证时采用，不匹配则直接放弃该分支。
+- 三级路径均失败时，回退至 ``dual.json`` 中的 ``chunks[seq].en`` 配合
+  ``ph`` 占位符反掩码重构（透出 ``approx: true`` 供前端提示）。
 """
 
 from __future__ import annotations
@@ -38,9 +35,9 @@ SEQS_MAX = 300
 ANCHOR_MAX = 400
 #: 输出 UTF-8 字节帽——超界截尾 + ``truncated:true``
 OUT_CAP = 256 << 10
-#: tar 臂校验头最小归一化长——首个达标 literal 段做针
+#: tar 分支校验头最小归一化长度——取首个达标的字面量片段作为锚针。
 _TAR_HEAD_MIN = 8
-#: anchor 定位置信闸：最长匹配块 < ``len(anchor_norm)`` × 0.6 → 该侧退 whole
+#: anchor 定位最低置信度：最长公共块不足 ``len(anchor_norm)`` × 0.6 时该侧回退整块。
 _ANCHOR_MIN_CONF = 0.6
 #: 归一化 anchor 最短有效长——过短定位全是噪声
 _ANCHOR_MIN_LEN = 4
@@ -69,56 +66,13 @@ class SrcCutError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class LatexRequest:
-    """``POST /latex`` 请求体决议结果（``parse_request`` 产物）。"""
+    """``POST /latex`` 请求参数对象（由路由层 Pydantic DTO 构造）。"""
 
     seqs: tuple[int, ...]
     head: str
     tail: str
     mode: str  # "sent"|"whole"
     gaps: bool
-
-
-def _anchor_field(body: dict[str, Any], name: str) -> str:
-    """``head``/``tail`` 入参闸：非 str → 400；超 ``ANCHOR_MAX`` 钳断不拒。"""
-    val = body.get(name)
-    if val is None:
-        return ""
-    if not isinstance(val, str):
-        raise SrcCutError(400, f"{name}: str ≤{ANCHOR_MAX}", "bad_request")
-    return val[:ANCHOR_MAX]
-
-
-def parse_request(body: dict[str, Any]) -> LatexRequest:
-    """请求体 → ``LatexRequest``；非法输入 → ``SrcCutError(400)``。
-
-    ``seqs`` 非空 ≤300、元素非负 int（bool 拒收）、去重保序；
-    ``mode`` 严格 ``sent|whole``（缺省 sent）；``gaps`` 严格 bool（缺省 true）；
-    ``head``/``tail`` 非 str 拒收、超帽钳断。
-    """
-    raw = body.get("seqs")
-    if not isinstance(raw, list) or not raw or len(raw) > SEQS_MAX:
-        raise SrcCutError(400, f"seqs: int 数组（1..{SEQS_MAX}）", "bad_request")
-    seqs: list[int] = []
-    seen: set[int] = set()
-    for v in raw:
-        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-            raise SrcCutError(400, "seqs: 元素须为非负 int", "bad_request")
-        if v not in seen:
-            seen.add(v)
-            seqs.append(v)
-    mode = body.get("mode", "sent")
-    if mode not in ("sent", "whole"):
-        raise SrcCutError(400, 'mode ∈ "sent"|"whole"', "bad_request")
-    gaps = body.get("gaps", True)
-    if not isinstance(gaps, bool):
-        raise SrcCutError(400, "gaps: bool", "bad_request")
-    return LatexRequest(
-        seqs=tuple(seqs),
-        head=_anchor_field(body, "head"),
-        tail=_anchor_field(body, "tail"),
-        mode=str(mode),
-        gaps=gaps,
-    )
 
 
 # ------------------------------------------------------------------ 路径/成员
@@ -161,7 +115,7 @@ class _BlobSrc:
         self._indexed = False
 
     def close(self) -> None:
-        """Close any open ``TarFile`` or ``ZipFile`` archive handles."""
+        """关闭已打开的 ``TarFile`` 或 ``ZipFile`` 归档句柄。"""
         if self._tf is not None:
             with contextlib.suppress(OSError):
                 self._tf.close()
@@ -214,7 +168,7 @@ class _BlobSrc:
         return None
 
     def _member_tar(self, want: str) -> bytes | None:
-        """Tar 臂成员读（名索引惰性建——``./`` 前缀与重复名 last-wins 不收）。"""
+        """从 tar 归档读取成员（惰性构建名称索引，跳过 ``./`` 前缀与重复项）。"""
         tf = self._tf
         if tf is None:
             return None
@@ -240,7 +194,7 @@ class _BlobSrc:
             return None
 
     def _member_zip(self, want: str) -> bytes | None:
-        """Zip 臂成员读（名归一化同 tar 臂）。"""
+        """从 zip 归档读取成员（名称归一化规则与 tar 路径一致）。"""
         zf = self._zf
         if zf is None:
             return None
@@ -267,13 +221,11 @@ def _norm_cmp(s: str) -> str:
 
 
 def _head_ok(frag: str, src_text: str) -> bool:
-    r"""Tar 臂校验头闸：``src_text`` 首个达标 literal 段须是切片归一化前缀。
+    r"""Tar 分支校验头验证：``src_text`` 首个达标字面量段须是切片归一化前缀。
 
-    ``src_text``（surface 渲染形）按 ``[[TYPE_n]]`` token 切段，取首个归一化
-    ≥``_TAR_HEAD_MIN`` 字符的 literal 段做针——normalize 注入头/改写
-    ``\input`` 会让 tar 原件坐标漂移，漂到别处的 ``text[s:e]`` 切片头对不上
-    ``src_text`` 头即弃臂（approx 兜底近乎精确）。找不到达标段视为不可验证，
-    同样弃臂（保守方向——错切片比近似重构更糟）。
+    将 ``src_text`` 按 ``[[TYPE_n]]`` 占位符分段，取首个归一化长度达到
+    ``_TAR_HEAD_MIN`` 的字面量段进行前缀匹配；若因源码归一化导致坐标漂移而
+    无法匹配或找不到达标段，则放弃 tar 切片，改由近似重构兜底。
     """
     hay = _norm_cmp(frag)
     for piece in PH_RX.split(src_text):
@@ -310,7 +262,7 @@ def _dual_map(dual_path: Path | None) -> dict[int, dict[str, Any]]:
     return out
 
 
-# ------------------------------------------------------------------ anchor 臂
+# ------------------------------------------------------------------ 句子锚点裁剪
 
 #: 渲染文本 → LaTeX 对照面的字符归一（智能引号/撇号/破折号/NBSP）
 _ANCHOR_MAP = str.maketrans(
@@ -444,7 +396,7 @@ class _Cutter:
         self._texts: dict[str, tuple[str | None, str]] = {}
 
     def close(self) -> None:
-        """Release any open archive handles held by ``_BlobSrc``."""
+        """释放 ``_BlobSrc`` 持有的归档句柄。"""
         if self._blob is not None:
             self._blob.close()
 
@@ -648,7 +600,7 @@ def _join_pieces(
 
     ``gaps`` 开时同 ``src_key`` + seq 相邻的连续块并作一个 run，整段发
     ``text[lo:hi]`` 原文——间区恒为非 chunk 料（表格/公式/图体/注释），
-    一体回收不设大小帽（``OUT_CAP`` 为总闸）；``lo``/``hi`` 各外扩到
+    一体回收不设单段上限（由 ``OUT_CAP`` 作为总输出上限）；``lo``/``hi`` 各外扩到
     最近空白行界（``edge_lo``/``edge_hi``），``\section{`` 壳头与
     ``}\label`` 壳尾随之入切；壳头带入的 env 未闭合时 ``edge_hi``
     追配对 ``\end`` 配平。被 sent clip 裁过的端不扩，直接取裁剪后

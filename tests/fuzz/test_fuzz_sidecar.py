@@ -80,9 +80,10 @@ import pytest
 from _fuzzkit import fuzz_rng
 from conftest import make_app
 
+from texlate.channels import CHANNEL_PRESETS, validate
 from texlate.pipeline import pdf as bd
-from texlate.server import settings
-from texlate.server.channels import CHANNEL_PRESETS
+from texlate.pipeline.share import cache_scope
+from texlate.server import auth, logredact, settings
 from texlate.xlat.client import DEFAULT_MODEL
 
 if TYPE_CHECKING:
@@ -175,13 +176,13 @@ class TestValidateBaseUrl:
 
         for url in self._REJECT:
             with pytest.raises(ValueError, match=r"."):
-                settings.validate_base_url(url)
+                validate.validate_base_url(url)
         # 拒绝语义必须独立于 urlsplit 的宽松解析——守卫不外包
         assert urlsplit("http://user@localhost").username
 
     def test_accept_corpus(self) -> None:
         for url in self._ACCEPT:
-            out = settings.validate_base_url(url)
+            out = validate.validate_base_url(url)
             assert out == out.strip().rstrip("/"), url
 
     def test_random_never_other_exception(self) -> None:
@@ -193,7 +194,7 @@ class TestValidateBaseUrl:
         for _ in range(400):
             s = "".join(rng.choice(alphabet) for _ in range(rng.randrange(40)))
             try:
-                out = settings.validate_base_url(s)
+                out = validate.validate_base_url(s)
             except ValueError:
                 continue
             u = urlsplit(out)
@@ -216,7 +217,7 @@ class TestValidateBaseUrl:
         ):
             assert settings._parse_origin(url) is None, url  # noqa: SLF001
             with pytest.raises(ValueError, match=r"."):
-                settings.validate_base_url(url)
+                validate.validate_base_url(url)
 
 
 # ---------------------------------------------------------------- model/origin
@@ -239,7 +240,7 @@ class TestValidateModel:
             "x\ud800y",  # 孤 surrogate 不可打印
         ):
             with pytest.raises(ValueError, match="invalid model"):
-                settings.validate_model(value)
+                validate.validate_model(value)
         for value in (
             "gpt-4o-mini",
             "a" * 200,  # 边界放行
@@ -247,7 +248,7 @@ class TestValidateModel:
             "emoji-\U0001f600-ok",
             "  padded  ",  # strip 后有效
         ):
-            out = settings.validate_model(value)
+            out = validate.validate_model(value)
             assert out == out.strip(), value
             assert out.isprintable(), value
 
@@ -520,7 +521,7 @@ class TestResolveAuth:
 
     def test_fallback_order(self, clean_env: pytest.MonkeyPatch) -> None:
         """``header > env`` 逐项回落；settings dict 不再供凭据。"""
-        ctx = settings.resolve_auth(
+        ctx = auth.resolve_auth(
             self._SETTINGS,
             header_key="sk-header-9",
             header_base_url="http://localhost:4000",
@@ -530,21 +531,21 @@ class TestResolveAuth:
         assert (ctx.api_key, ctx.source) == ("sk-header-9", "header")
         assert ctx.base_url == "http://localhost:4000"
         assert ctx.model == "m-header"
-        ctx = settings.resolve_auth(self._SETTINGS, salt="s")
+        ctx = auth.resolve_auth(self._SETTINGS, salt="s")
         assert (ctx.api_key, ctx.source) == ("", "none")
         clean_env.setenv("TEXLATE_API_KEY", "sk-env-7")
         bare = {"base_url": "", "model": "", "api_key": ""}
-        ctx = settings.resolve_auth(bare, salt="s")
+        ctx = auth.resolve_auth(bare, salt="s")
         assert (ctx.api_key, ctx.source) == ("sk-env-7", "env")
 
     def test_server_key_isolation(self, clean_env: pytest.MonkeyPatch) -> None:
         """server 形态无 header key → 匿名桶：settings/env 凭据一律不外借。"""
         clean_env.setenv("TEXLATE_API_KEY", "sk-env-7")
-        ctx = settings.resolve_auth(self._SETTINGS, mode="server", salt="s")
+        ctx = auth.resolve_auth(self._SETTINGS, mode="server", salt="s")
         assert ctx.api_key == ""
         assert ctx.source == "none"
         assert ctx.tenant.startswith("k_")  # 匿名桶指纹而非 local
-        ctx = settings.resolve_auth(
+        ctx = auth.resolve_auth(
             self._SETTINGS, header_key="sk-h", mode="server", salt="s"
         )
         assert ctx.source == "header"
@@ -559,18 +560,18 @@ class TestResolveAuth:
             ({"header_model": "a\nb"}, "invalid model"),
         ):
             with pytest.raises(ValueError, match=match):
-                settings.resolve_auth(self._SETTINGS, **kw)  # type: ignore[arg-type]
-        ctx = settings.resolve_auth(self._SETTINGS, header_model="")
+                auth.resolve_auth(self._SETTINGS, **kw)  # type: ignore[arg-type]
+        ctx = auth.resolve_auth(self._SETTINGS, header_model="")
         assert ctx.model == DEFAULT_MODEL  # 空 header_model 不校验走缺省
 
     def test_tenant_invariants(self) -> None:
         """local 恒 ``local``；server 指纹确定性 + salt 敏感。"""
-        assert settings.tenant_for("k", mode="local", salt="s") == "local"
-        assert settings.tenant_for("anything", mode="x", salt="s") == "local"
-        t1 = settings.tenant_for("k", mode="server", salt="s1")
-        assert t1 == settings.tenant_for("k", mode="server", salt="s1")
-        assert t1 != settings.tenant_for("k", mode="server", salt="s2")
-        assert t1 != settings.tenant_for("k2", mode="server", salt="s1")
+        assert auth.tenant_for("k", mode="local", salt="s") == "local"
+        assert auth.tenant_for("anything", mode="x", salt="s") == "local"
+        t1 = auth.tenant_for("k", mode="server", salt="s1")
+        assert t1 == auth.tenant_for("k", mode="server", salt="s1")
+        assert t1 != auth.tenant_for("k", mode="server", salt="s2")
+        assert t1 != auth.tenant_for("k2", mode="server", salt="s1")
         assert t1.startswith("k_")
         assert len(t1) == 14  # noqa: PLR2004 -- k_ + sha256[:12]
 
@@ -593,19 +594,19 @@ class TestEnvHelpers:
             ("sharedx", "shared"),
         ):
             clean_env.setenv("TEXLATE_CACHE_SCOPE", value)
-            assert settings.cache_scope() == expected, value
+            assert cache_scope() == expected, value
 
     def test_env_key_and_env_overrides(self, clean_env: pytest.MonkeyPatch) -> None:
         clean_env.setenv("DEEPSEEK_API_KEY", "sk-ds")
         clean_env.setenv("TEXLATE_API_KEY", "sk-tx")
-        assert settings.env_key_for("https://api.deepseek.com") == "sk-tx"
+        assert auth.env_key_for("https://api.deepseek.com") == "sk-tx"
         clean_env.delenv("TEXLATE_API_KEY")
-        assert settings.env_key_for("https://api.deepseek.com") == "sk-ds"
-        assert settings.env_key_for("https://unknown.example") == ""
+        assert auth.env_key_for("https://api.deepseek.com") == "sk-ds"
+        assert auth.env_key_for("https://unknown.example") == ""
         clean_env.setenv("TEXLATE_BASE_URL", "  http://x  ")
         clean_env.setenv("TEXLATE_MODEL", "  m  ")
-        assert settings.env_base_url() == "http://x"
-        assert settings.env_model() == "m"
+        assert auth.env_base_url() == "http://x"
+        assert auth.env_model() == "m"
 
     def test_data_and_share_dirs(
         self, tmp_path: Path, clean_env: pytest.MonkeyPatch
@@ -646,16 +647,16 @@ class TestServerSalt:
     """``server_salt`` 生成/持久化/边界。"""
 
     def test_salt_lifecycle(self, tmp_path: Path) -> None:
-        salt = settings.server_salt(tmp_path)
+        salt = auth.server_salt(tmp_path)
         assert len(salt) == 32  # noqa: PLR2004 -- token_hex(16)
-        assert settings.server_salt(tmp_path) == salt  # 二次同值
+        assert auth.server_salt(tmp_path) == salt  # 二次同值
         if sys.platform != "win32":  # win32 chmod 近 no-op——mode 位断言无意义
             mode = stat.S_IMODE((tmp_path / "server_salt").stat().st_mode)
             assert mode == stat.S_IRUSR | stat.S_IWUSR
         (tmp_path / "server_salt").write_text("   \n ", encoding="utf-8")
-        assert len(settings.server_salt(tmp_path)) == 32  # noqa: PLR2004 -- 空白重生成
+        assert len(auth.server_salt(tmp_path)) == 32  # noqa: PLR2004 -- 空白重生成
         (tmp_path / "server_salt").write_text("  mysalt \n", encoding="utf-8")
-        assert settings.server_salt(tmp_path) == "mysalt"  # 已有内容原样读
+        assert auth.server_salt(tmp_path) == "mysalt"  # 已有内容原样读
 
     def test_concurrent_first_call_race(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -672,14 +673,14 @@ class TestServerSalt:
             return "a" * (n * 2)
 
         def call_a() -> None:
-            results["a"] = settings.server_salt(tmp_path)
+            results["a"] = auth.server_salt(tmp_path)
 
         monkeypatch.setattr(secrets, "token_hex", slow_hex)
         t = threading.Thread(target=call_a)
         t.start()
         assert entered.wait(5)
         monkeypatch.setattr(secrets, "token_hex", real_hex)
-        results["b"] = settings.server_salt(tmp_path)
+        results["b"] = auth.server_salt(tmp_path)
         release.set()
         t.join(5)
         final = (tmp_path / "server_salt").read_text(encoding="utf-8")
@@ -693,14 +694,14 @@ class TestLogScrub:
     """``scrub``/``RedactFilter``/``install_log_scrub`` 脱敏面。"""
 
     def test_scrub_patterns_and_idempotent(self) -> None:
-        out = settings.scrub(
+        out = logredact.scrub(
             "h=Bearer tok-1 k=sk-abc12345 g=AIza1234567890 api_key=secret:v",
             "tok-1",
         )
         for needle in ("tok-1", "sk-abc12345", "AIza1234567890", "secret:v"):
             assert needle not in out, needle
-        assert settings.scrub(out, "tok-1") == out  # 幂等
-        assert settings.scrub("plain text", "") == "plain text"  # 空 key 不动
+        assert logredact.scrub(out, "tok-1") == out  # 幂等
+        assert logredact.scrub("plain text", "") == "plain text"  # 空 key 不动
 
     def _capture(self, filt: logging.Filter) -> tuple[logging.Logger, io.StringIO]:
         stream = io.StringIO()
@@ -714,13 +715,13 @@ class TestLogScrub:
 
     def test_filter_record_handling(self) -> None:
         """命中：msg 改写 + args 清空；未命中：原样；非 str msg：放行。"""
-        lg, stream = self._capture(settings.RedactFilter(lambda: ["sk-zzz-1"]))
+        lg, stream = self._capture(logredact.RedactFilter(lambda: ["sk-zzz-1"]))
         lg.warning("token=%s tail", "sk-zzz-1")
         out = stream.getvalue()
         assert "sk-zzz-1" not in out
         # `token[=:]\S+` 正则整段吞掉 ``token=sk-zzz-1``——key 与载体一起抹
         assert "*** tail" in out
-        filt = settings.RedactFilter(lambda: ["k"])
+        filt = logredact.RedactFilter(lambda: ["k"])
         rec = logging.LogRecord("n", logging.INFO, "p", 1, "v=%s", ("x",), None)
         assert filt.filter(rec) is True
         assert rec.msg == "v=%s"
@@ -733,20 +734,20 @@ class TestLogScrub:
             msg = "provider down"
             raise RuntimeError(msg)
 
-        lg, _stream = self._capture(settings.RedactFilter(boom))
+        lg, _stream = self._capture(logredact.RedactFilter(boom))
         lg.warning("still logged %s", "v")  # provider 炸 → 不过滤不炸日志
 
     def test_install_idempotent(self) -> None:
-        settings.install_log_scrub(lambda: ["k1"])
-        settings.install_log_scrub(lambda: ["k2"])
+        logredact.install_log_scrub(lambda: ["k1"])
+        logredact.install_log_scrub(lambda: ["k2"])
         for name in ("texlate", "uvicorn.error"):
             lg = logging.getLogger(name)
-            n = sum(isinstance(f, settings.RedactFilter) for f in lg.filters)
+            n = sum(isinstance(f, logredact.RedactFilter) for f in lg.filters)
             assert n == 1, name
 
     def test_exc_info_leaks_key(self) -> None:
         """exc_info 里的 key 必须被抹掉（当前原样穿透）。"""
-        lg, stream = self._capture(settings.RedactFilter(lambda: ["sk-exc-77"]))
+        lg, stream = self._capture(logredact.RedactFilter(lambda: ["sk-exc-77"]))
         try:
             msg = "bad key sk-exc-77 inside exc"
             raise ValueError(msg)  # noqa: TRY301 -- 就地构造 exc_info 现场

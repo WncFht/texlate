@@ -67,8 +67,12 @@ class FlakyEngine:
         return None
 
     def install_file(
-        self, fname: str, *, font_related: bool = False  # noqa: ARG002
+        self,
+        fname: str,
+        *,
+        font_related: bool = False,
     ) -> tuple[bool, str | None]:
+        _ = (fname, font_related)
         return False, None
 
     def filemap(self, fname: str) -> list[str]:  # noqa: ARG002
@@ -78,8 +82,13 @@ class FlakyEngine:
         return False
 
     def prepare(
-        self, root: Path, main: str, *, expect_cjk: bool = True  # noqa: ARG002
+        self,
+        root: Path,
+        main: str,
+        *,
+        expect_cjk: bool = True,
     ) -> dict[str, object]:
+        _ = (root, main, expect_cjk)
         return {}
 
     def compile(  # noqa: PLR0913 -- 与 Engine.compile 同签名，kwarg 名是接口
@@ -167,7 +176,7 @@ def upload(
 def events(client: TestClient, tid: str) -> list[dict]:
     """task_events 全量回放（portal 回 loop 线程读 store）。"""
     store = client.app.state.store
-    return client.portal.call(partial(store.events_since, tid, 0))  # type: ignore[no-any-return]
+    return client.portal.call(partial(store.events.events_since, tid, 0))  # type: ignore[no-any-return]
 
 
 def preset_settings(data_root: Path, **updates: object) -> None:
@@ -182,7 +191,7 @@ def preset_channels(
     route: dict | None = None,
 ) -> None:
     """create_app 之前预写 channels.json（端点/渠道配置面——settings.json 不再带 BYOK 键）。"""
-    from texlate.server.channels import (  # noqa: PLC0415 -- 同文件延迟载入惯例
+    from texlate.channels import (  # noqa: PLC0415 -- 同文件延迟载入惯例
         ChannelStore,
     )
 

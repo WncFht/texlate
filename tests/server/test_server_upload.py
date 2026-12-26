@@ -306,14 +306,14 @@ class TestDocPipeline:
         with self._live(tmp_path) as c:
             store = c.app.state.store
             seen: list[int] = []
-            orig = store.update_fields
+            orig = store.tasks.update_fields
 
             def _spy(tid: str, **fields: object) -> None:
                 if "progress" in fields:
                     seen.append(int(fields["progress"]))  # type: ignore[arg-type]
                 orig(tid, **fields)
 
-            monkeypatch.setattr(store, "update_fields", _spy)
+            monkeypatch.setattr(store.tasks, "update_fields", _spy)
             body = upload(c, name="a.docx", data=_docx())
             snap = wait_terminal(c, body["task_id"])
             assert snap["status"] == "done"

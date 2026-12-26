@@ -1,4 +1,4 @@
-"""Runner state primitives: credentials, DB chunk bridge, segment cache, and artifact helpers."""
+"""任务执行器状态原语：内存凭据、SQLite 分块桥接、段级缓存与产物路径辅助。"""
 
 from __future__ import annotations
 
@@ -23,11 +23,11 @@ from texlate.pipeline.share import (
     glossary_content_hash,
     share_manifest,
 )
+from texlate.server.logredact import scrub
 from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
-    scrub,
 )
 from texlate.xlat.client import normalize_base_url
 from texlate.xlat.glossary import _default_user_path as user_glossary_path
@@ -38,10 +38,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from texlate.server.settings import AuthContext
+    from texlate.server.auth import AuthContext
     from texlate.server.store import Store
 
-#: Stage progress ranges (fetching / parsing / translating / compiling).
+#: 各阶段进度区间（取源 / 解析 / 翻译 / 编译）。
 PROGRESS: Final[dict[str, tuple[int, int]]] = {
     "fetching": (3, 9),
     "parsing": (9, 25),
@@ -51,7 +51,7 @@ PROGRESS: Final[dict[str, tuple[int, int]]] = {
 
 
 def env_timeout(name: str, default: float) -> float:
-    """Read positive bounded timeout env var (fallback to ``default``)."""
+    """读取正值且受上限约束的超时环境变量，非法时回退 ``default``。"""
     v = env_float(name, default)
     return v if 0.0 < v <= COMPILE_TIMEOUT_MAX_S else default
 
@@ -60,32 +60,34 @@ COMPILE_TIMEOUT: Final = env_timeout(ENV_COMPILE_TIMEOUT, DEFAULT_COMPILE_TIMEOU
 
 
 def file_meta(path: Path) -> tuple[int, str]:
-    """Return ``(byte_length, sha256_hex)`` for a file on disk."""
+    """返回磁盘文件的 ``(字节长度, sha256_hex)``。"""
     blob = path.read_bytes()
     return len(blob), hashlib.sha256(blob).hexdigest()
 
 
 def artifact_urls(store: Store, task_id: str) -> dict[str, str]:
-    """Build ``{db_kind: /api/files/{task_id}/{url_kind}}`` from registered files."""
+    """根据已登记文件记录构建 ``{db_kind: /api/files/{task_id}/{url_kind}}``。"""
     return {
         kind: f"/api/files/{task_id}/{KIND_URL.get(kind, kind)}"
-        for kind in store.files(task_id)
+        for kind in store.files.list_files(task_id)
     }
 
 
 def scrub_deep(value: Any, api_key: str) -> Any:  # noqa: ANN401
-    """Recursively scrub secrets from JSON-serializable payloads."""
+    """递归脱敏可 JSON 序列化载荷中的敏感凭据。"""
     if isinstance(value, str):
         return scrub(value, api_key)
     if isinstance(value, (list, tuple)):
         return [scrub_deep(v, api_key) for v in value]
     if isinstance(value, dict):
-        return {scrub_deep(k, api_key): scrub_deep(v, api_key) for k, v in value.items()}
+        return {
+            scrub_deep(k, api_key): scrub_deep(v, api_key) for k, v in value.items()
+        }
     return value
 
 
 def translate_progress(done: int, total: int) -> int:
-    """Linearly map chunk progress into the translating range (25..85)."""
+    """将已完成分块比例线性映射到翻译阶段进度区间（25..85）。"""
     lo, hi = PROGRESS["translating"]
     return min(hi, lo + int((hi - lo) * done / max(1, total)))
 
@@ -93,7 +95,7 @@ def translate_progress(done: int, total: int) -> int:
 def share_pack_manifest_for_row(
     task_root: Path, row: Mapping[str, Any]
 ) -> dict[str, object] | None:
-    """Derive 7-part share manifest dict from a task DB row and ``base/`` glossary layers."""
+    """根据任务数据库行与 ``base/`` 术语表层级构造 7 字段共享包清单。"""
     base, ver = normalize_arxiv_id(str(row.get("arxiv_id") or ""))
     if not base:
         return None
@@ -124,8 +126,8 @@ def share_pack_manifest_for_row(
 def share_artifact_paths(
     store: Store, task_id: str, task_root: Path
 ) -> dict[str, Path]:
-    """Resolve ``{zh-src.zip, zh.pdf, dual.json}`` from ``store.files(task_id)``."""
-    files = store.files(task_id)
+    """从 ``store.files.list_files(task_id)`` 解析 ``{zh-src.zip, zh.pdf, dual.json}`` 路径。"""
+    files = store.files.list_files(task_id)
     out: dict[str, Path] = {}
     root_r = task_root.resolve()
     for db_kind, arcname in (
@@ -147,7 +149,7 @@ def share_artifact_paths(
 
 @dataclass(slots=True)
 class Secrets:
-    """In-memory BYOK credentials (never persisted to SQLite or logs)."""
+    """仅存内存的调用凭据（绝不落盘至 SQLite 或日志）。"""
 
     api_key: str = field(default="", repr=False)
     base_url: str = ""
@@ -158,7 +160,7 @@ class Secrets:
 
     @classmethod
     def from_auth(cls, auth: AuthContext, *, model: str = "") -> Secrets:
-        """Build ``Secrets`` from resolved ``AuthContext``."""
+        """从已解析的 ``AuthContext`` 构造 ``Secrets``。"""
         return cls(
             api_key=auth.api_key,
             base_url=auth.base_url,
@@ -171,7 +173,7 @@ class Secrets:
 
 @dataclass(frozen=True, slots=True)
 class RunContext:
-    """Lightweight immutable descriptor passed to ``translator_factory``."""
+    """传给 ``translator_factory`` 的轻量不可变运行上下文。"""
 
     task_id: str
     row: dict[str, Any]
@@ -184,7 +186,7 @@ class RunContext:
 
 
 class DBStateBridge:
-    """``StateStore`` duck-type backed by SQLite ``chunks`` rows."""
+    """由 SQLite ``chunks`` 表驱动的 ``StateStore`` 兼容适配器。"""
 
     def __init__(
         self,
@@ -194,7 +196,7 @@ class DBStateBridge:
         rows: list[dict[str, Any]] | None = None,
         state_dir: Path | None = None,
     ) -> None:
-        """Bind bridge to ``store`` and ``task_id``."""
+        """绑定指定存储实例与任务 ID。"""
         self._store = store
         self._task_id = task_id
         self._rows = rows
@@ -202,10 +204,14 @@ class DBStateBridge:
         self.buffer: list[ChunkRecord] = []
 
     def load(self) -> tuple[set[str], dict[str, ChunkRecord]]:
-        """Load persisted chunk status rows into ``(completed_ids, records)``."""
+        """加载已持久化的分块状态行，返回 ``(已完成 ID 集合, 记录字典)``。"""
         completed: set[str] = set()
         recs: dict[str, ChunkRecord] = {}
-        rows = self._rows if self._rows is not None else self._store.all_chunks(self._task_id)
+        rows = (
+            self._rows
+            if self._rows is not None
+            else self._store.all_chunks(self._task_id)
+        )
         for r in rows:
             status = r["status"]
             if status not in DB_TO_PIPE:
@@ -234,16 +240,16 @@ class DBStateBridge:
         return completed, recs
 
     def record(self, rec: ChunkRecord, *, error: dict[str, Any] | None = None) -> None:
-        """Buffer a chunk result for the next batch flush."""
+        """将单个分块结果暂存到缓冲区，待下次批量刷盘。"""
         del error
         self.buffer.append(rec)
 
     def start(self, total_chunks: int) -> None:
-        """Persist total chunk count at translation start."""
-        self._store.update_fields(self._task_id, total_chunks=total_chunks)
+        """翻译启动时持久化总分块数。"""
+        self._store.tasks.update_fields(self._task_id, total_chunks=total_chunks)
 
     def finish(self) -> None:
-        """No-op hook satisfying ``StateStore`` protocol."""
+        """满足 ``StateStore`` 协议的空收尾钩子。"""
 
     def save_maps(
         self,
@@ -252,7 +258,7 @@ class DBStateBridge:
         placeholders_map: object = None,
         term_dict: object = None,
     ) -> None:
-        """Persist optional diagnostic maps into ``state_dir``."""
+        """将可选的诊断映射文件持久化到 ``state_dir``。"""
         from texlate.core.fs import atomic_json  # noqa: PLC0415
 
         out = self._state_dir
@@ -267,7 +273,7 @@ class DBStateBridge:
 
 
 class SegmentCache:
-    """``translation_cache`` table mapping adapter for ``XlatPipeline(cache=...)``."""
+    """面向 ``XlatPipeline(cache=...)`` 的 ``translation_cache`` 表映射适配器。"""
 
     def __init__(
         self,
@@ -277,7 +283,7 @@ class SegmentCache:
         model: str,
         target_lang: str,
     ) -> None:
-        """Initialize segment cache scoped to ``prefix``."""
+        """初始化绑定配置前缀的段级缓存。"""
         self._store = store
         self._prefix = prefix
         self._model = model
@@ -291,23 +297,25 @@ class SegmentCache:
         return f"{self._prefix}:{seg_key}"
 
     def prewarm(self, seg_keys: Iterable[str]) -> None:
-        """Batch-fetch candidate keys in one SQLite pass."""
+        """单次 SQLite 查询批量预热候选缓存键。"""
         full = [self._full(k) for k in dict.fromkeys(seg_keys)]
         cut = len(self._prefix) + 1
-        self._pre = {k[cut:]: v for k, v in self._store.cache_get_many(full).items()}
+        self._pre = {
+            k[cut:]: v for k, v in self._store.cache.cache_get_many(full).items()
+        }
 
     def __contains__(self, seg_key: object) -> bool:
-        """Return whether ``seg_key`` exists in memory or SQLite."""
+        """判断 ``seg_key`` 是否命中内存缓冲区或 SQLite 缓存。"""
         if not isinstance(seg_key, str):
             return False
         if seg_key in self._pending or seg_key in self._written:
             return True
         if self._pre is not None:
             return seg_key in self._pre
-        return self._store.cache_contains(self._full(seg_key))
+        return self._store.cache.cache_contains(self._full(seg_key))
 
     def __getitem__(self, seg_key: str) -> str:
-        """Fetch cached translation for ``seg_key`` and record a hit."""
+        """读取 ``seg_key`` 对应的缓存译文并累计命中计数。"""
         hit = self._pending.get(seg_key)
         if hit is None:
             hit = self._written.get(seg_key)
@@ -317,33 +325,33 @@ class SegmentCache:
         if self._pre is not None:
             if seg_key not in self._pre:
                 raise KeyError(seg_key)
-            self._store.count_hit(self._full(seg_key))
+            self._store.cache.count_hit(self._full(seg_key))
             self.hits += 1
             return self._pre[seg_key]
-        hit = self._store.cache_get(self._full(seg_key))
+        hit = self._store.cache.cache_get(self._full(seg_key))
         if hit is None:
             raise KeyError(seg_key)
         self.hits += 1
         return hit
 
     def __setitem__(self, seg_key: str, translation: str) -> None:
-        """Stage a translation for the next batch flush."""
+        """将译文暂存至待写入缓冲，待下次批量刷盘。"""
         self._pending[seg_key] = translation
 
     def __delitem__(self, seg_key: str) -> None:
-        """Remove a poisoned entry from memory and SQLite."""
+        """从内存与 SQLite 中剔除失效的缓存条目。"""
         self._pending.pop(seg_key, None)
         self._written.pop(seg_key, None)
         if self._pre is not None:
             self._pre.pop(seg_key, None)
-        self._store.cache_delete(self._full(seg_key))
+        self._store.cache.cache_delete(self._full(seg_key))
 
     def __len__(self) -> int:
-        """Return number of pending unflushed puts."""
+        """返回待刷盘条目数。"""
         return len(self._pending)
 
     def drain(self) -> list[tuple[str, str, str, str]]:
-        """Drain buffered puts for atomic SQLite batch flush."""
+        """取出待写入批次供 SQLite 单事务原子落盘。"""
         out = [
             (self._full(k), v, self._model, self._lang)
             for k, v in self._pending.items()
@@ -353,44 +361,44 @@ class SegmentCache:
         return out
 
     def repend(self, puts: list[tuple[str, str, str, str]]) -> None:
-        """Restore drained puts if the SQLite batch transaction rolled back."""
+        """当 SQLite 批量事务回滚时，将已取出的写入项放回待写缓冲。"""
         cut = len(self._prefix) + 1
         for key, translation, _model, _lang in puts:
             self._pending[key[cut:]] = translation
 
 
 class NullSegmentCache:
-    """No-op segment cache used for mock or ``no_seg_cache`` runs."""
+    """用于模拟运行或显式禁用缓存（``no_seg_cache``）的空段级缓存。"""
 
     hits: int = 0
 
     def prewarm(self, _seg_keys: Iterable[str]) -> None:
-        """No-op prewarm."""
+        """空预热实现。"""
 
     def __contains__(self, _seg_key: object) -> bool:
-        """Return ``False`` for all keys."""
+        """对所有键固定返回 ``False``。"""
         return False
 
     def __getitem__(self, seg_key: str) -> str:
-        """Raise ``KeyError`` for all keys."""
+        """对所有键固定抛出 ``KeyError``。"""
         raise KeyError(seg_key)
 
     def __setitem__(self, _seg_key: str, _translation: str) -> None:
-        """No-op put."""
+        """空写入实现。"""
 
     def __delitem__(self, _seg_key: str) -> None:
-        """No-op delete."""
+        """空删除实现。"""
 
     def __len__(self) -> int:
-        """Return 0."""
+        """固定返回 0。"""
         return 0
 
     def drain(self) -> list[tuple[str, str, str, str]]:
-        """Return an empty batch."""
+        """返回空写入批次。"""
         return []
 
     def repend(self, _puts: list[tuple[str, str, str, str]]) -> None:
-        """No-op restore."""
+        """空回滚恢复实现。"""
 
 
 def make_segment_cache(  # noqa: PLR0913
@@ -404,7 +412,7 @@ def make_segment_cache(  # noqa: PLR0913
     options: Mapping[str, Any],
     reasoning_effort: str = "",
 ) -> SegmentCache | NullSegmentCache:
-    """Build config-fingerprinted ``SegmentCache`` (or ``NullSegmentCache`` for mock runs)."""
+    """按配置指纹构造 ``SegmentCache``；模拟或禁用缓存时返回 ``NullSegmentCache``。"""
     if options.get("mock_run") or options.get("no_seg_cache"):
         return NullSegmentCache()
     gpath = str(cfg.get("glossary") or options.get("glossary") or "")
@@ -429,7 +437,7 @@ def make_segment_cache(  # noqa: PLR0913
     return SegmentCache(store, prefix=prefix, model=model, target_lang=target_lang)
 
 
-def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- explicit store/cache bridge
+def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓存
     store: Store,
     task_id: str,
     state: DBStateBridge,
@@ -437,7 +445,7 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- explicit store/cache bridg
     status_map: dict[str, str],
     tokens_est: int,
 ) -> dict[str, int] | None:
-    """Flush buffered chunk results + segment cache puts in a single SQLite transaction."""
+    """在单次 SQLite 事务中批量刷入暂存的分块结果与段级缓存写入项。"""
     if not state.buffer:
         return None
     updates: list[tuple[str, dict[str, Any]]] = []

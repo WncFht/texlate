@@ -4,53 +4,53 @@
 export interface components {
   schemas: {
     AcceptedResponse: {
-      cache?: string | null;
+      cache?: string;
       events_url: string;
-      reader_url?: string | null;
-      reused?: boolean | null;
+      reader_url?: string;
+      reused?: boolean;
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
       task_id: string;
     };
     Alignment: {
-      heights?: components["schemas"]["AlignmentHeights"] | null;
+      heights?: components["schemas"]["AlignmentHeights"];
       kind: string;
-      pairs?: components["schemas"]["AlignmentPair"][] | null;
-      regions?: components["schemas"]["AlignmentRegion"][] | null;
+      pairs?: components["schemas"]["AlignmentPair"][];
+      regions?: components["schemas"]["AlignmentRegion"][];
     };
     AlignmentHeights: {
-      original?: number[] | null;
-      translated?: number[] | null;
+      original?: number[];
+      translated?: number[];
     };
     AlignmentPair: {
-      id?: string | null;
+      id?: string;
       original: components["schemas"]["Pos"];
       translated: components["schemas"]["Pos"];
     };
     AlignmentRegion: {
-      id?: string | null;
+      id?: string;
       original: components["schemas"]["RegionCoord"];
       translated: components["schemas"]["RegionCoord"];
     };
     ApiErrorBody: {
-      code?: string | null;
+      code?: string;
       detail: string;
-      task_id?: string | null;
+      task_id?: string;
       [key: string]: unknown;
     };
     AxCitation: {
-      alphaxivLink?: string | null;
-      fullCitation?: string | null;
-      justification?: string | null;
-      title?: string | null;
+      alphaxivLink?: string;
+      fullCitation?: string;
+      justification?: string;
+      title?: string;
       [key: string]: unknown;
     };
     AxSummary: {
       feedDescription?: string | null;
-      keyInsights?: string[] | null;
-      originalProblem?: string[] | null;
-      results?: string[] | null;
-      solution?: string[] | null;
-      summary?: string | null;
+      keyInsights?: string[];
+      originalProblem?: string[];
+      results?: string[];
+      solution?: string[];
+      summary?: string;
       [key: string]: unknown;
     };
     ChannelInput: {
@@ -113,7 +113,7 @@ export interface components {
       event: "chunk";
     };
     ChunkEventItem: {
-      error_code?: string | null;
+      error_code?: string;
       seq: number;
       status: "pending" | "ok" | "fallback_orig" | "failed";
     };
@@ -123,45 +123,45 @@ export interface components {
       xelatex: boolean;
     };
     DiscoverFeedResponse: {
-      page?: number | null;
-      papers?: components["schemas"]["DiscoverPaper"][] | null;
+      page?: number;
+      papers?: components["schemas"]["DiscoverPaper"][];
       [key: string]: unknown;
     };
     DiscoverHit: {
-      link?: string | null;
-      paperId?: string | null;
-      snippet?: string | null;
-      title?: string | null;
+      link?: string;
+      paperId?: string;
+      snippet?: string;
+      title?: string;
       [key: string]: unknown;
     };
     DiscoverOverviewResponse: {
-      abstract?: string | null;
-      alphaxiv_url?: string | null;
-      arxiv_id?: string | null;
+      abstract?: string;
+      alphaxiv_url?: string;
+      arxiv_id?: string;
       available: boolean;
       citations?: components["schemas"]["AxCitation"][] | null;
-      lang?: string | null;
+      lang?: string;
       overview?: string | Record<string, unknown> | null;
       summary?: components["schemas"]["AxSummary"] | null;
-      title?: string | null;
+      title?: string;
     };
     DiscoverPaper: {
-      abstract?: string | null;
+      abstract?: string;
       authors?: unknown;
-      canonical_id?: string | null;
-      feed_description?: string | null;
-      github_stars?: number | null;
-      github_url?: string | null;
-      id?: string | null;
-      image_url?: string | null;
-      metrics?: Record<string, unknown> | null;
+      canonical_id?: string;
+      feed_description?: string;
+      github_stars?: number;
+      github_url?: string;
+      id?: string;
+      image_url?: string;
+      metrics?: Record<string, unknown>;
       organization_info?: unknown;
-      paper_group_id?: string | null;
-      paper_summary?: Record<string, unknown> | null;
-      publication_date?: string | null;
-      title?: string | null;
-      topics?: string[] | null;
-      universal_paper_id?: string | null;
+      paper_group_id?: string;
+      paper_summary?: Record<string, unknown>;
+      publication_date?: string;
+      title?: string;
+      topics?: string[];
+      universal_paper_id?: string;
       [key: string]: unknown;
     };
     DoneEventData: {
@@ -180,26 +180,26 @@ export interface components {
       [key: string]: unknown;
     };
     DualChunk: {
-      chunk_id?: string | null;
-      en?: string | null;
-      kind?: string | null;
-      ph?: Record<string, string> | null;
+      chunk_id?: string;
+      en?: string;
+      kind?: string;
+      ph?: Record<string, string>;
       seq: number;
-      src_file?: string | null;
-      status?: string | null;
-      zh?: string | null;
+      src_file?: string;
+      status?: string;
+      zh?: string;
     };
     DualDocMeta: {
       pages: number;
       version: string;
     };
     DualDocuments: {
-      original?: components["schemas"]["DualDocMeta"] | null;
-      translated?: components["schemas"]["DualDocMeta"] | null;
+      original?: components["schemas"]["DualDocMeta"];
+      translated?: components["schemas"]["DualDocMeta"];
     };
     DualJson: {
-      alignment?: components["schemas"]["Alignment"] | null;
-      chunks?: components["schemas"]["DualChunk"][] | null;
+      alignment?: components["schemas"]["Alignment"];
+      chunks?: components["schemas"]["DualChunk"][];
       documents: components["schemas"]["DualDocuments"];
       version: number;
     };
@@ -225,20 +225,20 @@ export interface components {
       artifacts: Record<string, components["schemas"]["FileEntry"]>;
     };
     FixloopCell: {
-      actions?: unknown[] | null;
-      fallback_engine?: string | null;
-      floor_restored?: boolean | null;
-      installed?: string[] | null;
-      overlay_files?: string[] | null;
+      actions?: unknown[];
+      fallback_engine?: string;
+      floor_restored?: boolean;
+      installed?: string[];
+      overlay_files?: string[];
       rounds?: components["schemas"]["FixloopRound"][];
-      setup?: unknown[] | null;
-      verdict?: string | null;
+      setup?: unknown[];
+      verdict?: string;
       [key: string]: unknown;
     };
     FixloopEventData: {
-      cell?: components["schemas"]["FixloopCell"] | null;
+      cell?: components["schemas"]["FixloopCell"];
       phase?: "round" | "done";
-      round?: components["schemas"]["FixloopRound"] | null;
+      round?: components["schemas"]["FixloopRound"];
       [key: string]: unknown;
     };
     FixloopEventFrame: {
@@ -246,27 +246,32 @@ export interface components {
       event: "fixloop";
     };
     FixloopRound: {
-      category?: string | null;
-      died?: boolean | null;
-      n_errors?: number | null;
+      category?: string;
+      died?: boolean;
+      n_errors?: number;
       round: number;
-      sec?: number | null;
+      sec?: number;
       [key: string]: unknown;
+    };
+    FrontMatterOptions: {
+      abstract?: boolean;
+      author?: boolean;
+      title?: boolean;
     };
     HTTPValidationError: {
       detail?: components["schemas"]["ValidationError"][];
     };
     KeptRef: {
-      arxivId?: string | null;
-      doi?: string | null;
-      label?: string | null;
-      meta?: components["schemas"]["RefMeta"] | null;
-      text?: string | null;
+      arxivId?: string;
+      doi?: string;
+      label?: string;
+      meta?: components["schemas"]["RefMeta"];
+      text?: string;
       [key: string]: unknown;
     };
     KeptRefPutRequest: {
       key: string;
-      payload?: components["schemas"]["KeptRef"] | null;
+      payload?: components["schemas"]["KeptRef"] | Record<string, unknown> | null;
     };
     KeptRefStatusResponse: {
       kept: boolean;
@@ -276,18 +281,18 @@ export interface components {
     };
     LatexCutRequest: {
       gaps?: boolean;
-      head?: string | null;
+      head?: string;
       mode?: "sent" | "whole";
       seqs: number[];
-      tail?: string | null;
+      tail?: string;
     };
     LatexCutResponse: {
-      approx?: boolean | null;
+      approx?: boolean;
       chunks: number;
       files: string[];
       latex: string;
       mode_used: "sent" | "whole";
-      truncated?: boolean | null;
+      truncated?: boolean;
     };
     LocalHealthResponse: {
       commit: string;
@@ -305,14 +310,14 @@ export interface components {
       event: "log";
     };
     LogfixEventData: {
-      cap?: number | null;
-      enabled?: boolean | null;
-      errors?: number | null;
-      fallback?: number | null;
-      message?: string | null;
-      note?: string | null;
+      cap?: number;
+      enabled?: boolean;
+      errors?: number;
+      fallback?: number;
+      message?: string;
+      note?: string;
       phase?: "start" | "progress" | "done";
-      retranslated?: number | null;
+      retranslated?: number;
       [key: string]: unknown;
     };
     LogfixEventFrame: {
@@ -338,9 +343,9 @@ export interface components {
     Pos: {
       fraction: number;
       page: number;
-      viewport?: number | null;
-      x?: number | null;
-      x1?: number | null;
+      viewport?: number;
+      x?: number;
+      x1?: number;
     };
     ProbeReport: {
       at: string;
@@ -369,8 +374,8 @@ export interface components {
       version: string;
     };
     ReaderDocuments: {
-      original?: components["schemas"]["ReaderDoc"] | null;
-      translated?: components["schemas"]["ReaderDoc"] | null;
+      original?: components["schemas"]["ReaderDoc"];
+      translated?: components["schemas"]["ReaderDoc"];
     };
     ReaderInfoResponse: {
       alignment: components["schemas"]["Alignment"];
@@ -380,32 +385,32 @@ export interface components {
       view: "pdf" | "html" | "dom";
     };
     ReadingPositions: {
-      original?: components["schemas"]["Pos"] | null;
-      translated?: components["schemas"]["Pos"] | null;
+      original?: components["schemas"]["Pos"];
+      translated?: components["schemas"]["Pos"];
     };
     ReadingState: {
-      active?: "original" | "translated" | null;
-      document_version?: string | null;
-      mode?: "original" | "translated" | "split" | "guide" | null;
-      positions?: components["schemas"]["ReadingPositions"] | null;
-      swapped?: boolean | null;
-      sync?: boolean | null;
-      zoom?: string | null;
+      active?: "original" | "translated";
+      document_version?: string;
+      mode?: "original" | "translated" | "split" | "guide";
+      positions?: components["schemas"]["ReadingPositions"];
+      swapped?: boolean;
+      sync?: boolean;
+      zoom?: string;
     };
     RefLookupItem: {
-      arxivId?: string | null;
-      doi?: string | null;
+      arxivId?: string;
+      doi?: string;
       key: string;
     };
     RefMeta: {
-      arxivId?: string | null;
-      authors?: string[] | null;
-      citationCount?: number | null;
-      doi?: string | null;
-      title?: string | null;
-      tldr?: string | null;
-      venue?: string | null;
-      year?: number | null;
+      arxivId?: string;
+      authors?: string[];
+      citationCount?: number;
+      doi?: string;
+      title?: string;
+      tldr?: string;
+      venue?: string;
+      year?: number;
     };
     RefsLookupRequest: {
       refs: components["schemas"]["RefLookupItem"][];
@@ -433,8 +438,8 @@ export interface components {
       task_id: string;
     };
     RetryRequest: {
-      main?: string | null;
-      options?: Record<string, unknown>;
+      main?: string;
+      options?: components["schemas"]["TaskOptions"];
     };
     RouteConfig: {
       channel_id?: string;
@@ -445,38 +450,38 @@ export interface components {
       model?: string;
     };
     SeqPosEntry: {
-      o?: components["schemas"]["Pos"] | null;
-      t?: components["schemas"]["Pos"] | null;
+      o?: components["schemas"]["Pos"];
+      t?: components["schemas"]["Pos"];
     };
     ServerHealthResponse: {
       db: boolean;
       ok: boolean;
-      queue_depth?: number | null;
+      queue_depth?: number;
     };
     SettingsPutRequest: {
-      compile_timeout?: number | null;
-      concurrency?: number | null;
-      context_guidance?: boolean | null;
-      cors_origins?: string[] | null;
-      engine?: "auto" | "hjfy-pdflatex" | "xelatex" | null;
-      glossary?: string | null;
-      glossary_dir?: string | null;
-      quota_max_bytes?: number | null;
-      quota_max_tasks?: number | null;
-      retention_days?: number | null;
-      retention_max_gb?: number | null;
-      target_lang?: "zh-CN" | "zh-TW" | "en" | null;
+      compile_timeout?: number;
+      concurrency?: number;
+      context_guidance?: boolean;
+      cors_origins?: string[];
+      engine?: "auto" | "hjfy-pdflatex" | "xelatex";
+      glossary?: string;
+      glossary_dir?: string;
+      quota_max_bytes?: number;
+      quota_max_tasks?: number;
+      retention_days?: number;
+      retention_max_gb?: number;
+      target_lang?: "zh-CN" | "zh-TW" | "en";
       [key: string]: unknown;
     };
     SettingsResponse: {
       compile_timeout: number;
       concurrency: number;
       context_guidance: boolean;
-      cors_origins?: string[] | null;
+      cors_origins?: string[];
       engine: "auto" | "hjfy-pdflatex" | "xelatex";
       glossary: string;
-      glossary_dir?: string | null;
-      ignored?: string[] | null;
+      glossary_dir?: string;
+      ignored?: string[];
       quota_max_bytes: number;
       quota_max_tasks: number;
       retention_days: number;
@@ -541,27 +546,27 @@ export interface components {
     TaskError: {
       code: string;
       message: string;
-      reject_at?: string | null;
+      reject_at?: string;
       retryable?: boolean;
       [key: string]: unknown;
     };
     TaskEventFrame: components["schemas"]["SnapshotEventFrame"] | components["schemas"]["StageEventFrame"] | components["schemas"]["ChunkEventFrame"] | components["schemas"]["LogEventFrame"] | components["schemas"]["WarningEventFrame"] | components["schemas"]["ErrorEventFrame"] | components["schemas"]["DoneEventFrame"] | components["schemas"]["ResyncEventFrame"] | components["schemas"]["FixloopEventFrame"] | components["schemas"]["LogfixEventFrame"];
     TaskListItem: {
-      arxiv_id?: string | null;
+      arxiv_id: string | null;
       counters: components["schemas"]["TaskCounters"];
       created_at: number;
-      error?: components["schemas"]["TaskError"] | null;
+      error: components["schemas"]["TaskError"] | null;
       kind: "arxiv" | "arxiv_html" | "upload_tex" | "upload_pdf" | "docx" | "epub" | "share";
       last_seq: number;
       message: string;
       model: string;
       progress: number;
-      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
-      published_rev?: number;
+      published_engine: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
+      published_rev: number;
       source_name: string;
-      stage?: "fetching" | "parsing" | "translating" | "compiling" | null;
+      stage: "fetching" | "parsing" | "translating" | "compiling" | null;
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
-      target_lang: string;
+      target_lang: "zh-CN" | "zh-TW" | "en";
       task_id: string;
       title: string;
       updated_at: number;
@@ -570,30 +575,57 @@ export interface components {
       tasks: components["schemas"]["TaskListItem"][];
       total: number;
     };
+    TaskOptions: {
+      alternating?: boolean;
+      auto_glossary?: boolean;
+      concurrency?: number;
+      context_guidance?: boolean;
+      custom_system_prompt?: string;
+      dual?: boolean;
+      engine?: "auto" | "hjfy-pdflatex" | "xelatex";
+      env_judge?: boolean;
+      fixloop?: boolean;
+      fixloop_llm?: boolean;
+      front_matter?: components["schemas"]["FrontMatterOptions"];
+      glossary?: string;
+      logfix?: boolean;
+      main?: string;
+      pages?: string;
+      prefer?: "reuse" | "fresh";
+      qps?: number;
+      resid_sweep?: boolean;
+      retry_model?: string;
+      send_temperature?: boolean;
+      seq_marks?: boolean;
+      share_pack?: boolean;
+      source?: "eprint" | "html";
+      [key: string]: unknown;
+    };
     TaskSnapshot: {
-      artifacts?: Record<string, string>;
-      arxiv_id?: string | null;
+      artifacts: Record<string, string>;
+      arxiv_id?: string;
       counters: components["schemas"]["TaskCounters"];
       created_at: number;
-      error?: components["schemas"]["TaskError"] | null;
-      glossary?: string | null;
+      error: components["schemas"]["TaskError"] | null;
+      glossary?: string;
       kind: "arxiv" | "arxiv_html" | "upload_tex" | "upload_pdf" | "docx" | "epub" | "share";
-      last_seq?: number;
+      last_seq: number;
       message: string;
-      model?: string | null;
-      options?: Record<string, unknown> | null;
+      model?: string;
+      options?: components["schemas"]["TaskOptions"];
       progress: number;
-      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
-      published_rev?: number;
-      queue_position?: number | null;
-      stage?: "fetching" | "parsing" | "translating" | "compiling" | null;
+      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc";
+      published_rev: number;
+      queue_position?: number;
+      source_name?: string;
+      stage?: "fetching" | "parsing" | "translating" | "compiling";
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
-      target_lang?: string | null;
+      target_lang?: "zh-CN" | "zh-TW" | "en";
       task_id: string;
-      title?: string | null;
+      title?: string;
       updated_at: number;
-      usage?: components["schemas"]["TaskUsage"] | null;
-      warnings?: string[];
+      usage?: components["schemas"]["TaskUsage"];
+      warnings: string[];
     };
     TaskUsage: {
       cached_tokens?: number;
@@ -604,10 +636,10 @@ export interface components {
       prompt_tokens?: number;
     };
     TranslateRequest: {
-      glossary?: string | null;
-      model?: string | null;
-      options?: Record<string, unknown>;
-      target_lang?: "zh-CN" | "zh-TW" | "en" | null;
+      glossary?: string;
+      model?: string;
+      options?: components["schemas"]["TaskOptions"];
+      target_lang?: "zh-CN" | "zh-TW" | "en";
     };
     ValidationError: {
       ctx?: Record<string, unknown>;

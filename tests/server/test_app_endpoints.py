@@ -30,7 +30,7 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
-import texlate.server.app as app_mod
+from texlate.server.schemas.common import URL_KIND
 from texlate.server.settings import SettingsStore
 from texlate.server.store import new_task_id
 
@@ -96,7 +96,7 @@ def _insert_chunk(client: TestClient, tid: str) -> None:
         "status": "pending",
         "translation": None,
     }
-    client.portal.call(partial(client.app.state.store.insert_chunks, tid, [row]))
+    client.portal.call(partial(client.app.state.store.chunks.insert_chunks, tid, [row]))
 
 
 def _mk_kind_task(client: TestClient, kind: str, arxiv_id: str | None = ARXIV) -> str:
@@ -142,12 +142,13 @@ class TestTranslateEdges:
         r = raw_client.post(f"/api/arxiv/{ARXIV}/translate", json={"options": 5})
         assert r.status_code == HTTPStatus.BAD_REQUEST
 
-    def test_options_pairs_lenient(self, client: TestClient) -> None:
-        """``options`` 为 KV 对列表时 dict() 可转——宽松接收，不 500。"""
+    def test_options_list_400(self, client: TestClient) -> None:
+        """``options`` 为列表（非 JSON 对象）时由 Pydantic 拒绝并返回 400。"""
         r = client.post(
             f"/api/arxiv/{ARXIV}/translate", json={"options": [["prefer", "fresh"]]}
         )
-        assert r.status_code == HTTPStatus.ACCEPTED
+        assert r.status_code == HTTPStatus.BAD_REQUEST
+        assert r.json()["code"] == "invalid_request"
 
     def test_model_too_long_400(self, client: TestClient) -> None:
         r = client.post(f"/api/arxiv/{ARXIV}/translate", json={"model": "x" * 201})
@@ -307,7 +308,9 @@ class TestFileGet:
     def test_record_without_disk_file_404(self, client: TestClient) -> None:
         """files 行在、磁盘文件不在 → 404 artifact file missing。"""
         tid = mk_api_task(client, ARXIV)
-        store_call(client, client.app.state.store.put_file, tid, "zh_pdf", "zh.pdf")
+        store_call(
+            client, client.app.state.store.files.put_file, tid, "zh_pdf", "zh.pdf"
+        )
         r = client.get(f"/api/files/{tid}/zh.pdf")
         assert r.status_code == HTTPStatus.NOT_FOUND
         assert "missing" in r.json()["detail"]
@@ -318,7 +321,11 @@ class TestFileGet:
         root = client.app.state.data_dir
         (root / "evil.pdf").write_bytes(b"%PDF-1.4 outside")
         store_call(
-            client, client.app.state.store.put_file, tid, "zh_pdf", "../../evil.pdf"
+            client,
+            client.app.state.store.files.put_file,
+            tid,
+            "zh_pdf",
+            "../../evil.pdf",
         )
         r = client.get(f"/api/files/{tid}/zh.pdf")
         assert r.status_code == HTTPStatus.NOT_FOUND
@@ -355,7 +362,7 @@ class TestFileGet:
         ``URL_KIND`` 的 ``en.html``/``zh.html`` 反查项由 worker 侧
         ``KIND_URL`` 注册（并行车道）——setitem 同键值 shim，落地后等价。
         """
-        monkeypatch.setitem(app_mod.URL_KIND, "zh.html", "zh_html")
+        monkeypatch.setitem(URL_KIND, "zh.html", "zh_html")
         tid = _mk_kind_task(client, "arxiv_html")
         reg_artifact(client, tid, "zh_html", "zh.html", b"<html/>")
         r = client.get(f"/api/files/{tid}/zh.html")
@@ -743,7 +750,9 @@ class TestRetryEdges:
             (tdir / d).mkdir(parents=True)
         _insert_chunk(client, tid)
         client.portal.call(
-            partial(client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(
+                client.app.state.store.tasks.update_fields, tid, main_tex="main.tex"
+            )
         )
         client.post(f"/api/task/{tid}/cancel")
         r = client.post(f"/api/task/{tid}/retry", json={"main": "other.tex"})
@@ -759,7 +768,9 @@ class TestRetryEdges:
         tid = mk_api_task(client, ARXIV, headers=KEY)
         _insert_chunk(client, tid)
         client.portal.call(
-            partial(client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(
+                client.app.state.store.tasks.update_fields, tid, main_tex="main.tex"
+            )
         )
         client.post(f"/api/task/{tid}/cancel")
         r = client.post(f"/api/task/{tid}/retry", json={"main": "main.tex"})
@@ -773,7 +784,9 @@ class TestRetryEdges:
         (tdir / "base").mkdir(parents=True)
         _insert_chunk(raw_client, tid)
         raw_client.portal.call(
-            partial(raw_client.app.state.store.update_fields, tid, main_tex="main.tex")
+            partial(
+                raw_client.app.state.store.tasks.update_fields, tid, main_tex="main.tex"
+            )
         )
         force_status(raw_client, tid, "done")
         before = get_row(raw_client, tid)["options_json"]
@@ -828,7 +841,7 @@ def _write_dual(client: TestClient, tid: str, doc: dict) -> Path:
     p.write_text(json.dumps(doc), encoding="utf-8")
     client.portal.call(
         partial(
-            client.app.state.store.put_file,
+            client.app.state.store.files.put_file,
             tid,
             "dual_json",
             "dual.json",
@@ -943,13 +956,17 @@ class TestReaderGet:
         """PUT position 写 reading.json → GET reader 原样读回。"""
         tid = mk_api_task(client, ARXIV)
         _write_dual(client, tid, {"documents": {}, "chunks": []})
+        positions = {
+            "original": {"page": 5, "fraction": 0.25},
+            "translated": {"page": 7, "fraction": 0.5},
+        }
         r = client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"original": 5, "translated": 7}, "active": "original"},
+            json={"positions": positions, "active": "original"},
         )
         assert r.status_code == HTTPStatus.OK
         doc = client.get(f"/api/task/{tid}/reader").json()
-        assert doc["reading"]["positions"] == {"original": 5, "translated": 7}
+        assert doc["reading"]["positions"] == positions
         assert doc["reading"]["active"] == "original"
 
 
@@ -957,35 +974,37 @@ class TestReaderPut:
     def test_document_version_mismatch_409(self, client: TestClient) -> None:
         tid = mk_api_task(client, ARXIV)
         rec = reg_artifact(client, tid, "zh_pdf", "zh.pdf")
+        pos = {"original": {"page": 1, "fraction": 0.0}}
         r = client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"original": 1}, "document_version": "stale"},
+            json={"positions": pos, "document_version": "stale"},
         )
         assert r.status_code == HTTPStatus.CONFLICT
         assert r.json()["code"] == "version_mismatch"
         r = client.put(
             f"/api/task/{tid}/reader/position",
             json={
-                "positions": {"original": 1},
+                "positions": pos,
                 "document_version": rec["sha256"],
             },
         )
         assert r.status_code == HTTPStatus.OK
 
     def test_document_version_zh_html_fallback(self, client: TestClient) -> None:
-        """无 zh_pdf 的 arxiv_html → 版本闸回落 ``zh_html`` sha256。"""
+        """无 zh_pdf 的 arxiv_html → 版本校验回落到 ``zh_html`` 的 sha256。"""
         tid = _mk_kind_task(client, "arxiv_html")
         rec = reg_artifact(client, tid, "zh_html", "zh.html", b"<html/>")
+        pos = {"original": {"page": 1, "fraction": 0.0}}
         r = client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"original": 1}, "document_version": "stale"},
+            json={"positions": pos, "document_version": "stale"},
         )
         assert r.status_code == HTTPStatus.CONFLICT
         assert r.json()["code"] == "version_mismatch"
         r = client.put(
             f"/api/task/{tid}/reader/position",
             json={
-                "positions": {"original": 1},
+                "positions": pos,
                 "document_version": rec["sha256"],
             },
         )
@@ -997,10 +1016,10 @@ class TestReaderPut:
         r = client.put(
             f"/api/task/{tid}/reader/position",
             json={
-                "positions": {"original": 2},
+                "positions": {"original": {"page": 2, "fraction": 0.1}},
                 "active": "original",
-                "mode": "dual",
-                "zoom": 1.5,
+                "mode": "split",
+                "zoom": "150%",
                 "sync": True,
                 "evil_key": "payload",
                 "document_version": "",
@@ -1011,7 +1030,7 @@ class TestReaderPut:
         saved = json.loads((tdir / "reading.json").read_text(encoding="utf-8"))
         assert "evil_key" not in saved
         assert "document_version" not in saved
-        assert saved["zoom"] == 1.5  # noqa: PLR2004 -- 直写值回读
+        assert saved["zoom"] == "150%"
 
     def test_put_404(self, client: TestClient) -> None:
         r = client.put(
@@ -1369,7 +1388,6 @@ class TestOptionsGate:
             options={
                 "reuse_hit": "t_deadbeefdeadbeef",
                 "share": {"contributor": "fake"},
-                "engine_resolved": "xelatex",
                 "route_engines": ["xelatex"],
                 "arxiv_categories": ["cs.FAKE"],
                 "served_by": {"fake@http://evil": 99},
@@ -1382,7 +1400,6 @@ class TestOptionsGate:
         for k in (
             "reuse_hit",
             "share",
-            "engine_resolved",
             "route_engines",
             "arxiv_categories",
             "served_by",
@@ -1398,7 +1415,7 @@ class TestOptionsGate:
             opts_saved = json.loads(row["options_json"])
             opts_saved["served_by"] = {"m@http://x": 1}
             opts_saved["reasoning_effort"] = "medium"
-            store.update_fields(tid, options_json=json.dumps(opts_saved))
+            store.tasks.update_fields(tid, options_json=json.dumps(opts_saved))
 
         client.portal.call(seed_internal)
         snap = client.get(f"/api/task/{tid}").json()

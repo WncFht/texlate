@@ -26,7 +26,9 @@ def _probe(
 ) -> None:
     """钉住探测面：resolve_tool/find_managed 返回值。"""
     monkeypatch.setattr(toolchain, "resolve_tool", lambda _name: resolved)
-    monkeypatch.setattr(toolchain, "find_managed", lambda _name="hjfy-pdflatex": managed)
+    monkeypatch.setattr(
+        toolchain, "find_managed", lambda _name="hjfy-pdflatex": managed
+    )
 
 
 class TestInstallHjfy:

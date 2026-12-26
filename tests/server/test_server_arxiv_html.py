@@ -29,9 +29,7 @@ def html_client(
     clean_env: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     """arxiv_html 路 e2e：``seams.fetch_html`` 缝回 FIXTURE，Mock 翻译。"""
-    clean_env.setattr(
-        "texlate.pipeline.html.fetch_html", lambda *_a, **_k: FIXTURE
-    )
+    clean_env.setattr("texlate.pipeline.html.fetch_html", lambda *_a, **_k: FIXTURE)
     app = make_app(
         tmp_path,
         start_worker=True,

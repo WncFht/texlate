@@ -313,7 +313,10 @@ class TestReader:
         tid = mk_api_task(client, ARXIV, model="mock-m")
         r = client.put(
             f"/api/task/{tid}/reader/position",
-            json={"positions": {"original": 3}, "active": "original"},
+            json={
+                "positions": {"original": {"page": 3, "fraction": 0.0}},
+                "active": "original",
+            },
         )
         assert r.status_code == HTTPStatus.OK
         assert r.json()["ok"] is True

@@ -1,10 +1,9 @@
-"""渠道异步两段行为探针与上游模型发现。
+"""渠道异步两阶段行为探针与上游模型目录发现。
 
-- 段 1（``discover_models`` / ``_stage1_probe``）：``list_models`` 判定端点
-  可达性、鉴权与可用模型目录。
-- 段 2（``probe_channel``）：按并发上限逐模型执行 ``probe_chat`` 翻译探句，
-  验证占位符完整性（``[[MATH_1]]`` / ``[[MATH_2]]`` / ``[[CITE_1]]``）与 CJK
-  输出质量；所有错误均归类为可读 verdict 且脱敏，绝不向外抛异常。
+- 第一阶段（``discover_models`` / ``_stage1_probe``）：调用 ``list_models`` 检测
+  端点可达性、鉴权状态与可用模型清单。
+- 第二阶段（``probe_channel``）：按并发上限逐模型发起翻译探句，校验占位符
+  完整保留与中文输出质量；所有异常均归类为可读 verdict 并脱敏。
 """
 
 from __future__ import annotations
@@ -12,12 +11,11 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 import httpx
 
-from texlate.core.text import CJK_RX
-from texlate.server.channels.schema import (
+from texlate.channels.schema import (
     MAX_MODELS_PER_CHANNEL,
     DiscoverModelsResponse,
     ModelEntry,
@@ -29,7 +27,8 @@ from texlate.server.channels.schema import (
     local_model_name,
     wire_model,
 )
-from texlate.server.logredact import scrub
+from texlate.core.logging import scrub
+from texlate.core.text import CJK_RX
 from texlate.xlat.client import (
     REASONING_MIN_MAX_TOKENS,
     AuthError,
@@ -43,40 +42,40 @@ from texlate.xlat.client import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
-#: 占位符完整性探句——三枚 ``[[X_N]]`` token 必须逐字节存活于译文。
+#: 占位符完整性探句：三处 ``[[X_N]]`` 占位符必须原样保留在译文中。
 PROBE_SENTENCE: Final = (
     "Translate the following English sentence into Simplified Chinese. "
     "Output the translation only and preserve every [[X_N]] placeholder "
     "byte-identically.\n\n"
     "The [[MATH_1]] norm satisfies [[MATH_2]] \\le 1; see [[CITE_1]]."
 )
-#: 预算与超时对齐生产翻译径（reasoning 模型思考链消耗 max_tokens）。
+#: 探针超时与 token 预算与生产翻译路径对齐。
 PROBE_TIMEOUT: Final = httpx.Timeout(60.0, connect=8.0)
 PROBE_MAX_TOKENS: Final = REASONING_MIN_MAX_TOKENS
 _PROBE_CONCURRENCY: Final = 4
 _PROBE_TOKENS: Final = ("[[MATH_1]]", "[[MATH_2]]", "[[CITE_1]]")
-#: 段 1 报告展示的模型清单截断上限。
+#: 第一阶段模型目录截断上限。
 _STAGE1_MODELS_MAX: Final = 50
-#: 段 1 命中以下终态时跳过段 2（全模型记 ``skipped``）。
+#: 第一阶段命中以下状态时跳过第二阶段（模型全部记为 ``skipped``）。
 _STAGE2_SKIP: Final = frozenset({"auth_failed", "unreachable", "timeout"})
 _DETAIL_MAX_LEN: Final = 300
 
 
 def _red(text: str, api_key: str) -> str:
-    """错误 detail 统一脱敏并截断。"""
+    """对错误详情执行脱敏并截断长度。"""
     return scrub(text, api_key)[:_DETAIL_MAX_LEN]
 
 
 def _transport_verdict(e: ChatError) -> Literal["timeout", "unreachable"]:
-    """传输层错误（``status < 0``）细分超时与不可达。"""
+    """将网络传输错误细分为超时或不可达。"""
     text = str(e).lower()
     return "timeout" if "timed out" in text or "timeout" in text else "unreachable"
 
 
 def _probe_error_verdict(e: Exception, api_key: str) -> tuple[ModelProbeVerdict, str]:
-    """段 2 异常 → ``(verdict, detail)``。"""
+    """将第二阶段异常映射为 ``(verdict, detail)``。"""
     raw = str(e) if isinstance(e, ChatError) else f"{type(e).__name__}: {e}"
     detail = _red(raw, api_key)
     if isinstance(e, ContentFilterError):
@@ -89,7 +88,7 @@ def _probe_error_verdict(e: Exception, api_key: str) -> tuple[ModelProbeVerdict,
 
 
 def _content_verdict(content: str) -> ModelProbeVerdict:
-    """段 2 应答正文判级：空 → 占位符缺失 → 无 CJK → usable。"""
+    """判定第二阶段回复质量：空响应 → 占位符缺失 → 无中文 → usable。"""
     if not content.strip():
         return "empty"
     if any(tok not in content for tok in _PROBE_TOKENS):
@@ -102,7 +101,7 @@ def _content_verdict(content: str) -> ModelProbeVerdict:
 async def _stage1_probe(
     client: ChatClient, api_key: str
 ) -> tuple[Stage1ProbeResult, set[str] | None]:
-    """段 1 ``list_models`` 探测：返回结构化结果与全量线上模型集合（失败时为 ``None``）。"""
+    """第一阶段 ``list_models`` 探测，返回结果与线上全量模型集合。"""
     try:
         ids = await client.list_models()
     except AuthError as e:
@@ -120,7 +119,7 @@ async def _stage1_probe(
         return Stage1ProbeResult(
             verdict="http_error", detail=_red(str(e), api_key)
         ), None
-    except Exception as e:  # noqa: BLE001 -- 探针对任意失败返 verdict 绝不抛出
+    except Exception as e:  # noqa: BLE001 -- 探针对任意失败返回 verdict 不抛出
         return Stage1ProbeResult(
             verdict="unreachable", detail=_red(f"{type(e).__name__}: {e}", api_key)
         ), None
@@ -139,7 +138,7 @@ async def _probe_model_chat(
     uid: str,
     listed: set[str] | None,
 ) -> ModelProbeResult:
-    """段 2 单模型行为探：直发 ``probe_chat`` 并做占位符/CJK 双判。"""
+    """第二阶段单模型行为探测。"""
     t0 = time.monotonic()
     detail = ""
     try:
@@ -149,7 +148,7 @@ async def _probe_model_chat(
             ChatOptions(temperature=0.0, max_tokens=PROBE_MAX_TOKENS),
             req_timeout=PROBE_TIMEOUT,
         )
-    except Exception as e:  # noqa: BLE001 -- 探针对任意失败返 verdict 绝不抛出
+    except Exception as e:  # noqa: BLE001 -- 探针对任意失败返回 verdict 不抛出
         verdict, detail = _probe_error_verdict(e, client.api_key)
     else:
         verdict = _content_verdict(r.content)
@@ -168,7 +167,7 @@ async def discover_models(
     api_key: str,
     protocol: str = "auto",
 ) -> DiscoverModelsResponse:
-    """异步模型目录发现（段 1 ``/v1/models`` 探测封装，自动关闭连接池）。"""
+    """异步发现上游模型列表（复用第一阶段探测逻辑，自动关闭连接池）。"""
     client = ChatClient(base_url=base_url, api_key=api_key, dialect=protocol or "auto")
     try:
         stage1, _listed = await _stage1_probe(client, api_key)
@@ -185,12 +184,11 @@ async def probe_channel(
     base_url: str,
     api_key: str,
     protocol: str,
-    models: Sequence[ModelEntry | Mapping[str, Any]],
-) -> dict[str, Any]:
-    """两段行为探针 → 序列化 ``ProbeReport`` dict（``key_fp`` 按已决议 key 记）。
+    models: Sequence[ModelEntry],
+) -> ProbeReport:
+    """执行两阶段渠道行为探针并返回强类型 ``ProbeReport``。
 
-    ``models`` 条目按 ``wire_model``（redirect 优先）发往上游，``listed`` 也按
-    线上名判定；报告 ``models`` 键一律为渠道内模型名。
+    发往上游时使用 ``wire_model``（重定向名优先）；报告字典键统一为本地模型名。
     """
     client = ChatClient(base_url=base_url, api_key=api_key, dialect=protocol or "auto")
     at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -202,15 +200,11 @@ async def probe_channel(
                 local_model_name(entry): ModelProbeResult(verdict="skipped")
                 for entry in models
             }
-            return ProbeReport(
-                at=at, key_fp=fp, stage1=stage1, models=skipped
-            ).model_dump()
+            return ProbeReport(at=at, key_fp=fp, stage1=stage1, models=skipped)
 
         sem = asyncio.Semaphore(_PROBE_CONCURRENCY)
 
-        async def _one(
-            entry: ModelEntry | Mapping[str, Any],
-        ) -> tuple[str, ModelProbeResult]:
+        async def _one(entry: ModelEntry) -> tuple[str, ModelProbeResult]:
             async with sem:
                 return local_model_name(entry), await _probe_model_chat(
                     client, wire_model(entry), listed
@@ -219,8 +213,6 @@ async def probe_channel(
         rows = await asyncio.gather(
             *(_one(entry) for entry in models[:MAX_MODELS_PER_CHANNEL])
         )
-        return ProbeReport(
-            at=at, key_fp=fp, stage1=stage1, models=dict(rows)
-        ).model_dump()
+        return ProbeReport(at=at, key_fp=fp, stage1=stage1, models=dict(rows))
     finally:
         await client.aclose()

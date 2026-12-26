@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 from pydantic import ValidationError
 
-from texlate.server import channels as ch
-from texlate.server.channels import probe as probe_mod
+from texlate import channels as ch
+from texlate.channels import probe as probe_mod
+from texlate.server.auth import routed_auth
 from texlate.xlat._dialects import ChatResult, Usage
 from texlate.xlat._errors import (
     AuthError,
@@ -142,9 +143,19 @@ def _channel(cid: str = "ch-p1", **over: object) -> dict[str, Any]:
     return c
 
 
-def _saved_channels(out: dict[str, Any]) -> list[dict[str, Any]]:
+def _rec(cid: str = "ch-p1", **over: object) -> ch.ChannelRecord:
+    """构造强类型 ``ChannelRecord`` 夹具。"""
+    return ch.ChannelRecord.model_validate(_channel(cid, **over))
+
+
+def _me(model: str, redirect: str = "") -> ch.ModelEntry:
+    """构造强类型 ``ModelEntry`` 夹具。"""
+    return ch.ModelEntry(model=model, redirect_model=redirect)
+
+
+def _saved_channels(out: ch.ChannelsFile) -> list[ch.ChannelRecord]:
     """``save()`` 出参 → 渠道表。"""
-    return out["channels"]
+    return out.channels
 
 
 # ---------------------------------------------------------------- load/save
@@ -153,33 +164,33 @@ def _saved_channels(out: dict[str, Any]) -> list[dict[str, Any]]:
 class TestLoadSave:
     def test_absent_empty(self, store: ch.ChannelStore) -> None:
         data = store.load()
-        assert data == {
-            "version": 2,
-            "channels": [],
-            "route": {"channel_id": "auto", "model": ""},
-        }
+        assert data == ch.ChannelsFile(
+            version=2,
+            channels=[],
+            route=ch.RouteConfig(channel_id="auto", model=""),
+        )
 
     def test_roundtrip_0600(self, store: ch.ChannelStore) -> None:
         out = store.save([_channel()])
-        assert out["channels"][0]["id"] == "ch-p1"
-        assert out["channels"][0]["name"] == "deepseek"  # 空 name → provider 兜底名
+        assert out.channels[0].id == "ch-p1"
+        assert out.channels[0].name == "deepseek"  # 空 name → provider 兜底名
         mode = stat.S_IMODE(store.path.stat().st_mode)
         assert mode == (stat.S_IRUSR | stat.S_IWUSR)
         loaded = store.load()
-        assert loaded["channels"][0]["api_key"] == "sk-test-key"
-        assert loaded["route"] == {"channel_id": "auto", "model": ""}
+        assert loaded.channels[0].api_key == "sk-test-key"
+        assert loaded.route == ch.RouteConfig(channel_id="auto", model="")
 
     def test_generated_id(self, store: ch.ChannelStore) -> None:
         """id 缺席/空串 → 服务端生成 ``ch-<8hex>`` 稳定键。"""
         out = store.save([_channel(id=""), _channel(id=None)])
-        ids = [c["id"] for c in out["channels"]]
+        ids = [c.id for c in out.channels]
         assert all(i.startswith("ch-") and len(i) == 11 for i in ids)  # noqa: PLR2004 -- "ch-"+8hex
         assert ids[0] != ids[1]
-        assert store.load()["channels"][0]["id"] == ids[0]  # 钉死不再变
+        assert store.load().channels[0].id == ids[0]  # 钉死不再变
 
     def test_corrupt_quarantine(self, store: ch.ChannelStore) -> None:
         store.path.write_text("{bad json", encoding="utf-8")
-        assert store.load()["channels"] == []
+        assert store.load().channels == []
         siblings = [p.name for p in store.path.parent.glob("channels-invalid-*.json")]
         assert len(siblings) == 1
         assert not store.path.exists()
@@ -188,7 +199,7 @@ class TestLoadSave:
         store.path.write_text(
             json.dumps({"version": 99, "channels": [_channel()]}), encoding="utf-8"
         )
-        assert store.load()["channels"] == []
+        assert store.load().channels == []
         assert store.path.exists()  # 高版本文件不隔离——留给新进程
 
     def test_malformed_member_dropped(self, store: ch.ChannelStore) -> None:
@@ -209,7 +220,7 @@ class TestLoadSave:
             ),
             encoding="utf-8",
         )
-        ids = [c["id"] for c in store.load()["channels"]]
+        ids = [c.id for c in store.load().channels]
         assert ids == ["good"]
 
     def test_str_models_member_dropped(self, store: ch.ChannelStore) -> None:
@@ -226,7 +237,7 @@ class TestLoadSave:
             ),
             encoding="utf-8",
         )
-        assert [c["id"] for c in store.load()["channels"]] == ["fresh"]
+        assert [c.id for c in store.load().channels] == ["fresh"]
 
     def test_handmade_mutex_conflict_env_wins(self, store: ch.ChannelStore) -> None:
         """手改文件 api_key+key_env 双非空 → 读径 env 引用优先（不落盘更安全）。"""
@@ -239,9 +250,9 @@ class TestLoadSave:
             ),
             encoding="utf-8",
         )
-        c = store.load()["channels"][0]
-        assert c["api_key"] == ""
-        assert c["key_env"] == "MY_KEY"
+        c = store.load().channels[0]
+        assert c.api_key == ""
+        assert c.key_env == "MY_KEY"
 
 
 class TestSaveRules:
@@ -257,16 +268,16 @@ class TestSaveRules:
     def test_empty_api_key_keeps_old(self, store: ch.ChannelStore) -> None:
         store.save([_channel(api_key="sk-old")])
         out = store.save([_channel(api_key="", name="renamed")])
-        assert _saved_channels(out)[0]["api_key"] == "sk-old"
+        assert _saved_channels(out)[0].api_key == "sk-old"
 
     def test_explicit_switch_clears_other(self, store: ch.ChannelStore) -> None:
         store.save([_channel(api_key="sk-old")])
         out = store.save([_channel(api_key="", key_env="MY_ENV")])
-        assert _saved_channels(out)[0]["api_key"] == ""
-        assert _saved_channels(out)[0]["key_env"] == "MY_ENV"
+        assert _saved_channels(out)[0].api_key == ""
+        assert _saved_channels(out)[0].key_env == "MY_ENV"
         out = store.save([_channel(api_key="sk-new")])
-        assert _saved_channels(out)[0]["api_key"] == "sk-new"
-        assert _saved_channels(out)[0]["key_env"] == ""
+        assert _saved_channels(out)[0].api_key == "sk-new"
+        assert _saved_channels(out)[0].key_env == ""
 
     def test_models_cap_and_type(self, store: ch.ChannelStore) -> None:
         with pytest.raises(ValidationError, match="至多"):
@@ -300,7 +311,7 @@ class TestSaveRules:
                 )
             ]
         )
-        assert _saved_channels(out)[0]["models"] == [
+        assert [m.model_dump() for m in _saved_channels(out)[0].models] == [
             _norm_m("m1"),
             _norm_m("alias", "wire-x"),
             _norm_m("m2"),
@@ -312,33 +323,30 @@ class TestSaveRules:
                 "reasoning_effort": "",
             },
         ]
-        # 重载读径 dict 形态自持
-        assert (
-            store.load()["channels"][0]["models"] == _saved_channels(out)[0]["models"]
-        )
+        # 重载读径模型列表一致
+        assert store.load().channels[0].models == _saved_channels(out)[0].models
 
     def test_wire_model_helper(self) -> None:
-        assert ch.wire_model({"model": "a", "redirect_model": ""}) == "a"
-        assert ch.wire_model({"model": "a", "redirect_model": "r"}) == "r"
-        assert ch.local_model_name({"model": "a", "redirect_model": "r"}) == "a"
+        assert ch.wire_model(_me("a", "")) == "a"
+        assert ch.wire_model(_me("a", "r")) == "r"
+        assert ch.local_model_name(_me("a", "r")) == "a"
 
     def test_max_concurrency_clamp(self, store: ch.ChannelStore) -> None:
         """渠道/模型并发上限：null/0 → None（不限）；正 int clamp ≤64；非法 → ValueError。"""
         out = store.save([_channel(max_concurrency=0)])
-        assert _saved_channels(out)[0]["max_concurrency"] is None
+        assert _saved_channels(out)[0].max_concurrency is None
         out = store.save([_channel(max_concurrency=999)])
-        assert _saved_channels(out)[0]["max_concurrency"] == ch.MAX_CONCURRENCY_CAP
+        assert _saved_channels(out)[0].max_concurrency == ch.MAX_CONCURRENCY_CAP
         out = store.save([_channel(models=[{"model": "m1", "max_concurrency": 999}])])
         assert (
-            _saved_channels(out)[0]["models"][0]["max_concurrency"]
-            == ch.MAX_CONCURRENCY_CAP
+            _saved_channels(out)[0].models[0].max_concurrency == ch.MAX_CONCURRENCY_CAP
         )
         with pytest.raises(ValueError, match="max_concurrency"):
             store.save([_channel(max_concurrency="high")])
 
     def test_preset_membership(self, store: ch.ChannelStore) -> None:
         out = store.save([_channel(preset="deepseek")])
-        assert _saved_channels(out)[0]["preset"] == "deepseek"
+        assert _saved_channels(out)[0].preset == "deepseek"
         with pytest.raises(ValueError, match="preset"):
             store.save([_channel(preset="no-such-preset")])
 
@@ -353,23 +361,25 @@ class TestSaveRules:
     def test_put_last_probe_ignored(self, store: ch.ChannelStore) -> None:
         """客户端自带 last_probe 一律丢弃——探针报告服务端独占。"""
         out = store.save([_channel(last_probe={"at": "fake", "key_fp": "x"})])
-        assert _saved_channels(out)[0]["last_probe"] is None
+        assert _saved_channels(out)[0].last_probe is None
 
     def test_last_probe_preserved_when_unchanged(self, store: ch.ChannelStore) -> None:
         store.save([_channel()])
         store.record_probe("ch-p1", _probe_report(key="sk-test-key"))
         out = store.save([_channel(name="still same")])  # 渠道面+key 未变
-        assert _saved_channels(out)[0]["last_probe"]["stage1"]["verdict"] == "ok"
+        last = _saved_channels(out)[0].last_probe
+        assert last is not None
+        assert last.stage1.verdict == "ok"
 
     def test_last_probe_dropped_on_channel_change(self, store: ch.ChannelStore) -> None:
         store.save([_channel()])
         store.record_probe("ch-p1", _probe_report(key="sk-test-key"))
         out = store.save([_channel(models=[_m("m1"), _m("m2")])])
-        assert _saved_channels(out)[0]["last_probe"] is None
+        assert _saved_channels(out)[0].last_probe is None
         store.save([_channel()])
         store.record_probe("ch-p1", _probe_report(key="sk-test-key"))
         out = store.save([_channel(api_key="sk-rotated")])
-        assert _saved_channels(out)[0]["last_probe"] is None
+        assert _saved_channels(out)[0].last_probe is None
 
 
 class TestRoute:
@@ -378,13 +388,13 @@ class TestRoute:
             [_channel("ch-a"), _channel("ch-b")],
             {"channel_id": "ch-b", "model": "m1"},
         )
-        assert out["route"] == {"channel_id": "ch-b", "model": "m1"}
-        assert store.load()["route"]["channel_id"] == "ch-b"
+        assert out.route == ch.RouteConfig(channel_id="ch-b", model="m1")
+        assert store.load().route.channel_id == "ch-b"
 
     def test_route_none_keeps_old(self, store: ch.ChannelStore) -> None:
         store.save([_channel("ch-a")], {"channel_id": "ch-a", "model": "m1"})
         out = store.save([_channel("ch-a")])  # route=None 承旧
-        assert out["route"] == {"channel_id": "ch-a", "model": "m1"}
+        assert out.route == ch.RouteConfig(channel_id="ch-a", model="m1")
 
     def test_route_pin_ghost_rejected(self, store: ch.ChannelStore) -> None:
         with pytest.raises(ValueError, match="不存在"):
@@ -394,7 +404,7 @@ class TestRoute:
         """读径容错：route 指向已删渠道 → 落 auto 不丢 model。"""
         store.save([_channel("ch-a")], {"channel_id": "ch-a", "model": "m1"})
         store.save([])  # 渠道清空——route=None 臂走读径校验归 auto
-        assert store.load()["route"] == {"channel_id": "auto", "model": "m1"}
+        assert store.load().route == ch.RouteConfig(channel_id="auto", model="m1")
 
     def test_route_bad_model_rejected(self, store: ch.ChannelStore) -> None:
         # 控制字符是非 printable——validate_model 唯一会拒的形态
@@ -413,16 +423,20 @@ class TestRoute:
             ),
             encoding="utf-8",
         )
-        assert store.load()["route"]["model"] == ""
+        assert store.load().route.model == ""
 
 
 class TestRecordProbe:
     def test_stamp_and_noop(self, store: ch.ChannelStore) -> None:
         store.save([_channel()])
         store.record_probe("ch-p1", _probe_report())
-        assert store.load()["channels"][0]["last_probe"]["key_fp"] == _fp("k")
+        lp = store.load().channels[0].last_probe
+        assert lp is not None
+        assert lp.key_fp == _fp("k")
         store.record_probe("ghost", _probe_report())  # no-op 不炸
-        assert store.load()["channels"][0]["last_probe"]["key_fp"] == _fp("k")
+        lp2 = store.load().channels[0].last_probe
+        assert lp2 is not None
+        assert lp2.key_fp == _fp("k")
 
     def test_noop_absent_file(self, store: ch.ChannelStore) -> None:
         store.record_probe("ch-p1", _probe_report())
@@ -446,15 +460,17 @@ class TestRecordProbe:
             },
         }
         store.record_probe("ch-p1", partial)
-        models = store.load()["channels"][0]["last_probe"]["models"]
+        lp = store.load().channels[0].last_probe
+        assert lp is not None
+        models = lp.models
         # 未探的 m1 整条保留旧 verdict；m2 是新探测结果
-        assert models["m1"] == {
+        assert models["m1"].model_dump() == {
             "verdict": "usable",
             "latency_s": 0.5,
             "detail": "",
             "listed": True,
         }
-        assert models["m2"]["verdict"] == "usable"
+        assert models["m2"].verdict == "usable"
 
     def test_merge_stage1_only_keeps_models(self, store: ch.ChannelStore) -> None:
         """stage1-only 报告（获取模型径）不清空既有 stage2 verdict。"""
@@ -467,9 +483,10 @@ class TestRecordProbe:
             "models": {},
         }
         store.record_probe("ch-p1", stage1_only)
-        last = store.load()["channels"][0]["last_probe"]
-        assert last["stage1"]["models"] == ["x", "y"]  # stage1 更新
-        assert last["models"]["m1"]["verdict"] == "usable"  # stage2 保留
+        last = store.load().channels[0].last_probe
+        assert last is not None
+        assert last.stage1.models == ["x", "y"]  # stage1 更新
+        assert last.models["m1"].verdict == "usable"  # stage2 保留
 
     def test_key_fp_change_replaces_wholesale(self, store: ch.ChannelStore) -> None:
         """换凭据 → 旧 verdict 对新 key 无效，整报告覆盖不 merge。"""
@@ -483,8 +500,9 @@ class TestRecordProbe:
         }
         store.record_probe("ch-p1", old)
         store.record_probe("ch-p1", _probe_report(key="rotated"))
-        models = store.load()["channels"][0]["last_probe"]["models"]
-        assert set(models) == {"m1"}  # 旧 key 的 m-gone 不残留
+        last = store.load().channels[0].last_probe
+        assert last is not None
+        assert set(last.models) == {"m1"}  # 旧 key 的 m-gone 不残留
 
 
 def _fp(key: str) -> str:
@@ -565,18 +583,18 @@ class TestBootstrap:
     def test_seeds_default_when_empty(self, store: ch.ChannelStore) -> None:
         assert store.bootstrap() is True
         data = store.load()
-        assert len(data["channels"]) == 1
-        c = data["channels"][0]
-        assert c["id"] == "default"
-        assert c["base_url"] == DEFAULT_BASE_URL
-        assert c["models"][0]["model"] == DEFAULT_MODEL
-        assert c["key_env"] == PROVIDER_KEY_ENV["gateway"]
-        assert data["route"] == {"channel_id": "auto", "model": ""}
+        assert len(data.channels) == 1
+        c = data.channels[0]
+        assert c.id == "default"
+        assert c.base_url == DEFAULT_BASE_URL
+        assert c.models[0].model == DEFAULT_MODEL
+        assert c.key_env == PROVIDER_KEY_ENV["gateway"]
+        assert data.route == ch.RouteConfig(channel_id="auto", model="")
 
     def test_noop_when_file_exists(self, store: ch.ChannelStore) -> None:
         store.save([_channel("ch-mine", base_url="https://api.anthropic.com")])
         assert store.bootstrap() is False
-        assert [c["id"] for c in store.load()["channels"]] == ["ch-mine"]
+        assert [c.id for c in store.load().channels] == ["ch-mine"]
 
     def test_ignores_legacy_files_on_load_and_bootstrap(
         self, store: ch.ChannelStore, tmp_path: Path
@@ -586,18 +604,17 @@ class TestBootstrap:
             json.dumps({"version": 1, "profiles": [{"id": "legacy"}]}),
             encoding="utf-8",
         )
-        assert store.load()["channels"] == []
+        assert store.load().channels == []
         assert store.bootstrap() is True
-        assert [c["id"] for c in store.load()["channels"]] == ["default"]
+        assert [c.id for c in store.load().channels] == ["default"]
 
 
 class TestPublicChannel:
     def test_public_no_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MY_TEST_KEY", "sk-hidden")
-        # api_key/key_env 互斥只在写径——构造面直接给双键 dict 验出参剥离
-        pub = ch.public_channel(
-            _channel(api_key="sk-secret") | {"key_env": "MY_TEST_KEY"}
-        )
+        # 构造绕过互斥校验的双键记录，验证公开视图始终剥离 api_key
+        rec = _rec(api_key="sk-secret").model_copy(update={"key_env": "MY_TEST_KEY"})
+        pub = ch.PublicChannel.from_record(rec).model_dump()
         assert "api_key" not in pub
         blob = json.dumps(pub)
         assert "sk-secret" not in blob
@@ -606,9 +623,9 @@ class TestPublicChannel:
         assert pub["has_env_key"] is True
         monkeypatch.delenv("MY_TEST_KEY")
         assert (
-            ch.public_channel(_channel(api_key="", key_env="MY_TEST_KEY"))[
-                "has_env_key"
-            ]
+            ch.PublicChannel.from_record(
+                _rec(api_key="", key_env="MY_TEST_KEY")
+            ).has_env_key
             is False
         )
 
@@ -616,24 +633,24 @@ class TestPublicChannel:
 class TestCredentialLadder:
     def test_inline_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MY_KEY", "sk-env")
-        key, src = ch.credential_for(_channel(api_key="sk-inline", key_env=""))
+        key, src = ch.credential_for(_rec(api_key="sk-inline", key_env=""))
         assert (key, src) == ("sk-inline", "channel")
 
     def test_key_env_second(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MY_KEY", "sk-env")
-        key, src = ch.credential_for(_channel(api_key="", key_env="MY_KEY"))
+        key, src = ch.credential_for(_rec(api_key="", key_env="MY_KEY"))
         assert (key, src) == ("sk-env", "env:MY_KEY")
 
     def test_provider_env_last(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-penv")
         monkeypatch.delenv("TEXLATE_API_KEY", raising=False)
-        key, src = ch.credential_for(_channel(api_key=""))
+        key, src = ch.credential_for(_rec(api_key=""))
         assert (key, src) == ("sk-penv", "provider_env")
 
     def test_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for name in ("TEXLATE_API_KEY", "DEEPSEEK_API_KEY"):
             monkeypatch.delenv(name, raising=False)
-        key, src = ch.credential_for(_channel(api_key=""))
+        key, src = ch.credential_for(_rec(api_key=""))
         assert (key, src) == ("", "none")
 
     def test_key_env_for(self, store: ch.ChannelStore) -> None:
@@ -747,9 +764,9 @@ class TestResolveRoute:
         # want=deepseek-chat：ch-hi 无此名 → 落到 ch-lo，wire 名取 redirect
         r = store.resolve_route()
         assert r is not None
-        assert r["channel"]["id"] == "ch-lo"
-        assert r["wire_model"] == "wire-ds"
-        assert r["api_key"] == "sk-lo"
+        assert r.channel.id == "ch-lo"
+        assert r.wire_model == "wire-ds"
+        assert r.api_key == "sk-lo"
 
     def test_auto_fallback_first_enabled_model(
         self,
@@ -771,8 +788,8 @@ class TestResolveRoute:
         )
         r = store.resolve_route()
         assert r is not None
-        assert r["channel"]["id"] == "ch-hi"
-        assert r["wire_model"] == "wire-x"
+        assert r.channel.id == "ch-hi"
+        assert r.wire_model == "wire-x"
 
     def test_pinned_channel(
         self,
@@ -794,8 +811,8 @@ class TestResolveRoute:
         )
         r = store.resolve_route()
         assert r is not None
-        assert r["channel"]["id"] == "ch-lo"
-        assert r["api_key"] == "sk-lo"
+        assert r.channel.id == "ch-lo"
+        assert r.api_key == "sk-lo"
 
     def test_disabled_skipped(
         self,
@@ -811,7 +828,7 @@ class TestResolveRoute:
         )
         r = store.resolve_route()
         assert r is not None
-        assert r["channel"]["id"] == "ch-on"
+        assert r.channel.id == "ch-on"
 
     def test_cooled_channel_filtered(
         self, store: ch.ChannelStore, fresh_cooldowns: ch.Cooldowns
@@ -827,7 +844,7 @@ class TestResolveRoute:
         fresh_cooldowns.mark("ch-dead", "", 300.0)
         r = store.resolve_route()
         assert r is not None
-        assert r["channel"]["id"] == "ch-live"
+        assert r.channel.id == "ch-live"
 
     def test_cooled_model_filtered(
         self, store: ch.ChannelStore, fresh_cooldowns: ch.Cooldowns
@@ -839,10 +856,6 @@ class TestResolveRoute:
         )
         fresh_cooldowns.mark("ch-a", "m1", 60.0)
         r = store.resolve_route()
-        # m1 冷却 → 第一遍不命中；第二遍首 enabled 模是 m1 仍冷却 → 跳 m1
-        # 同渠道无可选 → channels 耗尽 → None？ 不——第一遍按 want=m1 找
-        # entry 命中但 cooled → continue；第二遍首个 enabled 模 m1 cooled
-        # → continue → None
         assert r is None
 
     def test_key_ladder_env(
@@ -855,8 +868,8 @@ class TestResolveRoute:
         store.save([_channel("ch-a", api_key="", key_env="MY_CH_KEY")])
         r = store.resolve_route()
         assert r is not None
-        assert r["api_key"] == "sk-from-env"
-        assert r["key_source"] == "env:MY_CH_KEY"
+        assert r.api_key == "sk-from-env"
+        assert r.key_source == "env:MY_CH_KEY"
 
 
 # ---------------------------------------------------------------- 探针
@@ -866,27 +879,31 @@ class TestProbeChannel:
     def test_ok_two_stage(self) -> None:
         _StubClient.list_ids = ["m1", "ghost"]
         report = asyncio.run(
-            ch.probe_channel("https://x.test", "sk-k", "openai", [_m("m1"), _m("m9")])
+            ch.probe_channel("https://x.test", "sk-k", "openai", [_me("m1"), _me("m9")])
         )
-        assert report["stage1"]["verdict"] == "ok"
-        assert report["stage1"]["models"] == ["m1", "ghost"]
-        assert report["models"]["m1"]["verdict"] == "usable"
-        assert report["models"]["m1"]["listed"] is True
-        assert report["models"]["m9"]["listed"] is False
-        assert report["key_fp"] == _fp("sk-k")
+        assert report.stage1.verdict == "ok"
+        assert report.stage1.models == ["m1", "ghost"]
+        assert report.models["m1"].verdict == "usable"
+        assert report.models["m1"].listed is True
+        assert report.models["m9"].listed is False
+        assert report.key_fp == _fp("sk-k")
         assert _StubClient.instances[0].closed  # aclose 到位
 
     def test_placeholder_lost(self) -> None:
         _StubClient.chat_results = {"m1": _result("范数满足 ≤ 1；见引用。")}
-        report = asyncio.run(ch.probe_channel("https://x.test", "", "auto", [_m("m1")]))
-        assert report["models"]["m1"]["verdict"] == "placeholder_lost"
+        report = asyncio.run(
+            ch.probe_channel("https://x.test", "", "auto", [_me("m1")])
+        )
+        assert report.models["m1"].verdict == "placeholder_lost"
 
     def test_no_cjk(self) -> None:
         _StubClient.chat_results = {
             "m1": _result("The [[MATH_1]] norm satisfies [[MATH_2]]; see [[CITE_1]].")
         }
-        report = asyncio.run(ch.probe_channel("https://x.test", "", "auto", [_m("m1")]))
-        assert report["models"]["m1"]["verdict"] == "no_cjk"
+        report = asyncio.run(
+            ch.probe_channel("https://x.test", "", "auto", [_me("m1")])
+        )
+        assert report.models["m1"].verdict == "no_cjk"
 
     def test_empty_and_refused(self) -> None:
         _StubClient.chat_results = {
@@ -894,33 +911,37 @@ class TestProbeChannel:
             "m2": ContentFilterError("filtered", status=400),
         }
         report = asyncio.run(
-            ch.probe_channel("https://x.test", "", "auto", [_m("m1"), _m("m2")])
+            ch.probe_channel("https://x.test", "", "auto", [_me("m1"), _me("m2")])
         )
-        assert report["models"]["m1"]["verdict"] == "empty"
-        assert report["models"]["m2"]["verdict"] == "refused"
+        assert report.models["m1"].verdict == "empty"
+        assert report.models["m2"].verdict == "refused"
 
     def test_stage1_auth_skips_stage2(self) -> None:
         _StubClient.list_error = AuthError("HTTP 401: bad key", status=401)
         report = asyncio.run(
-            ch.probe_channel("https://x.test", "sk-bad", "auto", [_m("m1"), _m("m2")])
+            ch.probe_channel("https://x.test", "sk-bad", "auto", [_me("m1"), _me("m2")])
         )
-        assert report["stage1"]["verdict"] == "auth_failed"
-        assert all(m["verdict"] == "skipped" for m in report["models"].values())
+        assert report.stage1.verdict == "auth_failed"
+        assert all(m.verdict == "skipped" for m in report.models.values())
 
     def test_no_models_dir_still_probes(self) -> None:
         _StubClient.list_error = EndpointNotFoundError("HTTP 404", status=404)
-        report = asyncio.run(ch.probe_channel("https://x.test", "", "auto", [_m("m1")]))
-        assert report["stage1"]["verdict"] == "no_models_dir"
-        assert report["models"]["m1"]["verdict"] == "usable"
-        assert report["models"]["m1"]["listed"] is None
+        report = asyncio.run(
+            ch.probe_channel("https://x.test", "", "auto", [_me("m1")])
+        )
+        assert report.stage1.verdict == "no_models_dir"
+        assert report.models["m1"].verdict == "usable"
+        assert report.models["m1"].listed is None
 
     def test_unreachable_skips(self) -> None:
         _StubClient.list_error = RetryableHTTPError(
             "transport error: timed out", status=-1
         )
-        report = asyncio.run(ch.probe_channel("https://x.test", "", "auto", [_m("m1")]))
-        assert report["stage1"]["verdict"] == "timeout"
-        assert report["models"]["m1"]["verdict"] == "skipped"
+        report = asyncio.run(
+            ch.probe_channel("https://x.test", "", "auto", [_me("m1")])
+        )
+        assert report.stage1.verdict == "timeout"
+        assert report.models["m1"].verdict == "skipped"
 
     def test_stage2_transport_and_http(self) -> None:
         _StubClient.chat_results = {
@@ -928,18 +949,18 @@ class TestProbeChannel:
             "m2": RetryableHTTPError("HTTP 500: boom", status=500),
         }
         report = asyncio.run(
-            ch.probe_channel("https://x.test", "", "auto", [_m("m1"), _m("m2")])
+            ch.probe_channel("https://x.test", "", "auto", [_me("m1"), _me("m2")])
         )
-        assert report["models"]["m1"]["verdict"] == "unreachable"
-        assert report["models"]["m2"]["verdict"] == "http_error"
+        assert report.models["m1"].verdict == "unreachable"
+        assert report.models["m2"].verdict == "http_error"
 
     def test_models_capped_at_8(self) -> None:
         report = asyncio.run(
             ch.probe_channel(
-                "https://x.test", "", "auto", [_m(f"m{i}") for i in range(12)]
+                "https://x.test", "", "auto", [_me(f"m{i}") for i in range(12)]
             )
         )
-        assert len(report["models"]) == ch.MAX_MODELS_PER_CHANNEL
+        assert len(report.models) == ch.MAX_MODELS_PER_CHANNEL
 
     def test_redirect_sends_wire_reports_local(self) -> None:
         """redirect 条目：上游收 wire 名，报告键是本地名，listed 对线名判。"""
@@ -949,24 +970,24 @@ class TestProbeChannel:
                 "https://x.test",
                 "",
                 "auto",
-                [{"model": "alias", "redirect_model": "wire-x"}, _m("m2")],
+                [_me("alias", "wire-x"), _me("m2")],
             )
         )
         # 并发 gather 顺序不定——集合断言即可，键在上游见的是线名
         assert set(_StubClient.seen_uids) == {"wire-x", "m2"}
-        assert set(report["models"]) == {"alias", "m2"}  # 报告键本地名
-        assert report["models"]["alias"]["listed"] is True  # wire-x 在清单
-        assert report["models"]["alias"]["verdict"] == "usable"
+        assert set(report.models) == {"alias", "m2"}  # 报告键本地名
+        assert report.models["alias"].listed is True  # wire-x 在清单
+        assert report.models["alias"].verdict == "usable"
 
     def test_detail_scrubs_key(self) -> None:
         _StubClient.chat_results = {
             "m1": AuthError("HTTP 401: bad key sk-SECRET123", status=401),
         }
         report = asyncio.run(
-            ch.probe_channel("https://x.test", "sk-SECRET123", "auto", [_m("m1")])
+            ch.probe_channel("https://x.test", "sk-SECRET123", "auto", [_me("m1")])
         )
-        assert "sk-SECRET123" not in json.dumps(report)
-        assert report["models"]["m1"]["verdict"] == "auth_failed"
+        assert "sk-SECRET123" not in report.model_dump_json()
+        assert report.models["m1"].verdict == "auth_failed"
 
     def test_discover_models(self) -> None:
         _StubClient.list_ids = ["m1", "m2"]
@@ -986,21 +1007,17 @@ class TestRoutingHelpers:
     def test_routed_auth_and_cooldown_clear(self) -> None:
         cd = ch.Cooldowns()
         cd.mark("ch-a", "", 300.0)
-        assert cd.cooled_channel_ids([{"id": "ch-a"}, {"id": "ch-b"}]) == ["ch-a"]
+        assert cd.cooled_channel_ids([_rec("ch-a"), _rec("ch-b")]) == ["ch-a"]
         cd.clear()
-        assert cd.cooled_channel_ids([{"id": "ch-a"}]) == []
+        assert cd.cooled_channel_ids([_rec("ch-a")]) == []
 
         routed = ch.select_route(
-            [
-                _channel(
-                    "ch-a", api_key="", key_env="", models=[_norm_m("m1", "wire-1")]
-                )
-            ],
-            {"channel_id": "auto", "model": "m1"},
+            [_rec("ch-a", api_key="", key_env="", models=[_m("m1", "wire-1")])],
+            ch.RouteConfig(channel_id="auto", model="m1"),
             active_cooldowns=cd,
         )
         assert routed is not None
-        auth = ch.routed_auth(routed, mode="local")
+        auth = routed_auth(routed, mode="local")
         assert auth.channel_id == "ch-a"
         assert auth.model == "wire-1"
         assert auth.base_url == "https://api.deepseek.com"

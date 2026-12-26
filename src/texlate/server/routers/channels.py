@@ -1,9 +1,4 @@
-"""``/api/channels*`` 强类型 FastAPI 路由：渠道配置读写 + 路由选择 + 预设 + 两段探针。
-
-请求体与出参全部绑定 ``texlate.server.channels.schema`` 的 Pydantic v2 DTO，
-使 FastAPI OpenAPI 契约完整导出强类型模型；``server`` 形态经 router 级
-``Depends(_channels_gate)`` 整面 403（在请求体解析前即拦截）。
-"""
+"""``/api/channels*`` 强类型 FastAPI 路由：渠道配置读写、路由选择、预设与两阶段探针。"""
 
 from __future__ import annotations
 
@@ -12,8 +7,8 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Body, Depends
 
-from texlate.core.config import env_raw
-from texlate.server.channels import (
+from texlate import channels as channels_pkg
+from texlate.channels import (
     CHANNEL_PRESETS,
     ChannelPresetItem,
     ChannelPresetsResponse,
@@ -24,12 +19,12 @@ from texlate.server.channels import (
     ModelEntry,
     ProbeReport,
     PublicChannel,
-    RouteConfig,
     RouteUpdateRequest,
     credential_for,
     local_model_name,
     probe_channel,
 )
+from texlate.core.config import env_raw
 from texlate.server.http import _api_error, json_body_guard
 from texlate.server.settings import server_mode
 
@@ -56,36 +51,32 @@ _ROUTE_BODY_DEFAULT = Body(default_factory=RouteUpdateRequest)
 
 def _view(deps: AppDeps) -> ChannelsViewResponse:
     """组装 ``channels.json`` 脱敏公开视图、当前路由决议与渠道级冷却列表。"""
-    from texlate.server import channels as channels_pkg  # noqa: PLC0415
-
     data = deps.channels_store.load()
     resolved = deps.channels_store.resolve_route()
     return ChannelsViewResponse(
-        channels=[PublicChannel.from_record(c) for c in data["channels"]],
-        route=RouteConfig.model_validate(data["route"]),
-        active_id=str(resolved["channel"]["id"]) if resolved else "",
-        active_model=str(resolved["wire_model"]) if resolved else "",
-        cooling=channels_pkg.cooldowns.cooled_channel_ids(data["channels"]),
+        channels=[PublicChannel.from_record(c) for c in data.channels],
+        route=data.route,
+        active_id=resolved.channel.id if resolved else "",
+        active_model=resolved.wire_model if resolved else "",
+        cooling=channels_pkg.cooldowns.cooled_channel_ids(data.channels),
     )
 
 
 async def _probe_by_id(deps: AppDeps, payload: ChannelProbeByIdRequest) -> ProbeReport:
-    """按渠道 id 解析凭据与模型列表、执行两段探针并将报告钉回 ``last_probe``。"""
-    channels = deps.channels_store.load()["channels"]
-    c = next((x for x in channels if x["id"] == payload.id), None)
+    """按渠道 id 解析凭据与模型列表、执行两阶段探针并将报告写回 ``last_probe``。"""
+    channels = deps.channels_store.load().channels
+    c = next((x for x in channels if x.id == payload.id), None)
     if c is None:
         raise _api_error(404, f"渠道不存在：{payload.id}", "not_found")
     key, _src = credential_for(c)
     if payload.models is not None:
-        by_local = {local_model_name(m): m for m in c["models"]}
-        models = [
-            by_local.get(n, ModelEntry(model=n).model_dump()) for n in payload.models
-        ]
+        by_local = {local_model_name(m): m for m in c.models}
+        models = [by_local.get(n, ModelEntry(model=n)) for n in payload.models]
     else:
-        models = list(c["models"])
-    report = await probe_channel(str(c["base_url"]), key, str(c["protocol"]), models)
+        models = list(c.models)
+    report = await probe_channel(c.base_url, key, c.protocol, models)
     await asyncio.to_thread(deps.channels_store.record_probe, payload.id, report)
-    return ProbeReport.model_validate(report)
+    return report
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:
@@ -160,12 +151,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         """两段行为探针：按渠道 id 探（含回钉 ``last_probe``）或裸端点显式 key 直探。"""
         if isinstance(payload, ChannelProbeByIdRequest):
             return await _probe_by_id(deps, payload)
-        report = await probe_channel(
+        return await probe_channel(
             payload.base_url,
             payload.api_key,
             payload.protocol,
-            [m.model_dump() for m in payload.models],
+            list(payload.models),
         )
-        return ProbeReport.model_validate(report)
 
     app.include_router(router)

@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-import texlate.server.app as app_mod
-import texlate.server.http as http_mod
+from texlate import __version__ as texlate_version
 from texlate.pipeline import pdf as bd
+from texlate.server import http as http_mod
 from texlate.server.settings import SettingsStore
 
 if TYPE_CHECKING:
@@ -208,19 +208,19 @@ class TestB3HealthBuildStamp:
         # 仓内测试必得非空短哈希——非 git 部署面由
         # test_probe_git_commit_tolerates_non_git 钉 ``""``
         assert body["commit"]
-        assert body["commit"] == app_mod._BUILD_COMMIT  # noqa: SLF001
-        assert body["started_at"] == app_mod._STARTED_AT  # noqa: SLF001
+        assert body["commit"] == http_mod._BUILD_COMMIT  # noqa: SLF001
+        assert body["started_at"] == http_mod._STARTED_AT  # noqa: SLF001
         # ISO 可解析 + 时区已钉（astimezone 不炸即 aware）
         dt = datetime.fromisoformat(body["started_at"])
         assert dt.tzinfo is not None
-        assert body["version"] == app_mod.__version__
+        assert body["version"] == texlate_version
 
     def test_probe_git_commit_tolerates_non_git(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """无 git/非仓路径 → ``""``（源码树外安装不炸）。"""
         monkeypatch.setattr(http_mod.shutil, "which", lambda _n: None)
-        assert app_mod._probe_git_commit() == ""  # noqa: SLF001
+        assert http_mod._probe_git_commit() == ""  # noqa: SLF001
 
     def test_server_mode_health_minimal(self, server_client: TestClient) -> None:
         """server 模式 health = ``{ok, db, queue_depth}`` 深度探活——部署拓扑键仍摘。"""

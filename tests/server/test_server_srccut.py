@@ -87,7 +87,7 @@ def _mk_src_task(
             )
             pos = s + len(piece)
             seq += 1
-    store_call(client, client.app.state.store.insert_chunks, tid, rows)
+    store_call(client, client.app.state.store.chunks.insert_chunks, tid, rows)
     return tid
 
 
@@ -131,7 +131,7 @@ class TestSpansBySeqs:
         store = mk_store(tmp_path)
         row = mk_task_row(store)
         tid = str(row["id"])
-        store.insert_chunks(
+        store.chunks.insert_chunks(
             tid,
             [
                 {
@@ -146,7 +146,7 @@ class TestSpansBySeqs:
                 for s in (0, 1, 2)
             ],
         )
-        rows = store.spans_by_seqs(tid, [2, 0])
+        rows = store.chunks.spans_by_seqs(tid, [2, 0])
         assert [r["seq"] for r in rows] == [0, 2]
         assert set(rows[0]) == {
             "seq",
@@ -158,8 +158,8 @@ class TestSpansBySeqs:
             "src_text",
         }
         assert rows[0]["byte_end"] - rows[0]["byte_start"] == 5  # noqa: PLR2004 -- 夹具钉值
-        assert store.spans_by_seqs(tid, []) == []
-        assert store.spans_by_seqs(tid, [99]) == []
+        assert store.chunks.spans_by_seqs(tid, []) == []
+        assert store.chunks.spans_by_seqs(tid, [99]) == []
         store.close()
 
 
@@ -225,7 +225,7 @@ class TestWhole:
         # seq1 指向不存在文件 gone.tex 的块（手动建行）
         store_call(
             client,
-            client.app.state.store.insert_chunks,
+            client.app.state.store.chunks.insert_chunks,
             tid,
             [
                 {
@@ -428,7 +428,7 @@ class TestFallback:
         tdir.mkdir(parents=True, exist_ok=True)  # 无 base/ 目录
         store_call(
             client,
-            client.app.state.store.insert_chunks,
+            client.app.state.store.chunks.insert_chunks,
             tid,
             [
                 {
@@ -457,7 +457,7 @@ class TestFallback:
         en0 = "First paragraph has [[CITE_1]] sentences. Second sentence here."
         store_call(
             client,
-            client.app.state.store.insert_chunks,
+            client.app.state.store.chunks.insert_chunks,
             tid,
             [
                 {
@@ -509,7 +509,7 @@ class TestFallback:
         tdir.mkdir(parents=True, exist_ok=True)
         store_call(
             client,
-            client.app.state.store.insert_chunks,
+            client.app.state.store.chunks.insert_chunks,
             tid,
             [
                 {

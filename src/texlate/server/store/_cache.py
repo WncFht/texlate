@@ -1,9 +1,7 @@
-"""translation_cache 聚合 repo：段级缓存读写 + 命中记账（§3.2 表注）。
+"""``translation_cache`` 表仓储：段级缓存读写与命中计数聚合。
 
-命中记账缓冲 dict 由门面持有（``store._cache_hits``，测试借道断言面），
-本 repo 经构造注入共享同一对象——``cache_get`` 不逐命中 commit（翻译热环
-每命中一 fsync 划不来），聚合后由 ``flush_chunk_batch`` 事务顺带落 /
-兜底阈值 / ``close`` 冲刷。
+命中计数缓冲由 ``Store`` 持有（``store._cache_hits``），避免每次缓存命中都触发
+``fsync``；缓冲随 ``flush_chunk_batch``、达到阈值或 ``close()`` 时批量落盘。
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ if TYPE_CHECKING:
 
 
 class CacheRepo(_Repo):
-    """translation_cache 表聚合。构造只存门面回指 + 命中缓冲引用。"""
+    """``translation_cache`` 表仓储，持有对共享命中计数缓冲的引用。"""
 
     #: 命中记账兜底阈值——正常靠 ``flush_chunk_batch``/``close`` 顺带落；
     #: 长串纯命中不触发批写时按此 distinct-key 量自立事务落一次。
@@ -32,7 +30,7 @@ class CacheRepo(_Repo):
     _IN_BATCH = 500
 
     def __init__(self, store: Store, hits: dict[str, int]) -> None:
-        """回指门面 + 共享命中缓冲（``store._cache_hits`` 同一对象）。"""
+        """保存所属 ``Store`` 引用与共享命中计数缓冲。"""
         super().__init__(store)
         self._hits = hits
 
@@ -98,7 +96,7 @@ class CacheRepo(_Repo):
         """段缓存批量 upsert——不 commit，骑 ``flush_chunk_batch`` 事务。
 
         ``ON CONFLICT DO UPDATE`` 只覆写译件四列——``hit_count``/
-        ``created_at`` 冲突臂不动即保留（与 ``put_file``/``record_usage``
+        主键冲突时保留原 ``created_at``。
         同式 upsert，免 ``INSERT OR REPLACE`` 的相关子查询探测 + 行删插）。
         """
         now = time.time()

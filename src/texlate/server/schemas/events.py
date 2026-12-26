@@ -1,8 +1,4 @@
-"""Typed SSE event frame discriminated union strictly matching emitted events.
-
-Every variant in ``TaskEventFrame`` corresponds 1:1 to an event emitted by
-``server/runner.py``, ``server/events.py``, or ``server/routers/tasks.py``.
-"""
+"""SSE 事件帧辨识联合模型，与服务端发射的全部事件严格一一对应。"""
 
 from __future__ import annotations
 
@@ -10,18 +6,19 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from texlate.server.schemas.common import (  # noqa: TC001 -- Pydantic runtime schema evaluation
+from texlate.server.schemas.common import (
     ChunkStatus,
     TaskStage,
     TaskStatus,
+    omit_none,
 )
-from texlate.server.schemas.tasks import (  # noqa: TC001 -- Pydantic runtime schema evaluation
+from texlate.server.schemas.tasks import (  # noqa: TC001 -- Pydantic 运行时求值
     TaskSnapshot,
 )
 
 
 class StageEventData(BaseModel):
-    """Payload for ``event: stage``."""
+    """``event: stage`` 载荷。"""
 
     stage: TaskStage
     progress: int
@@ -30,15 +27,15 @@ class StageEventData(BaseModel):
 
 
 class ChunkEventItem(BaseModel):
-    """Per-chunk status delta inside ``event: chunk``."""
+    """``event: chunk`` 中的单块状态增量。"""
 
     seq: int
     status: ChunkStatus
-    error_code: str | None = None
+    error_code: str | None = omit_none()
 
 
 class ChunkEventData(BaseModel):
-    """Payload for ``event: chunk``."""
+    """``event: chunk`` 载荷。"""
 
     done: int
     total: int
@@ -48,20 +45,20 @@ class ChunkEventData(BaseModel):
 
 
 class LogEventData(BaseModel):
-    """Payload for ``event: log``."""
+    """``event: log`` 载荷。"""
 
     line: str
 
 
 class WarningEventData(BaseModel):
-    """Payload for ``event: warning``."""
+    """``event: warning`` 载荷。"""
 
     code: str
     message: str
 
 
 class ErrorEventData(BaseModel):
-    """Payload for ``event: error``."""
+    """``event: error`` 载荷。"""
 
     model_config = ConfigDict(extra="allow")
 
@@ -73,7 +70,7 @@ class ErrorEventData(BaseModel):
 
 
 class DoneStats(BaseModel):
-    """Completion stats summary inside ``event: done``."""
+    """``event: done`` 中的完成汇总统计。"""
 
     model_config = ConfigDict(extra="allow")
 
@@ -83,7 +80,7 @@ class DoneStats(BaseModel):
 
 
 class DoneEventData(BaseModel):
-    """Payload for ``event: done``."""
+    """``event: done`` 载荷。"""
 
     status: TaskStatus | Literal["deleted"]
     artifacts: dict[str, str]
@@ -91,129 +88,129 @@ class DoneEventData(BaseModel):
 
 
 class ResyncEventData(BaseModel):
-    """Payload for ``event: resync`` when ``Last-Event-ID`` fell behind retention."""
+    """``Last-Event-ID`` 落后于事件保留窗口时推送的 ``event: resync`` 载荷。"""
 
     gap_after: int
     resume_from: int
 
 
 class FixloopRound(BaseModel):
-    """Single fixloop iteration summary."""
+    """单轮编译修复循环摘要。"""
 
     model_config = ConfigDict(extra="allow")
 
     round: int
-    n_errors: int | None = None
-    category: str | None = None
-    sec: float | None = None
-    died: bool | None = None
+    n_errors: int | None = omit_none()
+    category: str | None = omit_none()
+    sec: float | None = omit_none()
+    died: bool | None = omit_none()
 
 
 class FixloopCell(BaseModel):
-    """Completed fixloop summary cell."""
+    """编译修复循环汇总单元。"""
 
     model_config = ConfigDict(extra="allow")
 
-    verdict: str | None = None
+    verdict: str | None = omit_none()
     rounds: list[FixloopRound] = Field(default_factory=list)
-    setup: list[Any] | None = None
-    installed: list[str] | None = None
-    fallback_engine: str | None = None
-    overlay_files: list[str] | None = None
-    floor_restored: bool | None = None
-    actions: list[Any] | None = None
+    setup: list[Any] | None = omit_none()
+    installed: list[str] | None = omit_none()
+    fallback_engine: str | None = omit_none()
+    overlay_files: list[str] | None = omit_none()
+    floor_restored: bool | None = omit_none()
+    actions: list[Any] | None = omit_none()
 
 
 class FixloopEventData(BaseModel):
-    """Payload for ``event: fixloop``."""
+    """``event: fixloop`` 载荷。"""
 
     model_config = ConfigDict(extra="allow")
 
     phase: Literal["round", "done"] = "done"
-    round: FixloopRound | None = None
-    cell: FixloopCell | None = None
+    round: FixloopRound | None = omit_none()
+    cell: FixloopCell | None = omit_none()
 
 
 class LogfixEventData(BaseModel):
-    """Payload for ``event: logfix``."""
+    """``event: logfix`` 载荷。"""
 
     model_config = ConfigDict(extra="allow")
 
     phase: Literal["start", "progress", "done"] = "done"
-    message: str | None = None
-    enabled: bool | None = None
-    cap: int | None = None
-    errors: int | None = None
-    retranslated: int | None = None
-    fallback: int | None = None
-    note: str | None = None
+    message: str | None = omit_none()
+    enabled: bool | None = omit_none()
+    cap: int | None = omit_none()
+    errors: int | None = omit_none()
+    retranslated: int | None = omit_none()
+    fallback: int | None = omit_none()
+    note: str | None = omit_none()
 
 
 class SnapshotEventFrame(BaseModel):
-    """SSE ``snapshot`` frame (synthetic initial frame, ``id: 0``)."""
+    """SSE ``snapshot`` 初始快照帧（``id: 0``）。"""
 
     event: Literal["snapshot"]
     data: TaskSnapshot
 
 
 class StageEventFrame(BaseModel):
-    """SSE ``stage`` frame."""
+    """SSE ``stage`` 阶段推进帧。"""
 
     event: Literal["stage"]
     data: StageEventData
 
 
 class ChunkEventFrame(BaseModel):
-    """SSE ``chunk`` frame."""
+    """SSE ``chunk`` 分块进度帧。"""
 
     event: Literal["chunk"]
     data: ChunkEventData
 
 
 class LogEventFrame(BaseModel):
-    """SSE ``log`` frame."""
+    """SSE ``log`` 日志帧。"""
 
     event: Literal["log"]
     data: LogEventData
 
 
 class WarningEventFrame(BaseModel):
-    """SSE ``warning`` frame."""
+    """SSE ``warning`` 告警帧。"""
 
     event: Literal["warning"]
     data: WarningEventData
 
 
 class ErrorEventFrame(BaseModel):
-    """SSE ``error`` frame."""
+    """SSE ``error`` 错误帧。"""
 
     event: Literal["error"]
     data: ErrorEventData
 
 
 class DoneEventFrame(BaseModel):
-    """SSE ``done`` frame."""
+    """SSE ``done`` 终态完成帧。"""
 
     event: Literal["done"]
     data: DoneEventData
 
 
 class ResyncEventFrame(BaseModel):
-    """SSE ``resync`` frame."""
+    """SSE ``resync`` 缺口重同步帧。"""
 
     event: Literal["resync"]
     data: ResyncEventData
 
 
 class FixloopEventFrame(BaseModel):
-    """SSE ``fixloop`` frame."""
+    """SSE ``fixloop`` 编译修复帧。"""
 
     event: Literal["fixloop"]
     data: FixloopEventData
 
 
 class LogfixEventFrame(BaseModel):
-    """SSE ``logfix`` frame."""
+    """SSE ``logfix`` 日志定向修复帧。"""
 
     event: Literal["logfix"]
     data: LogfixEventData

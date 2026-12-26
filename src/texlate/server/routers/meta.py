@@ -33,7 +33,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             db_ok = True
             queue_depth: int | None = None
             try:
-                queue_depth = len(deps.store.queued_rows())
+                queue_depth = len(deps.store.tasks.queued_rows())
             except (StoreError, sqlite3.Error) as e:
                 log.warning("health db probe failed: %s", e)
                 db_ok = False

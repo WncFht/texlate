@@ -5,7 +5,7 @@
 UX 调研 §0/§4）：浏览器绝不按 hover 直连 S2/OpenAlex——免 key 池 429
 是常态，必须服务端代理 + TTL + 负缓存。主路上游 S2 ``/paper/batch``
 （``ARXIV:``/``DOI:`` 前缀一批同解两类 id，≤500/批）；S2 漏网的 DOI
-条目走 Crossref ``/works/{doi}`` 补（公共池 5rps，并发闸 4）。
+条目通过 Crossref ``/works/{doi}`` 补齐（公共池限速 5rps，并发上限 4）。
 
 机会型面：任一上游失败 ``degraded=true`` 仍 200 尽力返回——绝不 502
 打错误面（卡字段缺位前端静默隐藏）。缓存 ``_TtlCache``（单源
@@ -29,10 +29,14 @@ from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server import bibexport
 from texlate.server._common import norm_doi, src_tar_path
 from texlate.server._ttlcache import LoopClientPool, _TtlCache
-from texlate.server.http import _api_error, _read_body, json_body_guard
+from texlate.server.http import _api_error, json_body_guard
 from texlate.server.schemas.refs import (
+    KeptRef,
+    KeptRefPutRequest,
     KeptRefsResponse,
     KeptRefStatusResponse,
+    RefLookupItem,
+    RefsLookupRequest,
     RefsLookupResponse,
 )
 from texlate.server.store import StoreError
@@ -202,23 +206,19 @@ async def _cr_work(doi: str) -> dict[str, Any] | None:
     return _cr_to_meta(msg) if isinstance(msg, dict) else None
 
 
-def _collect_jobs(refs: list[Any]) -> list[tuple[str, str, str | None]]:
-    """请求 refs → (key, s2id, doi) 工作表（ARXIV 优先——S2 同批面一次解）。"""
+def _collect_jobs(refs: list[RefLookupItem]) -> list[tuple[str, str, str | None]]:
+    """将引用线索列表整理为 ``(key, s2id, doi)`` 查询队列（arXiv 优先）。"""
     jobs: list[tuple[str, str, str | None]] = []
     seen: set[str] = set()
     for r in refs:
-        if not isinstance(r, dict):
-            continue
-        key = r.get("key")
-        if not isinstance(key, str) or not key or len(key) > _MAX_KEY or key in seen:
+        key = r.key
+        if not key or len(key) > _MAX_KEY or key in seen:
             continue
         seen.add(key)
-        doi = r.get("doi")
-        doi = norm_doi(doi) if isinstance(doi, str) and len(doi) <= _MAX_DOI else None
+        doi = norm_doi(r.doi) if r.doi and len(r.doi) <= _MAX_DOI else None
         s2id: str | None = None
-        raw_ax = r.get("arxivId")
-        if isinstance(raw_ax, str) and len(raw_ax) <= _MAX_ARXIV:
-            base, _ver = normalize_arxiv_id(raw_ax)
+        if r.arxivId and len(r.arxivId) <= _MAX_ARXIV:
+            base, _ver = normalize_arxiv_id(r.arxivId)
             if base and valid_id(base):
                 s2id = f"ARXIV:{base}"
         if s2id is None and doi:
@@ -232,7 +232,7 @@ async def _s2_resolve(
     todo: list[tuple[str, str, str | None]],
     meta: dict[str, dict[str, Any]],
 ) -> tuple[list[tuple[str, str]], bool]:
-    """S2 批量臂：解 todo → meta（写缓存）；返 DOI 漏网表 + degraded。"""
+    """Semantic Scholar 批量查询：解析 todo 并写入缓存，返回未命中的 DOI 列表与降级标志。"""
     s2_miss_doi: list[tuple[str, str]] = []
     degraded = False
     for i in range(0, len(todo), _S2_BATCH_MAX):
@@ -267,7 +267,7 @@ async def _cr_fallback(
     s2_miss_doi: list[tuple[str, str]],
     meta: dict[str, dict[str, Any]],
 ) -> bool:
-    """Crossref DOI 兜底臂：S2 漏网的 DOI 条目逐条补（并发闸 4，上限 24）。"""
+    """Crossref DOI 兜底查询：对 S2 未命中的 DOI 逐条补齐（并发上限 4，单批上限 24）。"""
     if not s2_miss_doi:
         return False
     sem = asyncio.Semaphore(_CR_CONCURRENCY)
@@ -289,12 +289,8 @@ async def _cr_fallback(
     return len(s2_miss_doi) > _CR_FALLBACK_MAX
 
 
-async def _lookup(body: dict[str, Any]) -> dict[str, Any]:
-    refs = body.get("refs")
-    if not isinstance(refs, list) or len(refs) > _MAX_REFS:
-        raise _api_error(400, "refs: list required (<=400)", "bad_request")
-
-    jobs = _collect_jobs(refs)
+async def _lookup(payload: RefsLookupRequest) -> dict[str, Any]:
+    jobs = _collect_jobs(payload.refs)
     meta: dict[str, dict[str, Any]] = {}
     # 1) 缓存命中直出；2) S2 批量解 miss；3) DOI 漏网 Crossref 补
     todo: list[tuple[str, str, str | None]] = []
@@ -314,25 +310,24 @@ async def _lookup(body: dict[str, Any]) -> dict[str, Any]:
 def _kept_list(deps: AppDeps, request: Request, task_id: str) -> dict[str, Any]:
     """任务 kept 全集 ``{kept: {key: payload}}``——ReaderView mount 一次取回。"""
     deps.get_task(request, task_id)
-    return {"kept": deps.store.kept_list(task_id)}
+    return {"kept": deps.store.kept.kept_list(task_id)}
 
 
-async def _kept_put(deps: AppDeps, request: Request, task_id: str) -> dict[str, Any]:
-    """``{key, payload}`` upsert / ``payload:null`` unkeep（乐观写回滚对端）。"""
+async def _kept_put(
+    deps: AppDeps, request: Request, task_id: str, req: KeptRefPutRequest
+) -> dict[str, Any]:
+    """``{key, payload}`` upsert / ``payload:null`` 取消收藏。"""
     deps.get_task(request, task_id)
-    body = await _read_body(request)
-    key = body.get("key")
-    if not isinstance(key, str) or not key or len(key) > _MAX_KEY:
-        raise _api_error(400, f"key: str 1..{_MAX_KEY}", "bad_request")
-    payload = body.get("payload")
-    if payload is None:
-        # unkeep——幂等（未存在也 200，乐观写回滚不区分先态）
-        deps.store.kept_delete(task_id, key)
+    if req.payload is None:
+        deps.store.kept.kept_delete(task_id, req.key)
         return {"kept": False}
-    if not isinstance(payload, dict):
-        raise _api_error(400, "payload: object|null", "bad_request")
+    raw_payload = (
+        req.payload.model_dump(exclude_none=True)
+        if isinstance(req.payload, KeptRef)
+        else req.payload
+    )
     try:
-        deps.store.kept_put(task_id, key, payload)
+        deps.store.kept.kept_put(task_id, req.key, raw_payload)
     except StoreError as e:
         raise _api_error(400, str(e), "bad_request") from e
     return {"kept": True}
@@ -343,13 +338,13 @@ def _kept_delete(
 ) -> dict[str, Any]:
     """按 key 删 kept（``:path`` 容纳 key 内 ``/``）；未命中 → 404。"""
     deps.get_task(request, task_id)
-    if not deps.store.kept_delete(task_id, key):
+    if not deps.store.kept.kept_delete(task_id, key):
         raise _api_error(404, "kept ref not found", "not_found")
     return {"kept": False}
 
 
 def _qint(request: Request, name: str) -> int:
-    """Query flag → int；非数字 → 400（与 JSON 端点同闸不静默吞）。"""
+    """解析布尔查询参数为 0/1，非数字值返回 400。"""
     raw = request.query_params.get(name) or "0"
     try:
         return int(raw)
@@ -358,12 +353,12 @@ def _qint(request: Request, name: str) -> int:
 
 
 async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
-    """``.bib`` 导出体：key 集裁定 → 物料/远端臂 → build_bib → Response。"""
+    """导出 ``.bib``：确定引用键集合 → 本地/远端解析 → 构造 BibTeX 响应。"""
     deps.get_task(request, task_id)
     keys = request.query_params.get("keys") or ""
     all_flag = _qint(request, "all")
     download = _qint(request, "download")
-    kept = deps.store.kept_list(task_id)
+    kept = deps.store.kept.kept_list(task_id)
     idx = await asyncio.to_thread(bibexport.load_src_index, src_tar_path(deps, task_id))
 
     if keys:
@@ -406,10 +401,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model_exclude_none=True,
         dependencies=[_JSON_GUARD_DEP],
     )
-    async def refs_lookup(req: Request) -> dict[str, Any]:
-        # _read_body 一口价：4MB 闸 + CT 415 + 坏 JSON/UnicodeDecodeError/
-        # RecursionError→400——与其它 JSON 端点同闸，勿手搓 req.json()
-        return await _lookup(await _read_body(req))
+    async def refs_lookup(payload: RefsLookupRequest) -> dict[str, Any]:
+        return await _lookup(payload)
 
     # -------------------------------------------------- M4 Phase B：kept refs
 
@@ -426,8 +419,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model=KeptRefStatusResponse,
         dependencies=[_JSON_GUARD_DEP],
     )
-    async def refs_kept_put(request: Request, task_id: str) -> dict[str, Any]:
-        return await _kept_put(deps, request, task_id)
+    async def refs_kept_put(
+        request: Request, task_id: str, payload: KeptRefPutRequest
+    ) -> dict[str, Any]:
+        return await _kept_put(deps, request, task_id, payload)
 
     @app.delete(
         "/api/task/{task_id}/refs/kept/{key:path}",

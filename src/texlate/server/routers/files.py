@@ -39,14 +39,14 @@ _MEDIA = {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ),
     "zh.epub": "application/epub+zip",
-    # arxiv_html 链的序列化 DOM 产物（file_get 对 text/html 补 CSP sandbox 闸）
+    # arxiv_html 链路的序列化 DOM 产物（file_get 对 text/html 附加 CSP sandbox 策略）
     "src.html": "text/html; charset=utf-8",
     "en.html": "text/html; charset=utf-8",
     "zh.html": "text/html; charset=utf-8",
     "share.zip": "application/zip",
 }
 
-#: 上传任务 ``src.tar``（原始上传字节回读）按任务 kind 钉死的 mime
+#: 上传任务 ``src.tar``（原始上传字节回读）按任务类型映射的 MIME 类型。
 _SRC_TAR_KIND_MEDIA = {
     "upload_pdf": "application/pdf",
     "docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
@@ -91,7 +91,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
                 "created_at": rec["created_at"],
                 "url": f"/api/files/{task_id}/{KIND_URL.get(kind, kind)}",
             }
-            for kind, rec in deps.store.files(task_id).items()
+            for kind, rec in deps.store.files.list_files(task_id).items()
         }
         return JSONResponse({"artifacts": out})
 
@@ -108,7 +108,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         db_kind = URL_KIND.get(kind)
         if db_kind is None:
             return _json_error(404, f"unknown kind {kind!r}", "not_found")
-        rec = deps.store.file_record(task_id, db_kind)
+        rec = deps.store.files.file_record(task_id, db_kind)
         if rec is None:
             return _json_error(404, f"no artifact {kind}", "not_found")
         if version and rec.get("sha256") and version != rec["sha256"]:
@@ -119,7 +119,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
             )
         if version and rec.get("sha256"):
             # ``?version=<sha256>`` 内容寻址命中——响应随 sha 不变而异变，
-            # 私有缓存可钉死。no_store_mw 认 request.state 标记。
+            # 内容寻址产物启用不可变私有缓存；no_store_mw 会读取 request.state 标记。
             request.state.cache_control = "private, immutable"
         task_root = deps.task_dir(task_id).resolve()
         path = (task_root / rec["path"]).resolve()

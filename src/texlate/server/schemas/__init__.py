@@ -1,7 +1,6 @@
-"""Layer-0 Pydantic v2 HTTP/SSE contract schemas & OpenAPI schema installer.
+"""服务端第 0 层 Pydantic v2 HTTP/SSE 契约模型包与 OpenAPI 定制安装器。
 
-Static exports only (zero ``def __getattr__``); imports zero modules from
-``server/{store,http,routers,runner,app}``.
+静态导出全部契约模型与常量，不导入 ``server/{store,http,routers,runner,app}``。
 """
 
 from __future__ import annotations
@@ -43,6 +42,7 @@ from texlate.server.schemas.common import (
     TaskStatus,
     TerminalStatus,
     UrlArtifactKind,
+    omit_none,
 )
 from texlate.server.schemas.discover import (
     FEED_INTERVALS,
@@ -130,6 +130,7 @@ from texlate.server.schemas.srccut import (
 )
 from texlate.server.schemas.tasks import (
     AcceptedResponse,
+    FrontMatterOptions,
     RetranslateChunkResponse,
     RetryRequest,
     SlimReport,
@@ -141,6 +142,7 @@ from texlate.server.schemas.tasks import (
     TaskError,
     TaskListItem,
     TaskListResponse,
+    TaskOptions,
     TaskSnapshot,
     TaskUsage,
     TranslateRequest,
@@ -152,18 +154,10 @@ if TYPE_CHECKING:
 
 _REF_TEMPLATE = "#/components/schemas/{model}"
 
-#: Extra Pydantic models injected into ``components.schemas`` even when routes
-#: parse JSON via ``_read_body`` or stream via SSE/artifacts.
+#: 非路由签名直绑但需注入 ``components.schemas`` 的辅助模型（错误体、产物契约、双形态健康检查）。
 _EXTRA_OPENAPI_MODELS: tuple[type[BaseModel], ...] = (
     ApiErrorBody,
     DualJson,
-    TranslateRequest,
-    RetryRequest,
-    SettingsPutRequest,
-    ReadingState,
-    RefsLookupRequest,
-    KeptRefPutRequest,
-    LatexCutRequest,
     LocalHealthResponse,
     ServerHealthResponse,
 )
@@ -172,7 +166,7 @@ _EXTRA_OPENAPI_MODELS: tuple[type[BaseModel], ...] = (
 def _merge_json_schema(
     target_schemas: dict[str, Any], name: str, raw: dict[str, Any]
 ) -> None:
-    """Merge a Pydantic JSON schema and its ``$defs`` into ``components.schemas``."""
+    """将 Pydantic 生成的 JSON Schema 及其 ``$defs`` 合并写入 ``components.schemas``。"""
     defs = raw.pop("$defs", None)
     if isinstance(defs, dict):
         for def_name, def_schema in defs.items():
@@ -180,13 +174,40 @@ def _merge_json_schema(
     target_schemas[name] = raw
 
 
-def install_openapi_schemas(app: FastAPI) -> None:
-    """Attach deterministic OpenAPI customization injecting SSE & auxiliary schemas.
+def _collapse_omit_none(node: object) -> object:
+    """递归处理 ``x-omit-none`` 标记：移除扩展键并将 ``anyOf: [T, null]`` 折叠为非空可选类型。"""
+    if isinstance(node, list):
+        return [_collapse_omit_none(item) for item in node]
+    if not isinstance(node, dict):
+        return node
 
-    - Injects ``TaskEventFrame`` (discriminated union), ``ApiErrorBody``, ``DualJson``,
-      and request/health models into ``components.schemas`` with sorted keys.
-    - Annotates ``GET /api/task/{task_id}`` 200 response with ``text/event-stream``
-      referencing ``#/components/schemas/TaskEventFrame``.
+    out: dict[str, Any] = {k: _collapse_omit_none(v) for k, v in node.items()}
+    if not out.pop("x-omit-none", False):
+        return out
+
+    if out.get("default") is None:
+        out.pop("default", None)
+
+    any_of = out.get("anyOf")
+    if isinstance(any_of, list):
+        non_null = [sub for sub in any_of if sub != {"type": "null"}]
+        if len(non_null) == 1 and isinstance(non_null[0], dict):
+            single = non_null[0]
+            out.pop("anyOf")
+            # 保留外层元数据（如 title/description），合并唯一非空分支结构
+            for k, v in single.items():
+                out.setdefault(k, v)
+        elif non_null:
+            out["anyOf"] = non_null
+    return out
+
+
+def install_openapi_schemas(app: FastAPI) -> None:
+    """为 FastAPI 应用安装确定性 OpenAPI 生成器。
+
+    - 注入 ``TaskEventFrame`` 辨识联合模型及错误/产物/双形态健康检查模型；
+    - 折叠带 ``x-omit-none`` 标记的可选字段，消除响应契约中的虚假 ``| null``；
+    - 为 ``GET /api/task/{task_id}`` 200 响应声明 ``text/event-stream`` 流契约。
     """
 
     def _custom_openapi() -> dict[str, Any]:
@@ -202,19 +223,17 @@ def install_openapi_schemas(app: FastAPI) -> None:
         components = schema.setdefault("components", {})
         schemas: dict[str, Any] = components.setdefault("schemas", {})
 
-        # Inject TaskEventFrame discriminated union
         ev_schema = TASK_EVENT_FRAME_ADAPTER.json_schema(ref_template=_REF_TEMPLATE)
         _merge_json_schema(schemas, "TaskEventFrame", ev_schema)
 
-        # Inject extra models (error body, artifact schemas, request DTOs)
         for model in _EXTRA_OPENAPI_MODELS:
             raw = model.model_json_schema(ref_template=_REF_TEMPLATE)
             _merge_json_schema(schemas, model.__name__, raw)
 
-        # Deterministic sorted component schemas
-        components["schemas"] = dict(sorted(schemas.items()))
+        collapsed = _collapse_omit_none(schemas)
+        if isinstance(collapsed, dict):
+            components["schemas"] = dict(sorted(collapsed.items()))
 
-        # Advertise text/event-stream on GET /api/task/{task_id}
         task_path = schema.get("paths", {}).get("/api/task/{task_id}", {})
         task_get = task_path.get("get")
         if isinstance(task_get, dict):
@@ -290,6 +309,7 @@ __all__ = [
     "FixloopEventData",
     "FixloopEventFrame",
     "FixloopRound",
+    "FrontMatterOptions",
     "HealthResponse",
     "KeptRef",
     "KeptRefPutRequest",
@@ -345,6 +365,7 @@ __all__ = [
     "TaskKind",
     "TaskListItem",
     "TaskListResponse",
+    "TaskOptions",
     "TaskSnapshot",
     "TaskStage",
     "TaskStatus",
@@ -355,4 +376,5 @@ __all__ = [
     "WarningEventData",
     "WarningEventFrame",
     "install_openapi_schemas",
+    "omit_none",
 ]

@@ -71,7 +71,7 @@ class TestKeylessGate:
         # 不堆新行——全库仍只有一条该键任务
         rows = client.portal.call(
             partial(
-                client.app.state.store.find_needs_auth_by_cache_key,
+                client.app.state.store.tasks.find_needs_auth_by_cache_key,
                 get_row(client, body["task_id"])["cache_key"],
             )
         )
@@ -135,11 +135,11 @@ class TestMockRunGate:
         ck = "ck-mock-excl-1"
         mock_tid = _mk_done(client, mock_run=True, cache_key=ck)
         store = client.app.state.store
-        hit = client.portal.call(partial(store.find_reusable, ck))
+        hit = client.portal.call(partial(store.tasks.find_reusable, ck))
         assert hit is None, f"mock_run 行被 find_reusable 命中: {mock_tid}"
         # 对照：未标记行同键照常命中（排除谓词不误伤）
         real_tid = _mk_done(client, mock_run=False, cache_key=ck)
-        hit = client.portal.call(partial(store.find_reusable, ck))
+        hit = client.portal.call(partial(store.tasks.find_reusable, ck))
         assert hit is not None
         assert hit["id"] == real_tid
 
@@ -149,12 +149,14 @@ class TestMockRunGate:
         tid = _mk_done(client, mock_run=True, cache_key=ck)
         force_status(client, tid, "queued")  # 持槽态
         store = client.app.state.store
-        hit = client.portal.call(partial(store.find_active_by_cache_key, ck))
+        hit = client.portal.call(partial(store.tasks.find_active_by_cache_key, ck))
         assert hit is None
         # 对照臂：未标记 active 行照常命中
         plain = client.portal.call(
             partial(mk_task_row, store, arxiv_id=ARXIV, cache_key="ck-plain-1")
         )
-        hit = client.portal.call(partial(store.find_active_by_cache_key, "ck-plain-1"))
+        hit = client.portal.call(
+            partial(store.tasks.find_active_by_cache_key, "ck-plain-1")
+        )
         assert hit is not None
         assert hit["id"] == plain["id"]
