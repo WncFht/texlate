@@ -40,7 +40,7 @@ import {
     type UsagesOpen,
 } from "../cite/usages";
 import { errText, type DualChunk, type KeptRef } from "../../api/client";
-import { t } from "../../i18n";
+import { colonJoin, t } from "../../i18n";
 
 export interface DomPaneHandle extends ChunkPaneHandle {
     bodyEl(): HTMLElement;
@@ -561,9 +561,7 @@ export default function DomPane(props: Props) {
                     class="pane-veil pane-error"
                     style={{ "flex-direction": "column", gap: "8px" }}
                 >
-                    <span>
-                        {t.pane.loadFailed}：{errMsg()}
-                    </span>
+                    <span>{colonJoin(t.pane.loadFailed, errMsg())}</span>
                     <button
                         type="button"
                         class="btn-ghost"

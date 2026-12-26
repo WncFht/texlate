@@ -1,5 +1,10 @@
 import { assert } from "chai";
-import { getTexlateMark, setTexlateMark } from "../src/modules/attach";
+import {
+  attachTitle,
+  getTexlateMark,
+  kindLabel,
+  setTexlateMark,
+} from "../src/modules/attach";
 
 /**
  * Item stub covering the mark seam: getField/setField over a field map +
@@ -81,6 +86,68 @@ describe("attach marks", function () {
         "texlate: my personal reading note\nPMID: 7\ntexlate: t_new5",
       );
       assert.strictEqual(getTexlateMark(it_), "t_new5");
+    });
+  });
+
+  describe("localized attachment titles", function () {
+    const g = globalThis as unknown as Record<string, unknown>;
+    let origAddon: unknown;
+
+    beforeEach(function () {
+      origAddon = g.addon;
+    });
+
+    afterEach(function () {
+      g.addon = origAddon;
+    });
+
+    function mockLocale(map: Record<string, string>) {
+      g.addon = {
+        data: {
+          locale: {
+            current: {
+              formatMessagesSync: (msgs: Array<{ id: string }>) =>
+                msgs.map((m) => ({ value: map[m.id] ?? null })),
+            },
+          },
+        },
+      };
+    }
+
+    it("uses Fluent labels in en-US and zh-CN and falls back to raw kind", function () {
+      const it_ = item({ title: "Attention Is All You Need" });
+
+      mockLocale({
+        "texlate-attach-kind-zh-pdf": "Chinese",
+        "texlate-attach-kind-en-pdf": "English Original",
+      });
+      assert.strictEqual(kindLabel("zh.pdf"), "Chinese");
+      assert.strictEqual(kindLabel("en.pdf"), "English Original");
+      assert.strictEqual(
+        attachTitle(it_, "zh.pdf"),
+        "TeXlate Chinese - Attention Is All You Need",
+      );
+      assert.strictEqual(
+        attachTitle(it_, "en.pdf"),
+        "TeXlate English Original - Attention Is All You Need",
+      );
+
+      mockLocale({
+        "texlate-attach-kind-zh-pdf": "中文",
+        "texlate-attach-kind-en-pdf": "英文原文",
+      });
+      assert.strictEqual(
+        attachTitle(it_, "zh.pdf"),
+        "TeXlate 中文 - Attention Is All You Need",
+      );
+      assert.strictEqual(
+        attachTitle(it_, "en.pdf"),
+        "TeXlate 英文原文 - Attention Is All You Need",
+      );
+      assert.strictEqual(
+        attachTitle(it_, "dual.pdf"),
+        "TeXlate dual.pdf - Attention Is All You Need",
+      );
     });
   });
 });

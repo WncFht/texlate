@@ -264,6 +264,8 @@ export class Blender {
     private forceInversion = false;
     private fullPageImageDetected = false;
     private detached = false;
+    private scratchCanvas: HTMLCanvasElement | null = null;
+    private scratchCtx: CanvasRenderingContext2D | null = null;
 
     private savedProps = new Map<string, SavedProp>();
     private origFill: (...a: unknown[]) => void;
@@ -423,7 +425,19 @@ export class Blender {
             this.customDrawImage(a)) as typeof ctx.drawImage;
     }
 
-    /** 每次 pg.render() 前复位单页绘制态（清底色块/缓存/扫描检测旗） */
+    /** 释放复用的离屏 scratch canvas GPU 显存 */
+    private releaseScratch(drop = false) {
+        if (this.scratchCanvas) {
+            this.scratchCanvas.width = 0;
+            this.scratchCanvas.height = 0;
+        }
+        if (drop) {
+            this.scratchCanvas = null;
+            this.scratchCtx = null;
+        }
+    }
+
+    /** 每次 pg.render() 前复位单页绘制态（清底色块/缓存/扫描检测旗/scratch 显存） */
     resetRender() {
         this.bgRects.length = 0;
         this.pathBounds = null;
@@ -431,6 +445,7 @@ export class Blender {
         this.pixelCache.clear();
         this.fullPageImageDetected = false;
         this.forceInversion = !!this.theme.invertImages;
+        this.releaseScratch(false);
     }
 
     /** 主题换代：不重装拦截器，只换色板 */
@@ -464,6 +479,7 @@ export class Blender {
         this.bgRects.length = 0;
         this.pathBounds = null;
         this.hasUnknownFill = false;
+        this.releaseScratch(true);
     }
 
     private isPageBgFill(): boolean {
@@ -809,13 +825,25 @@ export class Blender {
             Math.abs(pageWidth * pageHeight - width * height) <
             pageWidth * pageHeight * 0.25;
 
-        const offCanvas = document.createElement("canvas");
-        offCanvas.width = Math.max(1, Math.round(sWidth));
-        offCanvas.height = Math.max(1, Math.round(sHeight));
-        const offCtx = offCanvas.getContext("2d");
+        const targetW = Math.max(1, Math.round(sWidth));
+        const targetH = Math.max(1, Math.round(sHeight));
+        if (!this.scratchCanvas) {
+            this.scratchCanvas = document.createElement("canvas");
+            this.scratchCtx = this.scratchCanvas.getContext("2d", {
+                willReadFrequently: true,
+            });
+        }
+        const offCanvas = this.scratchCanvas;
+        const offCtx = this.scratchCtx;
         if (!offCtx) {
             this.origDrawImage(...args);
             return;
+        }
+        if (offCanvas.width !== targetW || offCanvas.height !== targetH) {
+            offCanvas.width = targetW;
+            offCanvas.height = targetH;
+        } else {
+            offCtx.clearRect(0, 0, targetW, targetH);
         }
         offCtx.drawImage(
             img,

@@ -12,7 +12,7 @@ import {
 } from "solid-js";
 import { apiErrText, type Channel, type ProbeReport } from "../api/client";
 import Dialog from "../components/Dialog";
-import { t } from "../i18n";
+import { colonJoin, dashJoin, t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import { chipText, verdictCls, verdictText, type TestRow } from "./model";
 
@@ -54,16 +54,15 @@ export default function ProbeModal(props: {
         });
     });
 
-    const run = async () => {
+    const runModels = async (names: string[]) => {
         const c = props.channel;
-        const name = model();
-        if (!c || !name || probing()) return;
+        if (!c || !names.length || probing()) return;
         const cid = c.id;
         const mySeq = ++runSeq;
         setProbing(true);
         props.onProbingChange?.(true);
         try {
-            const r = await settingsStore.probeChannel(cid, [name]);
+            const r = await settingsStore.probeChannel(cid, names);
             if (mySeq !== runSeq || props.channel?.id !== cid) return;
             props.onReport(cid, r);
             const nextRows: TestRow[] = Object.entries(r.models ?? {}).map(
@@ -85,13 +84,30 @@ export default function ProbeModal(props: {
             setRows((cur) => [...nextRows, ...cur]);
         } catch (e) {
             if (mySeq !== runSeq || props.channel?.id !== cid) return;
-            props.onError(`${ep().probeFailed}：${apiErrText(e)}`);
+            props.onError(colonJoin(ep().probeFailed, apiErrText(e)));
         } finally {
             if (mySeq === runSeq) {
                 setProbing(false);
                 props.onProbingChange?.(false);
             }
         }
+    };
+
+    const run = () => {
+        const name = model();
+        if (name) return runModels([name]);
+    };
+
+    const runAll = () => {
+        const c = props.channel;
+        if (!c) return;
+        const enabled = c.models
+            .filter((m) => m.enabled && m.model.trim())
+            .map((m) => m.model);
+        const names = enabled.length
+            ? enabled
+            : c.models.map((m) => m.model).filter((n) => n.trim());
+        if (names.length) return runModels(names);
     };
 
     return (
@@ -105,7 +121,7 @@ export default function ProbeModal(props: {
                 {(c) => (
                     <div class="ch-box">
                         <h3 class="ch-box-title">
-                            {ep().testTitle}——{c().name || c().id}
+                            {dashJoin(ep().testTitle, c().name || c().id)}
                         </h3>
                         <div class="ch-test-bar">
                             <select
@@ -136,6 +152,16 @@ export default function ProbeModal(props: {
                             >
                                 {probing() ? ep().testRunning : ep().testRun}
                             </button>
+                            <Show when={c().models.length > 1}>
+                                <button
+                                    type="button"
+                                    class="btn-ghost"
+                                    disabled={probing()}
+                                    onClick={() => void runAll()}
+                                >
+                                    {ep().testAll}
+                                </button>
+                            </Show>
                         </div>
                         <div class="ch-test-rows">
                             <Show

@@ -277,7 +277,7 @@ const RESIDUE_PROBE = new RegExp(
 );
 
 /** 剥 body 顶层 `{...}` 组内容（组内花括号保留；`[...]` 可选参不进组） */
-function braceGroups(body: string): string[] {
+export function braceGroups(body: string): string[] {
     const out: string[] = [];
     let depth = 0;
     let cur = "";
@@ -352,6 +352,18 @@ export function phText(kind: string, body: string): string | null {
     }
 }
 
+/** 清除未掩码的 LaTeX 排版残件（剥壳会生新残件，定点复扫 3 轮封顶防病态环） */
+export function stripLatexResidue(s: string): string {
+    let cleaned = s;
+    for (let i = 0; i < 3; i++) {
+        const prev = cleaned;
+        for (const [rx, rep] of RESIDUE_RULES)
+            cleaned = cleaned.replace(rx, rep);
+        if (cleaned === prev) break;
+    }
+    return cleaned;
+}
+
 /**
  * 掩码 + LaTeX 残件反查（sanitize 后、renderMath 前调）：dom 文本节点上
  * 做 ``[[TYPE_n]]`` → ph 体替换，顺带清未掩码的排版残件。code/pre 内的
@@ -383,14 +395,7 @@ export function unmaskLatex(
         let last = 0;
         let dirty = false;
         const pushText = (s: string) => {
-            let cleaned = s;
-            // 剥壳会生新残件（嵌套/双参尾部）——定点复扫，3 轮封顶防病态环
-            for (let i = 0; i < 3; i++) {
-                const prev = cleaned;
-                for (const [rx, rep] of RESIDUE_RULES)
-                    cleaned = cleaned.replace(rx, rep);
-                if (cleaned === prev) break;
-            }
+            const cleaned = stripLatexResidue(s);
             if (cleaned !== s) dirty = true;
             if (cleaned) frag.appendChild(document.createTextNode(cleaned));
         };

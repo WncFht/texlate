@@ -69,12 +69,12 @@ describe("Home 批量上传 —— 多文件分支", () => {
         await flush();
         await flush();
 
-        // 失败文件名 + 文案聚合；批量不跳阅读器
+        // 失败文件名 + 文案聚合；批量不跳阅读器（按语言选分隔符 ； / ; ）
         expect(errText()).toContain("a.tex");
         expect(errText()).toContain("boom-a");
         expect(errText()).toContain("b.tex");
         expect(errText()).toContain("boom-b");
-        expect(errText()).toContain("；");
+        expect(errText()).toMatch(/；|; /);
         expect(nav).not.toHaveBeenCalled();
     });
 

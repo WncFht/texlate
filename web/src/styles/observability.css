@@ -311,3 +311,97 @@
     font-family: var(--font-mono);
     font-size: 12px;
 }
+
+/* ---------- 告警徽标与折叠 ---------- */
+
+.warn-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.warn-list li {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.warn-code {
+    flex: none;
+    padding: 0 6px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    line-height: 18px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--ochre) 45%, var(--line));
+    background: color-mix(in srgb, var(--ochre) 12%, transparent);
+    color: var(--ochre-deep);
+}
+
+.warn-toggle {
+    align-self: flex-start;
+    padding: 2px 8px;
+    font-size: 12px;
+    color: var(--ink-2);
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.warn-toggle:hover {
+    color: var(--ink);
+    background: var(--paper-2);
+}
+
+/* ---------- 分阶段 LLM 用量明细表（by_stage） ---------- */
+
+.stage-usage-details {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px 10px;
+    background: var(--panel);
+    font-size: 12px;
+}
+
+.stage-usage-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--ink-2);
+    user-select: none;
+}
+
+.stage-usage-wrap {
+    overflow-x: auto;
+    margin-top: 8px;
+}
+
+.stage-usage-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+}
+
+.stage-usage-table th,
+.stage-usage-table td {
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.stage-usage-table th {
+    font-weight: 600;
+    color: var(--ink-2);
+}
+
+.stage-usage-table th.num,
+.stage-usage-table td.num {
+    text-align: right;
+    font-family: var(--font-mono);
+}
+
+.stage-usage-table tbody tr:last-child td {
+    border-bottom: 0;
+}

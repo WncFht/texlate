@@ -6,7 +6,12 @@
 import type { DualChunk, DualJson } from "../../api/client";
 import { splitEn, splitZh } from "../align/sentSeg";
 import { classifyLtxEl, type CiteKind } from "../logic/paneUtils";
-import { PH_TOKEN_RX, phText, RESIDUE_RULES } from "../logic/markdown";
+import {
+    braceGroups,
+    PH_TOKEN_RX,
+    phText,
+    stripLatexResidue,
+} from "../logic/markdown";
 
 // ================================================================ 语境句抽取
 
@@ -77,40 +82,12 @@ export function sentenceAround(
     return text ? { text, start, end, anchorStart: cm.anchorStart } : null;
 }
 
-function braceGroups(body: string): string[] {
-    const out: string[] = [];
-    let depth = 0;
-    let cur = "";
-    for (const ch of body) {
-        if (ch === "{") {
-            depth++;
-            if (depth > 1) cur += ch;
-        } else if (ch === "}") {
-            depth--;
-            if (depth === 0) {
-                out.push(cur);
-                cur = "";
-            } else {
-                cur += ch;
-            }
-        } else if (depth > 0) {
-            cur += ch;
-        }
-    }
-    return out;
-}
-
 export function unmaskText(raw: string, ph: Record<string, string>): string {
-    let s = raw.replace(PH_TOKEN_RX, (_m, kind: string, n: string) => {
+    const replaced = raw.replace(PH_TOKEN_RX, (_m, kind: string, n: string) => {
         const body = ph[`[[${kind}_${n}]]`];
         return body != null ? (phText(kind, body) ?? "") : "";
     });
-    for (let i = 0; i < 3; i++) {
-        const prev = s;
-        for (const [rx, rep] of RESIDUE_RULES) s = s.replace(rx, rep);
-        if (s === prev) break;
-    }
-    return s.replace(/\s{2,}/g, " ").trim();
+    return stripLatexResidue(replaced).replace(/\s{2,}/g, " ").trim();
 }
 
 const CITE_FAMILY_RX =

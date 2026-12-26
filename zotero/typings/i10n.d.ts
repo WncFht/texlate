@@ -3,6 +3,8 @@
 /* eslint-disable */
 // @ts-nocheck
 export type FluentMessageId =
+  | 'attach-kind-en-pdf'
+  | 'attach-kind-zh-pdf'
   | 'flow-already-translated'
   | 'flow-attach-failed'
   | 'flow-batch-summary'
@@ -51,6 +53,7 @@ export type FluentMessageId =
   | 'prefs-health-bad'
   | 'prefs-health-down'
   | 'prefs-health-ok'
+  | 'prefs-health-ok-remote'
   | 'prefs-poll-interval'
   | 'prefs-poll-timeout'
   | 'prefs-probe-bad'
@@ -59,6 +62,7 @@ export type FluentMessageId =
   | 'prefs-probe-ok'
   | 'prefs-probing'
   | 'prefs-server-url'
+  | 'prefs-start-remote-disabled'
   | 'prefs-start-server'
   | 'prefs-status'
   | 'prefs-title'

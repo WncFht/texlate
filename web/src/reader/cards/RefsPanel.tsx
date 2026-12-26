@@ -44,7 +44,7 @@ export function RefTaskChip(props: RefTaskChipProps) {
     const retryDefault = async (taskId: string) => {
         try {
             const res = await api.retry(taskId);
-            taskStore.resetLive(taskId);
+            taskStore.resetLive(taskId, { pin: false });
             taskStore.patch(taskId, {
                 status: res.status,
                 stage: undefined,
@@ -245,7 +245,7 @@ export default function RefsPanel(props: Props) {
             key: "",
             run: async (apiKey) => {
                 const res = await api.retry(taskId, undefined, { apiKey });
-                taskStore.resetLive(taskId);
+                taskStore.resetLive(taskId, { pin: false });
                 taskStore.patch(taskId, {
                     status: res.status,
                     stage: undefined,

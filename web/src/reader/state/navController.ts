@@ -16,6 +16,7 @@ import {
     SyncEngine,
 } from "../logic/sync";
 import type { PaneHandle } from "../pdf/pdfAnchors";
+import { seqPos } from "../pdf/pdfSeq";
 import type { HtmlPaneHandle } from "../panes/HtmlPane";
 import type { DomPaneHandle } from "../panes/DomPane";
 import type { AnyHandle, ReaderStore } from "./readerStore";
@@ -296,8 +297,24 @@ export function createNavController(store: ReaderStore) {
         const m = /[?&]seq=(\d+)/.exec(window.location.hash);
         return m ? Number(m[1]) : null;
     })();
-    const deepSeqTarget = (): Pos | null => {
-        if (deepSeq == null || store.view() === "pdf") return null;
+    const deepSeqTarget = (side: DocId = store.active()): Pos | null => {
+        if (deepSeq == null) return null;
+        if (store.view() === "pdf") {
+            const map = store.seqposMap();
+            const direct = seqPos(
+                map,
+                deepSeq,
+                side === "translated" ? "zh" : "en",
+            );
+            if (direct) return direct;
+            const otherSide = other(side);
+            const peer = seqPos(
+                map,
+                deepSeq,
+                otherSide === "translated" ? "zh" : "en",
+            );
+            return peer ? store.mapper()(peer, otherSide) : null;
+        }
         const chunks = store.dual()?.chunks ?? [];
         const i = chunks.findIndex((c) => c.seq === deepSeq);
         return i >= 0 ? { page: i + 1, fraction: 0 } : null;
@@ -436,7 +453,7 @@ export function createNavController(store: ReaderStore) {
     onMount(() => {
         const onHide = () => saveNow({ keepalive: true });
         const onVis = () => {
-            if (!document.hidden) void taskStore.ensureFresh(0);
+            if (!document.hidden) void taskStore.ensureFresh();
         };
         window.addEventListener("pagehide", onHide);
         document.addEventListener("visibilitychange", onVis);

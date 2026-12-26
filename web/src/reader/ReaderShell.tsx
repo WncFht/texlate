@@ -2,7 +2,7 @@
 // 装配 4 个严格有向无环控制器：readerStore → navController → commandBus → alignController。
 // 删除死 .live-pane 右键委托、删除重复 buildCiteIndex、公式卡走声明式 <LatexCard>。
 
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import type { KeptRef } from "../api/client";
 import { keptRefs } from "../stores/keptRefs";
 import { settingsStore } from "../stores/settings";
@@ -10,6 +10,7 @@ import { taskStore } from "../stores/tasks";
 import { toast } from "../stores/toastStore";
 import { bindMenuDismiss } from "../components/menuNav";
 import ProgressGrid from "../components/ProgressGrid";
+import { fmtCompactTokens } from "../taskStats";
 import { t } from "../i18n";
 import { other, type DocId } from "./logic/alignment";
 import { annotFileName } from "./logic/paneUtils";
@@ -21,11 +22,12 @@ import {
     RESULT_TEXT,
     ResultBody,
     ShareBlock,
+    StatsDetails,
+    WarningsList,
 } from "./chrome/ResultViews";
 import CiteCard, { CiteCardBody } from "./cards/CiteCard";
 import LatexCard from "./cards/LatexCard";
 import RefsPanel from "./cards/RefsPanel";
-import PdfPane from "./panes/PdfPane";
 import HtmlPane from "./panes/HtmlPane";
 import DomPane from "./panes/DomPane";
 import GuidePane from "./panes/GuidePane";
@@ -33,6 +35,8 @@ import { createReaderStore, type AnyHandle } from "./state/readerStore";
 import { createNavController } from "./state/navController";
 import { createCommandBus } from "./state/commandBus";
 import { createAlignController } from "./state/alignController";
+
+const PdfPane = lazy(() => import("./panes/PdfPane"));
 
 export interface ReaderShellProps {
     taskId: string;
@@ -44,6 +48,8 @@ export default function ReaderShell(props: ReaderShellProps) {
     let liveEl: HTMLDivElement | undefined;
     let sharePop: HTMLDivElement | undefined;
     let shareBtnEl: HTMLButtonElement | undefined;
+    let statsPop: HTMLDivElement | undefined;
+    let statsBtnEl: HTMLButtonElement | undefined;
 
     // 4 个严格 DAG 控制器：readerStore → navController → commandBus → alignController
     const store = createReaderStore({
@@ -55,15 +61,22 @@ export default function ReaderShell(props: ReaderShellProps) {
         panesEl: () => panesEl,
         liveEl: () => liveEl,
         shareBtnEl: () => shareBtnEl,
+        statsBtnEl: () => statsBtnEl,
     });
     const align = createAlignController(store, nav, cmd);
 
-    // 分享弹层外部点击收起（Escape 由统一 EscStack 接管）
+    // 分享/统计弹层外部点击收起（Escape 由统一 EscStack 接管）
     bindMenuDismiss({
         open: cmd.shareOpen,
         close: () => cmd.setShareOpen(false),
         wrap: () => sharePop,
         trigger: () => shareBtnEl,
+    });
+    bindMenuDismiss({
+        open: cmd.statsOpen,
+        close: () => cmd.setStatsOpen(false),
+        wrap: () => statsPop,
+        trigger: () => statsBtnEl,
     });
 
     // 每个 PDF 侧的错误重试 nonce（重挂刷新 pdfSession）
@@ -103,7 +116,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                 pj.from === side ? pj.pos : store.mapper()(pj.pos, pj.from);
             requestAnimationFrame(() => h.jump(target));
         } else if (!store.restoredSides.has(side)) {
-            const ds = nav.deepSeqTarget();
+            const ds = nav.deepSeqTarget(side);
             const saved = ds ? null : store.info()?.reading?.positions?.[side];
             const target = ds ?? saved;
             if (target) queueMicrotask(() => h.jump(target));
@@ -292,48 +305,63 @@ export default function ReaderShell(props: ReaderShellProps) {
                             }
                         >
                             {(_v) => (
-                                <PdfPane
-                                    url={store.docUrl(side)}
-                                    side={side}
-                                    annotName={annotFileName(props.taskId, side)}
-                                    active={store.active() === side}
-                                    citeIndex={store.citeIndex()}
-                                    citeMeta={store.citeMeta}
-                                    citeKept={citeKept}
-                                    onToggleKeep={onToggleKeep}
-                                    onTranslateRef={(entry) =>
-                                        cmd.translateEntry(entry)
+                                <Suspense
+                                    fallback={
+                                        <div class="pane-veil">
+                                            <div
+                                                class="spinner"
+                                                role="status"
+                                                aria-label={t.pane.pdfLoading}
+                                            />
+                                        </div>
                                     }
-                                    refStatusOf={(id) =>
-                                        taskStore.taskByArxiv(id)
-                                    }
-                                    onReady={(h) => paneReady(side, h)}
-                                    onDispose={(h) => paneDisposed(side, h)}
-                                    onPageChange={(p) =>
-                                        nav.setPageNums((s) => ({
-                                            ...s,
-                                            [side]: p,
-                                        }))
-                                    }
-                                    onActivate={() => store.setActive(side)}
-                                    onScroll={() => nav.onUserScroll(side)}
-                                    onNavBegin={nav.onNavBegin}
-                                    onDestJump={(d, pre, post) =>
-                                        nav.onDestJump(side, d, pre, post)
-                                    }
-                                    onDocTitle={(ti) =>
-                                        store.setDocTitles((m) => ({
-                                            ...m,
-                                            [side]: ti,
-                                        }))
-                                    }
-                                    onReload={() =>
-                                        setPdfNonces((m) => ({
-                                            ...m,
-                                            [side]: m[side] + 1,
-                                        }))
-                                    }
-                                />
+                                >
+                                    <PdfPane
+                                        url={store.docUrl(side)}
+                                        side={side}
+                                        annotName={annotFileName(
+                                            props.taskId,
+                                            side,
+                                        )}
+                                        active={store.active() === side}
+                                        citeIndex={store.citeIndex()}
+                                        citeMeta={store.citeMeta}
+                                        citeKept={citeKept}
+                                        onToggleKeep={onToggleKeep}
+                                        onTranslateRef={(entry) =>
+                                            cmd.translateEntry(entry)
+                                        }
+                                        refStatusOf={(id) =>
+                                            taskStore.taskByArxiv(id)
+                                        }
+                                        onReady={(h) => paneReady(side, h)}
+                                        onDispose={(h) => paneDisposed(side, h)}
+                                        onPageChange={(p) =>
+                                            nav.setPageNums((s) => ({
+                                                ...s,
+                                                [side]: p,
+                                            }))
+                                        }
+                                        onActivate={() => store.setActive(side)}
+                                        onScroll={() => nav.onUserScroll(side)}
+                                        onNavBegin={nav.onNavBegin}
+                                        onDestJump={(d, pre, post) =>
+                                            nav.onDestJump(side, d, pre, post)
+                                        }
+                                        onDocTitle={(ti) =>
+                                            store.setDocTitles((m) => ({
+                                                ...m,
+                                                [side]: ti,
+                                            }))
+                                        }
+                                        onReload={() =>
+                                            setPdfNonces((m) => ({
+                                                ...m,
+                                                [side]: m[side] + 1,
+                                            }))
+                                        }
+                                    />
+                                </Suspense>
                             )}
                         </Show>
                     </Show>
@@ -382,6 +410,29 @@ export default function ReaderShell(props: ReaderShellProps) {
 
     const showDoneShare = () =>
         store.task()?.status === "done" && store.canShare();
+
+    const showStatsBtn = () => {
+        const s = store.task();
+        if (!s) return false;
+        return (
+            store.resultStats() != null ||
+            Boolean(s.published_engine) ||
+            (s.warnings?.length ?? 0) > 0
+        );
+    };
+
+    const statsPill = () => {
+        const s = store.task();
+        const st = store.resultStats();
+        const parts: string[] = [];
+        if (s?.published_engine) parts.push(s.published_engine);
+        const tok = st?.tokens ?? ((st?.prompt ?? 0) + (st?.completion ?? 0));
+        if (tok > 0) parts.push(`${fmtCompactTokens(tok)} tok`);
+        if (st?.cacheHitRate != null && (st.prompt ?? 0) > 0) {
+            parts.push(`${Math.round(st.cacheHitRate * 100)}%`);
+        }
+        return parts.join(" · ");
+    };
 
     // ---------- 渲染 ----------
     return (
@@ -447,10 +498,56 @@ export default function ReaderShell(props: ReaderShellProps) {
                         }
                         shareOpen={cmd.shareOpen()}
                         shareBtnRef={(el) => (shareBtnEl = el)}
+                        onStats={
+                            showStatsBtn()
+                                ? () => cmd.setStatsOpen((v) => !v)
+                                : undefined
+                        }
+                        statsOpen={cmd.statsOpen()}
+                        statsPill={statsPill()}
+                        statsBtnRef={(el) => (statsBtnEl = el)}
                         onRefs={() => cmd.setRefsOpen(true)}
                         refsTotal={cmd.refsTotal()}
                         refsCount={cmd.refsCount()}
                     />
+                    <Show when={cmd.statsOpen() && showStatsBtn()}>
+                        <div
+                            class="stats-pop"
+                            ref={(el) => (statsPop = el)}
+                            role="dialog"
+                            aria-label={t.reader.statsTitle}
+                        >
+                            <div class="stats-pop-head">
+                                <strong>{t.reader.statsTitle}</strong>
+                                <div class="stats-pop-meta">
+                                    <Show when={store.task()?.published_engine}>
+                                        {(eng) => (
+                                            <span
+                                                class="fx-badge"
+                                                title={t.reader.statsEngine}
+                                            >
+                                                {eng()}
+                                            </span>
+                                        )}
+                                    </Show>
+                                    <Show when={store.task()?.model}>
+                                        {(m) => (
+                                            <span
+                                                class="muted stats-pop-model"
+                                                title={t.reader.statsModel}
+                                            >
+                                                {m()}
+                                            </span>
+                                        )}
+                                    </Show>
+                                </div>
+                            </div>
+                            <StatsDetails stats={store.resultStats()} />
+                            <WarningsList
+                                warnings={store.task()?.warnings ?? []}
+                            />
+                        </div>
+                    </Show>
                     <Show when={cmd.shareOpen() && showDoneShare()}>
                         <div
                             class="share-pop"

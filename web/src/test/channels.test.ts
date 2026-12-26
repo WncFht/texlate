@@ -693,17 +693,28 @@ describe("获取模型勾选器", () => {
             id: "p1",
             models: [],
         });
-        // 勾选器三条：ccLoad 式默认全勾（既有条目确认时去重不重复入档）
+        // 勾选器三条：新模型默认不勾选，既有条目禁用且标为已添加
         const items = [
             ...document.body.querySelectorAll<HTMLElement>(".ch-pick-item"),
         ];
         expect(items.length).toBe(3);
-        const checked = [
+        const inputs = [
             ...document.body.querySelectorAll<HTMLInputElement>(
                 ".ch-pick-item input",
             ),
         ];
-        expect(checked.every((c) => c.checked)).toBe(true);
+        // deepseek-chat 已在草稿中 → checked+disabled；其余两个新模型默认未勾选
+        expect(inputs[0].checked).toBe(true);
+        expect(inputs[0].disabled).toBe(true);
+        expect(inputs[1].checked).toBe(false);
+        expect(inputs[2].checked).toBe(false);
+
+        // 勾选两个新模型再确认
+        for (const inp of [inputs[1], inputs[2]]) {
+            inp.checked = true;
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        await flush();
 
         btnByText(document.body, ".ch-box .btn-primary", EP().fetchConfirm)!.click();
         await flush();

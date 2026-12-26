@@ -17,11 +17,12 @@ import {
   isLocalHealth,
   NetworkError,
   type ChannelsViewResponse,
+  type HealthResponse,
   type ProbeReport,
   type TexlatePrefs,
 } from "../contracts";
 import { createClient } from "./client";
-import { ensureServer } from "./bootstrap";
+import { ensureServer, isLoopbackUrl } from "./bootstrap";
 import { t } from "../utils/locale";
 import { pluginSignal } from "../utils/misc";
 import { getPref, setPref } from "../utils/prefStore";
@@ -170,23 +171,43 @@ function say(doc: Document, msg: string): void {
   if (el) el.textContent = msg;
 }
 
+/** Format LocalHealthResponse or ServerHealthResponse into a status message. */
+export function formatHealthStatus(res: HealthResponse): string {
+  if (!res.ok) return t("prefs-health-bad");
+  if (isLocalHealth(res)) {
+    return t("prefs-health-ok", { version: res.version });
+  }
+  return t("prefs-health-ok-remote", { queue: res.queue_depth ?? 0 });
+}
+
+/** Disable local-only controls (autoStart checkbox and Start button) for remote URLs. */
+function syncLoopbackControls(doc: Document, busy = false): void {
+  if (!isAliveDoc(doc)) return;
+  const local = isLoopbackUrl(panePrefs(doc).serverUrl);
+  const autoStart = doc.getElementById(
+    fieldId("autoStart"),
+  ) as HTMLInputElement | null;
+  if (autoStart) autoStart.disabled = !local;
+  const startBtn = doc.getElementById(
+    BUTTON_IDS.start,
+  ) as HTMLButtonElement | null;
+  if (startBtn) startBtn.disabled = busy || !local;
+}
+
 function setButtonsDisabled(doc: Document, disabled: boolean): void {
   if (!isAliveDoc(doc)) return;
   for (const id of Object.values(BUTTON_IDS)) {
     const btn = doc.getElementById(id) as HTMLButtonElement | null;
     if (btn) btn.disabled = disabled;
   }
+  if (!disabled) syncLoopbackControls(doc, false);
 }
 
 async function checkConnection(doc: Document): Promise<void> {
   say(doc, t("prefs-checking"));
   try {
     const res = await createClient(panePrefs(doc)).health();
-    const version = isLocalHealth(res) ? res.version : "unknown";
-    say(
-      doc,
-      res.ok ? t("prefs-health-ok", { version }) : t("prefs-health-bad"),
-    );
+    say(doc, formatHealthStatus(res));
   } catch (e) {
     say(
       doc,
@@ -296,15 +317,15 @@ async function checkChannel(doc: Document): Promise<void> {
 
 async function startServer(doc: Document): Promise<void> {
   const prefs = panePrefs(doc);
+  if (!isLoopbackUrl(prefs.serverUrl)) {
+    say(doc, t("prefs-start-remote-disabled"));
+    return;
+  }
   try {
     const client = createClient(prefs);
     await ensureServer(prefs, (msg) => say(doc, msg), pluginSignal());
     const res = await client.health();
-    const version = isLocalHealth(res) ? res.version : "unknown";
-    say(
-      doc,
-      res.ok ? t("prefs-health-ok", { version }) : t("prefs-health-bad"),
-    );
+    say(doc, formatHealthStatus(res));
   } catch (e) {
     if (e instanceof CancelledError) return;
     say(
@@ -322,6 +343,7 @@ async function startServer(doc: Document): Promise<void> {
  * in-flight lock so concurrent clicks can't race status writes.
  */
 export function initPrefsPane(doc: Document): void {
+  let busy = false;
   for (const [key, kind] of FIELDS) {
     const el = doc.getElementById(fieldId(key));
     if (!el) continue;
@@ -329,9 +351,13 @@ export function initPrefsPane(doc: Document): void {
     el.addEventListener("change", () => {
       const v = fieldValue(el, kind);
       if (v !== undefined) setPref(key as PrefKey, v as never);
+      if (key === "serverUrl") syncLoopbackControls(doc, busy);
     });
+    if (key === "serverUrl") {
+      el.addEventListener("input", () => syncLoopbackControls(doc, busy));
+    }
   }
-  let busy = false;
+  syncLoopbackControls(doc, false);
   const runAction = (fn: (d: Document) => Promise<void>) => {
     if (busy) return;
     busy = true;

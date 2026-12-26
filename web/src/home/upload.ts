@@ -11,7 +11,7 @@ import {
     type TranslateResponse,
     type UploadProgress,
 } from "../api/client";
-import { t } from "../i18n";
+import { colonJoin, listJoin, t } from "../i18n";
 import type { HomeOptions, UploadFields } from "./options";
 
 export const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
@@ -78,7 +78,7 @@ export function createHomeUpload(deps: {
 
     const runOne = async (f: File, snap: UploadFields): Promise<RunResult> => {
         const bad = precheckUpload(f);
-        if (bad) return { err: `${f.name}：${bad}` };
+        if (bad) return { err: colonJoin(f.name, bad) };
         deps.setError("");
         deps.setAuthErr?.(null);
         deps.setBusy(true);
@@ -88,7 +88,7 @@ export function createHomeUpload(deps: {
             return { res: await uploadOne(f, snap, onUpProgress) };
         } catch (e) {
             if (isAuthErr(e)) return { authErr: apiErrText(e) };
-            return { err: `${f.name}：${apiErrText(e)}` };
+            return { err: colonJoin(f.name, apiErrText(e)) };
         } finally {
             deps.setBusy(false);
             setUploading(false);
@@ -127,7 +127,7 @@ export function createHomeUpload(deps: {
                 anyOk = true;
             } else if ("authErr" in r) {
                 authErr = r.authErr;
-                errs.push(`${f.name}：${r.authErr}`);
+                errs.push(colonJoin(f.name, r.authErr));
             } else {
                 errs.push(r.err);
             }
@@ -135,7 +135,7 @@ export function createHomeUpload(deps: {
         }
         if (anyOk) deps.options.clearKey();
         if (authErr) deps.setAuthErr?.(authErr);
-        else if (errs.length) deps.setError(errs.join("；"));
+        else if (errs.length) deps.setError(listJoin(errs, "semi"));
         deps.onBatchDone();
     };
 

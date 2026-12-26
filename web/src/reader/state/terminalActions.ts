@@ -12,7 +12,7 @@ import {
     type TaskStatus,
 } from "../../api/client";
 import { taskStore } from "../../stores/tasks";
-import { t } from "../../i18n";
+import { parenText, t } from "../../i18n";
 
 export interface RetryError {
     status: number;
@@ -135,7 +135,7 @@ const shareErrText = (ae: ApiError | null, e: unknown) => {
         ae?.status === 409
             ? t.reader.shareErrState
             : SHARE_ERR_TEXT[ae?.code ?? ""];
-    return mapped ? (detail ? `${mapped}（${detail}）` : mapped) : detail;
+    return mapped ? (detail ? parenText(mapped, detail) : mapped) : detail;
 };
 
 export function createSharePack(taskId: () => string) {

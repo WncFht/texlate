@@ -12,13 +12,19 @@
 prefs-title = TeXlate
 prefs-checking = Checking…
 prefs-health-ok = Connected — server version { $version }
+prefs-health-ok-remote = Connected — remote server (queue: { $queue })
 prefs-health-bad = Unexpected response — is a TeXlate server at this URL?
 prefs-health-down = Cannot reach the server — is `uvx texlate web` running?
+prefs-start-remote-disabled = Local server start is only available for loopback URLs (localhost / 127.0.0.1 / ::1).
 prefs-probing = Probing the translation channel…
 prefs-probe-ok = Translation channel usable: { $detail }
 prefs-probe-bad = Translation channel failed: { $detail }
 prefs-probe-none = No channel on the server to probe.
 prefs-probe-forbidden = The server runs in deploy mode — channels are managed by the operator, so probing is unavailable.
+
+# Attachment kind labels (modules/attach.ts).
+attach-kind-zh-pdf = Chinese
+attach-kind-en-pdf = English Original
 
 # Progress phases — modules/poller.ts phaseKey() picks the suffix from the
 # task stage (fetching…compiling) or status (queued + terminal states);

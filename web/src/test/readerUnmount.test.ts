@@ -36,7 +36,7 @@ vi.mock("../reader/panes/PdfPane", () => ({ default: () => null }));
 import type { TaskEventHandlers, TaskSnapshot } from "../api/client";
 import Reader from "../pages/Reader";
 import { taskStore } from "../stores/tasks";
-import { t } from "../i18n";
+import { bracketTag, t } from "../i18n";
 import { snap as fakeSnap } from "./fakes";
 
 const snap = (over: Partial<TaskSnapshot> = {}): TaskSnapshot =>
@@ -123,6 +123,6 @@ describe("Reader 编排", () => {
         vi.useFakeTimers();
         handlersOf(0).done?.({ status: "done", artifacts: {}, stats: {} });
         await vi.advanceTimersByTimeAsync(1200);
-        expect(document.title).toBe(`【${t.status.done}】Paper X`);
+        expect(document.title).toBe(bracketTag(t.status.done, "Paper X"));
     });
 });

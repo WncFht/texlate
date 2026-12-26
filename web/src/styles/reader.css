@@ -42,6 +42,56 @@
     margin: 0 0 8px;
 }
 
+/* 统计与诊断弹层（顶栏触发，宽于分享弹层以容纳 stat-strip + by_stage 表格） */
+.tb-stats {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.stats-pop {
+    position: absolute;
+    top: 100%;
+    right: 12px;
+    z-index: 40;
+    width: min(560px, calc(100vw - 24px));
+    max-height: min(72vh, 560px);
+    overflow: auto;
+    padding: 14px 16px;
+    font-size: 13px;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.stats-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.stats-pop-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+}
+
+.stats-pop-model {
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+.stats-pop .stat-strip {
+    margin-top: 0;
+}
+
 .tb-title {
     min-width: 0; /* flex 可缩——窄屏 ellipsis 截断而非整项消失 */
     max-width: min(240px, 28vw);

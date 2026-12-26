@@ -110,6 +110,9 @@ export default function TaskRow(props: {
                     <Show when={props.task.model}>
                         <span class="task-model">{props.task.model}</span>
                     </Show>
+                    <Show when={props.task.published_engine}>
+                        {(eng) => <span class="task-engine">{eng()}</span>}
+                    </Show>
                     <Show when={errOf(props.task)}>
                         {(e) => (
                             <span class="task-err" title={e().message}>

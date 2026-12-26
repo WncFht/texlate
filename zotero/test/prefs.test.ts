@@ -1,7 +1,12 @@
 import { assert } from "chai";
 import { config } from "../package.json";
 import type { TexlatePrefs } from "../src/contracts";
-import { initPrefsPane, loadPrefs, panePrefs } from "../src/modules/prefs";
+import {
+  formatHealthStatus,
+  initPrefsPane,
+  loadPrefs,
+  panePrefs,
+} from "../src/modules/prefs";
 
 /**
  * addon/prefs.js ⇆ prefs.ts prefsFrom fallback parity.
@@ -172,6 +177,131 @@ describe("prefs", function () {
         assert.strictEqual(status.textContent, beforeCloseText);
       } finally {
         z.HTTP = origHttp;
+      }
+    });
+
+    it("disables start and autoStart for non-loopback URLs and blocks remote startServer", async function () {
+      const g = globalThis as unknown as Record<string, unknown>;
+      const origAddon = g.addon;
+      const origChromeUtils = g.ChromeUtils;
+      let spawnCalled = false;
+      g.ChromeUtils = {
+        importESModule: () => ({
+          Subprocess: {
+            call: async () => {
+              spawnCalled = true;
+              return { wait: async () => ({ exitCode: 0 }) };
+            },
+            pathSearch: async () => "/usr/bin/uvx",
+          },
+        }),
+      };
+      g.addon = {
+        data: {
+          locale: {
+            current: {
+              formatMessagesSync: (
+                msgs: Array<{ id: string; args?: Record<string, unknown> }>,
+              ) =>
+                msgs.map((m) => ({
+                  value: `${m.id}:${JSON.stringify(m.args ?? {})}`,
+                })),
+            },
+          },
+        },
+      };
+      const prefsStore = Zotero.Prefs as unknown as {
+        get: unknown;
+        set: unknown;
+      };
+      const origGet = prefsStore.get;
+      const origSet = prefsStore.set;
+      prefsStore.get = (k: string) =>
+        k.endsWith(".serverUrl")
+          ? "https://texlate.tail1234.ts.net"
+          : undefined;
+      prefsStore.set = () => {};
+      try {
+        const { doc, make } = makeFakeDoc();
+        const urlInput = make("texlate-serverUrl");
+        const autoStart = make("texlate-autoStart");
+        const startBtn = make("texlate-start");
+        const status = make("texlate-health-status");
+        make("texlate-check");
+        make("texlate-check-endpoint");
+
+        initPrefsPane(doc);
+
+        assert.isTrue(autoStart.disabled);
+        assert.isTrue(startBtn.disabled);
+
+        // Even if clicked programmatically, startServer must guard non-loopback URLs.
+        startBtn.click();
+        await new Promise((r) => setTimeout(r, 10));
+        assert.isFalse(spawnCalled);
+        assert.include(
+          status.textContent,
+          "texlate-prefs-start-remote-disabled",
+        );
+
+        // Switching back to localhost dynamically re-enables both controls.
+        urlInput.value = "http://127.0.0.1:8765";
+        for (const fn of urlInput.listeners.input ?? []) fn();
+        assert.isFalse(autoStart.disabled);
+        assert.isFalse(startBtn.disabled);
+
+        // Switching back to a remote host disables them again.
+        urlInput.value = "https://example.com:8765";
+        for (const fn of urlInput.listeners.change ?? []) fn();
+        assert.isTrue(autoStart.disabled);
+        assert.isTrue(startBtn.disabled);
+      } finally {
+        prefsStore.get = origGet;
+        prefsStore.set = origSet;
+        g.addon = origAddon;
+        g.ChromeUtils = origChromeUtils;
+      }
+    });
+
+    it("formats remote ServerHealthResponse with queue_depth instead of unknown", function () {
+      const g = globalThis as unknown as Record<string, unknown>;
+      const origAddon = g.addon;
+      g.addon = {
+        data: {
+          locale: {
+            current: {
+              formatMessagesSync: (
+                msgs: Array<{ id: string; args?: Record<string, unknown> }>,
+              ) =>
+                msgs.map((m) => ({
+                  value: `${m.id}:${JSON.stringify(m.args ?? {})}`,
+                })),
+            },
+          },
+        },
+      };
+      try {
+        const remote = formatHealthStatus({
+          ok: true,
+          db: true,
+          queue_depth: 3,
+        });
+        assert.strictEqual(
+          remote,
+          'texlate-prefs-health-ok-remote:{"queue":3}',
+        );
+        const local = formatHealthStatus({
+          ok: true,
+          db: true,
+          version: "1.2.3",
+          compilers: {},
+        } as never);
+        assert.strictEqual(
+          local,
+          'texlate-prefs-health-ok:{"version":"1.2.3"}',
+        );
+      } finally {
+        g.addon = origAddon;
       }
     });
   });

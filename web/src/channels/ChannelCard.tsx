@@ -60,12 +60,24 @@ export default function ChannelCard(props: {
                             <code
                                 class="ch-chip"
                                 classList={{ off: !m.enabled }}
-                                title={chipText(m)}
+                                title={
+                                    m.reasoning_effort
+                                        ? `${chipText(m)} · ${ep().colEffortTip}: ${m.reasoning_effort}`
+                                        : chipText(m)
+                                }
                             >
                                 {m.model}
                                 <Show when={m.redirect_model}>
                                     <i class="ch-chip-red">
                                         ({m.redirect_model})
+                                    </i>
+                                </Show>
+                                <Show when={m.reasoning_effort}>
+                                    <i
+                                        class="ch-chip-eff"
+                                        title={ep().colEffortTip}
+                                    >
+                                        {m.reasoning_effort}
                                     </i>
                                 </Show>
                             </code>

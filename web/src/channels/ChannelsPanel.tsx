@@ -10,7 +10,7 @@ import {
     type ProbeReport,
 } from "../api/client";
 import { ConfirmDialog } from "../components/Dialog";
-import { fmt, t } from "../i18n";
+import { colonJoin, fmt, labelColon, t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import ChannelCard from "./ChannelCard";
 import ChannelDrawer from "./ChannelDrawer";
@@ -83,6 +83,23 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
         await settingsStore.saveChannels(numbered);
     };
 
+    const mergeProbeReport = (cid: string, r: ProbeReport) =>
+        setProbeOut((m) => {
+            const prev = m[cid];
+            return {
+                ...m,
+                [cid]: prev
+                    ? {
+                          ...r,
+                          models: {
+                              ...(prev.models ?? {}),
+                              ...(r.models ?? {}),
+                          },
+                      }
+                    : r,
+            };
+        });
+
     const saveRoute = async (
         channel_id: string,
         model: string,
@@ -95,7 +112,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             showMsg(ep().routeSaved);
             return true;
         } catch (e) {
-            showMsg(`${ep().routeFailed}：${apiErrText(e)}`, true);
+            showMsg(colonJoin(ep().routeFailed, apiErrText(e)), true);
             return false;
         } finally {
             setBusy("");
@@ -114,7 +131,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                 })),
             );
         } catch (e) {
-            showMsg(`${ep().saveFailed}：${apiErrText(e)}`, true);
+            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
         } finally {
             setBusy("");
         }
@@ -133,7 +150,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             );
             setDelTarget(null);
         } catch (e) {
-            showMsg(`${ep().saveFailed}：${apiErrText(e)}`, true);
+            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
         } finally {
             setBusy("");
         }
@@ -153,7 +170,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             await saveTable(rows);
             setDraft(null);
         } catch (e) {
-            showMsg(`${ep().saveFailed}：${apiErrText(e)}`, true);
+            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
         } finally {
             setBusy("");
         }
@@ -172,7 +189,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             await saveTable(rows);
             setSortIds(null);
         } catch (e) {
-            showMsg(`${ep().saveFailed}：${apiErrText(e)}`, true);
+            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
         } finally {
             setBusy("");
         }
@@ -187,7 +204,8 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                 </h2>
                 <Show when={loadErr()}>
                     <p class="form-error" role="alert">
-                        {ep().loadFailed}：{loadErr()}{" "}
+                        {labelColon(ep().loadFailed)}
+                        {loadErr()}{" "}
                         <button
                             type="button"
                             class="btn-ghost"
@@ -306,6 +324,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                     presets={presets()}
                     busy={busy() === "draft"}
                     reportOf={reportOf}
+                    onReport={mergeProbeReport}
                     onUpdate={(patch) =>
                         setDraft((d) => (d ? { ...d, ...patch } : d))
                     }
@@ -316,9 +335,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
 
                 <ProbeModal
                     channel={testChannel()}
-                    onReport={(cid, r) =>
-                        setProbeOut((m) => ({ ...m, [cid]: r }))
-                    }
+                    onReport={mergeProbeReport}
                     onError={(text) => showMsg(text, true)}
                     onProbingChange={setProbing}
                     onClose={() => setTestId("")}

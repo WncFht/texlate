@@ -3,10 +3,16 @@
 
 import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
 import type { SharePackResponse, TaskSnapshot } from "../../api/client";
-import type { ResultStats } from "../../taskStats";
+import {
+    fmtInt,
+    fmtThroughput,
+    orderedStageUsage,
+    parseWarningTag,
+    type ResultStats,
+} from "../../taskStats";
 import { fmtElapsed } from "../logic/paneUtils";
 import type { RetryError, ShareError } from "../state/readerStore";
-import { t } from "../../i18n";
+import { fmt, t } from "../../i18n";
 
 export type { RetryError, ShareError };
 
@@ -92,83 +98,96 @@ const STAGE_LABEL: Record<string, string> = {
     compile: t.status.compiling,
 };
 
-export function ResultBody(props: {
-    st: string;
-    task: TaskSnapshot | null;
-    retryError: RetryError | null;
-    retrying: boolean;
-    authKey: string;
-    onAuthKey(v: string): void;
-    onRetry(): void;
-    canTryHtml: boolean;
-    htmlBusy: boolean;
-    htmlErr: string;
-    onTryHtml(): void;
-    stats: ResultStats | null;
-    grid?: JSX.Element;
-    share?: JSX.Element;
-}) {
-    const mockWarn = () =>
-        (props.task?.warnings ?? []).some((w) => w.includes("mock_translator"));
+const WARN_COLLAPSE_AT = 5;
+
+/** 告警清单：解析前导 `[code]` 徽标，>5 条默认自动折叠 */
+export function WarningsList(props: { warnings: readonly string[] }) {
+    const [expanded, setExpanded] = createSignal(false);
+    const collapsible = () => props.warnings.length > WARN_COLLAPSE_AT;
+    const visible = () =>
+        collapsible() && !expanded()
+            ? props.warnings.slice(0, WARN_COLLAPSE_AT)
+            : props.warnings;
+    return (
+        <Show when={props.warnings.length > 0}>
+            <div class="warn-block">
+                <ul class="warn-list">
+                    <For each={visible()}>
+                        {(w) => {
+                            const parsed = parseWarningTag(w);
+                            return (
+                                <li>
+                                    <Show when={parsed.code}>
+                                        {(code) => (
+                                            <span class="warn-code">
+                                                {code()}
+                                            </span>
+                                        )}
+                                    </Show>
+                                    <span>{parsed.body}</span>
+                                </li>
+                            );
+                        }}
+                    </For>
+                </ul>
+                <Show when={collapsible()}>
+                    <button
+                        type="button"
+                        class="warn-toggle"
+                        onClick={() => setExpanded((v) => !v)}
+                    >
+                        {expanded()
+                            ? t.reader.warnCollapse
+                            : fmt(t.reader.warnShowAll, {
+                                  n: props.warnings.length,
+                              })}
+                    </button>
+                </Show>
+            </div>
+        </Show>
+    );
+}
+
+/** 可复用的统计条 + 分阶段 by_stage 表 + stageSeconds / fixloop / logfix 摘要 */
+export function StatsDetails(props: { stats: ResultStats | null }) {
+    const stageRows = () => orderedStageUsage(props.stats?.byStage);
     return (
         <>
-            <h2 class="rp-status">
-                {RESULT_TEXT[props.st] ?? t.status[props.st] ?? props.st}
-            </h2>
-            <Show when={props.task?.error}>
-                {(e) => (
-                    <p class="form-error">
-                        [{e().code}] {e().message}
-                        {e().retryable ? t.reader.retryable : ""}
-                    </p>
-                )}
-            </Show>
-            <Show when={props.retryError}>
-                {(e) => (
-                    <p class="form-error" role="alert">
-                        [{e().code ?? "retry"}] {e().message}
-                        <Show
-                            when={
-                                e().status === 401 ||
-                                e().code === "auth_required"
-                            }
-                        >
-                            {" "}
-                            {t.reader.retryHintAuth}
-                        </Show>
-                    </p>
-                )}
-            </Show>
-            <Show when={(props.task?.warnings?.length ?? 0) > 0}>
-                <ul class="warn-list">
-                    <For each={props.task!.warnings}>{(w) => <li>{w}</li>}</For>
-                </ul>
-            </Show>
             <Show when={props.stats}>
                 {(s) => (
                     <dl class="stat-strip">
                         <Show when={s().tokens != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsTokens}</dt>
-                                <dd class="stat-num">{s().tokens}</dd>
+                                <dd class="stat-num">{fmtInt(s().tokens!)}</dd>
                             </div>
                         </Show>
                         <Show when={s().prompt != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsPrompt}</dt>
-                                <dd class="stat-num">{s().prompt}</dd>
+                                <dd class="stat-num">{fmtInt(s().prompt!)}</dd>
                             </div>
                         </Show>
                         <Show when={s().completion != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsCompletion}</dt>
-                                <dd class="stat-num">{s().completion}</dd>
+                                <dd class="stat-num">
+                                    {fmtInt(s().completion!)}
+                                </dd>
                             </div>
                         </Show>
                         <Show when={s().cached != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsCached}</dt>
-                                <dd class="stat-num">{s().cached}</dd>
+                                <dd class="stat-num">{fmtInt(s().cached!)}</dd>
+                            </div>
+                        </Show>
+                        <Show when={(s().cacheWrite ?? 0) > 0}>
+                            <div class="stat">
+                                <dt>{t.reader.statsCacheWrite}</dt>
+                                <dd class="stat-num">
+                                    {fmtInt(s().cacheWrite!)}
+                                </dd>
                             </div>
                         </Show>
                         <Show
@@ -187,7 +206,9 @@ export function ResultBody(props: {
                         <Show when={(s().reasoning ?? 0) > 0}>
                             <div class="stat">
                                 <dt>{t.reader.statsReasoning}</dt>
-                                <dd class="stat-num">{s().reasoning}</dd>
+                                <dd class="stat-num">
+                                    {fmtInt(s().reasoning!)}
+                                </dd>
                             </div>
                         </Show>
                         <Show when={(s().truncated ?? 0) > 0}>
@@ -195,7 +216,7 @@ export function ResultBody(props: {
                                 <dt>{t.reader.statsTruncated}</dt>
                                 <dd class="stat-num">
                                     <span class="fx-badge">
-                                        {s().truncated}
+                                        {fmtInt(s().truncated!)}
                                     </span>
                                 </dd>
                             </div>
@@ -203,7 +224,7 @@ export function ResultBody(props: {
                         <Show when={s().calls != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsCalls}</dt>
-                                <dd class="stat-num">{s().calls}</dd>
+                                <dd class="stat-num">{fmtInt(s().calls!)}</dd>
                             </div>
                         </Show>
                         <Show when={s().latency != null}>
@@ -211,6 +232,14 @@ export function ResultBody(props: {
                                 <dt>{t.reader.statsLatency}</dt>
                                 <dd class="stat-num">
                                     {fmtElapsed(s().latency ?? 0)}
+                                </dd>
+                            </div>
+                        </Show>
+                        <Show when={(s().throughput ?? 0) > 0}>
+                            <div class="stat">
+                                <dt>{t.reader.statsThroughput}</dt>
+                                <dd class="stat-num">
+                                    {fmtThroughput(s().throughput!)}
                                 </dd>
                             </div>
                         </Show>
@@ -225,11 +254,118 @@ export function ResultBody(props: {
                         <Show when={s().failed != null}>
                             <div class="stat">
                                 <dt>{t.reader.statsFailed}</dt>
-                                <dd class="stat-num">{s().failed}</dd>
+                                <dd class="stat-num">{fmtInt(s().failed!)}</dd>
                             </div>
                         </Show>
                     </dl>
                 )}
+            </Show>
+            <Show when={stageRows().length > 0}>
+                <details class="stage-usage-details">
+                    <summary>{t.reader.statsByStage}</summary>
+                    <div class="stage-usage-wrap">
+                        <table class="stage-usage-table">
+                            <thead>
+                                <tr>
+                                    <th>{t.reader.statsColStage}</th>
+                                    <th class="num">
+                                        {t.reader.statsColCalls}
+                                    </th>
+                                    <th class="num">
+                                        {t.reader.statsColPrompt}
+                                    </th>
+                                    <th class="num">
+                                        {t.reader.statsColCached}
+                                    </th>
+                                    <th class="num">
+                                        {t.reader.statsColCompletion}
+                                    </th>
+                                    <th class="num">
+                                        {t.reader.statsColReasoning}
+                                    </th>
+                                    <th class="num">
+                                        {t.reader.statsColTruncated}
+                                    </th>
+                                    <th class="num">
+                                        {t.reader.statsColLatency}
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <For each={stageRows()}>
+                                    {([stage, u]) => {
+                                        const prompt = u.prompt_tokens ?? 0;
+                                        const cached = u.cached_tokens ?? 0;
+                                        const hitStr =
+                                            prompt > 0 && cached > 0
+                                                ? ` (${((cached / prompt) * 100).toFixed(0)}%)`
+                                                : "";
+                                        return (
+                                            <tr>
+                                                <td>
+                                                    {t.reader.statsStageNames[
+                                                        stage
+                                                    ] ?? stage}
+                                                </td>
+                                                <td class="num">
+                                                    {u.calls != null
+                                                        ? fmtInt(u.calls)
+                                                        : "—"}
+                                                </td>
+                                                <td class="num">
+                                                    {u.prompt_tokens != null
+                                                        ? fmtInt(
+                                                              u.prompt_tokens,
+                                                          )
+                                                        : "—"}
+                                                </td>
+                                                <td class="num">
+                                                    {u.cached_tokens != null
+                                                        ? `${fmtInt(u.cached_tokens)}${hitStr}`
+                                                        : "—"}
+                                                </td>
+                                                <td class="num">
+                                                    {u.completion_tokens != null
+                                                        ? fmtInt(
+                                                              u.completion_tokens,
+                                                          )
+                                                        : "—"}
+                                                </td>
+                                                <td class="num">
+                                                    {(u.reasoning_tokens ?? 0) >
+                                                    0
+                                                        ? fmtInt(
+                                                              u.reasoning_tokens!,
+                                                          )
+                                                        : "—"}
+                                                </td>
+                                                <td class="num">
+                                                    {(u.truncated_calls ?? 0) >
+                                                    0 ? (
+                                                        <span class="fx-badge">
+                                                            {fmtInt(
+                                                                u.truncated_calls!,
+                                                            )}
+                                                        </span>
+                                                    ) : (
+                                                        "—"
+                                                    )}
+                                                </td>
+                                                <td class="num">
+                                                    {u.latency_s != null
+                                                        ? fmtElapsed(
+                                                              u.latency_s,
+                                                          )
+                                                        : "—"}
+                                                </td>
+                                            </tr>
+                                        );
+                                    }}
+                                </For>
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
             </Show>
             <Show when={props.stats?.stageSeconds}>
                 {(ss) => (
@@ -277,6 +413,59 @@ export function ResultBody(props: {
                     </p>
                 )}
             </Show>
+        </>
+    );
+}
+
+export function ResultBody(props: {
+    st: string;
+    task: TaskSnapshot | null;
+    retryError: RetryError | null;
+    retrying: boolean;
+    authKey: string;
+    onAuthKey(v: string): void;
+    onRetry(): void;
+    canTryHtml: boolean;
+    htmlBusy: boolean;
+    htmlErr: string;
+    onTryHtml(): void;
+    stats: ResultStats | null;
+    grid?: JSX.Element;
+    share?: JSX.Element;
+}) {
+    const mockWarn = () =>
+        (props.task?.warnings ?? []).some((w) => w.includes("mock_translator"));
+    return (
+        <>
+            <h2 class="rp-status">
+                {RESULT_TEXT[props.st] ?? t.status[props.st] ?? props.st}
+            </h2>
+            <Show when={props.task?.error}>
+                {(e) => (
+                    <p class="form-error">
+                        [{e().code}] {e().message}
+                        {e().retryable ? t.reader.retryable : ""}
+                    </p>
+                )}
+            </Show>
+            <Show when={props.retryError}>
+                {(e) => (
+                    <p class="form-error" role="alert">
+                        [{e().code ?? "retry"}] {e().message}
+                        <Show
+                            when={
+                                e().status === 401 ||
+                                e().code === "auth_required"
+                            }
+                        >
+                            {" "}
+                            {t.reader.retryHintAuth}
+                        </Show>
+                    </p>
+                )}
+            </Show>
+            <WarningsList warnings={props.task?.warnings ?? []} />
+            <StatsDetails stats={props.stats} />
             {props.grid}
             <div class="rp-actions">
                 <Show
