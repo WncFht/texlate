@@ -1,12 +1,6 @@
-// 全局 toast store —— 落地形态对齐 settings.ts/tasks.ts：
-// 模块级 createSignal 承载、导出纯对象门面；文案由调用方给 t.* 成品串。
-// 原型经 14 探针验证（2026-09-22 toast 预研），落地期按
-// 契约收敛 API：push 改对象入参，action 支持 href 直跳；并修掉实测
-// 抓到的死角（key 刷新时显式传入的新 action 现在会整体换新）。
-//
-// 与 HtmlPane 既有 .pane-toast 的关系：那是窗格内单槽 sticky 条（只覆盖
-// 单段重译三态），本件是 app 级栈——SSE 断流、删除/清理回执、引用翻译
-// 提交回执等无处落面的事件统一收口；窗格条保留原位（就近语义），不替换。
+/**
+ * 全局应用级 Toast 通知队列：支持按 key 去重刷新、自动过期销毁与行内动作回调。
+ */
 
 import { createSignal } from "solid-js";
 
@@ -146,6 +140,3 @@ export const toast = {
         setToasts([]);
     },
 };
-
-// 代码库门面命名习惯（settingsStore/taskStore）——同一对象的别名，任选其一
-export const toastStore = toast;

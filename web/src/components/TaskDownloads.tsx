@@ -1,4 +1,4 @@
-// TaskDownloads —— 终态任务行内产物下载折叠臂。自 TaskList.tsx 拆出。
+/** 终态任务行内产物下载折叠入口。 */
 
 import { createSignal, For, Show } from "solid-js";
 import type { FileManifest, TaskSnapshot } from "../api/client";
@@ -11,7 +11,7 @@ import { t } from "../i18n";
  * done 帧带过）优先；列表行缺 artifacts 时懒拉 files manifest——
  * 但只在用户意图明确后（悬停/聚焦预取，点开必然已发），避免列表
  * 挂载即每行一请求的 N 突发。
- * 快捷臂必须落在 .task-row <a> 之外——a 内嵌 interactive 非法。
+ * 快捷入口必须落在 .task-row <a> 之外（<a> 内嵌交互元素不合法）。
  */
 export default function TaskDownloads(props: { task: TaskSnapshot }) {
     const [open, setOpen] = createSignal(false);

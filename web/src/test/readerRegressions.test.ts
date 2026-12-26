@@ -13,8 +13,8 @@ import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 
 import { segmentBlock } from "../reader/cmd/cursor";
-import { injectSentSpans, stripSentSpans } from "../reader/align/sentinject";
-import { SentAlignSession } from "../reader/align/sentalign";
+import { injectSentSpans, stripSentSpans } from "../reader/align/sentInject";
+import { SentAlignSession } from "../reader/align/sentAlign";
 import { createPositionMapper, type Alignment } from "../reader/logic/alignment";
 import { extractBibAtDest, type PdfDocLike } from "../reader/cite/citations";
 import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";

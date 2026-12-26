@@ -6,7 +6,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { classifyDestName, classifyLtxEl } from "../reader/logic/paneUtils";
-import { flattenCtx, snapshotHit, CTX_KEYS } from "../reader/cmd/hitctx";
+import { flattenCtx, snapshotHit, CTX_KEYS } from "../reader/cmd/hitContext";
 
 const FIXTURE = `
 <div id="paneEn" class="pane pane-dom" tabindex="0" data-side="original">

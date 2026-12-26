@@ -1,10 +1,6 @@
-// PdfPane —— 直连 pdfjs-dist@6.3.289 的 PDF 窗格（彻底移除 @pdfslick/solid）。
-// DOM 布局严格遵循 pdfjs-dist@6.3 约束：
-//   <div class="pdf-stage"> (position: relative; flex: 1; min-width: 0)
-//     <div class="pdf-container"> (position: absolute; inset: 0; overflow: auto)
-//       <div class="pdfViewer" />
-//     </div>
-//   </div>
+/**
+ * PDF 阅读窗格：基于 pdfjs-dist@6.3 渲染文档页面、文本层、注解层与悬浮卡片。
+ */
 
 import {
     createEffect,

@@ -11,7 +11,7 @@ import {
     SentAlignSession,
     type SaSide,
     type SentAlignDeps,
-} from "../align/sentalign";
+} from "../align/sentAlign";
 import {
     cancelLand as saCancelLand,
     land as saLand,

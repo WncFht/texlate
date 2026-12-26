@@ -2,7 +2,7 @@
 
 import { For, Show } from "solid-js";
 import type { UsageEntry, UsageSite } from "../cite/usages";
-import { PopoverCard, type RectLike } from "./popover";
+import { PopoverCard, type RectLike } from "./PopoverCard";
 import { fmt, t } from "../../i18n";
 
 const TRUNC = 280;

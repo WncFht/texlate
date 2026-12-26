@@ -37,10 +37,7 @@ import {
 
 const BASE = "/api";
 
-/** 默认请求超时——health 挂起→首页恒「检测中」之类的裸挂收敛到 15s。
- *  request() 内留有 init?.signal 覆盖臂，但 api.* 公开面无任一方法透传
- *  init——现状全量调用都吃此默认（上传不走此路——xhrRequest 用自带
- *  UPLOAD_TIMEOUT_MS，80MB 慢链要远比 15s 宽）。 */
+/** 默认请求超时（15s）；request() 支持通过 init.signal 覆盖（上传请求单独走 UPLOAD_TIMEOUT_MS）。 */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
 /** /reader 首开的宽限——seqpos 缓存未命中时服务端懒算要重解析整本

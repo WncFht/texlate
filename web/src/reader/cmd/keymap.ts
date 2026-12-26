@@ -3,7 +3,7 @@
 // 所有浮层（editor > cite > find > menu > info > help > sel）经此单一 EscStack
 // 逐层塌陷，不再在卡片/面板/DocInfo/ContextMenu 里各自挂零散 Escape 监听。
 
-import { collapseSelection, hasLiveSelection } from "./hitctx";
+import { collapseSelection, hasLiveSelection } from "./hitContext";
 
 // ---------------------------------------------------------------- EscStack
 
@@ -273,7 +273,7 @@ export function attachReaderKeys(
             done("pdfjs:own");
             return;
         }
-        // 11. 键表（已删除死键 t / sel:xlat）
+        // 11. 快捷键映射表
         switch (e.key) {
             case "l":
             case "L":

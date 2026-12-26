@@ -222,7 +222,7 @@
     border-inline-end: 1px solid var(--line-strong);
 }
 
-/* 分栏拖拽条——几何尺寸在 ReaderView 内联钉死，这里只管可感底色 */
+/* 分栏拖拽条：几何尺寸由 ReaderView 内联固定，这里只管可感底色 */
 .pane-divider {
     background: transparent;
     transition: background 0.15s ease;

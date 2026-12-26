@@ -1,105 +1,33 @@
-// sentalign —— 句级双语对位会话 + 贪心对位（合并原 align/sentbeads.ts）。
-//
-// P0 #5 修复（hjfy-pdflatex 多片段 /TLXC BDC 锚）：
-//   seqLeafGroup 按页收集全部 BT..ET 字形叶，沿连续页段聚合（永不在首个
-//   span.markedContent 宿主处提前 break），同时保持对远距 TOC 重放的过滤。
-//
-// 性能优化（60ms 悬停零排序 / 零全 DOM 扫描 / 零重复分句）：
-//   - seqToChunkEls：每 DOM 侧维护 O(1) Map<number, HTMLElement[]>
-//   - pdfSentCache：每 (side, seq) 缓存分句结果（首末叶与长度不变即命中）
-//   - seqIndex：直接消费 readerStore 记忆化 SeqIndex（idxBySeq O(1) + colsByPage O(1)）
+/**
+ * 句级双语对位会话控制器：负责 DOM 句段注入、悬停联动高亮、点击跨栏跳转与闪烁反馈。
+ * 纯对位与插值算法位于 ./sentAlignCore。
+ */
 
-import { colOf, colShare, pageHasCol, type Pos } from "../logic/alignment";
+import type { Pos } from "../logic/alignment";
 import { forEachSliced } from "../logic/sync";
-import { ROW_DOWN, ROW_EPSX, ROW_UP, type SeqIndex } from "../pdf/pdfSeq";
-import { injectSentSpans, stripSentSpans, type SentInfo } from "./sentinject";
-import { splitEn, splitZh, type SaSide, type SentSpan } from "./sentseg";
+import type { SeqIndex } from "../pdf/pdfSeq";
+import { injectSentSpans, stripSentSpans, type SentInfo } from "./sentInject";
+import type { SaSide } from "./sentSeg";
+import {
+    alignBeads,
+    buildPdfSentEntry,
+    clamp,
+    computeFracInBlock,
+    computeInterpDst,
+    groupSeqLeaves,
+    lookupSeqLand,
+    otherSide,
+    selectPdfSentAt,
+    selectPdfSentUnder,
+    type Bead,
+    type PdfSentCacheEntry,
+} from "./sentAlignCore";
 
-export type { SaSide, SentSpan } from "./sentseg";
-export { sentLen, splitEn, splitZh } from "./sentseg";
-export type { SentInfo } from "./sentinject";
-export { injectSentSpans, stripSentSpans } from "./sentinject";
-
-// ================================================================ 贪心对位
-
-export interface Bead {
-    en0: number;
-    en1: number;
-    zh0: number;
-    zh1: number;
-}
-
-const MAXG = 4;
-
-const beadCost = (el: number, zl: number, rho: number): number =>
-    el <= 0 || zl <= 0 || rho <= 0 ? 1e9 : Math.abs(Math.log(zl / (el * rho)));
-
-export function alignBeads(
-    enLens: readonly number[],
-    zhLens: readonly number[],
-    rho?: number,
-): Bead[] {
-    const m = enLens.length;
-    const n = zhLens.length;
-    const r =
-        rho ??
-        (() => {
-            const et = enLens.reduce((a, b) => a + b, 0);
-            const zt = zhLens.reduce((a, b) => a + b, 0);
-            return et > 0 ? zt / et : 1;
-        })();
-    const beads: Bead[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < m && j < n) {
-        const en0 = i;
-        const zh0 = j;
-        i++;
-        j++;
-        let el = enLens[en0]!;
-        let zl = zhLens[zh0]!;
-        for (;;) {
-            const cur = beadCost(el, zl, r);
-            let best: [number, "en" | "zh"] | null = null;
-            if (i < m && i - en0 < MAXG) {
-                const c = beadCost(el + enLens[i]!, zl, r);
-                if (c < cur - 1e-9 && (best === null || c < best[0]))
-                    best = [c, "en"];
-            }
-            if (j < n && j - zh0 < MAXG) {
-                const c = beadCost(el, zl + zhLens[j]!, r);
-                if (c < cur - 1e-9 && (best === null || c < best[0]))
-                    best = [c, "zh"];
-            }
-            if (best === null) break;
-            if (best[1] === "en") {
-                el += enLens[i]!;
-                i++;
-            } else {
-                zl += zhLens[j]!;
-                j++;
-            }
-        }
-        beads.push({ en0, en1: i, zh0, zh1: j });
-    }
-    if (i < m || j < n) {
-        if (beads.length) {
-            const last = beads[beads.length - 1]!;
-            last.en1 = m;
-            last.zh1 = n;
-        } else {
-            beads.push({ en0: 0, en1: m, zh0: 0, zh1: n });
-        }
-    }
-    return beads;
-}
-
-// ================================================================ 会话
-
-const other = (s: SaSide): SaSide => (s === "en" ? "zh" : "en");
-const clamp = (v: number, lo: number, hi: number) =>
-    Math.min(Math.max(v, lo), hi);
-const roLin = (p: Pos): number => p.page + colShare(p);
+export type { SaSide, SentSpan } from "./sentSeg";
+export { sentLen, splitEn, splitZh } from "./sentSeg";
+export type { SentInfo } from "./sentInject";
+export { injectSentSpans, stripSentSpans } from "./sentInject";
+export { alignBeads, type Bead } from "./sentAlignCore";
 
 const attrSel = (name: string, value: string): string =>
     `[${name}="${value.replace(/(["\\])/g, "\\$1")}"]`;
@@ -130,22 +58,12 @@ interface SideState {
     kind: string;
     capture?: () => Pos;
     chunks: Map<string, ChunkState>;
-    /** O(1) seq → DOM [data-chunk] 元素集（避免悬停/点击全扫 querySelectorAll） */
+    /** O(1) seq → DOM [data-chunk] 元素集，避免悬停或点击时全量扫描 DOM */
     seqToChunkEls: Map<number, HTMLElement[]>;
     mo: MutationObserver | null;
     timer: number;
     dirty: Set<Element>;
     detach: (() => void)[];
-}
-
-interface PdfSentCacheEntry {
-    first: HTMLElement;
-    last: HTMLElement;
-    len: number;
-    leaves: HTMLElement[];
-    offs: number[];
-    concat: string;
-    sents: SentSpan[];
 }
 
 export interface SentAlignDeps {
@@ -374,7 +292,9 @@ export class SentAlignSession {
     private chunksForSeq(st: SideState, seq: number): HTMLElement[] {
         const cached = st.seqToChunkEls.get(seq);
         if (cached?.length) {
-            const alive = cached.filter((e) => e.isConnected && st.body.contains(e));
+            const alive = cached.filter(
+                (e) => e.isConnected && st.body.contains(e),
+            );
             if (alive.length) return alive;
         }
         if (!this.deps.seqOfChunk) return [];
@@ -395,7 +315,7 @@ export class SentAlignSession {
         pos: Pos | null,
     ): void {
         this.pdfPeerGenArmed.set(side, this.peerGen);
-        const dst = other(side);
+        const dst = otherSide(side);
         if (seq == null) {
             for (const e of this.peerEls) e.classList.remove("sa-peer");
             this.peerEls = [];
@@ -478,10 +398,10 @@ export class SentAlignSession {
         for (const cs of st.chunks.values()) stripSentSpans(cs.el);
         this.sides.delete(side);
         this.pdfTargets.delete(side);
-        const os = this.sides.get(other(side));
+        const os = this.sides.get(otherSide(side));
         if (os)
             for (const cs of os.chunks.values())
-                this.writeBeads(other(side), cs, null);
+                this.writeBeads(otherSide(side), cs, null);
     }
 
     destroy(): void {
@@ -506,7 +426,7 @@ export class SentAlignSession {
         const hotSide = hotSp
             ? st.body.contains(hotSp)
                 ? side
-                : other(side)
+                : otherSide(side)
             : null;
         const hoverHit =
             (hotSp != null && el.contains(hotSp)) ||
@@ -539,7 +459,7 @@ export class SentAlignSession {
             return;
         }
         for (const [s, q] of this.pdfHoverCur)
-            if (q != null && other(s) === side)
+            if (q != null && otherSide(s) === side)
                 this.armPdfPeer(s, q, this.pdfHoverPos.get(s) ?? null);
     }
 
@@ -659,7 +579,7 @@ export class SentAlignSession {
         this.hotEls = [...block.querySelectorAll(attrSel("data-sid", sid))];
         for (const el of this.hotEls) el.classList.add("sa-hot");
         if (bead) {
-            const os = this.sides.get(other(side));
+            const os = this.sides.get(otherSide(side));
             if (os) {
                 this.peerEls = [
                     ...os.body.querySelectorAll(attrSel("data-bead", bead)),
@@ -668,13 +588,13 @@ export class SentAlignSession {
             }
         }
         if (
-            this.pdfTargets.has(other(side)) &&
+            this.pdfTargets.has(otherSide(side)) &&
             this.deps.seqOfChunk &&
             this.deps.pdfHover
         ) {
             const ck = block.getAttribute("data-chunk");
             const seq = ck ? this.deps.seqOfChunk(ck) : null;
-            const dst = other(side);
+            const dst = otherSide(side);
             this.deps.pdfHover(
                 dst,
                 seq,
@@ -703,7 +623,7 @@ export class SentAlignSession {
                 rel?.closest?.("span.ens[data-sid], span.zhs[data-sid]") ??
                 null;
             const key = to
-                ? `${st.body.contains(to) ? side : other(side)}|${to.getAttribute("data-sid")}|${to.getAttribute("data-bead") ?? ""}`
+                ? `${st.body.contains(to) ? side : otherSide(side)}|${to.getAttribute("data-sid")}|${to.getAttribute("data-bead") ?? ""}`
                 : "";
             if (key === this.lastKey) return;
             this.clearHot();
@@ -720,7 +640,7 @@ export class SentAlignSession {
                 (e as PointerEvent).clientX,
                 (e as PointerEvent).clientY,
             );
-            const dst = other(side);
+            const dst = otherSide(side);
             this.deps.navBegin?.();
             if (this.sides.get(dst)?.body) {
                 const bead = sp.getAttribute("data-bead");
@@ -845,74 +765,15 @@ export class SentAlignSession {
             .catch(() => {});
     }
 
-    /**
-     * P0 #5 修复：hjfy-pdflatex 单段会吐多枚同 MCID 的 /TLXC BDC 片段（每 BT..ET 一段），
-     * 可能同页多片或跨连续页续段。按页聚合全部片段并切分为连续页段 run：
-     *   - anchorPage 命中某连续页段 → 返回该连续页段内全部叶（绝不在首 span.markedContent 提前 break）；
-     *   - 否则取字符总数最多的连续页段（自然剔除远距 TOC 短重放）。
-     */
-    private seqLeafGroup(side: SaSide, seq: number): HTMLElement[] | null {
-        const all = this.deps.pdfSeqLeaves?.(side, seq);
-        if (!all?.length) return null;
-        const anchorPage = this.deps.seqPos?.(seq, side)?.page ?? null;
-
-        const byPage = new Map<number, HTMLElement[]>();
-        const unpaged: HTMLElement[] = [];
-        for (const el of all) {
-            const pAttr = el
-                .closest("[data-page-number]")
-                ?.getAttribute("data-page-number");
-            const page = pAttr != null ? Number(pAttr) : NaN;
-            if (Number.isFinite(page) && page >= 1) {
-                let arr = byPage.get(page);
-                if (!arr) {
-                    arr = [];
-                    byPage.set(page, arr);
-                }
-                arr.push(el);
-            } else {
-                unpaged.push(el);
-            }
-        }
-        if (!byPage.size) return unpaged.length ? unpaged : null;
-
-        // 按升序页号切分为连续页段 runs（[p, p+1, ...]）
-        const pages = [...byPage.keys()].sort((a, b) => a - b);
-        const runs: { pages: number[]; leaves: HTMLElement[]; len: number }[] =
-            [];
-        for (const p of pages) {
-            const pLeaves = byPage.get(p)!;
-            const pLen = pLeaves.reduce(
-                (a, el) => a + (el.textContent ?? "").length,
-                0,
-            );
-            const last = runs[runs.length - 1];
-            if (last && p === last.pages[last.pages.length - 1]! + 1) {
-                last.pages.push(p);
-                last.leaves.push(...pLeaves);
-                last.len += pLen;
-            } else {
-                runs.push({ pages: [p], leaves: [...pLeaves], len: pLen });
-            }
-        }
-
-        if (anchorPage != null) {
-            const hit = runs.find((r) => r.pages.includes(anchorPage));
-            if (hit) return hit.leaves;
-        }
-        let best = runs[0]!;
-        for (let i = 1; i < runs.length; i++) {
-            if (runs[i]!.len > best.len) best = runs[i]!;
-        }
-        return best.leaves;
-    }
-
-    /** Per-chunk 分句缓存（首末叶 + 长度校验，60ms 悬停零重复 splitZh/splitEn） */
+    /** Per-chunk 分句缓存，避免高频悬停重复切句。 */
     private cachedPdfSents(
         side: SaSide,
         seq: number,
     ): PdfSentCacheEntry | null {
-        const leaves = this.seqLeafGroup(side, seq);
+        const all = this.deps.pdfSeqLeaves?.(side, seq);
+        if (!all?.length) return null;
+        const anchorPage = this.deps.seqPos?.(seq, side)?.page ?? null;
+        const leaves = groupSeqLeaves(all, anchorPage);
         if (!leaves?.length) return null;
         const key = `${side}:${seq}`;
         const hit = this.pdfSentCache.get(key);
@@ -924,24 +785,8 @@ export class SentAlignSession {
         ) {
             return hit;
         }
-        const offs: number[] = [];
-        let concat = "";
-        for (const el of leaves) {
-            offs.push(concat.length);
-            concat += el.textContent ?? "";
-        }
-        if (!concat.length) return null;
-        const sents = (side === "zh" ? splitZh : splitEn)(concat);
-        if (!sents.length) return null;
-        const entry: PdfSentCacheEntry = {
-            first: leaves[0]!,
-            last: leaves[leaves.length - 1]!,
-            len: leaves.length,
-            leaves,
-            offs,
-            concat,
-            sents,
-        };
+        const entry = buildPdfSentEntry(side, leaves);
+        if (!entry) return null;
         if (this.pdfSentCache.size > 256) this.pdfSentCache.clear();
         this.pdfSentCache.set(key, entry);
         return entry;
@@ -954,15 +799,8 @@ export class SentAlignSession {
     ): { pos: Pos; els: HTMLElement[] } | null {
         const c = this.cachedPdfSents(dst, seq);
         if (!c) return null;
-        const target = clamp(u, 0, 1) * c.concat.length;
-        const [s0, s1] =
-            c.sents.find(([, e]) => e > target) ?? c.sents[c.sents.length - 1]!;
-        const els = c.leaves.filter(
-            (el, i) =>
-                c.offs[i]! < s1 &&
-                s0 < c.offs[i]! + (el.textContent ?? "").length,
-        );
-        if (!els.length) return null;
+        const els = selectPdfSentAt(c, u);
+        if (!els?.length) return null;
         const pg = els[0]!.closest("[data-page-number]");
         const page = Number(pg?.getAttribute("data-page-number"));
         const pr = pg?.getBoundingClientRect();
@@ -984,19 +822,7 @@ export class SentAlignSession {
         const c = this.cachedPdfSents(side, seq);
         if (!c) return null;
         const hitIdx = c.leaves.findIndex((l) => l === t || l.contains(t));
-        if (hitIdx < 0) return null;
-        const lo = c.offs[hitIdx]!;
-        const hi = lo + (c.leaves[hitIdx]!.textContent ?? "").length;
-        const sent =
-            c.sents.find(([s0, s1]) => s0 <= lo && hi <= s1) ??
-            c.sents.find(([s0, s1]) => lo < s1 && s0 < hi);
-        if (!sent) return null;
-        const els = c.leaves.filter(
-            (el, i) =>
-                c.offs[i]! < sent[1] &&
-                sent[0] < c.offs[i]! + (el.textContent ?? "").length,
-        );
-        return els.length ? els : null;
+        return selectPdfSentUnder(c, hitIdx);
     }
 
     private jumpToBead(
@@ -1026,7 +852,7 @@ export class SentAlignSession {
         srcPosAt?: () => Pos | null,
         from?: { x: number; y: number } | null,
     ): boolean {
-        const dst = other(src);
+        const dst = otherSide(src);
         const fb = this.fracInBlock(src, seq, srcPosAt);
         const u = fb?.u ?? null;
         const st = this.sides.get(dst);
@@ -1085,63 +911,21 @@ export class SentAlignSession {
         return true;
     }
 
-    private lookupLand(
-        side: SaSide,
-        seq: number,
-    ): {
-        lands: readonly { seq: number; pos: Pos }[];
-        idx: number;
-        hasCol(page: number): boolean;
-    } | null {
-        const si = this.deps.seqIndex?.(side);
-        if (si) {
-            const idx = si.idxBySeq.get(seq);
-            if (idx === undefined) return null;
-            return {
-                lands: si.lands,
-                idx,
-                hasCol: (page) => si.colsByPage.has(page),
-            };
-        }
-        const lands = this.deps.seqLands?.(side);
-        if (!lands?.length) return null;
-        const idx = lands.findIndex((l) => l.seq === seq);
-        if (idx < 0) return null;
-        return {
-            lands,
-            idx,
-            hasCol: (page) => pageHasCol(lands, page),
-        };
-    }
-
     private fracInBlock(
         src: SaSide,
         seq: number,
         srcPosAt?: () => Pos | null,
     ): { u: number; span: number } | null {
         if (!srcPosAt) return null;
-        const hit = this.lookupLand(src, seq);
-        if (!hit || hit.idx + 1 >= hit.lands.length) return null;
+        const hit = lookupSeqLand(
+            seq,
+            this.deps.seqIndex?.(src),
+            this.deps.seqLands?.(src),
+        );
+        if (!hit) return null;
         const p0 = srcPosAt();
         if (!p0) return null;
-        const sp = hit.lands[hit.idx]!.pos;
-        const onRow =
-            p0.x != null &&
-            sp.x != null &&
-            sp.x1 != null &&
-            p0.fraction - sp.fraction >= -ROW_UP &&
-            p0.fraction - sp.fraction <= ROW_DOWN &&
-            p0.x >= sp.x - ROW_EPSX &&
-            p0.x <= sp.x1 + ROW_EPSX;
-        const p = onRow
-            ? { ...p0, x: sp.x }
-            : colOf(p0) === 1 && !hit.hasCol(p0.page)
-              ? { ...p0, x: 0 }
-              : p0;
-        const a = roLin(sp);
-        const d = roLin(hit.lands[hit.idx + 1]!.pos) - a;
-        if (d === 0) return null;
-        return { u: clamp((roLin(p) - a) / d, 0, 1), span: d };
+        return computeFracInBlock(hit, p0);
     }
 
     private interpDst(
@@ -1151,40 +935,15 @@ export class SentAlignSession {
         srcSpan: number | null = null,
     ): Pos | null {
         if (u == null) return null;
-        const hit = this.lookupLand(dst, seq);
-        if (!hit || hit.idx + 1 >= hit.lands.length) return null;
-        const pa = hit.lands[hit.idx]!.pos;
-        const pb = hit.lands[hit.idx + 1]!.pos;
-        let dDst = roLin(pb) - roLin(pa);
-        if (srcSpan != null && srcSpan > 0) {
-            const lenSrc = this.deps.chunkLen?.(seq, other(dst)) ?? 0;
-            const lenDst = this.deps.chunkLen?.(seq, dst) ?? 0;
-            if (lenSrc > 0 && lenDst > 0) {
-                const r = (lenDst / lenSrc) * (dst === "zh" ? 2.0 : 0.5);
-                const estDst = srcSpan * r;
-                const estSrc = r > 0 ? dDst / r : dDst;
-                u = clamp(
-                    (u * srcSpan) / Math.max(1e-9, Math.min(srcSpan, estSrc)),
-                    0,
-                    1,
-                );
-                dDst = Math.min(dDst, estDst);
-            }
-        }
-        const y = roLin(pa) + u * dDst;
-        const page = Math.floor(y);
-        const s = y - page;
-        const col = s >= 0.5 ? 1 : 0;
-        const out: Pos = {
-            page,
-            fraction: clamp((s - col * 0.5) * 2, 0, 0.999),
-        };
-        const x =
-            pa.x != null && pb.x != null
-                ? pa.x + u * (pb.x - pa.x)
-                : (pa.x ?? pb.x);
-        if (x != null) out.x = clamp(x, 0, 1);
-        return out;
+        const hit = lookupSeqLand(
+            seq,
+            this.deps.seqIndex?.(dst),
+            this.deps.seqLands?.(dst),
+        );
+        if (!hit) return null;
+        const lenSrc = this.deps.chunkLen?.(seq, otherSide(dst)) ?? 0;
+        const lenDst = this.deps.chunkLen?.(seq, dst) ?? 0;
+        return computeInterpDst(hit, dst, u, srcSpan, lenSrc, lenDst);
     }
 
     private jumpSidToPdf(
@@ -1192,7 +951,7 @@ export class SentAlignSession {
         sp: Element,
         from?: { x: number; y: number } | null,
     ): void {
-        const dst = other(src);
+        const dst = otherSide(src);
         if (!this.pdfTargets.has(dst) && !this.deps.pdfJump) return;
         const key = sp.closest("[data-chunk]")?.getAttribute("data-chunk");
         const seq = key != null ? (this.deps.seqOfChunk?.(key) ?? null) : null;
@@ -1230,7 +989,7 @@ export class SentAlignSession {
         pos: Pos,
         from?: { x: number; y: number } | null,
     ): void {
-        const dst = other(src);
+        const dst = otherSide(src);
         if (!this.pdfTargets.has(dst) && !this.deps.pdfJump) return;
         if (!this.deps.mapPos || !this.deps.pdfDest || !this.deps.pdfJump)
             return;
@@ -1240,7 +999,7 @@ export class SentAlignSession {
 
     jumpToPeer(bead: string, src: SaSide): void {
         this.deps.navBegin?.();
-        this.jumpToBead(other(src), bead, src);
+        this.jumpToBead(otherSide(src), bead, src);
     }
 
     private sidPos(side: SaSide, sp: Element): Pos | null {

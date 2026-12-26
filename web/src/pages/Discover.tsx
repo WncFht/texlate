@@ -8,7 +8,7 @@
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, type DiscoverHit, type DiscoverPaper } from "../api/client";
-import { createDebouncedAxSearch } from "../axsearch";
+import { createDebouncedAxSearch } from "../arxivSearch";
 import {
     cardId,
     dedup,

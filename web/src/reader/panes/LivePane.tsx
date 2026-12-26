@@ -1,20 +1,7 @@
-// LivePane —— 翻译进行中的「边译边读」面板：chunkPoll 共享轮询累积段落到
-// 本地 map，已译段走 HtmlPane 同一条 marked → DOMPurify → KaTeX 管线全渲染；
-// 未译段（status!=ok 或 zh 空）显原文 + 「未翻译」徽标。每段头带 #seq/kind
-// 元信息（原 ChunkPreview 的段定位价值并入此处）。
-//
-// 增量 DOM 补丁：seq → <section> 映射 + 有序插入，每拍只重绘变化段，
-// 滚动位置与已渲染公式不动。折叠容器恒挂载（display 自门控），
-// 首段到达即自动可用。acc/els/order 累积全部已下发 seq——delta 轮询
-// 每拍限 CHUNK_WINDOW（= 服务端 CHUNKS_PAGE_MAX 500）拉取但跨拍全量
-// 送达，渲染 DOM 并无 500 窗上限；注意整页兜底路径
-// （api.taskChunks 首页拉取）只覆盖 seq<500，>500 段任务在降级态截尾。
-//
-// 折叠免绘制：details 合上期间 onPage 只把脏 seq 记进 pendingSeqs，
-// marked+KaTeX 不做；重新展开时按 acc 最新快照 backfill 补渲。
-//
-// frozen（compiling 段，chunks 已冻结）：补最后一拍抓齐末批写入后退订——
-// 不挂着空轮询。
+/**
+ * 翻译中实时阅读面板（LivePane）：通过 chunkPoll 增量轮询接收段落，
+ * 复用 marked → DOMPurify → KaTeX 管线按需补丁渲染，折叠期间仅记录脏段落不重绘。
+ */
 
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import type { TaskChunksPage } from "../../api/client";

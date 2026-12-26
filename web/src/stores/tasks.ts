@@ -27,7 +27,7 @@ import {
 } from "./liveFrames";
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
-import { canonArxivKey } from "../arxidcanon";
+import { canonArxivKey } from "../arxivId";
 import { fmt, t } from "../i18n";
 
 // 门面再导出：live 面类型与传输调参常量是 store 公开面的一部分——
@@ -418,10 +418,9 @@ export const taskStore = {
         try {
             const list = await api.tasks();
             const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
-            // 列表行是请求发起时刻的旧读——在飞 SSE 事件已推进的行会被
-            // reconcile 回退；行 last_seq 落后于已消费 seq（SSE 水位线∪
-            // 行内 last_seq）→ store 现行行顶替。offset 翻页在并发插入
-            // 下可能重复见行——task_id 去重兜底
+            // 列表行是请求发起时刻的旧快照，进行中的 SSE 事件可能已推进状态：
+            // 若行 last_seq 落后于已消费水位线，则保留 store 中更新的行。
+            // offset 翻页在并发插入下可能重复返回，按 task_id 去重。
             const seen = new Set<string>();
             const merged: TaskSnapshot[] = [];
             for (const t of list) {

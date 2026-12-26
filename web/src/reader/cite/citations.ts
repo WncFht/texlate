@@ -11,7 +11,7 @@
 // 以 citeMeta 回调注入卡片。
 
 import type { DualJson, RefMeta } from "../../api/client";
-import { canonArxivKey } from "../../arxidcanon";
+import { canonArxivKey } from "../../arxivId";
 import { PH_TOKEN_RX, phText, RESIDUE_RULES } from "../logic/markdown";
 
 export type { RefMeta };
@@ -63,9 +63,7 @@ export function extractRefIds(text: string): {
         const id = m1[1];
         if (id.includes("/") || validNewArxivId(id.slice(0, 4))) arxivId = id;
     }
-    // 裸 DOI 臂（cite-translate §数据底盘：36.3%→43.3%）：\doi{}/\mn@doi{}/
-    // doi={} 等不带 doi.org/doi: 前缀的形——5,325 条（7.1%）此前全漏。
-    // 与带前缀臂同一捕获面：\b10\. 起、\S+ 收，条界残尾在出口统一剥。
+    // 匹配裸 DOI（不带 doi.org/ 或 doi: 前缀的形式），与带前缀分支保持一致并在尾部剥离标点
     const m2 =
         /(?:doi\.org\/|doi[:\s]+)(10\.\d{4,9}\/\S+)/i.exec(text) ??
         /\b(10\.\d{4,9}\/\S+)/.exec(text);
@@ -74,10 +72,8 @@ export function extractRefIds(text: string): {
 }
 
 /**
- * arXiv/DOI id 匹配键（cite-translate 双侧 canon——条目侧与 task 行
- * arxiv_id 两侧都过本函数才比）：canonArxivKey（arxidcanon.ts 单源）的
- * 本域惯名别名。校验非职责——坏输入只是匹配不上（strict canon 是
- * parseArxivId/服务端 normalize_arxiv_id 的事）。
+ * arXiv/DOI 匹配键归一化（条目标识与任务行 arxiv_id 两侧均经此归一化后比较），
+ * 直接复用 arxivId.ts 的 canonArxivKey。
  */
 export const canonRefId = canonArxivKey;
 

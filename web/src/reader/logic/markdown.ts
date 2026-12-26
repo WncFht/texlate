@@ -423,9 +423,7 @@ export function unmaskLatex(
                     a.textContent = rep;
                     frag.appendChild(a);
                 } else if (m[1] === "BIB") {
-                    // bib 目标载体：html 臂 find-usages 的条目宿主锚
-                    // （\bibitem[opt]{key}——bibAt/usageEntryFromCiteMap
-                    // 的 data-bib-key 索引键与 usages.ts BIBITEM_KEY_RX 同口径）
+                    // bib 目标载体：HTML 模式下 Find Usages 的条目宿主锚点
                     const sp = document.createElement("span");
                     sp.className = "bib-anchor";
                     const km = /\\bibitem\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/.exec(

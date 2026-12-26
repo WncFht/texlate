@@ -44,7 +44,7 @@ import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { HtmlPaneHandle } from "../panes/HtmlPane";
 import type { DomPaneHandle } from "../panes/DomPane";
 import type { DownloadItem, Mode } from "../chrome/Toolbar";
-import type { HitCtx } from "../cmd/hitctx";
+import type { HitCtx } from "../cmd/hitContext";
 import {
     createHtmlFallback,
     createSharePack,

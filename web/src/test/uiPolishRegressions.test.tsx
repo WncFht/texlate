@@ -14,7 +14,7 @@ import { render } from "solid-js/web";
 
 import { Blender } from "../reader/pdf/blender";
 import { attachInspect, type InspectHandle } from "../reader/cmd/inspect";
-import { PopoverCard, type RectLike } from "../reader/cards/popover";
+import { PopoverCard, type RectLike } from "../reader/cards/PopoverCard";
 import Dialog from "../components/Dialog";
 import ChannelDrawer from "../channels/ChannelDrawer";
 import { blankDraft } from "../channels/model";

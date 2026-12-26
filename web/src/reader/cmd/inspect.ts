@@ -1,7 +1,6 @@
-// cmd/inspect —— ⌘/Ctrl-Inspect 修饰键检视层（Strict DAG 命令层）。
-// 按住 accel 时高亮跨栏锚/用法目标，Alt+Click 镜像跳对栏，Click 弹用法/引用卡。
-// P0/P1 修复：setArmed(false) 立即清 moveTimer + pend，回调再守卫 armed，
-// 消除 Cmd/Ctrl 释放后 60ms 内挂起回调把 insp-hot / pointer 光标钉死的缺陷。
+/**
+ * ⌘/Ctrl 检视层：按住修饰键时高亮跨栏锚点与引用目标，支持 Alt+Click 跳转对栏与点击打开卡片。
+ */
 
 import { other, type DocId } from "../logic/alignment";
 

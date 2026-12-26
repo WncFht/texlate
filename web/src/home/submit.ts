@@ -22,7 +22,7 @@ export function createHomeSubmit(deps: {
     setAuthErr(v: string | null): void;
     /** id 解析失败——aria-invalid 只标格式错，服务端错误不占位 */
     markIdBad(): void;
-    /** 卸载闸——在飞请求落地不得再动状态/劫持路由 */
+    /** 卸载守卫：进行中的请求落地后不得再更新状态或跳转路由 */
     alive(): boolean;
     options: HomeOptions;
     /** 202 落地（reader_url 缺席回任务详情面） */
