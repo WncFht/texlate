@@ -29,6 +29,7 @@ from texlate.latex.reconstruct import (
 )
 from texlate.pipeline.config import (
     SENTINELS,
+    BuildArtifacts,
     PipelineCallbacks,
     chunk_db_id,
     dual_chunk_row,
@@ -347,10 +348,77 @@ def build_md_zip(
     return md_path
 
 
+async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入参
+    *,
+    rev: int,
+    engine: str,
+    build_dir: Path,
+    zh_dir: Path,
+    en_pdf: Path | None,
+    zh_pdf: Path | None,
+    chunk_rows: Sequence[Mapping[str, Any]],
+    scans: Mapping[str, ScanResult],
+    callbacks: PipelineCallbacks,
+    comp_res: CompRes | None = None,
+    fix_overlay_dir: Path | None = None,
+) -> BuildArtifacts:
+    """统一打包单修订版产物（``zh-src.zip`` / ``compile.log`` / ``dual.json`` / ``seqpos.json`` / ``md.zip``）。"""
+    zh_zip = await asyncio.to_thread(
+        zip_zh_sources,
+        zh_dir,
+        build_dir / "zh-src.zip",
+        should_cancel=callbacks.should_cancel,
+    )
+    compile_log: Path | None = None
+    if comp_res is not None:
+        compile_log = build_dir / "compile.log"
+        compile_log.write_text(log_text_of(comp_res), encoding="utf-8", newline="")
+
+    dual_path, seqpos_path = await asyncio.to_thread(
+        build_dual_and_seqpos,
+        build_dir,
+        en_pdf=en_pdf,
+        zh_pdf=zh_pdf,
+        chunk_rows=chunk_rows,
+        scans=scans,
+        zh_dir=zh_dir,
+        callbacks=callbacks,
+    )
+    md_zip: Path | None = None
+    if zh_pdf is None:
+        md_zip = await asyncio.to_thread(build_md_zip, build_dir, chunk_rows)
+
+    files_map: dict[str, Path] = {"zh_src_zip": zh_zip, "dual_json": dual_path}
+    if en_pdf is not None:
+        files_map["en_pdf"] = en_pdf
+    if zh_pdf is not None:
+        files_map["zh_pdf"] = zh_pdf
+    if compile_log is not None:
+        files_map["compile_log"] = compile_log
+    if md_zip is not None:
+        files_map["md_zip"] = md_zip
+
+    return BuildArtifacts(
+        rev=rev,
+        engine=engine,
+        build_dir=build_dir,
+        en_pdf=en_pdf,
+        zh_pdf=zh_pdf,
+        zh_src_zip=zh_zip,
+        dual_json=dual_path,
+        seqpos_json=seqpos_path,
+        compile_log=compile_log,
+        md_zip=md_zip,
+        fix_overlay_dir=fix_overlay_dir,
+        files=files_map,
+    )
+
+
 __all__ = [
     "build_dual_and_seqpos",
     "build_md_zip",
     "compile_en_pdf",
+    "package_build_artifacts",
     "ph_frag_map_for_scans",
     "splice_zh_tree",
     "zip_zh_sources",

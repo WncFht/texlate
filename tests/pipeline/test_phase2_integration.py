@@ -112,7 +112,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         store.open()
         try:
             ver = store.conn.execute("PRAGMA user_version").fetchone()[0]
-            assert ver == 2  # noqa: PLR2004 -- schema 版本 2
+            assert ver == 3  # noqa: PLR2004 -- schema 版本 3（含 idx_cache_last_hit）
             cols = {r[1] for r in store.conn.execute("PRAGMA table_info(task_usage)")}
             assert {
                 "cache_write_tokens",
@@ -136,7 +136,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         # 二次打开幂等无异常
         store2 = Store(db_path)
         store2.open()
-        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 2  # noqa: PLR2004
+        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 3  # noqa: PLR2004
         store2.close()
 
     def test_preexisting_db_missing_is_mock_and_all_five_usage_cols_upgrades_cleanly(

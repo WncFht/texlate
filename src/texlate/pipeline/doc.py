@@ -51,6 +51,11 @@ class _CancellableTranslator:
     def auto_glossary_fn(self) -> object:
         return getattr(self._inner, "auto_glossary_fn", None)
 
+    @property
+    def reasoning_effort(self) -> str:
+        """透传底层翻译器的 ``reasoning_effort`` 属性。"""
+        return str(getattr(self._inner, "reasoning_effort", "") or "")
+
     async def aclose(self) -> None:
         fn = getattr(self._inner, "aclose", None)
         if fn is not None:
