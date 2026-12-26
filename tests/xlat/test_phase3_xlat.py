@@ -185,6 +185,10 @@ class TestResidPhase3:
         got = [text[s:e] for s, e in regions]
         assert got == ["$x+y$", "$$z^2$$", r"\(u+v\)", r"\[w\]"]
 
+    def test_sweep_opts_default_max_tokens_is_8192(self) -> None:
+        assert resid.SweepOpts().max_tokens == 8192  # noqa: PLR2004
+        assert resid.DEFAULT_OPTS.max_tokens == cl.REASONING_MIN_MAX_TOKENS
+
 
 # ---------------------------------------------------------------- P0 #10: PaperPromptPrefix serialization
 
@@ -558,3 +562,122 @@ class TestPhase3SpeedAndCleanups:
         ):
             assert not hasattr(mod, name), f"dead symbol still exists: {name}"
         assert "overheads" not in xb.pack_batches.__code__.co_varnames
+
+
+# ---------------------------------------------------------------- BudgetGuard 预二分补额与 max_tokens 下限抬升
+
+
+class TestBudgetPreBisectAndMaxTokensFloor:
+    def test_budget_guard_credit_pre_bisect_and_strict_override(self) -> None:
+        # 显式传入 total_chunks 时：base = 3*10+12 = 42，hard_cap = 2*100+24 = 224
+        bg = rp.BudgetGuard.for_work_items(10, total_chunks=100)
+        assert bg.max_calls == 42  # noqa: PLR2004
+        assert bg.hard_cap == 224  # noqa: PLR2004
+        bg.credit_pre_bisect(1)
+        assert bg.max_calls == 43  # noqa: PLR2004
+        bg.credit_pre_bisect(0)
+        bg.credit_pre_bisect(-5)
+        assert bg.max_calls == 43  # noqa: PLR2004
+        bg.credit_pre_bisect(1000)
+        assert bg.max_calls == 224  # noqa: PLR2004
+
+        # 未传 total_chunks 时：hard_cap = 4 * base
+        bg_no_chunks = rp.BudgetGuard.for_work_items(10)
+        assert bg_no_chunks.max_calls == 42  # noqa: PLR2004
+        assert bg_no_chunks.hard_cap == 168  # noqa: PLR2004
+
+        # 直接构造未传 hard_cap 时：默认 6 * max_calls
+        bg_direct = rp.BudgetGuard(10)
+        assert bg_direct.hard_cap == 60  # noqa: PLR2004
+
+        # 显式 override 严格锁定，绝不允许预二分扩容
+        bg_override = rp.BudgetGuard.for_work_items(10, override=20, total_chunks=100)
+        assert bg_override.max_calls == 20  # noqa: PLR2004
+        assert bg_override.hard_cap == 20  # noqa: PLR2004
+        bg_override.credit_pre_bisect(50)
+        assert bg_override.max_calls == 20  # noqa: PLR2004
+
+    def test_pre_bisect_credit_and_max_tokens_floor_survive_truncations(self) -> None:
+        """20 个 12k 批在前 2 次截断缩批后全量本地预二分至 4×3k，全部健康块成功且 max_tokens 抬至 8192。"""
+        seen_max_tokens: list[int] = []
+        trunc_calls = 0
+
+        class _TruncOver4000(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                nonlocal trunc_calls
+                seen_max_tokens.append(max_tokens)
+                body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
+                    "\n" + prompts.UNTRUSTED_CLOSE, 1
+                )[0]
+                if len(body) > 4000:  # noqa: PLR2004
+                    trunc_calls += 1
+                    msg = "batch truncated"
+                    raise cl.LengthTruncatedError(msg)
+                return await super().translate(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                )
+
+        # 20 批 × 4 块 × ~3000 字 = 80 块；初始 base = max(24, 3*20+12) = 72
+        chunks = [
+            ChunkIn(f"p{i}", f"Chunk {i} " + ("word " * 598), "para") for i in range(80)
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=1,
+            batch_max_chars=12500,
+            batch_min_chars=2500,
+            batch_max_items=4,
+            max_tokens=4096,
+        )
+        pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
+        res = asyncio.run(pipe.run(chunks))
+
+        assert all(r.status == "ok" for r in res)
+        assert not any("budget_guard_exceeded" in r.skip_reason for r in res)
+        assert trunc_calls == 2  # noqa: PLR2004
+        # 实耗调用数超过初始 72（证明预二分补额生效），且未突破 hard_cap
+        assert pipe.budget.calls_used > 72  # noqa: PLR2004
+        assert pipe.budget.max_calls <= pipe.budget.hard_cap
+        # 首次调用用 cfg.max_tokens=4096，截断后全部后续调用抬升至 REASONING_MIN_MAX_TOKENS
+        assert seen_max_tokens[0] == 4096  # noqa: PLR2004
+        assert all(mt == cl.REASONING_MIN_MAX_TOKENS for mt in seen_max_tokens[1:])
+        assert pipe._effective_max_tokens == cl.REASONING_MIN_MAX_TOKENS  # noqa: SLF001
+        assert cfg.max_tokens == 4096  # noqa: PLR2004 -- 不篡改原始 PipelineConfig
+
+    def test_error_triggered_bisects_do_not_credit_budget_guard(self) -> None:
+        """非预二分的错误二分绝不调用 credit_pre_bisect，重试风暴仍被初始 BudgetGuard 严锁。"""
+        calls = 0
+
+        class _AlwaysMalformedTr(pl.MockTranslator):
+            async def translate(self, **_kw: object) -> str:
+                nonlocal calls
+                calls += 1
+                msg = "malformed response"
+                raise cl.MalformedResponseError(msg)
+
+        chunks = [ChunkIn(f"m{i}", f"Healthy text {i}.", "para") for i in range(4)]
+        cfg = pl.PipelineConfig(
+            concurrency=1,
+            batch_max_chars=12000,
+            batch_min_chars=100,
+            batch_max_items=4,
+        )
+        pipe = pl.XlatPipeline(_AlwaysMalformedTr(), config=cfg)
+        res = asyncio.run(pipe.run(chunks))
+        assert all(r.status != "ok" for r in res)
+        # 1 个初始批 → base = max(24, 3*1+12) = 24；全程无预二分，max_calls 绝不扩张
+        assert pipe.budget.max_calls == 24  # noqa: PLR2004
+        assert calls <= 24  # noqa: PLR2004

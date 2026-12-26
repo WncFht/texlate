@@ -135,23 +135,46 @@ def _assemble_slots(seq: list[tuple[str, str]], translated: dict[str, str]) -> s
 class BudgetGuard:
     """任务级自适应 LLM 调用预算闸：``max(24, 3 * n_initial_work_items + 12)``。
 
-    触发上限后不再发出新的重试/修复请求，剩余失败块直接降级 ``fallback_orig``
-    并附明确告警，杜绝重试风暴烧穿预算。
+    支持在**未发 LLM 请求前的本地预二分**通过 ``credit_pre_bisect`` 动态补额，
+    上限受 ``hard_cap`` 硬顶钳制（显式 ``override`` 时 ``hard_cap == max_calls`` 严禁扩容）；
+    错误驱动的二分/重试不予补额。触发上限后不再发出新的重试/修复请求，剩余失败块直接
+    降级 ``fallback_orig`` 并附明确告警，杜绝重试风暴烧穿预算。
     """
 
-    def __init__(self, max_calls: int) -> None:
-        """初始化预算上限（至少允许 1 次调用）。"""
+    def __init__(self, max_calls: int, *, hard_cap: int | None = None) -> None:
+        """初始化预算上限（至少允许 1 次调用；``hard_cap`` 为预二分动态扩容硬顶）。"""
         self.max_calls = max(1, max_calls)
+        self.hard_cap = (
+            max(self.max_calls, hard_cap)
+            if hard_cap is not None
+            else max(self.max_calls, 6 * self.max_calls)
+        )
         self.calls_used = 0
 
     @classmethod
     def for_work_items(
-        cls, n_initial_work_items: int, *, override: int | None = None
+        cls,
+        n_initial_work_items: int,
+        *,
+        override: int | None = None,
+        total_chunks: int | None = None,
     ) -> BudgetGuard:
         """按初始工作单元数量构造自适应预算闸（支持 ``PipelineConfig.max_calls`` 覆写）。"""
         if override is not None:
-            return cls(max(1, override))
-        return cls(max(24, 3 * max(0, n_initial_work_items) + 12))
+            cap = max(1, override)
+            return cls(cap, hard_cap=cap)
+        base = max(24, 3 * max(1, n_initial_work_items) + 12)
+        hard_cap = (
+            max(base, 2 * max(0, total_chunks) + 24)
+            if total_chunks is not None
+            else max(base, 4 * base)
+        )
+        return cls(base, hard_cap=hard_cap)
+
+    def credit_pre_bisect(self, delta: int = 1) -> None:
+        """为本地预二分（未发 LLM 请求前的拆批）补回配额，严守 ``hard_cap`` 硬顶。"""
+        if delta > 0 and self.max_calls < self.hard_cap:
+            self.max_calls = min(self.hard_cap, self.max_calls + delta)
 
     @property
     def remaining(self) -> int:

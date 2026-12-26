@@ -70,6 +70,7 @@ from texlate.xlat.batch import (
     parse_batch_response,
 )
 from texlate.xlat.client import (
+    REASONING_MIN_MAX_TOKENS,
     AuthError,
     BillingError,
     ChatError,
@@ -431,7 +432,7 @@ class SweepOpts:
 
     concurrency: int = 8
     temperature: float = 0.2
-    max_tokens: int = 2048
+    max_tokens: int = REASONING_MIN_MAX_TOKENS
     #: 单次请求超时秒——断流/挂起连接受 ``wait_for`` 强收归 kept_en
     span_timeout: float = 300.0
     batch_max_chars: int = RESID_BATCH_MAX_CHARS
