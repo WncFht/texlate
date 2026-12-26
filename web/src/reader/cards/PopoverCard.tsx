@@ -7,6 +7,7 @@
 //     滚动宽限 600ms / 触屏 tap / :focus-visible / Tab 送焦 / 定时器全清控制器。
 
 import { createEffect, onCleanup, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
 
 export type RectLike = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 
@@ -63,6 +64,8 @@ export interface PopoverCardProps {
     class: string;
     ariaLabel: string;
     width?: number;
+    /** 若提供，则在卡外 pointerdown 与外部滚动时自动关闭（用于右键/命令触发的弹层卡） */
+    onClose?(): void;
     onCardEnter?(): void;
     onCardLeave?(): void;
     ref?(el: HTMLDivElement): void;
@@ -106,25 +109,49 @@ export function PopoverCard(props: PopoverCardProps) {
         });
     });
 
+    createEffect(() => {
+        const close = props.onClose;
+        if (!close) return;
+        const onDown = (e: Event) => {
+            if (el && !el.contains(e.target as Node)) close();
+        };
+        const onScroll = (e: Event) => {
+            if (el && e.target instanceof Node && el.contains(e.target)) return;
+            close();
+        };
+        document.addEventListener("pointerdown", onDown);
+        document.addEventListener("scroll", onScroll, {
+            capture: true,
+            passive: true,
+        });
+        onCleanup(() => {
+            document.removeEventListener("pointerdown", onDown);
+            document.removeEventListener("scroll", onScroll, { capture: true });
+        });
+    });
+
+    // 通过 Portal 挂载到 body，逃离 .pane-body 的 isolation: isolate 层叠上下文
     return (
-        <div
-            ref={(n) => {
-                el = n;
-                props.ref?.(n);
-            }}
-            class={props.class}
-            role="dialog"
-            aria-label={props.ariaLabel}
-            style={{
-                left: `${init().left}px`,
-                top: `${init().top}px`,
-                width: `${init().width}px`,
-            }}
-            onPointerEnter={() => props.onCardEnter?.()}
-            onPointerLeave={() => props.onCardLeave?.()}
-        >
-            {props.children}
-        </div>
+        <Portal>
+            <div
+                ref={(n) => {
+                    el = n;
+                    props.ref?.(n);
+                }}
+                class={props.class}
+                role="dialog"
+                aria-label={props.ariaLabel}
+                style={{
+                    left: `${init().left}px`,
+                    top: `${init().top}px`,
+                    width: `${init().width}px`,
+                }}
+                onPointerEnter={() => props.onCardEnter?.()}
+                onPointerLeave={() => props.onCardLeave?.()}
+            >
+                {props.children}
+            </div>
+        </Portal>
     );
 }
 
@@ -359,9 +386,9 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
     const onKeyDown = (e: KeyboardEvent) => {
         if (e.key !== "Tab" || e.shiftKey) return;
         if (!spec.isOpen() || document.activeElement !== curTrigger) return;
-        const el = spec.hostEl.querySelector<HTMLElement>(
-            spec.focusableInCardSel,
-        );
+        const el =
+            spec.hostEl.querySelector<HTMLElement>(spec.focusableInCardSel) ??
+            document.querySelector<HTMLElement>(spec.focusableInCardSel);
         if (!el) return;
         e.preventDefault();
         el.focus();

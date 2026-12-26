@@ -40,6 +40,7 @@ export function createNavController(store: ReaderStore) {
     let pairSeq = 0;
     let saveTimer = 0;
     let driftRaf = 0;
+    let modeJumpRaf = 0;
     let pendingJump: { from: DocId; pos: Pos } | null = null;
     let guideReturn: { from: DocId; pos: Pos } | null = null;
 
@@ -247,12 +248,32 @@ export function createNavController(store: ReaderStore) {
         mirrorTo(other(side), dest, 2, pair);
     };
 
-    const fromTask = (() => {
-        const f = fromParamOf(window.location.hash);
+    const parseFromTask = (hash: string): string | null => {
+        const f = fromParamOf(hash);
         return f && f !== store.taskId() ? f : null;
-    })();
+    };
+    const parseDeepSeq = (hash: string): number | null => {
+        const m = /[?&]seq=(\d+)/.exec(hash);
+        return m ? Number(m[1]) : null;
+    };
+
+    const [fromTask, setFromTask] = createSignal<string | null>(
+        parseFromTask(window.location.hash),
+    );
+    const [deepSeq, setDeepSeq] = createSignal<number | null>(
+        parseDeepSeq(window.location.hash),
+    );
+
     const returnToSrc = () => {
-        if (fromTask) location.hash = `#/reader/${fromTask}`;
+        const f = fromTask();
+        if (!f) return;
+        const target = `#/reader/${f}`;
+        if (typeof window.history?.replaceState === "function") {
+            window.history.replaceState(null, "", target);
+            window.dispatchEvent(new Event("hashchange"));
+        } else {
+            location.hash = target;
+        }
     };
 
     const navBack = (side: DocId) => {
@@ -260,7 +281,7 @@ export function createNavController(store: ReaderStore) {
         if (!h) return;
         onNavBegin();
         const r = navStacks[side].back(capturePos(h));
-        if (!r && fromTask) {
+        if (!r && fromTask()) {
             returnToSrc();
             return;
         }
@@ -293,30 +314,30 @@ export function createNavController(store: ReaderStore) {
         persistPosition();
     };
 
-    const deepSeq = (() => {
-        const m = /[?&]seq=(\d+)/.exec(window.location.hash);
-        return m ? Number(m[1]) : null;
-    })();
-    const deepSeqTarget = (side: DocId = store.active()): Pos | null => {
-        if (deepSeq == null) return null;
+    const deepSeqTarget = (
+        side: DocId = store.active(),
+        seqOverride?: number | null,
+    ): Pos | null => {
+        const seq = seqOverride !== undefined ? seqOverride : deepSeq();
+        if (seq == null) return null;
         if (store.view() === "pdf") {
             const map = store.seqposMap();
             const direct = seqPos(
                 map,
-                deepSeq,
+                seq,
                 side === "translated" ? "zh" : "en",
             );
             if (direct) return direct;
             const otherSide = other(side);
             const peer = seqPos(
                 map,
-                deepSeq,
+                seq,
                 otherSide === "translated" ? "zh" : "en",
             );
             return peer ? store.mapper()(peer, otherSide) : null;
         }
         const chunks = store.dual()?.chunks ?? [];
-        const i = chunks.findIndex((c) => c.seq === deepSeq);
+        const i = chunks.findIndex((c) => c.seq === seq);
         return i >= 0 ? { page: i + 1, fraction: 0 } : null;
     };
 
@@ -407,8 +428,26 @@ export function createNavController(store: ReaderStore) {
     };
 
     // ---------- 模式切换保位置 ----------
+    const closeHiddenOverlays = (next: Mode) => {
+        for (const s of ["original", "translated"] as const) {
+            if (next === "split" || next === s) continue;
+            const h = store.handles()[s] as
+                | PaneHandle
+                | DomPaneHandle
+                | undefined;
+            for (const layer of ["cite", "find", "info"] as const) {
+                try {
+                    if (h?.escOpen?.(layer)) h.escClose?.(layer);
+                } catch {
+                    /* 拆解期跳过 */
+                }
+            }
+        }
+    };
+
     const planModeChange = (next: Mode) => {
         if (next === store.mode()) return;
+        closeHiddenOverlays(next);
         if (next === "guide") {
             if (!store.task()?.arxiv_id) return;
             const src =
@@ -439,7 +478,16 @@ export function createNavController(store: ReaderStore) {
             const dst = store.handles()[target];
             if (dst) {
                 const to = from === target ? pos : store.mapper()(pos, from);
-                requestAnimationFrame(() => dst.jump(to));
+                if (modeJumpRaf) window.cancelAnimationFrame(modeJumpRaf);
+                modeJumpRaf = requestAnimationFrame(() => {
+                    modeJumpRaf = 0;
+                    if (store.handles()[target] !== dst) return;
+                    try {
+                        dst.jump(to);
+                    } catch {
+                        /* 窗格已卸载，跳过迟到跳转 */
+                    }
+                });
             } else {
                 pendingJump = { from, pos };
             }
@@ -455,10 +503,36 @@ export function createNavController(store: ReaderStore) {
         const onVis = () => {
             if (!document.hidden) void taskStore.ensureFresh();
         };
+        const onHashChange = () => {
+            const h = window.location.hash;
+            const m = h.match(/^#\/reader\/([A-Za-z0-9_-]+)/);
+            if (!m || m[1] !== store.taskId()) return;
+            setFromTask(parseFromTask(h));
+            const nextSeq = parseDeepSeq(h);
+            const prevSeq = deepSeq();
+            setDeepSeq(nextSeq);
+            if (nextSeq != null && nextSeq !== prevSeq) {
+                onNavBegin();
+                for (const side of ["original", "translated"] as const) {
+                    if (!store.paneVisible(side)) continue;
+                    const ph = store.handles()[side];
+                    if (!ph) continue;
+                    const pos = deepSeqTarget(side, nextSeq);
+                    if (!pos) continue;
+                    try {
+                        ph.jump(pos);
+                    } catch {
+                        /* 窗格拆解期忽略 */
+                    }
+                }
+            }
+        };
         window.addEventListener("pagehide", onHide);
+        window.addEventListener("hashchange", onHashChange);
         document.addEventListener("visibilitychange", onVis);
         onCleanup(() => {
             window.removeEventListener("pagehide", onHide);
+            window.removeEventListener("hashchange", onHashChange);
             document.removeEventListener("visibilitychange", onVis);
         });
     });
@@ -466,6 +540,7 @@ export function createNavController(store: ReaderStore) {
     onCleanup(() => {
         engine?.dispose();
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
+        if (modeJumpRaf) window.cancelAnimationFrame(modeJumpRaf);
         for (const id of mirrorTimers.values()) window.clearTimeout(id);
         mirrorTimers.clear();
         pendingMirror.clear();

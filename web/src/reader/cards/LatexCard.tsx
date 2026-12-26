@@ -3,7 +3,6 @@
 // Esc 经单一 EscStack 塌层（零散 keydown Escape 监听已移除）。
 
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
 
 import { copyText, type MathTex } from "../cite/copyLatex";
 import { PopoverCard, type RectLike } from "./PopoverCard";
@@ -20,7 +19,6 @@ export interface LatexCardProps {
 }
 
 export default function LatexCard(props: LatexCardProps) {
-    let el: HTMLDivElement | undefined;
     // eslint-disable-next-line solid/reactivity -- 按开卡快照初始化
     const [src, setSrc] = createSignal<MathTex | null>(props.tex ?? null);
     const [loading, setLoading] = createSignal(
@@ -48,21 +46,8 @@ export default function LatexCard(props: LatexCardProps) {
         });
     });
 
-    onMount(() => {
-        const onDown = (e: Event) => {
-            if (el && !el.contains(e.target as Node)) props.onClose();
-        };
-        const onScroll = () => props.onClose();
-        document.addEventListener("pointerdown", onDown);
-        document.addEventListener("scroll", onScroll, {
-            capture: true,
-            passive: true,
-        });
-        onCleanup(() => {
-            document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("scroll", onScroll, { capture: true });
-            window.clearTimeout(flashTimer);
-        });
+    onCleanup(() => {
+        window.clearTimeout(flashTimer);
     });
 
     const body = (): string => {
@@ -88,67 +73,65 @@ export default function LatexCard(props: LatexCardProps) {
     const L = t.reader.copyLatex;
 
     return (
-        <Portal>
-            <PopoverCard
-                ref={(n) => (el = n)}
-                rect={props.rect}
-                class="latex-card"
-                ariaLabel={L.cardAria}
-                width={420}
-            >
-                <div class="latex-card-inner">
-                    <Show
-                        when={src()}
-                        fallback={
-                            <div class="latex-empty muted">
-                                {loading() ? L.loading : L.unavailable}
-                            </div>
-                        }
-                    >
-                        {(m) => (
-                            <>
-                                <pre
-                                    class="latex-src"
-                                    data-approx={m().approx || undefined}
+        <PopoverCard
+            rect={props.rect}
+            class="latex-card"
+            ariaLabel={L.cardAria}
+            width={420}
+            onClose={props.onClose}
+        >
+            <div class="latex-card-inner">
+                <Show
+                    when={src()}
+                    fallback={
+                        <div class="latex-empty muted">
+                            {loading() ? L.loading : L.unavailable}
+                        </div>
+                    }
+                >
+                    {(m) => (
+                        <>
+                            <pre
+                                class="latex-src"
+                                data-approx={m().approx || undefined}
+                            >
+                                {body()}
+                            </pre>
+                            <div class="latex-foot">
+                                <button
+                                    type="button"
+                                    class="latex-copy"
+                                    onClick={() => void doCopy()}
                                 >
-                                    {body()}
-                                </pre>
-                                <div class="latex-foot">
-                                    <button
-                                        type="button"
-                                        class="latex-copy"
-                                        onClick={() => void doCopy()}
-                                    >
-                                        {copiedFlash() ? L.copied : L.copy}
-                                    </button>
-                                    <span class="latex-count muted">
-                                        {body().length} {L.chars}
+                                    {copiedFlash() ? L.copied : L.copy}
+                                </button>
+                                <span class="latex-count muted">
+                                    {body().length} {L.chars}
+                                </span>
+                                <Show when={m().approx}>
+                                    <span class="latex-approx">
+                                        {L.approx}
                                     </span>
-                                    <Show when={m().approx}>
-                                        <span class="latex-approx">
-                                            {L.approx}
-                                        </span>
-                                    </Show>
-                                    <Show when={props.inline}>
-                                        <label class="latex-delim">
-                                            <input
-                                                type="checkbox"
-                                                checked={withDelim()}
-                                                onChange={(e) =>
-                                                    setWithDelim(
-                                                        e.currentTarget.checked,
-                                                    )
-                                                }
-                                            />
-                                            {L.delim}
-                                        </label>
-                                    </Show>
-                                </div>
-                            </>
-                        )}
-                    </Show>
-                </div>
-            </PopoverCard>
-        </Portal>
+                                </Show>
+                                <Show when={props.inline}>
+                                    <label class="latex-delim">
+                                        <input
+                                            type="checkbox"
+                                            checked={withDelim()}
+                                            onChange={(e) =>
+                                                setWithDelim(
+                                                    e.currentTarget.checked,
+                                                )
+                                            }
+                                        />
+                                        {L.delim}
+                                    </label>
+                                </Show>
+                            </div>
+                        </>
+                    )}
+                </Show>
+            </div>
+        </PopoverCard>
     );
 }

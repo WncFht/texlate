@@ -23,6 +23,7 @@ export default function CiteCard(props: CardProps) {
             class="cite-card"
             ariaLabel={t.cite.cardAria}
             width={380}
+            onClose={props.onClose}
             onCardEnter={props.onCardEnter}
             onCardLeave={props.onCardLeave}
         >

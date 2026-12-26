@@ -62,8 +62,21 @@ export function createCommandBus(
 ) {
     // ---------- 浮层状态（全部接入下方单一 EscStack） ----------
     const [helpOpen, setHelpOpen] = createSignal(false);
-    const [shareOpen, setShareOpen] = createSignal(false);
-    const [statsOpen, setStatsOpen] = createSignal(false);
+    const [rawShareOpen, setRawShareOpen] = createSignal(false);
+    const [rawStatsOpen, setRawStatsOpen] = createSignal(false);
+    const shareOpen = rawShareOpen;
+    const statsOpen = rawStatsOpen;
+    // 分享与统计弹层共用右上角锚位，打开其一时自动收起另一弹层
+    const setShareOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+        const next = typeof v === "function" ? v(rawShareOpen()) : v;
+        if (next) setRawStatsOpen(false);
+        setRawShareOpen(next);
+    };
+    const setStatsOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+        const next = typeof v === "function" ? v(rawStatsOpen()) : v;
+        if (next) setRawShareOpen(false);
+        setRawStatsOpen(next);
+    };
     const [refsOpen, setRefsOpen] = createSignal(false);
     const [menuCard, setMenuCard] = createSignal<{
         rect: DOMRect;
@@ -462,6 +475,7 @@ export function createCommandBus(
     const forEachEsc = (m: "escOpen" | "escClose", layer: string): boolean => {
         let any = false;
         for (const s of ["original", "translated"] as const) {
+            if (!store.paneVisible(s)) continue;
             const h = store.handles()[s] as
                 | PaneHandle
                 | DomPaneHandle
@@ -478,6 +492,7 @@ export function createCommandBus(
         let armed = false;
         let selected = false;
         for (const s of ["original", "translated"] as const) {
+            if (!store.paneVisible(s)) continue;
             const st = (
                 store.handles()[s] as PaneHandle | undefined
             )?.pdfjsState?.();

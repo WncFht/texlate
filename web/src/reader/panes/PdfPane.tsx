@@ -89,7 +89,7 @@ export default function PdfPane(props: PdfPaneProps) {
         pageDiv: pageDivOf,
         citeIndex: () => props.citeIndex,
         citeMeta: (key) => props.citeMeta?.(key),
-        destAtPoint: (x, y, tol) => inspect.destAtPoint(x, y, tol),
+        destAtPoint: (x, y, tol, opts) => inspect.destAtPoint(x, y, tol, opts),
     });
 
     const nav = createPdfNav({
@@ -109,6 +109,7 @@ export default function PdfPane(props: PdfPaneProps) {
     };
 
     const openFind = (query?: string) => {
+        setInfoOpen(false);
         setFindOpen(true);
         props.onActivate?.();
         queueMicrotask(() => {
@@ -268,7 +269,7 @@ export default function PdfPane(props: PdfPaneProps) {
             url: untrack(() => props.url),
             container: containerEl,
             viewerEl,
-            scaleValue: "page-width",
+            scaleValue: () => props.scaleValue ?? "page-width",
             onReady() {
                 invalidateGeom();
                 props.onReady?.(handle);
@@ -390,7 +391,16 @@ export default function PdfPane(props: PdfPaneProps) {
                 session={session}
                 onOpenFind={openFind}
                 findBtnRef={(el) => (findBtn = el)}
-                onToggleInfo={() => setInfoOpen((v) => !v)}
+                onToggleInfo={() =>
+                    setInfoOpen((v) => {
+                        const next = !v;
+                        if (next && findOpen()) {
+                            session()?.eventBus.dispatch("findbarclose", {});
+                            setFindOpen(false);
+                        }
+                        return next;
+                    })
+                }
                 annotName={props.annotName}
             />
             <div class="pane-body">

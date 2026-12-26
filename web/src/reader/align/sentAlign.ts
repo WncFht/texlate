@@ -626,7 +626,7 @@ export class SentAlignSession {
         };
         const onClick = (e: Event) => {
             const t = e.target as Element | null;
-            if (t?.closest?.("a, button, [data-ph]")) return;
+            if (t?.closest?.("a, button, [data-ph], math, .katex, mjx-container")) return;
             const sel = st.body.ownerDocument?.getSelection?.();
             if (sel && !sel.isCollapsed) return;
             const sp =

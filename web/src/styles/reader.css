@@ -360,6 +360,10 @@
         flex-direction: column-reverse;
     }
 
+    .pane-divider {
+        display: none;
+    }
+
     .panes .pane-slot + .pane-slot {
         border-inline: 0;
         border-block-start: 1px solid var(--line-strong);
