@@ -54,7 +54,7 @@
 /* 暗色主题（U6）——html[data-theme] 由 settings store / index.html 预置脚本落；
    auto 模式已解析成具体值，这里只承载确定态。文本用途色（deep）在暗底上
    反而要调亮——对比度方向反转 */
-[data-theme="dark"] {
+html[data-theme="dark"] {
     --paper: #17140f;
     --paper-2: #1f1b15;
     --panel: #26211a;
@@ -82,7 +82,7 @@
     color-scheme: dark;
 }
 
-[data-theme="light"] {
+html[data-theme="light"] {
     color-scheme: light;
 }
 

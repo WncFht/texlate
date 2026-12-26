@@ -2,8 +2,8 @@
 // 版面：#1 头版卡（可读大预览）+ 余下索引行（rank + 小预览 + 单行密排）——
 // 真序列榜单用编号立层级，别做均质卡墙；meta 独占右列不截断。
 // 上游挂在独立页无处隐藏——首屏失败出页面级错误态带重试，翻页失败只出内联重试。
-// 排序/窗口/已拉列表全挂模块级信号：hash 往返不丢滚动与页签选择，TTL 管新鲜度；
-// loading/failed 是组件内信号（卸载不留卡死态），feedSeq 代次闸丢被顶替的响应。
+// 排序/窗口/已拉列表/loading/failed 全挂模块级信号：hash 往返不丢滚动与页签选择，TTL 管新鲜度；
+// feedSeq 代次闸丢被顶替的响应，loading/failed 同层驻留避免切 tab 重挂时状态失步或重复拉页。
 // 第一页另走 sessionStorage SWR：命中即渲 + 后台 revalidate，reload 也不闪空。
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
@@ -43,6 +43,12 @@ const [interval, setInterval] = createSignal<string>("7 Days");
 const [papers, setPapers] = createSignal<DiscoverPaper[]>([]);
 const [page, setPage] = createSignal(0);
 const [endFeed, setEndFeed] = createSignal(false);
+const [loading, setLoading] = createSignal(false);
+const [failed, setFailed] = createSignal(false);
+// 快搜关键词与结果同挂模块态：切往首页预填后再返回 Discover 可保留当前检索现场
+const [query, setQuery] = createSignal("");
+// hits=null=未发起/已清空；[]=搜过无匹配——两态驱动结果区显隐
+const [hits, setHits] = createSignal<DiscoverHit[] | null>(null);
 let lastFeedAt = 0;
 /** feed 请求代次——每次 fetchPage 自增，落地时 seq 不一致即丢弃（切榜/翻页顶替） */
 let feedSeq = 0;
@@ -127,12 +133,6 @@ const SkelCards = (props: { n: number }) => (
 //      输入即搜同构）：onClear=清场、onResult=落地、onError=无结果态 ----
 
 export default function Discover(props: { nav(to: string): void }) {
-    const [query, setQuery] = createSignal("");
-    // hits=null=未发起/已清空；[]=搜过无匹配——两态驱动结果区显隐
-    const [hits, setHits] = createSignal<DiscoverHit[] | null>(null);
-    // 组件级加载态，随组件卸载自动释放
-    const [loading, setLoading] = createSignal(false);
-    const [failed, setFailed] = createSignal(false);
     const axSearch = createDebouncedAxSearch({
         onClear: () => setHits(null),
         onResult: setHits,
@@ -142,6 +142,8 @@ export default function Discover(props: { nav(to: string): void }) {
     onCleanup(axSearch.cancel);
 
     const fetchPage = async (p: number) => {
+        // 翻页防并发重复提交；首屏 p === 1 走 feedSeq 代次顶替旧请求
+        if (p > 1 && loading()) return;
         const seq = ++feedSeq;
         setLoading(true);
         try {
@@ -154,28 +156,31 @@ export default function Discover(props: { nav(to: string): void }) {
             // 被顶替的响应整包丢弃——数据/状态/lastFeedAt 都不落
             if (seq !== feedSeq) return;
             const rows = res.papers ?? [];
+            let addedCount = 0;
             if (p === 1) {
                 // 整页替换：缓存命中残留/旧榜单不混入；缓存写展示口径
                 const seen = new Set<string>();
                 const fresh = dedup(rows, seen);
+                addedCount = fresh.length;
                 setPapers(fresh);
                 writeFeedCache(feedCacheKey(), fresh);
             } else {
                 // 跨页去重（榜单流动可能把同篇推回后页）——按卡 id 稳定键
-                setPapers((prev) => [
-                    ...prev,
-                    ...dedup(
-                        rows,
-                        new Set(
-                            prev
-                                .map((x) => cardId(x) || x.id)
-                                .filter((k): k is string => !!k),
-                        ),
+                const prev = papers();
+                const fresh = dedup(
+                    rows,
+                    new Set(
+                        prev
+                            .map((x) => cardId(x) || x.id)
+                            .filter((k): k is string => !!k),
                     ),
-                ]);
+                );
+                addedCount = fresh.length;
+                if (addedCount > 0) setPapers([...prev, ...fresh]);
             }
             setPage(p);
-            if (rows.length < PAGE_SIZE) setEndFeed(true);
+            // 返回不足一页或去重后零新增时终止翻页，避免无限点击「加载更多」空转
+            if (rows.length < PAGE_SIZE || addedCount === 0) setEndFeed(true);
             setFailed(false);
             lastFeedAt = Date.now();
         } catch {
@@ -207,8 +212,13 @@ export default function Discover(props: { nav(to: string): void }) {
     };
 
     onMount(() => {
-        // 会话态残留：TTL 内原样呈现（含滚动深度），超时回第一页（有缓存先垫）
-        if (!papers().length || Date.now() - lastFeedAt > FEED_TTL_MS) {
+        // 若卸载前检索在途且尚无结果，返回时恢复搜索
+        if (query().trim() && hits() === null) axSearch.feed(query());
+        // 会话态残留：TTL 内原样呈现（含滚动深度）且不打断在途首屏请求；超时回第一页
+        if (
+            !loading() &&
+            (!papers().length || Date.now() - lastFeedAt > FEED_TTL_MS)
+        ) {
             resetFeed();
         }
     });
@@ -335,7 +345,7 @@ export default function Discover(props: { nav(to: string): void }) {
                                             class="btn-ghost ax-go"
                                             onClick={() =>
                                                 props.nav(
-                                                    `#/arxiv/${h.paperId}`,
+                                                    `#/arxiv/${encodeURIComponent(h.paperId!)}`,
                                                 )
                                             }
                                         >
@@ -427,7 +437,7 @@ export default function Discover(props: { nav(to: string): void }) {
                                                     class="btn-ghost ax-go"
                                                     onClick={() =>
                                                         props.nav(
-                                                            `#/arxiv/${id}`,
+                                                            `#/arxiv/${encodeURIComponent(id)}`,
                                                         )
                                                     }
                                                 >

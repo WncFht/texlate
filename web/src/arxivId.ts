@@ -6,6 +6,7 @@
 // 前缀剥壳组（循环至不动点——`arXiv:10.48550/arXiv.…` 链式前缀逐层剥）。
 const PREFIX_RXS_LOOSE: readonly RegExp[] = [
     /^(?:https?:\/\/)?[\w.-]*arxiv\.org\/(?:abs|pdf|src|e-print|html|format)\/+/i,
+    /^(?:https?:\/\/)?(?:[\w.-]+\.)?hjfy\.top\/arxiv\/+/i,
     /^https?:\/\/(?:dx\.|www\.)?doi\.org\//i,
     /^doi:\s*/i,
     /^10\.48550\/arxiv\./i,
@@ -15,6 +16,7 @@ const PREFIX_RXS_LOOSE: readonly RegExp[] = [
 const PREFIX_RXS_STRICT: readonly RegExp[] = [
     /^(?:https?:\/\/)?(?:[\w.-]+\.)?arxiv\.org\/(?:abs|pdf|src|e-print|html|format)\/+/i,
     /^https?:\/\/(?:[\w.-]+\.)?(?:ar5iv|alphaxiv)\.org\/(?:abs|pdf|html)\/+/i,
+    /^https?:\/\/(?:[\w.-]+\.)?hjfy\.top\/arxiv\/+/i,
     /^https?:\/\/(?:dx\.|www\.)?doi\.org\//i,
     /^doi:\s*/i,
     /^10\.48550\/ar[Xx]iv\./,

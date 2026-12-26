@@ -2,14 +2,14 @@
 // ChannelDrawer / ProbeModal / SortModal / ConfirmDialog）。
 // server 形态整面 403 → channelsOff 置位隐藏；非 403 失败展示错误态 + 重试按钮。
 
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import {
     apiErrText,
     type Channel,
     type ChannelWrite,
     type ProbeReport,
 } from "../api/client";
-import { ConfirmDialog } from "../components/Dialog";
+import Dialog from "../components/Dialog";
 import { colonJoin, fmt, labelColon, t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import ChannelCard from "./ChannelCard";
@@ -39,6 +39,14 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
     const [testId, setTestId] = createSignal("");
     const [sortIds, setSortIds] = createSignal<string[] | null>(null);
     const [delTarget, setDelTarget] = createSignal<Channel | null>(null);
+    // 弹层内联错误——<dialog> top layer 会遮蔽外层 .form-msg，须在弹窗内部直接呈现
+    const [drawerErr, setDrawerErr] = createSignal("");
+    const [sortErr, setSortErr] = createSignal("");
+    const [delErr, setDelErr] = createSignal("");
+    let delCancelBtn: HTMLButtonElement | undefined;
+    createEffect(() => {
+        if (delTarget() !== null) queueMicrotask(() => delCancelBtn?.focus());
+    });
 
     const loadChannels = async () => {
         setLoadErr("");
@@ -142,6 +150,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
         if (!c || busy()) return;
         setBusy(c.id);
         setMsg("");
+        setDelErr("");
         try {
             await saveTable(
                 channels()
@@ -149,8 +158,11 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                     .map(writeOf),
             );
             setDelTarget(null);
+            setDelErr("");
         } catch (e) {
-            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
+            const text = colonJoin(ep().saveFailed, apiErrText(e));
+            setDelErr(text);
+            showMsg(text, true);
         } finally {
             setBusy("");
         }
@@ -161,6 +173,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
         if (!d || busy()) return;
         setBusy("draft");
         setMsg("");
+        setDrawerErr("");
         try {
             const rows = channels().map(writeOf);
             const w = draftToWrite(d);
@@ -169,8 +182,11 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             else rows.push(w);
             await saveTable(rows);
             setDraft(null);
+            setDrawerErr("");
         } catch (e) {
-            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
+            const text = colonJoin(ep().saveFailed, apiErrText(e));
+            setDrawerErr(text);
+            showMsg(text, true);
         } finally {
             setBusy("");
         }
@@ -185,11 +201,15 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
             .filter((c): c is Channel => !!c)
             .map(writeOf);
         setBusy("sort");
+        setSortErr("");
         try {
             await saveTable(rows);
             setSortIds(null);
+            setSortErr("");
         } catch (e) {
-            showMsg(colonJoin(ep().saveFailed, apiErrText(e)), true);
+            const text = colonJoin(ep().saveFailed, apiErrText(e));
+            setSortErr(text);
+            showMsg(text, true);
         } finally {
             setBusy("");
         }
@@ -239,9 +259,10 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                                         <button
                                             type="button"
                                             class="btn-primary"
-                                            onClick={() =>
-                                                setDraft(blankDraft())
-                                            }
+                                            onClick={() => {
+                                                setDrawerErr("");
+                                                setDraft(blankDraft());
+                                            }}
                                         >
                                             {ep().addTitle}
                                         </button>
@@ -274,10 +295,14 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                                                     void saveRoute(c.id, "")
                                                 }
                                                 onProbe={() => setTestId(c.id)}
-                                                onEdit={() =>
-                                                    setDraft(draftOf(c))
-                                                }
-                                                onDelete={() => setDelTarget(c)}
+                                                onEdit={() => {
+                                                    setDrawerErr("");
+                                                    setDraft(draftOf(c));
+                                                }}
+                                                onDelete={() => {
+                                                    setDelErr("");
+                                                    setDelTarget(c);
+                                                }}
                                             />
                                         )}
                                     </For>
@@ -287,7 +312,10 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                                 <button
                                     type="button"
                                     class="btn-ghost"
-                                    onClick={() => setDraft(blankDraft())}
+                                    onClick={() => {
+                                        setDrawerErr("");
+                                        setDraft(blankDraft());
+                                    }}
                                 >
                                     {ep().add}
                                 </button>
@@ -295,11 +323,12 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                                     <button
                                         type="button"
                                         class="btn-ghost"
-                                        onClick={() =>
+                                        onClick={() => {
+                                            setSortErr("");
                                             setSortIds(
                                                 channels().map((c) => c.id),
-                                            )
-                                        }
+                                            );
+                                        }}
                                     >
                                         {ep().sort}
                                     </button>
@@ -323,13 +352,17 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                     channels={channels()}
                     presets={presets()}
                     busy={busy() === "draft"}
+                    error={drawerErr()}
                     reportOf={reportOf}
                     onReport={mergeProbeReport}
                     onUpdate={(patch) =>
                         setDraft((d) => (d ? { ...d, ...patch } : d))
                     }
                     onSave={() => void saveDraft()}
-                    onClose={() => setDraft(null)}
+                    onClose={() => {
+                        setDrawerErr("");
+                        setDraft(null);
+                    }}
                     onMessage={showMsg}
                 />
 
@@ -345,29 +378,65 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
                     ids={sortIds()}
                     channels={channels()}
                     busy={busy() === "sort"}
+                    error={sortErr()}
                     onReorder={setSortIds}
                     onSave={() => void saveSort()}
-                    onClose={() => setSortIds(null)}
+                    onClose={() => {
+                        setSortErr("");
+                        setSortIds(null);
+                    }}
                 />
 
-                <ConfirmDialog
+                <Dialog
                     open={delTarget() !== null}
-                    title={ep().delTitle}
-                    description={
-                        delTarget()
-                            ? fmt(ep().delConfirm, {
-                                  label:
-                                      delTarget()!.name || delTarget()!.id,
-                              })
-                            : ""
-                    }
-                    confirmLabel={ep().del}
-                    cancelLabel={ep().cancel}
-                    danger={true}
+                    onClose={() => {
+                        setDelErr("");
+                        setDelTarget(null);
+                    }}
                     busy={!!busy()}
-                    onCancel={() => setDelTarget(null)}
-                    onConfirm={() => void confirmDelete()}
-                />
+                    role="alertdialog"
+                    ariaLabel={ep().delTitle}
+                >
+                    <div class="tx-confirm-box">
+                        <h3 class="tx-confirm-title">{ep().delTitle}</h3>
+                        <p class="tx-confirm-desc">
+                            {delTarget()
+                                ? fmt(ep().delConfirm, {
+                                      label:
+                                          delTarget()!.name || delTarget()!.id,
+                                  })
+                                : ""}
+                        </p>
+                        <Show when={delErr()}>
+                            <p class="form-error" role="alert">
+                                {delErr()}
+                            </p>
+                        </Show>
+                        <div class="tx-confirm-foot">
+                            <button
+                                type="button"
+                                class="btn-ghost"
+                                autofocus
+                                ref={(el) => (delCancelBtn = el)}
+                                disabled={!!busy()}
+                                onClick={() => {
+                                    setDelErr("");
+                                    setDelTarget(null);
+                                }}
+                            >
+                                {ep().cancel}
+                            </button>
+                            <button
+                                type="button"
+                                class="btn-primary btn-danger"
+                                disabled={!!busy()}
+                                onClick={() => void confirmDelete()}
+                            >
+                                {ep().del}
+                            </button>
+                        </div>
+                    </div>
+                </Dialog>
             </section>
         </Show>
     );

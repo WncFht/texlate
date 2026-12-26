@@ -58,9 +58,12 @@ export default function SuggestList(props: {
                                             onMouseDown={(e) =>
                                                 e.preventDefault()
                                             }
-                                            onClick={() =>
-                                                props.nav(`#/arxiv/${pid()}`)
-                                            }
+                                            onClick={() => {
+                                                props.sg.close();
+                                                props.nav(
+                                                    `#/arxiv/${encodeURIComponent(pid())}`,
+                                                );
+                                            }}
                                         >
                                             {t.home.translate}
                                         </button>

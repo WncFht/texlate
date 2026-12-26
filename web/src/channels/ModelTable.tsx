@@ -59,17 +59,6 @@ export default function ModelTable(props: {
         props.onChange([...props.models, blankModel()]);
     };
 
-    const batchMap = (f: (m: ChannelModel) => ChannelModel) => {
-        const cur = sel();
-        props.onChange(props.models.map((m, i) => (cur.has(i) ? f(m) : m)));
-    };
-
-    const batchLower = () => batchMap(lowerModel);
-    const batchStrip = () =>
-        batchMap((m) => ({ ...m, model: stripPrefix(m.model) }));
-    const batchEnable = (on: boolean) =>
-        batchMap((m) => ({ ...m, enabled: on }));
-
     const visibleIdx = (): number[] => {
         const q = filter().trim().toLowerCase();
         return props.models
@@ -82,6 +71,27 @@ export default function ModelTable(props: {
             )
             .map(({ i }) => i);
     };
+
+    // 批处理仅作用在当前过滤后可见的已勾选行，避免误删/误改被筛选隐藏的模型
+    const visSelSet = (): Set<number> => {
+        const cur = sel();
+        const out = new Set<number>();
+        for (const i of visibleIdx()) {
+            if (cur.has(i)) out.add(i);
+        }
+        return out;
+    };
+
+    const batchMap = (f: (m: ChannelModel) => ChannelModel) => {
+        const cur = visSelSet();
+        props.onChange(props.models.map((m, i) => (cur.has(i) ? f(m) : m)));
+    };
+
+    const batchLower = () => batchMap(lowerModel);
+    const batchStrip = () =>
+        batchMap((m) => ({ ...m, model: stripPrefix(m.model) }));
+    const batchEnable = (on: boolean) =>
+        batchMap((m) => ({ ...m, enabled: on }));
 
     const selAllChecked = () => {
         const vis = visibleIdx();
@@ -137,9 +147,9 @@ export default function ModelTable(props: {
                     {fmt(ep().modelsCount, { n: props.models.length })}
                 </span>
             </div>
-            <Show when={sel().size > 0}>
+            <Show when={visSelSet().size > 0}>
                 <div class="ch-mbatch">
-                    <span>{fmt(ep().selN, { n: sel().size })}</span>
+                    <span>{fmt(ep().selN, { n: visSelSet().size })}</span>
                     <button
                         type="button"
                         class="btn-ghost"
@@ -171,7 +181,7 @@ export default function ModelTable(props: {
                     <button
                         type="button"
                         class="btn-ghost"
-                        onClick={() => removeModels(sel())}
+                        onClick={() => removeModels(visSelSet())}
                     >
                         {ep().batchDel}
                     </button>
