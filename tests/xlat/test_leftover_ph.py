@@ -53,7 +53,7 @@ class _Hallucinator(pl.MockTranslator):
         )
         if self.marker is not None and self.marker not in user:
             return raw
-        if user.startswith("[1]"):  # 批量应答：逐成员行尾污染
+        if "\n[1] " in user or user.startswith("[1]"):  # 批量应答：逐成员行尾污染
             return "\n".join(f"{ln} [[MATH_99]]" for ln in raw.split("\n"))
         return f"{raw} [[MATH_99]]"
 

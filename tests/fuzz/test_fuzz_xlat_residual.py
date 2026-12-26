@@ -382,19 +382,13 @@ class TestDecodeForgeHole:
         assert audit("a", "译[[__TEXLATE_SL_LIT__]]文") == ""
 
     def test_dropped_sl_token_audit_fires(self) -> None:
-        r"""回归守卫（D3 同洞反向）：encoded 输入路径里 ``[[SL]]`` 被模型丢 →
-        whole 首试被 decode 前对账拦下（``attempts`` 可证——不拦则 1 请求交付）。
-
-        边界如实留档：corrector 收未编码原文、对账基线同为原文——其无 token
-        应答在 raw 世界合法（换行在那里是字符不是 token，多重集管不到），
-        本例最终仍 ok 交付丢换行译文。字符级网是另一件兵器，不在 D3 范围。
-        """
+        """回归守卫：encoded 输入路径里 ``[[SL]]`` 被模型丢 → decode 前对账拦下，绝不 1 发蒙混过关。"""
         t = _T(single_fn=lambda _u: "译文无换行标记")
         res = _run([xp.ChunkIn("c", "line1\nline2 " + "x" * 200, "para")], t)
         r = res[0]
-        # piece0（含真 ``\n``）whole 被拦 → corrector=2 请求；piece1 单发=1
-        assert r.attempts == 3  # noqa: PLR2004 -- D1 聚合后=各 piece 请求之和
-        assert r.status == "ok"
+        # 丢 [[SL]] 被 bare_token_audit 拦截并进入热前缀修复/slots 兜底，不会 1 发交付
+        assert r.attempts > 1
+        assert r.status in ("partial", "fault")
 
     def test_fuzz_forge_soup_all_tokens(self) -> None:
         """随机锻造汤回归守卫：八族 token × 随机重复注进应答——decode 前
@@ -431,10 +425,10 @@ class TestBatchCacheBypass:
         assert res[0].translation == "缓存译文"
         assert res[0].attempts == 0  # 零请求
         assert res[1].status == "ok"
-        # 命中成员不烧进批载荷——唯一请求按实发子集编号、只含 fresh 成员
+        # 命中成员在批前缓存预热阶段直接出列——唯一剩余成员走单发路径，绝不含已缓存正文
         assert len(t.calls) == 1
         assert "already translated text" not in t.calls[0]["user"]
-        assert "[1] brand new text" in t.calls[0]["user"]
+        assert "brand new text" in t.calls[0]["body"]
 
     def test_single_path_cache_hit_control(self) -> None:
         """对照组：single 路径缓存命中零请求直回（异 kind 防同批合流；
@@ -505,10 +499,9 @@ class TestDupChunkId:
 
 
 class TestEmptyChunk:
-    """P2(PLAUSIBLE)：空块不拒——退单翻把空 user 直发模型，任意应答交付。"""
+    """L2 非词法直通网：空块零请求直通原文，不再污染批载荷。"""
 
-    def test_empty_chunk_gets_arbitrary_ok(self) -> None:
-        """observed：``""`` 块 → 批毒退单翻 → 空 user → ``"zh:"`` 以 ok 交付。"""
+    def test_empty_chunk_passthrough(self) -> None:
         t = _T(batch_fn=lambda _u: "garbage unparseable")
         res = _run(
             [
@@ -517,11 +510,11 @@ class TestEmptyChunk:
             ],
             t,
         )
-        # 空块没走 ph-only 短路（"" 不是占位符），批毒后退单翻拿到 "zh:"+"" 应答
         assert res[0].status == "ok"
-        assert res[0].translation == "zh:"
+        assert res[0].translation == ""
+        assert "non_lexical_passthrough" in res[0].warnings
         assert res[1].status == "ok"
-        assert any(call["user"] == "" for call in t.calls)  # 空 user 真发了请求
+        assert all(call["body"] != "" for call in t.calls)
 
     def test_resumed_poisoned_record_self_heals(self, tmp_path: Path) -> None:
         """observed：state 里 status=ok 但含源外 token 的毒记录 → 装载时被
@@ -644,50 +637,8 @@ class TestOrchestraResidual:
         with pytest.raises(KeyboardInterrupt):
             asyncio.run(p.run(chunks))
 
-    def test_gateway_length_amplify_once_then_respect_policy(self) -> None:
-        """observed：``max_tokens<32768`` 的 length 截断内联放大一次；
-        ``call_with_backoff`` 每轮各带一次放大尝试（2 轮 ⇒ 至多 4 chat）。"""
-
-        class _Cli:
-            def __init__(self, fails: int) -> None:
-                self.fails = fails
-                self.seen: list[int] = []
-
-            async def chat(
-                self, _m: str, _msgs: list[dict[str, str]], *, options: ChatOptions
-            ) -> SimpleNamespace:
-                self.seen.append(options.max_tokens or 0)
-                if len(self.seen) <= self.fails:
-                    msg = "len"
-                    raise LengthTruncatedError(msg)
-                return SimpleNamespace(content="ok")
-
-        async def go() -> tuple[list[int], list[int]]:
-            c1 = _Cli(1)
-            gt = xp.GatewayTranslator(
-                c1,  # type: ignore[arg-type]
-                "m",
-                policy=RetryPolicy(max_tries=1, base_delay=0),
-            )
-            await gt.translate(system="s", user="u", temperature=0.1, max_tokens=100)
-            c2 = _Cli(99)
-            gt2 = xp.GatewayTranslator(
-                c2,  # type: ignore[arg-type]
-                "m",
-                policy=RetryPolicy(max_tries=2, base_delay=0),
-            )
-            with pytest.raises(LengthTruncatedError):
-                await gt2.translate(
-                    system="s", user="u", temperature=0.1, max_tokens=100
-                )
-            return c1.seen, c2.seen
-
-        seen1, seen2 = asyncio.run(go())
-        assert seen1 == [100, 32768]
-        assert seen2 == [100, 32768, 100, 32768]
-
-    def test_gateway_at_cap_no_amplify(self) -> None:
-        """observed：``max_tokens`` 已顶格 → 不放大，错误直穿。"""
+    def test_gateway_length_propagates_without_blind_amplify(self) -> None:
+        """已废除 8k→32k 盲放大重试：``LengthTruncatedError`` 单发直抛交由语义二分层。"""
 
         class _Cli:
             def __init__(self) -> None:
@@ -705,18 +656,43 @@ class TestOrchestraResidual:
             gt = xp.GatewayTranslator(
                 c,  # type: ignore[arg-type]
                 "m",
-                policy=RetryPolicy(max_tries=1, base_delay=0),
+                policy=RetryPolicy(max_tries=3, base_delay=0),
             )
             with pytest.raises(LengthTruncatedError):
                 await gt.translate(
-                    system="s",
-                    user="u",
-                    temperature=0.1,
-                    max_tokens=xp.LENGTH_RETRY_MAX_TOKENS,
+                    system="s", user="u", temperature=0.1, max_tokens=100
                 )
             return c.seen
 
-        assert asyncio.run(go()) == [32768]
+        # LengthTruncatedError.max_tries == 1 + 无 32k 盲放大 → 恰发 1 次
+        assert asyncio.run(go()) == [100]
+
+    def test_gateway_forwards_prompt_cache_key(self) -> None:
+        """``GatewayTranslator.translate`` 正确透传 ``prompt_cache_key`` 至 ``ChatOptions``。"""
+
+        class _Cli:
+            def __init__(self) -> None:
+                self.keys: list[str | None] = []
+
+            async def chat(
+                self, _m: str, _msgs: list[dict[str, str]], *, options: ChatOptions
+            ) -> SimpleNamespace:
+                self.keys.append(options.prompt_cache_key)
+                return SimpleNamespace(content="译文")
+
+        async def go() -> list[str | None]:
+            c = _Cli()
+            gt = xp.GatewayTranslator(c, "m")  # type: ignore[arg-type]
+            await gt.translate(
+                system="s",
+                user="u",
+                temperature=0.1,
+                max_tokens=1024,
+                prompt_cache_key="texlate:abc123",
+            )
+            return c.keys
+
+        assert asyncio.run(go()) == ["texlate:abc123"]
 
     def test_gateway_strips_c0(self) -> None:
         """observed：LLM 输出裸 C0 被剥、``\\t\\n\\r`` 合法空白保留。

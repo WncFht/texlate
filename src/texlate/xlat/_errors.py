@@ -45,7 +45,7 @@ class XlatError(Exception):
 class ChatError(XlatError):
     """HTTP/协议层错误。`status` 为 HTTP 码（传输层错误为 -1），`retryable` 供退避判定。"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 -- HTTP/协议层错误携带状态码/重试/用量元数据
         self,
         message: str,
         *,
@@ -53,17 +53,22 @@ class ChatError(XlatError):
         retryable: bool = False,
         retry_after: float | None = None,
         max_tries: int | None = None,
+        usage: object = None,
+        model: str = "",
     ) -> None:
-        """HTTP 层错误：status（传输层 -1）+ retryable + retry_after。
+        """HTTP 层错误：status（传输层 -1）+ retryable + retry_after + 可选用量。
 
         ``max_tries`` 收窄该错误在 ``call_with_backoff`` 里的总尝试数
-        （None = 跟随 RetryPolicy.max_tries）。
+        （None = 跟随 RetryPolicy.max_tries）；``usage`` 携带 200 终态违约
+        （截断/空返回/过滤）前的已计费 token 用量，供先记账后抛错铁律消费。
         """
         super().__init__(message)
         self.status = status
         self.retryable = retryable
         self.retry_after = retry_after
         self.max_tries = max_tries
+        self.usage = usage
+        self.model = model
 
 
 class AuthError(ChatError):
@@ -94,9 +99,23 @@ class ContentFilterError(ChatError):
     ``status`` 记真实 HTTP 码（200 形=合同违约族，400 形=请求拒绝）。
     """
 
-    def __init__(self, message: str, *, status: int = HTTP_OK) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int = HTTP_OK,
+        usage: object = None,
+        model: str = "",
+    ) -> None:
         """过滤拒答：retryable + 总尝试数封顶 1（切模型分支内消化，不同模重试）。"""
-        super().__init__(message, status=status, retryable=True, max_tries=1)
+        super().__init__(
+            message,
+            status=status,
+            retryable=True,
+            max_tries=1,
+            usage=usage,
+            model=model,
+        )
 
 
 class RetryableHTTPError(ChatError):
@@ -104,34 +123,56 @@ class RetryableHTTPError(ChatError):
 
 
 class LengthTruncatedError(ChatError):
-    """`finish_reason=="length"`——输出被截断，属可重试的合同违约（调大 max_tokens）。
+    """`finish_reason=="length"`——输出被截断，交由语义二分层拆分处理。
 
-    ``max_tries=2`` 对齐 EmptyContentError：调用点内层已做 8k→32k 放大
-    重试，外层再吃满 policy.max_tries 会把慢性截断块放大到 ~10 请求/块
-    （audit 2026-09-16）。封顶后单模型 ≤4 次 API 调用；免费集回退路径命中时
-    每个候选再各起一轮（≤ ``FALLBACK_MAX_CANDIDATES`` 个）。
-    ``status`` 记 200——与 Empty/Malformed 同族合同违约，退避走
-    base·2^attempt 而非 timeout_floor（status<0 会被当传输超时）。
+    ``max_tries=1`` 避免传输层同参数盲重试（直接交上层拆批/按句二分），
+    且禁止在模型回退链静默切模（保留热 KV 前缀与语义拆分路径）。
+    ``status`` 记 200——与 Empty/Malformed 同族合同违约。
     """
 
-    def __init__(self, message: str, *, partial_content: str = "") -> None:
-        """截断错误：携带已收到的部分正文（可留作降级材料）。"""
-        super().__init__(message, status=HTTP_OK, retryable=True, max_tries=2)
+    def __init__(
+        self,
+        message: str,
+        *,
+        partial_content: str = "",
+        usage: object = None,
+        model: str = "",
+    ) -> None:
+        """截断错误：携带已收到的部分正文与已计费 token 用量。"""
+        super().__init__(
+            message,
+            status=HTTP_OK,
+            retryable=True,
+            max_tries=1,
+            usage=usage,
+            model=model,
+        )
         self.partial_content = partial_content
 
 
 class EmptyContentError(ChatError):
     """HTTP 200 但 content 为空（reasoning 模型预算被思考烧光的典型形态）。
 
-    retryable 但 ``max_tries=2``（只翻身一次——连续空响应多半是模型/预算
-    问题而非瞬时抖动；原先 non-retryable 让空响应直接穿透成 skipped）。
-    ``status`` 记真实 HTTP 码 200：这是合同违约不是传输故障，退避走
-    base·2^attempt 而非 timeout_floor。
+    retryable 但 ``max_tries=2``（只翻身一次），且禁止在模型回退链静默切模。
+    ``status`` 记真实 HTTP 码 200：这是合同违约不是传输故障。
     """
 
-    def __init__(self, message: str) -> None:
-        """空响应：retryable + 总尝试数封顶 2。"""
-        super().__init__(message, status=HTTP_OK, retryable=True, max_tries=2)
+    def __init__(
+        self,
+        message: str,
+        *,
+        usage: object = None,
+        model: str = "",
+    ) -> None:
+        """空响应：retryable + 总尝试数封顶 2 + 可选用量。"""
+        super().__init__(
+            message,
+            status=HTTP_OK,
+            retryable=True,
+            max_tries=2,
+            usage=usage,
+            model=model,
+        )
 
 
 class MalformedResponseError(ChatError):
@@ -223,13 +264,14 @@ def classify_status(
 def _model_switchable(e: ChatError) -> bool:
     """换模型可能有救的失败（免费集回退路径的切模判据）。
 
-    404 = 模型从清单摘除（promo 到期形态）；HTTP/合同级 retryable
-    （429/5xx/408/409/425/空响应/截断）换候选有救。传输错误
-    （status<0——同端点同死）、auth/计费/其余 4xx 不切。
-    本地闸门快败（"local gate"）不切：拒绝发自令牌级排队预算而非
-    模型/上游，换候选同令牌同队列只是白占闸位，交回上层按
-    retry_after 退避等本模型窗口。
+    404 = 模型从清单摘除；429/5xx/408/409/425/``ContentFilterError``/畸形响应
+    换候选有救。传输错误（status<0——同端点同死）、auth/计费/其余 4xx 不切；
+    ``LengthTruncatedError`` 与 ``EmptyContentError`` 严禁静默切模——交由上层
+    语义二分/修复层在同模型热前缀上拆分处理。
+    本地闸门快败（"local gate"）不切：拒绝发自令牌级排队预算而非模型/上游。
     """
+    if isinstance(e, (LengthTruncatedError, EmptyContentError)):
+        return False
     if isinstance(e, EndpointNotFoundError):
         return True
     if isinstance(e, RetryableHTTPError) and e.status < 0:
@@ -253,12 +295,20 @@ def _stream_rescuable(e: ChatError) -> bool:
     )
 
 
-def _raise_for_finish(finish: str, content: str, *, detail: str = "") -> None:
+def _raise_for_finish(
+    finish: str,
+    content: str,
+    *,
+    detail: str = "",
+    usage: object = None,
+    model: str = "",
+) -> None:
     """finish_reason 异常态早抛——``length``/``content_filter``/空正文三分支。
 
     ``content_filter`` 携带的半截正文不可用——静默接受会把过滤截断译文落盘。
     ``detail`` 带方言侧原始诊断（anthropic ``stop_reason`` 原文、responses
     ``incomplete_details.reason``/refusal 文本），``[..]`` 尾缀进错误消息。
+    ``usage`` 与 ``model`` 挂载到异常实例，确保客户端先记账后重抛。
     """
     suffix = f" [{detail}]" if detail else ""
     if finish == "length" and not content:
@@ -266,18 +316,20 @@ def _raise_for_finish(finish: str, content: str, *, detail: str = "") -> None:
             "finish_reason=length with empty content "
             f"(reasoning model burned the whole budget?){suffix}"
         )
-        raise LengthTruncatedError(msg)
+        raise LengthTruncatedError(msg, usage=usage, model=model)
     if finish == "length":
         msg = f"finish_reason=length: output truncated{suffix}"
-        raise LengthTruncatedError(msg, partial_content=content)
+        raise LengthTruncatedError(
+            msg, partial_content=content, usage=usage, model=model
+        )
     if finish == "content_filter":
         msg = (
             f"finish_reason=content_filter: provider filtered request/response{suffix}"
         )
-        raise ContentFilterError(msg)
+        raise ContentFilterError(msg, usage=usage, model=model)
     if not content.strip():
         msg = f"empty content in response{suffix}"
-        raise EmptyContentError(msg)
+        raise EmptyContentError(msg, usage=usage, model=model)
 
 
 # ---------------------------------------------------------------- 脱敏

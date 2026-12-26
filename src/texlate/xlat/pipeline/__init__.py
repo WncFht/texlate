@@ -1,4 +1,4 @@
-"""翻译编排骨架（静态导出）。"""
+"""翻译编排骨架（扁平静态导出）。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from texlate.xlat.batch import (
     BATCH_MAX_ITEMS,
     BATCH_MIN_CHARS,
     CHUNK_HARD_LIMIT,
-    batch_member_overhead,
     encode_batch_members,
     pack_batches,
     parse_batch_response,
@@ -28,27 +27,34 @@ from texlate.xlat.client import (
     LengthTruncatedError,
 )
 from texlate.xlat.mock import MOCK_ZH, MockTranslator, _mock_translate_text
-from texlate.xlat.pipeline.batch import _merged_value_frags, _XlatBatch
-from texlate.xlat.pipeline.ledger import _FatalLedger, _XlatLedger
-from texlate.xlat.pipeline.materialize import _XlatMaterialize
-from texlate.xlat.pipeline.orch import WorkItem, XlatPipeline, _XlatOrch
-from texlate.xlat.pipeline.single import _slots_user_obj, _XlatSingle
+from texlate.xlat.pipeline.ledger import _FatalLedger
+from texlate.xlat.pipeline.repair import (
+    MAX_BISECT_DEPTH,
+    MAX_REPAIR_CALLS_PER_CHUNK,
+    BudgetGuard,
+    _slots_user_obj,
+    bisect_text,
+    translate_or_repair_chunk,
+)
+from texlate.xlat.pipeline.runner import WorkItem, XlatPipeline
 from texlate.xlat.pipeline.translator import (
     _C0_RX,
     GatewayTranslator,
     Translator,
     _strip_json_fence,
+    call_translator,
 )
 from texlate.xlat.pipeline.types import (
     DEFAULT_CONCURRENCY,
-    LENGTH_RETRY_MAX_TOKENS,
     PAPER_CTX_MAX_CHARS,
+    SINGLE_TRUNC_FALLBACK_MAX_TOKENS,
     TRANSLATE_MAX_TOKENS,
     TRANSLATE_TEMPERATURE,
     ChunkResult,
     PipelineConfig,
     chunk_to_in,
 )
+from texlate.xlat.prompts import PaperPromptPrefix
 from texlate.xlat.retry import (
     RetryPolicy,
     assess_answer,
@@ -69,16 +75,19 @@ __all__ = [
     "DEFAULT_CONCURRENCY",
     "HTTP_UNAUTHORIZED",
     "JSON_FENCE_RX",
-    "LENGTH_RETRY_MAX_TOKENS",
+    "MAX_BISECT_DEPTH",
+    "MAX_REPAIR_CALLS_PER_CHUNK",
     "MOCK_ZH",
     "PAPER_CTX_MAX_CHARS",
     "REASONING_MIN_MAX_TOKENS",
+    "SINGLE_TRUNC_FALLBACK_MAX_TOKENS",
     "TRANSLATE_MAX_TOKENS",
     "TRANSLATE_TEMPERATURE",
     "VETO_NETS",
     "_C0_RX",
     "AuthGate",
     "AuthTrippedError",
+    "BudgetGuard",
     "ChatClient",
     "ChatError",
     "ChatOptions",
@@ -88,6 +97,7 @@ __all__ = [
     "GatewayTranslator",
     "LengthTruncatedError",
     "MockTranslator",
+    "PaperPromptPrefix",
     "PipelineConfig",
     "RetryPolicy",
     "StateStore",
@@ -95,20 +105,15 @@ __all__ = [
     "WorkItem",
     "XlatPipeline",
     "_FatalLedger",
-    "_XlatBatch",
-    "_XlatLedger",
-    "_XlatMaterialize",
-    "_XlatOrch",
-    "_XlatSingle",
     "_kind_of",
-    "_merged_value_frags",
     "_mock_translate_text",
     "_slots_user_obj",
     "_strip_json_fence",
     "apply_veto",
     "assess_answer",
     "bare_token_audit",
-    "batch_member_overhead",
+    "bisect_text",
+    "call_translator",
     "call_with_backoff",
     "check_veto",
     "chunk_to_in",
@@ -120,5 +125,6 @@ __all__ = [
     "prompts",
     "segment_key",
     "split_long_chunk",
+    "translate_or_repair_chunk",
     "translate_with_ladder",
 ]

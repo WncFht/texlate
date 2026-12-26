@@ -450,13 +450,15 @@ PH_MANIFEST_HEADER = "- placeholders used in this document (preserve each verbat
 _PH_MANIFEST_MAX_CHARS = 4000
 
 
-def render_placeholder_manifest(phs: Iterable[str]) -> str:
+def render_placeholder_manifest(
+    phs: Iterable[str], *, max_chars: int = _PH_MANIFEST_MAX_CHARS
+) -> str:
     """文档占位符集 → 单行点名册（``<Glossary>`` 块末行；⑤层恒等注入的替代件）。
 
     入参任意 iterable——``ANY_PH_RX.fullmatch`` 过滤后按 ``(sort_key, 字面)``
     排序；同 head 连续编号段压 ``[[H_a]]..[[H_b]]``（≥2 连号即压，稀疏区不
     伪造在册 id——虚增 id 正对 invented-placeholder 校验判据），裸标记原样
-    直出。渲染超 ``_PH_MANIFEST_MAX_CHARS`` 退化为无括号计数形 ``TYPE×n``：
+    直出。渲染超 ``max_chars`` 退化为无括号计数形 ``TYPE×n``：
     ``[[CITE]]`` 命中 ``BARE_PH_RX``、``[[CITE_n]]`` 命中 ``PH_FUZZY_RX``，
     括号形若被回抄均判 extra 触发成员级重翻，故退化形不含任何 ``[[…]]``。
     空集返回 ``""``。
@@ -481,7 +483,7 @@ def render_placeholder_manifest(phs: Iterable[str]) -> str:
         parts.append(f"{toks[i]}..{toks[j - 1]}" if j - i > 1 else toks[i])
         i = j
     line = PH_MANIFEST_HEADER + ", ".join(parts)
-    if len(line) <= _PH_MANIFEST_MAX_CHARS:
+    if len(line) <= max_chars:
         return line
     counts = Counter(sort_key(t)[0] for t in toks)
     tally = ", ".join(f"{h}×{c}" for h, c in counts.items())

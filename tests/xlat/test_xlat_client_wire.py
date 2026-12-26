@@ -230,7 +230,13 @@ class TestAnthropicDialect:
         assert "authorization" not in req.headers
 
         body = json.loads(req.content)
-        assert body["system"] == "sys prompt"  # system 抽顶层
+        assert body["system"] == [
+            {
+                "type": "text",
+                "text": "sys prompt",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]  # system 抽顶层并标 cache_control: ephemeral
         assert [m["role"] for m in body["messages"]] == ["user"]
         assert body["max_tokens"] == cl.REASONING_MIN_MAX_TOKENS  # 默认预算
 

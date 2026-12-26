@@ -12,7 +12,6 @@ from texlate.xlat import pipeline as pl
 from texlate.xlat import prompts
 from texlate.xlat.client import AuthError
 from texlate.xlat.glossary import Glossary, TermEntry
-from texlate.xlat.retry import SLOTS_MAX_ROUNDS
 from texlate.xlat.state import StateStore
 from texlate.xlat.validate import CACHE_VETO_RULES, Severity, validate_pair
 
@@ -23,9 +22,9 @@ def fail_validate(_src: str, _zh: str) -> str:
 
 
 class _BadBatchTranslator(pl.MockTranslator):
-    """批量调用返回坏格式（无编号无 @@），单翻正常——触发整批退单翻。"""
+    """批量调用返回坏格式（无编号无 @@），单翻正常——触发二分降级至单块。"""
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
         self,
         *,
         system: str,
@@ -33,8 +32,9 @@ class _BadBatchTranslator(pl.MockTranslator):
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
     ) -> str:
-        if user.startswith("[1]"):
+        if "| batch]" in user or user.startswith("[1]"):
             self.calls.append({"system": system, "user": user})
             return "garbage response without markers"
         return await super().translate(
@@ -43,6 +43,7 @@ class _BadBatchTranslator(pl.MockTranslator):
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            prompt_cache_key=prompt_cache_key,
         )
 
 
@@ -598,16 +599,16 @@ class TestVetoRegistry:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``retranslate_chunk`` 直调 ``xlat.validate.veto.apply_veto``。"""
-        import texlate.xlat.pipeline.single as single_mod  # noqa: PLC0415
+        import texlate.xlat.pipeline.runner as runner_mod  # noqa: PLC0415
 
         calls: list[str] = []
-        orig = single_mod.apply_veto
+        orig = runner_mod.apply_veto
 
         def _spy(r: pl.ChunkResult) -> bool:
             calls.append(r.chunk_id)
             return orig(r)
 
-        monkeypatch.setattr(single_mod, "apply_veto", _spy)
+        monkeypatch.setattr(runner_mod, "apply_veto", _spy)
         pipe = pl.XlatPipeline(translator=pl.MockTranslator())
         r = asyncio.run(
             pipe.retranslate_chunk(pl.ChunkIn("c", "plain src text", "para"), "err")
@@ -618,44 +619,9 @@ class TestVetoRegistry:
 
 
 class TestValueContextInjection:
-    """v4-C：ph_fragments → user 侧 placeholder_values 块 / slots JSON 字段。"""
+    """``render_value_context`` 仅在重试/修复与 logfix 注入，首轮批/单发零冗余开销。"""
 
-    def test_single_chunk_appends_block(self) -> None:
-        t = pl.MockTranslator()
-        c = big_para(
-            "c1",
-            tail=" [[MATH_1]]",
-            prefix="Prose ",
-            ph_fragments={"[[MATH_1]]": "$E=mc^2$"},
-        )
-        out = run_pipeline([c], translator=t)
-        assert out[0].status == "ok"
-        user = t.calls[0]["user"]
-        assert prompts.VALUE_CONTEXT_HEADER in user
-        assert "- [[MATH_1]]: $E=mc^2$" in user
-        # 块挂正文之后
-        assert user.index("Prose") < user.index(prompts.VALUE_CONTEXT_HEADER)
-
-    def test_no_frags_no_block(self) -> None:
-        t = pl.MockTranslator()
-        run_pipeline([big_para("c1", prefix="Prose ")], translator=t)
-        assert prompts.VALUE_CONTEXT_HEADER not in t.calls[0]["user"]
-
-    def test_frag_truncated_in_user(self) -> None:
-        t = pl.MockTranslator()
-        c = big_para(
-            "c1",
-            tail=" [[MATH_1]]",
-            prefix="Prose ",
-            ph_fragments={"[[MATH_1]]": "v" * 300},
-        )
-        run_pipeline([c], translator=t)
-        user = t.calls[0]["user"]
-        assert "v" * 200 + "…" in user
-        assert "v" * 201 not in user
-
-    def test_batch_merges_frags(self) -> None:
-        """批 user = 编号行 + 合并 value 块；mock 批回显不受尾挂块影响。"""
+    def test_initial_single_and_batch_omit_value_context(self) -> None:
         t = pl.MockTranslator()
         chunks = [
             big_para(
@@ -673,16 +639,63 @@ class TestValueContextInjection:
             ),
         ]
         out = run_pipeline(chunks, translator=t)
-        assert all(r.batched for r in out)  # 批协议真走到（非退单翻）
+        assert all(r.batched for r in out)
         batch_user = t.calls[0]["user"]
-        assert batch_user.startswith("[1]")
-        assert prompts.VALUE_CONTEXT_HEADER in batch_user
-        assert "- [[MATH_1]]: $x$" in batch_user
-        assert "- [[CITE_2]]: \\cite{z}" in batch_user
-        assert batch_user.index("[2]") < batch_user.index(prompts.VALUE_CONTEXT_HEADER)
+        assert "[Mode: para | batch]" in batch_user
+        assert prompts.UNTRUSTED_OPEN in batch_user
+        assert prompts.VALUE_CONTEXT_HEADER not in batch_user
+
+    def test_repair_retry_injects_truncated_value_context(self) -> None:
+        """首轮校验失败后，热前缀修复调用才注入截断的 ``placeholder_values`` 块。"""
+
+        class _FailOnce(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                if len(self.calls) == 0:
+                    self.calls.append({"system": system, "user": user})
+                    return "missing token draft"
+                return await super().translate(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                )
+
+        t = _FailOnce()
+        c = big_para(
+            "c1",
+            tail=" [[MATH_1]]",
+            prefix="Prose ",
+            ph_fragments={"[[MATH_1]]": "v" * 300},
+        )
+        out = run_pipeline([c], translator=t)
+        assert out[0].status == "ok"
+        assert len(t.calls) == 2  # noqa: PLR2004
+        assert prompts.VALUE_CONTEXT_HEADER not in t.calls[0]["user"]
+        repair_user = t.calls[1]["user"]
+        assert prompts.VALUE_CONTEXT_HEADER in repair_user
+        assert "v" * 200 + "…" in repair_user
+        assert "v" * 201 not in repair_user
+        # 首轮与修复复用完全字节一致的 system 前缀
+        assert t.calls[0]["system"] == t.calls[1]["system"]
+
+    def test_no_frags_no_block(self) -> None:
+        t = pl.MockTranslator()
+        run_pipeline([big_para("c1", prefix="Prose ")], translator=t)
+        assert prompts.VALUE_CONTEXT_HEADER not in t.calls[0]["user"]
 
     def test_retranslate_block_before_error_tag(self) -> None:
-        """logfix 回灌 user：content → value 块 → [compile_error]。"""
+        """logfix 回灌 user：``<untrusted_source>`` → value 块 → ``[compile_error]``。"""
         t = pl.MockTranslator()
         pipe = pl.XlatPipeline(translator=t)
         c = pl.ChunkIn(
@@ -699,12 +712,12 @@ class TestValueContextInjection:
 
 
 class _SlotsOnlyTranslator:
-    """非 JSON 调用恒答缺 token 废文逼 ladder 走 slots 臂；JSON 调用正常。"""
+    """非 JSON 调用恒答缺 token 废文逼修复链走 slots 臂；JSON 调用正常。"""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
         self,
         *,
         system: str,
@@ -712,16 +725,25 @@ class _SlotsOnlyTranslator:
         temperature: float,  # noqa: ARG002 -- Translator 协议签名固定
         max_tokens: int,  # noqa: ARG002 -- Translator 协议签名固定
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
     ) -> str:
         self.calls.append(
-            {"system": system, "user": user, "response_format": response_format}
+            {
+                "system": system,
+                "user": user,
+                "response_format": response_format,
+                "prompt_cache_key": prompt_cache_key,
+            }
         )
         if response_format and response_format.get("type") == "json_object":
-            payload = json.loads(user)
+            body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[-1].split(
+                "\n" + prompts.UNTRUSTED_CLOSE, 1
+            )[0]
+            payload = json.loads(body)
             return json.dumps(
                 dict.fromkeys(payload["slots"], "译文"), ensure_ascii=False
             )
-        return "missing every token"  # 占位符 diff 恒败 → whole/lines 全灭
+        return "missing every token"
 
 
 class TestSlotsValueContext:
@@ -738,12 +760,19 @@ class TestSlotsValueContext:
         ]
         run_pipeline(chunks, translator=t)
         slots_calls = [c for c in t.calls if c["response_format"]]
-        assert slots_calls  # 确实走到 slots 臂
-        payloads = [json.loads(c["user"]) for c in slots_calls]
+        assert slots_calls
+        payloads = [
+            json.loads(
+                c["user"]
+                .split(prompts.UNTRUSTED_OPEN + "\n", 1)[-1]
+                .split("\n" + prompts.UNTRUSTED_CLOSE, 1)[0]
+            )
+            for c in slots_calls
+        ]
         assert all(p["placeholder_values"] == {"[[MATH_1]]": "$x$"} for p in payloads)
 
-    def test_slots_system_has_no_paper_ctx(self) -> None:
-        """slots system 不挂 paper-context 锚定块（主路径同 kind prompt 带）。"""
+    def test_slots_reuses_hot_paper_prefix(self) -> None:
+        """slots 阶段 100% 复用冻结 ``PaperPromptPrefix.system`` 与 ``cache_key``（KV 热命中）。"""
         t = _SlotsOnlyTranslator()
         chunks = [
             mk_chunk("Anchoring abstract text.", "abs", kind="abstract"),
@@ -757,19 +786,15 @@ class TestSlotsValueContext:
         run_pipeline(chunks, translator=t)
         slots_calls = [c for c in t.calls if c["response_format"]]
         assert slots_calls
-        assert all("Paper context" not in c["system"] for c in slots_calls)
-        # 对照：主路径 kind system 带锚定块（corrector 专用 prompt 不挂，剔出）
-        main_calls = [
-            c
-            for c in t.calls
-            if not c["response_format"] and not c["user"].startswith("[Original]")
-        ]
-        assert main_calls
-        assert all("Paper context" in c["system"] for c in main_calls)
+        systems = {c["system"] for c in t.calls}
+        keys = {c["prompt_cache_key"] for c in t.calls}
+        assert len(systems) == 1
+        assert len(keys) == 1
+        assert "Paper context" in next(iter(systems))
 
 
 class TestPaperContext:
-    """v4-D：首个 abstract 块 masked 原文 → 全 kind system 锚定块。"""
+    """首个 abstract 块 masked 原文 → 论文级 ``PaperPromptPrefix`` 锚定块。"""
 
     def test_abstract_anchors_all_kinds(self) -> None:
         t = pl.MockTranslator()
@@ -780,21 +805,22 @@ class TestPaperContext:
             mk_chunk("Caption " + "y" * 60, "cap", kind="caption"),
         ]
         run_pipeline(chunks, translator=t)
-        assert len(t.calls) == 3  # noqa: PLR2004 -- 三 kind 各一单发
+        assert len(t.calls) == 3  # noqa: PLR2004
         for call in t.calls:
             assert "Paper context" in call["system"]
             assert "never translate, append, or summarize it" in call["system"]
             assert abstract in call["system"]
+        assert len({c["system"] for c in t.calls}) == 1
 
     def test_no_abstract_no_block(self) -> None:
         t = pl.MockTranslator()
         run_pipeline([big_para("c1", prefix="Prose ")], translator=t)
         assert "Paper context" not in t.calls[0]["system"]
 
-    def test_abstract_truncated_at_6000(self) -> None:
+    def test_abstract_truncated_at_4000(self) -> None:
         t = pl.MockTranslator()
         chunks = [
-            mk_chunk("A" * 7000, "abs", kind="abstract"),
+            mk_chunk("A" * 5000, "abs", kind="abstract"),
             big_para("p1", prefix="Body "),
         ]
         run_pipeline(chunks, translator=t)
@@ -819,11 +845,7 @@ _DEEP_JSON = "[" * 50000 + "]" * 50000
 
 
 def test_slots_fn_deep_model_output_counts_as_bad_json() -> None:
-    """slots 阶段模型吐超深 JSON → 同坏 JSON 计：``{}`` → 槽全败带反馈重问。
-
-    修复前 ``RecursionError`` 逃逸到阶梯兜底 catch——``failures`` 不记录、
-    次轮 ``slot_validation_failures`` 反馈字段缺失（钉：次轮 payload 带该字段）。
-    """
+    """热前缀 1 轮 slots 阶段模型吐超深 JSON → 同坏 JSON 计，不逃逸 RecursionError。"""
 
     class DeepSlots(pl.MockTranslator):
         def __init__(self) -> None:
@@ -840,7 +862,7 @@ def test_slots_fn_deep_model_output_counts_as_bad_json() -> None:
             if response_format and response_format.get("type") == "json_object":
                 self.slot_payloads.append(user)
                 return _DEEP_JSON
-            return "whatever"  # whole/lines 译文——validator 恒败照样进 slots
+            return "whatever"
 
     spy = DeepSlots()
     out = run_pipeline(
@@ -849,5 +871,5 @@ def test_slots_fn_deep_model_output_counts_as_bad_json() -> None:
         validator=fail_validate,
     )
     assert out[0].status == "fault"
-    assert len(spy.slot_payloads) == SLOTS_MAX_ROUNDS  # 单批槽：每轮一次调用
-    assert "slot_validation_failures" in spy.slot_payloads[1]
+    assert len(spy.slot_payloads) == 1
+    assert out[0].attempts <= pl.MAX_REPAIR_CALLS_PER_CHUNK
