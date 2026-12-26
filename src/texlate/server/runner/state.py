@@ -22,6 +22,7 @@ from texlate.pipeline.share import (
     glossary_content_hash,
     share_manifest,
 )
+from texlate.server._common import confine_task_path
 from texlate.server.logredact import scrub
 from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
@@ -127,7 +128,6 @@ def share_artifact_paths(
     """从 ``store.files.list_files(task_id)`` 解析 ``{zh-src.zip, zh.pdf, dual.json}`` 路径。"""
     files = store.files.list_files(task_id)
     out: dict[str, Path] = {}
-    root_r = task_root.resolve()
     for db_kind, arcname in (
         ("zh_src_zip", "zh-src.zip"),
         ("zh_pdf", "zh.pdf"),
@@ -136,8 +136,8 @@ def share_artifact_paths(
         rec = files.get(db_kind)
         if rec is None:
             continue
-        cand = (task_root / str(rec["path"])).resolve()
-        if cand.is_relative_to(root_r) and cand.is_file():
+        cand = confine_task_path(task_root, str(rec["path"]), must_exist=True)
+        if cand is not None:
             out[arcname] = cand
     return out
 

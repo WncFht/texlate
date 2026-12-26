@@ -394,7 +394,7 @@ def service_status(
 
 
 @service_app.command("start")
-def service_start(
+def service_start(  # noqa: PLR0913 -- CLI 选项面与 texlate web 对齐
     *,
     host: Annotated[str, typer.Option("--host", help="绑定地址")] = DEFAULT_BIND_HOST,
     port: Annotated[
@@ -408,6 +408,13 @@ def service_start(
             click_type=_CLI_PATH,
         ),
     ] = None,
+    trust_tailnet: Annotated[
+        bool,
+        typer.Option(
+            "--trust-tailnet",
+            help="local 模式下信任 Tailscale 内网来源（100.64.0.0/10、*.ts.net）",
+        ),
+    ] = False,
     wait: Annotated[
         float,
         typer.Option("--wait", help="等就绪上限秒数", min=0),
@@ -459,6 +466,8 @@ def service_start(
         "--data-dir",
         str(root),
     ]
+    if trust_tailnet:
+        argv.append("--trust-tailnet")
     try:
         pid = _spawn_detached(argv, _service_log(root))
     except OSError as e:
@@ -551,6 +560,13 @@ def service_restart(
             click_type=_CLI_PATH,
         ),
     ] = None,
+    trust_tailnet: Annotated[
+        bool,
+        typer.Option(
+            "--trust-tailnet",
+            help="local 模式下信任 Tailscale 内网来源（100.64.0.0/10、*.ts.net）",
+        ),
+    ] = False,
     wait: Annotated[
         float,
         typer.Option("--wait", help="等就绪上限秒数", min=0),
@@ -568,6 +584,7 @@ def service_restart(
         host=host,
         port=port,
         data_dir=data_dir,
+        trust_tailnet=trust_tailnet,
         wait=wait,
         open_browser=False,
     )

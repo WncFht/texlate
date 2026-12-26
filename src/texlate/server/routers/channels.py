@@ -25,7 +25,7 @@ from texlate.channels import (
     probe_channel,
 )
 from texlate.core.config import env_raw
-from texlate.server.http import _api_error, json_body_guard
+from texlate.server.http import _api_error
 from texlate.server.settings import server_mode
 
 if TYPE_CHECKING:
@@ -45,7 +45,6 @@ def _channels_gate() -> None:
 
 
 _GATE_DEP = Depends(_channels_gate)
-_JSON_GUARD_DEP = Depends(json_body_guard)
 _ROUTE_BODY_DEFAULT = Body(default_factory=RouteUpdateRequest)
 
 
@@ -95,7 +94,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     @router.put(
         "",
         response_model=ChannelsViewResponse,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def channels_put(payload: ChannelsPutRequest) -> ChannelsViewResponse:
         """整表替换写渠道配置（``ChannelStore.save`` 归一化与凭据保留语义）。"""
@@ -112,7 +110,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     @router.post(
         "/route",
         response_model=ChannelsViewResponse,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def channels_route(
         payload: Annotated[RouteUpdateRequest, _ROUTE_BODY_DEFAULT],
@@ -145,7 +142,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     @router.post(
         "/probe",
         response_model=ProbeReport,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def channels_probe(payload: ChannelProbeRequest) -> ProbeReport:
         """两段行为探针：按渠道 id 探（含回钉 ``last_probe``）或裸端点显式 key 直探。"""

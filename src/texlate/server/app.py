@@ -170,8 +170,8 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
                 await retention
             await runner.stop()
             bus.close_all()
-            await discover._aclose_clients()  # noqa: SLF001 -- lifespan 收尾钩
-            await refs._aclose_clients()  # noqa: SLF001 -- 同上 loop 桶收尾
+            await discover.aclose_clients()
+            await refs.aclose_clients()
             store.close()
 
     app = FastAPI(title="texlate-server", version=__version__, lifespan=lifespan)

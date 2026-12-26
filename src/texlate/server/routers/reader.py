@@ -6,38 +6,22 @@ import asyncio
 import json
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from fastapi import Body, Depends, Request, Response
+from fastapi import Body, Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.compile.align import seqpos_for_build
 from texlate.core.fs import atomic_json
-from texlate.server.http import _json_error, json_body_guard
+from texlate.server._common import confine_task_path
+from texlate.server.http import _json_error
 from texlate.server.schemas.common import OkResponse
 from texlate.server.schemas.reader import ReaderInfoResponse, ReadingState
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from fastapi import FastAPI
 
     from texlate.server.routers.deps import AppDeps
 
 
-def _confined_file(task_root: Path, rec: dict[str, Any] | None) -> Path | None:
-    """解析已登记文件路径，并确保其落在 ``task_root`` 目录内。"""
-    if rec is None:
-        return None
-    rel = str(rec.get("path") or "")
-    if not rel:
-        return None
-    root_r = task_root.resolve()
-    cand = (root_r / rel).resolve()
-    if not cand.is_relative_to(root_r):
-        return None
-    return cand
-
-
-_JSON_GUARD_DEP = Depends(json_body_guard)
 _READING_BODY_DEFAULT = Body(default_factory=ReadingState)
 
 
@@ -54,7 +38,14 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         row = deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
-        dual_path = _confined_file(task_root, files.get("dual_json"))
+        dual_rec = files.get("dual_json")
+        dual_path = (
+            confine_task_path(
+                task_root, str(dual_rec.get("path") or ""), must_exist=False
+            )
+            if dual_rec is not None
+            else None
+        )
         if dual_path is None:
             return _json_error(404, "dual.json 未产出", "not_found")
 
@@ -96,8 +87,22 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
                 reading = raw_reading
 
         # Resolve en_pdf / zh_pdf / seqpos.json strictly from published revision paths
-        en_pdf = _confined_file(task_root, files.get("en_pdf"))
-        zh_pdf = _confined_file(task_root, files.get("zh_pdf"))
+        en_rec = files.get("en_pdf")
+        zh_rec = files.get("zh_pdf")
+        en_pdf = (
+            confine_task_path(
+                task_root, str(en_rec.get("path") or ""), must_exist=False
+            )
+            if en_rec is not None
+            else None
+        )
+        zh_pdf = (
+            confine_task_path(
+                task_root, str(zh_rec.get("path") or ""), must_exist=False
+            )
+            if zh_rec is not None
+            else None
+        )
         seqpos: dict[str, Any] | None = None
         if en_pdf is not None and zh_pdf is not None:
             seqpos_cache = dual_path.with_name("seqpos.json")
@@ -134,7 +139,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
     @app.put(
         "/api/task/{task_id}/reader/position",
         response_model=OkResponse,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def reader_put(
         request: Request,

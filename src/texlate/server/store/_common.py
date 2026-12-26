@@ -34,6 +34,7 @@ from texlate.server.schemas.common import (
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Iterable, Sized
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from texlate.server.store import Store
@@ -124,6 +125,8 @@ CREATE TABLE IF NOT EXISTS translation_cache (
   hit_count INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL, last_hit_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_cache_last_hit
+  ON translation_cache(last_hit_at);
 
 CREATE TABLE IF NOT EXISTS task_events (
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -312,3 +315,7 @@ class _Repo:
     def conn(self) -> sqlite3.Connection:
         """返回 ``Store`` 管理的共享连接（单写者约束由 ``Store`` 统一维护）。"""
         return self._s.conn
+
+    def _tx(self) -> AbstractContextManager[sqlite3.Connection]:
+        """委托进入 ``Store`` 的可重入 ``BEGIN IMMEDIATE`` 事务上下文。"""
+        return self._s._tx()  # noqa: SLF001 -- 包内子仓储共用事务原语

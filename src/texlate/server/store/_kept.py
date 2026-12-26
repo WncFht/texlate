@@ -41,8 +41,9 @@ class KeptRepo(_Repo):
     def kept_put(self, task_id: str, ref_key: str, payload: dict[str, Any]) -> None:
         """Upsert 一条 kept（同 key 覆盖 payload + 刷 updated_at）。"""
         blob = json.dumps(payload, ensure_ascii=False)
-        if len(blob.encode("utf-8")) > KEPT_PAYLOAD_MAX:
-            msg = f"kept payload too large: {len(blob)} chars"
+        blob_bytes = len(blob.encode("utf-8"))
+        if blob_bytes > KEPT_PAYLOAD_MAX:
+            msg = f"kept payload too large: {blob_bytes} bytes"
             raise StoreError(msg)
         now = time.time()
         self.conn.execute(
@@ -52,7 +53,6 @@ class KeptRepo(_Repo):
             " payload = excluded.payload, updated_at = excluded.updated_at",
             (task_id, ref_key, blob, now, now),
         )
-        self.conn.commit()
 
     def kept_delete(self, task_id: str, ref_key: str) -> bool:
         """删一条 kept → 是否命中（未命中=False——API 层映 404）。"""
@@ -60,5 +60,4 @@ class KeptRepo(_Repo):
             "DELETE FROM kept_refs WHERE task_id = ? AND ref_key = ?",
             (task_id, ref_key),
         )
-        self.conn.commit()
         return cur.rowcount > 0

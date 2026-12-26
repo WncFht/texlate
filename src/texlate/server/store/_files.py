@@ -46,7 +46,6 @@ class FileRepo(_Repo):
             " sha256=excluded.sha256, rev=excluded.rev, created_at=excluded.created_at",
             (task_id, kind, path, size, sha, int(rev), time.time()),
         )
-        self.conn.commit()
         return {
             "kind": kind,
             "path": path,
@@ -96,13 +95,13 @@ class FileRepo(_Repo):
         清理由调用方按返回 path 负责（``delete_task`` 同分工：表行与
         ``tasks/{id}/`` 文件分两层）。
         """
-        rec = self.file_record(task_id, kind)
-        if rec is None:
-            return None
-        self.conn.execute(
-            "DELETE FROM files WHERE task_id = ? AND kind = ?", (task_id, kind)
-        )
-        self.conn.commit()
+        with self._tx() as conn:
+            rec = self.file_record(task_id, kind)
+            if rec is None:
+                return None
+            conn.execute(
+                "DELETE FROM files WHERE task_id = ? AND kind = ?", (task_id, kind)
+            )
         return str(rec["path"])
 
     def tenant_usage(self, tenant: str) -> dict[str, int]:

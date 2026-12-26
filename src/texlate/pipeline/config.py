@@ -22,7 +22,7 @@ from texlate.core.config import (
     env_str,
     opt_switch,
 )
-from texlate.core.fs import safe_is_file, safe_resolve
+from texlate.core.fs import atomic_json, safe_is_file, safe_resolve
 from texlate.latex.api import scan_tex_tree
 from texlate.xlat.pipeline import chunk_to_in
 
@@ -37,10 +37,14 @@ if TYPE_CHECKING:
     from texlate.xlat.client import ChatClient, UsageRecord
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import ChunkResult
+    from texlate.xlat.prompts import PaperPromptPrefix
     from texlate.xlat.state import ChunkRecord
 
 #: L2 各管线共享的目标语言白名单（TeX / HTML / DOCX / EPUB / PDF）。
 TARGET_LANGS: Final[frozenset[str]] = frozenset({"zh-CN", "zh-TW", "en"})
+
+#: 冻结论文级前置 Prompt 的持久化文件名（位于 ``export-state/`` 目录下）。
+PROMPT_PREFIX_FILE: Final = "prefix.json"
 
 #: 前言要素开关白名单（供 ``options.front_matter`` 与 ``TEXLATE_FRONT_MATTER`` 使用）。
 FRONT_MATTER_NAMES: Final[frozenset[str]] = frozenset({"abstract", "title", "author"})
@@ -472,46 +476,110 @@ def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
     return meter, sink
 
 
-def merge_usage_meters(dst: dict[str, Any], src: Mapping[str, Any] | None) -> None:
-    """将 ``src`` 中的用量计数与分阶段明细就地累加到 ``dst``。"""
-    if not src:
-        return
-    for k in (
-        "calls",
-        "prompt_tokens",
-        "completion_tokens",
-        "cached_tokens",
-        "cache_write_tokens",
-        "reasoning_tokens",
-        "truncated_calls",
+def save_prompt_prefix(path: Path, prefix: PaperPromptPrefix) -> None:
+    """将冻结的 ``PaperPromptPrefix`` 原子持久化至 ``export-state/prefix.json``。"""
+    to_dict = getattr(prefix, "to_dict", None)
+    if callable(to_dict):
+        data = to_dict()
+    else:
+        data = {
+            "src_lang": prefix.src_lang,
+            "tgt_lang": prefix.tgt_lang,
+            "doc_glossary": dict(prefix.doc_glossary),
+            "paper_ctx": prefix.paper_ctx,
+            "ph_manifest": prefix.ph_manifest,
+            "system": prefix.system,
+            "cache_key": prefix.cache_key,
+            "prompt_domain": str(getattr(prefix, "prompt_domain", "latex")),
+        }
+    atomic_json(path, data)
+
+
+def _parse_prompt_prefix(raw: dict[str, Any]) -> PaperPromptPrefix | None:
+    """将已反序列化的字典还原为 ``PaperPromptPrefix``，字段非法时返回 ``None``。"""
+    from texlate.xlat.prompts import PaperPromptPrefix  # noqa: PLC0415
+
+    from_dict = getattr(PaperPromptPrefix, "from_dict", None)
+    if callable(from_dict):
+        try:
+            loaded = from_dict(raw)
+        except (KeyError, TypeError, ValueError):
+            return None
+        return loaded if isinstance(loaded, PaperPromptPrefix) else None
+    system = raw.get("system")
+    cache_key = raw.get("cache_key")
+    src_lang = raw.get("src_lang")
+    tgt_lang = raw.get("tgt_lang")
+    if not (
+        isinstance(system, str)
+        and system
+        and isinstance(cache_key, str)
+        and cache_key
+        and isinstance(src_lang, str)
+        and isinstance(tgt_lang, str)
     ):
-        dst[k] = int(dst.get(k, 0) or 0) + int(src.get(k, 0) or 0)
-    dst["latency_s"] = float(dst.get("latency_s", 0.0) or 0.0) + float(
-        src.get("latency_s", 0.0) or 0.0
+        return None
+    raw_gloss = raw.get("doc_glossary")
+    doc_glossary = (
+        {str(k): str(v) for k, v in raw_gloss.items()}
+        if isinstance(raw_gloss, dict)
+        else {}
     )
-    src_stages = src.get("by_stage")
-    if isinstance(src_stages, dict):
-        dst_stages: dict[str, dict[str, Any]] = dst.setdefault("by_stage", {})
-        for stage, vals in src_stages.items():
-            if not isinstance(vals, dict):
-                continue
-            cur = dst_stages.get(stage)
-            if cur is None:
-                cur = _blank_stage_usage()
-                dst_stages[stage] = cur
-            for k in (
-                "calls",
-                "prompt_tokens",
-                "completion_tokens",
-                "cached_tokens",
-                "cache_write_tokens",
-                "reasoning_tokens",
-                "truncated_calls",
-            ):
-                cur[k] = int(cur.get(k, 0) or 0) + int(vals.get(k, 0) or 0)
-            cur["latency_s"] = float(cur.get("latency_s", 0.0) or 0.0) + float(
-                vals.get("latency_s", 0.0) or 0.0
-            )
+    paper_ctx = raw.get("paper_ctx")
+    ph_manifest = raw.get("ph_manifest")
+    return PaperPromptPrefix(
+        system=system,
+        cache_key=cache_key,
+        src_lang=src_lang,
+        tgt_lang=tgt_lang,
+        doc_glossary=doc_glossary,
+        paper_ctx=paper_ctx if isinstance(paper_ctx, str) else "",
+        ph_manifest=ph_manifest if isinstance(ph_manifest, str) else "",
+    )
+
+
+def load_prompt_prefix(path: Path) -> PaperPromptPrefix | None:
+    """从磁盘加载已持久化的 ``PaperPromptPrefix``；文件缺失或损坏时返回 ``None``。"""
+    if not safe_is_file(path):
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return _parse_prompt_prefix(raw) if isinstance(raw, dict) else None
+
+
+def materialize_prompt_prefix(
+    chunk_rows: Sequence[Mapping[str, Any]],
+    *,
+    tgt_lang: str,
+    src_lang: str = "English",
+    glossary: Glossary | None = None,
+) -> PaperPromptPrefix:
+    """当 ``prefix.json`` 缺席时，根据分块输入与术语表优雅重建 ``PaperPromptPrefix``。"""
+    from texlate.xlat import placeholders, prompts  # noqa: PLC0415
+
+    texts = [str(r.get("src_text") or "") for r in chunk_rows]
+    doc_glossary = glossary.doc_filter(texts) if glossary is not None else {}
+    paper_ctx = next(
+        (
+            str(r.get("src_text") or "")[: prompts.PAPER_CTX_MAX_CHARS]
+            for r in chunk_rows
+            if str(r.get("kind") or "") == "abstract" and r.get("src_text")
+        ),
+        "",
+    )
+    ph_manifest = placeholders.render_placeholder_manifest(
+        placeholders.collect_doc_placeholders(texts),
+        max_chars=prompts.PH_MANIFEST_MAX_CHARS,
+    )
+    return prompts.build_paper_prefix(
+        src_lang=src_lang,
+        tgt_lang=tgt_lang,
+        doc_glossary=doc_glossary,
+        paper_ctx=paper_ctx,
+        ph_manifest=ph_manifest,
+    )
 
 
 def drain_usage_meter(meter: dict[str, Any]) -> dict[str, Any]:
@@ -718,6 +786,7 @@ __all__ = [
     "FRONT_MATTER_NAMES",
     "NULL_SINK",
     "PIPE_TO_DB",
+    "PROMPT_PREFIX_FILE",
     "SENTINELS",
     "TARGET_LANGS",
     "BuildArtifacts",
@@ -740,8 +809,9 @@ __all__ = [
     "dual_chunk_row",
     "front_matter_of",
     "load_glossary",
+    "load_prompt_prefix",
+    "materialize_prompt_prefix",
     "md_member_name",
-    "merge_usage_meters",
     "new_usage_meter",
     "pdf_pages",
     "precheck_reject",
@@ -749,6 +819,7 @@ __all__ = [
     "resolve_glossary_layers",
     "resolve_glossary_path",
     "row_json",
+    "save_prompt_prefix",
     "scan_tree",
     "tgt_lang_name",
     "usage_cache_hit_rate",

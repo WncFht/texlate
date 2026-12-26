@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -29,22 +30,24 @@ from texlate.pipeline._artifacts import (
 )
 from texlate.pipeline._overlay import apply_fix_overlay, capture_fix_overlay
 from texlate.pipeline.config import (
+    PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RouteRejectError,
     RunConfig,
     RunResult,
     auto_glossary_fn,
-    chunk_db_id,
     delivered,
     load_glossary,
     new_usage_meter,
+    save_prompt_prefix,
     tgt_lang_name,
     usage_cache_hit_rate,
 )
-from texlate.pipeline.logfix import judge_unknown_envs
 from texlate.pipeline.tex_base import (
     ParseOutcome,
     _safe_probe,
+    build_chunk_inputs,
+    collect_blocked_env_cids,
     parse_base,
     prepare_base,
 )
@@ -53,7 +56,6 @@ from texlate.pipeline.tex_compile import (
 )
 from texlate.xlat.client import ChatClient
 from texlate.xlat.pipeline import (
-    ChunkIn,
     ChunkResult,
     MockTranslator,
     PipelineConfig,
@@ -232,36 +234,13 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             cb.sink_event("stage", {"stage": "translate"})
 
             # 译前未知环境判定：被拦截环境直接跳过翻译，不白烧 token
-            blocked_cids: set[str] = set()
             ej_on = env_switch(ENV_ENV_JUDGE, explicit=config.env_judge, default=False)
-            if ej_on and not isinstance(tr, MockTranslator):
-                samples: dict[str, str] = {}
-                for res in parsed.scans.values():
-                    for c in res.chunks:
-                        if c.env and c.env not in samples:
-                            samples[c.env] = c.content
-                if samples:
-                    verdicts = await judge_unknown_envs(samples, tr)
-                    blocked_envs = {e for e, ok in verdicts.items() if not ok}
-                    if blocked_envs:
-                        blocked_cids = {
-                            chunk_db_id(rel, c.span.start, c.span.end)
-                            for rel, sres in parsed.scans.items()
-                            for c in sres.chunks
-                            if c.env in blocked_envs
-                        }
-
-            frag_of = ph_frag_map_for_scans(parsed.scans)
-            inputs = [
-                ChunkIn(
-                    chunk_id=str(r["chunk_id"]),
-                    content=str(r["src_text"]),
-                    kind=str(r["kind"]),
-                    ph_fragments=frag_of.get(str(r["chunk_id"])),
-                )
-                for r in chunk_rows
-                if str(r["chunk_id"]) not in blocked_cids
-            ]
+            blocked_cids = (
+                await collect_blocked_env_cids(parsed.scans, tr) if ej_on else set()
+            )
+            inputs = build_chunk_inputs(
+                chunk_rows, parsed.scans, blocked_cids=blocked_cids
+            )
             state_store = state
             if state_store is None:
                 model_name = (
@@ -288,6 +267,18 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                 if ag_on and client is not None
                 else None
             )
+            done_count = 0
+
+            def _on_chunk_result(res_c: ChunkResult) -> None:
+                nonlocal done_count
+                done_count += 1
+                cb.sink_event(
+                    "translate",
+                    {"phase": "chunk", "done": done_count, "status": res_c.status},
+                )
+                if cb.on_chunk_result is not None:
+                    cb.on_chunk_result(res_c)
+
             pipe = XlatPipeline(
                 tr,
                 config=PipelineConfig(
@@ -299,10 +290,16 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                 state=state_store,
                 validator=pair_feedback,
                 cache=cache,
-                on_result=cb.on_chunk_result,
+                on_result=_on_chunk_result,
             )
+            cb.sink_event("translate", {"phase": "start", "total": len(inputs)})
             results: list[ChunkResult] = await pipe.run(inputs) if inputs else []
             frozen_prefix = pipe.prefix
+            if frozen_prefix is not None:
+                with contextlib.suppress(OSError):
+                    save_prompt_prefix(
+                        work_dir / "export-state" / PROMPT_PREFIX_FILE, frozen_prefix
+                    )
             by_cid = {r.chunk_id: r for r in results}
             for row in chunk_rows:
                 cid = str(row["chunk_id"])
@@ -323,6 +320,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             cb.sink_event(
                 "translate",
                 {
+                    "phase": "done",
                     "chunks": len(chunk_rows),
                     "ok": len(translations),
                     "failed": len(chunk_rows) - len(translations),

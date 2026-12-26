@@ -22,14 +22,14 @@ import logging
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Depends, Request, Response
+from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server import bibexport
 from texlate.server._common import norm_doi, src_tar_path
 from texlate.server._ttlcache import LoopClientPool, _TtlCache
-from texlate.server.http import _api_error, json_body_guard
+from texlate.server.http import _api_error
 from texlate.server.schemas.refs import (
     KeptRef,
     KeptRefPutRequest,
@@ -91,8 +91,8 @@ def _client() -> httpx.AsyncClient:
     return _clients.get()
 
 
-async def _aclose_clients() -> None:
-    """尽力关全部 loop 桶 client——app lifespan 收尾用。"""
+async def aclose_clients() -> None:
+    """尽力关闭全部事件循环桶内的上游 HTTP 客户端，供应用 lifespan 收尾调用。"""
     await _clients.aclose_all()
 
 
@@ -329,7 +329,7 @@ async def _kept_put(
     try:
         deps.store.kept.kept_put(task_id, req.key, raw_payload)
     except StoreError as e:
-        raise _api_error(400, str(e), "bad_request") from e
+        raise _api_error(400, str(e), "invalid_request") from e
     return {"kept": True}
 
 
@@ -349,7 +349,7 @@ def _qint(request: Request, name: str) -> int:
     try:
         return int(raw)
     except ValueError as e:
-        raise _api_error(400, f"{name}: int flag", "bad_request") from e
+        raise _api_error(400, f"{name}: int flag", "invalid_request") from e
 
 
 async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
@@ -389,9 +389,6 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
     return Response(content=body, media_type="text/x-bibtex", headers=headers)
 
 
-_JSON_GUARD_DEP = Depends(json_body_guard)
-
-
 def register(app: FastAPI, deps: AppDeps) -> None:
     """``POST /api/refs/lookup`` + M4：kept CRUD 与 ``refs.bib`` 导出端点。"""
 
@@ -399,7 +396,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         "/api/refs/lookup",
         response_model=RefsLookupResponse,
         response_model_exclude_none=True,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def refs_lookup(payload: RefsLookupRequest) -> dict[str, Any]:
         return await _lookup(payload)
@@ -417,7 +413,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     @app.put(
         "/api/task/{task_id}/refs/kept",
         response_model=KeptRefStatusResponse,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def refs_kept_put(
         request: Request, task_id: str, payload: KeptRefPutRequest

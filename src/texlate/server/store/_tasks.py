@@ -113,7 +113,6 @@ class TaskRepo(_Repo):
                 now,
             ),
         )
-        self.conn.commit()
         row = self.get(task_id)
         assert row is not None  # noqa: S101 -- 刚插入的行必然存在
         return row
@@ -282,6 +281,16 @@ class TaskRepo(_Repo):
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def queue_position(self, task_id: str, created_at: float) -> int:
+        """单条 SQL 统计排队位次（与 ``queued_rows`` 排序口径一致，1-based）。"""
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS pos FROM tasks"
+            " WHERE status = 'queued' AND auth_source != 'header'"
+            " AND (created_at < ? OR (created_at = ? AND id <= ?))",
+            (created_at, created_at, task_id),
+        ).fetchone()
+        return int(row["pos"] or 0) if row is not None else 0
+
     def delete_task(self, task_id: str) -> bool:
         """删任务行——FK ``ON DELETE CASCADE`` 带走 chunks/files/events/usage。
 
@@ -302,7 +311,6 @@ class TaskRepo(_Repo):
             )
         else:
             cur = self.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-        self.conn.commit()
         return cur.rowcount > 0
 
     # ------------------------------------------------------------ 状态迁移
@@ -329,49 +337,51 @@ class TaskRepo(_Repo):
         当场 ``ProgrammingError`` 炸响而非静默竞写），判定与写之间无
         插入窗，不需要 ``UPDATE ... WHERE status=?`` 条件写兜底。
         """
-        row = self.get(task_id)
-        if row is None:
-            msg = f"task not found: {task_id}"
-            raise StoreError(msg)
-        cur = row["status"]
-        if not force:
-            legal = (to == "cancelled" and cur in ACTIVE_STATUSES) or (
-                to == "queued" and cur in RETRYABLE_FROM
-            )
-            if not legal:
-                raise TransitionError(task_id, cur, to)
-        fields: dict[str, Any] = {"status": to}  # updated_at 由 _set_fields 统一打戳
-        if stage is not _UNSET:
-            fields["stage"] = stage
-        elif to in STAGES:
-            fields["stage"] = to
-        if progress is not None:
-            fields["progress"] = progress
-        if message is not None:
-            fields["message"] = message
-        if error is not _UNSET:
-            fields["error_json"] = (
-                json.dumps(error, ensure_ascii=False) if error is not None else None
-            )
-        if to in STAGES and row["started_at"] is None:
-            fields["started_at"] = time.time()
-        if to in TERMINAL_STATUSES:
-            fields["finished_at"] = time.time()
-            fields["stage"] = None
-        if to == "queued":
-            # 重入队：清 worker 认领标记与 stage
-            fields["worker_id"] = None
-            fields["stage"] = None
-            fields["error_json"] = None
-            fields["finished_at"] = None
-        self._set_fields(task_id, fields)
-        self.conn.commit()
-        out = self.get(task_id)
-        assert out is not None  # noqa: S101 -- 刚更新的行必然存在
-        return out
+        with self._tx():
+            row = self.get(task_id)
+            if row is None:
+                msg = f"task not found: {task_id}"
+                raise StoreError(msg)
+            cur = row["status"]
+            if not force:
+                legal = (to == "cancelled" and cur in ACTIVE_STATUSES) or (
+                    to == "queued" and cur in RETRYABLE_FROM
+                )
+                if not legal:
+                    raise TransitionError(task_id, cur, to)
+            fields: dict[str, Any] = {
+                "status": to
+            }  # updated_at 由 _set_fields 统一打戳
+            if stage is not _UNSET:
+                fields["stage"] = stage
+            elif to in STAGES:
+                fields["stage"] = to
+            if progress is not None:
+                fields["progress"] = progress
+            if message is not None:
+                fields["message"] = message
+            if error is not _UNSET:
+                fields["error_json"] = (
+                    json.dumps(error, ensure_ascii=False) if error is not None else None
+                )
+            if to in STAGES and row["started_at"] is None:
+                fields["started_at"] = time.time()
+            if to in TERMINAL_STATUSES:
+                fields["finished_at"] = time.time()
+                fields["stage"] = None
+            if to == "queued":
+                # 重入队：清 worker 认领标记与 stage
+                fields["worker_id"] = None
+                fields["stage"] = None
+                fields["error_json"] = None
+                fields["finished_at"] = None
+            self._set_fields(task_id, fields)
+            out = self.get(task_id)
+            assert out is not None  # noqa: S101 -- 刚更新的行必然存在
+            return out
 
     def _set_fields(self, task_id: str, fields: dict[str, Any]) -> None:
-        """UPDATE tasks 不 commit（flush 事务内复用）。"""
+        """UPDATE tasks 不额外启事务（供外层 ``_tx()`` 或单写语句复用）。"""
         fields = {**fields, "updated_at": time.time()}
         sets = _set_clause(fields)
         self.conn.execute(
@@ -384,7 +394,6 @@ class TaskRepo(_Repo):
         if not fields:
             return
         self._set_fields(task_id, fields)
-        self.conn.commit()
 
     def claim(self, task_id: str, worker_id: str) -> None:
         """Worker 认领标记（崩溃恢复判定依据）。"""
@@ -396,42 +405,42 @@ class TaskRepo(_Repo):
             "UPDATE tasks SET updated_at = ? WHERE id = ?",
             (time.time(), task_id),
         )
-        self.conn.commit()
 
     def recover_startup(self) -> dict[str, int]:
         """启动恢复（§3.4.4）：遗留 ACTIVE → interrupted；header 源 → needs_auth。"""
         active = tuple(ACTIVE_STATUSES - {"queued"})
         qmarks = _qmarks(active)
-        rows = self.conn.execute(
-            f"SELECT id, auth_source FROM tasks WHERE status IN ({qmarks})",  # noqa: S608 -- '?' 占位符拼接，值全走绑定参数
-            active,
-        ).fetchall()
-        n_interrupted = n_needs_auth = 0
-        for r in rows:
-            target = "needs_auth" if r["auth_source"] == "header" else "interrupted"
-            now = time.time()
-            self.conn.execute(
-                "UPDATE tasks SET status = ?, stage = NULL, worker_id = NULL,"
-                " updated_at = ?, finished_at = ? WHERE id = ?",
-                (target, now, now, r["id"]),
+        with self._tx() as conn:
+            rows = conn.execute(
+                f"SELECT id, auth_source FROM tasks WHERE status IN ({qmarks})",  # noqa: S608 -- '?' 占位符拼接，值全走绑定参数
+                active,
+            ).fetchall()
+            n_interrupted = n_needs_auth = 0
+            for r in rows:
+                target = "needs_auth" if r["auth_source"] == "header" else "interrupted"
+                now = time.time()
+                conn.execute(
+                    "UPDATE tasks SET status = ?, stage = NULL, worker_id = NULL,"
+                    " updated_at = ?, finished_at = ? WHERE id = ?",
+                    (target, now, now, r["id"]),
+                )
+                if target == "needs_auth":
+                    n_needs_auth += 1
+                else:
+                    n_interrupted += 1
+            # queued + header 源：凭证只活在死亡进程的内存 secrets 里，
+            # 永远等不到——分流 needs_auth（用户带 key retry 可续）；其余
+            # queued 由 TaskRunner.start 重放回内存队列续跑
+            now_q = time.time()
+            n_needs_auth += conn.execute(
+                "UPDATE tasks SET status = 'needs_auth', stage = NULL,"
+                " worker_id = NULL, updated_at = ?, finished_at = ?"
+                " WHERE status = 'queued' AND auth_source = 'header'",
+                (now_q, now_q),
+            ).rowcount
+            # queued 行残留 worker_id 也清掉
+            conn.execute(
+                "UPDATE tasks SET worker_id = NULL WHERE status = 'queued'"
+                " AND worker_id IS NOT NULL"
             )
-            if target == "needs_auth":
-                n_needs_auth += 1
-            else:
-                n_interrupted += 1
-        # queued + header 源：凭证只活在死亡进程的内存 secrets 里，
-        # 永远等不到——分流 needs_auth（用户带 key retry 可续）；其余
-        # queued 由 TaskRunner.start 重放回内存队列续跑
-        n_needs_auth += self.conn.execute(
-            "UPDATE tasks SET status = 'needs_auth', stage = NULL,"
-            " worker_id = NULL, updated_at = ?, finished_at = ?"
-            " WHERE status = 'queued' AND auth_source = 'header'",
-            (time.time(), time.time()),
-        ).rowcount
-        # queued 行残留 worker_id 也清掉
-        self.conn.execute(
-            "UPDATE tasks SET worker_id = NULL WHERE status = 'queued'"
-            " AND worker_id IS NOT NULL"
-        )
-        self.conn.commit()
         return {"interrupted": n_interrupted, "needs_auth": n_needs_auth}

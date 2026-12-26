@@ -14,21 +14,20 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Body, Depends, FastAPI, Query, Request, Response
+from fastapi import Body, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.pipeline.config import front_matter_of
 from texlate.pipeline.share import cache_key_for
-from texlate.server._common import slim_terminal_tasks
+from texlate.server._common import confine_task_path, slim_terminal_tasks
 from texlate.server.events import sse_frame
 from texlate.server.http import (
     _accepted,
     _clean_task_options,
     _json_error,
     _options_json_checked,
-    json_body_guard,
 )
 from texlate.server.runner import artifact_urls
 from texlate.server.schemas.tasks import (
@@ -60,7 +59,6 @@ if TYPE_CHECKING:
 
 #: ``/api/tasks?status=`` 过滤的合法值域——11 态机全集（ACTIVE+TERMINAL）。
 _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
-_JSON_GUARD_DEP = Depends(json_body_guard)
 _TRANSLATE_BODY_DEFAULT = Body(default_factory=TranslateRequest)
 _RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
 
@@ -78,10 +76,9 @@ async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
     def _wipe() -> None:
         for d in ("base", "builds"):
             shutil.rmtree(task_root / d, ignore_errors=True)
-        resolved_root = task_root.resolve()
         for _kind, rec in recs:
-            stale = (task_root / str(rec["path"])).resolve()
-            if stale.is_relative_to(resolved_root):
+            stale = confine_task_path(task_root, str(rec["path"]), must_exist=False)
+            if stale is not None:
                 with suppress(OSError):
                     stale.unlink(missing_ok=True)
 
@@ -98,7 +95,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         "/api/arxiv/{arxiv_id:path}/translate",
         response_model=AcceptedResponse,
         response_model_exclude_none=True,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def arxiv_translate(
         request: Request,
@@ -349,7 +345,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         "/api/task/{task_id}/retry",
         response_model=AcceptedResponse,
         response_model_exclude_none=True,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def task_retry(
         request: Request,
@@ -477,6 +472,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             return _json_error(
                 409,
                 f"task {task_id} is {row['status']}: cancel first",
+                "invalid_transition",
+            )
+        if task_id in deps.runner.inflight_task_ids():
+            return _json_error(
+                409,
+                f"task {task_id} has an inflight job: wait or cancel first",
                 "invalid_transition",
             )
         # 先发终帧再删行——task_events FK 挂 tasks(id)，删后 publish 即

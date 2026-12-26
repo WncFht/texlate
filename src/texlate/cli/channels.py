@@ -50,12 +50,15 @@ def _cred_text(c: ChannelRecord) -> str:
 
 
 def _model_chip(entry: ModelEntry) -> str:
-    """格式化模型展示名（含重定向名时显示为 ``model(redirect)``）。"""
-    return (
+    """格式化模型展示名（含重定向名与非空 ``reasoning_effort`` 徽标）。"""
+    base = (
         f"{entry.model}({entry.redirect_model})"
         if entry.redirect_model
         else entry.model
     )
+    if entry.reasoning_effort:
+        return f"{base} [effort={entry.reasoning_effort}]"
+    return base
 
 
 def _probe_line(c: ChannelRecord) -> str:
@@ -163,3 +166,56 @@ def channels_route(
         raise typer.Exit(1) from None
     r = saved.route
     typer.echo(f"route → channel_id={r.channel_id}  model={r.model or '（未选）'}")
+
+
+@channels_app.command("set-effort")
+def channels_set_effort(
+    cid: Annotated[str, typer.Argument(help="渠道 id")],
+    model: Annotated[str, typer.Argument(help="模型名（支持本地名或线名）")],
+    effort: Annotated[
+        str,
+        typer.Argument(
+            help="推理强度（none|minimal|low|medium|high|xhigh，或 default/clear 清空）"
+        ),
+    ],
+) -> None:
+    """设置指定渠道下某模型的 ``reasoning_effort`` 并写回 ``channels.json``。"""
+    from texlate.channels import (  # noqa: PLC0415
+        REASONING_EFFORTS,
+        local_model_name,
+        wire_model,
+    )
+
+    channels, route, cstore = _view()
+    ch = _find(channels, cid)
+    if ch is None:
+        typer.echo(f"渠道不存在：{cid}", err=True)
+        raise typer.Exit(2)
+    raw_effort = effort.strip().lower()
+    norm_effort = "" if raw_effort in ("", "default", "clear", "unset") else raw_effort
+    if norm_effort and norm_effort not in REASONING_EFFORTS:
+        allowed = ", ".join(e for e in REASONING_EFFORTS if e)
+        typer.echo(
+            f"无效 reasoning_effort {effort!r}（允许值：{allowed} 或 default）",
+            err=True,
+        )
+        raise typer.Exit(2)
+    matched = False
+    new_models = []
+    for entry in ch.models:
+        if model in (entry.model, local_model_name(entry), wire_model(entry)):
+            new_models.append(
+                entry.model_copy(update={"reasoning_effort": norm_effort})
+            )
+            matched = True
+        else:
+            new_models.append(entry)
+    if not matched:
+        typer.echo(f"渠道 {cid} 下未找到模型：{model}", err=True)
+        raise typer.Exit(2)
+    updated_channels = [
+        c.model_copy(update={"models": new_models}) if c.id == cid else c
+        for c in channels
+    ]
+    cstore.save(updated_channels, route)
+    typer.echo(f"{cid}/{model}: reasoning_effort → {norm_effort or '（默认）'}")

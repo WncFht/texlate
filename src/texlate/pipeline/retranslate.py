@@ -23,21 +23,22 @@ from texlate.compile.engine import InjectRejectError, engine_for, prepare_build
 from texlate.compile.judge import Verdict, judge
 from texlate.core.config import ENV_NO_SEQ_MARKS, env_flag
 from texlate.core.texlog import log_text_of
+from texlate.pipeline._artifacts import package_build_artifacts
 from texlate.pipeline.config import (
+    PROMPT_PREFIX_FILE,
     BuildArtifacts,
     PipelineCallbacks,
     RunConfig,
     chunk_db_id,
+    load_prompt_prefix,
+    materialize_prompt_prefix,
     tgt_lang_name,
 )
 from texlate.pipeline.logfix import merge_flags
 from texlate.pipeline.tex import (
     apply_fix_overlay,
-    build_dual_and_seqpos,
-    build_md_zip,
     parse_base,
     splice_zh_tree,
-    zip_zh_sources,
 )
 from texlate.xlat.client import usage_stage
 from texlate.xlat.pipeline import (
@@ -153,6 +154,15 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         )
 
     # 1. 经 XlatPipeline 重译单个文本块（复用冻结前缀与段级缓存，打标 retranslate 阶段）
+    eff_prefix = prefix
+    if eff_prefix is None:
+        eff_prefix = load_prompt_prefix(work_dir / "export-state" / PROMPT_PREFIX_FILE)
+    if eff_prefix is None:
+        eff_prefix = materialize_prompt_prefix(
+            chunk_rows,
+            tgt_lang=tgt_lang_name(config.target_lang),
+            glossary=glossary,
+        )
     pipe = XlatPipeline(
         translator,
         config=PipelineConfig(
@@ -162,7 +172,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         glossary=glossary,
         validator=pair_feedback,
         cache=cache,
-        prefix=prefix,
+        prefix=eff_prefix,
     )
     with usage_stage("retranslate"):
         chunk_res = await pipe.retranslate_chunk(target_ci, feedback)
@@ -343,54 +353,20 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         zh_pdf = build_dir / "zh.pdf"
         shutil.copyfile(comp_res.pdf, zh_pdf)
 
-    compile_log = build_dir / "compile.log"
-    compile_log.write_text(log_text_of(comp_res), encoding="utf-8", newline="")
-    zh_zip = await asyncio.to_thread(
-        zip_zh_sources, zh_dir, build_dir / "zh-src.zip", should_cancel=cb.should_cancel
-    )
-    dual_path, seqpos_path = await asyncio.to_thread(
-        build_dual_and_seqpos,
-        build_dir,
+    artifacts = await package_build_artifacts(
+        rev=next_rev,
+        engine=engine_name,
+        build_dir=build_dir,
+        zh_dir=zh_dir,
         en_pdf=en_pdf,
         zh_pdf=zh_pdf,
         chunk_rows=updated_rows,
         scans=scans,
-        zh_dir=zh_dir,
         callbacks=cb,
-    )
-    md_zip = (
-        await asyncio.to_thread(build_md_zip, build_dir, updated_rows)
-        if zh_pdf is None
-        else None
-    )
-
-    files_map: dict[str, Path] = {
-        "zh_src_zip": zh_zip,
-        "dual_json": dual_path,
-        "compile_log": compile_log,
-    }
-    if en_pdf is not None:
-        files_map["en_pdf"] = en_pdf
-    if zh_pdf is not None:
-        files_map["zh_pdf"] = zh_pdf
-    if md_zip is not None:
-        files_map["md_zip"] = md_zip
-
-    artifacts = BuildArtifacts(
-        rev=next_rev,
-        engine=engine_name,
-        build_dir=build_dir,
-        en_pdf=en_pdf,
-        zh_pdf=zh_pdf,
-        zh_src_zip=zh_zip,
-        dual_json=dual_path,
-        seqpos_json=seqpos_path,
-        compile_log=compile_log,
-        md_zip=md_zip,
+        comp_res=comp_res,
         fix_overlay_dir=(
             build_dir / "fix-overlay" if (build_dir / "fix-overlay").is_dir() else None
         ),
-        files=files_map,
     )
 
     if cb.on_publish is not None:

@@ -31,23 +31,23 @@ from texlate.core.config import (
 )
 from texlate.core.texlog import log_text_of
 from texlate.pipeline._artifacts import (
-    build_dual_and_seqpos,
-    build_md_zip,
     compile_en_pdf,
+    package_build_artifacts,
     splice_zh_tree,
-    zip_zh_sources,
 )
 from texlate.pipeline._overlay import (
     capture_fix_overlay,
     snapshot_sources,
 )
 from texlate.pipeline.config import (
-    BuildArtifacts,
+    PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
     RunConfig,
     RunResult,
     chunk_db_id,
+    load_prompt_prefix,
+    materialize_prompt_prefix,
     precheck_reject,
     reject_verdict,
     tgt_lang_name,
@@ -207,13 +207,25 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         if fidx in spans_by_fidx and (zh_dir / rel).is_file()
     }
 
+    eff_prefix = prefix
+    if eff_prefix is None:
+        eff_prefix = load_prompt_prefix(work_dir / "export-state" / PROMPT_PREFIX_FILE)
+    if eff_prefix is None and translator is not None:
+        eff_prefix = materialize_prompt_prefix(
+            chunk_rows,
+            tgt_lang=tgt_lang_name(config.target_lang),
+            glossary=glossary,
+        )
+
     if (
         _resid_sweep_enabled(config)
         and translator is not None
         and not isinstance(translator, MockTranslator)
     ):
         try:
-            metrics = await sweep_tree(zh_dir, translator, cache=cache, prefix=prefix)
+            metrics = await sweep_tree(
+                zh_dir, translator, cache=cache, prefix=eff_prefix
+            )
             if metrics.get("spans"):
                 callbacks.log(
                     f"resid_sweep: {metrics['replaced']}/{metrics['spans']} spans 补译"
@@ -349,7 +361,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             glossary=glossary,
             validator=pair_feedback,
             cache=cache,
-            prefix=prefix,
+            prefix=eff_prefix,
         )
         # 若 resid_sweep / prepare_build / precheck_pass 改动了任意扫描文件长度，失效其区间缓存以强制 chunk_spans 重对齐
         for fidx, (rel, _sres) in enumerate(scans.items()):
@@ -380,7 +392,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             seq_marks=seq_marks,
         )
         callbacks.logfix(logfix_rep)
-        callbacks.sink_event("logfix", logfix_rep)
+        callbacks.sink_event("logfix", {"phase": "done", **logfix_rep})
         if v_lf is not None:
             verdict = v_lf
         # 将 logfix 重译或回退的分块同步回 cur_trans
@@ -415,7 +427,11 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "fallback_engine": fix_outcome.fallback_engine,
             "overlay_files": list(fix_outcome.overlay_files),
         }
-        callbacks.sink_event("fixloop", fixloop_summary)
+        for round_info in cell.get("rounds") or ():
+            callbacks.sink_event("fixloop", {"phase": "round", "round": round_info})
+        callbacks.sink_event(
+            "fixloop", {"phase": "done", "cell": cell, **fixloop_summary}
+        )
         actions_all.extend(fix_outcome.actions)
         final_flags = merge_flags(probe_flags, fix_outcome.engine_flags) or []
         if fix_outcome.res is not None:
@@ -594,38 +610,17 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         cb.fixloop(winner.fixloop_summary)
 
     if winner.inject_rejected is not None:
-        zh_zip = await asyncio.to_thread(
-            zip_zh_sources,
-            winner.zh_dir,
-            winner.build_dir / "zh-src.zip",
-            should_cancel=cb.should_cancel,
-        )
-        dual_path, _ = await asyncio.to_thread(
-            build_dual_and_seqpos,
-            winner.build_dir,
+        artifacts = await package_build_artifacts(
+            rev=rev,
+            engine=winner.engine,
+            build_dir=winner.build_dir,
+            zh_dir=winner.zh_dir,
             en_pdf=winner.en_pdf,
             zh_pdf=None,
             chunk_rows=chunk_rows,
             scans=scans,
-            zh_dir=winner.zh_dir,
             callbacks=cb,
-        )
-        md_zip = await asyncio.to_thread(build_md_zip, winner.build_dir, chunk_rows)
-        files_map: dict[str, Path] = {"zh_src_zip": zh_zip, "dual_json": dual_path}
-        if winner.en_pdf is not None:
-            files_map["en_pdf"] = winner.en_pdf
-        if md_zip is not None:
-            files_map["md_zip"] = md_zip
-        artifacts = BuildArtifacts(
-            rev=rev,
-            engine=winner.engine,
-            build_dir=winner.build_dir,
-            en_pdf=winner.en_pdf,
-            zh_src_zip=zh_zip,
-            dual_json=dual_path,
-            md_zip=md_zip,
             fix_overlay_dir=winner.fix_overlay_dir,
-            files=files_map,
         )
         if cb.on_publish is not None:
             cb.on_publish(rev, winner.engine, artifacts)
@@ -648,18 +643,6 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             },
         )
 
-    # 在胜出构建目录 winner.build_dir 内打包最终产物
-    zh_zip = await asyncio.to_thread(
-        zip_zh_sources,
-        winner.zh_dir,
-        winner.build_dir / "zh-src.zip",
-        should_cancel=cb.should_cancel,
-    )
-    compile_log: Path | None = None
-    if winner.res is not None:
-        compile_log = winner.build_dir / "compile.log"
-        compile_log.write_text(log_text_of(winner.res), encoding="utf-8", newline="")
-
     # 生成 dual.json 前同步 logfix 的重译与回退结果到分块视图
     effective_rows = []
     for r in chunk_rows:
@@ -673,43 +656,19 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             r_copy["translation"] = r_copy.get("src_text")
         effective_rows.append(r_copy)
 
-    dual_path, seqpos_path = await asyncio.to_thread(
-        build_dual_and_seqpos,
-        winner.build_dir,
+    # 在胜出构建目录 winner.build_dir 内统一打包最终产物
+    artifacts = await package_build_artifacts(
+        rev=rev,
+        engine=winner.engine,
+        build_dir=winner.build_dir,
+        zh_dir=winner.zh_dir,
         en_pdf=winner.en_pdf,
         zh_pdf=winner.zh_pdf,
         chunk_rows=effective_rows,
         scans=scans,
-        zh_dir=winner.zh_dir,
         callbacks=cb,
-    )
-    md_zip: Path | None = None
-    if winner.zh_pdf is None:
-        md_zip = await asyncio.to_thread(build_md_zip, winner.build_dir, effective_rows)
-
-    files_map = {"zh_src_zip": zh_zip, "dual_json": dual_path}
-    if winner.en_pdf is not None:
-        files_map["en_pdf"] = winner.en_pdf
-    if winner.zh_pdf is not None:
-        files_map["zh_pdf"] = winner.zh_pdf
-    if compile_log is not None:
-        files_map["compile_log"] = compile_log
-    if md_zip is not None:
-        files_map["md_zip"] = md_zip
-
-    artifacts = BuildArtifacts(
-        rev=rev,
-        engine=winner.engine,
-        build_dir=winner.build_dir,
-        en_pdf=winner.en_pdf,
-        zh_pdf=winner.zh_pdf,
-        zh_src_zip=zh_zip,
-        dual_json=dual_path,
-        seqpos_json=seqpos_path,
-        compile_log=compile_log,
-        md_zip=md_zip,
+        comp_res=winner.res,
         fix_overlay_dir=winner.fix_overlay_dir,
-        files=files_map,
     )
 
     # 原子发布回调

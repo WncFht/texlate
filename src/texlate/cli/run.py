@@ -26,6 +26,7 @@ from texlate.pipeline.config import (
     FRONT_MATTER_NAMES,
     NULL_SINK,
     PipelineCallbacks,
+    ReportSink,
     RunConfig,
 )
 from texlate.pipeline.tex import run_tex_pipeline
@@ -208,7 +209,8 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
         # 子命令位 -v/-q 覆盖 callback 已装的级别；未给时保留全局/缺省态。
         if verbose or quiet:
             configure_logging(level=level_from_flags(verbose, quiet), console=console)
-        sink = NULL_SINK if quiet else CliSink()
+        sink: ReportSink = NULL_SINK if quiet else CliSink()
+        on_log = sink.log if isinstance(sink, CliSink) else None
         cfg = RunConfig(
             work_dir=work,
             engine=engine,
@@ -217,7 +219,11 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
             compile_en=False,
         )
         res = asyncio.run(
-            run_tex_pipeline(src_copy, cfg, callbacks=PipelineCallbacks(sink=sink))
+            run_tex_pipeline(
+                src_copy,
+                cfg,
+                callbacks=PipelineCallbacks(sink=sink, on_log=on_log),
+            )
         )
         sink.event("verdict", res.report)
         typer.echo(json.dumps(res.report, ensure_ascii=False, indent=2))

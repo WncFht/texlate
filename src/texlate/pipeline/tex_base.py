@@ -22,6 +22,7 @@ from texlate.compile.prepare import prepare_common
 from texlate.compile.probe import deps_diff, target_probe
 from texlate.core.fs import safe_resolve
 from texlate.latex.api import scan_tex_tree
+from texlate.pipeline._artifacts import ph_frag_map_for_scans
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RouteRejectError,
@@ -29,13 +30,17 @@ from texlate.pipeline.config import (
     chunk_db_id,
     default_front_matter,
 )
+from texlate.pipeline.logfix import judge_unknown_envs
+from texlate.xlat.pipeline import ChunkIn, MockTranslator
 from texlate.xlat.prompts import normalize_kind
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from texlate.compile.engine import CompRes
     from texlate.latex.model import ScanResult
+    from texlate.xlat.pipeline import Translator
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +49,8 @@ __all__ = [
     "_check_cancelled",
     "_log_probe_diff",
     "_safe_probe",
+    "build_chunk_inputs",
+    "collect_blocked_env_cids",
     "parse_base",
     "prepare_base",
 ]
@@ -159,6 +166,57 @@ def parse_base(
         fault_files=fault_files,
         unreachable=list(tree.unreachable),
     )
+
+
+async def collect_blocked_env_cids(
+    scans: Mapping[str, ScanResult],
+    translator: Translator,
+) -> set[str]:
+    """判定未知 LaTeX 环境是否为非正文，返回被拦截分块的 ``chunk_id`` 集合（无副作用）。"""
+    if isinstance(translator, MockTranslator) or not scans:
+        return set()
+    samples: dict[str, str] = {}
+    for sres in scans.values():
+        for c in sres.chunks:
+            if c.env and c.env not in samples:
+                samples[c.env] = c.content
+    if not samples:
+        return set()
+    verdicts = await judge_unknown_envs(samples, translator)
+    blocked_envs = {e for e, ok in verdicts.items() if not ok}
+    if not blocked_envs:
+        return set()
+    return {
+        chunk_db_id(rel, c.span.start, c.span.end)
+        for rel, sres in scans.items()
+        for c in sres.chunks
+        if c.env in blocked_envs
+    }
+
+
+def build_chunk_inputs(
+    chunk_rows: Sequence[Mapping[str, Any]],
+    scans: Mapping[str, ScanResult],
+    *,
+    blocked_cids: set[str] | frozenset[str] = frozenset(),
+    extra_ph_frags: Mapping[str, dict[str, str]] | None = None,
+) -> list[ChunkIn]:
+    """将分块行与占位符碎片组装为 ``XlatPipeline`` 的待翻译 ``ChunkIn`` 列表（无副作用）。"""
+    frag_of = (
+        dict(extra_ph_frags)
+        if extra_ph_frags is not None
+        else (ph_frag_map_for_scans(scans) if scans else {})
+    )
+    return [
+        ChunkIn(
+            chunk_id=str(r["chunk_id"]),
+            content=str(r["src_text"]),
+            kind=str(r["kind"]),
+            ph_fragments=frag_of.get(str(r["chunk_id"])),
+        )
+        for r in chunk_rows
+        if str(r["chunk_id"]) not in blocked_cids
+    ]
 
 
 # ---------------------------------------------------------------- 依赖探针辅助

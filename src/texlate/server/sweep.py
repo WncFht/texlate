@@ -89,7 +89,12 @@ async def _slim_terminal(store: Store, runner: TaskRunner, tasks_dir: Path) -> N
 
 
 async def _sweep_delete(  # noqa: C901 -- 两阶段保留策略淘汰顺序清晰平铺
-    store: Store, settings_store: SettingsStore, tasks_dir: Path
+    store: Store,
+    settings_store: SettingsStore,
+    tasks_dir: Path,
+    *,
+    skip: set[str] | frozenset[str] = frozenset(),
+    runner: TaskRunner | None = None,
 ) -> None:
     """按 ``retention_days`` 与 ``retention_max_gb`` 策略淘汰过期或超容的终态任务。"""
     st = settings_store.load()
@@ -101,7 +106,10 @@ async def _sweep_delete(  # noqa: C901 -- 两阶段保留策略淘汰顺序清�
     freed_bytes = 0
 
     async def _drop(tid: str) -> int:
-        """条件删除数据库记录并移除对应任务目录，返回释放字节数。"""
+        """跳过排队/执行中的在途任务后，条件删除数据库记录并移除任务目录。"""
+        inflight = runner.inflight_task_ids() if runner is not None else ()
+        if tid in skip or tid in inflight:
+            return 0
         if not store.tasks.delete_task_guard(tid, blocked=ACTIVE_STATUSES):
             return 0
         sz = await asyncio.to_thread(dir_size, tasks_dir / tid)
@@ -143,9 +151,19 @@ async def sweep_once(
     runner: TaskRunner,
     tasks_dir: Path,
 ) -> None:
-    """执行一次保留策略清扫：终态瘦身与超期/超容淘汰。"""
+    """执行一次保留策略清扫：终态瘦身、超期/超容淘汰、段缓存裁剪与 WAL 检查点。"""
     await _slim_terminal(store, runner, tasks_dir)
-    await _sweep_delete(store, settings_store, tasks_dir)
+    await _sweep_delete(
+        store,
+        settings_store,
+        tasks_dir,
+        skip=runner.inflight_task_ids(),
+        runner=runner,
+    )
+    pruned = store.cache.prune()
+    if pruned:
+        log.info("cache prune: removed %d stale/overflow entry(ies)", pruned)
+    store.wal_checkpoint()
 
 
 async def retention_loop(

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import FileResponse, JSONResponse
 
+from texlate.server._common import confine_task_path
 from texlate.server.http import _json_error
 from texlate.server.runner import KIND_URL, URL_KIND
 from texlate.server.schemas.files import FileManifestResponse
@@ -121,9 +122,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
             # ``?version=<sha256>`` 内容寻址命中——响应随 sha 不变而异变，
             # 内容寻址产物启用不可变私有缓存；no_store_mw 会读取 request.state 标记。
             request.state.cache_control = "private, immutable"
-        task_root = deps.task_dir(task_id).resolve()
-        path = (task_root / rec["path"]).resolve()
-        if not path.is_relative_to(task_root):
+        path = confine_task_path(
+            deps.task_dir(task_id), str(rec["path"]), must_exist=False
+        )
+        if path is None:
             return _json_error(404, "artifact file missing", "not_found")
         try:
             stat_res = path.stat()

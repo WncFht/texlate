@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from fastapi import Request  # noqa: TC002 -- FastAPI Depends runtime annotation
 from fastapi.responses import JSONResponse
 from python_multipart.exceptions import ParseError as _MultipartParseError
 from starlette.datastructures import Headers
@@ -32,6 +31,7 @@ from texlate.xlat.client import LOOPBACK_HOSTS
 if TYPE_CHECKING:
     from typing import BinaryIO
 
+    from fastapi import Request
     from starlette.datastructures import FormData
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -374,20 +374,6 @@ class JsonBodyCapMiddleware:
             return await receive()
 
         await self.app(scope, replay_receive, send)
-
-
-async def json_body_guard(request: Request) -> None:
-    """路由级 JSON 写端点守卫：体长不超 ``_JSON_BODY_CAP`` 且非空体为 ``application/json``。"""
-    raw = await request.body()
-    if len(raw) > _JSON_BODY_CAP:
-        raise _api_error(413, f"body > {_JSON_BODY_CAP}B", "body_too_large")
-    if not raw:
-        return
-    ctype = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if ctype != "application/json":
-        raise _api_error(
-            415, "Content-Type 须为 application/json", "unsupported_media_type"
-        )
 
 
 #: 任务 options 的系统保留键（单源在 ``server.schemas.common``）。
