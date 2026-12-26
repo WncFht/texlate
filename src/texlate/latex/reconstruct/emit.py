@@ -16,6 +16,7 @@ from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct.fix import (
     cjk_macro_space_fix,
+    cjk_mixed_paren_fix,
     cjk_punct_close_guard,
     dblbrace_arg_fix,
     unicode_math_fix,
@@ -31,6 +32,11 @@ _C1_CTRL_RX = re.compile(r"[\x80-\x9f]")
 #: 触碰过敏，低于此长不进字符加权口径。
 _SEG_HIT_MIN_CHARS: Final = 6
 _WS_TIE_RX: Final = re.compile(r"[\s~]+")
+#: 数学占位符（``[[DMATH_n]]`` / ``[[MATH_n]]``）后紧跟的后置标点：
+#: ``post_display_math_punct_fix`` 会删除或折入公式体，归一化时一并剥除以免误报丢译文
+_POST_DMATH_PH_PUNCT_RX: Final = re.compile(
+    r"(\[\[(?:D?MATH)_\d+\]\])[ \t]*(?:\n[ \t]*)?[，。；：、,.;:]"
+)
 
 
 def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
@@ -86,8 +92,9 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
         total = hit = 0
         for t in translations.values():
             # 与 reconstruct 译文侧确定性后处理保持双侧对称归一，避免 post-fix 引发误报
+            t_norm = _POST_DMATH_PH_PUNCT_RX.sub(r"\1", unicode_math_fix(t))
             t_norm = cjk_macro_space_fix(
-                dblbrace_arg_fix(cjk_punct_close_guard(unicode_math_fix(t)))
+                dblbrace_arg_fix(cjk_punct_close_guard(cjk_mixed_paren_fix(t_norm)))
             )
             for seg in PH_RX.split(t_norm):
                 seg_s = _WS_TIE_RX.sub("", seg)

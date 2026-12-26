@@ -315,8 +315,13 @@ class _GrpScan:
                     self._cat_surf(out, self._tok_surface(t))
                     i += 1
                     continue
+                dbl = i + 1 < n and toks[i + 1].kind == "mathshift"
                 self._cat_surf(
-                    out, self._grp_ph(PhType.MATH, self._grp_surfs(toks[i:j]))
+                    out,
+                    self._grp_ph(
+                        PhType.DMATH if dbl else PhType.MATH,
+                        self._grp_surfs(toks[i:j]),
+                    ),
                 )
                 i = j
                 continue
@@ -375,7 +380,11 @@ class _GrpScan:
                 j = self._grp_delim_end(toks, i, "]" if name == "[" else ")")
                 if j is not None:
                     self._cat_surf(
-                        out, self._grp_ph(PhType.MATH, self._grp_surfs(toks[i:j]))
+                        out,
+                        self._grp_ph(
+                            PhType.DMATH if name == "[" else PhType.MATH,
+                            self._grp_surfs(toks[i:j]),
+                        ),
                     )
                     i = j
                     continue

@@ -31,7 +31,7 @@ from texlate.core.models import normalize_kind
 PromptDomain = Literal["latex", "prose"]
 
 #: prompt 语义纪元——任何措辞改动必须 bump 此版本戳，防止段级缓存命中旧产物
-PROMPT_VERSION = "xlat-prompt-2026-1226"
+PROMPT_VERSION = "xlat-prompt-2026-1226-dmath"
 
 #: 论文上下文（abstract）截断上限（字符）
 PAPER_CTX_MAX_CHARS = 4000
@@ -68,12 +68,17 @@ _RULES_LEAD = "Follow these core rules in all translation and repair modes:"
 
 #: Placeholders 条款体（锚名 ``Placeholders``；具名常量续存——测试与规范钉面）
 PLACEHOLDER_CLAUSE = (
-    "[[TYPE_n]] tokens (e.g. [[MATH_12]], [[CITE_3]], [[REF_7]], [[ENV_4]], "
-    "[[AUTHOR_1]], [[SL]], [[PL]], [[SP]], [[NBSP]], [[THINSP]]) are "
+    "[[TYPE_n]] tokens (e.g. [[MATH_12]], [[DMATH_4]], [[CITE_3]], [[REF_7]], "
+    "[[ENV_4]], [[AUTHOR_1]], [[SL]], [[PL]], [[SP]], [[NBSP]], [[THINSP]]) are "
     "placeholders for protected LaTeX fragments or structural markers. Do "
     "not translate, modify, split, merge, add, or remove any of them, and "
     "do not let them influence the surrounding translation. Every "
     "placeholder in the input must appear verbatim in your output. "
+    "[[MATH_n]] is inline math, while [[DMATH_n]] is a standalone displayed "
+    "equation block (already carrying its own terminal punctuation if any). "
+    "NEVER append 。, ，, ；, ., ,, or ; immediately after [[DMATH_n]] (it "
+    "lands stranded at the start of the next line); translate continuations "
+    "like 'where ...' directly as '其中……' with no leading comma. "
     "[[MATH_n]], [[CITE_n]] and [[REF_n]] tokens may and should change "
     "position when target-language grammar requires it (e.g. move a "
     "citation token to where a citation naturally sits in Chinese word "
@@ -135,7 +140,9 @@ CORE_RULES: tuple[tuple[str, str], ...] = (
             "Use proper full-width {TGT} punctuation (，。；：？！（）) in the "
             "translated text, and add spaces around standalone special symbols "
             '(e.g. "| special\\_token | <reasoning\\_process>") so the '
-            "compiled {TGT} text can wrap correctly."
+            "compiled {TGT} text can wrap correctly. Keep parentheses strictly "
+            "width-matched — write (a) or （中文）, NEVER (a） or （a) — and "
+            "keep subfigure/item labels consistent in half-width (a) / (i)."
         ),
     ),
     (

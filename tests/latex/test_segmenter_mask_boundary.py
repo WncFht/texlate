@@ -117,7 +117,7 @@ def test_math_mixed_closer_no_inner_open_still_closes() -> None:
 def test_math_inner_bracket_depth_display() -> None:
     r"""``$$a \[b\] c$$``：``\[``/``\]`` 内层配对——``\]`` 不提前关 display。"""
     res = scan_art("Display $$a \\[b\\] c$$ then trailing words for the chunk.")
-    assert _phs(res, "[[MATH") == ["$$a \\[b\\] c$$"]
+    assert _phs(res, "[[DMATH") == ["$$a \\[b\\] c$$"]
 
 
 def test_math_inner_open_unclosed_dollar_still_closes() -> None:

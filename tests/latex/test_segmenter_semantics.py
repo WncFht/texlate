@@ -106,11 +106,11 @@ def test_protect_inline_math() -> None:
 
 
 def test_protect_math_env_and_delim() -> None:
-    r"""``equation`` env 与 ``\[..\]`` 同出 ``[[MATH]]``——本体罩整段。"""
+    r"""``equation`` env 与 ``\[..\]`` 同出 ``[[DMATH]]``——本体罩整段。"""
     res = scan("Text\n\\begin{equation}x = 1\\end{equation}\nmore words here.")
-    assert res.ph_map["[[MATH_1]]"] == "\\begin{equation}x = 1\\end{equation}"
+    assert res.ph_map["[[DMATH_1]]"] == "\\begin{equation}x = 1\\end{equation}"
     res2 = scan("Text \\[x = 1\\] more words here.")
-    assert res2.ph_map["[[MATH_1]]"] == "\\[x = 1\\]"
+    assert res2.ph_map["[[DMATH_1]]"] == "\\[x = 1\\]"
 
 
 def test_protect_verb_inline() -> None:

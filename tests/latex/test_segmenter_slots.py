@@ -398,7 +398,7 @@ def test_math_mixed_bracket_closer_display() -> None:
     r"""``$$x\]``：display 体内 ``\]`` 同收闭符（LaTeX 语义 ``\]`` 在数学
     态即 ``$$``），尾部散文不回吞。"""
     res = scan("Para $$x\\] tail words here enough more.")
-    assert res.ph_map["[[MATH_1]]"] == "$$x\\]"
+    assert res.ph_map["[[DMATH_1]]"] == "$$x\\]"
     assert "tail words" in blob(res)
 
 

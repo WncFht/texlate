@@ -457,11 +457,12 @@ class _ArgsHandlers(_ArgsChunk):
         self._stop = True
 
     def _on_math_delim(self, t: Tok, src: TokenSource, closer: str) -> None:
-        r"""``\[``/``\(`` 定界数学：token 拉取闭符 → ``[[MATH]]`` 进 run。"""
+        r"""``\[``/``\(`` 定界数学：token 拉取闭符 → ``[[DMATH]]`` / ``[[MATH]]`` 进 run。"""
         fid, _a, _b = t.pos
         e = self._find_math_close_tok(src, closer)
         if e is not None:
-            self._cover_ph(fid, e, PhType.MATH, gap=t)
+            pht = PhType.DMATH if closer == "]" else PhType.MATH
+            self._cover_ph(fid, e, pht, gap=t)
             return
         self._rappend_tok(t)
 

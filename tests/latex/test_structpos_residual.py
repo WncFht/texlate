@@ -227,14 +227,14 @@ def test_r7_impure_env_end_tail_match_pairs() -> None:
         "\\def\\eea{\\relax\\end{eqnarray}}\n",
     )
     assert not any(w.kind == "unclosed_env" for w in res.warnings)
-    maths = ph_bodies(res, "MATH")
+    maths = ph_bodies(res, "DMATH")
     assert any("\\begin{eqnarray}" in v and v.rstrip().endswith("\\eea") for v in maths)
     assert "x &=& y" not in chunk_text(res)
 
 
 def test_r7_csname_env_end_tail_match_pairs() -> None:
     r"""``\def\eea{\relax\csname endeqnarray\endcsname}``：csname 合成端点的
-    不纯宏体同样尾匹配登记 → eqnarray 整段 MATH 保护（R1+R7 交叉钉）。"""
+    不纯宏体同样尾匹配登记 → eqnarray 整段 DMATH 保护（R1+R7 交叉钉）。"""
     res = scan(
         (
             "\\begin{eqnarray}\nx &=& y \\\\\na &=& b\n\\eea\n"
@@ -243,7 +243,7 @@ def test_r7_csname_env_end_tail_match_pairs() -> None:
         "\\def\\eea{\\relax\\csname endeqnarray\\endcsname}\n",
     )
     assert not any(w.kind == "unclosed_env" for w in res.warnings)
-    maths = ph_bodies(res, "MATH")
+    maths = ph_bodies(res, "DMATH")
     assert any("\\begin{eqnarray}" in v and v.rstrip().endswith("\\eea") for v in maths)
     assert "x &=& y" not in chunk_text(res)
 

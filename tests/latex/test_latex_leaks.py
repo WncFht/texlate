@@ -286,7 +286,7 @@ def test_alias_newcommand_env_endpoints_protect_math() -> None:
         "Tail prose sentence with enough letters here."
     )
     res = scan_doc(body)
-    assert any("\\tau" in v for v in ph_bodies(res, "MATH"))
+    assert any("\\tau" in v for v in ph_bodies(res, "DMATH"))
     assert not any(
         "\\tau" in c.content or "regionword" in c.content for c in res.chunks
     )

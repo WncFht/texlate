@@ -445,6 +445,7 @@ class TestPlaceholderClauseConsistency:
         typed = ph.TYPED_PH_RX.findall(prompts.PLACEHOLDER_CLAUSE)
         assert typed == [
             "[[MATH_12]]",
+            "[[DMATH_4]]",
             "[[CITE_3]]",
             "[[REF_7]]",
             "[[ENV_4]]",

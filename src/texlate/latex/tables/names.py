@@ -34,7 +34,26 @@ MAX_INPUTS = 8  # \\input 展平深度上限
 
 # ---------------------------------------------------------------- 环境族
 
-# 数学环境族 → [[MATH_n]]（含 * 变体）
+# 显示数学环境族 → [[DMATH_n]]（含 * 变体）
+DISPLAY_MATH_ENVS = {
+    "equation",
+    "align",
+    "gather",
+    "multline",
+    "flalign",
+    "alignat",
+    "eqnarray",
+    "subequations",
+    "IEEEeqnarray",
+    "dmath",
+    "empheq",
+    "displaymath",
+    "equationarray",
+    "xxalignat",
+}
+DISPLAY_MATH_ENVS |= {e + "*" for e in list(DISPLAY_MATH_ENVS)}
+
+# 数学环境族 → [[DMATH_n]] / [[MATH_n]]（含 * 变体）
 MATH_ENVS = {
     "equation",
     "align",

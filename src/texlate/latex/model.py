@@ -72,6 +72,7 @@ class PhType(Enum):
     """``[[TYPE_n]]`` 的 TYPE 全枚举（CHUNK 不在此列：走 chunks[] 而非 ph_map）。"""
 
     MATH = auto()
+    DMATH = auto()
     VERB = auto()
     ENV = auto()
     CITE = auto()

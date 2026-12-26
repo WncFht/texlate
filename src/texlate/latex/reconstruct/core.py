@@ -4,7 +4,8 @@ r"""``latex.reconstruct.core`` — pieces splice + 占位符 DAG 递归展开。
 优先级展开器，memo + ``active`` 环检内建；注锚开启时停用 memo
 （``_ctx_chain`` 站点语境随引用点变）。``reconstruct``：pieces 遍历
 + ``mark_seq0`` 注锚总闸 + 译文侧 post-fix 链（``cjk_glue_fix`` →
-``cjk_punct_close_guard`` → ``dblbrace_arg_fix``）。
+``post_display_math_punct_fix`` → ``cjk_mixed_paren_fix`` →
+``cjk_punct_close_guard`` → ``dblbrace_arg_fix`` → ``cjk_macro_space_fix``）。
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,
     cjk_glue_fix,
     cjk_macro_space_fix,
+    cjk_mixed_paren_fix,
     cjk_punct_close_guard,
     dblbrace_arg_fix,
+    post_display_math_punct_fix,
     seg_join,
     translation_tokens,
 )
@@ -355,7 +358,11 @@ def _realign_spans(
         if not orig:
             continue
         post = cjk_macro_space_fix(
-            dblbrace_arg_fix(cjk_punct_close_guard(cjk_glue_fix(orig)))
+            dblbrace_arg_fix(
+                cjk_punct_close_guard(
+                    cjk_mixed_paren_fix(post_display_math_punct_fix(cjk_glue_fix(orig)))
+                )
+            )
         )
         lo = max(0, s + delta - 64)
         hi = min(len(final), e + delta + 64 + max(0, len(post) - len(orig)))
@@ -422,6 +429,8 @@ def _reconstruct_impl(
     result = raw
     if translations:
         result = cjk_glue_fix(result)
+        result = post_display_math_punct_fix(result)
+        result = cjk_mixed_paren_fix(result)
         result = cjk_punct_close_guard(result)
         result = dblbrace_arg_fix(result)
         result = cjk_macro_space_fix(result)

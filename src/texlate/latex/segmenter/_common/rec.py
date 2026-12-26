@@ -18,6 +18,7 @@ from texlate.core.texscan import (
 )
 from texlate.latex.model import ArgSpec, PhType, Span
 from texlate.latex.tables import (
+    DISPLAY_MATH_ENVS,
     ENV_MANDATORY_ARG,
     MATH_ENVS,
     PROTECTED_ENVS,
@@ -48,6 +49,8 @@ def _env_ph_type(
     )
     if env in VERBATIM_ENVS or "verbatim" in roles:
         return PhType.VERB
+    if env in DISPLAY_MATH_ENVS:
+        return PhType.DMATH
     if env in MATH_ENVS or "math" in roles:
         return PhType.MATH
     if env in PROTECTED_ENVS or "protect" in roles:

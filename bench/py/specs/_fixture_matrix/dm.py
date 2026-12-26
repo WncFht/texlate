@@ -71,13 +71,13 @@ def assert_dollar(
         (r"the US \[\[CMD_\d+\]\]326 Billion",),
         "footnote href-arg \\$ -> CMD ph",
     )
-    # D06 $$..\begin{array} 区内空行..$$：env 容忍 → 单条 MATH ph 照常配对
+    # D06 $$..\begin{array} 区内空行..$$：env 容忍 → 单条 DMATH ph 照常配对
     out["D06"] = _ph_roundtrip(
         chunks,
         recon,
-        r"We obtain \[\[MATH_\d+\]\] as well as",
+        r"We obtain \[\[DMATH_\d+\]\] as well as",
         "$$\n   M =",
-        "$$..array(blank-lines)..$$ paired -> [[MATH_n]]",
+        "$$..array(blank-lines)..$$ paired -> [[DMATH_n]]",
     )
     # D07 $$..<未展开宏闭符 \ek>+\par → 孤 $$ -> CMD ph + unpaired_dollar
     out["D07"] = _ph_roundtrip(

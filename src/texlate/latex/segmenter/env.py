@@ -162,7 +162,7 @@ class _Env:
             )
             self._skip_past(src, fid, end)
             return
-        if pht is PhType.MATH:
+        if pht in (PhType.MATH, PhType.DMATH):
             hit = self._find_env_end(src, env, t.pos)
             if hit is None:
                 self._flush_run(v_begin.start)
@@ -170,9 +170,9 @@ class _Env:
                 return
             _tag, last, _body = hit
             vspan = self._cover_to(last.pos[0], last.pos[2])
-            # v1：math env ph 进 run（行内数学嵌段语义），非独立 piece
+            # v1：math env ph 进 run（行内/行间数学嵌段语义），非独立 piece
             self._rappend_ph(
-                self._ph(PhType.MATH, self.vt.slice(v_begin.start, vspan.end)),
+                self._ph(pht, self.vt.slice(v_begin.start, vspan.end)),
                 Span(v_begin.start, vspan.end),
             )
             return

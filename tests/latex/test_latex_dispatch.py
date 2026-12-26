@@ -73,7 +73,7 @@ def test_row3_newif_registers() -> None:
 
 def test_row4_math_env() -> None:
     res = scan_doc("Text\n\\begin{equation}x=1\\end{equation}\nmore")
-    assert any(t == "MATH" for t in ph_types(res))
+    assert any(t == "DMATH" for t in ph_types(res))
 
 
 def test_row4_verbatim_env() -> None:
@@ -187,7 +187,8 @@ def test_row14_boundary_cmds() -> None:
 def test_row16_display_math_delims() -> None:
     res = scan_doc("Text \\[ x^2 \\] and \\( y \\) done.")
     types = ph_types(res)
-    assert types.count("MATH") == 2  # noqa: PLR2004 - \[ \] 与 \( \) 各一个 MATH ph
+    assert types.count("DMATH") == 1
+    assert types.count("MATH") == 1
 
 
 def test_row17_inline_literals() -> None:

@@ -304,7 +304,8 @@ export function braceGroups(body: string): string[] {
 export function phText(kind: string, body: string): string | null {
     const b = body.trim();
     switch (kind) {
-        case "MATH": {
+        case "MATH":
+        case "DMATH": {
             // 裸环境体（\begin{equation}…）无定界符——auto-render 只认
             // 定界符，包 $$ 引它扫到；KaTeX 收 display 内 equation 系
             if (/^\\begin/.test(b)) return `$$${b}$$`;
@@ -412,7 +413,7 @@ export function unmaskLatex(
                 // verbatim——copy-latex 反查锚）；CITE 替身包
                 // a.cite-ref[data-key]（cite 悬浮卡/收藏键面——多键
                 // \cite{a,b} 保逗号串）。其余替身仍走裸文本节点。
-                if (m[1] === "MATH") {
+                if (m[1] === "MATH" || m[1] === "DMATH") {
                     const sp = document.createElement("span");
                     sp.dataset.ph = `[[${m[1]}_${m[2]}]]`;
                     sp.textContent = rep;

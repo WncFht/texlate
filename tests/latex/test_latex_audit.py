@@ -642,9 +642,9 @@ def test_audit_minor_escaped_bracket_not_math_close() -> None:
     body = "display \\[ a \\\\] b \\] math done. tail text words here."
     res = scan_doc(body)
     assert reconstruct(res) == DOC % body
-    # \\[..\\] 整段一个 MATH 占位符——体含 \\] 残片
-    math_bodies = ph_bodies(res, "MATH")
-    assert any("\\\\]" in v for v in math_bodies)
+    # \\[..\\] 整段一个 DMATH 占位符——体含 \\] 残片
+    dmath_bodies = ph_bodies(res, "DMATH")
+    assert any("\\\\]" in v for v in dmath_bodies)
 
 
 def test_audit_minor_boundary_tail_args_stay_literal() -> None:

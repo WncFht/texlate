@@ -707,7 +707,7 @@ class _MainLoop:
                     src.unread(body)
             return
         eb = end_tok.pos[2]
-        self._cover_ph(fid, eb, PhType.MATH, gap=t)
+        self._cover_ph(fid, eb, PhType.DMATH if disp else PhType.MATH, gap=t)
 
     @staticmethod
     def _skip_balanced(src: TokenSource, body: list[Tok], pair: str) -> None:
