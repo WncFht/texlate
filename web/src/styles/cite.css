@@ -296,6 +296,7 @@
 /* ---- 跨任务返回条钮（流式置于 .tb-host 下方，避免遮挡双栏内容） ---- */
 
 .from-task-btn {
+    flex: none;
     align-self: flex-start;
     margin: 6px 12px 0;
 }

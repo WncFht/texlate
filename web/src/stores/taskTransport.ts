@@ -55,6 +55,8 @@ export interface TaskTransport {
     /** retry 新轮：清服务端终拒标记，给 SSE 一次复活机会 */
     revive(taskId: string): void;
     rebalance(): void;
+    /** 卸载传输实例：解绑 visibilitychange 并清理所有定时器与通道 */
+    dispose(): void;
 }
 
 const isDocHidden = (): boolean =>
@@ -265,13 +267,19 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         return ch;
     }
 
+    const onVisibilityChange = () => {
+        rebalance();
+        if (
+            typeof document !== "undefined" &&
+            !document.hidden &&
+            listPolled.size > 0
+        ) {
+            void tickList();
+        }
+    };
+
     if (typeof document !== "undefined") {
-        document.addEventListener("visibilitychange", () => {
-            rebalance();
-            if (!document.hidden && listPolled.size > 0) {
-                void tickList();
-            }
-        });
+        document.addEventListener("visibilitychange", onVisibilityChange);
     }
 
     const tp: TaskTransport = {
@@ -306,6 +314,27 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         },
 
         rebalance,
+
+        dispose() {
+            if (typeof document !== "undefined") {
+                document.removeEventListener(
+                    "visibilitychange",
+                    onVisibilityChange,
+                );
+            }
+            if (listPollTimer !== undefined) {
+                clearInterval(listPollTimer);
+                listPollTimer = undefined;
+            }
+            for (const t of pollers.values()) clearInterval(t);
+            pollers.clear();
+            wanted.clear();
+            listPolled.clear();
+            watchHandles.clear();
+            sseDead.clear();
+            for (const ch of channels.values()) ch.close();
+            channels.clear();
+        },
     };
     return tp;
 }

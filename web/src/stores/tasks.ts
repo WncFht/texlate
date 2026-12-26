@@ -28,7 +28,7 @@ import {
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
 import { canonArxivKey } from "../arxivId";
-import { hrefOf, readerTaskIdOfHash } from "../router";
+import { hrefOf, navigate, readerTaskIdOfHash } from "../router";
 import { fmt, t } from "../i18n";
 
 // 门面再导出：live 面类型与传输调参常量是 store 公开面的一部分——
@@ -230,7 +230,7 @@ function notifyDone(task: TaskSnapshot): void {
             const n = new Notification(text, { tag: key });
             n.onclick = () => {
                 window.focus();
-                location.hash = hrefOf({ page: "reader", taskId: task.task_id });
+                navigate(hrefOf({ page: "reader", taskId: task.task_id }));
             };
             return;
         } catch {

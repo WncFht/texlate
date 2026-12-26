@@ -23,12 +23,20 @@ export function readerTaskIdOfHash(hash: string): string | null {
 export function parseHash(hash: string): Route {
     const m = READER_HASH_RE.exec(hash);
     if (m) {
-        const qi = hash.indexOf("?");
-        const sp = qi >= 0 ? new URLSearchParams(hash.slice(qi + 1)) : null;
+        const fi = hash.indexOf("#", 1);
+        const base = fi >= 0 ? hash.slice(0, fi) : hash;
+        const qi = base.indexOf("?");
+        const sp = qi >= 0 ? new URLSearchParams(base.slice(qi + 1)) : null;
         const seqRaw = sp?.get("seq");
-        const seq =
+        const seqNum =
             seqRaw && /^\d+$/.test(seqRaw) ? Number(seqRaw) : undefined;
-        const from = sp?.get("from") || undefined;
+        const seq =
+            seqNum !== undefined && Number.isSafeInteger(seqNum)
+                ? seqNum
+                : undefined;
+        const fromRaw = sp?.get("from");
+        const from =
+            fromRaw && /^[A-Za-z0-9_-]+$/.test(fromRaw) ? fromRaw : undefined;
         const out: Route = { page: "reader", taskId: m[1] };
         if (seq !== undefined) out.seq = seq;
         if (from !== undefined) out.from = from;
@@ -43,9 +51,9 @@ export function parseHash(hash: string): Route {
             return { page: "home", arxivId: a[1] };
         }
     }
-    if (/^#\/tasks(?:[/?]|$)/.test(hash)) return { page: "tasks" };
-    if (/^#\/discover(?:[/?]|$)/.test(hash)) return { page: "discover" };
-    if (/^#\/settings(?:[/?]|$)/.test(hash)) return { page: "settings" };
+    if (/^#\/tasks(?:[/?#]|$)/.test(hash)) return { page: "tasks" };
+    if (/^#\/discover(?:[/?#]|$)/.test(hash)) return { page: "discover" };
+    if (/^#\/settings(?:[/?#]|$)/.test(hash)) return { page: "settings" };
     return { page: "home" };
 }
 
@@ -75,7 +83,8 @@ export function hrefOf(to: Route): string {
 const currentHash = () =>
     typeof window !== "undefined" ? window.location.hash : "";
 
-const initRoute = parseHash(currentHash());
+let lastHash = currentHash();
+const initRoute = parseHash(lastHash);
 const [route, setRoute] = createSignal<Route>(initRoute);
 /** 单调导航序号：每次 navigate()（含同 hash）及外部 hashchange/popstate 均自增 */
 const [navSeq, setNavSeq] = createSignal(0);
@@ -83,14 +92,19 @@ const [navSeq, setNavSeq] = createSignal(0);
 const [immersive, setImmersive] = createSignal(false);
 /** 最近一次非阅读器路由 hash（纯内存，供 goBack 离开阅读器） */
 const [lastNonReaderHref, setLastNonReaderHref] = createSignal<string>(
-    initRoute.page === "reader" ? "#/" : currentHash() || "#/",
+    initRoute.page === "reader" ||
+        (initRoute.page === "home" && !initRoute.arxivId)
+        ? "#/"
+        : lastHash || "#/",
 );
 
 function applyRoute(next: Route, href: string): void {
     batch(() => {
         setRoute(next);
         if (next.page !== "reader") {
-            setLastNonReaderHref(href || "#/");
+            setLastNonReaderHref(
+                next.page === "home" && !next.arxivId ? "#/" : href || "#/",
+            );
         }
         setNavSeq((n) => n + 1);
     });
@@ -98,6 +112,8 @@ function applyRoute(next: Route, href: string): void {
 
 function syncFromLocation(): void {
     const h = currentHash();
+    if (h === lastHash) return;
+    lastHash = h;
     applyRoute(parseHash(h), h);
 }
 
@@ -120,10 +136,13 @@ export function navigate(
         if (opts?.replace) {
             if (typeof window.history?.replaceState === "function") {
                 window.history.replaceState(null, "", href);
+            } else if (window.location.hash !== href) {
+                window.location.hash = href;
             }
         } else if (window.location.hash !== href) {
             window.location.hash = href;
         }
+        lastHash = currentHash();
     }
     applyRoute(parseHash(href), href);
 }
@@ -136,6 +155,7 @@ export function goBack(): void {
 /** 测试夹具重置：重读 window.location.hash，复位回退目标与沉浸态 */
 export function resetRouterForTest(): void {
     const h = currentHash();
+    lastHash = h;
     batch(() => {
         setRoute(parseHash(h));
         setLastNonReaderHref("#/");

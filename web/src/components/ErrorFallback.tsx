@@ -26,11 +26,7 @@ export default function ErrorFallback(props: {
                     ? props.err.message
                     : String(props.err)}
             </p>
-            <Link
-                class="btn-ghost"
-                to={{ page: "home" }}
-                onNavigate={props.reset}
-            >
+            <Link class="btn-ghost" to={{ page: "home" }}>
                 ← {t.reader.back}
             </Link>
         </main>

@@ -346,7 +346,9 @@ export default function Toolbar(props: Props) {
                                     href={`https://arxiv.org/abs/${id()}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    onClick={() => queueMicrotask(closeMore)}
+                                    onClick={() =>
+                                        window.setTimeout(closeMore, 0)
+                                    }
                                 >
                                     arXiv ↗
                                 </a>
@@ -387,7 +389,9 @@ export default function Toolbar(props: Props) {
                                         download=""
                                         role="menuitem"
                                         tabIndex={-1}
-                                        onClick={() => queueMicrotask(closeMore)}
+                                        onClick={() =>
+                                            window.setTimeout(closeMore, 0)
+                                        }
                                     >
                                         {d.label}
                                     </a>
@@ -579,7 +583,10 @@ export default function Toolbar(props: Props) {
                                     role="menuitem"
                                     tabIndex={-1}
                                     onClick={() =>
-                                        queueMicrotask(() => setMenuOpen(false))
+                                        window.setTimeout(
+                                            () => setMenuOpen(false),
+                                            0,
+                                        )
                                     }
                                 >
                                     {d.label}

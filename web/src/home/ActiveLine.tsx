@@ -3,6 +3,7 @@
 
 import { createMemo, Show } from "solid-js";
 import { isTerminal } from "../api/client";
+import Link from "../components/Link";
 import { t } from "../i18n";
 import { taskStore } from "../stores/tasks";
 
@@ -15,7 +16,7 @@ export default function ActiveLine() {
 
     return (
         <Show when={activeTasks().length > 0}>
-            <a class="home-active" href="#/tasks">
+            <Link class="home-active" to={{ page: "tasks" }}>
                 <span>
                     {t.home.activeLine.replace(
                         "{n}",
@@ -34,7 +35,7 @@ export default function ActiveLine() {
                     )}
                 </Show>
                 <span class="home-active-more">{t.home.activeMore} →</span>
-            </a>
+            </Link>
         </Show>
     );
 }

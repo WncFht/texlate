@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
     putPosition: vi.fn(),
     cancel: vi.fn(),
     openTaskEvents: vi.fn(),
+    shouldThrowPane: (() => false) as () => boolean,
 }));
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -30,9 +31,20 @@ vi.mock("../api/client", async (importOriginal) => {
     return clientModuleMock(importOriginal, mocks);
 });
 
-vi.mock("../reader/panes/PdfPane", async () => ({
-    default: (await import("./_sharekit")).mkPaneStub("pdf-pane-stub"),
-}));
+vi.mock("../reader/panes/PdfPane", async () => {
+    const { createRenderEffect } = await import("solid-js");
+    const { mkPaneStub } = await import("./_sharekit");
+    const Stub = mkPaneStub("pdf-pane-stub");
+    return {
+        default: () => {
+            const el = Stub();
+            createRenderEffect(() => {
+                if (mocks.shouldThrowPane()) throw new Error("pane boom");
+            });
+            return el;
+        },
+    };
+});
 vi.mock("../reader/panes/HtmlPane", async () => ({
     default: (await import("./_sharekit")).mkPaneStub("html-pane-stub"),
 }));
@@ -46,7 +58,10 @@ import ErrorFallback from "../components/ErrorFallback";
 import { t } from "../i18n";
 import {
     immersive,
+    lastNonReaderHref,
     navigate,
+    navSeq,
+    parseHash,
     resetRouterForTest,
     route,
 } from "../router";
@@ -83,7 +98,10 @@ const setDocHidden = (hidden: boolean) => {
 
 beforeEach(() => {
     origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
-    for (const m of Object.values(mocks)) m.mockReset();
+    for (const m of Object.values(mocks)) {
+        if ("mockReset" in m) m.mockReset();
+    }
+    mocks.shouldThrowPane = () => false;
     mocks.tasks.mockResolvedValue([
         snap("t1", { status: "done", title: "Alpha Paper" }),
         snap("t2", { status: "translating", title: "Beta Active" }),
@@ -144,6 +162,9 @@ afterEach(() => {
     dispose = undefined;
     taskStore.unwatch("t1");
     taskStore.unwatch("t2");
+    taskStore.unwatch("fg1");
+    taskStore.unwatch("fg2");
+    taskStore.unwatch("bg1");
     toast.clear();
     document.body.innerHTML = "";
     if (origHidden) Object.defineProperty(document, "hidden", origHidden);
@@ -341,6 +362,74 @@ describe("ErrorFallback 同 hash 导航与浏览器后退复位", () => {
             "OK",
         );
     });
+
+    it("Reader 在 setImmersive(true) 后抛错时恢复 .topnav，点击 .topnav 链接复位 ErrorFallback", async () => {
+        const [boom, setBoom] = createSignal(false);
+        mocks.shouldThrowPane = boom;
+
+        window.location.hash = "#/reader/t1";
+        resetRouterForTest();
+        dispose = render(() => App(), document.body);
+        await vi.waitFor(() => {
+            expect(
+                document.body.querySelector(".reader-toolbar"),
+            ).not.toBeNull();
+        });
+
+        const topnav = () => document.body.querySelector("nav.topnav")!;
+        expect(immersive()).toBe(true);
+        expect(topnav().classList.contains("hidden")).toBe(true);
+
+        // Toolbar 已挂载并进入沉浸态后，子组件 PdfPane 抛错 → ErrorBoundary 卸载 Toolbar → topnav 恢复
+        setBoom(true);
+        await settle();
+        expect(document.body.querySelector(".reader-fatal")).not.toBeNull();
+        expect(immersive()).toBe(false);
+        expect(topnav().classList.contains("hidden")).toBe(false);
+
+        // 点击恢复后的 .topnav 链接应退出 ErrorFallback 并渲染目标页
+        setBoom(false);
+        clickLeft(topnav().querySelector<HTMLAnchorElement>('a[href="#/tasks"]'));
+        await settle();
+        expect(window.location.hash).toBe("#/tasks");
+        expect(document.body.querySelector(".reader-fatal")).toBeNull();
+        expect(route()).toEqual({ page: "tasks" });
+    });
+});
+
+describe("router navSeq 去重与 parseHash 边界", () => {
+    it("跨 hash navigate() 即使随后收到浏览器回显的 hashchange + popstate，navSeq 仍只递增 1 次", () => {
+        const before = navSeq();
+        navigate({ page: "tasks" });
+        expect(window.location.hash).toBe("#/tasks");
+        expect(navSeq()).toBe(before + 1);
+
+        window.dispatchEvent(new Event("hashchange"));
+        window.dispatchEvent(new Event("popstate"));
+        expect(navSeq()).toBe(before + 1);
+    });
+
+    it("parseHash 剥离 fragment、校验 seq/from、统一段边界且未知 hash 回退 #/", () => {
+        expect(parseHash("#/reader/t1?seq=42&from=prev_1#frag")).toEqual({
+            page: "reader",
+            taskId: "t1",
+            seq: 42,
+            from: "prev_1",
+        });
+        expect(
+            parseHash("#/reader/t1?seq=999999999999999999999999&from=bad!id"),
+        ).toEqual({
+            page: "reader",
+            taskId: "t1",
+        });
+        expect(parseHash("#/tasks#section")).toEqual({ page: "tasks" });
+        expect(parseHash("#/discover#section")).toEqual({ page: "discover" });
+        expect(parseHash("#/settings#section")).toEqual({ page: "settings" });
+
+        navigate("#/unknown-route");
+        expect(route()).toEqual({ page: "home" });
+        expect(lastNonReaderHref()).toBe("#/");
+    });
 });
 
 describe("taskTransport visibilitychange 与非 pin 零 SSE", () => {
@@ -382,5 +471,80 @@ describe("taskTransport visibilitychange 与非 pin 零 SSE", () => {
 
         taskStore.unwatch("bg1");
         taskStore.unwatch("fg1");
+    });
+
+    it("hidden 期间 pin 任务经 pollListWanted 完成触发 notifyDone；unwatch 后无僵尸 SSE/轮询", async () => {
+        vi.useFakeTimers();
+        const created: Array<{
+            title: string;
+            options?: NotificationOptions;
+            onclick?: () => void;
+        }> = [];
+        const focusSpy = vi.spyOn(window, "focus").mockImplementation(() => {});
+        class MockNotification {
+            static permission: NotificationPermission = "granted";
+            title: string;
+            options?: NotificationOptions;
+            onclick?: () => void;
+            constructor(title: string, options?: NotificationOptions) {
+                this.title = title;
+                this.options = options;
+                created.push(this);
+            }
+        }
+        vi.stubGlobal("Notification", MockNotification);
+
+        mocks.tasks.mockResolvedValue([
+            snap("fg1", {
+                status: "translating",
+                title: "Hidden Done Paper",
+                last_seq: 1,
+            }),
+        ]);
+        await taskStore.refresh();
+
+        setDocHidden(true);
+        taskStore.watch("fg1");
+        expect(mocks.openTaskEvents).not.toHaveBeenCalled();
+
+        // 后台完成 → pollListWanted 收敛并触发系统通知
+        mocks.tasks.mockResolvedValue([
+            snap("fg1", {
+                status: "done",
+                title: "Hidden Done Paper",
+                progress: 100,
+                last_seq: 10,
+            }),
+        ]);
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+        expect(created).toHaveLength(1);
+        expect(created[0].title).toContain("Hidden Done Paper");
+
+        // Notification.onclick 通过 navigate() 更新 route 与 hash
+        created[0].onclick?.();
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(window.location.hash).toBe("#/reader/fg1");
+        expect(route()).toEqual({ page: "reader", taskId: "fg1" });
+
+        // hidden 期间 watch 再 unwatch fg2 → 零僵尸轮询、恢复可见零僵尸 SSE
+        mocks.tasks.mockResolvedValue([
+            snap("fg2", {
+                status: "translating",
+                title: "Cancelled Hidden",
+                last_seq: 1,
+            }),
+        ]);
+        taskStore.watch("fg2");
+        await Promise.resolve();
+        taskStore.unwatch("fg2");
+
+        mocks.tasks.mockClear();
+        mocks.openTaskEvents.mockClear();
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3);
+        expect(mocks.tasks).not.toHaveBeenCalled();
+
+        setDocHidden(false);
+        expect(mocks.openTaskEvents).not.toHaveBeenCalled();
+        expect(mocks.tasks).not.toHaveBeenCalled();
     });
 });
