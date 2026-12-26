@@ -10,18 +10,42 @@ r"""``latex/segmenter.args.chunk`` — chunk-arg 族 + argspec 表分派。
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, cast
 
-from texlate.latex.model import PhType, Piece, PieceKind, ScanWarning, Span
-from texlate.latex.segmenter._common import _chunk_spec_cached, _pick_cut
+from texlate.latex.model import (
+    ArgSpec,
+    ArgspecEntry,
+    PhType,
+    Piece,
+    PieceKind,
+    ScanWarning,
+    Span,
+)
+from texlate.latex.placeholder import PH_RX
+from texlate.latex.segmenter._common import _CLEAN_CMD_RX, _chunk_spec_cached, _pick_cut
 from texlate.latex.segmenter.args.prose import _ArgsProse
 from texlate.latex.segmenter.args.protect import _ArgsProtect
 from texlate.latex.tables import CHUNK_ARG_SPEC, CHUNK_MAX, MAX_GEN
 
 if TYPE_CHECKING:
-    from texlate.latex.model import ArgspecEntry, ScanState
+    from texlate.latex.model import ScanState
     from texlate.latex.mouth import Tok
     from texlate.latex.segmenter._common import TokenSource, _ArgTok, _Vtex
+
+#: 块可译性门控：剥除占位符与 LaTeX 命令后须含至少 2 个连续 ASCII 字母或任意 CJK 字符。
+_TRANSLATABLE_TEXT_RX = re.compile(r"[A-Za-z]{2,}|[\u3400-\u9fff\uf900-\ufaff]")
+
+
+def _is_translatable_chunk(rendered: str) -> bool:
+    """判定参数渲染结果是否含可译自然语言文本。
+
+    纯符号、纯数字或纯占位符（如 ``*``、``--``、``10,000``、``[[MATH_14]]``、
+    ``[[URL_3]]``）返回 ``False``，直出 ``PieceKind.LITERAL`` 而不入块表。
+    """
+    stripped = PH_RX.sub(" ", rendered)
+    stripped = _CLEAN_CMD_RX.sub(" ", stripped)
+    return _TRANSLATABLE_TEXT_RX.search(stripped) is not None
 
 
 class _ArgsChunk(_ArgsProse, _ArgsProtect):
@@ -50,6 +74,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         def _rappend_tok(self, t: Tok) -> None: ...
         def _flush_run(self, end_pos: int) -> None: ...
         def _emit(self, vstart: int, vend: int) -> None: ...
+        def _emit_text(self, vstart: int, vend: int, text: str) -> None: ...
         def _new_chunk(
             self, content: str, context: str, gspan: Span, ident: str
         ) -> str: ...
@@ -143,18 +168,23 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         self._flush_run(vpre.start)
         self._emit(vpre.start, vpre.end)  # \section{ 前缀
         gspan = Span(vpre.end, vce)
-        refs = "".join(
-            self._new_chunk(part, name, gspan, part)
-            for part in self._split_rendered(rendered)
-        )
-        self.pieces.append(
-            Piece(
-                PieceKind.CHUNK_REF,
-                gspan,
-                refs,
-                self.env_stack[-1] if self.env_stack else None,
+        if not _is_translatable_chunk(rendered):
+            # 非可译内容直出 LITERAL（保留子扫已签发的占位符引用，确保 ph_map 零死项）
+            self._emit_text(gspan.start, gspan.end, rendered)
+        else:
+            ctx = "abstract" if name in ("abstract", "abst") else name
+            refs = "".join(
+                self._new_chunk(part, ctx, gspan, part)
+                for part in self._split_rendered(rendered)
             )
-        )
+            self.pieces.append(
+                Piece(
+                    PieceKind.CHUNK_REF,
+                    gspan,
+                    refs,
+                    self.env_stack[-1] if self.env_stack else None,
+                )
+            )
         self._emit(vclose.start, vclose.end)  # } 闭括号
 
     def _preamble_chunk_arg(self, t: Tok, src: TokenSource, name: str) -> bool:
@@ -186,11 +216,15 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         vce = len(self.vt)
         vclose = self._cover_to(fid, target.fe)
         gspan = Span(vpre.end, vce)
-        refs = "".join(
-            self._new_chunk(part, name, gspan, part)
-            for part in self._split_rendered(rendered)
-        )
-        self.pieces.append(Piece(PieceKind.CHUNK_REF, gspan, refs, None))
+        if not _is_translatable_chunk(rendered):
+            self._emit_text(gspan.start, gspan.end, rendered)
+        else:
+            ctx = "abstract" if name in ("abstract", "abst") else name
+            refs = "".join(
+                self._new_chunk(part, ctx, gspan, part)
+                for part in self._split_rendered(rendered)
+            )
+            self.pieces.append(Piece(PieceKind.CHUNK_REF, gspan, refs, None))
         self._emit(vce, vclose.end)  # } 闭括号
         return True
 
@@ -215,6 +249,35 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         return parts
 
     # ------------------------------------------------------------ argspec 表分派
+
+    def _try_hyperref_brace_form(
+        self, t: Tok, src: TokenSource, e: ArgspecEntry, fid: int, b: int
+    ) -> bool:
+        r"""处理花括号形态的 ``\hyperref``（4 参 ``{URL}{cat}{name}{text}`` 与 2 参 ``{key}{text}``）。"""
+        pulled_hr: list[Tok] = []
+        nxt_hr = self._peek_nonspace(src, pulled_hr)
+        self._unread_pulled(src, pulled_hr, nxt_hr)
+        if nxt_hr is None or nxt_hr.kind != "lbrace":
+            return False
+        hit_hr = self._try_args(
+            src, fid, [ArgSpec("m")] * 4, b, allow_single_token=False
+        )
+        if hit_hr is None:
+            return False
+        args_hr, end_hr = hit_hr
+        n_hr = len(args_hr)
+        roles_hr = (
+            ("key",) * (n_hr - 1) + ("text",) if n_hr >= 2 else ("key",)  # noqa: PLR2004
+        )
+        e_hr = ArgspecEntry(
+            name=e.name,
+            package=e.package,
+            signature=" ".join(["m"] * n_hr),
+            arg_roles=roles_hr,
+            policy="chunk-arg",
+        )
+        self._emit_argspec_chunks(t, src, e_hr, args_hr, end_hr, b)
+        return True
 
     def _handle_argspec_cs(  # noqa: C901, PLR0911 — policy 分派早退平铺，顺序即语义
         self, t: Tok, src: TokenSource, e: ArgspecEntry
@@ -250,6 +313,8 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
                 self._rappend_tok(t)
                 return
         spec = _chunk_spec_cached(e.signature)
+        if e.name == "hyperref" and self._try_hyperref_brace_form(t, src, e, fid, b):
+            return
         if e.name == "tikz" and e.policy in ("protect", "key"):
             # 裸 ``\tikz <path>;``：签名 ``o o m`` 够不着无 ``[``/``{``
             # 起头的路径形（``[opts]`` 前导形同漏——先扫再让 argspec 走
@@ -379,16 +444,19 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
                 continue
             rendered = self._subscan_render(cast("_ArgTok", x))
             gspan = Span(cur_v, len(self.vt))
-            refs = "".join(
-                self._new_chunk(part, e.name, gspan, part)
-                for part in self._split_rendered(rendered)
-            )
-            self.pieces.append(
-                Piece(
-                    PieceKind.CHUNK_REF,
-                    gspan,
-                    refs,
-                    self.env_stack[-1] if self.env_stack else None,
+            if not _is_translatable_chunk(rendered):
+                self._emit_text(gspan.start, gspan.end, rendered)
+            else:
+                refs = "".join(
+                    self._new_chunk(part, e.name, gspan, part)
+                    for part in self._split_rendered(rendered)
                 )
-            )
+                self.pieces.append(
+                    Piece(
+                        PieceKind.CHUNK_REF,
+                        gspan,
+                        refs,
+                        self.env_stack[-1] if self.env_stack else None,
+                    )
+                )
             cur_v = gspan.end

@@ -34,7 +34,7 @@ from texlate.latex.reconstruct.mark import (
     _MARK_SOUL_CS,
     _PH_EDGE_HEAD_RX,
     _PH_EDGE_TAIL_RX,
-    AnchorStyle,
+    SEQ_MARK_OPEN_RX,
     _in_align_preamble,
     _open_cs,
     _piece_site_map,
@@ -66,7 +66,6 @@ class _Expander:
         glue_latin: bool,
         mark_seq0: int | None = None,
         mark_moving: bool = False,
-        mark_style: AnchorStyle = "xdvipdfmx",
         record_spans: bool = False,
     ) -> None:
         self.res = res
@@ -81,7 +80,6 @@ class _Expander:
             else None
         )
         self.mark_moving = mark_moving
-        self.mark_style: AnchorStyle = mark_style
         self.record_spans = record_spans
         self._chunk_spans: dict[int, tuple[int, int]] = {}
         # piece 级 site 上下文（顶层 expand_body 前由 reconstruct 逐 piece 写入）
@@ -144,15 +142,15 @@ class _Expander:
 
     def _mark_seq(  # noqa: C901, PLR0911, PLR0912 -- 闸阶梯逐条早返即谓词本体，分支数=规则数
         self, tok: str, site_cs: frozenset[str], tail: str, head: str
-    ) -> tuple[int, bool] | None:
-        r"""引用点注锚判定——(seq, arg_zone) 或 None（保守方向：判不出=不注，丢锚不丢编译）。
+    ) -> tuple[int, bool, bool] | None:
+        r"""引用点注锚判定——``(seq, arg_zone, in_align)`` 或 ``None``（判不出则不注）。
 
         谓词全貌见 docs/spec/reader-alignment.md §2.2：
         soul 栈/对齐 env/skip context/moving-arg/行间界五闸。
         ``site_cs``/``tail``/``head`` 由 ``push_ph`` 逐层解析——嵌套体
         空缘已回落 ``_ctx_chain`` 外层邻居文本，嵌套引用点同样可判。
-        ``arg_zone=True`` 时 ``push_ph`` 把 BDC 挪到展开体前导读参串尾
-        （未知 env 强制参进了 chunk 头——锚钉参前会破 ``\begin`` 参扫描）。
+        ``arg_zone=True`` 时 ``push_ph`` 把开锚挪到展开体前导读参串尾；
+        ``in_align=True`` 时禁止发射 ``\leavevmode``。
         """
         if self.mark is None:
             return None
@@ -205,7 +203,7 @@ class _Expander:
         seq = self.mark.get(idx)
         if seq is None:
             return None
-        return seq, (not in_align) and in_env_args(tail)
+        return seq, (not in_align) and in_env_args(tail), in_align
 
     def _unroll_edge(self, body: str, *, head: bool) -> str:
         r"""展开体头/尾的 ph token 原地代一层。
@@ -270,20 +268,30 @@ class _Expander:
                 segs[-1] = segs[-1][:-1]
             mark_hit = self._mark_seq(tok, site_cs, tail, head)
             if mark_hit is not None and exp != tok:
-                seq, arg_zone = mark_hit
+                seq, arg_zone, in_align = mark_hit
                 prev_out = next((s for s in reversed(segs) if s.strip()), tail)
                 wrapped = _wrap_seq_mark(
                     exp,
                     seq,
                     prev_out,
                     arg_zone=arg_zone,
-                    mark_style=self.mark_style,
+                    in_align=in_align,
                 )
                 if self.record_spans and child_spans and wrapped != exp:
                     shift = wrapped.find(exp)
                     if shift > 0:
                         child_spans = {
                             k: (s + shift, e + shift)
+                            for k, (s, e) in child_spans.items()
+                        }
+                    elif (om := SEQ_MARK_OPEN_RX.search(wrapped)) is not None:
+                        ins_pos = om.start()
+                        ins_len = om.end() - om.start()
+                        child_spans = {
+                            k: (
+                                s + ins_len if s >= ins_pos else s,
+                                e + ins_len if e > ins_pos else e,
+                            )
                             for k, (s, e) in child_spans.items()
                         }
                 exp = wrapped
@@ -369,7 +377,6 @@ def reconstruct_with_spans(
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
-    mark_style: AnchorStyle = "xdvipdfmx",
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
 
@@ -383,7 +390,6 @@ def reconstruct_with_spans(
         glue_latin=glue_latin,
         mark_seq0=mark_seq0 if marking else None,
         mark_moving=mark_moving,
-        mark_style=mark_style,
         record_spans=True,
     )
     out: list[str] = []
@@ -426,7 +432,6 @@ def reconstruct(
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
-    mark_style: AnchorStyle = "xdvipdfmx",
 ) -> str:
     r"""按 pieces splice + 占位符 DAG 递归展开（docs/spec/latex-pipeline.md 伪码原样）。"""
     glue_latin = translations is not None
@@ -437,7 +442,6 @@ def reconstruct(
         glue_latin=glue_latin,
         mark_seq0=mark_seq0 if marking else None,
         mark_moving=mark_moving,
-        mark_style=mark_style,
     )
     if marking:
         sites = _piece_site_map(res)

@@ -392,7 +392,7 @@ class _Env:
                     return x, c2, collected[: -(1 + len(grp))]
                 continue
 
-    def _eat_env_args(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0917 — opt/mand/colspec 三段判定平铺即 v1 行序
+    def _eat_env_args(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — opt/mand/colspec 三段判定平铺即 v1 行序
         self: Segmenter,
         src: TokenSource,
         fid: int,
@@ -412,25 +412,28 @@ class _Env:
         """
         if ae is not None and ae.signature:
             return self._eat_env_args_spec(src, fid, pos, env, ae)
-        pulled: list[Tok] = []
-        x = self._peek_nonspace(src, pulled)
-        if x is None:
-            if pulled:
-                pos = pulled[-1].pos[2]  # par/EOF 前 ws 已消费（v1 pos 过 ws）
-        elif x.kind == "other" and x.text == "[":
-            hit = self._collect_group(src, x, brace=False)
-            if hit is None:
-                return x.pos[1]  # `[` 未闭——组已退回主流重扫；ws 在 pos 内
-            inner, closer = hit
-            content = self.file_texts[fid][x.pos[2] : closer.pos[1]]
-            if env_opt_is_format(env, content):
-                pos = closer.pos[2]
-            else:
+        # 连续消费最多 3 个版式 ``[opt]`` 括号（覆盖 ``subfigure``/``minipage`` 等多可选参环境）
+        for _ in range(3):
+            pulled: list[Tok] = []
+            x = self._peek_nonspace(src, pulled)
+            if x is None:
+                if pulled:
+                    pos = pulled[-1].pos[2]  # par/EOF 前 ws 已消费（v1 pos 过 ws）
+                break
+            if x.kind == "other" and x.text == "[":
+                hit = self._collect_group(src, x, brace=False)
+                if hit is None:
+                    return x.pos[1]  # `[` 未闭——组已退回主流重扫；ws 在 pos 内
+                inner, closer = hit
+                content = self.file_texts[fid][x.pos[2] : closer.pos[1]]
+                if env_opt_is_format(env, content):
+                    pos = closer.pos[2]
+                    continue
                 src.unread([x, *inner, closer])  # 标题正文退回进 chunk
                 return x.pos[1]
-        else:
             src.unread([x])
             pos = x.pos[1]
+            break
         mand = _env_mand_count(env, reg)
         for _ in range(mand):
             p2: list[Tok] = []
@@ -500,7 +503,8 @@ class _Env:
                 # 只是缺省标注，定理 ``[Name]`` 不归其管——F6 语义保持）。
                 content = self.file_texts[fid][a.cs : a.ce]
                 if role == "text" or (
-                    a.spec is not None
+                    role != "key"
+                    and a.spec is not None
                     and a.spec.delim != "<>"
                     and not env_opt_is_format(env, content)
                 ):

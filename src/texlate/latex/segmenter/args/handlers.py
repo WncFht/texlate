@@ -89,19 +89,34 @@ class _ArgsHandlers(_ArgsChunk):
     # ------------------------------------------------------------ 各行 handler
 
     def _handle_href(self, t: Tok, src: TokenSource) -> None:
-        r"""``\href{url}{text}``：url→``[[HREF]]``，``{text}`` 留主流续扫。
+        r"""``\href[options]{url}{text}``：``[options]{url}``→``[[HREF]]``，``{text}`` 留主流续扫。
 
-        url 参按逐字读（``%`` 不作注释，v1 ``match_brace(verbatim=True)``
-        同）——token 收集会被 ``%`` 吃掉闭括号直排 EOF。
+        支持 hyperref 可选前置参数 ``[options]``（如 ``[pdfnewwindow=true]``）；
+        url 参数按逐字规则配对（``%`` 不作注释，避免 token 收集被 ``%`` 截断）。
         """
         fid, _a, _b = t.pos
         pulled: list[Tok] = []
+        opt_toks: list[Tok] = []
+        ph_start = -1
         x = self._peek_nonspace(src, pulled)
+        if x is not None and x.kind == "other" and x.text == "[":
+            hit = self._collect_group(src, x, brace=False)
+            if hit is None:
+                self._unread_pulled(src, pulled)
+                self._rappend_tok(t)
+                return
+            inner, closer = hit
+            ph_start = x.pos[1]
+            opt_toks = [*pulled, x, *inner, closer]
+            pulled = []
+            x = self._peek_nonspace(src, pulled)
         if x is not None and x.kind == "lbrace":
             e = match_brace(self.file_texts[fid], x.pos[1], verbatim=True)
             if e is not None:
+                if ph_start < 0:
+                    ph_start = x.pos[1]
                 self._cover_gap(fid, t.pos[1])  # \href 前间隙 → 字面项
-                vpre = self._cover_to(fid, x.pos[1])  # \href + 间隙进 run
+                vpre = self._cover_to(fid, ph_start)  # \href + 间隙进 run
                 self._rappend(
                     self.vt.slice(vpre.start, vpre.end),
                     self.vt.slice(vpre.start, vpre.end),
@@ -110,10 +125,10 @@ class _ArgsHandlers(_ArgsChunk):
                 self._cover_ph(fid, e, PhType.HREF)
                 self._skip_past(src, fid, e)
                 return
-            self._unread_pulled(src, pulled, x)  # 未配对——全量回放重扫（v1 回 j）
+            src.unread([*opt_toks, *pulled, x])  # 未配对——全量回放重扫
             self._rappend_tok(t)
             return
-        self._unread_pulled(src, pulled, x)
+        src.unread([*opt_toks, *pulled, *([x] if x is not None else [])])
         self._rappend_tok(t)
 
     def _handle_input_cs(  # noqa: C901, PLR0912, PLR0915 — 四形平铺（{file}/import 双参/裸名/\cs 动态名）

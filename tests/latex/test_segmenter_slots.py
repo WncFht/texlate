@@ -615,15 +615,25 @@ def test_pend_opaque_single_token_arg() -> None:
 
 
 def test_pend_opaque_open_bracket_cont() -> None:
-    r"""``[..]`` 组跨界续收：``\vv`` 体 ``pre \foo[ww``（``[`` 在 def 体内
-    不需配平）→ spec ``m`` 参续拉 ``]`` 落位，``{aa}`` 非参留主流。"""
+    r"""可选 ``[..]`` 组跨界续收：``\newcommand{\foo}[1][x]`` 的 ``o`` 参续拉 ``]`` 落位。
+
+    同时验证必选 ``#1`` 宏（``\def\bar#1``）绝不把 ``[ww]`` 当作必选参数吞掉。
+    """
     res = scan(
-        "\\def\\foo#1{\\textbf{#1}}\n"
+        "\\newcommand{\\foo}[1][x]{\\textbf{#1}}\n"
         "\\newcommand{\\vv}{pre \\foo[ww}\n"
         "Text \\vv]{aa} tail words here."
     )
     assert res.ph_map["[[CMD_1]]"] == "\\foo[ww]"
     assert "{aa}" in blob(res)
+
+    res2 = scan(
+        "\\def\\bar#1{\\textbf{#1}}\n"
+        "\\newcommand{\\vv}{pre \\bar[ww}\n"
+        "Text \\vv]{aa} tail words here."
+    )
+    assert res2.ph_map["[[CMD_1]]"] == "\\bar"
+    assert "[ww]" in blob(res2)
 
 
 def test_pend_opaque_keyarg_bracket_cont() -> None:

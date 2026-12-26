@@ -416,12 +416,21 @@ class _GrpScan:
                 i = j
                 continue
             if name == "href":
-                # \href{url}{text}：命令名 + 间隙留 surface，{url} 组 →
-                # [[HREF]]；{text} 组 token 留 surface 续扫（主版 _handle_href
-                # 同形——花括号随文本进 surface）
+                # \href[options]{url}{text}：命令名 + 间隙留 surface，[options]{url} →
+                # [[HREF]]；{text} 组 token 留 surface 续扫（与主流 _handle_href 对齐）
                 k = i + 1
                 while k < n and toks[k].kind == "space":
                     k += 1
+                ph_start = k
+                if k < n and toks[k].kind == "other" and toks[k].text == "[":
+                    e_opt = self._grp_bal(toks, k, brace=False)
+                    if e_opt is None:
+                        self._cat_surf(out, self._tok_surface(t))
+                        i += 1
+                        continue
+                    k = e_opt
+                    while k < n and toks[k].kind == "space":
+                        k += 1
                 e = (
                     self._grp_bal(toks, k, brace=True)
                     if k < n and toks[k].kind == "lbrace"
@@ -431,19 +440,44 @@ class _GrpScan:
                     self._cat_surf(out, self._tok_surface(t))
                     i += 1
                     continue
-                self._cat_surf(out, self._grp_surfs(toks[i:k]))
+                self._cat_surf(out, self._grp_surfs(toks[i:ph_start]))
                 self._cat_surf(
-                    out, self._grp_ph(PhType.HREF, self._grp_surfs(toks[k:e]))
+                    out, self._grp_ph(PhType.HREF, self._grp_surfs(toks[ph_start:e]))
                 )
                 i = e
                 continue
             if name == "hyperref":
-                # argspec m m（key,text）的组内对价：首个参组（{key} 或
-                # [label]）随命令进 [[CMD]]，{text} 余参留 surface 续扫——
-                # 走参 = ``["s","e"]`` 槽列（``_pend_spec_of`` hyperref 行同形）
-                j = self._walk_spec_toks(
-                    toks, i + 1, [_slot_elem(s) for s in _HYPERREF_SLOTS]
-                ).end
+                # 支持两种标准用法：
+                # 1. \hyperref[label]{text} → 保护 \hyperref[label]，{text} 留 surface；
+                # 2. \hyperref{URL}{cat}{name}{text}（或 2 参 {key}{text}）→ 前置键参保护，末参留 surface。
+                k = i + 1
+                if k < n and toks[k].kind == "other" and toks[k].text == "*":
+                    k += 1
+                while k < n and toks[k].kind == "space":
+                    k += 1
+                if k < n and toks[k].kind == "lbrace":
+                    ends: list[int] = []
+                    cur = k
+                    for _ in range(4):
+                        while cur < n and toks[cur].kind == "space":
+                            cur += 1
+                        if cur >= n or toks[cur].kind != "lbrace":
+                            break
+                        eb = self._grp_bal(toks, cur, brace=True)
+                        if eb is None:
+                            break
+                        ends.append(eb)
+                        cur = eb
+                    if len(ends) >= 2:  # noqa: PLR2004 — 2/3/4 参形保留末参为可译正文
+                        j = ends[-2]
+                    elif ends:
+                        j = ends[0]
+                    else:
+                        j = i + 1
+                else:
+                    j = self._walk_spec_toks(
+                        toks, i + 1, [_slot_elem(s) for s in _HYPERREF_SLOTS]
+                    ).end
                 self._cat_surf(
                     out, self._grp_ph(PhType.CMD, self._grp_surfs(toks[i:j]))
                 )

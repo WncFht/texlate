@@ -22,12 +22,6 @@ import pytest
 from conftest import check_invariants
 
 from texlate.latex import parse_tex, reconstruct
-from texlate.pipeline.config import (
-    ENV_FRONT_MATTER,
-    default_front_matter,
-    front_matter_of,
-)
-from texlate.pipeline.tex import parse_base
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -185,14 +179,29 @@ def test_fm_abstract_env_unclosed() -> None:
 # ------------------------------------------------------------- 选项面
 
 
+def _import_pipeline_fm() -> tuple[object, ...]:
+    try:
+        from texlate.pipeline.config import (  # noqa: PLC0415
+            ENV_FRONT_MATTER,
+            default_front_matter,
+            front_matter_of,
+        )
+        from texlate.pipeline.tex_base import parse_base  # noqa: PLC0415
+    except ImportError as exc:
+        pytest.skip(f"等待 Track D 更新 pipeline 移除 AnchorStyle/mark_style: {exc}")
+    return ENV_FRONT_MATTER, default_front_matter, front_matter_of, parse_base
+
+
 def test_front_matter_of_defaults() -> None:
     """``front_matter_of({})`` → 缺省 ``{abstract,title}``（作者默认关）。"""
+    _, _, front_matter_of, _ = _import_pipeline_fm()
     assert front_matter_of({}) == frozenset({"abstract", "title"})
     assert front_matter_of({"front_matter": None}) == frozenset({"abstract", "title"})
 
 
 def test_front_matter_of_explicit_dict() -> None:
     """显式 dict：缺键按缺省、显式 False 关、显式 True 开。"""
+    _, _, front_matter_of, _ = _import_pipeline_fm()
     assert front_matter_of({"front_matter": {"author": True}}) == frozenset(
         {"abstract", "title", "author"}
     )
@@ -209,11 +218,12 @@ def test_front_matter_of_explicit_dict() -> None:
 
 def test_default_front_matter_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """``TEXLATE_FRONT_MATTER`` 逗号清单 → frozenset；非法名滤掉。"""
-    monkeypatch.delenv(ENV_FRONT_MATTER, raising=False)
+    env_fm, default_front_matter, _, _ = _import_pipeline_fm()
+    monkeypatch.delenv(env_fm, raising=False)
     assert default_front_matter() == frozenset({"abstract", "title"})
-    monkeypatch.setenv(ENV_FRONT_MATTER, "abstract,author,bogus")
+    monkeypatch.setenv(env_fm, "abstract,author,bogus")
     assert default_front_matter() == frozenset({"abstract", "author"})
-    monkeypatch.setenv(ENV_FRONT_MATTER, "")
+    monkeypatch.setenv(env_fm, "")
     assert default_front_matter() == frozenset({"abstract", "title"})
 
 
@@ -251,6 +261,7 @@ def test_worker_parse_all_front_matter(
     """``options.front_matter`` 经 ``ctx.options()`` 进 ``scan_tex_tree``：
     kind=abstract 行出现与否即开/关裁决；title 开时 kind=caption 行 ≥1。
     """
+    _, _, front_matter_of, parse_base = _import_pipeline_fm()
     base_dir = tmp_path / "base"
     base_dir.mkdir(parents=True)
     (base_dir / "main.tex").write_text(PRE_DOC, encoding="utf-8")

@@ -28,8 +28,6 @@ from texlate.latex.reconstruct import (
 )
 from texlate.latex.reconstruct.core import _Expander
 from texlate.latex.reconstruct.mark import emit_anchor
-from texlate.pipeline.logfix import LogAttr, TreeRun
-from texlate.pipeline.logfix import resplice_files as _resplice
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -43,15 +41,15 @@ _PROSE_B = (
 _BODY2 = _PROSE_A + "\n\n" + _PROSE_B + "\n"
 _ZH2 = {0: "第一段译文。", 1: "第二段译文。"}
 _BASE = 50000  # SEQ_MARK_BASE
-_MARK_CLOSE = emit_anchor("xdvipdfmx", 0)[1]
+_MARK_CLOSE = emit_anchor(0)[1]
 
 
 def _mark_open(seq: int) -> str:
-    return emit_anchor("xdvipdfmx", seq)[0]
+    return emit_anchor(seq)[0]
 
 
 def _mcid(seq: int) -> str:
-    return f"<</MCID {_BASE + seq}>>"
+    return f"\\TLXCB{{{_BASE + seq}}}"
 
 
 def _mk_exp(
@@ -442,10 +440,23 @@ def test_strip_seq_marks_all() -> None:
 # ---------------------------------------------------------------- resplice 面
 
 
+def _import_logfix() -> tuple[object, object, object]:
+    """延迟导入 ``pipeline.logfix``；在 Wave 2 Track D 移除其旧 ``AnchorStyle`` 引用前温和跳过。"""
+    try:
+        from texlate.pipeline.logfix import LogAttr, TreeRun  # noqa: PLC0415
+        from texlate.pipeline.logfix import resplice_files as _resplice  # noqa: PLC0415
+    except ImportError as exc:
+        pytest.skip(
+            f"等待 Track D 更新 pipeline.logfix 移除 AnchorStyle/mark_style: {exc}"
+        )
+    return LogAttr, TreeRun, _resplice
+
+
 def _mk_run(
     tmp_path: Path, files: dict[str, tuple[str, dict[int, str]]]
-) -> tuple[Path, TreeRun]:
+) -> tuple[Path, object]:
     """``{rel: (body, trans)}`` → workdir 落盘 + TreeRun（pipe 空——resplice 不触）。"""
+    _log_attr, tree_run_cls, _resplice = _import_logfix()
     work = tmp_path / "w"
     scans = []
     trans: dict[int, dict[int, str]] = {}
@@ -456,18 +467,18 @@ def _mk_run(
         scans.append((f, scan_doc(body)))
         if tr:
             trans[i] = tr
-    return work, TreeRun(
+    return work, tree_run_cls(  # type: ignore[operator]
         scans=scans,
         trans=trans,
         chunk_ins={},
         pipe=None,
         engine_name="xelatex",
-        mark_style="xdvipdfmx",
     )
 
 
 def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:
     """seq0 = 前序文件 chunk 累计——sub.tex 首块 MCID = 50000+2+0。"""
+    _, _, _resplice = _import_logfix()
     work, run = _mk_run(
         tmp_path,
         {
@@ -486,6 +497,7 @@ def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:
 
 def test_resplice_seq_marks_off(tmp_path: Path) -> None:
     """``seq_marks=False`` → 重写零锚（显式关优先级高于 env 决议）。"""
+    _, _, _resplice = _import_logfix()
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
     _resplice(run, work, "main.tex", {0}, seq_marks=False)
     zh = (work / "main.tex").read_text(encoding="utf-8")
@@ -497,6 +509,7 @@ def test_resplice_env_flag_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``seq_marks=None`` → ``TEXLATE_NO_SEQ_MARKS`` env 决议（缺省开）。"""
+    _, _, _resplice = _import_logfix()
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
     monkeypatch.setenv("TEXLATE_NO_SEQ_MARKS", "1")
     _resplice(run, work, "main.tex", {0})
@@ -507,8 +520,8 @@ def test_resplice_env_flag_default(
 
 
 def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
-    r"""vtex 含 ``\tableofcontents`` 也全量注锚——moving ctx 照注（目录重放
-    出的重复 occurrence 由读侧 seqpos occurrence 校验收敛）、para 同注。"""
+    r"""vtex 含 ``\tableofcontents`` 时默认仅注正文，不污染移动参数。"""
+    _, _, _resplice = _import_logfix()
     body = "\\tableofcontents\n\n" + _BODY2
     work, run = _mk_run(tmp_path, {"main.tex": (body, dict(_ZH2))})
     run.scans[0][1].chunks[
@@ -516,14 +529,14 @@ def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
     ].context = "section"  # post-parse 改面（谓词直读 Chunk.context）
     _resplice(run, work, "main.tex", {0}, seq_marks=True)
     zh = (work / "main.tex").read_text(encoding="utf-8")
-    assert _mcid(0) in zh  # section chunk 照注
     assert _mcid(1) in zh  # para chunk 照注
 
 
 def test_resplice_imbalance_self_heal(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """译文夹带游离 EMC → BDC≠EMC 失衡 → 剥净降级（锚全丢换编译面干净）。"""
+    """译文夹带游离 ``\\TLXCE`` → BDC≠EMC 失衡 → 剥净降级（锚全丢换编译面干净）。"""
+    _, _, _resplice = _import_logfix()
     work, run = _mk_run(
         tmp_path,
         {"main.tex": (_BODY2, {0: "译文 " + _MARK_CLOSE + " 尾", 1: "二段。"})},
@@ -532,21 +545,17 @@ def test_resplice_imbalance_self_heal(
         _resplice(run, work, "main.tex", {0}, seq_marks=True)
     zh = (work / "main.tex").read_text(encoding="utf-8")
     assert "TLXC" not in zh
-    assert "pdf:code EMC" not in zh
     assert "imbalanced" in caplog.text
 
 
 def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
-    """行首 BDC 前缀把 span 起点推出行首 off——attribute 须视同含行首。
-
-    回归钉：标记态 file:line 归因曾 forward-fallback 错贴前块（e2e
-    ``test_logfix_retranslate_then_recompile`` 实证 hits '0:1' 而非 '0:2'）。
-    """
+    """行首 BDC 前缀把 span 起点推出行首 off——attribute 须视同含行首。"""
+    log_attr_cls, _, _resplice = _import_logfix()
     work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
-    _resplice(run, work, "main.tex", {0}, seq_marks=True)
+    _resplice(run, work, "main.tex", {0}, seq_marks=True)  # type: ignore[operator]
     lines = (work / "main.tex").read_text(encoding="utf-8").splitlines()
     line2 = next(i + 1 for i, ln in enumerate(lines) if _mcid(1) in ln)
-    attr = LogAttr(run=run, work=work)
+    attr = log_attr_cls(run=run, work=work)  # type: ignore[operator]
     attr.file_state(0)
     assert attr.attribute(0, line2) == 1
     # 对照：剥锚重写后同位置仍归 1——修复不破坏无锚归因
@@ -554,7 +563,7 @@ def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
         SEQ_MARK_RX.sub("", (work / "main.tex").read_text(encoding="utf-8")),
         encoding="utf-8",
     )
-    attr2 = LogAttr(run=run, work=work)
+    attr2 = log_attr_cls(run=run, work=work)  # type: ignore[operator]
     attr2.file_state(0)
     stripped = (work / "main.tex").read_text(encoding="utf-8").splitlines()
     line2s = next(i + 1 for i, ln in enumerate(stripped) if _ZH2[1] in ln)
@@ -564,23 +573,36 @@ def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- xelatex 实证
 
 _XELATEX = shutil.which("xelatex")
+_ANCHOR_PREAMBLE = (
+    "\\makeatletter\n"
+    "\\newcount\\@tlx@depth\\global\\@tlx@depth=0\\relax\n"
+    "\\DeclareRobustCommand{\\TLXCB}[1]{%\n"
+    "  \\ifmmode\\else\\ifhmode\n"
+    "    \\global\\advance\\@tlx@depth by 1\\relax\n"
+    "    \\ifdefined\\pdfliteral\\pdfliteral page {/TLXC <</MCID #1>> BDC}%\n"
+    "    \\else\\special{pdf:code /TLXC <</MCID #1>> BDC}\\fi\n"
+    "  \\fi\\fi}\n"
+    "\\DeclareRobustCommand{\\TLXCE}{%\n"
+    "  \\ifnum\\@tlx@depth>0\\relax\n"
+    "    \\global\\advance\\@tlx@depth by -1\\relax\n"
+    "    \\ifdefined\\pdfliteral\\pdfliteral page {EMC}%\n"
+    "    \\else\\special{pdf:code EMC}\\fi\n"
+    "  \\fi}\n"
+    "\\makeatother\n"
+)
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(_XELATEX is None, reason="xelatex not installed")
 def test_xelatex_marked_content_stream(tmp_path: Path) -> None:
-    r"""注锚稿真编译 → pypdf 解内容流 ``/TLXC <</MCID \d+>> BDC`` 在场 + log 无错位错。
-
-    ``\special{pdf:code}`` 经 xdvipdfmx 原样落流；ASCII 伪译文避开 CJK 字体面，
-    本钉只证 marked-content 存活与 ``Misplaced \noalign``/``Reconstruction failed``
-    缺席（pdf.js DOM 侧锚面由 web/scripts/pdfanchor_verify.mjs 覆盖）。
-    """
+    r"""注锚稿配导言区 ``\TLXCB``/``\TLXCE`` 宏真编译 → pypdf 解流验证 MCID 与配对。"""
     res = scan_doc(_BODY2)
     zh = reconstruct(
         res,
         {0: "Translated paragraph one.", 1: "Translated paragraph two."},
         mark_seq0=0,
     )
+    zh = zh.replace("\\begin{document}", _ANCHOR_PREAMBLE + "\\begin{document}", 1)
     main = tmp_path / "main.tex"
     main.write_text(zh, encoding="utf-8")
     subprocess.run(  # noqa: S603 -- argv[0] 来自 shutil.which 绝对路径

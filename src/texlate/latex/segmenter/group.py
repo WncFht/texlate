@@ -357,22 +357,26 @@ class _Group:
                             return _WalkRes(end, cand, ei, hit, None)
                     break
                 end = e
-            elif kind == "name":  # ``n`` 裸名参：cs 单 token 或 ``{..}``/``[..]`` 组
+            elif (
+                kind == "name"
+            ):  # ``n`` 裸名参：cs 单 token 或 ``{..}`` 组（绝不吞 '['）
                 if x.kind == "cs":
                     end = k + 1
-                elif x.kind == "lbrace" or (x.kind == "other" and x.text == "["):
-                    e = self._grp_bal(toks, k, brace=x.kind == "lbrace")
+                elif x.kind == "lbrace":
+                    e = self._grp_bal(toks, k, brace=True)
                     if e is None or el.role in ("text", "opt-text"):
                         break
                     end = e
                 else:
                     break
-            elif kind == "marg":  # ``m``/``v``：组或单 token（cs 止）
-                if x.kind == "lbrace" or (x.kind == "other" and x.text == "["):
-                    e = self._grp_bal(toks, k, brace=x.kind == "lbrace")
+            elif (
+                kind == "marg"
+            ):  # ``m``/``v``：``{..}`` 组或单 token（绝不吞 '['，cs 止）
+                if x.kind == "lbrace":
+                    e = self._grp_bal(toks, k, brace=True)
                     if e is None:
                         if el.cont_ok:
-                            hit = self._grp_open_tail(toks, k, brace=x.kind == "lbrace")
+                            hit = self._grp_open_tail(toks, k, brace=True)
                             if hit is not None:
                                 return _WalkRes(end, cand, ei, hit, None)
                         break
@@ -380,8 +384,8 @@ class _Group:
                         break
                     cand.append((nth, k, e))
                     end = e
-                elif x.kind == "cs":
-                    break  # 单 token 参不跨 '\'（BUG1 同规）
+                elif x.kind == "cs" or (x.kind == "other" and x.text == "["):
+                    break  # 必选参绝不吞 '['，单 token 参不跨 '\'
                 elif not el.single_ok or el.role in ("text", "opt-text"):
                     break
                 else:
@@ -737,10 +741,9 @@ class _Group:
                 toks, j, _chunk_spec_cached(ae.signature), ae.arg_roles, env
             )
         mand = _env_mand_count(env, reg)
-        # 版式 ``[opt]``（``env_opt_is_format`` 闸）+ ``{m}``×mand——归一走
-        # 参元列（``[opt]`` 未闭/闸败即停：mand 位从原位同判 ``[`` 失配）
+        # 版式 ``[opt]`` 最多 3 组（``subfigure``/``minipage`` 等）+ ``{m}``×mand
         j = self._walk_spec_toks(
-            toks, j, [_WSpec("opt", env=env), *([_WSpec("mand")] * mand)]
+            toks, j, [*([_WSpec("opt", env=env)] * 3), *([_WSpec("mand")] * mand)]
         ).end
         if mand == 0:
             # 列型前导 peek 的组内镜像（R3）——首 ``{..}`` 形似列参即吃进

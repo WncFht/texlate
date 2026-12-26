@@ -198,7 +198,7 @@ def _aspec_elem(  # noqa: PLR0911 — 字母各一分支，平铺即映射表
     if k == "n":
         return _WSpec("name", role=role)
     if k in ("o", "O"):
-        return _WSpec("opt", role=role, env=env)
+        return _WSpec("opt", role=role, env=env if role != "key" else None)
     if k == "s":
         return _WSpec("star")
     if k == "t" and s.delim:
