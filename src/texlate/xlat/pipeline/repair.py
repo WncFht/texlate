@@ -1,26 +1,32 @@
-"""KV 温热的有界单块翻译与修复引擎 + 自适应全局 ``BudgetGuard``。
+"""KV 温热的有界单块翻译与修复引擎 + 槽位机械原语 + 自适应全局 ``BudgetGuard``。
 
 核心纪律：
 1. **全程复用同一冻结 ``PaperPromptPrefix``**（含 ``cache_key``），严禁修复/slots
    分支另起冷前缀；
-2. **单块调用封顶 ``MAX_REPAIR_CALLS_PER_CHUNK = 4``**，叠加任务级自适应
+2. **单块调用封顶 ``MAX_REPAIR_CALLS_PER_CHUNK = 5``**，叠加任务级自适应
    ``BudgetGuard(max(24, 3 * n_initial_work_items + 12))``，杜绝重试风暴；
-3. **``K==1`` 截断处理**：优先在 ``_best_split`` 句界按句二分，仅当块不可切分时
-   回退单次 ``max_tokens=16384``（彻底废除 ``8k → 32k`` 盲放大）；
-4. **校验失败修复状态机**：
+3. **对称子预算与并发二分**：按句二分时为左右两半分配对称子配额
+   ``half_cap = max(1, remaining // 2)`` 并经 ``asyncio.gather`` 并发执行，
+   左半永不饿死右半；校验二分限制在深度 1 为热前缀 ``slots`` 预留预算，
+   截断恢复保持最大深度 2；
+4. **``K==1`` 截断处理**：优先在 ``_best_split`` 句界按句二分，仅当块不可切分时
+   回退单次 ``max_tokens=16384``；
+5. **校验失败修复状态机**：
    热前缀带错重试（附 ``previous_validation_error`` + ``render_value_context``）
-   → 按句二分（最大深度 2）→ 热前缀单轮 ``slots`` → ``fallback_orig``。
+   → 按句并发二分（深度 1，对称子预算）→ 热前缀单轮 ``slots`` → ``fallback_orig``。
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from texlate.xlat import placeholders, prompts
-from texlate.xlat.batch import _best_split, _safe_cut, sentence_ends
+from texlate.xlat.batch import _best_split, _safe_cut, sentence_ends, split_long_chunk
 from texlate.xlat.client import LengthTruncatedError, usage_stage
 from texlate.xlat.pipeline.translator import _strip_json_fence, call_translator
 from texlate.xlat.pipeline.types import (
@@ -28,17 +34,11 @@ from texlate.xlat.pipeline.types import (
     ChunkResult,
     PipelineConfig,
 )
-from texlate.xlat.retry import (
-    SLOTS_PER_BATCH,
-    _assemble_slots,
-    _make_slots,
-    _valid_slot_text,
-    assess_answer,
-    bare_token_audit,
-)
+from texlate.xlat.retry import assess_answer, bare_token_audit
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import TypeGuard
 
     from texlate.core.models import ChunkIn
     from texlate.xlat.pipeline.translator import Translator
@@ -46,14 +46,90 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 单块修复/单发总调用次数硬上限
-MAX_REPAIR_CALLS_PER_CHUNK = 4
-#: 按句二分递归最大深度
+#: 单块修复/单发总调用次数硬上限（首轮 1 + 热修复 1 + 深度 1 并发二分 2 + 热 slots 1 = 5）
+MAX_REPAIR_CALLS_PER_CHUNK = 5
+#: 截断恢复按句二分递归最大深度
 MAX_BISECT_DEPTH = 2
+#: 校验失败按句二分最大深度（限制为 1 以为热前缀 slots 预留调用配额）
+_VALIDATION_BISECT_DEPTH = 1
 #: 单句无句号时的空白二分最小字符数（过短块不强行按空格劈开，改走 16k 兜底）
 _MIN_WHITESPACE_BISECT_CHARS = 80
 #: 二分所需的最小字符长度
 _MIN_BISECT_LEN = 2
+
+#: 槽位 token 形态（``⟪S0000⟫``）
+SLOT_PREFIX = "⟪S"
+SLOT_SUFFIX = "⟫"
+SLOT_NAME_RX = re.compile(r"⟪S\d{4,}⟫")
+#: 槽/占位符 token 的括号字符集——``_valid_slot_text`` 按字符出现拒收，罩住规范形与非规范残码
+_SLOT_PH_BRACKETS = ("⟪", "⟫", "[[", "]]")
+#: 槽值"非空"判定的零宽字符集（``str.strip()`` 不吃零宽字符，防止零宽-only 应答静默丢正文）
+_SLOT_ZW_CHARS = "\u200b\u200c\u200d\ufeff\u2060\u00ad\u180e"
+#: 象形括号邻 ``S\d{4,}`` 的槽 token 形变回显（入口拒收，避免泄漏进装配译文）
+_SLOT_ECHO_RX = re.compile(
+    r"[⟦⟨｟《「［【]\s*[Ss]\d{4,}\s*[⟧⟩｠》」］】]"
+    r"|[⟦⟨｟《「［【]\s*[Ss]\d{4,}"
+    r"|[Ss]\d{4,}\s*[⟧⟩｠》」］】]"
+)
+#: 每批槽位数
+SLOTS_PER_BATCH = 8
+#: slots 模式单槽最大字符（过长槽按 ``split_long_chunk`` 句界二分）
+SLOT_MAX_CHARS = 1500
+
+
+def _make_slots(encoded: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """把（已换行编码的）文本切成散文槽位 + 占位符/raw 交错序列。
+
+    返回 ``({sid: 散文原文}, seq)``；``seq = [("slot"|"ph"|"raw", payload), ...]``。
+    空散文段不产生槽位（相邻占位符直接相连），纯空白段以 ``raw`` 保留。
+    超 ``SLOT_MAX_CHARS`` 的散文段按句界二分成连续槽位。
+    """
+    seq: list[tuple[str, str]] = []
+    slots: dict[str, str] = {}
+
+    def emit_prose(seg: str) -> None:
+        for piece in split_long_chunk(seg, max_chars=SLOT_MAX_CHARS):
+            if not piece.strip():
+                seq.append(("raw", piece))
+                continue
+            sid = f"{SLOT_PREFIX}{len(slots):04d}{SLOT_SUFFIX}"
+            slots[sid] = piece
+            seq.append(("slot", sid))
+
+    pos = 0
+    for m in placeholders.ANY_PH_RX.finditer(encoded):
+        seg = encoded[pos : m.start()]
+        if seg.strip():
+            emit_prose(seg)
+        elif seg:
+            seq.append(("raw", seg))
+        seq.append(("ph", m.group(0)))
+        pos = m.end()
+    tail = encoded[pos:]
+    if tail.strip():
+        emit_prose(tail)
+    elif tail:
+        seq.append(("raw", tail))
+    return slots, seq
+
+
+def _valid_slot_text(v: object) -> TypeGuard[str]:
+    """槽译文合法性：非空可见字符串、无槽位/占位符括号及象形形变回显。"""
+    return (
+        isinstance(v, str)
+        and any(not c.isspace() and c not in _SLOT_ZW_CHARS for c in v)
+        and not any(m in v for m in _SLOT_PH_BRACKETS)
+        and _SLOT_ECHO_RX.search(v) is None
+    )
+
+
+def _assemble_slots(seq: list[tuple[str, str]], translated: dict[str, str]) -> str:
+    """槽译文 + 占位符/raw 原文按 ``seq`` 重组并解码换行/空白 token 为整段译文。"""
+    parts: list[str] = []
+    for kind, payload in seq:
+        text = translated[payload] if kind == "slot" else payload
+        parts.append(placeholders.decode_newlines(text))
+    return "".join(parts)
 
 
 class BudgetGuard:
@@ -163,7 +239,7 @@ def bisect_text(
 
 @dataclass
 class _ChunkCtx:
-    """单块翻译/修复运行上下文（统一计数与预算守卫）。"""
+    """单块翻译/修复运行上下文（支持对称子预算切分，防左半饿死右半）。"""
 
     chunk: ChunkIn
     translator: Translator
@@ -176,13 +252,53 @@ class _ChunkCtx:
     calls_made: int = 0
     budget_hit: bool = False
     warnings: list[str] = field(default_factory=list)
+    _parent: _ChunkCtx | None = None
+    _local_cap: int | None = None
+    _local_used: int = 0
+
+    @property
+    def _root(self) -> _ChunkCtx:
+        cur = self
+        while cur._parent is not None:
+            cur = cur._parent
+        return cur
 
     @property
     def chunk_calls_left(self) -> int:
-        return max(0, self.max_chunk_calls - self.calls_made)
+        """当前分支剩余可用调用数（受本分支子配额与祖先/根块上限共同钳制）。"""
+        left = max(0, self.max_chunk_calls - self.calls_made)
+        if self._local_cap is not None:
+            left = min(left, max(0, self._local_cap - self._local_used))
+        if self._parent is not None:
+            left = min(left, self._parent.chunk_calls_left)
+        return left
 
     def can_call(self, need: int = 1) -> bool:
+        """当前分支与全局预算是否均满足 ``need`` 次调用。"""
         return self.chunk_calls_left >= need and self.budget.remaining >= need
+
+    def child(self, cap: int) -> _ChunkCtx:
+        """派生受独立上限 ``cap`` 约束的子上下文（并发二分时左右分支互不抢额）。"""
+        return _ChunkCtx(
+            chunk=self.chunk,
+            translator=self.translator,
+            prefix=self.prefix,
+            cfg=self.cfg,
+            validator=self.validator,
+            repair_fn=self.repair_fn,
+            budget=self.budget,
+            max_chunk_calls=self.max_chunk_calls,
+            _parent=self,
+            _local_cap=max(0, cap),
+        )
+
+    def _record_call(self) -> None:
+        if self._local_cap is not None:
+            self._local_used += 1
+        if self._parent is None:
+            self.calls_made += 1
+        else:
+            self._parent._record_call()  # noqa: SLF001 -- 同类父子预算链递推记账
 
     async def invoke(
         self,
@@ -191,13 +307,13 @@ class _ChunkCtx:
         max_tokens: int | None = None,
         response_format: dict[str, str] | None = None,
     ) -> str | None:
-        """在单块上限 + 全局 ``BudgetGuard`` 双重约束下执行一次热前缀调用。"""
-        if self.calls_made >= self.max_chunk_calls:
+        """在分支子配额 + 单块上限 + 全局 ``BudgetGuard`` 三重约束下执行一次热前缀调用。"""
+        if self.chunk_calls_left < 1:
             return None
         if not self.budget.try_consume():
-            self.budget_hit = True
+            self._root.budget_hit = True
             return None
-        self.calls_made += 1
+        self._record_call()
         return await call_translator(
             self.translator,
             system=self.prefix.system,
@@ -217,7 +333,11 @@ def _make_single_user(
 ) -> str:
     """首轮单块用户消息（不含 ``render_value_context``，仅隔离源文）。"""
     directive = prompts.mode_directive(
-        c.kind, "single", src_lang=cfg.src_lang, tgt_lang=cfg.tgt_lang
+        c.kind,
+        "single",
+        src_lang=cfg.src_lang,
+        tgt_lang=cfg.tgt_lang,
+        prompt_domain=cfg.prompt_domain,
     )
     return prompts.compose_user_message(f"{c.kind} | single", directive, encoded)
 
@@ -232,7 +352,11 @@ def _make_repair_user(
 ) -> str:
     """校验失败热前缀修复消息（注入 ``render_value_context`` + 上轮错误与草稿）。"""
     directive = prompts.mode_directive(
-        c.kind, "repair", src_lang=cfg.src_lang, tgt_lang=cfg.tgt_lang
+        c.kind,
+        "repair",
+        src_lang=cfg.src_lang,
+        tgt_lang=cfg.tgt_lang,
+        prompt_domain=cfg.prompt_domain,
     )
     ctx_parts: list[str] = []
     val_ctx = prompts.render_value_context(c.ph_fragments or {}).strip()
@@ -249,34 +373,74 @@ def _make_repair_user(
     )
 
 
-async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归二分 + 截断兜底状态机
+async def _bisect_pair_concurrent(  # noqa: PLR0913 -- 对称子预算并发二分公共入口
+    ctx: _ChunkCtx,
+    left: str,
+    sep: str,
+    right: str,
+    *,
+    depth: int,
+    max_depth: int,
+    on_trunc_only: bool,
+    half_cap: int,
+) -> tuple[str | None, str]:
+    """为左右半段分配对称子配额 ``half_cap`` 并经 ``asyncio.gather`` 并发翻译。"""
+    left_ctx = ctx.child(half_cap)
+    right_ctx = ctx.child(half_cap)
+    (l_zh, l_err), (r_zh, r_err) = await asyncio.gather(
+        _translate_piece_recursive(
+            left_ctx,
+            left,
+            depth=depth,
+            max_depth=max_depth,
+            on_trunc_only=on_trunc_only,
+        ),
+        _translate_piece_recursive(
+            right_ctx,
+            right,
+            depth=depth,
+            max_depth=max_depth,
+            on_trunc_only=on_trunc_only,
+        ),
+    )
+    ctx.warnings.extend(left_ctx.warnings)
+    ctx.warnings.extend(right_ctx.warnings)
+    if l_zh is not None and r_zh is not None:
+        return f"{l_zh}{sep}{r_zh}", ""
+    return None, l_err or r_err or "bisect half failed"
+
+
+async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归并发二分 + 截断兜底状态机
     ctx: _ChunkCtx,
     text: str,
     *,
     depth: int,
+    max_depth: int,
     on_trunc_only: bool,
 ) -> tuple[str | None, str]:
-    """递归按句二分翻译片段（最大深度 ``MAX_BISECT_DEPTH``）。"""
+    """递归按句并发二分翻译片段（受分支对称子配额与 ``max_depth`` 双重约束）。"""
     encoded = placeholders.encode_newlines(text)[0]
     user = _make_single_user(ctx.chunk, encoded, cfg=ctx.cfg)
     try:
         raw = await ctx.invoke(user=user)
     except LengthTruncatedError:
-        if depth < MAX_BISECT_DEPTH and (
+        if depth < max_depth and (
             parts := bisect_text(text, allow_whitespace_fallback=True)
         ):
-            left, sep, right = parts
-            if ctx.can_call(2):
-                l_zh, l_err = await _translate_piece_recursive(
-                    ctx, left, depth=depth + 1, on_trunc_only=on_trunc_only
+            avail = min(ctx.chunk_calls_left, ctx.budget.remaining)
+            if avail >= 2:  # noqa: PLR2004 -- 左右各至少 1 次调用
+                left, sep, right = parts
+                return await _bisect_pair_concurrent(
+                    ctx,
+                    left,
+                    sep,
+                    right,
+                    depth=depth + 1,
+                    max_depth=max_depth,
+                    on_trunc_only=on_trunc_only,
+                    half_cap=max(1, avail // 2),
                 )
-                r_zh, r_err = await _translate_piece_recursive(
-                    ctx, right, depth=depth + 1, on_trunc_only=on_trunc_only
-                )
-                if l_zh is not None and r_zh is not None:
-                    return f"{l_zh}{sep}{r_zh}", ""
-                return None, l_err or r_err or "bisect half failed"
-        # 不可分且仍截断：尝试单次 16384 兜底
+        # 不可分或子配额不足继续二分：尝试单次 16384 兜底
         fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
         if fallback_toks > ctx.cfg.max_tokens and ctx.can_call(1):
             try:
@@ -311,49 +475,54 @@ async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归二分 + �
         ctx.warnings.extend(w)
         return zh, ""
 
-    # 校验失败且允许进一步句界二分
+    # 校验失败且允许进一步句界并发二分
     if (
         not on_trunc_only
-        and depth < MAX_BISECT_DEPTH
-        and ctx.can_call(2)
+        and depth < max_depth
         and (parts := bisect_text(text, allow_whitespace_fallback=False))
     ):
-        left, sep, right = parts
-        l_zh, l_err = await _translate_piece_recursive(
-            ctx, left, depth=depth + 1, on_trunc_only=False
-        )
-        r_zh, r_err = await _translate_piece_recursive(
-            ctx, right, depth=depth + 1, on_trunc_only=False
-        )
-        if l_zh is not None and r_zh is not None:
-            return f"{l_zh}{sep}{r_zh}", ""
-        return None, l_err or r_err or err
+        avail = min(ctx.chunk_calls_left, ctx.budget.remaining)
+        if avail >= 2:  # noqa: PLR2004 -- 左右各至少 1 次调用
+            left, sep, right = parts
+            return await _bisect_pair_concurrent(
+                ctx,
+                left,
+                sep,
+                right,
+                depth=depth + 1,
+                max_depth=max_depth,
+                on_trunc_only=False,
+                half_cap=max(1, avail // 2),
+            )
     return None, err
 
 
-async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断二分与 16k 兜底出口
+async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断并发二分与 16k 兜底出口
     ctx: _ChunkCtx,
 ) -> tuple[str | None, str, str]:
-    """``K==1`` 截断恢复：优先句界二分，不可分时才单次抬至 ``max_tokens=16384``。
+    """``K==1`` 截断恢复：优先按句并发二分（最大深度 2，对称子预算），不可分时单次抬至 16384。
 
     返回 ``(zh | None, status_hint, err)``。
     """
     src = ctx.chunk.content
     with usage_stage("retry"):
-        if (parts := bisect_text(src, allow_whitespace_fallback=True)) and ctx.can_call(
-            2
-        ):
+        avail = min(ctx.chunk_calls_left, ctx.budget.remaining)
+        if (parts := bisect_text(src, allow_whitespace_fallback=True)) and avail >= 2:  # noqa: PLR2004
             left, sep, right = parts
-            l_zh, l_err = await _translate_piece_recursive(
-                ctx, left, depth=1, on_trunc_only=True
+            merged, b_err = await _bisect_pair_concurrent(
+                ctx,
+                left,
+                sep,
+                right,
+                depth=1,
+                max_depth=MAX_BISECT_DEPTH,
+                on_trunc_only=True,
+                half_cap=max(1, avail // 2),
             )
-            r_zh, r_err = await _translate_piece_recursive(
-                ctx, right, depth=1, on_trunc_only=True
-            )
-            if l_zh is not None and r_zh is not None:
+            if merged is not None:
                 combined, err, w = assess_answer(
                     src,
-                    f"{l_zh}{sep}{r_zh}",
+                    merged,
                     repair_fn=ctx.repair_fn,
                     validate_fn=ctx.validator,
                 )
@@ -362,7 +531,7 @@ async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断二分与 16k �
                     ctx.warnings.append("k1 truncation rescued via sentence bisect")
                     return combined, "partial", ""
                 return None, "", err
-            return None, "", l_err or r_err or "k1 bisect failed"
+            return None, "", b_err or "k1 bisect failed"
 
         # 不可切分：回退单次 max_tokens=16384
         if not ctx.can_call(1):
@@ -409,6 +578,7 @@ async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装
         "slots",
         src_lang=ctx.cfg.src_lang,
         tgt_lang=ctx.cfg.tgt_lang,
+        prompt_domain=ctx.cfg.prompt_domain,
     )
     translated: dict[str, str] = {}
     for i in range(0, len(keys), SLOTS_PER_BATCH):
@@ -453,7 +623,7 @@ async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装
     return candidate
 
 
-async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- 有界 4 步单块状态机
+async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- 有界单块状态机
     c: ChunkIn,
     *,
     translator: Translator,
@@ -465,12 +635,12 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     batch_id: str = "",
     initial_failure: tuple[str, str] | None = None,
 ) -> ChunkResult:
-    """KV 温热的有界单块翻译/修复入口（每块 ≤4 次调用）。
+    """KV 温热的有界单块翻译/修复入口（每块 ≤5 次调用，保 ``slots`` 可达）。
 
     - ``initial_failure is None``：先执行首轮单块调用（截断时走 ``_recover_k1_truncation``）；
     - 校验失败进入有界修复链：
       1. 热前缀带错重试（附 ``render_value_context`` + 上轮错误）；
-      2. 按句二分（最大深度 2）；
+      2. 按句并发二分（深度 1，左右对称子配额各 1 次，为 slots 预留预算）；
       3. 热前缀 1 轮 ``slots``；
       4. ``fallback_orig``。
     """
@@ -589,21 +759,25 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 prev_zh, prev_err = zh1, err1
                 ctx.warnings.append(f"hot-prefix repair failed: {err1}")
 
-        # 2. 按句二分（最大深度 2）
+        # 2. 按句并发二分（深度 1，左右对称子配额各 1 次，为热 slots 预留额度）
         if ctx.can_call(2) and (
             parts := bisect_text(c.content, allow_whitespace_fallback=False)
         ):
             left, sep, right = parts
-            l_zh, l_err = await _translate_piece_recursive(
-                ctx, left, depth=1, on_trunc_only=False
+            merged, piece_err = await _bisect_pair_concurrent(
+                ctx,
+                left,
+                sep,
+                right,
+                depth=1,
+                max_depth=_VALIDATION_BISECT_DEPTH,
+                on_trunc_only=False,
+                half_cap=1,
             )
-            r_zh, r_err = await _translate_piece_recursive(
-                ctx, right, depth=1, on_trunc_only=False
-            )
-            if l_zh is not None and r_zh is not None:
+            if merged is not None:
                 cand, b_err, b_w = assess_answer(
                     c.content,
-                    f"{l_zh}{sep}{r_zh}",
+                    merged,
                     repair_fn=repair_fn,
                     validate_fn=validator,
                 )
@@ -624,10 +798,10 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 ctx.warnings.append(f"sentence-bisect failed: {b_err}")
             else:
                 ctx.warnings.append(
-                    f"sentence-bisect failed: {l_err or r_err or 'piece error'}"
+                    f"sentence-bisect failed: {piece_err or 'piece error'}"
                 )
 
-        # 3. 热前缀 1 轮 slots
+        # 3. 热前缀 1 轮 slots（校验二分后仍留 ≥1 次调用配额，确保可达）
         slots_zh = await _try_hot_slots(ctx, encoded)
         if slots_zh is not None:
             return ChunkResult(

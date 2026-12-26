@@ -41,28 +41,26 @@ class TestPaperPromptPrefix:
             "env_text",
         )
 
-    def test_system_prompt_byte_identical_across_all_kinds_and_modes(self) -> None:
-        """所有 kind/batch/corrector 共享 100% 逐字节一致的 ``PaperPromptPrefix.system``。"""
+    def test_system_prompt_byte_identical_across_glossary_order(self) -> None:
+        """``build_paper_prefix`` 跨术语表输入顺序逐字节一致，且已移除旧兼容函数。"""
         base = prompts.build_paper_prefix(
             doc_glossary={"backbone": "骨干网络", "attention": "注意力"},
             paper_ctx="Abstract text with [[MATH_1]].",
             ph_manifest=placeholders.render_placeholder_manifest(["[[MATH_1]]"]),
         )
-        for kind in prompts.all_kinds():
-            for batch in (False, True):
-                got = prompts.build_system_prompt(
-                    kind,
-                    glossary_terms={"attention": "注意力", "backbone": "骨干网络"},
-                    batch=batch,
-                    paper_context="Abstract text with [[MATH_1]].",
-                    placeholder_manifest=placeholders.render_placeholder_manifest(
-                        ["[[MATH_1]]"]
-                    ),
-                )
-                assert got == base.system, (kind, batch)
-        # corrector_system_prompt 同源不变前缀（无术语/摘要时与空前缀逐字节一致）
-        empty = prompts.build_paper_prefix()
-        assert prompts.corrector_system_prompt() == empty.system
+        reordered = prompts.build_paper_prefix(
+            doc_glossary={"attention": "注意力", "backbone": "骨干网络"},
+            paper_ctx="Abstract text with [[MATH_1]].",
+            ph_manifest=placeholders.render_placeholder_manifest(["[[MATH_1]]"]),
+        )
+        assert reordered.system == base.system
+        assert reordered.cache_key == base.cache_key
+        for dead in (
+            "build_system_prompt",
+            "corrector_system_prompt",
+            "corrector_user_prompt",
+        ):
+            assert not hasattr(prompts, dead)
 
     def test_fixed_ten_core_rules_never_renumbered(self) -> None:
         prefix = prompts.build_paper_prefix()

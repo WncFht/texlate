@@ -36,7 +36,9 @@ from texlate.xlat.client import (
     ChatError,
     ChatOptions,
     ContentFilterError,
+    EmptyContentError,
     EndpointNotFoundError,
+    LengthTruncatedError,
     MalformedResponseError,
     RetryableHTTPError,
 )
@@ -74,14 +76,39 @@ def _transport_verdict(e: ChatError) -> Literal["timeout", "unreachable"]:
     return "timeout" if "timed out" in text or "timeout" in text else "unreachable"
 
 
+def _truncated_verdict(
+    e: LengthTruncatedError, detail: str
+) -> tuple[ModelProbeVerdict, str]:
+    """根据 ``LengthTruncatedError.partial_content`` 评估探句质量。"""
+    partial = e.partial_content or ""
+    if not partial.strip():
+        return "empty", detail
+    verdict = _content_verdict(partial)
+    if verdict == "usable":
+        return (
+            "usable",
+            f"finish=length（{PROBE_MAX_TOKENS}tok 截断——探句短，仍判 usable）",
+        )
+    return verdict, detail
+
+
 def _probe_error_verdict(e: Exception, api_key: str) -> tuple[ModelProbeVerdict, str]:
-    """将第二阶段异常映射为 ``(verdict, detail)``。"""
+    """将第二阶段异常映射为 ``(verdict, detail)``。
+
+    显式分类 ``EmptyContentError`` 与 ``LengthTruncatedError``：截断时按
+    ``partial_content`` 评估探句质量（短探句保住占位符与中文仍判 ``usable``
+    并附截断说明），避免被误报为 ``http_error``。
+    """
     raw = str(e) if isinstance(e, ChatError) else f"{type(e).__name__}: {e}"
     detail = _red(raw, api_key)
     if isinstance(e, ContentFilterError):
         return "refused", detail
     if isinstance(e, AuthError):
         return "auth_failed", detail
+    if isinstance(e, EmptyContentError):
+        return "empty", detail
+    if isinstance(e, LengthTruncatedError):
+        return _truncated_verdict(e, detail)
     if isinstance(e, RetryableHTTPError) and e.status < 0:
         return _transport_verdict(e), detail
     return "http_error", detail

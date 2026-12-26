@@ -812,10 +812,15 @@ class TestPaperContext:
             assert abstract in call["system"]
         assert len({c["system"] for c in t.calls}) == 1
 
-    def test_no_abstract_no_block(self) -> None:
+    def test_no_abstract_falls_back_to_opening_context(self) -> None:
+        """无 abstract 块时自动回退取开篇正文（≤2,000 字）维持 KV 前缀长度过阈值。"""
         t = pl.MockTranslator()
-        run_pipeline([big_para("c1", prefix="Prose ")], translator=t)
-        assert "Paper context" not in t.calls[0]["system"]
+        pipe = pl.XlatPipeline(translator=t)
+        asyncio.run(pipe.run([big_para("c1", prefix="Opening prose ")]))
+        assert pipe.prefix is not None
+        assert "Paper context" in t.calls[0]["system"]
+        assert "Opening prose" in pipe.prefix.paper_ctx
+        assert len(pipe.prefix.paper_ctx) <= 2000  # noqa: PLR2004
 
     def test_abstract_truncated_at_4000(self) -> None:
         t = pl.MockTranslator()
@@ -828,14 +833,15 @@ class TestPaperContext:
             assert "A" * pl.PAPER_CTX_MAX_CHARS in call["system"]
             assert "A" * (pl.PAPER_CTX_MAX_CHARS + 1) not in call["system"]
 
-    def test_second_run_without_abstract_clears_ctx(self) -> None:
-        """同实例二次 run 换无 abstract 文档 → 锚定块不残留。"""
+    def test_second_run_without_abstract_clears_previous_abstract(self) -> None:
+        """同实例二次 run 换无 abstract 文档 → 旧文档摘要绝不残留。"""
         t = pl.MockTranslator()
         pipe = pl.XlatPipeline(translator=t)
         asyncio.run(pipe.run([mk_chunk("Abstract here.", "a1", kind="abstract")]))
-        assert "Paper context" in t.calls[0]["system"]
+        assert "Abstract here." in t.calls[0]["system"]
         asyncio.run(pipe.run([big_para("p1", prefix="Plain prose ")]))
-        assert "Paper context" not in t.calls[-1]["system"]
+        assert "Abstract here." not in t.calls[-1]["system"]
+        assert "Plain prose" in t.calls[-1]["system"]
 
 
 # ----------------------------------------------------- slots 超深 JSON 防御

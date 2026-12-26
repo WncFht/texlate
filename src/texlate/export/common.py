@@ -8,18 +8,19 @@ import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import yaml
 
 from texlate.export.markers import reconcile_markers
 from texlate.xlat.glossary import Glossary, TermEntry
-from texlate.xlat.pipeline import ChunkIn, ChunkResult, XlatPipeline
+from texlate.xlat.pipeline import ChunkIn, ChunkResult, PipelineConfig, XlatPipeline
+from texlate.xlat.placeholders import STUB_ONLY_RX as STUB_ONLY_RE
 from texlate.xlat.placeholders import diff as _ph_diff
 from texlate.xlat.state import StateStore
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Awaitable, Callable, Iterable
 
     from texlate.xlat.pipeline import Translator
 
@@ -131,10 +132,33 @@ class ApplyCounts:
     warnings: list[str] = field(default_factory=list)
 
 
-#: 批量 ``[n]`` 协议的退化残留：回复只剩序号桩 = 实质空译。
-#: ``parse_batch_response`` 序号路径会把裸 ``[1]``（单块批的"空槽"回复）
-#: 原样当译文留下——插出去是根号渣，按空译判 unchanged。
-STUB_ONLY_RE = re.compile(r"\s*(?:\[\d+\]\s*)+")
+#: 导出目标语言码 → 提示词目标语言名映射表（与产品支持三语 ``zh-CN``/``zh-TW``/``en`` 对齐）
+_TARGET_LANG_NAMES: Final[dict[str, str]] = {
+    "zh-cn": "Chinese",
+    "zh-tw": "Traditional Chinese",
+    "en": "English",
+}
+
+
+def target_lang_name(lang: str | None) -> str:
+    """将 BCP47 语言码映射为 ``PipelineConfig.tgt_lang`` 提示词目标语言名。"""
+    if not lang:
+        return "Chinese"
+    low = lang.strip().lower()
+    if low in _TARGET_LANG_NAMES:
+        return _TARGET_LANG_NAMES[low]
+    if low.startswith(("zh-tw", "zh-hant")):
+        return "Traditional Chinese"
+    if low.startswith("zh"):
+        return "Chinese"
+    if low.startswith("en"):
+        return "English"
+    return lang
+
+
+def _default_reconcile(c: ChunkIn, zh: str) -> str:
+    """导出默认 marker 调和钩子：在 ``apply_veto`` 与段级缓存写入前清理/补齐 ``[[TAG_n]]``。"""
+    return reconcile_markers(c.content, zh)
 
 
 class _ApplyUnit(Protocol):
@@ -235,23 +259,43 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
     on_result: Callable[[ChunkResult], None] | None,
     apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
     save_fn: Callable[[int], None],
+    lang: str | None = None,
+    concurrency: int | None = None,
+    cache: dict[str, str] | None = None,
+    reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
     close_translator: bool = False,
 ) -> tuple[dict[str, ChunkResult], ApplyCounts]:
     """原生异步 ``XlatPipeline`` 全编排 + 半成品落盘——EPUB/DOCX 两驱动共用核心。
 
-    直接 ``await pipe.run(chunks)``，不在运行中事件循环内嵌套 ``asyncio.run``。
+    直接 ``await pipe.run(chunks)``，不在运行中事件循环内嵌套 ``asyncio.run``；
+    统一注入散文领域提示词（``prompt_domain="prose"``）、目标语种 ``tgt_lang``、
+    可选段级缓存与前置 marker 调和钩子（避免 EPUB 调和前被 ``apply_veto`` 误杀）。
     ``close_translator=True`` 供同步桥接（ephemeral loop 收尾前 in-loop
     关闭 loop-bound httpx 连接池）使用。
     Ctrl-C/异常按 ``store`` 已落盘译文回放 apply+save 后再抛（bbm
     ``_save_temp_book`` 语义——半成品双语件总比没有强）。
     """
     g = coerce_glossary(glossary)
+    cfg = PipelineConfig(
+        tgt_lang=target_lang_name(lang),
+        prompt_domain="prose",
+    )
+    if concurrency is not None:
+        cfg.concurrency = max(1, concurrency)
+    auto_fn = getattr(translator, "auto_glossary_fn", None)
+    if auto_fn is not None:
+        cfg.auto_glossary_fn = cast(
+            "Callable[[list[str]], Awaitable[dict[str, str]]]", auto_fn
+        )
     pipe = XlatPipeline(
         translator,
+        config=cfg,
         state=store,
         glossary=g,
         validator=_export_validator,
+        cache=cache,
         on_result=on_result,
+        reconcile_fn=reconcile_fn if reconcile_fn is not None else _default_reconcile,
     )
     try:
         try:
@@ -285,7 +329,7 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
     dst: Path,
     translator: Translator,
     *,
-    lang: str | None,  # noqa: ARG001 -- preamble 上收预留槽，与 EPUB 分支签名对齐（本尾不读）
+    lang: str | None,
     state_dir: Path | None,
     glossary: GlossaryArg | None,
     on_result: Callable[[ChunkResult], None] | None,
@@ -297,6 +341,9 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
     documents: int,
     pipeline_version: str,
     model: str | None = None,
+    concurrency: int | None = None,
+    cache: dict[str, str] | None = None,
+    reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
     close_translator: bool = False,
 ) -> ExportReport:
     """原生异步枚举后段公共尾：``StateStore`` → ``adrive_pipeline`` → 清理 → ``ExportReport``。"""
@@ -315,6 +362,10 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
             on_result=on_result,
             apply_fn=apply_fn,
             save_fn=save_fn,
+            lang=lang,
+            concurrency=concurrency,
+            cache=cache,
+            reconcile_fn=reconcile_fn,
             close_translator=close_translator,
         )
     except RecursionError as e:

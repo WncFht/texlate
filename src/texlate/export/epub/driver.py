@@ -49,6 +49,8 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
     glossary: GlossaryArg | None = None,
     on_result: Callable[[ChunkResult], None] | None = None,
     model: str | None = None,
+    concurrency: int | None = None,
+    cache: dict[str, str] | None = None,
     close_translator: bool = False,
 ) -> ExportReport:
     """原生异步 EPUB → 双语 EPUB 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。
@@ -111,6 +113,12 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
             counts_unchanged=lambda u: u.ncx_text is None,
         )
 
+    issued_by_id = {u.job_id: tuple(u.markers) for u in units}
+
+    def _reconcile_epub(c: ChunkIn, zh: str) -> str:
+        """在 ``apply_veto`` 与段级缓存落盘前按单元签发表调和 ``[[TAG_n]]``，避免误杀回退原文。"""
+        return reconcile_markers(c.content, zh, issued=issued_by_id.get(c.chunk_id))
+
     chunks = [ChunkIn(u.job_id, u.text, u.kind) for u in units]
     # 枚举后段（state/pipeline/清理/报告）与 DOCX 分支逐行同构——共享 common.arun_export
     return await arun_export(
@@ -129,5 +137,8 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         documents=len(book.doc_paths),
         pipeline_version=_PIPELINE_VERSION,
         model=model,
+        concurrency=concurrency,
+        cache=cache,
+        reconcile_fn=_reconcile_epub,
         close_translator=close_translator,
     )

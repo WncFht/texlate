@@ -313,6 +313,14 @@ def _first_rpr(p_el: _Element) -> _Element | None:
     return None
 
 
+def _east_asia_font(language: str) -> str:
+    """按目标语言选择译文 run 的东亚字体（繁中 ``PMingLiU``，简中及默认 ``SimSun``）。"""
+    low = (language or "").strip().lower()
+    if low.startswith(("zh-tw", "zh-hant")):
+        return "PMingLiU"
+    return "SimSun"
+
+
 def insert_after(p_el: _Element, zh_text: str, language: str) -> None:
     """Deepcopy ``w:p`` → 剥到 ``w:pPr`` → ``addnext`` → 写入译文 run。
 
@@ -342,7 +350,7 @@ def insert_after(p_el: _Element, zh_text: str, language: str) -> None:
     if src_rpr is not None:
         run._r.insert(0, deepcopy(src_rpr))  # noqa: SLF001 -- oxml 内部面即接口
     rpr = run._r.get_or_add_rPr()  # noqa: SLF001
-    rpr.get_or_add_rFonts().set(qn("w:eastAsia"), "SimSun")
+    rpr.get_or_add_rFonts().set(qn("w:eastAsia"), _east_asia_font(language))
     rpr.get_or_add_color().val = RGBColor(0x55, 0x55, 0x55)  # 双语区分色
     if language:
         lang = rpr.find(qn("w:lang"))
@@ -369,6 +377,8 @@ async def atranslate_docx(  # noqa: PLR0913 -- 原生异步驱动主链：公共
     glossary: GlossaryArg | None = None,
     on_result: Callable[[ChunkResult], None] | None = None,
     model: str | None = None,
+    concurrency: int | None = None,
+    cache: dict[str, str] | None = None,
     close_translator: bool = False,
 ) -> ExportReport:
     """原生异步 DOCX → 双语 DOCX 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。
@@ -433,5 +443,7 @@ async def atranslate_docx(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         documents=len(parts_to_commit) + 1,
         pipeline_version=_PIPELINE_VERSION,
         model=model,
+        concurrency=concurrency,
+        cache=cache,
         close_translator=close_translator,
     )

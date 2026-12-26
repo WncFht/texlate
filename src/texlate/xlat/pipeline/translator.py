@@ -8,10 +8,11 @@ mock 路径 = ``.mock.MockTranslator``。
 from __future__ import annotations
 
 import asyncio
+import functools
 import inspect
 import re
 import threading
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from texlate.core.nets import JSON_FENCE_RX
 from texlate.xlat.client import (
@@ -106,8 +107,8 @@ class Translator(Protocol):
         ...
 
 
-def _accepts_cache_key(fn: Callable[..., object]) -> bool:
-    """检查 ``translator.translate`` 是否接受 ``prompt_cache_key`` 关键字参数。"""
+def _fn_accepts_cache_key(fn: Callable[..., object]) -> bool:
+    """检查可调用对象是否接受 ``prompt_cache_key`` 关键字参数。"""
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
@@ -115,6 +116,22 @@ def _accepts_cache_key(fn: Callable[..., object]) -> bool:
     if "prompt_cache_key" in params:
         return True
     return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+@functools.lru_cache(maxsize=128)
+def _type_accepts_cache_key(cls: type) -> bool:
+    """按 ``Translator`` 类型缓存 ``prompt_cache_key`` 签名判定，避免每次调用反复 ``inspect.signature``。"""
+    fn = getattr(cls, "translate", None)
+    return callable(fn) and _fn_accepts_cache_key(fn)
+
+
+def _accepts_cache_key(translator: object) -> bool:
+    """检查 ``translator.translate`` 是否接受 ``prompt_cache_key``（常规实例命中类型缓存）。"""
+    inst_dict = getattr(translator, "__dict__", None)
+    if isinstance(inst_dict, dict) and "translate" in inst_dict:
+        fn = inst_dict["translate"]
+        return callable(fn) and _fn_accepts_cache_key(fn)
+    return _type_accepts_cache_key(type(translator))
 
 
 async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate 参数
@@ -127,39 +144,18 @@ async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate
     response_format: dict[str, str] | None = None,
     prompt_cache_key: str | None = None,
 ) -> str:
-    """统一调用 ``translator.translate``，仅按需透传可选 ``response_format`` 与 ``prompt_cache_key``。"""
-    pass_key = prompt_cache_key is not None and _accepts_cache_key(translator.translate)
-    if response_format is not None and pass_key:
-        return await translator.translate(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format=response_format,
-            prompt_cache_key=prompt_cache_key,
-        )
+    """统一调用 ``translator.translate``，按需透传可选 ``response_format`` 与 ``prompt_cache_key``。"""
+    kwargs: dict[str, Any] = {
+        "system": system,
+        "user": user,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
     if response_format is not None:
-        return await translator.translate(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format=response_format,
-        )
-    if pass_key:
-        return await translator.translate(
-            system=system,
-            user=user,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            prompt_cache_key=prompt_cache_key,
-        )
-    return await translator.translate(
-        system=system,
-        user=user,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+        kwargs["response_format"] = response_format
+    if prompt_cache_key is not None and _accepts_cache_key(translator):
+        kwargs["prompt_cache_key"] = prompt_cache_key
+    return await translator.translate(**kwargs)
 
 
 #: LLM 输出裸 C0 控制符（``\x09\x0a\x0d`` 合法空白保留）——剥除防 JSON 解析拒收与 TeX 编译报错

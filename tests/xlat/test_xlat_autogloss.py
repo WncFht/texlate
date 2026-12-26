@@ -152,7 +152,9 @@ class TestExtractTerms:
         ]
         client, _ = _mock(plan)
         got = asyncio.run(
-            ag.extract_terms(["a" * 2000, "b" * 2000], client, batch_chars=2400)
+            ag.extract_terms(
+                ["a" * 2000, "b" * 2000], client, batch_chars=2400, max_batches=2
+            )
         )
         assert got == {"System size": "系统尺寸"}
 
@@ -168,7 +170,9 @@ class TestExtractTerms:
         ] * (ag.EXTRACT_TRIES + 1)
         client, reqs = _mock(plan)
         got = asyncio.run(
-            ag.extract_terms(["a" * 2000, "b" * 2000], client, batch_chars=2400)
+            ag.extract_terms(
+                ["a" * 2000, "b" * 2000], client, batch_chars=2400, max_batches=2
+            )
         )
         assert got == {"OBC": "开放边界条件"}
         assert len(reqs) == 1 + ag.EXTRACT_TRIES

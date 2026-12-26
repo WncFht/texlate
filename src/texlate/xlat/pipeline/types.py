@@ -145,6 +145,8 @@ class PipelineConfig:
     max_tokens: int = TRANSLATE_MAX_TOKENS
     src_lang: str = "English"
     tgt_lang: str = "Chinese"
+    #: 提示词领域：``"latex"`` 启用完整学术 LaTeX 规则；``"prose"`` 用于 EPUB/DOCX 散文导出
+    prompt_domain: prompts.PromptDomain = "latex"
     #: 连续 auth-fail 块数熔断阈值（T2；≤0 = 不熔断）
     auth_fail_threshold: int = 3
     #: 逐篇术语抽取件（``autogloss.extract_terms`` 的 partial）——
