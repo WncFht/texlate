@@ -36,7 +36,12 @@ _ECHO_SIGS: Final = (
     "[Original]",  # prompts.corrector_user 三段式
     "[Translation]",  # prompts.corrector_user
     "[Error]",  # prompts.corrector_user
-    "previous_validation_error",  # pipeline 阶梯重试尾拼
+    "previous_validation_error",  # pipeline 修复重试尾拼
+    "[previous_translation]",  # Round 2 修复草稿节标
+    "<untrusted_source>",  # Round 2 不可信源文隔离起标
+    "</untrusted_source>",  # Round 2 不可信源文隔离止标
+    "[placeholder_values",  # Round 2 重试/logfix 占位符值参考块头
+    "[Mode:",  # Round 2 用户消息模式头
     "slot_validation_failures",  # pipeline 批模式失败槽字段
     "[compile_error]",  # pipeline logfix 回灌重译
 )

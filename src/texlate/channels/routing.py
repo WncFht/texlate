@@ -24,7 +24,9 @@ from texlate.xlat.client import (
     BillingError,
     ChatError,
     ContentFilterError,
+    EmptyContentError,
     EndpointNotFoundError,
+    LengthTruncatedError,
     RetryableHTTPError,
     env_key_for_url,
 )
@@ -89,7 +91,9 @@ class Cooldowns:
         """按错误类型记录冷却并返回冷却时长（``0.0`` 表示不冷却）。
 
         - 渠道级（``wire=""``）：认证/计费错误（300s）或网络传输错误（60s）。
-        - 不冷却：内容审核拒绝（``ContentFilterError``）。
+        - 不冷却：内容审核拒绝（``ContentFilterError``）、输出截断
+          （``LengthTruncatedError``）与单次空响应（``EmptyContentError``），
+          防止任意调用方因输入过大或推理截断误冷却健康模型。
         - 模型级：模型不存在（600s）、可重试错误（60s）或其他错误（600s）。
         """
         if not channel_id:
@@ -98,7 +102,9 @@ class Cooldowns:
             ttl, scope_wire = _COOLDOWN_AUTH_S, ""
         elif isinstance(e, RetryableHTTPError) and e.status < 0:
             ttl, scope_wire = _COOLDOWN_RETRYABLE_S, ""
-        elif isinstance(e, ContentFilterError):
+        elif isinstance(
+            e, (ContentFilterError, LengthTruncatedError, EmptyContentError)
+        ):
             return 0.0
         elif isinstance(e, EndpointNotFoundError):
             ttl, scope_wire = _COOLDOWN_MODEL_S, wire

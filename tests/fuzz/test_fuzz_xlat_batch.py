@@ -28,48 +28,29 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
-from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
-import pytest
 from _fuzzkit import RecordingTranslator, fuzz_rng
 
 from texlate.xlat import batch as xb
 from texlate.xlat import pipeline as xp
 from texlate.xlat import placeholders as ph
 from texlate.xlat import retry as rt
-from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
+from texlate.xlat.client import ChatError, RetryableHTTPError
+from texlate.xlat.pipeline import repair as rp
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # ---------------------------------------------------------------- 私有面薄封装
 
-_vst = rt._valid_slot_text  # noqa: SLF001 -- 私有契约正是被测面
-_make_slots = rt._make_slots  # noqa: SLF001
-_assemble = rt._assemble_slots  # noqa: SLF001
-_slots_round = rt._slots_round  # noqa: SLF001
+_vst = rp._valid_slot_text  # noqa: SLF001 -- 私有契约正是被测面
+_make_slots = rp._make_slots  # noqa: SLF001
+_assemble = rp._assemble_slots  # noqa: SLF001
 _stub_rx = ph.STUB_ONLY_RX
 
 _FUZZ_MED = 1500
-
-_SlotsFn = Callable[[dict[str, str], str], Awaitable[dict[str, str]]]
-
-
-class _SlotCtx:
-    """``_slots_round`` 的最小伪 ctx——该方法只触 ``attempts``/``slots_fn``。"""
-
-    def __init__(self, slots_fn: _SlotsFn) -> None:
-        self.attempts = 0
-        self.slots_fn = slots_fn
-
-
-def _group_recorder(sink: list[list[str]]) -> _SlotsFn:
-    """录下每次调用的组键序并全答 ``zh`` 的 slots_fn。"""
-
-    async def fn(group: dict[str, str], _fb: str) -> dict[str, str]:
-        sink.append(list(group))
-        return dict.fromkeys(group, "zh")
-
-    return fn
 
 
 class _T(RecordingTranslator):
@@ -376,22 +357,6 @@ class TestBareTokenAudit:
         assert "[[PL]]" in rt.bare_token_audit("a[[PL]]b", "译文")
 
 
-# ---------------------------------------------------------------- per-member 开销记账
-
-
-class TestMemberOverhead:
-    def test_overheads_per_item_replaces_default(self) -> None:
-        assert xb.pack_batches(["x" * 5, "y" * 5], max_chars=20, overheads=[9, 9]) == [
-            [0],
-            [1],
-        ]
-        assert xb.pack_batches(["x" * 5, "y" * 5], max_chars=20, overheads=[4, 4]) == [
-            [0, 1]
-        ]
-        with pytest.raises(ValueError, match="overheads len"):
-            xb.pack_batches(["a"], overheads=[1, 2])
-
-
 # ---------------------------------------------------------------- parse @@ 兜底
 
 
@@ -538,157 +503,6 @@ class TestAssembleSlots:
         slots, seq = _make_slots("a [[MATH_1]]")
         out = _assemble(seq, {**slots, "⟪S9999⟫": "ghost"})
         assert out == ph.decode_newlines("a [[MATH_1]]")
-
-
-# ---------------------------------------------------------------- 槽位批臂 _slots_round
-
-
-class TestSlotsRound:
-    def test_groups_of_eight_in_pending_order(self) -> None:
-        # observed: pending 按插入序切 ≤8 组；attempts 按组计
-        seen: list[list[str]] = []
-        ctx = _SlotCtx(_group_recorder(seen))
-        pending = {f"⟪S{i:04d}⟫": f"p{i}" for i in range(20)}
-        want = list(pending)
-        translated: dict[str, str] = {}
-        asyncio.run(_slots_round(ctx, pending, translated, {}))
-        assert [len(g) for g in seen] == [8, 8, 4]
-        assert ctx.attempts == 3  # noqa: PLR2004 -- 3 组 3 次
-        # 拼接序 == pending 插入序——sorted() 会抹掉被测的次序语义
-        assert [k for g in seen for k in g] == want
-        assert sorted(translated) == want
-        assert not pending
-
-    def test_fuzz_group_partition_order(self) -> None:
-        """随机 pending 规模：组大小 ≤8、连续切分、拼接序 == pending 插入序。"""
-        rng = fuzz_rng(20261203)
-        for _ in range(300):
-            n = rng.randint(0, 30)
-            groups: list[list[str]] = []
-            ctx = _SlotCtx(_group_recorder(groups))
-            pending = {f"⟪S{i:04d}⟫": f"p{i}" for i in range(n)}
-            want = list(pending)
-            asyncio.run(_slots_round(ctx, pending, {}, {}))
-            flat = [k for g in groups for k in g]
-            assert flat == want  # 保序切组——拼接即原序
-            assert all(len(g) <= 8 for g in groups)  # noqa: PLR2004 -- 8 槽/批
-            tail = [n % 8] if n % 8 else []
-            assert [len(g) for g in groups] == [8] * (n // 8) + tail
-
-    def test_feedback_pipelines_within_round(self) -> None:
-        # observed: 同轮内后组的 feedback 已含前组失败槽——失败 JSON 边问边攒
-        calls: list[str] = []
-
-        async def fn(group: dict[str, str], fb: str) -> dict[str, str]:
-            calls.append(fb)
-            return {k: ("bad [[MATH_1]]" if k == "⟪S0003⟫" else "zh") for k in group}
-
-        ctx = _SlotCtx(fn)
-        pending = {f"⟪S{i:04d}⟫": f"p{i}" for i in range(10)}
-        translated: dict[str, str] = {}
-        asyncio.run(_slots_round(ctx, pending, translated, {}))
-        assert calls[0] == ""  # 首组无 feedback
-        assert json.loads(calls[1]) == {
-            "⟪S0003⟫": "empty / non-string / contains slot or placeholder token"
-        }
-        assert sorted(pending) == ["⟪S0003⟫"]
-        assert "⟪S0003⟫" not in translated
-
-    def test_invalid_and_missing_answers(self) -> None:
-        # observed: 非 dict 返回 → 全槽「empty/non-string」失败形态
-        ctx = _SlotCtx(lambda _g, _f: asyncio.sleep(0, result=["not", "dict"]))
-        pending = {f"⟪S{i:04d}⟫": f"p{i}" for i in range(3)}
-        failures: dict[str, str] = {}
-        asyncio.run(_slots_round(ctx, pending, {}, failures))
-        assert set(failures) == set(pending)
-        assert all("empty" in v for v in failures.values())
-
-    def test_exception_marks_no_answer(self) -> None:
-        # observed: 非 ChatError 异常 → 整组「no answer」留 pending（下轮重问）
-
-        async def boom(_g: dict[str, str], _f: str) -> dict[str, str]:
-            msg = "kaboom"
-            raise ValueError(msg)
-
-        ctx = _SlotCtx(boom)
-        pending = {f"⟪S{i:04d}⟫": f"p{i}" for i in range(3)}
-        failures: dict[str, str] = {}
-        asyncio.run(_slots_round(ctx, pending, {}, failures))
-        assert set(failures) == set(pending)
-        assert set(failures.values()) == {"no answer"}
-
-    def test_chaterror_propagates(self) -> None:
-        # observed: ChatError（认证等）不被槽位臂吞——直接穿透
-
-        async def auth(_g: dict[str, str], _f: str) -> dict[str, str]:
-            msg = "401"
-            raise AuthError(msg, status=401)
-
-        ctx = _SlotCtx(auth)
-        pending = {"⟪S0000⟫": "p"}
-        with pytest.raises(AuthError):
-            asyncio.run(_slots_round(ctx, pending, {}, {}))
-
-
-# ---------------------------------------------------------------- 阶梯槽位阶段
-
-
-class TestStageSlots:
-    async def _never(self, _t: str, _f: str) -> str:
-        return "no placeholders here"
-
-    def test_exhaustion_falls_back_orig(self) -> None:
-        # observed: 失败槽两轮不补 → warning + fallback_orig（translation=原文）
-
-        async def stubborn(slots: dict[str, str], _fb: str) -> dict[str, str]:
-            return {k: ("" if k.endswith("0001⟫") else "槽译") for k in slots}
-
-        res = asyncio.run(
-            rt.translate_with_ladder(
-                "Alpha text [[MATH_1]] omega text",
-                translate_fn=self._never,
-                slots_fn=stubborn,
-            )
-        )
-        assert res.status == "fallback_orig"
-        assert res.stage == "fallback"
-        assert res.translation == "Alpha text [[MATH_1]] omega text"
-        assert any("slots unanswered" in w for w in res.warnings)
-        assert res.attempts == 4  # noqa: PLR2004 -- whole×2 + slots 两轮各 1 组
-
-    def test_round_two_reasks_only_failed(self) -> None:
-        # observed: 第二轮只重问 pending 槽、feedback 带失败 JSON
-        seen: list[tuple[list[str], str]] = []
-
-        async def flaky(slots: dict[str, str], fb: str) -> dict[str, str]:
-            seen.append((sorted(slots), fb))
-            if len(seen) == 1:
-                return {k: ("" if k == "⟪S0001⟫" else "槽译") for k in slots}
-            return dict.fromkeys(slots, "槽译")
-
-        res = asyncio.run(
-            rt.translate_with_ladder(
-                "Alpha text [[MATH_1]] omega text",
-                translate_fn=self._never,
-                slots_fn=flaky,
-            )
-        )
-        assert res.status == "recovered"
-        assert res.stage == "slots"
-        assert seen[1][0] == ["⟪S0001⟫"]  # 第二轮只含失败槽
-        assert "⟪S0001⟫" in seen[1][1]
-
-    def test_no_prose_slots_returns_none(self) -> None:
-        # observed: 无散文可切（全占位符源）→ slots 阶段直接弃 → fallback_orig
-        res = asyncio.run(
-            rt.translate_with_ladder(
-                "[[MATH_1]]",
-                translate_fn=self._never,
-                slots_fn=self._never,  # type: ignore[arg-type] -- 永不被调
-            )
-        )
-        assert res.status == "fallback_orig"
-        assert res.translation == "[[MATH_1]]"
 
 
 # ---------------------------------------------------------------- pipeline 批量编排

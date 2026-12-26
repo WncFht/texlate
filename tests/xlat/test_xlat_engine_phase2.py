@@ -760,13 +760,18 @@ class TestBisectDedupBudgetAndWarmup:
 
 
 class TestAutoglossAndResidPhase2:
-    def test_autogloss_two_batches_run_concurrently_with_stage_tag(self) -> None:
-        assert ag.EXTRACT_BATCH_CHARS == 8000  # noqa: PLR2004
-        assert ag.EXTRACT_MAX_BATCHES == 2  # noqa: PLR2004
+    def test_autogloss_single_12k_default_and_explicit_multi_batch_concurrency(
+        self,
+    ) -> None:
+        """默认合并为单批 12k 并带稳定 ``prompt_cache_key``；显式 ``max_batches=2`` 仍并发执行。"""
+        assert ag.EXTRACT_BATCH_CHARS == 12000  # noqa: PLR2004
+        assert ag.EXTRACT_MAX_BATCHES == 1
+        assert not hasattr(ag, "PROMPT_TEMPLATE")
 
         in_flight = 0
         max_in_flight = 0
         stages: list[str] = []
+        cache_keys: list[str | None] = []
 
         class _ConcurrentClient:
             async def chat(
@@ -777,10 +782,10 @@ class TestAutoglossAndResidPhase2:
                 options: cl.ChatOptions | None = None,
             ) -> cl.ChatResult:
                 nonlocal in_flight, max_in_flight
-                _ = options
                 assert messages[0]["role"] == "system"
                 assert messages[1]["role"] == "user"
                 stages.append(cl.CURRENT_USAGE_STAGE.get())
+                cache_keys.append(options.prompt_cache_key if options else None)
                 in_flight += 1
                 max_in_flight = max(max_in_flight, in_flight)
                 await asyncio.sleep(0.03)
@@ -794,11 +799,27 @@ class TestAutoglossAndResidPhase2:
                     latency_s=0.03,
                 )
 
-        texts = ["x" * 7000, "y" * 7000]
-        got = asyncio.run(
-            ag.extract_terms(texts, _ConcurrentClient())  # type: ignore[arg-type]
+        # 默认单批 12k
+        got_default = asyncio.run(
+            ag.extract_terms(["x" * 7000, "y" * 7000], _ConcurrentClient())  # type: ignore[arg-type]
         )
-        assert got == {"Transformer": "变换器"}
+        assert got_default == {"Transformer": "变换器"}
+        assert stages == ["autogloss"]
+        assert cache_keys[0] is not None
+        assert cache_keys[0].startswith("texlate:autogloss:")
+
+        # 显式 max_batches=2 时仍并发执行
+        stages.clear()
+        max_in_flight = 0
+        got_multi = asyncio.run(
+            ag.extract_terms(
+                ["x" * 7000, "y" * 7000],
+                _ConcurrentClient(),  # type: ignore[arg-type]
+                batch_chars=8000,
+                max_batches=2,
+            )
+        )
+        assert got_multi == {"Transformer": "变换器"}
         assert max_in_flight == 2  # noqa: PLR2004
         assert stages == ["autogloss", "autogloss"]
 

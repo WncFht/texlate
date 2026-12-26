@@ -21,6 +21,10 @@ if TYPE_CHECKING:
     from texlate.xlat.validate.report import Issue
 
 
+#: 注释行尾扫描器——预编译并经 ``search(s, i)`` 原位扫描，避免每条注释切 ``s[i:]`` 拷贝。
+_NL_RX = re.compile(r"[\r\n]")
+
+
 def _lex(s: str) -> list[tuple[str, str, int]]:
     r"""逐字符扫出 ``(kind, text, pos)`` 三元组。
 
@@ -33,8 +37,8 @@ def _lex(s: str) -> list[tuple[str, str, int]]:
     while i < n:
         c = s[i]
         if c == "%":
-            nl = re.search(r"[\r\n]", s[i:])
-            j = n if nl is None else i + nl.start()
+            nl = _NL_RX.search(s, i)
+            j = n if nl is None else nl.start()
             out.append(("cmt", s[i:j], i))
             i = j
             continue

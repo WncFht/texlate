@@ -69,8 +69,19 @@ from texlate.xlat.batch import (
     pack_batches,
     parse_batch_response,
 )
-from texlate.xlat.client import usage_stage
+from texlate.xlat.client import (
+    AuthError,
+    BillingError,
+    ChatError,
+    ContentFilterError,
+    EmptyContentError,
+    LengthTruncatedError,
+    MalformedResponseError,
+    usage_stage,
+)
+from texlate.xlat.pipeline.repair import BudgetGuard
 from texlate.xlat.pipeline.translator import call_translator
+from texlate.xlat.placeholders import decode_newlines
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:
@@ -109,6 +120,13 @@ _EXCL_ENVS: Final = set(MATH_ENVS) | {"thebibliography"}
 #: 行内数学开符——``\(...\)``/``\[...\]``/``$...$``/``$$...$$``；``\$``
 #: 转义符不配（前断言），``\\$`` 极端组合保守放行。
 _MATH_OPEN_RX: Final = re.compile(r"(?<!\\)(\$\$|\$)|\\[\[\(]")
+#: 预编译行内数学闭符表（外提避免在 ``_excl_math_regions`` 循环内反复 ``re.compile``）。
+_MATH_CLOSE_RX: Final[dict[str, re.Pattern[str]]] = {
+    r"\(": re.compile(r"\\\)"),
+    r"\[": re.compile(r"\\\]"),
+    "$": re.compile(r"(?<!\\)\$"),
+    "$$": re.compile(r"(?<!\\)\$\$"),
+}
 
 #: 片首控制序列名——``\`` 切分后残片以 cs 名开头（``\item 散文``），剥掉
 #: cs 名 + 可选 ``*``+可选 ``[..]`` 参及后随空白，否则 ``\item`` 变 ``\中文``
@@ -409,7 +427,7 @@ _CACHE_ROLE: Final = "resid"
 
 @dataclasses.dataclass(frozen=True)
 class SweepOpts:
-    """``sweep_tree`` 调参束——并发/温度/上限与微批容量随调用方对齐。"""
+    """``sweep_tree`` 调参束——并发/温度/上限、目标语种与微批容量随调用方对齐。"""
 
     concurrency: int = 8
     temperature: float = 0.2
@@ -418,6 +436,10 @@ class SweepOpts:
     span_timeout: float = 300.0
     batch_max_chars: int = RESID_BATCH_MAX_CHARS
     batch_max_items: int = RESID_BATCH_MAX_ITEMS
+    #: 目标语言码（``"en"`` 时残英清扫直接跳过）
+    target_lang: str = "zh-CN"
+    #: 清扫阶段总 LLM 调用预算上限覆写（``None`` 时随初始批数自适应）
+    max_calls: int | None = None
 
 
 #: B008——默认 opts 走模块级单例，默认参位不落调用形。
@@ -454,8 +476,8 @@ def _excl_env_regions(masked: str) -> list[tuple[int, int]]:
 def _excl_math_regions(masked: str) -> list[tuple[int, int]]:
     r"""行内数学区间——``$..$``/``$$..$$``/``\(..\)``/``\[..\]`` 配对扫。
 
-    未闭合开符保守遮到行尾（字面 ``$`` 散兵不吞全文）。闭合查找同样
-    拒吃转义 ``\$``。
+    未闭合开符保守遮到行尾（字面 ``$`` 散兵不吞全文）。闭合查找使用模块级
+    预编译正则 ``_MATH_CLOSE_RX``，拒吃转义 ``\$``。
     """
     regions: list[tuple[int, int]] = []
     pos = 0
@@ -463,17 +485,7 @@ def _excl_math_regions(masked: str) -> list[tuple[int, int]]:
         m = _MATH_OPEN_RX.search(masked, pos)
         if m is None:
             return regions
-        tok = m.group(0)
-        if tok == r"\(":
-            closer = r"\)"
-        elif tok == r"\[":
-            closer = r"\]"
-        else:
-            closer = tok
-        if closer.startswith("\\"):
-            cm = re.compile(re.escape(closer)).search(masked, m.end())
-        else:
-            cm = re.compile(r"(?<!\\)" + re.escape(closer)).search(masked, m.end())
+        cm = _MATH_CLOSE_RX[m.group(0)].search(masked, m.end())
         if cm is None:
             nl = masked.find("\n", m.start())
             regions.append((m.start(), len(masked) if nl == -1 else nl))
@@ -748,30 +760,85 @@ def _apply_jobs(
             p.write_text(text, encoding="utf-8", newline="")
 
 
-async def sweep_tree(  # noqa: C901, PLR0915 -- 缓存预热 + 微批/二分残英清扫编排
+def _is_english_target(
+    target_lang: str | None,
+    opts: SweepOpts,
+    prefix: PaperPromptPrefix | None,
+) -> bool:
+    """判断本次清扫目标语言是否为英文（英文目标下残英清扫为 no-op）。"""
+    eff = (target_lang if target_lang is not None else opts.target_lang).strip().lower()
+    if eff == "en" or eff.startswith("en-") or eff == "english":
+        return True
+    return (
+        target_lang is None
+        and prefix is not None
+        and prefix.tgt_lang.strip().lower() == "english"
+    )
+
+
+#: 仅在合同违约类错误下允许批二分（429/5xx/400/Auth 等绝不二分放大负载）
+_BISECT_ERRORS: Final = (
+    LengthTruncatedError,
+    EmptyContentError,
+    ContentFilterError,
+    MalformedResponseError,
+)
+
+
+def _resid_messages(
+    body: str, *, batch: bool, prefix: PaperPromptPrefix | None
+) -> tuple[str, str, str | None]:
+    """组装残英清扫的 ``(system, user, prompt_cache_key)``（优先复用冻结 ``prefix``）。"""
+    if prefix is not None:
+        proto = "resid_batch" if batch else "resid"
+        mode = "resid | batch" if batch else "resid | single"
+        directive = prompts.mode_directive(
+            "para", proto, src_lang=prefix.src_lang, tgt_lang=prefix.tgt_lang
+        )
+        return (
+            prefix.system,
+            prompts.compose_user_message(mode, directive, body),
+            prefix.cache_key,
+        )
+    return (_SYS_BATCH_PROMPT if batch else _SYS_PROMPT), body, None
+
+
+async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算守卫微批/二分残英清扫编排
     root: Path,
     translator: Translator,
     opts: SweepOpts = DEFAULT_OPTS,
     *,
     cache: dict | None = None,
     prefix: PaperPromptPrefix | None = None,
+    target_lang: str | None = None,
 ) -> dict:
     """``sweep_tree``——``root`` 下全部 ``.tex`` 残英微批清扫回写；返回 metrics。
 
+    - 当目标语言为英文（``target_lang == "en"``）时直接跳过并返回空 metrics；
     - 支持传入论文冻结 ``prefix: PaperPromptPrefix`` 以 100% 复用主翻译 KV 缓存与术语表；
     - 唯一未命中缓存的残英按 ``[n]`` 协议微批发送（默认 4000 字符 / 16 条），
-      批失败或解析失败自动二分，不再 1 span = 1 请求；
-    - 所有调用统一打标 ``usage_stage("resid")``。
+      仅在截断/空响应/过滤/畸形响应或解析失败时二分，遇 ``AuthError``/``BillingError``
+      立即熔断中止整轮清扫，其余 ``ChatError`` 跳过当前批不二分，并受 ``BudgetGuard`` 约束；
+    - 所有批与单条响应均经 ``decode_newlines`` 还原换行编码，并打标 ``usage_stage("resid")``。
     """
-    jobs, uniq = await asyncio.to_thread(_collect_jobs, root)
-    metrics = {
-        "files": len(jobs),
-        "spans": sum(len(s) for _p, _r, s in jobs),
-        "uniq": len(uniq),
+    empty_metrics = {
+        "files": 0,
+        "spans": 0,
+        "uniq": 0,
         "calls": 0,
         "cache_hits": 0,
         "kept_en": 0,
         "replaced": 0,
+    }
+    if _is_english_target(target_lang, opts, prefix):
+        return empty_metrics
+
+    jobs, uniq = await asyncio.to_thread(_collect_jobs, root)
+    metrics = {
+        **empty_metrics,
+        "files": len(jobs),
+        "spans": sum(len(s) for _p, _r, s in jobs),
+        "uniq": len(uniq),
     }
     if not jobs:
         return metrics
@@ -788,108 +855,117 @@ async def sweep_tree(  # noqa: C901, PLR0915 -- 缓存预热 + 微批/二分残�
                 continue
         pending.append(run)
 
-    sem = asyncio.Semaphore(max(1, opts.concurrency))
-
-    async def _translate_single(run: str) -> None:
-        clean_src = re.sub(r"\s+", " ", run)
-        if prefix is not None:
-            system = prefix.system
-            directive = prompts.mode_directive(
-                "para",
-                "resid",
-                src_lang=prefix.src_lang,
-                tgt_lang=prefix.tgt_lang,
-            )
-            user = prompts.compose_user_message("resid | single", directive, clean_src)
-            cache_key: str | None = prefix.cache_key
-        else:
-            system = _SYS_PROMPT
-            user = clean_src
-            cache_key = None
-        async with sem:
-            try:
-                with usage_stage("resid"):
-                    out = await asyncio.wait_for(
-                        call_translator(
-                            translator,
-                            system=system,
-                            user=user,
-                            temperature=opts.temperature,
-                            max_tokens=opts.max_tokens,
-                            prompt_cache_key=cache_key,
-                        ),
-                        timeout=opts.span_timeout,
-                    )
-            except Exception:  # noqa: BLE001 — 单 span 败不拖篇，留英文
-                table[run] = None
-                return
-        metrics["calls"] += 1
-        zh = _clean_zh(str(out))
-        if zh is not None and cache is not None:
-            cache[segment_key(run, _CACHE_ROLE)] = zh
-        table[run] = zh
-
-    async def _translate_batch(runs: list[str]) -> None:
-        if len(runs) == 1:
-            await _translate_single(runs[0])
-            return
-        clean_srcs = [re.sub(r"\s+", " ", r) for r in runs]
-        payload, _members = encode_batch_members(clean_srcs)
-        if prefix is not None:
-            system = prefix.system
-            directive = prompts.mode_directive(
-                "para",
-                "resid_batch",
-                src_lang=prefix.src_lang,
-                tgt_lang=prefix.tgt_lang,
-            )
-            user = prompts.compose_user_message("resid | batch", directive, payload)
-            cache_key: str | None = prefix.cache_key
-        else:
-            system = _SYS_BATCH_PROMPT
-            user = payload
-            cache_key = None
-        raw: str | None = None
-        async with sem:
-            try:
-                with usage_stage("resid"):
-                    raw = await asyncio.wait_for(
-                        call_translator(
-                            translator,
-                            system=system,
-                            user=user,
-                            temperature=opts.temperature,
-                            max_tokens=opts.max_tokens,
-                            prompt_cache_key=cache_key,
-                        ),
-                        timeout=opts.span_timeout,
-                    )
-                metrics["calls"] += 1
-            except Exception:  # noqa: BLE001 — 批失败→二分降级
-                raw = None
-        parts = parse_batch_response(str(raw), len(runs)) if raw is not None else None
-        if parts is None:
-            mid = len(runs) // 2
-            await asyncio.gather(
-                _translate_batch(runs[:mid]),
-                _translate_batch(runs[mid:]),
-            )
-            return
-        for run, part in zip(runs, parts, strict=True):
-            zh = _clean_zh(part)
-            if zh is not None and cache is not None:
-                cache[segment_key(run, _CACHE_ROLE)] = zh
-            table[run] = zh
-
-    if pending:
-        clean_for_pack = [re.sub(r"\s+", " ", r) for r in pending]
-        batches = pack_batches(
+    clean_for_pack = [re.sub(r"\s+", " ", r) for r in pending]
+    batches = (
+        pack_batches(
             clean_for_pack,
             max_chars=opts.batch_max_chars,
             max_items=opts.batch_max_items,
             min_chars=1,
             workers=1,
         )
+        if pending
+        else []
+    )
+    budget = BudgetGuard.for_work_items(len(batches), override=opts.max_calls)
+    aborted = False
+    sem = asyncio.Semaphore(max(1, opts.concurrency))
+
+    def _mark_none(runs: list[str]) -> None:
+        for r in runs:
+            table[r] = None
+
+    def _record_result(run: str, raw_part: str) -> None:
+        zh = _clean_zh(decode_newlines(raw_part))
+        if zh is not None and cache is not None:
+            cache[segment_key(run, _CACHE_ROLE)] = zh
+        table[run] = zh
+
+    async def _invoke(system: str, user: str, cache_key: str | None) -> str | None:
+        async with sem:
+            if aborted:
+                return None
+            with usage_stage("resid"):
+                return await asyncio.wait_for(
+                    call_translator(
+                        translator,
+                        system=system,
+                        user=user,
+                        temperature=opts.temperature,
+                        max_tokens=opts.max_tokens,
+                        prompt_cache_key=cache_key,
+                    ),
+                    timeout=opts.span_timeout,
+                )
+
+    async def _translate_single(run: str) -> None:
+        nonlocal aborted
+        if aborted or not budget.try_consume():
+            table[run] = None
+            return
+        system, user, cache_key = _resid_messages(
+            re.sub(r"\s+", " ", run), batch=False, prefix=prefix
+        )
+        try:
+            out = await _invoke(system, user, cache_key)
+        except (AuthError, BillingError):
+            aborted = True
+            table[run] = None
+            return
+        except Exception:  # noqa: BLE001 — 单 span 败不拖篇，留英文
+            table[run] = None
+            return
+        if out is None:
+            table[run] = None
+            return
+        metrics["calls"] += 1
+        _record_result(run, str(out))
+
+    async def _request_batch(runs: list[str]) -> tuple[str, list[str] | None]:
+        """执行单次残英微批调用，返回 ``("ok", parts)`` / ``("bisect", None)`` / ``("skip", None)``。"""
+        nonlocal aborted
+        payload, _members = encode_batch_members([re.sub(r"\s+", " ", r) for r in runs])
+        system, user, cache_key = _resid_messages(payload, batch=True, prefix=prefix)
+        try:
+            raw = await _invoke(system, user, cache_key)
+        except (AuthError, BillingError):
+            aborted = True
+            return "skip", None
+        except _BISECT_ERRORS:
+            return "bisect", None
+        except (ChatError, Exception):  # noqa: BLE001 — 非合同违约类错误/超时不二分，跳过本批
+            return "skip", None
+        if raw is None:
+            return "skip", None
+        metrics["calls"] += 1
+        parts = parse_batch_response(str(raw), len(runs))
+        return ("bisect", None) if parts is None else ("ok", parts)
+
+    async def _translate_batch(runs: list[str]) -> None:
+        if aborted:
+            _mark_none(runs)
+            return
+        if len(runs) == 1:
+            await _translate_single(runs[0])
+            return
+        if not budget.try_consume():
+            _mark_none(runs)
+            return
+        status, parts = await _request_batch(runs)
+        if status == "ok" and parts is not None:
+            for run, part in zip(runs, parts, strict=True):
+                _record_result(run, part)
+            return
+        if status == "bisect" and not aborted:
+            mid = len(runs) // 2
+            await asyncio.gather(
+                _translate_batch(runs[:mid]),
+                _translate_batch(runs[mid:]),
+            )
+            return
+        _mark_none(runs)
+
+    if batches:
         await asyncio.gather(
             *(_translate_batch([pending[i] for i in grp]) for grp in batches)
         )

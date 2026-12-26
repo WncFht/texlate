@@ -21,12 +21,13 @@ read timeout 沿用 ``ChatClient`` 默认 300s。网关地址/密钥不进本模
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 from collections import Counter
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from .client import (
     DEFAULT_MODEL,
@@ -46,10 +47,14 @@ log = logging.getLogger(__name__)
 
 #: 术语抽取路径默认模型——非 judge 面；引 ``DEFAULT_MODEL`` 钉在免费集池首
 EXTRACT_MODEL = DEFAULT_MODEL
-#: 单批打包上限（字符）——合并为 1–2×8k 并发批以大幅压缩墙钟耗时
-EXTRACT_BATCH_CHARS = 8000
-#: 单篇抽取调用封顶（最多 2 批并发）
-EXTRACT_MAX_BATCHES = 2
+#: 单批打包上限（字符）——合并为单批 12k 优先采样（摘要 + 节标题 + 等距正文），兼顾精度与耗时
+EXTRACT_BATCH_CHARS = 12000
+#: 单篇抽取调用封顶（默认 1 批，调用数减半并减少并发抖动）
+EXTRACT_MAX_BATCHES = 1
+#: 短标题类片段长度上限（优先收录进抽取语料，提升专业术语覆盖率）
+_HEADING_MAX_CHARS = 160
+#: 短标题配额占单批上限比例的分母（至多占 cap 的 1/5）
+_HEADING_BUDGET_DIVISOR = 5
 #: 枚举任务低温即可（探针定案值）
 EXTRACT_TEMPERATURE = 0.1
 #: reasoning 模型思考也吃预算——单源引 client 下限
@@ -97,8 +102,11 @@ For terms "LLM", "GPT":
   {"src": "GPT", "tgt": "GPT"}
 ]"""
 
-#: 兼容别名（静态抽取指令主体，含掩码条款）
-PROMPT_TEMPLATE = SYSTEM_PROMPT
+#: 静态抽取指令对应的稳定 KV 缓存键（跨任务复用同一 ``SYSTEM_PROMPT`` 前缀）
+_AUTOGLOSS_CACHE_KEY: Final = (
+    "texlate:autogloss:"
+    + hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
+)
 
 _USER_TEMPLATE = """\
 Input Text:
@@ -190,24 +198,47 @@ def _norm_key(src: str) -> str:
     return f"{head} {last}".strip()
 
 
-def _pick_corpus(texts: list[str], cap: int) -> list[str]:
-    """全篇等距抽 chunk 到 ~cap 字符——保整篇广度（胜于顺序头截断，扩样探针同款）。
+def _is_heading_like(text: str) -> bool:
+    """判断片段是否为紧凑单行标题/小节名（术语密度高，优先纳入抽取批）。"""
+    s = text.strip()
+    return bool(s) and len(s) <= _HEADING_MAX_CHARS and "\n" not in s
 
-    首条等距候选恒进料（``picked`` 空时不查 cap）——``_pack_batches`` 的
-    oversized-singleton 同合同：整篇只有一号超大块也产一批，不把全篇
-    静默丢成 ``{}``。
+
+def _pick_corpus(texts: list[str], cap: int) -> list[str]:
+    """优先收录开篇摘要与短节标题，余量按全篇等距抽样补齐至 ``cap`` 字符。
+
+    - 全文不超过 ``cap`` 时原样返回；
+    - 首条即超 ``cap`` 时仍保底返回首条（oversized-singleton 合同，不把整篇静默丢成 ``{}``）；
+    - 短单行标题类片段优先占据至多 ``cap // 5`` 配额，其余正文片段按等距步长覆盖全篇并按原文序合并。
     """
     total = sum(len(t) for t in texts)
     if total <= cap:
         return list(texts)
-    stride = max(1, -(-total // cap))  # ceil
-    picked, acc = [], 0
-    for t in texts[::stride]:
-        if picked and acc + len(t) > cap:
+    if len(texts[0]) > cap:
+        return [texts[0]]
+
+    heading_cap = cap // _HEADING_BUDGET_DIVISOR
+    heading_idxs: set[int] = set()
+    heading_acc = 0
+    for idx in range(1, len(texts)):
+        t = texts[idx]
+        if _is_heading_like(t) and heading_acc + len(t) <= heading_cap:
+            heading_idxs.add(idx)
+            heading_acc += len(t)
+
+    body_idxs = [idx for idx in range(len(texts)) if idx not in heading_idxs]
+    body_cap = max(1, cap - heading_acc)
+    body_total = sum(len(texts[idx]) for idx in body_idxs)
+    stride = max(1, -(-body_total // body_cap))  # ceil
+    picked_idxs: set[int] = set(heading_idxs)
+    acc = heading_acc
+    for picked_body, idx in enumerate(body_idxs[::stride]):
+        t = texts[idx]
+        if picked_body and acc + len(t) > cap:
             break
-        picked.append(t)
+        picked_idxs.add(idx)
         acc += len(t)
-    return picked
+    return [texts[idx] for idx in sorted(picked_idxs)]
 
 
 def _pack_batches(texts: list[str], batch_chars: int) -> list[str]:
@@ -243,6 +274,7 @@ async def _ask(
                 temperature=EXTRACT_TEMPERATURE,
                 max_tokens=EXTRACT_MAX_TOKENS,
                 reasoning_effort=reasoning_effort,
+                prompt_cache_key=_AUTOGLOSS_CACHE_KEY,
             ),
         )
 

@@ -60,7 +60,6 @@ from texlate.xlat.retry import (
     assess_answer,
     bare_token_audit,
     call_with_backoff,
-    translate_with_ladder,
 )
 from texlate.xlat.state import ChunkRecord, StateStore, segment_key
 from texlate.xlat.validate.veto import VETO_NETS, apply_veto, check_veto, has_veto
@@ -126,5 +125,4 @@ __all__ = [
     "segment_key",
     "split_long_chunk",
     "translate_or_repair_chunk",
-    "translate_with_ladder",
 ]

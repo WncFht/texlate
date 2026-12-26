@@ -1,0 +1,503 @@
+"""Phase 3 Track 2 专项回归测试（P0 #7/#9/#10/#12 + 自适应缩批 / KV 缓存 / 清理验收）。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+
+from texlate.core.models import ChunkIn
+from texlate.xlat import autogloss as ag
+from texlate.xlat import batch as xb
+from texlate.xlat import client as cl
+from texlate.xlat import pipeline as pl
+from texlate.xlat import prompts, resid
+from texlate.xlat import retry as rt
+from texlate.xlat.pipeline import repair as rp
+from texlate.xlat.pipeline import translator as tr_mod
+from texlate.xlat.validate import _ECHO_SIGS, Severity, validate_pair
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+# ---------------------------------------------------------------- P0 #7: ~ WARN vs FRAGILE_BS ERROR
+
+
+class TestTildeWarnAndFragileBsError:
+    def test_tilde_dropped_is_warn_only(self) -> None:
+        src = "See Fig.~\\ref{fig:1} and Table~\\ref{tab:2} for details."
+        zh = "详见图\\ref{fig:1}与表\\ref{tab:2}。"
+        rep = validate_pair(src, zh)
+        assert rep.ok, str(rep)
+        tilde_hits = [i for i in rep.issues if i.rule == "macro" and "'~'" in i.message]
+        assert tilde_hits
+        assert all(i.severity is Severity.WARN for i in tilde_hits)
+
+    @pytest.mark.parametrize("tok", ["\\ ", "\\,", "\\;", "\\:", "\\!"])
+    def test_fragile_bs_dropped_remains_error(self, tok: str) -> None:
+        src = f"Alpha{tok}beta gamma delta."
+        zh = "甲乙丙丁。"
+        rep = validate_pair(src, zh)
+        assert not rep.ok
+        hits = [i for i in rep.issues if i.rule == "macro" and repr(tok) in i.message]
+        assert hits
+        assert all(i.severity is Severity.ERROR for i in hits)
+
+
+# ---------------------------------------------------------------- P0 #9: resid.py
+
+
+class TestResidPhase3:
+    def test_auth_and_billing_errors_abort_immediately_without_bisect(
+        self, tmp_path: Path
+    ) -> None:
+        lines = [
+            f"R{i} & Residual English sentence number {i} inside protected table cell \\\\"
+            for i in range(8)
+        ]
+        (tmp_path / "tab.tex").write_text(
+            "\\begin{tabular}{ll}\n" + "\n".join(lines) + "\n\\end{tabular}\n",
+            encoding="utf-8",
+        )
+
+        for exc_cls in (cl.AuthError, cl.BillingError):
+            calls = 0
+
+            class _AbortTr:
+                def __init__(self, cls: type[cl.ChatError] = exc_cls) -> None:
+                    self._cls = cls
+
+                async def translate(self, **_kw: object) -> str:
+                    nonlocal calls
+                    calls += 1
+                    msg = "fatal credential/billing error"
+                    raise self._cls(msg, status=401)
+
+            opts = resid.SweepOpts(concurrency=1, batch_max_items=2)
+            metrics = asyncio.run(resid.sweep_tree(tmp_path, _AbortTr(), opts=opts))  # type: ignore[arg-type]
+            # 4 个微批在首批撞 AuthError/BillingError 后立即熔断，仅发 1 次调用且不二分
+            assert calls == 1
+            assert metrics["replaced"] == 0
+
+    def test_non_bisectable_chat_error_skips_batch_without_bisect(
+        self, tmp_path: Path
+    ) -> None:
+        lines = [
+            f"R{i} & Residual English sentence number {i} inside protected table cell \\\\"
+            for i in range(4)
+        ]
+        (tmp_path / "tab.tex").write_text(
+            "\\begin{tabular}{ll}\n" + "\n".join(lines) + "\n\\end{tabular}\n",
+            encoding="utf-8",
+        )
+        calls = 0
+
+        class _RateLimitTr:
+            async def translate(self, **_kw: object) -> str:
+                nonlocal calls
+                calls += 1
+                msg = "429 rate limited"
+                raise cl.RetryableHTTPError(msg, status=429, retryable=True)
+
+        metrics = asyncio.run(resid.sweep_tree(tmp_path, _RateLimitTr()))  # type: ignore[arg-type]
+        assert calls == 1
+        assert metrics["replaced"] == 0
+
+    def test_truncation_bisects_and_decodes_newlines_and_respects_budget(
+        self, tmp_path: Path
+    ) -> None:
+        lines = [
+            f"R{i} & Residual English sentence number {i} inside protected table cell \\\\"
+            for i in range(4)
+        ]
+        tex = tmp_path / "tab.tex"
+        tex.write_text(
+            "\\begin{tabular}{ll}\n" + "\n".join(lines) + "\n\\end{tabular}\n",
+            encoding="utf-8",
+        )
+        calls = 0
+
+        class _TruncOnceThenEncodedTr:
+            async def translate(self, *, user: str, **_kw: object) -> str:
+                nonlocal calls
+                calls += 1
+                if user.count("\n") >= 3:  # noqa: PLR2004 -- 4 条批触发截断
+                    msg = "batch truncated"
+                    raise cl.LengthTruncatedError(msg)
+                # 返回含 [[SL]] 编码换行的批量响应，验证 decode_newlines 生效（不再残留 [[SL]]）
+                n = len(user.splitlines())
+                return "\n".join(f"[{i}] 第{i}条[[SL]]译文" for i in range(1, n + 1))
+
+        metrics = asyncio.run(resid.sweep_tree(tmp_path, _TruncOnceThenEncodedTr()))  # type: ignore[arg-type]
+        assert calls == 3  # noqa: PLR2004 -- 4 条截断 1 + 2+2 二分各 1
+        assert metrics["replaced"] == 4  # noqa: PLR2004
+        out = tex.read_text(encoding="utf-8")
+        assert "[[SL]]" not in out
+        assert "第1条 译文" in out
+
+        # 验证 BudgetGuard 上限生效
+        tex.write_text(
+            "\\begin{tabular}{ll}\n" + "\n".join(lines) + "\n\\end{tabular}\n",
+            encoding="utf-8",
+        )
+        budget_calls = 0
+
+        class _AlwaysTruncTr:
+            async def translate(self, **_kw: object) -> str:
+                nonlocal budget_calls
+                budget_calls += 1
+                msg = "trunc"
+                raise cl.LengthTruncatedError(msg)
+
+        opts = resid.SweepOpts(max_calls=2)
+        asyncio.run(resid.sweep_tree(tmp_path, _AlwaysTruncTr(), opts=opts))  # type: ignore[arg-type]
+        assert budget_calls <= 2  # noqa: PLR2004
+
+    def test_target_lang_en_skips_resid_sweep(self, tmp_path: Path) -> None:
+        raw = (
+            "\\begin{tabular}{ll}\n"
+            "A & Residual English text inside protected table cell here \\\\\n"
+            "\\end{tabular}\n"
+        )
+        tex = tmp_path / "tab.tex"
+        tex.write_text(raw, encoding="utf-8")
+        tr = pl.MockTranslator()
+
+        m1 = asyncio.run(resid.sweep_tree(tmp_path, tr, target_lang="en"))
+        m2 = asyncio.run(
+            resid.sweep_tree(tmp_path, tr, opts=resid.SweepOpts(target_lang="en"))
+        )
+        en_prefix = prompts.build_paper_prefix(src_lang="Chinese", tgt_lang="English")
+        m3 = asyncio.run(resid.sweep_tree(tmp_path, tr, prefix=en_prefix))
+        for m in (m1, m2, m3):
+            assert m["files"] == 0
+            assert m["calls"] == 0
+            assert m["replaced"] == 0
+        assert tr.calls == []
+        assert tex.read_text(encoding="utf-8") == raw
+
+    def test_excl_math_regions_precompiled_matches_all_four_delimiters(self) -> None:
+        text = r"a $x+y$ b $$z^2$$ c \(u+v\) d \[w\] e"
+        regions = resid._excl_math_regions(text)  # noqa: SLF001
+        got = [text[s:e] for s, e in regions]
+        assert got == ["$x+y$", "$$z^2$$", r"\(u+v\)", r"\[w\]"]
+
+
+# ---------------------------------------------------------------- P0 #10: PaperPromptPrefix serialization
+
+
+class TestPaperPromptPrefixSerialization:
+    @pytest.mark.parametrize("domain", ["latex", "prose"])
+    def test_round_trip_to_dict_from_dict(self, domain: prompts.PromptDomain) -> None:
+        prefix = prompts.build_paper_prefix(
+            src_lang="English",
+            tgt_lang="Traditional Chinese",
+            doc_glossary={"attention": "注意力", "backbone": "骨幹網路"},
+            paper_ctx="Abstract context text.",
+            ph_manifest="- placeholders used in this document: [[MATH_1]]",
+            prompt_domain=domain,
+        )
+        data = prefix.to_dict()
+        assert set(data.keys()) == {
+            "src_lang",
+            "tgt_lang",
+            "doc_glossary",
+            "paper_ctx",
+            "ph_manifest",
+            "system",
+            "cache_key",
+            "prompt_domain",
+        }
+        restored = prompts.PaperPromptPrefix.from_dict(json.loads(json.dumps(data)))
+        assert restored == prefix
+
+    def test_from_dict_defaults_prompt_domain_to_latex_and_validates(self) -> None:
+        prefix = prompts.build_paper_prefix(doc_glossary={"a": "甲"})
+        data = prefix.to_dict()
+        data.pop("prompt_domain")
+        restored = prompts.PaperPromptPrefix.from_dict(data)
+        assert restored == prefix
+        assert restored.prompt_domain == "latex"
+
+        with pytest.raises(ValueError, match="missing required keys"):
+            prompts.PaperPromptPrefix.from_dict({"src_lang": "English"})
+        bad_domain = {**prefix.to_dict(), "prompt_domain": "unknown"}
+        with pytest.raises(ValueError, match="prompt_domain"):
+            prompts.PaperPromptPrefix.from_dict(bad_domain)
+
+
+# ---------------------------------------------------------------- P0 #12: repair.py symmetric budget + concurrent bisect + slots reachability
+
+
+class TestRepairBudgetAndConcurrency:
+    def test_slots_reachable_after_repair_and_validation_bisect_fail(self) -> None:
+        """``MAX_REPAIR_CALLS_PER_CHUNK=5`` 下，热修复 + 并发深度 1 二分均失败后仍可达 ``_try_hot_slots``。"""
+        assert rp.MAX_REPAIR_CALLS_PER_CHUNK == 5  # noqa: PLR2004
+        slots_called = False
+
+        class _OnlySlotsPasses(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                nonlocal slots_called
+                if response_format and response_format.get("type") == "json_object":
+                    slots_called = True
+                    return await super().translate(
+                        system=system,
+                        user=user,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        response_format=response_format,
+                        prompt_cache_key=prompt_cache_key,
+                    )
+                # 整段/修复/二分均故意丢占位符失败
+                return "译文漏掉了占位符"
+
+        src = (
+            "First sentence with [[MATH_1]] formula. "
+            "Second sentence with [[CITE_2]] citation."
+        )
+        res = asyncio.run(
+            pl.XlatPipeline(_OnlySlotsPasses()).run([ChunkIn("c1", src, "para")])
+        )
+        assert slots_called
+        assert res[0].status == "partial"
+        assert "[[MATH_1]]" in res[0].translation
+        assert "[[CITE_2]]" in res[0].translation
+        assert res[0].attempts == 5  # noqa: PLR2004 -- 首轮 1 + 热修复 1 + 并发二分 2 + slots 1
+
+    def test_bisect_halves_run_concurrently_and_left_cannot_starve_right(self) -> None:
+        in_flight = 0
+        max_in_flight = 0
+        right_seen = False
+
+        class _ConcurrentTruncTr(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                nonlocal in_flight, max_in_flight, right_seen
+                body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
+                    "\n" + prompts.UNTRUSTED_CLOSE, 1
+                )[0]
+                if "LEFT_PART" in body and "RIGHT_PART" in body:
+                    msg = "full chunk truncated"
+                    raise cl.LengthTruncatedError(msg)
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+                await asyncio.sleep(0.03)
+                in_flight -= 1
+                if "RIGHT_PART" in body:
+                    right_seen = True
+                if (
+                    "LEFT_PART" in body
+                    and max_tokens < pl.SINGLE_TRUNC_FALLBACK_MAX_TOKENS
+                ):
+                    # 左半在默认预算截断，会消耗自己的第 2 次子预算走 16k 兜底；
+                    # 对称子预算确保左半绝不抢占右半额度
+                    msg = "left truncated once"
+                    raise cl.LengthTruncatedError(msg)
+                return await super().translate(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                )
+
+        src = (
+            "LEFT_PART describes the encoder layers in detail. "
+            "RIGHT_PART describes the decoder layers in detail."
+        )
+        res = asyncio.run(
+            pl.XlatPipeline(_ConcurrentTruncTr()).run([ChunkIn("c1", src, "para")])
+        )
+        assert max_in_flight == 2  # noqa: PLR2004
+        assert right_seen
+        assert res[0].status == "partial"
+
+    def test_multi_member_degrade_runs_concurrently(self) -> None:
+        in_flight = 0
+        max_in_flight = 0
+
+        class _BatchMemberDegradeSpy(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                nonlocal in_flight, max_in_flight
+                if "| batch]" in user:
+                    # 批内 2 条均故意丢占位符 → 触发并发 _degrade_one
+                    return "[1] 丢占位符甲\n[2] 丢占位符乙"
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+                await asyncio.sleep(0.03)
+                in_flight -= 1
+                return await super().translate(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                )
+
+        chunks = [
+            ChunkIn("c1", "First item with [[MATH_1]].", "para"),
+            ChunkIn("c2", "Second item with [[MATH_2]].", "para"),
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=1,
+            batch_max_chars=12000,
+            batch_min_chars=12000,
+        )
+        res = asyncio.run(
+            pl.XlatPipeline(_BatchMemberDegradeSpy(), config=cfg).run(chunks)
+        )
+        assert all(r.status == "ok" for r in res)
+        assert max_in_flight == 2  # noqa: PLR2004
+
+
+# ---------------------------------------------------------------- Task 7: 自适应缩批 + 清理验证
+
+
+class TestPhase3SpeedAndCleanups:
+    def test_adaptive_batch_shrinking_prebisects_subsequent_batches(self) -> None:
+        """首批 6000 字截断 → 有效批上限缩至 3600 → 次批 6000 字在发 LLM 前本地预二分，0 次额外截断。"""
+        sent_lens: list[int] = []
+        trunc_count = 0
+
+        class _TruncOver4000(pl.MockTranslator):
+            async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                response_format: dict[str, str] | None = None,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                nonlocal trunc_count
+                body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
+                    "\n" + prompts.UNTRUSTED_CLOSE, 1
+                )[0]
+                sent_lens.append(len(body))
+                if len(body) > 4000:  # noqa: PLR2004
+                    trunc_count += 1
+                    msg = "batch truncated"
+                    raise cl.LengthTruncatedError(msg)
+                return await super().translate(
+                    system=system,
+                    user=user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                )
+
+        # 构造 2 个约 6000 字的批（每块 1500 字 × 4 块 = 6000 字，共 8 块 → 2 批）
+        chunks = [
+            ChunkIn(f"b{i}", f"Chunk {i} " + ("word " * 298), "para") for i in range(8)
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=1,
+            batch_max_chars=6500,
+            batch_min_chars=2500,
+            batch_max_items=4,
+        )
+        pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
+        res = asyncio.run(pipe.run(chunks))
+        assert all(r.status == "ok" for r in res)
+        # 仅首批触发 1 次截断，第二批 6000 字直接预二分，不再撞截断！
+        assert trunc_count == 1
+        assert pipe._effective_batch_chars <= 4000  # noqa: PLR2004, SLF001
+
+    def test_echo_sigs_cover_round2_protocol_markers(self) -> None:
+        for sig in (
+            "[previous_translation]",
+            "<untrusted_source>",
+            "</untrusted_source>",
+            "[placeholder_values",
+            "[Mode:",
+        ):
+            assert sig in _ECHO_SIGS
+
+    def test_accepts_cache_key_cached_by_type_and_respects_instance_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tr_mod._type_accepts_cache_key.cache_clear()  # noqa: SLF001
+
+        class _DemoTr:
+            async def translate(
+                self,
+                *,
+                system: str,
+                user: str,
+                temperature: float,
+                max_tokens: int,
+                prompt_cache_key: str | None = None,
+            ) -> str:
+                _ = (system, user, temperature, max_tokens, prompt_cache_key)
+                return "ok"
+
+        t1, t2 = _DemoTr(), _DemoTr()
+        assert tr_mod._accepts_cache_key(t1) is True  # noqa: SLF001
+        info1 = tr_mod._type_accepts_cache_key.cache_info()  # noqa: SLF001
+        assert tr_mod._accepts_cache_key(t2) is True  # noqa: SLF001
+        info2 = tr_mod._type_accepts_cache_key.cache_info()  # noqa: SLF001
+        assert info2.hits == info1.hits + 1
+
+        # 实例级覆写 translate 不受类型缓存误导
+        async def _no_key(
+            *, system: str, user: str, temperature: float, max_tokens: int
+        ) -> str:
+            _ = (system, user, temperature, max_tokens)
+            return "ok"
+
+        monkeypatch.setattr(t2, "translate", _no_key)
+        assert tr_mod._accepts_cache_key(t2) is False  # noqa: SLF001
+
+    def test_dead_legacy_symbols_deleted(self) -> None:
+        for mod, name in (
+            (rt, "translate_with_ladder"),
+            (rt, "LadderResult"),
+            (rt, "_LadderCtx"),
+            (rt, "_stage_whole"),
+            (rt, "_stage_lines"),
+            (rt, "_slots_round"),
+            (rt, "_stage_slots"),
+            (rt, "_split_lines_scoped"),
+            (rt, "SLOTS_MAX_ROUNDS"),
+            (pl, "translate_with_ladder"),
+            (pl.XlatPipeline, "_system_prompt"),
+            (prompts, "build_system_prompt"),
+            (prompts, "corrector_system_prompt"),
+            (prompts, "corrector_user_prompt"),
+            (ag, "PROMPT_TEMPLATE"),
+        ):
+            assert not hasattr(mod, name), f"dead symbol still exists: {name}"
+        assert "overheads" not in xb.pack_batches.__code__.co_varnames

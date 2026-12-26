@@ -19,6 +19,7 @@ from .placeholders import (
     EOL_RX,
     PARA_NEWLINE,
     SOFT_NEWLINE,
+    STUB_ONLY_RX,
     encode_newlines,
 )
 
@@ -49,9 +50,6 @@ _NUM_LINE_RX = re.compile(r"^\s*\[(\d+)\]", re.MULTILINE)
 _ATAT_LINE_RX = re.compile(r"^\s*@@\s*$", re.MULTILINE)
 #: 单行 `@@` 判定——编号段内协议残码剥除用
 _ATAT_ONLY_RX = re.compile(r"\s*@@\s*")
-#: `@@` 段的空槽判定：裸 `[n]` 序号桩 = 实质空译——同
-#: export.common.STUB_ONLY_RE 语义（xlat 不反向依赖 export，正则不贵）。
-_STUB_ONLY_RX = re.compile(r"\s*(?:\[\d+\]\s*)+")
 #: `@@` 段内的协议序号泄漏闸：非嵌套 `[k]`——`[[k]]` 双括号属占位符族字面、
 #: 不吃内层（`[k]` k∉{1..n} 不可能是序号分隔符，按引用号内容放行，见
 #: parse_batch_response 安全侧裁定）。
@@ -68,7 +66,6 @@ def pack_batches(  # noqa: PLR0913 -- 装箱旋钮面即 PipelineConfig.batch_* 
     max_items: int = BATCH_MAX_ITEMS,
     min_chars: int = BATCH_MIN_CHARS,
     item_overhead: int = BATCH_ITEM_OVERHEAD,
-    overheads: Sequence[int] | None = None,
     workers: int = 1,
 ) -> list[list[int]]:
     r"""顺序等大装箱 + K 量化波次对齐 → 每批是 contents 的下标列表（保持原序）。
@@ -81,21 +78,8 @@ def pack_batches(  # noqa: PLR0913 -- 装箱旋钮面即 PipelineConfig.batch_* 
     等大填充；``max_chars``/``max_items`` 是硬顶，任何时候都可提前封批
     （等大只是目标，硬顶优先）。单成员超 ``max_chars`` 的原子块不拆——
     独占一批原样放行（>hard_limit 的上游已切分，此处纯防御）。
-
-    ``overheads``（与 contents 等长）逐项顶替 ``item_overhead``——ph 密度
-    决定 keep 头长、定值 8 会低估实发 payload 让批悄悄超硬顶（32 个满载
-    成员多出 ~20k 未计字符 ≈ max_tokens 击穿面）；调用方喂
-    ``batch_member_overhead`` 的逐项值，测试/离线箱留默认常量即可。
     """
-    if overheads is not None and len(overheads) != len(contents):
-        msg = (
-            f"pack_batches: overheads len {len(overheads)} != contents {len(contents)}"
-        )
-        raise ValueError(msg)
-    lens = [
-        len(t) + (overheads[i] if overheads is not None else item_overhead)
-        for i, t in enumerate(contents)
-    ]
+    lens = [len(t) + item_overhead for t in contents]
     if not lens:
         return []
     total = sum(lens)
@@ -181,7 +165,7 @@ def parse_batch_response(text: str, n: int) -> list[str] | None:
 
     parts = [p.strip() for p in _ATAT_LINE_RX.split(text)]
     # 裸 `[n]` 桩段按空槽丢弃——否则 n=1 时 `[1]` 回显会原样漏成译文
-    parts = [p for p in parts if p and not _STUB_ONLY_RX.fullmatch(p)]
+    parts = [p for p in parts if p and not STUB_ONLY_RX.fullmatch(p)]
     if len(parts) != n:
         return None
     for part in parts:
@@ -334,8 +318,7 @@ def sentence_ends(text: str, stop: int | None = None) -> Iterator[int]:
     文本里换行全转 token（``encode_newlines`` 产物），不认 token 则换行分句
     文本整段无切点（行级修复恒退 1 片不可达）。``\\`` 转义双跳 + ``{}`` 深度
     跟踪 + ``abbrev_cut`` 缩写位豁免；``stop`` 限扫描窗。切位语义归消费方：
-    ``_split_lines_scoped`` 吸收后随空白/token 入前片，``_best_split`` 记窗内
-    最右切点。
+    ``_best_split`` 记窗内最右切点，``bisect_text`` 按近中点二分。
     """
     depth = 0
     i, n = 0, len(text) if stop is None else min(len(text), stop)

@@ -502,10 +502,14 @@ def test_macro_fused_cjk_cs_error() -> None:
 
 
 def test_macro_tilde_dropped() -> None:
+    """P0 #7：活动字符 ``~`` 丢失降级为 WARN（与 ``bare_token_audit`` 赦免 ``[[NBSP]]`` 对齐）。"""
     src = "Figure~\\ref{fig:x} shows~it."
     zh = "图 \\ref{fig:x} 展示了它。"  # 丢两个 ~
     rep = validate_pair(src, zh)
-    assert not rep.ok
+    assert rep.ok, str(rep)
+    tilde_issues = [i for i in _issues(rep, "macro") if "'~'" in i.message]
+    assert tilde_issues
+    assert all(i.severity is Severity.WARN for i in tilde_issues)
 
 
 def test_macro_emph_drop_warn_not_error() -> None:

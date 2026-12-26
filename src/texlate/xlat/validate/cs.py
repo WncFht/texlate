@@ -129,24 +129,27 @@ def _macro_new_issues(sn: Counter[str], zn: Counter[str], issues: list[Issue]) -
 
 
 def _check_macro(ctx: _Ctx) -> None:
-    """控制序列双向 diff（E21/E22/E24 修订口径）。
+    """控制序列双向 diff（E21/E22/E24 修订口径，P0 #7 调齐 ``~`` 宽容度）。
 
     zh−src 新增：全档 error（结构族/非 ASCII 融合 cs 同档处理）。
-    src−zh 丢失：脆弱间距命令计数差（cs_dropped）=error；其余丢失=warn。
+    src−zh 丢失：``FRAGILE_BS`` 脆弱间距命令计数差（cs_dropped）=error；
+    活动字符 ``~``（与 ``bare_token_audit`` 宽容 ``[[NBSP]]`` 丢失对齐）与
+    其余丢失控制序列=warn。
     """
     issues = ctx.issues
     sn, sf = _cs_names_toks(ctx.lex_src)
     zn, zf = _cs_names_toks(ctx.lex_zh)
     _macro_new_issues(sn, zn, issues)
 
-    # —— src 丢失方向（E22：脆弱命令计数差 cs_dropped 升硬判据）——
-    for tok in sorted(FRAGILE_BS | {"~"}):
+    # —— src 丢失方向（FRAGILE_BS 硬判 error；~ 降级 warn 与 bare_token_audit 对齐）——
+    for tok in sorted(FRAGILE_BS | FRAGILE_CHARS):
         dropped = sf.get(tok, 0) - zf.get(tok, 0)
         if dropped > 0:
+            sev = Severity.WARN if tok in FRAGILE_CHARS else Severity.ERROR
             issues.append(
                 Issue(
                     "macro",
-                    Severity.ERROR,
+                    sev,
                     f"脆弱间距命令 {tok!r} 丢失: src {sf[tok]} 处 → zh {zf.get(tok, 0)} 处 "
                     f"(cs_dropped，\\ +中文熔合/间距丢失高发)",
                 )
