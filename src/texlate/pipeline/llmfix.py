@@ -302,9 +302,19 @@ class LlmFixer:
             )
 
     def _run_ask(self, system: str, user: str) -> str:
-        """将异步补丁请求桥接到运行中事件循环（无外部循环时退回 ``asyncio.run``）。"""
+        """将异步补丁请求桥接到运行中事件循环（仅未绑定 loop 时退回 ``asyncio.run``）。"""
         wait_s = self.timeout_s + _ABANDON_GRACE_S
-        if self.loop is not None and self.loop.is_running():
+        if self.loop is not None:
+            if not self.loop.is_running():
+                msg = "LlmFixer bound event loop is not running"
+                raise RuntimeError(msg)
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is self.loop:
+                msg = "LlmFixer called synchronously on its bound event loop thread"
+                raise RuntimeError(msg)
             fut = asyncio.run_coroutine_threadsafe(
                 asyncio.wait_for(self._ask(system, user), timeout=self.timeout_s),
                 self.loop,

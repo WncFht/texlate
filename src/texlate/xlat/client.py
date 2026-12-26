@@ -276,15 +276,41 @@ class UsageRecord(TypedDict):
     outcome: UsageOutcome
 
 
+_CONTEXT_LIMIT_MARKERS: tuple[str, ...] = (
+    "context_length_exceeded",
+    "maximum context length",
+    "context window",
+    "exceeds the limit",
+    "too many tokens",
+)
+_PARAM_REJECT_MARKERS: tuple[str, ...] = (
+    "unknown",
+    "unsupported",
+    "unrecognized",
+    "invalid",
+    "unexpected",
+    "not allowed",
+    "not supported",
+    "extra_forbidden",
+    "additional properties",
+)
+
+
 def _detect_unsupported_params(body: dict[str, Any], err_text: str) -> set[str]:
     """从 HTTP 400 响应体识别被上游拒绝的可选请求参数（仅检查本次实际发送的字段）。"""
     low = err_text.lower()
+    if any(m in low for m in _CONTEXT_LIMIT_MARKERS):
+        return set()
     bad: set[str] = set()
     if "prompt_cache_key" in body and "prompt_cache_key" in low:
         bad.add("prompt_cache_key")
-    if (
-        "reasoning_effort" in body or "reasoning" in body or "thinking" in body
-    ) and any(tok in low for tok in ("reasoning_effort", "reasoning", "thinking")):
+    if ("reasoning_effort" in body or "reasoning" in body or "thinking" in body) and (
+        "reasoning_effort" in low
+        or (
+            any(tok in low for tok in ("reasoning", "thinking"))
+            and any(sig in low for sig in _PARAM_REJECT_MARKERS)
+        )
+    ):
         bad.add("reasoning_effort")
     if "temperature" in body and "temperature" in low:
         bad.add("temperature")
@@ -575,7 +601,7 @@ class ChatClient:
         kw: dict[str, Any] = {"timeout": req_timeout} if req_timeout is not None else {}
         effective_opts = self._apply_capability_cache(model, opts)
 
-        for attempt in range(2):
+        for _ in range(4):
             t0 = time.monotonic()
             url, headers, body = self._request_plan(
                 model, messages, effective_opts, stream=False
@@ -586,27 +612,25 @@ class ChatClient:
                 raise _transport_error(e) from e
             latency = time.monotonic() - t0
 
-            if resp.status_code == HTTP_BAD_REQUEST and attempt == 0:
+            if resp.status_code == HTTP_BAD_REQUEST:
                 redacted = redact(resp.text, self.api_key)
                 err = classify_status(resp.status_code, redacted, resp.headers)
                 if isinstance(err, ClientRejectedError):
                     # 仅提取受控参数名枚举，直接检原始 resp.text 防短 api_key 脱敏误伤参数名
                     bad = _detect_unsupported_params(body, resp.text)
-                    cap_key = (self.base_url, model)
-                    known = self._unsupported_params.get(cap_key, set())
-                    newly_bad = bad - known
-                    if newly_bad:
-                        self._unsupported_params.setdefault(cap_key, set()).update(
-                            newly_bad
-                        )
-                        log.info(
-                            "endpoint (%s, %s) 拒收可选参数 %s → 缓存并剥离重试一次",
-                            self.base_url,
-                            model,
-                            sorted(newly_bad),
-                        )
-                        effective_opts = self._apply_capability_cache(model, opts)
-                        continue
+                    if bad:
+                        cap_key = (self.base_url, model)
+                        self._unsupported_params.setdefault(cap_key, set()).update(bad)
+                        next_opts = self._apply_capability_cache(model, opts)
+                        if next_opts != effective_opts:
+                            log.info(
+                                "endpoint (%s, %s) 拒收可选参数 %s → 缓存并剥离重试",
+                                self.base_url,
+                                model,
+                                sorted(bad),
+                            )
+                            effective_opts = next_opts
+                            continue
                 raise err
 
             self._status_gate(resp)

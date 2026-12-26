@@ -544,54 +544,50 @@ def _simulate(  # noqa: C901 -- oracle 复刻编排路由，分支即语义面
             exp[members[0].chunk_id] = _exp_single(members[0].content)
             return
         kinds = {_marker_of(m.content) for m in members}
-        if _M_AUTH in kinds:
+        # 批级异常优先级与 ScriptedTranslator 一致：AUTH → E500/E5XX → CRASH（均整批跳过不二分）
+        skip_kind = (
+            "auth"
+            if _M_AUTH in kinds
+            else "provider"
+            if (_M_E500 in kinds or _M_E5XX in kinds)
+            else "crash"
+            if _M_CRASH in kinds
+            else None
+        )
+        if skip_kind is not None:
             for m in members:
                 exp[m.chunk_id] = _Exp(
                     "skipped",
-                    "auth",
+                    skip_kind,
                     skipped=True,
                     translation=m.content,
                     attempts=0,
                 )
-        elif _M_E500 in kinds:
-            for m in members:
+            return
+        for m in members:
+            if _marker_of(m.content) == _M_BAD:
                 exp[m.chunk_id] = _Exp(
-                    "skipped",
-                    "provider",
-                    skipped=True,
-                    translation=m.content,
-                    attempts=0,
+                    "fault", "validate", skipped=True, translation=m.content
                 )
-        elif kinds & {_M_E5XX, _M_CRASH}:
-            # retryable/裸崩 → 二分拆批（健康子批保持 batched=True，故障叶落单翻）
-            mid = len(members) // 2
-            _eval_batch(members[:mid])
-            _eval_batch(members[mid:])
-        else:
-            for m in members:
-                if _marker_of(m.content) == _M_BAD:
-                    exp[m.chunk_id] = _Exp(
-                        "fault", "validate", skipped=True, translation=m.content
-                    )
-                else:
-                    enc = ph.encode_newlines(m.content)[0]
-                    zh = ph.decode_newlines(enc.strip())
-                    if residual_en_net(m.content, zh):
-                        exp[m.chunk_id] = _Exp(
-                            "fault",
-                            "validate",
-                            skipped=True,
-                            batched=True,
-                            translation=m.content,
-                            attempts=1,
-                        )
-                    else:
-                        exp[m.chunk_id] = _Exp(
-                            "ok",
-                            batched=True,
-                            translation=zh,
-                            attempts=1,
-                        )
+                continue
+            enc = ph.encode_newlines(m.content)[0]
+            zh = ph.decode_newlines(enc.strip())
+            if residual_en_net(m.content, zh):
+                exp[m.chunk_id] = _Exp(
+                    "fault",
+                    "validate",
+                    skipped=True,
+                    batched=True,
+                    translation=m.content,
+                    attempts=1,
+                )
+            else:
+                exp[m.chunk_id] = _Exp(
+                    "ok",
+                    batched=True,
+                    translation=zh,
+                    attempts=1,
+                )
 
     for grp in by_kind.values():
         contents = [c.content for c in grp]

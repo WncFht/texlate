@@ -243,8 +243,13 @@ class DBStateBridge:
         self.buffer.append(rec)
 
     def start(self, total_chunks: int) -> None:
-        """翻译启动时持久化总分块数。"""
-        self._store.tasks.update_fields(self._task_id, total_chunks=total_chunks)
+        """翻译启动时持久化总分块数（保留已被 env_judge 拦截的全量基数）。"""
+        total = (
+            max(total_chunks, len(self._rows))
+            if self._rows is not None
+            else total_chunks
+        )
+        self._store.tasks.update_fields(self._task_id, total_chunks=total)
 
     def finish(self) -> None:
         """满足 ``StateStore`` 协议的空收尾钩子。"""
@@ -445,7 +450,7 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
     state: DBStateBridge,
     cache: SegmentCache | NullSegmentCache,
     status_map: dict[str, str],
-    tokens_est: int,
+    tokens_est: int | None = None,
 ) -> dict[str, int] | None:
     """在单次 SQLite 事务中批量刷入暂存的分块结果与段级缓存写入项。"""
     if not state.buffer:
@@ -472,14 +477,15 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
         )
     n_done = sum(v in DB_TO_PIPE for v in status_map.values())
     n_failed = sum(v in FAILED_DB for v in status_map.values())
-    counts = {
+    counts: dict[str, int] = {
         "total": len(status_map),
         "done": n_done,
         "cached": cache.hits,
         "failed": n_failed,
-        "tokens": tokens_est,
         "progress": translate_progress(n_done, len(status_map)),
     }
+    if tokens_est is not None:
+        counts["tokens"] = tokens_est
     puts = cache.drain()
     try:
         store.flush_chunk_batch(task_id, updates, puts, counts)

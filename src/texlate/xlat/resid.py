@@ -584,6 +584,8 @@ def _unwrap_transparent_inline(
         chars = list(cur)
         found = False
         for m in _TRANSPARENT_WRAP_RX.finditer(cur):
+            if "\n\n" in m.group(1) or _PARA_BOUND_RX.search(m.group(1)) is not None:
+                continue
             ws, we = m.start(), m.end()
             if _is_escaped_bs(cur, ws):
                 continue
@@ -723,6 +725,23 @@ def _apply_jobs(
             if zh is None:
                 metrics["kept_en"] += 1
                 continue
+            if (
+                start > 0
+                and text[start - 1].isascii()
+                and text[start - 1].isalpha()
+                and zh
+                and zh[0].isascii()
+                and zh[0].isalpha()
+            ):
+                i = start - 1
+                while (
+                    i >= 0
+                    and text[i].isascii()
+                    and (text[i].isalpha() or text[i] == "@")
+                ):
+                    i -= 1
+                if i >= 0 and text[i] == "\\" and not _is_escaped_bs(text, i):
+                    zh = " " + zh
             text = text[:start] + zh + text[end:]
             metrics["replaced"] += 1
         if text != raw:

@@ -392,3 +392,109 @@ def test_tabular_rowcolor_and_multicolumn_anchor_safety() -> None:
     assert "\\leavevmode" not in out
     assert "跨列表头文本" in out
     assert 0 in spans
+
+
+def test_r1_b1_b2_b3_anchor_regressions() -> None:
+    r"""R1-B1/B2/B3 回归：State M 空格保真、尾注释不吞 ``\TLXCE{}``、``\item[label]`` 不被开锚劈开。"""
+    # R1-B1: referring to \hyperref[sec:1]{the first section}
+    tex_hr = (
+        "\\documentclass{article}\n"
+        "\\usepackage{hyperref}\n"
+        "\\begin{document}\n"
+        "This paragraph is referring to \\hyperref[sec:1]{the first section} in detail.\n"
+        "\\end{document}\n"
+    )
+    res_hr = parse_tex(tex_hr)
+    out_hr = reconstruct(res_hr, None, mark_seq0=0)
+    assert (
+        "\\TLXCE{} \\hyperref[sec:1]" in out_hr
+        or "referring to \\hyperref[sec:1]" in strip_seq_marks(out_hr)
+    )
+    assert "\\TLXCE{}" in out_hr
+    assert strip_seq_marks(out_hr) == tex_hr
+    assert seq_mark_issues(out_hr) == []
+
+    # R1-B2: \footnote{Some note % comment\n} 中 \TLXCE{} 必须落于 % 之前
+    wrapped_comment = _wrap_seq_mark(
+        "Some note % trailing comment\n", 0, "", arg_zone=False
+    )
+    o0, c0 = emit_anchor(0)
+    assert wrapped_comment.index(c0) < wrapped_comment.index("% trailing comment")
+    assert seq_mark_issues(wrapped_comment) == []
+    # 转义 \% 不是注释，\TLXCE{} 正常放于末尾
+    wrapped_esc = _wrap_seq_mark("Accuracy 99\\% achieved", 1, "", arg_zone=False)
+    assert wrapped_esc.endswith(emit_anchor(1)[1])
+    # seq_mark_issues 经 mask_tex 屏蔽注释，必须检出被 % 吞掉的 \TLXCE{}
+    assert seq_mark_issues(f"{o0}Note % {c0}\n") == ["bdc=1 emc=0"]
+
+    # R1-B3: \item[First Method] 中 [First Method] 必须严格在 \TLXCB 之前
+    tex_desc = (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "\\begin{description}\n"
+        "\\item[First Method] This is a description item long enough to segment.\n"
+        "\\item[Only Label]\n"
+        "\\end{description}\n"
+        "\\end{document}\n"
+    )
+    res_desc = parse_tex(tex_desc)
+    out_desc = reconstruct(res_desc, None, mark_seq0=0)
+    assert strip_seq_marks(out_desc) == tex_desc
+    assert seq_mark_issues(out_desc) == []
+    assert (
+        "\\item[First Method] \\leavevmode\\TLXCB{50000}This is a description"
+        in out_desc
+    )
+    assert "\\item\\TLXCB" not in out_desc
+    assert "\\item[Only Label]\n" in out_desc
+
+
+def test_r1_minor_fixes_subcaptionbox_hyperref3_and_multilingual_gate() -> None:
+    r"""R1-m2/m3/m4 回归：``subcaptionbox`` 移动参数免注、3 参 ``\hyperref`` 回退 2 参、多语种可译性门控。"""
+    # R1-m2: subcaptionbox 属移动参数，mark_moving=False 默认免注
+    tex_scb = (
+        "\\documentclass{article}\n"
+        "\\usepackage{subcaption}\n"
+        "\\begin{document}\n"
+        "\\subcaptionbox{Subfigure caption text}[0.4\\linewidth]{\\includegraphics{fig.pdf}}\n"
+        "\\end{document}\n"
+    )
+    res_scb = parse_tex(tex_scb)
+    out_scb = reconstruct(res_scb, None, mark_seq0=0)
+    assert "\\TLXCB{" not in out_scb
+
+    # R1-m3: 3 参 \hyperref{key}{text}{extra} 回退为 2 参 (key, text) 且第 3 组吐回主流
+    body_hr3 = "Intro text before \\hyperref{sec:k}{Second arg link text}{Third unrelated group} tail words here.\n"
+    res_hr3 = _scan(body_hr3, "\\usepackage{hyperref}\n")
+    assert any(
+        c.context == "hyperref" and c.content == "Second arg link text"
+        for c in res_hr3.chunks
+    )
+    assert "Third unrelated group" in chunk_text(res_hr3)
+    assert "sec:k" not in chunk_text(res_hr3)
+
+    # 宏展开组内 3 参 \hyperref 同样只保护首参
+    res_hr3_grp = _scan(
+        "Lead words \\myhr3 tail words here.\n",
+        "\\usepackage{hyperref}\n"
+        "\\newcommand{\\myhr3}{\\hyperref{sec:k}{Second group text}{Third group text}}\n",
+    )
+    joined_grp = chunk_text(res_hr3_grp)
+    assert "Second group text" in joined_grp
+    assert "Third group text" in joined_grp
+    assert "sec:k" not in joined_grp
+
+    # R1-m4: 带重音拉丁/希腊/西里尔/日韩字符均通过块可译性门控
+    body_i18n = (
+        "\\footnote{Überblick}\n"
+        "\\footnote{Москва}\n"
+        "\\footnote{テスト}\n"
+        "\\footnote{한국어}\n"
+    )
+    res_i18n = _scan(body_i18n)
+    assert [c.content for c in res_i18n.chunks] == [
+        "Überblick",
+        "Москва",
+        "テスト",
+        "한국어",
+    ]

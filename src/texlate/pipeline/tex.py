@@ -280,7 +280,11 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             )
             client = getattr(tr, "client", None)
             ag_fn = (
-                auto_glossary_fn(client, config.model or getattr(tr, "model", ""))
+                auto_glossary_fn(
+                    client,
+                    config.model or getattr(tr, "model", ""),
+                    reasoning_effort=str(getattr(tr, "reasoning_effort", "") or ""),
+                )
                 if ag_on and client is not None
                 else None
             )

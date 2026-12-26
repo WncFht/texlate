@@ -16,7 +16,7 @@ latex.api.scan_tex_tree (chunks[])
 
 ## 1. 编排入口与主流程（`xlat/pipeline/`）
 
-`xlat/pipeline/orch.py::XlatPipeline.run` 驱动树级翻译，经 `pipeline/tex.py` 供 CLI、服务端运行器（`server/runner/tex.py`）与评测共用。
+`xlat/pipeline/runner.py::XlatPipeline.run` 驱动树级翻译，经 `pipeline/tex.py` 供 CLI、服务端运行器（`server/runner/tex.py`）与评测共用。
 
 执行阶段：
 

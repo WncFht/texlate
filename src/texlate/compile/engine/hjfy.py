@@ -56,15 +56,15 @@ HJFY_ZH_LOCALIZATION: Final[str] = r"""
 % texlate: lightweight zh localization (hjfy-pdflatex, babel + cleveref safe)
 \makeatletter
 \def\tlx@zh@captions{%
-  \ifdefined\abstractname\renewcommand\abstractname{摘要}\fi
-  \ifdefined\contentsname\renewcommand\contentsname{目录}\fi
-  \ifdefined\figurename\renewcommand\figurename{图}\fi
-  \ifdefined\tablename\renewcommand\tablename{表}\fi
-  \ifdefined\refname\renewcommand\refname{参考文献}\fi
-  \ifdefined\bibname\renewcommand\bibname{参考文献}\fi
-  \ifdefined\appendixname\renewcommand\appendixname{附录}\fi
-  \ifdefined\listfigurename\renewcommand\listfigurename{插图目录}\fi
-  \ifdefined\listtablename\renewcommand\listtablename{表格目录}\fi
+  \@ifundefined{abstractname}{}{\def\abstractname{摘要}}%
+  \@ifundefined{contentsname}{}{\def\contentsname{目录}}%
+  \@ifundefined{figurename}{}{\def\figurename{图}}%
+  \@ifundefined{tablename}{}{\def\tablename{表}}%
+  \@ifundefined{refname}{}{\def\refname{参考文献}}%
+  \@ifundefined{bibname}{}{\def\bibname{参考文献}}%
+  \@ifundefined{appendixname}{}{\def\appendixname{附录}}%
+  \@ifundefined{listfigurename}{}{\def\listfigurename{插图目录}}%
+  \@ifundefined{listtablename}{}{\def\listtablename{表格目录}}%
 }%
 \def\tlx@zh@localize{%
   \tlx@zh@captions

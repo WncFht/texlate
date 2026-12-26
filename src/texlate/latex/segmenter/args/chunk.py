@@ -33,8 +33,10 @@ if TYPE_CHECKING:
     from texlate.latex.mouth import Tok
     from texlate.latex.segmenter._common import TokenSource, _ArgTok, _Vtex
 
-#: 块可译性门控：剥除占位符与 LaTeX 命令后须含至少 2 个连续 ASCII 字母或任意 CJK 字符。
-_TRANSLATABLE_TEXT_RX = re.compile(r"[A-Za-z]{2,}|[\u3400-\u9fff\uf900-\ufaff]")
+#: 块可译性门控：剥除占位符与 LaTeX 命令后须含至少 2 个连续拉丁/希腊/西里尔字母或任意中日韩字符。
+_TRANSLATABLE_TEXT_RX = re.compile(
+    r"[A-Za-z\u00c0-\u024f\u0370-\u052f]{2,}|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+)
 
 
 def _is_translatable_chunk(rendered: str) -> bool:
@@ -265,7 +267,12 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         if hit_hr is None:
             return False
         args_hr, end_hr = hit_hr
-        n_hr = len(args_hr)
+        consumed = [a for a in args_hr if a.fe > a.fs]
+        if len(consumed) == 3:  # noqa: PLR2004 -- 仅 4 参或 2 参形态合法，3 参回退 2 参并吐回第 3 组
+            self._unread_args(src, args_hr[2:])
+            consumed = consumed[:2]
+            end_hr = consumed[-1].fe
+        n_hr = len(consumed)
         roles_hr = (
             ("key",) * (n_hr - 1) + ("text",) if n_hr >= 2 else ("key",)  # noqa: PLR2004
         )
@@ -276,7 +283,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             arg_roles=roles_hr,
             policy="chunk-arg",
         )
-        self._emit_argspec_chunks(t, src, e_hr, args_hr, end_hr, b)
+        self._emit_argspec_chunks(t, src, e_hr, consumed, end_hr, b)
         return True
 
     def _handle_argspec_cs(  # noqa: C901, PLR0911 — policy 分派早退平铺，顺序即语义

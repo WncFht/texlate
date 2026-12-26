@@ -381,7 +381,15 @@ def compose_user_message(
     context: str = "",
 ) -> str:
     """组装结构化 user 消息：将可信模式指令与 ``<untrusted_source>`` 论文源文明确隔离。"""
-    msg = f"[Mode: {mode}]\n{directive}\n{UNTRUSTED_OPEN}\n{body}\n{UNTRUSTED_CLOSE}"
+    open_tag, close_tag = UNTRUSTED_OPEN, UNTRUSTED_CLOSE
+    if close_tag in body or open_tag in body:
+        nonce = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+        tag = f"untrusted_source_{nonce}"
+        while f"</{tag}>" in body or f"<{tag}>" in body:
+            nonce = hashlib.sha256((nonce + body).encode("utf-8")).hexdigest()[:8]
+            tag = f"untrusted_source_{nonce}"
+        open_tag, close_tag = f"<{tag}>", f"</{tag}>"
+    msg = f"[Mode: {mode}]\n{directive}\n{open_tag}\n{body}\n{close_tag}"
     extra = context.strip()
     if extra:
         msg = f"{msg}\n\n{extra}"

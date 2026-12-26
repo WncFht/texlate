@@ -317,7 +317,7 @@ def anthropic_body(
         "messages": conv,
         "max_tokens": max_tokens,
     }
-    if system:
+    if system.strip():
         body["system"] = [
             {
                 "type": "text",
@@ -380,7 +380,7 @@ def _anthropic_usage(u: object, field: str) -> Usage | None:
         return None
     if field == "input_tokens":
         return Usage(
-            prompt_tokens=n,
+            prompt_tokens=n + cached + cache_write,
             cached_tokens=cached,
             cache_write_tokens=cache_write,
             raw=u,
@@ -412,11 +412,14 @@ def parse_anthropic(
     if not isinstance(u, dict):
         msg = "usage field is not an object"
         raise MalformedResponseError(msg)
+    raw_input = _usage_int(u.get("input_tokens"))
+    cached = _usage_int(u.get("cache_read_input_tokens"))
+    cache_write = _usage_int(u.get("cache_creation_input_tokens"))
     usage = Usage(
-        prompt_tokens=_usage_int(u.get("input_tokens")),
+        prompt_tokens=raw_input + cached + cache_write,
         completion_tokens=_usage_int(u.get("output_tokens")),
-        cached_tokens=_usage_int(u.get("cache_read_input_tokens")),
-        cache_write_tokens=_usage_int(u.get("cache_creation_input_tokens")),
+        cached_tokens=cached,
+        cache_write_tokens=cache_write,
         raw=u,
     )
     _raise_for_finish(

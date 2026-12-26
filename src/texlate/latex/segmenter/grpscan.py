@@ -468,9 +468,9 @@ class _GrpScan:
                             break
                         ends.append(eb)
                         cur = eb
-                    if len(ends) >= 2:  # noqa: PLR2004 — 2/3/4 参形保留末参为可译正文
-                        j = ends[-2]
-                    elif ends:
+                    if len(ends) == 4:  # noqa: PLR2004 — 4 参形 {URL}{cat}{name}{text}，前 3 参保护
+                        j = ends[2]
+                    elif ends:  # 1/2/3 参形（3 参回退 2 参）仅保护首参，其余留 surface
                         j = ends[0]
                     else:
                         j = i + 1

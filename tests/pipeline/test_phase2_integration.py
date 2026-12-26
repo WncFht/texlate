@@ -139,6 +139,103 @@ class TestStoreUpgradeAndSingleSourceUsage:
         assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 2  # noqa: PLR2004
         store2.close()
 
+    def test_preexisting_db_missing_is_mock_and_all_five_usage_cols_upgrades_cleanly(
+        self, tmp_path: Path
+    ) -> None:
+        """R2-B1 回归：老库既缺 ``tasks.is_mock`` 又缺 5 个 ``task_usage`` 新列时无损升级并回填 ``is_mock``。"""
+        db_path = tmp_path / "very_old.db"
+        raw = sqlite3.connect(str(db_path))
+        raw.executescript(
+            """
+            CREATE TABLE tasks (
+              id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done',
+              stage TEXT, progress INTEGER NOT NULL DEFAULT 100, message TEXT NOT NULL DEFAULT '',
+              title TEXT NOT NULL DEFAULT '', arxiv_id TEXT, source_name TEXT NOT NULL DEFAULT '',
+              main_tex TEXT NOT NULL DEFAULT '', target_lang TEXT NOT NULL, model TEXT NOT NULL,
+              config_json TEXT NOT NULL DEFAULT '{}', options_json TEXT NOT NULL DEFAULT '{}',
+              auth_source TEXT NOT NULL DEFAULT 'none', tenant TEXT NOT NULL DEFAULT 'local',
+              cache_key TEXT, idempotency_key TEXT,
+              total_chunks INTEGER NOT NULL DEFAULT 0, done_chunks INTEGER NOT NULL DEFAULT 0,
+              cached_chunks INTEGER NOT NULL DEFAULT 0, failed_chunks INTEGER NOT NULL DEFAULT 0,
+              tokens INTEGER NOT NULL DEFAULT 0, error_json TEXT, worker_id TEXT,
+              published_rev INTEGER NOT NULL DEFAULT 0, published_engine TEXT,
+              created_at REAL NOT NULL, updated_at REAL NOT NULL,
+              started_at REAL, finished_at REAL
+            );
+            CREATE TABLE task_usage (
+              task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+              model TEXT NOT NULL DEFAULT '',
+              calls INTEGER NOT NULL DEFAULT 0,
+              prompt_tokens INTEGER NOT NULL DEFAULT 0,
+              completion_tokens INTEGER NOT NULL DEFAULT 0,
+              latency_s REAL NOT NULL DEFAULT 0,
+              updated_at REAL NOT NULL
+            );
+            INSERT INTO tasks
+              (id, kind, status, target_lang, model, options_json, cache_key, created_at, updated_at)
+              VALUES
+              ('t_0000000000000010', 'arxiv', 'done', 'zh-CN', 'm1', '{"mock_run": true}', 'ck_mock', 1.0, 1.0),
+              ('t_0000000000000011', 'arxiv', 'done', 'zh-CN', 'm1', '{"mock_run": false}', 'ck_real', 1.0, 1.0),
+              ('t_0000000000000012', 'arxiv', 'done', 'zh-CN', 'm1', 'not-valid-json', 'ck_bad', 1.0, 1.0);
+            """
+        )
+        raw.close()
+
+        store = Store(db_path)
+        store.open()
+        try:
+            task_cols = {r[1] for r in store.conn.execute("PRAGMA table_info(tasks)")}
+            assert "is_mock" in task_cols
+            usage_cols = {
+                r[1] for r in store.conn.execute("PRAGMA table_info(task_usage)")
+            }
+            assert {
+                "cached_tokens",
+                "cache_write_tokens",
+                "reasoning_tokens",
+                "truncated_calls",
+                "by_stage_json",
+            } <= usage_cols
+
+            # 回填验证：mock_run: true → is_mock=1；其余（含损坏 JSON）→ 0
+            r_mock = store.get("t_0000000000000010")
+            r_real = store.get("t_0000000000000011")
+            r_bad = store.get("t_0000000000000012")
+            assert r_mock is not None
+            assert r_mock["is_mock"] == 1
+            assert r_real is not None
+            assert r_real["is_mock"] == 0
+            assert r_bad is not None
+            assert r_bad["is_mock"] == 0
+
+            # find_reusable / create_task / record_usage 全通
+            assert store.tasks.find_reusable("ck_mock") is None
+            reused = store.tasks.find_reusable("ck_real")
+            assert reused is not None
+            assert reused["id"] == "t_0000000000000011"
+
+            new_tid = new_task_id()
+            store.create_task(
+                task_id=new_tid,
+                kind="upload_tex",
+                target_lang="zh-CN",
+                model="deepseek-chat",
+            )
+            store.usage.record_usage(
+                new_tid,
+                model="deepseek-chat",
+                calls=1,
+                prompt_tokens=100,
+                completion_tokens=40,
+                cached_tokens=50,
+                latency_s=0.3,
+            )
+            u = store.usage.usage_for(new_tid)
+            assert u is not None
+            assert u["cached_tokens"] == 50  # noqa: PLR2004
+        finally:
+            store.close()
+
     def test_record_usage_merges_stages_and_syncs_tasks_tokens_atomically(
         self, tmp_path: Path
     ) -> None:
@@ -527,6 +624,128 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
 
         asyncio.run(_run())
 
+    def test_llm_fixer_fails_fast_on_dead_or_same_loop(self, tmp_path: Path) -> None:
+        """R2-m5 回归：绑定 loop 未运行或在 loop 线程内同步调用时立即抛 ``RuntimeError``（不死锁 70s）。"""
+
+        class _DummyTr:
+            model = "m"
+
+            async def translate(self, **_kw: object) -> str:
+                return "{}"
+
+        # 1) 未运行的 loop
+        stopped_loop = asyncio.new_event_loop()
+        stopped_loop.close()
+        fixer_dead = LlmFixer(translator=_DummyTr(), loop=stopped_loop)  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="not running"):
+            fixer_dead._run_ask("sys", "usr")  # noqa: SLF001
+
+        # 2) 在已绑定 loop 线程内同步调用
+        async def _same_thread() -> None:
+            loop = asyncio.get_running_loop()
+            fixer_same = LlmFixer(translator=_DummyTr(), loop=loop)  # type: ignore[arg-type]
+            with pytest.raises(RuntimeError, match=r"same|thread|bound"):
+                fixer_same._run_ask("sys", "usr")  # noqa: SLF001
+
+        asyncio.run(_same_thread())
+        _ = tmp_path
+
+    def test_cached_and_resumed_real_run_never_corrupts_tasks_tokens(
+        self, tmp_path: Path
+    ) -> None:
+        """R2-M2 回归：100% 缓存命中或续跑实测任务绝不用 ``char // 4`` 估算覆写 ``tasks.tokens``。"""
+        store = Store(tmp_path / "tok.db")
+        store.open()
+        try:
+            bus = EventBus(store)
+            tid = new_task_id()
+            row = store.create_task(
+                task_id=tid,
+                kind="upload_tex",
+                target_lang="zh-CN",
+                model="deepseek-chat",
+            )
+            cid = chunk_db_id("main.tex", 0, 80)
+            src_text = (
+                "A real English paragraph that hits the translation cache cleanly."
+            )
+            store.chunks.insert_chunks(
+                tid,
+                [
+                    {
+                        "seq": 0,
+                        "chunk_id": cid,
+                        "src_file": "main.tex",
+                        "byte_start": 0,
+                        "byte_end": 80,
+                        "kind": "para",
+                        "src_text": src_text,
+                    }
+                ],
+            )
+            # 模拟续跑任务：先前真实 LLM 调用已记账 777 tokens
+            store.usage.record_usage(
+                tid,
+                model="deepseek-chat",
+                calls=1,
+                prompt_tokens=600,
+                completion_tokens=177,
+                latency_s=0.4,
+            )
+            row = store.get(tid) or row
+            assert row["tokens"] == 777  # noqa: PLR2004
+
+            # 预填段级缓存，使本次跑 100% 缓存命中（0 LLM 调用）
+            tdir = tmp_path / "tasks" / tid
+            (tdir / "base").mkdir(parents=True)
+            secrets = Secrets(api_key="sk-test", model="deepseek-chat")
+            seg_cache = make_segment_cache(
+                store,
+                base_dir=tdir / "base",
+                model="deepseek-chat",
+                target_lang="zh-CN",
+                secrets=secrets,
+                cfg={},
+                options={},
+                reasoning_effort="",
+            )
+            from texlate.xlat.pipeline import ChunkIn, XlatPipeline  # noqa: PLC0415
+
+            class _NeverCalledTr:
+                model = "deepseek-chat"
+
+                async def translate(self, **_kw: object) -> str:
+                    msg = "should not call LLM on 100% cache hit"
+                    raise AssertionError(msg)
+
+            key = XlatPipeline(_NeverCalledTr()).seg_key(  # type: ignore[arg-type]
+                ChunkIn(cid, src_text, "para")
+            )
+            seg_cache[key] = "一段完整命中段级缓存的中文译文段落。"
+            store.cache.flush_puts(seg_cache.drain())
+
+            runner = TaskRunner(
+                store, bus, tmp_path, translator_factory=lambda _c: _NeverCalledTr()
+            )  # type: ignore[arg-type]
+            asyncio.run(
+                run_translate_stage(
+                    runner,
+                    tid,
+                    row,
+                    secrets,
+                    tdir,
+                    {},
+                    None,
+                    __import__("threading").Event(),
+                )
+            )
+            after = store.get(tid)
+            assert after is not None
+            # 真实用量 777 必须纹丝不动，绝不被 char // 4 估算值覆写
+            assert after["tokens"] == 777  # noqa: PLR2004
+        finally:
+            store.close()
+
     def test_fallback_translator_forwards_prompt_cache_key_to_arms(self) -> None:
         seen_keys: list[tuple[str, str | None]] = []
 
@@ -620,6 +839,50 @@ class TestAnchorsAndCliUsageReport:
             zipped = zf.read("main.tex").decode("utf-8")
         assert "\\TLXCB{" in zipped
         assert "\\DeclareRobustCommand{\\TLXCE}" in zipped
+
+    def test_resplice_keeps_anchor_preamble_and_invalidates_main_spans(
+        self, tmp_path: Path
+    ) -> None:
+        """R1-M3/M4 回归：主文件剥锚后仍注入导言区供子文件使用，且 ``prepare_build`` 后失效主文件旧区间。"""
+        from texlate.pipeline.logfix import (  # noqa: PLC0415
+            LogAttr,
+            TreeRun,
+            resplice_files,
+        )
+        from texlate.xlat.pipeline import MockTranslator, XlatPipeline  # noqa: PLC0415
+
+        main_src = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "First paragraph in main file long enough to segment.\n\n"
+            "Second paragraph in main file long enough to segment.\n"
+            "\\end{document}\n"
+        )
+        main_p = tmp_path / "main.tex"
+        main_p.write_text(main_src, encoding="utf-8")
+        res = parse_tex(main_src)
+        # 故意在块 0 塞入孤立 \TLXCE{} 触发 main.tex 剥锚降级
+        trun = TreeRun(
+            scans=[(main_p, res)],
+            trans={0: {0: "译文一 \\TLXCE{} 坏锚。", 1: "第二段正常中文译文。"}},
+            chunk_ins={},
+            pipe=XlatPipeline(MockTranslator()),
+            engine_name="hjfy-pdflatex",
+        )
+        resplice_files(trun, tmp_path, "main.tex", {0}, seq_marks=True)
+        disk = main_p.read_text(encoding="utf-8")
+        # R1-M3: 即使 main.tex 剥锚，prepare_build 仍须收到 seq_marks=True 并注入导言区
+        assert "\\DeclareRobustCommand{\\TLXCB}" in disk
+        # R1-M4: main.tex 的旧拼接区间必须已被失效，LogAttr 重新对齐后准确归因到块 1
+        assert 0 not in trun.spans
+        attr = LogAttr(trun, tmp_path)
+        attr.file_state(0)
+        line_c1 = next(
+            i + 1
+            for i, ln in enumerate(disk.splitlines())
+            if "第二段正常中文译文" in ln
+        )
+        assert attr.attribute(0, line_c1) == 1
 
     def test_run_tex_pipeline_attaches_usage_report_for_gateway_translator(
         self, tmp_path: Path

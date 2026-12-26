@@ -1,7 +1,7 @@
 r"""L2 编译错误归因、分块反馈重译与修复循环辅助（``pipeline/logfix.py``）。
 
 直接消费 ``latex.reconstruct.reconstruct_with_spans``、``core.texlog.ParsedLog`` 与
-``compile.taxonomy.logfix_bucket_rx``，支持按引擎锚点风格重拼接，并导出
+``compile.taxonomy.logfix_bucket_rx``，支持引擎无关安全锚点重拼接，并导出
 ``pipeline.llmfix`` 中的 ``LlmFixer``、``Patch`` 与 ``make_llm_hook``。
 """
 
@@ -418,7 +418,6 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     rewritten: list[str] = []
     diff_map: dict[str, list[str]] = {}
     touched_main = False
-    main_stripped = False
     for fidx in sorted(fidxs):
         f, res = run.scans[fidx]
         seq0 = sum(len(run.scans[j][1].chunks) for j in range(fidx))
@@ -434,8 +433,6 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
             )
             zh = strip_seq_marks(zh)
             spans = {}
-            if f == main_path:
-                main_stripped = True
         f.write_text(zh, encoding="utf-8", newline="")
         run.spans[fidx] = spans
         rel = f.relative_to(work).as_posix()
@@ -445,9 +442,11 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
         touched_main = touched_main or f == main_path
     if touched_main:
         with suppress(InjectRejectError):
-            prepare_build(
-                work, main_rel, eng_name, seq_marks=marks_on and not main_stripped
-            )
+            prepare_build(work, main_rel, eng_name, seq_marks=marks_on)
+        # prepare_build 会向主文件（或前导子件）注入导言区，使拼接期字节区间失效
+        for fidx in fidxs:
+            if run.scans[fidx][0] == main_path:
+                run.spans.pop(fidx, None)
     return rewritten, diff_map
 
 

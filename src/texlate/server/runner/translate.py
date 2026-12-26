@@ -103,7 +103,6 @@ def sync_logfix_chunks(  # noqa: PLR0913, PLR0917 -- 显式同步参数
         "done": n_done,
         "cached": int(fresh.get("cached_chunks") or 0),
         "failed": n_failed,
-        "tokens": int(fresh.get("tokens") or 0),
         "progress": int(fresh.get("progress") or PROGRESS["compiling"][0]),
     }
     runner.store.flush_chunk_batch(task_id, updates, [], counters)
@@ -171,7 +170,6 @@ async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定
         ),
         "cached": int(fresh.get("cached_chunks") or 0),
         "failed": sum(v in ("fallback_orig", "failed") for v in status_by_cid.values()),
-        "tokens": int(fresh.get("tokens") or 0),
         "progress": int(fresh.get("progress") or PROGRESS["translating"][0]),
     }
     runner.store.flush_chunk_batch(task_id, updates, [], counters)
@@ -273,8 +271,15 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         options=opts,
         reasoning_effort=effort,
     )
+    is_mock = isinstance(translator, MockTranslator)
     sse_items: list[dict[str, Any]] = []
     tokens_est = int(row.get("tokens") or 0)
+    prior_usage = runner.store.usage.usage_for(task_id)
+    prior_real_tokens = (
+        int(prior_usage["prompt_tokens"]) + int(prior_usage["completion_tokens"])
+        if prior_usage is not None
+        else 0
+    )
     last_flush = time.monotonic()
 
     def on_result(r: ChunkResult) -> None:
@@ -287,7 +292,8 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         if code is not None:
             item["error_code"] = code
         sse_items.append(item)
-        tokens_est += (len(r.source) + len(r.translation)) // 4
+        if is_mock:
+            tokens_est += (len(r.source) + len(r.translation)) // 4
 
     concurrency = max(
         1,
@@ -312,8 +318,18 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
 
     def _flush_now() -> None:
+        live_real = int(usage.get("prompt_tokens", 0) or 0) + int(
+            usage.get("completion_tokens", 0) or 0
+        )
+        live_tokens: int | None
+        if is_mock:
+            live_tokens = tokens_est
+        elif live_real > 0:
+            live_tokens = prior_real_tokens + live_real
+        else:
+            live_tokens = None
         counts = flush_chunk_updates(
-            runner.store, task_id, state, seg_cache, status_map, tokens_est
+            runner.store, task_id, state, seg_cache, status_map, live_tokens
         )
         if counts is not None or sse_items:
             c = counts or {

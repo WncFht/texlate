@@ -30,10 +30,10 @@ if TYPE_CHECKING:
 
 
 def test_emit_anchor_engine_agnostic() -> None:
-    """锚点发射引擎无关，统一产出 ``\\TLXCB{mcid}`` 与 ``\\TLXCE``。"""
+    """锚点发射引擎无关，统一产出 ``\\TLXCB{mcid}`` 与 ``\\TLXCE{}``。"""
     o_tok, c_tok = emit_anchor(7)
     assert o_tok == f"\\TLXCB{{{SEQ_MARK_BASE + 7}}}"
-    assert c_tok == "\\TLXCE"
+    assert c_tok == "\\TLXCE{}"
 
 
 def test_tlxc_regexes_lint_and_strip() -> None:
@@ -57,8 +57,8 @@ def test_tlxc_regexes_lint_and_strip() -> None:
 
 
 def test_pending_arg_strips_tlxce_tail_for_href() -> None:
-    """高危防回归：``\\href{url}\\TLXCE`` 后紧接 ``{text}`` 必须挪进 arg2。"""
-    prev_out = r"\href{https://example.com}\TLXCE"
+    """高危防回归：``\\href{url}\\TLXCE{}`` 后紧接 ``{text}`` 必须挪进 arg2。"""
+    prev_out = r"\href{https://example.com}\TLXCE{}"
     pend = _pending_arg(prev_out)
     assert pend is not None
     assert pend[0] == "text"
@@ -84,8 +84,8 @@ def test_reconstruct_tlxc_end_to_end() -> None:
     res = parse_tex(src)
     trans = {0: "第一段关于量子力学。", 1: "第二段关于相对论。"}
     out = reconstruct(res, trans, mark_seq0=0)
-    assert "\\leavevmode\\TLXCB{50000}第一段关于量子力学。\\TLXCE" in out
-    assert "\\leavevmode\\TLXCB{50001}第二段关于相对论。\\TLXCE" in out
+    assert "\\leavevmode\\TLXCB{50000}第一段关于量子力学。\\TLXCE{}" in out
+    assert "\\leavevmode\\TLXCB{50001}第二段关于相对论。\\TLXCE{}" in out
     assert "\\special{pdf:code" not in out
     assert "\\pdfliteral" not in out
     assert seq_mark_issues(out) == []

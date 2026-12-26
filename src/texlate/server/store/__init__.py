@@ -96,8 +96,19 @@ class Store:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(DDL)
         if int(conn.execute("PRAGMA user_version").fetchone()[0]) < 2:  # noqa: PLR2004 -- schema 版本 2
+            task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+            if "is_mock" not in task_cols:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN is_mock INTEGER NOT NULL DEFAULT 0"
+                )
+                conn.execute(
+                    "UPDATE tasks SET is_mock = 1"
+                    " WHERE json_valid(options_json)"
+                    " AND json_extract(options_json, '$.mock_run') = 1"
+                )
             cols = {r[1] for r in conn.execute("PRAGMA table_info(task_usage)")}
             for col, col_def in (
+                ("cached_tokens", "INTEGER NOT NULL DEFAULT 0"),
                 ("cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
                 ("reasoning_tokens", "INTEGER NOT NULL DEFAULT 0"),
                 ("truncated_calls", "INTEGER NOT NULL DEFAULT 0"),
@@ -140,16 +151,18 @@ class Store:
                 self.chunks.update_chunk(task_id, chunk_id, fields)
             self.cache.cache_put_batch(cache_puts)
             self.cache._flush_cache_hits()  # noqa: SLF001 -- 同包事务内合批刷盘
+            task_fields: dict[str, Any] = {
+                "total_chunks": counters.get("total", 0),
+                "done_chunks": counters.get("done", 0),
+                "cached_chunks": counters.get("cached", 0),
+                "failed_chunks": counters.get("failed", 0),
+                "progress": counters.get("progress", 0),
+            }
+            if "tokens" in counters:
+                task_fields["tokens"] = counters["tokens"]
             self.tasks._set_fields(  # noqa: SLF001 -- 同包事务内合批更新
                 task_id,
-                {
-                    "total_chunks": counters.get("total", 0),
-                    "done_chunks": counters.get("done", 0),
-                    "cached_chunks": counters.get("cached", 0),
-                    "failed_chunks": counters.get("failed", 0),
-                    "tokens": counters.get("tokens", 0),
-                    "progress": counters.get("progress", 0),
-                },
+                task_fields,
             )
             conn.commit()
         except Exception:

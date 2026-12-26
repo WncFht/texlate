@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 from conftest import DOC, scan_doc
 
+from texlate.compile.layout import ANCHOR_PREAMBLE as _ANCHOR_PREAMBLE
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
     reconstruct,
@@ -530,7 +531,9 @@ def test_resplice_imbalance_self_heal(
     with caplog.at_level(logging.WARNING):
         _resplice(run, work, "main.tex", {0}, seq_marks=True)
     zh = (work / "main.tex").read_text(encoding="utf-8")
-    assert "TLXC" not in zh
+    assert SEQ_MARK_RX.findall(zh) == []
+    assert "\\TLXCB{" not in zh
+    assert "\\TLXCE{}" not in zh
     assert "imbalanced" in caplog.text
 
 
@@ -558,23 +561,6 @@ def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- xelatex 实证
 
 _XELATEX = shutil.which("xelatex")
-_ANCHOR_PREAMBLE = (
-    "\\makeatletter\n"
-    "\\newcount\\@tlx@depth\\global\\@tlx@depth=0\\relax\n"
-    "\\DeclareRobustCommand{\\TLXCB}[1]{%\n"
-    "  \\ifmmode\\else\\ifhmode\n"
-    "    \\global\\advance\\@tlx@depth by 1\\relax\n"
-    "    \\ifdefined\\pdfliteral\\pdfliteral page {/TLXC <</MCID #1>> BDC}%\n"
-    "    \\else\\special{pdf:code /TLXC <</MCID #1>> BDC}\\fi\n"
-    "  \\fi\\fi}\n"
-    "\\DeclareRobustCommand{\\TLXCE}{%\n"
-    "  \\ifnum\\@tlx@depth>0\\relax\n"
-    "    \\global\\advance\\@tlx@depth by -1\\relax\n"
-    "    \\ifdefined\\pdfliteral\\pdfliteral page {EMC}%\n"
-    "    \\else\\special{pdf:code EMC}\\fi\n"
-    "  \\fi}\n"
-    "\\makeatother\n"
-)
 
 
 @pytest.mark.integration

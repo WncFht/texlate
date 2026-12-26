@@ -32,6 +32,7 @@ from texlate.xlat.client import (
     ContentFilterError,
     EmptyContentError,
     LengthTruncatedError,
+    MalformedResponseError,
     usage_stage,
 )
 from texlate.xlat.pipeline.ledger import (
@@ -374,7 +375,7 @@ class XlatPipeline:
         merged.update(right_res)
         return merged
 
-    async def _batch_exec(  # noqa: C901 -- 批执行 + 截断/解析失败二分分发
+    async def _batch_exec(  # noqa: PLR0911 -- 批执行 + 截断/解析失败二分分发
         self, send: list[tuple[int, ChunkIn]], batch_id: str
     ) -> dict[int, ChunkResult]:
         """实发子集的批量往返：无 ``render_value_context``，截断或解析失败优先二分。"""
@@ -420,7 +421,12 @@ class XlatPipeline:
                     max_tokens=self.cfg.max_tokens,
                     prompt_cache_key=prefix.cache_key,
                 )
-        except (LengthTruncatedError, EmptyContentError, ContentFilterError) as e:
+        except (
+            LengthTruncatedError,
+            EmptyContentError,
+            ContentFilterError,
+            MalformedResponseError,
+        ) as e:
             log.debug(
                 "batch %s (%d items) hit %s → bisect",
                 batch_id,
@@ -429,16 +435,16 @@ class XlatPipeline:
             )
             should_bisect = True
         except ChatError as e:
-            if not e.retryable:
-                return {
-                    i: self._skip(c, str(e), batch_id, kind=_kind_of(e))
-                    for i, c in send
-                }
-            log.debug("batch %s call failed (%s) → bisect", batch_id, e)
-            should_bisect = True
-        except Exception as e:  # noqa: BLE001 -- 批量调用异常降级二分，绝不丢成员
-            log.debug("batch %s crashed (%s) → bisect", batch_id, e)
-            should_bisect = True
+            # 429/5xx/传输错误或非重试错误（Auth/Billing/400）：不二分放大负载，整批回退原文
+            return {
+                i: self._skip(c, str(e), batch_id, kind=_kind_of(e)) for i, c in send
+            }
+        except Exception as e:  # noqa: BLE001 -- 非协议级崩溃亦不盲目二分，整批安全回退
+            log.debug("batch %s crashed (%s) → skip", batch_id, e)
+            return {
+                i: self._skip(c, f"batch crash: {e}", batch_id, kind=_kind_of(e))
+                for i, c in send
+            }
 
         if should_bisect:
             return await self._bisect_batch(send, batch_id)

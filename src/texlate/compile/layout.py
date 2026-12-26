@@ -61,28 +61,38 @@ __all__ = [
 ANCHOR_PREAMBLE: Final[str] = r"""
 % texlate: safe /TLXC marked-content anchors
 \makeatletter
-\newcount\@tlx@depth
-\DeclareRobustCommand{\TLXCB}[1]{%
-  \ifmmode\else\ifhmode
-    \global\advance\@tlx@depth\@ne
-    \ifdefined\pdfliteral
-      \pdfliteral page {/TLXC <</MCID #1>> BDC}%
-    \else
-      \special{pdf:code /TLXC <</MCID #1>> BDC}%
-    \fi
-  \fi\fi}
-\DeclareRobustCommand{\TLXCE}{%
-  \ifnum\@tlx@depth>\z@
-    \global\advance\@tlx@depth\m@ne
+\def\@tlx@stk{}%
+\def\@tlx@push#1{\xdef\@tlx@stk{#1\@tlx@stk}}%
+\def\@tlx@pop#1#2\@nil{%
+  \gdef\@tlx@stk{#2}%
+  \ifnum#1=\@ne
     \ifdefined\pdfliteral
       \pdfliteral page {EMC}%
     \else
       \special{pdf:code EMC}%
     \fi
+  \fi
+}%
+\DeclareRobustCommand{\TLXCB}[1]{%
+  \ifmmode
+    \@tlx@push{0}%
+  \else\ifhmode
+    \@tlx@push{1}%
+    \ifdefined\pdfliteral
+      \pdfliteral page {/TLXC <</MCID #1>> BDC}%
+    \else
+      \special{pdf:code /TLXC <</MCID #1>> BDC}%
+    \fi
+  \else
+    \@tlx@push{0}%
+  \fi\fi}
+\DeclareRobustCommand{\TLXCE}[1]{%
+  \ifx\@tlx@stk\@empty\else
+    \expandafter\@tlx@pop\@tlx@stk\@nil
   \fi}
 \AtBeginDocument{%
   \@ifundefined{pdfstringdefDisableCommands}{}{%
-    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@empty}}%
+    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble}}%
 }
 \makeatother
 """
@@ -157,18 +167,32 @@ def _is_xetex_family(engine_family: str) -> bool:
     return engine_family in {"xelatex", "xetex"}
 
 
-def _inject_block_on_text(text: str, block: str, sentinel: str) -> str:
+def _splice_after_docclass(text: str, block: str, sentinel: str) -> str | None:
+    hits = find_docclass_ends(text)
+    if not hits:
+        return None
+    payload = _sentinel_wrap(block, sentinel, what=sentinel) if len(hits) > 1 else block
+    return _splice_after_seams(text, hits, payload)
+
+
+def _inject_block_on_text(
+    text: str, block: str, sentinel: str, *, prefer_docclass: bool = False
+) -> str:
     r"""在 ``\begin{document}`` 前（或 ``\documentclass`` 缝后）幂等注入块。"""
     if sentinel in text or block.strip() in text:
         return text
     vis = visible_tex(text)
-    if next(iter_depth0(BEGIN_DOC_RX, vis), None) is not None:
+    has_bd = next(iter_depth0(BEGIN_DOC_RX, vis), None) is not None
+    if prefer_docclass:
+        spliced = _splice_after_docclass(text, block, sentinel)
+        if spliced is not None:
+            return spliced
+        return (
+            _splice_before_document(text, block, sentinel=sentinel) if has_bd else text
+        )
+    if has_bd:
         return _splice_before_document(text, block, sentinel=sentinel)
-    hits = find_docclass_ends(text)
-    if not hits:
-        return text
-    payload = _sentinel_wrap(block, sentinel, what=sentinel) if len(hits) > 1 else block
-    return _splice_after_seams(text, hits, payload)
+    return _splice_after_docclass(text, block, sentinel) or text
 
 
 def _first_hop_preamble(root: Path, main_path: Path, main_text: str) -> Path | None:
@@ -204,16 +228,19 @@ def _first_hop_preamble(root: Path, main_path: Path, main_text: str) -> Path | N
     return None
 
 
-def _resolve_preamble_target(
+def _resolve_preamble_target(  # noqa: PLR0913 -- 导言区注入定位参数
     root: Path,
     main_path: Path,
     text: str,
     block: str,
     *,
     sentinel: str,
+    prefer_docclass: bool = False,
 ) -> tuple[str, Path | None, str]:
     r"""定位导言区注入目标（主文件优先，无缝时查一跳 ``\input`` 前导子件）。"""
-    new_text = _inject_block_on_text(text, block, sentinel)
+    new_text = _inject_block_on_text(
+        text, block, sentinel, prefer_docclass=prefer_docclass
+    )
     if new_text != text:
         return "ready", main_path, new_text
     hop = _first_hop_preamble(root, main_path, text)
@@ -222,7 +249,9 @@ def _resolve_preamble_target(
     sub = read_tex_safe(hop)
     if sub is None:
         return "no-seam", None, text
-    new_sub = _inject_block_on_text(sub, block, sentinel)
+    new_sub = _inject_block_on_text(
+        sub, block, sentinel, prefer_docclass=prefer_docclass
+    )
     if new_sub == sub:
         return "already", None, text
     return "ready", hop, new_sub
@@ -242,6 +271,7 @@ def inject_anchor_preamble(root: Path, main_rel: str) -> dict[str, object]:
         text,
         ANCHOR_PREAMBLE,
         sentinel=_ANCHOR_SENTINEL,
+        prefer_docclass=True,
     )
     if status != "ready" or target is None:
         return {"status": status}

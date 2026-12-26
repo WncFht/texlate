@@ -42,21 +42,20 @@ SEQ_MARK_BASE = 50000
 
 
 def emit_anchor(seq: int) -> tuple[str, str]:
-    r"""产出引擎无关的成对 ``(\TLXCB{mcid}, \TLXCE)`` 锚点宏。
+    r"""产出引擎无关的成对 ``(\TLXCB{mcid}, \TLXCE{})`` 锚点宏。
 
-    pdfTeX（``\pdfliteral page``）与 XeTeX（``\special{pdf:code ...}``）的底层
-    分发由导言区注入的宏定义在 TeX 编译期自动完成，跨引擎回退无需重拼。
+    ``\TLXCE{}`` 带空参 ``{}`` 以将 TeX 词法状态复位为 State M，确保紧随其后的空格
+    不被控制字吞食；pdfTeX（``\pdfliteral page``）与 XeTeX（``\special{pdf:code ...}``）
+    的底层分发由导言区注入的宏定义在 TeX 编译期自动完成，跨引擎回退无需重拼。
     """
     mcid = SEQ_MARK_BASE + seq
-    return (f"\\TLXCB{{{mcid}}}", "\\TLXCE")
+    return (f"\\TLXCB{{{mcid}}}", "\\TLXCE{}")
 
 
-#: 锚点完整性检查与剥离正则（含前置 ``\leavevmode``，跳过导言区宏定义与禁用声明，剥离后逐字节还原原文）。
+#: 锚点完整性检查与剥离正则（含前置 ``\leavevmode``，不匹配导言区宏定义，剥离后逐字节还原原文）。
 SEQ_MARK_OPEN_RX = re.compile(r"(?:\\leavevmode)?\\TLXCB\{(\d+)\}")
-_SEQ_MARK_EMC_RX = re.compile(r"(?<!\\DeclareRobustCommand\{)(?<!\\let)\\TLXCE")
-SEQ_MARK_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|(?<!\\DeclareRobustCommand\{)(?<!\\let)\\TLXCE)"
-)
+_SEQ_MARK_EMC_RX = re.compile(r"\\TLXCE\{\}")
+SEQ_MARK_RX = re.compile(r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\})")
 
 #: soul/ulem 族逐 token 重扫参数——whatsit 进参会触发 "Reconstruction failed" 编译错。
 _MARK_SOUL_CS = frozenset(
@@ -188,6 +187,7 @@ _MARK_MOVING_CTX = frozenset(
         "subsect",
         "caption",
         "subcaption",
+        "subcaptionbox",
         "captionof",
         "tablecaption",
         "addcontentsline",
@@ -431,8 +431,10 @@ def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
 #: 参区尾端控制序列扫描（控制字与单字符控制符同收）。
 _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")
 
-#: 参区尾端已发锚点剥除，确保前块 ``\TLXCE`` 不遮蔽其前悬宏。
-_MARK_SPECIAL_TAIL_RX = re.compile(r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE|\s)*$")
+#: 参区尾端已发锚点剥除，确保前块 ``\TLXCE{}`` 不遮蔽其前悬宏。
+_MARK_SPECIAL_TAIL_RX = re.compile(
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\s)*$"
+)
 
 
 def _first_missing_arg(spec: tuple[str, ...], toks: list[str]) -> str | None:
@@ -449,6 +451,62 @@ def _first_missing_arg(spec: tuple[str, ...], toks: list[str]) -> str | None:
             continue
         return kind
     return None
+
+
+def _first_next_slot(spec: tuple[str, ...], toks: list[str]) -> str | None:
+    """按参数型签逐位匹配已消费括号序列，返回下一个可接受槽型（含 ``opt``）。"""
+    i = 0
+    for kind in spec:
+        tok = toks[i] if i < len(toks) else None
+        if kind == "opt":
+            if tok == "[":
+                i += 1
+                continue
+            if i == len(toks):
+                return "opt"
+            continue
+        if tok == "{":
+            i += 1
+            continue
+        return kind
+    return None
+
+
+def _pending_opt_arg(text: str) -> bool:
+    r"""判定尾端宏的下一个未填槽位是否为可选参数 ``opt``（如 ``\item`` 后的 ``[label]``）。"""
+    win = text[-4096:]
+    seg = _MARK_SPECIAL_TAIL_RX.sub("", win)
+    stripped = seg.rstrip()
+    matches = list(_MARK_CS_TAIL_RX.finditer(seg)) if stripped else []
+    if not matches or (stripped[-1] not in "}*]" and matches[-1].end() < len(stripped)):
+        return False
+    for m in reversed(matches):
+        toks, end = _scan_arg_prefix(seg, m.end())
+        if end != len(seg):
+            continue
+        spec = _mark_arg_spec(m.group(0)[1:])
+        if spec is None:
+            return False
+        return _first_next_slot(spec, toks) == "opt"
+    return False
+
+
+def _split_trailing_comment(s: str) -> tuple[str, str]:
+    r"""若 ``s`` 末行含未转义 ``%`` 注释，将 ``%...`` 切到尾段以避免吞掉 ``\TLXCE{}``。"""
+    line_start = s.rfind("\n") + 1
+    i = line_start
+    n = len(s)
+    while i < n:
+        if s[i] == "%":
+            bs = 0
+            j = i - 1
+            while j >= 0 and s[j] == "\\":
+                bs += 1
+                j -= 1
+            if bs % 2 == 0:
+                return s[:i], s[i:]
+        i += 1
+    return s, ""
 
 
 def _pending_arg(text: str) -> tuple[str, int] | None:
@@ -547,6 +605,26 @@ def _wrap_body_with_hmode(
     return ls_pre + open_use + rest + close_tok
 
 
+def _split_tail_vmode_and_comment(core: str) -> tuple[str, str]:
+    r"""剥离尾部的未转义 ``%`` 注释、换行与 ``\par``，确保 ``\TLXCE{}`` 落于其前。"""
+    core_body, ws_tail = core, ""
+    while True:
+        changed = False
+        m_tw = _TRAIL_VMODE_RX.search(core_body)
+        if m_tw is not None:
+            ws_tail = core_body[m_tw.start() :] + ws_tail
+            core_body = core_body[: m_tw.start()]
+            changed = True
+        head_c, comment_tail = _split_trailing_comment(core_body)
+        if comment_tail:
+            ws_tail = comment_tail + ws_tail
+            core_body = head_c
+            changed = True
+        if not changed:
+            break
+    return core_body, ws_tail
+
+
 def _wrap_seq_mark(
     exp: str,
     seq: int,
@@ -555,15 +633,16 @@ def _wrap_seq_mark(
     arg_zone: bool,
     in_align: bool = False,
 ) -> str:
-    r"""安全包裹 ``\TLXCB{mcid}…\TLXCE`` 锚点。
+    r"""安全包裹 ``\TLXCB{mcid}…\TLXCE{}`` 锚点。
 
     规则：
     - 展开体尾悬宏 → 闭锚截在悬宏前，保留尾悬宏供后续字面补参；
     - 前缘尾悬宏 → 若待填参为 ``text`` 且展开体以 ``{`` 起头，则将开锚挪入 ``{`` 内；
+    - 前缘宏下一槽为 ``opt``（如 ``\item``）且展开体以 ``[`` 起头 → 跳过平衡 ``[...]`` 后再包裹正文；
     - ``arg_zone`` → 跳过前导环境参数串再包裹正文；
     - 前导 ``\noindent``/``\indent`` 推至开锚前；仅非对齐环境的安全正文首字符前发
       ``\leavevmode\TLXCB{mcid}``，其余发普通 ``\TLXCB{mcid}``；
-    - 闭锚 ``\TLXCE`` 置于尾部换行/``\par`` 之前，保证在水平模式内闭合。
+    - 闭锚 ``\TLXCE{}`` 置于尾部未转义 ``%`` 注释、换行与 ``\par`` 之前，保证在水平模式内闭合。
     """
     open_tok, close_tok = emit_anchor(seq)
     pend_prev = _pending_arg(prev_out)
@@ -571,11 +650,7 @@ def _wrap_seq_mark(
     emc_at = len(exp) if pend_exp is None else pend_exp[1]
     core, tail_seg = exp[:emc_at], exp[emc_at:]
 
-    m_tw = _TRAIL_VMODE_RX.search(core)
-    if m_tw is not None:
-        core_body, ws_tail = core[: m_tw.start()], core[m_tw.start() :]
-    else:
-        core_body, ws_tail = core, ""
+    core_body, ws_tail = _split_tail_vmode_and_comment(core)
     if not core_body.strip():
         return exp
 
@@ -598,6 +673,13 @@ def _wrap_seq_mark(
     target_body = core_body
     if arg_zone:
         prefix_head, target_body = _split_arg_head(core_body)
+    elif target_body.lstrip().startswith("[") and _pending_opt_arg(prev_out):
+        ws_len = len(target_body) - len(target_body.lstrip())
+        end_b = _scan_bracket_group(target_body, ws_len)
+        if end_b is None:
+            return exp
+        prefix_head = target_body[:end_b]
+        target_body = target_body[end_b:]
 
     wrapped = _wrap_body_with_hmode(
         target_body, open_tok, close_tok, in_align=in_align, already_hmode=already_hmode
@@ -671,9 +753,10 @@ def _piece_site_map(res: ScanResult) -> dict[int, frozenset[str]]:
 
 
 def seq_mark_issues(text: str) -> list[str]:
-    r"""注锚失衡诊断：``\TLXCB``/``\TLXCE`` 数量差与 MCID 重复（``[]`` 表示干净）。"""
-    opens = SEQ_MARK_OPEN_RX.findall(text)
-    emc = len(_SEQ_MARK_EMC_RX.findall(text))
+    r"""注锚失衡诊断（经 ``mask_tex`` 屏蔽注释与逐字区）：``\TLXCB``/``\TLXCE{}`` 数量差与 MCID 重复（``[]`` 表示干净）。"""
+    vis = mask_tex(text)
+    opens = SEQ_MARK_OPEN_RX.findall(vis)
+    emc = len(_SEQ_MARK_EMC_RX.findall(vis))
     issues: list[str] = []
     if len(opens) != emc:
         issues.append(f"bdc={len(opens)} emc={emc}")

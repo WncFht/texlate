@@ -848,10 +848,23 @@ class TestPipelineBatch:
         assert t.calls[1]["system"] == t.calls[0]["system"]  # 100% 共享冻结前缀
 
     def test_retryable_error_degrades_all(self) -> None:
+        from texlate.xlat.client import (  # noqa: PLC0415
+            LengthTruncatedError,
+            MalformedResponseError,
+        )
+
         for exc, want_status, want_kind, extra_calls in [
-            (RetryableHTTPError("b", status=500, retryable=True), "ok", "", 2),
+            # R2-m1: 仅载荷/内容/格式错误二分；429/5xx 与非协议崩溃绝不二分放大负载
+            (LengthTruncatedError("trunc"), "ok", "", 2),
+            (MalformedResponseError("bad json"), "ok", "", 2),
+            (
+                RetryableHTTPError("b", status=500, retryable=True),
+                "skipped",
+                "provider",
+                0,
+            ),
             (ChatError("noauth", status=401, retryable=False), "skipped", "auth", 0),
-            (RuntimeError("bare"), "ok", "", 2),
+            (RuntimeError("bare"), "skipped", "crash", 0),
         ]:
 
             def boom(_u: str, _e: BaseException = exc) -> str:

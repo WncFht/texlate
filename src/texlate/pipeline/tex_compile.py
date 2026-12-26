@@ -201,6 +201,11 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         seq_marks=seq_marks,
         callbacks=callbacks,
     )
+    splice_lens: dict[int, int] = {
+        fidx: len((zh_dir / rel).read_text(encoding="utf-8", errors="replace"))
+        for fidx, rel in enumerate(scans)
+        if fidx in spans_by_fidx and (zh_dir / rel).is_file()
+    }
 
     if (
         _resid_sweep_enabled(config)
@@ -230,6 +235,10 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             seq_marks=seq_marks,
         )
         callbacks.log(f"inject({engine_name}): {inject_info}")
+        # prepare_build 会向主文件（及可能的前导/浮体文件）注入内容，立即失效主文件区间缓存
+        for fidx, rel in enumerate(scans):
+            if rel == main_rel:
+                spans_by_fidx.pop(fidx, None)
     except InjectRejectError as e:
         return _EngineBuildOutcome(
             engine=engine_name,
@@ -342,6 +351,15 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             cache=cache,
             prefix=prefix,
         )
+        # 若 resid_sweep / prepare_build / precheck_pass 改动了任意扫描文件长度，失效其区间缓存以强制 chunk_spans 重对齐
+        for fidx, (rel, _sres) in enumerate(scans.items()):
+            if fidx not in spans_by_fidx:
+                continue
+            p = zh_dir / rel
+            if not p.is_file() or len(
+                p.read_text(encoding="utf-8", errors="replace")
+            ) != splice_lens.get(fidx):
+                spans_by_fidx.pop(fidx, None)
         trun = TreeRun(
             scans=scan_list,
             trans=trans_by_fidx,

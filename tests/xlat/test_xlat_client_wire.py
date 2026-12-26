@@ -242,7 +242,7 @@ class TestAnthropicDialect:
 
         assert r.content == "译"
         assert r.reasoning == "想"
-        assert r.usage.prompt_tokens == 9  # noqa: PLR2004
+        assert r.usage.prompt_tokens == 12  # noqa: PLR2004 -- 9 + 3 总输入归一
         assert r.usage.cached_tokens == 3  # noqa: PLR2004
 
     def test_error_payload(self) -> None:

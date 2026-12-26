@@ -143,7 +143,7 @@ class TestBaseAndIsolatedBuilds:
             encoding="utf-8"
         )
         assert "\\TLXCB{" in zh_tex
-        assert "\\TLXCE" in zh_tex
+        assert "\\TLXCE{}" in zh_tex
         assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
         # base/ remains completely engine-agnostic
         assert (work / "base" / "main.tex").read_bytes() == before_bytes
@@ -170,7 +170,7 @@ class TestBaseAndIsolatedBuilds:
             encoding="utf-8"
         )
         assert "\\TLXCB{" in zh_tex
-        assert "\\TLXCE" in zh_tex
+        assert "\\TLXCE{}" in zh_tex
         assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
 
 

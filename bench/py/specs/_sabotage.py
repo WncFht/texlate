@@ -20,7 +20,7 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from texlate.latex.placeholder import PH_RX
-from texlate.xlat.mock import _UNTRUSTED_RX
+from texlate.xlat.mock import unwrap_untrusted
 from texlate.xlat.pipeline import MockTranslator
 from texlate.xlat.placeholders import decode_newlines, is_placeholder_only
 from texlate.xlat.validate import _ECHO_SIGS
@@ -51,9 +51,8 @@ def _h(*parts: str) -> int:
 
 
 def _strip_untrusted(user: str) -> str:
-    """剥除 ``compose_user_message`` 的 ``<untrusted_source>`` 隔离外壳。"""
-    m = _UNTRUSTED_RX.search(user)
-    return m.group(1) if m is not None else user
+    """剥除 ``compose_user_message`` 的 ``<untrusted_source[_nonce]>`` 隔离外壳。"""
+    return unwrap_untrusted(user)
 
 
 def _unwrap_seg(user: str) -> str:

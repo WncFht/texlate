@@ -31,13 +31,26 @@ _MOCK_TOKEN_RX = re.compile(
 _PROSE_RUN_RX = re.compile(r"[a-zA-Z][^\n]*[a-zA-Z]|[a-zA-Z]")
 #: 批行 ``[n]`` 前缀识别（mock 回显编号用）
 _MOCK_NUM_RX = re.compile(r"^(\[\d+\])\s?(.*)$", re.DOTALL)
-#: ``compose_user_message`` 的 ``<untrusted_source>...</untrusted_source>`` 提取正则
+#: ``compose_user_message`` 的 ``<untrusted_source>...</untrusted_source>`` 提取正则（保留 group(1)=正文兼容旧调用点）
 _UNTRUSTED_RX = re.compile(
     re.escape(prompts.UNTRUSTED_OPEN)
     + r"\n(.*?)\n"
     + re.escape(prompts.UNTRUSTED_CLOSE),
     re.DOTALL,
 )
+#: 配对提取正则：同时支持默认标签与防碰撞 nonce 标签 ``<untrusted_source_<hex>>``
+_UNTRUSTED_PAIRED_RX = re.compile(
+    r"<(?P<tag>untrusted_source(?:_[0-9a-f]+)?)>\n(?P<body>.*?)\n</(?P=tag)>",
+    re.DOTALL,
+)
+
+
+def unwrap_untrusted(user: str) -> str:
+    """剥除 ``compose_user_message`` 的 ``<untrusted_source[_nonce]>`` 配对隔离外壳。"""
+    m = _UNTRUSTED_PAIRED_RX.search(user)
+    return m.group("body") if m is not None else user
+
+
 #: 批输入判定：首行是序号头且全文 ≥2 个序号头行（单 chunk 开头字面 `[1]`
 #: 只有 1 头仍走整体回译；批恒 ≥2 成员）
 _MOCK_HEAD_RX = re.compile(r"^\[\d+\](?:[ \t]|$)")
@@ -107,8 +120,7 @@ class MockTranslator:
                 "prompt_cache_key": prompt_cache_key,
             }
         )
-        m_src = _UNTRUSTED_RX.search(user)
-        inner = m_src.group(1) if m_src is not None else user
+        inner = unwrap_untrusted(user)
         if response_format is not None and response_format.get("type") == "json_object":
             try:
                 payload = json.loads(inner)

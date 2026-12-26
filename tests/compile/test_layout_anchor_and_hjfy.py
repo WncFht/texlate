@@ -71,19 +71,10 @@ def _clear_probe_caches() -> Iterator[None]:
     sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
 
 
-_LOCAL_HJFY = Path(
-    "/home/fanghaotian/.gemini/antigravity-cli/brain/"
-    "faa563ef-94db-409a-b7ef-ce6c8cc9f120/scratch/bin/"
-    "hjfy-pdflatex-v0.1.4-linux-x86_64/hjfy-pdflatex"
-)
-
-
 def _find_real_hjfy() -> str | None:
     env_bin = os.environ.get("HJFY_PDFLATEX_BIN")
     if env_bin and Path(env_bin).is_file():
         return env_bin
-    if _LOCAL_HJFY.is_file():
-        return str(_LOCAL_HJFY)
     return toolchain.resolve_tool("hjfy-pdflatex")
 
 
@@ -128,7 +119,9 @@ def test_inject_anchor_preamble_idempotent_and_one_hop_input(tmp_path: Path) -> 
     """``inject_anchor_preamble`` 幂等，并支持一跳 ``\\input{preamble}``。"""
     main = tmp_path / "main.tex"
     main.write_text(
-        "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n",
+        "\\documentclass{article}\n"
+        "\\abstract{\\TLXCB{50000}Preamble abstract text.\\TLXCE{}}\n"
+        "\\begin{document}\nHello.\n\\end{document}\n",
         encoding="utf-8",
     )
     r1 = inject_anchor_preamble(tmp_path, "main.tex")
@@ -136,8 +129,10 @@ def test_inject_anchor_preamble_idempotent_and_one_hop_input(tmp_path: Path) -> 
     body1 = main.read_text(encoding="utf-8")
     assert "% texlate: safe /TLXC marked-content anchors" in body1
     assert r"\DeclareRobustCommand{\TLXCB}" in body1
-    assert r"\DeclareRobustCommand{\TLXCE}" in body1
+    assert r"\DeclareRobustCommand{\TLXCE}[1]" in body1
     assert r"\pdfstringdefDisableCommands" in body1
+    # R1-M1: 锚点导言必须插在 \documentclass 之后、导言区 \abstract{...} 之前
+    assert body1.index(r"\DeclareRobustCommand{\TLXCB}") < body1.index(r"\abstract{")
 
     r2 = inject_anchor_preamble(tmp_path, "main.tex")
     assert r2["status"] == "already"
@@ -506,25 +501,26 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
         "\\section{引言}\\label{sec:intro}\n\n"
         "\\leavevmode\\TLXCB{50001}第一段包含宋体正文、\\textbf{粗宋体}、"
         "\\textsf{无衬线黑体 \\textbf{粗黑体}}、\\texttt{等宽中文}与\\textit{楷体斜体}。"
-        "引用\\cref{sec:intro}、\\Cref{fig:one}、\\cref{tab:one}、\\cref{eq:one}与\\cref{thm:one}。\\TLXCE\n\n"
-        "\\noindent\\TLXCB{50002}无缩进段落测试，校验锚点在水平模式发射。\\TLXCE\n\n"
-        "\\TLXCB{50003}\\[ x = 1 \\]\\TLXCE\n\n"
+        "引用\\cref{sec:intro}、\\Cref{fig:one}、\\cref{tab:one}、\\cref{eq:one}与\\cref{thm:one}。\\TLXCE{}\n\n"
+        "\\noindent\\TLXCB{50002}无缩进段落测试，校验锚点在水平模式发射。\\TLXCE{}\n\n"
+        "\\TLXCB{50003}\\[ x = 1 \\]\\TLXCE{}\n\n"
         "\\begin{equation}\\label{eq:one} E = mc^2 \\end{equation}\n"
         "\\begin{theorem}\\label{thm:one} 这是一个测试定理。\\end{theorem}\n"
         "\\begin{itemize}\n"
-        "  \\item \\leavevmode\\TLXCB{50004}列表项正文内容。\\TLXCE\n"
+        "  \\item \\leavevmode\\TLXCB{50004}列表项正文内容。\\TLXCE{}\n"
         "\\end{itemize}\n"
         "\\begin{table}[ht]\n"
         "  \\centering\n"
         "  \\begin{tabular}{ll}\n"
-        "    \\rowcolor{gray!15}\\multicolumn{2}{c}{\\TLXCB{50005}合并表头\\TLXCE} \\\\\n"
-        "    \\TLXCB{50006}左列数值\\TLXCE & \\TLXCB{50007}右列数值\\TLXCE \\\\\n"
+        "    \\rowcolor{gray!15}\\multicolumn{2}{c}{\\TLXCB{50005}合并表头\\TLXCE{}} \\\\\n"
+        "    \\TLXCB{50006}左列数值\\TLXCE{} & \\TLXCB{50007}右列数值\\TLXCE{} \\\\\n"
         "  \\end{tabular}\n"
         "  \\caption{示例表格}\\label{tab:one}\n"
         "\\end{table}\n"
-        "\\leavevmode\\TLXCB{50008}包含嵌套脚注的段落\\footnote{\\TLXCB{50009}脚注内独立锚点正文。\\TLXCE}以及后续文字。\\TLXCE\n\n"
-        "\\section{\\TLXCB{50010}保护宏书签测试\\TLXCE}\\label{sec:two}\n\n"
-        "\\leavevmode\\TLXCB{50011}第二节正文。\\TLXCE\n"
+        "\\leavevmode\\TLXCB{50008}包含嵌套脚注的段落\\footnote{\\TLXCB{50009}脚注内独立锚点正文。\\TLXCE{}}以及后续文字。\\TLXCE{}\n\n"
+        "\\section{\\TLXCB{50010}保护宏书签测试\\TLXCE{}}\\label{sec:two}\n\n"
+        "\\leavevmode\\TLXCB{50011}第二节正文，内嵌跳过数学锚点$\\TLXCB{50012}y=2\\TLXCE{}$以及后续空格测试："
+        "referring to\\TLXCE{} \\hyperref[sec:intro]{the first section}。\n"
         "\\begin{figure}[ht]\\centering\\fbox{图框}\\caption{第一张图}\\label{fig:one}\\end{figure}\n"
         "\\selectlanguage{english}\n"
         "\\begin{figure}[ht]\\centering\\fbox{图框二}\\caption{切语后的图}\\label{fig:two}\\end{figure}\n"
@@ -563,6 +559,9 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
         assert "Figure 1" not in full_text
         assert "Figure 2" not in full_text
         assert "Table 1" not in full_text
+        # R1-B1: \TLXCE{} 保持 State M，绝不吞掉与后续 \hyperref 之间的空格（归一化行折换行后校验）
+        flat_text = " ".join(full_text.split())
+        assert "referring to the first section" in flat_text
 
         # 验证嵌入式 CJK 字体多样化（Serif + Sans + Mono + Italic 均生效）
         hjfy_fonts = {f[3] for page in doc for f in page.get_fonts() if "HJFY" in f[3]}
@@ -571,16 +570,18 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
     finally:
         doc.close()
 
-    # 2) BDC/EMC 100% 配对 + 锚点提取（vmode 50003 安全跳过，其余全中）
+    # 2) BDC/EMC 100% 配对 + 锚点提取（vmode 50003 与内嵌 mmode 50012 安全跳过，其余全中）
     _total_bdc, total_tlxc = _assert_balanced_bdc_emc(res.pdf)
     assert total_tlxc >= 8  # noqa: PLR2004
     _chars, _lines, marks = _char_stream(res.pdf, collect_marks=True)
     vmode_skipped_seq = 3
+    mmode_skipped_seq = 12
     for expected_seq in (1, 2, 4, 5, 6, 7, 8, 9, 11):
         assert expected_seq in marks, (
             f"seq {expected_seq} missing from marks {sorted(marks)}"
         )
     assert vmode_skipped_seq not in marks
+    assert mmode_skipped_seq not in marks
 
 
 def test_real_hjfy_reactive_twocolumn_float_sizing(
@@ -671,13 +672,13 @@ def test_real_hjfy_r3_compute_seqpos_unmarked_short_heading_and_caption(
             "\\usepackage{hyperref}\n"
             "\\begin{document}\n"
             f"\\section{{{items[0][1]}}}\n\n"
-            f"\\leavevmode\\TLXCB{{50001}}{items[1][1]}\\TLXCE\n\n"
+            f"\\leavevmode\\TLXCB{{50001}}{items[1][1]}\\TLXCE{{}}\n\n"
             "\\begin{figure}[t]\n"
             "  \\centering\\fbox{ARCH}\n"
             f"  \\caption{{{items[2][1]}}}\n"
             "\\end{figure}\n\n"
             f"\\section{{{items[3][1]}}}\n\n"
-            f"\\leavevmode\\TLXCB{{50004}}{items[4][1]}\\TLXCE\n"
+            f"\\leavevmode\\TLXCB{{50004}}{items[4][1]}\\TLXCE{{}}\n"
             "\\end{document}\n"
         )
 
@@ -730,13 +731,15 @@ def test_real_hjfy_r3_compute_seqpos_unmarked_short_heading_and_caption(
 @pytest.mark.integration
 @pytest.mark.skipif(shutil.which("xelatex") is None, reason="xelatex not installed")
 def test_real_xelatex_anchor_preamble_and_bookmarks(tmp_path: Path) -> None:
-    """真实 ``xelatex`` 路径：同一套 ``\\TLXCB``/``\\TLXCE`` 自动走 ``\\special{pdf:code ...}``，书签 0 乱码。"""
+    """真实 ``xelatex`` 路径：同一套 ``\\TLXCB``/``\\TLXCE{}`` 自动走 ``\\special{pdf:code ...}``，书签 0 乱码且空格与嵌套栈完整。"""
     tex = (
         "\\documentclass{article}\n"
         "\\usepackage{hyperref}\n"
         "\\begin{document}\n"
-        "\\section{\\TLXCB{50001}引言\\TLXCE}\n\n"
-        "\\leavevmode\\TLXCB{50002}XeLaTeX 路径下的中文正文测试段落，包含足够数量的中文字符以通过质量门禁校验。\\TLXCE\n"
+        "\\section{\\TLXCB{50001}引言\\TLXCE{}}\\label{sec:1}\n\n"
+        "\\leavevmode\\TLXCB{50002}XeLaTeX 路径下的中文正文测试段落，包含足够数量的中文字符以通过质量门禁校验，"
+        "内嵌数学跳过$\\TLXCB{50003}a+b\\TLXCE{}$且保留空格：referring to\\TLXCE{} "
+        "\\hyperref[sec:1]{\\TLXCB{50004}the first section\\TLXCE{}}。\n"
         "\\end{document}\n"
     )
     (tmp_path / "main.tex").write_text(tex, encoding="utf-8")
@@ -752,21 +755,32 @@ def test_real_xelatex_anchor_preamble_and_bookmarks(tmp_path: Path) -> None:
     doc = pymupdf.open(res.pdf)
     try:
         assert [row[1] for row in doc.get_toc()] == ["引言"]
+        full_text = "\n".join(page.get_text() for page in doc)
+        # R1-B1: State M 保留 to 与 the 之间的空格
+        assert "referring to the first section" in full_text
     finally:
         doc.close()
 
     _total_bdc, total_tlxc = _assert_balanced_bdc_emc(res.pdf)
-    assert total_tlxc >= 1
+    assert total_tlxc >= 2  # noqa: PLR2004
     _chars, _lines, marks = _char_stream(res.pdf, collect_marks=True)
-    body_seq = 2
-    assert body_seq in marks
+    assert 2 in marks  # noqa: PLR2004
+    assert 4 in marks  # noqa: PLR2004
+    # R1-M2: 内层 mmode 锚点安全压 0 跳过，不提前闭合外层 50002 的 BDC
+    assert 3 not in marks  # noqa: PLR2004
 
 
 def test_anchor_and_hjfy_constants_sanity() -> None:
     """核心常量结构契约守卫。"""
-    assert r"\newcount\@tlx@depth" in ANCHOR_PREAMBLE
+    assert r"\def\@tlx@stk{}" in ANCHOR_PREAMBLE
+    assert r"\DeclareRobustCommand{\TLXCE}[1]" in ANCHOR_PREAMBLE
+    assert r"\let\TLXCB\@gobble\let\TLXCE\@gobble" in ANCHOR_PREAMBLE
     assert r"\ifdefined\pdfliteral" in ANCHOR_PREAMBLE
     assert r"\special{pdf:code /TLXC <</MCID #1>> BDC}" in ANCHOR_PREAMBLE
+    assert (
+        r"\@ifundefined{abstractname}{}{\def\abstractname{摘要}}"
+        in HJFY_ZH_LOCALIZATION
+    )
     assert r"\crefname{section}{节}{节}" in HJFY_ZH_LOCALIZATION
     assert r"\crefname{section}{第}" not in HJFY_ZH_LOCALIZATION
     assert r"\xdef\texlate@maxw{\the\hsize}" in FLOAT_SIZING
