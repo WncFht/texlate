@@ -2,7 +2,7 @@
 // 合并原 cmd/cmdreg.ts + cmd/commands.ts，彻底删除 MENU_LABELS 临时垫片
 // （所有 menu.* 键已 100% 落地 i18n/zh.ts 与 en.ts）。
 
-import { flattenCtx, type HitCtx, type PaneSide } from "./hitctx";
+import { flattenCtx, type HitCtx, type PaneSide } from "./hitContext";
 
 // ================================================================ when 求值
 

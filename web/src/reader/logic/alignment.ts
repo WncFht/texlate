@@ -4,7 +4,7 @@
 //     （点击/点查）时启用，阅读序 (page, col, fraction) 严格不穿栏；
 //   - 1D PAVA 保序单调折线（colAware=false）：pos.x == null（全部垂直滚动同步）
 //     或无 x 数据时启用——按 ε=1e-4 归并同 1D x 结、跑加权 PAVA 保序回归并
-//     钉死 (0,0) 与 (totalSrc,totalDst)，数学保证处处单调不回弹；
+//     固定 (0,0) 与 (totalSrc,totalDst)，数学保证处处单调不回弹；
 //   - regions 始终走 1D（AlignmentRegion 无 x 字段，绝不折栏）。
 
 import type {
@@ -135,7 +135,7 @@ const KNOT_EPS = 1e-4;
  * 1. 按 src 1D 坐标排序；
  * 2. 将间距 ≤ ε (1e-4) 的重复 1D x 结（双栏同高左/右栏地标）按权重均值归并；
  * 3. 加权 PAVA（Pool Adjacent Violators Algorithm）回归为非降序列；
- * 4. 钉死首尾端点 (0, 0) 与 (totalSrc, totalDst)，保 n<=1 与边缘平滑单调。
+ * 4. 固定首尾端点 (0, 0) 与 (totalSrc, totalDst)，保 n<=1 与边缘平滑单调。
  */
 function buildMonotone1D(
     pairs: AlignmentPair[],
@@ -205,7 +205,7 @@ function buildMonotone1D(
         }
     }
 
-    // 钉死首尾端点 (0, 0) 与 (totalSrc, totalDst)
+    // 固定首尾端点 (0, 0) 与 (totalSrc, totalDst)
     if (xs[0]! > KNOT_EPS) {
         xs.unshift(0);
         ys.unshift(0);

@@ -33,7 +33,7 @@ import {
     snapshotHit,
     type HitCtx,
     type PaneSide,
-} from "../cmd/hitctx";
+} from "../cmd/hitContext";
 import { attachReaderKeys, EscStack } from "../cmd/keymap";
 import { createCursorHost } from "../cmd/cursor";
 import { attachInspect, type InspectHandle } from "../cmd/inspect";

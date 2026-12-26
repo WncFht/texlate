@@ -1,14 +1,9 @@
-// sentinject —— DOM 注入叶（w4 自 sentalign.ts 拆出；全 lane 规格注释见
-// sentalign.ts 头）：align-inject 的 piecewise 包裹——TreeWalker 收文本→
-// 切句→倒序 splitText 逐片包 span.ens/zhs[data-sid="{chunk}.{k}"]。
-//   元素从不搬家（只分文本节点）——<a>/<em> 跨界句产多片同 sid span
-//   （49% sid 多片段实证）；RESTRICTED_SPAN_PARENTS 内留裸片防
-//   foster-parenting；嵌套 [data-chunk] 经 closest 闸防 footnote 幽灵句。
-//
-// sid 协议："{data-chunk}.{k}"（k=块内非空句序位，0 起）。
-// 契约：sid → 元素集合——任何消费方一律 querySelectorAll，禁单元素假设。
+/**
+ * DOM 句级 span 注入模块：按分句结果倒序 splitText 包裹 span.ens/zhs[data-sid]，
+ * 不移动原有 DOM 结构，并避开受限父标签与嵌套块。
+ */
 
-import { sentLen, splitEn, splitZh, type SaSide } from "./sentseg";
+import { sentLen, splitEn, splitZh, type SaSide } from "./sentSeg";
 
 /** injectSentSpans 返回的逐句描述（对位/分位插值用） */
 export interface SentInfo {

@@ -1,11 +1,7 @@
-// PdfChrome —— PdfPane 全部侧件合一：PdfSidebar（含按需 IntersectionObserver 缩略图条 /
-// 大纲 / 附件 / 批注开关与保存）+ FindBar（eventBus 查找浮条）+ DocInfo（文档信息弹层）。
-//
-// 变更：
-//   - 彻底移除 @pdfslick/solid 与 <aside hidden> 常驻缩略图 hack；
-//   - 缩略图仅在 <Show when={tab() === "thumbs"}> 挂载，IntersectionObserver 懒渲
-//     page.render(...) canvas，并在 session.themeEpoch() 变化时重渲匹配纸面色板；
-//   - DocInfo 移除零散 document Escape 监听（Esc 统一走 EscStack info 层）。
+/**
+ * PDF 侧边辅助控件：包含按需懒渲染的缩略图/大纲/附件侧栏（PdfSidebar）、
+ * 页内查找栏（FindBar）与文档元信息弹层（DocInfo）。
+ */
 
 import {
     createEffect,

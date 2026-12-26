@@ -5,8 +5,8 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 
-import { copyText, type MathTex } from "../cite/copylatex";
-import { PopoverCard, type RectLike } from "./popover";
+import { copyText, type MathTex } from "../cite/copyLatex";
+import { PopoverCard, type RectLike } from "./PopoverCard";
 import { t } from "../../i18n";
 
 export interface LatexCardProps {

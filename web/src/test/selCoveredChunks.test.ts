@@ -10,7 +10,7 @@ import {
     coveredChunksAcross,
     makeChunkResolver,
     selectionCopyText,
-} from "../reader/cmd/hitctx";
+} from "../reader/cmd/hitContext";
 
 // ------------------------------------------------------------- fixture
 // 40 个顶层锚 + 嵌套锚（p12 内含 footnote 锚）+ 无锚区（裸文本行）。

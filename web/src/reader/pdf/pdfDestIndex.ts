@@ -336,15 +336,14 @@ export function createPdfDestIndex(deps: {
         if (!doc?.getDestinations) return Promise.resolve();
 
         allDestPointsPromise = (async () => {
-            let all: Map<string, unknown> | Record<string, unknown>;
+            let all: Map<string, unknown[]>;
             try {
                 all = (await doc.getDestinations!()) ?? new Map();
             } catch {
                 return;
             }
             if (aborted) return;
-            const entries =
-                all instanceof Map ? [...all.entries()] : Object.entries(all);
+            const entries = [...all.entries()];
             const idle =
                 typeof window !== "undefined" &&
                 typeof window.requestIdleCallback === "function"

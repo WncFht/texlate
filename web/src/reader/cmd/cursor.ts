@@ -6,7 +6,7 @@
 //   - 哨兵属性改用 data-csid="${seq}:${k}"（绝不再写 data-sid），与 sentinject.ts
 //     的 span.ens/zhs[data-sid] 零冲突！
 
-import { splitSentences, type SaSide } from "../align/sentseg";
+import { splitSentences, type SaSide } from "../align/sentSeg";
 import { other, type DocId } from "../logic/alignment";
 
 export type SegSide = SaSide;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// sentalign —— 句级双语对位内核对拍（zhseg.py / align.py / wrap_sid.mjs
+// sentAlign —— 句级双语对位内核回归测试（分句 / 句长对位 / DOM 注入）。
 // 三路预研移植语义）。
 // 断言面：zh 正则臂切句表（Latin 缩写过切回归头案）、en Intl 扁平臂、
 // bead 贪心对位（1:1/1:2/2:1/MAXG/降级残并）、注入幂等+textContent 恒等、
@@ -16,7 +16,7 @@ import {
     stripSentSpans,
     type SaSide,
     type SentSpan,
-} from "../reader/align/sentalign";
+} from "../reader/align/sentAlign";
 import type { Pos } from "../reader/logic/alignment";
 
 beforeEach(() => {

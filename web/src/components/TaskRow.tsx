@@ -25,9 +25,7 @@ function fmtRel(ts: number, now: number): string {
     return new Date(ms).toLocaleDateString();
 }
 
-/** 行内 ↻ 重试臂：server RETRYABLE_FROM（store/_common.py：
-    fault/partial/cancelled/interrupted/needs_auth）剔 needs_auth——缺 key
-    走 ⚙ 设置链接而非重试。server 扩集时本表须同步。 */
+/** 行内重试分支允许的状态集合（对齐服务端 RETRYABLE_STATUSES，排除需跳设置的 needs_auth）。 */
 export const RETRYABLE = new Set([
     "fault",
     "partial",

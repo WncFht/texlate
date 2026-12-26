@@ -18,7 +18,7 @@ import {
     type Command,
 } from "../reader/cmd/commands";
 import { tPath } from "../i18n";
-import { CTX_KEYS, snapshotHit } from "../reader/cmd/hitctx";
+import { CTX_KEYS, snapshotHit } from "../reader/cmd/hitContext";
 
 // ============================================================ when 求值器
 

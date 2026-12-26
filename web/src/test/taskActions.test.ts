@@ -35,7 +35,7 @@ const snap = (over: Partial<TaskSnapshot> = {}): TaskSnapshot =>
         updated_at: 1_700_000_001,
         arxiv_id: "2501.00001",
         model: "swe-2-medium",
-        target_lang: "zh",
+        target_lang: "zh-CN",
         glossary: "gloss.tex",
         options: {
             concurrency: 4,
@@ -75,7 +75,7 @@ describe("createHtmlFallback.can()", () => {
         expect(createHtmlFallback({ task: () => null, nav }).can()).toBe(false);
         for (const over of [
             { kind: "upload_tex" },
-            { arxiv_id: null },
+            { arxiv_id: undefined },
             { error: { code: "compile", message: "x" } },
             { error: null },
         ] as Partial<TaskSnapshot>[]) {
@@ -96,7 +96,7 @@ describe("createHtmlFallback.run()", () => {
         expect(arxivId).toBe("2501.00001");
         expect(body).toMatchObject({
             model: "swe-2-medium",
-            target_lang: "zh",
+            target_lang: "zh-CN",
             glossary: "gloss.tex",
         });
         const options = body?.options as Record<string, unknown>;

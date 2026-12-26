@@ -9,7 +9,7 @@
 //   D. era 闸（新形 YYMM∈[0704,当月]；旧形 9107..9912∪0000..0703）。
 
 import { describe, expect, it } from "vitest";
-import { parseArxivId } from "../pages/Home";
+import { parseArxivId } from "../home/search";
 
 const ACCEPT: [string, string][] = [
     // ---- A. 30 形表 ----

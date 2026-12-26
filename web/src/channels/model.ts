@@ -70,7 +70,7 @@ export const writeOf = (c: Channel): ChannelWrite => ({
     protocol: c.protocol,
     models: c.models.map((m) => ({ ...m })),
     priority: c.priority,
-    max_concurrency: c.max_concurrency,
+    max_concurrency: c.max_concurrency ?? null,
     enabled: c.enabled,
 });
 
@@ -83,7 +83,7 @@ export const draftOf = (c: Channel): Draft => ({
     models: c.models.map((m) => ({ ...m })),
     enabled: c.enabled,
     priority: c.priority,
-    max_concurrency: c.max_concurrency,
+    max_concurrency: c.max_concurrency ?? null,
     cred: c.key_env ? "env" : "key",
     api_key: "",
     key_env: c.key_env,
@@ -112,7 +112,7 @@ export const draftToWrite = (d: Draft): ChannelWrite => {
     const models: ChannelModel[] = [];
     for (const m of d.models) {
         const name = m.model.trim();
-        const red = m.redirect_model.trim();
+        const red = (m.redirect_model ?? "").trim();
         if (!name || seen.has(name)) continue;
         seen.add(name);
         models.push({
@@ -159,7 +159,7 @@ export const stripPrefix = (name: string): string => {
 export const lowerModel = (m: ChannelModel): ChannelModel => ({
     ...m,
     model: m.model.toLowerCase(),
-    redirect_model: m.redirect_model.toLowerCase(),
+    redirect_model: (m.redirect_model ?? "").toLowerCase(),
 });
 
 const VERDICT_CLASS: Record<string, string> = {
@@ -193,9 +193,10 @@ export const probeAt = (r?: ProbeReport | null): string => {
 
 /** 路由选择器编码："auto" | "{cid}|{model}" */
 export const routeSelOf = (r: ChannelRoute | undefined): string => {
-    if (!r || r.channel_id === "auto")
-        return r?.model ? `auto|${r.model}` : "auto";
-    return `${r.channel_id}|${r.model}`;
+    const cid = r?.channel_id ?? "auto";
+    const model = r?.model ?? "";
+    if (!r || cid === "auto") return model ? `auto|${model}` : "auto";
+    return `${cid}|${model}`;
 };
 
 export const routeSelPick = (v: string): [string, string] => {

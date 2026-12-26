@@ -1,14 +1,7 @@
-// pdfSession —— 直连 pdfjs-dist@6.3.289 的完整 PDF 会话层（彻底移除 @pdfslick/solid）。
-//
-// 硬约束（针对 pdfjs-dist@6.3.289 实码校验）：
-//   1. 静态导入顺序：先导入 pdfjs-dist（初始化 globalThis.pdfjsLib）并顶层设置
-//      GlobalWorkerOptions.workerSrc = workerUrl，再导入 pdfjs-dist/web/pdf_viewer.mjs；
-//   2. PDFViewer 传 abortSignal: ac.signal + enableDetailCanvas: false
-//      （清理内部 ResizeObserver + 消除 6.3 detailCanvas 双重混色闪烁）；
-//   3. textlayerrendered 时按页建 pageMarkedMap（O(1) 查全渲染页 seq → marked spans，
-//      升序页序输出，原生适配 hjfy-pdflatex 多片段 /TLXC BDC 锚）；
-//   4. dispose() 严格执行 ac.abort() + viewer/linkService/findController.setDocument(null)
-//      + loadingTask.destroy()，零 worker/RO/listener 泄漏。
+/**
+ * 基于 pdfjs-dist@6.3 的 PDF 文档会话层：封装 PDFViewer、链接与查找服务、
+ * 文本层标记内容索引（pageMarkedMap）以及完整生命周期销毁。
+ */
 
 import { createSignal } from "solid-js";
 import {

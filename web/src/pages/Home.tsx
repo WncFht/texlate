@@ -21,10 +21,6 @@ import { t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
 
-// 门面再导出：parseArxivId 的本家在 home/search——消费方（tests）从
-// pages/Home 单点拿的历史口径保留（stores/tasks.ts 同例）
-export { parseArxivId } from "../home/search";
-
 /** accept 属性与 precheckUpload 的 UPLOAD_EXT 校验正则同由 upload.ts 的
     UPLOAD_EXTS 派生（单一事实源）；i18n t.home.formats 展示文案（zh.ts）
     是剩余的手同步点 */

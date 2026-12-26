@@ -1,6 +1,6 @@
-// pdfAnchors —— PdfPane 对外契约（PaneHandle/PdfPaneProps）+ DOM 几何工具 +
-// 落点闪/悬停染双轨（全量 setTimeout 追踪清理）+ ⌘-Inspect 命中 + 串行导航队列。
-// 收拢原 pdfHandle.ts + pdfDom.ts + pdfSeqFx.ts + pdfInspect.ts + pdfNav.ts，零 @pdfslick 依赖。
+/**
+ * PDF 窗格对外句柄契约、DOM 几何计算、段落高亮/闪烁反馈、快捷键检视与串行导航队列。
+ */
 
 import { createEffect, onCleanup } from "solid-js";
 import { colOf, COL_X_SPLIT, type DocId, type Pos } from "../logic/alignment";

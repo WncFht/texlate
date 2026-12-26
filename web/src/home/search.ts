@@ -5,14 +5,10 @@
 
 import { createSignal } from "solid-js";
 import type { DiscoverHit } from "../api/client";
-import { canonStrip } from "../arxidcanon";
-import { createDebouncedAxSearch } from "../axsearch";
+import { canonStrip } from "../arxivId";
+import { createDebouncedAxSearch } from "../arxivSearch";
 
-// 剥壳段在 arxidcanon.ts 单源（strict 臂——与服务端 arxiv/fetch.canon
-// 同口径 canon spec §2 的 JS 镜像）。本层只叠提交校验：vN 合法性
-// （v0 拒）、新旧形 id 判 + MM+era 白名单闸。锚定前缀剥（不 urlparse
-// 任意 host）结构性拒端口/双斜杠/怪 scheme/寄生域名；仍比服务端窄是
-// 刻意的——怪输入留给服务端 400 回来报错。
+// 前缀剥离逻辑统一位于 arxivId.ts（严格模式）；本层叠加提交校验（vN 合法性、新旧格式与年份范围）。
 
 const ID_NEW_RX = /^(\d{2})(\d{2})\.(\d{4,5})$/;
 const ID_OLD_RX = /^([a-z-]+)\/(\d{2})(\d{2})\d{3}$/;
@@ -47,7 +43,7 @@ export function parseArxivId(raw: string): string | null {
 }
 
 export function createHomeSuggest(deps: {
-    /** 卸载闸——在飞请求不随卸载取消，但迟到响应不得再落地 */
+    /** 卸载守卫：进行中的请求不随卸载取消，但迟到响应不得再更新状态 */
     alive(): boolean;
     /** 建议命中回填输入框（用户确认后再提交）——契约含清格式错态
      *  （idBad/error）：下拉开着时也可提交落得 aria-invalid，回填的是

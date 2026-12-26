@@ -1,20 +1,7 @@
-// arxidcanon —— arXiv id canon 管线单源（中立叶：stores/reader/home 三层
-// 共用，不属任一层，stores←reader 反向 import 禁区不经此）。
-// 规格 = arxiv-id-canon-spec §2 剥离序（与服务端 arxiv/fetch.canon 同口径
-// 的 JS 镜像）：trim → safe_id `--`→`/` 回流 → 锚定前缀循环剥至不动点 →
-// ?# 截断 → 尾件剥（/、空白、[class] 尾注、扩展名循环）→ vN 钉版提取 →
-// 旧形 class 剥壳 + archive 小写。
-// 两口径：
-//   宽松（canonStrip 缺省）——匹配键用：arxiv.org 臂 host `[\w.-]*` 收尾
-//     不挡寄生域；只剥尾 /。坏输入只是匹配不上，宁宽不漏。
-//   严格（canonStrip strict=true）——提交校验用：子域必须点界
-//     （`[\w.-]+\.` 的 . 挡死 notarxiv.org 寄生域）+ ar5iv/alphaxiv 白名单
-//     臂（scheme 必带、动词限 abs|pdf|html——/overview 等未实证动词不收）；
-//     首尾 / 全剥。仍比服务端窄是刻意的——怪输入留给服务端 400。
-// 消费面：stores/tasks.canonArxivKey、reader/cite/citations.canonRefId（同键
-// 两名）、home/search.parseArxivId（严格臂 + era 闸/vN 校验叠层）。
-// 校验非本层职责——canonStrip 只做剥壳，坏输入剥完仍非 id，era/形判由
-// 调用方叠（search.ts 的 YYMM 闸；服务端 normalize_arxiv_id 收口）。
+/**
+ * arXiv ID 规范化工具：提供宽松匹配键归一化（canonArxivKey）与严格前缀剥离（canonStrip），
+ * 供任务索引、文献引用匹配与首页输入校验共用。
+ */
 
 // 前缀剥壳组（循环至不动点——`arXiv:10.48550/arXiv.…` 链式前缀逐层剥）。
 const PREFIX_RXS_LOOSE: readonly RegExp[] = [
