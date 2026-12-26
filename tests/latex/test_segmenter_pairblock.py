@@ -33,12 +33,23 @@ def test_labellist_scaffolding_not_in_chunks() -> None:
 
 
 def test_labellist_pinlabel_args_mined() -> None:
-    """``\\pinlabel {tex}`` 的可译参照挖成独立 chunk（含数学形经 MATH ph）。"""
+    r"""``\pinlabel {tex}`` 的可译参照挖成独立 chunk；纯数学标签直出 LITERAL 不建垃圾块。"""
     res = scan_doc(_LABELLIST_BODY)
     contents = [c.content for c in res.chunks]
     assert any("hidden label text" in c for c in contents)
-    # ``{$s = $}`` 标签：math 参在 chunk-arg 子扫内 ph 化
-    assert any("[[MATH_" in c for c in contents)
+    # ``{$s = $}`` 仅含数学占位符、无自然语言文本：通过可译性门控保持 LITERAL，ph_map 仍保护数学
+    assert not any(
+        c.strip().startswith("[[MATH_") and c.strip().endswith("]]") for c in contents
+    )
+    assert any(v == "$s = $" for v in res.ph_map.values())
+    # 含自然语言与数学混合的标签照常建块
+    res_mix = scan_doc(
+        "\\labellist\n"
+        "\\pinlabel {value $s = 1$} at 10 20\n"
+        "\\endlabellist\n"
+        "Normal prose paragraph that should be fully translated now."
+    )
+    assert any("value [[MATH_" in c.content for c in res_mix.chunks)
 
 
 def test_labellist_env_body_carries_scaffolding() -> None:

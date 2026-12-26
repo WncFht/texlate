@@ -424,6 +424,7 @@ _SIG_DIFFS: dict[tuple[str, str], tuple[frozenset[str], str, frozenset[str], str
     # piece + 参进独立 chunk；组内名 + 头参进 ``[[CMD]]``、``{arg}`` 组
     # token 留 surface 续扫（B 臂无独立 chunk piece——参留主流即同可见） ----
     ("abst", "{zzq}"): (frozenset({"piece"}), "vis", frozenset({"CMD"}), "vis"),
+    ("abstract", "{zzq}"): (frozenset({"piece"}), "vis", frozenset({"CMD"}), "vis"),
     ("caption", "{zzq}"): (frozenset({"piece"}), "vis", frozenset({"CMD"}), "vis"),
     ("chapter", "{zzq}"): (frozenset({"piece"}), "vis", frozenset({"CMD"}), "vis"),
     ("footnote", "{zzq}"): (frozenset({"piece"}), "vis", frozenset({"CMD"}), "vis"),
