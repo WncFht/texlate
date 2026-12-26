@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.prepare import prepare_common
 from texlate.compile.probe import deps_diff, target_probe
-from texlate.core.fs import safe_resolve
+from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.latex.api import scan_tex_tree
 from texlate.pipeline._artifacts import ph_frag_map_for_scans
 from texlate.pipeline.config import (
@@ -77,7 +77,7 @@ def prepare_base(
     _check_cancelled(cb)
     if base_dir.exists():
         shutil.rmtree(base_dir)
-    shutil.copytree(src_dir, base_dir)
+    copytree_asset_links(src_dir, base_dir)
     if main_override:
         base_r = base_dir.resolve()
         cand = safe_resolve(base_dir / main_override)

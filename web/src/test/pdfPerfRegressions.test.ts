@@ -9,7 +9,8 @@
 //   7. pdfDestIndex: pageObjCache LRU 上限 12 页；needSeq: false 跳过 getTextContent，后续 needSeq: true 不重复拉 annots
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
+import { render } from "solid-js/web";
 
 const mockEventBusState = vi.hoisted(() => {
     const handlers = new Map<string, Set<(...args: unknown[]) => void>>();
@@ -74,6 +75,7 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
     PDFLinkService: class {
         setViewer() {}
         setDocument() {}
+        goToDestination() {}
     },
     PDFViewer: class {
         container: HTMLElement;
@@ -97,6 +99,7 @@ import { usePdfCards } from "../reader/pdf/pdfCards";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
 import { settingsStore } from "../stores/settings";
 import type { PdfDocLike } from "../reader/cite/citations";
+import PdfPane from "../reader/panes/PdfPane";
 
 afterEach(() => {
     document.body.innerHTML = "";
@@ -730,5 +733,138 @@ describe("Track 2A: pdfDestIndex LRU(12) 与 needSeq 懒扫", () => {
         expect(annotCalls.get(1)).toBe(1);
         expect(annotCalls.get(2)).toBe(1);
         expect(idx.destSites.get("cite.x")?.length).toBe(2);
+    });
+});
+
+describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
+    it("宽度变化时防抖重算 page-width；0→>0 立即重算；忽略 width===0；不覆盖固定数值缩放", async () => {
+        const origRO = globalThis.ResizeObserver;
+        const roCallbacks: Array<() => void> = [];
+        class MockRO {
+            private cb: () => void;
+            constructor(cb: ResizeObserverCallback) {
+                this.cb = () => cb([], this as unknown as ResizeObserver);
+                roCallbacks.push(this.cb);
+            }
+            observe() {}
+            unobserve() {}
+            disconnect() {
+                const i = roCallbacks.indexOf(this.cb);
+                if (i >= 0) roCallbacks.splice(i, 1);
+            }
+        }
+        vi.stubGlobal("ResizeObserver", MockRO);
+
+        mockEventBusState.fakeDoc = {
+            numPages: 3,
+            annotationStorage: null,
+            getOutline: () => Promise.resolve(null),
+            getAttachments: () => Promise.resolve(null),
+            getMetadata: () => Promise.resolve({ info: {} }),
+            getDownloadInfo: () => Promise.resolve({ length: 100 }),
+            getPage: () =>
+                Promise.resolve({
+                    view: [0, 0, 600, 800],
+                    getViewport: () => ({ width: 600, height: 800 }),
+                    getAnnotations: async () => [],
+                    getTextContent: async () => ({ items: [] }),
+                    render: () => undefined,
+                }),
+            saveDocument: () => Promise.resolve(new Uint8Array()),
+        };
+
+        let width = 800;
+        const origClientWidth = Object.getOwnPropertyDescriptor(
+            HTMLElement.prototype,
+            "clientWidth",
+        );
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+            configurable: true,
+            get() {
+                return width;
+            },
+        });
+
+        const [scaleVal, setScaleVal] = createSignal<string>("page-width");
+        let dispose: (() => void) | undefined;
+        try {
+            let readyHandle:
+                | { session: ReturnType<typeof createPdfSession> | null }
+                | undefined;
+            dispose = render(
+                () =>
+                    PdfPane({
+                        side: "original",
+                        url: "/api/resize.pdf",
+                        get scaleValue() {
+                            return scaleVal();
+                        },
+                        onReady: (h) => {
+                            readyHandle = h;
+                        },
+                    }),
+                document.body,
+            );
+            await vi.waitFor(() =>
+                expect(readyHandle?.session?.loaded()).toBe(true),
+            );
+            vi.useFakeTimers();
+            const viewer = readyHandle!.session!.viewer as unknown as {
+                currentScaleValue: string;
+            };
+            const scaleWrites: string[] = [];
+            let cur = viewer.currentScaleValue;
+            Object.defineProperty(viewer, "currentScaleValue", {
+                configurable: true,
+                get: () => cur,
+                set: (v: string) => {
+                    cur = v;
+                    scaleWrites.push(v);
+                },
+            });
+
+            const fireResize = (w: number) => {
+                width = w;
+                for (const cb of [...roCallbacks]) cb();
+            };
+
+            // 1. 宽度变化 800 → 640：防抖 80ms 后重算 page-width
+            fireResize(640);
+            expect(scaleWrites).toEqual([]);
+            vi.advanceTimersByTime(80);
+            expect(scaleWrites).toEqual(["page-width"]);
+
+            // 2. 隐藏 width===0：忽略，不触发重算
+            fireResize(0);
+            vi.advanceTimersByTime(100);
+            expect(scaleWrites).toEqual(["page-width"]);
+
+            // 3. 0 → 720 从隐藏切可见：立即重算，无需等 80ms
+            fireResize(720);
+            expect(scaleWrites).toEqual(["page-width", "page-width"]);
+
+            // 4. 固定数值缩放 "1.25"：宽度变化不覆盖
+            setScaleVal("1.25");
+            fireResize(900);
+            vi.advanceTimersByTime(100);
+            expect(scaleWrites).toEqual(["page-width", "page-width"]);
+
+            // 5. 切回 "page-fit"：恢复自适应重算
+            setScaleVal("page-fit");
+            fireResize(1024);
+            vi.advanceTimersByTime(80);
+            expect(scaleWrites).toEqual(["page-width", "page-width", "page-fit"]);
+        } finally {
+            dispose?.();
+            vi.useRealTimers();
+            if (origClientWidth) {
+                Object.defineProperty(
+                    HTMLElement.prototype,
+                    "clientWidth",
+                    origClientWidth,
+                );
+            }
+            globalThis.ResizeObserver = origRO;
+        }
     });
 });

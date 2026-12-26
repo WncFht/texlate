@@ -386,7 +386,7 @@ def _make_repair_user(
     if val_ctx:
         ctx_parts.append(val_ctx)
     ctx_parts.append(f"[previous_validation_error]\n{err}")
-    if prev_zh:
+    if prev_zh and "same_source" not in err and prev_zh.strip() != c.content.strip():
         ctx_parts.append(f"[previous_translation]\n{prev_zh}")
     return prompts.compose_user_message(
         f"{c.kind} | repair",

@@ -112,7 +112,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         store.open()
         try:
             ver = store.conn.execute("PRAGMA user_version").fetchone()[0]
-            assert ver == 3  # noqa: PLR2004 -- schema 版本 3（含 idx_cache_last_hit）
+            assert ver == 4  # noqa: PLR2004 -- schema 版本 4（含 idx_events_task_type_seq）
             cols = {r[1] for r in store.conn.execute("PRAGMA table_info(task_usage)")}
             assert {
                 "cache_write_tokens",
@@ -136,7 +136,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         # 二次打开幂等无异常
         store2 = Store(db_path)
         store2.open()
-        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 3  # noqa: PLR2004
+        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
         store2.close()
 
     def test_preexisting_db_missing_is_mock_and_all_five_usage_cols_upgrades_cleanly(
@@ -468,7 +468,7 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
         assert len(seen) == 1
         assert seen[0]["stage"] == "env_judge"
         assert seen[0]["temperature"] == pytest.approx(0.1)
-        assert seen[0]["max_tokens"] == 2048  # noqa: PLR2004
+        assert seen[0]["max_tokens"] == 8192  # noqa: PLR2004
 
     def test_server_translate_stage_runs_env_judge_before_translation(
         self, tmp_path: Path

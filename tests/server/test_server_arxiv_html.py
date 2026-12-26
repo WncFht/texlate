@@ -103,11 +103,17 @@ class TestArxivHtmlE2E:
     def test_reader_dom_view(self, html_client: TestClient) -> None:
         tid = _post_html(html_client)
         wait_terminal(html_client, tid)
+        manifest = html_client.get(f"/api/files/{tid}").json()
+        zh_sha = manifest["artifacts"]["zh_html"]["sha256"]
+        assert zh_sha
         r = html_client.get(f"/api/task/{tid}/reader")
         assert r.status_code == HTTPStatus.OK
         doc = r.json()
         assert doc["view"] == "dom"
-        assert doc["documents"]["translated"]["url"] == f"/api/files/{tid}/zh.html"
+        assert (
+            doc["documents"]["translated"]["url"]
+            == f"/api/files/{tid}/zh.html?version={zh_sha}"
+        )
 
     def test_no_html_source_fault(
         self,

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from functools import partial
@@ -154,12 +155,102 @@ class TestReaderPublishedRevResolution:
             r = c.get(f"/api/task/{tid}/reader")
             assert r.status_code == HTTPStatus.OK, r.text
             body = r.json()
-            assert body["documents"]["translated"]["url"] == f"/api/files/{tid}/zh.pdf"
+            zh_sha = hashlib.sha256(b"%PDF-1.4 zh-rev2").hexdigest()
+            en_sha = hashlib.sha256(b"%PDF-1.4 en-rev2").hexdigest()
+            dual_sha = hashlib.sha256((b2 / "dual.json").read_bytes()).hexdigest()
+            assert (
+                body["documents"]["translated"]["url"]
+                == f"/api/files/{tid}/zh.pdf?version={zh_sha}"
+            )
+            assert (
+                body["documents"]["original"]["url"]
+                == f"/api/files/{tid}/en.pdf?version={en_sha}"
+            )
+            assert body["dual_url"] == f"/api/files/{tid}/dual.json?version={dual_sha}"
             assert body["documents"]["translated"]["version"] == "v_zh"
-            dual_resp = c.get(f"/api/files/{tid}/dual.json")
+            dual_resp = c.get(body["dual_url"])
             assert dual_resp.status_code == HTTPStatus.OK
             assert dual_resp.json()["chunks"][0]["zh"] == "REV2_TRUTH"
-            assert c.get(f"/api/files/{tid}/zh.pdf").content == b"%PDF-1.4 zh-rev2"
+            assert c.get(body["documents"]["translated"]["url"]).content == (
+                b"%PDF-1.4 zh-rev2"
+            )
+
+    def test_seqpos_known_shas_and_atomic_json_compact(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from texlate.compile.align import assemble  # noqa: PLC0415
+        from texlate.core.fs import atomic_json  # noqa: PLC0415
+
+        pretty = tmp_path / "pretty.json"
+        compact = tmp_path / "compact.json"
+        payload = {"a": 1, "b": [2, 3]}
+        atomic_json(pretty, payload)
+        atomic_json(compact, payload, compact=True)
+        assert '\n  "a": 1' in pretty.read_text(encoding="utf-8")
+        assert compact.read_text(encoding="utf-8") == '{"a":1,"b":[2,3]}\n'
+
+        en_pdf = tmp_path / "en.pdf"
+        zh_pdf = tmp_path / "zh.pdf"
+        dual_path = tmp_path / "dual.json"
+        cache_path = tmp_path / "seqpos.json"
+        en_pdf.write_bytes(b"%PDF-1.4 en")
+        zh_pdf.write_bytes(b"%PDF-1.4 zh")
+        dual = {"version": 1, "documents": {}, "chunks": [{"seq": 0, "en": "a"}]}
+        atomic_json(dual_path, dual, compact=True)
+        cached_fp = {
+            "v": assemble.SEQPOS_CACHE_VERSION,
+            "en_sha256": "en-sqlite-sha",
+            "zh_sha256": "zh-sqlite-sha",
+            "dual_sha256": "dual-sqlite-sha",
+        }
+        atomic_json(
+            cache_path,
+            {
+                "v": assemble.SEQPOS_CACHE_VERSION,
+                "fingerprint": cached_fp,
+                "seqpos": {"0": {}},
+            },
+            compact=True,
+        )
+
+        hash_calls: list[str] = []
+        orig_sha = assemble._sha256_file  # noqa: SLF001
+
+        def _spy_sha(path: Path) -> str:
+            hash_calls.append(path.name)
+            return orig_sha(path)
+
+        monkeypatch.setattr(assemble, "_sha256_file", _spy_sha)
+        # 全部 known_shas 非空 → 零次磁盘哈希
+        hit = assemble.seqpos_for_build(
+            en_pdf,
+            zh_pdf,
+            dual_path,
+            cache_path,
+            dual=dual,
+            known_shas=("en-sqlite-sha", "zh-sqlite-sha", "dual-sqlite-sha"),
+        )
+        assert hit == {"0": {}}
+        assert hash_calls == []
+
+        # 部分为空串/None → 仅对该文件回退 _sha256_file
+        monkeypatch.setattr(
+            assemble,
+            "compute_seqpos",
+            lambda *_args, **_kwargs: {"0": {"o": {"page": 1, "fraction": 0.1}}},
+        )
+        res = assemble.seqpos_for_build(
+            en_pdf,
+            zh_pdf,
+            dual_path,
+            cache_path,
+            dual=dual,
+            known_shas=("", None, "dual-sqlite-sha"),
+        )
+        assert res == {"0": {"o": {"page": 1, "fraction": 0.1}}}
+        assert hash_calls == ["en.pdf", "zh.pdf"]
+        # 缓存落盘应为紧凑 JSON
+        assert "\n  " not in cache_path.read_text(encoding="utf-8")
 
 
 class TestRunnerEndToEndRevisions:

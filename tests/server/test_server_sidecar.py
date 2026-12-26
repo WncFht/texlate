@@ -188,10 +188,10 @@ class TestSpaCacheHeaders:
         assert "immutable" in r.headers["Cache-Control"]
 
     def test_stable_name_default(self, spa_client: TestClient) -> None:
-        """pdfjs bcmap 是稳定名资源——不贴 immutable（发版不吃旧缓存）。"""
+        """pdfjs 资源使用 7 天缓存策略且不贴 immutable。"""
         r = spa_client.get("/pdfjs/x.bcmap")
         assert r.status_code == 200  # noqa: PLR2004
-        assert "Cache-Control" not in r.headers
+        assert r.headers["Cache-Control"] == "public, max-age=604800"
 
     def test_traversal_still_404(self, spa_client: TestClient) -> None:
         r = spa_client.get("/../../pyproject.toml")

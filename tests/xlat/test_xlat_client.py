@@ -554,7 +554,7 @@ class TestStatelessDialects:
         assert hdr_oa == {"Authorization": "Bearer sk-1"}
         assert body_oa["reasoning_effort"] == "high"
         assert "temperature" not in body_oa
-        assert body_oa["max_tokens"] == cl.REASONING_MIN_MAX_TOKENS
+        assert body_oa["max_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
 
         url_rp, hdr_rp, body_rp = dial.build_request(
             "responses",
@@ -570,7 +570,7 @@ class TestStatelessDialects:
         assert body_rp["reasoning"] == {"effort": "high"}
         assert "temperature" not in body_rp
         assert body_rp["instructions"] == "You translate."
-        assert body_rp["max_output_tokens"] == cl.REASONING_MIN_MAX_TOKENS
+        assert body_rp["max_output_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
 
         url_an, hdr_an, body_an = dial.build_request(
             "anthropic",

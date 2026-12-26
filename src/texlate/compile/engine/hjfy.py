@@ -25,6 +25,8 @@ import os
 import re
 import shutil
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final
 
@@ -37,7 +39,7 @@ from texlate.compile.prepare import (
     read_tex_safe,
 )
 from texlate.compile.toolchain import resolve_tool
-from texlate.core.fs import cache_root, safe_is_file, safe_resolve
+from texlate.core.fs import cache_root, safe_is_file, safe_resolve, sha256_file
 from texlate.core.sandbox import _texmfdist, find_tool, run_process
 
 log = logging.getLogger(__name__)
@@ -300,15 +302,47 @@ _CJK_SLOT_ENV_ALIASES: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
+_ALL_CJK_ENV_KEYS: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys(
+        alias for aliases in _CJK_SLOT_ENV_ALIASES.values() for alias in aliases
+    )
+)
+_BIN_HASH_CACHE_MAX: Final = 32
+_BIN_HASH_CACHE_LOCK: Final = threading.Lock()
+_BIN_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+
+_FONT_CACHE_MAX: Final = 16
+_FONT_CACHE_LOCK: Final = threading.Lock()
+_FONT_CACHE: dict[tuple[str, tuple[tuple[str, str], ...]], dict[str, Path]] = {}
+
+
+def _cjk_env_override_key() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (key, (os.environ.get(key) or "").strip()) for key in _ALL_CJK_ENV_KEYS
+    )
+
+
 def _file_sha256_short(path: Path) -> str:
-    h = hashlib.sha256()
+    """按 ``(resolved_path, mtime_ns, size)`` 有界缓存的短 SHA-256（流式 ``sha256_file``）。"""
     try:
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(65536), b""):
-                h.update(chunk)
+        resolved = path.resolve()
+        st = resolved.stat()
     except OSError:
         return "000000000000"
-    return h.hexdigest()[:12]
+    key = (str(resolved), st.st_mtime_ns, st.st_size)
+    with _BIN_HASH_CACHE_LOCK:
+        cached = _BIN_HASH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        digest = sha256_file(resolved)[:12]
+    except OSError:
+        return "000000000000"
+    with _BIN_HASH_CACHE_LOCK:
+        if len(_BIN_HASH_CACHE) >= _BIN_HASH_CACHE_MAX:
+            _BIN_HASH_CACHE.pop(next(iter(_BIN_HASH_CACHE)))
+        _BIN_HASH_CACHE[key] = digest
+    return digest
 
 
 def _font_search_roots() -> list[Path]:
@@ -341,6 +375,9 @@ def _font_search_roots() -> list[Path]:
                 )
             )
     return list(dict.fromkeys(roots))
+
+
+_DEFAULT_FONT_SEARCH_ROOTS: Final = _font_search_roots
 
 
 #: 繁体中文（TC）优先字形候选表：单语种繁中 OTF/TTF 严格排在多语种 .ttc 之前。
@@ -440,31 +477,45 @@ class HjfyPdflatexEngine(_TeXLiveBase):
 
     def resolve_cjk_fonts(self) -> dict[str, Path]:
         """确定性解析全部 6 个 CJK 字体槽位 → ``{env_var: resolved_path}``。"""
+        lang = self.cjk_lang.strip().upper() or HJFY_CJK_DEFAULT_LANG
+        use_cache = _font_search_roots is _DEFAULT_FONT_SEARCH_ROOTS
+        cache_key = (lang, _cjk_env_override_key())
+        cached: dict[str, Path] | None = None
+        if use_cache:
+            with _FONT_CACHE_LOCK:
+                cached = _FONT_CACHE.get(cache_key)
+        if cached and all(p.is_file() for p in cached.values()):
+            resolved = dict(cached)
+        else:
+            resolved = {}
+            for slot in _CJK_SLOT_CANDIDATES:
+                found = _env_font_path(*_CJK_SLOT_ENV_ALIASES[slot])
+                if found is None:
+                    found = next(
+                        (
+                            p.resolve()
+                            for p in _candidate_font_paths_for_slot(
+                                slot, cjk_lang=self.cjk_lang
+                            )
+                            if p.is_file()
+                        ),
+                        None,
+                    )
+                if found is not None:
+                    resolved[slot] = found
+            if use_cache and resolved:
+                with _FONT_CACHE_LOCK:
+                    if len(_FONT_CACHE) >= _FONT_CACHE_MAX:
+                        _FONT_CACHE.pop(next(iter(_FONT_CACHE)))
+                    _FONT_CACHE[cache_key] = dict(resolved)
+
         ctor_overrides: dict[str, Path | None] = {
             "HJFY_CJK_SERIF": self.cjk_font,
             "HJFY_CJK_SERIF_BOLD": self.cjk_bold_font,
         }
-        resolved: dict[str, Path] = {}
-        for slot in _CJK_SLOT_CANDIDATES:
-            override = ctor_overrides.get(slot)
-            found: Path | None = (
-                override.resolve() if (override and override.is_file()) else None
-            )
-            if found is None:
-                found = _env_font_path(*_CJK_SLOT_ENV_ALIASES[slot])
-            if found is None:
-                found = next(
-                    (
-                        p.resolve()
-                        for p in _candidate_font_paths_for_slot(
-                            slot, cjk_lang=self.cjk_lang
-                        )
-                        if p.is_file()
-                    ),
-                    None,
-                )
-            if found is not None:
-                resolved[slot] = found
+        for slot, override in ctor_overrides.items():
+            if override is not None and override.is_file():
+                resolved[slot] = override.resolve()
         return resolved
 
     def ensure_fmt(self, binary: str) -> Path:
@@ -545,6 +596,71 @@ class HjfyPdflatexEngine(_TeXLiveBase):
             env["HJFY_CJK_BOLD_FONT"] = str(fonts["HJFY_CJK_SERIF_BOLD"])
         return env, extra_read
 
+    @staticmethod
+    def _convert_ps_to_pdf(
+        gs: str,
+        root: Path,
+        item: tuple[Path, Path, Path],
+        *,
+        env: dict[str, str],
+        timeout_per_file: float,
+    ) -> tuple[bool, str | None, Path]:
+        src, dst, dst_key = item
+        fd, tmp_name = tempfile.mkstemp(
+            dir=src.parent, prefix=f".{src.stem}.", suffix=".pdf.tmp"
+        )
+        os.close(fd)
+        tmp_pdf = Path(tmp_name)
+        moved = False
+        try:
+            rc, _out_s, _sec, to = run_process(
+                [
+                    gs,
+                    "-dSAFER",
+                    "-dBATCH",
+                    "-dNOPAUSE",
+                    "-dEPSCrop",
+                    "-sDEVICE=pdfwrite",
+                    f"-sOutputFile={tmp_pdf}",
+                    str(src),
+                ],
+                cwd=src.parent,
+                env=env,
+                timeout=timeout_per_file,
+            )
+            if rc == 0 and not to and tmp_pdf.is_file() and tmp_pdf.stat().st_size > 0:
+                tmp_pdf.replace(dst)
+                moved = True
+                return True, None, dst_key
+            return False, src.relative_to(root).as_posix(), dst_key
+        except OSError:
+            return False, src.relative_to(root).as_posix(), dst_key
+        finally:
+            if not moved:
+                with contextlib.suppress(OSError):
+                    tmp_pdf.unlink(missing_ok=True)
+
+    @staticmethod
+    def _collect_ps_candidates(
+        root: Path,
+    ) -> tuple[list[tuple[Path, Path, Path]], set[Path]]:
+        """按目标 ``.pdf`` 去重收集待转换 EPS/PS 清单与已存在 PDF 集合。"""
+        converted_stems: set[Path] = set()
+        seen_dsts: set[Path] = set()
+        candidates: list[tuple[Path, Path, Path]] = []
+        for src in sorted(iter_project_files(root, _PS_CONVERT_EXTS)):
+            dst = src.with_suffix(".pdf")
+            dst_key = dst.resolve()
+            # 按目标 .pdf 去重，防止同目录 fig.eps + fig.ps 并发竞争写同一输出
+            if dst_key in seen_dsts:
+                continue
+            seen_dsts.add(dst_key)
+            if dst.is_file() and dst.stat().st_size > 0:
+                converted_stems.add(dst_key)
+                continue
+            candidates.append((src, dst, dst_key))
+        return candidates, converted_stems
+
     def preconvert_eps_ps(
         self, root: Path, *, timeout_per_file: float = 30.0
     ) -> dict[str, object]:
@@ -558,50 +674,29 @@ class HjfyPdflatexEngine(_TeXLiveBase):
                 "failed": [],
                 "rewritten_refs": 0,
             }
+        candidates, converted_stems = self._collect_ps_candidates(root)
+        gs_env = self._env(None)
+
+        def _run(item: tuple[Path, Path, Path]) -> tuple[bool, str | None, Path]:
+            return self._convert_ps_to_pdf(
+                gs, root, item, env=gs_env, timeout_per_file=timeout_per_file
+            )
+
+        if len(candidates) <= 1:
+            results = [_run(item) for item in candidates]
+        else:
+            max_workers = min(4, os.cpu_count() or 2)
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                results = list(pool.map(_run, candidates))
+
         converted = 0
         failed: list[str] = []
-        converted_stems: set[Path] = set()
-        for src in sorted(iter_project_files(root, _PS_CONVERT_EXTS)):
-            dst = src.with_suffix(".pdf")
-            if dst.is_file() and dst.stat().st_size > 0:
-                converted_stems.add(dst.resolve())
-                continue
-            fd, tmp_name = tempfile.mkstemp(
-                dir=src.parent, prefix=f".{src.stem}.", suffix=".pdf.tmp"
-            )
-            os.close(fd)
-            tmp_pdf = Path(tmp_name)
-            try:
-                rc, _out_s, _sec, to = run_process(
-                    [
-                        gs,
-                        "-dSAFER",
-                        "-dBATCH",
-                        "-dNOPAUSE",
-                        "-dEPSCrop",
-                        "-sDEVICE=pdfwrite",
-                        f"-sOutputFile={tmp_pdf}",
-                        str(src),
-                    ],
-                    cwd=src.parent,
-                    env=self._env(None),
-                    timeout=timeout_per_file,
-                )
-                if (
-                    rc == 0
-                    and not to
-                    and tmp_pdf.is_file()
-                    and tmp_pdf.stat().st_size > 0
-                ):
-                    tmp_pdf.replace(dst)
-                    converted += 1
-                    converted_stems.add(dst.resolve())
-                else:
-                    tmp_pdf.unlink(missing_ok=True)
-                    failed.append(src.relative_to(root).as_posix())
-            except OSError:
-                tmp_pdf.unlink(missing_ok=True)
-                failed.append(src.relative_to(root).as_posix())
+        for ok, err_rel, dst_key in results:
+            if ok:
+                converted += 1
+                converted_stems.add(dst_key)
+            elif err_rel is not None:
+                failed.append(err_rel)
 
         rewritten_refs = self._strip_converted_ps_exts(root, converted_stems)
         return {

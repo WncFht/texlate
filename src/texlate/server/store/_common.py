@@ -136,6 +136,8 @@ CREATE TABLE IF NOT EXISTS task_events (
   created_at REAL NOT NULL,
   PRIMARY KEY (task_id, seq)
 );
+CREATE INDEX IF NOT EXISTS idx_events_task_type_seq
+  ON task_events (task_id, type, seq);
 
 -- T4：全阶段真实 usage/latency 聚合（ChatClient.usage_sink → worker 单源记账）
 CREATE TABLE IF NOT EXISTS task_usage (

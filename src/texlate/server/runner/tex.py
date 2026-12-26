@@ -6,9 +6,17 @@ import asyncio
 import contextlib
 import json
 import shutil
-from typing import TYPE_CHECKING, Any
+import threading
+from typing import TYPE_CHECKING, Any, Final
 
-from texlate.core.config import ENV_NO_RESID_SWEEP, env_flag, opt_switch
+from texlate.compile.engine import RouteDecision, engine_for, route_project
+from texlate.core.config import (
+    ENV_NO_RESID_SWEEP,
+    ENV_NO_SEQ_MARKS,
+    env_flag,
+    opt_switch,
+)
+from texlate.pipeline._artifacts import compile_en_pdf
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
@@ -23,6 +31,7 @@ from texlate.pipeline.config import (
 from texlate.pipeline.logfix import make_llm_hook
 from texlate.pipeline.retranslate import retranslate_chunk
 from texlate.pipeline.tex import compile_and_align_revision, parse_base, prepare_base
+from texlate.pipeline.tex_base import _safe_probe
 from texlate.server.runner.fetch import (
     fetch_tex_source,
     maybe_share_pack,
@@ -34,6 +43,7 @@ from texlate.server.runner.state import (
     RunContext,
     Secrets,
     SegmentCache,
+    make_resid_segment_cache,
     make_segment_cache,
 )
 from texlate.server.runner.translate import (
@@ -52,7 +62,6 @@ from texlate.server.runner.translators import (
 from texlate.xlat.client import AuthError
 
 if TYPE_CHECKING:
-    import threading
     from collections.abc import Mapping
     from pathlib import Path
 
@@ -60,6 +69,23 @@ if TYPE_CHECKING:
     from texlate.server.runner.core import TaskRunner
     from texlate.xlat.pipeline import Translator
     from texlate.xlat.prompts import PaperPromptPrefix
+
+_DEFAULT_COMPILE_AND_ALIGN: Final = compile_and_align_revision
+
+
+def _should_prefetch_en(
+    runner: TaskRunner,
+    *,
+    is_share_import: bool,
+    route: RouteDecision,
+) -> bool:
+    """判定当前任务是否应在译期并行预编译 ``en.pdf``（跳过单测 mock 编排路径）。"""
+    _ = runner
+    if is_share_import or route.reject or not route.engines:
+        return False
+    if route.engines[0] not in ("hjfy-pdflatex", "xelatex"):
+        return False
+    return compile_and_align_revision is _DEFAULT_COMPILE_AND_ALIGN
 
 
 def _delivered_translations(db_rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -341,6 +367,14 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
     served_by: dict[str, int] = {}
     prefix: PaperPromptPrefix | None = None
     seg_cache: SegmentCache | NullSegmentCache | None = None
+    resid_cache: SegmentCache | NullSegmentCache | None = None
+    en_abort = threading.Event()
+    en_cleanup_lock = threading.Lock()
+    en_thread_done = threading.Event()
+    en_outer_left = False
+    en_cleaned = False
+    en_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None
+    en_prefetch_dir: Path | None = None
 
     def _on_served(label: str) -> None:
         served_by[label] = served_by.get(label, 0) + 1
@@ -362,6 +396,69 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             )
             for c in translator_clients(task_translator):
                 c.usage_sink = task_usage_sink
+
+        # 在译前启动隔离的 en.pdf 预编译，使 LLM 等待期与 TeX 编译充分重叠
+        if not is_share_import:
+            route_prefer = str(opts.get("engine") or cfg_json.get("engine") or "auto")
+            prefetch_route = route_project(base_dir, prefer=route_prefer)
+            if _should_prefetch_en(
+                runner, is_share_import=is_share_import, route=prefetch_route
+            ):
+                prefetch_rev = int(row.get("published_rev") or 0) + 1
+                en_prefetch_dir = (
+                    task_root / "builds" / f"rev-{prefetch_rev}-en-prefetch"
+                )
+                primary_eng_name = prefetch_route.engines[0]
+                en_eng = (
+                    runner.engine_factory(primary_eng_name)
+                    if runner.engine_factory is not None
+                    else engine_for(primary_eng_name)
+                )
+                prefetch_seq_marks = opt_switch(
+                    opts,
+                    "seq_marks",
+                    lambda: not env_flag(ENV_NO_SEQ_MARKS, default=False),
+                )
+                prefetch_policy = RepairPolicy.resolve(opts)
+                en_cb = PipelineCallbacks(
+                    on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
+                    on_warning=lambda c, m: runner.emit_warning(
+                        task_id, c, m, secrets.api_key
+                    ),
+                    should_cancel=lambda: cancel_flag.is_set() or en_abort.is_set(),
+                )
+
+                def _run_en_prefetch() -> tuple[Path | None, set[str]]:
+                    nonlocal en_cleaned
+                    assert en_prefetch_dir is not None  # noqa: S101
+                    try:
+                        if en_abort.is_set() or cancel_flag.is_set():
+                            return None, set()
+                        return compile_en_pdf(
+                            base_dir,
+                            en_prefetch_dir / "en",
+                            en_prefetch_dir / "en.pdf",
+                            main_rel,
+                            en_eng,
+                            scans,
+                            seq_marks=prefetch_seq_marks,
+                            timeout=runner.compile_timeout,
+                            fixloop_on=prefetch_policy.fixloop,
+                            callbacks=en_cb,
+                            probe_fn=_safe_probe,
+                        )
+                    finally:
+                        should_clean = False
+                        with en_cleanup_lock:
+                            en_thread_done.set()
+                            if (en_outer_left or en_abort.is_set()) and not en_cleaned:
+                                en_cleaned = True
+                                should_clean = True
+                        if should_clean:
+                            with contextlib.suppress(OSError):
+                                shutil.rmtree(en_prefetch_dir, ignore_errors=True)
+
+                en_task = asyncio.create_task(asyncio.to_thread(_run_en_prefetch))
 
         if not share_sourced:
             tr_out = await run_translate_stage(
@@ -388,6 +485,14 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         resid_sweep_enabled = opt_switch(
             opts, "resid_sweep", lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False)
         )
+        if not share_sourced and resid_sweep_enabled:
+            resid_cache = make_resid_segment_cache(
+                runner.store,
+                model=str(row["model"]),
+                target_lang=str(row["target_lang"]),
+                secrets=secrets,
+                options=opts,
+            )
 
         # 若编译期需 LLM 但译前未建翻译器（例如 0 块工程开启 fixloop_llm），按需补建单实例
         need_compile_llm = not share_sourced and (
@@ -473,10 +578,28 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             policy=policy,
             prefix=prefix,
             cache=seg_cache,
+            resid_cache=resid_cache,
+            en_prefetch_task=en_task,
         )
     finally:
+        if en_task is not None and not en_task.done():
+            en_abort.set()
+            en_task.cancel()
+            await asyncio.gather(en_task, return_exceptions=True)
+        if en_prefetch_dir is not None:
+            should_clean_outer = False
+            with en_cleanup_lock:
+                en_outer_left = True
+                if (en_task is None or en_thread_done.is_set()) and not en_cleaned:
+                    en_cleaned = True
+                    should_clean_outer = True
+            if should_clean_outer:
+                with contextlib.suppress(OSError):
+                    shutil.rmtree(en_prefetch_dir, ignore_errors=True)
         with contextlib.suppress(Exception):
             _flush_seg_cache(runner, seg_cache)
+        with contextlib.suppress(Exception):
+            _flush_seg_cache(runner, resid_cache)
         _record_usage_delta(runner, task_id, row, drain_usage_meter(task_usage))
         if served_by:
             runner.merge_options(task_id, row, served_by=served_by)

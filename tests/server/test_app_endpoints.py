@@ -923,7 +923,7 @@ class TestReaderGet:
         assert client.get(f"/api/task/{tid}/reader").json()["view"] == "dom"
 
     def test_dom_documents_urls(self, client: TestClient) -> None:
-        """``kind=arxiv_html`` 的 documents url → en.html/zh.html（非 PDF 对）。"""
+        """``kind=arxiv_html`` 的 documents url → en.html/zh.html（有 SQLite sha 时附 ?version=）。"""
         tid = _mk_kind_task(client, "arxiv_html")
         _write_dual(
             client,
@@ -936,10 +936,14 @@ class TestReaderGet:
                 "chunks": [],
             },
         )
-        reg_artifact(client, tid, "zh_html", "zh.html", b"<html/>")
+        zh_rec = reg_artifact(client, tid, "zh_html", "zh.html", b"<html/>")
         doc = client.get(f"/api/task/{tid}/reader").json()
         assert doc["documents"]["original"]["url"] == f"/api/files/{tid}/en.html"
-        assert doc["documents"]["translated"]["url"] == f"/api/files/{tid}/zh.html"
+        assert (
+            doc["documents"]["translated"]["url"]
+            == f"/api/files/{tid}/zh.html?version={zh_rec['sha256']}"
+        )
+        assert doc["dual_url"].startswith(f"/api/files/{tid}/dual.json?version=")
         assert doc["view"] == "dom"
         # 对照：kind=arxiv 仍发 PDF 对
         tid2 = _mk_kind_task(client, "arxiv")

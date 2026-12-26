@@ -385,7 +385,9 @@ def test_cjk_punct_macro_break_fix_cases_and_safety() -> None:
             r"\textsc{k}",
         ):
             src = f"甲{punc}{macro}乙"
-            assert cjk_punct_macro_break_fix(src) == f"甲{punc}\\hskip 0pt\\relax{macro}乙"
+            assert (
+                cjk_punct_macro_break_fix(src) == f"甲{punc}\\hskip 0pt\\relax{macro}乙"
+            )
 
     # 已有胶水/断行宏、非目标宏、前缀撞名均不动
     for keep in (

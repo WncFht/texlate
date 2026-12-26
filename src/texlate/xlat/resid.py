@@ -83,6 +83,7 @@ from texlate.xlat.client import (
 from texlate.xlat.pipeline.repair import BudgetGuard
 from texlate.xlat.pipeline.translator import call_translator
 from texlate.xlat.placeholders import decode_newlines
+from texlate.xlat.retry import no_contract_retry
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:
@@ -384,9 +385,9 @@ def _brace_arg_spans(masked: str) -> list[tuple[int, int]]:
     return out
 
 
-#: 残英微批默认容量（4000 字符 / 16 条，避免 1 span = 1 HTTP 请求开销）
+#: 残英微批默认容量（4000 字符 / 32 条，避免 1 span = 1 HTTP 请求开销）
 RESID_BATCH_MAX_CHARS: Final = 4000
-RESID_BATCH_MAX_ITEMS: Final = 16
+RESID_BATCH_MAX_ITEMS: Final = 32
 
 #: 行内无害排版包裹命令白名单——``find_resid_spans`` 对这些单参数排版壳做
 #: 等长透传，防止 ``\mbox{...}`` / ``\textbf{...}`` 把完整英文句从中间劈碎。
@@ -812,14 +813,17 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
     cache: dict | None = None,
     prefix: PaperPromptPrefix | None = None,
     target_lang: str | None = None,
+    seen_none: set[str] | None = None,
 ) -> dict:
     """``sweep_tree``——``root`` 下全部 ``.tex`` 残英微批清扫回写；返回 metrics。
 
     - 当目标语言为英文（``target_lang == "en"``）时直接跳过并返回空 metrics；
     - 支持传入论文冻结 ``prefix: PaperPromptPrefix`` 以 100% 复用主翻译 KV 缓存与术语表；
-    - 唯一未命中缓存的残英按 ``[n]`` 协议微批发送（默认 4000 字符 / 16 条），
+    - 唯一未命中缓存的残英按 ``[n]`` 协议微批发送（默认 4000 字符 / 32 条），
+      多批时先单飞最短批暖热 KV 前缀再并发其余批；
       仅在截断/空响应/过滤/畸形响应或解析失败时二分，遇 ``AuthError``/``BillingError``
       立即熔断中止整轮清扫，其余 ``ChatError`` 跳过当前批不二分，并受 ``BudgetGuard`` 约束；
+    - ``seen_none`` 记录已被清理闸拒收的 ``kept_en`` 原文，供跨引擎回退调用跳过重复发送；
     - 所有批与单条响应均经 ``decode_newlines`` 还原换行编码，并打标 ``usage_stage("resid")``。
     """
     empty_metrics = {
@@ -847,6 +851,9 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
     table: dict[str, str | None] = {}
     pending: list[str] = []
     for run in uniq:
+        if seen_none is not None and run in seen_none:
+            table[run] = None
+            continue
         key = segment_key(run, _CACHE_ROLE)
         if cache is not None and key in cache:
             zh = _clean_zh(str(cache[key]))
@@ -880,6 +887,8 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
         zh = _clean_zh(decode_newlines(raw_part))
         if zh is not None and cache is not None:
             cache[segment_key(run, _CACHE_ROLE)] = zh
+        elif zh is None and seen_none is not None:
+            seen_none.add(run)
         table[run] = zh
 
     async def _invoke(system: str, user: str, cache_key: str | None) -> str | None:
@@ -895,6 +904,7 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
                         temperature=opts.temperature,
                         max_tokens=opts.max_tokens,
                         prompt_cache_key=cache_key,
+                        reasoning_effort="none",
                     ),
                     timeout=opts.span_timeout,
                 )
@@ -928,7 +938,11 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
         payload, _members = encode_batch_members([re.sub(r"\s+", " ", r) for r in runs])
         system, user, cache_key = _resid_messages(payload, batch=True, prefix=prefix)
         try:
-            raw = await _invoke(system, user, cache_key)
+            if len(runs) >= 2:  # noqa: PLR2004 -- 多成员批禁盲目合同重试，交由二分拆批
+                with no_contract_retry():
+                    raw = await _invoke(system, user, cache_key)
+            else:
+                raw = await _invoke(system, user, cache_key)
         except (AuthError, BillingError):
             aborted = True
             return "skip", None
@@ -967,9 +981,18 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
         _mark_none(runs)
 
     if batches:
-        await asyncio.gather(
-            *(_translate_batch([pending[i] for i in grp]) for grp in batches)
-        )
+        # 多批时先单飞最短批暖热 KV 缓存，再并发执行其余批次
+        if len(batches) > 1:
+            warmup_idx = min(
+                range(len(batches)),
+                key=lambda bi: sum(len(clean_for_pack[i]) for i in batches[bi]),
+            )
+            warmup_grp = batches.pop(warmup_idx)
+            await _translate_batch([pending[i] for i in warmup_grp])
+        if batches:
+            await asyncio.gather(
+                *(_translate_batch([pending[i] for i in grp]) for grp in batches)
+            )
 
     await asyncio.to_thread(_apply_jobs, jobs, table, metrics)
     return metrics

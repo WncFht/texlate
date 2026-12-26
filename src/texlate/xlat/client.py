@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -34,6 +35,7 @@ from texlate.core.config import (
     env_raw,
 )
 from texlate.xlat._dialects import (
+    REASONING_ACTIVE_MIN_MAX_TOKENS,
     REASONING_EFFORTS,
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
@@ -92,6 +94,7 @@ __all__ = [
     "DEFAULT_TIMEOUT",
     "LOOPBACK_HOSTS",
     "PROVIDER_KEY_ENV",
+    "REASONING_ACTIVE_MIN_MAX_TOKENS",
     "REASONING_EFFORTS",
     "REASONING_MIN_MAX_TOKENS",
     "TAILNET_V4",
@@ -121,6 +124,7 @@ __all__ = [
     "env_key_for_url",
     "normalize_base_url",
     "provider_for_url",
+    "reset_capability_cache",
     "usage_stage",
 ]
 
@@ -148,6 +152,17 @@ DEFAULT_MODEL = DEFAULT_MODEL_PREFERENCE[0]
 # ---------------------------------------------------------------- provider 识别（host→provider，照 texglot providers.py）
 
 
+_EXACT_HOST_PROVIDER: dict[str, str] = {
+    "api.anthropic.com": "anthropic",
+    "api.deepseek.com": "deepseek",
+    "api.openai.com": "openai",
+    "openrouter.ai": "openrouter",
+    "dashscope.aliyuncs.com": "qwen",
+    "dashscope-intl.aliyuncs.com": "qwen",
+    "dashscope-us.aliyuncs.com": "qwen",
+}
+
+
 def provider_for_url(base_url: str) -> str:
     """Hostname → provider id。原则：按可信 API host 识别，绝不看模型名。"""
     try:
@@ -156,21 +171,17 @@ def provider_for_url(base_url: str) -> str:
         host = ""  # 畸形 URL 按未知 host 处理（落空到 "custom"），请求期 InvalidURL→ChatError 再报
     if host in LOOPBACK_HOSTS:
         return "gateway"
-    if host == "api.anthropic.com":
-        return "anthropic"
-    if host == "api.deepseek.com":
-        return "deepseek"
-    if host in {
-        "dashscope.aliyuncs.com",
-        "dashscope-intl.aliyuncs.com",
-        "dashscope-us.aliyuncs.com",
-    } or re.fullmatch(
+    if exact := _EXACT_HOST_PROVIDER.get(host):
+        return exact
+    if host.endswith(".openrouter.ai"):
+        return "openrouter"
+    if re.fullmatch(
         r"[a-z0-9-]+\.(?:cn-beijing|ap-southeast-1|ap-northeast-1"
         r"|eu-central-1|cn-hongkong)\.maas\.aliyuncs\.com",
         host,
     ):
         return "qwen"
-    if host.endswith(".openai.azure.com") or host == "api.openai.com":
+    if host.endswith(".openai.azure.com"):
         return "openai"
     return "custom"
 
@@ -181,6 +192,7 @@ PROVIDER_KEY_ENV: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "qwen": "DASHSCOPE_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
     "gateway": ENV_GATEWAY_KEY,
     "custom": ENV_API_KEY,
 }
@@ -296,6 +308,152 @@ _PARAM_REJECT_MARKERS: tuple[str, ...] = (
 )
 
 
+_PARAM_NAME_UNSUPPORTED_MARKERS: tuple[str, ...] = (
+    "unsupported parameter",
+    "unknown parameter",
+    "unrecognized request argument",
+    "extra_forbidden",
+    "additional properties",
+    "unexpected keyword",
+    "unknown field",
+    "unrecognized field",
+)
+_VALUE_REJECT_MARKERS: tuple[str, ...] = (
+    "invalid value",
+    "supported values",
+    "must be one of",
+    "not a valid",
+    "valid values",
+    "allowed values",
+    "not one of",
+    "expected one of",
+)
+#: ``reasoning_effort`` 低档值拒绝时的渐进退让阶梯（避免直接剥离回落至默认 medium 思考）
+_EFFORT_STEP_DOWN: dict[str, str] = {
+    "none": "minimal",
+    "minimal": "low",
+    "low": "",
+}
+_EFFORT_RANK: dict[str, int] = {"none": 0, "minimal": 1, "low": 2}
+
+#: 进程级能力降级缓存 TTL（30 分钟）与容量上限
+_CAP_CACHE_TTL_S = 1800.0
+_CAP_CACHE_MAX_ENTRIES = 256
+_CAP_CACHE_LOCK = threading.Lock()
+_GLOBAL_UNSUPPORTED_PARAMS: dict[tuple[str, str], tuple[set[str], float]] = {}
+_GLOBAL_EFFORT_FLOOR: dict[tuple[str, str], tuple[str, float]] = {}
+
+
+def reset_capability_cache() -> None:
+    """清空进程级 LLM 能力降级缓存（供测试隔离与运行时重置）。"""
+    with _CAP_CACHE_LOCK:
+        _GLOBAL_UNSUPPORTED_PARAMS.clear()
+        _GLOBAL_EFFORT_FLOOR.clear()
+
+
+def _prune_cache[V](cache: dict[tuple[str, str], tuple[V, float]], now: float) -> None:
+    """清理过期条目并按最旧时间戳淘汰至 ``_CAP_CACHE_MAX_ENTRIES`` 以内（调用方须持锁）。"""
+    expired = [k for k, (_v, ts) in cache.items() if now - ts > _CAP_CACHE_TTL_S]
+    for k in expired:
+        del cache[k]
+    while len(cache) >= _CAP_CACHE_MAX_ENTRIES:
+        oldest_key = min(cache, key=lambda k: cache[k][1])
+        del cache[oldest_key]
+
+
+def _get_unsupported_params(key: tuple[str, str]) -> set[str]:
+    with _CAP_CACHE_LOCK:
+        entry = _GLOBAL_UNSUPPORTED_PARAMS.get(key)
+        if entry is None:
+            return set()
+        bad, ts = entry
+        if time.monotonic() - ts > _CAP_CACHE_TTL_S:
+            _GLOBAL_UNSUPPORTED_PARAMS.pop(key, None)
+            return set()
+        return set(bad)
+
+
+def _record_unsupported_params(key: tuple[str, str], bad: set[str]) -> None:
+    with _CAP_CACHE_LOCK:
+        now = time.monotonic()
+        entry = _GLOBAL_UNSUPPORTED_PARAMS.get(key)
+        cur: set[str] = set()
+        if entry is not None:
+            existing, ts = entry
+            if now - ts <= _CAP_CACHE_TTL_S:
+                cur.update(existing)
+            else:
+                _GLOBAL_UNSUPPORTED_PARAMS.pop(key, None)
+        cur.update(bad)
+        if key not in _GLOBAL_UNSUPPORTED_PARAMS:
+            _prune_cache(_GLOBAL_UNSUPPORTED_PARAMS, now)
+        _GLOBAL_UNSUPPORTED_PARAMS[key] = (cur, now)
+
+
+def _get_effort_floor(key: tuple[str, str]) -> str | None:
+    with _CAP_CACHE_LOCK:
+        entry = _GLOBAL_EFFORT_FLOOR.get(key)
+        if entry is None:
+            return None
+        floor, ts = entry
+        if time.monotonic() - ts > _CAP_CACHE_TTL_S:
+            _GLOBAL_EFFORT_FLOOR.pop(key, None)
+            return None
+        return floor
+
+
+def _record_effort_floor(key: tuple[str, str], floor: str) -> None:
+    """单调上调 ``reasoning_effort`` 退让下限（防并发乱序回退）。"""
+    with _CAP_CACHE_LOCK:
+        now = time.monotonic()
+        entry = _GLOBAL_EFFORT_FLOOR.get(key)
+        if entry is not None:
+            cur_floor, ts = entry
+            if now - ts <= _CAP_CACHE_TTL_S:
+                if _EFFORT_RANK.get(floor, 99) <= _EFFORT_RANK.get(cur_floor, 99):
+                    return
+            else:
+                _GLOBAL_EFFORT_FLOOR.pop(key, None)
+        if key not in _GLOBAL_EFFORT_FLOOR:
+            _prune_cache(_GLOBAL_EFFORT_FLOOR, now)
+        _GLOBAL_EFFORT_FLOOR[key] = (floor, now)
+
+
+def _is_reasoning_value_rejection(
+    body: dict[str, Any], opts: ChatOptions, err_text: str
+) -> bool:
+    """判断 HTTP 400 是否拒绝 ``reasoning_effort`` 的取值（而非参数名本身不支持）。"""
+    eff = (opts.reasoning_effort or "").strip().lower()
+    if eff not in _EFFORT_STEP_DOWN:
+        return False
+    low = err_text.lower()
+    if (
+        any(m in low for m in _CONTEXT_LIMIT_MARKERS)
+        or any(m in low for m in _PARAM_NAME_UNSUPPORTED_MARKERS)
+        or ("reasoning_effort" not in body and "reasoning" not in body)
+    ):
+        return False
+    # OpenRouter 对强制思考模型拒绝关闭思考（reasoning.enabled=false）时走取值退让，
+    # 避免全局拉黑 reasoning_effort 导致显式 high 请求被误剥离。
+    if (
+        eff == "none"
+        and "reasoning" in body
+        and any(
+            m in low for m in ("cannot be disabled", "mandatory", "disabling reasoning")
+        )
+    ):
+        return True
+    quoted_eff = any(q in low for q in (f"'{eff}'", f'"{eff}"', f"`{eff}`"))
+    mentions_reasoning = (
+        "reasoning_effort" in low or "reasoning" in low or "effort" in low
+    )
+    if not mentions_reasoning:
+        return quoted_eff and any(m in low for m in _VALUE_REJECT_MARKERS)
+    return any(m in low for m in _VALUE_REJECT_MARKERS) or (
+        quoted_eff and ("does not support" in low or "not supported" in low)
+    )
+
+
 def _detect_unsupported_params(body: dict[str, Any], err_text: str) -> set[str]:
     """从 HTTP 400 响应体识别被上游拒绝的可选请求参数（仅检查本次实际发送的字段）。"""
     low = err_text.lower()
@@ -304,6 +462,8 @@ def _detect_unsupported_params(body: dict[str, Any], err_text: str) -> set[str]:
     bad: set[str] = set()
     if "prompt_cache_key" in body and "prompt_cache_key" in low:
         bad.add("prompt_cache_key")
+    if "enable_thinking" in body and "enable_thinking" in low:
+        bad.add("reasoning_effort")
     if ("reasoning_effort" in body or "reasoning" in body or "thinking" in body) and (
         "reasoning_effort" in low
         or (
@@ -370,8 +530,17 @@ class ChatClient:
         #: 免费集回退路径 memoize：None=未跑过发现；[]=非内置网关或发现失败
         self._free_uids: list[str] | None = None
         self._discovery_lock = asyncio.Lock()
-        #: 按 ``(base_url, model)`` 记忆 HTTP 400 拒收的可选参数集合（自动降级剥离）
-        self._unsupported_params: dict[tuple[str, str], set[str]] = {}
+
+    @property
+    def _unsupported_params(self) -> dict[tuple[str, str], set[str]]:
+        """当前未过期的进程级能力降级缓存快照（兼容既有调试与单测观察面）。"""
+        with _CAP_CACHE_LOCK:
+            now = time.monotonic()
+            return {
+                k: set(v)
+                for k, (v, ts) in _GLOBAL_UNSUPPORTED_PARAMS.items()
+                if now - ts <= _CAP_CACHE_TTL_S
+            }
 
     async def __aenter__(self) -> Self:
         """进入 async with——返回自身。"""
@@ -491,6 +660,7 @@ class ChatClient:
             messages=messages,
             options=opts,
             stream=stream,
+            provider=self.provider,
         )
 
     def _parse_payload(self, payload: dict[str, Any], latency: float) -> ChatResult:
@@ -505,18 +675,31 @@ class ChatClient:
             )
 
     def _apply_capability_cache(self, model: str, opts: ChatOptions) -> ChatOptions:
-        """按 ``(base_url, model)`` 能力降级缓存剥离已知不支持的可选参数。"""
-        bad = self._unsupported_params.get((self.base_url, model))
-        if not bad:
+        """按 ``(base_url, model)`` 能力降级缓存剥离不支持参数并应用 ``reasoning_effort`` 退让下限。"""
+        cap_key = (self.base_url, model)
+        bad = _get_unsupported_params(cap_key)
+        effort = opts.reasoning_effort
+        if "reasoning_effort" in bad:
+            effort = ""
+        else:
+            floor = _get_effort_floor(cap_key)
+            eff_norm = (effort or "").strip().lower()
+            if (
+                floor is not None
+                and eff_norm in _EFFORT_RANK
+                and (
+                    floor == "" or _EFFORT_RANK.get(floor, 99) > _EFFORT_RANK[eff_norm]
+                )
+            ):
+                effort = floor
+        if not bad and effort == opts.reasoning_effort:
             return opts
         return replace(
             opts,
             prompt_cache_key=(
                 None if "prompt_cache_key" in bad else opts.prompt_cache_key
             ),
-            reasoning_effort=(
-                "" if "reasoning_effort" in bad else opts.reasoning_effort
-            ),
+            reasoning_effort=effort,
             temperature=None if "temperature" in bad else opts.temperature,
         )
 
@@ -585,6 +768,46 @@ class ChatClient:
             outcome=outcome,
         )
 
+    def _try_downgrade_400(
+        self,
+        model: str,
+        body: dict[str, Any],
+        opts: ChatOptions,
+        effective_opts: ChatOptions,
+        err_text: str,
+    ) -> ChatOptions | None:
+        """分析 400 拒收原因，返回降级后的新 ``ChatOptions``（无法降级返回 ``None``）。"""
+        cap_key = (self.base_url, model)
+        # 先区分「拒收 reasoning_effort 低档取值」vs「拒收参数名本身」
+        if _is_reasoning_value_rejection(body, effective_opts, err_text):
+            cur_eff = (effective_opts.reasoning_effort or "").strip().lower()
+            stepped = _EFFORT_STEP_DOWN[cur_eff]
+            _record_effort_floor(cap_key, stepped)
+            next_opts = self._apply_capability_cache(model, opts)
+            if next_opts != effective_opts:
+                log.info(
+                    "endpoint (%s, %s) 拒收 reasoning_effort=%r → 退让为 %r 重试",
+                    self.base_url,
+                    model,
+                    cur_eff,
+                    stepped,
+                )
+                return next_opts
+        # 仅提取受控参数名枚举，直接检原始 resp.text 防短 api_key 脱敏误伤参数名
+        bad = _detect_unsupported_params(body, err_text)
+        if bad:
+            _record_unsupported_params(cap_key, bad)
+            next_opts = self._apply_capability_cache(model, opts)
+            if next_opts != effective_opts:
+                log.info(
+                    "endpoint (%s, %s) 拒收可选参数 %s → 缓存并剥离重试",
+                    self.base_url,
+                    model,
+                    sorted(bad),
+                )
+                return next_opts
+        return None
+
     async def _chat_once(
         self,
         model: str,
@@ -601,7 +824,7 @@ class ChatClient:
         kw: dict[str, Any] = {"timeout": req_timeout} if req_timeout is not None else {}
         effective_opts = self._apply_capability_cache(model, opts)
 
-        for _ in range(4):
+        for _ in range(6):
             t0 = time.monotonic()
             url, headers, body = self._request_plan(
                 model, messages, effective_opts, stream=False
@@ -616,21 +839,12 @@ class ChatClient:
                 redacted = redact(resp.text, self.api_key)
                 err = classify_status(resp.status_code, redacted, resp.headers)
                 if isinstance(err, ClientRejectedError):
-                    # 仅提取受控参数名枚举，直接检原始 resp.text 防短 api_key 脱敏误伤参数名
-                    bad = _detect_unsupported_params(body, resp.text)
-                    if bad:
-                        cap_key = (self.base_url, model)
-                        self._unsupported_params.setdefault(cap_key, set()).update(bad)
-                        next_opts = self._apply_capability_cache(model, opts)
-                        if next_opts != effective_opts:
-                            log.info(
-                                "endpoint (%s, %s) 拒收可选参数 %s → 缓存并剥离重试",
-                                self.base_url,
-                                model,
-                                sorted(bad),
-                            )
-                            effective_opts = next_opts
-                            continue
+                    next_opts = self._try_downgrade_400(
+                        model, body, opts, effective_opts, resp.text
+                    )
+                    if next_opts is not None:
+                        effective_opts = next_opts
+                        continue
                 raise err
 
             self._status_gate(resp)

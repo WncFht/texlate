@@ -47,6 +47,117 @@ _GUTTER_MIN_SIDE = 4
 _BDC_ARGC = 2
 #: TLXC BDC 标记名（PDF NameObject 字符串化形态）
 _SEQ_MARK_NAME = f"/{SEQ_MARK_TAG}"
+#: TLXC BDC 原始字节标记（页面 /Contents 与 Form XObject 流预检用）
+_SEQ_MARK_BYTES = _SEQ_MARK_NAME.encode("ascii")
+#: MuPDF 1.28.2 非线程安全——串行化本模块全部 pymupdf 文档访问
+_MUPDF_LOCK = threading.Lock()
+
+
+def _deref(obj: object) -> object:
+    """解引用 pypdf ``IndirectObject``（非间接对象原样返回）。"""
+    get_obj = getattr(obj, "get_object", None)
+    return get_obj() if callable(get_obj) else obj
+
+
+def _stream_bytes_has_tlxc(obj: object) -> bool:
+    """检查单个 pypdf stream 解压字节是否含 ``b"/TLXC"``（异常/非流保守返回 True）。"""
+    resolved = _deref(obj)
+    get_data = getattr(resolved, "get_data", None)
+    if resolved is None or not callable(get_data):
+        return True
+    data = get_data()
+    return not isinstance(data, (bytes, bytearray)) or _SEQ_MARK_BYTES in data
+
+
+def _pypdf_xobjs_have_tlxc(node: object, visited: set[int | tuple[int, int]]) -> bool:
+    """递归检查 ``/Resources/XObject`` 下所有 Form XObject 流（带环防护）。"""
+    resolved = _deref(node)
+    resources = _deref(resolved.get("/Resources")) if hasattr(resolved, "get") else None
+    xobjs = _deref(resources.get("/XObject")) if hasattr(resources, "get") else None
+    if not hasattr(xobjs, "values"):
+        return False
+    for entry in xobjs.values():
+        ref = getattr(entry, "indirect_reference", None)
+        xobj = _deref(entry)
+        key: int | tuple[int, int] = (
+            (ref.idnum, ref.generation) if ref is not None else id(xobj)
+        )
+        if key in visited:
+            continue
+        visited.add(key)
+        if xobj is None or not hasattr(xobj, "get"):
+            return True
+        if str(_deref(xobj.get("/Subtype"))) != "/Form":
+            continue
+        if _stream_bytes_has_tlxc(xobj) or _pypdf_xobjs_have_tlxc(xobj, visited):
+            return True
+    return False
+
+
+def _fitz_page_has_tlxc(doc: object, page: object, xobj_cache: dict[int, bool]) -> bool:
+    """通过已打开的 pymupdf 文档快速预检页面及引用 Form XObject 是否含 ``/TLXC``。
+
+    ``xobj_cache`` 跨页缓存已确认结果的 Form XObject xref，既防重复解压扫描又
+    天然免疫循环引用；遇坏 xref / 非 bytes 流 / 任意异常一律保守返回 ``True``，
+    绝不误跳过含标记页面。调用方须持有 ``_MUPDF_LOCK``。
+    """
+    fitz_doc = cast("Any", doc)
+    fitz_page = cast("Any", page)
+    try:
+        raw = fitz_page.read_contents()
+        if not isinstance(raw, (bytes, bytearray)):
+            return True
+        found = _SEQ_MARK_BYTES in raw
+        if not found:
+            for entry in fitz_page.get_xobjects():
+                xref = int(entry[0])
+                if xref <= 0:
+                    return True
+                cached = xobj_cache.get(xref)
+                if cached is None:
+                    xstream = fitz_doc.xref_stream(xref)
+                    if not isinstance(xstream, (bytes, bytearray)):
+                        return True
+                    cached = _SEQ_MARK_BYTES in xstream
+                    xobj_cache[xref] = cached
+                if cached:
+                    found = True
+                    break
+    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
+        return True
+    else:
+        return found
+
+
+def _page_has_tlxc_marker(
+    pypdf_page: object,
+    fitz_doc: object = None,
+    page_idx: int | None = None,
+    *,
+    _xobj_cache: dict[int, bool] | None = None,
+) -> bool:
+    """判断页面 ``/Contents`` 或其传递引用的 Form XObject 是否含 ``b"/TLXC"``。
+
+    优先复用已打开的 ``fitz_doc`` 做 C 级快检（调用方须在单线程/锁内使用）；
+    否则走 pypdf 原始流递归预检。任何不可读/异常结构均保守返回 ``True``。
+    """
+    if fitz_doc is not None and page_idx is not None:
+        return _fitz_page_has_tlxc(
+            fitz_doc,
+            cast("Any", fitz_doc)[page_idx],
+            _xobj_cache if _xobj_cache is not None else {},
+        )
+    page_dict = cast("Any", pypdf_page)
+    try:
+        raw_contents = _deref(page_dict.get("/Contents"))
+        if isinstance(raw_contents, list):
+            if any(_stream_bytes_has_tlxc(s) for s in raw_contents):
+                return True
+        elif raw_contents is not None and _stream_bytes_has_tlxc(raw_contents):
+            return True
+        return _pypdf_xobjs_have_tlxc(pypdf_page, set())
+    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
+        return True
 
 
 def _bdc_seq(args: list[object]) -> int:
@@ -300,7 +411,9 @@ def _char_stream(
         pass
     else:
         try:
-            stream, bounds, dims = _text_layer(path)
+            stream, bounds, dims, marked_pages = _text_layer_impl(
+                path, scan_tlxc=collect_marks
+            )
         except Exception as exc:  # noqa: BLE001 -- pymupdf 坏档不拖全链
             log.warning(
                 "seqpos: %s pymupdf 文本面失败(%s)——回落 pypdf 单遍",
@@ -308,7 +421,14 @@ def _char_stream(
                 exc,
             )
         else:
-            marks = _marks_layer(path, dims) if collect_marks else {}
+            if collect_marks and marked_pages is not None and not marked_pages:
+                # 整篇 PDF 均无 /TLXC 标记：直接免开 pypdf.PdfReader
+                return stream, bounds, {}
+            marks = (
+                _marks_layer(path, dims, marked_pages=marked_pages)
+                if collect_marks
+                else {}
+            )
             if marks:
                 _mark_text_geom(marks, stream, bounds, dims)
             return stream, bounds, marks
@@ -428,26 +548,37 @@ def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取
     return "".join(chars), bounds, marks
 
 
-def _text_layer(  # noqa: C901 -- 页循环 + 行界发射是同一段语义平铺
-    path: Path,
-) -> tuple[str, list[tuple[int, int, float, float, float]], list[tuple[float, float]]]:
-    """Pymupdf ``dict`` 抽取 → (流，行界，各页 (w,h))——真 unicode 文本面。
+def _text_layer_impl(  # noqa: C901 -- 页循环 + 行界发射是同一段语义平铺
+    path: Path, *, scan_tlxc: bool = False
+) -> tuple[
+    str,
+    list[tuple[int, int, float, float, float]],
+    list[tuple[float, float]],
+    set[int] | None,
+]:
+    """Pymupdf ``dict`` 抽取 → (流，行界，各页 (w,h)，含 TLXC 的页索引集|None)。
 
     span ``origin`` 是顶向下基线起点——y_bu=h-origin.y 与旧 pypdf
     tm·cm 复合口径同义；x 取 span bbox 左缘。行聚类/阅读序件全复用。
+    ``scan_tlxc=True`` 时顺带在同一次已打开的 ``fitz.Document`` 上做页级 +
+    Form XObject ``b"/TLXC"`` 预检，全程持 ``_MUPDF_LOCK`` 串行执行。
     """
     import pymupdf  # noqa: PLC0415 -- 与 pypdf 同例懒载
 
     chars: list[str] = []
     bounds: list[tuple[int, int, float, float, float]] = []
     dims: list[tuple[float, float]] = []
+    marked_pages: set[int] | None = set() if scan_tlxc else None
+    xobj_cache: dict[int, bool] = {}
     char_off = 0
-    with pymupdf.open(str(path)) as doc:
+    with _MUPDF_LOCK, pymupdf.open(str(path)) as doc:
         for pi in range(doc.page_count):
             page = doc[pi]
             width = float(page.rect.width) or 1.0
             height = float(page.rect.height) or 1.0
             dims.append((width, height))
+            if marked_pages is not None and _fitz_page_has_tlxc(doc, page, xobj_cache):
+                marked_pages.add(pi)
             runs: list[tuple[float, float, float, str, float | None]] = []
             try:
                 dd = page.get_text("dict")
@@ -491,13 +622,28 @@ def _text_layer(  # noqa: C901 -- 页循环 + 行界发射是同一段语义平�
                 )
                 chars.append(nc)
                 char_off += len(nc)
-    return "".join(chars), bounds, dims
+    return "".join(chars), bounds, dims, marked_pages
+
+
+def _text_layer(
+    path: Path,
+) -> tuple[str, list[tuple[int, int, float, float, float]], list[tuple[float, float]]]:
+    """Pymupdf ``dict`` 抽取 → (流，行界，各页 (w,h))——真 unicode 文本面。"""
+    stream, bounds, dims, _marked = _text_layer_impl(path, scan_tlxc=False)
+    return stream, bounds, dims
 
 
 def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义本体
-    path: Path, dims: list[tuple[float, float]]
+    path: Path,
+    dims: list[tuple[float, float]],
+    *,
+    marked_pages: set[int] | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
     """Pypdf ``visitor_operand_before`` 只读 BDC/EMC 栈 → seq→occurrence。
+
+    先按 ``marked_pages``（来自 pymupdf 快检）或 ``_page_has_tlxc_marker``
+    跳过不含 ``b"/TLXC"`` 的页面（含传递引用 Form XObject），避免在纯正文/
+    参考文献/图表/未插桩页上触发昂贵的纯 Python ``extract_text``。
 
     occurrence: ``{page, fraction, x, chars, runs[(y,x,sz,w)]}``——
     runs 是标内 text run 几何（文本面由 ``_mark_text_geom`` 回填）。
@@ -508,6 +654,11 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
     marks: dict[int, list[dict[str, Any]]] = {}
     mstack: list[dict[str, Any] | None] = []
     for pi, page in enumerate(reader.pages):
+        if marked_pages is not None:
+            if pi not in marked_pages:
+                continue
+        elif not _page_has_tlxc_marker(page):
+            continue
         width, height = (
             dims[pi]
             if pi < len(dims)

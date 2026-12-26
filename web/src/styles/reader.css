@@ -9,7 +9,7 @@
 
 .reader-toolbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, max-content);
+    grid-template-columns: minmax(120px, 1fr) auto minmax(max-content, 1fr);
     align-items: center;
     gap: 8px;
     min-height: 44px;
@@ -22,8 +22,16 @@
 .tb-zone {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     min-width: 0;
+}
+
+.tb-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--line);
+    margin: 0 3px;
+    flex: none;
 }
 
 .tb-left {
@@ -56,7 +64,7 @@
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
 }
 
 .share-pop-head {
@@ -112,9 +120,11 @@
 
 /* 统计与诊断弹层（顶栏触发，宽于分享弹层以容纳 stat-strip + by_stage 表格） */
 .tb-stats {
-    font-size: 11.5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
-    max-width: 190px;
+    max-width: 155px;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
@@ -133,7 +143,7 @@
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -165,7 +175,7 @@
 
 .tb-title {
     min-width: 0; /* flex 可缩——窄屏 ellipsis 截断而非整项消失 */
-    max-width: 240px;
+    max-width: 320px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -235,16 +245,21 @@
 }
 
 .reader-toolbar .segmented {
+    display: inline-flex;
+    align-items: center;
     height: 28px;
     padding: 2px;
-    align-items: center;
+    box-sizing: border-box;
 }
 
 .reader-toolbar .segmented-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: 22px;
     padding: 0 10px;
     font-size: 12.5px;
-    line-height: 22px;
+    line-height: 1;
     white-space: nowrap;
 }
 
@@ -267,15 +282,22 @@
 
 .reader-toolbar .tb-select {
     height: 28px;
+    line-height: 26px;
     padding: 0 6px;
     font-size: 12px;
-    border-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: var(--ink-2);
+    cursor: pointer;
+    white-space: nowrap;
+    align-items: center;
+    box-sizing: border-box;
 }
 
 .reader-toolbar .tb-select:hover {
     background: var(--paper-2);
+    border-color: var(--line-strong);
     color: var(--ink);
 }
 
@@ -290,6 +312,7 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
+    height: 28px;
     font-size: 12px;
     color: var(--ink-2);
     font-variant-numeric: tabular-nums;
@@ -298,19 +321,21 @@
 
 .reader-toolbar .tb-page-btn {
     width: 22px;
-    height: 28px;
+    height: 26px;
     padding: 0;
-    font-size: 15px;
 }
 
 .tb-page-total {
+    line-height: 26px;
     padding: 0 2px;
 }
 
 .tb-page input {
-    width: 40px;
-    height: 28px;
+    width: 44px;
+    height: 26px;
+    line-height: 24px;
     padding: 0 4px;
+    box-sizing: border-box;
     text-align: center;
     font-size: 12px;
     font-family: var(--font-mono);
@@ -341,11 +366,13 @@
     position: absolute;
     right: 0;
     top: calc(100% + 6px);
-    min-width: 170px;
+    min-width: 224px;
+    width: max-content;
+    max-width: min(300px, calc(100vw - 24px));
     background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
     padding: 5px;
     z-index: var(--z-card);
     display: flex;
@@ -354,11 +381,41 @@
 
 .tb-menu a,
 .tb-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
     padding: 7px 10px;
     font-size: 13px;
     color: var(--ink);
     text-decoration: none;
     border-radius: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tb-menu a > span:not(.nav-badge),
+.tb-menu button > span:not(.nav-badge) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tb-menu a:not(:has(> *)),
+.tb-menu button:not(:has(> *)) {
+    display: block;
+}
+
+.tb-menu a .tx-icon,
+.tb-menu button .tx-icon {
+    color: var(--ink-2);
+    flex: none;
+}
+
+.tb-menu .nav-badge {
+    margin-left: auto;
+    flex: none;
 }
 
 .tb-menu button {
@@ -372,20 +429,54 @@
     font-weight: 600;
 }
 
+.tb-menu button.on .tx-icon {
+    color: var(--pine);
+}
+
 .tb-menu a:hover,
 .tb-menu button:hover {
     background: var(--paper-2);
 }
 
-/* ⋯ 菜单内嵌控件行（缩放 select 不担 menuitem，roving 跳过） */
+/* ⋯ 菜单内嵌控件行（select 带 role="menuitem"，方向键与 Home/End 由 stopMenuSelectNav 拦截不触发菜单 roving） */
 .tb-menu-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 7px 10px;
+    gap: 12px;
+    padding: 6px 10px;
     font-size: 13px;
     color: var(--ink-2);
+    white-space: nowrap;
+}
+
+.tb-menu-label {
+    flex: none;
+    white-space: nowrap;
+}
+
+.tb-menu-row .tb-select,
+.reader-toolbar .tb-menu-row .tb-select {
+    flex: 0 0 auto;
+    min-width: 132px;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    background: var(--paper);
+    color: var(--ink);
+    border-radius: 6px;
+    white-space: nowrap;
+    align-items: center;
+    box-sizing: border-box;
+    cursor: pointer;
+}
+
+.tb-menu-row .tb-select:hover,
+.reader-toolbar .tb-menu-row .tb-select:hover {
+    background: var(--paper-2);
+    border-color: var(--line-strong);
+    color: var(--ink);
 }
 
 .tb-menu-sep {
@@ -517,6 +608,18 @@
 
 .jump-back:hover {
     background: var(--cinnabar-deep);
+}
+
+@media (max-width: 1399px) {
+    .tb-stats {
+        max-width: 124px;
+    }
+}
+
+@media (max-width: 1279px) {
+    .reader-toolbar {
+        grid-template-columns: minmax(0, 1fr) auto auto;
+    }
 }
 
 @media (max-width: 1024px) {

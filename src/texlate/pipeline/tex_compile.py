@@ -134,8 +134,36 @@ class _EngineBuildOutcome:
     fix_overlay_dir: Path | None = None
     inject_rejected: str | None = None
     leftover_ph: int = 0
+    en_attempted: bool = False
     en_err_sigs: set[str] = field(default_factory=set)
     updated_translations: dict[str, str] = field(default_factory=dict)
+
+
+async def _resolve_en_prefetch(
+    en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]],
+    build_dir: Path,
+) -> tuple[Path | None, set[str]]:
+    """等待预取的 ``en.pdf`` 任务完成并拷贝产物至 ``build_dir``；取消时透传 ``CancelledError``。"""
+    try:
+        pref_pdf, pref_sigs = await en_prefetch_task
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.warning("prefetched en.pdf compile failed", exc_info=True)
+        return None, set()
+    en_sigs = set(pref_sigs)
+    if pref_pdf is not None and await asyncio.to_thread(pref_pdf.is_file):
+        dst = build_dir / "en.pdf"
+        await asyncio.to_thread(shutil.copyfile, pref_pdf, dst)
+        return dst, en_sigs
+    return None, en_sigs
+
+
+async def _cancel_task_safely(task: asyncio.Task[Any]) -> None:
+    """取消并回收尚未完成的后台任务，避免泄漏。"""
+    if not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def _should_fallback_to_xelatex(
@@ -179,8 +207,12 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     policy: RepairPolicy,
     prefix: PaperPromptPrefix | None = None,
     cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
+    resid_cache: Any = None,  # noqa: ANN401 -- 残英清扫独立段级缓存
+    seen_none: set[str] | None = None,
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
+    en_attempted: bool = False,
+    en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
 ) -> _EngineBuildOutcome:
     """基于不可变 ``base/`` 构建单引擎隔离目录 ``builds/rev-<rev>-<engine_name>/``。"""
     build_dir = work_dir / "builds" / f"rev-{rev}-{engine_name}"
@@ -224,7 +256,11 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     ):
         try:
             metrics = await sweep_tree(
-                zh_dir, translator, cache=cache, prefix=eff_prefix
+                zh_dir,
+                translator,
+                cache=resid_cache if resid_cache is not None else cache,
+                prefix=eff_prefix,
+                seen_none=seen_none,
             )
             if metrics.get("spans"):
                 callbacks.log(
@@ -260,6 +296,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             verdict=None,
             inject_rejected=e.reason,
             leftover_ph=leftover_ph,
+            en_attempted=en_attempted,
             updated_translations=cur_trans,
         )
 
@@ -267,10 +304,17 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     en_pdf: Path | None = None
     en_sigs: set[str] = set(existing_en_sigs or ())
+    en_done = en_attempted
+    pending_en_task = en_prefetch_task
     if existing_en_pdf is not None and await asyncio.to_thread(existing_en_pdf.is_file):
         en_pdf = build_dir / "en.pdf"
         await asyncio.to_thread(shutil.copyfile, existing_en_pdf, en_pdf)
-    elif config.compile_en:
+        en_done = True
+    elif pending_en_task is not None:
+        # 预取任务仍在后台执行：暂不阻塞，让 zh.pdf 与 en.pdf 并行编译
+        pass
+    elif not en_done and config.compile_en:
+        en_done = True
         en_pdf, en_sigs = await asyncio.to_thread(
             compile_en_pdf,
             base_dir,
@@ -338,6 +382,10 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         and not precheck_reject(precheck_rep)
         and translator is not None
     ):
+        if pending_en_task is not None:
+            en_pdf, en_sigs = await _resolve_en_prefetch(pending_en_task, build_dir)
+            pending_en_task = None
+            en_done = True
         scan_list = [(zh_dir / rel, sres) for rel, sres in scans.items()]
         trans_by_fidx: dict[int, dict[int, str]] = {}
         chunk_ins: dict[str, ChunkIn] = {}
@@ -449,6 +497,11 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         explicit_rels=fix_outcome.overlay_files if fix_outcome is not None else (),
     )
 
+    if pending_en_task is not None:
+        en_pdf, en_sigs = await _resolve_en_prefetch(pending_en_task, build_dir)
+        pending_en_task = None
+        en_done = True
+
     zh_pdf: Path | None = None
     if res.has_pdf and res.pdf is not None and res.pdf.is_file():
         zh_pdf = build_dir / "zh.pdf"
@@ -468,6 +521,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         fixloop_summary=fixloop_summary,
         fix_overlay_dir=overlay_dir,
         leftover_ph=leftover_ph,
+        en_attempted=en_done,
         en_err_sigs=en_sigs,
         updated_translations=cur_trans,
     )
@@ -492,8 +546,11 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     policy: RepairPolicy | None = None,
     prefix: PaperPromptPrefix | None = None,
     cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
+    resid_cache: Any = None,  # noqa: ANN401 -- 残英清扫独立段级缓存
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
+    en_attempted: bool = False,
+    en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
 ) -> RunResult:
     """构建隔离目录 ``builds/rev-<rev>-<eng>/``，支持跨引擎零重译回退与双语对齐。
 
@@ -502,66 +559,43 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     ``builds/rev-<rev>-xelatex/``，无需重新翻译。
     """
     cb = callbacks or PipelineCallbacks()
-    pol = policy or RepairPolicy.resolve(
-        fixloop_on=config.fixloop_on, logfix_on=config.logfix_on
-    )
-    route = route_project(base_dir, prefer=config.engine)
-    for r in route.reasons:
-        cb.log(f"route: {r}")
-    cb.sink_event(
-        "stage",
-        {
-            "stage": "route",
-            "engines": list(route.engines),
-            "message": f"reject: {route.reject}" if route.reject else "",
-        },
-    )
-    if route.reject:
-        return RunResult(
-            status="partial",
-            main_rel=main_rel,
-            reject_at="route",
-            reject_code="route_reject",
-            reject_reason=route.reject,
+    pending_en = en_prefetch_task
+    try:
+        pol = policy or RepairPolicy.resolve(
+            fixloop_on=config.fixloop_on, logfix_on=config.logfix_on
         )
-
-    candidates = list(route.engines)
-    primary_engine = candidates[0]
-
-    attempt = await _build_single_engine(
-        base_dir=base_dir,
-        work_dir=work_dir,
-        rev=rev,
-        engine_name=primary_engine,
-        main_rel=main_rel,
-        scans=scans,
-        translations=translations,
-        chunk_rows=chunk_rows,
-        config=config,
-        callbacks=cb,
-        translator=translator,
-        glossary=glossary,
-        policy=pol,
-        prefix=prefix,
-        cache=cache,
-        existing_en_pdf=existing_en_pdf,
-        existing_en_sigs=existing_en_sigs,
-    )
-
-    fallback_used = False
-    winner = attempt
-    if _should_fallback_to_xelatex(attempt, candidates):
-        cb.log(
-            f"cross-engine fallback: {primary_engine} -> xelatex (zero re-translation, reusing base/)"
+        route = route_project(base_dir, prefer=config.engine)
+        for r in route.reasons:
+            cb.log(f"route: {r}")
+        cb.sink_event(
+            "stage",
+            {
+                "stage": "route",
+                "engines": list(route.engines),
+                "message": f"reject: {route.reject}" if route.reject else "",
+            },
         )
-        xe_attempt = await _build_single_engine(
+        if route.reject:
+            return RunResult(
+                status="partial",
+                main_rel=main_rel,
+                reject_at="route",
+                reject_code="route_reject",
+                reject_reason=route.reject,
+            )
+
+        candidates = list(route.engines)
+        primary_engine = candidates[0]
+        resid_seen_none: set[str] = set()
+
+        attempt = await _build_single_engine(
             base_dir=base_dir,
             work_dir=work_dir,
             rev=rev,
-            engine_name="xelatex",
+            engine_name=primary_engine,
             main_rel=main_rel,
             scans=scans,
-            translations=translations,  # 复用同一份译文，零重译
+            translations=translations,
             chunk_rows=chunk_rows,
             config=config,
             callbacks=cb,
@@ -570,41 +604,84 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
             policy=pol,
             prefix=prefix,
             cache=cache,
-            existing_en_pdf=attempt.en_pdf
-            if existing_en_pdf is None
-            else existing_en_pdf,
-            existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
+            resid_cache=resid_cache,
+            seen_none=resid_seen_none,
+            existing_en_pdf=existing_en_pdf,
+            existing_en_sigs=existing_en_sigs,
+            en_attempted=en_attempted,
+            en_prefetch_task=pending_en,
         )
-        p_rank = (
-            VERDICT_RANK.get(attempt.verdict.status, 0)
-            if attempt.verdict is not None
-            else -1
-        )
-        x_rank = (
-            VERDICT_RANK.get(xe_attempt.verdict.status, 0)
-            if xe_attempt.verdict is not None
-            else -1
-        )
-        gate_forced = (
-            attempt.fix_outcome is not None
-            and attempt.fix_outcome.fallback_engine == "xelatex"
-        )
-        if (
-            x_rank > p_rank
-            or (gate_forced and xe_attempt.zh_pdf is not None)
-            or (attempt.zh_pdf is None and xe_attempt.zh_pdf is not None)
-            or (attempt.zh_pdf is None and xe_attempt.inject_rejected is not None)
-        ):
-            winner = xe_attempt
-            fallback_used = True
-            if winner.fixloop_summary is None:
-                winner.fixloop_summary = {}
-            winner.fixloop_summary["cross_engine"] = {
-                "from": primary_engine,
-                "to": "xelatex",
-                "adopted": True,
-                "status": xe_attempt.verdict.status if xe_attempt.verdict else "fail",
-            }
+        if pending_en is not None and attempt.en_attempted:
+            pending_en = None
+        elif pending_en is not None:
+            await _cancel_task_safely(pending_en)
+            pending_en = None
+
+        fallback_used = False
+        winner = attempt
+        if _should_fallback_to_xelatex(attempt, candidates):
+            cb.log(
+                f"cross-engine fallback: {primary_engine} -> xelatex (zero re-translation, reusing base/)"
+            )
+            xe_attempt = await _build_single_engine(
+                base_dir=base_dir,
+                work_dir=work_dir,
+                rev=rev,
+                engine_name="xelatex",
+                main_rel=main_rel,
+                scans=scans,
+                translations=translations,  # 复用同一份译文，零重译
+                chunk_rows=chunk_rows,
+                config=config,
+                callbacks=cb,
+                translator=translator,
+                glossary=glossary,
+                policy=pol,
+                prefix=prefix,
+                cache=cache,
+                resid_cache=resid_cache,
+                seen_none=resid_seen_none,
+                existing_en_pdf=attempt.en_pdf
+                if existing_en_pdf is None
+                else existing_en_pdf,
+                existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
+                en_attempted=attempt.en_attempted or en_attempted,
+            )
+            p_rank = (
+                VERDICT_RANK.get(attempt.verdict.status, 0)
+                if attempt.verdict is not None
+                else -1
+            )
+            x_rank = (
+                VERDICT_RANK.get(xe_attempt.verdict.status, 0)
+                if xe_attempt.verdict is not None
+                else -1
+            )
+            gate_forced = (
+                attempt.fix_outcome is not None
+                and attempt.fix_outcome.fallback_engine == "xelatex"
+            )
+            if (
+                x_rank > p_rank
+                or (gate_forced and xe_attempt.zh_pdf is not None)
+                or (attempt.zh_pdf is None and xe_attempt.zh_pdf is not None)
+                or (attempt.zh_pdf is None and xe_attempt.inject_rejected is not None)
+            ):
+                winner = xe_attempt
+                fallback_used = True
+                if winner.fixloop_summary is None:
+                    winner.fixloop_summary = {}
+                winner.fixloop_summary["cross_engine"] = {
+                    "from": primary_engine,
+                    "to": "xelatex",
+                    "adopted": True,
+                    "status": xe_attempt.verdict.status
+                    if xe_attempt.verdict
+                    else "fail",
+                }
+    finally:
+        if pending_en is not None:
+            await _cancel_task_safely(pending_en)
 
     if winner.fixloop_summary is not None:
         cb.fixloop(winner.fixloop_summary)

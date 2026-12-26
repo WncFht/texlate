@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
     from texlate.xlat.pipeline import Translator, XlatPipeline
+    from texlate.xlat.pipeline.types import ChunkResult
 
 log = logging.getLogger(__name__)
 
@@ -358,10 +359,14 @@ def attr_localize(
 # ---------------------------------------------------------------- logfix 执行轮次
 
 
+#: ``logfix.retranslate_hits`` 并发上限（在保持回写确定性顺序的前提下缩短修复轮次墙钟）
+_LOGFIX_CONCURRENCY: Final = 4
+
+
 async def retranslate_hits(
     run: TreeRun, hits: dict[str, dict[str, Any]], cap: int
 ) -> dict[str, Any]:
-    """逐个经 ``run.pipe.retranslate_chunk`` 重译已归因的出错分块。"""
+    """并发（上限 4）经 ``run.pipe.retranslate_chunk`` 重译已归因出错分块，按原序确定性回填。"""
     rep: dict[str, Any] = {
         "retranslated": [],
         "reverted_rules": [],
@@ -370,19 +375,41 @@ async def retranslate_hits(
     }
     changed: set[str] = rep.setdefault("_changed", set())
     adopted: set[str] = rep.setdefault("_adopted", set())
-    tried = 0
+
+    to_run: list[tuple[str, dict[str, Any], ChunkIn]] = []
     for cid, info in hits.items():
-        if tried >= cap:
+        if len(to_run) >= cap:
             rep["over_cap"].append(cid)
             continue
         ci = run.chunk_ins.get(cid)
         if ci is None:
             continue
-        tried += 1
-        fidx, ccid = split_cid(cid)
+        to_run.append((cid, info, ci))
+
+    if not to_run:
+        return rep
+
+    sem = asyncio.Semaphore(_LOGFIX_CONCURRENCY)
+
+    async def _one(info: dict[str, Any], ci: ChunkIn) -> ChunkResult | None:
         loc = f"{info['file']}:{info['line']}" if info["line"] else info["file"]
-        with usage_stage("logfix"):
-            r = await run.pipe.retranslate_chunk(ci, f"{info['head']}\n(at {loc})")
+        async with sem:
+            with usage_stage("logfix"):
+                try:
+                    return await run.pipe.retranslate_chunk(
+                        ci, f"{info['head']}\n(at {loc})"
+                    )
+                except Exception as exc:  # noqa: BLE001 -- 单块异常隔离，避免拖垮同批兄弟任务
+                    log.warning(
+                        "logfix retranslate_chunk failed for %s (%s); keeping original",
+                        ci.chunk_id,
+                        exc,
+                    )
+                    return None
+
+    results = await asyncio.gather(*(_one(info, ci) for _cid, info, ci in to_run))
+    for (cid, _info, _ci), r in zip(to_run, results, strict=True):
+        fidx, ccid = split_cid(cid)
         if r is None:
             rep["kept_transport_err"].append(cid)
             continue
@@ -569,8 +596,9 @@ async def judge_unknown_envs(
                 system=_ENV_JUDGE_PROMPT,
                 user=user,
                 temperature=0.1,
-                max_tokens=2048,
+                max_tokens=8192,
                 response_format={"type": "json_object"},
+                reasoning_effort="none",
             )
     except Exception as exc:  # noqa: BLE001
         log.warning("env_judge failed (%s); keeping all unknown envs", exc)

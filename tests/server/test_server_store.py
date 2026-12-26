@@ -265,6 +265,15 @@ class TestHotQueryPlans:
         )
         assert any("idx_tasks_cachekey" in p for p in plan), plan
 
+    def test_warnings_uses_composite(self, store: Store) -> None:
+        plan = self._plan(
+            store,
+            "SELECT data FROM task_events WHERE task_id = ? AND type = 'warning'"
+            " ORDER BY seq DESC LIMIT ?",
+            ("t_0000000000000000", 200),
+        )
+        assert any("idx_events_task_type_seq" in p for p in plan), plan
+
 
 class TestUsage:
     def test_record_and_snapshot(self, store: Store) -> None:
@@ -321,8 +330,82 @@ class TestUsage:
             assert "cached_tokens" in usage_cols
             assert {"idempotency_key", "published_rev", "published_engine"} <= task_cols
             assert "idx_tasks_idem" in indexes
+            assert "idx_events_task_type_seq" in indexes
+            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
         finally:
             s.close()
+
+    def test_migrate_v3_to_v4_adds_events_index(self, tmp_path: Path) -> None:
+        """存量 user_version=3 库升级到 4 时幂等补建 ``idx_events_task_type_seq``。"""
+        db_path = tmp_path / "v3.db"
+        s_init = Store(db_path)
+        s_init.open()
+        s_init.conn.execute("DROP INDEX IF EXISTS idx_events_task_type_seq")
+        s_init.conn.execute("PRAGMA user_version = 3")
+        s_init.close()
+
+        s = Store(db_path)
+        s.open()
+        try:
+            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+            idx_names = {r[1] for r in s.conn.execute("PRAGMA index_list(task_events)")}
+            assert "idx_events_task_type_seq" in idx_names
+        finally:
+            s.close()
+
+        # 二次打开幂等
+        s2 = Store(db_path)
+        s2.open()
+        try:
+            assert s2.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+        finally:
+            s2.close()
+
+
+class TestCachePutBatch:
+    def test_empty_batch_is_noop(self, store: Store) -> None:
+        store.cache.cache_put_batch([])
+        count = store.conn.execute("SELECT COUNT(*) FROM translation_cache").fetchone()[
+            0
+        ]
+        assert count == 0
+
+    def test_multi_item_insert_and_upsert_preserves_hit_count_and_created_at(
+        self, store: Store
+    ) -> None:
+        store.cache.cache_put_batch(
+            [
+                ("k1", "译1", "m1", "zh-CN"),
+                ("k2", "译2", "m1", "zh-CN"),
+                ("k3", "译3", "m2", "ja-JP"),
+            ]
+        )
+        assert store.cache.cache_get("k1") == "译1"
+        assert store.cache.cache_get("k2") == "译2"
+        assert store.cache.cache_get("k3") == "译3"
+        store.cache._drain_cache_hits()  # noqa: SLF001 -- 强制落盘验证冲突保留
+
+        before = store.conn.execute(
+            "SELECT hit_count, created_at FROM translation_cache WHERE key = 'k1'"
+        ).fetchone()
+        assert before["hit_count"] == 1
+
+        # 再次写入冲突键：更新译件字段，保留 hit_count 与 created_at
+        store.cache.cache_put_batch(
+            [
+                ("k1", "新译1", "m2", "zh-CN"),
+                ("k4", "译4", "m2", "zh-CN"),
+            ]
+        )
+        after = store.conn.execute(
+            "SELECT translation, model, hit_count, created_at"
+            " FROM translation_cache WHERE key = 'k1'"
+        ).fetchone()
+        assert after["translation"] == "新译1"
+        assert after["model"] == "m2"
+        assert after["hit_count"] == 1
+        assert after["created_at"] == before["created_at"]
+        assert store.cache.cache_get("k4") == "译4"
 
 
 class TestEvents:

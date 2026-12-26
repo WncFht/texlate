@@ -256,6 +256,63 @@ describe("1. readerStore 并发双流 loadReader()", () => {
 
         dispose();
     });
+
+    it("reader 先返回 dual_url 时立即竞速拉取 dual.json，不等待 files 且不重复请求", async () => {
+        const readerDef = deferred<ReaderInfo>();
+        const filesDef = deferred<{ artifacts: Record<string, { sha256?: string; url: string; created_at: number }> }>();
+        const dualDef = deferred<Response>();
+
+        vi.spyOn(api, "reader").mockReturnValue(readerDef.promise);
+        vi.spyOn(api, "files").mockReturnValue(filesDef.promise as never);
+        vi.spyOn(api, "snapshot").mockResolvedValue(snap("t_race_reader", { status: "done", published_rev: 1 }));
+        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockReturnValue(dualDef.promise);
+
+        let dispose!: () => void;
+        let store!: ReturnType<typeof createReaderStore>;
+        createRoot((d) => {
+            dispose = d;
+            store = createReaderStore({ taskId: () => "t_race_reader" });
+        });
+
+        const loadPromise = store.loadReader({
+            preserveReading: false,
+            revKey: "rev:1:done",
+            skipSnapshot: true,
+        });
+
+        // reader 先返回并带 dual_url → files 尚未返回即开拉 dual.json
+        readerDef.resolve({
+            view: "pdf",
+            alignment: { kind: "pages" },
+            documents: {},
+            dual_url: "/api/files/t_race_reader/dual.json?version=sha-from-reader",
+        });
+        await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+        expect(String(fetchSpy.mock.calls[0][0])).toBe(
+            "/api/files/t_race_reader/dual.json?version=sha-from-reader",
+        );
+
+        // files 稍后返回带相同或不同 sha → 不重复 fetch dual.json，仍正常写入 manifest
+        filesDef.resolve({
+            artifacts: {
+                dual_json: { sha256: "sha-from-files", url: "/api/files/t_race_reader/dual.json", created_at: 1 },
+            },
+        });
+        dualDef.resolve(
+            new Response(
+                JSON.stringify({ chunks: [{ seq: 0, en: "hi", zh: "嗨", status: "ok" }] }),
+                { status: 200 },
+            ),
+        );
+        await loadPromise;
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(store.dual()?.chunks?.[0]?.zh).toBe("嗨");
+        expect(store.manifest()?.artifacts["dual_json"]?.sha256).toBe("sha-from-files");
+
+        dispose();
+    });
 });
 
 describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {

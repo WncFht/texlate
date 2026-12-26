@@ -114,6 +114,7 @@ class ReaderInfoResponse(BaseModel):
     seqpos: dict[str, SeqPosEntry] = Field(default_factory=dict)
     reading: ReadingState = Field(default_factory=ReadingState)
     view: ReaderViewKind
+    dual_url: str | None = omit_none()
 
 
 class DualDocMeta(BaseModel):

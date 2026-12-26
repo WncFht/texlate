@@ -204,16 +204,14 @@ export default function Toolbar(props: Props) {
     const splitControls = () => [
         {
             key: "sync",
-            icon: "⇅",
-            label: `⇅ ${t.reader.sync}`,
+            icon: "sync" as const,
             title: t.reader.sync,
             active: () => props.syncing,
             run: () => props.onSync(!props.syncing),
         },
         {
             key: "swap",
-            icon: "⇄",
-            label: `⇄ ${t.reader.swap}`,
+            icon: "swap" as const,
             title: t.reader.swap,
             active: () => false,
             run: () => props.onSwap(),
@@ -238,7 +236,7 @@ export default function Toolbar(props: Props) {
                     title={t.reader.back}
                     aria-label={t.reader.back}
                 >
-                    ←
+                    <Icon name="arrowLeft" size={14} />
                 </button>
                 <span class="tb-title" title={props.title}>
                     {props.title}
@@ -254,6 +252,7 @@ export default function Toolbar(props: Props) {
                     onChange={(m) => props.onMode(m)}
                 />
                 <Show when={props.mode === "split"}>
+                    <span class="tb-sep tb-opt" aria-hidden="true" />
                     <For each={splitControls()}>
                         {(c) => (
                             <button
@@ -267,7 +266,7 @@ export default function Toolbar(props: Props) {
                                     c.key === "sync" ? c.active() : undefined
                                 }
                             >
-                                {c.icon}
+                                <Icon name={c.icon} size={14} />
                             </button>
                         )}
                     </For>
@@ -310,7 +309,7 @@ export default function Toolbar(props: Props) {
                         aria-label={t.reader.prevPage}
                         onClick={() => stepPage(-1)}
                     >
-                        ‹
+                        <Icon name="chevronLeft" size={14} />
                     </button>
                     <input
                         type="number"
@@ -343,10 +342,11 @@ export default function Toolbar(props: Props) {
                         aria-label={t.reader.nextPage}
                         onClick={() => stepPage(1)}
                     >
-                        ›
+                        <Icon name="chevronRight" size={14} />
                     </button>
                 </span>
 
+                <span class="tb-sep tb-opt" aria-hidden="true" />
                 {renderZoomSelect(false)}
 
                 <Show when={props.onStats}>
@@ -364,6 +364,8 @@ export default function Toolbar(props: Props) {
                     </button>
                 </Show>
 
+                <span class="tb-sep tb-opt" aria-hidden="true" />
+
                 <Show when={props.onShare}>
                     <button
                         type="button"
@@ -376,7 +378,7 @@ export default function Toolbar(props: Props) {
                         title={t.reader.shareBtnTip}
                         onClick={() => props.onShare?.()}
                     >
-                        ⇧
+                        <Icon name="share" size={14} />
                     </button>
                 </Show>
 
@@ -453,7 +455,7 @@ export default function Toolbar(props: Props) {
                             )
                         }
                     >
-                        ⋯
+                        <Icon name="moreHorizontal" size={14} />
                         <Show when={taskStore.activeCount() > 0}>
                             <span class="tb-dot" aria-hidden="true" />
                         </Show>
@@ -470,7 +472,8 @@ export default function Toolbar(props: Props) {
                                 to={{ page: "tasks" }}
                                 onNavigate={closeMore}
                             >
-                                {t.nav.tasks}
+                                <Icon name="list" size={14} />
+                                <span>{t.nav.tasks}</span>
                                 <Show when={taskStore.activeCount() > 0}>
                                     <span class="nav-badge">
                                         {taskStore.activeCount()}
@@ -487,7 +490,8 @@ export default function Toolbar(props: Props) {
                                         closeMore();
                                     }}
                                 >
-                                    {t.citeTran.refs}
+                                    <Icon name="bookRefs" size={14} />
+                                    <span>{t.citeTran.refs}</span>
                                     <Show when={(props.refsCount ?? 0) > 0}>
                                         <span class="nav-badge">
                                             {props.refsCount}
@@ -507,13 +511,16 @@ export default function Toolbar(props: Props) {
                                             window.setTimeout(closeMore, 0)
                                         }
                                     >
-                                        arXiv ↗
+                                        <Icon name="external" size={14} />
+                                        <span>arXiv</span>
                                     </a>
                                 )}
                             </Show>
                             <div class="tb-menu-sep" />
                             <label class="tb-menu-row">
-                                {t.reader.appearance}
+                                <span class="tb-menu-label">
+                                    {t.reader.appearance}
+                                </span>
                                 {renderThemeSelect(true)}
                             </label>
                             <button
@@ -525,7 +532,8 @@ export default function Toolbar(props: Props) {
                                     closeMore();
                                 }}
                             >
-                                ? {t.reader.helpTitle}
+                                <Icon name="help" size={14} />
+                                <span>{t.reader.helpTitle}</span>
                             </button>
 
                             <div class="tb-menu-narrow">
@@ -543,13 +551,16 @@ export default function Toolbar(props: Props) {
                                                     closeMore();
                                                 }}
                                             >
-                                                {c.label}
+                                                <Icon name={c.icon} size={14} />
+                                                <span>{c.title}</span>
                                             </button>
                                         )}
                                     </For>
                                 </Show>
                                 <label class="tb-menu-row">
-                                    {t.reader.zoom}
+                                    <span class="tb-menu-label">
+                                        {t.reader.zoom}
+                                    </span>
                                     {renderZoomSelect(true)}
                                 </label>
                                 <Show when={props.onStats}>
@@ -562,7 +573,8 @@ export default function Toolbar(props: Props) {
                                             closeMore();
                                         }}
                                     >
-                                        ⓘ {t.reader.statsBtn}
+                                        <Icon name="info" size={14} />
+                                        <span>{t.reader.statsBtn}</span>
                                     </button>
                                 </Show>
                                 <Show when={props.onShare}>
@@ -575,7 +587,8 @@ export default function Toolbar(props: Props) {
                                             closeMore();
                                         }}
                                     >
-                                        ⇧ {t.reader.share}
+                                        <Icon name="share" size={14} />
+                                        <span>{t.reader.share}</span>
                                     </button>
                                 </Show>
                                 <Show when={props.downloads.length > 0}>
@@ -594,7 +607,11 @@ export default function Toolbar(props: Props) {
                                                     )
                                                 }
                                             >
-                                                {d.label}
+                                                <Icon
+                                                    name="download"
+                                                    size={14}
+                                                />
+                                                <span>{d.label}</span>
                                             </a>
                                         )}
                                     </For>

@@ -11,7 +11,7 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from texlate.compile.mainfile import find_main_tex
 from texlate.core.config import (
@@ -502,26 +502,32 @@ def load_prompt_prefix(path: Path) -> PaperPromptPrefix | None:
     return loaded
 
 
-def materialize_prompt_prefix(
+def materialize_prompt_prefix(  # noqa: PLR0913 -- 重建冻结前缀可选参数面
     chunk_rows: Sequence[Mapping[str, Any]],
     *,
     tgt_lang: str,
     src_lang: str = "English",
     glossary: Glossary | None = None,
+    auto_terms: Mapping[str, str] | None = None,
+    prompt_domain: Literal["latex", "prose"] = "latex",
 ) -> PaperPromptPrefix:
-    """当 ``prefix.json`` 缺席时，根据分块输入与术语表优雅重建 ``PaperPromptPrefix``。"""
+    """当 ``prefix.json`` 缺席时，根据分块输入、自动/人工术语表重建 ``PaperPromptPrefix``。"""
     from texlate.xlat import placeholders, prompts  # noqa: PLC0415
 
     texts = [str(r.get("src_text") or "") for r in chunk_rows]
-    doc_glossary = glossary.doc_filter(texts) if glossary is not None else {}
-    paper_ctx = next(
+    doc_glossary = dict(auto_terms or {})
+    if glossary is not None:
+        doc_glossary.update(glossary.doc_filter(texts))
+    abstract_ctx = next(
         (
             str(r.get("src_text") or "")[: prompts.PAPER_CTX_MAX_CHARS]
             for r in chunk_rows
-            if str(r.get("kind") or "") == "abstract" and r.get("src_text")
+            if str(r.get("kind") or "") == "abstract"
+            and str(r.get("src_text") or "").strip()
         ),
         "",
     )
+    paper_ctx = abstract_ctx or prompts.fallback_paper_ctx(texts)
     ph_manifest = placeholders.render_placeholder_manifest(
         placeholders.collect_doc_placeholders(texts),
         max_chars=prompts.PH_MANIFEST_MAX_CHARS,
@@ -532,6 +538,7 @@ def materialize_prompt_prefix(
         doc_glossary=doc_glossary,
         paper_ctx=paper_ctx,
         ph_manifest=ph_manifest,
+        prompt_domain=prompt_domain,
     )
 
 

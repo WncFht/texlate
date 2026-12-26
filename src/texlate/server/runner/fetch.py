@@ -13,6 +13,7 @@ from texlate.arxiv.fetch import AcquireStatus, Fetcher
 from texlate.arxiv.meta import fetch_metadata
 from texlate.arxiv.ratelimit import RateLimiter
 from texlate.arxiv.unpack import unpack_sniffed
+from texlate.core.fs import copytree_asset_links
 from texlate.pipeline.config import StageError, row_json
 from texlate.pipeline.share import (
     OPTION_FALSE_WORDS,
@@ -147,7 +148,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
 
         if src_dir.exists():
             shutil.rmtree(src_dir)
-        await asyncio.to_thread(shutil.copytree, entry.extracted_dir, src_dir)
+        await asyncio.to_thread(copytree_asset_links, entry.extracted_dir, src_dir)
         if entry.raw_path is not None and entry.raw_path.is_file():
             dst_tar = task_root / "src.tar"
             await asyncio.to_thread(shutil.copyfile, entry.raw_path, dst_tar)

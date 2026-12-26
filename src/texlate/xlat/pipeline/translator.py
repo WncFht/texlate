@@ -102,27 +102,40 @@ class Translator(Protocol):
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """返回译文原文。"""
         ...
 
 
-def _fn_accepts_cache_key(fn: Callable[..., object]) -> bool:
-    """检查可调用对象是否接受 ``prompt_cache_key`` 关键字参数。"""
+def _fn_accepts_kw(fn: Callable[..., object], name: str) -> bool:
+    """检查可调用对象是否接受指定关键字参数。"""
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return False
-    if "prompt_cache_key" in params:
+    if name in params:
         return True
     return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _fn_accepts_cache_key(fn: Callable[..., object]) -> bool:
+    """检查可调用对象是否接受 ``prompt_cache_key`` 关键字参数。"""
+    return _fn_accepts_kw(fn, "prompt_cache_key")
 
 
 @functools.lru_cache(maxsize=128)
 def _type_accepts_cache_key(cls: type) -> bool:
     """按 ``Translator`` 类型缓存 ``prompt_cache_key`` 签名判定，避免每次调用反复 ``inspect.signature``。"""
     fn = getattr(cls, "translate", None)
-    return callable(fn) and _fn_accepts_cache_key(fn)
+    return callable(fn) and _fn_accepts_kw(fn, "prompt_cache_key")
+
+
+@functools.lru_cache(maxsize=128)
+def _type_accepts_reasoning_effort(cls: type) -> bool:
+    """按 ``Translator`` 类型缓存 ``reasoning_effort`` 签名判定。"""
+    fn = getattr(cls, "translate", None)
+    return callable(fn) and _fn_accepts_kw(fn, "reasoning_effort")
 
 
 def _accepts_cache_key(translator: object) -> bool:
@@ -130,8 +143,17 @@ def _accepts_cache_key(translator: object) -> bool:
     inst_dict = getattr(translator, "__dict__", None)
     if isinstance(inst_dict, dict) and "translate" in inst_dict:
         fn = inst_dict["translate"]
-        return callable(fn) and _fn_accepts_cache_key(fn)
+        return callable(fn) and _fn_accepts_kw(fn, "prompt_cache_key")
     return _type_accepts_cache_key(type(translator))
+
+
+def _accepts_reasoning_effort(translator: object) -> bool:
+    """检查 ``translator.translate`` 是否接受 ``reasoning_effort``（常规实例命中类型缓存）。"""
+    inst_dict = getattr(translator, "__dict__", None)
+    if isinstance(inst_dict, dict) and "translate" in inst_dict:
+        fn = inst_dict["translate"]
+        return callable(fn) and _fn_accepts_kw(fn, "reasoning_effort")
+    return _type_accepts_reasoning_effort(type(translator))
 
 
 async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate 参数
@@ -143,8 +165,9 @@ async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate
     max_tokens: int,
     response_format: dict[str, str] | None = None,
     prompt_cache_key: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
-    """统一调用 ``translator.translate``，按需透传可选 ``response_format`` 与 ``prompt_cache_key``。"""
+    """统一调用 ``translator.translate``，按需透传可选 ``response_format``、``prompt_cache_key`` 与 ``reasoning_effort``。"""
     kwargs: dict[str, Any] = {
         "system": system,
         "user": user,
@@ -155,6 +178,8 @@ async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate
         kwargs["response_format"] = response_format
     if prompt_cache_key is not None and _accepts_cache_key(translator):
         kwargs["prompt_cache_key"] = prompt_cache_key
+    if reasoning_effort is not None and _accepts_reasoning_effort(translator):
+        kwargs["reasoning_effort"] = reasoning_effort
     return await translator.translate(**kwargs)
 
 
@@ -197,12 +222,15 @@ class GatewayTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> ChatOptions:
+        # 渠道显式配置的非空 reasoning_effort 始终优先；仅自动/未配置时接受阶段档位提示
+        effective_effort = self.reasoning_effort or (reasoning_effort or "")
         return ChatOptions(
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
-            reasoning_effort=self.reasoning_effort,
+            reasoning_effort=effective_effort,
             prompt_cache_key=prompt_cache_key,
         )
 
@@ -215,6 +243,7 @@ class GatewayTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """一次翻译调用（内部仅做传输层 HTTP 退避，截断立即上抛交语义二分层）。"""
         messages = [
@@ -233,6 +262,7 @@ class GatewayTranslator:
                         max_tokens=max_tokens,
                         response_format=response_format,
                         prompt_cache_key=prompt_cache_key,
+                        reasoning_effort=reasoning_effort,
                     ),
                 )
                 return _C0_RX.sub("", r.content)

@@ -22,6 +22,8 @@ from texlate.xlat._errors import (
 
 #: reasoning 模型最小输出预算（思考先烧预算，过小配额会全耗在思考上 → content 空）
 REASONING_MIN_MAX_TOKENS = 8192
+#: reasoning_effort 显式开启时的最小输出预算（正文 ~4.2K + 思考 ~4-8K 防截断）
+REASONING_ACTIVE_MIN_MAX_TOKENS = 16384
 
 #: 受支持的 reasoning_effort 枚举（空串表示不发送，不盲发 "none" 防不兼容网关报 400）
 REASONING_EFFORTS: tuple[str, ...] = (
@@ -90,7 +92,7 @@ def apply_reasoning_policy(dialect: str, options: ChatOptions) -> ChatOptions:
     - 思考开启（``effort not in ("", "none")``）：
       1. 剥离 ``temperature``（Anthropic thinking 强约束禁发 temperature，
          OpenAI/Responses 思考模式同样不兼容 temperature）；
-      2. 当调用方指定了 ``max_tokens`` 时守住 ``REASONING_MIN_MAX_TOKENS`` 下限。
+      2. 当调用方指定了 ``max_tokens`` 时守住 ``REASONING_ACTIVE_MIN_MAX_TOKENS`` 下限。
     """
     _ = dialect  # 三方言当前对思考开启时的 temperature/max_tokens 护栏口径一致
     effort = (options.reasoning_effort or "").strip().lower()
@@ -99,7 +101,7 @@ def apply_reasoning_policy(dialect: str, options: ChatOptions) -> ChatOptions:
             return options
         return replace(options, reasoning_effort=effort)
     max_tokens = (
-        max(options.max_tokens, REASONING_MIN_MAX_TOKENS)
+        max(options.max_tokens, REASONING_ACTIVE_MIN_MAX_TOKENS)
         if options.max_tokens is not None
         else None
     )
@@ -160,25 +162,89 @@ def openai_headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
-def openai_body(
+def _first_nonzero(*vals: object) -> object:
+    """按优先级取首个非空且非零的数值；全为空/零则返回首个非空值或 ``None``。"""
+    first_present: object = None
+    for v in vals:
+        if v is None or v == "":
+            continue
+        if v != 0:
+            return v
+        if first_present is None:
+            first_present = v
+    return first_present
+
+
+def _with_openrouter_cache_control(
+    messages: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """仅为最后一条非空系统消息附加 ``cache_control: ephemeral``（节省断点预算，不原地改入参）。"""
+    last_sys = -1
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        if m.get("role") == "system" and isinstance(content, str) and content.strip():
+            last_sys = i
+    if last_sys < 0:
+        return list(messages)
+    out: list[dict[str, Any]] = list(messages)
+    target = messages[last_sys]
+    out[last_sys] = {
+        **target,
+        "content": [
+            {
+                "type": "text",
+                "text": target["content"],
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+    }
+    return out
+
+
+def _apply_openai_reasoning(body: dict[str, Any], effort: str, provider: str) -> None:
+    """按可信 host ``provider`` 将 ``reasoning_effort`` 映射至对应 OpenAI 兼容字段。"""
+    if not effort:
+        return
+    if provider == "deepseek":
+        body["thinking"] = {"type": "disabled" if effort == "none" else "enabled"}
+    elif provider == "qwen":
+        if effort == "none":
+            body["enable_thinking"] = False
+        else:
+            body["reasoning_effort"] = effort
+    elif provider == "openrouter":
+        body["reasoning"] = (
+            {"enabled": False} if effort == "none" else {"effort": effort}
+        )
+    else:
+        body["reasoning_effort"] = effort
+
+
+def openai_body(  # noqa: PLR0913 -- 方言纯函数参数面（含 provider 映射）
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
     *,
     stream: bool,
     prompt_cache_key: str | None = None,
+    provider: str = "",
 ) -> dict[str, Any]:
-    """OpenAI 请求体组装——经 ``apply_reasoning_policy`` 归一并支持 ``prompt_cache_key``。"""
+    """OpenAI 请求体组装——经 ``apply_reasoning_policy`` 归一并按 ``provider`` 映射思考与缓存参数。"""
     opts = apply_reasoning_policy("openai", options)
-    body: dict[str, Any] = {"model": model, "messages": messages}
+    wire_messages: list[dict[str, Any]] = (
+        _with_openrouter_cache_control(messages)
+        if provider == "openrouter"
+        and model.lower().startswith(("anthropic/", "google/"))
+        else list(messages)
+    )
+    body: dict[str, Any] = {"model": model, "messages": wire_messages}
     if opts.temperature is not None:
         body["temperature"] = opts.temperature
     if opts.max_tokens is not None:
         body["max_tokens"] = opts.max_tokens
     if opts.response_format is not None:
         body["response_format"] = opts.response_format
-    if opts.reasoning_effort:
-        body["reasoning_effort"] = opts.reasoning_effort
+    _apply_openai_reasoning(body, opts.reasoning_effort, provider)
     cache_key = prompt_cache_key or opts.prompt_cache_key
     if cache_key:
         body["prompt_cache_key"] = cache_key
@@ -193,7 +259,7 @@ def openai_body(
 
 
 def _openai_usage(usage_raw: object) -> Usage:
-    """OpenAI ``usage`` 对象 → ``Usage``——兼容 OpenAI 与 DeepSeek 缓存/思考字段。"""
+    """OpenAI ``usage`` 对象 → ``Usage``——兼容 OpenAI/DeepSeek/OpenRouter/Gemini 缓存与思考字段。"""
     if not isinstance(usage_raw, dict):
         msg = "usage field is not an object"
         raise MalformedResponseError(msg)
@@ -205,20 +271,27 @@ def _openai_usage(usage_raw: object) -> Usage:
     if not isinstance(comp_details, dict):
         msg = "usage.completion_tokens_details is not an object"
         raise MalformedResponseError(msg)
-    cached_val = details.get("cached_tokens")
-    if cached_val is None or cached_val == 0:
-        alt_cached = usage_raw.get("prompt_cache_hit_tokens")
-        if alt_cached is not None:
-            cached_val = alt_cached
-    reasoning_val = comp_details.get("reasoning_tokens")
-    if reasoning_val is None or reasoning_val == 0:
-        alt_reasoning = usage_raw.get("completion_thinking_tokens")
-        if alt_reasoning is not None:
-            reasoning_val = alt_reasoning
+    cached_val = _first_nonzero(
+        details.get("cached_tokens"),
+        usage_raw.get("prompt_cache_hit_tokens"),
+    )
+    cache_write_val = _first_nonzero(
+        details.get("cache_write_tokens"),
+        details.get("cache_creation_input_tokens"),
+        usage_raw.get("cache_write_tokens"),
+        usage_raw.get("cache_creation_input_tokens"),
+    )
+    reasoning_val = _first_nonzero(
+        comp_details.get("reasoning_tokens"),
+        comp_details.get("thoughts_token_count"),
+        usage_raw.get("completion_thinking_tokens"),
+        usage_raw.get("thoughts_token_count"),
+    )
     return Usage(
         prompt_tokens=_usage_int(usage_raw.get("prompt_tokens")),
         completion_tokens=_usage_int(usage_raw.get("completion_tokens")),
         cached_tokens=_usage_int(cached_val),
+        cache_write_tokens=_usage_int(cache_write_val),
         reasoning_tokens=_usage_int(reasoning_val),
         raw=usage_raw,
     )
@@ -667,6 +740,7 @@ def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面
     messages: list[dict[str, str]],
     options: ChatOptions,
     stream: bool,
+    provider: str = "",
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     """无状态方言请求构造 → ``(url, headers, body)``。"""
     if dialect == "anthropic":
@@ -684,7 +758,7 @@ def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面
     return (
         f"{base_url}/v1/chat/completions",
         openai_headers(api_key),
-        openai_body(model, messages, options, stream=stream),
+        openai_body(model, messages, options, stream=stream, provider=provider),
     )
 
 

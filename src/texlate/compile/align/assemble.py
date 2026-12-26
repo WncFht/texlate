@@ -592,11 +592,14 @@ def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
     *,
     dual: dict[str, Any] | None = None,
     source_root: Path | None = None,
+    known_shas: tuple[str | None, str | None, str | None] | None = None,
 ) -> dict[str, Any] | None:
     """按显式构建路径懒算并缓存 ``seqpos.json``（基于 sha256 指纹校验）。
 
     输入文件（``en_pdf`` / ``zh_pdf`` / ``dual_path``）任一内容哈希变化或缓存
-    损坏即重算，并通过 ``atomic_json`` 原子落盘。
+    损坏即重算，并通过 ``atomic_json(..., compact=True)`` 原子落盘。
+    ``known_shas`` 可传入 SQLite 已登记的 ``(en_sha, zh_sha, dual_sha)``，
+    非空串时直接复用，跳过重复磁盘哈希。
     """
     loaded_dual = _load_dual_dict(dual_path, dual)
     chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
@@ -608,17 +611,21 @@ def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
         or not zh_pdf.is_file()
     ):
         return None
-    dual_sha = (
-        _sha256_file(dual_path)
-        if dual_path.is_file()
-        else hashlib.sha256(
+    k_en, k_zh, k_dual = known_shas if known_shas is not None else (None, None, None)
+    en_sha = k_en if isinstance(k_en, str) and k_en else _sha256_file(en_pdf)
+    zh_sha = k_zh if isinstance(k_zh, str) and k_zh else _sha256_file(zh_pdf)
+    if isinstance(k_dual, str) and k_dual:
+        dual_sha = k_dual
+    elif dual_path.is_file():
+        dual_sha = _sha256_file(dual_path)
+    else:
+        dual_sha = hashlib.sha256(
             json.dumps(loaded_dual, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()
-    )
     fingerprint = {
         "v": SEQPOS_CACHE_VERSION,
-        "en_sha256": _sha256_file(en_pdf),
-        "zh_sha256": _sha256_file(zh_pdf),
+        "en_sha256": en_sha,
+        "zh_sha256": zh_sha,
         "dual_sha256": dual_sha,
     }
     if (hit := _read_seqpos_cache(cache_path, fingerprint)) is not None:
@@ -640,6 +647,7 @@ def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
         atomic_json(
             cache_path,
             {"v": SEQPOS_CACHE_VERSION, "fingerprint": fingerprint, "seqpos": seqpos},
+            compact=True,
         )
     except OSError as exc:
         log.debug("seqpos: cache write failed: %s", exc)

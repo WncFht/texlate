@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import shutil
 import zipfile
@@ -17,7 +16,7 @@ from texlate.compile.align import build_alignment, seqpos_for_build
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.judge import log_died_mid_doc, paired_slot_diff
 from texlate.compile.layout import inject_anchor_preamble
-from texlate.core.fs import atomic_json
+from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
 from texlate.core.texlog import log_text_of, parse_comp_log
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
@@ -56,7 +55,7 @@ def _check_cancelled(cb: PipelineCallbacks) -> None:
 
 
 def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return sha256_file(path)
 
 
 def _en_died(res: CompRes) -> bool:
@@ -104,7 +103,7 @@ def splice_zh_tree(  # noqa: PLR0913
     _check_cancelled(cb)
     if zh_dir.exists():
         shutil.rmtree(zh_dir)
-    shutil.copytree(base_dir, zh_dir)
+    copytree_asset_links(base_dir, zh_dir)
 
     n_files = 0
     leftover_ph = 0
@@ -165,7 +164,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     _check_cancelled(callbacks)
     if en_work.exists():
         shutil.rmtree(en_work)
-    shutil.copytree(base_dir, en_work)
+    copytree_asset_links(base_dir, en_work)
 
     if seq_marks and scans:
         seq0 = 0
@@ -299,7 +298,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913
             ch["ph"] = ph
         doc["chunks"].append(ch)
     dual_path = build_dir / "dual.json"
-    atomic_json(dual_path, doc)
+    atomic_json(dual_path, doc, compact=True)
 
     seqpos_path = build_dir / "seqpos.json"
     seqpos_out: Path | None = None

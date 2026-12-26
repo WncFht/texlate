@@ -135,6 +135,14 @@ class Store:
                         " ON translation_cache(last_hit_at)"
                     )
                     conn.execute("PRAGMA user_version = 3")
+                ver = 3
+            if ver < 4:  # noqa: PLR2004 -- schema 版本 4（事件按类型回放复合索引）
+                with self._tx():
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_events_task_type_seq"
+                        " ON task_events (task_id, type, seq)"
+                    )
+                    conn.execute("PRAGMA user_version = 4")
         except BaseException:
             self._conn = None
             conn.close()

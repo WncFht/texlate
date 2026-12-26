@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.core.config import ENV_COMPILE_TIMEOUT, env_float, opt_switch
+from texlate.core.fs import sha256_file
 from texlate.pipeline.config import (
     DB_TO_PIPE,
     FAILED_DB,
@@ -59,9 +60,8 @@ COMPILE_TIMEOUT: Final = env_timeout(ENV_COMPILE_TIMEOUT, DEFAULT_COMPILE_TIMEOU
 
 
 def file_meta(path: Path) -> tuple[int, str]:
-    """返回磁盘文件的 ``(字节长度, sha256_hex)``。"""
-    blob = path.read_bytes()
-    return len(blob), hashlib.sha256(blob).hexdigest()
+    """返回磁盘文件的 ``(字节长度, sha256_hex)``（流式计算避免整文件读入内存）。"""
+    return path.stat().st_size, sha256_file(path)
 
 
 def artifact_urls(store: Store, task_id: str) -> dict[str, str]:
@@ -408,6 +408,15 @@ class NullSegmentCache:
 CACHE_SCHEMA_VERSION: Final = "v2"
 
 
+def _cache_prefix(material: str, secrets: Secrets) -> str:
+    """按材料指纹与 ``cache_scope()`` 生成段级缓存前缀。"""
+    prefix = hashlib.sha256(material.encode()).hexdigest()[:16]
+    if cache_scope() == "per_key":
+        kfp = hashlib.sha256(secrets.api_key.encode()).hexdigest()[:16]
+        prefix = f"k{kfp}:{prefix}"
+    return prefix
+
+
 def make_segment_cache(  # noqa: PLR0913
     store: Store,
     *,
@@ -437,11 +446,32 @@ def make_segment_cache(  # noqa: PLR0913
         f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|{model}|{target_lang}|"
         f"{ghash}|ag={int(ag)}|re={reasoning_effort}"
     )
-    prefix = hashlib.sha256(material.encode()).hexdigest()[:16]
-    if cache_scope() == "per_key":
-        kfp = hashlib.sha256(secrets.api_key.encode()).hexdigest()[:16]
-        prefix = f"k{kfp}:{prefix}"
-    return SegmentCache(store, prefix=prefix, model=model, target_lang=target_lang)
+    return SegmentCache(
+        store,
+        prefix=_cache_prefix(material, secrets),
+        model=model,
+        target_lang=target_lang,
+    )
+
+
+def make_resid_segment_cache(
+    store: Store,
+    *,
+    model: str,
+    target_lang: str,
+    secrets: Secrets,
+    options: Mapping[str, Any],
+) -> SegmentCache | NullSegmentCache:
+    """构造残英清扫专属 ``SegmentCache``（排除 ``ghash``/``ag``/``re``，防调参失效）。"""
+    if options.get("mock_run") or options.get("no_seg_cache"):
+        return NullSegmentCache()
+    material = f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|resid|{model}|{target_lang}"
+    return SegmentCache(
+        store,
+        prefix=_cache_prefix(material, secrets),
+        model=model,
+        target_lang=target_lang,
+    )
 
 
 def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓存
@@ -511,6 +541,7 @@ __all__ = [
     "env_timeout",
     "file_meta",
     "flush_chunk_updates",
+    "make_resid_segment_cache",
     "make_segment_cache",
     "scrub_deep",
     "share_artifact_paths",

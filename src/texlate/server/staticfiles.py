@@ -63,9 +63,8 @@ def mount_spa(app: FastAPI) -> bool:
     base = os.path.realpath(static)  # lookup_path 产 realpath——relpath 基准须同尺
 
     class _SpaFiles(StaticFiles):
-        """SPA 缓存策略：``index.html`` ``no-cache``，``assets/`` 哈希产物 ``immutable``。
+        """SPA 缓存策略：``index.html`` ``no-cache``，``assets/`` 哈希产物 ``immutable``，``pdfjs/`` 7 天缓存。
 
-        ``pdfjs/`` 等稳定名资源默认（ETag/Last-Modified 条件请求仍有效）。
         按实际 serve 的文件判（``file_response`` 而非 ``get_response``）
         ——``/`` normpath 成 ``.``、子目录 index 等请求形都归一到产物面。
         类定义收在函数内——模块级 import StaticFiles 会破 server/__init__
@@ -83,10 +82,13 @@ def mount_spa(app: FastAPI) -> bool:
                 full_path, stat_result, scope, status_code=status_code
             )
             rel = os.path.relpath(os.fspath(full_path), base)
-            if Path(rel).name == "index.html":
+            rel_path = Path(rel)
+            if rel_path.name == "index.html":
                 resp.headers["Cache-Control"] = "no-cache"
-            elif Path(rel).parts[0] == "assets":
+            elif rel_path.parts and rel_path.parts[0] == "assets":
                 resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif rel_path.parts and rel_path.parts[0] == "pdfjs":
+                resp.headers["Cache-Control"] = "public, max-age=604800"
             return resp
 
     app.mount("/", _SpaFiles(directory=static, html=True), name="spa")

@@ -3,20 +3,22 @@ r"""L0 文件系统与归档安全原语 —— 路径防御、数据/缓存根�
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.config import ENV_CACHE, ENV_DATA_DIR, env_raw
 
 if TYPE_CHECKING:
     import tarfile
     import zipfile
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 __all__ = [
     "_TAR_HEADER_LEN",
@@ -26,6 +28,7 @@ __all__ = [
     "atomic_write",
     "bounded_zip_read",
     "cache_root",
+    "copytree_asset_links",
     "data_root",
     "safe_extract",
     "safe_is_dir",
@@ -33,6 +36,7 @@ __all__ = [
     "safe_rel",
     "safe_resolve",
     "set_data_dir",
+    "sha256_file",
 ]
 
 
@@ -94,6 +98,98 @@ def cache_root() -> Path:
     return Path(raw).expanduser() if raw else data_root() / "cache"
 
 
+# ---------------------------------------------------------------- 文件摘要与不可变资源硬链
+#: 严格不可变二进制/插图/字体扩展名白名单——绝不可纳入 .tex/.sty/.cls/.bib/.bst/.aux/.bbl/.def/.cfg
+#: 或未知扩展名，防止后续原地 write_text() 污染 src-cache/ 或 base/。
+_HARDLINK_ASSET_EXTS: Final[frozenset[str]] = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".pdf",
+        ".eps",
+        ".ps",
+        ".epsf",
+        ".epsi",
+        ".svg",
+        ".tif",
+        ".tiff",
+        ".bmp",
+        ".gif",
+        ".webp",
+        ".ttf",
+        ".otf",
+        ".pfb",
+        ".woff",
+        ".woff2",
+    }
+)
+
+
+def sha256_file(path: Path) -> str:
+    """流式计算文件 SHA-256 十六进制摘要（C 层 ``hashlib.file_digest``，避免整文件读入内存）。"""
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def copytree_asset_links(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    symlinks: bool = False,
+    ignore: Callable[[Any, list[str]], Iterable[str]] | None = None,
+    dirs_exist_ok: bool = False,
+) -> Path:
+    """复制目录树：仅对 ``_HARDLINK_ASSET_EXTS`` 不可变资源尝试硬链，其余文件一律 ``shutil.copy2``。
+
+    ``os.link`` 遇到跨文件系统（``EXDEV``）、硬链数上限（``EMLINK``）或权限受限（``EPERM``）等
+    ``OSError`` 时无感回退至 ``shutil.copy2``。
+    """
+
+    def _copy_or_link(src_item: str, dst_item: str) -> str:
+        src_p = Path(src_item)
+        dst_p = Path(dst_item)
+        if not src_p.is_symlink() and src_p.suffix.lower() in _HARDLINK_ASSET_EXTS:
+            if dirs_exist_ok and dst_p.exists(follow_symlinks=False):
+                with contextlib.suppress(OSError):
+                    if src_p.samefile(dst_p):
+                        return dst_item
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=f".{dst_p.name}.", suffix=".linktmp", dir=dst_p.parent
+                )
+                os.close(fd)
+                tmp_link = Path(tmp_name)
+                try:
+                    tmp_link.unlink()
+                    try:
+                        os.link(src_p, tmp_link)
+                    except OSError:
+                        shutil.copy2(src_p, tmp_link)
+                    tmp_link.replace(dst_p)
+                except BaseException:
+                    tmp_link.unlink(missing_ok=True)
+                    raise
+                return dst_item
+            try:
+                os.link(src_p, dst_p)
+            except OSError:
+                return shutil.copy2(src_p, dst_p)
+            else:
+                return dst_item
+        return shutil.copy2(src_p, dst_p)
+
+    return Path(
+        shutil.copytree(
+            src,
+            dst,
+            symlinks=symlinks,
+            ignore=ignore,
+            copy_function=_copy_or_link,
+            dirs_exist_ok=dirs_exist_ok,
+        )
+    )
+
+
 # ---------------------------------------------------------------- 原子落盘
 #: ``_replace_retry`` 尝试上限——读者持柄是微秒/毫秒级瞬态，~0.3s 预算足够。
 _REPLACE_ATTEMPTS: Final = 60
@@ -132,15 +228,18 @@ def atomic_write(path: Path, data: bytes | str, *, mode: int | None = 0o600) -> 
         raise
 
 
-def atomic_json(path: Path, obj: object) -> None:
-    """tmp+rename+0600 原子 JSON 落盘。tmp 名带随机后缀防同路径并发撞名。"""
+def atomic_json(path: Path, obj: object, *, compact: bool = False) -> None:
+    """tmp+rename+0600 原子 JSON 落盘。tmp 名带随机后缀防同路径并发撞名；compact=True 省略缩进。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False, indent=2)
+            if compact:
+                json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+            else:
+                json.dump(obj, f, ensure_ascii=False, indent=2)
             f.write("\n")
         Path(tmp_name).chmod(0o600)
         _replace_retry(Path(tmp_name), path)

@@ -18,6 +18,7 @@ from texlate.cli._output import CliSink, console, status
 from texlate.cli.fetch import _acquire, _echo_acquire
 from texlate.cli.thin import _thin_run
 from texlate.core.config import ENV_OFFLINE, env_flag
+from texlate.core.fs import copytree_asset_links
 from texlate.core.logging import (
     configure_logging,
     level_from_flags,
@@ -277,7 +278,7 @@ def _populate_work_dir(src_dir: Path, work: Path) -> Path:
         else:
             work.mkdir(parents=True, exist_ok=True)
         src_copy = work / "_src_input"
-        shutil.copytree(src_dir, src_copy)
+        copytree_asset_links(src_dir, src_copy)
     except OSError as e:
         typer.echo(f"工作目录准备失败 {work}: {e}", err=True)
         raise typer.Exit(1) from None

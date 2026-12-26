@@ -133,6 +133,18 @@ def _no_user_glossary(tmp_path: Path) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _reset_xlat_capability_cache() -> Iterator[None]:
+    """用例前后清空进程级 LLM 能力降级缓存，防复用假 URL/模型名跨用例污染。"""
+    from texlate.xlat.client import reset_capability_cache  # noqa: PLC0415
+
+    reset_capability_cache()
+    try:
+        yield
+    finally:
+        reset_capability_cache()
+
+
+@pytest.fixture(autouse=True)
 def _restore_log_filters() -> Iterator[None]:
     """用例后卸掉 ``install_log_scrub`` 挂的 ``RedactFilter``。
 

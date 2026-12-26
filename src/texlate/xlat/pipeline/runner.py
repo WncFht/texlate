@@ -49,7 +49,7 @@ from texlate.xlat.pipeline.types import (
     ChunkResult,
     PipelineConfig,
 )
-from texlate.xlat.retry import assess_answer, bare_token_audit
+from texlate.xlat.retry import assess_answer, bare_token_audit, no_contract_retry
 from texlate.xlat.state import StateStore, segment_key
 from texlate.xlat.validate.veto import apply_veto, has_veto
 
@@ -65,11 +65,11 @@ log = logging.getLogger(__name__)
 #: ``WorkItem.payload`` 的 kind↔形态 union
 WorkPayload = ChunkIn | tuple[int, list[ChunkIn]] | tuple[ChunkIn, list[ChunkIn]]
 #: 无 ``abstract`` 块时回退收集开篇标题与首段作为 ``_paper_ctx`` 的字符上限（保 KV 缓存过阈值）
-PAPER_CTX_FALLBACK_MAX_CHARS = 2000
-#: 批截断后自适应缩批系数（连续≥2次截断后将有效批上限缩至触发截断批字符数的 75%）
+PAPER_CTX_FALLBACK_MAX_CHARS = prompts.PAPER_CTX_FALLBACK_MAX_CHARS
+#: 批截断后自适应缩批系数（首次截断即温和缩至触发截断批字符数的 75%）
 _ADAPTIVE_SHRINK_RATIO = 0.75
-#: 触发自适应缩批所需的最小多成员截断事件数（防止单次硬块截断拖垮健康批与预算）
-_ADAPTIVE_SHRINK_MIN_EVENTS = 2
+#: 触发自适应缩批所需的最小多成员截断事件数（首次截断即缩批避免连续撞截断）
+_ADAPTIVE_SHRINK_MIN_EVENTS = 1
 
 
 class WorkItem(NamedTuple):
@@ -212,28 +212,11 @@ class XlatPipeline:
 
     @staticmethod
     def _fallback_paper_ctx(chunks: list[ChunkIn]) -> str:
-        """无 ``abstract`` 块时取开篇标题与前导段落（≤2,000 字）维持 KV 前缀长度过阈值。"""
-        parts: list[str] = []
-        acc = 0
-        for c in chunks:
-            txt = c.content.strip()
-            if (
-                not txt
-                or placeholders.is_placeholder_only(txt)
-                or "[[BIB_" in txt
-                or _is_non_lexical(txt)
-            ):
-                continue
-            sep = 2 if parts else 0
-            remain = PAPER_CTX_FALLBACK_MAX_CHARS - acc - sep
-            if remain <= 0:
-                break
-            piece = txt[:remain]
-            parts.append(piece)
-            acc += sep + len(piece)
-            if acc >= PAPER_CTX_FALLBACK_MAX_CHARS:
-                break
-        return "\n\n".join(parts)
+        """无 ``abstract`` 块时取开篇标题与前导段落（≤3,500 字）维持 KV 前缀长度过阈值。"""
+        return prompts.fallback_paper_ctx(
+            (c.content for c in chunks),
+            max_chars=PAPER_CTX_FALLBACK_MAX_CHARS,
+        )
 
     async def _auto_glossary(
         self, chunks: list[ChunkIn], pending: list[ChunkIn]
@@ -504,7 +487,7 @@ class XlatPipeline:
         raw: str | None = None
         should_bisect = False
         try:
-            with usage_stage("translate"):
+            with usage_stage("translate"), no_contract_retry():
                 raw = await call_translator(
                     self.translator,
                     system=prefix.system,
@@ -886,14 +869,16 @@ class XlatPipeline:
             by_kind.setdefault(c.kind, []).append(c)
         work_items: list[WorkItem] = []
         seq = 0
-        for grp_chunks in by_kind.values():
+        for kind, grp_chunks in by_kind.items():
             contents = [c.content for c in grp_chunks]
+            # 仅正文段落按并发度切多批；小体量 kind（标题/图注/摘要等）紧装箱防碎片化
+            eff_workers = self.cfg.concurrency if kind == "para" else 1
             for grp in pack_batches(
                 contents,
                 max_chars=self.cfg.batch_max_chars,
                 max_items=self.cfg.batch_max_items,
                 min_chars=self.cfg.batch_min_chars,
-                workers=self.cfg.concurrency,
+                workers=eff_workers,
             ):
                 if len(grp) == 1:
                     work_items.append(WorkItem("single", grp_chunks[grp[0]]))

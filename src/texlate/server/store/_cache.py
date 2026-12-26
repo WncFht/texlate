@@ -87,15 +87,17 @@ class CacheRepo(_Repo):
         return cur.rowcount > 0
 
     def cache_put_batch(self, cache_puts: list[tuple[str, str, str, str]]) -> None:
-        """段缓存批量 upsert——不 commit，骑 ``flush_chunk_batch`` 事务。
+        """段缓存批量 upsert：单次 ``executemany`` 写入并复用 ``_tx()`` 可重入事务。
 
-        ``ON CONFLICT DO UPDATE`` 只覆写译件四列——``hit_count``/
-        主键冲突时保留原 ``created_at``。
-        同式 upsert，免 ``INSERT OR REPLACE`` 的相关子查询探测 + 行删插）。
+        调用方已在事务内时走 ``SAVEPOINT`` 随外层原子提交（如 ``flush_chunk_batch``）；
+        独立调用时自启 ``BEGIN IMMEDIATE`` 事务。``ON CONFLICT DO UPDATE`` 仅覆写译件
+        四列，主键冲突时保留原 ``hit_count`` 与 ``created_at``。
         """
+        if not cache_puts:
+            return
         now = time.time()
-        for key, translation, model, lang in cache_puts:
-            self.conn.execute(
+        with self._tx() as conn:
+            conn.executemany(
                 "INSERT INTO translation_cache"
                 " (key, translation, model, target_lang, hit_count,"
                 "  created_at, last_hit_at) VALUES (?,?,?,?,0,?,?)"
@@ -104,7 +106,10 @@ class CacheRepo(_Repo):
                 " model = excluded.model,"
                 " target_lang = excluded.target_lang,"
                 " last_hit_at = excluded.last_hit_at",
-                (key, translation, model, lang, now, now),
+                [
+                    (key, translation, model, lang, now, now)
+                    for key, translation, model, lang in cache_puts
+                ],
             )
 
     def flush_puts(self, cache_puts: list[tuple[str, str, str, str]]) -> None:

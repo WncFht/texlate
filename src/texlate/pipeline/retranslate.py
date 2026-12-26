@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.compile.engine import InjectRejectError, engine_for, prepare_build
 from texlate.compile.judge import Verdict, judge
 from texlate.core.config import ENV_NO_SEQ_MARKS, env_flag
+from texlate.core.fs import copytree_asset_links
 from texlate.core.texlog import log_text_of
 from texlate.pipeline._artifacts import package_build_artifacts
 from texlate.pipeline.config import (
@@ -282,7 +283,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             spliced_rels=set(scans.keys()),
         )
         # 将 overlay 延续到新版本，确保后续重译仍可复用
-        shutil.copytree(
+        copytree_asset_links(
             prior_dir / "fix-overlay",
             build_dir / "fix-overlay",
             dirs_exist_ok=True,

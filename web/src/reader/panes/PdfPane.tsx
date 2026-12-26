@@ -342,13 +342,55 @@ export default function PdfPane(props: PdfPaneProps) {
         bus.on("textlayerrendered", reapplyTint);
         bus.on("pagechanging", onPageChange);
 
+        // 容器宽度变化（分栏切换 / 拖分割条 / 侧栏展开 / 从隐藏切可见）时，对相对适配缩放模式重算适配宽度
+        const isRelativeScale = (sv: string) =>
+            sv === "page-width" || sv === "page-fit" || sv === "auto";
+        const container = s.viewer.container;
+        let lastWidth = container.clientWidth;
+        let fitTimer: number | undefined;
+        const reapplyFit = () => {
+            const cur = session();
+            if (!cur || cur.viewer.container !== container) return;
+            if (!cur.loaded() || cur.numPages() <= 0) return;
+            if ((cur.viewer as { pagesCount?: number }).pagesCount === 0) return;
+            const sv = untrack(() => props.scaleValue) ?? "page-width";
+            if (!isRelativeScale(sv)) return;
+            cur.setScaleValue(sv);
+        };
+
         const ro =
             typeof ResizeObserver === "function"
-                ? new ResizeObserver(invalidateGeom)
+                ? new ResizeObserver(() => {
+                      invalidateGeom();
+                      const nextW = container.clientWidth;
+                      if (nextW <= 0) {
+                          lastWidth = 0;
+                          if (fitTimer !== undefined) {
+                              window.clearTimeout(fitTimer);
+                              fitTimer = undefined;
+                          }
+                          return;
+                      }
+                      const wasHidden = lastWidth <= 0;
+                      if (!wasHidden && Math.abs(nextW - lastWidth) < 2) return;
+                      lastWidth = nextW;
+                      if (fitTimer !== undefined) {
+                          window.clearTimeout(fitTimer);
+                          fitTimer = undefined;
+                      }
+                      if (wasHidden) {
+                          reapplyFit();
+                      } else {
+                          fitTimer = window.setTimeout(() => {
+                              fitTimer = undefined;
+                              reapplyFit();
+                          }, 80);
+                      }
+                  })
                 : null;
-        ro?.observe(s.viewer.container);
+        ro?.observe(container);
 
-        onPaneScroll(s.viewer.container, () => props.onScroll?.());
+        onPaneScroll(container, () => props.onScroll?.());
 
         onCleanup(() => {
             for (const ev of [
@@ -362,6 +404,10 @@ export default function PdfPane(props: PdfPaneProps) {
             bus.off("editingstateschanged", onEdState);
             bus.off("textlayerrendered", reapplyTint);
             bus.off("pagechanging", onPageChange);
+            if (fitTimer !== undefined) {
+                window.clearTimeout(fitTimer);
+                fitTimer = undefined;
+            }
             ro?.disconnect();
         });
     });

@@ -13,7 +13,7 @@ from texlate.compile.align import seqpos_for_build
 from texlate.core.fs import atomic_json
 from texlate.server._common import confine_task_path
 from texlate.server.http import _json_error
-from texlate.server.schemas.common import OkResponse
+from texlate.server.schemas.common import URL_KIND, OkResponse
 from texlate.server.schemas.reader import ReaderInfoResponse, ReadingState
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         response_model_exclude_none=True,
     )
     async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901
-        """返回阅读器元数据 ``{documents, alignment, seqpos, reading, view}``。"""
+        """返回阅读器元数据 ``{documents, alignment, seqpos, reading, view, dual_url}``。"""
         row = deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
@@ -49,16 +49,26 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         if dual_path is None:
             return _json_error(404, "dual.json 未产出", "not_found")
 
-        def _load() -> dict[str, Any]:
+        rpath = task_root / "reading.json"
+
+        def _load() -> tuple[dict[str, Any], dict[str, Any]]:
             if not dual_path.is_file():
                 raise FileNotFoundError(dual_path)
             data: Any = json.loads(dual_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 raise TypeError
-            return cast("dict[str, Any]", data)
+            reading_data: dict[str, Any] = {}
+            try:
+                if rpath.is_file():
+                    raw_reading = json.loads(rpath.read_text(encoding="utf-8"))
+                    if isinstance(raw_reading, dict):
+                        reading_data = raw_reading
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                reading_data = {}
+            return cast("dict[str, Any]", data), reading_data
 
         try:
-            dual = await asyncio.to_thread(_load)
+            dual, reading = await asyncio.to_thread(_load)
         except FileNotFoundError:
             return _json_error(404, "dual.json 未产出", "not_found")
         except (json.JSONDecodeError, TypeError):
@@ -67,6 +77,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         if not isinstance(docs, dict):
             return _json_error(500, "dual.json 损坏", "internal")
 
+        def _sha_of(db_kind: str) -> str | None:
+            raw = (files.get(db_kind) or {}).get("sha256")
+            return raw if isinstance(raw, str) and raw else None
+
         doc_kinds = (
             (("original", "en.html"), ("translated", "zh.html"))
             if str(row["kind"]) == "arxiv_html"
@@ -74,17 +88,20 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         )
         for side, kind in doc_kinds:
             if isinstance(docs.get(side), dict):
-                docs[side]["url"] = f"/api/files/{task_id}/{kind}"
+                # 仅取 SQLite files 表中的 sha256，避免与 dual.json 内部 version 不一致触发 409
+                sha = _sha_of(URL_KIND[kind])
+                docs[side]["url"] = (
+                    f"/api/files/{task_id}/{kind}?version={sha}"
+                    if sha
+                    else f"/api/files/{task_id}/{kind}"
+                )
 
-        reading: dict[str, Any] = {}
-        rpath = task_root / "reading.json"
-        if rpath.is_file():
-            try:
-                raw_reading = json.loads(rpath.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                raw_reading = {}
-            if isinstance(raw_reading, dict):
-                reading = raw_reading
+        dual_sha = _sha_of("dual_json")
+        dual_url = (
+            f"/api/files/{task_id}/dual.json?version={dual_sha}"
+            if dual_sha
+            else f"/api/files/{task_id}/dual.json"
+        )
 
         # Resolve en_pdf / zh_pdf / seqpos.json strictly from published revision paths
         en_rec = files.get("en_pdf")
@@ -116,6 +133,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
                 seqpos_cache,
                 dual=dual,
                 source_root=src_root,
+                known_shas=(_sha_of("en_pdf"), _sha_of("zh_pdf"), dual_sha),
             )
 
         return JSONResponse(
@@ -133,6 +151,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
                         else "pdf"
                     )
                 ),
+                "dual_url": dual_url,
             }
         )
 

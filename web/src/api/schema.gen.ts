@@ -380,6 +380,7 @@ export interface components {
     ReaderInfoResponse: {
       alignment: components["schemas"]["Alignment"];
       documents: components["schemas"]["ReaderDocuments"];
+      dual_url?: string;
       reading?: components["schemas"]["ReadingState"];
       seqpos?: Record<string, components["schemas"]["SeqPosEntry"]>;
       view: "pdf" | "html" | "dom";

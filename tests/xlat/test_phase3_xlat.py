@@ -425,8 +425,7 @@ class TestPhase3SpeedAndCleanups:
 
         # 构造 3 个约 6000 字的批（每块 1500 字 × 4 块 = 6000 字，共 12 块 → 3 批）
         chunks = [
-            ChunkIn(f"b{i}", f"Chunk {i} " + ("word " * 298), "para")
-            for i in range(12)
+            ChunkIn(f"b{i}", f"Chunk {i} " + ("word " * 298), "para") for i in range(12)
         ]
         cfg = pl.PipelineConfig(
             concurrency=1,
@@ -437,13 +436,13 @@ class TestPhase3SpeedAndCleanups:
         pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
         assert all(r.status == "ok" for r in res)
-        # 前 2 批触发 2 次截断后才收缩，第 3 批直接预二分，不再撞截断
-        assert trunc_count == 2  # noqa: PLR2004
-        assert pipe._truncation_events == 2  # noqa: PLR2004, SLF001
+        # 首次截断即按 0.75 温和缩批，后续批直接预二分，0 次额外截断
+        assert trunc_count == 1
+        assert pipe._truncation_events == 1  # noqa: SLF001
         assert pipe._effective_batch_chars <= 4600  # noqa: PLR2004, SLF001
 
-    def test_single_hard_chunk_truncation_does_not_shrink_healthy_batches(self) -> None:
-        """单次异常硬块截断不得收缩有效批上限或拖累后续健康批触发 ``budget_guard_exceeded``。"""
+    def test_first_multi_item_truncation_shrinks_immediately(self) -> None:
+        """首次多成员批截断即按 0.75 温和收缩有效批上限，自适应预算下全量健康完成。"""
         trunc_count = 0
 
         class _OneHardBatchTr(pl.MockTranslator):
@@ -474,7 +473,7 @@ class TestPhase3SpeedAndCleanups:
                     prompt_cache_key=prompt_cache_key,
                 )
 
-        # 第 1 批含 HARD_SPIKE 触发 1 次截断；后续 6 批全部健康
+        # 第 1 批含 HARD_SPIKE 触发 1 次截断；自适应预算为后续预二分补额
         chunks = [
             ChunkIn(
                 f"h{i}",
@@ -488,12 +487,11 @@ class TestPhase3SpeedAndCleanups:
             batch_max_chars=6500,
             batch_min_chars=2500,
             batch_max_items=4,
-            max_calls=12,
         )
         pipe = pl.XlatPipeline(_OneHardBatchTr(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
         assert trunc_count == 1
-        assert pipe._effective_batch_chars == cfg.batch_max_chars  # noqa: SLF001
+        assert pipe._effective_batch_chars < cfg.batch_max_chars  # noqa: SLF001
         assert all(r.status == "ok" for r in res)
         assert not any("budget_guard_exceeded" in r.skip_reason for r in res)
 

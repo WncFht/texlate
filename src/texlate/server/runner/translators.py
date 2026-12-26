@@ -37,6 +37,7 @@ from texlate.xlat.client import (
     provider_for_url,
 )
 from texlate.xlat.pipeline import GatewayTranslator, MockTranslator
+from texlate.xlat.pipeline.translator import call_translator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -143,18 +144,21 @@ class FallbackTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
-        """依次尝试主路径与回退路径，透传 ``prompt_cache_key``，在可重试或跨渠道错误时自动切换。"""
+        """依次尝试主路径与回退路径，透传 ``prompt_cache_key`` 与 ``reasoning_effort``，在可重试或跨渠道错误时自动切换。"""
         arms = [self._primary, *self._fallbacks]
         for idx, tr in enumerate(arms):
             try:
-                out = await tr.translate(
+                out = await call_translator(
+                    tr,
                     system=system,
                     user=user,
                     temperature=temperature,
                     max_tokens=max_tokens,
                     response_format=response_format,
                     prompt_cache_key=prompt_cache_key,
+                    reasoning_effort=reasoning_effort,
                 )
             except ChatError as e:
                 if self._on_error is not None and not isinstance(

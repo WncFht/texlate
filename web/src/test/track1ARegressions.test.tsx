@@ -136,6 +136,67 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
         expect(onGotoPage).toHaveBeenNthCalledWith(1, 1);
         expect(onGotoPage).toHaveBeenNthCalledWith(2, 3);
     });
+
+    it("顶栏与 ⋯ 溢出菜单使用 SVG 图标，appearance label 包裹 .tb-menu-label 防竖排", () => {
+        dispose = render(
+            () => (
+                <Toolbar
+                    title="Paper"
+                    mode="split"
+                    syncing={true}
+                    zoom="page-width"
+                    page={1}
+                    numPages={10}
+                    downloads={[]}
+                    arxivId="2401.00001"
+                    onMode={() => {}}
+                    onSync={() => {}}
+                    onZoom={() => {}}
+                    onGotoPage={() => {}}
+                    onSwap={() => {}}
+                    onRetry={() => {}}
+                    onCancel={() => {}}
+                    onShare={() => {}}
+                    onHelp={() => {}}
+                    onRefs={() => {}}
+                    refsTotal={3}
+                    refsCount={1}
+                />
+            ),
+            document.body,
+        );
+
+        // 返回 / 同步 / 对调 / 上下页 / 分享 / 更多均用 SVG Icon，不含旧 Unicode 字符
+        for (const label of [
+            t.reader.back,
+            t.reader.sync,
+            t.reader.swap,
+            t.reader.prevPage,
+            t.reader.nextPage,
+            t.reader.share,
+            t.reader.more,
+        ]) {
+            const btn = document.querySelector<HTMLButtonElement>(
+                `button[aria-label="${label}"]`,
+            );
+            expect(btn, label).not.toBeNull();
+            expect(btn!.querySelector("svg.tx-icon"), `${label} svg`).not.toBeNull();
+        }
+        expect(document.querySelectorAll(".reader-toolbar .tb-sep").length).toBeGreaterThanOrEqual(2);
+
+        const moreBtn = document.querySelector<HTMLButtonElement>(
+            `button[aria-label="${t.reader.more}"]`,
+        )!;
+        moreBtn.click();
+        const menu = document.querySelector(".tb-more-wrap .tb-menu")!;
+        expect(menu).not.toBeNull();
+        const labels = [...menu.querySelectorAll(".tb-menu-row .tb-menu-label")].map(
+            (el) => el.textContent?.trim(),
+        );
+        expect(labels).toContain(t.reader.appearance);
+        expect(labels).toContain(t.reader.zoom);
+        expect(menu.querySelectorAll("a svg.tx-icon, button svg.tx-icon").length).toBeGreaterThanOrEqual(4);
+    });
 });
 
 describe("Track 1A: HelpOverlay", () => {

@@ -216,10 +216,49 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             ? Promise.resolve(null)
             : api.snapshot(id).catch(() => null);
 
-        // 流 A：优先取 reader 元信息并立即挂载 PdfPane/DomPane，不被 files/dual.json 阻塞
+        // dual.json 竞速：reader（经 r.dual_url）与 files（经 dual_json.sha256）谁先返回就立即开拉，
+        // 避免冷 reader 阻塞 dual.json 或 files 阻塞已返回 dual_url 的 reader；
+        // manifest 暂存在本地，待 streamA 校验通过后再落盘。
+        let pendingManifest: FileManifest | null = null;
+        let hasPendingManifest = false;
+        let dualStarted = false;
+        let resolveDual!: (dj: DualJson | null) => void;
+        const dualPromise = new Promise<DualJson | null>((resolve) => {
+            resolveDual = resolve;
+        });
+        const startDual = (url: string) => {
+            if (dualStarted || !alive || epoch !== loadEpoch || streamAFailed)
+                return;
+            dualStarted = true;
+            void fetch(url, {
+                signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
+            })
+                .then((res) =>
+                    res.ok ? (res.json() as Promise<DualJson>) : null,
+                )
+                .catch(() => null)
+                .then((dj) => {
+                    try {
+                        if (alive && epoch === loadEpoch && !streamAFailed) {
+                            setDual((cur) =>
+                                dj !== null
+                                    ? dj
+                                    : preserveReading
+                                      ? (cur ?? null)
+                                      : null,
+                            );
+                        }
+                    } finally {
+                        resolveDual(dj);
+                    }
+                });
+        };
+
+        // 流 A：优先取 reader 元信息并立即挂载 PdfPane/DomPane，同时若带 dual_url 立即竞速启动 dual.json
         const streamA = (async () => {
             const r = await api.reader(id);
             if (!alive || epoch !== loadEpoch) return;
+            if (r.dual_url) startDual(r.dual_url);
             // 版本号变化会导致 PdfPane/DomPane 通过 keyed 重挂，提前快照各侧滚动位以便恢复
             if (preserveReading) {
                 const prevInfo = info();
@@ -261,43 +300,28 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             });
         })();
 
-        // 流 B：并行拉取文件清单与 dual.json；manifest 先在本地暂存，待 streamA 校验通过后再落盘，
-        // 避免 streamA 失败或重跑切回非终态时残留过期 manifest。
-        let pendingManifest: FileManifest | null = null;
-        let hasPendingManifest = false;
-        const streamB = (async () => {
-            try {
-                const m = await api.files(id).catch(() => null);
-                if (!alive || epoch !== loadEpoch || streamAFailed) return;
-                pendingManifest = m;
-                hasPendingManifest = true;
-                const dualSha = m?.artifacts["dual_json"]?.sha256;
-                const dualUrl = api.fileUrl(id, "dual.json", {
-                    version: dualSha || undefined,
-                });
-                const dj = await fetch(dualUrl, {
-                    signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
-                })
-                    .then((res) =>
-                        res.ok ? (res.json() as Promise<DualJson>) : null,
-                    )
-                    .catch(() => null);
-                if (!alive || epoch !== loadEpoch || streamAFailed) return;
-                setDual((cur) =>
-                    dj !== null ? dj : preserveReading ? (cur ?? null) : null,
-                );
-            } catch {
-                if (!alive || epoch !== loadEpoch || streamAFailed) return;
-                setDual((cur) => cur ?? null);
+        // 流 B：并行拉取文件清单；若含 dual_json.sha256 则立即竞速启动 dual.json
+        const filesStream = (async () => {
+            const m = await api.files(id).catch(() => null);
+            if (!alive || epoch !== loadEpoch || streamAFailed) return;
+            pendingManifest = m;
+            hasPendingManifest = true;
+            const dualSha = m?.artifacts["dual_json"]?.sha256;
+            if (dualSha) {
+                startDual(api.fileUrl(id, "dual.json", { version: dualSha }));
             }
         })();
 
         try {
             const [, , freshSnap] = await Promise.all([
                 streamA,
-                streamB,
+                filesStream,
                 snapPromise,
             ]);
+            if (!alive || epoch !== loadEpoch) return;
+            // 若 reader 未给 dual_url 且 files 也无 dual_json.sha256，兜底发起无版本请求避免 dualPromise 挂起
+            if (!dualStarted) startDual(api.fileUrl(id, "dual.json"));
+            await dualPromise;
             if (!alive || epoch !== loadEpoch) return;
             const freshRk = revKeyOf(freshSnap);
             // 先落 loadedRevKey 与 inFlightRevKey，再写 taskStore/task：

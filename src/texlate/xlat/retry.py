@@ -16,10 +16,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ._errors import HTTP_TOO_MANY_REQUESTS, ChatError
+from ._errors import (
+    HTTP_TOO_MANY_REQUESTS,
+    ChatError,
+    EmptyContentError,
+    MalformedResponseError,
+)
 from .placeholders import (
     MEDSP,
     NBSP,
@@ -32,9 +39,24 @@ from .placeholders import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterator
 
 log = logging.getLogger(__name__)
+
+#: 多成员批路径开关：启用后 EmptyContentError / MalformedResponseError 跳过同尺寸重试，直接交由二分拆分
+NO_CONTRACT_RETRY: ContextVar[bool] = ContextVar(
+    "texlate_no_contract_retry", default=False
+)
+
+
+@contextmanager
+def no_contract_retry() -> Iterator[None]:
+    """在当前异步上下文内禁用契约违约类错误（空响应/畸形响应）的同尺寸重试。"""
+    token = NO_CONTRACT_RETRY.set(True)
+    try:
+        yield
+    finally:
+        NO_CONTRACT_RETRY.reset(token)
 
 
 # ---------------------------------------------------------------- HTTP 退避
@@ -59,7 +81,12 @@ def _backoff_delay(e: BaseException, attempt: int, p: RetryPolicy) -> float | No
 
     ``ChatError.max_tries`` 收窄该错误自己的总尝试数（EmptyContentError
     只翻身一次——连续空响应不是瞬时抖动，不值得烧满 policy 上限）。
+    多成员批路径经 ``no_contract_retry()`` 禁用契约违约类的盲目同尺寸重试。
     """
+    if NO_CONTRACT_RETRY.get() and isinstance(
+        e, (EmptyContentError, MalformedResponseError)
+    ):
+        return None
     limit = p.max_tries
     if isinstance(e, ChatError) and e.max_tries is not None:
         limit = min(limit, e.max_tries)

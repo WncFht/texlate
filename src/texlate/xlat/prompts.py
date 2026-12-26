@@ -19,7 +19,7 @@ r"""不可变论文级前置 Prompt（``PaperPromptPrefix``）与轻量模式用
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -35,6 +35,8 @@ PROMPT_VERSION = "xlat-prompt-2026-1226-dmath"
 
 #: 论文上下文（abstract）截断上限（字符）
 PAPER_CTX_MAX_CHARS = 4000
+#: 无 ``abstract`` 块时回退收集开篇标题与首段作为 ``paper_ctx`` 的字符上限（保 KV 缓存过 1024-token 阈值）
+PAPER_CTX_FALLBACK_MAX_CHARS = 3500
 #: 论文前缀内占位符点名册上限（字符）
 PH_MANIFEST_MAX_CHARS = 2500
 
@@ -552,6 +554,41 @@ def render_value_context(frags: Mapping[str, str]) -> str:
     lines = [f"- {ph}: {f}" for ph, f in truncate_value_frags(frags).items()]
     block = VALUE_CONTEXT_HEADER + "\n" + "\n".join(lines)
     return "\n\n" + block[:_VALUE_BLOCK_MAX]
+
+
+def fallback_paper_ctx(
+    texts: Iterable[str],
+    *,
+    max_chars: int = PAPER_CTX_FALLBACK_MAX_CHARS,
+) -> str:
+    """无 ``abstract`` 块时收集开篇非占位符、非参考文献且含字母/汉字的文本（≤ ``max_chars``）。
+
+    ``XlatPipeline._materialize`` 与 ``pipeline.config.materialize_prompt_prefix``
+    共用此单一实现，确保重建前缀与翻译期冻结前缀逐字节一致。
+    """
+    from texlate.xlat import placeholders  # noqa: PLC0415
+
+    parts: list[str] = []
+    acc = 0
+    for raw in texts:
+        txt = raw.strip()
+        if (
+            not txt
+            or placeholders.is_placeholder_only(txt)
+            or "[[BIB_" in txt
+            or not any(ch.isalpha() for ch in placeholders.ANY_PH_RX.sub("", txt))
+        ):
+            continue
+        sep = 2 if parts else 0
+        remain = max_chars - acc - sep
+        if remain <= 0:
+            break
+        piece = txt[:remain]
+        parts.append(piece)
+        acc += sep + len(piece)
+        if acc >= max_chars:
+            break
+    return "\n\n".join(parts)
 
 
 def all_kinds() -> tuple[str, ...]:

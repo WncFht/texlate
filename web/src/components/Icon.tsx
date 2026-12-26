@@ -16,8 +16,17 @@ export type IconName =
     | "highlight"
     | "chevronUp"
     | "chevronDown"
+    | "chevronLeft"
+    | "chevronRight"
     | "arrowUp"
     | "arrowDown"
+    | "arrowLeft"
+    | "sync"
+    | "swap"
+    | "share"
+    | "moreHorizontal"
+    | "help"
+    | "bookRefs"
     | "grid"
     | "list"
     | "paperclip"
@@ -102,6 +111,10 @@ const renderPaths = (name: IconName): JSX.Element => {
             return <polyline points="18 15 12 9 6 15" />;
         case "chevronDown":
             return <polyline points="6 9 12 15 18 9" />;
+        case "chevronLeft":
+            return <polyline points="15 18 9 12 15 6" />;
+        case "chevronRight":
+            return <polyline points="9 18 15 12 9 6" />;
         case "arrowUp":
             return (
                 <>
@@ -114,6 +127,63 @@ const renderPaths = (name: IconName): JSX.Element => {
                 <>
                     <line x1="12" y1="5" x2="12" y2="19" />
                     <polyline points="19 12 12 19 5 12" />
+                </>
+            );
+        case "arrowLeft":
+            return (
+                <>
+                    <line x1="19" y1="12" x2="5" y2="12" />
+                    <polyline points="12 19 5 12 12 5" />
+                </>
+            );
+        case "sync":
+            return (
+                <>
+                    <path d="M7 20V4" />
+                    <polyline points="3 8 7 4 11 8" />
+                    <path d="M17 4v16" />
+                    <polyline points="13 16 17 20 21 16" />
+                </>
+            );
+        case "swap":
+            return (
+                <>
+                    <path d="M4 7h16" />
+                    <polyline points="16 3 20 7 16 11" />
+                    <path d="M20 17H4" />
+                    <polyline points="8 13 4 17 8 21" />
+                </>
+            );
+        case "share":
+            return (
+                <>
+                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                    <polyline points="16 6 12 2 8 6" />
+                    <line x1="12" y1="2" x2="12" y2="15" />
+                </>
+            );
+        case "moreHorizontal":
+            return (
+                <>
+                    <circle cx="5" cy="12" r="1.25" fill="currentColor" />
+                    <circle cx="12" cy="12" r="1.25" fill="currentColor" />
+                    <circle cx="19" cy="12" r="1.25" fill="currentColor" />
+                </>
+            );
+        case "help":
+            return (
+                <>
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                </>
+            );
+        case "bookRefs":
+            return (
+                <>
+                    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                    <line x1="8" y1="7" x2="16" y2="7" />
+                    <line x1="8" y1="11" x2="13" y2="11" />
                 </>
             );
         case "grid":
