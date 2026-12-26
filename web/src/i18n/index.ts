@@ -59,3 +59,45 @@ export const tPath = (path: string): string | null => {
     }
     return typeof cur === "string" ? cur : null;
 };
+
+const isZh = (lang: Lang = currentLang()): boolean => lang === "zh";
+
+/** Locale-aware `label: detail` joiner (zh `：` / en `: `). */
+export const colonJoin = (
+    label: string,
+    detail: string,
+    lang?: Lang,
+): string => (isZh(lang) ? `${label}：${detail}` : `${label}: ${detail}`);
+
+/** Locale-aware trailing colon for inline labels (zh `：` / en `: `). */
+export const labelColon = (label: string, lang?: Lang): string =>
+    isZh(lang) ? `${label}：` : `${label}: `;
+
+/** Locale-aware title/context dash joiner (zh `——` / en ` — `). */
+export const dashJoin = (a: string, b: string, lang?: Lang): string =>
+    isZh(lang) ? `${a}——${b}` : `${a} — ${b}`;
+
+/** Locale-aware parenthetical suffix (zh `base（inner）` / en `base (inner)`). */
+export const parenText = (base: string, inner: string, lang?: Lang): string =>
+    isZh(lang) ? `${base}（${inner}）` : `${base} (${inner})`;
+
+/** Locale-aware list joiner (comma: `、` / `, `; semi: `；` / `; `). */
+export const listJoin = (
+    items: readonly string[],
+    style: "comma" | "semi" = "comma",
+    lang?: Lang,
+): string => {
+    const sep =
+        style === "semi"
+            ? isZh(lang)
+                ? "；"
+                : "; "
+            : isZh(lang)
+              ? "、"
+              : ", ";
+    return items.join(sep);
+};
+
+/** Locale-aware bracketed prefix tag (zh `【tag】text` / en `[tag] text`). */
+export const bracketTag = (tag: string, text: string, lang?: Lang): string =>
+    isZh(lang) ? `【${tag}】${text}` : `[${tag}] ${text}`;

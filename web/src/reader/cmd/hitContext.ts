@@ -8,7 +8,13 @@ import {
     classifyLtxEl,
     type CiteKind,
 } from "../logic/paneUtils";
-import { MARKED_SPEC } from "../pdf/pdfSeq";
+import {
+    containingSeqIn,
+    MARKED_SPEC,
+    seqOfMarkedSpan,
+    type SeqIndex,
+} from "../pdf/pdfSeq";
+import type { Pos } from "../logic/alignment";
 
 // ================================================================ coveredChunks
 
@@ -269,6 +275,8 @@ export interface HitDeps {
     view?: PaneView;
     bodies?: readonly Element[];
     seqOf?: ReadonlyMap<string, number> | ((key: string) => number | null);
+    seqIndex?: SeqIndex;
+    pdfPos?: Pos | null;
     pending?: ReadonlySet<number>;
     chunkText?(key: string, lang: PaneSide): string | null;
     zhUntranslated?(key: string): boolean;
@@ -503,9 +511,46 @@ export function snapshotHit(
         bead: sentEl?.getAttribute("data-bead") ?? null,
     };
 
-    const chunkEl = target?.closest("[data-chunk]") ?? null;
-    const chunkKey = chunkEl?.getAttribute("data-chunk") ?? null;
+    const chunkEl =
+        view === "pdf"
+            ? (target?.closest(MARKED_SPEC.selector) ?? null)
+            : (target?.closest("[data-chunk]") ?? null);
+    const pdfPosOfTarget = (): Pos | null => {
+        if (deps.pdfPos) return deps.pdfPos;
+        const pg = target?.closest<HTMLElement>("[data-page-number]");
+        if (!pg) return null;
+        const page = Number(pg.getAttribute("data-page-number"));
+        if (!Number.isFinite(page) || page < 1) return null;
+        const pr = pg.getBoundingClientRect();
+        const tr = target?.getBoundingClientRect();
+        if (!(pr.height > 0) || !tr) return { page, fraction: 0 };
+        const cx = tr.left + tr.width / 2;
+        const cy = tr.top + tr.height / 2;
+        return {
+            page,
+            fraction: Math.min(Math.max((cy - pr.top) / pr.height, 0), 1),
+            x:
+                pr.width > 0
+                    ? Math.min(Math.max((cx - pr.left) / pr.width, 0), 1)
+                    : 0,
+        };
+    };
+    const pdfSeq = (() => {
+        if (view !== "pdf") return null;
+        const marked = chunkEl ? seqOfMarkedSpan(chunkEl) : null;
+        if (marked != null) return marked;
+        if (!deps.seqIndex) return null;
+        const pos = pdfPosOfTarget();
+        return pos ? containingSeqIn(deps.seqIndex, pos) : null;
+    })();
+    const chunkKey =
+        view === "pdf"
+            ? pdfSeq != null
+                ? String(pdfSeq)
+                : null
+            : (chunkEl?.getAttribute("data-chunk") ?? null);
     const intSeq = (() => {
+        if (view === "pdf") return pdfSeq;
         if (chunkKey == null) return null;
         if (/^\d+$/.test(chunkKey)) return Number(chunkKey);
         const m = deps.seqOf;

@@ -2,6 +2,9 @@
  * PDF 阅读窗格：基于 pdfjs-dist@6.3 渲染文档页面、文本层、注解层与悬浮卡片。
  */
 
+import "pdfjs-dist/web/pdf_viewer.css";
+import "../../styles/pdfjs.css";
+
 import {
     createEffect,
     createSignal,

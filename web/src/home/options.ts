@@ -11,7 +11,7 @@ import type {
     TaskOptions,
     TranslateOptions,
 } from "../api/client";
-import { t } from "../i18n";
+import { parenText, t } from "../i18n";
 import { clampConcurrency, ENGINES, TARGET_LANGS } from "../options";
 import { settingsStore } from "../stores/settings";
 
@@ -152,7 +152,7 @@ export function createHomeOptions() {
             kind: "seg",
             label: t.home.optLang,
             // 已解析默认值挪 hint——pill 保持「跟随设置」短文案不挤格
-            hint: () => `${t.home.optDefault}（${def("target_lang")}）`,
+            hint: () => parenText(t.home.optDefault, def("target_lang")),
             get: optLang,
             set: setOptLang,
             defaultLabel: () => t.home.optDefault,
@@ -161,7 +161,7 @@ export function createHomeOptions() {
         {
             kind: "seg",
             label: t.home.optEngine,
-            hint: () => `${t.home.optDefault}（${def("engine")}）`,
+            hint: () => parenText(t.home.optDefault, def("engine")),
             get: optEngine,
             set: setOptEngine,
             // en 四 pill 超半格宽，独占整行

@@ -19,7 +19,7 @@ import type {
     PdfOutlineNode,
     PdfSession,
 } from "../pdf/pdfSession";
-import { t } from "../../i18n";
+import { parenText, t } from "../../i18n";
 import { fmtBytes } from "../../taskFiles";
 import {
     FIND_STATE,
@@ -46,6 +46,13 @@ function ThumbTile(props: {
     let hostEl!: HTMLDivElement;
     const [visible, setVisible] = createSignal(false);
     let renderedKey = "";
+
+    onCleanup(() => {
+        if (canvasEl) {
+            canvasEl.width = 0;
+            canvasEl.height = 0;
+        }
+    });
 
     onMount(() => {
         if (typeof IntersectionObserver !== "function") {
@@ -331,7 +338,7 @@ export function PdfSidebar(props: {
                     type="button"
                     class="rail-btn"
                     ref={(el) => props.findBtnRef?.(el)}
-                    title={`${t.pane.find}（Ctrl+F）`}
+                    title={parenText(t.pane.find, "Ctrl+F")}
                     aria-label={t.pane.find}
                     onClick={() => props.onOpenFind()}
                 >
@@ -548,12 +555,14 @@ export function FindBar(props: {
     let wasOpen = false;
     createEffect(() => {
         const now = props.open;
-        if (now && !wasOpen && query()) emit();
-        else if (!now && wasOpen) {
-            setCount(null);
-            setState(null);
-        }
-        wasOpen = now;
+        untrack(() => {
+            if (now && !wasOpen && query()) emit();
+            else if (!now && wasOpen) {
+                setCount(null);
+                setState(null);
+            }
+            wasOpen = now;
+        });
     });
 
     const onKeyDown = (e: KeyboardEvent) => {

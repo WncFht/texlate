@@ -3,7 +3,7 @@
 
 import { For, Show } from "solid-js";
 import type { Channel, ChannelsView } from "../api/client";
-import { fmt, t } from "../i18n";
+import { fmt, labelColon, t } from "../i18n";
 import { chipText, routeSelKnown, routeSelOf, routeSelPick } from "./model";
 
 export default function RouteBar(props: {
@@ -84,7 +84,7 @@ export default function RouteBar(props: {
                 <em class="muted ch-route-hint">{ep().routeHint}</em>
             </div>
             <p class="ch-active muted">
-                {ep().activeNow}：
+                {labelColon(ep().activeNow)}
                 {props.view.active_id
                     ? `${activeName()} · ${props.view.active_model}`
                     : ep().activeNone}

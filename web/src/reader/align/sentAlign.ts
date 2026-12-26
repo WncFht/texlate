@@ -110,8 +110,6 @@ export class SentAlignSession {
     private pdfClickDetach = new Map<SaSide, () => void>();
     private pdfHoverDetach = new Map<SaSide, () => void>();
     private pdfHoverCur = new Map<SaSide, number | null>();
-    private peerGen = 0;
-    private pdfPeerGenArmed = new Map<SaSide, number>();
     private pdfPeerSentEls: HTMLElement[] | null = null;
     private pdfHoverPos = new Map<SaSide, Pos | null>();
     private pdfSentCache = new Map<string, PdfSentCacheEntry>();
@@ -314,7 +312,6 @@ export class SentAlignSession {
         seq: number | null,
         pos: Pos | null,
     ): void {
-        this.pdfPeerGenArmed.set(side, this.peerGen);
         const dst = otherSide(side);
         if (seq == null) {
             for (const e of this.peerEls) e.classList.remove("sa-peer");
@@ -382,7 +379,6 @@ export class SentAlignSession {
         this.pdfHoverDetach.delete(side);
         this.pdfHoverCur.delete(side);
         this.pdfHoverPos.delete(side);
-        this.pdfPeerGenArmed.delete(side);
         for (const k of [...this.pdfSentCache.keys()]) {
             if (k.startsWith(`${side}:`)) this.pdfSentCache.delete(k);
         }
@@ -674,7 +670,6 @@ export class SentAlignSession {
         this.peerEls = [];
         this.pdfPeerSentEls = null;
         this.lastKey = "";
-        this.peerGen++;
         this.deps.pdfHover?.("en", null, null, "sa-peer");
         this.deps.pdfHover?.("zh", null, null, "sa-peer");
     }

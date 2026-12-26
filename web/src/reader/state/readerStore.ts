@@ -30,7 +30,7 @@ import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import { downloadItems } from "../../taskFiles";
 import { mergeResultStats } from "../../taskStats";
-import { t } from "../../i18n";
+import { bracketTag, t } from "../../i18n";
 import {
     createPositionMapper,
     type Alignment,
@@ -71,6 +71,42 @@ export function revKeyOf(
 ): string | null {
     if (!snap || !isTerminal(snap.status)) return null;
     return `rev:${snap.published_rev}:${snap.status}`;
+}
+
+/**
+ * 合并 taskStore.task(id) → 本地 task：保护富 TaskSnapshot 字段
+ * （usage / warnings / artifacts / options / glossary），避免稀疏
+ * /api/tasks 列表刷新抹掉已有非空字段。
+ */
+export function mergeRichTask(
+    cur: TaskSnapshot | null,
+    incoming: TaskSnapshot,
+): TaskSnapshot {
+    if (!cur || cur.task_id !== incoming.task_id) return incoming;
+    const inHasArt =
+        incoming.artifacts != null &&
+        Object.keys(incoming.artifacts).length > 0;
+    const curHasArt =
+        cur.artifacts != null && Object.keys(cur.artifacts).length > 0;
+    const inHasWarn =
+        incoming.warnings != null && incoming.warnings.length > 0;
+    const curHasWarn = cur.warnings != null && cur.warnings.length > 0;
+    return {
+        ...incoming,
+        usage: incoming.usage ?? cur.usage,
+        warnings: inHasWarn
+            ? incoming.warnings
+            : curHasWarn
+              ? cur.warnings
+              : incoming.warnings,
+        artifacts: inHasArt
+            ? incoming.artifacts
+            : curHasArt
+              ? cur.artifacts
+              : incoming.artifacts,
+        options: incoming.options ?? cur.options,
+        glossary: incoming.glossary ?? cur.glossary,
+    };
 }
 
 const RETX_POLL_MS = 1500;
@@ -153,6 +189,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const loadReader = async (opts?: {
         preserveReading?: boolean;
         revKey?: string | null;
+        skipSnapshot?: boolean;
     }) => {
         if (!alive) return;
         const preserveReading = opts?.preserveReading ?? false;
@@ -169,7 +206,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             const dualUrl = api.fileUrl(id, "dual.json", {
                 version: dualSha || undefined,
             });
-            const [r, dj] = await Promise.all([
+            const [r, dj, freshSnap] = await Promise.all([
                 api.reader(id),
                 fetch(dualUrl, {
                     signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
@@ -178,11 +215,19 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                         res.ok ? (res.json() as Promise<DualJson>) : null,
                     )
                     .catch(() => null),
+                opts?.skipSnapshot
+                    ? Promise.resolve(null)
+                    : api.snapshot(id).catch(() => null),
             ]);
             if (!alive || epoch !== loadEpoch) return;
-            loadedRevKey = rk ?? revKeyOf(task()) ?? "loaded";
+            loadedRevKey =
+                revKeyOf(freshSnap) ?? rk ?? revKeyOf(task()) ?? "loaded";
             inFlightRevKey = null;
             batch(() => {
+                if (freshSnap) {
+                    taskStore.upsert(freshSnap);
+                    setTask(freshSnap);
+                }
                 setManifest(m);
                 setInfo(r);
                 setDual(dj);
@@ -228,11 +273,13 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         try {
             const snap = await api.snapshot(taskId());
             if (!alive) return;
+            taskStore.upsert(snap);
             setTask(snap);
             if (isTerminal(snap.status)) {
                 await loadReader({
                     preserveReading: false,
                     revKey: revKeyOf(snap),
+                    skipSnapshot: true,
                 });
             } else {
                 taskStore.watch(taskId());
@@ -266,6 +313,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                           message: "",
                           error: null,
                           progress: 0,
+                          warnings: [],
+                          usage: undefined,
+                          artifacts: {},
                       }
                     : cur,
             );
@@ -358,7 +408,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         const id = taskId();
         const done = taskStore.live(id)?.done;
         const snap = taskStore.task(id);
-        if (snap) setTask(snap);
+        if (snap) setTask((cur) => mergeRichTask(cur, snap));
         const cur = snap ?? task();
         const rk = revKeyOf(cur);
         if (rk && rk !== loadedRevKey && rk !== inFlightRevKey) {
@@ -554,7 +604,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         flashTimer = window.setInterval(() => {
             on = !on;
             const name = title();
-            document.title = on ? `【${t.status.done}】${name}` : name;
+            document.title = on ? bracketTag(t.status.done, name) : name;
         }, 1000);
     };
     createEffect(() => {

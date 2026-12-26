@@ -115,10 +115,15 @@ function inheritRich(
     cur: TaskSnapshot | undefined,
 ): TaskSnapshot {
     if (!cur) return s;
+    const hasArt = s.artifacts != null && Object.keys(s.artifacts).length > 0;
+    const curArt =
+        cur.artifacts != null && Object.keys(cur.artifacts).length > 0;
+    const hasWarn = s.warnings != null && s.warnings.length > 0;
+    const curWarn = cur.warnings != null && cur.warnings.length > 0;
     return {
         ...s,
-        artifacts: s.artifacts ?? cur.artifacts,
-        warnings: s.warnings ?? cur.warnings,
+        artifacts: hasArt ? s.artifacts : curArt ? cur.artifacts : s.artifacts,
+        warnings: hasWarn ? s.warnings : curWarn ? cur.warnings : s.warnings,
         usage: s.usage ?? cur.usage,
         // 仅排队中继承——离队后 queue_position 语义是「缺席」，
         // 照搬旧读会让已起跑/终态行永挂死位次
@@ -473,6 +478,11 @@ export const taskStore = {
     /** 摘除观测（幂等公开）：close() 句柄与显式调用等价 */
     unwatch(taskId: string) {
         tp.unwatch(taskId);
+    },
+
+    /** 本地写入完整快照（例如 readerStore 拉取 api.snapshot 后同步回列表 store） */
+    upsert(snap: TaskSnapshot) {
+        upsertTask(snap);
     },
 
     /** 本地补丁任务行（retry 后乐观更新；SSE snapshot 随后来覆盖为准）。

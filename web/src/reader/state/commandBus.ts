@@ -12,7 +12,7 @@ import { api, type DualChunk, type KeptRef } from "../../api/client";
 import { settingsStore } from "../../stores/settings";
 import { toast } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
-import type { DocId } from "../logic/alignment";
+import type { DocId, Pos } from "../logic/alignment";
 import { chunkUntranslated } from "../logic/markdown";
 import { capturePos } from "../logic/sync";
 import type { BibEntry } from "../cite/citations";
@@ -57,11 +57,13 @@ export function createCommandBus(
         panesEl(): HTMLDivElement | undefined;
         liveEl(): HTMLDivElement | undefined;
         shareBtnEl(): HTMLButtonElement | undefined;
+        statsBtnEl?(): HTMLButtonElement | undefined;
     },
 ) {
     // ---------- 浮层状态（全部接入下方单一 EscStack） ----------
     const [helpOpen, setHelpOpen] = createSignal(false);
     const [shareOpen, setShareOpen] = createSignal(false);
+    const [statsOpen, setStatsOpen] = createSignal(false);
     const [refsOpen, setRefsOpen] = createSignal(false);
     const [menuCard, setMenuCard] = createSignal<{
         rect: DOMRect;
@@ -253,7 +255,7 @@ export function createCommandBus(
         return h && "dests" in h ? h.dests?.() : undefined;
     };
 
-    const snap = (target: Element | null): HitCtx => {
+    const snap = (target: Element | null, pdfPos?: Pos | null): HitCtx => {
         const bodies: Element[] = [];
         for (const s of ["original", "translated"] as const) {
             const b = store.bodyOf(s);
@@ -263,9 +265,18 @@ export function createCommandBus(
             ".pane-html-body, .textLayer, .pane-body",
         );
         if (extra && !bodies.includes(extra)) bodies.push(extra);
+        const rawSide = target?.closest(".pane")?.getAttribute("data-side");
+        const seqIndex =
+            rawSide === "translated"
+                ? store.seqIndexZh()
+                : rawSide === "original"
+                  ? store.seqIndexEn()
+                  : undefined;
         const hit = snapshotHit(target, undefined, {
             bodies: bodies.length ? bodies : undefined,
             seqOf: store.seqOf(),
+            seqIndex,
+            pdfPos,
             pending: store.retxPending,
             chunkText,
             zhUntranslated,
@@ -278,7 +289,9 @@ export function createCommandBus(
         hit.caps.navBack = nav.navStacks[side].canBack();
         hit.caps.navFwd = nav.navStacks[side].canFwd();
         hit.caps.findInPane = !!h && "openFind" in h;
-        hit.caps.retx = store.canRetranslate() && hit.view === "html";
+        hit.caps.retx =
+            store.canRetranslate() &&
+            (hit.view === "html" || hit.view === "pdf" || hit.view === "dom");
         return hit;
     };
 
@@ -403,12 +416,22 @@ export function createCommandBus(
                         ) ?? null;
                 if (!inScope(target)) target = altAnchor();
                 if (!inScope(target) || target.closest(".guide")) return null;
-                let hit = snap(target);
+                const pdfPosFor = (el: Element | null): Pos | null => {
+                    const pane = el?.closest(".pane-pdf");
+                    if (!pane) return null;
+                    const side: DocId =
+                        pane.getAttribute("data-side") === "translated"
+                            ? "translated"
+                            : "original";
+                    const h = store.handles()[side] as PaneHandle | undefined;
+                    return h?.posAtPoint?.(e.clientX, e.clientY) ?? null;
+                };
+                let hit = snap(target, pdfPosFor(target));
                 if (target.closest(".pane-pdf") && !hit.cite.anchorEl) {
                     const alt = altAnchor();
                     if (alt && alt !== target) {
                         target = alt;
-                        hit = snap(alt);
+                        hit = snap(alt, pdfPosFor(alt));
                     }
                 }
                 const cmd = makeCmdCtx(hit, depsFor(hit));
@@ -499,12 +522,15 @@ export function createCommandBus(
         close: () => forEachEsc("escClose", "find"),
     });
     escStack.bind("menu", {
-        isOpen: () => ctxm.isOpen() || shareOpen(),
+        isOpen: () => ctxm.isOpen() || shareOpen() || statsOpen(),
         close: () => {
             if (ctxm.isOpen()) ctxm.close();
-            else {
+            else if (shareOpen()) {
                 setShareOpen(false);
                 refs.shareBtnEl()?.focus();
+            } else {
+                setStatsOpen(false);
+                refs.statsBtnEl?.()?.focus();
             }
         },
     });
@@ -640,6 +666,8 @@ export function createCommandBus(
         setHelpOpen,
         shareOpen,
         setShareOpen,
+        statsOpen,
+        setStatsOpen,
         refsOpen,
         setRefsOpen,
         setRefsDismiss,

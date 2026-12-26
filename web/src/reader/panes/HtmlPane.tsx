@@ -7,6 +7,7 @@
 
 import {
     createEffect,
+    createMemo,
     createSignal,
     onCleanup,
     onMount,
@@ -46,7 +47,7 @@ import {
 import UsagesCard from "../cards/UsagesCard";
 import { pollChunkRetranslate } from "../state/terminalActions";
 import { api, apiErrText, type DualChunk } from "../../api/client";
-import { t } from "../../i18n";
+import { colonJoin, t } from "../../i18n";
 
 const RETX_POLL_MS = 2000;
 const RETX_MAX_POLLS = 30;
@@ -115,7 +116,9 @@ export default function HtmlPane(props: Props) {
 
     const [ucard, setUcard] = createSignal<UsagesOpen | null>(null);
     let usagesCtl: UsagesCtl | null = null;
-    const citeMap = buildCiteUsageMap({ chunks: untrack(() => props.chunks) });
+    const citeMap = createMemo(() =>
+        buildCiteUsageMap({ chunks: props.chunks }),
+    );
     const seqIndex = new Map<number, number>();
 
     const bareKey = (id: string): string => id.replace(/^(?:cite|bib)\./, "");
@@ -128,13 +131,11 @@ export default function HtmlPane(props: Props) {
         key: string,
         anchor: HTMLElement | null,
     ): UsageEntry | undefined => {
-        if (!citeMap.byKey.has(key) && !citeMap.bibAt.has(key))
-            return undefined;
+        const cm = citeMap();
+        if (!cm.byKey.has(key) && !cm.bibAt.has(key)) return undefined;
         const base = (anchor?.textContent ?? "").trim() || key;
-        const label = citeMap.keyReliable
-            ? base
-            : `${base} · ${t.usages.degraded}`;
-        const e = usageEntryFromCiteMap(citeMap, key, label);
+        const label = cm.keyReliable ? base : `${base} · ${t.usages.degraded}`;
+        const e = usageEntryFromCiteMap(cm, key, label);
         if (anchor) e.target.el = anchor;
         return e;
     };
@@ -199,25 +200,28 @@ export default function HtmlPane(props: Props) {
     };
     handle.openUsagesFor = (target, anchor) =>
         usagesCtl?.openFor(target, anchor) ?? false;
-    handle.usageIndex = () => (citeMap.hasTokens ? usageSrc : undefined);
+    // eslint-disable-next-line solid/reactivity -- 命令式 handle 槽
+    handle.usageIndex = () => (citeMap().hasTokens ? usageSrc : undefined);
+    // eslint-disable-next-line solid/reactivity -- 命令式 handle 槽
     handle.mirrorDest = (dest) => {
+        const cm = citeMap();
         const d = dest as UsageDest | string;
         if (typeof d === "string") {
-            const at = citeMap.bibAt.get(bareKey(d));
+            const at = cm.bibAt.get(bareKey(d));
             return at
                 ? jumpSeq(at.seq, at.enLen > 0 ? at.charOff / at.enLen : 0)
                 : null;
         }
         if (d && d.u === 1 && typeof d.id === "string") {
             const key = bareKey(d.id);
-            const occs = citeMap.byKey.get(key) ?? [];
+            const occs = cm.byKey.get(key) ?? [];
             const occ = occs[d.ord ?? 0] ?? occs[0];
             if (occ)
                 return jumpSeq(
                     occ.seq,
                     occ.enLen > 0 ? occ.charOff / occ.enLen : 0,
                 );
-            const at = citeMap.bibAt.get(key);
+            const at = cm.bibAt.get(key);
             if (at)
                 return jumpSeq(
                     at.seq,
@@ -339,7 +343,7 @@ export default function HtmlPane(props: Props) {
                 showNote(t.live.retxTimeout);
             }
         } catch (e) {
-            if (!disposed) showNote(`${t.live.retxFail}：${apiErrText(e)}`);
+            if (!disposed) showNote(colonJoin(t.live.retxFail, apiErrText(e)));
         } finally {
             localPending.delete(seq);
             if (!disposed) setLocalTick((n) => n + 1);
@@ -390,7 +394,7 @@ export default function HtmlPane(props: Props) {
         usagesCtl = attachUsages(
             { el: scrollEl, bodyEl: () => bodyEl },
             {
-                source: () => (citeMap.hasTokens ? usageSrc : undefined),
+                source: () => (citeMap().hasTokens ? usageSrc : undefined),
                 pairIndex: () => undefined,
                 open: (p) => setUcard(p),
                 close: () => setUcard(null),

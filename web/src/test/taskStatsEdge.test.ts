@@ -60,6 +60,7 @@ describe("mergeResultStats 边界", () => {
             cacheHitRate: undefined,
             byStage: undefined,
             latency: undefined,
+            throughput: undefined,
             stageSeconds: undefined,
             fixloop: undefined,
             logfix: undefined,

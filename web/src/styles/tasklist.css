@@ -40,6 +40,19 @@
     font-size: 11px;
 }
 
+/* 终态任务产物引擎徽标（hjfy-pdflatex / xelatex / html / babeldoc） */
+.task-engine {
+    flex: none;
+    padding: 0 5px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    line-height: 17px;
+    color: var(--ink-3);
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}
+
 .task-del {
     flex: none;
     width: 26px;

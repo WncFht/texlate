@@ -227,6 +227,18 @@
     color: var(--ink-3);
 }
 
+/* chip 内 reasoning_effort 徽记 */
+.ch-chip-eff {
+    font-style: normal;
+    margin-left: 4px;
+    padding: 0 4px;
+    font-size: 10px;
+    border-radius: 3px;
+    color: var(--pine);
+    background: color-mix(in srgb, var(--pine) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--pine) 30%, transparent);
+}
+
 /* 停用模型 chip 降权——条目保留但不参与路由 */
 .ch-chip.off {
     opacity: 0.5;
@@ -593,7 +605,7 @@
 
 .ch-rowops {
     white-space: nowrap;
-    width: 96px;
+    width: 118px;
 }
 
 .ch-op {
@@ -651,6 +663,24 @@
 }
 
 /* 获取模型勾选清单 */
+.ch-pick-search {
+    width: 100%;
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-family: inherit;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    color: var(--ink);
+    outline: none;
+}
+
+.ch-pick-search:focus {
+    border-color: var(--cinnabar);
+    box-shadow: 0 0 0 3px var(--ring);
+}
+
 .ch-pick {
     max-height: 320px;
     overflow-y: auto;
@@ -671,12 +701,35 @@
     font-weight: 400;
 }
 
-.ch-pick-item:hover {
+.ch-pick-item.disabled {
+    opacity: 0.55;
+}
+
+.ch-pick-item:hover:not(.disabled) {
     background: var(--paper-2);
 }
 
 .ch-pick-item code {
     font-size: 12px;
+}
+
+.ch-pick-added {
+    margin-left: auto;
+    font-size: 11px;
+}
+
+.ch-pick-empty {
+    margin: 8px 6px;
+    font-size: 12px;
+}
+
+.ch-pick-foot-meta {
+    margin: 8px 0 0;
+    font-size: 12px;
+}
+
+.ch-pick-cap {
+    color: var(--ochre-deep);
 }
 
 /* 测试弹窗 */

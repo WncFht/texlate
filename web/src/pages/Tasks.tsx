@@ -4,7 +4,7 @@
 import { onMount, Show } from "solid-js";
 import { taskStore } from "../stores/tasks";
 import TaskList from "../components/TaskList";
-import { t } from "../i18n";
+import { labelColon, t } from "../i18n";
 
 export default function Tasks(props: { nav(to: string): void }) {
     onMount(() => void taskStore.ensureFresh());
@@ -27,7 +27,8 @@ export default function Tasks(props: { nav(to: string): void }) {
             <Show when={taskStore.state.loadError}>
                 {(err) => (
                     <p class="form-error">
-                        {t.home.loadFailed}：{err()}{" "}
+                        {labelColon(t.home.loadFailed)}
+                        {err()}{" "}
                         <button
                             type="button"
                             class="btn-ghost"

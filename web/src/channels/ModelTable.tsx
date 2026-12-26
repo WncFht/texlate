@@ -24,6 +24,8 @@ export default function ModelTable(props: {
     baseUrl: string;
     fetching: boolean;
     modelStatus(name: string): ProbeModelReport | null;
+    testingModel?: string | null;
+    onTestModel?(name: string): void;
     onChange(next: ChannelModel[]): void;
     onFetch(): void;
     onExport(): void;
@@ -31,6 +33,7 @@ export default function ModelTable(props: {
     const [sel, setSel] = createSignal<Set<number>>(new Set());
     const [filter, setFilter] = createSignal("");
     const ep = () => t.settings.channels;
+    const filterActive = () => filter().trim().length > 0;
 
     const setModel = (i: number, patch: Partial<ChannelModel>) =>
         props.onChange(
@@ -197,7 +200,7 @@ export default function ModelTable(props: {
                             />
                         </th>
                         <th>{ep().colRedirect}</th>
-                        <th>{ep().colEffort}</th>
+                        <th title={ep().colEffortTip}>{ep().colEffort}</th>
                         <th class="ch-conc">{ep().colConc}</th>
                         <th class="ch-on">{ep().colEnabled}</th>
                         <th>{ep().colStatus}</th>
@@ -247,7 +250,8 @@ export default function ModelTable(props: {
                                             class="ch-cell-in"
                                             placeholder={ep().redirectPh}
                                             value={
-                                                props.models[i].redirect_model
+                                                props.models[i]
+                                                    .redirect_model ?? ""
                                             }
                                             onInput={(e) =>
                                                 setModel(i, {
@@ -260,6 +264,7 @@ export default function ModelTable(props: {
                                     <td>
                                         <select
                                             class="ch-cell-in"
+                                            title={ep().colEffortTip}
                                             value={
                                                 props.models[i]
                                                     .reasoning_effort ?? ""
@@ -336,11 +341,41 @@ export default function ModelTable(props: {
                                         </Show>
                                     </td>
                                     <td class="ch-rowops">
+                                        <Show when={props.onTestModel}>
+                                            <button
+                                                type="button"
+                                                class="ch-op"
+                                                title={ep().rowTest}
+                                                aria-label={ep().rowTest}
+                                                disabled={
+                                                    !props.models[
+                                                        i
+                                                    ].model.trim() ||
+                                                    !!props.testingModel
+                                                }
+                                                onClick={() =>
+                                                    props.onTestModel?.(
+                                                        props.models[
+                                                            i
+                                                        ].model.trim(),
+                                                    )
+                                                }
+                                            >
+                                                {props.testingModel ===
+                                                props.models[i].model.trim()
+                                                    ? "…"
+                                                    : "▶"}
+                                            </button>
+                                        </Show>
                                         <button
                                             type="button"
                                             class="ch-op"
-                                            title={ep().rowMoveUp}
-                                            disabled={i === 0}
+                                            title={
+                                                filterActive()
+                                                    ? ep().rowReorderDisabled
+                                                    : ep().rowMoveUp
+                                            }
+                                            disabled={filterActive() || i === 0}
                                             onClick={() => moveModel(i, -1)}
                                         >
                                             ↑
@@ -348,8 +383,13 @@ export default function ModelTable(props: {
                                         <button
                                             type="button"
                                             class="ch-op"
-                                            title={ep().rowMoveDown}
+                                            title={
+                                                filterActive()
+                                                    ? ep().rowReorderDisabled
+                                                    : ep().rowMoveDown
+                                            }
                                             disabled={
+                                                filterActive() ||
                                                 i === props.models.length - 1
                                             }
                                             onClick={() => moveModel(i, 1)}

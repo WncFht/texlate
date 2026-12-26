@@ -46,6 +46,10 @@ interface Props {
     onShare?(): void;
     shareOpen?: boolean;
     shareBtnRef?(el: HTMLButtonElement): void;
+    onStats?(): void;
+    statsOpen?: boolean;
+    statsPill?: string;
+    statsBtnRef?(el: HTMLButtonElement): void;
     onRefs?(): void;
     refsTotal?: number;
     refsCount?: number;
@@ -335,6 +339,19 @@ export default function Toolbar(props: Props) {
                                 </a>
                             )}
                         </Show>
+                        <Show when={props.onStats}>
+                            <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                onClick={() => {
+                                    props.onStats?.();
+                                    closeMore();
+                                }}
+                            >
+                                ⓘ {t.reader.statsBtn}
+                            </button>
+                        </Show>
                         <Show when={props.onShare}>
                             <button
                                 type="button"
@@ -470,6 +487,21 @@ export default function Toolbar(props: Props) {
                     onClick={() => props.onRetry()}
                 >
                     {t.reader.retry}
+                </button>
+            </Show>
+
+            <Show when={props.onStats}>
+                <button
+                    type="button"
+                    class="tb-btn tb-opt tb-stats"
+                    classList={{ on: !!props.statsOpen }}
+                    ref={(el) => props.statsBtnRef?.(el)}
+                    aria-haspopup="dialog"
+                    aria-expanded={!!props.statsOpen}
+                    title={t.reader.statsBtn}
+                    onClick={() => props.onStats?.()}
+                >
+                    {props.statsPill || t.reader.statsBtn}
                 </button>
             </Show>
 

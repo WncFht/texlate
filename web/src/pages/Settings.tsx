@@ -12,7 +12,14 @@ import {
     segOptsWithCurrent,
     TARGET_LANGS,
 } from "../options";
-import { t, langChoice, setLang, type LangChoice } from "../i18n";
+import {
+    colonJoin,
+    langChoice,
+    listJoin,
+    setLang,
+    t,
+    type LangChoice,
+} from "../i18n";
 import { PAPER_LABEL, PAPER_THEME_IDS } from "../theme/palette";
 
 export default function Settings() {
@@ -91,7 +98,7 @@ export default function Settings() {
             await settingsStore.save(patch);
             flash(t.settings.saved);
         } catch (e) {
-            fail(`${t.settings.saveFailed}：${errText(e)}`);
+            fail(colonJoin(t.settings.saveFailed, errText(e)));
         } finally {
             setSaving(false);
         }
@@ -150,9 +157,7 @@ export default function Settings() {
                     <p class="form-warn" role="status">
                         {t.settings.ignoredWarn.replace(
                             "{names}",
-                            (settingsStore.settings()?.ignored ?? []).join(
-                                "、",
-                            ),
+                            listJoin(settingsStore.settings()?.ignored ?? []),
                         )}
                     </p>
                 </Show>

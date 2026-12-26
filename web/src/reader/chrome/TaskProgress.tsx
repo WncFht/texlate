@@ -88,20 +88,16 @@ export default function TaskProgress(props: Props) {
         const i = logHit();
         if (i != null && i >= (props.live?.logs.length ?? 0)) setLogHit(null);
     });
-    // 用户手动滚回底部 → 命中使命完成，恢复贴底跟随
-    createEffect(() => {
-        const el = logPre;
-        if (!el) return;
-        const onScroll = () => {
-            if (
-                logHit() !== null &&
-                el.scrollTop + el.clientHeight >= el.scrollHeight - 4
-            )
-                setLogHit(null);
-        };
-        el.addEventListener("scroll", onScroll, { passive: true });
-        onCleanup(() => el.removeEventListener("scroll", onScroll));
-    });
+    // 用户手动滚回底部 → 命中使命完成，恢复贴底跟随（直挂 JSX onScroll，避开非响应式 let ref 死监听）
+    const onLogScroll = (e: Event) => {
+        const el = e.currentTarget as HTMLPreElement;
+        if (
+            logHit() !== null &&
+            el.scrollTop + el.clientHeight >= el.scrollHeight - 4
+        ) {
+            setLogHit(null);
+        }
+    };
     createEffect(() => {
         const i = logHit();
         if (i == null) return;
@@ -442,7 +438,10 @@ export default function TaskProgress(props: Props) {
                             onToggle={scrollLog}
                         >
                             <summary>{t.progress.log}</summary>
-                            <pre ref={(el) => (logPre = el)}>
+                            <pre
+                                ref={(el) => (logPre = el)}
+                                onScroll={onLogScroll}
+                            >
                                 <For each={props.live?.logs ?? []}>
                                     {(l, i) => (
                                         <span

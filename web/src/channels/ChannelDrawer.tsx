@@ -11,7 +11,7 @@ import type {
 import { apiErrText } from "../api/client";
 import Dialog from "../components/Dialog";
 import Segmented from "../components/Segmented";
-import { fmt, t } from "../i18n";
+import { colonJoin, fmt, t } from "../i18n";
 import { API_DIALECTS, segOptsWithCurrent } from "../options";
 import { settingsStore } from "../stores/settings";
 import FetchModelsModal from "./FetchModelsModal";
@@ -32,6 +32,7 @@ export default function ChannelDrawer(props: {
     presets: ChannelPreset[];
     busy: boolean;
     reportOf(c: Channel): ProbeReport | null;
+    onReport?(channelId: string, report: ProbeReport): void;
     onUpdate(patch: Partial<Draft>): void;
     onSave(): void;
     onClose(): void;
@@ -39,6 +40,7 @@ export default function ChannelDrawer(props: {
 }) {
     const [sec, setSec] = createSignal<DrawerSec>("basic");
     const [fetchSt, setFetchSt] = createSignal<FetchState | null>(null);
+    const [testingModel, setTestingModel] = createSignal<string | null>(null);
     const ep = () => t.settings.channels;
 
     // 仅在抽屉从关闭→打开沿重置分节与获取弹窗态（草稿字段更新不重置当前分节）
@@ -48,6 +50,7 @@ export default function ChannelDrawer(props: {
         if (isOpen && !wasOpen) {
             setSec("basic");
             setFetchSt(null);
+            setTestingModel(null);
         }
         wasOpen = isOpen;
     });
@@ -129,20 +132,48 @@ export default function ChannelDrawer(props: {
             setFetchSt({
                 kind: "list",
                 models: list,
-                checked: new Set(list),
+                checked: new Set<string>(),
             });
         } catch (e) {
             setFetchSt({ kind: "error", text: apiErrText(e) });
         }
     };
 
+    const existingModelNames = () =>
+        new Set((props.draft?.models ?? []).map((m) => m.model));
+
+    const remainingModelSlots = () =>
+        Math.max(0, MAX_MODELS - (props.draft?.models.length ?? 0));
+
     const fetchToggle = (name: string, on: boolean) => {
         const st = fetchSt();
         if (st?.kind !== "list") return;
         const checked = new Set(st.checked);
-        if (on) checked.add(name);
-        else checked.delete(name);
+        if (on) {
+            if (
+                existingModelNames().has(name) ||
+                checked.size >= remainingModelSlots()
+            )
+                return;
+            checked.add(name);
+        } else {
+            checked.delete(name);
+        }
         setFetchSt({ ...st, checked });
+    };
+
+    const testSavedModel = async (name: string) => {
+        const saved = savedChannel();
+        if (!saved || !name || testingModel()) return;
+        setTestingModel(name);
+        try {
+            const r = await settingsStore.probeChannel(saved.id, [name]);
+            props.onReport?.(saved.id, r);
+        } catch (e) {
+            props.onMessage(colonJoin(ep().probeFailed, apiErrText(e)), true);
+        } finally {
+            setTestingModel(null);
+        }
     };
 
     const fetchConfirm = () => {
@@ -478,6 +509,15 @@ export default function ChannelDrawer(props: {
                                                 fetchSt()?.kind === "loading"
                                             }
                                             modelStatus={modelStatus}
+                                            testingModel={testingModel()}
+                                            onTestModel={
+                                                savedChannel()
+                                                    ? (name) =>
+                                                          void testSavedModel(
+                                                              name,
+                                                          )
+                                                    : undefined
+                                            }
                                             onChange={(models) =>
                                                 props.onUpdate({ models })
                                             }
@@ -511,6 +551,8 @@ export default function ChannelDrawer(props: {
             </Dialog>
             <FetchModelsModal
                 state={fetchSt()}
+                maxSelect={remainingModelSlots()}
+                existingNames={existingModelNames()}
                 onToggle={fetchToggle}
                 onConfirm={fetchConfirm}
                 onClose={() => setFetchSt(null)}
