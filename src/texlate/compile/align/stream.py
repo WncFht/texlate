@@ -438,57 +438,59 @@ def _text_layer(  # noqa: C901 -- 页循环 + 行界发射是同一段语义平�
     """
     import pymupdf  # noqa: PLC0415 -- 与 pypdf 同例懒载
 
-    doc = pymupdf.open(str(path))
     chars: list[str] = []
     bounds: list[tuple[int, int, float, float, float]] = []
     dims: list[tuple[float, float]] = []
     char_off = 0
-    for pi in range(doc.page_count):
-        page = doc[pi]
-        width = float(page.rect.width) or 1.0
-        height = float(page.rect.height) or 1.0
-        dims.append((width, height))
-        runs: list[tuple[float, float, float, str, float | None]] = []
-        try:
-            dd = page.get_text("dict")
-        except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
-            log.debug("seqpos: %s p%d pymupdf dict failed: %s", path.name, pi + 1, exc)
-            continue
-        for blk in dd["blocks"]:
-            if blk.get("type") != 0:
-                continue
-            for ln in blk["lines"]:
-                for sp in ln["spans"]:
-                    t = sp["text"]
-                    if not t.strip():
-                        continue
-                    org = sp.get("origin")
-                    if org is not None:
-                        y_bu = height - float(org[1])
-                        x = float(org[0])
-                    else:  # 防御：origin 缺席退 bbox 左下角
-                        bb = sp["bbox"]
-                        y_bu = height - float(bb[3])
-                        x = float(bb[0])
-                    bb = sp["bbox"]
-                    real_w = float(bb[2]) - float(bb[0])
-                    runs.append((y_bu, x, float(sp["size"] or 10.0), t, real_w))
-        ordered, _gut = _reading_order(_cluster_lines(runs), width)
-        for ln in ordered:
-            nc = _norm_chars("".join(p[1] for p in ln[1]))
-            if not nc:
-                continue
-            bounds.append(
-                (
-                    char_off,
-                    pi + 1,
-                    round(1 - (ln[0] + _ASC * ln[4]) / height, 5),
-                    round(ln[2] / width, 5),
-                    round(ln[3] / width, 5),
+    with pymupdf.open(str(path)) as doc:
+        for pi in range(doc.page_count):
+            page = doc[pi]
+            width = float(page.rect.width) or 1.0
+            height = float(page.rect.height) or 1.0
+            dims.append((width, height))
+            runs: list[tuple[float, float, float, str, float | None]] = []
+            try:
+                dd = page.get_text("dict")
+            except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
+                log.debug(
+                    "seqpos: %s p%d pymupdf dict failed: %s", path.name, pi + 1, exc
                 )
-            )
-            chars.append(nc)
-            char_off += len(nc)
+                continue
+            for blk in dd["blocks"]:
+                if blk.get("type") != 0:
+                    continue
+                for ln in blk["lines"]:
+                    for sp in ln["spans"]:
+                        t = sp["text"]
+                        if not t.strip():
+                            continue
+                        org = sp.get("origin")
+                        if org is not None:
+                            y_bu = height - float(org[1])
+                            x = float(org[0])
+                        else:  # 防御：origin 缺席退 bbox 左下角
+                            bb = sp["bbox"]
+                            y_bu = height - float(bb[3])
+                            x = float(bb[0])
+                        bb = sp["bbox"]
+                        real_w = float(bb[2]) - float(bb[0])
+                        runs.append((y_bu, x, float(sp["size"] or 10.0), t, real_w))
+            ordered, _gut = _reading_order(_cluster_lines(runs), width)
+            for ln in ordered:
+                nc = _norm_chars("".join(p[1] for p in ln[1]))
+                if not nc:
+                    continue
+                bounds.append(
+                    (
+                        char_off,
+                        pi + 1,
+                        round(1 - (ln[0] + _ASC * ln[4]) / height, 5),
+                        round(ln[2] / width, 5),
+                        round(ln[3] / width, 5),
+                    )
+                )
+                chars.append(nc)
+                char_off += len(nc)
     return "".join(chars), bounds, dims
 
 

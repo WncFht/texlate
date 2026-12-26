@@ -25,7 +25,6 @@ from texlate.core.texscan import CMD_BOUNDARY
 __all__ = [
     "CMD_BOUNDARY",
     "_SLOTREV_EXTRA_RXS",
-    "re",
 ]
 
 #: 扩展机位表 —— judge ``_MACHINE_SLOT_RXS`` 不盖的机位头族，逐

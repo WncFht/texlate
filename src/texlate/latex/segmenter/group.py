@@ -242,8 +242,11 @@ class _Group:
 
         主流对价：``_collect_group``（源侧拉取版，``eol_par`` 当内容不判
         段界——两侧 par 规则刻意不同，改一侧前先核对另一侧调用语境）。
+        扫描 ``[...]`` 时同步跟踪嵌套 ``{...}`` 深度 ``g_depth``，仅在
+        ``g_depth == 0`` 时计数 ``[``/``]``。
         """
         depth = 0
+        g_depth = 0
         for j in range(i, len(toks)):
             x = toks[j]
             if x.kind == "eol_par":
@@ -255,7 +258,11 @@ class _Group:
                     depth -= 1
                     if depth == 0:
                         return j + 1
-            elif x.kind == "other":
+            elif x.kind == "lbrace":
+                g_depth += 1
+            elif x.kind == "rbrace" and g_depth > 0:
+                g_depth -= 1
+            elif g_depth == 0 and x.kind == "other":
                 if x.text == "[":
                     depth += 1
                 elif x.text == "]":

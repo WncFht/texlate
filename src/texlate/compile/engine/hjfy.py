@@ -28,8 +28,8 @@ import tempfile
 from pathlib import Path
 from typing import Final
 
-from texlate.compile._docseams import _splice_before_document
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
+from texlate.compile.layout import _resolve_preamble_target
 from texlate.compile.mask import apply_edits, visible_tex
 from texlate.compile.prepare import (
     PS_GRAPHIC_SUFFIXES,
@@ -46,61 +46,146 @@ __all__ = [
     "HJFY_CJK_DEFAULT_LANG",
     "HJFY_CJK_DEFAULT_SCALE",
     "HJFY_ZH_LOCALIZATION",
+    "HJFY_ZH_TW_LOCALIZATION",
     "HjfyPdflatexEngine",
+    "cjk_lang_for",
+    "hjfy_zh_localization",
 ]
 
 HJFY_CJK_DEFAULT_SCALE: Final = "0.92"
 HJFY_CJK_DEFAULT_LANG: Final = "SC"
 
-HJFY_ZH_LOCALIZATION: Final[str] = r"""
-% texlate: lightweight zh localization (hjfy-pdflatex, babel + cleveref safe)
-\makeatletter
-\def\tlx@zh@captions{%
-  \@ifundefined{abstractname}{}{\def\abstractname{摘要}}%
-  \@ifundefined{contentsname}{}{\def\contentsname{目录}}%
-  \@ifundefined{figurename}{}{\def\figurename{图}}%
-  \@ifundefined{tablename}{}{\def\tablename{表}}%
-  \@ifundefined{refname}{}{\def\refname{参考文献}}%
-  \@ifundefined{bibname}{}{\def\bibname{参考文献}}%
-  \@ifundefined{appendixname}{}{\def\appendixname{附录}}%
-  \@ifundefined{listfigurename}{}{\def\listfigurename{插图目录}}%
-  \@ifundefined{listtablename}{}{\def\listtablename{表格目录}}%
-}%
-\def\tlx@zh@localize{%
-  \tlx@zh@captions
-  \@ifpackageloaded{babel}{%
-    \ifdefined\addto
-      \ifdefined\captionsenglish\addto\captionsenglish{\tlx@zh@captions}\fi
-      \ifdefined\captionsamerican\addto\captionsamerican{\tlx@zh@captions}\fi
-      \ifdefined\captionsUKenglish\addto\captionsUKenglish{\tlx@zh@captions}\fi
-      \ifdefined\captionsUSenglish\addto\captionsUSenglish{\tlx@zh@captions}\fi
-      \ifdefined\captionsbritish\addto\captionsbritish{\tlx@zh@captions}\fi
-    \fi
-  }{}%
-  \@ifpackageloaded{cleveref}{%
-    \ifdefined\crefname
-      \crefname{figure}{图}{图}\Crefname{figure}{图}{图}%
-      \crefname{table}{表}{表}\Crefname{table}{表}{表}%
-      \crefname{section}{节}{节}\Crefname{section}{节}{节}%
-      \crefname{subsection}{节}{节}\Crefname{subsection}{节}{节}%
-      \crefname{equation}{式}{式}\Crefname{equation}{式}{式}%
-      \crefname{appendix}{附录}{附录}\Crefname{appendix}{附录}{附录}%
-      \crefname{theorem}{定理}{定理}\Crefname{theorem}{定理}{定理}%
-      \crefname{lemma}{引理}{引理}\Crefname{lemma}{引理}{引理}%
-      \crefname{proposition}{命题}{命题}\Crefname{proposition}{命题}{命题}%
-      \crefname{corollary}{推论}{推论}\Crefname{corollary}{推论}{推论}%
-      \crefname{definition}{定义}{定义}\Crefname{definition}{定义}{定义}%
-      \crefname{algorithm}{算法}{算法}\Crefname{algorithm}{算法}{算法}%
-    \fi
-  }{}%
-}%
-\ifdefined\AddToHook
-  \AddToHook{begindocument/end}{\tlx@zh@localize}%
-\else
-  \AtBeginDocument{\tlx@zh@localize}%
-\fi
-\makeatother
-"""
+
+def _build_zh_localization(
+    *,
+    tag: str,
+    captions: dict[str, str],
+    crefs: dict[str, str],
+) -> str:
+    r"""构造轻量中文本地化宏块（全部经 ``\@ifundefined`` 守卫，兼容 ``babel`` 与 ``cleveref``）。"""
+    cap_lines = "\n".join(
+        f"  \\@ifundefined{{{k}}}{{}}{{\\def\\{k}{{{v}}}}}%"
+        for k, v in captions.items()
+    )
+    cref_lines = "\n".join(
+        f"      \\crefname{{{k}}}{{{v}}}{{{v}}}\\Crefname{{{k}}}{{{v}}}{{{v}}}%"
+        for k, v in crefs.items()
+    )
+    return (
+        f"\n% texlate: lightweight {tag} localization (hjfy-pdflatex, babel + cleveref safe)\n"
+        "\\makeatletter\n"
+        "\\def\\tlx@zh@captions{%\n"
+        f"{cap_lines}\n"
+        "}%\n"
+        "\\def\\tlx@zh@localize{%\n"
+        "  \\tlx@zh@captions\n"
+        "  \\@ifpackageloaded{babel}{%\n"
+        "    \\ifdefined\\addto\n"
+        "      \\ifdefined\\captionsenglish\\addto\\captionsenglish{\\tlx@zh@captions}\\fi\n"
+        "      \\ifdefined\\captionsamerican\\addto\\captionsamerican{\\tlx@zh@captions}\\fi\n"
+        "      \\ifdefined\\captionsUKenglish\\addto\\captionsUKenglish{\\tlx@zh@captions}\\fi\n"
+        "      \\ifdefined\\captionsUSenglish\\addto\\captionsUSenglish{\\tlx@zh@captions}\\fi\n"
+        "      \\ifdefined\\captionsbritish\\addto\\captionsbritish{\\tlx@zh@captions}\\fi\n"
+        "    \\fi\n"
+        "  }{}%\n"
+        "  \\@ifpackageloaded{cleveref}{%\n"
+        "    \\ifdefined\\crefname\n"
+        f"{cref_lines}\n"
+        "    \\fi\n"
+        "  }{}%\n"
+        "}%\n"
+        "\\ifdefined\\AddToHook\n"
+        "  \\AddToHook{begindocument/end}{\\tlx@zh@localize}%\n"
+        "\\else\n"
+        "  \\AtBeginDocument{\\tlx@zh@localize}%\n"
+        "\\fi\n"
+        "\\makeatother\n"
+    )
+
+
+HJFY_ZH_LOCALIZATION: Final[str] = _build_zh_localization(
+    tag="zh",
+    captions={
+        "abstractname": "摘要",
+        "contentsname": "目录",
+        "figurename": "图",
+        "tablename": "表",
+        "refname": "参考文献",
+        "bibname": "参考文献",
+        "appendixname": "附录",
+        "listfigurename": "插图目录",
+        "listtablename": "表格目录",
+        "proofname": "证明",
+        "algorithmcfname": "算法",
+        "lstlistingname": "代码清单",
+        "chaptername": "章",
+    },
+    crefs={
+        "figure": "图",
+        "table": "表",
+        "section": "节",
+        "subsection": "节",
+        "equation": "式",
+        "appendix": "附录",
+        "theorem": "定理",
+        "lemma": "引理",
+        "proposition": "命题",
+        "corollary": "推论",
+        "definition": "定义",
+        "algorithm": "算法",
+    },
+)
+
+HJFY_ZH_TW_LOCALIZATION: Final[str] = _build_zh_localization(
+    tag="zh-TW",
+    captions={
+        "abstractname": "摘要",
+        "contentsname": "目錄",
+        "figurename": "圖",
+        "tablename": "表",
+        "refname": "參考文獻",
+        "bibname": "參考文獻",
+        "appendixname": "附錄",
+        "listfigurename": "插圖目錄",
+        "listtablename": "表格目錄",
+        "proofname": "證明",
+        "algorithmcfname": "演算法",
+        "lstlistingname": "程式碼清單",
+        "chaptername": "章",
+    },
+    crefs={
+        "figure": "圖",
+        "table": "表",
+        "section": "節",
+        "subsection": "節",
+        "equation": "式",
+        "appendix": "附錄",
+        "theorem": "定理",
+        "lemma": "引理",
+        "proposition": "命題",
+        "corollary": "推論",
+        "definition": "定義",
+        "algorithm": "演算法",
+    },
+)
+
+
+def cjk_lang_for(target_lang: str | None) -> str:
+    """将 ``target_lang`` 映射为 ``HJFY_CJK_LANG``（``zh-TW`` → ``TC``，其余默认 ``SC``）。"""
+    norm = (target_lang or "").strip().lower()
+    if norm in {"zh-tw", "zh-hk", "zh-hant", "tc"}:
+        return "TC"
+    return HJFY_CJK_DEFAULT_LANG
+
+
+def hjfy_zh_localization(target_lang: str | None = None) -> str:
+    """按目标语言返回对应简/繁中文轻量本地化宏块。"""
+    return (
+        HJFY_ZH_TW_LOCALIZATION
+        if cjk_lang_for(target_lang) == "TC"
+        else HJFY_ZH_LOCALIZATION
+    )
+
 
 _ZH_SENTINEL: Final = "TeXlateHjfyZh"
 _PS_CONVERT_EXTS: Final[frozenset[str]] = frozenset({".eps", ".ps", ".epsf", ".epsi"})
@@ -109,7 +194,10 @@ _INCGFX_PS_RX: Final = re.compile(
     re.IGNORECASE,
 )
 _XETEX_DRIVER_RX: Final = re.compile(
-    r"(\\usepackage|\\RequirePackage)\s*\[([^\]]*\bxetex\b[^\]]*)\]"
+    r"(?P<cmd>\\(?:usepackage|RequirePackage|documentclass|LoadClass))\s*"
+    r"(?P<bracket>\[(?P<opts>[^\]]*\bxetex\b[^\]]*)\])"
+    r"|(?P<pcmd>\\PassOptionsTo(?:Package|Class))\s*"
+    r"(?P<brace>\{(?P<popts>[^{}]*\bxetex\b[^{}]*)\})"
 )
 
 #: 6 个 CJK 字体环境变量槽位的候选文件名表（优先开源高质量简中字体，兜底 TeX Live Fandol）。
@@ -202,9 +290,43 @@ def _font_search_roots() -> list[Path]:
     return roots
 
 
-def _candidate_font_paths_for_slot(slot: str) -> list[Path]:
+#: 繁体中文（TC）优先字形候选表（找不到独立 TC 字体时自动回落通用 TTC / Fandol）。
+_CJK_SLOT_CANDIDATES_TC: Final[dict[str, tuple[str, ...]]] = {
+    "HJFY_CJK_SERIF": (
+        "NotoSerifCJKtc-Regular.otf",
+        "NotoSerifCJK-Regular.ttc",
+        "SourceHanSerifTC-Regular.otf",
+    ),
+    "HJFY_CJK_SERIF_BOLD": (
+        "NotoSerifCJKtc-Bold.otf",
+        "NotoSerifCJK-Bold.ttc",
+        "SourceHanSerifTC-Bold.otf",
+    ),
+    "HJFY_CJK_SANS": (
+        "NotoSansCJKtc-Regular.otf",
+        "NotoSansCJK-Regular.ttc",
+        "SourceHanSansTC-Regular.otf",
+    ),
+    "HJFY_CJK_SANS_BOLD": (
+        "NotoSansCJKtc-Bold.otf",
+        "NotoSansCJK-Bold.ttc",
+        "SourceHanSansTC-Bold.otf",
+    ),
+    "HJFY_CJK_MONO": (
+        "NotoSansMonoCJKtc-Regular.otf",
+        "NotoSansCJK-Regular.ttc",
+    ),
+    "HJFY_CJK_ITALIC": (),
+}
+
+
+def _candidate_font_paths_for_slot(slot: str, *, cjk_lang: str = "SC") -> list[Path]:
     """返回指定字体槽位（如 ``HJFY_CJK_SANS``）的确定性候选路径表（字体名优先于目录顺序）。"""
-    names = _CJK_SLOT_CANDIDATES.get(slot, ())
+    base = _CJK_SLOT_CANDIDATES.get(slot, ())
+    if cjk_lang.strip().upper() == "TC":
+        names = tuple(dict.fromkeys((*_CJK_SLOT_CANDIDATES_TC.get(slot, ()), *base)))
+    else:
+        names = base
     roots = _font_search_roots()
     return [r / n for n in names for r in roots]
 
@@ -233,6 +355,7 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         cjk_bold_font: Path | None = None,
         cjk_scale: str = HJFY_CJK_DEFAULT_SCALE,
         cjk_lang: str | None = None,
+        target_lang: str | None = None,
         halt_on_error: bool = True,
         texmfhome: Path | None = None,
         repository: str | None = None,
@@ -247,9 +370,14 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         self.cjk_font = cjk_font
         self.cjk_bold_font = cjk_bold_font
         self.cjk_scale = cjk_scale
-        self.cjk_lang = (
-            cjk_lang or os.environ.get("HJFY_CJK_LANG") or HJFY_CJK_DEFAULT_LANG
-        ).strip() or HJFY_CJK_DEFAULT_LANG
+        self.target_lang = target_lang
+        resolved_lang = (
+            cjk_lang
+            or (cjk_lang_for(target_lang) if target_lang is not None else None)
+            or os.environ.get("HJFY_CJK_LANG")
+            or HJFY_CJK_DEFAULT_LANG
+        )
+        self.cjk_lang = resolved_lang.strip() or HJFY_CJK_DEFAULT_LANG
 
     def detect(self) -> str | None:
         """探测顺序：ctor binary > ``resolve_tool('hjfy-pdflatex')``。"""
@@ -273,7 +401,9 @@ class HjfyPdflatexEngine(_TeXLiveBase):
                 found = next(
                     (
                         p.resolve()
-                        for p in _candidate_font_paths_for_slot(slot)
+                        for p in _candidate_font_paths_for_slot(
+                            slot, cjk_lang=self.cjk_lang
+                        )
                         if p.is_file()
                     ),
                     None,
@@ -479,25 +609,55 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         return rewritten
 
     @staticmethod
-    def _replace_xetex_driver(root: Path) -> int:
+    def _strip_xetex_opts(raw_opts: str) -> list[str]:
+        """从逗号分隔选项串中剥除裸 ``xetex`` 驱动选项，并将 ``driver=xetex`` 改为 ``pdftex``。"""
+        kept: list[str] = []
+        for part in raw_opts.split(","):
+            s = part.strip()
+            if not s:
+                continue
+            if s.lower() == "xetex":
+                continue
+            kept.append(re.sub(r"\bxetex\b", "pdftex", s))
+        return kept
+
+    @classmethod
+    def _xetex_driver_edits(cls, text: str) -> list[tuple[int, int, str]]:
+        """在遮蔽视图上收集需要剥除或改写 ``xetex`` 驱动选项的区间编辑。"""
+        vis = visible_tex(text)
+        edits: list[tuple[int, int, str]] = []
+        for m in _XETEX_DRIVER_RX.finditer(vis):
+            if m.group("opts") is not None:
+                raw_opts = text[m.start("opts") : m.end("opts")]
+                kept = cls._strip_xetex_opts(raw_opts)
+                if kept:
+                    new_opts = ",".join(kept)
+                    if new_opts != raw_opts:
+                        edits.append((m.start("opts"), m.end("opts"), new_opts))
+                else:
+                    edits.append((m.start("bracket"), m.end("bracket"), ""))
+            elif m.group("popts") is not None:
+                raw_opts = text[m.start("popts") : m.end("popts")]
+                new_opts = ",".join(cls._strip_xetex_opts(raw_opts))
+                if new_opts != raw_opts:
+                    edits.append((m.start("popts"), m.end("popts"), new_opts))
+        return edits
+
+    @classmethod
+    def _replace_xetex_driver(cls, root: Path) -> int:
         n = 0
         for path in iter_project_files(root, {".tex", ".ltx", ".sty"}):
             text = read_tex_safe(path)
             if text is None or "xetex" not in text:
                 continue
-            vis = visible_tex(text)
-            edits: list[tuple[int, int, str]] = []
-            for m in _XETEX_DRIVER_RX.finditer(vis):
-                opts = text[m.start(2) : m.end(2)]
-                new_opts = re.sub(r"\bxetex\b", "pdftex", opts)
-                if new_opts != opts:
-                    edits.append((m.start(2), m.end(2), new_opts))
-            if edits:
-                new_text = apply_edits(text, edits)
-                if new_text != text:
-                    with contextlib.suppress(OSError):
-                        path.write_text(new_text, encoding="utf-8", newline="")
-                        n += 1
+            edits = cls._xetex_driver_edits(text)
+            if not edits:
+                continue
+            new_text = apply_edits(text, edits)
+            if new_text != text:
+                with contextlib.suppress(OSError):
+                    path.write_text(new_text, encoding="utf-8", newline="")
+                    n += 1
         return n
 
     def prepare(
@@ -506,31 +666,45 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         main: str,
         *,
         expect_cjk: bool = True,
+        target_lang: str | None = None,
     ) -> dict[str, object]:
-        """``hjfy-pdflatex`` 极简 3 步准备：gs 预转 EPS + 按需轻量汉化 + 替换 xetex 驱动。"""
+        """``hjfy-pdflatex`` 极简 3 步准备：gs 预转 EPS + 按需轻量简/繁汉化（支持 1-hop 导言）+ 剥离 xetex 驱动。"""
+        if target_lang is not None:
+            self.target_lang = target_lang
+            self.cjk_lang = cjk_lang_for(target_lang)
         info: dict[str, object] = {
             "eps_preconvert": self.preconvert_eps_ps(root),
             "xetex_driver_rewritten": self._replace_xetex_driver(root),
+            "cjk_lang": self.cjk_lang,
         }
         main_path = root / main
         text = read_tex_safe(main_path)
         if expect_cjk:
-            if (
-                text is not None
-                and _ZH_SENTINEL not in text
-                and HJFY_ZH_LOCALIZATION.strip() not in text
-            ):
-                new_text = _splice_before_document(
-                    text, HJFY_ZH_LOCALIZATION, sentinel=_ZH_SENTINEL
-                )
-                if new_text != text:
-                    with contextlib.suppress(OSError):
-                        main_path.write_text(new_text, encoding="utf-8", newline="")
-                        info["zh_localization"] = "injected"
-                else:
-                    info["zh_localization"] = "no-bd"
-            else:
+            loc_block = hjfy_zh_localization(self.target_lang or self.cjk_lang)
+            if text is None:
+                info["zh_localization"] = "unreadable"
+            elif _ZH_SENTINEL in text or loc_block.strip() in text:
                 info["zh_localization"] = "already"
+            else:
+                status, target, new_text = _resolve_preamble_target(
+                    root,
+                    main_path,
+                    text,
+                    loc_block,
+                    sentinel=_ZH_SENTINEL,
+                )
+                if status == "ready" and target is not None:
+                    try:
+                        target.write_text(new_text, encoding="utf-8", newline="")
+                    except OSError:
+                        info["zh_localization"] = "write-failed"
+                    else:
+                        info["zh_localization"] = "injected"
+                        info["zh_localization_target"] = target.relative_to(
+                            root
+                        ).as_posix()
+                else:
+                    info["zh_localization"] = "no-bd" if status == "no-seam" else status
         else:
             info["zh_localization"] = "skipped"
         return info

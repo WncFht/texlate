@@ -11189,6 +11189,15 @@
             "policy": "chunk-arg",
             "source": ["manual"]
         },
+        "subfloat": {
+            "name": "subfloat",
+            "kind": "macro",
+            "package": "subfig",
+            "signature": "o m",
+            "arg_roles": ["opt-text", "skip"],
+            "policy": "chunk-arg",
+            "source": ["manual"]
+        },
         "subject": {
             "name": "subject",
             "kind": "macro",
@@ -15984,6 +15993,16 @@
                 "loop1 slots: preamble 裸进 surface → Illegal pream-token"
             ]
         },
+        "longtblr": {
+            "name": "longtblr",
+            "kind": "env",
+            "package": "tabularray",
+            "signature": "o m",
+            "arg_roles": ["key", "skip"],
+            "body_role": "protect",
+            "policy": "protect",
+            "source": ["manual-env"]
+        },
         "lrbox": {
             "name": "lrbox",
             "kind": "env",
@@ -16102,6 +16121,16 @@
             "body_role": "math",
             "policy": "protect",
             "source": ["ctan:mathtools", "miniscanner math-env / inMathMode"]
+        },
+        "mdframed": {
+            "name": "mdframed",
+            "kind": "env",
+            "package": "mdframed",
+            "signature": "o",
+            "arg_roles": ["key"],
+            "body_role": "text",
+            "policy": "text",
+            "source": ["manual-env"]
         },
         "minipage": {
             "name": "minipage",
@@ -16957,6 +16986,16 @@
             "policy": "protect",
             "source": ["miniscanner protected-env (挖 caption)", "no-signature"]
         },
+        "talltblr": {
+            "name": "talltblr",
+            "kind": "env",
+            "package": "tabularray",
+            "signature": "o m",
+            "arg_roles": ["key", "skip"],
+            "body_role": "protect",
+            "policy": "protect",
+            "source": ["manual-env"]
+        },
         "tblr": {
             "name": "tblr",
             "kind": "env",
@@ -16969,6 +17008,16 @@
                 "manual-env",
                 "loop1 slots: preamble 裸进 surface → Illegal pream-token"
             ]
+        },
+        "tcolorbox": {
+            "name": "tcolorbox",
+            "kind": "env",
+            "package": "tcolorbox",
+            "signature": "o",
+            "arg_roles": ["key"],
+            "body_role": "text",
+            "policy": "text",
+            "source": ["manual-env"]
         },
         "testcolors": {
             "name": "testcolors",

@@ -464,7 +464,7 @@ def classify_no_main(root: Path) -> str | None:
       ``latex209_suspect`` 同族，upgrade_209 是旁路）。
     - ``"plain_tex"``：dc/ds/bd 三无但有 plain-TeX/AMS-TeX 指纹
       （``_PLAIN_TEX_RE``：装载原语 + 209 前 ``\input`` 宏包名）——
-      xelatex/tectonic 路由下本不可编，拒绝正确。
+      hjfy-pdflatex/xelatex 路由下本不可编，拒绝正确。
     - ``"garbage"``：无任何可判 TeX/LaTeX 结构——HTML/DVI 伪装 .tex、撤稿
       stub、无 driver 残片断、零 ``.tex`` 树。
     - ``None``：可见 ``\documentclass`` 或 ``\begin{document}`` 但链路未闭——

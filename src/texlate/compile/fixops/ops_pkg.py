@@ -6,12 +6,14 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fixops._helpers import (
+    inject_before_doc,
     live_matches,
     rewrite_tree,
     source_contains,
     splice_edits,
 )
 from texlate.compile.fixops.ops_fs import _NOT_APPLIED, _ok, _res
+from texlate.compile.layout import _resolve_preamble_target
 from texlate.core.sandbox import find_tool
 
 if TYPE_CHECKING:
@@ -236,3 +238,37 @@ def cite_natbib_clash_retire(
         ctx, rx, lambda m: "% texlate: retired (natbib clash) " + m.group(0)
     )
     return _res(n > 0, "retired \\usepackage{cite}")
+
+
+_SOUL_CJK_SHIM_SENTINEL: Final = "TeXlateSoulCjkShim"
+_SOUL_CJK_SHIM_BLOCK: Final = r"""% texlate: passive soul CJK shim (avoids Reconstruction failed on UTF-8 CJK)
+\makeatletter
+\AtBeginDocument{%
+  \@ifundefined{hl}{}{\DeclareRobustCommand{\hl}[1]{#1}}%
+  \@ifundefined{ul}{}{\DeclareRobustCommand{\ul}[1]{#1}}%
+  \@ifundefined{st}{}{\DeclareRobustCommand{\st}[1]{#1}}%
+  \@ifundefined{so}{}{\DeclareRobustCommand{\so}[1]{#1}}%
+}%
+\makeatother
+"""
+
+
+def soul_cjk_shim(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
+    r"""被动兜底：仅在 ``soul_err`` 报错时重定义 ``\hl``/``\ul``/``\st``/``\so``，避免 CJK 触发 ``Reconstruction failed``。"""
+    _ = (eng, payload)
+    ok, detail = inject_before_doc(
+        ctx, _SOUL_CJK_SHIM_BLOCK, sentinel=_SOUL_CJK_SHIM_SENTINEL
+    )
+    if ok:
+        return _ok(detail)
+    mp = ctx.main_path()
+    text = ctx.read(mp)
+    if text is None or _SOUL_CJK_SHIM_SENTINEL in text:
+        return _NOT_APPLIED
+    status, target, new_text = _resolve_preamble_target(
+        ctx.wdir, mp, text, _SOUL_CJK_SHIM_BLOCK, sentinel=_SOUL_CJK_SHIM_SENTINEL
+    )
+    if status == "ready" and target is not None:
+        ctx.write(target, new_text)
+        return _ok(f"injected {_SOUL_CJK_SHIM_SENTINEL} into {target.name}")
+    return _NOT_APPLIED

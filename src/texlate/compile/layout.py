@@ -9,7 +9,7 @@ r"""全引擎共享版式与锚点导言层（``compile/layout.py``）。
 - ``OVERFLOW_MITIGATION``：非收紧 ``\emergencystretch`` 段落溢出缓解；
 - ``THEOREM_ANCHOR_SHIM``：共享计数器 theorem 双 named-dest 锚点补丁（仅 ``xelatex``）；
 - ``demote_wrapfloats``：wrapfigure/wraptable/wrapfloat 降级（仅 ``xelatex``）；
-- ``FLOAT_SIZING`` / ``relax_float_specs``：仅保留供被动 ``fixops`` 在日志明确报错
+- ``FLOAT_SIZING`` / ``relax_float_specs_text``：仅保留供被动 ``fixops`` 在日志明确报错
   （``Float too large`` / ``Too many unprocessed floats`` / ``Float(s) lost``）时触发，
   永不主动注入；
 - ``apply_shared_layout``：总编排入口。
@@ -32,7 +32,6 @@ from texlate.compile.prepare import iter_project_files, read_tex_safe
 from texlate.core.fs import safe_resolve
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
-    DOCCLASS_RX,
     INPUT_BARE_RX,
     INPUT_BRACED_RX,
     clean_decl_name,
@@ -52,9 +51,7 @@ __all__ = [
     "demote_wrapfloats",
     "demote_wrapfloats_text",
     "inject_anchor_preamble",
-    "inject_float_sizing",
     "inject_shared_preamble",
-    "relax_float_specs",
     "relax_float_specs_text",
 ]
 
@@ -330,53 +327,6 @@ def inject_shared_preamble(
     }
 
 
-def _float_sized(text: str) -> str:
-    vis = visible_tex(text)
-    if FLOAT_SIZING.strip() in text or "texlate@endfloatbox" in text:
-        return text
-    if not DOCCLASS_RX.search(vis):
-        return text
-    if next(iter_depth0(BEGIN_DOC_RX, vis), None) is not None:
-        return _splice_before_document(text, FLOAT_SIZING, sentinel="TeXlateFloatFit")
-    hits = find_docclass_ends(text)
-    if not hits:
-        return text
-    block = (
-        _sentinel_wrap(FLOAT_SIZING, "TeXlateFloatFit", what="float sizing")
-        if len(hits) > 1
-        else FLOAT_SIZING
-    )
-    return _splice_after_seams(text, hits, block)
-
-
-def inject_float_sizing(root: Path) -> int:
-    """被动兜底：仅在工程含浮体环境且日志报过大浮体时注入 ``FLOAT_SIZING``，返回注入文件数。"""
-    sources: dict[Path, str] = {}
-    for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
-        text = read_tex_safe(path)
-        if text is not None:
-            sources[path] = text
-    if not any(
-        re.search(
-            r"\\begin\s*\{(?:figure|table|algorithm|algocf|listing|lstlisting"
-            r"|tcolorbox|tableorg|deluxetable|sidewaystable|sidewaysfigure)\*?\}",
-            visible_tex(text),
-        )
-        for text in sources.values()
-    ):
-        return 0
-    n = 0
-    for path, text in sources.items():
-        new_text = _float_sized(text)
-        if new_text != text:
-            try:
-                path.write_text(new_text, encoding="utf-8", newline="")
-            except OSError:
-                continue
-            n += 1
-    return n
-
-
 _WRAP_BEGIN_RX: Final = re.compile(
     r"\\begin\s*\{(wrapfigure\*?|wraptable\*?|wrapfloat)\}"
 )
@@ -563,23 +513,6 @@ def relax_float_specs_text(tex: str) -> tuple[str, int]:
     if not edits:
         return tex, 0
     return apply_edits(tex, edits), len(edits)
-
-
-def relax_float_specs(root: Path) -> int:
-    """被动兜底：全树浮体环境可选 spec 缺 ``p`` 时补 ``p``（仅浮体队列溢出时触发）。"""
-    n = 0
-    for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
-        text = read_tex_safe(path)
-        if text is None:
-            continue
-        new_text, k = relax_float_specs_text(text)
-        if new_text != text:
-            try:
-                path.write_text(new_text, encoding="utf-8", newline="")
-            except OSError:
-                continue
-            n += k
-    return n
 
 
 def apply_shared_layout(

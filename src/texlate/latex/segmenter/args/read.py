@@ -21,6 +21,23 @@ if TYPE_CHECKING:
     from texlate.latex.mouth import Tok
 
 
+def delim_step(x: Tok, *, brace: bool, g_depth: int) -> tuple[int, int]:
+    """单 token 定界深度步进 → ``(depth_delta, new_g_depth)``。"""
+    if brace:
+        delta = 1 if x.kind == "lbrace" else (-1 if x.kind == "rbrace" else 0)
+        return delta, g_depth
+    if x.kind == "lbrace":
+        return 0, g_depth + 1
+    if x.kind == "rbrace" and g_depth > 0:
+        return 0, g_depth - 1
+    delta = (
+        (1 if x.text == "[" else (-1 if x.text == "]" else 0))
+        if g_depth == 0 and x.kind == "other"
+        else 0
+    )
+    return delta, g_depth
+
+
 class _ArgsRead:
     # ------------------------------------------------------------ 参数读取（token 版 _args）
 
@@ -99,6 +116,9 @@ class _ArgsRead:
         inner: list[Tok] = []
         opens: list[tuple[tuple[int, int, int], int]] = [(open_t.pos, open_t.gen)]
         depth = 1
+        g_depth = (
+            0  # ``[...]`` 扫描时跟踪嵌套 ``{...}`` 深度，仅在 g_depth == 0 计方括号
+        )
         while True:
             x = src.read()
             if x is None:
@@ -110,16 +130,11 @@ class _ArgsRead:
             if fid is not None and x.pos[0] != fid:
                 src.unread(pulled)
                 return None
-            if brace:
-                is_open = x.kind == "lbrace"
-                is_close = x.kind == "rbrace"
-            else:
-                is_open = x.kind == "other" and x.text == "["
-                is_close = x.kind == "other" and x.text == "]"
-            if is_open:
+            delta, g_depth = delim_step(x, brace=brace, g_depth=g_depth)
+            if delta > 0:
                 depth += 1
                 opens.append((x.pos, x.gen))
-            if is_close:
+            elif delta < 0:
                 depth -= 1
                 if depth == 0:
                     return inner, x
@@ -290,7 +305,9 @@ class _ArgsRead:
                 closer = None
                 while True:
                     y = src.read()
-                    if y is None:
+                    if y is None or y.kind == "eol_par":
+                        if y is not None:
+                            dtoks.append(y)
                         break
                     dtoks.append(y)
                     if y.kind != "cs" and y.text == cl:

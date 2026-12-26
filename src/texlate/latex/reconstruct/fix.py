@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from texlate.latex.model import ScanResult, Span
 
 _CJK_RX = re.compile(
-    r"(\\[a-zA-Z@]+\\*?)(?=["
+    r"(\\[a-zA-Z@]+\*?)(?=["
     + "".join(f"{chr(lo)}-{chr(hi)}" if lo != hi else chr(lo) for lo, hi in CJK_RANGES)
     + "])"
 )

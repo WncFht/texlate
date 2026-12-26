@@ -51,6 +51,7 @@ class FixContext:
     engine_name: str
     engine_family: EngineFamily
     src_dir: Path | None = None
+    baseline_missing_chars: int = 0
     err_cat: str | None = None
     err_pay: str | None = None
     err_head: str = ""

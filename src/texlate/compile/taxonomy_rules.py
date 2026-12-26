@@ -69,7 +69,7 @@ TAXONOMY_HEAD: Final[tuple[TaxonomyRule, ...]] = (
     ),
     TaxonomyRule(
         id="missing_file",
-        pattern=_rx(r"did not find the tikz library '([^']+)'"),
+        pattern=_rx(r"did not find the (?:tikz|pgf) library '([^']+)'"),
         payload_group=1,
     ),
     TaxonomyRule(

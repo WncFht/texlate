@@ -80,6 +80,8 @@ PROTECTED_ENVS = {
     "tabularx",
     "tabulary",
     "longtable",
+    "longtblr",
+    "talltblr",
     "sidewaystable",
     "wraptable",
     "wrapfigure",

@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Final, cast
 from texlate.compile.engine.base import CompRes, driver_fatal_of
 from texlate.compile.mainfile import _MAIN_TEX_SUFFIXES
 from texlate.compile.prepare import iter_project_files, read_tex_safe
-from texlate.compile.taxonomy import classify_head, classify_parsed_log
+from texlate.compile.taxonomy import (
+    DIRTY_FIRST_CATEGORIES,
+    classify_head,
+    classify_parsed_log,
+)
 from texlate.core.diagnostic import REDLINES_BY_ID, LayerSpec, name_pattern
 from texlate.core.sandbox import find_tool, run_process
 from texlate.core.texlog import (
@@ -54,20 +58,8 @@ CLEAN_ERR_MAX: Final = 3
 CJK_MIN_CHARS: Final = 20
 DEAD_GLYPH_MIN: Final = 20
 
-DIRTY_FIRST_CATEGORIES: Final[frozenset[str]] = frozenset(
-    {
-        "missing_file",
-        "missing_tfm",
-        "missing_pfb",
-        "missing_graphic",
-        "fontspec_missing",
-        "undefined_cs",
-        "ps_image",
-        "latex209",
-    }
-)
-
 _MISSCHAR_GATE: Final = name_pattern(REDLINES_BY_ID["missing_char"].judge)
+_MISSCHAR_ENGINE_NAME: Final = name_pattern(REDLINES_BY_ID["missing_char"].engine)[0]
 _MISSCHAR_NULLFONT: Final = name_pattern(REDLINES_BY_ID["missing_char_nullfont"].judge)
 _MISSCHAR_SWEEP: Final = cast(
     "LayerSpec", REDLINES_BY_ID["missing_char_sweep"].judge
@@ -265,7 +257,7 @@ def _timeout_verdict(v: Verdict, res: CompRes, pl: ParsedLog) -> Verdict:
     return v
 
 
-def _cjk_render_check(v: Verdict, res: CompRes) -> None:
+def _cjk_render_check(v: Verdict, res: CompRes, *, net_missing: int) -> None:
     st = pdf_text_stats(res.pdf) if res.pdf else None
     cjk = -1 if st is None else st[0]
     dead = -1 if st is None else st[1]
@@ -279,7 +271,7 @@ def _cjk_render_check(v: Verdict, res: CompRes) -> None:
     elif 0 < cjk < CJK_MIN_CHARS:
         v.reasons.append(f"cjk_chars<{CJK_MIN_CHARS} ({cjk})")
     elif cjk < 0:
-        if v.missing_chars > 0:
+        if net_missing > 0:
             v.reasons.append("cjk_unverified+missing_chars")
         else:
             v.notes.append("cjk_unverified(pdftotext absent)")
@@ -291,15 +283,21 @@ def _apply_log_probes(
     pl: ParsedLog,
     *,
     expect_cjk: bool,
-) -> None:
+    baseline_missing_chars: int = 0,
+) -> int:
     ws = pl.warnings
     v.missing_chars = ws.misschar_gate
+    net_missing = max(0, ws.misschar_gate - max(0, baseline_missing_chars))
     if ws.misschar_nullfont:
         v.notes.append(f"{_MISSCHAR_NULLFONT[0]}×{ws.misschar_nullfont}")
     if ws.misschar_sweep:
         v.notes.append(f"{_MISSCHAR_SWEEP}×{ws.misschar_sweep}")
-    if expect_cjk and v.missing_chars > 0:
-        v.reasons.append(f"{_MISSCHAR_GATE[0]}×{v.missing_chars}")
+    if expect_cjk and net_missing > 0:
+        v.reasons.append(f"{_MISSCHAR_GATE[0]}×{net_missing}")
+    elif expect_cjk and ws.misschar_gate > 0 and baseline_missing_chars > 0:
+        v.notes.append(
+            f"baseline_missing_chars_exempt:{ws.misschar_gate}<={baseline_missing_chars}"
+        )
     full_log = pl.raw_text or log_text_of(res)
     if _THM_RESTATE_RX.search(full_log):
         v.notes.append(_THM_RESTATE[0])
@@ -308,6 +306,7 @@ def _apply_log_probes(
     if res.has_pdf and (hit := log_died_mid_doc(full_log)):
         v.reasons.append("died_mid_doc")
         v.notes.append(f"died:{hit}")
+    return net_missing
 
 
 def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
@@ -316,6 +315,7 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
     expect_cjk: bool = False,
     log_text: str = "",
     baseline_pdf_bytes: int | None = None,
+    baseline_missing_chars: int = 0,
 ) -> Verdict:
     """``CompRes`` → 唯一终态裁决 ``Verdict``（零二次日志解析）。"""
     if log_text and res.parsed_log is None:
@@ -325,8 +325,14 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
     else:
         pl = parse_comp_log(res)
 
+    net_missing = max(0, pl.warnings.misschar_gate - max(0, baseline_missing_chars))
+    exempt_misschar = baseline_missing_chars > 0 and net_missing == 0
     v = Verdict(status="fail", n_errors=pl.n_errors)
-    v.warnings_hit = list(pl.warnings.engine_hits)
+    v.warnings_hit = [
+        hit
+        for hit in pl.warnings.engine_hits
+        if not (exempt_misschar and hit in {_MISSCHAR_GATE[0], _MISSCHAR_ENGINE_NAME})
+    ]
     if res.timed_out:
         return _timeout_verdict(v, res, pl)
 
@@ -364,13 +370,19 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
         v.reasons.append(f"content_regressed:{res.pdf_bytes / baseline_pdf_bytes:.3f}")
     if cat in DIRTY_FIRST_CATEGORIES:
         v.reasons.append(f"first_error={cat}:{pay}")
-    v.reasons.extend(f"warn:{hit}" for hit in pl.warnings.engine_hits)
+    v.reasons.extend(f"warn:{hit}" for hit in v.warnings_hit)
     v.notes.extend(f"sys_warn:{hit}" for hit in pl.warnings.sys_hits)
 
-    _apply_log_probes(v, res, pl, expect_cjk=expect_cjk)
+    net_missing = _apply_log_probes(
+        v,
+        res,
+        pl,
+        expect_cjk=expect_cjk,
+        baseline_missing_chars=baseline_missing_chars,
+    )
 
     if expect_cjk:
-        _cjk_render_check(v, res)
+        _cjk_render_check(v, res, net_missing=net_missing)
         if v.cjk_chars == 0:
             v.notes.append("tofu_veto")
             v.status = "fail"

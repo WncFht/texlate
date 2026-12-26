@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Final
 from texlate.compile.fixops.types import FixActionResult, FixContext
 from texlate.compile.mask import visible_tex
 from texlate.core.fs import safe_rel
-from texlate.core.sandbox import child_env, find_tool, run_process
+from texlate.core.sandbox import _apply_sandbox, child_env, find_tool, run_process
 from texlate.core.texscan import BEGIN_DOC_RX
 
 if TYPE_CHECKING:
@@ -157,20 +157,34 @@ def install_via_engine(
     return _NOT_APPLIED
 
 
-def run_tool_in_wdir(
+def run_tool_in_wdir(  # noqa: PLR0913 -- 工具执行上下文参数面
     ctx: FixContext,
     cmd: Sequence[str],
     *,
     timeout: float = 60.0,
+    cwd: Path | None = None,
+    sandbox: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[int, str, bool]:
-    """在 ``ctx.wdir`` 下安全执行外部辅助工具（``biber``/``gs`` 等）。"""
+    """在工作目录下安全执行外部辅助工具（``biber``/``gs`` 等），按需启用沙箱。"""
     exe = find_tool(cmd[0])
     if exe is None:
         return -1, "", False
-    env = child_env()
+    run_cwd = cwd or ctx.wdir
+    env = child_env(extra_env)
+    argv = [exe, *cmd[1:]]
+    if sandbox:
+        argv, _mode = _apply_sandbox(
+            argv,
+            root=ctx.wdir,
+            out=run_cwd,
+            env=env,
+            enabled=True,
+            allow_net=False,
+        )
     rc, out, _sec, timed_out = run_process(
-        [exe, *cmd[1:]],
-        cwd=ctx.wdir,
+        argv,
+        cwd=run_cwd,
         env=env,
         timeout=timeout,
     )
