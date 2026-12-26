@@ -191,7 +191,7 @@ def test_bwrap_wraps_hjfy_with_unshare_net(
     calls = _capture_calls(monkeypatch, tmp_path)
     eng = HjfyPdflatexEngine(binary="/fake/hjfy-pdflatex")
     monkeypatch.setattr(eng, "ensure_fmt", lambda _b: tmp_path / "fmt")
-    monkeypatch.setattr(eng, "resolve_cjk_fonts", lambda: (None, None))
+    monkeypatch.setattr(eng, "resolve_cjk_fonts", dict)
     res = eng.compile(tmp_path, "main.tex", passes=1, sandbox=True)
     cmd: list[str] = calls[-1]["cmd"]
     assert res.sandbox_mode == "bwrap"

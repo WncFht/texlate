@@ -39,7 +39,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EngineFamily = Literal["pdftex", "xetex"]
-AnchorStyle = Literal["pdfliteral", "xdvipdfmx"]
 
 DEFAULT_TIMEOUT: Final = 240.0
 MAX_PASSES: Final = 2
@@ -78,7 +77,6 @@ __all__ = [
     "ADAPTIVE_PASS_CAP",
     "DEFAULT_TIMEOUT",
     "MAX_PASSES",
-    "AnchorStyle",
     "CompRes",
     "Engine",
     "EngineFamily",
@@ -126,7 +124,6 @@ class Engine(Protocol):
 
     name: str
     family: EngineFamily
-    mark_style: AnchorStyle
     caps: frozenset[str]
 
     def detect(self) -> str | None:
@@ -372,7 +369,6 @@ class _TeXLiveBase(_TeXLivePkgMixin):
 
     name: str
     family: EngineFamily
-    mark_style: AnchorStyle
     caps: frozenset[str] = frozenset({"kpsewhich", "tlmgr", "updmap", "recorder"})
 
     def __init__(

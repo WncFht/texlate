@@ -212,25 +212,27 @@ def test_root_walk_and_suffix_gate(tmp_path: Path) -> None:
     assert "wrapfigure" in sty.read_text()
 
 
-def test_prepare_chinese_integration(tmp_path: Path) -> None:
+def test_prepare_chinese_xelatex_demotes_wrapfloat(tmp_path: Path) -> None:
+    """XeLaTeX 路径下 ``apply_shared_layout`` 主动降级 wrapfigure。"""
     (tmp_path / "main.tex").write_text(
         _PRE
         + "\\begin{wrapfigure}{r}{0.5\\textwidth}\nx\n\\end{wrapfigure}\n"
         + "\\end{document}\n",
         encoding="utf-8",
     )
-    info = prepare_chinese(tmp_path, "main.tex")
+    info = prepare_chinese(tmp_path, "main.tex", engine_family="xelatex")
     assert info["wrapfloats_demoted"] == 1
     assert "wrapfigure" not in (tmp_path / "main.tex").read_text()
 
 
-def test_prepare_chinese_demote_off(tmp_path: Path) -> None:
+def test_prepare_chinese_hjfy_preserves_wrapfloat(tmp_path: Path) -> None:
+    """主力 ``hjfy-pdflatex`` 路径下零侵入保留 wrapfigure，绝不主动降级。"""
     src = (
         _PRE
         + "\\begin{wrapfigure}{r}{0.5\\textwidth}\nx\n\\end{wrapfigure}\n"
         + "\\end{document}\n"
     )
     (tmp_path / "main.tex").write_text(src, encoding="utf-8")
-    info = prepare_chinese(tmp_path, "main.tex", demote_wrap=False)
+    info = prepare_chinese(tmp_path, "main.tex", engine_family="hjfy-pdflatex")
     assert "wrapfloats_demoted" not in info
     assert "wrapfigure" in (tmp_path / "main.tex").read_text()

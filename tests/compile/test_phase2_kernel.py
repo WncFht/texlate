@@ -82,8 +82,10 @@ def test_engine_for_families_and_tectonic_removed() -> None:
     """``engine_for`` 只认 ``hjfy-pdflatex``/``xelatex``，拒绝 ``tectonic``。"""
     h = engine_for("hjfy-pdflatex")
     x = engine_for("xelatex")
-    assert (h.family, h.mark_style) == ("pdftex", "pdfliteral")
-    assert (x.family, x.mark_style) == ("xetex", "xdvipdfmx")
+    assert h.family == "pdftex"
+    assert x.family == "xetex"
+    assert not hasattr(h, "mark_style")
+    assert not hasattr(x, "mark_style")
     with pytest.raises(ValueError, match="unsupported engine"):
         engine_for("tectonic")
 
@@ -180,7 +182,6 @@ class _StubEngine:
     """可编程引擎替身（测试 3 条 Gate 与循环规则）。"""
 
     family = "pdftex"
-    mark_style = "pdfliteral"
     caps: frozenset[str] = frozenset()
 
     def __init__(
@@ -201,9 +202,7 @@ class _StubEngine:
         _ = (root, main, expect_cjk)
         return {}
 
-    def compile(
-        self, wdir: Path, main: str, **_kw: object
-    ) -> CompRes:
+    def compile(self, wdir: Path, main: str, **_kw: object) -> CompRes:
         self.round_n += 1
         return self._handler(wdir, main, self.round_n)
 
@@ -311,7 +310,9 @@ def test_fixloop_legacy_journal_shim_and_precheck(tmp_path: Path) -> None:
         return CompRes(
             engine="hjfy-pdflatex",
             ok=False,
-            parsed_log=parse_log_text("! LaTeX Error: File `elsart.cls' not found.\nl.1\n"),
+            parsed_log=parse_log_text(
+                "! LaTeX Error: File `elsart.cls' not found.\nl.1\n"
+            ),
             rc=1,
         )
 
@@ -345,7 +346,9 @@ def test_toolchain_hjfy_env_override_and_refuses_unhashed_download(
     monkeypatch.setenv("TEXLATE_NO_DOWNLOAD", "0")
     monkeypatch.setattr(toolchain, "find_tool", lambda _n: None)
     # 生产 Linux 资产必须已钉 64 位 sha256 指向 nwind/hjfy-pdflatex
-    assert "github.com/nwind/hjfy-pdflatex/" in toolchain.HJFY_PDFLATEX_SPEC.url_template
+    assert (
+        "github.com/nwind/hjfy-pdflatex/" in toolchain.HJFY_PDFLATEX_SPEC.url_template
+    )
     sha256_hex_len = 64
     for arch in ("x86_64", "aarch64"):
         _, sha = toolchain.HJFY_PDFLATEX_SPEC.assets[("Linux", arch)]
@@ -452,7 +455,6 @@ def test_fixloop_tail_salvage_passes_best_effort_true(tmp_path: Path) -> None:
 
     class _BestEffortEngine(_StubEngine):
         family = "xetex"
-        mark_style = "xdvipdfmx"
 
         def compile(self, wdir: Path, main: str, **kw: object) -> CompRes:
             be = bool(kw.get("best_effort", False))
@@ -471,7 +473,9 @@ def test_fixloop_tail_salvage_passes_best_effort_true(tmp_path: Path) -> None:
             return CompRes(
                 engine="xelatex",
                 ok=False,
-                parsed_log=parse_log_text("! Undefined control sequence.\nl.1 \\nope\n"),
+                parsed_log=parse_log_text(
+                    "! Undefined control sequence.\nl.1 \\nope\n"
+                ),
                 rc=1,
             )
 
@@ -498,13 +502,18 @@ def test_engine_compile_sigsegv_partial_pdf_no_retry_no_bib(
         (tmp_path / "main.aux").write_text(
             "\\citation{a}\n\\bibdata{refs}\n", encoding="utf-8"
         )
-        return -int(signal.SIGSEGV), "Rerun to get cross-references right.\n", 0.05, False
+        return (
+            -int(signal.SIGSEGV),
+            "Rerun to get cross-references right.\n",
+            0.05,
+            False,
+        )
 
     monkeypatch.setattr("texlate.compile.engine.base.run_process", _fake_run)
     monkeypatch.setattr("texlate.compile.engine.base.find_tool", lambda n: f"/fake/{n}")
     eng = HjfyPdflatexEngine(binary="/fake/hjfy-pdflatex")
     monkeypatch.setattr(eng, "ensure_fmt", lambda _b: tmp_path / "fmt")
-    monkeypatch.setattr(eng, "resolve_cjk_fonts", lambda: (None, None))
+    monkeypatch.setattr(eng, "resolve_cjk_fonts", dict)
 
     res = eng.compile(tmp_path, "main.tex", passes=2, sandbox=False)
     assert res.killed_signal == int(signal.SIGSEGV)
