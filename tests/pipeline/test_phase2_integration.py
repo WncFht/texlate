@@ -944,3 +944,52 @@ class TestAnchorsAndCliUsageReport:
         assert u["reasoning_tokens"] >= 20  # noqa: PLR2004
         assert u["cache_hit_rate"] == pytest.approx(0.5)
         assert "translate" in u["by_stage"]
+
+    def test_fallback_translator_does_not_failover_on_truncation_or_empty(
+        self,
+    ) -> None:
+        """截断/空响应须直接上抛交语义层二分，不切备用渠道且不触发渠道冷却。"""
+        from texlate.server.runner.translators import FallbackTranslator  # noqa: PLC0415
+        from texlate.xlat.client import EmptyContentError, LengthTruncatedError  # noqa: PLC0415
+
+        for exc_cls in (LengthTruncatedError, EmptyContentError):
+            backup_called = False
+            cooldown_called = False
+
+            class _Primary:
+                model = "primary-m"
+                client = object()
+
+                async def translate(self, **_kw: object) -> str:
+                    msg = "truncated"
+                    raise exc_cls(msg)  # noqa: B023
+
+            class _Backup:
+                model = "backup-m"
+                client = object()
+
+                async def translate(self, **_kw: object) -> str:
+                    nonlocal backup_called
+                    backup_called = True
+                    return "should not be reached"
+
+            def _on_err(_arm: object, _e: object) -> None:
+                nonlocal cooldown_called
+                cooldown_called = True
+
+            fb = FallbackTranslator(
+                _Primary(),  # type: ignore[arg-type]
+                [_Backup()],  # type: ignore[arg-type]
+                on_error=_on_err,
+            )
+            with pytest.raises(exc_cls):
+                asyncio.run(
+                    fb.translate(
+                        system="s",
+                        user="u",
+                        temperature=0.1,
+                        max_tokens=1024,
+                    )
+                )
+            assert not backup_called
+            assert not cooldown_called

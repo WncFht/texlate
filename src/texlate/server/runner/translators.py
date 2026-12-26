@@ -31,7 +31,9 @@ from texlate.xlat.client import (
     BillingError,
     ChatClient,
     ChatError,
+    EmptyContentError,
     EndpointNotFoundError,
+    LengthTruncatedError,
     normalize_base_url,
     provider_for_url,
 )
@@ -86,6 +88,9 @@ def _arm_label(tr: object) -> str:
 
 
 def _arm_could_help(frm: object, to: object, e: ChatError) -> bool:
+    """判定故障切换至备用路径是否有意义：载荷截断/空响应须交由语义层二分，不切换渠道。"""
+    if isinstance(e, (LengthTruncatedError, EmptyContentError)):
+        return False
     if e.retryable:
         return True
     if getattr(frm, "client", None) is getattr(to, "client", None):
@@ -153,7 +158,9 @@ class FallbackTranslator:
                     prompt_cache_key=prompt_cache_key,
                 )
             except ChatError as e:
-                if self._on_error is not None:
+                if self._on_error is not None and not isinstance(
+                    e, (LengthTruncatedError, EmptyContentError)
+                ):
                     self._on_error(tr, e)
                 nxt = arms[idx + 1] if idx + 1 < len(arms) else None
                 if nxt is None or not _arm_could_help(tr, nxt, e):
