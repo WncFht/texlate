@@ -243,15 +243,15 @@ class _Pending(_GrpScan):
                 committed = len(pulled)
                 continue
             if s == "n":
-                # 裸名参（``\setlength\parskip``）：cs 单 token 或 {..}/[..] 组
+                # 裸名参（``\setlength\parskip``）：cs 单 token 或 {..} 组（绝不吞 '['）
                 if x.kind == "cs":
                     pulled.append(x)
                     committed = len(pulled)
                     continue
-                if x.kind != "lbrace" and not (x.kind == "other" and x.text == "["):
+                if x.kind != "lbrace":
                     unpull(x)
                     break
-                grp = self._pull_group(src, x, brace=x.kind == "lbrace", fid=fid)
+                grp = self._pull_group(src, x, brace=True, fid=fid)
                 if grp is None:
                     unpull()
                     break
@@ -405,18 +405,16 @@ class _Pending(_GrpScan):
                     unpull()
                     break
                 if kind == "m":
-                    if x.kind == "lbrace" or (x.kind == "other" and x.text == "["):
-                        grp = self._pull_group(
-                            src, x, brace=x.kind == "lbrace", fid=fid
-                        )
+                    if x.kind == "lbrace":
+                        grp = self._pull_group(src, x, brace=True, fid=fid)
                         if grp is None:
                             unpull()
                             break
                         pulled.extend(grp)
                         committed = len(pulled)
-                    elif x.kind == "cs":
+                    elif x.kind == "cs" or (x.kind == "other" and x.text == "["):
                         unpull(x)
-                        break  # 单 token 参不跨 '\'
+                        break  # 必选参绝不吞 '['，单 token 参不跨 '\'
                     else:
                         pulled.append(x)
                         committed = len(pulled)
@@ -598,7 +596,7 @@ class _Pending(_GrpScan):
         spec = _chunk_spec_cached(e.signature)
         return max(1, sum(1 for s in spec if s.kind in ("m", "v", "n")))
 
-    def _pend_spec_of(  # noqa: C901, PLR0911, PLR0912 — _group_surface 分派行序镜像，平铺即语义
+    def _pend_spec_of(  # noqa: C901, PLR0911, PLR0912, PLR0915 — _group_surface 分派行序镜像，平铺即语义
         self: Segmenter, name: str, src: TokenSource
     ) -> tuple[list[str] | MacroDef | None, str]:
         r"""组内 cs → 待绑参槽形/登记 opaque 宏 + key-arg 名（``_group_surface`` 各行镜像）。
@@ -622,7 +620,7 @@ class _Pending(_GrpScan):
         if name in PROTECT_NAMES:
             return _pend_call_slots(name), name
         if name == "href":
-            return ["m"], ""  # {url} 参；{text} 可译留主流
+            return ["o", "m"], ""  # [options]?{url} 参；{text} 可译留主流
         if name == "hyperref":
             return list(_HYPERREF_SLOTS), ""
         if COND_RX.match(name):
@@ -662,7 +660,13 @@ class _Pending(_GrpScan):
         if name == "\\":
             return list(_BSBS_SLOTS), ""
         if name in TRANSPARENT_HEAD_SPEC:
-            return ["o", "m"], ""  # {red} 头参非文本；{text} 留主流
+            slots_th: list[str] = []
+            for s2 in TRANSPARENT_HEAD_SPEC[name]:
+                sl = _pend_slot_of(s2)
+                if sl is None:
+                    break
+                slots_th.append(sl)
+            return slots_th or None, ""
         if _accent_cs(name):
             return list(_ACCENT_SLOTS), ""
         if _inline_lit_cs(name):

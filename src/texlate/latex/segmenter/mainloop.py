@@ -89,9 +89,9 @@ _DISPATCH_FAMS: tuple[tuple[str, object], ...] = _fams(
     "unknown",  # row19：尾参扫→keyarg→argspec→探针→逐字
 )
 
-#: preamble 前置发射的 arg 命令集——`front_matter` 登记的名字在 preamble
-#: 档走 `_preamble_chunk_arg` 发射（`\title`/`\author`）。
-_FRONT_ARG_NAMES = frozenset({"title", "author"})
+#: 导言区前置发射的参数命令集——``front_matter`` 开启对应项时在导言区档走
+#: ``_preamble_chunk_arg`` 发射（``\title``/``\author``/``\abstract``/``\abst``）。
+_FRONT_ARG_NAMES = frozenset({"title", "author", "abstract", "abst"})
 
 
 class _MainLoop:
@@ -272,7 +272,10 @@ class _MainLoop:
             t.kind == "cs"
             and t.gen == 0
             and t.text in _FRONT_ARG_NAMES
-            and t.text in self.state.front_matter
+            and (
+                t.text in self.state.front_matter
+                or (t.text == "abst" and "abstract" in self.state.front_matter)
+            )
             and self._preamble_chunk_arg(t, src, t.text)
         ):
             return
