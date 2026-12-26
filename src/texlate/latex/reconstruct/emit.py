@@ -14,7 +14,7 @@ from typing import Final
 
 from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.reconstruct.mark import _brace_events
+from texlate.latex.reconstruct.mark import _brace_events, strip_seq_marks
 
 _ENV_TOKEN_COUNT_RX = re.compile(r"\\(begin|end)\s*\{([^{}\s]+)\}")
 #: C1 控制面（U+0080–U+009F）——双编码残渣烙进产物的哨兵（2105.03852
@@ -75,14 +75,15 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
         issues.append(f"emit_env_unpaired:{rel}:{','.join(new_unpaired[:6])}")
 
     if translations:
+        zh_plain = re.sub(r"\s+", "", strip_seq_marks(zh_tex))
         total = hit = 0
         for t in translations.values():
             for seg in PH_RX.split(t):
-                seg_s = seg.strip()
+                seg_s = re.sub(r"\s+", "", seg)
                 if len(seg_s) < _SEG_HIT_MIN_CHARS:
                     continue
                 total += len(seg_s)
-                if seg_s in zh_tex:
+                if seg_s in zh_plain:
                     hit += len(seg_s)
         if total and hit * 10 < total * 9:
             issues.append(f"emit_trans_dropped:{rel}:{hit * 100 // total}%")
