@@ -10,12 +10,14 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.core.config import ENV_NO_RESID_SWEEP, env_flag, opt_switch
 from texlate.pipeline.config import (
+    PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
     RunConfig,
     ShareRejectError,
     delivered_db,
     front_matter_of,
+    load_prompt_prefix,
     row_json,
 )
 from texlate.pipeline.logfix import make_llm_hook
@@ -530,6 +532,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
 
     db_rows = runner.store.all_chunks(task_id)
     glossary = load_task_glossary(base_dir, cfg_json, opts)
+    loaded_prefix = load_prompt_prefix(task_root / "export-state" / PROMPT_PREFIX_FILE)
     seg_cache = make_segment_cache(
         runner.store,
         base_dir=base_dir,
@@ -576,6 +579,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             prior_build_dir=prior_build_dir,
             prior_had_zh_pdf="zh_pdf" in files,
             glossary=glossary,
+            prefix=loaded_prefix,
             cache=seg_cache,
             callbacks=cb,
         )
@@ -587,7 +591,6 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
 
     fresh_row = runner.store.get(task_id) or row
     cached = int(fresh_row.get("cached_chunks") or 0)
-    tokens = int(fresh_row.get("tokens") or 0)
     progress = int(fresh_row.get("progress") or 100)
     if res.ok and res.published and res.translation is not None:
         upd_fields: dict[str, Any] = {
@@ -604,7 +607,6 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             res.chunk_id,
             upd_fields,
             cached=cached,
-            tokens=tokens,
             progress=progress,
         )
         runner.bus.publish(
@@ -624,7 +626,6 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             res.chunk_id,
             {"error_code": res.error_code},
             cached=cached,
-            tokens=tokens,
             progress=progress,
         )
     runner.emit_log(task_id, f"retranslate: {res.message}", secrets.api_key, force=True)

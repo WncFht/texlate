@@ -15,20 +15,17 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 # FastAPI 注册期 eval_str 解析端点签名注解——Request 须驻运行时
-from fastapi import Depends, Request
+from fastapi import Request  # noqa: TC002
 
 from texlate.server import srccut
 from texlate.server._common import src_tar_path, task_file_path
-from texlate.server.http import _api_error, json_body_guard
+from texlate.server.http import _api_error
 from texlate.server.schemas.srccut import LatexCutRequest, LatexCutResponse
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from texlate.server.routers.deps import AppDeps
-
-
-_JSON_GUARD_DEP = Depends(json_body_guard)
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:
@@ -38,7 +35,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         "/api/task/{task_id}/latex",
         response_model=LatexCutResponse,
         response_model_exclude_none=True,
-        dependencies=[_JSON_GUARD_DEP],
     )
     async def task_latex(
         request: Request, task_id: str, payload: LatexCutRequest

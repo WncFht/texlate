@@ -24,32 +24,30 @@ class EventRepo(_Repo):
         「未落盘」语义）——调用方据 ``0`` 跳过扇出。正常路径返回
         ``MAX(seq)+1`` 不变。
         """
-        conn = self.conn
-        row = conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) AS mx FROM task_events WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()
-        seq = int(row["mx"]) + 1
-        cur = conn.execute(
-            "INSERT INTO task_events (task_id, seq, type, data, created_at)"
-            " SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id = ?)",
-            (
-                task_id,
-                seq,
-                etype,
-                json.dumps(data, ensure_ascii=False),
-                time.time(),
-                task_id,
-            ),
-        )
-        if cur.rowcount == 0:
-            conn.rollback()
-            return 0
-        conn.execute(
-            "DELETE FROM task_events WHERE task_id = ? AND seq <= ?",
-            (task_id, seq - EVENT_CAP),
-        )
-        conn.commit()
+        with self._tx() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) AS mx FROM task_events WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            seq = int(row["mx"]) + 1
+            cur = conn.execute(
+                "INSERT INTO task_events (task_id, seq, type, data, created_at)"
+                " SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE id = ?)",
+                (
+                    task_id,
+                    seq,
+                    etype,
+                    json.dumps(data, ensure_ascii=False),
+                    time.time(),
+                    task_id,
+                ),
+            )
+            if cur.rowcount == 0:
+                return 0
+            conn.execute(
+                "DELETE FROM task_events WHERE task_id = ? AND seq <= ?",
+                (task_id, seq - EVENT_CAP),
+            )
         return seq
 
     def events_since(self, task_id: str, seq: int) -> list[dict[str, Any]]:

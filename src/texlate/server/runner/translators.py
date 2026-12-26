@@ -21,7 +21,6 @@ from texlate.pipeline.config import (
     auto_glossary_fn,
     drain_usage_meter,
     load_glossary,
-    merge_usage_meters,
     new_usage_meter,
 )
 from texlate.server.settings import SettingsStore, server_mode
@@ -40,7 +39,7 @@ from texlate.xlat.client import (
 from texlate.xlat.pipeline import GatewayTranslator, MockTranslator
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
     from texlate.server.runner.state import RunContext, Secrets
@@ -452,21 +451,6 @@ def load_task_glossary(
     )
 
 
-def make_auto_glossary_fn(
-    options: Mapping[str, Any],
-    clients: list[ChatClient],
-    model: str,
-    memo: dict[str, Any],
-    reasoning_effort: str = "",
-) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
-    """当选项启用 ``auto_glossary`` 且存在可用 ``ChatClient`` 时装配自动术语抽取回调。"""
-    if not opt_switch(options, "auto_glossary", lambda: False) or not clients:
-        return None
-    return auto_glossary_fn(
-        clients[0], model, memo, "autogloss_terms", reasoning_effort=reasoning_effort
-    )
-
-
 __all__ = [
     "FALLBACK_ARM_MAX",
     "FallbackTranslator",
@@ -475,8 +459,6 @@ __all__ = [
     "channel_of",
     "drain_usage_meter",
     "load_task_glossary",
-    "make_auto_glossary_fn",
-    "merge_usage_meters",
     "new_usage_meter",
     "resolve_translator",
     "translator_clients",

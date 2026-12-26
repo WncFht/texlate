@@ -32,6 +32,7 @@ from texlate.pipeline.config import (
     row_json,
 )
 from texlate.pipeline.share import cache_key_for
+from texlate.server._common import confine_task_path
 from texlate.server.auth import env_base_url, env_model, resolve_auth, routed_auth
 from texlate.server.logredact import scrub
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
@@ -61,6 +62,7 @@ log = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 _HEARTBEAT_S: Final = 15.0
+_STOP_DRAIN_TIMEOUT_S: Final = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,20 +302,19 @@ class TaskRunner:
         engine = hit.get("published_engine")
         file_specs: dict[str, dict[str, Any]] = {}
         for kind, f in self.store.files.list_files(hit_id).items():
-            rel = Path(str(f["path"]))
-            src = hit_root / rel
-            dst = task_root / rel
-            if (
-                rel.is_absolute()
-                or ".." in rel.parts
-                or not dst.resolve().is_relative_to(task_root.resolve())
-                or not src.is_file()
-            ):
+            rel = str(f["path"])
+            src = confine_task_path(hit_root, rel, must_exist=True)
+            dst = confine_task_path(task_root, rel, must_exist=False)
+            if src is None or dst is None:
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
             size, sha = file_meta(dst)
-            file_specs[kind] = {"path": rel.as_posix(), "bytes": size, "sha256": sha}
+            file_specs[kind] = {
+                "path": Path(rel).as_posix(),
+                "bytes": size,
+                "sha256": sha,
+            }
             n += 1
         if n > 0:
             self.store.publish_revision(
@@ -549,6 +550,28 @@ class TaskRunner:
         else:
             self._queued_counts.pop(task_id, None)
 
+    async def _drain_active_task(
+        self,
+        cancel_flag: threading.Event,
+        task: asyncio.Task[None],
+        label: str,
+    ) -> None:
+        """停机取消时先取消并限时排空在跑子任务，避免 ``store.close()`` 抢先关闭连接。"""
+        cancel_flag.set()
+        task.cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=_STOP_DRAIN_TIMEOUT_S)
+        except asyncio.CancelledError:
+            pass
+        except TimeoutError:
+            log.warning(
+                "active %s did not finish within %.1fs during stop",
+                label,
+                _STOP_DRAIN_TIMEOUT_S,
+            )
+        except Exception:
+            log.exception("active %s raised during stop drain", label)
+
     async def _dispatch_loop(self) -> None:
         assert self._queue is not None  # noqa: S101
         while True:
@@ -577,6 +600,9 @@ class TaskRunner:
                 except asyncio.CancelledError:
                     cur = asyncio.current_task()
                     if cur is not None and cur.cancelling() > 0:
+                        await self._drain_active_task(
+                            cancel_flag, task, f"task {task_id}"
+                        )
                         raise
                 except Exception:
                     log.exception("task %s escaped", task_id)
@@ -629,6 +655,9 @@ class TaskRunner:
         except asyncio.CancelledError:
             cur = asyncio.current_task()
             if cur is not None and cur.cancelling() > 0:
+                await self._drain_active_task(
+                    cancel_flag, task, f"retranslate {job.task_id} seq={job.seq}"
+                )
                 raise
         except Exception:
             log.exception("retranslate %s seq=%d escaped", job.task_id, job.seq)

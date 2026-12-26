@@ -88,9 +88,7 @@ class UsageRepo(_Repo):
     ) -> None:
         """在单事务内累加写入 ``task_usage`` 并同步更新 ``tasks.tokens``，杜绝双账漂移。"""
         now = time.time()
-        conn = self.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._tx() as conn:
             cur_row = conn.execute(
                 "SELECT by_stage_json FROM task_usage WHERE task_id = ?",
                 (task_id,),
@@ -148,10 +146,6 @@ class UsageRepo(_Repo):
                     "UPDATE tasks SET tokens = ?, updated_at = ? WHERE id = ?",
                     (int(tot_row["total_tokens"]), now, task_id),
                 )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
 
     def usage_for(self, task_id: str) -> dict[str, Any] | None:
         """读取 ``task_usage`` 聚合行并派生 ``cache_hit_rate`` 与 ``by_stage``；无记录返回 ``None``。"""

@@ -30,9 +30,7 @@ class ChunkRepo(_Repo):
         parsing 完成、resume 拿残缺块集跑翻译）。显式事务 + 失败
         rollback，与 ``flush_chunk_batch`` 同口径。
         """
-        conn = self.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._tx() as conn:
             conn.executemany(
                 "INSERT INTO chunks (task_id, seq, chunk_id, src_file,"
                 " byte_start, byte_end, kind, src_text)"
@@ -51,10 +49,6 @@ class ChunkRepo(_Repo):
                     for r in rows
                 ],
             )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
 
     def has_chunks(self, task_id: str) -> bool:
         """Chunks 有行 = parsing 已完成（断点跳过判据）。"""
@@ -81,7 +75,6 @@ class ChunkRepo(_Repo):
     def delete_chunks(self, task_id: str) -> int:
         """清任务全部 chunks（retry 换 main 等解析产物作废面）→ 删行数。"""
         cur = self.conn.execute("DELETE FROM chunks WHERE task_id = ?", (task_id,))
-        self.conn.commit()
         return cur.rowcount
 
     def chunks_page(

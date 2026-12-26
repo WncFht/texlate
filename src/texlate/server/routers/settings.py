@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import Body, Depends, Response
 from fastapi.responses import JSONResponse
 
-from texlate.server.http import _api_error, _json_error, json_body_guard
+from texlate.server.http import _api_error, _json_error
 from texlate.server.schemas.settings import SettingsPutRequest, SettingsResponse
 from texlate.server.settings import (
     SettingsStore,
@@ -47,7 +47,6 @@ def _settings_write_gate() -> None:
 
 
 _WRITE_GATE_DEP = Depends(_settings_write_gate)
-_JSON_GUARD_DEP = Depends(json_body_guard)
 _SETTINGS_BODY_DEFAULT = Body(default_factory=SettingsPutRequest)
 
 
@@ -71,7 +70,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         "/api/settings",
         response_model=SettingsResponse,
         response_model_exclude_none=True,
-        dependencies=[_WRITE_GATE_DEP, _JSON_GUARD_DEP],
+        dependencies=[_WRITE_GATE_DEP],
     )
     async def settings_put(
         payload: Annotated[SettingsPutRequest, _SETTINGS_BODY_DEFAULT],

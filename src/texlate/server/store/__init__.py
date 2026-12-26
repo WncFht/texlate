@@ -13,6 +13,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from texlate.pipeline.config import row_json
@@ -42,7 +43,7 @@ from texlate.server.store._tasks import TaskRepo
 from texlate.server.store._usage import UsageRepo
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
     from pathlib import Path
 
 __all__ = [
@@ -84,41 +85,84 @@ class Store:
     # ------------------------------------------------------------ 连接生命周期
 
     def open(self) -> None:
-        """建立连接并幂等执行主 DDL；重复调用安全。"""
+        """建立连接并幂等执行主 DDL 与版本迁移；重复调用安全。"""
         if self._conn is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.path), timeout=5.0)
+        conn = sqlite3.connect(str(self.path), timeout=5.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(DDL)
-        if int(conn.execute("PRAGMA user_version").fetchone()[0]) < 2:  # noqa: PLR2004 -- schema 版本 2
-            task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
-            if "is_mock" not in task_cols:
-                conn.execute(
-                    "ALTER TABLE tasks ADD COLUMN is_mock INTEGER NOT NULL DEFAULT 0"
-                )
-                conn.execute(
-                    "UPDATE tasks SET is_mock = 1"
-                    " WHERE json_valid(options_json)"
-                    " AND json_extract(options_json, '$.mock_run') = 1"
-                )
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(task_usage)")}
-            for col, col_def in (
-                ("cached_tokens", "INTEGER NOT NULL DEFAULT 0"),
-                ("cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
-                ("reasoning_tokens", "INTEGER NOT NULL DEFAULT 0"),
-                ("truncated_calls", "INTEGER NOT NULL DEFAULT 0"),
-                ("by_stage_json", "TEXT NOT NULL DEFAULT '{}'"),
-            ):
-                if col not in cols:
-                    conn.execute(f"ALTER TABLE task_usage ADD COLUMN {col} {col_def}")
-            conn.execute("PRAGMA user_version = 2")
-            conn.commit()
         self._conn = conn
+        try:
+            ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if ver < 2:  # noqa: PLR2004 -- schema 版本 2
+                with self._tx():
+                    task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+                    if "is_mock" not in task_cols:
+                        conn.execute(
+                            "ALTER TABLE tasks"
+                            " ADD COLUMN is_mock INTEGER NOT NULL DEFAULT 0"
+                        )
+                        conn.execute(
+                            "UPDATE tasks SET is_mock = 1"
+                            " WHERE json_valid(options_json)"
+                            " AND json_extract(options_json, '$.mock_run') = 1"
+                        )
+                    cols = {r[1] for r in conn.execute("PRAGMA table_info(task_usage)")}
+                    for col, col_def in (
+                        ("cached_tokens", "INTEGER NOT NULL DEFAULT 0"),
+                        ("cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
+                        ("reasoning_tokens", "INTEGER NOT NULL DEFAULT 0"),
+                        ("truncated_calls", "INTEGER NOT NULL DEFAULT 0"),
+                        ("by_stage_json", "TEXT NOT NULL DEFAULT '{}'"),
+                    ):
+                        if col not in cols:
+                            conn.execute(
+                                f"ALTER TABLE task_usage ADD COLUMN {col} {col_def}"
+                            )
+                    conn.execute("PRAGMA user_version = 2")
+                ver = 2
+            if ver < 3:  # noqa: PLR2004 -- schema 版本 3（段缓存淘汰索引）
+                with self._tx():
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_cache_last_hit"
+                        " ON translation_cache(last_hit_at)"
+                    )
+                    conn.execute("PRAGMA user_version = 3")
+        except BaseException:
+            self._conn = None
+            conn.close()
+            raise
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        """可重入的写事务上下文（``BEGIN IMMEDIATE``）：嵌套调用复用外层事务。"""
+        conn = self.conn
+        if conn.in_transaction:
+            yield conn
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+
+    def wal_checkpoint(self, mode: str = "PASSIVE") -> tuple[int, int, int]:
+        """执行 SQLite WAL 检查点（默认 ``PASSIVE``，不阻塞并发读写）。"""
+        if mode not in ("PASSIVE", "FULL", "RESTART", "TRUNCATE"):
+            msg = f"invalid wal_checkpoint mode: {mode!r}"
+            raise ValueError(msg)
+        row = self.conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+        if row is None:
+            return (0, 0, 0)
+        return (int(row[0]), int(row[1]), int(row[2]))
 
     def close(self) -> None:
         """关闭连接并在关停前尽力冲刷挂起的缓存命中计数。"""
@@ -144,9 +188,7 @@ class Store:
         counters: dict[str, int],
     ) -> None:
         """在同一事务内提交 chunk 状态更新、段缓存写入与任务计数器。"""
-        conn = self.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._tx():
             for chunk_id, fields in updates:
                 self.chunks.update_chunk(task_id, chunk_id, fields)
             self.cache.cache_put_batch(cache_puts)
@@ -164,10 +206,6 @@ class Store:
                 task_id,
                 task_fields,
             )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
 
     def update_chunk_and_recount(  # noqa: PLR0913 -- 单块原子更新与重算计数器
         self,
@@ -176,30 +214,26 @@ class Store:
         fields: dict[str, Any],
         *,
         cached: int,
-        tokens: int,
         progress: int,
+        tokens: int | None = None,
     ) -> dict[str, int]:
         """在同一事务内更新单条 chunk、重算完成/失败数并写回 ``tasks`` 计数器。"""
-        conn = self.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._tx():
             self.chunks.update_chunk(task_id, chunk_id, fields)
             counts = self.chunks.chunk_counts(task_id)
+            task_fields: dict[str, Any] = {
+                "total_chunks": counts["total"],
+                "done_chunks": counts["done"],
+                "cached_chunks": cached,
+                "failed_chunks": counts["failed"],
+                "progress": progress,
+            }
+            if tokens is not None:
+                task_fields["tokens"] = tokens
             self.tasks._set_fields(  # noqa: SLF001 -- 同包事务内合批更新
                 task_id,
-                {
-                    "total_chunks": counts["total"],
-                    "done_chunks": counts["done"],
-                    "cached_chunks": cached,
-                    "failed_chunks": counts["failed"],
-                    "tokens": tokens,
-                    "progress": progress,
-                },
+                task_fields,
             )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
         return counts
 
     @staticmethod
@@ -240,43 +274,33 @@ class Store:
         prepared = self._prepare_revision_files(files, data_dir)
 
         now = time.time()
-        conn = self.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._tx() as conn:
             exists = conn.execute(
                 "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
             ).fetchone()
-            found = exists is not None
-            if not found:
-                conn.rollback()
-            else:
-                for stale_kind in remove_kinds:
-                    if stale_kind not in files:
-                        conn.execute(
-                            "DELETE FROM files WHERE task_id = ? AND kind = ?",
-                            (task_id, stale_kind),
-                        )
-                for kind, path, size, sha in prepared:
+            if exists is None:
+                msg = f"task not found: {task_id}"
+                raise StoreError(msg)
+            for stale_kind in remove_kinds:
+                if stale_kind not in files:
                     conn.execute(
-                        "INSERT INTO files (task_id, kind, path, bytes, sha256, rev, created_at)"
-                        " VALUES (?,?,?,?,?,?,?)"
-                        " ON CONFLICT(task_id, kind) DO UPDATE SET"
-                        " path=excluded.path, bytes=excluded.bytes,"
-                        " sha256=excluded.sha256, rev=excluded.rev, created_at=excluded.created_at",
-                        (task_id, kind, path, size, sha, int(rev), now),
+                        "DELETE FROM files WHERE task_id = ? AND kind = ?",
+                        (task_id, stale_kind),
                     )
+            for kind, path, size, sha in prepared:
                 conn.execute(
-                    "UPDATE tasks SET published_rev = ?, published_engine = ?, updated_at = ?"
-                    " WHERE id = ?",
-                    (int(rev), engine, now, task_id),
+                    "INSERT INTO files (task_id, kind, path, bytes, sha256, rev, created_at)"
+                    " VALUES (?,?,?,?,?,?,?)"
+                    " ON CONFLICT(task_id, kind) DO UPDATE SET"
+                    " path=excluded.path, bytes=excluded.bytes,"
+                    " sha256=excluded.sha256, rev=excluded.rev, created_at=excluded.created_at",
+                    (task_id, kind, path, size, sha, int(rev), now),
                 )
-                conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        if not found:
-            msg = f"task not found: {task_id}"
-            raise StoreError(msg)
+            conn.execute(
+                "UPDATE tasks SET published_rev = ?, published_engine = ?, updated_at = ?"
+                " WHERE id = ?",
+                (int(rev), engine, now, task_id),
+            )
 
         return {
             kind: {
@@ -339,10 +363,10 @@ class Store:
         ):
             if row.get(opt_key):
                 snap[snap_key] = row[opt_key]
-        if row["status"] == "queued":
-            ids = [str(r["id"]) for r in self.tasks.queued_rows()]
-            if task_id in ids:
-                snap["queue_position"] = ids.index(task_id) + 1
+        if row["status"] == "queued" and row.get("auth_source") != "header":
+            pos = self.tasks.queue_position(task_id, float(row["created_at"]))
+            if pos > 0:
+                snap["queue_position"] = pos
         self._snapshot_user_fields(row, snap)
         return snap
 

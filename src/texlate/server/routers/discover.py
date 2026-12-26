@@ -77,11 +77,11 @@ def _client() -> httpx.AsyncClient:
     return _clients.get()
 
 
-async def _aclose_clients() -> None:
-    """尽力关全部 loop 桶 client——app lifespan 收尾用（``bus.close_all()`` 旁）。
+async def aclose_clients() -> None:
+    """尽力关闭全部事件循环桶内的上游 HTTP 客户端，供应用 lifespan 收尾调用。
 
-    异环/死环绑定的 client aclose 抛 ``RuntimeError`` 在预期内（死环条目
-    本就关不掉，FD 归 GC）——逐条尽力而为在 ``aclose_all`` 内。
+    异环或已关闭事件循环绑定的 client 在关闭时可能抛出 ``RuntimeError``，
+    已由 ``aclose_all`` 逐条隔离处理。
     """
     await _clients.aclose_all()
 

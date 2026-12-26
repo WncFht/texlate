@@ -22,6 +22,7 @@ from texlate.server.store import TERMINAL_STATUSES, slim_task_dir
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import IO
 
     from texlate.server.routers.deps import AppDeps
     from texlate.server.store import Store
@@ -29,8 +30,11 @@ if TYPE_CHECKING:
 # 任务目录里的本地状态件：不是可服务产物（不进 files 表），但 sweep
 # 必须留——reading.json 是用户阅读位置（删了每拍静默丢进度），
 # seqpos.json 是 seq 对位缓存（删了 reader 首开重付 ~11s+ pypdf
-# 重解析，撞上前端 15s 超时即 "signal timed out"）。
-_TASK_LOCAL_KEEP = frozenset({"reading.json", "seqpos.json"})
+# 重解析，撞上前端 15s 超时即 "signal timed out"），
+# export-state/prefix.json 供单块重译复用冻结前缀（KV 缓存命中）。
+_TASK_LOCAL_KEEP = frozenset(
+    {"reading.json", "seqpos.json", "export-state/prefix.json"}
+)
 
 
 async def slim_terminal_tasks(
@@ -101,18 +105,53 @@ def norm_doi(raw: object) -> str | None:
     return d.lower() if _DOI_RX.match(d) else None
 
 
-def task_file_path(deps: AppDeps, task_id: str, kind: str) -> Path | None:
+def confine_task_path(
+    task_root: Path, rel: str, *, must_exist: bool = True
+) -> Path | None:
+    """将相对路径 ``rel`` 严格约束在 ``task_root`` 目录内；越界或缺失时返回 ``None``。"""
+    if not rel:
+        return None
+    root_r = task_root.resolve()
+    cand = (root_r / rel).resolve()
+    if not cand.is_relative_to(root_r):
+        return None
+    if must_exist and not cand.is_file():
+        return None
+    return cand
+
+
+def task_file_path(
+    deps: AppDeps, task_id: str, kind: str, *, must_exist: bool = True
+) -> Path | None:
     """解析 ``files`` 表中登记的 ``(task_id, kind)`` 路径，并限制在任务目录内。"""
     rec = deps.store.files.file_record(task_id, kind)
     if rec is None:
         return None
-    task_root = deps.task_dir(task_id).resolve()
-    cand = (task_root / str(rec["path"])).resolve()
-    if cand.is_relative_to(task_root) and cand.is_file():
-        return cand
-    return None
+    return confine_task_path(
+        deps.task_dir(task_id), str(rec.get("path") or ""), must_exist=must_exist
+    )
 
 
 def src_tar_path(deps: AppDeps, task_id: str) -> Path | None:
     """``src_tar`` 登记 blob 落盘定位：files 表登记 + resolve/is_relative_to 防逃逸。"""
-    return task_file_path(deps, task_id, "src_tar")
+    return task_file_path(deps, task_id, "src_tar", must_exist=True)
+
+
+def read_stream_bounded(
+    stream: IO[bytes], cap: int, *, chunk_size: int = 65536
+) -> bytes | None:
+    """按块有界读取二进制流，累计超出 ``cap`` 字节立即中止并返回 ``None``。"""
+    if cap < 0:
+        return None
+    chunks: list[bytes] = []
+    seen = 0
+    while True:
+        to_read = min(chunk_size, max(1, cap - seen + 1))
+        chunk = stream.read(to_read)
+        if not chunk:
+            break
+        seen += len(chunk)
+        if seen > cap:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)

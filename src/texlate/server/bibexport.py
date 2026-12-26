@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from texlate.arxiv.fetch import ARXIV_ID_FIND_RX, normalize_arxiv_id
-from texlate.server._common import norm_doi
+from texlate.server._common import norm_doi, read_stream_bounded
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -46,6 +46,9 @@ CROSSREF_MIN_OVERLAP = 0.5
 _CROSSREF_API = "https://api.crossref.org/works"
 _BIBTEX_ACCEPT = {"Accept": "application/x-bibtex"}
 _SRC_SUFFIXES = (".bib", ".bbl", ".tex")
+#: 归档内单成员及整包文本读取上限，防止 zip/tar 炸弹耗尽内存
+_ARCHIVE_MEMBER_CAP = 16 << 20
+_ARCHIVE_TOTAL_CAP = 64 << 20
 
 _BIB_ENTRY_RX = re.compile(r"@([A-Za-z]+)\s*[({]")
 _BIBITEM_RX = re.compile(
@@ -115,40 +118,68 @@ def entry_uses_strings(raw: str, string_names: set[str]) -> set[str]:
     return hits
 
 
+def _iter_tar_texts(tf: tarfile.TarFile, budget: int) -> Iterator[tuple[str, str]]:
+    """有界流式遍历 tar 归档中的 ``.bib``/``.bbl``/``.tex`` 成员文本。"""
+    remaining = budget
+    for m in tf.getmembers():
+        if remaining <= 0:
+            break
+        if not m.isfile() or not m.name.lower().endswith(_SRC_SUFFIXES):
+            continue
+        f = tf.extractfile(m)
+        if f is None:
+            continue
+        try:
+            with f:
+                raw = read_stream_bounded(f, min(_ARCHIVE_MEMBER_CAP, remaining))
+            if raw is None:
+                log.debug("bibexport: tar member cap exceeded %s", m.name)
+                continue
+            remaining -= len(raw)
+            yield m.name, raw.decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001 -- 坏成员跳过
+            log.debug("bibexport: member decode skip %s: %s", m.name, e)
+
+
+def _iter_zip_texts(zf: zipfile.ZipFile, budget: int) -> Iterator[tuple[str, str]]:
+    """有界流式遍历 zip 归档中的 ``.bib``/``.bbl``/``.tex`` 成员文本。"""
+    remaining = budget
+    for n in zf.namelist():
+        if remaining <= 0:
+            break
+        if not n.lower().endswith(_SRC_SUFFIXES):
+            continue
+        try:
+            with zf.open(n) as fh:
+                raw = read_stream_bounded(fh, min(_ARCHIVE_MEMBER_CAP, remaining))
+            if raw is None:
+                log.debug("bibexport: zip member cap exceeded %s", n)
+                continue
+            remaining -= len(raw)
+            yield n, raw.decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001 -- 坏成员跳过
+            log.debug("bibexport: zip member skip %s: %s", n, e)
+
+
 def _iter_member_texts(blob: bytes, hint: str) -> Iterator[tuple[str, str]]:
     """Src blob → ``(member 名，utf-8 文本)``：tar 各族 → zip → 裸文本回退。
 
-    ``hint`` = blob 原文件名（裸 ``.tex``/``.bib`` 上传时决定回退臂的
-    解析口径）；成员 decode 失败逐件跳过，整包不炸。
+    对 tar/zip 成员统一采用 64KB 有界流式读取（单文件上限 ``_ARCHIVE_MEMBER_CAP``、
+    总计上限 ``_ARCHIVE_TOTAL_CAP``），超限或损坏成员逐件跳过，整包不炸且防 OOM。
     """
     try:
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tf:
-            for m in tf.getmembers():
-                if not m.isfile() or not m.name.lower().endswith(_SRC_SUFFIXES):
-                    continue
-                f = tf.extractfile(m)
-                if f is None:
-                    continue
-                try:
-                    yield m.name, f.read().decode("utf-8", "replace")
-                except Exception as e:  # noqa: BLE001 -- 坏成员跳过
-                    log.debug("bibexport: member decode skip %s: %s", m.name, e)
+            yield from _iter_tar_texts(tf, _ARCHIVE_TOTAL_CAP)
             return
     except tarfile.TarError:
         pass
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            for n in zf.namelist():
-                if not n.lower().endswith(_SRC_SUFFIXES):
-                    continue
-                try:
-                    yield n, zf.read(n).decode("utf-8", "replace")
-                except Exception as e:  # noqa: BLE001 -- 坏成员跳过
-                    log.debug("bibexport: zip member skip %s: %s", n, e)
+            yield from _iter_zip_texts(zf, _ARCHIVE_TOTAL_CAP)
             return
     except zipfile.BadZipFile:
         pass
-    yield hint, blob.decode("utf-8", "replace")
+    yield hint, blob[:_ARCHIVE_MEMBER_CAP].decode("utf-8", "replace")
 
 
 def _bibitem_texts(src: str) -> Iterator[tuple[str, str]]:

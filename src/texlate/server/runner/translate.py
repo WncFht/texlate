@@ -10,14 +10,14 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from texlate.core.config import ENV_ENV_JUDGE, env_flag, opt_switch
 from texlate.pipeline.config import (
     PIPE_TO_DB,
-    chunk_db_id,
+    PROMPT_PREFIX_FILE,
     chunk_error_code,
     row_json,
+    save_prompt_prefix,
     tgt_lang_name,
 )
-from texlate.pipeline.logfix import judge_unknown_envs
 from texlate.pipeline.share import reconcile_share_chunks
-from texlate.pipeline.tex import ph_frag_map_for_scans
+from texlate.pipeline.tex_base import build_chunk_inputs, collect_blocked_env_cids
 from texlate.server.runner.state import (
     PROGRESS,
     DBStateBridge,
@@ -31,13 +31,11 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translators import (
     aclose_translator,
     drain_usage_meter,
-    make_auto_glossary_fn,
     new_usage_meter,
     resolve_translator,
     translator_clients,
 )
 from texlate.xlat.pipeline import (
-    ChunkIn,
     ChunkResult,
     MockTranslator,
     PipelineConfig,
@@ -108,7 +106,7 @@ def sync_logfix_chunks(  # noqa: PLR0913, PLR0917 -- 显式同步参数
     runner.store.flush_chunk_batch(task_id, updates, [], counters)
 
 
-async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定与持久化
+async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持久化
     runner: TaskRunner,
     task_id: str,
     row: Mapping[str, Any],
@@ -120,25 +118,9 @@ async def apply_env_judge(  # noqa: C901, PLR0913, PLR0917 -- 未知环境判定
     ej_on = opt_switch(
         opts, "env_judge", lambda: env_flag(ENV_ENV_JUDGE, default=False)
     )
-    if not ej_on or isinstance(translator, MockTranslator) or not scans:
+    if not ej_on:
         return set()
-    samples: dict[str, str] = {}
-    for sres in scans.values():
-        for c in sres.chunks:
-            if c.env and c.env not in samples:
-                samples[c.env] = c.content
-    if not samples:
-        return set()
-    verdicts = await judge_unknown_envs(samples, translator)
-    blocked_envs = {e for e, ok in verdicts.items() if not ok}
-    if not blocked_envs:
-        return set()
-    blocked_cids = {
-        chunk_db_id(rel, c.span.start, c.span.end)
-        for rel, sres in scans.items()
-        for c in sres.chunks
-        if c.env in blocked_envs
-    }
+    blocked_cids = await collect_blocked_env_cids(scans, translator)
     if not blocked_cids:
         return set()
     db_rows = runner.store.all_chunks(task_id)
@@ -240,21 +222,12 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     if blocked_cids:
         rows = runner.store.all_chunks(task_id)
 
-    frag_of = (
-        dict(extra_ph_frags)
-        if extra_ph_frags is not None
-        else (ph_frag_map_for_scans(scans) if scans else {})
+    inputs = build_chunk_inputs(
+        rows,
+        scans,
+        blocked_cids=blocked_cids,
+        extra_ph_frags=extra_ph_frags,
     )
-    inputs = [
-        ChunkIn(
-            chunk_id=str(r["chunk_id"]),
-            content=str(r["src_text"]),
-            kind=str(r["kind"]),
-            ph_fragments=frag_of.get(str(r["chunk_id"])),
-        )
-        for r in rows
-        if str(r["chunk_id"]) not in blocked_cids
-    ]
     seq_map = {str(r["chunk_id"]): int(r["seq"]) for r in rows}
     status_map = {str(r["chunk_id"]): str(r["status"]) for r in rows}
     state = DBStateBridge(
@@ -299,15 +272,12 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         1,
         min(16, int(opts.get("concurrency") or cfg_json.get("concurrency") or 10)),
     )
-    memo: dict[str, Any] = {}
     pipe = XlatPipeline(
         translator,
         config=PipelineConfig(
             concurrency=concurrency,
             tgt_lang=tgt_lang_name(str(row["target_lang"])),
-            auto_glossary_fn=make_auto_glossary_fn(
-                opts, clients, str(row["model"]), memo, reasoning_effort=effort
-            ),
+            auto_glossary_fn=getattr(translator, "auto_glossary_fn", None),
         ),
         glossary=glossary,
         state=cast("Any", state),
@@ -376,6 +346,11 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         if doc_gloss:
             with contextlib.suppress(Exception):
                 state.save_maps(term_dict=doc_gloss)
+        if frozen_prefix is not None:
+            with contextlib.suppress(OSError):
+                save_prompt_prefix(
+                    task_root / "export-state" / PROMPT_PREFIX_FILE, frozen_prefix
+                )
     finally:
         if run_task is not None and not run_task.done():
             run_task.cancel()

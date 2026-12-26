@@ -28,7 +28,11 @@ from typing import Any, Self
 
 from texlate.core.encoding import decode_tex
 from texlate.core.nets import PH_RX
+from texlate.server._common import read_stream_bounded
 from texlate.xlat.batch import sentence_ends
+
+#: 单归档成员流式读取上限（16 MiB），防止恶意 tar/zip 成员耗尽内存
+_MEMBER_MAX_BYTES = 16 << 20
 
 #: 请求面硬帽（实现文档 §后端改动 + §风险 9）
 SEQS_MAX = 300
@@ -149,7 +153,8 @@ class _BlobSrc:
         else:
             return
         try:
-            self._raw = self._path.read_bytes()
+            with self._path.open("rb") as fh:
+                self._raw = read_stream_bounded(fh, _MEMBER_MAX_BYTES)
         except OSError:
             self._raw = None
 
@@ -189,12 +194,13 @@ class _BlobSrc:
         if f is None:
             return None
         try:
-            return f.read()
-        except OSError:
+            with f:
+                return read_stream_bounded(f, _MEMBER_MAX_BYTES)
+        except (OSError, tarfile.TarError):
             return None
 
     def _member_zip(self, want: str) -> bytes | None:
-        """从 zip 归档读取成员（名称归一化规则与 tar 路径一致）。"""
+        """从 zip 归档有界流式读取成员（名称归一化规则与 tar 路径一致）。"""
         zf = self._zf
         if zf is None:
             return None
@@ -207,8 +213,15 @@ class _BlobSrc:
         if name is None:
             return None
         try:
-            return zf.read(name)
-        except (KeyError, OSError, zipfile.BadZipFile):
+            with zf.open(name) as fh:
+                return read_stream_bounded(fh, _MEMBER_MAX_BYTES)
+        except (
+            KeyError,
+            OSError,
+            RuntimeError,
+            NotImplementedError,
+            zipfile.BadZipFile,
+        ):
             return None
 
 

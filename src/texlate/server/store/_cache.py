@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import sqlite3
 import time
 from typing import TYPE_CHECKING
@@ -83,13 +82,8 @@ class CacheRepo(_Repo):
         return row is not None
 
     def cache_delete(self, key: str) -> bool:
-        """毒条目摘除（``del cache[key]`` 语义面）→ 是否删到行。
-
-        自立事务 commit——摘除是冷路径（一次一条），无批事务可骑；
-        毒条目不摘除会逃逸成 worker crash-skip 而非自愈重翻。
-        """
+        """毒条目摘除（``del cache[key]`` 语义面）→ 是否删到行。"""
         cur = self.conn.execute("DELETE FROM translation_cache WHERE key = ?", (key,))
-        self.conn.commit()
         return cur.rowcount > 0
 
     def cache_put_batch(self, cache_puts: list[tuple[str, str, str, str]]) -> None:
@@ -117,18 +111,41 @@ class CacheRepo(_Repo):
         """在独立事务中提交一批段缓存写入（供 resid_sweep/logfix/retranslate 阶段落盘）。"""
         if not cache_puts:
             return
-        conn = self.conn
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._tx():
             self.cache_put_batch(cache_puts)
             self._flush_cache_hits()
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+
+    def prune(self, *, max_age_days: int = 90, max_rows: int = 100_000) -> int:
+        """按过期天数与总行数上限淘汰 ``translation_cache`` 旧条目，返回删除行数。"""
+        removed = 0
+        with self._tx() as conn:
+            if max_age_days > 0:
+                cutoff = time.time() - max_age_days * 86400
+                cur = conn.execute(
+                    "DELETE FROM translation_cache WHERE last_hit_at < ?",
+                    (cutoff,),
+                )
+                removed += cur.rowcount
+            if max_rows > 0:
+                total = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS c FROM translation_cache"
+                    ).fetchone()["c"]
+                )
+                excess = total - max_rows
+                if excess > 0:
+                    cur = conn.execute(
+                        "DELETE FROM translation_cache WHERE key IN ("
+                        "  SELECT key FROM translation_cache"
+                        "  ORDER BY last_hit_at ASC LIMIT ?"
+                        ")",
+                        (excess,),
+                    )
+                    removed += cur.rowcount
+        return removed
 
     def _flush_cache_hits(self) -> None:
-        """挂起命中记账 executemany——不 commit，骑调用方事务。"""
+        """挂起命中记账 executemany——不另启外层事务，骑调用方事务。"""
         if not self._hits:
             return
         now = time.time()
@@ -140,10 +157,11 @@ class CacheRepo(_Repo):
         self._hits.clear()
 
     def _drain_cache_hits(self) -> None:
-        """自立事务落记账 + commit；失败回滚——命中计数丢得起不炸热环。"""
+        """在独立事务内刷盘命中记账；失败静默回滚——命中计数丢得起不炸热环。"""
+        if not self._hits:
+            return
         try:
-            self._flush_cache_hits()
-            self.conn.commit()
+            with self._tx():
+                self._flush_cache_hits()
         except sqlite3.Error:
-            with contextlib.suppress(sqlite3.Error):
-                self.conn.rollback()
+            pass
