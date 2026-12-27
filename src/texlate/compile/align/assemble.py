@@ -2,7 +2,7 @@
 
 ``_compute_alignment`` 在单次 ``_char_stream``（PyMuPDF ``rawdict``）遍历中
 同时产出 ``seqpos`` 与 ``sentmap``；``align_for_build`` 是唯一缓存入口，按
-``SEQPOS_CACHE_VERSION = 4`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
+``SEQPOS_CACHE_VERSION = 5`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
-SEQPOS_CACHE_VERSION: Final = 4
+SEQPOS_CACHE_VERSION: Final = 5
 
 
 @dataclass(slots=True)
@@ -579,13 +579,30 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
 
     sentmap: dict[str, Any] | None = None
     if with_sentmap and (en_geom is not None or zh_geom is not None):
+        # 仅纳入有真实连续 stream_span 的可信标记，避免空文本回退坐标在表格头聚簇重叠
         en_all_spans = {
-            **{s: _trusted_span(occ, en_bounds) for s, occ in en_trusted.items()},
+            **{
+                s: _trusted_span(occ, en_bounds)
+                for s, occ in en_trusted.items()
+                if isinstance(occ.get("stream_span"), tuple)
+            },
             **en_matched,
         }
         zh_all_spans = {
-            **{s: _trusted_span(occ, zh_bounds) for s, occ in trusted.items()},
+            **{
+                s: _trusted_span(occ, zh_bounds)
+                for s, occ in trusted.items()
+                if isinstance(occ.get("stream_span"), tuple)
+            },
             **zh_matched,
+        }
+        en_trusted_seqs = {
+            s
+            for s, occ in en_trusted.items()
+            if isinstance(occ.get("stream_span"), tuple)
+        }
+        zh_trusted_seqs = {
+            s for s, occ in trusted.items() if isinstance(occ.get("stream_span"), tuple)
         }
         sentmap = build_sentmap(
             chunks,
@@ -595,6 +612,8 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
             zh_stream,
             zh_geom,
             zh_all_spans,
+            en_trusted_seqs=en_trusted_seqs,
+            zh_trusted_seqs=zh_trusted_seqs,
         )
     return out, sentmap
 
@@ -681,7 +700,7 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
     source_root: Path | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
 ) -> BuildAlignResult | None:
-    """单次 PyMuPDF 遍历懒算并缓存 ``seqpos.json`` (v=4) 与同目录 ``sentmap.json``。
+    """单次 PyMuPDF 遍历懒算并缓存 ``seqpos.json`` (v=5) 与同目录 ``sentmap.json``。
 
     ``known_shas`` 可传入 SQLite 已登记的 ``(en_sha, zh_sha, dual_sha)`` 跳过重复磁盘哈希；
     当 ``seqpos.json`` 指纹命中但引用的 ``sentmap.json`` 缺失时自动重算补齐。

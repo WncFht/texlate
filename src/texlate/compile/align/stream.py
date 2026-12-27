@@ -48,6 +48,11 @@ _GUTTER_MIN_W = 10
 _GUTTER_MIN_SIDE = 4
 #: BDC 操作数个数（tag + properties）
 _BDC_ARGC = 2
+#: Form XObject 排除面积分位区间（跳过微小装饰图标与整页包裹容器）
+_FORM_MIN_AREA = 0.005
+_FORM_MAX_AREA = 0.85
+_MAT_LEN = 6
+_DEFAULT_MAT = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 #: TLXC BDC 标记名（PDF NameObject 字符串化形态）
 _SEQ_MARK_NAME = f"/{SEQ_MARK_TAG}"
 #: TLXC BDC 原始字节标记（页面 /Contents 与 Form XObject 流预检用）
@@ -660,7 +665,177 @@ def _filter_chrome_lines(
     return kept
 
 
-def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取与 chrome 过滤同流
+def _mul_mat(
+    m1: tuple[float, float, float, float, float, float],
+    m2: tuple[float, float, float, float, float, float],
+) -> tuple[float, float, float, float, float, float]:
+    """PDF 行向量仿射矩阵乘法 ``[x, y, 1] * m1 * m2``。"""
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (
+        a1 * a2 + b1 * c2,
+        a1 * b2 + b1 * d2,
+        c1 * a2 + d1 * c2,
+        c1 * b2 + d1 * d2,
+        e1 * a2 + f1 * c2 + e2,
+        e1 * b2 + f1 * d2 + f2,
+    )
+
+
+def _to_mat(raw: object) -> tuple[float, float, float, float, float, float]:
+    """将 PDF ``/Matrix`` 或 ``cm`` 操作数安全转换为 6 元浮点元组。"""
+    if isinstance(raw, (list, tuple)) and len(raw) >= _MAT_LEN:
+        try:
+            return (
+                float(raw[0]),
+                float(raw[1]),
+                float(raw[2]),
+                float(raw[3]),
+                float(raw[4]),
+                float(raw[5]),
+            )
+        except (TypeError, ValueError):
+            return _DEFAULT_MAT
+    return _DEFAULT_MAT
+
+
+def _transform_form_bbox(
+    bbox: object,
+    mat: tuple[float, float, float, float, float, float],
+    ctm: tuple[float, float, float, float, float, float],
+    crop: tuple[float, float, float, float],
+) -> tuple[float, float, float, float] | None:
+    """将 Form XObject 的 ``/BBox`` 经 ``/Matrix @ CTM`` 投影为顶向下 ``[0..1]`` 页坐标。"""
+    if not isinstance(bbox, (list, tuple)) or len(bbox) < _BBOX_LEN:
+        return None
+    try:
+        bx0, by0, bx1, by1 = (
+            float(bbox[0]),
+            float(bbox[1]),
+            float(bbox[2]),
+            float(bbox[3]),
+        )
+    except (TypeError, ValueError):
+        return None
+    m = _mul_mat(mat, ctm)
+    a, b, c, d, e, f = m
+    xs = [a * x + c * y + e for x in (bx0, bx1) for y in (by0, by1)]
+    ys = [b * x + d * y + f for x in (bx0, bx1) for y in (by0, by1)]
+    cx0, cy0, cx1, cy1 = crop
+    cw = max(1.0, cx1 - cx0)
+    ch = max(1.0, cy1 - cy0)
+    nx0 = max(0.0, min(1.0, (min(xs) - cx0) / cw))
+    nx1 = max(0.0, min(1.0, (max(xs) - cx0) / cw))
+    ny0 = max(0.0, min(1.0, 1.0 - (max(ys) - cy0) / ch))
+    ny1 = max(0.0, min(1.0, 1.0 - (min(ys) - cy0) / ch))
+    if nx1 <= nx0 or ny1 <= ny0:
+        return None
+    return (nx0, ny0, nx1, ny1)
+
+
+def _xobj_contains_tlxc(xobj: object) -> bool:
+    """保守判断 Form XObject 及其子 XObject 是否包含 ``/TLXC`` 标记。"""
+    try:
+        return _stream_bytes_has_tlxc(xobj) or _pypdf_xobjs_have_tlxc(xobj, set())
+    except Exception:  # noqa: BLE001 -- 结构异常保守视为含标记，绝不误排除正文
+        return True
+
+
+def _scan_page_form_excl(  # noqa: C901, PLR0912 -- 单页内容流状态机与安全过滤内聚
+    page: Any,  # noqa: ANN401 -- pypdf PageObject 懒载避免模块顶层依赖
+    reader: Any,  # noqa: ANN401
+) -> list[tuple[float, float, float, float]]:
+    """解析单页内容流，返回非 ``/TLXC`` 语境下调用的绘图 Form XObject 归一包围盒。"""
+    from pypdf.generic import ContentStream  # noqa: PLC0415
+
+    if int(page.get("/Rotate", 0) or 0) % 360 != 0:
+        return []
+    resources = _deref(page.get("/Resources"))
+    xobjs = _deref(resources.get("/XObject")) if hasattr(resources, "get") else None
+    if not hasattr(xobjs, "get"):
+        return []
+    contents = page.get_contents()
+    if contents is None:
+        return []
+    box = page.cropbox if page.cropbox is not None else page.mediabox
+    crop = (float(box.left), float(box.bottom), float(box.right), float(box.top))
+    ctm = _DEFAULT_MAT
+    ctm_stack: list[tuple[float, float, float, float, float, float]] = []
+    tlxc_stack: list[bool] = []
+    tlxc_cache: dict[str, bool] = {}
+    excl: list[tuple[float, float, float, float]] = []
+    for operands, op in ContentStream(contents, reader).operations:
+        if op == b"q":
+            ctm_stack.append(ctm)
+        elif op == b"Q":
+            ctm = ctm_stack.pop() if ctm_stack else _DEFAULT_MAT
+        elif op == b"cm" and len(operands) >= _MAT_LEN:
+            ctm = _mul_mat(_to_mat(operands), ctm)
+        elif op == b"BDC":
+            tlxc_stack.append(_bdc_seq(list(operands)) >= 0)
+        elif op == b"BMC":
+            tlxc_stack.append(False)
+        elif op == b"EMC":
+            if tlxc_stack:
+                tlxc_stack.pop()
+        elif op == b"Do" and operands and not any(tlxc_stack):
+            nm = str(operands[0])
+            xobj = _deref(xobjs.get(nm))
+            if (
+                xobj is None
+                or not hasattr(xobj, "get")
+                or str(_deref(xobj.get("/Subtype"))) != "/Form"
+            ):
+                continue
+            has_tlxc = tlxc_cache.get(nm)
+            if has_tlxc is None:
+                has_tlxc = _xobj_contains_tlxc(xobj)
+                tlxc_cache[nm] = has_tlxc
+            if has_tlxc:
+                continue
+            norm_bb = _transform_form_bbox(
+                _deref(xobj.get("/BBox")),
+                _to_mat(_deref(xobj.get("/Matrix"))),
+                ctm,
+                crop,
+            )
+            if norm_bb is None:
+                continue
+            area = (norm_bb[2] - norm_bb[0]) * (norm_bb[3] - norm_bb[1])
+            if _FORM_MIN_AREA <= area < _FORM_MAX_AREA:
+                excl.append(norm_bb)
+    return excl
+
+
+def _collect_form_excl_bboxes(
+    path: Path,
+    candidate_pages: set[int],
+) -> dict[int, list[tuple[float, float, float, float]]]:
+    """收集非 ``/TLXC`` 语境下调用的绘图/图表 Form XObject 页空间包围盒。
+
+    仅扫描 ``candidate_pages``（已由 pymupdf 预检含顶层无 ``/TLXC`` Form XObject），
+    跳过整页包裹容器（面积 ``>= 0.85``）、微小图标（``< 0.005``）、含 ``/TLXC`` 的
+    Form XObject 以及旋转页。异常时保守返回空结果，绝不误删正文。
+    """
+    if not candidate_pages:
+        return {}
+    from pypdf import PdfReader  # noqa: PLC0415 -- 与 _marks_layer 同例懒载
+
+    out: dict[int, list[tuple[float, float, float, float]]] = {}
+    try:
+        reader = PdfReader(str(path))
+        for pi in sorted(candidate_pages):
+            if pi < len(reader.pages):
+                excl = _scan_page_form_excl(reader.pages[pi], reader)
+                if excl:
+                    out[pi] = excl
+    except Exception as exc:  # noqa: BLE001 -- 异常保守放弃排除，绝不漏正文
+        log.debug("seqpos: %s form xobject bbox scan failed: %s", path.name, exc)
+        return {}
+    return out
+
+
+def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取与 chrome/Form 过滤同流
     path: Path, *, scan_tlxc: bool = False
 ) -> tuple[
     str,
@@ -672,133 +847,167 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
     """Pymupdf ``rawdict`` 单遍抽取 → (流, 行界, 各页 (w,h), TLXC 页集|None, 几何索引)。
 
     ``scan_tlxc=True`` 时顺带在同一次已打开的 ``fitz.Document`` 上做页级 +
-    Form XObject ``b"/TLXC"`` 预检，全程持 ``_MUPDF_LOCK`` 串行执行。
+    Form XObject ``b"/TLXC"`` 预检，全程持 ``_MUPDF_LOCK`` 串行执行；
+    同时在 ``rawdict`` 聚类前剔除落入非 ``/TLXC`` Form XObject 绘图区的 span。
     """
     import pymupdf  # noqa: PLC0415 -- 与 pypdf 同例懒载
 
     dims: list[tuple[float, float]] = []
     marked_pages: set[int] | None = set() if scan_tlxc else None
     xobj_cache: dict[int, bool] = {}
+    xobj_pages: set[int] = set()
     raw_lines: list[
         tuple[int, float, float, float, float, str, str, list[RawChar]]
     ] = []
+    page_raws: list[dict[str, Any] | None] = []
     with _MUPDF_LOCK, pymupdf.open(str(path)) as doc:
+        # 轻量预扫：单次持有 _MUPDF_LOCK 抽取 rawdict、/TLXC 页预检与 Form XObject 候选页
         for pi in range(doc.page_count):
             page = doc[pi]
             width = float(page.rect.width) or 1.0
             height = float(page.rect.height) or 1.0
-            inv_w = 1.0 / width
-            inv_h = 1.0 / height
             dims.append((width, height))
             if marked_pages is not None and _fitz_page_has_tlxc(doc, page, xobj_cache):
                 marked_pages.add(pi)
-            runs: list[
-                tuple[float, float, float, str, float | None, list[RawChar]]
-            ] = []
             try:
-                dd = page.get_text("rawdict")
+                for entry in page.get_xobjects():
+                    if int(entry[2]) != 0:
+                        continue
+                    xref = int(entry[0])
+                    if xref <= 0:
+                        continue
+                    cached = xobj_cache.get(xref)
+                    if cached is None:
+                        xstream = doc.xref_stream(xref)
+                        if isinstance(xstream, (bytes, bytearray)):
+                            cached = _SEQ_MARK_BYTES in xstream
+                            xobj_cache[xref] = cached
+                        else:
+                            cached = True
+                    if not cached:
+                        xobj_pages.add(pi)
+                        break
+            except Exception as exc:  # noqa: BLE001 -- 单页异常跳过 Form 排除，保守保正文
+                log.debug(
+                    "seqpos: %s p%d xobject scan failed: %s", path.name, pi + 1, exc
+                )
+            try:
+                page_raws.append(page.get_text("rawdict"))
             except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
                 log.debug(
                     "seqpos: %s p%d pymupdf rawdict failed: %s", path.name, pi + 1, exc
                 )
+                page_raws.append(None)
+
+    # 在 _MUPDF_LOCK 外解析 pypdf ContentStream，避免阻塞并发 PyMuPDF 调用
+    excl_by_page = _collect_form_excl_bboxes(path, xobj_pages)
+
+    for pi, dd in enumerate(page_raws):
+        if dd is None:
+            continue
+        width, height = dims[pi]
+        inv_w = 1.0 / width
+        inv_h = 1.0 / height
+        excl_bboxes = excl_by_page.get(pi)
+        runs: list[tuple[float, float, float, str, float | None, list[RawChar]]] = []
+        for blk in dd["blocks"]:
+            if blk.get("type") != 0:
                 continue
-            for blk in dd["blocks"]:
-                if blk.get("type") != 0:
-                    continue
-                for ln in blk["lines"]:
-                    for sp in ln["spans"]:
-                        bb = sp.get("bbox")
-                        has_sp_bb = (
-                            isinstance(bb, (list, tuple)) and len(bb) >= _BBOX_LEN
-                        )
-                        sp_raw = sp.get("chars")
-                        if sp_raw:
-                            t_parts: list[str] = []
-                            sp_chars: list[RawChar] = []
-                            for ch in sp_raw:
-                                if not isinstance(ch, dict):
-                                    continue
-                                c_val = ch.get("c")
-                                if not isinstance(c_val, str) or not c_val:
-                                    continue
-                                t_parts.append(c_val)
-                                if c_val.isspace():
-                                    continue
-                                cb = ch.get("bbox")
-                                if (
-                                    not isinstance(cb, (list, tuple))
-                                    or len(cb) < _BBOX_LEN
-                                ):
-                                    cb = bb if has_sp_bb else None
-                                if cb is None:
-                                    continue
-                                sp_chars.append(
-                                    RawChar(
-                                        c=c_val,
-                                        x0=max(0.0, min(1.0, float(cb[0]) * inv_w)),
-                                        y0=max(0.0, min(1.0, float(cb[1]) * inv_h)),
-                                        x1=max(0.0, min(1.0, float(cb[2]) * inv_w)),
-                                        y1=max(0.0, min(1.0, float(cb[3]) * inv_h)),
-                                    )
-                                )
-                            t = "".join(t_parts)
-                            if not t.strip():
-                                continue
-                        else:
-                            t = sp.get("text", "")
-                            if not isinstance(t, str) or not t.strip():
-                                continue
-                            # 混合行中无 chars 的 span 以 span bbox 合成 RawChar，防止 norm_stream 丢文本
-                            if has_sp_bb:
-                                sx0 = max(0.0, min(1.0, float(bb[0]) * inv_w))
-                                sy0 = max(0.0, min(1.0, float(bb[1]) * inv_h))
-                                sx1 = max(0.0, min(1.0, float(bb[2]) * inv_w))
-                                sy1 = max(0.0, min(1.0, float(bb[3]) * inv_h))
-                                sp_chars = [
-                                    RawChar(c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1)
-                                    for c_val in t
-                                    if not c_val.isspace()
-                                ]
-                            else:
-                                sp_chars = []
-                        if not has_sp_bb:
+            for ln in blk["lines"]:
+                for sp in ln["spans"]:
+                    bb = sp.get("bbox")
+                    has_sp_bb = isinstance(bb, (list, tuple)) and len(bb) >= _BBOX_LEN
+                    if has_sp_bb and excl_bboxes:
+                        cx = (float(bb[0]) + float(bb[2])) * 0.5 * inv_w
+                        cy = (float(bb[1]) + float(bb[3])) * 0.5 * inv_h
+                        if any(
+                            ex0 <= cx <= ex1 and ey0 <= cy <= ey1
+                            for ex0, ey0, ex1, ey1 in excl_bboxes
+                        ):
                             continue
-                        org = sp.get("origin")
-                        if org is not None:
-                            y_bu = height - float(org[1])
-                            x = float(org[0])
-                        else:  # 防御：origin 缺席退 bbox 左下角
-                            y_bu = height - float(bb[3])
-                            x = float(bb[0])
-                        real_w = float(bb[2]) - float(bb[0])
-                        runs.append(
-                            (
-                                y_bu,
-                                x,
-                                float(sp.get("size") or 10.0),
-                                t,
-                                real_w,
-                                sp_chars,
+                    sp_raw = sp.get("chars")
+                    if sp_raw:
+                        t_parts: list[str] = []
+                        sp_chars: list[RawChar] = []
+                        for ch in sp_raw:
+                            if not isinstance(ch, dict):
+                                continue
+                            c_val = ch.get("c")
+                            if not isinstance(c_val, str) or not c_val:
+                                continue
+                            t_parts.append(c_val)
+                            if c_val.isspace():
+                                continue
+                            cb = ch.get("bbox")
+                            if not isinstance(cb, (list, tuple)) or len(cb) < _BBOX_LEN:
+                                cb = bb if has_sp_bb else None
+                            if cb is None:
+                                continue
+                            sp_chars.append(
+                                RawChar(
+                                    c=c_val,
+                                    x0=max(0.0, min(1.0, float(cb[0]) * inv_w)),
+                                    y0=max(0.0, min(1.0, float(cb[1]) * inv_h)),
+                                    x1=max(0.0, min(1.0, float(cb[2]) * inv_w)),
+                                    y1=max(0.0, min(1.0, float(cb[3]) * inv_h)),
+                                )
                             )
+                        t = "".join(t_parts)
+                        if not t.strip():
+                            continue
+                    else:
+                        t = sp.get("text", "")
+                        if not isinstance(t, str) or not t.strip():
+                            continue
+                        # 混合行中无 chars 的 span 以 span bbox 合成 RawChar，防止 norm_stream 丢文本
+                        if has_sp_bb:
+                            sx0 = max(0.0, min(1.0, float(bb[0]) * inv_w))
+                            sy0 = max(0.0, min(1.0, float(bb[1]) * inv_h))
+                            sx1 = max(0.0, min(1.0, float(bb[2]) * inv_w))
+                            sy1 = max(0.0, min(1.0, float(bb[3]) * inv_h))
+                            sp_chars = [
+                                RawChar(c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1)
+                                for c_val in t
+                                if not c_val.isspace()
+                            ]
+                        else:
+                            sp_chars = []
+                    if not has_sp_bb:
+                        continue
+                    org = sp.get("origin")
+                    if org is not None:
+                        y_bu = height - float(org[1])
+                        x = float(org[0])
+                    else:  # 防御：origin 缺席退 bbox 左下角
+                        y_bu = height - float(bb[3])
+                        x = float(bb[0])
+                    real_w = float(bb[2]) - float(bb[0])
+                    runs.append(
+                        (
+                            y_bu,
+                            x,
+                            float(sp.get("size") or 10.0),
+                            t,
+                            real_w,
+                            sp_chars,
                         )
-            ordered, _gut = _reading_order(_cluster_lines(runs), width)
-            for ln in ordered:
-                raw_text = "".join(p[1] for p in ln[1]).strip()
-                if not raw_text:
-                    continue
-                norm = _norm_chars(raw_text)
-                if not norm:
-                    continue
-                line_chars: list[RawChar] = []
-                for p in ln[1]:
-                    if len(p) >= 4 and p[3]:  # noqa: PLR2004
-                        line_chars.extend(p[3])
-                fr = round(1 - (ln[0] + _ASC * ln[4]) / height, 5)
-                x0 = round(ln[2] / width, 5)
-                x1 = round(ln[3] / width, 5)
-                raw_lines.append(
-                    (pi + 1, fr, x0, x1, ln[4], raw_text, norm, line_chars)
-                )
+                    )
+        ordered, _gut = _reading_order(_cluster_lines(runs), width)
+        for ln in ordered:
+            raw_text = "".join(p[1] for p in ln[1]).strip()
+            if not raw_text:
+                continue
+            norm = _norm_chars(raw_text)
+            if not norm:
+                continue
+            line_chars: list[RawChar] = []
+            for p in ln[1]:
+                if len(p) >= 4 and p[3]:  # noqa: PLR2004
+                    line_chars.extend(p[3])
+            fr = round(1 - (ln[0] + _ASC * ln[4]) / height, 5)
+            x0 = round(ln[2] / width, 5)
+            x1 = round(ln[3] / width, 5)
+            raw_lines.append((pi + 1, fr, x0, x1, ln[4], raw_text, norm, line_chars))
 
     kept_lines = _filter_chrome_lines(raw_lines)
     chars_out: list[str] = []
@@ -943,54 +1152,108 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
     return marks
 
 
-#: mark 几何回填的 frac 带 / x 幅面容差（行界行顶 vs 标基线带的落差）
-_MARK_FTOL = 0.008
+#: mark 几何回填的行顶对齐容差 / 竞争消歧容差 / x 幅面容差
+_MARK_TOP_TOL = 0.004
+_MARK_TIE_TOL = 0.002
 _MARK_XTOL_PT = 6.0
 
 
-def _mark_text_geom(
+def _pick_mark_owner(cands: list[tuple[int, int, float, float]], fr: float) -> int:
+    """在竞争同一 ``bounds`` 行的多个 ``/TLXC`` 标记中选出唯一归属 ``cur_id``。"""
+    if len(cands) == 1:
+        return cands[0][0]
+
+    def _owner_key(
+        c: tuple[int, int, float, float],
+    ) -> tuple[int, int, float, float, int, int]:
+        cid, cseq, cmin, cmax = c
+        dy = max(cmin - fr, fr - cmax, 0.0)
+        after_start = 0 if fr >= cmin - _MARK_TIE_TOL else 1
+        if dy <= _MARK_TIE_TOL:
+            return (0, after_start, -cmin, round(dy, 5), -cseq, -cid)
+        return (1, after_start, round(dy, 5), -cmin, -cseq, -cid)
+
+    return min(cands, key=_owner_key)[0]
+
+
+def _longest_contiguous_run(bis: list[int]) -> tuple[int, int]:
+    """返回严格递增行号列表中最长的连续区间 ``(start_bi, end_bi)``。"""
+    best_s = best_e = cur_s = cur_e = bis[0]
+    for bi in bis[1:]:
+        if bi == cur_e + 1:
+            cur_e = bi
+        else:
+            if cur_e - cur_s > best_e - best_s:
+                best_s, best_e = cur_s, cur_e
+            cur_s = cur_e = bi
+    if cur_e - cur_s > best_e - best_s:
+        best_s, best_e = cur_s, cur_e
+    return best_s, best_e
+
+
+def _mark_text_geom(  # noqa: C901 -- 行顶匹配与唯一归属分配单函数内聚
     marks: dict[int, list[dict[str, Any]]],
     stream: str,
     bounds: list[tuple[int, int, float, float, float]],
     dims: list[tuple[float, float]],
 ) -> None:
-    """标内文本几何回填——occurrence run 的 (页，frac 带，x 幅面) 取行界流切片。
+    """标内文本几何回填——按行顶对齐并将竞争行唯一分配给最近 ``/TLXC`` 标记。
 
-    pypdf 侧 zh 标内文本是错码点垃圾——真实 unicode 只能从 pymupdf
-    文本面取。标的 y 覆盖带 = run 行顶带 [1-(y+asc·sz)/h 最小，
-    1-(y-desc·sz)/h 最大]；x 覆盖带 = [min run x, max run x+ 估宽]。
-    行界 frac 落带内且 [x0,x1] 与标 x 带交叠 → 该行流切片计入标内
-    文本。错栏防串：标 x 带在左栏时右栏行 x0 超出 xmax 自然排出。
+    pypdf 侧 zh 标内文本是错码点垃圾——真实 unicode 只能从 pymupdf 文本面取。
+    将每个 marked run 的行顶 ``1-(y+asc·sz)/h`` 与 ``bounds.fr``（同为行顶）
+    按紧容差 ``±_MARK_TOP_TOL`` 配对（彻底消除旧 descender+0.008 导致的下泄）；
+    当同页相邻两个标记竞争同一行时，唯一归属给最近者（并列且
+    ``fr >= next_mark.min_top - _MARK_TIE_TOL`` 时偏向后起标记）。
     """
     by_page: dict[int, list[int]] = {}
     for i, b in enumerate(bounds):
         by_page.setdefault(b[1], []).append(i)
-    for occs in marks.values():
+
+    cands_by_line: dict[int, list[tuple[int, int, float, float]]] = {}
+    all_occs: list[tuple[int, dict[str, Any]]] = []
+    occ_id = 0
+    for seq, occs in marks.items():
         for occ in occs:
             runs = occ.pop("runs", None) or []
-            text_parts: list[str] = []
-            first_off: int | None = None
-            last_end: int | None = None
-            if runs and occ["fraction"] is not None and occ["page"] <= len(dims):
-                w, h = dims[occ["page"] - 1]
-                f_lo = min(1 - (y + _ASC * sz) / h for y, _x, sz, _wd in runs)
-                f_hi = max(1 - (y - 0.25 * sz) / h for y, _x, sz, _wd in runs)
-                x_lo = min(x for _y, x, _sz, _wd in runs)
-                x_hi = max(x + wd for _y, x, _sz, wd in runs)
-                for bi in by_page.get(occ["page"], []):
-                    off, _pg, fr, x0, x1 = bounds[bi]
-                    if not (f_lo - _MARK_FTOL <= fr <= f_hi + _MARK_FTOL):
-                        continue
-                    if x1 * w < x_lo - _MARK_XTOL_PT or x0 * w > x_hi + _MARK_XTOL_PT:
-                        continue
-                    end = bounds[bi + 1][0] if bi + 1 < len(bounds) else len(stream)
-                    if first_off is None:
-                        first_off = off
-                    last_end = end
-                    text_parts.append(stream[off:end])
-            occ["text"] = "".join(text_parts)
-            if first_off is not None and last_end is not None:
-                occ["stream_span"] = (first_off, last_end)
+            cur_id = occ_id
+            occ_id += 1
+            all_occs.append((cur_id, occ))
+            if not (runs and occ["fraction"] is not None and occ["page"] <= len(dims)):
+                continue
+            w, h = dims[occ["page"] - 1]
+            min_top = min(1 - (y + _ASC * sz) / h for y, _x, sz, _wd in runs)
+            max_top = max(1 - (y + _ASC * sz) / h for y, _x, sz, _wd in runs)
+            x_lo = min(x for _y, x, _sz, _wd in runs)
+            x_hi = max(x + wd for _y, x, _sz, wd in runs)
+            for bi in by_page.get(occ["page"], []):
+                _off, _pg, fr, x0, x1 = bounds[bi]
+                if not (min_top - _MARK_TOP_TOL <= fr <= max_top + _MARK_TOP_TOL):
+                    continue
+                if x1 * w < x_lo - _MARK_XTOL_PT or x0 * w > x_hi + _MARK_XTOL_PT:
+                    continue
+                cands_by_line.setdefault(bi, []).append((cur_id, seq, min_top, max_top))
+
+    owned_by_occ: dict[int, list[int]] = {}
+    for bi in sorted(cands_by_line):
+        owner = _pick_mark_owner(cands_by_line[bi], bounds[bi][2])
+        owned_by_occ.setdefault(owner, []).append(bi)
+
+    for cur_id, occ in all_occs:
+        bis = owned_by_occ.get(cur_id)
+        if not bis:
+            occ["text"] = ""
+            continue
+        text_parts: list[str] = []
+        for bi in bis:
+            off = bounds[bi][0]
+            end = bounds[bi + 1][0] if bi + 1 < len(bounds) else len(stream)
+            text_parts.append(stream[off:end])
+        occ["text"] = "".join(text_parts)
+        # 取最长连续行区间写入 stream_span，避免双栏交错形成凸包吞入邻栏标记
+        s_bi, e_bi = _longest_contiguous_run(bis)
+        first_off = bounds[s_bi][0]
+        last_end = bounds[e_bi + 1][0] if e_bi + 1 < len(bounds) else len(stream)
+        occ["stream_span"] = (first_off, last_end)
 
 
 _FONT_CACHE_VAR: contextvars.ContextVar[dict[tuple[int, int, int], Any] | None] = (

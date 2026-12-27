@@ -193,3 +193,32 @@ def test_sentmap_toctou_oserror_returns_404(
         r = client.get(f"/api/task/{tid}/sentmap")
         assert r.status_code == 404  # noqa: PLR2004
         assert r.json().get("code") == "not_found"
+
+
+def test_reader_passes_base_source_root_not_build_dir(
+    tmp_path: Path,
+    clean_env: pytest.MonkeyPatch,  # noqa: ARG001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_run_align_for_build`` 直接传入 ``task_dir``（统一交由 ``docorder`` 按 base→zh→task_dir 解析），绝不传入 ``builds/<rev>``。"""
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        tid, tdir, build_dir, _dual = _setup_published_task(client, tmp_path)
+        base_dir = tdir / "base"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        (base_dir / "main.tex").write_text(
+            r"\documentclass{article}\begin{document}ok\end{document}",
+            encoding="utf-8",
+        )
+        seen_roots: list[Path | None] = []
+        orig_align = reader_mod.align_for_build
+
+        def _spy_align(*args: object, **kwargs: object) -> object:
+            seen_roots.append(kwargs.get("source_root"))  # type: ignore[arg-type]
+            return orig_align(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(reader_mod, "align_for_build", _spy_align)
+        r = client.get(f"/api/task/{tid}/reader")
+        assert r.status_code == 200  # noqa: PLR2004
+        assert seen_roots == [tdir]
+        assert seen_roots[0] != build_dir

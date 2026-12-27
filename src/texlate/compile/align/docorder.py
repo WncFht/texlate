@@ -10,6 +10,7 @@ pass-B ``s < seq`` 夹逼全建立在线性假设上，乱序即级联塌方（�
 
 from __future__ import annotations
 
+import logging
 import posixpath
 import re
 from typing import TYPE_CHECKING
@@ -20,6 +21,8 @@ from texlate.core.texscan import mask_tex
 if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any
+
+log = logging.getLogger(__name__)
 
 _INPUT_RX = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
 
@@ -82,6 +85,30 @@ def _find_doc_root(root_dir: Path, texs: dict[str, Path]) -> str | None:
     )
 
 
+def _collect_tex_order(task_dir: Path) -> list[str]:
+    """在候选源码目录下寻找主文档并 DFS 展平；未见任何 ``.tex/.ltx`` 时记告警。"""
+    found_tex = False
+    for root_dir in (task_dir / "base", task_dir / "zh", task_dir):
+        if not root_dir.is_dir():
+            continue
+        texs = {
+            p.relative_to(root_dir).as_posix(): p
+            for p in root_dir.rglob("*")
+            if p.suffix.lower() in {".tex", ".ltx"}
+        }
+        if texs:
+            found_tex = True
+        doc_root = _find_doc_root(root_dir, texs) if texs else None
+        if doc_root is not None:
+            return _dfs_flat(texs, doc_root)
+    if not found_tex:
+        log.warning(
+            "docorder: 未在 %s 下找到任何 .tex/.ltx 源码，退回按 min-seq 兜底排序",
+            task_dir,
+        )
+    return []
+
+
 def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
     r"""Chunk seq → 文档序 rank。
 
@@ -102,19 +129,7 @@ def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
     for seqs in by_file.values():
         seqs.sort()
 
-    flat: list[str] = []
-    for root_dir in (task_dir / "base", task_dir / "zh", task_dir):
-        if not root_dir.is_dir():
-            continue
-        texs = {
-            p.relative_to(root_dir).as_posix(): p
-            for p in root_dir.rglob("*")
-            if p.suffix.lower() in {".tex", ".ltx"}
-        }
-        doc_root = _find_doc_root(root_dir, texs) if texs else None
-        if doc_root is not None:
-            flat = _dfs_flat(texs, doc_root)
-            break
+    flat = _collect_tex_order(task_dir)
 
     # 未入 DFS 链的文件（游离 \input 链外/无根兜底）按 min-seq 追加尾部
     rest = sorted(

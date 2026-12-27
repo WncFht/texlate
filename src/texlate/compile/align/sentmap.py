@@ -141,6 +141,22 @@ _POST_PUNCT_CMD_RX = re.compile(r"^\\(?:textbf|emph|textit|textsc|section)")
 _TRAIL_REF_RX = re.compile(
     r"(?:\[\[(?:CITE|REF)_\d+\]\]|\\(?:cite[a-zA-Z*]*|ref|eqref|pageref|autoref|cref|Cref)\{[^{}\n]*\})+"
 )
+#: 句首引用占位符（空白分隔且其后非闭合括号时作为新句起点）
+_SENT_START_REF_RX = re.compile(r"^\[\[(?:CITE|REF)_\d+\]\]")
+#: 源码首尾引用/占位符特征正则（用于精修尾部保留与括号吸附）
+_TRAIL_PH_RX = re.compile(
+    r"\[\[[A-Z0-9_]+_\d+\]\]\s*[\s.,;:!?。，；：！？…”’」』》）)]}]*$"
+)
+_SRC_END_CITE_RX = re.compile(
+    r"\[\[(?:CITE|REF)_\d+\]\]\s*[\s.,;:!?。，；：！？…”’」』》）)]}]*$"
+)
+_SRC_START_CITE_RX = re.compile(r"^\s*\[\[(?:CITE|REF)_\d+\]\]")
+_CITE_BRACKET_RX = re.compile(r"^\s*\[[\d,\s\-–—;a-zA-Z.]+\]")
+_NUM_CITE_BRACKET_RX = re.compile(r"^\s*\[\d+(?:\s*[,\-–—]\s*\d+)*\]")
+_CITE_PAREN_RX = re.compile(r"^\s*\([^()\[\]]*\d{4}[^()\[\]]*\)")
+#: 句尾引用括号平衡/吸附的最大前瞻字符数
+_LINE_TAIL_SCAN_MAX = 48
+_LINE_LEAD_SCAN_MAX = 32
 
 #: DP 允许的单调合并步长
 _DP_MOVES: tuple[tuple[int, int], ...] = (
@@ -246,6 +262,15 @@ def _is_en_abbrev_dot(text: str, dot_pos: int, next_non_ws: str) -> bool:  # noq
     return len(tok) == 1 and tok.isupper()
 
 
+def _starts_sent_cite(tail: str) -> bool:
+    """判断空白后的 ``tail`` 是否为句首引用（排除 ``(see e.g. [[CITE_20]]).`` 等闭合尾）。"""
+    m = _SENT_START_REF_RX.match(tail)
+    if m is None:
+        return False
+    after = tail[m.end() :].lstrip()
+    return bool(after) and after[0] not in ")]}"
+
+
 def split_en_source(text: str, kind: str = "para") -> list[tuple[int, int]]:  # noqa: C901, PLR0912, PLR0915 -- 英文分句状态机单函数内聚
     """LaTeX 感知英文分句 → ``dual.json`` 源串内的 ``(start, end)`` 字符区间列表。"""
     trimmed = _trim_span(text, 0, len(text))
@@ -310,6 +335,7 @@ def split_en_source(text: str, kind: str = "para") -> list[tuple[int, int]]:  # 
                 or next_ch in "\"'“‘("
                 or bool(_POST_PUNCT_PH_RX.match(tail))
                 or bool(_POST_PUNCT_CMD_RX.match(tail))
+                or _starts_sent_cite(tail)
                 or bool(_EN_RUNIN_RX.match(text, ws_end, end_limit))
             ):
                 do_split = True
@@ -632,6 +658,25 @@ def _maybe_subsplit_enum(
 # ---------------------------------------------------------------- Stage 3: 连续密铺
 
 
+def _fuzzy_anchor_pos(
+    stream: str, nd: str, lo: int, hi: int, *, from_end: bool
+) -> tuple[int, int] | None:
+    """在有界窗口内用 ``SequenceMatcher`` 定位模糊锚（``from_end=True`` 从尾端扫）。"""
+    win_len = max(len(nd) * 3 + 64, 512)
+    win_lo = max(lo, hi - win_len) if from_end else lo
+    win_hi = hi if from_end else min(hi, lo + win_len)
+    if win_hi <= win_lo:
+        return None
+    sm = SequenceMatcher(None, stream[win_lo:win_hi], nd, autojunk=False)
+    bl = [b for b in sm.get_matching_blocks() if b.size >= min(4, len(nd))]
+    if bl and sum(b.size for b in bl) / len(nd) >= 0.55:  # noqa: PLR2004
+        s0 = max(lo, win_lo + bl[0].a - bl[0].b)
+        e0 = min(hi, win_lo + bl[-1].a + bl[-1].size)
+        if e0 > s0:
+            return s0, e0
+    return None
+
+
 def _find_anchor_pos(
     stream: str, nd: str, lo: int, hi: int, *, from_end: bool = False
 ) -> tuple[int, int] | None:
@@ -654,17 +699,7 @@ def _find_anchor_pos(
             j2 = stream.find(pre, lo, hi)
             if j2 >= 0:
                 return j2, min(hi, j2 + len(nd))
-    # 末路 SequenceMatcher（仅限有界窗口）
-    win_hi = min(hi, lo + max(len(nd) * 3 + 48, 240))
-    if win_hi > lo:
-        sm = SequenceMatcher(None, stream[lo:win_hi], nd, autojunk=False)
-        bl = [b for b in sm.get_matching_blocks() if b.size >= min(4, len(nd))]
-        if bl and sum(b.size for b in bl) / len(nd) >= 0.55:  # noqa: PLR2004
-            s0 = max(lo, lo + bl[0].a - bl[0].b)
-            e0 = min(hi, lo + bl[-1].a + bl[-1].size)
-            if e0 > s0:
-                return s0, e0
-    return None
+    return _fuzzy_anchor_pos(stream, nd, lo, hi, from_end=from_end)
 
 
 def _refine_chunk_span(  # noqa: PLR0913, PLR0917 -- 显式流区间与边界约束参数
@@ -674,6 +709,10 @@ def _refine_chunk_span(  # noqa: PLR0913, PLR0917 -- 显式流区间与边界约
     raw_hi: int,
     min_bound: int,
     max_bound: int,
+    *,
+    kind: str = "para",
+    raw_src: str = "",
+    trusted_mark: bool = False,
 ) -> tuple[int, int]:
     """用首尾锚精修单块在归一流中的 ``[chunk_lo, chunk_hi)``，不越过邻块边界。"""
     s_lo = max(0, min_bound, raw_lo)
@@ -681,25 +720,44 @@ def _refine_chunk_span(  # noqa: PLR0913, PLR0917 -- 显式流区间与边界约
     if not nd_full or s_hi <= s_lo:
         return s_lo, s_hi
 
+    ph_pad = len(PH_RX.findall(raw_src)) * 16 if raw_src else 0
+    is_short_block = kind in ("caption", "section_title")
+    cap_len = max(2 * len(nd_full) + ph_pad + 64, 120) if is_short_block else 0
+    if is_short_block:
+        max_bound = min(max_bound, s_lo + cap_len)
+        s_hi = min(s_hi, max_bound)
+
     exact = stream.find(nd_full, s_lo, s_hi)
     if exact >= 0:
-        return exact, exact + len(nd_full)
+        new_lo, new_hi = exact, exact + len(nd_full)
+    else:
+        head = nd_full[: min(24, len(nd_full))]
+        tail = nd_full[-min(24, len(nd_full)) :]
+        h_hit = _find_anchor_pos(
+            stream, head, s_lo, min(s_hi, s_lo + len(nd_full) * 2 + 120)
+        )
+        new_lo = h_hit[0] if h_hit is not None else s_lo
+        t_lo = max(new_lo, s_hi - len(nd_full) * 2 - 120)
+        t_hit = _find_anchor_pos(stream, tail, t_lo, s_hi, from_end=True)
+        # 跨页/截断 BDC 标记可能止步于首页底，原区间内找不到尾锚时向后适度扩搜
+        if t_hit is None and max_bound > s_hi:
+            ext_hi = min(len(stream), max_bound, new_lo + len(nd_full) * 3 + 512)
+            if ext_hi > s_hi:
+                ext_lo = max(new_lo, s_hi - len(tail))
+                t_hit = _find_anchor_pos(stream, tail, ext_lo, ext_hi)
+        new_hi = t_hit[1] if t_hit is not None else s_hi
 
-    head = nd_full[: min(24, len(nd_full))]
-    tail = nd_full[-min(24, len(nd_full)) :]
-    h_hit = _find_anchor_pos(
-        stream, head, s_lo, min(s_hi, s_lo + len(nd_full) * 2 + 120)
-    )
-    new_lo = h_hit[0] if h_hit is not None else s_lo
-    t_lo = max(new_lo, s_hi - len(nd_full) * 2 - 120)
-    t_hit = _find_anchor_pos(stream, tail, t_lo, s_hi, from_end=True)
-    # 跨页/截断 BDC 标记可能止步于首页底，原区间内找不到尾锚时向后适度扩搜
-    if t_hit is None and max_bound > s_hi:
-        ext_hi = min(len(stream), max_bound, new_lo + len(nd_full) * 3 + 512)
-        if ext_hi > s_hi:
-            ext_lo = max(new_lo, s_hi - len(tail))
-            t_hit = _find_anchor_pos(stream, tail, ext_lo, ext_hi)
-    new_hi = t_hit[1] if t_hit is not None else s_hi
+    # 若来源含尾随占位符或为洁净不重叠的可信 /TLXC 标记，勿因剥离尾数学/引用而回缩截断
+    has_trail_ph = bool(_TRAIL_PH_RX.search(raw_src)) if raw_src else False
+    if raw_hi <= max_bound and new_hi < raw_hi:
+        gap = raw_hi - new_hi
+        if (trusted_mark and (has_trail_ph or gap <= max(ph_pad + 48, 64))) or (
+            has_trail_ph and gap <= max(ph_pad + 32, 48)
+        ):
+            new_hi = raw_hi
+
+    if is_short_block and new_hi - new_lo > cap_len:
+        new_hi = new_lo + cap_len
     if new_hi <= new_lo:
         return s_lo, s_hi
     return new_lo, new_hi
@@ -767,12 +825,172 @@ def _line_rect(lg: LineGeom, idx_lo: int, idx_hi: int) -> list[int]:
     ]
 
 
-def _segments_to_rects(  # noqa: C901 -- 合并同行段与首尾标点吸附同流
+def _find_norm_pos(geom: CharStreamGeom, norm_off: int) -> tuple[int, int] | None:
+    """将归一流偏移映射到 ``(line_id, char_idx)``；越界返回 ``None``。"""
+    if 0 <= norm_off < len(geom.norm_line):
+        return (int(geom.norm_line[norm_off]), int(geom.norm_idx[norm_off]))
+    return None
+
+
+def _snap_bead_bounds(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 首尾括号/引用/标点吸附同流内聚
+    line_spans: list[tuple[int, int, int]],
+    geom: CharStreamGeom,
+    *,
+    raw_src: str = "",
+    next_raw_src: str = "",
+    min_start_geom: tuple[int, int] | None = None,
+    max_end_geom: tuple[int, int] | None = None,
+) -> None:
+    """对单个 bead（含中间句与末句）原地执行括号平衡、引用与标点边界吸附。"""
+    if not line_spans:
+        return
+
+    # 1) 起点：若以 [[CITE/REF]] 开头且落入 [24, 32, 43] 内部，回吸至 '['
+    s_lid, s_i0, s_i1 = line_spans[0]
+    s_lg = geom.lines[s_lid]
+    min_i0 = (
+        min_start_geom[1]
+        if min_start_geom is not None and min_start_geom[0] == s_lid
+        else 0
+    )
+    min_i0 = max(0, min(s_i0, min_i0))
+    if s_lg.chars and _SRC_START_CITE_RX.match(raw_src):
+        back_lo = max(min_i0, s_i0 - _LINE_LEAD_SCAN_MAX)
+        prefix = "".join(c.c for c in s_lg.chars[back_lo:s_i0])
+        lb = prefix.rfind("[")
+        if lb >= 0 and "]" not in prefix[lb:]:
+            s_i0 = back_lo + lb
+    # 前吸最多 2 个开引号/括号
+    k = s_i0
+    taken = 0
+    while (
+        k > min_i0
+        and taken < _LEAD_OPEN_MAX
+        and s_lg.chars
+        and s_lg.chars[k - 1].c in _OPEN_QUOTES
+    ):
+        k -= 1
+        taken += 1
+    line_spans[0] = (s_lid, k, s_i1)
+
+    # 2) 终点：括号平衡 + 尾随引用吸附 + 内部分裂回退 + 尾标点吸附
+    e_lid, e_i0, e_i1 = line_spans[-1]
+    e_lg = geom.lines[e_lid]
+    if not e_lg.chars:
+        return
+
+    def _max_idx_on(lid: int) -> int:
+        lg_len = len(geom.lines[lid].chars)
+        if max_end_geom is not None and lid == max_end_geom[0]:
+            return min(lg_len, max_end_geom[1])
+        if max_end_geom is not None and lid > max_end_geom[0]:
+            return 0
+        return lg_len
+
+    # 计算当前 bead 内的方括号未闭合计数
+    open_sq = 0
+    for lid, a0, a1 in line_spans:
+        lg_c = geom.lines[lid].chars
+        for ci in range(a0, min(len(lg_c), a1 + 1)):
+            ch = lg_c[ci].c
+            if ch == "[":
+                open_sq += 1
+            elif ch == "]":
+                open_sq = max(0, open_sq - 1)
+
+    end_k = e_i1
+    lim = _max_idx_on(e_lid)
+    next_starts_cite = bool(_SRC_START_CITE_RX.match(next_raw_src))
+    src_ends_cite = bool(_SRC_END_CITE_RX.search(raw_src))
+
+    if open_sq > 0:
+        # 若中间切分落在 [24, 32, 43] 内部且下句以 [[CITE/REF]] 开头，回退至 '[' 前
+        if next_starts_cite:
+            back_lo = max(e_i0, end_k - _LINE_LEAD_SCAN_MAX)
+            tail_seg = "".join(c.c for c in e_lg.chars[back_lo : end_k + 1])
+            lb = tail_seg.rfind("[")
+            if lb >= 0 and "]" not in tail_seg[lb:]:
+                cut_i = back_lo + lb - 1
+                while cut_i > e_i0 and e_lg.chars[cut_i].c.isspace():
+                    cut_i -= 1
+                if cut_i >= e_i0:
+                    line_spans[-1] = (e_lid, e_i0, cut_i)
+                    return
+        # 否则向右扫描补齐未闭合 ']'（仅在确实闭合时提交，避免 [a, b) 半开区间吞尾字符）
+        budget = _LINE_TAIL_SCAN_MAX
+        scan = end_k + 1
+        scan_end = end_k
+        while scan < lim and budget > 0 and open_sq > 0:
+            ch = e_lg.chars[scan].c
+            if ch == "[":
+                open_sq += 1
+            elif ch == "]":
+                open_sq -= 1
+            scan_end = scan
+            scan += 1
+            budget -= 1
+        if open_sq == 0:
+            end_k = scan_end
+        elif budget > 0 and e_lid + 1 < len(geom.lines):
+            nxt_lg = geom.lines[e_lid + 1]
+            nxt_lim = _max_idx_on(e_lid + 1)
+            if nxt_lg.page == e_lg.page and nxt_lg.chars and nxt_lim > 0:
+                n_scan = 0
+                found_close = False
+                while n_scan < nxt_lim and budget > 0 and open_sq > 0:
+                    ch = nxt_lg.chars[n_scan].c
+                    if ch == "[":
+                        open_sq += 1
+                    elif ch == "]":
+                        open_sq -= 1
+                        if open_sq == 0:
+                            found_close = True
+                    n_scan += 1
+                    budget -= 1
+                if found_close and n_scan > 0:
+                    line_spans[-1] = (e_lid, e_i0, scan_end)
+                    line_spans.append((e_lid + 1, 0, n_scan - 1))
+                    e_lid += 1
+                    e_lg = nxt_lg
+                    e_i0 = 0
+                    end_k = n_scan - 1
+                    lim = nxt_lim
+
+    # 吸附紧随其后的数字或作者-年份引用（非 cite 结尾时仅吸收纯数字方括号引用）
+    if src_ends_cite or not next_starts_cite:
+        avail_end = min(lim, end_k + 1 + _LINE_TAIL_SCAN_MAX)
+        if avail_end > end_k + 1:
+            tail_str = "".join(c.c for c in e_lg.chars[end_k + 1 : avail_end])
+            cm = (
+                _CITE_BRACKET_RX.match(tail_str)
+                if src_ends_cite
+                else _NUM_CITE_BRACKET_RX.match(tail_str)
+            )
+            if cm is None and src_ends_cite:
+                cm = _CITE_PAREN_RX.match(tail_str)
+            if cm is not None:
+                end_k = min(lim - 1, end_k + cm.end())
+
+    # 吸收最多 4 个句末/闭合标点
+    taken = 0
+    while (
+        end_k + 1 < lim
+        and taken < _TRAIL_PUNCT_MAX
+        and e_lg.chars[end_k + 1].c in _TRAIL_PUNCT
+    ):
+        end_k += 1
+        taken += 1
+    line_spans[-1] = (e_lid, e_i0, end_k)
+
+
+def _segments_to_rects(  # noqa: PLR0913 -- 边界吸附参数显式传入
     segments: list[tuple[int, int]],
     geom: CharStreamGeom,
     *,
-    absorb_lead: bool = False,
-    absorb_trail: bool = False,
+    raw_src: str = "",
+    next_raw_src: str = "",
+    min_start_geom: tuple[int, int] | None = None,
+    max_end_geom: tuple[int, int] | None = None,
 ) -> list[list[int]]:
     """将归一字符区间列表映射为按 ``LineGeom`` 合并的 ``0..10000`` 整数矩形。"""
     n_map = len(geom.norm_line)
@@ -794,31 +1012,14 @@ def _segments_to_rects(  # noqa: C901 -- 合并同行段与首尾标点吸附同
     if not line_spans:
         return []
 
-    # 首句前吸最多 2 个开引号/括号
-    if absorb_lead:
-        lid, i0, i1 = line_spans[0]
-        lg = geom.lines[lid]
-        k = i0
-        taken = 0
-        while k > 0 and taken < _LEAD_OPEN_MAX and lg.chars[k - 1].c in _OPEN_QUOTES:
-            k -= 1
-            taken += 1
-        line_spans[0] = (lid, k, i1)
-
-    # 末句后吸最多 4 个尾标点
-    if absorb_trail:
-        lid, i0, i1 = line_spans[-1]
-        lg = geom.lines[lid]
-        k = i1
-        taken = 0
-        while (
-            k + 1 < len(lg.chars)
-            and taken < _TRAIL_PUNCT_MAX
-            and lg.chars[k + 1].c in _TRAIL_PUNCT
-        ):
-            k += 1
-            taken += 1
-        line_spans[-1] = (lid, i0, k)
+    _snap_bead_bounds(
+        line_spans,
+        geom,
+        raw_src=raw_src,
+        next_raw_src=next_raw_src,
+        min_start_geom=min_start_geom,
+        max_end_geom=max_end_geom,
+    )
 
     rects: list[list[int]] = []
     for lid, i0, i1 in line_spans:
@@ -862,6 +1063,28 @@ def _skip_holes(pos: int, holes: list[tuple[int, int]]) -> int:
     return pos
 
 
+def _gap_split_bead_span(stream: str, nd: str, a: int, b: int) -> list[tuple[int, int]]:
+    """当单句跨距远大于其规范化长度时，按前后缀锚切开中间未挖空杂区。"""
+    if len(nd) < 8 or b - a <= max(2 * len(nd) + 64, 160):  # noqa: PLR2004
+        return [(a, b)]
+    probe = min(24, len(nd) // 2)
+    pre_nd = nd[:probe]
+    suf_nd = nd[-probe:]
+    pre_hi = min(b, a + max(len(pre_nd) * 2 + 48, 96))
+    suf_lo = max(a, b - max(len(suf_nd) * 2 + 48, 96))
+    pre_hit = _find_anchor_pos(stream, pre_nd, a, pre_hi)
+    suf_hit = _find_anchor_pos(stream, suf_nd, suf_lo, b, from_end=True)
+    if (
+        pre_hit is not None
+        and suf_hit is not None
+        and suf_hit[0] - pre_hit[1] > max(len(nd), 40)
+    ):
+        left_lo = a if pre_hit[0] - a <= 24 else pre_hit[0]  # noqa: PLR2004
+        right_hi = b if b - suf_hit[1] <= 24 else suf_hit[1]  # noqa: PLR2004
+        return [(left_lo, pre_hit[1]), (suf_hit[0], right_hi)]
+    return [(a, b)]
+
+
 def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺与边界特判为单一紧密算法
     raw_text: str,
     bead_spans: list[tuple[int, int]],
@@ -870,6 +1093,8 @@ def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺�
     chunk_lo: int,
     chunk_hi: int,
     holes: list[tuple[int, int]],
+    *,
+    next_chunk_lo: int | None = None,
 ) -> list[list[list[int]]]:
     """在 ``[chunk_lo, chunk_hi)`` 内连续密铺单侧全部 bead，返回逐 bead 矩形列表。"""
     b_count = len(bead_spans)
@@ -934,12 +1159,27 @@ def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺�
             for ps, pe in prose_segs:
                 segs.extend(_subtract_holes(ps, pe, holes))
         else:
-            segs = _subtract_holes(a, b, holes)
+            segs = []
+            for sa, sb in _gap_split_bead_span(stream, nds[k], a, b):
+                segs.extend(_subtract_holes(sa, sb, holes))
+        min_start_geom: tuple[int, int] | None = None
+        if k > 0 and cuts[k] > 0:
+            prev_gp = _find_norm_pos(geom, cuts[k] - 1)
+            if prev_gp is not None:
+                min_start_geom = (prev_gp[0], prev_gp[1] + 1)
+        end_bound_off = (
+            cuts[k + 1]
+            if k < b_count - 1
+            else (next_chunk_lo if next_chunk_lo is not None else len(stream))
+        )
+        max_end_geom = _find_norm_pos(geom, end_bound_off)
         rects = _segments_to_rects(
             segs,
             geom,
-            absorb_lead=(k == 0),
-            absorb_trail=(k == b_count - 1),
+            raw_src=raws[k],
+            next_raw_src=raws[k + 1] if k + 1 < b_count else "",
+            min_start_geom=min_start_geom,
+            max_end_geom=max_end_geom,
         )
         out.append(rects)
     return out
@@ -952,7 +1192,7 @@ def _next_non_float_bound(
     float_seqs: set[int],
     default_hi: int,
 ) -> int:
-    """取 ``ordered_seqs[idx]`` 之后首个非浮动、非重叠邻块的 ``raw_lo`` 作扩搜上界。"""
+    """取 ``ordered_seqs[idx]`` 之后首个非浮动邻块的 ``raw_lo`` 作扩搜上界。"""
     rlo, rhi = raw_spans[ordered_seqs[idx]]
     for next_seq in ordered_seqs[idx + 1 :]:
         if next_seq in float_seqs:
@@ -963,17 +1203,20 @@ def _next_non_float_bound(
     return default_hi
 
 
-def _refine_and_holes(
+def _refine_and_holes(  # noqa: PLR0913 -- 显式可选 trusted_seqs 参数
     side: str,
     chunks_by_seq: dict[int, dict[str, Any]],
     raw_spans: dict[int, tuple[int, int]],
     stream: str,
     float_seqs: set[int] | None = None,
+    *,
+    trusted_seqs: set[int] | None = None,
 ) -> tuple[dict[int, tuple[int, int]], dict[int, list[tuple[int, int]]]]:
     """精修单侧全部已匹配块区间，并计算各块内嵌或交叠的浮动体空洞。"""
     if not raw_spans:
         return {}, {}
     f_seqs = float_seqs or set()
+    t_seqs = trusted_seqs or set()
     ordered_seqs = sorted(raw_spans, key=lambda s: (raw_spans[s][0], raw_spans[s][1]))
     refined: dict[int, tuple[int, int]] = {}
     for idx, seq in enumerate(ordered_seqs):
@@ -982,9 +1225,21 @@ def _refine_and_holes(
         max_bound = _next_non_float_bound(
             ordered_seqs, idx, raw_spans, f_seqs, len(stream)
         )
-        txt = (chunks_by_seq.get(seq) or {}).get(side) or ""
+        chunk = chunks_by_seq.get(seq) or {}
+        txt = str(chunk.get(side) or "")
+        kind = str(chunk.get("kind") or "para")
         nd_full = _norm_chars(_tex_strip(txt))
-        refined[seq] = _refine_chunk_span(stream, nd_full, rlo, rhi, 0, max_bound)
+        refined[seq] = _refine_chunk_span(
+            stream,
+            nd_full,
+            rlo,
+            rhi,
+            0,
+            max_bound,
+            kind=kind,
+            raw_src=txt,
+            trusted_mark=(seq in t_seqs),
+        )
 
     # 排除洞：扣除浮动体块的任意交叠区间（含平齐/部分重叠），以及其他更短且严格内嵌的块
     holes_by_seq: dict[int, list[tuple[int, int]]] = {}
@@ -1005,6 +1260,24 @@ def _refine_and_holes(
     return refined, holes_by_seq
 
 
+def _next_chunk_starts(
+    refined: dict[int, tuple[int, int]], float_seqs: set[int]
+) -> dict[int, int]:
+    """为每个已精修块计算后续首个非浮动邻块的起点（用于末句引用吸附上界）。"""
+    ordered = sorted(refined, key=lambda s: (refined[s][0], refined[s][1]))
+    out: dict[int, int] = {}
+    for idx, seq in enumerate(ordered):
+        clo = refined[seq][0]
+        for nseq in ordered[idx + 1 :]:
+            if nseq in float_seqs:
+                continue
+            nlo = refined[nseq][0]
+            if nlo > clo:
+                out[seq] = nlo
+                break
+    return out
+
+
 def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧流与区间显式传入保持纯函数
     chunks: list[dict[str, Any]],
     en_stream: str,
@@ -1013,6 +1286,9 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
     zh_stream: str,
     zh_geom: CharStreamGeom | None,
     zh_spans: dict[int, tuple[int, int]],
+    *,
+    en_trusted_seqs: set[int] | None = None,
+    zh_trusted_seqs: set[int] | None = None,
 ) -> dict[str, Any] | None:
     """生成紧凑 ``sentmap.json`` 载荷；空 ``chunks``（如 BabelDOC）或无几何返回 ``None``。"""
     if not chunks or (en_geom is None and zh_geom is None):
@@ -1025,15 +1301,31 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
         if str(c.get("kind") or "") in ("caption", "table_text")
     }
     en_ref, en_holes = (
-        _refine_and_holes("en", chunks_by_seq, en_spans, en_stream, float_seqs)
+        _refine_and_holes(
+            "en",
+            chunks_by_seq,
+            en_spans,
+            en_stream,
+            float_seqs,
+            trusted_seqs=en_trusted_seqs,
+        )
         if en_geom is not None
         else ({}, {})
     )
     zh_ref, zh_holes = (
-        _refine_and_holes("zh", chunks_by_seq, zh_spans, zh_stream, float_seqs)
+        _refine_and_holes(
+            "zh",
+            chunks_by_seq,
+            zh_spans,
+            zh_stream,
+            float_seqs,
+            trusted_seqs=zh_trusted_seqs,
+        )
         if zh_geom is not None
         else ({}, {})
     )
+    en_next_lo = _next_chunk_starts(en_ref, float_seqs)
+    zh_next_lo = _next_chunk_starts(zh_ref, float_seqs)
 
     beads: list[dict[str, Any]] = []
     for c in sorted(
@@ -1077,7 +1369,14 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
         if en_geom is not None and seq in en_ref and e_sents:
             elo, ehi = en_ref[seq]
             e_rects = _tile_chunk_beads(
-                en_txt, e_spans, en_stream, en_geom, elo, ehi, en_holes.get(seq, [])
+                en_txt,
+                e_spans,
+                en_stream,
+                en_geom,
+                elo,
+                ehi,
+                en_holes.get(seq, []),
+                next_chunk_lo=en_next_lo.get(seq),
             )
         else:
             e_rects = [[] for _ in raw_beads]
@@ -1085,7 +1384,14 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
         if zh_geom is not None and seq in zh_ref and z_sents:
             zlo, zhi = zh_ref[seq]
             z_rects = _tile_chunk_beads(
-                zh_txt, z_spans, zh_stream, zh_geom, zlo, zhi, zh_holes.get(seq, [])
+                zh_txt,
+                z_spans,
+                zh_stream,
+                zh_geom,
+                zlo,
+                zhi,
+                zh_holes.get(seq, []),
+                next_chunk_lo=zh_next_lo.get(seq),
             )
         else:
             z_rects = [[] for _ in raw_beads]

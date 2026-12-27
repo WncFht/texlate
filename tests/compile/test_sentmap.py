@@ -11,8 +11,11 @@ from texlate.compile.align.assemble import _read_align_cache
 from texlate.compile.align.match import _match_side
 from texlate.compile.align.sentmap import (
     SENTMAP_VERSION,
+    _find_anchor_pos,
     _maybe_subsplit_enum,
+    _next_non_float_bound,
     _refine_and_holes,
+    _refine_chunk_span,
     _tile_chunk_beads,
     align_chunk_sentences,
     build_sentmap,
@@ -23,7 +26,9 @@ from texlate.compile.align.stream import (
     CharStreamGeom,
     LineGeom,
     RawChar,
+    _char_stream,
     _filter_chrome_lines,
+    _mark_text_geom,
 )
 from texlate.core.fs import sha256_file
 
@@ -463,3 +468,265 @@ class TestFinalReviewRegressions:
             "Next sentence.",
         ]
         assert _en_texts("Sample No. 5 is valid.") == ["Sample No. 5 is valid."]
+
+
+class TestFivePillarRegressions:
+    def test_pillar1_mark_text_geom_top_to_top_no_bleed_no_overlap(self) -> None:
+        # 模拟相邻两段：p1 行顶 0.200/0.215，p2 行顶 0.228/0.243（10pt 字号，基线 y = (1 - fr)*h - 0.8*sz）
+        w, h, sz = 612.0, 792.0, 10.0
+
+        def _y_for_top(fr: float) -> float:
+            return (1.0 - fr) * h - 0.8 * sz
+
+        stream = "aaabbbcccddd"
+        bounds = [
+            (0, 1, 0.200, 0.1, 0.9),
+            (3, 1, 0.215, 0.1, 0.9),
+            (6, 1, 0.228, 0.1, 0.9),
+            (9, 1, 0.243, 0.1, 0.9),
+        ]
+        marks = {
+            22: [
+                {
+                    "page": 1,
+                    "fraction": 0.200,
+                    "x": 0.1,
+                    "chars": 6,
+                    "runs": [
+                        (_y_for_top(0.200), 61.2, sz, 400.0),
+                        (_y_for_top(0.215), 61.2, sz, 400.0),
+                    ],
+                }
+            ],
+            23: [
+                {
+                    "page": 1,
+                    "fraction": 0.228,
+                    "x": 0.1,
+                    "chars": 6,
+                    "runs": [
+                        (_y_for_top(0.228), 61.2, sz, 400.0),
+                        (_y_for_top(0.243), 61.2, sz, 400.0),
+                    ],
+                }
+            ],
+        }
+        _mark_text_geom(marks, stream, bounds, [(w, h)])
+        assert marks[22][0]["text"] == "aaabbb"
+        assert marks[23][0]["text"] == "cccddd"
+        assert marks[22][0]["stream_span"] == (0, 6)
+        assert marks[23][0]["stream_span"] == (6, 12)
+
+        # 竞争边界行：M1/M2 同时覆盖 fr=0.228 时唯一归属后起标记 M2
+        marks_tie = {
+            1: [
+                {
+                    "page": 1,
+                    "fraction": 0.200,
+                    "x": 0.1,
+                    "chars": 9,
+                    "runs": [
+                        (_y_for_top(0.200), 61.2, sz, 400.0),
+                        (_y_for_top(0.228), 61.2, sz, 400.0),
+                    ],
+                }
+            ],
+            2: [
+                {
+                    "page": 1,
+                    "fraction": 0.228,
+                    "x": 0.1,
+                    "chars": 6,
+                    "runs": [
+                        (_y_for_top(0.228), 61.2, sz, 400.0),
+                        (_y_for_top(0.243), 61.2, sz, 400.0),
+                    ],
+                }
+            ],
+        }
+        _mark_text_geom(marks_tie, stream, bounds, [(w, h)])
+        assert marks_tie[1][0]["stream_span"][1] <= marks_tie[2][0]["stream_span"][0]
+        assert marks_tie[2][0]["text"] == "cccddd"
+
+    def test_pillar1_form_xobject_plot_excluded_and_tlxc_form_kept(
+        self, tmp_path: Path
+    ) -> None:
+        from pypdf import PdfWriter  # noqa: PLC0415
+        from pypdf.generic import (  # noqa: PLC0415
+            DecodedStreamObject,
+            DictionaryObject,
+            NameObject,
+            RectangleObject,
+        )
+
+        writer = PdfWriter()
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        font_ref = writer._add_object(font)  # noqa: SLF001
+
+        # 无 /TLXC 的绘图 Form XObject（缩放放置后占页面 ~15%）
+        plot_form = DecodedStreamObject()
+        plot_form.set_data(b"BT /F1 10 Tf 1 0 0 1 10 20 Tm (PlotTickLabel999) Tj ET")
+        plot_form[NameObject("/Type")] = NameObject("/XObject")
+        plot_form[NameObject("/Subtype")] = NameObject("/Form")
+        plot_form[NameObject("/BBox")] = RectangleObject([0, 0, 300, 200])
+        plot_form[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+        )
+        plot_ref = writer._add_object(plot_form)  # noqa: SLF001
+
+        # 含 /TLXC 的正文 Form XObject（不得排除）
+        prose_form = DecodedStreamObject()
+        prose_form.set_data(
+            b"BT /F1 12 Tf 1 0 0 1 72 100 Tm "
+            b"/TLXC << /MCID 50001 >> BDC (WrappedBodyProse) Tj 0 -12 Td EMC ET"
+        )
+        prose_form[NameObject("/Type")] = NameObject("/XObject")
+        prose_form[NameObject("/Subtype")] = NameObject("/Form")
+        prose_form[NameObject("/BBox")] = RectangleObject([0, 0, 400, 200])
+        prose_form[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+        )
+        prose_ref = writer._add_object(prose_form)  # noqa: SLF001
+
+        page = writer.add_blank_page(width=612, height=792)
+        content = DecodedStreamObject()
+        content.set_data(
+            b"q 1 0 0 1 100 100 cm /FmPlot Do Q "
+            b"q 1 0 0 1 0 400 cm /FmProse Do Q "
+            b"BT /F1 12 Tf 1 0 0 1 72 720 Tm "
+            b"/TLXC << /MCID 50000 >> BDC (PageBodyText) Tj 0 -12 Td EMC ET"
+        )
+        page[NameObject("/Contents")] = writer._add_object(content)  # noqa: SLF001
+        page[NameObject("/Resources")] = DictionaryObject(
+            {
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref}),
+                NameObject("/XObject"): DictionaryObject(
+                    {
+                        NameObject("/FmPlot"): plot_ref,
+                        NameObject("/FmProse"): prose_ref,
+                    }
+                ),
+            }
+        )
+        pdf = tmp_path / "xobj_excl.pdf"
+        with pdf.open("wb") as fh:
+            writer.write(fh)
+
+        cs = _char_stream(pdf, collect_marks=True)
+        assert "plotticklabel999" not in cs.text
+        assert "wrappedbodyprose" in cs.text
+        assert "pagebodytext" in cs.text
+
+    def test_pillar2_next_bound_overlap_tail_window_and_trusted_mark_end(self) -> None:
+        # 1) _next_non_float_bound 保留 nlo >= rhi 保护，避免重叠短块误截断 raw_hi
+        raw = {1: (10, 60), 2: (40, 80), 3: (100, 140)}
+        assert _next_non_float_bound([1, 2, 3], 0, raw, set(), 500) == 100  # noqa: PLR2004
+
+        # 2) _find_anchor_pos(from_end=True) 从尾部向前扫描（长区间超 240 字符仍可命中尾部）
+        filler = "x" * 600
+        stream = filler + "uniquetailtarget"
+        hit = _find_anchor_pos(
+            stream, "uniquetailtargeX", 0, len(stream), from_end=True
+        )
+        assert hit is not None
+        assert hit[0] >= 595  # noqa: PLR2004
+
+        # 3) 可信 /TLXC 标记且来源以 [[MATH]]/[[CITE]] 结尾时，不回缩丢弃尾公式与引用
+        zh_stream = "早期研究还表明最优批大小主要取决于d而非n243243"
+        nd_full = "早期研究还表明最优批大小主要取决于"
+        raw_src = "早期研究还表明，最优批大小主要取决于 [[MATH_109]]，而非 [[MATH_110]] [[CITE_111]]。"
+        lo, hi = _refine_chunk_span(
+            zh_stream,
+            nd_full,
+            0,
+            len(zh_stream),
+            0,
+            len(zh_stream),
+            raw_src=raw_src,
+            trusted_mark=True,
+        )
+        assert (lo, hi) == (0, len(zh_stream))
+
+        # 4) caption 精修长度受限于上限，避免浮动表格炸穿半页
+        long_stream = "table1cap" + ("z" * 1000)
+        clo, chi = _refine_chunk_span(
+            long_stream,
+            "table1cap",
+            0,
+            len(long_stream),
+            0,
+            len(long_stream),
+            kind="caption",
+            raw_src="Table 1 cap",
+        )
+        assert chi - clo <= 120  # noqa: PLR2004
+
+    def test_pillar3_bracket_and_cite_snapping_interior_and_last(self) -> None:
+        # 两个句子：中间句末尾含 [24, 32, 43]（不应截断为 [24），末句含 [6]。
+        en_line = "First fact [24, 32, 43]. Second claim [6]."
+        stream, geom = _fake_geom([(1, 0.30, 0.32, en_line)])
+        rects = _tile_chunk_beads(
+            "First fact [[CITE_1]]. Second claim [[CITE_2]].",
+            [(0, 22), (23, 47)],
+            stream,
+            geom,
+            0,
+            len(stream),
+            [],
+        )
+        assert len(rects) == 2  # noqa: PLR2004
+        # 第一句应完整包含 `[24, 32, 43].`（x1 覆盖 '.'）
+        dot1_idx = en_line.index("].") + 1
+        assert rects[0][0][3] >= round(geom.lines[0].chars[dot1_idx].x1 * 10000) - 2
+        # 末句应完整包含 `[6].`（x1 覆盖最后 '.'）
+        dot2_idx = len(en_line) - 1
+        assert rects[1][0][3] >= round(geom.lines[0].chars[dot2_idx].x1 * 10000) - 2
+
+    def test_pillar3_gap_aware_tiling_splits_around_unholed_gap(self) -> None:
+        pre = "Alphastartprefixsentencehere"
+        gap = "z" * 240
+        suf = "Omegaendsuffixsentencehere"
+        stream, geom = _fake_geom(
+            [
+                (1, 0.10, 0.12, pre),
+                (1, 0.40, 0.42, gap),
+                (1, 0.70, 0.72, suf),
+            ]
+        )
+        rects = _tile_chunk_beads(
+            f"{pre} {suf}.",
+            [(0, len(pre) + len(suf) + 2)],
+            stream,
+            geom,
+            0,
+            len(stream),
+            [],
+        )
+        # 应该切开中间 0.40 处的杂区，而不是将其一并涂亮
+        assert len(rects[0]) == 2  # noqa: PLR2004
+        ys = [r[2] for r in rects[0]]
+        assert all(y < 3000 or y > 6000 for y in ys)  # noqa: PLR2004
+
+    def test_pillar4_spaced_vs_tight_cite_and_paren_cite(self) -> None:
+        # 紧贴 .[[CITE_1]] 附着前句
+        assert _en_texts("We show this.[[CITE_1]] Next sentence.") == [
+            "We show this.[[CITE_1]]",
+            "Next sentence.",
+        ]
+        # 空白分隔 . [[CITE_100]] 切为新句句首
+        assert _en_texts("Starting later helps. [[CITE_48]] showed this.") == [
+            "Starting later helps.",
+            "[[CITE_48]] showed this.",
+        ]
+        # 闭合括号内 (see e.g. [[CITE_20]]). 不切句
+        assert _en_texts("Results hold (see e.g. [[CITE_20]]).") == [
+            "Results hold (see e.g. [[CITE_20]])."
+        ]
+        # 空白分隔后紧跟闭合括号不切句
+        assert _en_texts("Foo. [[CITE_20]]).") == ["Foo. [[CITE_20]])."]

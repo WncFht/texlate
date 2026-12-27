@@ -65,24 +65,23 @@ def _resolve_align_paths(
     return en_pdf, zh_pdf, sentmap_path, known_shas
 
 
-def _run_align_for_build(
+def _run_align_for_build(  # noqa: PLR0913 -- 显式传入 task_dir 与已解析路径避免 .parent 推算
     en_pdf: Path,
     zh_pdf: Path,
     dual_path: Path,
+    task_dir: Path,
     *,
     dual: dict[str, Any] | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
 ) -> BuildAlignResult | None:
-    """在工作线程内解析源码根并执行单遍 ``align_for_build``，避免事件循环同步 stat。"""
-    zh_dir = dual_path.parent / "zh"
-    src_root = zh_dir if zh_dir.is_dir() else dual_path.parent
+    """在工作线程内执行单遍 ``align_for_build``，源码根统一由 ``docorder`` 按 base→zh→task_dir 解析。"""
     return align_for_build(
         en_pdf,
         zh_pdf,
         dual_path,
         dual_path.with_name("seqpos.json"),
         dual=dual,
-        source_root=src_root,
+        source_root=task_dir,
         known_shas=known_shas,
     )
 
@@ -181,6 +180,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
                 en_pdf,
                 zh_pdf,
                 dual_path,
+                task_root,
                 dual=dual,
                 known_shas=known_shas,
             )
@@ -237,6 +237,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
                 en_pdf,
                 zh_pdf,
                 dual_path,
+                task_root,
                 known_shas=known_shas,
             )
             if align_res is None:
