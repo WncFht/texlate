@@ -14,7 +14,7 @@ align_for_build(en_pdf, zh_pdf, dual_path, cache_path, ...) -> BuildAlignResult 
 
 - `o` 为 `en.pdf` 侧位置，`t` 为 `zh.pdf` 侧位置；单侧命中同样保留，避免在无标记任务上丢失大量可用锚点。
 - `fraction` 为行顶页高分位，`x` 为行左缘页宽分位，`x1` 为行右缘分位（由 `_row_extent` 补齐，供前端栏判定消费）。
-- 缓存文件 `seqpos.json` 的指纹包含 `SEQPOS_CACHE_VERSION` 和 `dual.json`、`en.pdf`、`zh.pdf` 的 SHA-256。指纹变化，或已记录摘要的 `sentmap.json` 缺失、损坏时，`align_for_build` 会重新计算。**算法语义变更时必须递增 `SEQPOS_CACHE_VERSION`**。可使用 `tools/seqpos_warm.py` 幂等预热。
+- 缓存文件 `seqpos.json` 的指纹包含 `SEQPOS_CACHE_VERSION` 和 `dual.json`、`en.pdf`、`zh.pdf` 的 SHA-256。指纹也包含 PyMuPDF 是否可用。指纹变化，或已记录摘要的 `sentmap.json` 缺失、损坏时，`align_for_build` 会重新计算。**算法语义变更时必须递增 `SEQPOS_CACHE_VERSION`**。可使用 `tools/seqpos_warm.py` 幂等预热。
 - 缺少 PDF、无块数据或计算异常时返回 `None`，调用方优雅降级，不阻断阅读器打开。
 
 ## 2. 装配流水线（`assemble.py::compute_seqpos`）

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+import importlib.util
 import json
 import logging
 from dataclasses import dataclass
@@ -776,6 +777,8 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
         "en_sha256": en_sha,
         "zh_sha256": zh_sha,
         "dual_sha256": dual_sha,
+        # 安装几何提取器后必须重算，旧的仅段落缓存没有句子坐标。
+        "geometry": importlib.util.find_spec("pymupdf") is not None,
     }
     sentmap_path = cache_path.with_name(_SENTMAP)
     if (hit := _read_align_cache(cache_path, sentmap_path, fingerprint)) is not None:

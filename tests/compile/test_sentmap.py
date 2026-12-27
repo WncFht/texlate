@@ -1240,3 +1240,31 @@ class TestWave1Regressions:
         seq_beads = [b for b in sentmap["beads"] if b["s"] == 1]
         assert seq_beads
         assert all(r[0] == 4 for b in seq_beads for r in b["e"])  # noqa: PLR2004
+
+
+def test_new_geometry_backend_invalidates_block_only_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF")
+    cache = tmp_path / "seqpos.json"
+
+    def read() -> assemble.BuildAlignResult | None:
+        return assemble.align_for_build(
+            pdf, pdf, tmp_path / "dual.json", cache, dual={"chunks": [{"seq": 0}]}
+        )
+
+    monkeypatch.setattr(assemble.importlib.util, "find_spec", lambda _: None)
+    monkeypatch.setattr(
+        assemble, "_compute_alignment", lambda *_a, **_kw: ({"0": []}, None)
+    )
+    first = read()
+    assert first is not None
+    assert first.sentmap_path is None
+    monkeypatch.setattr(assemble.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(
+        assemble, "_compute_alignment", lambda *_a, **_kw: ({"0": []}, {"beads": []})
+    )
+    second = read()
+    assert second is not None
+    assert second.sentmap_path == tmp_path / "sentmap.json"

@@ -583,7 +583,7 @@ class TestFixloopWiring:
         assert "fixloop" not in snap["error"]
         assert not [e for e in evs if e["type"] == "fixloop"]
         # en + zh 各一编（isolated builds/rev-1-xelatex/zh）——没有第二轮就说明 loop 没跑
-        zh_calls = [x for x in eng.calls if str(x["wdir"]).endswith("/zh")]
+        zh_calls = [x for x in eng.calls if Path(str(x["wdir"])).name == "zh"]
         assert len(zh_calls) == 1
 
     def test_disabled_by_env(

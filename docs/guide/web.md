@@ -4,6 +4,8 @@
 
 ## 启动
 
+需要句级定位的本地用户，请在运行服务的 Python 环境中安装可选依赖 PyMuPDF。通过 uv 管理命令行工具时可用 `uv tool install --force --with pymupdf texlate`。未安装时仍能阅读 PDF，并使用段落定位。添加依赖后重启服务，重新打开旧稿即可重算坐标，无需再次翻译。
+
 ```bash
 texlate web            # http://127.0.0.1:8765
 texlate web -p 9000    # 换端口

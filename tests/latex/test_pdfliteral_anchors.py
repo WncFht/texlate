@@ -238,6 +238,7 @@ def test_align_for_build_sha256_hit_and_invalidation(
         "en_sha256",
         "zh_sha256",
         "dual_sha256",
+        "geometry",
     }
 
     # Second call hits cache without recomputing

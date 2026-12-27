@@ -280,6 +280,7 @@ class TestReaderPublishedRevResolution:
             "en_sha256": "en-sqlite-sha",
             "zh_sha256": "zh-sqlite-sha",
             "dual_sha256": "dual-sqlite-sha",
+            "geometry": True,
         }
         atomic_json(
             cache_path,
