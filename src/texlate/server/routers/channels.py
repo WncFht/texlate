@@ -25,6 +25,7 @@ from texlate.channels import (
     probe_channel,
 )
 from texlate.core.config import env_raw
+from texlate.server.channel_runtime import ChannelRuntimeResponse, channel_runtime
 from texlate.server.http import _api_error
 from texlate.server.settings import server_mode
 
@@ -90,6 +91,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     async def channels_get() -> ChannelsViewResponse:
         """获取脱敏渠道列表、期望路由、当前生效决议与冷却中的渠道 id。"""
         return _view(deps)
+
+    @router.get("/runtime", response_model=ChannelRuntimeResponse)
+    async def channels_runtime() -> ChannelRuntimeResponse:
+        """按渠道与上游模型读取近期本机翻译任务结果。"""
+        return channel_runtime(deps.store, deps.channels_store.load().channels)
 
     @router.put(
         "",

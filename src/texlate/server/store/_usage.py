@@ -10,7 +10,7 @@ from texlate.pipeline.config import usage_cache_hit_rate
 from texlate.server.store._common import _Repo
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
 _STAGE_INT_KEYS = (
     "calls",
@@ -173,3 +173,35 @@ class UsageRepo(_Repo):
             "latency_s": float(row["latency_s"]),
             "by_stage": _parse_by_stage(row["by_stage_json"]),
         }
+
+    def recent_reader_tasks(self) -> Iterator[dict[str, Any]]:
+        """按完成时间倒序读取本机阅读器任务，保留请求失败而未记用量的情况。"""
+        rows = self.conn.execute("""
+            SELECT t.model, t.config_json, t.status, t.started_at, t.finished_at,
+                   COALESCE(u.calls, 0) AS calls,
+                   COALESCE(u.truncated_calls, 0) AS truncated_calls,
+                   CASE WHEN json_valid(u.by_stage_json)
+                        THEN json_extract(u.by_stage_json, '$.retry.calls') END AS retries,
+                   (EXISTS (SELECT 1 FROM files f WHERE f.task_id=t.id AND f.kind='dual_json')
+                    AND EXISTS (SELECT 1 FROM files f WHERE f.task_id=t.id
+                                AND f.kind IN ('zh_pdf','zh_html'))) AS readable
+            FROM tasks t LEFT JOIN task_usage u ON u.task_id=t.id
+            WHERE t.tenant='local' AND t.is_mock=0 AND t.auth_source!='header'
+              AND t.kind IN ('arxiv','arxiv_html','upload_tex')
+              AND t.status IN ('done','partial','failed')
+              AND t.started_at IS NOT NULL AND t.finished_at >= t.started_at
+              AND (u.model IS NULL OR u.model=t.model)
+              AND (u.calls > 0 OR (t.status='failed' AND
+                   CASE WHEN json_valid(t.error_json)
+                        THEN json_extract(t.error_json,'$.code') END GLOB 'provider_*'))
+              AND CASE WHEN json_valid(t.options_json)
+                       THEN COALESCE(json_extract(t.options_json,'$.served_by'),'{}')='{}' END
+              AND NOT EXISTS (
+                  SELECT 1 FROM task_events e WHERE e.task_id=t.id AND e.type='warning'
+                    AND CASE WHEN json_valid(e.data)
+                             THEN json_extract(e.data,'$.code') END='channel_fallback'
+              )
+            ORDER BY t.finished_at DESC, t.id DESC
+        """)
+        for row in rows:
+            yield dict(row)
