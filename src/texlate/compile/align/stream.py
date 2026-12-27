@@ -578,7 +578,8 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
         tuple[int, float, float, float, float, str, str, list[RawChar]]
     ] = []
     page_raws: list[dict[str, Any] | None] = []
-    with _MUPDF_LOCK, pymupdf.open(str(path)) as doc:
+    # 损坏的 PDF 可在 MuPDF 构造文档时抛错，文件句柄会阻止 Windows 封存整个版本目录。
+    with _MUPDF_LOCK, pymupdf.open(stream=path.read_bytes(), filetype="pdf") as doc:
         # 轻量预扫：单次持有 _MUPDF_LOCK 抽取 rawdict、/TLXC 页预检与 Form XObject 候选页
         for pi in range(doc.page_count):
             page = doc[pi]

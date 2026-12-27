@@ -36,8 +36,8 @@ def snapshot_sources(root: Path) -> dict[str, bytes]:
 
 def _compute_text_hunks(before: str, after: str) -> list[dict[str, str]]:
     """计算带上下文行的最小原文 ``(old, new)`` 替换块列表。"""
-    b_lines = before.splitlines(keepends=True)
-    a_lines = after.splitlines(keepends=True)
+    b_lines = before.replace("\r\n", "\n").splitlines(keepends=True)
+    a_lines = after.replace("\r\n", "\n").splitlines(keepends=True)
     sm = difflib.SequenceMatcher(None, b_lines, a_lines, autojunk=False)
     hunks: list[dict[str, str]] = []
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -197,8 +197,9 @@ def apply_fix_overlay(  # noqa: C901, PLR0912, PLR0915 -- 确定性回放多阶�
         text = tgt.read_text(encoding="utf-8", errors="replace")
         changed = False
         for h in hunks:
-            old_blk = str(h.get("old") or "")
-            new_blk = str(h.get("new") or "")
+            # read_text 已将 Windows 换行规范化为 LF，快照和旧补丁也须使用相同口径。
+            old_blk = str(h.get("old") or "").replace("\r\n", "\n")
+            new_blk = str(h.get("new") or "").replace("\r\n", "\n")
             if old_blk and text.count(old_blk) == 1:
                 text = text.replace(old_blk, new_blk, 1)
                 applied_hunks += 1

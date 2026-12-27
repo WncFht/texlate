@@ -525,7 +525,7 @@ _BWRAP_KPSE_RO: Final = (
     "TEXMFMAIN",
     "TEXMFINIT",
 )
-_KPATHSEA_ELEM_RX: Final = re.compile(r"[\s,:{}]+")
+_KPATHSEA_ELEM_RX: Final = re.compile(r"[\s,{}" + re.escape(os.pathsep) + r"]+")
 _SANDBOX_TMP: Final = "/tmp"  # noqa: S108
 
 
@@ -551,7 +551,7 @@ def _texmfdist() -> str | None:
 
 
 def _kpathsea_list(value: str) -> list[str]:
-    """拆 kpathsea 路径列表（``:``/``,``/``{}`` 分隔，剥 ``!`` 与 ``//`` 尾）。"""
+    """拆 kpathsea 路径列表（系统路径分隔符/``,``/``{}`` 分隔，剥 ``!`` 与 ``//`` 尾）。"""
     out = []
     for elem in _KPATHSEA_ELEM_RX.split(value):
         p = elem.lstrip("!").removesuffix("//")

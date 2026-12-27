@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import sys
 import tarfile
 import zipfile
@@ -83,7 +84,7 @@ def test_bwrap_mounts_includes_extra_read_and_hjfy_env(
         root=tmp_path / "work",
         out=tmp_path / "work",
         env={
-            "TEXFORMATS": f"{fmt_dir}:",
+            "TEXFORMATS": f"{fmt_dir}{os.pathsep}",
             "HJFY_CJK_FONT": str(font_file),
         },
         extra_read=(font_dir,),

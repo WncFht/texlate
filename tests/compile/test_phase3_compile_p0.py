@@ -373,7 +373,14 @@ def test_stream_text_layer_closes_pymupdf_doc_and_keeps_font_cache_ctx(
         def __exit__(self, *_a: object) -> None:
             closed["exited"] = True
 
-    monkeypatch.setattr(pymupdf, "open", lambda _p: _FakeDoc())
+    (tmp_path / "dummy.pdf").write_bytes(b"%PDF-dummy")
+
+    def fake_open(*, stream: bytes, filetype: str) -> _FakeDoc:
+        assert stream == b"%PDF-dummy"
+        assert filetype == "pdf"
+        return _FakeDoc()
+
+    monkeypatch.setattr(pymupdf, "open", fake_open)
     s, bounds, dims, _marked, _geom = stream._text_layer_impl(  # noqa: SLF001
         tmp_path / "dummy.pdf", scan_tlxc=False
     )

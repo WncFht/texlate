@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import stat
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -175,7 +176,8 @@ class TestLoadSave:
         assert out.channels[0].id == "ch-p1"
         assert out.channels[0].name == "deepseek"  # 空 name → provider 兜底名
         mode = stat.S_IMODE(store.path.stat().st_mode)
-        assert mode == (stat.S_IRUSR | stat.S_IWUSR)
+        if os.name == "posix":
+            assert mode == (stat.S_IRUSR | stat.S_IWUSR)
         loaded = store.load()
         assert loaded.channels[0].api_key == "sk-test-key"
         assert loaded.route == ch.RouteConfig(channel_id="auto", model="")

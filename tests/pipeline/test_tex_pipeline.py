@@ -279,7 +279,7 @@ class TestFixOverlay:
             "旧译文第一段。\n"
             "\\end{document}\n"
         )
-        (zh1 / "main.tex").write_text(fixed_main, encoding="utf-8")
+        (zh1 / "main.tex").write_text(fixed_main, encoding="utf-8", newline="\r\n")
         (zh1 / "helper.sty").write_text("\\ProvidesPackage{helper}\n", encoding="utf-8")
         (zh1 / "stale.sty").unlink()
 
