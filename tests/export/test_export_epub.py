@@ -343,7 +343,10 @@ def test_resume_from_state(tmp_path: Path) -> None:
     units = list(iter_units(book, soups))
     assert len(units) == 3  # noqa: PLR2004 -- 三段正文
     store = StateStore(
-        state_dir, model="export", pipeline_version="export-epub-2026-10"
+        state_dir,
+        model="MockTranslator",
+        target_lang="Chinese",
+        pipeline_version="export-epub-2026-10",
     )
     store.start(len(units))
     for u in units[:-1]:

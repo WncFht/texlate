@@ -1194,11 +1194,14 @@ class TestSpa:
             assert r.headers["Cache-Control"] == expected, path
 
     def test_stable_names_and_traversal(self, spa_client: TestClient) -> None:
-        """稳定名资源不贴 ``Cache-Control``；穿越形请求全 4xx。"""
-        for path in ("/pdfjs/x.bcmap", "/favicon.ico"):
+        """PDF.js 资源缓存七天，图标沿用默认策略，穿越请求返回 4xx。"""
+        for path, policy in (
+            ("/pdfjs/x.bcmap", "public, max-age=604800"),
+            ("/favicon.ico", None),
+        ):
             r = spa_client.get(path)
             assert r.status_code == HTTPStatus.OK, path
-            assert "Cache-Control" not in r.headers, path
+            assert r.headers.get("Cache-Control") == policy, path
         for path in (
             "/../../pyproject.toml",
             "/%2e%2e/pyproject.toml",
