@@ -4,7 +4,7 @@
 
 输入一个 arXiv ID 或本地 LaTeX 源码，用原生中文 `pdfLaTeX` 引擎（[`hjfy-pdflatex`](https://github.com/nwind/hjfy-pdflatex)）重编译出排版完好的中文 PDF，并在双语阅读器中实现**零 LLM 句级联动对照**。
 
-![获取、解析、翻译、编译与判定管线](shots/bench-pipeline.png)
+![TeXlate 双栏 PDF 阅读器与零 LLM 句级联动高亮](shots/reader-split.png)
 
 ## 核心特性
 
@@ -14,6 +14,8 @@
 - **完整阅读与协作生态**：BYOK 多渠道配置、双栏 Web 阅读器（暗色/纸色主题、滚动同步、引用卡片、源码复制）、Zotero 7 插件、本地源码上传、PDF/EPUB/DOCX 侧车翻译与译文共享包。
 
 ## 工作原理
+
+![获取、解析、翻译、编译与零 LLM 对位管线](shots/bench-pipeline.png)
 
 ```mermaid
 flowchart LR
