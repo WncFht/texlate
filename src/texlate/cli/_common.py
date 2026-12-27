@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 app = typer.Typer(
-    help="arXiv LaTeX 源码 → LLM 段落级翻译 → ctex 重编译中文 PDF。",
+    help="arXiv LaTeX 源码 → LLM 段落级翻译 → hjfy-pdflatex 重编译中文 PDF。",
     no_args_is_help=True,
 )
 

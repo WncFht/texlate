@@ -12,6 +12,8 @@ TeXlate 将 arXiv LaTeX 源码翻译并重编译成中文 PDF，提供双语阅�
 | [渠道与密钥](guide/byok.md)         | 配置模型渠道、凭据和配额         |
 | [导出与共享](guide/export-share.md) | EPUB、DOCX 与共享译文包          |
 
+升级本地论文库前，参见[历史译稿迁移指南](upgrade-guide/v0.1.1/revisions/guide.md)。
+
 ## 当前契约
 
 | 文档                                                                                           | 内容                           |
