@@ -7,8 +7,8 @@
 ```text
 latex.api.scan_tex_tree (chunks[])
   → 断点、缓存命中和篇内去重
-  → 术语表四层物化 + 文档级过滤 + 占位符清单行
-  → 按 chunk kind 装配 system prompt
+  → 文档术语过滤 + 冻结 system 前缀
+  → 按角色组织 user 消息，按成员限定标记提示
   → 全量装箱成批 / 超长块切分 → 并发 worker 池 + 重试阶梯 → xlat/validate 即时校验与拦截网
   → reconstruct 回写源码 → compile/prepare 预处理与注入 → 编译 + logfix + fixloop
 ```
@@ -21,17 +21,18 @@ latex.api.scan_tex_tree (chunks[])
 
 执行阶段：
 
-1. **断点恢复**：载入已有状态（仅 `ok`/`partial` 视为已完成；原文变化触发重译，且恢复条目必须通过 `xlat/validate/veto.py` 拦截网复核）。
+1. **断点恢复**：载入已有状态（仅 `ok`/`partial` 视为已完成，原文或角色变化触发重译，且恢复条目必须通过 `xlat/validate/veto.py` 拦截网复核）。
 2. **分流**：纯占位符块直接跳过；`[[BIB_` 前缀块原文透传并记告警；超过长度硬上限（`CHUNK_HARD_LIMIT=6000`）的长块按安全句界切分为子块翻译再拼回。
 3. **缓存和术语**。先查询段缓存并去重。开启自动抽词后，只有存在未命中的普通块或切分块时才发起抽词请求。候选文本仍取自全文，优先使用摘要与节标题。随后按论文类目过滤术语表、提取上下文并冻结前缀。
-4. **装箱与调度（`pipeline/batch.py` / `single.py` / `ledger.py`）**：按 `kind` 分组装箱，首发单个请求预热提示词前缀缓存，随后由并发 worker 池（`DEFAULT_CONCURRENCY=10`）并行消费队列并实时落账。
+4. **装箱与调度（`xlat/batch.py`、`xlat/pipeline/runner.py` 和 `ledger.py`）**：按 `kind` 分组装箱，首发单个请求预热提示词前缀缓存，随后由并发 worker 池（`DEFAULT_CONCURRENCY=10`）并行消费队列并实时落账。
 
 ## 2. 块类型与提示词（`xlat/prompts.py`）
 
-支持六种块类型：`para`、`caption`、`section_title`、`abstract`、`table_text`、`env_text`。`build_system_prompt` 按固定顺序装配：公共指令头、块类型任务句、可选论文上下文、编号约束规则（含范围、保护 LaTeX、转义字符、样式命令、块类型专项约束、输出纯净度、标点与空格、控制序列边界、译文质量、防提示注入、占位符规则、人名保留与批量协议）以及末尾 `<Glossary>` 块[^prompt-gloss]。
+`document_prefix` 统一组装主译与重建前缀。system 包含任务规则、可选的主题参考和按篇过滤的术语表。对 `para`、`caption`、`section_title`、`abstract`、`table_text`、`env_text` 使用同一个前缀。角色说明、批协议和本次源文放在 user。已冻结的修订保留原 system 和缓存键。
 
-- 纠错重译使用专用 `_CORRECTOR_SYSTEM` 与 `[Original]` / `[Translation]` / `[Error]` 三段式用户输入。
-- `PROMPT_VERSION` 进入文件级缓存键、服务端段级缓存指纹以及 `pipeline/share.py::PIPELINE_VERSION`，提示词语义变更自动使旧缓存失效。
+`context_guidance` 优先使用任务显式值，其次使用任务创建时的全局设置，默认开启。开启时主题摘录取摘要或开篇，去掉具体标记编号并限制在 460 字符以内。LaTeX 首译只为当前条目额外提示短行内公式、叙述式或括号式引文。提示用成员号和去掉括号的标记名指向正文，不发送文献键。每项最多 8 条，每次请求的提示行合计最多 640 字符。关闭时省略主题摘录和首译对象提示，保留词表和结构校验。纠错仍可使用当前块的错误及受限原值。
+
+`PROMPT_VERSION` 参与产物键与段缓存身份，共享包单独记录 `prompt_ver`。变更后旧产物可阅读，新请求不会沿用旧版提示的普通缓存。实测边界见 [Flash 请求对照](../research/2026-12-28-Flash翻译请求对照.md)。
 
 ## 3. 占位符族（`xlat/placeholders.py`）
 
@@ -46,30 +47,24 @@ latex.api.scan_tex_tree (chunks[])
 
 ## 4. 批量协议（`xlat/batch.py`）
 
-- **全量装箱**：`pack_batches`（`BATCH_MAX_CHARS=12000`、`BATCH_MAX_ITEMS=32`、`BATCH_MIN_CHARS=2500`）按真实成员开销（含 `[n]` 编号与 `keep:` 清单长度）均衡切批。
-- **请求格式**：行首 `[1]...[n]` 编号；含占位符的成员附带 `keep: <ids> |` 前缀明确必须保留的占位符列表，显著降低高密度占位符块的漏标重译率[^keep-roster]。
-- **解析与退化**：`parse_batch_response` 仅识别行首编号与合法 `@@` 分隔，自动剥除模型回显的 `keep:` 协议前缀；若条目数量不符、越界或出现歧义，整批退回逐块单翻。
+`pack_batches` 按同类块装箱，默认 `batch_max_chars=12000`、`batch_max_items=32`、`batch_min_chars=2500`。输入用行首编号，不重复发送全文标记名单。`parse_batch_response` 先按编号校验和归位，再尝试独占行 `@@` 分隔。批截断或协议不完整时二分，已解析的批次只修复验收失败的成员。常规调用仍使用非流式响应，流式恢复必须收到完整终帧。
 
 ## 5. 并发、退避、熔断与重试阶梯
 
 - **三级并发作用域（`xlat/pipeline/translator.py`）**：按固定顺序获取 `global`（服务总并发）→ `ch:<channel_id>`（渠道并发上限）→ `ch:<channel_id>:<wire_model>`（模型并发上限）信号量，杜绝跨协程死锁。
 - **退避重试（`xlat/retry.py::RetryPolicy`）**：默认最多 5 次尝试，指数退避；对 HTTP 429 与超时施加下限等待，并尊重响应体或响应头中的 `Retry-After`（封顶 60s）[^texglot]。
 - **认证熔断（`xlat/authgate.py::AuthGate`）**：连续认证错误达到阈值（默认 3 次）即闩锁熔断，中止剩余请求并抛出 `AuthTrippedError`，避免无效凭据耗尽重试配额。
-- **四级语义重试阶梯（`xlat/retry.py::translate_with_ladder`）**：
-  1. 整段重试（第 2 次使用纠错提示词或带 `previous_validation_error`）；
-  2. 闭合作用域行级拆分翻译（`_stage_lines`），坏行回填原文；
-  3. 槽位 JSON 翻译（`_stage_slots`，`⟪S%04d⟫` + `json_object`），按字符严格拒绝残留标记；
-  4. 仍不通过则回退原文（`fallback_orig`），块状态落为 `fault`（`error_kind="validate"`）。
+- **任务内并发**。主译的批、拆批重试、单段和修复共用同一信号量。等待子批时不占许可。渠道的全局、渠道、模型限额继续生效。独立的残英清扫仍使用自己的预算。
+- **语义重试**。`xlat/pipeline/repair.py` 在单块预算内依次尝试带错误反馈的修订、按句切分和槽位 JSON。耗尽后明确留原并保留诊断。
 
-## 6. 拦截网、断点与三层缓存
+## 6. 拦截网、断点与缓存
 
 `xlat/validate/veto.py` 与 `xlat/validate/main.py::CACHE_VETO_RULES` 共享六类硬否决规则（`leftover_ph`/`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`），统一把关缓存读写、断点恢复、主链产出与单块重译。
 
-| 缓存层级 | 键构成                                                                                                                   | 落点                                                      |
-| -------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| 段级     | `xlat/state.py::segment_key`（角色、原文、失效标签与占位符布局快照的 sha256）                                            | 本地 `cache-{file16}.json`；服务端 `translation_cache` 表 |
-| 文件级   | `xlat/state.py::file_cache_key`（prompt 版本、端点、模型、语言、术语与上下文指纹前 16 位）                               | 本地缓存文件名                                            |
-| 任务级   | `pipeline/share.py::cache_key_for`（论文 id@版本、模型、`PIPELINE_VERSION`、语言、通道、前置集、产物选项与可选凭据指纹） | 服务端 `tasks.cache_key` 活跃去重索引                     |
+| 缓存层级 | 键构成                                                                                                                   | 落点                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
+| 段级     | `xlat/state.py::segment_key`（角色、原文、上下文开关与当前块引用的标记原值摘要）                                         | 调用方缓存或服务端 `translation_cache` 表 |
+| 任务级   | `pipeline/share.py::cache_key_for`（论文 id@版本、模型、`PIPELINE_VERSION`、语言、通道、前置集、产物选项与可选凭据指纹） | 服务端 `tasks.cache_key` 活跃去重索引     |
 
 `TEXLATE_CACHE_SCOPE=per_key` 时任务级与段级键均混入 API key 摘要实现按凭据隔离，默认 `shared` 共享公开论文译文。服务端只复用同租户的已完成任务。任务键纳入引擎、入口、术语表路径、翻译和修复配置，忽略并发等调度参数。就地修改同路径词表时应请求重新生成。`xlat/state.py` 将断点追加到权限为 0600 的 `state.jsonl`。本地 TeX 和文档导出按模型、管线版本和目标语言过滤运行记录，缺少所需身份的旧记录不会命中。
 
@@ -82,7 +77,7 @@ latex.api.scan_tex_tree (chunks[])
 3. 学科类目表（`xlat/terms/index.yaml` 映射到对应 CSV，种子来源 LaTeXTrans[^latextrans]）
 4. 内建默认表（`xlat/terms/default.csv`）
 
-启动时按文档全文过滤仅保留本文命中的词条，并按固定顺序序列化至 system prompt 末尾以最大化前缀缓存命中。文档占位符清单以区间压缩形式（如 `[[MATH_1]]..[[MATH_3]]`）单行输出，避免 O(占位符数 × 调用数) 的重复 token 消耗。
+启动时按文档全文过滤仅保留本文命中的词条，并按固定顺序序列化至 system prompt 末尾以最大化前缀缓存命中。新请求不在词表内附加全篇占位符。
 
 `xlat/autogloss.py` 支持在翻译前抽取论文专有术语（服务端任务通过 `options.auto_glossary` 默认启用；本地 mock/评测链路受 `TEXLATE_AUTO_GLOSSARY` 控制）。
 
@@ -96,19 +91,14 @@ latex.api.scan_tex_tree (chunks[])
 
 ## 9. 状态词表
 
-| 域       | 字段                     | 取值                                                                          | 定义位置                 |
-| -------- | ------------------------ | ----------------------------------------------------------------------------- | ------------------------ |
-| 块状态   | `ChunkResult.status`     | `ok` / `partial`（阶梯恢复）/ `fault`（含回退原文）/ `skipped`                | `xlat/pipeline/types.py` |
-| 阶梯状态 | `LadderResult.status`    | `ok` / `recovered` / `fallback_orig`                                          | `xlat/retry.py`          |
-| 错误类别 | `ChunkResult.error_kind` | `""` / `auth` / `provider` / `crash` / `validate`                             | `xlat/pipeline/types.py` |
-| 残余清扫 | `xlat/resid.py`          | 回写后扫描译文树中遗漏的成段英文并定向补译（`TEXLATE_NO_RESID_SWEEP=1` 可关） | `xlat/resid.py`          |
+| 域       | 字段                     | 取值                                                                  | 定义位置                 |
+| -------- | ------------------------ | --------------------------------------------------------------------- | ------------------------ |
+| 块状态   | `ChunkResult.status`     | `ok` / `partial`（阶梯恢复）/ `fault`（含回退原文）/ `skipped`        | `xlat/pipeline/types.py` |
+| 错误类别 | `ChunkResult.error_kind` | `""` / `auth` / `provider` / `crash` / `validate`                     | `xlat/pipeline/types.py` |
+| 残余清扫 | `xlat/resid.py`          | 构建前按译块发现残留英文并定向补译（`TEXLATE_NO_RESID_SWEEP=1` 可关） | `xlat/resid.py`          |
 
 ### 参考文献
 
 [^texglot]: TeXlate 调研档案：归一化、缓存键、重试阶梯与沙箱实测。[research/2026-10-16-编译与修复实验.md](../research/2026-10-16-编译与修复实验.md)
-
-[^prompt-gloss]: TeXlate 调研档案：prompt 套件与术语表工程规格。[research/2026-10-16-编译与修复实验.md](../research/2026-10-16-编译与修复实验.md)
-
-[^keep-roster]: TeXlate 调研档案：高密度占位符批处理与 keep 清单实验。[research/2026-10-16-编译与修复实验.md](../research/2026-10-16-编译与修复实验.md)
 
 [^latextrans]: NiuTrans. LaTeXTrans（术语表种子来源，MIT；arXiv 2508.18791）. [github.com/NiuTrans/LaTeXTrans](https://github.com/NiuTrans/LaTeXTrans)

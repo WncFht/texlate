@@ -46,6 +46,8 @@
 
 `CACHE_VETO_RULES`（`xlat/validate/main.py`）定义缓存写入与读取的六类硬否决规则：`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`。实测验证见 [解析与校验实验](../research/2026-10-16-解析与校验实验.md)[^rules-lab]。
 
+新译、段缓存与断点共用占位符错误检查。缺失、额外重复、拼错和结构锚点损坏都拒绝复用。仅涉及合法语序调整的警告不阻止交付。结构合格仍需独立检查数学变量和引用归属。
+
 ## 3. 拦截网（`xlat/validate/veto.py`）
 
 `veto.py` 定义统一拦截注册表（`VetoNet`），与 `CACHE_VETO_RULES` 保持六项镜像：`leftover_ph`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`。公开入口：
