@@ -244,4 +244,24 @@ describe("SyncEngine", () => {
 
         e.dispose();
     });
+
+    it("dispose() 复用构造期缓存的 el，PdfPane 卸载清 session 后 getter 抛错也不中断清理", () => {
+        const A = fakePane("original", [0, 1000]);
+        const B = fakePane("translated", [0, 1000]);
+        let mounted = true;
+        const wrap = (p: ReturnType<typeof fakePane>) => ({
+            side: p.side,
+            get el() {
+                if (!mounted) throw new Error("PdfPane: session not mounted");
+                return p.el;
+            },
+            pages: () => p.pages(),
+        });
+        const e = new SyncEngine(wrap(A), wrap(B), (pos) => pos);
+        mounted = false;
+        expect(() => e.dispose()).not.toThrow();
+        expect(() => e.dispose()).not.toThrow();
+        // 已卸载后再触发滚动也不抛错
+        expect(() => A.fel.scrollTo(500)).not.toThrow();
+    });
 });

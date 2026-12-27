@@ -177,13 +177,17 @@ export function createNavController(store: ReaderStore) {
             const otherSide = other(side);
             const src = store.handles()[otherSide];
             if (!me || !src) continue;
-            const expected = scrollTopFor(
-                me,
-                store.mapper()(capturePos(src), otherSide),
-            );
-            next[side] =
-                expected !== null &&
-                Math.abs(me.el.scrollTop - expected) > JUMPBACK_PX;
+            try {
+                const expected = scrollTopFor(
+                    me,
+                    store.mapper()(capturePos(src), otherSide),
+                );
+                next[side] =
+                    expected !== null &&
+                    Math.abs(me.el.scrollTop - expected) > JUMPBACK_PX;
+            } catch {
+                /* 窗格拆解期跳过 */
+            }
         }
         setDrift(next);
     };
@@ -741,6 +745,7 @@ export function createNavController(store: ReaderStore) {
 
     onCleanup(() => {
         engine?.dispose();
+        engine = null;
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
         if (modeJumpRaf) window.cancelAnimationFrame(modeJumpRaf);
         clearAllMirrorTimers();

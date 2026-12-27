@@ -577,7 +577,13 @@ export function createCommandBus(
     // ---------- 句游标宿主 ----------
     const cursorHost = createCursorHost({
         bodyOf: store.bodyOf,
-        paneOf: (side) => store.handles()[side]?.el,
+        paneOf: (side) => {
+            try {
+                return store.handles()[side]?.el;
+            } catch {
+                return undefined;
+            }
+        },
         liveEl: () => refs.liveEl() ?? null,
         suppressed: cursorSuppressed,
     });

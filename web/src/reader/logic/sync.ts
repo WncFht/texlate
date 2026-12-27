@@ -252,30 +252,32 @@ export class SyncEngine {
             }
         };
         for (const p of [A, B]) {
+            // 构造期缓存 DOM 元素，避免卸载阶段调用 handle.el getter（如 PdfPane 已清 session）抛错中断 SolidJS 清理
+            const el = p.el;
             const listener = () => this.onScroll(p);
-            p.el.addEventListener("scroll", listener, { passive: true });
+            el.addEventListener("scroll", listener, { passive: true });
             for (const ev of ["wheel", "touchstart", "pointerdown"] as const) {
-                p.el.addEventListener(ev, onUserIntent, {
+                el.addEventListener(ev, onUserIntent, {
                     passive: true,
                     capture: true,
                 });
             }
-            p.el.addEventListener("keydown", onKeyDown, {
+            el.addEventListener("keydown", onKeyDown, {
                 passive: true,
                 capture: true,
             });
             this.disposers.push(() => {
-                p.el.removeEventListener("scroll", listener);
+                el.removeEventListener("scroll", listener);
                 for (const ev of [
                     "wheel",
                     "touchstart",
                     "pointerdown",
                 ] as const) {
-                    p.el.removeEventListener(ev, onUserIntent, {
+                    el.removeEventListener(ev, onUserIntent, {
                         capture: true,
                     });
                 }
-                p.el.removeEventListener("keydown", onKeyDown, {
+                el.removeEventListener("keydown", onKeyDown, {
                     capture: true,
                 });
             });
@@ -284,8 +286,9 @@ export class SyncEngine {
 
     dispose() {
         this.dead = true;
-        for (const d of this.disposers) d();
+        const ds = this.disposers;
         this.disposers = [];
+        for (const d of ds) d();
     }
 
     get navMuted(): boolean {
@@ -327,7 +330,7 @@ export class SyncEngine {
     }
 
     private onScroll(src: PaneLike) {
-        if (!this.syncing || this.navMuted || this.jumpHeld) return;
+        if (this.dead || !this.syncing || this.navMuted || this.jumpHeld) return;
         const it = this.ignoreTop.get(src.el);
         if (it !== undefined) {
             this.ignoreTop.delete(src.el);
