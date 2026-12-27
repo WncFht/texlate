@@ -7,7 +7,13 @@
 //   - 句游标宿主 → cmd/cursor.ts (createCursorHost)
 //   - 本模块聚焦命令注册、命中快照（O(1) dualBySeq 索引）、EscStack 与键盘分发。
 
-import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+    onMount,
+} from "solid-js";
 import { type DualChunk, type KeptRef } from "../../api/client";
 import { settingsStore } from "../../stores/settings";
 import { toast } from "../../stores/toastStore";
@@ -574,7 +580,10 @@ export function createCommandBus(
         escStack.isOpen("info") ||
         escStack.isOpen("help");
 
-    // ---------- 句游标宿主 ----------
+    // ---------- 句游标宿主（DOM 走哨兵分句，PDF 直读 SentMapIndex） ----------
+    const dualChunkOf = (seq: number): DualChunk | undefined =>
+        dualBySeq().get(String(seq));
+
     const cursorHost = createCursorHost({
         bodyOf: store.bodyOf,
         paneOf: (side) => {
@@ -584,8 +593,34 @@ export function createCommandBus(
                 return undefined;
             }
         },
+        pdfOf: (side) => {
+            const h = store.handles()[side];
+            if (!h || ("bodyEl" in h && typeof h.bodyEl === "function")) {
+                return null;
+            }
+            const pdf = h as PaneHandle;
+            if (!pdf.sentOverlay) return null;
+            try {
+                return {
+                    pane: pdf.el,
+                    overlay: pdf.sentOverlay,
+                    pageOf: () => pdf.pageNumber(),
+                    jumpPos: (pos, vf) => pdf.jump(pos, vf),
+                };
+            } catch {
+                return null;
+            }
+        },
+        sentmapIndex: () => store.sentmapIndex(),
+        dualChunkOf,
         liveEl: () => refs.liveEl() ?? null,
         suppressed: cursorSuppressed,
+    });
+
+    // sentmap.json 异步到达或 preserveReading 重载时自动同步 PDF 句游标
+    createEffect(() => {
+        store.sentmapIndex();
+        cursorHost.syncSentmap();
     });
 
     // ---------- 键盘分发 + ⌘-Inspect + 公式点击委托 ----------

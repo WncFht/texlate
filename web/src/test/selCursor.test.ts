@@ -14,12 +14,25 @@ import {
     type Mock,
 } from "vitest";
 import {
+    beadTextOf,
+    createCursorHost,
     makeCursor,
+    makePdfCursor,
     segmentDoc,
     sentenceText,
     type Cursor,
     type SentMark,
 } from "../reader/cmd/cursor";
+import {
+    buildSentMapIndex,
+    createPdfSentOverlay,
+    type PdfOverlayEventBus,
+    type SentMap,
+    type SentMapIndex,
+} from "../reader/pdf/pdfSentOverlay";
+import type { DualChunk } from "../api/client";
+import type { Pos } from "../reader/logic/alignment";
+import { t } from "../i18n";
 
 const EN_HTML =
     `<div data-chunk="S0">Alpha four. Beta five.</div>` +
@@ -265,5 +278,408 @@ describe("cursor modal (roving)", () => {
         press("j");
         expect(live.textContent).toContain("S2/6");
         expect(says().length).toBeGreaterThanOrEqual(2);
+    });
+});
+
+// ---------------------------------------------------------------- PDF 句游标（SentMapIndex 唯一事实源）
+
+const makeRect = (left: number, top: number, width: number, height: number) =>
+    ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+    }) as DOMRect;
+
+const noopBus: PdfOverlayEventBus = { on: () => {}, off: () => {} };
+
+function makePdfSideFixture(side: "original" | "translated", pages: number[]) {
+    const hostPane = document.createElement("div");
+    hostPane.className = "pane pane-pdf";
+    hostPane.setAttribute("data-side", side);
+    const container = document.createElement("div");
+    container.className = "pdf-container";
+    container.tabIndex = 0;
+    container.getBoundingClientRect = () => makeRect(0, 0, 500, 1000);
+    const pageMap = new Map<number, HTMLElement>();
+    for (const p of pages) {
+        const pg = document.createElement("div");
+        pg.className = "page";
+        pg.setAttribute("data-page-number", String(p));
+        pg.getBoundingClientRect = () => makeRect(0, (p - 1) * 1000, 500, 1000);
+        const tl = document.createElement("div");
+        tl.className = "textLayer";
+        tl.textContent = "should never be segmented";
+        pg.appendChild(tl);
+        container.appendChild(pg);
+        pageMap.set(p, pg);
+    }
+    hostPane.appendChild(container);
+    document.body.appendChild(hostPane);
+    const overlay = createPdfSentOverlay({
+        eventBus: noopBus,
+        viewer: { container },
+        pageDiv: (page) => pageMap.get(page),
+    });
+    return { hostPane, container, pageMap, overlay };
+}
+
+const PDF_CHUNKS: DualChunk[] = [
+    {
+        seq: 10,
+        en: "First sentence [[MATH_1]]. Second sentence.",
+        zh: "第一句 [[MATH_1]]。第二句。",
+        ph: { "[[MATH_1]]": "$x$" },
+    },
+    {
+        seq: 25,
+        en: "Sparse block sentence.",
+        zh: "稀疏块句子。",
+    },
+    {
+        seq: 100,
+        en: "English only sentence.",
+        zh: "",
+    },
+];
+
+const PDF_SENTMAP: SentMap = {
+    v: 1,
+    beads: [
+        {
+            s: 10,
+            e: [[1, 1000, 1000, 4500, 1400]],
+            z: [[1, 1000, 1000, 4500, 1400]],
+            eo: [0, 26],
+            zo: [0, 15],
+        },
+        {
+            // 仅中文有几何框 → original 侧游标必须跳过此 bead
+            s: 10,
+            e: [],
+            z: [[1, 1000, 1600, 4500, 1900]],
+            zo: [15, 19],
+        },
+        {
+            s: 10,
+            e: [[1, 1000, 2000, 4500, 2400]],
+            z: [[1, 1000, 2000, 4500, 2400]],
+            eo: [27, 43],
+            zo: [15, 19],
+        },
+        {
+            s: 25,
+            e: [[2, 1000, 500, 4500, 900]],
+            z: [[2, 1000, 500, 4500, 900]],
+            eo: [0, 22],
+            zo: [0, 6],
+        },
+        {
+            s: 100,
+            e: [[2, 1000, 5000, 4500, 5400]],
+            z: [],
+            eo: [0, 22],
+        },
+    ],
+};
+
+describe("beadTextOf", () => {
+    it("slices eo/zo, clamps bounds, unmasks [[PH]], handles missing span", () => {
+        const b0 = PDF_SENTMAP.beads[0]!;
+        expect(beadTextOf(b0, "en", PDF_CHUNKS[0])).toBe("First sentence $x$.");
+        expect(beadTextOf(b0, "zh", PDF_CHUNKS[0])).toBe("第一句 $x$。");
+        expect(
+            beadTextOf({ s: 10, e: [], z: [] }, "en", PDF_CHUNKS[0]),
+        ).toBe("");
+        expect(
+            beadTextOf(
+                { s: 10, e: [], z: [], eo: [-5, 999] },
+                "en",
+                PDF_CHUNKS[0],
+            ),
+        ).toBe("First sentence $x$. Second sentence.");
+        expect(beadTextOf(b0, "en", undefined)).toBe("");
+    });
+});
+
+describe("PDF cursor modal (SentMapIndex)", () => {
+    const chunkMap = new Map(PDF_CHUNKS.map((c) => [c.seq, c]));
+    let enFix!: ReturnType<typeof makePdfSideFixture>;
+    let zhFix!: ReturnType<typeof makePdfSideFixture>;
+    let liveEl!: HTMLElement;
+    let pdfCur!: Cursor;
+    let jumpSpy!: Mock<(pos: Pos, vf?: number) => void>;
+    let notifySpy!: Mock<(kind: "info" | "ok" | "err", msg: string) => void>;
+    let pdfClip = "";
+    let suppressed = false;
+
+    const sendKey = (
+        target: Element,
+        key: string,
+        init: KeyboardEventInit = {},
+    ) => {
+        const e = new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+            ...init,
+        });
+        target.dispatchEvent(e);
+        return e;
+    };
+
+    beforeEach(() => {
+        document.body.innerHTML = `<div id="srLive" aria-live="polite"></div>`;
+        liveEl = document.getElementById("srLive")!;
+        enFix = makePdfSideFixture("original", [1, 2]);
+        zhFix = makePdfSideFixture("translated", [1, 2]);
+        pdfClip = "";
+        suppressed = false;
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: (txt: string) => {
+                    pdfClip = txt;
+                    return Promise.resolve();
+                },
+            },
+        });
+        jumpSpy = vi.fn();
+        notifySpy = vi.fn();
+        const index = buildSentMapIndex(PDF_SENTMAP);
+        pdfCur = makePdfCursor({
+            pane: enFix.container,
+            side: "original",
+            index,
+            overlay: enFix.overlay,
+            otherOverlay: () => zhFix.overlay,
+            dualChunkOf: (seq) => chunkMap.get(seq),
+            pageOf: () => 1,
+            jumpPos: jumpSpy,
+            live: liveEl,
+            capture: true,
+            suppressed: () => suppressed,
+            onNotify: notifySpy,
+        });
+    });
+
+    afterEach(() => {
+        pdfCur.dispose();
+        enFix.overlay.dispose();
+        zhFix.overlay.dispose();
+        document.body.innerHTML = "";
+    });
+
+    it("v enters directly from SentMapIndex with zero .sb DOM scraping", () => {
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        expect(pdfCur.state.mode).toBe("cursor");
+        expect(pdfCur.state.cur).toBe(0);
+        expect(enFix.container.querySelectorAll("i.sb").length).toBe(0);
+        expect(
+            enFix.pageMap.get(1)!.querySelectorAll(".sa-active").length,
+        ).toBe(1);
+        expect(liveEl.textContent).toContain("S1/4: First sentence $x$.");
+        // 首句已在视口 [0, 1000] 内 → 不触发无谓 jump
+        expect(jumpSpy).not.toHaveBeenCalled();
+    });
+
+    it("j/k/ArrowDown/ArrowUp/Home/End navigate only beads with rects on this side", () => {
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        sendKey(enFix.container, "j");
+        expect(pdfCur.state.cur).toBe(1);
+        expect(pdfCur.state.payload?.text).toBe("Second sentence.");
+        sendKey(enFix.container, "ArrowDown");
+        expect(pdfCur.state.cur).toBe(2); // 跳入第 2 页 seq=25 → 触发 jumpPos
+        expect(jumpSpy).toHaveBeenCalledWith(
+            { page: 2, fraction: 0.05, x: 0.1 },
+            0.25,
+        );
+        sendKey(enFix.container, "ArrowUp");
+        expect(pdfCur.state.cur).toBe(1);
+        sendKey(enFix.container, "k");
+        expect(pdfCur.state.cur).toBe(0);
+        sendKey(enFix.container, "k");
+        expect(pdfCur.state.cur).toBe(0);
+        sendKey(enFix.container, "End");
+        expect(pdfCur.state.cur).toBe(3);
+        sendKey(enFix.container, "Home");
+        expect(pdfCur.state.cur).toBe(0);
+    });
+
+    it("]/[ navigate sparse seq chunks (10 -> 25 -> 100 -> 25 -> 10)", () => {
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        sendKey(enFix.container, "]");
+        expect(pdfCur.state.cur).toBe(2); // seq=25
+        sendKey(enFix.container, "]");
+        expect(pdfCur.state.cur).toBe(3); // seq=100
+        sendKey(enFix.container, "[");
+        expect(pdfCur.state.cur).toBe(2); // seq=25
+        sendKey(enFix.container, "[");
+        expect(pdfCur.state.cur).toBe(0); // seq=10
+    });
+
+    it("Enter toggles selected state (hot + flash); Esc clears slots and refocuses", () => {
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        sendKey(enFix.container, "Enter");
+        expect(pdfCur.state.mode).toBe("selected");
+        expect(
+            enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length,
+        ).toBe(1);
+        expect(
+            enFix.pageMap.get(1)!.querySelectorAll(".sa-flash").length,
+        ).toBe(1);
+        sendKey(enFix.container, "Enter");
+        expect(pdfCur.state.mode).toBe("cursor");
+        expect(
+            enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length,
+        ).toBe(0);
+        sendKey(enFix.container, "Enter");
+        sendKey(enFix.container, "Escape");
+        expect(pdfCur.state.mode).toBe("idle");
+        expect(enFix.overlay.hasActive()).toBe(false);
+        expect(
+            enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length,
+        ).toBe(0);
+        expect(document.activeElement).toBe(enFix.container);
+    });
+
+    it("t peeks peer text + lights peer overlay; c/y copy current payload", async () => {
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        sendKey(enFix.container, "t");
+        expect(pdfCur.state.payload).toEqual({
+            text: "第一句 $x$。",
+            side: "translated",
+        });
+        expect(notifySpy).toHaveBeenCalledWith("info", "第一句 $x$。");
+        expect(
+            zhFix.pageMap.get(1)!.querySelectorAll(".sa-peer").length,
+        ).toBe(1);
+        sendKey(enFix.container, "y");
+        await Promise.resolve();
+        expect(pdfClip).toBe("第一句 $x$。");
+
+        // 切到仅英文的 seq=100 → t 提示无对位译文，同时清除上一句 peer 高亮
+        sendKey(enFix.container, "End");
+        expect(
+            zhFix.pageMap.get(1)!.querySelectorAll(".sa-peer").length,
+        ).toBe(0);
+        notifySpy.mockClear();
+        sendKey(enFix.container, "t");
+        expect(notifySpy).toHaveBeenCalledWith("info", t.reader.cursorNoAligned);
+        sendKey(enFix.container, "c");
+        await Promise.resolve();
+        expect(pdfClip).toBe("English only sentence.");
+    });
+
+    it("Tab exits naturally; suppressed() lets keys pass through", () => {
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        suppressed = true;
+        const eSup = sendKey(enFix.container, "j");
+        expect(eSup.defaultPrevented).toBe(false);
+        expect(pdfCur.state.cur).toBe(0);
+        suppressed = false;
+        const eTab = sendKey(enFix.container, "Tab");
+        expect(eTab.defaultPrevented).toBe(false);
+        expect(pdfCur.state.mode).toBe("idle");
+    });
+
+    it("firstVisible skips scrolled-out mounted beads and falls back to pageOf", () => {
+        enFix.container.getBoundingClientRect = () =>
+            makeRect(0, 220, 500, 1000);
+        enFix.container.focus();
+        sendKey(enFix.container, "v");
+        // bead 0 bottom = 140 < 220 → 跳过；bead 2 top = 200, bottom = 240 >= 220 → 命中 idx=1
+        expect(pdfCur.state.cur).toBe(1);
+        pdfCur.dispose();
+
+        // 模拟虚拟化：page 1 已卸载，page 2 为当前页但未挂载
+        const unmountedOverlay = createPdfSentOverlay({
+            eventBus: noopBus,
+            viewer: { container: enFix.container },
+            pageDiv: () => undefined,
+        });
+        const cur2 = makePdfCursor({
+            pane: enFix.container,
+            side: "original",
+            index: buildSentMapIndex(PDF_SENTMAP),
+            overlay: unmountedOverlay,
+            pageOf: () => 2,
+        });
+        try {
+            cur2.enter();
+            expect(cur2.state.cur).toBe(2); // seq=25 on page 2
+        } finally {
+            cur2.dispose();
+            unmountedOverlay.dispose();
+        }
+    });
+});
+
+describe("createCursorHost PDF SentMapIndex lifecycle", () => {
+    it("async sentmapIndex arrival activates PDF cursor without segmentDoc or clobbering idle active slot", () => {
+        document.body.innerHTML = `<div id="srLive" aria-live="polite"></div>`;
+        const enFix = makePdfSideFixture("original", [1, 2]);
+        let curIdx: SentMapIndex | null = null;
+        const chunkMap = new Map(PDF_CHUNKS.map((c) => [c.seq, c]));
+
+        const host = createCursorHost({
+            bodyOf: () => null,
+            paneOf: () => enFix.container,
+            pdfOf: (side) =>
+                side === "original"
+                    ? {
+                          pane: enFix.container,
+                          overlay: enFix.overlay,
+                          pageOf: () => 1,
+                      }
+                    : null,
+            sentmapIndex: () => curIdx,
+            dualChunkOf: (seq) => chunkMap.get(seq),
+            liveEl: () => document.getElementById("srLive"),
+            suppressed: () => false,
+        });
+
+        try {
+            host.wire("original");
+            expect(enFix.container.querySelectorAll("i.sb").length).toBe(0);
+
+            // 模拟异步到达 sentmap.json，且此前用户已鼠标点亮 .sa-active
+            enFix.overlay.setSlot("active", [[1, 1000, 1000, 4500, 1400]]);
+            curIdx = buildSentMapIndex(PDF_SENTMAP);
+            host.syncSentmap();
+            expect(enFix.overlay.hasActive()).toBe(true);
+
+            // 按 v 启动游标并切换 sentmapIndex（新索引在激活态下重建并清理旧 active）
+            enFix.container.focus();
+            enFix.container.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "v",
+                    bubbles: true,
+                    cancelable: true,
+                }),
+            );
+            expect(enFix.overlay.hasActive()).toBe(true);
+            curIdx = buildSentMapIndex({
+                v: 1,
+                beads: PDF_SENTMAP.beads.slice(0, 1),
+            });
+            host.syncSentmap();
+            expect(enFix.overlay.hasActive()).toBe(false);
+        } finally {
+            host.dispose();
+            enFix.overlay.dispose();
+            document.body.innerHTML = "";
+        }
     });
 });

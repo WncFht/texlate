@@ -1,13 +1,21 @@
-// cursor —— 键盘句游标模态 + 哨兵分句（合并原 sel/cursor.ts + sel/sentseg.ts）。
+// cursor —— 键盘句游标模态 + DOM 哨兵分句 + PDF SentMapIndex 游标。
 //
 // P0 #1 根治：
-//   - 统一消费 align/sentseg.ts（splitSentences）作为全站唯一 EN+ZH 分句器，
-//     彻底修复旧 sel/sentseg.ts 要求中文标点后必须有空格的致命缺陷！
-//   - 哨兵属性改用 data-csid="${seq}:${k}"（绝不再写 data-sid），与 sentinject.ts
-//     的 span.ens/zhs[data-sid] 零冲突！
+//   - DOM/HTML 窗格统一消费 align/sentSeg.ts（splitSentences）作为唯一 EN+ZH 分句器，
+//     哨兵属性改用 data-csid="${seq}:${k}"（与 sentAlign 的 data-sid 零冲突）。
+//   - PDF 窗格直接消费 SentMapIndex（与 .sa-overlay 同源单一事实源），零 segmentDoc DOM 抓取、
+//     零 <i class="sb"> 注入、零 MutationObserver，并复用同一套键盘模态状态机。
 
+import type { DualChunk } from "../../api/client";
 import { splitSentences, type SaSide } from "../align/sentSeg";
-import { other, type DocId } from "../logic/alignment";
+import { unmaskText } from "../cite/usagesIndex";
+import { other, type DocId, type Pos } from "../logic/alignment";
+import type {
+    OverlaySide,
+    PdfSentOverlay,
+    SentBead,
+    SentMapIndex,
+} from "../pdf/pdfSentOverlay";
 import { toast } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
 
@@ -216,17 +224,46 @@ export interface Cursor {
     dispose(): void;
 }
 
-export function makeCursor(deps: CursorDeps): Cursor {
+interface CursorBackend {
+    readonly count: number;
+    readonly pane: HTMLElement;
+    readonly body: Element;
+    readonly doc: Document;
+    readonly side: string | null;
+    readonly variant: "roving" | "ad";
+    readonly capture: boolean;
+    readonly live: HTMLElement | null;
+    readonly hooks?: CursorHooks;
+    suppressed?(): boolean;
+    onNotify?(kind: "info" | "ok" | "err", msg: string): void;
+    chunkKeyOf(idx: number): number;
+    textOf(idx: number): string;
+    otherTextOf(idx: number): { text: string; side: string | null } | null;
+    firstVisible(): number;
+    paint(idx: number, selected: boolean): void;
+    scrollTo(idx: number): void;
+    /** 切换选定态；返回 true 表示进入 selected，false 表示退出 selected */
+    toggleSelect(idx: number): boolean;
+    clearHighlight(): void;
+}
+
+const paneSideAttr = (el: HTMLElement): string | null =>
+    el.getAttribute("data-side") ??
+    el.closest(".pane")?.getAttribute("data-side") ??
+    null;
+
+function createCursorModal(backend: CursorBackend): Cursor {
     const {
+        count,
         pane,
         body,
-        otherSents = [],
-        sents,
-        live = null,
+        doc,
+        side,
+        variant,
+        capture,
+        live,
         hooks,
-        variant = "roving",
-    } = deps;
-    const doc = deps.doc ?? pane.ownerDocument!;
+    } = backend;
 
     const state: CursorState = {
         mode: "idle",
@@ -242,161 +279,102 @@ export function makeCursor(deps: CursorDeps): Cursor {
         }
         hooks?.act?.("say", { msg });
     };
-    const cur = () => sents[state.cur];
 
-    const rangeOf = (idx: number): Range => {
-        const m = sents[idx]!;
-        const r = doc.createRange();
-        r.setStartAfter(m.marker);
-        const nx = sents[idx + 1];
-        if (nx && nx.chunkEl === m.chunkEl) r.setEndBefore(nx.marker);
-        else r.setEndAfter(m.chunkEl.lastChild ?? m.chunkEl);
-        return r;
-    };
-    const textOf = (idx: number): string =>
-        rangeOf(idx)
-            .toString()
-            .replace(/^\s+|\s+$/g, "");
-
-    const paintCursor = () => {
-        for (const s of sents) s.marker.classList.remove("cur", "sel");
-        const m = cur();
-        if (!m) return;
-        m.marker.classList.add("cur");
-        if (state.selected === state.cur) m.marker.classList.add("sel");
-        if (variant === "ad") {
-            pane.setAttribute("aria-activedescendant", m.marker.id);
-            m.marker.setAttribute("aria-selected", "true");
+    // 按文档顺序收集各块首句索引，支持稀疏 seq（如 PDF bead.s）且 O(1) 跳转
+    const chunkStarts: number[] = [];
+    const chunkPos = new Map<number, number>();
+    for (let i = 0; i < count; i++) {
+        const ck = backend.chunkKeyOf(i);
+        if (!chunkPos.has(ck)) {
+            chunkPos.set(ck, chunkStarts.length);
+            chunkStarts.push(i);
         }
-    };
+    }
 
     const place = (idx: number, announce = true) => {
-        if (!sents.length) return;
-        state.cur = Math.max(0, Math.min(sents.length - 1, idx));
-        const m = cur()!;
-        paintCursor();
+        if (!count) return;
+        state.cur = Math.max(0, Math.min(count - 1, idx));
+        backend.paint(state.cur, state.selected === state.cur);
         const t0 = performance.now();
-        if (variant === "roving") {
-            m.marker.focus({ preventScroll: false });
-        } else {
-            m.marker.scrollIntoView({ block: "nearest" });
-        }
+        backend.scrollTo(state.cur);
         hooks?.timing?.(performance.now() - t0);
-        if (announce)
+        const text = backend.textOf(state.cur);
+        if (announce) {
             say(
-                `S${state.cur + 1}/${sents.length}: ${textOf(state.cur).slice(0, 80)}`,
+                text
+                    ? `S${state.cur + 1}/${count}: ${text.slice(0, 80)}`
+                    : `S${state.cur + 1}/${count}`,
             );
-        state.payload = {
-            text: textOf(state.cur),
-            side: pane.getAttribute("data-side"),
-        };
-    };
-
-    const firstVisible = (): number => {
-        const top = pane.getBoundingClientRect().top;
-        for (let i = 0; i < sents.length; i++) {
-            if (sents[i]!.marker.getBoundingClientRect().bottom >= top)
-                return i;
         }
-        return 0;
+        state.payload = { text, side };
     };
 
     const enter = () => {
-        if (state.mode !== "idle" || !sents.length) return;
+        if (state.mode !== "idle" || !count) return;
         state.mode = "cursor";
         pane.classList.add("cursor-on");
-        const at = state.cur >= 0 ? state.cur : firstVisible();
+        const at = state.cur >= 0 ? state.cur : backend.firstVisible();
         place(at);
         hooks?.act?.("mode", { mode: "cursor", at: state.cur });
     };
+
     const exit = (refocus = true) => {
         state.mode = "idle";
         state.selected = -1;
         pane.classList.remove("cursor-on");
-        for (const s of sents) s.marker.classList.remove("cur", "sel");
-        doc.getSelection?.()?.removeAllRanges();
-        if (variant === "ad") pane.removeAttribute("aria-activedescendant");
+        backend.clearHighlight();
         if (refocus && variant === "roving") pane.focus();
         hooks?.act?.("mode", { mode: "idle" });
     };
 
-    const chunkFirst = new Map<number, number>();
-    sents.forEach((s, i) => {
-        if (!chunkFirst.has(s.chunkIdx)) chunkFirst.set(s.chunkIdx, i);
-    });
     const jumpChunk = (d: number) => {
-        const ci = cur()?.chunkIdx ?? 0;
-        const maxCi = sents.at(-1)?.chunkIdx ?? 0;
-        for (let t = ci + d; t >= 0 && t <= 100000; t += d) {
-            if (chunkFirst.has(t)) return place(chunkFirst.get(t)!);
-            if (t > maxCi + 1) break;
-        }
-        return place(d > 0 ? sents.length - 1 : 0);
+        if (!count) return;
+        const ci = chunkPos.get(backend.chunkKeyOf(state.cur)) ?? 0;
+        const nextCi = ci + d;
+        if (nextCi < 0) return place(0);
+        if (nextCi >= chunkStarts.length) return place(count - 1);
+        return place(chunkStarts[nextCi]!);
     };
 
     const select = () => {
-        const sel = doc.getSelection?.();
         if (state.selected === state.cur) {
-            sel?.removeAllRanges();
+            backend.toggleSelect(state.cur);
             state.selected = -1;
             state.mode = "cursor";
-            paintCursor();
+            backend.paint(state.cur, false);
             say("deselected");
             return;
         }
-        const r = rangeOf(state.cur);
-        sel?.setBaseAndExtent(
-            r.startContainer,
-            r.startOffset,
-            r.endContainer,
-            r.endOffset,
-        );
-        r.detach();
+        backend.toggleSelect(state.cur);
         state.selected = state.cur;
         state.mode = "selected";
-        paintCursor();
-        state.payload = {
-            text: textOf(state.cur),
-            side: pane.getAttribute("data-side"),
-        };
-        say(`selected: ${state.payload.text.slice(0, 80)}`);
+        backend.paint(state.cur, true);
+        const text = backend.textOf(state.cur);
+        state.payload = { text, side };
+        say(`selected: ${text.slice(0, 80)}`);
         hooks?.act?.("select", { idx: state.cur });
     };
 
     const translate = () => {
-        const m = cur();
-        if (!m) return;
-        const oi = otherSents.findIndex((s) => s.sid === m.sid);
-        if (oi < 0) {
+        const hit = backend.otherTextOf(state.cur);
+        if (!hit) {
             say("no aligned sentence");
-            deps.onNotify?.("info", t.reader.cursorNoAligned);
+            backend.onNotify?.("info", t.reader.cursorNoAligned);
             return;
         }
-        const hit = otherSents[oi]!;
-        const r = doc.createRange();
-        r.setStartAfter(hit.marker);
-        const nx = otherSents[oi + 1];
-        if (nx && nx.chunkEl === hit.chunkEl) r.setEndBefore(nx.marker);
-        else r.setEndAfter(hit.chunkEl.lastChild ?? hit.chunkEl);
-        const alt = r.toString().replace(/^\s+|\s+$/g, "");
-        r.detach();
-        state.payload = {
-            text: alt,
-            side:
-                hit.marker.closest(".pane")?.getAttribute("data-side") ?? null,
-        };
-        say(`translation: ${alt.slice(0, 80)}`);
-        deps.onNotify?.(
+        state.payload = hit;
+        say(`translation: ${hit.text.slice(0, 80)}`);
+        backend.onNotify?.(
             "info",
-            alt.length > 140 ? `${alt.slice(0, 140)}…` : alt,
+            hit.text.length > 140 ? `${hit.text.slice(0, 140)}…` : hit.text,
         );
-        hooks?.act?.("translate", { sid: m.sid, len: alt.length });
+        hooks?.act?.("translate", { idx: state.cur, len: hit.text.length });
     };
 
     const copy = async () => {
         const p = state.payload ?? {
-            text: textOf(state.cur),
-            side: pane.getAttribute("data-side"),
+            text: backend.textOf(state.cur),
+            side,
         };
         let ok = true;
         try {
@@ -406,19 +384,19 @@ export function makeCursor(deps: CursorDeps): Cursor {
         }
         say(`copied ${p.side}: ${p.text.slice(0, 60)}`);
         if (ok) {
-            deps.onNotify?.(
+            backend.onNotify?.(
                 "ok",
                 fmt(t.reader.copyLatex.copiedChars, { n: p.text.length }),
             );
         } else {
-            deps.onNotify?.("err", t.reader.copyLatex.failed);
+            backend.onNotify?.("err", t.reader.copyLatex.failed);
         }
         hooks?.act?.("copy", { side: p.side, len: p.text.length, ok });
     };
 
     const onKey = (e: KeyboardEvent): string | null => {
         const t0 = performance.now();
-        if (state.mode !== "idle" && deps.suppressed?.()) return null;
+        if (state.mode !== "idle" && backend.suppressed?.()) return null;
         const tgt = e.target as Element | null;
         const inInput =
             !!tgt &&
@@ -426,6 +404,7 @@ export function makeCursor(deps: CursorDeps): Cursor {
                 (tgt as HTMLElement).isContentEditable === true);
         if (state.mode === "idle") {
             if (
+                !inInput &&
                 (e.key === "v" || e.key === "V") &&
                 !e.ctrlKey &&
                 !e.metaKey &&
@@ -475,7 +454,7 @@ export function makeCursor(deps: CursorDeps): Cursor {
                     place(0);
                     break;
                 case "End":
-                    place(sents.length - 1);
+                    place(count - 1);
                     break;
                 case "Enter":
                     select();
@@ -503,22 +482,332 @@ export function makeCursor(deps: CursorDeps): Cursor {
         return acted ? "handled" : null;
     };
 
-    const cap = !!deps.capture;
-    doc.addEventListener("keydown", onKey, cap);
+    doc.addEventListener("keydown", onKey, capture);
     return {
         state,
         onKey,
         enter,
         exit,
-        dispose: () => doc.removeEventListener("keydown", onKey, cap),
+        dispose: () => doc.removeEventListener("keydown", onKey, capture),
     };
+}
+
+export function makeCursor(deps: CursorDeps): Cursor {
+    const {
+        pane,
+        body,
+        otherSents = [],
+        sents,
+        live = null,
+        hooks,
+        variant = "roving",
+    } = deps;
+    const doc = deps.doc ?? pane.ownerDocument!;
+
+    const rangeOf = (idx: number): Range => {
+        const m = sents[idx]!;
+        const r = doc.createRange();
+        r.setStartAfter(m.marker);
+        const nx = sents[idx + 1];
+        if (nx && nx.chunkEl === m.chunkEl) r.setEndBefore(nx.marker);
+        else r.setEndAfter(m.chunkEl.lastChild ?? m.chunkEl);
+        return r;
+    };
+    const textOf = (idx: number): string =>
+        rangeOf(idx)
+            .toString()
+            .replace(/^\s+|\s+$/g, "");
+
+    let selectedIdx = -1;
+
+    return createCursorModal({
+        count: sents.length,
+        pane,
+        body,
+        doc,
+        side: paneSideAttr(pane),
+        variant,
+        capture: !!deps.capture,
+        live,
+        hooks,
+        suppressed: deps.suppressed,
+        onNotify: deps.onNotify,
+        chunkKeyOf: (idx) => sents[idx]!.chunkIdx,
+        textOf,
+        otherTextOf: (idx) => {
+            const m = sents[idx];
+            if (!m) return null;
+            const oi = otherSents.findIndex((s) => s.sid === m.sid);
+            if (oi < 0) return null;
+            const hit = otherSents[oi]!;
+            const r = doc.createRange();
+            r.setStartAfter(hit.marker);
+            const nx = otherSents[oi + 1];
+            if (nx && nx.chunkEl === hit.chunkEl) r.setEndBefore(nx.marker);
+            else r.setEndAfter(hit.chunkEl.lastChild ?? hit.chunkEl);
+            const alt = r.toString().replace(/^\s+|\s+$/g, "");
+            r.detach();
+            return {
+                text: alt,
+                side: hit.marker.closest(".pane")?.getAttribute("data-side") ?? null,
+            };
+        },
+        firstVisible: () => {
+            const top = pane.getBoundingClientRect().top;
+            for (let i = 0; i < sents.length; i++) {
+                if (sents[i]!.marker.getBoundingClientRect().bottom >= top)
+                    return i;
+            }
+            return 0;
+        },
+        paint: (idx, selected) => {
+            for (const s of sents) s.marker.classList.remove("cur", "sel");
+            const m = sents[idx];
+            if (!m) return;
+            m.marker.classList.add("cur");
+            if (selected) m.marker.classList.add("sel");
+            if (variant === "ad") {
+                pane.setAttribute("aria-activedescendant", m.marker.id);
+                m.marker.setAttribute("aria-selected", "true");
+            }
+        },
+        scrollTo: (idx) => {
+            const m = sents[idx]!;
+            if (variant === "roving") {
+                m.marker.focus({ preventScroll: false });
+            } else {
+                m.marker.scrollIntoView({ block: "nearest" });
+            }
+        },
+        toggleSelect: (idx) => {
+            const sel = doc.getSelection?.();
+            if (selectedIdx === idx) {
+                sel?.removeAllRanges();
+                selectedIdx = -1;
+                return false;
+            }
+            const r = rangeOf(idx);
+            sel?.setBaseAndExtent(
+                r.startContainer,
+                r.startOffset,
+                r.endContainer,
+                r.endOffset,
+            );
+            r.detach();
+            selectedIdx = idx;
+            return true;
+        },
+        clearHighlight: () => {
+            selectedIdx = -1;
+            for (const s of sents) s.marker.classList.remove("cur", "sel");
+            doc.getSelection?.()?.removeAllRanges();
+            if (variant === "ad") pane.removeAttribute("aria-activedescendant");
+        },
+    });
+}
+
+// ---------------------------------------------------------------- PDF 句游标（直读 SentMapIndex）
+
+/** 从 SentBead 的 eo/zo 字符区间提取对应 chunk 文本，必要时展开 [[PH]] 占位符。 */
+export function beadTextOf(
+    bead: SentBead,
+    overlaySide: OverlaySide,
+    chunk: DualChunk | undefined,
+): string {
+    if (!chunk) return "";
+    const raw = overlaySide === "en" ? chunk.en : chunk.zh;
+    const span = overlaySide === "en" ? bead.eo : bead.zo;
+    if (!raw || !span) return "";
+    const start = Math.max(0, span[0]);
+    const end = Math.min(raw.length, span[1]);
+    if (end <= start) return "";
+    const slice = raw.slice(start, end);
+    return chunk.ph && slice.includes("[[")
+        ? unmaskText(slice, chunk.ph)
+        : slice.trim();
+}
+
+export interface PdfCursorDeps {
+    pane: HTMLElement;
+    side: DocId;
+    index: SentMapIndex;
+    overlay: PdfSentOverlay;
+    otherOverlay?: () => PdfSentOverlay | undefined;
+    dualChunkOf?(seq: number): DualChunk | undefined;
+    pageOf?(): number;
+    jumpPos?(pos: Pos, viewportFrac?: number): void;
+    live?: HTMLElement | null;
+    hooks?: CursorHooks;
+    doc?: Document;
+    capture?: boolean;
+    suppressed?(): boolean;
+    onNotify?(kind: "info" | "ok" | "err", msg: string): void;
+}
+
+/**
+ * 基于 SentMapIndex 创建 PDF 句游标：与 .sa-overlay 渲染共享同一组 bead 几何，
+ * 不调用 segmentDoc，不向 PDF textLayer 注入任何 DOM 节点。
+ */
+export function makePdfCursor(deps: PdfCursorDeps): Cursor {
+    const {
+        pane,
+        side,
+        index,
+        overlay,
+        otherOverlay,
+        dualChunkOf,
+        pageOf,
+        jumpPos,
+        live = null,
+        hooks,
+    } = deps;
+    const doc = deps.doc ?? pane.ownerDocument!;
+    const overlaySide: OverlaySide = side === "translated" ? "zh" : "en";
+    const peerOverlaySide: OverlaySide = overlaySide === "en" ? "zh" : "en";
+    const peerDocSide: DocId = other(side);
+
+    // 仅收集本侧有几何矩形的 bead，确保游标项与 .sa-overlay 高亮一一对应
+    const items: { beadId: number; bead: SentBead }[] = [];
+    for (let beadId = 0; beadId < index.map.beads.length; beadId++) {
+        if (index.rectsOf(overlaySide, beadId).length > 0) {
+            items.push({ beadId, bead: index.map.beads[beadId]! });
+        }
+    }
+
+    let selectedIdx = -1;
+    let paintedHot = false;
+    let paintedPeerOv: PdfSentOverlay | null = null;
+
+    const clearOwnHot = () => {
+        if (!paintedHot) return;
+        paintedHot = false;
+        overlay.clearSlot("hot");
+    };
+    const clearOwnPeer = () => {
+        if (!paintedPeerOv) return;
+        paintedPeerOv.clearSlot("peer");
+        paintedPeerOv = null;
+    };
+
+    const textOf = (idx: number): string => {
+        const it = items[idx];
+        if (!it || !dualChunkOf) return "";
+        return beadTextOf(it.bead, overlaySide, dualChunkOf(it.bead.s));
+    };
+
+    return createCursorModal({
+        count: items.length,
+        pane,
+        body: pane,
+        doc,
+        side,
+        variant: "roving",
+        capture: !!deps.capture,
+        live,
+        hooks,
+        suppressed: deps.suppressed,
+        onNotify: deps.onNotify,
+        chunkKeyOf: (idx) => items[idx]!.bead.s,
+        textOf,
+        otherTextOf: (idx) => {
+            const it = items[idx];
+            if (!it || !dualChunkOf) return null;
+            const alt = beadTextOf(
+                it.bead,
+                peerOverlaySide,
+                dualChunkOf(it.bead.s),
+            );
+            if (!alt) return null;
+            // 在对侧 PDF 窗格同步点亮伴显槽（仅清理自己写入的 peer）
+            clearOwnPeer();
+            const peerOv = otherOverlay?.();
+            const peerRects = index.rectsOf(peerOverlaySide, it.beadId);
+            if (peerOv && peerRects.length > 0) {
+                peerOv.setSlot("peer", peerRects);
+                paintedPeerOv = peerOv;
+            }
+            return { text: alt, side: peerDocSide };
+        },
+        firstVisible: () => {
+            const paneTop = pane.getBoundingClientRect().top;
+            const curPage = pageOf?.() ?? 0;
+            let sawMounted = false;
+            for (let i = 0; i < items.length; i++) {
+                const rects = index.rectsOf(overlaySide, items[i]!.beadId);
+                const firstPage = rects[0]?.[0] ?? 0;
+                if (curPage > 0 && firstPage < curPage) continue;
+                const crs = overlay.clientRectsOf(rects);
+                if (crs.length > 0) {
+                    sawMounted = true;
+                    if (crs.some((r) => r.bottom >= paneTop)) return i;
+                } else if (!sawMounted && curPage > 0 && firstPage >= curPage) {
+                    return i;
+                }
+            }
+            return 0;
+        },
+        paint: (idx, selected) => {
+            clearOwnPeer();
+            const it = items[idx];
+            if (!it) return;
+            const rects = index.rectsOf(overlaySide, it.beadId);
+            overlay.setSlot("active", rects);
+            if (selected) {
+                overlay.setSlot("hot", rects);
+                paintedHot = true;
+            } else {
+                clearOwnHot();
+            }
+        },
+        scrollTo: (idx) => {
+            const it = items[idx];
+            if (!it || !jumpPos) return;
+            const rects = index.rectsOf(overlaySide, it.beadId);
+            const pr = pane.getBoundingClientRect();
+            const crs = overlay.clientRectsOf(rects);
+            const inView =
+                crs.length > 0 &&
+                pr.height > 0 &&
+                crs.some((r) => r.top >= pr.top && r.bottom <= pr.bottom);
+            if (!inView) {
+                const pos = index.anchorPosOf(overlaySide, it.beadId);
+                if (pos) jumpPos(pos, 0.25);
+            }
+        },
+        toggleSelect: (idx) => {
+            if (selectedIdx === idx) {
+                selectedIdx = -1;
+                return false;
+            }
+            selectedIdx = idx;
+            const it = items[idx];
+            if (it) overlay.setSlot("flash", index.rectsOf(overlaySide, it.beadId));
+            return true;
+        },
+        clearHighlight: () => {
+            selectedIdx = -1;
+            clearOwnHot();
+            clearOwnPeer();
+            overlay.clearActive();
+        },
+    });
 }
 
 // ---------------------------------------------------------------- 句游标宿主
 
+export interface PdfCursorTarget {
+    pane: HTMLElement;
+    overlay: PdfSentOverlay;
+    pageOf?(): number;
+    jumpPos?(pos: Pos, viewportFrac?: number): void;
+}
+
 export interface CursorHostDeps {
     bodyOf(side: DocId): HTMLElement | null;
     paneOf(side: DocId): HTMLElement | undefined;
+    pdfOf?(side: DocId): PdfCursorTarget | null;
+    sentmapIndex?(): SentMapIndex | null;
+    dualChunkOf?(seq: number): DualChunk | undefined;
     liveEl(): HTMLElement | null;
     suppressed(): boolean;
 }
@@ -526,13 +815,27 @@ export interface CursorHostDeps {
 export interface CursorHost {
     wire(side: DocId): void;
     unwire(side: DocId): void;
+    /** sentmapIndex 到达或更新时刷新所有 PDF 侧游标，不触碰 DOM 侧 */
+    syncSentmap(): void;
     dispose(): void;
 }
 
-/** 管理双栏分句哨兵 + MutationObserver 防抖重切 + capture 句游标生命周期。 */
+const notifyToast = (kind: "info" | "ok" | "err", msg: string) =>
+    kind === "err"
+        ? toast.err(msg)
+        : toast.ok(msg, kind === "info" ? { key: "cursor-peek" } : undefined);
+
+/**
+ * 管理双栏句游标生命周期：
+ * - DOM/HTML 窗格：分句哨兵 + MutationObserver 防抖重切 + capture 游标；
+ * - PDF 窗格：直读 SentMapIndex，无 DOM 注入与 MutationObserver。
+ */
 export function createCursorHost(deps: CursorHostDeps): CursorHost {
     const sents: Record<DocId, SentMark[]> = { original: [], translated: [] };
     const cursors: Partial<Record<DocId, Cursor>> = {};
+    const pdfWired = new Set<DocId>();
+    const pdfBoundMap = new Map<DocId, SentMapIndex>();
+    const pdfBoundOv = new Map<DocId, PdfSentOverlay>();
     const segMOs = new Map<DocId, MutationObserver>();
     const segTimers = new Map<DocId, number>();
 
@@ -548,7 +851,7 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
         sents[side].push(...marks);
     };
 
-    const ensureCursor = (side: DocId) => {
+    const ensureDomCursor = (side: DocId) => {
         if (cursors[side] || !sents[side].length) return;
         const pane = deps.paneOf(side);
         const body = deps.bodyOf(side);
@@ -562,50 +865,101 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
             variant: "roving",
             capture: true,
             suppressed: deps.suppressed,
-            onNotify: (kind, msg) =>
-                kind === "err"
-                    ? toast.err(msg)
-                    : toast.ok(msg, kind === "info" ? { key: "cursor-peek" } : undefined),
+            onNotify: notifyToast,
         });
     };
 
     const dropCursor = (side: DocId) => {
-        cursors[side]?.dispose();
-        delete cursors[side];
-        sents[side].length = 0;
-    };
-
-    const rebuildCursor = (side: DocId) => {
         const cur = cursors[side];
         if (cur) {
+            // 仅在游标处于激活态时执行 exit，避免误清鼠标点击留下的 .sa-active
             if (cur.state.mode !== "idle") cur.exit(false);
             cur.dispose();
             delete cursors[side];
         }
-        ensureCursor(side);
+        sents[side].length = 0;
+        pdfBoundMap.delete(side);
+        pdfBoundOv.delete(side);
+    };
+
+    const rebuildDomCursor = (side: DocId) => {
+        dropCursor(side);
+        resegment(side);
+        ensureDomCursor(side);
+    };
+
+    const syncPdfSide = (side: DocId) => {
+        const target = deps.pdfOf?.(side) ?? null;
+        const idx = deps.sentmapIndex?.() ?? null;
+        if (!target || !idx) {
+            if (pdfBoundMap.has(side) || pdfBoundOv.has(side)) dropCursor(side);
+            return;
+        }
+        if (
+            cursors[side] &&
+            pdfBoundMap.get(side) === idx &&
+            pdfBoundOv.get(side) === target.overlay
+        ) {
+            return;
+        }
+        dropCursor(side);
+        const cur = makePdfCursor({
+            pane: target.pane,
+            side,
+            index: idx,
+            overlay: target.overlay,
+            otherOverlay: () => deps.pdfOf?.(other(side))?.overlay,
+            dualChunkOf: deps.dualChunkOf,
+            pageOf: target.pageOf,
+            jumpPos: target.jumpPos,
+            live: deps.liveEl(),
+            capture: true,
+            suppressed: deps.suppressed,
+            onNotify: notifyToast,
+        });
+        cursors[side] = cur;
+        pdfBoundMap.set(side, idx);
+        pdfBoundOv.set(side, target.overlay);
     };
 
     const wire = (side: DocId) => {
         const body = deps.bodyOf(side);
-        if (!body) return;
-        resegment(side);
+        if (body) {
+            pdfWired.delete(side);
+            pdfBoundMap.delete(side);
+            pdfBoundOv.delete(side);
+            resegment(side);
+            segMOs.get(side)?.disconnect();
+            const mo = new MutationObserver(() => {
+                window.clearTimeout(segTimers.get(side));
+                segTimers.set(
+                    side,
+                    window.setTimeout(() => {
+                        rebuildDomCursor(side);
+                    }, 120),
+                );
+            });
+            mo.observe(body, { childList: true });
+            segMOs.set(side, mo);
+            ensureDomCursor(side);
+            return;
+        }
         segMOs.get(side)?.disconnect();
-        const mo = new MutationObserver(() => {
-            window.clearTimeout(segTimers.get(side));
-            segTimers.set(
-                side,
-                window.setTimeout(() => {
-                    resegment(side);
-                    rebuildCursor(side);
-                }, 120),
-            );
-        });
-        mo.observe(body, { childList: true });
-        segMOs.set(side, mo);
-        ensureCursor(side);
+        segMOs.delete(side);
+        window.clearTimeout(segTimers.get(side));
+        segTimers.delete(side);
+        if (deps.pdfOf?.(side)) {
+            pdfWired.add(side);
+            syncPdfSide(side);
+        }
+    };
+
+    const syncSentmap = () => {
+        for (const side of pdfWired) syncPdfSide(side);
     };
 
     const unwire = (side: DocId) => {
+        pdfWired.delete(side);
         segMOs.get(side)?.disconnect();
         segMOs.delete(side);
         window.clearTimeout(segTimers.get(side));
@@ -616,6 +970,7 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
     return {
         wire,
         unwire,
+        syncSentmap,
         dispose() {
             for (const s of ["original", "translated"] as const) unwire(s);
         },

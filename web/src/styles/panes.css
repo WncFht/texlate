@@ -393,7 +393,8 @@
 }
 
 /* tabindex=0 的滚动容器：内描边焦点环，外 outline 会被自身 overflow 裁掉 */
-.pane-html:focus-visible {
+.pane-html:focus-visible,
+.pdf-container:focus-visible {
     outline: 2px solid var(--cinnabar);
     outline-offset: -2px;
 }

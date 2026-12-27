@@ -456,6 +456,7 @@ export default function PdfPane(props: PdfPaneProps) {
                     <div
                         ref={(el) => (containerEl = el)}
                         class="pdf-container"
+                        tabindex="0"
                     >
                         <div ref={(el) => (viewerEl = el)} class="pdfViewer" />
                     </div>
