@@ -439,8 +439,8 @@ def test_real_hjfy_pdflatex_chinese_and_pdfliteral_tlxc_anchors(
 
     # 并发提取 /TLXC BDC 锚点（同时验证 ContextVar 字体缓存线程安全）
     def _extract(_i: int) -> list[int]:
-        _chars, _lines, marks = _char_stream(res.pdf, collect_marks=True)  # type: ignore[arg-type]
-        return sorted(marks)
+        cs = _char_stream(res.pdf, collect_marks=True)  # type: ignore[arg-type]
+        return sorted(cs.marks)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(_extract, range(4)))

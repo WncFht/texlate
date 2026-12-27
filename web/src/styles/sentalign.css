@@ -74,6 +74,21 @@
     }
 }
 
+/* ---------- PDF 纯几何句级叠加层（pdfSentOverlay.ts——位于 canvas 之上、textLayer 之下） ---------- */
+
+.sa-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+}
+
+.sa-box {
+    position: absolute;
+    border-radius: 3px;
+    pointer-events: none;
+}
+
 /* ---------- sa-anim 动效层（anim.ts——全 fixed/transform，零重排） ---------- */
 
 /* 点击涟漪——源侧 ack（点击→跨栏跳有眼球差旅，先证收到） */

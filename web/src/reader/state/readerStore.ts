@@ -43,6 +43,11 @@ import { resolveReaderView, type ReaderViewState } from "../logic/paneUtils";
 import { buildCiteIndex, type RefMeta } from "../cite/citations";
 import type { UsageIndex } from "../cite/usages";
 import { buildSeqIndex, seqPairs, type SeqIndex } from "../pdf/pdfSeq";
+import {
+    buildSentMapIndex,
+    type SentMap,
+    type SentMapIndex,
+} from "../pdf/pdfSentOverlay";
 import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { HtmlPaneHandle } from "../panes/HtmlPane";
 import type { DomPaneHandle } from "../panes/DomPane";
@@ -132,6 +137,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const [dual, setDual] = createSignal<DualJson | null | undefined>(
         undefined,
     );
+    const [sentmap, setSentmap] = createSignal<SentMap | null>(null);
     const [manifest, setManifest] = createSignal<FileManifest | null>(null);
 
     const [mode, setMode] = createSignal<Mode>("split");
@@ -212,6 +218,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         inFlightRevKey = rk;
         const id = taskId();
         let streamAFailed = false;
+        if (!preserveReading) setSentmap(null);
         const snapPromise = opts?.skipSnapshot
             ? Promise.resolve(null)
             : api.snapshot(id).catch(() => null);
@@ -254,11 +261,34 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 });
         };
 
-        // 流 A：优先取 reader 元信息并立即挂载 PdfPane/DomPane，同时若带 dual_url 立即竞速启动 dual.json
+        // 流 A：优先取 reader 元信息并立即挂载 PdfPane/DomPane，同时并行启动 dual.json 与 sentmap.json（均不阻塞首屏）
         const streamA = (async () => {
             const r = await api.reader(id);
             if (!alive || epoch !== loadEpoch) return;
             if (r.dual_url) startDual(r.dual_url);
+            const sentmapUrl = r.sentmap_url;
+            if (sentmapUrl) {
+                void fetch(sentmapUrl, {
+                    signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
+                })
+                    .then((res) =>
+                        res.ok ? (res.json() as Promise<SentMap>) : null,
+                    )
+                    .catch(() => null)
+                    .then((sm) => {
+                        if (!alive || epoch !== loadEpoch || streamAFailed)
+                            return;
+                        setSentmap((cur) =>
+                            sm && Array.isArray(sm.beads)
+                                ? sm
+                                : preserveReading
+                                  ? (cur ?? null)
+                                  : null,
+                        );
+                    });
+            } else if (!preserveReading) {
+                setSentmap(null);
+            }
             // 版本号变化会导致 PdfPane/DomPane 通过 keyed 重挂，提前快照各侧滚动位以便恢复
             if (preserveReading) {
                 const prevInfo = info();
@@ -349,6 +379,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             streamAFailed = true;
             if (!alive || epoch !== loadEpoch) return;
             inFlightRevKey = null;
+            if (!preserveReading) setSentmap(null);
             if (e instanceof ApiError && e.status === 404) {
                 const freshSnap = await snapPromise;
                 if (!alive || epoch !== loadEpoch) return;
@@ -415,6 +446,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             inFlightRevKey = null;
             setInfo(null);
             setDual(undefined);
+            setSentmap(null);
             setManifest(null);
             setReaderGone(false);
             setBannerFold(false);
@@ -554,6 +586,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const seqIndexZh = createMemo<SeqIndex>(() =>
         buildSeqIndex(seqposMap(), "zh"),
     );
+    const sentmapIndex = createMemo<SentMapIndex | null>(() => {
+        const m = sentmap();
+        return m ? buildSentMapIndex(m) : null;
+    });
 
     const seqOf = createMemo(() => {
         const m = new Map<string, number>();
@@ -815,6 +851,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         seqposMap,
         seqIndexEn,
         seqIndexZh,
+        sentmap,
+        sentmapIndex,
         seqOf,
         seqLenOf,
         pageCounts,

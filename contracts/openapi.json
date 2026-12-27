@@ -1780,6 +1780,10 @@
                     "reading": {
                         "$ref": "#/components/schemas/ReadingState"
                     },
+                    "sentmap_url": {
+                        "title": "Sentmap Url",
+                        "type": "string"
+                    },
                     "seqpos": {
                         "additionalProperties": {
                             "$ref": "#/components/schemas/SeqPosEntry"
@@ -4169,7 +4173,7 @@
         },
         "/api/task/{task_id}/reader": {
             "get": {
-                "description": "返回阅读器元数据 ``{documents, alignment, seqpos, reading, view, dual_url}``。",
+                "description": "返回阅读器元数据 ``{documents, alignment, seqpos, reading, view, dual_url, sentmap_url?}``。",
                 "operationId": "reader_get_api_task__task_id__reader_get",
                 "parameters": [
                     {
@@ -4475,6 +4479,54 @@
                     }
                 },
                 "summary": "Task Retry"
+            }
+        },
+        "/api/task/{task_id}/sentmap": {
+            "get": {
+                "description": "返回不可变句级几何缓存 ``sentmap.json``（缺失时懒算，版本不符 409）。",
+                "operationId": "sentmap_get_api_task__task_id__sentmap_get",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "task_id",
+                        "required": true,
+                        "schema": {
+                            "title": "Task Id",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "version",
+                        "required": false,
+                        "schema": {
+                            "default": "",
+                            "title": "Version",
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        },
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        },
+                        "description": "Validation Error"
+                    }
+                },
+                "summary": "Sentmap Get"
             }
         },
         "/api/task/{task_id}/share/pack": {

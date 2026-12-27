@@ -111,7 +111,7 @@ class TestMatchSide:
     def test_sequential_hits(self) -> None:
         off = M._match_side(self._needles(list(range(6))), self.STREAM)  # noqa: SLF001 -- 白盒钉两遍匹配
         want = {s: self.STREAM.index(f"chunk{s}text") for s in range(6)}
-        assert off == want
+        assert {k: v[0] for k, v in off.items()} == want
 
     def test_marked_out_of_order(self) -> None:
         """marked seq 只吃先验带——seq0 真位在 seq1 后（浮动体出序）合法。"""
@@ -120,8 +120,8 @@ class TestMatchSide:
         needles = [(0, "chunk0bbb"), (1, "chunk1aaa")]
         prior = {0: 100, 1: 0}
         off = M._match_side(needles, stream, prior)  # noqa: SLF001 -- 同上
-        assert off[0] == stream.index("chunk0bbb")
-        assert off[1] == 0
+        assert off[0][0] == stream.index("chunk0bbb")
+        assert off[1][0] == 0
 
     def test_prev_end_not_starved_by_out_of_order_hit(self) -> None:
         """命中位 <prev_end 的出序锚不拖光标——prev_end 只在 p>=prev_end 推进。"""
@@ -132,14 +132,14 @@ class TestMatchSide:
         stream = "x" * 10 + "w" * 10 + "a" * 1995 + "z" * 50
         needles = [(0, "x" * 10), (1, nd1), (2, "w" * 10)]
         off = M._match_side(needles, stream, prior={1: 5})  # noqa: SLF001
-        assert off[2] == stream.index("w" * 10)
+        assert off[2][0] == stream.index("w" * 10)
 
     def test_prior_band_excludes_far_false_anchor(self) -> None:
         """相似文本出现在带外 → miss 不误锚（seq174 实证面）。"""
         stream = "targetneedleAAA" + "z" * 50000 + "targetneedleAAA"
         prior = {0: 51000}
         off = M._match_side([(0, "targetneedleAAA")], stream, prior)  # noqa: SLF001
-        assert off[0] == stream.rindex("targetneedleAAA")
+        assert off[0][0] == stream.rindex("targetneedleAAA")
 
     def test_inverted_bracket_window(self) -> None:
         """lo_known 邻位窗倒置（浮动锚）→ 退化局部窗仍能命中（seq161 实证）。"""
@@ -148,7 +148,7 @@ class TestMatchSide:
         off = M._match_side(  # noqa: SLF001
             [(5, "mytarget")], stream, lo_known={4: 180, 6: 10}
         )
-        assert off[5] == 100  # noqa: PLR2004 -- 钉字面 offset
+        assert off[5][0] == 100  # noqa: PLR2004 -- 钉字面 offset
 
     def test_zero_gram_slots_skipped(self) -> None:
         """needle 多个 6-gram 缺席时仍用其余稀 gram 锚定（seq20 实证）。
@@ -159,7 +159,7 @@ class TestMatchSide:
         # 中部 10 字腐坏 → ≥8 个缺席 gram；真位覆盖 70/80、最长块 50
         needle = "abcdefghij" * 5 + "Z" * 10 + "abcdefghij" * 2
         off = M._match_side([(0, needle)], stream)  # noqa: SLF001
-        assert off.get(0) == 0
+        assert off[0][0] == 0
 
     def test_fragmented_cov_rejected(self) -> None:
         """碎块凑数拒收：高 sum-cov 但最长块 <0.3·ln → miss（跨页假锚实证）。"""
@@ -174,7 +174,7 @@ class TestMatchSide:
     def test_short_needle_find_fallback(self) -> None:
         stream = "zz" + "ab" + "zz"
         off = M._match_side([(0, "ab")], stream)  # noqa: SLF001
-        assert off[0] == 2  # noqa: PLR2004 -- 钉字面 offset
+        assert off[0][0] == 2  # noqa: PLR2004 -- 钉字面 offset
 
     def test_float_jump_does_not_starve_following(self) -> None:
         """浮动针跨跳不饿死后续针——命中越过 pending 针真位时 prev_end 不跟。
@@ -204,10 +204,10 @@ class TestMatchSide:
             (4, "seqEeee" + "e" * 30),
         ]
         off = M._match_side(needles, stream)  # noqa: SLF001
-        assert off[2] == stream.index("seqCccc")
-        assert off[3] == stream.index("seqDddd")
-        assert off[1] == stream.index("seqBbbb")
-        assert off[4] == stream.index("seqEeee")
+        assert off[2][0] == stream.index("seqCccc")
+        assert off[3][0] == stream.index("seqDddd")
+        assert off[1][0] == stream.index("seqBbbb")
+        assert off[4][0] == stream.index("seqEeee")
 
     def test_real_gap_still_advances_cursor(self) -> None:
         """跳段无 pending 针（真鸿沟）→ 光标照推——探针不饿死正常推进。"""
@@ -226,8 +226,8 @@ class TestMatchSide:
             (2, "seqCccc" + "c" * 30),
         ]
         off = M._match_side(needles, stream)  # noqa: SLF001
-        assert off[1] == stream.index("seqBbbb")
-        assert off[2] == stream.index("seqCccc")
+        assert off[1][0] == stream.index("seqBbbb")
+        assert off[2][0] == stream.index("seqCccc")
 
 
 class TestReadingOrder:
@@ -419,7 +419,8 @@ class TestEndToEnd:
                 ]
             ],
         )
-        _s, _b, marks = M._char_stream(zh, collect_marks=True)  # noqa: SLF001
+        cs = M._char_stream(zh, collect_marks=True)  # noqa: SLF001
+        marks = cs.marks
         occ = marks[0][0]
         # 外来 Span BDC 压 None——Inner1/2/3 都归属外层 TLXC
         # （单标量 cur_mark 在首个 EMC 即丢标，Outer3 会漏记）。
@@ -618,7 +619,8 @@ class TestEndToEnd:
             rows.append((60, y, f"Left{i}text"))
             rows.append((340, y, f"Right{i}text"))
         pdf = _mk_pdf(tmp_path / "dual.pdf", [rows])
-        stream, bounds, marks = M._char_stream(pdf)  # noqa: SLF001
+        cs = M._char_stream(pdf)  # noqa: SLF001
+        stream, bounds, marks = cs.text, cs.bounds, cs.marks
         assert marks == {}
         assert stream.index("left9text") < stream.index("right0text")
         assert len(bounds) == 20  # noqa: PLR2004 -- 10 合并行 × 2 段
@@ -627,27 +629,45 @@ class TestEndToEnd:
         # x1 = 行右缘（x0 + est_w）：左栏行右缘 < 中缝、右栏行右缘近页右
         assert bounds[0][4] < bounds[10][3] < bounds[10][4] <= 1.0
 
-    def test_seqpos_for_task_cache(self, tmp_path: Path) -> None:
-        _mk_pdf(tmp_path / "en.pdf", [[(72, 700, "Alpha intro text")]])
-        _mk_pdf(
+    def test_align_for_build_cache(self, tmp_path: Path) -> None:
+        en_pdf = _mk_pdf(tmp_path / "en.pdf", [[(72, 700, "Alpha intro text")]])
+        zh_pdf = _mk_pdf(
             tmp_path / "zh.pdf",
             [[(72, 700, "Zh alpha text")]],
             marks={0: (0, 72, 700)},
         )
         dual = {"chunks": [{"seq": 0, "en": "Alpha intro text", "zh": "Zh alpha text"}]}
-        (tmp_path / "dual.json").write_text(json.dumps(dual))
-        sp = M.seqpos_for_task(tmp_path, dual)
-        assert sp is not None
-        assert sp["0"]["t"]["page"] == 1
-        assert (tmp_path / "seqpos.json").is_file()
-        # 二调走缓存（同结果即可——mtime 闸语义在文件存在 + 版本钉）
-        sp2 = M.seqpos_for_task(tmp_path, dual)
-        assert sp2 == sp
+        dual_path = tmp_path / "dual.json"
+        cache_path = tmp_path / "seqpos.json"
+        dual_path.write_text(json.dumps(dual))
+        res = M.align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+        assert res is not None
+        assert res.seqpos["0"]["t"]["page"] == 1
+        assert cache_path.is_file()
+        # 二调走缓存（指纹命中）
+        res2 = M.align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+        assert res2 is not None
+        assert res2.seqpos == res.seqpos
 
-    def test_seqpos_for_task_missing_inputs(self, tmp_path: Path) -> None:
-        assert M.seqpos_for_task(tmp_path, {"chunks": []}) is None
-        got = M.seqpos_for_task(
-            tmp_path, {"chunks": [{"seq": 0, "en": "x", "zh": "y"}]}
+    def test_align_for_build_missing_inputs(self, tmp_path: Path) -> None:
+        dual_path = tmp_path / "dual.json"
+        cache_path = tmp_path / "seqpos.json"
+        assert (
+            M.align_for_build(
+                tmp_path / "en.pdf",
+                tmp_path / "zh.pdf",
+                dual_path,
+                cache_path,
+                dual={"chunks": []},
+            )
+            is None
+        )
+        got = M.align_for_build(
+            tmp_path / "en.pdf",
+            tmp_path / "zh.pdf",
+            dual_path,
+            cache_path,
+            dual={"chunks": [{"seq": 0, "en": "x", "zh": "y"}]},
         )
         assert got is None
 
@@ -678,8 +698,8 @@ class TestFontCacheConcurrency:
                 with lock:
                     seen_ids.append(id(cache_obj))
                 barrier.wait()
-                stream, _bounds, _marks = stream_mod._char_stream_pypdf(pdf)  # noqa: SLF001
-                assert "helloconcurrentfontcache" in stream
+                cs = stream_mod._char_stream_pypdf(pdf)  # noqa: SLF001
+                assert "helloconcurrentfontcache" in cs.text
                 assert Font.__dict__["from_font_resource"] is installed
             assert stream_mod._FONT_CACHE_VAR.get() is None  # noqa: SLF001
 
@@ -720,9 +740,10 @@ class TestBdcTagStrict:
                 ]
             ],
         )
-        _s, _b, marks_pypdf = stream_mod._char_stream_pypdf(  # noqa: SLF001
+        cs_pypdf = stream_mod._char_stream_pypdf(  # noqa: SLF001
             pdf, collect_marks=True
         )
+        marks_pypdf = cs_pypdf.marks
         assert 7 not in marks_pypdf  # noqa: PLR2004
         assert 3 in marks_pypdf  # noqa: PLR2004
 

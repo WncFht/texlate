@@ -382,6 +382,7 @@ export interface components {
       documents: components["schemas"]["ReaderDocuments"];
       dual_url?: string;
       reading?: components["schemas"]["ReadingState"];
+      sentmap_url?: string;
       seqpos?: Record<string, components["schemas"]["SeqPosEntry"]>;
       view: "pdf" | "html" | "dom";
     };

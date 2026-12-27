@@ -90,18 +90,14 @@ export function cancelLand(): void {
     rippleEl = null;
 }
 
-/** 落句动效——行擦入（逐行 overlay scaleX 0→1，stagger 依读序）
-    + 连线（源点 → 首个视口内行左缘中的三次贝塞尔，stroke-dashoffset
-    描入→停→随 svg 渐隐）。els 是落句渲染元素集（pdf marked 叶/
-    dom sid span），矩形在此刻取——调用方保证已过滚动落定帧。
+/** 落句动效（矩形版）——直接接收视口 DOMRect[]，供 PDF 纯几何叠加层与 DOM 行矩形共用。
     from=null（非点击跳如右键 gotoPeer）→ 只擦不连——无从谈起源点。 */
-export function land(
+export function landRects(
     from: { x: number; y: number } | null,
-    els: Element[],
+    rects: readonly DOMRect[],
 ): void {
     clearLandFx();
     if (reduceMotion()) return;
-    const rects = lineRects(els);
     if (!rects.length) return;
     for (const [i, r] of rects.slice(0, WIPE_MAX_LINES).entries()) {
         const d = document.createElement("div");
@@ -138,4 +134,14 @@ export function land(
         arcSvg = svg;
     }
     landTimer = window.setTimeout(clearLandFx, ARC_TOTAL_MS);
+}
+
+/** 落句动效——行擦入（逐行 overlay scaleX 0→1，stagger 依读序）
+    + 连线（源点 → 首个视口内行左缘中的三次贝塞尔，stroke-dashoffset
+    描入→停→随 svg 渐隐）。els 是落句渲染元素集（dom sid span），矩形在此刻取。 */
+export function land(
+    from: { x: number; y: number } | null,
+    els: Element[],
+): void {
+    landRects(from, lineRects(els));
 }

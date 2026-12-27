@@ -1,7 +1,7 @@
 """TeX 修订版物化与产物打包辅助（``pipeline/_artifacts.py``）。
 
 负责将译文拼接至 ``zh/``、基于不可变 ``base/`` 编译 ``en.pdf``、打包 ``zh-src.zip``、
-生成 ``dual.json``/``seqpos.json``，以及在无 PDF 时生成回退 ``md.zip``。
+生成 ``dual.json``/``seqpos.json``/``sentmap.json``，以及在无 PDF 时生成回退 ``md.zip``。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import shutil
 import zipfile
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.align import build_alignment, seqpos_for_build
+from texlate.compile.align import align_for_build, build_alignment
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.judge import log_died_mid_doc, paired_slot_diff
 from texlate.compile.layout import inject_anchor_preamble
@@ -270,7 +270,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913
     zh_dir: Path,
     callbacks: PipelineCallbacks,
 ) -> tuple[Path, Path | None]:
-    """在 ``build_dir`` 内生成 ``dual.json`` 并预计算 ``seqpos.json``。"""
+    """在 ``build_dir`` 内生成 ``dual.json`` 并单遍预计算 ``seqpos.json`` 与 ``sentmap.json``。"""
     doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
     if en_pdf is not None and en_pdf.is_file():
         doc["documents"]["original"] = {
@@ -309,7 +309,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913
         and zh_pdf.is_file()
     ):
         try:
-            sp = seqpos_for_build(
+            sp = align_for_build(
                 en_pdf,
                 zh_pdf,
                 dual_path,

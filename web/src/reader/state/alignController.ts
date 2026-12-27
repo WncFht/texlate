@@ -1,27 +1,35 @@
 // state/alignController —— 句级对位控制器（Strict DAG 第 4 层，依赖 readerStore + navController + commandBus）。
-// 收拢原 host/sentAlignHost + features/sentalign，直接向 SentAlignSession 喂入
-// readerStore 已缓存的 SeqIndex（O(1) idxBySeq/colsByPage + O(log M) containingSeqIn），
-// 并负责单栏自动分栏、事件驱动 textLayer 等待、同步锁与配对跳回栈接线。
+// 双轨分离：
+//   - DOM/HTML 窗格：委托 SentAlignSession（data-sid / data-bead / DP 句组对位）。
+//   - PDF 窗格：纯几何 SentMapIndex + PdfSentOverlay（0ms 同步跨跳 + 四槽百分比渲染；无 sentmap 时极简坐标兜底）。
 
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
 import { settingsStore } from "../../stores/settings";
 import { capturePos, raf } from "../logic/sync";
 import { paneSide } from "../logic/paneUtils";
-import { containingSeqIn, seqLands, seqPos } from "../pdf/pdfSeq";
 import {
     SentAlignSession,
     type SaSide,
     type SentAlignDeps,
 } from "../align/sentAlign";
+import { clamp, otherSide } from "../align/sentAlignCore";
 import {
     cancelLand as saCancelLand,
     land as saLand,
+    landRects as saLandRects,
     press as saPress,
 } from "../align/anim";
+import type { PdfSentOverlay, SentMapIndex } from "../pdf/pdfSentOverlay";
+import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
 import type { CommandBus } from "./commandBus";
 import type { DocId, Pos } from "../logic/alignment";
+
+const DRAG_GUARD_PX = 5;
+const HOVER_THROTTLE_MS = 50;
+const INTERACTIVE_SEL =
+    "a, button, .annotationLayer, .cite-card, .usage-card";
 
 const docIdOf = (side: SaSide): DocId =>
     side === "zh" ? "translated" : "original";
@@ -31,6 +39,311 @@ const waitDoubleRaf = (): Promise<void> =>
         raf(() => raf(() => resolve()));
     });
 
+export interface PdfAlignHost {
+    sentmapIndex(): SentMapIndex | null;
+    handleOf(side: SaSide): PaneHandle | null;
+    ensureDstVisible(dst: SaSide): Promise<void> | void;
+    onNavBegin(): void;
+    onJumpSettled(): void;
+    recordJump(dst: SaSide, pre: Pos | null, post: Pos | null): void;
+    mapPos(pos: Pos, from: SaSide): Pos;
+    clearDomActive?(): void;
+    press?(x: number, y: number): void;
+    landRects?(
+        from: { x: number; y: number } | null,
+        rects: readonly DOMRect[],
+    ): void;
+}
+
+export interface PdfAlignBinding {
+    attachSide(side: SaSide, el: HTMLElement): void;
+    detachSide(side: SaSide): void;
+    hasActive(): boolean;
+    clearActive(): void;
+    clearHover(): void;
+    clearAll(): void;
+    dispose(): void;
+}
+
+/**
+ * 纯几何 PDF↔PDF 对位接线器（可独立单测，零 DOM textLayer 抓取）。
+ */
+export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
+    const detachMap = new Map<SaSide, () => void>();
+    let hoverSide: SaSide | null = null;
+    let hoverBeadId = -1;
+    let jumpGen = 0;
+
+    const overlayOf = (side: SaSide): PdfSentOverlay | undefined =>
+        host.handleOf(side)?.sentOverlay;
+
+    const clearHover = () => {
+        hoverSide = null;
+        hoverBeadId = -1;
+        overlayOf("en")?.clearHover();
+        overlayOf("zh")?.clearHover();
+    };
+
+    const clearActive = () => {
+        overlayOf("en")?.clearActive();
+        overlayOf("zh")?.clearActive();
+    };
+
+    const clearAll = () => {
+        jumpGen++;
+        hoverSide = null;
+        hoverBeadId = -1;
+        overlayOf("en")?.clearAll();
+        overlayOf("zh")?.clearAll();
+    };
+
+    const hasActive = () =>
+        !!overlayOf("en")?.hasActive() || !!overlayOf("zh")?.hasActive();
+
+    const withDstVisible = (dst: SaSide, fn: () => void) => {
+        const gen = ++jumpGen;
+        const wait = host.ensureDstVisible(dst);
+        if (wait && typeof (wait as Promise<void>).then === "function") {
+            void (wait as Promise<void>).then(() => {
+                if (gen !== jumpGen) return;
+                fn();
+            });
+            return;
+        }
+        fn();
+    };
+
+    const performJump = (
+        dst: SaSide,
+        dstPos: Pos,
+        viewportFrac: number,
+        afterJump: (dstHandle: PaneHandle) => void,
+    ) => {
+        withDstVisible(dst, () => {
+            const dstHandle = host.handleOf(dst);
+            if (!dstHandle) return;
+            host.clearDomActive?.();
+            clearActive();
+            host.onNavBegin();
+            const pre = capturePos(dstHandle);
+            dstHandle.jump(dstPos, viewportFrac);
+            const post = capturePos(dstHandle);
+            host.onJumpSettled();
+            host.recordJump(dst, pre, post);
+            afterJump(dstHandle);
+        });
+    };
+
+    const detachSide = (side: SaSide) => {
+        detachMap.get(side)?.();
+        detachMap.delete(side);
+        if (hoverSide === side) clearHover();
+        overlayOf(side)?.clearAll();
+    };
+
+    const attachSide = (side: SaSide, el: HTMLElement) => {
+        detachSide(side);
+        const dst = otherSide(side);
+        let downPt: { x: number; y: number } | null = null;
+        let lastMoveAt = 0;
+        let pend: { x: number; y: number; t: EventTarget | null } | null = null;
+        let pendT = 0;
+
+        const resolveHover = (
+            x: number,
+            y: number,
+            target: EventTarget | null,
+        ) => {
+            lastMoveAt = Date.now();
+            if (
+                target instanceof Element &&
+                target.closest(INTERACTIVE_SEL)
+            ) {
+                clearHover();
+                return;
+            }
+            const idx = host.sentmapIndex();
+            const srcOv = overlayOf(side);
+            if (!idx || !srcOv) {
+                if (hoverBeadId >= 0) clearHover();
+                return;
+            }
+            const hit = srcOv.hitFromPoint(idx, side, x, y, target);
+            if (!hit) {
+                if (hoverBeadId >= 0) clearHover();
+                return;
+            }
+            if (hoverSide === side && hoverBeadId === hit.beadId) return;
+            if (hoverSide && hoverSide !== side) clearHover();
+            hoverSide = side;
+            hoverBeadId = hit.beadId;
+            srcOv.setSlot("hot", idx.rectsOf(side, hit.beadId));
+            overlayOf(dst)?.setSlot("peer", idx.rectsOf(dst, hit.beadId));
+        };
+
+        const onPointerMove = (e: PointerEvent) => {
+            if (e.buttons !== 0) return;
+            const wait = HOVER_THROTTLE_MS - (Date.now() - lastMoveAt);
+            if (wait <= 0) {
+                pend = null;
+                resolveHover(e.clientX, e.clientY, e.target);
+                return;
+            }
+            pend = { x: e.clientX, y: e.clientY, t: e.target };
+            if (!pendT) {
+                pendT = window.setTimeout(() => {
+                    pendT = 0;
+                    const p = pend;
+                    pend = null;
+                    if (p) resolveHover(p.x, p.y, p.t);
+                }, wait);
+            }
+        };
+
+        const onLeave = () => {
+            pend = null;
+            window.clearTimeout(pendT);
+            pendT = 0;
+            clearHover();
+        };
+
+        const onPointerDown = (e: PointerEvent) => {
+            downPt = { x: e.clientX, y: e.clientY };
+        };
+        const onPointerCancel = () => {
+            downPt = null;
+        };
+
+        const onClick = (e: MouseEvent) => {
+            if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+            const dp = downPt;
+            downPt = null;
+            if (
+                dp &&
+                Math.hypot(e.clientX - dp.x, e.clientY - dp.y) > DRAG_GUARD_PX
+            )
+                return;
+            const target = e.target;
+            if (
+                target instanceof Element &&
+                target.closest(INTERACTIVE_SEL)
+            )
+                return;
+            const sel = el.ownerDocument?.getSelection?.();
+            if (sel && !sel.isCollapsed) return;
+
+            const srcHandle = host.handleOf(side);
+            if (!srcHandle) return;
+            const srcOv = srcHandle.sentOverlay;
+            const idx = host.sentmapIndex();
+            const sr = el.getBoundingClientRect();
+
+            // 主路径：sentmap 纯几何 0ms 同步跨跳 + 四槽高亮 + landRects 动效
+            if (idx && srcOv) {
+                const hit = srcOv.hitFromPoint(
+                    idx,
+                    side,
+                    e.clientX,
+                    e.clientY,
+                    target,
+                );
+                if (!hit) {
+                    clearActive();
+                    host.clearDomActive?.();
+                    return;
+                }
+                const srcRects = idx.rectsOf(side, hit.beadId);
+                const dstRects = idx.rectsOf(dst, hit.beadId);
+                const dstPos = idx.anchorPosOf(dst, hit.beadId);
+                if (!dstPos) {
+                    clearActive();
+                    host.clearDomActive?.();
+                    return;
+                }
+                // 跨页句取滚动视口内首个可见矩形计算纵轴落点，避免已滚出上沿的首框拉偏
+                const visibleSrcRect = srcOv
+                    .clientRectsOf(srcRects)
+                    .find((r) => r.bottom > sr.top && r.top < sr.bottom);
+                const srcTop = visibleSrcRect?.top ?? e.clientY;
+                const viewportFrac =
+                    sr.height > 0
+                        ? clamp((srcTop - sr.top) / sr.height, 0.18, 0.72)
+                        : 0.25;
+                const from = { x: e.clientX, y: e.clientY };
+                host.press?.(from.x, from.y);
+                performJump(dst, dstPos, viewportFrac, (dstHandle) => {
+                    // 异步分栏后重新读取源侧 sentOverlay，避免重挂后写回旧实例
+                    const liveSrcOv = overlayOf(side);
+                    const dstOv = dstHandle.sentOverlay;
+                    liveSrcOv?.setSlot("active", srcRects);
+                    dstOv?.setSlot("active", dstRects);
+                    dstOv?.setSlot("flash", dstRects);
+                    if (dstOv) {
+                        host.landRects?.(from, dstOv.clientRectsOf(dstRects));
+                    }
+                });
+                return;
+            }
+
+            // 极简坐标兜底（无 sentmap 的 BabelDOC / 上传 PDF）
+            const srcPos = srcHandle.posAtPoint?.(e.clientX, e.clientY) ?? null;
+            if (!srcPos) {
+                clearActive();
+                host.clearDomActive?.();
+                return;
+            }
+            const dstPos = host.mapPos(srcPos, side);
+            const viewportFrac =
+                sr.height > 0
+                    ? clamp((e.clientY - sr.top) / sr.height, 0.18, 0.72)
+                    : 0.25;
+            host.press?.(e.clientX, e.clientY);
+            performJump(dst, dstPos, viewportFrac, (dstHandle) => {
+                dstHandle.flashAtPos?.(dstPos);
+            });
+        };
+
+        el.addEventListener("pointermove", onPointerMove);
+        el.addEventListener("pointerleave", onLeave);
+        el.addEventListener("scroll", onLeave, {
+            capture: true,
+            passive: true,
+        });
+        el.addEventListener("pointerdown", onPointerDown);
+        el.addEventListener("pointercancel", onPointerCancel);
+        el.addEventListener("click", onClick);
+
+        detachMap.set(side, () => {
+            el.removeEventListener("pointermove", onPointerMove);
+            el.removeEventListener("pointerleave", onLeave);
+            el.removeEventListener("scroll", onLeave, { capture: true });
+            el.removeEventListener("pointerdown", onPointerDown);
+            el.removeEventListener("pointercancel", onPointerCancel);
+            el.removeEventListener("click", onClick);
+            pend = null;
+            window.clearTimeout(pendT);
+            pendT = 0;
+        });
+    };
+
+    const dispose = () => {
+        jumpGen++;
+        for (const side of [...detachMap.keys()]) detachSide(side);
+        clearHover();
+        clearActive();
+    };
+
+    return {
+        attachSide,
+        detachSide,
+        hasActive,
+        clearActive,
+        clearHover,
+        clearAll,
+        dispose,
+    };
+}
+
 interface AlignPaneDesc {
     kind: string;
     side: SaSide;
@@ -38,9 +351,6 @@ interface AlignPaneDesc {
     scroller?: HTMLElement;
     capture?(): Pos;
     clickEl?: HTMLElement;
-    posAtPoint?(x: number, y: number): Pos | null;
-    seqAtPoint?(x: number, y: number): number | null;
-    hoverSeqAtPoint?(x: number, y: number, target?: Element | null): number | null;
 }
 
 export function createAlignController(
@@ -48,106 +358,72 @@ export function createAlignController(
     nav: NavController,
     cmd: CommandBus,
 ) {
-    const seqIdxOf = (side: SaSide) =>
-        side === "zh" ? store.seqIndexZh() : store.seqIndexEn();
+    const ensureDstVisible = (dst: SaSide) => {
+        if (store.paneVisible(docIdOf(dst))) return;
+        nav.planModeChange("split", { skipAutoJump: true });
+        return waitDoubleRaf();
+    };
 
-    const deps: SentAlignDeps = {
+    const recordJump = (dst: SaSide, pre: Pos | null, post: Pos | null) => {
+        if (!pre || !post || nav.samePos(pre, post)) return;
+        const dstDoc = docIdOf(dst);
+        const srcDoc = docIdOf(otherSide(dst));
+        const pair = nav.nextNavPair();
+        nav.navStacks[dstDoc].recordJump(pre, post, pair);
+        // 同步向源侧压入配对锚点：无论焦点停留在源侧还是目标侧，按后退均能成对回弹
+        const sh = store.handles()[srcDoc];
+        if (sh && store.paneVisible(srcDoc)) {
+            try {
+                const sp = capturePos(sh);
+                nav.navStacks[srcDoc].recordJump(sp, sp, pair);
+            } catch {
+                /* 拆解期跳过 */
+            }
+        }
+    };
+
+    const pdfHandleOf = (side: SaSide): PaneHandle | null => {
+        const h = store.handles()[docIdOf(side)];
+        if (!h || ("bodyEl" in h && typeof h.bodyEl === "function")) {
+            return null;
+        }
+        return h as PaneHandle;
+    };
+
+    const domDeps: SentAlignDeps = {
         handleEsc: false,
         navBegin: () => nav.onNavBegin(),
         onJumpSettled: () => nav.holdAfterJump(),
-        ensureDstVisible: (dst) => {
-            if (store.paneVisible(docIdOf(dst))) return;
-            nav.planModeChange("split", { skipAutoJump: true });
-            return waitDoubleRaf();
-        },
-        recordJump: (dst, pre, post) => {
-            if (!pre || !post || nav.samePos(pre, post)) return;
-            const dstDoc = docIdOf(dst);
-            const srcDoc = docIdOf(dst === "zh" ? "en" : "zh");
-            const pair = nav.nextNavPair();
-            nav.navStacks[dstDoc].recordJump(pre, post, pair);
-            // 同步向源侧压入配对锚点：无论焦点停留在源侧还是目标侧，按后退均能成对回弹
-            const sh = store.handles()[srcDoc];
-            if (sh && store.paneVisible(srcDoc)) {
-                try {
-                    const sp = capturePos(sh);
-                    nav.navStacks[srcDoc].recordJump(sp, sp, pair);
-                } catch {
-                    /* 拆解期跳过 */
-                }
-            }
-        },
-        mapPos: (pos, from) => store.mapper()(pos, docIdOf(from)),
-        pdfDest: (dst, pos, viewportFrac) => {
-            const h = store.handles()[docIdOf(dst)];
-            return h && "posDest" in h
-                ? (h.posDest?.(pos, viewportFrac) ?? Promise.resolve(null))
-                : Promise.resolve(null);
-        },
-        pdfJump: (dst, dest) => {
-            const h = store.handles()[docIdOf(dst)];
-            return Promise.resolve(
-                h && "mirrorDest" in h ? (h.mirrorDest?.(dest) ?? null) : null,
-            );
-        },
-        pdfScroller: (dst) => {
-            const h = store.handles()[docIdOf(dst)];
-            if (!h) return null;
-            try {
-                return h.el;
-            } catch {
-                return null;
-            }
-        },
-        waitForPageTextLayer: (dst, page, timeoutMs) => {
-            const h = store.handles()[docIdOf(dst)];
-            return h && "waitForPageTextLayer" in h && h.waitForPageTextLayer
-                ? h.waitForPageTextLayer(page, timeoutMs)
-                : Promise.resolve(false);
-        },
-        pdfFlash: (dst, pos) => {
-            const h = store.handles()[docIdOf(dst)];
-            return h && "flashAtPos" in h ? h.flashAtPos?.(pos) : undefined;
-        },
-        seqPos: (seq, side) => seqPos(store.seqposMap(), seq, side),
-        seqLands: (side) => seqLands(store.seqposMap(), side),
-        seqIndex: (side) => seqIdxOf(side),
-        seqOfChunk: (key) => store.seqOf().get(key) ?? null,
-        chunkLen: (seq, side) => store.seqLenOf().get(seq)?.[side] ?? 0,
-        pdfFlashSeq: (dst, seq, pos) => {
-            const h = store.handles()[docIdOf(dst)];
-            if (h && "flashSeq" in h) return h.flashSeq?.(seq, pos);
-            if (h && "flashAtPos" in h && pos) return h.flashAtPos?.(pos);
-            return undefined;
-        },
-        pdfSeqLeaves: (dst, seq) => {
-            const h = store.handles()[docIdOf(dst)];
-            return h && "seqLeaves" in h ? h.seqLeaves?.(seq) : undefined;
-        },
-        pdfFlashEls: (dst, els) => {
-            const h = store.handles()[docIdOf(dst)];
-            if (h && "flashEls" in h) h.flashEls?.(els);
-        },
-        pdfHover: (dst, seq, pos, cls) => {
-            const h = store.handles()[docIdOf(dst)];
-            if (h && "hoverSeq" in h) h.hoverSeq?.(seq, pos, cls);
-        },
-        pdfTintEls: (dst, els, cls) => {
-            const h = store.handles()[docIdOf(dst)];
-            if (h && "tintEls" in h) h.tintEls?.(els, cls);
-        },
+        ensureDstVisible,
+        recordJump,
         anim: {
             press: (x, y) => saPress(x, y),
             land: (from, els) => saLand(from, els),
         },
     };
+    const session = new SentAlignSession(domDeps);
 
-    const session = new SentAlignSession(deps);
-    const unbindEsc = cmd.escStack.bind("sent", {
-        isOpen: () => session.hasActive(),
-        close: () => session.clearActive(),
+    const pdfAlign = createPdfAlignBinding({
+        sentmapIndex: () => store.sentmapIndex(),
+        handleOf: pdfHandleOf,
+        ensureDstVisible,
+        onNavBegin: () => nav.onNavBegin(),
+        onJumpSettled: () => nav.holdAfterJump(),
+        recordJump,
+        mapPos: (pos, from) => store.mapper()(pos, docIdOf(from)),
+        clearDomActive: () => session.clearActive(),
+        press: (x, y) => saPress(x, y),
+        landRects: (from, rects) => saLandRects(from, rects),
     });
-    const mounted = new Map<SaSide, HTMLElement>();
+
+    const unbindEsc = cmd.escStack.bind("sent", {
+        isOpen: () => session.hasActive() || pdfAlign.hasActive(),
+        close: () => {
+            session.clearActive();
+            pdfAlign.clearActive();
+        },
+    });
+    const mountedDom = new Map<SaSide, HTMLElement>();
     const mountedPdf = new Map<SaSide, HTMLElement>();
 
     const collectPanes = (): AlignPaneDesc[] => {
@@ -167,37 +443,13 @@ export function createAlignController(
                     capture: () => capturePos(h),
                 });
             } else {
-                const seqDirect = (x: number, y: number): number | null =>
-                    "seqAtPoint" in h ? (h.seqAtPoint?.(x, y) ?? null) : null;
-                const seqFallback = (x: number, y: number): number | null => {
-                    const p =
-                        "posAtPoint" in h ? h.posAtPoint?.(x, y) : null;
-                    return p ? containingSeqIn(seqIdxOf(saSide), p) : null;
-                };
-                out.push({
-                    kind: "pdf",
-                    side: saSide,
-                    clickEl: (() => {
-                        try {
-                            return h.el;
-                        } catch {
-                            return undefined;
-                        }
-                    })(),
-                    posAtPoint: (x, y) =>
-                        "posAtPoint" in h
-                            ? (h.posAtPoint?.(x, y) ?? null)
-                            : null,
-                    // 点击保留 containingSeqIn 兜底（兼容无 /TLXC 标记的原文 PDF）
-                    seqAtPoint: (x, y) =>
-                        seqDirect(x, y) ?? seqFallback(x, y),
-                    // 悬停仅在文本层 span 内回退 containingSeqIn，防止页眉/页边距/插图误亮上一段
-                    hoverSeqAtPoint: (x, y, t) =>
-                        seqDirect(x, y) ??
-                        (t?.closest?.(".textLayer span")
-                            ? seqFallback(x, y)
-                            : null),
-                });
+                let clickEl: HTMLElement | undefined;
+                try {
+                    clickEl = h.el;
+                } catch {
+                    clickEl = undefined;
+                }
+                out.push({ kind: "pdf", side: saSide, clickEl });
             }
         }
         return out;
@@ -213,42 +465,29 @@ export function createAlignController(
             const body = p?.bodyEl ?? null;
             if (!enabled || !p) {
                 session.unmountSide(side);
-                mounted.delete(side);
+                pdfAlign.detachSide(side);
+                mountedDom.delete(side);
                 mountedPdf.delete(side);
                 continue;
             }
             if (body) {
+                pdfAlign.detachSide(side);
                 mountedPdf.delete(side);
-                if (mounted.get(side) === body) continue;
-                mounted.set(side, body);
+                if (mountedDom.get(side) === body) continue;
+                mountedDom.set(side, body);
                 void session.mountSide(side, body, {
                     scroller: p.scroller,
                     kind: p.kind,
                     capture: p.capture,
                 });
             } else {
-                mounted.delete(side);
-                if (p.clickEl != null && mountedPdf.get(side) === p.clickEl)
-                    continue;
-                mountedPdf.delete(side);
                 session.unmountSide(side);
-                session.mountPdfSide(side);
-                if (p.clickEl && p.posAtPoint) {
-                    session.mountPdfClickSource(
-                        side,
-                        p.clickEl,
-                        p.posAtPoint,
-                        p.seqAtPoint,
-                    );
-                    const hoverSeq = p.hoverSeqAtPoint ?? p.seqAtPoint;
-                    if (hoverSeq) {
-                        session.mountPdfHoverSource(
-                            side,
-                            p.clickEl,
-                            hoverSeq,
-                            p.posAtPoint,
-                        );
-                    }
+                mountedDom.delete(side);
+                if (p.clickEl && mountedPdf.get(side) === p.clickEl) continue;
+                pdfAlign.detachSide(side);
+                mountedPdf.delete(side);
+                if (p.clickEl) {
+                    pdfAlign.attachSide(side, p.clickEl);
                     mountedPdf.set(side, p.clickEl);
                 }
             }
@@ -270,6 +509,16 @@ export function createAlignController(
         },
     });
 
+    let prevSentmapIndex: SentMapIndex | null | undefined = undefined;
+    createEffect(() => {
+        const next = store.sentmapIndex();
+        if (prevSentmapIndex !== undefined && next !== prevSentmapIndex) {
+            // 仅追踪 sentmapIndex 变化；preserveReading 重载更新索引时清空陈旧叠加框与悬停状态
+            untrack(() => pdfAlign.clearAll());
+        }
+        prevSentmapIndex = next;
+    });
+
     createEffect(() => {
         settingsStore.sentAlign();
         syncPanes();
@@ -278,13 +527,14 @@ export function createAlignController(
     onCleanup(() => {
         unbindEsc();
         session.destroy();
-        mounted.clear();
+        pdfAlign.dispose();
+        mountedDom.clear();
         mountedPdf.clear();
         cmd.reg.unregister("sent.gotoPeer");
         saCancelLand();
     });
 
-    return { session, syncPanes };
+    return { session, pdfAlign, syncPanes };
 }
 
 export type AlignController = ReturnType<typeof createAlignController>;

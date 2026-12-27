@@ -21,8 +21,11 @@ import logging
 import re
 import threading
 import unicodedata
+from array import array
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from texlate.core.nets import PH_RX
 from texlate.latex.reconstruct.mark import SEQ_MARK_BASE, SEQ_MARK_TAG
 
 if TYPE_CHECKING:
@@ -51,6 +54,68 @@ _SEQ_MARK_NAME = f"/{SEQ_MARK_TAG}"
 _SEQ_MARK_BYTES = _SEQ_MARK_NAME.encode("ascii")
 #: MuPDF 1.28.2 非线程安全——串行化本模块全部 pymupdf 文档访问
 _MUPDF_LOCK = threading.Lock()
+#: 页眉/页脚/页码（chrome）过滤带与纯页码正则（顶带避开 A4 1 英寸页边距 72/842≈0.0855）
+_CHROME_BAND_TOP = 0.072
+_CHROME_BAND_BOT = 0.91
+_CHROME_FOLIO_TOP = 0.058
+_CHROME_FOLIO_BOT = 0.93
+_CHROME_REPLAY_PAGES = 3
+_FOLIO_CENTER_LO = 0.35
+_FOLIO_CENTER_HI = 0.65
+_FOLIO_OUTER_LO = 0.16
+_FOLIO_OUTER_HI = 0.84
+_BBOX_LEN = 4
+_FOLIO_RX = re.compile(r"^[\s\-–—·|()\[\]]*(\d{1,5})[\s\-–—·|()\[\]]*$")
+#: 编号图表/定理/章节前缀：重复判定键保留数字，避免误杀跨页 Table 1/2/3 等独立标题
+_CHROME_LABEL_PREFIX_RX = re.compile(
+    r"^(?:table|tab|figure|fig|algorithm|alg|theorem|thm|lemma|lem|proposition|prop|"
+    r"corollary|cor|definition|def|remark|rem|section|sec|appendix|app|listing|lst|"
+    r"表|图|算法|定理|引理|命题|推论|定义|注|附录|第[一二三四五六七八九十百千万\d]+节)"
+)
+
+
+@dataclass(slots=True)
+class RawChar:
+    """单个非空白字形的归一化几何（顶向下页宽/页高 0..1 比例）。"""
+
+    c: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+@dataclass(slots=True)
+class LineGeom:
+    """单条逻辑阅读行的字形列表及正文纵高包络（0..1 顶向下比例）。"""
+
+    page: int
+    prose_y0: float
+    prose_y1: float
+    chars: list[RawChar]
+
+
+@dataclass(slots=True)
+class CharStreamGeom:
+    """归一流字符偏移 → ``(LineGeom 索引, 行内 RawChar 索引)`` 的紧凑反查表。
+
+    ``norm_line`` 与 ``norm_idx`` 均为 ``array('I')``，且恒满足
+    ``len(norm_line) == len(norm_idx) == len(norm_stream)``（NFKD 1→N 展开同步追加）。
+    """
+
+    lines: list[LineGeom]
+    norm_line: array[int]
+    norm_idx: array[int]
+
+
+@dataclass(slots=True)
+class CharStream:
+    """PDF 字符流抽取结果：归一流文本、行界表、TLXC 标记表与可选字形几何。"""
+
+    text: str
+    bounds: list[tuple[int, int, float, float, float]]
+    marks: dict[int, list[dict[str, Any]]]
+    geom: CharStreamGeom | None = None
 
 
 def _deref(obj: object) -> object:
@@ -180,7 +245,7 @@ def _bdc_seq(args: list[object]) -> int:
 
 #: 与前端 ``copylatex.ts texStrip`` 同形——LaTeX 源 → 渲染态近似
 _TEX_STRIP = (
-    (re.compile(r"\[\[[A-Z]+_\d+\]\]"), " "),
+    (PH_RX, " "),
     (re.compile(r"\$[^$]*\$|\\\([^)]*\\\)|\\\[[^\]]*\\\]"), " "),
     (re.compile(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?"), " "),
     (re.compile(r"[{}]"), " "),
@@ -216,28 +281,29 @@ def _est_w(text: str, size: float) -> float:
 
 
 def _cluster_lines(
-    runs: list[tuple[float, float, float, str, float | None]],
+    runs: list[tuple[float, float, float, str, float | None, list[RawChar]]],
 ) -> list[Any]:
-    """(y,x,size,text，实测宽|None) → [y, parts[(x,text,w)], x0, x1, max_sz]。
+    """(y,x,size,text,实测宽|None,sp_chars) → [y, parts[(x,text,w,sp_chars)], x0, x1, max_sz]。
 
-    pymupdf 路喂真实 span 宽——_est_w 估宽过冲会把同基线左右栏聚行
-    的虚幅面推过中缝，跨缝拆分闸失效、bound x1 胀到 0.89 抢对栏点
-    击（t_0c2574 p7 实证）。None 走 _est_w 兜底（pypdf 路）。
+    pymupdf 路喂真实 span 宽与字形列表——_est_w 估宽过冲会把同基线左右栏聚行
+    的虚幅面推过中缝，跨缝拆分闸失效、bound x1 胀到 0.89 抢对栏点击。
+    ``None`` 走 ``_est_w`` 兜底（pypdf 路）。
     """
     runs.sort(key=lambda r: (-r[0], r[1]))
     lines: list[Any] = []
-    for y, x, sz, t, rw in runs:
+    for y, x, sz, t, rw, sp_chars in runs:
         w = rw if rw is not None else _est_w(t, sz)
         if lines and abs(lines[-1][0] - y) <= _LINE_TOL:
             ln = lines[-1]
-            ln[1].append((x, t, w))
+            ln[1].append((x, t, w, sp_chars))
             ln[2] = min(ln[2], x)
             ln[3] = max(ln[3], x + w)
             ln[4] = max(ln[4], sz)
         else:
-            lines.append([y, [(x, t, w)], x, x + w, sz])
+            lines.append([y, [(x, t, w, sp_chars)], x, x + w, sz])
     for ln in lines:
-        ln[1].sort()
+        # 显式按 x 排序，避免 x 并列时元组比较触碰 list[RawChar]
+        ln[1].sort(key=lambda p: p[0])
     return lines
 
 
@@ -270,7 +336,7 @@ def _reading_order(  # noqa: C901, PLR0912 -- 中缝扫描/左右归类/跨栏�
             for ln in lines
             if any(
                 px <= x <= px + pw and not (px < lo and px + pw > hi)
-                for px, _t, pw in ln[1]
+                for px, _t, pw, *_ in ln[1]
             )
         )
 
@@ -308,7 +374,7 @@ def _reading_order(  # noqa: C901, PLR0912 -- 中缝扫描/左右归类/跨栏�
             len(ln[1]) > 1
             and ln[2] < gl
             and ln[3] > gr
-            and not any(px < gl and px + pw > gr for px, _t, pw in ln[1])
+            and not any(px < gl and px + pw > gr for px, _t, pw, *_ in ln[1])
         ):
             left = [p for p in ln[1] if p[0] + p[2] / 2 < g]
             right = [p for p in ln[1] if p[0] + p[2] / 2 >= g]
@@ -367,43 +433,12 @@ def _reading_order(  # noqa: C901, PLR0912 -- 中缝扫描/左右归类/跨栏�
     return out, (gl, gr)
 
 
-def _char_stream(
-    path: Path, *, collect_marks: bool = False
-) -> tuple[
-    str, list[tuple[int, int, float, float, float]], dict[int, list[dict[str, Any]]]
-]:
-    """PDF → (归一字符流，行界 [(char_off,page,frac,x,x1)], marks)。
+def _char_stream(path: Path, *, collect_marks: bool = False) -> CharStream:
+    """PDF → :class:`CharStream`（归一流、行界、标记、可选 ``rawdict`` 字形几何）。
 
-    双遍架构（pymupdf 可用时）——文本面与标记面各取最强解码器：
-
-    - 文本/行界走 pymupdf ``get_text("dict")``：CMap 回退链完整，无
-      ToUnicode 的 CJK 字体也能出真码点（pypdf ``visitor_text`` 同档
-      PDF 全错码点——zh 文本匹配整侧瘫死实证）。span 基线原点
-      ``origin`` 翻转成底向上 y，run 元组与 pypdf 时代同形，下游
-      ``_cluster_lines``/``_reading_order``/``_est_w`` 全不感
-      知。行界 x/x1=段左右缘页宽分位（栏判定/阅读序键/宽行 snap
-      原料）；跨缝多 part 行已在 ``_reading_order`` 拆成独立流段。
-      pymupdf 是 AGPL 可选件（不入 wheel 依赖面）——缺席/开启失败
-      回落 ``_char_stream_pypdf`` 单遍老路。
-
-    - ``collect_marks`` 时第二遍走 pypdf ``visitor_operand_before``
-      只读 TLXC 标记（``BDC /MCID=50000+seq``）——MCID/BDC 栈语义
-      pymupdf 高层 API 不透出，pypdf 是唯一来源。occurrence 记
-      page/fraction/x/chars + 标内 run 几何表；hyperref/TOC 重放
-      产生同 MCID 双 BDC，全量收下由下游校验择优。BDC/EMC 配对用
-      栈：嵌套/外来/无 MCID 的 BDC 压 None 占位，EMC 弹栈，归属=
-      栈顶向下最近非 None 项。锚位取标内首个 text run 的 (x,y)——
-      vob 里的 tm 是上一个文本对象的陈旧矩阵（全部标记偏高 ~1 行、
-      栏首偏 82% 页高实证）；fraction 口径与行界统一 1-(y+asc)/h
-      （行顶非基线——floor 语义下基线锚会把行首点击漏给上一条
-      seq）。chars 是标内真字形数，供孤儿判定：页断处 BDC 只裹
-      1~2 字形沉底、正文被推走。
-
-    - occurrence 的 ``text`` 不由 pypdf 供给（zh 乱码会废掉
-      ``_text_cov`` 校验）——收尾按标内 run 的 (页，frac 带，x 幅面)
-      在归一流里取行界切片几何回填：行界落在标 y 带内且 x 交叠即
-      认作标裹行。pymupdf 真文本下 zh mark 校验复活；回收为空时
-      occurrence 校验自然不通过、落 needle 路（语义诚实降级）。
+    双遍架构（pymupdf 可用时）——文本与字形几何同一次 ``get_text("rawdict")``
+    遍历完成，标记面走 pypdf ``visitor_operand_before`` 读 TLXC BDC/EMC 栈；
+    pymupdf 缺席或失败时无缝回落 ``_char_stream_pypdf``（``geom=None``）。
     """
     try:
         import pymupdf  # noqa: F401, PLC0415 -- AGPL 可选件探测
@@ -411,7 +446,7 @@ def _char_stream(
         pass
     else:
         try:
-            stream, bounds, dims, marked_pages = _text_layer_impl(
+            stream, bounds, dims, marked_pages, geom = _text_layer_impl(
                 path, scan_tlxc=collect_marks
             )
         except Exception as exc:  # noqa: BLE001 -- pymupdf 坏档不拖全链
@@ -423,7 +458,7 @@ def _char_stream(
         else:
             if collect_marks and marked_pages is not None and not marked_pages:
                 # 整篇 PDF 均无 /TLXC 标记：直接免开 pypdf.PdfReader
-                return stream, bounds, {}
+                return CharStream(stream, bounds, {}, geom)
             marks = (
                 _marks_layer(path, dims, marked_pages=marked_pages)
                 if collect_marks
@@ -431,16 +466,14 @@ def _char_stream(
             )
             if marks:
                 _mark_text_geom(marks, stream, bounds, dims)
-            return stream, bounds, marks
+            return CharStream(stream, bounds, marks, geom)
     return _char_stream_pypdf(path, collect_marks=collect_marks)
 
 
 def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取语义本体
     path: Path, *, collect_marks: bool = False
-) -> tuple[
-    str, list[tuple[int, int, float, float, float]], dict[int, list[dict[str, Any]]]
-]:
-    """Pypdf 单遍老路（pymupdf 缺席兜底）——文本/行界/标记同一遍抽取。
+) -> CharStream:
+    """Pypdf 单遍老路（pymupdf 缺席兜底）——文本/行界/标记同一遍抽取（``geom=None``）。
 
     ``visitor_text`` 的 tm 是局部矩阵——绝对位须复合 cm：
     ``x=tm4*cm0+tm5*cm2+cm4, y=tm4*cm1+tm5*cm3+cm5``（底向上）。
@@ -457,7 +490,7 @@ def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取
     mstack: list[dict[str, Any] | None] = []
     char_off = 0
     for pi, page in enumerate(reader.pages):
-        runs: list[tuple[float, float, float, str, float | None]] = []
+        runs: list[tuple[float, float, float, str, float | None, list[RawChar]]] = []
         height = float(page.mediabox.height)
         width = float(page.mediabox.width)
         mstack.clear()
@@ -468,7 +501,9 @@ def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取
             tm: list[float],
             font: object,  # noqa: ARG001 -- 签名由 pypdf 定死
             size: float,
-            _runs: list[tuple[float, float, float, str, float | None]] = runs,
+            _runs: list[
+                tuple[float, float, float, str, float | None, list[RawChar]]
+            ] = runs,
             _st: list[dict[str, Any] | None] = mstack,
             _h: float = height,
             _w: float = width,
@@ -477,7 +512,7 @@ def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取
                 return
             y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
             x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
-            _runs.append((y, x, float(size or 10.0), text, None))
+            _runs.append((y, x, float(size or 10.0), text, None, []))
             occ = next((e for e in reversed(_st) if e is not None), None)
             if occ is not None:
                 t = text.strip()
@@ -545,46 +580,126 @@ def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取
     for occs in marks.values():
         for occ in occs:
             occ["text"] = "".join(occ["text"])
-    return "".join(chars), bounds, marks
+    return CharStream("".join(chars), bounds, marks, geom=None)
 
 
-def _text_layer_impl(  # noqa: C901 -- 页循环 + 行界发射是同一段语义平铺
+def _prose_band(chars: list[RawChar]) -> tuple[float, float]:
+    """根据行内非空白字形计算稳定的正文纵高包络 ``(prose_y0, prose_y1)``。
+
+    排除极端偏离中位字高的上/下标或大号根号/积分符号，避免高亮框异常拉高或压扁。
+    """
+    if not chars:
+        return 0.0, 0.0
+    heights = sorted(max(1e-5, c.y1 - c.y0) for c in chars)
+    med_h = heights[len(heights) // 2]
+    lo_h, hi_h = med_h * 0.6, med_h * 1.45
+    core = [c for c in chars if lo_h <= (c.y1 - c.y0) <= hi_h] or chars
+    y0s = sorted(c.y0 for c in core)
+    y1s = sorted(c.y1 for c in core)
+    # 取核心字形的温和上下包络，兼顾基线对齐与 ascender/descender 覆盖
+    q_lo = max(0, len(y0s) // 10)
+    q_hi = min(len(y1s) - 1, len(y1s) - 1 - len(y1s) // 10)
+    py0 = max(0.0, min(1.0, y0s[q_lo]))
+    py1 = max(py0, min(1.0, y1s[q_hi]))
+    return py0, py1
+
+
+def _chrome_replay_key(norm: str) -> str:
+    """生成页眉页脚重复判定键；图表/定理/章节标签前缀保留数字以免误杀独立编号项。"""
+    if _CHROME_LABEL_PREFIX_RX.match(norm):
+        return norm
+    return re.sub(r"\d+", "", norm)
+
+
+def _is_folio_line(pg: int, x0: float, x1: float, raw: str) -> bool:
+    """判断边带纯数字行是否属于页码（满足居中/外侧页边位置或数值接近页号）。"""
+    fm = _FOLIO_RX.match(raw)
+    if fm is None:
+        return False
+    cx = (x0 + x1) * 0.5
+    folio_pos = (
+        (_FOLIO_CENTER_LO <= cx <= _FOLIO_CENTER_HI)
+        or cx < _FOLIO_OUTER_LO
+        or cx > _FOLIO_OUTER_HI
+    )
+    return folio_pos or abs(int(fm.group(1)) - pg) <= 1
+
+
+def _filter_chrome_lines(
+    page_rows: list[tuple[int, float, float, float, float, str, str, list[RawChar]]],
+) -> list[tuple[int, float, float, float, float, str, str, list[RawChar]]]:
+    """过滤页眉/页脚/纯页码（chrome），防止跨页段落连续密铺吞入页码或运行头。
+
+    判定条件（仅作用于顶带 ``< 0.072`` 或底带 ``> 0.91``）：
+    1. 纯页码位于极边带 ``< 0.058`` 或 ``> 0.93``，且满足页码水平位置（居中或外侧页边）或数值接近当前页号；
+    2. 重复判定键在同 ``round(frac, 2)`` 上跨 ``>= 3`` 页重复出现（标签前缀保留数字）。
+    """
+    if not page_rows:
+        return page_rows
+    replay_pages: dict[tuple[str, float], set[int]] = {}
+    for pg, fr, _x0, _x1, _sz, _raw, norm, _chars in page_rows:
+        if fr < _CHROME_BAND_TOP or fr > _CHROME_BAND_BOT:
+            key = _chrome_replay_key(norm)
+            if key:
+                replay_pages.setdefault((key, round(fr, 2)), set()).add(pg)
+    replay_keys = {
+        k for k, pgs in replay_pages.items() if len(pgs) >= _CHROME_REPLAY_PAGES
+    }
+    kept: list[tuple[int, float, float, float, float, str, str, list[RawChar]]] = []
+    for row in page_rows:
+        pg, fr, x0, x1, _sz, raw, norm, _chars = row
+        if fr < _CHROME_BAND_TOP or fr > _CHROME_BAND_BOT:
+            if (fr < _CHROME_FOLIO_TOP or fr > _CHROME_FOLIO_BOT) and _is_folio_line(
+                pg, x0, x1, raw
+            ):
+                continue
+            key = _chrome_replay_key(norm)
+            if key and (key, round(fr, 2)) in replay_keys:
+                continue
+        kept.append(row)
+    return kept
+
+
+def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取与 chrome 过滤同流
     path: Path, *, scan_tlxc: bool = False
 ) -> tuple[
     str,
     list[tuple[int, int, float, float, float]],
     list[tuple[float, float]],
     set[int] | None,
+    CharStreamGeom,
 ]:
-    """Pymupdf ``dict`` 抽取 → (流，行界，各页 (w,h)，含 TLXC 的页索引集|None)。
+    """Pymupdf ``rawdict`` 单遍抽取 → (流, 行界, 各页 (w,h), TLXC 页集|None, 几何索引)。
 
-    span ``origin`` 是顶向下基线起点——y_bu=h-origin.y 与旧 pypdf
-    tm·cm 复合口径同义；x 取 span bbox 左缘。行聚类/阅读序件全复用。
     ``scan_tlxc=True`` 时顺带在同一次已打开的 ``fitz.Document`` 上做页级 +
     Form XObject ``b"/TLXC"`` 预检，全程持 ``_MUPDF_LOCK`` 串行执行。
     """
     import pymupdf  # noqa: PLC0415 -- 与 pypdf 同例懒载
 
-    chars: list[str] = []
-    bounds: list[tuple[int, int, float, float, float]] = []
     dims: list[tuple[float, float]] = []
     marked_pages: set[int] | None = set() if scan_tlxc else None
     xobj_cache: dict[int, bool] = {}
-    char_off = 0
+    raw_lines: list[
+        tuple[int, float, float, float, float, str, str, list[RawChar]]
+    ] = []
     with _MUPDF_LOCK, pymupdf.open(str(path)) as doc:
         for pi in range(doc.page_count):
             page = doc[pi]
             width = float(page.rect.width) or 1.0
             height = float(page.rect.height) or 1.0
+            inv_w = 1.0 / width
+            inv_h = 1.0 / height
             dims.append((width, height))
             if marked_pages is not None and _fitz_page_has_tlxc(doc, page, xobj_cache):
                 marked_pages.add(pi)
-            runs: list[tuple[float, float, float, str, float | None]] = []
+            runs: list[
+                tuple[float, float, float, str, float | None, list[RawChar]]
+            ] = []
             try:
-                dd = page.get_text("dict")
+                dd = page.get_text("rawdict")
             except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
                 log.debug(
-                    "seqpos: %s p%d pymupdf dict failed: %s", path.name, pi + 1, exc
+                    "seqpos: %s p%d pymupdf rawdict failed: %s", path.name, pi + 1, exc
                 )
                 continue
             for blk in dd["blocks"]:
@@ -592,45 +707,142 @@ def _text_layer_impl(  # noqa: C901 -- 页循环 + 行界发射是同一段语�
                     continue
                 for ln in blk["lines"]:
                     for sp in ln["spans"]:
-                        t = sp["text"]
-                        if not t.strip():
+                        bb = sp.get("bbox")
+                        has_sp_bb = (
+                            isinstance(bb, (list, tuple)) and len(bb) >= _BBOX_LEN
+                        )
+                        sp_raw = sp.get("chars")
+                        if sp_raw:
+                            t_parts: list[str] = []
+                            sp_chars: list[RawChar] = []
+                            for ch in sp_raw:
+                                if not isinstance(ch, dict):
+                                    continue
+                                c_val = ch.get("c")
+                                if not isinstance(c_val, str) or not c_val:
+                                    continue
+                                t_parts.append(c_val)
+                                if c_val.isspace():
+                                    continue
+                                cb = ch.get("bbox")
+                                if (
+                                    not isinstance(cb, (list, tuple))
+                                    or len(cb) < _BBOX_LEN
+                                ):
+                                    cb = bb if has_sp_bb else None
+                                if cb is None:
+                                    continue
+                                sp_chars.append(
+                                    RawChar(
+                                        c=c_val,
+                                        x0=max(0.0, min(1.0, float(cb[0]) * inv_w)),
+                                        y0=max(0.0, min(1.0, float(cb[1]) * inv_h)),
+                                        x1=max(0.0, min(1.0, float(cb[2]) * inv_w)),
+                                        y1=max(0.0, min(1.0, float(cb[3]) * inv_h)),
+                                    )
+                                )
+                            t = "".join(t_parts)
+                            if not t.strip():
+                                continue
+                        else:
+                            t = sp.get("text", "")
+                            if not isinstance(t, str) or not t.strip():
+                                continue
+                            # 混合行中无 chars 的 span 以 span bbox 合成 RawChar，防止 norm_stream 丢文本
+                            if has_sp_bb:
+                                sx0 = max(0.0, min(1.0, float(bb[0]) * inv_w))
+                                sy0 = max(0.0, min(1.0, float(bb[1]) * inv_h))
+                                sx1 = max(0.0, min(1.0, float(bb[2]) * inv_w))
+                                sy1 = max(0.0, min(1.0, float(bb[3]) * inv_h))
+                                sp_chars = [
+                                    RawChar(c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1)
+                                    for c_val in t
+                                    if not c_val.isspace()
+                                ]
+                            else:
+                                sp_chars = []
+                        if not has_sp_bb:
                             continue
                         org = sp.get("origin")
                         if org is not None:
                             y_bu = height - float(org[1])
                             x = float(org[0])
                         else:  # 防御：origin 缺席退 bbox 左下角
-                            bb = sp["bbox"]
                             y_bu = height - float(bb[3])
                             x = float(bb[0])
-                        bb = sp["bbox"]
                         real_w = float(bb[2]) - float(bb[0])
-                        runs.append((y_bu, x, float(sp["size"] or 10.0), t, real_w))
+                        runs.append(
+                            (
+                                y_bu,
+                                x,
+                                float(sp.get("size") or 10.0),
+                                t,
+                                real_w,
+                                sp_chars,
+                            )
+                        )
             ordered, _gut = _reading_order(_cluster_lines(runs), width)
             for ln in ordered:
-                nc = _norm_chars("".join(p[1] for p in ln[1]))
-                if not nc:
+                raw_text = "".join(p[1] for p in ln[1]).strip()
+                if not raw_text:
                     continue
-                bounds.append(
-                    (
-                        char_off,
-                        pi + 1,
-                        round(1 - (ln[0] + _ASC * ln[4]) / height, 5),
-                        round(ln[2] / width, 5),
-                        round(ln[3] / width, 5),
-                    )
+                norm = _norm_chars(raw_text)
+                if not norm:
+                    continue
+                line_chars: list[RawChar] = []
+                for p in ln[1]:
+                    if len(p) >= 4 and p[3]:  # noqa: PLR2004
+                        line_chars.extend(p[3])
+                fr = round(1 - (ln[0] + _ASC * ln[4]) / height, 5)
+                x0 = round(ln[2] / width, 5)
+                x1 = round(ln[3] / width, 5)
+                raw_lines.append(
+                    (pi + 1, fr, x0, x1, ln[4], raw_text, norm, line_chars)
                 )
-                chars.append(nc)
-                char_off += len(nc)
-    return "".join(chars), bounds, dims, marked_pages
 
-
-def _text_layer(
-    path: Path,
-) -> tuple[str, list[tuple[int, int, float, float, float]], list[tuple[float, float]]]:
-    """Pymupdf ``dict`` 抽取 → (流，行界，各页 (w,h))——真 unicode 文本面。"""
-    stream, bounds, dims, _marked = _text_layer_impl(path, scan_tlxc=False)
-    return stream, bounds, dims
+    kept_lines = _filter_chrome_lines(raw_lines)
+    chars_out: list[str] = []
+    bounds: list[tuple[int, int, float, float, float]] = []
+    geom_lines: list[LineGeom] = []
+    norm_line: array[int] = array("I")
+    norm_idx: array[int] = array("I")
+    char_off = 0
+    for pg, fr, x0, x1, _sz, _raw, norm, line_chars in kept_lines:
+        if line_chars:
+            line_id = len(geom_lines)
+            py0, py1 = _prose_band(line_chars)
+            geom_lines.append(LineGeom(pg, py0, py1, line_chars))
+            emitted: list[str] = []
+            for raw_idx, rc in enumerate(line_chars):
+                folded = unicodedata.normalize("NFKD", rc.c)
+                for fc in folded:
+                    if unicodedata.combining(fc):
+                        continue
+                    lc = fc.lower()
+                    if lc.isalnum():
+                        emitted.append(lc)
+                        norm_line.append(line_id)
+                        norm_idx.append(raw_idx)
+            nc = "".join(emitted)
+        else:
+            nc = norm
+            if nc:
+                line_id = len(geom_lines)
+                geom_lines.append(LineGeom(pg, max(0.0, fr), min(1.0, fr + 0.015), []))
+                norm_line.extend([line_id] * len(nc))
+                norm_idx.extend([0] * len(nc))
+        if not nc:
+            continue
+        bounds.append((char_off, pg, fr, x0, x1))
+        chars_out.append(nc)
+        char_off += len(nc)
+    return (
+        "".join(chars_out),
+        bounds,
+        dims,
+        marked_pages,
+        CharStreamGeom(geom_lines, norm_line, norm_idx),
+    )
 
 
 def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义本体
@@ -757,6 +969,8 @@ def _mark_text_geom(
         for occ in occs:
             runs = occ.pop("runs", None) or []
             text_parts: list[str] = []
+            first_off: int | None = None
+            last_end: int | None = None
             if runs and occ["fraction"] is not None and occ["page"] <= len(dims):
                 w, h = dims[occ["page"] - 1]
                 f_lo = min(1 - (y + _ASC * sz) / h for y, _x, sz, _wd in runs)
@@ -770,8 +984,13 @@ def _mark_text_geom(
                     if x1 * w < x_lo - _MARK_XTOL_PT or x0 * w > x_hi + _MARK_XTOL_PT:
                         continue
                     end = bounds[bi + 1][0] if bi + 1 < len(bounds) else len(stream)
+                    if first_off is None:
+                        first_off = off
+                    last_end = end
                     text_parts.append(stream[off:end])
             occ["text"] = "".join(text_parts)
+            if first_off is not None and last_end is not None:
+                occ["stream_span"] = (first_off, last_end)
 
 
 _FONT_CACHE_VAR: contextvars.ContextVar[dict[tuple[int, int, int], Any] | None] = (

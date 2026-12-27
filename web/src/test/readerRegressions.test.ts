@@ -14,7 +14,6 @@ import { render } from "solid-js/web";
 
 import { segmentBlock } from "../reader/cmd/cursor";
 import { injectSentSpans, stripSentSpans } from "../reader/align/sentInject";
-import { SentAlignSession } from "../reader/align/sentAlign";
 import { createPositionMapper, type Alignment } from "../reader/logic/alignment";
 import { extractBibAtDest, type PdfDocLike } from "../reader/cite/citations";
 import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
@@ -423,81 +422,6 @@ describe("P0 #5: hjfy-pdflatex 多片段 /TLXC BDC 锚全收集", () => {
         expect(row.page).toBe(1);
         expect(row.begin).toBe(0);
         expect(row.end).toBe(5);
-    });
-
-    it("sentalign 跨多个 markedContent 片段与相邻页全收集，不在首宿主 break", async () => {
-        const makeRect = (top: number, height: number, width = 600): DOMRect =>
-            ({
-                top,
-                left: 0,
-                width,
-                height,
-                right: width,
-                bottom: top + height,
-                x: 0,
-                y: top,
-                toJSON: () => ({}),
-            }) as DOMRect;
-
-        const makeMarked = (page: number, texts: string[]) => {
-            const p = document.createElement("div");
-            p.setAttribute("data-page-number", String(page));
-            p.getBoundingClientRect = () => makeRect(0, 800, 600);
-            const leaves: HTMLElement[] = [];
-            texts.forEach((txt, i) => {
-                const host = document.createElement("span");
-                host.className = "markedContent";
-                host.id = `p${page}_mc${MCID_BASE + 7}`;
-                const leaf = document.createElement("span");
-                leaf.textContent = txt;
-                leaf.getBoundingClientRect = () => makeRect(100 + i * 24, 16, 200);
-                host.appendChild(leaf);
-                p.appendChild(host);
-                leaves.push(leaf);
-            });
-            document.body.appendChild(p);
-            return leaves;
-        };
-
-        // 同 seq=7 在第 1 页拆成 2 个独立 markedContent 片段 + 第 2 页延续 1 个片段
-        const leavesP1 = makeMarked(1, ["First sentence here. ", "Second "]);
-        const leavesP2 = makeMarked(2, ["sentence continues here."]);
-        const allLeaves = [...leavesP1, ...leavesP2];
-
-        const flashed: HTMLElement[][] = [];
-        const session = new SentAlignSession({
-            seqPos: () => ({ page: 1, fraction: 0.2 }),
-            pdfSeqLeaves: () => allLeaves,
-            pdfDest: async () => [{ num: 1, gen: 0 }, { name: "XYZ" }, 0, 700, null],
-            pdfJump: async () => ({
-                pre: { page: 1, fraction: 0 },
-                post: { page: 1, fraction: 0.2 },
-            }),
-            pdfFlashEls: (_dst, els) => {
-                flashed.push(els);
-            },
-            seqOfChunk: () => 7,
-        });
-
-        const enBody = document.createElement("div");
-        enBody.innerHTML = `<div data-chunk="7">First sentence here. Second sentence continues here.</div>`;
-        document.body.appendChild(enBody);
-
-        await session.mountSide("en", enBody, { kind: "html" });
-        session.mountPdfSide("zh");
-
-        // 点击第 2 句（落在跨片段/跨页尾部）→ 必须命中 leavesP1[1] + leavesP2[0]
-        const spans = [...enBody.querySelectorAll<HTMLElement>("span.ens[data-sid]")];
-        expect(spans.length).toBe(2);
-        spans[1]!.dispatchEvent(
-            new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 10 }),
-        );
-        await new Promise((r) => setTimeout(r, 20));
-        expect(flashed.length).toBeGreaterThan(0);
-        const flat = flashed.flat();
-        // 必须能触达第 2 个 markedContent 片段与第 2 页叶节点（旧代码在首 host 就 break 了！）
-        expect(flat.some((el) => el === leavesP2[0])).toBe(true);
-        session.destroy();
     });
 });
 

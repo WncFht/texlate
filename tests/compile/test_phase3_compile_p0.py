@@ -358,7 +358,7 @@ def test_docorder_ignores_commented_docclass_and_input(tmp_path: Path) -> None:
 def test_stream_text_layer_closes_pymupdf_doc_and_keeps_font_cache_ctx(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``_text_layer`` 通过上下文管理器关闭 MuPDF 文档，且 ``_font_cache_ctx`` 保持完整。"""
+    """``_text_layer_impl`` 通过上下文管理器关闭 MuPDF 文档，且 ``_font_cache_ctx`` 保持完整。"""
     import pymupdf  # noqa: PLC0415
 
     closed = {"entered": False, "exited": False}
@@ -374,7 +374,9 @@ def test_stream_text_layer_closes_pymupdf_doc_and_keeps_font_cache_ctx(
             closed["exited"] = True
 
     monkeypatch.setattr(pymupdf, "open", lambda _p: _FakeDoc())
-    s, bounds, dims = stream._text_layer(tmp_path / "dummy.pdf")  # noqa: SLF001
+    s, bounds, dims, _marked, _geom = stream._text_layer_impl(  # noqa: SLF001
+        tmp_path / "dummy.pdf", scan_tlxc=False
+    )
     assert s == ""
     assert bounds == []
     assert dims == []

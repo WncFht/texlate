@@ -1,0 +1,465 @@
+"""零 LLM 三阶段句级对位与连续密铺（``texlate.compile.align.sentmap``）单元测试。"""
+
+from __future__ import annotations
+
+import json
+from array import array
+from typing import TYPE_CHECKING
+
+from texlate.compile.align import match as match_mod
+from texlate.compile.align.assemble import _read_align_cache
+from texlate.compile.align.match import _match_side
+from texlate.compile.align.sentmap import (
+    SENTMAP_VERSION,
+    _maybe_subsplit_enum,
+    _refine_and_holes,
+    _tile_chunk_beads,
+    align_chunk_sentences,
+    build_sentmap,
+    split_en_source,
+    split_zh_source,
+)
+from texlate.compile.align.stream import (
+    CharStreamGeom,
+    LineGeom,
+    RawChar,
+    _filter_chrome_lines,
+)
+from texlate.core.fs import sha256_file
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+
+def _en_texts(text: str, kind: str = "para") -> list[str]:
+    return [text[a:b] for a, b in split_en_source(text, kind)]
+
+
+def _zh_texts(text: str, kind: str = "para") -> list[str]:
+    return [text[a:b] for a, b in split_zh_source(text, kind)]
+
+
+def _fake_geom(
+    lines_spec: list[tuple[int, float, float, str]],
+) -> tuple[str, CharStreamGeom]:
+    """根据 ``(page, y0, y1, text)`` 构造等宽合成 ``CharStreamGeom``（仅保留 alnum 小写）。"""
+    chars_out: list[str] = []
+    geom_lines: list[LineGeom] = []
+    norm_line: array[int] = array("I")
+    norm_idx: array[int] = array("I")
+    for pg, y0, y1, txt in lines_spec:
+        lid = len(geom_lines)
+        raw_chars: list[RawChar] = []
+        step = 0.8 / max(1, len(txt))
+        for i, ch in enumerate(txt):
+            x0 = 0.1 + i * step
+            x1 = x0 + step * 0.9
+            raw_chars.append(RawChar(ch, x0, y0, x1, y1))
+            if ch.isalnum():
+                chars_out.append(ch.lower())
+                norm_line.append(lid)
+                norm_idx.append(i)
+        geom_lines.append(LineGeom(pg, y0, y1, raw_chars))
+    return "".join(chars_out), CharStreamGeom(geom_lines, norm_line, norm_idx)
+
+
+class TestStage1Split:
+    def test_en_bold_runin_and_macro_after_punct(self) -> None:
+        src = (
+            r"\textbf{Overview.} We study alignment ([[REF_784]]).[[MACRO_785]] "
+            r"Results confirm Eq. 3.14 holds for e.g. transformers."
+        )
+        sents = _en_texts(src)
+        assert sents == [
+            r"\textbf{Overview.}",
+            r"We study alignment ([[REF_784]]).",
+            r"[[MACRO_785]] Results confirm Eq. 3.14 holds for e.g. transformers.",
+        ]
+
+    def test_zh_bold_runin_and_macro_after_punct(self) -> None:
+        src = r"\textbf{概述。}我们研究对齐（[[REF_784]]）。[[MACRO_785]]结果如 Fig. 2 所示。"
+        sents = _zh_texts(src)
+        assert sents == [
+            r"\textbf{概述。}",
+            r"我们研究对齐（[[REF_784]]）。",
+            r"[[MACRO_785]]结果如 Fig. 2 所示。",
+        ]
+
+    def test_heading_caption_table_and_bibitem_single_bead(self) -> None:
+        assert len(split_en_source("1. Intro. Background.", "section_title")) == 1
+        assert len(split_zh_source("1. 引言。背景。", "table_text")) == 1
+        assert len(split_en_source("[[BIB_1]] A. Smith. Title. 2024.", "para")) == 1
+
+
+class TestStage2Align:
+    def test_fast_path_1_to_1_and_placeholder_conflict_dp(self) -> None:
+        en_ok = ["First [[MATH_1]] sentence.", "Second [[CITE_2]] sentence."]
+        zh_ok = ["第一句 [[MATH_1]]。", "第二句 [[CITE_2]]。"]
+        assert align_chunk_sentences(en_ok, zh_ok) == [
+            ((0, 1), (0, 1)),
+            ((1, 2), (1, 2)),
+        ]
+
+        # 句数不同：DP 依据占位符 ID 精确合并 2:1
+        en_split = [
+            "Intro part [[MATH_1]].",
+            "Continuation [[CITE_2]].",
+            "Closing [[REF_3]].",
+        ]
+        zh_merged = [
+            "前半 [[MATH_1]] 与后半 [[CITE_2]] 合并。",
+            "收尾 [[REF_3]]。",
+        ]
+        assert align_chunk_sentences(en_split, zh_merged) == [
+            ((0, 2), (0, 1)),
+            ((2, 3), (1, 2)),
+        ]
+
+        # 同句数但占位符跨句错位：放弃 1:1 快路，走 DP
+        en_conf = ["A [[MATH_1]]", "B", "C [[REF_2]]"]
+        zh_conf = ["甲", "乙 [[MATH_1]]", "丙 [[REF_2]]"]
+        aligned = align_chunk_sentences(en_conf, zh_conf)
+        # 末句 [[REF_2]] 必须独立对齐，前两句可合并以匹配 [[MATH_1]]
+        assert aligned[-1] == ((2, 3), (2, 3))
+
+    def test_long_enumeration_strict_parity_subsplit(self) -> None:
+        en = (
+            "Our framework provides several key properties across all benchmark tasks "
+            "evaluated in this extensive empirical study including "
+            "(i) fast convergence under noisy stochastic optimization schedules, "
+            "(ii) strong generalization to out-of-distribution test domains, and "
+            "(iii) compact memory footprints suitable for deployment on edge hardware."
+        )
+        zh = (
+            "我们的框架在本次广泛实证研究评估的所有基准任务上均具备多项关键性质，包括"
+            "(i) 在噪声随机优化调度下实现快速收敛，"
+            "(ii) 对分布外测试领域具有强大的泛化能力，以及"
+            "(iii) 紧凑的内存占用适合部署在边缘硬件设备上。"
+        )
+        sub = _maybe_subsplit_enum(en, (0, len(en)), zh, (0, len(zh)))
+        assert sub is not None
+        assert len(sub) == 4  # noqa: PLR2004
+
+        # 序列不一致时严格放弃子句拆分
+        zh_bad = zh.replace("(ii)", "(2)")
+        assert _maybe_subsplit_enum(en, (0, len(en)), zh_bad, (0, len(zh_bad))) is None
+
+
+class TestStage3BuildSentmap:
+    def test_babeldoc_empty_chunks_returns_none(self) -> None:
+        s, g = _fake_geom([(1, 0.1, 0.12, "Hello world.")])
+        assert build_sentmap([], s, g, {}, s, g, {}) is None
+        assert (
+            build_sentmap(
+                [{"seq": 0, "en": "Hello.", "zh": "你好。"}],
+                s,
+                None,
+                {},
+                s,
+                None,
+                {},
+            )
+            is None
+        )
+
+    def test_exclusion_hole_for_cross_page_caption(self) -> None:
+        en_text = "Alpha start sentence. Omega end sentence."
+        zh_text = "甲开始句子。乙结束句子。"
+        cap_en = "Figure 1 floating caption."
+        cap_zh = "图1浮动图题。"
+
+        en_stream, en_geom = _fake_geom(
+            [
+                (1, 0.80, 0.82, "Alpha start sentence."),
+                (2, 0.15, 0.17, cap_en),
+                (2, 0.25, 0.27, "Omega end sentence."),
+            ]
+        )
+        zh_stream, zh_geom = _fake_geom(
+            [
+                (1, 0.80, 0.82, "甲开始句子。"),
+                (2, 0.15, 0.17, cap_zh),
+                (2, 0.25, 0.27, "乙结束句子。"),
+            ]
+        )
+        chunks = [
+            {"seq": 10, "kind": "para", "en": en_text, "zh": zh_text},
+            {"seq": 11, "kind": "caption", "en": cap_en, "zh": cap_zh},
+        ]
+        sm = build_sentmap(
+            chunks,
+            en_stream,
+            en_geom,
+            {
+                10: (0, len(en_stream)),
+                11: (
+                    en_stream.index("figure1"),
+                    en_stream.index("figure1") + len("figure1floatingcaption"),
+                ),
+            },
+            zh_stream,
+            zh_geom,
+            {
+                10: (0, len(zh_stream)),
+                11: (
+                    zh_stream.index("图1"),
+                    zh_stream.index("图1") + len("图1浮动图题"),
+                ),
+            },
+        )
+        assert sm is not None
+        assert sm["v"] == SENTMAP_VERSION
+        seq10_beads = [b for b in sm["beads"] if b["s"] == 10]  # noqa: PLR2004
+        assert len(seq10_beads) == 2  # noqa: PLR2004
+        # 挖空后 seq=10 绝不能包含浮动图题所在纵带 (1500..1700)
+        for bead in seq10_beads:
+            for rect in bead["e"] + bead["z"]:
+                if rect[0] == 2:  # noqa: PLR2004
+                    assert rect[2] >= 2400  # noqa: PLR2004
+
+    def test_dmath_guard_and_trailing_punct_and_prose_clamp(self) -> None:
+        # 构造含极端高上标字形的单行，验证纵高钳位在 prose_y0 ± 0.25*prose_h
+        raw_chars = [
+            RawChar("A", 0.10, 0.50, 0.12, 0.52),
+            RawChar("b", 0.12, 0.50, 0.14, 0.52),
+            RawChar(
+                "^", 0.14, 0.20, 0.16, 0.52
+            ),  # 极端拉高的异常字形（非 alnum，夹在句中）
+            RawChar("c", 0.16, 0.50, 0.18, 0.52),
+            RawChar(".", 0.18, 0.51, 0.19, 0.52),
+            RawChar("”", 0.19, 0.50, 0.20, 0.52),
+        ]
+        lg = LineGeom(1, 0.50, 0.52, raw_chars)
+        en_geom = CharStreamGeom([lg], array("I", [0, 0, 0]), array("I", [0, 1, 3]))
+        en_stream = "abc"
+        # 含 [[DMATH_1]] 的正文只取非公式子段
+        chunks = [
+            {
+                "seq": 0,
+                "kind": "para",
+                "en": "Abc [[DMATH_1]].",
+                "zh": "甲 [[DMATH_1]]。",
+            },
+            {
+                "seq": 1,
+                "kind": "para",
+                "en": "[[DMATH_2]]",
+                "zh": "[[DMATH_2]]",
+            },
+        ]
+        zh_stream, zh_geom = _fake_geom([(1, 0.50, 0.52, "甲。")])
+        sm = build_sentmap(
+            chunks,
+            en_stream,
+            en_geom,
+            {0: (0, len(en_stream)), 1: (0, len(en_stream))},
+            zh_stream,
+            zh_geom,
+            {0: (0, len(zh_stream)), 1: (0, len(zh_stream))},
+        )
+        assert sm is not None
+        seq0 = [b for b in sm["beads"] if b["s"] == 0]
+        assert len(seq0) == 1
+        r = seq0[0]["e"][0]
+        # prose_y0=5000, prose_h=200 → 上界钳位 4950，尾标点 `.` 与 `”` 被吸收到 x1=2000
+        assert r[2] >= 4950  # noqa: PLR2004
+        assert r[3] == 2000  # noqa: PLR2004
+        # 纯 [[DMATH_2]] 块不产出矩形
+        assert [b for b in sm["beads"] if b["s"] == 1] == []
+
+
+class TestFinalReviewRegressions:
+    def test_major1_duplicate_prefix_and_hole_skip_and_dmath_lead_guard(self) -> None:
+        # 1) 重复前缀句（True. True.）不得回落到上一句内导致 bead 0 为空
+        en_stream, en_geom = _fake_geom([(1, 0.20, 0.22, "True. True.")])
+        rects = _tile_chunk_beads(
+            "True. True.",
+            [(0, 5), (6, 11)],
+            en_stream,
+            en_geom,
+            0,
+            len(en_stream),
+            [],
+        )
+        assert len(rects) == 2  # noqa: PLR2004
+        assert rects[0]
+        assert rects[1]
+        assert rects[0][0][3] <= rects[1][0][1]
+
+        # 2) 搜索起点落入空洞时须跳过空洞
+        h_stream, h_geom = _fake_geom(
+            [
+                (1, 0.20, 0.22, "Alpha."),
+                (1, 0.30, 0.32, "Beta."),
+                (1, 0.40, 0.42, "Beta."),
+            ]
+        )
+        hole = (len("alpha"), len("alpha") + len("beta"))
+        h_rects = _tile_chunk_beads(
+            "Alpha. Beta.",
+            [(0, 6), (7, 12)],
+            h_stream,
+            h_geom,
+            0,
+            len(h_stream),
+            [hole],
+        )
+        assert h_rects[0]
+        assert h_rects[1]
+        # 第二句必须命中空洞后的 Beta（y0=4000），而非空洞内的 Beta（y0=3000）
+        assert h_rects[1][0][2] == 4000  # noqa: PLR2004
+
+        # 3) 上句以 [[DMATH_1]] 结尾、本句以 [[MATH_1]] 开头时，不将 DMATH 吸入本句
+        d_stream, d_geom = _fake_geom([(1, 0.50, 0.52, "IntroxplusyAftermath.")])
+        d_rects = _tile_chunk_beads(
+            "Intro [[DMATH_1]] [[MATH_1]] Aftermath.",
+            [(0, 17), (18, 39)],
+            d_stream,
+            d_geom,
+            0,
+            len(d_stream),
+            [],
+        )
+        assert d_rects[0]
+        assert d_rects[1]
+        after_x0 = d_geom.lines[0].chars[len("Introxplusy")].x0
+        assert d_rects[1][0][1] >= round(after_x0 * 10000) - 5
+
+    def test_major2_neighbor_max_bound_and_partial_float_hole(self) -> None:
+        stream = "firststart" + ("x" * 20) + "secondstartcapbody"
+        # chunk 1 缺尾锚时扩搜上界受限于非浮动邻块 chunk 2 的 raw_lo，不得吞入 chunk 2
+        chunks_by_seq = {
+            1: {"seq": 1, "kind": "para", "en": "firststart missingtail"},
+            2: {"seq": 2, "kind": "para", "en": "secondstartcap"},
+            3: {"seq": 3, "kind": "caption", "en": "capbody"},
+        }
+        raw_spans = {
+            1: (0, 12),
+            2: (30, 44),
+            # 浮动图题精修后仍与 chunk 2 尾部 [41, 44) 部分交叠（非严格内嵌）
+            3: (41, 48),
+        }
+        refined, holes = _refine_and_holes("en", chunks_by_seq, raw_spans, stream, {3})
+        assert refined[1][1] <= 30  # noqa: PLR2004
+        assert refined[2] == (30, 44)
+        assert refined[3] == (41, 48)
+        assert holes[2] == [(41, 44)]
+
+    def test_major3_chrome_filter_margin_folio_and_label_prefix(self) -> None:
+        rows = [
+            # A4 1 英寸上边距（72/842 ≈ 0.0855）：不得被顶带误杀
+            (1, 0.0855, 0.12, 0.88, 10.0, "Body top line A", "bodytoplinea", []),
+            (2, 0.0855, 0.12, 0.88, 10.0, "Body top line B", "bodytoplineb", []),
+            (3, 0.0855, 0.12, 0.88, 10.0, "Body top line C", "bodytoplinec", []),
+            # 非页码水平位置且数值远离页号的数字行：不得被误杀
+            (1, 0.95, 0.20, 0.26, 10.0, "42", "42", []),
+            # 居中极底带真实页码：应被过滤
+            (1, 0.95, 0.48, 0.52, 10.0, "1", "1", []),
+            # 跨 3 页的 Table 1/2/3：标签前缀保留数字，不得折叠误杀
+            (1, 0.05, 0.12, 0.50, 10.0, "Table 1", "table1", []),
+            (2, 0.05, 0.12, 0.50, 10.0, "Table 2", "table2", []),
+            (3, 0.05, 0.12, 0.50, 10.0, "Table 3", "table3", []),
+            # 跨 3 页的真运行头：仍应过滤
+            (1, 0.04, 0.12, 0.50, 10.0, "Page 1 Header", "page1header", []),
+            (2, 0.04, 0.12, 0.50, 10.0, "Page 2 Header", "page2header", []),
+            (3, 0.04, 0.12, 0.50, 10.0, "Page 3 Header", "page3header", []),
+        ]
+        kept_raws = [r[5] for r in _filter_chrome_lines(rows)]
+        assert "Body top line A" in kept_raws
+        assert "42" in kept_raws
+        assert "1" not in kept_raws
+        assert {"Table 1", "Table 2", "Table 3"}.issubset(kept_raws)
+        assert "Page 1 Header" not in kept_raws
+
+    def test_major4_float_fallback_skips_short_and_ambiguous(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[str] = []
+        orig_win = match_mod._page_window_offsets  # noqa: SLF001
+
+        def _spy_win(
+            bounds: list[tuple[int, int, float, float, float]],
+            est_off: int,
+            stream_len: int,
+            page_win: int = 3,
+        ) -> tuple[int, int]:
+            calls.append("win")
+            return orig_win(bounds, est_off, stream_len, page_win)
+
+        monkeypatch.setattr(match_mod, "_page_window_offsets", _spy_win)
+
+        stream = "xx" + "模x型abc" + "图1结a果xxx图1结b果yyy图1结c果zzz"
+        bounds = [(0, 1, 0.1, 0.1, 0.9)]
+        # len < 4 的超短 CJK 浮动针不得进入 ±3 页浮动兜底
+        hit_tiny = _match_side(
+            [(9, "模型")],
+            stream,
+            prior={9: 0},
+            lo_known={8: 0, 11: 2},
+            bounds=bounds,
+            float_seqs={9},
+        )
+        assert 9 not in hit_tiny  # noqa: PLR2004
+        assert calls == []
+
+        # 4..5 字且候选 > 2 时同样放弃，防误锚正文挖假洞
+        monkeypatch.setattr(
+            match_mod,
+            "_match_all",
+            lambda *_a, **_kw: [(10, 0.9, 14), (20, 0.9, 24), (30, 0.9, 34)],
+        )
+        hit_amb = _match_side(
+            [(10, "图1结果")],
+            stream,
+            prior={10: 0},
+            lo_known={8: 0, 11: 2},
+            bounds=bounds,
+            float_seqs={10},
+        )
+        assert calls == ["win"]
+        assert 10 not in hit_amb  # noqa: PLR2004
+
+    def test_major5_read_align_cache_rejects_corrupted_sentmap(
+        self, tmp_path: Path
+    ) -> None:
+        sm_path = tmp_path / "sentmap.json"
+        cache_path = tmp_path / "seqpos.json"
+        sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
+        good_sha = sha256_file(sm_path)
+        fp = {"v": 4, "en_sha256": "a", "zh_sha256": "b", "dual_sha256": "c"}
+        cache_path.write_text(
+            json.dumps({"fingerprint": fp, "seqpos": {}, "sentmap_sha256": good_sha}),
+            encoding="utf-8",
+        )
+        assert _read_align_cache(cache_path, sm_path, fp) is not None
+        # 截断/篡改 sentmap.json 后缓存必须失效
+        sm_path.write_text("{corrupt", encoding="utf-8")
+        assert _read_align_cache(cache_path, sm_path, fp) is None
+
+    def test_major7_and_minor10_trailing_cite_and_abbrevs(self) -> None:
+        # 尾随 [[CITE_n]] / [[REF_n]] 保持附着于前句
+        assert _en_texts("We show this.[[CITE_1]] Next.") == [
+            "We show this.[[CITE_1]]",
+            "Next.",
+        ]
+        assert _zh_texts("结果如上。[[CITE_1]]下一句。") == [
+            "结果如上。[[CITE_1]]",
+            "下一句。",
+        ]
+        # 中文 \citet 句首（引用后接空白）仍留在下句
+        assert _zh_texts("背景如下。[[CITE_49]] 考察了指标。") == [
+            "背景如下。",
+            "[[CITE_49]] 考察了指标。",
+        ]
+        # etc. 后接大写句首放行切句；普通词 line./no. 非数字后放行切句
+        assert _en_texts("Dogs, cats, etc. Next sentence.") == [
+            "Dogs, cats, etc.",
+            "Next sentence.",
+        ]
+        assert _en_texts("This is the last line. Next sentence.") == [
+            "This is the last line.",
+            "Next sentence.",
+        ]
+        assert _en_texts("Sample No. 5 is valid.") == ["Sample No. 5 is valid."]

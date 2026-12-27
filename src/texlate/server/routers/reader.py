@@ -1,4 +1,4 @@
-"""reader 路由：从 ``store.files``（``published_rev`` 构建产物）装配 dual.json + seqpos。"""
+"""reader 路由：从 ``store.files``（``published_rev`` 构建产物）装配 dual.json + seqpos + sentmap。"""
 
 from __future__ import annotations
 
@@ -7,22 +7,92 @@ import json
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import Body, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
-from texlate.compile.align import seqpos_for_build
-from texlate.core.fs import atomic_json
+from texlate.compile.align import align_for_build
+from texlate.core.fs import atomic_json, sha256_file
 from texlate.server._common import confine_task_path
 from texlate.server.http import _json_error
 from texlate.server.schemas.common import URL_KIND, OkResponse
 from texlate.server.schemas.reader import ReaderInfoResponse, ReadingState
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fastapi import FastAPI
 
+    from texlate.compile.align.assemble import BuildAlignResult
     from texlate.server.routers.deps import AppDeps
 
 
 _READING_BODY_DEFAULT = Body(default_factory=ReadingState)
+
+
+def _sha_of(files: dict[str, dict[str, Any]], db_kind: str) -> str | None:
+    raw = (files.get(db_kind) or {}).get("sha256")
+    return raw if isinstance(raw, str) and raw else None
+
+
+def _resolve_align_paths(
+    task_root: Path,
+    files: dict[str, dict[str, Any]],
+    dual_path: Path,
+) -> tuple[
+    Path | None,
+    Path | None,
+    Path,
+    tuple[str | None, str | None, str | None],
+]:
+    """从已发布修订记录统一解析 ``en_pdf``、``zh_pdf``、``sentmap_path`` 与已知哈希。"""
+    en_rec = files.get("en_pdf")
+    zh_rec = files.get("zh_pdf")
+    en_pdf = (
+        confine_task_path(task_root, str(en_rec.get("path") or ""), must_exist=False)
+        if en_rec is not None
+        else None
+    )
+    zh_pdf = (
+        confine_task_path(task_root, str(zh_rec.get("path") or ""), must_exist=False)
+        if zh_rec is not None
+        else None
+    )
+    sentmap_path = dual_path.with_name("sentmap.json")
+    known_shas = (
+        _sha_of(files, "en_pdf"),
+        _sha_of(files, "zh_pdf"),
+        _sha_of(files, "dual_json"),
+    )
+    return en_pdf, zh_pdf, sentmap_path, known_shas
+
+
+def _run_align_for_build(
+    en_pdf: Path,
+    zh_pdf: Path,
+    dual_path: Path,
+    *,
+    dual: dict[str, Any] | None = None,
+    known_shas: tuple[str | None, str | None, str | None] | None = None,
+) -> BuildAlignResult | None:
+    """在工作线程内解析源码根并执行单遍 ``align_for_build``，避免事件循环同步 stat。"""
+    zh_dir = dual_path.parent / "zh"
+    src_root = zh_dir if zh_dir.is_dir() else dual_path.parent
+    return align_for_build(
+        en_pdf,
+        zh_pdf,
+        dual_path,
+        dual_path.with_name("seqpos.json"),
+        dual=dual,
+        source_root=src_root,
+        known_shas=known_shas,
+    )
+
+
+def _read_sentmap_sha(path: Path) -> str | None:
+    """读取 ``sentmap.json`` 摘要；文件缺失或并发删除等 ``OSError`` 返回 ``None``。"""
+    try:
+        return sha256_file(path)
+    except OSError:
+        return None
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
@@ -33,8 +103,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         response_model=ReaderInfoResponse,
         response_model_exclude_none=True,
     )
-    async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901
-        """返回阅读器元数据 ``{documents, alignment, seqpos, reading, view, dual_url}``。"""
+    async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901 -- 元数据装配与惰性对位单路由内聚
+        """返回阅读器元数据 ``{documents, alignment, seqpos, reading, view, dual_url, sentmap_url?}``。"""
         row = deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
@@ -77,10 +147,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         if not isinstance(docs, dict):
             return _json_error(500, "dual.json 损坏", "internal")
 
-        def _sha_of(db_kind: str) -> str | None:
-            raw = (files.get(db_kind) or {}).get("sha256")
-            return raw if isinstance(raw, str) and raw else None
-
         doc_kinds = (
             (("original", "en.html"), ("translated", "zh.html"))
             if str(row["kind"]) == "arxiv_html"
@@ -89,71 +155,105 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         for side, kind in doc_kinds:
             if isinstance(docs.get(side), dict):
                 # 仅取 SQLite files 表中的 sha256，避免与 dual.json 内部 version 不一致触发 409
-                sha = _sha_of(URL_KIND[kind])
+                sha = _sha_of(files, URL_KIND[kind])
                 docs[side]["url"] = (
                     f"/api/files/{task_id}/{kind}?version={sha}"
                     if sha
                     else f"/api/files/{task_id}/{kind}"
                 )
 
-        dual_sha = _sha_of("dual_json")
+        dual_sha = _sha_of(files, "dual_json")
         dual_url = (
             f"/api/files/{task_id}/dual.json?version={dual_sha}"
             if dual_sha
             else f"/api/files/{task_id}/dual.json"
         )
 
-        # Resolve en_pdf / zh_pdf / seqpos.json strictly from published revision paths
-        en_rec = files.get("en_pdf")
-        zh_rec = files.get("zh_pdf")
-        en_pdf = (
-            confine_task_path(
-                task_root, str(en_rec.get("path") or ""), must_exist=False
-            )
-            if en_rec is not None
-            else None
-        )
-        zh_pdf = (
-            confine_task_path(
-                task_root, str(zh_rec.get("path") or ""), must_exist=False
-            )
-            if zh_rec is not None
-            else None
+        # 严格从已发布修订路径解析 en_pdf / zh_pdf / seqpos.json
+        en_pdf, zh_pdf, _sentmap_path, known_shas = _resolve_align_paths(
+            task_root, files, dual_path
         )
         seqpos: dict[str, Any] | None = None
+        sentmap_url: str | None = None
         if en_pdf is not None and zh_pdf is not None:
-            seqpos_cache = dual_path.with_name("seqpos.json")
-            zh_dir = dual_path.parent / "zh"
-            src_root = zh_dir if zh_dir.is_dir() else dual_path.parent
-            seqpos = await asyncio.to_thread(
-                seqpos_for_build,
+            align_res = await asyncio.to_thread(
+                _run_align_for_build,
                 en_pdf,
                 zh_pdf,
                 dual_path,
-                seqpos_cache,
                 dual=dual,
-                source_root=src_root,
-                known_shas=(_sha_of("en_pdf"), _sha_of("zh_pdf"), dual_sha),
+                known_shas=known_shas,
             )
+            if align_res is not None:
+                seqpos = align_res.seqpos
+                if align_res.sentmap_sha256:
+                    sentmap_url = f"/api/task/{task_id}/sentmap?version={align_res.sentmap_sha256}"
 
-        return JSONResponse(
-            {
-                "documents": docs,
-                "alignment": dual.get("alignment") or {"kind": "pages"},
-                "seqpos": seqpos or {},
-                "reading": reading,
-                "view": (
-                    "dom"
-                    if files.get("zh_html")
-                    else (
-                        "html"
-                        if files.get("md_zip") and not files.get("zh_pdf")
-                        else "pdf"
-                    )
-                ),
-                "dual_url": dual_url,
-            }
+        payload: dict[str, Any] = {
+            "documents": docs,
+            "alignment": dual.get("alignment") or {"kind": "pages"},
+            "seqpos": seqpos or {},
+            "reading": reading,
+            "view": (
+                "dom"
+                if files.get("zh_html")
+                else (
+                    "html" if files.get("md_zip") and not files.get("zh_pdf") else "pdf"
+                )
+            ),
+            "dual_url": dual_url,
+        }
+        if sentmap_url:
+            payload["sentmap_url"] = sentmap_url
+        return JSONResponse(payload)
+
+    @app.get("/api/task/{task_id}/sentmap")
+    async def sentmap_get(
+        request: Request, task_id: str, version: str = ""
+    ) -> Response:
+        """返回不可变句级几何缓存 ``sentmap.json``（缺失时懒算，版本不符 409）。"""
+        deps.get_task(request, task_id)
+        files = deps.store.files.list_files(task_id)
+        task_root = deps.task_dir(task_id)
+        dual_rec = files.get("dual_json")
+        dual_rel = str(dual_rec.get("path") or "") if dual_rec is not None else ""
+        dual_path = (
+            confine_task_path(task_root, dual_rel, must_exist=False)
+            if dual_rel
+            else None
         )
+        if dual_path is None:
+            return _json_error(404, "sentmap.json 未产出", "not_found")
+        en_pdf, zh_pdf, sentmap_path, known_shas = _resolve_align_paths(
+            task_root, files, dual_path
+        )
+
+        cur_sha = await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
+        if cur_sha is None:
+            if en_pdf is None or zh_pdf is None:
+                return _json_error(404, "sentmap.json 未产出", "not_found")
+            align_res = await asyncio.to_thread(
+                _run_align_for_build,
+                en_pdf,
+                zh_pdf,
+                dual_path,
+                known_shas=known_shas,
+            )
+            if align_res is None:
+                return _json_error(404, "sentmap.json 未产出", "not_found")
+            cur_sha = await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
+            if cur_sha is None:
+                return _json_error(404, "sentmap.json 未产出", "not_found")
+
+        if version and version != cur_sha:
+            return _json_error(
+                409,
+                f"version mismatch: have {cur_sha[:12]}",
+                "version_mismatch",
+            )
+        if version and version == cur_sha:
+            request.state.cache_control = "private, immutable"
+        return FileResponse(sentmap_path, media_type="application/json")
 
     @app.put(
         "/api/task/{task_id}/reader/position",

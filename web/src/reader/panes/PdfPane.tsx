@@ -24,15 +24,18 @@ import {
 import type { PdfDocLike } from "../cite/citations";
 import CiteCard, { CiteCardBody } from "../cards/CiteCard";
 import UsagesCard from "../cards/UsagesCard";
-import { MARKED_SEL, seqOfMarkedSpan } from "../pdf/pdfSeq";
 import { currentPdfTheme } from "../pdf/pdfTheme";
 import { createPdfSession, type PdfSession } from "../pdf/pdfSession";
+import {
+    createPdfSentOverlay,
+    type PdfSentOverlay,
+} from "../pdf/pdfSentOverlay";
 import { createPdfDestIndex } from "../pdf/pdfDestIndex";
 import {
     attachWheelForward,
+    createDestFlash,
     createPdfInspect,
     createPdfNav,
-    createSeqFx,
     type PaneHandle,
     type PdfPaneProps,
 } from "../pdf/pdfAnchors";
@@ -57,7 +60,6 @@ export default function PdfPane(props: PdfPaneProps) {
     const pdfDoc = (): PdfDocLike | null =>
         (session()?.document() ?? null) as unknown as PdfDocLike | null;
     const pageDivOf = (page: number) => session()?.pageDiv(page);
-    const seqEls = (seq: number): HTMLElement[] => session()?.seqEls(seq) ?? [];
 
     // 3 级懒加载 dest/seqPage 索引（首开仅扫 currentPage ± 2）
     const destIndex = createPdfDestIndex({
@@ -66,15 +68,12 @@ export default function PdfPane(props: PdfPaneProps) {
         currentPage: () => session()?.pageNumber() ?? 1,
     });
 
-    const fx = createSeqFx({
-        container: () => session()?.viewer.container,
-        pageViews: () => session()?.pageViews() ?? [],
-        seqEls,
+    const flash = createDestFlash({
         pageDiv: pageDivOf,
         destIndex,
         pdfDoc,
     });
-    const { reapplyTint, ...fxSlice } = fx;
+    let sentOverlay: PdfSentOverlay | undefined;
 
     const inspect = createPdfInspect({
         container: () => session()?.viewer.container,
@@ -103,7 +102,7 @@ export default function PdfPane(props: PdfPaneProps) {
         closeAll: cards.closeAll,
         onNavBegin: () => props.onNavBegin?.(),
         onDestJump: (dest, pre, post) => props.onDestJump?.(dest, pre, post),
-        flashDest: fxSlice.flashDest,
+        flashDest: flash.flashDest,
     });
 
     let geomCache: PageGeom[] | null = null;
@@ -141,6 +140,9 @@ export default function PdfPane(props: PdfPaneProps) {
         },
         get session() {
             return session();
+        },
+        get sentOverlay() {
+            return sentOverlay;
         },
         pages(): PageGeom[] {
             if (geomCache) return geomCache;
@@ -201,22 +203,12 @@ export default function PdfPane(props: PdfPaneProps) {
             armed: (session()?.annotationEditorMode() ?? 0) !== 0,
             selected: edSelected,
         }),
-        seqEls,
         seqPage: (seq) => {
             const hit = destIndex.seqPageMap.get(seq);
             if (hit) return hit.page;
             // 缺失时按需触发全页扫描（Tier 3a）
             void destIndex.ensureAllPages();
             return null;
-        },
-        seqAtPoint: (x, y) => {
-            const c = session()?.viewer.container;
-            if (!c) return null;
-            const sp = c.ownerDocument
-                .elementFromPoint(x, y)
-                ?.closest<HTMLElement>(MARKED_SEL);
-            if (!sp || !c.contains(sp)) return null;
-            return seqOfMarkedSpan(sp);
         },
         posAtPoint: (x, y) => {
             const c = session()?.viewer.container;
@@ -240,42 +232,12 @@ export default function PdfPane(props: PdfPaneProps) {
                         : 0,
             };
         },
-        ...fxSlice,
+        flashAtPos: flash.flashAtPos,
+        flashDest: flash.flashDest,
         ...inspect,
         openUsagesFor: cards.openUsagesFor,
         mirrorDest: nav.mirrorDest,
         dests: () => destIndex.destNames,
-        async posDest(pos, viewportFrac) {
-            const doc = pdfDoc();
-            if (!doc) return null;
-            try {
-                const page = await doc.getPage(pos.page);
-                const view = (page as unknown as { view?: number[] }).view;
-                const h =
-                    view && view.length >= 4
-                        ? view[3]! - view[1]!
-                        : page.getViewport({ scale: 1 }).height;
-                if (!(h > 0)) return null;
-                const s = session();
-                const scale = s?.viewer.currentScale ?? 1;
-                const visH =
-                    scale > 0
-                        ? (s?.viewer.container.clientHeight ?? 0) / scale
-                        : 0;
-                const y0 = view && view.length >= 4 ? view[1]! : 0;
-                const vf = clampViewportFrac(viewportFrac);
-                const y = Math.min(
-                    y0 + (1 - pos.fraction) * h + vf * visH,
-                    y0 + h,
-                );
-                return [pos.page - 1, { name: "XYZ" }, null, y, null];
-            } catch {
-                return null;
-            }
-        },
-        waitForPageTextLayer: (page, timeoutMs) =>
-            session()?.waitForPageTextLayer(page, timeoutMs) ??
-            Promise.resolve(false),
     };
 
     onMount(() => {
@@ -291,6 +253,7 @@ export default function PdfPane(props: PdfPaneProps) {
                 destIndex.scanWindow(s.pageNumber());
             },
         });
+        sentOverlay = createPdfSentOverlay(s);
         setSession(s);
 
         const detachWheel = attachWheelForward(
@@ -302,6 +265,8 @@ export default function PdfPane(props: PdfPaneProps) {
             detachWheel();
             destIndex.abort();
             props.onDispose?.(handle);
+            sentOverlay?.dispose();
+            sentOverlay = undefined;
             s.dispose();
             setSession(null);
         });
@@ -325,7 +290,7 @@ export default function PdfPane(props: PdfPaneProps) {
         s.applyTheme();
     });
 
-    // 几何缓存失效 + editingstateschanged + textlayerrendered 补染 + 翻页滑窗扫
+    // 几何缓存失效 + editingstateschanged + 翻页滑窗扫
     createEffect(() => {
         const s = session();
         if (!s) return;
@@ -353,7 +318,6 @@ export default function PdfPane(props: PdfPaneProps) {
             }
         };
         bus.on("editingstateschanged", onEdState);
-        bus.on("textlayerrendered", reapplyTint);
         bus.on("pagechanging", onPageChange);
 
         // 容器宽度变化（分栏切换 / 拖分割条 / 侧栏展开 / 从隐藏切可见）时，对相对适配缩放模式重算适配宽度
@@ -417,7 +381,6 @@ export default function PdfPane(props: PdfPaneProps) {
                 bus.off(ev, invalidateGeom);
             }
             bus.off("editingstateschanged", onEdState);
-            bus.off("textlayerrendered", reapplyTint);
             bus.off("pagechanging", onPageChange);
             if (fitTimer !== undefined) {
                 window.clearTimeout(fitTimer);

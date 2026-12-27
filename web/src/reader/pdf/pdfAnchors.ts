@@ -14,9 +14,9 @@ import {
     type RefMeta,
 } from "../cite/citations";
 import { pdfCiteDests } from "../cite/usages";
-import { MARKED_SEL, seqOfMarkedSpan } from "./pdfSeq";
 import type { PdfDestIndex } from "./pdfDestIndex";
-import type { PdfPageViewLike, PdfSession } from "./pdfSession";
+import type { PdfSession } from "./pdfSession";
+import type { PdfSentOverlay } from "./pdfSentOverlay";
 import type { KeptRef, TaskSnapshot } from "../../api/client";
 
 // ================================================================ 契约类型
@@ -30,6 +30,7 @@ export interface LinkServiceLike {
 
 export interface PaneHandle extends PaneLike {
     readonly session: PdfSession | null;
+    readonly sentOverlay?: PdfSentOverlay;
     numPages(): number;
     pageNumber(): number;
     gotoPage(n: number): void;
@@ -40,22 +41,13 @@ export interface PaneHandle extends PaneLike {
     scrollTopFor(pos: Pos): number | null;
     openFind(query?: string): void;
     mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
-    posDest?(pos: Pos, viewportFrac?: number): Promise<unknown[] | null>;
-    waitForPageTextLayer?(page: number, timeoutMs?: number): Promise<boolean>;
     dests?(): ReadonlySet<string>;
     escOpen?(layer: string): boolean;
     escClose?(layer: string): void;
     pdfjsState?(): { armed: boolean; selected: boolean };
-    seqEls?(seq: number): HTMLElement[];
     seqPage?(seq: number): number | null;
     posAtPoint?(x: number, y: number): Pos | null;
-    seqAtPoint?(x: number, y: number): number | null;
     flashAtPos?(pos: Pos): HTMLElement[];
-    flashSeq?(seq: number, pos: Pos | null): HTMLElement[];
-    seqLeaves?(seq: number): HTMLElement[];
-    flashEls?(els: HTMLElement[]): void;
-    hoverSeq?(seq: number | null, pos: Pos | null, cls: string): void;
-    tintEls?(els: HTMLElement[], cls: string): void;
     flashDest?(dest: unknown): void;
     destHotAt?(
         x: number,
@@ -103,15 +95,6 @@ export interface PdfPaneProps {
 }
 
 // ================================================================ DOM 纯工具
-
-export const leafEls = (el: HTMLElement): HTMLElement[] => {
-    if (el.tagName === "BR") return [];
-    const kids = el.children;
-    if (!kids.length) return [el];
-    const out: HTMLElement[] = [];
-    for (const k of kids) out.push(...leafEls(k as HTMLElement));
-    return out;
-};
 
 export const destOf = (a: Element): string | null => {
     const href = a.getAttribute("href") ?? "";
@@ -267,31 +250,20 @@ export const attachWheelForward = (
     return () => paneEl.removeEventListener("wheel", onWheel);
 };
 
-// ================================================================ 闪/染双轨
+// ================================================================ 目标落点闪烁（供 #fig/#sec/#cite 导航与无 sentmap 坐标兜底）
 
-export interface SeqFx {
-    flashSeq(seq: number, pos: Pos | null): HTMLElement[];
-    seqLeaves(seq: number): HTMLElement[];
-    flashEls(els: HTMLElement[]): void;
+export interface DestFlash {
     flashAtPos(pos: Pos): HTMLElement[];
-    hoverSeq(seq: number | null, pos: Pos | null, cls: string): void;
-    tintEls(els: HTMLElement[], cls: string): void;
     flashDest(dest: unknown): void;
-    reapplyTint(): void;
 }
 
-export const createSeqFx = (deps: {
-    container(): HTMLElement | undefined;
-    pageViews(): PdfPageViewLike[];
-    seqEls(seq: number): HTMLElement[];
+export const createDestFlash = (deps: {
     pageDiv: PdfPageDivOf;
     destIndex: PdfDestIndex;
     pdfDoc(): PdfDocLike | null;
-}): SeqFx => {
+}): DestFlash => {
     let saFlashEls: HTMLElement[] = [];
     let saFlashTimer = 0;
-    let saFlashAt = 0;
-    // 追踪全部异步延迟定时器（landingFlash 首拍与重试），卸载时 100% 清理
     const pendingTimers = new Set<number>();
     let disposed = false;
 
@@ -308,7 +280,6 @@ export const createSeqFx = (deps: {
         for (const el of saFlashEls) el.classList.remove("sa-flash");
         window.clearTimeout(saFlashTimer);
         saFlashEls = els;
-        if (els.length) saFlashAt = performance.now();
         for (const el of els) el.classList.add("sa-flash");
         saFlashTimer = window.setTimeout(() => {
             for (const el of els) el.classList.remove("sa-flash");
@@ -316,68 +287,29 @@ export const createSeqFx = (deps: {
         }, 1400);
     };
 
-    let saTintEls: HTMLElement[] = [];
-    let saTintCls = "";
-    let saTintReq: { seq: number; pos: Pos | null; cls: string } | null = null;
-
-    const saTint = (els: HTMLElement[], cls: string) => {
-        const old = saTintCls;
-        for (const el of saTintEls) {
-            if (old) el.classList.remove(old);
-        }
-        saTintEls = els;
-        saTintCls = els.length ? cls : "";
-        for (const el of els) el.classList.add(cls);
+    const flashAtPos = (pos: Pos): HTMLElement[] => {
+        const els = bandElsAt(deps.pageDiv, pos);
+        if (els.length) saFlash(els);
+        return els;
     };
 
-    const reTint = (req: { seq: number; pos: Pos | null; cls: string }) => {
-        const leaves = deps.seqEls(req.seq).flatMap(leafEls);
-        if (leaves.length) saTint(leaves, req.cls);
-        else if (req.pos) saTint(bandElsAt(deps.pageDiv, req.pos), req.cls);
-        else saTint([], req.cls);
-    };
-
-    const landingFlash = (pos: Pos | null, attempt = 0): void => {
-        if (!pos || disposed) return;
-        if (performance.now() - saFlashAt < 400) return;
-        const div = deps.pageViews()[pos.page - 1]?.div;
-        if (!div) return;
-        const r = div.getBoundingClientRect();
-        if (r.height <= 0 || r.width <= 0) return;
-        const c = deps.container();
-        const cy = r.top + r.height * pos.fraction + 4;
-        let seq: number | null = null;
-        if (c)
-            for (const xf of [pos.x ?? 0.3, pos.x ?? 0.7, 0.3, 0.7, 0.5]) {
-                const sp = c.ownerDocument
-                    .elementFromPoint(r.left + r.width * xf, cy)
-                    ?.closest<HTMLElement>(MARKED_SEL);
-                if (sp && c.contains(sp)) {
-                    seq = seqOfMarkedSpan(sp);
-                    if (seq != null) break;
-                }
-            }
-        let els: HTMLElement[] = [];
-        if (seq != null) els = deps.seqEls(seq).flatMap(leafEls);
-        if (!els.length) els = bandElsAt(deps.pageDiv, pos);
-        if (els.length) {
-            saFlash(els);
-            return;
-        }
+    const landingFlash = (pos: Pos, attempt = 0): void => {
+        if (disposed) return;
+        if (flashAtPos(pos).length) return;
         if (attempt < 2) schedule(() => landingFlash(pos, attempt + 1), 200);
     };
 
     const flashDest = async (dest: unknown): Promise<void> => {
         let pos: Pos | null = null;
         if (typeof dest === "string") {
-            // Tier 2 单 dest 按需解析
             const pt = await deps.destIndex.resolveDest(dest);
-            if (pt)
+            if (pt) {
                 pos = {
                     page: pt.page,
                     fraction: pt.frac,
                     x: pt.fx ?? undefined,
                 };
+            }
         } else if (Array.isArray(dest)) {
             const pt = destPointOf(dest);
             const d = deps.pdfDoc();
@@ -394,7 +326,7 @@ export const createSeqFx = (deps: {
                         view && view.length >= 4
                             ? view[2]! - view[0]!
                             : pg.getViewport({ scale: 1 }).width;
-                    if (h > 0)
+                    if (h > 0) {
                         pos = {
                             page: pnum,
                             fraction:
@@ -418,18 +350,13 @@ export const createSeqFx = (deps: {
                                           1,
                                       ),
                         };
+                    }
                 } catch {
                     /* ignore */
                 }
             }
         }
-        if (pos && !disposed) schedule(() => landingFlash(pos), 180);
-    };
-
-    const flashAtPos = (pos: Pos): HTMLElement[] => {
-        const els = bandElsAt(deps.pageDiv, pos);
-        if (els.length) saFlash(els);
-        return els;
+        if (pos && !disposed) schedule(() => landingFlash(pos!), 180);
     };
 
     onCleanup(() => {
@@ -439,44 +366,11 @@ export const createSeqFx = (deps: {
         pendingTimers.clear();
         for (const el of saFlashEls) el.classList.remove("sa-flash");
         saFlashEls = [];
-        for (const el of saTintEls)
-            if (saTintCls) el.classList.remove(saTintCls);
-        saTintEls = [];
     });
 
     return {
-        flashSeq(seq, pos) {
-            const leaves = deps.seqEls(seq).flatMap(leafEls);
-            if (leaves.length) {
-                saFlash(leaves);
-                return leaves;
-            }
-            return pos ? flashAtPos(pos) : [];
-        },
-        seqLeaves: (seq) => deps.seqEls(seq).flatMap(leafEls),
-        flashEls(els) {
-            if (els.length) saFlash(els);
-        },
         flashAtPos,
-        hoverSeq(seq, pos, cls) {
-            if (seq == null) {
-                if (saTintCls === "" || saTintCls === cls) {
-                    saTintReq = null;
-                    saTint([], cls);
-                }
-                return;
-            }
-            saTintReq = { seq, pos, cls };
-            const leaves = deps.seqEls(seq).flatMap(leafEls);
-            if (leaves.length) saTint(leaves, cls);
-            else if (pos) saTint(bandElsAt(deps.pageDiv, pos), cls);
-            else saTint([], cls);
-        },
-        tintEls: (els, cls) => saTint(els, cls),
         flashDest: (dest) => void flashDest(dest),
-        reapplyTint() {
-            if (saTintReq) reTint(saTintReq);
-        },
     };
 };
 

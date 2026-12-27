@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from texlate.compile.align.assemble import (
     SEQPOS_CACHE_VERSION,
+    BuildAlignResult,
     _interp_t,
+    align_for_build,
     compute_seqpos,
-    seqpos_for_build,
-    seqpos_for_task,
 )
 from texlate.compile.align.landmarks import (
     build_alignment,
@@ -22,7 +22,18 @@ from texlate.compile.align.match import (
     _offset_at,
     _sm_cov,
 )
+from texlate.compile.align.sentmap import (
+    SENTMAP_VERSION,
+    align_chunk_sentences,
+    build_sentmap,
+    split_en_source,
+    split_zh_source,
+)
 from texlate.compile.align.stream import (
+    CharStream,
+    CharStreamGeom,
+    LineGeom,
+    RawChar,
     _bdc_seq,
     _char_stream,
     _font_cache_ctx,
@@ -32,7 +43,13 @@ from texlate.compile.align.stream import (
 )
 
 __all__ = [
+    "SENTMAP_VERSION",
     "SEQPOS_CACHE_VERSION",
+    "BuildAlignResult",
+    "CharStream",
+    "CharStreamGeom",
+    "LineGeom",
+    "RawChar",
     "_bdc_seq",
     "_char_stream",
     "_font_cache_ctx",
@@ -43,9 +60,12 @@ __all__ = [
     "_reading_order",
     "_sm_cov",
     "_tex_strip",
+    "align_chunk_sentences",
+    "align_for_build",
     "build_alignment",
+    "build_sentmap",
     "compute_seqpos",
     "extract_landmarks",
-    "seqpos_for_build",
-    "seqpos_for_task",
+    "split_en_source",
+    "split_zh_source",
 ]

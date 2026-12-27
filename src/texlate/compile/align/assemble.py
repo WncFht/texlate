@@ -1,12 +1,8 @@
-"""seqpos.assemble — 双侧位置合成 + mark 校验 + 懒算缓存 (seqpos 子包叶)。
+"""seqpos.assemble — 双侧位置合成 + 句级几何缓存装配 (seqpos 子包叶)。
 
-``compute_seqpos`` 装配阶梯：marks 校验（``_mark_trusted``——周期性
-replay 剔出/needle SM 覆盖/针头验收/孤儿 snap/实标兜底）→ zh/en
-双侧 ``_match_side`` 补缺 → 死区 seq 针配后滤 → ``_pos_at``/
-``_row_extent`` 流 offset 投影 Pos → zh_dead 时 ``_interp_t``
-alignment.pairs 插值兜底。``seqpos_for_task`` 懒算 + 缓存
-``task_dir/seqpos.json``，输入件 mtime 更新即重算；dual.json 本体
-不动（``?version=sha256`` 不可变）。
+``_compute_alignment`` 在单次 ``_char_stream``（PyMuPDF ``rawdict``）遍历中
+同时产出 ``seqpos`` 与 ``sentmap``；``align_for_build`` 是唯一缓存入口，按
+``SEQPOS_CACHE_VERSION = 4`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
 """
 
 from __future__ import annotations
@@ -15,6 +11,7 @@ import bisect
 import hashlib
 import json
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.align.docorder import _doc_order
@@ -31,13 +28,15 @@ from texlate.compile.align.match import (
     _sm_cov,
     _text_cov,
 )
+from texlate.compile.align.sentmap import build_sentmap
 from texlate.compile.align.stream import (
     _char_stream,
     _font_cache_ctx,
     _norm_chars,
     _tex_strip,
 )
-from texlate.core.fs import atomic_json
+from texlate.core.fs import atomic_json, sha256_file
+from texlate.core.nets import PH_RX
 from texlate.core.text import is_cjk_cp
 
 if TYPE_CHECKING:
@@ -47,7 +46,18 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
-SEQPOS_CACHE_VERSION: Final = 3
+_SENTMAP = "sentmap.json"
+SEQPOS_CACHE_VERSION: Final = 4
+
+
+@dataclass(slots=True)
+class BuildAlignResult:
+    """``align_for_build`` 单次对位产物：``seqpos`` + 可选 ``sentmap.json`` 路径与哈希。"""
+
+    seqpos: dict[str, Any]
+    sentmap_sha256: str | None = None
+    sentmap_path: Path | None = None
+
 
 #: 孤儿 snap 判据：BDC 裹字形数下限（页断沉底错锚）/ 针长下限 / 双向寻位页窗
 _ORPHAN_CHARS = 4
@@ -332,7 +342,54 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
     return trusted, gidx
 
 
-def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单流：marks 校验→snap→双侧匹配→降级
+def _ph_counts(chunks: list[dict[str, Any]], side: str) -> dict[int, int]:
+    """统计每个分块对应侧源码中的占位符数量（用于数学密集块窗口放宽）。"""
+    out: dict[int, int] = {}
+    for c in chunks:
+        seq = c.get("seq")
+        if not isinstance(seq, int):
+            continue
+        txt = c.get(side) or ""
+        if txt:
+            out[seq] = len(PH_RX.findall(txt))
+    return out
+
+
+def _float_seqs(chunks: list[dict[str, Any]]) -> set[int]:
+    """识别浮动体/短块（``caption``/``table_text``），供 ±3 页搜索与消歧。"""
+    return {
+        c["seq"]
+        for c in chunks
+        if isinstance(c.get("seq"), int)
+        and str(c.get("kind") or "") in ("caption", "table_text")
+    }
+
+
+def _trusted_span(
+    occ: dict[str, Any],
+    bounds: list[tuple[int, int, float, float, float]],
+) -> tuple[int, int]:
+    """提取可信标记在归一流中的 ``(lo, hi)`` 区间，优先使用几何回填 ``stream_span``。"""
+    sp = occ.get("stream_span")
+    if (
+        isinstance(sp, tuple)
+        and len(sp) == 2  # noqa: PLR2004
+        and isinstance(sp[0], int)
+        and isinstance(sp[1], int)
+        and sp[1] >= sp[0]
+    ):
+        return sp[0], sp[1]
+    o0 = _offset_at(bounds, occ["page"], occ["fraction"], occ.get("x"))
+    txt = occ.get("text")
+    ln = (
+        len(_norm_chars(txt))
+        if isinstance(txt, str) and txt
+        else int(occ.get("chars") or 0)
+    )
+    return o0, o0 + max(0, ln)
+
+
+def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取→marks→匹配→seqpos+sentmap
     en_pdf: Path,
     zh_pdf: Path,
     chunks: list[dict[str, Any]],
@@ -340,20 +397,26 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
     pairs: list[dict[str, Any]] | None = None,
     *,
     source_root: Path | None = None,
-) -> dict[str, Any]:
-    """两侧位置合成 → ``{"seq": {"o"?: Pos, "t"?: Pos}}``（seq 字符串键）。
-
-    Pos = ``{page, fraction, x}``——x 是锚行左缘/标内首字形的页宽分位
-    （栏判定 + 阅读序键 ``(page,col,frac)`` 的消费原料）。单侧命中也入
-    库——双要条件在无标记任务上丢 36~43% seq（实证）。
-    """
+    with_sentmap: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """单次 PDF 遍历同时计算 ``(seqpos, sentmap)``。"""
     with _font_cache_ctx():
-        en_stream, en_bounds, en_marks = _char_stream(en_pdf, collect_marks=True)
-        zh_stream, zh_bounds, zh_marks = _char_stream(zh_pdf, collect_marks=True)
+        en_cs = _char_stream(en_pdf, collect_marks=True)
+        zh_cs = _char_stream(zh_pdf, collect_marks=True)
 
-    # 全 0 字形标 = 死区空壳（\iftoggle 吞参/弃置盒：BDC/EMC 执行了但
-    # 标内零字形）——无位置证据，剥出标记层防孤儿 snap 拿针撞上近
-    # 重复孪生段（t_f748 seq161：\icra{} 空壳 snap 到 \arxiv 段实证）。
+    en_stream, en_bounds, en_marks, en_geom = (
+        en_cs.text,
+        en_cs.bounds,
+        en_cs.marks,
+        en_cs.geom,
+    )
+    zh_stream, zh_bounds, zh_marks, zh_geom = (
+        zh_cs.text,
+        zh_cs.bounds,
+        zh_cs.marks,
+        zh_cs.geom,
+    )
+
     en_marks = {
         s: occs for s, occs in en_marks.items() if any(o.get("chars") for o in occs)
     }
@@ -371,19 +434,17 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
         zh_needles.sort(key=lambda sn: order.get(sn[0], big + sn[0]))
 
     zh_nd = dict(zh_needles)
+    en_nd = dict(en_needles)
+    en_ph = _ph_counts(chunks, "en")
+    zh_ph = _ph_counts(chunks, "zh")
+    fl_seqs = _float_seqs(chunks)
 
-    # zh 乱码降级判定提前（snap/匹配共用短路）：textLayer 无 ToUnicode
-    # 时 CJK 全错码点，文本匹配是死路。密度阈而非 any()——错码点面也
-    # 会零星撞上 CJK 区（85234 字符混 156 个 CJK 照样全废实证）
     zh_cjk = sum(1 for ch in zh_stream if is_cjk_cp(ord(ch)))
     zh_starved = zh_cjk < max(100, len(zh_stream) // 20)
-    # 按待匹配段自身的 CJK 占比判断译文流是否失效，避免未翻译英文任务被误判导致锚点大幅漂移
     zh_nd_len = sum(len(nd) for _s, nd in zh_needles)
     zh_nd_cjk = sum(1 for _s, nd in zh_needles for ch in nd if is_cjk_cp(ord(ch)))
     zh_dead = zh_starved and zh_nd_cjk > max(100, zh_nd_len // 4)
 
-    # zh/en 标记共走 ``_mark_trusted``：cov 校验 + 孤儿 snap——救回的
-    # 不重走文本匹配（unmarked 在 snap 后算）
     trusted, zh_gidx = _mark_trusted(
         zh_marks,
         zh_nd,
@@ -392,7 +453,6 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
         dead=zh_dead,
         n_needles=len(zh_needles),
     )
-    en_nd = dict(en_needles)
     en_trusted, en_gidx = _mark_trusted(
         en_marks,
         en_nd,
@@ -401,11 +461,6 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
         n_needles=len(en_needles),
     )
 
-    # 双侧零标字形 = 死区候选（\iftoggle 吞参/弃置盒/声明点不渲染）：
-    # 空壳标已剥出 marks，不在双侧标记层者进针配后滤——命中别家
-    # trusted 标幅面 = 近重复孪生段误锚（t_f748 seq161/162→163/165
-    # 实证）剥；命中无标自渲区（\maketitle 类收集 - 迟发文本，t_32fc
-    # seq1 署名单实证）保留。整文档无标（遗产任务）不启用。
     if en_marks or zh_marks:
         dead_seqs = {
             s for s, _nd in en_needles if s not in en_marks and s not in zh_marks
@@ -413,7 +468,6 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
     else:
         dead_seqs = set()
 
-    # zh：trusted mark 免匹配——换算成流 offset 当补缺界桩
     chunks_by_seq = {c.get("seq"): c for c in chunks if isinstance(c.get("seq"), int)}
     zh_off_known = {
         seq: _offset_at(zh_bounds, occ["page"], occ["fraction"], occ["x"])
@@ -424,30 +478,31 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
         for seq, nd in zh_needles
         if seq not in trusted and not _nd_unmatchable(nd, starved=zh_starved)
     ]
-    zh_off = (
+    zh_matched = (
         _match_side(
             zh_unmarked,
             zh_stream,
             lo_known=zh_off_known,
             order=order,
             gidx=zh_gidx,
+            ph_counts=zh_ph,
+            bounds=zh_bounds,
+            float_seqs=fl_seqs,
         )
         if zh_unmarked and not zh_dead
         else {}
     )
 
-    # en：en marks 自身即已知锚（lo_known 全走夹逼）——zh 锚按流长比
-    # 映射的 est±band 先验带继续约束无标 seq（局部相似文本误锚实证）
     en_off_known = {
         seq: _offset_at(en_bounds, occ["page"], occ["fraction"], occ["x"])
         for seq, occ in en_trusted.items()
     }
     scale = len(en_stream) / max(1, len(zh_stream))
     en_prior = {seq: int(off * scale) for seq, off in zh_off_known.items()}
-    for seq, off in zh_off.items():
+    for seq, (off, _end) in zh_matched.items():
         en_prior[seq] = int(off * scale)
     en_unmarked = [(seq, nd) for seq, nd in en_needles if seq not in en_trusted]
-    en_off = (
+    en_matched = (
         _match_side(
             en_unmarked,
             en_stream,
@@ -455,54 +510,36 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
             lo_known=en_off_known or None,
             order=order,
             gidx=en_gidx,
+            ph_counts=en_ph,
+            bounds=en_bounds,
+            float_seqs=fl_seqs,
         )
         if en_unmarked
         else {}
     )
 
-    # 死区 seq 针配后滤：命中落在别家 trusted 标幅面内 = 近重复孪生
-    # 段误锚，剥（锚应属标主）；落无标区 = 声明点迟发文本真渲染，留。
     if dead_seqs:
-
-        def _span_norm_len(occ: dict[str, Any]) -> int:
-            txt = occ.get("text")
-            if isinstance(txt, str) and txt:
-                return len(_norm_chars(txt))
-            return int(occ.get("chars") or 0)
-
-        def _mk_spans(
-            mk: dict[int, dict[str, Any]],
-            bs: list[tuple[int, int, float, float, float]],
-        ) -> list[tuple[int, int, int]]:
-            return [
-                (
-                    s,
-                    (o0 := _offset_at(bs, occ["page"], occ["fraction"], occ.get("x"))),
-                    o0 + _span_norm_len(occ),
-                )
-                for s, occ in mk.items()
-            ]
-
-        zh_spans = _mk_spans(trusted, zh_bounds)
-        en_spans = _mk_spans(en_trusted, en_bounds)
-        zh_off = {
-            s: o
-            for s, o in zh_off.items()
+        zh_spans = [(s, *_trusted_span(occ, zh_bounds)) for s, occ in trusted.items()]
+        en_spans = [
+            (s, *_trusted_span(occ, en_bounds)) for s, occ in en_trusted.items()
+        ]
+        zh_matched = {
+            s: se
+            for s, se in zh_matched.items()
             if s not in dead_seqs
-            or not any(s2 != s and a <= o < b for s2, a, b in zh_spans)
+            or not any(s2 != s and a <= se[0] < b for s2, a, b in zh_spans)
         }
-        en_off = {
-            s: o
-            for s, o in en_off.items()
+        en_matched = {
+            s: se
+            for s, se in en_matched.items()
             if s not in dead_seqs
-            or not any(s2 != s and a <= o < b for s2, a, b in en_spans)
+            or not any(s2 != s and a <= se[0] < b for s2, a, b in en_spans)
         }
 
     out: dict[str, Any] = {}
-    # en_trusted 必须进并集——en-only seq（zh='' 未译 caption/abstract
-    # 等：无 zh mark、无 zh needle、不在 en_unmarked）仅靠 en 标定位，
-    # 漏集则整条 seq 从 seqpos 蒸发（t_f748 seq0/1 实证）
-    for seq in sorted(set(en_off) | set(en_trusted) | set(trusted) | set(zh_off)):
+    for seq in sorted(
+        set(en_matched) | set(en_trusted) | set(trusted) | set(zh_matched)
+    ):
         c = chunks_by_seq.get(seq) or {}
         if not c.get("en") and not c.get("zh"):
             continue
@@ -514,8 +551,8 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
             ext = _row_extent(en_bounds, m["page"], m["fraction"], m.get("x"))
             if ext is not None:
                 o_pos["x1"] = ext[1]
-        elif seq in en_off:
-            o_pos = _pos_at(en_bounds, en_off[seq])
+        elif seq in en_matched:
+            o_pos = _pos_at(en_bounds, en_matched[seq][0])
         else:
             o_pos = None
         if seq in trusted:
@@ -526,8 +563,8 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
             ext = _row_extent(zh_bounds, m["page"], m["fraction"], m.get("x"))
             if ext is not None:
                 t_pos["x1"] = ext[1]
-        elif seq in zh_off:
-            t_pos = _pos_at(zh_bounds, zh_off[seq])
+        elif seq in zh_matched:
+            t_pos = _pos_at(zh_bounds, zh_matched[seq][0])
         elif zh_dead and o_pos:
             t_pos = _interp_t(pairs, o_pos)
         else:
@@ -539,19 +576,57 @@ def compute_seqpos(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 装配阶梯单�
             entry["t"] = t_pos
         if entry:
             out[str(seq)] = entry
-    return out
+
+    sentmap: dict[str, Any] | None = None
+    if with_sentmap and (en_geom is not None or zh_geom is not None):
+        en_all_spans = {
+            **{s: _trusted_span(occ, en_bounds) for s, occ in en_trusted.items()},
+            **en_matched,
+        }
+        zh_all_spans = {
+            **{s: _trusted_span(occ, zh_bounds) for s, occ in trusted.items()},
+            **zh_matched,
+        }
+        sentmap = build_sentmap(
+            chunks,
+            en_stream,
+            en_geom,
+            en_all_spans,
+            zh_stream,
+            zh_geom,
+            zh_all_spans,
+        )
+    return out, sentmap
+
+
+def compute_seqpos(  # noqa: PLR0913 -- 对外保持简洁签名
+    en_pdf: Path,
+    zh_pdf: Path,
+    chunks: list[dict[str, Any]],
+    task_dir: Path | None = None,
+    pairs: list[dict[str, Any]] | None = None,
+    *,
+    source_root: Path | None = None,
+) -> dict[str, Any]:
+    """两侧位置合成 → ``{"seq": {"o"?: Pos, "t"?: Pos}}``（seq 字符串键）。"""
+    seqpos, _sentmap = _compute_alignment(
+        en_pdf,
+        zh_pdf,
+        chunks,
+        task_dir=task_dir,
+        pairs=pairs,
+        source_root=source_root,
+        with_sentmap=False,
+    )
+    return seqpos
 
 
 def _sha256_file(path: Path) -> str:
     """流式计算文件 sha256 十六进制摘要；不可读返回空串。"""
-    h = hashlib.sha256()
     try:
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(65536), b""):
-                h.update(chunk)
+        return sha256_file(path)
     except OSError:
         return ""
-    return h.hexdigest()
 
 
 def _load_dual_dict(
@@ -566,9 +641,11 @@ def _load_dual_dict(
     return loaded if isinstance(loaded, dict) else None
 
 
-def _read_seqpos_cache(
-    cache_path: Path, fingerprint: dict[str, Any]
-) -> dict[str, Any] | None:
+def _read_align_cache(
+    cache_path: Path,
+    sentmap_path: Path,
+    fingerprint: dict[str, Any],
+) -> BuildAlignResult | None:
     try:
         if not cache_path.is_file():
             return None
@@ -576,15 +653,25 @@ def _read_seqpos_cache(
     except (OSError, json.JSONDecodeError):
         return None
     if (
-        isinstance(cached, dict)
-        and cached.get("fingerprint") == fingerprint
-        and isinstance(cached.get("seqpos"), dict)
+        not isinstance(cached, dict)
+        or cached.get("fingerprint") != fingerprint
+        or not isinstance(cached.get("seqpos"), dict)
     ):
-        return cached["seqpos"]
-    return None
+        return None
+    sm_sha = cached.get("sentmap_sha256")
+    if isinstance(sm_sha, str) and sm_sha:
+        # 校验 sentmap.json 实体文件存在且摘要一致，防止截断/损坏文件继续命中缓存
+        if not sentmap_path.is_file() or _sha256_file(sentmap_path) != sm_sha:
+            return None
+        return BuildAlignResult(
+            seqpos=cached["seqpos"],
+            sentmap_sha256=sm_sha,
+            sentmap_path=sentmap_path,
+        )
+    return BuildAlignResult(seqpos=cached["seqpos"])
 
 
-def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
+def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落盘同流，显式路径契约签名
     en_pdf: Path,
     zh_pdf: Path,
     dual_path: Path,
@@ -593,13 +680,11 @@ def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
     dual: dict[str, Any] | None = None,
     source_root: Path | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
-) -> dict[str, Any] | None:
-    """按显式构建路径懒算并缓存 ``seqpos.json``（基于 sha256 指纹校验）。
+) -> BuildAlignResult | None:
+    """单次 PyMuPDF 遍历懒算并缓存 ``seqpos.json`` (v=4) 与同目录 ``sentmap.json``。
 
-    输入文件（``en_pdf`` / ``zh_pdf`` / ``dual_path``）任一内容哈希变化或缓存
-    损坏即重算，并通过 ``atomic_json(..., compact=True)`` 原子落盘。
-    ``known_shas`` 可传入 SQLite 已登记的 ``(en_sha, zh_sha, dual_sha)``，
-    非空串时直接复用，跳过重复磁盘哈希。
+    ``known_shas`` 可传入 SQLite 已登记的 ``(en_sha, zh_sha, dual_sha)`` 跳过重复磁盘哈希；
+    当 ``seqpos.json`` 指纹命中但引用的 ``sentmap.json`` 缺失时自动重算补齐。
     """
     loaded_dual = _load_dual_dict(dual_path, dual)
     chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
@@ -628,39 +713,49 @@ def seqpos_for_build(  # noqa: PLR0913 -- 显式路径契约签名
         "zh_sha256": zh_sha,
         "dual_sha256": dual_sha,
     }
-    if (hit := _read_seqpos_cache(cache_path, fingerprint)) is not None:
+    sentmap_path = cache_path.with_name(_SENTMAP)
+    if (hit := _read_align_cache(cache_path, sentmap_path, fingerprint)) is not None:
         return hit
     al = loaded_dual.get("alignment")
     pairs = al.get("pairs") if isinstance(al, dict) else None
     try:
-        seqpos = compute_seqpos(
+        seqpos, sentmap = _compute_alignment(
             en_pdf,
             zh_pdf,
             chunks,
             source_root=source_root,
             pairs=pairs,
+            with_sentmap=True,
         )
     except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
         log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)
         return None
+
+    sentmap_sha: str | None = None
+    out_sm_path: Path | None = None
+    if sentmap is not None:
+        try:
+            atomic_json(sentmap_path, sentmap, compact=True)
+            sha = _sha256_file(sentmap_path)
+            if sha:
+                sentmap_sha = sha
+                out_sm_path = sentmap_path
+        except OSError as exc:
+            log.debug("sentmap: cache write failed: %s", exc)
+
+    cache_payload: dict[str, Any] = {
+        "v": SEQPOS_CACHE_VERSION,
+        "fingerprint": fingerprint,
+        "seqpos": seqpos,
+    }
+    if sentmap_sha:
+        cache_payload["sentmap_sha256"] = sentmap_sha
     try:
-        atomic_json(
-            cache_path,
-            {"v": SEQPOS_CACHE_VERSION, "fingerprint": fingerprint, "seqpos": seqpos},
-            compact=True,
-        )
+        atomic_json(cache_path, cache_payload, compact=True)
     except OSError as exc:
         log.debug("seqpos: cache write failed: %s", exc)
-    return seqpos
-
-
-def seqpos_for_task(task_dir: Path, dual: dict[str, Any]) -> dict[str, Any] | None:
-    """兼容包装：对传统 ``task_dir/{en.pdf,zh.pdf,dual.json,seqpos.json}`` 委托 ``seqpos_for_build``。"""
-    return seqpos_for_build(
-        task_dir / "en.pdf",
-        task_dir / "zh.pdf",
-        task_dir / "dual.json",
-        task_dir / _CACHE,
-        dual=dual,
-        source_root=task_dir,
+    return BuildAlignResult(
+        seqpos=seqpos,
+        sentmap_sha256=sentmap_sha,
+        sentmap_path=out_sm_path,
     )

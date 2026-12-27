@@ -1,6 +1,6 @@
 /**
- * 基于 pdfjs-dist@6.3 的 PDF 文档会话层：封装 PDFViewer、链接与查找服务、
- * 文本层标记内容索引（pageMarkedMap）以及完整生命周期销毁。
+ * 基于 pdfjs-dist@6.3 的 PDF 文档会话层：封装 PDFViewer、链接与查找服务
+ * 以及完整生命周期销毁。
  */
 
 import { createSignal } from "solid-js";
@@ -21,7 +21,6 @@ import {
     PDFViewer,
 } from "pdfjs-dist/web/pdf_viewer.mjs";
 
-import { MARKED_SEL, seqOfMarkedSpan } from "./pdfSeq";
 import {
     applyPdfTheme,
     patchPdfDocument,
@@ -100,10 +99,6 @@ export interface PdfSession {
     openOrDownloadData(data: Uint8Array, filename: string): void;
     saveAnnotated(filename: string): Promise<void>;
     applyTheme(): void;
-    /** O(1) 跨全部已渲染页（按页码升序）取某 seq 的全部 span.markedContent */
-    seqEls(seq: number): HTMLElement[];
-    /** 等待指定页文本层渲染完成（已就绪立即返回 true；超时或销毁返回 false） */
-    waitForPageTextLayer(page: number, timeoutMs?: number): Promise<boolean>;
     pageDiv(page: number): HTMLElement | undefined;
     pageViews(): PdfPageViewLike[];
     dispose(): void;
@@ -192,13 +187,6 @@ export function createPdfSession(opts: {
     const [hasAnnot, setHasAnnot] = createSignal(false);
     const [themeEpoch, setThemeEpoch] = createSignal(0);
 
-    // 每页 markedContent 索引：pageNumber → (seq → HTMLElement[])
-    // textlayerrendered 时建/刷新单页，pagesdestroy 清空，seqEls O(renderedPages) 升序聚合
-    const pageMarkedMap = new Map<number, Map<number, HTMLElement[]>>();
-    // 仅记录已完成 textlayerrendered（且 indexPageMarks 已落盘）的页码，避免中间态 textLayer span 误判就绪
-    const renderedTextPages = new Set<number>();
-    const renderedPageDivs = new Map<number, HTMLElement>();
-    const textLayerWaiters = new Set<() => void>();
     let disposed = false;
     let loadingTask: PDFDocumentLoadingTask | null = null;
     let downloadInfoPromise: Promise<number | undefined> | null = null;
@@ -207,67 +195,12 @@ export function createPdfSession(opts: {
         | undefined;
     let annotCb: ((type: string | null) => void) | null = null;
 
-    const indexPageMarks = (pageNum: number, sourceEl?: HTMLElement | null) => {
-        const div = sourceEl ?? pageDiv(pageNum);
-        if (!div) return;
-        const perSeq = new Map<number, HTMLElement[]>();
-        for (const sp of div.querySelectorAll<HTMLElement>(MARKED_SEL)) {
-            const seq = seqOfMarkedSpan(sp);
-            if (seq == null) continue;
-            let list = perSeq.get(seq);
-            if (!list) {
-                list = [];
-                perSeq.set(seq, list);
-            }
-            list.push(sp);
-        }
-        if (perSeq.size) pageMarkedMap.set(pageNum, perSeq);
-        else pageMarkedMap.delete(pageNum);
-    };
-
-    const pruneDetachedMarks = () => {
-        for (const [pageNum, perSeq] of pageMarkedMap) {
-            const firstEl = perSeq.values().next().value?.[0];
-            if (!firstEl || !firstEl.isConnected) {
-                pageMarkedMap.delete(pageNum);
-                renderedTextPages.delete(pageNum);
-                renderedPageDivs.delete(pageNum);
-            }
-        }
-        for (const pageNum of [...renderedTextPages]) {
-            const div = renderedPageDivs.get(pageNum) ?? pageDiv(pageNum);
-            if (!div) continue;
-            if (
-                !div.isConnected ||
-                (!pageMarkedMap.has(pageNum) &&
-                    !div.querySelector(".textLayer span"))
-            ) {
-                renderedTextPages.delete(pageNum);
-                renderedPageDivs.delete(pageNum);
-            }
-        }
-    };
-
     const pageViews = (): PdfPageViewLike[] =>
         ((viewer as unknown as { _pages?: PdfPageViewLike[] })._pages ??
             []) as PdfPageViewLike[];
 
     const pageDiv = (page: number): HTMLElement | undefined =>
         pageViews()[page - 1]?.div;
-
-    const seqEls = (seq: number): HTMLElement[] => {
-        if (!pageMarkedMap.size) return [];
-        const pages = [...pageMarkedMap.keys()].sort((a, b) => a - b);
-        const out: HTMLElement[] = [];
-        for (const p of pages) {
-            const arr = pageMarkedMap.get(p)?.get(seq);
-            if (!arr?.length) continue;
-            for (const el of arr) {
-                if (el.isConnected) out.push(el);
-            }
-        }
-        return out;
-    };
 
     const onPagesInit = () => {
         if (disposed) return;
@@ -291,24 +224,6 @@ export function createPdfSession(opts: {
     };
     const onPageChanging = (e: { pageNumber?: number }) => {
         if (typeof e?.pageNumber === "number") setPageNumber(e.pageNumber);
-        pruneDetachedMarks();
-    };
-    const onTextLayerRendered = (e: {
-        pageNumber?: number;
-        source?: { div?: HTMLElement };
-    }) => {
-        if (typeof e?.pageNumber === "number") {
-            const div = e.source?.div ?? pageDiv(e.pageNumber) ?? null;
-            indexPageMarks(e.pageNumber, div);
-            renderedTextPages.add(e.pageNumber);
-            if (div) renderedPageDivs.set(e.pageNumber, div);
-        }
-        pruneDetachedMarks();
-    };
-    const onPagesDestroy = () => {
-        pageMarkedMap.clear();
-        renderedTextPages.clear();
-        renderedPageDivs.clear();
     };
     const onEditorModeChanged = (e: { mode?: number }) => {
         if (typeof e?.mode === "number") setEditorMode(e.mode);
@@ -316,8 +231,6 @@ export function createPdfSession(opts: {
 
     eventBus.on("pagesinit", onPagesInit);
     eventBus.on("pagechanging", onPageChanging);
-    eventBus.on("textlayerrendered", onTextLayerRendered);
-    eventBus.on("pagesdestroy", onPagesDestroy);
     eventBus.on("annotationeditormodechanged", onEditorModeChanged);
 
     // 异步装载 PDF 文档
@@ -467,48 +380,6 @@ export function createPdfSession(opts: {
         return downloadInfoPromise;
     };
 
-    const hasPageTextLayer = (page: number): boolean => {
-        if (!renderedTextPages.has(page)) return false;
-        const marked = pageMarkedMap.get(page);
-        if (marked) {
-            for (const arr of marked.values()) {
-                if (arr.some((el) => el.isConnected)) return true;
-            }
-            return false;
-        }
-        const div = renderedPageDivs.get(page) ?? pageDiv(page);
-        if (!div) return true;
-        return div.isConnected && !!div.querySelector(".textLayer span");
-    };
-
-    const waitForPageTextLayer = (
-        page: number,
-        timeoutMs = 1500,
-    ): Promise<boolean> => {
-        if (disposed) return Promise.resolve(false);
-        if (hasPageTextLayer(page)) return Promise.resolve(true);
-        if (timeoutMs <= 0) return Promise.resolve(false);
-        return new Promise<boolean>((resolve) => {
-            let done = false;
-            const finish = (ok: boolean) => {
-                if (done) return;
-                done = true;
-                window.clearTimeout(tid);
-                eventBus.off("textlayerrendered", onRendered);
-                textLayerWaiters.delete(onDispose);
-                resolve(ok);
-            };
-            // onTextLayerRendered 已在初始化阶段注册，故此处回调触发时 indexPageMarks 已落盘
-            const onRendered = (e: { pageNumber?: number }) => {
-                if (e?.pageNumber === page) finish(true);
-            };
-            const onDispose = () => finish(false);
-            const tid = window.setTimeout(() => finish(false), timeoutMs);
-            textLayerWaiters.add(onDispose);
-            eventBus.on("textlayerrendered", onRendered);
-        });
-    };
-
     return {
         eventBus,
         linkService,
@@ -568,20 +439,14 @@ export function createPdfSession(opts: {
         applyTheme() {
             applyPdfTheme(themeTarget);
         },
-        seqEls,
-        waitForPageTextLayer,
         pageDiv,
         pageViews,
         dispose() {
             if (disposed) return;
             disposed = true;
-            for (const cancel of [...textLayerWaiters]) cancel();
-            textLayerWaiters.clear();
             ac.abort();
             eventBus.off("pagesinit", onPagesInit);
             eventBus.off("pagechanging", onPageChanging);
-            eventBus.off("textlayerrendered", onTextLayerRendered);
-            eventBus.off("pagesdestroy", onPagesDestroy);
             eventBus.off("annotationeditormodechanged", onEditorModeChanged);
             if (
                 annotStorageRef &&
@@ -590,9 +455,6 @@ export function createPdfSession(opts: {
             ) {
                 annotStorageRef.onAnnotationEditor = null;
             }
-            pageMarkedMap.clear();
-            renderedTextPages.clear();
-            renderedPageDivs.clear();
             try {
                 viewer.setDocument(null as unknown as PDFDocumentProxy);
             } catch {

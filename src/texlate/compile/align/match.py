@@ -14,8 +14,13 @@ import bisect
 import re
 from difflib import SequenceMatcher
 from itertools import pairwise
+from typing import TYPE_CHECKING
 
 from texlate.compile.align.stream import _norm_chars
+from texlate.core.text import is_cjk_cp
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 #: _min_cov 针长分档
 _COV_SHORT = 30
@@ -45,21 +50,39 @@ _MARK_HEAD_SKIP = 4
 _MARK_HEAD_COV = 0.6
 #: 引文数字缝桥接的流侧缝宽上限（'[12,46,101,423]' 类连引实测 ~12 位）
 _CITE_GAP = 20
+#: CJK 密集数学公式缝桥接上限（行内公式渲染宽度明显大于纯数字连引）
+_MATH_GAP = 48
+#: 短 CJK 针放行有效信息量下限（eff_ln = ln + 2*cjk_count）
+_CJK_SHORT_EFF = 12
+#: 浮动 caption/table_text 跨页搜索窗（±3 页）与防误锚长度门槛
+_FLOAT_PAGE_WIN = 3
+_FLOAT_MIN_LEN = 4
+_FLOAT_UNAMBIG_LEN = 6
+_FLOAT_SHORT_MAX_CANDS = 2
 #: 桥接缝里 ≥3 字母连跑 = 真词插入——渲染件残件（数字/bib 标签/符号）不桥
 _GAP_WORD_RX = re.compile(r"[a-zA-Z]{3,}")
 #: 栏判定 x 中点契约（col = x>=0.45 ? 1 : 0）——与前端阅读序键同口径
 _COL_SPLIT_X = 0.45
 
 
-def _min_cov(ln: int) -> float:
+def _cjk_count(s: str) -> int:
+    """统计字符串中的 CJK 字符数（含扩 A）。"""
+    return sum(1 for ch in s if is_cjk_cp(ord(ch)))
+
+
+def _min_cov(ln: int, cjk_count: int = 0) -> float:
     """SM 覆盖率阈值——低于则判 miss 进补缺遍。
 
-    短 needle 匹配太廉价（0.55×13 字≈7 字符重合就过）会锚到无关位、
-    拖死顺序光标级联塌方——阈值随长度收：短针近乎要全中。
+    短 needle 匹配太廉价会锚到无关位、拖死顺序光标；CJK 单字信息密度高，
+    按 ``eff_ln = ln + 2 * cjk_count`` 计入有效长度，且 ``eff_ln >= 12``
+    的短中文针放宽至 ``0.85``。
     """
-    if ln < _COV_SHORT:
+    eff_ln = ln + 2 * cjk_count
+    if cjk_count > 0 and _CJK_SHORT_EFF <= eff_ln < _COV_SHORT:
+        return 0.85
+    if eff_ln < _COV_SHORT:
         return 0.92
-    if ln < _COV_MID:
+    if eff_ln < _COV_MID:
         return 0.7
     return 0.55
 
@@ -84,21 +107,30 @@ def _sm_cov(stream: str, lo: int, hi: int, needle: str) -> tuple[float, int, int
     blocks = sm.get_matching_blocks()
     cov = sum(b.size for b in blocks) / len(needle)
     # 渲染件缝桥接：相邻 block 在针上连续（needle 已剥 [[CITE_n]]/[[REF_n]]/
-    # [[MATH_n]]）而流侧仅隔短渲染件——引文数字串 '124610142343'、bib 标签
-    # 'b2'/'e1'、单枚数学符号 'θ' 皆是针剥占位后的流侧残件。含 ≥3 字母连
-    # 跑的缝不桥（真词插入=别段文本）；超长缝/针侧有残段不桥（防回多跳
-    # 拼接假锚）。
+    # [[MATH_n]]）而流侧仅隔短渲染件。CJK 主导针在纯非 CJK 数学缝上的
+    # 容宽放宽至 _MATH_GAP，避免行内公式切碎中文段落。
+    cjk_n = _cjk_count(needle)
+    cjk_dom = cjk_n > 0 and (
+        cjk_n >= max(3, len(needle) // 3)
+        or (len(needle) < _COV_SHORT and len(needle) + 2 * cjk_n >= _CJK_SHORT_EFF)
+    )
     longest = cur = 0
     prev_a = prev_b = 0
     for b in blocks:
         if not b.size:
             continue
-        if (
-            prev_a
-            and b.b == prev_b
-            and 0 < b.a - prev_a <= _CITE_GAP
-            and not _GAP_WORD_RX.search(stream[lo + prev_a : lo + b.a])
-        ):
+        gap = b.a - prev_a
+        bridge = False
+        if prev_a and b.b == prev_b and gap > 0:
+            gap_txt = stream[lo + prev_a : lo + b.a]
+            if (gap <= _CITE_GAP and not _GAP_WORD_RX.search(gap_txt)) or (
+                cjk_dom
+                and gap <= _MATH_GAP
+                and not _GAP_WORD_RX.search(gap_txt)
+                and _cjk_count(gap_txt) == 0
+            ):
+                bridge = True
+        if bridge:
             cur += b.size
         else:
             cur = b.size
@@ -141,21 +173,24 @@ def _head_ok(text: str, needle: str) -> bool:
     return sum(b.size for b in bl) / len(head) >= _MARK_HEAD_COV
 
 
-def _match_bounded(  # noqa: C901, PLR0912, PLR0915 -- gram 锚定 + 兜底 + 打分是同一段语义阶梯
+def _match_bounded(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- gram 锚定 + 兜底 + 打分是同一段语义阶梯
     needle: str,
     stream: str,
     gidx: dict[str, list[int]],
     lo: int,
     hi: int,
+    *,
+    ph_count: int = 0,
 ) -> tuple[int, float, int]:
     """[lo,hi] 界内 gram 锚定 + SM 打分 → (pos, cov, end)；无候选或低分 → (-1,·)。"""
     ln = len(needle)
+    cjk_n = _cjk_count(needle)
+    eff_ln = ln + 2 * cjk_n
+    allow_cjk_sm = cjk_n > 0 and eff_ln >= _CJK_SHORT_EFF
+    ph_pad = max(0, ph_count) * 25
     g = min(_GRAM, ln)
     cand: set[int] = set()
     if g >= _GRAM:
-        # 缺席 gram（cnt=0）先滤再取稀——否则长 needle 的 absent gram
-        # 占满 top-8 名额全被跳、候选空集（seq20/68 实证：785 字 needle
-        # 全流扫描零候选）
         grams = sorted(
             (len(gidx[needle[i : i + g]]), i)
             for i in range(0, ln - g + 1, 4)
@@ -167,7 +202,6 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0915 -- gram 锚定 + 兜底 + �
                 if lo - 40 <= s0 <= hi + 40:
                     cand.add(s0)
     if not cand:
-        # 短 needle（<6）无 gram 可锚；或全 gram 缺席/过频——整针 find 兜底
         start = max(0, lo)
         while len(cand) < _CAND_CAP:
             j = stream.find(needle, start, hi + ln)
@@ -176,16 +210,9 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0915 -- gram 锚定 + 兜底 + �
             cand.add(j)
             start = j + 1
     best = (-1, 0.0, 0)
-    # 双闸：最长单匹配块 + sum-cov——碎块凑数（多跳拼接高 cov）曾产出
-    # 32 例跨页假锚；块阈随针长收但封顶 64——\cite 渲染成行内文本把长段
-    # 切碎（实证 1133 字针 cov=1.0 而 blk 仅 73），0.3·ln 对长针不可达
-    need_blk = min(ln, max(6, 0.3 * ln), 64)
-    mcov = _min_cov(ln)
-    # 候选超帽时按离窗心距离取——最小 offset 截断会把窗内真位挤出去
+    need_blk = min(ln, max(4 if allow_cjk_sm else 6, 0.3 * ln), 64)
+    mcov = _min_cov(ln, cjk_n)
     mid = (lo + hi) / 2
-    # 界内 verbatim 恒满分必先评：超帽截断会把窗沿 verbatim 逐出
-    # 候选集（bbb seq5 实证：138 候选中 p1 verbatim 距窗心 12536 排
-    # 百位外被截，fuzzy cov0.946 错锚顶位）
     verb: list[int] = []
     j = stream.find(needle, max(0, lo), hi) if ln else -1
     while j >= 0 and len(verb) < _CAND_CAP:
@@ -195,22 +222,13 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0915 -- gram 锚定 + 兜底 + �
         s0 = min(verb, key=lambda s: abs(s - mid))
         return s0, 1.0, s0 + ln
     for s0 in sorted(cand, key=lambda s: abs(s - mid))[:_CAND_CAP]:
-        # cov 满分后无人能翻（strict >）——直接断，省尾部 SM 评估
         if best[1] >= 1.0:
             break
-        # 整针落界内的精确命中先 memcmp 出分——免 3·ln 窗口 difflib
-        # （profile：SM 占匹配侧 ~95% 耗时）。界沿外候选不可短路：
-        # s0∈[lo-40,lo) 时旧路 SM 窗从 lo 截、返位≠s0，直返会破窗约
         if lo <= s0 and s0 + ln <= hi and stream[s0 : s0 + ln] == needle:
             cov, p, e, blk = 1.0, s0, s0 + ln, ln
-        elif ln < _COV_SHORT:
-            # 短针除 verbatim 外只收「纯插入」近似：匹配块在针上全序连续
-            # （无替换/缺失）、流侧缝皆 ≤_CITE_GAP 渲染件——宏展开残件
-            # （\ourmodelthree→'tabpfn3'）/引文数字插进流不是针错（t_25e3
-            # seq22 zh 针 cov1.0 缝 'tabpfn3'/'1' 实证）；替换型近似仍弃
-            # （'projectwho'≈'projectlead' 类碎块凑分毒锚实证）。
+        elif ln < _COV_SHORT and not allow_cjk_sm:
             lo2 = max(0, lo, s0 - 8)
-            hi2 = min(hi, s0 + ln * 3 + 40)
+            hi2 = min(hi, s0 + ln * 3 + 40 + ph_pad)
             if hi2 <= lo2:
                 continue
             sm2 = SequenceMatcher(None, stream[lo2:hi2], needle, autojunk=False)
@@ -223,10 +241,10 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0915 -- gram 锚定 + 兜底 + �
             cov = sum(b.size for b in bl) / ln
             p = max(lo, lo2 + bl[0].a - bl[0].b)
             e = lo2 + bl[-1].a + bl[-1].size
-            blk = ln  # 针侧全序连续链视同一个块
+            blk = ln
         else:
             lo2 = max(0, lo, s0 - 8)
-            hi2 = min(hi, s0 + ln * 3 + 40)
+            hi2 = min(hi, s0 + ln * 3 + 40 + ph_pad)
             if hi2 <= lo2:
                 continue
             cov, p, e, blk = _sm_cov(stream, lo2, hi2, needle)
@@ -235,11 +253,23 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0915 -- gram 锚定 + 兜底 + �
     return best
 
 
-def _match_all(  # noqa: C901, PLR0912 -- gram 锚定+find 兜底+SM 打分为同一阶梯，拆散反失上下文
-    needle: str, stream: str, gidx: dict[str, list[int]]
+def _match_all(  # noqa: C901, PLR0912, PLR0913 -- gram 锚定+find 兜底+SM 打分为同一阶梯，拆散反失上下文
+    needle: str,
+    stream: str,
+    gidx: dict[str, list[int]],
+    *,
+    lo: int = 0,
+    hi: int | None = None,
+    ph_count: int = 0,
 ) -> list[tuple[int, float, int]]:
-    """全流扫描返回所有 (pos,cov,end) 达阈候选——pass-C 消歧用。"""
+    """指定窗口（缺省全流）扫描返回所有 ``(pos,cov,end)`` 达阈候选——pass-C/浮动体消歧用。"""
     ln = len(needle)
+    stream_hi = len(stream) if hi is None else min(len(stream), hi)
+    stream_lo = max(0, lo)
+    cjk_n = _cjk_count(needle)
+    eff_ln = ln + 2 * cjk_n
+    allow_cjk_sm = cjk_n > 0 and eff_ln >= _CJK_SHORT_EFF
+    ph_pad = max(0, ph_count) * 25
     g = min(_GRAM, ln)
     cand: set[int] = set()
     if g >= _GRAM:
@@ -250,40 +280,56 @@ def _match_all(  # noqa: C901, PLR0912 -- gram 锚定+find 兜底+SM 打分为�
         )
         for _cnt, i in grams[:8]:
             for p in gidx[needle[i : i + g]]:
-                if p >= i:
-                    cand.add(p - i)
+                s0 = p - i
+                if stream_lo - 40 <= s0 <= stream_hi + 40:
+                    cand.add(s0)
     if not cand:
-        start = 0
+        start = stream_lo
         while len(cand) < _CAND_CAP:
-            j = stream.find(needle, start)
+            j = stream.find(needle, start, stream_hi + ln)
             if j < 0:
                 break
             cand.add(j)
             start = j + 1
-    need_blk = min(ln, max(6, 0.3 * ln), 64)
-    mcov = _min_cov(ln)
+    need_blk = min(ln, max(4 if allow_cjk_sm else 6, 0.3 * ln), 64)
+    mcov = _min_cov(ln, cjk_n)
     out: list[tuple[int, float, int]] = []
     for s0 in sorted(cand)[:_CAND_CAP]:
-        if s0 >= 0 and stream[s0 : s0 + ln] == needle:
+        if stream_lo <= s0 and s0 + ln <= stream_hi and stream[s0 : s0 + ln] == needle:
             out.append((s0, 1.0, s0 + ln))
             continue
-        lo2 = max(0, s0 - 8)
-        hi2 = min(len(stream), s0 + ln * 3 + 40)
+        lo2 = max(stream_lo, s0 - 8)
+        hi2 = min(stream_hi, s0 + ln * 3 + 40 + ph_pad)
         if hi2 <= lo2:
             continue
         cov, p, e, blk = _sm_cov(stream, lo2, hi2, needle)
         if blk >= need_blk and cov >= mcov:
             out.append((p, cov, e))
-    # _CAND_CAP 升位截断会把高 offset verbatim 整类逐出（同
-    # _match_bounded 窗沿 verbatim 被截实证）——全收并去重补回
     have = {p for p, _c, _e in out}
-    j = stream.find(needle, 0, len(stream)) if ln else -1
+    j = stream.find(needle, stream_lo, stream_hi) if ln else -1
     while j >= 0:
         if j not in have:
             out.append((j, 1.0, j + ln))
             have.add(j)
-        j = stream.find(needle, j + 1, len(stream))
+        j = stream.find(needle, j + 1, stream_hi)
     return out
+
+
+def _page_window_offsets(
+    bounds: list[tuple[int, int, float, float, float]],
+    est_off: int,
+    stream_len: int,
+    page_win: int = _FLOAT_PAGE_WIN,
+) -> tuple[int, int]:
+    """根据估计流偏移定位所在页，返回前后 ``±page_win`` 页对应的流偏移窗口。"""
+    if not bounds:
+        return 0, stream_len
+    bi = bisect.bisect_right([b[0] for b in bounds], est_off) - 1
+    bi = max(0, min(len(bounds) - 1, bi))
+    pg = bounds[bi][1]
+    lo = next((b[0] for b in bounds if b[1] >= pg - page_win), 0)
+    hi = next((b[0] for b in bounds if b[1] > pg + page_win), stream_len)
+    return lo, max(lo, hi)
 
 
 def _skips_pending(  # noqa: PLR0913, PLR0917 -- 探针参数即上下文六件，拆包反损可读
@@ -307,7 +353,7 @@ def _skips_pending(  # noqa: PLR0913, PLR0917 -- 探针参数即上下文六件�
         return False
     for _s, nxt in needles[ni + 1 : ni + 4]:
         np_, ncv, _ = _match_bounded(nxt, stream, gidx, prev_end, p)
-        if np_ >= 0 and ncv >= _min_cov(len(nxt)):
+        if np_ >= 0 and ncv >= _min_cov(len(nxt), _cjk_count(nxt)):
             return True
     return False
 
@@ -347,21 +393,16 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
     lo_known: dict[int, int] | None = None,
     order: dict[int, int] | None = None,
     gidx: dict[str, list[int]] | None = None,
-) -> dict[int, int]:
-    """Needle 序列 → seq→流 offset（命中起点）。
+    *,
+    ph_counts: Mapping[int, int] | None = None,
+    bounds: list[tuple[int, int, float, float, float]] | None = None,
+    float_seqs: set[int] | None = None,
+) -> dict[int, tuple[int, int]]:
+    """Needle 序列 → ``seq -> (lo, hi)`` 流区间（保留匹配尾端供句级密铺精修）。
 
-    两遍：A 顺序骨架——marked seq（``prior`` 有估计位）候选限先验带
-    est±20%，未标记走光标窗口；接受条件 cov≥阈 + 局部不回退 +
-    （无先验时）跳距上限。B 漏跑段在相邻命中夹逼界∩先验带内补缺。
-    ``lo_known`` 预置已知锚（zh marks）时跳过 A 全走夹逼。
-    ``order``（seq→文档序 rank，``_doc_order`` 产出）给定时的前后
-    比较全走 rank——chunk 序是 src_file 字母序非阅读序，直接比 seq
-    会把夹逼界算反（乱序塌方实证 2/85）。缺省落 seq 序旧行为。
-
-    先验带的存在理由：局部窗口无法识别「贴脸的误锚」——seq174 在
-    cursor 后 200 字符处以 cov 0.55+ 命中相似文本，把补缺上界固定在
-    57k、78k+ 的补充材料 TOC 全灭（实证）。zh marks 是序真值，按
-    流长比例映射到本侧后 est±20% 足以排掉 40k 级错位。
+    三遍：A 顺序骨架；B 邻位夹逼补缺（短/浮动 ``caption``/``table_text`` 在
+    ``prior`` 存在时支持 ``±3`` 页窗口多候选按距 ``prior`` 最近消歧）；
+    C 全流扫描兜底段级重排。``ph_counts`` 按占位符数量自适应放宽局部匹配窗。
     """
     if order:
         big = 1 << 30
@@ -377,29 +418,34 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
         gidx = _gram_index(stream)
     band = max(6000, len(stream) // 5)
 
+    def _end_cap(p: int, ln: int, ph_n: int) -> int:
+        return min(len(stream), p + 3 * ln + ph_n * 25)
+
     hit: dict[int, tuple[int, int]] = {}  # seq → (pos, end)
     miss: list[tuple[int, str]] = []
-    # 补缺重试的估计位置使用序位比例而非裸 key 比例，避免早期文件 seq 的窗口被锁定在文首
     sorted_keys = sorted(order.values()) if order else []
     if lo_known:
-        # 有已知锚才够格全走夹逼；空锚（marks=0 的任务）走 pass-A
-        # 光标骨架——空表 is-not-None 判定曾把全量针丢进无界夹逼（9/85）
         miss = list(needles)
     else:
         prev_end = 0
         for ni, (seq, nd) in enumerate(needles):
             ln = len(nd)
+            cjk_n = _cjk_count(nd)
+            ph_n = ph_counts.get(seq, 0) if ph_counts else 0
+            mcov = _min_cov(ln, cjk_n)
             est = prior.get(seq) if prior else None
             if est is not None:
-                # marked：先验带即位置约束，不加顺序检查——浮动体合法出序
-                # （seq1 图题在 p2 而 seq2-4 正文在 p1，回退检查会杀真锚）
                 lo_b, hi_b = est - band, est + band
-                p, cov, _e = _match_bounded(
-                    nd, stream, gidx, max(0, lo_b), min(len(stream), hi_b)
+                p, cov, e = _match_bounded(
+                    nd,
+                    stream,
+                    gidx,
+                    max(0, lo_b),
+                    min(len(stream), hi_b),
+                    ph_count=ph_n,
                 )
-                if p >= 0 and cov >= _min_cov(ln):
-                    hit[seq] = (p, min(_e, p + 3 * ln))
-                    # 命中位才推光标；跳过 pending 针的远跳不跟（浮动体）
+                if p >= 0 and cov >= mcov:
+                    hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
                     if p >= prev_end and not _skips_pending(
                         stream, needles, ni, gidx, prev_end, p
                     ):
@@ -407,24 +453,21 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                 else:
                     miss.append((seq, nd))
             else:
-                p, cov, _e = _match_bounded(
+                p, cov, e = _match_bounded(
                     nd,
                     stream,
                     gidx,
                     max(0, prev_end - 300),
-                    min(len(stream), prev_end + ln * 3 + 4000),
+                    min(len(stream), prev_end + ln * 3 + 4000 + ph_n * 25),
+                    ph_count=ph_n,
                 )
                 if (
                     p >= 0
-                    and cov >= _min_cov(ln)
+                    and cov >= mcov
                     and p >= prev_end - 300
-                    and p - prev_end <= max(_JUMP_CAP, ln * 4)
+                    and p - prev_end <= max(_JUMP_CAP, ln * 4 + ph_n * 25)
                 ):
-                    hit[seq] = (p, min(_e, p + 3 * ln))
-                    # 前进量用 needle 长而非 match 尾块——SM 尾块常被噪
-                    # 声块甩远（seq3 e=3003 盖过 seq4 起点 2189 实证）；
-                    # 且只在命中位 >= prev_end 时推进——出序命中不拖光标；
-                    # 前跳越过 pending 针（浮动/重排）不跟，防饿死中间针
+                    hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
                     if p >= prev_end and not _skips_pending(
                         stream, needles, ni, gidx, prev_end, p
                     ):
@@ -433,9 +476,13 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                     miss.append((seq, nd))
 
     for seq, nd in sorted(miss, key=lambda sn: key(sn[0])):
-        if prior is not None and seq in prior:
-            # marked 补缺只吃先验带——邻位界对浮动体是错约束
-            lo, hi = prior[seq] - band, prior[seq] + band
+        ln = len(nd)
+        cjk_n = _cjk_count(nd)
+        ph_n = ph_counts.get(seq, 0) if ph_counts else 0
+        mcov = _min_cov(ln, cjk_n)
+        est_prior = prior.get(seq) if prior is not None else None
+        if est_prior is not None:
+            lo, hi = est_prior - band, est_prior + band
         else:
             k = key(seq)
             prevs = [hit[s] for s in hit if key(s) < k]
@@ -453,33 +500,49 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                 ),
             )
         if hi <= lo:
-            # 邻位夹逼窗倒置——浮动体让锚位在流中不单调（seq161：前邻锚
-            # 53742 > 后邻锚 53073，真位 54269 在窗外）。退化为以两界
-            # 中点为心的局部窗，长度吃 needle 余量。
             mid = (lo + hi) // 2
-            pad = max(4000, len(nd) * 3)
+            pad = max(4000, ln * 3 + ph_n * 25)
             lo, hi = mid - pad, mid + pad
-        p, cov, e = _match_bounded(nd, stream, gidx, lo, max(hi, lo + 200))
-        if not (p >= 0 and cov >= _min_cov(len(nd))) and order:
-            # 夹逼窗口全部落空时（如假锚或整段浮动体重排），退回序位比例估计带 est±band 再试一次
+        lo = max(0, lo)
+        hi = min(len(stream), hi)
+        p, cov, e = _match_bounded(
+            nd, stream, gidx, lo, min(len(stream), max(hi, lo + 200)), ph_count=ph_n
+        )
+        # 浮动短 caption/table_text：跳过 <4 字超短针，4..5 字仅在候选 ≤2 时接受，防误锚正文挖假洞
+        if (
+            not (p >= 0 and cov >= mcov)
+            and est_prior is not None
+            and (float_seqs is None or seq in float_seqs)
+            and bounds is not None
+            and ln >= _FLOAT_MIN_LEN
+        ):
+            plo, phi = _page_window_offsets(bounds, est_prior, len(stream))
+            fcands = _match_all(nd, stream, gidx, lo=plo, hi=phi, ph_count=ph_n)
+            if fcands and (
+                ln >= _FLOAT_UNAMBIG_LEN or len(fcands) <= _FLOAT_SHORT_MAX_CANDS
+            ):
+                fcands.sort(key=lambda cpe: (-cpe[1], abs(cpe[0] - est_prior)))
+                p, cov, e = fcands[0]
+        if not (p >= 0 and cov >= mcov) and order:
             est = int(
                 bisect.bisect_left(sorted_keys, key(seq))
                 / max(1, len(sorted_keys))
                 * len(stream)
             )
             lo2, hi2 = max(0, est - band), min(len(stream), est + band)
-            p, cov, e = _match_bounded(nd, stream, gidx, lo2, max(hi2, lo2 + 200))
-        if p >= 0 and cov >= _min_cov(len(nd)):
-            # e=SM 尾块端点会被噪声甩远（交错区命中实证 e 超 p+3ln），
-            # 它要当后续缺口的夹逼下界——截到 p+3ln 防界膨胀塌窗
-            hit[seq] = (p, min(e, p + 3 * len(nd)))
+            p, cov, e = _match_bounded(
+                nd, stream, gidx, lo2, max(hi2, lo2 + 200), ph_count=ph_n
+            )
+        if p >= 0 and cov >= mcov:
+            hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
 
-    # pass-C 全局回退：当段级重排导致全部局部窗口失效时，对仍未命中的条目做
-    # 全流扫描。短串仅收精确命中，长串按高阈值 0.9 收候选，多候选取离邻锚中点最近者。
+    # pass-C 全局回退：段级重排导致全部局部窗口失效时全流扫描
     still = [(seq, nd) for seq, nd in miss if seq not in hit]
     for seq, nd in sorted(still, key=lambda sn: key(sn[0])):
         ln = len(nd)
-        if ln < _COV_SHORT:
+        cjk_n = _cjk_count(nd)
+        ph_n = ph_counts.get(seq, 0) if ph_counts else 0
+        if ln < _COV_SHORT and not (cjk_n > 0 and ln + 2 * cjk_n >= _CJK_SHORT_EFF):
             occ: list[int] = []
             j = stream.find(nd)
             while j >= 0 and len(occ) < _CAND_CAP:
@@ -489,35 +552,39 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
         else:
             cands = [
                 (p, cov, e)
-                for p, cov, e in _match_all(nd, stream, gidx)
+                for p, cov, e in _match_all(nd, stream, gidx, ph_count=ph_n)
                 if cov >= _PASSC_COV
             ]
         if not cands:
             continue
         if len(cands) > 1:
-            k = key(seq)
-            lo = max((e for s, (_p, e) in hit.items() if key(s) < k), default=0)
-            hi = min(
-                (p for s, (p, _e) in hit.items() if key(s) > k),
-                default=len(stream),
-            )
-            if lo_known:
-                lo = max(
-                    lo,
-                    max(
-                        (o for s, o in lo_known.items() if key(s) < k),
-                        default=0,
-                    ),
-                )
+            est_prior = prior.get(seq) if prior is not None else None
+            if est_prior is not None:
+                cands.sort(key=lambda cpe: abs(cpe[0] - est_prior))
+            else:
+                k = key(seq)
+                lo = max((e for s, (_p, e) in hit.items() if key(s) < k), default=0)
                 hi = min(
-                    hi,
-                    min(
-                        (o for s, o in lo_known.items() if key(s) > k),
-                        default=len(stream),
-                    ),
+                    (p for s, (p, _e) in hit.items() if key(s) > k),
+                    default=len(stream),
                 )
-            mid = (lo + hi) / 2
-            cands.sort(key=lambda cpe: abs(cpe[0] - mid))
+                if lo_known:
+                    lo = max(
+                        lo,
+                        max(
+                            (o for s, o in lo_known.items() if key(s) < k),
+                            default=0,
+                        ),
+                    )
+                    hi = min(
+                        hi,
+                        min(
+                            (o for s, o in lo_known.items() if key(s) > k),
+                            default=len(stream),
+                        ),
+                    )
+                mid = (lo + hi) / 2
+                cands.sort(key=lambda cpe: abs(cpe[0] - mid))
         p, _cov, e = cands[0]
-        hit[seq] = (p, min(e, p + 3 * ln))
-    return {seq: p for seq, (p, _) in hit.items()}
+        hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
+    return hit

@@ -1,32 +1,12 @@
 // @vitest-environment jsdom
-// Track 1: 学术中英分句、PDF textLayer 空格/连字符重建与单调 DP 锚点对位回归测试。
+// 学术中英分句与单调 DP 锚点对位回归测试（PDF textLayer 抓取栈已由纯几何 sentmap 取代）。
 
 import { describe, expect, it } from "vitest";
 import { splitEn, splitZh, type SentSpan } from "../reader/align/sentSeg";
-import {
-    alignBeads,
-    buildPdfSentEntry,
-    extractSentAnchors,
-    selectPdfSentAt,
-    selectPdfSentUnder,
-} from "../reader/align/sentAlignCore";
-import { leafEls } from "../reader/pdf/pdfAnchors";
+import { alignBeads, extractSentAnchors } from "../reader/align/sentAlignCore";
 
 const texts = (t: string, spans: readonly SentSpan[]) =>
     spans.map(([s, e]) => t.slice(s, e));
-
-const rectOf = (top: number, left: number, width: number, height = 12) =>
-    ({
-        top,
-        left,
-        width,
-        height,
-        right: left + width,
-        bottom: top + height,
-        x: left,
-        y: top,
-        toJSON: () => ({}),
-    }) as DOMRect;
 
 describe("splitZh 学术分句增强", () => {
     it("不再无条件吞掉短英文词与句末数字后的 ASCII 句点", () => {
@@ -256,129 +236,6 @@ describe("splitEn 学术分句增强", () => {
         const elapsed = performance.now() - t0;
         expect(spans).toHaveLength(2);
         expect(elapsed).toBeLessThan(20);
-    });
-});
-
-describe("PDF textLayer 重建（leafEls & buildPdfSentEntry）", () => {
-    it("leafEls 与 buildPdfSentEntry 跳过 <br> 与空节点，且保持 offs 精确映射", () => {
-        const wrap = document.createElement("span");
-        wrap.innerHTML = `<span>Hello</span><br><span></span><span>world.</span>`;
-        const leaves = leafEls(wrap);
-        expect(leaves).toHaveLength(3); // <br> 已剔除
-        expect(leaves.some((l) => l.tagName === "BR")).toBe(false);
-
-        const rawWithBr = [...wrap.children] as HTMLElement[];
-        const entry = buildPdfSentEntry("en", rawWithBr)!;
-        expect(entry).not.toBeNull();
-        expect(entry.len).toBe(rawWithBr.length);
-        expect(entry.leaves).toHaveLength(2);
-        expect(entry.concat).toBe("Hello world.");
-        for (let i = 0; i < entry.leaves.length; i++) {
-            const txt = entry.leaves[i]!.textContent ?? "";
-            expect(entry.concat.slice(entry.offs[i]!, entry.offs[i]! + txt.length)).toBe(
-                txt,
-            );
-        }
-    });
-
-    it("真实几何模式：英文连字符跨行贴合、普通跨行与词间距补空格、字距微拆不插空", () => {
-        const mk = (txt: string, top: number, left: number, width: number) => {
-            const s = document.createElement("span");
-            s.textContent = txt;
-            s.getBoundingClientRect = () => rectOf(top, left, width, 12);
-            return s;
-        };
-        const leaves = [
-            mk("fi", 10, 0, 10),
-            mk("ne", 10, 10.5, 12), // 间距 0.5 <= 0.18*12 → 紧贴为 "fine"
-            mk("repre-", 10, 30, 36), // 间距 7.5 > 2.16 → 补空格
-            mk("sentation.", 26, 0, 56), // 跨行 + 连字符 → 贴合 "repre-sentation."
-            mk("Next", 42, 0, 26), // 跨行非连字符 → 补空格，切第二句
-            mk("line.", 42, 32, 24), // 间距 6 > 2.16 → 补空格
-        ];
-        const entry = buildPdfSentEntry("en", leaves)!;
-        expect(entry.concat).toBe("fine repre-sentation. Next line.");
-        expect(texts(entry.concat, entry.sents)).toEqual([
-            "fine repre-sentation. ",
-            "Next line.",
-        ]);
-        expect(selectPdfSentUnder(entry, 4)).toEqual([leaves[4], leaves[5]]);
-        expect(selectPdfSentAt(entry, 0.9)).toEqual([leaves[4], leaves[5]]);
-    });
-
-    it("中文模式：绝不在 CJK 之间插空格，但在 ASCII 词/句末标点边界补空格", () => {
-        const mk = (txt: string, top: number, left: number, width: number) => {
-            const s = document.createElement("span");
-            s.textContent = txt;
-            s.getBoundingClientRect = () => rectOf(top, left, width, 12);
-            return s;
-        };
-        const leaves = [
-            mk("深度", 10, 0, 24),
-            mk("学习", 26, 0, 24), // 跨行 CJK → 不插空格
-            mk("使用", 26, 28, 24),
-            mk("AI.", 26, 56, 20),
-            mk("下一句。", 42, 0, 48), // ASCII 句点跨行接中文 → 补空格以正确切句
-        ];
-        const entry = buildPdfSentEntry("zh", leaves)!;
-        expect(entry.concat).toBe("深度学习使用AI. 下一句。");
-        expect(texts(entry.concat, entry.sents)).toEqual([
-            "深度学习使用AI. ",
-            "下一句。",
-        ]);
-    });
-
-    it("jsdom 零矩形回退：英文连字符贴合/词间补空，中文仅 ASCII 边界补空", () => {
-        const mk = (txt: string) => {
-            const s = document.createElement("span");
-            s.textContent = txt;
-            return s;
-        };
-        const enEntry = buildPdfSentEntry("en", [
-            mk("We"),
-            mk("learn"),
-            mk("repre-"),
-            mk("sentation."),
-            mk("Done."),
-        ])!;
-        expect(enEntry.concat).toBe("We learn repre-sentation. Done.");
-        expect(enEntry.sents).toHaveLength(2);
-
-        const zhEntry = buildPdfSentEntry("zh", [
-            mk("深度"),
-            mk("学习"),
-            mk("Deep"),
-            mk("Learning"),
-            mk("模型。"),
-        ])!;
-        expect(zhEntry.concat).toBe("深度学习Deep Learning模型。");
-
-        // 数字/闭括号句点后接中文补空格以正确分句，同时保护跨叶小数 3.14 不拆
-        const zhNumDot = buildPdfSentEntry("zh", [
-            mk("准确率达到 79.2."),
-            mk("下一句。"),
-        ])!;
-        expect(zhNumDot.concat).toBe("准确率达到 79.2. 下一句。");
-        expect(texts(zhNumDot.concat, zhNumDot.sents)).toEqual([
-            "准确率达到 79.2. ",
-            "下一句。",
-        ]);
-
-        const zhParenDot = buildPdfSentEntry("zh", [
-            mk("详见 (2024a)."),
-            mk("下一句。"),
-        ])!;
-        expect(zhParenDot.concat).toBe("详见 (2024a). 下一句。");
-        expect(texts(zhParenDot.concat, zhParenDot.sents)).toEqual([
-            "详见 (2024a). ",
-            "下一句。",
-        ]);
-
-        const zhDecimal = buildPdfSentEntry("zh", [
-            mk("误差为 3."),
-            mk("14。"),
-        ])!;
-        expect(zhDecimal.concat).toBe("误差为 3.14。");
     });
 });
 

@@ -573,7 +573,8 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
     # 2) BDC/EMC 100% 配对 + 锚点提取（vmode 50003 与内嵌 mmode 50012 安全跳过，其余全中）
     _total_bdc, total_tlxc = _assert_balanced_bdc_emc(res.pdf)
     assert total_tlxc >= 8  # noqa: PLR2004
-    _chars, _lines, marks = _char_stream(res.pdf, collect_marks=True)
+    cs = _char_stream(res.pdf, collect_marks=True)
+    marks = cs.marks
     vmode_skipped_seq = 3
     mmode_skipped_seq = 12
     for expected_seq in (1, 2, 4, 5, 6, 7, 8, 9, 11):
@@ -763,7 +764,8 @@ def test_real_xelatex_anchor_preamble_and_bookmarks(tmp_path: Path) -> None:
 
     _total_bdc, total_tlxc = _assert_balanced_bdc_emc(res.pdf)
     assert total_tlxc >= 2  # noqa: PLR2004
-    _chars, _lines, marks = _char_stream(res.pdf, collect_marks=True)
+    cs = _char_stream(res.pdf, collect_marks=True)
+    marks = cs.marks
     assert 2 in marks  # noqa: PLR2004
     assert 4 in marks  # noqa: PLR2004
     # R1-M2: 内层 mmode 锚点安全压 0 跳过，不提前闭合外层 50002 的 BDC

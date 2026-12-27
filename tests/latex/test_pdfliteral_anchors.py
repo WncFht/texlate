@@ -1,4 +1,4 @@
-"""Phase 2 锚点（``pdfliteral`` / ``xdvipdfmx``）+ ``reconstruct_with_spans`` + ``seqpos_for_build`` 测试。"""
+"""Phase 2 锚点（``pdfliteral`` / ``xdvipdfmx``）+ ``reconstruct_with_spans`` + ``align_for_build`` 测试。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from texlate.compile.align import SEQPOS_CACHE_VERSION, seqpos_for_build
+from texlate.compile.align import SEQPOS_CACHE_VERSION, align_for_build
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import (
     SEQ_MARK_BASE,
@@ -152,7 +152,7 @@ def _make_simple_pdf(path: Path, text: str, *, seq: int | None = None) -> Path:
     return path
 
 
-def test_seqpos_for_build_sha256_hit_and_invalidation(
+def test_align_for_build_sha256_hit_and_invalidation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     en_pdf = _make_simple_pdf(tmp_path / "en.pdf", "Hello world paragraph", seq=0)
@@ -175,22 +175,26 @@ def test_seqpos_for_build_sha256_hit_and_invalidation(
     calls = 0
     from texlate.compile.align import assemble as asm  # noqa: PLC0415
 
-    orig = asm.compute_seqpos
+    orig = asm._compute_alignment  # noqa: SLF001
 
-    def _spy(*args: object, **kwargs: object) -> dict[str, object]:
+    def _spy(*args: object, **kwargs: object) -> tuple[dict[str, object], object]:
         nonlocal calls
         calls += 1
         return orig(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(asm, "compute_seqpos", _spy)
+    monkeypatch.setattr(asm, "_compute_alignment", _spy)
 
     # First call computes & writes sha256-fingerprinted cache
-    sp1 = seqpos_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    sp1 = align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
     assert sp1 is not None
-    assert "0" in sp1
+    assert "0" in sp1.seqpos
+    assert sp1.sentmap_path is not None
+    assert sp1.sentmap_path.is_file()
+    assert sp1.sentmap_sha256
     assert calls == 1
     cached_doc = json.loads(cache_path.read_text(encoding="utf-8"))
     assert cached_doc["v"] == SEQPOS_CACHE_VERSION
+    assert cached_doc["sentmap_sha256"] == sp1.sentmap_sha256
     assert set(cached_doc["fingerprint"]) == {
         "v",
         "en_sha256",
@@ -199,13 +203,23 @@ def test_seqpos_for_build_sha256_hit_and_invalidation(
     }
 
     # Second call hits cache without recomputing
-    sp2 = seqpos_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
-    assert sp2 == sp1
+    sp2 = align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    assert sp2 is not None
+    assert sp2.seqpos == sp1.seqpos
+    assert sp2.sentmap_sha256 == sp1.sentmap_sha256
     assert calls == 1
+
+    # Deleting sentmap.json triggers recompute even when seqpos.json matches
+    sp1.sentmap_path.unlink()
+    sp2b = align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    assert sp2b is not None
+    assert sp2b.sentmap_path is not None
+    assert sp2b.sentmap_path.is_file()
+    assert calls == 2  # noqa: PLR2004
 
     # Modifying zh_pdf invalidates cache by sha256 (even if mtime wasn't bumped)
     _make_simple_pdf(zh_pdf, "Hello world updated text", seq=0)
-    sp3 = seqpos_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
+    sp3 = align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
     assert sp3 is not None
-    expected_recompute_calls = 2
+    expected_recompute_calls = 3
     assert calls == expected_recompute_calls

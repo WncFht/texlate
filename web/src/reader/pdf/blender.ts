@@ -717,7 +717,7 @@ export class Blender {
         if (color.chroma > 10) {
             if (this.dark) {
                 return this.adjustColorForVisibility(
-                    this.foreground.hex,
+                    this.background.hex,
                     color.hex,
                 );
             }

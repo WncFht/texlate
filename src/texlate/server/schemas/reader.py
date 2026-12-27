@@ -115,6 +115,7 @@ class ReaderInfoResponse(BaseModel):
     reading: ReadingState = Field(default_factory=ReadingState)
     view: ReaderViewKind
     dual_url: str | None = omit_none()
+    sentmap_url: str | None = omit_none()
 
 
 class DualDocMeta(BaseModel):

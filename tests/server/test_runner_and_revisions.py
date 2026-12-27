@@ -222,7 +222,7 @@ class TestReaderPublishedRevResolution:
 
         monkeypatch.setattr(assemble, "_sha256_file", _spy_sha)
         # 全部 known_shas 非空 → 零次磁盘哈希
-        hit = assemble.seqpos_for_build(
+        hit = assemble.align_for_build(
             en_pdf,
             zh_pdf,
             dual_path,
@@ -230,16 +230,20 @@ class TestReaderPublishedRevResolution:
             dual=dual,
             known_shas=("en-sqlite-sha", "zh-sqlite-sha", "dual-sqlite-sha"),
         )
-        assert hit == {"0": {}}
+        assert hit is not None
+        assert hit.seqpos == {"0": {}}
         assert hash_calls == []
 
         # 部分为空串/None → 仅对该文件回退 _sha256_file
         monkeypatch.setattr(
             assemble,
-            "compute_seqpos",
-            lambda *_args, **_kwargs: {"0": {"o": {"page": 1, "fraction": 0.1}}},
+            "_compute_alignment",
+            lambda *_args, **_kwargs: (
+                {"0": {"o": {"page": 1, "fraction": 0.1}}},
+                None,
+            ),
         )
-        res = assemble.seqpos_for_build(
+        res = assemble.align_for_build(
             en_pdf,
             zh_pdf,
             dual_path,
@@ -247,7 +251,8 @@ class TestReaderPublishedRevResolution:
             dual=dual,
             known_shas=("", None, "dual-sqlite-sha"),
         )
-        assert res == {"0": {"o": {"page": 1, "fraction": 0.1}}}
+        assert res is not None
+        assert res.seqpos == {"0": {"o": {"page": 1, "fraction": 0.1}}}
         assert hash_calls == ["en.pdf", "zh.pdf"]
         # 缓存落盘应为紧凑 JSON
         assert "\n  " not in cache_path.read_text(encoding="utf-8")

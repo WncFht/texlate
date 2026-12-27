@@ -156,9 +156,10 @@ def test_unmarked_page_skips_extract_text_and_marked_page_extracts(
 
     # 2) Full _char_stream (fitz pre-check path + text geom backfill)
     called_pages.clear()
-    text_stream, _bounds, marks_full = stream_mod._char_stream(  # noqa: SLF001
+    cs_full = stream_mod._char_stream(  # noqa: SLF001
         pdf, collect_marks=True
     )
+    text_stream, marks_full = cs_full.text, cs_full.marks
     assert called_pages == ["p2"]
     assert "plainunmarkedpage" in text_stream
     assert "directmarkedanchor" in text_stream
@@ -239,9 +240,10 @@ def test_nested_form_xobject_tlxc_is_not_skipped(
     assert marks_direct[_NESTED_SEQ][0]["chars"] > 0
 
     called_pages.clear()
-    _text, _bounds, marks_full = stream_mod._char_stream(  # noqa: SLF001
+    cs_full = stream_mod._char_stream(  # noqa: SLF001
         pdf, collect_marks=True
     )
+    marks_full = cs_full.marks
     assert called_pages == [1]
     assert _NESTED_SEQ in marks_full
     assert marks_full[_NESTED_SEQ][0]["page"] == 1
@@ -287,9 +289,10 @@ def test_pdf_without_any_tlxc_skips_pdf_reader_entirely(
 
     monkeypatch.setattr(pypdf, "PdfReader", fail_reader)
 
-    text_stream, bounds, marks = stream_mod._char_stream(  # noqa: SLF001
+    cs = stream_mod._char_stream(  # noqa: SLF001
         pdf, collect_marks=True
     )
+    text_stream, bounds, marks = cs.text, cs.bounds, cs.marks
     assert "hellocleanworld" in text_stream
     assert bounds
     assert marks == {}

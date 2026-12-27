@@ -4,7 +4,7 @@
 //   2. Blender: 细线 stroke/strokeRect 不清 pixelCache，粗线/HiDPI 放大 >= 2px 正常清空
 //   3. Blender: fillText 无底色块时零 save/restore；rectBBox/expandPathRect 单次读取 getTransform()
 //   4. pdfTheme: pg.render 返回 undefined 时安全可选链；返回 { promise } 时结算后按令牌释放 scratch
-//   5. pdfSession: pageMarkedMap 剪枝已脱离 DOM 的旧页；getDownloadInfo 延后至 ensureDownloadInfo 按需获取
+//   5. pdfSession: getDownloadInfo 延后至 ensureDownloadInfo 按需获取并缓存
 //   6. pdfCards: 使用 PDF.js annotationlayerrendered 事件而非全局 MutationObserver
 //   7. pdfDestIndex: pageObjCache LRU 上限 12 页；needSeq: false 跳过 getTextContent，后续 needSeq: true 不重复拉 annots
 
@@ -467,8 +467,8 @@ describe("Track 2A: Blender 性能与 scratch 生命周期", () => {
     });
 });
 
-describe("Track 2A: pdfSession pageMarkedMap 剪枝与懒加载 downloadInfo", () => {
-    it("剪枝已脱离 DOM 的旧页（重挂不复活），且 getDownloadInfo 仅在 ensureDownloadInfo 时触发", async () => {
+describe("Track 2A: pdfSession 懒加载 downloadInfo", () => {
+    it("getDownloadInfo 仅在 ensureDownloadInfo 时触发并缓存", async () => {
         const getDownloadInfo = vi.fn().mockResolvedValue({ length: 4242 });
         mockEventBusState.fakeDoc = {
             numPages: 3,
@@ -510,49 +510,6 @@ describe("Track 2A: pdfSession pageMarkedMap 剪枝与懒加载 downloadInfo", (
         expect(size2).toBe(4242);
         expect(session.meta().filesize).toBe(4242);
         expect(getDownloadInfo).toHaveBeenCalledTimes(1);
-
-        // 构造第 1、2 页 markedContent
-        const mkPageDiv = (pageNum: number, seq: number) => {
-            const div = document.createElement("div");
-            const sp = document.createElement("span");
-            sp.className = "markedContent";
-            sp.id = `p${pageNum}_mc${MCID_BASE + seq}`;
-            div.appendChild(sp);
-            container.appendChild(div);
-            return { div, sp };
-        };
-        const p1 = mkPageDiv(1, 5);
-        const p2 = mkPageDiv(2, 6);
-
-        session.eventBus.dispatch("textlayerrendered", {
-            pageNumber: 1,
-            source: { div: p1.div },
-        });
-        session.eventBus.dispatch("textlayerrendered", {
-            pageNumber: 2,
-            source: { div: p2.div },
-        });
-        expect(session.seqEls(5)).toEqual([p1.sp]);
-        expect(session.seqEls(6)).toEqual([p2.sp]);
-
-        // 模拟 PDF.js 卸载第 1 页并触发 pagechanging → pageMarkedMap 必须真正删除第 1 页条目
-        p1.div.remove();
-        session.eventBus.dispatch("pagechanging", { pageNumber: 2 });
-        // 重新挂回 DOM 后若仍返回空，说明条目已被剪枝而非仅读取时过滤
-        container.appendChild(p1.div);
-        expect(session.seqEls(5)).toEqual([]);
-        expect(session.seqEls(6)).toEqual([p2.sp]);
-
-        // 模拟卸载第 2 页并触发第 3 页 textlayerrendered → 同样剪枝
-        p2.div.remove();
-        const p3 = mkPageDiv(3, 7);
-        session.eventBus.dispatch("textlayerrendered", {
-            pageNumber: 3,
-            source: { div: p3.div },
-        });
-        container.appendChild(p2.div);
-        expect(session.seqEls(6)).toEqual([]);
-        expect(session.seqEls(7)).toEqual([p3.sp]);
 
         session.dispose();
     });
@@ -855,28 +812,10 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
             vi.advanceTimersByTime(80);
             expect(scaleWrites).toEqual(["page-width", "page-width", "page-fit"]);
 
-            // 6. posDest 支持可选 viewportFrac 并钳制在 [0.12, 0.78]（缺省 0.18）
+            // 6. wasHidden 切可见时立即失效几何缓存，后续读取不拿旧 offsetTop
             const handle = readyHandle as unknown as {
-                posDest(pos: { page: number; fraction: number }, vf?: number): Promise<unknown[] | null>;
-                waitForPageTextLayer(page: number, timeoutMs?: number): Promise<boolean>;
                 pages(): { page: number; top: number; height: number }[];
             };
-            const container = readyHandle!.session!.viewer.container;
-            Object.defineProperty(container, "clientHeight", {
-                configurable: true,
-                get: () => 500,
-            });
-            // page height = 800, fraction = 0.5 → baseY = 400, visH = 500
-            const dDefault = await handle.posDest({ page: 1, fraction: 0.5 });
-            expect(dDefault?.[3]).toBeCloseTo(400 + 0.18 * 500, 5);
-            const dMid = await handle.posDest({ page: 1, fraction: 0.5 }, 0.5);
-            expect(dMid?.[3]).toBeCloseTo(400 + 0.5 * 500, 5);
-            const dLow = await handle.posDest({ page: 1, fraction: 0.5 }, 0.01);
-            expect(dLow?.[3]).toBeCloseTo(400 + 0.12 * 500, 5);
-            const dHigh = await handle.posDest({ page: 1, fraction: 0.5 }, 0.99);
-            expect(dHigh?.[3]).toBeCloseTo(400 + 0.78 * 500, 5);
-
-            // 7. wasHidden 切可见时立即失效几何缓存，后续读取不拿旧 offsetTop
             const p1Div = document.createElement("div");
             let p1Top = 10;
             Object.defineProperty(p1Div, "offsetTop", {
@@ -912,7 +851,7 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
     });
 });
 
-describe("Track 1: pdfSession 隐藏态缩放守卫与 waitForPageTextLayer", () => {
+describe("Track 1: pdfSession 隐藏态缩放守卫", () => {
     it("容器 clientWidth <= 0 时跳过相对适配缩放，但不拦截数值缩放", async () => {
         mockEventBusState.fakeDoc = {
             numPages: 2,
@@ -981,78 +920,5 @@ describe("Track 1: pdfSession 隐藏态缩放守卫与 waitForPageTextLayer", ()
         expect(writes).toEqual(["1.25", "page-width"]);
 
         session.dispose();
-    });
-
-    it("waitForPageTextLayer：已就绪秒返、订阅 textlayerrendered 在索引后结算、超时与 dispose 均返回 false", async () => {
-        mockEventBusState.fakeDoc = {
-            numPages: 3,
-            annotationStorage: null,
-            getOutline: () => Promise.resolve(null),
-            getAttachments: () => Promise.resolve(null),
-            getMetadata: () => Promise.resolve({ info: {} }),
-            getDownloadInfo: () => Promise.resolve({ length: 100 }),
-            getPage: () =>
-                Promise.resolve({
-                    getViewport: () => ({ width: 595, height: 842 }),
-                    render: () => undefined,
-                }),
-            saveDocument: () => Promise.resolve(new Uint8Array()),
-        };
-
-        const container = document.createElement("div");
-        const viewerEl = document.createElement("div");
-        document.body.appendChild(container);
-        container.appendChild(viewerEl);
-
-        const session = createPdfSession({
-            url: "/api/wait.pdf",
-            container,
-            viewerEl,
-        });
-        await vi.waitFor(() => expect(session.loaded()).toBe(true));
-
-        // 1. 即使 textlayerrendered 前 DOM 已出现中间态 .textLayer span，waitForPageTextLayer 也不得提前结算
-        const p2Div = document.createElement("div");
-        const tl = document.createElement("div");
-        tl.className = "textLayer";
-        const sp = document.createElement("span");
-        sp.className = "markedContent";
-        sp.id = `p2_mc${MCID_BASE + 12}`;
-        tl.appendChild(sp);
-        p2Div.appendChild(tl);
-        container.appendChild(p2Div);
-        (
-            session.viewer as unknown as {
-                _pages: Array<{ div: HTMLElement } | undefined>;
-            }
-        )._pages = [undefined, { div: p2Div }];
-
-        let resolvedBeforeEvent = false;
-        const waitP2 = session.waitForPageTextLayer(2, 500).then((ok) => {
-            resolvedBeforeEvent = true;
-            return ok;
-        });
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(resolvedBeforeEvent).toBe(false);
-        expect(session.seqEls(12)).toEqual([]);
-
-        session.eventBus.dispatch("textlayerrendered", {
-            pageNumber: 2,
-            source: { div: p2Div },
-        });
-        expect(await waitP2).toBe(true);
-        expect(session.seqEls(12)).toEqual([sp]);
-
-        // 2. 已就绪页立即返回 true
-        expect(await session.waitForPageTextLayer(2, 10)).toBe(true);
-
-        // 3. 超时返回 false
-        expect(await session.waitForPageTextLayer(3, 15)).toBe(false);
-
-        // 4. dispose 立即以 false 结算所有挂起等待
-        const waitP3 = session.waitForPageTextLayer(3, 5000);
-        session.dispose();
-        expect(await waitP3).toBe(false);
     });
 });

@@ -29,11 +29,11 @@ if TYPE_CHECKING:
 
 # 任务目录里的本地状态件：不是可服务产物（不进 files 表），但 sweep
 # 必须留——reading.json 是用户阅读位置（删了每拍静默丢进度），
-# seqpos.json 是 seq 对位缓存（删了 reader 首开重付 ~11s+ pypdf
-# 重解析，撞上前端 15s 超时即 "signal timed out"），
+# seqpos.json / sentmap.json 是对位与句级几何缓存（删了 reader 首开重付
+# ~11s+ 重解析，撞上前端 15s 超时即 "signal timed out"），
 # export-state/prefix.json 供单块重译复用冻结前缀（KV 缓存命中）。
 _TASK_LOCAL_KEEP = frozenset(
-    {"reading.json", "seqpos.json", "export-state/prefix.json"}
+    {"reading.json", "seqpos.json", "sentmap.json", "export-state/prefix.json"}
 )
 
 
@@ -77,6 +77,7 @@ async def slim_terminal_tasks(
                 if "/" in dual_rel:
                     build_rel = dual_rel.rsplit("/", 1)[0]
                     keep.add(f"{build_rel}/seqpos.json")
+                    keep.add(f"{build_rel}/sentmap.json")
                     keep_dirs_list.append(f"{build_rel}/fix-overlay")
         n = await asyncio.to_thread(
             slim_task_dir, tasks_dir / tid, keep, tuple(keep_dirs_list), dry=dry
