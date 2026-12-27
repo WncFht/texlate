@@ -282,6 +282,7 @@ export interface HitDeps {
     zhUntranslated?(key: string): boolean;
     citeIndex?: CiteLookup;
     dests?: ReadonlySet<string>;
+    normalizePdfText?(text: string): string;
     caps?: Partial<Caps>;
 }
 
@@ -377,6 +378,17 @@ const endpointInChunk = (n: Node): boolean => {
     );
 };
 
+/** 单页只访问当前文本层。跨页按文档顺序访问选区覆盖的已挂载层。 */
+function selectedPdfLayers(pane: Element, range: Range): Element[] {
+    const node = range.commonAncestorContainer;
+    const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+    const layer = el?.closest(".textLayer");
+    if (layer) return [layer];
+    return [...pane.querySelectorAll(".textLayer")].filter((layer) =>
+        range.intersectsNode(layer),
+    );
+}
+
 export function snapshotHit(
     target: Element | null,
     sel?: Pick<Selection, "rangeCount" | "getRangeAt"> | null,
@@ -407,14 +419,32 @@ export function snapshotHit(
                 pane ??
                 null,
         ].filter(Boolean) as Element[]);
-    let range: Range | null = null;
+    const pdfPane = view === "pdf" ? pane : null;
+    let range = liveSel?.rangeCount ? liveSel.getRangeAt(0) : null;
+    if (
+        pdfPane &&
+        range &&
+        (range.collapsed || !pdfPane.contains(range.commonAncestorContainer))
+    ) {
+        range = null;
+    }
     const chunks: string[] = [];
     let selText = "";
-    if (liveSel && liveSel.rangeCount > 0) {
-        range = liveSel.getRangeAt(0);
-        selText = selectionCopyText(range);
+    if (range) {
+        const selectedBodies = pdfPane
+            ? selectedPdfLayers(pdfPane, range)
+            : bodies;
+        // 浏览器从布局生成的换行在 cloneContents().textContent 中会丢失。
+        const native =
+            pdfPane && selectedBodies.length ? doc?.getSelection() : null;
+        if (native && native === liveSel && native.rangeCount === 1) {
+            const text = native.toString();
+            selText = deps.normalizePdfText?.(text) ?? text;
+        } else {
+            selText = selectionCopyText(range);
+        }
         const seen = new Set<string>();
-        for (const b of bodies) {
+        for (const b of selectedBodies) {
             const spec = b.classList.contains("textLayer")
                 ? MARKED_SPEC
                 : undefined;
@@ -504,8 +534,10 @@ export function snapshotHit(
         el: mathEl,
     };
 
-    const sentEl = target?.closest?.("span.ens[data-sid], span.zhs[data-sid]") ??
-        target?.closest?.("[data-sid]") ?? null;
+    const sentEl =
+        target?.closest?.("span.ens[data-sid], span.zhs[data-sid]") ??
+        target?.closest?.("[data-sid]") ??
+        null;
     const sent: HitSent = {
         sid: sentEl?.getAttribute("data-sid") ?? null,
         bead: sentEl?.getAttribute("data-bead") ?? null,

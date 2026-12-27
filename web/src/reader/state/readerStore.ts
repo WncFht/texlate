@@ -120,6 +120,31 @@ export function mergeRichTask(
     };
 }
 
+const docSides = ["original", "translated"] as const;
+
+function sameEdition(prev: ReaderInfo, next: ReaderInfo): boolean {
+    return (
+        prev.view === next.view &&
+        prev.dual_url === next.dual_url &&
+        docSides.every((side) => {
+            const a = prev.documents[side];
+            const b = next.documents[side];
+            return a?.version === b?.version && a?.url === b?.url;
+        })
+    );
+}
+
+async function fetchIndex<T>(url: string): Promise<T | null> {
+    try {
+        const res = await fetch(url, {
+            signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS),
+        });
+        return res.ok ? ((await res.json()) as T) : null;
+    } catch {
+        return null;
+    }
+}
+
 const RETX_POLL_MS = 1500;
 const RETX_MAX_POLLS = 45;
 
@@ -212,90 +237,54 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         if (!alive) return;
         const preserveReading = opts?.preserveReading ?? false;
         const rk = opts?.revKey ?? revKeyOf(task());
-        if (rk && (rk === loadedRevKey || rk === inFlightRevKey) && !preserveReading)
+        if (
+            rk &&
+            (rk === loadedRevKey || rk === inFlightRevKey) &&
+            !preserveReading
+        )
             return;
         const epoch = ++loadEpoch;
         inFlightRevKey = rk;
         const id = taskId();
-        let streamAFailed = false;
-        if (!preserveReading) setSentmap(null);
+        const current = () => alive && epoch === loadEpoch;
         const snapPromise = opts?.skipSnapshot
             ? Promise.resolve(null)
             : api.snapshot(id).catch(() => null);
 
-        // dual.json 竞速：reader（经 r.dual_url）与 files（经 dual_json.sha256）谁先返回就立即开拉，
-        // 避免冷 reader 阻塞 dual.json 或 files 阻塞已返回 dual_url 的 reader；
-        // manifest 暂存在本地，待 streamA 校验通过后再落盘。
-        let pendingManifest: FileManifest | null = null;
-        let hasPendingManifest = false;
-        let dualStarted = false;
-        let resolveDual!: (dj: DualJson | null) => void;
-        const dualPromise = new Promise<DualJson | null>((resolve) => {
-            resolveDual = resolve;
-        });
-        const startDual = (url: string) => {
-            if (dualStarted || !alive || epoch !== loadEpoch || streamAFailed)
-                return;
-            dualStarted = true;
-            void fetch(url, {
-                signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
-            })
-                .then((res) =>
-                    res.ok ? (res.json() as Promise<DualJson>) : null,
-                )
-                .catch(() => null)
-                .then((dj) => {
-                    try {
-                        if (alive && epoch === loadEpoch && !streamAFailed) {
-                            setDual((cur) =>
-                                dj !== null
-                                    ? dj
-                                    : preserveReading
-                                      ? (cur ?? null)
-                                      : null,
-                            );
-                        }
-                    } finally {
-                        resolveDual(dj);
-                    }
-                });
-        };
-
-        // 流 A：优先取 reader 元信息并立即挂载 PdfPane/DomPane，同时并行启动 dual.json 与 sentmap.json（均不阻塞首屏）
-        const streamA = (async () => {
-            const r = await api.reader(id);
-            if (!alive || epoch !== loadEpoch) return;
-            if (r.dual_url) startDual(r.dual_url);
-            const sentmapUrl = r.sentmap_url;
-            if (sentmapUrl) {
-                void fetch(sentmapUrl, {
-                    signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) ?? null,
-                })
-                    .then((res) =>
-                        res.ok ? (res.json() as Promise<SentMap>) : null,
-                    )
-                    .catch(() => null)
-                    .then((sm) => {
-                        if (!alive || epoch !== loadEpoch || streamAFailed)
-                            return;
-                        setSentmap((cur) =>
-                            sm && Array.isArray(sm.beads)
-                                ? sm
-                                : preserveReading
-                                  ? (cur ?? null)
-                                  : null,
-                        );
-                    });
-            } else if (!preserveReading) {
-                setSentmap(null);
+        // files 可提前预取，但必须等 reader 确认版本才提交。
+        let dualRequest:
+            { url: string; result: Promise<DualJson | null> } | undefined;
+        const requestDual = (url: string) => {
+            if (dualRequest?.url !== url) {
+                dualRequest = { url, result: fetchIndex<DualJson>(url) };
             }
+            return dualRequest.result;
+        };
+        const reader = api.reader(id);
+        const filesStream = api
+            .files(id)
+            .catch(() => null)
+            .then((files) => {
+                const sha = files?.artifacts.dual_json?.sha256;
+                if (sha && !dualRequest && current()) {
+                    void requestDual(
+                        api.fileUrl(id, "dual.json", { version: sha }),
+                    );
+                }
+                return files;
+            });
+
+        const streamA = (async () => {
+            const r = await reader;
+            if (!current()) return;
+            const prev = info();
+            const reuse = preserveReading && prev && sameEdition(prev, r);
             // 版本号变化会导致 PdfPane/DomPane 通过 keyed 重挂，提前快照各侧滚动位以便恢复
             if (preserveReading) {
-                const prevInfo = info();
-                for (const side of ["original", "translated"] as const) {
+                for (const side of docSides) {
                     const h = handles()[side];
                     if (!h) continue;
-                    const prevVer = prevInfo?.documents[side]?.version;
+                    const prevVer = prev?.documents[side]?.version;
                     const nextVer = r.documents[side]?.version;
                     if (prevVer !== nextVer) {
                         try {
@@ -307,6 +296,14 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 }
             }
             batch(() => {
+                // 允许 PDF 先显示，但不能让旧句框、译块跟着新页面挂载。
+                if (!reuse) setDual(undefined);
+                if (
+                    !reuse ||
+                    !r.sentmap_url ||
+                    prev.sentmap_url !== r.sentmap_url
+                )
+                    setSentmap(null);
                 setInfo(r);
                 setReaderGone(false);
                 if (!preserveReading) {
@@ -328,31 +325,39 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     }
                 }
             });
-        })();
 
-        // 流 B：并行拉取文件清单；若含 dual_json.sha256 则立即竞速启动 dual.json
-        const filesStream = (async () => {
-            const m = await api.files(id).catch(() => null);
-            if (!alive || epoch !== loadEpoch || streamAFailed) return;
-            pendingManifest = m;
-            hasPendingManifest = true;
-            const dualSha = m?.artifacts["dual_json"]?.sha256;
-            if (dualSha) {
-                startDual(api.fileUrl(id, "dual.json", { version: dualSha }));
+            if (r.sentmap_url) {
+                void fetchIndex<SentMap>(r.sentmap_url).then((sm) => {
+                    if (current() && sm && Array.isArray(sm.beads))
+                        setSentmap(sm);
+                });
             }
+
+            if (!r.dual_url) await filesStream;
+            if (!current()) return;
+            const dj = await requestDual(
+                r.dual_url ?? dualRequest?.url ?? api.fileUrl(id, "dual.json"),
+            );
+            if (!current()) return;
+            // html 直接由 chunks 渲染。PDF/DOM 另有独立文件，版本须与双侧页面匹配。
+            const mismatch =
+                r.view !== "html" &&
+                dj?.documents &&
+                docSides.some(
+                    (side) =>
+                        dj.documents[side]?.version !==
+                        r.documents[side]?.version,
+                );
+            setDual((cur) => (dj && !mismatch ? dj : (cur ?? null)));
         })();
 
         try {
-            const [, , freshSnap] = await Promise.all([
+            const [, files, freshSnap] = await Promise.all([
                 streamA,
                 filesStream,
                 snapPromise,
             ]);
-            if (!alive || epoch !== loadEpoch) return;
-            // 若 reader 未给 dual_url 且 files 也无 dual_json.sha256，兜底发起无版本请求避免 dualPromise 挂起
-            if (!dualStarted) startDual(api.fileUrl(id, "dual.json"));
-            await dualPromise;
-            if (!alive || epoch !== loadEpoch) return;
+            if (!current()) return;
             const freshRk = revKeyOf(freshSnap);
             // 先落 loadedRevKey 与 inFlightRevKey，再写 taskStore/task：
             // 若 freshSnap 携带更新的终态 rev，按本次实际加载的 rk 标记，
@@ -366,7 +371,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 taskStore.watch(id);
                 return;
             }
-            if (hasPendingManifest) setManifest(pendingManifest);
+            setManifest(files);
             loadedRevKey = rk ?? freshRk ?? revKeyOf(task()) ?? "loaded";
             inFlightRevKey = null;
             if (freshSnap) {
@@ -376,7 +381,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 );
             }
         } catch (e) {
-            streamAFailed = true;
             if (!alive || epoch !== loadEpoch) return;
             inFlightRevKey = null;
             if (!preserveReading) setSentmap(null);
@@ -511,24 +515,25 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             });
             if (!alive) return;
             if (updated) {
-                setDual((cur) => {
-                    if (!cur?.chunks) return cur;
-                    return {
-                        ...cur,
-                        chunks: cur.chunks.map((c) =>
-                            c.seq === seq
-                                ? {
-                                      ...c,
-                                      zh: updated.zh ?? c.zh,
-                                      status: updated.status ?? c.status,
-                                  }
-                                : c,
-                        ),
-                    };
-                });
-                // PDF/DOM 视图同步刷新最新版本产物（保留当前阅读位与模式）
+                // PDF 与 DOM 的坐标依赖已发布产物，只允许 reader 载入对应版本的译块。
                 if (view() === "pdf" || view() === "dom") {
                     void loadReader({ preserveReading: true });
+                } else {
+                    setDual((cur) => {
+                        if (!cur?.chunks) return cur;
+                        return {
+                            ...cur,
+                            chunks: cur.chunks.map((c) =>
+                                c.seq === seq
+                                    ? {
+                                          ...c,
+                                          zh: updated.zh ?? c.zh,
+                                          status: updated.status ?? c.status,
+                                      }
+                                    : c,
+                            ),
+                        };
+                    });
                 }
                 toast.ok(t.live.retxDone);
             } else {

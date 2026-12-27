@@ -4,7 +4,7 @@
 // cite-ref data-key、math alttext/annotation、chunk_id→seq 映射、
 // pending 闸、counterpartAvail、zh badge、caps 缺省、flattenCtx 谓词键。
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyDestName, classifyLtxEl } from "../reader/logic/paneUtils";
 import { flattenCtx, snapshotHit, CTX_KEYS } from "../reader/cmd/hitContext";
 
@@ -273,5 +273,63 @@ describe("snapshotHit: sel lane", () => {
         const hit = snapshotHit(null, null, {});
         const produced = new Set(Object.keys(flattenCtx(hit)));
         expect(CTX_KEYS.filter((k) => !produced.has(k))).toEqual([]);
+    });
+});
+
+describe("PDF text-layer selection", () => {
+    beforeEach(() => {
+        document.body.innerHTML = `
+        <div class="pane pane-pdf" id="pdf" data-side="original">
+          <div class="textLayer" id="page1"><span class="markedContent" id="p1_mc50011"><span id="a">first</span><br><span id="b">line</span></span></div>
+          <div class="textLayer" id="page2"><span class="markedContent" id="p2_mc50011">cont.</span><span class="markedContent" id="p2_mc50012">middle</span></div>
+          <div class="textLayer" id="page3"><span class="markedContent" id="p3_mc50013"><span id="c">last</span></span><span class="markedContent" id="p3_mc50014">unselected</span></div>
+        </div>
+        <div class="pane pane-pdf" id="other" data-side="translated"><div class="textLayer"><span class="markedContent" id="p4_mc50015">另一个窗格</span></div></div>`;
+    });
+
+    it("resolves every intersected page once regardless of drag direction and click target", () => {
+        const sel = document.getSelection()!;
+        const a = q("#a").firstChild!;
+        const c = q("#c").firstChild!;
+        for (const [start, end] of [
+            [a, c],
+            [c, a],
+        ] as const) {
+            sel.setBaseAndExtent(start, 1, end, 2);
+            for (const target of ["#a", "#c", "#pdf"]) {
+                const hit = snapshotHit(q(target), undefined, {
+                    bodies: [q("#page3")],
+                });
+                expect(hit.sel.chunks).toEqual(["11", "12", "13"]);
+                expect(hit.sel.inChunk).toBe(true);
+            }
+        }
+    });
+
+    it("copies the browser selection through the PDF session and keeps its snapshot", () => {
+        const sel = document.getSelection()!;
+        sel.setBaseAndExtent(q("#a").firstChild!, 1, q("#b").firstChild!, 2);
+        // jsdom does not model visual line breaks in Selection.toString().
+        const normalizePdfText = vi.fn((s: string) => s.replace("ﬁ", "fi"));
+        const native = vi.spyOn(sel, "toString").mockReturnValue("ﬁrst\nli");
+        try {
+            const hit = snapshotHit(q("#b"), undefined, { normalizePdfText });
+            sel.removeAllRanges();
+            expect(normalizePdfText).toHaveBeenCalledWith("ﬁrst\nli");
+            expect(hit.sel.text).toBe("first\nli");
+            expect(hit.sel.chunks).toEqual(["11"]);
+        } finally {
+            native.mockRestore();
+        }
+    });
+
+    it("does not attach a collapsed or another pane's selection to a PDF command", () => {
+        const sel = document.getSelection()!;
+        sel.setBaseAndExtent(q("#a").firstChild!, 1, q("#b").firstChild!, 2);
+        expect(snapshotHit(q("#other")).sel.text).toBe("");
+        sel.extend(q("#p4_mc50015").firstChild!, 1);
+        expect(snapshotHit(q("#a")).sel.chunks).toEqual([]);
+        sel.collapse(q("#a").firstChild!, 1);
+        expect(snapshotHit(q("#a")).sel.range).toBeNull();
     });
 });

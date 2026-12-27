@@ -48,10 +48,7 @@ import { cmdLabel, menuItemsFor, useContextMenu } from "../chrome/ContextMenu";
 import type { FloatBarApi, FloatBarItem } from "../chrome/FloatBar";
 import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { DomPaneHandle } from "../panes/DomPane";
-import {
-    createCopyLatexHost,
-    type LatexCardState,
-} from "./copyLatexHost";
+import { createCopyLatexHost, type LatexCardState } from "./copyLatexHost";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
 
@@ -268,13 +265,6 @@ export function createCommandBus(
         return row ? chunkUntranslated(row) : false;
     };
 
-    const destsOfHit = (target: Element | null) => {
-        const raw = target?.closest(".pane")?.getAttribute("data-side");
-        const side: DocId = raw === "translated" ? "translated" : "original";
-        const h = store.handles()[side];
-        return h && "dests" in h ? h.dests?.() : undefined;
-    };
-
     const snap = (target: Element | null, pdfPos?: Pos | null): HitCtx => {
         const bodies: Element[] = [];
         for (const s of ["original", "translated"] as const) {
@@ -286,6 +276,11 @@ export function createCommandBus(
         );
         if (extra && !bodies.includes(extra)) bodies.push(extra);
         const rawSide = target?.closest(".pane")?.getAttribute("data-side");
+        const handle =
+            store.handles()[
+                rawSide === "translated" ? "translated" : "original"
+            ];
+        const pdf = handle && "session" in handle ? handle : undefined;
         const seqIndex =
             rawSide === "translated"
                 ? store.seqIndexZh()
@@ -301,7 +296,8 @@ export function createCommandBus(
             chunkText,
             zhUntranslated,
             citeIndex: store.citeIndex(),
-            dests: destsOfHit(target),
+            dests: pdf?.dests?.(),
+            normalizePdfText: pdf?.session?.normalizeSelectionText,
             caps: { discover: true, linkScheme: true },
         });
         const side = store.sideOfHit(hit);
@@ -483,9 +479,7 @@ export function createCommandBus(
         for (const s of ["original", "translated"] as const) {
             if (!store.paneVisible(s)) continue;
             const h = store.handles()[s] as
-                | PaneHandle
-                | DomPaneHandle
-                | undefined;
+                PaneHandle | DomPaneHandle | undefined;
             const fn = h?.[m];
             if (typeof fn !== "function") continue;
             const r = (fn as (layer: string) => unknown).call(h, layer);
@@ -722,8 +716,9 @@ export function createCommandBus(
             handleOf: (side) =>
                 store.handles()[side] as InspectHandle | undefined,
             pdfjsArmed: (side) =>
-                (store.handles()[side] as PaneHandle | undefined)?.pdfjsState?.()
-                    .armed ?? false,
+                (
+                    store.handles()[side] as PaneHandle | undefined
+                )?.pdfjsState?.().armed ?? false,
             anyPdfjsArmed: () => pdfjsAgg().armed,
             hasLiveSelection: () => hasLiveSelection(document),
             mirror: (dst, dest) =>

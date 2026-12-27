@@ -8,6 +8,7 @@ import {
     AnnotationEditorType,
     getDocument,
     GlobalWorkerOptions,
+    normalizeUnicode,
     PDFDateString,
     type PDFDocumentLoadingTask,
     type PDFDocumentProxy,
@@ -78,6 +79,8 @@ export interface PdfSession {
     readonly findController: PDFFindController;
     readonly downloadManager: DownloadManager;
     readonly viewer: PDFViewer;
+    /** 与 PDF.js TextLayerBuilder 写入剪贴板的纯文本规则一致。 */
+    normalizeSelectionText(text: string): string;
     document(): PDFDocumentProxy | null;
     loaded(): boolean;
     error(): string | null;
@@ -262,8 +265,7 @@ export function createPdfSession(opts: {
             const storage = pdfDocument.annotationStorage as unknown as
                 | {
                       onAnnotationEditor:
-                          | ((type: string | null) => void)
-                          | null;
+                          ((type: string | null) => void) | null;
                   }
                 | undefined;
             if (storage) {
@@ -386,6 +388,8 @@ export function createPdfSession(opts: {
         findController,
         downloadManager,
         viewer,
+        normalizeSelectionText: (text) =>
+            normalizeUnicode(text).replaceAll("\0", ""),
         document: docSig,
         loaded,
         error,
@@ -466,9 +470,7 @@ export function createPdfSession(opts: {
                 /* ignore */
             }
             try {
-                findController.setDocument(
-                    null as unknown as PDFDocumentProxy,
-                );
+                findController.setDocument(null as unknown as PDFDocumentProxy);
             } catch {
                 /* ignore */
             }
