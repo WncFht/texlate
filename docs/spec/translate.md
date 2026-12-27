@@ -95,6 +95,8 @@ latex.api.scan_tex_tree (chunks[])
 
 `xlat/autogloss.py` 支持在翻译前抽取论文专有术语（服务端任务通过 `options.auto_glossary` 默认启用；本地 mock/评测链路受 `TEXLATE_AUTO_GLOSSARY` 控制）。
 
+默认取一批样本，优先摘要和短标题。自动抽取阶段的全部请求共用 20 秒预算，抽取器不会在传输失败后重发。超时、空结果或请求失败时继续使用基础提示和已有术语，Hy-MT3 跳过自动抽取。空词表不作为有效抽取结果持久化。实际词表确定后才预热对应的分块缓存，因此连续两次降级仍可复用正文。
+
 ## 8. 网关客户端与多渠道回退（`xlat/client.py` + `channels/`）
 
 `xlat/client.py` 拆分为错误型谱（`_errors.py`）、四方言编解码（`_dialects.py`：`auto`/`openai`/`anthropic`/`responses`）、本地/Tailnet 网关模型发现（`_discovery.py`）与流式补发（`stream.py`，由 `TEXLATE_STREAM_FALLBACK` 显式开启）。
