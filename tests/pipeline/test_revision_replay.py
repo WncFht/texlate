@@ -261,6 +261,12 @@ def test_cold_replay_requires_matching_snapshot_and_target(tmp_path: Path) -> No
     assert "symbols.tex" in parsed.support_files
     (tmp_path / "main.log").write_text("generated", encoding="utf-8")
     load("zh-CN")
+    for name in ("table.csv", "plot.dat", "figure.pdf"):
+        asset = tmp_path / name
+        asset.write_bytes(b"unexpected input")
+        with pytest.raises(RevisionMismatchError):
+            load("zh-CN")
+        asset.unlink()
     support.write_text(r"\newcommand{\symbolname}{$y$}", encoding="utf-8")
     with pytest.raises(RevisionMismatchError):
         load("zh-CN")

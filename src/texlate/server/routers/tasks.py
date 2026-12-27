@@ -77,6 +77,30 @@ _CURSOR_HEADERS = {
 }
 
 
+def _missing_revision(deps: AppDeps, row: dict[str, Any]) -> bool:
+    """只有 TeX 已交付稿需要修订证据。无产物的失败任务仍可重跑。"""
+    if row["kind"] not in {"arxiv", "upload_tex", "share"}:
+        return False
+    rec = deps.store.files.file_record(row["id"], "dual_json")
+    if not rec:
+        return bool(row["published_rev"])
+    dual = confine_task_path(deps.task_dir(row["id"]), rec["path"])
+    return (
+        not row["published_rev"]
+        or rec["rev"] != row["published_rev"]
+        or dual is None
+        or not (dual.parent / "revision.json").is_file()
+    )
+
+
+def _archive_conflict() -> Response:
+    return _json_error(
+        409,
+        "缺少可验证的译稿修订记录。原文件仍可阅读，请新建翻译任务以保留旧版。",
+        "revision_unavailable",
+    )
+
+
 async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
     """仅未发布任务切主或模拟重试时清理分块、``base/``、``builds/`` 及派生文件记录。"""
     deps.store.chunks.delete_chunks(task_id)
@@ -450,6 +474,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "auth_source=header：重试必须重带 X-Texlate-Key",
                 "auth_required",
             )
+        switching_main = (
+            row["published_rev"] and payload.main and payload.main != row["main_tex"]
+        )
+        if not switching_main and _missing_revision(deps, row):
+            return _archive_conflict()
         options_json, main_req = _merge_retry_options(
             opts,
             payload,
@@ -532,6 +561,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "auth_source=header：重译必须重带 X-Texlate-Key",
                 "auth_required",
             )
+        if _missing_revision(deps, row):
+            return _archive_conflict()
         after = deps.store.events.last_seq(task_id)
         try:
             deps.runner.enqueue_retranslate(

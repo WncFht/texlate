@@ -66,13 +66,33 @@ def _plan(scans: Mapping[str, ScanResult]) -> str:
     )
 
 
+_INPUT_EXTS = FIX_OVERLAY_EXTS | {
+    ".csv",
+    ".dat",
+    ".tsv",
+    ".txt",
+    ".json",
+    ".tikz",
+    ".pgf",
+    ".eps",
+    ".pdf",
+    ".svg",
+    ".png",
+    ".jpeg",
+    ".jpg",
+    ".mps",
+    ".pdf_tex",
+}
+
+
 def _support_digest(base_dir: Path, scans: Mapping[str, ScanResult]) -> str:
     """补足扫描计划未覆盖的宏、公式和参考文献等输入，只读取 base 下的源文件。"""
     return _digest(
         {
             rel: sha256_file(path)
             for path in base_dir.rglob("*")
-            if path.suffix.lower() in FIX_OVERLAY_EXTS
+            if path.suffix.lower() in _INPUT_EXTS
+            and path != base_dir / "revision.json"
             and (rel := path.relative_to(base_dir).as_posix()) not in scans
             and path.is_file()
         }

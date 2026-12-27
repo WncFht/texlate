@@ -619,9 +619,13 @@ class TestRunnerEndToEndRevisions:
             retry = c.post(
                 f"/api/task/{tid}/retry", json={"options": {"engine": "hjfy-pdflatex"}}
             )
-            assert retry.status_code == HTTPStatus.ACCEPTED
+            assert retry.status_code == HTTPStatus.CONFLICT
+            assert retry.json()["code"] == "revision_unavailable"
+            retx = c.post(f"/api/task/{tid}/chunk/0/retranslate")
+            assert retx.status_code == HTTPStatus.CONFLICT
+            assert retx.json()["code"] == "revision_unavailable"
             rejected = wait_terminal(c, tid)
-            assert rejected["status"] == "fault"
+            assert rejected["status"] == "partial"
             assert rejected["published_rev"] == snap2["published_rev"]
             assert c.portal.call(partial(store.files.list_files, tid)) == second_files
             assert c.portal.call(partial(store.all_chunks, tid)) == before_rows
