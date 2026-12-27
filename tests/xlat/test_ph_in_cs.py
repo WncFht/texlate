@@ -17,6 +17,7 @@ from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
 from texlate.latex import parse_tex, reconstruct
 from texlate.xlat import pipeline as pl
+from texlate.xlat.mock import unwrap_untrusted
 from texlate.xlat.state import ChunkRecord, StateStore
 
 _FUSE_RX = re.compile(r"\\textbf\{?(\[\[[A-Z]+_\d+\]\])\}?")
@@ -108,7 +109,7 @@ class TestNoFalsePositive:
 
         class Echo(pl.MockTranslator):
             async def translate(self, *, user: str, **_kw: object) -> str:
-                return user
+                return unwrap_untrusted(user)
 
         out = run_pipeline(
             [big_para("c1", prefix="Long prose \\lq[[CMD_1]]angular-momentum ")],

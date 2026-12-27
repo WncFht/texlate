@@ -589,14 +589,14 @@ def _simulate(  # noqa: C901 -- oracle 复刻编排路由，分支即语义面
                     attempts=1,
                 )
 
-    for grp in by_kind.values():
+    for kind, grp in by_kind.items():
         contents = [c.content for c in grp]
         groups = xb.pack_batches(
             contents,
             max_chars=cfg.batch_max_chars,
             max_items=cfg.batch_max_items,
             min_chars=cfg.batch_min_chars,
-            workers=cfg.concurrency,
+            workers=cfg.concurrency if kind == "para" else 1,
         )
         for idxs in groups:
             _eval_batch([grp[j] for j in idxs])

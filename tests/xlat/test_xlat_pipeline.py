@@ -300,6 +300,26 @@ class TestResumeAndCache:
         assert t2.calls == []
         assert r2[0].translation == r1[0].translation
 
+    def test_auto_glossary_only_on_cache_miss(self) -> None:
+        calls: list[list[str]] = []
+
+        async def extract(texts: list[str]) -> dict[str, str]:
+            calls.append(texts)
+            return {}
+
+        chunks = [big_para("a"), big_para("b", tail=" A distinct sentence.")]
+        cache: dict[str, str] = {}
+        pipe = pl.XlatPipeline(
+            pl.MockTranslator(),
+            cache=cache,
+            config=pl.PipelineConfig(auto_glossary_fn=extract),
+        )
+        cache[pipe.seg_key(chunks[0])] = "已缓存的段落"
+        asyncio.run(pipe.run(chunks))
+        assert calls == [[c.content for c in chunks]]
+        asyncio.run(pipe.run(chunks))
+        assert len(calls) == 1
+
     def test_pipeline_writes_state_completed_results_meta(self, tmp_path: Path) -> None:
         outdir = tmp_path / "out"
         chunks = [big_para("c1")]
@@ -557,6 +577,7 @@ class TestVetoRegistry:
             "bare_cs",
             "residual_en",
             "dangerous_cs",
+            "unsafe_literal",
         }
 
     def test_mirror_rule_set_matches_cache_veto(self) -> None:

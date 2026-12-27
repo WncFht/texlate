@@ -64,6 +64,7 @@ _RULES = {
     "ph_in_cs",
     "bare_cs",
     "dangerous_cs",
+    "unsafe_literal",
     "protocol_echo",
     "comment_eof",
     "residual_en",

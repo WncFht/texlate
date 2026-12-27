@@ -218,12 +218,10 @@ class XlatPipeline:
             max_chars=PAPER_CTX_FALLBACK_MAX_CHARS,
         )
 
-    async def _auto_glossary(
-        self, chunks: list[ChunkIn], pending: list[ChunkIn]
-    ) -> dict[str, str]:
+    async def _auto_glossary(self, chunks: list[ChunkIn]) -> dict[str, str]:
         """``auto_glossary_fn`` 抽取层——优先将摘要与节标题置前供单批 12k 抽取，失败降级 ``{}``。"""
         fn = self.cfg.auto_glossary_fn
-        if fn is None or not pending:
+        if fn is None:
             return {}
         abstracts = [c.content for c in chunks if c.kind == "abstract"]
         titles = [c.content for c in chunks if c.kind == "section_title"]
@@ -1014,16 +1012,20 @@ class XlatPipeline:
         if self.state is not None:
             self.state.start(len(chunks))
 
-        # 若未由外部显式注入冻结前缀，则在全量 chunks 上执行自动术语抽取与前缀物化
-        if not self._pinned_prefix:
-            auto_terms = await self._auto_glossary(chunks, pending)
-            self._materialize(list(chunks), auto_terms)
-
         # 批前缓存预热 + 篇内同文去重
         unique_pending, unique_splits = self._prewarm_and_dedup(
             pending, split_items, done_map, fatal
         )
         fatal.raise_first()
+
+        # 只有未命中的翻译工作才需要模型抽词，抽取的上下文仍是全文。
+        if not self._pinned_prefix:
+            auto_terms = (
+                await self._auto_glossary(chunks)
+                if unique_pending or unique_splits
+                else {}
+            )
+            self._materialize(chunks, auto_terms)
 
         work_items = self._build_work_items(unique_pending, unique_splits)
         total_work_chunks = len(unique_pending) + sum(

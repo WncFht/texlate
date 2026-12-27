@@ -1,7 +1,7 @@
 """译文交付否决网（``xlat.validate.veto``）。
 
 ``VETO_NETS`` 与 ``CACHE_VETO_RULES`` 一一对应：当段级缓存命中或断点续跑绕过
-``validate_pair`` 时，由这五条否决规则拦截异常译文（``has_veto`` 用于段级缓存
+``validate_pair`` 时，由这些否决规则拦截异常译文（``has_veto`` 用于段级缓存
 读写过滤，``apply_veto`` 用于结果账本与 ``retranslate_chunk`` 回退原文）。
 """
 
@@ -17,6 +17,7 @@ from texlate.core.nets import (
     residual_en_net,
 )
 from texlate.xlat import placeholders
+from texlate.xlat.validate.literal import unsafe_literal
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -75,7 +76,7 @@ def _fmt_dangerous_cs(hits: Counter[str]) -> tuple[str, str]:
     return _fmt_cs_bomb("dangerous_cs", "dangerous cs injected", hits)
 
 
-#: 唯一枚举面：五条升格/缓存否决网（成员 ``mirror_rule`` ≡ ``CACHE_VETO_RULES``）。
+#: 唯一枚举面：各条升格/缓存否决网（成员 ``mirror_rule`` ≡ ``CACHE_VETO_RULES``）。
 VETO_NETS: tuple[VetoNet, ...] = (
     VetoNet(
         name="leftover_ph",
@@ -107,6 +108,12 @@ VETO_NETS: tuple[VetoNet, ...] = (
         fmt=_fmt_dangerous_cs,
         mirror_rule="dangerous_cs",
     ),
+    VetoNet(
+        name="unsafe_literal",
+        detect=unsafe_literal,
+        fmt=lambda reason: ("unsafe_literal", reason),
+        mirror_rule="unsafe_literal",
+    ),
 )
 
 
@@ -116,7 +123,7 @@ def has_veto(src: str, zh: str) -> bool:
 
 
 def check_veto(src: str, zh: str) -> tuple[str, str, str] | None:
-    """按表序检查五条否决网，首条命中返回 ``(net_name, warn, reason)``，否则 ``None``。"""
+    """按表序检查各条否决网，首条命中返回 ``(net_name, warn, reason)``，否则 ``None``。"""
     for net in VETO_NETS:
         hits = net.detect(src, zh)
         if hits:

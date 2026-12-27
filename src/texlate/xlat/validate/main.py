@@ -21,6 +21,7 @@ from texlate.xlat.validate.guard import (
     _check_protocol_echo,
 )
 from texlate.xlat.validate.lex import _Ctx
+from texlate.xlat.validate.literal import _check_unsafe_literal
 from texlate.xlat.validate.ph import _check_placeholder
 from texlate.xlat.validate.prose import (
     _check_length,
@@ -39,11 +40,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 #: 缓存否决级规则 ID 集合，与 ``xlat.validate.veto.VETO_NETS`` 对应：
-#: 当段级缓存命中或断点续跑绕过 ``validate_pair`` 时，由这五类 error 级规则
+#: 当段级缓存命中或断点续跑绕过 ``validate_pair`` 时，由这些 error 级规则
 #: 拦截异常译文交付（``placeholder`` 仅检查译文净多出的占位符，缺失与锚定
 #: 问题由重试阶梯处理）。
 CACHE_VETO_RULES: Final = frozenset(
-    {"placeholder", "ph_in_cs", "bare_cs", "residual_en", "dangerous_cs"}
+    {
+        "placeholder",
+        "ph_in_cs",
+        "bare_cs",
+        "residual_en",
+        "dangerous_cs",
+        "unsafe_literal",
+    }
 )
 
 
@@ -66,6 +74,7 @@ _CHECKERS: Final[tuple[Callable[[_Ctx], None], ...]] = (
     _check_dangerous_cs,
     _check_protocol_echo,
     _check_comment_eof,
+    _check_unsafe_literal,
 )
 
 
