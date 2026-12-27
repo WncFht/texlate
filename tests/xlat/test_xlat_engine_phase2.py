@@ -897,13 +897,11 @@ class TestAutoglossAndResidPhase2:
         _unw, wrs = resid._unwrap_transparent_inline(para_break_tex)  # noqa: SLF001
         assert wrs == []
 
-        cs_file = tmp_path / "cs_space.tex"
         raw_cs = "\\textbfHello world"
-        cs_file.write_text(raw_cs, encoding="utf-8")
         m_apply = {"kept_en": 0, "replaced": 0}
-        resid._apply_jobs(  # noqa: SLF001
-            [(cs_file, raw_cs, [(7, 18, "Hello world")])],
+        updates = resid._apply_jobs(  # noqa: SLF001
+            [("cell", raw_cs, [(7, 18, "Hello world")])],
             {"Hello world": "AI模型译文"},
             m_apply,
         )
-        assert cs_file.read_text(encoding="utf-8") == "\\textbf AI模型译文"
+        assert updates["cell"] == "\\textbf AI模型译文"

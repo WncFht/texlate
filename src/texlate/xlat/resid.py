@@ -1,21 +1,8 @@
-r"""resid — zh 树残英清扫：未进 chunk 表的英文 run → 就地翻译回写。
+r"""块内残英补译。主流程只返回按块 ID 索引的修订，独立工具可对文件树操作。
 
-残英不是 cache 毒——是三路**结构性未送译**，``rexlat`` 重翻够不着，
-段级缓存里连对应条目都没有：
-
-1. **保护区体内**（``latex.tables.PROTECTED_ENVS``——table/tabular/
-   figure/algorithm/tikzpicture 等）：segmenter 整块占位、只挖 caption
-   族 chunk（``MINED_ONLY`` 口径）——胞格散文/浮体说明/算法行内文
-   从不送译；
-2. **include 图外文件**（scan ``support_files``）：main 主链 ``\input``
-   够不着的死文件留英——不进 PDF（不编），但赃 zh 树；
-3. **resolver 盲 include**（扫描标记 missing_input、编译期 kpathsea
-   却解析成功——大小写变体 ``\input{Our-Solution}``→``our-solution.tex``
-   类）：文件进了 PDF 却从没进 chunk 表，整节英文直出成品
-   （2208.00283 实证 216 行）。
-
-本件在 ``translate_tree_async`` splice 写回后对 ``root`` 全部 ``.tex``
-做就地清扫——口径即 ``nets`` 残英网的抽取面推广到全文：
+生产路径在拼接前调用 ``sweep_chunks``，只处理调用方选定的块。占位符和已有
+中文隔断英文片段，遇到无法识别用途的裸命令或分组时保留原块。
+独立工具 ``sweep_tree`` 可扫描文件树内所有 TeX 文件。两条路径共享以下规则。
 
 - ``mask_tex`` 等长遮盖（注释+verbatim 族+comment 死环境+``\verb``/
   ``\lstinline``）+ ``thebibliography`` 体额外排除（bib 留英合法，
@@ -62,6 +49,7 @@ from texlate.core.nets import (
 )
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RX
+from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import MATH_ENVS
 from texlate.xlat import prompts
 from texlate.xlat.batch import (
@@ -87,6 +75,7 @@ from texlate.xlat.retry import no_contract_retry
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from texlate.xlat.pipeline import Translator
@@ -98,6 +87,7 @@ __all__ = [
     "RESID_BATCH_MAX_ITEMS",
     "SweepOpts",
     "find_resid_spans",
+    "sweep_chunks",
     "sweep_tree",
 ]
 
@@ -708,31 +698,37 @@ def _clean_zh(zh: str) -> str | None:
     return zh
 
 
-def _collect_jobs(root: Path) -> tuple[list[tuple[Path, str, list]], dict[str, None]]:
-    """扫 ``root`` 全部 ``.tex`` 取残英 span——同步件，async 侧 ``to_thread`` 起。"""
-    jobs: list[tuple[Path, str, list[tuple[int, int, str]]]] = []
-    uniq: dict[str, None] = {}
-    for p in sorted(
-        (f for f in root.rglob("*") if f.suffix.lower() == ".tex"),
-        key=lambda f: f.as_posix(),  # win Path 排序大小写不敏感——固定字节序
-    ):
-        raw = p.read_text(encoding="utf-8", errors="replace")
-        spans = find_resid_spans(raw)
-        if not spans:
-            continue
-        jobs.append((p, raw, spans))
-        for _s, _e, run in spans:
-            uniq[run] = None
-    return jobs, uniq
+def _collect_jobs(
+    texts: Mapping[str, str],
+    *,
+    protected: bool,
+) -> list[tuple[str, str, list[tuple[int, int, str]]]]:
+    jobs = []
+    for key, raw in texts.items():
+        # 占位符隔断两侧散文，坐标仍相对原块。不可跨命令吞掉格式壳。
+        visible = PH_RX.sub(lambda m: "\x00" * len(m[0]), raw) if protected else raw
+        if protected:
+            # 已分块的正文中命令应由占位符保护，裸命令参数的用途无法推断。
+            if "\\" in visible or "{" in visible or "}" in visible:
+                continue
+            visible = CJK_RX.sub(lambda m: "\x00" * len(m[0]), visible)
+        spans = find_resid_spans(visible)
+        if protected:
+            spans = [
+                (a, b, run) for a, b, run in spans if not _ZH_BAD_RX.search(raw[a:b])
+            ]
+        if spans:
+            jobs.append((key, raw, spans))
+    return jobs
 
 
 def _apply_jobs(
-    jobs: list[tuple[Path, str, list]],
+    jobs: list[tuple[str, str, list[tuple[int, int, str]]]],
     table: dict[str, str | None],
     metrics: dict,
-) -> None:
-    """翻译表按 span 右到左回写进 ``.tex``——同步件，``to_thread`` 起。"""
-    for p, raw, spans in jobs:
+) -> dict[str, str]:
+    updates = {}
+    for key, raw, spans in jobs:
         text = raw
         for start, end, run in sorted(spans, key=lambda t: -t[0]):
             zh = table.get(run)
@@ -759,7 +755,8 @@ def _apply_jobs(
             text = text[:start] + zh + text[end:]
             metrics["replaced"] += 1
         if text != raw:
-            p.write_text(text, encoding="utf-8", newline="")
+            updates[key] = text
+    return updates
 
 
 def _is_english_target(
@@ -805,7 +802,7 @@ def _resid_messages(
     return (_SYS_BATCH_PROMPT if batch else _SYS_PROMPT), body, None
 
 
-async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算守卫微批/二分残英清扫编排
+async def sweep_tree(  # noqa: PLR0913
     root: Path,
     translator: Translator,
     opts: SweepOpts = DEFAULT_OPTS,
@@ -815,17 +812,47 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
     target_lang: str | None = None,
     seen_none: set[str] | None = None,
 ) -> dict:
-    """``sweep_tree``——``root`` 下全部 ``.tex`` 残英微批清扫回写；返回 metrics。
+    """独立工具入口。生产构建仅消费冻结的译块。"""
 
-    - 当目标语言为英文（``target_lang == "en"``）时直接跳过并返回空 metrics；
-    - 支持传入论文冻结 ``prefix: PaperPromptPrefix`` 以 100% 复用主翻译 KV 缓存与术语表；
-    - 唯一未命中缓存的残英按 ``[n]`` 协议微批发送（默认 4000 字符 / 32 条），
-      多批时先单飞最短批暖热 KV 前缀再并发其余批；
-      仅在截断/空响应/过滤/畸形响应或解析失败时二分，遇 ``AuthError``/``BillingError``
-      立即熔断中止整轮清扫，其余 ``ChatError`` 跳过当前批不二分，并受 ``BudgetGuard`` 约束；
-    - ``seen_none`` 记录已被清理闸拒收的 ``kept_en`` 原文，供跨引擎回退调用跳过重复发送；
-    - 所有批与单条响应均经 ``decode_newlines`` 还原换行编码，并打标 ``usage_stage("resid")``。
-    """
+    def read_tree() -> dict[str, str]:
+        return {
+            p.relative_to(root).as_posix(): p.read_text(
+                encoding="utf-8", errors="replace"
+            )
+            for p in sorted(root.rglob("*"), key=lambda p: p.as_posix())
+            if p.suffix.lower() == ".tex"
+        }
+
+    updates, metrics = await sweep_chunks(
+        await asyncio.to_thread(read_tree),
+        translator,
+        opts,
+        cache=cache,
+        prefix=prefix,
+        target_lang=target_lang,
+        seen_none=seen_none,
+        protected=False,
+    )
+    for rel, text in updates.items():
+        await asyncio.to_thread(
+            (root / rel).write_text, text, encoding="utf-8", newline=""
+        )
+    return metrics
+
+
+async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
+    texts: Mapping[str, str],
+    translator: Translator,
+    opts: SweepOpts = DEFAULT_OPTS,
+    *,
+    cache: dict | None = None,
+    prefix: PaperPromptPrefix | None = None,
+    target_lang: str | None = None,
+    seen_none: set[str] | None = None,
+    protected: bool = True,
+    cancelled: Callable[[], bool] | None = None,
+) -> tuple[dict[str, str], dict[str, int]]:
+    """按唯一残英段微批请求，返回发生变化的完整块和本轮统计。"""
     empty_metrics = {
         "files": 0,
         "spans": 0,
@@ -836,9 +863,10 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
         "replaced": 0,
     }
     if _is_english_target(target_lang, opts, prefix):
-        return empty_metrics
+        return {}, empty_metrics
 
-    jobs, uniq = await asyncio.to_thread(_collect_jobs, root)
+    jobs = await asyncio.to_thread(_collect_jobs, texts, protected=protected)
+    uniq = dict.fromkeys(run for _, _, spans in jobs for _, _, run in spans)
     metrics = {
         **empty_metrics,
         "files": len(jobs),
@@ -846,7 +874,12 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
         "uniq": len(uniq),
     }
     if not jobs:
-        return metrics
+        return {}, metrics
+
+    def cache_key(run: str) -> str:
+        return segment_key(
+            run, _CACHE_ROLE, masked_snapshot=prefix.cache_key if prefix else ""
+        )
 
     table: dict[str, str | None] = {}
     pending: list[str] = []
@@ -854,7 +887,7 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
         if seen_none is not None and run in seen_none:
             table[run] = None
             continue
-        key = segment_key(run, _CACHE_ROLE)
+        key = cache_key(run)
         if cache is not None and key in cache:
             zh = _clean_zh(str(cache[key]))
             if zh is not None:
@@ -886,13 +919,15 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
     def _record_result(run: str, raw_part: str) -> None:
         zh = _clean_zh(decode_newlines(raw_part))
         if zh is not None and cache is not None:
-            cache[segment_key(run, _CACHE_ROLE)] = zh
+            cache[cache_key(run)] = zh
         elif zh is None and seen_none is not None:
             seen_none.add(run)
         table[run] = zh
 
     async def _invoke(system: str, user: str, cache_key: str | None) -> str | None:
         async with sem:
+            if cancelled and cancelled():
+                raise asyncio.CancelledError
             if aborted:
                 return None
             with usage_stage("resid"):
@@ -994,5 +1029,4 @@ async def sweep_tree(  # noqa: C901, PLR0913, PLR0915 -- 缓存预热 + 预算�
                 *(_translate_batch([pending[i] for i in grp]) for grp in batches)
             )
 
-    await asyncio.to_thread(_apply_jobs, jobs, table, metrics)
-    return metrics
+    return await asyncio.to_thread(_apply_jobs, jobs, table, metrics), metrics

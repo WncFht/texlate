@@ -23,6 +23,8 @@ from texlate.compile.probe import deps_diff, target_probe
 from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.latex.api import scan_tex_tree
 from texlate.pipeline._artifacts import ph_frag_map_for_scans
+from texlate.pipeline._revision import plan_rows
+from texlate.pipeline._supplement import supplement_tables
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RouteRejectError,
@@ -32,7 +34,6 @@ from texlate.pipeline.config import (
 )
 from texlate.pipeline.logfix import judge_unknown_envs
 from texlate.xlat.pipeline import ChunkIn, MockTranslator
-from texlate.xlat.prompts import normalize_kind
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -132,6 +133,7 @@ def parse_base(
         base_dir,
         main=(base_dir / main_rel) if main_rel else None,
         on_file=lambda _p: _check_cancelled(cb),
+        supplement=supplement_tables,
         front_matter=fm,
     )
     for rel in tree.unreachable:
@@ -140,28 +142,10 @@ def parse_base(
     for rel, exc in tree.fault:
         fault_files.append(rel)
         cb.log(f"parse skip {rel}: {exc}")
-    rows: list[dict[str, Any]] = []
-    scans: dict[str, ScanResult] = {}
-    for _f, rel, res in tree.parsed:
-        scans[rel] = res
-        for c in res.chunks:
-            cid = chunk_db_id(rel, c.span.start, c.span.end)
-            rows.append(
-                {
-                    "seq": len(rows),
-                    "chunk_id": cid,
-                    "src_file": rel,
-                    "byte_start": c.span.start,
-                    "byte_end": c.span.end,
-                    "kind": normalize_kind(c.context),
-                    "src_text": c.content,
-                    "status": "pending",
-                    "translation": None,
-                }
-            )
+    scans = {rel: scan for _, rel, scan in tree.parsed}
     return ParseOutcome(
         scans=scans,
-        chunk_rows=rows,
+        chunk_rows=plan_rows(scans),
         support_files=list(tree.support),
         fault_files=fault_files,
         unreachable=list(tree.unreachable),

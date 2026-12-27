@@ -112,7 +112,10 @@ class TestStoreUpgradeAndSingleSourceUsage:
         store.open()
         try:
             ver = store.conn.execute("PRAGMA user_version").fetchone()[0]
-            assert ver == 4  # noqa: PLR2004 -- schema 版本 4（含 idx_events_task_type_seq）
+            assert ver == 6  # noqa: PLR2004 -- schema 版本 6
+            legacy = store.get("t_0000000000000001")
+            assert legacy is not None
+            assert legacy["published_input"] is None
             cols = {r[1] for r in store.conn.execute("PRAGMA table_info(task_usage)")}
             assert {
                 "cache_write_tokens",
@@ -136,7 +139,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         # 二次打开幂等无异常
         store2 = Store(db_path)
         store2.open()
-        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
         store2.close()
 
     def test_preexisting_db_missing_is_mock_and_all_five_usage_cols_upgrades_cleanly(

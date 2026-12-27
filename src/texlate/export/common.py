@@ -352,6 +352,7 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
         state_dir,
         model=_translator_model(translator, model),
         pipeline_version=pipeline_version,
+        target_lang=target_lang_name(lang),
     )
     try:
         results, counts = await adrive_pipeline(

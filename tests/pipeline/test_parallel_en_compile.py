@@ -13,6 +13,8 @@ from texlate.compile.engine import CompRes, RouteDecision
 from texlate.latex.api import parse_tex
 from texlate.pipeline import tex_compile
 from texlate.pipeline.config import PipelineCallbacks, RunConfig, RunResult
+from texlate.pipeline.tex_base import parse_base
+from texlate.pipeline.tex_revision import compile_and_align_revision
 from texlate.server.events import EventBus
 from texlate.server.runner import Secrets, TaskRunner
 from texlate.server.runner import tex as runner_tex
@@ -132,10 +134,10 @@ def test_en_prefetch_overlaps_translate_and_is_reused_without_recompile(
 
     assert seen_overlap["ok"] is True
     assert len(en_calls) == 1
-    assert "en-prefetch" in en_calls[0].parent.name
+    assert en_calls[0].parent.name.startswith(".candidate-")
     # 预取临时目录在收尾后应已清理，而发布目录中的 en.pdf 保留完整内容
-    assert not (tdir / "builds" / "rev-1-en-prefetch").exists()
-    pub_en = tdir / "builds" / "rev-1-hjfy-pdflatex" / "en.pdf"
+    assert not list((tdir / "builds").glob(".candidate-*"))
+    pub_en = tdir / _store.files.list_files(tid)["en_pdf"]["path"]
     assert pub_en.is_file()
     assert pub_en.read_bytes() == b"%PDF-1.4 prefetched-en"
 
@@ -169,7 +171,7 @@ def test_prefetched_none_en_pdf_does_not_recompile_on_primary_or_fallback(
             fixloop_on=False,
             engine_factory=_FailPrimaryThenXeEngine,  # type: ignore[arg-type]
         )
-        return await tex_compile.compile_and_align_revision(
+        return await compile_and_align_revision(
             base_dir=base_dir,
             work_dir=work_dir,
             rev=1,
@@ -242,84 +244,71 @@ def test_en_prefetch_cancelled_and_awaited_when_translate_fails(
     assert captured_tasks
     assert all(t.done() for t in captured_tasks)
     assert saw_cancel.wait(2.0) is True
-    assert not (tdir / "builds" / "rev-1-en-prefetch").exists()
+    assert not list((tdir / "builds").glob(".candidate-*"))
 
 
-def test_cross_engine_fallback_shares_seen_none_and_resid_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "response", ["译文保持不变，跨引擎使用完全相同的段落内容", "invalid response"]
+)
+def test_cross_engine_fallback_reuses_revised_chunks(
+    tmp_path: Path,
+    response: str,
 ) -> None:
-    """跨引擎回退应共享 ``seen_none`` 集合与 ``resid_cache``，避免重送已拒收残英。"""
+    """跨引擎只补翻一次，失败留原也不能重复请求。"""
     base_dir = tmp_path / "base"
     base_dir.mkdir()
-    (base_dir / "main.tex").write_text(MINI_TEX, encoding="utf-8")
-    scans = {"main.tex": parse_tex(MINI_TEX)}
-    work_dir = tmp_path / "work"
-    seen_calls: list[tuple[bool, object, set[str] | None]] = []
-    fake_resid_cache = object()
+    source = "This paragraph is long enough that we can reliably test the effect of residual translation after the main build."
+    (base_dir / "main.tex").write_text(
+        r"\documentclass{article}\begin{document}"
+        "\n" + source + "\n" + r"\end{document}",
+        encoding="utf-8",
+    )
+    parsed = parse_base(base_dir, "main.tex")
+    (row,) = parsed.chunk_rows
+    row.update(status="fallback_orig", translation=row["src_text"])
+    calls = []
+    trees = []
+
+    class _Recorder(_FailPrimaryThenXeEngine):
+        def compile(self, wdir: Path, main: str, **kw: object) -> CompRes:
+            trees.append((wdir / main).read_text(encoding="utf-8"))
+            return super().compile(wdir, main, **kw)
 
     class _DummyTr:
-        model = "gpt-4o-mini"
-
-        async def translate(self, **_kw: object) -> str:
-            return "译文"
-
-    async def _fake_sweep(
-        _root: Path,
-        _translator: object,
-        *,
-        cache: object = None,
-        prefix: object = None,
-        seen_none: set[str] | None = None,
-    ) -> dict[str, int]:
-        _ = prefix
-        already = bool(seen_none and "kept span" in seen_none)
-        seen_calls.append((already, cache, seen_none))
-        if seen_none is not None:
-            seen_none.add("kept span")
-        return {
-            "files": 1,
-            "spans": 1,
-            "uniq": 1,
-            "calls": 0 if already else 1,
-            "cache_hits": 0,
-            "kept_en": 1,
-            "replaced": 0,
-        }
-
-    monkeypatch.setattr(tex_compile, "sweep_tree", _fake_sweep)
+        async def translate(self, **kw: object) -> str:
+            calls.append(kw)
+            return response
 
     cfg = RunConfig(
-        work_dir=work_dir,
+        work_dir=tmp_path,
         engine="auto",
         compile_en=False,
         resid_sweep=True,
         logfix_on=False,
         fixloop_on=False,
-        engine_factory=_FailPrimaryThenXeEngine,  # type: ignore[arg-type]
+        engine_factory=_Recorder,
     )
     res = asyncio.run(
-        tex_compile.compile_and_align_revision(
+        compile_and_align_revision(
             base_dir=base_dir,
-            work_dir=work_dir,
+            work_dir=tmp_path,
             rev=1,
             main_rel="main.tex",
-            scans=scans,
+            scans=parsed.scans,
             translations={},
-            chunk_rows=[],
+            chunk_rows=parsed.chunk_rows,
             config=cfg,
-            translator=_DummyTr(),  # type: ignore[arg-type]
-            resid_cache=fake_resid_cache,
-            callbacks=PipelineCallbacks(),
+            translator=_DummyTr(),
         )
     )
-    assert res.fallback_used is True
-    expected_attempts = 2
-    assert len(seen_calls) == expected_attempts
-    assert seen_calls[0][0] is False
-    assert seen_calls[1][0] is True
-    assert seen_calls[0][1] is fake_resid_cache
-    assert seen_calls[1][1] is fake_resid_cache
-    assert seen_calls[0][2] is seen_calls[1][2]
+    assert res.fallback_used
+    assert len(calls) == 1
+    primary, fallback = trees
+    expected = source if response.isascii() else response
+    assert expected in primary
+    assert expected in fallback
+    assert expected in res.stats["effective_rows"][0]["translation"]
+    assert row["status"] == "fallback_orig"
 
 
 def test_fallback_translator_forwards_reasoning_effort() -> None:
@@ -447,7 +436,7 @@ def test_en_prefetch_dir_cleaned_by_worker_after_outer_aborts(
         with pytest.raises(RuntimeError, match="abort while worker active"):
             await task
 
-        prefetch_dir = tdir / "builds" / "rev-1-en-prefetch"
+        (prefetch_dir,) = (tdir / "builds").glob(".candidate-*")
         # 外层协程已返回但工作线程仍在运行：目录必须仍存在（无 rmtree 竞态）
         assert prefetch_dir.exists()
         allow_worker_exit.set()

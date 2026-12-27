@@ -133,7 +133,8 @@ class TestBaseAndIsolatedBuilds:
         assert res.rev == 1
         assert res.engine == "hjfy-pdflatex"
         assert res.artifacts is not None
-        assert res.artifacts.build_dir == work / "builds" / "rev-1-hjfy-pdflatex"
+        assert res.artifacts.build_dir.parent == work / "builds"
+        assert res.artifacts.build_dir.name.startswith("rev-1-hjfy-pdflatex-")
         assert (res.artifacts.build_dir / "zh.pdf").is_file()
         assert (res.artifacts.build_dir / "dual.json").is_file()
         assert (res.artifacts.build_dir / "zh-src.zip").is_file()
@@ -147,9 +148,7 @@ class TestBaseAndIsolatedBuilds:
         assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
         # base/ remains completely engine-agnostic
         assert (work / "base" / "main.tex").read_bytes() == before_bytes
-        assert published == [
-            (1, "hjfy-pdflatex", work / "builds" / "rev-1-hjfy-pdflatex")
-        ]
+        assert published == [(1, "hjfy-pdflatex", res.artifacts.build_dir)]
 
     def test_xelatex_build_uses_engine_agnostic_anchors(self, tmp_path: Path) -> None:
         src = _write_src(tmp_path)
@@ -165,7 +164,7 @@ class TestBaseAndIsolatedBuilds:
         assert res.status == "clean"
         assert res.engine == "xelatex"
         assert res.artifacts is not None
-        assert res.artifacts.build_dir == work / "builds" / "rev-1-xelatex"
+        assert res.artifacts.build_dir.name.startswith("rev-1-xelatex-")
         zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
             encoding="utf-8"
         )
@@ -203,14 +202,15 @@ class TestZeroRetranslationFallback:
         assert res.engine == "xelatex"
         assert "hjfy-pdflatex" in created
         assert "xelatex" in created
-        # Both isolated build directories exist independently
-        assert (work / "builds" / "rev-1-hjfy-pdflatex").is_dir()
-        assert (work / "builds" / "rev-1-xelatex" / "zh.pdf").is_file()
+        # Only the winner was sealed. The failed attempt was discarded.
+        assert res.artifacts is not None
+        assert list((work / "builds").iterdir()) == [res.artifacts.build_dir]
+        assert (res.artifacts.build_dir / "zh.pdf").is_file()
         # Translator was called ONCE during translate stage (1 batched call for MINI_TEX),
         # ZERO extra translate calls on cross-engine fallback!
         assert len(translator.calls) >= 1
         # Verify xelatex zh tree carries the translated text with xdvipdfmx anchors
-        xe_zh = (work / "builds" / "rev-1-xelatex" / "zh" / "main.tex").read_text(
+        xe_zh = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
             encoding="utf-8"
         )
         assert "\\special{pdf:code" in xe_zh

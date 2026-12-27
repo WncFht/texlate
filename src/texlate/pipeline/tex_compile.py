@@ -11,7 +11,8 @@ import asyncio
 import logging
 import shutil
 import sys
-from dataclasses import dataclass, field
+from contextlib import ExitStack
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.engine import (
@@ -25,7 +26,6 @@ from texlate.compile.engine import (
 from texlate.compile.fixloop import FixOutcome, precheck_pass, run_fixloop
 from texlate.compile.judge import Verdict, judge
 from texlate.core.config import (
-    ENV_NO_RESID_SWEEP,
     ENV_NO_SEQ_MARKS,
     env_flag,
 )
@@ -39,23 +39,18 @@ from texlate.pipeline._overlay import (
     capture_fix_overlay,
     snapshot_sources,
 )
+from texlate.pipeline._revision import load_revision
+from texlate.pipeline.candidate import new_candidate_dir, seal_candidate
 from texlate.pipeline.config import (
-    PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
     RunConfig,
     RunResult,
-    chunk_db_id,
-    load_prompt_prefix,
-    materialize_prompt_prefix,
     precheck_reject,
     reject_verdict,
-    tgt_lang_name,
 )
 from texlate.pipeline.logfix import (
     VERDICT_RANK,
-    TreeRun,
-    alogfix_round,
     fixloop_cell_parts,
     merge_flags,
 )
@@ -63,25 +58,27 @@ from texlate.pipeline.tex_base import (
     _check_cancelled,
     _log_probe_diff,
     _safe_probe,
+    parse_base,
 )
-from texlate.xlat.pipeline import (
-    ChunkIn,
-    MockTranslator,
-    PipelineConfig,
-    XlatPipeline,
-    chunk_to_in,
-)
-from texlate.xlat.resid import sweep_tree
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
     from pathlib import Path
 
     from texlate.latex.model import ScanResult
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import Translator
     from texlate.xlat.prompts import PaperPromptPrefix
+
+    Rescue = Callable[
+        [
+            Path,
+            str,
+            dict[str, str],
+            CompRes,
+            Callable[[], tuple[CompRes, Verdict]],
+            set[str],
+        ],
+        Awaitable[tuple[dict[str, Any], CompRes, Verdict | None]],
+    ]
 
 log = logging.getLogger(__name__)
 
@@ -89,10 +86,10 @@ __all__ = [
     "_EngineBuildOutcome",
     "_build_single_engine",
     "_make_engine",
-    "_resid_sweep_enabled",
     "_seq_marks_enabled",
     "_should_fallback_to_xelatex",
-    "compile_and_align_revision",
+    "build_revision",
+    "replay_revision",
 ]
 
 
@@ -108,14 +105,6 @@ def _seq_marks_enabled(config: RunConfig) -> bool:
     if config.seq_marks is not None:
         return config.seq_marks
     return not env_flag(ENV_NO_SEQ_MARKS, default=False)
-
-
-def _resid_sweep_enabled(config: RunConfig) -> bool:
-    if config.share_sourced:
-        return False
-    if config.resid_sweep is not None:
-        return config.resid_sweep
-    return not env_flag(ENV_NO_RESID_SWEEP, default=False)
 
 
 @dataclass(slots=True)
@@ -193,8 +182,7 @@ def _should_fallback_to_xelatex(
 async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     *,
     base_dir: Path,
-    work_dir: Path,
-    rev: int,
+    build_dir: Path,
     engine_name: str,
     main_rel: str,
     scans: Mapping[str, ScanResult],
@@ -202,29 +190,21 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     chunk_rows: Sequence[dict[str, Any]],
     config: RunConfig,
     callbacks: PipelineCallbacks,
-    translator: Translator | None,
-    glossary: Glossary | None,
     policy: RepairPolicy,
-    prefix: PaperPromptPrefix | None = None,
-    cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
-    resid_cache: Any = None,  # noqa: ANN401 -- 残英清扫独立段级缓存
-    seen_none: set[str] | None = None,
+    rescue: Rescue | None = None,
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
 ) -> _EngineBuildOutcome:
-    """基于不可变 ``base/`` 构建单引擎隔离目录 ``builds/rev-<rev>-<engine_name>/``。"""
-    build_dir = work_dir / "builds" / f"rev-{rev}-{engine_name}"
-    if build_dir.exists():
-        shutil.rmtree(build_dir)
-    build_dir.mkdir(parents=True, exist_ok=True)
+    """只在本次候选目录内回填和编译。"""
+    _check_cancelled(callbacks)
     zh_dir = build_dir / "zh"
     eng = _make_engine(config, engine_name)
     seq_marks = _seq_marks_enabled(config)
     cur_trans = dict(translations)
 
-    _n_files, leftover_ph, spans_by_fidx = await asyncio.to_thread(
+    _n_files, leftover_ph, _ = await asyncio.to_thread(
         splice_zh_tree,
         base_dir,
         zh_dir,
@@ -233,44 +213,6 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         seq_marks=seq_marks,
         callbacks=callbacks,
     )
-    splice_lens: dict[int, int] = {
-        fidx: len((zh_dir / rel).read_text(encoding="utf-8", errors="replace"))
-        for fidx, rel in enumerate(scans)
-        if fidx in spans_by_fidx and (zh_dir / rel).is_file()
-    }
-
-    eff_prefix = prefix
-    if eff_prefix is None:
-        eff_prefix = load_prompt_prefix(work_dir / "export-state" / PROMPT_PREFIX_FILE)
-    if eff_prefix is None and translator is not None:
-        eff_prefix = materialize_prompt_prefix(
-            chunk_rows,
-            tgt_lang=tgt_lang_name(config.target_lang),
-            glossary=glossary,
-        )
-
-    if (
-        _resid_sweep_enabled(config)
-        and translator is not None
-        and not isinstance(translator, MockTranslator)
-    ):
-        try:
-            metrics = await sweep_tree(
-                zh_dir,
-                translator,
-                cache=resid_cache if resid_cache is not None else cache,
-                prefix=eff_prefix,
-                seen_none=seen_none,
-            )
-            if metrics.get("spans"):
-                callbacks.log(
-                    f"resid_sweep: {metrics['replaced']}/{metrics['spans']} spans 补译"
-                    f"（{metrics['kept_en']} 留原）"
-                )
-        except Exception:
-            callbacks.log("resid_sweep 失败——残英段维持原文")
-            log.warning("resid_sweep failed", exc_info=True)
-
     expect_cjk = bool(cur_trans) and len(chunk_rows) > 0
     callbacks.sink_event("stage", {"stage": "inject"})
     try:
@@ -283,10 +225,6 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             seq_marks=seq_marks,
         )
         callbacks.log(f"inject({engine_name}): {inject_info}")
-        # prepare_build 会向主文件（及可能的前导/浮体文件）注入内容，立即失效主文件区间缓存
-        for fidx, rel in enumerate(scans):
-            if rel == main_rel:
-                spans_by_fidx.pop(fidx, None)
     except InjectRejectError as e:
         return _EngineBuildOutcome(
             engine=engine_name,
@@ -380,78 +318,22 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         and policy.logfix
         and not config.share_sourced
         and not precheck_reject(precheck_rep)
-        and translator is not None
+        and rescue is not None
     ):
         if pending_en_task is not None:
             en_pdf, en_sigs = await _resolve_en_prefetch(pending_en_task, build_dir)
             pending_en_task = None
             en_done = True
-        scan_list = [(zh_dir / rel, sres) for rel, sres in scans.items()]
-        trans_by_fidx: dict[int, dict[int, str]] = {}
-        chunk_ins: dict[str, ChunkIn] = {}
-        db_of: dict[str, str] = {}
-        for fidx, (rel, sres) in enumerate(scans.items()):
-            fmap: dict[int, str] = {}
-            for c in sres.chunks:
-                db_cid = chunk_db_id(rel, c.span.start, c.span.end)
-                key = f"{fidx}:{c.id}"
-                db_of[key] = db_cid
-                chunk_ins[key] = chunk_to_in(c, chunk_id=key, ph_map=sres.ph_map)
-                if db_cid in cur_trans:
-                    fmap[c.id] = cur_trans[db_cid]
-            trans_by_fidx[fidx] = fmap
-        lf_pipe = XlatPipeline(
-            translator,
-            config=PipelineConfig(
-                concurrency=min(4, max(1, config.concurrency)),
-                tgt_lang=tgt_lang_name(config.target_lang),
-            ),
-            glossary=glossary,
-            validator=pair_feedback,
-            cache=cache,
-            prefix=eff_prefix,
-        )
-        # 若 resid_sweep / prepare_build / precheck_pass 改动了任意扫描文件长度，失效其区间缓存以强制 chunk_spans 重对齐
-        for fidx, (rel, _sres) in enumerate(scans.items()):
-            if fidx not in spans_by_fidx:
-                continue
-            p = zh_dir / rel
-            if not p.is_file() or len(
-                p.read_text(encoding="utf-8", errors="replace")
-            ) != splice_lens.get(fidx):
-                spans_by_fidx.pop(fidx, None)
-        trun = TreeRun(
-            scans=scan_list,
-            trans=trans_by_fidx,
-            chunk_ins=chunk_ins,
-            pipe=lf_pipe,
-            engine_name=engine_name,
-            spans=spans_by_fidx,
-        )
-        logfix_rep, res, v_lf = await alogfix_round(
-            trun,
+        logfix_rep, res, v_lf = await rescue(
             zh_dir,
-            main_rel,
+            engine_name,
+            cur_trans,
             res,
-            config.logfix_max_chunks,
-            recompile=_compile_once,
-            checkpoint=lambda: _check_cancelled(callbacks),
-            baseline_sigs=en_sigs or None,
-            seq_marks=seq_marks,
+            _compile_once,
+            en_sigs,
         )
-        callbacks.logfix(logfix_rep)
-        callbacks.sink_event("logfix", {"phase": "done", **logfix_rep})
         if v_lf is not None:
             verdict = v_lf
-        # 将 logfix 重译或回退的分块同步回 cur_trans
-        for key, db_cid in db_of.items():
-            fidx_s, ccid_s = key.split(":", 1)
-            fidx_i, ccid_i = int(fidx_s), int(ccid_s)
-            new_zh = trun.trans.get(fidx_i, {}).get(ccid_i)
-            if new_zh is None:
-                cur_trans.pop(db_cid, None)
-            else:
-                cur_trans[db_cid] = new_zh
 
     if verdict.status != "clean" and policy.fixloop:
         fix_outcome = await asyncio.to_thread(
@@ -530,7 +412,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
 # ---------------------------------------------------------------- 阶段 4：编译、回退、对齐与发布
 
 
-async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
+async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     *,
     base_dir: Path,
     work_dir: Path,
@@ -541,12 +423,10 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     chunk_rows: Sequence[dict[str, Any]],
     config: RunConfig,
     callbacks: PipelineCallbacks | None = None,
-    translator: Translator | None = None,
-    glossary: Glossary | None = None,
-    policy: RepairPolicy | None = None,
     prefix: PaperPromptPrefix | None = None,
-    cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
-    resid_cache: Any = None,  # noqa: ANN401 -- 残英清扫独立段级缓存
+    parent_build_dir: Path | None = None,
+    policy: RepairPolicy | None = None,
+    rescue: Rescue | None = None,
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
     en_attempted: bool = False,
@@ -559,149 +439,176 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     ``builds/rev-<rev>-xelatex/``，无需重新翻译。
     """
     cb = callbacks or PipelineCallbacks()
-    pending_en = en_prefetch_task
-    try:
-        pol = policy or RepairPolicy.resolve(
-            fixloop_on=config.fixloop_on, logfix_on=config.logfix_on
-        )
-        route = route_project(base_dir, prefer=config.engine)
-        for r in route.reasons:
-            cb.log(f"route: {r}")
-        cb.sink_event(
-            "stage",
-            {
-                "stage": "route",
-                "engines": list(route.engines),
-                "message": f"reject: {route.reject}" if route.reject else "",
-            },
-        )
-        if route.reject:
-            return RunResult(
-                status="partial",
-                main_rel=main_rel,
-                reject_at="route",
-                reject_code="route_reject",
-                reject_reason=route.reject,
+    _check_cancelled(cb)
+    with ExitStack() as staging:
+        pending_en = en_prefetch_task
+        try:
+            pol = policy or RepairPolicy.resolve(
+                fixloop_on=config.fixloop_on, logfix_on=config.logfix_on
             )
-
-        candidates = list(route.engines)
-        primary_engine = candidates[0]
-        resid_seen_none: set[str] = set()
-
-        attempt = await _build_single_engine(
-            base_dir=base_dir,
-            work_dir=work_dir,
-            rev=rev,
-            engine_name=primary_engine,
-            main_rel=main_rel,
-            scans=scans,
-            translations=translations,
-            chunk_rows=chunk_rows,
-            config=config,
-            callbacks=cb,
-            translator=translator,
-            glossary=glossary,
-            policy=pol,
-            prefix=prefix,
-            cache=cache,
-            resid_cache=resid_cache,
-            seen_none=resid_seen_none,
-            existing_en_pdf=existing_en_pdf,
-            existing_en_sigs=existing_en_sigs,
-            en_attempted=en_attempted,
-            en_prefetch_task=pending_en,
-        )
-        if pending_en is not None and attempt.en_attempted:
-            pending_en = None
-        elif pending_en is not None:
-            await _cancel_task_safely(pending_en)
-            pending_en = None
-
-        fallback_used = False
-        winner = attempt
-        if _should_fallback_to_xelatex(attempt, candidates):
-            cb.log(
-                f"cross-engine fallback: {primary_engine} -> xelatex (zero re-translation, reusing base/)"
+            route = route_project(base_dir, prefer=config.engine)
+            for r in route.reasons:
+                cb.log(f"route: {r}")
+            cb.sink_event(
+                "stage",
+                {
+                    "stage": "route",
+                    "engines": list(route.engines),
+                    "message": f"reject: {route.reject}" if route.reject else "",
+                },
             )
-            xe_attempt = await _build_single_engine(
+            if route.reject:
+                return RunResult(
+                    status="partial",
+                    main_rel=main_rel,
+                    reject_at="route",
+                    reject_code="route_reject",
+                    reject_reason=route.reject,
+                )
+
+            candidates = list(route.engines)
+            primary_engine = candidates[0]
+
+            def candidate() -> Path:
+                path = new_candidate_dir(work_dir)
+                staging.callback(shutil.rmtree, path, ignore_errors=True)
+                return path
+
+            attempt = await _build_single_engine(
                 base_dir=base_dir,
-                work_dir=work_dir,
-                rev=rev,
-                engine_name="xelatex",
+                build_dir=candidate(),
+                engine_name=primary_engine,
                 main_rel=main_rel,
                 scans=scans,
-                translations=translations,  # 复用同一份译文，零重译
+                translations=translations,
                 chunk_rows=chunk_rows,
                 config=config,
                 callbacks=cb,
-                translator=translator,
-                glossary=glossary,
                 policy=pol,
-                prefix=prefix,
-                cache=cache,
-                resid_cache=resid_cache,
-                seen_none=resid_seen_none,
-                existing_en_pdf=attempt.en_pdf
-                if existing_en_pdf is None
-                else existing_en_pdf,
-                existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
-                en_attempted=attempt.en_attempted or en_attempted,
+                rescue=rescue,
+                existing_en_pdf=existing_en_pdf,
+                existing_en_sigs=existing_en_sigs,
+                en_attempted=en_attempted,
+                en_prefetch_task=pending_en,
             )
-            p_rank = (
-                VERDICT_RANK.get(attempt.verdict.status, 0)
-                if attempt.verdict is not None
-                else -1
-            )
-            x_rank = (
-                VERDICT_RANK.get(xe_attempt.verdict.status, 0)
-                if xe_attempt.verdict is not None
-                else -1
-            )
-            gate_forced = (
-                attempt.fix_outcome is not None
-                and attempt.fix_outcome.fallback_engine == "xelatex"
-            )
-            if (
-                x_rank > p_rank
-                or (gate_forced and xe_attempt.zh_pdf is not None)
-                or (attempt.zh_pdf is None and xe_attempt.zh_pdf is not None)
-                or (attempt.zh_pdf is None and xe_attempt.inject_rejected is not None)
-            ):
-                winner = xe_attempt
-                fallback_used = True
-                if winner.fixloop_summary is None:
-                    winner.fixloop_summary = {}
-                winner.fixloop_summary["cross_engine"] = {
-                    "from": primary_engine,
-                    "to": "xelatex",
-                    "adopted": True,
-                    "status": xe_attempt.verdict.status
-                    if xe_attempt.verdict
-                    else "fail",
-                }
-    finally:
-        if pending_en is not None:
-            await _cancel_task_safely(pending_en)
+            if pending_en is not None and attempt.en_attempted:
+                pending_en = None
+            elif pending_en is not None:
+                await _cancel_task_safely(pending_en)
+                pending_en = None
 
-    if winner.fixloop_summary is not None:
-        cb.fixloop(winner.fixloop_summary)
+            fallback_used = False
+            winner = attempt
+            if _should_fallback_to_xelatex(attempt, candidates):
+                cb.log(
+                    f"cross-engine fallback: {primary_engine} -> xelatex (zero re-translation, reusing base/)"
+                )
+                xe_attempt = await _build_single_engine(
+                    base_dir=base_dir,
+                    build_dir=candidate(),
+                    engine_name="xelatex",
+                    main_rel=main_rel,
+                    scans=scans,
+                    translations=attempt.updated_translations,
+                    chunk_rows=chunk_rows,
+                    config=replace(config, llm_hook=None),
+                    callbacks=cb,
+                    policy=pol,
+                    existing_en_pdf=attempt.en_pdf
+                    if existing_en_pdf is None
+                    else existing_en_pdf,
+                    existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
+                    en_attempted=attempt.en_attempted or en_attempted,
+                )
+                p_rank = (
+                    VERDICT_RANK.get(attempt.verdict.status, 0)
+                    if attempt.verdict is not None
+                    else -1
+                )
+                x_rank = (
+                    VERDICT_RANK.get(xe_attempt.verdict.status, 0)
+                    if xe_attempt.verdict is not None
+                    else -1
+                )
+                gate_forced = (
+                    attempt.fix_outcome is not None
+                    and attempt.fix_outcome.fallback_engine == "xelatex"
+                )
+                if (
+                    x_rank > p_rank
+                    or (gate_forced and xe_attempt.zh_pdf is not None)
+                    or (attempt.zh_pdf is None and xe_attempt.zh_pdf is not None)
+                    or (
+                        attempt.zh_pdf is None
+                        and xe_attempt.inject_rejected is not None
+                    )
+                ):
+                    winner = xe_attempt
+                    fallback_used = True
+                    if winner.fixloop_summary is None:
+                        winner.fixloop_summary = {}
+                    winner.fixloop_summary["cross_engine"] = {
+                        "from": primary_engine,
+                        "to": "xelatex",
+                        "adopted": True,
+                        "status": xe_attempt.verdict.status
+                        if xe_attempt.verdict
+                        else "fail",
+                    }
+        finally:
+            if pending_en is not None:
+                await _cancel_task_safely(pending_en)
 
-    if winner.inject_rejected is not None:
+        if winner.fixloop_summary is not None:
+            cb.fixloop(winner.fixloop_summary)
+
+        effective_rows = []
+        for r in chunk_rows:
+            cid = str(r["chunk_id"])
+            row = dict(r)
+            if cid in winner.updated_translations:
+                text = winner.updated_translations[cid]
+                if row.get("status") != "ok" or row.get("translation") != text:
+                    row.update(status="ok", translation=text, error_code=None)
+            elif row.get("status") == "ok" or cid in translations:
+                row.update(
+                    status="fallback_orig",
+                    translation=row["src_text"],
+                    error_code="logfix_reverted",
+                )
+            effective_rows.append(row)
+        # 在胜出构建目录 winner.build_dir 内统一打包最终产物
         artifacts = await package_build_artifacts(
+            base_dir=base_dir,
             rev=rev,
             engine=winner.engine,
             build_dir=winner.build_dir,
             zh_dir=winner.zh_dir,
             en_pdf=winner.en_pdf,
-            zh_pdf=None,
-            chunk_rows=chunk_rows,
+            zh_pdf=winner.zh_pdf,
+            chunk_rows=effective_rows,
             scans=scans,
             callbacks=cb,
+            main_rel=main_rel,
+            target_lang=config.target_lang,
+            prefix=prefix,
+            parent_build_dir=parent_build_dir,
+            comp_res=winner.res,
             fix_overlay_dir=winner.fix_overlay_dir,
         )
-        if cb.on_publish is not None:
-            cb.on_publish(rev, winner.engine, artifacts)
+
+        _check_cancelled(cb)
+        seal_candidate(artifacts)
+    # 原子发布回调
+    if cb.on_publish is not None:
+        cb.on_publish(rev, winner.engine, artifacts)
+
+    if winner.inject_rejected is not None:
         return RunResult(
+            stats={
+                "effective_rows": effective_rows,
+                "updated_translations": winner.updated_translations,
+            },
             status="partial",
             engine=winner.engine,
             rev=rev,
@@ -719,38 +626,6 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 "reason": winner.inject_rejected,
             },
         )
-
-    # 生成 dual.json 前同步 logfix 的重译与回退结果到分块视图
-    effective_rows = []
-    for r in chunk_rows:
-        cid = str(r["chunk_id"])
-        r_copy = dict(r)
-        if cid in winner.updated_translations:
-            r_copy["status"] = "ok"
-            r_copy["translation"] = winner.updated_translations[cid]
-        elif r_copy.get("status") == "ok" and cid not in winner.updated_translations:
-            r_copy["status"] = "fallback_orig"
-            r_copy["translation"] = r_copy.get("src_text")
-        effective_rows.append(r_copy)
-
-    # 在胜出构建目录 winner.build_dir 内统一打包最终产物
-    artifacts = await package_build_artifacts(
-        rev=rev,
-        engine=winner.engine,
-        build_dir=winner.build_dir,
-        zh_dir=winner.zh_dir,
-        en_pdf=winner.en_pdf,
-        zh_pdf=winner.zh_pdf,
-        chunk_rows=effective_rows,
-        scans=scans,
-        callbacks=cb,
-        comp_res=winner.res,
-        fix_overlay_dir=winner.fix_overlay_dir,
-    )
-
-    # 原子发布回调
-    if cb.on_publish is not None:
-        cb.on_publish(rev, winner.engine, artifacts)
 
     fl_verdict = str((winner.fixloop_summary or {}).get("verdict") or "")
     cross_adopted = bool(
@@ -770,6 +645,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         status = "fail"
 
     stats: dict[str, Any] = {
+        "effective_rows": effective_rows,
         "leftover_ph": winner.leftover_ph,
         "precheck": winner.precheck,
         "logfix": winner.logfix,
@@ -816,4 +692,46 @@ async def compile_and_align_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
         fallback_used=fallback_used,
         stats=stats,
         report=report,
+    )
+
+
+async def replay_revision(  # noqa: PLR0913
+    *,
+    base_dir: Path,
+    prior_build_dir: Path,
+    main_rel: str,
+    rev: int,
+    config: RunConfig,
+    callbacks: PipelineCallbacks | None = None,
+) -> RunResult:
+    """从已封存修订重建。先核对完整计划，缺失或错版时不创建候选，也不加载翻译器。"""
+    parsed = await asyncio.to_thread(
+        parse_base,
+        base_dir,
+        main_rel,
+        front_matter=config.front_matter,
+        callbacks=callbacks,
+    )
+    rows, prefix = await asyncio.to_thread(
+        load_revision,
+        prior_build_dir,
+        parsed.scans,
+        base_dir=base_dir,
+        main_rel=main_rel,
+        target_lang=config.target_lang,
+    )
+    return await build_revision(
+        base_dir=base_dir,
+        work_dir=config.work_dir,
+        rev=rev,
+        main_rel=main_rel,
+        scans=parsed.scans,
+        chunk_rows=rows,
+        translations={
+            r["chunk_id"]: r["translation"] for r in rows if r["status"] == "ok"
+        },
+        config=replace(config, llm_hook=None),
+        callbacks=callbacks,
+        prefix=prefix,
+        parent_build_dir=prior_build_dir,
     )

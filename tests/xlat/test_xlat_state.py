@@ -44,6 +44,29 @@ class TestAtomicJson:
 
 
 class TestStateStore:
+    @pytest.mark.parametrize("field", ["model", "pipeline_version", "target_lang"])
+    def test_resume_filters_each_run(self, tmp_path: Path, field: str) -> None:
+        scope = {"model": "m", "pipeline_version": "v1", "target_lang": "zh-CN"}
+        first = st.StateStore(tmp_path, **scope)
+        first.start(1)
+        first.record(
+            st.ChunkRecord(
+                chunk_id="one", source="Hello", translation="你好", kind="para"
+            )
+        )
+        first.finish()
+        other = st.StateStore(tmp_path, **{**scope, field: "other"})
+        assert other.load() == (set(), {})
+        other.start(1)
+        other.record(
+            st.ChunkRecord(
+                chunk_id="one", source="Hello", translation="Hallo", kind="para"
+            )
+        )
+        other.finish()
+        assert first.load()[1]["one"].translation == "你好"
+        assert other.load()[1]["one"].translation == "Hallo"
+
     def test_schema_and_resume_roundtrip(self, tmp_path: Path) -> None:
         store = st.StateStore(tmp_path, model="m", pipeline_version="v1")
         store.start(2)

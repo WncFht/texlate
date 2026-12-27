@@ -26,6 +26,7 @@ from texlate.latex.reconstruct import (
     splice_emit_issues,
     strip_seq_marks,
 )
+from texlate.pipeline._revision import save_revision
 from texlate.pipeline.config import (
     SENTINELS,
     BuildArtifacts,
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 
     from texlate.compile.engine import CompRes, Engine
     from texlate.latex.model import ScanResult
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 log = logging.getLogger(__name__)
 
@@ -349,6 +351,7 @@ def build_md_zip(
 
 async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入参
     *,
+    base_dir: Path,
     rev: int,
     engine: str,
     build_dir: Path,
@@ -358,10 +361,25 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
     chunk_rows: Sequence[Mapping[str, Any]],
     scans: Mapping[str, ScanResult],
     callbacks: PipelineCallbacks,
+    main_rel: str,
+    target_lang: str,
+    prefix: PaperPromptPrefix | None,
+    parent_build_dir: Path | None = None,
     comp_res: CompRes | None = None,
     fix_overlay_dir: Path | None = None,
 ) -> BuildArtifacts:
     """统一打包单修订版产物（``zh-src.zip`` / ``compile.log`` / ``dual.json`` / ``seqpos.json`` / ``md.zip``）。"""
+    await asyncio.to_thread(
+        save_revision,
+        build_dir,
+        scans,
+        chunk_rows,
+        base_dir=base_dir,
+        main_rel=main_rel,
+        target_lang=target_lang,
+        prefix=prefix,
+        parent_build_dir=parent_build_dir,
+    )
     zh_zip = await asyncio.to_thread(
         zip_zh_sources,
         zh_dir,

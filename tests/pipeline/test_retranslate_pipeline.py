@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from conftest import MINI_TEX, RecordingEngine, failing_engine
 
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
-from texlate.pipeline.retranslate import retranslate_chunk
+from texlate.pipeline.retranslate import RetranslateResult, retranslate_chunk
 from texlate.pipeline.tex import capture_fix_overlay, parse_base, run_tex_pipeline
 from texlate.xlat.client import ChatError
 from texlate.xlat.pipeline import MockTranslator
@@ -110,8 +110,9 @@ def test_retranslate_publishes_rev2_and_replays_fix_overlay(tmp_path: Path) -> N
     assert res.published is True
     assert res.rev == 2  # noqa: PLR2004 -- rev-1 -> rev-2
     assert res.artifacts is not None
-    assert res.artifacts.build_dir == work / "builds" / "rev-2-hjfy-pdflatex"
-    assert published == [(2, "hjfy-pdflatex", work / "builds" / "rev-2-hjfy-pdflatex")]
+    assert res.artifacts.build_dir.parent == work / "builds"
+    assert res.artifacts.build_dir.name.startswith("rev-2-hjfy-pdflatex-")
+    assert published == [(2, "hjfy-pdflatex", res.artifacts.build_dir)]
     # Overlay replayed onto rev-2 AND new chunk translation preserved
     zh2 = res.artifacts.build_dir / "zh"
     assert (zh2 / "replayed_fix.sty").is_file()
@@ -197,3 +198,45 @@ def test_retranslate_transport_error_does_not_publish(tmp_path: Path) -> None:
     assert res.published is False
     assert res.error_code == "provider_error"
     assert published == []
+
+
+def test_same_parent_candidates_are_isolated_and_stale_plan_rejected(
+    tmp_path: Path,
+) -> None:
+    work, rows, translations, rev1_dir = _initial_build(tmp_path)
+    legacy = work / "builds" / "rev-2-hjfy-pdflatex"
+    legacy.mkdir()
+    sentinel = legacy / "keep"
+    sentinel.write_bytes(b"original")
+
+    async def build(marker: str) -> RetranslateResult:
+        return await retranslate_chunk(
+            work_dir=work,
+            base_dir=work / "base",
+            main_rel="main.tex",
+            target_seq=0,
+            chunk_rows=rows,
+            translations=translations,
+            published_rev=1,
+            engine_name="hjfy-pdflatex",
+            translator=_RetranslateMarkTranslator(marker),
+            config=RunConfig(work_dir=work, engine_factory=RecordingEngine),
+            prior_build_dir=rev1_dir,
+        )
+
+    async def race() -> list[RetranslateResult]:
+        return await asyncio.gather(build("第一稿"), build("第二稿"))
+
+    left, right = asyncio.run(race())
+    assert left.artifacts
+    assert right.artifacts
+    assert left.artifacts.build_dir != right.artifacts.build_dir
+    for candidate, marker in ((left.artifacts, "第一稿"), (right.artifacts, "第二稿")):
+        assert marker in candidate.files["dual_json"].read_text(encoding="utf-8")
+        assert candidate.files["zh_pdf"].is_file()
+    assert sentinel.read_bytes() == b"original"
+    assert not list(legacy.parent.glob(".candidate-*"))
+    rows[-1]["src_text"] = "stale"
+    rejected = asyncio.run(build("第三稿"))
+    assert rejected.error_code == "parse"
+    assert not rejected.published

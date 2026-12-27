@@ -96,6 +96,7 @@ def scan_tex_tree(
     *,
     main: Path | None = None,
     on_file: Callable[[Path], None] | None = None,
+    supplement: Callable[[ScanResult], ScanResult] | None = None,
     front_matter: frozenset[str] = frozenset(),
 ) -> TexTreeScan:
     r"""枚举树内 ``.tex`` → 四级分流（e2e/worker 两分支共享的扫描段单源）。
@@ -106,6 +107,7 @@ def scan_tex_tree(
     其余解析崩记 fault（单文件崩不拖垮整树，原文保留）→
     无散文记 support → 余者入 ``parsed``。
     ``on_file`` 逐文件回调——worker 取消轮询挂点，CLI/bench 调用方缺省。
+    ``supplement`` 在文件级散文判定前补充分块，使纯表格子文件也参与可达性检查。
     ``front_matter`` = preamble 前置发射白名单（透传 ``parse_file``）。
     ``main`` 非空时按 ``\\input`` 闭包裁剪 ``parsed``（``_drop_unreachable``）。
     """
@@ -116,11 +118,9 @@ def scan_tex_tree(
     ):
         if on_file is not None:
             on_file(f)
-        if f.name.startswith("."):
-            continue  # 隐文件不进翻译集
         lowered = f.name.lower()
-        if lowered.endswith(RTX_TEX_SUFFIX):
-            continue  # REVTeX 运行时转储不进翻译集
+        if lowered.startswith(".") or lowered.endswith(RTX_TEX_SUFFIX):
+            continue  # 隐文件与 REVTeX 运行时转储不进翻译集
         rel = f.relative_to(root).as_posix()
         if lowered.endswith(CODE_TEX_SUFFIX):
             out.support.append(rel)
@@ -135,6 +135,8 @@ def scan_tex_tree(
                 continue
             out.fault.append((rel, exc))  # 记名可审计，该文件按原文保留
             continue
+        if supplement is not None:
+            res = supplement(res)
         if not file_has_prose(res.chunks):
             # 无散文（pstricks/epsf/宏件/gnuplot 转储）——送译即腐蚀，
             # 按原文保留；与 fault 分流：这里是有意跳过而非失败

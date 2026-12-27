@@ -5,8 +5,8 @@
 1. ``prepare_base`` / ``parse_base``（见 ``tex_base.py``）：准备不可变、引擎无关的 ``base/``
    并解析稳定分块；
 2. 经 ``xlat.pipeline.XlatPipeline`` 异步翻译，支持校验、术语表与断点续跑；
-3. ``compile_and_align_revision``（见 ``tex_compile.py``）：构建隔离目录
-   ``builds/rev-<N>-<eng>/``，支持跨引擎零重译回退、双语对齐与原子发布。
+3. ``compile_and_align_revision``（见 ``tex_revision.py``）：构建隔离目录
+   ``builds/rev-<N>-<eng>-<token>/``，支持跨引擎零重译回退、双语对齐与原子发布。
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from texlate.pipeline.config import (
     RunConfig,
     RunResult,
     auto_glossary_fn,
+    chunk_error_code,
     delivered,
     load_glossary,
     new_usage_meter,
@@ -51,7 +52,7 @@ from texlate.pipeline.tex_base import (
     parse_base,
     prepare_base,
 )
-from texlate.pipeline.tex_compile import (
+from texlate.pipeline.tex_revision import (
     compile_and_align_revision,
 )
 from texlate.xlat.client import ChatClient
@@ -253,6 +254,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                     work_dir / "state",
                     model=str(model_name),
                     pipeline_version="pipeline-v2",
+                    target_lang=config.target_lang,
                 )
             ag_on = env_switch(
                 ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False
@@ -306,6 +308,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                 if cid in blocked_cids:
                     row["status"] = "fallback_orig"
                     row["translation"] = row["src_text"]
+                    row["error_code"] = "env_judge"
                     continue
                 res_c = by_cid.get(cid)
                 if res_c is not None and delivered(res_c.status, res_c.translation):
@@ -317,6 +320,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                         "fallback_orig" if res_c.status == "skipped" else "failed"
                     )
                     row["translation"] = res_c.translation or row["src_text"]
+                    row["error_code"] = chunk_error_code(res_c)
             cb.sink_event(
                 "translate",
                 {
@@ -354,6 +358,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
     result.stats["fault_files"] = parsed.fault_files
     result.report["work"] = str(work_dir)
     result.report["normalize"] = norm_stats
+    translations = result.stats.get("updated_translations", translations)
     result.report["translate"] = {
         "chunks": len(chunk_rows),
         "ok": len(translations),

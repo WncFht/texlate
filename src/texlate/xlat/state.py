@@ -191,12 +191,14 @@ class StateStore:
         *,
         model: str = "",
         pipeline_version: str = "",
+        target_lang: str = "",
         save_every: int = 1,
     ) -> None:
         """`outdir` 为 output/{paper}/ 目录；`save_every` 控制追加批量（≥1）。"""
         self.outdir = Path(outdir)
         self.model = model
         self.pipeline_version = pipeline_version
+        self.target_lang = target_lang
         #: 每完成 `save_every` 块追加刷盘一次（默认逐块 O(1) 追加）
         self.save_every = max(1, save_every)
         self._completed: dict[str, None] = {}  # dict 当有序 set——重试块不重复登记
@@ -239,6 +241,12 @@ class StateStore:
         valid_lines = 0
         bad_lines = 0
 
+        scope = {
+            "model": self.model,
+            "pipeline_version": self.pipeline_version,
+            "target_lang": self.target_lang,
+        }
+        selected = not any(scope.values())
         for idx, raw_ln in enumerate(raw_bytes.splitlines(), start=1):
             if not raw_ln.strip():
                 continue
@@ -265,6 +273,11 @@ class StateStore:
                 continue
             kind = obj.get("type")
             if kind == "meta":
+                # 同一目录可能追加过多次运行。仅回放与调用方指定条件一致的区间。
+                selected = all(not v or obj.get(k) == v for k, v in scope.items())
+                if not selected:
+                    valid_lines += 1
+                    continue
                 ver = obj.get("version")
                 if ver is not None and ver != STATE_VERSION:
                     log.warning(
@@ -284,6 +297,8 @@ class StateStore:
                 if isinstance(obj.get("started_at"), str):
                     started_at = obj["started_at"]
                 valid_lines += 1
+            elif not selected:
+                continue
             elif kind == "chunk":
                 rec_raw = obj.get("record")
                 if not isinstance(rec_raw, dict):
@@ -338,6 +353,7 @@ class StateStore:
                 "version": STATE_VERSION,
                 "model": self.model,
                 "pipeline_version": self.pipeline_version,
+                "target_lang": self.target_lang,
                 "total_chunks": self._total_chunks,
                 "started_at": self._started_at,
             }
