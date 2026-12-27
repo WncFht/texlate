@@ -17,8 +17,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 from texlate.core.nets import JSON_FENCE_RX
 from texlate.xlat.client import (
     ChatClient,
+    ChatError,
     ChatOptions,
 )
+from texlate.xlat.hymt import is_hymt
 from texlate.xlat.retry import RetryPolicy, call_with_backoff
 
 if TYPE_CHECKING:
@@ -224,6 +226,8 @@ class GatewayTranslator:
         prompt_cache_key: str | None = None,
         reasoning_effort: str | None = None,
     ) -> ChatOptions:
+        if is_hymt(self.model):
+            return ChatOptions(temperature=0, max_tokens=max_tokens, extra={"seed": 7})
         # 渠道显式配置的非空 reasoning_effort 始终优先；仅自动/未配置时接受阶段档位提示
         effective_effort = self.reasoning_effort or (reasoning_effort or "")
         return ChatOptions(
@@ -246,10 +250,13 @@ class GatewayTranslator:
         reasoning_effort: str | None = None,
     ) -> str:
         """一次翻译调用（内部仅做传输层 HTTP 退避，截断立即上抛交语义二分层）。"""
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ]
+        messages = [{"role": "user", "content": user}]
+        if is_hymt(self.model):
+            if system or response_format:
+                msg = "Hy-MT3 只支持单段翻译"
+                raise ChatError(msg)
+        else:
+            messages.insert(0, {"role": "system", "content": system})
 
         async def _go() -> str:
             release = await _scope_pool.acquire(self.limits)

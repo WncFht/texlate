@@ -34,6 +34,14 @@ latex.api.scan_tex_tree (chunks[])
 
 `PROMPT_VERSION` 参与产物键与段缓存身份，共享包单独记录 `prompt_ver`。变更后旧产物可阅读，新请求不会沿用旧版提示的普通缓存。实测边界见 [Flash 请求对照](../research/2026-12-28-Flash翻译请求对照.md)。
 
+### Hy-MT3 单段翻译
+
+在 OpenAI 兼容渠道中填写本地推理服务地址和实际模型名，例如 `http://127.0.0.1:19696/v1` 和 `hy-mt3-1.8b`。模型名按最后一个斜杠后的部分识别，兼容 `tencent/Hy-MT3-1.8B-Q8`。地址决定原文发往何处，模型名只决定请求格式。请先启动推理服务并核对地址。
+
+`xlat/hymt.py` 每段只发一条 user 消息，温度为 0，种子为 7。默认输出上限为原段字符数加 150，限制在 300 到 2,048 token 之间。该路径跳过合批、自动抽词、术语表、论文上下文和槽位 JSON，沿用分块、去重、并发限制、用量记录与译文校验。选择依据见[本地提示对照](../research/2026-12-28-占位符上下文与原生定位.md)。
+
+首译用临时 `[[TEX_n]]` 保护短代码、命令和特殊字符。每个临时标记须恰好返回一次，解码后再检查原段的标记和结构。校验失败时改为给段内每个占位符单独编号，换行和紧随的缩进共用一个编号。解码后仍须通过原段校验，失败时再尝试按句拆分。重译只发送原段，编译日志和上轮译文不进入请求。
+
 ## 3. 占位符族（`xlat/placeholders.py`）
 
 | 族   | 标记示例                                                                                      | 作用                                             |
@@ -66,6 +74,10 @@ latex.api.scan_tex_tree (chunks[])
 | 段级     | `xlat/state.py::segment_key`（角色、原文、上下文开关与当前块引用的标记原值摘要）                                         | 调用方缓存或服务端 `translation_cache` 表 |
 | 任务级   | `pipeline/share.py::cache_key_for`（论文 id@版本、模型、`PIPELINE_VERSION`、语言、通道、前置集、产物选项与可选凭据指纹） | 服务端 `tasks.cache_key` 活跃去重索引     |
 
+当原段不含零宽空格（U+200B）时，所有模型的译文在校验前移除该字符，段缓存命中和断点恢复也做同样处理。
+
+长段拆分后，只有全部子块成功且合并译文通过整段校验与拦截网，才会写入原段缓存。下次整段命中时可直接跳过子块翻译，全文命中时也跳过自动抽词。
+
 `TEXLATE_CACHE_SCOPE=per_key` 时任务级与段级键均混入 API key 摘要实现按凭据隔离，默认 `shared` 共享公开论文译文。服务端只复用同租户的已完成任务。任务键纳入引擎、入口、术语表路径、翻译和修复配置，忽略并发等调度参数。就地修改同路径词表时应请求重新生成。`xlat/state.py` 将断点追加到权限为 0600 的 `state.jsonl`。本地 TeX 和文档导出按模型、管线版本和目标语言过滤运行记录，缺少所需身份的旧记录不会命中。
 
 ## 7. 术语表与自动术语抽取（`xlat/glossary.py` + `xlat/autogloss.py`）
@@ -87,7 +99,8 @@ latex.api.scan_tex_tree (chunks[])
 
 - 脱敏函数 `redact()` 统一擦除 Bearer token、常见密钥前缀与当前活跃密钥。
 - `xlat/mock.py::MockTranslator` 仅在显式 `--mock` 或 `TEXLATE_TRANSLATOR=mock` 时启用；真实服务路径缺少凭据时抛出认证错误进入 `needs_auth`，绝不静默产出占位译文。
-- 服务端运行器（`server/runner/translators.py`）基于 L1 `channels/` 路由装配 `FallbackTranslator`：优先尝试活动渠道内的其余启用模型，再按优先级降序回退至其他已启用渠道（请求头传入的一次性 BYOK 凭据绝不跨渠道扩散），每次失败通过 `Cooldowns` 记录渠道级或模型级冷却，非首候选成功时记录 `served_by` 与 `channel_fallback` 告警。支持为模型配置 `reasoning_effort`（`low|medium|high|max`）并纳入缓存指纹。
+- 选择 `deepseek-v4.1-flash`、`deepseek-v4-flash` 或 Hy-MT3 为主模型时，服务端只在原渠道重试该模型，忽略 `retry_model`。Hy-MT3 也不会接收其他模型的回退请求。
+- 其他主模型的服务端运行器（`server/runner/translators.py`）基于 L1 `channels/` 路由装配 `FallbackTranslator`：优先尝试活动渠道内的其余启用模型，再按优先级降序回退至其他已启用渠道（请求头传入的一次性 BYOK 凭据绝不跨渠道扩散），每次失败通过 `Cooldowns` 记录渠道级或模型级冷却，非首候选成功时记录 `served_by` 与 `channel_fallback` 告警。支持为模型配置 `reasoning_effort`（`low|medium|high|max`）并纳入缓存指纹。
 
 ## 9. 状态词表
 

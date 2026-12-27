@@ -161,3 +161,15 @@ def test_make_slots_short_prose_unsplit() -> None:
     slots, seq = rp._make_slots("short prose [[MATH_1]] tail")  # noqa: SLF001
     assert len(slots) == 2  # noqa: PLR2004
     assert [k for k, _ in seq] == ["slot", "ph", "slot"]
+
+
+def test_remove_only_generated_zero_width_spaces() -> None:
+    for src, expected in [("source", "测试"), ("source\u200b", "测\u200b试")]:
+        zh, error, _ = rt.assess_answer(
+            src,
+            "测\u200b试",
+            repair_fn=None,
+            validate_fn=lambda _s, z, want=expected: "" if z == want else "dirty",
+        )
+        assert zh == expected
+        assert not error

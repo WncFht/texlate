@@ -17,7 +17,7 @@ import logging
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
-from texlate.xlat import placeholders, prompts
+from texlate.xlat import hymt, placeholders, prompts
 from texlate.xlat._errors import HTTP_UNAUTHORIZED
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
 from texlate.xlat.batch import (
@@ -48,7 +48,12 @@ from texlate.xlat.pipeline.types import (
     ChunkResult,
     PipelineConfig,
 )
-from texlate.xlat.retry import assess_answer, bare_token_audit, no_contract_retry
+from texlate.xlat.retry import (
+    assess_answer,
+    bare_token_audit,
+    clean_generated_spaces,
+    no_contract_retry,
+)
 from texlate.xlat.state import StateStore, segment_key
 from texlate.xlat.validate.veto import apply_veto, has_veto
 
@@ -154,6 +159,7 @@ class XlatPipeline:
     ) -> None:
         """组装编排器；可传入预构建 ``prefix`` 与可选 ``reconcile_fn``（用于 EPUB marker 调和前置）。"""
         self.translator = translator
+        self._hymt = hymt.is_hymt(getattr(translator, "model", "") or "")
         self.cfg = config or PipelineConfig()
         self._slots = asyncio.Semaphore(self.cfg.concurrency)
         if config is None:
@@ -217,6 +223,18 @@ class XlatPipeline:
         self, chunks: list[ChunkIn], auto_terms: dict[str, str] | None = None
     ) -> PaperPromptPrefix:
         """文档级物化并冻结 ``PaperPromptPrefix``——全篇跑批期间 system 逐字节恒定。"""
+        if self._hymt:
+            self.prefix = prompts.PaperPromptPrefix(
+                system="",
+                cache_key="",
+                src_lang=self.cfg.src_lang,
+                tgt_lang=self.cfg.tgt_lang,
+                doc_glossary={},
+                paper_ctx="",
+                ph_manifest="",
+                prompt_domain=self.cfg.prompt_domain,
+            )
+            return self.prefix
         self.prefix = prompts.document_prefix(
             ((c.kind, c.content) for c in chunks),
             src_lang=self.cfg.src_lang,
@@ -237,6 +255,13 @@ class XlatPipeline:
         return segment_key(
             c.content,
             c.kind,
+            invalidation_tags=(
+                getattr(self.translator, "model", ""),
+                self.cfg.tgt_lang,
+                self.cfg.prompt_domain,
+            )
+            if self._hymt
+            else (),
             masked_snapshot=repr((self.cfg.context_guidance, bindings)),
         )
 
@@ -253,7 +278,7 @@ class XlatPipeline:
         key = self.seg_key(c)
         if key not in self.cache:
             return None
-        zh = self.cache[key]
+        zh = clean_generated_spaces(c.content, self.cache[key])
         if has_veto(c.content, zh):
             del self.cache[key]
             log.warning("evicted poisoned cache entry for %s", c.chunk_id)
@@ -530,9 +555,14 @@ class XlatPipeline:
         *,
         batch_id: str = "",
         initial_failure: tuple[str, str] | None = None,
+        use_cache: bool = True,
     ) -> ChunkResult:
         """单块入口：缓存命中短路 → KV 温热有界翻译/修复。"""
-        if initial_failure is None and (hit := self._cache_hit(c, batch_id)):
+        if (
+            use_cache
+            and initial_failure is None
+            and (hit := self._cache_hit(c, batch_id))
+        ):
             return hit
         res = await translate_or_repair_chunk(
             c,
@@ -549,7 +579,8 @@ class XlatPipeline:
         if res.status in ("ok", "partial"):
             if self.reconcile_fn is not None:
                 res.translation = self.reconcile_fn(c, res.translation)
-            self._cache_store(c, res.translation)
+            if use_cache:
+                self._cache_store(c, res.translation)
         return res
 
     async def _degrade_one(
@@ -572,7 +603,15 @@ class XlatPipeline:
     async def retranslate_chunk(
         self, c: ChunkIn, compile_feedback: str
     ) -> ChunkResult | None:
-        """Logfix / 人工回灌单发重译：100% 复用冻结 ``PaperPromptPrefix``，不走阶梯。"""
+        """重译候选不写段缓存。通用模型复用冻结前缀并读取编译反馈。"""
+        if self._hymt:
+            # 重新请求原段，不把日志当原文翻译，也不读写正常的段缓存。
+            try:
+                result = await self._one_chunk(c, use_cache=False)
+            except ChatError:
+                return None
+            apply_veto(result)
+            return result
         prefix = self._ensure_prefix()
         directive = prompts.mode_directive(
             c.kind,
@@ -657,49 +696,59 @@ class XlatPipeline:
                     for c in members
                 ]
         if item.kind == "split":
-            parent, pieces = item.parent, item.pieces
-            translations: list[str] = []
-            warnings: list[str] = []
-            kinds: list[str] = []
-            attempts = 0
-            worst = "ok"
-            for piece in pieces:
-                try:
-                    r = await self._one_chunk(piece)
-                except Exception as e:  # noqa: BLE001 -- 片段崩不拖全块
-                    r = self._skip(piece, f"split piece crash: {e}", kind=_kind_of(e))
-                translations.append(r.translation)
-                warnings += r.warnings
-                kinds.append(r.error_kind)
-                attempts += r.attempts
-                if r.status in ("fault", "skipped"):
-                    worst = "fault"
-                elif r.status == "partial" and worst == "ok":
-                    worst = "partial"
-            merged = " ".join(translations)
-            status = worst if worst != "ok" else "ok"
-            if status == "fault":
-                warnings.append(f"best-effort zh (unspliced): {merged[:200]}")
-            return [
-                ChunkResult(
-                    chunk_id=parent.chunk_id,
-                    source=parent.content,
-                    translation=parent.content if status == "fault" else merged,
-                    kind=parent.kind,
-                    status=status,
-                    skip_reason="split piece(s) failed" if status == "fault" else "",
-                    attempts=attempts,
-                    warnings=warnings,
-                    error_kind=(
-                        "auth" if "auth" in kinds else next((k for k in kinds if k), "")
-                    ),
-                )
-            ]
+            return await self._process_split(item)
         c = item.chunk
         try:
             return [await self._one_chunk(c)]
         except Exception as e:  # noqa: BLE001 -- 同上
             return [self._skip(c, f"chunk crash: {e}", kind=_kind_of(e))]
+
+    async def _process_split(self, item: WorkItem) -> list[ChunkResult]:
+        """按子块翻译，在原块边界合并状态与译文。"""
+        parent, pieces = item.parent, item.pieces
+        translations: list[str] = []
+        warnings: list[str] = []
+        kinds: list[str] = []
+        attempts = 0
+        status = "ok"
+        for piece in pieces:
+            try:
+                r = await self._one_chunk(piece)
+            except Exception as e:  # noqa: BLE001 -- 片段崩不拖全块
+                r = self._skip(piece, f"split piece crash: {e}", kind=_kind_of(e))
+            translations.append(r.translation)
+            warnings += r.warnings
+            kinds.append(r.error_kind)
+            attempts += r.attempts
+            if r.status in ("fault", "skipped"):
+                status = "fault"
+            elif r.status == "partial" and status == "ok":
+                status = "partial"
+        merged = " ".join(translations)
+        if status == "fault":
+            warnings.append(f"best-effort zh (unspliced): {merged[:200]}")
+        elif (
+            status == "ok"
+            and self.cache is not None
+            and not self.validator(parent.content, merged)
+        ):
+            # 服务端只预热父块键。合并成功后保存整段，复跑无需再抽词和逐片请求。
+            self._cache_store(parent, merged)
+        return [
+            ChunkResult(
+                chunk_id=parent.chunk_id,
+                source=parent.content,
+                translation=parent.content if status == "fault" else merged,
+                kind=parent.kind,
+                status=status,
+                skip_reason="split piece(s) failed" if status == "fault" else "",
+                attempts=attempts,
+                warnings=warnings,
+                error_kind=(
+                    "auth" if "auth" in kinds else next((k for k in kinds if k), "")
+                ),
+            )
+        ]
 
     def _load_resumed(
         self, fatal: _FatalLedger
@@ -711,6 +760,7 @@ class XlatPipeline:
         done_map: dict[str, ChunkResult] = {}
         for cid, rec in recs.items():
             res = ChunkResult.from_record(rec)
+            res.translation = clean_generated_spaces(res.source, res.translation)
             ledger_veto(fatal, res)
             done_map[cid] = res
         completed = {
@@ -800,6 +850,8 @@ class XlatPipeline:
         split_items: list[WorkItem],
     ) -> list[WorkItem]:
         """按 kind 分组全量装箱，单成员组走 ``single`` 路径。"""
+        if self._hymt:
+            return [WorkItem("single", c) for c in pending] + split_items
         by_kind: dict[str, list[ChunkIn]] = {}
         for c in pending:
             by_kind.setdefault(c.kind, []).append(c)
@@ -961,7 +1013,7 @@ class XlatPipeline:
         if not self._pinned_prefix:
             auto_terms = (
                 await self._auto_glossary(chunks)
-                if unique_pending or unique_splits
+                if not self._hymt and (unique_pending or unique_splits)
                 else {}
             )
             self._materialize(chunks, auto_terms)

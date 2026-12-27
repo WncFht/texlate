@@ -70,6 +70,7 @@ class _CancellableTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if self._should_cancel():
             raise asyncio.CancelledError
@@ -81,6 +82,7 @@ class _CancellableTranslator:
             max_tokens=max_tokens,
             response_format=response_format,
             prompt_cache_key=prompt_cache_key,
+            reasoning_effort=reasoning_effort,
         )
 
 

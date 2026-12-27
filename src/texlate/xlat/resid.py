@@ -71,7 +71,7 @@ from texlate.xlat.client import (
 from texlate.xlat.pipeline.repair import BudgetGuard
 from texlate.xlat.pipeline.translator import call_translator
 from texlate.xlat.placeholders import decode_newlines
-from texlate.xlat.retry import no_contract_retry
+from texlate.xlat.retry import clean_generated_spaces, no_contract_retry
 from texlate.xlat.state import segment_key
 
 if TYPE_CHECKING:
@@ -917,7 +917,7 @@ async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
             table[r] = None
 
     def _record_result(run: str, raw_part: str) -> None:
-        zh = _clean_zh(decode_newlines(raw_part))
+        zh = _clean_zh(clean_generated_spaces(run, decode_newlines(raw_part)))
         if zh is not None and cache is not None:
             cache[cache_key(run)] = zh
         elif zh is None and seen_none is not None:

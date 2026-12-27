@@ -109,6 +109,7 @@ class MockTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """返回 mock 译文（自动剥离 ``<untrusted_source>`` 外壳与参考块）。"""
         self.calls.append(
@@ -118,6 +119,7 @@ class MockTranslator:
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "prompt_cache_key": prompt_cache_key,
+                "reasoning_effort": reasoning_effort,
             }
         )
         inner = unwrap_untrusted(user)

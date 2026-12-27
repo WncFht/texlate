@@ -36,6 +36,7 @@ from texlate.xlat.client import (
     normalize_base_url,
     provider_for_url,
 )
+from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import GatewayTranslator, MockTranslator
 from texlate.xlat.pipeline.translator import call_translator
 
@@ -261,7 +262,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
             if not entry.enabled:
                 continue
             wire = wire_model(entry)
-            if wire in exclude or cooldowns.is_cooled(ch.id, wire):
+            if is_hymt(wire) or wire in exclude or cooldowns.is_cooled(ch.id, wire):
                 continue
             exclude.add(wire)
             arms.append(
@@ -280,7 +281,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
         if entry is None:
             continue
         wire = wire_model(entry)
-        if cooldowns.is_cooled(ch.id, wire):
+        if is_hymt(wire) or cooldowns.is_cooled(ch.id, wire):
             continue
         base_url = ch.base_url
         key, _src = credential_for(ch)
@@ -330,10 +331,14 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
         raise AuthError(msg)
 
     model = secrets.model or DEFAULT_MODEL
+    # 这两种翻译协议固定模型，传输层仍可在原端点退避重试。
+    leaf = model.rsplit("/", 1)[-1].lower()
+    if is_hymt(model) or leaf in {"deepseek-v4.1-flash", "deepseek-v4-flash"}:
+        retry = False
     retry_model = ""
     if retry:
         rm = str(options.get("retry_model") or "").strip()
-        if rm and rm != model:
+        if rm and rm != model and not is_hymt(rm):
             try:
                 retry_model = validate_model(rm)
             except ValueError:
@@ -360,7 +365,7 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
             "autogloss_terms",
             reasoning_effort=effort,
         )
-        if opt_switch(options, "auto_glossary", lambda: False)
+        if not is_hymt(model) and opt_switch(options, "auto_glossary", lambda: False)
         else None
     )
     primary = GatewayTranslator(

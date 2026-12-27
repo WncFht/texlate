@@ -163,6 +163,28 @@ class TestEndToEnd:
         assert out[0].status == "ok"
         assert pl.MOCK_ZH in out[0].translation
 
+    def test_warm_split_skips_translation_and_glossary(self) -> None:
+        calls = []
+
+        async def extract(texts: list[str]) -> dict[str, str]:
+            calls.append(texts)
+            return {}
+
+        cfg = pl.PipelineConfig(hard_limit=40, auto_glossary_fn=extract)
+        chunk = mk_chunk("Sentence one here. " * 10, "big")
+        cache: dict[str, str] = {}
+        tr = pl.MockTranslator()
+        pipe = pl.XlatPipeline(tr, config=cfg, cache=cache)
+        (first,) = asyncio.run(pipe.run([chunk]))
+        assert tr.calls
+        assert first.status == "ok"
+        assert cache[pipe.seg_key(chunk)] == first.translation
+        tr.calls.clear()
+        (repeat,) = asyncio.run(pipe.run([chunk]))
+        assert repeat.translation == first.translation
+        assert not tr.calls
+        assert calls == [[chunk.content]]
+
     def test_validator_failure_falls_back(self) -> None:
         """validator 恒败 → fallback_orig → status=fault + skipped。"""
         out = run_pipeline(

@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from texlate.xlat import placeholders, prompts
+from texlate.xlat import hymt, placeholders, prompts
 from texlate.xlat.batch import _best_split, _safe_cut, sentence_ends, split_long_chunk
 from texlate.xlat.client import LengthTruncatedError, usage_stage
 from texlate.xlat.pipeline.translator import _strip_json_fence, call_translator
@@ -325,6 +325,51 @@ class _ChunkCtx:
         else:
             self._parent._record_call()  # noqa: SLF001 -- 同类父子预算链递推记账
 
+    @property
+    def translation_only(self) -> bool:
+        return hymt.is_hymt(getattr(self.translator, "model", "") or "")
+
+    async def translate_text(
+        self,
+        text: str,
+        *,
+        previous: tuple[str, str] | None = None,
+        max_tokens: int | None = None,
+    ) -> tuple[str, str, list[str]] | None:
+        """首译、纠错和二分共用一次调用及校验。单段模型只看本次原文。"""
+        # 本地重试不让模型预测段尾缩进和换行，回填后仍执行完整对账。
+        core = text
+        if self.translation_only and previous is not None:
+            stripped = text.rstrip(" \t\r\n")
+            if not stripped.endswith("\\"):
+                core = stripped
+        encoded = placeholders.encode_newlines(core)[0]
+        table: dict[str, str] = {}
+        if self.translation_only:
+            user, table = hymt.encode(
+                encoded, self.cfg.tgt_lang, retry=previous is not None
+            )
+            max_tokens = min(self.cfg.max_tokens, 2048, max(300, len(text) + 150))
+        elif previous is not None:
+            user = _make_repair_user(self.chunk, encoded, *previous, cfg=self.cfg)
+        else:
+            user = self.cfg.source_message([self.chunk], encoded)
+        raw = await self.invoke(user=user, max_tokens=max_tokens)
+        if raw is None:
+            return None
+        if self.translation_only:
+            restored = hymt.decode(raw, table)
+            if restored is None:
+                return "", "temporary TeX marker mismatch", []
+            raw = restored
+        return assess_answer(
+            text,
+            placeholders.decode_newlines(raw) + text[len(core) :],
+            audit_err=bare_token_audit(encoded, raw),
+            repair_fn=self.repair_fn,
+            validate_fn=self.validator,
+        )
+
     async def invoke(
         self,
         *,
@@ -342,14 +387,16 @@ class _ChunkCtx:
         async with self.slots:
             return await call_translator(
                 self.translator,
-                system=self.prefix.system,
+                system="" if self.translation_only else self.prefix.system,
                 user=user,
                 temperature=self.cfg.temperature,
                 max_tokens=max_tokens
                 if max_tokens is not None
                 else self.cfg.max_tokens,
                 response_format=response_format,
-                prompt_cache_key=self.prefix.cache_key,
+                prompt_cache_key=None
+                if self.translation_only
+                else self.prefix.cache_key,
             )
 
 
@@ -430,10 +477,8 @@ async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归并发二�
     on_trunc_only: bool,
 ) -> tuple[str | None, str]:
     """递归按句并发二分翻译片段（受分支对称子配额与 ``max_depth`` 双重约束）。"""
-    encoded = placeholders.encode_newlines(text)[0]
-    user = ctx.cfg.source_message([ctx.chunk], encoded)
     try:
-        raw = await ctx.invoke(user=user)
+        answer = await ctx.translate_text(text)
     except LengthTruncatedError:
         if depth < max_depth and (
             parts := bisect_text(text, allow_whitespace_fallback=True)
@@ -453,35 +498,26 @@ async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归并发二�
                 )
         # 不可分或子配额不足继续二分：尝试单次 16384 兜底
         fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
-        if fallback_toks > ctx.cfg.max_tokens and ctx.can_call(1):
+        if (
+            not ctx.translation_only
+            and fallback_toks > ctx.cfg.max_tokens
+            and ctx.can_call(1)
+        ):
             try:
-                raw2 = await ctx.invoke(user=user, max_tokens=fallback_toks)
+                second = await ctx.translate_text(text, max_tokens=fallback_toks)
             except LengthTruncatedError as e:
                 return None, str(e)
-            if raw2 is not None:
-                zh2, err2, w2 = assess_answer(
-                    text,
-                    placeholders.decode_newlines(raw2),
-                    audit_err=bare_token_audit(encoded, raw2),
-                    repair_fn=ctx.repair_fn,
-                    validate_fn=ctx.validator,
-                )
+            if second is not None:
+                zh2, err2, w2 = second
                 if not err2:
                     ctx.warnings.extend(w2)
                     return zh2, ""
                 return None, err2
         return None, "length truncated"
 
-    if raw is None:
+    if answer is None:
         return None, "budget exhausted"
-
-    zh, err, w = assess_answer(
-        text,
-        placeholders.decode_newlines(raw),
-        audit_err=bare_token_audit(encoded, raw),
-        repair_fn=ctx.repair_fn,
-        validate_fn=ctx.validator,
-    )
+    zh, err, w = answer
     if not err:
         ctx.warnings.extend(w)
         return zh, ""
@@ -544,25 +580,19 @@ async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断并发二分与
                 return None, "", err
             return None, "", b_err or "k1 bisect failed"
 
-        # 不可切分：回退单次 max_tokens=16384
+        # 不可切分时仅通用模型可追加输出预算。
+        if ctx.translation_only:
+            return None, "", "length truncated"
         if not ctx.can_call(1):
             return None, "", "budget exhausted on k1 truncation"
-        encoded = placeholders.encode_newlines(src)[0]
-        user = ctx.cfg.source_message([ctx.chunk], encoded)
         fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
         try:
-            raw = await ctx.invoke(user=user, max_tokens=fallback_toks)
+            answer = await ctx.translate_text(src, max_tokens=fallback_toks)
         except LengthTruncatedError as e:
             return None, "", str(e)
-        if raw is None:
+        if answer is None:
             return None, "", "budget exhausted"
-        zh, err, w = assess_answer(
-            src,
-            placeholders.decode_newlines(raw),
-            audit_err=bare_token_audit(encoded, raw),
-            repair_fn=ctx.repair_fn,
-            validate_fn=ctx.validator,
-        )
+        zh, err, w = answer
         if not err:
             ctx.warnings.extend(w)
             ctx.warnings.append(
@@ -666,7 +696,6 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
         repair_fn=repair_fn,
         budget=budget,
     )
-    encoded = placeholders.encode_newlines(c.content)[0]
     prev_zh = ""
     prev_err = ""
 
@@ -674,10 +703,9 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     if initial_failure is not None:
         prev_zh, prev_err = initial_failure
     else:
-        user0 = cfg.source_message([c], encoded)
         try:
             with usage_stage("translate"):
-                raw0 = await ctx.invoke(user=user0)
+                first = await ctx.translate_text(c.content)
         except LengthTruncatedError as e:
             zh_k1, status_k1, err_k1 = await _recover_k1_truncation(ctx)
             if zh_k1 is not None:
@@ -704,7 +732,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 warnings=ctx.warnings,
                 error_kind="provider",
             )
-        if raw0 is None:
+        if first is None:
             ctx.warnings.append("budget_guard_exceeded: fallback to original")
             return ChunkResult(
                 chunk_id=c.chunk_id,
@@ -718,13 +746,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 warnings=ctx.warnings,
                 error_kind="validate",
             )
-        zh0, err0, w0 = assess_answer(
-            c.content,
-            placeholders.decode_newlines(raw0),
-            audit_err=bare_token_audit(encoded, raw0),
-            repair_fn=repair_fn,
-            validate_fn=validator,
-        )
+        zh0, err0, w0 = first
         if not err0:
             ctx.warnings.extend(w0)
             return ChunkResult(
@@ -743,20 +765,15 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     with usage_stage("retry"):
         # 1. 热前缀带错重试 + render_value_context
         if ctx.can_call(1):
-            repair_user = _make_repair_user(c, encoded, prev_zh, prev_err, cfg=cfg)
             try:
-                raw1 = await ctx.invoke(user=repair_user)
-            except LengthTruncatedError:
-                raw1 = None
-                ctx.warnings.append("hot-prefix repair truncated")
-            if raw1 is not None:
-                zh1, err1, w1 = assess_answer(
-                    c.content,
-                    placeholders.decode_newlines(raw1),
-                    audit_err=bare_token_audit(encoded, raw1),
-                    repair_fn=repair_fn,
-                    validate_fn=validator,
+                repaired = await ctx.translate_text(
+                    c.content, previous=(prev_zh, prev_err)
                 )
+            except LengthTruncatedError:
+                repaired = None
+                ctx.warnings.append("repair truncated")
+            if repaired is not None:
+                zh1, err1, w1 = repaired
                 if not err1:
                     ctx.warnings.extend(w1)
                     return ChunkResult(
@@ -770,7 +787,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                         warnings=ctx.warnings,
                     )
                 prev_zh, prev_err = zh1, err1
-                ctx.warnings.append(f"hot-prefix repair failed: {err1}")
+                ctx.warnings.append(f"repair failed: {err1}")
 
         # 2. 按句并发二分（深度 1，左右对称子配额各 1 次，为热 slots 预留额度）
         if ctx.can_call(2) and (
@@ -815,7 +832,11 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 )
 
         # 3. 热前缀 1 轮 slots（校验二分后仍留 ≥1 次调用配额，确保可达）
-        slots_zh = await _try_hot_slots(ctx, encoded)
+        slots_zh = (
+            None
+            if ctx.translation_only
+            else await _try_hot_slots(ctx, placeholders.encode_newlines(c.content)[0])
+        )
         if slots_zh is not None:
             return ChunkResult(
                 chunk_id=c.chunk_id,

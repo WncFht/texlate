@@ -213,6 +213,11 @@ def bare_token_audit(shown_src: str, zh_raw: str) -> str:
 _PUNCT_RUN_RX = re.compile(r"[.。…，]{20,}")
 
 
+def clean_generated_spaces(src: str, zh: str) -> str:
+    """去掉模型额外插入、会让 pdfTeX 报错的零宽空格，原文含此字符时保留。"""
+    return zh if "\u200b" in src else zh.replace("\u200b", "")
+
+
 def assess_answer(
     src: str,
     zh: str,
@@ -228,7 +233,7 @@ def assess_answer(
     返回 ``(zh, err, warnings)``——``err`` 空串即通过；``warnings``（修复抄回记录）
     只在调用方采纳该件时并入账本，被拒件不留 "recovered" 伪报。
     """
-    zh = _PUNCT_RUN_RX.sub(".", zh)
+    zh = _PUNCT_RUN_RX.sub(".", clean_generated_spaces(src, zh))
     warnings: list[str] = []
     if repair_fn is not None:
         zh, recovered = repair_fn(src, zh)
