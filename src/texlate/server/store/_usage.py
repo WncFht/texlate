@@ -188,10 +188,14 @@ class UsageRepo(_Repo):
             FROM tasks t LEFT JOIN task_usage u ON u.task_id=t.id
             WHERE t.tenant='local' AND t.is_mock=0 AND t.auth_source!='header'
               AND t.kind IN ('arxiv','arxiv_html','upload_tex')
-              AND t.status IN ('done','partial','failed')
+              AND t.status IN ('done','partial','fault')
               AND t.started_at IS NOT NULL AND t.finished_at >= t.started_at
+              -- 重新入队或单块重译可能换渠道，旧用量（包括导入记录）仍按任务累计。
+              AND t.execution_no=1
+              AND COALESCE(CASE WHEN json_valid(u.by_stage_json)
+                                THEN json_extract(u.by_stage_json,'$.retranslate.calls') END,0)=0
               AND (u.model IS NULL OR u.model=t.model)
-              AND (u.calls > 0 OR (t.status='failed' AND
+              AND (u.calls > 0 OR (t.status='fault' AND
                    CASE WHEN json_valid(t.error_json)
                         THEN json_extract(t.error_json,'$.code') END GLOB 'provider_*'))
               AND CASE WHEN json_valid(t.options_json)

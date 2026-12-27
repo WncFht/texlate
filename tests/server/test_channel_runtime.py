@@ -5,14 +5,21 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+import pytest
+from conftest import FakeEngine, make_app, upload_tex, wait_terminal
+from starlette.testclient import TestClient
+
+from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
+
 if TYPE_CHECKING:
-    from starlette.testclient import TestClient
+    from pathlib import Path
 
 
 def _configure(client: TestClient, *ids: str) -> None:
     channels = [
         {
             "id": cid,
+            "api_key": "sk-test",
             "base_url": "https://api.deepseek.com",
             "models": [{"model": "alias", "redirect_model": "wire"}],
         }
@@ -32,7 +39,7 @@ def _sample(client: TestClient, tid: str, *, cid: str = "", **fields: object) ->
     )
     data = {"started_at": 10, "finished_at": 20, "status": "done", **fields}
     store.tasks.update_fields(tid, **data)
-    if data["status"] != "failed":
+    if data["status"] != "fault":
         store.usage.record_usage(
             tid,
             model="wire",
@@ -56,13 +63,24 @@ def test_runtime_attribution(client: TestClient) -> None:
             client,
             "pin",
             cid="ch-a",
-            status="failed",
+            status="fault",
             finished_at=30,
             error_json='{"code":"provider_auth"}',
         )
-        _sample(client, "preflight", status="failed", error_json='{"code":"parse"}')
+        _sample(client, "preflight", status="fault", error_json='{"code":"parse"}')
         _sample(client, "import", started_at=None)
         _sample(client, "mock", is_mock=1)
+        _sample(client, "retry", execution_no=2)
+        _sample(client, "retranslate")
+        client.app.state.store.usage.record_usage(
+            "retranslate",
+            model="wire",
+            calls=1,
+            prompt_tokens=1,
+            completion_tokens=1,
+            latency_s=1,
+            by_stage={"retranslate": {"calls": 1}},
+        )
         _sample(client, "other", tenant="other")
         _sample(client, "header", auth_source="header")
         _sample(client, "removed", cid="deleted")
@@ -132,3 +150,62 @@ def test_runtime_server_gate(server_client: TestClient) -> None:
     assert (
         server_client.get("/api/channels/runtime").status_code == HTTPStatus.FORBIDDEN
     )
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (AuthError("unauthorized"), "provider_auth"),
+        (
+            RetryableHTTPError("busy", status=HTTPStatus.TOO_MANY_REQUESTS),
+            "provider_rate",
+        ),
+        (RetryableHTTPError("timeout"), "provider_timeout"),
+        (ChatError("error"), "provider_error"),
+    ],
+)
+@pytest.mark.usefixtures("clean_env")
+def test_runtime_upload_provider_fault(
+    tmp_path: Path, exc: ChatError, code: str
+) -> None:
+    """通过真实上传、worker 和任务快照验证无用量的上游失败。"""
+
+    def fail(_ctx: object) -> None:
+        raise exc
+
+    app = make_app(
+        tmp_path,
+        start_worker=True,
+        translator_factory=fail,
+        engine_factory=lambda _name: FakeEngine(),
+    )
+    with TestClient(app) as client:
+        _configure(client, "ch-a")
+        tid = upload_tex(client)["task_id"]
+        snapshot = wait_terminal(client, tid)
+        assert snapshot["status"] == "fault"
+        assert snapshot["error"]["code"] == code
+        (entry,) = client.get("/api/channels/runtime").json()["models"]
+        assert (entry["channel_id"], entry["model"]) == ("ch-a", "wire")
+        assert entry["failed"] == entry["tasks"] == 1
+        assert entry["calls"] == entry["readable"] == 0
+        assert entry["last_failure_at"] is not None
+        assert entry["last_success_at"] is None
+
+
+def test_retry_does_not_mix_imported_usage(client: TestClient) -> None:
+    """导入记录首次经 worker 重试后也有 started_at，但已有用量不会清零。"""
+    _configure(client, "ch-a")
+
+    def seed() -> None:
+        store = client.app.state.store
+        _sample(client, "retry", cid="ch-a", status="partial", started_at=None)
+        store.transition("retry", "queued")
+        store.transition("retry", "translating", force=True)
+        store.transition("retry", "fault", error={"code": "provider_error"}, force=True)
+        row = store.get("retry")
+        assert row["started_at"] is not None
+        assert store.usage.usage_for("retry")["calls"] > 0
+
+    client.portal.call(seed)
+    assert client.get("/api/channels/runtime").json()["models"] == []

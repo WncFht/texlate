@@ -42,8 +42,8 @@ class ChannelRuntimeResponse(BaseModel):
 
 
 def _summarize(channel_id: str, model: str, rows: list[dict[str, Any]]) -> ModelRuntime:
-    readable = [r for r in rows if r["readable"] and r["status"] != "failed"]
-    failed = [r for r in rows if r["status"] == "failed"]
+    readable = [r for r in rows if r["readable"] and r["status"] != "fault"]
+    failed = [r for r in rows if r["status"] == "fault"]
     duration = sum(r["finished_at"] - r["started_at"] for r in rows)
     return ModelRuntime(
         channel_id=channel_id,
