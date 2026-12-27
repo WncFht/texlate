@@ -2,7 +2,7 @@
 
 ``_compute_alignment`` 在单次 ``_char_stream``（PyMuPDF ``rawdict``）遍历中
 同时产出 ``seqpos`` 与 ``sentmap``；``align_for_build`` 是唯一缓存入口，按
-``SEQPOS_CACHE_VERSION = 7`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
+``SEQPOS_CACHE_VERSION = 8`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
-SEQPOS_CACHE_VERSION: Final = 7
+SEQPOS_CACHE_VERSION: Final = 8
 
 
 @dataclass(slots=True)
@@ -745,7 +745,7 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
     source_root: Path | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
 ) -> BuildAlignResult | None:
-    """单次 PyMuPDF 遍历懒算并缓存 ``seqpos.json`` (v=5) 与同目录 ``sentmap.json``。
+    """单次 PyMuPDF 遍历懒算并缓存 ``seqpos.json`` 与同目录 ``sentmap.json``。
 
     ``known_shas`` 可传入 SQLite 已登记的 ``(en_sha, zh_sha, dual_sha)`` 跳过重复磁盘哈希；
     当 ``seqpos.json`` 指纹命中但引用的 ``sentmap.json`` 缺失时自动重算补齐。

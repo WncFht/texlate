@@ -16,13 +16,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.fs import copytree_asset_links
 from texlate.pipeline._artifacts import package_and_publish
 from texlate.pipeline._overlay import apply_fix_overlay
+from texlate.pipeline._pdf_refs import copy_build_pdf
 from texlate.pipeline._revision import (
     RevisionMismatchError,
     load_revision,
@@ -293,7 +293,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         en_pdf: Path | None = None
         if prior_build_dir is not None and (prior_build_dir / "en.pdf").is_file():
             en_pdf = build_dir / "en.pdf"
-            shutil.copyfile(prior_build_dir / "en.pdf", en_pdf)
+            copy_build_pdf(prior_build_dir / "en.pdf", en_pdf)
 
         # 4. 重新编译 zh_dir
         result.overlay_replay = overlay_replay

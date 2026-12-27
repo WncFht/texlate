@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 import sys
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from texlate.pipeline._overlay import (
     capture_fix_overlay,
     snapshot_sources,
 )
+from texlate.pipeline._pdf_refs import copy_build_pdf
 from texlate.pipeline._revision import load_revision
 from texlate.pipeline.candidate import candidate_dir, candidate_write
 from texlate.pipeline.config import (
@@ -146,7 +146,7 @@ async def _resolve_en_prefetch(
     en_sigs = set(pref_sigs)
     if pref_pdf is not None and await asyncio.to_thread(pref_pdf.is_file):
         dst = build_dir / "en.pdf"
-        await candidate_write(shutil.copyfile, pref_pdf, dst)
+        await candidate_write(copy_build_pdf, pref_pdf, dst)
         return dst, en_sigs
     return None, en_sigs
 
@@ -251,7 +251,7 @@ def _accepted_pdf(build_dir: Path, res: CompRes, verdict: Verdict) -> Path | Non
         and res.pdf.is_file()
     ):
         zh_pdf = build_dir / "zh.pdf"
-        shutil.copyfile(res.pdf, zh_pdf)
+        copy_build_pdf(res.pdf, zh_pdf, res)
         return zh_pdf
     return None
 
@@ -315,7 +315,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     pending_en_task = en_prefetch_task
     if existing_en_pdf is not None and await asyncio.to_thread(existing_en_pdf.is_file):
         en_pdf = build_dir / "en.pdf"
-        await candidate_write(shutil.copyfile, existing_en_pdf, en_pdf)
+        await candidate_write(copy_build_pdf, existing_en_pdf, en_pdf)
         en_done = True
     elif pending_en_task is not None:
         # 预取任务仍在后台执行：暂不阻塞，让 zh.pdf 与 en.pdf 并行编译

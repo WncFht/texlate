@@ -151,6 +151,9 @@ def test_slim_terminal_tasks_keeps_sentmap(
         sm_path = build_dir / "sentmap.json"
         sp_path = build_dir / "seqpos.json"
         root_sm = tdir / "sentmap.json"
+        indexes = [build_dir / name for name in ("en.refs.json", "zh.refs.json")]
+        for index in indexes:
+            index.write_text("{}")
         junk = build_dir / "scratch.tmp"
         sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
         sp_path.write_text('{"v":4,"seqpos":{}}', encoding="utf-8")
@@ -170,6 +173,7 @@ def test_slim_terminal_tasks_keeps_sentmap(
         assert sm_path.is_file()
         assert sp_path.is_file()
         assert root_sm.is_file()
+        assert all(index.is_file() for index in indexes)
         assert not junk.exists()
 
 

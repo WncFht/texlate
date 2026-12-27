@@ -111,11 +111,36 @@ class CompRes:
     sandbox_mode: str = "off"
     flags_applied: list[str] = field(default_factory=list)
     flags_dropped: list[str] = field(default_factory=list)
+    # 最后一趟同时改写这两个文件才记录。复用旧 aux 的单趟构建不能证明对象身份。
+    reference_stamp: tuple[int, int] | None = None
+
+    def reference_aux(self) -> Path | None:
+        """若最终 PDF 或主辅助文件已被覆盖，放弃本次引用证据。"""
+        if (
+            self.pdf
+            and self.reference_stamp
+            and self.reference_stamp == _reference_stamp(self.pdf)
+        ):
+            return self.pdf.with_suffix(".aux")
+        return None
 
     @property
     def has_pdf(self) -> bool:
         """是否产出非空 PDF。"""
         return self.pdf is not None and self.pdf_bytes > 0
+
+
+def _output_time(path: Path) -> int:
+    try:
+        if path.is_file() and not path.is_symlink():
+            return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+    return 0
+
+
+def _reference_stamp(pdf: Path) -> tuple[int, int]:
+    return _output_time(pdf), _output_time(pdf.with_suffix(".aux"))
 
 
 @runtime_checkable
@@ -586,8 +611,19 @@ class _TeXLiveBase(_TeXLivePkgMixin):
         p = 0
         while p < eff_passes:
             p += 1
+            prior = _reference_stamp(pdf)
             rc, out_s, sec, to = run_process(
                 cmd, cwd=cwd, env=env, timeout=per_pass, should_cancel=should_cancel
+            )
+            stamp = _reference_stamp(pdf)
+            res.reference_stamp = (
+                stamp
+                if rc == 0
+                and not to
+                and all(stamp)
+                and stamp[0] != prior[0]
+                and stamp[1] != prior[1]
+                else None
             )
             res.rc = rc
             if (sig := _rc_to_signal(rc, res.sandbox_mode)) is not None:

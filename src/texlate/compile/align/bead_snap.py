@@ -678,7 +678,7 @@ def _sm_excise_float_gaps(
     bl = [m for m in sm.get_matching_blocks() if m.size >= min_blk]
     if not bl or sum(m.size for m in bl) / len(nd) < 0.45:  # noqa: PLR2004
         return None
-    groups: list[list[object]] = [[bl[0]]]
+    groups = [[bl[0]]]
     for prev_b, cur_b in pairwise(bl):
         s_gap = cur_b.a - (prev_b.a + prev_b.size)
         n_gap = max(0, cur_b.b - (prev_b.b + prev_b.size))
@@ -949,6 +949,24 @@ def _snap_cuts_to_geom(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 几
                     cuts[k] = w_hi
 
 
+def _sentence_anchor(
+    stream: str, nd: str, lo: int, hi: int, holes: list[tuple[int, int]]
+) -> tuple[int, int] | None:
+    """正文和浮动图注有相同文字时，图注内的命中不能决定句界。"""
+    hit = _find_anchor_pos(stream, nd, lo, hi)
+    if hit is None or not holes:
+        return hit
+    for start, end in holes:
+        if start <= hit[0] < end or start < hit[1] <= end:
+            # 起点不在空洞中也可能向前搜到图注。只在可见正文中重找精确命中。
+            for left, right in _subtract_holes(lo, hi, holes):
+                index = stream.find(nd, left, right)
+                if index >= 0:
+                    return index, index + len(nd)
+            return None
+    return hit
+
+
 def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺与边界特判为单一紧密算法
     raw_text: str,
     bead_spans: list[tuple[int, int]],
@@ -978,7 +996,7 @@ def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺�
         prev_ends_dmath = bool(_DMATH_END_RX.search(raws[k - 1]))
         starts_with_dmath = bool(_DMATH_START_RX.match(raw_k))
         prev_hit = (
-            _find_anchor_pos(stream, nds[k - 1], base_lo, chunk_hi)
+            _sentence_anchor(stream, nds[k - 1], base_lo, chunk_hi, holes)
             if nds[k - 1]
             else None
         )
@@ -998,7 +1016,7 @@ def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺�
                 if prev_hit is not None and prev_hit[1] < chunk_hi
                 else base_lo
             )
-            hit = _find_anchor_pos(stream, nds[k], search_lo, chunk_hi)
+            hit = _sentence_anchor(stream, nds[k], search_lo, chunk_hi, holes)
             if hit is not None:
                 cuts[k] = hit[0]
                 continue

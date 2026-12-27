@@ -26,6 +26,7 @@ from texlate.latex.reconstruct import (
     splice_emit_issues,
     strip_seq_marks,
 )
+from texlate.pipeline._pdf_refs import copy_build_pdf, pdf_labels
 from texlate.pipeline._revision import save_revision
 from texlate.pipeline.candidate import candidate_write, publish_candidate
 from texlate.pipeline.config import (
@@ -227,7 +228,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
         callbacks.warning("en_compile", "原文编译中断，已排除不完整的 PDF")
         return None, en_sigs
     if res.has_pdf and res.pdf is not None:
-        shutil.copyfile(res.pdf, out_en_pdf)
+        copy_build_pdf(res.pdf, out_en_pdf, res)
         return out_en_pdf, en_sigs
     fe = parse_comp_log(res).first_error
     err_msg = (fe.head if fe is not None else "") or res.stdout_tail[:120]
@@ -238,7 +239,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
 def zip_zh_sources(
     zh_dir: Path, zip_path: Path, *, should_cancel: Callable[[], bool] | None = None
 ) -> Path:
-    """将 ``zh_dir`` 打包为 ``zh-src.zip``（跳过哨兵文件与下划线辅助目录）。"""
+    """将 ``zh_dir`` 打包为 ``zh-src.zip``（跳过 .aux、哨兵文件与下划线辅助目录）。"""
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(zh_dir.rglob("*"), key=lambda p: p.as_posix()):
             if should_cancel is not None and should_cancel():
@@ -246,8 +247,10 @@ def zip_zh_sources(
             if not f.is_file() or f.is_symlink():
                 continue
             rel = f.relative_to(zh_dir)
-            if f.name in SENTINELS or (
-                len(rel.parts) > 1 and rel.parts[0].startswith("_")
+            if (
+                f.suffix.lower() == ".aux"
+                or f.name in SENTINELS
+                or (len(rel.parts) > 1 and rel.parts[0].startswith("_"))
             ):
                 continue
             blob = _scrub_imbalanced_marks(
@@ -280,7 +283,14 @@ def build_dual_and_seqpos(  # noqa: PLR0913
             "pages": pdf_pages(zh_pdf),
         }
     doc["alignment"] = (
-        build_alignment(en_pdf, zh_pdf)
+        build_alignment(
+            en_pdf,
+            zh_pdf,
+            labels=(
+                pdf_labels(en_pdf, str(doc["documents"]["original"]["version"])),
+                pdf_labels(zh_pdf, str(doc["documents"]["translated"]["version"])),
+            ),
+        )
         if en_pdf is not None
         and en_pdf.is_file()
         and zh_pdf is not None

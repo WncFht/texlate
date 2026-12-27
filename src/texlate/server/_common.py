@@ -85,6 +85,9 @@ async def slim_terminal_tasks(
                     keep.add(f"{build_rel}/revision.json")
                     keep.add(f"{build_rel}/seqpos.json")
                     keep.add(f"{build_rel}/sentmap.json")
+                    # 重译时原文 PDF 会被复用，清理编译目录后仍需核对同版源键。
+                    keep.add(f"{build_rel}/en.refs.json")
+                    keep.add(f"{build_rel}/zh.refs.json")
                     keep_dirs_list.append(f"{build_rel}/fix-overlay")
         walk = partial(
             slim_task_dir, tasks_dir / tid, keep, tuple(keep_dirs_list), dry=dry

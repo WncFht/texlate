@@ -1,7 +1,7 @@
 """dual.json ``alignment`` 段产出——en/zh PDF named-dest 锚点对齐（web-layer §5.4）。
 
 阅读器滚动同步的锚点映射（texglot 方案）：双 PDF 各抽 hyperref named
-destinations（``section.N``/``figure.N``/``cite.*`` 等），按锚点名配对后
+destinations（``section.N``/``figure.N``/``cite.*`` 等），按两侧唯一源键和类别配对后
 取**最大权单调子序列**——乱序锚会让前端二分插值错向，宁丢勿乱。
 页内 ``fraction`` 一律自顶向下 0..1；PDF ``/Top`` 是底向上坐标，这里翻转。
 无公共锚时退化 ``kind="pages"``（前端同页码映射）。
@@ -26,6 +26,8 @@ import math
 import re
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, cast
+
+from texlate.compile.align.references import pair_labels
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -115,7 +117,25 @@ def _dest_yfrac(dest: Destination, height: float) -> float | None:
     return min(1.0, max(0.0, y))
 
 
-def _reader_landmarks(r: PdfReader) -> dict[str, Any]:
+def _valid_point(dest: Destination, page: PageObject) -> bool:
+    """原生对象须有页内纵坐标。旋转页和裁切页不能直接沿用媒介框的高度。"""
+    try:
+        box = page.cropbox
+        top = float(cast("Any", dest["/Top"]))
+        left = float(cast("Any", dest["/Left"])) if "/Left" in dest else None
+        return (
+            not page.rotation
+            and box == page.mediabox
+            and float(box.bottom) == 0
+            and 0 <= top <= float(box.top)
+            and (left is None or float(box.left) <= left <= float(box.right))
+            and (left, top) != (0, 0)
+        )
+    except Exception:  # noqa: BLE001 -- 单个损坏目标不影响其他锚点
+        return False
+
+
+def _reader_landmarks(r: PdfReader, *, strict: bool = False) -> dict[str, Any]:
     """从已打开的 reader 抽锚点视图。
 
     返回 ``{"dests": {name: {"page","yfrac","fit"}}, "heights": [...],
@@ -136,6 +156,8 @@ def _reader_landmarks(r: PdfReader) -> dict[str, Any]:
             continue
         page = _dest_page(r, dest)
         if page is None or page < 0 or page >= len(raw_heights):
+            continue
+        if strict and not _valid_point(dest, r.pages[page]):
             continue
         dests[name] = {
             "page": page + 1,  # 对外 1-based（web Pos.page 语义）
@@ -190,7 +212,7 @@ def _pos(d: dict[str, Any]) -> dict[str, Any]:
 # artwork 双侧用 graphic signature 配对——不解像素，Form 比对 drawing 命令
 # 流、Image 比对元数据 + 原始存储字节。
 
-#: region 只挂在 figure 锚上（texglot 同口径）——同名锚归属避免 logo/重复图互咬。
+#: region 只挂在 figure 锚上（texglot 同口径）——同源锚归属避免 logo/重复图互咬。
 _REGION_PREFIX = ("figure.", "subfigure.")
 
 #: caption 锚点到图形上下缘的最大距离（页高占比），超了说明这锚不是这块图。
@@ -408,8 +430,47 @@ def _match_figure_regions(
     return regions
 
 
-def build_alignment(en_pdf: Path, zh_pdf: Path) -> dict[str, Any]:
+def _index_links(reader: PdfReader, targets: dict[str, dict[str, Any]]) -> None:
+    """收录本侧指向已配对目标的内部注释，保留 PDF 原始矩形和重复引用。"""
+    for number, page in enumerate(reader.pages, 1):
+        try:
+            annotations = page.annotations or []
+        except Exception:
+            log.debug("unreadable annotations on page %d", number, exc_info=True)
+            continue
+        for entry in annotations:
+            try:
+                link = entry.get_object()
+                if link.get("/Subtype") != "/Link":
+                    continue
+                if "/A" in link:
+                    action = link["/A"]
+                    if action.get("/S") != "/GoTo":
+                        continue
+                    name = action["/D"]
+                else:
+                    name = link.get("/Dest")
+                if not isinstance(name, str) or name not in targets:
+                    continue
+                rect = [float(n) for n in link["/Rect"]]
+                if len(rect) == 4 and all(map(math.isfinite, rect)):  # noqa: PLR2004
+                    targets[name].setdefault("links", []).append(
+                        {"page": number, "rect": rect}
+                    )
+            except Exception:
+                log.debug("unreadable link on page %d", number, exc_info=True)
+
+
+def build_alignment(
+    en_pdf: Path,
+    zh_pdf: Path,
+    *,
+    labels: tuple[dict[str, str], dict[str, str]] | None = None,
+) -> dict[str, Any]:
     """产出 dual.json 的 ``alignment`` 段。
+
+    构建端传入两侧 labels，含空表。只有同类且唯一同源的目标参与配对，
+    references 保留未进入滚动链的乱序目标。省略 labels 时仅供旧版几何评测按同名估算。
 
     有公共锚 → ``{"kind":"landmarks","heights":{...},"pairs":[...],
     "regions":[...]}``，pairs 为 original 序的单调链（乱序锚丢弃）、
@@ -429,7 +490,7 @@ def build_alignment(en_pdf: Path, zh_pdf: Path) -> dict[str, Any]:
             try:
                 r = PdfReader(str(pdf))
                 readers[side] = r  # 先登记再抽——抽取抛错时 fd 仍由 finally 收
-                marks[side] = _reader_landmarks(r)
+                marks[side] = _reader_landmarks(r, strict=labels is not None)
             except Exception as e:  # noqa: BLE001 -- 截断/加密 PDF 只丢该侧同步精度
                 log.debug("landmark extraction failed for %s: %s", pdf, e)
         ea, eb = marks.get("original"), marks.get("translated")
@@ -439,9 +500,13 @@ def build_alignment(en_pdf: Path, zh_pdf: Path) -> dict[str, Any]:
                 "heights": {s: m["heights"] for s, m in marks.items()},
             }
         heights = {"original": ea["heights"], "translated": eb["heights"]}
+        peers = (
+            pair_labels(*labels) if labels is not None else {n: n for n in ea["dests"]}
+        )
         commons = [
-            (n, ea["dests"][n], eb["dests"][n])
-            for n in sorted(set(ea["dests"]) & set(eb["dests"]))
+            (n, ea["dests"][n], eb["dests"][peer])
+            for n, peer in sorted(peers.items())
+            if n in ea["dests"] and peer in eb["dests"]
         ]
         chain = _monotonic_chain(commons)
         if not chain:
@@ -456,12 +521,29 @@ def build_alignment(en_pdf: Path, zh_pdf: Path) -> dict[str, Any]:
             for n in chain
         ]
         regions = _match_figure_regions(readers, commons)
-        return {
+        alignment: dict[str, Any] = {
             "kind": "landmarks",
             "heights": heights,
             "pairs": pairs,
             "regions": regions,
         }
+        if labels is not None:
+            references: list[dict[str, Any]] = [
+                {
+                    "key": labels[0][name],
+                    "kind": name.partition(".")[0],
+                    "original": {"dest": name, **_pos(a)},
+                    "translated": {"dest": peers[name], **_pos(b)},
+                }
+                for name, a, b in commons
+            ]
+            for side, reader in readers.items():
+                _index_links(
+                    reader,
+                    {row[side]["dest"]: row[side] for row in references},
+                )
+            alignment["references"] = references
+        return alignment
     finally:
         # PdfReader 自持 path stream——worker 长驻进程不显式收即 fd 泄漏
         for r in readers.values():

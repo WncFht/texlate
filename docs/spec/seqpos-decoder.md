@@ -2,19 +2,19 @@
 
 定位：[reader-alignment.md](reader-alignment.md) 描述生产侧的编译期 BDC/EMC 锚点注入；本文描述消费侧——`src/texlate/compile/align/` 将带标记 PDF 与 `dual.json` 解码为「`seq` ↔ 双侧 PDF 位置」映射的完整算法链，供阅读器点击定位、滚动同步与 PDF 侧 LaTeX 复制共同消费。
 
-模块分工：`stream.py`（pymupdf 文本层与 pypdf 内容流标记双提取）、`docorder.py`（文档序与阅读序排布）、`landmarks.py`（页眉重放过滤与地标提取）、`match.py`（倒排索引与有界模糊匹配）、`assemble.py`（总装配 `compute_seqpos` 与任务/构建级缓存入口 `seqpos_for_task` / `seqpos_for_build`）。
+模块分工：`stream.py`（pymupdf 文本层与 pypdf 内容流标记双提取）、`docorder.py`（文档序与阅读序排布）、`landmarks.py`（页眉重放过滤与地标提取）、`match.py`（倒排索引与有界模糊匹配）、`assemble.py`（总装配 `compute_seqpos` 与构建级缓存入口 `align_for_build`）。
 
 ## 1. 产出与缓存
 
 ```python
-seqpos_for_task(task_dir: Path, dual: dict) -> dict | None
-seqpos_for_build(...) -> dict | None
+align_for_build(en_pdf, zh_pdf, dual_path, cache_path, ...) -> BuildAlignResult | None
+# BuildAlignResult.seqpos
 # {"seq_str": {"o"?: Pos, "t"?: Pos}}   Pos = {page, fraction, x?, x1?}
 ```
 
 - `o` 为 `en.pdf` 侧位置，`t` 为 `zh.pdf` 侧位置；单侧命中同样保留，避免在无标记任务上丢失大量可用锚点。
 - `fraction` 为行顶页高分位，`x` 为行左缘页宽分位，`x1` 为行右缘分位（由 `_row_extent` 补齐，供前端栏判定消费）。
-- 缓存文件 `seqpos.json` 存储版本号 `_VERSION` 与映射结果；当 `dual.json`、`en.pdf`、`zh.pdf` 的摘要/mtime 或 `_VERSION` 任一变化时自动重算。**算法语义每次变更必须递增 `_VERSION`**，确保旧缓存失效。可使用 `tools/seqpos_warm.py` 幂等预热。
+- 缓存文件 `seqpos.json` 的指纹包含 `SEQPOS_CACHE_VERSION` 和 `dual.json`、`en.pdf`、`zh.pdf` 的 SHA-256。指纹变化，或已记录摘要的 `sentmap.json` 缺失、损坏时，`align_for_build` 会重新计算。**算法语义变更时必须递增 `SEQPOS_CACHE_VERSION`**。可使用 `tools/seqpos_warm.py` 幂等预热。
 - 缺少 PDF、无块数据或计算异常时返回 `None`，调用方优雅降级，不阻断阅读器打开。
 
 ## 2. 装配流水线（`assemble.py::compute_seqpos`）

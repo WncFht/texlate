@@ -12,6 +12,7 @@ from texlate.compile.align.assemble import _read_align_cache
 from texlate.compile.align.bead_snap import (
     _find_anchor_pos,
     _gap_split_bead_span,
+    _sentence_anchor,
     _snap_cuts_to_geom,
     _tile_chunk_beads,
 )
@@ -296,6 +297,13 @@ class TestStage3BuildSentmap:
         assert r[3] == 2000  # noqa: PLR2004
         # 纯 [[DMATH_2]] 块不产出矩形
         assert [b for b in sm["beads"] if b["s"] == 1] == []
+
+
+def test_sentence_ignores_duplicate_caption_after_intervening_text() -> None:
+    stream = "alphamorebetagapbeta"
+    # 搜索从上一句尾开始，图注在几个字符之后，正文在图注之后。
+    assert _sentence_anchor(stream, "beta", 5, len(stream), [(9, 13)]) == (16, 20)
+    assert _sentence_anchor(stream, "beta", 5, 16, [(9, 13)]) is None
 
 
 class TestFinalReviewRegressions:

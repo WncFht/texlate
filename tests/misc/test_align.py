@@ -470,3 +470,45 @@ def test_chain_keeps_duplicate_positions(tmp_path: Path) -> None:
     assert al["kind"] == "landmarks"
     ids = [p["id"] for p in al["pairs"]]
     assert ids == ["figure.1", "figure.2", "section.1"]
+
+
+def test_source_keys_follow_renumbered_figures(tmp_path: Path) -> None:
+    # 2608.03893 英图 6 对应的对象缺失，英图 8 在译文成为图 6。
+    en = _mk_fig_pdf(
+        tmp_path / "en.pdf",
+        [("figure.6", 0, 480), ("figure.8", 1, 480)],
+        [(p, (100, 500, 400, 200), IMG) for p in (0, 1)],
+    )
+    zh = _mk_fig_pdf(
+        tmp_path / "zh.pdf", [("figure.6", 0, 480)], [(0, (100, 500, 400, 200), IMG)]
+    )
+    original = {"figure.6": "fig:k-sweep", "figure.8": "fig:retention"}
+    translated = {"figure.6": "fig:retention"}
+    result = build_alignment(en, zh, labels=(original, translated))
+    assert [row["id"] for row in result["pairs"]] == ["figure.8"]
+    assert [row["id"] for row in result["regions"]] == ["figure.8"]
+    (ref,) = result["references"]
+    assert ref["key"] == "fig:retention"
+    assert ref["original"]["dest"] == "figure.8"
+    assert ref["translated"]["dest"] == "figure.6"
+    assert ref["original"]["page"] == 2  # noqa: PLR2004
+    assert ref["translated"]["page"] == 1
+    for missing in ({}, {"figure.6": "fig:other"}):
+        assert build_alignment(en, zh, labels=(original, missing))["kind"] == "pages"
+
+
+def test_references_allow_out_of_order_and_reject_invalid_targets(
+    tmp_path: Path,
+) -> None:
+    en = _mk_fig_pdf(
+        tmp_path / "en.pdf",
+        [("section.1", 0, 600), ("equation.1", 1, 300), ("cite.a", 2, 1000)],
+        [],
+    )
+    zh = _mk_pdf(
+        tmp_path / "zh.pdf", [("section.1", 1), ("equation.1", 0), ("cite.a", 2)]
+    )
+    labels = {"section.1": "sec", "equation.1": "eq", "cite.a": "a"}
+    result = build_alignment(en, zh, labels=(labels, labels))
+    assert [pair["id"] for pair in result["pairs"]] == ["section.1"]
+    assert {ref["key"] for ref in result["references"]} == {"sec", "eq"}
