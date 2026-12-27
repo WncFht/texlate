@@ -59,6 +59,9 @@ _FLOAT_PAGE_WIN = 3
 _FLOAT_MIN_LEN = 4
 _FLOAT_UNAMBIG_LEN = 6
 _FLOAT_SHORT_MAX_CANDS = 2
+#: 浮动模板去重：精确全局复核的最小针长与重叠比例阈值
+_FLOAT_EXACT_DEDUP_LEN = 12
+_FLOAT_OVERLAP_RATIO = 0.5
 #: 桥接缝里 ≥3 字母连跑 = 真词插入——渲染件残件（数字/bib 标签/符号）不桥
 _GAP_WORD_RX = re.compile(r"[a-zA-Z]{3,}")
 #: 栏判定 x 中点契约（col = x>=0.45 ? 1 : 0）——与前端阅读序键同口径
@@ -386,6 +389,30 @@ def _offset_at(
     return min(cands, key=lambda b: (abs(b[1] - page), abs(b[2] - frac)))[0]
 
 
+def _overlaps_used(p: int, e: int, used: list[tuple[int, int]]) -> bool:
+    """判断区间 ``[p, e)`` 是否与任一已占用浮动区间重度交叠。"""
+    ln = e - p
+    if ln <= 0 or not used:
+        return False
+    for u0, u1 in used:
+        ov = min(e, u1) - max(p, u0)
+        if ov > 0 and ov >= _FLOAT_OVERLAP_RATIO * min(ln, u1 - u0):
+            return True
+    return False
+
+
+def _exact_positions(stream: str, needle: str, cap: int = _CAND_CAP) -> list[int]:
+    """返回 ``needle`` 在全流中的精确出现位置（最多 ``cap`` 个）。"""
+    out: list[int] = []
+    if not needle:
+        return out
+    j = stream.find(needle)
+    while j >= 0 and len(out) < cap:
+        out.append(j)
+        j = stream.find(needle, j + 1)
+    return out
+
+
 def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨架 + 补缺是单算法阶梯，拆开反失上下文
     needles: list[tuple[int, str]],
     stream: str,
@@ -422,8 +449,16 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
         return min(len(stream), p + 3 * ln + ph_n * 25)
 
     hit: dict[int, tuple[int, int]] = {}  # seq → (pos, end)
+    float_used: list[tuple[int, int]] = []
     miss: list[tuple[int, str]] = []
     sorted_keys = sorted(order.values()) if order else []
+
+    def _record_hit(seq: int, p: int, e: int, ln: int, ph_n: int) -> None:
+        span = (p, min(e, _end_cap(p, ln, ph_n)))
+        hit[seq] = span
+        if float_seqs is not None and seq in float_seqs:
+            float_used.append(span)
+
     if lo_known:
         miss = list(needles)
     else:
@@ -445,7 +480,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                     ph_count=ph_n,
                 )
                 if p >= 0 and cov >= mcov:
-                    hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
+                    _record_hit(seq, p, e, ln, ph_n)
                     if p >= prev_end and not _skips_pending(
                         stream, needles, ni, gidx, prev_end, p
                     ):
@@ -467,7 +502,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                     and p >= prev_end - 300
                     and p - prev_end <= max(_JUMP_CAP, ln * 4 + ph_n * 25)
                 ):
-                    hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
+                    _record_hit(seq, p, e, ln, ph_n)
                     if p >= prev_end and not _skips_pending(
                         stream, needles, ni, gidx, prev_end, p
                     ):
@@ -508,6 +543,28 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
         p, cov, e = _match_bounded(
             nd, stream, gidx, lo, min(len(stream), max(hi, lo + 200)), ph_count=ph_n
         )
+        is_float = float_seqs is not None and seq in float_seqs
+        # 模板浮动标题防碰撞：局部命中非精确或与已占用浮动区重叠时，优先全局精确未占用命中
+        if (
+            is_float
+            and ln >= _FLOAT_EXACT_DEDUP_LEN
+            and (
+                not (p >= 0 and cov >= mcov)
+                or cov < 0.999  # noqa: PLR2004
+                or _overlaps_used(p, min(e, _end_cap(p, ln, ph_n)), float_used)
+            )
+        ):
+            ex_pos = _exact_positions(stream, nd)
+            if ex_pos:
+                target = est_prior if est_prior is not None else (lo + hi) / 2
+                ex_pos.sort(
+                    key=lambda op: (
+                        1 if _overlaps_used(op, op + ln, float_used) else 0,
+                        abs(op - target),
+                    )
+                )
+                if not _overlaps_used(ex_pos[0], ex_pos[0] + ln, float_used):
+                    p, cov, e = ex_pos[0], 1.0, ex_pos[0] + ln
         # 浮动短 caption/table_text：跳过 <4 字超短针，4..5 字仅在候选 ≤2 时接受，防误锚正文挖假洞
         if (
             not (p >= 0 and cov >= mcov)
@@ -521,7 +578,18 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
             if fcands and (
                 ln >= _FLOAT_UNAMBIG_LEN or len(fcands) <= _FLOAT_SHORT_MAX_CANDS
             ):
-                fcands.sort(key=lambda cpe: (-cpe[1], abs(cpe[0] - est_prior)))
+                fcands.sort(
+                    key=lambda cpe: (
+                        1
+                        if is_float
+                        and _overlaps_used(
+                            cpe[0], min(cpe[2], _end_cap(cpe[0], ln, ph_n)), float_used
+                        )
+                        else 0,
+                        -round(cpe[1], 3),
+                        abs(cpe[0] - est_prior),
+                    )
+                )
                 p, cov, e = fcands[0]
         if not (p >= 0 and cov >= mcov) and order:
             est = int(
@@ -534,7 +602,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                 nd, stream, gidx, lo2, max(hi2, lo2 + 200), ph_count=ph_n
             )
         if p >= 0 and cov >= mcov:
-            hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
+            _record_hit(seq, p, e, ln, ph_n)
 
     # pass-C 全局回退：段级重排导致全部局部窗口失效时全流扫描
     still = [(seq, nd) for seq, nd in miss if seq not in hit]
@@ -542,13 +610,9 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
         ln = len(nd)
         cjk_n = _cjk_count(nd)
         ph_n = ph_counts.get(seq, 0) if ph_counts else 0
+        is_float = float_seqs is not None and seq in float_seqs
         if ln < _COV_SHORT and not (cjk_n > 0 and ln + 2 * cjk_n >= _CJK_SHORT_EFF):
-            occ: list[int] = []
-            j = stream.find(nd)
-            while j >= 0 and len(occ) < _CAND_CAP:
-                occ.append(j)
-                j = stream.find(nd, j + 1)
-            cands = [(o, 1.0, o + ln) for o in occ]
+            cands = [(o, 1.0, o + ln) for o in _exact_positions(stream, nd)]
         else:
             cands = [
                 (p, cov, e)
@@ -560,7 +624,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
         if len(cands) > 1:
             est_prior = prior.get(seq) if prior is not None else None
             if est_prior is not None:
-                cands.sort(key=lambda cpe: abs(cpe[0] - est_prior))
+                target = float(est_prior)
             else:
                 k = key(seq)
                 lo = max((e for s, (_p, e) in hit.items() if key(s) < k), default=0)
@@ -583,8 +647,19 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                             default=len(stream),
                         ),
                     )
-                mid = (lo + hi) / 2
-                cands.sort(key=lambda cpe: abs(cpe[0] - mid))
+                target = (lo + hi) / 2
+            cands.sort(
+                key=lambda cpe: (
+                    1
+                    if is_float
+                    and _overlaps_used(
+                        cpe[0], min(cpe[2], _end_cap(cpe[0], ln, ph_n)), float_used
+                    )
+                    else 0,
+                    -round(cpe[1], 3),
+                    abs(cpe[0] - target),
+                )
+            )
         p, _cov, e = cands[0]
-        hit[seq] = (p, min(e, _end_cap(p, ln, ph_n)))
+        _record_hit(seq, p, e, ln, ph_n)
     return hit

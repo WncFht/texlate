@@ -2,7 +2,7 @@
 
 ``_compute_alignment`` 在单次 ``_char_stream``（PyMuPDF ``rawdict``）遍历中
 同时产出 ``seqpos`` 与 ``sentmap``；``align_for_build`` 是唯一缓存入口，按
-``SEQPOS_CACHE_VERSION = 5`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
+``SEQPOS_CACHE_VERSION = 7`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
-SEQPOS_CACHE_VERSION: Final = 6
+SEQPOS_CACHE_VERSION: Final = 7
 
 
 @dataclass(slots=True)
@@ -226,6 +226,7 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
     *,
     dead: bool = False,
     n_needles: int = 0,
+    out_pools: dict[int, list[dict[str, Any]]] | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[str, list[int]] | None]:
     """Validate marked seqs → trusted anchor occurrences（双侧同件：zh/en 共用校验+snap 链）。
 
@@ -339,6 +340,8 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
                             "chars": last["chars"],
                             "text": last.get("text", ""),
                         }
+    if out_pools is not None:
+        out_pools.update(pools)
     return trusted, gidx
 
 
@@ -445,6 +448,7 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
     zh_nd_cjk = sum(1 for _s, nd in zh_needles for ch in nd if is_cjk_cp(ord(ch)))
     zh_dead = zh_starved and zh_nd_cjk > max(100, zh_nd_len // 4)
 
+    zh_pools: dict[int, list[dict[str, Any]]] = {}
     trusted, zh_gidx = _mark_trusted(
         zh_marks,
         zh_nd,
@@ -452,13 +456,16 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
         zh_bounds,
         dead=zh_dead,
         n_needles=len(zh_needles),
+        out_pools=zh_pools,
     )
+    en_pools: dict[int, list[dict[str, Any]]] = {}
     en_trusted, en_gidx = _mark_trusted(
         en_marks,
         en_nd,
         en_stream,
         en_bounds,
         n_needles=len(en_needles),
+        out_pools=en_pools,
     )
 
     if en_marks or zh_marks:
@@ -577,15 +584,36 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
         if entry:
             out[str(seq)] = entry
 
+    def _keep_near_anchor_occs(
+        pool: list[dict[str, Any]], t_page: int
+    ) -> list[dict[str, Any]]:
+        """保留与 ``t_page`` 邻近的跨页簇（断层 > 2 页视作 TOC/LOF 前序重放）。"""
+        ordered = sorted(pool, key=lambda o: int(o.get("page") or 0))
+        if t_page <= 0:
+            return ordered
+        kept: list[dict[str, Any]] = []
+        anchor_hi = t_page
+        for occ in reversed(ordered):
+            op = int(occ.get("page") or 0)
+            if op <= t_page and anchor_hi - op > 2:  # noqa: PLR2004
+                break
+            kept.append(occ)
+            anchor_hi = min(anchor_hi, op)
+        return kept
+
     def _collect_exact_ivs(
         trusted_map: dict[int, dict[str, Any]],
-        marks_map: dict[int, list[dict[str, Any]]],
+        pools_map: dict[int, list[dict[str, Any]]],
     ) -> dict[int, list[tuple[int, int]]]:
-        """汇总可信 ``seq`` 跨全部页 ``occ`` 的连续 ``/TLXC`` 流区间（保留脚注/图表空洞）。"""
+        """汇总可信 ``seq`` 经 replay/TOC 剔除后的连续 ``/TLXC`` 流区间。"""
         out_ivs: dict[int, list[tuple[int, int]]] = {}
-        for s in trusted_map:
+        for s, t_occ in trusted_map.items():
+            pool = pools_map.get(s, [])
+            if not pool:
+                continue
+            kept = _keep_near_anchor_occs(pool, int(t_occ.get("page") or 0))
             raw: list[tuple[int, int]] = []
-            for occ in marks_map.get(s, []):
+            for occ in kept:
                 sps = occ.get("stream_spans")
                 if isinstance(sps, list):
                     raw.extend((a, b) for a, b in sps if b > a)
@@ -608,8 +636,8 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
 
     sentmap: dict[str, Any] | None = None
     if with_sentmap and (en_geom is not None or zh_geom is not None):
-        en_exact_ivs = _collect_exact_ivs(en_trusted, en_marks)
-        zh_exact_ivs = _collect_exact_ivs(trusted, zh_marks)
+        en_exact_ivs = _collect_exact_ivs(en_trusted, en_pools)
+        zh_exact_ivs = _collect_exact_ivs(trusted, zh_pools)
         # 仅纳入有真实连续 /TLXC 流区间的可信标记，避免空文本回退坐标在表格头聚簇重叠
         en_all_spans = {
             **{s: (ivs[0][0], ivs[-1][1]) for s, ivs in en_exact_ivs.items()},

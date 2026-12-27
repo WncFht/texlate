@@ -6,23 +6,29 @@ import json
 from array import array
 from typing import TYPE_CHECKING
 
+from texlate.compile.align import assemble
 from texlate.compile.align import match as match_mod
 from texlate.compile.align.assemble import _read_align_cache
+from texlate.compile.align.bead_snap import (
+    _find_anchor_pos,
+    _gap_split_bead_span,
+    _snap_cuts_to_geom,
+    _tile_chunk_beads,
+)
 from texlate.compile.align.match import _match_side
+from texlate.compile.align.sent_split import _maybe_subsplit_enum
 from texlate.compile.align.sentmap import (
     SENTMAP_VERSION,
-    _find_anchor_pos,
-    _maybe_subsplit_enum,
     _next_non_float_bound,
     _refine_and_holes,
     _refine_chunk_span,
-    _tile_chunk_beads,
     align_chunk_sentences,
     build_sentmap,
     split_en_source,
     split_zh_source,
 )
 from texlate.compile.align.stream import (
+    CharStream,
     CharStreamGeom,
     LineGeom,
     RawChar,
@@ -782,3 +788,430 @@ class TestFivePillarRegressions:
         ]
         # 空白分隔后紧跟闭合括号不切句
         assert _en_texts("Foo. [[CITE_20]]).") == ["Foo. [[CITE_20]])."]
+
+
+def _extract_rect_text(geom: CharStreamGeom, rects: list[list[int]]) -> str:
+    """按字形中心提取合成矩形内原始字符（用于 Wave 1 边界回归断言）。"""
+    out: list[str] = []
+    for p, x0, y0, x1, y1 in rects:
+        rx0, ry0, rx1, ry1 = x0 / 10000, y0 / 10000, x1 / 10000, y1 / 10000
+        for lg in geom.lines:
+            if lg.page != p or lg.prose_y1 < ry0 - 0.002 or lg.prose_y0 > ry1 + 0.002:
+                continue
+            out.extend(
+                ch.c
+                for ch in lg.chars
+                if rx0 <= (ch.x0 + ch.x1) * 0.5 <= rx1
+                and ry0 <= (ch.y0 + ch.y1) * 0.5 <= ry1
+            )
+    return "".join(out)
+
+
+class TestWave1Regressions:
+    def test_trailing_inline_math_and_cite_lead_boundary(self) -> None:
+        # EN: `dataset size D.` 不得截成 `datasetsizi` + `e D`
+        en_line = "Methods model size N and dataset size D. [20] related law."
+        en_stream, en_geom = _fake_geom([(1, 0.20, 0.22, en_line)])
+        en_src = "Methods model size [[MATH_1]] and dataset size [[MATH_2]]. [[CITE_3]] related law."
+        s1_end = en_src.index(" [[CITE_3]]")
+        en_rects = _tile_chunk_beads(
+            en_src,
+            [(0, s1_end), (s1_end + 1, len(en_src))],
+            en_stream,
+            en_geom,
+            0,
+            len(en_stream),
+            [],
+        )
+        t0 = _extract_rect_text(en_geom, en_rects[0]).strip()
+        assert t0.endswith("dataset size D.")
+
+        # ZH: 尾句 `的函数。` 不得漏入下句
+        zh_line = "方法将参数表示为模型规模N与数据集规模D的函数。[20]首次联系。"
+        zh_stream, zh_geom = _fake_geom([(1, 0.20, 0.22, zh_line)])
+        zh_src = "方法将参数表示为模型规模 [[MATH_1]] 与数据集规模 [[MATH_2]] 的函数。[[CITE_3]] 首次联系。"
+        z1_end = zh_src.index("[[CITE_3]]")
+        zh_rects = _tile_chunk_beads(
+            zh_src,
+            [(0, z1_end), (z1_end, len(zh_src))],
+            zh_stream,
+            zh_geom,
+            0,
+            len(zh_stream),
+            [],
+        )
+        zt0 = _extract_rect_text(zh_geom, zh_rects[0]).strip()
+        assert zt0.endswith("的函数。")
+
+    def test_trailing_decimal_math_and_percent_punct(self) -> None:
+        # 小数点 `0.989` 不得提前切断，必须推进到 `Qwen3-8B.`
+        en_line = (
+            "Score is 0.992 on Qwen3-4B, and 0.989 on Qwen3-8B. The intercept is b."
+        )
+        en_stream, en_geom = _fake_geom([(1, 0.20, 0.22, en_line)])
+        en_src = "Score is [[MATH_1]] on Qwen3-4B, and [[MATH_2]] on Qwen3-8B. The intercept is [[MATH_3]]."
+        s1_end = en_src.index(" The intercept")
+        en_rects = _tile_chunk_beads(
+            en_src,
+            [(0, s1_end), (s1_end + 1, len(en_src))],
+            en_stream,
+            en_geom,
+            0,
+            len(en_stream),
+            [],
+        )
+        assert (
+            _extract_rect_text(en_geom, en_rects[0])
+            .strip()
+            .endswith("0.989 on Qwen3-8B.")
+        )
+
+        # 百分号 `%` + 句号 `。` 完整吸收
+        zh_line = "固定开始日期只能达到27–47%。下一句开始。"
+        zh_stream, zh_geom = _fake_geom([(1, 0.20, 0.22, zh_line)])
+        zh_src = r"固定开始日期只能达到 27--47\%。下一句开始。"
+        z1_end = zh_src.index("下一句")
+        zh_rects = _tile_chunk_beads(
+            zh_src,
+            [(0, z1_end), (z1_end, len(zh_src))],
+            zh_stream,
+            zh_geom,
+            0,
+            len(zh_stream),
+            [],
+        )
+        assert _extract_rect_text(zh_geom, zh_rects[0]).strip().endswith("47%。")
+
+    def test_overshoot_trim_with_ref_and_math_lead_prefix(self) -> None:
+        # 模拟 `cuts[1]` 过冲吞入 `由于Δ` / `InTable`
+        zh_line = "并在留出基准上测试。由于Δρ严格在训练前测量。"
+        zh_stream, zh_geom = _fake_geom([(1, 0.20, 0.22, zh_line)])
+        cuts_z = [0, zh_stream.index("严"), len(zh_stream)]
+        _snap_cuts_to_geom(
+            ["并在留出基准上测试。", "由于 [[MATH_1]] 严格在训练前测量。"],
+            ["并在留出基准上测试", "由于严格在训练前测量"],
+            cuts_z,
+            zh_stream,
+            zh_geom,
+            [],
+        )
+        assert zh_stream[cuts_z[1] :].startswith("由于")
+
+        en_line = "Move target past π+. In Table 1, we map objectives."
+        en_stream, en_geom = _fake_geom([(1, 0.20, 0.22, en_line)])
+        cuts_e = [0, en_stream.index("wemap"), len(en_stream)]
+        _snap_cuts_to_geom(
+            ["Move target past [[MATH_1]].", "In [[REF_1]], we map objectives."],
+            ["movetargetpast", "inwemapobjectives"],
+            cuts_e,
+            en_stream,
+            en_geom,
+            [],
+        )
+        assert en_stream[cuts_e[1] :].startswith("intable1")
+
+    def test_non_alnum_trailing_math_symbol_and_closer(self) -> None:
+        line = "Differ only in context (c versus ∅). Both have zero log-ratio."
+        stream, geom = _fake_geom([(1, 0.20, 0.22, line)])
+        src = "Differ only in context ([[MATH_1]] versus [[MATH_2]]). Both have zero log-ratio."
+        s1_end = src.index(" Both")
+        rects = _tile_chunk_beads(
+            src,
+            [(0, s1_end), (s1_end + 1, len(src))],
+            stream,
+            geom,
+            0,
+            len(stream),
+            [],
+        )
+        assert _extract_rect_text(geom, rects[0]).strip().endswith("versus ∅).")
+
+    def test_exact_ivs_under_and_over_guards(self) -> None:
+        # 1) 欠覆盖：模拟邻块抢占尾段，exact_ivs 仅余前半 → 扩窗找回完整尾段
+        head = "大睡眠理论是一个流行观点进步如此之快以至于人们应该停止努力工作去睡觉等待下一个来"
+        tail = "完成工作我们将这一观点转化为一个模型并在公开数据上对其进行检验并得出明确结论"
+        stream = head + tail
+        chunks = {1: {"seq": 1, "kind": "abstract", "zh": head + tail}}
+        refined, _holes = _refine_and_holes(
+            "zh",
+            chunks,
+            {1: (0, len(head))},
+            stream,
+            exact_ivs={1: [(0, len(head))]},
+        )
+        assert refined[1] == (0, len(stream))
+
+        # 2) 过覆盖：模拟跨页未闭合 /TLXC 吞入参考文献 → 收紧到真首尾，丢弃参考文献
+        body = "本文给出理论解释通过几何耦合刻画因果链并提出新损失函数同时提升新任务与保持既有能力"
+        fig = "图四训练损失与准确率分解曲线"
+        refs = "参考文献" + ("条目一作者论文地址" * 40)
+        over_stream = body + fig + refs
+        over_chunks = {
+            173: {"seq": 173, "kind": "para", "zh": body},
+            174: {"seq": 174, "kind": "caption", "zh": fig},
+        }
+        over_ref, over_holes = _refine_and_holes(
+            "zh",
+            over_chunks,
+            {
+                173: (0, len(over_stream)),
+                174: (len(body), len(body) + len(fig)),
+            },
+            over_stream,
+            {174},
+            exact_ivs={173: [(0, len(over_stream))]},
+        )
+        assert over_ref[173][1] == len(body)
+        assert 173 not in over_holes  # noqa: PLR2004
+
+    def test_gap_split_tightens_exact_sentence_inside_polluted_span(self) -> None:
+        noise = "arxiv190908593abc" + "x" * 260
+        sent = "本节总结了主要参数空间分析中使用的训练设置"
+        stream = noise + sent + "后续杂项"
+        assert _gap_split_bead_span(stream, sent, 0, len(stream)) == [
+            (len(noise), len(noise) + len(sent))
+        ]
+
+    def test_gap_split_excises_interior_and_leading_float(self) -> None:
+        # 1) 句中跨页浮动表格：首尾 24 字均跨表/含占位符，仍精准切成两段正文
+        p1 = "在dma范式内它通"
+        tbl = "表g3mixup监督微调结果" + "042405460366" * 30
+        p2 = "过最大化训练混合中活跃特征所张成的凸包体积来缓解pcd维持较高的全局特征稀疏性以防止高阶几何相崩塌"
+        stream = p1 + tbl + p2
+        nd = p1 + p2
+        segs = _gap_split_bead_span(stream, nd, 0, len(stream))
+        assert segs == [(0, len(p1)), (len(p1) + len(tbl), len(stream))]
+
+        # 2) 句前浮动算法块：仅保留真句区间
+        alg = "algorithm1requiresymmetricsamples" + "x0eta1tp" * 35
+        sent = "algorithms2and3passtptoalgorithm1andalgorithm3writestforitssimulationhorizon"
+        stream2 = alg + sent
+        segs2 = _gap_split_bead_span(stream2, sent, 0, len(stream2))
+        assert segs2 == [(len(alg), len(stream2))]
+
+    def test_fuzzy_anchor_does_not_backtrack_into_prev_citation(self) -> None:
+        # 复现 `t_f9553fd07b39391d seq=23/25` 与 `t_a7c5dad90e2f3126 seq=86`
+        prev_tail = "自适应方法最后aroraetal2022lietal2022damianetal2022lyuetal2022"
+        body = "为不同训练情形下的eos提供了理论解释但目前仍缺乏统一理解"
+        stream = prev_tail + body
+        nd = "最后" + body
+        hit = _find_anchor_pos(stream, nd, 0, len(stream))
+        assert hit is not None
+        assert stream[hit[0] :].startswith("最后aroraetal")
+
+        prev2 = "正确输出集合影响因此theorem1来自section32"
+        body2 = "表明未来一致性偏差会导致序列级同策略蒸馏分配高概率"
+        stream2 = prev2 + body2
+        nd2 = "因此来自" + body2
+        hit2 = _find_anchor_pos(stream2, nd2, 0, len(stream2))
+        assert hit2 is not None
+        assert stream2[hit2[0] :].startswith("因此theorem1")
+
+    def test_find_anchor_prefix_refines_end_with_suffix(self) -> None:
+        # 句中剥除占位符时，prefix 命中后用 suffix 精修终点避免系统性偏短
+        stream = (
+            "thealgorithmalsorunswhenlambdamin0buttheguaranteebelowdoesnotcoverthatcase"
+        )
+        nd = "thealgorithmalsorunswhenbuttheguaranteebelowdoesnotcoverthatcase"
+        hit = _find_anchor_pos(stream, nd, 0, len(stream))
+        assert hit == (0, len(stream))
+
+    def test_snap_cuts_trims_long_cite_lead_and_collapsed_cut(self) -> None:
+        zh_line = (
+            "这一现象扩展到了自适应方法。最后，Arora et al. (2022); Li et al. (2022); "
+            "Lyu et al. (2022) 为不同训练情形提供了理论解释。"
+        )
+        zh_stream, zh_geom = _fake_geom([(1, 0.20, 0.22, zh_line)])
+        cuts = [0, zh_stream.index("22为"), len(zh_stream)]
+        _snap_cuts_to_geom(
+            [
+                "这一现象扩展到了自适应方法。",
+                "最后，[[CITE_54]] 为不同训练情形提供了理论解释。",
+            ],
+            [
+                "这一现象扩展到了自适应方法",
+                "最后为不同训练情形提供了理论解释",
+            ],
+            cuts,
+            zh_stream,
+            zh_geom,
+            [],
+        )
+        assert zh_stream[cuts[1] :].startswith("最后")
+
+        # 塌缩切点（cuts[1] == cuts[2]）仍允许向左回缩至句末标点后
+        cuts_c = [0, zh_stream.index("22为"), zh_stream.index("22为"), len(zh_stream)]
+        _snap_cuts_to_geom(
+            [
+                "这一现象扩展到了自适应方法。",
+                "最后，[[CITE_54]] 为不同训练情形提供了理论解释。",
+                "额外尾句。",
+            ],
+            [
+                "这一现象扩展到了自适应方法",
+                "最后为不同训练情形提供了理论解释",
+                "额外尾句",
+            ],
+            cuts_c,
+            zh_stream,
+            zh_geom,
+            [],
+        )
+        assert zh_stream[cuts_c[1] :].startswith("最后")
+
+    def test_snap_bead_bounds_extends_over_long_trailing_math_and_ref(self) -> None:
+        # 复现 `t_a7c5dad90e2f3126 seq=112/118`: 尾随 `[[MATH_110]] ([[REF_111]]).` > 16 字符
+        line = "Where the strict inequality follows from eta*l*(1/2) >= 8 (Equation 10). Next sentence."
+        stream, geom = _fake_geom([(1, 0.20, 0.22, line)])
+        src = "Where the strict inequality follows from [[MATH_110]] ([[REF_111]]). Next sentence."
+        s1_end = src.index(" Next")
+        rects = _tile_chunk_beads(
+            src,
+            [(0, s1_end), (s1_end + 1, len(src))],
+            stream,
+            geom,
+            0,
+            len(stream),
+            [],
+        )
+        assert _extract_rect_text(geom, rects[0]).strip().endswith("(Equation 10).")
+
+    def test_duplicate_template_captions_disambiguated_to_exact_unoccupied(
+        self,
+    ) -> None:
+        c0 = "hyperparameterablationforadamwon130mon1xchinchilladata"
+        c1 = "hyperparameterablationforadamwon130mon2xchinchilladata"
+        c2 = "hyperparameterablationforadamwon130mon4xchinchilladata"
+        gap = "zzztablebody" * 8
+        stream = c0 + gap + c1 + gap + c2
+        # 三条极相似模板标题：即使 prior 全部误指向 c0，也须各自精准命中无重叠真位
+        hits = _match_side(
+            [(10, c0), (11, c1), (12, c2)],
+            stream,
+            prior={10: 0, 11: 0, 12: 0},
+            lo_known={9: 0, 20: len(stream)},
+            float_seqs={10, 11, 12},
+        )
+        assert hits[10][0] == stream.index(c0)
+        assert hits[11][0] == stream.index(c1)
+        assert hits[12][0] == stream.index(c2)
+
+    def test_find_anchor_pos_no_self_match_suffix_truncation(self) -> None:
+        # 前缀与后缀完全相同且 len(nd) > 18：suf 搜索从 j2 + probe_len 开始，不自匹配截成 18 字
+        pre_suf = "abcdefghij12345678"  # 18 chars
+        nd = pre_suf + "middlebodytextX" + pre_suf
+        stream = pre_suf + "middlebodytextY" + pre_suf
+        hit = _find_anchor_pos(stream, nd, 0, len(stream), from_end=False)
+        assert hit == (0, len(stream))
+
+    def test_refine_and_holes_over_guard_applies_to_short_nd(self) -> None:
+        # len(nd_full) < 8 的短标题若 /TLXC 吞入数千字符，仍须触发 over 收紧
+        stream = "intro" + ("x" * 600) + "tail"
+        refined, holes = _refine_and_holes(
+            "en",
+            {1: {"en": "Intro", "kind": "section_title"}},
+            {1: (0, len(stream))},
+            stream,
+            trusted_seqs={1},
+            exact_ivs={1: [(0, len(stream))]},
+        )
+        assert refined[1] == (0, len("intro"))
+        assert holes == {}
+
+    def test_match_pass_b_exact_dedup_does_not_overwrite_with_overlapping_hit(
+        self,
+    ) -> None:
+        # 局部有非精确但非重叠命中，全局精确命中却与已占用 float 重叠 → 不得覆写为重叠命中
+        prefix = "tabletemplatecaptionmetricsonbenchmarkdataset"
+        dup = prefix + "alpha"
+        # seq 10 占用 dup，seq 11 的局部区是仅差 1 字的非重叠近似匹配
+        near = prefix + "alphe"
+        stream = dup + ("z" * 400) + near
+        # 先让 seq 10 命中 dup（通过 lo_known 将 seq 11 夹逼在 dup 之后）
+        hits = _match_side(
+            [(10, dup), (11, dup)],
+            stream,
+            prior={10: 0, 11: stream.index(near)},
+            lo_known={9: 0, 10: len(dup), 20: len(stream)},
+            float_seqs={10, 11},
+        )
+        assert hits[10][0] == 0
+        assert hits[11][0] == stream.index(near)
+
+    def test_assemble_exact_ivs_excludes_replay_and_earlier_toc(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stream, geom = _fake_geom(
+            [
+                (1, 0.05, 0.08, "runningheader"),
+                (1, 0.30, 0.33, "tocentryheading"),
+                (2, 0.05, 0.08, "runningheader"),
+                (3, 0.05, 0.08, "runningheader"),
+                (4, 0.25, 0.28, "realbodyheadingtext"),
+            ]
+        )
+        bounds = [(0, 1, 0.05, 0.1, 0.5), (len(stream) - 19, 4, 0.25, 0.1, 0.5)]
+        marks = {
+            1: [
+                {
+                    "page": 1,
+                    "fraction": 0.05,
+                    "x": 0.1,
+                    "chars": 13,
+                    "text": "runningheader",
+                    "stream_spans": [(0, 13)],
+                },
+                {
+                    "page": 1,
+                    "fraction": 0.30,
+                    "x": 0.1,
+                    "chars": 15,
+                    "text": "tocentryheading",
+                    "stream_spans": [(13, 28)],
+                },
+                {
+                    "page": 2,
+                    "fraction": 0.05,
+                    "x": 0.1,
+                    "chars": 13,
+                    "text": "runningheader",
+                    "stream_spans": [(28, 41)],
+                },
+                {
+                    "page": 3,
+                    "fraction": 0.05,
+                    "x": 0.1,
+                    "chars": 13,
+                    "text": "runningheader",
+                    "stream_spans": [(41, 54)],
+                },
+                {
+                    "page": 4,
+                    "fraction": 0.25,
+                    "x": 0.1,
+                    "chars": 19,
+                    "text": "realbodyheadingtext",
+                    "stream_spans": [(54, 73)],
+                },
+            ]
+        }
+        res = CharStream(stream, bounds, marks, geom)
+        monkeypatch.setattr(assemble, "_char_stream", lambda _p, **_kw: res)
+        chunks = [
+            {
+                "seq": 1,
+                "kind": "section_title",
+                "en": "real body heading text",
+                "zh": "real body heading text",
+            }
+        ]
+        fake_pdf = tmp_path / "doc.pdf"
+        fake_pdf.write_bytes(b"%PDF")
+        _pos, sentmap = assemble._compute_alignment(  # noqa: SLF001
+            fake_pdf, fake_pdf, chunks, with_sentmap=True
+        )
+        assert sentmap is not None
+        # 若 replay 或 p1 TOC 未剔除，exact_ivs 会被拉成 (0, 73) 并吞掉整段文档
+        seq_beads = [b for b in sentmap["beads"] if b["s"] == 1]
+        assert seq_beads
+        assert all(r[0] == 4 for b in seq_beads for r in b["e"])  # noqa: PLR2004
