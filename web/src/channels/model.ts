@@ -41,6 +41,7 @@ export type FetchState =
     | { kind: "list"; models: string[]; checked: Set<string> };
 
 export interface TestRow {
+    sample?: string;
     name: string;
     verdict: string;
     latency_s?: number;
@@ -186,9 +187,16 @@ export const credText = (c: Channel): string => {
     return ep.credNone;
 };
 
+export const localTime = (value: string | number) =>
+    new Date(value).toLocaleString(undefined, {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
 export const probeAt = (r?: ProbeReport | null): string => {
     const at = r?.at ?? "";
-    return at ? at.slice(0, 16).replace("T", " ") : "";
+    return at ? localTime(at) : "";
 };
 
 /** 路由选择器编码："auto" | "{cid}|{model}" */

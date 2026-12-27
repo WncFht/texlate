@@ -18,6 +18,7 @@ import { chipText, verdictCls, verdictText, type TestRow } from "./model";
 
 export default function ProbeModal(props: {
     channel: Channel | null;
+    initialModel?: string;
     onReport(channelId: string, report: ProbeReport): void;
     onError(text: string): void;
     onProbingChange?(probing: boolean): void;
@@ -40,7 +41,12 @@ export default function ProbeModal(props: {
         on(channelId, () => {
             const c = untrack(() => props.channel);
             runSeq++;
-            setModel(c?.models[0]?.model ?? "");
+            setModel(
+                props.initialModel ||
+                    c?.models.find((m) => m.enabled)?.model ||
+                    c?.models[0]?.model ||
+                    "",
+            );
             setRows([]);
             setErr("");
             setProbing(false);
@@ -72,6 +78,7 @@ export default function ProbeModal(props: {
             const nextRows: TestRow[] = Object.entries(r.models ?? {}).map(
                 ([uid, mr]) => ({
                     name: uid,
+                    sample: mr.sample,
                     verdict: mr.verdict,
                     latency_s: mr.latency_s,
                     detail: mr.detail,
@@ -129,6 +136,7 @@ export default function ProbeModal(props: {
                         <h3 class="ch-box-title">
                             {dashJoin(ep().testTitle, c().name || c().id)}
                         </h3>
+                        <p class="muted">{ep().sampleHint}</p>
                         <Show
                             when={c().models.length > 0}
                             fallback={
@@ -208,6 +216,11 @@ export default function ProbeModal(props: {
                                             <Show when={row.listed === false}>
                                                 <span class="muted">
                                                     {ep().unlisted}
+                                                </span>
+                                            </Show>
+                                            <Show when={row.sample}>
+                                                <span class="ch-test-detail">
+                                                    {row.sample}
                                                 </span>
                                             </Show>
                                             <Show when={row.detail}>

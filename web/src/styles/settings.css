@@ -252,6 +252,7 @@
 }
 
 .ch-card.off {
+    order: 1;
     background: var(--paper-2);
     color: var(--ink-2);
 }
@@ -1048,4 +1049,49 @@
     .ch-sec {
         padding: 14px 16px;
     }
+}
+
+.ch-model-line {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 0;
+    border-block: 1px solid var(--line);
+}
+.ch-model-line + .ch-model-line {
+    border-top: 0;
+}
+.ch-model-main,
+.ch-health {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    justify-content: space-between;
+}
+.ch-model-main .ch-chip {
+    min-width: 0;
+    text-align: left;
+}
+.ch-try {
+    font-size: 12px;
+}
+.ch-health {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+}
+.ch-health summary {
+    cursor: pointer;
+    color: var(--pine);
+}
+.ch-health details[open] {
+    flex-basis: 100%;
+    line-height: 1.8;
+}
+.ch-health small {
+    font-size: inherit;
+    color: var(--ink-3);
+}
+.chs > .ch-foot {
+    margin-bottom: 14px;
 }

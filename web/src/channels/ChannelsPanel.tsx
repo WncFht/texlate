@@ -2,8 +2,16 @@
 // ChannelDrawer / ProbeModal / SortModal / ConfirmDialog）。
 // server 形态整面 403 → channelsOff 置位隐藏；非 403 失败展示错误态 + 重试按钮。
 
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import {
+    createEffect,
+    createResource,
+    createSignal,
+    For,
+    onMount,
+    Show,
+} from "solid-js";
+import {
+    api,
     apiErrText,
     type Channel,
     type ChannelWrite,
@@ -25,6 +33,7 @@ import {
     PRIORITY_STEP,
     writeOf,
     type Draft,
+    type DrawerSec,
 } from "./model";
 
 export default function ChannelsPanel(
@@ -39,6 +48,9 @@ export default function ChannelsPanel(
     const [msg, setMsg] = createSignal("");
     const [msgErr, setMsgErr] = createSignal(false);
     const [loadErr, setLoadErr] = createSignal("");
+    const [initialSection, setInitialSection] =
+        createSignal<DrawerSec>("basic");
+    const [probeModel, setProbeModel] = createSignal("");
     const [testId, setTestId] = createSignal("");
     const [sortIds, setSortIds] = createSignal<string[] | null>(null);
     const [delTarget, setDelTarget] = createSignal<Channel | null>(null);
@@ -71,6 +83,9 @@ export default function ChannelsPanel(
     const view = () => settingsStore.channels();
     const channels = () =>
         [...(view()?.channels ?? [])].sort((a, b) => b.priority - a.priority);
+    const [runtime, { refetch }] = createResource(view, () =>
+        api.channelRuntime(),
+    );
     const presets = () => settingsStore.channelPresets();
     const reportOf = (c: Channel) => probeOut()[c.id] ?? c.last_probe ?? null;
     const presetName = (id: string): string =>
@@ -95,7 +110,8 @@ export default function ChannelsPanel(
 
     const mergeProbeReport = (cid: string, r: ProbeReport) =>
         setProbeOut((m) => {
-            const prev = m[cid];
+            const prev =
+                m[cid] ?? channels().find((c) => c.id === cid)?.last_probe;
             return {
                 ...m,
                 [cid]: prev
@@ -187,6 +203,7 @@ export default function ChannelsPanel(
             if (idx >= 0) rows[idx] = w;
             else rows.push(w);
             await saveTable(rows);
+            setProbeOut({});
             setDraft(null);
             setDrawerErr("");
             toast.ok(ep().savedOk);
@@ -260,6 +277,50 @@ export default function ChannelsPanel(
                 >
                     {(v) => (
                         <>
+                            <div class="ch-foot">
+                                <button
+                                    type="button"
+                                    class={
+                                        channels().length
+                                            ? "btn-ghost"
+                                            : "btn-primary"
+                                    }
+                                    disabled={!!busy()}
+                                    onClick={() => {
+                                        setDrawerErr("");
+                                        setInitialSection("basic");
+                                        setDraft(blankDraft());
+                                    }}
+                                >
+                                    {ep().add}
+                                </button>
+                                <Show when={channels().length > 1}>
+                                    <button
+                                        type="button"
+                                        class="btn-ghost"
+                                        onClick={() => {
+                                            setSortErr("");
+                                            setSortIds(
+                                                channels().map((c) => c.id),
+                                            );
+                                        }}
+                                    >
+                                        {ep().sort}
+                                    </button>
+                                </Show>
+                            </div>
+                            <Show when={runtime.error}>
+                                <p class="form-error">
+                                    {ep().runtimeError}{" "}
+                                    <button
+                                        type="button"
+                                        class="btn-ghost"
+                                        onClick={() => void refetch()}
+                                    >
+                                        {t.home.retry}
+                                    </button>
+                                </p>
+                            </Show>
                             <Show
                                 when={channels().length}
                                 fallback={<p class="muted">{ep().empty}</p>}
@@ -292,8 +353,22 @@ export default function ChannelsPanel(
                                                 onPin={(model) =>
                                                     void saveRoute(c.id, model)
                                                 }
-                                                onProbe={() => setTestId(c.id)}
+                                                runtime={
+                                                    runtime.error
+                                                        ? undefined
+                                                        : runtime()?.models
+                                                }
+                                                onProbe={(model) => {
+                                                    setProbeModel(model ?? "");
+                                                    setTestId(c.id);
+                                                }}
+                                                onManage={() => {
+                                                    setInitialSection("models");
+                                                    setDrawerErr("");
+                                                    setDraft(draftOf(c));
+                                                }}
                                                 onEdit={() => {
+                                                    setInitialSection("basic");
                                                     setDrawerErr("");
                                                     setDraft(draftOf(c));
                                                 }}
@@ -306,37 +381,6 @@ export default function ChannelsPanel(
                                     </For>
                                 </ul>
                             </Show>
-                            <div class="ch-foot">
-                                <button
-                                    type="button"
-                                    class={
-                                        channels().length
-                                            ? "btn-ghost"
-                                            : "btn-primary"
-                                    }
-                                    disabled={!!busy()}
-                                    onClick={() => {
-                                        setDrawerErr("");
-                                        setDraft(blankDraft());
-                                    }}
-                                >
-                                    {ep().add}
-                                </button>
-                                <Show when={channels().length > 1}>
-                                    <button
-                                        type="button"
-                                        class="btn-ghost"
-                                        onClick={() => {
-                                            setSortErr("");
-                                            setSortIds(
-                                                channels().map((c) => c.id),
-                                            );
-                                        }}
-                                    >
-                                        {ep().sort}
-                                    </button>
-                                </Show>
-                            </div>
                         </>
                     )}
                 </Show>
@@ -351,6 +395,7 @@ export default function ChannelsPanel(
                 </Show>
 
                 <ChannelDrawer
+                    initialSection={initialSection()}
                     draft={draft()}
                     channels={channels()}
                     presets={presets()}
@@ -370,6 +415,7 @@ export default function ChannelsPanel(
                 />
 
                 <ProbeModal
+                    initialModel={probeModel()}
                     channel={testChannel()}
                     onReport={mergeProbeReport}
                     onError={(text) => showMsg(text, true)}

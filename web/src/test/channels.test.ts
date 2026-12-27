@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+    channelRuntime: vi.fn(),
     getChannels: vi.fn(),
     putChannels: vi.fn(),
     setChannelRoute: vi.fn(),
@@ -92,6 +93,7 @@ const drawerNav = (idx: number) =>
 
 beforeEach(() => {
     for (const m of Object.values(mocks)) m.mockReset();
+    mocks.channelRuntime.mockResolvedValue({ limit: 20, models: [] });
     mocks.getChannels.mockResolvedValue(viewOf([channel()]));
     mocks.putChannels.mockResolvedValue(viewOf([channel()]));
     mocks.setChannelRoute.mockResolvedValue(
@@ -535,7 +537,11 @@ describe("测试弹窗", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        document
+            .querySelector<HTMLButtonElement>(
+                ".ch-try, .ch-card .ch-probe-button",
+            )!
+            .click();
         await flush();
 
         const box = document.body.querySelector(".ch-box")!;
@@ -1054,7 +1060,11 @@ describe("Wave 2A 渠道回归修复", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        document
+            .querySelector<HTMLButtonElement>(
+                ".ch-try, .ch-card .ch-probe-button",
+            )!
+            .click();
         await flush();
 
         const box = document.body.querySelector(".ch-box")!;
@@ -1111,7 +1121,11 @@ describe("Wave 2A 渠道回归修复", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        document
+            .querySelector<HTMLButtonElement>(
+                ".ch-try, .ch-card .ch-probe-button",
+            )!
+            .click();
         await flush();
 
         const box = document.body.querySelector(".ch-box")!;
@@ -1142,7 +1156,11 @@ describe("Wave 2A 渠道回归修复", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        document
+            .querySelector<HTMLButtonElement>(
+                ".ch-try, .ch-card .ch-probe-button",
+            )!
+            .click();
         await flush();
 
         const emptyBox = document.body.querySelector(".ch-box")!;
@@ -1161,7 +1179,11 @@ describe("Wave 2A 渠道回归修复", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        btnByText(document.body, ".ch-card .btn-ghost", EP().probe)?.click();
+        document
+            .querySelector<HTMLButtonElement>(
+                ".ch-try, .ch-card .ch-probe-button",
+            )!
+            .click();
         await flush();
         const box = document.body.querySelector(".ch-box")!;
         expect(box.querySelector("select")?.getAttribute("aria-label")).toBe(
@@ -1261,8 +1283,69 @@ describe("Wave 2A 渠道回归修复", () => {
             d2.querySelector<HTMLInputElement>('input[type="url"]')!,
             "https://example.com/v1",
         );
+        typeInto(
+            d2.querySelector<HTMLInputElement>(".ch-first-model")!,
+            "demo",
+        );
         btnByText(d2, ".ch-drawer-foot .btn-primary", EP().save)?.click();
         await flush();
         expect(toast.toasts().some((x) => x.text === EP().savedOk)).toBe(true);
+    });
+});
+
+describe("渠道可观测性", () => {
+    it("区分目录成功和单模型超时，只向对应的上游模型展示历史", async () => {
+        const c = channel({
+            models: [modelOf("alias", "real"), modelOf("other")],
+            last_probe: {
+                at: "2026-10-08T12:00:00Z",
+                stage1: { verdict: "ok" },
+                models: {
+                    alias: {
+                        at: "2026-10-07T10:00:00Z",
+                        verdict: "timeout",
+                        latency_s: 25,
+                    },
+                },
+            },
+        });
+        mocks.getChannels.mockResolvedValue(viewOf([c]));
+        mocks.channelRuntime.mockResolvedValue({
+            limit: 20,
+            models: [
+                {
+                    channel_id: "p1",
+                    model: "real",
+                    tasks: 3,
+                    readable: 2,
+                    failed: 1,
+                    avg_duration_s: 42,
+                    calls: 121,
+                    retries: 9,
+                    truncated_calls: 2,
+                    last_success_at: null,
+                    last_failure_at: null,
+                },
+            ],
+        });
+        mountToBody(ChannelsPanel);
+        await flush();
+        const lines = document.querySelectorAll(".ch-model-line");
+        expect(lines[0].querySelector(".ch-health")?.textContent).toContain(
+            EP().verdicts.timeout,
+        );
+        expect(lines[0].querySelector("details")?.textContent).toContain("121");
+        expect(lines[1].textContent).toContain(EP().untested);
+        expect(lines[1].querySelector("details")).toBeNull();
+        expect(document.querySelector(".ch-probe")?.textContent).toContain(
+            EP().directory,
+        );
+        (lines[1].querySelector(".ch-try") as HTMLElement).click();
+        await flush();
+        expect(
+            document.querySelector<HTMLSelectElement>(".ch-test-bar select")
+                ?.value,
+        ).toBe("other");
+        expect(mocks.probeChannel).not.toHaveBeenCalled();
     });
 });

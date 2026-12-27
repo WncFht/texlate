@@ -55,6 +55,9 @@ export const t = {
         optLang: "目标语言",
         optGlossary: "术语表",
         optGlossaryHint: "每行一条：源术语 = 目标术语",
+        autoTerms: "自动提取术语",
+        autoTermsHint:
+            "正文翻译前最多等待 20 秒。关闭后仍使用手动术语表。Hy-MT3 跳过自动提取。",
         optGuidance: "上下文引导",
         optFmAbstract: "翻译摘要",
         optFmTitle: "翻译标题",
@@ -435,6 +438,7 @@ export const t = {
         warnings: "警告",
         // === progress chrome ===
         queuePos: "排队第 {n} 位",
+        waiting: "已等待 {time}，暂无新的翻译进度",
         etaMin: "预计剩余 ~{n} 分钟",
         etaUnder1: "预计剩余 <1 分钟",
         fixloop: "修复循环",
@@ -583,6 +587,15 @@ export const t = {
             sort: "排序",
             moreN: "+{n}",
             close: "关闭",
+            firstModel: "第一个模型",
+            manageDraftModels: "管理模型（{n}）",
+            duplicateModel: "模型名重复，请修改或删除重复行。",
+            missingModel: "请填写模型名或删除空行。",
+            requireModel:
+                "请添加并启用至少一个模型。也可以先取消启用，保存后再获取模型。",
+            draftNeedSave: "请先保存当前配置，或输入 API Key 后重试。",
+            envFetchHint:
+                "使用环境变量时，请先保存渠道，再重新打开并获取模型。",
             secBasic: "基本",
             secCred: "凭据",
             secModels: "模型",
@@ -627,6 +640,23 @@ export const t = {
             exportTip: "复制为每行 model 或 model,redirect 的文本",
             exported: "已复制 {n} 个模型名",
             exportFail: "复制失败——请手动复制",
+            directory: "模型目录",
+            tryModel: "测试翻译",
+            manageModels: "管理模型",
+            untested: "尚未测试",
+            lastTest: "上次短测",
+            noHistory: "暂无实际翻译记录",
+            history: "最近 {n} 篇 · {readable} 篇可读 · 平均 {elapsed}",
+            callsSummary:
+                "调用 {calls} 次，含 {retries} 次修复，截断 {truncated} 次",
+            failureCount: "失败 {n} 篇",
+            deliveryAt: "上次交付",
+            failureAt: "上次失败",
+            sampleScope:
+                "仅统计首次执行且能确认渠道的论文，最多 20 篇。可读包含部分译文。",
+            runtimeError: "无法加载翻译记录",
+            sampleHint:
+                "测试会发送一条带公式和引用占位符的短句，可能产生费用。它只检查中文输出和占位符，长文表现请看实际记录。",
             testTitle: "测试渠道",
             testRun: "开始测试",
             testAll: "全部测试",

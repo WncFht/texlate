@@ -55,6 +55,9 @@ export const t = {
         optLang: "Target language",
         optGlossary: "Glossary",
         optGlossaryHint: "One per line: source term = target term",
+        autoTerms: "Extract terms",
+        autoTermsHint:
+            "Wait up to 20 seconds before translating. Manual terms still apply when off. Hy-MT3 skips extraction.",
         optGuidance: "Context guidance",
         optFmAbstract: "Translate abstract",
         optFmTitle: "Translate title",
@@ -448,6 +451,7 @@ export const t = {
         warnings: "Warnings",
         // === progress chrome ===
         queuePos: "#{n} in queue",
+        waiting: "Waiting for translation progress · {time}",
         etaMin: "~{n} min remaining",
         etaUnder1: "<1 min remaining",
         fixloop: "fixloop",
@@ -602,6 +606,17 @@ export const t = {
             sort: "Sort",
             moreN: "+{n}",
             close: "Close",
+            firstModel: "First model",
+            manageDraftModels: "Manage models ({n})",
+            duplicateModel:
+                "Model names must be unique. Rename or remove duplicates.",
+            missingModel: "Enter a model name or remove the empty row.",
+            requireModel:
+                "Add and enable at least one model, or disable the channel and save it to fetch models later.",
+            draftNeedSave:
+                "Save your changes first or enter an API key to try again.",
+            envFetchHint:
+                "To use an environment variable, save the channel and reopen it to fetch models.",
             secBasic: "General",
             secCred: "Credential",
             secModels: "Models",
@@ -647,6 +662,24 @@ export const t = {
             exportTip: "Copy as one `model` or `model,redirect` per line",
             exported: "Copied {n} model names",
             exportFail: "Copy failed — please copy manually",
+            directory: "Model directory",
+            tryModel: "Test translation",
+            manageModels: "Manage models",
+            untested: "Not tested",
+            lastTest: "Last sample",
+            noHistory: "No translation history",
+            history:
+                "Last {n} papers · {readable} readable · {elapsed} average",
+            callsSummary:
+                "{calls} calls including {retries} repairs, {truncated} truncated",
+            failureCount: "{n} failed",
+            deliveryAt: "Last delivery",
+            failureAt: "Last failure",
+            sampleScope:
+                "Up to 20 attributable first runs. Readable includes partial translations.",
+            runtimeError: "Could not load translation history",
+            sampleHint:
+                "Sends a sample with math and citation placeholders. Usage charges may apply. The sample checks Chinese output and placeholders. See task history for long documents.",
             testTitle: "Test channel",
             testRun: "Run test",
             testAll: "Test all",

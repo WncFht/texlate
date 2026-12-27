@@ -88,6 +88,8 @@ export type RetranslateChunkResponse = S["RetranslateChunkResponse"];
 
 // ---------- Settings & Channels ----------
 export type Settings = Partial<S["SettingsResponse"]> & S["SettingsPutRequest"];
+export type ModelRuntime = S["ModelRuntime"];
+export type ChannelRuntimeResponse = S["ChannelRuntimeResponse"];
 export type ProbeModelReport = S["ModelProbeResult"];
 export type ProbeReport = S["ProbeReport"];
 export type ChannelModel = S["ModelEntry"];

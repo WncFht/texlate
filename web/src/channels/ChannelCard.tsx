@@ -1,7 +1,13 @@
 // channels/ChannelCard —— 单张渠道卡展示与快捷操作。
 
 import { createSignal, For, Show } from "solid-js";
-import type { Channel, ChannelRoute, ProbeReport } from "../api/client";
+import type {
+    Channel,
+    ChannelRoute,
+    ProbeReport,
+    ModelRuntime,
+} from "../api/client";
+import ModelHealth from "./ModelHealth";
 import { fmt, t } from "../i18n";
 import {
     CHIP_MAX,
@@ -37,7 +43,9 @@ export default function ChannelCard(props: {
     probing: boolean;
     onToggleEnabled(): void;
     onPin(model: string): void;
-    onProbe(): void;
+    runtime?: ModelRuntime[];
+    onProbe(model?: string): void;
+    onManage(): void;
     onEdit(): void;
     onDelete(): void;
 }) {
@@ -89,51 +97,74 @@ export default function ChannelCard(props: {
                 <div class="ch-models">
                     <For each={visible()}>
                         {(m) => (
-                            <button
-                                type="button"
-                                class="ch-chip"
-                                aria-label={fmt(ep().pickModel, {
-                                    channel:
-                                        props.channel.name || props.channel.id,
-                                    model: chipText(m),
-                                })}
-                                aria-pressed={selected(m.model)}
-                                disabled={
-                                    props.busy ||
-                                    !props.channel.enabled ||
-                                    !m.enabled
-                                }
-                                onClick={() => {
-                                    if (!selected(m.model))
-                                        props.onPin(m.model);
-                                }}
-                                classList={{ off: !m.enabled }}
-                                title={
-                                    m.reasoning_effort
-                                        ? `${chipText(m)} · ${ep().colEffortTip}: ${m.reasoning_effort}`
-                                        : chipText(m)
-                                }
-                            >
-                                {m.model}
-                                <Show when={m.redirect_model}>
-                                    <i class="ch-chip-red">
-                                        ({m.redirect_model})
-                                    </i>
-                                </Show>
-                                <Show when={m.reasoning_effort}>
-                                    <i
-                                        class="ch-chip-eff"
-                                        title={ep().colEffortTip}
+                            <div class="ch-model-line">
+                                <div class="ch-model-main">
+                                    <button
+                                        type="button"
+                                        class="ch-chip"
+                                        aria-label={fmt(ep().pickModel, {
+                                            channel:
+                                                props.channel.name ||
+                                                props.channel.id,
+                                            model: chipText(m),
+                                        })}
+                                        aria-pressed={selected(m.model)}
+                                        disabled={
+                                            props.busy ||
+                                            !props.channel.enabled ||
+                                            !m.enabled
+                                        }
+                                        onClick={() => {
+                                            if (!selected(m.model))
+                                                props.onPin(m.model);
+                                        }}
+                                        classList={{ off: !m.enabled }}
+                                        title={
+                                            m.reasoning_effort
+                                                ? `${chipText(m)} · ${ep().colEffortTip}: ${m.reasoning_effort}`
+                                                : chipText(m)
+                                        }
                                     >
-                                        {m.reasoning_effort}
-                                    </i>
-                                </Show>
-                                <Show when={selected(m.model)}>
-                                    <span class="ch-selected">
-                                        {ep().selected}
-                                    </span>
-                                </Show>
-                            </button>
+                                        {m.model}
+                                        <Show when={m.redirect_model}>
+                                            <i class="ch-chip-red">
+                                                ({m.redirect_model})
+                                            </i>
+                                        </Show>
+                                        <Show when={m.reasoning_effort}>
+                                            <i
+                                                class="ch-chip-eff"
+                                                title={ep().colEffortTip}
+                                            >
+                                                {m.reasoning_effort}
+                                            </i>
+                                        </Show>
+                                        <Show when={selected(m.model)}>
+                                            <span class="ch-selected">
+                                                {ep().selected}
+                                            </span>
+                                        </Show>
+                                    </button>
+                                    <button
+                                        class="btn-ghost ch-try"
+                                        type="button"
+                                        disabled={props.probing || props.busy}
+                                        onClick={() => props.onProbe(m.model)}
+                                    >
+                                        {ep().tryModel}
+                                    </button>
+                                </div>
+                                <ModelHealth
+                                    probe={props.report?.models?.[m.model]}
+                                    runtime={props.runtime?.find(
+                                        (x) =>
+                                            x.channel_id === props.channel.id &&
+                                            x.model ===
+                                                (m.redirect_model || m.model),
+                                    )}
+                                    loaded={props.runtime !== undefined}
+                                />
+                            </div>
                         )}
                     </For>
                     <Show when={expanded() || hiddenCount() > 0}>
@@ -161,7 +192,7 @@ export default function ChannelCard(props: {
                 <Show when={props.report}>
                     {(r) => (
                         <span class="ch-probe">
-                            {fmt(ep().at, { at: probeAt(r()) })}
+                            {ep().directory} · {probeAt(r())}
                             <i
                                 class={`ch-badge ${verdictCls(
                                     r().stage1?.verdict ?? "",
@@ -177,6 +208,13 @@ export default function ChannelCard(props: {
                 <button
                     type="button"
                     class="btn-ghost"
+                    onClick={() => props.onManage()}
+                >
+                    {ep().manageModels}
+                </button>
+                <button
+                    type="button"
+                    class="btn-ghost"
                     disabled={
                         props.busy ||
                         !props.channel.enabled ||
@@ -187,14 +225,16 @@ export default function ChannelCard(props: {
                 >
                     {ep().pinRoute}
                 </button>
-                <button
-                    type="button"
-                    class="btn-ghost"
-                    disabled={props.probing}
-                    onClick={() => props.onProbe()}
-                >
-                    {ep().probe}
-                </button>
+                <Show when={props.channel.models.length !== 1}>
+                    <button
+                        type="button"
+                        class="btn-ghost ch-probe-button"
+                        disabled={props.probing}
+                        onClick={() => props.onProbe()}
+                    >
+                        {ep().probe}
+                    </button>
+                </Show>
                 <button
                     type="button"
                     class="btn-ghost"

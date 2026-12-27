@@ -63,6 +63,7 @@ export function createHomeOptions() {
     const [optModel, setOptModel] = createSignal("");
     const [optLang, setOptLang] = createSignal("");
     const [optGlossary, setOptGlossary] = createSignal("");
+    const [autoTerms, setAutoTerms] = createSignal("on");
     const [optGuidance, setOptGuidance] = createSignal("");
     const [optConcurrency, setOptConcurrency] = createSignal("");
     const [optEngine, setOptEngine] = createSignal("");
@@ -96,6 +97,7 @@ export function createHomeOptions() {
         if (optChannel() && !optKey().trim()) opts.channel_id = optChannel();
         if (optLang()) o.target_lang = optLang() as TargetLang;
         if (optGlossary().trim()) o.glossary = optGlossary().trim();
+        if (autoTerms() === "off") opts.auto_glossary = false;
         if (optGuidance()) opts.context_guidance = optGuidance() === "on";
         const conc = Number(optConcurrency());
         if (optConcurrency() && Number.isFinite(conc)) {
@@ -211,6 +213,18 @@ export function createHomeOptions() {
             hint: t.home.optFmAuthorHint,
             get: optFmAuthor,
             set: setOptFmAuthor,
+            choices: [
+                { value: "on", label: t.home.optOn },
+                { value: "off", label: t.home.optOff },
+            ],
+        },
+        {
+            kind: "seg",
+            adv: true,
+            label: t.home.autoTerms,
+            hint: t.home.autoTermsHint,
+            get: autoTerms,
+            set: setAutoTerms,
             choices: [
                 { value: "on", label: t.home.optOn },
                 { value: "off", label: t.home.optOff },

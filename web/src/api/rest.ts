@@ -9,6 +9,7 @@ import {
     type ChannelPreset,
     type ChannelProbeReq,
     type ChannelRoute,
+    type ChannelRuntimeResponse,
     type ChannelsView,
     type ChannelWrite,
     type DiscoverFeed,
@@ -537,8 +538,11 @@ export const api = {
     getChannelPresets: () =>
         request<{ presets: ChannelPreset[] }>("/channels/presets"),
     /** 两段探针：{id} 走渠道凭据阶梯；裸 {base_url,api_key,…} 必须自带 key（exfil 闸） */
+    channelRuntime: () => request<ChannelRuntimeResponse>("/channels/runtime"),
     probeChannel: (req: ChannelProbeReq) =>
         request<ProbeReport>("/channels/probe", {
+            // 8 秒目录请求，加上最多两轮并发短测（每轮 25 秒）。
+            signal: AbortSignal.timeout(65_000),
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(req),
