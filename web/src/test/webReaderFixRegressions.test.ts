@@ -490,7 +490,7 @@ describe("W2 P1: navController 同任务 ?seq= / ?from= 响应式与 returnToSrc
             const replaceSpy = vi.spyOn(window.history, "replaceState");
             nav.returnToSrc();
             expect(replaceSpy).toHaveBeenCalledWith(
-                null,
+                { texlateIdx: 0 },
                 "",
                 "#/reader/t_origin",
             );

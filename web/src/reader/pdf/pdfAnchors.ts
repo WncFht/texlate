@@ -4,7 +4,7 @@
 
 import { createEffect, onCleanup } from "solid-js";
 import { colOf, COL_X_SPLIT, type DocId, type Pos } from "../logic/alignment";
-import { capturePos, type PaneLike } from "../logic/sync";
+import { capturePos, type NavJumpSource, type PaneLike } from "../logic/sync";
 import { classifyDestName } from "../logic/paneUtils";
 import {
     destPointOf,
@@ -41,6 +41,7 @@ export interface PaneHandle extends PaneLike {
     scrollTopFor(pos: Pos): number | null;
     openFind(query?: string): void;
     mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
+    resolveDestPos?(dest: unknown): Promise<Pos | null>;
     dests?(): ReadonlySet<string>;
     escOpen?(layer: string): boolean;
     escClose?(layer: string): void;
@@ -89,7 +90,7 @@ export interface PdfPaneProps {
     onActivate?(): void;
     onScroll?(): void;
     onNavBegin?(): void;
-    onDestJump?(dest: unknown, pre: Pos, post: Pos): void;
+    onDestJump?(dest: unknown, pre: Pos, post: Pos, source?: NavJumpSource): void;
     onDocTitle?(title: string): void;
     onReload?(): void;
 }
@@ -252,6 +253,64 @@ export const attachWheelForward = (
 
 // ================================================================ 目标落点闪烁（供 #fig/#sec/#cite 导航与无 sentmap 坐标兜底）
 
+/** 将显式 PDF 目标数组（支持间接引用对象与 0-based 页码）解析为源 PDF 归一化 Pos */
+export async function resolveExplicitDestPos(
+    doc: PdfDocLike,
+    dest: unknown[],
+    nullYFrac = 0,
+): Promise<Pos | null> {
+    const pt = destPointOf(dest);
+    if (!pt) return null;
+    try {
+        const pnum =
+            typeof pt.ref === "number"
+                ? pt.ref + 1
+                : (await doc.getPageIndex(pt.ref)) + 1;
+        if (!Number.isFinite(pnum) || pnum < 1) return null;
+        const pg = await doc.getPage(pnum);
+        const view = (pg as unknown as { view?: number[] }).view;
+        const vp = pg.getViewport({ scale: 1 });
+        // 优先走 pdf.js 视口变换以正确处理 /Rotate 旋转页；无该方法时回退未旋转 view 盒
+        if (vp.convertToViewportPoint && vp.width > 0 && vp.height > 0) {
+            if (pt.x == null && pt.y == null) {
+                return { page: pnum, fraction: nullYFrac, x: undefined };
+            }
+            const rx = pt.x ?? view?.[0] ?? 0;
+            const ry = pt.y ?? view?.[3] ?? vp.height;
+            const [vx, vy] = vp.convertToViewportPoint(rx, ry);
+            return {
+                page: pnum,
+                fraction:
+                    pt.y == null
+                        ? nullYFrac
+                        : Math.min(Math.max(vy / vp.height, 0), 1),
+                x:
+                    pt.x == null
+                        ? undefined
+                        : Math.min(Math.max(vx / vp.width, 0), 1),
+            };
+        }
+        const h = view && view.length >= 4 ? view[3]! - view[1]! : vp.height;
+        const w = view && view.length >= 4 ? view[2]! - view[0]! : vp.width;
+        if (!(h > 0)) return null;
+        const x0 = view?.[0] ?? 0;
+        const y0 = view?.[1] ?? 0;
+        return {
+            page: pnum,
+            fraction:
+                pt.y == null
+                    ? nullYFrac
+                    : Math.min(Math.max(1 - (pt.y - y0) / h, 0), 1),
+            x:
+                pt.x == null || !(w > 0)
+                    ? undefined
+                    : Math.min(Math.max((pt.x - x0) / w, 0), 1),
+        };
+    } catch {
+        return null;
+    }
+}
+
 export interface DestFlash {
     flashAtPos(pos: Pos): HTMLElement[];
     flashDest(dest: unknown): void;
@@ -311,50 +370,8 @@ export const createDestFlash = (deps: {
                 };
             }
         } else if (Array.isArray(dest)) {
-            const pt = destPointOf(dest);
             const d = deps.pdfDoc();
-            if (pt && d) {
-                try {
-                    const pnum = (await d.getPageIndex(pt.ref)) + 1;
-                    const pg = await d.getPage(pnum);
-                    const view = (pg as unknown as { view?: number[] }).view;
-                    const h =
-                        view && view.length >= 4
-                            ? view[3]! - view[1]!
-                            : pg.getViewport({ scale: 1 }).height;
-                    const w =
-                        view && view.length >= 4
-                            ? view[2]! - view[0]!
-                            : pg.getViewport({ scale: 1 }).width;
-                    if (h > 0) {
-                        pos = {
-                            page: pnum,
-                            fraction:
-                                pt.y == null
-                                    ? 0.5
-                                    : Math.min(
-                                          Math.max(
-                                              1 - (pt.y - (view?.[1] ?? 0)) / h,
-                                              0,
-                                          ),
-                                          1,
-                                      ),
-                            x:
-                                pt.x == null || !(w > 0)
-                                    ? undefined
-                                    : Math.min(
-                                          Math.max(
-                                              (pt.x - (view?.[0] ?? 0)) / w,
-                                              0,
-                                          ),
-                                          1,
-                                      ),
-                        };
-                    }
-                } catch {
-                    /* ignore */
-                }
-            }
+            if (d) pos = await resolveExplicitDestPos(d, dest, 0.5);
         }
         if (pos && !disposed) schedule(() => landingFlash(pos!), 180);
     };
@@ -546,7 +563,7 @@ export const createPdfNav = (deps: {
     destNames: ReadonlySet<string>;
     closeAll(): void;
     onNavBegin(): void;
-    onDestJump(dest: unknown, pre: Pos, post: Pos): void;
+    onDestJump(dest: unknown, pre: Pos, post: Pos, source?: NavJumpSource): void;
     flashDest(dest: unknown): void;
 }) => {
     let origGoTo: ((dest: unknown) => Promise<void>) | null = null;
@@ -559,12 +576,45 @@ export const createPdfNav = (deps: {
         return navChain;
     };
 
+    const goToDest = (
+        dest: unknown,
+        source: NavJumpSource = "link",
+    ): Promise<void> => {
+        const orig = origGoTo;
+        if (!orig) return Promise.resolve();
+        const my = ++navSeq;
+        return enqueueNav(async () => {
+            if (my !== navSeq) return;
+            deps.onNavBegin();
+            deps.closeAll();
+            if (typeof dest === "string") {
+                try {
+                    if (!(await deps.pdfDoc()?.getDestination(dest))) return;
+                } catch {
+                    return;
+                }
+                if (my !== navSeq) return;
+            }
+            const pre = capturePos(deps.getHandle());
+            try {
+                await orig(dest);
+            } catch {
+                return;
+            }
+            if (my !== navSeq) return;
+            deps.onDestJump(dest, pre, capturePos(deps.getHandle()), source);
+            deps.flashDest(dest);
+        });
+    };
+
     const mirrorDest = async (
         dest: unknown,
     ): Promise<{ pre: Pos; post: Pos } | null> => {
         const s = deps.session();
         const orig = origGoTo;
         if (!s || !orig) return null;
+        // 绝不把源 PDF 的间接引用或源坐标系显式数组直接喂给对侧 PDF（须由上层走 mapper 映射）
+        if (Array.isArray(dest)) return null;
         if (
             dest != null &&
             typeof dest === "object" &&
@@ -579,6 +629,7 @@ export const createPdfNav = (deps: {
             if (!cand) return null;
             dest = cand;
         }
+        const my = ++mirrorSeq;
         if (typeof dest === "string") {
             try {
                 const d = await deps.pdfDoc()?.getDestination(dest);
@@ -586,8 +637,8 @@ export const createPdfNav = (deps: {
             } catch {
                 return null;
             }
+            if (my !== mirrorSeq) return null;
         }
-        const my = ++mirrorSeq;
         let r: { pre: Pos; post: Pos } | null = null;
         await enqueueNav(async () => {
             if (my !== mirrorSeq) return;
@@ -597,6 +648,7 @@ export const createPdfNav = (deps: {
             } catch {
                 return;
             }
+            if (my !== mirrorSeq) return;
             r = { pre, post: capturePos(deps.getHandle()) };
         });
         return r;
@@ -609,33 +661,9 @@ export const createPdfNav = (deps: {
         if (wrappedLs === ls) return;
         wrappedLs = ls;
         ls._ignoreDestinationZoom = true;
-        const orig = ls.goToDestination.bind(ls);
-        origGoTo = orig;
-        ls.goToDestination = (dest: unknown) => {
-            const my = ++navSeq;
-            return enqueueNav(async () => {
-                if (my !== navSeq) return;
-                deps.onNavBegin();
-                deps.closeAll();
-                if (typeof dest === "string") {
-                    try {
-                        if (!(await deps.pdfDoc()?.getDestination(dest)))
-                            return;
-                    } catch {
-                        return;
-                    }
-                }
-                const pre = capturePos(deps.getHandle());
-                try {
-                    await orig(dest);
-                } catch {
-                    return;
-                }
-                deps.onDestJump(dest, pre, capturePos(deps.getHandle()));
-                deps.flashDest(dest);
-            });
-        };
+        origGoTo = ls.goToDestination.bind(ls);
+        ls.goToDestination = (dest: unknown) => goToDest(dest, "link");
     });
 
-    return { mirrorDest };
+    return { mirrorDest, goToDest };
 };

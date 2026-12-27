@@ -101,7 +101,7 @@ describe("createHtmlFallback.run()", () => {
         expect(options.prefer).toBe("fresh");
         expect("idempotency_key" in options).toBe(false);
         expect(snap().options?.idempotency_key).toBe("idem-123");
-        expect(nav).toHaveBeenCalledWith("#/reader/t_new");
+        expect(nav).toHaveBeenCalledWith("#/reader/t_new", { replace: true });
         nav.mockRestore();
     });
 

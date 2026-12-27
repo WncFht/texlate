@@ -900,3 +900,160 @@ class _MainLoop:
                 return i + 1
             i += 1
         return None
+
+    @staticmethod
+    def _foreach_skip_ws(tex: str, i: int, n: int) -> int | None:
+        """跳过空格/制表/``%`` 注释/单换行；遇段界空行或未换行注释 EOF 返回 ``None``。"""
+        while i < n:
+            c = tex[i]
+            if c in " \t\r":
+                i += 1
+            elif c == "%":
+                k = tex.find("\n", i)
+                if k < 0:
+                    return None
+                i = k + 1
+            elif c == "\n":
+                k = i + 1
+                while k < n and tex[k] in " \t\r":
+                    k += 1
+                if k >= n or tex[k] == "\n":
+                    return None
+                i = k
+            else:
+                return i
+        return i
+
+    @staticmethod
+    def _foreach_is_end(tex: str, i: int, n: int) -> bool:
+        r"""判断字节偏移 ``i`` 是否为独立的 ``\end`` 控制序列（排除 ``\endcsname`` 等）。"""
+        return tex.startswith("\\end", i) and (
+            i + 4 >= n or not (tex[i + 4].isalpha() or tex[i + 4] == "@")
+        )
+
+    def _foreach_scan_opts(
+        self: Segmenter, tex: str, i: int, cap: int, n: int
+    ) -> int | None:
+        r"""扫描 ``\foreach`` 的 ``[options]`` 组 → 闭界后偏移；失衡/段界/``\end`` → ``None``。
+
+        镜像 ``delim_step`` 独立维护 ``g_depth``（``{``/``}`` 嵌套深度）与
+        ``depth``（``[``/``]`` 嵌套深度），避免 ``[a={foo]bar}]`` 提前闭合。
+        """
+        depth = 1
+        g_depth = 0
+        i += 1
+        while i < cap and depth > 0:
+            next_i = self._foreach_skip_ws(tex, i, cap)
+            if next_i is None or next_i >= cap:
+                return None
+            i = next_i
+            c2 = tex[i]
+            if c2 == "\\":
+                if self._foreach_is_end(tex, i, n) or i + 1 >= n:
+                    return None
+                # 单个 ``\`` 后紧跟换行时不吞掉 ``\n``，交由下一轮 _foreach_skip_ws 检查空行段界
+                i += 1 if tex[i + 1] == "\n" else 2
+                continue
+            if c2 == "{":
+                g_depth += 1
+            elif c2 == "}" and g_depth > 0:
+                g_depth -= 1
+            elif g_depth == 0 and c2 == "[":
+                depth += 1
+            elif g_depth == 0 and c2 == "]":
+                depth -= 1
+            i += 1
+        return i if depth == 0 else None
+
+    def _foreach_scan_list(self: Segmenter, tex: str, i: int, n: int) -> int | None:
+        r"""扫描 ``in`` 后的 ``{<list>}`` 花括号组 → 闭界后偏移；失衡/段界/``\end`` → ``None``。"""
+        depth = 1
+        k = i + 1
+        while k < n:
+            next_k = self._foreach_skip_ws(tex, k, n)
+            if next_k is None or next_k >= n:
+                return None
+            k = next_k
+            c = tex[k]
+            if c == "\\":
+                if self._foreach_is_end(tex, k, n) or k + 1 >= n:
+                    return None
+                k += 1 if tex[k + 1] == "\n" else 2
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    return k + 1
+            k += 1
+        return None
+
+    def _foreach_scan_arg(self: Segmenter, tex: str, i: int, n: int) -> int | None:
+        r"""扫描 ``in`` 后的 ``{<list>|\cs}`` 列表参数 → 闭界后偏移；非列表形 → ``None``。"""
+        next_i = self._foreach_skip_ws(tex, i, n)
+        if next_i is None or next_i >= n:
+            return None
+        i = next_i
+        if tex[i] == "{":
+            return self._foreach_scan_list(tex, i, n)
+        if tex[i] == "\\":
+            if self._foreach_is_end(tex, i, n):
+                return None
+            k = i + 1
+            if k >= n or not (tex[k].isalpha() or tex[k] == "@"):
+                return None
+            while k < n and (tex[k].isalpha() or tex[k] == "@"):
+                k += 1
+            return k
+        return None
+
+    def _foreach_tail_end(  # noqa: C901 — 字节级循环头分派
+        self: Segmenter, fid: int, pos: int
+    ) -> int | None:
+        r"""``\foreach ... in {<list>|\cs}`` 循环头字节扫 → end；非循环形 → None。
+
+        仅覆盖循环头（变量表、可选 ``[options]``、``in`` 关键字与列表参数），
+        保留其后的循环体 ``{...}`` 供主流继续扫描，以免吞掉体内的
+        ``\begin{figure}...\caption{...}\end{figure}`` 等可译文。
+        列表 ``{...}`` 内允许嵌套花括号、转义符、``%`` 注释与单换行，遇空行
+        段界或 ``\end`` 立即中止。
+        """
+        tex = self.file_texts[fid]
+        n = len(tex)
+        cap = min(n, pos + 2048)
+        i = pos
+        has_var = False
+        while i < cap:
+            next_i = self._foreach_skip_ws(tex, i, cap)
+            if next_i is None or next_i >= cap:
+                return None
+            i = next_i
+            c = tex[i]
+            if c == "\\":
+                if self._foreach_is_end(tex, i, n) or i + 1 >= n:
+                    return None
+                i += 1
+                if tex[i].isalpha() or tex[i] == "@":
+                    while i < n and (tex[i].isalpha() or tex[i] == "@"):
+                        i += 1
+                else:
+                    i += 1
+                has_var = True
+            elif c == "[":
+                opt_end = self._foreach_scan_opts(tex, i, cap, n)
+                if opt_end is None:
+                    return None
+                i = opt_end
+            elif (
+                has_var
+                and tex.startswith("in", i)
+                and (i == pos or not (tex[i - 1].isalpha() or tex[i - 1] == "@"))
+                and (i + 2 >= n or not (tex[i + 2].isalpha() or tex[i + 2] == "@"))
+            ):
+                return self._foreach_scan_arg(tex, i + 2, n)
+            elif c in "/,():.":
+                i += 1
+            else:
+                return None
+        return None

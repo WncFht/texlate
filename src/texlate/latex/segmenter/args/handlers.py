@@ -19,6 +19,7 @@ from texlate.latex.segmenter._common import (
     _COND_GROUP_ARGS,
     _DEAD_ARG_NAMES,
     _DEAD_TAIL_NAMES,
+    _FOREACH_NAMES,
     _MATH_TEXTARG,
     _PROTECT_TYP,
     _SWALLOW_ARG_NAMES,
@@ -78,6 +79,7 @@ class _ArgsHandlers(_ArgsChunk):
         def _emit_ph(self, typ: PhType, vstart: int, vend: int, body: str) -> None: ...
         def _skip_past(self, src: TokenSource, fid: int, end: int) -> None: ...
         def _tail_scan_end(self, fid: int, pos: int, kind: str) -> int | None: ...
+        def _foreach_tail_end(self, fid: int, pos: int) -> int | None: ...
         def _math_skip_textarg(self, src: TokenSource, body: list[Tok]) -> None: ...
         def _absorb_slots(
             self, src: TokenSource, fid: int, slots: list[str]
@@ -598,7 +600,7 @@ class _ArgsHandlers(_ArgsChunk):
         end = self._keyval_tail_end(src, end)  # 尾随 ``[kv]`` 选参并入 [[MACRO]] 覆盖
         self._cover_ph(fid, end, PhType.MACRO)
 
-    def _handle_unknown_cs(
+    def _handle_unknown_cs(  # noqa: C901, PLR0911 — 未知 cs 兜底分派早退平铺，顺序即语义
         self, t: Tok, src: TokenSource, name: str = "", m: object | None = None
     ) -> None:
         r"""未知命令（v1 row19）：argspec 表兜底 + ``{``/``[`` 探针。
@@ -662,9 +664,14 @@ class _ArgsHandlers(_ArgsChunk):
                 self._cover_ph(fid, b, typ, gap=t)
                 return
         if m is None:
-            e = _tables.argspec_lookup(
-                name or t.text, cast("set[str]", self.state.pkgs)
-            )
+            nm = name or t.text
+            if nm in _FOREACH_NAMES and t.gen == 0:
+                fe_end = self._foreach_tail_end(fid, b)
+                if fe_end is not None:
+                    self._cover_ph(fid, fe_end, PhType.CMD, gap=t)
+                    self._skip_past(src, fid, fe_end)
+                    return
+            e = _tables.argspec_lookup(nm, cast("set[str]", self.state.pkgs))
             if e is not None:
                 self._handle_argspec_cs(t, src, e)
                 return

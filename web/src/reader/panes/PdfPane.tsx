@@ -36,6 +36,7 @@ import {
     createDestFlash,
     createPdfInspect,
     createPdfNav,
+    resolveExplicitDestPos,
     type PaneHandle,
     type PdfPaneProps,
 } from "../pdf/pdfAnchors";
@@ -101,7 +102,8 @@ export default function PdfPane(props: PdfPaneProps) {
         destNames: destIndex.destNames,
         closeAll: cards.closeAll,
         onNavBegin: () => props.onNavBegin?.(),
-        onDestJump: (dest, pre, post) => props.onDestJump?.(dest, pre, post),
+        onDestJump: (dest, pre, post, source) =>
+            props.onDestJump?.(dest, pre, post, source),
         flashDest: flash.flashDest,
     });
 
@@ -237,6 +239,19 @@ export default function PdfPane(props: PdfPaneProps) {
         ...inspect,
         openUsagesFor: cards.openUsagesFor,
         mirrorDest: nav.mirrorDest,
+        resolveDestPos: async (dest) => {
+            if (typeof dest === "string") {
+                const pt = await destIndex.resolveDest(dest);
+                return pt
+                    ? { page: pt.page, fraction: pt.frac, x: pt.fx ?? undefined }
+                    : null;
+            }
+            if (Array.isArray(dest)) {
+                const d = pdfDoc();
+                return d ? resolveExplicitDestPos(d, dest, 0) : null;
+            }
+            return null;
+        },
         dests: () => destIndex.destNames,
     };
 
@@ -432,6 +447,7 @@ export default function PdfPane(props: PdfPaneProps) {
                         return next;
                     })
                 }
+                onOutlineJump={(dest) => void nav.goToDest(dest, "outline")}
                 annotName={props.annotName}
             />
             <div class="pane-body">

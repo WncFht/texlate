@@ -1,6 +1,6 @@
 // state/navController —— 导航与同步控制器（Strict DAG 第 2 层，仅依赖 readerStore）。
 // 收拢原 host/navPosition + host/syncZoom + host/modeSwitch：
-// 零 {at}/{n}/{cur} 共享可变箱，全部改用清晰方法（navMuteUntil/nextNavPair/consumePendingJump）。
+// 单一统一配对 NavStack + 跨 PDF 目标坐标/引用安全映射 + 历史感知的 returnToSrc。
 
 import {
     createEffect,
@@ -12,7 +12,13 @@ import {
     untrack,
 } from "solid-js";
 import { api, type ReadingState } from "../../api/client";
-import { hrefOf, navigate, route } from "../../router";
+import {
+    currentHistoryFrom,
+    currentHistoryIdx,
+    hrefOf,
+    navigate,
+    route,
+} from "../../router";
 import { taskStore } from "../../stores/tasks";
 import type { Mode } from "../chrome/Toolbar";
 import { other, type DocId, type Pos } from "../logic/alignment";
@@ -23,6 +29,8 @@ import {
     NavStack,
     scrollTopFor,
     SyncEngine,
+    type NavEntry,
+    type NavJumpSource,
 } from "../logic/sync";
 import type { PaneHandle } from "../pdf/pdfAnchors";
 import { seqPos } from "../pdf/pdfSeq";
@@ -46,14 +54,22 @@ export function createNavController(store: ReaderStore) {
     let engine: SyncEngine | null = null;
     let navHolds = 0;
     let muteUntilAt = 0;
-    let pairSeq = 0;
+    let navEpoch = 0;
     let saveTimer = 0;
     let driftRaf = 0;
     let modeJumpRaf = 0;
     let pendingJump: { from: DocId; pos: Pos } | null = null;
     let guideReturn: { from: DocId; pos: Pos } | null = null;
 
-    const pendingMirror = new Map<DocId, { dest: unknown; pair: number }>();
+    interface PendingMirrorItem {
+        dest: unknown;
+        srcSide?: DocId;
+        epoch: number;
+        source: NavJumpSource;
+        hasBase: boolean;
+    }
+
+    const pendingMirror = new Map<DocId, PendingMirrorItem>();
     const mirrorTimers = new Map<DocId, number>();
     const clearMirrorTimer = (side: DocId) => {
         const id = mirrorTimers.get(side);
@@ -62,14 +78,20 @@ export function createNavController(store: ReaderStore) {
             mirrorTimers.delete(side);
         }
     };
-    const navStacks: Record<DocId, NavStack> = {
-        original: new NavStack(),
-        translated: new NavStack(),
+    const clearAllMirrorTimers = () => {
+        for (const id of mirrorTimers.values()) window.clearTimeout(id);
+        mirrorTimers.clear();
+        pendingMirror.clear();
     };
+    const navStack = new NavStack();
     const scrolledSides = new Set<DocId>();
 
+    const bumpMute = (ms: number) => {
+        const next = performance.now() + ms;
+        if (next > muteUntilAt) muteUntilAt = next;
+    };
+
     const navMuteUntil = () => muteUntilAt;
-    const nextNavPair = () => ++pairSeq;
     const consumePendingJump = () => {
         const j = pendingJump;
         pendingJump = null;
@@ -88,7 +110,7 @@ export function createNavController(store: ReaderStore) {
 
     const onNavBegin = () => {
         navHolds++;
-        muteUntilAt = performance.now() + 600;
+        bumpMute(600);
         engine?.holdAfterJump();
         window.setTimeout(() => {
             navHolds = Math.max(0, navHolds - 1);
@@ -200,66 +222,186 @@ export function createNavController(store: ReaderStore) {
         });
     };
 
-    // ---------- 双栏镜像与跳回栈 ----------
+    // ---------- 双栏镜像与统一配对跳回栈 ----------
+    const resolveMappedJump = async (
+        dstSide: DocId,
+        dh: AnyHandle,
+        dest: unknown,
+        srcSide: DocId,
+        epoch: number,
+    ): Promise<{ pre: Pos; post: Pos; mappedPos: Pos } | null> => {
+        const sh = store.handles()[srcSide];
+        if (!sh || !("resolveDestPos" in sh) || !sh.resolveDestPos) {
+            return null;
+        }
+        let srcPos: Pos | null;
+        try {
+            srcPos = await sh.resolveDestPos(dest);
+        } catch {
+            return null;
+        }
+        if (!srcPos) return null;
+        if (epoch !== navEpoch || store.handles()[dstSide] !== dh) {
+            return null;
+        }
+        const mappedPos = store.mapper()(srcPos, srcSide);
+        const pre = capturePos(dh);
+        dh.jump(mappedPos);
+        return { pre, post: capturePos(dh), mappedPos };
+    };
+
+    const commitNavResult = (
+        dstSide: DocId,
+        pre: Pos,
+        post: Pos,
+        source: NavJumpSource,
+        hasBase: boolean,
+    ) => {
+        if (samePos(pre, post)) return;
+        if (hasBase && navStack.canBack()) {
+            navStack.patchTop(dstSide, { pre, post });
+        } else {
+            navStack.push({ [dstSide]: { pre, post }, source });
+        }
+    };
+
     const mirrorTo = (
         dstSide: DocId,
         dest: unknown,
         tries = 2,
-        pair = nextNavPair(),
+        opts?: {
+            srcSide?: DocId;
+            epoch?: number;
+            source?: NavJumpSource;
+            hasBase?: boolean;
+        },
     ): void => {
+        const srcSide = opts?.srcSide ?? other(dstSide);
+        const epoch = opts?.epoch ?? navEpoch;
+        const source = opts?.source ?? "link";
+        const hasBase = opts?.hasBase ?? false;
+        clearMirrorTimer(dstSide);
+        pendingMirror.delete(dstSide);
         const dh = store.handles()[dstSide];
         if (!dh) {
-            pendingMirror.set(dstSide, { dest, pair });
+            pendingMirror.set(dstSide, { dest, srcSide, epoch, source, hasBase });
             return;
         }
         onNavBegin();
         void (async () => {
             let r: { pre: Pos; post: Pos } | null | undefined;
+            let mappedPos: Pos | null = null;
+            const isExplicitArray = Array.isArray(dest);
             try {
-                if ("mirrorDest" in dh && dh.mirrorDest) {
-                    r = await dh.mirrorDest(dest);
-                } else if (
-                    "gotoAnchor" in dh &&
-                    dh.gotoAnchor &&
-                    typeof dest === "string"
-                ) {
-                    r = dh.gotoAnchor(dest);
+                // 显式 PDF 目标数组（含间接引用或源坐标系坐标）绝不直接传给对侧 PDF，须先在源 PDF 解析后走 mapper
+                if (!isExplicitArray) {
+                    if ("mirrorDest" in dh && dh.mirrorDest) {
+                        r = await dh.mirrorDest(dest);
+                    } else if (
+                        "gotoAnchor" in dh &&
+                        dh.gotoAnchor &&
+                        typeof dest === "string"
+                    ) {
+                        r = dh.gotoAnchor(dest);
+                    }
+                }
+                if (!r && (isExplicitArray || typeof dest === "string")) {
+                    const mapped = await resolveMappedJump(
+                        dstSide,
+                        dh,
+                        dest,
+                        srcSide,
+                        epoch,
+                    );
+                    if (mapped) {
+                        r = { pre: mapped.pre, post: mapped.post };
+                        mappedPos = mapped.mappedPos;
+                    }
                 }
             } catch {
                 r = null;
             }
+            if (epoch !== navEpoch || store.handles()[dstSide] !== dh) return;
             if (r) {
                 clearMirrorTimer(dstSide);
                 pendingMirror.delete(dstSide);
-                if (!samePos(r.pre, r.post)) {
-                    navStacks[dstSide].recordJump(r.pre, r.post, pair);
+                commitNavResult(dstSide, r.pre, r.post, source, hasBase);
+                if (mappedPos && "flashAtPos" in dh) {
+                    dh.flashAtPos?.(mappedPos);
+                } else if ("flashDest" in dh) {
+                    dh.flashDest?.(dest);
                 }
-                if ("flashDest" in dh) dh.flashDest?.(dest);
-                muteUntilAt = performance.now() + 250;
+                bumpMute(250);
                 return;
             }
             if (store.mode() === "split" && tries > 0) {
                 clearMirrorTimer(dstSide);
-                const item = { dest, pair };
+                const item: PendingMirrorItem = {
+                    dest,
+                    srcSide,
+                    epoch,
+                    source,
+                    hasBase,
+                };
                 pendingMirror.set(dstSide, item);
                 const timer = window.setTimeout(() => {
                     if (mirrorTimers.get(dstSide) === timer) {
                         mirrorTimers.delete(dstSide);
                     }
-                    if (pendingMirror.get(dstSide) !== item) return;
+                    if (epoch !== navEpoch || pendingMirror.get(dstSide) !== item) {
+                        return;
+                    }
                     pendingMirror.delete(dstSide);
-                    mirrorTo(dstSide, dest, tries - 1, pair);
+                    mirrorTo(dstSide, dest, tries - 1, {
+                        srcSide,
+                        epoch,
+                        source,
+                        hasBase,
+                    });
                 }, 1200);
                 mirrorTimers.set(dstSide, timer);
             }
         })();
     };
 
-    const onDestJump = (side: DocId, dest: unknown, pre: Pos, post: Pos) => {
-        const pair = nextNavPair();
-        if (!samePos(pre, post)) navStacks[side].recordJump(pre, post, pair);
+    const recordJump = (
+        side: DocId,
+        pre: Pos,
+        post: Pos,
+        source: NavJumpSource = "sentence",
+    ) => {
+        if (samePos(pre, post)) return;
+        clearAllMirrorTimers();
+        navEpoch++;
+        navStack.push({ [side]: { pre, post }, source });
+    };
+
+    const onDestJump = (
+        side: DocId,
+        dest: unknown,
+        pre: Pos,
+        post: Pos,
+        source: NavJumpSource = "link",
+    ) => {
+        clearAllMirrorTimers();
+        const epoch = ++navEpoch;
+        const moved = !samePos(pre, post);
+        if (moved) {
+            navStack.push({ [side]: { pre, post }, source });
+        }
         if (store.mode() !== "split") return;
-        mirrorTo(other(side), dest, 2, pair);
+        mirrorTo(other(side), dest, 2, {
+            srcSide: side,
+            epoch,
+            source,
+            hasBase: moved,
+        });
+    };
+
+    const clearNav = () => {
+        clearAllMirrorTimers();
+        navEpoch++;
+        navStack.clear();
     };
 
     const fromTask = createMemo<string | null>(() => {
@@ -276,45 +418,62 @@ export function createNavController(store: ReaderStore) {
     const returnToSrc = () => {
         const f = fromTask();
         if (!f) return;
+        // 站内从来源任务跳转而来时优先走浏览器后退，完整保留 A → B → C 回程链
+        if (currentHistoryIdx() > 0 && currentHistoryFrom() === f) {
+            window.history.back();
+            return;
+        }
         navigate(hrefOf({ page: "reader", taskId: f }), { replace: true });
     };
 
-    const navBack = (side: DocId) => {
-        const h = store.handles()[side];
-        if (!h) return;
+    const applyNavEntry = (entry: NavEntry, field: "pre" | "post") => {
         onNavBegin();
-        const r = navStacks[side].back(capturePos(h));
-        if (!r && fromTask()) {
-            returnToSrc();
-            return;
+        let jumpedVisible = false;
+        for (const side of ["original", "translated"] as const) {
+            const sidePos = entry[side];
+            if (!sidePos || !store.paneVisible(side)) continue;
+            const h = store.handles()[side];
+            if (!h) continue;
+            try {
+                h.jump(sidePos[field]);
+                jumpedVisible = true;
+            } catch {
+                /* 窗格拆解期跳过 */
+            }
         }
-        if (r) h.jump(r.pos);
-        if (r?.pair !== undefined && store.mode() === "split") {
-            const bs = other(side);
-            const bh = store.handles()[bs];
-            if (bh && navStacks[bs].topPair() === r.pair) {
-                const rb = navStacks[bs].back(capturePos(bh));
-                if (rb) bh.jump(rb.pos);
+        // 单栏切换后当前可见窗格可能缺少记录时，将隐藏侧坐标经 mapper 映射到可见窗格
+        if (!jumpedVisible) {
+            for (const dstSide of [store.active(), other(store.active())]) {
+                if (!store.paneVisible(dstSide)) continue;
+                const th = store.handles()[dstSide];
+                const srcSide = other(dstSide);
+                const srcPos = entry[srcSide]?.[field];
+                if (!th || !srcPos) continue;
+                try {
+                    th.jump(store.mapper()(srcPos, srcSide));
+                    break;
+                } catch {
+                    /* 窗格拆解期跳过 */
+                }
             }
         }
         persistPosition();
     };
 
-    const navFwd = (side: DocId) => {
-        const h = store.handles()[side];
-        if (!h) return;
-        onNavBegin();
-        const r = navStacks[side].fwd(capturePos(h));
-        if (r) h.jump(r.pos);
-        if (r?.pair !== undefined && store.mode() === "split") {
-            const bs = other(side);
-            const bh = store.handles()[bs];
-            if (bh && navStacks[bs].nextPair() === r.pair) {
-                const rb = navStacks[bs].fwd(capturePos(bh));
-                if (rb) bh.jump(rb.pos);
-            }
-        }
-        persistPosition();
+    const navBack = () => {
+        clearAllMirrorTimers();
+        navEpoch++;
+        const entry = navStack.back();
+        if (!entry) return;
+        applyNavEntry(entry, "pre");
+    };
+
+    const navFwd = () => {
+        clearAllMirrorTimers();
+        navEpoch++;
+        const entry = navStack.fwd();
+        if (!entry) return;
+        applyNavEntry(entry, "post");
     };
 
     const deepSeqTarget = (
@@ -399,15 +558,18 @@ export function createNavController(store: ReaderStore) {
         persistPosition();
     };
 
-    const gotoPage = (n: number) => {
+    const gotoPageInternal = (n: number, keepNav: boolean) => {
+        if (!keepNav) clearNav();
         engine?.releaseJumpHold();
         store.handles()[store.active()]?.gotoPage?.(n);
     };
 
+    const gotoPage = (n: number) => gotoPageInternal(n, false);
+
     const stepPage = (d: number) => {
         const cur = pageNums()[store.active()] ?? 1;
         const total = store.pageCounts()[store.active()] || 1;
-        gotoPage(Math.min(total, Math.max(1, cur + d)));
+        gotoPageInternal(Math.min(total, Math.max(1, cur + d)), true);
     };
 
     const onDividerDown = (e: PointerEvent, panesEl: HTMLDivElement) => {
@@ -525,6 +687,15 @@ export function createNavController(store: ReaderStore) {
         persistPosition();
     };
 
+    // 切换任务时清空上一篇的跳转返回栈与待发镜像
+    createEffect(
+        on(
+            () => store.taskId(),
+            () => clearNav(),
+            { defer: true },
+        ),
+    );
+
     // 同任务切换 ?seq=N 时立即跳转已挂载窗格（初始挂载交由 paneReady 处理）
     let prevDeepSeq = untrack(deepSeq);
     createEffect(
@@ -534,6 +705,8 @@ export function createNavController(store: ReaderStore) {
                 const prevSeq = prevDeepSeq;
                 prevDeepSeq = nextSeq;
                 if (nextSeq == null || nextSeq === prevSeq) return;
+                clearAllMirrorTimers();
+                navEpoch++;
                 onNavBegin();
                 for (const side of ["original", "translated"] as const) {
                     if (!store.paneVisible(side)) continue;
@@ -570,9 +743,7 @@ export function createNavController(store: ReaderStore) {
         engine?.dispose();
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
         if (modeJumpRaf) window.cancelAnimationFrame(modeJumpRaf);
-        for (const id of mirrorTimers.values()) window.clearTimeout(id);
-        mirrorTimers.clear();
-        pendingMirror.clear();
+        clearAllMirrorTimers();
         flushSave();
     });
 
@@ -583,16 +754,17 @@ export function createNavController(store: ReaderStore) {
         drift,
         splitPct,
         setSplitPct,
-        navStacks,
+        navStack,
         navMuteUntil,
-        nextNavPair,
         consumePendingJump,
         consumePendingMirror,
         holdAfterJump,
         onNavBegin,
         samePos,
         mirrorTo,
+        recordJump,
         onDestJump,
+        clearNav,
         navBack,
         navFwd,
         deepSeqTarget,

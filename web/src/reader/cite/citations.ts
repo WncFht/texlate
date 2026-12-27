@@ -165,7 +165,11 @@ export interface PdfDocLike {
     getPage(n: number): Promise<PdfPageLike>;
 }
 export interface PdfPageLike {
-    getViewport(o: { scale: number }): { height: number; width: number };
+    getViewport(o: { scale: number }): {
+        height: number;
+        width: number;
+        convertToViewportPoint?: (x: number, y: number) => [number, number];
+    };
     getTextContent(): Promise<{
         items: { str: string; transform: number[] }[];
     }>;
@@ -186,6 +190,12 @@ export interface DestPoint {
     x: number | null;
 }
 
+const numOrNull = (v: unknown): number | null => {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+};
+
 /** named/explicit dest 数组 → 落点。y 槽位随 fit 型而变：
     XYZ=[ref,XYZ,left,top,zoom]、FitH/FitBH=[ref,FitH,top]、
     FitR=[ref,FitR,left,bottom,right,top]；Fit/FitB/FitV/FitBV 与
@@ -196,15 +206,13 @@ export function destPointOf(dest: unknown): DestPoint | null {
     let x: number | null = null;
     let y: number | null = null;
     if (kind === "XYZ") {
-        x = dest[2] == null ? null : Number(dest[2]);
-        y = dest[3] == null ? null : Number(dest[3]);
+        x = numOrNull(dest[2]);
+        y = numOrNull(dest[3]);
     } else if (kind === "FitH" || kind === "FitBH") {
-        y = Number(dest[2]);
+        y = numOrNull(dest[2]);
     } else if (kind === "FitR") {
-        y = Number(dest[5]);
+        y = numOrNull(dest[5]);
     }
-    if (x !== null && !Number.isFinite(x)) x = null;
-    if (y !== null && !Number.isFinite(y)) y = null;
     return { ref: dest[0], x, y };
 }
 

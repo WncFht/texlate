@@ -45,7 +45,9 @@ export function createTaskRetry(deps: {
                 authKey() ? { apiKey: authKey() } : undefined,
             );
             if (res.task_id !== taskId) {
-                navigate(hrefOf({ page: "reader", taskId: res.task_id }));
+                navigate(hrefOf({ page: "reader", taskId: res.task_id }), {
+                    replace: true,
+                });
                 return;
             }
             batch(() => {
@@ -110,7 +112,9 @@ export function createHtmlFallback(deps: {
                 glossary: s.glossary,
                 options,
             });
-            navigate(hrefOf({ page: "reader", taskId: res.task_id }));
+            navigate(hrefOf({ page: "reader", taskId: res.task_id }), {
+                replace: true,
+            });
         } catch (e) {
             setHtmlErr(apiErrText(e));
         } finally {

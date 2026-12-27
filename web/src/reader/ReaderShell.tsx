@@ -239,7 +239,14 @@ export default function ReaderShell(props: ReaderShellProps) {
         }
         store.restoredSides.add(side);
         const pd = nav.consumePendingMirror(side);
-        if (pd !== undefined) nav.mirrorTo(side, pd.dest, 2, pd.pair);
+        if (pd !== undefined) {
+            nav.mirrorTo(side, pd.dest, 2, {
+                srcSide: pd.srcSide,
+                epoch: pd.epoch,
+                source: pd.source,
+                hasBase: pd.hasBase,
+            });
+        }
         cmd.wireSelPane(side);
         align.syncPanes();
     };
@@ -325,10 +332,6 @@ export default function ReaderShell(props: ReaderShellProps) {
         const version = () => store.info()?.documents[side]?.version || undefined;
         const pdfKey = () =>
             version() ? `${version()}#${pdfNonces()[side]}` : undefined;
-        const navDepth = () => ({
-            back: nav.navStacks[side].canBack(),
-            fwd: nav.navStacks[side].canFwd(),
-        });
 
         return (
             <div
@@ -460,8 +463,14 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         onActivate={() => store.setActive(side)}
                                         onScroll={() => nav.onUserScroll(side)}
                                         onNavBegin={nav.onNavBegin}
-                                        onDestJump={(d, pre, post) =>
-                                            nav.onDestJump(side, d, pre, post)
+                                        onDestJump={(d, pre, post, source) =>
+                                            nav.onDestJump(
+                                                side,
+                                                d,
+                                                pre,
+                                                post,
+                                                source,
+                                            )
                                         }
                                         onDocTitle={(ti) =>
                                             store.setDocTitles((m) => ({
@@ -490,29 +499,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                     >
                         ⌖ {t.reader.jumpBack}
                     </button>
-                </Show>
-
-                <Show when={navDepth().back || navDepth().fwd}>
-                    <div class="nav-chip">
-                        <Show when={navDepth().back}>
-                            <button
-                                type="button"
-                                class="nav-chip-btn"
-                                onClick={() => nav.navBack(side)}
-                            >
-                                ↩ {t.cite.navBack}
-                            </button>
-                        </Show>
-                        <Show when={navDepth().fwd}>
-                            <button
-                                type="button"
-                                class="nav-chip-btn"
-                                onClick={() => nav.navFwd(side)}
-                            >
-                                ↪ {t.cite.navFwd}
-                            </button>
-                        </Show>
-                    </div>
                 </Show>
             </div>
         );
@@ -790,6 +776,54 @@ export default function ReaderShell(props: ReaderShellProps) {
                         <GuidePane
                             arxivId={store.task()?.arxiv_id ?? undefined}
                         />
+                    </Show>
+                    <Show
+                        when={
+                            store.mode() !== "guide" &&
+                            (nav.navStack.canBack() || nav.navStack.canFwd())
+                        }
+                    >
+                        <div
+                            class="nav-chip"
+                            role="region"
+                            aria-label={t.cite.navBackJump}
+                        >
+                            <Show when={nav.navStack.canBack()}>
+                                <button
+                                    type="button"
+                                    class="nav-chip-btn"
+                                    onClick={() => nav.navBack()}
+                                >
+                                    ↩{" "}
+                                    {!nav.navStack.topSource() ||
+                                    nav.navStack.topSource() === "link"
+                                        ? t.cite.navBack
+                                        : t.cite.navBackJump}
+                                </button>
+                            </Show>
+                            <Show when={nav.navStack.canFwd()}>
+                                <button
+                                    type="button"
+                                    class="nav-chip-btn"
+                                    onClick={() => nav.navFwd()}
+                                >
+                                    ↪{" "}
+                                    {!nav.navStack.nextSource() ||
+                                    nav.navStack.nextSource() === "link"
+                                        ? t.cite.navFwd
+                                        : t.cite.navFwdJump}
+                                </button>
+                            </Show>
+                            <button
+                                type="button"
+                                class="nav-chip-close"
+                                title={t.pane.close}
+                                aria-label={t.pane.close}
+                                onClick={() => nav.clearNav()}
+                            >
+                                <Icon name="close" size={12} />
+                            </button>
+                        </div>
                     </Show>
                 </div>
 

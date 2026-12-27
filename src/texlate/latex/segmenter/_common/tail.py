@@ -541,3 +541,6 @@ _GRP_BSBS_CONTENT_RX = re.compile(
 _GRP_TAIL_CAP = 96
 # 主路径尾参扫描窗口上限，确保含 _WS_NOPAR 的正则匹配耗时有界
 _TAIL_CAP = 512
+# PGF/TikZ/PGFPlots 循环命令：仅把 ``\foreach ... in {...|\cs}`` 头收为
+# ``[[CMD]]``，循环体 ``{...}`` 留主流续扫以保留其中的 ``\caption`` 等可译文。
+_FOREACH_NAMES: frozenset[str] = frozenset({"foreach", "pgfplotsforeachungrouped"})

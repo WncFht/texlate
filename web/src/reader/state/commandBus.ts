@@ -13,7 +13,7 @@ import { settingsStore } from "../../stores/settings";
 import { toast } from "../../stores/toastStore";
 import { hrefOf } from "../../router";
 import { fmt, t } from "../../i18n";
-import type { DocId, Pos } from "../logic/alignment";
+import { other, type DocId, type Pos } from "../logic/alignment";
 import { chunkUntranslated } from "../logic/markdown";
 import { capturePos } from "../logic/sync";
 import type { BibEntry } from "../cite/citations";
@@ -300,8 +300,8 @@ export function createCommandBus(
         });
         const side = store.sideOfHit(hit);
         const h = store.handles()[side];
-        hit.caps.navBack = nav.navStacks[side].canBack();
-        hit.caps.navFwd = nav.navStacks[side].canFwd();
+        hit.caps.navBack = nav.navStack.canBack();
+        hit.caps.navFwd = nav.navStack.canFwd();
         hit.caps.findInPane = !!h && "openFind" in h;
         hit.caps.retx =
             store.canRetranslate() &&
@@ -316,8 +316,8 @@ export function createCommandBus(
                 const h = store.handles()[staticSide];
                 if (h && "openFind" in h) h.openFind(q);
             },
-            navBack: () => nav.navBack(staticSide),
-            navFwd: () => nav.navFwd(staticSide),
+            navBack: () => nav.navBack(),
+            navFwd: () => nav.navFwd(),
             citeCard: () => openMenuCard(hit),
             citeJump: () => jumpToCite(hit),
             retranslate: (seq) => {
@@ -597,10 +597,10 @@ export function createCommandBus(
                 nav.setSync(!store.syncing());
                 return;
             case "nav:back":
-                nav.navBack(store.active());
+                nav.navBack();
                 return;
             case "nav:fwd":
-                nav.navFwd(store.active());
+                nav.navFwd();
                 return;
             case "page:-1":
                 nav.stepPage(-1);
@@ -685,7 +685,11 @@ export function createCommandBus(
                     .armed ?? false,
             anyPdfjsArmed: () => pdfjsAgg().armed,
             hasLiveSelection: () => hasLiveSelection(document),
-            mirror: (dst, dest) => nav.mirrorTo(dst, dest, 2, nav.nextNavPair()),
+            mirror: (dst, dest) =>
+                nav.mirrorTo(dst, dest, 2, {
+                    srcSide: other(dst),
+                    source: "link",
+                }),
         });
 
         onCleanup(() => {

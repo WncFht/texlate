@@ -731,11 +731,7 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
         const nav = {
             planModeChange: () => {},
             samePos: () => false,
-            nextNavPair: () => 1,
-            navStacks: {
-                original: { recordJump: () => {} },
-                translated: { recordJump: () => {} },
-            },
+            recordJump: () => {},
             onNavBegin: () => {},
             holdAfterJump: () => {},
         } as unknown as NavController;

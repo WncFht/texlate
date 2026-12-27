@@ -146,7 +146,11 @@ function ThumbTile(props: {
 
 // ================================================================ 递归大纲节点
 
-function OutlineItem(props: { item: PdfOutlineNode; session: PdfSession }) {
+function OutlineItem(props: {
+    item: PdfOutlineNode;
+    session: PdfSession;
+    onJumpDest?(dest: unknown): void;
+}) {
     const item = untrack(() => props.item);
     const [open, setOpen] = createSignal(true);
     const kids = () => item.items ?? [];
@@ -158,9 +162,13 @@ function OutlineItem(props: { item: PdfOutlineNode; session: PdfSession }) {
             return;
         }
         if (item.dest) {
-            void props.session.linkService
-                .goToDestination(item.dest as string | unknown[])
-                .catch(() => undefined);
+            if (props.onJumpDest) {
+                props.onJumpDest(item.dest);
+            } else {
+                void props.session.linkService
+                    .goToDestination(item.dest as string | unknown[])
+                    .catch(() => undefined);
+            }
         }
     };
 
@@ -199,6 +207,7 @@ function OutlineItem(props: { item: PdfOutlineNode; session: PdfSession }) {
                             <OutlineItem
                                 item={child}
                                 session={props.session}
+                                onJumpDest={props.onJumpDest}
                             />
                         )}
                     </For>
@@ -215,6 +224,7 @@ export function PdfSidebar(props: {
     onOpenFind(): void;
     findBtnRef?(el: HTMLButtonElement): void;
     onToggleInfo(): void;
+    onOutlineJump?(dest: unknown): void;
     annotName?: string;
 }) {
     const [tab, setTab] = createSignal<SideTab | null>(null);
@@ -399,6 +409,9 @@ export function PdfSidebar(props: {
                                                     <OutlineItem
                                                         item={item}
                                                         session={s()}
+                                                        onJumpDest={
+                                                            props.onOutlineJump
+                                                        }
                                                     />
                                                 )}
                                             </For>

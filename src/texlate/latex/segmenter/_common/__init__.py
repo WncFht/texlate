@@ -82,6 +82,7 @@ from texlate.latex.segmenter._common.tail import (  # noqa: F401
     _BSBS_OPT_RX,
     _DIMEN_NUM,
     _DIMEN_UNIT,
+    _FOREACH_NAMES,
     _GRP_BSBS_CONTENT_RX,
     _GRP_TAIL_CAP,
     _OPERAND_BASE,

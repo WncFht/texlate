@@ -366,20 +366,7 @@ export function createAlignController(
 
     const recordJump = (dst: SaSide, pre: Pos | null, post: Pos | null) => {
         if (!pre || !post || nav.samePos(pre, post)) return;
-        const dstDoc = docIdOf(dst);
-        const srcDoc = docIdOf(otherSide(dst));
-        const pair = nav.nextNavPair();
-        nav.navStacks[dstDoc].recordJump(pre, post, pair);
-        // 同步向源侧压入配对锚点：无论焦点停留在源侧还是目标侧，按后退均能成对回弹
-        const sh = store.handles()[srcDoc];
-        if (sh && store.paneVisible(srcDoc)) {
-            try {
-                const sp = capturePos(sh);
-                nav.navStacks[srcDoc].recordJump(sp, sp, pair);
-            } catch {
-                /* 拆解期跳过 */
-            }
-        }
+        nav.recordJump(docIdOf(dst), pre, post, "sentence");
     };
 
     const pdfHandleOf = (side: SaSide): PaneHandle | null => {

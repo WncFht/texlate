@@ -582,9 +582,14 @@ class _Group:
         return end
 
     @staticmethod
-    def _grp_skip_ws(toks: list[Tok], j: int) -> int:
-        r"""space/eol_par 前跳（``_read_skipws`` 的组内对价）。"""
-        while j < len(toks) and toks[j].kind in ("space", "eol_par"):
+    def _grp_skip_ws(toks: list[Tok], j: int, *, allow_par: bool = True) -> int:
+        r"""space/eol_par 前跳（``_read_skipws`` 的组内对价）。
+
+        ``allow_par=False`` 时仅跳过 ``space``，遇 ``eol_par`` 立即停下。
+        """
+        while j < len(toks) and (
+            toks[j].kind == "space" or (allow_par and toks[j].kind == "eol_par")
+        ):
             j += 1
         return j
 
@@ -649,6 +654,81 @@ class _Group:
             elif x.kind == "other" and x.text == ";" and depth == 0:
                 return j + 1
             j += 1
+        return None
+
+    @staticmethod
+    def _grp_has_end(toks: list[Tok], start: int, end: int) -> bool:
+        r"""判断 ``toks[start:end]`` 内是否出现独立的 ``\end`` 控制序列。"""
+        return any(
+            toks[p].kind == "cs" and toks[p].text == "end" for p in range(start, end)
+        )
+
+    def _grp_foreach_list_end(self: Segmenter, toks: list[Tok], j: int) -> int | None:
+        r"""扫描组内 ``in`` 后的 ``{<list>|\cs}`` 参数 → j_end；非列表形或含 ``\end`` → None。"""
+        n = len(toks)
+        j = self._grp_skip_ws(toks, j, allow_par=False)
+        if j >= n or toks[j].kind == "eol_par":
+            return None
+        if toks[j].kind == "lbrace":
+            end = self._grp_bal(toks, j, brace=True)
+            if end is None or self._grp_has_end(toks, j, end):
+                return None
+            return end
+        cs = toks[j]
+        if (
+            cs.kind == "cs"
+            and cs.text != "end"
+            and (cs.text[:1].isalpha() or cs.text[:1] == "@")
+        ):
+            return j + 1
+        return None
+
+    def _grp_foreach_end(  # noqa: C901 — token 版循环头分派：与 _foreach_tail_end 同语义
+        self: Segmenter, toks: list[Tok], i: int
+    ) -> int | None:
+        r"""组内 ``\foreach ... in {<list>|\cs}`` 循环头扫 → j_end；非循环形 → None。
+
+        ``_foreach_tail_end``（字节版）的 token 对价：仅覆盖到 ``in`` 后的
+        ``{...}`` 或宏名 ``\cs``，保留循环体 ``{...}`` 留作组内续扫。
+        复用 ``_grp_skip_ws``（禁用 ``eol_par``）与 ``_grp_bal`` 同步定界深度，
+        并统一拒绝 ``\end`` 控制序列。
+        """
+        n = len(toks)
+        j = i + 1
+        has_var = False
+        while j < n and j - i < _GRP_SCAN_CAP:
+            j = self._grp_skip_ws(toks, j, allow_par=False)
+            if j >= n or j - i >= _GRP_SCAN_CAP or toks[j].kind == "eol_par":
+                break
+            x = toks[j]
+            if x.kind == "cs":
+                if x.text == "end":
+                    break
+                has_var = True
+                j += 1
+            elif x.kind == "other" and x.text == "[":
+                end = self._grp_bal(toks, j, brace=False)
+                if (
+                    end is None
+                    or end - i >= _GRP_SCAN_CAP
+                    or self._grp_has_end(toks, j, end)
+                ):
+                    break
+                j = end
+            elif x.kind == "letter" and has_var:
+                k = j
+                while k < n and toks[k].kind == "letter":
+                    k += 1
+                word = "".join(toks[p].text for p in range(j, k))
+                if word == "in" and (
+                    k >= n or not (toks[k].kind == "other" and toks[k].text == "@")
+                ):
+                    return self._grp_foreach_list_end(toks, k)
+                break
+            elif x.kind == "other" and x.text in "/,():.":
+                j += 1
+            else:
+                break
         return None
 
     def _grp_bsbs(self: Segmenter, toks: list[Tok], i: int) -> int | None:

@@ -135,37 +135,68 @@
     color: var(--paper);
 }
 
-/* ---- 跳回栈 chip：贴窗格右下（drift 钮底部居中，互不抢位） ---- */
+/* ---- 统一跳回胶囊：贴阅读区舞台右下（不随双栏重复渲染） ---- */
 
 .nav-chip {
     position: absolute;
     bottom: 22px;
-    right: 14px;
+    inset-inline-end: 16px;
     z-index: var(--z-sticky);
     display: flex;
-    gap: 8px;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% - 32px);
+    padding: 4px;
+    background: var(--paper);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    box-shadow: var(--shadow);
 }
 
 .nav-chip-btn {
-    padding: 7px 14px;
-    background: var(--paper);
+    min-width: 0;
+    padding: 5px 12px;
+    background: transparent;
     color: var(--ink);
-    border: 1px solid var(--line-strong);
+    border: 0;
     border-radius: 999px;
     font-size: 12px;
-    box-shadow: var(--shadow);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: pointer;
 }
 
 .nav-chip-btn:hover {
-    border-color: var(--cinnabar);
+    background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
     color: var(--cinnabar-deep);
 }
 
-/* chip 与 drift 钮同挂底部时会撞车（窄窗格居中钮伸到右下）——
-   两物同存时 drift 钮抬到 chip 上方 */
-.pane-slot:has(.nav-chip) .jump-back {
-    bottom: 66px;
+.nav-chip-close {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: transparent;
+    color: var(--ink-3);
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.nav-chip-close:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    color: var(--ink);
+}
+
+/* 窄/中宽视口（含双栏半宽）下统一胶囊与 drift 钮同挂底部时会撞车——两物同存时抬高 drift 钮 */
+@media (max-width: 1200px) {
+    .panes:has(.nav-chip) .pane-slot .jump-back {
+        bottom: 66px;
+    }
 }
 
 /* ---- dom 链锚跳目标闪记 ---- */

@@ -83,6 +83,51 @@ export function hrefOf(to: Route): string {
 const currentHash = () =>
     typeof window !== "undefined" ? window.location.hash : "";
 
+interface TexlateHistoryState {
+    texlateIdx?: number;
+    texlateFrom?: string;
+}
+
+function readHistoryState(): TexlateHistoryState {
+    if (typeof window === "undefined") return {};
+    const st = window.history?.state;
+    return st && typeof st === "object" ? (st as TexlateHistoryState) : {};
+}
+
+/** 读取当前历史条目的站内单调序号（直开深链或缺失时返回 0） */
+export function currentHistoryIdx(): number {
+    const idx = readHistoryState().texlateIdx;
+    return typeof idx === "number" && Number.isFinite(idx) && idx >= 0
+        ? idx
+        : 0;
+}
+
+/** 读取当前历史条目记录的上游阅读器任务 ID（供 returnToSrc 精确回退） */
+export function currentHistoryFrom(): string | undefined {
+    const from = readHistoryState().texlateFrom;
+    return typeof from === "string" && from ? from : undefined;
+}
+
+function stampInitialHistoryState(): void {
+    if (
+        typeof window === "undefined" ||
+        typeof window.history?.replaceState !== "function"
+    ) {
+        return;
+    }
+    const prev = readHistoryState();
+    if (typeof prev.texlateIdx === "number" && Number.isFinite(prev.texlateIdx)) {
+        return;
+    }
+    window.history.replaceState(
+        { ...prev, texlateIdx: 0 },
+        "",
+        window.location.href,
+    );
+}
+
+stampInitialHistoryState();
+
 let lastHash = currentHash();
 const initRoute = parseHash(lastHash);
 const [route, setRoute] = createSignal<Route>(initRoute);
@@ -90,7 +135,7 @@ const [route, setRoute] = createSignal<Route>(initRoute);
 const [navSeq, setNavSeq] = createSignal(0);
 /** 沉浸态：仅阅读器 Toolbar 挂载期间为 true，隐藏全站 .topnav */
 const [immersive, setImmersive] = createSignal(false);
-/** 最近一次非阅读器路由 hash（纯内存，供 goBack 离开阅读器） */
+/** 最近一次非阅读器路由 hash（纯内存，供直开深链时 goBack 回退离开阅读器） */
 const [lastNonReaderHref, setLastNonReaderHref] = createSignal<string>(
     initRoute.page === "reader" ||
         (initRoute.page === "home" && !initRoute.arxivId)
@@ -126,34 +171,75 @@ export function readerHrefWithFrom(taskId: string): string {
     return hrefOf({ page: "reader", taskId });
 }
 
-/** 统一导航入口：同步更新 route 与 navSeq（零伪造 hashchange 事件） */
+/** 统一导航入口：维护 history.state.texlateIdx，归一重复路由，同步更新 route 与 navSeq */
 export function navigate(
     to: Route | string,
     opts?: { replace?: boolean },
 ): void {
     const href = typeof to === "string" ? to : hrefOf(to);
+    const nextRoute = parseHash(href);
+    const curRoute = route();
+    const sameRoute = hrefOf(nextRoute) === hrefOf(curRoute);
     if (typeof window !== "undefined") {
+        const prev = readHistoryState();
+        const idx = currentHistoryIdx();
         if (opts?.replace) {
             if (typeof window.history?.replaceState === "function") {
-                window.history.replaceState(null, "", href);
+                if (!sameRoute || window.location.hash !== href) {
+                    const nextState: TexlateHistoryState = {
+                        texlateIdx: idx,
+                    };
+                    if (
+                        nextRoute.page === "reader" &&
+                        nextRoute.from &&
+                        nextRoute.from === prev.texlateFrom
+                    ) {
+                        nextState.texlateFrom = prev.texlateFrom;
+                    }
+                    window.history.replaceState(nextState, "", href);
+                }
+            } else if (!sameRoute && window.location.hash !== href) {
+                window.location.hash = href;
+            }
+        } else if (!sameRoute) {
+            if (typeof window.history?.pushState === "function") {
+                const nextState: TexlateHistoryState = {
+                    texlateIdx: idx + 1,
+                };
+                if (curRoute.page === "reader") {
+                    nextState.texlateFrom = curRoute.taskId;
+                }
+                window.history.pushState(nextState, "", href);
             } else if (window.location.hash !== href) {
                 window.location.hash = href;
             }
-        } else if (window.location.hash !== href) {
-            window.location.hash = href;
         }
         lastHash = currentHash();
     }
-    applyRoute(parseHash(href), href);
+    applyRoute(nextRoute, href);
 }
 
-/** 离开阅读器工作区，回到最近访问的非阅读器页面 */
+/** 离开阅读器工作区：站内跳入时走浏览器后退，深链直开时替换为最近非阅读器页面 */
 export function goBack(): void {
-    navigate(lastNonReaderHref());
+    if (typeof window !== "undefined" && currentHistoryIdx() > 0) {
+        window.history.back();
+        return;
+    }
+    navigate(lastNonReaderHref(), { replace: true });
 }
 
-/** 测试夹具重置：重读 window.location.hash，复位回退目标与沉浸态 */
+/** 测试夹具重置：重读 window.location.hash，复位历史序号、回退目标与沉浸态 */
 export function resetRouterForTest(): void {
+    if (
+        typeof window !== "undefined" &&
+        typeof window.history?.replaceState === "function"
+    ) {
+        window.history.replaceState(
+            { texlateIdx: 0 },
+            "",
+            window.location.href,
+        );
+    }
     const h = currentHash();
     lastHash = h;
     batch(() => {

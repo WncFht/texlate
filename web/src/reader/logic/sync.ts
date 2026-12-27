@@ -4,7 +4,7 @@
 //   - ignoreTop 250ms TTL + 双 rAF 自动清理（防止程序跳转未吐 scroll 时
 //     残留脏项误吞下一次真实用户滚动）
 //   - rAF + pendingSrc 合帧丢弃过期滚动
-//   - NavStack（sioyek 跳回栈语义，配对 pair 联动双侧回/前）
+//   - 统一配对 NavStack（单栈记录单侧或双侧跳转，back/fwd 绝不篡改 pre/post）
 
 import { createSignal, onCleanup } from "solid-js";
 
@@ -364,15 +364,24 @@ export class SyncEngine {
     }
 }
 
-// ------------------------------------------------------------ 跳回栈（NavStack）
+// ------------------------------------------------------------ 统一配对跳回栈（NavStack）
 
-interface NavEntry {
-    pos: Pos;
-    pair?: number;
+export type NavJumpSource = "link" | "outline" | "sentence" | "search";
+
+export interface NavSidePos {
+    pre: Pos;
+    post: Pos;
+}
+
+export interface NavEntry {
+    original?: NavSidePos;
+    translated?: NavSidePos;
+    source?: NavJumpSource;
 }
 
 export class NavStack {
     private entries: NavEntry[] = [];
+    /** 指向当前已落地的跳转条目；-1 表示栈空或已退回全部跳转之前 */
     private idx = -1;
     private stamp: () => number;
     private bump: () => void;
@@ -383,21 +392,25 @@ export class NavStack {
         this.bump = () => setStamp((n) => n + 1);
     }
 
-    recordJump(pre: Pos, post: Pos, pair?: number): void {
+    /** 压入一次新跳转（截断 idx 之后的前进历史） */
+    push(entry: NavEntry): void {
+        if (!entry.original && !entry.translated) return;
         this.entries.length = this.idx + 1;
-        if (this.idx >= 0) {
-            this.entries[this.idx] = { ...this.entries[this.idx]!, pos: pre };
-        } else {
-            this.entries.push({ pos: pre });
-        }
-        this.entries.push({ pos: post, pair });
+        this.entries.push(entry);
         this.idx = this.entries.length - 1;
+        this.bump();
+    }
+
+    /** 将对侧镜像落点合并至当前栈顶条目（不新建重复记录） */
+    patchTop(side: DocId, pos: NavSidePos): void {
+        if (this.idx < 0) return;
+        this.entries[this.idx] = { ...this.entries[this.idx]!, [side]: pos };
         this.bump();
     }
 
     canBack(): boolean {
         this.stamp();
-        return this.idx > 0;
+        return this.idx >= 0;
     }
 
     canFwd(): boolean {
@@ -405,31 +418,42 @@ export class NavStack {
         return this.idx + 1 < this.entries.length;
     }
 
-    topPair(): number | undefined {
+    topSource(): NavJumpSource | undefined {
         this.stamp();
-        return this.entries[this.idx]?.pair;
+        return this.idx >= 0 ? this.entries[this.idx]?.source : undefined;
     }
 
-    nextPair(): number | undefined {
+    /** 返回下一条待重跳记录的来源（退回栈底 idx === -1 时仍可读出首条来源） */
+    nextSource(): NavJumpSource | undefined {
         this.stamp();
-        return this.entries[this.idx + 1]?.pair;
+        return this.idx + 1 < this.entries.length
+            ? this.entries[this.idx + 1]?.source
+            : undefined;
     }
 
-    back(cur: Pos): { pos: Pos; pair?: number } | null {
-        if (this.idx <= 0) return null;
-        const pair = this.entries[this.idx]!.pair;
-        this.entries[this.idx] = { ...this.entries[this.idx]!, pos: cur };
+    /** 退回当前跳转：返回不可变条目快照（绝不原地篡改 pre/post） */
+    back(): NavEntry | null {
+        if (this.idx < 0) return null;
+        const entry = this.entries[this.idx]!;
         this.idx--;
         this.bump();
-        return { pos: this.entries[this.idx]!.pos, pair };
+        return entry;
     }
 
-    fwd(cur: Pos): { pos: Pos; pair?: number } | null {
+    /** 重跳下一条：返回不可变条目快照（绝不原地篡改 pre/post） */
+    fwd(): NavEntry | null {
         if (this.idx + 1 >= this.entries.length) return null;
-        const pair = this.entries[this.idx + 1]!.pair;
-        this.entries[this.idx] = { ...this.entries[this.idx]!, pos: cur };
         this.idx++;
+        const entry = this.entries[this.idx]!;
         this.bump();
-        return { pos: this.entries[this.idx]!.pos, pair };
+        return entry;
+    }
+
+    /** 清空全部跳转历史 */
+    clear(): void {
+        if (this.entries.length === 0 && this.idx === -1) return;
+        this.entries = [];
+        this.idx = -1;
+        this.bump();
     }
 }

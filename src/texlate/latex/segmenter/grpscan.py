@@ -39,6 +39,7 @@ from texlate.latex.tables import (
 from ._common import (
     _ACCENT_SLOTS,
     _ENV_CS,
+    _FOREACH_NAMES,
     _GRP_SCAN_CAP,
     _HYPERREF_SLOTS,
     _MATH_OPEN_CS,
@@ -754,6 +755,16 @@ class _GrpScan:
             # 宏表登记名不吃 argspec（主流 ``m is None`` 闸的组内对价——
             # env-macro 行只截 env_begin/env_end，opaque/math 宏上行已兜，
             # 其余登记名落探针同规）
+            if m2 is None and name in _FOREACH_NAMES:
+                # ``\foreach ... in {...|\cs}`` 循环头保护的组内对价
+                j3 = self._grp_foreach_end(toks, i)
+                if j3 is not None:
+                    self._cat_surf(
+                        out,
+                        self._grp_ph(PhType.CMD, self._grp_surfs(toks[i:j3])),
+                    )
+                    i = j3
+                    continue
             e2 = (
                 _tables.argspec_lookup(name, cast("set[str]", self.state.pkgs))
                 if m2 is None
