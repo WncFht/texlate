@@ -20,8 +20,8 @@ from texlate.compile.align.bead_snap import (
     _tile_chunk_beads,
 )
 from texlate.compile.align.sent_split import (
-    _maybe_subsplit_enum,
     align_chunk_sentences,
+    sentence_groups,
     split_en_source,
     split_zh_source,
 )
@@ -280,7 +280,7 @@ def _next_chunk_starts(
     return out
 
 
-def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧流与区间显式传入保持纯函数
+def build_sentmap(  # noqa: C901, PLR0913, PLR0917 -- 双侧流与区间显式传入保持纯函数
     chunks: list[dict[str, Any]],
     en_stream: str,
     en_geom: CharStreamGeom | None,
@@ -343,36 +343,14 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
         kind = str(c.get("kind") or "para")
         en_txt = str(c.get("en") or "")
         zh_txt = str(c.get("zh") or "")
-        if not en_txt and not zh_txt:
-            continue
-
-        e_sents = split_en_source(en_txt, kind) if en_txt else []
-        z_sents = split_zh_source(zh_txt, kind) if zh_txt else []
-        if e_sents and z_sents:
-            aligned_idx = align_chunk_sentences(
-                [en_txt[a:b] for a, b in e_sents],
-                [zh_txt[a:b] for a, b in z_sents],
-            )
-            raw_beads: list[tuple[tuple[int, int], tuple[int, int]]] = []
-            for (ei0, ei1), (zi0, zi1) in aligned_idx:
-                e_sp = (e_sents[ei0][0], e_sents[ei1 - 1][1])
-                z_sp = (z_sents[zi0][0], z_sents[zi1 - 1][1])
-                sub = _maybe_subsplit_enum(en_txt, e_sp, zh_txt, z_sp)
-                if sub is not None:
-                    raw_beads.extend(sub)
-                else:
-                    raw_beads.append((e_sp, z_sp))
-        elif e_sents:
-            raw_beads = [(sp, (0, 0)) for sp in e_sents]
-        elif z_sents:
-            raw_beads = [((0, 0), sp) for sp in z_sents]
-        else:
+        raw_beads = sentence_groups(en_txt, zh_txt, kind)
+        if not raw_beads:
             continue
 
         e_spans = [b[0] for b in raw_beads]
         z_spans = [b[1] for b in raw_beads]
 
-        if en_geom is not None and seq in en_ref and e_sents:
+        if en_geom is not None and seq in en_ref and e_spans[0] != (0, 0):
             elo, ehi = en_ref[seq]
             e_rects = _tile_chunk_beads(
                 en_txt,
@@ -387,7 +365,7 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
         else:
             e_rects = [[] for _ in raw_beads]
 
-        if zh_geom is not None and seq in zh_ref and z_sents:
+        if zh_geom is not None and seq in zh_ref and z_spans[0] != (0, 0):
             zlo, zhi = zh_ref[seq]
             z_rects = _tile_chunk_beads(
                 zh_txt,

@@ -615,10 +615,42 @@ def _maybe_subsplit_enum(
     return None
 
 
+def sentence_groups(
+    en: str, zh: str, kind: str = "para"
+) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """返回一个译块内的双语句组，供各排版路径复用。
+
+    两侧都是原始输入串的 Python 字符半开区间。缺失侧记作 (0, 0)。
+    枚举细分与句子合并在此完成，页面位置由调用方独立解析。
+    """
+    english = split_en_source(en, kind)
+    chinese = split_zh_source(zh, kind)
+    if not english:
+        return [((0, 0), span) for span in chinese]
+    if not chinese:
+        return [(span, (0, 0)) for span in english]
+
+    aligned = align_chunk_sentences(
+        [en[a:b] for a, b in english],
+        [zh[a:b] for a, b in chinese],
+    )
+    groups = []
+    for (e0, e1), (z0, z1) in aligned:
+        e_span = (english[e0][0], english[e1 - 1][1])
+        z_span = (chinese[z0][0], chinese[z1 - 1][1])
+        subdivisions = _maybe_subsplit_enum(en, e_span, zh, z_span)
+        if subdivisions is None:
+            groups.append((e_span, z_span))
+        else:
+            groups.extend(subdivisions)
+    return groups
+
+
 __all__ = [
     "_is_en_abbrev_dot",
     "_maybe_subsplit_enum",
     "align_chunk_sentences",
+    "sentence_groups",
     "split_en_source",
     "split_zh_source",
 ]

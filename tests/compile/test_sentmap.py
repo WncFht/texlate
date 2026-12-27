@@ -16,7 +16,7 @@ from texlate.compile.align.bead_snap import (
     _tile_chunk_beads,
 )
 from texlate.compile.align.match import _match_side
-from texlate.compile.align.sent_split import _maybe_subsplit_enum
+from texlate.compile.align.sent_split import _maybe_subsplit_enum, sentence_groups
 from texlate.compile.align.sentmap import (
     SENTMAP_VERSION,
     _next_non_float_bound,
@@ -128,12 +128,28 @@ class TestStage2Align:
             ((2, 3), (1, 2)),
         ]
 
+        en, zh = " ".join(en_split), " ".join(zh_merged)
+        assert [(en[a:b], zh[c:d]) for (a, b), (c, d) in sentence_groups(en, zh)] == [
+            (" ".join(en_split[:2]), zh_merged[0]),
+            (en_split[2], zh_merged[1]),
+        ]
+
         # 同句数但占位符跨句错位：放弃 1:1 快路，走 DP
         en_conf = ["A [[MATH_1]]", "B", "C [[REF_2]]"]
         zh_conf = ["甲", "乙 [[MATH_1]]", "丙 [[REF_2]]"]
         aligned = align_chunk_sentences(en_conf, zh_conf)
         # 末句 [[REF_2]] 必须独立对齐，前两句可合并以匹配 [[MATH_1]]
         assert aligned[-1] == ((2, 3), (2, 3))
+
+    def test_groups_without_pages_or_counterpart(self) -> None:
+        assert sentence_groups("", "  ") == []
+        assert sentence_groups("", "甲。乙。") == [
+            ((0, 0), (0, 2)),
+            ((0, 0), (2, 4)),
+        ]
+        assert sentence_groups("  Intro. Next.", "", "section_title") == [
+            ((2, 14), (0, 0))
+        ]
 
     def test_long_enumeration_strict_parity_subsplit(self) -> None:
         en = (
@@ -151,6 +167,7 @@ class TestStage2Align:
         )
         sub = _maybe_subsplit_enum(en, (0, len(en)), zh, (0, len(zh)))
         assert sub is not None
+        assert sentence_groups(en, zh) == sub
         assert len(sub) == 4  # noqa: PLR2004
 
         # 序列不一致时严格放弃子句拆分

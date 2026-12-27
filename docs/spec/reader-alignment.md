@@ -4,6 +4,8 @@
 
 ## 数据来源
 
+`sent_split.sentence_groups` 只读取一个块的英文、中文及类型，返回按阅读顺序配对的两侧字符区间。区间以各侧输入字符串为基准，采用 Python 字符下标，左闭右开，缺失侧记作 `(0, 0)`。合句及枚举细分在这一步完成。PDF 位置组装在其后执行，不改变句组边界。
+
 原文与译文 PDF 由同一源码体系编译时可按 named destination 配对。官方 PDF 的排版与锚名可能不同，不能直接借用自编译 PDF 的锚位。HTML 路径则使用 DOM 块标识（`data-chunk`）对齐。
 
 译后源码经 `latex/reconstruct/mark.py` 按目标引擎的锚点风格注入 marked-content `seq` 标记（`hjfy-pdflatex` 使用 `pdfliteral`，`xelatex` 使用 `xdvipdfmx` `\special{pdf:content ...}`），PDF BDC/EMC 操作符不是可见字符。环境、移动参数、表格与宏展开会影响标记包裹的字形范围，因此不能仅凭标记存在即认定位置绝对可信。
