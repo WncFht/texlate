@@ -1,7 +1,7 @@
 // channels/ChannelCard —— 单张渠道卡展示与快捷操作。
 
-import { For, Show } from "solid-js";
-import type { Channel, ProbeReport } from "../api/client";
+import { createSignal, For, Show } from "solid-js";
+import type { Channel, ChannelRoute, ProbeReport } from "../api/client";
 import { fmt, t } from "../i18n";
 import {
     CHIP_MAX,
@@ -12,26 +12,57 @@ import {
     verdictText,
 } from "./model";
 
+// 仅标记回环端点，不能从模型名判断请求是否发往本机。
+function isLoopback(baseUrl: string) {
+    try {
+        const host = new URL(baseUrl).hostname;
+        return (
+            host === "localhost" ||
+            host === "[::1]" ||
+            /^127\.\d+\.\d+\.\d+$/.test(host)
+        );
+    } catch {
+        return false;
+    }
+}
+
 export default function ChannelCard(props: {
     channel: Channel;
     presetName: string;
     active: boolean;
     cooling: boolean;
-    pinned: boolean;
+    route: ChannelRoute;
     report: ProbeReport | null;
     busy: boolean;
     probing: boolean;
     onToggleEnabled(): void;
-    onPin(): void;
+    onPin(model: string): void;
     onProbe(): void;
     onEdit(): void;
     onDelete(): void;
 }) {
     const ep = () => t.settings.channels;
+    const [expanded, setExpanded] = createSignal(false);
+    const pinned = () => props.route.channel_id === props.channel.id;
+    const selected = (name: string) => pinned() && props.route.model === name;
+    const visible = () => {
+        const models = props.channel.models;
+        if (expanded()) return models;
+        return models.filter((m, i) => i < CHIP_MAX || selected(m.model));
+    };
+    const hiddenCount = () => props.channel.models.length - visible().length;
+    const moreLabel = (template: string) =>
+        expanded() ? ep().lessModels : fmt(template, { n: hiddenCount() });
     return (
-        <li class="ch-card" classList={{ off: !props.channel.enabled }}>
+        <li
+            class="ch-card"
+            classList={{ off: !props.channel.enabled, active: props.active }}
+        >
             <div class="ch-head">
                 <strong>{props.channel.name || props.channel.id}</strong>
+                <Show when={isLoopback(props.channel.base_url)}>
+                    <span class="ch-preset">{ep().localEndpoint}</span>
+                </Show>
                 <Show when={props.presetName}>
                     <span class="ch-preset">{props.presetName}</span>
                 </Show>
@@ -45,6 +76,7 @@ export default function ChannelCard(props: {
                 <label class="ch-toggle">
                     <input
                         type="checkbox"
+                        aria-label={`${ep().enabledTip} · ${props.channel.name || props.channel.id}`}
                         checked={props.channel.enabled}
                         disabled={props.busy}
                         onChange={() => props.onToggleEnabled()}
@@ -55,10 +87,26 @@ export default function ChannelCard(props: {
             <div class="ch-url">{props.channel.base_url}</div>
             <Show when={props.channel.models.length > 0}>
                 <div class="ch-models">
-                    <For each={props.channel.models.slice(0, CHIP_MAX)}>
+                    <For each={visible()}>
                         {(m) => (
-                            <code
+                            <button
+                                type="button"
                                 class="ch-chip"
+                                aria-label={fmt(ep().pickModel, {
+                                    channel:
+                                        props.channel.name || props.channel.id,
+                                    model: chipText(m),
+                                })}
+                                aria-pressed={selected(m.model)}
+                                disabled={
+                                    props.busy ||
+                                    !props.channel.enabled ||
+                                    !m.enabled
+                                }
+                                onClick={() => {
+                                    if (!selected(m.model))
+                                        props.onPin(m.model);
+                                }}
                                 classList={{ off: !m.enabled }}
                                 title={
                                     m.reasoning_effort
@@ -80,15 +128,24 @@ export default function ChannelCard(props: {
                                         {m.reasoning_effort}
                                     </i>
                                 </Show>
-                            </code>
+                                <Show when={selected(m.model)}>
+                                    <span class="ch-selected">
+                                        {ep().selected}
+                                    </span>
+                                </Show>
+                            </button>
                         )}
                     </For>
-                    <Show when={props.channel.models.length > CHIP_MAX}>
-                        <code class="ch-chip ch-more">
-                            {fmt(ep().moreN, {
-                                n: props.channel.models.length - CHIP_MAX,
-                            })}
-                        </code>
+                    <Show when={expanded() || hiddenCount() > 0}>
+                        <button
+                            type="button"
+                            class="ch-chip ch-more"
+                            aria-expanded={expanded()}
+                            aria-label={moreLabel(ep().moreModels)}
+                            onClick={() => setExpanded(!expanded())}
+                        >
+                            {moreLabel(ep().moreN)}
+                        </button>
                     </Show>
                 </div>
             </Show>
@@ -120,8 +177,13 @@ export default function ChannelCard(props: {
                 <button
                     type="button"
                     class="btn-ghost"
-                    disabled={props.busy || props.pinned}
-                    onClick={() => props.onPin()}
+                    disabled={
+                        props.busy ||
+                        !props.channel.enabled ||
+                        !props.channel.models.length ||
+                        (pinned() && !props.route.model)
+                    }
+                    onClick={() => props.onPin("")}
                 >
                     {ep().pinRoute}
                 </button>

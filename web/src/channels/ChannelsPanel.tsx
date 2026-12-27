@@ -119,10 +119,12 @@ export default function ChannelsPanel(
         setMsg("");
         try {
             await settingsStore.setChannelRoute({ channel_id, model });
-            showMsg(ep().routeSaved);
+            toast.ok(ep().routeSaved);
             return true;
         } catch (e) {
-            showMsg(colonJoin(ep().routeFailed, apiErrText(e)), true);
+            const error = colonJoin(ep().routeFailed, apiErrText(e));
+            showMsg(error, true);
+            toast.err(error);
             return false;
         } finally {
             setBusy("");
@@ -258,30 +260,16 @@ export default function ChannelsPanel(
                 >
                     {(v) => (
                         <>
-                            <RouteBar
-                                view={v()}
-                                channels={channels()}
-                                busy={!!busy()}
-                                onSelect={saveRoute}
-                            />
                             <Show
-                                when={channels().length > 0}
-                                fallback={
-                                    <p class="muted">
-                                        {ep().empty}{" "}
-                                        <button
-                                            type="button"
-                                            class="btn-primary"
-                                            onClick={() => {
-                                                setDrawerErr("");
-                                                setDraft(blankDraft());
-                                            }}
-                                        >
-                                            {ep().addTitle}
-                                        </button>
-                                    </p>
-                                }
+                                when={channels().length}
+                                fallback={<p class="muted">{ep().empty}</p>}
                             >
+                                <RouteBar
+                                    view={v()}
+                                    channels={channels()}
+                                    busy={!!busy()}
+                                    onSelect={saveRoute}
+                                />
                                 <ul class="ch-list">
                                     <For each={channels()}>
                                         {(c) => (
@@ -294,18 +282,15 @@ export default function ChannelsPanel(
                                                 cooling={v().cooling.includes(
                                                     c.id,
                                                 )}
-                                                pinned={
-                                                    v().route.channel_id ===
-                                                    c.id
-                                                }
+                                                route={v().route}
                                                 report={reportOf(c)}
                                                 busy={!!busy()}
                                                 probing={probing()}
                                                 onToggleEnabled={() =>
                                                     void toggleEnabled(c)
                                                 }
-                                                onPin={() =>
-                                                    void saveRoute(c.id, "")
+                                                onPin={(model) =>
+                                                    void saveRoute(c.id, model)
                                                 }
                                                 onProbe={() => setTestId(c.id)}
                                                 onEdit={() => {
@@ -324,7 +309,12 @@ export default function ChannelsPanel(
                             <div class="ch-foot">
                                 <button
                                     type="button"
-                                    class="btn-ghost"
+                                    class={
+                                        channels().length
+                                            ? "btn-ghost"
+                                            : "btn-primary"
+                                    }
+                                    disabled={!!busy()}
                                     onClick={() => {
                                         setDrawerErr("");
                                         setDraft(blankDraft());

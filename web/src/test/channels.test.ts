@@ -287,6 +287,87 @@ describe("ChannelsPanel 卡面", () => {
         ];
         expect(chips.length).toBe(5); // 4 直显 + 1 折叠徽记
         expect(chips[4].textContent).toBe("+2");
+        chips[4].click();
+        expect(
+            document.querySelectorAll(".ch-chip[aria-pressed]"),
+        ).toHaveLength(6);
+        chips[4].click();
+        expect(
+            document.querySelectorAll(".ch-chip[aria-pressed]"),
+        ).toHaveLength(4);
+    });
+
+    it("快捷切换按渠道和本地名保存，生效行显示服务端实际模型，可恢复自动", async () => {
+        const channels = [
+            channel({
+                name: "Local",
+                base_url: "http://127.0.0.1:8080",
+                models: [modelOf("HY-MT")],
+            }),
+            channel({
+                id: "ds",
+                models: [
+                    modelOf("Flash", "deepseek-v4.1-flash"),
+                    { ...modelOf("disabled"), enabled: false },
+                ],
+            }),
+        ];
+        const choice = { channel_id: "ds", model: "Flash" };
+        const auto = viewOf(channels, undefined, "p1", "HY-MT");
+        mocks.getChannels.mockResolvedValue(auto);
+        mocks.setChannelRoute
+            .mockResolvedValueOnce(
+                viewOf(channels, choice, "ds", "deepseek-v4.1-flash"),
+            )
+            .mockResolvedValueOnce(auto);
+        mountToBody(ChannelsPanel);
+        await flush();
+        expect(document.querySelector(".ch-card")?.textContent).toContain(
+            EP().localEndpoint,
+        );
+        const buttons =
+            document.querySelectorAll<HTMLButtonElement>(".ch-chip");
+        expect(buttons[2].disabled).toBe(true);
+        buttons[1].click();
+        await flush();
+        expect(mocks.setChannelRoute).toHaveBeenCalledWith(choice);
+        expect(
+            document.querySelector(".ch-chip[aria-pressed=true]")?.textContent,
+        ).toContain("Flash");
+        expect(document.querySelector(".ch-active")?.textContent).toContain(
+            "deepseek-v4.1-flash",
+        );
+        btnByText(document, ".ch-route button", EP().useAuto)!.click();
+        await flush();
+        expect(mocks.setChannelRoute).toHaveBeenLastCalledWith(auto.route);
+        expect(
+            document.querySelector(".ch-chip[aria-pressed=true]"),
+        ).toBeNull();
+        expect(document.querySelector(".ch-active")?.textContent).toContain(
+            "HY-MT",
+        );
+        expect(mocks.probeChannel).not.toHaveBeenCalled();
+    });
+
+    it("切换失败后保留已保存的选择和生效信息", async () => {
+        mocks.getChannels.mockResolvedValue(
+            viewOf([channel()], undefined, "p1", "deepseek-chat"),
+        );
+        mocks.setChannelRoute.mockRejectedValue(new Error("offline"));
+        mountToBody(ChannelsPanel);
+        await flush();
+        const select =
+            document.querySelector<HTMLSelectElement>(".ch-route select")!;
+        select.value = "p1|deepseek-chat";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+        expect(select.value).toBe("auto");
+        expect(document.querySelector(".ch-active")?.textContent).toContain(
+            "deepseek-chat",
+        );
+        expect(
+            document.querySelector(".chs [role=alert]")?.textContent,
+        ).toContain(EP().routeFailed);
     });
 
     it("channelsOff → 整块不渲染", async () => {

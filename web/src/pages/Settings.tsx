@@ -5,7 +5,7 @@ import { createSignal, onCleanup, onMount, Show, For } from "solid-js";
 import { settingsStore } from "../stores/settings";
 import ChannelsPanel from "../channels/ChannelsPanel";
 import Segmented from "../components/Segmented";
-import { errText } from "../api/client";
+import { errText, type Settings as SettingsSnapshot } from "../api/client";
 import {
     clampConcurrency,
     ENGINES,
@@ -55,6 +55,11 @@ export default function Settings() {
             setLoadErr(true);
             return;
         }
+        restore(s);
+    };
+
+    const restore = (s: SettingsSnapshot) => {
+        setMsg("");
         setTargetLang(s.target_lang ?? "zh-CN");
         setGlossary(s.glossary ?? "");
         setEngine(s.engine ?? "auto");
@@ -79,7 +84,10 @@ export default function Settings() {
     };
 
     const serverLocked = () =>
-        settingsStore.serverMode() || loadErr() || !settingsStore.settings();
+        !ready() ||
+        settingsStore.serverMode() ||
+        loadErr() ||
+        !settingsStore.settings();
 
     // 对比服务端已加载快照判断任务策略是否存在未保存更改
     const isDirty = () => {
@@ -112,12 +120,7 @@ export default function Settings() {
         }
         try {
             const saved = await settingsStore.save(patch);
-            const snap = settingsStore.settings() ?? saved;
-            setTargetLang(snap.target_lang ?? "zh-CN");
-            setGlossary(snap.glossary ?? "");
-            setEngine(snap.engine ?? "auto");
-            setConcurrency(String(snap.concurrency ?? 3));
-            setGuidance(snap.context_guidance === false ? "off" : "on");
+            restore(settingsStore.settings() ?? saved);
             flash(t.settings.saved);
         } catch (e) {
             fail(colonJoin(t.settings.saveFailed, errText(e)));
@@ -185,7 +188,7 @@ export default function Settings() {
                 </Show>
                 <fieldset
                     class="settings-server-fields"
-                    disabled={serverLocked()}
+                    disabled={saving() || serverLocked()}
                 >
                     <div class="settings-field">
                         <span>{t.settings.targetLang}</span>
@@ -199,36 +202,6 @@ export default function Settings() {
                             ariaLabel={t.settings.targetLang}
                         />
                     </div>
-                    <div class="settings-field">
-                        <span>{t.settings.engine}</span>
-                        <Segmented
-                            options={segOptsWithCurrent(
-                                ENGINES,
-                                engine(),
-                                (en) =>
-                                    en === "auto" ? t.home.engineAuto : en,
-                            )}
-                            value={engine()}
-                            onChange={setEngine}
-                            ariaLabel={t.settings.engine}
-                        />
-                    </div>
-                    <label>
-                        <span>
-                            {t.settings.concurrency}
-                            <em class="muted">{t.settings.concurrencyHint}</em>
-                        </span>
-                        <input
-                            type="number"
-                            name="concurrency"
-                            min={1}
-                            max={16}
-                            value={concurrency()}
-                            onInput={(e) =>
-                                setConcurrency(e.currentTarget.value)
-                            }
-                        />
-                    </label>
                     <div class="settings-field">
                         <span>
                             {t.settings.contextGuidance}
@@ -252,26 +225,82 @@ export default function Settings() {
                             <em class="muted">{t.settings.glossaryHint}</em>
                         </span>
                         <textarea
-                            rows={6}
+                            rows={3}
                             value={glossary()}
                             onInput={(e) => setGlossary(e.currentTarget.value)}
                         />
                     </label>
+                    <details class="settings-advanced">
+                        <summary>
+                            {t.settings.advanced}
+                            <span class="muted">
+                                {engine() === "auto"
+                                    ? t.home.engineAuto
+                                    : engine()}{" "}
+                                · {t.settings.concurrency} {concurrency()}
+                            </span>
+                        </summary>
+                        <div class="settings-field">
+                            <span>{t.settings.engine}</span>
+                            <Segmented
+                                options={segOptsWithCurrent(
+                                    ENGINES,
+                                    engine(),
+                                    (en) =>
+                                        en === "auto" ? t.home.engineAuto : en,
+                                )}
+                                value={engine()}
+                                onChange={setEngine}
+                                ariaLabel={t.settings.engine}
+                            />
+                        </div>
+                        <label>
+                            <span>
+                                {t.settings.concurrency}
+                                <em class="muted">
+                                    {t.settings.concurrencyHint}
+                                </em>
+                            </span>
+                            <input
+                                type="number"
+                                name="concurrency"
+                                min={1}
+                                max={16}
+                                onInvalid={(e) => {
+                                    const details =
+                                        e.currentTarget.closest("details");
+                                    if (details) details.open = true;
+                                }}
+                                value={concurrency()}
+                                onInput={(e) =>
+                                    setConcurrency(e.currentTarget.value)
+                                }
+                            />
+                        </label>
+                    </details>
                 </fieldset>
                 <div class="settings-actions">
                     <button
                         type="submit"
                         class="btn-primary"
-                        disabled={saving() || serverLocked()}
+                        disabled={saving() || !isDirty()}
                     >
-                        {saving() ? t.settings.saving : t.settings.save}
+                        {saving() ? t.settings.saving : t.settings.saveDefaults}
                     </button>
                     <Show when={isDirty()}>
+                        <button
+                            type="button"
+                            class="btn-ghost"
+                            disabled={saving()}
+                            onClick={() => restore(settingsStore.settings()!)}
+                        >
+                            {t.settings.discard}
+                        </button>
                         <span class="settings-dirty" role="status">
                             {t.settings.unsavedChanges}
                         </span>
                     </Show>
-                    <Show when={msg()}>
+                    <Show when={msg() && (msgErr() || !isDirty())}>
                         <span
                             class="form-msg"
                             classList={{ err: msgErr() }}
@@ -283,7 +312,10 @@ export default function Settings() {
                 </div>
             </form>
             {/* 本地偏好独立成区：即时写入 localStorage，server 形态下同样可编辑 */}
-            <h2>{t.settings.readingPrefs}</h2>
+            <h2>
+                {t.settings.readingPrefs}
+                <em class="muted">{t.settings.localHint}</em>
+            </h2>
             <section
                 class="settings-local"
                 aria-label={t.settings.readingPrefs}

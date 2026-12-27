@@ -3,7 +3,8 @@
 .settings {
     flex: 1;
     overflow: auto;
-    padding: 36px max(24px, calc((100% - 680px) / 2));
+    padding: 28px max(16px, calc((100% - 720px) / 2)) 54px;
+    overflow-wrap: anywhere;
 }
 
 .settings h1 {
@@ -40,6 +41,8 @@
 
 /* segmented 不作表单控件撑满整行——inline-flex 自宽,靠左排 */
 .settings-field .segmented {
+    flex-wrap: wrap;
+    max-width: 100%;
     align-self: flex-start;
     font-weight: 400;
 }
@@ -90,7 +93,30 @@
     resize: vertical;
 }
 
+.settings-advanced {
+    padding: 12px 14px;
+    background: var(--paper-2);
+    border-radius: 8px;
+    font-size: 13px;
+}
+
+.settings-advanced summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.settings-advanced summary span {
+    margin-left: 12px;
+    font-weight: 400;
+    font-size: 12px;
+}
+
+.settings-advanced > :not(summary) {
+    margin-top: 12px;
+}
+
 .settings-actions {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -113,6 +139,7 @@
 }
 
 .settings-form fieldset.settings-server-fields {
+    min-width: 0;
     border: 0;
     padding: 0;
     margin: 0;
@@ -140,7 +167,9 @@
     font-weight: 600;
 }
 
+.settings > h2 em,
 .chs h2 em {
+    font-family: var(--font-ui);
     font-style: normal;
     font-weight: 400;
     font-size: 12px;
@@ -148,29 +177,44 @@
     margin-left: 10px;
 }
 
-/* 路由条：单模型选择器（optgroup 按渠道分组）+ 语义 hint。
- * 控件尺度对齐工具条约定（.tb-select 同款 13px/紧凑 padding/focus 环） */
-.ch-route {
+.ch-routing {
+    display: grid;
+    gap: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--paper-2);
+}
+
+.ch-route,
+.ch-active {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 14px;
+    gap: 10px;
+    color: var(--ink-2);
+    font-size: 13px;
     flex-wrap: wrap;
 }
 
-.ch-route-label {
-    font-size: 13px;
-    color: var(--ink-2);
+.ch-active strong {
+    font-size: 16px;
+    color: var(--pine);
+}
+
+.ch-active .unavailable {
+    color: var(--ochre-deep);
 }
 
 .ch-route select {
-    font-size: 13px;
-    padding: 6px 10px;
+    flex: 1 1 200px;
+    min-width: 0;
+    font-size: 14px;
+    padding: 9px 10px;
     border: 1px solid var(--line-strong);
     border-radius: 6px;
     background: var(--panel);
     color: var(--ink);
-    max-width: 320px;
 }
 
 .ch-route select:focus {
@@ -180,8 +224,7 @@
 }
 
 .ch-route-hint {
-    font-style: normal;
-    font-size: 11px;
+    font-size: 12px;
 }
 
 .ch-list {
@@ -204,9 +247,13 @@
     font-size: 13px;
 }
 
-/* 停用卡降权——仍在档案里但不参与回退链 */
+.ch-card.active {
+    border-color: var(--pine);
+}
+
 .ch-card.off {
-    opacity: 0.55;
+    background: var(--paper-2);
+    color: var(--ink-2);
 }
 
 .ch-head {
@@ -219,6 +266,10 @@
 
 .ch-spacer {
     flex: 1;
+}
+
+.ch-toggle input {
+    accent-color: var(--pine);
 }
 
 .ch-toggle {
@@ -244,12 +295,32 @@
     gap: 5px;
 }
 
-.ch-models code {
-    font-size: 11px;
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+.ch-chip {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    min-height: 34px;
+    padding: 4px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
     background: var(--paper-2);
+    overflow-wrap: anywhere;
+}
+
+.ch-chip:enabled:hover,
+.ch-chip[aria-pressed="true"] {
+    color: var(--cinnabar-deep);
+    border-color: var(--cinnabar);
+    background: color-mix(in srgb, var(--cinnabar) 7%, var(--panel));
+}
+
+.ch-chip:disabled {
+    cursor: not-allowed;
+}
+
+.ch-selected {
+    margin-left: 8px;
+    font-family: var(--font-ui);
+    font-weight: 600;
 }
 
 /* chip 内 redirect 段弱显（model(red) 的括号部分） */
@@ -343,6 +414,7 @@
 }
 
 .ch-actions {
+    flex-wrap: wrap;
     display: flex;
     gap: 8px;
     margin-top: 2px;
@@ -500,7 +572,11 @@
 }
 
 /* 开关行里的 checkbox 不吃上面整宽输入样式 */
-.ch-sec label.ch-toggle {
+.ch-sec label.ch-toggle input {
+    accent-color: var(--pine);
+}
+
+.ch-toggle {
     flex-direction: row;
     align-items: center;
     font-weight: 400;
@@ -910,7 +986,42 @@
     flex: none;
 }
 
+@media (min-width: 641px) {
+    .settings-local > label,
+    .settings-local > .settings-field,
+    .settings-server-fields > .settings-field {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 6px 18px;
+    }
+
+    .settings-local > .settings-field > em {
+        grid-column: 1 / -1;
+        margin-left: 0;
+    }
+}
+
 @media (max-width: 640px) {
+    .settings > h2 em,
+    .chs h2 em {
+        display: block;
+        margin: 4px 0 0;
+    }
+
+    .ch-route-label {
+        width: 100%;
+    }
+
+    .ch-actions .btn-ghost {
+        padding-inline: 8px;
+    }
+
+    .ch-chip,
+    .ch-actions .btn-ghost {
+        min-height: 40px;
+    }
+
     .ch-drawer-body {
         flex-direction: column;
     }

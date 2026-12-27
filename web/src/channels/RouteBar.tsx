@@ -3,7 +3,7 @@
 
 import { createEffect, For, Show } from "solid-js";
 import type { Channel, ChannelsView } from "../api/client";
-import { fmt, labelColon, t } from "../i18n";
+import { fmt, t } from "../i18n";
 import { chipText, routeSelKnown, routeSelOf, routeSelPick } from "./model";
 
 export default function RouteBar(props: {
@@ -55,12 +55,24 @@ export default function RouteBar(props: {
     };
 
     return (
-        <>
+        <div class="ch-routing">
+            <div class="ch-active" role="status">
+                <span>{ep().activeNow}</span>
+                <strong classList={{ unavailable: !props.view.active_id }}>
+                    {props.view.active_id
+                        ? `${activeName()} · ${props.view.active_model}`
+                        : ep().activeNone}
+                </strong>
+                <Show when={pinCooling()}>
+                    <span class="unavailable">{ep().activeCooling}</span>
+                </Show>
+            </div>
             <div class="ch-route">
                 <span class="ch-route-label">{ep().route}</span>
                 <select
                     ref={(el) => (routeSelEl = el)}
                     class="tx-select"
+                    aria-label={ep().route}
                     value={selVal()}
                     disabled={props.busy}
                     onChange={(e) => void onChange(e.currentTarget.value)}
@@ -75,7 +87,7 @@ export default function RouteBar(props: {
                                 <For each={c.models.filter((m) => m.enabled)}>
                                     {(m) => (
                                         <option value={`${c.id}|${m.model}`}>
-                                            {chipText(m)}
+                                            {c.name || c.id} · {chipText(m)}
                                         </option>
                                     )}
                                 </For>
@@ -88,15 +100,18 @@ export default function RouteBar(props: {
                         </option>
                     </Show>
                 </select>
-                <em class="muted ch-route-hint">{ep().routeHint}</em>
+                <Show when={selVal() !== "auto"}>
+                    <button
+                        type="button"
+                        class="btn-ghost"
+                        disabled={props.busy}
+                        onClick={() => void onChange("auto")}
+                    >
+                        {ep().useAuto}
+                    </button>
+                </Show>
             </div>
-            <p class="ch-active muted">
-                {labelColon(ep().activeNow)}
-                {props.view.active_id
-                    ? `${activeName()} · ${props.view.active_model}`
-                    : ep().activeNone}
-                <Show when={pinCooling()}>{ep().activeCooling}</Show>
-            </p>
-        </>
+            <div class="muted ch-route-hint">{ep().routeHint}</div>
+        </div>
     );
 }

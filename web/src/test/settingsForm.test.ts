@@ -64,6 +64,28 @@ beforeEach(() => {
 // 挂载摘除+body 清场由 helpers.ts 顶层 afterEach 兜底——本文件无文件级清理
 
 describe("Settings 表单提交", () => {
+    it("折叠项摘要显示最新并发数，撤销恢复已存值且不提交", async () => {
+        const { form, num } = mount();
+        await flush();
+        const details = form.querySelector("details")!;
+        const save = form.querySelector<HTMLButtonElement>(
+            "button[type=submit]",
+        )!;
+        expect(details.open).toBe(false);
+        expect(save.disabled).toBe(true);
+        details.open = true;
+        type(num, "8");
+        details.open = false;
+        expect(details.querySelector("summary")?.textContent).toContain("8");
+        expect(save.disabled).toBe(false);
+        form.querySelector<HTMLButtonElement>(
+            ".settings-actions .btn-ghost",
+        )!.click();
+        expect(num.value).toBe("3");
+        expect(save.disabled).toBe(true);
+        expect(mocks.putSettings).not.toHaveBeenCalled();
+    });
+
     it("saving 门：PUT 未决期间重复提交只发一次", async () => {
         mocks.putSettings.mockImplementation(() => new Promise(() => {}));
         const { form } = mount();
