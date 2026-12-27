@@ -622,6 +622,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX ç«¯å
         if not share_sourced and resid_sweep_enabled:
             resid_cache = make_resid_segment_cache(
                 runner.store,
+                tenant=str(row.get("tenant") or "local"),
                 model=str(row["model"]),
                 target_lang=str(row["target_lang"]),
                 secrets=secrets,
