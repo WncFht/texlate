@@ -338,6 +338,40 @@ def _bbl_keys(bbl: Path) -> set[str]:
     }
 
 
+def _natbib_restart_ready(stdout: str, aux: Path) -> bool:
+    """仅当 natbib 文末读回新 aux 时发生唯一的作者年份冲突，才让下趟读取数字样式。"""
+    conflict = (
+        "Package natbib Error: Bibliography not compatible with author-year citations"
+    )
+    if conflict not in stdout:
+        return False
+    pl = parse_log_text(stdout)
+    err = pl.first_error
+    if (
+        pl.n_errors != 1
+        or err is None
+        or conflict not in err.head
+        or Path(err.tex_file or "").name != aux.name
+    ):
+        return False
+    bbl = aux.with_suffix(".bbl")
+    if any(p.is_symlink() or not p.is_file() for p in (aux, bbl)):
+        return False
+    try:
+        text = aux.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    keys = _aux_cite_keys(text)
+    return (
+        bool(keys)
+        and re.findall(r"^\\bibstyle\{([^}]*)\}", text, re.MULTILINE) == ["plain"]
+        and r"\providecommand\NAT@force@numbers{}\NAT@force@numbers"
+        in text.splitlines()
+        and _bbl_complete(bbl)
+        and keys <= _bbl_keys(bbl)
+    )
+
+
 def _bbl_stray_candidate(bbl: Path) -> bool:
     try:
         text = bbl.read_text(encoding="utf-8", errors="replace")
@@ -490,7 +524,7 @@ class _TeXLiveBase(_TeXLivePkgMixin):
         cmd.append(main_name)
         return cmd
 
-    def compile(  # noqa: C901, PLR0913, PLR0915 -- 编译主循环含自适应趟与 bib 补跑
+    def compile(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译主循环含自适应趟与 bib 补跑
         self,
         wdir: Path,
         main: str,
@@ -547,6 +581,8 @@ class _TeXLiveBase(_TeXLivePkgMixin):
         outputs: list[str] = []
         eff_passes = MAX_PASSES if passes is None else passes
         per_pass = max(10.0, timeout / max(1, eff_passes))
+        aux = out / f"{stem}.aux"
+        fresh_aux = passes is None and not os.path.lexists(aux)
         p = 0
         while p < eff_passes:
             p += 1
@@ -564,6 +600,19 @@ class _TeXLiveBase(_TeXLivePkgMixin):
                 res.timed_out = True
             res.passes = p
             outputs.append(out_s)
+            # halt-on-error 在文末重读 aux 时可能尚未写出 PDF。仅借用已有第二趟。
+            if (
+                p == 1
+                and fresh_aux
+                and rc == 1
+                and not to
+                and not pdf.exists()
+                and res.seconds < timeout
+                and _natbib_restart_ready(out_s, aux)
+                and not (should_cancel and should_cancel())
+            ):
+                per_pass = min(per_pass, timeout - res.seconds)
+                continue
             hint = _RERUN_HINT_RX.search(out_s) is not None
             adopted = False
             if (

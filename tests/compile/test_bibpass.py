@@ -348,3 +348,74 @@ def test_empty_bbl_treated_absent(
     res = eng.compile(tmp_path, "main.tex", sandbox=False)
     assert calls["tools"] == [["/x/bibtex", "main"]]
     assert res.bib_ran == ["bibtex:main"]
+
+
+_NATBIB_ERROR = "main.aux:5: Package natbib Error: Bibliography not compatible with author-year citations."
+_NUMERIC_AUX = (
+    _AUX_CITE + r"\providecommand\NAT@force@numbers{}\NAT@force@numbers" + "\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("recover", 3),
+        ("repeated", 2),
+        ("stale", 1),
+        ("plainnat", 1),
+        ("no_force", 1),
+        ("missing_key", 1),
+        ("truncated", 1),
+        ("other_error", 1),
+        ("wrong_file", 1),
+        ("explicit", 1),
+        ("timeout", 1),
+        ("cancelled", 1),
+        ("budget", 1),
+    ],
+)
+def test_natbib_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, expected: int
+) -> None:
+    """无 PDF 时只允许一次有证据的重启，恢复后继续按普通交叉引用提示收敛。"""
+    (tmp_path / "main.tex").write_text("x\n")
+    aux = tmp_path / "main.aux"
+    if case == "stale":
+        aux.write_text(_NUMERIC_AUX)
+    bbl = _BBL_TRUNC if case == "truncated" else _BBL_OK
+    (tmp_path / "main.bbl").write_text(bbl)
+    commands = []
+
+    def run(cmd: list[str], **_kwargs: object) -> tuple[int, str, float, bool]:
+        commands.append(cmd)
+        if len(commands) > 1 and case == "recover":
+            (tmp_path / "main.pdf").write_bytes(b"pdf")
+            return 0, _HINT if len(commands) < expected else "", 0.1, False
+        if case != "stale":
+            aux.write_text(
+                {
+                    "plainnat": _NUMERIC_AUX.replace("plain", "plainnat"),
+                    "no_force": _AUX_CITE,
+                    "missing_key": _NUMERIC_AUX.replace("{a}", "{b}"),
+                }.get(case, _NUMERIC_AUX)
+            )
+        err = {
+            "other_error": "main.tex:1: Undefined control sequence.\n" + _NATBIB_ERROR,
+            "wrong_file": _NATBIB_ERROR.replace("main.aux", "main.tex"),
+        }.get(case, _NATBIB_ERROR)
+        return 1, err, 0.1, case == "timeout"
+
+    res = _eng(monkeypatch, run).compile(
+        tmp_path,
+        "main.tex",
+        sandbox=False,
+        passes=1 if case == "explicit" else None,
+        timeout=0.1 if case == "budget" else 90,
+        should_cancel=lambda: case == "cancelled",
+    )
+    assert res.passes == len(commands) == expected
+    assert all(cmd == commands[0] for cmd in commands)
+    assert res.has_pdf == (case == "recover")
+    assert res.parsed_log is not None
+    assert (res.parsed_log.n_errors == 0) == res.has_pdf
+    assert (tmp_path / "main.bbl").read_text() == bbl
