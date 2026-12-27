@@ -1,0 +1,6 @@
+arxiv_id,prompt_tokens,completion_tokens,reasoning_tokens,cached_tokens,latency_s,disabled_prompt_tokens,disabled_completion_tokens,disabled_reasoning_tokens,disabled_cached_tokens,disabled_latency_s
+2607.01763v2,1416,357,146,0,5.497,1416,1071,864,1032,5.788
+2607.02770v2,1299,188,0,0,2.809,1290,514,324,776,3.429
+2607.16097v3,1326,475,291,0,5.582,1326,307,116,0,4.186
+2607.20548v1,1052,79,22,0,4.943,1052,97,34,1032,3.682
+2607.05147v1,1644,306,0,768,3.749,1635,5985,5692,776,22.257

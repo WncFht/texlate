@@ -6,6 +6,7 @@
 
 ```text
 latex.api.scan_tex_tree (chunks[])
+  → 断点、缓存命中和篇内去重
   → 术语表四层物化 + 文档级过滤 + 占位符清单行
   → 按 chunk kind 装配 system prompt
   → 全量装箱成批 / 超长块切分 → 并发 worker 池 + 重试阶梯 → xlat/validate 即时校验与拦截网
@@ -22,7 +23,7 @@ latex.api.scan_tex_tree (chunks[])
 
 1. **断点恢复**：载入已有状态（仅 `ok`/`partial` 视为已完成；原文变化触发重译，且恢复条目必须通过 `xlat/validate/veto.py` 拦截网复核）。
 2. **分流**：纯占位符块直接跳过；`[[BIB_` 前缀块原文透传并记告警；超过长度硬上限（`CHUNK_HARD_LIMIT=6000`）的长块按安全句界切分为子块翻译再拼回。
-3. **上下文与术语物化（`pipeline/materialize.py`）**：按论文类目加载四层术语表并过滤出本文实际出现词条；抽取摘要构造论文上下文（受 `PAPER_CTX_MAX_CHARS=6000` 约束）；生成紧凑的文档占位符清单行。
+3. **缓存和术语**。先查询段缓存并去重。开启自动抽词后，只有存在未命中的普通块或切分块时才发起抽词请求。候选文本仍取自全文，优先使用摘要与节标题。随后按论文类目过滤术语表、提取上下文并冻结前缀。
 4. **装箱与调度（`pipeline/batch.py` / `single.py` / `ledger.py`）**：按 `kind` 分组装箱，首发单个请求预热提示词前缀缓存，随后由并发 worker 池（`DEFAULT_CONCURRENCY=10`）并行消费队列并实时落账。
 
 ## 2. 块类型与提示词（`xlat/prompts.py`）
@@ -62,15 +63,15 @@ latex.api.scan_tex_tree (chunks[])
 
 ## 6. 拦截网、断点与三层缓存
 
-`xlat/validate/veto.py` 与 `xlat/validate/main.py::CACHE_VETO_RULES` 共享五类硬否决规则（`leftover_ph`/`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`），统一把关缓存读写、断点恢复、主链产出与单块重译。
+`xlat/validate/veto.py` 与 `xlat/validate/main.py::CACHE_VETO_RULES` 共享六类硬否决规则（`leftover_ph`/`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`），统一把关缓存读写、断点恢复、主链产出与单块重译。
 
-| 缓存层级 | 键构成                                                                                                         | 落点                                                      |
-| -------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| 段级     | `xlat/state.py::segment_key`（角色、原文、失效标签与占位符布局快照的 sha256）                                  | 本地 `cache-{file16}.json`；服务端 `translation_cache` 表 |
-| 文件级   | `xlat/state.py::file_cache_key`（prompt 版本、端点、模型、语言、术语与上下文指纹前 16 位）                     | 本地缓存文件名                                            |
-| 任务级   | `pipeline/share.py::cache_key_for`（论文 id@版本、模型、`PIPELINE_VERSION`、语言、通道、前置集与可选凭据指纹） | 服务端 `tasks.cache_key` 活跃去重索引                     |
+| 缓存层级 | 键构成                                                                                                                   | 落点                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| 段级     | `xlat/state.py::segment_key`（角色、原文、失效标签与占位符布局快照的 sha256）                                            | 本地 `cache-{file16}.json`；服务端 `translation_cache` 表 |
+| 文件级   | `xlat/state.py::file_cache_key`（prompt 版本、端点、模型、语言、术语与上下文指纹前 16 位）                               | 本地缓存文件名                                            |
+| 任务级   | `pipeline/share.py::cache_key_for`（论文 id@版本、模型、`PIPELINE_VERSION`、语言、通道、前置集、产物选项与可选凭据指纹） | 服务端 `tasks.cache_key` 活跃去重索引                     |
 
-`TEXLATE_CACHE_SCOPE=per_key` 时任务级与段级键均混入 API key 摘要实现按凭据隔离，默认 `shared` 共享公开论文译文。`xlat/state.py` 以临时文件 + 原子重命名（0600 权限）逐块落盘断点，损坏缓存文件改名隔离而不静默删除。
+`TEXLATE_CACHE_SCOPE=per_key` 时任务级与段级键均混入 API key 摘要实现按凭据隔离，默认 `shared` 共享公开论文译文。服务端只复用同租户的已完成任务。任务键纳入引擎、入口、术语表路径、翻译和修复配置，忽略并发等调度参数。就地修改同路径词表时应请求重新生成。`xlat/state.py` 将断点追加到权限为 0600 的 `state.jsonl`。本地 TeX 和文档导出按模型、管线版本和目标语言过滤运行记录，缺少所需身份的旧记录不会命中。
 
 ## 7. 术语表与自动术语抽取（`xlat/glossary.py` + `xlat/autogloss.py`）
 

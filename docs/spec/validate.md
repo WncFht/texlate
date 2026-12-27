@@ -40,14 +40,15 @@
 | 占位符入控制序列 | 占位符与控制序列融合（如 `\cmd[[MATH_1]]`）                                               | error                                |
 | 裸控制序列       | 数学控制序列泄露至文本模式或命令粘连                                                      | error                                |
 | 危险控制序列     | 净增 IO/定义覆写/catcode/外部执行等 `DANGEROUS_CS`                                        | error                                |
+| 字面内容         | 新增网址或普通文本中新增未转义下划线                                                      | error                                |
 | 协议回显         | 拦截纠错提示模板段标（`[Original]`/`[Translation]`/`[Error]`）及内部校验报错词回显到译文  | error                                |
 | 注释与 EOF 边界  | 行尾 `%` 注释截断或 EOF 异常吞并                                                          | error                                |
 
-`CACHE_VETO_RULES`（`xlat/validate/main.py`）定义缓存写入与读取的五类硬否决规则：`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`。实测验证见 [解析与校验实验](../research/2026-10-16-解析与校验实验.md)[^rules-lab]。
+`CACHE_VETO_RULES`（`xlat/validate/main.py`）定义缓存写入与读取的六类硬否决规则：`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`。实测验证见 [解析与校验实验](../research/2026-10-16-解析与校验实验.md)[^rules-lab]。
 
 ## 3. 拦截网（`xlat/validate/veto.py`）
 
-`veto.py` 定义统一拦截注册表（`VetoNet`），与 `CACHE_VETO_RULES` 保持五项镜像：`leftover_ph`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`。公开入口：
+`veto.py` 定义统一拦截注册表（`VetoNet`），与 `CACHE_VETO_RULES` 保持六项镜像：`leftover_ph`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`。公开入口：
 
 - `has_veto(src, zh) -> bool`：用于段级缓存命中/写入过滤，阻止异常译文进入或污染缓存。
 - `check_veto(src, zh) -> tuple[str, str, str] | None`：返回命中的网名、告警代码与诊断摘要，供重译与日志归因调用。
