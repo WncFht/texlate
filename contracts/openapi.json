@@ -448,6 +448,28 @@
         "title": "ChannelProbeByIdRequest",
         "type": "object"
       },
+      "ChannelRuntimeResponse": {
+        "description": "每个渠道与模型最多统计最近 limit 个可归因的任务。",
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRuntime"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "models"
+        ],
+        "title": "ChannelRuntimeResponse",
+        "type": "object"
+      },
       "ChannelsPutRequest": {
         "description": "``PUT /api/channels`` 整表替换请求体。",
         "properties": {
@@ -1650,6 +1672,11 @@
       "ModelProbeResult": {
         "description": "探针第二阶段单模型翻译行为探测结果。",
         "properties": {
+          "at": {
+            "default": "",
+            "title": "At",
+            "type": "string"
+          },
           "detail": {
             "default": "",
             "title": "Detail",
@@ -1670,6 +1697,11 @@
               }
             ],
             "title": "Listed"
+          },
+          "sample": {
+            "default": "",
+            "title": "Sample",
+            "type": "string"
           },
           "verdict": {
             "enum": [
@@ -1692,6 +1724,84 @@
           "verdict"
         ],
         "title": "ModelProbeResult",
+        "type": "object"
+      },
+      "ModelRuntime": {
+        "description": "单渠道、单上游模型的样本汇总。时间戳为 Unix 秒。",
+        "properties": {
+          "avg_duration_s": {
+            "title": "Avg Duration S",
+            "type": "number"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "readable": {
+            "title": "Readable",
+            "type": "integer"
+          },
+          "retries": {
+            "title": "Retries",
+            "type": "integer"
+          },
+          "tasks": {
+            "title": "Tasks",
+            "type": "integer"
+          },
+          "truncated_calls": {
+            "title": "Truncated Calls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel_id",
+          "model",
+          "tasks",
+          "readable",
+          "failed",
+          "avg_duration_s",
+          "calls",
+          "retries",
+          "truncated_calls",
+          "last_success_at",
+          "last_failure_at"
+        ],
+        "title": "ModelRuntime",
         "type": "object"
       },
       "OkResponse": {
@@ -3710,6 +3820,28 @@
           }
         },
         "summary": "Channels Route",
+        "tags": [
+          "channels"
+        ]
+      }
+    },
+    "/api/channels/runtime": {
+      "get": {
+        "description": "按渠道与上游模型读取近期本机翻译任务结果。",
+        "operationId": "channels_runtime_api_channels_runtime_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelRuntimeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Channels Runtime",
         "tags": [
           "channels"
         ]

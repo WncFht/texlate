@@ -54,7 +54,9 @@ PROBE_SENTENCE: Final = (
     "The [[MATH_1]] norm satisfies [[MATH_2]] \\le 1; see [[CITE_1]]."
 )
 #: 探针超时与 token 预算与生产翻译路径对齐。
-PROBE_TIMEOUT: Final = httpx.Timeout(60.0, connect=8.0)
+DIRECTORY_TIMEOUT_S: Final = 8
+MODEL_TIMEOUT_S: Final = 25
+PROBE_TIMEOUT: Final = httpx.Timeout(MODEL_TIMEOUT_S, connect=8.0)
 PROBE_MAX_TOKENS: Final = REASONING_MIN_MAX_TOKENS
 _PROBE_CONCURRENCY: Final = 4
 _PROBE_TOKENS: Final = ("[[MATH_1]]", "[[MATH_2]]", "[[CITE_1]]")
@@ -118,7 +120,7 @@ def _content_verdict(content: str) -> ModelProbeVerdict:
     """判定第二阶段回复质量：空响应 → 占位符缺失 → 无中文 → usable。"""
     if not content.strip():
         return "empty"
-    if any(tok not in content for tok in _PROBE_TOKENS):
+    if any(content.count(tok) != 1 for tok in _PROBE_TOKENS):
         return "placeholder_lost"
     if not CJK_RX.search(content):
         return "no_cjk"
@@ -130,7 +132,8 @@ async def _stage1_probe(
 ) -> tuple[Stage1ProbeResult, set[str] | None]:
     """第一阶段 ``list_models`` 探测，返回结果与线上全量模型集合。"""
     try:
-        ids = await client.list_models()
+        async with asyncio.timeout(DIRECTORY_TIMEOUT_S):
+            ids = await client.list_models()
     except AuthError as e:
         return Stage1ProbeResult(
             verdict="auth_failed", detail=_red(str(e), api_key)
@@ -148,7 +151,8 @@ async def _stage1_probe(
         ), None
     except Exception as e:  # noqa: BLE001 -- 探针对任意失败返回 verdict 不抛出
         return Stage1ProbeResult(
-            verdict="unreachable", detail=_red(f"{type(e).__name__}: {e}", api_key)
+            verdict="timeout" if isinstance(e, TimeoutError) else "unreachable",
+            detail=_red(f"{type(e).__name__}: {e}", api_key),
         ), None
     return (
         Stage1ProbeResult(
@@ -170,27 +174,34 @@ async def _probe_model_chat(
     """第二阶段单模型行为探测（遵循模型 ``reasoning_effort``，非思考模式使用 ``temperature=0.1``）。"""
     t0 = time.monotonic()
     detail = ""
+    sample = ""
     effort = (reasoning_effort or "").strip().lower()
     temperature = None if effort not in ("", "none") else 0.1
     try:
-        r = await client.probe_chat(
-            uid,
-            [{"role": "user", "content": PROBE_SENTENCE}],
-            ChatOptions(
-                temperature=temperature,
-                max_tokens=PROBE_MAX_TOKENS,
-                reasoning_effort=effort,
-            ),
-            req_timeout=PROBE_TIMEOUT,
-        )
+        async with asyncio.timeout(MODEL_TIMEOUT_S):
+            r = await client.probe_chat(
+                uid,
+                [{"role": "user", "content": PROBE_SENTENCE}],
+                ChatOptions(
+                    temperature=temperature,
+                    max_tokens=PROBE_MAX_TOKENS,
+                    reasoning_effort=effort,
+                ),
+                req_timeout=PROBE_TIMEOUT,
+            )
+    except TimeoutError:
+        verdict = "timeout"
     except Exception as e:  # noqa: BLE001 -- 探针对任意失败返回 verdict 不抛出
         verdict, detail = _probe_error_verdict(e, client.api_key)
     else:
         verdict = _content_verdict(r.content)
+        sample = _red(r.content, client.api_key)
         if r.finish_reason == "length" and verdict == "usable":
             detail = f"finish=length（{PROBE_MAX_TOKENS}tok 截断——探句短，仍判 usable）"
     return ModelProbeResult(
         verdict=verdict,
+        at=datetime.now(UTC).isoformat(timespec="seconds"),
+        sample=sample,
         latency_s=round(time.monotonic() - t0, 2),
         detail=detail,
         listed=None if listed is None else uid in listed,
@@ -232,7 +243,7 @@ async def probe_channel(
         stage1, listed = await _stage1_probe(client, api_key)
         if stage1.verdict in _STAGE2_SKIP:
             skipped = {
-                local_model_name(entry): ModelProbeResult(verdict="skipped")
+                local_model_name(entry): ModelProbeResult(verdict="skipped", at=at)
                 for entry in models
             }
             return ProbeReport(at=at, key_fp=fp, stage1=stage1, models=skipped)

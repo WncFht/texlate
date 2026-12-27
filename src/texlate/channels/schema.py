@@ -333,6 +333,8 @@ class ModelProbeResult(BaseModel):
     """探针第二阶段单模型翻译行为探测结果。"""
 
     verdict: ModelProbeVerdict
+    sample: str = ""
+    at: str = ""
     latency_s: float = 0.0
     detail: str = ""
     listed: bool | None = None

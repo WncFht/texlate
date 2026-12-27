@@ -75,7 +75,10 @@ async def _probe_by_id(deps: AppDeps, payload: ChannelProbeByIdRequest) -> Probe
     else:
         models = list(c.models)
     report = await probe_channel(c.base_url, key, c.protocol, models)
-    await asyncio.to_thread(deps.channels_store.record_probe, payload.id, report)
+    if not await asyncio.to_thread(
+        deps.channels_store.record_probe, payload.id, report, expected=c
+    ):
+        raise _api_error(409, "渠道配置已变化，请刷新并重新测试", "channel_changed")
     return report
 
 

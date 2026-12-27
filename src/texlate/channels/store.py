@@ -295,9 +295,13 @@ class ChannelStore:
         return cfg
 
     def record_probe(
-        self, channel_id: str, report: ProbeReport | Mapping[str, Any]
-    ) -> None:
-        """将探针报告写入指定渠道的 ``last_probe``（同 ``key_fp`` 按模型名合并）。"""
+        self,
+        channel_id: str,
+        report: ProbeReport | Mapping[str, Any],
+        *,
+        expected: ChannelRecord | None = None,
+    ) -> bool:
+        """只将结果合并到探测开始时的配置。模型清单刷新不更新旧模型的测试时间。"""
         rep = (
             report.model_copy(deep=True)
             if isinstance(report, ProbeReport)
@@ -306,8 +310,17 @@ class ChannelStore:
         with self._save_lock:
             data = self.load()
             hit = next((c for c in data.channels if c.id == channel_id), None)
-            if hit is None:
-                return
+            if hit is None or (
+                expected is not None
+                and hit.model_dump(exclude={"last_probe"})
+                != expected.model_dump(exclude={"last_probe"})
+            ):
+                return False
+            for result in rep.models.values():
+                # 试译文本只给发起测试的用户看，历史记录只保存判定与延迟。
+                result.sample = ""
+                if not result.at:
+                    result.at = rep.at
             old = hit.last_probe
             if old is not None and old.key_fp == rep.key_fp:
                 merged = dict(old.models)
@@ -317,6 +330,7 @@ class ChannelStore:
             atomic_json(self.path, data.model_dump())
             with self._load_lock:
                 self._load_cache = None
+            return True
 
     def bootstrap(self) -> bool:
         """确保 ``channels.json`` 存在：缺失时写入默认网关渠道，已存在则不修改。"""

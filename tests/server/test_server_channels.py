@@ -467,12 +467,21 @@ class TestRecordProbe:
         models = lp.models
         # 未探的 m1 整条保留旧 verdict；m2 是新探测结果
         assert models["m1"].model_dump() == {
+            "at": _probe_report()["at"],
+            "sample": "",
             "verdict": "usable",
             "latency_s": 0.5,
             "detail": "",
             "listed": True,
         }
         assert models["m2"].verdict == "usable"
+
+    def test_changed_channel_drops_inflight_probe(self, store: ch.ChannelStore) -> None:
+        store.save([_channel()])
+        original = store.load().channels[0]
+        store.save([_channel(base_url="https://changed.test")])
+        assert not store.record_probe(original.id, _probe_report(), expected=original)
+        assert store.load().channels[0].last_probe is None
 
     def test_merge_stage1_only_keeps_models(self, store: ch.ChannelStore) -> None:
         """stage1-only 报告（获取模型径）不清空既有 stage2 verdict。"""

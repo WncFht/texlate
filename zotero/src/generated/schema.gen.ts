@@ -90,6 +90,10 @@ export interface components {
       id: string;
       models?: string[] | null;
     };
+    ChannelRuntimeResponse: {
+      limit: number;
+      models: components["schemas"]["ModelRuntime"][];
+    };
     ChannelsPutRequest: {
       channels: components["schemas"]["ChannelInput"][];
       route?: components["schemas"]["RouteConfig"] | null;
@@ -332,10 +336,25 @@ export interface components {
       redirect_model?: string;
     };
     ModelProbeResult: {
+      at?: string;
       detail?: string;
       latency_s?: number;
       listed?: boolean | null;
+      sample?: string;
       verdict: "usable" | "placeholder_lost" | "no_cjk" | "empty" | "refused" | "auth_failed" | "http_error" | "timeout" | "unreachable" | "skipped";
+    };
+    ModelRuntime: {
+      avg_duration_s: number;
+      calls: number;
+      channel_id: string;
+      failed: number;
+      last_failure_at: number | null;
+      last_success_at: number | null;
+      model: string;
+      readable: number;
+      retries: number;
+      tasks: number;
+      truncated_calls: number;
     };
     OkResponse: {
       ok?: boolean;
