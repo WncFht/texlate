@@ -164,10 +164,11 @@ class TestExtractTerms:
         assert got == {"DMRG": "密度矩阵重整化群"}
 
     def test_batch_failure_skips_not_crash(self) -> None:
-        """第 2 批 500×EXTRACT_TRIES（重试尽）→ 只丢该批；第 1 批结果保留。"""
-        plan = [_ok('[{"src":"OBC","tgt":"开放边界条件"}]')] + [
-            httpx.Response(500, json={"e": 1})
-        ] * (ag.EXTRACT_TRIES + 1)
+        """第 2 批返回 500 时不重发，保留第 1 批结果。"""
+        plan = [
+            _ok('[{"src":"OBC","tgt":"开放边界条件"}]'),
+            httpx.Response(500, json={"e": 1}),
+        ]
         client, reqs = _mock(plan)
         got = asyncio.run(
             ag.extract_terms(
@@ -175,7 +176,7 @@ class TestExtractTerms:
             )
         )
         assert got == {"OBC": "开放边界条件"}
-        assert len(reqs) == 1 + ag.EXTRACT_TRIES
+        assert len(reqs) == len(plan)
 
     def test_prompt_mask_clause_and_params(self) -> None:
         """静态抽取指令拆至 system 消息（含掩码条款 + [[WORD_n]] 样例）；user 仅载语料。"""
@@ -212,3 +213,20 @@ class TestExtractTerms:
             asyncio.run(ag.extract_terms(["x"], client, batch_chars=0))
         with pytest.raises(ValueError, match="max_batches"):
             asyncio.run(ag.extract_terms(["x"], client, max_batches=0))
+
+
+def test_deadline_cancels_unresponsive_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled = asyncio.Event()
+
+    async def hang(*_args: object) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(ag, "_ask", hang)
+    monkeypatch.setattr(ag, "EXTRACT_TIMEOUT_S", 0.02)
+    client, _ = _mock([])
+    with pytest.raises(TimeoutError):
+        asyncio.run(ag.extract_terms(["A long abstract"], client))
+    assert cancelled.is_set()

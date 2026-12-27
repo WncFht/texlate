@@ -272,6 +272,9 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             except Exception:
                 report("术语提取失败，继续翻译正文")
                 raise
+            finally:
+                # 这时才确定实际使用的提示前缀。空表或超时也能复用同前缀的正文。
+                seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
             report(
                 f"已提取 {len(terms)} 个术语，正在翻译正文"
                 if terms
@@ -292,7 +295,8 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         cache=cast("Any", seg_cache),
         on_result=on_result,
     )
-    seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
+    if extract is None or prefix is not None or hymt:
+        seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
 
     reported_retries = 0
     next_report = 0.0

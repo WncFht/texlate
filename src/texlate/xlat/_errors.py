@@ -362,4 +362,6 @@ def _transport_error(e: Exception) -> ChatError:
     """HTTP 传输族异常 → ChatError 分类：``httpx.InvalidURL``→``ChatError``（非重试），其余→``RetryableHTTPError``。"""
     if isinstance(e, httpx.InvalidURL):
         return ChatError(f"invalid request URL: {e}")
-    return RetryableHTTPError(f"transport error: {e}", retryable=True)
+    return RetryableHTTPError(
+        f"transport error: {type(e).__name__} {e}".rstrip(), retryable=True
+    )

@@ -361,20 +361,25 @@ class SegmentCache:
                 terms = json.loads(raw)
             except (ValueError, RecursionError):
                 terms = None
-            if isinstance(terms, dict) and all(
-                isinstance(v, str) for v in terms.values()
+            if (
+                isinstance(terms, dict)
+                and terms
+                and all(isinstance(v, str) for v in terms.values())
             ):
                 prefix = build(terms)
                 self._prefix = scope + ":" + prefix.cache_key
                 return prefix
 
         # 词表丢失时无法确认原译文使用的前缀，跳过旧条目的预热。
-        self._prefix = scope + ":unbound"
+        self._pre = {}
 
         # 同文并发抽词可能得到不同结果，译文始终按实际使用的前缀隔离。
         async def remember(texts: list[str]) -> dict[str, str]:
             self._prefix = scope + ":" + base.cache_key
             terms = await extract(texts)
+            # 空表也可能来自传输失败，不能阻止下一次构建重新提取。
+            if not terms:
+                return {}
             prefix = build(terms)
             self._store.cache.flush_puts(
                 [(key, json.dumps(terms, ensure_ascii=False), self._model, self._lang)]

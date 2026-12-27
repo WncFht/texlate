@@ -28,6 +28,8 @@ class _Recorder:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.automatic = True
+        self.empty = False
+        self.timeout = False
         self.extractions = 0
 
     async def translate(self, *, system: str, **_kwargs: object) -> str:
@@ -41,6 +43,10 @@ class _Recorder:
         return self.extract if self.automatic else None
 
     async def extract(self, _texts: list[str]) -> dict[str, str]:
+        if self.timeout:
+            raise TimeoutError
+        if self.empty:
+            return {}
         self.extractions += 1
         return {"reward": f"奖励{self.extractions}"}
 
@@ -101,6 +107,19 @@ def test_warm_cache_recovers_actual_prefix(tmp_path: Path) -> None:
         return prefix, cache.hits
 
     try:
+        tr.empty = True
+        empty, hits = run()
+        assert not empty.doc_glossary
+        assert hits == 0
+        tr.calls.clear()
+        assert run() == (empty, 2)
+        assert not tr.calls
+        tr.empty = False
+        tr.timeout = True
+        assert run() == (empty, 2)
+        assert not tr.calls
+        tr.timeout = False
+        tr.calls.clear()
         cold, hits = run()
         assert hits == 0
         assert cold.doc_glossary == {"reward": "奖励1"}

@@ -1,21 +1,7 @@
-"""自动术语抽取（auto-extract-glossary）：masked chunk 文列 → LLM 域名词表 → 多数表决 ``{en: zh}``。
+"""从论文摘要、标题和正文样本提取双语术语。所有批共享一份等待预算。
 
-仿 BabelDOC ``automatic_term_extractor.py`` 的 prompt（≤5 词域名词短语 + 具名实体、
-排数学项、JSON ``[{"src","tgt"}]`` 出）+ ``translation_config.
-finalize_auto_extracted_glossary`` 的逐 src ``Counter.most_common`` 多数表决。
-小样本探针（5 篇跨域 113 词 ~96% 正确）与扩样 A/B
-（term_inconsistency 100%→43%）定案后产品化。
-
-调用约定（术语抽取路径、非 judge 面）：默认模型 ``swe-2-medium``、temperature 0.1、
-max_tokens 8192（reasoning 预算下限）；传输错误 ``call_with_backoff`` 3 试，
-read timeout 沿用 ``ChatClient`` 默认 300s。网关地址/密钥不进本模块——
-``client`` 由调用方注入。
-
-失败降级：单批坏 JSON（``TermParseError``）或重试尽败（``ChatError``）只丢
-该批，不炸整篇；零命中返 ``{}``；``max_batches`` 封顶防巨篇烧量（超量时按
-等距抽样保整篇广度，照扩样探针的 strided subset）。返回键保留 src 原文形——
-``Glossary.doc_filter`` 的词边界匹配要吃文中实形；大小写/复数/空白差异只
-在表决归一键（``_norm_key``）里折合。
+单批请求或解析失败时保留其他批的有效结果。总预算耗尽时抛出 TimeoutError，
+由翻译管线继续使用人工术语和内置词表，外部取消原样传播。
 """
 
 from __future__ import annotations
@@ -26,7 +12,6 @@ import json
 import logging
 import re
 from collections import Counter
-from functools import partial
 from typing import TYPE_CHECKING, Final
 
 from .client import (
@@ -36,7 +21,6 @@ from .client import (
     ChatOptions,
     usage_stage,
 )
-from .retry import RetryPolicy, call_with_backoff
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -59,8 +43,8 @@ _HEADING_BUDGET_DIVISOR = 5
 EXTRACT_TEMPERATURE = 0.1
 #: reasoning 模型思考也吃预算——单源引 client 下限
 EXTRACT_MAX_TOKENS = REASONING_MIN_MAX_TOKENS
-#: 单批传输重试上限（探针定案值）
-EXTRACT_TRIES = 3
+#: 可选的术语增强不能长时间阻塞正文。
+EXTRACT_TIMEOUT_S = 20.0
 #: 单条 src 长度上限——BabelDOC 同款 100 字闸（更长 = 句子泄漏非术语）
 SRC_MAX_CHARS = 100
 #: src==tgt 保原语条目的最短长度（``"AI"→"AI"`` 类短回显当噪音弃）
@@ -82,7 +66,7 @@ You are an expert multilingual terminologist. Extract key terms from the text an
 3. Use minimal noun phrases (<=5 words unless a named entity). No generic academic nouns (e.g., model, case, property) unless part of a standard term.
 4. No mathematical items: variables (X1, a, epsilon), symbols, subscripts/superscripts, formula fragments, mappings (T: H1->H2), etc. Keep only natural-language concepts.
 5. The text contains masked placeholders of the form [[WORD_n]] (e.g. [[MATH_12]], [[CITE_34]]). Treat them as opaque tokens: do not extract them, and do not emit them in "src" or "tgt".
-6. Extract each term once. Keep order of first appearance.
+6. Return at most 24 terms. Prioritize recurring technical phrases from the title and abstract. Extract each term once, in order of first appearance.
 
 ### Translation Rules
 1. Translate each term into Simplified Chinese.
@@ -261,7 +245,7 @@ async def _ask(
     batch: str,
     reasoning_effort: str = "",
 ) -> ChatResult:
-    """单批一次抽取调用（静态 system 指令 + 动态 user 文本）；重试由 ``call_with_backoff`` 包。"""
+    """单批一次抽取调用（静态 system 指令 + 动态 user 文本）。"""
     user_msg = _USER_TEMPLATE.replace("{text_to_process}", batch)
     with usage_stage("autogloss"):
         return await client.chat(
@@ -292,7 +276,7 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
 
     流程：``_pick_corpus`` 等距抽样到 ``batch_chars*max_batches`` 字内 →
     ``_pack_batches`` 打包 → ``asyncio.gather`` 并发执行各批 ``_ask``
-    （``call_with_backoff`` 3 试 + ``usage_stage("autogloss")``）→
+    （``usage_stage("autogloss")``）→
     按原批序合并 ``_parse_pairs`` 并多数表决，确保并发下结果仍完全确定。
     """
     if batch_chars < 1 or max_batches < 1:
@@ -304,21 +288,19 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
     batches = _pack_batches(_pick_corpus(srcs, batch_chars * max_batches), batch_chars)[
         :max_batches
     ]
-    policy = RetryPolicy(max_tries=EXTRACT_TRIES)
 
     async def _run_batch(i: int, batch: str) -> list[tuple[str, str]]:
         try:
-            r = await call_with_backoff(
-                partial(_ask, client, model, batch, reasoning_effort), policy=policy
-            )
+            r = await _ask(client, model, batch, reasoning_effort)
             return _parse_pairs(r.content)
         except (ChatError, TermParseError) as e:
             log.warning("autogloss: 第 %d/%d 批放弃（%s）", i + 1, len(batches), e)
             return []
 
-    batch_results = await asyncio.gather(
-        *(_run_batch(i, batch) for i, batch in enumerate(batches))
-    )
+    async with asyncio.timeout(EXTRACT_TIMEOUT_S):
+        batch_results = await asyncio.gather(
+            *(_run_batch(i, batch) for i, batch in enumerate(batches))
+        )
     votes: dict[str, list[str]] = {}
     forms: dict[str, list[str]] = {}
     for pairs in batch_results:
