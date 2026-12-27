@@ -1,7 +1,14 @@
 // channels/ChannelDrawer —— 渠道编辑/新建右侧抽屉（基本 / 凭据 / 模型三节），
 // 凭据节支持显式 clear_credentials 清空已存凭据；外层走原生 <Dialog variant="drawer">。
 
-import { createEffect, createSignal, For, Show } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+    For,
+    Show,
+} from "solid-js";
 import type {
     Channel,
     ChannelPreset,
@@ -15,11 +22,13 @@ import Segmented from "../components/Segmented";
 import { colonJoin, fmt, t } from "../i18n";
 import { API_DIALECTS, segOptsWithCurrent } from "../options";
 import { settingsStore } from "../stores/settings";
+import "../styles/channel-editor.css";
 import FetchModelsModal from "./FetchModelsModal";
 import ModelTable from "./ModelTable";
 import {
     blankModel,
     concOf,
+    draftToWrite,
     MAX_CONC,
     MAX_MODELS,
     type Draft,
@@ -29,6 +38,7 @@ import {
 
 export default function ChannelDrawer(props: {
     draft: Draft | null;
+    initialSection?: DrawerSec;
     channels: Channel[];
     presets: ChannelPreset[];
     busy: boolean;
@@ -46,21 +56,17 @@ export default function ChannelDrawer(props: {
     const [confirmDiscard, setConfirmDiscard] = createSignal(false);
     const ep = () => t.settings.channels;
 
-    // 打开沿重置分节与获取弹窗态；关闭沿清理 fetchSt/testingModel，防止下次进入残留旧状态
+    // 只在打开时设置默认分节，编辑过程中保留用户选择。
     let wasOpen = false;
     let initialSnap = "";
     createEffect(() => {
         const isOpen = props.draft !== null;
         if (isOpen && !wasOpen) {
             initialSnap = JSON.stringify(props.draft);
-            setSec("basic");
-            setFetchSt(null);
-            setTestingModel(null);
+            setSec(props.initialSection ?? "basic");
             setConfirmDiscard(false);
         } else if (!isOpen && wasOpen) {
             initialSnap = "";
-            setFetchSt(null);
-            setTestingModel(null);
             setConfirmDiscard(false);
         }
         wasOpen = isOpen;
@@ -194,37 +200,140 @@ export default function ChannelDrawer(props: {
         props.onUpdate(patch);
     };
 
-    const modelStatus = (name: string): ProbeModelReport | null => {
+    const duplicateNames = createMemo(() => {
+        const seen = new Set<string>();
+        const duplicates = new Set<string>();
+        for (const row of props.draft?.models ?? []) {
+            const name = row.model.trim();
+            if (name && seen.has(name)) duplicates.add(name);
+            seen.add(name);
+        }
+        return duplicates;
+    });
+    const validation = () => {
+        const d = props.draft;
+        if (!d) return "";
+        if (duplicateNames().size) return ep().duplicateModel;
+        if (d.models.some((m) => !m.model.trim())) return ep().missingModel;
+        if (d.enabled && !d.models.some((m) => m.enabled !== false))
+            return ep().requireModel;
+        return "";
+    };
+
+    const setFirstModel = (d: Draft, model: string) => {
+        const [first = blankModel(), ...rest] = d.models;
+        const empty =
+            !model &&
+            !rest.length &&
+            !first.redirect_model &&
+            !first.reasoning_effort &&
+            !first.max_concurrency &&
+            first.enabled;
+        props.onUpdate({ models: empty ? [] : [{ ...first, model }, ...rest] });
+    };
+
+    // 按 id 调用会在服务端重新读取凭据和模型。仅当探测参数一致时允许复用。
+    const savedEndpoint = () => {
+        const d = props.draft;
         const c = savedChannel();
-        const rep = c ? props.reportOf(c) : null;
-        return rep?.models?.[name] ?? null;
+        if (
+            !d ||
+            !c ||
+            d.clear_credentials ||
+            d.base_url.trim() !== c.base_url ||
+            d.protocol !== c.protocol ||
+            d.cred !== (c.key_env ? "env" : "key")
+        )
+            return;
+        if (
+            d.cred === "env"
+                ? d.key_env.trim() !== c.key_env
+                : !!d.api_key.trim()
+        )
+            return;
+        return c;
+    };
+    const explicitKey = () => {
+        const d = props.draft;
+        return d?.cred === "key" && !d.clear_credentials
+            ? d.api_key.trim()
+            : "";
+    };
+    const savedModels = createMemo(() => {
+        const c = savedEndpoint();
+        const rows = props.draft?.models;
+        if (!c || !rows || c.models.length !== rows.length) return;
+        if (
+            rows.every((m, i) => {
+                const prev = c.models[i];
+                return (
+                    m.model.trim() === prev.model &&
+                    (m.redirect_model ?? "").trim() ===
+                        (prev.redirect_model ?? "") &&
+                    (m.reasoning_effort ?? "") ===
+                        (prev.reasoning_effort ?? "") &&
+                    m.enabled === prev.enabled &&
+                    m.max_concurrency === prev.max_concurrency
+                );
+            })
+        )
+            return c;
+    });
+
+    const [draftResults, setDraftResults] = createSignal<
+        Record<string, ProbeModelReport>
+    >({});
+    let revision = 0;
+    createEffect(() => {
+        // 编辑、关闭或卸载后，丢弃迟到的探测结果。
+        void props.draft;
+        setDraftResults({});
+        setTestingModel(null);
+        setFetchSt(null);
+        onCleanup(() => {
+            revision++;
+        });
+    });
+    const modelStatus = (name: string): ProbeModelReport | null => {
+        const c = savedModels();
+        const models = c ? props.reportOf(c)?.models : draftResults();
+        return models && Object.hasOwn(models, name) ? models[name] : null;
     };
 
     const fetchModels = async () => {
         const d = props.draft;
-        if (!d || fetchSt()?.kind === "loading") return;
+        if (!d || props.busy || fetchSt()?.kind === "loading") return;
+        const run = revision;
         setFetchSt({ kind: "loading" });
         try {
             let r: ProbeReport;
-            const saved = savedChannel();
-            const urlSame =
-                !!saved &&
-                d.base_url.trim().replace(/\/+$/, "") ===
-                    saved.base_url.replace(/\/+$/, "");
-            if (d.cred === "key" && d.api_key.trim()) {
+            const saved = savedEndpoint();
+            const api_key = explicitKey();
+            if (api_key) {
                 r = await settingsStore.probeChannelBare({
                     base_url: d.base_url.trim(),
-                    api_key: d.api_key.trim(),
+                    api_key,
                     protocol: d.protocol,
                     models: [],
                 });
-            } else if (d.id && urlSame) {
-                r = await settingsStore.probeChannel(d.id, []);
+            } else if (saved) {
+                r = await settingsStore.probeChannel(saved.id, []);
             } else {
-                setFetchSt({ kind: "error", text: ep().fetchNeedSave });
+                setFetchSt({
+                    kind: "error",
+                    text:
+                        d.cred === "env"
+                            ? ep().envFetchHint
+                            : ep().draftNeedSave,
+                });
                 return;
             }
-            const list = r.stage1?.models ?? [];
+            if (run !== revision) return;
+            const list = [
+                ...new Set(
+                    r.stage1?.models?.map((m) => m.trim()).filter(Boolean),
+                ),
+            ];
             if (!list.length) {
                 setFetchSt({
                     kind: "error",
@@ -240,12 +349,13 @@ export default function ChannelDrawer(props: {
                 checked: new Set<string>(),
             });
         } catch (e) {
-            setFetchSt({ kind: "error", text: apiErrText(e) });
+            if (run === revision)
+                setFetchSt({ kind: "error", text: apiErrText(e) });
         }
     };
 
     const existingModelNames = () =>
-        new Set((props.draft?.models ?? []).map((m) => m.model));
+        new Set((props.draft?.models ?? []).map((m) => m.model.trim()));
 
     const remainingModelSlots = () =>
         Math.max(0, MAX_MODELS - (props.draft?.models.length ?? 0));
@@ -267,17 +377,54 @@ export default function ChannelDrawer(props: {
         setFetchSt({ ...st, checked });
     };
 
-    const testSavedModel = async (name: string) => {
-        const saved = savedChannel();
-        if (!saved || !name || testingModel()) return;
+    const testModel = async (name: string) => {
+        const d = props.draft;
+        if (
+            !d ||
+            props.busy ||
+            !name ||
+            testingModel() ||
+            duplicateNames().has(name)
+        )
+            return;
+        const saved = savedModels();
+        const api_key = explicitKey();
+        if (!saved && !api_key) return;
+        const model = draftToWrite(d).models?.find((m) => m.model === name);
+        if (!model) return;
+        const run = revision;
         setTestingModel(name);
+        if (!saved)
+            setDraftResults((prev) => {
+                const next = { ...prev };
+                delete next[name];
+                return next;
+            });
         try {
-            const r = await settingsStore.probeChannel(saved.id, [name]);
-            props.onReport?.(saved.id, r);
+            if (saved) {
+                const report = await settingsStore.probeChannel(saved.id, [
+                    name,
+                ]);
+                if (run === revision) props.onReport?.(saved.id, report);
+            } else {
+                const report = await settingsStore.probeChannelBare({
+                    base_url: d.base_url.trim(),
+                    api_key,
+                    protocol: d.protocol,
+                    models: [model],
+                });
+                const result = report.models?.[name];
+                if (run === revision && result)
+                    setDraftResults((prev) => ({ ...prev, [name]: result }));
+            }
         } catch (e) {
-            props.onMessage(colonJoin(ep().probeFailed, apiErrText(e)), true);
+            if (run === revision)
+                props.onMessage(
+                    colonJoin(ep().probeFailed, apiErrText(e)),
+                    true,
+                );
         } finally {
-            setTestingModel(null);
+            if (run === revision) setTestingModel(null);
         }
     };
 
@@ -285,7 +432,7 @@ export default function ChannelDrawer(props: {
         const st = fetchSt();
         const d = props.draft;
         if (st?.kind !== "list" || !d) return;
-        const have = new Set(d.models.map((m) => m.model));
+        const have = new Set(d.models.map((m) => m.model.trim()));
         const add = [...st.checked]
             .filter((n) => !have.has(n))
             .map((n) => ({ ...blankModel(), model: n }));
@@ -346,7 +493,7 @@ export default function ChannelDrawer(props: {
                                     <Icon name="close" size={14} />
                                 </button>
                             </header>
-                            <div class="ch-drawer-body">
+                            <div class="ch-drawer-body" inert={props.busy}>
                                 <nav class="ch-nav">
                                     <For
                                         each={
@@ -364,6 +511,11 @@ export default function ChannelDrawer(props: {
                                                 classList={{
                                                     on: sec() === key,
                                                 }}
+                                                aria-current={
+                                                    sec() === key
+                                                        ? "page"
+                                                        : undefined
+                                                }
                                                 onClick={() => setSec(key)}
                                             >
                                                 {label}
@@ -452,6 +604,62 @@ export default function ChannelDrawer(props: {
                                         <Show when={!d().id}>
                                             {renderCredFields(d)}
                                         </Show>
+                                        <div class="ch-first">
+                                            <label>
+                                                <span>{ep().firstModel}</span>
+                                                <input
+                                                    class="ch-first-model"
+                                                    value={
+                                                        d().models[0]?.model ??
+                                                        ""
+                                                    }
+                                                    placeholder={
+                                                        presetOf(d().preset)
+                                                            ?.models[0] ||
+                                                        ep().colName
+                                                    }
+                                                    onInput={(e) =>
+                                                        setFirstModel(
+                                                            d(),
+                                                            e.currentTarget
+                                                                .value,
+                                                        )
+                                                    }
+                                                />
+                                            </label>
+                                            <button
+                                                type="button"
+                                                class="btn-ghost"
+                                                disabled={
+                                                    !d().base_url.trim() ||
+                                                    !remainingModelSlots()
+                                                }
+                                                onClick={() =>
+                                                    void fetchModels()
+                                                }
+                                            >
+                                                {ep().fetchModels}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="btn-ghost"
+                                                onClick={() => setSec("models")}
+                                            >
+                                                {fmt(ep().manageDraftModels, {
+                                                    n: d().models.length,
+                                                })}
+                                            </button>
+                                        </div>
+                                        <Show
+                                            when={
+                                                d().cred === "env" &&
+                                                !savedEndpoint()
+                                            }
+                                        >
+                                            <span class="muted">
+                                                {ep().envFetchHint}
+                                            </span>
+                                        </Show>
                                         <div class="settings-field">
                                             <span>{t.settings.dialect}</span>
                                             <Segmented
@@ -522,13 +730,14 @@ export default function ChannelDrawer(props: {
                                             }
                                             modelStatus={modelStatus}
                                             testingModel={testingModel()}
-                                            onTestModel={
-                                                savedChannel()
-                                                    ? (name) =>
-                                                          void testSavedModel(
-                                                              name,
-                                                          )
-                                                    : undefined
+                                            duplicateNames={duplicateNames()}
+                                            testHint={
+                                                !savedModels() && !explicitKey()
+                                                    ? ep().draftNeedSave
+                                                    : ""
+                                            }
+                                            onTestModel={(name) =>
+                                                void testModel(name)
                                             }
                                             onChange={(models) =>
                                                 props.onUpdate({ models })
@@ -539,6 +748,14 @@ export default function ChannelDrawer(props: {
                                     </Show>
                                 </div>
                             </div>
+                            <Show when={validation()}>
+                                <p
+                                    class="ch-drawer-err ch-model-hint"
+                                    role="status"
+                                >
+                                    {validation()}
+                                </p>
+                            </Show>
                             <Show when={props.error}>
                                 <p
                                     class="form-error ch-drawer-err"
@@ -552,11 +769,18 @@ export default function ChannelDrawer(props: {
                                     type="button"
                                     class="btn-primary"
                                     disabled={
-                                        props.busy || !d().base_url.trim()
+                                        props.busy ||
+                                        !!testingModel() ||
+                                        !!validation() ||
+                                        !d().base_url.trim()
                                     }
                                     onClick={() => props.onSave()}
                                 >
-                                    {props.busy ? t.settings.saving : ep().save}
+                                    {props.busy
+                                        ? t.settings.saving
+                                        : testingModel()
+                                          ? ep().testRunning
+                                          : ep().save}
                                 </button>
                                 <button
                                     type="button"

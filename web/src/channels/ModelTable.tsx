@@ -25,6 +25,8 @@ export default function ModelTable(props: {
     baseUrl: string;
     fetching: boolean;
     modelStatus(name: string): ProbeModelReport | null;
+    duplicateNames?: ReadonlySet<string>;
+    testHint?: string;
     testingModel?: string | null;
     onTestModel?(name: string): void;
     onChange(next: ChannelModel[]): void;
@@ -35,6 +37,10 @@ export default function ModelTable(props: {
     const [filter, setFilter] = createSignal("");
     const ep = () => t.settings.channels;
     const filterActive = () => filter().trim().length > 0;
+
+    const modelName = (i: number) => props.models[i].model.trim();
+    const invalidName = (i: number) =>
+        !modelName(i) || props.duplicateNames?.has(modelName(i));
 
     const setModel = (i: number, patch: Partial<ChannelModel>) =>
         props.onChange(
@@ -57,6 +63,7 @@ export default function ModelTable(props: {
 
     const addModel = () => {
         if (props.models.length >= MAX_MODELS) return;
+        setFilter("");
         props.onChange([...props.models, blankModel()]);
     };
 
@@ -121,7 +128,11 @@ export default function ModelTable(props: {
                 <button
                     type="button"
                     class="btn-ghost"
-                    disabled={!props.baseUrl.trim() || props.fetching}
+                    disabled={
+                        !props.baseUrl.trim() ||
+                        props.fetching ||
+                        props.models.length >= MAX_MODELS
+                    }
                     onClick={() => props.onFetch()}
                 >
                     {props.fetching ? ep().fetchLoading : ep().fetchModels}
@@ -148,6 +159,9 @@ export default function ModelTable(props: {
                     {fmt(ep().modelsCount, { n: props.models.length })}
                 </span>
             </div>
+            <Show when={props.testHint && props.models.length}>
+                <span class="muted">{props.testHint}</span>
+            </Show>
             <Show when={visSelSet().size > 0}>
                 <div class="ch-mbatch">
                     <span>{fmt(ep().selN, { n: visSelSet().size })}</span>
@@ -229,7 +243,9 @@ export default function ModelTable(props: {
                             fallback={
                                 <tr>
                                     <td colspan={9} class="muted">
-                                        {ep().modelsEmpty}
+                                        {filterActive()
+                                            ? ep().fetchNoMatch
+                                            : ep().modelsEmpty}
                                     </td>
                                 </tr>
                             }
@@ -260,10 +276,11 @@ export default function ModelTable(props: {
                                             />
                                         </td>
                                         <td class="ch-idx">{i + 1}</td>
-                                        <td>
+                                        <td data-label={ep().colName}>
                                             <input
                                                 class="ch-cell-in"
                                                 aria-label={ep().colName}
+                                                aria-invalid={invalidName(i)}
                                                 value={props.models[i].model}
                                                 onInput={(e) =>
                                                     setModel(i, {
@@ -273,7 +290,7 @@ export default function ModelTable(props: {
                                                 }
                                             />
                                         </td>
-                                        <td>
+                                        <td data-label={ep().colRedirect}>
                                             <input
                                                 class="ch-cell-in"
                                                 aria-label={ep().colRedirect}
@@ -291,7 +308,7 @@ export default function ModelTable(props: {
                                                 }
                                             />
                                         </td>
-                                        <td>
+                                        <td data-label={ep().colEffort}>
                                             <select
                                                 class="ch-cell-in"
                                                 aria-label={ep().colEffort}
@@ -318,7 +335,10 @@ export default function ModelTable(props: {
                                                 </For>
                                             </select>
                                         </td>
-                                        <td class="ch-conc">
+                                        <td
+                                            data-label={ep().colConc}
+                                            class="ch-conc"
+                                        >
                                             <input
                                                 type="number"
                                                 min={1}
@@ -340,7 +360,10 @@ export default function ModelTable(props: {
                                                 }
                                             />
                                         </td>
-                                        <td class="ch-on">
+                                        <td
+                                            data-label={ep().colEnabled}
+                                            class="ch-on"
+                                        >
                                             <input
                                                 type="checkbox"
                                                 aria-label={ep().colEnabled}
@@ -359,7 +382,7 @@ export default function ModelTable(props: {
                                         <td>
                                             <Show
                                                 when={props.modelStatus(
-                                                    props.models[i].model,
+                                                    modelName(i),
                                                 )}
                                             >
                                                 {(mr) => (
@@ -389,21 +412,19 @@ export default function ModelTable(props: {
                                                     title={ep().rowTest}
                                                     aria-label={ep().rowTest}
                                                     disabled={
-                                                        !props.models[
-                                                            i
-                                                        ].model.trim() ||
-                                                        !!props.testingModel
+                                                        invalidName(i) ||
+                                                        !!props.testingModel ||
+                                                        !!props.testHint ||
+                                                        !props.baseUrl.trim()
                                                     }
                                                     onClick={() =>
                                                         props.onTestModel?.(
-                                                            props.models[
-                                                                i
-                                                            ].model.trim(),
+                                                            modelName(i),
                                                         )
                                                     }
                                                 >
                                                     {props.testingModel ===
-                                                    props.models[i].model.trim()
+                                                    modelName(i)
                                                         ? "…"
                                                         : "▶"}
                                                 </button>

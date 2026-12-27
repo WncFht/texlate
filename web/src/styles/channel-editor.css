@@ -1,0 +1,126 @@
+.ch-first {
+    display: flex;
+    gap: 8px;
+    align-items: end;
+    flex-wrap: wrap;
+}
+
+.ch-first label {
+    flex: 1 1 15rem;
+    min-width: 0;
+}
+
+.ch-first .btn-ghost {
+    min-height: 38px;
+}
+
+.ch-drawer .ch-sec,
+.ch-drawer .ch-sec label > input {
+    min-width: 0;
+}
+
+.ch-sec label.ch-toggle {
+    flex-direction: row;
+    font-weight: 400;
+}
+
+.ch-drawer .ch-model-hint {
+    font-size: 13px;
+    color: var(--ochre-deep);
+    margin-bottom: 10px;
+}
+
+.ch-drawer .ch-cell-in[aria-invalid="true"] {
+    border-color: var(--cinnabar);
+}
+
+.ch-fetch-models .ch-pick-item code {
+    overflow-wrap: anywhere;
+}
+
+.ch-fetch-models .ch-pick-added {
+    flex: none;
+}
+
+@media (max-width: 840px) {
+    .ch-drawer .ch-mtable,
+    .ch-drawer .ch-mtable thead,
+    .ch-drawer .ch-mtable tbody {
+        display: block;
+    }
+
+    .ch-drawer .ch-mtable tr {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 4px;
+        border-bottom: 1px solid var(--line);
+    }
+
+    .ch-drawer .ch-mtable th,
+    .ch-drawer .ch-mtable td {
+        padding: 0;
+        border: none;
+        width: auto;
+        min-width: 0;
+    }
+
+    .ch-drawer .ch-mtable thead th:not(.ch-cb, :nth-child(3)) {
+        display: none;
+    }
+
+    .ch-drawer .ch-mtable thead th:nth-child(3) {
+        display: flex;
+        align-items: center;
+        grid-column: 2 / -1;
+    }
+
+    .ch-drawer .ch-th-search {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .ch-drawer .ch-mtable td[data-label] {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: min(32%, 8rem) minmax(0, 1fr);
+        align-items: center;
+        justify-items: start;
+        text-align: left;
+    }
+
+    .ch-mtable td[data-label]::before {
+        content: attr(data-label);
+        font-size: 12px;
+        color: var(--ink-2);
+    }
+
+    .ch-drawer .ch-cell-in {
+        min-width: 0;
+        border-color: var(--line-strong);
+        text-align: left;
+    }
+
+    .ch-mtable td:nth-child(8) {
+        grid-area: 1 / 3;
+    }
+
+    .ch-mtable .ch-badge {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .ch-mtable td.ch-rowops {
+        grid-area: 1 / 4;
+    }
+
+    .ch-drawer .ch-op {
+        width: 34px;
+        height: 36px;
+    }
+
+    .ch-mtable td[colspan] {
+        grid-column: 1 / -1;
+    }
+}

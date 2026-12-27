@@ -45,13 +45,13 @@ export default function FetchModelsModal(props: {
             busy={props.state?.kind === "loading"}
             ariaLabel={ep().fetchTitle}
         >
-            <div class="ch-box">
+            <div class="ch-box ch-fetch-models">
                 <h3 class="ch-box-title">{ep().fetchTitle}</h3>
                 <Show
                     when={list()}
                     fallback={
                         <>
-                            <p class="muted">
+                            <p class="muted" role="status">
                                 {props.state?.kind === "loading"
                                     ? ep().fetchLoading
                                     : errText()}
