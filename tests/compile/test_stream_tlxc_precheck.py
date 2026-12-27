@@ -17,6 +17,7 @@ from pypdf.generic import (
     RectangleObject,
 )
 
+from texlate.compile.align import pdf_ops as pdf_ops_mod
 from texlate.compile.align import stream as stream_mod
 
 if TYPE_CHECKING:
@@ -131,18 +132,24 @@ def test_unmarked_page_skips_extract_text_and_marked_page_extracts(
     pdf = _write_pdf(tmp_path / "mixed.pdf", writer)
 
     called_pages: list[str] = []
-    orig_extract = PageObject.extract_text
+    orig_walk = pdf_ops_mod._walk_page_stream  # noqa: SLF001
 
-    def spy_extract(self: PageObject, *args: object, **kwargs: object) -> str:
-        # Identify page index via PdfReader.pages if attached
-        if self.pdf is not None:
-            for i, pg in enumerate(self.pdf.pages):
-                if pg is self:
-                    called_pages.append(f"p{i + 1}")
-                    break
-        return orig_extract(self, *args, **kwargs)  # type: ignore[arg-type]
+    def spy_walk(
+        state: object,
+        page: object,
+        page_num: int,
+        *args: object,
+        **kwargs: object,
+    ) -> list[tuple[float, float, float, float]]:
+        called_pages.append(f"p{page_num}")
+        return orig_walk(state, page, page_num, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(PageObject, "extract_text", spy_extract)
+    def fail_extract(*_args: object, **_kwargs: object) -> str:
+        msg = "PageObject.extract_text should not be called by lightweight scanner"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(pdf_ops_mod, "_walk_page_stream", spy_walk)
+    monkeypatch.setattr(PageObject, "extract_text", fail_extract)
 
     # 1) Direct _marks_layer (pypdf raw-stream pre-check path)
     marks_direct = stream_mod._marks_layer(  # noqa: SLF001
@@ -218,17 +225,24 @@ def test_nested_form_xobject_tlxc_is_not_skipped(
         )
 
     called_pages: list[int] = []
-    orig_extract = PageObject.extract_text
+    orig_walk = pdf_ops_mod._walk_page_stream  # noqa: SLF001
 
-    def spy_extract(self: PageObject, *args: object, **kwargs: object) -> str:
-        if self.pdf is not None:
-            for i, pg in enumerate(self.pdf.pages):
-                if pg is self:
-                    called_pages.append(i + 1)
-                    break
-        return orig_extract(self, *args, **kwargs)  # type: ignore[arg-type]
+    def spy_walk(
+        state: object,
+        page: object,
+        page_num: int,
+        *args: object,
+        **kwargs: object,
+    ) -> list[tuple[float, float, float, float]]:
+        called_pages.append(page_num)
+        return orig_walk(state, page, page_num, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(PageObject, "extract_text", spy_extract)
+    def fail_extract(*_args: object, **_kwargs: object) -> str:
+        msg = "PageObject.extract_text should not be called by lightweight scanner"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(pdf_ops_mod, "_walk_page_stream", spy_walk)
+    monkeypatch.setattr(PageObject, "extract_text", fail_extract)
 
     marks_direct = stream_mod._marks_layer(  # noqa: SLF001
         pdf, [(612.0, 792.0)] * 2

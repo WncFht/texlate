@@ -25,8 +25,16 @@ from array import array
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from texlate.compile.align.pdf_ops import (
+    _ASC,
+    _BBOX_LEN,
+    _SEQ_MARK_BYTES,
+    _bdc_seq,
+    _fitz_page_has_tlxc,
+    _page_has_tlxc_marker,  # noqa: F401 -- 供测试直接经 stream 模块访问
+    scan_pdf_ops,
+)
 from texlate.core.nets import PH_RX
-from texlate.latex.reconstruct.mark import SEQ_MARK_BASE, SEQ_MARK_TAG
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -37,26 +45,16 @@ log = logging.getLogger(__name__)
 
 #: 行聚类 y 容差（pt，底向上坐标同线合并）
 _LINE_TOL = 2.5
-# 锚 fraction 取行顶而非基线：tm 的 y 是基线原点，floor 语义下点击行
-# 上半会漏回上一条 seq（实字形矩形仿真实证）——行顶=基线+ascender
-_ASC = 0.8
 #: CJK 全宽下界（_est_w 栏切宽度粗估）
 _CJK_MIN = 0x2E7F
 #: 双栏检测下限行数 / 中缝最小宽度（pt）
 _COL_MIN_LINES = 8
 _GUTTER_MIN_W = 10
 _GUTTER_MIN_SIDE = 4
-#: BDC 操作数个数（tag + properties）
-_BDC_ARGC = 2
-#: Form XObject 排除面积分位区间（跳过微小装饰图标与整页包裹容器）
-_FORM_MIN_AREA = 0.005
-_FORM_MAX_AREA = 0.85
-_MAT_LEN = 6
-_DEFAULT_MAT = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-#: TLXC BDC 标记名（PDF NameObject 字符串化形态）
-_SEQ_MARK_NAME = f"/{SEQ_MARK_TAG}"
-#: TLXC BDC 原始字节标记（页面 /Contents 与 Form XObject 流预检用）
-_SEQ_MARK_BYTES = _SEQ_MARK_NAME.encode("ascii")
+#: ASCII 与常用 CJK 统一表意文字区间（NFKD 恒等快路径）
+_ASCII_MAX = 128
+_CJK_IDEO_LO = 0x4E00
+_CJK_IDEO_HI = 0x9FFF
 #: MuPDF 1.28.2 非线程安全——串行化本模块全部 pymupdf 文档访问
 _MUPDF_LOCK = threading.Lock()
 #: 页眉/页脚/页码（chrome）过滤带与纯页码正则（顶带避开 A4 1 英寸页边距 72/842≈0.0855）
@@ -69,7 +67,6 @@ _FOLIO_CENTER_LO = 0.35
 _FOLIO_CENTER_HI = 0.65
 _FOLIO_OUTER_LO = 0.16
 _FOLIO_OUTER_HI = 0.84
-_BBOX_LEN = 4
 _FOLIO_RX = re.compile(r"^[\s\-–—·|()\[\]]*(\d{1,5})[\s\-–—·|()\[\]]*$")
 #: 编号图表/定理/章节前缀：重复判定键保留数字，避免误杀跨页 Table 1/2/3 等独立标题
 _CHROME_LABEL_PREFIX_RX = re.compile(
@@ -121,131 +118,6 @@ class CharStream:
     bounds: list[tuple[int, int, float, float, float]]
     marks: dict[int, list[dict[str, Any]]]
     geom: CharStreamGeom | None = None
-
-
-def _deref(obj: object) -> object:
-    """解引用 pypdf ``IndirectObject``（非间接对象原样返回）。"""
-    get_obj = getattr(obj, "get_object", None)
-    return get_obj() if callable(get_obj) else obj
-
-
-def _stream_bytes_has_tlxc(obj: object) -> bool:
-    """检查单个 pypdf stream 解压字节是否含 ``b"/TLXC"``（异常/非流保守返回 True）。"""
-    resolved = _deref(obj)
-    get_data = getattr(resolved, "get_data", None)
-    if resolved is None or not callable(get_data):
-        return True
-    data = get_data()
-    return not isinstance(data, (bytes, bytearray)) or _SEQ_MARK_BYTES in data
-
-
-def _pypdf_xobjs_have_tlxc(node: object, visited: set[int | tuple[int, int]]) -> bool:
-    """递归检查 ``/Resources/XObject`` 下所有 Form XObject 流（带环防护）。"""
-    resolved = _deref(node)
-    resources = _deref(resolved.get("/Resources")) if hasattr(resolved, "get") else None
-    xobjs = _deref(resources.get("/XObject")) if hasattr(resources, "get") else None
-    if not hasattr(xobjs, "values"):
-        return False
-    for entry in xobjs.values():
-        ref = getattr(entry, "indirect_reference", None)
-        xobj = _deref(entry)
-        key: int | tuple[int, int] = (
-            (ref.idnum, ref.generation) if ref is not None else id(xobj)
-        )
-        if key in visited:
-            continue
-        visited.add(key)
-        if xobj is None or not hasattr(xobj, "get"):
-            return True
-        if str(_deref(xobj.get("/Subtype"))) != "/Form":
-            continue
-        if _stream_bytes_has_tlxc(xobj) or _pypdf_xobjs_have_tlxc(xobj, visited):
-            return True
-    return False
-
-
-def _fitz_page_has_tlxc(doc: object, page: object, xobj_cache: dict[int, bool]) -> bool:
-    """通过已打开的 pymupdf 文档快速预检页面及引用 Form XObject 是否含 ``/TLXC``。
-
-    ``xobj_cache`` 跨页缓存已确认结果的 Form XObject xref，既防重复解压扫描又
-    天然免疫循环引用；遇坏 xref / 非 bytes 流 / 任意异常一律保守返回 ``True``，
-    绝不误跳过含标记页面。调用方须持有 ``_MUPDF_LOCK``。
-    """
-    fitz_doc = cast("Any", doc)
-    fitz_page = cast("Any", page)
-    try:
-        raw = fitz_page.read_contents()
-        if not isinstance(raw, (bytes, bytearray)):
-            return True
-        found = _SEQ_MARK_BYTES in raw
-        if not found:
-            for entry in fitz_page.get_xobjects():
-                xref = int(entry[0])
-                if xref <= 0:
-                    return True
-                cached = xobj_cache.get(xref)
-                if cached is None:
-                    xstream = fitz_doc.xref_stream(xref)
-                    if not isinstance(xstream, (bytes, bytearray)):
-                        return True
-                    cached = _SEQ_MARK_BYTES in xstream
-                    xobj_cache[xref] = cached
-                if cached:
-                    found = True
-                    break
-    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
-        return True
-    else:
-        return found
-
-
-def _page_has_tlxc_marker(
-    pypdf_page: object,
-    fitz_doc: object = None,
-    page_idx: int | None = None,
-    *,
-    _xobj_cache: dict[int, bool] | None = None,
-) -> bool:
-    """判断页面 ``/Contents`` 或其传递引用的 Form XObject 是否含 ``b"/TLXC"``。
-
-    优先复用已打开的 ``fitz_doc`` 做 C 级快检（调用方须在单线程/锁内使用）；
-    否则走 pypdf 原始流递归预检。任何不可读/异常结构均保守返回 ``True``。
-    """
-    if fitz_doc is not None and page_idx is not None:
-        return _fitz_page_has_tlxc(
-            fitz_doc,
-            cast("Any", fitz_doc)[page_idx],
-            _xobj_cache if _xobj_cache is not None else {},
-        )
-    page_dict = cast("Any", pypdf_page)
-    try:
-        raw_contents = _deref(page_dict.get("/Contents"))
-        if isinstance(raw_contents, list):
-            if any(_stream_bytes_has_tlxc(s) for s in raw_contents):
-                return True
-        elif raw_contents is not None and _stream_bytes_has_tlxc(raw_contents):
-            return True
-        return _pypdf_xobjs_have_tlxc(pypdf_page, set())
-    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
-        return True
-
-
-def _bdc_seq(args: list[object]) -> int:
-    """BDC 操作数 → seq（首参非 ``/TLXC`` 或无有效 MCID → ``-1``）。"""
-    if len(args) < _BDC_ARGC or str(args[0]) != _SEQ_MARK_NAME:
-        return -1
-    prop = args[1]
-    get_obj = getattr(prop, "get_object", None)
-    d = get_obj() if callable(get_obj) else prop
-    get_fn = getattr(d, "get", None)
-    mcid = get_fn("/MCID") if callable(get_fn) else None
-    if not isinstance(mcid, (int, str, float)):
-        return -1
-    try:
-        seq = int(mcid) - SEQ_MARK_BASE
-    except (TypeError, ValueError):
-        return -1
-    return seq if seq >= 0 else -1
 
 
 #: 与前端 ``copylatex.ts texStrip`` 同形——LaTeX 源 → 渲染态近似
@@ -312,7 +184,7 @@ def _cluster_lines(
     return lines
 
 
-def _reading_order(  # noqa: C901, PLR0912 -- 中缝扫描/左右归类/跨栏行重排为同一排版启发式阶梯，拆散反失上下文
+def _reading_order(  # noqa: C901, PLR0912, PLR0915 -- 中缝扫描/左右归类/跨栏行重排为同一排版启发式阶梯，拆散反失上下文
     lines: list[Any], width: float
 ) -> tuple[list[Any], tuple[float, float] | None]:
     """双栏检测 → (重排行，中缝带 (gl,gr) | None)。
@@ -330,43 +202,65 @@ def _reading_order(  # noqa: C901, PLR0912 -- 中缝扫描/左右归类/跨栏�
     lo, hi = width * 0.28, width * 0.72
     thr = max(2, int(len(lines) * 0.10))
 
-    def cross(x: float) -> int:
-        # 逐 part 投票：merged-row（同基线左右栏聚行）左/右 part 各投
-        # 自栏幅面——真缝在它们之间零票当选；仅整带横跨的单 part
-        # （真通栏标题 run）弃票（对所有 x 等权会顶过阈误杀真缝）。
-        # 旧路按行 bbox 弃票把 merged-row 全部弃权 → 缝区零票、
-        # best_x 钉在带缘 → MIN_SIDE 假阴性 → 整页栏文交错。
-        return sum(
-            1
-            for ln in lines
-            if any(
-                px <= x <= px + pw and not (px < lo and px + pw > hi)
-                for px, _t, pw, *_ in ln[1]
-            )
-        )
-
-    best_x, best_c = -1.0, 1 << 30
+    # 预计算 3pt 步进桶上的逐 part 穿线计数（每行每桶最多计 1 票，与原 cross(x) 严格等价）
+    xs: list[float] = []
     x = lo
     while x < hi:
-        c = cross(x)
-        if c < best_c:
-            best_x, best_c = x, c
+        xs.append(x)
         x += 3.0
-    if best_x < 0 or best_c > thr:
+    if not xs:
         return lines, None
-    gl = gr = best_x
-    while gl - 3 > lo and cross(gl - 3) <= thr:
-        gl -= 3.0
-    while gr + 3 < hi and cross(gr + 3) <= thr:
-        gr += 3.0
+    n_bins = len(xs)
+    counts = [0] * n_bins
+    inv_step = 1.0 / 3.0
+    for ln in lines:
+        last_b = -1
+        for px, _t, pw, *_ in ln[1]:
+            pe = px + pw
+            if px < lo and pe > hi:
+                continue
+            if pe < lo or px >= hi:
+                continue
+            b0 = max(int((px - lo) * inv_step), 0)
+            while b0 < n_bins and xs[b0] < px:
+                b0 += 1
+            if b0 <= last_b:
+                b0 = last_b + 1
+            if b0 >= n_bins:
+                continue
+            b1 = int((pe - lo) * inv_step)
+            if b1 >= n_bins:
+                b1 = n_bins - 1
+            while b1 + 1 < n_bins and xs[b1 + 1] <= pe:
+                b1 += 1
+            while b1 >= b0 and xs[b1] > pe:
+                b1 -= 1
+            for b in range(b0, b1 + 1):
+                counts[b] += 1
+            last_b = max(last_b, b1)
+
+    best_i = 0
+    best_c = counts[0]
+    for i in range(1, n_bins):
+        if counts[i] < best_c:
+            best_i, best_c = i, counts[i]
+    if best_c > thr:
+        return lines, None
+    li = ri = best_i
+    while li > 0 and counts[li - 1] <= thr:
+        li -= 1
+    while ri + 1 < n_bins and counts[ri + 1] <= thr:
+        ri += 1
+    gl = xs[li]
+    gr = xs[ri]
     # 采样量化修正：探针撞 >thr 停步时缝缘真值落在相邻两样本之间，
     # 各侧外扩半步取中点估计——3pt 采样把 ~12pt 物理缝量成 9pt 会
     # 假阴性丢整页栏序（t_f748 en p13：带内 0 穿线两侧 45+ 实证）；
     # 探针撞 lo/hi 扫描界的方向不外扩（真界未知，保守不加）。
     gw = gr - gl
-    if gl - 3 > lo:
+    if li > 0:
         gw += 1.5
-    if gr + 3 < hi:
+    if ri + 1 < n_bins:
         gw += 1.5
     if gw < _GUTTER_MIN_W:
         return lines, None
@@ -441,9 +335,9 @@ def _reading_order(  # noqa: C901, PLR0912 -- 中缝扫描/左右归类/跨栏�
 def _char_stream(path: Path, *, collect_marks: bool = False) -> CharStream:
     """PDF → :class:`CharStream`（归一流、行界、标记、可选 ``rawdict`` 字形几何）。
 
-    双遍架构（pymupdf 可用时）——文本与字形几何同一次 ``get_text("rawdict")``
-    遍历完成，标记面走 pypdf ``visitor_operand_before`` 读 TLXC BDC/EMC 栈；
-    pymupdf 缺席或失败时无缝回落 ``_char_stream_pypdf``（``geom=None``）。
+    双遍架构（pymupdf 可用时）——文本与字形几何走关闭 ``TEXT_PRESERVE_IMAGES`` 的
+    ``get_text("rawdict")``，Form XObject 排除盒与 ``/TLXC`` 标记面由 ``pdf_ops.scan_pdf_ops``
+    单次打开 ``PdfReader``、单遍扫描产出；pymupdf 缺席或失败时回落 ``_char_stream_pypdf``。
     """
     try:
         import pymupdf  # noqa: F401, PLC0415 -- AGPL 可选件探测
@@ -451,7 +345,7 @@ def _char_stream(path: Path, *, collect_marks: bool = False) -> CharStream:
         pass
     else:
         try:
-            stream, bounds, dims, marked_pages, geom = _text_layer_impl(
+            stream, bounds, dims, marks, geom = _text_layer_impl(
                 path, scan_tlxc=collect_marks
             )
         except Exception as exc:  # noqa: BLE001 -- pymupdf 坏档不拖全链
@@ -461,14 +355,6 @@ def _char_stream(path: Path, *, collect_marks: bool = False) -> CharStream:
                 exc,
             )
         else:
-            if collect_marks and marked_pages is not None and not marked_pages:
-                # 整篇 PDF 均无 /TLXC 标记：直接免开 pypdf.PdfReader
-                return CharStream(stream, bounds, {}, geom)
-            marks = (
-                _marks_layer(path, dims, marked_pages=marked_pages)
-                if collect_marks
-                else {}
-            )
             if marks:
                 _mark_text_geom(marks, stream, bounds, dims)
             return CharStream(stream, bounds, marks, geom)
@@ -665,197 +551,29 @@ def _filter_chrome_lines(
     return kept
 
 
-def _mul_mat(
-    m1: tuple[float, float, float, float, float, float],
-    m2: tuple[float, float, float, float, float, float],
-) -> tuple[float, float, float, float, float, float]:
-    """PDF 行向量仿射矩阵乘法 ``[x, y, 1] * m1 * m2``。"""
-    a1, b1, c1, d1, e1, f1 = m1
-    a2, b2, c2, d2, e2, f2 = m2
-    return (
-        a1 * a2 + b1 * c2,
-        a1 * b2 + b1 * d2,
-        c1 * a2 + d1 * c2,
-        c1 * b2 + d1 * d2,
-        e1 * a2 + f1 * c2 + e2,
-        e1 * b2 + f1 * d2 + f2,
-    )
-
-
-def _to_mat(raw: object) -> tuple[float, float, float, float, float, float]:
-    """将 PDF ``/Matrix`` 或 ``cm`` 操作数安全转换为 6 元浮点元组。"""
-    if isinstance(raw, (list, tuple)) and len(raw) >= _MAT_LEN:
-        try:
-            return (
-                float(raw[0]),
-                float(raw[1]),
-                float(raw[2]),
-                float(raw[3]),
-                float(raw[4]),
-                float(raw[5]),
-            )
-        except (TypeError, ValueError):
-            return _DEFAULT_MAT
-    return _DEFAULT_MAT
-
-
-def _transform_form_bbox(
-    bbox: object,
-    mat: tuple[float, float, float, float, float, float],
-    ctm: tuple[float, float, float, float, float, float],
-    crop: tuple[float, float, float, float],
-) -> tuple[float, float, float, float] | None:
-    """将 Form XObject 的 ``/BBox`` 经 ``/Matrix @ CTM`` 投影为顶向下 ``[0..1]`` 页坐标。"""
-    if not isinstance(bbox, (list, tuple)) or len(bbox) < _BBOX_LEN:
-        return None
-    try:
-        bx0, by0, bx1, by1 = (
-            float(bbox[0]),
-            float(bbox[1]),
-            float(bbox[2]),
-            float(bbox[3]),
-        )
-    except (TypeError, ValueError):
-        return None
-    m = _mul_mat(mat, ctm)
-    a, b, c, d, e, f = m
-    xs = [a * x + c * y + e for x in (bx0, bx1) for y in (by0, by1)]
-    ys = [b * x + d * y + f for x in (bx0, bx1) for y in (by0, by1)]
-    cx0, cy0, cx1, cy1 = crop
-    cw = max(1.0, cx1 - cx0)
-    ch = max(1.0, cy1 - cy0)
-    nx0 = max(0.0, min(1.0, (min(xs) - cx0) / cw))
-    nx1 = max(0.0, min(1.0, (max(xs) - cx0) / cw))
-    ny0 = max(0.0, min(1.0, 1.0 - (max(ys) - cy0) / ch))
-    ny1 = max(0.0, min(1.0, 1.0 - (min(ys) - cy0) / ch))
-    if nx1 <= nx0 or ny1 <= ny0:
-        return None
-    return (nx0, ny0, nx1, ny1)
-
-
-def _xobj_contains_tlxc(xobj: object) -> bool:
-    """保守判断 Form XObject 及其子 XObject 是否包含 ``/TLXC`` 标记。"""
-    try:
-        return _stream_bytes_has_tlxc(xobj) or _pypdf_xobjs_have_tlxc(xobj, set())
-    except Exception:  # noqa: BLE001 -- 结构异常保守视为含标记，绝不误排除正文
-        return True
-
-
-def _scan_page_form_excl(  # noqa: C901, PLR0912 -- 单页内容流状态机与安全过滤内聚
-    page: Any,  # noqa: ANN401 -- pypdf PageObject 懒载避免模块顶层依赖
-    reader: Any,  # noqa: ANN401
-) -> list[tuple[float, float, float, float]]:
-    """解析单页内容流，返回非 ``/TLXC`` 语境下调用的绘图 Form XObject 归一包围盒。"""
-    from pypdf.generic import ContentStream  # noqa: PLC0415
-
-    if int(page.get("/Rotate", 0) or 0) % 360 != 0:
-        return []
-    resources = _deref(page.get("/Resources"))
-    xobjs = _deref(resources.get("/XObject")) if hasattr(resources, "get") else None
-    if not hasattr(xobjs, "get"):
-        return []
-    contents = page.get_contents()
-    if contents is None:
-        return []
-    box = page.cropbox if page.cropbox is not None else page.mediabox
-    crop = (float(box.left), float(box.bottom), float(box.right), float(box.top))
-    ctm = _DEFAULT_MAT
-    ctm_stack: list[tuple[float, float, float, float, float, float]] = []
-    tlxc_stack: list[bool] = []
-    tlxc_cache: dict[str, bool] = {}
-    excl: list[tuple[float, float, float, float]] = []
-    for operands, op in ContentStream(contents, reader).operations:
-        if op == b"q":
-            ctm_stack.append(ctm)
-        elif op == b"Q":
-            ctm = ctm_stack.pop() if ctm_stack else _DEFAULT_MAT
-        elif op == b"cm" and len(operands) >= _MAT_LEN:
-            ctm = _mul_mat(_to_mat(operands), ctm)
-        elif op == b"BDC":
-            tlxc_stack.append(_bdc_seq(list(operands)) >= 0)
-        elif op == b"BMC":
-            tlxc_stack.append(False)
-        elif op == b"EMC":
-            if tlxc_stack:
-                tlxc_stack.pop()
-        elif op == b"Do" and operands and not any(tlxc_stack):
-            nm = str(operands[0])
-            xobj = _deref(xobjs.get(nm))
-            if (
-                xobj is None
-                or not hasattr(xobj, "get")
-                or str(_deref(xobj.get("/Subtype"))) != "/Form"
-            ):
-                continue
-            has_tlxc = tlxc_cache.get(nm)
-            if has_tlxc is None:
-                has_tlxc = _xobj_contains_tlxc(xobj)
-                tlxc_cache[nm] = has_tlxc
-            if has_tlxc:
-                continue
-            norm_bb = _transform_form_bbox(
-                _deref(xobj.get("/BBox")),
-                _to_mat(_deref(xobj.get("/Matrix"))),
-                ctm,
-                crop,
-            )
-            if norm_bb is None:
-                continue
-            area = (norm_bb[2] - norm_bb[0]) * (norm_bb[3] - norm_bb[1])
-            if _FORM_MIN_AREA <= area < _FORM_MAX_AREA:
-                excl.append(norm_bb)
-    return excl
-
-
-def _collect_form_excl_bboxes(
-    path: Path,
-    candidate_pages: set[int],
-) -> dict[int, list[tuple[float, float, float, float]]]:
-    """收集非 ``/TLXC`` 语境下调用的绘图/图表 Form XObject 页空间包围盒。
-
-    仅扫描 ``candidate_pages``（已由 pymupdf 预检含顶层无 ``/TLXC`` Form XObject），
-    跳过整页包裹容器（面积 ``>= 0.85``）、微小图标（``< 0.005``）、含 ``/TLXC`` 的
-    Form XObject 以及旋转页。异常时保守返回空结果，绝不误删正文。
-    """
-    if not candidate_pages:
-        return {}
-    from pypdf import PdfReader  # noqa: PLC0415 -- 与 _marks_layer 同例懒载
-
-    out: dict[int, list[tuple[float, float, float, float]]] = {}
-    try:
-        reader = PdfReader(str(path))
-        for pi in sorted(candidate_pages):
-            if pi < len(reader.pages):
-                excl = _scan_page_form_excl(reader.pages[pi], reader)
-                if excl:
-                    out[pi] = excl
-    except Exception as exc:  # noqa: BLE001 -- 异常保守放弃排除，绝不漏正文
-        log.debug("seqpos: %s form xobject bbox scan failed: %s", path.name, exc)
-        return {}
-    return out
-
-
 def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取与 chrome/Form 过滤同流
     path: Path, *, scan_tlxc: bool = False
 ) -> tuple[
     str,
     list[tuple[int, int, float, float, float]],
     list[tuple[float, float]],
-    set[int] | None,
+    dict[int, list[dict[str, Any]]],
     CharStreamGeom,
 ]:
-    """Pymupdf ``rawdict`` 单遍抽取 → (流, 行界, 各页 (w,h), TLXC 页集|None, 几何索引)。
+    """Pymupdf ``rawdict`` + 单遍 ``pdf_ops.scan_pdf_ops`` → (流, 行界, 页尺寸, 标记, 几何)。
 
-    ``scan_tlxc=True`` 时顺带在同一次已打开的 ``fitz.Document`` 上做页级 +
-    Form XObject ``b"/TLXC"`` 预检，全程持 ``_MUPDF_LOCK`` 串行执行；
-    同时在 ``rawdict`` 聚类前剔除落入非 ``/TLXC`` Form XObject 绘图区的 span。
+    关闭 ``TEXT_PRESERVE_IMAGES`` 避免 ``rawdict`` 对内嵌栅格图像做无谓解码（对图文混排
+    PDF 可提速 7–18x 且字符输出完全一致）；``scan_pdf_ops`` 在 ``_MUPDF_LOCK`` 外
+    单次打开 ``PdfReader`` 同时提取 Form XObject 排除盒与 ``/TLXC`` 标记几何。
     """
     import pymupdf  # noqa: PLC0415 -- 与 pypdf 同例懒载
 
+    rawdict_flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
     dims: list[tuple[float, float]] = []
     marked_pages: set[int] | None = set() if scan_tlxc else None
     xobj_cache: dict[int, bool] = {}
     xobj_pages: set[int] = set()
+    xobj_tlxc_pages: set[int] = set()
     raw_lines: list[
         tuple[int, float, float, float, float, str, str, list[RawChar]]
     ] = []
@@ -871,10 +589,9 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
                 marked_pages.add(pi)
             try:
                 for entry in page.get_xobjects():
-                    if int(entry[2]) != 0:
-                        continue
                     xref = int(entry[0])
                     if xref <= 0:
+                        xobj_tlxc_pages.add(pi)
                         continue
                     cached = xobj_cache.get(xref)
                     if cached is None:
@@ -884,24 +601,35 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
                             xobj_cache[xref] = cached
                         else:
                             cached = True
-                    if not cached:
+                    if cached:
+                        xobj_tlxc_pages.add(pi)
+                    elif int(entry[2]) == 0:
                         xobj_pages.add(pi)
-                        break
-            except Exception as exc:  # noqa: BLE001 -- 单页异常跳过 Form 排除，保守保正文
+            except Exception as exc:  # noqa: BLE001 -- 单页异常保守标记含 /TLXC 且跳过排除
+                xobj_tlxc_pages.add(pi)
                 log.debug(
                     "seqpos: %s p%d xobject scan failed: %s", path.name, pi + 1, exc
                 )
             try:
-                page_raws.append(page.get_text("rawdict"))
+                page_raws.append(page.get_text("rawdict", flags=rawdict_flags))
             except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
                 log.debug(
                     "seqpos: %s p%d pymupdf rawdict failed: %s", path.name, pi + 1, exc
                 )
                 page_raws.append(None)
 
-    # 在 _MUPDF_LOCK 外解析 pypdf ContentStream，避免阻塞并发 PyMuPDF 调用
-    excl_by_page = _collect_form_excl_bboxes(path, xobj_pages)
+    # 在 _MUPDF_LOCK 外单遍扫描 Form XObject 排除盒 + /TLXC 标记（无需求时免开 PdfReader）
+    excl_by_page, marks = scan_pdf_ops(
+        path,
+        dims,
+        xobj_pages=xobj_pages,
+        marked_pages=marked_pages,
+        collect_marks=scan_tlxc,
+        fitz_xobj_tlxc=xobj_cache,
+        xobj_tlxc_pages=xobj_tlxc_pages,
+    )
 
+    raw_char_cls = RawChar
     for pi, dd in enumerate(page_raws):
         if dd is None:
             continue
@@ -916,7 +644,7 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
             for ln in blk["lines"]:
                 for sp in ln["spans"]:
                     bb = sp.get("bbox")
-                    has_sp_bb = isinstance(bb, (list, tuple)) and len(bb) >= _BBOX_LEN
+                    has_sp_bb = bb is not None and len(bb) >= _BBOX_LEN
                     if has_sp_bb and excl_bboxes:
                         cx = (float(bb[0]) + float(bb[2])) * 0.5 * inv_w
                         cy = (float(bb[1]) + float(bb[3])) * 0.5 * inv_h
@@ -929,27 +657,30 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
                     if sp_raw:
                         t_parts: list[str] = []
                         sp_chars: list[RawChar] = []
+                        fallback_cb = bb if has_sp_bb else None
                         for ch in sp_raw:
-                            if not isinstance(ch, dict):
-                                continue
                             c_val = ch.get("c")
-                            if not isinstance(c_val, str) or not c_val:
+                            if not c_val:
                                 continue
                             t_parts.append(c_val)
                             if c_val.isspace():
                                 continue
                             cb = ch.get("bbox")
-                            if not isinstance(cb, (list, tuple)) or len(cb) < _BBOX_LEN:
-                                cb = bb if has_sp_bb else None
-                            if cb is None:
-                                continue
+                            if cb is None or len(cb) < _BBOX_LEN:
+                                cb = fallback_cb
+                                if cb is None:
+                                    continue
+                            x0f = cb[0] * inv_w
+                            y0f = cb[1] * inv_h
+                            x1f = cb[2] * inv_w
+                            y1f = cb[3] * inv_h
                             sp_chars.append(
-                                RawChar(
+                                raw_char_cls(
                                     c=c_val,
-                                    x0=max(0.0, min(1.0, float(cb[0]) * inv_w)),
-                                    y0=max(0.0, min(1.0, float(cb[1]) * inv_h)),
-                                    x1=max(0.0, min(1.0, float(cb[2]) * inv_w)),
-                                    y1=max(0.0, min(1.0, float(cb[3]) * inv_h)),
+                                    x0=0.0 if x0f < 0.0 else min(x0f, 1.0),
+                                    y0=0.0 if y0f < 0.0 else min(y0f, 1.0),
+                                    x1=0.0 if x1f < 0.0 else min(x1f, 1.0),
+                                    y1=0.0 if y1f < 0.0 else min(y1f, 1.0),
                                 )
                             )
                         t = "".join(t_parts)
@@ -966,7 +697,7 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
                             sx1 = max(0.0, min(1.0, float(bb[2]) * inv_w))
                             sy1 = max(0.0, min(1.0, float(bb[3]) * inv_h))
                             sp_chars = [
-                                RawChar(c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1)
+                                raw_char_cls(c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1)
                                 for c_val in t
                                 if not c_val.isspace()
                             ]
@@ -1002,7 +733,7 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
                 continue
             line_chars: list[RawChar] = []
             for p in ln[1]:
-                if len(p) >= 4 and p[3]:  # noqa: PLR2004
+                if p[3]:
                     line_chars.extend(p[3])
             fr = round(1 - (ln[0] + _ASC * ln[4]) / height, 5)
             x0 = round(ln[2] / width, 5)
@@ -1016,6 +747,8 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
     norm_line: array[int] = array("I")
     norm_idx: array[int] = array("I")
     char_off = 0
+    normalize = unicodedata.normalize
+    combining = unicodedata.combining
     for pg, fr, x0, x1, _sz, _raw, norm, line_chars in kept_lines:
         if line_chars:
             line_id = len(geom_lines)
@@ -1023,9 +756,23 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
             geom_lines.append(LineGeom(pg, py0, py1, line_chars))
             emitted: list[str] = []
             for raw_idx, rc in enumerate(line_chars):
-                folded = unicodedata.normalize("NFKD", rc.c)
-                for fc in folded:
-                    if unicodedata.combining(fc):
+                ch_s = rc.c
+                if len(ch_s) == 1:
+                    cp = ord(ch_s)
+                    if cp < _ASCII_MAX:
+                        lc = ch_s.lower()
+                        if lc.isalnum():
+                            emitted.append(lc)
+                            norm_line.append(line_id)
+                            norm_idx.append(raw_idx)
+                        continue
+                    if _CJK_IDEO_LO <= cp <= _CJK_IDEO_HI:
+                        emitted.append(ch_s)
+                        norm_line.append(line_id)
+                        norm_idx.append(raw_idx)
+                        continue
+                for fc in normalize("NFKD", ch_s):
+                    if combining(fc):
                         continue
                     lc = fc.lower()
                     if lc.isalnum():
@@ -1049,127 +796,25 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
         "".join(chars_out),
         bounds,
         dims,
-        marked_pages,
+        marks,
         CharStreamGeom(geom_lines, norm_line, norm_idx),
     )
 
 
-def _new_mark_occ(page_num: int) -> dict[str, Any]:
-    """创建单页 ``/TLXC`` 标记 occurrence 记录。"""
-    return {"page": page_num, "fraction": None, "x": None, "runs": [], "chars": 0}
-
-
-def _marks_layer(  # noqa: C901, PLR0915 -- 双 visitor 闭包 + 跨页栈续接是标记语义本体
+def _marks_layer(
     path: Path,
     dims: list[tuple[float, float]],
     *,
     marked_pages: set[int] | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
-    """Pypdf ``visitor_operand_before`` 只读 BDC/EMC 栈 → seq→occurrence。
-
-    先按 ``marked_pages``（来自 pymupdf 快检）或 ``_page_has_tlxc_marker``
-    跳过不含 ``b"/TLXC"`` 的页面（含传递引用 Form XObject），避免在纯正文/
-    参考文献/图表/未插桩页上触发昂贵的纯 Python ``extract_text``。
-
-    occurrence: ``{page, fraction, x, chars, runs[(y,x,sz,w)]}``——
-    runs 是标内 text run 几何（文本面由 ``_mark_text_geom`` 回填）。
-    """
-    from pypdf import PdfReader  # noqa: PLC0415 -- 与 align.py 同例懒载
-
-    reader = PdfReader(str(path))
-    marks: dict[int, list[dict[str, Any]]] = {}
-    # 跨页保持打开的 /TLXC 栈：LaTeX 跨页换页/脚注嵌套时，续页行直接续接原 seq
-    seq_stack: list[int | None] = []
-    for pi, page in enumerate(reader.pages):
-        has_open_tlxc = any(s is not None for s in seq_stack)
-        if not has_open_tlxc:
-            if marked_pages is not None:
-                if pi not in marked_pages:
-                    continue
-            elif not _page_has_tlxc_marker(page):
-                continue
-        width, height = (
-            dims[pi]
-            if pi < len(dims)
-            else (
-                float(page.mediabox.width),
-                float(page.mediabox.height),
-            )
-        )
-        # 每页按当前开放 seq_stack 惰性创建本页 occ，避免纯浮动页产生空记录
-        occ_stack: list[dict[str, Any] | None] = [None] * len(seq_stack)
-
-        def vt(
-            text: str,
-            cm: list[float],
-            tm: list[float],
-            font: object,  # noqa: ARG001 -- 签名由 pypdf 定死
-            size: float,
-            _seq_st: list[int | None] = seq_stack,
-            _occ_st: list[dict[str, Any] | None] = occ_stack,
-            _marks: dict[int, list[dict[str, Any]]] = marks,
-            _pi: int = pi,
-            _h: float = height,
-            _w: float = width,
-        ) -> None:
-            if not text.strip():
-                return
-            idx = next(
-                (i for i in range(len(_seq_st) - 1, -1, -1) if _seq_st[i] is not None),
-                -1,
-            )
-            if idx < 0:
-                return
-            occ = _occ_st[idx]
-            if occ is None:
-                seq = _seq_st[idx]
-                if seq is None:
-                    return
-                occ = _new_mark_occ(_pi + 1)
-                _marks.setdefault(seq, []).append(occ)
-                _occ_st[idx] = occ
-            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
-            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
-            t = text.strip()
-            sz = float(size or 10.0)
-            occ["runs"].append((y, x, sz, _est_w(t, sz)))
-            occ["chars"] += len(t)
-            if occ["fraction"] is None:
-                occ["fraction"] = round(1 - (y + _ASC * sz) / _h, 5)
-                occ["x"] = round(x / _w, 5)
-
-        def vob(
-            op: bytes,
-            args: list[object],
-            cm: list[float],  # noqa: ARG001 -- 签名由 pypdf 定死
-            tm: list[float],  # noqa: ARG001 -- 同上；锚位改由 vt 首 run 记
-            _pi: int = pi,
-            _seq_st: list[int | None] = seq_stack,
-            _occ_st: list[dict[str, Any] | None] = occ_stack,
-            _marks: dict[int, list[dict[str, Any]]] = marks,
-        ) -> None:
-            if op == b"EMC":
-                if _seq_st:
-                    _seq_st.pop()
-                    _occ_st.pop()
-                return
-            if op != b"BDC":
-                return
-            seq = _bdc_seq(args)
-            if seq < 0:
-                _seq_st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
-                _occ_st.append(None)
-                return
-            occ = _new_mark_occ(_pi + 1)
-            _marks.setdefault(seq, []).append(occ)
-            _seq_st.append(seq)
-            _occ_st.append(occ)
-
-        try:
-            page.extract_text(visitor_text=vt, visitor_operand_before=vob)
-        except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
-            log.debug("seqpos: %s p%d extract_text failed: %s", path.name, pi + 1, exc)
-            continue
+    """轻量内容流 ``/TLXC`` 标记面抽取入口（委派 ``pdf_ops.scan_pdf_ops``）。"""
+    _excl, marks = scan_pdf_ops(
+        path,
+        dims,
+        xobj_pages=set(),
+        marked_pages=marked_pages,
+        collect_marks=True,
+    )
     return marks
 
 
