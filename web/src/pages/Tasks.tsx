@@ -1,6 +1,7 @@
 // 论文库使用全站任务索引，切换页面时复用已加载的任务。
 import { onMount, Show } from "solid-js";
 import { taskStore } from "../stores/tasks";
+import { groupPapers } from "../library";
 import TaskList from "../components/TaskList";
 import { labelColon, t } from "../i18n";
 
@@ -18,7 +19,7 @@ export default function Tasks() {
                     }
                 >
                     <span class="task-count">
-                        {taskStore.state.tasks.length}
+                        {groupPapers(taskStore.state.tasks).size}
                     </span>
                 </Show>
             </h1>

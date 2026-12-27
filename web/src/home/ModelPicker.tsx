@@ -8,7 +8,13 @@ import type { HomeOptions } from "./options";
 
 const wire = (m: ChannelModel) => m.redirect_model || m.model;
 const describe = (name: string, model: string, entry?: ChannelModel) =>
-    [model, entry?.reasoning_effort, name].filter(Boolean).join(" · ");
+    [
+        model,
+        entry?.reasoning_effort === "none" ? "" : entry?.reasoning_effort,
+        name,
+    ]
+        .filter(Boolean)
+        .join(" · ");
 
 export default function ModelPicker(props: {
     opts: HomeOptions;

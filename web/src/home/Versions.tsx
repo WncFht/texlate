@@ -2,7 +2,7 @@ import { For } from "solid-js";
 import type { TaskSnapshot } from "../api/client";
 import Link from "../components/Link";
 import { t } from "../i18n";
-import { paperLabel } from "../library";
+import { editionInfo, paperLabel } from "../library";
 
 export default function Versions(props: {
     tasks: TaskSnapshot[];
@@ -24,19 +24,7 @@ export default function Versions(props: {
                                 <strong>
                                     {task.model || t.home.modelUnknown}
                                 </strong>
-                                <small>
-                                    {[
-                                        task.target_lang,
-                                        task.arxiv_id,
-                                        new Date(
-                                            task.created_at < 1e12
-                                                ? task.created_at * 1000
-                                                : task.created_at,
-                                        ).toLocaleString(),
-                                    ]
-                                        .filter(Boolean)
-                                        .join(" · ")}
-                                </small>
+                                <small>{editionInfo(task)}</small>
                             </span>
                             <span>
                                 {task.status === "partial"

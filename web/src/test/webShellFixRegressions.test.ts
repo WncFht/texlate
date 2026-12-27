@@ -167,7 +167,12 @@ describe("P1: parseHash 与 hjfy.top 前缀", () => {
         expect(parseHash("#/tasks-extra")).toEqual({ page: "home" });
         expect(parseHash("#/discoveries")).toEqual({ page: "home" });
         expect(parseHash("#/settings-foo")).toEqual({ page: "home" });
-        expect(parseHash("#/tasks?q=1")).toEqual({ page: "tasks" });
+        expect(parseHash("#/tasks?q=1")).toEqual({ page: "tasks", query: "1" });
+        const library = {
+            page: "tasks",
+            query: "benchmark 翻译 & test",
+        } as const;
+        expect(parseHash(router.hrefOf(library))).toEqual(library);
         expect(parseHash("#/discover/hot")).toEqual({ page: "discover" });
         expect(parseHash("#/settings/channels")).toEqual({ page: "settings" });
         expect(parseHash("#/reader/t_1?seq=4&from=tasks")).toEqual({

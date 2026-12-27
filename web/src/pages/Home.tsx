@@ -13,8 +13,7 @@ import {
     Show,
 } from "solid-js";
 import type { TranslateResponse } from "../api/client";
-import { canonArxivKey } from "../arxivId";
-import { canRead } from "../library";
+import { editionsOf } from "../library";
 import ModelPicker from "../home/ModelPicker";
 import Versions from "../home/Versions";
 import Icon from "../components/Icon";
@@ -62,17 +61,9 @@ export default function Home(props: {
 
     const opts = createHomeOptions();
     const parsedId = createMemo(() => parseArxivId(arxivId()));
-    const versions = createMemo(() => {
-        const key = canonArxivKey(parsedId());
-        return key
-            ? taskStore.state.tasks
-                  .filter(
-                      (task) =>
-                          canonArxivKey(task.arxiv_id) === key && canRead(task),
-                  )
-                  .sort((a, b) => b.created_at - a.created_at)
-            : [];
-    });
+    const versions = createMemo(() =>
+        editionsOf(taskStore.state.tasks, parsedId()),
+    );
     // 另译只对明确勾选的论文有效，切换论文或深链后恢复默认。
     let freshId: string | null = null;
     createEffect(() => {

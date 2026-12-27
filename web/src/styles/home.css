@@ -141,7 +141,7 @@
 }
 
 .version-list {
-    max-height: 190px;
+    max-height: 16rem;
     overflow: auto;
     border-block: 1px solid var(--line);
 }

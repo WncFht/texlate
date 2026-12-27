@@ -6,7 +6,7 @@ import { batch, createSignal } from "solid-js";
 
 export type Route =
     | { page: "home"; arxivId?: string }
-    | { page: "tasks" }
+    | { page: "tasks"; query?: string }
     | { page: "discover" }
     | { page: "reader"; taskId: string; seq?: number; from?: string }
     | { page: "settings" };
@@ -51,7 +51,10 @@ export function parseHash(hash: string): Route {
             return { page: "home", arxivId: a[1] };
         }
     }
-    if (/^#\/tasks(?:[/?#]|$)/.test(hash)) return { page: "tasks" };
+    if (/^#\/tasks(?:[/?#]|$)/.test(hash)) {
+        const query = new URLSearchParams(hash.split("?", 2)[1]).get("q");
+        return query ? { page: "tasks", query } : { page: "tasks" };
+    }
     if (/^#\/discover(?:[/?#]|$)/.test(hash)) return { page: "discover" };
     if (/^#\/settings(?:[/?#]|$)/.test(hash)) return { page: "settings" };
     return { page: "home" };
@@ -61,7 +64,9 @@ export function parseHash(hash: string): Route {
 export function hrefOf(to: Route): string {
     switch (to.page) {
         case "tasks":
-            return "#/tasks";
+            return to.query
+                ? "#/tasks?" + new URLSearchParams({ q: to.query })
+                : "#/tasks";
         case "discover":
             return "#/discover";
         case "settings":

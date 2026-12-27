@@ -11,7 +11,7 @@ import { menuTriggerKey } from "./menuNav";
 import RetryMenu from "./RetryMenu";
 import TaskDownloads from "./TaskDownloads";
 import { fmt, t } from "../i18n";
-import { canRead, paperLabel } from "../library";
+import { editionInfo, canRead, paperLabel } from "../library";
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
@@ -46,6 +46,7 @@ export default function TaskRow(props: {
     task: TaskSnapshot;
     now(): number;
     byReading?: boolean;
+    grouped?: boolean;
     acting(): string | null;
     deleting(): string | null;
     cleaning(): boolean;
@@ -78,8 +79,17 @@ export default function TaskRow(props: {
                 class="task-row"
                 to={{ page: "reader", taskId: props.task.task_id }}
             >
-                <span class="task-title" title={paperLabel(props.task)}>
-                    {paperLabel(props.task)}
+                <span
+                    class="task-title"
+                    title={
+                        props.grouped
+                            ? editionInfo(props.task)
+                            : paperLabel(props.task)
+                    }
+                >
+                    {props.grouped
+                        ? props.task.model || t.home.modelUnknown
+                        : paperLabel(props.task)}
                 </span>
                 <Show
                     when={readable()}
@@ -134,7 +144,10 @@ export default function TaskRow(props: {
                         </span>
                     </Show>
                     {/* 同 arXiv id 重复任务靠 model 区分 */}
-                    <Show when={props.task.model}>
+                    <Show when={props.grouped}>
+                        <span>{props.task.target_lang}</span>
+                    </Show>
+                    <Show when={!props.grouped && props.task.model}>
                         <span class="task-model">{props.task.model}</span>
                     </Show>
                     <Show when={props.task.published_engine}>
@@ -239,6 +252,17 @@ export default function TaskRow(props: {
                         />
                     </Show>
                 </span>
+            </Show>
+            <Show when={readable() && !props.grouped && props.task.arxiv_id}>
+                {(id) => (
+                    <Link
+                        class="task-another"
+                        to={{ page: "home", arxivId: id() }}
+                        title={t.home.freshVersion}
+                    >
+                        {t.home.another}
+                    </Link>
+                )}
             </Show>
             <Show when={props.task.artifacts?.share_zip}>
                 <a

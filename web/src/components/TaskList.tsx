@@ -1,5 +1,7 @@
 import {
+    batch,
     createEffect,
+    on,
     createMemo,
     createSignal,
     For,
@@ -9,7 +11,7 @@ import {
 } from "solid-js";
 import type { TaskSnapshot } from "../api/client";
 import { api, errText, isFailed, isTerminal } from "../api/client";
-import { navigate, readerTaskIdOfHash } from "../router";
+import { navigate, readerTaskIdOfHash, route } from "../router";
 import { taskStore } from "../stores/tasks";
 import { toast } from "../stores/toastStore";
 import { fmtBytes } from "../taskFiles";
@@ -17,15 +19,22 @@ import { ConfirmDialog } from "./Dialog";
 import { bindMenuDismiss, menuRoving, menuTriggerKey } from "./menuNav";
 import PurgeDialog from "./PurgeDialog";
 import Icon from "./Icon";
+import Link from "./Link";
 import TaskRow, { RETRYABLE } from "./TaskRow";
-import { canRead, matchesPaper, paperLabel, searchWords } from "../library";
+import {
+    groupPapers,
+    canRead,
+    matchesPaper,
+    paperLabel,
+    searchWords,
+} from "../library";
 import { colonJoin, fmt, t } from "../i18n";
 
 interface Props {
     tasks: TaskSnapshot[];
 }
 
-type Filter = "all" | "active" | "done" | "recent" | "failed";
+type Filter = "all" | "active" | "done" | "recent" | "failed" | "editions";
 const WINDOW = 100;
 const [limit, setLimit] = createSignal(WINDOW);
 
@@ -109,37 +118,62 @@ export default function TaskList(props: Props) {
         { value: "all", label: t.home.fAll },
         { value: "done", label: t.home.fDone },
         { value: "recent", label: t.home.fRecent },
+        { value: "editions", label: t.home.multiple },
         { value: "active", label: t.home.fActive },
         { value: "failed", label: t.home.fFailed },
     ];
 
-    const matches = createMemo(() => {
-        const words = searchWords(query());
-        return words.length
-            ? props.tasks.filter((task) => matchesPaper(task, words))
-            : props.tasks;
-    });
-    const buckets = createMemo(() => {
-        const all = [...matches()].sort(
+    // 外部搜索深链重置旧筛选。阅读器返回同一搜索时保留筛选和滚动位。
+    createEffect(
+        on(route, (current) => {
+            if (current.page !== "tasks") return;
+            const next = current.query ?? "";
+            if (next !== query()) {
+                resetTaskListUiState();
+                setQuery(next);
+            }
+        }),
+    );
+    const sorted = createMemo(() =>
+        [...props.tasks].sort(
             (a, b) =>
                 Number(isTerminal(a.status)) - Number(isTerminal(b.status)) ||
                 b.created_at - a.created_at,
-        );
-        const done = all.filter(canRead);
+        ),
+    );
+    const editions = createMemo(() =>
+        [...groupPapers(sorted().filter(canRead))].filter(
+            ([, group]) => group.length > 1,
+        ),
+    );
+    const buckets = createMemo(() => {
+        const words = searchWords(query());
+        const all = words.length
+            ? sorted().filter((task) => matchesPaper(task, words))
+            : sorted();
+        const readable = all.filter(canRead);
+        const done = groupPapers(readable);
         return {
-            all,
+            all: groupPapers(all),
             done,
-            recent: done
-                .filter((row) => row.last_read_at)
-                .sort((a, b) => b.last_read_at! - a.last_read_at!),
-            active: all.filter((row) => !isTerminal(row.status)),
-            failed: all.filter((row) => isFailed(row.status) && !canRead(row)),
+            editions: new Map(editions().filter(([key]) => done.has(key))),
+            recent: groupPapers(
+                readable
+                    .filter((row) => row.last_read_at)
+                    .sort((a, b) => b.last_read_at! - a.last_read_at!),
+            ),
+            active: groupPapers(all.filter((row) => !isTerminal(row.status))),
+            failed: groupPapers(
+                all.filter((row) => isFailed(row.status) && !canRead(row)),
+            ),
         };
     });
     const visible = () => buckets()[filter()];
-    const displayed = createMemo(() => visible().slice(0, limit()));
+    const displayed = createMemo(() => [...visible().keys()].slice(0, limit()));
     const finished = createMemo(() =>
-        displayed().filter((row) => isTerminal(row.status)),
+        displayed()
+            .flatMap((key) => visible().get(key) ?? [])
+            .filter((row) => isTerminal(row.status)),
     );
     const termCount = () => finished().length;
     const resetWindow = () => {
@@ -280,7 +314,15 @@ export default function TaskList(props: Props) {
                         aria-label={t.home.searchLabel}
                         value={query()}
                         onInput={(e) => {
-                            setQuery(e.currentTarget.value);
+                            const value = e.currentTarget.value;
+                            batch(() => {
+                                setQuery(value);
+                                if (route().page === "tasks")
+                                    navigate(
+                                        { page: "tasks", query: value },
+                                        { replace: true },
+                                    );
+                            });
                             resetWindow();
                         }}
                     />
@@ -300,7 +342,7 @@ export default function TaskList(props: Props) {
                             >
                                 {f.label}
                                 <span class="chip-n">
-                                    {buckets()[f.value].length}
+                                    {buckets()[f.value].size}
                                 </span>
                             </button>
                         )}
@@ -389,34 +431,62 @@ export default function TaskList(props: Props) {
             <Show when={props.tasks.length === 0}>
                 <p class="task-empty">{t.home.empty}</p>
             </Show>
-            <Show when={props.tasks.length > 0 && visible().length === 0}>
+            <Show when={props.tasks.length > 0 && visible().size === 0}>
                 <p class="task-empty">{t.home.searchEmpty}</p>
             </Show>
-            {/* 行体已抽为 TaskRow——谓词信号直传、行内 ↻ ref 自理 */}
             <For each={displayed()}>
-                {(task) => (
-                    <TaskRow
-                        task={task}
-                        now={now}
-                        byReading={filter() === "recent"}
-                        acting={acting}
-                        deleting={deleting}
-                        cleaning={cleaning}
-                        retryMenu={retryMenu}
-                        setRetryMenu={setRetryMenu}
-                        onCancel={requestCancel}
-                        onRetry={retryTask}
-                        onDelete={requestDelete}
-                    />
-                )}
+                {(key) => {
+                    const rows = () => visible().get(key) ?? [];
+                    const multiple = () => rows().length > 1;
+                    return (
+                        <div classList={{ "edition-group": multiple() }}>
+                            <Show when={multiple()}>
+                                <header class="edition-heading">
+                                    <h2>{paperLabel(rows()[0])}</h2>
+                                    <span>
+                                        {fmt(t.home.editionCount, {
+                                            n: rows().length,
+                                        })}
+                                    </span>
+                                    <Link
+                                        to={{
+                                            page: "home",
+                                            arxivId: rows()[0].arxiv_id,
+                                        }}
+                                    >
+                                        {t.home.freshVersion}
+                                    </Link>
+                                </header>
+                            </Show>
+                            <For each={rows()}>
+                                {(task) => (
+                                    <TaskRow
+                                        task={task}
+                                        grouped={multiple()}
+                                        now={now}
+                                        byReading={filter() === "recent"}
+                                        acting={acting}
+                                        deleting={deleting}
+                                        cleaning={cleaning}
+                                        retryMenu={retryMenu}
+                                        setRetryMenu={setRetryMenu}
+                                        onCancel={requestCancel}
+                                        onRetry={retryTask}
+                                        onDelete={requestDelete}
+                                    />
+                                )}
+                            </For>
+                        </div>
+                    );
+                }}
             </For>
-            <Show when={visible().length > limit()}>
+            <Show when={visible().size > limit()}>
                 <button
                     class="btn-ghost library-more"
                     type="button"
                     onClick={() => setLimit((n) => n + WINDOW)}
                 >
-                    {fmt(t.home.loadMore, { n: visible().length - limit() })}
+                    {fmt(t.home.loadMore, { n: visible().size - limit() })}
                 </button>
             </Show>
             <ConfirmDialog

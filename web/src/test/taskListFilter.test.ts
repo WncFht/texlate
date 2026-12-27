@@ -435,6 +435,44 @@ describe("论文库交付与查找", () => {
         input.value = value;
         input.dispatchEvent(new Event("input", { bubbles: true }));
     };
+    it("同一 arXiv 的可读译本合并，搜索多译本时能看到其它来源", () => {
+        const paper = { title: "One", arxiv_id: "2609.20807v1" };
+        renderList([
+            snap("a", { ...paper, model: "Flash" }),
+            snap("b", {
+                ...paper,
+                arxiv_id: "2609.20807v2",
+                model: "Hy",
+                status: "partial",
+                readable: true,
+                created_at: 1800000000,
+            }),
+            snap("c", { ...paper, status: "translating" }),
+            snap("d", { title: "One", arxiv_id: "2609.20808" }),
+            snap("e", { title: "One", source_name: "One.tex" }),
+        ]);
+        expect(root.querySelectorAll(".edition-group")).toHaveLength(1);
+        expect(rows()).toHaveLength(5);
+        click(chip(t.home.fActive));
+        expect(rows().map((row) => row.getAttribute("href"))).toEqual([
+            "#/reader/c",
+        ]);
+        click(chip(t.home.multiple));
+        search("flash");
+        expect(titles()).toEqual(["Hy", "Flash"]);
+        expect(rows().map((row) => row.getAttribute("href"))).toEqual([
+            "#/reader/b",
+            "#/reader/a",
+        ]);
+        expect(
+            root.querySelector(".edition-heading a")?.getAttribute("href"),
+        ).toBe("#/arxiv/2609.20807v2");
+        click(chip(t.home.fDone));
+        expect(titles()).toEqual(["One"]);
+        expect(rows()[0].getAttribute("href")).toBe("#/reader/a");
+        search("missing");
+        expect(rows()).toHaveLength(0);
+    });
     it("按译文是否存在筛选，并按上次阅读时间排序", () => {
         renderList([
             snap("one", {

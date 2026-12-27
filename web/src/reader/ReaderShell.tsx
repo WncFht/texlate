@@ -555,6 +555,7 @@ export default function ReaderShell(props: ReaderShellProps) {
             >
                 <div class="tb-host">
                     <Toolbar
+                        taskId={props.taskId}
                         title={store.title()}
                         status={store.task()?.status}
                         mode={store.mode()}

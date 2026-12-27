@@ -1,4 +1,5 @@
 import type { TaskSnapshot } from "./api/client";
+import { canonArxivKey } from "./arxivId";
 import { isDocKind } from "./taskFiles";
 
 /** 列表只取后端的交付标志。详情和实时完成事件带有实际文件清单。 */
@@ -44,4 +45,40 @@ export function matchesPaper(task: TaskSnapshot, words: string[]): boolean {
             ? text.split(/\D+/).includes(word)
             : text.includes(word),
     );
+}
+
+/** 只有能直接阅读且具有 arXiv 标识的记录共用一张卡。运行中、失败和上传任务各自留行。 */
+export function groupPapers(rows: readonly TaskSnapshot[]) {
+    const groups = new Map<string, TaskSnapshot[]>();
+    for (const row of rows) {
+        const key = canRead(row) && canonArxivKey(row.arxiv_id);
+        const id = key ? "paper:" + key : "task:" + row.task_id;
+        const group = groups.get(id);
+        if (group) group.push(row);
+        else groups.set(id, [row]);
+    }
+    return groups;
+}
+
+export function editionsOf(
+    tasks: readonly TaskSnapshot[],
+    arxivId?: string | null,
+) {
+    const key = canonArxivKey(arxivId);
+    return key
+        ? tasks
+              .filter(
+                  (row) => canRead(row) && canonArxivKey(row.arxiv_id) === key,
+              )
+              .sort((a, b) => b.created_at - a.created_at)
+        : [];
+}
+
+export function editionInfo(task: TaskSnapshot) {
+    const date = new Date(
+        task.created_at < 1e12 ? task.created_at * 1000 : task.created_at,
+    );
+    return [task.target_lang, task.arxiv_id, date.toLocaleString()]
+        .filter(Boolean)
+        .join(" · ");
 }

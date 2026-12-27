@@ -530,3 +530,12 @@ html[data-theme="dark"] .btn-danger:hover:not(:disabled) {
         transition: none;
     }
 }
+
+@media (max-width: 440px) {
+    .topnav {
+        padding-inline: 12px;
+        gap: clamp(8px, 3vw, 14px);
+        white-space: nowrap;
+        overflow-x: auto;
+    }
+}

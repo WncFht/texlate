@@ -714,3 +714,16 @@
         padding: 36px 20px 60vh;
     }
 }
+
+.reader-toolbar .tb-select.tb-editions {
+    min-width: 88px;
+    width: 156px;
+    flex-shrink: 1;
+    text-overflow: ellipsis;
+    color: var(--pine);
+}
+@media (max-width: 900px) {
+    .tb-left:has(.tb-editions) .tb-title {
+        display: none;
+    }
+}

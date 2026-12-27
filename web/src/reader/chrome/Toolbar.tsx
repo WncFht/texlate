@@ -3,6 +3,7 @@
 
 import {
     createEffect,
+    createMemo,
     createSignal,
     For,
     onCleanup,
@@ -13,7 +14,8 @@ import {
 import Icon from "../../components/Icon";
 import Link from "../../components/Link";
 import Segmented from "../../components/Segmented";
-import { goBack, setImmersive } from "../../router";
+import { editionInfo, editionsOf } from "../../library";
+import { goBack, navigate, route, setImmersive } from "../../router";
 import { settingsStore } from "../../stores/settings";
 import { taskStore } from "../../stores/tasks";
 import { PAPER_LABEL, PAPER_THEME_IDS } from "../../theme/palette";
@@ -44,6 +46,7 @@ interface Props {
     numPages: number;
     downloads: DownloadItem[];
     arxivId?: string;
+    taskId?: string;
     pageUnit?: string;
     onMode(m: Mode): void;
     onSync(on: boolean): void;
@@ -101,6 +104,11 @@ export default function Toolbar(props: Props) {
     onMount(() => setImmersive(true));
     onCleanup(() => setImmersive(false));
 
+    const editions = createMemo(() =>
+        props.taskId && props.arxivId
+            ? editionsOf(taskStore.state.tasks, props.arxivId)
+            : [],
+    );
     const [menuOpen, setMenuOpen] = createSignal(false);
     const [moreOpen, setMoreOpen] = createSignal(false);
     const [draft, setDraft] = createSignal(untrack(() => String(props.page)));
@@ -238,6 +246,47 @@ export default function Toolbar(props: Props) {
                 >
                     <Icon name="arrowLeft" size={14} />
                 </button>
+                <Show
+                    when={
+                        editions().length > 1 &&
+                        editions().some((row) => row.task_id === props.taskId)
+                    }
+                >
+                    <select
+                        class="tb-select tb-editions"
+                        aria-label={t.home.switchEdition}
+                        title={t.home.switchEdition}
+                        onChange={(event) => {
+                            const current = route();
+                            navigate(
+                                {
+                                    page: "reader",
+                                    taskId: event.currentTarget.value,
+                                    from:
+                                        current.page === "reader"
+                                            ? current.from
+                                            : undefined,
+                                },
+                                { replace: true },
+                            );
+                        }}
+                    >
+                        <For each={editions()}>
+                            {(row) => (
+                                <option
+                                    value={row.task_id}
+                                    selected={props.taskId === row.task_id}
+                                >
+                                    {row.model || t.home.modelUnknown} ·{" "}
+                                    {editionInfo(row)}
+                                    {row.status === "partial"
+                                        ? " · " + t.home.partialRead
+                                        : ""}
+                                </option>
+                            )}
+                        </For>
+                    </select>
+                </Show>
                 <span class="tb-title" title={props.title}>
                     {props.title}
                 </span>
