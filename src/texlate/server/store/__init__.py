@@ -14,7 +14,7 @@ import json
 import sqlite3
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from texlate.pipeline.config import row_json
 from texlate.server.store._cache import CacheRepo
@@ -55,6 +55,8 @@ __all__ = [
     "RETRYABLE_FROM",
     "STAGES",
     "TERMINAL_STATUSES",
+    "RevisionInput",
+    "StalePublicationError",
     "Store",
     "StoreError",
     "TransitionError",
@@ -63,6 +65,18 @@ __all__ = [
     "slim_task_dir",
     "valid_task_id",
 ]
+
+
+class RevisionInput(NamedTuple):
+    """新稿验收后才生效的输入目录和主文件。"""
+
+    name: str
+    main_tex: str
+    is_mock: bool
+
+
+class StalePublicationError(StoreError):
+    """执行已取消、重试或者另一个候选已先发布。"""
 
 
 class Store:
@@ -143,10 +157,25 @@ class Store:
                         " ON task_events (task_id, type, seq)"
                     )
                     conn.execute("PRAGMA user_version = 4")
+            if ver < 6:  # noqa: PLR2004 -- 执行号和已发布稿输入目录
+                self._ensure_revision_fields()
         except BaseException:
             self._conn = None
             conn.close()
             raise
+
+    def _ensure_revision_fields(self) -> None:
+        with self._tx() as conn:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+            if "execution_no" not in cols:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN execution_no INTEGER NOT NULL DEFAULT 1"
+                )
+            if "published_input" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN published_input TEXT")
+            if "published_options_json" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN published_options_json TEXT")
+            conn.execute("PRAGMA user_version = 6")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -289,18 +318,48 @@ class Store:
         *,
         data_dir: Path | None = None,
         remove_kinds: tuple[str, ...] = (),
+        execution_no: int | None = None,
+        chunk_rows: list[dict[str, Any]] | None = None,
+        retranslate: bool = False,
+        revision_input: RevisionInput | None = None,
     ) -> dict[str, dict[str, Any]]:
         """单事务原子发布修订版：同步更新 ``files`` 与 ``tasks.published_rev``。"""
         prepared = self._prepare_revision_files(files, data_dir)
 
         now = time.time()
         with self._tx() as conn:
-            exists = conn.execute(
-                "SELECT 1 FROM tasks WHERE id = ?", (task_id,)
-            ).fetchone()
-            if exists is None:
-                msg = f"task not found: {task_id}"
-                raise StoreError(msg)
+            # 仅首次导入历史产物可跳过版本号。执行号防止取消后旧进程抢占重试。
+            claimed = conn.execute(
+                # 重新取译或离线换引擎后，原请求键不再代表这份产物。
+                "UPDATE tasks SET published_rev = :rev, published_engine = :engine, updated_at = :now,"
+                " published_options_json = CASE WHEN :retranslate THEN published_options_json ELSE options_json END,"
+                " cache_key = CASE WHEN published_rev > 0 AND :run IS NOT NULL AND NOT :retranslate"
+                " THEN NULL ELSE cache_key END"
+                " WHERE id = :id AND (published_rev = :rev - 1 OR (published_rev = 0 AND :run IS NULL))"
+                " AND (:run IS NULL OR (execution_no = :run AND ("
+                " (:retranslate AND status IN ('done','partial')) OR (NOT :retranslate AND status = 'compiling'))))",
+                {
+                    "rev": rev,
+                    "engine": engine,
+                    "now": now,
+                    "id": task_id,
+                    "run": execution_no,
+                    "retranslate": retranslate,
+                },
+            )
+            if not claimed.rowcount:
+                if self.get(task_id) is None:
+                    msg = f"task not found: {task_id}"
+                    raise StoreError(msg)
+                msg = f"stale publication: {task_id} execution={execution_no} rev={rev}"
+                raise StalePublicationError(msg)
+            if revision_input is not None:
+                conn.execute(
+                    "UPDATE tasks SET published_input=?, main_tex=?, is_mock=?, cached_chunks=0 WHERE id=?",
+                    (*revision_input, task_id),
+                )
+            if chunk_rows is not None:
+                self.chunks.replace_revision(task_id, chunk_rows)
             for stale_kind in remove_kinds:
                 if stale_kind not in files:
                     conn.execute(
@@ -316,11 +375,6 @@ class Store:
                     " sha256=excluded.sha256, rev=excluded.rev, created_at=excluded.created_at",
                     (task_id, kind, path, size, sha, int(rev), now),
                 )
-            conn.execute(
-                "UPDATE tasks SET published_rev = ?, published_engine = ?, updated_at = ?"
-                " WHERE id = ?",
-                (int(rev), engine, now, task_id),
-            )
 
         return {
             kind: {

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from texlate.core.config import ENV_ENV_JUDGE, env_flag, opt_switch
 from texlate.pipeline.config import (
+    FAILED_DB,
     PIPE_TO_DB,
     PROMPT_PREFIX_FILE,
     chunk_error_code,
@@ -49,61 +50,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.server.runner.core import TaskRunner
+    from texlate.server.runner.state import WorkingChunks
     from texlate.xlat.client import UsageRecord
     from texlate.xlat.pipeline import Translator
     from texlate.xlat.prompts import PaperPromptPrefix
 
 _FLUSH_N: Final = 8
 _FLUSH_MS: Final = 0.5
-
-
-def sync_logfix_chunks(  # noqa: PLR0913, PLR0917 -- 显式同步参数
-    runner: TaskRunner,
-    task_id: str,
-    row: Mapping[str, Any],
-    db_rows: list[dict[str, Any]],
-    prior_translations: Mapping[str, str],
-    updated_translations: object,
-) -> None:
-    """将 ``logfix`` 重译与原文回退结果同步持久化回 SQLite ``chunks`` 表。"""
-    if not isinstance(updated_translations, dict):
-        return
-    by_cid = {str(r["chunk_id"]): r for r in db_rows}
-    updates: list[tuple[str, dict[str, Any]]] = [
-        (str(cid), {"status": "ok", "translation": new_zh, "error_code": None})
-        for cid, new_zh in updated_translations.items()
-        if isinstance(new_zh, str)
-        and prior_translations.get(str(cid)) != new_zh
-        and str(cid) in by_cid
-    ]
-    updates.extend(
-        (
-            cid_s,
-            {
-                "status": "fallback_orig",
-                "translation": str(by_cid[cid_s]["src_text"]),
-                "error_code": "logfix_reverted",
-            },
-        )
-        for cid_s in prior_translations
-        if cid_s not in updated_translations and cid_s in by_cid
-    )
-    if not updates:
-        return
-    status_by_cid = {str(r["chunk_id"]): str(r["status"]) for r in db_rows}
-    for cid_s, fields in updates:
-        status_by_cid[cid_s] = str(fields["status"])
-    n_done = sum(v in ("ok", "fallback_orig", "failed") for v in status_by_cid.values())
-    n_failed = sum(v in ("fallback_orig", "failed") for v in status_by_cid.values())
-    fresh = runner.store.get(task_id) or row
-    counters = {
-        "total": len(status_by_cid),
-        "done": n_done,
-        "cached": int(fresh.get("cached_chunks") or 0),
-        "failed": n_failed,
-        "progress": int(fresh.get("progress") or PROGRESS["compiling"][0]),
-    }
-    runner.store.flush_chunk_batch(task_id, updates, [], counters)
 
 
 async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持久化
@@ -113,6 +66,8 @@ async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持
     scans: Mapping[str, Any],
     translator: Translator,
     opts: Mapping[str, Any],
+    *,
+    working: WorkingChunks | None = None,
 ) -> set[str]:
     """在翻译前按需判定未知 LaTeX 环境是否为非正文，将拦截块标为 ``fallback_orig/env_judge`` 并返回其 ``chunk_id`` 集合。"""
     ej_on = opt_switch(
@@ -123,7 +78,7 @@ async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持
     blocked_cids = await collect_blocked_env_cids(scans, translator)
     if not blocked_cids:
         return set()
-    db_rows = runner.store.all_chunks(task_id)
+    db_rows = working.rows if working is not None else runner.store.all_chunks(task_id)
     updates: list[tuple[str, dict[str, Any]]] = []
     status_by_cid: dict[str, str] = {}
     for r in db_rows:
@@ -143,6 +98,9 @@ async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持
             st = "fallback_orig"
         status_by_cid[cid] = st
     if not updates:
+        return blocked_cids
+    if working is not None:
+        working.apply(updates)
         return blocked_cids
     fresh = runner.store.get(task_id) or row
     counters = {
@@ -168,12 +126,13 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     glossary: Any,  # noqa: ANN401
     cancel_flag: threading.Event,
     *,
+    working: WorkingChunks | None = None,
     extra_ph_frags: Mapping[str, dict[str, str]] | None = None,
     translator: Translator | None = None,
     usage_meter: tuple[dict[str, Any], Callable[[UsageRecord], None]] | None = None,
 ) -> tuple[PaperPromptPrefix | None, SegmentCache | NullSegmentCache]:
     """驱动 ``XlatPipeline`` 翻译待译块，周期性刷新进度与用量，返回冻结前缀与段级缓存供后续阶段复用。"""
-    rows = runner.store.all_chunks(task_id)
+    rows = working.rows if working is not None else runner.store.all_chunks(task_id)
     if not rows:
         runner.emit_stage(
             task_id, "translating", "无可译块", PROGRESS["translating"][1]
@@ -202,7 +161,9 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             on_served=_on_served,
         )
     if isinstance(translator, MockTranslator):
-        if not opts.get("mock_run") or not row.get("is_mock"):
+        if working is not None:
+            opts["mock_run"] = 1
+        elif not opts.get("mock_run") or not row.get("is_mock"):
             opts = runner.merge_options(
                 task_id, row, extra_fields={"is_mock": 1}, mock_run=1
             )
@@ -218,8 +179,10 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         c.usage_sink = usage_sink
 
     # 译前未知环境判定：拦截环境直接跳过翻译，不送入 XlatPipeline
-    blocked_cids = await apply_env_judge(runner, task_id, row, scans, translator, opts)
-    if blocked_cids:
+    blocked_cids = await apply_env_judge(
+        runner, task_id, row, scans, translator, opts, working=working
+    )
+    if blocked_cids and working is None:
         rows = runner.store.all_chunks(task_id)
 
     inputs = build_chunk_inputs(
@@ -231,7 +194,11 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     seq_map = {str(r["chunk_id"]): int(r["seq"]) for r in rows}
     status_map = {str(r["chunk_id"]): str(r["status"]) for r in rows}
     state = DBStateBridge(
-        runner.store, task_id, rows=rows, state_dir=task_root / "export-state"
+        runner.store,
+        task_id,
+        rows=rows,
+        state_dir=task_root / "export-state",
+        working=working,
     )
     effort = runner.reasoning_effort_for(secrets)
     seg_cache = make_segment_cache(
@@ -301,6 +268,11 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         counts = flush_chunk_updates(
             runner.store, task_id, state, seg_cache, status_map, live_tokens
         )
+        if working is not None:
+            sse_items.clear()
+            if counts is not None:
+                runner.emit_progress(task_id, counts["progress"])
+            return
         if counts is not None or sse_items:
             c = counts or {
                 "done": sum(1 for v in status_map.values() if v != "pending"),
@@ -378,25 +350,30 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             await aclose_translator(translator)
 
     runner.emit_stage(task_id, "translating", "翻译完成", PROGRESS["translating"][1])
-    counts = runner.store.chunks.chunk_counts(task_id)
-    if counts["failed"]:
+    failed = sum(v in FAILED_DB for v in status_map.values())
+    if failed:
         runner.emit_warning(
             task_id,
             "chunks_failed",
-            f"{counts['failed']} 块回退原文（fallback_orig/failed）",
+            f"{failed} 块回退原文（fallback_orig/failed）",
             secrets.api_key,
         )
     return frozen_prefix, seg_cache
 
 
 async def apply_share_reconcile(
-    runner: TaskRunner, task_id: str, task_root: Path, cancel_flag: threading.Event
+    runner: TaskRunner,
+    task_id: str,
+    task_root: Path,
+    cancel_flag: threading.Event,
+    *,
+    working: WorkingChunks | None = None,
 ) -> dict[str, int]:
     """将解包后的共享 ``dual.json`` 译文与本地 SQLite 分块逐条对账并落库。"""
     runner.emit_stage(
         task_id, "translating", "共享译文对账", PROGRESS["translating"][0]
     )
-    rows = runner.store.all_chunks(task_id)
+    rows = working.rows if working is not None else runner.store.all_chunks(task_id)
     updates, stats = await asyncio.to_thread(
         reconcile_share_chunks,
         task_root / "share" / "dual.json",
@@ -411,7 +388,10 @@ async def apply_share_reconcile(
         "tokens": 0,
         "progress": PROGRESS["translating"][1],
     }
-    runner.store.flush_chunk_batch(task_id, updates, [], counts)
+    if working is None:
+        runner.store.flush_chunk_batch(task_id, updates, [], counts)
+    else:
+        working.apply(updates)
     runner.emit_stage(task_id, "translating", "对账完成", PROGRESS["translating"][1])
     return stats
 
@@ -420,5 +400,4 @@ __all__ = [
     "apply_env_judge",
     "apply_share_reconcile",
     "run_translate_stage",
-    "sync_logfix_chunks",
 ]

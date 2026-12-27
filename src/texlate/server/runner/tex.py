@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import json
 import shutil
+import tempfile
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.engine import RouteDecision, engine_for, route_project
@@ -17,12 +19,15 @@ from texlate.core.config import (
     opt_switch,
 )
 from texlate.pipeline._artifacts import compile_en_pdf
+from texlate.pipeline._revision import RevisionMismatchError, same_rows
+from texlate.pipeline.candidate import new_candidate_dir
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
     RunConfig,
     ShareRejectError,
+    StageError,
     delivered_db,
     front_matter_of,
     load_prompt_prefix,
@@ -32,6 +37,8 @@ from texlate.pipeline.logfix import make_llm_hook
 from texlate.pipeline.retranslate import retranslate_chunk
 from texlate.pipeline.tex import compile_and_align_revision, parse_base, prepare_base
 from texlate.pipeline.tex_base import _safe_probe
+from texlate.pipeline.tex_compile import replay_revision
+from texlate.server._common import confine_task_path, published_input_root
 from texlate.server.runner.fetch import (
     fetch_tex_source,
     maybe_share_pack,
@@ -43,13 +50,13 @@ from texlate.server.runner.state import (
     RunContext,
     Secrets,
     SegmentCache,
+    WorkingChunks,
     make_resid_segment_cache,
     make_segment_cache,
 )
 from texlate.server.runner.translate import (
     apply_share_reconcile,
     run_translate_stage,
-    sync_logfix_chunks,
 )
 from texlate.server.runner.translators import (
     aclose_translator,
@@ -59,13 +66,14 @@ from texlate.server.runner.translators import (
     resolve_translator,
     translator_clients,
 )
+from texlate.server.store import RevisionInput
 from texlate.xlat.client import AuthError
+from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
-    from texlate.pipeline.config import RunResult
+    from texlate.pipeline.config import BuildArtifacts, RunResult
     from texlate.server.runner.core import TaskRunner
     from texlate.xlat.pipeline import Translator
     from texlate.xlat.prompts import PaperPromptPrefix
@@ -179,11 +187,30 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
     secrets: Secrets,
     result: RunResult,
     *,
+    cancel_flag: threading.Event,
+    rows: list[dict[str, Any]],
     share_sourced: bool,
     share_stats: dict[str, int] | None,
     fixloop_emitted: bool,
+    revision_input: RevisionInput | None = None,
 ) -> None:
     """根据编译结果、修复记录与块失败数推进任务终态并落盘修复样本。"""
+    if result.artifacts is not None:
+        if not row["published_rev"] or (
+            result.reject_at is None
+            and result.status != "fail"
+            and result.artifacts.zh_pdf is not None
+        ):
+            _publish_tex(
+                runner,
+                row,
+                result.artifacts,
+                rows,
+                cancel_flag,
+                revision_input=revision_input,
+            )
+        else:
+            shutil.rmtree(result.artifacts.build_dir, ignore_errors=True)
     if result.reject_at is not None:
         runner.finish_terminal(
             task_id,
@@ -260,6 +287,99 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
         )
 
 
+def _publish_tex(  # noqa: PLR0913
+    runner: TaskRunner,
+    row: Mapping[str, Any],
+    artifacts: BuildArtifacts,
+    rows: list[dict[str, Any]],
+    cancel_flag: threading.Event,
+    *,
+    retranslate: bool = False,
+    revision_input: RevisionInput | None = None,
+) -> None:
+    """只接收本轮封存的新目录。提交失败时丢弃该候选。"""
+    task_id = row["id"]
+    if cancel_flag.is_set():
+        shutil.rmtree(artifacts.build_dir, ignore_errors=True)
+        raise asyncio.CancelledError
+    try:
+        runner.publish_artifacts_atomic(
+            task_id,
+            int(row["published_rev"]) + 1,
+            artifacts.engine,
+            artifacts,
+            execution_no=row["execution_no"],
+            chunk_rows=rows,
+            force=retranslate,
+            revision_input=revision_input,
+        )
+    except BaseException:
+        if artifacts.build_dir.parent == runner.task_dir(task_id) / "builds":
+            shutil.rmtree(artifacts.build_dir, ignore_errors=True)
+        raise
+
+
+async def _rebuild_only(
+    runner: TaskRunner,
+    row: Mapping[str, Any],
+    secrets: Secrets,
+    cancel_flag: threading.Event,
+    callbacks: PipelineCallbacks,
+) -> None:
+    """换引擎时只使用已发布译稿，不运行取源、翻译或共享缓存阶段。"""
+    tid = row["id"]
+    root = runner.task_dir(tid)
+    opts = row_json(row, "options_json")
+    code = "compile"
+    runner.emit_stage(tid, "compiling", "重建译稿", PROGRESS["compiling"][0])
+    rec = runner.store.files.file_record(tid, "dual_json")
+    dual = confine_task_path(root, rec["path"]) if rec else None
+    if not rec or dual is None or rec["rev"] != row["published_rev"]:
+        raise StageError(
+            code, "已发布译稿缺少可核对的清单，保留旧版", stage="compiling"
+        )
+    try:
+        result = await replay_revision(
+            base_dir=published_input_root(root, row) / "base",
+            prior_build_dir=dual.parent,
+            main_rel=row["main_tex"],
+            rev=row["published_rev"] + 1,
+            config=RunConfig(
+                work_dir=root,
+                engine=opts["engine"],
+                target_lang=row["target_lang"],
+                front_matter=front_matter_of(opts),
+                compile_timeout=runner.compile_timeout,
+                seq_marks=opts.get("seq_marks"),
+                engine_factory=runner.engine_factory,
+                logfix_on=False,
+                resid_sweep=False,
+                fixloop_on=RepairPolicy.resolve(opts).fixloop,
+            ),
+            callbacks=callbacks,
+        )
+    except RevisionMismatchError as exc:
+        raise StageError(code, f"无法重建，保留旧版。{exc}", stage="compiling") from exc
+    rows = runner.store.all_chunks(tid)
+    if result.artifacts is not None and not same_rows(
+        rows, result.stats["effective_rows"]
+    ):
+        shutil.rmtree(result.artifacts.build_dir, ignore_errors=True)
+        raise StageError(code, "重建与已发布译块不一致，保留旧版", stage="compiling")
+    _finalize_tex_result(
+        runner,
+        tid,
+        row,
+        secrets,
+        result,
+        cancel_flag=cancel_flag,
+        rows=rows,
+        share_sourced=False,
+        share_stats=None,
+        fixloop_emitted=False,
+    )
+
+
 async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端到端阶段编排
     runner: TaskRunner,
     task_id: str,
@@ -272,10 +392,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
     """端到端执行 ``arxiv``、``upload_tex`` 或 ``share`` 类型任务。"""
     task_root = runner.task_dir(task_id)
     task_root.mkdir(parents=True, exist_ok=True)
-    if await fetch_tex_source(runner, task_id, row, secrets, task_root, cancel_flag):
-        return
-
-    base_dir = task_root / "base"
     opts = row_json(row, "options_json")
     cfg_json = row_json(row, "config_json")
     fm = front_matter_of(opts)
@@ -285,33 +401,57 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         should_cancel=cancel_flag.is_set,
     )
 
+    if opts.get("rebuild_only"):
+        await _rebuild_only(runner, row, secrets, cancel_flag, cb)
+        return
+    await fetch_tex_source(runner, task_id, row, secrets, task_root, cancel_flag)
     main_rel = str(row.get("main_tex") or "")
-    if not runner.store.chunks.has_chunks(task_id):
-        runner.emit_stage(task_id, "parsing", "解析工程", PROGRESS["parsing"][0])
-        if not (base_dir / ".base-done").is_file():
-            main_rel, _norm = await asyncio.to_thread(
-                prepare_base,
-                task_root / "src",
-                base_dir,
-                main_override=str(opts.get("main") or ""),
-                callbacks=cb,
+    # 旧稿仍可被阅读与导出。候选输入未被提交时只归本轮所有，由终态瘦身回收。
+    published = bool(row["published_rev"])
+    input_root = (
+        Path(tempfile.mkdtemp(dir=task_root, prefix="inputs-"))
+        if published
+        else task_root
+    )
+    base_dir = input_root / "base"
+    working: WorkingChunks | None = None
+    resume = not published and runner.store.chunks.has_chunks(task_id)
+    runner.emit_stage(task_id, "parsing", "解析工程", PROGRESS["parsing"][0])
+    marker = base_dir / ".base-done"
+    if not marker.is_file():
+        main_rel, _norm = await asyncio.to_thread(
+            prepare_base,
+            task_root / "src",
+            base_dir,
+            main_override=str(opts.get("main") or main_rel),
+            callbacks=cb,
+        )
+        marker.touch()
+    parsed = await asyncio.to_thread(
+        parse_base, base_dir, main_rel, front_matter=fm, callbacks=cb
+    )
+    if not resume:
+        if published:
+            working = WorkingChunks(parsed.chunk_rows)
+            if main_rel == row["main_tex"] and not row["is_mock"]:
+                for old in runner.store.all_chunks(task_id):
+                    current = working.by_id.get(old["chunk_id"])
+                    if (
+                        current
+                        and old["status"] == "ok"
+                        and current["src_text"] == old["src_text"]
+                    ):
+                        current.update(old, seq=current["seq"])
+        else:
+            opts = runner.merge_options(
+                task_id,
+                row,
+                extra_fields={"main_tex": main_rel},
+                front_matter={k: k in fm for k in ("abstract", "title", "author")},
             )
-            (base_dir / ".base-done").write_text("", encoding="utf-8", newline="")
-        parsed = await asyncio.to_thread(
-            parse_base, base_dir, main_rel, front_matter=fm, callbacks=cb
-        )
-        opts = runner.merge_options(
-            task_id,
-            row,
-            extra_fields={"main_tex": main_rel},
-            front_matter={k: k in fm for k in ("abstract", "title", "author")},
-        )
-        runner.store.chunks.insert_chunks(task_id, parsed.chunk_rows)
+            runner.store.chunks.insert_chunks(task_id, parsed.chunk_rows)
         runner.emit_stage(task_id, "parsing", "解析完成", PROGRESS["parsing"][1])
     else:
-        parsed = await asyncio.to_thread(
-            parse_base, base_dir, main_rel, front_matter=fm, callbacks=cb
-        )
         _total_c, reset_c = runner.store.chunks.reconcile_parsed_chunks(
             task_id, parsed.chunk_rows
         )
@@ -323,10 +463,11 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             )
     scans = parsed.scans
 
-    share_sourced = is_share_import or bool(opts.get("share"))
+    share_sourced = is_share_import or (not published and bool(opts.get("share")))
     share_stats: dict[str, int] | None = None
     if (
-        not is_share_import
+        not published
+        and not is_share_import
         and row["kind"] == "arxiv"
         and str(opts.get("prefer") or "reuse") != "fresh"
     ):
@@ -343,7 +484,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
     if share_sourced:
         try:
             share_stats = await apply_share_reconcile(
-                runner, task_id, task_root, cancel_flag
+                runner, task_id, task_root, cancel_flag, working=working
             )
         except ShareRejectError as e:
             if is_share_import:
@@ -380,7 +521,12 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         served_by[label] = served_by.get(label, 0) + 1
 
     try:
-        if not share_sourced and runner.store.chunks.has_chunks(task_id):
+        has_chunks = (
+            bool(working.rows)
+            if working is not None
+            else runner.store.chunks.has_chunks(task_id)
+        )
+        if not share_sourced and has_chunks:
             task_translator = resolve_translator(
                 data_dir=runner.data_dir,
                 run_ctx=RunContext(task_id, row, secrets, task_root),
@@ -404,10 +550,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             if _should_prefetch_en(
                 runner, is_share_import=is_share_import, route=prefetch_route
             ):
-                prefetch_rev = int(row.get("published_rev") or 0) + 1
-                en_prefetch_dir = (
-                    task_root / "builds" / f"rev-{prefetch_rev}-en-prefetch"
-                )
+                en_prefetch_dir = new_candidate_dir(task_root)
                 primary_eng_name = prefetch_route.engines[0]
                 en_eng = (
                     runner.engine_factory(primary_eng_name)
@@ -466,10 +609,11 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 task_id,
                 row,
                 secrets,
-                task_root,
+                input_root,
                 scans,
                 glossary,
                 cancel_flag,
+                working=working,
                 translator=task_translator,
                 usage_meter=(task_usage, task_usage_sink),
             )
@@ -478,7 +622,11 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
 
         runner.emit_stage(task_id, "compiling", "编译", PROGRESS["compiling"][0])
         opts = row_json(runner.store.get(task_id) or row, "options_json")
-        db_rows = runner.store.all_chunks(task_id)
+        if isinstance(task_translator, MockTranslator):
+            opts["mock_run"] = 1
+        db_rows = (
+            working.rows if working is not None else runner.store.all_chunks(task_id)
+        )
         translations = _delivered_translations(db_rows)
         next_rev = int(row.get("published_rev") or 0) + 1
         policy = RepairPolicy.resolve(opts)
@@ -557,9 +705,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
             on_fixloop=_on_fixloop,
             on_logfix=lambda rep: runner.emit_logfix(task_id, rep, secrets.api_key),
-            on_publish=lambda rev, eng, arts: runner.publish_artifacts_atomic(
-                task_id, rev, eng, arts
-            ),
             should_cancel=cancel_flag.is_set,
         )
 
@@ -605,24 +750,28 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             runner.merge_options(task_id, row, served_by=served_by)
         await aclose_translator(task_translator)
 
-    sync_logfix_chunks(
-        runner,
-        task_id,
-        row,
-        db_rows,
-        translations,
-        result.stats.get("updated_translations"),
-    )
     _finalize_tex_result(
         runner,
         task_id,
         row,
         secrets,
         result,
+        cancel_flag=cancel_flag,
+        rows=result.stats.get("effective_rows", db_rows),
         share_sourced=share_sourced,
         share_stats=share_stats,
         fixloop_emitted=fixloop_emitted,
+        revision_input=RevisionInput(
+            input_root.name, main_rel, isinstance(task_translator, MockTranslator)
+        )
+        if published
+        else None,
     )
+    if (
+        published
+        and (runner.store.get(task_id) or {}).get("published_input") != input_root.name
+    ):
+        return
     await maybe_share_pack(
         runner, task_id, task_root, secrets, share_sourced=share_sourced
     )
@@ -638,16 +787,22 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
 ) -> None:
     """基于不可变 ``base/`` 执行单块重译并原子发布新修订版。"""
     task_root = runner.task_dir(task_id)
-    base_dir = task_root / "base"
-    opts = row_json(row, "options_json")
+    input_root = published_input_root(task_root, row)
+    base_dir = input_root / "base"
+    opts = row_json(row, "published_options_json") or row_json(row, "options_json")
     cfg_json = row_json(row, "config_json")
     engine_name = str(row.get("published_engine") or "hjfy-pdflatex")
     files = runner.store.files.list_files(task_id)
-    prior_build_dir = (
-        (task_root / str(files["dual_json"]["path"])).parent
-        if "dual_json" in files
-        else None
-    )
+    rec = files.get("dual_json")
+    dual = confine_task_path(task_root, rec["path"]) if rec else None
+    if row["published_rev"] and (
+        not rec or dual is None or rec["rev"] != row["published_rev"]
+    ):
+        runner.emit_log(
+            task_id, "重译缺少已发布文件，保留旧版", secrets.api_key, force=True
+        )
+        return
+    prior_build_dir = dual.parent if dual else None
 
     usage, usage_sink = new_usage_meter()
     try:
@@ -664,7 +819,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
 
     db_rows = runner.store.all_chunks(task_id)
     glossary = load_task_glossary(base_dir, cfg_json, opts)
-    loaded_prefix = load_prompt_prefix(task_root / "export-state" / PROMPT_PREFIX_FILE)
+    loaded_prefix = load_prompt_prefix(input_root / "export-state" / PROMPT_PREFIX_FILE)
     seg_cache = make_segment_cache(
         runner.store,
         base_dir=base_dir,
@@ -689,9 +844,6 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
         on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key, force=True),
         on_warning=lambda c, m: runner.emit_warning(
             task_id, c, m, secrets.api_key, force=True
-        ),
-        on_publish=lambda rev, eng, arts: runner.publish_artifacts_atomic(
-            task_id, rev, eng, arts, force=True
         ),
         should_cancel=cancel_flag.is_set,
     )
@@ -721,44 +873,41 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
         _record_usage_delta(runner, task_id, row, drain_usage_meter(usage))
         await aclose_translator(translator)
 
-    fresh_row = runner.store.get(task_id) or row
-    cached = int(fresh_row.get("cached_chunks") or 0)
-    progress = int(fresh_row.get("progress") or 100)
     if res.ok and res.published and res.translation is not None:
-        upd_fields: dict[str, Any] = {
-            "status": "ok",
-            "translation": res.translation,
-            "error_code": None,
-        }
-        if res.chunk_result and res.chunk_result.warnings:
-            upd_fields["warnings"] = json.dumps(
-                res.chunk_result.warnings, ensure_ascii=False
-            )
-        counts = runner.store.update_chunk_and_recount(
-            task_id,
-            res.chunk_id,
-            upd_fields,
-            cached=cached,
-            progress=progress,
+        if res.artifacts is None:
+            msg = "retranslation missing artifacts"
+            raise ValueError(msg)
+        _publish_tex(
+            runner,
+            row,
+            res.artifacts,
+            res.effective_rows,
+            cancel_flag,
+            retranslate=True,
         )
+        counts = runner.store.chunks.chunk_counts(task_id)
         runner.bus.publish(
             task_id,
             "chunk",
             {
                 "done": counts["done"],
                 "total": counts["total"],
-                "cached": cached,
+                "cached": int(row.get("cached_chunks") or 0),
                 "failed": counts["failed"],
                 "items": [{"seq": seq, "status": "ok"}],
             },
         )
-    elif res.chunk_id and res.error_code:
-        runner.store.update_chunk_and_recount(
+    elif (
+        res.chunk_id
+        and res.error_code in ("provider_error", "validate")
+        and not cancel_flag.is_set()
+    ):
+        runner.store.chunks.record_retranslate_error(
             task_id,
             res.chunk_id,
-            {"error_code": res.error_code},
-            cached=cached,
-            progress=progress,
+            res.error_code,
+            parent=row["published_rev"],
+            execution_no=row["execution_no"],
         )
     runner.emit_log(task_id, f"retranslate: {res.message}", secrets.api_key, force=True)
     runner.store.tasks.heartbeat(task_id)

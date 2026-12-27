@@ -50,6 +50,39 @@ class ChunkRepo(_Repo):
                 ],
             )
 
+    def replace_revision(self, task_id: str, rows: list[dict[str, Any]]) -> None:
+        """一次切换已验收的完整块集，保留失败原因与重试记录。"""
+        with self._tx() as conn:
+            conn.execute("DELETE FROM chunks WHERE task_id = ?", (task_id,))
+            conn.executemany(
+                "INSERT INTO chunks (task_id, seq, chunk_id, src_file, byte_start, byte_end,"
+                " kind, src_text, status, translation, error_code, attempts, warnings)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    (
+                        task_id,
+                        r["seq"],
+                        r["chunk_id"],
+                        r["src_file"],
+                        r["byte_start"],
+                        r["byte_end"],
+                        r["kind"],
+                        r["src_text"],
+                        r["status"],
+                        r.get("translation"),
+                        r.get("error_code"),
+                        r.get("attempts", 0),
+                        r.get("warnings"),
+                    )
+                    for r in rows
+                ),
+            )
+            counts = self.chunk_counts(task_id)
+            conn.execute(
+                "UPDATE tasks SET total_chunks = ?, done_chunks = ?, failed_chunks = ? WHERE id = ?",
+                (counts["total"], counts["done"], counts["failed"], task_id),
+            )
+
     def has_chunks(self, task_id: str) -> bool:
         """Chunks 有行 = parsing 已完成（断点跳过判据）。"""
         row = self.conn.execute(
@@ -57,13 +90,12 @@ class ChunkRepo(_Repo):
         ).fetchone()
         return row is not None
 
-    def chunk_exists(self, task_id: str, seq: int) -> bool:
-        """检查 ``(task_id, seq)`` 分块是否存在，用于单块重译端点校验。"""
+    def chunk_id_at(self, task_id: str, seq: int) -> str | None:
+        """定点校验阅读器所选分块，不读取正文。"""
         row = self.conn.execute(
-            "SELECT 1 FROM chunks WHERE task_id = ? AND seq = ? LIMIT 1",
-            (task_id, seq),
+            "SELECT chunk_id FROM chunks WHERE task_id = ? AND seq = ?", (task_id, seq)
         ).fetchone()
-        return row is not None
+        return row["chunk_id"] if row else None
 
     def all_chunks(self, task_id: str) -> list[dict[str, Any]]:
         """全量 chunks 按 seq 序（重建 done_map / splice 用）。"""
@@ -228,6 +260,23 @@ class ChunkRepo(_Repo):
         self.conn.execute(
             f"UPDATE chunks SET {sets} WHERE task_id = ? AND chunk_id = ?",  # noqa: S608 -- 键名全为内部白名单
             (*fields.values(), task_id, chunk_id),
+        )
+
+    def record_retranslate_error(
+        self,
+        task_id: str,
+        chunk_id: str,
+        error_code: str,
+        *,
+        parent: int,
+        execution_no: int,
+    ) -> None:
+        """只为仍在使用的旧稿记录模型调用失败，保留原译、状态和计数。"""
+        self.conn.execute(
+            "UPDATE chunks SET error_code = ? WHERE task_id = ? AND chunk_id = ?"
+            " AND EXISTS(SELECT 1 FROM tasks WHERE id = chunks.task_id"
+            " AND published_rev = ? AND execution_no = ? AND status IN ('done','partial'))",
+            (error_code, task_id, chunk_id, parent, execution_no),
         )
 
     def chunk_counts(self, task_id: str) -> dict[str, int]:

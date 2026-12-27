@@ -13,18 +13,20 @@ unquote 严格超集口径）。落点不选 ``store/_common``（其约定是「
 
 from __future__ import annotations
 
-import asyncio
 import re
+from functools import partial
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from texlate.server.store import TERMINAL_STATUSES, slim_task_dir
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
     from typing import IO
 
     from texlate.server.routers.deps import AppDeps
+    from texlate.server.runner import TaskRunner
     from texlate.server.store import Store
 
 # 任务目录里的本地状态件：不是可服务产物（不进 files 表），但 sweep
@@ -37,51 +39,57 @@ _TASK_LOCAL_KEEP = frozenset(
 )
 
 
+def published_input_root(task_root: Path, row: Mapping[str, object]) -> Path:
+    """首译使用任务根，重新取译使用发布事务选中的独占目录。"""
+    name = row.get("published_input")
+    return task_root / str(name) if name else task_root
+
+
 async def slim_terminal_tasks(
     store: Store,
     tasks_dir: Path,
     *,
-    skip: set[str],
+    runner: TaskRunner,
     tenant: str | None = None,
     dry: bool = False,
 ) -> tuple[int, int]:
     """终态任务瘦身扫描 → ``(slimmed, freed_bytes)``。
 
     白名单 = files 表登记路径（``file_get`` 可服务面）+ ``_TASK_LOCAL_KEEP``
-    本地状态件；产物/记录全留，done/partial 追加 ``zh``/``base`` 整树——
+    本地状态件。保留已发布稿的修订快照、修复补丁与 ``base`` 整树。
     单块重译（``_ensure_scans`` 重解析 base/ + resplice 写 zh/）与
     share 打包的 glossary 指纹都读活树。``dry=True`` 同口径只算不删——
     给 UI 出「约可释放 X」预估。
 
-    ``skip`` = 调用方排除集（runner ``inflight_task_ids``）——retry
-    竞窗靠它 + 逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，
-    下拍再瘦）。``slim_task_dir`` 的 rmtree 级重 I/O 逐任务
-    ``to_thread`` 卸出 loop。
+    每个任务独立复核在途状态，清理期间由 runner 拒绝同任务重试或重译。
     """
     slimmed = 0
     freed = 0
     for tid in store.tasks.terminal_task_ids(tenant):
-        if tid in skip:
-            continue
         row = store.get(tid)
         if row is None or str(row["status"]) not in TERMINAL_STATUSES:
             continue
         files = store.files.list_files(tid)
         keep = {str(rec["path"]) for rec in files.values()} | _TASK_LOCAL_KEEP
         keep_dirs_list: list[str] = []
-        if str(row["status"]) in ("done", "partial"):
-            keep_dirs_list.append("base")
+        if row["published_rev"] or str(row["status"]) in ("done", "partial"):
+            root = tasks_dir / tid
+            inputs = published_input_root(root, row).relative_to(root)
+            keep_dirs_list.append((inputs / "base").as_posix())
+            keep.add((inputs / "export-state/prefix.json").as_posix())
             dual_rec = files.get("dual_json")
             if dual_rec is not None:
                 dual_rel = str(dual_rec["path"])
                 if "/" in dual_rel:
                     build_rel = dual_rel.rsplit("/", 1)[0]
+                    keep.add(f"{build_rel}/revision.json")
                     keep.add(f"{build_rel}/seqpos.json")
                     keep.add(f"{build_rel}/sentmap.json")
                     keep_dirs_list.append(f"{build_rel}/fix-overlay")
-        n = await asyncio.to_thread(
+        walk = partial(
             slim_task_dir, tasks_dir / tid, keep, tuple(keep_dirs_list), dry=dry
         )
+        n = await runner.slim_if_idle(tid, walk, dry=dry)
         if n:
             slimmed += 1
             freed += n

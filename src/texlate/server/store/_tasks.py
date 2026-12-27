@@ -194,7 +194,9 @@ class TaskRepo(_Repo):
         ).fetchone()
         return dict(row) if row else None
 
-    def find_needs_auth_by_cache_key(self, cache_key: str) -> dict[str, Any] | None:
+    def find_needs_auth_by_cache_key(
+        self, cache_key: str, *, tenant: str | None = None
+    ) -> dict[str, Any] | None:
         """查找同 ``cache_key`` 的 ``needs_auth`` 终态任务，供缺 key 重交复用。
 
         ``needs_auth`` 不在 ``uq_tasks_cachekey_active`` 谓词内（不占唯一
@@ -203,12 +205,14 @@ class TaskRepo(_Repo):
         """
         row = self.conn.execute(
             "SELECT * FROM tasks WHERE cache_key = ? AND status = 'needs_auth'"
-            " ORDER BY created_at DESC LIMIT 1",
-            (cache_key,),
+            " AND (? IS NULL OR tenant = ?) ORDER BY created_at DESC LIMIT 1",
+            (cache_key, tenant, tenant),
         ).fetchone()
         return dict(row) if row else None
 
-    def find_reusable(self, cache_key: str) -> dict[str, Any] | None:
+    def find_reusable(
+        self, cache_key: str, *, tenant: str | None = None
+    ) -> dict[str, Any] | None:
         """同 cache_key 已完成任务——reuse 命中依据（仅 ``done``）。
 
         ``partial`` 不收：partial 是降级交付（inject/route reject、修复链未
@@ -221,8 +225,8 @@ class TaskRepo(_Repo):
         row = self.conn.execute(
             "SELECT * FROM tasks WHERE cache_key = ? AND status = 'done'"  # noqa: S608 -- _MOCK_RUN_EXCLUDE 是模块内常量片段，非外部输入
             f"{_MOCK_RUN_EXCLUDE}"
-            " ORDER BY created_at DESC LIMIT 1",
-            (cache_key,),
+            " AND (? IS NULL OR tenant = ?) ORDER BY created_at DESC LIMIT 1",
+            (cache_key, tenant, tenant),
         ).fetchone()
         return dict(row) if row else None
 
@@ -375,6 +379,7 @@ class TaskRepo(_Repo):
                 fields["stage"] = None
                 fields["error_json"] = None
                 fields["finished_at"] = None
+                fields["execution_no"] = row["execution_no"] + 1
             self._set_fields(task_id, fields)
             out = self.get(task_id)
             assert out is not None  # noqa: S101 -- 刚更新的行必然存在

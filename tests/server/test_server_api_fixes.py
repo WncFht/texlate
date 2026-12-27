@@ -13,18 +13,30 @@ from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from conftest import force_status, get_row, make_app, mk_api_task, reg_artifact
+import pytest
+from conftest import (
+    MINI_TEX,
+    FakeFetcher,
+    force_status,
+    get_row,
+    live_app,
+    make_app,
+    make_targz,
+    mk_api_task,
+    reg_artifact,
+    wait_terminal,
+)
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 import texlate.cli as cli_mod
 from texlate.server.http import _loopback_bind
 from texlate.server.store import StoreError
+from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
 
 ARXIV = "2401.00031"
 KEY_A = {"X-Texlate-Key": "sk-tenant-a"}
@@ -278,12 +290,132 @@ class TestOrphanSweep:
         assert stranger.is_dir()
 
 
+class TestArtifactIdentity:
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"engine": "xelatex"},
+            {"glossary": "custom.yaml"},
+            {"main": "supplement.tex"},
+            {"auto_glossary": False},
+            {"seq_marks": False},
+            {"resid_sweep": False},
+            {"context_guidance": False},
+            {"retry_model": "other"},
+            {"fixloop": False},
+            {"env_judge": True},
+        ],
+    )
+    def test_output_options_separate_tasks(
+        self, client: TestClient, change: dict[str, object]
+    ) -> None:
+        tid = mk_api_task(client, ARXIV, headers=KEY)
+        other = mk_api_task(client, ARXIV, headers=KEY, options=change)
+        assert tid != other
+        force_status(client, tid, "done")
+        force_status(client, other, "done")
+        result = client.post(
+            f"/api/arxiv/{ARXIV}/translate", headers=KEY, json={"options": change}
+        )
+        assert result.status_code == HTTPStatus.OK
+        assert result.json()["task_id"] == other
+
+    def test_explicit_defaults_and_operational_options(
+        self, client: TestClient
+    ) -> None:
+        tid = mk_api_task(client, ARXIV, headers=KEY)
+        force_status(client, tid, "done")
+        options = {
+            "engine": "auto",
+            "auto_glossary": True,
+            "seq_marks": True,
+            "resid_sweep": True,
+            "concurrency": 8,
+            "qps": 5,
+            "extra": "ignored",
+        }
+        result = client.post(
+            f"/api/arxiv/{ARXIV}/translate", headers=KEY, json={"options": options}
+        )
+        assert result.status_code == HTTPStatus.OK
+        assert result.json()["task_id"] == tid
+
+    @pytest.mark.parametrize("source", ["eprint", "html"])
+    def test_post_resolve_uses_output_options(
+        self, server_client: TestClient, source: str
+    ) -> None:
+        runner = server_client.app.state.runner
+        options = {"source": source, "engine": "xelatex", "main": "paper.tex"}
+        owner = mk_api_task(server_client, f"{ARXIV}v1", headers=KEY_A, options=options)
+        force_status(server_client, owner, "done")
+        latest = mk_api_task(server_client, ARXIV, headers=KEY_B, options=options)
+        different = mk_api_task(
+            server_client, ARXIV, headers=KEY_B, options={"source": source}
+        )
+
+        def resolve(tid: str) -> str:
+            row = runner.store.get(tid)
+            runner.bind_resolved_cache_key(
+                tid, row, runner.secrets[tid], ARXIV, 1, source=source
+            )
+            return runner.store.get(tid)["cache_key"]
+
+        key = get_row(server_client, owner)["cache_key"]
+        assert server_client.portal.call(resolve, latest) == key
+        assert server_client.portal.call(resolve, different) != key
+
+    @pytest.mark.usefixtures("clean_env")
+    def test_late_hit_builds_editable_task(self, tmp_path: Path) -> None:
+        """latest 解析到已有版本也应独立解析分块，不能只复制文件就标为完成。"""
+        app = live_app(
+            tmp_path,
+            lambda _ctx: MockTranslator(),
+            fetcher=FakeFetcher(make_targz({"main.tex": MINI_TEX})),
+        )
+        with TestClient(app) as client:
+            pinned = mk_api_task(client, f"{ARXIV}v1")
+            assert wait_terminal(client, pinned)["status"] == "done"
+            # 允许假译文充当已有已完成行，模拟命中同一钉版键。
+            client.portal.call(
+                partial(app.state.store.tasks.update_fields, pinned, is_mock=0)
+            )
+            latest = mk_api_task(client, ARXIV)
+            assert wait_terminal(client, latest)["status"] == "done"
+            assert (
+                get_row(client, latest)["cache_key"]
+                == get_row(client, pinned)["cache_key"]
+            )
+            assert client.get(f"/api/task/{latest}/chunks").json()["total"] > 0
+            assert (app.state.runner.task_dir(latest) / "base" / "main.tex").is_file()
+
+    def test_resolved_active_collision_releases_latest(
+        self, client: TestClient
+    ) -> None:
+        pinned = mk_api_task(client, f"{ARXIV}v1", headers=KEY)
+        latest = mk_api_task(client, ARXIV, headers=KEY)
+        runner = client.app.state.runner
+
+        def resolve() -> None:
+            row = runner.store.get(latest)
+            runner.bind_resolved_cache_key(
+                latest, row, runner.secrets[latest], ARXIV, 1
+            )
+            assert row["cache_key"] is None
+            runner.bind_resolved_cache_key(
+                latest, row, runner.secrets[latest], ARXIV, 2
+            )
+
+        client.portal.call(resolve)
+        assert get_row(client, latest)["cache_key"] is None
+        assert get_row(client, pinned)["cache_key"]
+        assert mk_api_task(client, ARXIV, headers=KEY) != latest
+
+
 class TestCrossTenantReuse:
     def test_done_hit_creates_tenant_owned_task(
         self, server_client: TestClient
     ) -> None:
-        """跨租户 done 命中 → 202 建行（存 alias 键逼 worker 物化），
-        不再回对方永远读不到的 task_id。"""
+        """跨租户只共享段缓存，各自拥有完整任务与同一钉版键。"""
         tid_a = mk_api_task(server_client, f"{ARXIV}v1", headers=KEY_A)
         force_status(server_client, tid_a, "done")
         r = server_client.post(
@@ -298,8 +430,14 @@ class TestCrossTenantReuse:
         row_a = get_row(server_client, tid_a)
         row_b = get_row(server_client, tid_b)
         assert row_b["tenant"] != row_a["tenant"]
-        # alias（无版本）键——stored≠resolved 触发 _post_resolve_reuse 物化
-        assert "@" not in row_b["cache_key"]
+        assert row_b["arxiv_id"] == f"{ARXIV}v1"
+        assert row_b["cache_key"] == row_a["cache_key"]
+        force_status(server_client, tid_b, "done")
+        # 较新的异租户行不能遮住本租户可读的产物。
+        again = server_client.post(
+            f"/api/arxiv/{ARXIV}v1/translate", json={}, headers=KEY_A
+        )
+        assert again.json()["task_id"] == tid_a
 
     def test_same_tenant_done_hit_reuses(self, server_client: TestClient) -> None:
         """同租户命中仍走 200 reuse 直返。"""

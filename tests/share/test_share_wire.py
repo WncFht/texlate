@@ -66,7 +66,11 @@ def _seed_index(pa: TestClient, pa_dir: Path, pb_dir: Path) -> dict:
         target_lang=snap["target_lang"],
     )
     tdir = pa_dir / "tasks" / str(snap["task_id"])
-    bdir = tdir / "builds" / f"rev-{snap['published_rev']}-{snap['published_engine']}"
+    rec = pa.portal.call(
+        pa.app.state.store.files.file_record, snap["task_id"], "dual_json"
+    )
+    assert rec["rev"] == snap["published_rev"]
+    bdir = (tdir / rec["path"]).parent
     share_pack_publish(bdir, parts, pb_dir / "share")
     return snap
 

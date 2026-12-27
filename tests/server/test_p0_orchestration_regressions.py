@@ -23,7 +23,7 @@ from conftest import (
 
 from texlate.latex.model import Chunk, ScanResult, Span
 from texlate.pipeline import share as pipe_share
-from texlate.pipeline.config import RunResult
+from texlate.pipeline.config import BuildArtifacts, RunResult
 from texlate.pipeline.doc import _CancellableTranslator
 from texlate.pipeline.html import emit_html_artifacts
 from texlate.pipeline.share import (
@@ -41,7 +41,6 @@ from texlate.server.runner import (
 from texlate.server.runner.tex import run_tex_or_share
 from texlate.server.runner.translate import (
     apply_env_judge,
-    sync_logfix_chunks,
 )
 from texlate.server.store import new_task_id
 from texlate.xlat.client import ChatClient, UsageRecord
@@ -455,7 +454,18 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
             engine="hjfy-pdflatex",
             rev=1,
             main_rel="main.tex",
-            stats={"updated_translations": {"cid-0": "新修复译文"}},
+            artifacts=BuildArtifacts(1, "hjfy-pdflatex", tdir),
+            stats={
+                "effective_rows": [
+                    {**c0, "translation": "新修复译文"},
+                    {
+                        **c1,
+                        "status": "fallback_orig",
+                        "translation": c1["src_text"],
+                        "error_code": "logfix_reverted",
+                    },
+                ]
+            },
         )
 
     from texlate.server.runner import tex as runner_tex  # noqa: PLC0415
@@ -505,33 +515,13 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
     assert by_cid["cid-1"]["error_code"] == "logfix_reverted"
 
 
-def test_sync_logfix_chunks_noop_when_unchanged(tmp_path: Path) -> None:
-    """``_sync_logfix_chunks`` does nothing when logfix changed no translations."""
-    store = mk_store(tmp_path)
-    bus = EventBus(store)
-    runner = TaskRunner(store, bus, tmp_path)
-    row = mk_task_row(store)
-    tid = str(row["id"])
-    store.chunks.insert_chunks(tid, [mk_chunk_row(0, chunk_id="c0", src_text="Hi")])
-    store.flush_chunk_batch(
-        tid,
-        [("c0", {"status": "ok", "translation": "你好"})],
-        [],
-        {"total": 1, "done": 1, "cached": 0, "failed": 0, "tokens": 0, "progress": 85},
-    )
-    sync_logfix_chunks(
-        runner, tid, row, store.all_chunks(tid), {"c0": "你好"}, {"c0": "你好"}
-    )
-    assert store.all_chunks(tid)[0]["translation"] == "你好"
-
-
 # ---------------------------------------------------------------- Parity & polish regressions
 
 
-def test_task_retry_main_wipe_resets_published_rev_and_engine(
+def test_task_retry_main_preserves_published_rev_and_engine(
     client: TestClient, tmp_path: Path
 ) -> None:
-    """``task_retry`` resets ``published_rev=0`` and ``published_engine=None`` on full wipe."""
+    """A queued main switch leaves the previous publication intact."""
     store = client.app.state.store
     tid = new_task_id()
 
@@ -568,8 +558,9 @@ def test_task_retry_main_wipe_resets_published_rev_and_engine(
 
     got = client.portal.call(check)
     assert got is not None
-    assert got["published_rev"] == 0
-    assert got["published_engine"] is None
+    assert got["published_rev"] == 3  # noqa: PLR2004
+    assert got["published_engine"] == "xelatex"
+    assert got["main_tex"] == "old.tex"
 
 
 def test_share_pack_publish_unpacks_once(

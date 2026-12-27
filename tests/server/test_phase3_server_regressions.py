@@ -291,7 +291,7 @@ def test_store_tx_reentrant_and_upgrade_v2_to_v3(tmp_path: Path) -> None:
     store.open()
     try:
         assert store.conn.isolation_level is None
-        assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+        assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
         idx_names = {
             r[1] for r in store.conn.execute("PRAGMA index_list(translation_cache)")
         }

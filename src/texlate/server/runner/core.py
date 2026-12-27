@@ -7,7 +7,6 @@ import contextlib
 import json
 import logging
 import secrets as secrets_mod
-import shutil
 import sqlite3
 import threading
 import time
@@ -15,7 +14,6 @@ from collections import Counter
 from concurrent.futures import Future
 from dataclasses import dataclass
 from http import HTTPStatus
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 from texlate.arxiv.cache import SourceCache
@@ -32,7 +30,7 @@ from texlate.pipeline.config import (
     row_json,
 )
 from texlate.pipeline.share import cache_key_for
-from texlate.server._common import confine_task_path
+from texlate.server._common import published_input_root
 from texlate.server.auth import env_base_url, env_model, resolve_auth, routed_auth
 from texlate.server.logredact import scrub
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
@@ -47,15 +45,22 @@ from texlate.server.runner.state import (
 from texlate.server.runner.tex import execute_retranslate, run_tex_or_share
 from texlate.server.runner.translators import channel_of
 from texlate.server.settings import SettingsStore, server_mode
-from texlate.server.store import ACTIVE_STATUSES, TERMINAL_STATUSES, Store
+from texlate.server.store import (
+    ACTIVE_STATUSES,
+    TERMINAL_STATUSES,
+    StalePublicationError,
+    Store,
+)
 from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
+    from pathlib import Path
 
     from texlate.arxiv.fetch import Fetcher
     from texlate.compile.engine import Engine
     from texlate.server.events import EventBus
+    from texlate.server.store import RevisionInput
     from texlate.xlat.pipeline import Translator
 
 log = logging.getLogger(__name__)
@@ -69,6 +74,8 @@ _STOP_DRAIN_TIMEOUT_S: Final = 10.0
 class _RetranslateJob:
     task_id: str
     seq: int
+    execution_no: int
+    chunk_id: str
     secrets: Secrets | None = None
 
 
@@ -108,6 +115,7 @@ class TaskRunner:
         self._queue: asyncio.Queue[str | _RetranslateJob] | None = None
         self._pending_enqueue: list[str | _RetranslateJob] = []
         self._queued_counts: Counter[str] = Counter()
+        self._slimming: set[str] = set()
         self._retr_pending: set[tuple[str, int]] = set()
         self._dispatcher: asyncio.Task[None] | None = None
         self._ticker: asyncio.Task[None] | None = None
@@ -203,18 +211,22 @@ class TaskRunner:
         if row["status"] not in ("done", "partial"):
             msg = f"task {task_id} status {row['status']} not retranslatable"
             raise ValueError(msg)
-        base_dir = self.data_dir / "tasks" / task_id / "base"
+        if task_id in self._slimming:
+            msg = f"task {task_id} is being slimmed"
+            raise ValueError(msg)
+        base_dir = published_input_root(self.task_dir(task_id), row) / "base"
         if not base_dir.is_dir():
             msg = f"task {task_id} has no base/ tree"
             raise ValueError(msg)
-        if not self.store.chunks.chunk_exists(task_id, seq):
+        chunk_id = self.store.chunks.chunk_id_at(task_id, seq)
+        if chunk_id is None:
             msg = f"task {task_id} has no chunk seq={seq}"
             raise ValueError(msg)
         key = (task_id, seq)
         if key in self._retr_pending:
             return
         self._retr_pending.add(key)
-        job = _RetranslateJob(task_id=task_id, seq=seq, secrets=secrets)
+        job = _RetranslateJob(task_id, seq, row["execution_no"], chunk_id, secrets)
         self._queued_counts[task_id] += 1
         if self._queue is not None:
             self._queue.put_nowait(job)
@@ -234,13 +246,28 @@ class TaskRunner:
         ids = {tid for tid, count in self._queued_counts.items() if count > 0}
         if self._current is not None:
             ids.add(self._current[0])
-        return ids
+        return ids | self._slimming
+
+    async def slim_if_idle(
+        self, task_id: str, walk: Callable[[], int], *, dry: bool
+    ) -> int:
+        """白名单读取到登记清理之间不让出事件循环。取消请求也要等文件线程退出才解锁。"""
+        if task_id in self._queued_counts or self.has_blocking_job(task_id):
+            return 0
+        if dry:
+            return await asyncio.to_thread(walk)
+        future = asyncio.get_running_loop().run_in_executor(None, walk)
+        self._slimming.add(task_id)
+        future.add_done_callback(lambda _: self._slimming.discard(task_id))
+        return await asyncio.shield(future)
 
     def has_blocking_job(self, task_id: str) -> bool:
         """返回任务是否正在执行或仍有待处理的单块重译作业（用于 retry 并发护栏）。"""
         if self._current is not None and self._current[0] == task_id:
             return True
-        return any(tid == task_id for tid, _seq in self._retr_pending)
+        return task_id in self._slimming or any(
+            tid == task_id for tid, _seq in self._retr_pending
+        )
 
     # ------------------------------------------------------------ 运行时公开接口（线程桥接、存储与事件推送）
 
@@ -297,38 +324,7 @@ class TaskRunner:
             self._src_cache = SourceCache(self.data_dir / "src-cache")
         return self._src_cache
 
-    def materialize_reuse(
-        self, task_id: str, task_root: Path, hit: Mapping[str, Any]
-    ) -> int:
-        """将命中复用任务的已发布产物复制到当前任务目录并原子发布。"""
-        hit_id = str(hit["id"])
-        hit_root = self.task_dir(hit_id)
-        n = 0
-        rev = int(hit.get("published_rev") or 0)
-        engine = hit.get("published_engine")
-        file_specs: dict[str, dict[str, Any]] = {}
-        for kind, f in self.store.files.list_files(hit_id).items():
-            rel = str(f["path"])
-            src = confine_task_path(hit_root, rel, must_exist=True)
-            dst = confine_task_path(task_root, rel, must_exist=False)
-            if src is None or dst is None:
-                continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
-            size, sha = file_meta(dst)
-            file_specs[kind] = {
-                "path": Path(rel).as_posix(),
-                "bytes": size,
-                "sha256": sha,
-            }
-            n += 1
-        if n > 0:
-            self.store.publish_revision(
-                task_id, rev, str(engine) if engine else None, file_specs
-            )
-        return n
-
-    def try_post_resolve_reuse(  # noqa: PLR0913
+    def bind_resolved_cache_key(  # noqa: PLR0913
         self,
         task_id: str,
         row: dict[str, Any],
@@ -337,14 +333,14 @@ class TaskRunner:
         ver: int | None,
         *,
         source: str = "eprint",
-    ) -> dict[str, Any] | None:
-        """在解析出 arXiv 具体版本号后重算缓存键并尝试复用已完成任务。"""
-        if row["kind"] not in ("arxiv", "arxiv_html"):
-            return None
+    ) -> None:
+        """钉版后仅更新寻址，继续本任务的解析、翻译与发布，保留完整的可编辑状态。"""
+        if row["published_rev"] or row["kind"] not in ("arxiv", "arxiv_html"):
+            return
+        stored = row.get("cache_key")
+        if not stored:
+            return
         opts = row_json(row, "options_json")
-        stored = str(row.get("cache_key") or "")
-        if not stored or str(opts.get("prefer") or "reuse") == "fresh":
-            return None
         effort = self.reasoning_effort_for(secrets)
         resolved_key = cache_key_for(
             arxiv_id=base_id,
@@ -355,17 +351,19 @@ class TaskRunner:
             source=source,
             front_matter=front_matter_of(opts),
             reasoning_effort=effort,
+            options=opts,
+            config=row_json(row, "config_json"),
         )
         if resolved_key == stored:
-            return None
-        hit = self.store.tasks.find_reusable(resolved_key)
-        if hit is not None:
-            return hit
-        if self.store.tasks.find_active_by_cache_key(resolved_key) is None:
-            with contextlib.suppress(sqlite3.IntegrityError):
-                self.store.tasks.update_fields(task_id, cache_key=resolved_key)
-                row["cache_key"] = resolved_key
-        return None
+            return
+        try:
+            self.store.tasks.update_fields(task_id, cache_key=resolved_key)
+        except sqlite3.IntegrityError:
+            # 钉版任务已占活动槽。不得留下 latest 别名供后续其他版本复用。
+            self.store.tasks.update_fields(task_id, cache_key=None)
+            row["cache_key"] = None
+        else:
+            row["cache_key"] = resolved_key
 
     # ------------------------------------------------------------ SSE 事件推送与产物发布
 
@@ -455,7 +453,7 @@ class TaskRunner:
 
         self.on_loop(_do)
 
-    def publish_artifacts_atomic(
+    def publish_artifacts_atomic(  # noqa: PLR0913
         self,
         task_id: str,
         rev: int,
@@ -463,26 +461,48 @@ class TaskRunner:
         artifacts: BuildArtifacts,
         *,
         force: bool = False,
+        execution_no: int | None = None,
+        chunk_rows: list[dict[str, Any]] | None = None,
+        revision_input: RevisionInput | None = None,
     ) -> None:
         """计算产物文件大小与哈希后，在事件循环线程原子发布修订版。"""
         task_root = self.task_dir(task_id).resolve()
         file_specs: dict[str, dict[str, Any]] = {}
         for kind, path in artifacts.files.items():
             if not path.is_file():
-                continue
+                raise FileNotFoundError(path)
             rel = path.resolve().relative_to(task_root).as_posix()
             size, sha = file_meta(path)
             file_specs[kind] = {"path": rel, "bytes": size, "sha256": sha}
 
         def _commit() -> None:
-            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
+            if (
+                execution_no is None
+                and not force
+                and self.status_of(task_id) in TERMINAL_STATUSES
+            ):
                 return
             self.store.publish_revision(
                 task_id,
                 rev,
                 engine,
                 file_specs,
-                remove_kinds=("md_zip",) if "zh_pdf" in file_specs else (),
+                remove_kinds=(
+                    (
+                        "md_zip",
+                        "dual_json",
+                        "zh_pdf",
+                        "en_pdf",
+                        "zh_src_zip",
+                        "compile_log",
+                    )
+                    if execution_no is not None
+                    else ()
+                ),
+                execution_no=execution_no,
+                chunk_rows=chunk_rows,
+                retranslate=force,
+                revision_input=revision_input,
             )
 
         self.on_loop(_commit)
@@ -586,7 +606,10 @@ class TaskRunner:
             self._pop_queued_count(item_tid)
             try:
                 if isinstance(item, _RetranslateJob):
-                    await self._dispatch_retranslate(item)
+                    try:
+                        await self._dispatch_retranslate(item)
+                    finally:
+                        self._retr_pending.discard((item.task_id, item.seq))
                     continue
                 task_id = item
                 row = self.store.get(task_id)
@@ -645,9 +668,14 @@ class TaskRunner:
             )
 
     async def _dispatch_retranslate(self, job: _RetranslateJob) -> None:
-        self._retr_pending.discard((job.task_id, job.seq))
         row = self.store.get(job.task_id)
-        if row is None or row["status"] not in ("done", "partial"):
+        # 另一段可以先发布。只有执行轮次和目标块仍一致时才在最新版本上重译。
+        if (
+            row is None
+            or row["status"] not in ("done", "partial")
+            or row["execution_no"] != job.execution_no
+            or self.store.chunks.chunk_id_at(job.task_id, job.seq) != job.chunk_id
+        ):
             return
         sec = job.secrets or Secrets(model=str(row["model"]))
         cancel_flag = threading.Event()
@@ -665,6 +693,8 @@ class TaskRunner:
                     cancel_flag, task, f"retranslate {job.task_id} seq={job.seq}"
                 )
                 raise
+        except StalePublicationError as exc:
+            log.info("discarding %s", exc)
         except Exception:
             log.exception("retranslate %s seq=%d escaped", job.task_id, job.seq)
         finally:
@@ -739,6 +769,8 @@ class TaskRunner:
                     progress=None,
                 )
             raise
+        except StalePublicationError as e:
+            log.info("discarding %s", e)
         except StageError as e:
             clean = scrub(str(e), secrets.api_key)
             self.finish_terminal(

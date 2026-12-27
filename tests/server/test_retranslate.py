@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import time
 from functools import partial
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
 from conftest import (
     FakeEngine,
+    live_app,
     make_app,
     mk_chunk_row,
     mk_task_row,
@@ -290,3 +292,41 @@ class TestEnqueueGates:
             base.mkdir(parents=True)
             with pytest.raises(ValueError, match="no chunk"):
                 c.portal.call(partial(runner.enqueue_retranslate, tid, 9))
+
+
+def test_retranslate_same_text_has_target_specific_publication_proof(
+    tmp_path: Path,
+    clean_env: pytest.MonkeyPatch,  # noqa: ARG001 -- fixture 清理环境
+) -> None:
+    """旧页面的段号和新页面撞号时拒绝；同文重译仍有独立发布回执。"""
+    app = live_app(tmp_path, lambda _: MockTranslator(zh="原译"))
+    with TestClient(app) as client:
+        tid = upload_tex(client)["task_id"]
+        assert wait_terminal(client, tid)["status"] == "done"
+        url = f"/api/task/{tid}"
+        before = client.get(f"{url}/chunks?seqs=0").json()
+        chunk_id = before["chunks"][0]["chunk_id"]
+        dual_url = client.get(f"{url}/reader").json()["dual_url"]
+        version = dual_url.split("version=")[-1]
+        endpoint = f"{url}/chunk/0/retranslate"
+        target = {"chunk_id": chunk_id, "dual_version": version}
+        for stale in ({"chunk_id": "old"}, {"dual_version": "old"}):
+            conflict = client.post(endpoint, params=target | stale)
+            assert conflict.status_code == HTTPStatus.CONFLICT
+            assert conflict.json()["code"] == "version_mismatch"
+
+        ack = client.post(endpoint, params=target)
+        assert ack.status_code == HTTPStatus.ACCEPTED, ack.text
+        key = "X-Texlate-Retranslate-Cursor"
+        cursor = ack.headers[key]
+        _wait_event(tmp_path / "data" / "texlate.db", tid, "chunk #0 已重译")
+        result = client.get(f"{url}/chunks?seqs=0", headers={key: cursor})
+        assert result.json() == before
+        assert result.headers[key] == cursor
+        other = client.get(f"{url}/chunks?seqs=1", headers={key: cursor})
+        assert key not in other.headers
+        execution, seq, after = cursor.split(":")
+        old = f"{int(execution) - 1}:{seq}:{after}"
+        for target_seq in (0, 9999):
+            stale = client.get(f"{url}/chunks?seqs={target_seq}", headers={key: old})
+            assert stale.status_code == HTTPStatus.CONFLICT

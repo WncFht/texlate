@@ -76,7 +76,11 @@ def _produce_pack(pa: TestClient, data_dir: Path, **kp_over: str) -> tuple[bytes
     )
     parts.update(kp_over)
     tdir = data_dir / "tasks" / tid
-    bdir = tdir / "builds" / f"rev-{snap['published_rev']}-{snap['published_engine']}"
+    rec = pa.portal.call(
+        pa.app.state.store.files.file_record, snap["task_id"], "dual_json"
+    )
+    assert rec["rev"] == snap["published_rev"]
+    bdir = (tdir / rec["path"]).parent
     return pack_share(bdir, parts, out_dir=tdir).read_bytes(), snap
 
 
@@ -170,8 +174,10 @@ class TestShareImport:
         r = pb.get(f"/api/task/{tid}/reader")
         assert r.status_code == HTTPStatus.OK
         doc = r.json()
-        assert doc["documents"]["translated"]["url"] == f"/api/files/{tid}/zh.pdf"
-        assert doc["documents"]["original"]["url"] == f"/api/files/{tid}/en.pdf"
+        for side, name in (("translated", "zh.pdf"), ("original", "en.pdf")):
+            pdf = doc["documents"][side]
+            assert pdf["url"] == f"/api/files/{tid}/{name}?version={pdf['version']}"
+            assert pb.get(pdf["url"]).status_code == HTTPStatus.OK
         assert doc["view"] == "pdf"
         dual = pb.get(f"/api/files/{tid}/dual.json").json()
         assert dual["chunks"]

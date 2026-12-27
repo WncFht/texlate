@@ -21,10 +21,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.core.config import ENV_CACHE_SCOPE, env_str, utc_now
+from texlate.core.config import (
+    ENV_CACHE_SCOPE,
+    ENV_ENV_JUDGE,
+    ENV_NO_RESID_SWEEP,
+    ENV_NO_SEQ_MARKS,
+    env_flag,
+    env_str,
+    opt_switch,
+    utc_now,
+)
 from texlate.core.fs import safe_is_file
 from texlate.core.text import CJK_RX, append_jsonl
-from texlate.pipeline.config import ShareRejectError, front_matter_of
+from texlate.pipeline.config import RepairPolicy, ShareRejectError, front_matter_of
 from texlate.xlat.prompts import PROMPT_VERSION
 from texlate.xlat.validate import validate_pair
 
@@ -144,6 +153,39 @@ def cache_scope() -> str:
     return "shared"
 
 
+def _artifact_options(
+    options: Mapping[str, Any], config: Mapping[str, Any]
+) -> dict[str, object]:
+    """仅选取影响产物的参数。并发、鉴权、审计及任意扩展字段不参与寻址。"""
+    repair = RepairPolicy.resolve(options)
+    glossary = str(options.get("glossary") or config.get("glossary") or "")
+    return {
+        "engine": str(options.get("engine") or "auto"),
+        "main": str(options.get("main") or ""),
+        "glossary": glossary,
+        "glossary_dir": str(config.get("glossary_dir") or "") if glossary else "",
+        "auto_glossary": opt_switch(options, "auto_glossary", lambda: True),
+        "context_guidance": opt_switch(options, "context_guidance", lambda: True),
+        "retry_model": str(options.get("retry_model") or "").strip(),
+        "custom_system_prompt": str(options.get("custom_system_prompt") or ""),
+        "send_temperature": bool(options.get("send_temperature")),
+        "fixloop": repair.fixloop,
+        "logfix": repair.logfix,
+        "fixloop_llm": opt_switch(options, "fixloop_llm", lambda: False),
+        "env_judge": opt_switch(
+            options, "env_judge", lambda: env_flag(ENV_ENV_JUDGE, default=False)
+        ),
+        "resid_sweep": opt_switch(
+            options,
+            "resid_sweep",
+            lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False),
+        ),
+        "seq_marks": opt_switch(
+            options, "seq_marks", lambda: not env_flag(ENV_NO_SEQ_MARKS, default=False)
+        ),
+    }
+
+
 def cache_key_for(  # noqa: PLR0913
     *,
     arxiv_id: str,
@@ -154,6 +196,9 @@ def cache_key_for(  # noqa: PLR0913
     source: str = "eprint",
     front_matter: frozenset[str] | None = None,
     reasoning_effort: str = "",
+    options: Mapping[str, Any] | None = None,
+    config: Mapping[str, Any] | None = None,
+    glossary_hash: str = "",
 ) -> str:
     """计算产物级去重缓存键（按显式 ``PIPELINE_SCHEMA`` + ``PROMPT_VERSION`` 寻址）。"""
     ver = f"v{version}" if version else ""
@@ -166,6 +211,13 @@ def cache_key_for(  # noqa: PLR0913
         material += f"|fm:{','.join(sorted(front_matter))}"
     if reasoning_effort:
         material += f"|re:{reasoning_effort}"
+    # 显式任务参数（含空前言集合）隔离旧键，防止历史非默认产物命中默认请求。
+    if options is not None or front_matter is not None or glossary_hash:
+        output = _artifact_options(options or {}, config or {})
+        output["glossary_hash"] = glossary_hash
+        material += "|output:" + json.dumps(
+            output, sort_keys=True, separators=(",", ":")
+        )
     if cache_scope() == "per_key":
         material += f"|k:{hashlib.sha256(api_key.encode()).hexdigest()[:16]}"
     return hashlib.sha256(material.encode()).hexdigest()

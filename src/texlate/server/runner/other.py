@@ -93,19 +93,9 @@ async def run_html_task(
         }
         runner.store.tasks.update_fields(task_id, **upd)
         row.update(upd)
-        hit = runner.try_post_resolve_reuse(
+        runner.bind_resolved_cache_key(
             task_id, row, secrets, fetched.base_id, fetched.version, source="html"
         )
-        if hit is not None:
-            n = await asyncio.to_thread(
-                runner.materialize_reuse,
-                task_id,
-                task_root,
-                hit,
-            )
-            if n > 0:
-                runner.finish_terminal(task_id, row, "done")
-                return
         src_html = src_dir / "index.html"
         src_html.write_text(fetched.html, encoding="utf-8", newline="")
         size, sha = file_meta(src_html)

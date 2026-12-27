@@ -14,8 +14,9 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Body, FastAPI, Query, Request, Response
+from fastapi import Body, FastAPI, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import Field, TypeAdapter
 from sse_starlette.sse import EventSourceResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
@@ -64,10 +65,20 @@ _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 _LIST_ERROR_MESSAGE_MAX = 300
 _TRANSLATE_BODY_DEFAULT = Body(default_factory=TranslateRequest)
 _RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
+_RETRANSLATE_CURSOR = "X-Texlate-Retranslate-Cursor"
+_RetranslateCursor = Annotated[
+    str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}:[0-9]{1,18}$")
+]
+_CURSOR_HEADERS = {
+    _RETRANSLATE_CURSOR: {
+        "description": "POST 返回入队前游标。定点 GET 仅在该段成功发布后回传同一游标。",
+        "schema": TypeAdapter(_RetranslateCursor).json_schema(),
+    }
+}
 
 
 async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
-    """切换主文件或模拟重试时清理分块、``base/``、``builds/`` 及派生文件记录。"""
+    """仅未发布任务切主或模拟重试时清理分块、``base/``、``builds/`` 及派生文件记录。"""
     deps.store.chunks.delete_chunks(task_id)
     task_root = deps.task_dir(task_id)
     recs = [
@@ -91,9 +102,14 @@ async def _wipe_retry_artifacts(deps: AppDeps, task_id: str) -> None:
 
 
 def _merge_retry_options(
-    opts: dict[str, Any], payload: RetryRequest, *, mock_done: bool
+    opts: dict[str, Any],
+    payload: RetryRequest,
+    *,
+    mock_done: bool,
+    row: dict[str, Any],
 ) -> tuple[str, str]:
     """合并 retry 增量选项并校验序列化上限，返回 ``(options_json, main_req)``。"""
+    opts.pop("rebuild_only", None)
     body_opts = payload.options.model_dump(exclude_unset=True)
     if body_opts:
         # 合并路径不注入默认值，保留存量任务原有 source 等选项
@@ -103,6 +119,22 @@ def _merge_retry_options(
         opts["no_seg_cache"] = 1
     if payload.main:
         opts["main"] = payload.main
+    published_main = row.get("main_tex")
+    if (
+        row["published_rev"]
+        and row["kind"] in {"arxiv", "upload_tex", "share"}
+        and published_main
+        and not mock_done
+        and payload.options.model_fields_set == {"engine"}
+        and payload.options.engine
+        and (not payload.main or payload.main == published_main)
+    ):
+        # 上次切主文件失败时 options.main 指向未发布的稿件。
+        if row.get("published_options_json"):
+            opts = row_json(row, "published_options_json")
+        opts.update(
+            main=published_main, engine=payload.options.engine, rebuild_only=True
+        )
     return _options_json_checked(opts), str(opts.get("main") or "")
 
 
@@ -139,14 +171,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         prefer = str(options.get("prefer") or "reuse")
         if prefer not in ("reuse", "fresh"):
             return _json_error(400, "options.prefer ∈ reuse|fresh", "invalid_request")
-        # source 已经 _clean_task_options 白名单规范化（eprint|html）。
-        # eprint 是历史默认、键材料不动（存量缓存续命）——仅非默认源追加
-        # ``source=`` 成分（与 worker cache_key_for 的 no-op 默认同语义，
-        # 也让本调用点对未带 source 形参的旧签名兼容）
         source = str(options.get("source") or "eprint")
         kind = "arxiv_html" if source == "html" else "arxiv"
-        # front_matter 改变扫描块集 → 进 dedup 材料分桶（∅ 不配成分，
-        # 与前置全盖过的存量缓存同桶——见 cache_key_for 文档）
         effort = deps.reasoning_effort_for(request, model)
         if effort:
             # options_json 是任务实际运行参数的持久化面——share cache_key
@@ -161,11 +187,13 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             source=source,
             front_matter=front_matter_of(options),
             reasoning_effort=effort,
+            options=options,
+            config=deps.auth(request).settings,
         )
         row, status, extra = deps.create_and_enqueue(
             request,
             kind=kind,
-            arxiv_id=base,
+            arxiv_id=f"{base}v{ver}" if ver else base,
             source_name=arxiv_id,
             title="",
             model=model,
@@ -207,26 +235,31 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
 
         return EventSourceResponse(gen(), ping=15)
 
-    @app.get("/api/task/{task_id}/chunks", response_model=TaskChunksPage)
-    async def task_chunks(
+    @app.get(
+        "/api/task/{task_id}/chunks",
+        response_model=TaskChunksPage,
+        responses={200: {"headers": _CURSOR_HEADERS}},
+    )
+    async def task_chunks(  # noqa: PLR0913, PLR0917 -- FastAPI 查询参数与可选游标
         request: Request,
         task_id: str,
         offset: Annotated[int, Query(ge=0)] = 0,
         # 声明上限必须与 store 钳位同值——高于 CHUNKS_PAGE_MAX 的 limit
         # 会拿 200 却静默丢尾页（clamp 不回告）
         limit: Annotated[int, Query(ge=1, le=CHUNKS_PAGE_MAX)] = 200,
-        # 增量轮询：逗号分隔 seq 集定点取（web 端按 SSE 已知状态只拉脏 seq，
-        # 省掉每 2.5s 全窗几 MB 的重拉）；与 offset/limit 互斥，优先此参数
         seqs: str = "",
+        cursor: Annotated[
+            _RetranslateCursor | None, Header(alias=_RETRANSLATE_CURSOR)
+        ] = None,
     ) -> Response:
-        """Chunk 窄列分页（翻译中流式预览面，fe-U1 配套）。
+        """分块分页与单段重译结果查询。
 
         返回 ``{chunks: [{seq, kind, status, en, zh}], total}``——pending
         块 ``zh`` 为空串；``total`` 是全集大小供前端翻页/进度条。
         ``?seqs=1,2,3`` 定点模式：只回命中 seq 的行（个数 ≤CHUNKS_PAGE_MAX，
         非整数/超限 400），total 语义不变。
         """
-        deps.get_task(request, task_id)
+        task = deps.get_task(request, task_id)
         if seqs:
             try:
                 wanted = {int(s) for s in seqs.split(",") if s.strip()}
@@ -243,6 +276,23 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             rows, total = deps.store.chunks.chunks_page(
                 task_id, offset=offset, limit=limit
             )
+        headers: dict[str, str] = {}
+        if cursor and seqs:
+            execution, seq, after = map(int, cursor.split(":"))
+            # 重译成功发布后才发目标块的 ok 事件；整任务重跑和别段发布都不能确认。
+            if execution != task["execution_no"]:
+                return _json_error(409, "任务已重试，请刷新后重译", "version_mismatch")
+            if (
+                len(rows) == 1
+                and seq == rows[0]["seq"]
+                and any(
+                    item["seq"] == seq and item["status"] == "ok"
+                    for event in deps.store.events.events_since(task_id, after)
+                    if event["type"] == "chunk"
+                    for item in event["data"]["items"]
+                )
+            ):
+                headers[_RETRANSLATE_CURSOR] = cursor
         return JSONResponse(
             {
                 "chunks": [
@@ -257,7 +307,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     for r in rows
                 ],
                 "total": total,
-            }
+            },
+            headers=headers,
         )
 
     # ------------------------------------------------------------ §2.5 helpers
@@ -400,7 +451,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "auth_required",
             )
         options_json, main_req = _merge_retry_options(
-            opts, payload, mock_done=mock_done
+            opts,
+            payload,
+            mock_done=mock_done,
+            row=row,
         )
         # 原子守卫先行——抢到 queued 前不做任何破坏清理。正在执行或待重译
         # 的任务与双发 retry 均在此 409 出局；已取消的陈旧排队项由 dispatcher 跳过
@@ -417,19 +471,14 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         except TransitionError as e:
             return _json_error(409, str(e), "invalid_transition")
         try:
-            if (main_req and main_req != str(row.get("main_tex") or "")) or mock_done:
-                # 换主文件或 mock 重跑 → 解析产物作废（base/、builds/、chunks 清空，src/ 保留）；
-                # 换引擎则直接复用引擎无关的 base/ 与已译 chunks，零重译！
+            upd_fields: dict[str, object] = {"options_json": options_json}
+            change_main = main_req and main_req != str(row.get("main_tex") or "")
+            if change_main or mock_done or payload.options.model_fields_set:
+                upd_fields["cache_key"] = None
+            if (change_main or mock_done) and not row["published_rev"]:
                 await _wipe_retry_artifacts(deps, task_id)
-                upd_fields: dict[str, object] = {
-                    "options_json": options_json,
-                    "published_rev": 0,
-                    "published_engine": None,
-                }
                 if mock_done:
                     upd_fields["is_mock"] = 0
-            else:
-                upd_fields = {"options_json": options_json}
             deps.store.events.clear_warnings(task_id)
             deps.store.tasks.update_fields(task_id, **upd_fields)
         except Exception:
@@ -446,16 +495,20 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
     @app.post(
         "/api/task/{task_id}/chunk/{seq}/retranslate",
         response_model=RetranslateChunkResponse,
+        status_code=202,
+        responses={202: {"headers": _CURSOR_HEADERS}},
     )
-    async def chunk_retranslate(request: Request, task_id: str, seq: int) -> Response:
+    async def chunk_retranslate(  # noqa: PLR0911 -- 分开反馈身份冲突、缺失和鉴权失败
+        request: Request,
+        task_id: str,
+        seq: int,
+        chunk_id: str | None = None,
+        dual_version: str | None = None,
+    ) -> Response:
         """终态任务单块重译入队——202 ``{task_id, seq, status:"queued"}``。
 
-        守卫阶梯：任务存在 + tenant 隔离（``get_task`` 404）→ 状态须
-        done/partial（reader 消费面——ACTIVE 与其余终态 409）→ seq 须
-        命中 chunks 表（404）→ ``auth_source=header`` 重带 key（401，
-        retry 同口径：内存 secrets 随终态已摘）。``enqueue_retranslate``
-        的 KeyError/ValueError 归一 404/409——检查到入队之间行被并发
-        删/改态的竞态兜底。
+        客户端可提供当前段的 chunk_id 和 dual.json URL 中的 dual_version。
+        与已发布内容不符时返回 409。将响应游标带到单段查询以确认发布。
         """
         row = deps.get_task(request, task_id)
         if str(row["status"]) not in ("done", "partial"):
@@ -464,14 +517,22 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 f"任务状态 {row['status']}：仅 done/partial 终态可单块重译",
                 "invalid_state",
             )
-        if seq < 0 or not deps.store.chunks.chunk_exists(task_id, seq):
+        target = deps.store.chunks.chunk_id_at(task_id, seq)
+        if target is None:
             return _json_error(404, f"no chunk seq {seq}", "not_found")
+        if chunk_id is not None and chunk_id != target:
+            return _json_error(409, "目标段已变化，请刷新后重译", "version_mismatch")
+        if dual_version is not None:
+            dual = deps.store.files.file_record(task_id, "dual_json")
+            if not dual or dual_version != dual["sha256"]:
+                return _json_error(409, "文档已更新，请刷新后重译", "version_mismatch")
         if row["auth_source"] == "header" and not request.headers.get("x-texlate-key"):
             return _json_error(
                 401,
                 "auth_source=header：重译必须重带 X-Texlate-Key",
                 "auth_required",
             )
+        after = deps.store.events.last_seq(task_id)
         try:
             deps.runner.enqueue_retranslate(
                 task_id, seq, deps.secrets_for(request, row)
@@ -483,6 +544,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         return JSONResponse(
             {"task_id": task_id, "seq": seq, "status": "queued"},
             status_code=202,
+            headers={_RETRANSLATE_CURSOR: f"{row['execution_no']}:{seq}:{after}"},
         )
 
     @app.delete("/api/task/{task_id}", response_model=TaskDeleteResponse)
@@ -532,8 +594,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial
         追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析
         base/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。
-        # 将耗时的 rmtree 卸载到工作线程；并发保护依赖执行器活跃集合与存储层守卫。
-        逐任务状态复核收窄（复核→walk 间翻活只丢一拍窗口，下拍再瘦）。
+        清理期间同任务的重试、单块重译返回 409。
 
         ``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。
         """
@@ -542,7 +603,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         slimmed, freed = await slim_terminal_tasks(
             deps.store,
             deps.root / "tasks",
-            skip=deps.runner.inflight_task_ids(),
+            runner=deps.runner,
             tenant=tenant,
             dry=dry,
         )

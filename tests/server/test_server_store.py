@@ -331,7 +331,7 @@ class TestUsage:
             assert {"idempotency_key", "published_rev", "published_engine"} <= task_cols
             assert "idx_tasks_idem" in indexes
             assert "idx_events_task_type_seq" in indexes
-            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
         finally:
             s.close()
 
@@ -347,7 +347,7 @@ class TestUsage:
         s = Store(db_path)
         s.open()
         try:
-            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
             idx_names = {r[1] for r in s.conn.execute("PRAGMA index_list(task_events)")}
             assert "idx_events_task_type_seq" in idx_names
         finally:
@@ -357,7 +357,7 @@ class TestUsage:
         s2 = Store(db_path)
         s2.open()
         try:
-            assert s2.conn.execute("PRAGMA user_version").fetchone()[0] == 4  # noqa: PLR2004
+            assert s2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
         finally:
             s2.close()
 

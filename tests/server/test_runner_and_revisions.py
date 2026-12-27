@@ -4,9 +4,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import sqlite3
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -17,12 +21,17 @@ from conftest import (
     FakeEngine,
     failing_engine,
     make_app,
+    mk_chunk_row,
+    mk_store,
+    mk_task_row,
     upload_tex,
     wait_terminal,
 )
 from starlette.testclient import TestClient
 
-from texlate.server.store import Store, StoreError, new_task_id
+from texlate.server import _common
+from texlate.server.runner import tex as runner_tex
+from texlate.server.store import RevisionInput, Store, StoreError, new_task_id
 from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
@@ -83,6 +92,75 @@ class TestPublishRevisionAtomicity:
             assert store.files.list_files("t_missing000000000") == {}
         finally:
             store.close()
+
+    def test_concurrent_candidates_and_retry_generation(self, tmp_path: Path) -> None:
+        store = mk_store(tmp_path)
+        row = mk_task_row(store)
+        tid = row["id"]
+        store.transition(tid, "compiling", force=True)
+        barrier = threading.Barrier(2)
+
+        def publish(label: str) -> str | None:
+            connection = mk_store(tmp_path)
+            try:
+                barrier.wait(timeout=5)
+                connection.publish_revision(
+                    tid,
+                    1,
+                    "xelatex",
+                    {"zh_pdf": label},
+                    execution_no=row["execution_no"],
+                    chunk_rows=[mk_chunk_row(0, status="ok", translation=label)],
+                )
+            except StoreError as exc:
+                if "stale publication" not in str(exc):
+                    raise
+                return None
+            finally:
+                connection.close()
+            return label
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(publish, ("a", "b")))
+        (winner,) = [result for result in results if result]
+        assert store.files.list_files(tid)["zh_pdf"]["path"] == winner
+        assert store.all_chunks(tid)[0]["translation"] == winner
+        assert store.get(tid)["done_chunks"] == 1
+
+        store.transition(tid, "cancelled")
+        with pytest.raises(StoreError, match="stale publication"):
+            store.publish_revision(
+                tid, 2, "xelatex", {}, execution_no=row["execution_no"]
+            )
+        retry = store.transition(tid, "queued")
+        store.transition(tid, "compiling", force=True)
+        with pytest.raises(StoreError, match="stale publication"):
+            store.publish_revision(
+                tid, 2, "xelatex", {}, execution_no=row["execution_no"]
+            )
+
+        # 触发器在块与版本已更新后中止写文件，验证事务能完整回滚。
+        store.conn.execute(
+            "CREATE TRIGGER fail BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'failed'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="failed"):
+            store.publish_revision(
+                tid,
+                2,
+                "other",
+                {"zh_pdf": "wrong"},
+                execution_no=retry["execution_no"],
+                chunk_rows=[],
+                revision_input=RevisionInput("inputs-new", "other.tex", is_mock=True),
+            )
+        assert store.files.list_files(tid)["zh_pdf"]["path"] == winner
+        assert store.all_chunks(tid)[0]["translation"] == winner
+        assert store.get(tid)["published_rev"] == 1
+        assert store.get(tid)["published_input"] is None
+        assert store.get(tid)["main_tex"] == row["main_tex"]
+        assert store.get(tid)["is_mock"] == row["is_mock"]
+        assert store.get(tid)["done_chunks"] == 1
+        store.close()
 
 
 class TestReaderPublishedRevResolution:
@@ -258,10 +336,200 @@ class TestReaderPublishedRevResolution:
         assert "\n  " not in cache_path.read_text(encoding="utf-8")
 
 
+def test_slim_excludes_only_the_task_being_cleaned(
+    tmp_path: Path, clean_env: pytest.MonkeyPatch
+) -> None:
+    """暂停第一项清理，另一项仍可重译且随后被清理线程跳过。"""
+    app = make_app(tmp_path)
+    with TestClient(app) as c, ThreadPoolExecutor(max_workers=1) as pool:
+        store = app.state.store
+        root = app.state.data_dir / "tasks"
+
+        def seed() -> list[str]:
+            for _ in range(2):
+                tid = mk_task_row(store, kind="upload_tex")["id"]
+                store.chunks.insert_chunks(tid, [mk_chunk_row(0)])
+                store.transition(tid, "partial", force=True)
+                (root / tid / "base").mkdir(parents=True)
+                (root / tid / "base/main.tex").write_text("Hello", encoding="utf-8")
+            return store.tasks.terminal_task_ids("local")
+
+        first, other = c.portal.call(seed)
+        entered = threading.Event()
+        release = threading.Event()
+        walk = _common.slim_task_dir
+
+        def paused(
+            path: Path, keep: set[str], dirs: tuple[str, ...], *, dry: bool
+        ) -> int:
+            entered.set()
+            assert release.wait(5)
+            return walk(path, keep, dirs, dry=dry)
+
+        clean_env.setattr(_common, "slim_task_dir", paused)
+        slim = pool.submit(c.post, "/api/tasks/slim")
+        try:
+            assert entered.wait(5)
+            url = f"/api/task/{first}"
+            assert c.post(f"{url}/retry").status_code == HTTPStatus.CONFLICT
+            retr = f"{url}/chunk/0/retranslate"
+            assert c.post(retr).status_code == HTTPStatus.CONFLICT
+            r = c.post(f"/api/task/{other}/chunk/0/retranslate")
+            assert r.status_code == HTTPStatus.ACCEPTED
+            candidate = root / other / "builds" / ".candidate-test"
+            candidate.mkdir(parents=True)
+            (candidate / "dual.json").write_text("{}", encoding="utf-8")
+        finally:
+            release.set()
+        slim.result().raise_for_status()
+        assert (candidate / "dual.json").is_file()
+        assert c.post(retr).status_code == HTTPStatus.ACCEPTED
+
+
 class TestRunnerEndToEndRevisions:
     """``TaskRunner`` end-to-end: rev-1 build, failed retranslate rollback, engine-switch retry."""
 
-    def test_failed_retranslate_preserves_rev1_and_engine_retry_skips_retranslation(
+    def test_retry_after_slim_prepares_missing_base(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002
+    ) -> None:
+        def fail_before_translation(_ctx: object) -> None:
+            msg = "translator setup failed"
+            raise RuntimeError(msg)
+
+        app = make_app(
+            tmp_path,
+            start_worker=True,
+            translator_factory=fail_before_translation,
+            engine_factory=lambda _name: FakeEngine(),
+        )
+        with TestClient(app) as c:
+            tid = upload_tex(c, MINI_TEX)["task_id"]
+            assert wait_terminal(c, tid)["status"] == "fault"
+            rows = c.portal.call(c.app.state.store.all_chunks, tid)
+            assert rows
+            assert c.post("/api/tasks/slim").status_code == HTTPStatus.OK
+            root = c.app.state.data_dir / "tasks" / tid
+            assert not (root / "base").exists()
+            c.app.state.runner.translator_factory = lambda _ctx: MockTranslator()
+            assert (
+                c.post(f"/api/task/{tid}/retry", json={}).status_code
+                == HTTPStatus.ACCEPTED
+            )
+            assert wait_terminal(c, tid)["status"] == "done"
+            assert (root / "base" / ".base-done").is_file()
+            assert [
+                r["chunk_id"] for r in c.portal.call(c.app.state.store.all_chunks, tid)
+            ] == [r["chunk_id"] for r in rows]
+
+    @pytest.mark.parametrize("outcome", ["cancel", "fail", "mock", "success"])
+    def test_retry_isolates_published_inputs(  # noqa: PLR0915
+        self, tmp_path: Path, clean_env: pytest.MonkeyPatch, outcome: str
+    ) -> None:
+        app = make_app(
+            tmp_path,
+            start_worker=True,
+            translator_factory=lambda _ctx: MockTranslator(zh="旧稿"),
+            engine_factory=lambda _name: FakeEngine(),
+        )
+        with TestClient(app) as c:
+            tid = upload_tex(c, MINI_TEX)["task_id"]
+            assert wait_terminal(c, tid)["status"] == "done"
+            store = c.app.state.store
+            root = c.app.state.data_dir / "tasks" / tid
+            if outcome != "mock":
+                c.portal.call(partial(store.transition, tid, "partial", force=True))
+            c.portal.call(partial(store.tasks.update_fields, tid, cache_key="original"))
+            before = c.portal.call(partial(store.get, tid))
+            old_rows = c.portal.call(partial(store.all_chunks, tid))
+            files = c.portal.call(partial(store.files.list_files, tid))
+            reader = c.get(f"/api/task/{tid}/reader").raise_for_status().json()
+            urls = [
+                reader["documents"]["translated"]["url"],
+                reader["dual_url"],
+                f"/api/files/{tid}/zh-src.zip",
+            ]
+            original = [c.get(url).raise_for_status().content for url in urls]
+            (root / "src" / "other.tex").write_text(
+                MINI_TEX.replace("Intro", "Other"), encoding="utf-8"
+            )
+            runner = c.app.state.runner
+            runner.translator_factory = lambda _ctx: MockTranslator(zh="新稿")
+            entered = threading.Event()
+
+            async def pause_compile(**_kwargs: object) -> None:
+                entered.set()
+                await asyncio.Event().wait()
+
+            if outcome == "cancel":
+                clean_env.setattr(
+                    runner_tex, "compile_and_align_revision", pause_compile
+                )
+            elif outcome != "success":
+                runner.engine_factory = failing_engine
+            payload = (
+                {}
+                if outcome == "mock"
+                else {
+                    "main": "other.tex",
+                    "options": {"front_matter": {"title": False}},
+                }
+            )
+            assert (
+                c.post(f"/api/task/{tid}/retry", json=payload).status_code
+                == HTTPStatus.ACCEPTED
+            )
+            if outcome == "cancel":
+                assert entered.wait(5)
+                assert c.portal.call(partial(store.all_chunks, tid)) == old_rows
+                assert c.post(f"/api/task/{tid}/cancel").status_code == HTTPStatus.OK
+            snap = wait_terminal(c, tid)
+            after = c.portal.call(partial(store.get, tid))
+            assert c.get(f"/api/task/{tid}/reader").status_code == HTTPStatus.OK
+            assert all((root / rec["path"]).is_file() for rec in files.values())
+            if outcome == "success":
+                assert after["main_tex"] == "other.tex"
+                assert after["cache_key"] is None
+                assert snap["published_rev"] == before["published_rev"] + 1
+                assert {
+                    r["src_file"] for r in c.portal.call(partial(store.all_chunks, tid))
+                } == {"other.tex"}
+                self._rebuild_after_slim(c, tid, snap["published_rev"])
+                return
+            assert after["cache_key"] is None
+            assert snap["status"] == ("cancelled" if outcome == "cancel" else "fault")
+            assert after["main_tex"] == before["main_tex"]
+            assert after["is_mock"] == before["is_mock"]
+            assert snap["published_rev"] == before["published_rev"]
+            assert c.portal.call(partial(store.all_chunks, tid)) == old_rows
+            assert c.portal.call(partial(store.files.list_files, tid)) == files
+            assert [c.get(url).raise_for_status().content for url in urls] == original
+            if outcome == "fail":
+                runner.engine_factory = lambda _name: FakeEngine()
+                runner.translator_factory = lambda _ctx: pytest.fail("offline rebuild")
+                self._rebuild_after_slim(c, tid, snap["published_rev"])
+                rebuilt = c.portal.call(partial(store.get, tid))
+                assert rebuilt["main_tex"] == before["main_tex"]
+                assert (
+                    json.loads(rebuilt["options_json"])["front_matter"]
+                    == json.loads(before["options_json"])["front_matter"]
+                )
+                assert json.loads(rebuilt["options_json"])["main"] == before["main_tex"]
+
+    def _rebuild_after_slim(self, c: TestClient, tid: str, rev: int) -> None:
+        store = c.app.state.store
+        c.portal.call(partial(store.transition, tid, "partial", force=True))
+        c.portal.call(partial(store.tasks.update_fields, tid, cache_key="old-engine"))
+        assert c.post("/api/tasks/slim").status_code == HTTPStatus.OK
+        retry = c.post(
+            f"/api/task/{tid}/retry", json={"options": {"engine": "xelatex"}}
+        )
+        assert retry.status_code == HTTPStatus.ACCEPTED
+        assert wait_terminal(c, tid)["published_rev"] == rev + 1
+        assert c.portal.call(partial(store.get, tid))["cache_key"] is None
+
+    def test_failed_retranslate_preserves_rev1_and_engine_retry_skips_retranslation(  # noqa: PLR0915
         self,
         tmp_path: Path,
         clean_env: pytest.MonkeyPatch,  # noqa: ARG002
@@ -308,12 +576,26 @@ class TestRunnerEndToEndRevisions:
             assert snap_after_fail["published_rev"] == 1
             assert c.get(f"/api/task/{tid}/reader").status_code == HTTPStatus.OK
 
-            # Mark partial to test retry with engine switch -> base/ & chunks preserved -> ZERO re-translation!
+            # 上次重建失败后的定期清理也必须保留旧稿和重建证据。
             c.portal.call(
-                partial(c.app.state.store.transition, tid, "partial", force=True)
+                partial(c.app.state.store.transition, tid, "fault", force=True)
             )
+            assert c.post("/api/tasks/slim").status_code == HTTPStatus.OK
             fail_next["flag"] = False
             calls_before_retry = len(mock.calls)
+            store = c.app.state.store
+            before_rows = c.portal.call(partial(store.all_chunks, tid))
+            original_files = c.portal.call(partial(store.files.list_files, tid))
+            task_root = c.app.state.data_dir / "tasks" / tid
+            first = (task_root / original_files["dual_json"]["path"]).parent
+            first_pdf = (first / "zh.pdf").read_bytes()
+
+            def offline(_ctx: object) -> MockTranslator:
+                msg = "offline rebuild loaded translator"
+                raise AssertionError(msg)
+
+            c.app.state.runner.translator_factory = offline
+
             r_retry = c.post(
                 f"/api/task/{tid}/retry", json={"options": {"engine": "xelatex"}}
             )
@@ -323,6 +605,27 @@ class TestRunnerEndToEndRevisions:
             assert snap2["published_rev"] == 2  # noqa: PLR2004 -- rev-1 -> rev-2
             assert snap2["published_engine"] == "xelatex"
             assert len(mock.calls) == calls_before_retry
+            assert c.portal.call(partial(store.all_chunks, tid)) == before_rows
+            second_files = c.portal.call(partial(store.files.list_files, tid))
+            second = (task_root / second_files["dual_json"]["path"]).parent
+            assert (first / "zh.pdf").read_bytes() == first_pdf
+            assert (second / "revision.json").read_bytes() == (
+                first / "revision.json"
+            ).read_bytes()
+
+            # 缺少修订证据时保留可读历史文件，不回退到模型。
+            (second / "revision.json").unlink()
+            c.portal.call(partial(store.transition, tid, "partial", force=True))
+            retry = c.post(
+                f"/api/task/{tid}/retry", json={"options": {"engine": "hjfy-pdflatex"}}
+            )
+            assert retry.status_code == HTTPStatus.ACCEPTED
+            rejected = wait_terminal(c, tid)
+            assert rejected["status"] == "fault"
+            assert rejected["published_rev"] == snap2["published_rev"]
+            assert c.portal.call(partial(store.files.list_files, tid)) == second_files
+            assert c.portal.call(partial(store.all_chunks, tid)) == before_rows
+            assert c.get(f"/api/task/{tid}/reader").status_code == HTTPStatus.OK
 
     def test_retranslate_failed_and_pending_chunk_recounts_tasks_and_sse(
         self,

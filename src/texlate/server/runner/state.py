@@ -23,7 +23,7 @@ from texlate.pipeline.share import (
     glossary_content_hash,
     share_manifest,
 )
-from texlate.server._common import confine_task_path
+from texlate.server._common import confine_task_path, published_input_root
 from texlate.server.logredact import scrub
 from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
@@ -100,7 +100,7 @@ def share_pack_manifest_for_row(
         return None
     cfg = row_json(row, "config_json")
     opts = row_json(row, "options_json")
-    base_dir = task_root / "base"
+    base_dir = published_input_root(task_root, row) / "base"
     gpath = str(cfg.get("glossary") or opts.get("glossary") or "")
     gdir = str(cfg.get("glossary_dir") or "")
     user_layer, local_layer, _rejected = resolve_glossary_layers(
@@ -183,6 +183,20 @@ class RunContext:
 # ---------------------------------------------------------------- DBStateBridge & SegmentCache
 
 
+class WorkingChunks:
+    """已有发布时只在本轮内存中合并译块，验收时整批提交。"""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        """索引本轮解析结果。"""
+        self.rows = rows
+        self.by_id = {r["chunk_id"]: r for r in rows}
+
+    def apply(self, updates: list[tuple[str, dict[str, Any]]]) -> None:
+        """按 chunk_id 应用翻译、环境判定和共享包对账结果。"""
+        for cid, fields in updates:
+            self.by_id[cid].update(fields)
+
+
 class DBStateBridge:
     """由 SQLite ``chunks`` 表驱动的 ``StateStore`` 兼容适配器。"""
 
@@ -193,8 +207,10 @@ class DBStateBridge:
         *,
         rows: list[dict[str, Any]] | None = None,
         state_dir: Path | None = None,
+        working: WorkingChunks | None = None,
     ) -> None:
         """绑定指定存储实例与任务 ID。"""
+        self.working = working
         self._store = store
         self._task_id = task_id
         self._rows = rows
@@ -215,7 +231,7 @@ class DBStateBridge:
             if status not in DB_TO_PIPE:
                 continue
             try:
-                attempts = int(r["attempts"])
+                attempts = int(r.get("attempts", 0))
             except (TypeError, ValueError):
                 attempts = 0
             try:
@@ -244,6 +260,8 @@ class DBStateBridge:
 
     def start(self, total_chunks: int) -> None:
         """翻译启动时持久化总分块数（保留已被 env_judge 拦截的全量基数）。"""
+        if self.working is not None:
+            return
         total = (
             max(total_chunks, len(self._rows))
             if self._rows is not None
@@ -516,6 +534,10 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
     }
     if tokens_est is not None:
         counts["tokens"] = tokens_est
+    if state.working is not None:
+        state.working.apply(updates)
+        state.buffer.clear()
+        return counts
     puts = cache.drain()
     try:
         store.flush_chunk_batch(task_id, updates, puts, counts)
@@ -537,6 +559,7 @@ __all__ = [
     "RunContext",
     "Secrets",
     "SegmentCache",
+    "WorkingChunks",
     "artifact_urls",
     "env_timeout",
     "file_meta",

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Request  # noqa: TC002
 
 from texlate.server import srccut
-from texlate.server._common import src_tar_path, task_file_path
+from texlate.server._common import published_input_root, src_tar_path, task_file_path
 from texlate.server.http import _api_error
 from texlate.server.schemas.srccut import LatexCutRequest, LatexCutResponse
 
@@ -60,7 +60,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             # 文件 IO（base 树读/tar 成员拆/dual.json 解析）卸出事件循环
             return await asyncio.to_thread(
                 srccut.cut_latex,
-                task_dir=task_dir,
+                task_dir=published_input_root(task_dir, row),
                 src_tar=src_tar_path(deps, task_id),
                 dual_path=task_file_path(deps, task_id, "dual_json"),
                 rows=rows,

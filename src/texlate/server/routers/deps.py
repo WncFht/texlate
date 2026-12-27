@@ -19,8 +19,6 @@ from fastapi import HTTPException, Request
 
 from texlate.channels.validate import validate_model
 from texlate.core.config import ENV_TRANSLATOR, env_str
-from texlate.pipeline.config import front_matter_of
-from texlate.pipeline.share import cache_key_for
 from texlate.server.auth import (
     AuthContext,
     env_base_url,
@@ -261,33 +259,17 @@ class AppDeps:
                     "duplicate_active",
                     task_id=active["id"],
                 )
-            done = store.tasks.find_reusable(cache_key)
+            # 只可直返本租户完整的任务。其他租户另建行，仍可使用共享段缓存。
+            done = store.tasks.find_reusable(cache_key, tenant=auth.tenant)
             if done is not None:
-                if server_mode() == "server" and str(done["tenant"]) != auth.tenant:
-                    # 跨租户命中——直接回 hit 行的 task_id 对本租户是死链
-                    # （get_task tenant 检恒 404）。改走建行+worker
-                    # post-resolve dedup：_materialize_reuse 把产物真拷进
-                    # 本任务目录，租户拿到自己的可读任务句柄。
-                    # 存无版本别名键，使指定版本请求也可命中产物物化分支；
-                    # share/upload 等不走 post_resolve 的任务保留原键。
-                    if kind in ("arxiv", "arxiv_html") and arxiv_id:
-                        cache_key = cache_key_for(
-                            arxiv_id=arxiv_id,
-                            version=None,
-                            model=model,
-                            target_lang=target_lang,
-                            api_key=auth.api_key,
-                            source=str(options.get("source") or "eprint"),
-                            front_matter=front_matter_of(options),
-                            reasoning_effort=self.reasoning_effort_for(request, model),
-                        )
-                else:
-                    return done, 200, {"reused": True}
+                return done, 200, {"reused": True}
             # needs_auth 终态行不占 cache_key 唯一槽——同键再撞不产
             # IntegrityError，须显式查收编：缺 key 用户重交同论文回
             # 既有 needs_auth 行（200 + task_id），补 key 走该行 retry
             # 通道，而非再堆一条新死行（misc-pack §M1 风险 1）。
-            needs = store.tasks.find_needs_auth_by_cache_key(cache_key)
+            needs = store.tasks.find_needs_auth_by_cache_key(
+                cache_key, tenant=auth.tenant
+            )
             if needs is not None:
                 return needs, 200, {"reused": True}
         self.check_quota(
@@ -351,7 +333,9 @@ class AppDeps:
                 # 持槽行已迁出 ACTIVE（查 - 写窗内完成/取消）：needs_auth
                 # 撞键行收编 200——缺 key 重交指向可补 key 的既有行，
                 # 不发无 task_id 的 409 死信（misc-pack §M1 风险 1）
-                needs = store.tasks.find_needs_auth_by_cache_key(cache_key)
+                needs = store.tasks.find_needs_auth_by_cache_key(
+                    cache_key, tenant=auth.tenant
+                )
                 if needs is not None:
                     return needs, 200, {"reused": True}
                 # 剩余撞键面：持槽行是 mock_run 排除集内行（唯一索引不含

@@ -162,7 +162,7 @@ def test_slim_terminal_tasks_keeps_sentmap(
                 slim_terminal_tasks,
                 app.state.store,
                 app.state.data_dir / "tasks",
-                skip=set(),
+                runner=app.state.runner,
             )
         )
         assert slimmed == 1

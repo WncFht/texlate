@@ -169,6 +169,8 @@ def _share_verify_pipeline(  # noqa: PLR0913, PLR0917 -- 键材料组与 manifes
             source=source,
             front_matter=fm,
             reasoning_effort=effort,
+            options=options,
+            config=row_json(row, "config_json"),
         )
         for v in (ver, None)
     }

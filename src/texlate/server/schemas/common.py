@@ -131,6 +131,7 @@ URL_KIND: Final[dict[str, str]] = {v: k for k, v in KIND_URL.items()}
 #: 任务 ``options`` 的系统保留键（用户入参提交时剥离）。
 RESERVED_OPTION_KEYS: Final[frozenset[str]] = frozenset(
     {
+        "rebuild_only",
         "reuse_hit",
         "arxiv_categories",
         "route_engines",

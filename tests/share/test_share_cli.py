@@ -83,6 +83,8 @@ def _mk_task(  # noqa: PLR0913 -- 任务行字段面即参数面
             model=model,
             target_lang=lang,
             front_matter=fm,
+            options=eff_opts,
+            config=cfg,
         )
     conn = sqlite3.connect(str(data / "texlate.db"))
     try:

@@ -205,6 +205,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                         # 包内容随生产者 fm 定形——导入任务须与后续同 fm
                         # 请求同桶（key_parts 缺键 = 前置全盖过的历史包）
                         front_matter=bundle_fm,
+                        options=options,
+                        config=deps.auth(request).settings,
+                        glossary_hash=parts["glossary_hash"],
                     ),
                     task_id=tid,
                     incoming_bytes=file.size,

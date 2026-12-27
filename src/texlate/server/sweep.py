@@ -81,9 +81,7 @@ def _sweep_orphan_task_dirs(store: Store, root: Path) -> int:
 
 async def _slim_terminal(store: Store, runner: TaskRunner, tasks_dir: Path) -> None:
     """对所有终态任务目录清理未登记的中间文件。"""
-    slimmed, slim_freed = await slim_terminal_tasks(
-        store, tasks_dir, skip=runner.inflight_task_ids()
-    )
+    slimmed, slim_freed = await slim_terminal_tasks(store, tasks_dir, runner=runner)
     if slimmed:
         log.info("slim sweep: %d task(s), freed %d B", slimmed, slim_freed)
 

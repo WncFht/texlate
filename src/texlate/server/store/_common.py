@@ -71,8 +71,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   tokens        INTEGER NOT NULL DEFAULT 0,
   error_json    TEXT,
   worker_id     TEXT,
+  execution_no INTEGER NOT NULL DEFAULT 1,
   published_rev INTEGER NOT NULL DEFAULT 0,
   published_engine TEXT,
+  published_input TEXT,
+  published_options_json TEXT,
   created_at    REAL NOT NULL, updated_at REAL NOT NULL,
   started_at REAL, finished_at REAL
 );

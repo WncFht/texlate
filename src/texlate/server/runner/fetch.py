@@ -51,18 +51,18 @@ _FETCH_NO_RETRY: Final = frozenset(
 )
 
 
-async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- arXiv 与上传双路取源
+async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv 与上传双路取源
     runner: TaskRunner,
     task_id: str,
     row: dict[str, Any],
     secrets: Secrets,
     task_root: Path,
     cancel_flag: threading.Event,
-) -> bool:
-    """获取 arXiv 源码包或解包上传的 TeX 工程至 ``src/``；命中复用时返回 ``True``。"""
+) -> None:
+    """获取 arXiv 源码包或解包上传的 TeX 工程至 ``src/``。"""
     src_dir = task_root / "src"
     if (src_dir / ".fetch-done").is_file():
-        return False
+        return
     runner.emit_stage(task_id, "fetching", "取源", PROGRESS["fetching"][0])
     if row["kind"] in ("arxiv", "share"):
         arxiv_id = str(row["arxiv_id"])
@@ -121,31 +121,9 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
             runner.store.tasks.update_fields(task_id, **extra)
             row.update(extra)
 
-        hit = runner.try_post_resolve_reuse(
+        runner.bind_resolved_cache_key(
             task_id, row, secrets, entry.arxiv_id, entry.resolved_version
         )
-        if hit is not None:
-            n = await asyncio.to_thread(
-                runner.materialize_reuse,
-                task_id,
-                task_root,
-                hit,
-            )
-            if n > 0:
-                reuse_extra: dict[str, object] = {"progress": 100}
-                if hit.get("main_tex"):
-                    reuse_extra["main_tex"] = str(hit["main_tex"])
-                if hit.get("title") and not row.get("title"):
-                    reuse_extra["title"] = str(hit["title"])
-                runner.merge_options(
-                    task_id,
-                    row,
-                    extra_fields=reuse_extra,
-                    reuse_hit=str(hit["id"]),
-                )
-                runner.finish_terminal(task_id, row, "done")
-                return True
-
         if src_dir.exists():
             shutil.rmtree(src_dir)
         await asyncio.to_thread(copytree_asset_links, entry.extracted_dir, src_dir)
@@ -186,7 +164,6 @@ async def fetch_tex_source(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 --
 
     (src_dir / ".fetch-done").write_text("", encoding="utf-8", newline="")
     runner.emit_stage(task_id, "fetching", "取源完成", PROGRESS["fetching"][1])
-    return False
 
 
 def try_implicit_share_lookup(  # noqa: PLR0911 -- 逐级校验早退
