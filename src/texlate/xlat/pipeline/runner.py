@@ -45,7 +45,6 @@ from texlate.xlat.pipeline.ledger import (
 from texlate.xlat.pipeline.repair import BudgetGuard, translate_or_repair_chunk
 from texlate.xlat.pipeline.translator import call_translator
 from texlate.xlat.pipeline.types import (
-    PAPER_CTX_MAX_CHARS,
     ChunkResult,
     PipelineConfig,
 )
@@ -64,8 +63,6 @@ log = logging.getLogger(__name__)
 
 #: ``WorkItem.payload`` 的 kind↔形态 union
 WorkPayload = ChunkIn | tuple[int, list[ChunkIn]] | tuple[ChunkIn, list[ChunkIn]]
-#: 无 ``abstract`` 块时回退收集开篇标题与首段作为 ``_paper_ctx`` 的字符上限（保 KV 缓存过阈值）
-PAPER_CTX_FALLBACK_MAX_CHARS = prompts.PAPER_CTX_FALLBACK_MAX_CHARS
 #: 批截断后自适应缩批系数（首次截断即温和缩至触发截断批字符数的 75%）
 _ADAPTIVE_SHRINK_RATIO = 0.75
 #: 触发自适应缩批所需的最小多成员截断事件数（首次截断即缩批避免连续撞截断）
@@ -158,6 +155,7 @@ class XlatPipeline:
         """组装编排器；可传入预构建 ``prefix`` 与可选 ``reconcile_fn``（用于 EPUB marker 调和前置）。"""
         self.translator = translator
         self.cfg = config or PipelineConfig()
+        self._slots = asyncio.Semaphore(self.cfg.concurrency)
         if config is None:
             auto_fn = getattr(translator, "auto_glossary_fn", None)
             if auto_fn is not None:
@@ -183,11 +181,6 @@ class XlatPipeline:
         self._effective_batch_chars: int = self.cfg.batch_max_chars
         #: 多成员批截断事件计数（≥2 次才缩批，避免单次异常硬块拖垮后续健康批）
         self._truncation_events: int = 0
-        self._doc_glossary: dict[str, str] = (
-            dict(prefix.doc_glossary) if prefix is not None else {}
-        )
-        self._paper_ctx = prefix.paper_ctx if prefix is not None else ""
-        self._ph_manifest = prefix.ph_manifest if prefix is not None else ""
         self._dedup_followers: dict[str, list[ChunkIn]] = {}
 
     # ------------------------------------------------------------ 前缀物化与缓存
@@ -195,28 +188,12 @@ class XlatPipeline:
     @property
     def doc_glossary(self) -> dict[str, str]:
         """当前文档物化后的术语表只读视图。"""
-        return self._doc_glossary
+        return dict(self.prefix.doc_glossary) if self.prefix else {}
 
     def _ensure_prefix(self) -> PaperPromptPrefix:
-        """返回已冻结前缀；若调用方未跑 ``run()``（如独立 ``retranslate_chunk``）则按当前字段构建。"""
         if self.prefix is None:
-            self.prefix = prompts.build_paper_prefix(
-                src_lang=self.cfg.src_lang,
-                tgt_lang=self.cfg.tgt_lang,
-                doc_glossary=self._doc_glossary,
-                paper_ctx=self._paper_ctx,
-                ph_manifest=self._ph_manifest,
-                prompt_domain=self.cfg.prompt_domain,
-            )
+            return self._materialize([])
         return self.prefix
-
-    @staticmethod
-    def _fallback_paper_ctx(chunks: list[ChunkIn]) -> str:
-        """无 ``abstract`` 块时取开篇标题与前导段落（≤3,500 字）维持 KV 前缀长度过阈值。"""
-        return prompts.fallback_paper_ctx(
-            (c.content for c in chunks),
-            max_chars=PAPER_CTX_FALLBACK_MAX_CHARS,
-        )
 
     async def _auto_glossary(self, chunks: list[ChunkIn]) -> dict[str, str]:
         """``auto_glossary_fn`` 抽取层——优先将摘要与节标题置前供单批 12k 抽取，失败降级 ``{}``。"""
@@ -240,42 +217,28 @@ class XlatPipeline:
         self, chunks: list[ChunkIn], auto_terms: dict[str, str] | None = None
     ) -> PaperPromptPrefix:
         """文档级物化并冻结 ``PaperPromptPrefix``——全篇跑批期间 system 逐字节恒定。"""
-        self._doc_glossary = dict(auto_terms or {})
-        if self.glossary is not None:
-            # curated 四层表覆盖 auto 底座
-            self._doc_glossary.update(
-                self.glossary.doc_filter(c.content for c in chunks)
-            )
-        abstract_ctx = next(
-            (
-                c.content[:PAPER_CTX_MAX_CHARS]
-                for c in chunks
-                if c.kind == "abstract" and c.content.strip()
-            ),
-            "",
-        )
-        self._paper_ctx = abstract_ctx or self._fallback_paper_ctx(chunks)
-        self._ph_manifest = placeholders.render_placeholder_manifest(
-            placeholders.collect_doc_placeholders(c.content for c in chunks),
-            max_chars=prompts.PH_MANIFEST_MAX_CHARS,
-        )
-        self.prefix = prompts.build_paper_prefix(
+        self.prefix = prompts.document_prefix(
+            ((c.kind, c.content) for c in chunks),
             src_lang=self.cfg.src_lang,
             tgt_lang=self.cfg.tgt_lang,
-            doc_glossary=self._doc_glossary,
-            paper_ctx=self._paper_ctx,
-            ph_manifest=self._ph_manifest,
+            glossary=self.glossary,
+            auto_terms=auto_terms,
             prompt_domain=self.cfg.prompt_domain,
+            context_guidance=self.cfg.context_guidance,
         )
-        self._doc_glossary = dict(self.prefix.doc_glossary)
         return self.prefix
 
     def seg_key(self, c: ChunkIn) -> str:
-        """段级缓存键：source + kind + 占位符类型布局快照。"""
-        ph_types = [
-            placeholders.ph_type(p) for p in placeholders.ANY_PH_RX.findall(c.content)
+        """同名标记在不同文件可对应不同原值，去重和缓存必须核对当前块的绑定。"""
+        fragments = c.ph_fragments or {}
+        bindings = [
+            (tok, fragments.get(tok)) for tok in placeholders.find_all(c.content)
         ]
-        return segment_key(c.content, c.kind, masked_snapshot=repr(ph_types))
+        return segment_key(
+            c.content,
+            c.kind,
+            masked_snapshot=repr((self.cfg.context_guidance, bindings)),
+        )
 
     def _cache_store(self, c: ChunkIn, zh: str) -> None:
         """写入段级缓存；过不了否决网的译文拒写防毒化。"""
@@ -394,10 +357,7 @@ class XlatPipeline:
             self._batch_exec(send[:mid], f"{batch_id}a"),
             self._batch_exec(send[mid:], f"{batch_id}b"),
         )
-        merged: dict[int, ChunkResult] = {}
-        merged.update(left_res)
-        merged.update(right_res)
-        return merged
+        return left_res | right_res
 
     def _on_batch_truncated(self, batch_id: str, batch_chars: int) -> None:
         """记录多成员批截断事件；第 2 次起按 0.75 温和缩批。"""
@@ -471,29 +431,23 @@ class XlatPipeline:
 
         prefix = self._ensure_prefix()
         members = [c for _i, c in send]
-        kind = members[0].kind
         payload, enc_members = encode_batch_members([c.content for c in members])
-        directive = prompts.mode_directive(
-            kind,
-            "batch",
-            src_lang=self.cfg.src_lang,
-            tgt_lang=self.cfg.tgt_lang,
-            prompt_domain=self.cfg.prompt_domain,
-        )
-        user = prompts.compose_user_message(f"{kind} | batch", directive, payload)
+        user = self.cfg.source_message(members, payload)
 
         raw: str | None = None
         should_bisect = False
         try:
-            with usage_stage("translate"), no_contract_retry():
-                raw = await call_translator(
-                    self.translator,
-                    system=prefix.system,
-                    user=user,
-                    temperature=self.cfg.temperature,
-                    max_tokens=self.cfg.max_tokens,
-                    prompt_cache_key=prefix.cache_key,
-                )
+            # 父批拆分前释放许可，子批、单译和修复共同遵守任务并发。
+            async with self._slots:
+                with usage_stage("translate"), no_contract_retry():
+                    raw = await call_translator(
+                        self.translator,
+                        system=prefix.system,
+                        user=user,
+                        temperature=self.cfg.temperature,
+                        max_tokens=self.cfg.max_tokens,
+                        prompt_cache_key=prefix.cache_key,
+                    )
         except LengthTruncatedError:
             self._on_batch_truncated(batch_id, batch_chars)
             should_bisect = True
@@ -583,6 +537,7 @@ class XlatPipeline:
         res = await translate_or_repair_chunk(
             c,
             translator=self.translator,
+            slots=self._slots,
             prefix=self._ensure_prefix(),
             cfg=self.cfg,
             validator=self.validator,
@@ -675,7 +630,7 @@ class XlatPipeline:
             )
         if self.reconcile_fn is not None:
             zh = self.reconcile_fn(c, zh)
-        self._cache_store(c, zh)
+        # 带反馈的候选只交给调用方验收，不写入普通译文缓存。
         r = ChunkResult(
             chunk_id=c.chunk_id,
             source=c.content,
@@ -779,13 +734,11 @@ class XlatPipeline:
             cid = c.chunk_id
             prev = done_map.get(cid)
             if cid in completed and prev is not None:
-                if prev.source == c.content:
+                if prev.source == c.content and prev.kind == c.kind:
                     continue
                 log.warning(
-                    "chunk %s source drifted (recorded %dB != current %dB) → re-translate",
+                    "chunk %s source or kind drifted → re-translate",
                     cid,
-                    len(prev.source),
-                    len(c.content),
                 )
                 del done_map[cid]
             if placeholders.is_placeholder_only(c.content.strip()):
@@ -824,37 +777,22 @@ class XlatPipeline:
         """批前缓存预热 + 篇内 ``seg_key`` 同文去重（记录扇出映射）。"""
         self._dedup_followers.clear()
         seen_rep: dict[str, str] = {}
-        unique_pending: list[ChunkIn] = []
 
-        for c in pending:
+        def needs_work(c: ChunkIn) -> bool:
             if hit := self._cache_hit(c):
                 done_map[c.chunk_id] = hit
                 self._ledger_outcome(fatal, hit)
-                continue
+                return False
             key = self.seg_key(c)
-            rep_cid = seen_rep.get(key)
-            if rep_cid is not None:
-                self._dedup_followers.setdefault(rep_cid, []).append(c)
-                continue
+            if key in seen_rep:
+                self._dedup_followers.setdefault(seen_rep[key], []).append(c)
+                return False
             seen_rep[key] = c.chunk_id
-            unique_pending.append(c)
+            return True
 
-        unique_splits: list[WorkItem] = []
-        for item in split_items:
-            parent = item.parent
-            if hit := self._cache_hit(parent):
-                done_map[parent.chunk_id] = hit
-                self._ledger_outcome(fatal, hit)
-                continue
-            key = self.seg_key(parent)
-            rep_cid = seen_rep.get(key)
-            if rep_cid is not None:
-                self._dedup_followers.setdefault(rep_cid, []).append(parent)
-                continue
-            seen_rep[key] = parent.chunk_id
-            unique_splits.append(item)
-
-        return unique_pending, unique_splits
+        return [c for c in pending if needs_work(c)], [
+            item for item in split_items if needs_work(item.parent)
+        ]
 
     def _build_work_items(
         self,
@@ -1002,6 +940,7 @@ class XlatPipeline:
     async def run(self, chunks: list[ChunkIn]) -> list[ChunkResult]:
         """跑完整篇翻译并返回与输入同序的结果表。"""
         self.auth_gate = AuthGate(self.cfg.auth_fail_threshold)
+        self._slots = asyncio.Semaphore(self.cfg.concurrency)
         self._effective_batch_chars = self.cfg.batch_max_chars
         self._truncation_events = 0
         fatal = _FatalLedger()

@@ -16,8 +16,10 @@ from texlate.core.nets import (
     ph_in_cs_net,
     residual_en_net,
 )
-from texlate.xlat import placeholders
+from texlate.xlat.validate.lex import _Ctx
 from texlate.xlat.validate.literal import unsafe_literal
+from texlate.xlat.validate.ph import _check_placeholder
+from texlate.xlat.validate.report import Severity
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -26,10 +28,11 @@ if TYPE_CHECKING:
     from texlate.xlat.pipeline.types import ChunkResult
 
 
-def _leftover_ph_tokens(src: str, zh: str) -> list[str]:
-    """``zh`` 中 ∉ ``src`` 占位符集合的 token（按出现序，重复保留）。"""
-    src_set = set(placeholders.ANY_PH_RX.findall(src))
-    return [t for t in placeholders.ANY_PH_RX.findall(zh) if t not in src_set]
+def _placeholder_errors(src: str, zh: str) -> list[str]:
+    """与新译共用占位符检查，合法换序等警告不影响复用。"""
+    ctx = _Ctx(src, zh, [])
+    _check_placeholder(ctx)
+    return [i.message for i in ctx.issues if i.severity is Severity.ERROR]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +46,10 @@ class VetoNet[H]:
 
 
 def _fmt_leftover_ph(hits: list[str]) -> tuple[str, str]:
-    shown = ", ".join(sorted(set(hits))[:8])
+    shown = "; ".join(hits[:8])
     return (
         f"leftover_ph:{len(hits)}",
-        f"leftover placeholder(s) unresolvable in splice: {shown}",
+        f"placeholder mismatch: {shown}",
     )
 
 
@@ -80,7 +83,7 @@ def _fmt_dangerous_cs(hits: Counter[str]) -> tuple[str, str]:
 VETO_NETS: tuple[VetoNet, ...] = (
     VetoNet(
         name="leftover_ph",
-        detect=_leftover_ph_tokens,
+        detect=_placeholder_errors,
         fmt=_fmt_leftover_ph,
         mirror_rule="placeholder",
     ),

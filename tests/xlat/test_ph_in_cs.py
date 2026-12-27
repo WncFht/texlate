@@ -120,12 +120,12 @@ class TestNoFalsePositive:
 
     def test_zh_comment_fused_exempt(self) -> None:
         """zh 注释内的融合形被 ``mask_comments`` 屏蔽——不拦。"""
-        src = _FUSED_SRC
+        src = _FUSED_SRC + "\n% note [[MATH_2]]"
 
         class CommentFuser(pl.MockTranslator):
             async def translate(self, *, user: str, **kw: object) -> str:
                 raw = await super().translate(user=user, **kw)
-                return f"{raw}\n% 备注 \\te[[MATH_1]]xtbf"
+                return raw.replace("[[MATH_2]]", r"\te[[MATH_2]]xtbf")
 
         out = run_pipeline(
             [mk_chunk(src, "c1")], translator=CommentFuser(), validator=pass_validate

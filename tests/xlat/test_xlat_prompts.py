@@ -117,6 +117,28 @@ class TestPaperPromptPrefix:
         assert p.index("- attention: 注意力") < p.index(manifest)
         assert p.rstrip().endswith(manifest)
 
+    @pytest.mark.parametrize("guidance", [True, False])
+    def test_document_context_keeps_role_and_terms_without_marker_values(
+        self, *, guidance: bool
+    ) -> None:
+        prefix = prompts.document_prefix(
+            [
+                ("abstract", "We compare [[MATH_12345]] with prior work."),
+                ("para", "Another formula [[MATH_9999]]"),
+            ],
+            src_lang="English",
+            tgt_lang="Chinese",
+            glossary=None,
+            auto_terms={"prior work": "前人工作"},
+            prompt_domain="latex",
+            context_guidance=guidance,
+        )
+        assert ("We compare" in prefix.system) is guidance
+        assert not prefix.ph_manifest
+        assert "[[MATH_12345]]" not in prefix.system
+        assert "[[MATH_9999]]" not in prefix.system
+        assert "prior work: 前人工作" in prefix.system
+
     def test_empty_glossary_omits_block(self) -> None:
         assert "<Glossary>" not in prompts.build_paper_prefix().system
 

@@ -295,6 +295,7 @@ class AppDeps:
             # 不透传请求面，防调用方自选根绕 confine）
             "glossary_dir": str(auth.settings.get("glossary_dir") or ""),
             "engine": str(options.get("engine") or "auto"),
+            "context_guidance": auth.settings.get("context_guidance", True),
             # 任务并发缺省 = settings.concurrency（服务级并发单源）——
             # 原 ``or 3`` 硬编码把 settings 旋钮写成死键（读侧在
             # ``_stage_translate`` 的 options→config 回落链上）

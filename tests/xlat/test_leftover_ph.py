@@ -3,20 +3,20 @@
 sabotage 基线实测：幻觉 ``[[MATH_966]]`` 穿透校验字面进 1012.5411 产物——
 warning 时代只观测不拦截。升格后命中即 fallback_orig 同形
 （``fault`` + ``skipped`` + ``translation=source``）：不进 splice、续跑
-重试、落库 failed → 论文级 partial 而非静默 ok。判定 = zh token ∉ src
-占位符集合（splice 按 ph_map 成员解析）：src 字面 ``[[..]]`` 回显、同
-token 多次引用、zh 注释回显 src 注释 token 均不误伤。
+重试、落库 failed → 论文级 partial 而非静默 ok。新译、缓存和续跑共用占位符校验。
 """
 
 import asyncio
 from pathlib import Path
 
+import pytest
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
 from texlate.latex import parse_tex, reconstruct
 from texlate.xlat import pipeline as pl
 from texlate.xlat.placeholders import ANY_PH_RX
 from texlate.xlat.state import ChunkRecord, StateStore
+from texlate.xlat.validate import validate_pair
 
 #: 公共散文负载（历史：凑过 SHORT_CHAR_LIMIT=300 单翻路径闸——闸已随
 #: 73ffa4c0 拆除，今仅作批量/单翻路径的定型填充）。
@@ -60,6 +60,23 @@ class _Hallucinator(pl.MockTranslator):
 
 class TestIntercept:
     """命中即 fault + skipped + 回退原文——残留 ``[[X_n]]`` 绝不进 splice。"""
+
+    def test_src_token_duplicated_in_zh_faults(self) -> None:
+        """绕过重试校验也不能交付重复的公式。"""
+
+        class Duplicator(pl.MockTranslator):
+            async def translate(self, *, user: str, **kw: object) -> str:
+                raw = await super().translate(user=user, **kw)
+                return f"{raw} [[MATH_1]]"
+
+        out = run_pipeline(
+            [big_para("c1", tail=" [[MATH_1]]")],
+            translator=Duplicator(),
+            validator=pass_validate,
+        )
+        assert out[0].status == "fault"
+        assert out[0].fell_back
+        assert "[[MATH_1]]" in out[0].skip_reason
 
     def test_leftover_chunk_faults_and_falls_back(self) -> None:
         """单翻路径：幻觉 token → fault，translation=源文，warning 仍落库。"""
@@ -116,7 +133,7 @@ class TestIntercept:
 
 
 class TestNoFalsePositive:
-    """合法 ``[[..]]`` 形态不误伤——判定只看 splice 可解析性。"""
+    """合法 ``[[..]]`` 形态不误伤。"""
 
     def test_literal_double_bracket_echo_ok(self) -> None:
         """src 字面 ``[[NOTE]]`` 被 zh 原样回显——在 src 集内，不拦。"""
@@ -129,26 +146,10 @@ class TestNoFalsePositive:
         assert "[[NOTE]]" in out[0].translation
         assert not any(w.startswith("leftover_ph") for w in out[0].warnings)
 
-    def test_src_token_duplicated_in_zh_ok(self) -> None:
-        """zh 重复引用同一 src token——splice 照常展开两处，不算残留。"""
-
-        class Duplicator(pl.MockTranslator):
-            async def translate(self, *, user: str, **kw: object) -> str:
-                raw = await super().translate(user=user, **kw)
-                return f"{raw} [[MATH_1]]"
-
-        out = run_pipeline(
-            [big_para("c1", tail=" [[MATH_1]]")],
-            translator=Duplicator(),
-            validator=pass_validate,
-        )
-        assert out[0].status == "ok"  # 集合差为空——同 token 重复引用不冤杀
-        assert out[0].translation.count("[[MATH_1]]") == 2  # noqa: PLR2004
-
     def test_zh_comment_echoing_src_comment_token_ok(self) -> None:
         """zh 注释回显 src 注释内 token（755487c 豁免口径）——净差零不拦。"""
         out = run_pipeline(
-            [big_para("c1", tail=" % TODO check [[MATH_3]]")],
+            [big_para("c1", tail="\n% TODO check [[MATH_3]]")],
             translator=pl.MockTranslator(),
             validator=pass_validate,
         )
@@ -173,21 +174,50 @@ class TestNoFalsePositive:
         assert out[0].translation == src
 
 
+_BAD_TRANSLATIONS = (
+    "这是译文 [[MATH_99]]",
+    "比率为零。",
+    "比率为 [[MATH_1]][[MATH_1]]。",
+)
+
+
 class TestCacheAndResume:
     """缓存/续跑两路存量污染的拦截与自愈。"""
 
-    def test_poisoned_cache_hit_evicted_and_retranslated(self) -> None:
+    @pytest.mark.parametrize(
+        ("src", "zh", "reject"),
+        [
+            ("The rate is [[MATH_1]].", "比率为零。", True),
+            ("See [[REF_1]].", "见 [[REF_1]][[REF_1]]。", True),
+            ("See [[REF_1]].", "见 % [[REF_1]]\n", True),
+            ("See [[REF_1]].", "见 [REF_1]。", True),
+            ("See [RS80].", "见 [RS80]。", False),
+            ("[[REF_1]] of [[REF_2]]", "[[REF_2]] 的 [[REF_1]]", False),
+            ("See [[REF_1]].", "见 [[REF_1]] 和 https://example.org", True),
+            ("See [[REF_1]].", "见 [[REF_1]] 和 x_y", True),
+        ],
+    )
+    def test_veto_matches_regular_validation(
+        self, src: str, zh: str, *, reject: bool
+    ) -> None:
+        """占位符和危险字面量在交付时与普通校验同判。"""
+        assert validate_pair(src, zh).ok is not reject
+        assert pl.has_veto(src, zh) is reject
+
+    @pytest.mark.parametrize("bad", _BAD_TRANSLATIONS)
+    def test_poisoned_cache_hit_evicted_and_retranslated(self, bad: str) -> None:
         """脏缓存命中（宽松校验时代写入）→ 命中即清 + 落回重翻自愈（曾永远 fault 冻结）。"""
-        c = big_para("c1")
+        c = mk_chunk("The rate is [[MATH_1]].", "c1")
         cache: dict[str, str] = {}
         t = pl.MockTranslator()
         pipe = pl.XlatPipeline(t, cache=cache)
         key = pipe.seg_key(c)
-        cache[key] = "这是译文 [[MATH_99]]"
+        cache[key] = bad
         out = asyncio.run(pipe.run([c]))
         r = out[0]
         assert r.status == "ok"  # 毒条目被清 → 真重翻 → 痊愈
         assert t.calls
+        assert cache[key].count("[[MATH_1]]") == 1
         assert "[[MATH_99]]" not in cache[key]  # 同键已被干净译文改写
 
     def test_leftover_zh_not_cached_self_heals(self) -> None:
@@ -204,26 +234,32 @@ class TestCacheAndResume:
         assert out2[0].status == "ok"
         assert "[[MATH_99]]" not in out2[0].translation
 
-    def test_resume_stale_ok_record_retranslates(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("bad", _BAD_TRANSLATIONS)
+    def test_resume_stale_ok_record_retranslates(
+        self, tmp_path: Path, bad: str
+    ) -> None:
         """warning 时代落盘的 ok 残留记录 → 续跑降 fault 重翻，不再 splice 字面。"""
         outdir = tmp_path / "out"
-        src = _PROSE
+        src = "The rate is [[MATH_1]]."
         store = StateStore(outdir)
         store.start(1)
         store.record(
             ChunkRecord(
                 chunk_id="c1",
                 source=src,
-                translation="这是译文 [[MATH_99]]",
+                translation=bad,
                 status="ok",
             )
         )
         store.finish()
 
         t = pl.MockTranslator()
-        out = run_pipeline([big_para("c1")], translator=t, state=StateStore(outdir))
+        out = run_pipeline(
+            [mk_chunk(src, "c1")], translator=t, state=StateStore(outdir)
+        )
         assert t.calls  # 旧记录被拦截踢出 completed——真重翻发生
         assert out[0].status == "ok"
+        assert out[0].translation.count("[[MATH_1]]") == 1
         assert "[[MATH_99]]" not in out[0].translation
 
 

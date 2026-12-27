@@ -37,6 +37,7 @@ from texlate.latex.reconstruct import (
     seq_mark_issues,
     strip_seq_marks,
 )
+from texlate.pipeline.candidate import candidate_write
 from texlate.pipeline.llmfix import LlmFixer, Patch, make_llm_hook
 from texlate.xlat.client import usage_stage
 from texlate.xlat.pipeline.translator import call_translator
@@ -521,7 +522,7 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
     )
     if diffs:
         rep["slot_diffs"] = diffs
-    res2, v2 = await asyncio.to_thread(recompile)
+    res2, v2 = await candidate_write(recompile)
     if checkpoint is not None:
         checkpoint()
     last_res = res2
@@ -548,7 +549,7 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
         )
         if fb_diffs:
             rep["fallback_slot_diffs"] = fb_diffs
-        res3, v3 = await asyncio.to_thread(recompile)
+        res3, v3 = await candidate_write(recompile)
         rep["fallback_verdict"] = v3.status
         last_res, v2 = res3, v3
     return rep, last_res, v2

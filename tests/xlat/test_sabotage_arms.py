@@ -255,9 +255,9 @@ class TestFinalizeLedger:
 
 
 class TestEndToEnd:
-    def test_pipeline_blindspot_escape_lands_in_ledger(self) -> None:
-        """校验器全放行的盲区内，破坏译文 ok 交付 → finalize 必须记 escaped。"""
-        seg = _corruptible_seg()
+    def test_pipeline_veto_intercepts_drop(self) -> None:
+        """即使自定义校验器放行，缺失占位符也在交付前拦截。"""
+        seg = _seg_of_kind("drop_ph", "Probe segment")
         tr = tb.make_translator("sabotage-b")
         pipe = XlatPipeline(tr, validator=lambda _s, _z: "")
         results = asyncio.run(
@@ -265,8 +265,8 @@ class TestEndToEnd:
         )
         led = tr.finalize(results)
         assert led["sabotaged"] == 1
-        assert led["escaped"] == 1
-        assert led["escaped_ids"] == ["0:0"]
+        assert led["caught"] == 1
+        assert led["escaped"] == 0
 
     def test_pipeline_rules_catches_sabotage(self) -> None:
         """真 rules 校验器下破坏块三振回退 → caught 不 escaped（产品链自证）。"""
@@ -290,35 +290,23 @@ class TestResumeRecheck:
     """续跑洞钉（sabotage-resume 2026-09-17）：state 恢复行零事件——
     ``finalize`` 按 blake2s 计划从 ``r.source`` 复算靶向，drop 型逃逸不漏账。"""
 
-    def test_resume_state_row_escape_counted(self, tmp_path: Path) -> None:
-        """真实续跑复现：drop 破坏译文 ok 落 state → 第二轮全恢复零事件 →
-        ``finalize`` 必须把 state 行的 multiset 破坏记 escaped（修复前静默漏账）。"""
-        from texlate.xlat.state import StateStore  # noqa: PLC0415 -- 延迟到用点
+    def test_resume_retries_dropped_placeholder(self, tmp_path: Path) -> None:
+        """丢失占位符未交付，续跑再次尝试。"""
+        from texlate.xlat.state import StateStore  # noqa: PLC0415
 
         seg = _seg_of_kind("drop_ph", "Resume probe")
         chunks = [ChunkIn(chunk_id="0:0", content=seg, kind="para")]
-        # 第一轮：放行校验器 → drop 破坏译文以 ok 落 state（逃逸既成事实；
-        # zh⊆src 过 reload 三网，下一轮按 completed 直还原不再发请求）
-        tr1 = tb.make_translator("sabotage-b")
-        pipe1 = XlatPipeline(
-            tr1, state=StateStore(tmp_path), validator=lambda _s, _z: ""
-        )
-        r1 = asyncio.run(pipe1.run(chunks))
-        assert r1[0].status == "ok"
-        assert len(tr1.events) == 1
-        # 第二轮（续跑语义）：全新 translator + 同 state → 零调用零事件
-        tr2 = tb.make_translator("sabotage-b")
-        pipe2 = XlatPipeline(
-            tr2, state=StateStore(tmp_path), validator=lambda _s, _z: ""
-        )
-        r2 = asyncio.run(pipe2.run(chunks))
-        assert tr2.calls == []
-        assert tr2.events == []
-        led = tr2.finalize(r2)
-        assert led["n_events"] == 0
-        assert led["sabotaged"] == 1
-        assert led["escaped"] == 1
-        assert led["escaped_ids"] == ["0:0"]
+        for _ in range(2):
+            tr = tb.make_translator("sabotage-b")
+            pipe = XlatPipeline(
+                tr, state=StateStore(tmp_path), validator=lambda _s, _z: ""
+            )
+            results = asyncio.run(pipe.run(chunks))
+            assert results[0].status == "fault"
+            assert len(tr.events) == 1
+            led = tr.finalize(results)
+            assert led["caught"] == 1
+            assert led["escaped"] == 0
 
     def test_restored_row_without_events_rechecked(self) -> None:
         """台账面直测：零事件 + state 恢复形行（ok + drop 破坏译文）→ escaped。"""

@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import re
+import shutil
 import sqlite3
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 # FastAPI 注册期 eval_str 解析端点签名注解——Request/Response 须驻运行时
@@ -43,6 +45,7 @@ from texlate.server.runner import (
     share_artifact_paths,
     share_pack_manifest_for_row,
 )
+from texlate.server.runner.state import file_meta
 from texlate.server.schemas.common import TARGET_LANGS
 from texlate.server.schemas.share import SharePackResponse
 from texlate.server.schemas.tasks import AcceptedResponse
@@ -50,8 +53,6 @@ from texlate.server.settings import share_dir
 from texlate.server.store import new_task_id, row_json
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from fastapi import FastAPI
 
     from texlate.pipeline.share import ShareManifest
@@ -91,36 +92,23 @@ def _share_parts_checked(
     return base, ver_s, model, lang, (int(ver_s[1:]) if ver_s else None)
 
 
-def _mirror_share_zip(deps: AppDeps, task_id: str, bundle: Path) -> tuple[int, str]:
-    """发布包流式拷进 ``tasks/{id}/share.zip`` → ``(bytes, sha256)``。
-
-    ``file_get`` 仅允许访问 ``tasks/{id}/`` 内的相对路径——因此复制一份镜像至任务目录。
-    重 I/O——调用方 ``to_thread`` 卸载。
-    """
-    dst = deps.task_dir(task_id) / "share.zip"
-    digest = hashlib.sha256()
-    size = 0
-    with bundle.open("rb") as src, dst.open("wb") as out:
-        while chunk := src.read(1 << 20):
-            out.write(chunk)
-            digest.update(chunk)
-            size += len(chunk)
-    return size, digest.hexdigest()
-
-
-async def _register_share_zip(deps: AppDeps, task_id: str, bundle: Path) -> None:
-    """share.zip 镜像落盘 + files 登记 ``share_zip``（前端产物面）。
-
-    best-effort：镜像拷贝失败只留 warning——共享包发布（包文件 +
-    index.jsonl 行）已成功，产物面缺项由重发 pack 自愈，不把 200
-    打成 500。
-    """
+def _copy_share_hit(
+    out_dir: Path, key: str, tmp: Path, expected_sha: str | None
+) -> tuple[str, int, str] | None:
+    """同一共享键下的包可能已被其他任务替换，校验本次实际复制的文件。"""
     try:
-        size, sha = await asyncio.to_thread(_mirror_share_zip, deps, task_id, bundle)
-    except OSError as e:
-        log.warning("share.zip 镜像登记失败 %s: %s", task_id, e)
-        return
-    deps.store.files.put_file(task_id, "share_zip", "share.zip", size=size, sha256=sha)
+        hit = index_lookup(out_dir / "index.jsonl", key)
+        name = str((hit or {}).get("url") or "")
+        if name in ("", ".", "..") or any(c in name for c in "/\\\x00"):
+            return None
+        shutil.copyfile(out_dir / name, tmp)
+        size, sha = file_meta(tmp)
+    except (OSError, UnicodeDecodeError) as e:
+        log.warning("share index or bundle unreadable for %s, repacking: %s", key, e)
+        return None
+    if expected_sha is not None and sha != expected_sha:
+        return None
+    return name, size, sha
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
@@ -242,8 +230,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         与 worker ``_maybe_share_pack`` 完成钩同口径：key_parts 由
         ``worker.share_pack_manifest`` 从任务行现值派生，产物取
         ``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial
-        包）。幂等：share_key 已入 ``index.jsonl`` 且包文件在场 → 直接
-        200 不重打。``kind=share``（导入产物不自包）/``arxiv_html``
+        包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``
         （html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk
         不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表
         不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。
@@ -289,59 +276,53 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             front_matter=str(manifest.get("front_matter") or ""),
         )
         out_dir = share_dir(deps.root)
-        try:
-            # index.jsonl 整读全扫——append-only 索引随时间增长，卸出 loop
-            hit = await asyncio.to_thread(index_lookup, out_dir / "index.jsonl", key)
-        except (OSError, UnicodeDecodeError) as e:
-            # 索引读挂不挡重打——index_lookup 实抛面即此二类（坏行内部跳过，
-            # 不抛 ShareError）；append-only last-wins 读出侧自愈
-            log.warning("share index unreadable for %s, repacking: %s", task_id, e)
-            hit = None
-        if hit is not None:
-            # index 行 url 按约定是扁平包文件名——只认扁平名防越界探测；
-            # NUL 漏检会让 stat() 抛 ValueError（不属 OSError）炸 500
-            name = str(hit.get("url") or "")
-            flat = (
-                "/" not in name
-                and "\\" not in name
-                and "\x00" not in name
-                and name not in ("", ".", "..")
-            )
-            if flat:
-                try:
-                    size = (out_dir / name).stat().st_size
-                except OSError:
-                    size = -1  # 行在包不在（或竞态消失）——按未命中走重打
-                if size >= 0:
-                    await _register_share_zip(deps, task_id, out_dir / name)
-                    return JSONResponse({"share_key": key, "url": name, "bytes": size})
+        rev = row["published_rev"]
+        if (deps.store.get(task_id) or {}).get("published_rev") != rev:
+            return _json_error(409, "译稿已更新，请重新打包", "invalid_state")
+        mirror = deps.store.files.file_record(task_id, "share_zip")
+        expected_sha = mirror["sha256"] if mirror and mirror["rev"] == rev else None
         art_paths = share_artifact_paths(deps.store, task_id, task_root)
         missing = [
             n
             for n in REQUIRED_ARTIFACTS
             if n not in art_paths and not (task_root / n).is_file()
         ]
-        if missing:
-            return _json_error(
-                422,
-                f"缺必需产物: {missing}",
-                "share_pack_artifacts",
-            )
-        try:
-            bundle, mf = await asyncio.to_thread(
-                share_pack_publish,
-                task_root,
-                manifest,
-                out_dir,
-                artifact_paths=art_paths or None,
-            )
-        except ShareError as e:
-            return _json_error(422, f"share 打包失败: {e}", "share_pack_failed")
-        await _register_share_zip(deps, task_id, bundle)
-        return JSONResponse(
-            {
-                "share_key": mf.share_key,
-                "url": bundle.name,
-                "bytes": bundle.stat().st_size,
-            }
+        # 无本地产物的未发布任务只能从共享目录恢复。
+        index_only = (
+            not rev and not art_paths and len(missing) == len(REQUIRED_ARTIFACTS)
         )
+        try:
+            task_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=task_root) as scratch:
+                tmp = Path(scratch) / "share.zip"
+                hit = None
+                if expected_sha or index_only:
+                    hit = await asyncio.to_thread(
+                        _copy_share_hit, out_dir, key, tmp, expected_sha
+                    )
+                if hit:
+                    name, size, sha = hit
+                elif missing:
+                    return _json_error(
+                        422, f"缺必需产物: {missing}", "share_pack_artifacts"
+                    )
+                else:
+                    bundle, _ = await asyncio.to_thread(
+                        share_pack_publish,
+                        task_root,
+                        manifest,
+                        out_dir,
+                        artifact_paths=art_paths or None,
+                        mirror_path=tmp,
+                    )
+                    name = bundle.name
+                    size, sha = await asyncio.to_thread(file_meta, tmp)
+                if (deps.store.get(task_id) or {}).get("published_rev") != rev:
+                    return _json_error(409, "译稿已更新，请重新打包", "invalid_state")
+                tmp.replace(task_root / "share.zip")
+                deps.store.files.put_file(
+                    task_id, "share_zip", "share.zip", size=size, sha256=sha, rev=rev
+                )
+        except (OSError, ShareError) as e:
+            return _json_error(422, f"share 打包失败: {e}", "share_pack_failed")
+        return JSONResponse({"share_key": key, "url": name, "bytes": size})

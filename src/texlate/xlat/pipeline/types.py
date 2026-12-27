@@ -156,6 +156,7 @@ class PipelineConfig:
     auto_glossary_fn: Callable[[list[str]], Awaitable[dict[str, str]]] | None = None
     #: 全局调用预算闸上限覆写（None = 自适应 ``max(24, 3 * n_initial_work_items + 12)``）
     max_calls: int | None = None
+    context_guidance: bool = True
 
     def __post_init__(self) -> None:
         """数值钳位：0/负并发会饿死 worker 让 queue.join 死等；hard_limit<1 让 split 死循环。"""
@@ -163,3 +164,24 @@ class PipelineConfig:
         self.hard_limit = max(1, self.hard_limit)
         if self.max_calls is not None:
             self.max_calls = max(1, self.max_calls)
+
+    def source_message(self, members: list[ChunkIn], body: str) -> str:
+        """首译和拆分重试使用同一协议。单项的 body 可能只是原段的一部分。"""
+        kind = members[0].kind
+        proto = "single" if len(members) == 1 else "batch"
+        directive = prompts.mode_directive(
+            kind,
+            proto,
+            src_lang=self.src_lang,
+            tgt_lang=self.tgt_lang,
+            prompt_domain=self.prompt_domain,
+        )
+        context = ""
+        if self.context_guidance and self.prompt_domain == "latex":
+            context = prompts.binding_hints(
+                (body if proto == "single" else c.content, c.ph_fragments)
+                for c in members
+            )
+        return prompts.compose_user_message(
+            f"{kind} | {proto}", directive, body, context=context
+        )

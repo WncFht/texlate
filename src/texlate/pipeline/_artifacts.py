@@ -27,6 +27,7 @@ from texlate.latex.reconstruct import (
     strip_seq_marks,
 )
 from texlate.pipeline._revision import save_revision
+from texlate.pipeline.candidate import candidate_write, publish_candidate
 from texlate.pipeline.config import (
     SENTINELS,
     BuildArtifacts,
@@ -54,10 +55,6 @@ log = logging.getLogger(__name__)
 def _check_cancelled(cb: PipelineCallbacks) -> None:
     if cb.cancelled():
         raise asyncio.CancelledError
-
-
-def _file_sha256(path: Path) -> str:
-    return sha256_file(path)
 
 
 def _en_died(res: CompRes) -> bool:
@@ -274,12 +271,12 @@ def build_dual_and_seqpos(  # noqa: PLR0913
     doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
     if en_pdf is not None and en_pdf.is_file():
         doc["documents"]["original"] = {
-            "version": _file_sha256(en_pdf),
+            "version": sha256_file(en_pdf),
             "pages": pdf_pages(en_pdf),
         }
     if zh_pdf is not None and zh_pdf.is_file():
         doc["documents"]["translated"] = {
-            "version": _file_sha256(zh_pdf),
+            "version": sha256_file(zh_pdf),
             "pages": pdf_pages(zh_pdf),
         }
     doc["alignment"] = (
@@ -347,7 +344,7 @@ def build_md_zip(
     return md_path
 
 
-async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入参
+async def package_and_publish(  # noqa: PLR0913 -- 修订版打包显式入参
     *,
     base_dir: Path,
     rev: int,
@@ -366,8 +363,8 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
     comp_res: CompRes | None = None,
     fix_overlay_dir: Path | None = None,
 ) -> BuildArtifacts:
-    """统一打包单修订版产物（``zh-src.zip`` / ``compile.log`` / ``dual.json`` / ``seqpos.json`` / ``md.zip``）。"""
-    await asyncio.to_thread(
+    """打包、封存并发布单修订版产物（``zh-src.zip`` / ``compile.log`` / ``dual.json`` / ``seqpos.json`` / ``md.zip``）。"""
+    await candidate_write(
         save_revision,
         build_dir,
         scans,
@@ -378,7 +375,7 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
         prefix=prefix,
         parent_build_dir=parent_build_dir,
     )
-    zh_zip = await asyncio.to_thread(
+    zh_zip = await candidate_write(
         zip_zh_sources,
         zh_dir,
         build_dir / "zh-src.zip",
@@ -389,7 +386,7 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
         compile_log = build_dir / "compile.log"
         compile_log.write_text(log_text_of(comp_res), encoding="utf-8", newline="")
 
-    dual_path, seqpos_path = await asyncio.to_thread(
+    dual_path, seqpos_path = await candidate_write(
         build_dual_and_seqpos,
         build_dir,
         en_pdf=en_pdf,
@@ -401,7 +398,7 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
     )
     md_zip: Path | None = None
     if zh_pdf is None:
-        md_zip = await asyncio.to_thread(build_md_zip, build_dir, chunk_rows)
+        md_zip = await candidate_write(build_md_zip, build_dir, chunk_rows)
 
     files_map: dict[str, Path] = {"zh_src_zip": zh_zip, "dual_json": dual_path}
     if en_pdf is not None:
@@ -413,7 +410,7 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
     if md_zip is not None:
         files_map["md_zip"] = md_zip
 
-    return BuildArtifacts(
+    artifacts = BuildArtifacts(
         rev=rev,
         engine=engine,
         build_dir=build_dir,
@@ -427,13 +424,15 @@ async def package_build_artifacts(  # noqa: PLR0913 -- 修订版打包显式入�
         fix_overlay_dir=fix_overlay_dir,
         files=files_map,
     )
+    publish_candidate(artifacts, callbacks)
+    return artifacts
 
 
 __all__ = [
     "build_dual_and_seqpos",
     "build_md_zip",
     "compile_en_pdf",
-    "package_build_artifacts",
+    "package_and_publish",
     "ph_frag_map_for_scans",
     "splice_zh_tree",
     "zip_zh_sources",

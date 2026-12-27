@@ -86,6 +86,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
         eff_prefix = materialize_prompt_prefix(
             chunk_rows,
             tgt_lang=tgt_lang_name(config.target_lang),
+            context_guidance=config.context_guidance,
             glossary=glossary,
         )
 
@@ -198,6 +199,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
         callbacks=callbacks,
         policy=policy,
         rescue=rescue if translator is not None and policy.logfix else None,
+        llm_hook=config.llm_hook if translator is not None else None,
         existing_en_pdf=existing_en_pdf,
         existing_en_sigs=existing_en_sigs,
         en_attempted=en_attempted,

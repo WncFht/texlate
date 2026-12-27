@@ -9,6 +9,7 @@ _validation_400 可读 detail / ``web --host`` 非回环警告。
 
 from __future__ import annotations
 
+import json
 from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -291,6 +292,24 @@ class TestOrphanSweep:
 
 
 class TestArtifactIdentity:
+    def test_context_default_is_frozen_before_cache_lookup(
+        self, client: TestClient
+    ) -> None:
+        url = f"/api/arxiv/{ARXIV}/translate"
+        client.put("/api/settings", json={"context_guidance": False}).raise_for_status()
+        tid = mk_api_task(client, ARXIV, headers=KEY)
+        assert (
+            json.loads(get_row(client, tid)["config_json"])["context_guidance"] is False
+        )
+        force_status(client, tid, "done")
+        client.put("/api/settings", json={"context_guidance": True}).raise_for_status()
+        explicit = client.post(
+            url, headers=KEY, json={"options": {"context_guidance": False}}
+        )
+        assert explicit.status_code == HTTPStatus.OK
+        assert explicit.json()["task_id"] == tid
+        assert mk_api_task(client, ARXIV, headers=KEY) != tid
+
     @pytest.mark.parametrize(
         "change",
         [

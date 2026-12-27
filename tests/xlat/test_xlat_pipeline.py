@@ -56,6 +56,26 @@ class _AuthFailTranslator:
 
 
 class TestEndToEnd:
+    @pytest.mark.parametrize("cap", [1, 2])
+    def test_split_after_bad_batch_obeys_concurrency(self, cap: int) -> None:
+        class BadFormat:
+            active = peak = 0
+
+            async def translate(self, **_kwargs: object) -> str:
+                self.active += 1
+                self.peak = max(self.active, self.peak)
+                await asyncio.sleep(0.001)
+                self.active -= 1
+                return "这是译文。"
+
+        tr = BadFormat()
+        chunks = [big_para(str(i), tail=f" Test {i}.") for i in range(8)]
+        results = run_pipeline(
+            chunks, translator=tr, config=pl.PipelineConfig(concurrency=cap)
+        )
+        assert tr.peak == cap
+        assert all(r.status == "ok" for r in results)
+
     def test_mixed_chunks_all_ok(self) -> None:
         t = pl.MockTranslator()
         chunks = [
@@ -226,6 +246,36 @@ class TestResumeAndCache:
         r2 = run_pipeline(chunks, translator=t2, state=StateStore(outdir))
         assert t2.calls == []
         assert r2[0].translation == r1[0].translation
+
+    def test_resume_rejects_changed_role(self, tmp_path: Path) -> None:
+        para = big_para("c")
+        run_pipeline([para], translator=pl.MockTranslator(), state=StateStore(tmp_path))
+        title = pl.ChunkIn("c", para.content, "section_title")
+        tr = pl.MockTranslator()
+        (result,) = run_pipeline([title], translator=tr, state=StateStore(tmp_path))
+        assert tr.calls
+        assert result.kind == title.kind
+
+    def test_cache_uses_only_referenced_objects(self) -> None:
+        pipe = pl.XlatPipeline(pl.MockTranslator())
+        source = "A constant [[MATH_1]] reward."
+        a = pl.ChunkIn("a", source, ph_fragments={"[[MATH_1]]": "$1$"})
+        b = pl.ChunkIn("b", source, ph_fragments={"[[MATH_1]]": "$0$"})
+        extra = pl.ChunkIn(
+            "other", source, ph_fragments={"[[MATH_1]]": "$1$", "[[REF_9]]": "unused"}
+        )
+        assert pipe.seg_key(a) != pipe.seg_key(b)
+        assert pipe.seg_key(a) == pipe.seg_key(extra)
+
+    def test_feedback_does_not_overwrite_reusable_translation(self) -> None:
+        cache: dict[str, str] = {}
+        pipe = pl.XlatPipeline(pl.MockTranslator(), cache=cache)
+        chunk = big_para("a")
+        cache[pipe.seg_key(chunk)] = "已发布"
+        result = asyncio.run(pipe.retranslate_chunk(chunk, "Try again"))
+        assert result is not None
+        assert result.status == "ok"
+        assert cache == {pipe.seg_key(chunk): "已发布"}
 
     def test_resume_retries_fault(self, tmp_path: Path) -> None:
         """fault/skipped 块不进 completed——续跑必须重试（瞬时失败不该永久冻结）。"""
@@ -666,6 +716,51 @@ class TestValueContextInjection:
         assert prompts.UNTRUSTED_OPEN in batch_user
         assert prompts.VALUE_CONTEXT_HEADER not in batch_user
 
+    def test_batch_binding_hints_are_scoped_and_switchable(self) -> None:
+        a = pl.ChunkIn(
+            "a",
+            "We sample [[MATH_1]] according to [[CITE_2]].",
+            ph_fragments={"[[MATH_1]]": "$y$", "[[CITE_2]]": r"\citet{privatekey}"},
+        )
+        b = pl.ChunkIn(
+            "b",
+            "Another method [[CITE_2]] uses [[MATH_1]].",
+            ph_fragments={"[[MATH_1]]": "$R$", "[[CITE_2]]": r"\citep{paper2}"},
+        )
+        for guidance in (True, False):
+            tr = pl.MockTranslator()
+            run_pipeline(
+                [a, b],
+                translator=tr,
+                config=pl.PipelineConfig(context_guidance=guidance),
+            )
+            assert len(tr.calls) == 1
+            user = tr.calls[0]["user"]
+            assert "privatekey" not in user
+            assert user.count("[[MATH_1]]") == 2  # noqa: PLR2004
+            assert ("Item 1: MATH_1=$y$, CITE_2=author in text" in user) is guidance
+            assert ("Item 2: CITE_2=parenthetical, MATH_1=$R$" in user) is guidance
+            assert ("Paper context" in tr.calls[0]["system"]) is guidance
+
+    def test_split_hints_exclude_unrelated_and_complex_values(self) -> None:
+        c = pl.ChunkIn(
+            "a",
+            "A [[MATH_1]], B [[MATH_2]] and C [[MATH_3]].",
+            ph_fragments={
+                "[[MATH_1]]": "$x$",
+                "[[MATH_2]]": "$y$",
+                "[[MATH_3]]": "$" + "x" * 80 + "$",
+            },
+        )
+        body = "B [[MATH_2]] and C [[MATH_3]]."
+        user = pl.PipelineConfig().source_message([c], body)
+        assert user.endswith("Item 1: MATH_2=$y$")
+        assert "$x$" not in user
+        assert "x" * 80 not in user
+        assert prompts.BINDING_HEADER not in pl.PipelineConfig(
+            prompt_domain="prose"
+        ).source_message([c], body)
+
     def test_repair_retry_injects_truncated_value_context(self) -> None:
         """首轮校验失败后，热前缀修复调用才注入截断的 ``placeholder_values`` 块。"""
 
@@ -829,21 +924,22 @@ class TestPaperContext:
         assert len(t.calls) == 3  # noqa: PLR2004
         for call in t.calls:
             assert "Paper context" in call["system"]
-            assert "never translate, append, or summarize it" in call["system"]
-            assert abstract in call["system"]
+            assert "do not translate or repeat" in call["system"]
+            assert abstract.replace("[[MATH_1]]", "…") in call["system"]
+            assert "[[MATH_1]]" not in call["system"]
         assert len({c["system"] for c in t.calls}) == 1
 
     def test_no_abstract_falls_back_to_opening_context(self) -> None:
-        """无 abstract 块时自动回退取开篇正文（≤3,500 字）维持 KV 前缀长度过阈值。"""
+        """无摘要时用开篇正文，仍遵守同一上下文预算。"""
         t = pl.MockTranslator()
         pipe = pl.XlatPipeline(translator=t)
         asyncio.run(pipe.run([big_para("c1", prefix="Opening prose ")]))
         assert pipe.prefix is not None
         assert "Paper context" in t.calls[0]["system"]
         assert "Opening prose" in pipe.prefix.paper_ctx
-        assert len(pipe.prefix.paper_ctx) <= 3500  # noqa: PLR2004
+        assert len(pipe.prefix.paper_ctx) <= prompts.PAPER_CTX_MAX_CHARS
 
-    def test_abstract_truncated_at_4000(self) -> None:
+    def test_abstract_truncated_at_context_budget(self) -> None:
         t = pl.MockTranslator()
         chunks = [
             mk_chunk("A" * 5000, "abs", kind="abstract"),

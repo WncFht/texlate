@@ -4864,7 +4864,7 @@
     },
     "/api/task/{task_id}/share/pack": {
       "post": {
-        "description": "终态任务事后打 ``.share.zip``（2026-09-16-shared-cache.md §6「完成后提示分享」服务端面）。\n\n与 worker ``_maybe_share_pack`` 完成钩同口径：key_parts 由\n``worker.share_pack_manifest`` 从任务行现值派生，产物取\n``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial\n包）。幂等：share_key 已入 ``index.jsonl`` 且包文件在场 → 直接\n200 不重打。``kind=share``（导入产物不自包）/``arxiv_html``\n（html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk\n不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表\n不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。\n响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径\n（包文件名）。",
+        "description": "终态任务事后打 ``.share.zip``（2026-09-16-shared-cache.md §6「完成后提示分享」服务端面）。\n\n与 worker ``_maybe_share_pack`` 完成钩同口径：key_parts 由\n``worker.share_pack_manifest`` 从任务行现值派生，产物取\n``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial\n包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``\n（html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk\n不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表\n不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。\n响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径\n（包文件名）。",
         "operationId": "share_pack_api_task__task_id__share_pack_post",
         "parameters": [
           {

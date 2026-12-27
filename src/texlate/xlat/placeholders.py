@@ -327,8 +327,7 @@ class PhDiff:
 #: ``~``）。模型把源文字面 ``~``（``Fig.~[[REF_5]]``/``H.~Tan``）规范成
 #: ``[[NBSP]]`` 是更正确的掩码恢复而非缺陷；计入 extra 判负只会白触发
 #: 成员级单发重翻（batchmodel-2026-09-18 §6 实测批内 NBSP 喷发）。
-#: splice 侧仍有 ``_leftover_ph_tokens`` 兜底：src 集外 token 不可解析时
-#: 照样拦，豁免只放松多重集计数。
+#: 豁免仅用于此处的轻量对账。交付时由 ``_check_placeholder`` 检查解码后的译文。
 _BENIGN_EXTRA_TYPES = frozenset({"NBSP"})
 
 

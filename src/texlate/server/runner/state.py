@@ -15,6 +15,7 @@ from texlate.pipeline.config import (
     FAILED_DB,
     PIPE_TO_DB,
     chunk_error_code,
+    context_guidance_of,
     resolve_glossary_layers,
     row_json,
 )
@@ -460,8 +461,9 @@ def make_segment_cache(  # noqa: PLR0913
         fallback_user=user_glossary_path(),
     )
     ag = opt_switch(options, "auto_glossary", lambda: False)
+    context = context_guidance_of(options, cfg)
     material = (
-        f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|{model}|{target_lang}|"
+        f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|{model}|{target_lang}|ctx={int(context)}|"
         f"{ghash}|ag={int(ag)}|re={reasoning_effort}"
     )
     return SegmentCache(

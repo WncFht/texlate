@@ -6,18 +6,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from typing import TYPE_CHECKING
+from unittest.mock import Mock, patch
 
+import pytest
 from conftest import MINI_TEX, RecordingEngine, failing_engine
 
+from texlate.compile.fixloop import FixOutcome
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
 from texlate.pipeline.retranslate import RetranslateResult, retranslate_chunk
 from texlate.pipeline.tex import capture_fix_overlay, parse_base, run_tex_pipeline
+from texlate.pipeline.tex_compile import build_revision, replay_revision
 from texlate.xlat.client import ChatError
 from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from texlate.pipeline.config import BuildArtifacts
 
 
 class _RetranslateMarkTranslator:
@@ -240,3 +247,126 @@ def test_same_parent_candidates_are_isolated_and_stale_plan_rejected(
     rejected = asyncio.run(build("第三稿"))
     assert rejected.error_code == "parse"
     assert not rejected.published
+
+
+@pytest.mark.parametrize("operation", ["replay", "retranslate"])
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+def test_publish_failure_removes_only_new_candidate(
+    tmp_path: Path, operation: str, error: type[BaseException]
+) -> None:
+    work, rows, translations, prior = _initial_build(tmp_path)
+    cfg = RunConfig(work_dir=work, engine_factory=RecordingEngine)
+    before = set(prior.parent.iterdir())
+    seen = []
+
+    def reject(rev: int, engine: str, artifacts: BuildArtifacts) -> None:
+        assert artifacts.build_dir.name.startswith(f"rev-{rev}-{engine}-")
+        assert all(p.is_file() for p in artifacts.files.values())
+        seen.append(artifacts.build_dir)
+        raise error
+
+    callbacks = PipelineCallbacks(on_publish=reject)
+    if operation == "replay":
+        task = replay_revision(
+            base_dir=work / "base",
+            prior_build_dir=prior,
+            main_rel="main.tex",
+            rev=2,
+            config=cfg,
+            callbacks=callbacks,
+        )
+    else:
+        task = retranslate_chunk(
+            work_dir=work,
+            base_dir=work / "base",
+            main_rel="main.tex",
+            target_seq=0,
+            chunk_rows=rows,
+            translations=translations,
+            published_rev=1,
+            engine_name="hjfy-pdflatex",
+            translator=_RetranslateMarkTranslator(),
+            config=cfg,
+            prior_build_dir=prior,
+            callbacks=callbacks,
+        )
+    with pytest.raises(error):
+        asyncio.run(task)
+    assert len(seen) == 1
+    assert set(prior.parent.iterdir()) == before
+    assert (prior / "zh.pdf").is_file()
+
+
+def test_offline_build_does_not_inherit_model_hook(tmp_path: Path) -> None:
+    work, rows, translations, _ = _initial_build(tmp_path)
+    base = work / "base"
+    cfg = RunConfig(
+        work_dir=work,
+        engine="xelatex",
+        engine_factory=failing_engine,
+        compile_en=False,
+        fixloop_on=True,
+        llm_hook=Mock(),
+    )
+    with patch(
+        "texlate.pipeline.tex_compile.run_fixloop",
+        return_value=FixOutcome(verdict="fail"),
+    ) as fixloop:
+        result = asyncio.run(
+            build_revision(
+                work_dir=work,
+                base_dir=base,
+                rev=2,
+                main_rel="main.tex",
+                scans=parse_base(base, "main.tex").scans,
+                chunk_rows=rows,
+                translations=translations,
+                config=cfg,
+            )
+        )
+    fixloop.assert_called_once()
+    assert fixloop.call_args.kwargs["llm_hook"] is None
+    assert result.artifacts
+    assert result.artifacts.md_zip
+    assert result.artifacts.zh_pdf is None
+
+
+def test_cancel_during_copy_cleans_up_after_writer_exits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work, _, _, prior = _initial_build(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    copied = threading.Event()
+
+    def slow_copy(_src: Path, dest: Path) -> None:
+        started.set()
+        assert release.wait(5)
+        dest.mkdir(parents=True)
+        (dest / "main.tex").write_text(MINI_TEX, encoding="utf-8")
+        copied.set()
+
+    monkeypatch.setattr("texlate.pipeline._artifacts.copytree_asset_links", slow_copy)
+
+    async def cancel_replay() -> None:
+        task = asyncio.create_task(
+            replay_revision(
+                base_dir=work / "base",
+                prior_build_dir=prior,
+                main_rel="main.tex",
+                rev=2,
+                config=RunConfig(work_dir=work, engine_factory=RecordingEngine),
+            )
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 3)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+        finally:
+            release.set()
+
+    asyncio.run(cancel_replay())
+    assert copied.is_set()
+    assert list(prior.parent.iterdir()) == [prior]

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from texlate.xlat.prompts import BINDING_HEADER
 from texlate.xlat.validate.ph import COMMENT_PH_RX
 from texlate.xlat.validate.report import Issue, Severity
 
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 #: 改写脱离了 emit 串）。交付 zh 出现即 prompt/反馈被当正文回显；
 #: ``[这是译文]``/``[word]`` 行内合法产出不在表内不误伤。
 _ECHO_SIGS: Final = (
+    BINDING_HEADER,
     "占位符缺失:",  # _pair_placeholder_typos (half-width)
     "占位符缺失：",  # _pair_placeholder_typos
     "占位符疑似拼错",  # _pair_placeholder_typos lev 配对分支

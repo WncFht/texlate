@@ -287,6 +287,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                     concurrency=config.concurrency,
                     tgt_lang=tgt_lang_name(config.target_lang),
                     auto_glossary_fn=ag_fn,
+                    context_guidance=config.context_guidance,
                 ),
                 glossary=glossary,
                 state=state_store,

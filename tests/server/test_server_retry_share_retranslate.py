@@ -12,11 +12,13 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from conftest import make_zip, mk_chunk_row
 
+from texlate.server.routers import share
 from texlate.server.store import new_task_id
 
 if TYPE_CHECKING:
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     import pytest
     from starlette.testclient import TestClient
 
+    from texlate.pipeline.share import ShareManifest
     from texlate.server.store import Store
 
 ARXIV = "2401.00001"
@@ -224,10 +227,92 @@ class TestShareZipArtifact:
         assert dl.status_code == HTTPStatus.OK
         assert dl.headers["content-type"] == "application/zip"
 
+    def test_pack_tracks_published_revision(
+        self, client: TestClient, tmp_path: Path
+    ) -> None:
+        """重译发布后旧包立即失效，即使共享键未变，再打包也必须读取新版。"""
+        store = client.app.state.store
+        tid, tdir = self._seed_done(client, tmp_path)
+        endpoint = f"/api/task/{tid}/share/pack"
+
+        async def publish(rev: int) -> None:
+            row = store.get(tid)
+            store.publish_revision(
+                tid,
+                rev,
+                "xelatex",
+                {"dual_json": f"dual-{rev}.json", "zh_src_zip": "zh-src.zip"},
+                data_dir=tdir,
+                retranslate=rev > 1,
+                execution_no=row["execution_no"] if rev > 1 else None,
+            )
+
+        (tdir / "dual-1.json").write_bytes(b'{"rev":1}')
+        client.portal.call(publish, 1)
+
+        async def set_key() -> None:
+            store.tasks.update_fields(tid, cache_key="original")
+
+        client.portal.call(set_key)
+        first = client.post(endpoint)
+        assert first.status_code == HTTPStatus.OK
+        assert client.portal.call(store.files.file_record, tid, "share_zip")["rev"] == 1
+
+        (tdir / "dual-2.json").write_bytes(b'{"rev":2}')
+        client.portal.call(publish, 2)
+        assert client.portal.call(store.get, tid)["cache_key"] is None
+        assert (
+            client.get(f"/api/files/{tid}/share.zip").status_code
+            == HTTPStatus.NOT_FOUND
+        )
+        second = client.post(endpoint)
+        assert second.json()["share_key"] == first.json()["share_key"]
+        with zipfile.ZipFile(tdir / "share.zip") as bundle:
+            assert bundle.read("dual.json") == b'{"rev":2}'
+        assert client.post(endpoint).json() == second.json()
+
+    def test_pack_keeps_its_own_zip_when_same_key_is_overwritten(
+        self, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """模拟另一任务在发布后、镜像登记前覆盖同名包。初次打包和再打包均须交付本任务内容。"""
+        tid, root = self._seed_done(client, tmp_path)
+        _, other = self._seed_done(client, tmp_path)
+        (root / "dual.json").write_bytes(b'{"task":"A"}')
+        (other / "dual.json").write_bytes(b'{"task":"B"}')
+        publish = share.share_pack_publish
+
+        def overwrite(
+            work_dir: Path,
+            manifest: dict[str, object],
+            out_dir: Path,
+            *,
+            artifact_paths: dict[str, Path] | None,
+            mirror_path: Path,
+        ) -> tuple[Path, ShareManifest]:
+            result = publish(
+                work_dir,
+                manifest,
+                out_dir,
+                artifact_paths=artifact_paths,
+                mirror_path=mirror_path,
+            )
+            publish(other, manifest, out_dir)
+            return result
+
+        endpoint = f"/api/task/{tid}/share/pack"
+        monkeypatch.setattr(share, "share_pack_publish", overwrite)
+        for _ in range(2):
+            response = client.post(endpoint)
+            assert response.status_code == HTTPStatus.OK, response.text
+            assert response.json()["bytes"] == (root / "share.zip").stat().st_size
+            with zipfile.ZipFile(root / "share.zip") as bundle:
+                assert bundle.read("dual.json") == b'{"task":"A"}'
+            monkeypatch.setattr(share, "share_pack_publish", publish)
+
     def test_repack_recovers_registration(
         self, client: TestClient, tmp_path: Path
     ) -> None:
-        """index 命中臂（二次 pack 不重打）同样补登记——手工摘行后重发自愈。"""
+        """手工摘行后再次打包，恢复镜像与登记。"""
         store = client.app.state.store
         tid, tdir = self._seed_done(client, tmp_path)
         assert client.post(f"/api/task/{tid}/share/pack").status_code == (HTTPStatus.OK)

@@ -33,7 +33,12 @@ from texlate.core.config import (
 )
 from texlate.core.fs import safe_is_file
 from texlate.core.text import CJK_RX, append_jsonl
-from texlate.pipeline.config import RepairPolicy, ShareRejectError, front_matter_of
+from texlate.pipeline.config import (
+    RepairPolicy,
+    ShareRejectError,
+    context_guidance_of,
+    front_matter_of,
+)
 from texlate.xlat.prompts import PROMPT_VERSION
 from texlate.xlat.validate import validate_pair
 
@@ -165,7 +170,7 @@ def _artifact_options(
         "glossary": glossary,
         "glossary_dir": str(config.get("glossary_dir") or "") if glossary else "",
         "auto_glossary": opt_switch(options, "auto_glossary", lambda: True),
-        "context_guidance": opt_switch(options, "context_guidance", lambda: True),
+        "context_guidance": context_guidance_of(options, config),
         "retry_model": str(options.get("retry_model") or "").strip(),
         "custom_system_prompt": str(options.get("custom_system_prompt") or ""),
         "send_temperature": bool(options.get("send_temperature")),
@@ -353,6 +358,7 @@ def _pack_share_with_manifest(
     *,
     out_dir: Path | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
+    mirror_path: Path | None = None,
 ) -> tuple[Path, ShareManifest]:
     """打包现有产物与自校验 ``manifest.json``，返回 ``(bundle_path, ShareManifest)``。"""
     parts = _key_parts(manifest)
@@ -411,11 +417,13 @@ def _pack_share_with_manifest(
                 msg = f"manifest too large: {len(manifest_blob)}B > {_MANIFEST_MAX}B"
                 raise ShareError(msg)
             zf.writestr(MANIFEST_NAME, manifest_blob)
-        scratch = Path(tempfile.mkdtemp(prefix=f".{out.name}.verify.", dir=out.parent))
-        try:
-            verified_mf = unpack_share(tmp, scratch)
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+        with tempfile.TemporaryDirectory(
+            prefix=f".{out.name}.verify.", dir=out.parent, ignore_cleanup_errors=True
+        ) as scratch:
+            verified_mf = unpack_share(tmp, Path(scratch))
+        # 公共文件名按共享键复用，先为本次请求留存已校验的独立副本。
+        if mirror_path is not None:
+            shutil.copyfile(tmp, mirror_path)
         tmp.replace(out)
     finally:
         tmp.unlink(missing_ok=True)
@@ -702,16 +710,21 @@ def share_pack_publish(
     out_dir: Path,
     *,
     artifact_paths: Mapping[str, Path] | None = None,
+    mirror_path: Path | None = None,
 ) -> tuple[Path, ShareManifest]:
-    """打包并完成内置单次解压自检，随后追加写入 ``out_dir/index.jsonl``。"""
+    """发布自检通过的共享包。调用方可指定独占的临时镜像路径并负责清理。"""
     bundle, mf = _pack_share_with_manifest(
-        work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
+        work_dir,
+        manifest,
+        out_dir=out_dir,
+        artifact_paths=artifact_paths,
+        mirror_path=mirror_path,
     )
     index_append(
         out_dir / "index.jsonl",
         mf,
         url=bundle.name,
-        package_bytes=bundle.stat().st_size,
+        package_bytes=(mirror_path or bundle).stat().st_size,
     )
     return bundle, mf
 

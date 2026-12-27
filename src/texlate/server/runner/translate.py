@@ -13,6 +13,7 @@ from texlate.pipeline.config import (
     PIPE_TO_DB,
     PROMPT_PREFIX_FILE,
     chunk_error_code,
+    context_guidance_of,
     row_json,
     save_prompt_prefix,
     tgt_lang_name,
@@ -244,6 +245,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         config=PipelineConfig(
             concurrency=concurrency,
             tgt_lang=tgt_lang_name(str(row["target_lang"])),
+            context_guidance=context_guidance_of(opts, cfg_json),
             auto_glossary_fn=getattr(translator, "auto_glossary_fn", None),
         ),
         glossary=glossary,

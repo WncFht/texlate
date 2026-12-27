@@ -330,10 +330,10 @@ class Store:
         with self._tx() as conn:
             # 仅首次导入历史产物可跳过版本号。执行号防止取消后旧进程抢占重试。
             claimed = conn.execute(
-                # 重新取译或离线换引擎后，原请求键不再代表这份产物。
+                # 重新取译、单块重译或离线换引擎后，原请求键不再代表这份产物。
                 "UPDATE tasks SET published_rev = :rev, published_engine = :engine, updated_at = :now,"
                 " published_options_json = CASE WHEN :retranslate THEN published_options_json ELSE options_json END,"
-                " cache_key = CASE WHEN published_rev > 0 AND :run IS NOT NULL AND NOT :retranslate"
+                " cache_key = CASE WHEN (published_rev > 0 OR :retranslate) AND :run IS NOT NULL"
                 " THEN NULL ELSE cache_key END"
                 " WHERE id = :id AND (published_rev = :rev - 1 OR (published_rev = 0 AND :run IS NULL))"
                 " AND (:run IS NULL OR (execution_no = :run AND ("
@@ -360,7 +360,8 @@ class Store:
                 )
             if chunk_rows is not None:
                 self.chunks.replace_revision(task_id, chunk_rows)
-            for stale_kind in remove_kinds:
+            # 分享包只对应生成时的译稿。
+            for stale_kind in (*remove_kinds, "share_zip"):
                 if stale_kind not in files:
                     conn.execute(
                         "DELETE FROM files WHERE task_id = ? AND kind = ?",

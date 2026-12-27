@@ -7,7 +7,7 @@ import sqlite3
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import mk_task_row
+from conftest import mk_chunk_row, mk_task_row
 
 from texlate.server.store import (
     ERROR_CODES,
@@ -32,6 +32,30 @@ def store(tmp_path: Path) -> Iterator[Store]:
     s.open()
     yield s
     s.close()
+
+
+def test_resume_checks_kind_and_refreshes_spans(store: Store) -> None:
+    """同 ID 和原文下，位置变化只刷新位置，类型变化需重译。"""
+    tid = mk_task_row(store)["id"]
+    row = mk_chunk_row(0)
+    store.chunks.replace_revision(
+        tid, [dict(row, status="ok", translation="译文", warnings='["w"]', attempts=1)]
+    )
+    moved = dict(row, src_file="other.tex", byte_start=10, byte_end=19)
+    assert store.chunks.reconcile_parsed_chunks(tid, [moved]) == (1, 0)
+    (saved,) = store.all_chunks(tid)
+    assert saved.items() >= moved.items()
+    assert saved["translation"] == "译文"
+    assert saved["attempts"] == 1
+    assert saved["warnings"] == '["w"]'
+
+    changed = dict(moved, kind="title")
+    assert store.chunks.reconcile_parsed_chunks(tid, [changed]) == (1, 1)
+    (reset,) = store.all_chunks(tid)
+    assert reset["kind"] == "title"
+    assert reset["status"] == "pending"
+    assert reset["translation"] is None
+    assert store.get(tid)["done_chunks"] == 0
 
 
 class TestTaskId:

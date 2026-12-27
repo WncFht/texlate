@@ -337,7 +337,8 @@ class TestRepairBudgetAndConcurrency:
         assert right_seen
         assert res[0].status == "partial"
 
-    def test_multi_member_degrade_runs_concurrently(self) -> None:
+    @pytest.mark.parametrize("limit", [1, 2])
+    def test_multi_member_degrade_runs_concurrently(self, limit: int) -> None:
         in_flight = 0
         max_in_flight = 0
 
@@ -374,7 +375,7 @@ class TestRepairBudgetAndConcurrency:
             ChunkIn("c2", "Second item with [[MATH_2]].", "para"),
         ]
         cfg = pl.PipelineConfig(
-            concurrency=1,
+            concurrency=limit,
             batch_max_chars=12000,
             batch_min_chars=12000,
         )
@@ -382,7 +383,7 @@ class TestRepairBudgetAndConcurrency:
             pl.XlatPipeline(_BatchMemberDegradeSpy(), config=cfg).run(chunks)
         )
         assert all(r.status == "ok" for r in res)
-        assert max_in_flight == 2  # noqa: PLR2004
+        assert max_in_flight == limit
 
 
 # ---------------------------------------------------------------- Task 7: 自适应缩批 + 清理验证

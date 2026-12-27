@@ -150,6 +150,13 @@ def default_front_matter() -> frozenset[str]:
     return frozenset(x.strip() for x in raw.split(",")) & FRONT_MATTER_NAMES
 
 
+def context_guidance_of(options: Mapping[str, Any], config: Mapping[str, Any]) -> bool:
+    """任务显式值优先，其次使用创建时的设置快照。"""
+    return opt_switch(
+        options, "context_guidance", lambda: bool(config.get("context_guidance", True))
+    )
+
+
 def front_matter_of(options: Mapping[str, Any]) -> frozenset[str]:
     """从 ``options.front_matter`` 解析本次任务生效的前言要素集合。"""
     fm = options.get("front_matter")
@@ -510,35 +517,19 @@ def materialize_prompt_prefix(  # noqa: PLR0913 -- 重建冻结前缀可选参�
     glossary: Glossary | None = None,
     auto_terms: Mapping[str, str] | None = None,
     prompt_domain: Literal["latex", "prose"] = "latex",
+    context_guidance: bool = True,
 ) -> PaperPromptPrefix:
     """当 ``prefix.json`` 缺席时，根据分块输入、自动/人工术语表重建 ``PaperPromptPrefix``。"""
-    from texlate.xlat import placeholders, prompts  # noqa: PLC0415
+    from texlate.xlat.prompts import document_prefix  # noqa: PLC0415
 
-    texts = [str(r.get("src_text") or "") for r in chunk_rows]
-    doc_glossary = dict(auto_terms or {})
-    if glossary is not None:
-        doc_glossary.update(glossary.doc_filter(texts))
-    abstract_ctx = next(
-        (
-            str(r.get("src_text") or "")[: prompts.PAPER_CTX_MAX_CHARS]
-            for r in chunk_rows
-            if str(r.get("kind") or "") == "abstract"
-            and str(r.get("src_text") or "").strip()
-        ),
-        "",
-    )
-    paper_ctx = abstract_ctx or prompts.fallback_paper_ctx(texts)
-    ph_manifest = placeholders.render_placeholder_manifest(
-        placeholders.collect_doc_placeholders(texts),
-        max_chars=prompts.PH_MANIFEST_MAX_CHARS,
-    )
-    return prompts.build_paper_prefix(
+    return document_prefix(
+        ((str(r.get("kind") or ""), str(r.get("src_text") or "")) for r in chunk_rows),
         src_lang=src_lang,
         tgt_lang=tgt_lang,
-        doc_glossary=doc_glossary,
-        paper_ctx=paper_ctx,
-        ph_manifest=ph_manifest,
+        glossary=glossary,
+        auto_terms=auto_terms,
         prompt_domain=prompt_domain,
+        context_guidance=context_guidance,
     )
 
 
@@ -719,6 +710,7 @@ class RunConfig:
     engine_factory: Callable[[str], Engine] | None = None
     deps_index: Any = None
     llm_hook: LlmHook | None = None
+    context_guidance: bool = True
 
 
 @dataclass(slots=True)
@@ -762,6 +754,7 @@ __all__ = [
     "auto_glossary_fn",
     "chunk_db_id",
     "chunk_error_code",
+    "context_guidance_of",
     "default_front_matter",
     "delivered",
     "delivered_db",

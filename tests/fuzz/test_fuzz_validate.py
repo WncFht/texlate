@@ -41,6 +41,7 @@ from texlate.core.nets import (
 )
 from texlate.xlat.validate import (
     STRUCT_CMDS,
+    VETO_NETS,
     Issue,
     Severity,
     _brace_profile,
@@ -1223,11 +1224,15 @@ def test_identity_bibitem_mixed_anchor_flagged() -> None:
 
 def test_fuzz_placeholder_oracle() -> None:
     """占位符规则全量标记 oracle——missing/extra/typo/cmtfab/order/anchor 全等。"""
+    veto = next(n for n in VETO_NETS if n.mirror_rule == "placeholder")
     rng = fuzz_rng(20261003)
     for _ in range(700):
         src = soup_join(rng, _PH_SOUP, 0, 10)
         zh = soup_join(rng, _PH_SOUP, 0, 10)
         rep = validate_pair(src, zh)
+        assert bool(veto.detect(src, zh)) == any(
+            i.rule == "placeholder" and i.severity is Severity.ERROR for i in rep.issues
+        )
         assert Counter(_impl_ph_sigs(rep.issues)) == Counter(_o_ph_sigs(src, zh)), (
             f"src={src!r}\nzh={zh!r}\n{rep}"
         )

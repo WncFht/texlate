@@ -260,3 +260,11 @@ def test_bibitem_anchor_regression() -> None:
     rep = validate_pair(src, zh)
     assert not rep.ok
     assert any("行首" in i.message for i in _issues(rep, "placeholder"))
+
+
+def test_reference_prompt_echo() -> None:
+    from texlate.xlat.prompts import binding_hints  # noqa: PLC0415
+
+    source = "The loss is [[MATH_1]]."
+    ref = binding_hints([(source, {"[[MATH_1]]": "$L$"})])
+    assert _issues(validate_pair(source, "损失为 [[MATH_1]]。" + ref), "protocol_echo")

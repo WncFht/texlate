@@ -266,6 +266,7 @@ class _ChunkCtx:
 
     chunk: ChunkIn
     translator: Translator
+    slots: asyncio.Semaphore
     prefix: PaperPromptPrefix
     cfg: PipelineConfig
     validator: Callable[[str, str], str]
@@ -305,6 +306,7 @@ class _ChunkCtx:
         return _ChunkCtx(
             chunk=self.chunk,
             translator=self.translator,
+            slots=self.slots,
             prefix=self.prefix,
             cfg=self.cfg,
             validator=self.validator,
@@ -337,32 +339,18 @@ class _ChunkCtx:
             self._root.budget_hit = True
             return None
         self._record_call()
-        return await call_translator(
-            self.translator,
-            system=self.prefix.system,
-            user=user,
-            temperature=self.cfg.temperature,
-            max_tokens=max_tokens if max_tokens is not None else self.cfg.max_tokens,
-            response_format=response_format,
-            prompt_cache_key=self.prefix.cache_key,
-        )
-
-
-def _make_single_user(
-    c: ChunkIn,
-    encoded: str,
-    *,
-    cfg: PipelineConfig,
-) -> str:
-    """首轮单块用户消息（不含 ``render_value_context``，仅隔离源文）。"""
-    directive = prompts.mode_directive(
-        c.kind,
-        "single",
-        src_lang=cfg.src_lang,
-        tgt_lang=cfg.tgt_lang,
-        prompt_domain=cfg.prompt_domain,
-    )
-    return prompts.compose_user_message(f"{c.kind} | single", directive, encoded)
+        async with self.slots:
+            return await call_translator(
+                self.translator,
+                system=self.prefix.system,
+                user=user,
+                temperature=self.cfg.temperature,
+                max_tokens=max_tokens
+                if max_tokens is not None
+                else self.cfg.max_tokens,
+                response_format=response_format,
+                prompt_cache_key=self.prefix.cache_key,
+            )
 
 
 def _make_repair_user(
@@ -443,7 +431,7 @@ async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归并发二�
 ) -> tuple[str | None, str]:
     """递归按句并发二分翻译片段（受分支对称子配额与 ``max_depth`` 双重约束）。"""
     encoded = placeholders.encode_newlines(text)[0]
-    user = _make_single_user(ctx.chunk, encoded, cfg=ctx.cfg)
+    user = ctx.cfg.source_message([ctx.chunk], encoded)
     try:
         raw = await ctx.invoke(user=user)
     except LengthTruncatedError:
@@ -560,7 +548,7 @@ async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断并发二分与
         if not ctx.can_call(1):
             return None, "", "budget exhausted on k1 truncation"
         encoded = placeholders.encode_newlines(src)[0]
-        user = _make_single_user(ctx.chunk, encoded, cfg=ctx.cfg)
+        user = ctx.cfg.source_message([ctx.chunk], encoded)
         fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
         try:
             raw = await ctx.invoke(user=user, max_tokens=fallback_toks)
@@ -650,6 +638,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     c: ChunkIn,
     *,
     translator: Translator,
+    slots: asyncio.Semaphore,
     prefix: PaperPromptPrefix,
     cfg: PipelineConfig,
     validator: Callable[[str, str], str],
@@ -670,6 +659,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     ctx = _ChunkCtx(
         chunk=c,
         translator=translator,
+        slots=slots,
         prefix=prefix,
         cfg=cfg,
         validator=validator,
@@ -684,7 +674,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     if initial_failure is not None:
         prev_zh, prev_err = initial_failure
     else:
-        user0 = _make_single_user(c, encoded, cfg=cfg)
+        user0 = cfg.source_message([c], encoded)
         try:
             with usage_stage("translate"):
                 raw0 = await ctx.invoke(user=user0)

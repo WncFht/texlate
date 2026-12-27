@@ -28,6 +28,7 @@ from texlate.pipeline.config import (
     RunConfig,
     ShareRejectError,
     StageError,
+    context_guidance_of,
     delivered_db,
     front_matter_of,
     load_prompt_prefix,
@@ -52,7 +53,6 @@ from texlate.server.runner.state import (
     SegmentCache,
     WorkingChunks,
     make_resid_segment_cache,
-    make_segment_cache,
 )
 from texlate.server.runner.translate import (
     apply_share_reconcile,
@@ -434,14 +434,9 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         if published:
             working = WorkingChunks(parsed.chunk_rows)
             if main_rel == row["main_tex"] and not row["is_mock"]:
-                for old in runner.store.all_chunks(task_id):
-                    current = working.by_id.get(old["chunk_id"])
-                    if (
-                        current
-                        and old["status"] == "ok"
-                        and current["src_text"] == old["src_text"]
-                    ):
-                        current.update(old, seq=current["seq"])
+                runner.store.chunks.restore_translations(
+                    working.rows, runner.store.all_chunks(task_id)
+                )
         else:
             opts = runner.merge_options(
                 task_id,
@@ -678,6 +673,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             target_lang=str(row["target_lang"]),
             model=str(row["model"]),
             front_matter=fm,
+            context_guidance=context_guidance_of(opts, cfg_json),
             compile_timeout=runner.compile_timeout,
             concurrency=int(
                 opts.get("concurrency") or cfg_json.get("concurrency") or 10
@@ -820,22 +816,13 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
     db_rows = runner.store.all_chunks(task_id)
     glossary = load_task_glossary(base_dir, cfg_json, opts)
     loaded_prefix = load_prompt_prefix(input_root / "export-state" / PROMPT_PREFIX_FILE)
-    seg_cache = make_segment_cache(
-        runner.store,
-        base_dir=base_dir,
-        model=str(row["model"]),
-        target_lang=str(row["target_lang"]),
-        secrets=secrets,
-        cfg=cfg_json,
-        options=opts,
-        reasoning_effort=runner.reasoning_effort_for(secrets),
-    )
     run_cfg = RunConfig(
         work_dir=task_root,
         engine=engine_name,
         target_lang=str(row["target_lang"]),
         model=str(row["model"]),
         front_matter=front_matter_of(opts),
+        context_guidance=context_guidance_of(opts, cfg_json),
         compile_timeout=runner.compile_timeout,
         seq_marks=opts.get("seq_marks") if "seq_marks" in opts else None,
         engine_factory=runner.engine_factory,
@@ -864,12 +851,9 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             prior_had_zh_pdf="zh_pdf" in files,
             glossary=glossary,
             prefix=loaded_prefix,
-            cache=seg_cache,
             callbacks=cb,
         )
     finally:
-        with contextlib.suppress(Exception):
-            _flush_seg_cache(runner, seg_cache)
         _record_usage_delta(runner, task_id, row, drain_usage_meter(usage))
         await aclose_translator(translator)
 

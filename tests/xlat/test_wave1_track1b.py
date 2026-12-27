@@ -20,7 +20,6 @@ from texlate.xlat import _dialects as dial
 from texlate.xlat import client as cl
 from texlate.xlat import pipeline as pl
 from texlate.xlat import prompts, resid
-from texlate.xlat.pipeline import runner as runner_mod
 from texlate.xlat.pipeline.repair import _make_repair_user
 from texlate.xlat.pipeline.translator import GatewayTranslator, call_translator
 from texlate.xlat.retry import RetryPolicy, call_with_backoff, no_contract_retry
@@ -601,8 +600,9 @@ class TestPromptPrefixResidAndLogfix:
         assert p_cfg.system == p_pipe.system
         assert p_cfg.cache_key == p_pipe.cache_key
         assert p_cfg.doc_glossary == {"Transformer": "变换器"}
-        assert prompts.PAPER_CTX_FALLBACK_MAX_CHARS == 3500  # noqa: PLR2004
-        assert runner_mod.PAPER_CTX_FALLBACK_MAX_CHARS == 3500  # noqa: PLR2004
+        assert p_cfg.paper_ctx.startswith("Opening section title")
+        assert not p_cfg.ph_manifest
+        assert len(p_cfg.paper_ctx) <= prompts.PAPER_CTX_MAX_CHARS
 
     def test_resid_warmup_wave_and_seen_none(self, tmp_path: Path) -> None:
         assert resid.RESID_BATCH_MAX_ITEMS == 32  # noqa: PLR2004
