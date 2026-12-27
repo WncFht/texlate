@@ -317,7 +317,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
                 new Response(
                     JSON.stringify({
                         chunks: [
-                            { seq: 5, en: "src", zh: "旧译文", status: "ok" },
+                            { seq: 576, en: "src", zh: "旧译文", status: "ok" },
                         ],
                     }),
                     { status: 200 },
@@ -341,22 +341,22 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
         vi.spyOn(api, "retranslateChunk").mockRejectedValueOnce(
             new Error("server 500"),
         );
-        await store.retranslateChunk(5);
-        expect(store.retxPending.has(5)).toBe(false);
+        await store.retranslateChunk(576);
+        expect(store.retxPending.has(576)).toBe(false);
 
         // 2. 成功分支：轮询拿到新译文后原子 patch dual.chunks
         vi.useFakeTimers();
         vi.spyOn(api, "retranslateChunk").mockResolvedValueOnce({
             task_id: "t_retx",
-            seq: 5,
+            seq: 576,
             status: "queued",
         });
         vi.spyOn(api, "taskChunksSeqs").mockResolvedValueOnce({
-            total: 1,
+            total: 577,
             chunks: [
                 {
-                    chunk_id: "c_5",
-                    seq: 5,
+                    chunk_id: "c_576",
+                    seq: 576,
                     kind: "paragraph",
                     en: "src",
                     zh: "新译文",
@@ -364,12 +364,13 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
                 },
             ],
         });
-        const p = store.retranslateChunk(5);
-        expect(store.retxPending.has(5)).toBe(true);
+        const p = store.retranslateChunk(576);
+        expect(store.retxPending.has(576)).toBe(true);
         await vi.advanceTimersByTimeAsync(1600);
         await p;
-        expect(store.retxPending.has(5)).toBe(false);
-        expect(store.dual()?.chunks?.find((c) => c.seq === 5)?.zh).toBe(
+        expect(api.taskChunksSeqs).toHaveBeenCalledWith("t_retx", [576], undefined);
+        expect(store.retxPending.has(576)).toBe(false);
+        expect(store.dual()?.chunks?.find((c) => c.seq === 576)?.zh).toBe(
             "新译文",
         );
 

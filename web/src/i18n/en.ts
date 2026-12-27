@@ -763,15 +763,11 @@ export const t = {
         },
         actionFailed: "Action failed",
     },
-    // === live reading ===
     live: {
-        title: "Read while translating",
-        progress: "{n}/{total} chunks translated",
         untranslated: "Untranslated",
         retranslate: "Retranslate",
         retranslating: "Retranslating…",
-        retxDone:
-            "Translation updated — refreshed in HTML view; PDF view updates after recompile",
+        retxDone: "Passage retranslated",
         retxTimeout: "Timed out waiting for retranslate result — refresh later",
         retxFail: "Retranslate submission failed",
     },

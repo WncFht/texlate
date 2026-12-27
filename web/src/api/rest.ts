@@ -25,10 +25,13 @@ import {
     type ReadingState,
     type RefLookupItem,
     type RefsLookupResponse,
+    type RetranslateChunkResponse,
     type Settings,
     type SharePackResponse,
     type SlimReport,
     type TaskChunksPage,
+    type TaskListResponse,
+    type TaskRow,
     type TaskSnapshot,
     type TranslateOptions,
     type TranslateResponse,
@@ -69,7 +72,7 @@ function toApiError(
     return new ApiError(status, detail, code, taskId);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchResponse(path: string, init?: RequestInit): Promise<Response> {
     const res = await fetch(`${BASE}${path}`, {
         ...init,
         signal:
@@ -84,9 +87,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         }
         throw toApiError(res.status, res.statusText, body);
     }
+    return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await fetchResponse(path, init);
     if (res.status === 204) return undefined as T;
     const ct = res.headers.get("content-type") ?? "";
     return (ct.includes("json") ? res.json() : res.text()) as Promise<T>;
+}
+
+const RETRANSLATE_CURSOR = "X-Texlate-Retranslate-Cursor";
+
+async function requestRetranslation<T>(path: string, init: RequestInit) {
+    const res = await fetchResponse(path, init);
+    const body: T = await res.json();
+    const cursor = res.headers.get(RETRANSLATE_CURSOR);
+    return { ...body, ...(cursor ? { cursor } : {}) };
 }
 
 /**
@@ -210,30 +227,27 @@ export const api = {
      * 任务列表全量拉取——服务端 ``limit`` 默认 100（上限 1000），裸调
      * 会静默截断长列表；按 ``{tasks,total}`` 信封 offset 翻页收全。
      */
-    tasks: async (status?: string): Promise<TaskSnapshot[]> => {
+    tasks: async (status?: string): Promise<TaskRow[]> => {
         const PAGE = 1000;
         // 防御页数上限：无 total 且对端无视 offset（恒回满页）时防无限翻页
         const MAX_PAGES = 100;
-        const out: TaskSnapshot[] = [];
+        const out: TaskRow[] = [];
         for (let i = 0; i < MAX_PAGES; i++) {
             const q = new URLSearchParams({
                 limit: String(PAGE),
-                offset: String(i * PAGE),
+                offset: String(out.length),
             });
             if (status) q.set("status", status);
-            const res = await request<{
-                tasks: TaskSnapshot[];
-                total?: number;
-            }>(`/tasks?${q}`);
+            const res = await request<TaskListResponse>(`/tasks?${q}`);
             const page = res.tasks ?? [];
             out.push(...page);
-            if (
-                page.length < PAGE ||
-                (res.total != null && out.length >= res.total)
-            )
-                break;
+            // 代理或旧端点可能缩小每页上限。只在没有 total 时用短页判尾。
+            if (res.total != null ? out.length >= res.total : page.length < PAGE)
+                return out;
+            if (!page.length) break;
         }
-        return out;
+        // 缺页时保留 store 的上次完整列表，避免把未收到的任务当作已删除。
+        throw new Error("Incomplete task list");
     },
 
     translate(arxivId: string, body?: TranslateOptions, byok?: ByokHeaders) {
@@ -314,21 +328,12 @@ export const api = {
 
     snapshot: (taskId: string) =>
         request<TaskSnapshot>(`/task/${encodeURIComponent(taskId)}`),
-    /** 段落正文分页（进度页流式预览用；offset/limit 服务端夹取） */
-    taskChunks(taskId: string, offset = 0, limit?: number) {
-        const q = new URLSearchParams();
-        if (offset > 0) q.set("offset", String(offset));
-        if (limit != null) q.set("limit", String(limit));
-        const qs = q.toString();
-        return request<TaskChunksPage>(
-            `/task/${encodeURIComponent(taskId)}/chunks${qs ? `?${qs}` : ""}`,
-        );
-    },
-    /** 按 seq 集定点取块——增量轮询只拉脏 seq（chunkPoll；≤CHUNKS_PAGE_MAX 个） */
-    taskChunksSeqs(taskId: string, seqs: number[]) {
+    /** 单段重译只查询指定序号，seq 与分页偏移无关。 */
+    taskChunksSeqs(taskId: string, seqs: number[], cursor?: string) {
         const q = new URLSearchParams({ seqs: seqs.join(",") });
-        return request<TaskChunksPage>(
+        return requestRetranslation<TaskChunksPage>(
             `/task/${encodeURIComponent(taskId)}/chunks?${q}`,
+            { headers: cursor ? { [RETRANSLATE_CURSOR]: cursor } : {} },
         );
     },
     cancel: (taskId: string) =>
@@ -360,14 +365,20 @@ export const api = {
             body: JSON.stringify(body ?? {}),
         }),
     /** 单段重译（M8 用户侧入口）——202 入队 worker 重译 job，完成后前端轮询 chunks 刷新 */
-    retranslateChunk: (taskId: string, seq: number, byok?: ByokHeaders) =>
-        request<{ task_id: string; seq: number; status: string }>(
-            `/task/${encodeURIComponent(taskId)}/chunk/${seq}/retranslate`,
-            {
-                method: "POST",
-                headers: byokHeaders(byok),
-            },
-        ),
+    retranslateChunk(
+        taskId: string,
+        seq: number,
+        byok?: ByokHeaders,
+        target?: { chunkId?: string; dualVersion?: string },
+    ) {
+        const q = new URLSearchParams();
+        if (target?.chunkId) q.set("chunk_id", target.chunkId);
+        if (target?.dualVersion) q.set("dual_version", target.dualVersion);
+        return requestRetranslation<RetranslateChunkResponse>(
+            `/task/${encodeURIComponent(taskId)}/chunk/${seq}/retranslate${q.size ? `?${q}` : ""}`,
+            { method: "POST", headers: byokHeaders(byok) },
+        );
+    },
 
     /** POST /api/task/{id}/latex —— 切取选中段/句的 LaTeX 源码 */
     taskLatex: (taskId: string, body: LatexCutRequest) =>

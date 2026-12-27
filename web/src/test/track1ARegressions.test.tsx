@@ -7,7 +7,7 @@
 // - PdfChrome: hasAnnot() 时 .rail-dot + beforeunload 拦截与清理
 // - RefsPanel: 遮罩点击关闭 + >5 条客户端搜索过滤
 // - keymap.ts: +/=/−/_/0 缩放快捷键与输入框放行
-// - i18n: 英文单复数 *One 键与 retxDone 双视图文案
+// - i18n: 英文单复数 *One 键与 retxDone 成功文案
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
@@ -594,7 +594,7 @@ describe("Track 1A: keymap 缩放键与 i18n 单复数", () => {
         }
     });
 
-    it("英文单复数键与 retxDone 双视图说明就绪", () => {
+    it("英文单复数键与 retxDone 成功说明就绪", () => {
         expect(tEn.home.activeLineOne).toBe("{n} task in progress");
         expect(tEn.home.purgeNOne).toBe("{n} item");
         expect(tEn.home.purgeDoOne).toBe("Delete {n} item");
@@ -602,7 +602,6 @@ describe("Track 1A: keymap 缩放键与 i18n 单复数", () => {
         expect(tEn.cite.citedByOne).toBe("{n} citation");
         expect(tEn.citeTran.failedChunksOne).toBe("{n} chunk failed");
         expect(tEn.usages.countOne).toBe("{n} usage");
-        expect(tEn.live.retxDone).toContain("HTML");
-        expect(tEn.live.retxDone).toContain("PDF");
+        expect(tEn.live.retxDone).toBe("Passage retranslated");
     });
 });

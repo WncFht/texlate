@@ -232,12 +232,11 @@ describe("attachInspect 闸放行序", () => {
         s.ctl.dispose();
     });
 
-    it("非 .pane 面 → 放行（live-pane 等）", () => {
+    it("非 .pane 面 → 放行", () => {
         const s = setup();
-        const live = document.createElement("div");
-        live.className = "live-pane";
-        s.root.appendChild(live);
-        const r = clickOn(live, ACCEL);
+        const outside = document.createElement("div");
+        s.root.appendChild(outside);
+        const r = clickOn(outside, ACCEL);
         expect(r.prevented).toBe(false);
         s.ctl.dispose();
     });

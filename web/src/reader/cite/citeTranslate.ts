@@ -10,6 +10,7 @@ import {
     isFailed,
     isTerminal,
     type ByokHeaders,
+    type TaskRow,
     type TaskSnapshot,
     type TaskStage,
     type TaskStatus,
@@ -258,7 +259,7 @@ export type CiteSubmitOutcome =
 
 export interface PreflightRow<I extends RefItem = RefItem> {
     item: I;
-    row: TaskSnapshot;
+    row: TaskRow;
 }
 
 /** preflight 三桶（done 已译 / active 在队 / fresh 新） */
@@ -302,7 +303,7 @@ export interface CiteTranslateDeps {
     /** 观测登记（缺省 taskStore.track） */
     track?(taskId: string, arxivId: string): void;
     /** 测试缝——任务列表（缺省 api.tasks） */
-    listTasks?(): Promise<TaskSnapshot[]>;
+    listTasks?(): Promise<TaskRow[]>;
     /** 测试缝——POST translate（缺省 api.translate：fp 含 arxivId，
         每条独立 Idempotency-Key） */
     postTranslate?(
@@ -556,7 +557,7 @@ export function createCiteTranslate(
      */
     const preflight: CiteTranslate["preflight"] = async (items) => {
         const rows = await list();
-        const byCanon = new Map<string, TaskSnapshot[]>();
+        const byCanon = new Map<string, TaskRow[]>();
         for (const r of rows) {
             if (!r.arxiv_id) continue;
             const k = canonRefId(r.arxiv_id);
@@ -565,9 +566,9 @@ export function createCiteTranslate(
             arr.push(r);
             byCanon.set(k, arr);
         }
-        const rankOf = (r: TaskSnapshot): number =>
+        const rankOf = (r: TaskRow): number =>
             DONE_OK.has(r.status) ? 2 : isTerminal(r.status) ? 0 : 1;
-        const best = (cands: TaskSnapshot[]): TaskSnapshot => {
+        const best = (cands: TaskRow[]): TaskRow => {
             let b = cands[0];
             for (const r of cands) {
                 const rb = rankOf(b);

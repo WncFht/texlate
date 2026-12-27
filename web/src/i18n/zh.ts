@@ -736,14 +736,11 @@ export const t = {
         },
         actionFailed: "操作失败",
     },
-    // === live reading ===
     live: {
-        title: "边译边读",
-        progress: "已译 {n}/{total} 段",
         untranslated: "未翻译",
         retranslate: "重译",
         retranslating: "重译中…",
-        retxDone: "译文已更新——HTML 视图已实时刷新，PDF 视图需重新编译后生效",
+        retxDone: "此段已重译",
         retxTimeout: "等待重译结果超时——稍后刷新查看",
         retxFail: "重译提交失败",
     },

@@ -343,7 +343,7 @@ export function createCommandBus(
 
     const barItemsFor = (_range: Range): FloatBarItem[] => {
         const aEl = selAnchorEl();
-        if (!aEl?.closest?.(".pane, .live-pane")) {
+        if (!aEl?.closest?.(".pane")) {
             barCtx = null;
             return [];
         }

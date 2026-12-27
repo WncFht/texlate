@@ -15,6 +15,7 @@ import {
     liveSeqWatermark,
     type ChunkItem,
     type TaskChannel,
+    type TaskRow,
     type TaskSnapshot,
     type TaskStatus,
 } from "../api/client";
@@ -143,7 +144,7 @@ function upsertTask(snap: TaskSnapshot) {
  * 较长的 error.message，避免 3s 列表轮询覆盖 GET /api/task/{id} 取回的完整日志。
  */
 export function mergeTaskError(
-    incoming: TaskSnapshot,
+    incoming: TaskRow,
     cur: TaskSnapshot,
     isRerun: boolean,
 ): TaskSnapshot["error"] {
@@ -170,21 +171,6 @@ export function mergeTaskError(
     return inErr;
 }
 
-function shallowEqualRecord(
-    a: Record<string, unknown> | null | undefined,
-    b: Record<string, unknown> | null | undefined,
-): boolean {
-    if (a === b) return true;
-    if (!a || !b) return false;
-    const ka = Object.keys(a);
-    const kb = Object.keys(b);
-    if (ka.length !== kb.length) return false;
-    for (const k of ka) {
-        if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
-    }
-    return true;
-}
-
 /** 索引遍历检测 null/undefined 与真稀疏空洞（some() 会跳过空洞，按索引读取则得 undefined）。 */
 function hasHoleOrNull(list: readonly unknown[]): boolean {
     for (let i = 0; i < list.length; i++) {
@@ -193,88 +179,44 @@ function hasHoleOrNull(list: readonly unknown[]): boolean {
     return false;
 }
 
-/** 关键列表字段未变化时保留原行引用，避免 reconcile 触发无谓 diff 与下游重算。 */
-function taskRowUnchanged(cur: TaskSnapshot, next: TaskSnapshot): boolean {
-    return (
-        cur.last_seq === next.last_seq &&
-        cur.updated_at === next.updated_at &&
-        cur.status === next.status &&
-        cur.stage === next.stage &&
-        cur.progress === next.progress &&
-        cur.message === next.message &&
-        cur.title === next.title &&
-        cur.model === next.model &&
-        cur.target_lang === next.target_lang &&
-        cur.kind === next.kind &&
-        cur.source_name === next.source_name &&
-        cur.arxiv_id === next.arxiv_id &&
-        cur.queue_position === next.queue_position &&
-        cur.published_rev === next.published_rev &&
-        cur.published_engine === next.published_engine &&
-        shallowEqualRecord(cur.counters, next.counters) &&
-        shallowEqualRecord(cur.error, next.error)
-    );
-}
-
-/**
- * /api/tasks 列表行是 TaskSnapshot 子集（缺 artifacts/warnings/usage/
- * queue_position/options/glossary）——reconcile 快照语义会把缺席键清
- * undefined，按 key 是否存在决定是否从现行行继承（显式传键的完整快照
- * 可正常更新/清空）；终态→非终态重跑时绝不继承旧轮次的 artifacts / warnings / usage。
- */
-function inheritRich(
-    s: TaskSnapshot,
-    cur: TaskSnapshot | undefined,
-): TaskSnapshot {
-    if (!cur) return s;
-    const isRerun = isTerminal(cur.status) && !isTerminal(s.status);
+/** 列表行的 null 在详情中对应缺省值。同一轮保留已取得的诊断和产物。 */
+function inheritRich(s: TaskRow, cur: TaskSnapshot | undefined): TaskSnapshot {
+    const isRerun = !!cur && isTerminal(cur.status) && !isTerminal(s.status);
+    const prior = isRerun ? undefined : cur;
     return {
         ...s,
-        error: mergeTaskError(s, cur, isRerun),
-        artifacts: isRerun
-            ? s.artifacts
-            : Object.hasOwn(s, "artifacts")
-              ? s.artifacts
-              : cur.artifacts,
-        warnings: isRerun
-            ? s.warnings
-            : Object.hasOwn(s, "warnings")
-              ? s.warnings
-              : cur.warnings,
-        usage: isRerun
-            ? s.usage
-            : Object.hasOwn(s, "usage")
-              ? s.usage
-              : cur.usage,
-        // 仅排队中继承——离队后 queue_position 语义是「缺席」，
-        // 照搬旧读会让已起跑/终态行永挂死位次
+        arxiv_id: s.arxiv_id ?? undefined,
+        stage: s.stage ?? undefined,
+        published_engine: s.published_engine ?? undefined,
+        error: cur ? mergeTaskError(s, cur, isRerun) : s.error,
+        artifacts: "artifacts" in s ? s.artifacts : prior?.artifacts ?? {},
+        warnings: "warnings" in s ? s.warnings : prior?.warnings ?? [],
+        usage: "usage" in s ? s.usage : prior?.usage,
         queue_position:
-            s.status === "queued"
-                ? Object.hasOwn(s, "queue_position")
-                    ? s.queue_position
-                    : cur.queue_position
-                : undefined,
-        options: Object.hasOwn(s, "options") ? s.options : cur.options,
-        glossary: Object.hasOwn(s, "glossary") ? s.glossary : cur.glossary,
+            s.status !== "queued" ? undefined
+            : "queue_position" in s ? s.queue_position
+            : prior?.queue_position,
+        options: "options" in s ? s.options : cur?.options,
+        glossary: "glossary" in s ? s.glossary : cur?.glossary,
     };
 }
 
-/**
- * 列表行归并的水位守卫（refresh 与共享列表轮询共用口径）：SSE 已消费
- * 水位线或现行行 last_seq 领先于列表旧读 → 现行行顶替，旧读不回退；
- * 否则 inheritRich 补富字段后归并。stale 判定返回 cur 本身——调用方
- * 以 === 识别跳过（stale 行不写回、不进 convergeTerminal）。
- */
+function isOlder(incoming: TaskRow, cur: TaskSnapshot | undefined) {
+    const latest = Math.max(liveSeqWatermark(incoming.task_id), cur?.last_seq ?? 0);
+    return latest > (incoming.last_seq ?? 0);
+}
+
+function applySnapshot(s: TaskSnapshot) {
+    if (isOlder(s, rowOf(s.task_id))) return false;
+    upsertTask(s);
+    return true;
+}
+
 function mergeRow(
-    incoming: TaskSnapshot,
+    incoming: TaskRow,
     cur: TaskSnapshot | undefined,
 ): TaskSnapshot {
-    if (
-        cur !== undefined &&
-        Math.max(liveSeqWatermark(incoming.task_id), cur.last_seq ?? 0) >
-            (incoming.last_seq ?? 0)
-    )
-        return cur;
+    if (cur && isOlder(incoming, cur)) return cur;
     return inheritRich(incoming, cur);
 }
 
@@ -296,22 +238,10 @@ function settleLive(taskId: string) {
  * deleted 帧；retry 新轮 resetLive 清 done rearm 后再报一次。
  */
 
-/** 列表请求代次、单调序号与已删任务标记：防止乱序旧列表响应回填复活已删任务 */
-let listEpoch = 0;
+// 同一任务删除或重试时，隔离此前发出的列表响应，其他任务仍可更新。
 let listReqSeq = 0;
 let lastAppliedListSeq = 0;
-const removedIds = new Map<string, number>();
-
-function isBlockedByRemoval(taskId: string, reqEpoch: number): boolean {
-    const rmEpoch = removedIds.get(taskId);
-    return rmEpoch !== undefined && rmEpoch > reqEpoch;
-}
-
-function pruneRemovedIds(reqEpoch: number): void {
-    for (const [id, rmEpoch] of removedIds) {
-        if (rmEpoch <= reqEpoch) removedIds.delete(id);
-    }
-}
+const ignoreListThrough = new Map<string, number>();
 
 function notifyDone(task: TaskSnapshot): void {
     // node 测试环境无通知面——store 状态路径不受影响
@@ -385,7 +315,7 @@ function convergeTerminal(taskId: string, s: TaskSnapshot) {
 
 /** 清理已删任务的观测、水位线、intents 竞态桥与 live 状态（不含 tasks 数组移行）。 */
 function cleanDroppedTaskMeta(taskId: string) {
-    removedIds.set(taskId, ++listEpoch);
+    ignoreListThrough.set(taskId, listReqSeq);
     tp.drop(taskId);
     forgetTaskEvents(taskId);
     // 竞态桥里指向已删任务的登记一并清——否则 taskByArxiv 在 TTL 内
@@ -409,78 +339,19 @@ function dropTask(taskId: string) {
 // 需 unwant/rebalance 的帧（snapshot/done 终态沿、deleted 帧）经 tp 回调——
 // tp 在此对象字面量求值后才赋值，handler 体执行时已在位（惰性闭包）。
 const tp = createTransport({
-    tasks: () => state.tasks,
     ensureLive,
     setTransport: (taskId, s) => setState("live", taskId, "transport", s),
-    upsertTask,
+    applySnapshot,
     onTerminal: convergeTerminal,
     onDrop: dropTask,
-    // 非 pin 观测面共享列表轮询：一拍 /api/tasks 整表归并——与 refresh
-    // 同水位口径（现行行更新则列表旧读不回退）。整表而非只 wanted ids：
-    // 响应本含全表，顺带归并外来行让徽标/Tasks 页对「别处新开的任务」
-    // 也精确（修 reader 停留期盲区）；新非终态行自动 wanted(pin:false)、
-    // 消失行收敛为已删（pin 行除外——其 404 生命周期由自有通道探活管，
-    // 列表可能因翻页/竞态短暂缺席，不能一帧缺席就拆 reader 的聚焦）。
-    pollListWanted: async () => {
-        const reqSeq = ++listReqSeq;
-        const reqEpoch = listEpoch;
-        const list = await api.tasks();
-        if (reqSeq < lastAppliedListSeq) return;
-        lastAppliedListSeq = reqSeq;
-        const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
-        const ids = new Set<string>();
-        const merged: TaskSnapshot[] = [];
-        const toConverge: TaskSnapshot[] = [];
-        let dirty = false;
-        for (const s of list) {
-            if (!ids.add(s.task_id)) continue; // 翻页重复行兜底（refresh 同口径）
-            if (isBlockedByRemoval(s.task_id, reqEpoch)) continue;
-            const cur = byId.get(s.task_id);
-            let m = mergeRow(s, cur);
-            if (cur && m !== cur && taskRowUnchanged(cur, m)) m = cur;
-            merged.push(m === cur ? unwrap(cur) : m);
-            if (m !== cur && isTerminal(m.status) && tp.wanted.has(s.task_id)) {
-                // 收敛喂归并后行——原始列表行缺 artifacts，直喂会把
-                // live.done 的 artifacts 合成成 {}（refresh 路同口径）
-                toConverge.push(m);
-                dirty = true;
-            }
-            if (!isTerminal(m.status) && !tp.wanted.has(s.task_id)) {
-                // 外来在跑行——登记非 pin 观测（下拍起在归并面内）
-                tp.wanted.set(s.task_id, { pin: false });
-                dirty = true;
-            }
-        }
-        pruneRemovedIds(reqEpoch);
-        // 列表里消失的行 = 已删：pin 行保留在 merged（reader 聚焦面的 404 由
-        // settleSnapshot/探活精确收敛），其余在一次 batch 内随 reconcile 移除
-        const removed: string[] = [];
-        for (const row of state.tasks) {
-            if (ids.has(row.task_id)) continue;
-            if (tp.wanted.get(row.task_id)?.pin) {
-                merged.push(unwrap(row));
-                continue;
-            }
-            removed.push(row.task_id);
-            dirty = true;
-        }
-        batch(() => {
-            setState("tasks", reconcile(merged, { key: "task_id" }));
-            if (hasHoleOrNull(state.tasks)) {
-                setState("tasks", (l) => l.filter((x) => x != null));
-            }
-            for (const id of removed) cleanDroppedTaskMeta(id);
-            for (const m of toConverge) convergeTerminal(m.task_id, m);
-        });
-        if (dirty) tp.rebalance();
-    },
+    pollListWanted: () => refreshList(true),
     clearChunkLive: (taskId) => {
         setState("live", taskId, "chunk", undefined);
         setState("live", taskId, "chunkItems", []);
     },
     frameHandlers: (taskId) => ({
         snapshot: (s) => {
-            upsertTask(s);
+            if (!applySnapshot(s)) return;
             if (isTerminal(s.status)) {
                 convergeTerminal(taskId, s);
                 tp.rebalance();
@@ -578,6 +449,70 @@ const FAILURE_BACKOFF_MS = 3_000;
 let lastFreshAt = 0;
 let lastFreshOk = true;
 
+/** 手动刷新与后台轮询共用列表归并。后台失败静默，下拍再试。 */
+async function refreshList(background: boolean) {
+    const reqSeq = ++listReqSeq;
+    try {
+        const list = await api.tasks();
+        if (reqSeq < lastAppliedListSeq) return;
+        lastAppliedListSeq = reqSeq;
+        for (const [id, through] of ignoreListThrough) {
+            if (reqSeq > through) ignoreListThrough.delete(id);
+        }
+        const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
+        const ids = new Set<string>();
+        const merged: TaskSnapshot[] = [];
+        const toConverge: TaskSnapshot[] = [];
+        let dirty = false;
+        for (const s of list) {
+            if (ids.has(s.task_id) || ignoreListThrough.has(s.task_id)) continue;
+            ids.add(s.task_id);
+            const cur = byId.get(s.task_id);
+            const m = mergeRow(s, cur);
+            merged.push(m === cur ? unwrap(cur) : m);
+            if (m !== cur && isTerminal(m.status) && tp.wanted.has(s.task_id)) {
+                // 收敛喂归并后行——原始列表行缺 artifacts，直喂会把
+                // live.done 的 artifacts 合成成 {}（refresh 路同口径）
+                toConverge.push(m);
+                dirty = true;
+            }
+            if (!isTerminal(m.status) && !tp.wanted.has(s.task_id)) {
+                // 外来在跑行——登记非 pin 观测（下拍起在归并面内）
+                tp.wanted.set(s.task_id, { pin: false });
+                dirty = true;
+            }
+        }
+        // 列表里消失的行 = 已删：pin 行保留在 merged（reader 聚焦面的 404 由
+        // settleSnapshot/探活精确收敛），其余在一次 batch 内随 reconcile 移除
+        const removed: string[] = [];
+        for (const row of state.tasks) {
+            if (ids.has(row.task_id)) continue;
+            if (tp.wanted.get(row.task_id)?.pin || ignoreListThrough.has(row.task_id)) {
+                merged.push(unwrap(row));
+                continue;
+            }
+            removed.push(row.task_id);
+            dirty = true;
+        }
+        batch(() => {
+            setState("tasks", reconcile(merged, { key: "task_id" }));
+            if (hasHoleOrNull(state.tasks)) {
+                setState("tasks", (l) => l.filter((x) => x != null));
+            }
+            for (const id of removed) cleanDroppedTaskMeta(id);
+            for (const m of toConverge) convergeTerminal(m.task_id, m);
+        });
+        if (dirty) tp.rebalance();
+        setState({ loaded: true, loadError: undefined });
+        lastFreshOk = true;
+    } catch (e) {
+        if (background || reqSeq < lastAppliedListSeq) return;
+        lastFreshOk = false;
+        lastFreshAt = Date.now();
+        setState({ loaded: true, loadError: errText(e) });
+    }
+}
+
 export const taskStore = {
     state,
 
@@ -594,64 +529,8 @@ export const taskStore = {
         await taskStore.refresh();
     },
 
-    async refresh() {
-        const reqSeq = ++listReqSeq;
-        const reqEpoch = listEpoch;
-        try {
-            const list = await api.tasks();
-            if (reqSeq < lastAppliedListSeq) return;
-            lastAppliedListSeq = reqSeq;
-            const byId = new Map(state.tasks.map((r) => [r.task_id, r]));
-            // 列表行是请求发起时刻的旧快照，进行中的 SSE 事件可能已推进状态：
-            // 若行 last_seq 落后于已消费水位线，则保留 store 中更新的行。
-            // offset 翻页在并发插入下可能重复返回，按 task_id 去重。
-            const seen = new Set<string>();
-            const merged: TaskSnapshot[] = [];
-            for (const t of list) {
-                if (seen.has(t.task_id)) continue;
-                seen.add(t.task_id);
-                if (isBlockedByRemoval(t.task_id, reqEpoch)) continue;
-                merged.push(mergeRow(t, byId.get(t.task_id)));
-            }
-            pruneRemovedIds(reqEpoch);
-            // reconcile 按 task_id 匹配：在册行字段级合并（引用不变，
-            // <For> 行不重挂）；新行插入、消失行移除——一次原子替换
-            setState("tasks", reconcile(merged, { key: "task_id" }));
-            // reconcile 收缩路径可产稀疏数组洞——下游 find/forEach 遇洞
-            // 拿 undefined 行即 TypeError（sparse 实证；retention_loop
-            // 周期性删终态行后首次 refresh 就触发）。仅在确实存在空洞时压紧：
-            // 元素引用原样保留，<For> 不整行重挂
-            if (hasHoleOrNull(state.tasks)) {
-                setState("tasks", (l) => l.filter((x) => x != null));
-            }
-            setState("loaded", true);
-            setState("loadError", undefined);
-            lastFreshOk = true;
-            const ids = new Set(merged.map((t) => t.task_id));
-            for (const t of merged) {
-                if (!isTerminal(t.status)) {
-                    if (!tp.wanted.has(t.task_id))
-                        tp.wanted.set(t.task_id, { pin: false });
-                } else if (tp.wanted.has(t.task_id)) {
-                    // 列表回终态（done 帧可能未到/已丢）——收敛并摘除
-                    convergeTerminal(t.task_id, t);
-                }
-            }
-            // 列表里消失的非 pin 任务（别处已删）——停止观测；pin 的留着
-            // （reader 可能在 retry 间隙，新快照未到）
-            for (const [id, w] of [...tp.wanted]) {
-                if (!ids.has(id) && !w.pin) tp.unwant(id);
-            }
-            tp.rebalance();
-        } catch (e) {
-            if (reqSeq < lastAppliedListSeq) return;
-            lastFreshOk = false;
-            lastFreshAt = Date.now();
-            setState({
-                loaded: true,
-                loadError: errText(e),
-            });
-        }
+    refresh() {
+        return refreshList(false);
     },
 
     /**
@@ -669,7 +548,6 @@ export const taskStore = {
 
     /** 本地写入完整快照（例如 readerStore 拉取 api.snapshot 后同步回列表 store） */
     upsert(snap: TaskSnapshot) {
-        removedIds.delete(snap.task_id);
         upsertTask(snap);
     },
 
@@ -699,7 +577,7 @@ export const taskStore = {
     /** retry 复用同一 task_id：清掉上一轮 SSE 痕迹再重新订阅（seq 水位线保留——旧轮重放帧照丢）。
      *  pin 默认 true（Reader 聚焦）；列表行内重试传 { pin: false } 防 SSE pin 槽泄漏。 */
     resetLive(taskId: string, opts?: { pin?: boolean }) {
-        removedIds.delete(taskId);
+        ignoreListThrough.set(taskId, listReqSeq);
         const pin = opts?.pin ?? true;
         tp.revive(taskId); // 新轮给 SSE 一次复活机会
         tp.unwant(taskId);
@@ -744,7 +622,6 @@ export const taskStore = {
      * 走本件而非 watch()。
      */
     track(taskId: string, opts: { arxivId?: string } = {}) {
-        removedIds.delete(taskId);
         if (!tp.wanted.has(taskId)) tp.wanted.set(taskId, { pin: false });
         if (opts.arxivId) {
             const key = canonArxivKey(opts.arxivId);

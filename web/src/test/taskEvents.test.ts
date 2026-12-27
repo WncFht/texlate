@@ -129,6 +129,8 @@ describe("openTaskEvents（seq 水位线去重）", () => {
         const h2 = { done: vi.fn(), stage: vi.fn(), snapshot: vi.fn() };
         const ch2 = openTaskEvents("t1", h2);
         const es2 = last();
+        es1.push("stage", stage(100), "10"); // 旧连接排队的帧不能抢占新水位
+        expect(h1.stage).toHaveBeenCalledTimes(1);
         es2.push("snapshot", snap("translating"), "0");
         es2.push("stage", stage(10), "1"); // 旧轮重放——丢弃
         es2.push("done", doneEv, "5"); // 旧 done 重放——丢弃，不得关 channel

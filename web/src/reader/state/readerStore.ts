@@ -211,9 +211,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             : null;
     };
 
-    const liveBodyEl = (): HTMLElement | null =>
-        document.querySelector<HTMLElement>(".live-pane .pane-html-body");
-
     const paneVisible = (side: DocId) => mode() === "split" || mode() === side;
 
     // ---------- 原子版本装载（P0 #4：revKeyOf + loadEpoch + preserveReading） ----------
@@ -442,9 +439,16 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     // ---------- 终态编排：分享 / 重试 / HTML 换链 ----------
     const share = createSharePack(taskId);
+    // 整任务重试才废弃在途重译。另一段发布新版时会临时清空并整体替换 dual。
+    let retryEpoch = 0;
+    const retxPending = new Set<number>();
+    const [retxTick, setRetxTick] = createSignal(0);
     const retry = createTaskRetry({
         taskId,
         onAccepted: (status) => {
+            retryEpoch++;
+            retxPending.clear();
+            setRetxTick((n) => n + 1);
             loadEpoch++;
             loadedRevKey = null;
             inFlightRevKey = null;
@@ -486,8 +490,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     };
 
     // ---------- P0 #4 Store 托管单段重译（try/finally + 原子 patch + PDF 版本刷新） ----------
-    const retxPending = new Set<number>();
-    const [retxTick, setRetxTick] = createSignal(0);
     const isRetxPending = (seq: number): boolean => {
         retxTick();
         return retxPending.has(seq);
@@ -496,27 +498,33 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const retranslateChunk = async (seq: number): Promise<void> => {
         if (retxPending.has(seq)) return;
         const id = taskId();
-        const prevRow = dual()?.chunks?.find((c) => c.seq === seq);
+        const initialRow = dual()?.chunks?.find((c) => c.seq === seq);
+        const dualUrl = info()?.dual_url;
+        const dualVersion = dualUrl
+            ? new URL(dualUrl, document.baseURI).searchParams.get("version") ?? undefined
+            : undefined;
+        const epoch = retryEpoch;
+        const current = () => alive && taskId() === id && retryEpoch === epoch;
         retxPending.add(seq);
         setRetxTick((n) => n + 1);
         try {
             const updated = await pollChunkRetranslate({
                 taskId: id,
                 seq,
-                prevZh: prevRow?.zh ?? "",
-                prevStatus: prevRow?.status,
+                chunkId: initialRow?.chunk_id,
+                dualVersion,
+                prevZh: initialRow?.zh ?? "",
+                prevStatus: initialRow?.status,
                 pollMs: RETX_POLL_MS,
                 maxPolls: RETX_MAX_POLLS,
-                alive: () => alive,
-                fetchRow: async () => {
-                    const page = await api.taskChunksSeqs(id, [seq]);
-                    return page.chunks?.find((c) => c.seq === seq);
-                },
+                alive: current,
             });
-            if (!alive) return;
+            if (!current()) return;
             if (updated) {
-                // PDF 与 DOM 的坐标依赖已发布产物，只允许 reader 载入对应版本的译块。
-                if (view() === "pdf" || view() === "dom") {
+                const currentId = dual()?.chunks?.find((c) => c.seq === seq)?.chunk_id;
+                if (currentId && currentId !== updated.chunk_id) return;
+                // 版本化 HTML 也要换新 dual_url，为下一次提交提供已发布身份。
+                if (dualVersion || view() === "pdf" || view() === "dom") {
                     void loadReader({ preserveReading: true });
                 } else {
                     setDual((cur) => {
@@ -527,8 +535,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                                 c.seq === seq
                                     ? {
                                           ...c,
-                                          zh: updated.zh ?? c.zh,
-                                          status: updated.status ?? c.status,
+                                          zh: updated.zh,
+                                          status: updated.status,
                                       }
                                     : c,
                             ),
@@ -540,10 +548,12 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 toast.err(t.live.retxTimeout);
             }
         } catch (e) {
-            if (alive) toast.err(apiErrText(e) || t.live.retxFail);
+            if (current()) toast.err(apiErrText(e) || t.live.retxFail);
         } finally {
-            retxPending.delete(seq);
-            setRetxTick((n) => n + 1);
+            if (retryEpoch === epoch) {
+                retxPending.delete(seq);
+                setRetxTick((n) => n + 1);
+            }
         }
     };
 
@@ -838,7 +848,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         usageIndexOf,
         sideOfHit,
         bodyOf,
-        liveBodyEl,
         paneVisible,
         loadReader,
         reload,

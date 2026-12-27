@@ -3,7 +3,6 @@
 //   - 单段重译统一托管给 readerStore.retranslateChunk(seq)（经 onRetranslate prop 注入），
 //     由 store 负责 try/finally pending 清理 + 原子更新 dual.chunks；
 //   - 本组件响应 props.chunks 变化按 seq diff 局部原位重绘变动段，无需 btn.click() DOM hack；
-//   - 独立挂载（未注入 onRetranslate 的单测）保留轻量 try/finally 兜底。
 
 import {
     createEffect,
@@ -25,7 +24,6 @@ import {
     PH_TOKEN_RX,
     type MdLibs,
 } from "../logic/markdown";
-import { CHUNK_WINDOW } from "../logic/chunkPoll";
 import {
     bindChunkGeom,
     forEachSliced,
@@ -50,13 +48,8 @@ import {
     type UsagesSource,
 } from "../cite/usages";
 import UsagesCard from "../cards/UsagesCard";
-import { pollChunkRetranslate } from "../state/terminalActions";
-import { api, apiErrText, type DualChunk } from "../../api/client";
-import { colonJoin, t } from "../../i18n";
-
-const RETX_POLL_MS = 2000;
-const RETX_MAX_POLLS = 30;
-const RETX_TOAST_MS = 4500;
+import type { DualChunk } from "../../api/client";
+import { t } from "../../i18n";
 
 const BIBITEM_VAL_RX = /^\\bibitem\b/;
 const BIBITEM_KEY_RX = /\\bibitem\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/;
@@ -199,7 +192,6 @@ export interface HtmlPaneHandle extends ChunkPaneHandle {
 interface Props {
     side: DocId;
     chunks: DualChunk[];
-    taskId?: string;
     canRetranslate?: boolean;
     /** 宿主 readerStore.retranslateChunk(seq) —— 单段重译唯一主路 */
     onRetranslate?(seq: number): Promise<void> | void;
@@ -225,16 +217,6 @@ export default function HtmlPane(props: Props) {
 
     let libs: MdLibs | null = null;
     const renderedSnap = new Map<number, { zh?: string; status?: string }>();
-    const localPending = new Set<number>();
-    const [localTick, setLocalTick] = createSignal(0);
-    const [note, setNote] = createSignal("");
-    let noteTimer = 0;
-
-    const isPending = (seq: number): boolean => {
-        localTick();
-        return (props.isRetxPending?.(seq) ?? false) || localPending.has(seq);
-    };
-
     const handle = makeChunkPaneHandle({
         side: untrack(() => props.side),
         scroller: () => scrollEl,
@@ -395,12 +377,6 @@ export default function HtmlPane(props: Props) {
         }
     };
 
-    const showNote = (msg: string) => {
-        setNote(msg);
-        window.clearTimeout(noteTimer);
-        noteTimer = window.setTimeout(() => setNote(""), RETX_TOAST_MS);
-    };
-
     const seqAttr = (seq: number): string =>
         Number.isInteger(seq) ? String(seq) : escapeHtml(String(seq));
 
@@ -410,8 +386,8 @@ export default function HtmlPane(props: Props) {
         let s = `<section class="chunk" data-chunk="${seqAttr(c.seq)}">`;
         if (props.side === "translated" && chunkUntranslated(c))
             s += `<span class="chunk-badge">${escapeHtml(t.live.untranslated)}</span>`;
-        if (props.canRetranslate && props.taskId && Number.isInteger(c.seq)) {
-            const busy = isPending(c.seq);
+        if (props.canRetranslate && props.onRetranslate && Number.isInteger(c.seq)) {
+            const busy = props.isRetxPending?.(c.seq);
             s += `<button type="button" class="chunk-retx" data-retx="${seqAttr(c.seq)}" title="${escapeHtml(t.live.retranslate)}"${busy ? " disabled" : ""}>${escapeHtml(busy ? t.live.retranslating : t.live.retranslate)}</button>`;
         }
         return `${s}${inner}</section>`;
@@ -431,52 +407,6 @@ export default function HtmlPane(props: Props) {
         geom.invalidate();
     };
 
-    /** 独立挂载时的轻量重译兜底（复用 pollChunkRetranslate，零重复轮询逻辑） */
-    const retranslateStandalone = async (seq: number) => {
-        const taskId = props.taskId;
-        if (!taskId || isPending(seq)) return;
-        localPending.add(seq);
-        setLocalTick((n) => n + 1);
-        try {
-            const cur = props.chunks.find((c) => c.seq === seq);
-            const before = renderedSnap.get(seq)?.zh ?? cur?.zh ?? "";
-            const row = await pollChunkRetranslate({
-                taskId,
-                seq,
-                prevZh: before,
-                prevStatus: renderedSnap.get(seq)?.status ?? cur?.status,
-                pollMs: RETX_POLL_MS,
-                maxPolls: RETX_MAX_POLLS,
-                alive: () => !disposed,
-                fetchRow: async () => {
-                    const direct = (
-                        await api.taskChunks(taskId, seq, 1)
-                    ).chunks.find((r) => r.seq === seq);
-                    if (direct) return direct;
-                    return (
-                        await api.taskChunks(taskId, 0, CHUNK_WINDOW)
-                    ).chunks.find((r) => r.seq === seq);
-                },
-            });
-            if (disposed) return;
-            if (row) {
-                repaintChunk({
-                    ...(cur ?? { seq }),
-                    zh: row.zh,
-                    status: row.status,
-                });
-                showNote(t.live.retxDone);
-            } else {
-                showNote(t.live.retxTimeout);
-            }
-        } catch (e) {
-            if (!disposed) showNote(colonJoin(t.live.retxFail, apiErrText(e)));
-        } finally {
-            localPending.delete(seq);
-            if (!disposed) setLocalTick((n) => n + 1);
-        }
-    };
-
     const onBodyClick = (e: MouseEvent) => {
         const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(
             ".chunk-retx",
@@ -484,8 +414,7 @@ export default function HtmlPane(props: Props) {
         if (!btn || btn.disabled) return;
         const seq = Number(btn.dataset.retx);
         if (!Number.isInteger(seq)) return;
-        if (props.onRetranslate) void props.onRetranslate(seq);
-        else void retranslateStandalone(seq);
+        void props.onRetranslate?.(seq);
     };
 
     // 响应 readerStore 原子更新 dual.chunks → 仅重绘 zh/status 变化的段
@@ -500,17 +429,15 @@ export default function HtmlPane(props: Props) {
         }
     });
 
-    // 同步按钮 pending 禁用态（宿主 isRetxPending 或 localPending）
+    // 同步按钮 pending 禁用态
     createEffect(() => {
-        localTick();
         if (!ready() || disposed) return;
         for (const btn of bodyEl.querySelectorAll<HTMLButtonElement>(
             "button.chunk-retx",
         )) {
             const seq = Number(btn.dataset.retx);
             if (!Number.isInteger(seq)) continue;
-            const busy =
-                (props.isRetxPending?.(seq) ?? false) || localPending.has(seq);
+            const busy = props.isRetxPending?.(seq) ?? false;
             btn.disabled = busy;
             btn.textContent = busy ? t.live.retranslating : t.live.retranslate;
         }
@@ -569,7 +496,6 @@ export default function HtmlPane(props: Props) {
     });
     onCleanup(() => {
         disposed = true;
-        window.clearTimeout(noteTimer);
         bodyEl.removeEventListener("click", onBodyClick);
         usagesCtl?.dispose();
         usagesCtl = null;
@@ -591,13 +517,6 @@ export default function HtmlPane(props: Props) {
             onPointerDown={() => props.onActivate?.()}
         >
             <div ref={(el) => (bodyEl = el)} class="pane-html-body" />
-            <div
-                class="pane-toast"
-                classList={{ show: !!note() }}
-                role="status"
-            >
-                {note()}
-            </div>
             <Show when={!ready()}>
                 <div class="pane-veil">
                     <div

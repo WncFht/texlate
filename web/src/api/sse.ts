@@ -81,6 +81,8 @@ export function openTaskEvents(
 
     const on = <T>(type: string, fn: (data: T, seq: number) => void) =>
         es.addEventListener(type, (ev) => {
+            // close 后队列中仍可能有旧事件，不能推进同 task_id 新连接的水位。
+            if (closed) return;
             const msg = ev as MessageEvent;
             const seq = Number(msg.lastEventId) || 0;
             const wm = seqWatermark.get(taskId) ?? 0;
@@ -112,9 +114,11 @@ export function openTaskEvents(
     });
     on("fixloop", (e: FixloopEvent) => h.fixloop?.(e));
     on("logfix", (e: LogfixEvent) => h.logfix?.(e));
-    es.onopen = () => h.transport?.("live");
+    es.onopen = () => {
+        if (!closed) h.transport?.("live");
+    };
     es.onerror = (ev) => {
-        if ("data" in ev || ev instanceof MessageEvent) return;
+        if (closed || "data" in ev || ev instanceof MessageEvent) return;
         if (es.readyState === EventSource.CLOSED) close("remote");
         else h.transport?.("reconnecting");
     };

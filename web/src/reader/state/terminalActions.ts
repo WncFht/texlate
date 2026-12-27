@@ -7,6 +7,7 @@ import {
     apiErrText,
     errText,
     type SharePackResponse,
+    type TaskChunkRow,
     type TaskSnapshot,
     type TaskStatus,
 } from "../../api/client";
@@ -167,32 +168,36 @@ export function createSharePack(taskId: () => string) {
     return { busy, result, error, pack, reset };
 }
 
-export interface RetxRow {
-    zh?: string;
-    status?: string;
-}
-
-/** 单段重译公共轮询原语：先 POST retranslateChunk，再按周期拉取直到译文或状态变化。 */
+/** 只有同一块成功落地才确认重译。旧 dual 未附 chunk_id 时按 seq 匹配。 */
 export async function pollChunkRetranslate(opts: {
     taskId: string;
     seq: number;
+    chunkId?: string;
+    dualVersion?: string;
     prevZh: string;
     prevStatus?: string;
     pollMs: number;
     maxPolls: number;
     alive(): boolean;
-    fetchRow(): Promise<RetxRow | undefined>;
-}): Promise<RetxRow | null> {
-    await api.retranslateChunk(opts.taskId, opts.seq);
+}): Promise<TaskChunkRow | null> {
+    const { cursor } = await api.retranslateChunk(opts.taskId, opts.seq, undefined, {
+        chunkId: opts.chunkId,
+        dualVersion: opts.dualVersion,
+    });
     for (let i = 0; i < opts.maxPolls && opts.alive(); i++) {
         await new Promise((r) => window.setTimeout(r, opts.pollMs));
         if (!opts.alive()) return null;
-        const row = await opts.fetchRow().catch(() => undefined);
-        if (!row) continue;
-        const changed =
-            (row.zh ?? "") !== opts.prevZh ||
-            (row.status === "ok" && opts.prevStatus !== "ok");
-        if (changed) return row;
+        const page = await api.taskChunksSeqs(opts.taskId, [opts.seq], cursor)
+            .catch((error) => {
+                if (error instanceof ApiError && error.status === 409) throw error;
+                return undefined;
+            });
+        const row = page?.chunks.find((c) => c.seq === opts.seq);
+        if (row?.status !== "ok") continue;
+        if (opts.chunkId && row.chunk_id !== opts.chunkId) continue;
+        // 同文重译靠目标段发布事件确认。旧服务没有游标才退回内容比较。
+        if (cursor ? page?.cursor === cursor
+            : opts.prevStatus !== "ok" || row.zh !== opts.prevZh) return row;
     }
     return null;
 }

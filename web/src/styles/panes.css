@@ -579,9 +579,7 @@
     padding: 40px 0;
 }
 
-/* === live reading === 未翻译徽标 / 单段重译钮 / 窗格 toast / 边译边读面板 */
-
-/* 「未翻译」段徽标——HtmlPane 译文侧与 LivePane 共用 */
+/* HTML 译文侧的未翻译徽标与单段重译按钮 */
 .chunk-badge {
     display: inline-block;
     font-size: 10px;
@@ -659,76 +657,4 @@
 .chunk-retx:disabled {
     cursor: default;
     color: var(--ochre-deep);
-}
-
-/* 窗格内 toast：sticky 钉在滚动口底部（.pane 自身是滚动容器） */
-.pane-toast {
-    position: sticky;
-    bottom: 14px;
-    z-index: var(--z-sticky);
-    width: fit-content;
-    max-width: 80%;
-    margin: 0 auto;
-    padding: 7px 14px;
-    font-size: 12px;
-    color: var(--paper);
-    background: var(--ink);
-    border-radius: 999px;
-    box-shadow: var(--shadow);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.15s ease;
-}
-
-.pane-toast.show {
-    opacity: 1;
-}
-
-/* 边译边读面板：进度页内可折叠区，复用 .pane-html-body/.chunk 排版 */
-.live-pane {
-    margin-top: 18px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--panel);
-    padding: 8px 14px;
-}
-
-.live-pane > summary {
-    cursor: pointer;
-    font-size: 12px;
-    color: var(--ink-2);
-    user-select: none;
-}
-
-.live-pane .live-body {
-    max-height: 480px;
-    overflow: auto;
-    max-width: 720px;
-    margin: 0 auto;
-    /* .pane-html-body 原本为整窗格设计——面板内收 padding/去底部长留白 */
-    padding: 12px 8px 24px;
-    font-size: 14px;
-}
-
-/* 段头元信息（原 ChunkPreview 的 #seq/kind 定位价值并入） */
-.live-pane .chunk-meta {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    margin-bottom: 2px;
-}
-
-.live-pane .chunk-seq {
-    color: var(--ink-3);
-}
-
-.live-pane .chunk-kind {
-    font-style: normal;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 0 4px;
-    font-size: 10px;
-    color: var(--ink-3);
 }

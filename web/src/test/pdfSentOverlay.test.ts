@@ -721,7 +721,6 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
         const reg = new Registry();
         const escStack = new EscStack();
         const store = {
-            liveBodyEl: () => undefined,
             handles,
             paneVisible: () => true,
             sentmapIndex,

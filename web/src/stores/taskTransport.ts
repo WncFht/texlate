@@ -22,21 +22,14 @@ export const POLL_INTERVAL_MS = 3000;
 
 /** 传输→store 回注点：状态读写与帧归约全在 store 侧，本层只调钩子 */
 export interface TransportHooks {
-    tasks(): TaskSnapshot[];
     ensureLive(taskId: string): void;
     setTransport(taskId: string, s: TransportState): void;
-    upsertTask(snap: TaskSnapshot): void;
+    applySnapshot(snap: TaskSnapshot): boolean;
     /** 探到终态（snapshot 帧/轮询/探活三路共用）：合成 done + 收敛 + unwant */
     onTerminal(taskId: string, s: TaskSnapshot): void;
     /** 任务已删（本地 remove/deleted 帧/轮询 404/探活 404）：状态面全清 */
     onDrop(taskId: string): void;
-    /**
-     * 共享列表轮询一拍——store 侧一次 /api/tasks 整表归并
-     * （水位防回退 + 终态收敛 + 外来非终态行自动 wanted(pin:false) +
-     * 非 pin 消失行即删）。
-     * ids（拍发起时的 listPolled 快照）仅作传输侧空集短路依据。
-     */
-    pollListWanted(ids: readonly string[]): Promise<void>;
+    pollListWanted(): Promise<void>;
     /** resync 帧清 chunk 派生态——水位线已被 client 重置，累积值不可信 */
     clearChunkLive(taskId: string): void;
     /** 帧→状态归约 handlers（transport/resync 由本层自持） */
@@ -64,6 +57,8 @@ const isDocHidden = (): boolean =>
 
 export function createTransport(hooks: TransportHooks): TaskTransport {
     const channels = new Map<string, TaskChannel>();
+    // 每次重新订阅或切换传输方式，上一请求即失效（含迟到的 404）。
+    const snapshots = new Map<string, symbol>();
     const pollers = new Map<string, ReturnType<typeof setInterval>>();
     /** 共享列表轮询集：承载所有非 pin 任务，以及页面 hidden 时临时降级的 pin 任务 */
     const listPolled = new Set<string>();
@@ -85,6 +80,7 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
 
     function closeChannel(taskId: string) {
         const ch = channels.get(taskId);
+        if (ch) snapshots.delete(taskId);
         channels.delete(taskId);
         ch?.close();
     }
@@ -94,16 +90,16 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         if (t !== undefined) {
             clearInterval(t);
             pollers.delete(taskId);
+            snapshots.delete(taskId);
         }
     }
 
     async function tickList() {
         if (listInFlight) return;
-        const ids = [...listPolled];
-        if (!ids.length) return;
+        if (!listPolled.size) return;
         listInFlight = true;
         try {
-            await hooks.pollListWanted(ids);
+            await hooks.pollListWanted();
         } catch {
             /* 抖动下拍再试——与 per-task tick 同策略 */
         } finally {
@@ -134,6 +130,7 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
     }
 
     function unwant(taskId: string) {
+        snapshots.delete(taskId);
         wanted.delete(taskId);
         listPolled.delete(taskId);
         watchHandles.delete(taskId);
@@ -150,18 +147,22 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
 
     /** snapshot 一拍定去留（tick/probeAfterClose/resync 三路共用归约） */
     async function settleSnapshot(taskId: string): Promise<boolean> {
+        const request = Symbol();
+        snapshots.set(taskId, request);
         try {
             const s = await api.snapshot(taskId);
-            if (!wanted.has(taskId)) return false;
-            hooks.upsertTask(s);
+            if (snapshots.get(taskId) !== request || !hooks.applySnapshot(s))
+                return false;
             if (!isTerminal(s.status)) return false;
             hooks.onTerminal(taskId, s);
             return true;
         } catch (e) {
-            if (!wanted.has(taskId)) return false;
+            if (snapshots.get(taskId) !== request) return false;
             if (!(e instanceof ApiError && e.status === 404)) return false;
             hooks.onDrop(taskId);
             return true;
+        } finally {
+            if (snapshots.get(taskId) === request) snapshots.delete(taskId);
         }
     }
 
@@ -170,6 +171,7 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         hooks.setTransport(taskId, "polling");
         if (pollers.has(taskId)) return;
         const tick = async () => {
+            if (snapshots.has(taskId)) return;
             if (await settleSnapshot(taskId)) rebalance();
         };
         pollers.set(
@@ -239,6 +241,7 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         if (existing && !existing.closed) return existing;
         hooks.ensureLive(taskId);
         hooks.setTransport(taskId, "connecting");
+        snapshots.delete(taskId);
         const ch = openTaskEvents(taskId, {
             transport: (s, reason) => {
                 hooks.setTransport(taskId, s);
@@ -286,14 +289,16 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         wanted,
 
         watch(taskId: string): TaskChannel {
-            wanted.set(taskId, { pin: true });
+            if (!wanted.get(taskId)?.pin) wanted.set(taskId, { pin: true });
             rebalance();
             let h = watchHandles.get(taskId);
             if (!h) {
                 h = {
-                    close: () => tp.unwatch(taskId),
+                    close: () => {
+                        if (watchHandles.get(taskId) === h) tp.unwatch(taskId);
+                    },
                     get closed() {
-                        return !wanted.has(taskId);
+                        return watchHandles.get(taskId) !== h;
                     },
                 };
                 watchHandles.set(taskId, h);
@@ -328,6 +333,7 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
             }
             for (const t of pollers.values()) clearInterval(t);
             pollers.clear();
+            snapshots.clear();
             wanted.clear();
             listPolled.clear();
             watchHandles.clear();

@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type ReaderInfo } from "../api/client";
+import { api, type ReaderInfo, type TaskChunksPage } from "../api/client";
+import { pollChunkRetranslate } from "../reader/state/terminalActions";
 import { createReaderStore } from "../reader/state/readerStore";
+import { taskStore } from "../stores/tasks";
+import { toast } from "../stores/toastStore";
 import { settingsStore } from "../stores/settings";
 import { snap } from "./fakes";
 
@@ -34,13 +37,17 @@ function dual(v: string) {
             original: { version: "en", pages: 2 },
             translated: { version: v, pages: 1 },
         },
-        chunks: [{ seq: 0, en: "text", zh: v, status: "ok" }],
+        chunks: [
+            { chunk_id: "a", seq: 0, en: "text", zh: v, status: "ok" },
+            { chunk_id: "b", seq: 1, en: "other", zh: v === "v3" ? v : "v1", status: "ok" },
+        ],
     });
 }
 
-let dispose: () => void;
+let dispose: (() => void) | undefined;
 afterEach(() => {
-    dispose();
+    dispose?.();
+    dispose = undefined;
     vi.useRealTimers();
     vi.restoreAllMocks();
 });
@@ -184,5 +191,149 @@ describe("阅读器文档与索引版本一致性", () => {
             expect(store.dual()?.chunks?.[0]?.zh).toBe("v2");
             expect(store.sentmap()?.beads[0].s).toBe(2);
         });
+    });
+});
+
+describe("单段重译收敛", () => {
+    it.each(["pdf", "dom"] as const)(
+        "%s 两段并发，首段刷新整个索引后，另一段继续轮询并加载下一版",
+        async (view) => {
+            const id = "concurrent-" + view;
+            const { store, reader, get, reload } = await openReader(id);
+            reader.mockResolvedValue({ ...metadata(id, "v1"), view });
+            await reload();
+            reader.mockClear();
+            let version = "v1";
+            reader.mockImplementation(async () => ({ ...metadata(id, version), view }));
+            get.mockImplementation(async (url) =>
+                String(url).includes("sentmap")
+                    ? Response.json({ v: 1, beads: [] })
+                    : dual(version),
+            );
+            vi.spyOn(api, "retranslateChunk").mockImplementation(async (_, seq) => ({
+                task_id: id, seq, status: "queued",
+            }));
+            let secondPolls = 0;
+            vi.spyOn(api, "taskChunksSeqs").mockImplementation(async (_, [seq]) => {
+                if (seq === 0) version = "v2";
+                else if (++secondPolls === 2) version = "v3";
+                return {
+                    total: 2,
+                    chunks: [{
+                        seq,
+                        chunk_id: seq === 0 ? "a" : "b",
+                        kind: "para",
+                        en: "text",
+                        zh: seq === 1 && secondPolls === 1 ? "v1" : version,
+                        status: "ok",
+                    }],
+                };
+            });
+            vi.useFakeTimers();
+            const first = store.retranslateChunk(0);
+            const second = store.retranslateChunk(1);
+            await vi.advanceTimersByTimeAsync(1600);
+            await first;
+            expect(store.dual()?.chunks?.[0].zh).toBe("v2");
+            expect(store.isRetxPending(1)).toBe(true);
+            await vi.advanceTimersByTimeAsync(1600);
+            await second;
+            expect(reader).toHaveBeenCalledTimes(2);
+            expect(store.dual()?.chunks?.[1].zh).toBe("v3");
+            expect(store.isRetxPending(1)).toBe(false);
+        },
+    );
+
+    it("整任务重试后旧响应不应提示成功、重载或清除新轮同段的等待状态", async () => {
+        const id = "retx-retry";
+        const { store, reader, reload } = await openReader(id);
+        const stale = deferred<TaskChunksPage>();
+        const success = vi.spyOn(toast, "ok");
+        vi.spyOn(taskStore, "watch").mockReturnValue({ closed: false, close: vi.fn() });
+        vi.spyOn(api, "retry").mockResolvedValue({
+            task_id: id, status: "queued", events_url: "/events",
+        });
+        vi.spyOn(api, "retranslateChunk").mockResolvedValue({
+            task_id: id, seq: 0, status: "queued",
+        });
+        const poll = vi.spyOn(api, "taskChunksSeqs")
+            .mockReturnValueOnce(stale.promise)
+            .mockResolvedValue({ total: 0, chunks: [] });
+        vi.useFakeTimers();
+        const old = store.retranslateChunk(0);
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(poll).toHaveBeenCalledTimes(1);
+        await store.retry.run();
+        expect(store.isRetxPending(0)).toBe(false);
+        await reload();
+        reader.mockClear();
+        const next = store.retranslateChunk(0);
+        stale.resolve({
+            total: 1,
+            chunks: [{
+                seq: 0, chunk_id: "a", kind: "para", status: "ok", en: "text", zh: "过期",
+            }],
+        });
+        await old;
+        expect(reader).not.toHaveBeenCalled();
+        expect(success).not.toHaveBeenCalled();
+        expect(store.isRetxPending(0)).toBe(true);
+        dispose?.();
+        dispose = undefined;
+        await vi.advanceTimersByTimeAsync(1600);
+        await next;
+    });
+
+    it("同文重译提交文档与块身份，收到目标段的发布回执才刷新", async () => {
+        const id = "retx-same";
+        const { reader, get, store } = await openReader(id);
+        reader.mockClear();
+        vi.useFakeTimers();
+        const key = "X-Texlate-Retranslate-Cursor";
+        const headers = { [key]: "1:0:20" };
+        const page = {
+            total: 2,
+            chunks: [{ seq: 0, chunk_id: "a", kind: "para", en: "text", zh: "v1", status: "ok" }],
+        };
+        get.mockResolvedValueOnce(Response.json(
+            { task_id: id, seq: 0, status: "queued" }, { headers, status: 202 },
+        )).mockResolvedValueOnce(Response.json(page))
+          .mockResolvedValueOnce(Response.json(page, { headers }));
+        const pending = store.retranslateChunk(0);
+        const url = new URL(String(get.mock.calls[0][0]), document.baseURI);
+        expect(url.searchParams.get("chunk_id")).toBe("a");
+        expect(url.searchParams.get("dual_version")).toBe("v1");
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(get.mock.calls[1][1]?.headers).toEqual(headers);
+        expect(reader).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1600);
+        await pending;
+        expect(reader).toHaveBeenCalledTimes(1);
+    });
+
+    it("回退原文、排队、失败、同序号的不同块均不能报成功", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(api, "retranslateChunk").mockResolvedValue({
+            task_id: "fallback", seq: 0, status: "queued",
+        });
+        const statuses = ["fallback_orig", "pending", "failed", "ok", "ok"] as const;
+        let i = 0;
+        const fetchRow = vi.spyOn(api, "taskChunksSeqs").mockImplementation(async () => {
+            const n = i++;
+            return {
+                total: 1,
+                chunks: [{
+                    seq: 0, kind: "para", chunk_id: n === 3 ? "other" : "a",
+                    status: statuses[n], en: "src", zh: n === 4 ? "译文" : "src",
+                }],
+            };
+        });
+        const result = pollChunkRetranslate({
+            taskId: "fallback", seq: 0, chunkId: "a", prevZh: "",
+            prevStatus: "fallback_orig", pollMs: 100, maxPolls: 5, alive: () => true,
+        });
+        await vi.advanceTimersByTimeAsync(500);
+        expect((await result)?.zh).toBe("译文");
+        expect(fetchRow).toHaveBeenCalledTimes(5);
     });
 });

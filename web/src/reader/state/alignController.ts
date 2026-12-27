@@ -415,8 +415,6 @@ export function createAlignController(
 
     const collectPanes = (): AlignPaneDesc[] => {
         const out: AlignPaneDesc[] = [];
-        const live = store.liveBodyEl();
-        if (live) out.push({ kind: "live", side: "zh", bodyEl: live });
         for (const side of ["original", "translated"] as const) {
             const h = store.handles()[side];
             if (!h) continue;

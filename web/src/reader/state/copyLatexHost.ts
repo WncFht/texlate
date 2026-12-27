@@ -49,8 +49,6 @@ export function createCopyLatexHost(deps: {
                 side: side === "translated" ? "zh" : "en",
             });
         }
-        const live = store.liveBodyEl();
-        if (live) out.push({ kind: "live", bodyEl: live, side: "zh" });
         return out;
     };
 

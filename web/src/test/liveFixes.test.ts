@@ -237,3 +237,54 @@ describe("P2：chunk 帧按 seq 增量写（不再整组重建）", () => {
         ]);
     });
 });
+
+describe("同一任务重试和重连", () => {
+    it.each(["done", "404"])("旧轮 resync 的 %s 和旧句柄不能结束新轮", async (result) => {
+        const id = "retry-" + result;
+        used.push(id);
+        taskStore.upsert(snap(id, "translating"));
+        const old = taskStore.watch(id);
+        if (result === "404")
+            mocks.snapshot.mockRejectedValueOnce(new ApiError(404, "gone"));
+        else mocks.snapshot.mockResolvedValueOnce(snap(id, "done"));
+        handlersOf(mocks, 0).resync?.();
+        taskStore.resetLive(id);
+        old.close();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(old.closed).toBe(true);
+        expect(channelOf(mocks, 1).closed).toBe(false);
+        expect(taskStore.task(id)?.status).toBe("translating");
+        expect(taskStore.live(id)?.done).toBeUndefined();
+    });
+
+    it("重试前的列表不得覆盖新轮，其他行仍合并且翻页重复只接收一次", async () => {
+        const id = "retry-list";
+        used.push(id);
+        taskStore.upsert(snap(id, "queued"));
+        mocks.tasks.mockResolvedValueOnce([
+            snap(id, "done"),
+            snap("other", "done"),
+            snap("other", "fault"),
+        ]);
+        const pending = taskStore.refresh();
+        taskStore.resetLive(id);
+        await pending;
+        expect(taskStore.task(id)?.status).toBe("queued");
+        expect(taskStore.live(id)?.done).toBeUndefined();
+        expect(taskStore.task("other")?.status).toBe("done");
+        expect(taskStore.state.tasks).toHaveLength(2);
+    });
+
+    it("补快照期间 SSE 已前进，较旧的终态快照不得倒退状态", async () => {
+        const id = "resync-progress";
+        used.push(id);
+        taskStore.watch(id);
+        const h = handlersOf(mocks, 0);
+        mocks.snapshot.mockResolvedValueOnce({ ...snap(id, "done"), last_seq: 7 });
+        h.resync?.();
+        h.snapshot?.({ ...snap(id, "compiling"), last_seq: 8 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(taskStore.task(id)?.status).toBe("compiling");
+        expect(taskStore.live(id)?.done).toBeUndefined();
+    });
+});

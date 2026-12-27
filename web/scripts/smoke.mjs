@@ -60,6 +60,12 @@ check("任务列表有 seed", (await page.locator(".task-row").count()) >= 3);
 // 的 2501.14787 或上次跑建的任务）复用到 done 任务，落地即阅读器，
 // 进度视图断言恒超时；随机 id 保证 smoke 对 warm server 也可重跑
 const runArxiv = `2599.${String(10000 + Math.floor(Math.random() * 90000))}`;
+const chunkRequests = [];
+const trackChunks = (req) => {
+    if (/\/task\/[^/]+\/chunks$/.test(new URL(req.url()).pathname))
+        chunkRequests.push(req.url());
+};
+page.on("request", trackChunks);
 await page.fill(".arxiv-input", runArxiv);
 await page.click('button:has-text("翻译")');
 await page.waitForURL(/#\/reader\/t_/, { timeout: 5000 });
@@ -70,14 +76,6 @@ check("阶段步进器", (await page.locator(".stage-stepper li").count()) === 4
 
 // 等翻译中:棋盘格出现
 await page.waitForSelector(".progress-grid", { timeout: 15000 });
-
-// LivePane 边译边读：/api/task/{id}/chunks 端点出活——已译段随翻译生长。
-// translating 窗口仅 ~4s（mock 350ms×12 tick），必须在累积等待之前断言
-await page
-    .waitForSelector(".live-pane [data-chunk]", { timeout: 8000 })
-    .catch(() => null);
-const liveChunks = await page.locator(".live-pane [data-chunk]").count();
-check("边译边读有已渲段", liveChunks > 0, `${liveChunks} 段`);
 
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${SHOTS}03-translating.png` });
@@ -94,6 +92,13 @@ const pendingCount = await page
     .locator(".progress-grid i.cell-pending")
     .count();
 check("棋盘格有 pending→ok 填充", okCount2 + pendingCount > 0);
+
+page.off("request", trackChunks);
+check(
+    "进度页不请求段落正文",
+    chunkRequests.length === 0,
+    chunkRequests.join(", "),
+);
 
 // 日志抽屉（收在「运行细节」折叠组内——先开组再开抽屉）
 const hasLogDrawer = await page.locator(".log-drawer").count();

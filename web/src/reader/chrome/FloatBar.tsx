@@ -216,7 +216,7 @@ export function createFloatBar(opts: CreateFloatBarOpts = {}): FloatBarApi {
         const n = sel?.anchorNode ?? null;
         if (!n) return null;
         const e = n.nodeType === 3 ? n.parentElement : (n as Element);
-        return e?.closest?.(".pane, .live-pane") ?? null;
+        return e?.closest?.(".pane") ?? null;
     };
 
     function anchorRect(range: Range): RectLike | null {

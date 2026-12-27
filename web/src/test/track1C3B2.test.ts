@@ -202,6 +202,46 @@ describe("Discover 实时任务态与布局", () => {
 });
 
 describe("TaskProgress 细节与图例", () => {
+    it("降级后显示快照计数，仍能从第 577 格定位最后的失败日志", () => {
+        const chunkItems = Array.from({ length: 577 }, (_, seq) => ({
+            seq,
+            status: seq === 576 ? "failed" as const : "pending" as const,
+        }));
+        dispose = render(
+            () =>
+                TaskProgress({
+                    title: "Demo",
+                    task: snap("t_poll", {
+                        status: "translating",
+                        counters: { done: 540, total: 577, failed: 1 },
+                    }),
+                    live: {
+                        transport: "polling",
+                        chunk: {
+                            done: 501,
+                            total: 577,
+                            cached: 0,
+                            failed: 1,
+                            items: [],
+                        },
+                        chunkItems,
+                        stages: [],
+                        logs: [{ line: "seq=576 failed" }],
+                        warnings: [],
+                    },
+                    onCancel: () => {},
+                }),
+            document.body,
+        );
+        expect(document.querySelector(".stat-strip")?.textContent).toContain("540/577");
+        expect(document.querySelector(".progress-grid-meta")?.textContent).toContain("540/577");
+        const line = document.querySelector<HTMLElement>(".log-line")!;
+        line.scrollIntoView = vi.fn();
+        document.querySelector<HTMLElement>('.progress-grid [data-seq="576"]')!.click();
+        expect(document.querySelector<HTMLDetailsElement>(".log-drawer")!.open).toBe(true);
+        expect(line.classList.contains("hit")).toBe(true);
+    });
+
     it("Tokens 千分位、运行细节警告徽标、.warn-code 与 3 点图例", () => {
         dispose = render(
             () =>

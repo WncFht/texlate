@@ -34,6 +34,8 @@ export type TaskOptions = S["TaskOptions"];
 export type FrontMatterOptions = S["FrontMatterOptions"];
 export type TaskSnapshot = S["TaskSnapshot"];
 export type TaskListItem = S["TaskListItem"];
+export type TaskListResponse = S["TaskListResponse"];
+export type TaskRow = TaskListItem | TaskSnapshot;
 
 // ---------- 10-event SSE 帧 ----------
 export type TaskEventFrame = S["TaskEventFrame"];
@@ -81,6 +83,7 @@ export type DualChunk = S["DualChunk"];
 export type DualJson = S["DualJson"];
 export type TaskChunkRow = S["TaskChunkRow"];
 export type TaskChunksPage = S["TaskChunksPage"];
+export type RetranslateChunkResponse = S["RetranslateChunkResponse"];
 
 // ---------- Settings & Channels ----------
 export type Settings = Partial<S["SettingsResponse"]> & S["SettingsPutRequest"];

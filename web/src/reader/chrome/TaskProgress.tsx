@@ -1,5 +1,5 @@
 // TaskProgress —— 进行中任务的整页进度视图：transport 徽标 + 排队位次 +
-// 阶段步进 + 进度条 + ETA + 统计条 + 段落棋盘格 + LivePane 边译边读 +
+// 阶段步进 + 进度条 + ETA + 统计条 + 段落棋盘格 +
 // 「运行细节」折叠组（阶段时间线/fixloop/logfix/警告/日志抽屉）+ 错误 + 取消。
 // 纯展示件：数据全走 props，秒表（elapsed 走时源）为组件私态。
 
@@ -8,7 +8,6 @@ import type { TaskSnapshot, TaskStage } from "../../api/client";
 import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
-import LivePane from "../panes/LivePane";
 import { fmtClock, fmtElapsed } from "../logic/paneUtils";
 import { fmtInt, parseWarningTag } from "../../taskStats";
 import { t } from "../../i18n";
@@ -31,15 +30,18 @@ export default function TaskProgress(props: Props) {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => window.clearInterval(tick));
 
-    /** 统计条：chunk 帧优先，快照 counters 兜底；tokens 只有快照带 */
+    /** 降级轮询时以任务快照为准，保留最后的棋盘格供失败定位。 */
     const progStats = () => {
         const c = props.live?.chunk;
         const k = props.task?.counters;
+        const polling = props.live?.transport === "polling";
+        const primary = polling ? k : c;
+        const fallback = polling ? c : k;
         return {
-            done: c?.done ?? k?.done ?? 0,
-            total: c?.total ?? k?.total ?? 0,
-            cached: c?.cached ?? k?.cached ?? 0,
-            failed: c?.failed ?? k?.failed ?? 0,
+            done: primary?.done ?? fallback?.done ?? 0,
+            total: primary?.total ?? fallback?.total ?? 0,
+            cached: primary?.cached ?? fallback?.cached ?? 0,
+            failed: primary?.failed ?? fallback?.failed ?? 0,
             tokens: k?.tokens ?? 0,
         };
     };
@@ -240,49 +242,30 @@ export default function TaskProgress(props: Props) {
                 </div>
             </dl>
             <Show when={props.live?.chunk}>
-                {(c) => (
-                    <div class="tp-grid-block">
-                        <div class="tp-grid-legend" aria-hidden="true">
-                            <span>
-                                <i class="lg-dot cell-ok" />
-                                {t.progress.doneChunks}
-                            </span>
-                            <span>
-                                <i class="lg-dot cell-fallback" />
-                                {t.progress.logfixFallback}
-                            </span>
-                            <span>
-                                <i class="lg-dot cell-failed" />
-                                {t.progress.failed}
-                            </span>
-                        </div>
-                        <ProgressGrid
-                            total={c().total}
-                            done={c().done}
-                            cached={c().cached}
-                            failed={c().failed}
-                            items={props.live?.chunkItems ?? []}
-                            onCellClick={jumpLog}
-                        />
+                <div class="tp-grid-block">
+                    <div class="tp-grid-legend" aria-hidden="true">
+                        <span>
+                            <i class="lg-dot cell-ok" />
+                            {t.progress.doneChunks}
+                        </span>
+                        <span>
+                            <i class="lg-dot cell-fallback" />
+                            {t.progress.logfixFallback}
+                        </span>
+                        <span>
+                            <i class="lg-dot cell-failed" />
+                            {t.progress.failed}
+                        </span>
                     </div>
-                )}
-            </Show>
-            {/* === live reading === 边译边读：已译段全渲染面板（LivePane 经
-                chunkPoll 共享轮询累积补丁；compiling 段 chunks 已冻结——
-                frozen 补末拍后退订停轮询；终态切走即卸） */}
-            <Show
-                when={
-                    (props.task?.status === "translating" ||
-                        props.task?.status === "compiling") &&
-                    props.task.task_id
-                }
-            >
-                {(id) => (
-                    <LivePane
-                        taskId={id()}
-                        frozen={props.task?.status === "compiling"}
+                    <ProgressGrid
+                        total={progStats().total}
+                        done={progStats().done}
+                        cached={progStats().cached}
+                        failed={progStats().failed}
+                        items={props.live?.chunkItems ?? []}
+                        onCellClick={jumpLog}
                     />
-                )}
+                </div>
             </Show>
             <Show when={props.live?.error}>
                 {(e) => (

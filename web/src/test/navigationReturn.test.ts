@@ -882,7 +882,6 @@ describe("单返回胶囊（不随双栏重复渲染）", () => {
                 ...makeFakeStore({
                     handles: () => ({ original: orig, translated: trans }),
                 }),
-                liveBodyEl: () => null,
                 sentmapIndex: () => null,
             } as unknown as ReaderStore;
             const nav = createNavController(store);

@@ -1,7 +1,6 @@
-// markdown —— marked → DOMPurify → KaTeX 段渲染管线：HtmlPane（终态降级
-// 视图）与 LivePane（翻译中边读）共用同一条渲染路径，徽标判定同源。
+// HtmlPane 的 markdown 段渲染管线。
 // marked/katex（~300KB）dynamic import 单例缓存：首调加载，其后即取，
-// 只服务 html/live 视图，pdf/dom 常用路不付解析成本。
+// 只服务 html 视图，pdf/dom 常用路不付解析成本。
 
 import DOMPurify from "dompurify";
 import { externalLinksBlank } from "./paneUtils";
@@ -191,7 +190,7 @@ export function loadMdLibs(): Promise<MdLibs> {
                                 { left: "\\(", right: "\\)", display: false },
                                 { left: "$", right: "$", display: false },
                             ],
-                            // LivePane 增量补丁 / 单段重译就地更新会重复跑
+                            // 单段重译就地更新会重复跑
                             // ——已渲染公式跳过（本版默认 ignoredClasses 为空）
                             ignoredClasses: ["katex"],
                             throwOnError: false, // 单公式失败原样显示源码，不炸整页
@@ -454,7 +453,7 @@ export function unmaskLatex(
 }
 
 /** 注入后渲染管线：外链新窗 → 掩码/残件反查 → KaTeX 重扫
- * （mount 分片 / 重译重绘 / LivePane.paint 三处同口径） */
+ * （mount 分片 / 重译重绘 两处同口径） */
 export function finishChunk(
     el: HTMLElement,
     libs: MdLibs | null,

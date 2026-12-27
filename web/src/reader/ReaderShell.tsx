@@ -1,6 +1,6 @@
 // ReaderShell —— 统一阅读器壳层（合并原 pages/Reader.tsx + ReaderView.tsx + PaneSlot.tsx）。
 // 装配 4 个严格有向无环控制器：readerStore → navController → commandBus → alignController。
-// 删除死 .live-pane 右键委托、删除重复 buildCiteIndex、公式卡走声明式 <LatexCard>。
+// 删除重复 buildCiteIndex、公式卡走声明式 <LatexCard>。
 
 import {
     createEffect,
@@ -394,7 +394,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                             <HtmlPane
                                 side={side}
                                 chunks={store.dual()?.chunks ?? []}
-                                taskId={props.taskId}
                                 canRetranslate={store.canRetranslate()}
                                 onRetranslate={(seq) =>
                                     store.retranslateChunk(seq)

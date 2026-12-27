@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-// live reading 面：
-//  - mergeLive        轮询页合并（新增/变更/幂等/非法 seq）
-//  - chunkUntranslated 徽标判定（status!=ok / 缺席 + zh 空兜底）
-//  - parseHash        #/arxiv/{id} 深链分支
-//  - LivePane         轮询累积渲染（未译段徽标+原文，zh 落地更新，卸载停轮询）
-//  - HtmlPane         译文侧徽标 / 单段重译流（202→轮询→就地重绘+toast）
-//  - Home             arxivId prop → 预填 + 聚焦翻译钮，不自动提交
 // marked/auto-render 桩掉——管线行为在 htmlPane.test.ts 已覆盖，这里测逻辑。
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,8 +14,6 @@ const mocks = vi.hoisted(() => ({
     getSettings: vi.fn(),
     getChannels: vi.fn(),
     translate: vi.fn(),
-    taskChunks: vi.fn(),
-    retranslateChunk: vi.fn(),
 }));
 
 // vi.mock 工厂收敛到 _taskkit.clientModuleMock——mocks 全键进 api 覆写
@@ -33,66 +24,18 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 
 import { createSignal } from "solid-js";
-import LivePane, { mergeLive, type LiveChunk } from "../reader/panes/LivePane";
 import HtmlPane from "../reader/panes/HtmlPane";
 import { chunkUntranslated } from "../reader/logic/markdown";
 import { parseHash } from "../router";
 import Home from "../pages/Home";
 import { taskStore } from "../stores/tasks";
-import { t } from "../i18n";
 import type { DualChunk } from "../api/client";
 import { flush } from "./_taskkit";
 import { FM_OPTS, resetHomeMocks } from "./_homekit";
-import { mountToBody, unmountLast } from "./helpers";
+import { mountToBody } from "./helpers";
 
 beforeEach(() => {
-    // Home 面成员（tasks/health/getSettings/getChannels/translate→RESP）走
-    // _homekit 统一复位；taskChunks/retranslateChunk 是 reader 面键，本地补值
     resetHomeMocks(mocks);
-    mocks.taskChunks.mockResolvedValue({ chunks: [], total: 0 });
-    mocks.retranslateChunk.mockResolvedValue({
-        task_id: "t1",
-        seq: 0,
-        status: "queued",
-    });
-});
-
-// ---------- mergeLive：轮询页合并 ----------
-
-describe("mergeLive —— taskChunks 页增量合并", () => {
-    it("新增返回 dirty；同值行幂等跳过；字段变动返回 dirty", () => {
-        const acc = new Map<number, LiveChunk>();
-        let dirty = mergeLive(acc, [
-            { seq: 0, status: "pending", en: "e0", zh: "" },
-            { seq: 1, status: "ok", en: "e1", zh: "z1" },
-        ]);
-        expect(dirty.map((d) => d.seq)).toEqual([0, 1]);
-        expect(acc.size).toBe(2);
-
-        dirty = mergeLive(acc, [
-            { seq: 0, status: "pending", en: "e0", zh: "" },
-            { seq: 1, status: "ok", en: "e1", zh: "z1" },
-        ]);
-        expect(dirty).toEqual([]); // 整页重放零变化
-
-        dirty = mergeLive(acc, [
-            { seq: 0, status: "ok", en: "e0", zh: "z0" }, // status+zh 双变
-            { seq: 1, status: "ok", en: "e1", zh: "z1" },
-        ]);
-        expect(dirty.map((d) => d.seq)).toEqual([0]);
-        expect(acc.get(0)?.zh).toBe("z0");
-    });
-
-    it("非法 seq 丢弃；稀疏 seq 洞后补也收", () => {
-        const acc = new Map<number, LiveChunk>();
-        const dirty = mergeLive(acc, [
-            { seq: Number.NaN, status: "ok", zh: "x" },
-            { seq: 0, status: "ok", en: "e", zh: "z" },
-            { seq: 4, status: "pending", en: "e4", zh: "" },
-        ]);
-        expect(dirty.map((d) => d.seq)).toEqual([0, 4]);
-        expect(acc.has(Number.NaN)).toBe(false);
-    });
 });
 
 // ---------- chunkUntranslated：徽标判定 ----------
@@ -143,119 +86,6 @@ describe("parseHash —— #/arxiv/{id} 深链", () => {
     });
 });
 
-// ---------- LivePane：轮询累积渲染 ----------
-
-describe("LivePane —— 边译边读", () => {
-    it("已译段渲 zh；未译段带徽标显原文；zh 落地后原位更新", async () => {
-        mocks.taskChunks.mockResolvedValue({
-            total: 5,
-            chunks: [
-                { seq: 0, kind: "text", status: "ok", en: "e0", zh: "译文0" },
-                { seq: 1, kind: "text", status: "pending", en: "e1", zh: "" },
-            ],
-        });
-        mountToBody(() => LivePane({ taskId: "t_live" }));
-        await vi.waitFor(() =>
-            expect(document.body.querySelectorAll("[data-chunk]").length).toBe(
-                2,
-            ),
-        );
-
-        const secs = document.body.querySelectorAll("[data-chunk]");
-        expect(secs[0].textContent).toContain("译文0");
-        expect(secs[0].querySelector(".chunk-badge")).toBeNull();
-        expect(secs[1].querySelector(".chunk-badge")).not.toBeNull();
-        expect(secs[1].textContent).toContain("e1");
-
-        // 第二拍 seq1 翻好——同节原位更新、徽标摘除（轮询 2.5s 一拍，放宽等待窗）
-        mocks.taskChunks.mockResolvedValue({
-            total: 5,
-            chunks: [
-                { seq: 0, kind: "text", status: "ok", en: "e0", zh: "译文0" },
-                { seq: 1, kind: "text", status: "ok", en: "e1", zh: "译文1" },
-            ],
-        });
-        await vi.waitFor(
-            () =>
-                expect(
-                    document.body.querySelector('[data-chunk="1"]')
-                        ?.textContent,
-                ).toContain("译文1"),
-            { timeout: 4000 },
-        );
-        expect(
-            document.body
-                .querySelector('[data-chunk="1"]')
-                ?.querySelector(".chunk-badge"),
-        ).toBeNull();
-    });
-
-    it("折叠期间只记不绘，展开按最新快照补渲", async () => {
-        mocks.taskChunks.mockResolvedValue({
-            total: 3,
-            chunks: [
-                { seq: 0, kind: "text", status: "ok", en: "e0", zh: "译文0" },
-            ],
-        });
-        mountToBody(() => LivePane({ taskId: "t_fold" }));
-        await vi.waitFor(() =>
-            expect(document.body.querySelectorAll("[data-chunk]").length).toBe(
-                1,
-            ),
-        );
-
-        // 合上 → 后续拍新段不上屏
-        const det =
-            document.body.querySelector<HTMLDetailsElement>(
-                "details.live-pane",
-            )!;
-        det.open = false;
-        det.dispatchEvent(new Event("toggle"));
-        mocks.taskChunks.mockResolvedValue({
-            total: 3,
-            chunks: [
-                { seq: 0, kind: "text", status: "ok", en: "e0", zh: "译文0" },
-                { seq: 1, kind: "text", status: "ok", en: "e1", zh: "译文1" },
-            ],
-        });
-        // 轮询 2.5s 一拍——等下一拍真落地再断言（调用数 > 首拍）
-        const calls0 = mocks.taskChunks.mock.calls.length;
-        await vi.waitFor(
-            () =>
-                expect(mocks.taskChunks.mock.calls.length).toBeGreaterThan(
-                    calls0,
-                ),
-            { timeout: 4000 },
-        );
-        await flush();
-        expect(document.body.querySelector('[data-chunk="1"]')).toBeNull();
-
-        // 展开 → 补渲到位（acc 最新快照，含折叠期积下的段）
-        det.open = true;
-        det.dispatchEvent(new Event("toggle"));
-        await vi.waitFor(() =>
-            expect(
-                document.body.querySelector('[data-chunk="1"]')?.textContent,
-            ).toContain("译文1"),
-        );
-    });
-
-    it("卸载即停轮询", async () => {
-        // chunkPoll 走 window.setInterval(POLL_MS=2500)——假时钟免真等 2.6s
-        vi.useFakeTimers();
-        try {
-            mountToBody(() => LivePane({ taskId: "t_stop" }));
-            await vi.waitFor(() => expect(mocks.taskChunks).toHaveBeenCalled());
-            unmountLast();
-            const n = mocks.taskChunks.mock.calls.length;
-            await vi.advanceTimersByTimeAsync(2600);
-            expect(mocks.taskChunks.mock.calls.length).toBe(n);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
-});
-
 // ---------- HtmlPane：徽标 + 单段重译 ----------
 
 describe("HtmlPane —— 未翻译徽标", () => {
@@ -301,81 +131,35 @@ describe("HtmlPane —— 未翻译徽标", () => {
 });
 
 describe("HtmlPane —— 单段重译", () => {
-    it("202 → 轮询 zh 落地 → 就地重绘 + toast；徽标随新状态摘除", async () => {
-        mocks.taskChunks.mockResolvedValue({
-            total: 2,
-            chunks: [
-                { seq: 1, kind: "text", status: "ok", en: "e1", zh: "新译文1" },
-            ],
-        });
+    it("第 577 段交给宿主重译，ok → ok 仍刷新正文和按钮", async () => {
+        const [zh, setZh] = createSignal("原译文");
+        const [pending, setPending] = createSignal(false);
+        const onRetranslate = vi.fn(() => { setPending(true); });
         mountToBody(() =>
             HtmlPane({
                 side: "translated",
-                taskId: "t_retx",
                 canRetranslate: true,
-                chunks: [
-                    { seq: 0, en: "e0", zh: "译文0", status: "ok" },
-                    { seq: 1, en: "e1", zh: "", status: "failed" },
-                ],
+                onRetranslate,
+                isRetxPending: () => pending(),
+                get chunks() {
+                    return [{ seq: 576, en: "text", zh: zh(), status: "ok" }];
+                },
             }),
         );
-        await vi.waitFor(() =>
-            expect(document.body.querySelectorAll("[data-chunk]").length).toBe(
-                2,
-            ),
-        );
-
-        const btn =
-            document.body.querySelector<HTMLButtonElement>('[data-retx="1"]');
-        expect(btn).not.toBeNull();
-        btn!.click();
-        expect(mocks.retranslateChunk).toHaveBeenCalledWith("t_retx", 1);
-        await vi.waitFor(
-            () =>
-                expect(
-                    document.body.querySelector('[data-chunk="1"]')
-                        ?.textContent,
-                ).toContain("新译文1"),
-            { timeout: 5000 },
-        );
-        expect(
-            document.body
-                .querySelector('[data-chunk="1"]')
-                ?.querySelector(".chunk-badge"),
-        ).toBeNull();
-        expect(
-            document.body.querySelector(".pane-toast")?.textContent,
-        ).toContain(t.live.retxDone);
+        const button = () =>
+            document.querySelector<HTMLButtonElement>('[data-retx="576"]')!;
+        await vi.waitFor(() => expect(button()).toBeTruthy());
+        button().click();
+        expect(onRetranslate).toHaveBeenCalledWith(576);
+        expect(button().disabled).toBe(true);
+        setZh("新译文");
+        setPending(false);
+        expect(button().disabled).toBe(false);
+        expect(document.querySelector('[data-chunk="576"]')?.textContent)
+            .toContain("新译文");
     });
 
-    it("提交被拒 → 按钮复位 + 错误 toast", async () => {
-        const { ApiError } = await import("../api/client");
-        mocks.retranslateChunk.mockRejectedValue(
-            new ApiError(409, "task not terminal"),
-        );
-        mountToBody(() =>
-            HtmlPane({
-                side: "translated",
-                taskId: "t_retx",
-                canRetranslate: true,
-                chunks: [{ seq: 0, en: "e0", zh: "", status: "failed" }],
-            }),
-        );
-        await vi.waitFor(() =>
-            expect(document.body.querySelectorAll("[data-chunk]").length).toBe(
-                1,
-            ),
-        );
-        const btn =
-            document.body.querySelector<HTMLButtonElement>('[data-retx="0"]')!;
-        btn.click();
-        await vi.waitFor(() => expect(btn.disabled).toBe(false));
-        expect(
-            document.body.querySelector(".pane-toast")?.textContent,
-        ).toContain(t.live.retxFail);
-    });
-
-    it("canRetranslate/taskId 缺席 → 不挂钮（进行中隐藏）", async () => {
+    it("canRetranslate/onRetranslate 缺席 → 不挂钮（进行中隐藏）", async () => {
         mountToBody(() =>
             HtmlPane({
                 side: "translated",
