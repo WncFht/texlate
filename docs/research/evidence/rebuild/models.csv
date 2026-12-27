@@ -1,0 +1,13 @@
+arxiv,mode,chunks,retries,fallback,translate_s,engine,status,pages,over_h
+2612.40749v1,frozen,193,,0,,hjfy-pdflatex,clean,20,1
+2612.40749v1,maskretry,193,2,0,21.55,hjfy-pdflatex,clean,20,2
+2612.40749v1,maskretry7,193,1,1,46.19,hjfy-pdflatex,clean,20,1
+2612.40749v1,maskretryindex,193,18,13,28.45,hjfy-pdflatex,clean,21,0
+2509.02046v3,frozen,354,,0,,hjfy-pdflatex,clean,106,62
+2509.02046v3,maskretry,354,1,1,29.53,hjfy-pdflatex,clean,107,62
+2509.02046v3,maskretry7,354,0,0,59.55,hjfy-pdflatex,clean,107,62
+2509.02046v3,maskretryindex,354,2,0,36.05,hjfy-pdflatex,clean,107,63
+2503.04715v7,frozen,146,,0,,xelatex,clean,29,0
+2503.04715v7,maskretry,146,1,0,13.71,xelatex,clean,29,0
+2503.04715v7,maskretry7,146,3,0,29.8,xelatex,clean,29,0
+2503.04715v7,maskretryindex,146,5,1,18.23,xelatex,clean,29,0

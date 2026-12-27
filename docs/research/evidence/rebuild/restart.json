@@ -1,0 +1,123 @@
+[
+    {
+        "mode": "retry",
+        "runs": [
+            {
+                "passes": 1,
+                "rc": 1,
+                "status": "fail",
+                "undefined": true,
+                "miss": 0,
+                "pdf": false,
+                "seconds": 1.27
+            },
+            {
+                "passes": 2,
+                "rc": 0,
+                "status": "clean",
+                "undefined": false,
+                "miss": 0,
+                "pdf": true,
+                "seconds": 2.56,
+                "pages": 26,
+                "links": 140,
+                "pixels": "b03bcff9dfc8dd0558"
+            }
+        ],
+        "changed": [],
+        "arxiv": "2503.04715v7"
+    },
+    {
+        "mode": "loop",
+        "runs": [
+            {
+                "passes": 1,
+                "rc": 1,
+                "status": "fail",
+                "undefined": true,
+                "miss": 0,
+                "pdf": false,
+                "seconds": 1.28
+            },
+            {
+                "passes": 1,
+                "rc": 0,
+                "status": "clean",
+                "undefined": false,
+                "miss": 0,
+                "pdf": true,
+                "seconds": 1.3,
+                "pages": 26,
+                "links": 140,
+                "pixels": "b03bcff9dfc8dd0558"
+            },
+            {
+                "passes": 1,
+                "rc": 0,
+                "status": "clean",
+                "undefined": false,
+                "miss": 0,
+                "pdf": true,
+                "seconds": 1.29,
+                "pages": 26,
+                "links": 140,
+                "pixels": "b03bcff9dfc8dd0558"
+            }
+        ],
+        "verdict": "clean",
+        "actions": 0,
+        "rounds": 1,
+        "changed": [],
+        "arxiv": "2503.04715v7"
+    },
+    {
+        "mode": "retry",
+        "runs": [
+            {
+                "passes": 4,
+                "rc": 0,
+                "status": "clean",
+                "undefined": true,
+                "miss": 0,
+                "pdf": true,
+                "seconds": 3.72,
+                "pages": 31,
+                "links": 183,
+                "pixels": "2e441a119aba1c80bd"
+            },
+            {
+                "passes": 4,
+                "rc": 0,
+                "status": "clean",
+                "undefined": true,
+                "miss": 0,
+                "pdf": true,
+                "seconds": 3.7,
+                "pages": 31,
+                "links": 183,
+                "pixels": "2e441a119aba1c80bd"
+            }
+        ],
+        "changed": [],
+        "arxiv": "2610.36477v2"
+    },
+    {
+        "mode": "loop",
+        "runs": [
+            {
+                "passes": 4,
+                "rc": 0,
+                "status": "clean",
+                "undefined": true,
+                "miss": 0,
+                "pdf": true,
+                "seconds": 3.71,
+                "pages": 31,
+                "links": 183,
+                "pixels": "2e441a119aba1c80bd"
+            }
+        ],
+        "changed": [],
+        "arxiv": "2610.36477v2"
+    }
+]
