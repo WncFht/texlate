@@ -363,6 +363,19 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             offset=offset,
         )
 
+        # 与跨设备恢复阅读位置使用相同的数据源，不读取 PDF 或逐篇解析 JSON。
+        def reading_times() -> dict[str, float]:
+            times = {}
+            for r in rows:
+                if r["readable"]:
+                    with suppress(OSError):
+                        times[r["id"]] = (
+                            (deps.task_dir(r["id"]) / "reading.json").stat().st_mtime
+                        )
+            return times
+
+        read_at = await asyncio.to_thread(reading_times)
+
         # error_json 列可经直写腐化——坏 JSON/非 dict 按「无错」None 收，
         # 不许单格坏值 500 掉列表端点（store.snapshot/row_json 同款容错口径）。
         # 列表仅保留标量错误摘要（并截断超长 message），剔除 fixloop/precheck 等
@@ -393,6 +406,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                         "progress": r["progress"],
                         "message": r["message"],
                         "title": r["title"],
+                        "readable": bool(r["readable"]),
+                        **(
+                            {"last_read_at": read_at[r["id"]]}
+                            if r["id"] in read_at
+                            else {}
+                        ),
                         "arxiv_id": r["arxiv_id"],
                         "source_name": r["source_name"],
                         "target_lang": r["target_lang"],

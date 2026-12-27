@@ -31,6 +31,7 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 import texlate.cli as cli_mod
+from texlate.arxiv.meta import PaperMeta
 from texlate.server.http import _loopback_bind
 from texlate.server.store import StoreError
 from texlate.xlat.pipeline import MockTranslator
@@ -382,6 +383,42 @@ class TestArtifactIdentity:
         key = get_row(server_client, owner)["cache_key"]
         assert server_client.portal.call(resolve, latest) == key
         assert server_client.portal.call(resolve, different) != key
+
+    @pytest.mark.usefixtures("clean_env")
+    def test_library_uses_versioned_metadata_and_existing_reading_position(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests = []
+
+        def metadata(aid: str, *, fetcher: object) -> PaperMeta:  # noqa: ARG001
+            requests.append(aid)
+            return PaperMeta(ARXIV, 1, title="Research title")
+
+        monkeypatch.setattr("texlate.server.runner.fetch.fetch_metadata", metadata)
+        app = live_app(
+            tmp_path,
+            lambda _ctx: MockTranslator(),
+            fetcher=FakeFetcher(make_targz({"main.tex": MINI_TEX})),
+        )
+        with TestClient(app) as client:
+            tid = mk_api_task(client, ARXIV)
+            assert wait_terminal(client, tid)["status"] == "done"
+            assert requests == [f"{ARXIV}v1"]
+
+            def item() -> dict:
+                return client.get("/api/tasks").json()["tasks"][0]
+
+            row = item()
+            assert row["title"] == "Research title"
+            assert row["readable"] is True
+            assert "last_read_at" not in row
+            pos = app.state.runner.task_dir(tid) / "reading.json"
+            pos.write_text("{}", encoding="utf-8")
+            assert item()["last_read_at"] == pos.stat().st_mtime
+            client.portal.call(
+                partial(app.state.store.files.delete_file, tid, "zh_pdf")
+            )
+            assert item()["readable"] is False
 
     @pytest.mark.usefixtures("clean_env")
     def test_late_hit_builds_editable_task(self, tmp_path: Path) -> None:

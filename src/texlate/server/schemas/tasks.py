@@ -163,6 +163,8 @@ class TaskListItem(BaseModel):
     published_rev: int
     published_engine: PublishedEngine | None
     last_seq: int
+    readable: bool = False
+    last_read_at: float | None = omit_none()
 
 
 class TaskListResponse(BaseModel):

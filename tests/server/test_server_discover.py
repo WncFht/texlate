@@ -136,6 +136,34 @@ class TestCheckedArxivId:
 
 
 class TestFeed:
+    def test_compact_cards_do_not_change_cached_feed(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paper = {
+            "id": "paper",
+            "title": "Example",
+            "paper_summary": {"feedDescription": "short", "other": "full"},
+            "full_authors_v2": ["large"],
+            "metrics": {"visits_count": {"all": 12}, "other": "extra"},
+        }
+        body = {"papers": [paper]}
+        calls = _stub_ax(monkeypatch, {"/papers/v3/feed": _Resp(200, body)})
+        url = "/api/discover/feed"
+        compact = client.get(url, params={"compact": "true"}).json()
+        assert compact == {
+            "page": 1,
+            "papers": [
+                {
+                    "id": "paper",
+                    "title": "Example",
+                    "feed_description": "short",
+                    "metrics": {"visits_count": {"all": 12}},
+                }
+            ],
+        }
+        assert client.get(url).json() == body
+        assert len(calls) == 1
+
     def test_sort_whitelist(self, client: TestClient) -> None:
         r = client.get("/api/discover/feed", params={"sort": "Bogus"})
         assert r.status_code == HTTPStatus.BAD_REQUEST

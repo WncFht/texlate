@@ -184,6 +184,33 @@ async def _fetch_overview(aid: str) -> dict[str, Any] | None:
     }
 
 
+def _card(paper: dict[str, Any]) -> dict[str, Any]:
+    """仅传递榜单卡片需要的字段，避免下发整份作者和机构数据。"""
+    fields = (
+        "id",
+        "universal_paper_id",
+        "canonical_id",
+        "title",
+        "image_url",
+        "github_stars",
+        "publication_date",
+    )
+    card = {k: paper[k] for k in fields if k in paper}
+    summary = paper.get("paper_summary")
+    if not isinstance(summary, dict):
+        summary = {}
+    card["feed_description"] = (
+        paper.get("feed_description")
+        or summary.get("feedDescription")
+        or summary.get("summary")
+        or ""
+    )
+    metrics = paper.get("metrics")
+    if isinstance(metrics, dict) and "visits_count" in metrics:
+        card["metrics"] = {"visits_count": metrics["visits_count"]}
+    return card
+
+
 def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载 discover 端点（全是只读 GET，不占配额/租户面）。"""
 
@@ -197,8 +224,10 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         interval: str = "7 Days",
         page: int = 1,
         page_size: int = 12,
+        *,
+        compact: bool = False,
     ) -> Response:
-        """首页 feed 透传（sort/interval 白名单 + 分页 clamp）。"""
+        """返回榜单原始数据，compact 模式仅返回卡片使用的字段。"""
         if sort not in _FEED_SORTS:
             raise _api_error(400, f"sort ∈ {sorted(_FEED_SORTS)}", "invalid_request")
         if interval not in _FEED_INTERVALS:
@@ -209,21 +238,28 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         page_size = max(1, min(30, page_size))
         key = f"{sort}|{interval}|{page}|{page_size}"
         cached = _feed_cache.get(key)
-        if cached is not None:
-            return JSONResponse(cached)
-        resp = await _ax_get(
-            "/papers/v3/feed",
-            params={
-                "sort": sort,
-                "interval": interval,
-                "pageNum": str(page),
-                "pageSize": str(page_size),
-            },
-        )
-        _check_2xx(resp, "feed")
-        body: dict[str, Any] = _ax_json(resp, "feed", dict)
-        _feed_cache.put(key, body)
-        return JSONResponse(body)
+        if cached is None:
+            resp = await _ax_get(
+                "/papers/v3/feed",
+                params={
+                    "sort": sort,
+                    "interval": interval,
+                    "pageNum": str(page),
+                    "pageSize": str(page_size),
+                },
+            )
+            _check_2xx(resp, "feed")
+            cached = _ax_json(resp, "feed", dict)
+            _feed_cache.put(key, cached)
+        papers = cached.get("papers")
+        if compact and isinstance(papers, list):
+            return JSONResponse(
+                {
+                    "page": page,
+                    "papers": [_card(p) for p in papers if isinstance(p, dict)],
+                }
+            )
+        return JSONResponse(cached)
 
     @app.get(
         "/api/discover/search",

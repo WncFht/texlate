@@ -2881,6 +2881,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "last_read_at": {
+            "title": "Last Read At",
+            "type": "number"
+          },
           "last_seq": {
             "title": "Last Seq",
             "type": "integer"
@@ -2917,6 +2921,11 @@
           "published_rev": {
             "title": "Published Rev",
             "type": "integer"
+          },
+          "readable": {
+            "default": false,
+            "title": "Readable",
+            "type": "boolean"
           },
           "source_name": {
             "title": "Source Name",
@@ -3704,7 +3713,7 @@
     },
     "/api/discover/feed": {
       "get": {
-        "description": "首页 feed 透传（sort/interval 白名单 + 分页 clamp）。",
+        "description": "返回榜单原始数据，compact 模式仅返回卡片使用的字段。",
         "operationId": "discover_feed_api_discover_feed_get",
         "parameters": [
           {
@@ -3745,6 +3754,16 @@
               "default": 12,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "compact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Compact",
+              "type": "boolean"
             }
           }
         ],

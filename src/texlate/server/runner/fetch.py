@@ -67,7 +67,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv ä¸
     if row["kind"] in ("arxiv", "share"):
         arxiv_id = str(row["arxiv_id"])
 
-        def _do_arxiv() -> tuple[Any, list[str]]:
+        def _do_arxiv() -> tuple[Any, list[str], str]:
             own = runner.fetcher is None
             cache = runner.source_cache()
             fetcher = runner.fetcher or Fetcher(
@@ -76,10 +76,16 @@ async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv ä¸
             try:
                 res = acquire_source(arxiv_id, fetcher=fetcher, cache=cache)
                 cats: list[str] = []
-                if res.status in (AcquireStatus.OK, AcquireStatus.HIT):
+                title = ""
+                resolved = res.entry
+                if resolved and res.status in (AcquireStatus.OK, AcquireStatus.HIT):
                     with contextlib.suppress(Exception):
-                        meta = fetch_metadata(arxiv_id, fetcher=fetcher)
+                        meta = fetch_metadata(
+                            f"{resolved.arxiv_id}v{resolved.resolved_version}",
+                            fetcher=fetcher,
+                        )
                         if meta is not None:
+                            title = meta.title.strip()
                             cats = [
                                 c
                                 for c in dict.fromkeys(
@@ -87,12 +93,12 @@ async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv ä¸
                                 )
                                 if c
                             ]
-                return res, cats
+                return res, cats, title
             finally:
                 if own:
                     fetcher.close()
 
-        res, cats = await asyncio.to_thread(_do_arxiv)
+        res, cats, title = await asyncio.to_thread(_do_arxiv)
         if cancel_flag.is_set():
             raise asyncio.CancelledError
         if res.status not in (AcquireStatus.OK, AcquireStatus.HIT):
@@ -111,7 +117,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv ä¸
         assert entry is not None  # noqa: S101
         extra: dict[str, object] = {
             "arxiv_id": f"{entry.arxiv_id}v{entry.resolved_version}",
-            "title": str(entry.meta.get("title") or ""),
+            "title": title or row.get("title") or str(entry.meta.get("title") or ""),
         }
         if cats:
             runner.merge_options(

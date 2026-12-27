@@ -569,12 +569,14 @@ export interface components {
       created_at: number;
       error: components["schemas"]["TaskError"] | null;
       kind: "arxiv" | "arxiv_html" | "upload_tex" | "upload_pdf" | "docx" | "epub" | "share";
+      last_read_at?: number;
       last_seq: number;
       message: string;
       model: string;
       progress: number;
       published_engine: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
       published_rev: number;
+      readable?: boolean;
       source_name: string;
       stage: "fetching" | "parsing" | "translating" | "compiling" | null;
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
