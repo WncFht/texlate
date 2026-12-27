@@ -1203,7 +1203,7 @@ def _next_non_float_bound(
     return default_hi
 
 
-def _refine_and_holes(  # noqa: PLR0913 -- 显式可选 trusted_seqs 参数
+def _refine_and_holes(  # noqa: C901, PLR0913 -- 显式可选 trusted_seqs 与 exact_ivs 参数
     side: str,
     chunks_by_seq: dict[int, dict[str, Any]],
     raw_spans: dict[int, tuple[int, int]],
@@ -1211,15 +1211,30 @@ def _refine_and_holes(  # noqa: PLR0913 -- 显式可选 trusted_seqs 参数
     float_seqs: set[int] | None = None,
     *,
     trusted_seqs: set[int] | None = None,
+    exact_ivs: dict[int, list[tuple[int, int]]] | None = None,
 ) -> tuple[dict[int, tuple[int, int]], dict[int, list[tuple[int, int]]]]:
-    """精修单侧全部已匹配块区间，并计算各块内嵌或交叠的浮动体空洞。"""
+    """精修单侧全部已匹配块区间，并计算各块内嵌或交叠的浮动体/脚注空洞。"""
     if not raw_spans:
         return {}, {}
     f_seqs = float_seqs or set()
     t_seqs = trusted_seqs or set()
+    ex_ivs = exact_ivs or {}
     ordered_seqs = sorted(raw_spans, key=lambda s: (raw_spans[s][0], raw_spans[s][1]))
     refined: dict[int, tuple[int, int]] = {}
+    holes_by_seq: dict[int, list[tuple[int, int]]] = {}
     for idx, seq in enumerate(ordered_seqs):
+        ivs = ex_ivs.get(seq)
+        if ivs:
+            # 编译器 /TLXC 精确给出的跨页连续区间：首尾直取，区间缝隙（如脚注/浮动体）直作排除洞
+            refined[seq] = (ivs[0][0], ivs[-1][1])
+            gaps = [
+                (ivs[i][1], ivs[i + 1][0])
+                for i in range(len(ivs) - 1)
+                if ivs[i + 1][0] > ivs[i][1]
+            ]
+            if gaps:
+                holes_by_seq[seq] = gaps
+            continue
         rlo, rhi = raw_spans[seq]
         # 既防止尾锚缺失吞入后续正文块，又保留跨页正文块越过浮动体续接的能力
         max_bound = _next_non_float_bound(
@@ -1242,9 +1257,10 @@ def _refine_and_holes(  # noqa: PLR0913 -- 显式可选 trusted_seqs 参数
         )
 
     # 排除洞：扣除浮动体块的任意交叠区间（含平齐/部分重叠），以及其他更短且严格内嵌的块
-    holes_by_seq: dict[int, list[tuple[int, int]]] = {}
     all_items = list(refined.items())
     for seq, (clo, chi) in all_items:
+        if seq in ex_ivs:
+            continue
         clen = chi - clo
         inner: list[tuple[int, int]] = []
         for o_seq, (olo, ohi) in all_items:
@@ -1289,6 +1305,8 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
     *,
     en_trusted_seqs: set[int] | None = None,
     zh_trusted_seqs: set[int] | None = None,
+    en_exact_ivs: dict[int, list[tuple[int, int]]] | None = None,
+    zh_exact_ivs: dict[int, list[tuple[int, int]]] | None = None,
 ) -> dict[str, Any] | None:
     """生成紧凑 ``sentmap.json`` 载荷；空 ``chunks``（如 BabelDOC）或无几何返回 ``None``。"""
     if not chunks or (en_geom is None and zh_geom is None):
@@ -1308,6 +1326,7 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
             en_stream,
             float_seqs,
             trusted_seqs=en_trusted_seqs,
+            exact_ivs=en_exact_ivs,
         )
         if en_geom is not None
         else ({}, {})
@@ -1320,6 +1339,7 @@ def build_sentmap(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 双侧�
             zh_stream,
             float_seqs,
             trusted_seqs=zh_trusted_seqs,
+            exact_ivs=zh_exact_ivs,
         )
         if zh_geom is not None
         else ({}, {})

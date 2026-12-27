@@ -1054,7 +1054,12 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
     )
 
 
-def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义本体
+def _new_mark_occ(page_num: int) -> dict[str, Any]:
+    """创建单页 ``/TLXC`` 标记 occurrence 记录。"""
+    return {"page": page_num, "fraction": None, "x": None, "runs": [], "chars": 0}
+
+
+def _marks_layer(  # noqa: C901, PLR0915 -- 双 visitor 闭包 + 跨页栈续接是标记语义本体
     path: Path,
     dims: list[tuple[float, float]],
     *,
@@ -1073,13 +1078,16 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
 
     reader = PdfReader(str(path))
     marks: dict[int, list[dict[str, Any]]] = {}
-    mstack: list[dict[str, Any] | None] = []
+    # 跨页保持打开的 /TLXC 栈：LaTeX 跨页换页/脚注嵌套时，续页行直接续接原 seq
+    seq_stack: list[int | None] = []
     for pi, page in enumerate(reader.pages):
-        if marked_pages is not None:
-            if pi not in marked_pages:
+        has_open_tlxc = any(s is not None for s in seq_stack)
+        if not has_open_tlxc:
+            if marked_pages is not None:
+                if pi not in marked_pages:
+                    continue
+            elif not _page_has_tlxc_marker(page):
                 continue
-        elif not _page_has_tlxc_marker(page):
-            continue
         width, height = (
             dims[pi]
             if pi < len(dims)
@@ -1088,7 +1096,8 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
                 float(page.mediabox.height),
             )
         )
-        mstack.clear()
+        # 每页按当前开放 seq_stack 惰性创建本页 occ，避免纯浮动页产生空记录
+        occ_stack: list[dict[str, Any] | None] = [None] * len(seq_stack)
 
         def vt(
             text: str,
@@ -1096,15 +1105,29 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
             tm: list[float],
             font: object,  # noqa: ARG001 -- 签名由 pypdf 定死
             size: float,
-            _st: list[dict[str, Any] | None] = mstack,
+            _seq_st: list[int | None] = seq_stack,
+            _occ_st: list[dict[str, Any] | None] = occ_stack,
+            _marks: dict[int, list[dict[str, Any]]] = marks,
+            _pi: int = pi,
             _h: float = height,
             _w: float = width,
         ) -> None:
             if not text.strip():
                 return
-            occ = next((e for e in reversed(_st) if e is not None), None)
-            if occ is None:
+            idx = next(
+                (i for i in range(len(_seq_st) - 1, -1, -1) if _seq_st[i] is not None),
+                -1,
+            )
+            if idx < 0:
                 return
+            occ = _occ_st[idx]
+            if occ is None:
+                seq = _seq_st[idx]
+                if seq is None:
+                    return
+                occ = _new_mark_occ(_pi + 1)
+                _marks.setdefault(seq, []).append(occ)
+                _occ_st[idx] = occ
             y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
             x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
             t = text.strip()
@@ -1121,28 +1144,26 @@ def _marks_layer(  # noqa: C901 -- 双 visitor 闭包 + 栈平铺是标记语义
             cm: list[float],  # noqa: ARG001 -- 签名由 pypdf 定死
             tm: list[float],  # noqa: ARG001 -- 同上；锚位改由 vt 首 run 记
             _pi: int = pi,
-            _st: list[dict[str, Any] | None] = mstack,
+            _seq_st: list[int | None] = seq_stack,
+            _occ_st: list[dict[str, Any] | None] = occ_stack,
             _marks: dict[int, list[dict[str, Any]]] = marks,
         ) -> None:
             if op == b"EMC":
-                if _st:
-                    _st.pop()
+                if _seq_st:
+                    _seq_st.pop()
+                    _occ_st.pop()
                 return
             if op != b"BDC":
                 return
             seq = _bdc_seq(args)
             if seq < 0:
-                _st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
+                _seq_st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
+                _occ_st.append(None)
                 return
-            occ: dict[str, Any] = {
-                "page": _pi + 1,
-                "fraction": None,
-                "x": None,
-                "runs": [],
-                "chars": 0,
-            }
+            occ = _new_mark_occ(_pi + 1)
             _marks.setdefault(seq, []).append(occ)
-            _st.append(occ)
+            _seq_st.append(seq)
+            _occ_st.append(occ)
 
         try:
             page.extract_text(visitor_text=vt, visitor_operand_before=vob)
@@ -1174,6 +1195,34 @@ def _pick_mark_owner(cands: list[tuple[int, int, float, float]], fr: float) -> i
         return (1, after_start, round(dy, 5), -cmin, -cseq, -cid)
 
     return min(cands, key=_owner_key)[0]
+
+
+def _contiguous_runs(
+    bis: list[int],
+    bounds: list[tuple[int, int, float, float, float]],
+    stream_len: int,
+) -> list[tuple[int, int]]:
+    """将严格递增行号列表转为连续字节区间列表 ``[(off, end), ...]``。"""
+    out: list[tuple[int, int]] = []
+    cur_s = cur_e = bis[0]
+    for bi in bis[1:]:
+        if bi == cur_e + 1:
+            cur_e = bi
+        else:
+            out.append(
+                (
+                    bounds[cur_s][0],
+                    bounds[cur_e + 1][0] if cur_e + 1 < len(bounds) else stream_len,
+                )
+            )
+            cur_s = cur_e = bi
+    out.append(
+        (
+            bounds[cur_s][0],
+            bounds[cur_e + 1][0] if cur_e + 1 < len(bounds) else stream_len,
+        )
+    )
+    return out
 
 
 def _longest_contiguous_run(bis: list[int]) -> tuple[int, int]:
@@ -1249,7 +1298,8 @@ def _mark_text_geom(  # noqa: C901 -- 行顶匹配与唯一归属分配单函数
             end = bounds[bi + 1][0] if bi + 1 < len(bounds) else len(stream)
             text_parts.append(stream[off:end])
         occ["text"] = "".join(text_parts)
-        # 取最长连续行区间写入 stream_span，避免双栏交错形成凸包吞入邻栏标记
+        # 记录全部连续行区间供跨页 sentmap 精确切砖；stream_span 仍取最长连续段防凸包串栏
+        occ["stream_spans"] = _contiguous_runs(bis, bounds, len(stream))
         s_bi, e_bi = _longest_contiguous_run(bis)
         first_off = bounds[s_bi][0]
         last_end = bounds[e_bi + 1][0] if e_bi + 1 < len(bounds) else len(stream)

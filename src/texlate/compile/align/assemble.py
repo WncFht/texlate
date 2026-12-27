@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
-SEQPOS_CACHE_VERSION: Final = 5
+SEQPOS_CACHE_VERSION: Final = 6
 
 
 @dataclass(slots=True)
@@ -577,32 +577,47 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
         if entry:
             out[str(seq)] = entry
 
+    def _collect_exact_ivs(
+        trusted_map: dict[int, dict[str, Any]],
+        marks_map: dict[int, list[dict[str, Any]]],
+    ) -> dict[int, list[tuple[int, int]]]:
+        """汇总可信 ``seq`` 跨全部页 ``occ`` 的连续 ``/TLXC`` 流区间（保留脚注/图表空洞）。"""
+        out_ivs: dict[int, list[tuple[int, int]]] = {}
+        for s in trusted_map:
+            raw: list[tuple[int, int]] = []
+            for occ in marks_map.get(s, []):
+                sps = occ.get("stream_spans")
+                if isinstance(sps, list):
+                    raw.extend((a, b) for a, b in sps if b > a)
+                elif isinstance(occ.get("stream_span"), tuple):
+                    a, b = occ["stream_span"]
+                    if b > a:
+                        raw.append((a, b))
+            if not raw:
+                continue
+            raw.sort()
+            merged = [raw[0]]
+            for a, b in raw[1:]:
+                pa, pb = merged[-1]
+                if a <= pb:
+                    merged[-1] = (pa, max(pb, b))
+                else:
+                    merged.append((a, b))
+            out_ivs[s] = merged
+        return out_ivs
+
     sentmap: dict[str, Any] | None = None
     if with_sentmap and (en_geom is not None or zh_geom is not None):
-        # 仅纳入有真实连续 stream_span 的可信标记，避免空文本回退坐标在表格头聚簇重叠
+        en_exact_ivs = _collect_exact_ivs(en_trusted, en_marks)
+        zh_exact_ivs = _collect_exact_ivs(trusted, zh_marks)
+        # 仅纳入有真实连续 /TLXC 流区间的可信标记，避免空文本回退坐标在表格头聚簇重叠
         en_all_spans = {
-            **{
-                s: _trusted_span(occ, en_bounds)
-                for s, occ in en_trusted.items()
-                if isinstance(occ.get("stream_span"), tuple)
-            },
+            **{s: (ivs[0][0], ivs[-1][1]) for s, ivs in en_exact_ivs.items()},
             **en_matched,
         }
         zh_all_spans = {
-            **{
-                s: _trusted_span(occ, zh_bounds)
-                for s, occ in trusted.items()
-                if isinstance(occ.get("stream_span"), tuple)
-            },
+            **{s: (ivs[0][0], ivs[-1][1]) for s, ivs in zh_exact_ivs.items()},
             **zh_matched,
-        }
-        en_trusted_seqs = {
-            s
-            for s, occ in en_trusted.items()
-            if isinstance(occ.get("stream_span"), tuple)
-        }
-        zh_trusted_seqs = {
-            s for s, occ in trusted.items() if isinstance(occ.get("stream_span"), tuple)
         }
         sentmap = build_sentmap(
             chunks,
@@ -612,8 +627,10 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
             zh_stream,
             zh_geom,
             zh_all_spans,
-            en_trusted_seqs=en_trusted_seqs,
-            zh_trusted_seqs=zh_trusted_seqs,
+            en_trusted_seqs=set(en_exact_ivs),
+            zh_trusted_seqs=set(zh_exact_ivs),
+            en_exact_ivs=en_exact_ivs,
+            zh_exact_ivs=zh_exact_ivs,
         )
     return out, sentmap
 

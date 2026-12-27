@@ -628,6 +628,58 @@ class TestFivePillarRegressions:
         raw = {1: (10, 60), 2: (40, 80), 3: (100, 140)}
         assert _next_non_float_bound([1, 2, 3], 0, raw, set(), 500) == 100  # noqa: PLR2004
 
+    def test_exact_ivs_cross_page_preserves_footnote_hole(self) -> None:
+        # 模拟跨页 /TLXC 标记：seq=10 跨越 p1 与 p2，中间插入脚注 seq=99
+        p1_a = "First sentence here."
+        fn = "Footnote text one."
+        p2_b = "Second sentence continues. Third sentence ends."
+        norm_text, geom = _fake_geom(
+            [
+                (1, 0.85, 0.87, p1_a),
+                (1, 0.92, 0.94, fn),
+                (2, 0.10, 0.12, p2_b),
+            ]
+        )
+        a_end = len("".join(ch.lower() for ch in p1_a if ch.isalnum()))
+        fn_end = a_end + len("".join(ch.lower() for ch in fn if ch.isalnum()))
+        chunks = [
+            {
+                "seq": 10,
+                "kind": "para",
+                "en": "First sentence here. Second sentence continues. Third sentence ends.",
+                "zh": "第一句。第二句继续。第三句结束。",
+            },
+            {
+                "seq": 99,
+                "kind": "para",
+                "en": "Footnote text one.",
+                "zh": "脚注文本。",
+            },
+        ]
+        sm = build_sentmap(
+            chunks,
+            norm_text,
+            geom,
+            {10: (0, len(norm_text)), 99: (a_end, fn_end)},
+            "",
+            None,
+            {},
+            en_trusted_seqs={10, 99},
+            en_exact_ivs={
+                10: [(0, a_end), (fn_end, len(norm_text))],
+                99: [(a_end, fn_end)],
+            },
+        )
+        assert sm is not None
+        b10 = [b for b in sm["beads"] if b["s"] == 10]  # noqa: PLR2004
+        assert len(b10) == 3  # noqa: PLR2004
+        assert all(b["e"] for b in b10)
+        assert [r[0] for r in b10[0]["e"]] == [1]
+        assert [r[0] for r in b10[1]["e"]] == [2]
+        assert [r[0] for r in b10[2]["e"]] == [2]
+        # 脚注行 y=0.92 不得混入 seq=10 任一句的矩形
+        assert all(r[2] < 9000 for b in b10 for r in b["e"])  # noqa: PLR2004
+
         # 2) _find_anchor_pos(from_end=True) 从尾部向前扫描（长区间超 240 字符仍可命中尾部）
         filler = "x" * 600
         stream = filler + "uniquetailtarget"
