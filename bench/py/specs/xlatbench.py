@@ -38,8 +38,7 @@ E22 硬契约判定，逐格落 metrics。旧驱动的 report/rejudge/samples �
   全模型 502、stream 独活的事故形），via_stream=True 记 metrics；模型永不换。
   格内重试逐字平移：429 → ≤3 次 gap*2^(n+1) 退避（retry_429）；finish=length
   ∧ 空正文 → 单次 retry_max_tokens 重试（retried_32k）；length 带正文 →
-  旧口径测量行（截断译文照样判）。例外路径首请求用量不进 meter（内核设计：
-  异常不载 usage）——unmetered=True 标记。
+  旧口径测量行（截断译文照样判）。截断用量逐次进 meter，格耗时含补发和退避。
 """
 
 from __future__ import annotations
@@ -65,12 +64,13 @@ from specs._shared import devin_factory
 from texlate.arxiv.locate import locate
 from texlate.latex import parse_file
 from texlate.latex.placeholder import PH_RX
-from texlate.xlat._dialects import ChatOptions
+from texlate.xlat._dialects import ChatOptions, ChatResult, Usage
 from texlate.xlat._errors import (
     ChatError,
     LengthTruncatedError,
     _stream_rescuable,
 )
+from texlate.xlat.stream import _chat_via_stream
 from texlate.xlat.validate import (
     FRAGILE_BS,
     FRAGILE_CHARS,
@@ -400,18 +400,33 @@ def _wire_call(cli, model, messages, *, options=None, timeout_s=None):
     """
     timeout = httpx.Timeout(float(timeout_s), connect=10.0) if timeout_s else None
 
-    async def go():
-        c = cli._cli()
+    # 冷启动 _cli() 自身要跑泵，须在调用线程完成。
+    client = cli._cli()
+    opts = options or ChatOptions()
+    started = time.monotonic()
+    via_stream = False
+    unmetered = False
+    try:
         try:
-            return await c._chat_once(
-                model, messages, options, req_timeout=timeout
-            ), False
+            res = cli._pump.run(
+                client._chat_once(model, messages, opts, req_timeout=timeout)
+            )
         except ChatError as e:
             if not _stream_rescuable(e):
                 raise
-            return await c._chat_via_stream(model, messages, options), True
-
-    res, via_stream = cli._pump.run(go())
+            via_stream = True
+            res = cli._pump.run(_chat_via_stream(client, model, messages, opts))
+    except LengthTruncatedError as e:
+        # PaidSession 只对返回值记账；空截断也须先入账再由格内策略重试。
+        unmetered = e.usage is None
+        res = ChatResult(
+            content=e.partial_content,
+            reasoning="",
+            finish_reason="length",
+            usage=e.usage or Usage(),
+            model=e.model or model,
+            latency_s=time.monotonic() - started,
+        )
     return {
         "text": res.content,
         "reasoning": res.reasoning or "",
@@ -419,6 +434,7 @@ def _wire_call(cli, model, messages, *, options=None, timeout_s=None):
         "finish_reason": res.finish_reason,
         "latency_s": res.latency_s,
         "via_stream": via_stream,
+        "unmetered": unmetered,
         "usage": {
             "in_tok": res.usage.prompt_tokens,
             "out_tok": res.usage.completion_tokens,
@@ -471,7 +487,7 @@ def _xlat(ctx):
             timeout_s=timeout_s,
         )
 
-    t0 = time.time()
+    t0 = time.monotonic()
     res = None
     err = None
     retry_429 = False
@@ -500,7 +516,7 @@ def _xlat(ctx):
                 if not isinstance(e, ChatError) or e.status != 429:
                     break
 
-    if isinstance(err, LengthTruncatedError) and not err.partial_content:
+    if res and res["finish_reason"] == "length" and not res["text"]:
         # finish=length ∧ 空正文 → 单次 32k 放大重试（旧格内策逐字平移）
         time.sleep(gap)
         retried_32k = True
@@ -512,27 +528,14 @@ def _xlat(ctx):
         except Exception as e:
             err = e
 
-    if isinstance(err, LengthTruncatedError) and err.partial_content:
-        # finish=length 带正文——旧世界照样判截断译文（测量行）
-        res = {
-            "text": err.partial_content,
-            "reasoning": "",
-            "model": model,
-            "finish_reason": "length",
-            "latency_s": round(time.time() - t0, 2),
-            "via_stream": False,
-            "usage": {"in_tok": 0, "out_tok": 0, "cached": 0},
-            "unmetered": True,
-        }
-        err = None
-
+    elapsed = round(time.monotonic() - t0, 3)
     if err is not None or res is None or not res.get("text"):
-        status = getattr(err, "status", None)
+        status = getattr(err, "status", None) if err else 200
         ctx.emit(
             {
                 **row_base,
                 "http": status if isinstance(status, int) else -1,
-                "seconds": round(time.time() - t0, 2),
+                "seconds": elapsed,
                 "error": (str(err)[:500] if err else "empty content"),
                 "retry_429": retry_429,
                 "retried_32k": retried_32k,
@@ -557,7 +560,7 @@ def _xlat(ctx):
         {
             **row_base,
             "http": 200,
-            "seconds": res.get("latency_s") or round(time.time() - t0, 2),
+            "seconds": elapsed,
             "finish": res.get("finish_reason"),
             "reasoning_len": len(res.get("reasoning") or ""),
             "tok_in": u.get("in_tok"),
