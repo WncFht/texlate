@@ -4,8 +4,20 @@
 // search/upload/submit/health/dropzone），渲染片段在同簇组件——
 // 本页只留表单态、布局 JSX 与装配。
 
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+    onMount,
+    Show,
+} from "solid-js";
 import type { TranslateResponse } from "../api/client";
+import { canonArxivKey } from "../arxivId";
+import { canRead } from "../library";
+import ModelPicker from "../home/ModelPicker";
+import Versions from "../home/Versions";
+import Icon from "../components/Icon";
 import Link from "../components/Link";
 import { hrefOf, navigate } from "../router";
 import ActiveLine from "../home/ActiveLine";
@@ -17,7 +29,7 @@ import { createHomeDropzone } from "../home/dropzone";
 import { createHomeHealth } from "../home/health";
 import { createHomeOptions } from "../home/options";
 import { createHomeSubmit } from "../home/submit";
-import { createHomeSuggest } from "../home/search";
+import { createHomeSuggest, parseArxivId } from "../home/search";
 import { createHomeUpload, UPLOAD_EXTS } from "../home/upload";
 import { t } from "../i18n";
 import { settingsStore } from "../stores/settings";
@@ -49,6 +61,28 @@ export default function Home(props: {
     });
 
     const opts = createHomeOptions();
+    const parsedId = createMemo(() => parseArxivId(arxivId()));
+    const versions = createMemo(() => {
+        const key = canonArxivKey(parsedId());
+        return key
+            ? taskStore.state.tasks
+                  .filter(
+                      (task) =>
+                          canonArxivKey(task.arxiv_id) === key && canRead(task),
+                  )
+                  .sort((a, b) => b.created_at - a.created_at)
+            : [];
+    });
+    // 另译只对明确勾选的论文有效，切换论文或深链后恢复默认。
+    let freshId: string | null = null;
+    createEffect(() => {
+        const id = parsedId();
+        if (freshId && id !== freshId) {
+            freshId = null;
+            if (opts.optPrefer() === "fresh") opts.setOptPrefer("");
+        }
+    });
+    const needsChoice = () => versions().length > 0 && !opts.optPrefer();
     const sg = createHomeSuggest({
         alive: () => alive,
         // 回填的是合法 id——残留格式错态随回填即消（同 onIdInput 口径），
@@ -78,6 +112,15 @@ export default function Home(props: {
         onResult: openRes,
         onExisting: open,
     });
+    // 拖放、选文件与内联重试都绕过浏览器的 required 校验。
+    const modelValid = () => {
+        if (!opts.custom() || opts.optModel().trim()) return true;
+        setError(t.home.customModel);
+        return false;
+    };
+    const submit = () => {
+        if (!needsChoice() && modelValid()) void sub.run();
+    };
     const up = createHomeUpload({
         busy,
         setBusy,
@@ -92,7 +135,9 @@ export default function Home(props: {
     const dz = createHomeDropzone({
         busy,
         onBusyDrop: () => setError(t.home.dropBusy),
-        onFiles: (files) => void up.uploadBatch(files),
+        onFiles: (files) => {
+            if (modelValid()) void up.uploadBatch(files);
+        },
     });
 
     const onIdInput = (v: string) => {
@@ -142,58 +187,88 @@ export default function Home(props: {
             onDrop={dz.onDrop}
         >
             <section class="hero">
-                <h1 class="wordmark">
-                    {t.appName} <span class="tagline">{t.tagline}</span>
-                </h1>
+                <header class="home-title">
+                    <h1>{t.home.heading}</h1>
+                    <Link to={{ page: "tasks" }}>{t.home.tasks} →</Link>
+                </header>
                 <form
                     class="arxiv-form"
                     onSubmit={(e) => {
                         e.preventDefault();
-                        void sub.run();
+                        submit();
                     }}
                 >
-                    <div class="arxiv-field">
-                        <input
-                            class="arxiv-input"
-                            placeholder={t.home.arxivPlaceholder}
-                            aria-label={t.home.arxivLabel}
-                            aria-invalid={idBad()}
-                            role="combobox"
-                            aria-autocomplete="list"
-                            aria-expanded={sg.hits() !== null}
-                            aria-controls="ax-suggest"
-                            aria-activedescendant={
-                                sg.activeHit() >= 0
-                                    ? `ax-sug-${sg.activeHit()}`
-                                    : undefined
-                            }
-                            autocapitalize="off"
-                            value={arxivId()}
-                            onInput={(e) => onIdInput(e.currentTarget.value)}
-                            onBlur={sg.close}
-                            onKeyDown={sg.onSuggestKey}
-                            spellcheck={false}
-                        />
-                        <SuggestList sg={sg} />
+                    <label class="picker-label" for="home-id">
+                        {t.home.paperInput}
+                    </label>
+                    <div class="arxiv-row">
+                        <div class="arxiv-field">
+                            <input
+                                class="arxiv-input"
+                                id="home-id"
+                                placeholder={t.home.arxivPlaceholder}
+                                aria-label={t.home.arxivLabel}
+                                aria-invalid={idBad()}
+                                role="combobox"
+                                aria-autocomplete="list"
+                                aria-expanded={sg.hits() !== null}
+                                aria-controls="ax-suggest"
+                                aria-activedescendant={
+                                    sg.activeHit() >= 0
+                                        ? `ax-sug-${sg.activeHit()}`
+                                        : undefined
+                                }
+                                autocapitalize="off"
+                                value={arxivId()}
+                                onInput={(e) =>
+                                    onIdInput(e.currentTarget.value)
+                                }
+                                onBlur={sg.close}
+                                onKeyDown={sg.onSuggestKey}
+                                spellcheck={false}
+                            />
+                            <SuggestList sg={sg} />
+                        </div>
+                        <button
+                            type="submit"
+                            class="btn-primary"
+                            disabled={busy() || needsChoice()}
+                            ref={(el) => (submitBtn = el)}
+                        >
+                            {busy() && !up.uploading()
+                                ? t.home.submitting
+                                : opts.optPrefer() === "fresh"
+                                  ? t.home.freshSubmit
+                                  : t.home.translate}
+                        </button>
                     </div>
-                    <button
-                        type="submit"
-                        class="btn-primary"
-                        disabled={busy()}
-                        ref={(el) => (submitBtn = el)}
-                    >
-                        {busy() && !up.uploading()
-                            ? t.home.submitting
-                            : t.home.translate}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn-ghost"
-                        disabled={busy()}
-                        onClick={() => fileInput?.click()}
-                    >
-                        {up.uploading() ? t.home.uploading : t.home.upload}
-                    </button>
+                    <Show when={versions().length > 0}>
+                        <Versions
+                            tasks={versions()}
+                            busy={busy()}
+                            fresh={opts.optPrefer() === "fresh"}
+                            setFresh={(on) => {
+                                freshId = on ? parsedId() : null;
+                                opts.setOptPrefer(on ? "fresh" : "");
+                            }}
+                        />
+                    </Show>
+                    <ModelPicker opts={opts} busy={busy()} />
+                    <div class="home-files">
+                        <button
+                            type="button"
+                            class="btn-ghost"
+                            disabled={busy()}
+                            onClick={() => fileInput?.click()}
+                        >
+                            <Icon name="paperclip" size={16} />
+                            {up.uploading() ? t.home.uploading : t.home.upload}
+                        </button>
+                        <div class="upload-formats">
+                            <span class="drop-hint">{t.home.dropHint}</span>
+                            <div>{t.home.formats}</div>
+                        </div>
+                    </div>
                     <input
                         ref={(el) => (fileInput = el)}
                         type="file"
@@ -202,7 +277,8 @@ export default function Home(props: {
                         accept={UPLOAD_ACCEPT}
                         onChange={(e) => {
                             const files = [...(e.currentTarget.files ?? [])];
-                            if (files.length) void up.uploadBatch(files);
+                            if (files.length && modelValid())
+                                void up.uploadBatch(files);
                             e.currentTarget.value = "";
                         }}
                     />
@@ -222,7 +298,7 @@ export default function Home(props: {
                                 class="auth-inline"
                                 onSubmit={(e) => {
                                     e.preventDefault();
-                                    void sub.run();
+                                    submit();
                                 }}
                             >
                                 <input
@@ -272,10 +348,6 @@ export default function Home(props: {
                     upPct={up.upPct}
                     batchLabel={up.batchLabel}
                 />
-                <p class="muted upload-formats">
-                    {t.home.formats}
-                    <span class="drop-hint">{t.home.dropHint}</span>
-                </p>
                 <OptionsForm opts={opts} />
                 <HealthLine hh={hh} />
             </section>

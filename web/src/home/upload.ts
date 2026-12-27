@@ -64,7 +64,10 @@ export function createHomeUpload(deps: {
     ) => {
         const { o, upOpts, main, byok } = snap;
         if (f.name.toLowerCase().endsWith(".share.zip")) {
-            return api.shareImport(f, upOpts, byok, onProgress);
+            // 自描述包使用原任务的模型，不透传本次选定的渠道。
+            const shareOpts = { ...upOpts };
+            delete shareOpts.channel_id;
+            return api.shareImport(f, shareOpts, byok, onProgress);
         }
         const fields = {
             model: o.model,

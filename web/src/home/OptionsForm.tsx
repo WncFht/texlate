@@ -74,8 +74,6 @@ export default function OptionsForm(props: { opts: HomeOptions }) {
     const overrideCount = createMemo(() => {
         const o = props.opts;
         return [
-            o.optModel().trim() !== "",
-            o.optLang() !== "",
             o.optEngine() !== "",
             o.optConcurrency().trim() !== "",
             o.optGuidance() !== "",

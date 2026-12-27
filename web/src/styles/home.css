@@ -8,42 +8,222 @@
     padding: 48px max(24px, calc((100% - 760px) / 2));
 }
 
-.wordmark {
-    font-family: var(--font-serif);
-    font-size: 44px;
-    letter-spacing: 0.02em;
-    margin: 0 0 4px;
-    text-align: center;
-}
-
-.wordmark .tagline {
-    display: block;
-    font-size: 15px;
-    font-weight: 400;
-    color: var(--ink-2);
-    /* 0.3em 会把 "arXiv" 拉丁字母拉散——只留温和间距 */
-    letter-spacing: 0.14em;
-    margin-top: 6px;
-}
-
-/* 纯入口页：hero 是全场唯一主角——620px 栏宽居中、上移让首屏即表单 */
 .hero {
-    max-width: 620px;
-    margin: 7vh auto 0;
-    padding: 0 0 36px;
+    max-width: 720px;
+    margin: clamp(0px, 7vh - 32px, 72px) auto 0;
+}
+
+.home-title,
+.picker-label,
+.version-list a {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.home-title {
+    margin-bottom: 16px;
+}
+
+.home-title a {
+    white-space: nowrap;
+}
+
+.home-title h1 {
+    font: 600 clamp(26px, 4vw, 34px)/1.3 var(--font-serif);
+    margin: 0;
+}
+
+.home-title a,
+.picker-label a {
+    color: var(--cinnabar-deep);
+    text-decoration: none;
+    font-weight: 400;
+}
+
+.home-title a:hover,
+.picker-label a:hover {
+    text-decoration: underline;
 }
 
 .arxiv-form {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: clamp(16px, 3vw, 26px);
+    box-shadow: var(--shadow);
+}
+
+.arxiv-row,
+.home-files {
     display: flex;
-    gap: 10px;
-    margin-top: 28px;
+    gap: 12px;
+}
+
+.picker-label {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+
+.home-pickers {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(160px, 28%);
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.home-pickers select,
+.home-pickers input {
+    width: 100%;
+    padding: 8px 10px;
+    font: inherit;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    text-overflow: ellipsis;
+}
+
+.home-pickers input {
+    margin-top: 6px;
+}
+
+.home-pickers select,
+.home-pickers option {
+    overflow-wrap: anywhere;
+}
+
+.home-pickers select:hover {
+    border-color: var(--line-strong);
+}
+
+.home-pickers :is(input, select):focus-visible {
+    outline: 2px solid var(--cinnabar);
+    outline-offset: 2px;
+}
+
+.home-files {
+    border-top: 1px solid var(--line);
+    margin-top: 20px;
+    padding-top: 18px;
+    align-items: center;
+}
+
+.home-files button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.upload-formats {
+    color: var(--ink-2);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.home-versions {
+    margin-top: 14px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.home-versions h2 {
+    margin: 0;
+    color: var(--pine);
+    font-size: 13px;
+}
+
+.home-versions p {
+    font: 600 17px/1.4 var(--font-serif);
+    margin: 4px 0 8px;
+}
+
+.version-list {
+    max-height: 190px;
+    overflow: auto;
+    border-block: 1px solid var(--line);
+}
+
+.version-list a {
+    text-decoration: none;
+    align-items: center;
+    padding: 8px 6px;
+    color: var(--ink);
+}
+
+.version-list a:hover,
+.version-list a:focus-visible {
+    background: var(--paper-2);
+    outline-offset: -2px;
+}
+
+.version-list a + a {
+    border-top: 1px solid var(--line);
+}
+
+.version-list small {
+    color: var(--ink-2);
+    font-size: 12px;
+    display: block;
+}
+
+.version-list a > span:last-child {
+    color: var(--cinnabar-deep);
+    flex: none;
+}
+
+.home-versions label {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    align-items: center;
+    cursor: pointer;
+    margin-top: 10px;
+    color: var(--ink-2);
+}
+
+.home-versions input {
+    margin: 0;
+    accent-color: var(--cinnabar);
+    height: 16px;
+    width: 16px;
+}
+
+.home-versions strong {
+    color: var(--ink);
+}
+
+@media (max-width: 620px) {
+    .hero {
+        margin-top: 0;
+    }
+    .home-pickers {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .arxiv-row,
+    .home-files {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .home-files button {
+        justify-content: center;
+    }
+    .home .opts-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .home .segmented {
+        max-width: 100%;
+        flex-wrap: wrap;
+    }
 }
 
 .arxiv-input {
     flex: 1;
     padding: 12px 16px;
     font-size: 16px;
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     color: var(--ink);
     background: var(--panel);
     border: 1px solid var(--line-strong);
@@ -282,6 +462,7 @@
 /* ---------- arxiv 输入框 + alphaXiv 快搜下拉 ---------- */
 
 .arxiv-field {
+    min-width: 0;
     position: relative;
     flex: 1;
 }
@@ -377,7 +558,7 @@
     display: flex;
     align-items: baseline;
     gap: 10px;
-    max-width: 620px;
+    max-width: 720px;
     margin: 26px auto 0;
     padding-top: 14px;
     border-top: 1px solid var(--line);
@@ -409,9 +590,7 @@
     color: var(--cinnabar-deep);
 }
 
-/* 居中 hero 下的小字行（支持格式 / 健康指示）与 wordmark 对齐中轴 */
-.upload-formats,
 .health {
     justify-content: center;
-    text-align: center;
+    flex-wrap: wrap;
 }

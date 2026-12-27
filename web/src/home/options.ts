@@ -12,7 +12,7 @@ import type {
     TranslateOptions,
 } from "../api/client";
 import { parenText, t } from "../i18n";
-import { clampConcurrency, ENGINES, TARGET_LANGS } from "../options";
+import { clampConcurrency, ENGINES } from "../options";
 import { settingsStore } from "../stores/settings";
 
 /** 并发上下限——表单行 min/max 用；collectOptions 夹取走 ../options
@@ -58,6 +58,8 @@ export interface UploadFields {
 
 export function createHomeOptions() {
     // 任务选项（默认收起；空值 = 跟随 settings 默认）
+    const [custom, setCustom] = createSignal(false);
+    const [optChannel, setOptChannel] = createSignal("");
     const [optModel, setOptModel] = createSignal("");
     const [optLang, setOptLang] = createSignal("");
     const [optGlossary, setOptGlossary] = createSignal("");
@@ -75,7 +77,15 @@ export function createHomeOptions() {
     const [optFmTitle, setOptFmTitle] = createSignal("on");
     const [optFmAuthor, setOptFmAuthor] = createSignal("off");
     // per-request BYOK：仅存组件 state，提交成功即清，不落 settings
-    const [optKey, setOptKey] = createSignal("");
+    const [optKey, writeKey] = createSignal("");
+    const setOptKey = (value: string) => {
+        // 临时密钥经独立端点解析，不能沿用选中的渠道或其上游模型。
+        if (value.trim() && optChannel()) {
+            setOptChannel("");
+            setOptModel("");
+        }
+        writeKey(value);
+    };
 
     /** 非空字段收成 TranslateOptions——front_matter 恒显式写（UI 态即
      *  意图），options 恒非空故恒返回对象，「全空 → undefined」不可达 */
@@ -83,6 +93,7 @@ export function createHomeOptions() {
         const o: TranslateOptions = {};
         const opts: NonNullable<TranslateOptions["options"]> = {};
         if (optModel().trim()) o.model = optModel().trim();
+        if (optChannel() && !optKey().trim()) opts.channel_id = optChannel();
         if (optLang()) o.target_lang = optLang() as TargetLang;
         if (optGlossary().trim()) o.glossary = optGlossary().trim();
         if (optGuidance()) opts.context_guidance = optGuidance() === "on";
@@ -128,36 +139,14 @@ export function createHomeOptions() {
         return { o, upOpts, main: optMain().trim(), byok: byok() };
     };
 
-    /** settings 默认值做占位文案（未加载时给通用占位）；
-     *  model 的默认位已迁渠道路由——占位列吃 active_model 决议 */
-    const def = (k: "model" | "target_lang" | "engine" | "concurrency") => {
-        const v =
-            k === "model"
-                ? settingsStore.routedModel()
-                : settingsStore.settings()?.[k];
-        return v === undefined || v === "" ? "…" : String(v);
+    const def = (k: "engine" | "concurrency") => {
+        const v = settingsStore.settings()?.[k];
+        return v === undefined ? "…" : String(v);
     };
 
     // 表单行表——一次性构建（get/set/hint/placeholder 闭包才是响应式部分；
     // 数组本体不随 settings 重建，For 按引用保行不整组重挂）
     const optRows: OptRow[] = [
-        {
-            kind: "input",
-            label: t.home.optModel,
-            get: optModel,
-            set: setOptModel,
-            placeholder: () => def("model"),
-        },
-        {
-            kind: "seg",
-            label: t.home.optLang,
-            // 已解析默认值挪 hint——pill 保持「跟随设置」短文案不挤格
-            hint: () => parenText(t.home.optDefault, def("target_lang")),
-            get: optLang,
-            set: setOptLang,
-            defaultLabel: () => t.home.optDefault,
-            choices: TARGET_LANGS.map((l) => ({ value: l, label: l })),
-        },
         {
             kind: "seg",
             label: t.home.optEngine,
@@ -295,11 +284,15 @@ export function createHomeOptions() {
         },
     ];
 
-    /** 常用组 = 未标 adv 的行（语言/模型/并发等高频）；其余收「高级」 */
+    /** 常用组 = 未标 adv 的行（编译/并发等高频）；其余收「高级」 */
     const optCommon = optRows.filter((r) => !r.adv);
     const optAdv = optRows.filter((r) => r.adv);
 
     return {
+        custom,
+        setCustom,
+        optChannel,
+        setOptChannel,
         optModel,
         setOptModel,
         optLang,
