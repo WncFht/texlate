@@ -279,19 +279,7 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
             real_tok = usage["prompt_tokens"] + usage["completion_tokens"]
             if real_tok > 0:
                 tokens_est = real_tok
-            runner.store.usage.record_usage(
-                task_id,
-                model=str(row["model"]),
-                calls=usage["calls"],
-                prompt_tokens=usage["prompt_tokens"],
-                completion_tokens=usage["completion_tokens"],
-                cached_tokens=usage["cached_tokens"],
-                cache_write_tokens=usage["cache_write_tokens"],
-                reasoning_tokens=usage["reasoning_tokens"],
-                truncated_calls=usage["truncated_calls"],
-                by_stage=usage["by_stage"],
-                latency_s=usage["latency_s"],
-            )
+            runner.store.usage.record_usage(task_id, model=str(row["model"]), **usage)
         await aclose_translator(translator)
 
     d_size, d_sha = await asyncio.to_thread(file_meta, dst)

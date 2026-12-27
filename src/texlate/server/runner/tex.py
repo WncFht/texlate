@@ -116,21 +116,7 @@ def _record_usage_delta(
     """将阶段用量单源写入 ``task_usage``（同事务自动同步 ``tasks.tokens``）。"""
     if int(usage.get("calls", 0) or 0) <= 0:
         return
-    runner.store.usage.record_usage(
-        task_id,
-        model=str(row["model"]),
-        calls=int(usage.get("calls", 0) or 0),
-        prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
-        completion_tokens=int(usage.get("completion_tokens", 0) or 0),
-        cached_tokens=int(usage.get("cached_tokens", 0) or 0),
-        cache_write_tokens=int(usage.get("cache_write_tokens", 0) or 0),
-        reasoning_tokens=int(usage.get("reasoning_tokens", 0) or 0),
-        truncated_calls=int(usage.get("truncated_calls", 0) or 0),
-        by_stage=usage.get("by_stage")
-        if isinstance(usage.get("by_stage"), dict)
-        else None,
-        latency_s=float(usage.get("latency_s", 0.0) or 0.0),
-    )
+    runner.store.usage.record_usage(task_id, model=str(row["model"]), **usage)
 
 
 def _flush_seg_cache(
