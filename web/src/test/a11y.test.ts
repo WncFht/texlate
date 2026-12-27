@@ -67,8 +67,8 @@ describe("TaskList 进度条 a11y", () => {
         const task: TaskSnapshot = {
             task_id: "t_aa",
             kind: "arxiv",
-            status: "done",
-            progress: 100,
+            status: "translating",
+            progress: 36,
             message: "",
             counters: {},
             error: null,
@@ -84,6 +84,6 @@ describe("TaskList 进度条 a11y", () => {
         const bar = document.body.querySelector(".task-bar");
         expect(bar?.getAttribute("role")).toBe("progressbar");
         expect(bar?.getAttribute("aria-label")).toBe("My Paper");
-        expect(bar?.getAttribute("aria-valuenow")).toBe("100");
+        expect(bar?.getAttribute("aria-valuenow")).toBe("36");
     });
 });

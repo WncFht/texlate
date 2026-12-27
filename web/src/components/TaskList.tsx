@@ -16,14 +16,18 @@ import { fmtBytes } from "../taskFiles";
 import { ConfirmDialog } from "./Dialog";
 import { bindMenuDismiss, menuRoving, menuTriggerKey } from "./menuNav";
 import PurgeDialog from "./PurgeDialog";
+import Icon from "./Icon";
 import TaskRow, { RETRYABLE } from "./TaskRow";
+import { canRead, matchesPaper, paperLabel, searchWords } from "../library";
 import { colonJoin, fmt, t } from "../i18n";
 
 interface Props {
     tasks: TaskSnapshot[];
 }
 
-type Filter = "all" | "active" | "done" | "failed";
+type Filter = "all" | "active" | "done" | "recent" | "failed";
+const WINDOW = 100;
+const [limit, setLimit] = createSignal(WINDOW);
 
 // ---- 模块级 UI 状态：进出阅读器保留筛选/搜索与滚动位 ----
 const [filter, setFilter] = createSignal<Filter>("all");
@@ -32,13 +36,11 @@ let savedScrollY = 0;
 
 /** 测试隔离专用：清空任务列表的模块级筛选、搜索与滚动状态。 */
 export function resetTaskListUiState(): void {
+    setLimit(WINDOW);
     setFilter("all");
     setQuery("");
     savedScrollY = 0;
 }
-
-const taskLabelOf = (task: TaskSnapshot): string =>
-    task.title || task.arxiv_id || task.task_id;
 
 export default function TaskList(props: Props) {
     const [deleting, setDeleting] = createSignal<string | null>(null);
@@ -55,7 +57,7 @@ export default function TaskList(props: Props) {
     const [retryMenu, setRetryMenu] = createSignal<string | null>(null);
     // 「清理 ▾」维护菜单 + 删除确认框；estBytes=slim dry-run 预估（开菜单懒拉）
     const [maintOpen, setMaintOpen] = createSignal(false);
-    const [purgeOpen, setPurgeOpen] = createSignal(false);
+    const [purgeRows, setPurgeRows] = createSignal<TaskSnapshot[]>([]);
     const [estBytes, setEstBytes] = createSignal<number | null>(null);
     let estTried = false;
     let maintWrap: HTMLSpanElement | undefined;
@@ -105,52 +107,46 @@ export default function TaskList(props: Props) {
 
     const FILTERS: { value: Filter; label: string }[] = [
         { value: "all", label: t.home.fAll },
-        { value: "active", label: t.home.fActive },
         { value: "done", label: t.home.fDone },
+        { value: "recent", label: t.home.fRecent },
+        { value: "active", label: t.home.fActive },
         { value: "failed", label: t.home.fFailed },
     ];
 
-    /** 各筛选桶容量——chip 计数徽（扫一眼知有没有活） */
-    const counts = createMemo(() => {
-        const c = { all: props.tasks.length, active: 0, done: 0, failed: 0 };
-        for (const x of props.tasks) {
-            if (!isTerminal(x.status)) c.active++;
-            if (x.status === "done") c.done++;
-            if (isFailed(x.status)) c.failed++;
-        }
-        return c;
+    const matches = createMemo(() => {
+        const words = searchWords(query());
+        return words.length
+            ? props.tasks.filter((task) => matchesPaper(task, words))
+            : props.tasks;
     });
-
-    /**
-     * 可见行 = 筛选桶 ∩ 搜索子串；活动任务恒置顶（pin 分组），组内按
-     * created_at 新→旧。<For> 按行引用 diff——store 侧 reconcile/patch
-     * 保引用（M9），这里排序只挪 DOM 不重挂行。
-     */
-    const visible = createMemo(() => {
-        const q = query().trim().toLowerCase();
-        const f = filter();
-        const list = props.tasks.filter((task) => {
-            if (f === "active" && isTerminal(task.status)) return false;
-            if (f === "done" && task.status !== "done") return false;
-            if (f === "failed" && !isFailed(task.status)) return false;
-            if (q) {
-                const hay =
-                    `${task.title ?? ""} ${task.arxiv_id ?? ""} ${task.task_id}`.toLowerCase();
-                if (!hay.includes(q)) return false;
-            }
-            return true;
-        });
-        return list.sort((a, b) => {
-            const ta = isTerminal(a.status) ? 1 : 0;
-            const tb = isTerminal(b.status) ? 1 : 0;
-            if (ta !== tb) return ta - tb;
-            return b.created_at - a.created_at;
-        });
+    const buckets = createMemo(() => {
+        const all = [...matches()].sort(
+            (a, b) =>
+                Number(isTerminal(a.status)) - Number(isTerminal(b.status)) ||
+                b.created_at - a.created_at,
+        );
+        const done = all.filter(canRead);
+        return {
+            all,
+            done,
+            recent: done
+                .filter((row) => row.last_read_at)
+                .sort((a, b) => b.last_read_at! - a.last_read_at!),
+            active: all.filter((row) => !isTerminal(row.status)),
+            failed: all.filter((row) => isFailed(row.status) && !canRead(row)),
+        };
     });
-
-    const termCount = createMemo(
-        () => props.tasks.filter((x) => isTerminal(x.status)).length,
+    const visible = () => buckets()[filter()];
+    const displayed = createMemo(() => visible().slice(0, limit()));
+    const finished = createMemo(() =>
+        displayed().filter((row) => isTerminal(row.status)),
     );
+    const termCount = () => finished().length;
+    const resetWindow = () => {
+        setLimit(WINDOW);
+        const scroller = listEl?.closest("main.page");
+        if (scroller) scroller.scrollTop = 0;
+    };
 
     /** 任一互斥操作在途（行内取消/重试 acting、删除 deleting、清理 cleaning）——
      *  slim/purge/删除入口共用一把锁，防并行提交互相踩 */
@@ -172,7 +168,7 @@ export default function TaskList(props: Props) {
                 navigate({ page: "home" });
             }
         } catch {
-            toast.err(colonJoin(t.home.delFailed, taskLabelOf(task)));
+            toast.err(colonJoin(t.home.delFailed, paperLabel(task)));
         } finally {
             setDeleting(null);
         }
@@ -247,7 +243,7 @@ export default function TaskList(props: Props) {
         setCleaning(true);
         let n = 0;
         try {
-            for (const task of props.tasks) {
+            for (const task of purgeRows()) {
                 const hit =
                     (task.status === "done" && sel.done) ||
                     (isFailed(task.status) && sel.failed);
@@ -256,7 +252,7 @@ export default function TaskList(props: Props) {
                     await taskStore.remove(task.task_id);
                     n++;
                 } catch {
-                    toast.err(colonJoin(t.home.delFailed, taskLabelOf(task)));
+                    toast.err(colonJoin(t.home.delFailed, paperLabel(task)));
                 }
             }
             if (n) {
@@ -268,21 +264,27 @@ export default function TaskList(props: Props) {
             }
         } finally {
             setCleaning(false);
-            setPurgeOpen(false);
+            setPurgeRows([]);
         }
     };
 
     return (
         <div class="task-list" ref={(el) => (listEl = el)}>
             <div class="task-tools">
-                <input
-                    class="task-search"
-                    type="search"
-                    placeholder={t.home.search}
-                    aria-label={t.home.searchLabel}
-                    value={query()}
-                    onInput={(e) => setQuery(e.currentTarget.value)}
-                />
+                <label class="library-search">
+                    <Icon name="search" size={16} />
+                    <input
+                        class="task-search"
+                        type="search"
+                        placeholder={t.home.search}
+                        aria-label={t.home.searchLabel}
+                        value={query()}
+                        onInput={(e) => {
+                            setQuery(e.currentTarget.value);
+                            resetWindow();
+                        }}
+                    />
+                </label>
                 <div class="task-chips" role="group" aria-label={t.home.tasks}>
                     <For each={FILTERS}>
                         {(f) => (
@@ -291,10 +293,15 @@ export default function TaskList(props: Props) {
                                 class="task-chip"
                                 classList={{ on: filter() === f.value }}
                                 aria-pressed={filter() === f.value}
-                                onClick={() => setFilter(f.value)}
+                                onClick={() => {
+                                    setFilter(f.value);
+                                    resetWindow();
+                                }}
                             >
                                 {f.label}
-                                <span class="chip-n">{counts()[f.value]}</span>
+                                <span class="chip-n">
+                                    {buckets()[f.value].length}
+                                </span>
                             </button>
                         )}
                     </For>
@@ -362,7 +369,7 @@ export default function TaskList(props: Props) {
                                 title={t.home.purgeTip}
                                 onClick={() => {
                                     setMaintOpen(false);
-                                    setPurgeOpen(true);
+                                    setPurgeRows(finished());
                                 }}
                             >
                                 {t.home.maintPurge}
@@ -386,11 +393,12 @@ export default function TaskList(props: Props) {
                 <p class="task-empty">{t.home.searchEmpty}</p>
             </Show>
             {/* 行体已抽为 TaskRow——谓词信号直传、行内 ↻ ref 自理 */}
-            <For each={visible()}>
+            <For each={displayed()}>
                 {(task) => (
                     <TaskRow
                         task={task}
                         now={now}
+                        byReading={filter() === "recent"}
                         acting={acting}
                         deleting={deleting}
                         cleaning={cleaning}
@@ -402,6 +410,15 @@ export default function TaskList(props: Props) {
                     />
                 )}
             </For>
+            <Show when={visible().length > limit()}>
+                <button
+                    class="btn-ghost library-more"
+                    type="button"
+                    onClick={() => setLimit((n) => n + WINDOW)}
+                >
+                    {fmt(t.home.loadMore, { n: visible().length - limit() })}
+                </button>
+            </Show>
             <ConfirmDialog
                 open={delTarget() !== null}
                 title={t.home.delTitle}
@@ -422,12 +439,17 @@ export default function TaskList(props: Props) {
                 onCancel={() => setCancelTarget(null)}
                 onConfirm={() => void runCancel()}
             />
-            <Show when={purgeOpen()}>
+            <Show when={purgeRows().length > 0}>
                 <PurgeDialog
-                    doneCount={counts().done}
-                    failedCount={counts().failed}
+                    doneCount={
+                        purgeRows().filter((row) => row.status === "done")
+                            .length
+                    }
+                    failedCount={
+                        purgeRows().filter((row) => isFailed(row.status)).length
+                    }
                     busy={cleaning()}
-                    onCancel={() => setPurgeOpen(false)}
+                    onCancel={() => setPurgeRows([])}
                     onConfirm={(sel) => void purge(sel)}
                 />
             </Show>

@@ -28,6 +28,7 @@ import {
 } from "./liveFrames";
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
+import { canRead } from "../library";
 import { canonArxivKey } from "../arxivId";
 import { hrefOf, navigate, readerTaskIdOfHash } from "../router";
 import { fmt, t } from "../i18n";
@@ -104,12 +105,7 @@ const arxivIndex = createRoot(() =>
             if (!row?.arxiv_id) continue;
             const key = canonArxivKey(row.arxiv_id);
             if (!key) continue;
-            const rank =
-                row.status === "done" || row.status === "partial"
-                    ? 2
-                    : isTerminal(row.status)
-                      ? 0
-                      : 1;
+            const rank = canRead(row) ? 2 : isTerminal(row.status) ? 0 : 1;
             const prev = map.get(key);
             if (
                 !prev ||
@@ -135,7 +131,14 @@ function upsertTask(snap: TaskSnapshot) {
         setState("tasks", (list) => [snap, ...list]);
         return;
     }
-    setState("tasks", i, reconcile(snap));
+    setState(
+        "tasks",
+        i,
+        reconcile({
+            ...snap,
+            last_read_at: snap.last_read_at ?? state.tasks[i].last_read_at,
+        }),
+    );
 }
 
 /**
@@ -185,6 +188,8 @@ function inheritRich(s: TaskRow, cur: TaskSnapshot | undefined): TaskSnapshot {
     const prior = isRerun ? undefined : cur;
     return {
         ...s,
+        last_read_at:
+            Math.max(s.last_read_at ?? 0, cur?.last_read_at ?? 0) || undefined,
         arxiv_id: s.arxiv_id ?? undefined,
         stage: s.stage ?? undefined,
         published_engine: s.published_engine ?? undefined,
@@ -435,6 +440,7 @@ const tp = createTransport({
                     // 拷一份——e.artifacts 已随 live.done 入 store，同对象入
                     // 第二路径会共用节点，后续 reconcile 会改穿 live.done
                     setState("tasks", i, "artifacts", { ...e.artifacts });
+                    setState("tasks", i, "readable", undefined);
                 }
                 settleLive(taskId);
             });

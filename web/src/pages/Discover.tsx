@@ -1,15 +1,18 @@
-// Discover —— alphaXiv 榜单/快搜全页面：sort × interval chips + 头版/索引行 + 加载更多。
-// 版面：#1 头版卡（可读大预览）+ 余下索引行（rank + 小预览 + 单行密排）——
-// 真序列榜单用编号立层级，别做均质卡墙；meta 独占右列不截断。
-// 上游挂在独立页无处隐藏——首屏失败出页面级错误态带重试，翻页失败只出内联重试。
-// 排序/窗口/已拉列表/loading/failed 全挂模块级信号：hash 往返不丢滚动与页签选择，TTL 管新鲜度；
-// feedSeq 代次闸丢被顶替的响应，loading/failed 同层驻留避免切 tab 重挂时状态失步或重复拉页。
-// 第一页另走 sessionStorage SWR：命中即渲 + 后台 revalidate，reload 也不闪空。
-
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+// 发现页保留榜单、检索和滚动位置，返回时复用当前会话。
+import {
+    createMemo,
+    createSignal,
+    For,
+    onCleanup,
+    onMount,
+    Show,
+} from "solid-js";
 import { api, type DiscoverHit, type DiscoverPaper } from "../api/client";
 import { createDebouncedAxSearch } from "../arxivSearch";
-import { hrefOf, navigate } from "../router";
+import { taskStore } from "../stores/tasks";
+import { canRead, matchesPaper, paperLabel, searchWords } from "../library";
+import Link from "../components/Link";
+import { readerHrefWithFrom, hrefOf, navigate } from "../router";
 import {
     cardId,
     dedup,
@@ -52,6 +55,8 @@ const [query, setQuery] = createSignal("");
 // hits=null=未发起/已清空；[]=搜过无匹配——两态驱动结果区显隐
 const [hits, setHits] = createSignal<DiscoverHit[] | null>(null);
 let lastFeedAt = 0;
+let scrollY = 0;
+const [searchError, setSearchError] = createSignal(false);
 /** feed 请求代次——每次 fetchPage 自增，落地时 seq 不一致即丢弃（切榜/翻页顶替） */
 let feedSeq = 0;
 
@@ -137,17 +142,44 @@ const SkelCards = (props: { n: number }) => (
     </For>
 );
 
-// ---- 300ms 防抖快搜（axsearch.ts 共享工厂——与 home/search.ts 的
-//      输入即搜同构）：onClear=清场、onResult=落地、onError=无结果态 ----
-
 export default function Discover() {
+    // 浏览器默认 lazy 在长列表上仍会一次请求数屏大图，只预取视口附近的卡片。
+    const thumbs =
+        typeof IntersectionObserver === "undefined"
+            ? null
+            : new IntersectionObserver(
+                  (entries, observer) => {
+                      for (const { target, isIntersecting } of entries) {
+                          if (
+                              !isIntersecting ||
+                              !(target instanceof HTMLImageElement)
+                          )
+                              continue;
+                          observer.unobserve(target);
+                          if (target.dataset.src)
+                              target.src = target.dataset.src;
+                      }
+                  },
+                  { rootMargin: "180px 0px" },
+              );
+    onCleanup(() => thumbs?.disconnect());
     const axSearch = createDebouncedAxSearch({
         onClear: () => setHits(null),
         onResult: setHits,
-        // 搜索失败当无结果——留空态文案，不炸页面
-        onError: () => setHits([]),
+        onError: () => {
+            setSearchError(true);
+            setHits([]);
+        },
     });
+    let scroller: HTMLElement | undefined;
     onCleanup(axSearch.cancel);
+    const localPapers = createMemo(() => {
+        const words = searchWords(query());
+        if (!words.length) return [];
+        return taskStore.state.tasks
+            .filter((row) => canRead(row) && matchesPaper(row, words))
+            .slice(0, 4);
+    });
 
     const fetchPage = async (p: number) => {
         // 翻页防并发重复提交；首屏 p === 1 走 feedSeq 代次顶替旧请求
@@ -200,6 +232,8 @@ export default function Discover() {
 
     /** 切榜/切窗口/失败重试同一出口：缓存命中即渲（后台纠偏），否则骨架 */
     const resetFeed = () => {
+        scrollY = 0;
+        if (scroller) scroller.scrollTop = 0;
         setPage(0);
         setEndFeed(false);
         setFailed(false);
@@ -220,6 +254,14 @@ export default function Discover() {
     };
 
     onMount(() => {
+        if (scroller) {
+            scroller.scrollTop = scrollY;
+            const remember = () => {
+                if (scroller) scrollY = scroller.scrollTop;
+            };
+            scroller.addEventListener("scroll", remember, { passive: true });
+            onCleanup(() => scroller?.removeEventListener("scroll", remember));
+        }
         // 若卸载前检索在途且尚无结果，返回时恢复搜索
         if (query().trim() && hits() === null) axSearch.feed(query());
         // 会话态残留：TTL 内原样呈现（含滚动深度）且不打断在途首屏请求；超时回第一页
@@ -233,14 +275,17 @@ export default function Discover() {
 
     /** 300ms 防抖快搜；清空查询即回榜单（seq 防慢响应盖新查询） */
     const onSearchInput = (v: string) => {
+        setSearchError(false);
+        setHits(null);
         setQuery(v);
+        if (scroller) scroller.scrollTop = 0;
         axSearch.feed(v);
     };
 
     const searching = () => query().trim().length > 0;
 
     return (
-        <main class="page discover">
+        <main class="page discover" ref={(el) => (scroller = el)}>
             <h1 class="page-title">
                 {t.discover.title}
                 <span class="ax-via">{t.discover.via}</span>
@@ -332,6 +377,29 @@ export default function Discover() {
                 when={!searching()}
                 fallback={
                     <div class="disc-hits">
+                        <Show when={localPapers().length}>
+                            <strong class="disc-local-label">
+                                {t.home.tasks}
+                            </strong>
+                            <For each={localPapers()}>
+                                {(row) => (
+                                    <Link
+                                        class="disc-hit disc-local"
+                                        to={readerHrefWithFrom(row.task_id)}
+                                    >
+                                        <span class="disc-hit-body">
+                                            {paperLabel(row)}
+                                        </span>
+                                        <span class="disc-local-read">
+                                            {row.last_read_at
+                                                ? t.home.resume
+                                                : t.home.readNow}
+                                        </span>
+                                    </Link>
+                                )}
+                            </For>
+                            <strong class="disc-local-label">alphaXiv</strong>
+                        </Show>
                         <Show when={hits() === null}>
                             <For each={[0, 1, 2]}>
                                 {() => <div class="disc-hit skel" />}
@@ -339,7 +407,9 @@ export default function Discover() {
                         </Show>
                         <Show when={hits() !== null && !hits()!.length}>
                             <p class="disc-empty muted">
-                                {t.discover.searchEmpty}
+                                {searchError()
+                                    ? t.discover.failed
+                                    : t.discover.searchEmpty}
                             </p>
                         </Show>
                         <For each={hits() ?? []}>
@@ -447,9 +517,26 @@ export default function Discover() {
                                         >
                                             <img
                                                 class="ax-thumb"
-                                                src={p.image_url}
+                                                data-src={p.image_url}
+                                                src={
+                                                    thumbs
+                                                        ? undefined
+                                                        : p.image_url
+                                                }
+                                                ref={(el) => {
+                                                    thumbs?.observe(el);
+                                                    onCleanup(() =>
+                                                        thumbs?.unobserve(el),
+                                                    );
+                                                }}
                                                 alt=""
                                                 loading="lazy"
+                                                decoding="async"
+                                                fetchpriority={
+                                                    i() < density()
+                                                        ? "high"
+                                                        : "low"
+                                                }
                                                 onLoad={(e) => {
                                                     e.currentTarget.style.opacity =
                                                         "1";

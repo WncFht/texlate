@@ -302,6 +302,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 setInfo(r);
                 setReaderGone(false);
                 if (!preserveReading) {
+                    if (r.documents.translated)
+                        taskStore.patch(id, {
+                            last_read_at: Date.now() / 1000,
+                        });
                     const rd = r.reading;
                     if (rd) {
                         if (rd.mode) setMode(rd.mode);

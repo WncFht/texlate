@@ -26,15 +26,3 @@
         flex: 1 1 100%;
     }
 }
-
-@media (max-width: 480px) {
-    /* 时间不丢——标题列让位，meta 行副本翻出 */
-    .task-time {
-        display: none;
-    }
-
-    .task-time-m {
-        display: inline;
-        flex: none;
-    }
-}

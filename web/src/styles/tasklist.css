@@ -34,9 +34,9 @@
     flex: 1;
     min-width: 0;
     display: grid;
-    grid-template-columns: 1fr auto auto;
-    grid-template-areas: "title status time" "meta meta meta" "bar bar bar";
-    gap: 4px 14px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "title time status" "meta meta status";
+    gap: 7px 16px;
     text-align: left;
     padding: 12px 10px 12px 14px;
     background: transparent;
@@ -109,6 +109,52 @@
     border-color: var(--ochre);
 }
 
+.library-search {
+    position: relative;
+    flex: 1 1 260px;
+}
+
+.library-search > svg {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--ink-3);
+}
+
+.task-read {
+    grid-area: status;
+    display: inline-flex;
+    align-items: center;
+    justify-content: end;
+    align-self: center;
+    gap: 3px;
+    color: var(--pine);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    min-width: 72px;
+}
+
+.task-row:hover .task-read {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.task-id {
+    font-variant-numeric: tabular-nums;
+}
+
+.task-partial {
+    color: var(--ochre-deep);
+    font-weight: 500;
+}
+
+.library-more {
+    display: block;
+    margin: 18px auto;
+}
+
 /* 列表工具行（U5）：搜索 + 筛选 chips + 「清理 ▾」维护菜单 */
 .task-tools {
     display: flex;
@@ -119,9 +165,9 @@
 }
 
 .task-search {
-    flex: 1;
-    min-width: 180px;
-    padding: 6px 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 12px 8px 34px;
     font-size: 13px;
     color: var(--ink);
     background: var(--panel);
@@ -314,6 +360,7 @@
 .task-meta {
     grid-area: meta;
     display: flex;
+    align-items: center;
     gap: 12px;
     font-size: 12px;
     color: var(--ink-2);
@@ -433,14 +480,16 @@
 
 .task-title {
     grid-area: title;
+    font-family: var(--font-serif);
+    font-size: 16px;
+    line-height: 1.4;
     font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 .task-status {
     grid-area: status;
+    align-self: center;
     font-size: 12px;
     padding: 1px 9px;
     border-radius: 999px;
@@ -477,14 +526,14 @@
     white-space: nowrap;
 }
 
-/* 窄屏换位副本（meta 行内）：宽屏藏，≤480px 由 responsive.css 翻出 */
+/* 窄屏下将时间移入元信息行。 */
 .task-time-m {
     display: none;
     font-variant-numeric: tabular-nums;
 }
 
 .task-bar {
-    grid-area: bar;
+    grid-column: 1 / -1;
     height: 3px;
     background: var(--paper-2);
     border-radius: 2px;
@@ -496,18 +545,6 @@
     height: 100%;
     background: var(--ochre);
     /* 无 width 过渡——SSE 高频进度帧下过渡每帧重启动画反而更顿 */
-}
-
-.task-bar i.done {
-    background: var(--pine);
-}
-
-.task-bar i.fail {
-    background: var(--cinnabar);
-}
-
-.task-bar i.dead {
-    background: var(--ink-3);
 }
 
 @media (max-width: 640px) {
@@ -534,5 +571,123 @@
     .task-chip,
     .task-dl {
         transition: none;
+    }
+}
+
+@media (max-width: 840px) {
+    .task-tools .library-search {
+        flex-basis: 100%;
+    }
+
+    .task-tools .task-chips {
+        flex-wrap: wrap;
+    }
+}
+
+@media (max-width: 640px) {
+    main.page:has(.task-list) {
+        position: relative;
+        padding: 22px 14px;
+    }
+
+    .task-tools .task-maint {
+        position: absolute;
+        top: 15px;
+        right: 14px;
+    }
+
+    .task-tools .task-chips {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 0;
+        justify-content: space-between;
+    }
+
+    .task-tools .task-chip {
+        padding: 6px 5px;
+        white-space: nowrap;
+    }
+
+    .task-tools .chip-n {
+        margin-left: 3px;
+    }
+
+    .task-wrap {
+        gap: 4px;
+        padding: 0 10px 8px;
+    }
+
+    .task-row {
+        flex-basis: 100%;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "title title" "meta status";
+        padding: 10px 2px 2px;
+        gap: 8px;
+    }
+
+    .task-time,
+    .task-engine {
+        display: none;
+    }
+
+    .task-time-m {
+        display: inline;
+    }
+
+    .task-meta {
+        flex-wrap: wrap;
+        gap: 3px 10px;
+    }
+
+    .task-model {
+        font-size: 12px;
+    }
+
+    .task-wrap:has(.task-read) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+        align-items: end;
+    }
+
+    .task-wrap:has(.task-read) .task-row {
+        grid-area: 1 / 1 / 2 / -1;
+        grid-template-columns: 1fr;
+        grid-template-areas: "title" "meta" "status";
+        padding-bottom: 0;
+    }
+
+    .task-wrap:has(.task-read) .task-read {
+        justify-self: start;
+        justify-content: start;
+        height: 30px;
+    }
+
+    .task-wrap:has(.task-read)
+        > :is(.task-del, .task-dlt, .task-act, .task-retry) {
+        grid-row: 1;
+        z-index: 1;
+    }
+    .task-wrap:has(.task-read) .task-del {
+        grid-column: 5;
+    }
+    .task-wrap:has(.task-read) .task-dlt {
+        grid-column: 4;
+    }
+    .task-wrap:has(.task-read) .task-act {
+        grid-column: 3;
+    }
+    .task-wrap:has(.task-read) .task-retry {
+        grid-column: 2;
+    }
+    .task-wrap:has(.task-read) .task-dls {
+        grid-column: 1 / -1;
+    }
+
+    .task-wrap .task-del,
+    .task-wrap .task-act,
+    .task-wrap .task-dlt {
+        width: 32px;
+        height: 30px;
     }
 }

@@ -32,7 +32,8 @@ export type StageUsage = S["StageUsage"];
 export type TaskUsage = S["TaskUsage"];
 export type TaskOptions = S["TaskOptions"];
 export type FrontMatterOptions = S["FrontMatterOptions"];
-export type TaskSnapshot = S["TaskSnapshot"];
+export type TaskSnapshot = S["TaskSnapshot"] &
+    Pick<TaskListItem, "readable" | "last_read_at">;
 export type TaskListItem = S["TaskListItem"];
 export type TaskListResponse = S["TaskListResponse"];
 export type TaskRow = TaskListItem | TaskSnapshot;

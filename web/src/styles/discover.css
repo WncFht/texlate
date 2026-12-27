@@ -377,3 +377,19 @@ a.disc-hit-title:hover {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+.disc-local-label {
+    font-size: 13px;
+    margin-top: 8px;
+    color: var(--ink-2);
+}
+.disc-local {
+    color: var(--ink);
+    text-decoration: none;
+    font-family: var(--font-serif);
+}
+.disc-local-read {
+    flex: none;
+    color: var(--pine);
+    font: 500 13px var(--font-ui);
+}

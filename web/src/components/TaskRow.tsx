@@ -10,7 +10,8 @@ import Link from "./Link";
 import { menuTriggerKey } from "./menuNav";
 import RetryMenu from "./RetryMenu";
 import TaskDownloads from "./TaskDownloads";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
+import { canRead, paperLabel } from "../library";
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
@@ -44,6 +45,7 @@ export const RETRYABLE = new Set([
 export default function TaskRow(props: {
     task: TaskSnapshot;
     now(): number;
+    byReading?: boolean;
     acting(): string | null;
     deleting(): string | null;
     cleaning(): boolean;
@@ -53,6 +55,13 @@ export default function TaskRow(props: {
     onRetry(task: TaskSnapshot, engine?: string | null): void;
     onDelete(task: TaskSnapshot): void;
 }) {
+    const readable = () => canRead(props.task);
+    const time = () =>
+        props.byReading && props.task.last_read_at
+            ? fmt(t.home.readAgo, {
+                  time: fmtRel(props.task.last_read_at, props.now()),
+              })
+            : fmtRel(props.task.created_at, props.now());
     // 终态 fault/partial 的 error 徽标内容
     const errOf = (x: TaskSnapshot): TaskError | null => {
         if (x.status !== "fault" && x.status !== "partial") return null;
@@ -69,26 +78,54 @@ export default function TaskRow(props: {
                 class="task-row"
                 to={{ page: "reader", taskId: props.task.task_id }}
             >
-                <span class="task-title">
-                    {props.task.title ||
-                        props.task.arxiv_id ||
-                        props.task.task_id}
+                <span class="task-title" title={paperLabel(props.task)}>
+                    {paperLabel(props.task)}
                 </span>
-                <span class={`task-status st-${props.task.status}`}>
-                    {t.status[props.task.status] ?? props.task.status}
-                </span>
-                <span class="task-time">
-                    {fmtRel(props.task.created_at, props.now())}
-                </span>
-                <span class="task-meta muted">
-                    <span
-                        class="task-kind"
-                        classList={{
-                            "k-doc": isDocKind(props.task.kind),
-                        }}
-                    >
-                        {t.kind[props.task.kind] ?? props.task.kind}
+                <Show
+                    when={readable()}
+                    fallback={
+                        <span class={`task-status st-${props.task.status}`}>
+                            {props.task.status === "partial"
+                                ? t.home.sourceOnly
+                                : (t.status[props.task.status] ??
+                                  props.task.status)}
+                        </span>
+                    }
+                >
+                    <span class="task-read">
+                        {props.task.last_read_at
+                            ? t.home.resume
+                            : t.home.readNow}
+                        <Icon name="chevronRight" size={14} />
                     </span>
+                </Show>
+                <span class="task-time">{time()}</span>
+                <span class="task-meta muted">
+                    <Show
+                        when={props.task.arxiv_id && props.task.title}
+                        fallback={
+                            <span
+                                class="task-kind"
+                                classList={{
+                                    "k-doc": isDocKind(props.task.kind),
+                                }}
+                            >
+                                {t.kind[props.task.kind] ?? props.task.kind}
+                            </span>
+                        }
+                    >
+                        <span class="task-id">{props.task.arxiv_id}</span>
+                    </Show>
+                    <Show when={readable() && props.task.status !== "done"}>
+                        <span
+                            class="task-partial"
+                            title={props.task.error?.message}
+                        >
+                            {props.task.status === "partial"
+                                ? t.home.partialRead
+                                : t.status[props.task.status]}
+                        </span>
+                    </Show>
                     <Show when={!isTerminal(props.task.status)}>
                         <span>
                             {t.status[props.task.stage ?? props.task.status] ??
@@ -103,42 +140,29 @@ export default function TaskRow(props: {
                     <Show when={props.task.published_engine}>
                         {(eng) => <span class="task-engine">{eng()}</span>}
                     </Show>
-                    <Show when={errOf(props.task)}>
+                    <Show when={!readable() && errOf(props.task)}>
                         {(e) => (
                             <span class="task-err" title={e().message}>
                                 [{e().code}]
                             </span>
                         )}
                     </Show>
-                    {/* 窄屏换位副本：≤480px 时 .task-time 隐藏、
+                    {/* 窄屏换位副本：≤640px 时 .task-time 隐藏、
                     时间落到 meta 行保住可见（responsive.css） */}
-                    <span class="task-time-m">
-                        {fmtRel(props.task.created_at, props.now())}
+                    <span class="task-time-m">{time()}</span>
+                </span>
+                <Show when={!isTerminal(props.task.status)}>
+                    <span
+                        class="task-bar"
+                        role="progressbar"
+                        aria-label={paperLabel(props.task)}
+                        aria-valuenow={props.task.progress}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                    >
+                        <i style={{ width: `${props.task.progress}%` }} />
                     </span>
-                </span>
-                <span
-                    class="task-bar"
-                    role="progressbar"
-                    aria-label={
-                        props.task.title ||
-                        props.task.arxiv_id ||
-                        props.task.task_id
-                    }
-                    aria-valuenow={props.task.progress}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                >
-                    <i
-                        style={{ width: `${props.task.progress}%` }}
-                        classList={{
-                            done: props.task.status === "done",
-                            fail: props.task.status === "fault",
-                            dead:
-                                props.task.status === "cancelled" ||
-                                props.task.status === "interrupted",
-                        }}
-                    />
-                </span>
+                </Show>
             </Link>
             {/* 行内快捷臂（U8）：统一收进卡片右缘，在途取消 / 可重试终态重试 /
             needs_auth 缺 key（远程服务模式直跳阅读器内联填 Key，本地跳设置） */}

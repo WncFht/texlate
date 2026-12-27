@@ -442,6 +442,7 @@ export const api = {
         pageSize?: number;
     }) {
         const q = new URLSearchParams();
+        q.set("compact", "true");
         if (opts?.sort) q.set("sort", opts.sort);
         if (opts?.interval) q.set("interval", opts.interval);
         if (opts?.page != null) q.set("page", String(opts.page));

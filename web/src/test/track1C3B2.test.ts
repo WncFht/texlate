@@ -203,6 +203,35 @@ describe("Discover 实时任务态与布局", () => {
     });
 });
 
+it("发现页优先呈现已有译文，外部搜索失败时仍能直接阅读", async () => {
+    mocks.tasks.mockResolvedValue([
+        snap("t_local", {
+            title: "Local result",
+            readable: true,
+            last_read_at: 123,
+        }),
+    ]);
+    await taskStore.refresh();
+    mocks.discoverSearch.mockRejectedValue(new Error("offline"));
+    dispose = render(() => Discover(), document.body);
+    const input = document.querySelector<HTMLInputElement>(".disc-search")!;
+    input.value = "local result";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(
+        document.querySelector(".disc-local")?.getAttribute("href"),
+    ).toContain("#/reader/t_local");
+    await vi.waitFor(() =>
+        expect(document.querySelector(".disc-empty")?.textContent).toBe(
+            t.discover.failed,
+        ),
+    );
+    expect(document.querySelector(".disc-local")?.textContent).toContain(
+        t.home.resume,
+    );
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
 describe("TaskProgress 细节与图例", () => {
     it("降级后显示快照计数，仍能从第 577 格定位最后的失败日志", () => {
         const chunkItems = Array.from({ length: 577 }, (_, seq) => ({

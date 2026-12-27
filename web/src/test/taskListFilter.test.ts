@@ -424,3 +424,73 @@ describe("U5：清理菜单 + 删除确认框", () => {
         ).toBe(true);
     });
 });
+
+describe("论文库交付与查找", () => {
+    const chip = (label: string) =>
+        [...root.querySelectorAll(".task-chip")].find((el) =>
+            el.textContent?.startsWith(label),
+        )!;
+    const search = (value: string) => {
+        const input = root.querySelector<HTMLInputElement>(".task-search")!;
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    it("按译文是否存在筛选，并按上次阅读时间排序", () => {
+        renderList([
+            snap("one", {
+                status: "partial",
+                title: "One",
+                readable: true,
+                last_read_at: 400,
+            }),
+            snap("two", { status: "partial", title: "Two", readable: false }),
+            snap("three", {
+                title: "Three",
+                readable: true,
+                last_read_at: 500,
+            }),
+        ]);
+        click(chip(t.home.fDone));
+        expect(titles()).toEqual(["One", "Three"]);
+        expect(root.querySelector(".task-partial")?.textContent).toBe(
+            t.home.partialRead,
+        );
+        expect(root.querySelector(".task-bar")).toBeNull();
+        click(chip(t.home.fRecent));
+        expect(titles()).toEqual(["Three", "One"]);
+        click(chip(t.home.fFailed));
+        expect(titles()).toEqual(["Two"]);
+    });
+    it("支持组合关键词、链接、版本号，限制每次增加的行数", () => {
+        renderList(
+            Array.from({ length: 120 }, (_, i) =>
+                snap("paper" + i, {
+                    model: "deepseek-v4.1-flash",
+                    title: "My test " + i,
+                    arxiv_id: "2607." + String(i).padStart(5, "0") + "v2",
+                }),
+            ),
+        );
+        expect(rows()).toHaveLength(100);
+        click(root.querySelector(".library-more")!);
+        expect(rows()).toHaveLength(120);
+        search("test 0");
+        expect(titles()).toEqual(["My test 0"]);
+        search("flash TEST 00112");
+        expect(titles()).toEqual(["My test 112"]);
+        search("https://arxiv.org/pdf/2607.00112v2.pdf");
+        expect(titles()).toEqual(["My test 112"]);
+        search("");
+        expect(rows()).toHaveLength(100);
+    });
+    it("批量操作只应用到已显示且已结束的行", async () => {
+        renderList();
+        search("epsilon");
+        click(root.querySelector(".task-clean")!);
+        click(root.querySelector(".maint-purge")!);
+        click(document.body.querySelector(".purge-confirm")!);
+        await flush();
+        expect(mocks.remove).toHaveBeenCalledTimes(1);
+        expect(mocks.remove).toHaveBeenCalledWith("a5");
+    });
+});

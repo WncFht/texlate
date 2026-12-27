@@ -9,9 +9,7 @@ import { toast } from "../stores/toastStore";
 import Link from "./Link";
 import { navigate, readerHrefWithFrom } from "../router";
 import { fmt, t } from "../i18n";
-
-/** 交付桶——partial 降级交付归 done 相（徽标区分 failed_chunks） */
-const DONE_OK: ReadonlySet<string> = new Set(["done", "partial"]);
+import { canRead } from "../library";
 
 type RefPhase = "idle" | "queued" | "running" | "done" | "failed" | "needsAuth";
 
@@ -39,7 +37,7 @@ const projectView = (
         0;
     const base = { taskId: row.task_id, failedChunks, stage };
     if (st === "queued") return { ...base, phase: "queued", pct: 0 };
-    if (DONE_OK.has(st)) return { ...base, phase: "done", pct: 100 };
+    if (canRead(row)) return { ...base, phase: "done", pct: 100 };
     if (st === "needs_auth") return { ...base, phase: "needsAuth", pct: 0 };
     if (isFailed(st))
         return { ...base, phase: "failed", pct: row.progress ?? 0 };
