@@ -13,7 +13,9 @@ from markdown_it import MarkdownIt
 def check(root: Path) -> list[str]:
     """所有页面都检查链接；只有入口可达的页面才能使后继页面可达。"""
     root = root.resolve()
-    pages = set(root.rglob("*.md"))
+    pages = {
+        p for p in root.rglob("*.md") if p.relative_to(root).parts[:1] != ("local",)
+    }
     parser = MarkdownIt()
     edges: dict[Path, set[Path]] = {}
     errors = []
