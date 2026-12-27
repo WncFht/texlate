@@ -15,8 +15,9 @@ import contextlib
 import logging
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 from texlate.latex.reconstruct.mark import SEQ_MARK_BASE, SEQ_MARK_TAG
 
@@ -164,9 +165,13 @@ def _stream_bytes_has_tlxc(obj: object) -> bool:
 def _pypdf_xobjs_have_tlxc(node: object, visited: set[ObjKey]) -> bool:
     """递归检查 ``/Resources/XObject`` 下所有 Form XObject 流（带环防护）。"""
     resolved = _deref(node)
-    resources = _deref(resolved.get("/Resources")) if hasattr(resolved, "get") else None
-    xobjs = _deref(resources.get("/XObject")) if hasattr(resources, "get") else None
-    if not hasattr(xobjs, "values"):
+    resources = (
+        _deref(resolved.get("/Resources")) if isinstance(resolved, Mapping) else None
+    )
+    xobjs = (
+        _deref(resources.get("/XObject")) if isinstance(resources, Mapping) else None
+    )
+    if not isinstance(xobjs, Mapping):
         return False
     for entry in xobjs.values():
         ref = getattr(entry, "indirect_reference", None)
@@ -175,7 +180,7 @@ def _pypdf_xobjs_have_tlxc(node: object, visited: set[ObjKey]) -> bool:
         if key in visited:
             continue
         visited.add(key)
-        if xobj is None or not hasattr(xobj, "get"):
+        if not isinstance(xobj, Mapping):
             return True
         if str(_deref(xobj.get("/Subtype"))) != "/Form":
             continue
@@ -267,7 +272,7 @@ def _bdc_seq(args: list[object], props_res: object = None) -> int:
     if tag_s != _SEQ_MARK_NAME:
         return -1
     prop = args[1]
-    if props_res is not None and hasattr(props_res, "get"):
+    if isinstance(props_res, Mapping):
         name = (
             prop.decode("latin1") if isinstance(prop, (bytes, bytearray)) else str(prop)
         )
@@ -420,14 +425,22 @@ def _operand_bytes(val: object) -> bytes | None:
     return None
 
 
+def _numeric_operand(value: object) -> int | float | str | bytes | bytearray:
+    """词法解析器保留数字原文，pypdf 返回 int 或 float 子类。其余对象按坏操作数降级。"""
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        return value
+    msg = "PDF operand is not numeric"
+    raise TypeError(msg)
+
+
 def _parse_type0_widths(desc_font: object) -> tuple[float, dict[int, float] | None]:
     """解析 CIDFont 的 ``/DW`` 与 ``/W`` 表（无 CMap，仅用于准确字宽推进）。"""
     d = _deref(desc_font)
-    if not hasattr(d, "get"):
+    if not isinstance(d, Mapping):
         return 1.0, None
     raw_dw = _deref(d.get("/DW"))
     try:
-        dw = float(raw_dw) / 1000.0 if raw_dw is not None else 1.0
+        dw = float(_numeric_operand(raw_dw)) / 1000.0 if raw_dw is not None else 1.0
     except (TypeError, ValueError):
         dw = 1.0
     raw_w = _deref(d.get("/W"))
@@ -437,15 +450,17 @@ def _parse_type0_widths(desc_font: object) -> tuple[float, dict[int, float] | No
     i = 0
     n = len(raw_w)
     while i + _MIN_FONT_W_GROUP <= n:
-        c_first = int(_deref(raw_w[i]))
+        c_first = int(_numeric_operand(_deref(raw_w[i])))
         second = _deref(raw_w[i + 1])
         if isinstance(second, list):
             for offset, w_item in enumerate(second):
-                widths[c_first + offset] = float(_deref(w_item)) / 1000.0
+                widths[c_first + offset] = (
+                    float(_numeric_operand(_deref(w_item))) / 1000.0
+                )
             i += _MIN_FONT_W_GROUP
         elif i + _MIN_FONT_W_RANGE <= n:
-            c_last = int(second)
-            w_val = float(_deref(raw_w[i + 2])) / 1000.0
+            c_last = int(_numeric_operand(second))
+            w_val = float(_numeric_operand(_deref(raw_w[i + 2]))) / 1000.0
             for cid in range(c_first, min(c_last, c_first + _MAX_W_RANGE_SPAN) + 1):
                 widths[cid] = w_val
             i += _MIN_FONT_W_RANGE
@@ -460,7 +475,7 @@ def _parse_font_metrics(
     """按字体字典提取并缓存轻量度量（零 CMap 解析、零 ``fontTools`` 依赖）。"""
     ref = getattr(font_obj, "indirect_reference", None)
     d = _deref(font_obj)
-    if d is None or not hasattr(d, "get"):
+    if not isinstance(d, Mapping):
         return _DEFAULT_FONT
     key: ObjKey = (ref.idnum, ref.generation) if ref is not None else id(d)
     cached = cache.get(key)
@@ -481,9 +496,10 @@ def _parse_font_metrics(
             raw_ws = _deref(d.get("/Widths"))
             widths_1b: dict[int, float] | None = None
             if first_char is not None and isinstance(raw_ws, list) and raw_ws:
-                fc = int(first_char)
+                fc = int(_numeric_operand(first_char))
                 widths_1b = {
-                    fc + idx: float(_deref(w)) / 1000.0 for idx, w in enumerate(raw_ws)
+                    fc + idx: float(_numeric_operand(_deref(w))) / 1000.0
+                    for idx, w in enumerate(raw_ws)
                 }
             fm = _FontMetrics(
                 two_byte=False, default_w=_DEFAULT_CHAR_EM, widths=widths_1b
@@ -712,7 +728,7 @@ class _WalkCtx:
         return occ
 
 
-def _is_tj_number(item: object) -> bool:
+def _is_tj_number(item: object) -> TypeGuard[int | float | bytes]:
     """判断 ``TJ`` 数组元素是否为 kerning 数值（兼容词法 token 与 ``pypdf`` 对象）。"""
     if isinstance(item, (int, float)):
         return True
@@ -734,7 +750,7 @@ def _measure_tj_array(
     for item in arr:
         if _is_tj_number(item):
             with contextlib.suppress(TypeError, ValueError):
-                kern_dx += -float(item) / 1000.0 * font_size * h_scale  # type: ignore[arg-type]
+                kern_dx += -float(item) / 1000.0 * font_size * h_scale
             continue
         raw = _operand_bytes(item)
         if raw is not None:
@@ -818,17 +834,13 @@ def _handle_do_op(  # noqa: PLR0913, PLR0917 -- 状态参数已收敛
     depth: int,
 ) -> None:
     """处理 ``Do`` 算子：含 ``/TLXC`` 的 Form 递归进入，其余按面积条件记录排除盒。"""
-    if not args or not hasattr(xobjs_res, "get"):
+    if not args or not isinstance(xobjs_res, Mapping):
         return
     nm_raw = args[0]
     nm = nm_raw.decode("latin1") if isinstance(nm_raw, bytes) else str(nm_raw)
     entry = xobjs_res.get(nm)
     xobj = _deref(entry)
-    if (
-        xobj is None
-        or not hasattr(xobj, "get")
-        or str(_deref(xobj.get("/Subtype"))) != "/Form"
-    ):
+    if not isinstance(xobj, Mapping) or str(_deref(xobj.get("/Subtype"))) != "/Form":
         return
     ref = getattr(entry, "indirect_reference", None)
     xkey: ObjKey = (ref.idnum, ref.generation) if ref is not None else id(xobj)
@@ -886,9 +898,9 @@ def _walk_stream(  # noqa: C901, PLR0912, PLR0915 -- 单遍 PDF 算子状态机�
 ) -> None:
     """递归遍历页面或含 ``/TLXC`` 的 Form XObject 内容流。"""
     res_d = _deref(resources)
-    fonts_res = _deref(res_d.get("/Font")) if hasattr(res_d, "get") else None
-    xobjs_res = _deref(res_d.get("/XObject")) if hasattr(res_d, "get") else None
-    props_res = _deref(res_d.get("/Properties")) if hasattr(res_d, "get") else None
+    fonts_res = _deref(res_d.get("/Font")) if isinstance(res_d, Mapping) else None
+    xobjs_res = _deref(res_d.get("/XObject")) if isinstance(res_d, Mapping) else None
+    props_res = _deref(res_d.get("/Properties")) if isinstance(res_d, Mapping) else None
     ops = _extract_stream_ops(content_obj, ctx.reader)
 
     st = _TextState(ctm=init_ctm)
@@ -914,7 +926,10 @@ def _walk_stream(  # noqa: C901, PLR0912, PLR0915 -- 单遍 PDF 算子状态机�
             st.tlm = st.tm
         elif op in (b"Td", b"TD") and len(args) >= _TD_ARGC:
             with contextlib.suppress(TypeError, ValueError):
-                tx, ty = float(args[0]), float(args[1])  # type: ignore[arg-type]
+                tx, ty = (
+                    float(_numeric_operand(args[0])),
+                    float(_numeric_operand(args[1])),
+                )
                 if op == b"TD":
                     st.leading = -ty
                 st.tlm = _mul_mat((1.0, 0.0, 0.0, 1.0, tx, ty), st.tlm)
@@ -924,10 +939,10 @@ def _walk_stream(  # noqa: C901, PLR0912, PLR0915 -- 单遍 PDF 算子状态机�
             st.tm = st.tlm
         elif op == b"TL" and args:
             with contextlib.suppress(TypeError, ValueError):
-                st.leading = float(args[0])  # type: ignore[arg-type]
+                st.leading = float(_numeric_operand(args[0]))
         elif op == b"Tz" and args:
             with contextlib.suppress(TypeError, ValueError):
-                st.h_scale = float(args[0]) / 100.0  # type: ignore[arg-type]
+                st.h_scale = float(_numeric_operand(args[0])) / 100.0
         elif op == b"Tf" and len(args) >= _TF_ARGC:
             fname_raw = args[0]
             fname = (
@@ -936,10 +951,10 @@ def _walk_stream(  # noqa: C901, PLR0912, PLR0915 -- 单遍 PDF 算子状态机�
                 else str(fname_raw)
             )
             with contextlib.suppress(TypeError, ValueError):
-                st.font_size = float(args[1])  # type: ignore[arg-type]
+                st.font_size = float(_numeric_operand(args[1]))
             cached_fm = local_font_cache.get(fname)
             if cached_fm is None:
-                fobj = fonts_res.get(fname) if hasattr(fonts_res, "get") else None
+                fobj = fonts_res.get(fname) if isinstance(fonts_res, Mapping) else None
                 cached_fm = (
                     _parse_font_metrics(fobj, ctx.font_cache)
                     if fobj is not None

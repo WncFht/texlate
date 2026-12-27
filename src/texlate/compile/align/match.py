@@ -578,6 +578,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
             if fcands and (
                 ln >= _FLOAT_UNAMBIG_LEN or len(fcands) <= _FLOAT_SHORT_MAX_CANDS
             ):
+                caption_prior = est_prior
                 fcands.sort(
                     key=lambda cpe: (
                         1
@@ -587,7 +588,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
                         )
                         else 0,
                         -round(cpe[1], 3),
-                        abs(cpe[0] - est_prior),
+                        abs(cpe[0] - caption_prior),
                     )
                 )
                 p, cov, e = fcands[0]

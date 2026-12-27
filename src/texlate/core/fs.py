@@ -173,10 +173,10 @@ def copytree_asset_links(
             try:
                 os.link(src_p, dst_p)
             except OSError:
-                return shutil.copy2(src_p, dst_p)
+                return os.fspath(shutil.copy2(src_p, dst_p))
             else:
                 return dst_item
-        return shutil.copy2(src_p, dst_p)
+        return os.fspath(shutil.copy2(src_p, dst_p))
 
     return Path(
         shutil.copytree(
