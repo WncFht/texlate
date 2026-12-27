@@ -3,7 +3,14 @@
 // 「运行细节」折叠组（阶段时间线/fixloop/logfix/警告/日志抽屉）+ 错误 + 取消。
 // 纯展示件：数据全走 props，秒表（elapsed 走时源）为组件私态。
 
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    For,
+    onCleanup,
+    Show,
+} from "solid-js";
 import type { TaskSnapshot, TaskStage } from "../../api/client";
 import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
@@ -13,6 +20,17 @@ import { fmtInt, parseWarningTag } from "../../taskStats";
 import { t } from "../../i18n";
 
 const STAGES: TaskStage[] = ["fetching", "parsing", "translating", "compiling"];
+
+const QUIET_SECONDS = 30;
+
+interface TranslationSample {
+    id: string;
+    total: number;
+    count: number;
+    at: number;
+    startCount: number;
+    startAt: number;
+}
 
 interface Props {
     /** 任务快照（store 补丁/SSE 帧实时刷新） */
@@ -50,17 +68,43 @@ export default function TaskProgress(props: Props) {
         return ca ? Math.max(0, now() / 1000 - ca) : 0;
     };
 
-    /** 翻译段 ETA：done≥2 起步；基准用 translating 段首入点，缺则总 elapsed */
+    const stageStart = () => {
+        const mark = props.live?.stages.at(-1);
+        return mark?.stage === props.task?.status ? mark?.at : undefined;
+    };
+    // 首批结果只建立基线，排除抽词、缓存和恢复任务的存量。
+    // 只在计数变化时采样，避免把等待时间外推到所有剩余块。
+    const sample = createMemo<TranslationSample | null>((prev) => {
+        const task = props.task;
+        const { done, total, cached } = progStats();
+        if (task?.status !== "translating" || (total > 0 && done >= total))
+            return null;
+        const id = task.task_id;
+        const count = Math.max(0, done - cached);
+        const at = Date.now() / 1000;
+        if (prev?.id === id && total === prev.total) {
+            if (count === prev.count) return prev;
+            if (
+                prev.count > 0 &&
+                count > prev.count &&
+                at - prev.at < QUIET_SECONDS
+            )
+                return { ...prev, count, at };
+        }
+        return { id, total, count, at, startCount: count, startAt: at };
+    }, null);
+    const quietSeconds = () => {
+        const last = sample();
+        if (!last) return 0;
+        return now() / 1000 - Math.max(last.at, stageStart() ?? 0);
+    };
     const etaSec = () => {
-        if (props.task?.status !== "translating") return null;
-        const { done, total } = progStats();
-        if (done < 2 || done >= total) return null;
-        const marks = props.live?.stages ?? [];
-        const t0 = [...marks]
-            .reverse()
-            .find((s) => s.stage === "translating")?.at;
-        const base = t0 != null ? Math.max(1, now() / 1000 - t0) : elapsed();
-        return (base * (total - done)) / done;
+        const last = sample();
+        if (!last || quietSeconds() >= QUIET_SECONDS) return null;
+        const delta = last.count - last.startCount;
+        const seconds = last.at - last.startAt;
+        if (last.total <= 0 || delta < 2 || seconds < 5) return null;
+        return (seconds * (last.total - progStats().done)) / delta;
     };
     const etaText = () => {
         const s = etaSec();
@@ -212,7 +256,19 @@ export default function TaskProgress(props: Props) {
                 <i style={{ width: `${props.task?.progress ?? 0}%` }} />
             </div>
             <Show when={props.task?.message}>
-                <p class="muted">{props.task!.message}</p>
+                <p class="muted">
+                    {props.task!.message}
+                    {stageStart() != null &&
+                        ` · ${fmtElapsed(now() / 1000 - stageStart()!)}`}
+                </p>
+            </Show>
+            <Show when={quietSeconds() >= QUIET_SECONDS}>
+                <p class="muted">
+                    {t.progress.waiting.replace(
+                        "{time}",
+                        fmtElapsed(quietSeconds()),
+                    )}
+                </p>
             </Show>
             <Show when={etaSec() != null}>
                 <p class="tp-eta muted">{etaText()}</p>

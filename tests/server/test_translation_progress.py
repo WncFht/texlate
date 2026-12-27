@@ -1,0 +1,94 @@
+"""翻译阶段事件只报告发生的工作，修复请求沿用最新进度。"""
+
+from __future__ import annotations
+
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+from conftest import mk_chunk_row, mk_store
+
+from texlate.pipeline.config import new_usage_meter
+from texlate.server.events import EventBus
+from texlate.server.runner import Secrets, TaskRunner
+from texlate.server.runner.translate import run_translate_stage
+from texlate.server.store import new_task_id
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("clean_env")
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (TimeoutError(), "术语提取超时"),
+        (ValueError(), "术语提取失败"),
+        ({}, "未提取到术语"),
+        ({"reward": "奖励"}, "已提取 1 个术语"),
+    ],
+)
+async def test_translation_progress(
+    tmp_path: Path, result: Exception | dict[str, str], expected: str
+) -> None:
+    store = mk_store(tmp_path)
+    runner = TaskRunner(store, EventBus(store), tmp_path)
+    meter = new_usage_meter()
+
+    class Translator:
+        model = "deepseek-v4.1-flash"
+
+        async def auto_glossary_fn(self, _texts: list[str]) -> dict[str, str]:
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        async def translate(self, **_kwargs: object) -> str:
+            meter[0]["by_stage"]["retry"] = {"calls": 2}
+            return "这是符合条件的完整译文。"
+
+    async def run() -> list[str]:
+        tid = new_task_id()
+        row = store.create_task(
+            task_id=tid,
+            kind="upload_tex",
+            target_lang="zh-CN",
+            model=Translator.model,
+            options={"auto_glossary": True},
+        )
+        root = tmp_path / "tasks" / tid
+        (root / "base").mkdir(parents=True)
+        store.chunks.insert_chunks(
+            tid, [mk_chunk_row(0, src_text="The reward is optimal for this policy.")]
+        )
+        await run_translate_stage(
+            runner,
+            tid,
+            row,
+            Secrets(model=Translator.model),
+            root,
+            {},
+            None,
+            threading.Event(),
+            translator=Translator(),
+            usage_meter=meter,
+        )
+        stages = [
+            e["data"] for e in store.events.events_since(tid, 0) if e["type"] == "stage"
+        ]
+        assert all(s["stage"] == "translating" for s in stages)
+        progress = [s["progress"] for s in stages]
+        assert progress == sorted(progress)
+        return [s["message"] for s in stages]
+
+    try:
+        messages = await run()
+        assert "正在提取全文术语" in messages
+        assert expected in messages[2]
+        assert "翻译正文" in messages[2]
+        assert "累计 2 次修复请求" in messages[-1]
+        if isinstance(result, dict) and result:
+            assert not any("提取" in msg for msg in await run())
+    finally:
+        store.close()

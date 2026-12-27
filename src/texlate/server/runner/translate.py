@@ -59,6 +59,7 @@ if TYPE_CHECKING:
 
 _FLUSH_N: Final = 8
 _FLUSH_MS: Final = 0.5
+_RETRY_REPORT_SECONDS: Final = 15
 
 
 async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持久化
@@ -140,7 +141,12 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             task_id, "translating", "无可译块", PROGRESS["translating"][1]
         )
         return None, NullSegmentCache()
-    runner.emit_stage(task_id, "translating", "翻译中", PROGRESS["translating"][0])
+    progress = PROGRESS["translating"][0]
+
+    def report(message: str) -> None:
+        runner.emit_stage(task_id, "translating", message, progress)
+
+    report("准备翻译，检查文档和缓存")
     opts = row_json(row, "options_json")
     cfg_json = row_json(row, "config_json")
     served_by: dict[str, int] = {}
@@ -249,10 +255,33 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         auto_glossary_fn=getattr(translator, "auto_glossary_fn", None),
     )
     prefix = None
-    if isinstance(seg_cache, SegmentCache) and not is_hymt(
-        getattr(translator, "model", "") or ""
-    ):
+    hymt = is_hymt(getattr(translator, "model", "") or "")
+    if isinstance(seg_cache, SegmentCache) and not hymt:
         prefix = seg_cache.bind_document(inputs, config, glossary)
+    # bind_document 可能已包好词表缓存写入；只在流水线实际抽词时计时。
+    extract = config.auto_glossary_fn
+    if extract is not None and prefix is None and not hymt:
+
+        async def extract_with_progress(texts: list[str]) -> dict[str, str]:
+            report("正在提取全文术语")
+            try:
+                terms = await extract(texts)
+            except TimeoutError:
+                report("术语提取超时，继续翻译正文")
+                raise
+            except Exception:
+                report("术语提取失败，继续翻译正文")
+                raise
+            report(
+                f"已提取 {len(terms)} 个术语，正在翻译正文"
+                if terms
+                else "未提取到术语，继续翻译正文"
+            )
+            return terms
+
+        config.auto_glossary_fn = extract_with_progress
+    elif inputs:
+        report("正在翻译正文")
     pipe = XlatPipeline(
         translator,
         config=config,
@@ -265,7 +294,11 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     )
     seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
 
+    reported_retries = 0
+    next_report = 0.0
+
     def _flush_now() -> None:
+        nonlocal progress, reported_retries, next_report
         live_real = int(usage.get("prompt_tokens", 0) or 0) + int(
             usage.get("completion_tokens", 0) or 0
         )
@@ -279,6 +312,13 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         counts = flush_chunk_updates(
             runner.store, task_id, state, seg_cache, status_map, live_tokens
         )
+        if counts is not None:
+            progress = counts["progress"]
+        calls = usage.get("by_stage", {}).get("retry", {}).get("calls", 0)
+        if calls > reported_retries and time.monotonic() >= next_report:
+            reported_retries = calls
+            next_report = time.monotonic() + _RETRY_REPORT_SECONDS
+            report(f"正在翻译正文，累计 {calls} 次修复请求")
         if working is not None:
             sse_items.clear()
             if counts is not None:
@@ -348,7 +388,9 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         if own_translator:
             await aclose_translator(translator)
 
-    runner.emit_stage(task_id, "translating", "翻译完成", PROGRESS["translating"][1])
+    retries = snap["by_stage"].get("retry", {}).get("calls", 0)
+    progress = PROGRESS["translating"][1]
+    report(f"翻译完成，累计 {retries} 次修复请求" if retries else "翻译完成")
     failed = sum(v in FAILED_DB for v in status_map.values())
     if failed:
         runner.emit_warning(
