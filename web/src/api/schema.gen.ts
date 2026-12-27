@@ -592,6 +592,7 @@ export interface components {
     TaskOptions: {
       alternating?: boolean;
       auto_glossary?: boolean;
+      channel_id?: string;
       concurrency?: number;
       context_guidance?: boolean;
       custom_system_prompt?: string;

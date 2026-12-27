@@ -24,7 +24,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.channels.routing import RoutedChannel
+    from texlate.channels.store import ChannelStore
 
+from texlate.channels.routing import select_exact_route
 from texlate.channels.validate import (
     validate_base_url,
     validate_dialect,
@@ -36,6 +38,7 @@ from texlate.core.config import (
     ENV_MODEL,
     env_raw,
 )
+from texlate.server.settings import server_mode
 from texlate.xlat.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
@@ -186,6 +189,7 @@ class AuthContext:
     source: str = "none"
     tenant: str = "local"
     channel_id: str = ""
+    pinned: RoutedChannel | None = field(default=None, repr=False)
     settings: dict[str, Any] = field(default_factory=dict)
 
 
@@ -308,6 +312,7 @@ def routed_auth(
     settings: dict[str, Any] | None = None,
     mode: str = "local",
     salt: str = "",
+    pinned: bool = False,
 ) -> AuthContext:
     """将渠道路由结果转换为 ``AuthContext``（``TEXLATE_DIALECT`` 优先于渠道 protocol）。"""
     ch = routed.channel
@@ -326,5 +331,35 @@ def routed_auth(
         source=source,
         tenant=tenant_for(key, mode=mode, salt=salt),
         channel_id=ch.id,
+        pinned=routed if pinned else None,
         settings=settings or {},
     )
+
+
+def pinned_auth(
+    channels: ChannelStore,
+    channel_id: object,
+    model: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    settings: dict[str, Any] | None = None,
+) -> AuthContext:
+    """建任务及恢复时绑定同一渠道与线上模型，禁止凭据或端点覆盖。"""
+    if (
+        server_mode() != "local"
+        or (headers and any(spec.header in headers for spec in BYOK_FIELDS))
+        or env_base_url()
+        or env_model()
+        or env_dialect()
+    ):
+        msg = "仅本地模式可指定渠道，且不能同时使用 BYOK 或环境变量覆盖端点、模型或协议"
+        raise ValueError(msg)
+    route = (
+        select_exact_route(channels.load().channels, channel_id, model)
+        if isinstance(channel_id, str)
+        else None
+    )
+    if route is None:
+        msg = "请选择已启用的渠道和该渠道的线上模型"
+        raise ValueError(msg)
+    return routed_auth(route, settings=settings, pinned=True)

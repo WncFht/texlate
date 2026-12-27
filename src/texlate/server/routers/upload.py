@@ -64,7 +64,7 @@ def _upload_fields(
     """表单字段 → ``(model, target_lang, options)``；非法 → ``_ApiError``。"""
     options = _form_options(form)
     model, target_lang = deps.resolve_model_lang(
-        request, _form_text(form, "model"), _form_text(form, "target_lang")
+        request, _form_text(form, "model"), _form_text(form, "target_lang"), options
     )
     if _form_text(form, "main"):
         options["main"] = _form_text(form, "main")

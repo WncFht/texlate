@@ -20,6 +20,7 @@ from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.unpack import UnpackError
 from texlate.channels import ChannelStore
 from texlate.compile.engine import InjectRejectError
+from texlate.core.config import translator_mode
 from texlate.export.common import ExportError
 from texlate.pipeline.config import (
     BuildArtifacts,
@@ -31,7 +32,13 @@ from texlate.pipeline.config import (
 )
 from texlate.pipeline.share import cache_key_for
 from texlate.server._common import published_input_root
-from texlate.server.auth import env_base_url, env_model, resolve_auth, routed_auth
+from texlate.server.auth import (
+    env_base_url,
+    env_model,
+    pinned_auth,
+    resolve_auth,
+    routed_auth,
+)
 from texlate.server.logredact import scrub
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
 from texlate.server.runner.state import (
@@ -155,8 +162,53 @@ class TaskRunner:
 
     def _replay_queued(self) -> None:
         rows = self.store.tasks.queued_rows()
-        if not rows:
-            return
+        for row in rows:
+            self.enqueue(str(row["id"]))
+        if rows:
+            log.info("replayed %d queued task(s) after restart", len(rows))
+
+    def pinned_secrets(
+        self, row: Mapping[str, Any], *, headers: Mapping[str, str] | None = None
+    ) -> Secrets | None:
+        """按建任务时的受信配置重新取原渠道凭据，未指定渠道的任务沿用默认路径。"""
+        cfg = row_json(row, "config_json")
+        if "channel_id" not in cfg:
+            return None
+        auth = pinned_auth(
+            self.channels_store,
+            cfg["channel_id"],
+            str(row["model"]),
+            headers=headers,
+        )
+        if auth.base_url != cfg.get("base_url") or auth.dialect != cfg.get("dialect"):
+            msg = "任务渠道的端点或协议已变化，请恢复原配置或新建任务"
+            raise ValueError(msg)
+        if (
+            not auth.api_key
+            and not self.has_translator_factory
+            and translator_mode() != "mock"
+        ):
+            msg = "请在设置中配置原渠道的 API Key"
+            raise AuthError(msg)
+        # 使用任务创建时的推理强度，保证执行与缓存寻址一致。
+        if auth.pinned is not None:
+            auth.pinned.entry.reasoning_effort = str(
+                row_json(row, "options_json").get("reasoning_effort") or ""
+            )
+        return Secrets.from_auth(auth, model=auth.model)
+
+    def _execution_secrets(
+        self, row: Mapping[str, Any], queued: Secrets | None
+    ) -> Secrets:
+        # 排队期间渠道可能已停用或换址。包括 PDF 在内的所有入口均在执行前复核。
+        try:
+            pinned = self.pinned_secrets(row)
+        except ValueError as exc:
+            raise AuthError(str(exc)) from exc
+        if pinned is not None:
+            return pinned
+        if queued is not None:
+            return queued
         auth = resolve_auth(
             self.settings_store.load(),
             key_env_lookup=self.channels_store.key_env_for,
@@ -165,9 +217,7 @@ class TaskRunner:
             routed = self.channels_store.resolve_route()
             if routed is not None:
                 auth = routed_auth(routed, settings=auth.settings, mode=server_mode())
-        for r in rows:
-            self.enqueue(str(r["id"]), Secrets.from_auth(auth, model=str(r["model"])))
-        log.info("replayed %d queued task(s) after restart", len(rows))
+        return Secrets.from_auth(auth, model=str(row["model"]))
 
     async def stop(self) -> None:
         """停止调度与心跳协程，并向正在运行的任务发出取消信号。"""
@@ -616,7 +666,7 @@ class TaskRunner:
                 if row is None or row["status"] != "queued":
                     self.secrets.pop(task_id, None)
                     continue
-                sec = self.secrets.get(task_id) or Secrets(model=str(row["model"]))
+                sec = self.secrets.get(task_id)
                 self.store.tasks.claim(task_id, self.worker_id)
                 cancel_flag = threading.Event()
                 task = asyncio.create_task(
@@ -677,7 +727,13 @@ class TaskRunner:
             or self.store.chunks.chunk_id_at(job.task_id, job.seq) != job.chunk_id
         ):
             return
-        sec = job.secrets or Secrets(model=str(row["model"]))
+        try:
+            sec = self._execution_secrets(
+                row, job.secrets or Secrets(model=str(row["model"]))
+            )
+        except AuthError as exc:
+            self.emit_log(job.task_id, str(exc), "", force=True)
+            return
         cancel_flag = threading.Event()
         task = asyncio.create_task(
             self._execute_retranslate(job.task_id, row, job.seq, sec, cancel_flag),
@@ -727,7 +783,7 @@ class TaskRunner:
         self,
         task_id: str,
         row: dict[str, Any],
-        secrets: Secrets,
+        queued: Secrets | None,
         cancel_flag: threading.Event,
     ) -> None:
         self._loop = asyncio.get_running_loop()
@@ -743,7 +799,9 @@ class TaskRunner:
                     progress=None,
                 )
             return
+        secrets = queued or Secrets(model=str(row["model"]))
         try:
+            secrets = self._execution_secrets(row, queued)
             if kind == "upload_pdf":
                 await run_pdf_task(self, task_id, row, secrets, cancel_flag)
             elif kind in ("docx", "epub"):

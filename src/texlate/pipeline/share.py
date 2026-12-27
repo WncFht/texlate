@@ -219,6 +219,10 @@ def cache_key_for(  # noqa: PLR0913
     # 显式任务参数（含空前言集合）隔离旧键，防止历史非默认产物命中默认请求。
     if options is not None or front_matter is not None or glossary_hash:
         output = _artifact_options(options or {}, config or {})
+        if options and options.get("channel_id"):
+            output["channel_id"] = options["channel_id"]
+            output["base_url"] = (config or {}).get("base_url")
+            output["dialect"] = (config or {}).get("dialect")
         output["glossary_hash"] = glossary_hash
         material += "|output:" + json.dumps(
             output, sort_keys=True, separators=(",", ":")

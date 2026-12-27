@@ -189,6 +189,8 @@ def channel_of(
     channels_store: ChannelStore | None = None,
 ) -> tuple[ChannelRecord | None, ModelEntry | None]:
     """从 v2 ``channels.json`` 解析 ``(ChannelRecord, ModelEntry)``。"""
+    if secrets.pinned is not None:
+        return secrets.pinned.channel, secrets.pinned.entry
     cstore = channels_store or ChannelStore(data_dir)
     if not cstore.path.is_file():
         return None, None
@@ -350,7 +352,11 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
     model = secrets.model or DEFAULT_MODEL
     # 这两种翻译协议固定模型，传输层仍可在原端点退避重试。
     leaf = model.rsplit("/", 1)[-1].lower()
-    if is_hymt(model) or leaf in {"deepseek-v4.1-flash", "deepseek-v4-flash"}:
+    if (
+        secrets.pinned is not None
+        or is_hymt(model)
+        or leaf in {"deepseek-v4.1-flash", "deepseek-v4-flash"}
+    ):
         retry = False
     retry_model = ""
     if retry:

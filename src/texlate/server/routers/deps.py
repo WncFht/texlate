@@ -23,14 +23,16 @@ from texlate.server.auth import (
     AuthContext,
     env_base_url,
     env_model,
+    pinned_auth,
     resolve_auth,
     routed_auth,
 )
-from texlate.server.http import _api_error
+from texlate.server.http import _api_error, _options_json_checked
 from texlate.server.runner import Secrets, artifact_urls
 from texlate.server.schemas.common import TARGET_LANGS
 from texlate.server.settings import server_mode
 from texlate.server.store import new_task_id, valid_task_id
+from texlate.xlat.client import AuthError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -117,8 +119,15 @@ class AppDeps:
 
     def secrets_for(self, request: Request, row: dict[str, Any]) -> Secrets:
         """重决议凭证 → 内存 ``Secrets``（retry/enqueue 用）。"""
-        auth = self.auth(request)
-        return Secrets.from_auth(auth, model=str(row["model"]))
+        try:
+            pinned = self.runner.pinned_secrets(row, headers=request.headers)
+        except ValueError as e:
+            raise _api_error(400, str(e), "invalid_request") from e
+        except AuthError as e:
+            raise _api_error(401, str(e), "auth_required") from e
+        if pinned is not None:
+            return pinned
+        return Secrets.from_auth(self.auth(request), model=str(row["model"]))
 
     def reasoning_effort_for(self, request: Request, model: str) -> str:
         """渠道 + 模型名 → Responses reasoning effort；无渠道/条目 → 空串。"""
@@ -127,7 +136,7 @@ class AppDeps:
         return self.runner.reasoning_effort_for(secrets)
 
     def resolve_model_lang(
-        self, request: Request, model_raw: str, lang_raw: str
+        self, request: Request, model_raw: str, lang_raw: str, options: dict[str, Any]
     ) -> tuple[str, str]:
         """``model``/``target_lang`` 入参决议 + 校验 → ``(model, target_lang)``。
 
@@ -136,8 +145,19 @@ class AppDeps:
         违例 → ``_ApiError(400, invalid_request)``。tasks/upload 两域
         共用此解析与校验逻辑。
         """
-        auth = self.auth(request)
         try:
+            if "channel_id" in options:
+                auth = pinned_auth(
+                    self.channels_store,
+                    options["channel_id"],
+                    model_raw,
+                    headers=request.headers,
+                    settings=self.settings_store.load(),
+                )
+                # 缓存键、配额与入队必须共用该请求的凭据快照。
+                request.state.auth_ctx = auth
+            else:
+                auth = self.auth(request)
             model = validate_model(model_raw or auth.model)
         except ValueError as e:
             raise _api_error(400, str(e), "invalid_request") from e
@@ -303,6 +323,10 @@ class AppDeps:
                 options.get("concurrency") or auth.settings.get("concurrency") or 3
             ),
         }
+        if auth.pinned is not None:
+            config.update(channel_id=auth.channel_id, dialect=auth.dialect)
+            options["reasoning_effort"] = auth.pinned.entry.reasoning_effort
+            _options_json_checked(options)
         kw: dict[str, Any] = {
             "task_id": tid,
             "kind": kind,

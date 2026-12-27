@@ -150,6 +150,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 parts = mf.key_parts
                 base, ver_s, model, lang, ver = _share_parts_checked(parts)
                 options = _form_options(form)
+                options.pop("channel_id", None)  # 共享包使用清单元数据，不指定本地渠道
                 # 审计载荷强制覆盖——调用方 options 不得伪造 share 来源字段；
                 # 注入后再次校验序列化大小上限。
                 options["share"] = {

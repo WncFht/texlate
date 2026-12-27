@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from texlate.channels.routing import RoutedChannel
     from texlate.core.models import ChunkIn
     from texlate.server.auth import AuthContext
     from texlate.server.store import Store
@@ -161,6 +162,7 @@ class Secrets:
     dialect: str = "auto"
     source: str = "none"
     channel_id: str = ""
+    pinned: RoutedChannel | None = field(default=None, repr=False)
 
     @classmethod
     def from_auth(cls, auth: AuthContext, *, model: str = "") -> Secrets:
@@ -172,6 +174,7 @@ class Secrets:
             dialect=auth.dialect,
             source=auth.source,
             channel_id=auth.channel_id,
+            pinned=auth.pinned,
         )
 
 

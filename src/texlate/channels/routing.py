@@ -158,6 +158,18 @@ def _routed_bundle(ch: ChannelRecord, entry: ModelEntry) -> RoutedChannel:
     )
 
 
+def select_exact_route(
+    channels: Sequence[ChannelRecord], channel_id: str, model: str
+) -> RoutedChannel | None:
+    """显式任务只接受指定渠道的启用线上模型，不按别名、优先级或冷却状态切换。"""
+    for ch in channels:
+        if ch.enabled and ch.id == channel_id and ch.id != "auto":
+            for entry in ch.models:
+                if entry.enabled and wire_model(entry) == model:
+                    return _routed_bundle(ch, entry)
+    return None
+
+
 def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三级清晰平铺
     channels: Sequence[ChannelRecord],
     route: RouteConfig,

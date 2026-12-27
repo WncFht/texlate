@@ -93,6 +93,7 @@ class TaskOptions(BaseModel):
     front_matter: FrontMatterOptions | None = omit_none()
     main: str | None = omit_none()
     glossary: str | None = omit_none()
+    channel_id: str | None = omit_none()
     retry_model: str | None = omit_none()
     fixloop: bool | None = omit_none()
     logfix: bool | None = omit_none()

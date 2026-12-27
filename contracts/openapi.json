@@ -3044,6 +3044,10 @@
             "title": "Auto Glossary",
             "type": "boolean"
           },
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
           "concurrency": {
             "title": "Concurrency",
             "type": "integer"

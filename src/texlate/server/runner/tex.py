@@ -451,6 +451,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         not published
         and not is_share_import
         and row["kind"] == "arxiv"
+        and secrets.pinned is None  # 公开共享包不带渠道，无法证明来自指定渠道
         and str(opts.get("prefer") or "reuse") != "fresh"
     ):
         share_sourced = await asyncio.to_thread(

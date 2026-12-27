@@ -26,6 +26,7 @@ from texlate.server._common import confine_task_path, slim_terminal_tasks
 from texlate.server.events import sse_frame
 from texlate.server.http import (
     _accepted,
+    _api_error,
     _clean_task_options,
     _json_error,
     _options_json_checked,
@@ -135,6 +136,8 @@ def _merge_retry_options(
     """合并 retry 增量选项并校验序列化上限，返回 ``(options_json, main_req)``。"""
     opts.pop("rebuild_only", None)
     body_opts = payload.options.model_dump(exclude_unset=True)
+    if "channel_id" in body_opts:
+        raise _api_error(400, "变更渠道请新建任务", "invalid_request")
     if body_opts:
         # 合并路径不注入默认值，保留存量任务原有 source 等选项
         opts.update(_clean_task_options(body_opts, inject_defaults=False))
@@ -191,6 +194,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             request,
             payload.model or "",
             payload.target_lang or "",
+            options,
         )
         prefer = str(options.get("prefer") or "reuse")
         if prefer not in ("reuse", "fresh"):
@@ -202,17 +206,22 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             # options_json 是任务实际运行参数的持久化面——share cache_key
             # 重算与 retry 同源，不靠当前渠道表回放历史产物。
             options["reasoning_effort"] = effort
+        auth = deps.auth(request)
         cache_key = cache_key_for(
             arxiv_id=base,
             version=ver,
             model=model,
             target_lang=target_lang,
-            api_key=deps.auth(request).api_key,
+            api_key=auth.api_key,
             source=source,
             front_matter=front_matter_of(options),
             reasoning_effort=effort,
             options=options,
-            config=deps.auth(request).settings,
+            config={
+                **auth.settings,
+                "base_url": auth.base_url,
+                "dialect": auth.dialect,
+            },
         )
         row, status, extra = deps.create_and_enqueue(
             request,
@@ -486,8 +495,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         )
         if row["status"] not in RETRYABLE_FROM and not mock_done:
             raise TransitionError(task_id, row["status"], "queued")
+        secrets = deps.secrets_for(request, row)
         header_key = request.headers.get("x-texlate-key", "")
-        if row["status"] == "needs_auth" and not header_key:
+        if row["status"] == "needs_auth" and not header_key and secrets.pinned is None:
             return _json_error(
                 401,
                 "auth_source=header：重试必须重带 X-Texlate-Key",
@@ -537,7 +547,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     task_id, "fault", force=True, message="retry 清理失败"
                 )
             raise
-        deps.runner.enqueue(task_id, deps.secrets_for(request, row))
+        deps.runner.enqueue(task_id, secrets)
         return _accepted(deps.store.get(task_id) or row, 202, {"cache": "retry"})
 
     @app.post(
