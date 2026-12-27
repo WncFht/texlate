@@ -25,6 +25,8 @@ bench/archive-*/*
 
 # 交接台账——本机保留，不入发布仓
 docs/HANDOFF-*.md
+# 本机个人资料/外部摘录——不入版本库
+docs/local/
 
 # tex 编译中间产物
 *.aux

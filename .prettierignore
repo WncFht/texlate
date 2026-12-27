@@ -32,3 +32,5 @@ paper-search-*/
 docs/**/*.html
 # 研究档 data/ 是脚本产出证据帧（JSON 随生成器版式）——同 bench/results/ 政策
 docs/research/**/data/
+# OpenAPI 契约由 scripts/export_openapi.py 按 2 空格确定性生成，避免 Prettier 重排为 4 空格
+contracts/openapi.json
