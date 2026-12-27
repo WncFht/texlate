@@ -302,6 +302,23 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
     return arms
 
 
+def _check_model_route(
+    secrets: Secrets, ch: ChannelRecord | None, entry: ModelEntry | None
+) -> None:
+    # 队列恢复和历史重译会重新解析当前渠道。模型与所选渠道不匹配时，
+    # 避免把本地任务原文交给新选中的云端，或把云端协议交给单段翻译器。
+    if (
+        secrets.channel_id
+        and entry is None
+        and (
+            is_hymt(secrets.model)
+            or (ch is not None and any(is_hymt(wire_model(e)) for e in ch.models))
+        )
+    ):
+        msg = "模型与当前渠道不匹配，请切换回原翻译渠道后重试"
+        raise AuthError(msg)
+
+
 def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
     *,
     data_dir: Path,
@@ -345,6 +362,7 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
                 if on_warning is not None:
                     on_warning("retry_model", f"options.retry_model {rm!r} 非法，忽略")
     ch, ch_entry = channel_of(data_dir, secrets, channels_store=channels_store)
+    _check_model_route(secrets, ch, ch_entry)
     cid = ch.id if ch is not None else ""
     sstore = settings_store or SettingsStore(data_dir)
     gcap = int(sstore.load().get("concurrency") or 0)

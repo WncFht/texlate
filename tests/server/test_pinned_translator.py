@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from texlate.channels.routing import Cooldowns, select_route
+from texlate.channels.schema import ChannelRecord, ModelEntry, RouteConfig
 from texlate.server.runner import RunContext, Secrets, resolve_translator, translators
 from texlate.xlat.client import AuthError, ChatClient
 
@@ -48,3 +50,46 @@ def test_pinned_model_never_falls_back(
             tr.translate(system="", user="source", temperature=0, max_tokens=200)
         )
     assert calls == [model]
+
+
+def test_queued_local_task_cannot_follow_new_cloud_route(
+    tmp_path: Path,
+    clean_env: pytest.MonkeyPatch,  # noqa: ARG001
+) -> None:
+    secrets = Secrets(
+        model="hy-mt3-1.8b",
+        base_url="https://api.example.org/v1",
+        api_key="test",
+        channel_id="cloud",
+    )
+    with pytest.raises(AuthError, match="切换回原翻译渠道"):
+        resolve_translator(
+            data_dir=tmp_path,
+            run_ctx=RunContext("t_test", {}, secrets, tmp_path),
+            options={},
+        )
+
+
+def test_local_route_does_not_select_cloud_during_cooldown() -> None:
+
+    model = "hy-mt3-1.8b"
+    local = ChannelRecord(
+        id="local",
+        name="local",
+        base_url="http://127.0.0.1:19696/v1",
+        models=[ModelEntry(model=model)],
+    )
+    cloud = ChannelRecord(
+        id="cloud",
+        name="cloud",
+        base_url="https://api.example.org/v1",
+        models=[ModelEntry(model="flash")],
+    )
+    cooldowns = Cooldowns()
+    route = RouteConfig(channel_id="auto", model=model)
+    channels = [cloud, local]
+    chosen = select_route(channels, route, active_cooldowns=cooldowns)
+    assert chosen is not None
+    assert chosen.channel.id == "local"
+    cooldowns.mark("local", "", 60)
+    assert select_route(channels, route, active_cooldowns=cooldowns) is None

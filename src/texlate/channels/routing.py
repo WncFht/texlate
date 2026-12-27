@@ -30,6 +30,7 @@ from texlate.xlat.client import (
     RetryableHTTPError,
     env_key_for_url,
 )
+from texlate.xlat.hymt import is_hymt
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -199,6 +200,10 @@ def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三
         if entry is None or cd.is_cooled(ch.id, wire_model(entry)):
             continue
         return _routed_bundle(ch, entry)
+
+    # 指定本地模型后，即使渠道冷却也不把它的请求改发其他模型。
+    if is_hymt(want):
+        return None
 
     for ch in candidates:
         if cd.is_cooled(ch.id, ""):
