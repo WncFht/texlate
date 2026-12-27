@@ -185,7 +185,9 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
         if (target.closest(CARD_CHROME_SEL) || target.closest(EXT_LINK_SEL))
             return;
         if (deps.hasLiveSelection?.()) return;
-        const side = normSide(target.closest(".pane")?.getAttribute("data-side"));
+        const side = normSide(
+            target.closest(".pane")?.getAttribute("data-side"),
+        );
         if (!side) return;
         const h = deps.handleOf(side);
         if (!h || deps.pdfjsArmed?.(side)) return;

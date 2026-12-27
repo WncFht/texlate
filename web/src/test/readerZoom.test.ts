@@ -119,10 +119,7 @@ afterEach(() => {
 
 describe("Reader 缩放恢复落地", () => {
     it("reading.zoom=150% → 两侧窗格挂载即收 setScale(1.5)", async () => {
-        dispose = render(
-            () => Reader({ taskId: "t_zoom" }),
-            document.body,
-        );
+        dispose = render(() => Reader({ taskId: "t_zoom" }), document.body);
 
         await vi.waitFor(() => {
             expect(mocks.paneHandles.original?.setScale).toHaveBeenCalledWith(
@@ -145,10 +142,7 @@ describe("Reader 缩放恢复落地", () => {
             ...INFO,
             reading: { mode: "split", zoom: "page-fit", sync: true },
         });
-        dispose = render(
-            () => Reader({ taskId: "t_zoom" }),
-            document.body,
-        );
+        dispose = render(() => Reader({ taskId: "t_zoom" }), document.body);
 
         await vi.waitFor(() => {
             expect(
@@ -171,10 +165,7 @@ describe("Reader 缩放恢复落地", () => {
                 }),
             }),
         );
-        dispose = render(
-            () => Reader({ taskId: "t_zoom" }),
-            document.body,
-        );
+        dispose = render(() => Reader({ taskId: "t_zoom" }), document.body);
 
         await vi.waitFor(() => {
             const px = zoomToFontPx("150%");

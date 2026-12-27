@@ -189,20 +189,25 @@ function inheritRich(s: TaskRow, cur: TaskSnapshot | undefined): TaskSnapshot {
         stage: s.stage ?? undefined,
         published_engine: s.published_engine ?? undefined,
         error: cur ? mergeTaskError(s, cur, isRerun) : s.error,
-        artifacts: "artifacts" in s ? s.artifacts : prior?.artifacts ?? {},
-        warnings: "warnings" in s ? s.warnings : prior?.warnings ?? [],
+        artifacts: "artifacts" in s ? s.artifacts : (prior?.artifacts ?? {}),
+        warnings: "warnings" in s ? s.warnings : (prior?.warnings ?? []),
         usage: "usage" in s ? s.usage : prior?.usage,
         queue_position:
-            s.status !== "queued" ? undefined
-            : "queue_position" in s ? s.queue_position
-            : prior?.queue_position,
+            s.status !== "queued"
+                ? undefined
+                : "queue_position" in s
+                  ? s.queue_position
+                  : prior?.queue_position,
         options: "options" in s ? s.options : cur?.options,
         glossary: "glossary" in s ? s.glossary : cur?.glossary,
     };
 }
 
 function isOlder(incoming: TaskRow, cur: TaskSnapshot | undefined) {
-    const latest = Math.max(liveSeqWatermark(incoming.task_id), cur?.last_seq ?? 0);
+    const latest = Math.max(
+        liveSeqWatermark(incoming.task_id),
+        cur?.last_seq ?? 0,
+    );
     return latest > (incoming.last_seq ?? 0);
 }
 
@@ -465,7 +470,8 @@ async function refreshList(background: boolean) {
         const toConverge: TaskSnapshot[] = [];
         let dirty = false;
         for (const s of list) {
-            if (ids.has(s.task_id) || ignoreListThrough.has(s.task_id)) continue;
+            if (ids.has(s.task_id) || ignoreListThrough.has(s.task_id))
+                continue;
             ids.add(s.task_id);
             const cur = byId.get(s.task_id);
             const m = mergeRow(s, cur);
@@ -487,7 +493,10 @@ async function refreshList(background: boolean) {
         const removed: string[] = [];
         for (const row of state.tasks) {
             if (ids.has(row.task_id)) continue;
-            if (tp.wanted.get(row.task_id)?.pin || ignoreListThrough.has(row.task_id)) {
+            if (
+                tp.wanted.get(row.task_id)?.pin ||
+                ignoreListThrough.has(row.task_id)
+            ) {
                 merged.push(unwrap(row));
                 continue;
             }

@@ -329,7 +329,8 @@ export default function ReaderShell(props: ReaderShellProps) {
     );
 
     const renderSlot = (side: DocId) => {
-        const version = () => store.info()?.documents[side]?.version || undefined;
+        const version = () =>
+            store.info()?.documents[side]?.version || undefined;
         const pdfKey = () =>
             version() ? `${version()}#${pdfNonces()[side]}` : undefined;
 
@@ -549,7 +550,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                 />
             </Show>
 
-            <Show when={!store.fatal() && !store.activeTask() && hasReaderView()}>
+            <Show
+                when={!store.fatal() && !store.activeTask() && hasReaderView()}
+            >
                 <div class="tb-host">
                     <Toolbar
                         title={store.title()}
@@ -709,8 +712,8 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         <span>
                                             {foldedBannerLabel(
                                                 st(),
-                                                store.task()?.warnings?.length ??
-                                                    0,
+                                                store.task()?.warnings
+                                                    ?.length ?? 0,
                                             )}
                                         </span>
                                         <span class="rb-fold-hint">
@@ -848,7 +851,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                                 meta={() =>
                                     store.citeMeta(cmd.citeKeyOf(c.hit.cite))
                                 }
-                                kept={keptRefs.isKept(cmd.citeKeyOf(c.hit.cite))}
+                                kept={keptRefs.isKept(
+                                    cmd.citeKeyOf(c.hit.cite),
+                                )}
                                 onToggleKeep={() =>
                                     keptRefs.toggle(
                                         props.taskId,

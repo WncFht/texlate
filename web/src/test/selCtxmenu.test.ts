@@ -22,11 +22,7 @@ import {
     type CtxMenuOpts,
     type CtxOpen,
 } from "../reader/chrome/ContextMenu";
-import {
-    Registry,
-    type CmdCtx,
-    type Command,
-} from "../reader/cmd/commands";
+import { Registry, type CmdCtx, type Command } from "../reader/cmd/commands";
 import { t } from "../i18n";
 
 // ------------------------------------------------------------ 纯函数

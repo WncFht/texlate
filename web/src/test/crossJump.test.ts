@@ -151,20 +151,24 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
             new MouseEvent("click", { bubbles: true }),
         );
         expect(land).toHaveBeenCalledTimes(1);
-        expect((land.mock.calls[0]![1] as Element[])[0]!.getAttribute("data-sid")).toBe(
-            "c0.1",
-        );
+        expect(
+            (land.mock.calls[0]![1] as Element[])[0]!.getAttribute("data-sid"),
+        ).toBe("c0.1");
 
         // 3) 第一次异步 Promise 晚到结算，不得覆盖 c0.1
         resolveFirst();
         await tick();
         expect(land).toHaveBeenCalledTimes(1);
-        expect(zh.querySelector('[data-sid="c0.1"]')!.classList.contains("sa-active")).toBe(
-            true,
-        );
-        expect(zh.querySelector('[data-sid="c0.0"]')!.classList.contains("sa-active")).toBe(
-            false,
-        );
+        expect(
+            zh
+                .querySelector('[data-sid="c0.1"]')!
+                .classList.contains("sa-active"),
+        ).toBe(true);
+        expect(
+            zh
+                .querySelector('[data-sid="c0.0"]')!
+                .classList.contains("sa-active"),
+        ).toBe(false);
         s.destroy();
     });
 

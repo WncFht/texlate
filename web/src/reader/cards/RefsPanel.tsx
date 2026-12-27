@@ -191,240 +191,246 @@ export default function RefsPanel(props: Props) {
                 aria-label={t.citeTran.panelTitle}
                 tabIndex={-1}
             >
-            <div class="refs-panel-head">
-                <strong class="refs-panel-title">
-                    {t.citeTran.panelTitle}
-                </strong>
-                <button
-                    type="button"
-                    class="tb-btn"
-                    disabled={busy() !== null || items().length === 0}
-                    onClick={() => void openConfirm()}
-                >
-                    {busy() === "preflight"
-                        ? t.citeTran.preflightBusy
-                        : busy() === "submit"
-                          ? t.citeTran.submitBusy
-                          : t.citeTran.translateAll}
-                </button>
-                <button
-                    type="button"
-                    class="pop-close"
-                    aria-label={t.citeTran.close}
-                    title={t.citeTran.close}
-                    onClick={() => props.onClose()}
-                >
-                    <Icon name="close" size={14} />
-                </button>
-            </div>
-
-            <Show when={confirm()}>
-                {(b) => (
-                    <div
-                        class="refs-panel-box"
-                        role="alertdialog"
-                        aria-label={t.citeTran.confirmTitle}
+                <div class="refs-panel-head">
+                    <strong class="refs-panel-title">
+                        {t.citeTran.panelTitle}
+                    </strong>
+                    <button
+                        type="button"
+                        class="tb-btn"
+                        disabled={busy() !== null || items().length === 0}
+                        onClick={() => void openConfirm()}
                     >
-                        <div class="refs-panel-box-title">
-                            {t.citeTran.confirmTitle}
-                        </div>
-                        <div>
-                            {fmt(t.citeTran.counts, {
-                                total: b().counts.total,
-                                n_new: b().counts.fresh,
-                                n_active: b().counts.active,
-                                n_done: b().counts.done,
-                            })}
-                        </div>
-                        <Show when={b().counts.fresh + b().counts.active > 0}>
-                            <div class="muted">{etaLine(b())}</div>
-                        </Show>
-                        <div class="muted">{t.citeTran.hint}</div>
-                        <Show when={b().counts.fresh > REF_WARN_BIG}>
-                            <div class="refs-panel-warn" role="alert">
-                                {fmt(t.citeTran.warnBig, {
-                                    n: b().counts.fresh,
-                                    lo: fmtEta(
-                                        estimateEta(
-                                            b().counts.active +
-                                                b().counts.fresh,
-                                        ).lo,
-                                    ),
-                                    hi: fmtEta(
-                                        estimateEta(
-                                            b().counts.active +
-                                                b().counts.fresh,
-                                        ).hi,
-                                    ),
+                        {busy() === "preflight"
+                            ? t.citeTran.preflightBusy
+                            : busy() === "submit"
+                              ? t.citeTran.submitBusy
+                              : t.citeTran.translateAll}
+                    </button>
+                    <button
+                        type="button"
+                        class="pop-close"
+                        aria-label={t.citeTran.close}
+                        title={t.citeTran.close}
+                        onClick={() => props.onClose()}
+                    >
+                        <Icon name="close" size={14} />
+                    </button>
+                </div>
+
+                <Show when={confirm()}>
+                    {(b) => (
+                        <div
+                            class="refs-panel-box"
+                            role="alertdialog"
+                            aria-label={t.citeTran.confirmTitle}
+                        >
+                            <div class="refs-panel-box-title">
+                                {t.citeTran.confirmTitle}
+                            </div>
+                            <div>
+                                {fmt(t.citeTran.counts, {
+                                    total: b().counts.total,
+                                    n_new: b().counts.fresh,
+                                    n_active: b().counts.active,
+                                    n_done: b().counts.done,
                                 })}
                             </div>
-                        </Show>
-                        <div class="refs-panel-actions">
-                            <button
-                                type="button"
-                                class="tb-btn"
-                                disabled={
-                                    b().counts.fresh === 0 ||
-                                    busy() === "submit"
-                                }
-                                onClick={() => void runBatch()}
+                            <Show
+                                when={b().counts.fresh + b().counts.active > 0}
                             >
-                                {b().counts.fresh === 0
-                                    ? t.citeTran.ctaAllDone
-                                    : fmt(t.citeTran.cta, {
-                                          n: b().counts.fresh,
-                                      })}
-                            </button>
-                            <button
-                                type="button"
-                                class="tb-btn"
-                                onClick={() => setConfirm(null)}
-                            >
-                                {t.citeTran.authCancel}
-                            </button>
+                                <div class="muted">{etaLine(b())}</div>
+                            </Show>
+                            <div class="muted">{t.citeTran.hint}</div>
+                            <Show when={b().counts.fresh > REF_WARN_BIG}>
+                                <div class="refs-panel-warn" role="alert">
+                                    {fmt(t.citeTran.warnBig, {
+                                        n: b().counts.fresh,
+                                        lo: fmtEta(
+                                            estimateEta(
+                                                b().counts.active +
+                                                    b().counts.fresh,
+                                            ).lo,
+                                        ),
+                                        hi: fmtEta(
+                                            estimateEta(
+                                                b().counts.active +
+                                                    b().counts.fresh,
+                                            ).hi,
+                                        ),
+                                    })}
+                                </div>
+                            </Show>
+                            <div class="refs-panel-actions">
+                                <button
+                                    type="button"
+                                    class="tb-btn"
+                                    disabled={
+                                        b().counts.fresh === 0 ||
+                                        busy() === "submit"
+                                    }
+                                    onClick={() => void runBatch()}
+                                >
+                                    {b().counts.fresh === 0
+                                        ? t.citeTran.ctaAllDone
+                                        : fmt(t.citeTran.cta, {
+                                              n: b().counts.fresh,
+                                          })}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="tb-btn"
+                                    onClick={() => setConfirm(null)}
+                                >
+                                    {t.citeTran.authCancel}
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                )}
-            </Show>
-
-            <Show when={authBox()}>
-                {(a) => (
-                    <div class="refs-panel-box">
-                        <div class="muted">{t.citeTran.toastAuth}</div>
-                        <input
-                            type="password"
-                            class="tx-select refs-panel-input"
-                            placeholder={t.citeTran.authPlaceholder}
-                            aria-label={t.citeTran.authPlaceholder}
-                            value={a().key}
-                            onInput={(e) =>
-                                setAuthBox({
-                                    key: e.currentTarget.value,
-                                    run: a().run,
-                                })
-                            }
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    void submitAuth();
-                                } else if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    e.stopImmediatePropagation();
-                                    setAuthBox(null);
-                                }
-                            }}
-                        />
-                        <div class="refs-panel-actions">
-                            <button
-                                type="button"
-                                class="tb-btn"
-                                disabled={authBusy() || !a().key.trim()}
-                                onClick={() => void submitAuth()}
-                            >
-                                {t.citeTran.authSubmit}
-                            </button>
-                            <button
-                                type="button"
-                                class="tb-btn"
-                                onClick={() => setAuthBox(null)}
-                            >
-                                {t.citeTran.authCancel}
-                            </button>
-                        </div>
-                    </div>
-                )}
-            </Show>
-
-            <Show when={props.entries.length > 5}>
-                <div class="refs-panel-search">
-                    <input
-                        type="search"
-                        class="tx-select refs-panel-input"
-                        placeholder={t.citeTran.searchPlaceholder}
-                        aria-label={t.citeTran.searchPlaceholder}
-                        value={query()}
-                        onInput={(e) => setQuery(e.currentTarget.value)}
-                    />
-                </div>
-            </Show>
-
-            <div class="refs-panel-list">
-                <Show when={filteredEntries().length === 0}>
-                    <p class="refs-empty muted">{t.citeTran.searchEmpty}</p>
+                    )}
                 </Show>
-                <For each={filteredEntries()}>
-                    {(e, i) => {
-                        const aid = () => entryArxiv(e, props.meta);
-                        const m = () => props.meta?.(e.key);
-                        const row = () => rowOf(e);
-                        const linkable = () => {
-                            const r = row();
-                            return r &&
-                                !["fault", "cancelled", "interrupted"].includes(
-                                    r.status,
-                                )
-                                ? r.task_id
-                                : undefined;
-                        };
-                        const badge = () => idBadge(e);
-                        return (
-                            <div class="refs-row">
-                                <span class="refs-row-label">
-                                    {e.label || `[${e.order || i() + 1}]`}
-                                </span>
-                                <div class="refs-row-main">
-                                    <Show
-                                        when={linkable()}
-                                        fallback={
-                                            <div class="refs-row-text">
-                                                {e.text}
+
+                <Show when={authBox()}>
+                    {(a) => (
+                        <div class="refs-panel-box">
+                            <div class="muted">{t.citeTran.toastAuth}</div>
+                            <input
+                                type="password"
+                                class="tx-select refs-panel-input"
+                                placeholder={t.citeTran.authPlaceholder}
+                                aria-label={t.citeTran.authPlaceholder}
+                                value={a().key}
+                                onInput={(e) =>
+                                    setAuthBox({
+                                        key: e.currentTarget.value,
+                                        run: a().run,
+                                    })
+                                }
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void submitAuth();
+                                    } else if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        e.stopImmediatePropagation();
+                                        setAuthBox(null);
+                                    }
+                                }}
+                            />
+                            <div class="refs-panel-actions">
+                                <button
+                                    type="button"
+                                    class="tb-btn"
+                                    disabled={authBusy() || !a().key.trim()}
+                                    onClick={() => void submitAuth()}
+                                >
+                                    {t.citeTran.authSubmit}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="tb-btn"
+                                    onClick={() => setAuthBox(null)}
+                                >
+                                    {t.citeTran.authCancel}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </Show>
+
+                <Show when={props.entries.length > 5}>
+                    <div class="refs-panel-search">
+                        <input
+                            type="search"
+                            class="tx-select refs-panel-input"
+                            placeholder={t.citeTran.searchPlaceholder}
+                            aria-label={t.citeTran.searchPlaceholder}
+                            value={query()}
+                            onInput={(e) => setQuery(e.currentTarget.value)}
+                        />
+                    </div>
+                </Show>
+
+                <div class="refs-panel-list">
+                    <Show when={filteredEntries().length === 0}>
+                        <p class="refs-empty muted">{t.citeTran.searchEmpty}</p>
+                    </Show>
+                    <For each={filteredEntries()}>
+                        {(e, i) => {
+                            const aid = () => entryArxiv(e, props.meta);
+                            const m = () => props.meta?.(e.key);
+                            const row = () => rowOf(e);
+                            const linkable = () => {
+                                const r = row();
+                                return r &&
+                                    ![
+                                        "fault",
+                                        "cancelled",
+                                        "interrupted",
+                                    ].includes(r.status)
+                                    ? r.task_id
+                                    : undefined;
+                            };
+                            const badge = () => idBadge(e);
+                            return (
+                                <div class="refs-row">
+                                    <span class="refs-row-label">
+                                        {e.label || `[${e.order || i() + 1}]`}
+                                    </span>
+                                    <div class="refs-row-main">
+                                        <Show
+                                            when={linkable()}
+                                            fallback={
+                                                <div class="refs-row-text">
+                                                    {e.text}
+                                                </div>
+                                            }
+                                        >
+                                            {(tid) => (
+                                                <Link
+                                                    to={readerHrefWithFrom(
+                                                        tid(),
+                                                    )}
+                                                    class="refs-row-text"
+                                                >
+                                                    {e.text}
+                                                </Link>
+                                            )}
+                                        </Show>
+                                        <Show when={m()?.title}>
+                                            <div class="muted refs-row-meta">
+                                                {m()?.title}
                                             </div>
+                                        </Show>
+                                    </div>
+                                    <span
+                                        class={`refs-id refs-id-${badge().kind}`}
+                                        title={
+                                            aid() ??
+                                            e.doi ??
+                                            props.meta?.(e.key)?.doi ??
+                                            undefined
                                         }
                                     >
-                                        {(tid) => (
-                                            <Link
-                                                to={readerHrefWithFrom(tid())}
-                                                class="refs-row-text"
-                                            >
-                                                {e.text}
-                                            </Link>
+                                        {badge().text}
+                                    </span>
+                                    <Show when={aid()}>
+                                        {(id) => (
+                                            <RefTaskChip
+                                                arxivId={id()}
+                                                onTranslate={() =>
+                                                    props.ct.submit(id(), {
+                                                        quiet: false,
+                                                    })
+                                                }
+                                                onAuth={(tid) => rowAuth(tid)}
+                                            />
                                         )}
                                     </Show>
-                                    <Show when={m()?.title}>
-                                        <div class="muted refs-row-meta">
-                                            {m()?.title}
-                                        </div>
-                                    </Show>
                                 </div>
-                                <span
-                                    class={`refs-id refs-id-${badge().kind}`}
-                                    title={
-                                        aid() ??
-                                        e.doi ??
-                                        props.meta?.(e.key)?.doi ??
-                                        undefined
-                                    }
-                                >
-                                    {badge().text}
-                                </span>
-                                <Show when={aid()}>
-                                    {(id) => (
-                                        <RefTaskChip
-                                            arxivId={id()}
-                                            onTranslate={() =>
-                                                props.ct.submit(id(), {
-                                                    quiet: false,
-                                                })
-                                            }
-                                            onAuth={(tid) => rowAuth(tid)}
-                                        />
-                                    )}
-                                </Show>
-                            </div>
-                        );
-                    }}
-                </For>
-            </div>
+                            );
+                        }}
+                    </For>
+                </div>
             </div>
         </>
     );

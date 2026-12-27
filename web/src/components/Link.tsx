@@ -5,8 +5,10 @@ import type { JSX } from "solid-js";
 import { splitProps } from "solid-js";
 import { hrefOf, navigate, type Route } from "../router";
 
-export interface LinkProps
-    extends Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
+export interface LinkProps extends Omit<
+    JSX.AnchorHTMLAttributes<HTMLAnchorElement>,
+    "href"
+> {
     to: Route | string;
     replace?: boolean;
     onNavigate?: () => void;

@@ -253,17 +253,8 @@ const paneSideAttr = (el: HTMLElement): string | null =>
     null;
 
 function createCursorModal(backend: CursorBackend): Cursor {
-    const {
-        count,
-        pane,
-        body,
-        doc,
-        side,
-        variant,
-        capture,
-        live,
-        hooks,
-    } = backend;
+    const { count, pane, body, doc, side, variant, capture, live, hooks } =
+        backend;
 
     const state: CursorState = {
         mode: "idle",
@@ -549,7 +540,9 @@ export function makeCursor(deps: CursorDeps): Cursor {
             r.detach();
             return {
                 text: alt,
-                side: hit.marker.closest(".pane")?.getAttribute("data-side") ?? null,
+                side:
+                    hit.marker.closest(".pane")?.getAttribute("data-side") ??
+                    null,
             };
         },
         firstVisible: () => {
@@ -781,7 +774,8 @@ export function makePdfCursor(deps: PdfCursorDeps): Cursor {
             }
             selectedIdx = idx;
             const it = items[idx];
-            if (it) overlay.setSlot("flash", index.rectsOf(overlaySide, it.beadId));
+            if (it)
+                overlay.setSlot("flash", index.rectsOf(overlaySide, it.beadId));
             return true;
         },
         clearHighlight: () => {

@@ -96,8 +96,7 @@ export type ChannelWrite = S["ChannelInput"];
 export type ChannelsView = S["ChannelsViewResponse"];
 export type ChannelPreset = S["ChannelPresetItem"];
 export type ChannelProbeReq =
-    | S["ChannelProbeByIdRequest"]
-    | S["ChannelProbeBareRequest"];
+    S["ChannelProbeByIdRequest"] | S["ChannelProbeBareRequest"];
 
 // ---------- Health ----------
 type LocalHealthResponse = S["LocalHealthResponse"];

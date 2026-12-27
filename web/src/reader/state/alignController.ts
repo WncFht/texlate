@@ -28,8 +28,7 @@ import type { DocId, Pos } from "../logic/alignment";
 
 const DRAG_GUARD_PX = 5;
 const HOVER_THROTTLE_MS = 50;
-const INTERACTIVE_SEL =
-    "a, button, .annotationLayer, .cite-card, .usage-card";
+const INTERACTIVE_SEL = "a, button, .annotationLayer, .cite-card, .usage-card";
 
 const docIdOf = (side: SaSide): DocId =>
     side === "zh" ? "translated" : "original";
@@ -155,10 +154,7 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             target: EventTarget | null,
         ) => {
             lastMoveAt = Date.now();
-            if (
-                target instanceof Element &&
-                target.closest(INTERACTIVE_SEL)
-            ) {
+            if (target instanceof Element && target.closest(INTERACTIVE_SEL)) {
                 clearHover();
                 return;
             }
@@ -224,10 +220,7 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             )
                 return;
             const target = e.target;
-            if (
-                target instanceof Element &&
-                target.closest(INTERACTIVE_SEL)
-            )
+            if (target instanceof Element && target.closest(INTERACTIVE_SEL))
                 return;
             const sel = el.ownerDocument?.getSelection?.();
             if (sel && !sel.isCollapsed) return;

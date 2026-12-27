@@ -134,7 +134,9 @@ describe("HtmlPane —— 单段重译", () => {
     it("第 577 段交给宿主重译，ok → ok 仍刷新正文和按钮", async () => {
         const [zh, setZh] = createSignal("原译文");
         const [pending, setPending] = createSignal(false);
-        const onRetranslate = vi.fn(() => { setPending(true); });
+        const onRetranslate = vi.fn(() => {
+            setPending(true);
+        });
         mountToBody(() =>
             HtmlPane({
                 side: "translated",
@@ -155,8 +157,9 @@ describe("HtmlPane —— 单段重译", () => {
         setZh("新译文");
         setPending(false);
         expect(button().disabled).toBe(false);
-        expect(document.querySelector('[data-chunk="576"]')?.textContent)
-            .toContain("新译文");
+        expect(
+            document.querySelector('[data-chunk="576"]')?.textContent,
+        ).toContain("新译文");
     });
 
     it("canRetranslate/onRetranslate 缺席 → 不挂钮（进行中隐藏）", async () => {

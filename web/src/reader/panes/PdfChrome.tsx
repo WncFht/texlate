@@ -14,11 +14,7 @@ import {
     type JSX,
 } from "solid-js";
 import { AnnotationEditorType } from "pdfjs-dist";
-import type {
-    PdfDocMeta,
-    PdfOutlineNode,
-    PdfSession,
-} from "../pdf/pdfSession";
+import type { PdfDocMeta, PdfOutlineNode, PdfSession } from "../pdf/pdfSession";
 import { parenText, t } from "../../i18n";
 import Icon from "../../components/Icon";
 import { fmtBytes } from "../../taskFiles";
@@ -359,9 +355,7 @@ export function PdfSidebar(props: {
                     classList={{ "has-annot": hasAnnot() }}
                     disabled={!hasAnnot() || saving()}
                     title={
-                        hasAnnot()
-                            ? t.pane.annotUnsaved
-                            : t.pane.annotSaveEmpty
+                        hasAnnot() ? t.pane.annotUnsaved : t.pane.annotSaveEmpty
                     }
                     aria-label={t.pane.annotSave}
                     onClick={() => void saveAnnot()}
@@ -698,7 +692,10 @@ export function DocInfo(props: {
                 [t.pane.fCreator, s.creator],
                 [t.pane.fProducer, s.producer],
                 [t.pane.fVersion, s.version],
-                [t.pane.fPages, props.numPages ? String(props.numPages) : undefined],
+                [
+                    t.pane.fPages,
+                    props.numPages ? String(props.numPages) : undefined,
+                ],
                 [
                     t.pane.fPageSize,
                     s.pageSize
@@ -726,7 +723,9 @@ export function DocInfo(props: {
                 ],
                 [
                     t.pane.fModified,
-                    s.modificationDate ? fmtDate(s.modificationDate) : undefined,
+                    s.modificationDate
+                        ? fmtDate(s.modificationDate)
+                        : undefined,
                 ],
             ] as [string, string | undefined][]
         ).filter(([, v]) => !!v) as [string, string][];

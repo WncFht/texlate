@@ -189,263 +189,289 @@ export default function ModelTable(props: {
                 </div>
             </Show>
             <div class="ch-mtable-scroll">
-            <table class="ch-mtable">
-                <thead>
-                    <tr>
-                        <th class="ch-cb">
-                            <input
-                                type="checkbox"
-                                aria-label={ep().colSelectAll}
-                                checked={selAllChecked()}
-                                onChange={(e) =>
-                                    toggleSelAll(e.currentTarget.checked)
-                                }
-                            />
-                        </th>
-                        <th class="ch-idx">#</th>
-                        <th>
-                            {ep().colName}
-                            <input
-                                class="ch-th-search"
-                                aria-label={ep().searchPh}
-                                placeholder={ep().searchPh}
-                                value={filter()}
-                                onInput={(e) => setFilter(e.currentTarget.value)}
-                            />
-                        </th>
-                        <th>{ep().colRedirect}</th>
-                        <th title={ep().colEffortTip}>{ep().colEffort}</th>
-                        <th class="ch-conc">{ep().colConc}</th>
-                        <th class="ch-on">{ep().colEnabled}</th>
-                        <th>{ep().colStatus}</th>
-                        <th />
-                    </tr>
-                </thead>
-                <tbody>
-                    <Show
-                        when={visibleIdx().length > 0}
-                        fallback={
-                            <tr>
-                                <td colspan={9} class="muted">
-                                    {ep().modelsEmpty}
-                                </td>
-                            </tr>
-                        }
-                    >
-                        <For each={visibleIdx()}>
-                            {(i) => (
-                                <tr classList={{ off: !props.models[i].enabled }}>
-                                    <td class="ch-cb">
-                                        <input
-                                            type="checkbox"
-                                            aria-label={fmt(ep().colSelectRow, {
-                                                n: i + 1,
-                                            })}
-                                            checked={sel().has(i)}
-                                            onChange={(e) =>
-                                                toggleSel(
-                                                    i,
-                                                    e.currentTarget.checked,
-                                                )
-                                            }
-                                        />
+                <table class="ch-mtable">
+                    <thead>
+                        <tr>
+                            <th class="ch-cb">
+                                <input
+                                    type="checkbox"
+                                    aria-label={ep().colSelectAll}
+                                    checked={selAllChecked()}
+                                    onChange={(e) =>
+                                        toggleSelAll(e.currentTarget.checked)
+                                    }
+                                />
+                            </th>
+                            <th class="ch-idx">#</th>
+                            <th>
+                                {ep().colName}
+                                <input
+                                    class="ch-th-search"
+                                    aria-label={ep().searchPh}
+                                    placeholder={ep().searchPh}
+                                    value={filter()}
+                                    onInput={(e) =>
+                                        setFilter(e.currentTarget.value)
+                                    }
+                                />
+                            </th>
+                            <th>{ep().colRedirect}</th>
+                            <th title={ep().colEffortTip}>{ep().colEffort}</th>
+                            <th class="ch-conc">{ep().colConc}</th>
+                            <th class="ch-on">{ep().colEnabled}</th>
+                            <th>{ep().colStatus}</th>
+                            <th />
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <Show
+                            when={visibleIdx().length > 0}
+                            fallback={
+                                <tr>
+                                    <td colspan={9} class="muted">
+                                        {ep().modelsEmpty}
                                     </td>
-                                    <td class="ch-idx">{i + 1}</td>
-                                    <td>
-                                        <input
-                                            class="ch-cell-in"
-                                            aria-label={ep().colName}
-                                            value={props.models[i].model}
-                                            onInput={(e) =>
-                                                setModel(i, {
-                                                    model: e.currentTarget.value,
-                                                })
-                                            }
-                                        />
-                                    </td>
-                                    <td>
-                                        <input
-                                            class="ch-cell-in"
-                                            aria-label={ep().colRedirect}
-                                            placeholder={ep().redirectPh}
-                                            value={
-                                                props.models[i]
-                                                    .redirect_model ?? ""
-                                            }
-                                            onInput={(e) =>
-                                                setModel(i, {
-                                                    redirect_model:
-                                                        e.currentTarget.value,
-                                                })
-                                            }
-                                        />
-                                    </td>
-                                    <td>
-                                        <select
-                                            class="ch-cell-in"
-                                            aria-label={ep().colEffort}
-                                            title={ep().colEffortTip}
-                                            value={
-                                                props.models[i]
-                                                    .reasoning_effort ?? ""
-                                            }
-                                            onChange={(e) =>
-                                                setModel(i, {
-                                                    reasoning_effort: e
-                                                        .currentTarget
-                                                        .value as ReasoningEffort,
-                                                })
-                                            }
-                                        >
-                                            <option value="">—</option>
-                                            <For each={REASONING_EFFORTS}>
-                                                {(eff) => (
-                                                    <option value={eff}>
-                                                        {eff}
-                                                    </option>
+                                </tr>
+                            }
+                        >
+                            <For each={visibleIdx()}>
+                                {(i) => (
+                                    <tr
+                                        classList={{
+                                            off: !props.models[i].enabled,
+                                        }}
+                                    >
+                                        <td class="ch-cb">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={fmt(
+                                                    ep().colSelectRow,
+                                                    {
+                                                        n: i + 1,
+                                                    },
                                                 )}
-                                            </For>
-                                        </select>
-                                    </td>
-                                    <td class="ch-conc">
-                                        <input
-                                            type="number"
-                                            min={1}
-                                            max={MAX_CONC}
-                                            class="ch-cell-in"
-                                            aria-label={ep().colConc}
-                                            placeholder="∞"
-                                            value={
-                                                props.models[i]
-                                                    .max_concurrency ?? ""
-                                            }
-                                            onInput={(e) =>
-                                                setModel(i, {
-                                                    max_concurrency: concOf(
-                                                        e.currentTarget.value,
-                                                    ),
-                                                })
-                                            }
-                                        />
-                                    </td>
-                                    <td class="ch-on">
-                                        <input
-                                            type="checkbox"
-                                            aria-label={ep().colEnabled}
-                                            checked={props.models[i].enabled}
-                                            onChange={(e) =>
-                                                setModel(i, {
-                                                    enabled:
+                                                checked={sel().has(i)}
+                                                onChange={(e) =>
+                                                    toggleSel(
+                                                        i,
                                                         e.currentTarget.checked,
-                                                })
-                                            }
-                                        />
-                                    </td>
-                                    <td>
-                                        <Show
-                                            when={props.modelStatus(
-                                                props.models[i].model,
-                                            )}
-                                        >
-                                            {(mr) => (
-                                                <i
-                                                    class={`ch-badge ${verdictCls(
-                                                        mr().verdict,
-                                                    )}`}
-                                                    title={mr().detail || ""}
+                                                    )
+                                                }
+                                            />
+                                        </td>
+                                        <td class="ch-idx">{i + 1}</td>
+                                        <td>
+                                            <input
+                                                class="ch-cell-in"
+                                                aria-label={ep().colName}
+                                                value={props.models[i].model}
+                                                onInput={(e) =>
+                                                    setModel(i, {
+                                                        model: e.currentTarget
+                                                            .value,
+                                                    })
+                                                }
+                                            />
+                                        </td>
+                                        <td>
+                                            <input
+                                                class="ch-cell-in"
+                                                aria-label={ep().colRedirect}
+                                                placeholder={ep().redirectPh}
+                                                value={
+                                                    props.models[i]
+                                                        .redirect_model ?? ""
+                                                }
+                                                onInput={(e) =>
+                                                    setModel(i, {
+                                                        redirect_model:
+                                                            e.currentTarget
+                                                                .value,
+                                                    })
+                                                }
+                                            />
+                                        </td>
+                                        <td>
+                                            <select
+                                                class="ch-cell-in"
+                                                aria-label={ep().colEffort}
+                                                title={ep().colEffortTip}
+                                                value={
+                                                    props.models[i]
+                                                        .reasoning_effort ?? ""
+                                                }
+                                                onChange={(e) =>
+                                                    setModel(i, {
+                                                        reasoning_effort: e
+                                                            .currentTarget
+                                                            .value as ReasoningEffort,
+                                                    })
+                                                }
+                                            >
+                                                <option value="">—</option>
+                                                <For each={REASONING_EFFORTS}>
+                                                    {(eff) => (
+                                                        <option value={eff}>
+                                                            {eff}
+                                                        </option>
+                                                    )}
+                                                </For>
+                                            </select>
+                                        </td>
+                                        <td class="ch-conc">
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                max={MAX_CONC}
+                                                class="ch-cell-in"
+                                                aria-label={ep().colConc}
+                                                placeholder="∞"
+                                                value={
+                                                    props.models[i]
+                                                        .max_concurrency ?? ""
+                                                }
+                                                onInput={(e) =>
+                                                    setModel(i, {
+                                                        max_concurrency: concOf(
+                                                            e.currentTarget
+                                                                .value,
+                                                        ),
+                                                    })
+                                                }
+                                            />
+                                        </td>
+                                        <td class="ch-on">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={ep().colEnabled}
+                                                checked={
+                                                    props.models[i].enabled
+                                                }
+                                                onChange={(e) =>
+                                                    setModel(i, {
+                                                        enabled:
+                                                            e.currentTarget
+                                                                .checked,
+                                                    })
+                                                }
+                                            />
+                                        </td>
+                                        <td>
+                                            <Show
+                                                when={props.modelStatus(
+                                                    props.models[i].model,
+                                                )}
+                                            >
+                                                {(mr) => (
+                                                    <i
+                                                        class={`ch-badge ${verdictCls(
+                                                            mr().verdict,
+                                                        )}`}
+                                                        title={
+                                                            mr().detail || ""
+                                                        }
+                                                    >
+                                                        {verdictText(
+                                                            mr().verdict,
+                                                        )}
+                                                        {mr().latency_s
+                                                            ? ` ${mr().latency_s}s`
+                                                            : ""}
+                                                    </i>
+                                                )}
+                                            </Show>
+                                        </td>
+                                        <td class="ch-rowops">
+                                            <Show when={props.onTestModel}>
+                                                <button
+                                                    type="button"
+                                                    class="ch-op"
+                                                    title={ep().rowTest}
+                                                    aria-label={ep().rowTest}
+                                                    disabled={
+                                                        !props.models[
+                                                            i
+                                                        ].model.trim() ||
+                                                        !!props.testingModel
+                                                    }
+                                                    onClick={() =>
+                                                        props.onTestModel?.(
+                                                            props.models[
+                                                                i
+                                                            ].model.trim(),
+                                                        )
+                                                    }
                                                 >
-                                                    {verdictText(mr().verdict)}
-                                                    {mr().latency_s
-                                                        ? ` ${mr().latency_s}s`
-                                                        : ""}
-                                                </i>
-                                            )}
-                                        </Show>
-                                    </td>
-                                    <td class="ch-rowops">
-                                        <Show when={props.onTestModel}>
+                                                    {props.testingModel ===
+                                                    props.models[i].model.trim()
+                                                        ? "…"
+                                                        : "▶"}
+                                                </button>
+                                            </Show>
                                             <button
                                                 type="button"
                                                 class="ch-op"
-                                                title={ep().rowTest}
-                                                aria-label={ep().rowTest}
-                                                disabled={
-                                                    !props.models[
-                                                        i
-                                                    ].model.trim() ||
-                                                    !!props.testingModel
+                                                aria-label={
+                                                    filterActive()
+                                                        ? ep()
+                                                              .rowReorderDisabled
+                                                        : ep().rowMoveUp
                                                 }
+                                                title={
+                                                    filterActive()
+                                                        ? ep()
+                                                              .rowReorderDisabled
+                                                        : ep().rowMoveUp
+                                                }
+                                                disabled={
+                                                    filterActive() || i === 0
+                                                }
+                                                onClick={() => moveModel(i, -1)}
+                                            >
+                                                ↑
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="ch-op"
+                                                aria-label={
+                                                    filterActive()
+                                                        ? ep()
+                                                              .rowReorderDisabled
+                                                        : ep().rowMoveDown
+                                                }
+                                                title={
+                                                    filterActive()
+                                                        ? ep()
+                                                              .rowReorderDisabled
+                                                        : ep().rowMoveDown
+                                                }
+                                                disabled={
+                                                    filterActive() ||
+                                                    i ===
+                                                        props.models.length - 1
+                                                }
+                                                onClick={() => moveModel(i, 1)}
+                                            >
+                                                ↓
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="ch-op"
+                                                aria-label={ep().rowDel}
+                                                title={ep().rowDel}
                                                 onClick={() =>
-                                                    props.onTestModel?.(
-                                                        props.models[
-                                                            i
-                                                        ].model.trim(),
-                                                    )
+                                                    removeModels(new Set([i]))
                                                 }
                                             >
-                                                {props.testingModel ===
-                                                props.models[i].model.trim()
-                                                    ? "…"
-                                                    : "▶"}
+                                                <Icon name="close" size={14} />
                                             </button>
-                                        </Show>
-                                        <button
-                                            type="button"
-                                            class="ch-op"
-                                            aria-label={
-                                                filterActive()
-                                                    ? ep().rowReorderDisabled
-                                                    : ep().rowMoveUp
-                                            }
-                                            title={
-                                                filterActive()
-                                                    ? ep().rowReorderDisabled
-                                                    : ep().rowMoveUp
-                                            }
-                                            disabled={filterActive() || i === 0}
-                                            onClick={() => moveModel(i, -1)}
-                                        >
-                                            ↑
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="ch-op"
-                                            aria-label={
-                                                filterActive()
-                                                    ? ep().rowReorderDisabled
-                                                    : ep().rowMoveDown
-                                            }
-                                            title={
-                                                filterActive()
-                                                    ? ep().rowReorderDisabled
-                                                    : ep().rowMoveDown
-                                            }
-                                            disabled={
-                                                filterActive() ||
-                                                i === props.models.length - 1
-                                            }
-                                            onClick={() => moveModel(i, 1)}
-                                        >
-                                            ↓
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="ch-op"
-                                            aria-label={ep().rowDel}
-                                            title={ep().rowDel}
-                                            onClick={() =>
-                                                removeModels(new Set([i]))
-                                            }
-                                        >
-                                            <Icon name="close" size={14} />
-                                        </button>
-                                    </td>
-                                </tr>
-                            )}
-                        </For>
-                    </Show>
-                </tbody>
-            </table>
+                                        </td>
+                                    </tr>
+                                )}
+                            </For>
+                        </Show>
+                    </tbody>
+                </table>
             </div>
         </>
     );

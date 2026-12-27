@@ -83,9 +83,7 @@ const HTML_FALLBACK_CODES: ReadonlySet<string> = new Set([
     "no_latex_source",
 ]);
 
-export function createHtmlFallback(deps: {
-    task(): TaskSnapshot | null;
-}) {
+export function createHtmlFallback(deps: { task(): TaskSnapshot | null }) {
     const [htmlBusy, setHtmlBusy] = createSignal(false);
     const [htmlErr, setHtmlErr] = createSignal("");
 
@@ -180,24 +178,35 @@ export async function pollChunkRetranslate(opts: {
     maxPolls: number;
     alive(): boolean;
 }): Promise<TaskChunkRow | null> {
-    const { cursor } = await api.retranslateChunk(opts.taskId, opts.seq, undefined, {
-        chunkId: opts.chunkId,
-        dualVersion: opts.dualVersion,
-    });
+    const { cursor } = await api.retranslateChunk(
+        opts.taskId,
+        opts.seq,
+        undefined,
+        {
+            chunkId: opts.chunkId,
+            dualVersion: opts.dualVersion,
+        },
+    );
     for (let i = 0; i < opts.maxPolls && opts.alive(); i++) {
         await new Promise((r) => window.setTimeout(r, opts.pollMs));
         if (!opts.alive()) return null;
-        const page = await api.taskChunksSeqs(opts.taskId, [opts.seq], cursor)
+        const page = await api
+            .taskChunksSeqs(opts.taskId, [opts.seq], cursor)
             .catch((error) => {
-                if (error instanceof ApiError && error.status === 409) throw error;
+                if (error instanceof ApiError && error.status === 409)
+                    throw error;
                 return undefined;
             });
         const row = page?.chunks.find((c) => c.seq === opts.seq);
         if (row?.status !== "ok") continue;
         if (opts.chunkId && row.chunk_id !== opts.chunkId) continue;
         // 同文重译靠目标段发布事件确认。旧服务没有游标才退回内容比较。
-        if (cursor ? page?.cursor === cursor
-            : opts.prevStatus !== "ok" || row.zh !== opts.prevZh) return row;
+        if (
+            cursor
+                ? page?.cursor === cursor
+                : opts.prevStatus !== "ok" || row.zh !== opts.prevZh
+        )
+            return row;
     }
     return null;
 }

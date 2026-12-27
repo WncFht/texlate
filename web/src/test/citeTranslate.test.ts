@@ -604,7 +604,9 @@ describe("setAuthHost 内置 pendingAuth 回放（零 monkeypatch）", () => {
     it("onNeedAuth 在 authHost 未注册时暂存 retry，注册 authHost 后自动回放", async () => {
         const post = vi
             .fn()
-            .mockRejectedValueOnce(new ApiError(401, "need key", "auth_required"))
+            .mockRejectedValueOnce(
+                new ApiError(401, "need key", "auth_required"),
+            )
             .mockResolvedValueOnce(accepted(9));
         const openPanel = vi.fn();
         const ct = createCiteTranslate({

@@ -161,9 +161,7 @@ export default function Toolbar(props: Props) {
     const renderThemeSelect = (inMenu: boolean) => (
         <select
             class={
-                inMenu
-                    ? "tb-select tx-select"
-                    : "tb-select tb-opt tx-select"
+                inMenu ? "tb-select tx-select" : "tb-select tb-opt tx-select"
             }
             role={inMenu ? "menuitem" : undefined}
             tabIndex={inMenu ? -1 : undefined}
@@ -188,9 +186,7 @@ export default function Toolbar(props: Props) {
     const renderZoomSelect = (inMenu: boolean) => (
         <select
             class={
-                inMenu
-                    ? "tb-select tx-select"
-                    : "tb-select tb-opt tx-select"
+                inMenu ? "tb-select tx-select" : "tb-select tb-opt tx-select"
             }
             role={inMenu ? "menuitem" : undefined}
             tabIndex={inMenu ? -1 : undefined}
@@ -319,7 +315,9 @@ export default function Toolbar(props: Props) {
                         <input
                             type="number"
                             min={1}
-                            max={props.numPages > 0 ? props.numPages : undefined}
+                            max={
+                                props.numPages > 0 ? props.numPages : undefined
+                            }
                             value={draft()}
                             onInput={(e) => setDraft(e.currentTarget.value)}
                             onFocus={() => setEditing(true)}
@@ -338,11 +336,15 @@ export default function Toolbar(props: Props) {
                             }}
                             aria-label={props.pageUnit ?? t.reader.page}
                         />
-                        <span class="tb-page-total">/ {props.numPages || "—"}</span>
+                        <span class="tb-page-total">
+                            / {props.numPages || "—"}
+                        </span>
                         <button
                             type="button"
                             class="tb-btn tb-page-btn"
-                            disabled={!props.numPages || props.page >= props.numPages}
+                            disabled={
+                                !props.numPages || props.page >= props.numPages
+                            }
                             title={t.reader.nextPage}
                             aria-label={t.reader.nextPage}
                             onClick={() => stepPage(1)}

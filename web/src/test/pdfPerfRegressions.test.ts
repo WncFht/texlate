@@ -109,7 +109,14 @@ afterEach(() => {
 });
 
 function makeFakeCtx(opts?: {
-    transform?: { a: number; b: number; c: number; d: number; e: number; f: number };
+    transform?: {
+        a: number;
+        b: number;
+        c: number;
+        d: number;
+        e: number;
+        f: number;
+    };
     lineWidth?: number;
 }) {
     let m = opts?.transform ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
@@ -810,7 +817,11 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
             setScaleVal("page-fit");
             fireResize(1024);
             vi.advanceTimersByTime(80);
-            expect(scaleWrites).toEqual(["page-width", "page-width", "page-fit"]);
+            expect(scaleWrites).toEqual([
+                "page-width",
+                "page-width",
+                "page-fit",
+            ]);
 
             // 6. wasHidden 切可见时立即失效几何缓存，后续读取不拿旧 offsetTop
             const handle = readyHandle as unknown as {

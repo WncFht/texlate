@@ -393,9 +393,9 @@ describe("beadTextOf", () => {
         const b0 = PDF_SENTMAP.beads[0]!;
         expect(beadTextOf(b0, "en", PDF_CHUNKS[0])).toBe("First sentence $x$.");
         expect(beadTextOf(b0, "zh", PDF_CHUNKS[0])).toBe("第一句 $x$。");
-        expect(
-            beadTextOf({ s: 10, e: [], z: [] }, "en", PDF_CHUNKS[0]),
-        ).toBe("");
+        expect(beadTextOf({ s: 10, e: [], z: [] }, "en", PDF_CHUNKS[0])).toBe(
+            "",
+        );
         expect(
             beadTextOf(
                 { s: 10, e: [], z: [], eo: [-5, 999] },
@@ -531,24 +531,24 @@ describe("PDF cursor modal (SentMapIndex)", () => {
         sendKey(enFix.container, "v");
         sendKey(enFix.container, "Enter");
         expect(pdfCur.state.mode).toBe("selected");
-        expect(
-            enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length,
-        ).toBe(1);
-        expect(
-            enFix.pageMap.get(1)!.querySelectorAll(".sa-flash").length,
-        ).toBe(1);
+        expect(enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length).toBe(
+            1,
+        );
+        expect(enFix.pageMap.get(1)!.querySelectorAll(".sa-flash").length).toBe(
+            1,
+        );
         sendKey(enFix.container, "Enter");
         expect(pdfCur.state.mode).toBe("cursor");
-        expect(
-            enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length,
-        ).toBe(0);
+        expect(enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length).toBe(
+            0,
+        );
         sendKey(enFix.container, "Enter");
         sendKey(enFix.container, "Escape");
         expect(pdfCur.state.mode).toBe("idle");
         expect(enFix.overlay.hasActive()).toBe(false);
-        expect(
-            enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length,
-        ).toBe(0);
+        expect(enFix.pageMap.get(1)!.querySelectorAll(".sa-hot").length).toBe(
+            0,
+        );
         expect(document.activeElement).toBe(enFix.container);
     });
 
@@ -561,21 +561,24 @@ describe("PDF cursor modal (SentMapIndex)", () => {
             side: "translated",
         });
         expect(notifySpy).toHaveBeenCalledWith("info", "第一句 $x$。");
-        expect(
-            zhFix.pageMap.get(1)!.querySelectorAll(".sa-peer").length,
-        ).toBe(1);
+        expect(zhFix.pageMap.get(1)!.querySelectorAll(".sa-peer").length).toBe(
+            1,
+        );
         sendKey(enFix.container, "y");
         await Promise.resolve();
         expect(pdfClip).toBe("第一句 $x$。");
 
         // 切到仅英文的 seq=100 → t 提示无对位译文，同时清除上一句 peer 高亮
         sendKey(enFix.container, "End");
-        expect(
-            zhFix.pageMap.get(1)!.querySelectorAll(".sa-peer").length,
-        ).toBe(0);
+        expect(zhFix.pageMap.get(1)!.querySelectorAll(".sa-peer").length).toBe(
+            0,
+        );
         notifySpy.mockClear();
         sendKey(enFix.container, "t");
-        expect(notifySpy).toHaveBeenCalledWith("info", t.reader.cursorNoAligned);
+        expect(notifySpy).toHaveBeenCalledWith(
+            "info",
+            t.reader.cursorNoAligned,
+        );
         sendKey(enFix.container, "c");
         await Promise.resolve();
         expect(pdfClip).toBe("English only sentence.");

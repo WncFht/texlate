@@ -303,7 +303,8 @@ export const t = {
         axDigest: "alphaXiv 导读",
         guide: "导读",
         helpGuide: "切换到导读",
-        helpCursor: "句游标（HTML/DOM 视图）：v 进入，j/k 逐句，Enter 选句，t 对侧译文，c 复制",
+        helpCursor:
+            "句游标（HTML/DOM 视图）：v 进入，j/k 逐句，Enter 选句，t 对侧译文，c 复制",
         cursorNoAligned: "未找到对侧对应句",
         guideEmpty: "本篇暂无 alphaXiv 导读",
         guideOpen: "在 alphaXiv 上打开",
@@ -539,7 +540,8 @@ export const t = {
             discardConfirm: "有未保存的更改，确定放弃并关闭吗？",
             route: "路由",
             routeAuto: "自动 · 自上而下顺位",
-            routeHint: "选「渠道 · 模型」锁定该渠道；自动 = 按列表顺序取首个可用",
+            routeHint:
+                "选「渠道 · 模型」锁定该渠道；自动 = 按列表顺序取首个可用",
             chAuto: "{name} · 首选模型",
             autoModel: "自动 · {model}",
             at: "探测于 {at}",
@@ -568,7 +570,8 @@ export const t = {
             rowReorderDisabled: "搜索过滤期间禁用排序",
             rowTest: "测试此模型",
             rowDel: "删除",
-            modelsEmpty: "尚无模型——「添加模型」手动录入或「获取模型」从渠道拉取",
+            modelsEmpty:
+                "尚无模型——「添加模型」手动录入或「获取模型」从渠道拉取",
             selN: "已选 {n} 项",
             batchLower: "转小写",
             batchStrip: "去来源",

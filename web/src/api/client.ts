@@ -3,11 +3,7 @@
 // 导入侧一律走本文件（ESLint no-restricted-imports 强制单入口）。
 
 export * from "./types";
-export {
-    api,
-    appendDownloadParam,
-    REQUEST_TIMEOUT_MS,
-} from "./rest";
+export { api, appendDownloadParam, REQUEST_TIMEOUT_MS } from "./rest";
 export {
     forgetTaskEvents,
     liveSeqWatermark,

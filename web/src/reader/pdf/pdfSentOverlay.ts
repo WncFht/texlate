@@ -102,7 +102,10 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
         for (const r of bead.z) pushBox(zhPages, beadId, bead.s, r);
     }
 
-    const rectsOf = (side: OverlaySide, beadId: number): readonly SentRect[] => {
+    const rectsOf = (
+        side: OverlaySide,
+        beadId: number,
+    ): readonly SentRect[] => {
         const bead = beads[beadId];
         if (!bead) return [];
         return side === "en" ? bead.e : bead.z;
@@ -178,7 +181,10 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
 }
 
 export interface PdfOverlayEventBus {
-    on(eventName: string, listener: (evt: { pageNumber?: number }) => void): void;
+    on(
+        eventName: string,
+        listener: (evt: { pageNumber?: number }) => void,
+    ): void;
     off(
         eventName: string,
         listener: (evt: { pageNumber?: number }) => void,
@@ -300,7 +306,9 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         if (!rects?.length) {
             const ov = overlays.get(page);
             if (ov) {
-                for (const el of ov.querySelectorAll(`[data-sa-slot="${slot}"]`)) {
+                for (const el of ov.querySelectorAll(
+                    `[data-sa-slot="${slot}"]`,
+                )) {
                     el.remove();
                 }
             }
@@ -360,7 +368,9 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
     ) => {
         if (disposed) return;
         const prev = slotRects[slot];
-        const next = rects.length ? groupByPage(rects) : new Map<number, SentRect[]>();
+        const next = rects.length
+            ? groupByPage(rects)
+            : new Map<number, SentRect[]>();
         const affected = new Set<number>([...prev.keys(), ...next.keys()]);
         slotRects[slot] = next;
 

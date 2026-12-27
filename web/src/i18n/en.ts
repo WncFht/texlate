@@ -378,8 +378,7 @@ export const t = {
         annotOffTip: "Turn off highlighting",
         annotSave: "Download annotated copy",
         annotSaveEmpty: "No annotations yet — mark text with ✎ first",
-        annotUnsaved:
-            "Unsaved annotations — click to download annotated copy",
+        annotUnsaved: "Unsaved annotations — click to download annotated copy",
         annotLeaveConfirm:
             "You have unsaved highlight annotations. Leave anyway?",
         findNone: "No matches",

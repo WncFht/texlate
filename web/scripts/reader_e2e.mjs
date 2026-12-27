@@ -31,8 +31,9 @@ await page.waitForTimeout(800);
 
 // 1. 直连 pdfjs-dist@6.3 容器契约（零 @pdfslick 遗留类）
 const dom = await page.evaluate(() => ({
-    stages: document.querySelectorAll(".pdf-stage > .pdf-container > .pdfViewer")
-        .length,
+    stages: document.querySelectorAll(
+        ".pdf-stage > .pdf-container > .pdfViewer",
+    ).length,
     pages: document.querySelectorAll(".pdfViewer .page").length,
     legacy: document.querySelectorAll(
         ".pdfSlickContainer, .pdfSlickViewer, .pdfSlickThumbHolder",
@@ -94,7 +95,7 @@ check(
 );
 
 // 5. 色板切换与 none 还原（验证 P0 #6 Blender detach）
-const themeSelect = page.locator('.reader-toolbar select[aria-label]').last();
+const themeSelect = page.locator(".reader-toolbar select[aria-label]").last();
 await themeSelect.selectOption("sepia");
 await page.waitForTimeout(400);
 const sepiaBg = await page.evaluate(() =>

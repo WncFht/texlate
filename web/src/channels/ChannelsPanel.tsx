@@ -27,7 +27,9 @@ import {
     type Draft,
 } from "./model";
 
-export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {}) {
+export default function ChannelsPanel(
+    props: { skipInitialLoad?: boolean } = {},
+) {
     const [draft, setDraft] = createSignal<Draft | null>(null);
     const [busy, setBusy] = createSignal("");
     const [probing, setProbing] = createSignal(false);
@@ -72,8 +74,7 @@ export default function ChannelsPanel(props: { skipInitialLoad?: boolean } = {})
     const presets = () => settingsStore.channelPresets();
     const reportOf = (c: Channel) => probeOut()[c.id] ?? c.last_probe ?? null;
     const presetName = (id: string): string =>
-        presets().find((p) => p.id === id)?.name ??
-        (id === "custom" ? "" : id);
+        presets().find((p) => p.id === id)?.name ?? (id === "custom" ? "" : id);
     const testChannel = () => {
         const id = testId();
         return id ? (channels().find((c) => c.id === id) ?? null) : null;

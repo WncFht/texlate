@@ -548,11 +548,7 @@ export class Blender {
         return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
     }
 
-    private expandPathPointWith(
-        m: DOMMatrixReadOnly,
-        x: number,
-        y: number,
-    ) {
+    private expandPathPointWith(m: DOMMatrixReadOnly, x: number, y: number) {
         const px = m.a * x + m.c * y + m.e;
         const py = m.b * x + m.d * y + m.f;
         if (!Number.isFinite(px) || !Number.isFinite(py)) return;
@@ -636,9 +632,7 @@ export class Blender {
             set: (v: string | CanvasGradient | CanvasPattern) => {
                 originalSet.call(ctx, v);
                 const cur = originalGet.call(ctx) as
-                    | string
-                    | CanvasGradient
-                    | CanvasPattern;
+                    string | CanvasGradient | CanvasPattern;
                 const mapped = this.getCanvasStyle(cur);
                 if (mapped !== undefined) originalSet.call(ctx, mapped);
             },
@@ -767,14 +761,7 @@ export class Blender {
         for (let i = 0; i < data.length; i += 4 * step) {
             if (data[i + 3]! < 32) continue;
             total++;
-            if (
-                this.isNeutral(
-                    data[i]!,
-                    data[i + 1]!,
-                    data[i + 2]!,
-                    deviation,
-                )
-            )
+            if (this.isNeutral(data[i]!, data[i + 1]!, data[i + 2]!, deviation))
                 neutral++;
         }
         return total ? neutral / total : 0;

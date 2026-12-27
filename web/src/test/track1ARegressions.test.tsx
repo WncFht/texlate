@@ -61,7 +61,11 @@ const baseHit = (): HitCtx => ({
         targetEl: null,
         anchorEl: null,
     },
-    math: { tex: "x^2", mathml: "<math><msup><mi>x</mi><mn>2</mn></msup></math>", el: null },
+    math: {
+        tex: "x^2",
+        mathml: "<math><msup><mi>x</mi><mn>2</mn></msup></math>",
+        el: null,
+    },
     sent: { sid: null, bead: null },
     chunk: {
         key: "0",
@@ -116,9 +120,15 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
             document.body,
         );
 
-        expect(document.querySelector(".reader-toolbar .tb-left")).not.toBeNull();
-        expect(document.querySelector(".reader-toolbar .tb-center")).not.toBeNull();
-        expect(document.querySelector(".reader-toolbar .tb-right")).not.toBeNull();
+        expect(
+            document.querySelector(".reader-toolbar .tb-left"),
+        ).not.toBeNull();
+        expect(
+            document.querySelector(".reader-toolbar .tb-center"),
+        ).not.toBeNull();
+        expect(
+            document.querySelector(".reader-toolbar .tb-right"),
+        ).not.toBeNull();
         expect(
             document.querySelector('.reader-toolbar > a[href="#/tasks"]'),
         ).toBeNull();
@@ -180,9 +190,14 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
                 `button[aria-label="${label}"]`,
             );
             expect(btn, label).not.toBeNull();
-            expect(btn!.querySelector("svg.tx-icon"), `${label} svg`).not.toBeNull();
+            expect(
+                btn!.querySelector("svg.tx-icon"),
+                `${label} svg`,
+            ).not.toBeNull();
         }
-        expect(document.querySelectorAll(".reader-toolbar .tb-sep").length).toBeGreaterThanOrEqual(2);
+        expect(
+            document.querySelectorAll(".reader-toolbar .tb-sep").length,
+        ).toBeGreaterThanOrEqual(2);
 
         const moreBtn = document.querySelector<HTMLButtonElement>(
             `button[aria-label="${t.reader.more}"]`,
@@ -190,12 +205,14 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
         moreBtn.click();
         const menu = document.querySelector(".tb-more-wrap .tb-menu")!;
         expect(menu).not.toBeNull();
-        const labels = [...menu.querySelectorAll(".tb-menu-row .tb-menu-label")].map(
-            (el) => el.textContent?.trim(),
-        );
+        const labels = [
+            ...menu.querySelectorAll(".tb-menu-row .tb-menu-label"),
+        ].map((el) => el.textContent?.trim());
         expect(labels).toContain(t.reader.appearance);
         expect(labels).toContain(t.reader.zoom);
-        expect(menu.querySelectorAll("a svg.tx-icon, button svg.tx-icon").length).toBeGreaterThanOrEqual(4);
+        expect(
+            menu.querySelectorAll("a svg.tx-icon, button svg.tx-icon").length,
+        ).toBeGreaterThanOrEqual(4);
     });
 
     it("stats 胶囊包裹 .tb-stats-text、桌面下载项包裹 span、guide 模式隐藏翻页与缩放、numPages=0 不写非法 max", () => {
@@ -300,7 +317,9 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
         );
 
         // 无 onStats、无 onShare、无 downloads：桌面无 .tb-sep，窄屏折叠段无 .tb-menu-sep
-        expect(document.querySelectorAll(".reader-toolbar .tb-sep")).toHaveLength(0);
+        expect(
+            document.querySelectorAll(".reader-toolbar .tb-sep"),
+        ).toHaveLength(0);
         const moreBtn = document.querySelector<HTMLButtonElement>(
             `button[aria-label="${t.reader.more}"]`,
         )!;
@@ -313,14 +332,18 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
         setDownloads([
             { kind: "dual.pdf", label: "双语 PDF", url: "/dl/dual.pdf" },
         ]);
-        expect(document.querySelectorAll(".reader-toolbar .tb-sep")).toHaveLength(0);
+        expect(
+            document.querySelectorAll(".reader-toolbar .tb-sep"),
+        ).toHaveLength(0);
         expect(
             document.querySelectorAll(".tb-menu-narrow .tb-menu-sep"),
         ).toHaveLength(1);
 
         // 开启 onStats：桌面恢复 1 条 .tb-sep，窄屏顶部与下载前各 1 条分隔线
         setWithStats(true);
-        expect(document.querySelectorAll(".reader-toolbar .tb-sep")).toHaveLength(1);
+        expect(
+            document.querySelectorAll(".reader-toolbar .tb-sep"),
+        ).toHaveLength(1);
         expect(
             document.querySelectorAll(".tb-menu-narrow .tb-menu-sep"),
         ).toHaveLength(2);
@@ -500,7 +523,9 @@ describe("Track 1A: PdfChrome 未保存批注保护", () => {
         expect(evClean.defaultPrevented).toBe(false);
 
         setDirty(true);
-        expect(document.querySelector(".rail-btn.has-annot .rail-dot")).not.toBeNull();
+        expect(
+            document.querySelector(".rail-btn.has-annot .rail-dot"),
+        ).not.toBeNull();
         const evDirty = new Event("beforeunload", { cancelable: true });
         window.dispatchEvent(evDirty);
         expect(evDirty.defaultPrevented).toBe(true);

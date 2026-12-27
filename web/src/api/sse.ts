@@ -26,11 +26,7 @@ const BASE = "/api";
  *  closed        —— 彻底断开（终态收尾/服务端 HTTP 错误终拒/主动 close）
  */
 export type TransportState =
-    | "live"
-    | "connecting"
-    | "reconnecting"
-    | "polling"
-    | "closed";
+    "live" | "connecting" | "reconnecting" | "polling" | "closed";
 
 /** close 归因：local=主动 close/终态/淘汰；remote=EventSource onerror CLOSED */
 export type CloseReason = "local" | "remote";

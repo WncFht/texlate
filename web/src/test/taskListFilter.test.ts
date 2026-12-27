@@ -271,7 +271,8 @@ describe("U8：行内快捷臂", () => {
             [...root.querySelectorAll(".task-wrap")].find((w) =>
                 w.textContent?.includes("auth delta"),
             )!;
-        const link = () => row().querySelector("a.task-act") as HTMLAnchorElement;
+        const link = () =>
+            row().querySelector("a.task-act") as HTMLAnchorElement;
         expect(link().getAttribute("href")).toBe("#/settings");
         expect(row().querySelector("button.task-act")).toBeNull();
 

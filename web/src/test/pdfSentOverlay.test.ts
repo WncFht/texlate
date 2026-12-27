@@ -42,10 +42,7 @@ function makeBus(): PdfOverlayEventBus & {
     dispatch(name: string, payload?: { pageNumber?: number }): void;
     listenerCount(name: string): number;
 } {
-    const map = new Map<
-        string,
-        Set<(evt: { pageNumber?: number }) => void>
-    >();
+    const map = new Map<string, Set<(evt: { pageNumber?: number }) => void>>();
     return {
         on(name, fn) {
             let s = map.get(name);
@@ -420,8 +417,12 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
                 clientY: 215,
             }),
         );
-        expect(enFx.container.querySelectorAll('[data-sa-slot="hot"]')).toHaveLength(1);
-        expect(zhFx.container.querySelectorAll('[data-sa-slot="peer"]')).toHaveLength(1);
+        expect(
+            enFx.container.querySelectorAll('[data-sa-slot="hot"]'),
+        ).toHaveLength(1);
+        expect(
+            zhFx.container.querySelectorAll('[data-sa-slot="peer"]'),
+        ).toHaveLength(1);
 
         // 拖拽 >5px 守卫
         p1.dispatchEvent(
@@ -475,9 +476,15 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
             "land:1",
         ]);
         expect(binding.hasActive()).toBe(true);
-        expect(enFx.container.querySelectorAll('[data-sa-slot="active"]')).toHaveLength(1);
-        expect(zhFx.container.querySelectorAll('[data-sa-slot="active"]')).toHaveLength(1);
-        expect(zhFx.container.querySelectorAll('[data-sa-slot="flash"]')).toHaveLength(1);
+        expect(
+            enFx.container.querySelectorAll('[data-sa-slot="active"]'),
+        ).toHaveLength(1);
+        expect(
+            zhFx.container.querySelectorAll('[data-sa-slot="active"]'),
+        ).toHaveLength(1);
+        expect(
+            zhFx.container.querySelectorAll('[data-sa-slot="flash"]'),
+        ).toHaveLength(1);
         expect(landRects).toHaveBeenCalledTimes(1);
 
         // 接入 EscStack：sent 层清空双侧 active
@@ -711,9 +718,8 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
         const enHandle = makeFakeHandle("original", enFx, () => {});
         const zhHandle = makeFakeHandle("translated", zhFx, () => {});
 
-        const [sentmapIndex, setSentmapIndex] = createSignal<SentMapIndex | null>(
-            idx1,
-        );
+        const [sentmapIndex, setSentmapIndex] =
+            createSignal<SentMapIndex | null>(idx1);
         const [handles] = createSignal({
             original: enHandle,
             translated: zhHandle,
@@ -747,8 +753,12 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
         zhFx.overlay.setSlot("peer", SAMPLE_MAP.beads[0]!.z);
         zhFx.overlay.setSlot("active", SAMPLE_MAP.beads[0]!.z);
         zhFx.overlay.setSlot("flash", SAMPLE_MAP.beads[0]!.z);
-        expect(enFx.container.querySelectorAll(".sa-box").length).toBeGreaterThan(0);
-        expect(zhFx.container.querySelectorAll(".sa-box").length).toBeGreaterThan(0);
+        expect(
+            enFx.container.querySelectorAll(".sa-box").length,
+        ).toBeGreaterThan(0);
+        expect(
+            zhFx.container.querySelectorAll(".sa-box").length,
+        ).toBeGreaterThan(0);
 
         // 模拟 preserveReading 重载带来新 SentMapIndex 实例
         setSentmapIndex(idx2);

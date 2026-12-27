@@ -184,7 +184,13 @@ describe("SyncEngine", () => {
         A.fel.scrollTo(400);
         await flush();
         expect(B.fel.scrollTop).toBe(0);
-        for (const ev of ["scroll", "wheel", "touchstart", "pointerdown", "keydown"]) {
+        for (const ev of [
+            "scroll",
+            "wheel",
+            "touchstart",
+            "pointerdown",
+            "keydown",
+        ]) {
             expect(A.fel.listenerCount(ev)).toBe(0);
             expect(B.fel.listenerCount(ev)).toBe(0);
         }

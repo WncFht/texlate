@@ -300,9 +300,7 @@ export default function ChannelDrawer(props: {
             .filter((m) => m.model.trim())
             .map((m) => {
                 const red = (m.redirect_model ?? "").trim();
-                return red
-                    ? `${m.model.trim()},${red}`
-                    : m.model.trim();
+                return red ? `${m.model.trim()},${red}` : m.model.trim();
             });
         if (!rows.length) return;
         const lines = rows.join("\n");
@@ -409,8 +407,7 @@ export default function ChannelDrawer(props: {
                                                                       models: [],
                                                                       key_env:
                                                                           "",
-                                                                      has_env_key:
-                                                                          false,
+                                                                      has_env_key: false,
                                                                   } satisfies ChannelPreset,
                                                               ]),
                                                     ]}
@@ -543,7 +540,10 @@ export default function ChannelDrawer(props: {
                                 </div>
                             </div>
                             <Show when={props.error}>
-                                <p class="form-error ch-drawer-err" role="alert">
+                                <p
+                                    class="form-error ch-drawer-err"
+                                    role="alert"
+                                >
                                     {props.error}
                                 </p>
                             </Show>
@@ -551,7 +551,9 @@ export default function ChannelDrawer(props: {
                                 <button
                                     type="button"
                                     class="btn-primary"
-                                    disabled={props.busy || !d().base_url.trim()}
+                                    disabled={
+                                        props.busy || !d().base_url.trim()
+                                    }
                                     onClick={() => props.onSave()}
                                 >
                                     {props.busy ? t.settings.saving : ep().save}

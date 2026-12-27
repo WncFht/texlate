@@ -144,7 +144,9 @@ export function createNavController(store: ReaderStore) {
             swapped: store.swapped(),
             document_version: store.info()?.documents.translated?.version,
         };
-        void api.putPosition(store.taskId(), state, opts).catch(() => undefined);
+        void api
+            .putPosition(store.taskId(), state, opts)
+            .catch(() => undefined);
     };
 
     const persistPosition = () => {
@@ -288,7 +290,13 @@ export function createNavController(store: ReaderStore) {
         pendingMirror.delete(dstSide);
         const dh = store.handles()[dstSide];
         if (!dh) {
-            pendingMirror.set(dstSide, { dest, srcSide, epoch, source, hasBase });
+            pendingMirror.set(dstSide, {
+                dest,
+                srcSide,
+                epoch,
+                source,
+                hasBase,
+            });
             return;
         }
         onNavBegin();
@@ -352,7 +360,10 @@ export function createNavController(store: ReaderStore) {
                     if (mirrorTimers.get(dstSide) === timer) {
                         mirrorTimers.delete(dstSide);
                     }
-                    if (epoch !== navEpoch || pendingMirror.get(dstSide) !== item) {
+                    if (
+                        epoch !== navEpoch ||
+                        pendingMirror.get(dstSide) !== item
+                    ) {
                         return;
                     }
                     pendingMirror.delete(dstSide);
@@ -602,9 +613,7 @@ export function createNavController(store: ReaderStore) {
         for (const s of ["original", "translated"] as const) {
             if (next === "split" || next === s) continue;
             const h = store.handles()[s] as
-                | PaneHandle
-                | DomPaneHandle
-                | undefined;
+                PaneHandle | DomPaneHandle | undefined;
             for (const layer of ["cite", "find", "info"] as const) {
                 try {
                     if (h?.escOpen?.(layer)) h.escClose?.(layer);
@@ -615,10 +624,7 @@ export function createNavController(store: ReaderStore) {
         }
     };
 
-    const planModeChange = (
-        next: Mode,
-        opts?: { skipAutoJump?: boolean },
-    ) => {
+    const planModeChange = (next: Mode, opts?: { skipAutoJump?: boolean }) => {
         if (next === store.mode()) return;
         closeHiddenOverlays(next);
         if (modeJumpRaf) {

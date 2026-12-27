@@ -44,9 +44,7 @@ export default function RouteBar(props: {
     const pinCooling = () => {
         const cid = props.view.route.channel_id;
         return (
-            cid != null &&
-            cid !== "auto" &&
-            props.view.cooling.includes(cid)
+            cid != null && cid !== "auto" && props.view.cooling.includes(cid)
         );
     };
 

@@ -7926,9 +7926,21 @@
             "kind": "macro",
             "package": "manual",
             "signature": "s o m o m o m",
-            "arg_roles": ["skip", "skip", "skip", "skip", "skip", "skip", "text"],
+            "arg_roles": [
+                "skip",
+                "skip",
+                "skip",
+                "skip",
+                "skip",
+                "skip",
+                "text"
+            ],
             "policy": "chunk-arg",
-            "source": ["manual", "guessed-signature", "illegal-unit-wave:fixup-opt"]
+            "source": [
+                "manual",
+                "guessed-signature",
+                "illegal-unit-wave:fixup-opt"
+            ]
         },
         "multirowcell": {
             "name": "multirowcell",

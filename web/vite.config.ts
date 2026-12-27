@@ -112,12 +112,7 @@ function katexWoff2Only(): Plugin {
 const API_TARGET = process.env.VITE_API_TARGET ?? "http://127.0.0.1:8765";
 
 export default defineConfig({
-    plugins: [
-        solid(),
-        pdfjsDevAssets(),
-        katexWoff2Only(),
-        pdfjsAssetsPlugin(),
-    ],
+    plugins: [solid(), pdfjsDevAssets(), katexWoff2Only(), pdfjsAssetsPlugin()],
     server: {
         port: 5199,
         strictPort: true,

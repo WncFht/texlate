@@ -243,7 +243,11 @@ export default function PdfPane(props: PdfPaneProps) {
             if (typeof dest === "string") {
                 const pt = await destIndex.resolveDest(dest);
                 return pt
-                    ? { page: pt.page, fraction: pt.frac, x: pt.fx ?? undefined }
+                    ? {
+                          page: pt.page,
+                          fraction: pt.frac,
+                          x: pt.fx ?? undefined,
+                      }
                     : null;
             }
             if (Array.isArray(dest)) {
@@ -345,7 +349,8 @@ export default function PdfPane(props: PdfPaneProps) {
             const cur = session();
             if (!cur || cur.viewer.container !== container) return;
             if (!cur.loaded() || cur.numPages() <= 0) return;
-            if ((cur.viewer as { pagesCount?: number }).pagesCount === 0) return;
+            if ((cur.viewer as { pagesCount?: number }).pagesCount === 0)
+                return;
             const sv = untrack(() => props.scaleValue) ?? "page-width";
             if (!isRelativeScale(sv)) return;
             cur.setScaleValue(sv);

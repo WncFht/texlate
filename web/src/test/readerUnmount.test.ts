@@ -89,10 +89,7 @@ describe("Reader 编排", () => {
     it("进行中 → watch + 进度视图 + 标题带进度；卸载 → unwatch + 标题还原", async () => {
         const unwatch = vi.spyOn(taskStore, "unwatch");
         const prevTitle = document.title;
-        dispose = render(
-            () => Reader({ taskId: "t1" }),
-            document.body,
-        );
+        dispose = render(() => Reader({ taskId: "t1" }), document.body);
         await vi.waitFor(() =>
             expect(mocks.openTaskEvents).toHaveBeenCalledWith(
                 "t1",
@@ -108,10 +105,7 @@ describe("Reader 编排", () => {
     });
 
     it("后台 tab 收到 done → 标题闪【完成】", async () => {
-        dispose = render(
-            () => Reader({ taskId: "t1" }),
-            document.body,
-        );
+        dispose = render(() => Reader({ taskId: "t1" }), document.body);
         await vi.waitFor(() => expect(mocks.openTaskEvents).toHaveBeenCalled());
         // 真实服务器建连即推 snapshot 帧（upsertTask 填充行——done 只补丁在册行）
         handlersOf(0).snapshot?.(snap());

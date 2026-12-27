@@ -91,10 +91,7 @@ const EMPTY_INDEX: SeqIndex = {
     projLands: [],
 };
 
-const indexCache = new WeakMap<
-    SeqPosMap,
-    Partial<Record<SaSide, SeqIndex>>
->();
+const indexCache = new WeakMap<SeqPosMap, Partial<Record<SaSide, SeqIndex>>>();
 
 /** 构建（并按 WeakMap 记忆化）单侧 SeqIndex——60ms 悬停零排序、零全表扫描 */
 export function buildSeqIndex(map: SeqPosMap, side: SaSide): SeqIndex {

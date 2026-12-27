@@ -62,13 +62,9 @@ const feedCacheKey = () => `${sort()}|${interval()}`;
 
 const cardDesc = (p: DiscoverPaper): string => {
     const summary = p.paper_summary as
-        | { feedDescription?: string; summary?: string }
-        | undefined;
+        { feedDescription?: string; summary?: string } | undefined;
     return (
-        p.feed_description ||
-        summary?.feedDescription ||
-        summary?.summary ||
-        ""
+        p.feed_description || summary?.feedDescription || summary?.summary || ""
     );
 };
 
@@ -76,8 +72,7 @@ const cardDesc = (p: DiscoverPaper): string => {
 const cardMeta = (p: DiscoverPaper): string => {
     const parts: string[] = [];
     const v = p.metrics?.visits_count as
-        | { last_7_days?: number; all?: number }
-        | undefined;
+        { last_7_days?: number; all?: number } | undefined;
     const visits = v?.last_7_days ?? v?.all;
     if (visits != null) {
         parts.push(t.discover.views.replace("{n}", String(visits)));
@@ -423,7 +418,7 @@ export default function Discover() {
                             const showThumb = () =>
                                 Boolean(
                                     p.image_url &&
-                                        !brokenImgs().has(p.image_url),
+                                    !brokenImgs().has(p.image_url),
                                 );
                             return (
                                 <article class="ax-card">

@@ -74,9 +74,7 @@ export {
 export type AnyHandle = PaneHandle | HtmlPaneHandle | DomPaneHandle;
 
 /** 计算终态任务的版本指纹，用于原子重载 reader 视图。 */
-export function revKeyOf(
-    snap: TaskSnapshot | null | undefined,
-): string | null {
+export function revKeyOf(snap: TaskSnapshot | null | undefined): string | null {
     if (!snap || !isTerminal(snap.status)) return null;
     return `rev:${snap.published_rev}:${snap.status}`;
 }
@@ -501,7 +499,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         const initialRow = dual()?.chunks?.find((c) => c.seq === seq);
         const dualUrl = info()?.dual_url;
         const dualVersion = dualUrl
-            ? new URL(dualUrl, document.baseURI).searchParams.get("version") ?? undefined
+            ? (new URL(dualUrl, document.baseURI).searchParams.get("version") ??
+              undefined)
             : undefined;
         const epoch = retryEpoch;
         const current = () => alive && taskId() === id && retryEpoch === epoch;
@@ -521,7 +520,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             });
             if (!current()) return;
             if (updated) {
-                const currentId = dual()?.chunks?.find((c) => c.seq === seq)?.chunk_id;
+                const currentId = dual()?.chunks?.find(
+                    (c) => c.seq === seq,
+                )?.chunk_id;
                 if (currentId && currentId !== updated.chunk_id) return;
                 // 版本化 HTML 也要换新 dual_url，为下一次提交提供已发布身份。
                 if (dualVersion || view() === "pdf" || view() === "dom") {

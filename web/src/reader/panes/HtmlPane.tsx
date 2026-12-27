@@ -84,7 +84,12 @@ function parseChunkCite(c: DualChunk): ChunkCiteEntry {
             hasTokens = true;
             citeNums.push(Number(m[2]));
             const keys = body != null ? citeKeys(body) : [];
-            const sent = maskedSentenceAt(en, ph, m.index, m.index + m[0].length);
+            const sent = maskedSentenceAt(
+                en,
+                ph,
+                m.index,
+                m.index + m[0].length,
+            );
             occs.push({
                 seq,
                 charOff: m.index,
@@ -386,7 +391,11 @@ export default function HtmlPane(props: Props) {
         let s = `<section class="chunk" data-chunk="${seqAttr(c.seq)}">`;
         if (props.side === "translated" && chunkUntranslated(c))
             s += `<span class="chunk-badge">${escapeHtml(t.live.untranslated)}</span>`;
-        if (props.canRetranslate && props.onRetranslate && Number.isInteger(c.seq)) {
+        if (
+            props.canRetranslate &&
+            props.onRetranslate &&
+            Number.isInteger(c.seq)
+        ) {
             const busy = props.isRetxPending?.(c.seq);
             s += `<button type="button" class="chunk-retx" data-retx="${seqAttr(c.seq)}" title="${escapeHtml(t.live.retranslate)}"${busy ? " disabled" : ""}>${escapeHtml(busy ? t.live.retranslating : t.live.retranslate)}</button>`;
         }

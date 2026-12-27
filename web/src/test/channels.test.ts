@@ -314,9 +314,8 @@ describe("ChannelsPanel 卡面", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        const sel = document.body.querySelector<HTMLSelectElement>(
-            ".ch-route select",
-        )!;
+        const sel =
+            document.body.querySelector<HTMLSelectElement>(".ch-route select")!;
         // option 值编码 {cid}|{model}——渠道分组 optgroup 下的模型项
         sel.value = "p2|gpt-y";
         sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -335,9 +334,8 @@ describe("ChannelsPanel 卡面", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        const sel = document.body.querySelector<HTMLSelectElement>(
-            ".ch-route select",
-        )!;
+        const sel =
+            document.body.querySelector<HTMLSelectElement>(".ch-route select")!;
         sel.value = "p2|";
         sel.dispatchEvent(new Event("change", { bubbles: true }));
         await flush();
@@ -360,7 +358,12 @@ describe("ChannelsPanel 卡面", () => {
             viewOf(
                 [
                     channel(),
-                    channel({ id: "p2", name: "OR", priority: 5, enabled: false }),
+                    channel({
+                        id: "p2",
+                        name: "OR",
+                        priority: 5,
+                        enabled: false,
+                    }),
                 ],
                 { channel_id: "auto", model: "legacy-m" },
             ),
@@ -368,9 +371,8 @@ describe("ChannelsPanel 卡面", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        const sel = document.body.querySelector<HTMLSelectElement>(
-            ".ch-route select",
-        )!;
+        const sel =
+            document.body.querySelector<HTMLSelectElement>(".ch-route select")!;
         const vals = [...sel.querySelectorAll("option")].map((o) => o.value);
         expect(vals.some((v) => v.startsWith("p2|"))).toBe(false);
         // 合成档回显 auto+model（disabled 占位，切走不可回）
@@ -384,13 +386,9 @@ describe("ChannelsPanel 卡面", () => {
 
     it("钉选渠道冷却中 → 卡片冷却 badge + active 行附解释", async () => {
         mocks.getChannels.mockResolvedValue(
-            viewOf(
-                [channel()],
-                { channel_id: "p1", model: "" },
-                "",
-                "",
-                ["p1"],
-            ),
+            viewOf([channel()], { channel_id: "p1", model: "" }, "", "", [
+                "p1",
+            ]),
         );
         mountToBody(ChannelsPanel);
         await flush();
@@ -405,10 +403,7 @@ describe("ChannelsPanel 卡面", () => {
 
     it("卡面钉到路由钮 → POST route 携带渠道 id；已钉渠道该钮 disabled", async () => {
         mocks.getChannels.mockResolvedValue(
-            viewOf([
-                channel(),
-                channel({ id: "p2", name: "OR", priority: 5 }),
-            ]),
+            viewOf([channel(), channel({ id: "p2", name: "OR", priority: 5 })]),
         );
         mountToBody(ChannelsPanel);
         await flush();
@@ -492,9 +487,8 @@ describe("编辑抽屉", () => {
         const drawer = await openAdd();
 
         // 基本节：base_url
-        const url = drawer.querySelector<HTMLInputElement>(
-            'input[type="url"]',
-        )!;
+        const url =
+            drawer.querySelector<HTMLInputElement>('input[type="url"]')!;
         typeInto(url, "https://openrouter.ai/api/v1");
 
         // 凭据节：inline key
@@ -508,7 +502,11 @@ describe("编辑抽屉", () => {
         // 模型节：加两行录名
         drawerNav(2).click();
         await flush();
-        const addBtn = btnByText(drawer, ".ch-mtools .btn-ghost", EP().addModel)!;
+        const addBtn = btnByText(
+            drawer,
+            ".ch-mtools .btn-ghost",
+            EP().addModel,
+        )!;
         addBtn.click();
         addBtn.click();
         await flush();
@@ -559,16 +557,13 @@ describe("编辑抽屉", () => {
         await flush();
         const drawer = await openAdd();
 
-        const sel = drawer.querySelector<HTMLSelectElement>(
-            ".ch-sec select",
-        )!;
+        const sel = drawer.querySelector<HTMLSelectElement>(".ch-sec select")!;
         sel.value = "deepseek";
         sel.dispatchEvent(new Event("change", { bubbles: true }));
         await flush();
 
-        const url = drawer.querySelector<HTMLInputElement>(
-            'input[type="url"]',
-        )!;
+        const url =
+            drawer.querySelector<HTMLInputElement>('input[type="url"]')!;
         expect(url.value).toBe("https://api.deepseek.com");
         const nameIn = [
             ...drawer.querySelectorAll<HTMLInputElement>(".ch-sec input"),
@@ -637,7 +632,11 @@ describe("编辑抽屉", () => {
         )!;
         selAll.click();
         await flush();
-        const batchDel = btnByText(drawer, ".ch-mbatch .btn-ghost", EP().batchDel)!;
+        const batchDel = btnByText(
+            drawer,
+            ".ch-mbatch .btn-ghost",
+            EP().batchDel,
+        )!;
         batchDel.click();
         await flush();
 
@@ -737,7 +736,11 @@ describe("获取模型勾选器", () => {
         }
         await flush();
 
-        btnByText(document.body, ".ch-box .btn-primary", EP().fetchConfirm)!.click();
+        btnByText(
+            document.body,
+            ".ch-box .btn-primary",
+            EP().fetchConfirm,
+        )!.click();
         await flush();
 
         const cells = [
@@ -746,9 +749,7 @@ describe("获取模型勾选器", () => {
             ),
         ];
         // 追加新勾两条（旧勾不重复入档）→ 3 行模型名格（每行四格 name/redirect/effort/conc）
-        const names = cells
-            .filter((_, i) => i % 4 === 0)
-            .map((c) => c.value);
+        const names = cells.filter((_, i) => i % 4 === 0).map((c) => c.value);
         expect(names).toEqual(["deepseek-chat", "deepseek-reasoner", "new-m"]);
     });
 });
@@ -911,9 +912,8 @@ describe("Wave 2A 渠道回归修复", () => {
         mountToBody(ChannelsPanel);
         await flush();
 
-        const sel = document.body.querySelector<HTMLSelectElement>(
-            ".ch-route select",
-        )!;
+        const sel =
+            document.body.querySelector<HTMLSelectElement>(".ch-route select")!;
         const vals = [...sel.querySelectorAll("option")].map((o) => o.value);
         expect(vals).toContain("p1|m-on");
         expect(vals).not.toContain("p1|m-off");
@@ -1073,7 +1073,9 @@ describe("Wave 2A 渠道回归修复", () => {
         await flush();
 
         mocks.getChannels.mockResolvedValue(viewOf([channel()]));
-        mocks.probeChannel.mockRejectedValueOnce(new ApiError(500, "probe boom"));
+        mocks.probeChannel.mockRejectedValueOnce(
+            new ApiError(500, "probe boom"),
+        );
         document.body.innerHTML = "";
         mountToBody(ChannelsPanel);
         await flush();

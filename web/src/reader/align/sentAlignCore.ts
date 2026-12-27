@@ -194,10 +194,7 @@ function unionSets(
     return out;
 }
 
-function overlapCount(
-    a: ReadonlySet<string>,
-    b: ReadonlySet<string>,
-): number {
+function overlapCount(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
     if (!a.size || !b.size) return 0;
     const [small, big] = a.size <= b.size ? [a, b] : [b, a];
     let n = 0;

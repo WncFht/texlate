@@ -214,11 +214,7 @@ export interface HoverCardSpec<T> {
     /** 是否处理 contextmenu（命中时 preventDefault+stopPropagation 并直开卡） */
     handleContextMenu?: boolean;
     /** 自定义 contextmenu 开卡回调（缺省走 onOpen） */
-    onContextMenuOpen?(
-        e: MouseEvent,
-        payload: T,
-        trigger: Element,
-    ): void;
+    onContextMenuOpen?(e: MouseEvent, payload: T, trigger: Element): void;
 }
 
 export interface HoverCardCtl {
@@ -325,7 +321,9 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         const rel = e.relatedTarget as Element | null;
         if (rel?.closest?.(spec.cardSel)) return;
         const from = spec.resolve(e.target, "hover", false)?.key ?? null;
-        const to = rel ? (spec.resolve(rel, "hover", false)?.key ?? null) : null;
+        const to = rel
+            ? (spec.resolve(rel, "hover", false)?.key ?? null)
+            : null;
         if (from && from === to) return;
         if (rel && rel === curHost) return;
         if (from) {
@@ -342,11 +340,7 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
     const onClick = (e: MouseEvent) => {
         const tgt = e.target as Element | null;
         if (tgt?.closest?.(spec.cardSel)) return;
-        const hit = spec.resolve(
-            tgt,
-            lastTouch ? "tap" : "click",
-            lastTouch,
-        );
+        const hit = spec.resolve(tgt, lastTouch ? "tap" : "click", lastTouch);
         if (spec.onClick) {
             if (spec.onClick(e, lastTouch, hit)) return;
         }

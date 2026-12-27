@@ -116,7 +116,10 @@ function stampInitialHistoryState(): void {
         return;
     }
     const prev = readHistoryState();
-    if (typeof prev.texlateIdx === "number" && Number.isFinite(prev.texlateIdx)) {
+    if (
+        typeof prev.texlateIdx === "number" &&
+        Number.isFinite(prev.texlateIdx)
+    ) {
         return;
     }
     window.history.replaceState(

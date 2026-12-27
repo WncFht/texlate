@@ -52,13 +52,22 @@ function makeMockHandle(
     const flashDest = vi.fn();
     const gotoPage = vi.fn();
     const el = document.createElement("div");
-    Object.defineProperty(el, "clientHeight", { value: 600, configurable: true });
+    Object.defineProperty(el, "clientHeight", {
+        value: 600,
+        configurable: true,
+    });
     Object.defineProperty(el, "scrollTop", {
-        get: () => (cur.page - 1) * 1000 + cur.fraction * 1000 - (cur.viewport ?? 0) * 600,
+        get: () =>
+            (cur.page - 1) * 1000 +
+            cur.fraction * 1000 -
+            (cur.viewport ?? 0) * 600,
         set: (v: number) => {
             const focus = v + 120;
             const page = Math.max(1, Math.floor(focus / 1000) + 1);
-            const fraction = Math.min(1, Math.max(0, (focus - (page - 1) * 1000) / 1000));
+            const fraction = Math.min(
+                1,
+                Math.max(0, (focus - (page - 1) * 1000) / 1000),
+            );
             cur = { page, fraction, viewport: 0.2 };
         },
         configurable: true,
@@ -76,7 +85,9 @@ function makeMockHandle(
         jump,
         gotoPage,
         scrollTopFor: (pos: Pos) =>
-            (pos.page - 1) * 1000 + pos.fraction * 1000 - (pos.viewport ?? 0) * 600,
+            (pos.page - 1) * 1000 +
+            pos.fraction * 1000 -
+            (pos.viewport ?? 0) * 600,
         flashAtPos,
         flashDest,
         mirrorDest: opts?.mirrorDest,
@@ -150,7 +161,9 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
     });
 
     it("站内导航递增 texlateIdx 且 goBack() 调 history.back()；直开深链走 replaceState", () => {
-        const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+        const backSpy = vi
+            .spyOn(window.history, "back")
+            .mockImplementation(() => {});
         const replaceSpy = vi.spyOn(window.history, "replaceState");
 
         // 站内路径：Home (0) → Tasks (1) → Reader A (2)
@@ -175,7 +188,9 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
     });
 
     it("Reader A → Reader B?from=A → Reader C?from=B 记录 texlateFrom 并通过 history.back 保留回程链", () => {
-        const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+        const backSpy = vi
+            .spyOn(window.history, "back")
+            .mockImplementation(() => {});
         navigate({ page: "reader", taskId: "A" });
         expect(currentHistoryIdx()).toBe(1);
         expect(currentHistoryFrom()).toBeUndefined();
@@ -557,7 +572,10 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
             store.setActive("translated");
             nav.navBack();
             expect(orig.jump).not.toHaveBeenCalled();
-            expect(trans.jump).toHaveBeenCalledWith({ page: 5, fraction: 0.25 });
+            expect(trans.jump).toHaveBeenCalledWith({
+                page: 5,
+                fraction: 0.25,
+            });
 
             // 切到 guide 模式：两窗格均不可见，navFwd 不暗跳任一隐藏窗格
             orig.jump.mockClear();
@@ -616,7 +634,13 @@ describe("mirrorDest() 跨 PDF 坐标与间接引用映射", () => {
             });
 
             void pdfNav
-                .mirrorDest([{ num: 42, gen: 0 }, { name: "XYZ" }, 0, 700, null])
+                .mirrorDest([
+                    { num: 42, gen: 0 },
+                    { name: "XYZ" },
+                    0,
+                    700,
+                    null,
+                ])
                 .then((res) => {
                     expect(res).toBeNull();
                     expect(goToSpy).not.toHaveBeenCalled();
@@ -774,11 +798,14 @@ describe("mirrorDest() 跨 PDF 坐标与间接引用映射", () => {
 
     it("navController.mirrorTo：显式数组绕过 peer mirrorDest 并经源 PDF 解析 + mapper 映射；命名目标缺失时降级映射", async () => {
         const peerMirror = vi.fn().mockResolvedValue(null);
-        const origResolve = vi.fn(async (dest: unknown): Promise<Pos | null> => {
-            if (Array.isArray(dest)) return { page: 4, fraction: 0.25 };
-            if (dest === "sec.missing_in_zh") return { page: 6, fraction: 0.5 };
-            return null;
-        });
+        const origResolve = vi.fn(
+            async (dest: unknown): Promise<Pos | null> => {
+                if (Array.isArray(dest)) return { page: 4, fraction: 0.25 };
+                if (dest === "sec.missing_in_zh")
+                    return { page: 6, fraction: 0.5 };
+                return null;
+            },
+        );
 
         const orig = makeMockHandle("original", {
             resolveDestPos: origResolve,
@@ -819,7 +846,10 @@ describe("mirrorDest() 跨 PDF 坐标与间接引用映射", () => {
         expect(peerMirror).not.toHaveBeenCalled();
         expect(origResolve).toHaveBeenCalledWith(rawOutlineDest);
         expect(trans.jump).toHaveBeenCalledWith({ page: 6, fraction: 0.25 });
-        expect(trans.flashAtPos).toHaveBeenCalledWith({ page: 6, fraction: 0.25 });
+        expect(trans.flashAtPos).toHaveBeenCalledWith({
+            page: 6,
+            fraction: 0.25,
+        });
 
         // 2) 命名目标在 peer 中不存在 → 先试 peer.mirrorDest，返回 null 后降级源解析 + mapper
         peerMirror.mockClear();
@@ -843,7 +873,10 @@ describe("单返回胶囊（不随双栏重复渲染）", () => {
     it("单个 .nav-chip 同时支持返回、重跳与 × 清除", () => {
         const stack = new NavStack();
         stack.push({
-            original: { pre: { page: 1, fraction: 0 }, post: { page: 5, fraction: 0.3 } },
+            original: {
+                pre: { page: 1, fraction: 0 },
+                post: { page: 5, fraction: 0.3 },
+            },
             source: "link",
         });
 

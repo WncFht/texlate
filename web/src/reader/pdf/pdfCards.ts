@@ -382,7 +382,9 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         const ANCHOR_SEL = "section.linkAnnotation a[href^='#']";
         const scanAnnotRoot = (root: Element | null | undefined) => {
             if (!root) return;
-            for (const a of root.querySelectorAll<HTMLAnchorElement>(ANCHOR_SEL))
+            for (const a of root.querySelectorAll<HTMLAnchorElement>(
+                ANCHOR_SEL,
+            ))
                 labelAnchor(a);
         };
         const onAnnotLayerRendered = (e?: {

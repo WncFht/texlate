@@ -87,7 +87,9 @@ export function unmaskText(raw: string, ph: Record<string, string>): string {
         const body = ph[`[[${kind}_${n}]]`];
         return body != null ? (phText(kind, body) ?? "") : "";
     });
-    return stripLatexResidue(replaced).replace(/\s{2,}/g, " ").trim();
+    return stripLatexResidue(replaced)
+        .replace(/\s{2,}/g, " ")
+        .trim();
 }
 
 const CITE_FAMILY_RX =

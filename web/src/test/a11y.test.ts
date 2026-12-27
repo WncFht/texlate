@@ -55,7 +55,9 @@ describe("DocInfo 文档信息弹层", () => {
         // 不挂独立 document Escape 监听（Esc 归全局 EscStack）
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
         expect(onClose).not.toHaveBeenCalled();
-        document.body.querySelector<HTMLButtonElement>(".docinfo .fb-btn")?.click();
+        document.body
+            .querySelector<HTMLButtonElement>(".docinfo .fb-btn")
+            ?.click();
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 });
@@ -78,10 +80,7 @@ describe("TaskList 进度条 a11y", () => {
             created_at: 1_700_000_000,
             updated_at: 1_700_000_000,
         };
-        dispose = render(
-            () => TaskList({ tasks: [task] }),
-            document.body,
-        );
+        dispose = render(() => TaskList({ tasks: [task] }), document.body);
         const bar = document.body.querySelector(".task-bar");
         expect(bar?.getAttribute("role")).toBe("progressbar");
         expect(bar?.getAttribute("aria-label")).toBe("My Paper");

@@ -72,7 +72,10 @@ function toApiError(
     return new ApiError(status, detail, code, taskId);
 }
 
-async function fetchResponse(path: string, init?: RequestInit): Promise<Response> {
+async function fetchResponse(
+    path: string,
+    init?: RequestInit,
+): Promise<Response> {
     const res = await fetch(`${BASE}${path}`, {
         ...init,
         signal:
@@ -242,7 +245,9 @@ export const api = {
             const page = res.tasks ?? [];
             out.push(...page);
             // 代理或旧端点可能缩小每页上限。只在没有 total 时用短页判尾。
-            if (res.total != null ? out.length >= res.total : page.length < PAGE)
+            if (
+                res.total != null ? out.length >= res.total : page.length < PAGE
+            )
                 return out;
             if (!page.length) break;
         }
@@ -356,14 +361,17 @@ export const api = {
         body?: { main?: string; options?: object },
         byok?: ByokHeaders,
     ) =>
-        request<TranslateResponse>(`/task/${encodeURIComponent(taskId)}/retry`, {
-            method: "POST",
-            headers: {
-                "content-type": "application/json",
-                ...byokHeaders(byok),
+        request<TranslateResponse>(
+            `/task/${encodeURIComponent(taskId)}/retry`,
+            {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    ...byokHeaders(byok),
+                },
+                body: JSON.stringify(body ?? {}),
             },
-            body: JSON.stringify(body ?? {}),
-        }),
+        ),
     /** 单段重译（M8 用户侧入口）——202 入队 worker 重译 job，完成后前端轮询 chunks 刷新 */
     retranslateChunk(
         taskId: string,
@@ -382,14 +390,11 @@ export const api = {
 
     /** POST /api/task/{id}/latex —— 切取选中段/句的 LaTeX 源码 */
     taskLatex: (taskId: string, body: LatexCutRequest) =>
-        request<LatexCutResponse>(
-            `/task/${encodeURIComponent(taskId)}/latex`,
-            {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify(body),
-            },
-        ),
+        request<LatexCutResponse>(`/task/${encodeURIComponent(taskId)}/latex`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+        }),
 
     files: (taskId: string) =>
         request<FileManifest>(`/files/${encodeURIComponent(taskId)}`),
@@ -480,14 +485,11 @@ export const api = {
                 { method: "DELETE" },
             );
         }
-        return request<void>(
-            `/task/${encodeURIComponent(taskId)}/refs/kept`,
-            {
-                method: "PUT",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ key, payload }),
-            },
-        );
+        return request<void>(`/task/${encodeURIComponent(taskId)}/refs/kept`, {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ key, payload }),
+        });
     },
     /**
      * refs.bib 导出直链——keys 缺省=kept 全集（无 kept 则全可解 key），

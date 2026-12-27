@@ -151,7 +151,9 @@ describe("P0: 主题 color-scheme 防渗漏", () => {
         settingsStore.setPaperTheme("none");
         const el = document.documentElement;
         applyPaletteChrome(el);
-        expect(el.style.colorScheme === "light" || el.style.colorScheme === "dark").toBe(true);
+        expect(
+            el.style.colorScheme === "light" || el.style.colorScheme === "dark",
+        ).toBe(true);
         settingsStore.setPaperTheme("auto");
     });
 });
@@ -192,7 +194,10 @@ describe("P0: Channels 弹层内联错误与交互修复", () => {
         mountToBody(() =>
             SortModal({
                 ids: ["c1", "c2"],
-                channels: [mkChannelRow("c1", "A", 20), mkChannelRow("c2", "B", 10)],
+                channels: [
+                    mkChannelRow("c1", "A", 20),
+                    mkChannelRow("c2", "B", 10),
+                ],
                 busy: false,
                 error: "排序保存失败",
                 onReorder,
@@ -200,10 +205,13 @@ describe("P0: Channels 弹层内联错误与交互修复", () => {
                 onClose: vi.fn(),
             }),
         );
-        const alert = document.body.querySelector("dialog.tx-dialog [role='alert']");
+        const alert = document.body.querySelector(
+            "dialog.tx-dialog [role='alert']",
+        );
         expect(alert?.textContent).toBe("排序保存失败");
 
-        const items = document.body.querySelectorAll<HTMLLIElement>(".ch-sort-item");
+        const items =
+            document.body.querySelectorAll<HTMLLIElement>(".ch-sort-item");
         items[0].dispatchEvent(new Event("dragstart", { bubbles: true }));
         items[0].dispatchEvent(new Event("dragend", { bubbles: true }));
         items[1].dispatchEvent(new Event("drop", { bubbles: true }));
@@ -223,8 +231,9 @@ describe("P0: Channels 弹层内联错误与交互修复", () => {
         mountToBody(() => ChannelsPanel());
         await flush();
 
-        const delBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-            .find((b) => b.textContent === t.settings.channels.del)!;
+        const delBtn = [
+            ...document.body.querySelectorAll<HTMLButtonElement>("button"),
+        ].find((b) => b.textContent === t.settings.channels.del)!;
         delBtn.click();
         await flush();
 
@@ -262,12 +271,16 @@ describe("P0: Channels 弹层内联错误与交互修复", () => {
         rowChecks[0].click();
         rowChecks[1].click();
 
-        const search = document.body.querySelector<HTMLInputElement>(".ch-th-search")!;
+        const search =
+            document.body.querySelector<HTMLInputElement>(".ch-th-search")!;
         search.value = "alpha";
         search.dispatchEvent(new Event("input", { bubbles: true }));
 
-        const delBtn = [...document.body.querySelectorAll<HTMLButtonElement>(".ch-mbatch button")]
-            .find((b) => b.textContent === t.settings.channels.batchDel)!;
+        const delBtn = [
+            ...document.body.querySelectorAll<HTMLButtonElement>(
+                ".ch-mbatch button",
+            ),
+        ].find((b) => b.textContent === t.settings.channels.batchDel)!;
         delBtn.click();
 
         expect(onChange).toHaveBeenCalledWith([
@@ -289,13 +302,18 @@ describe("P1: Discover 模块状态与翻页空去重", () => {
         mountToBody(() => Discover());
         await flush();
 
-        const moreBtn = [...document.body.querySelectorAll<HTMLButtonElement>(".disc-more button")]
-            .find((b) => b.textContent === t.discover.loadMore)!;
+        const moreBtn = [
+            ...document.body.querySelectorAll<HTMLButtonElement>(
+                ".disc-more button",
+            ),
+        ].find((b) => b.textContent === t.discover.loadMore)!;
         expect(moreBtn).toBeTruthy();
         moreBtn.click();
         await flush();
 
-        expect(document.body.querySelectorAll(".disc-more button").length).toBe(0);
+        expect(document.body.querySelectorAll(".disc-more button").length).toBe(
+            0,
+        );
     });
 });
 
@@ -303,8 +321,13 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
     it("删除完成前发起的在途 refresh() 不会复活已删任务", async () => {
         let resolveStale!: (v: ReturnType<typeof snap>[]) => void;
         mocks.tasks
-            .mockResolvedValueOnce([snap("keep1", "done"), snap("del1", "done")])
-            .mockImplementationOnce(() => new Promise((r) => (resolveStale = r)));
+            .mockResolvedValueOnce([
+                snap("keep1", "done"),
+                snap("del1", "done"),
+            ])
+            .mockImplementationOnce(
+                () => new Promise((r) => (resolveStale = r)),
+            );
         await taskStore.refresh();
 
         const inflight = taskStore.refresh();
@@ -320,9 +343,16 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         let resolveSlow1!: (v: ReturnType<typeof snap>[]) => void;
         let resolveFast2!: (v: ReturnType<typeof snap>[]) => void;
         mocks.tasks
-            .mockResolvedValueOnce([snap("keep2", "done"), snap("del2", "done")])
-            .mockImplementationOnce(() => new Promise((r) => (resolveSlow1 = r)))
-            .mockImplementationOnce(() => new Promise((r) => (resolveFast2 = r)));
+            .mockResolvedValueOnce([
+                snap("keep2", "done"),
+                snap("del2", "done"),
+            ])
+            .mockImplementationOnce(
+                () => new Promise((r) => (resolveSlow1 = r)),
+            )
+            .mockImplementationOnce(
+                () => new Promise((r) => (resolveFast2 = r)),
+            );
         await taskStore.refresh();
 
         const refresh1 = taskStore.refresh();
@@ -391,7 +421,8 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
                 onDelete: vi.fn(),
             }),
         );
-        const link = document.body.querySelector<HTMLAnchorElement>("a.task-row")!;
+        const link =
+            document.body.querySelector<HTMLAnchorElement>("a.task-row")!;
         const ev = new MouseEvent("click", {
             bubbles: true,
             cancelable: true,
@@ -440,9 +471,10 @@ describe("P1: Settings / SuggestList / home/health / api/rest", () => {
         sg.feed("algebra");
         return vi.advanceTimersByTimeAsync(350).then(() => {
             mountToBody(() => SuggestList({ sg }));
-            const goBtn = document.body.querySelector<HTMLButtonElement>(
-                ".ax-suggest-go",
-            )!;
+            const goBtn =
+                document.body.querySelector<HTMLButtonElement>(
+                    ".ax-suggest-go",
+                )!;
             goBtn.click();
             expect(closeSpy).toHaveBeenCalledTimes(1);
             expect(nav).toHaveBeenCalledWith("#/arxiv/math%2F0601234");
@@ -454,7 +486,11 @@ describe("P1: Settings / SuggestList / home/health / api/rest", () => {
         let rejectFirst!: () => void;
         mocks.health
             .mockImplementationOnce(
-                () => new Promise((_r, rej) => (rejectFirst = () => rej(new Error("down")))),
+                () =>
+                    new Promise(
+                        (_r, rej) =>
+                            (rejectFirst = () => rej(new Error("down"))),
+                    ),
             )
             .mockResolvedValueOnce(localHealth);
 
@@ -483,13 +519,14 @@ describe("P1: Settings / SuggestList / home/health / api/rest", () => {
             }),
         );
         vi.stubGlobal("fetch", fetchMock);
-        const real = await vi.importActual<typeof import("../api/rest")>(
-            "../api/rest",
-        );
+        const real =
+            await vi.importActual<typeof import("../api/rest")>("../api/rest");
 
         await real.api.snapshot("a/b?c");
         expect(fetchMock.mock.calls[0][0]).toBe("/api/task/a%2Fb%3Fc");
-        expect(real.api.fileUrl("a/b", "zh.pdf")).toBe("/api/files/a%2Fb/zh.pdf");
+        expect(real.api.fileUrl("a/b", "zh.pdf")).toBe(
+            "/api/files/a%2Fb/zh.pdf",
+        );
         expect(real.api.refsBibUrl("a/b")).toBe("/api/task/a%2Fb/refs.bib");
     });
 });

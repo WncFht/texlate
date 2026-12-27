@@ -542,10 +542,7 @@ export function ResultBody(props: {
 
 // ------------------------------------------------------------------ 快捷键帮助浮层
 
-export function HelpOverlay(props: {
-    open(): boolean;
-    onClose(): void;
-}) {
+export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
     const HELP_ITEMS: [string, string][] = [
         ["1 / 2 / 3", t.reader.helpModes],
         ["4", t.reader.helpGuide],
@@ -583,11 +580,19 @@ export function HelpOverlay(props: {
         const last = focusables[focusables.length - 1]!;
         const active = document.activeElement;
         if (e.shiftKey) {
-            if (active === first || active === helpCard || !helpCard.contains(active)) {
+            if (
+                active === first ||
+                active === helpCard ||
+                !helpCard.contains(active)
+            ) {
                 e.preventDefault();
                 last.focus();
             }
-        } else if (active === last || active === helpCard || !helpCard.contains(active)) {
+        } else if (
+            active === last ||
+            active === helpCard ||
+            !helpCard.contains(active)
+        ) {
             e.preventDefault();
             first.focus();
         }

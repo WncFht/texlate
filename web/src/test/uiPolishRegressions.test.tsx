@@ -221,7 +221,9 @@ describe("Wave 3B: attachInspect setArmed(false) 清除延迟 hover 定时器", 
             );
 
             // 60ms 到期前松开 accel → 立刻清理，并且取消挂起定时器
-            document.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+            document.dispatchEvent(
+                new KeyboardEvent("keyup", { key: "Control" }),
+            );
             expect(hotSpan.classList.contains("insp-hot")).toBe(false);
             expect(pane.style.cursor).toBe("");
 
@@ -359,7 +361,9 @@ describe("Wave 3B: ChannelDrawer exportModels 空列表不误报导出 1 个模�
         try {
             // 切到「模型」分节（第 3 个导航钮）
             const navBtns =
-                document.body.querySelectorAll<HTMLButtonElement>(".ch-nav-item");
+                document.body.querySelectorAll<HTMLButtonElement>(
+                    ".ch-nav-item",
+                );
             navBtns[2]!.click();
 
             // 点「导出」按钮

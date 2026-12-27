@@ -123,8 +123,7 @@ export function createPdfDestIndex(deps: {
             const vp = pg.getViewport({ scale: 1 });
             const h =
                 view && view.length >= 4 ? view[3]! - view[1]! : vp.height;
-            const w =
-                view && view.length >= 4 ? view[2]! - view[0]! : vp.width;
+            const w = view && view.length >= 4 ? view[2]! - view[0]! : vp.width;
             if (!(h > 0)) return null;
             const x0 = view?.[0] ?? 0;
             const y0 = view?.[1] ?? 0;

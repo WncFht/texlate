@@ -43,19 +43,36 @@ describe("request 默认超时（M7）", () => {
 
 describe("任务列表分页", () => {
     it("服务端返回短页但 total 未到，按实际收到的行数继续请求", async () => {
-        fetchMock.mockResolvedValueOnce(Response.json({
-            tasks: [{ task_id: "a" }, { task_id: "b" }], total: 3,
-        })).mockResolvedValueOnce(Response.json({
-            tasks: [{ task_id: "c" }], total: 3,
-        }));
-        expect((await api.tasks()).map((row) => row.task_id)).toEqual(["a", "b", "c"]);
+        fetchMock
+            .mockResolvedValueOnce(
+                Response.json({
+                    tasks: [{ task_id: "a" }, { task_id: "b" }],
+                    total: 3,
+                }),
+            )
+            .mockResolvedValueOnce(
+                Response.json({
+                    tasks: [{ task_id: "c" }],
+                    total: 3,
+                }),
+            );
+        expect((await api.tasks()).map((row) => row.task_id)).toEqual([
+            "a",
+            "b",
+            "c",
+        ]);
         expect(fetchMock.mock.calls[1][0]).toContain("offset=2");
     });
 
     it("中途空页不提交截断列表", async () => {
-        fetchMock.mockResolvedValueOnce(Response.json({
-            tasks: [{ task_id: "a" }], total: 2,
-        })).mockResolvedValueOnce(Response.json({ tasks: [], total: 2 }));
+        fetchMock
+            .mockResolvedValueOnce(
+                Response.json({
+                    tasks: [{ task_id: "a" }],
+                    total: 2,
+                }),
+            )
+            .mockResolvedValueOnce(Response.json({ tasks: [], total: 2 }));
         await expect(api.tasks()).rejects.toThrow("Incomplete task list");
     });
 });

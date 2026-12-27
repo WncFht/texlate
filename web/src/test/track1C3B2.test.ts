@@ -161,7 +161,9 @@ describe("Discover 实时任务态与布局", () => {
         denBtns[1]?.click(); // 4 -> 5
         await flush();
         expect(
-            document.body.querySelector(".ax-grid")?.classList.contains("dense"),
+            document.body
+                .querySelector(".ax-grid")
+                ?.classList.contains("dense"),
         ).toBe(true);
     });
 
@@ -181,9 +183,9 @@ describe("Discover 实时任务态与布局", () => {
         inp.dispatchEvent(new Event("input", { bubbles: true }));
         await vi.waitFor(
             () => {
-                expect(
-                    document.body.querySelectorAll(".disc-hit").length,
-                ).toBe(1);
+                expect(document.body.querySelectorAll(".disc-hit").length).toBe(
+                    1,
+                );
             },
             { timeout: 1000 },
         );
@@ -205,7 +207,7 @@ describe("TaskProgress 细节与图例", () => {
     it("降级后显示快照计数，仍能从第 577 格定位最后的失败日志", () => {
         const chunkItems = Array.from({ length: 577 }, (_, seq) => ({
             seq,
-            status: seq === 576 ? "failed" as const : "pending" as const,
+            status: seq === 576 ? ("failed" as const) : ("pending" as const),
         }));
         dispose = render(
             () =>
@@ -233,12 +235,20 @@ describe("TaskProgress 细节与图例", () => {
                 }),
             document.body,
         );
-        expect(document.querySelector(".stat-strip")?.textContent).toContain("540/577");
-        expect(document.querySelector(".progress-grid-meta")?.textContent).toContain("540/577");
+        expect(document.querySelector(".stat-strip")?.textContent).toContain(
+            "540/577",
+        );
+        expect(
+            document.querySelector(".progress-grid-meta")?.textContent,
+        ).toContain("540/577");
         const line = document.querySelector<HTMLElement>(".log-line")!;
         line.scrollIntoView = vi.fn();
-        document.querySelector<HTMLElement>('.progress-grid [data-seq="576"]')!.click();
-        expect(document.querySelector<HTMLDetailsElement>(".log-drawer")!.open).toBe(true);
+        document
+            .querySelector<HTMLElement>('.progress-grid [data-seq="576"]')!
+            .click();
+        expect(
+            document.querySelector<HTMLDetailsElement>(".log-drawer")!.open,
+        ).toBe(true);
         expect(line.classList.contains("hit")).toBe(true);
     });
 
@@ -407,7 +417,9 @@ describe("ReaderShell 骨架、分栏持久化/键盘与 done 警告折叠", () 
             document.body,
         );
         await vi.waitFor(() => {
-            expect(document.body.querySelector(".result-banner")).not.toBeNull();
+            expect(
+                document.body.querySelector(".result-banner"),
+            ).not.toBeNull();
         });
         expect(
             document.body

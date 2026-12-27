@@ -10,7 +10,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
-import { api, ApiError, type DualChunk, type ReaderInfo, type TaskSnapshot } from "../api/client";
+import {
+    api,
+    ApiError,
+    type DualChunk,
+    type ReaderInfo,
+    type TaskSnapshot,
+} from "../api/client";
 import { createHomeHealth, fetchHealthShared } from "../home/health";
 import { buildCiteUsageMapCached } from "../reader/panes/HtmlPane";
 import { createReaderStore, mergeRichTask } from "../reader/state/readerStore";
@@ -47,12 +53,20 @@ afterEach(() => {
 describe("1. readerStore 并发双流 loadReader()", () => {
     it("api.reader 与 api.files 并行启动；info 抢在 files/dual.json 前落位且 loadReader 仍等齐双流", async () => {
         const readerDef = deferred<ReaderInfo>();
-        const filesDef = deferred<{ artifacts: Record<string, { sha256?: string; url: string }> }>();
+        const filesDef = deferred<{
+            artifacts: Record<string, { sha256?: string; url: string }>;
+        }>();
         const dualDef = deferred<Response>();
 
-        const readerSpy = vi.spyOn(api, "reader").mockReturnValue(readerDef.promise);
-        const filesSpy = vi.spyOn(api, "files").mockReturnValue(filesDef.promise as never);
-        vi.spyOn(api, "snapshot").mockResolvedValue(snap("t_par", { status: "done", published_rev: 1 }));
+        const readerSpy = vi
+            .spyOn(api, "reader")
+            .mockReturnValue(readerDef.promise);
+        const filesSpy = vi
+            .spyOn(api, "files")
+            .mockReturnValue(filesDef.promise as never);
+        vi.spyOn(api, "snapshot").mockResolvedValue(
+            snap("t_par", { status: "done", published_rev: 1 }),
+        );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockReturnValue(dualDef.promise);
@@ -78,7 +92,9 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         readerDef.resolve({
             view: "pdf",
             alignment: { kind: "pages" },
-            documents: { original: { url: "/en.pdf", version: "v1", pages: 2 } },
+            documents: {
+                original: { url: "/en.pdf", version: "v1", pages: 2 },
+            },
             reading: { mode: "translated", zoom: "125%", sync: false },
         });
         await vi.waitFor(() => {
@@ -94,11 +110,17 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         filesDef.resolve({
             artifacts: { dual_json: { sha256: "abc123", url: "/dual.json" } },
         });
-        await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
-        expect(String(vi.mocked(globalThis.fetch).mock.calls[0][0])).toContain("abc123");
+        await vi.waitFor(() =>
+            expect(globalThis.fetch).toHaveBeenCalledTimes(1),
+        );
+        expect(String(vi.mocked(globalThis.fetch).mock.calls[0][0])).toContain(
+            "abc123",
+        );
         dualDef.resolve(
             new Response(
-                JSON.stringify({ chunks: [{ seq: 0, en: "hello", zh: "你好", status: "ok" }] }),
+                JSON.stringify({
+                    chunks: [{ seq: 0, en: "hello", zh: "你好", status: "ok" }],
+                }),
                 { status: 200 },
             ),
         );
@@ -116,14 +138,18 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             reading: { mode: "original", zoom: "75%" },
         });
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
-        vi.spyOn(api, "snapshot").mockResolvedValue(snap("t_keep_dual", { status: "done", published_rev: 1 }));
+        vi.spyOn(api, "snapshot").mockResolvedValue(
+            snap("t_keep_dual", { status: "done", published_rev: 1 }),
+        );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         const fetchSpy = vi
             .spyOn(globalThis, "fetch")
             .mockResolvedValueOnce(
                 new Response(
-                    JSON.stringify({ chunks: [{ seq: 0, en: "a", zh: "甲", status: "ok" }] }),
+                    JSON.stringify({
+                        chunks: [{ seq: 0, en: "a", zh: "甲", status: "ok" }],
+                    }),
                     { status: 200 },
                 ),
             )
@@ -136,11 +162,19 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             store = createReaderStore({ taskId: () => "t_keep_dual" });
         });
 
-        await store.loadReader({ preserveReading: false, revKey: "rev:1:done", skipSnapshot: true });
+        await store.loadReader({
+            preserveReading: false,
+            revKey: "rev:1:done",
+            skipSnapshot: true,
+        });
         expect(store.dual()?.chunks?.[0]?.zh).toBe("甲");
 
         store.setMode("split");
-        await store.loadReader({ preserveReading: true, revKey: "rev:2:done", skipSnapshot: true });
+        await store.loadReader({
+            preserveReading: true,
+            revKey: "rev:2:done",
+            skipSnapshot: true,
+        });
         expect(fetchSpy).toHaveBeenCalledTimes(2);
         // 既有 dual 不被清空，阅读模式也保留
         expect(store.dual()?.chunks?.[0]?.zh).toBe("甲");
@@ -148,20 +182,28 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         dispose();
 
         // 首载失败 → dual 落 null
-        vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("missing"));
+        vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+            new Error("missing"),
+        );
         let dispose2!: () => void;
         let store2!: ReturnType<typeof createReaderStore>;
         createRoot((d) => {
             dispose2 = d;
             store2 = createReaderStore({ taskId: () => "t_fail_dual" });
         });
-        await store2.loadReader({ preserveReading: false, revKey: "rev:1:done", skipSnapshot: true });
+        await store2.loadReader({
+            preserveReading: false,
+            revKey: "rev:1:done",
+            skipSnapshot: true,
+        });
         expect(store2.dual()).toBeNull();
         dispose2();
     });
 
     it("boot() 命中已缓存终态任务时直接并行拉 reader/files/snapshot，不串行等 snapshot", async () => {
-        taskStore.upsert(snap("t_cached_done", { status: "done", published_rev: 3 }));
+        taskStore.upsert(
+            snap("t_cached_done", { status: "done", published_rev: 3 }),
+        );
         const snapDef = deferred<TaskSnapshot>();
         vi.spyOn(api, "snapshot").mockReturnValue(snapDef.promise);
         const readerSpy = vi.spyOn(api, "reader").mockResolvedValue({
@@ -169,10 +211,14 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             alignment: { kind: "pages" },
             documents: {},
         });
-        const filesSpy = vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
+        const filesSpy = vi
+            .spyOn(api, "files")
+            .mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
-        vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            new Response(null, { status: 404 }),
+        );
 
         let dispose!: () => void;
         let store!: ReturnType<typeof createReaderStore>;
@@ -188,22 +234,34 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             expect(store.info()?.view).toBe("pdf");
         });
 
-        snapDef.resolve(snap("t_cached_done", { status: "done", published_rev: 3 }));
+        snapDef.resolve(
+            snap("t_cached_done", { status: "done", published_rev: 3 }),
+        );
         dispose();
     });
 
     it("streamA 404 但 freshSnap 显示重跑非终态时：不误判 readerGone、不落过期 manifest 并恢复 watch", async () => {
-        taskStore.upsert(snap("t_rerun_404", { status: "done", published_rev: 1 }));
-        vi.spyOn(api, "reader").mockRejectedValue(new ApiError(404, "not ready"));
+        taskStore.upsert(
+            snap("t_rerun_404", { status: "done", published_rev: 1 }),
+        );
+        vi.spyOn(api, "reader").mockRejectedValue(
+            new ApiError(404, "not ready"),
+        );
         vi.spyOn(api, "files").mockResolvedValue({
             artifacts: { zh_pdf: { sha256: "stale", url: "/stale.pdf" } },
         } as never);
         vi.spyOn(api, "snapshot").mockResolvedValue(
-            snap("t_rerun_404", { status: "translating", published_rev: 1, last_seq: 5 }),
+            snap("t_rerun_404", {
+                status: "translating",
+                published_rev: 1,
+                last_seq: 5,
+            }),
         );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
-        vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            new Response(null, { status: 404 }),
+        );
         const watchSpy = vi
             .spyOn(taskStore, "watch")
             .mockReturnValue({ close: vi.fn(), closed: false });
@@ -228,19 +286,41 @@ describe("1. readerStore 并发双流 loadReader()", () => {
     });
 
     it("freshSnap 返回更新终态 rev 时不误标为已加载，允许后续重载新 rev", async () => {
-        taskStore.upsert(snap("t_new_rev", { status: "done", published_rev: 1, last_seq: 1 }));
+        taskStore.upsert(
+            snap("t_new_rev", {
+                status: "done",
+                published_rev: 1,
+                last_seq: 1,
+            }),
+        );
         const readerSpy = vi.spyOn(api, "reader").mockResolvedValue({
             view: "pdf",
             alignment: { kind: "pages" },
-            documents: { original: { url: "/en.pdf", version: "v1", pages: 1 } },
+            documents: {
+                original: { url: "/en.pdf", version: "v1", pages: 1 },
+            },
         });
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "snapshot")
-            .mockResolvedValueOnce(snap("t_new_rev", { status: "done", published_rev: 2, last_seq: 9 }))
-            .mockResolvedValue(snap("t_new_rev", { status: "done", published_rev: 2, last_seq: 9 }));
+            .mockResolvedValueOnce(
+                snap("t_new_rev", {
+                    status: "done",
+                    published_rev: 2,
+                    last_seq: 9,
+                }),
+            )
+            .mockResolvedValue(
+                snap("t_new_rev", {
+                    status: "done",
+                    published_rev: 2,
+                    last_seq: 9,
+                }),
+            );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
-        vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            new Response(null, { status: 404 }),
+        );
 
         let dispose!: () => void;
         let store!: ReturnType<typeof createReaderStore>;
@@ -259,15 +339,24 @@ describe("1. readerStore 并发双流 loadReader()", () => {
 
     it("reader 先返回 dual_url 时立即竞速拉取 dual.json，不等待 files 且不重复请求", async () => {
         const readerDef = deferred<ReaderInfo>();
-        const filesDef = deferred<{ artifacts: Record<string, { sha256?: string; url: string; created_at: number }> }>();
+        const filesDef = deferred<{
+            artifacts: Record<
+                string,
+                { sha256?: string; url: string; created_at: number }
+            >;
+        }>();
         const dualDef = deferred<Response>();
 
         vi.spyOn(api, "reader").mockReturnValue(readerDef.promise);
         vi.spyOn(api, "files").mockReturnValue(filesDef.promise as never);
-        vi.spyOn(api, "snapshot").mockResolvedValue(snap("t_race_reader", { status: "done", published_rev: 1 }));
+        vi.spyOn(api, "snapshot").mockResolvedValue(
+            snap("t_race_reader", { status: "done", published_rev: 1 }),
+        );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
-        const fetchSpy = vi.spyOn(globalThis, "fetch").mockReturnValue(dualDef.promise);
+        const fetchSpy = vi
+            .spyOn(globalThis, "fetch")
+            .mockReturnValue(dualDef.promise);
 
         let dispose!: () => void;
         let store!: ReturnType<typeof createReaderStore>;
@@ -287,7 +376,8 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             view: "pdf",
             alignment: { kind: "pages" },
             documents: {},
-            dual_url: "/api/files/t_race_reader/dual.json?version=sha-from-reader",
+            dual_url:
+                "/api/files/t_race_reader/dual.json?version=sha-from-reader",
         });
         await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
         expect(String(fetchSpy.mock.calls[0][0])).toBe(
@@ -297,19 +387,27 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         // files 稍后返回带相同或不同 sha → 不重复 fetch dual.json，仍正常写入 manifest
         filesDef.resolve({
             artifacts: {
-                dual_json: { sha256: "sha-from-files", url: "/api/files/t_race_reader/dual.json", created_at: 1 },
+                dual_json: {
+                    sha256: "sha-from-files",
+                    url: "/api/files/t_race_reader/dual.json",
+                    created_at: 1,
+                },
             },
         });
         dualDef.resolve(
             new Response(
-                JSON.stringify({ chunks: [{ seq: 0, en: "hi", zh: "嗨", status: "ok" }] }),
+                JSON.stringify({
+                    chunks: [{ seq: 0, en: "hi", zh: "嗨", status: "ok" }],
+                }),
                 { status: 200 },
             ),
         );
         await loadPromise;
         expect(fetchSpy).toHaveBeenCalledTimes(1);
         expect(store.dual()?.chunks?.[0]?.zh).toBe("嗨");
-        expect(store.manifest()?.artifacts["dual_json"]?.sha256).toBe("sha-from-files");
+        expect(store.manifest()?.artifacts["dual_json"]?.sha256).toBe(
+            "sha-from-files",
+        );
 
         dispose();
     });
@@ -330,7 +428,9 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
             zh: "旧译文",
             status: "ok",
         };
-        vi.spyOn(api, "snapshot").mockResolvedValue(snap("t_sig", { status: "done", published_rev: 1 }));
+        vi.spyOn(api, "snapshot").mockResolvedValue(
+            snap("t_sig", { status: "done", published_rev: 1 }),
+        );
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "reader").mockResolvedValue({
             view: "html",
@@ -343,7 +443,9 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
             meta: { vaswani17: { title: "Attention Is All You Need" } },
         });
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
-            new Response(JSON.stringify({ chunks: [bodyChunk, bibChunk] }), { status: 200 }),
+            new Response(JSON.stringify({ chunks: [bodyChunk, bibChunk] }), {
+                status: 200,
+            }),
         );
 
         let dispose!: () => void;
@@ -352,10 +454,16 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
             dispose = d;
             store = createReaderStore({ taskId: () => "t_sig" });
         });
-        await store.loadReader({ preserveReading: false, revKey: "rev:1:done", skipSnapshot: true });
+        await store.loadReader({
+            preserveReading: false,
+            revKey: "rev:1:done",
+            skipSnapshot: true,
+        });
         await vi.waitFor(() => {
             expect(lookupSpy).toHaveBeenCalledTimes(1);
-            expect(store.citeMeta("vaswani17")?.title).toBe("Attention Is All You Need");
+            expect(store.citeMeta("vaswani17")?.title).toBe(
+                "Attention Is All You Need",
+            );
         });
 
         // 模拟单段重译完成：seq=0 更新为新译文
@@ -367,7 +475,16 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
         });
         vi.spyOn(api, "taskChunksSeqs").mockResolvedValueOnce({
             total: 1,
-            chunks: [{ chunk_id: "c0", seq: 0, kind: "paragraph", en: "Hello world.", zh: "新译文", status: "ok" }],
+            chunks: [
+                {
+                    chunk_id: "c0",
+                    seq: 0,
+                    kind: "paragraph",
+                    en: "Hello world.",
+                    zh: "新译文",
+                    status: "ok",
+                },
+            ],
         });
         const p = store.retranslateChunk(0);
         await vi.advanceTimersByTimeAsync(1600);
@@ -375,7 +492,9 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
 
         expect(store.dual()?.chunks?.[0]?.zh).toBe("新译文");
         // 引用签名未变 → refMeta 保留，refsLookup 不重调
-        expect(store.citeMeta("vaswani17")?.title).toBe("Attention Is All You Need");
+        expect(store.citeMeta("vaswani17")?.title).toBe(
+            "Attention Is All You Need",
+        );
         expect(lookupSpy).toHaveBeenCalledTimes(1);
 
         dispose();
@@ -400,7 +519,17 @@ describe("3. HtmlPane WeakMap<DualChunk> 缓存", () => {
                 hasTokens: c.seq === 10,
                 occs:
                     c.seq === 10
-                        ? [{ seq: 10, charOff: 4, enLen: 26, keys: ["k1"], text: "See k1.", zhText: "见 k1。", chunk: c }]
+                        ? [
+                              {
+                                  seq: 10,
+                                  charOff: 4,
+                                  enLen: 26,
+                                  keys: ["k1"],
+                                  text: "See k1.",
+                                  zhText: "见 k1。",
+                                  chunk: c,
+                              },
+                          ]
                         : [],
                 bibs: [],
             };
@@ -413,7 +542,9 @@ describe("3. HtmlPane WeakMap<DualChunk> 缓存", () => {
 
         calls.length = 0;
         // 单段重译：仅 seq=42 生成新对象，其余 499 段引用原样复用
-        const nextChunks = chunks.map((c) => (c.seq === 42 ? { ...c, zh: "重译后的第 42 段" } : c));
+        const nextChunks = chunks.map((c) =>
+            c.seq === 42 ? { ...c, zh: "重译后的第 42 段" } : c,
+        );
         const map2 = buildCiteUsageMapCached(nextChunks, spyParser);
         expect(calls).toEqual([42]);
         expect(map2.hasTokens).toBe(true);
@@ -428,13 +559,21 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
         const rich = snap("t_err", {
             status: "fault",
             last_seq: 12,
-            error: { code: "compile_failed", message: longMsg, retryable: true },
+            error: {
+                code: "compile_failed",
+                message: longMsg,
+                retryable: true,
+            },
         });
         const truncated = snap("t_err", {
             status: "fault",
             last_seq: 12,
             updated_at: 200,
-            error: { code: "compile_failed", message: shortMsg, retryable: true },
+            error: {
+                code: "compile_failed",
+                message: shortMsg,
+                retryable: true,
+            },
         });
 
         // mergeTaskError & mergeRichTask
@@ -442,17 +581,31 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
         expect(mergeRichTask(rich, truncated).error?.message).toBe(longMsg);
 
         // 重跑 / 新 seq / 不同 code / error=null → 允许更新
-        expect(mergeTaskError(snap("t_err", { status: "queued", last_seq: 12, error: null }), rich, true)).toBeNull();
         expect(
             mergeTaskError(
-                snap("t_err", { status: "fault", last_seq: 13, error: { code: "compile_failed", message: shortMsg } }),
+                snap("t_err", { status: "queued", last_seq: 12, error: null }),
+                rich,
+                true,
+            ),
+        ).toBeNull();
+        expect(
+            mergeTaskError(
+                snap("t_err", {
+                    status: "fault",
+                    last_seq: 13,
+                    error: { code: "compile_failed", message: shortMsg },
+                }),
                 rich,
                 false,
             )?.message,
         ).toBe(shortMsg);
         expect(
             mergeTaskError(
-                snap("t_err", { status: "fault", last_seq: 12, error: { code: "timeout", message: shortMsg } }),
+                snap("t_err", {
+                    status: "fault",
+                    last_seq: 12,
+                    error: { code: "timeout", message: shortMsg },
+                }),
                 rich,
                 false,
             )?.message,
@@ -467,8 +620,18 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
 
     it("pollListWanted 单批归并保留未变行引用、保留 pin 行并收敛完成任务", async () => {
         vi.useFakeTimers();
-        const r1 = snap("pl_1", { status: "translating", last_seq: 5, updated_at: 100, progress: 50 });
-        const r2 = snap("pl_2", { status: "translating", last_seq: 8, updated_at: 100, progress: 80 });
+        const r1 = snap("pl_1", {
+            status: "translating",
+            last_seq: 5,
+            updated_at: 100,
+            progress: 50,
+        });
+        const r2 = snap("pl_2", {
+            status: "translating",
+            last_seq: 8,
+            updated_at: 100,
+            progress: 80,
+        });
         vi.spyOn(api, "tasks").mockResolvedValueOnce([r1, r2]);
         await taskStore.refresh();
         const prevR1 = taskStore.task("pl_1");
@@ -476,7 +639,12 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
         // 下一拍 pl_1 关键字段完全未变（新对象实例），pl_2 终态完成
         vi.spyOn(api, "tasks").mockResolvedValueOnce([
             { ...r1, counters: { ...r1.counters } },
-            snap("pl_2", { status: "done", last_seq: 10, updated_at: 120, progress: 100 }),
+            snap("pl_2", {
+                status: "done",
+                last_seq: 10,
+                updated_at: 120,
+                progress: 100,
+            }),
         ]);
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 
@@ -496,20 +664,45 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
     });
 
     it("taskByArxiv 通过 memo Map 索引按优先级选行并随状态变化更新", () => {
-        taskStore.upsert(snap("ax_fail", { status: "fault", arxiv_id: "2401.12345", updated_at: 300 }));
-        taskStore.upsert(snap("ax_act", { status: "translating", arxiv_id: "arXiv:2401.12345v2", updated_at: 200 }));
+        taskStore.upsert(
+            snap("ax_fail", {
+                status: "fault",
+                arxiv_id: "2401.12345",
+                updated_at: 300,
+            }),
+        );
+        taskStore.upsert(
+            snap("ax_act", {
+                status: "translating",
+                arxiv_id: "arXiv:2401.12345v2",
+                updated_at: 200,
+            }),
+        );
         expect(taskStore.taskByArxiv("2401.12345")?.task_id).toBe("ax_act");
 
-        taskStore.upsert(snap("ax_done", { status: "done", arxiv_id: "2401.12345", updated_at: 100 }));
-        expect(taskStore.taskByArxiv("https://arxiv.org/abs/2401.12345v1")?.task_id).toBe("ax_done");
+        taskStore.upsert(
+            snap("ax_done", {
+                status: "done",
+                arxiv_id: "2401.12345",
+                updated_at: 100,
+            }),
+        );
+        expect(
+            taskStore.taskByArxiv("https://arxiv.org/abs/2401.12345v1")
+                ?.task_id,
+        ).toBe("ax_done");
     });
 });
 
 describe("5. /api/health 并发去重（fetchHealthShared）", () => {
     it("并发调用只打一次 /api/health，失败结案后不永久缓存", async () => {
         const d1 = deferred<typeof localHealth>();
-        const healthSpy = vi.spyOn(api, "health").mockReturnValueOnce(d1.promise);
-        vi.spyOn(api, "getSettings").mockResolvedValue({ target_lang: "zh-CN" });
+        const healthSpy = vi
+            .spyOn(api, "health")
+            .mockReturnValueOnce(d1.promise);
+        vi.spyOn(api, "getSettings").mockResolvedValue({
+            target_lang: "zh-CN",
+        });
         vi.spyOn(api, "getChannels").mockResolvedValue({
             channels: [],
             route: { channel_id: "auto", model: "" },

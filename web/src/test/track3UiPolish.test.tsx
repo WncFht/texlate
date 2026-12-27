@@ -140,7 +140,8 @@ describe("Track 3: formatStatsPill 与 ReaderShell 统计弹层结构", () => {
             ).not.toBeNull();
         });
 
-        const statsBtn = document.querySelector<HTMLButtonElement>(".tb-stats")!;
+        const statsBtn =
+            document.querySelector<HTMLButtonElement>(".tb-stats")!;
         expect(
             statsBtn.querySelector(".tb-stats-text")?.textContent?.trim(),
         ).toBe("368.7k tok · 61%");
@@ -154,14 +155,13 @@ describe("Track 3: formatStatsPill 与 ReaderShell 统计弹层结构", () => {
             ".stats-pop-head > .pop-close",
         );
         expect(directClose).not.toBeNull();
-        expect(
-            document.querySelector(".stats-pop-meta .pop-close"),
-        ).toBeNull();
+        expect(document.querySelector(".stats-pop-meta .pop-close")).toBeNull();
         expect(directClose!.querySelector("svg.tx-icon")).not.toBeNull();
         expect(directClose!.textContent?.trim()).toBe("");
 
         // 截断的模型名 tooltip 包含完整模型 ID
-        const modelEl = document.querySelector<HTMLSpanElement>(".stats-pop-model")!;
+        const modelEl =
+            document.querySelector<HTMLSpanElement>(".stats-pop-model")!;
         expect(modelEl).not.toBeNull();
         expect(modelEl.getAttribute("title")).toBe(
             `${t.reader.statsModel}: very-long-model-identifier-for-truncation-check`,
@@ -295,9 +295,8 @@ describe("Track 3: ChannelDrawer 与 ModelTable 关闭图标及横滚容器", ()
         expect(
             document.querySelector(".ch-mtable-scroll > table.ch-mtable"),
         ).not.toBeNull();
-        const ops = document.querySelectorAll<HTMLButtonElement>(
-            ".ch-rowops .ch-op",
-        );
+        const ops =
+            document.querySelectorAll<HTMLButtonElement>(".ch-rowops .ch-op");
         const delBtn = ops[ops.length - 1]!;
         expect(delBtn.querySelector("svg.tx-icon")).not.toBeNull();
         expect(delBtn.textContent?.trim()).toBe("");

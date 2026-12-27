@@ -14,7 +14,10 @@ import { render } from "solid-js/web";
 
 import { segmentBlock } from "../reader/cmd/cursor";
 import { injectSentSpans, stripSentSpans } from "../reader/align/sentInject";
-import { createPositionMapper, type Alignment } from "../reader/logic/alignment";
+import {
+    createPositionMapper,
+    type Alignment,
+} from "../reader/logic/alignment";
 import { extractBibAtDest, type PdfDocLike } from "../reader/cite/citations";
 import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
@@ -368,7 +371,11 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
         expect(store.retxPending.has(576)).toBe(true);
         await vi.advanceTimersByTimeAsync(1600);
         await p;
-        expect(api.taskChunksSeqs).toHaveBeenCalledWith("t_retx", [576], undefined);
+        expect(api.taskChunksSeqs).toHaveBeenCalledWith(
+            "t_retx",
+            [576],
+            undefined,
+        );
         expect(store.retxPending.has(576)).toBe(false);
         expect(store.dual()?.chunks?.find((c) => c.seq === 576)?.zh).toBe(
             "新译文",

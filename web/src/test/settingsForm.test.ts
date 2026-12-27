@@ -143,7 +143,9 @@ describe("Settings 表单提交", () => {
         expect(mocks.getChannels).not.toHaveBeenCalled();
         expect(mocks.getChannelPresets).not.toHaveBeenCalled();
         expect(document.body.querySelector(".chs")).toBeNull();
-        expect(document.body.querySelector(".settings-readonly")).not.toBeNull();
+        expect(
+            document.body.querySelector(".settings-readonly"),
+        ).not.toBeNull();
         const fs = form.querySelector<HTMLFieldSetElement>(
             "fieldset.settings-server-fields",
         )!;

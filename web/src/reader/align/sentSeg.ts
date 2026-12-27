@@ -290,9 +290,7 @@ export function splitEn(text: string): SentSpan[] {
         carry = null;
         const segText = flat.slice(s, e);
         const nxt = segText.trimStart().slice(0, 64);
-        const rest = flat
-            .slice(s, Math.min(flat.length, s + 64))
-            .trimStart();
+        const rest = flat.slice(s, Math.min(flat.length, s + 64)).trimStart();
         if (sentLen(segText) === 0) {
             // 若前句以学术缩写收尾（如 "See Fig. " + "[[REF_1]] "），直接并入前句
             if (out.length) {

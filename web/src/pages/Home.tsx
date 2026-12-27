@@ -61,7 +61,8 @@ export default function Home(props: {
             }
         },
     });
-    const open = (taskId: string) => navigate(hrefOf({ page: "reader", taskId }));
+    const open = (taskId: string) =>
+        navigate(hrefOf({ page: "reader", taskId }));
     // 202 落地：统一进入 #/reader/:id（终态无正文自动落产物下载面板）
     const openRes = (res: Pick<TranslateResponse, "task_id">) =>
         open(res.task_id);

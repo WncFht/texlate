@@ -560,7 +560,10 @@ describe("W2 P1: readerStore preserveReading 版本变更保留滚动位 + reade
                 } as never,
             });
 
-            await store.loadReader({ preserveReading: true, skipSnapshot: true });
+            await store.loadReader({
+                preserveReading: true,
+                skipSnapshot: true,
+            });
             expect(readerSpy).toHaveBeenCalledTimes(2);
             expect(store.consumePendingRestorePos("translated")).toMatchObject({
                 page: 2,

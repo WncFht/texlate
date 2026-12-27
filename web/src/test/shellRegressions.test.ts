@@ -96,9 +96,8 @@ describe("refsKeepWrite 直发契约（零 405 探测）", () => {
             ),
         );
         vi.stubGlobal("fetch", fetchMock);
-        const real = await vi.importActual<typeof import("../api/rest")>(
-            "../api/rest",
-        );
+        const real =
+            await vi.importActual<typeof import("../api/rest")>("../api/rest");
 
         await real.api.refsKeepWrite("t_1", "vaswani/2017", {
             label: "[1]",
@@ -149,7 +148,9 @@ describe("keptRefs 跨任务回滚守卫与并发 load-merge", () => {
     });
 
     it("load() 在途期间用户的乐观 toggle 在 load() 返回时被合并保留", async () => {
-        let resolveLoad!: (v: { kept: Record<string, { label?: string }> }) => void;
+        let resolveLoad!: (v: {
+            kept: Record<string, { label?: string }>;
+        }) => void;
         mocks.refsKept.mockImplementationOnce(
             () => new Promise((r) => (resolveLoad = r)),
         );
@@ -218,7 +219,9 @@ describe("createTaskRetry batch() 竞态修复", () => {
         await taskStore.refresh();
         // 制造上一轮终态 live.done
         const ch = taskStore.watch("rt1");
-        const h = mocks.openTaskEvents.mock.calls.at(-1)![1] as TaskEventHandlers;
+        const h = mocks.openTaskEvents.mock.calls.at(
+            -1,
+        )![1] as TaskEventHandlers;
         h.done?.({
             status: "fault",
             artifacts: { zh_pdf: "/old.pdf" },
@@ -340,9 +343,8 @@ describe("Health 形态判别与 settingsStore serverMode", () => {
             ),
         );
         vi.stubGlobal("fetch", fetchMock);
-        const real = await vi.importActual<typeof import("../api/rest")>(
-            "../api/rest",
-        );
+        const real =
+            await vi.importActual<typeof import("../api/rest")>("../api/rest");
 
         const res = await real.api.taskLatex("t_abc", {
             seqs: [1, 2],

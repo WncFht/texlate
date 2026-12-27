@@ -165,7 +165,9 @@ export default function ProbeModal(props: {
                                     disabled={probing() || !model()}
                                     onClick={() => void run()}
                                 >
-                                    {probing() ? ep().testRunning : ep().testRun}
+                                    {probing()
+                                        ? ep().testRunning
+                                        : ep().testRun}
                                 </button>
                                 <Show when={c().models.length > 1}>
                                     <button
@@ -187,9 +189,7 @@ export default function ProbeModal(props: {
                         <div class="ch-test-rows">
                             <Show
                                 when={rows().length > 0}
-                                fallback={
-                                    <p class="muted">{ep().testEmpty}</p>
-                                }
+                                fallback={<p class="muted">{ep().testEmpty}</p>}
                             >
                                 <For each={rows()}>
                                     {(row) => (

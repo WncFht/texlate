@@ -95,12 +95,7 @@ export function externalLinksBlank(root: ParentNode): void {
 // ------------------------------------------------------------ 视图状态判定
 
 export type ReaderViewState =
-    | "loading"
-    | "pdf"
-    | "html"
-    | "dom"
-    | "files"
-    | "empty";
+    "loading" | "pdf" | "html" | "dom" | "files" | "empty";
 
 export function resolveReaderView(
     info: Partial<Pick<ReaderInfo, "view" | "documents">> | null | undefined,

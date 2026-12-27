@@ -36,7 +36,9 @@ describe("Track 1B Home polish regressions", () => {
     it("serverMode 401 authErr：隐藏「前往设置」链接，内联表单 Enter 直接带 Key 重试", async () => {
         mocks.health.mockResolvedValue({ ok: true, db: true, queue_depth: 0 });
         mocks.translate
-            .mockRejectedValueOnce(new ApiError(401, "missing key", "auth_required"))
+            .mockRejectedValueOnce(
+                new ApiError(401, "missing key", "auth_required"),
+            )
             .mockResolvedValueOnce(RESP);
 
         const { nav, input, form } = mountHome(Home);
@@ -61,7 +63,9 @@ describe("Track 1B Home polish regressions", () => {
             new Event("submit", { bubbles: true, cancelable: true }),
         );
 
-        await vi.waitFor(() => expect(mocks.translate).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() =>
+            expect(mocks.translate).toHaveBeenCalledTimes(2),
+        );
         await flush();
         expect(mocks.translate.mock.calls[1][2]).toEqual({
             apiKey: "sk-retry-key",
@@ -85,9 +89,9 @@ describe("Track 1B Home polish regressions", () => {
         );
 
         await vi.waitFor(() => expect(nav).toHaveBeenCalled());
-        expect(toast.toasts().some((x) => x.text === t.home.duplicateJumped)).toBe(
-            true,
-        );
+        expect(
+            toast.toasts().some((x) => x.text === t.home.duplicateJumped),
+        ).toBe(true);
     });
 
     it("批量上传显示 i/N · 文件名；部分成功发 err 汇总 toast 且保留临时 Key", async () => {
@@ -100,7 +104,10 @@ describe("Track 1B Home polish regressions", () => {
 
         const { key, file } = mountHome(Home);
         type(key, "sk-batch-keep");
-        pick(file, [new File(["a"], "first.tex"), new File(["b"], "second.tex")]);
+        pick(file, [
+            new File(["a"], "first.tex"),
+            new File(["b"], "second.tex"),
+        ]);
 
         await vi.waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
         await flush();

@@ -43,9 +43,7 @@ export default function UsagesCard(props: CardProps) {
             </div>
             <Show
                 when={props.entry.sites.length}
-                fallback={
-                    <div class="usage-card-empty">{t.usages.empty}</div>
-                }
+                fallback={<div class="usage-card-empty">{t.usages.empty}</div>}
             >
                 <ol class="usage-card-list">
                     <For each={props.entry.sites}>

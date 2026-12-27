@@ -73,7 +73,10 @@ describe("splitZh 学术分句增强", () => {
 
     it("句尾空白吸收覆盖 \\r、\\u00a0 与全角空格 \\u3000", () => {
         const t = "第一句。\r\u00a0\u3000第二句。";
-        expect(texts(t, splitZh(t))).toEqual(["第一句。\r\u00a0\u3000", "第二句。"]);
+        expect(texts(t, splitZh(t))).toEqual([
+            "第一句。\r\u00a0\u3000",
+            "第二句。",
+        ]);
     });
 
     it("单字母缩写仅合人名/连续首字母，不误并全大写缩略词（如 见附录 A. BERT）", () => {
@@ -296,15 +299,10 @@ describe("extractSentAnchors 与单调 DP alignBeads", () => {
             "表 2 报告了 79.2% 的准确率。",
             "公式 (3) 定义了损失函数。",
         ];
-        const beads = alignBeads(
-            [26, 28, 20],
-            [40, 14, 12],
-            1,
-            {
-                enAnchors: enSents.map(extractSentAnchors),
-                zhAnchors: zhSents.map(extractSentAnchors),
-            },
-        );
+        const beads = alignBeads([26, 28, 20], [40, 14, 12], 1, {
+            enAnchors: enSents.map(extractSentAnchors),
+            zhAnchors: zhSents.map(extractSentAnchors),
+        });
         expect(beads).toEqual([
             { en0: 0, en1: 1, zh0: 0, zh1: 1 },
             { en0: 1, en1: 2, zh0: 1, zh1: 2 },

@@ -350,10 +350,14 @@ if (READER) {
     );
 
     const viewer = await page.evaluate(() => ({
-        pdfStage: document.querySelectorAll(".pdf-stage > .pdf-container > .pdfViewer").length,
+        pdfStage: document.querySelectorAll(
+            ".pdf-stage > .pdf-container > .pdfViewer",
+        ).length,
         pdfPages: document.querySelectorAll(".pdfViewer .page").length,
         domBody: document.querySelectorAll(".pane-html-body").length,
-        legacySlick: document.querySelectorAll(".pdfSlickContainer, .pdfSlickViewer").length,
+        legacySlick: document.querySelectorAll(
+            ".pdfSlickContainer, .pdfSlickViewer",
+        ).length,
     }));
     const viewerOk =
         viewer.legacySlick === 0 && (viewer.pdfStage > 0 || viewer.domBody > 0);

@@ -192,10 +192,12 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
         expect(fmtThroughput(42.54)).toBe("42.5 tok/s");
         expect(fmtThroughput(182.4)).toBe("182 tok/s");
 
-        expect(parseWarningTag("[mock_translator] placeholder output")).toEqual({
-            code: "mock_translator",
-            body: "placeholder output",
-        });
+        expect(parseWarningTag("[mock_translator] placeholder output")).toEqual(
+            {
+                code: "mock_translator",
+                body: "placeholder output",
+            },
+        );
         expect(parseWarningTag("plain warning")).toEqual({
             code: null,
             body: "plain warning",
@@ -230,9 +232,8 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
         expect(
             document.body.querySelector(".warn-code")?.textContent?.trim(),
         ).toBe("w1");
-        const btn = document.body.querySelector<HTMLButtonElement>(
-            ".warn-toggle",
-        )!;
+        const btn =
+            document.body.querySelector<HTMLButtonElement>(".warn-toggle")!;
         expect(btn).not.toBeNull();
         btn.click();
         expect(document.body.querySelectorAll(".warn-list li").length).toBe(7);
@@ -390,9 +391,8 @@ describe("FetchModelsModal search filter and cap guard", () => {
         expect(existingInput.disabled).toBe(true);
 
         // Filter by "gpt"
-        const search = document.body.querySelector<HTMLInputElement>(
-            ".ch-pick-search",
-        )!;
+        const search =
+            document.body.querySelector<HTMLInputElement>(".ch-pick-search")!;
         search.value = "gpt";
         search.dispatchEvent(new Event("input", { bubbles: true }));
         expect(document.body.querySelectorAll(".ch-pick-item").length).toBe(2);

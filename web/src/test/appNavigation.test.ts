@@ -400,7 +400,9 @@ describe("ErrorFallback 同 hash 导航与浏览器后退复位", () => {
 
         // 点击恢复后的 .topnav 链接应退出 ErrorFallback 并渲染目标页
         setBoom(false);
-        clickLeft(topnav().querySelector<HTMLAnchorElement>('a[href="#/tasks"]'));
+        clickLeft(
+            topnav().querySelector<HTMLAnchorElement>('a[href="#/tasks"]'),
+        );
         await settle();
         expect(window.location.hash).toBe("#/tasks");
         expect(document.body.querySelector(".reader-fatal")).toBeNull();

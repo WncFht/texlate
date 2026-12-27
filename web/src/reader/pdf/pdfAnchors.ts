@@ -90,7 +90,12 @@ export interface PdfPaneProps {
     onActivate?(): void;
     onScroll?(): void;
     onNavBegin?(): void;
-    onDestJump?(dest: unknown, pre: Pos, post: Pos, source?: NavJumpSource): void;
+    onDestJump?(
+        dest: unknown,
+        pre: Pos,
+        post: Pos,
+        source?: NavJumpSource,
+    ): void;
     onDocTitle?(title: string): void;
     onReload?(): void;
 }
@@ -563,7 +568,12 @@ export const createPdfNav = (deps: {
     destNames: ReadonlySet<string>;
     closeAll(): void;
     onNavBegin(): void;
-    onDestJump(dest: unknown, pre: Pos, post: Pos, source?: NavJumpSource): void;
+    onDestJump(
+        dest: unknown,
+        pre: Pos,
+        post: Pos,
+        source?: NavJumpSource,
+    ): void;
     flashDest(dest: unknown): void;
 }) => {
     let origGoTo: ((dest: unknown) => Promise<void>) | null = null;

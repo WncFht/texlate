@@ -39,7 +39,13 @@ function dual(v: string) {
         },
         chunks: [
             { chunk_id: "a", seq: 0, en: "text", zh: v, status: "ok" },
-            { chunk_id: "b", seq: 1, en: "other", zh: v === "v3" ? v : "v1", status: "ok" },
+            {
+                chunk_id: "b",
+                seq: 1,
+                en: "other",
+                zh: v === "v3" ? v : "v1",
+                status: "ok",
+            },
         ],
     });
 }
@@ -204,31 +210,45 @@ describe("单段重译收敛", () => {
             await reload();
             reader.mockClear();
             let version = "v1";
-            reader.mockImplementation(async () => ({ ...metadata(id, version), view }));
+            reader.mockImplementation(async () => ({
+                ...metadata(id, version),
+                view,
+            }));
             get.mockImplementation(async (url) =>
                 String(url).includes("sentmap")
                     ? Response.json({ v: 1, beads: [] })
                     : dual(version),
             );
-            vi.spyOn(api, "retranslateChunk").mockImplementation(async (_, seq) => ({
-                task_id: id, seq, status: "queued",
-            }));
+            vi.spyOn(api, "retranslateChunk").mockImplementation(
+                async (_, seq) => ({
+                    task_id: id,
+                    seq,
+                    status: "queued",
+                }),
+            );
             let secondPolls = 0;
-            vi.spyOn(api, "taskChunksSeqs").mockImplementation(async (_, [seq]) => {
-                if (seq === 0) version = "v2";
-                else if (++secondPolls === 2) version = "v3";
-                return {
-                    total: 2,
-                    chunks: [{
-                        seq,
-                        chunk_id: seq === 0 ? "a" : "b",
-                        kind: "para",
-                        en: "text",
-                        zh: seq === 1 && secondPolls === 1 ? "v1" : version,
-                        status: "ok",
-                    }],
-                };
-            });
+            vi.spyOn(api, "taskChunksSeqs").mockImplementation(
+                async (_, [seq]) => {
+                    if (seq === 0) version = "v2";
+                    else if (++secondPolls === 2) version = "v3";
+                    return {
+                        total: 2,
+                        chunks: [
+                            {
+                                seq,
+                                chunk_id: seq === 0 ? "a" : "b",
+                                kind: "para",
+                                en: "text",
+                                zh:
+                                    seq === 1 && secondPolls === 1
+                                        ? "v1"
+                                        : version,
+                                status: "ok",
+                            },
+                        ],
+                    };
+                },
+            );
             vi.useFakeTimers();
             const first = store.retranslateChunk(0);
             const second = store.retranslateChunk(1);
@@ -249,14 +269,22 @@ describe("单段重译收敛", () => {
         const { store, reader, reload } = await openReader(id);
         const stale = deferred<TaskChunksPage>();
         const success = vi.spyOn(toast, "ok");
-        vi.spyOn(taskStore, "watch").mockReturnValue({ closed: false, close: vi.fn() });
+        vi.spyOn(taskStore, "watch").mockReturnValue({
+            closed: false,
+            close: vi.fn(),
+        });
         vi.spyOn(api, "retry").mockResolvedValue({
-            task_id: id, status: "queued", events_url: "/events",
+            task_id: id,
+            status: "queued",
+            events_url: "/events",
         });
         vi.spyOn(api, "retranslateChunk").mockResolvedValue({
-            task_id: id, seq: 0, status: "queued",
+            task_id: id,
+            seq: 0,
+            status: "queued",
         });
-        const poll = vi.spyOn(api, "taskChunksSeqs")
+        const poll = vi
+            .spyOn(api, "taskChunksSeqs")
             .mockReturnValueOnce(stale.promise)
             .mockResolvedValue({ total: 0, chunks: [] });
         vi.useFakeTimers();
@@ -270,9 +298,16 @@ describe("单段重译收敛", () => {
         const next = store.retranslateChunk(0);
         stale.resolve({
             total: 1,
-            chunks: [{
-                seq: 0, chunk_id: "a", kind: "para", status: "ok", en: "text", zh: "过期",
-            }],
+            chunks: [
+                {
+                    seq: 0,
+                    chunk_id: "a",
+                    kind: "para",
+                    status: "ok",
+                    en: "text",
+                    zh: "过期",
+                },
+            ],
         });
         await old;
         expect(reader).not.toHaveBeenCalled();
@@ -293,12 +328,25 @@ describe("单段重译收敛", () => {
         const headers = { [key]: "1:0:20" };
         const page = {
             total: 2,
-            chunks: [{ seq: 0, chunk_id: "a", kind: "para", en: "text", zh: "v1", status: "ok" }],
+            chunks: [
+                {
+                    seq: 0,
+                    chunk_id: "a",
+                    kind: "para",
+                    en: "text",
+                    zh: "v1",
+                    status: "ok",
+                },
+            ],
         };
-        get.mockResolvedValueOnce(Response.json(
-            { task_id: id, seq: 0, status: "queued" }, { headers, status: 202 },
-        )).mockResolvedValueOnce(Response.json(page))
-          .mockResolvedValueOnce(Response.json(page, { headers }));
+        get.mockResolvedValueOnce(
+            Response.json(
+                { task_id: id, seq: 0, status: "queued" },
+                { headers, status: 202 },
+            ),
+        )
+            .mockResolvedValueOnce(Response.json(page))
+            .mockResolvedValueOnce(Response.json(page, { headers }));
         const pending = store.retranslateChunk(0);
         const url = new URL(String(get.mock.calls[0][0]), document.baseURI);
         expect(url.searchParams.get("chunk_id")).toBe("a");
@@ -314,23 +362,45 @@ describe("单段重译收敛", () => {
     it("回退原文、排队、失败、同序号的不同块均不能报成功", async () => {
         vi.useFakeTimers();
         vi.spyOn(api, "retranslateChunk").mockResolvedValue({
-            task_id: "fallback", seq: 0, status: "queued",
+            task_id: "fallback",
+            seq: 0,
+            status: "queued",
         });
-        const statuses = ["fallback_orig", "pending", "failed", "ok", "ok"] as const;
+        const statuses = [
+            "fallback_orig",
+            "pending",
+            "failed",
+            "ok",
+            "ok",
+        ] as const;
         let i = 0;
-        const fetchRow = vi.spyOn(api, "taskChunksSeqs").mockImplementation(async () => {
-            const n = i++;
-            return {
-                total: 1,
-                chunks: [{
-                    seq: 0, kind: "para", chunk_id: n === 3 ? "other" : "a",
-                    status: statuses[n], en: "src", zh: n === 4 ? "译文" : "src",
-                }],
-            };
-        });
+        const fetchRow = vi
+            .spyOn(api, "taskChunksSeqs")
+            .mockImplementation(async () => {
+                const n = i++;
+                return {
+                    total: 1,
+                    chunks: [
+                        {
+                            seq: 0,
+                            kind: "para",
+                            chunk_id: n === 3 ? "other" : "a",
+                            status: statuses[n],
+                            en: "src",
+                            zh: n === 4 ? "译文" : "src",
+                        },
+                    ],
+                };
+            });
         const result = pollChunkRetranslate({
-            taskId: "fallback", seq: 0, chunkId: "a", prevZh: "",
-            prevStatus: "fallback_orig", pollMs: 100, maxPolls: 5, alive: () => true,
+            taskId: "fallback",
+            seq: 0,
+            chunkId: "a",
+            prevZh: "",
+            prevStatus: "fallback_orig",
+            pollMs: 100,
+            maxPolls: 5,
+            alive: () => true,
         });
         await vi.advanceTimersByTimeAsync(500);
         expect((await result)?.zh).toBe("译文");

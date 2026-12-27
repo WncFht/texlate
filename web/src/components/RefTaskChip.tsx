@@ -2,12 +2,7 @@
 // 样式：discover.css / cite.css（零内联样式）；文案直读 t.cite.* / t.citeTran.*。
 
 import { createSignal, Show } from "solid-js";
-import {
-    api,
-    apiErrText,
-    isFailed,
-    type TaskSnapshot,
-} from "../api/client";
+import { api, apiErrText, isFailed, type TaskSnapshot } from "../api/client";
 import { taskStore } from "../stores/tasks";
 import type { TaskLive } from "../stores/liveFrames";
 import { toast } from "../stores/toastStore";

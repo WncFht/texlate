@@ -165,12 +165,12 @@ describe("Wave 3A: data-page-theme 与 data-theme 解耦", () => {
         expect(el.dataset.pageTheme).toBe("light");
         expect(el.style.colorScheme).toBe("dark");
         // 白纸派生色必须偏亮（不得渗入暗 chrome token）
-        expect(relLum(el.style.getPropertyValue("--page-chip"))).toBeGreaterThan(
-            0.8,
-        );
-        expect(relLum(el.style.getPropertyValue("--page-line"))).toBeGreaterThan(
-            0.7,
-        );
+        expect(
+            relLum(el.style.getPropertyValue("--page-chip")),
+        ).toBeGreaterThan(0.8);
+        expect(
+            relLum(el.style.getPropertyValue("--page-line")),
+        ).toBeGreaterThan(0.7);
         expect(el.style.getPropertyValue("--page-danger")).toBe("#9e2a16");
     });
 

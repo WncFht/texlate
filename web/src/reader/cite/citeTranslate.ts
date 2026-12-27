@@ -372,8 +372,7 @@ export function createCiteTranslate(
 
     let sessionKey: string | undefined;
     let authHost:
-        | ((retry: (apiKey: string) => Promise<void>) => void)
-        | undefined;
+        ((retry: (apiKey: string) => Promise<void>) => void) | undefined;
     let pendingAuth: ((apiKey: string) => Promise<void>) | undefined;
 
     /** 401/凭证门统一出面口：有宿主交宿主；无宿主暂存 pendingAuth 并通知 onNeedAuth */
@@ -435,8 +434,7 @@ export function createCiteTranslate(
                 // 200 reused：done|partial → 可读终态；needs_auth 等 →
                 // 收编指向既有行（补 key 走该行 retry 通道，不重建行）
                 if (res.status === "done" || res.status === "partial") {
-                    if (!quiet)
-                        toastOk(t.citeTran.toastDone, viewAction(tid));
+                    if (!quiet) toastOk(t.citeTran.toastDone, viewAction(tid));
                     return { kind: "done", taskId: tid };
                 }
                 return { kind: "existing", taskId: tid, status: res.status };

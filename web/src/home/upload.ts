@@ -35,13 +35,10 @@ export function precheckUpload(f: File): string | null {
 }
 
 type RunResult =
-    | { res: TranslateResponse }
-    | { authErr: string }
-    | { err: string };
+    { res: TranslateResponse } | { authErr: string } | { err: string };
 
 const isAuthErr = (e: unknown): e is ApiError =>
-    e instanceof ApiError &&
-    (e.code === "auth_required" || e.status === 401);
+    e instanceof ApiError && (e.code === "auth_required" || e.status === 401);
 
 export function createHomeUpload(deps: {
     busy(): boolean;

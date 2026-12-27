@@ -109,9 +109,7 @@ export default function LatexCard(props: LatexCardProps) {
                                     {body().length} {L.chars}
                                 </span>
                                 <Show when={m().approx}>
-                                    <span class="latex-approx">
-                                        {L.approx}
-                                    </span>
+                                    <span class="latex-approx">{L.approx}</span>
                                 </Show>
                                 <Show when={props.inline}>
                                     <label class="latex-delim">

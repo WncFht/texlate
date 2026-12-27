@@ -420,9 +420,7 @@ export class SentAlignSession {
                 : [sp];
             const spRect = sp.getBoundingClientRect();
             const srcY =
-                spRect.height > 0 || spRect.width > 0
-                    ? spRect.top
-                    : me.clientY;
+                spRect.height > 0 || spRect.width > 0 ? spRect.top : me.clientY;
             const viewportFrac = computeViewportFrac(srcY, st.scroller);
             const from = this.animPress(me.clientX, me.clientY);
             this.withDstVisible(dst, () => {

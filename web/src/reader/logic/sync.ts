@@ -330,7 +330,8 @@ export class SyncEngine {
     }
 
     private onScroll(src: PaneLike) {
-        if (this.dead || !this.syncing || this.navMuted || this.jumpHeld) return;
+        if (this.dead || !this.syncing || this.navMuted || this.jumpHeld)
+            return;
         const it = this.ignoreTop.get(src.el);
         if (it !== undefined) {
             this.ignoreTop.delete(src.el);

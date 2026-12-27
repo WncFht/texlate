@@ -34,3 +34,11 @@ docs/**/*.html
 docs/research/**/data/
 # OpenAPI 契约由 scripts/export_openapi.py 按 2 空格确定性生成，避免 Prettier 重排为 4 空格
 contracts/openapi.json
+# scripts/export_openapi.py --check 逐字节验证这些派生物
+contracts/enums.json
+**/*.gen.ts
+# 本机脚手架的临时测试输出
+**/.scaffold/test/
+**/.scaffold/test-unit/
+# 与 docs 图件一样，保留内嵌 SVG 的文本位置和空白
+shots/bench-pipeline.html
