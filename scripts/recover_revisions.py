@@ -84,10 +84,8 @@ def recover(  # noqa: C901, PLR0911 -- 任一证据不符即跳过，保留归�
     inputs = published_input_root(task, published)
     base = inputs / "base"
     main = row["main_tex"]
-    prefix = load_prompt_prefix(inputs / "export-state" / "prefix.json")
     if (
-        not prefix
-        or not main
+        not main
         or not confine_task_path(base, main)
         or any(p.is_symlink() for p in base.rglob("*"))
     ):
@@ -110,6 +108,9 @@ def recover(  # noqa: C901, PLR0911 -- 任一证据不符即跳过，保留归�
             target_lang=row["target_lang"],
         )
         return "present" if same_rows(saved, rows) else "stored-diff"
+    prefix = load_prompt_prefix(inputs / "export-state" / "prefix.json")
+    if not prefix:
+        return "missing-prefix"
     ph = ph_frag_map_for_scans(parsed.scans)
     if (
         parsed.fault_files
