@@ -19,6 +19,7 @@ from texlate.pipeline.config import (
 from texlate.pipeline.logfix import TreeRun, alogfix_round
 from texlate.pipeline.tex_base import _check_cancelled
 from texlate.pipeline.tex_compile import _seq_marks_enabled, build_revision
+from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import (
     ChunkIn,
     MockTranslator,
@@ -77,7 +78,11 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
     policy = policy or RepairPolicy.resolve(
         fixloop_on=config.fixloop_on, logfix_on=config.logfix_on
     )
-    if config.share_sourced or isinstance(translator, MockTranslator):
+    if (
+        config.share_sourced
+        or isinstance(translator, MockTranslator)
+        or is_hymt(getattr(translator, "model", "") or config.model or "")
+    ):
         translator = None
     eff_prefix = prefix
     if eff_prefix is None:

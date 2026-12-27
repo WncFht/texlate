@@ -56,6 +56,7 @@ from texlate.pipeline.tex_revision import (
     compile_and_align_revision,
 )
 from texlate.xlat.client import ChatClient
+from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import (
     ChunkResult,
     MockTranslator,
@@ -235,7 +236,10 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             cb.sink_event("stage", {"stage": "translate"})
 
             # 译前未知环境判定：被拦截环境直接跳过翻译，不白烧 token
-            ej_on = env_switch(ENV_ENV_JUDGE, explicit=config.env_judge, default=False)
+            specialized = is_hymt(getattr(tr, "model", "") or config.model or "")
+            ej_on = not specialized and env_switch(
+                ENV_ENV_JUDGE, explicit=config.env_judge, default=False
+            )
             blocked_cids = (
                 await collect_blocked_env_cids(parsed.scans, tr) if ej_on else set()
             )
@@ -256,7 +260,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                     pipeline_version="pipeline-v2",
                     target_lang=config.target_lang,
                 )
-            ag_on = env_switch(
+            ag_on = not specialized and env_switch(
                 ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False
             )
             client = getattr(tr, "client", None)

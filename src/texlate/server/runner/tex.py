@@ -68,6 +68,7 @@ from texlate.server.runner.translators import (
 )
 from texlate.server.store import RevisionInput
 from texlate.xlat.client import AuthError
+from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
@@ -624,6 +625,10 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX ç«¯å
         )
         translations = _delivered_translations(db_rows)
         next_rev = int(row.get("published_rev") or 0) + 1
+        if is_hymt(
+            getattr(task_translator, "model", "") or secrets.model or row["model"]
+        ):
+            opts.update(resid_sweep=False, logfix=False, fixloop_llm=False)
         policy = RepairPolicy.resolve(opts)
         resid_sweep_enabled = opt_switch(
             opts, "resid_sweep", lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False)

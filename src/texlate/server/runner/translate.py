@@ -37,6 +37,7 @@ from texlate.server.runner.translators import (
     resolve_translator,
     translator_clients,
 )
+from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import (
     ChunkResult,
     MockTranslator,
@@ -74,7 +75,7 @@ async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持
     ej_on = opt_switch(
         opts, "env_judge", lambda: env_flag(ENV_ENV_JUDGE, default=False)
     )
-    if not ej_on:
+    if not ej_on or is_hymt(getattr(translator, "model", "") or ""):
         return set()
     blocked_cids = await collect_blocked_env_cids(scans, translator)
     if not blocked_cids:
