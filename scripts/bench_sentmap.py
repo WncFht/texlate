@@ -30,7 +30,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from texlate.compile.align.assemble import _compute_alignment  # noqa: E402
-from texlate.compile.align.stream import CharStreamGeom, _char_stream, _tex_strip  # noqa: E402
+from texlate.compile.align.stream import (  # noqa: E402
+    CharStreamGeom,
+    _char_stream,
+    _tex_strip,
+)
 
 _PH_RX = re.compile(r"\[\[[A-Z_0-9]+\]\]")
 _OPEN_BRK_R_RX = re.compile(r"\[[0-9,\s\-–—]+$")

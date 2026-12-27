@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from texlate.cli import app
@@ -191,5 +192,9 @@ def test_fetch_drops_short_v_collision() -> None:
     """``fetch --help`` 保留 ``--version`` 且移除冲突的 ``-v`` 短选项。"""
     r = _RUNNER.invoke(app, ["fetch", "--help"])
     assert r.exit_code == 0
-    assert "--version" in r.stdout
-    assert "-v," not in r.stdout
+    # Rich 可在两个短横线之间插入颜色控制符，直接检查注册选项。
+    opts = {
+        o for param in get_command(app).commands["fetch"].params for o in param.opts
+    }
+    assert "--version" in opts
+    assert "-v" not in opts

@@ -20,11 +20,7 @@ __all__ = [
 ]
 
 _CRASH_SIGNALS: Final[frozenset[int]] = frozenset(
-    {
-        int(signal.SIGSEGV),
-        int(signal.SIGABRT),
-        int(signal.SIGBUS),
-    }
+    int(sig) for sig in signal.Signals if sig.name in {"SIGSEGV", "SIGABRT", "SIGBUS"}
 )
 _UNICODE_PKG_RX: Final = re.compile(
     r"Fatal fontspec error|XeTeX is required|requires XeTeX or LuaTeX"

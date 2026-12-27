@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ from pypdf import PdfReader
 from pypdf.generic import ContentStream
 
 import texlate.compile.engine.base as eng_mod
+import texlate.compile.engine.hjfy as hjfy_mod
 import texlate.core.sandbox as sb
 from texlate.compile import layout as layout_mod
 from texlate.compile import toolchain
@@ -420,7 +422,19 @@ def test_hjfy_resolves_all_six_cjk_fonts_and_mounts_in_bwrap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """全部 6 个 ``HJFY_CJK_*`` 槽位 + ``HJFY_CJK_LANG=SC`` 透传至子进程并挂入 bwrap 只读面。"""
-    # 1) 真实宿主机字体解析检查（至少应覆盖全部 6 槽）
+    # 在无 TeX Live 字体的构建机上也验证实际候选名和全部 6 个槽位。
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    for name in (
+        "FandolSong-Regular.otf",
+        "FandolSong-Bold.otf",
+        "FandolHei-Regular.otf",
+        "FandolHei-Bold.otf",
+        "LXGWWenKaiMono-Regular.ttf",
+        "FandolKai-Regular.otf",
+    ):
+        (fonts / name).write_bytes(b"OTTO")
+    monkeypatch.setattr(hjfy_mod, "_font_search_roots", lambda: [fonts])
     real_eng = HjfyPdflatexEngine()
     real_fonts = real_eng.resolve_cjk_fonts()
     expected_slots = (
@@ -467,14 +481,15 @@ def test_hjfy_resolves_all_six_cjk_fonts_and_mounts_in_bwrap(
     eng = HjfyPdflatexEngine(binary="/fake/hjfy-pdflatex")
     monkeypatch.setattr(eng, "ensure_fmt", lambda _b: tmp_path / "fmt")
     res = eng.compile(wdir, "main.tex", passes=1, sandbox=True)
-    assert res.sandbox_mode == "bwrap"
-
     last = calls[-1]
     assert last["env"]["HJFY_CJK_LANG"] == HJFY_CJK_DEFAULT_LANG == "SC"
-    srcs = _bind_sources(last["cmd"])
     for slot, d in custom_dirs.items():
         assert last["env"][slot].startswith(str(d))
-        assert str(d.resolve()) in srcs
+    if sys.platform == "linux":
+        assert res.sandbox_mode == "bwrap"
+        srcs = _bind_sources(last["cmd"])
+        for d in custom_dirs.values():
+            assert str(d.resolve()) in srcs
 
 
 # ================================================================ 4. Reviewer Matrix R1 & R3 真实编译冒烟

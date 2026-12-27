@@ -41,6 +41,8 @@ from texlate.xlat.client import (
     ChatError,
     ChatOptions,
     ChatResult,
+    EmptyContentError,
+    LengthTruncatedError,
     Usage,
 )
 from texlate.xlat.pipeline import GatewayTranslator
@@ -954,9 +956,6 @@ class TestAnchorsAndCliUsageReport:
         self,
     ) -> None:
         """截断/空响应须直接上抛交语义层二分，不切备用渠道且不触发渠道冷却。"""
-        from texlate.server.runner.translators import FallbackTranslator  # noqa: PLC0415
-        from texlate.xlat.client import EmptyContentError, LengthTruncatedError  # noqa: PLC0415
-
         for exc_cls in (LengthTruncatedError, EmptyContentError):
             backup_called = False
             cooldown_called = False
