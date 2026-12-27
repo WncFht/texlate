@@ -119,6 +119,44 @@ def test_reconstruct_with_spans_exact_alignment() -> None:
     assert txt_zh[s1:e1] == "第二个中文段落。"
 
 
+def test_repeated_titles_keep_distinct_spans_after_post_fixes() -> None:
+    src = r"""\documentclass{article}
+\begin{document}
+\section{Alpha}
+\LaTeX中文
+\section{Beta}
+\ref{{mylabel}}
+\section{Gamma}
+\section{Delta}
+\end{document}"""
+    res = parse_tex(src)
+    trans = dict.fromkeys(range(4), "测试")
+    text, spans = reconstruct_with_spans(res, trans, mark_seq0=0)
+    assert text == reconstruct(res, trans, mark_seq0=0)
+    # 标题之间的修正先插空格、再删花括号，偏移量向两个方向变化。
+    assert r"\LaTeX 中文" in text
+    assert r"\ref{mylabel}" in text
+    offset = 0
+    for cid in trans:
+        start = text.index("测试", offset)
+        offset = start + len("测试")
+        assert spans[cid] == (start, offset)
+
+
+def test_caption_span_does_not_match_graphics_filename() -> None:
+    src = r"""\documentclass{article}
+\begin{document}
+\LaTeX中文
+\begin{figure}
+\includegraphics{Loss_Qwen_MRPC_2.pdf}
+\caption{MRPC}
+\end{figure}
+\end{document}"""
+    text, spans = reconstruct_with_spans(parse_tex(src), {0: "MRPC"}, mark_seq0=0)
+    start = text.index("MRPC", text.index(r"\caption"))
+    assert spans[0] == (start, start + len("MRPC"))
+
+
 def _make_simple_pdf(path: Path, text: str, *, seq: int | None = None) -> Path:
     w = PdfWriter()
     page = w.add_blank_page(width=612, height=792)

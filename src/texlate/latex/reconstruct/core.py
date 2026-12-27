@@ -345,6 +345,18 @@ def _join_with_spans(
     return "".join(out_parts), merged
 
 
+def _find_nearest(text: str, needle: str, expected: int) -> int:
+    """重复译文取离预计起点最近的一处，等距时沿用靠前的匹配。"""
+    radius = 64
+    right = text.find(needle, expected, expected + radius + len(needle))
+    if right == expected:
+        return right
+    left = text.rfind(needle, max(0, expected - radius), expected + len(needle))
+    if right < 0 or (left >= 0 and expected - left <= right - expected):
+        return left
+    return right
+
+
 def _realign_spans(
     raw: str,
     final: str,
@@ -370,12 +382,11 @@ def _realign_spans(
                 )
             )
         )
-        lo = max(0, s + delta - 64)
-        hi = min(len(final), e + delta + 64 + max(0, len(post) - len(orig)))
-        hit = final.find(post, lo, hi)
+        expected = max(0, s + delta)
+        hit = _find_nearest(final, post, expected)
         matched_len = len(post)
         if hit < 0 and post != orig:
-            hit = final.find(orig, lo, hi)
+            hit = _find_nearest(final, orig, expected)
             matched_len = len(orig)
         if hit >= 0:
             aligned[cid] = (hit, hit + matched_len)
