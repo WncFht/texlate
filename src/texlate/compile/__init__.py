@@ -1,3 +1,3 @@
-"""编译层：Engine 协议 / ctex 注入 / normalize / clean 判定 / toolchain。"""
+"""编译层包含引擎路由、源码预处理、沙箱执行、结果判定与工具链管理。"""
 
 from __future__ import annotations

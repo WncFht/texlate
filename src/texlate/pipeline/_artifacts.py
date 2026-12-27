@@ -226,13 +226,11 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
         )
         if fl.res is not None:
             res = fl.res
+    if _en_died(res):
+        callbacks.warning("en_compile", "原文编译中断，已排除不完整的 PDF")
+        return None, en_sigs
     if res.has_pdf and res.pdf is not None:
         shutil.copyfile(res.pdf, out_en_pdf)
-        if _en_died(res):
-            callbacks.warning(
-                "en_compile",
-                "原文编译中途死亡，en.pdf 为截断残件（fixloop 未救回）",
-            )
         return out_en_pdf, en_sigs
     fe = parse_comp_log(res).first_error
     err_msg = (fe.head if fe is not None else "") or res.stdout_tail[:120]

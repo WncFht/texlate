@@ -14,6 +14,12 @@ reconstruct 回写树
   → 跨引擎回退 (hjfy-pdflatex → xelatex，必要时) → zh.pdf
 ```
 
+`pipeline/tex_revision.py` 在在线阶段把补译落实到译块，再调用 `pipeline/tex_compile.py` 构建。日志归因仍可在在线阶段按需请求修复。构建目录内的私有 `revision.json` 保存入口、目标语言、扫描计划摘要、配套源码摘要、译块和提示词前缀。它不进入下载清单或共享包。`replay_revision` 重扫原始输入并核对上述身份，使用冻结译稿重建，不建立翻译客户端。没有清单的旧构建无法直接离线回放。
+
+引擎中断可能留下非空 PDF。原文编译中途终止或译文判决为 `fail` 时，打包器排除对应 PDF，避免索引半成品。译文 PDF 缺失时保留 Markdown、源码与编译诊断，已有发布稿不被失败候选替换。
+
+自适应编译仅在冷启动第一趟未生成 PDF、唯一错误是主辅助文件的 natbib 作者年份冲突，并且新辅助文件指定 `plain` 和数字模式、本地完整文献表覆盖引用键时，才借用第二趟恢复。该路径不依赖 fixloop，不改变显式趟数的行为。
+
 编译判决三值为 `clean`（有 PDF 且无阻塞错误）、`partial`（有 PDF 但含残余错误、缺字或降级）与 `fail`（无 PDF、超时/崩溃或零中文输出）。策略性拒绝统一按 `partial` + `reject_at ∈ {route, inject, fixloop, share_verify}` 记录，不作为未处理崩溃[^f3-note]。
 
 ## 1. 双引擎与路由（`compile/engine/`）

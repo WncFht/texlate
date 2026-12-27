@@ -385,7 +385,13 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         en_done = True
 
     zh_pdf: Path | None = None
-    if res.has_pdf and res.pdf is not None and res.pdf.is_file():
+    # page_flood 等中断会留下非空但缺少交叉引用表的 PDF。
+    if (
+        verdict.status != "fail"
+        and res.has_pdf
+        and res.pdf is not None
+        and res.pdf.is_file()
+    ):
         zh_pdf = build_dir / "zh.pdf"
         shutil.copyfile(res.pdf, zh_pdf)
 

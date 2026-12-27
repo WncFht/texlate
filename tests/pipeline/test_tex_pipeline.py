@@ -33,6 +33,35 @@ def _write_src(tmp_path: Path, body: str = MINI_TEX) -> Path:
     return src
 
 
+def test_interrupted_pdf_is_not_delivered(tmp_path: Path) -> None:
+    class InterruptedEngine(RecordingEngine):
+        def compile(self, wdir: Path, main: str, **_kw: object) -> CompRes:
+            res = super().compile(wdir, main)
+            assert res.has_pdf
+            res.ok = False
+            res.timed_out = True
+            res.sentry_reason = "page_flood"
+            return res
+
+    cfg = RunConfig(
+        work_dir=tmp_path / "work",
+        engine="xelatex",
+        logfix_on=False,
+        fixloop_on=False,
+        engine_factory=InterruptedEngine,
+    )
+    result = asyncio.run(
+        run_tex_pipeline(_write_src(tmp_path), cfg, translator=MockTranslator())
+    )
+    assert result.status == "fail"
+    artifacts = result.artifacts
+    assert artifacts is not None
+    assert artifacts.en_pdf is artifacts.zh_pdf is None
+    assert {"md_zip", "compile_log", "zh_src_zip"} <= artifacts.files.keys()
+    assert not ({"zh_pdf", "en_pdf", "seqpos_json"} & artifacts.files.keys())
+    assert json.loads(artifacts.dual_json.read_text())["documents"] == {}
+
+
 class _FallbackTriggerEngine(RecordingEngine):
     """Fails on ``hjfy-pdflatex`` (no PDF / SIGSEGV) so pipeline falls back to ``xelatex``."""
 
