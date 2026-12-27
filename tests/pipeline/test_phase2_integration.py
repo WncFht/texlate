@@ -352,7 +352,7 @@ class TestCacheDecouplingAndChannels:
         assert man["prompt_ver"] == PROMPT_VERSION
         assert man["pipeline_ver"] == PIPELINE_SCHEMA
 
-    def test_segment_cache_decoupled_from_base_url(self, tmp_path: Path) -> None:
+    def test_segment_cache_scoped_to_relay(self, tmp_path: Path) -> None:
         store = Store(tmp_path / "t.db")
         store.open()
         try:
@@ -378,7 +378,7 @@ class TestCacheDecouplingAndChannels:
             )
             c1["seg-k"] = "译文"
             c2["seg-k"] = "译文"
-            assert c1.drain()[0][0] == c2.drain()[0][0]
+            assert c1.drain()[0][0] != c2.drain()[0][0]
         finally:
             store.close()
 
@@ -721,9 +721,10 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
                     msg = "should not call LLM on 100% cache hit"
                     raise AssertionError(msg)
 
-            key = XlatPipeline(_NeverCalledTr()).seg_key(  # type: ignore[arg-type]
-                ChunkIn(cid, src_text, "para")
-            )
+            pipeline = XlatPipeline(_NeverCalledTr())  # type: ignore[arg-type]
+            chunk = ChunkIn(cid, src_text, "para")
+            seg_cache.bind_document([chunk], pipeline.cfg, None)
+            key = pipeline.seg_key(chunk)
             seg_cache[key] = "一段完整命中段级缓存的中文译文段落。"
             store.cache.flush_puts(seg_cache.drain())
 
@@ -744,6 +745,7 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
             )
             after = store.get(tid)
             assert after is not None
+            assert after["cached_chunks"] == 1
             # 真实用量 777 必须纹丝不动，绝不被 char // 4 估算值覆写
             assert after["tokens"] == 777  # noqa: PLR2004
         finally:

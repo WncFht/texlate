@@ -212,6 +212,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         cfg=cfg_json,
         options=opts,
         reasoning_effort=effort,
+        tenant=str(row.get("tenant") or "local"),
     )
     is_mock = isinstance(translator, MockTranslator)
     sse_items: list[dict[str, Any]] = []
@@ -241,14 +242,21 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         1,
         min(16, int(opts.get("concurrency") or cfg_json.get("concurrency") or 10)),
     )
+    config = PipelineConfig(
+        concurrency=concurrency,
+        tgt_lang=tgt_lang_name(str(row["target_lang"])),
+        context_guidance=context_guidance_of(opts, cfg_json),
+        auto_glossary_fn=getattr(translator, "auto_glossary_fn", None),
+    )
+    prefix = None
+    if isinstance(seg_cache, SegmentCache) and not is_hymt(
+        getattr(translator, "model", "") or ""
+    ):
+        prefix = seg_cache.bind_document(inputs, config, glossary)
     pipe = XlatPipeline(
         translator,
-        config=PipelineConfig(
-            concurrency=concurrency,
-            tgt_lang=tgt_lang_name(str(row["target_lang"])),
-            context_guidance=context_guidance_of(opts, cfg_json),
-            auto_glossary_fn=getattr(translator, "auto_glossary_fn", None),
-        ),
+        config=config,
+        prefix=prefix,
         glossary=glossary,
         state=cast("Any", state),
         validator=pair_feedback,
@@ -334,19 +342,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             _flush_now()
         snap = drain_usage_meter(usage)
         if snap["calls"] > 0:
-            runner.store.usage.record_usage(
-                task_id,
-                model=str(row["model"]),
-                calls=snap["calls"],
-                prompt_tokens=snap["prompt_tokens"],
-                completion_tokens=snap["completion_tokens"],
-                cached_tokens=snap["cached_tokens"],
-                cache_write_tokens=snap["cache_write_tokens"],
-                reasoning_tokens=snap["reasoning_tokens"],
-                truncated_calls=snap["truncated_calls"],
-                by_stage=snap["by_stage"],
-                latency_s=snap["latency_s"],
-            )
+            runner.store.usage.record_usage(task_id, model=str(row["model"]), **snap)
         if served_by:
             runner.merge_options(task_id, row, served_by=served_by)
         if own_translator:

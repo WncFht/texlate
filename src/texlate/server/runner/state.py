@@ -31,16 +31,21 @@ from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,
     DEFAULT_COMPILE_TIMEOUT_S,
 )
+from texlate.xlat.client import normalize_base_url
 from texlate.xlat.glossary import _default_user_path as user_glossary_path
-from texlate.xlat.prompts import PROMPT_VERSION
+from texlate.xlat.prompts import PROMPT_VERSION, document_prefix
 from texlate.xlat.state import ChunkRecord, StateStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from texlate.core.models import ChunkIn
     from texlate.server.auth import AuthContext
     from texlate.server.store import Store
+    from texlate.xlat.glossary import Glossary
+    from texlate.xlat.pipeline import PipelineConfig
+    from texlate.xlat.prompts import PaperPromptPrefix
 
 #: 各阶段进度区间（取源 / 解析 / 翻译 / 编译）。
 PROGRESS: Final[dict[str, tuple[int, int]]] = {
@@ -315,6 +320,68 @@ class SegmentCache:
         self._pre: dict[str, str] | None = None
         self.hits = 0
 
+    def bind_document(
+        self,
+        inputs: list[ChunkIn],
+        cfg: PipelineConfig,
+        glossary: Glossary | None,
+    ) -> PaperPromptPrefix | None:
+        """预热前绑定实际上下文。自动词表命中时按当前模板重建前缀，缺失时保留延迟抽词。"""
+        fragments = [(c.kind, c.content) for c in inputs]
+
+        def build(terms: dict[str, str] | None = None) -> PaperPromptPrefix:
+            return document_prefix(
+                fragments,
+                src_lang=cfg.src_lang,
+                tgt_lang=cfg.tgt_lang,
+                glossary=glossary,
+                auto_terms=terms,
+                prompt_domain=cfg.prompt_domain,
+                context_guidance=cfg.context_guidance,
+            )
+
+        base = build()
+        self._prefix += ":" + base.cache_key
+        extract = cfg.auto_glossary_fn
+        if extract is None:
+            return base
+
+        # 抽词看全文。缓存只保留自动词表，system 由当前模板与人工词表重建。
+        doc = hashlib.sha256(
+            json.dumps(fragments, ensure_ascii=False).encode()
+        ).hexdigest()
+        scope = self._full("auto:" + doc)
+        key = scope + ":terms"
+        raw = self._store.cache.cache_get(key)
+        if raw is not None:
+            try:
+                terms = json.loads(raw)
+            except (ValueError, RecursionError):
+                terms = None
+            if isinstance(terms, dict) and all(
+                isinstance(v, str) for v in terms.values()
+            ):
+                prefix = build(terms)
+                self._prefix = scope + ":" + prefix.cache_key
+                return prefix
+
+        # 词表丢失时无法确认原译文使用的前缀，跳过旧条目的预热。
+        self._prefix = scope + ":unbound"
+
+        # 同文并发抽词可能得到不同结果，译文始终按实际使用的前缀隔离。
+        async def remember(texts: list[str]) -> dict[str, str]:
+            self._prefix = scope + ":" + base.cache_key
+            terms = await extract(texts)
+            prefix = build(terms)
+            self._store.cache.flush_puts(
+                [(key, json.dumps(terms, ensure_ascii=False), self._model, self._lang)]
+            )
+            self._prefix = scope + ":" + prefix.cache_key
+            return terms
+
+        cfg.auto_glossary_fn = remember
+        return None
+
     def _full(self, seg_key: str) -> str:
         return f"{self._prefix}:{seg_key}"
 
@@ -423,13 +490,21 @@ class NullSegmentCache:
         """空回滚恢复实现。"""
 
 
-#: 段级缓存前缀语义版本——与包版本号 ``__version__`` 和上游 ``base_url`` 完全解耦
-CACHE_SCHEMA_VERSION: Final = "v2"
+#: 段级缓存前缀语义版本，独立于软件包版本。
+CACHE_SCHEMA_VERSION: Final = "v3"
 
 
-def _cache_prefix(material: str, secrets: Secrets) -> str:
+def _cache_prefix(material: str, secrets: Secrets, tenant: str) -> str:
     """按材料指纹与 ``cache_scope()`` 生成段级缓存前缀。"""
-    prefix = hashlib.sha256(material.encode()).hexdigest()[:16]
+    route = [
+        tenant,
+        secrets.channel_id,
+        normalize_base_url(secrets.base_url),
+        secrets.dialect,
+        secrets.model,
+        material,
+    ]
+    prefix = hashlib.sha256(json.dumps(route).encode()).hexdigest()
     if cache_scope() == "per_key":
         kfp = hashlib.sha256(secrets.api_key.encode()).hexdigest()[:16]
         prefix = f"k{kfp}:{prefix}"
@@ -446,6 +521,7 @@ def make_segment_cache(  # noqa: PLR0913
     cfg: Mapping[str, Any],
     options: Mapping[str, Any],
     reasoning_effort: str = "",
+    tenant: str = "local",
 ) -> SegmentCache | NullSegmentCache:
     """按配置指纹构造 ``SegmentCache``；模拟或禁用缓存时返回 ``NullSegmentCache``。"""
     if options.get("mock_run") or options.get("no_seg_cache"):
@@ -468,19 +544,20 @@ def make_segment_cache(  # noqa: PLR0913
     )
     return SegmentCache(
         store,
-        prefix=_cache_prefix(material, secrets),
+        prefix=_cache_prefix(material, secrets, tenant),
         model=model,
         target_lang=target_lang,
     )
 
 
-def make_resid_segment_cache(
+def make_resid_segment_cache(  # noqa: PLR0913 -- 租户、渠道、模型和语言独立限定缓存范围
     store: Store,
     *,
     model: str,
     target_lang: str,
     secrets: Secrets,
     options: Mapping[str, Any],
+    tenant: str = "local",
 ) -> SegmentCache | NullSegmentCache:
     """构造残英清扫专属 ``SegmentCache``（排除 ``ghash``/``ag``/``re``，防调参失效）。"""
     if options.get("mock_run") or options.get("no_seg_cache"):
@@ -488,7 +565,7 @@ def make_resid_segment_cache(
     material = f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|resid|{model}|{target_lang}"
     return SegmentCache(
         store,
-        prefix=_cache_prefix(material, secrets),
+        prefix=_cache_prefix(material, secrets, tenant),
         model=model,
         target_lang=target_lang,
     )
