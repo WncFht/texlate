@@ -146,3 +146,37 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
         ),
         model or env_model or DEFAULT_MODEL,
     )
+
+
+@app.command()
+def oxide(
+    source: Annotated[
+        Path, typer.Argument(help="只读 TeX 原文工程目录", click_type=_CLI_PATH)
+    ],
+    *,
+    main: Annotated[str, typer.Option("--main", help="工程内主文件相对路径")],
+    dual: Annotated[
+        Path, typer.Option("--dual", help="已构建的 dual.json", click_type=_CLI_PATH)
+    ],
+    out: Annotated[
+        Path, typer.Option("--out", help="工程外的新目录", click_type=_CLI_PATH)
+    ],
+    binary: Annotated[
+        str, typer.Option("--binary", help="固定版 latexml_oxide 路径")
+    ] = "latexml_oxide",
+) -> None:
+    """离线生成双语 HTML，无法唯一对应的块保留原文（Linux x86_64）。"""
+    import subprocess  # noqa: PLC0415
+
+    from texlate.arxiv.html import HtmlError  # noqa: PLC0415
+    from texlate.pipeline.oxide import build_oxide  # noqa: PLC0415
+
+    try:
+        report = build_oxide(source, main=main, dual=dual, out=out, binary=binary)
+    except (OSError, ValueError, HtmlError, subprocess.SubprocessError) as exc:
+        typer.echo(f"oxide: {exc}", err=True)
+        raise typer.Exit(1) from None
+    coverage = report["coverage"]
+    typer.echo(
+        f"{out} — HTML 已复用 {coverage['applied']}/{coverage['total']} 块，正文 {coverage['body_applied']}/{coverage['body_total']}，其余保留原文。详见 manifest.json"
+    )

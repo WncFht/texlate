@@ -15,8 +15,8 @@ r"""arXiv 原生 HTML 降级链 phase 1（latexml 探针裁决 arxiv-html-first�
   ``span.ltx_note`` → ``[[NOTE_n]]``（note 体另产 footnote 块，对齐
   ``\footnote`` chunk-arg）；媒体/图形 → ``[[GRAPHICS_n]]``；
   ``span.ltx_ERROR`` → ``[[CMD_n]]``；``*.ltx_tabular`` → ``[[TABLE_n]]``。
-  ph 值 = 元素 outer HTML（``alttext`` 内嵌其中——MathML 无需重渲染
-  即无损回插，``reinsert`` 单趟替换）。
+  ph 值保留元素 outer HTML。导出时由 ``editable_html`` 记录文本节点，
+  ``HtmlTarget.project`` 只修改这些文本，公式、代码和引用保留原节点。
 - chrome：只取 ``article.ltx_document`` 内部（页头/TOC/页脚天然在外）；
   article 内 ``nav``/``ltx_pagination``/``script`` 等经跳过分派剥离。
 
@@ -132,9 +132,11 @@ class _InlineCtx:
     reserved: frozenset[str] = frozenset()
     notes: list[Tag] = field(default_factory=list)
     title_el: Tag | None = None
+    slots: list[list[NavigableString]] = field(default_factory=list)
 
     def tok(self, typ: str, el: Tag) -> str:
         """元素 → 两侧带空格的 token 串（空格靠 squash 归一）。"""
+        self.slots.append([])
         return " " + self.issuer.new(typ, str(el), self.ph_map, self.reserved) + " "
 
 
@@ -218,6 +220,7 @@ def _inline_text(el: Tag, ctx: _InlineCtx) -> str:
     不触递归上限：RecursionError 不在 ``HtmlError`` 族内，逃逸会掀翻
     降级链调用方的 ``except HtmlError``。
     """
+    ctx.slots = [[]]
     parts: list[str] = []
     stack: list[Iterator[PageElement]] = [iter(el.children)]
     while stack:
@@ -241,6 +244,8 @@ def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内元素→token/跳过
     if isinstance(node, NavigableString):
         if not isinstance(node, _NON_TEXT):
             parts.append(str(node))
+            if node.strip():
+                ctx.slots[-1].append(node)
         return None
     if not isinstance(node, Tag):
         return None
@@ -253,6 +258,9 @@ def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内元素→token/跳过
         or _has_prefix(cls, _SKIP_CLASS_PREFIX)
         or cls & _SKIP_BLOCK_CLS
     ):
+        return None
+    if name in {"code", "pre", "kbd", "samp"}:
+        parts.append(ctx.tok("CMD", node))
         return None
     if name == "math" or _has_prefix(cls, _EQN_PREFIX):
         parts.append(ctx.tok("MATH", node))
@@ -530,6 +538,58 @@ def parse_arxiv_html(html: str, *, arxiv_id: str = "") -> HtmlDoc:
     return HtmlDoc(blocks, ctx.ph_map, title, arxiv_id)
 
 
+@dataclass(slots=True)
+class HtmlTarget:
+    """同一 DOM 中按保护对象分隔的文本节点。每段只允许一个非空写入位置。"""
+
+    block: HtmlBlock
+    slots: list[list[NavigableString]]
+
+    def project(self, source: str, translation: str) -> str:
+        """整块验证后才写入纯文本，返回写入结果或保留原文的原因。"""
+        if not self.slots or source != self.block.text:
+            return "source_mismatch"
+        if not translation.strip() or source == translation:
+            return "unchanged"
+        expected = list(self.block.ph)
+        if PH_RX.findall(source) != expected or PH_RX.findall(translation) != expected:
+            return "marker_mismatch"
+        edits: list[tuple[NavigableString, str]] = []
+        for nodes, part in zip(self.slots, PH_RX.split(translation), strict=True):
+            text = part.strip()
+            if not nodes and not text:
+                continue
+            if len(nodes) != 1 or not text:
+                return "ambiguous_boundary"
+            node = nodes[0]
+            if (
+                node.decomposed
+                or not node.parent
+                or node.find_parent(["math", "svg", "pre", "code", "style", "script"])
+            ):
+                return "protected"
+            edits.append((node, str(node).replace(node.strip(), text, 1)))
+        for node, value in edits:
+            node.replace_with(NavigableString(value))
+        return "applied"
+
+
+def editable_html(
+    html: str, *, arxiv_id: str = ""
+) -> tuple[BeautifulSoup, dict[str, HtmlTarget]]:
+    """一次枚举生成块锚和原节点引用，忽略来源自带的块锚。"""
+    soup, art, ctx = _article_ctx(html, arxiv_id)
+    for element in soup.find_all(name=True, attrs={"data-chunk": True}):
+        del element["data-chunk"]
+    targets = {}
+    for el, key, context, text, ph in _enumerate_blocks(art, ctx):
+        el["data-chunk"] = key
+        targets[key] = HtmlTarget(
+            HtmlBlock(key, context, text, ph), ctx.slots if text else []
+        )
+    return soup, targets
+
+
 def marked_html(html: str, *, arxiv_id: str = "") -> str:
     """同源枚举给每个块元素注 ``data-chunk=block.key`` → 序列化全文。
 
@@ -537,9 +597,7 @@ def marked_html(html: str, *, arxiv_id: str = "") -> str:
     ``HtmlDoc.blocks``/chunks 行 ``chunk_id`` 严格 1:1（DomPane 的
     PageGeom 契约）。无 ``article.ltx_document`` → ``HtmlNotAvailableError``。
     """
-    soup, art, ctx = _article_ctx(html, arxiv_id)
-    for el, key, _context, _text, _ph in _enumerate_blocks(art, ctx):
-        el["data-chunk"] = key
+    soup, _targets = editable_html(html, arxiv_id=arxiv_id)
     return str(soup)
 
 

@@ -92,6 +92,20 @@ L1 e-print 源码 ── parse_failed / compile_failed ──► L2 arXiv HTML�
 - **L2 HTML（`arxiv/html.py`）**：`fetch_html` 直接拉取 `/html/{id}[vN]`；404 或无 `ltx_document` 节点抛出 `HtmlNotAvailableError`。`parse_arxiv_html` 将 `ltx_para`/`ltx_title`/`ltx_caption`/`ltx_note` 拆分为 `ChunkIn`，数学/引用/图表等行内节点编码为 `[[TYPE_n]]` 占位符，并用 `data-chunk` 标记块与阅读器 1:1 对齐。
 - **L3 PDF**：取官方 `/pdf/{id}[vN]` 经 `pipeline/pdf.py` 交 BabelDOC 独立子进程翻译；引擎保留独立进程与依赖边界，详见 [architecture.md](architecture.md) 与 [格式边界决策](../../.agents/notes/implemented/architecture/2026-09-15-技术栈与格式边界.md)。
 
+### HTML 回填与本地 TeX 导出
+
+官方 HTML 与本地转换都在原树上写入纯文本。公式、引用、代码和图形保留原节点。每两个保护对象之间只允许一个可写文本节点，标记顺序或边界无法核对时整块保留原文。官方 HTML 的 `dual.json` 在每行 `projection` 记录写入结果。原始译稿仍保留在 `zh` 中，实际写入以 `applied` 为准。
+
+已有 TeX 任务可用原文工程和同次构建的 `dual.json` 离线生成独立阅读页。命令不会调用翻译模型或改动 PDF。当前仅支持 Linux x86_64，需安装 `bwrap`、`prlimit` 并提供 `latexml_oxide 0.8.0-b954c9e5162`，二进制 SHA-256 为 `8f002a235fd58e680721459c995605a0845fd6ba6edeb10c9d3ba8c16bf8a248`。可执行文件在 PATH 时可省略 `--binary`。
+
+```bash
+texlate oxide ./base --main main.tex --dual ./dual.json --out ./html --binary ./latexml_oxide
+```
+
+`--main` 相对原文工程，`--out` 必须是工程外尚不存在的目录。工程禁止链接和特殊文件，最多 10,000 个目录项、256 MiB。转换进程禁网并只读挂载原文，超时 135 秒。校验失败时不发布目录。成功后打开 `en.html` 或 `zh.html`，本地 PNG、JPEG 和 SVG 以图片内嵌。无法核对的图片在 `manifest.json` 的 `assets` 中标为 `omitted`。
+
+译文只复用状态为 `ok` 且能在原文和 DOM 唯一核对的块。行内数学核对 TeX 注解，简单引用核对源码行列、原命令和文件，段首加粗短语另验两侧边界。其余块可能仍显示原文。清单的 `coverage` 分列可译 HTML 块和正文块的复用数，`units` 记录逐块原因，`structure` 记录重读两页后的结构、公式和链接检查。覆盖率不代表译文质量或浏览器显示效果。
+
 ## 6. 批量渠道与边界声明
 
 主体评测语料通过 `bench/` 侧批量渠道获取，不进入产品获取层（详见 [corpus.md](corpus.md)）[^arxiv-bulk]。产品层暂不实现 OAI `ListRecords` 翻页、RSS 订阅、DataCite 版本反查与自动许可拦截门。

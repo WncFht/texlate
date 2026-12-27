@@ -9,27 +9,30 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urljoin
 
-from bs4 import BeautifulSoup
-
 from texlate.arxiv.fetch import Fetcher, req_base_ver
 from texlate.arxiv.html import (
     HtmlDoc,
     HtmlFetchError,
     HtmlNotAvailableError,
     doc_chunks,
+    editable_html,
     fetch_html,
-    marked_html,
     parse_arxiv_html,
-    reinsert,
 )
 from texlate.core.fs import atomic_json
-from texlate.pipeline.config import PipelineCallbacks, StageError, dual_chunk_row
+from texlate.pipeline.config import (
+    PipelineCallbacks,
+    StageError,
+    dual_chunk_row,
+    zh_slot,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from bs4.element import Tag
+    from bs4 import BeautifulSoup
+
 
 _DROP_TAGS: Final = (
     "script",
@@ -68,13 +71,6 @@ def _abs_srcset(el_name: str, srcset: str, base_url: str) -> str:
             url = urljoin(base_url, url)
         out.append(" ".join([url, *desc]))
     return ", ".join(out)
-
-
-def _attached_to(soup: BeautifulSoup, el: Tag) -> bool:
-    node: Tag | BeautifulSoup = el
-    while node.parent is not None:
-        node = node.parent
-    return node is soup
 
 
 def resolved_html_version(html: str, base: str) -> int | None:
@@ -179,47 +175,31 @@ def emit_html_artifacts(  # noqa: PLR0913
     cb = callbacks or PipelineCallbacks()
     out_dir.mkdir(parents=True, exist_ok=True)
     html = src_html_path.read_text(encoding="utf-8")
-    marked = marked_html(html)
-    parsed_marked = parse_arxiv_html(marked)
-    ph_map = parsed_marked.ph_map
+    zh, targets = editable_html(html)
     base_url = f"https://arxiv.org/html/{arxiv_id}/"
-    zh = BeautifulSoup(marked, "lxml")
     sanitize_dom(zh, base_url)
     en_path = out_dir / "en.html"
     en_path.write_text(str(zh), encoding="utf-8", newline="")
 
-    zh_index: dict[str, Any] = {}
-    for el in zh.find_all(name=True, attrs={"data-chunk": True}):
-        zh_index.setdefault(str(el["data-chunk"]), el)
-
-    missed = 0
-    for r in chunk_rows:
+    chunks = []
+    for row in chunk_rows:
         if should_cancel is not None and should_cancel():
             raise asyncio.CancelledError
-        key = str(r["chunk_id"])
-        el = zh_index.get(key)
-        if el is not None and not _attached_to(zh, el):
-            el = zh.find(name=True, attrs={"data-chunk": key})
-            if el is not None:
-                zh_index[key] = el
-        if el is None:
-            missed += 1
-            continue
-        text = str(r.get("translation") or r.get("src_text") or "")
-        frag = BeautifulSoup(reinsert(text, ph_map), "html.parser")
-        target = el
-        if "ltx_note" in (el.get("class") or []):
-            target = el.find(class_="ltx_note_content") or el
-        target.clear()
-        for node in list(frag.contents):
-            target.append(node)
+        target = targets.get(str(row["chunk_id"]))
+        reason = (
+            target.project(row["src_text"], zh_slot(row))
+            if target
+            else "missing_anchor"
+        )
+        chunks.append({**dual_chunk_row(row), "projection": reason})
+    missed = sum(c["projection"] not in {"applied", "unchanged"} for c in chunks)
     if missed:
-        cb.log(f"emit: {missed} 块无 data-chunk 锚——译文未回插")
+        cb.log(f"emit: {missed} 块无法安全回填，已保留原文")
 
     zh_path = out_dir / "zh.html"
     zh_path.write_text(str(zh), encoding="utf-8", newline="")
 
-    pages = n_blocks if n_blocks is not None else len(parsed_marked.blocks)
+    pages = n_blocks if n_blocks is not None else len(targets)
     dual_doc: dict[str, Any] = {
         "version": 1,
         "documents": {
@@ -227,7 +207,7 @@ def emit_html_artifacts(  # noqa: PLR0913
             "translated": {"version": _file_sha256(zh_path), "pages": pages},
         },
         "alignment": {"kind": "pages"},
-        "chunks": [dual_chunk_row(r) for r in chunk_rows],
+        "chunks": chunks,
     }
     dual_path = out_dir / "dual.json"
     atomic_json(dual_path, dual_doc)
