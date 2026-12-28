@@ -153,7 +153,7 @@ def _drop_unreachable(  # noqa: C901, PLR0912 -- fail-open 闸序平铺即安全
 ) -> None:
     r"""以 ``main`` 的 ``\input`` 闭包裁剪 ``parsed``——闭包外件剔入 support。
 
-    t_6648 教训：e-print tarball 嵌整份复件论文（``A Baseline…/main.tex``），
+    e-print tarball 可能嵌整份复件论文（``A Baseline…/main.tex``），
     主文件链永不引用——其 chunk 全为幽灵：译文照翻（token 双倍烧）、DOM 双份
     渲染、zh 注锚永不落 PDF（seqpos 缺 ``t`` 侧全来自幽灵区）。
 

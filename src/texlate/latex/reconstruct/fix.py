@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from texlate.core.nets import needs_seam_space
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RANGES, is_cjk_cp
+from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket, ws_skip
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import DISPLAY_MATH_ENVS, MATH_ENVS
 
@@ -141,7 +142,7 @@ def _find_math_env_end(masked: str, body_start: int, env: str) -> int:
     j, n = body_start, len(masked)
     while j < n:
         if masked[j] == "\\":
-            if _count_backslashes(masked, j) % 2 == 0:
+            if not is_escaped_bs(masked, j):
                 if masked.startswith(open_tok, j):
                     depth += 1
                     j += len(open_tok)
@@ -194,51 +195,17 @@ def _mask_tex_and_math(s: str) -> str:
     return "".join(out)
 
 
-def _skip_bracket_arg(masked: str, start: int) -> int | None:
-    """跳过一个平衡 ``[...]`` 可选参数（内部跟踪花括深度 ``gdepth``）。"""
-    j, n = start + 1, len(masked)
-    bdepth, gdepth = 1, 0
-    while j < n and bdepth > 0:
-        ch = masked[j]
-        if ch == "\\":
-            j += 2
-            continue
-        if ch == "{":
-            gdepth += 1
-        elif ch == "}":
-            gdepth = max(0, gdepth - 1)
-        elif gdepth == 0 and ch in "[]":
-            bdepth += 1 if ch == "[" else -1
-        j += 1
-    return j if bdepth == 0 else None
-
-
-def _skip_brace_arg(masked: str, start: int) -> int | None:
-    """跳过一个平衡 ``{...}`` 必需参数（支持任意嵌套）。"""
-    j, n = start + 1, len(masked)
-    depth = 1
-    while j < n and depth > 0:
-        ch = masked[j]
-        if ch == "\\":
-            j += 2
-            continue
-        if ch in "{}":
-            depth += 1 if ch == "{" else -1
-        j += 1
-    return j if depth == 0 else None
-
-
 def _scan_macro_end(masked: str, start: int) -> int | None:
     """从宏名结尾位置跳过可选 ``[...]`` 与必需 ``{...}``（支持任意花括嵌套）。"""
     i, n = start, len(masked)
     while i < n and masked[i] == "[":
-        nxt = _skip_bracket_arg(masked, i)
+        nxt = match_bracket(masked, i, verbatim=True)
         if nxt is None:
             return None
         i = nxt
     if i >= n or masked[i] != "{":
         return None
-    return _skip_brace_arg(masked, i)
+    return match_brace(masked, i, verbatim=True)
 
 
 def _apply_deletions(s: str, dels: list[tuple[int, int]]) -> str:
@@ -282,16 +249,6 @@ def _space_run_after(s: str, masked: str, pos: int) -> tuple[int, int] | None:
     return None
 
 
-def _count_backslashes(s: str, pos: int) -> int:
-    """统计 ``pos`` 之前紧邻的连续反斜杠数量。"""
-    n = 0
-    j = pos - 1
-    while j >= 0 and s[j] == "\\":
-        n += 1
-        j -= 1
-    return n
-
-
 def _find_matching_open(
     masked: str, body_start: int, close_pos: int, open_ch: str, close_ch: str
 ) -> int | None:
@@ -300,7 +257,7 @@ def _find_matching_open(
     j = close_pos - 1
     while j >= body_start:
         ch = masked[j]
-        if ch in (open_ch, close_ch) and _count_backslashes(masked, j) % 2 == 0:
+        if ch in (open_ch, close_ch) and not is_escaped_bs(masked, j):
             if ch == close_ch:
                 depth += 1
             else:
@@ -379,7 +336,7 @@ def _skip_dmath_linebreak_opt(masked: str, body_start: int, pos: int) -> int | N
         if (
             start >= body_start
             and masked[start:before_lb] == tok
-            and _count_backslashes(masked, start) % 2 == 0
+            and not is_escaped_bs(masked, start)
         ):
             return start
     return None
@@ -392,7 +349,7 @@ def _skip_dmath_braced_skip(masked: str, body_start: int, pos: int) -> int | Non
         return None
     if (m := _DMATH_BRACED_SKIP_RX.search(masked, body_start, lb)) is not None:
         start = m.start()
-        if _count_backslashes(masked, start) % 2 == 0:
+        if not is_escaped_bs(masked, start):
             return start
     return None
 
@@ -408,20 +365,20 @@ def _skip_dmath_tail_atom(
         return m.start(), m.group("inner") in _DMATH_INNER_ENV_FOLD_NAMES
     if (m := _DMATH_TRIVIAL_CS_RX.search(masked, body_start, pos)) is not None:
         start = m.start()
-        if _count_backslashes(masked, start) % 2 == 0:
+        if not is_escaped_bs(masked, start):
             return start, True
     for tok, width in _DMATH_SHORT_TAILS:
         start = pos - width
         if (
             start >= body_start
             and masked[start:pos] == tok
-            and _count_backslashes(masked, start) % 2 == 0
+            and not is_escaped_bs(masked, start)
         ):
             return start, True
     last_ch = masked[pos - 1]
-    if last_ch == "~" and _count_backslashes(masked, pos - 1) % 2 == 0:
+    if last_ch == "~" and not is_escaped_bs(masked, pos - 1):
         return pos - 1, True
-    if last_ch in ("]", "}") and _count_backslashes(masked, pos - 1) % 2 == 0:
+    if last_ch in ("]", "}") and not is_escaped_bs(masked, pos - 1):
         nxt = (
             _skip_dmath_linebreak_opt(masked, body_start, pos)
             if last_ch == "]"
@@ -442,20 +399,20 @@ def _unwrap_dmath_text_tail(
     """
     lb = (
         _find_matching_open(masked, body_start, pos - 1, "{", "}")
-        if masked[pos - 1] == "}" and _count_backslashes(masked, pos - 1) % 2 == 0
+        if masked[pos - 1] == "}" and not is_escaped_bs(masked, pos - 1)
         else None
     )
     m = _DMATH_TEXT_WRAP_RX.search(masked, body_start, lb) if lb is not None else None
     start = m.start() if m is not None else -1
-    if lb is None or start < 0 or _count_backslashes(masked, start) % 2 == 1:
+    if lb is None or start < 0 or is_escaped_bs(masked, start):
         return "none", None
     inner = masked[lb + 1 : pos - 1].strip()
     if not inner or inner in (r"\,", r"\:", r"\;", r"\!"):
         return "skip", start
     eff_ch = inner[-1]
-    if _count_backslashes(inner, len(inner) - 1) % 2 == 1:
+    if is_escaped_bs(inner, len(inner) - 1):
         return "none", None
-    if eff_ch == "\\" and _count_backslashes(inner, len(inner) - 1) % 2 == 0:
+    if eff_ch == "\\" and not is_escaped_bs(inner, len(inner) - 1):
         return "none", None
     if s[lb + 1 : pos - 1].strip()[-1:] == eff_ch:
         return "hit", ord(eff_ch)
@@ -473,7 +430,7 @@ def _rstrip_dmath_ws_and_ctrl_space(masked: str, body_start: int, pos: int) -> i
             skipped_ws
             and pos > body_start
             and masked[pos - 1] == "\\"
-            and _count_backslashes(masked, pos - 1) % 2 == 0
+            and not is_escaped_bs(masked, pos - 1)
         ):
             pos -= 1
             continue
@@ -516,11 +473,11 @@ def _scan_dmath_tail(
             return chr(val), (insert_pos if insert_pos is not None else pos)
         if (
             m := _DMATH_RIGHT_NULL_RX.search(masked, body_start, pos)
-        ) is not None and _count_backslashes(masked, m.start()) % 2 == 0:
+        ) is not None and not is_escaped_bs(masked, m.start()):
             return ")", (insert_pos if insert_pos is not None else pos)
         eff_idx = pos - 1
         if masked[eff_idx] != s[eff_idx] or (
-            masked[eff_idx] == "\\" and _count_backslashes(masked, eff_idx) % 2 == 0
+            masked[eff_idx] == "\\" and not is_escaped_bs(masked, eff_idx)
         ):
             return None, body_start
         return s[eff_idx], (insert_pos if insert_pos is not None else pos)
@@ -568,7 +525,7 @@ def _iter_display_math_spans(masked: str, s: str) -> list[tuple[int, int, int]]:
     stack: list[tuple[str, str, int]] = []
     for m in _DISPLAY_MATH_TOK_RX.finditer(masked):
         start, end = m.start(), m.end()
-        if masked[start:end] != s[start:end] or _count_backslashes(masked, start) % 2:
+        if masked[start:end] != s[start:end] or is_escaped_bs(masked, start):
             continue
         if (closed := _step_dmath_stack(stack, m, start, end)) is not None:
             spans.append(closed)
@@ -648,7 +605,7 @@ def cjk_mixed_paren_fix(s: str) -> str:
         start, end = m.start(), m.end()
         if masked[start:end] != s[start:end]:
             continue
-        if _count_backslashes(s, start) % 2 == 1:
+        if is_escaped_bs(s, start):
             continue
         inner = m.group(1) if m.group(1) is not None else m.group(2)
         edits.append((start, end, f"({inner})"))
@@ -715,24 +672,19 @@ _PDFSTRING_MACRO_RX = re.compile(
 )
 
 
-def _skip_ws(s: str, pos: int) -> int:
-    """跳过水平空白、回车与换行（用于扫描宏参数之间的间隙）。"""
-    n = len(s)
-    while pos < n and s[pos] in " \t\r\n":
-        pos += 1
-    return pos
-
-
 def _skip_delimited_seq(masked: str, pos: int, open_ch: str, count: int | None) -> int:
     """从 ``pos`` 起连续跳过可选 ``[...]``（``count=None``）或最多 ``count`` 个 ``{...}`` 参数。"""
     n = len(masked)
-    skip_fn = _skip_bracket_arg if open_ch == "[" else _skip_brace_arg
     done = 0
     while pos < n and masked[pos] == open_ch and (count is None or done < count):
-        nxt = skip_fn(masked, pos)
+        nxt = (
+            match_bracket(masked, pos, verbatim=True)
+            if open_ch == "["
+            else match_brace(masked, pos, verbatim=True)
+        )
         if nxt is None:
             return n
-        pos = _skip_ws(masked, nxt)
+        pos = ws_skip(masked, nxt)
         done += 1
     return pos
 
@@ -740,12 +692,12 @@ def _skip_delimited_seq(masked: str, pos: int, open_ch: str, count: int | None) 
 def _scan_pdfstring_args_end(masked: str, name: str, start: int) -> int | None:
     """从宏名结尾起扫描可选与必选参数，返回遮盖结束位置（无参数返回 ``None``）。"""
     n = len(masked)
-    pos = _skip_ws(masked, start)
+    pos = ws_skip(masked, start)
     if name == "pdfstringdef" and pos < n and masked[pos] == "\\":
         pos += 1
         while pos < n and (masked[pos].isalpha() or masked[pos] == "@"):
             pos += 1
-        pos = _skip_ws(masked, pos)
+        pos = ws_skip(masked, pos)
     n_braces = 1 if name == "pdfstringdef" else _PDFSTRING_MACRO_BRACES[name]
     arg_start = pos
     pos = _skip_delimited_seq(masked, pos, "[", None)

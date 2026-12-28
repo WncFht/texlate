@@ -191,3 +191,55 @@ def test_oxide_leading_label_needs_both_tex_and_dom_boundaries(tmp_path: Path) -
     assert project_frozen(targets, files, [row])[0]["status"] == "applied"
     assert soup.span.text == "效率。"
     assert soup.p.text == "效率。 节省 50% 的时间。"
+
+
+def test_oxide_convert_uses_core_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from texlate.core import sandbox as sb  # noqa: PLC0415
+
+    fake_bin = tmp_path / "latexml_oxide"
+    fake_bin.write_bytes(b"bin")
+    source = tmp_path / "src"
+    source.mkdir()
+    raw = tmp_path / "raw"
+    raw.mkdir()
+
+    monkeypatch.setattr(
+        oxide,
+        "find_tool",
+        lambda name: str(fake_bin) if name == "latexml_oxide" else None,
+    )
+    monkeypatch.setattr(oxide, "sha256_file", lambda _p: oxide._SHA)  # noqa: SLF001
+    monkeypatch.setattr(sb, "_bwrap_capable", lambda: True)
+    monkeypatch.setattr(
+        sb,
+        "find_tool",
+        lambda name: f"/fake/{name}" if name in {"bwrap", "prlimit"} else None,
+    )
+    seen: dict[str, object] = {}
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> tuple[int, str, float, bool]:
+        seen["cmd"] = cmd
+        seen["kwargs"] = kwargs
+        return 0, "", 0.01, False
+
+    monkeypatch.setattr(oxide, "run_process", _fake_run)
+    oxide._convert(source, "main.tex", raw, "latexml_oxide")  # noqa: SLF001
+    cmd = seen["cmd"]
+    assert isinstance(cmd, list)
+    assert cmd[:4] == [
+        "/fake/prlimit",
+        f"--as={sb._RLIMIT_AS_BYTES}",  # noqa: SLF001
+        "--fsize=67108864",
+        "--",
+    ]
+    assert cmd[4] == "/fake/bwrap"
+    assert "--unshare-all" in cmd
+    assert "--clearenv" in cmd
+    assert "--new-session" in cmd
+    assert seen["kwargs"]["merge_stderr"] is False  # type: ignore[index]
+
+    monkeypatch.setattr(oxide, "isolated_bwrap_wrap", lambda *_a, **_k: None)
+    with pytest.raises(RuntimeError, match="bwrap"):
+        oxide._convert(source, "main.tex", raw, "latexml_oxide")  # noqa: SLF001

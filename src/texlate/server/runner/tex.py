@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import shutil
 import tempfile
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.compile.cases import CaseSink
 from texlate.compile.engine import RouteDecision, engine_for, route_project
 from texlate.core.config import (
     ENV_NO_RESID_SWEEP,
@@ -156,18 +156,6 @@ def _make_stage_translator(
     )
 
 
-def _record_fixloop_case(data_dir: Path, task_id: str, fl_cell: dict[str, Any]) -> None:
-    """将修复循环诊断样本追加写入 ``fixloop-cases.jsonl``。"""
-    with contextlib.suppress(OSError):
-        cases_path = data_dir / "fixloop-cases.jsonl"
-        cases_path.parent.mkdir(parents=True, exist_ok=True)
-        with cases_path.open("a", encoding="utf-8") as fh:
-            fh.write(
-                json.dumps({"corpus": task_id, "cell": fl_cell}, ensure_ascii=False)
-                + "\n"
-            )
-
-
 def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
     runner: TaskRunner,
     task_id: str,
@@ -219,7 +207,10 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
     if fl_cell:
         if not fixloop_emitted:
             runner.emit_fixloop(task_id, fl_cell, secrets.api_key)
-        _record_fixloop_case(runner.data_dir, task_id, fl_cell)
+        with contextlib.suppress(OSError):
+            CaseSink(runner.data_dir / "fixloop-cases.jsonl").record(
+                fl_cell, corpus_id=task_id
+            )
 
     has_zh_pdf = bool(result.artifacts and result.artifacts.zh_pdf is not None)
     failed = runner.store.chunks.chunk_counts(task_id)["failed"]

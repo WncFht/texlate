@@ -49,6 +49,7 @@ from texlate.core.nets import (
 )
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RX
+from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import MATH_ENVS
 from texlate.xlat import prompts
@@ -173,8 +174,8 @@ _BRACE_ARG_MAX: Final = 2
 #: 许可跨行选项表（``\begin{axis}[\n scale only axis,...`` 实证逃脱面）。
 #: 扁平 ``\[[^\[\]]*\]`` 吃不了嵌套 ``[``——``legend image code/.code=
 #: {\draw[#1] ...}`` 值域内层括号截断整表匹配，\begin{axis} 键表全漏
-#: （2609.20069 v1.5 实证）。开符只定位起点，闭位走 ``_match_bracket``
-#: 配对扫描；``\[``/``\]`` 转义（display math）不计深度。
+#: （2609.20069 v1.5 实证）。开符只定位起点，闭位走 ``match_bracket``
+#: 配对扫描（未闭合保守回退行尾）；``\[``/``\]`` 转义（display math）不计深度。
 _BRACKET_OPEN_RX: Final = re.compile(r"(?<!\\)\[")
 _KEY_NAME_RX: Final = re.compile(r"[A-Za-z@*./][A-Za-z0-9@* .+_'/-]*")
 _KEYLIST_MAX_KEY_WORDS: Final = 3
@@ -304,47 +305,10 @@ def _keylist_mask_spans(inner: str, base: int, depth: int = 0) -> list[tuple[int
     return spans
 
 
-def _match_brace(masked: str, i: int) -> int:
-    r"""``masked[i]=='{'`` 起的配对 ``}`` 后位；``\{``/``\}`` 不计；未闭合返行尾。
-
-    与 ``latex.chars.match_brace`` 的异契约面（勿委托）：转义判定是
-    前一字符 ``\`` 哨兵——``\\{``（字面反斜杠 + 组）此式视同转义不计，
-    ``match_brace`` 的 ``\X`` 双跳则会计深；未闭合契约返行尾（键表
-    罩面保守罩残），非 ``None``。
-    """
-    depth = 0
-    j = i
-    while j < len(masked):
-        if masked[j] == "{" and (j == 0 or masked[j - 1] != "\\"):
-            depth += 1
-        elif masked[j] == "}" and (j == 0 or masked[j - 1] != "\\"):
-            depth -= 1
-            if depth == 0:
-                return j + 1
-        j += 1
-    nl = masked.find("\n", i)
-    return nl if nl != -1 else len(masked)
-
-
-def _match_bracket(masked: str, i: int) -> int:
-    r"""``masked[i]=='['`` 起的配对 ``]`` 后位；``\[``/``\]`` 不计；未闭合返行尾。
-
-    契约分歧同 ``_match_brace``（前一字符哨兵 + 未闭合返行尾——
-    ``latex.chars.match_bracket``/``match_brace`` 的 ``\X`` 双跳 +
-    ``None`` 口径勿并）。
-    """
-    depth = 0
-    j = i
-    while j < len(masked):
-        if masked[j] == "[" and (j == 0 or masked[j - 1] != "\\"):
-            depth += 1
-        elif masked[j] == "]" and (j == 0 or masked[j - 1] != "\\"):
-            depth -= 1
-            if depth == 0:
-                return j + 1
-        j += 1
-    nl = masked.find("\n", i)
-    return nl if nl != -1 else len(masked)
+def _line_end(text: str, start: int) -> int:
+    """未闭合定界符的保守收尾：返回下一换行位置或串尾。"""
+    nl = text.find("\n", start)
+    return nl if nl != -1 else len(text)
 
 
 def _brace_arg_spans(masked: str) -> list[tuple[int, int]]:
@@ -369,7 +333,8 @@ def _brace_arg_spans(masked: str) -> list[tuple[int, int]]:
                 continue
             if masked[pos : pos + 1] != "{":
                 break
-            out.append((pos, _match_brace(masked, pos)))
+            end = match_brace(masked, pos, verbatim=True)
+            out.append((pos, end if end is not None else _line_end(masked, pos)))
             n_args += 1
             pos = out[-1][1]
     return out
@@ -556,23 +521,15 @@ def _mask_zones(text: str, base: str) -> str:
         pos = m.start() + 1  # 内层 ``[`` 照常再扫——``#1`` 形自败不罩
         if _PROSE_BRACKET_CS_RX.search(masked[max(0, m.start() - 72) : m.start()]):
             continue
-        end = _match_bracket(masked, m.start())
+        end = match_bracket(masked, m.start(), verbatim=True)
+        if end is None:
+            end = _line_end(masked, m.start())
         inner_end = end - 1 if masked[end - 1 : end] == "]" else end
         for s, e in _keylist_mask_spans(
             masked[m.start() + 1 : inner_end], m.start() + 1
         ):
             chars[s:e] = "\x00" * (e - s)
     return "".join(chars)
-
-
-def _is_escaped_bs(text: str, pos: int) -> bool:
-    r"""判断 ``text[pos] == '\\'`` 之前是否有奇数个反斜杠（即转义反斜杠 ``\\``）。"""
-    cnt = 0
-    i = pos - 1
-    while i >= 0 and text[i] == "\\":
-        cnt += 1
-        i -= 1
-    return (cnt % 2) == 1
 
 
 def _unwrap_transparent_inline(
@@ -593,7 +550,7 @@ def _unwrap_transparent_inline(
             if "\n\n" in m.group(1) or _PARA_BOUND_RX.search(m.group(1)) is not None:
                 continue
             ws, we = m.start(), m.end()
-            if _is_escaped_bs(cur, ws):
+            if is_escaped_bs(cur, ws):
                 continue
             body_s = m.start(1)
             body_e = m.end(1)
@@ -752,7 +709,7 @@ def _apply_jobs(
                     and (text[i].isalpha() or text[i] == "@")
                 ):
                     i -= 1
-                if i >= 0 and text[i] == "\\" and not _is_escaped_bs(text, i):
+                if i >= 0 and text[i] == "\\" and not is_escaped_bs(text, i):
                     zh = " " + zh
             text = text[:start] + zh + text[end:]
             metrics["replaced"] += 1

@@ -45,7 +45,7 @@ else:
     resource = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
     "_BWRAP_ENV_RO",
@@ -69,6 +69,8 @@ __all__ = [
     "_texmfdist",
     "child_env",
     "find_tool",
+    "isolated_bwrap_wrap",
+    "prlimit_wrap",
     "run_process",
     "sandbox_wrap",
 ]
@@ -739,6 +741,72 @@ def _bwrap_wrap(  # noqa: PLR0913 -- 挂载面组装参数即签名
         argv += ["--bind-try", p, p]
     argv += ["--", *cmd]
     return argv
+
+
+def prlimit_wrap(
+    cmd: list[str],
+    *,
+    as_bytes: int | None = None,
+    fsize_bytes: int | None = None,
+) -> list[str] | None:
+    """用 ``prlimit`` 包裹命令施加 AS/FSIZE 软硬上限；无限制参数时原样返回，工具缺席返回 ``None``。"""
+    flags: list[str] = []
+    if as_bytes is not None:
+        flags.append(f"--as={as_bytes}")
+    if fsize_bytes is not None:
+        flags.append(f"--fsize={fsize_bytes}")
+    if not flags:
+        return cmd
+    tool = find_tool("prlimit")
+    if tool is None:
+        return None
+    return [tool, *flags, "--", *cmd]
+
+
+def isolated_bwrap_wrap(  # noqa: PLR0913 -- 隔离挂载面参数集中声明
+    cmd: list[str],
+    *,
+    ro_binds: Sequence[tuple[Path | str, str]] = (),
+    rw_binds: Sequence[tuple[Path | str, str]] = (),
+    dirs: Sequence[str] = (),
+    env: Mapping[str, str] | None = None,
+    chdir: str | None = None,
+    as_bytes: int | None = None,
+    fsize_bytes: int | None = None,
+) -> list[str] | None:
+    """最小权限 Linux ``bwrap`` 隔离（``--unshare-all`` + ``--clearenv`` + 可选 ``prlimit``）；不可用返回 ``None``。"""
+    if sys.platform != "linux" or not _bwrap_capable():
+        return None
+    bwrap = find_tool("bwrap")
+    if bwrap is None:
+        return None
+    argv = [
+        bwrap,
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        _SANDBOX_TMP,
+    ]
+    for prefix in ("/usr", "/bin", "/lib", "/lib64"):
+        argv += ["--ro-bind-try", prefix, prefix]
+    for dst in dirs:
+        argv += ["--dir", dst]
+    for src, dst in ro_binds:
+        argv += ["--ro-bind", str(Path(src).resolve()), dst]
+    for src, dst in rw_binds:
+        argv += ["--bind", str(Path(src).resolve()), dst]
+    for key, val in (env or {}).items():
+        argv += ["--setenv", key, val]
+    if chdir is not None:
+        argv += ["--chdir", chdir]
+    argv += ["--", *cmd]
+    return prlimit_wrap(argv, as_bytes=as_bytes, fsize_bytes=fsize_bytes)
 
 
 def _apply_sandbox(  # noqa: PLR0913 -- 沙箱决策参数面

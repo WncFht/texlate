@@ -187,7 +187,7 @@ class ScanResult:
 
 @dataclass(slots=True)
 class ScanState:
-    r"""一切可变状态的共享容器（spawn 只共享这一个引用，W7 扶正）。
+    r"""一切可变状态的共享容器（spawn 只共享这一个引用）。
 
     ``pkgs`` 是死管残位：argspec 查表永不按包门控（``tables.argspec_lookup*``
     的 ``_pkgs`` 是死参，外部测试固定 ``state.pkgs`` 读口与两参调用形），

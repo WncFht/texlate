@@ -61,7 +61,7 @@ def _kv_list_shaped(ftext: str, cs: int, ce: int) -> bool:
 
 # 参内零宽命令整调用剥除——``\index``/``\label`` 不产生可见文本，但其
 # ``{..}`` 组在词链判据里当隔墙（``{inflation \index{x} and the epoch}``
-# 左右各不到 4 词被误判非散文，W85 实形）。判形前整段剔走让词链连通；
+# 左右各不到 4 词被误判非散文）。判形前整段剔走让词链连通；
 # 抠出后 ``_subscan_render`` 仍照常把 ``\index`` 折 ``[[CMD]]`` 保真。
 _ZERO_WIDTH_ARG_RX = re.compile(r"\\(?:index|label)\s*(?:\[[^\]\n]*\]\s*)?\{[^{}]*\}")
 

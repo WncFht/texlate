@@ -151,7 +151,7 @@ class _ArgsProse(_ArgsRead):
         ``\setkeys`` 炸面）；逗号分隔机读名单同罩——``{arrows, automata,
         backgrounds, calendar}`` 类库/包/文件列抠出翻译即断链（1907.03868
         实遇）。``\index``/``\label`` 整调用判形前剥除——零宽标记不当隔墙
-        （W85 参内嵌句面）。内容剔注释+cs 后 ≥4 连词即散文。
+        （参内嵌句面）。内容剔注释+cs 后 ≥4 连词即散文。
         """
         if a.fe <= a.fs or a.cs <= a.fs:
             return False  # 未消费占位 / 单 token 参

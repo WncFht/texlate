@@ -226,3 +226,47 @@ def test_reader_passes_base_source_root_not_build_dir(
         assert r.status_code == 200  # noqa: PLR2004
         assert seen_roots == [tdir]
         assert seen_roots[0] != build_dir
+
+
+def test_sentmap_404_fast_path_skips_recompute_when_fresh_cache_has_no_sentmap(
+    tmp_path: Path,
+    clean_env: pytest.MonkeyPatch,  # noqa: ARG001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """原生 ``tlxs.*`` 缓存新鲜且无 ``sentmap_sha256`` 时，``/sentmap`` 直接 404 不重算。"""
+    import importlib.util  # noqa: PLC0415
+
+    from texlate.compile.align import SEQPOS_CACHE_VERSION  # noqa: PLC0415
+
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        tid, _tdir, build_dir, dual_path = _setup_published_task(client, tmp_path)
+        en_sha = sha256_file(build_dir / "en.pdf")
+        zh_sha = sha256_file(build_dir / "zh.pdf")
+        dual_sha = sha256_file(dual_path)
+        (build_dir / "seqpos.json").write_text(
+            json.dumps(
+                {
+                    "v": SEQPOS_CACHE_VERSION,
+                    "fingerprint": {
+                        "v": SEQPOS_CACHE_VERSION,
+                        "en_sha256": en_sha,
+                        "zh_sha256": zh_sha,
+                        "dual_sha256": dual_sha,
+                        "geometry": importlib.util.find_spec("pymupdf") is not None,
+                    },
+                    "seqpos": {"0": {"o": {"page": 1, "fraction": 0.1}}},
+                    "sentmap_skipped": "native_tlxs",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def _boom(*_a: object, **_k: object) -> None:
+            msg = "_run_align_for_build must not be called on fresh native tlxs cache"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(reader_mod, "_run_align_for_build", _boom)
+        r = client.get(f"/api/task/{tid}/sentmap")
+        assert r.status_code == 404  # noqa: PLR2004
+        assert r.json().get("code") == "not_found"

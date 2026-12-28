@@ -1,8 +1,10 @@
 """seqpos.assemble — 双侧位置合成 + 句级几何缓存装配 (seqpos 子包叶)。
 
-``_compute_alignment`` 在单次 ``_char_stream``（PyMuPDF ``rawdict``）遍历中
-同时产出 ``seqpos`` 与 ``sentmap``；``align_for_build`` 是唯一缓存入口，按
-``SEQPOS_CACHE_VERSION = 8`` 原子写入同目录 ``seqpos.json`` 与 ``sentmap.json``。
+原生 ``tlxs.*`` 双侧构建直接从 ``pypdf`` ``named_destinations`` 推导 ``seqpos``
+（零 PyMuPDF ``rawdict``、零字符流扫描、零 ``sentmap``）；非原生构建走单次
+``_char_stream`` 遍历同时产出 ``seqpos`` 与 ``sentmap``。``align_for_build`` 是
+唯一缓存入口，按 ``SEQPOS_CACHE_VERSION = 8`` 原子写入 ``seqpos.json`` 与可选
+``sentmap.json``。
 """
 
 from __future__ import annotations
@@ -12,10 +14,12 @@ import hashlib
 import importlib.util
 import json
 import logging
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.align.docorder import _doc_order
+from texlate.compile.align.landmarks import _dest_page, _dest_yfrac, _page_height
 from texlate.compile.align.match import (
     _CITE_GAP,
     _COL_SPLIT_X,
@@ -31,7 +35,6 @@ from texlate.compile.align.match import (
 )
 from texlate.compile.align.sentmap import build_sentmap
 from texlate.compile.align.stream import (
-    _MUPDF_LOCK,
     _char_stream,
     _font_cache_ctx,
     _norm_chars,
@@ -54,47 +57,155 @@ _TLXS_NAME_PREFIX: Final = "tlxs."
 SEQPOS_CACHE_VERSION: Final = 8
 
 
-def _pdf_tlxs_names(pdf_path: Path) -> set[str]:
-    """提取 PDF named destinations 中全部原生 ``tlxs.*`` 句级跳转名称集合。"""
+def _page_width(page: Any) -> float | None:  # noqa: ANN401 -- pypdf PageObject 懒载
+    """单页 mediabox 宽度；畸形或非正值返回 ``None``。"""
     try:
-        import pymupdf  # noqa: PLC0415 -- pymupdf 为可选重依赖，惰性加载
-    except ImportError:
-        return set()
+        w = float(page.mediabox.width)
+    except Exception:  # noqa: BLE001 -- 单页 mediabox 损坏仅省略 x 坐标
+        return None
+    return w if math.isfinite(w) and w > 0 else None
+
+
+def _dest_xfrac(dest: Any, width: float | None, mb_left: float = 0.0) -> float | None:  # noqa: ANN401 -- pypdf Destination 懒载
+    """``/Left`` → 归一化横坐标 ``0..1``；缺省或畸形返回 ``None``。"""
+    if width is None:
+        return None
     try:
-        with _MUPDF_LOCK:
-            doc = pymupdf.open(str(pdf_path))
-            try:
-                names = doc.resolve_names()
-            finally:
-                doc.close()
-    except Exception:  # noqa: BLE001 -- 探测失败保守回退启发式 sentmap
-        return set()
-    if not isinstance(names, dict):
-        return set()
-    return {
-        k
-        for k in names
-        if isinstance(k, str)
-        and k.startswith(_TLXS_NAME_PREFIX)
-        and k[len(_TLXS_NAME_PREFIX) :].isdigit()
-    }
+        left = dest.get("/Left")
+        if left is None:
+            return None
+        x = (float(left) - mb_left) / width
+    except Exception:  # noqa: BLE001 -- 畸形 /Left 仅省略 x 坐标，不作废锚点
+        return None
+    if not math.isfinite(x):
+        return None
+    return round(min(1.0, max(0.0, x)), 5)
+
+
+_CROP_TOL: Final = 0.5
+
+
+def _page_dims(page: Any) -> tuple[float, float | None, float, float, bool]:  # noqa: ANN401 -- pypdf PageObject 懒载
+    """提取单页 ``(height, width, mb_left, mb_bottom, unrotated_uncropped)``。"""
+    try:
+        mb = page.mediabox
+        mb_left = float(mb.left)
+        mb_bottom = float(mb.bottom)
+        if not math.isfinite(mb_left):
+            mb_left = 0.0
+        if not math.isfinite(mb_bottom):
+            mb_bottom = 0.0
+        rot = int(getattr(page, "rotation", 0) or 0) % 360
+        cb = getattr(page, "cropbox", None)
+        uncropped = cb is None or (
+            abs(float(cb.left) - mb_left) < _CROP_TOL
+            and abs(float(cb.bottom) - mb_bottom) < _CROP_TOL
+            and abs(float(cb.right) - float(mb.right)) < _CROP_TOL
+            and abs(float(cb.top) - float(mb.top)) < _CROP_TOL
+        )
+        clean_box = rot == 0 and uncropped
+    except Exception:  # noqa: BLE001 -- 畸形页面盒保守回退启发式对位
+        return _page_height(page), _page_width(page), 0.0, 0.0, False
+    return _page_height(page), _page_width(page), mb_left, mb_bottom, clean_box
+
+
+def _dest_yfrac_origin(dest: Any, height: float, mb_bottom: float) -> float | None:  # noqa: ANN401 -- pypdf Destination 懒载
+    """含非零 ``mediabox.bottom`` 偏移的 ``/Top`` 归一化纵坐标（底边 0，顶边 1）。"""
+    if mb_bottom == 0.0:
+        return _dest_yfrac(dest, height)
+    try:
+        top = dest.get("/Top")
+        if top is None or height <= 0:
+            return None
+        y = (float(top) - mb_bottom) / height
+    except Exception:  # noqa: BLE001 -- 畸形 /Top 交由调用方回退 0.0
+        return None
+    if not math.isfinite(y):
+        return None
+    return min(1.0, max(0.0, y))
+
+
+def _tlxs_entry_pos(
+    reader: Any,  # noqa: ANN401 -- pypdf PdfReader 懒载
+    dest: Any,  # noqa: ANN401 -- pypdf Destination 懒载
+    pages: Any,  # noqa: ANN401 -- pypdf PageList 懒载
+    dims: dict[int, tuple[float, float | None, float, float, bool]],
+) -> tuple[dict[str, Any] | None, bool]:
+    """解析单条 ``tlxs.<id>`` 目标 → ``(pos | None, clean_box)``。"""
+    try:
+        page_idx = _dest_page(reader, dest)
+        if page_idx is None or not (0 <= page_idx < len(pages)):
+            return None, True
+        h, w, mb_left, mb_bottom, clean_box = dims.setdefault(
+            page_idx, _page_dims(pages[page_idx])
+        )
+        if not clean_box:
+            return None, False
+        yfrac = _dest_yfrac_origin(dest, h, mb_bottom)
+        pos: dict[str, Any] = {
+            "page": page_idx + 1,
+            "fraction": round(1.0 - yfrac, 5) if yfrac is not None else 0.0,
+        }
+        x = _dest_xfrac(dest, w, mb_left)
+        if x is not None:
+            pos["x"] = x
+    except Exception as exc:  # noqa: BLE001 -- 单条畸形目标跳过，不作废整份 PDF
+        log.debug("tlxs dest parse failed: %s", exc)
+        return None, True
+    return pos, True
+
+
+def _read_pdf_tlxs(pdf_path: Path) -> dict[int, dict[str, Any]]:
+    """使用 ``pypdf`` 单次读取 PDF 原生 ``tlxs.<id>`` 命名目标坐标 ``{tid: Pos}``。"""
+    try:
+        from pypdf import PdfReader  # noqa: PLC0415 -- 重依赖惰性加载
+
+        reader = PdfReader(str(pdf_path))
+    except Exception:  # noqa: BLE001 -- 缺依赖或探测失败保守回退启发式对位
+        return {}
+    out: dict[int, dict[str, Any]] = {}
+    pfx_len = len(_TLXS_NAME_PREFIX)
+    try:
+        named = reader.named_destinations
+        if not isinstance(named, dict):
+            return {}
+        pages = reader.pages
+        dims: dict[int, tuple[float, float | None, float, float, bool]] = {}
+        for name, dest in named.items():
+            if not isinstance(name, str) or not name.startswith(_TLXS_NAME_PREFIX):
+                continue
+            suffix = name[pfx_len:]
+            if not (suffix.isascii() and suffix.isdigit()):
+                continue
+            pos, clean_box = _tlxs_entry_pos(reader, dest, pages, dims)
+            if not clean_box:
+                return {}
+            if pos is not None:
+                out[int(suffix)] = pos
+    except Exception:  # noqa: BLE001 -- /Names 树畸形时保守回退启发式对位
+        return {}
+    finally:
+        try:
+            reader.close()
+        except Exception as exc:  # noqa: BLE001 -- close 失败不掩已提取锚点
+            log.debug("PdfReader close failed for %s: %s", pdf_path, exc)
+    return out
 
 
 def pdf_has_native_tlxs(pdf_path: Path) -> bool:
-    """检查单个 PDF 是否包含原生 ``tlxs.<id>`` 命名目标。"""
-    return bool(_pdf_tlxs_names(pdf_path))
+    """检查单个 PDF 是否包含原生 ``tlxs.<id>`` 命名目标（零 ``pymupdf`` 依赖）。"""
+    return bool(_read_pdf_tlxs(pdf_path))
 
 
-def _has_native_tlxs(
-    en_pdf: Path,
-    zh_pdf: Path,
+def _native_tlxs_covered(
+    en_dests: dict[int, dict[str, Any]],
+    zh_dests: dict[int, dict[str, Any]],
     chunks: list[dict[str, Any]],
 ) -> bool:
-    """双侧 PDF 含共享 ``tlxs.<id>`` 目标且覆盖 ≥50% 已译散文块时返回 ``True``。"""
-    en_names = _pdf_tlxs_names(en_pdf)
-    if not en_names:
+    """已读取的双侧 ``tlxs.<id>`` 共享目标是否覆盖 ≥50% 已译散文块。"""
+    if not en_dests or not zh_dests:
         return False
-    shared = en_names & _pdf_tlxs_names(zh_pdf)
+    shared = en_dests.keys() & zh_dests.keys()
     if not shared:
         return False
     prose_seqs = {
@@ -106,8 +217,56 @@ def _has_native_tlxs(
     }
     if not prose_seqs:
         return False
-    covered_seqs = {int(n[len(_TLXS_NAME_PREFIX) :]) // TLXS_SEQ_STRIDE for n in shared}
+    covered_seqs = {tid // TLXS_SEQ_STRIDE for tid in shared}
     return len(covered_seqs & prose_seqs) * 2 >= len(prose_seqs)
+
+
+def _has_native_tlxs(
+    en_pdf: Path,
+    zh_pdf: Path,
+    chunks: list[dict[str, Any]],
+) -> bool:
+    """双侧 PDF 含共享 ``tlxs.<id>`` 目标且覆盖 ≥50% 已译散文块时返回 ``True``。"""
+    en_dests = _read_pdf_tlxs(en_pdf)
+    if not en_dests:
+        return False
+    return _native_tlxs_covered(en_dests, _read_pdf_tlxs(zh_pdf), chunks)
+
+
+def _first_tlxs_by_seq(dests: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """按 ``seq = tid // TLXS_SEQ_STRIDE`` 归并，取各块首个句锚（最小 ``tid``）。"""
+    by_seq: dict[int, tuple[int, dict[str, Any]]] = {}
+    for tid, pos in dests.items():
+        seq = tid // TLXS_SEQ_STRIDE
+        prev = by_seq.get(seq)
+        if prev is None or tid < prev[0]:
+            by_seq[seq] = (tid, pos)
+    return {seq: pos for seq, (_tid, pos) in by_seq.items()}
+
+
+def _seqpos_from_tlxs(
+    en_dests: dict[int, dict[str, Any]],
+    zh_dests: dict[int, dict[str, Any]],
+    chunks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """直接从双侧原生 ``tlxs.<id>`` 命名目标构造 ``seqpos`` 映射（零字符流解析）。"""
+    en_by_seq = _first_tlxs_by_seq(en_dests)
+    zh_by_seq = _first_tlxs_by_seq(zh_dests)
+    valid_seqs = {
+        int(c["seq"])
+        for c in chunks
+        if isinstance(c.get("seq"), int) and (c.get("en") or c.get("zh"))
+    }
+    out: dict[str, Any] = {}
+    for seq in sorted((en_by_seq.keys() | zh_by_seq.keys()) & valid_seqs):
+        entry: dict[str, Any] = {}
+        if seq in en_by_seq:
+            entry["o"] = en_by_seq[seq]
+        if seq in zh_by_seq:
+            entry["t"] = zh_by_seq[seq]
+        if entry:
+            out[str(seq)] = entry
+    return out
 
 
 @dataclass(slots=True)
@@ -786,31 +945,15 @@ def _read_align_cache(
     return BuildAlignResult(seqpos=cached["seqpos"])
 
 
-def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落盘同流，显式路径契约签名
+def _build_fingerprint(
     en_pdf: Path,
     zh_pdf: Path,
     dual_path: Path,
-    cache_path: Path,
     *,
-    dual: dict[str, Any] | None = None,
-    source_root: Path | None = None,
+    loaded_dual: dict[str, Any] | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
-) -> BuildAlignResult | None:
-    """单次 PyMuPDF 遍历懒算并缓存 ``seqpos.json`` 与同目录 ``sentmap.json``。
-
-    ``known_shas`` 可传入 SQLite 已登记的 ``(en_sha, zh_sha, dual_sha)`` 跳过重复磁盘哈希；
-    当 ``seqpos.json`` 指纹命中但引用的 ``sentmap.json`` 缺失时自动重算补齐。
-    """
-    loaded_dual = _load_dual_dict(dual_path, dual)
-    chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
-    if (
-        loaded_dual is None
-        or not isinstance(chunks, list)
-        or not chunks
-        or not en_pdf.is_file()
-        or not zh_pdf.is_file()
-    ):
-        return None
+) -> dict[str, Any]:
+    """构造 ``seqpos.json`` 缓存指纹；``known_shas`` 非空时跳过重复磁盘哈希。"""
     k_en, k_zh, k_dual = known_shas if known_shas is not None else (None, None, None)
     en_sha = k_en if isinstance(k_en, str) and k_en else _sha256_file(en_pdf)
     zh_sha = k_zh if isinstance(k_zh, str) and k_zh else _sha256_file(zh_pdf)
@@ -818,11 +961,13 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
         dual_sha = k_dual
     elif dual_path.is_file():
         dual_sha = _sha256_file(dual_path)
-    else:
+    elif loaded_dual is not None:
         dual_sha = hashlib.sha256(
             json.dumps(loaded_dual, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()
-    fingerprint = {
+    else:
+        dual_sha = ""
+    return {
         "v": SEQPOS_CACHE_VERSION,
         "en_sha256": en_sha,
         "zh_sha256": zh_sha,
@@ -830,25 +975,42 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
         # 安装几何提取器后必须重算，旧的仅段落缓存没有句子坐标。
         "geometry": importlib.util.find_spec("pymupdf") is not None,
     }
-    sentmap_path = cache_path.with_name(_SENTMAP)
-    if (hit := _read_align_cache(cache_path, sentmap_path, fingerprint)) is not None:
-        return hit
-    al = loaded_dual.get("alignment")
-    pairs = al.get("pairs") if isinstance(al, dict) else None
-    native_tlxs = _has_native_tlxs(en_pdf, zh_pdf, chunks)
-    try:
-        seqpos, sentmap = _compute_alignment(
-            en_pdf,
-            zh_pdf,
-            chunks,
-            source_root=source_root,
-            pairs=pairs,
-            with_sentmap=not native_tlxs,
-        )
-    except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
-        log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)
-        return None
 
+
+def sentmap_absent_in_fresh_cache(
+    en_pdf: Path,
+    zh_pdf: Path,
+    dual_path: Path,
+    cache_path: Path,
+    *,
+    known_shas: tuple[str | None, str | None, str | None] | None = None,
+) -> bool:
+    """``seqpos.json`` 指纹匹配且明确无 ``sentmap_sha256``（如原生 ``tlxs.*`` 构建）时返回 ``True``。"""
+    try:
+        if not cache_path.is_file():
+            return False
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(cached, dict) or not isinstance(cached.get("seqpos"), dict):
+        return False
+    if cached.get("sentmap_sha256") or cached.get("sentmap_skipped") != "native_tlxs":
+        return False
+    fp = _build_fingerprint(en_pdf, zh_pdf, dual_path, known_shas=known_shas)
+    if not (fp["en_sha256"] and fp["zh_sha256"] and fp["dual_sha256"]):
+        return False
+    return cached.get("fingerprint") == fp
+
+
+def _write_align_cache(  # noqa: PLR0913 -- 双产物落盘参数显式传入
+    cache_path: Path,
+    sentmap_path: Path,
+    fingerprint: dict[str, Any],
+    seqpos: dict[str, Any],
+    sentmap: dict[str, Any] | None,
+    *,
+    native_skipped: bool,
+) -> BuildAlignResult:
     sentmap_sha: str | None = None
     out_sm_path: Path | None = None
     if sentmap is not None:
@@ -868,6 +1030,8 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
     }
     if sentmap_sha:
         cache_payload["sentmap_sha256"] = sentmap_sha
+    elif native_skipped:
+        cache_payload["sentmap_skipped"] = "native_tlxs"
     try:
         atomic_json(cache_path, cache_payload, compact=True)
     except OSError as exc:
@@ -876,4 +1040,67 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
         seqpos=seqpos,
         sentmap_sha256=sentmap_sha,
         sentmap_path=out_sm_path,
+    )
+
+
+def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物原子落盘同流，显式路径契约签名
+    en_pdf: Path,
+    zh_pdf: Path,
+    dual_path: Path,
+    cache_path: Path,
+    *,
+    dual: dict[str, Any] | None = None,
+    source_root: Path | None = None,
+    known_shas: tuple[str | None, str | None, str | None] | None = None,
+) -> BuildAlignResult | None:
+    """懒算并缓存 ``seqpos.json``（原生 ``tlxs.*`` 零 ``pymupdf``，非原生单遍产出 ``sentmap.json``）。
+
+    ``known_shas`` 可传入已计算的 ``(en_sha, zh_sha, dual_sha)`` 跳过重复磁盘哈希；
+    当 ``seqpos.json`` 指纹命中但引用的 ``sentmap.json`` 缺失时自动重算补齐。
+    """
+    loaded_dual = _load_dual_dict(dual_path, dual)
+    chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
+    if (
+        loaded_dual is None
+        or not isinstance(chunks, list)
+        or not chunks
+        or not en_pdf.is_file()
+        or not zh_pdf.is_file()
+    ):
+        return None
+    fingerprint = _build_fingerprint(
+        en_pdf, zh_pdf, dual_path, loaded_dual=loaded_dual, known_shas=known_shas
+    )
+    sentmap_path = cache_path.with_name(_SENTMAP)
+    if (hit := _read_align_cache(cache_path, sentmap_path, fingerprint)) is not None:
+        return hit
+    al = loaded_dual.get("alignment")
+    pairs = al.get("pairs") if isinstance(al, dict) else None
+    en_dests = _read_pdf_tlxs(en_pdf)
+    zh_dests = _read_pdf_tlxs(zh_pdf) if en_dests else {}
+    native_skipped = False
+    try:
+        if _native_tlxs_covered(en_dests, zh_dests, chunks):
+            seqpos = _seqpos_from_tlxs(en_dests, zh_dests, chunks)
+            sentmap: dict[str, Any] | None = None
+            native_skipped = True
+        else:
+            seqpos, sentmap = _compute_alignment(
+                en_pdf,
+                zh_pdf,
+                chunks,
+                source_root=source_root,
+                pairs=pairs,
+                with_sentmap=True,
+            )
+    except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
+        log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)
+        return None
+    return _write_align_cache(
+        cache_path,
+        sentmap_path,
+        fingerprint,
+        seqpos,
+        sentmap,
+        native_skipped=native_skipped,
     )

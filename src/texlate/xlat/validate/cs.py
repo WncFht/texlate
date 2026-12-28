@@ -129,7 +129,7 @@ def _macro_new_issues(sn: Counter[str], zn: Counter[str], issues: list[Issue]) -
 
 
 def _check_macro(ctx: _Ctx) -> None:
-    """控制序列双向 diff（E21/E22/E24 修订口径，P0 #7 调齐 ``~`` 宽容度）。
+    """控制序列双向 diff（E21/E22/E24 修订口径，调齐 ``~`` 宽容度）。
 
     zh−src 新增：全档 error（结构族/非 ASCII 融合 cs 同档处理）。
     src−zh 丢失：``FRAGILE_BS`` 脆弱间距命令计数差（cs_dropped）=error；

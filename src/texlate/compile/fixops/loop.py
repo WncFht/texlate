@@ -204,7 +204,12 @@ LOOP_RULES: Final[tuple[FixRule, ...]] = tuple(
                 cite_natbib_clash_retire,
             ),
             # G. 书目与支持文件恢复
-            _rule("restore_support_from_src", 154.0, (), restore_support_from_src),
+            _rule(
+                "restore_support_from_src",
+                154.0,
+                (),
+                restore_support_from_src,
+            ),
             _rule("bbl_regen", 158.0, ("undefined_cs",), bbl_regen, payload=True),
             _rule("bbl_version_regen", 158.5, ("warn_bbl_version",), bbl_version_regen),
             _rule(

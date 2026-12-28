@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import shutil
 import subprocess
 import tempfile
 from collections import Counter
@@ -17,6 +16,12 @@ from lxml import etree  # ty: ignore[unresolved-import]
 
 from texlate.arxiv.html import editable_html
 from texlate.core.fs import atomic_json, safe_rel, sha256_file
+from texlate.core.sandbox import (
+    _RLIMIT_AS_BYTES,
+    find_tool,
+    isolated_bwrap_wrap,
+    run_process,
+)
 from texlate.pipeline.html import sanitize_dom
 from texlate.pipeline.oxide_projection import project_frozen
 
@@ -27,6 +32,9 @@ _VERSION: Final = "0.8.0-b954c9e5162"
 _SHA: Final = "8f002a235fd58e680721459c995605a0845fd6ba6edeb10c9d3ba8c16bf8a248"
 _FLAGS: Final = ("--mathtex", "--source-map", "--nocache", "--streaming=false")
 _LIMIT: Final = 256 * 1024 * 1024
+_OXIDE_FSIZE_BYTES: Final = 64 * 1024 * 1024
+_OXIDE_TIMEOUT_S: Final = 135
+_OXIDE_TMP: Final = "/tmp"  # noqa: S108 -- bwrap 私有 tmpfs
 _MAX_FILES: Final = 10000
 _MIME: Final = {
     ".png": "image/png",
@@ -60,77 +68,46 @@ def _files(root: Path) -> dict[str, Path]:
 
 
 def _convert(source: Path, main: str, raw: Path, binary: str) -> None:
-    exe = shutil.which(binary)
+    exe = find_tool(binary)
     if not exe or sha256_file(Path(exe)) != _SHA:
         msg = f"需要 Linux x86_64 latexml_oxide {_VERSION}，请核对 --binary 路径与摘要"
         raise ValueError(msg)
-    cmd = [
-        "/usr/bin/prlimit",
-        "--as=4294967296",
-        "--fsize=67108864",
-        "--",
-        "/usr/bin/bwrap",
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--clearenv",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--symlink",
-        "usr/bin",
-        "/bin",
-        "--symlink",
-        "usr/lib",
-        "/lib",
-        "--symlink",
-        "usr/lib",
-        "/lib64",
-        "--ro-bind",
-        str(Path(exe).resolve()),
-        "/oxide",
-        "--tmpfs",
-        "/tmp",  # noqa: S108 -- bwrap 私有 tmpfs
-        "--dir",
-        "/tmp/home",  # noqa: S108 -- bwrap 私有 tmpfs
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--setenv",
-        "HOME",
-        "/tmp/home",  # noqa: S108 -- bwrap 私有 tmpfs
-        "--setenv",
-        "PATH",
-        "/usr/bin",
-        "--setenv",
-        "LANG",
-        "C.UTF-8",
-        "--setenv",
-        "RAYON_NUM_THREADS",
-        "2",
-        "--ro-bind",
-        str(source),
-        "/paper",
-        "--bind",
-        str(raw),
-        "/out",
-        "--chdir",
-        "/paper",
-        "/oxide",
-        f"--source=/paper/{main}",
-        "--dest=/out/index.html",
-        "--log=/tmp/oxide.log",
-        *_FLAGS,
-    ]
-    subprocess.run(  # noqa: S603 -- 固定命令，入口限定为工程内文件
-        cmd,
-        check=True,
-        timeout=135,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    home = f"{_OXIDE_TMP}/home"
+    cmd = isolated_bwrap_wrap(
+        [
+            "/oxide",
+            f"--source=/paper/{main}",
+            "--dest=/out/index.html",
+            f"--log={_OXIDE_TMP}/oxide.log",
+            *_FLAGS,
+        ],
+        ro_binds=[(exe, "/oxide"), (source, "/paper")],
+        rw_binds=[(raw, "/out")],
+        dirs=[home],
+        env={
+            "HOME": home,
+            "PATH": "/usr/bin",
+            "LANG": "C.UTF-8",
+            "RAYON_NUM_THREADS": "2",
+        },
+        chdir="/paper",
+        as_bytes=_RLIMIT_AS_BYTES,
+        fsize_bytes=_OXIDE_FSIZE_BYTES,
     )
+    if cmd is None:
+        msg = "oxide 需要可用的 Linux bwrap 与 prlimit 沙箱"
+        raise RuntimeError(msg)
+    rc, _out, _elapsed, timed_out = run_process(
+        cmd,
+        cwd=raw,
+        env={},
+        timeout=_OXIDE_TIMEOUT_S,
+        merge_stderr=False,
+    )
+    if timed_out:
+        raise subprocess.TimeoutExpired(cmd, _OXIDE_TIMEOUT_S)
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc if rc is not None else -1, cmd)
 
 
 def _offline(soup: BeautifulSoup, files: dict[str, Path]) -> list[dict[str, str]]:

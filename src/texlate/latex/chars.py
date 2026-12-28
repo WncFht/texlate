@@ -116,12 +116,11 @@ def match_brace(  # noqa: C901, PLR0913 — 栈配四旋钮（openers/nest/cap/e
     return None
 
 
-def match_bracket(tex: str, i: int) -> int | None:
-    r"""``tex[i]=='['`` → 匹配 ``']'`` 的后一位；允许内嵌 ``{..}`` 组与注释。
+def match_bracket(tex: str, i: int, *, verbatim: bool = False) -> int | None:
+    r"""``tex[i]=='['`` → 匹配 ``']'`` 的后一位；允许内嵌 ``{..}`` 组。
 
-    迭代实现（原为自递归）：``[`` 嵌套用深度计数——规则与递归版逐条同构
-    （``{`` 组整跳、``%``→EOL、``\\`` 跳双），但深嵌套不再爆栈
-    （铁律 1「绝不抛异常」；scanner-audit F1：``[``×1500 曾 RecursionError）。
+    ``verbatim=True`` 时 ``%`` 按字面处理（与 ``match_brace`` 同口径）；
+    内嵌 ``{`` 未闭合时返回 ``None``。迭代实现，深嵌套不爆栈。
     """
     if i >= len(tex) or tex[i] != "[":
         return None
@@ -133,14 +132,16 @@ def match_bracket(tex: str, i: int) -> int | None:
             j += 2
             continue
         if c == "{":
-            e = match_brace(tex, j)
-            j = e or j + 1
+            e = match_brace(tex, j, verbatim=verbatim)
+            if e is None:
+                return None
+            j = e
             continue
         if c == "[":
             depth += 1
             j += 1
             continue
-        if c == "%":
+        if c == "%" and not verbatim:
             k = tex.find("\n", j)
             j = n if k < 0 else k + 1
             continue
@@ -215,6 +216,16 @@ def env_name_at(tex: str, i: int) -> tuple[str | None, int]:
             raw = strip_brace_comments(tex[pos + 1 : e - 1])
             return raw.strip(), e
     return None, i
+
+
+def is_escaped_bs(text: str, pos: int) -> bool:
+    r"""判断 ``text[pos]`` 之前是否有奇数个连续反斜杠（偶数个表示未转义）。"""
+    cnt = 0
+    j = pos - 1
+    while j >= 0 and text[j] == "\\":
+        cnt += 1
+        j -= 1
+    return (cnt % 2) == 1
 
 
 def unescaped_dollar_odd(body: str) -> bool:

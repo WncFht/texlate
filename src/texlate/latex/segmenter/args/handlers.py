@@ -682,8 +682,8 @@ class _ArgsHandlers(_ArgsChunk):
         args, end = hit
         # 块级体参（参内含空行/`\begin`/`\end`/`\item`/节题 cs）不是参数是
         # 排版体——standalone 段文件扫不到 main.tex 的 ``\newcommand`` 注册，
-        # ``\arxiv{整段}`` 族整参糊 [[CMD]] 会连块结构带散文全吞（t_f748
-        # 实证 EOF 吞 1.6K）。cs 名保 [[CMD]]、参 token 回放主流重分派，
+        # ``\arxiv{整段}`` 族整参糊 [[CMD]] 会连块结构带散文全吞（EOF
+        # 吞 1.6K 实证）。cs 名保 [[CMD]]、参 token 回放主流重分派，
         # 组内按块自然分段（等效 flatten 展开）。吞块/死文本/死尾参名闸
         # 不旁路——``\comment``/``\deleted``/``\replaced`` 语义仍罩。
         nm = name or t.text

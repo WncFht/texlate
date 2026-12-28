@@ -12,6 +12,7 @@ from texlate.compile.align.assemble import (
     _interp_t,
     align_for_build,
     compute_seqpos,
+    sentmap_absent_in_fresh_cache,
 )
 from texlate.compile.align.landmarks import (
     build_alignment,
@@ -66,6 +67,7 @@ __all__ = [
     "build_sentmap",
     "compute_seqpos",
     "extract_landmarks",
+    "sentmap_absent_in_fresh_cache",
     "split_en_source",
     "split_zh_source",
 ]

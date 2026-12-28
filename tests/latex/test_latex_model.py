@@ -1,5 +1,6 @@
 """model.py 字符级原语 + macro_table.parse_argspec 的单测。"""
 
+from texlate.latex.chars import is_escaped_bs
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import (
     env_name_at,
@@ -42,6 +43,16 @@ def test_match_brace_verbatim_counts_comment_braces() -> None:
 def test_match_bracket_nested_braces() -> None:
     assert match_bracket("[a{b}c]", 0) == 7  # noqa: PLR2004 - 方括号内花括号配平收尾
     assert match_bracket("[x", 0) is None
+    assert match_bracket("[a{b]c}", 0) is None  # 内嵌未闭合 { 返回 None
+    assert match_bracket("[a%]b]", 0, verbatim=True) == 4  # noqa: PLR2004 - verbatim 里 % 非注释
+    assert match_bracket("[a%]b]", 0) is None
+
+
+def test_is_escaped_bs() -> None:
+    assert not is_escaped_bs(r"{", 0)
+    assert is_escaped_bs(r"\{", 1)
+    assert not is_escaped_bs(r"\\{", 2)
+    assert is_escaped_bs(r"\\\{", 3)
 
 
 def test_read_cmd_name() -> None:

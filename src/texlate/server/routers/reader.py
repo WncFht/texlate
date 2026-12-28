@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 from fastapi import Body, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from texlate.compile.align import align_for_build
+from texlate.compile.align import align_for_build, sentmap_absent_in_fresh_cache
 from texlate.core.fs import atomic_json, sha256_file
 from texlate.server._common import confine_task_path
 from texlate.server.http import _json_error
@@ -230,7 +230,18 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
 
         cur_sha = await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
         if cur_sha is None:
-            if en_pdf is None or zh_pdf is None:
+            if (
+                en_pdf is None
+                or zh_pdf is None
+                or await asyncio.to_thread(
+                    sentmap_absent_in_fresh_cache,
+                    en_pdf,
+                    zh_pdf,
+                    dual_path,
+                    dual_path.with_name("seqpos.json"),
+                    known_shas=known_shas,
+                )
+            ):
                 return _json_error(404, "sentmap.json 未产出", "not_found")
             align_res = await asyncio.to_thread(
                 _run_align_for_build,
@@ -240,9 +251,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
                 task_root,
                 known_shas=known_shas,
             )
-            if align_res is None:
-                return _json_error(404, "sentmap.json 未产出", "not_found")
-            cur_sha = await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
+            cur_sha = (
+                await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
+                if align_res is not None
+                else None
+            )
             if cur_sha is None:
                 return _json_error(404, "sentmap.json 未产出", "not_found")
 

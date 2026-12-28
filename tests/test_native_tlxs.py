@@ -1033,9 +1033,11 @@ def _make_pdf(path: Path, text: str, *, dest_name: str | None = None) -> None:
 class TestAssembleNativeTlxs:
     """双侧 PDF 含 ``tlxs.*`` named destination 时跳过启发式 ``sentmap.json``。"""
 
-    def test_align_skips_sentmap_when_both_pdfs_have_native_tlxs(
+    def test_align_skips_sentmap_and_char_stream_when_both_pdfs_have_native_tlxs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        import sys  # noqa: PLC0415
+
         en_pdf = tmp_path / "en.pdf"
         zh_pdf = tmp_path / "zh.pdf"
         _make_pdf(en_pdf, "First sentence. Second sentence.", dest_name="tlxs.1")
@@ -1054,35 +1056,101 @@ class TestAssembleNativeTlxs:
                 }
             ],
         }
+        # 阻断 pymupdf 导入仍须探测成功并完成 seqpos 推导
+        monkeypatch.setitem(sys.modules, "pymupdf", None)
+        assert assemble.pdf_has_native_tlxs(en_pdf) is True
         assert assemble._has_native_tlxs(en_pdf, zh_pdf, dual["chunks"]) is True  # noqa: SLF001
 
-        called = False
-
         def _boom(*_a: object, **_k: object) -> None:
-            nonlocal called
-            called = True
-            msg = "build_sentmap should be skipped for native tlxs PDFs"
+            msg = "char_stream/build_sentmap must be skipped for native tlxs PDFs"
             raise AssertionError(msg)
 
+        monkeypatch.setattr(assemble, "_char_stream", _boom)
         monkeypatch.setattr(assemble, "build_sentmap", _boom)
         dual_path = tmp_path / "dual.json"
         dual_path.write_text(json.dumps(dual), encoding="utf-8")
         cache_path = tmp_path / "seqpos.json"
         res = assemble.align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
         assert res is not None
-        assert called is False
         assert res.sentmap_path is None
         assert res.sentmap_sha256 is None
+        # _make_pdf 在 595x842 页上以 /XYZ 72 742 写入 tlxs.1
+        expected = {
+            "page": 1,
+            "fraction": round(1.0 - 742 / 842, 5),
+            "x": round(72 / 595, 5),
+        }
+        assert res.seqpos == {"0": {"o": expected, "t": expected}}
         assert cache_path.is_file()
         assert not (tmp_path / "sentmap.json").exists()
 
-        # 缓存命中仍保持 sentmap 为 None
+        # 缓存命中仍保持 sentmap 为 None 且 seqpos 一致
         res_cached = assemble.align_for_build(
             en_pdf, zh_pdf, dual_path, cache_path, dual=dual
         )
         assert res_cached is not None
+        assert res_cached.seqpos == res.seqpos
         assert res_cached.sentmap_path is None
         assert res_cached.sentmap_sha256 is None
+
+    def test_seqpos_from_tlxs_picks_first_sentence_per_seq(self) -> None:
+        chunks = [
+            {"seq": 0, "en": "a", "zh": "甲"},
+            {"seq": 2, "en": "b", "zh": "乙"},
+            {"seq": 5, "en": "", "zh": ""},
+        ]
+        en_dests = {
+            2: {"page": 1, "fraction": 0.4, "x": 0.1},
+            1: {"page": 1, "fraction": 0.2, "x": 0.1},
+            2001: {"page": 2, "fraction": 0.1, "x": 0.1},
+            5001: {"page": 3, "fraction": 0.1, "x": 0.1},
+        }
+        zh_dests = {
+            1: {"page": 1, "fraction": 0.25, "x": 0.12},
+            2002: {"page": 2, "fraction": 0.3, "x": 0.12},
+            2001: {"page": 2, "fraction": 0.15, "x": 0.12},
+        }
+        assert assemble._seqpos_from_tlxs(en_dests, zh_dests, chunks) == {  # noqa: SLF001
+            "0": {"o": en_dests[1], "t": zh_dests[1]},
+            "2": {"o": en_dests[2001], "t": zh_dests[2001]},
+        }
+
+    def test_build_dual_and_seqpos_passes_known_shas(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from texlate.pipeline import _artifacts  # noqa: PLC0415
+
+        en_pdf = tmp_path / "en.pdf"
+        zh_pdf = tmp_path / "zh.pdf"
+        _make_pdf(en_pdf, "En.", dest_name="tlxs.1")
+        _make_pdf(zh_pdf, "Zh.", dest_name="tlxs.1")
+        seen: dict[str, object] = {}
+
+        def _spy_align(*_a: object, **kwargs: object) -> None:
+            seen["known_shas"] = kwargs.get("known_shas")
+
+        monkeypatch.setattr(_artifacts, "align_for_build", _spy_align)
+        monkeypatch.setattr(
+            _artifacts, "build_alignment", lambda *_a, **_k: {"kind": "pages"}
+        )
+        monkeypatch.setattr(_artifacts, "pdf_labels", lambda *_a, **_k: [])
+        _artifacts.build_dual_and_seqpos(
+            tmp_path,
+            en_pdf=en_pdf,
+            zh_pdf=zh_pdf,
+            chunk_rows=[],
+            scans={},
+            zh_dir=tmp_path,
+            callbacks=PipelineCallbacks(),
+        )
+        known = seen["known_shas"]
+        assert isinstance(known, tuple)
+        assert len(known) == 3  # noqa: PLR2004
+        assert isinstance(known[0], str)
+        assert len(known[0]) == 64  # noqa: PLR2004
+        assert isinstance(known[1], str)
+        assert len(known[1]) == 64  # noqa: PLR2004
+        assert known[2] is None
 
     def test_align_keeps_sentmap_when_only_one_pdf_has_native_tlxs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

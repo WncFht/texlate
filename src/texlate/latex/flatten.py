@@ -13,7 +13,7 @@ r"""``\input/\include`` 展平（docs/spec/latex-pipeline.md）。
 - 防护：``MAX_INPUTS=8`` 深度 + ``_seen`` 祖先栈断环
   （W12 已修：栈内命中断真环，兄弟位合法重包含照常内联；
   主文件路径在 ``parse_file`` 预种——``\input{self}`` 直接断）。
-  ``openin_any`` 等价闸（W73）：候选 real path 必须落在已解析
+  ``openin_any`` 等价闸：候选 real path 必须落在已解析
   根集（file_dir/root_dir/top_dir）内——``..``/绝对路径/根内
   symlink 指出界的候选按 miss 处理，永不进 ``read_bytes``
   （不可信 e-print 经 ``\input`` 读本机文件 = 外泄面；与 v2
@@ -81,7 +81,7 @@ def resolve_input(
     hep-ex/0307068 ``./LaTeX/zeus/…`` 实例）；空串/None 不作根
     （``Path("")`` 会按 cwd 解析，同为泄漏面）。
 
-    ``openin_any`` 等价闸（W73/C1）：候选的 **real path** 必须落在已解析
+    ``openin_any`` 等价闸：候选的 **real path** 必须落在已解析
     根集（file_dir/root_dir/top_dir）内——``..``/绝对路径逃逸出界、根内
     symlink 指出界一律按 miss，永不进 ``read_bytes``（敌意 e-print 经
     ``\input`` 读本机文件 = 外泄面）。

@@ -298,14 +298,18 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
 ) -> tuple[Path, Path | None]:
     """在 ``build_dir`` 内生成 ``dual.json`` 并单遍预计算 ``seqpos.json`` 与 ``sentmap.json``。"""
     doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
+    en_sha: str | None = None
+    zh_sha: str | None = None
     if en_pdf is not None and en_pdf.is_file():
+        en_sha = sha256_file(en_pdf)
         doc["documents"]["original"] = {
-            "version": sha256_file(en_pdf),
+            "version": en_sha,
             "pages": pdf_pages(en_pdf),
         }
     if zh_pdf is not None and zh_pdf.is_file():
+        zh_sha = sha256_file(zh_pdf)
         doc["documents"]["translated"] = {
-            "version": sha256_file(zh_pdf),
+            "version": zh_sha,
             "pages": pdf_pages(zh_pdf),
         }
     doc["alignment"] = (
@@ -349,6 +353,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
                 seqpos_path,
                 dual=doc,
                 source_root=zh_dir,
+                known_shas=(en_sha, zh_sha, None),
             )
             if sp is not None and seqpos_path.is_file():
                 seqpos_out = seqpos_path
