@@ -60,6 +60,27 @@ describe("placeBar", () => {
         expect(p2.flipped).toBe(true);
     });
 
+    it("minTop 护栏：锚靠近顶栏时自动翻到下方，且 top 始终 >= minTop", () => {
+        // 工具栏高 44px + 8px 边距 → minTop = 52
+        const nearTop = rect(100, 70, 200, 86);
+        const p1 = placeBar(nearTop, 96, 32, 1024, 768, { minTop: 52 });
+        expect(p1.placement).toBe("below");
+        expect(p1.flipped).toBe(true);
+        expect(p1.top).toBe(86 + 8);
+
+        // 上方刚好放得下（100 - 52 = 48 >= 32 + 8）→ 保持 above 且 >= minTop
+        const belowGuard = rect(100, 100, 200, 116);
+        const p2 = placeBar(belowGuard, 96, 32, 1024, 768, { minTop: 52 });
+        expect(p2.placement).toBe("above");
+        expect(p2.flipped).toBe(false);
+        expect(p2.top).toBe(60);
+
+        // 选区纵跨全屏两边都放不下 → 兜底仍不压顶栏
+        const huge = rect(100, 60, 200, 750);
+        const p3 = placeBar(huge, 96, 32, 1024, 768, { minTop: 52 });
+        expect(p3.top).toBeGreaterThanOrEqual(52);
+    });
+
     it("fuzz 5000：w+2m<=vw 且 h+2m<=vh → 落点必在视口内", () => {
         let seed = 0x9e3779b9;
         const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
@@ -202,6 +223,23 @@ describe("createFloatBar", () => {
         document.dispatchEvent(new Event("scroll"));
         await until(() => api.visible());
         expect(api.visible()).toBe(true);
+        api.destroy();
+    });
+
+    it("存在 .reader-toolbar 时自动按工具栏下沿避让并翻转到下方", async () => {
+        const tb = document.createElement("header");
+        tb.className = "reader-toolbar";
+        tb.getBoundingClientRect = () =>
+            ({ ...rect(0, 0, 1024, 44), x: 0, y: 0 }) as DOMRect;
+        document.body.prepend(tb);
+        barRect = rect(100, 70, 200, 86);
+        const api = createFloatBar({ mode: "live" });
+        select(document.getElementById("c0")!);
+        document.dispatchEvent(new Event("selectionchange"));
+        await until(() => api.visible());
+        expect(api.el.dataset.placement).toBe("below");
+        expect(api.el.dataset.flipped).toBe("true");
+        expect(api.el.style.transform).toContain("94px");
         api.destroy();
     });
 

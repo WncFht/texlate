@@ -397,7 +397,7 @@ describe("Track 1A: HelpOverlay", () => {
         expect(text).toContain(t.reader.helpFindSel);
         expect(text).toContain(t.reader.helpEsc);
         expect(text).toContain(t.reader.helpContextMenuKey);
-        expect(text).toContain("HTML/DOM");
+        expect(text).toContain(t.reader.helpCursor);
     });
 });
 

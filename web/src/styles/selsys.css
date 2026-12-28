@@ -163,13 +163,13 @@
 }
 
 .pane.cursor-on .sb.cur {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--page-accent);
     outline-offset: 0;
     border-radius: 1px;
 }
 
 .pane.cursor-on .sb.sel {
-    outline-color: var(--pine);
+    outline-color: var(--page-warn);
     outline-style: dashed;
 }
 

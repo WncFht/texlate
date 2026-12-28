@@ -7,66 +7,78 @@
 .panes.insp-armed a[href^="#"] {
     text-decoration: underline;
     text-underline-offset: 2px;
-    text-decoration-color: color-mix(in srgb, var(--cinnabar) 55%, transparent);
+    text-decoration-color: color-mix(
+        in srgb,
+        var(--page-accent) 55%,
+        transparent
+    );
 }
 
 /* html 臂 cite 替身本无 href——同族提亮（它们是检视一等公民） */
 .panes.insp-armed .cite-ref {
-    color: var(--cinnabar-deep);
+    color: var(--page-accent);
 }
 
 /* ── pdf 锚揭示：注释覆盖层无文字——inset 底线 + 浅底纹 ── */
 .panes.insp-armed section.linkAnnotation > a {
     box-shadow: inset 0 -2px 0 0
-        color-mix(in srgb, var(--cinnabar) 55%, transparent);
-    background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
+        color-mix(in srgb, var(--page-accent) 55%, transparent);
+    background: color-mix(in srgb, var(--page-accent) 10%, transparent);
 }
 
 /* ── 本体宿主揭示：find-usages armTargets 预标的 .insp-t ── */
 .panes.insp-armed .insp-t {
-    outline: 1px solid color-mix(in srgb, var(--cinnabar) 20%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--page-accent) 20%, transparent);
     outline-offset: 1px;
     border-radius: 3px;
 }
 
 /* ── hover 强化：armed 期指针落点单轨提亮 ── */
 .panes.insp-armed .insp-hot {
-    outline: 1.5px solid color-mix(in srgb, var(--cinnabar) 34%, transparent);
+    outline: 1.5px solid color-mix(in srgb, var(--page-accent) 34%, transparent);
     outline-offset: 1px;
     border-radius: 3px;
     cursor: pointer;
 }
 .panes.insp-armed a.insp-hot {
-    text-decoration-color: color-mix(in srgb, var(--cinnabar) 85%, transparent);
+    text-decoration-color: color-mix(
+        in srgb,
+        var(--page-accent) 85%,
+        transparent
+    );
 }
 .panes.insp-armed section.linkAnnotation > a.insp-hot {
     box-shadow: inset 0 -2px 0 0
-        color-mix(in srgb, var(--cinnabar) 85%, transparent);
-    background: color-mix(in srgb, var(--cinnabar) 18%, transparent);
+        color-mix(in srgb, var(--page-accent) 85%, transparent);
+    background: color-mix(in srgb, var(--page-accent) 18%, transparent);
 }
 
 /* pdf 落点行带揭示：dest 命中的 textLayer 行——逐 span 出 outline 会
    碎成一列方盒，统一改底色带（读作「这一行/这一式可检视」） */
 .panes.insp-armed .textLayer span.insp-hot {
     outline: none;
-    background: color-mix(in srgb, var(--cinnabar) 14%, transparent);
+    background: color-mix(in srgb, var(--page-accent) 14%, transparent);
     border-radius: 2px;
     cursor: pointer;
 }
 [data-page-theme="dark"] .panes.insp-armed .textLayer span.insp-hot {
-    background: color-mix(in srgb, var(--cinnabar) 20%, transparent);
+    background: color-mix(in srgb, var(--page-accent) 20%, transparent);
 }
 
 /* ── 深色纸面：揭示强度整体上调一档（按 data-page-theme 解耦） ── */
 [data-page-theme="dark"] .panes.insp-armed a[href^="#"] {
-    text-decoration-color: color-mix(in srgb, var(--cinnabar) 65%, transparent);
+    text-decoration-color: color-mix(
+        in srgb,
+        var(--page-accent) 65%,
+        transparent
+    );
 }
 [data-page-theme="dark"] .panes.insp-armed .insp-t {
-    outline-color: color-mix(in srgb, var(--cinnabar) 26%, transparent);
+    outline-color: color-mix(in srgb, var(--page-accent) 26%, transparent);
 }
 [data-page-theme="dark"] .panes.insp-armed .insp-hot {
-    outline-color: color-mix(in srgb, var(--cinnabar) 42%, transparent);
+    outline-color: color-mix(in srgb, var(--page-accent) 42%, transparent);
 }
 [data-page-theme="dark"] .panes.insp-armed section.linkAnnotation > a {
-    background: color-mix(in srgb, var(--cinnabar) 14%, transparent);
+    background: color-mix(in srgb, var(--page-accent) 14%, transparent);
 }

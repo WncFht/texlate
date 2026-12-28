@@ -355,14 +355,14 @@ export default function ReaderShell(props: ReaderShellProps) {
                 class="pane-slot"
                 style={{
                     display: store.paneVisible(side) ? "" : "none",
-                    "flex-grow":
+                    "--split-grow":
                         store.mode() === "split"
                             ? String(
                                   side === "original"
                                       ? nav.splitPct()
                                       : 1 - nav.splitPct(),
                               )
-                            : "",
+                            : undefined,
                 }}
             >
                 <Show
@@ -540,6 +540,15 @@ export default function ReaderShell(props: ReaderShellProps) {
 
     const statsPill = () =>
         formatStatsPill(store.resultStats(), store.task()?.published_engine);
+
+    const navBackLabel = () =>
+        !nav.navStack.topSource() || nav.navStack.topSource() === "link"
+            ? t.cite.navBack
+            : t.cite.navBackJump;
+    const navFwdLabel = () =>
+        !nav.navStack.nextSource() || nav.navStack.nextSource() === "link"
+            ? t.cite.navFwd
+            : t.cite.navFwdJump;
 
     const paper = createMemo(() => readerPalette(currentPdfTheme()));
     // ---------- 渲染 ----------
@@ -816,26 +825,20 @@ export default function ReaderShell(props: ReaderShellProps) {
                                 <button
                                     type="button"
                                     class="nav-chip-btn"
+                                    title={`${navBackLabel()} (Alt+←)`}
                                     onClick={() => nav.navBack()}
                                 >
-                                    ↩{" "}
-                                    {!nav.navStack.topSource() ||
-                                    nav.navStack.topSource() === "link"
-                                        ? t.cite.navBack
-                                        : t.cite.navBackJump}
+                                    ↩ {navBackLabel()}
                                 </button>
                             </Show>
                             <Show when={nav.navStack.canFwd()}>
                                 <button
                                     type="button"
                                     class="nav-chip-btn"
+                                    title={`${navFwdLabel()} (Alt+→)`}
                                     onClick={() => nav.navFwd()}
                                 >
-                                    ↪{" "}
-                                    {!nav.navStack.nextSource() ||
-                                    nav.navStack.nextSource() === "link"
-                                        ? t.cite.navFwd
-                                        : t.cite.navFwdJump}
+                                    ↪ {navFwdLabel()}
                                 </button>
                             </Show>
                             <button

@@ -19,9 +19,9 @@
 }
 
 .pdf-container .pdfViewer .page {
-    /* 暗色主题下补 1px 淡描边，防止近黑页面融入衬底 */
+    /* 纸面自洽 1px 描边，防止暗纸融入衬底或亮 UI 描边泄入暗纸 */
     box-shadow:
-        0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent),
+        0 0 0 1px var(--page-line),
         var(--shadow);
     border: 0;
     /* 上游 --page-margin:1px auto -8px——负底边距原本被 9px 透明
@@ -29,6 +29,55 @@
        叠合，elementFromPoint 命中错页（点击归隔壁页 seq）。
        补 10px 底边距复原缝距 */
     margin: 1px auto 10px;
+}
+
+/* 选区与 Ctrl+F 查找高亮按纸面语义令牌覆写，覆盖全部 14 套纸色 */
+.pdf-container .textLayer ::selection {
+    background: var(--page-sel-bg);
+    color: transparent;
+}
+
+.pdf-container .textLayer br::selection {
+    background: transparent;
+}
+
+.pdf-container .textLayer.selectionRendering ::selection {
+    background: transparent;
+    color: transparent;
+}
+
+@media not (forced-colors: active) {
+    [data-page-theme="light"] .pdf-container .textLayer .highlight {
+        --highlight-bg-color: color-mix(
+            in srgb,
+            var(--page-warn) 22%,
+            transparent
+        );
+        --highlight-selected-bg-color: color-mix(
+            in srgb,
+            var(--page-accent) 28%,
+            transparent
+        );
+    }
+
+    [data-page-theme="dark"] .pdf-container .textLayer .highlight {
+        /* 12% / 16% 保证全部 168 种 UI×纸色组合在查找高亮下仍维持 ≥4.5:1 */
+        --highlight-bg-color: color-mix(
+            in srgb,
+            var(--page-warn) 12%,
+            transparent
+        );
+        --highlight-selected-bg-color: color-mix(
+            in srgb,
+            var(--page-accent) 16%,
+            transparent
+        );
+    }
+
+    .pdf-container .textLayer .highlight.selected {
+        box-shadow: inset 0 -2px 0
+            color-mix(in srgb, var(--page-accent) 80%, transparent);
+    }
 }
 
 /* 隐藏原生句级跳转锚点 Link 注释（由 pdfDestIndex 读取几何并在 .sa-overlay 绘制，不响应手形光标或点击） */

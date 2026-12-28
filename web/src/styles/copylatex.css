@@ -1,11 +1,11 @@
 /* copy-latex：公式源卡（.latex-card）+ 近似徽标（.latex-approx）
-   皮肤面与 cite.css 同源（--paper/--ink/--line-strong/--shadow 卡片外观
+   浮层皮肤与 cite.css 同源（--panel/--ink/--line-strong/--shadow-pop 卡片外观
    变量组）；定位骨架尺寸由 LatexCard.tsx 内联写入（left/top/width）。 */
 
 .latex-card {
     position: fixed;
     z-index: var(--z-card);
-    background: var(--paper);
+    background: var(--panel);
     color: var(--ink);
     border: 1px solid var(--line-strong);
     border-radius: 10px;

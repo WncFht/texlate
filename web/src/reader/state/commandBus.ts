@@ -54,6 +54,37 @@ import type { NavController } from "./navController";
 
 export type { LatexCardState } from "./copyLatexHost";
 
+const ZOOM_STEPS = [50, 75, 100, 125, 150, 200] as const;
+
+type ZoomHandle = {
+    session?: { viewer?: { currentScale?: number } } | null;
+};
+
+/** 解析当前缩放百分比：显式百分比直读，相对模式优先读取活动 PDF 窗格实时 scale。 */
+export function resolveZoomPercent(
+    raw: string,
+    handle: ZoomHandle | null | undefined,
+): number {
+    if (raw.endsWith("%")) {
+        const n = Number(raw.slice(0, -1));
+        if (Number.isFinite(n) && n > 0) return n;
+    }
+    const scale = handle?.session?.viewer?.currentScale;
+    if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) {
+        return Math.round(scale * 100);
+    }
+    return 100;
+}
+
+/** 按预设档位单步缩放；已在档位极值之外时返回 null，避免反向跳变。 */
+export function stepZoomPercent(cur: number, dir: 1 | -1): number | null {
+    if (dir > 0) return ZOOM_STEPS.find((s) => s > cur) ?? null;
+    for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+        if (ZOOM_STEPS[i]! < cur) return ZOOM_STEPS[i]!;
+    }
+    return null;
+}
+
 export function createCommandBus(
     store: ReaderStore,
     nav: NavController,
@@ -658,22 +689,15 @@ export function createCommandBus(
                 return;
             case "zoom:+":
             case "zoom:-": {
-                const steps = [50, 75, 100, 125, 150, 200];
-                const raw = store.zoom();
-                const cur = raw.endsWith("%") ? Number(raw.slice(0, -1)) : 100;
-                const dir = action === "zoom:+" ? 1 : -1;
-                const idx = steps.findIndex((s) => s >= cur);
-                const base = idx < 0 ? steps.length - 1 : idx;
-                const next =
-                    dir > 0
-                        ? steps[
-                              Math.min(
-                                  steps.length - 1,
-                                  steps[base] === cur ? base + 1 : base,
-                              )
-                          ]
-                        : steps[Math.max(0, base - 1)];
-                nav.applyZoom(`${next}%`);
+                const activeHandle = store.handles()[store.active()];
+                const cur = resolveZoomPercent(
+                    store.zoom(),
+                    activeHandle && "session" in activeHandle
+                        ? activeHandle
+                        : null,
+                );
+                const next = stepZoomPercent(cur, action === "zoom:+" ? 1 : -1);
+                if (next != null) nav.applyZoom(`${next}%`);
                 return;
             }
             case "zoom:reset":

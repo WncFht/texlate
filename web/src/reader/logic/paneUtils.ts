@@ -32,9 +32,24 @@ export function findCountText(
 
 export function outlineColor(
     c: ArrayLike<number> | null | undefined,
+    opts?: { dark?: boolean },
 ): string | undefined {
     if (!c || c.length < 3) return undefined;
-    return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+    const r = c[0]!;
+    const g = c[1]!;
+    const b = c[2]!;
+    if (opts?.dark) {
+        const lin = (v: number) => {
+            const s = v / 255;
+            return s <= 0.03928
+                ? s / 12.92
+                : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+        // 暗色面板（--panel L≈0.016）上过暗的 PDF 书签色（如默认黑/深蓝）回退至 var(--ink) 保证 ≥4.5:1。
+        if (lum < 0.25) return undefined;
+    }
+    return `rgb(${r}, ${g}, ${b})`;
 }
 
 export interface PageSizeInfo {

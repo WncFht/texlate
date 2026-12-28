@@ -73,7 +73,6 @@ export const PAPER_THEMES = {
         background: "#000000",
         foreground: "#ffffff",
         invertImages: true,
-        gutter: "#0a0a0a",
     },
 } satisfies Record<string, PaperSlot & { label: string }>;
 

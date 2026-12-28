@@ -392,10 +392,15 @@
     scrollbar-gutter: stable;
 }
 
+.pane-html ::selection,
+.guide ::selection {
+    background: var(--page-sel-bg);
+}
+
 /* tabindex=0 的滚动容器：内描边焦点环，外 outline 会被自身 overflow 裁掉 */
 .pane-html:focus-visible,
 .pdf-container:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--page-accent);
     outline-offset: -2px;
 }
 
@@ -463,6 +468,11 @@
     border: 1px solid var(--prose-line);
     border-radius: 6px;
     background: var(--prose-media-bg);
+}
+
+/* 暗纸面上为透明底学术图表提供柔和浅底衬，避免黑线图元隐没 */
+[data-page-theme="dark"] :where(.pane-html .pane-html-body, .guide-body) img {
+    background: color-mix(in srgb, var(--page-fg) 88%, var(--page-bg-color));
 }
 
 :where(.pane-html-body, .guide-body) ul,
@@ -567,11 +577,6 @@
     border-radius: 3px;
 }
 
-.pane-html .pane-html-body .katex-error {
-    color: var(--page-danger);
-    background: color-mix(in srgb, var(--page-danger) 8%, transparent);
-}
-
 .chunk-empty {
     /* 纸面上的弱化文本走纸面墨色阶梯——pane-html 语境专属类 */
     color: var(--page-fg-2);
@@ -584,8 +589,8 @@
     display: inline-block;
     font-size: 10px;
     line-height: 1;
-    color: var(--ochre-deep);
-    border: 1px solid var(--ochre);
+    color: var(--page-warn);
+    border: 1px solid var(--page-warn);
     border-radius: 4px;
     padding: 2px 5px;
     margin-inline-end: 6px;
@@ -657,4 +662,8 @@
 .chunk-retx:disabled {
     cursor: default;
     color: var(--ochre-deep);
+}
+
+.pane-html .chunk-retx:disabled {
+    color: var(--page-warn);
 }

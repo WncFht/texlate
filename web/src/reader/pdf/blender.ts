@@ -125,6 +125,31 @@ const sRGB = {
             return 12.92 * val;
         });
     },
+    isLabInSRGBGamut(L: number, a: number, b: number): boolean {
+        const f1 = (L + 16) / 116;
+        const f0 = a / 500 + f1;
+        const f2 = f1 - b / 200;
+        const x =
+            (f0 > this.EPS3 ? f0 * f0 * f0 : (116 * f0 - 16) / this.KAPPA) *
+            this.D50[0]!;
+        const y = (L > 8 ? f1 * f1 * f1 : L / this.KAPPA) * this.D50[1]!;
+        const z =
+            (f2 > this.EPS3 ? f2 * f2 * f2 : (116 * f2 - 16) / this.KAPPA) *
+            this.D50[2]!;
+        const M = this.fromXYZ_M;
+        const lr = M[0][0] * x + M[0][1] * y + M[0][2] * z;
+        const lg = M[1][0] * x + M[1][1] * y + M[1][2] * z;
+        const lb = M[2][0] * x + M[2][1] * y + M[2][2] * z;
+        // 线性 sRGB 与 gamma sRGB 在 [0, 1] 边界严格单调等价，免做幂运算与数组分配
+        return (
+            lr >= -1e-4 &&
+            lr <= 1 + 1e-4 &&
+            lg >= -1e-4 &&
+            lg <= 1 + 1e-4 &&
+            lb >= -1e-4 &&
+            lb <= 1 + 1e-4
+        );
+    },
 };
 
 class Color {
@@ -732,6 +757,7 @@ export class Blender {
         const { data } = imageData;
         const set = new Set<number>();
         for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3]! < 32) continue;
             const key =
                 (((data[i]! & 0xff) << 24) |
                     ((data[i + 1]! & 0xff) << 16) |
@@ -938,8 +964,10 @@ export class Blender {
             ) {
                 type = "gradient";
             }
-        } else if (this.distinctColors(imageData, 3) <= 2) {
-            type = "replace";
+        } else {
+            const colors = this.distinctColors(imageData, 3);
+            if (colors === 0) return;
+            if (colors <= 2) type = "replace";
         }
 
         const data = imageData.data;
@@ -1039,23 +1067,39 @@ export class Blender {
         );
     }
 
+    /** 保持 Lab 色相角，对超出 [0, 1] sRGB 色域的颜色标量二分收敛彩度，避免硬裁切偏色与循环分配。 */
+    private static gamutMapLab(L: number, hue: number, chroma: number): Color {
+        const cos = Math.cos(hue);
+        const sin = Math.sin(hue);
+        if (sRGB.isLabInSRGBGamut(L, cos * chroma, sin * chroma)) {
+            return new Color([L, cos * chroma, sin * chroma], "lab");
+        }
+        let lo = 0;
+        let hi = chroma;
+        for (let i = 0; i < 16; i++) {
+            const mid = (lo + hi) * 0.5;
+            if (sRGB.isLabInSRGBGamut(L, cos * mid, sin * mid)) lo = mid;
+            else hi = mid;
+        }
+        return new Color([L, cos * lo, sin * lo], "lab");
+    }
+
     private adjustColorForVisibility(bg: Color, fg: Color): Color {
         const [, origA, origB] = fg.lab;
         const origChroma = Math.sqrt(origA! ** 2 + origB! ** 2);
         const hue = origChroma > 0 ? Math.atan2(origB!, origA!) : 0;
+        // 暗纸面上的浅色底纹/表格填充（L > 85）按相对亮度增量压暗，保留色阶且不低于背景。
+        if (bg.lightness < 50 && fg.lightness > 85) {
+            const targetL = bg.lightness + 6 + (100 - fg.lightness) * 0.4;
+            const targetChroma = Math.min(origChroma * 0.6, 16);
+            return Blender.gamutMapLab(targetL, hue, targetChroma);
+        }
         const targetL =
             bg.lightness < 50
                 ? 50 + (100 - bg.lightness) * 0.3
                 : 25 + bg.lightness * 0.3;
         const targetChroma = Math.max(origChroma * 1.2, 20);
-        return new Color(
-            [
-                targetL,
-                Math.cos(hue) * targetChroma,
-                Math.sin(hue) * targetChroma,
-            ],
-            "lab",
-        );
+        return Blender.gamutMapLab(targetL, hue, targetChroma);
     }
 }
 

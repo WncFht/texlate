@@ -14,21 +14,22 @@
     --sa-flash-a: 30%;
 }
 
-/* 浅/暗纸面均按 data-page-theme 与 UI 主题解耦，混入纸面前景色以兼顾跨明暗组合
-   （如亮 UI 配暗纸、暗 UI 配白纸），并完整保留当前色板色相 */
+/* 浅/暗纸面统一走 --page-accent / --page-warn（与 UI 主题解耦并保证 ≥4.5:1），
+   消除跨明暗组合（如 rose/dark + sepia）隐身与 rose/light 同色碰撞 */
 [data-page-theme="light"] {
-    --sa-accent: color-mix(in srgb, var(--cinnabar) 78%, var(--page-fg, black));
-    --sa-peer: color-mix(in srgb, var(--ochre) 78%, var(--page-fg, black));
+    --sa-accent: var(--page-accent);
+    --sa-peer: var(--page-warn);
 }
 
 [data-page-theme="dark"] {
-    --sa-accent: color-mix(in srgb, var(--cinnabar) 74%, var(--page-fg, white));
-    --sa-peer: color-mix(in srgb, var(--ochre) 74%, var(--page-fg, white));
-    --sa-hot-a: 20%;
-    --sa-peer-a: 22%;
-    --sa-active-a: 20%;
+    --sa-accent: var(--page-accent);
+    --sa-peer: var(--page-warn);
+    --sa-hot-a: 9%;
+    --sa-peer-a: 11%;
+    --sa-active-a: 9%;
     --sa-bar-a: 78%;
-    --sa-flash-a: 38%;
+    /* 16% 保证全部 12 套 UI 色板在 onedark 纸面闪动峰值仍维持 ≥4.5:1 */
+    --sa-flash-a: 16%;
 }
 
 /* 本侧悬停句——柔和主色淡染 */

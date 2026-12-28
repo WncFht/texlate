@@ -287,4 +287,181 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
         expect(html).toContain("%23b23a1f");
         expect(html).not.toContain("%23a63d2f");
     });
+
+    it("168 种 UI×纸色组合均满足 --page-accent/--page-warn ≥4.5:1、暗纸 --gutter ≥1.12 与 onedark 闪动 ≥4.5:1", () => {
+        const mixHex = (a: string, b: string, pct: number) => {
+            const ra = parseHex(a);
+            const rb = parseHex(b);
+            const t = pct / 100;
+            return (
+                "#" +
+                [0, 1, 2]
+                    .map((i) =>
+                        Math.round(ra[i]! * t + rb[i]! * (1 - t))
+                            .toString(16)
+                            .padStart(2, "0"),
+                    )
+                    .join("")
+            );
+        };
+        const sa = read("src/styles/sentalign.css");
+        const flashPct = Number(
+            /\[data-page-theme="dark"\][\s\S]*?--sa-flash-a:\s*(\d+)%/.exec(
+                sa,
+            )?.[1] ?? NaN,
+        );
+        expect(flashPct).toBeGreaterThan(0);
+
+        const pdfjs = read("src/styles/pdfjs.css");
+        const guide = read("src/styles/guide.css");
+        const hlPct = (theme: "light" | "dark", varName: string) =>
+            Number(
+                new RegExp(
+                    `\\[data-page-theme="${theme}"\\][\\s\\S]*?${varName}:[\\s\\S]*?(\\d+)%`,
+                ).exec(pdfjs)?.[1] ?? NaN,
+            );
+        const hlBgLight = hlPct("light", "--highlight-bg-color");
+        const hlSelLight = hlPct("light", "--highlight-selected-bg-color");
+        const hlBgDark = hlPct("dark", "--highlight-bg-color");
+        const hlSelDark = hlPct("dark", "--highlight-selected-bg-color");
+        const leadPct = Number(
+            /\.guide-lead\s*\{[\s\S]*?var\(--page-warn\)\s*(\d+)%/.exec(
+                guide,
+            )?.[1] ?? NaN,
+        );
+        expect(hlBgLight).toBeGreaterThan(0);
+        expect(hlSelLight).toBeGreaterThan(0);
+        expect(hlBgDark).toBeGreaterThan(0);
+        expect(hlSelDark).toBeGreaterThan(0);
+        expect(leadPct).toBeGreaterThan(0);
+
+        let combos = 0;
+        for (const id of PALETTE_IDS) {
+            uiPalette.set(id);
+            for (const scheme of ["light", "dark"] as const) {
+                uiTheme.set(scheme);
+                applyInterfaceTheme(document.documentElement);
+                for (const choice of PAPER_THEME_IDS) {
+                    paperTheme.set(choice);
+                    const p = readerPalette(currentPdfTheme());
+                    const bg = p.style["--page-bg-color"];
+                    const acc = p.style["--page-accent"];
+                    const warn = p.style["--page-warn"];
+                    const label = `${id}/${scheme} + ${choice}`;
+
+                    expect(
+                        contrastRatio(acc, bg),
+                        `${label} --page-accent`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                    expect(
+                        contrastRatio(warn, bg),
+                        `${label} --page-warn`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                    expect(p.style["--page-sel-bg"]).toMatch(/^rgba\(/);
+
+                    if ((id === "rose" || id === "cat") && scheme === "light") {
+                        const [wr, wg, wb] = parseHex(warn);
+                        const [fr, fg, fb] = parseHex(p.style["--page-fg"]);
+                        expect(
+                            Math.hypot(wr - fr, wg - fg, wb - fb),
+                            `${label} warn distinct from fg`,
+                        ).toBeGreaterThanOrEqual(40);
+                        expect(
+                            warn.toLowerCase(),
+                            `${label} warn distinct from accent`,
+                        ).not.toBe(acc.toLowerCase());
+                    }
+
+                    if (choice !== "none" && p.scheme === "dark") {
+                        expect(
+                            contrastRatio(p.style["--gutter"], bg),
+                            `${label} dark --gutter`,
+                        ).toBeGreaterThanOrEqual(1.12);
+                    }
+
+                    if (choice === "onedark") {
+                        const flashBg = mixHex(acc, bg, flashPct);
+                        expect(
+                            contrastRatio(p.style["--page-fg"], flashBg),
+                            `${label} sa-flash text`,
+                        ).toBeGreaterThanOrEqual(4.5);
+                    }
+
+                    const fg = p.style["--page-fg"];
+                    const chip = p.style["--page-chip"];
+                    const isDark = p.scheme === "dark";
+                    const hlBg = mixHex(
+                        warn,
+                        bg,
+                        isDark ? hlBgDark : hlBgLight,
+                    );
+                    const hlSel = mixHex(
+                        acc,
+                        bg,
+                        isDark ? hlSelDark : hlSelLight,
+                    );
+                    expect(
+                        contrastRatio(fg, hlBg),
+                        `${label} pdfjs .highlight`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                    expect(
+                        contrastRatio(fg, hlSel),
+                        `${label} pdfjs .highlight.selected`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                    expect(
+                        contrastRatio(p.style["--page-fg-2"], chip),
+                        `${label} .guide-card fg-2 on chip`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                    expect(
+                        contrastRatio(fg, mixHex(warn, bg, leadPct)),
+                        `${label} .guide-lead`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                    combos++;
+                }
+            }
+        }
+        expect(combos).toBe(168);
+    });
+
+    it("文档面样式消除 UI 令牌泄漏并补齐纸色选区/查找/边框/导读契约", () => {
+        const usages = read("src/styles/usages.css");
+        const panes = read("src/styles/panes.css");
+        const inspect = read("src/styles/inspect.css");
+        const selsys = read("src/styles/selsys.css");
+        const guide = read("src/styles/guide.css");
+        const appearance = read("src/styles/appearance.css");
+        const pdfjs = read("src/styles/pdfjs.css");
+        const sa = read("src/styles/sentalign.css");
+
+        expect(usages).toMatch(
+            /\.usage-card\s*\{[^}]*background:\s*var\(--panel\)/,
+        );
+        expect(usages).toMatch(
+            /\.cite-ref\s*\{[^}]*color:\s*var\(--page-accent\)/,
+        );
+        expect(panes).toMatch(
+            /\.chunk-badge\s*\{[^}]*color:\s*var\(--page-warn\)/,
+        );
+        expect(panes.match(/\.katex-error\s*\{/g)).toHaveLength(1);
+        expect(panes).toContain("var(--page-sel-bg)");
+        expect(inspect).not.toContain("var(--cinnabar");
+        expect(inspect).toContain("var(--page-accent)");
+        expect(selsys).toMatch(/\.sb\.cur\s*\{[^}]*var\(--page-accent\)/);
+        expect(selsys).toMatch(/\.sb\.sel\s*\{[^}]*var\(--page-warn\)/);
+        expect(guide).toMatch(
+            /\.guide\s*\{[^}]*background:\s*var\(--page-bg-color\)/,
+        );
+        expect(guide).toMatch(
+            /\.guide-empty\s+\.tb-btn:hover:not\(:disabled\)\s*\{[^}]*var\(--page-accent\)/,
+        );
+        expect(appearance).toMatch(
+            /\.paper-dialog\s*\{[^}]*border:\s*1px solid var\(--line-strong\)/,
+        );
+        expect(pdfjs).toContain("var(--page-line)");
+        expect(pdfjs).toContain("var(--page-sel-bg)");
+        expect(pdfjs).toContain("--highlight-bg-color:");
+        expect(pdfjs).toContain("--highlight-selected-bg-color:");
+        expect(sa).toContain("--sa-accent: var(--page-accent);");
+        expect(sa).toContain("--sa-peer: var(--page-warn);");
+    });
 });

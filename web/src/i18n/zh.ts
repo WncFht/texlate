@@ -330,7 +330,7 @@ export const t = {
         guide: "导读",
         helpGuide: "切换到导读",
         helpCursor:
-            "句游标（HTML/DOM 视图）：v 进入，j/k 逐句，Enter 选句，t 对侧译文，c 复制",
+            "句游标：v 进入，j/k 逐句，h/l 逐段，Enter 选句，t 对侧译文，c/y 复制，Esc 退出",
         cursorNoAligned: "未找到对侧对应句",
         guideEmpty: "本篇暂无 alphaXiv 导读",
         guideOpen: "在 alphaXiv 上打开",

@@ -341,7 +341,7 @@ export const t = {
         guide: "Guide",
         helpGuide: "Switch to the guide pane",
         helpCursor:
-            "Sentence cursor (HTML/DOM view): v to enter, j/k to move, Enter selects, t shows the other side, c copies",
+            "Sentence cursor: v to enter, j/k sentence, h/l chunk, Enter select, t peer translation, c/y copy, Esc exit",
         cursorNoAligned: "No aligned sentence on the other side",
         guideEmpty: "No alphaXiv guide for this paper yet",
         guideOpen: "Open on alphaXiv",

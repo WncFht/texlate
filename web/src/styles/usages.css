@@ -8,7 +8,7 @@
     z-index: var(--z-card); /* 与 .cite-card 同层——两卡互斥不会同框 */
     max-height: min(420px, 60vh);
     overflow: auto;
-    background: var(--paper);
+    background: var(--panel);
     color: var(--ink);
     border: 1px solid var(--line-strong);
     border-radius: 10px;
@@ -124,7 +124,7 @@
    点线指示可点（fu-jump click.mjs 提案面）；BIB→.bib-anchor 是
    整合期待落件（markdown.ts marks 模式），样式先行无副作用。 */
 .cite-ref {
-    color: var(--cinnabar-deep);
+    color: var(--page-accent);
     text-decoration: underline dotted;
     text-underline-offset: 2px;
     cursor: pointer;

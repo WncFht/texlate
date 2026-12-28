@@ -268,7 +268,7 @@ describe("W2 P0/P1: CSS 主题 token 与移动端分栏条", () => {
         expect(css).not.toContain("--fg");
         expect(css).not.toContain("--accent");
         expect(css).not.toContain("rgba(255, 255, 255");
-        expect(css).toContain("var(--paper)");
+        expect(css).toContain("var(--panel)");
         expect(css).toContain("var(--ink)");
         expect(css).toContain("var(--cinnabar-deep)");
     });

@@ -4,11 +4,11 @@
 .cite-card {
     position: fixed;
     z-index: var(--z-card);
-    background: var(--paper);
+    background: var(--panel);
     color: var(--ink);
     border: 1px solid var(--line-strong);
     border-radius: 10px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
     font-size: 13px;
     line-height: 1.55;
     max-height: min(420px, 60vh);
@@ -147,10 +147,10 @@
     gap: 6px;
     max-width: calc(100% - 32px);
     padding: 4px;
-    background: var(--paper);
+    background: var(--panel);
     border: 1px solid var(--line-strong);
     border-radius: 999px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-pop);
 }
 
 .nav-chip-btn {
@@ -192,11 +192,9 @@
     color: var(--ink);
 }
 
-/* 窄/中宽视口（含双栏半宽）下统一胶囊与 drift 钮同挂底部时会撞车——两物同存时抬高 drift 钮 */
-@media (max-width: 1200px) {
-    .panes:has(.nav-chip) .pane-slot .jump-back {
-        bottom: 66px;
-    }
+/* 统一跳回胶囊与底部居中 drift 钮同存时抬高 drift 钮，避免中宽双栏、换边或任意分栏比例下撞车 */
+.panes:has(.nav-chip) .pane-slot .jump-back {
+    bottom: 66px;
 }
 
 /* ---- dom 链锚跳目标闪记 ---- */

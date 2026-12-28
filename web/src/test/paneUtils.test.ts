@@ -48,6 +48,14 @@ describe("outlineColor", () => {
         expect(outlineColor(undefined)).toBeUndefined();
         expect(outlineColor([1, 2])).toBeUndefined();
     });
+
+    it("暗色 UI 下过滤过暗书签色，保留高对比亮色", () => {
+        expect(outlineColor([0, 0, 0], { dark: true })).toBeUndefined();
+        expect(outlineColor([0, 0, 128], { dark: true })).toBeUndefined();
+        expect(outlineColor([255, 220, 140], { dark: true })).toBe(
+            "rgb(255, 220, 140)",
+        );
+    });
 });
 
 describe("pageSizeText", () => {

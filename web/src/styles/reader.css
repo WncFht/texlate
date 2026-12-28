@@ -556,6 +556,10 @@
     display: flex;
 }
 
+.panes:not(.single) .pane-slot {
+    flex-grow: var(--split-grow, 1);
+}
+
 .panes:not(.single) .pane-slot + .pane-slot {
     border-inline-start: 1px solid var(--line-strong);
 }
@@ -565,15 +569,44 @@
     border-inline-end: 1px solid var(--line-strong);
 }
 
-/* 分栏拖拽条：几何尺寸由 ReaderView 内联固定，这里只管可感底色 */
+/* 分栏拖拽条：几何尺寸由 ReaderShell 内联固定，常态露静默握把提示可拖拽与双击复位 */
 .pane-divider {
+    position: relative;
     background: transparent;
     transition: background 0.15s ease;
 }
 
+.pane-divider::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 3px;
+    height: 36px;
+    border-radius: 999px;
+    background: var(--line-strong);
+    opacity: 0.7;
+    transition:
+        background 0.15s ease,
+        opacity 0.15s ease,
+        height 0.15s ease;
+    pointer-events: none;
+}
+
 .pane-divider:hover,
-.pane-divider:active {
-    background: color-mix(in srgb, var(--cinnabar) 45%, transparent);
+.pane-divider:active,
+.pane-divider:focus-visible {
+    background: color-mix(in srgb, var(--cinnabar) 18%, transparent);
+    outline: none;
+}
+
+.pane-divider:hover::after,
+.pane-divider:active::after,
+.pane-divider:focus-visible::after {
+    background: var(--cinnabar);
+    opacity: 1;
+    height: 48px;
 }
 
 .pane {
@@ -698,6 +731,10 @@
 
     .pane-divider {
         display: none;
+    }
+
+    .panes:not(.single) .pane-slot {
+        flex-grow: 1;
     }
 
     .panes .pane-slot + .pane-slot {

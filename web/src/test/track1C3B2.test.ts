@@ -6,6 +6,8 @@
 //  - ReaderShell 加载骨架、splitPct 持久化与 [25, 75] 钳位、分栏条键盘 a11y、done 警告默认折叠
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { render } from "solid-js/web";
 
 const mocks = vi.hoisted(() => ({
@@ -42,7 +44,11 @@ vi.mock("../api/client", async (importOriginal) => {
 import Icon from "../components/Icon";
 import Discover from "../pages/Discover";
 import TaskProgress from "../reader/chrome/TaskProgress";
-import { foldedBannerLabel } from "../reader/chrome/ResultViews";
+import { foldedBannerLabel, HelpOverlay } from "../reader/chrome/ResultViews";
+import {
+    resolveZoomPercent,
+    stepZoomPercent,
+} from "../reader/state/commandBus";
 import ReaderShell from "../reader/ReaderShell";
 import { taskStore } from "../stores/tasks";
 import { t } from "../i18n";
@@ -455,5 +461,116 @@ describe("ReaderShell 骨架、分栏持久化/键盘与 done 警告折叠", () 
                 .querySelector(".result-banner")
                 ?.classList.contains("folded"),
         ).toBe(false);
+    });
+});
+
+describe("缩放步进、HelpOverlay 句游标按键与阅读器 CSS 契约", () => {
+    it("resolveZoomPercent 读取活动 PDF 真实 scale，stepZoomPercent 不反向跳变", () => {
+        const pdfHandle = { session: { viewer: { currentScale: 1.38 } } };
+        expect(resolveZoomPercent("page-width", pdfHandle)).toBe(138);
+        expect(resolveZoomPercent("page-fit", pdfHandle)).toBe(138);
+        expect(resolveZoomPercent("auto", pdfHandle)).toBe(138);
+        expect(resolveZoomPercent("125%", pdfHandle)).toBe(125);
+        expect(resolveZoomPercent("page-width", {})).toBe(100);
+
+        expect(stepZoomPercent(138, 1)).toBe(150);
+        expect(stepZoomPercent(138, -1)).toBe(125);
+        expect(stepZoomPercent(220, 1)).toBeNull();
+        expect(stepZoomPercent(220, -1)).toBe(200);
+        expect(stepZoomPercent(40, -1)).toBeNull();
+        expect(stepZoomPercent(40, 1)).toBe(50);
+    });
+
+    it("HelpOverlay 列出句游标 V 导航按键", () => {
+        dispose = render(
+            () => HelpOverlay({ open: () => true, onClose: () => {} }),
+            document.body,
+        );
+        const text = document.body.textContent ?? "";
+        expect(text).toContain(t.reader.helpCursor);
+        for (const k of ["j/k", "h/l", "Enter", "t", "c/y", "Esc"]) {
+            expect(text).toContain(k);
+        }
+        expect(text).not.toContain("HTML/DOM");
+    });
+
+    it("浮层抬升统一 var(--panel)+var(--shadow-pop)，分栏握把、横幅限高与窄屏等分生效", () => {
+        const readCss = (name: string) =>
+            fs.readFileSync(
+                path.resolve(process.cwd(), "src/styles", name),
+                "utf8",
+            );
+        const cite = readCss("cite.css");
+        expect(cite).toMatch(
+            /\.cite-card\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
+        );
+        expect(cite).toMatch(
+            /\.nav-chip\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
+        );
+        expect(cite).not.toContain("@media (max-width: 1200px)");
+        expect(cite).toMatch(
+            /\.panes:has\(\.nav-chip\) \.pane-slot \.jump-back\s*\{\s*bottom:\s*66px;\s*\}/s,
+        );
+
+        const copyLatex = readCss("copylatex.css");
+        expect(copyLatex).toMatch(
+            /\.latex-card\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
+        );
+
+        const reader = readCss("reader.css");
+        expect(reader).toContain(".pane-divider::after");
+        expect(reader).toContain(".pane-divider:focus-visible");
+        expect(reader).toContain("flex-grow: var(--split-grow, 1)");
+        const mobileTail = reader.slice(
+            reader.indexOf("@media (max-width: 640px)"),
+        );
+        expect(mobileTail).toMatch(
+            /\.panes:not\(\.single\) \.pane-slot\s*\{\s*flex-grow:\s*1;/s,
+        );
+
+        const obs = readCss("observability.css");
+        expect(obs).toMatch(
+            /\.result-banner\s*\{[^}]*max-height:\s*36vh;[^}]*overflow-y:\s*auto;/s,
+        );
+        expect(obs).toMatch(
+            /\.result-banner \.rb-fold\s*\{[^}]*position:\s*sticky;/s,
+        );
+    });
+
+    it("ReaderShell 通过 --split-grow 控制分栏比例", async () => {
+        localStorage.setItem("texlate.reader.splitPct", "0.3");
+        mocks.snapshot.mockResolvedValue(snap("t_split", { status: "done" }));
+        mocks.reader.mockResolvedValue({
+            view: "html",
+            alignment: { kind: "pages" },
+            documents: {},
+            reading: { mode: "split", sync: true },
+        });
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    chunks: [{ seq: 0, en: "a", zh: "甲", status: "ok" }],
+                }),
+                { status: 200 },
+            ),
+        );
+
+        dispose = render(
+            () => ReaderShell({ taskId: "t_split" }),
+            document.body,
+        );
+        await vi.waitFor(() => {
+            expect(document.body.querySelectorAll(".pane-slot")).toHaveLength(
+                2,
+            );
+        });
+        const slots = [
+            ...document.body.querySelectorAll<HTMLElement>(".pane-slot"),
+        ];
+        expect(slots[0]!.style.getPropertyValue("--split-grow")).toBe("0.3");
+        expect(
+            Number(slots[1]!.style.getPropertyValue("--split-grow")),
+        ).toBeCloseTo(0.7, 4);
+        expect(slots[0]!.style.flexGrow).toBe("");
     });
 });

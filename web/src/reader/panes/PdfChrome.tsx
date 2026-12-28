@@ -18,6 +18,7 @@ import type { PdfDocMeta, PdfOutlineNode, PdfSession } from "../pdf/pdfSession";
 import { parenText, t } from "../../i18n";
 import Icon from "../../components/Icon";
 import { fmtBytes } from "../../taskFiles";
+import { interfaceScheme } from "../../theme/preferences";
 import {
     FIND_STATE,
     findCountText,
@@ -30,6 +31,10 @@ import {
 export type SideTab = "thumbs" | "outline" | "attach";
 
 const THUMB_W = 136;
+const TOP_OVERLAY_SEL =
+    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .docinfo, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+const MODAL_OVERLAY_SEL =
+    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .docinfo, .ctx-menu, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 
 // ================================================================ 懒渲染缩略图条
 
@@ -189,7 +194,9 @@ function OutlineItem(props: {
                     style={{
                         "font-weight": item.bold ? "700" : undefined,
                         "font-style": item.italic ? "italic" : undefined,
-                        color: outlineColor(item.color),
+                        color: outlineColor(item.color, {
+                            dark: interfaceScheme() === "dark",
+                        }),
                     }}
                     onClick={go}
                 >
@@ -226,6 +233,54 @@ export function PdfSidebar(props: {
     const [tab, setTab] = createSignal<SideTab | null>(null);
     const [saving, setSaving] = createSignal(false);
     const toggle = (k: SideTab) => setTab((cur) => (cur === k ? null : k));
+    let railEl: HTMLElement | undefined;
+    let sideEl: HTMLElement | undefined;
+    const railBtnRefs = new Map<SideTab, HTMLButtonElement>();
+    const narrowQuery =
+        typeof window !== "undefined"
+            ? window.matchMedia?.("(max-width: 960px)")
+            : undefined;
+    const [narrowDrawer, setNarrowDrawer] = createSignal(
+        !!narrowQuery?.matches,
+    );
+    onMount(() => {
+        if (!narrowQuery) return;
+        const onChange = () => setNarrowDrawer(narrowQuery.matches);
+        narrowQuery.addEventListener?.("change", onChange);
+        onCleanup(() => narrowQuery.removeEventListener?.("change", onChange));
+    });
+    // 窄屏下侧栏为浮动抽屉：挂冒泡监听让全局 EscStack（editor > cite > find > menu > info > help > sel）
+    // 优先消费 Escape；外部点击亦跳过已打开的顶层浮层，避免误关抽屉背后的弹层。
+    createEffect(() => {
+        if (!tab() || !narrowDrawer()) return;
+        const onDown = (e: PointerEvent) => {
+            const target = e.target;
+            if (!(target instanceof Node)) return;
+            if (railEl?.contains(target) || sideEl?.contains(target)) return;
+            if (target instanceof Element && target.closest(TOP_OVERLAY_SEL))
+                return;
+            setTab(null);
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== "Escape" || e.defaultPrevented) return;
+            if (
+                e.target instanceof Element &&
+                (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) ||
+                    (e.target as HTMLElement).isContentEditable)
+            )
+                return;
+            if (document.querySelector(MODAL_OVERLAY_SEL)) return;
+            const prev = untrack(tab);
+            setTab(null);
+            if (prev) railBtnRefs.get(prev)?.focus();
+        };
+        document.addEventListener("pointerdown", onDown);
+        document.addEventListener("keydown", onKey);
+        onCleanup(() => {
+            document.removeEventListener("pointerdown", onDown);
+            document.removeEventListener("keydown", onKey);
+        });
+    });
 
     const outline = () => props.session()?.outline() ?? null;
     const attachments = () => props.session()?.attachments() ?? [];
@@ -300,12 +355,20 @@ export function PdfSidebar(props: {
         },
     ];
 
+    const tabLabel = () =>
+        TABS.find((b) => b.key === tab())?.label ?? t.pane.rail;
+
     return (
         <>
-            <nav class="pane-rail" aria-label={t.pane.rail}>
+            <nav
+                ref={(el) => (railEl = el)}
+                class="pane-rail"
+                aria-label={t.pane.rail}
+            >
                 <For each={TABS}>
                     {(b) => (
                         <button
+                            ref={(el) => railBtnRefs.set(b.key, el)}
                             type="button"
                             class="rail-btn"
                             classList={{ on: tab() === b.key }}
@@ -367,7 +430,11 @@ export function PdfSidebar(props: {
                 </button>
             </nav>
             <Show when={tab()}>
-                <aside class="pane-side">
+                <aside
+                    ref={(el) => (sideEl = el)}
+                    class="pane-side"
+                    aria-label={tabLabel()}
+                >
                     <Show when={tab() === "thumbs" && props.session()}>
                         {(s) => (
                             <div class="side-fill side-thumbs">
