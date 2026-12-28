@@ -3,7 +3,12 @@
 
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { settingsStore } from "../../stores/settings";
-import { capturePos, raf } from "../logic/sync";
+import {
+    capturePos,
+    raf,
+    scrollTopFor,
+    trySmoothScrollTop,
+} from "../logic/sync";
 import { clamp, isPromise, paneSide } from "../logic/paneUtils";
 import {
     SentAlignSession,
@@ -15,7 +20,9 @@ import {
     cancelLand as saCancelLand,
     land as saLand,
     landRects as saLandRects,
+    prefersReducedMotion,
     press as saPress,
+    type LandOptions,
 } from "../align/anim";
 import type {
     PagePoint,
@@ -60,6 +67,7 @@ export interface PdfAlignHost {
     landRects?(
         from: { x: number; y: number } | null,
         rects: readonly DOMRect[],
+        opts?: LandOptions,
     ): void;
 }
 
@@ -125,13 +133,33 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
         dstHandle: PaneHandle,
         dstPos: Pos,
         viewportFrac: number,
-    ) => {
+    ): { scrollEl?: HTMLElement; targetTop: number | null } => {
         host.onNavBegin();
         const pre = capturePos(dstHandle);
-        dstHandle.jump(dstPos, viewportFrac);
-        const post = capturePos(dstHandle);
+        let scrollEl: HTMLElement | undefined;
+        try {
+            scrollEl = dstHandle.el;
+        } catch {
+            scrollEl = undefined;
+        }
+        const wanted = scrollTopFor(dstHandle, {
+            ...dstPos,
+            viewport: clamp(viewportFrac, 0.12, 0.78),
+        });
+        const targetTop =
+            scrollEl && wanted !== null
+                ? trySmoothScrollTop(scrollEl, wanted, prefersReducedMotion())
+                : null;
+        if (targetTop === null) {
+            dstHandle.jump(dstPos, viewportFrac);
+        }
+        const post =
+            targetTop !== null
+                ? capturePos(dstHandle, targetTop)
+                : capturePos(dstHandle);
         host.onJumpSettled();
         host.recordJump(dst, pre, post);
+        return { scrollEl, targetTop };
     };
 
     const clampViewportFrac = (y: number, sr: DOMRect): number =>
@@ -255,7 +283,12 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             } else {
                 clearActiveSlots();
             }
-            jumpPane(dst, dstHandle, peer.dstPos, viewportFrac);
+            const jumpMeta = jumpPane(
+                dst,
+                dstHandle,
+                peer.dstPos,
+                viewportFrac,
+            );
 
             const paint = (
                 liveDstHandle: PaneHandle,
@@ -269,7 +302,18 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
                 dstOv?.setSlot("active", dstRects);
                 dstOv?.setSlot("flash", dstRects);
                 if (dstOv && (!requireNonEmpty || dstRects.length > 0)) {
-                    host.landRects?.(from, dstOv.clientRectsOf(dstRects));
+                    const smooth = jumpMeta.targetTop !== null;
+                    const shiftY =
+                        smooth &&
+                        jumpMeta.scrollEl &&
+                        liveDstHandle === dstHandle
+                            ? jumpMeta.scrollEl.scrollTop - jumpMeta.targetTop!
+                            : 0;
+                    host.landRects?.(from, dstOv.clientRectsOf(dstRects), {
+                        scrollEl: jumpMeta.scrollEl,
+                        smooth,
+                        shiftY,
+                    });
                 }
             };
 
@@ -494,7 +538,7 @@ interface AlignPaneDesc {
     side: SaSide;
     bodyEl?: HTMLElement;
     scroller?: HTMLElement;
-    capture?(): Pos;
+    capture?(scrollTop?: number): Pos;
     clickEl?: HTMLElement;
 }
 
@@ -530,7 +574,7 @@ export function createAlignController(
         recordJump,
         anim: {
             press: (x, y) => saPress(x, y),
-            land: (from, els) => saLand(from, els),
+            land: (from, els, opts) => saLand(from, els, opts),
         },
     };
     const session = new SentAlignSession(domDeps);
@@ -545,7 +589,7 @@ export function createAlignController(
         mapPos: (pos, from) => store.mapper()(pos, docIdOf(from)),
         clearDomActive: () => session.clearActive(),
         press: (x, y) => saPress(x, y),
-        landRects: (from, rects) => saLandRects(from, rects),
+        landRects: (from, rects, opts) => saLandRects(from, rects, opts),
     });
 
     const unbindEsc = cmd.escStack.bind("sent", {
@@ -570,7 +614,7 @@ export function createAlignController(
                     side: saSide,
                     bodyEl: h.bodyEl(),
                     scroller: h.el,
-                    capture: () => capturePos(h),
+                    capture: (scrollTop?: number) => capturePos(h, scrollTop),
                 });
             } else {
                 let clickEl: HTMLElement | undefined;

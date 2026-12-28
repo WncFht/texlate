@@ -701,6 +701,109 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
         zhFx.overlay.dispose();
     });
 
+    it("近距离句跳使用平滑滚动并按目标 scrollTop 预测 shiftY 与 post，远距离与 reduced-motion 保持瞬时", () => {
+        const enFx = makePdfFixture([1, 2]);
+        const zhFx = makePdfFixture([1, 2]);
+        const idx = buildSentMapIndex(SAMPLE_MAP);
+        const scrollTo = vi.fn();
+        Object.defineProperty(zhFx.container, "clientHeight", {
+            value: 1000,
+            configurable: true,
+        });
+        Object.defineProperty(zhFx.container, "scrollHeight", {
+            value: 3000,
+            configurable: true,
+        });
+        zhFx.container.scrollTo = scrollTo;
+
+        const jumpCalls: Pos[] = [];
+        const recordJump = vi.fn();
+        const landRects = vi.fn();
+        const enHandle = makeFakeHandle("original", enFx, () => {});
+        const zhHandle = makeFakeHandle("translated", zhFx, (pos) =>
+            jumpCalls.push(pos),
+        );
+
+        const binding = createPdfAlignBinding({
+            sentmapIndex: () => idx,
+            handleOf: (s) => (s === "en" ? enHandle : zhHandle),
+            ensureDstVisible: () => undefined,
+            onNavBegin: () => {},
+            onJumpSettled: () => {},
+            recordJump,
+            mapPos: (p) => p,
+            landRects,
+        });
+        binding.attachSide("en", enFx.container);
+
+        // 目标位于 page 2, fraction 0.3, viewport 0.2 → wanted = 1100
+        // 1) 当前 scrollTop=500 → delta=600 ≤ 1500 → 平滑滚动，shiftY = 500 - 1100 = -600
+        zhFx.container.scrollTop = 500;
+        const p1 = enFx.pageMap.get(1)!;
+        p1.dispatchEvent(
+            new MouseEvent("click", {
+                bubbles: true,
+                clientX: 200,
+                clientY: 215,
+            }),
+        );
+        expect(scrollTo).toHaveBeenCalledWith({
+            top: 1100,
+            behavior: "smooth",
+        });
+        expect(jumpCalls).toHaveLength(0);
+        expect(landRects.mock.calls[0]![2]).toMatchObject({
+            scrollEl: zhFx.container,
+            smooth: true,
+            shiftY: -600,
+        });
+        // post 预测落点为 scrollTop=1100 → focus=1300 → page 2, fraction 0.3
+        expect(recordJump.mock.calls[0]![2]).toMatchObject({
+            page: 2,
+            fraction: 0.3,
+        });
+
+        // 2) reduced-motion 开启时退回瞬时 jump
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        scrollTo.mockClear();
+        zhFx.container.scrollTop = 500;
+        p1.dispatchEvent(
+            new MouseEvent("click", {
+                bubbles: true,
+                clientX: 200,
+                clientY: 215,
+            }),
+        );
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(jumpCalls).toHaveLength(1);
+        vi.unstubAllGlobals();
+
+        // 3) 远距离（scrollTop=0 → delta=1100? 设 clientHeight=600 → 1.5*600=900, wanted=1180 > 900）瞬时 jump
+        Object.defineProperty(zhFx.container, "clientHeight", {
+            value: 600,
+            configurable: true,
+        });
+        zhFx.container.scrollTop = 0;
+        p1.dispatchEvent(
+            new MouseEvent("click", {
+                bubbles: true,
+                clientX: 200,
+                clientY: 215,
+            }),
+        );
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(jumpCalls).toHaveLength(2);
+        expect(landRects.mock.calls[2]![2]).toMatchObject({
+            scrollEl: zhFx.container,
+            smooth: false,
+            shiftY: 0,
+        });
+
+        binding.dispose();
+        enFx.overlay.dispose();
+        zhFx.overlay.dispose();
+    });
+
     it("createAlignController：sentmapIndex 变化时清空双侧陈旧叠加框与悬停状态", () => {
         const enFx = makePdfFixture([1, 2]);
         const zhFx = makePdfFixture([1, 2]);

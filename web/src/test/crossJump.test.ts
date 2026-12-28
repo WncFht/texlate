@@ -422,24 +422,22 @@ describe("持久化 .sa-active 生命周期、拖拽/修饰键守卫与暗色纸
         s.destroy();
     });
 
-    it("sentalign.css 具备完整暗纸面覆写（sa-active/sa-flash/sa-wipe/sa-ripple/sa-arc-path）与 reduced-motion，且 flash 不向 transparent 闪白", () => {
+    it("sentalign.css 使用语义令牌驱动亮/暗纸面、无硬编码色值与 .sa-wipe，折行无外描边且保留 reduced-motion", () => {
         const css = readFileSync(
             resolve(__dirname, "../styles/sentalign.css"),
             "utf8",
         );
-        expect(css).toContain('[data-page-theme="dark"] .sa-active');
-        expect(css).toContain('[data-page-theme="dark"] .sa-flash');
-        expect(css).toContain('[data-page-theme="dark"] .sa-wipe');
-        expect(css).toContain('[data-page-theme="dark"] .sa-ripple');
-        expect(css).toContain('[data-page-theme="dark"] .sa-arc-path');
+        expect(css).not.toContain(".sa-wipe");
+        expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+        expect(css).not.toContain("0 0 0 1px");
+        expect(css).toContain("--sa-accent: var(--cinnabar);");
+        expect(css).toContain("--sa-peer: var(--ochre);");
+        expect(css).toContain('[data-page-theme="light"]');
+        expect(css).toContain('[data-page-theme="dark"]');
         expect(css).toContain("prefers-reduced-motion: reduce");
         const flashBlock =
             /@keyframes sa-flash\s*\{[\s\S]*?\n\}/.exec(css)?.[0] ?? "";
-        const flashDarkBlock =
-            /@keyframes sa-flash-dark\s*\{[\s\S]*?\n\}/.exec(css)?.[0] ?? "";
         expect(flashBlock).toContain("26%");
         expect(flashBlock).not.toContain("100%");
-        expect(flashDarkBlock).toContain("26%");
-        expect(flashDarkBlock).not.toContain("100%");
     });
 });

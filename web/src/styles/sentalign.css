@@ -1,32 +1,68 @@
 /* sent-align —— 句级双语对位（v2 句段交互色面）。
    四态：sa-hot=本侧悬停句、sa-peer=对侧 bead 伴显、sa-active=跨跳持久化对位高亮、
    sa-flash=点击落点短促脉动。
-   全部 background/box-shadow 落笔——不动 border/outline 几何防重排；
-   多片段 sid 天然逐片着色（49% 多片段实证）。 */
+   全部使用 background / inset box-shadow 落笔——不动 border/outline 几何防重排；
+   折行多片不加外描边，避免碎成小方框。 */
 
-/* 本侧悬停句——朱砂淡染（与 ::selection 18% 同族但更轻） */
+:root {
+    --sa-accent: var(--cinnabar);
+    --sa-peer: var(--ochre);
+    --sa-hot-a: 12%;
+    --sa-peer-a: 15%;
+    --sa-active-a: 13%;
+    --sa-bar-a: 72%;
+    --sa-flash-a: 30%;
+}
+
+/* 浅/暗纸面均按 data-page-theme 与 UI 主题解耦，混入纸面前景色以兼顾跨明暗组合
+   （如亮 UI 配暗纸、暗 UI 配白纸），并完整保留当前色板色相 */
+[data-page-theme="light"] {
+    --sa-accent: color-mix(in srgb, var(--cinnabar) 78%, var(--page-fg, black));
+    --sa-peer: color-mix(in srgb, var(--ochre) 78%, var(--page-fg, black));
+}
+
+[data-page-theme="dark"] {
+    --sa-accent: color-mix(in srgb, var(--cinnabar) 74%, var(--page-fg, white));
+    --sa-peer: color-mix(in srgb, var(--ochre) 74%, var(--page-fg, white));
+    --sa-hot-a: 20%;
+    --sa-peer-a: 22%;
+    --sa-active-a: 20%;
+    --sa-bar-a: 78%;
+    --sa-flash-a: 38%;
+}
+
+/* 本侧悬停句——柔和主色淡染 */
 .sa-hot {
-    background: color-mix(in srgb, var(--cinnabar) 13%, transparent);
+    background: color-mix(
+        in srgb,
+        var(--sa-accent) var(--sa-hot-a),
+        transparent
+    );
     border-radius: 3px;
     cursor: pointer;
 }
 
-/* 对侧 bead 伴显——赭石淡染（色相分侧：悬停源暖红、对位目标暖黄，
-   一眼辨主从；m:n bead 多片同染即组高亮语义） */
+/* 对侧 bead 伴显——辅色淡染（色相分侧：悬停源主色、对位目标辅色；m:n bead 多片同染即组高亮） */
 .sa-peer {
-    background: color-mix(in srgb, var(--ochre) 16%, transparent);
+    background: color-mix(
+        in srgb,
+        var(--sa-peer) var(--sa-peer-a),
+        transparent
+    );
     border-radius: 3px;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ochre) 22%, transparent);
 }
 
-/* 跨跳持久化对位高亮——源/目标双侧保留柔和底色与清晰底边指示，纯 box-shadow 零重排，
+/* 跨跳持久化对位高亮——柔和底色与清晰底边指示，纯 inset box-shadow 零重排，
    持续至下一次点击句子、按 Esc 或点击空白背景 */
 .sa-active {
-    background: color-mix(in srgb, var(--cinnabar) 13%, transparent);
+    background: color-mix(
+        in srgb,
+        var(--sa-accent) var(--sa-active-a),
+        transparent
+    );
     border-radius: 3px;
-    box-shadow:
-        inset 0 -2px 0 color-mix(in srgb, var(--cinnabar) 56%, transparent),
-        0 0 0 1px color-mix(in srgb, var(--cinnabar) 22%, transparent);
+    box-shadow: inset 0 -2px 0
+        color-mix(in srgb, var(--sa-accent) var(--sa-bar-a), transparent);
 }
 
 /* 点击落点短促脉动——约 0.9s 落定反馈，结束后平滑过渡回 sa-active 持久态 */
@@ -38,39 +74,11 @@
 @keyframes sa-flash {
     0%,
     26% {
-        background: color-mix(in srgb, var(--cinnabar) 32%, transparent);
-        box-shadow: 0 0 0 1px
-            color-mix(in srgb, var(--cinnabar) 38%, transparent);
-    }
-}
-
-/* 暗纸面覆写——按 data-page-theme 解耦（不依赖 OS 暗色，避免暗 UI+白纸变脏；
-   在 One Dark Pro / 深灰 / 纯黑纸面上均以提亮珊瑚红与暖金保证清晰高对比、不浑浊） */
-[data-page-theme="dark"] .sa-hot {
-    background: color-mix(in srgb, #f27c63 22%, transparent);
-}
-
-[data-page-theme="dark"] .sa-peer {
-    background: color-mix(in srgb, #ebb949 24%, transparent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, #ebb949 38%, transparent);
-}
-
-[data-page-theme="dark"] .sa-active {
-    background: color-mix(in srgb, #f27c63 22%, transparent);
-    box-shadow:
-        inset 0 -2px 0 color-mix(in srgb, #ff9982 78%, transparent),
-        0 0 0 1px color-mix(in srgb, #f27c63 42%, transparent);
-}
-
-[data-page-theme="dark"] .sa-flash {
-    animation: sa-flash-dark 0.9s ease-out;
-}
-
-@keyframes sa-flash-dark {
-    0%,
-    26% {
-        background: color-mix(in srgb, #ff8f75 42%, transparent);
-        box-shadow: 0 0 0 1px color-mix(in srgb, #ffa690 58%, transparent);
+        background: color-mix(
+            in srgb,
+            var(--sa-accent) var(--sa-flash-a),
+            transparent
+        );
     }
 }
 
@@ -89,61 +97,29 @@
     pointer-events: none;
 }
 
-/* ---------- sa-anim 动效层（anim.ts——全 fixed/transform，零重排） ---------- */
+/* ---------- sa-anim 动效层（anim.ts——挂于 body，纯 fixed/transform，零重排） ---------- */
 
-/* 点击涟漪——源侧 ack（点击→跨栏跳有眼球差旅，先证收到） */
+/* 点击涟漪——源侧 ack（约 320ms 收敛扩散，随界面色板 --sa-accent 自适应） */
 .sa-ripple {
     position: fixed;
     width: 10px;
     height: 10px;
     margin: -5px 0 0 -5px;
     border-radius: 50%;
-    background: color-mix(in srgb, var(--cinnabar) 45%, transparent);
+    background: color-mix(in srgb, var(--sa-accent) 38%, transparent);
     pointer-events: none;
     z-index: var(--z-overlay);
-    animation: sa-ripple 0.38s ease-out forwards;
-}
-
-[data-page-theme="dark"] .sa-ripple {
-    background: color-mix(in srgb, #ff947a 62%, transparent);
-    box-shadow: 0 0 8px color-mix(in srgb, #ff947a 45%, transparent);
+    animation: sa-ripple 0.32s ease-out forwards;
 }
 
 @keyframes sa-ripple {
     to {
-        transform: scale(4.4);
+        transform: scale(3.4);
         opacity: 0;
     }
 }
 
-/* 落句行擦入——沿阅读向 clip 显形（按行 stagger，底层 sa-flash/sa-active 续承） */
-.sa-wipe {
-    position: fixed;
-    background: color-mix(in srgb, var(--cinnabar) 26%, transparent);
-    border-radius: 3px;
-    transform: scaleX(0);
-    transform-origin: left center;
-    pointer-events: none;
-    z-index: calc(var(--z-overlay) - 1);
-    animation: sa-wipe 0.55s ease-out forwards;
-}
-
-[data-page-theme="dark"] .sa-wipe {
-    background: color-mix(in srgb, #ff947a 36%, transparent);
-}
-
-@keyframes sa-wipe {
-    40% {
-        transform: scaleX(1);
-        opacity: 1;
-    }
-    100% {
-        transform: scaleX(1);
-        opacity: 0;
-    }
-}
-
-/* 跨栏连线——源点→落句左缘贝塞尔（描入 0.26s→停→随 svg 渐隐） */
+/* 跨栏连线——源点→落句左缘贝塞尔（0.2s 描入 → 0.08s 停驻 → 0.2s 渐隐，总长 ~0.5s） */
 .sa-arc-svg {
     position: fixed;
     inset: 0;
@@ -152,23 +128,18 @@
     pointer-events: none;
     z-index: var(--z-overlay);
     overflow: visible;
-    animation: sa-arc-fade 0.28s ease-in 0.82s forwards;
+    animation: sa-arc-fade 0.2s ease-in 0.28s forwards;
 }
 
 .sa-arc-path {
     fill: none;
-    stroke: var(--cinnabar);
-    stroke-width: 1.6;
+    stroke: var(--sa-accent);
+    stroke-width: 1.25;
+    stroke-opacity: 0.72;
     stroke-linecap: round;
     stroke-dasharray: 1;
     stroke-dashoffset: 1;
-    animation: sa-arc-draw 0.26s ease-out forwards;
-}
-
-[data-page-theme="dark"] .sa-arc-path {
-    stroke: #ff947a;
-    stroke-width: 1.8;
-    filter: drop-shadow(0 0 4px rgb(255 148 122 / 45%));
+    animation: sa-arc-draw 0.2s ease-out forwards;
 }
 
 @keyframes sa-arc-draw {
@@ -185,12 +156,10 @@
 
 /* 动效收敛（prefers-reduced-motion——保留静态 sa-active，收敛脉冲并关闭位移动效） */
 @media (prefers-reduced-motion: reduce) {
-    .sa-flash,
-    [data-page-theme="dark"] .sa-flash {
+    .sa-flash {
         animation-duration: 0.45s;
     }
     .sa-ripple,
-    .sa-wipe,
     .sa-arc-svg {
         display: none;
     }

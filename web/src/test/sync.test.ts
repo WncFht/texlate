@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     capturePos,
     jumpTo,
     scrollTopFor,
     SyncEngine,
+    trySmoothScrollTop,
     type PaneLike,
 } from "../reader/logic/sync";
 import type { Pos } from "../reader/logic/alignment";
@@ -269,5 +270,54 @@ describe("SyncEngine", () => {
         expect(() => e.dispose()).not.toThrow();
         // 已卸载后再触发滚动也不抛错
         expect(() => A.fel.scrollTo(500)).not.toThrow();
+    });
+});
+
+describe("trySmoothScrollTop", () => {
+    const makeEl = (
+        scrollTop: number,
+        clientHeight: number,
+        scrollHeight: number,
+    ) => {
+        const scrollTo = vi.fn();
+        const el = {
+            scrollTop,
+            clientHeight,
+            scrollHeight,
+            scrollTo,
+        } as unknown as HTMLElement;
+        return { el, scrollTo };
+    };
+
+    it("近距离（≤1.5 视口）且未开启 reduceMotion 时平滑滚动并钳制到可滚范围", () => {
+        const { el, scrollTo } = makeEl(400, 500, 2000);
+        // delta = 600 <= 750
+        expect(trySmoothScrollTop(el, 1000, false)).toBe(1000);
+        expect(scrollTo).toHaveBeenCalledWith({
+            top: 1000,
+            behavior: "smooth",
+        });
+
+        // 目标超出底端 → 钳制为 scrollHeight - clientHeight = 1500
+        const b = makeEl(1200, 500, 2000);
+        expect(trySmoothScrollTop(b.el, 1800, false)).toBe(1500);
+        expect(b.scrollTo).toHaveBeenCalledWith({
+            top: 1500,
+            behavior: "smooth",
+        });
+    });
+
+    it("远距离（>1.5 视口）、reduceMotion 或位移 ≤1px 时返回 null", () => {
+        const far = makeEl(0, 500, 3000);
+        expect(trySmoothScrollTop(far.el, 900, false)).toBeNull();
+        expect(far.scrollTo).not.toHaveBeenCalled();
+
+        const reduced = makeEl(0, 500, 3000);
+        expect(trySmoothScrollTop(reduced.el, 300, true)).toBeNull();
+        expect(reduced.scrollTo).not.toHaveBeenCalled();
+
+        const noop = makeEl(300, 500, 3000);
+        expect(trySmoothScrollTop(noop.el, 300.5, false)).toBeNull();
+        expect(noop.scrollTo).not.toHaveBeenCalled();
     });
 });

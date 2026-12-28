@@ -61,10 +61,10 @@ export function onPaneScroll(el: HTMLElement, cb: () => void): void {
     onCleanup(() => el.removeEventListener("scroll", cb));
 }
 
-/** 焦点行 = scrollTop + 20% 视口高；返回所在页 + 页内 fraction + 视口位置 */
-export function capturePos(pane: PaneLike): Pos {
+/** 焦点行 = scrollTop + 20% 视口高；返回所在页 + 页内 fraction + 视口位置（可选覆盖 scrollTop 用于预测平滑滚动落点）。 */
+export function capturePos(pane: PaneLike, scrollTop?: number): Pos {
     const el = pane.el;
-    const t = el.scrollTop;
+    const t = scrollTop ?? el.scrollTop;
     const h = el.clientHeight;
     const focus = t + h * FOCUS_LINE;
     const pages = pane.pages();
@@ -96,6 +96,35 @@ export function scrollTopFor(pane: PaneLike, pos: Pos): number | null {
         pos.fraction * p.height -
         (pos.viewport ?? 0) * pane.el.clientHeight
     );
+}
+
+const SMOOTH_MAX_VIEWPORTS = 1.5;
+
+/** 目标位于当前位置 ±1.5 视口内且允许动效时启动平滑滚动并返回目标 scrollTop；否则返回 null 由调用方瞬时跳转。 */
+export function trySmoothScrollTop(
+    el: HTMLElement,
+    targetTop: number,
+    reduceMotion: boolean,
+): number | null {
+    if (
+        reduceMotion ||
+        !Number.isFinite(targetTop) ||
+        !(el.clientHeight > 0) ||
+        !(el.scrollHeight > el.clientHeight) ||
+        typeof el.scrollTo !== "function"
+    ) {
+        return null;
+    }
+    const top = Math.min(
+        Math.max(targetTop, 0),
+        el.scrollHeight - el.clientHeight,
+    );
+    const delta = Math.abs(top - el.scrollTop);
+    if (delta <= 1 || delta > el.clientHeight * SMOOTH_MAX_VIEWPORTS) {
+        return null;
+    }
+    el.scrollTo({ top, behavior: "smooth" });
+    return top;
 }
 
 export function jumpTo(pane: PaneLike, pos: Pos): void {

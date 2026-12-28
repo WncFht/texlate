@@ -6,7 +6,8 @@
 
 import type { Pos } from "../logic/alignment";
 import { clamp } from "../logic/paneUtils";
-import { forEachSliced } from "../logic/sync";
+import { forEachSliced, trySmoothScrollTop } from "../logic/sync";
+import { prefersReducedMotion, type LandOptions } from "./anim";
 import { injectSentSpans, stripSentSpans, type SentInfo } from "./sentInject";
 import type { SaSide } from "./sentSeg";
 import {
@@ -64,7 +65,7 @@ interface SideState {
     body: HTMLElement;
     scroller: HTMLElement;
     kind: string;
-    capture?: () => Pos;
+    capture?: (scrollTop?: number) => Pos;
     chunks: Map<string, ChunkState>;
     mo: MutationObserver | null;
     timer: number;
@@ -81,7 +82,11 @@ export interface SentAlignDeps {
     recordJump?(dst: SaSide, pre: Pos | null, post: Pos | null): void;
     anim?: {
         press?(x: number, y: number): void;
-        land?(from: { x: number; y: number } | null, els: Element[]): void;
+        land?(
+            from: { x: number; y: number } | null,
+            els: Element[],
+            opts?: LandOptions,
+        ): void;
     };
     debounceMs?: number;
     flashMs?: number;
@@ -137,7 +142,7 @@ export class SentAlignSession {
         opts: {
             scroller?: HTMLElement;
             kind?: string;
-            capture?: () => Pos;
+            capture?: (scrollTop?: number) => Pos;
         } = {},
     ): Promise<void> {
         this.unmountSide(side);
@@ -514,8 +519,9 @@ export class SentAlignSession {
     private animLand(
         from: { x: number; y: number } | null,
         els: Element[] | undefined,
+        opts?: LandOptions,
     ): void {
-        if (els?.length) this.deps.anim?.land?.(from, els);
+        if (els?.length) this.deps.anim?.land?.(from, els, opts);
     }
 
     private flash(els: Element[]): void {
@@ -533,14 +539,21 @@ export class SentAlignSession {
         scroller: HTMLElement,
         target: Element,
         viewportFrac?: number,
-    ): void {
+    ): number | null {
         const sr = scroller.getBoundingClientRect();
         const targetY =
             sr.height > 0
                 ? sr.top + sr.height * (viewportFrac ?? 0.25)
                 : sr.top + 12;
         const delta = target.getBoundingClientRect().top - targetY;
-        scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+        const wanted = Math.max(0, scroller.scrollTop + delta);
+        const smoothTop = trySmoothScrollTop(
+            scroller,
+            wanted,
+            prefersReducedMotion(),
+        );
+        if (smoothTop === null) scroller.scrollTop = wanted;
+        return smoothTop;
     }
 
     private jumpToBead(
@@ -557,7 +570,7 @@ export class SentAlignSession {
         if (!els.length) return;
         const pre = st.capture?.() ?? null;
         const first = els[0] as HTMLElement;
-        this.scrollDomTo(st.scroller, first, viewportFrac);
+        const smoothTop = this.scrollDomTo(st.scroller, first, viewportFrac);
         this.deps.onJumpSettled?.();
         const activeSrc =
             srcEls ??
@@ -573,8 +586,15 @@ export class SentAlignSession {
             })();
         this.setActive(activeSrc, els);
         this.flash(els);
-        this.animLand(from ?? null, els);
-        const post = st.capture?.() ?? null;
+        this.animLand(from ?? null, els, {
+            scrollEl: st.scroller,
+            smooth: smoothTop !== null,
+            shiftY: smoothTop !== null ? st.scroller.scrollTop - smoothTop : 0,
+        });
+        const post =
+            smoothTop !== null
+                ? (st.capture?.(smoothTop) ?? null)
+                : (st.capture?.() ?? null);
         this.deps.recordJump?.(dst, pre, post);
     }
 

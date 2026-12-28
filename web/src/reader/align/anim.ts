@@ -1,16 +1,14 @@
-// anim —— 句对位动效层（sent-align v1.6 动效臂）。
-// 三件套：press 点击涟漪 / land 连线+行擦入 / cancelLand 清场。
+// anim —— 句对位动效层。
+// 三件套：press 点击涟漪 / land 跨栏引导连线 / cancelLand 清场。
 //
 // 设计约束：
-//   - 全部 position:fixed + transform/opacity —— 不触 textLayer 几何，
-//     零重排（sa-* 既有面同款「background/box-shadow 落笔」纪律）。
-//   - prefers-reduced-motion 全域降级——涟漪/连线/擦入全不产，静态
-//     落点提示本就由 sa-flash 承担（css 面另有 0.6s 降时兜底）。
-//   - 单轨——land 在飞时新 land 当场清算旧连线/擦入（sa-flash 单轨同款）。
+//   - 全部 position:fixed + transform/opacity —— 不触 textLayer 几何，零重排；
+//     落句脉动由文档坐标内的 .sa-flash 承担，不再叠加易漂移的 fixed 擦入层。
+//   - prefers-reduced-motion 全域降级——涟漪/连线均不产出，保留静态高亮与短促脉动。
+//   - 单轨——land 在飞时新 land 立即清理旧连线，wheel/scroll 触发 cancelLand。
 
 /** 落点元素 → 行级矩形组：逐行 getClientRects、按 (top,height) 圆整
-    归行并集（同 sid 被 em/a 切成同行多片时擦入须盖整段行幅——只留
-    首片会把句尾截掉）、滤掉零尺寸壳（markedContent 容器级）。 */
+    归行并集（同 sid 被 em/a 切成同行多片时取整段行幅）、滤掉零尺寸壳。 */
 export function lineRects(els: Iterable<Element>): DOMRect[] {
     const rows = new Map<
         string,
@@ -39,109 +37,173 @@ export function lineRects(els: Iterable<Element>): DOMRect[] {
         .map((g) => new DOMRect(g.left, g.top, g.right - g.left, g.height));
 }
 
-const reduceMotion = (): boolean =>
+export interface LandOptions {
+    /** 刚触发程序化跳转的滚动容器；用于避开跳转自身派发的 scroll 事件误杀连线。 */
+    scrollEl?: EventTarget | null;
+    /** 是否为近距离平滑滚动；true 时待 scrollend 后再监听 scroll 取消。 */
+    smooth?: boolean;
+    /** 落点矩形的垂直预测偏移（px），平滑滚动期间指向目标落点而非当前帧位置。 */
+    shiftY?: number;
+}
+
+export const prefersReducedMotion = (): boolean =>
     typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const WIPE_MAX_LINES = 16;
-const WIPE_STAGGER_MS = 40;
-const ARC_TOTAL_MS = 1100;
+const RIPPLE_CLEAR_MS = 340;
+export const ARC_TOTAL_MS = 500;
 
 let arcSvg: SVGSVGElement | null = null;
-let wipeEls: HTMLElement[] = [];
 let rippleEl: HTMLElement | null = null;
 let landTimer = 0;
+let dismissCleanup: (() => void) | null = null;
+let scrollArmRaf = 0;
 
-/** 点击 ack——源侧落点扩散环（~380ms scale+fade，纯 transform）。 */
+const scheduleRaf = (cb: () => void): number =>
+    typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(cb)
+        : window.setTimeout(cb, 16);
+
+const cancelRaf = (id: number): void => {
+    if (!id) return;
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+    else window.clearTimeout(id);
+};
+
+/** 优先挂载到带 data-page-theme 的阅读器根元素，使 fixed 动效继承当前纸色语义 token。 */
+const fxHost = (): HTMLElement =>
+    document.querySelector<HTMLElement>(".reader[data-page-theme]") ??
+    document.body;
+
+/** 点击 ack——源侧落点扩散环（~320ms scale+fade，纯 transform）。 */
 export function press(x: number, y: number): void {
-    if (reduceMotion()) return;
+    if (prefersReducedMotion()) return;
     const d = document.createElement("div");
     d.className = "sa-ripple";
     d.style.left = `${x}px`;
     d.style.top = `${y}px`;
-    document.body.append(d);
+    fxHost().append(d);
     rippleEl = d;
     window.setTimeout(() => {
         d.remove();
         if (rippleEl === d) rippleEl = null;
-    }, 420);
+    }, RIPPLE_CLEAR_MS);
 }
 
-const clearWipe = (): void => {
-    for (const el of wipeEls) el.remove();
-    wipeEls = [];
-};
-
-/** 连线/擦入面清场（不动涟漪——按下 ack 生命期自理，且应盖过连线并存）。 */
+/** 连线清场与监听解绑（不动涟漪——按下 ack 生命期自理，与连线并存）。 */
 const clearLandFx = (): void => {
     window.clearTimeout(landTimer);
     landTimer = 0;
+    dismissCleanup?.();
+    dismissCleanup = null;
     arcSvg?.remove();
     arcSvg = null;
-    clearWipe();
 };
 
-/** 全摘——连线 svg + 擦入盖层 + 在飞涟漪（视图销毁口径；land 单轨
-    只走 clearLandFx——press→land 同帧时杀涟漪会把按下 ack 截没）。 */
+/** 全摘——连线 svg、监听与在飞涟漪（视图销毁或用户滚动时调用；新 land 只走 clearLandFx）。 */
 export function cancelLand(): void {
     clearLandFx();
     rippleEl?.remove();
     rippleEl = null;
 }
 
-/** 落句动效（矩形版）——直接接收视口 DOMRect[]，供 PDF 纯几何叠加层与 DOM 行矩形共用。
-    from=null（非点击跳如右键 gotoPeer）→ 只擦不连——无从谈起源点。 */
+const armArcDismiss = (svg: SVGSVGElement, opts?: LandOptions): void => {
+    const onDismiss = () => cancelLand();
+    const listenOpts: AddEventListenerOptions = {
+        capture: true,
+        passive: true,
+        once: true,
+    };
+    let scrollArmed = false;
+    let scrollEndTarget: EventTarget | null = null;
+
+    const armScroll = () => {
+        if (arcSvg !== svg || scrollArmed) return;
+        scrollArmed = true;
+        window.addEventListener("scroll", onDismiss, listenOpts);
+    };
+
+    window.addEventListener("wheel", onDismiss, listenOpts);
+    if (opts?.smooth && opts.scrollEl) {
+        scrollEndTarget = opts.scrollEl;
+        scrollEndTarget.addEventListener("scrollend", armScroll, {
+            once: true,
+            passive: true,
+        });
+    } else if (opts?.scrollEl) {
+        // 跳过瞬时跳转在首帧绘制前派发的异步 scroll 事件，避免连线刚绘出即被销毁
+        scrollArmRaf = scheduleRaf(() => {
+            scrollArmRaf = 0;
+            armScroll();
+        });
+    } else {
+        armScroll();
+    }
+
+    dismissCleanup = () => {
+        window.removeEventListener("wheel", onDismiss, { capture: true });
+        if (scrollArmed) {
+            window.removeEventListener("scroll", onDismiss, { capture: true });
+            scrollArmed = false;
+        }
+        if (scrollEndTarget) {
+            scrollEndTarget.removeEventListener("scrollend", armScroll);
+            scrollEndTarget = null;
+        }
+        cancelRaf(scrollArmRaf);
+        scrollArmRaf = 0;
+    };
+};
+
+/** 落句引导连线（矩形版）——接收视口 DOMRect[]，供 PDF 叠加层与 DOM 行矩形共用。
+    from=null（非点击跳如右键 gotoPeer）时只清理旧连线，不产出新弧线。 */
 export function landRects(
     from: { x: number; y: number } | null,
     rects: readonly DOMRect[],
+    opts?: LandOptions,
 ): void {
     clearLandFx();
-    if (reduceMotion()) return;
-    if (!rects.length) return;
-    for (const [i, r] of rects.slice(0, WIPE_MAX_LINES).entries()) {
-        const d = document.createElement("div");
-        d.className = "sa-wipe";
-        d.style.left = `${r.left}px`;
-        d.style.top = `${r.top}px`;
-        d.style.width = `${r.width}px`;
-        d.style.height = `${r.height}px`;
-        d.style.animationDelay = `${i * WIPE_STAGGER_MS}ms`;
-        document.body.append(d);
-        wipeEls.push(d);
-    }
-    if (from) {
-        // 跨页 seq 首行可能在视口外——连线指到看不见的点不如指首个可见行
-        const t =
-            rects.find((r) => r.bottom > 0 && r.top < window.innerHeight) ??
-            rects[0]!;
-        const x0 = from.x;
-        const y0 = from.y;
-        const x1 = t.left;
-        const y1 = t.top + t.height / 2;
-        const dx = x1 - x0;
-        const svg = document.createElementNS(SVG_NS, "svg");
-        svg.setAttribute("class", "sa-arc-svg");
-        const path = document.createElementNS(SVG_NS, "path");
-        path.setAttribute(
-            "d",
-            `M ${x0} ${y0} C ${x0 + dx * 0.4} ${y0}, ${x1 - dx * 0.4} ${y1}, ${x1} ${y1}`,
-        );
-        path.setAttribute("class", "sa-arc-path");
-        path.setAttribute("pathLength", "1");
-        svg.append(path);
-        document.body.append(svg);
-        arcSvg = svg;
-    }
+    if (prefersReducedMotion()) return;
+    if (!from || !rects.length) return;
+
+    const shiftY = opts?.shiftY ?? 0;
+    const targets =
+        shiftY === 0
+            ? rects
+            : rects.map(
+                  (r) => new DOMRect(r.left, r.top + shiftY, r.width, r.height),
+              );
+    // 跨页 seq 首行可能在视口外——连线指到首个可见行
+    const t =
+        targets.find((r) => r.bottom > 0 && r.top < window.innerHeight) ??
+        targets[0]!;
+    const x0 = from.x;
+    const y0 = from.y;
+    const x1 = t.left;
+    const y1 = t.top + t.height / 2;
+    const dx = x1 - x0;
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "sa-arc-svg");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute(
+        "d",
+        `M ${x0} ${y0} C ${x0 + dx * 0.4} ${y0}, ${x1 - dx * 0.4} ${y1}, ${x1} ${y1}`,
+    );
+    path.setAttribute("class", "sa-arc-path");
+    path.setAttribute("pathLength", "1");
+    svg.append(path);
+    fxHost().append(svg);
+    arcSvg = svg;
+    armArcDismiss(svg, opts);
     landTimer = window.setTimeout(clearLandFx, ARC_TOTAL_MS);
 }
 
-/** 落句动效——行擦入（逐行 overlay scaleX 0→1，stagger 依读序）
-    + 连线（源点 → 首个视口内行左缘中的三次贝塞尔，stroke-dashoffset
-    描入→停→随 svg 渐隐）。els 是落句渲染元素集（dom sid span），矩形在此刻取。 */
+/** 落句引导连线（DOM 元素版）——提取行级矩形并委托 landRects。 */
 export function land(
     from: { x: number; y: number } | null,
     els: Element[],
+    opts?: LandOptions,
 ): void {
-    landRects(from, lineRects(els));
+    landRects(from, lineRects(els), opts);
 }
