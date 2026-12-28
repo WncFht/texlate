@@ -221,8 +221,8 @@
 .result-banner.st-cancelled,
 .result-banner.st-interrupted,
 .result-banner.st-needs_auth {
-    background: color-mix(in srgb, var(--cinnabar) 8%, var(--panel));
-    color: var(--cinnabar-deep);
+    background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+    color: var(--danger);
 }
 
 .result-banner .act {
@@ -275,7 +275,7 @@
 .result-panel.st-cancelled,
 .result-panel.st-interrupted,
 .result-panel.st-needs_auth {
-    border-color: color-mix(in srgb, var(--cinnabar) 35%, var(--line));
+    border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
 }
 
 .result-panel.st-partial {

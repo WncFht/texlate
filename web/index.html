@@ -11,6 +11,8 @@
                 let mode;
                 try {
                     mode = localStorage.getItem("texlate-ui-theme");
+                    document.documentElement.dataset.palette =
+                        localStorage.getItem("texlate-ui-palette") || "classic";
                 } catch {}
                 const dark =
                     mode === "dark" ||
@@ -27,10 +29,10 @@
         </script>
         <style>
             html {
-                background: #f5f1e8;
+                background: var(--paper, #f5f1e8);
             }
             html[data-theme="dark"] {
-                background: #17140f;
+                background: var(--paper, #17140f);
             }
         </style>
         <link

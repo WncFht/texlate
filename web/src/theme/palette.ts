@@ -21,6 +21,13 @@ export const PAPER_THEMES: Record<
     Exclude<PaperThemeChoice, "auto" | "none">,
     PaperSlot
 > = {
+    // 固定纸色取自原主题的页面背景与正文颜色，独立于界面配色。
+    flexoki: { background: "#fffcf0", foreground: "#100f0f" },
+    dawn: { background: "#faf4ed", foreground: "#464261" },
+    jade: { background: "#f4fbf7", foreground: "#1d3b31" },
+    github: { background: "#0d1117", foreground: "#f0f6fc" },
+    mocha: { background: "#1e1e2e", foreground: "#cdd6f4" },
+    rose: { background: "#191724", foreground: "#e0def4" },
     dark: { background: "#17140f", foreground: "#e6ddcb" }, // 暖黑(=dark token)
     onedark: {
         background: "#282c34",
@@ -42,6 +49,12 @@ export const PAPER_THEMES: Record<
 
 /** 槽位显示名——Toolbar/Settings 两处外观 select 共用 */
 export const PAPER_LABEL: Record<PaperThemeChoice, string> = {
+    flexoki: "Flexoki Light",
+    dawn: "Rosé Pine Dawn",
+    jade: "Radix Jade",
+    github: "GitHub Dark",
+    mocha: "Catppuccin Mocha",
+    rose: "Rosé Pine",
     auto: t.reader.paperAuto,
     none: t.reader.paperNone,
     dark: t.reader.paperDark,

@@ -498,11 +498,16 @@ export const t = {
         saveFailed: "保存失败",
         loadFailed: "设置加载失败",
         unsavedChanges: "有未保存更改",
-        readingPrefs: "阅读与外观",
+        readingPrefs: "阅读偏好",
         serverReadonly:
             "当前连接的是远程服务模式：服务端策略设置只读，外观、阅读器与界面语言仍可在本地调整。",
         ignoredWarn: "后端忽略了以下未识别字段：{names}",
         appearance: "界面主题",
+        palettes: "界面配色",
+        classic: "经典暖纸",
+        paletteSource: "原始色板",
+        paletteHint: "仅在此浏览器自动保存",
+
         schemes: { auto: "跟随系统", light: "浅色", dark: "深色" },
         appearanceHint: "只影响 PDF 和 HTML 正文，工具栏和主页保持界面主题。",
         lang: "界面语言",

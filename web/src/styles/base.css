@@ -1,11 +1,13 @@
 /* TeXlate —— 纸面书房基调：暖纸 / 墨色 / 朱砂点缀。
    设计意图：学术对照阅读器，视觉重量让给 PDF 本身。 */
 
+.palette-sample,
 :root {
     --paper: #f5f1e8;
     --paper-2: #ede7d9;
     --panel: #fdfbf5;
     --ink: #211b12;
+    --danger: #8c2d17;
     --ink-2: #6e6454;
     /* ink-3 三级弱化文本：panel 5.15:1、paper 4.73:1，满足 WCAG AA */
     --ink-3: #746a57;
@@ -50,11 +52,13 @@
 /* 暗色主题（U6）——html[data-theme] 由 settings store / index.html 预置脚本落；
    auto 模式已解析成具体值，这里只承载确定态。文本用途色（deep）在暗底上
    反而要调亮——对比度方向反转 */
+.palette-sample[data-theme="dark"],
 html[data-theme="dark"] {
     --paper: #17140f;
     --paper-2: #1f1b15;
     --panel: #26211a;
     --ink: #e6ddcb;
+    --danger: #ec8468;
     --ink-2: #a89b85;
     /* ink-3 三级弱化文本：panel 4.74:1、paper 5.45:1，满足 WCAG AA */
     --ink-3: #948b79;
@@ -420,12 +424,12 @@ dialog.tx-dialog.tx-dialog-drawer {
     font-size: 13px;
 }
 
-.btn-danger {
-    background: var(--cinnabar-deep);
-    border-color: var(--cinnabar-deep);
+.btn-primary.btn-danger {
+    background: var(--danger);
+    border-color: var(--danger);
 }
 
-.btn-danger:hover:not(:disabled) {
+.btn-primary.btn-danger:hover:not(:disabled) {
     filter: brightness(0.92);
 }
 
@@ -495,9 +499,9 @@ html[data-theme="dark"] .btn-danger:hover:not(:disabled) {
 }
 
 .ref-task-chip.is-failed {
-    color: var(--cinnabar-deep);
-    border-color: color-mix(in srgb, var(--cinnabar) 50%, transparent);
-    background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 .ref-task-chip.is-needsAuth {

@@ -2,6 +2,7 @@
    Reader 专属样式已拆至 reader-bundle.css，随 pages/Reader.tsx 路由懒加载。 */
 
 @import "./base.css"; /* 设计 token / --z-* 层级 / 暗色主题 / 焦点环 / 顶导航 / 共用控件 / 原生 Dialog */
+@import "./collections.css";
 @import "./home.css"; /* Home：hero / 表单 / 上传进度 / 健康指示 */
 @import "./tasklist.css"; /* 任务列表：行 / 工具行 / 快捷臂 / 行内下载 */
 @import "./discover.css"; /* 发现页：alphaXiv 榜单网格 / 快搜结果行 */

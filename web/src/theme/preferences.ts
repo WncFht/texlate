@@ -1,5 +1,13 @@
 import { createSignal } from "solid-js";
 
+export const PALETTE_IDS = [
+    "classic",
+    "primer",
+    "radix",
+    "flexoki",
+    "cat",
+    "rose",
+] as const;
 export const UI_THEME_IDS = ["auto", "light", "dark"] as const;
 export const PAPER_THEME_IDS = [
     "auto",
@@ -10,6 +18,12 @@ export const PAPER_THEME_IDS = [
     "snow",
     "sepia",
     "paper",
+    "flexoki",
+    "dawn",
+    "jade",
+    "github",
+    "mocha",
+    "rose",
 ] as const;
 export type UiThemeChoice = (typeof UI_THEME_IDS)[number];
 export type PaperThemeChoice = (typeof PAPER_THEME_IDS)[number];
@@ -35,6 +49,7 @@ function preference<T extends string>(key: string, values: readonly T[]) {
     return { key, get, set, refresh: () => update(read) };
 }
 
+export const uiPalette = preference("texlate-ui-palette", PALETTE_IDS);
 export const uiTheme = preference("texlate-ui-theme", UI_THEME_IDS);
 export const paperTheme = preference("texlate-paper-theme", PAPER_THEME_IDS);
 const system =
@@ -53,7 +68,7 @@ export function watchAppearance() {
     const syncSystem = () => setSystemDark(!!system?.matches);
     const syncTabs = (event: StorageEvent) => {
         if (event.storageArea && event.storageArea !== localStorage) return;
-        for (const pref of [uiTheme, paperTheme]) {
+        for (const pref of [uiTheme, uiPalette, paperTheme]) {
             if (event.key === null || event.key === pref.key) pref.refresh();
         }
     };
@@ -61,6 +76,7 @@ export function watchAppearance() {
         if (!event.persisted) return;
         syncSystem();
         uiTheme.refresh();
+        uiPalette.refresh();
         paperTheme.refresh();
     };
     syncSystem();
@@ -77,8 +93,12 @@ export function watchAppearance() {
 export function applyInterfaceTheme(el: HTMLElement) {
     const scheme = interfaceScheme();
     el.dataset.theme = scheme;
+    el.dataset.palette = uiPalette.get();
     el.style.colorScheme = scheme;
     el.ownerDocument
         .querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", scheme === "dark" ? "#17140f" : "#f5f1e8");
+        ?.setAttribute(
+            "content",
+            getComputedStyle(el).getPropertyValue("--paper").trim(),
+        );
 }

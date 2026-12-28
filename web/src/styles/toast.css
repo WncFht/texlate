@@ -45,7 +45,7 @@
 }
 
 .toast.t-err::before {
-    background: var(--cinnabar);
+    background: var(--danger);
 }
 
 .toast-msg {

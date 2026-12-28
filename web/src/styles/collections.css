@@ -1,0 +1,382 @@
+/* 各套色值来自对应项目公开色板，出处与许可见 web/PALETTES.txt。
+   界面与缩略预览使用相同的选择器。保留现有 --cinnabar 等变量作为交互色。 */
+
+/* GitHub */
+[data-palette="primer"][data-theme="light"] {
+    --paper: #f6f8fa;
+    --paper-2: #eff2f5;
+    --panel: #ffffff;
+    --ink: #1f2328;
+    --ink-2: #59636e;
+    --ink-3: #59636e;
+    --line: #d1d9e0;
+    --line-strong: #818b98;
+    --cinnabar: #0969da;
+    --cinnabar-deep: #0550ae;
+    --on-accent: #ffffff;
+    --pine: #1a7f37;
+    --ochre-deep: #9a6700;
+    --danger: #d1242f;
+    --ochre: var(--ochre-deep);
+}
+[data-palette="primer"][data-theme="dark"] {
+    --paper: #0d1117;
+    --paper-2: #010409;
+    --panel: #151b23;
+    --ink: #f0f6fc;
+    --ink-2: #9198a1;
+    --ink-3: #9198a1;
+    --line: #3d444d;
+    --line-strong: #656c76;
+    --cinnabar: #4493f8;
+    --cinnabar-deep: #79c0ff;
+    --on-accent: #0d1117;
+    --pine: #3fb950;
+    --ochre-deep: #d29922;
+    --danger: #f85149;
+    --ochre: var(--ochre-deep);
+}
+
+/* Flexoki */
+[data-palette="flexoki"][data-theme="light"] {
+    --paper: #f2f0e5;
+    --paper-2: #e6e4d9;
+    --panel: #fffcf0;
+    --ink: #100f0f;
+    --ink-2: #575653;
+    --ink-3: #575653;
+    --line: #dad8ce;
+    --line-strong: #b7b5ac;
+    --cinnabar: #1c6c66;
+    --cinnabar-deep: #164f4a;
+    --on-accent: #fffcf0;
+    --pine: #536907;
+    --ochre-deep: #9d4310;
+    --danger: #af3029;
+    --ochre: var(--ochre-deep);
+}
+[data-palette="flexoki"][data-theme="dark"] {
+    --paper: #100f0f;
+    --paper-2: #282726;
+    --panel: #1c1b1a;
+    --ink: #e6e4d9;
+    --ink-2: #b7b5ac;
+    --ink-3: #9f9d96;
+    --line: #343331;
+    --line-strong: #575653;
+    --cinnabar: #3aa99f;
+    --cinnabar-deep: #5abdac;
+    --on-accent: #100f0f;
+    --pine: #879a39;
+    --ochre-deep: #dfb431;
+    --danger: #e8705f;
+    --ochre: var(--ochre-deep);
+}
+
+/* Catppuccin */
+[data-palette="cat"][data-theme="light"] {
+    --paper: #eff1f5;
+    --paper-2: #e6e9ef;
+    --panel: #eff1f5;
+    --ink: #4c4f69;
+    --ink-2: #5c5f77;
+    --ink-3: #5c5f77;
+    --line: #ccd0da;
+    --line-strong: #acb0be;
+    --cinnabar: #8839ef;
+    --cinnabar-deep: #8839ef;
+    --on-accent: #eff1f5;
+    --pine: #4c4f69;
+    --ochre-deep: #4c4f69;
+    --danger: #d20f39;
+    --swatch-3: #179299;
+    --ochre: var(--ochre-deep);
+}
+[data-palette="cat"][data-theme="dark"] {
+    --paper: #181825;
+    --paper-2: #313244;
+    --panel: #1e1e2e;
+    --ink: #cdd6f4;
+    --ink-2: #bac2de;
+    --ink-3: #a6adc8;
+    --line: #45475a;
+    --line-strong: #585b70;
+    --cinnabar: #cba6f7;
+    --cinnabar-deep: #f5c2e7;
+    --on-accent: #181825;
+    --pine: #a6e3a1;
+    --ochre-deep: #f9e2af;
+    --danger: #f38ba8;
+    --ochre: var(--ochre-deep);
+}
+
+/* Rosé Pine */
+[data-palette="rose"][data-theme="light"] {
+    --paper: #faf4ed;
+    --paper-2: #f2e9e1;
+    --panel: #fffaf3;
+    --ink: #464261;
+    --ink-2: #464261;
+    --ink-3: #464261;
+    --line: #dfdad9;
+    --line-strong: #cecacd;
+    --cinnabar: #286983;
+    --cinnabar-deep: #286983;
+    --on-accent: #fffaf3;
+    --pine: #286983;
+    --ochre-deep: #464261;
+    /* Dawn 的 Love 只用于色样，正文告警使用可读的 Text。 */
+    --danger: #464261;
+    --swatch-3: #ea9d34;
+    --swatch-4: #b4637a;
+    --ochre: var(--ochre-deep);
+}
+[data-palette="rose"][data-theme="dark"] {
+    --paper: #191724;
+    --paper-2: #26233a;
+    --panel: #1f1d2e;
+    --ink: #e0def4;
+    --ink-2: #e0def4;
+    --ink-3: #908caa;
+    --line: #403d52;
+    --line-strong: #524f67;
+    --cinnabar: #ebbcba;
+    --cinnabar-deep: #c4a7e7;
+    --on-accent: #191724;
+    --pine: #9ccfd8;
+    --ochre-deep: #f6c177;
+    --danger: #eb6f92;
+    --ochre: var(--ochre-deep);
+}
+
+/* Radix Grass */
+[data-palette="radix"][data-theme="light"] {
+    --paper: #f7f9f8;
+    --paper-2: #eef1f0;
+    --panel: #fbfdfc;
+    --ink: #1a211e;
+    --ink-2: #5f6563;
+    --ink-3: #5f6563;
+    --line: #d7dad9;
+    --line-strong: #b8bcba;
+    --cinnabar: #2a7e3b;
+    --cinnabar-deep: #203c25;
+    --on-accent: #fbfdfc;
+    --pine: #1d3b31;
+    --ochre-deep: #4f3422;
+    --danger: #ce2c31;
+    --ochre: var(--ochre-deep);
+}
+[data-palette="radix"][data-theme="dark"] {
+    --paper: #101211;
+    --paper-2: #202221;
+    --panel: #171918;
+    --ink: #eceeed;
+    --ink-2: #adb5b2;
+    --ink-3: #adb5b2;
+    --line: #373b39;
+    --line-strong: #5b625f;
+    --cinnabar: #71d083;
+    --cinnabar-deep: #c2f0c2;
+    --on-accent: #101211;
+    --pine: #1fd8a4;
+    --ochre-deep: #ffca16;
+    --danger: #ff9592;
+    --ochre: var(--ochre-deep);
+}
+
+.palette-sample[data-palette="classic"] {
+    --swatch-4: var(--ochre);
+}
+.appearance {
+    margin-bottom: 28px;
+}
+.appearance-head,
+.appearance-info {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.appearance-head h2 {
+    margin: 0;
+    font: 600 18px var(--font-serif);
+}
+.palette-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+.settings-local .palette-option {
+    position: relative;
+    gap: 0;
+    min-width: 0;
+    cursor: pointer;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    overflow: hidden;
+}
+.palette-option > input {
+    appearance: none;
+    position: absolute;
+    bottom: 11px;
+    right: 12px;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    cursor: inherit;
+}
+.palette-option > input:checked {
+    background: var(--cinnabar);
+    border: 4px solid var(--cinnabar);
+    box-shadow: inset 0 0 0 2px var(--panel);
+}
+.palette-option:has(:checked) {
+    border-color: var(--cinnabar);
+    box-shadow: 0 0 0 1px var(--cinnabar);
+}
+.palette-option:hover {
+    border-color: var(--cinnabar);
+}
+.palette-option:has(:focus-visible) {
+    outline: 2px solid var(--cinnabar);
+    outline-offset: 3px;
+}
+.palette-caption {
+    padding: 0 30px 0 12px;
+    line-height: 38px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.palette-sample {
+    --swatch-3: var(--pine);
+    --swatch-4: var(--danger);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--paper);
+    padding: 15px;
+    border-bottom: 1px solid var(--line);
+}
+.palette-sheet {
+    display: flex;
+    align-items: center;
+    padding: 10px;
+    gap: 10px;
+    flex: 1;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    box-shadow: var(--shadow-sm);
+}
+.palette-sheet strong {
+    font: 600 27px/1.2 var(--font-serif);
+}
+.palette-copy {
+    flex: 1;
+    display: grid;
+    gap: 5px;
+}
+.palette-copy i {
+    height: 3px;
+    background: var(--line-strong);
+    border-radius: 4px;
+}
+.palette-copy i:first-child {
+    width: 72%;
+    background: var(--cinnabar);
+}
+.palette-copy i:last-child {
+    width: 57%;
+}
+.palette-inks {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+}
+.palette-inks i {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--ink);
+}
+.palette-inks i:nth-child(2) {
+    background: var(--cinnabar);
+}
+.palette-inks i:nth-child(3) {
+    background: var(--swatch-3);
+}
+.palette-inks i:nth-child(4) {
+    background: var(--swatch-4);
+}
+.appearance-info {
+    font-size: 12px;
+    color: var(--ink-2);
+    margin-top: -6px;
+}
+.appearance-info a {
+    color: var(--cinnabar-deep);
+    text-underline-offset: 3px;
+}
+.appearance-paper {
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+    display: grid;
+    gap: 12px;
+    grid-template-columns: auto 1fr minmax(150px, 31%);
+    align-items: center;
+    font-size: 13px;
+}
+.appearance-paper small {
+    display: block;
+    font-size: 12px;
+    color: var(--ink-2);
+}
+.paper-sample {
+    background: var(--page-bg-color);
+    color: var(--page-fg);
+    padding: 9px;
+    border: 1px solid var(--page-line);
+    font: 500 20px var(--font-serif);
+    border-radius: 6px;
+}
+@media (max-width: 650px) {
+    .palette-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+    .palette-sample {
+        --swatch-3: var(--pine);
+        --swatch-4: var(--danger);
+        padding: 10px;
+        gap: 6px;
+    }
+    .palette-sheet {
+        padding: 7px;
+        gap: 5px;
+    }
+    .palette-inks i {
+        width: 11px;
+        height: 11px;
+    }
+    .palette-caption {
+        font-size: 12px;
+        padding-left: 8px;
+    }
+    .appearance-paper {
+        grid-template-columns: auto 1fr;
+    }
+    .appearance-paper select {
+        grid-column: 1/-1;
+        width: 100%;
+    }
+    .appearance-head .segmented-item {
+        padding-inline: 9px;
+    }
+}

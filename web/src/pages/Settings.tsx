@@ -20,8 +20,7 @@ import {
     t,
     type LangChoice,
 } from "../i18n";
-import PaperThemeSelect from "../components/PaperThemeSelect";
-import { UI_THEME_IDS } from "../theme/preferences";
+import Appearance from "../components/Appearance";
 
 export default function Settings() {
     const [targetLang, setTargetLang] = createSignal("zh-CN");
@@ -146,6 +145,7 @@ export default function Settings() {
     return (
         <main class="settings">
             <h1>{t.settings.title}</h1>
+            <Appearance />
             {/* 渠道是唯一端点/凭据配置面，居首；等 settingsStore.refresh() 判别
                 local vs server 形态后再挂载，避免 server 形态直达 #/settings 仍发 403 */}
             <Show when={ready() && !settingsStore.serverMode()}>
@@ -321,25 +321,6 @@ export default function Settings() {
                 class="settings-local"
                 aria-label={t.settings.readingPrefs}
             >
-                <div class="settings-field">
-                    <span>{t.settings.appearance}</span>
-                    <Segmented
-                        ariaLabel={t.settings.appearance}
-                        options={UI_THEME_IDS.map((value) => ({
-                            value,
-                            label: t.settings.schemes[value],
-                        }))}
-                        value={settingsStore.uiTheme()}
-                        onChange={settingsStore.setUiTheme}
-                    />
-                </div>
-                <label>
-                    <span>
-                        {t.reader.appearance}
-                        <em class="muted">{t.settings.appearanceHint}</em>
-                    </span>
-                    <PaperThemeSelect />
-                </label>
                 {/* 划词浮条 + 句游标提示（sel-system——localStorage 即时生效，
                     不走后端 settings 通道） */}
                 <div class="settings-field">

@@ -608,7 +608,7 @@
 }
 
 .pane-veil.pane-error {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
 }
 
 /* 跳回按钮：贴在窗格底部居中 */

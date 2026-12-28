@@ -114,12 +114,12 @@
 }
 
 .ctx-menu > li.danger {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
 }
 
 .ctx-menu > li.danger:hover {
-    background: color-mix(in srgb, var(--cinnabar) 12%, transparent);
-    color: var(--cinnabar-deep);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
 }
 
 .ctx-check {

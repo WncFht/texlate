@@ -232,8 +232,8 @@
 }
 
 .tp-grid-legend .lg-dot.cell-failed {
-    background: var(--cinnabar);
-    border-color: var(--cinnabar);
+    background: var(--danger);
+    border-color: var(--danger);
 }
 
 @media (max-width: 680px) {
@@ -258,7 +258,7 @@
 }
 
 .progress-grid-meta .bad {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
 }
 
 .progress-grid {
@@ -285,8 +285,8 @@
 }
 
 .progress-grid i.cell-failed {
-    background: var(--cinnabar);
-    border-color: var(--cinnabar);
+    background: var(--danger);
+    border-color: var(--danger);
 }
 
 /* ---------- 阅读器加载骨架 ---------- */

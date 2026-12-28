@@ -93,8 +93,8 @@
 }
 
 .task-del:hover:not(:disabled) {
-    color: var(--cinnabar-deep);
-    border-color: var(--cinnabar);
+    color: var(--danger);
+    border-color: var(--danger);
 }
 
 .task-del:disabled {
@@ -259,12 +259,12 @@
 
 /* 破坏项常驻弱警示色——与安全项分档（GitHub danger-zone 惯例） */
 .retry-item.danger {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
 }
 
 .retry-item.danger:hover:not(:disabled) {
-    color: var(--cinnabar-deep);
-    background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 /* 删除已结束确认框内容盒（外层遮罩由原生 <Dialog> 承载） */
@@ -305,7 +305,7 @@
 }
 
 .purge-opt input {
-    accent-color: var(--cinnabar);
+    accent-color: var(--danger);
 }
 
 .purge-foot {
@@ -374,7 +374,7 @@
 }
 
 .task-meta .task-err {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
 }
 
 /* kind 徽标：doc 类（docx/epub 插译产物，无对照阅读器）松绿区分 tex 路 */
@@ -504,8 +504,8 @@
 
 .task-status.st-fault,
 .task-status.st-partial {
-    background: color-mix(in srgb, var(--cinnabar) 12%, transparent);
-    color: var(--cinnabar-deep);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
 }
 
 .task-status.st-translating,

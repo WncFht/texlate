@@ -83,7 +83,11 @@ function collectLicenses(): string {
             /* 解析不到就跳过该依赖 */
         }
     }
-    return out;
+    return (
+        out +
+        "\n## Interface and reading palettes\n\n" +
+        readFileSync(path.join(rootDir, "PALETTES.txt"), "utf8")
+    );
 }
 
 function pdfjsDevAssets(): Plugin {

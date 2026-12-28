@@ -512,11 +512,16 @@ export const t = {
         saveFailed: "Save failed",
         loadFailed: "Failed to load settings",
         unsavedChanges: "Unsaved changes",
-        readingPrefs: "Reading & appearance",
+        readingPrefs: "Reading preferences",
         serverReadonly:
             "Connected in server mode: backend policy settings are read-only; appearance, reader, and language controls remain editable locally.",
         ignoredWarn: "Backend ignored unrecognized fields: {names}",
         appearance: "Interface theme",
+        palettes: "Interface palette",
+        classic: "Classic",
+        paletteSource: "Source palette",
+        paletteHint: "Saved in this browser",
+
         schemes: { auto: "System", light: "Light", dark: "Dark" },
         appearanceHint:
             "Applies to PDF and HTML pages. The toolbar and home page keep the interface theme.",

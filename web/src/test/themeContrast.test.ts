@@ -8,6 +8,8 @@ import {
     interfaceScheme,
     watchAppearance,
     PAPER_THEME_IDS,
+    PALETTE_IDS,
+    uiPalette,
 } from "../theme/preferences";
 import { settingsStore } from "../stores/settings";
 
@@ -91,8 +93,10 @@ function expectWcagAA(label: string, v: Record<string, string>) {
 afterEach(() => {
     settingsStore.setPaperTheme("auto");
     settingsStore.setUiTheme("auto");
+    uiPalette.set("classic");
     localStorage.clear();
     document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.palette;
     delete document.documentElement.dataset.theme;
     delete document.documentElement.dataset.pageTheme;
     vi.restoreAllMocks();
@@ -100,6 +104,50 @@ afterEach(() => {
     vi.resetModules();
 });
 
+describe("成套界面配色", () => {
+    const css = readFileSync(
+        resolve(process.cwd(), "src/styles/collections.css"),
+        "utf8",
+    );
+    for (const id of PALETTE_IDS) {
+        if (id === "classic") continue;
+        for (const scheme of ["light", "dark"] as const) {
+            it(`${id} ${scheme} 正文、状态、按钮和预览均有明确颜色`, () => {
+                const selector = `[data-palette="${id}"][data-theme="${scheme}"]`;
+                const source = css.split(selector)[1]?.split("}")[0] ?? "";
+                const vars = parseCssVars(source);
+                expectWcagAA(id, vars);
+                for (const key of [
+                    "--cinnabar",
+                    "--cinnabar-deep",
+                    "--danger",
+                ]) {
+                    expect(
+                        contrastRatio(vars[key]!, vars["--on-accent"]!),
+                    ).toBeGreaterThanOrEqual(4.5);
+                }
+                for (const key of [
+                    "--ink",
+                    "--danger",
+                    "--ochre-deep",
+                    "--pine",
+                ]) {
+                    for (const surface of ["--paper", "--panel"]) {
+                        expect(
+                            contrastRatio(vars[key]!, vars[surface]!),
+                        ).toBeGreaterThanOrEqual(4.5);
+                    }
+                }
+                uiPalette.set(id);
+                settingsStore.setUiTheme(scheme);
+                settingsStore.setPaperTheme("sepia");
+                applyInterfaceTheme(document.documentElement);
+                expect(document.documentElement.dataset.palette).toBe(id);
+                expect(currentPdfTheme()).toBe(PAPER_THEMES.sepia);
+            });
+        }
+    }
+});
 describe("界面和阅读纸色相互独立", () => {
     it("固定界面保持基准对比度", () => {
         const { light, dark } = readBaseCssTokens();

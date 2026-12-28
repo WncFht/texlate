@@ -342,7 +342,7 @@
 }
 
 .form-error {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
     font-size: 13px;
     margin-top: 10px;
 }
@@ -361,7 +361,7 @@
 }
 
 .form-msg.err {
-    color: var(--cinnabar-deep);
+    color: var(--danger);
 }
 
 /* 内联在 form-error 里的重试钮——压紧凑 */
@@ -427,7 +427,7 @@
 }
 
 .health.bad .dot {
-    background: var(--cinnabar);
+    background: var(--danger);
 }
 
 /* .health.checking —— 三态健康指示的中间态(修加载期闪红) */

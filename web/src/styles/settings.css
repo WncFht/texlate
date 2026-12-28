@@ -410,8 +410,8 @@
 }
 
 .ch-badge.bad {
-    color: var(--cinnabar-deep);
-    border-color: var(--cinnabar-deep);
+    color: var(--danger);
+    border-color: var(--danger);
 }
 
 .ch-actions {
