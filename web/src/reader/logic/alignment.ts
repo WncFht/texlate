@@ -3,8 +3,9 @@
 //   - 2D 折线（colAware=true）：仅当 pairs 含 x 且调用方显式传 pos.x != null
 //     （点击/点查）时启用，阅读序 (page, col, fraction) 严格不穿栏；
 //   - 1D PAVA 保序单调折线（colAware=false）：pos.x == null（全部垂直滚动同步）
-//     或无 x 数据时启用——按 ε=1e-4 归并同 1D x 结、跑加权 PAVA 保序回归并
-//     固定 (0,0) 与 (totalSrc,totalDst)，数学保证处处单调不回弹；
+//     或无 x 数据时启用——含 x 时先按 2D 阅读序单次剔离群再在每页去交错
+//     （有左栏地标的页仅取左栏作主纵轨，仅右栏页兜底），按 ε=1e-4 归并同 1D x 结、
+//     跑加权 PAVA 保序回归并固定 (0,0) 与 (totalSrc,totalDst)，数学保证处处单调不回弹；
 //   - regions 始终走 1D（AlignmentRegion 无 x 字段，绝不折栏）。
 
 import type {
@@ -131,10 +132,12 @@ const KNOT_EPS = 1e-4;
 
 /**
  * 1D 保序折线构建：
- * 1. 按 src 1D 坐标排序；
- * 2. 将间距 ≤ ε (1e-4) 的重复 1D x 结（双栏同高左/右栏地标）按权重均值归并；
- * 3. 加权 PAVA（Pool Adjacent Violators Algorithm）回归为非降序列；
- * 4. 固定首尾端点 (0, 0) 与 (totalSrc, totalDst)，保 n<=1 与边缘平滑单调。
+ * 1. 含 x 数据时按 src 页去交错：存在左栏（col=0）的页仅保留左栏作主纵轨，
+ *    仅右栏（col=1）的页全留作兜底，消除左底↔右顶 1D 轴反转导致的大平台；
+ * 2. 按 src 1D 坐标排序；
+ * 3. 将间距 ≤ ε (1e-4) 的重复 1D x 结按权重均值归并；
+ * 4. 加权 PAVA（Pool Adjacent Violators Algorithm）回归为非降序列；
+ * 5. 固定首尾端点 (0, 0) 与 (totalSrc, totalDst)，保 n<=1 与边缘平滑单调。
  */
 function buildMonotone1D(
     pairs: AlignmentPair[],
@@ -142,6 +145,7 @@ function buildMonotone1D(
     dstGeom: SideGeom,
     srcSide: Side,
     dstSide: Side,
+    hasColData: boolean,
 ): { xs: number[]; ys: number[] } {
     const totalSrc = srcGeom.off[srcGeom.pages]!;
     const totalDst = dstGeom.off[dstGeom.pages]!;
@@ -149,7 +153,22 @@ function buildMonotone1D(
         return { xs: [0, totalSrc], ys: [0, totalDst] };
     }
 
-    const raw = pairs
+    let track = pairs;
+    if (hasColData) {
+        const leftPages = new Set<number>();
+        for (const p of pairs) {
+            if (colOf(p[srcSide]) === 0) {
+                leftPages.add(Math.round(p[srcSide].page));
+            }
+        }
+        track = pairs.filter(
+            (p) =>
+                colOf(p[srcSide]) === 0 ||
+                !leftPages.has(Math.round(p[srcSide].page)),
+        );
+    }
+
+    const raw = track
         .map((p) => ({
             x: toLinear(srcGeom, p[srcSide], false),
             y: toLinear(dstGeom, p[dstSide], false),
@@ -259,21 +278,25 @@ export function createPositionMapper(
         (p) => p.original.x != null || p.translated.x != null,
     );
 
+    // 含 x 数据时按 2D 阅读序单次剔离群并复用，避免 1D 交错序误杀双栏有效锚
+    const cleanPairs = dropOutliers(rawPairs, geoms, hasColData);
+
     // 1D PAVA 保序折线（全部垂直滚动同步 pos.x == null）
-    const pairs1d = dropOutliers(rawPairs, geoms, false);
     const monoO = buildMonotone1D(
-        pairs1d,
+        cleanPairs,
         geoms.original,
         geoms.translated,
         "original",
         "translated",
+        hasColData,
     );
     const monoT = buildMonotone1D(
-        pairs1d,
+        cleanPairs,
         geoms.translated,
         geoms.original,
         "translated",
         "original",
+        hasColData,
     );
 
     // 2D colAware 折线（仅点击/带 x 点查询）
@@ -282,13 +305,12 @@ export function createPositionMapper(
     let xsT2d: number[] = [];
     let ysT2d: number[] = [];
     if (hasColData) {
-        const pairs2d = dropOutliers(rawPairs, geoms, true);
-        const byOrig = [...pairs2d].sort(
+        const byOrig = [...cleanPairs].sort(
             (a, b) =>
                 toLinear(geoms.original, a.original, true) -
                 toLinear(geoms.original, b.original, true),
         );
-        const byTrans = [...pairs2d].sort(
+        const byTrans = [...cleanPairs].sort(
             (a, b) =>
                 toLinear(geoms.translated, a.translated, true) -
                 toLinear(geoms.translated, b.translated, true),

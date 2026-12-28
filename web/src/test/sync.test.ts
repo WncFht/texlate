@@ -197,7 +197,7 @@ describe("SyncEngine", () => {
         }
     });
 
-    it("holdAfterJump 挂起反向同步，直到 wheel/touchstart/pointerdown/导航按键触发才恢复", async () => {
+    it("holdAfterJump 挂起反向同步，直到 wheel/touchstart/pointerdown/导航按键触发才解除并进入平滑衰减", async () => {
         const A = fakePane("original", [0, 800, 1600]);
         const B = fakePane("translated", [0, 800, 1600]);
         const e = new SyncEngine(A, B, identity);
@@ -214,13 +214,19 @@ describe("SyncEngine", () => {
         await flush();
         expect(B.fel.scrollTop).toBe(0);
 
-        // wheel 立即解除挂起
+        // wheel 解除挂起：预捕获滚动前视差 -600，首帧即平滑前进（零冻帧、零 600px 猛拉）
         A.fel.dispatch("wheel");
         A.fel.scrollTo(700);
         await flush();
-        expect(B.fel.scrollTop).toBe(700);
+        expect(B.fel.scrollTop).toBeGreaterThan(0);
+        expect(B.fel.scrollTop).toBeLessThan(700);
+        const afterWheel = B.fel.scrollTop;
+        A.fel.scrollTo(1100);
+        await flush();
+        expect(B.fel.scrollTop).toBeGreaterThan(afterWheel);
+        expect(B.fel.scrollTop).toBeLessThan(1100);
 
-        // touchstart / pointerdown / 导航键均可解除（双侧容器均生效）
+        // touchstart / pointerdown / 导航键均可解除（双侧容器均生效；在 B 触发后切 A 滚动即清零漂移）
         e.holdAfterJump();
         B.fel.dispatch("touchstart");
         A.fel.scrollTo(900);
@@ -239,7 +245,7 @@ describe("SyncEngine", () => {
         await flush();
         expect(B.fel.scrollTop).toBe(1100);
 
-        // releaseJumpHold 显式立即解除（供 [ / ] 翻页或工具栏跳页调用）
+        // releaseJumpHold 显式立即解除并清零漂移（供 [ / ] 翻页或工具栏跳页调用）
         e.holdAfterJump();
         A.fel.scrollTo(1200);
         await flush();
@@ -248,6 +254,104 @@ describe("SyncEngine", () => {
         A.fel.scrollTo(1250);
         await flush();
         expect(B.fel.scrollTop).toBe(1250);
+
+        e.dispose();
+    });
+
+    it("跳后漂移衰减：首帧即按指数平滑跟滚，alignNow / releaseJumpHold / 换源立即清零", async () => {
+        const A = fakePane("original", [0, 1000, 2000, 3000], 1000);
+        const B = fakePane("translated", [0, 1000, 2000, 3000], 1000);
+        const e = new SyncEngine(A, B, identity);
+
+        // 模拟点击右栏句后两侧相差 400px（A=200, B=600），wheel 时预捕获 drift=+400
+        A.fel.scrollTop = 200;
+        B.fel.scrollTop = 600;
+        e.holdAfterJump();
+        A.fel.dispatch("wheel");
+
+        // 首次微滚 10px：零回弹，漂移几乎不变（|599.47-600|<1 保持在 600）
+        A.fel.scrollTo(210);
+        await flush();
+        expect(B.fel.scrollTop).toBe(600);
+
+        // 累计滚 375px（0.75 * clientHeight）：漂移衰减到 1/e
+        A.fel.scrollTo(575);
+        await flush();
+        expect(B.fel.scrollTop).toBeCloseTo(575 + 400 * Math.exp(-1), 1);
+
+        // 累计滚 2600px 后漂移 <1px 自动归零，贴合 1D 曲线
+        A.fel.scrollTo(2800);
+        await flush();
+        expect(B.fel.scrollTop).toBe(2800);
+
+        // 大步首滚（+100px）：零首帧冻结，立即平滑跟滚而非猛拉
+        A.fel.scrollTop = 200;
+        B.fel.scrollTop = 600;
+        e.holdAfterJump();
+        A.fel.dispatch("wheel");
+        A.fel.scrollTo(300);
+        await flush();
+        expect(B.fel.scrollTop).toBeCloseTo(
+            300 + 400 * Math.exp(-100 / 375),
+            1,
+        );
+
+        // 换源立即清零漂移
+        A.fel.scrollTop = 200;
+        B.fel.scrollTop = 700;
+        e.holdAfterJump();
+        A.fel.dispatch("wheel");
+        B.fel.scrollTo(900);
+        await flush();
+        expect(A.fel.scrollTop).toBe(900);
+
+        // alignNow 立即清零漂移并对齐
+        A.fel.scrollTop = 300;
+        B.fel.scrollTop = 900;
+        e.holdAfterJump();
+        A.fel.dispatch("wheel");
+        A.fel.scrollTo(310);
+        await flush();
+        e.alignNow(A);
+        expect(B.fel.scrollTop).toBe(310);
+
+        // releaseJumpHold 立即清零已捕获漂移
+        A.fel.scrollTop = 300;
+        B.fel.scrollTop = 900;
+        e.holdAfterJump();
+        A.fel.dispatch("wheel");
+        A.fel.scrollTo(310);
+        await flush();
+        e.releaseJumpHold();
+        A.fel.scrollTo(350);
+        await flush();
+        expect(B.fel.scrollTop).toBe(350);
+
+        e.dispose();
+    });
+
+    it("漂移叠加触底钳制时 ignoreTop 记录真实钳制值，回声不反推", async () => {
+        const A = fakePane("original", [0, 1000, 2000], 1000);
+        const B = fakePane("translated", [0, 1000, 2000], 1000);
+        Object.assign(A.fel, { scrollHeight: 3000 });
+        Object.assign(B.fel, { scrollHeight: 1500 }); // maxTop = 1000
+        const e = new SyncEngine(A, B, identity);
+
+        A.fel.scrollTop = 800;
+        B.fel.scrollTop = 950;
+        e.holdAfterJump();
+        A.fel.dispatch("wheel");
+        A.fel.scrollTo(810);
+        await flush();
+        expect(B.fel.scrollTop).toBeCloseTo(810 + 150 * Math.exp(-10 / 375), 1);
+
+        A.fel.scrollTo(1200); // wanted=1200 + 衰减后 drift > 1000 → 钳制到 1000
+        await flush();
+        expect(B.fel.scrollTop).toBe(1000);
+        // 派发回声：ignoreTop 应匹配钳制后的 1000，不把 A 拉回 1000
+        B.fel.dispatchScroll();
+        await flush();
+        expect(A.fel.scrollTop).toBe(1200);
 
         e.dispose();
     });

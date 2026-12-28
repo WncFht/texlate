@@ -9,6 +9,7 @@
 import { createSignal, onCleanup } from "solid-js";
 
 import type { DocId, Pos, PosMap, Side } from "./alignment";
+import { clamp } from "./paneUtils";
 
 export type { Pos, PosMap, Side };
 
@@ -260,6 +261,9 @@ export class SyncEngine {
     syncing = true;
     private dead = false;
     private jumpHeld = false;
+    private drift = 0;
+    private driftSrc: PaneLike | null = null;
+    private lastSrcTop = 0;
     private scheduled = false;
     private pendingSrc: PaneLike | null = null;
     private ignoreTop = new WeakMap<HTMLElement, IgnoreRec>();
@@ -271,19 +275,17 @@ export class SyncEngine {
         private map: PosMap,
         private navHoldUntil?: () => number,
     ) {
-        const onUserIntent = () => {
-            this.jumpHeld = false;
-        };
-        const onKeyDown = (e: Event) => {
-            const key = (e as KeyboardEvent | undefined)?.key;
-            if (typeof key === "string" && NAV_SCROLL_KEYS.has(key)) {
-                this.jumpHeld = false;
-            }
-        };
         for (const p of [A, B]) {
             // 构造期缓存 DOM 元素，避免卸载阶段调用 handle.el getter（如 PdfPane 已清 session）抛错中断 SolidJS 清理
             const el = p.el;
             const listener = () => this.onScroll(p);
+            const onUserIntent = () => this.releaseOnUserIntent(p);
+            const onKeyDown = (e: Event) => {
+                const key = (e as KeyboardEvent | undefined)?.key;
+                if (typeof key === "string" && NAV_SCROLL_KEYS.has(key)) {
+                    this.releaseOnUserIntent(p);
+                }
+            };
             el.addEventListener("scroll", listener, { passive: true });
             for (const ev of ["wheel", "touchstart", "pointerdown"] as const) {
                 el.addEventListener(ev, onUserIntent, {
@@ -324,14 +326,38 @@ export class SyncEngine {
         return (this.navHoldUntil?.() ?? 0) > performance.now();
     }
 
+    private resetDrift() {
+        this.drift = 0;
+        this.driftSrc = null;
+        this.lastSrcTop = 0;
+    }
+
+    private releaseOnUserIntent(src: PaneLike) {
+        if (!this.jumpHeld) return;
+        this.jumpHeld = false;
+        this.resetDrift();
+        if (this.dead || !this.syncing) return;
+        // 解除挂起瞬间预捕获滚动前视差，首帧即可平滑跟滚（零首帧冻结、零猛拉）
+        const dst = src === this.A ? this.B : this.A;
+        const wanted = scrollTopFor(dst, this.map(capturePos(src), src.side));
+        if (wanted === null) return;
+        const d = dst.el.scrollTop - wanted;
+        if (Math.abs(d) < 1) return;
+        this.drift = d;
+        this.driftSrc = src;
+        this.lastSrcTop = src.el.scrollTop;
+    }
+
     /** 句级/锚点跳转后挂起反向同步，直到用户主动滚动/滚轮/触控/按键才解除 */
     holdAfterJump() {
         this.jumpHeld = true;
+        this.resetDrift();
     }
 
     /** 显式解除跳后挂起锁（如 [ / ] 翻页或工具栏跳页时立即恢复双向同步） */
     releaseJumpHold() {
         this.jumpHeld = false;
+        this.resetDrift();
     }
 
     private armIgnore(el: HTMLElement) {
@@ -352,6 +378,7 @@ export class SyncEngine {
     /** 立即把 dst 对齐到 src 当前位置（开同步、模式切换、初次挂载后用） */
     alignNow(src: PaneLike) {
         this.jumpHeld = false;
+        this.resetDrift();
         const dst = src === this.A ? this.B : this.A;
         const target = this.map(capturePos(src), src.side);
         jumpTo(dst, target);
@@ -390,8 +417,29 @@ export class SyncEngine {
             const target = this.map(pos, s.side);
             const wanted = scrollTopFor(dst, target);
             if (wanted === null) return;
-            if (Math.abs(dst.el.scrollTop - wanted) < 1) return;
-            dst.el.scrollTop = wanted;
+            // 跳后用户滚动按累计距离指数衰减预捕获视差，平滑收敛到 1D 折线
+            if (this.driftSrc !== null) {
+                if (s !== this.driftSrc) {
+                    this.resetDrift();
+                } else {
+                    const dist = Math.abs(s.el.scrollTop - this.lastSrcTop);
+                    this.lastSrcTop = s.el.scrollTop;
+                    const blendPx = Math.max(s.el.clientHeight * 0.75, 320);
+                    this.drift *= Math.exp(-dist / blendPx);
+                    if (Math.abs(this.drift) < 1) this.resetDrift();
+                }
+            }
+            const rawTop = wanted + this.drift;
+            const nextTop =
+                dst.el.scrollHeight >= dst.el.clientHeight
+                    ? clamp(
+                          rawTop,
+                          0,
+                          dst.el.scrollHeight - dst.el.clientHeight,
+                      )
+                    : rawTop;
+            if (Math.abs(dst.el.scrollTop - nextTop) < 1) return;
+            dst.el.scrollTop = nextTop;
             this.armIgnore(dst.el);
         });
     }

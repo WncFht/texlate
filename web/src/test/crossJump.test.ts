@@ -311,12 +311,27 @@ describe("holdAfterJump 与持久化高亮", () => {
         await tick(30);
         expect(paneA.el.scrollTop).toBe(100);
 
-        // 用户主动滚动（wheel）解除 holdAfterJump 后，正常双向同步恢复
+        // 用户主动滚动（wheel）解除 holdAfterJump：预捕获滚动前视差，首帧平滑跟滚（零 800px 猛拉）
         paneB.el.dispatchEvent(new Event("wheel"));
         paneB.el.scrollTop = 900;
         paneB.el.dispatchEvent(new Event("scroll"));
         await tick(30);
-        expect(paneA.el.scrollTop).toBe(900);
+        const afterFirstScroll = paneA.el.scrollTop;
+        expect(afterFirstScroll).toBeGreaterThan(100);
+        expect(afterFirstScroll).toBeLessThan(900);
+
+        // 继续滚动向 paneB 收敛，releaseJumpHold 后立即贴合目标位置
+        paneB.el.scrollTop = 1800;
+        paneB.el.dispatchEvent(new Event("scroll"));
+        await tick(30);
+        expect(paneA.el.scrollTop).toBeGreaterThan(afterFirstScroll);
+        expect(Math.abs(paneA.el.scrollTop - 1800)).toBeLessThan(80);
+
+        engine.releaseJumpHold();
+        paneB.el.scrollTop = 1500;
+        paneB.el.dispatchEvent(new Event("scroll"));
+        await tick(30);
+        expect(paneA.el.scrollTop).toBe(1500);
 
         engine.dispose();
         s.destroy();
