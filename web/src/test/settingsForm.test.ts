@@ -18,7 +18,12 @@ vi.mock("../api/client", async (importOriginal) => {
     return clientModuleMock(importOriginal, mocks);
 });
 
-import { paperTheme, uiTheme, uiPalette } from "../theme/preferences";
+import {
+    applyInterfaceTheme,
+    paperTheme,
+    uiTheme,
+    uiPalette,
+} from "../theme/preferences";
 import Settings from "../pages/Settings";
 import { flush } from "./_taskkit";
 import { resetHomeMocks, type } from "./_homekit";
@@ -265,9 +270,16 @@ it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且�
                     `.paper-options input[value="${key}"] + .paper-preview`,
                 )!
                 .style.getPropertyValue("--page-bg-color");
-        expect(bg("auto")).toBe("#ffffff");
+        const root = document.documentElement;
+        root.style.setProperty("--paper", "#faf4ed");
+        root.style.setProperty("--ink", "#464261");
+        applyInterfaceTheme(root);
+        expect(bg("auto")).toBe("#faf4ed");
         uiTheme.set("dark");
-        expect(bg("auto")).toBe("#17140f");
+        root.style.setProperty("--paper", "#191724");
+        root.style.setProperty("--ink", "#e0def4");
+        applyInterfaceTheme(root);
+        expect(bg("auto")).toBe("#191724");
         expect(bg("none")).toBe("#ffffff");
         expect(bg("dawn")).toBe("#faf4ed");
         area.querySelector<HTMLInputElement>(
@@ -283,6 +295,8 @@ it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且�
             )!.value,
         ).toBe("onedark");
     } finally {
+        document.documentElement.style.removeProperty("--paper");
+        document.documentElement.style.removeProperty("--ink");
         uiTheme.set(old.theme);
         uiPalette.set(old.palette);
         paperTheme.set(old.paper);

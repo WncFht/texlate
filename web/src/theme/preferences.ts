@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 
-import { PALETTE_IDS, PAPER_THEME_IDS } from "./catalog";
+import { PALETTE_IDS, PAPER_THEME_IDS, type PaperSlot } from "./catalog";
 
 export const UI_THEME_IDS = ["auto", "light", "dark"] as const;
 
@@ -65,15 +65,24 @@ export function watchAppearance() {
     };
 }
 
+// 根节点应用配色之后再发布实际色值，避免阅读器在同一轮更新读到旧 CSS。
+const [interfacePaper, setInterfacePaper] = createSignal<PaperSlot | null>(
+    null,
+);
+export { interfacePaper };
+
 export function applyInterfaceTheme(el: HTMLElement) {
     const scheme = interfaceScheme();
     el.dataset.theme = scheme;
     el.dataset.palette = uiPalette.get();
     el.style.colorScheme = scheme;
+    const css = getComputedStyle(el);
+    const background = css.getPropertyValue("--paper").trim();
+    const foreground = css.getPropertyValue("--ink").trim();
+    setInterfacePaper(
+        background && foreground ? { background, foreground } : null,
+    );
     el.ownerDocument
         .querySelector('meta[name="theme-color"]')
-        ?.setAttribute(
-            "content",
-            getComputedStyle(el).getPropertyValue("--paper").trim(),
-        );
+        ?.setAttribute("content", background);
 }

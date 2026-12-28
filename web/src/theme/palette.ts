@@ -1,4 +1,4 @@
-import { interfaceScheme, paperTheme } from "./preferences";
+import { interfacePaper, paperTheme } from "./preferences";
 import {
     PAPER_THEMES,
     type PaperThemeChoice,
@@ -73,8 +73,7 @@ export function currentPdfTheme(): PaperSlot | null {
 /** 预览与 PDF 渲染共用同一个解析规则，原色不启用图元改色。 */
 export function resolvePaper(choice: PaperThemeChoice): PaperSlot | null {
     if (choice === "none") return null;
-    if (choice === "auto")
-        return interfaceScheme() === "dark" ? PAPER_THEMES.dark : null;
+    if (choice === "auto") return interfacePaper();
     return PAPER_THEMES[choice];
 }
 

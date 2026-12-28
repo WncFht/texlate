@@ -46,7 +46,7 @@ PDF 视图直接基于 `pdfjs-dist@6.3.289` 的文档与渲染管线组织为模
 
 ## 外观与主题
 
-界面主题 `texlate-ui-theme` 决定根节点的 `data-theme` 和原生控件明暗，默认跟随操作系统。界面配色 `texlate-ui-palette` 用 `data-palette` 选择浅色或深色方案下的控件、文字和状态颜色。设置页预览与页面使用同一套 CSS 变量。阅读纸色沿用 `texlate-paper-theme`，在阅读器容器上设置 `data-page-theme` 和文档颜色变量。`auto` 跟随界面，`none` 保留 PDF 原色。指定纸色后，切换界面主题不会重绘 PDF。
+界面主题 `texlate-ui-theme` 决定根节点的 `data-theme` 和原生控件明暗，默认跟随操作系统。界面配色 `texlate-ui-palette` 用 `data-palette` 选择浅色或深色方案下的控件、文字和状态颜色。设置页预览与页面使用同一套 CSS 变量。阅读纸色沿用 `texlate-paper-theme`，在阅读器容器上设置 `data-page-theme` 和文档颜色变量。`auto` 在根节点应用配色后读取 `--paper` 和 `--ink`，预览、PDF 和 HTML 正文共用这两个色值。`none` 保留 PDF 原色。指定纸色后，切换界面主题不会重绘 PDF。
 
 `web/src/theme/catalog.ts` 集中定义配色标识、名称和纸色参数。`preferences.ts` 管理浏览器偏好和跨标签同步，`palette.ts` 根据选择解析实际纸色。设置页和阅读器共用 `PaperPicker`，预览卡和正文使用相同的纸色解析函数。
 

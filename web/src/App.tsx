@@ -4,6 +4,7 @@
 
 import {
     createEffect,
+    createRenderEffect,
     ErrorBoundary,
     lazy,
     Match,
@@ -39,7 +40,7 @@ export function prefetchReader(): void {
 }
 
 export default function App() {
-    createEffect(() => applyInterfaceTheme(document.documentElement));
+    createRenderEffect(() => applyInterfaceTheme(document.documentElement));
     onMount(() => onCleanup(watchAppearance()));
 
     onMount(() => {

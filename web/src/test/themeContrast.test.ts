@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { PAPER_THEMES, PALETTE_IDS, PAPER_THEME_IDS } from "../theme/catalog";
 import { readerPalette, currentPdfTheme } from "../theme/palette";
 import {
@@ -12,6 +12,20 @@ import {
     uiTheme,
     paperTheme,
 } from "../theme/preferences";
+
+beforeAll(() => {
+    const style = document.createElement("style");
+    style.textContent = ["base", "collections"]
+        .map((name) =>
+            readFileSync(
+                resolve(process.cwd(), `src/styles/${name}.css`),
+                "utf8",
+            ),
+        )
+        .join("\n");
+    document.head.append(style);
+    return () => style.remove();
+});
 
 function parseHex(hex: string): [number, number, number] {
     const raw = hex.trim().replace(/^#/, "");
@@ -144,6 +158,11 @@ describe("成套界面配色", () => {
                 applyInterfaceTheme(document.documentElement);
                 expect(document.documentElement.dataset.palette).toBe(id);
                 expect(currentPdfTheme()).toBe(PAPER_THEMES.sepia);
+                paperTheme.set("auto");
+                expect(currentPdfTheme()).toEqual({
+                    background: vars["--paper"],
+                    foreground: vars["--ink"],
+                });
             });
         }
     }
@@ -217,11 +236,17 @@ describe("界面和阅读纸色相互独立", () => {
         const dispose = pref.watchAppearance();
         try {
             expect(pref.interfaceScheme()).toBe("dark");
-            expect(palette.currentPdfTheme()).toBe(catalog.PAPER_THEMES.dark);
+            pref.applyInterfaceTheme(document.documentElement);
+            expect(palette.currentPdfTheme()).toMatchObject({
+                background: "#17140f",
+            });
             media.matches = false;
             media.dispatchEvent(new Event("change"));
             expect(pref.interfaceScheme()).toBe("light");
-            expect(palette.currentPdfTheme()).toBeNull();
+            pref.applyInterfaceTheme(document.documentElement);
+            expect(palette.currentPdfTheme()).toMatchObject({
+                background: "#f5f1e8",
+            });
             pref.uiTheme.set("light");
             pref.paperTheme.set("sepia");
             media.matches = true;
