@@ -292,7 +292,7 @@ class LogAttr:
             for c in sres.chunks
         )
 
-    def attr_error(self, err: LogErrorRecord) -> tuple[int, list[int]] | None:  # noqa: PLR0911
+    def attr_error(self, err: LogErrorRecord) -> tuple[int, list[int]] | None:  # noqa: PLR0911 -- 按基础设施/结构/EOF/文件级依次早返归因
         """将单条日志错误记录归因到 ``(fidx, [chunk_ids])``。"""
         blob = err.head + "\n" + "\n".join(err.ctx_after)
         if _bucket_rx("infra").search(blob):
@@ -606,7 +606,7 @@ async def judge_unknown_envs(
                 response_format={"type": "json_object"},
                 reasoning_effort="none",
             )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 -- LLM 判定失败保守保留全部未知环境
         log.warning("env_judge failed (%s); keeping all unknown envs", exc)
         return {}
     return _parse_env_verdicts(raw, samples.keys())

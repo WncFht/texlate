@@ -1,13 +1,7 @@
-"""seqpos.bead_snap — Stage 3 锚点查找、空洞切分与 ``LineGeom`` 连续密铺吸附。
+"""Stage 3 锚点查找、浮动空洞切分与 ``LineGeom`` 连续密铺吸附。
 
-职责边界：
-- 锚点定位：``_find_anchor_pos``（精确 → 首尾双锚 → 模糊 ``SequenceMatcher``，
-  首块未对齐时反向锚回句首词，避免退入前句尾端引文/交叉引用）；
-- 空洞与膨胀切分：``_subtract_holes``、``_dmath_prose_segments`` 与
-  ``_gap_split_bead_span``（在 ``b - a`` 显著膨胀时以 ``SequenceMatcher`` 块间隙
-  剔除嵌在跨页段内的浮动表/图/算法）；
-- 几何吸附与密铺：``_snap_cuts_to_geom``、``_snap_bead_bounds``、
-  ``_segments_to_rects`` 与 ``_tile_chunk_beads``。
+涵盖 ``_find_anchor_pos`` 定位、``_subtract_holes``/``_gap_split_bead_span`` 空洞与膨胀切分，
+以及 ``_snap_cuts_to_geom``/``_snap_bead_bounds``/``_tile_chunk_beads`` 几何吸附。
 """
 
 from __future__ import annotations
@@ -91,7 +85,7 @@ def _fuzzy_anchor_pos(
         return None
     sm = SequenceMatcher(None, stream[win_lo:win_hi], nd, autojunk=False)
     bl = [b for b in sm.get_matching_blocks() if b.size >= min(4, len(nd))]
-    if not bl or sum(b.size for b in bl) / len(nd) < 0.55:  # noqa: PLR2004
+    if not bl or sum(b.size for b in bl) / len(nd) < 0.55:  # noqa: PLR2004 -- 模糊锚匹配覆盖下限
         return None
     b0 = bl[0]
     first_a = win_lo + b0.a
@@ -101,7 +95,7 @@ def _fuzzy_anchor_pos(
         srch_lo = max(lo, first_a - max(b0.b * 4, 24) - 96)
         lead = nd[: b0.b]
         j_lead = stream.rfind(lead, srch_lo, first_a)
-        if j_lead < 0 and len(lead) > 2:  # noqa: PLR2004
+        if j_lead < 0 and len(lead) > 2:  # noqa: PLR2004 -- 前缀长于 2 才回退短词反搜
             tok_len = 2 if not lead[0].isascii() else min(4, len(lead))
             j_lead = stream.rfind(lead[:tok_len], srch_lo, first_a)
         s0 = j_lead if j_lead >= 0 else first_a
@@ -122,7 +116,7 @@ def _find_anchor_pos(
         return j, j + len(nd)
     # 前缀/后缀精确锚兜底（应对单处公式/标点差异）
     probe_len = min(len(nd), 18)
-    if probe_len >= 4:  # noqa: PLR2004
+    if probe_len >= 4:  # noqa: PLR2004 -- 精确前后缀探针最小长度
         if from_end:
             suf = nd[-probe_len:]
             j2 = stream.rfind(suf, lo, hi)
@@ -676,7 +670,7 @@ def _sm_excise_float_gaps(
     sm = SequenceMatcher(None, stream[a:b], nd, autojunk=False)
     min_blk = min(4, len(nd))
     bl = [m for m in sm.get_matching_blocks() if m.size >= min_blk]
-    if not bl or sum(m.size for m in bl) / len(nd) < 0.45:  # noqa: PLR2004
+    if not bl or sum(m.size for m in bl) / len(nd) < 0.45:  # noqa: PLR2004 -- SequenceMatcher 匹配块覆盖下限
         return None
     groups = [[bl[0]]]
     for prev_b, cur_b in pairwise(bl):
@@ -710,7 +704,7 @@ def _sm_excise_float_gaps(
 
 def _gap_split_bead_span(stream: str, nd: str, a: int, b: int) -> list[tuple[int, int]]:
     """当单句跨距远大于其规范化长度时，收紧至真句区间并切开中间/首尾浮动杂区。"""
-    if len(nd) < 8 or b - a <= max(2 * len(nd) + 64, 160):  # noqa: PLR2004
+    if len(nd) < 8 or b - a <= max(2 * len(nd) + 64, 160):  # noqa: PLR2004 -- 短句(<8)或非膨胀跨距跳过切分
         return [(a, b)]
     # 1) 若完整规范句在 [a, b) 内精确出现（如前/后被表格或章节头污染），直接收紧至精确匹配
     exact = stream.find(nd, a, b)
@@ -733,8 +727,8 @@ def _gap_split_bead_span(stream: str, nd: str, a: int, b: int) -> list[tuple[int
         if suf_hit[1] - pre_hit[0] <= max(2 * len(nd) + 64, 160):
             return [(pre_hit[0], suf_hit[1])]
         if suf_hit[0] - pre_hit[1] > max(len(nd), 40):
-            left_lo = a if pre_hit[0] - a <= 24 else pre_hit[0]  # noqa: PLR2004
-            right_hi = b if b - suf_hit[1] <= 24 else suf_hit[1]  # noqa: PLR2004
+            left_lo = a if pre_hit[0] - a <= 24 else pre_hit[0]  # noqa: PLR2004 -- 距左界 ≤24 字符吸附回起点
+            right_hi = b if b - suf_hit[1] <= 24 else suf_hit[1]  # noqa: PLR2004 -- 距右界 ≤24 字符吸附回终点
             return [(left_lo, pre_hit[1]), (suf_hit[0], right_hi)]
     return [(a, b)]
 
@@ -772,7 +766,7 @@ def _snap_cuts_to_geom(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 几
         nxt_lead_raw = PH_RX.split(nxt_raw_l, 1)[0]
         nxt_lead_nd = _norm_chars(_tex_strip(nxt_lead_raw)) if nxt_lead_raw else ""
         nxt_lead_ok = bool(nxt_lead_nd) and (
-            len(nxt_lead_nd) >= 2  # noqa: PLR2004
+            len(nxt_lead_nd) >= 2  # noqa: PLR2004 -- 非 CJK 引导前缀至少 2 字符防误吸
             or is_cjk_cp(ord(nxt_lead_nd[0]))
         )
         nxt_head_phs = len(PH_RX.findall(nxt_raw_l[:80]))
@@ -818,7 +812,7 @@ def _snap_cuts_to_geom(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 几
                                     and len(leaked) <= lead_leak_cap
                                 )
                                 or (
-                                    nxt_starts_ph and len(leaked) <= 8  # noqa: PLR2004
+                                    nxt_starts_ph and len(leaked) <= 8  # noqa: PLR2004 -- 占位符起手句至多回缩 8 字符
                                 )
                             ):
                                 cuts[k] = cand_off
@@ -891,7 +885,7 @@ def _snap_cuts_to_geom(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 几
                                     )
                                     or (
                                         bool(_TRAIL_PH_RX.search(raws[k - 1]))
-                                        and steps <= 48  # noqa: PLR2004
+                                        and steps <= 48  # noqa: PLR2004 -- 尾占位符前推命中容许步数上限
                                     )
                                 )
                                 if post_ok:

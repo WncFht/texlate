@@ -1,11 +1,6 @@
-"""译期句级标记（``⟨1⟩``/``⟨1-2⟩``）注入、解析与校验（``xlat/sent_groups.py``）。
+"""译期句级标记（``⟨1⟩``/``⟨1-2⟩``）注入、解析与校验，仅用于 ≥2 句的散文分块。
 
-仅作用于具备 ≥2 句的散文分块（``para``/``abstract``/``caption``/``env_text``）：
-- ``annotate_source_sentences`` 在句首注入 ``⟨n⟩``；
-- ``parse_sentence_groups`` 从模型译文中解析并验证单调全覆盖与每组占位符守恒
-  （支持 1:1、N:1 合并如 ``⟨1-2⟩`` 与重复同标记的 1:N 拆分），同时无条件剥除
-  标记确保下游校验、缓存和排版零残留；
-- 标记缺失或无效时返回 ``(clean_zh, None)``，绝不因句标失败阻断翻译。
+解析校验单调全覆盖与每组占位符守恒，并无条件剥除标记；无效时返回 ``(clean_zh, None)`` 不阻断翻译。
 """
 
 from __future__ import annotations
@@ -48,7 +43,7 @@ def annotate_source_sentences(src: str, kind: str) -> tuple[str, list[tuple[int,
     if kind not in PROSE_KINDS or SENT_MARKER_RX.search(src):
         return src, []
     spans = split_en_source(src, kind)
-    if len(spans) < 2 or len(spans) > MAX_SENT_GROUPS:  # noqa: PLR2004
+    if len(spans) < 2 or len(spans) > MAX_SENT_GROUPS:  # noqa: PLR2004 -- 至少 2 句才注入句级标记
         return src, []
     parts: list[str] = []
     pos = 0

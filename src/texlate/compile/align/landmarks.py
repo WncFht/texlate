@@ -1,21 +1,6 @@
-"""dual.json ``alignment`` 段产出——en/zh PDF named-dest 锚点对齐（web-layer §5.4）。
+"""产出 ``dual.json["alignment"]``：en/zh PDF 命名目标单调链与 figure XObject 区间。
 
-阅读器滚动同步的锚点映射（texglot 方案）：双 PDF 各抽 hyperref named
-destinations（``section.N``/``figure.N``/``cite.*`` 等），按两侧唯一源键和类别配对后
-取**最大权单调子序列**——乱序锚会让前端二分插值错向，宁丢勿乱。
-页内 ``fraction`` 一律自顶向下 0..1；PDF ``/Top`` 是底向上坐标，这里翻转。
-无公共锚时退化 ``kind="pages"``（前端同页码映射）。
-
-``regions`` 处理图浮动跨界漂移：named dest 只是点锚，块界靠扫页面
-content stream 的 XObject 图形（``Do`` 算子落点）——同一 artwork 在双侧
-以 sha256 graphic signature 匹配（drawing 命令流/图像原始字节，不解像素），
-``figure.*``/``subfigure.*`` 锚点 caption 位置归属图形（边缘 0.065 容差），
-唯一匹配才产出区间。浮动出序被单调链丢掉的 figure 在这里仍能拿到区间，
-前端 regions 优先于 pairs 插值（alignment.ts）。
-
-pairs/heights 移植自 ``bench/py/alignbench.py``（B7 同源逻辑，那边是评测
-verdict，这边是产出侧 payload）；regions 移植自 texglot
-``app/figure_alignment.py``。
+页内 ``fraction`` 自顶向下 0..1（翻转 PDF 底向上 ``/Top``）；无公共锚退回 ``kind="pages"``。
 """
 
 from __future__ import annotations
@@ -148,7 +133,7 @@ def _reader_landmarks(r: PdfReader, *, strict: bool = False) -> dict[str, Any]:
     dests: dict[str, dict[str, Any]] = {}
     try:
         named = r.named_destinations
-    except Exception as e:  # noqa: BLE001 -- /Names 树损坏只丢锚段，heights 存活（整侧死回退已修）
+    except Exception as e:  # noqa: BLE001 -- /Names 树损坏只丢锚段，保留 heights
         log.debug("named_destinations 读取失败，锚段置空: %s", e)
         named = {}
     for name, dest in named.items():
@@ -201,18 +186,17 @@ def _monotonic_chain(commons: list[tuple[str, dict, dict]]) -> list[str]:
 
 
 def _pos(d: dict[str, Any]) -> dict[str, Any]:
-    """Dest 视图 → §5.4 Pos：fraction 翻转为自顶向下 0..1。"""
+    """Dest 视图 → Pos（见 ``docs/spec/reader-alignment.md``）：fraction 翻转为自顶向下 0..1。"""
     y = d["yfrac"]
     return {"page": d["page"], "fraction": round(1.0 - y, 5) if y is not None else 0.0}
 
 
 # ------------------------------------------------------------------ regions
-# texglot figure_alignment 移植：named dest 是点锚，figure 浮动块的真实纵向
-# 跨度要扫页面 content stream 的 XObject 落点（q/cm/Do/Q 矩阵追踪），同一
-# artwork 双侧用 graphic signature 配对——不解像素，Form 比对 drawing 命令
-# 流、Image 比对元数据 + 原始存储字节。
+# named dest 是点锚；figure 浮动块纵向跨度靠追踪 content stream 的 q/cm/Do/Q
+# 矩阵求 XObject 落点，双侧按 graphic signature 配对（Form 比 drawing 命令流，
+# Image 比元数据 + 原始存储字节，不解像素）。
 
-#: region 只挂在 figure 锚上（texglot 同口径）——同源锚归属避免 logo/重复图互咬。
+#: region 只挂在 figure 锚上，避免 logo 或重复图相互误配。
 _REGION_PREFIX = ("figure.", "subfigure.")
 
 #: caption 锚点到图形上下缘的最大距离（页高占比），超了说明这锚不是这块图。
@@ -265,7 +249,7 @@ def _graphic_signature(obj: DictionaryObject) -> str:
 
     /Form 含 drawing 命令流，比解码后字节；/Image 比元数据（去 /Length）
     + 原始存储字节（``StreamObject.get_data`` 基类方法绕过解码，大图不炸
-    内存）。元数据里带 indirect 值的图无法跨文档标记（texglot 原语义）。
+    内存）。元数据里带 indirect 值的图无法跨文档标记。
     """
     from pypdf.generic import (  # noqa: PLC0415 -- 重依赖惰性加载
         DictionaryObject,
@@ -381,7 +365,7 @@ def _match_figure_regions(
     候选取**全部公共锚**而非单调链成员——浮动出序被链丢掉的 figure 恰是
     regions 要救的场景。归属判定：锚点 caption fraction 距图形上下缘
     0.065 内；双侧候选图形按 signature 配对，**唯一匹配才产出**（重复
-    artwork 歧义交给 pairs 普通插值，texglot 原语义）。
+    artwork 歧义交给 pairs 普通插值）。
     """
     cache: dict[tuple[str, int], list[dict[str, Any]]] = {}
     regions: list[dict[str, Any]] = []
@@ -453,7 +437,7 @@ def _index_links(reader: PdfReader, targets: dict[str, dict[str, Any]]) -> None:
                 if not isinstance(name, str) or name not in targets:
                     continue
                 rect = [float(n) for n in link["/Rect"]]
-                if len(rect) == 4 and all(map(math.isfinite, rect)):  # noqa: PLR2004
+                if len(rect) == 4 and all(map(math.isfinite, rect)):  # noqa: PLR2004 -- PDF /Rect 为四元坐标 [x0,y0,x1,y1]
                     targets[name].setdefault("links", []).append(
                         {"page": number, "rect": rect}
                     )

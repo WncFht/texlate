@@ -1,12 +1,6 @@
-"""seqpos.sentmap — 零 LLM 三阶段句级双语对位与连续密铺编排器。
+"""Stage 3 块级区间精修、浮动体/脚注空洞扣除与 ``build_sentmap`` 总装配。
 
-架构三阶段（各阶段实现拆分至独立内聚叶模块）：
-- Stage 1 / Stage 2（``sent_split.py``）：``split_en_source`` / ``split_zh_source``
-  LaTeX 感知分句 + ``align_chunk_sentences`` 单调 DP 句级对位与枚举子句后切分；
-- Stage 3（``bead_snap.py``）：锚点定位、浮动表/图/算法空洞切分与 ``LineGeom``
-  连续密铺吸附（``_tile_chunk_beads``）；
-- 本模块负责块级区间精修（``_refine_chunk_span`` / ``_refine_and_holes``）与总装配
-  入口（``build_sentmap``），并对外稳定导出公共 API。
+Stage 1/2 位于 ``sent_split.py``，几何吸附与密铺位于 ``bead_snap.py``。
 """
 
 from __future__ import annotations

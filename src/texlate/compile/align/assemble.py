@@ -57,7 +57,7 @@ SEQPOS_CACHE_VERSION: Final = 8
 def _pdf_tlxs_names(pdf_path: Path) -> set[str]:
     """提取 PDF named destinations 中全部原生 ``tlxs.*`` 句级跳转名称集合。"""
     try:
-        import pymupdf  # noqa: PLC0415
+        import pymupdf  # noqa: PLC0415 -- pymupdf 为可选重依赖，惰性加载
     except ImportError:
         return set()
     try:
@@ -130,15 +130,11 @@ _MARK_COV = 0.35
 _MARK_FALLBACK_CHARS = 48
 _MARK_FB_COV = 0.10
 #: 小碎片兜底副车道：页中区（f<0.92，folio 区之上）裹 ≥8 字形的锚定标
-#: 免针地板——十几字形里针覆盖全是噪声（t_0c25 seq48 zh 15 字形段首
-#: 残件实证）；folio 区小碎片多为页码残件（t_5248 seq87 "19" 实证）不兜。
+#: 免针地板——十几字形内针覆盖噪声过高；folio 区小碎片多为页码残件，不兜。
 _MARK_FB_CHARS_LO = 8
 _MARK_FB_MAXFRAC = 0.92
-#: 页眉页脚 replay 剔出：同 fraction 跨 ≥3 页的 occurrence = 模板运行头
-#: 逐页同位重打（``\title`` 宏注锚被页眉引用每页回放——a7c5 seq0 实证
-#: en/zh 各 ~10 个 fr0.040 occurrence 淹没真标；en 前缀 'emilylhun
-#: tandsabinereffert' 26 字被 LEAD 拦、zh 'reffert' 7 字漏网——周期
-#: 性与前缀长无关，是 replay 族的本质判据）。正文锚永不周期同位。
+#: 页眉页脚 replay 剔出：同 fraction 跨 ≥3 页的 occurrence 视作模板运行头
+#: 逐页同位重打（如 ``\title`` 注锚被页眉每页回放，淹没真标）；周期性与前缀长度无关。
 _MARK_REPLAY_PAGES = 3
 
 # ---------------------------------------------------------------- 装配
@@ -182,9 +178,8 @@ def _pos_at(
     if i + 1 < len(bounds):
         ln = bounds[i + 1][0] - b[0]
         if ln > 0 and b[4] > b[3]:
-            # 针首字按行内字位内插：同视觉行多 seq 锚（TOC 行/行内多标）
-            # 行级 x0 并列时 x 序失效——containing 同排格段规取 x0≤点击
-            # 最右者会吸错邻（bedd seq76/79 同 TOC 行同幅面锚实证）。
+            # 针首字按行内字位内插：同视觉行多 seq 锚（如 TOC 行/行内多标）
+            # 若行级 x0 并列会导致 x 序失效、向最右吸错邻。
             # 栏身份固定行左缘：col0 行内插越中缝会把通栏行针记成 col1。
             xi = x + (off - b[0]) / ln * (b[4] - b[3])
             x = min(xi, _COL_SPLIT_X - 0.001) if b[3] < _COL_SPLIT_X else xi
@@ -210,9 +205,8 @@ def _row_extent(
     if not cands:
         return None
     # 先按 frac 收窄到同视觉行（双栏同线左右段常同 frac），行集里再按
-    # x 行距（到 [x0,x1] 幅面距离）定栏——frac/eps 先取会把 x1 snap 到
-    # 错栏行幅面（左栏行 x1+eps 糊住右栏标 x：0.514 vs 0.486+0.03 实证）；
-    # x 全行不认领（>eps）即拒——防把标记 snap 到同 frac 的异行。
+    # x 行距（到 [x0,x1] 幅面距离）定栏，防左栏行 x1+eps 吸住右栏标；
+    # x 全行不认领（>eps）即拒，避免把标记吸附到同 frac 的异行。
     near = [b for b in cands if abs(b[2] - frac) <= _ROW_EPS]
     if not near:
         return None
@@ -300,10 +294,9 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
     全低分/无锚 → 不可信，留待 snap/needle 路。
 
     孤儿 snap：标记不可信/裹字形过少（页断沉底 + fr≤0.85 中页错锚）
-    → 语义匹配在标称页 ±5 页双向寻真位；命中同样过针头验收——尾锚
-    投影起点的异文命中不换真位（a7c5 zh seq1 实证），救不回的
-    留 needle 路。返回 ``(trusted, gidx)``——gidx 供调用方复用于
-    ``_match_side``（未命中 needle 补缺同索引），无需时为 None。
+    → 语义匹配在标称页 ±5 页双向寻真位；命中同样过针头验收，防止尾锚
+    投影起点的异文命中覆盖真位；救不回的留 needle 路。返回 ``(trusted, gidx)``——
+    gidx 供调用方复用于 ``_match_side``（未命中 needle 补缺同索引），无需时为 None。
     """
     trusted: dict[int, dict[str, Any]] = {}
     pools: dict[int, list[dict[str, Any]]] = {}
@@ -371,13 +364,11 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
                             "text": occ.get("text", ""),
                         }
                         continue
-            # 实标兜底：snap 寻不到针（数学符号/引文渲染汤把针切碎，
-            # need_blk 不可达——t_5248 seq214 标内 351 字形 cov 0.26 实
-            # 证）或针过短时，裹足量字形的末锚定 occurrence 按位兜底——
+            # 实标兜底：snap 寻不到针（如数学符号/引文渲染汤切碎针体导致 need_blk 不可达）
+            # 或针过短时，裹足量字形的末锚定 occurrence 按位兜底——
             # BDC/EMC 落点随字形走，cov 低是针被稀释而非位置错。TOC/LOF
-            # 重放落文档前序故取末锚定即正文；裹字过少的小碎片（页断沉
-            # 底 2 字符类）无位置证据不兜，针微命地板防裹进全无关段。
-            # 兜底池同 replay 剔出——页眉 occurrence 无内容位证据不兜。
+            # 重放落文档前序故取末锚定即正文；裹字过少的小碎片（如页断沉底）
+            # 无位置证据不兜，针覆盖地板防裹进全无关段；兜底池已剔除页眉 replay。
             if seq not in trusted:
                 anch = pools.get(seq, [])
                 if anch:
@@ -436,7 +427,7 @@ def _trusted_span(
     sp = occ.get("stream_span")
     if (
         isinstance(sp, tuple)
-        and len(sp) == 2  # noqa: PLR2004
+        and len(sp) == 2  # noqa: PLR2004 -- stream_span 为 (lo, hi) 二元组
         and isinstance(sp[0], int)
         and isinstance(sp[1], int)
         and sp[1] >= sp[0]
@@ -655,7 +646,7 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
         anchor_hi = t_page
         for occ in reversed(ordered):
             op = int(occ.get("page") or 0)
-            if op <= t_page and anchor_hi - op > 2:  # noqa: PLR2004
+            if op <= t_page and anchor_hi - op > 2:  # noqa: PLR2004 -- 断层超过 2 页视作 TOC/LOF 前序重放
                 break
             kept.append(occ)
             anchor_hi = min(anchor_hi, op)

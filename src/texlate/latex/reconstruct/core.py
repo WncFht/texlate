@@ -1,12 +1,6 @@
-r"""``latex.reconstruct.core`` — pieces splice + 占位符 DAG 递归展开。
+r"""``latex.reconstruct.core`` — pieces 拼接、占位符 DAG 展开与可选锚点/译文后处理链。
 
-``_Expander``：``trans_map → ph_map → chunks[idx].content → 字面``
-优先级展开器，memo + ``active`` 环检内建；注锚开启时停用 memo
-（``_ctx_chain`` 站点语境随引用点变）。``reconstruct``：pieces 遍历
-+ ``mark_seq0`` 注锚总闸 + 译文侧 post-fix 链（``cjk_glue_fix`` →
-``post_display_math_punct_fix`` → ``cjk_mixed_paren_fix`` →
-``cjk_punct_close_guard`` → ``dblbrace_arg_fix`` → ``cjk_macro_space_fix`` →
-``cjk_punct_macro_break_fix``）。
+``_Expander`` 在关闭注锚与 span 记录时启用 memo；开启注锚时站点语境随引用点变化。
 """
 
 from __future__ import annotations
@@ -111,11 +105,9 @@ class _Expander:
         self._site_cs: frozenset[str] = frozenset()
         self._site_prev = ""
         self._site_next = ""
-        # 引用点上下文栈：expand 递归下钻时逐层压入「本层已解析的
-        # (site_cs, tail, head)」——嵌套体空缘回落外层邻居文本判闸，
-        # 而非一律弃注（嵌套 [[CHUNK_n]] 覆盖 ~16% chunk 的引用面）。
+        # 嵌套体空缘回落外层邻居文本判闸，避免嵌套 [[CHUNK_n]] 一律弃注。
         self._ctx_chain: list[tuple[frozenset[str], str, str]] = []
-        # 查无实体的 ph token——留字面并记名（原静默残留）
+        # 查无实体的 ph token 保留字面并记名
         self.dangling: set[str] = set()
         # 短参 chunk 集：context 非 para/item 的已译 [[CHUNK_n]]——展开后
         # ``\n\n`` 压单 ``\n``（见 PAR_RUN_RX 注）。
@@ -593,10 +585,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选�
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
-    """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
-
-    ``pipeline/logfix.py`` 直接消费本入口做零重扫归因，不再偷导私有 ``_Expander``。
-    """
+    """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``，供 ``pipeline/logfix.py`` 等单遍归因。"""
     return _reconstruct_impl(
         res,
         translations,

@@ -1,12 +1,6 @@
-"""seqpos.sent_split — Stage 1 LaTeX 感知分句与 Stage 2 单调 DP 双语句级对位。
+"""Stage 1 LaTeX 感知分句（中文实现并重导英文入口）与 Stage 2 单调 DP 句级对位。
 
-职责边界：
-- Stage 1（``split_en_source`` / ``split_zh_source``）：在 ``dual.json`` 干净源串上做
-  LaTeX 感知分句（保护 ``[[MATH_n]]`` / ``[[CITE_n]]`` / ``[[REF_n]]`` 占位符与行内数学，
-  切分段首粗体/斜体/花括号行内小标题，支持 ``([[REF_n]]).[[MACRO_m]]`` 切分）。
-- Stage 2（``align_chunk_sentences`` / ``_maybe_subsplit_enum``）：纯函数、零 LLM——
-  同句数零强占位符 ID 冲突走 1:1 快路，否则执行单调 DP（长度比 + ``mergePenalty`` +
-  精确占位符 ID 锚点 + 数字面奖励），并对长枚举句按严格同序/同数标记做子句后切分。
+纯函数、零 LLM；长枚举句仅在双侧枚举标记严格同序同数时细分为子句对。
 """
 
 from __future__ import annotations
@@ -188,7 +182,7 @@ def _zh_eff_len(s: str) -> float:
 def _merge_penalty(de: int, dz: int) -> float:
     if de == 1 and dz == 1:
         return 0.0
-    if de == 2 and dz == 2:  # noqa: PLR2004
+    if de == 2 and dz == 2:  # noqa: PLR2004 -- 2:2 合并特判罚分
         return 0.85
     return 0.15 * (de + dz - 2)
 
@@ -324,7 +318,7 @@ def _maybe_subsplit_enum(
         em = [m for m in rx.finditer(es) if not e_prot[m.start()]]
         zm = [m for m in rx.finditer(zs) if not z_prot[m.start()]]
         if (
-            len(em) >= 2  # noqa: PLR2004
+            len(em) >= 2  # noqa: PLR2004 -- 至少两处同序枚举标记才切分
             and [m.group(0) for m in em] == [m.group(0) for m in zm]
         ):
             e_cuts = [m.start() for m in em]
@@ -344,7 +338,7 @@ def _maybe_subsplit_enum(
     # 2) 等数量分号枚举
     e_semi = [i + 1 for i, ch in enumerate(es) if ch == ";" and not e_prot[i]]
     z_semi = [i + 1 for i, ch in enumerate(zs) if ch in "；;" and not z_prot[i]]
-    if len(e_semi) >= 2 and len(e_semi) == len(z_semi):  # noqa: PLR2004
+    if len(e_semi) >= 2 and len(e_semi) == len(z_semi):  # noqa: PLR2004 -- 至少两处等数分号才切分
         e_parts = _split_by_positions(es, en_span[0], e_semi)
         z_parts = _split_by_positions(zs, zh_span[0], z_semi)
         if e_parts and z_parts and len(e_parts) == len(z_parts):

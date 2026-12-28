@@ -1,11 +1,7 @@
-r"""seqpos.match — needle ↔ 归一字符流匹配两遍 (seqpos 子包叶)。
+r"""Needle 与归一化字符流的三遍匹配（A 顺序骨架 / B 夹逼补缺 / C 全流兜底）及栏位换算。
 
-``_match_side`` 两遍架构：A 顺序骨架——marked seq（``prior`` 有估计
-位）候选限先验带 est±20%，未标记走光标窗口；B 漏跑段在相邻命中夹逼
-界∩先验带内补缺；C 全流扫描兜底段级转置/漂移。锚定走 6-gram 位置
-索引 + SM 覆盖率双闸（最长单块阈随针长收封顶 64——``\\cite`` 渲染把
-长段切碎）。``_offset_at`` 是 marks↔流界 (page,frac,x) → 字符流
-offset 的换算件，``_COL_SPLIT_X`` 栏判定口径与前端阅读序键同源。
+锚定采用 6-gram 位置索引与 ``SequenceMatcher`` 覆盖率双闸（最长单块阈随针长封顶 64，
+防止 ``\cite`` 渲染切碎长段）；``_COL_SPLIT_X`` 与前端阅读序栏判定同口径。
 """
 
 from __future__ import annotations
@@ -37,12 +33,10 @@ _PASSC_COV = 0.9
 # pass-B 邻位夹逼判，防止一次误锚把 cursor 拖到 doc 尾连锁塌方
 _JUMP_CAP = 6000
 _SKIP_PROBE_MIN = 300
-#: 针头验收：位置证据（标 occurrence / snap 命中位）必须裹针头——
+#: 针头验收：位置证据（标 occurrence / snap 命中位）必须裹住针头。
 #: 针深嵌标腹（引文汤裹标题、粗标跨块裹全段）或 snap 尾锚投影起点时，
-#: 报位=标顶/臆造起点而非针位（bbb seq0 引文行裹标题、a7c5 zh seq1
-#: snap 异文窗、a7c5 en seq76 针嵌 1525 字标深 900 实证）。LEAD=针头
-#: 距证据起点容差（章/图表标签前缀 ~11 字）,N=校验针长，BLK=实块下限，
-#: SKIP=头块针内偏移容差（头几字渲染变体）,COV=窗内针头覆盖阈。
+#: 报位会退化为标顶或臆造起点而非针位。LEAD 为针头距证据起点容差（章/图表标签前缀），
+#: N 为校验针长，BLK 为实块下限，SKIP 为头块针内偏移容差，COV 为窗内针头覆盖阈。
 _MARK_HEAD_LEAD = 12
 _MARK_HEAD_N = 16
 _MARK_HEAD_BLK = 6
@@ -102,7 +96,7 @@ def _sm_cov(stream: str, lo: int, hi: int, needle: str) -> tuple[float, int, int
     """窗口内 matching_blocks → (覆盖率，针起点投影位，匹配尾位，最长单块)。
 
     报告位是针起点投影 ``lo+blocks[0].a-blocks[0].b``（clamp 到 lo）——
-    记首块位在针有前导残段时系统性偏后，跨页假锚实证。
+    记首块位在针有前导残段时系统性偏后，易产生跨页假锚。
     """
     if not needle:
         return 0.0, lo, lo, 0
@@ -346,11 +340,9 @@ def _skips_pending(  # noqa: PLR0913, PLR0917 -- 探针参数即上下文六件�
     """命中 p 相对光标是大前跳、且后续针在跳段里有真命中 → 浮动/重排块。
 
     pass-A 光标假设「针序≈流序」——浮动体/栏重排会让一针的真位越过
-    后续数针：无探针的 prev_end 前推把中间针饿死（seq39 跨跳饿死
-    seq43-45 实证）。判据是跳段内跑真 _match_bounded 过阈——单 gram
-    出现太弱（英文跳段里常见 gram 必在场，探针常开冻结光标实证）。
-    探后 3 针容错紧邻的空针/漏网针；跳段无待匹配文（真鸿沟：图表/
-    公式区）才放行推进。
+    后续数针：无探针的 ``prev_end`` 前推会饿死中间针。判据是在跳段内跑
+    ``_match_bounded`` 过阈——单 gram 出现太弱，英文常见 gram 会让探针常开冻结光标。
+    探后 3 针以容错紧邻的空针/漏网针；仅当跳段无待匹配文（真鸿沟：图表/公式区）才推进光标。
     """
     if p - prev_end <= _SKIP_PROBE_MIN:
         return False
@@ -413,7 +405,7 @@ def _exact_positions(stream: str, needle: str, cap: int = _CAND_CAP) -> list[int
     return out
 
 
-def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨架 + 补缺是单算法阶梯，拆开反失上下文
+def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 三遍骨架 + 补缺是单算法阶梯，拆开反失上下文
     needles: list[tuple[int, str]],
     stream: str,
     prior: dict[int, int] | None = None,
@@ -550,7 +542,7 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 两遍骨�
             and ln >= _FLOAT_EXACT_DEDUP_LEN
             and (
                 not (p >= 0 and cov >= mcov)
-                or cov < 0.999  # noqa: PLR2004
+                or cov < 0.999  # noqa: PLR2004 -- 浮点近似精确匹配阈值
                 or _overlaps_used(p, min(e, _end_cap(p, ln, ph_n)), float_used)
             )
         ):

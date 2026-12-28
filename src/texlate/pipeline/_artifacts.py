@@ -109,7 +109,7 @@ def _collect_chunk_trans_and_sg(
     return by_int, sg_by_int
 
 
-def splice_zh_tree(  # noqa: PLR0913
+def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     base_dir: Path,
     zh_dir: Path,
     scans: Mapping[str, ScanResult],
@@ -177,7 +177,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     fixloop_on: bool,
     callbacks: PipelineCallbacks,
     probe_fn: Callable[..., Any],
-    deps_index: Any = None,  # noqa: ANN401
+    deps_index: Any = None,  # noqa: ANN401 -- deps_index 透传底层探针，无静态协议依赖
     translations: Mapping[str, str] | None = None,
     sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
 ) -> tuple[Path | None, set[str]]:
@@ -207,7 +207,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
                     sent_groups=sg_by_int or None,
                     tlxs_translations=zh_by_int if sg_by_int else None,
                 )
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001 -- 单文件注锚失败降级原样编译，不阻断 en.pdf
                 callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")
                 continue
             if issues := seq_mark_issues(out):
@@ -286,7 +286,7 @@ def zip_zh_sources(
     return zip_path
 
 
-def build_dual_and_seqpos(  # noqa: PLR0913
+def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参数
     build_dir: Path,
     *,
     en_pdf: Path | None,
@@ -352,7 +352,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913
             )
             if sp is not None and seqpos_path.is_file():
                 seqpos_out = seqpos_path
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 -- seqpos 预计算失败不阻断产物发布
             callbacks.log(f"seqpos precompute failed: {e}")
     return dual_path, seqpos_out
 

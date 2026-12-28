@@ -1,14 +1,6 @@
-"""L2 单块原子重译与修复补丁回放（``pipeline/retranslate.py``）。
+"""单块原子重译：重译失败或重编译验收未过时保持旧版 ``published_rev`` 完整不变。
 
-执行流程：
-1. 调用 ``XlatPipeline.retranslate_chunk`` 重译目标块（失败即提前返回，不改磁盘与
-   ``published_rev``）；
-2. 基于不可变 ``base/``、更新后的译文与当前引擎锚点风格，物化隔离目录
-   ``builds/rev-<N+1>-<eng>-<id>/`` 并执行 ``prepare_build``；
-3. 回放上一已发布版本的 ``fix-overlay/``，保留历史修复而不覆盖新重译段落；
-4. 重新编译并重新计算对齐数据（``dual.json`` 与 ``seqpos.json``）；
-5. 仅在成功时调用 ``callbacks.on_publish(next_rev, engine, artifacts)``，失败时
-   旧版 ``published_rev`` 保持完整不变。
+成功时在隔离候选目录内回放上一版的 ``fix-overlay/``、重算对齐数据并调用 ``on_publish``。
 """
 
 from __future__ import annotations
@@ -99,7 +91,7 @@ class RetranslateResult:
     overlay_replay: dict[str, Any] = field(default_factory=dict)
 
 
-async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
+async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- 单块校验/重译/回放/重编/发布原子流程
     *,
     work_dir: Path,
     base_dir: Path,
@@ -274,7 +266,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
                 message=f"重译注入被拒（{rejected}）——保留旧版 rev={published_rev}",
             )
 
-        # 3. 回放上一已发布版本的 fix-overlay/（不覆盖新拼接的重译块）
+        # 回放上一已发布版本的 fix-overlay/（不覆盖新拼接的重译块）
         overlay_replay: dict[str, Any] = {
             "applied_files": [],
             "applied_hunks": 0,
@@ -326,7 +318,6 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             en_pdf = build_dir / "en.pdf"
             copy_build_pdf(prior_build_dir / "en.pdf", en_pdf)
 
-        # 4. 重新编译 zh_dir
         result.overlay_replay = overlay_replay
         try:
             comp_res, verdict = await candidate_write(

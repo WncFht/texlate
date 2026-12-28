@@ -1,13 +1,6 @@
-r"""``latex.reconstruct.fix`` — splice 译文侧修正链。
+r"""译文侧预处理与 splice 后确定性修复链及 ``seg_join`` 接缝守卫。
 
-``translations`` 落盘前的逐条/全局修正：``_restore_linestarts`` 行首
-``\cs`` 归位 → ``unicode_math_fix`` → ``LATIN_ITEM_RX`` 保险丝（
-``translation_tokens`` 逐条同序施加）；splice 后 ``cjk_glue_fix`` /
-``post_display_math_punct_fix`` / ``cjk_mixed_paren_fix`` /
-``cjk_punct_close_guard`` / ``dblbrace_arg_fix`` / ``cjk_macro_space_fix`` /
-``cjk_punct_macro_break_fix``
-全局修正；``seg_join`` 接缝守卫平铺/展开两级共用。全部只在有译文时启用
-——identity 路径保持逐字节。
+仅在有译文时启用；identity 路径保持逐字节不变。
 """
 
 from __future__ import annotations
@@ -59,11 +52,8 @@ _CJK_PUNCT_RIGHT = "，。、；：？！’”）】》〉」』〕〗"
 #: CJK 标点前瞻护栏命中形：``。\end{sl}`` → ``。{}\end{sl}``。
 #: xeCJK CheckFullRight（默认 on）对标点后 token 做 peek 前瞻，
 #: ``\peek_remove_spaces`` 跳空格——``。 \end`` 同样踩。前瞻把
-#: ``\end{env}`` 部分展开，fake env（``\end<env>`` 未定义，作者
-#: 速记宏对产物）时 ``\endsl`` 上抛 undefined_cs（0806.2915
-#: W157，pipe 11 err/base clean）。跟随者白名单只收 close-ish：
-#: ``\end{``/``\)``/``\]``——``\(``（1623 良性 hits）、``\cite``
-#: 类字母 cs（54k hits）前瞻不误伤，收入即过度改写。
+#: ``\end{env}`` 部分展开，对作者速记伪环境（``\end<env>`` 未定义）会上抛 undefined_cs。
+#: 跟随者白名单只收 close-ish（``\end{``/``\)``/``\]``），免误伤 ``\(`` 与字母 cs。
 #: ``[ \t]*(?:\n[ \t]*)?`` 容 ≤1 换行（单 ``\n``≡空格 token，前瞻
 #: 照跳）；``\n\n``=``\par`` 天然断链，排除在匹配外。
 _CJK_PUNCT_CLOSE_RX = re.compile(
@@ -83,10 +73,8 @@ def cjk_punct_close_guard(s: str) -> str:
     return _insert_masked(s, _CJK_PUNCT_CLOSE_RX, "{}")
 
 
-#: 引用/标签族 ``\cs{{key}}`` 双层花括形（译文侧偶发机械错——1003.0675
-#: ``\ref{{key}}`` ×13 实证，内层组使 key 名带上 ``{}`` 即 undefined ref）。
-#: 仅当外层组恰为单层内组时折叠（``{a{b}c}``/``{{a},{b}}`` 非机械形不收），
-#: 名字长名在前免 ``cite`` 前缀吞 ``citep``/``citet`` 命中。
+#: 引用/标签族 ``\cs{{key}}`` 双层花括形（内层组使 key 带上 ``{}`` 导致 undefined ref）。
+#: 仅当外层组恰为单层内组时折叠（``{a{b}c}``/``{{a},{b}}`` 不收）；长名在前免 ``cite`` 吞 ``citep``/``citet``。
 _DBL_BRACE_ARG_RX = re.compile(
     r"\\(citealp|citep|citet|autoref|eqref|pageref|nameref|footref"
     r"|footnote|label|cref|Cref|cite|ref)(\*?)[ \t]*\{\s*\{([^{}]*)\}\s*\}"
@@ -808,27 +796,17 @@ def cjk_punct_macro_break_fix(s: str) -> str:
     return s
 
 
-#: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上即成更长 cs 名
-#: （``\item FSU`` → ``\itemFSU``，realarm bug-B LLM 回显侧融合）。
-#: 接缝判据 ``needs_seam_space`` 走 ``core.nets`` 单源——cs 尾形
-#: ``cs_letter_tail_rx`` + ASCII 字母头（``\item\n`` 尾已自带分隔不算
-#: 接缝命中；孤 ``\@`` 控制符号不收）。头字符 ASCII-only 是严口径：
-#: 本处 TeX 吸收空格本无所谓，统一即消 ``isalpha`` 双侧漂移。
-#: 有意分歧不复用：``xlat.batch._CS_TAIL_RX``（``\*?`` 星形 + ``$``
-#: 收尾——cut retreat 的「尾落 cs token」安检，另一判据）。
+#: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上会融合成更长 cs 名（如 ``\itemFSU``）。
+#: 接缝判据 ``needs_seam_space`` 走 ``core.nets`` 单源（ASCII 字母头，孤 ``\@`` 不收），
+#: 不复用 ``xlat.batch._CS_TAIL_RX``（后者含星形及 ``$`` 锚，语义为 cut retreat 安检）。
 
-#: 译文体内的 ``\itemFSU`` 保险丝（realarm spec）：模型回显把 ``\item``
-#: 与大写首字母黏合。``\\item(?=[A-Z])`` 零误伤——``\item``+大写无合法
-#: 先例（bfuse 普查），``\itemsep`` 类小写前缀撞名天然避开。只打译文体：
-#: 源文侧 ``\cs<letter>`` 本就是一个 cs token，不构成该形。
+#: 译文体内 ``\item`` 与大写首字母黏合的保险丝。``\\item(?=[A-Z])`` 不影响
+#: ``\itemsep`` 类小写命令；仅作用译文体，避免改动源文合法 cs token。
 LATIN_ITEM_RX = re.compile(r"\\item(?=[A-Z])")
 
-#: 行首控制字采集：``\obeylines``/``^^M``-delimited 参数等换行语义域里
-#: ``\X``-at-line-start 是定界 token（2009.11130 ``\GetTitle`` runaway——
-#: para 段切把 `` \Title\n<text>\n \ShortTitle\n<text>`` 折成单行，
-#: 译文回显后 ``^^M\X`` 定界符被吞，扫描奔到 EOF）。行首 ``\cs`` 归位
-#: 在普通 catcode 下 ``\n``≡空格是恒等改写，只在换行语义域才兑现结
-#: 构——所以无需识别 ``\obeylines`` 作用域，全量 chunk 统一适用。
+#: 行首控制字采集：``\obeylines``/``^^M``-delimited 参数等换行语义域里，
+#: 行首 ``\X`` 是定界 token；段落切分压成单行后定界符丢失会导致扫描奔到 EOF。
+#: 普通 catcode 下 ``\n``≡空格为恒等改写，因此无需探测作用域，全量 chunk 统一适用。
 _LINESTART_CS_RX = re.compile(r"(?m)^[ \t]*\\([a-zA-Z@]+)")
 
 
@@ -836,13 +814,9 @@ def _restore_linestarts(vtex: str, span: Span, zh: str) -> str:
     r"""行首 ``\cs`` 归位：源 span 内行首控制字若在译文里被压回行中，插 ``\n`` 复位。
 
     只在译文本面打 ``text␣\X`` → ``text\n\X``——``(?<=\S)`` 要求空白串
-    前置非空白字符：已在行首（``\n ␣\X`` 形）的 ``\X`` 不动——其缩进
-    空白串每个位置前都是 ``\n`` 或空白，匹配无从起步（旧 ``(?<=.)``
-    能从空白串中段起步：``\n   ␣\X`` → ``\n ␣\n\X`` 孤儿空格行即
-    ``\par``，2507.14695 ``\institute`` 104 err 实案）。占位符 token
-    无 ``\`` 天然豁免，受保护体内部不进本层（ph 展开在其后）。行中
-    无空格黏合的 ``text\X`` 不改——插 ``\n`` 会凭空多出一个空格
-    token，语义不再恒等。
+    前置非空白字符：已在行首（``\n ␣\X`` 形）的 ``\X`` 不动，避免旧式匹配从空白串
+    中段拆出孤儿空格行（被 TeX 视作 ``\par``）。占位符 token 无 ``\`` 天然豁免；行中
+    无空格黏合的 ``text\X`` 不改——插 ``\n`` 会凭空多出一个空格 token，语义不再恒等。
     """
     names = {m.group(1) for m in _LINESTART_CS_RX.finditer(vtex, span.start, span.end)}
     if not names:
@@ -878,7 +852,7 @@ def seg_join(segs: list[str]) -> str:
 
 # ---------------------------------------------------------------- unicode → math
 #: 模型译文里游离的 Unicode 数学字符 → LaTeX 命令。文本字体（lmroman/Fandol）
-#: 没有这些字形 → missing_character 丢字（e2e-real 实证：β U+03B2 被丢）。
+#: 没有这些字形，会触发 missing_character 丢字。
 #: 包 ``$\cdot$`` 走数学字体渲染——不依赖任何字体探测的确定解。
 #: 只收**确定缺席**的字符（希腊字母全谱 + 数学算子/关系/箭头）；±§°–— 等
 #: TU 文本字体常备字形不在表内——过度包裹反而改变原文排版语义。
@@ -935,10 +909,8 @@ _UNICODE_MATH_RX = re.compile("[" + "".join(re.escape(c) for c in _TEXT_TO_MATH)
 #: 短参写回的 ``\par`` 折叠：命令参数位（``\caption``/``\section``/``\footnote``
 #: 等 chunk-arg 语境，``Chunk.context`` 非 ``para``/``item``）里 ``\n\n``
 #: 是 ``\par``——nameref ``\NR@gettitle``/``\@sect`` 等非 ``\long`` 读取宏
-#: 遇之即 runaway（1109.5963 实证：译文自带 ``\n`` 叠 ph 体前导 ``\n  ``
-#: 在 ``\caption`` 参数内合成 ``\n\n``）。译文内部与占位符边界合并出的
-#: 段落断在展开后文本上统一压成单 ``\n``；正文段（``para``/``item``）
-#: 的 ``\n\n`` 合法，不动。
+#: 遇之即 runaway（如译文自带 ``\n`` 叠 ph 体前导 ``\n  `` 在 ``\caption`` 参数内合成 ``\n\n``）。
+#: 展开后统一压成单 ``\n``；正文段（``para``/``item``）的 ``\n\n`` 合法，不动。
 PAR_RUN_RX = re.compile(r"\n(?:[ \t\r]*\n)+")
 
 #: 译文侧的占位符切分（typed ``[[X_n]]`` + 裸 ``[[NAME]]`` 都算——模型可能

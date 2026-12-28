@@ -1,9 +1,6 @@
-r"""``latex.reconstruct.sent_mark`` — 原生 PDF ``tlxs.<id>`` 句级跳转宏注入。
+r"""原生 PDF ``tlxs.<id>`` 句级跳转宏注入（``id = seq * 1000 + group_idx``，``1 <= group_idx <= 999``）。
 
-与 ``hjfy-pdflatex`` 及前端共享契约：
-- ID 公式：``id = seq * 1000 + group_idx``（``seq >= 0``，``1 <= group_idx <= 999``）；
-- 双侧对称：给定同一 ``(en_text, zh_text, sent_groups, seq)`` 与双侧展开器，
-  ``en.pdf`` 与 ``zh.pdf`` 严格合并相同的花括号失衡邻组并发射相同的 ``\TlxSB{id}...\TlxSE{}`` 集合。
+给定相同输入与双侧展开器，``en.pdf`` 与 ``zh.pdf`` 严格合并相同的花括号失衡邻组并发射相同的 ``\TlxSB``/``\TlxSE{}`` 集合。
 """
 
 from __future__ import annotations

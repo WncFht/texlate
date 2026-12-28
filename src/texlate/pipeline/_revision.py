@@ -112,7 +112,7 @@ def _values(rows: Sequence[Mapping[str, Any]]) -> list[list[Any]]:
     return out
 
 
-def save_revision(  # noqa: PLR0913
+def save_revision(  # noqa: PLR0913 -- 显式传入修订快照元数据
     build_dir: Path,
     scans: Mapping[str, ScanResult],
     rows: Sequence[Mapping[str, Any]],

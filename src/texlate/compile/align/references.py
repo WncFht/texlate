@@ -51,7 +51,7 @@ def read_labels(aux: Path) -> dict[str, str]:
         if command not in (r"\newlabel", r"\bibcite"):
             continue
         fields = _groups("{" + args)
-        if len(fields) != 2:  # noqa: PLR2004
+        if len(fields) != 2:  # noqa: PLR2004 -- \newlabel/\bibcite 固定两参
             return {}
         key, body = fields
         if command == r"\bibcite":
@@ -60,7 +60,7 @@ def read_labels(aux: Path) -> dict[str, str]:
             if key.endswith("@cref"):
                 continue
             parts = _groups(body)
-            dest = parts[3] if len(parts) >= 4 else ""  # noqa: PLR2004
+            dest = parts[3] if len(parts) >= 4 else ""  # noqa: PLR2004 -- \newlabel 第 4 组为目的地
             if dest.startswith("cite."):
                 return {}
         rows.append((dest, key, command))

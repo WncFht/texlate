@@ -25,8 +25,7 @@ from texlate.latex.reconstruct.fix import (
 from texlate.latex.reconstruct.mark import _brace_events, strip_seq_marks
 
 _ENV_TOKEN_COUNT_RX = re.compile(r"\\(begin|end)\s*\{([^{}\s]+)\}")
-#: C1 控制面（U+0080–U+009F）——双编码残渣烙进产物的哨兵（2105.03852
-#: ``Popovi─Н``/2208.00132 ``SipÅ\x91cz`` 类，上游 decode 漏检的落稿兜捕）。
+#: C1 控制面（U+0080–U+009F）——上游 decode 漏检的双编码腐坏兜捕哨兵。
 _C1_CTRL_RX = re.compile(r"[\x80-\x9f]")
 
 #: ``emit_trans_dropped`` 覆盖加权的片段长度下限——短片段对 post-fix
@@ -41,7 +40,7 @@ _POST_DMATH_PH_PUNCT_RX: Final = re.compile(
 )
 
 
-def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
+def splice_emit_issues(  # noqa: C901 -- 四分支哨兵平铺即清单
     src_tex: str,
     zh_tex: str,
     translations: dict[int, str] | None,
@@ -49,15 +48,14 @@ def splice_emit_issues(  # noqa: C901 — 四分支哨兵平铺即清单
 ) -> list[str]:
     r"""Splice 落稿哨兵：zh 产物体检 → note 串（``[]``=干净，``emit_*`` 命名）。
 
-    - ``emit_brace_skew``：src/zh 花括净深背离（0905.2435 类——
-      ``\edcorr{a}{b}`` 第二实参被译文抬出括号、配对区发散）；
+    - ``emit_brace_skew``：src/zh 花括净深背离（如 ``\edcorr{a}{b}`` 第二实参
+      被译文抬出括号导致配对区发散）；
       双侧取 ``mask_tex`` 遮盖视图净深**差**，src 自带失衡不重复归咎。
     - ``emit_env_unpaired``：zh 内某环境 ``\begin``/``\end`` 数不等且
       src 同环境配对正常——splice/译文新引入的配对崩坏（译文内补写
       ``\begin`` 忘 ``\end`` 即此形）。
     - ``emit_trans_dropped``：交付译文逐字面段（``[[PH_n]]`` 占位符切开）
-      逐字出现在 zh 的字符加权覆盖 <90%——2508.03541 abstract 完整交付
-      而产物半途截断类。
+      逐字出现在 zh 的字符加权覆盖 <90%（如整段译文交付但产物半途截断）。
     - ``emit_fffd``/``emit_c1_ctrl``：U+FFFD/C1 控制面烙进 zh 源——
       上游解码腐坏的落稿端可见哨兵。
 

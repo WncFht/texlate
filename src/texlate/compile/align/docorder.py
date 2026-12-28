@@ -1,12 +1,4 @@
-r"""seqpos.docorder — chunk seq → 文档序 rank (seqpos 子包叶)。
-
-dual.json 的 chunk 序是 ``src_file`` 字母序——abstract/conclusions/
-experiments/introduction 的字典序 ≠ PDF 阅读序，pass-A 光标与
-pass-B ``s < seq`` 夹逼全建立在线性假设上，乱序即级联塌方（实测
-2/85 覆盖）。这里从 ``base/``（缺则 ``zh/``）源码树重建真序：
-``\\documentclass`` 根起 DFS 展平 ``\\input/\\include``，文件序 ×
-文件内 seq 序合成全局 rank。无根 → 文件按 min-seq 兜底排。
-"""
+r"""从源码树重建 chunk ``seq`` 的文档阅读序 rank。"""
 
 from __future__ import annotations
 
@@ -112,12 +104,11 @@ def _collect_tex_order(task_dir: Path) -> list[str]:
 def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
     r"""Chunk seq → 文档序 rank。
 
-    dual.json 的 chunk 序是 ``src_file`` 字母序——abstract/conclusions/
-    experiments/introduction 的字典序 ≠ PDF 阅读序，pass-A 光标与
-    pass-B ``s < seq`` 夹逼全建立在线性假设上，乱序即级联塌方（实测
-    2/85 覆盖）。这里从 ``base/``（缺则 ``zh/``）源码树重建真序：
-    经 ``find_main_tex`` 定位主文档根并 DFS 展平 ``\input/\include``，
-    文件序 × 文件内 seq 序合成全局 rank。无根 → 文件按 min-seq 兜底排。
+    ``dual.json`` 的 chunk 序按 ``src_file`` 字典序排列，与 PDF 阅读序不同，
+    会破坏 pass-A 光标与 pass-B ``s < seq`` 夹逼的线性假设。这里从 ``base/``
+    （缺则 ``zh/`` 或 ``task_dir``）经 ``find_main_tex`` 定位主文档根并 DFS
+    展平 ``\input/\include/\subfile``，按文件序 × 文件内 seq 序合成全局 rank；
+    无根时文件按 min-seq 兜底排序。
     """
     by_file: dict[str, list[int]] = {}
     for c in chunks:

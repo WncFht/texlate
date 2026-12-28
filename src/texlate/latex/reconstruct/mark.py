@@ -1,17 +1,6 @@
-r"""``latex.reconstruct.mark`` — 引擎无关的 ``\TLXCB``/``\TLXCE`` 锚点注入与安全判据。
+r"""引擎无关 ``\TLXCB``/``\TLXCE{}`` 锚点发射、五闸安全判定、参数型签推导与失衡诊断。
 
-不再在重建期区分 ``\pdfliteral page`` 或 ``\special{pdf:code ...}``，统一输出
-引擎无关的成对宏 ``\TLXCB{50000+seq}`` 与 ``\TLXCE``，底层分发与书签防污染
-由导言区注入的 TeX 宏完成。
-
-包含：
-- ``emit_anchor``：引擎无关锚点工厂；
-- 五闸谓词表与辅助函数（对齐环境 / moving-arg / soul 栈 / 非正文结构参 / 行间界）；
-- ``_mark_arg_spec``：从 ``argspec.json``、``CHUNK_ARG_SPEC``、``TRANSPARENT_HEAD_SPEC``
-  与少量原语补充表自动推导宏参数型签（取代漂移的手工字典）；
-- 平衡括号扫描器与 ``_wrap_seq_mark``（安全 ``\leavevmode``、前导 ``\noindent`` 避让、
-  尾空白前闭合）；
-- ``seq_mark_issues`` / ``strip_seq_marks``：完整性校验与降级剥离。
+底层引擎分发（pdfTeX/XeTeX）与书签防污染由导言区注入的 TeX 宏负责。
 """
 
 from __future__ import annotations

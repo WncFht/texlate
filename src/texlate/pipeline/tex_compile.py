@@ -214,7 +214,7 @@ def need_native_en_pdf(
     return bool(sg_by_cid) and seq_marks and engine_name == "hjfy-pdflatex"
 
 
-async def _prepare_candidate(  # noqa: PLR0913
+async def _prepare_candidate(  # noqa: PLR0913 -- 显式传入候选构建路径与开关
     base_dir: Path,
     zh_dir: Path,
     main_rel: str,
@@ -253,7 +253,7 @@ async def _prepare_candidate(  # noqa: PLR0913
     return leftover_ph, None
 
 
-def _compile_and_judge(  # noqa: PLR0913
+def _compile_and_judge(  # noqa: PLR0913 -- 显式传入编译与判定参数
     eng: Engine,
     zh_dir: Path,
     main_rel: str,
@@ -290,7 +290,7 @@ def _accepted_pdf(build_dir: Path, res: CompRes, verdict: Verdict) -> Path | Non
     return None
 
 
-async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
+async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单引擎预检/编译/救援/fixloop/overlay 顺序编排
     *,
     base_dir: Path,
     build_dir: Path,
@@ -525,10 +525,10 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
 
 
-# ---------------------------------------------------------------- 阶段 4：编译、回退、对齐与发布
+# ---------------------------------------------------------------- 修订构建与重放
 
 
-async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
+async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎构建、回退 xelatex 与产物发布编排
     *,
     base_dir: Path,
     work_dir: Path,
@@ -797,7 +797,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
     )
 
 
-async def replay_revision(  # noqa: PLR0913
+async def replay_revision(  # noqa: PLR0913 -- 显式传入封存修订重放参数
     *,
     base_dir: Path,
     prior_build_dir: Path,
