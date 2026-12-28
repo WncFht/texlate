@@ -82,7 +82,7 @@ repos:
         name: prettier (staged content)
         entry: ./node_modules/.bin/git-format-staged --formatter "./node_modules/.bin/prettier --stdin-filepath {}"
         language: system
-        files: '\.(jsx?|mjs|cjs|json)$'
+        files: '\.(jsx?|tsx?|mjs|cjs|json|css|html)$'
       - id: shfmt
         name: shfmt (staged content; zsh passthrough)
         entry: ./node_modules/.bin/git-format-staged --formatter "bash scripts/fmt-shell.sh"
