@@ -138,6 +138,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             parse_base,
             base_dir,
             main_rel,
+            prior_build_dir=prior_build_dir,
             front_matter=config.front_matter,
             callbacks=cb,
         )

@@ -45,7 +45,7 @@ from texlate.core.nets import (
     _RESID_EN_WORD_RX,
     _ident_list_run,
     _keep_verbatim_run,
-    _tech_run,
+    technical_payload,
 )
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RX
@@ -524,7 +524,9 @@ def _span_ok(core: str) -> bool:
             len(_RESID_EN_WORD_RX.findall(s)) == 1 and s.islower() for s in segs
         ):
             return False
-    return not (_tech_run(core) or _keep_verbatim_run(core) or _ident_list_run(core))
+    return not (
+        technical_payload(core) or _keep_verbatim_run(core) or _ident_list_run(core)
+    )
 
 
 def _mask_zones(text: str, base: str) -> str:

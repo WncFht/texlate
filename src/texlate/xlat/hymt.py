@@ -10,7 +10,7 @@ from texlate.xlat.placeholders import ANY_PH_RX
 _MODEL = re.compile(r"hy[-_]?mt3(?:[-_.:].+)?", re.IGNORECASE)
 _TEX = re.compile(
     ANY_PH_RX.pattern
-    + r"|\\texttt\{[^{}\n]{1,90}\}|\\textsuperscript\{\\textdagger\}"
+    + r"|\\texttt\{[^{}\s]{1,90}\}|\\textsuperscript\{\\textdagger\}"
     + r"|\\(?:[%&#_$ {}]|[a-zA-Z@]+\{?)|[{}%#$&_^~]"
 )
 # 重试时给每个标记单独编号，行首缩进随换行一起恢复。

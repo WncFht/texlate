@@ -22,8 +22,9 @@ from texlate.compile.prepare import prepare_common
 from texlate.compile.probe import deps_diff, target_probe
 from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.latex.api import scan_tex_tree
+from texlate.latex.literals import protect_literals
 from texlate.pipeline._artifacts import ph_frag_map_for_scans
-from texlate.pipeline._revision import plan_rows
+from texlate.pipeline._revision import matches_scan, plan_rows
 from texlate.pipeline._supplement import supplement_tables
 from texlate.pipeline.config import (
     PipelineCallbacks,
@@ -124,6 +125,7 @@ def parse_base(
     main_rel: str,
     *,
     front_matter: frozenset[str] | None = None,
+    prior_build_dir: Path | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> ParseOutcome:
     """解析不可变 ``base/``，产出稳定的引擎无关待翻译分块。"""
@@ -143,6 +145,9 @@ def parse_base(
         fault_files.append(rel)
         cb.log(f"parse skip {rel}: {exc}")
     scans = {rel: scan for _, rel, scan in tree.parsed}
+    if not prior_build_dir or not matches_scan(prior_build_dir, scans):
+        for scan in scans.values():
+            protect_literals(scan)
     return ParseOutcome(
         scans=scans,
         chunk_rows=plan_rows(scans),

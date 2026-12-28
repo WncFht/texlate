@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 PromptDomain = Literal["latex", "prose"]
 
 #: prompt 语义纪元——任何措辞改动必须 bump 此版本戳，防止段级缓存命中旧产物
-PROMPT_VERSION = "xlat-prompt-2026-1228-context"
+PROMPT_VERSION = "xlat-prompt-2026-1228-literals"
 
 #: 主题参考的字符预算，摘要和开篇共用。整篇标记名单不进入新请求。
 PAPER_CTX_MAX_CHARS = 460
@@ -65,7 +65,10 @@ PLACEHOLDER_CLAUSE = (
 NAME_CLAUSE = "Keep person names in their original {SRC} form."
 
 CORE_RULES: tuple[tuple[str, str], ...] = (
-    ("Scope", "Translate prose, including text inside emphasis commands."),
+    (
+        "Scope",
+        r"Translate natural-language sentences even inside emphasis or \texttt commands. Keep [[VERB_n]] code and [[CMD_n]] commands intact.",
+    ),
     (
         "Protected LaTeX",
         r"Keep commands, math, labels, keys, URLs and layout arguments unchanged (e.g. \label{}, \vspace{-1.125cm}).",
@@ -539,18 +542,20 @@ _VALUE_BLOCK_MAX = 2000
 
 
 def truncate_value_frags(frags: Mapping[str, str]) -> dict[str, str]:
-    """``ph_fragments`` → 同形 dict，单值超 200 字符截断+``…``。"""
+    """逐字保留的程序文本只参与本地还原；其余参考值按单项上限截断。"""
     return {
         ph: frag[:_VALUE_FRAG_MAX] + "…" if len(frag) > _VALUE_FRAG_MAX else frag
         for ph, frag in frags.items()
+        if not ph.startswith("[[VERB_")
     }
 
 
 def render_value_context(frags: Mapping[str, str]) -> str:
     r"""``ph_fragments`` → user 后缀块（仅重试/修复路径注入）；无 frags 返回 ``""``。"""
-    if not frags:
+    values = truncate_value_frags(frags)
+    if not values:
         return ""
-    lines = [f"- {ph}: {f}" for ph, f in truncate_value_frags(frags).items()]
+    lines = [f"- {ph}: {f}" for ph, f in values.items()]
     block = VALUE_CONTEXT_HEADER + "\n" + "\n".join(lines)
     return "\n\n" + block[:_VALUE_BLOCK_MAX]
 

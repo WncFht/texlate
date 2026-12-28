@@ -11,7 +11,7 @@
    截断恢复保持最大深度 2；
 4. **``K==1`` 截断处理**：优先在 ``_best_split`` 句界按句二分，仅当块不可切分时
    回退单次 ``max_tokens=16384``；
-5. **校验失败修复状态机**：
+5. **校验失败修复状态机**（代码混排将唯一一次 slots 移到最前）：
    热前缀带错重试（附 ``previous_validation_error`` + ``render_value_context``）
    → 按句并发二分（深度 1，对称子预算）→ 热前缀单轮 ``slots`` → ``fallback_orig``。
 """
@@ -77,7 +77,15 @@ SLOTS_PER_BATCH = 8
 SLOT_MAX_CHARS = 1500
 
 
-def _make_slots(encoded: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
+# 代码混排的修复请求只允许改写正文。控制序列、分组与已保护对象由本地装配。
+_TEX_BOUNDARY = re.compile(
+    r"(?:" + placeholders.ANY_PH_RX.pattern + r")|\\(?:[A-Za-z@]+|.)|[{}]"
+)
+
+
+def _make_slots(
+    encoded: str, *, lock_tex: bool = False
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
     """把（已换行编码的）文本切成散文槽位 + 占位符/raw 交错序列。
 
     返回 ``({sid: 散文原文}, seq)``；``seq = [("slot"|"ph"|"raw", payload), ...]``。
@@ -87,9 +95,13 @@ def _make_slots(encoded: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
     seq: list[tuple[str, str]] = []
     slots: dict[str, str] = {}
 
+    boundary = _TEX_BOUNDARY if lock_tex else placeholders.ANY_PH_RX
+
     def emit_prose(seg: str) -> None:
         for piece in split_long_chunk(seg, max_chars=SLOT_MAX_CHARS):
-            if not piece.strip():
+            if not piece.strip() or (
+                lock_tex and not any(ch.isalpha() for ch in piece)
+            ):
                 seq.append(("raw", piece))
                 continue
             sid = f"{SLOT_PREFIX}{len(slots):04d}{SLOT_SUFFIX}"
@@ -97,13 +109,13 @@ def _make_slots(encoded: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
             seq.append(("slot", sid))
 
     pos = 0
-    for m in placeholders.ANY_PH_RX.finditer(encoded):
+    for m in boundary.finditer(encoded):
         seg = encoded[pos : m.start()]
         if seg.strip():
             emit_prose(seg)
         elif seg:
             seq.append(("raw", seg))
-        seq.append(("ph", m.group(0)))
+        seq.append(("ph" if m[0].startswith("[[") else "raw", m[0]))
         pos = m.end()
     tail = encoded[pos:]
     if tail.strip():
@@ -195,13 +207,12 @@ class BudgetGuard:
 
 
 def _slots_user_obj(
-    c: ChunkIn,
     slots_map: dict[str, str],
-    failures_json: str,
     *,
     cfg: PipelineConfig,
+    values: dict[str, str],
 ) -> dict[str, Any]:
-    """Slots 调用 user JSON：slots + instructions + 可选 placeholder_values/failures。"""
+    """每次只发送待译的槽位及可选上下文。"""
     user_obj: dict[str, Any] = {
         "slots": slots_map,
         "instructions": (
@@ -210,10 +221,8 @@ def _slots_user_obj(
             "slot id to its translation. Keep ids unchanged."
         ),
     }
-    if c.ph_fragments:
-        user_obj["placeholder_values"] = prompts.truncate_value_frags(c.ph_fragments)
-    if failures_json:
-        user_obj["slot_validation_failures"] = failures_json
+    if values:
+        user_obj["placeholder_values"] = values
     return user_obj
 
 
@@ -603,10 +612,13 @@ async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断并发二分与
 
 
 async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装与校验
-    ctx: _ChunkCtx, encoded: str
+    ctx: _ChunkCtx, encoded: str, *, lock_tex: bool
 ) -> str | None:
     """热前缀 1 轮 ``slots`` JSON 兜底（共享同一 ``prefix.system`` 与 ``cache_key``）。"""
-    slots, seq = _make_slots(encoded)
+    slots, seq = _make_slots(encoded, lock_tex=lock_tex)
+    values = (
+        {} if lock_tex else prompts.truncate_value_frags(ctx.chunk.ph_fragments or {})
+    )
     if not slots or not ctx.can_call(1):
         return None
     keys = list(slots)
@@ -624,7 +636,7 @@ async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装
     translated: dict[str, str] = {}
     for i in range(0, len(keys), SLOTS_PER_BATCH):
         group = {k: slots[k] for k in keys[i : i + SLOTS_PER_BATCH]}
-        user_obj = _slots_user_obj(ctx.chunk, group, "", cfg=ctx.cfg)
+        user_obj = _slots_user_obj(group, cfg=ctx.cfg, values=values)
         user = prompts.compose_user_message(
             f"{ctx.chunk.kind} | slots",
             directive,
@@ -647,6 +659,8 @@ async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装
         for sid in group:
             val = data.get(sid)
             if not _valid_slot_text(val):
+                return None
+            if lock_tex and _TEX_BOUNDARY.search(val):
                 return None
             translated[sid] = val
 
@@ -680,7 +694,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     """KV 温热的有界单块翻译/修复入口（每块 ≤5 次调用，保 ``slots`` 可达）。
 
     - ``initial_failure is None``：先执行首轮单块调用（截断时走 ``_recover_k1_truncation``）；
-    - 校验失败进入有界修复链：
+    - 代码混排优先尝试一次本地槽位装配，失败后仍可纠错和二分；其余块按以下顺序修复：
       1. 热前缀带错重试（附 ``render_value_context`` + 上轮错误）；
       2. 按句并发二分（深度 1，左右对称子配额各 1 次，为 slots 预留预算）；
       3. 热前缀 1 轮 ``slots``；
@@ -761,8 +775,28 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
             )
         prev_zh, prev_err = zh0, err0
 
-    # 修复阶段统一记账为 retry
+    # 代码混排块优先由本地装配不可变区间。通用散文保留整段纠错以允许语序变化。
+    slots_first = not ctx.translation_only and "[[VERB_" in c.content
+
+    async def repair_slots() -> ChunkResult | None:
+        encoded = placeholders.encode_newlines(c.content)[0]
+        if (zh := await _try_hot_slots(ctx, encoded, lock_tex=slots_first)) is None:
+            return None
+        return ChunkResult(
+            chunk_id=c.chunk_id,
+            source=c.content,
+            translation=zh,
+            kind=c.kind,
+            status="partial",
+            batch_id=batch_id,
+            attempts=ctx.calls_made,
+            warnings=ctx.warnings,
+        )
+
     with usage_stage("retry"):
+        if slots_first and (recovered := await repair_slots()):
+            return recovered
+
         # 1. 热前缀带错重试 + render_value_context
         if ctx.can_call(1):
             try:
@@ -831,23 +865,12 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                     f"sentence-bisect failed: {piece_err or 'piece error'}"
                 )
 
-        # 3. 热前缀 1 轮 slots（校验二分后仍留 ≥1 次调用配额，确保可达）
-        slots_zh = (
-            None
-            if ctx.translation_only
-            else await _try_hot_slots(ctx, placeholders.encode_newlines(c.content)[0])
-        )
-        if slots_zh is not None:
-            return ChunkResult(
-                chunk_id=c.chunk_id,
-                source=c.content,
-                translation=slots_zh,
-                kind=c.kind,
-                status="partial",
-                batch_id=batch_id,
-                attempts=ctx.calls_made,
-                warnings=ctx.warnings,
-            )
+        if (
+            not ctx.translation_only
+            and not slots_first
+            and (recovered := await repair_slots())
+        ):
+            return recovered
 
     # 4. 全部修复路径耗尽或预算耗尽 → fallback_orig
     if ctx.budget_hit:

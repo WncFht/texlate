@@ -885,6 +885,26 @@ class _SlotsOnlyTranslator:
 
 
 class TestSlotsValueContext:
+    def test_code_repair_only_translates_text_and_restores_local_structure(
+        self,
+    ) -> None:
+        translator = _SlotsOnlyTranslator()
+        src = r"\textbf{First} [[VERB_4]] then [[MATH_2]]."
+        code = "original_function(payload)"
+        c = pl.ChunkIn(
+            "mixed", src, "para", ph_fragments={"[[VERB_4]]": code, "[[MATH_2]]": "$x$"}
+        )
+        (result,) = run_pipeline([c], translator=translator)
+        assert result.translation == r"\textbf{译文} [[VERB_4]]译文[[MATH_2]]."
+        first, repair = translator.calls
+        assert not first["response_format"]
+        assert repair["response_format"] == {"type": "json_object"}
+        assert code not in repair["user"]
+        assert "$x$" not in repair["user"]
+        assert r"\textbf" not in repair["user"]
+        assert "[[VERB_4]]" not in repair["user"]
+        assert not prompts.render_value_context({"[[VERB_4]]": code})
+
     def test_slots_placeholder_values_field(self) -> None:
         """slots JSON user 带截断口径一致的 placeholder_values 字段。"""
         t = _SlotsOnlyTranslator()

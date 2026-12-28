@@ -154,6 +154,14 @@ def _read(build_dir: Path) -> dict[str, Any]:
     raise RevisionMismatchError(msg)
 
 
+def matches_scan(build_dir: Path, scans: Mapping[str, ScanResult]) -> bool:
+    """旧稿可能使用未保护程序片段的扫描计划。只有完整摘要匹配才沿用。"""
+    try:
+        return _read(build_dir)["content"].get("plan") == _plan(scans)
+    except RevisionMismatchError:
+        return False
+
+
 def load_revision(
     build_dir: Path,
     scans: Mapping[str, ScanResult],

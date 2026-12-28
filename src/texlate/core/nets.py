@@ -494,7 +494,7 @@ def _keep_verbatim_run(run: str) -> bool:
     return covered / len(wms) >= _RESID_EN_NAME_CAP_SHARE
 
 
-def _tech_run(core: str) -> bool:
+def technical_payload(core: str) -> bool:
     """Run 是否技术负载（命令行/XML/代码/查询 payload）而非英文散句。
 
     逐 token 判定：含数字/结构符/括号/冒号/点号（``scipy.a.b(c)`` 调用
@@ -609,7 +609,7 @@ def residual_en_net(src: str, zh: str) -> list[str]:
     - **Tier-B 混血**：run 不在 src 且 alpha 词 ≥8 且拉丁字母 ≥40——
       非照抄的整句英文（改写/漏翻长句）；
     - **技术负载豁免**：run 半数以上 token 含数字/结构符/括号或以
-      ``-`` 起首（``_tech_run``）、或 verbatim run 整体是逗号分隔
+      ``-`` 起首（``technical_payload``）、或 verbatim run 整体是逗号分隔
       小写标识符清单（``_ident_list_run``，模块/关键字名表照抄）——
       命令行/XML/代码 payload 与名表照抄是正确态；
     - **人名/地址豁免**：run 为近全大写人名/专名列（de/y/von 类
@@ -637,7 +637,7 @@ def residual_en_net(src: str, zh: str) -> list[str]:
         if not core:
             continue
         words = _RESID_EN_WORD_RX.findall(run)
-        if _tech_run(core) or _keep_verbatim_run(run):
+        if technical_payload(core) or _keep_verbatim_run(run):
             continue
         if core in ss and (
             is_ttfamily or _ident_list_run(core) or _code_stmt_run(core)

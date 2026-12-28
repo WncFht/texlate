@@ -216,8 +216,13 @@ def is_prose(chunk: Chunk) -> bool:
     """单块散文判定：结构 ctx 救回 ∨ ≥3 distinct 功能词。"""
     if chunk.context in PROSE_CONTEXTS:
         return True
-    text = PH_RX.sub(" ", chunk.content).lower()
-    hits = {w for w in _WORD_RX.findall(text) if w in FUNCWORDS}
+    text = PH_RX.sub(" ", chunk.content)
+    return has_prose_words(text)
+
+
+def has_prose_words(text: str) -> bool:
+    """在源码边界内区分叙述和程序数据，不将缩进、等宽字体本身视作代码。"""
+    hits = {w for w in _WORD_RX.findall(text.lower()) if w in FUNCWORDS}
     return len(hits) >= _MIN_FUNCWORDS
 
 

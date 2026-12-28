@@ -748,6 +748,7 @@ async def replay_revision(  # noqa: PLR0913
         parse_base,
         base_dir,
         main_rel,
+        prior_build_dir=prior_build_dir,
         front_matter=config.front_matter,
         callbacks=callbacks,
     )
