@@ -31,8 +31,11 @@ if TYPE_CHECKING:
 MAX_TLXS_GROUPS: Final = MAX_SENT_GROUPS
 
 _ESCAPE_OR_BRACE_RX: Final = re.compile(r"\\.|[{}]")
-#: 组内禁止跨 TeX 段落边界（``\par`` 控制字或空行），以免 ``\pdfstartlink`` 失配 ``\pdfendlink``。
-_INTERNAL_PAR_RX: Final = re.compile(r"\\par(?![a-zA-Z@])|\n[ \t\r]*\n")
+#: 组内禁止跨 TeX 段落、展示数学或块环境边界（``\par``、空行、``\[``/``\]``、``$$``、``\begin{``），
+#: 以免 ``\pdfstartlink`` 被切入多段水平列表而导致 ``\pdfendlink`` 失配。
+_INTERNAL_VMODE_RX: Final = re.compile(
+    r"\\par(?![a-zA-Z@])|\n[ \t\r]*\n|\\\[|\\\]|\$\$|\\begin\{"
+)
 
 
 def tlxs_id(seq: int, group_idx: int) -> int:
@@ -103,7 +106,7 @@ def _safe_span(
     if _pending_arg(sub) is not None:
         return None
     expanded = expand_fn(sub)
-    if _INTERNAL_PAR_RX.search(mask_tex(expanded)) or not _is_safe_tlxs_head(
+    if _INTERNAL_VMODE_RX.search(mask_tex(expanded)) or not _is_safe_tlxs_head(
         expanded.lstrip()
     ):
         return None

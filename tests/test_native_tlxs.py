@@ -381,6 +381,23 @@ class TestTlxsInjection:
             lambda s: s,
         )
         assert len(ok_cmt) == 1
+        # 展示数学与块环境会切出水平列表，必须拒标以免 \pdfendlink 失配
+        for en_bad in (
+            r"We define \[x = 1\] as above.",
+            r"We define $$x = 1$$ as above.",
+            r"We have \begin{equation}x=1\end{equation} here.",
+        ):
+            assert (
+                compute_tlxs_groups(
+                    en_bad,
+                    "我们定义如下。",
+                    [[0, len(en_bad), 0, 7]],
+                    1,
+                    lambda s: s,
+                    lambda s: s,
+                )
+                == []
+            )
 
     def test_item_optional_arg_skipped_for_tlxs(self) -> None:
         tex = (
