@@ -1,20 +1,14 @@
 // @vitest-environment jsdom
-// Wave 3A 回归测试：
-//  1. 全部 6 套命名色板（paper/sepia/snow/dark/onedark/black）与 none（亮/暗 OS）
-//     的 WCAG 2.1 对比度达标（ink-2 ≥ 4.8、ink-3 ≥ 4.5、语义色 ≥ 4.5、on-accent ≥ 4.5）
-//  2. paper 面板与 base.css 暖白 #fdfbf5 对齐
-//  3. data-page-theme 与 data-theme 解耦（none + 暗 OS → data-theme=dark, data-page-theme=light）
-//     且文档面派生变量 --page-line / --page-chip / --page-danger 正确写入
-//  4. CSS 解耦/复用契约与 favicon 配色同步
-
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PAPER_THEMES, readerPalette, currentPdfTheme } from "../theme/palette";
 import {
-    PAPER_THEMES,
-    applyPaletteChrome,
-    paletteChromeVars,
-} from "../theme/palette";
+    applyInterfaceTheme,
+    interfaceScheme,
+    watchAppearance,
+    PAPER_THEME_IDS,
+} from "../theme/preferences";
 import { settingsStore } from "../stores/settings";
 
 function parseHex(hex: string): [number, number, number] {
@@ -92,14 +86,12 @@ function expectWcagAA(label: string, v: Record<string, string>) {
         contrastRatio(v["--on-accent"]!, v["--cinnabar"]!),
         `${label} on-accent on cinnabar`,
     ).toBeGreaterThanOrEqual(4.5);
-    expect(
-        contrastRatio(v["--page-danger"]!, v["--page-bg-color"]!),
-        `${label} page-danger on page-bg-color`,
-    ).toBeGreaterThanOrEqual(4.5);
 }
 
 afterEach(() => {
     settingsStore.setPaperTheme("auto");
+    settingsStore.setUiTheme("auto");
+    localStorage.clear();
     document.documentElement.removeAttribute("style");
     delete document.documentElement.dataset.theme;
     delete document.documentElement.dataset.pageTheme;
@@ -108,83 +100,88 @@ afterEach(() => {
     vi.resetModules();
 });
 
-describe("Wave 3A: WCAG AA 对比度（全部 6 套命名色板 + none 亮/暗）", () => {
-    for (const id of [
-        "paper",
-        "sepia",
-        "snow",
-        "dark",
-        "onedark",
-        "black",
-    ] as const) {
-        it(`色板 ${id} 满足 WCAG AA 且输出文档面派生变量`, () => {
-            const vars = paletteChromeVars(PAPER_THEMES[id]!)!;
-            expect(vars).not.toBeNull();
-            expectWcagAA(id, vars);
-            expect(vars["--page-line"]).toMatch(/^#[0-9a-f]{6}$/i);
-            expect(vars["--page-chip"]).toMatch(/^#[0-9a-f]{6}$/i);
-            expect(vars["--page-danger"]).toMatch(/^#[0-9a-f]{6}$/i);
+describe("界面和阅读纸色相互独立", () => {
+    it("固定界面保持基准对比度", () => {
+        const { light, dark } = readBaseCssTokens();
+        expectWcagAA("light", light);
+        expectWcagAA("dark", dark);
+    });
+    for (const scheme of ["light", "dark"] as const) {
+        it(`${scheme} 界面切换所有纸色不影响根节点或原生控件`, () => {
+            settingsStore.setUiTheme(scheme);
+            const root = document.documentElement;
+            applyInterfaceTheme(root);
+            const css = root.style.cssText;
+            for (const choice of PAPER_THEME_IDS) {
+                settingsStore.setPaperTheme(choice);
+                const p = readerPalette(currentPdfTheme());
+                expect(root.dataset.theme).toBe(scheme);
+                expect(root.style.colorScheme).toBe(scheme);
+                expect(root.style.cssText).toBe(css);
+                expect(root.dataset.pageTheme).toBeUndefined();
+                expect(
+                    Object.keys(p.style).every(
+                        (k) => k.startsWith("--page-") || k === "--gutter",
+                    ),
+                ).toBe(true);
+                for (const key of [
+                    "--page-fg",
+                    "--page-fg-2",
+                    "--page-fg-3",
+                    "--page-danger",
+                ] as const)
+                    expect(
+                        contrastRatio(p.style[key], p.style["--page-bg-color"]),
+                        choice + key,
+                    ).toBeGreaterThanOrEqual(4.5);
+                if (choice === "auto") expect(p.scheme).toBe(scheme);
+                if (choice === "none") expect(currentPdfTheme()).toBeNull();
+            }
         });
     }
-
-    it("none 模式（base.css 亮/暗基准）满足 WCAG AA", () => {
-        const { light, dark } = readBaseCssTokens();
-        expectWcagAA("none-light", light);
-        expectWcagAA("none-dark", dark);
+    it("跨标签同步，不将命名纸色写入界面设置", () => {
+        const dispose = watchAppearance();
+        try {
+            settingsStore.setUiTheme("light");
+            localStorage.setItem("texlate-paper-theme", "onedark");
+            window.dispatchEvent(
+                new StorageEvent("storage", { key: "texlate-paper-theme" }),
+            );
+            expect(currentPdfTheme()).toBe(PAPER_THEMES.onedark);
+            expect(interfaceScheme()).toBe("light");
+            localStorage.setItem("texlate-ui-theme", "dark");
+            window.dispatchEvent(
+                new StorageEvent("storage", { key: "texlate-ui-theme" }),
+            );
+            expect(interfaceScheme()).toBe("dark");
+            expect(currentPdfTheme()).toBe(PAPER_THEMES.onedark);
+        } finally {
+            dispose();
+        }
     });
-
-    it("paper 色板 --panel 与 base.css 暖白 #fdfbf5 对齐", () => {
-        const { light } = readBaseCssTokens();
-        const vars = paletteChromeVars(PAPER_THEMES.paper!)!;
-        expect(vars["--panel"]).toBe("#fdfbf5");
-        expect(vars["--panel"]).toBe(light["--panel"]);
-    });
-});
-
-describe("Wave 3A: data-page-theme 与 data-theme 解耦", () => {
-    it("palette=none 且 OS 暗色时：data-theme=dark、data-page-theme=light 且发射白纸派生变量", async () => {
+    it("只在跟随系统时响应系统变化，固定纸色独立保留", async () => {
         vi.resetModules();
-        vi.stubGlobal("matchMedia", (q: string) => ({
-            matches: q.includes("prefers-color-scheme: dark"),
-            media: q,
-            onchange: null,
-            addEventListener: vi.fn(),
-            removeEventListener: vi.fn(),
-            addListener: vi.fn(),
-            removeListener: vi.fn(),
-            dispatchEvent: vi.fn(),
-        }));
-        const mod = await import("../theme/palette");
-        const settingsMod = await import("../stores/settings");
-        settingsMod.settingsStore.setPaperTheme("none");
-
-        const el = document.documentElement;
-        mod.applyPaletteChrome(el);
-
-        expect(el.dataset.theme).toBe("dark");
-        expect(el.dataset.pageTheme).toBe("light");
-        expect(el.style.colorScheme).toBe("dark");
-        // 白纸派生色必须偏亮（不得渗入暗 chrome token）
-        expect(
-            relLum(el.style.getPropertyValue("--page-chip")),
-        ).toBeGreaterThan(0.8);
-        expect(
-            relLum(el.style.getPropertyValue("--page-line")),
-        ).toBeGreaterThan(0.7);
-        expect(el.style.getPropertyValue("--page-danger")).toBe("#9e2a16");
-    });
-
-    it("命名暗色/亮色色板同步落 data-page-theme", () => {
-        const el = document.documentElement;
-        settingsStore.setPaperTheme("onedark");
-        applyPaletteChrome(el);
-        expect(el.dataset.theme).toBe("dark");
-        expect(el.dataset.pageTheme).toBe("dark");
-
-        settingsStore.setPaperTheme("sepia");
-        applyPaletteChrome(el);
-        expect(el.dataset.theme).toBe("light");
-        expect(el.dataset.pageTheme).toBe("light");
+        const media = Object.assign(new EventTarget(), { matches: true });
+        vi.stubGlobal("matchMedia", () => media);
+        const pref = await import("../theme/preferences");
+        const palette = await import("../theme/palette");
+        const dispose = pref.watchAppearance();
+        try {
+            expect(pref.interfaceScheme()).toBe("dark");
+            expect(palette.currentPdfTheme()).toBe(palette.PAPER_THEMES.dark);
+            media.matches = false;
+            media.dispatchEvent(new Event("change"));
+            expect(pref.interfaceScheme()).toBe("light");
+            expect(palette.currentPdfTheme()).toBeNull();
+            pref.uiTheme.set("light");
+            pref.paperTheme.set("sepia");
+            media.matches = true;
+            media.dispatchEvent(new Event("change"));
+            expect(pref.interfaceScheme()).toBe("light");
+            expect(palette.currentPdfTheme()).toBe(palette.PAPER_THEMES.sepia);
+        } finally {
+            dispose();
+        }
     });
 });
 

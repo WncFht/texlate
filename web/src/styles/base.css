@@ -25,17 +25,8 @@
     --shadow-sm: 0 1px 2px rgb(33 27 18 / 12%);
     --shadow-pop: 0 8px 28px rgb(0 0 0 / 18%);
     --shadow-modal: 0 12px 40px rgb(0 0 0 / 25%);
-    /* 文档面色（与 chrome 面分族）：纸面本色 + 衬底 + 纸面墨色阶梯。
-       默认原生纸=白纸 + 中性浅灰衬底；命名色板由 pdfTheme.applyPaletteChrome
-       内联覆写（--paper-2 是下沉 chrome 面,不许再拿去当纸面衬底） */
-    --page-bg-color: #fff;
-    --page-fg: #1a1a1a;
-    --page-fg-2: #595959;
-    --page-fg-3: #737373;
-    --page-line: #e2e2e2;
-    --page-chip: #f1f1f1;
-    --page-danger: #9e2a16;
-    --gutter: #e8e8e8;
+    /* 原色 PDF 的衬底随界面明暗调整，其余纸色由阅读器局部设置。 */
+    --native-gutter: #e8e8e8;
     --font-ui:
         -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
@@ -83,7 +74,7 @@ html[data-theme="dark"] {
     --shadow-modal: 0 12px 40px rgb(0 0 0 / 60%);
     /* none 逃生口（暗 chrome+白纸面）：衬底归 chrome 下沉面——
        中性浅灰衬底在暗界面里是眩光，暗衬底才兜得住（Zotero/pdf.js 同惯例） */
-    --gutter: var(--paper-2);
+    --native-gutter: var(--paper-2);
     color-scheme: dark;
 }
 

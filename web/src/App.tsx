@@ -19,7 +19,7 @@ import ErrorFallback from "./components/ErrorFallback";
 import Link from "./components/Link";
 import ToastHost from "./components/ToastHost";
 import { immersive, route } from "./router";
-import { applyPaletteChrome } from "./theme/palette";
+import { applyInterfaceTheme, watchAppearance } from "./theme/preferences";
 import { taskStore } from "./stores/tasks";
 import { t } from "./i18n";
 
@@ -39,8 +39,8 @@ export function prefetchReader(): void {
 }
 
 export default function App() {
-    // 色板即全站主题（单轴合并）：chrome 唯一写者，跟随 paperTheme/osDark 自动重放
-    createEffect(() => applyPaletteChrome(document.documentElement));
+    createEffect(() => applyInterfaceTheme(document.documentElement));
+    onMount(() => onCleanup(watchAppearance()));
 
     onMount(() => {
         // 任务列表全局面：徽标/进行中提示/Tasks 页共享一份 store——

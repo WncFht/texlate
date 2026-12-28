@@ -16,9 +16,9 @@ import Link from "../../components/Link";
 import Segmented from "../../components/Segmented";
 import { editionInfo, editionsOf } from "../../library";
 import { goBack, navigate, route, setImmersive } from "../../router";
-import { settingsStore } from "../../stores/settings";
+
 import { taskStore } from "../../stores/tasks";
-import { PAPER_LABEL, PAPER_THEME_IDS } from "../../theme/palette";
+import PaperThemeSelect from "../../components/PaperThemeSelect";
 import {
     bindMenuDismiss,
     menuRoving,
@@ -165,31 +165,6 @@ export default function Toolbar(props: Props) {
         Boolean(props.onStats) ||
         Boolean(props.onShare);
     const closeMore = () => setMoreOpen(false);
-
-    const renderThemeSelect = (inMenu: boolean) => (
-        <select
-            class={
-                inMenu ? "tb-select tx-select" : "tb-select tb-opt tx-select"
-            }
-            role={inMenu ? "menuitem" : undefined}
-            tabIndex={inMenu ? -1 : undefined}
-            value={settingsStore.paperTheme()}
-            onChange={(e) =>
-                settingsStore.setPaperTheme(
-                    e.currentTarget.value as Parameters<
-                        typeof settingsStore.setPaperTheme
-                    >[0],
-                )
-            }
-            onKeyDown={inMenu ? stopMenuSelectNav : undefined}
-            aria-label={inMenu ? undefined : t.reader.appearance}
-            title={inMenu ? undefined : t.reader.appearance}
-        >
-            <For each={PAPER_THEME_IDS}>
-                {(id) => <option value={id}>{PAPER_LABEL[id]}</option>}
-            </For>
-        </select>
-    );
 
     const renderZoomSelect = (inMenu: boolean) => (
         <select
@@ -582,7 +557,10 @@ export default function Toolbar(props: Props) {
                                 <span class="tb-menu-label">
                                     {t.reader.appearance}
                                 </span>
-                                {renderThemeSelect(true)}
+                                <PaperThemeSelect
+                                    inMenu
+                                    onKeyDown={stopMenuSelectNav}
+                                />
                             </label>
                             <button
                                 type="button"

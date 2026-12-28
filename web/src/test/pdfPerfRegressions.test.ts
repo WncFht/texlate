@@ -83,10 +83,18 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
         currentScale = 1;
         currentScaleValue = "page-width";
         currentPageNumber = 1;
-        constructor(opts: { container: HTMLElement }) {
+        constructor(
+            private opts: {
+                container: HTMLElement;
+                eventBus: { dispatch(name: string): void };
+            },
+        ) {
             this.container = opts.container;
         }
-        setDocument() {}
+        setDocument(doc: unknown) {
+            if (doc)
+                queueMicrotask(() => this.opts.eventBus.dispatch("pagesinit"));
+        }
         update() {}
     },
 }));
@@ -497,12 +505,20 @@ describe("Track 2A: pdfSession 懒加载 downloadInfo", () => {
         document.body.appendChild(container);
         container.appendChild(viewerEl);
 
+        const ready = vi.fn();
         const session = createPdfSession({
             url: "/api/test.pdf",
             container,
             viewerEl,
+            onReady: ready,
+            scaleValue: "125%",
         });
+        await Promise.resolve();
+        expect(ready).not.toHaveBeenCalled();
         await vi.waitFor(() => expect(session.loaded()).toBe(true));
+        expect(session.viewer.currentScale).toBe(1.25);
+        session.eventBus.dispatch("pagesinit", {});
+        expect(ready).toHaveBeenCalledTimes(1);
 
         // 打开 PDF 时绝不急切拉取 getDownloadInfo
         await Promise.resolve();

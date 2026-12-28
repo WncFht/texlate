@@ -51,7 +51,7 @@ import Settings from "../pages/Settings";
 import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
 import { toast } from "../stores/toastStore";
-import { applyPaletteChrome } from "../theme/palette";
+import { applyInterfaceTheme } from "../theme/preferences";
 import { handlersOf, mkChannel, mkSnap, trackWatches } from "./_taskkit";
 import { mountToBody } from "./helpers";
 
@@ -147,10 +147,10 @@ describe("P0: 主题 color-scheme 防渗漏", () => {
         expect(css).toContain('html[data-theme="light"]');
     });
 
-    it("palette.applyPaletteChrome 在无自定义色板时仍显式设置 inline colorScheme", () => {
+    it("applyInterfaceTheme 在无自定义色板时仍显式设置 inline colorScheme", () => {
         settingsStore.setPaperTheme("none");
         const el = document.documentElement;
-        applyPaletteChrome(el);
+        applyInterfaceTheme(el);
         expect(
             el.style.colorScheme === "light" || el.style.colorScheme === "dark",
         ).toBe(true);

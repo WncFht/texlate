@@ -559,10 +559,10 @@
 }
 
 .pane-html-body .katex-error {
-    color: var(--cinnabar-deep);
+    color: var(--page-danger);
     font-family: var(--font-mono);
     font-size: 0.85em;
-    background: color-mix(in srgb, var(--cinnabar) 8%, transparent);
+    background: color-mix(in srgb, var(--page-danger) 8%, transparent);
     padding: 0 3px;
     border-radius: 3px;
 }

@@ -3,7 +3,7 @@
  * 以及完整生命周期销毁。
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import {
     AnnotationEditorType,
     getDocument,
@@ -205,7 +205,7 @@ export function createPdfSession(opts: {
     const pageDiv = (page: number): HTMLElement | undefined =>
         pageViews()[page - 1]?.div;
 
-    const onPagesInit = () => {
+    const applyInitialScale = () => {
         if (disposed) return;
         const sv =
             (typeof opts.scaleValue === "function"
@@ -225,6 +225,17 @@ export function createPdfSession(opts: {
         if (isRelativeFitScale(sv) && opts.container.clientWidth <= 0) return;
         viewer.currentScaleValue = sv;
     };
+    // setDocument 返回时页面节点可能还未创建。等 PDF.js 建好页面并设置缩放后
+    // 再通知窗格恢复阅读位置，避免把尚无布局的第一页写回服务器。
+    const onPagesInit = () => {
+        const doc = untrack(docSig);
+        if (disposed || !doc) return;
+        applyInitialScale();
+        if (!untrack(loaded)) {
+            setLoaded(true);
+            opts.onReady?.(doc);
+        }
+    };
     const onPageChanging = (e: { pageNumber?: number }) => {
         if (typeof e?.pageNumber === "number") setPageNumber(e.pageNumber);
     };
@@ -235,6 +246,11 @@ export function createPdfSession(opts: {
     eventBus.on("pagesinit", onPagesInit);
     eventBus.on("pagechanging", onPageChanging);
     eventBus.on("annotationeditormodechanged", onEditorModeChanged);
+
+    const onLoadError = (err: unknown) => {
+        if (!disposed)
+            setError(err instanceof Error ? err.message : String(err));
+    };
 
     // 异步装载 PDF 文档
     loadingTask = getDocument({
@@ -255,6 +271,7 @@ export function createPdfSession(opts: {
             setDocSig(pdfDocument);
             setNumPages(pdfDocument.numPages);
             viewer.setDocument(pdfDocument);
+            void viewer.pagesPromise?.catch(onLoadError);
             linkService.setDocument(pdfDocument, null);
             findController.setDocument(pdfDocument);
             for (const v of pageViews()) {
@@ -273,9 +290,6 @@ export function createPdfSession(opts: {
                 annotCb = (type: string | null) => setHasAnnot(type !== null);
                 storage.onAnnotationEditor = annotCb;
             }
-
-            setLoaded(true);
-            opts.onReady?.(pdfDocument);
 
             // 后台拉取大纲/附件/元数据（不阻塞首屏就绪；filesize 延后至 ensureDownloadInfo 按需获取）
             void Promise.allSettled([
@@ -342,11 +356,7 @@ export function createPdfSession(opts: {
                 );
             });
         })
-        .catch((err) => {
-            if (disposed) return;
-            const msg = err instanceof Error ? err.message : String(err);
-            setError(msg);
-        });
+        .catch(onLoadError);
 
     const themeTarget: PdfThemeTarget = {
         get document() {

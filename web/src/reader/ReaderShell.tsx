@@ -4,6 +4,7 @@
 
 import {
     createEffect,
+    createMemo,
     createSignal,
     For,
     lazy,
@@ -12,6 +13,7 @@ import {
     Show,
     Suspense,
 } from "solid-js";
+import { currentPdfTheme, readerPalette } from "../theme/palette";
 import type { KeptRef } from "../api/client";
 import { keptRefs } from "../stores/keptRefs";
 import { settingsStore } from "../stores/settings";
@@ -233,7 +235,16 @@ export default function ReaderShell(props: ReaderShellProps) {
             const ds = nav.deepSeqTarget(side);
             const saved = ds ? null : store.info()?.reading?.positions?.[side];
             const target = ds ?? saved;
-            if (target) queueMicrotask(() => safeJump(target));
+            if (target)
+                queueMicrotask(() => {
+                    // 两栏都保存了位置时，恢复产生的滚动不能反向覆盖另一栏。
+                    if (
+                        saved &&
+                        store.info()?.reading?.positions?.[other(side)]
+                    )
+                        nav.holdAfterJump();
+                    safeJump(target);
+                });
         } else if (nav.engine()?.syncing && side !== store.active()) {
             nav.engine()?.alignNow(store.handles()[store.active()] ?? h);
         }
@@ -525,9 +536,14 @@ export default function ReaderShell(props: ReaderShellProps) {
     const statsPill = () =>
         formatStatsPill(store.resultStats(), store.task()?.published_engine);
 
+    const paper = createMemo(() => readerPalette(currentPdfTheme()));
     // ---------- 渲染 ----------
     return (
-        <div class="reader">
+        <div
+            class="reader"
+            data-page-theme={paper().scheme}
+            style={paper().style}
+        >
             <Show when={store.fatal()}>
                 <main class="reader-fatal">
                     <p>{store.fatal()}</p>

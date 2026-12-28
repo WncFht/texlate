@@ -601,7 +601,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--gutter);
+    background: var(--paper-2);
     color: var(--ink-2);
     font-size: 13px;
     z-index: 4;

@@ -1,6 +1,8 @@
 // 设置 store —— settings.json 只剩任务策略/外观键；端点凭据唯一事实源
 // 是 channels.json（channels 段即其 UI 面）。
 
+import { uiTheme, paperTheme } from "../theme/preferences";
+export type { PaperThemeChoice, UiThemeChoice } from "../theme/preferences";
 import { createSignal } from "solid-js";
 import { fetchHealthShared } from "../home/health";
 import {
@@ -27,38 +29,6 @@ const [channels, setChannels] = createSignal<ChannelsView | null>(null);
 const [channelsOff, setChannelsOff] = createSignal(false);
 // 服务商预设目录——新建渠道预填面；拉过一次即驻留（静态目录）
 const [channelPresets, setChannelPresets] = createSignal<ChannelPreset[]>([]);
-
-// ---- 外观（单轴合并，§ADR-0020 二次追加）----
-// 8 档色板是全站唯一外观轴：纸面配色与 chrome 同源派生，不再存在独立
-// 「界面主题」。auto=OS 对（亮→原纸+亮 chrome；暗→暖黑对）；
-// none=原纸+OS chrome（逃生口：暗 OS 下仍可达白纸+暗界面）；
-// 命名槽=锁定 {纸面,chrome} 对。OS 监听与 chrome 落点在 pdfTheme.ts。
-export type PaperThemeChoice =
-    "auto" | "none" | "dark" | "onedark" | "black" | "snow" | "sepia" | "paper";
-const PAPER_KEY = "texlate-paper-theme";
-
-const readPaperTheme = (): PaperThemeChoice => {
-    try {
-        const v = localStorage.getItem(PAPER_KEY);
-        if (
-            v === "auto" ||
-            v === "none" ||
-            v === "dark" ||
-            v === "onedark" ||
-            v === "black" ||
-            v === "snow" ||
-            v === "sepia" ||
-            v === "paper"
-        )
-            return v;
-    } catch {
-        /* localStorage 禁用/node 环境 */
-    }
-    return "auto";
-};
-
-const [paperTheme, setPaperThemeSig] =
-    createSignal<PaperThemeChoice>(readPaperTheme());
 
 // ---- 划词浮条（sel-system FloatBar 总开关，默认开）----
 // localStorage "texlate-floatbar"：'0'/'off'/'false' → 关；缺省/其他 → 开。
@@ -97,21 +67,15 @@ export const settingsStore = {
     settings,
     loaded,
     serverMode,
-    paperTheme,
+    paperTheme: paperTheme.get,
+    setPaperTheme: paperTheme.set,
+    uiTheme: uiTheme.get,
+    setUiTheme: uiTheme.set,
     floatbar,
     sentAlign,
     channels,
     channelsOff,
     channelPresets,
-
-    setPaperTheme(choice: PaperThemeChoice) {
-        setPaperThemeSig(choice);
-        try {
-            localStorage.setItem(PAPER_KEY, choice);
-        } catch {
-            /* 同上 */
-        }
-    },
 
     setFloatbar(on: boolean) {
         setFloatbarSig(on);

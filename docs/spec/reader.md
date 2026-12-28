@@ -46,7 +46,9 @@ PDF 视图直接基于 `pdfjs-dist@6.3.289` 的文档与渲染管线组织为模
 
 ## 外观与主题
 
-纸张色板为全站统一外观状态：命名色板同时控制纸面与界面配色，`auto` 跟随系统，`none` 保留原纸并跟随系统明暗。
+界面主题 `texlate-ui-theme` 决定根节点的 `data-theme` 和原生控件明暗，默认跟随操作系统。阅读纸色沿用 `texlate-paper-theme`，在阅读器容器上设置 `data-page-theme` 和文档颜色变量。`auto` 跟随界面，`none` 保留 PDF 原色。指定纸色后，切换界面主题不会重绘 PDF。
+
+PDF 窗格等到 PDF.js 发出 `pagesinit` 并应用初始缩放后再恢复页内位置。双栏都有历史位置时，恢复期间暂停反向滚动同步，用户主动滚动后恢复联动。
 
 PDF 页面改色在文档实例级渲染路径上接入（`web/src/reader/pdf/blender.ts` 与 `pdfTheme.ts`），不篡改全局 Canvas 原型、不 fork `pdfjs-dist`。彩色图、照片与扫描页分别处理；切换外观触发页面与缩略图重绘。视觉改色仅影响阅读渲染，不改动可下载 PDF 文件。
 

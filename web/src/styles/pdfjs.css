@@ -34,5 +34,5 @@
 /* ---------- 页面对位 ----------
    canvas 像素由 Blender 渲染期接管（web/src/reader/pdf/blender.ts + pdfTheme.ts,
    ADR-0020）——中性色映射色板 ramp、彩色保 Lab 色相、图片按类分治。
-   .page 底色 --page-bg-color 与 --gutter 是全局文档面 token，
-   由 applyPaletteChrome 在 documentElement 落（null 主题回 base.css 默认）。 */
+   .page 底色 --page-bg-color 与 --gutter 只在 .reader 内继承，
+   更改纸色不影响站点导航。 */

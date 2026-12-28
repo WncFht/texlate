@@ -1,7 +1,7 @@
 // Settings —— 渠道（channels.json）是唯一端点/凭据配置面，居首；
 // 下方表单只剩任务策略/外观键（key 与端点不落地 settings）。
 
-import { createSignal, onCleanup, onMount, Show, For } from "solid-js";
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { settingsStore } from "../stores/settings";
 import ChannelsPanel from "../channels/ChannelsPanel";
 import Segmented from "../components/Segmented";
@@ -20,7 +20,8 @@ import {
     t,
     type LangChoice,
 } from "../i18n";
-import { PAPER_LABEL, PAPER_THEME_IDS } from "../theme/palette";
+import PaperThemeSelect from "../components/PaperThemeSelect";
+import { UI_THEME_IDS } from "../theme/preferences";
 
 export default function Settings() {
     const [targetLang, setTargetLang] = createSignal("zh-CN");
@@ -320,30 +321,24 @@ export default function Settings() {
                 class="settings-local"
                 aria-label={t.settings.readingPrefs}
             >
-                {/* 外观=色板即全站主题(ADR-0020 二次追加):纸面+chrome 同源
-                    配对,唯一外观轴——不再存在独立的界面亮暗选择 */}
+                <div class="settings-field">
+                    <span>{t.settings.appearance}</span>
+                    <Segmented
+                        ariaLabel={t.settings.appearance}
+                        options={UI_THEME_IDS.map((value) => ({
+                            value,
+                            label: t.settings.schemes[value],
+                        }))}
+                        value={settingsStore.uiTheme()}
+                        onChange={settingsStore.setUiTheme}
+                    />
+                </div>
                 <label>
                     <span>
-                        {t.settings.appearance}
+                        {t.reader.appearance}
                         <em class="muted">{t.settings.appearanceHint}</em>
                     </span>
-                    <select
-                        class="tx-select"
-                        value={settingsStore.paperTheme()}
-                        onChange={(e) =>
-                            settingsStore.setPaperTheme(
-                                e.currentTarget.value as Parameters<
-                                    typeof settingsStore.setPaperTheme
-                                >[0],
-                            )
-                        }
-                    >
-                        <For each={PAPER_THEME_IDS}>
-                            {(id) => (
-                                <option value={id}>{PAPER_LABEL[id]}</option>
-                            )}
-                        </For>
-                    </select>
+                    <PaperThemeSelect />
                 </label>
                 {/* 划词浮条 + 句游标提示（sel-system——localStorage 即时生效，
                     不走后端 settings 通道） */}

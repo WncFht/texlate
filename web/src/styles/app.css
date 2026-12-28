@@ -11,5 +11,5 @@
 @import "./states.css"; /* 路由懒加载 veil / 空态 / 骨架行 */
 @import "./retrymenu.css"; /* 任务行 ↻ 重试迷你菜单 / 维护菜单 */
 @import "./responsive.css"; /* Shell 响应式 */
-@import "./motion.css"; /* reduced-motion & theme-anim 全局覆盖 */
+@import "./motion.css"; /* 减少动态效果 */
 @import "./toast.css"; /* app 级 toast 栈（ToastHost + toastStore） */
