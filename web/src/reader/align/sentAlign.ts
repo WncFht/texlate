@@ -5,12 +5,12 @@
  */
 
 import type { Pos } from "../logic/alignment";
+import { clamp } from "../logic/paneUtils";
 import { forEachSliced } from "../logic/sync";
 import { injectSentSpans, stripSentSpans, type SentInfo } from "./sentInject";
 import type { SaSide } from "./sentSeg";
 import {
     alignBeads,
-    clamp,
     extractSentAnchors,
     otherSide,
     type Bead,

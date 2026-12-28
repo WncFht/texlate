@@ -25,7 +25,7 @@ import ProgressGrid from "../components/ProgressGrid";
 import { fmtCompactTokens, type ResultStats } from "../taskStats";
 import { t } from "../i18n";
 import { other, type DocId, type Pos } from "./logic/alignment";
-import { annotFileName } from "./logic/paneUtils";
+import { annotFileName, clamp } from "./logic/paneUtils";
 import Toolbar from "./chrome/Toolbar";
 import TaskProgress from "./chrome/TaskProgress";
 import { FloatBar } from "./chrome/FloatBar";
@@ -44,18 +44,20 @@ import HtmlPane from "./panes/HtmlPane";
 import DomPane from "./panes/DomPane";
 import GuidePane from "./panes/GuidePane";
 import { createReaderStore, type AnyHandle } from "./state/readerStore";
-import { createNavController } from "./state/navController";
+import {
+    createNavController,
+    SPLIT_PCT_MAX,
+    SPLIT_PCT_MIN,
+} from "./state/navController";
 import { createCommandBus } from "./state/commandBus";
 import { createAlignController } from "./state/alignController";
 
 const PdfPane = lazy(() => import("./panes/PdfPane"));
 
 const SPLIT_PCT_KEY = "texlate.reader.splitPct";
-const SPLIT_PCT_MIN = 0.25;
-const SPLIT_PCT_MAX = 0.75;
 
 const clampSplit = (v: number): number =>
-    Math.min(SPLIT_PCT_MAX, Math.max(SPLIT_PCT_MIN, v));
+    clamp(v, SPLIT_PCT_MIN, SPLIT_PCT_MAX);
 
 const readSavedSplit = (): number | null => {
     try {
@@ -184,6 +186,9 @@ export default function ReaderShell(props: ReaderShellProps) {
 
     // 分栏条/空白区滚轮转发到活动窗格
     onMount(() => {
+        if (store.view() !== "html" && store.view() !== "dom") {
+            void PdfPane.preload().catch(() => {});
+        }
         const onWheel = (e: WheelEvent) => {
             if (e.ctrlKey || e.metaKey || !panesEl) return;
             const tgt = e.target as Element | null;
@@ -773,8 +778,8 @@ export default function ReaderShell(props: ReaderShellProps) {
                             aria-orientation="vertical"
                             aria-label={t.reader.splitDivider}
                             aria-valuenow={Math.round(nav.splitPct() * 100)}
-                            aria-valuemin={25}
-                            aria-valuemax={75}
+                            aria-valuemin={Math.round(SPLIT_PCT_MIN * 100)}
+                            aria-valuemax={Math.round(SPLIT_PCT_MAX * 100)}
                             title={t.reader.splitDividerTip}
                             style={{
                                 cursor: "col-resize",

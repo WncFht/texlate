@@ -293,7 +293,7 @@ const normSide = (raw: string | null): PaneSide | null =>
           ? "zh"
           : null;
 
-const MATH_SEL = "math, .katex, mjx-container";
+export const MATH_SEL = "math, .katex, mjx-container";
 const CITE_SEL =
     "a.cite-ref, .ltx_cite, a.ltx_ref[href^='#'], a[href^='#bib.'], a[href^='#cite.'], section.linkAnnotation a[href^='#']";
 const NONTEXT_SEL = "table, math, img, svg, figure, video, canvas, iframe";

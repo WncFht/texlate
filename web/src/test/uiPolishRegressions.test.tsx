@@ -413,15 +413,15 @@ describe("Wave 3B: pdfDestIndex 原子 scanPage 与 abort 缓存清理", () => {
         });
 
         // 首次 getTextContent 抛错：destSites 必须为空（未半提交）
-        await idx.scanPage(1);
+        await idx.scanPage(1, { needSeq: true });
         expect(idx.destSites.get("cite.alpha")).toBeUndefined();
         expect(getPageCalls).toBe(1);
 
         // 重试成功：原子写入 1 份 site，且再次 scanPage(1) 命中 scannedPages 跳过
         failText = false;
-        await idx.scanPage(1);
+        await idx.scanPage(1, { needSeq: true });
         expect(idx.destSites.get("cite.alpha")?.length).toBe(1);
-        await idx.scanPage(1);
+        await idx.scanPage(1, { needSeq: true });
         expect(idx.destSites.get("cite.alpha")?.length).toBe(1);
 
         // abort 清理 pageObjCache/resolvedSingle 不抛错

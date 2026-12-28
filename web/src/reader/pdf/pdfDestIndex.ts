@@ -73,13 +73,13 @@ export interface PdfDestIndex {
     readonly destPos: Map<number, DestPosRow[]>;
     readonly destPoint: Map<string, DestPointRow>;
     readonly seqPageMap: Map<number, SeqPageRow>;
-    /** Tier 1：扫描 [centerPage - 2, centerPage + 2] 视口窗（已扫页 O(1) 跳过） */
+    /** Tier 1：扫描 [centerPage - 2, centerPage + 2] 视口窗的引用站点（默认跳过 getTextContent） */
     scanWindow(centerPage: number): void;
-    /** 扫描单页（已扫/在扫去重；needSeq=false 时跳过 getTextContent） */
+    /** 扫描单页（已扫/在扫去重；默认 needSeq=false 跳过 getTextContent） */
     scanPage(page: number, opts?: { needSeq?: boolean }): Promise<void>;
     /** Tier 2：单 dest 按需解析落点（缓存进 destPoint/destPos） */
     resolveDest(name: string): Promise<DestPointRow | null>;
-    /** Tier 3a：按需触发全文档剩余页扫描（needSeq=false 仅扫引用站点） */
+    /** Tier 3a：按需触发全文档剩余页扫描（默认 needSeq=false 仅扫引用站点） */
     ensureAllPages(opts?: { needSeq?: boolean }): Promise<void>;
     /** Tier 3b：按需触发 getDestinations() 全词表落点解析（⌘-Inspect / 右键本体） */
     ensureAllDestPoints(): Promise<void>;
@@ -328,7 +328,7 @@ export function createPdfDestIndex(deps: {
         if (aborted) return Promise.resolve();
         const total = deps.numPages();
         if (page < 1 || (total > 0 && page > total)) return Promise.resolve();
-        const needSeq = opts?.needSeq ?? true;
+        const needSeq = opts?.needSeq ?? false;
         const needAnnot = !annotScannedPages.has(page);
         const wantSeq = needSeq && !seqScannedPages.has(page);
         if (!needAnnot && !wantSeq) return Promise.resolve();
@@ -427,7 +427,7 @@ export function createPdfDestIndex(deps: {
 
     const ensureAllPages = (opts?: { needSeq?: boolean }): Promise<void> => {
         if (aborted) return Promise.resolve();
-        const needSeq = opts?.needSeq ?? true;
+        const needSeq = opts?.needSeq ?? false;
         if (allSeqPromise) return allSeqPromise;
         if (!needSeq && allAnnotPromise) return allAnnotPromise;
         const total = deps.numPages();

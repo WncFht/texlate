@@ -5,6 +5,7 @@
 import type { DualChunk } from "../../api/client";
 import { splitSentences, type SaSide } from "../align/sentSeg";
 import { other, type DocId, type Pos } from "../logic/alignment";
+import { isPromise } from "../logic/paneUtils";
 import type {
     OverlaySide,
     PdfSentOverlay,
@@ -618,9 +619,6 @@ export interface PdfCursorDeps {
     suppressed?(): boolean;
     onNotify?(kind: "info" | "ok" | "err", msg: string): void;
 }
-
-const isPromise = <T>(v: T | Promise<T>): v is Promise<T> =>
-    v != null && typeof (v as Promise<T>).then === "function";
 
 const overlaySideOf = (side: DocId): OverlaySide =>
     side === "translated" ? "zh" : "en";

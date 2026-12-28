@@ -78,13 +78,7 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             store = createReaderStore({ taskId: () => "t_par" });
         });
 
-        const loadPromise = store.loadReader({
-            preserveReading: false,
-            revKey: "rev:1:done",
-            skipSnapshot: true,
-        });
-
-        // 双流立即并行发出（无需等待 api.files 返回）
+        // 冷启动即并行发出 api.snapshot / api.reader / api.files（无需串行等待）
         expect(readerSpy).toHaveBeenCalledTimes(1);
         expect(filesSpy).toHaveBeenCalledTimes(1);
 
@@ -106,7 +100,7 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         // Stream B 尚未结案，dual 仍为 undefined
         expect(store.dual()).toBeUndefined();
 
-        // Stream B 完成：loadReader() 才结案，且 dual 已就绪
+        // Stream B 完成：dual 就绪，且未重复请求 api.reader
         filesDef.resolve({
             artifacts: { dual_json: { sha256: "abc123", url: "/dual.json" } },
         });
@@ -124,8 +118,10 @@ describe("1. readerStore 并发双流 loadReader()", () => {
                 { status: 200 },
             ),
         );
-        await loadPromise;
-        expect(store.dual()?.chunks?.[0]?.zh).toBe("你好");
+        await vi.waitFor(() =>
+            expect(store.dual()?.chunks?.[0]?.zh).toBe("你好"),
+        );
+        expect(readerSpy).toHaveBeenCalledTimes(1);
 
         dispose();
     });
@@ -237,6 +233,45 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         snapDef.resolve(
             snap("t_cached_done", { status: "done", published_rev: 3 }),
         );
+        dispose();
+    });
+
+    it("冷启动未命中缓存时并行拉 snapshot/reader/files；非终态且 reader 报错时不置 fatal 并进入 watch", async () => {
+        const snapDef = deferred<TaskSnapshot>();
+        vi.spyOn(api, "snapshot").mockReturnValue(snapDef.promise);
+        const readerSpy = vi
+            .spyOn(api, "reader")
+            .mockRejectedValue(new Error("no reader"));
+        const filesSpy = vi
+            .spyOn(api, "files")
+            .mockResolvedValue({ artifacts: {} } as never);
+        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
+        const watchSpy = vi
+            .spyOn(taskStore, "watch")
+            .mockReturnValue({ close: vi.fn(), closed: false });
+
+        let dispose!: () => void;
+        let store!: ReturnType<typeof createReaderStore>;
+        createRoot((d) => {
+            dispose = d;
+            store = createReaderStore({ taskId: () => "t_cold_active" });
+        });
+
+        expect(readerSpy).toHaveBeenCalledTimes(1);
+        expect(filesSpy).toHaveBeenCalledTimes(1);
+
+        snapDef.resolve(
+            snap("t_cold_active", { status: "translating", progress: 20 }),
+        );
+        await vi.waitFor(() => {
+            expect(store.task()?.status).toBe("translating");
+            expect(watchSpy).toHaveBeenCalledWith("t_cold_active");
+        });
+        expect(store.fatal()).toBe("");
+        expect(store.info()).toBeNull();
+        expect(store.readerGone()).toBe(false);
+
         dispose();
     });
 

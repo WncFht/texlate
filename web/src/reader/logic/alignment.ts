@@ -14,6 +14,7 @@ import type {
     Pos,
     RegionCoord,
 } from "../../api/client";
+import { clamp } from "./paneUtils";
 
 export type { Alignment, AlignmentPair, AlignmentRegion, Pos, RegionCoord };
 
@@ -25,8 +26,6 @@ export type PosMap = (pos: Pos, from: Side) => Pos;
 /** 对侧名——ReaderShell / navController 与 mapper 共用 */
 export const other = (s: Side): Side =>
     s === "original" ? "translated" : "original";
-const clamp = (v: number, lo: number, hi: number) =>
-    Math.min(Math.max(v, lo), hi);
 
 /** 双栏分界：x（页宽分位）≥ 此值 → 右栏。seqpos keyCmp、行带收窄、
     栏降级守卫共用口径——凭感觉改这值会让四处判定互相错位。 */

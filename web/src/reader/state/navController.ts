@@ -22,7 +22,7 @@ import {
 import { taskStore } from "../../stores/tasks";
 import type { Mode } from "../chrome/Toolbar";
 import { other, type DocId, type Pos } from "../logic/alignment";
-import { zoomToFontPx } from "../logic/paneUtils";
+import { clamp, zoomToFontPx } from "../logic/paneUtils";
 import {
     capturePos,
     jumpTo,
@@ -40,8 +40,8 @@ import type { AnyHandle, ReaderStore } from "./readerStore";
 
 const JUMPBACK_PX = 500;
 const SAVE_DEBOUNCE_MS = 1000;
-const SPLIT_MIN = 0.15;
-const SPLIT_MAX = 0.85;
+export const SPLIT_PCT_MIN = 0.25;
+export const SPLIT_PCT_MAX = 0.75;
 
 export function createNavController(store: ReaderStore) {
     const [pageNums, setPageNums] = createSignal<Record<DocId, number>>({
@@ -596,7 +596,7 @@ export function createNavController(store: ReaderStore) {
             if (r.width <= 0) return;
             const frac = (ev.clientX - r.left) / r.width;
             const logical = store.swapped() ? 1 - frac : frac;
-            setSplitPct(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, logical)));
+            setSplitPct(clamp(logical, SPLIT_PCT_MIN, SPLIT_PCT_MAX));
         };
         const up = () => {
             bar.removeEventListener("pointermove", move);

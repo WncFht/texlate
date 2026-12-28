@@ -421,11 +421,11 @@ describe("P0 #5: hjfy-pdflatex 多片段 /TLXC BDC 锚全收集", () => {
             currentPage: () => 2,
         });
 
-        // 先扫第 2 页，再扫第 1 页（乱序）
-        await idx.scanPage(2);
+        // 先扫第 2 页，再扫第 1 页（乱序；显式开启 needSeq 扫 /TLXC）
+        await idx.scanPage(2, { needSeq: true });
         expect(idx.seqPageMap.get(12)?.page).toBe(2);
 
-        await idx.scanPage(1);
+        await idx.scanPage(1, { needSeq: true });
         const row = idx.seqPageMap.get(12)!;
         // 必须取最早页 1，且 [begin, end] 覆盖本页全部 /TLXC 片段（item 0..5，非首片段 0..2）
         expect(row.page).toBe(1);
@@ -686,15 +686,16 @@ describe("生命周期与 3 级懒加载回归", () => {
         dispose();
     });
 
-    it("PdfDestIndex.scanWindow: 100 页文档仅扫 currentPage ± 2（≤5 页）", async () => {
+    it("PdfDestIndex.scanWindow: 100 页文档仅扫 currentPage ± 2（≤5 页）且默认跳过 getTextContent", async () => {
         const scanned: number[] = [];
+        const getTextContent = vi.fn(async () => ({ items: [] }));
         const fakeDoc = {
             getPage: vi.fn(async (n: number) => {
                 scanned.push(n);
                 return {
                     getViewport: () => ({ width: 600, height: 800 }),
                     getAnnotations: async () => [],
-                    getTextContent: async () => ({ items: [] }),
+                    getTextContent,
                 };
             }),
         } as unknown as PdfDocLike;
@@ -709,5 +710,6 @@ describe("生命周期与 3 级懒加载回归", () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(scanned.sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12]);
         expect(scanned.length).toBeLessThanOrEqual(5);
+        expect(getTextContent).not.toHaveBeenCalled();
     });
 });

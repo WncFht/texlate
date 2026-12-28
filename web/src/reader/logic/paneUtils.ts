@@ -178,6 +178,16 @@ export function classifyDestName(name: string): Exclude<CiteKind, null> {
     return "other";
 }
 
+// ------------------------------------------------------------ 通用基础工具
+
+export const clamp = (v: number, lo: number, hi: number): number =>
+    Math.min(Math.max(v, lo), hi);
+
+export const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+export const isPromise = <T>(v: T | Promise<T>): v is Promise<T> =>
+    v != null && typeof (v as Promise<T>).then === "function";
+
 // ------------------------------------------------------------ 时间格式化
 
 export { fmtClock, fmtElapsed } from "../../time";

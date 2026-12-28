@@ -135,6 +135,18 @@ export default defineConfig({
     build: {
         target: "es2022",
         chunkSizeWarningLimit: 1100,
+        rolldownOptions: {
+            output: {
+                codeSplitting: {
+                    groups: [
+                        {
+                            name: "mathml-to-latex",
+                            test: /node_modules[\\/]mathml-to-latex[\\/]/,
+                        },
+                    ],
+                },
+            },
+        },
     },
     test: {
         environment: "node",

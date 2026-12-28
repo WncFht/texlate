@@ -4,6 +4,7 @@
  */
 
 import type { Pos } from "../logic/alignment";
+import { clamp01 } from "../logic/paneUtils";
 
 /** 归一化矩形：[1-based 页码, x0, y0, x1, y1]，坐标 ∈ [0, 10000]（左上原点）。 */
 export type SentRect = readonly [
@@ -78,8 +79,6 @@ const SLOT_CLS: Record<OverlaySlot, string> = {
     active: "sa-active",
     flash: "sa-flash",
 };
-
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /** 统一二维矩形命中（SentMapIndex 与原生 tlxs.* 共用）：Pass 1 精确最小面积优先，Pass 2 ±25 行间容差。 */
 export function hitBoxesAt(

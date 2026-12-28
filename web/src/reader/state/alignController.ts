@@ -4,13 +4,13 @@
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { settingsStore } from "../../stores/settings";
 import { capturePos, raf } from "../logic/sync";
-import { paneSide } from "../logic/paneUtils";
+import { clamp, isPromise, paneSide } from "../logic/paneUtils";
 import {
     SentAlignSession,
     type SaSide,
     type SentAlignDeps,
 } from "../align/sentAlign";
-import { clamp, otherSide } from "../align/sentAlignCore";
+import { otherSide } from "../align/sentAlignCore";
 import {
     cancelLand as saCancelLand,
     land as saLand,
@@ -72,9 +72,6 @@ export interface PdfAlignBinding {
     clearAll(): void;
     dispose(): void;
 }
-
-const isPromise = <T>(v: T | Promise<T>): v is Promise<T> =>
-    v != null && typeof (v as Promise<T>).then === "function";
 
 /** PDF↔PDF 对位接线器：经 PdfSentProvider 统一调度原生句框、sentmap 与坐标兜底。 */
 export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {

@@ -211,8 +211,8 @@ export default function PdfPane(props: PdfPaneProps) {
         seqPage: (seq) => {
             const hit = destIndex.seqPageMap.get(seq);
             if (hit) return hit.page;
-            // 缺失时按需触发全页扫描（Tier 3a）
-            void destIndex.ensureAllPages();
+            // 缺失时按需触发全页扫描（Tier 3a，需显式开启 seq 解析）
+            void destIndex.ensureAllPages({ needSeq: true });
             return null;
         },
         posAtPoint: (x, y) => {

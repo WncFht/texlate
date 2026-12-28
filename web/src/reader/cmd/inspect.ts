@@ -3,8 +3,8 @@
  */
 
 import { other, type DocId } from "../logic/alignment";
+import { MATH_SEL } from "./hitContext";
 
-export const MATH_SEL = "math, .katex, mjx-container";
 const ANCHOR_SEL =
     "a[href^='#'], .cite-ref, [data-bib-key], section.linkAnnotation a";
 const CARD_CHROME_SEL =

@@ -4,6 +4,7 @@
 import type { DualChunk } from "../../api/client";
 import { unmaskText } from "../cite/usagesIndex";
 import type { Pos } from "../logic/alignment";
+import { clamp01 } from "../logic/paneUtils";
 import { TLXS_SEQ_STRIDE, type PdfDestIndex } from "./pdfDestIndex";
 import type {
     OverlaySide,
@@ -87,8 +88,6 @@ export interface PdfSentProvider {
 
 const peerOf = (side: OverlaySide): OverlaySide =>
     side === "en" ? "zh" : "en";
-
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 const firstRectPos = (rects: readonly SentRect[]): Pos | null => {
     const first = rects[0];

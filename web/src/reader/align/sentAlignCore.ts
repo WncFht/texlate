@@ -360,6 +360,3 @@ export function alignBeads(
 }
 
 export const otherSide = (s: SaSide): SaSide => (s === "en" ? "zh" : "en");
-
-export const clamp = (v: number, lo: number, hi: number): number =>
-    Math.min(Math.max(v, lo), hi);

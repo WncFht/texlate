@@ -15,58 +15,63 @@ interface BBox {
     maxY: number;
 }
 
+type Vec3 = [number, number, number];
+type Mat3 = readonly [
+    readonly [number, number, number],
+    readonly [number, number, number],
+    readonly [number, number, number],
+];
+
+const mul3x3 = (A: Mat3, B: Mat3): Mat3 => [
+    [
+        A[0][0] * B[0][0] + A[0][1] * B[1][0] + A[0][2] * B[2][0],
+        A[0][0] * B[0][1] + A[0][1] * B[1][1] + A[0][2] * B[2][1],
+        A[0][0] * B[0][2] + A[0][1] * B[1][2] + A[0][2] * B[2][2],
+    ],
+    [
+        A[1][0] * B[0][0] + A[1][1] * B[1][0] + A[1][2] * B[2][0],
+        A[1][0] * B[0][1] + A[1][1] * B[1][1] + A[1][2] * B[2][1],
+        A[1][0] * B[0][2] + A[1][1] * B[1][2] + A[1][2] * B[2][2],
+    ],
+    [
+        A[2][0] * B[0][0] + A[2][1] * B[1][0] + A[2][2] * B[2][0],
+        A[2][0] * B[0][1] + A[2][1] * B[1][1] + A[2][2] * B[2][1],
+        A[2][0] * B[0][2] + A[2][1] * B[1][2] + A[2][2] * B[2][2],
+    ],
+];
+
+const mul3Vec = (M: Mat3, x: number, y: number, z: number): Vec3 => [
+    M[0][0] * x + M[0][1] * y + M[0][2] * z,
+    M[1][0] * x + M[1][1] * y + M[1][2] * z,
+    M[2][0] * x + M[2][1] * y + M[2][2] * z,
+];
+
 const Matrices = {
     linSRGBtoXYZ: [
         [0.41239079926595934, 0.357584339383878, 0.1804807884018343],
         [0.21263900587151027, 0.715168678767756, 0.07219231536073371],
         [0.01933081871559182, 0.11919477979462598, 0.9505321522496607],
-    ],
+    ] as Mat3,
     XYZtoLinSRGB: [
         [3.2409699419045226, -1.537383177570094, -0.4986107602930034],
         [-0.9692436362808796, 1.8759675015077202, 0.04155505740717559],
         [0.05563007969699366, -0.20397695888897652, 1.0569715142428786],
-    ],
+    ] as Mat3,
     D65toD50: [
         [1.0479298208405488, 0.022946793341019088, -0.05019222954313557],
         [0.029627815688159344, 0.990434484573249, -0.01707382502938514],
         [-0.009243058152591178, 0.015055144896577895, 0.7518742899580008],
-    ],
+    ] as Mat3,
     D50toD65: [
         [0.9554734527042182, -0.023098536874261423, 0.0632593086610217],
         [-0.028369706963208136, 1.0099954580058226, 0.021041398966943008],
         [0.012314001688319899, -0.020507696433477912, 1.3303659366080753],
-    ],
-    multiply(
-        A: number[] | number[][],
-        B: number[] | number[][],
-    ): number[] | number[][] {
-        const m = A.length;
-        if (!Array.isArray(A[0])) A = [A as number[]];
-        if (!Array.isArray(B[0])) B = (B as number[]).map((x) => [x]);
-        const aM = A as number[][];
-        const bM = B as number[][];
-        const p = bM[0]!.length;
-        const bCols = bM[0]!.map((_, i) => bM.map((x) => x[i]!));
-        let product: number[] | number[][] = aM.map((row) =>
-            bCols.map((col) =>
-                row.reduce((a, c, i) => a + c * (col[i] || 0), 0),
-            ),
-        );
-        if (m === 1) product = product[0] as number[];
-        if (p === 1) return (product as number[][]).map((x) => x[0]!);
-        return product;
-    },
+    ] as Mat3,
 };
 
 const sRGB = {
-    toXYZ_M: Matrices.multiply(
-        Matrices.D65toD50,
-        Matrices.linSRGBtoXYZ,
-    ) as number[][],
-    fromXYZ_M: Matrices.multiply(
-        Matrices.XYZtoLinSRGB,
-        Matrices.D50toD65,
-    ) as number[][],
+    toXYZ_M: mul3x3(Matrices.D65toD50, Matrices.linSRGBtoXYZ),
+    fromXYZ_M: mul3x3(Matrices.XYZtoLinSRGB, Matrices.D50toD65),
     D50: [0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585],
     EPS: 216 / 24389,
     EPS3: 24 / 116,
@@ -82,8 +87,8 @@ const sRGB = {
             return sign * Math.pow((abs + 0.055) / 1.055, 2.4);
         });
     },
-    toXYZ(lin: number[]): number[] {
-        return Matrices.multiply(this.toXYZ_M, lin) as number[];
+    toXYZ(lin: number[]): Vec3 {
+        return mul3Vec(this.toXYZ_M, lin[0]!, lin[1]!, lin[2]!);
     },
     XYZtoLab(xyz: number[]): number[] {
         const f = xyz.map((v, i) => {
@@ -108,8 +113,8 @@ const sRGB = {
         ];
         return xyz.map((v, i) => v * this.D50[i]!);
     },
-    fromXYZ(xyz: number[]): number[] {
-        return Matrices.multiply(this.fromXYZ_M, xyz) as number[];
+    fromXYZ(xyz: number[]): Vec3 {
+        return mul3Vec(this.fromXYZ_M, xyz[0]!, xyz[1]!, xyz[2]!);
     },
     toGamma(rgb: number[]): number[] {
         return rgb.map((val) => {
@@ -243,7 +248,7 @@ export class Blender {
 
     private ctx: CanvasRenderingContext2D;
     private theme!: LabTheme;
-    private styleCache = new Map<string, Color>();
+    private styleCache = new Map<string, string>();
     private pixelCache = new Map<number, Color>();
     private bgRects: BBox[] = [];
     private pathBounds: BBox | null = null;
@@ -688,23 +693,21 @@ export class Blender {
         bg?: Color,
     ): string | undefined {
         if (typeof style !== "string") return;
-        const c = new Color(style);
-        const key = c.hex + (bg?.hex || "");
+        const key = `${style}\0${bg?.hex ?? ""}`;
         let out = this.styleCache.get(key);
-        if (!out) {
-            out = bg ? this.getTextStyle(c, bg) : this.calcStyle(c);
+        if (out === undefined) {
+            const c = new Color(style);
+            const mapped = bg ? this.getTextStyle(c, bg) : this.calcStyle(c);
+            out = mapped.toHex(c.alpha);
             this.styleCache.set(key, out);
         }
-        return out.toHex(c.alpha);
+        return out;
     }
 
     private calcStyle(color: Color): Color {
         if (color.chroma > 10) {
             if (this.dark) {
-                return this.adjustColorForVisibility(
-                    this.background.hex,
-                    color.hex,
-                );
+                return this.adjustColorForVisibility(this.background, color);
             }
             return color;
         }
@@ -1036,9 +1039,7 @@ export class Blender {
         );
     }
 
-    private adjustColorForVisibility(background: string, color: string): Color {
-        const bg = new Color(background);
-        const fg = new Color(color);
+    private adjustColorForVisibility(bg: Color, fg: Color): Color {
         const [, origA, origB] = fg.lab;
         const origChroma = Math.sqrt(origA! ** 2 + origB! ** 2);
         const hue = origChroma > 0 ? Math.atan2(origB!, origA!) : 0;

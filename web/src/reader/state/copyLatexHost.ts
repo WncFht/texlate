@@ -21,7 +21,7 @@ import {
     type MathTex,
 } from "../cite/copyLatex";
 import type { CmdCtx, Command, Registry } from "../cmd/commands";
-import { MATH_SEL } from "../cmd/inspect";
+import { MATH_SEL } from "../cmd/hitContext";
 import type { ReaderStore } from "./readerStore";
 
 export interface LatexCardState {

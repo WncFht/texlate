@@ -214,12 +214,14 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     // ---------- 原子版本装载（P0 #4：revKeyOf + loadEpoch + preserveReading） ----------
     let alive = true;
     let loadEpoch = 0;
+    let inFlightEpoch = 0;
     let loadedRevKey: string | null = null;
     let inFlightRevKey: string | null = null;
 
     onCleanup(() => {
         alive = false;
         loadEpoch++;
+        inFlightEpoch = 0;
         pendingRestorePos.clear();
         paneUsageIndexes.clear();
     });
@@ -228,6 +230,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         preserveReading?: boolean;
         revKey?: string | null;
         skipSnapshot?: boolean;
+        snapPromise?: Promise<TaskSnapshot | null>;
     }) => {
         if (!alive) return;
         const preserveReading = opts?.preserveReading ?? false;
@@ -239,12 +242,15 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         )
             return;
         const epoch = ++loadEpoch;
+        inFlightEpoch = epoch;
         inFlightRevKey = rk;
         const id = taskId();
         const current = () => alive && epoch === loadEpoch;
-        const snapPromise = opts?.skipSnapshot
-            ? Promise.resolve(null)
-            : api.snapshot(id).catch(() => null);
+        const snapPromise =
+            opts?.snapPromise ??
+            (opts?.skipSnapshot
+                ? Promise.resolve(null)
+                : api.snapshot(id).catch(() => null));
 
         // files 可提前预取，但必须等 reader 确认版本才提交。
         let dualRequest:
@@ -362,6 +368,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             // 若 freshSnap 携带更新的终态 rev，按本次实际加载的 rk 标记，
             // 让响应式 effect 正常触发新一轮重载而非误盖成新 rev。
             if (freshSnap && !isTerminal(freshSnap.status)) {
+                inFlightEpoch = 0;
                 inFlightRevKey = null;
                 taskStore.upsert(freshSnap);
                 setTask((cur) =>
@@ -372,6 +379,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             }
             setManifest(files);
             loadedRevKey = rk ?? freshRk ?? revKeyOf(task()) ?? "loaded";
+            inFlightEpoch = 0;
             inFlightRevKey = null;
             if (freshSnap) {
                 taskStore.upsert(freshSnap);
@@ -381,6 +389,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             }
         } catch (e) {
             if (!alive || epoch !== loadEpoch) return;
+            inFlightEpoch = 0;
             inFlightRevKey = null;
             if (!preserveReading) setSentmap(null);
             if (e instanceof ApiError && e.status === 404) {
@@ -389,7 +398,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 const s = freshSnap?.status ?? task()?.status;
                 const isTerminalGone = !!s && isTerminal(s);
                 if (isTerminalGone) {
-                    loadedRevKey = rk ?? "gone";
+                    loadedRevKey = rk ?? revKeyOf(freshSnap) ?? "gone";
                     setReaderGone(true);
                 }
                 if (freshSnap) {
@@ -402,6 +411,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     }
                 }
                 if (isTerminalGone || (s && !isTerminal(s))) return;
+            } else if (opts?.snapPromise) {
+                // 冷启动并行探测期间若任务尚未终态或 snapshot 自身失败，交由 boot() 接管
+                const freshSnap = await snapPromise;
+                if (!alive || epoch !== loadEpoch) return;
+                if (!freshSnap || !isTerminal(freshSnap.status)) return;
             }
             setFatal(errText(e));
         }
@@ -419,22 +433,75 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             });
             return;
         }
-        try {
-            const snap = await api.snapshot(id);
-            if (!alive) return;
-            taskStore.upsert(snap);
-            setTask(snap);
-            if (isTerminal(snap.status)) {
-                await loadReader({
-                    preserveReading: false,
-                    revKey: revKeyOf(snap),
-                    skipSnapshot: true,
-                });
-            } else {
-                taskStore.watch(id);
+        if (cached) {
+            // 已知未终态任务不推测拉取 reader，避免触发 404 或提前刷入旧版 published_rev
+            setTask((cur) => (cur ? mergeRichTask(cur, cached) : cached));
+            taskStore.watch(id);
+            const bootEpoch = loadEpoch;
+            try {
+                const snap = await api.snapshot(id);
+                if (!alive || loadEpoch !== bootEpoch) return;
+                taskStore.upsert(snap);
+                setTask((cur) => (cur ? mergeRichTask(cur, snap) : snap));
+                if (isTerminal(snap.status)) {
+                    await loadReader({
+                        preserveReading: false,
+                        revKey: revKeyOf(snap),
+                        skipSnapshot: true,
+                    });
+                }
+            } catch (e) {
+                if (!alive || loadEpoch !== bootEpoch) return;
+                setFatal(errText(e));
             }
-        } catch (e) {
+            return;
+        }
+        const snapPromise = api.snapshot(id);
+        const readerEpoch = loadEpoch + 1;
+        const readerTask = loadReader({
+            preserveReading: false,
+            revKey: null,
+            snapPromise: snapPromise.catch(() => null),
+        });
+        try {
+            const snap = await snapPromise;
             if (!alive) return;
+            if (isTerminal(snap.status)) {
+                const snapRev = revKeyOf(snap);
+                // 在 upsert 触发响应式 effect 前认领仍在途的并行 loadReader 版本键，防同版本重发
+                if (inFlightEpoch === readerEpoch && inFlightRevKey === null) {
+                    inFlightRevKey = snapRev;
+                }
+                taskStore.upsert(snap);
+                setTask((cur) => (cur ? mergeRichTask(cur, snap) : snap));
+                await readerTask;
+                return;
+            }
+            if (inFlightEpoch === readerEpoch) {
+                loadEpoch++;
+                inFlightEpoch = 0;
+                inFlightRevKey = null;
+                setInfo(null);
+                setDual(undefined);
+                setSentmap(null);
+                setManifest(null);
+                setReaderGone(false);
+            }
+            taskStore.upsert(snap);
+            setTask((cur) => (cur ? mergeRichTask(cur, snap) : snap));
+            taskStore.watch(id);
+        } catch (e) {
+            if (
+                !alive ||
+                (loadEpoch !== readerEpoch && inFlightEpoch !== readerEpoch)
+            ) {
+                return;
+            }
+            if (inFlightEpoch === readerEpoch) {
+                loadEpoch++;
+                inFlightEpoch = 0;
+                inFlightRevKey = null;
+            }
             setFatal(errText(e));
         }
     };
