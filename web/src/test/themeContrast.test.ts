@@ -2,16 +2,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PAPER_THEMES, readerPalette, currentPdfTheme } from "../theme/palette";
+import { PAPER_THEMES, PALETTE_IDS, PAPER_THEME_IDS } from "../theme/catalog";
+import { readerPalette, currentPdfTheme } from "../theme/palette";
 import {
     applyInterfaceTheme,
     interfaceScheme,
     watchAppearance,
-    PAPER_THEME_IDS,
-    PALETTE_IDS,
     uiPalette,
+    uiTheme,
+    paperTheme,
 } from "../theme/preferences";
-import { settingsStore } from "../stores/settings";
 
 function parseHex(hex: string): [number, number, number] {
     const raw = hex.trim().replace(/^#/, "");
@@ -91,8 +91,8 @@ function expectWcagAA(label: string, v: Record<string, string>) {
 }
 
 afterEach(() => {
-    settingsStore.setPaperTheme("auto");
-    settingsStore.setUiTheme("auto");
+    paperTheme.set("auto");
+    uiTheme.set("auto");
     uiPalette.set("classic");
     localStorage.clear();
     document.documentElement.removeAttribute("style");
@@ -139,8 +139,8 @@ describe("成套界面配色", () => {
                     }
                 }
                 uiPalette.set(id);
-                settingsStore.setUiTheme(scheme);
-                settingsStore.setPaperTheme("sepia");
+                uiTheme.set(scheme);
+                paperTheme.set("sepia");
                 applyInterfaceTheme(document.documentElement);
                 expect(document.documentElement.dataset.palette).toBe(id);
                 expect(currentPdfTheme()).toBe(PAPER_THEMES.sepia);
@@ -156,12 +156,12 @@ describe("界面和阅读纸色相互独立", () => {
     });
     for (const scheme of ["light", "dark"] as const) {
         it(`${scheme} 界面切换所有纸色不影响根节点或原生控件`, () => {
-            settingsStore.setUiTheme(scheme);
+            uiTheme.set(scheme);
             const root = document.documentElement;
             applyInterfaceTheme(root);
             const css = root.style.cssText;
             for (const choice of PAPER_THEME_IDS) {
-                settingsStore.setPaperTheme(choice);
+                paperTheme.set(choice);
                 const p = readerPalette(currentPdfTheme());
                 expect(root.dataset.theme).toBe(scheme);
                 expect(root.style.colorScheme).toBe(scheme);
@@ -190,7 +190,7 @@ describe("界面和阅读纸色相互独立", () => {
     it("跨标签同步，不将命名纸色写入界面设置", () => {
         const dispose = watchAppearance();
         try {
-            settingsStore.setUiTheme("light");
+            uiTheme.set("light");
             localStorage.setItem("texlate-paper-theme", "onedark");
             window.dispatchEvent(
                 new StorageEvent("storage", { key: "texlate-paper-theme" }),
@@ -213,10 +213,11 @@ describe("界面和阅读纸色相互独立", () => {
         vi.stubGlobal("matchMedia", () => media);
         const pref = await import("../theme/preferences");
         const palette = await import("../theme/palette");
+        const catalog = await import("../theme/catalog");
         const dispose = pref.watchAppearance();
         try {
             expect(pref.interfaceScheme()).toBe("dark");
-            expect(palette.currentPdfTheme()).toBe(palette.PAPER_THEMES.dark);
+            expect(palette.currentPdfTheme()).toBe(catalog.PAPER_THEMES.dark);
             media.matches = false;
             media.dispatchEvent(new Event("change"));
             expect(pref.interfaceScheme()).toBe("light");
@@ -226,7 +227,7 @@ describe("界面和阅读纸色相互独立", () => {
             media.matches = true;
             media.dispatchEvent(new Event("change"));
             expect(pref.interfaceScheme()).toBe("light");
-            expect(palette.currentPdfTheme()).toBe(palette.PAPER_THEMES.sepia);
+            expect(palette.currentPdfTheme()).toBe(catalog.PAPER_THEMES.sepia);
         } finally {
             dispose();
         }

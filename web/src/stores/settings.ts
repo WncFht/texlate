@@ -1,8 +1,5 @@
-// 设置 store —— settings.json 只剩任务策略/外观键；端点凭据唯一事实源
-// 是 channels.json（channels 段即其 UI 面）。
+// 服务端任务策略、渠道配置以及本地阅读操作偏好。界面与纸色由 theme/preferences 管理。
 
-import { uiTheme, paperTheme } from "../theme/preferences";
-export type { PaperThemeChoice, UiThemeChoice } from "../theme/preferences";
 import { createSignal } from "solid-js";
 import { fetchHealthShared } from "../home/health";
 import {
@@ -67,10 +64,6 @@ export const settingsStore = {
     settings,
     loaded,
     serverMode,
-    paperTheme: paperTheme.get,
-    setPaperTheme: paperTheme.set,
-    uiTheme: uiTheme.get,
-    setUiTheme: uiTheme.set,
     floatbar,
     sentAlign,
     channels,

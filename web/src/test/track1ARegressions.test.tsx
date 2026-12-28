@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 
+import { paperTheme } from "../theme/preferences";
 import Toolbar from "../reader/chrome/Toolbar";
 import { HelpOverlay } from "../reader/chrome/ResultViews";
 import {
@@ -213,6 +214,28 @@ describe("Track 1A: Toolbar 三区结构与翻页步进", () => {
         expect(
             menu.querySelectorAll("a svg.tx-icon, button svg.tx-icon").length,
         ).toBeGreaterThanOrEqual(4);
+
+        const picker = menu.querySelector<HTMLButtonElement>(
+            'button[aria-haspopup="dialog"]',
+        )!;
+        picker.click();
+        const panel = document.querySelector("dialog .paper-dialog")!;
+        expect(panel.querySelectorAll(".paper-preview")).toHaveLength(14);
+        const original = paperTheme.get();
+        try {
+            panel
+                .querySelector<HTMLInputElement>('input[value="mocha"]')!
+                .click();
+            expect(paperTheme.get()).toBe("mocha");
+            panel.querySelector<HTMLButtonElement>("button")!.click();
+            expect(document.querySelector(".paper-dialog")).toBeNull();
+            moreBtn.click();
+            expect(document.querySelector(".paper-current")?.textContent).toBe(
+                "Catppuccin Mocha",
+            );
+        } finally {
+            paperTheme.set(original);
+        }
     });
 
     it("stats 胶囊包裹 .tb-stats-text、桌面下载项包裹 span、guide 模式隐藏翻页与缩放、numPages=0 不写非法 max", () => {

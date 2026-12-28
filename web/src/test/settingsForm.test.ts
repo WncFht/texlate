@@ -18,6 +18,7 @@ vi.mock("../api/client", async (importOriginal) => {
     return clientModuleMock(importOriginal, mocks);
 });
 
+import { paperTheme, uiTheme, uiPalette } from "../theme/preferences";
 import Settings from "../pages/Settings";
 import { flush } from "./_taskkit";
 import { resetHomeMocks, type } from "./_homekit";
@@ -176,11 +177,18 @@ describe("Settings 表单提交", () => {
             'button[type="submit"]',
         )!;
         expect(submitBtn.disabled).toBe(true);
-        // 本地外观控件位于独立 .settings-local 分区且保持可编辑
-        const themeSel = document.body.querySelector<HTMLSelectElement>(
-            ".settings-local select",
+        // 服务端设置只读时，本机纸色选择仍然有效。
+        const paper = document.querySelector<HTMLInputElement>(
+            '.paper-options input[value="sepia"]',
         )!;
-        expect(themeSel.disabled).toBe(false);
+        expect(paper.disabled).toBe(false);
+        const previous = paperTheme.get();
+        try {
+            paper.click();
+            expect(paper.checked).toBe(true);
+        } finally {
+            paperTheme.set(previous);
+        }
         expect(form.querySelector("select")).toBeNull();
     });
 
@@ -233,4 +241,50 @@ describe("Settings 表单提交", () => {
         expect(num.value).toBe("16");
         expect(form.querySelector(".settings-dirty")).toBeNull();
     });
+});
+
+it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且没有外链", async () => {
+    const old = {
+        theme: uiTheme.get(),
+        palette: uiPalette.get(),
+        paper: paperTheme.get(),
+    };
+    try {
+        uiTheme.set("light");
+        mountToBody(Settings);
+        await flush();
+        const area = document.querySelector(".appearance")!;
+        expect(area.querySelector("a")).toBeNull();
+        expect(area.querySelectorAll(".interface-options input")).toHaveLength(
+            6,
+        );
+        expect(area.querySelectorAll(".paper-preview")).toHaveLength(14);
+        const bg = (key: string) =>
+            area
+                .querySelector<HTMLElement>(
+                    `.paper-options input[value="${key}"] + .paper-preview`,
+                )!
+                .style.getPropertyValue("--page-bg-color");
+        expect(bg("auto")).toBe("#ffffff");
+        uiTheme.set("dark");
+        expect(bg("auto")).toBe("#17140f");
+        expect(bg("none")).toBe("#ffffff");
+        expect(bg("dawn")).toBe("#faf4ed");
+        area.querySelector<HTMLInputElement>(
+            '.paper-options input[value="dawn"]',
+        )!.click();
+        expect(localStorage.getItem("texlate-paper-theme")).toBe("dawn");
+        expect(uiPalette.get()).toBe(old.palette);
+        expect(uiTheme.get()).toBe("dark");
+        paperTheme.set("onedark");
+        expect(
+            area.querySelector<HTMLInputElement>(
+                ".paper-options input:checked",
+            )!.value,
+        ).toBe("onedark");
+    } finally {
+        uiTheme.set(old.theme);
+        uiPalette.set(old.palette);
+        paperTheme.set(old.paper);
+    }
 });

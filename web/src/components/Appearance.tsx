@@ -1,31 +1,16 @@
-import { createMemo, For, Show } from "solid-js";
 import { t } from "../i18n";
-import { currentPdfTheme, readerPalette } from "../theme/palette";
+import { PALETTE_IDS, UI_PALETTES } from "../theme/catalog";
 import {
     interfaceScheme,
-    PALETTE_IDS,
     UI_THEME_IDS,
     uiPalette,
     uiTheme,
 } from "../theme/preferences";
-import PaperThemeSelect from "./PaperThemeSelect";
+import PaletteGrid from "./PaletteGrid";
+import PaperPicker from "./PaperPicker";
 import Segmented from "./Segmented";
 
-const sources = {
-    classic: { name: t.settings.classic, url: "" },
-    primer: {
-        name: "GitHub Primer",
-        url: "https://primer.style/product/primitives/color/",
-    },
-    radix: { name: "Radix Grass", url: "https://www.radix-ui.com/colors" },
-    flexoki: { name: "Flexoki", url: "https://stephango.com/flexoki" },
-    cat: { name: "Catppuccin", url: "https://catppuccin.com/palette/" },
-    rose: { name: "Rosé Pine", url: "https://rosepinetheme.com/palette/" },
-};
-
 export default function Appearance() {
-    const current = () => sources[uiPalette.get()];
-    const paper = createMemo(() => readerPalette(currentPdfTheme()));
     return (
         <section
             class="settings-local appearance"
@@ -43,71 +28,43 @@ export default function Appearance() {
                     onChange={uiTheme.set}
                 />
             </div>
-            <div
-                class="palette-options"
-                role="radiogroup"
-                aria-label={t.settings.palettes}
+            <PaletteGrid
+                name="interface"
+                label={t.settings.palettes}
+                preference={uiPalette}
+                choices={PALETTE_IDS}
+                caption={(id) => UI_PALETTES[id]}
             >
-                <For each={PALETTE_IDS}>
-                    {(id) => (
-                        <label class="palette-option">
-                            <input
-                                type="radio"
-                                name="interface-palette"
-                                value={id}
-                                checked={uiPalette.get() === id}
-                                onChange={() => uiPalette.set(id)}
-                            />
-                            <span
-                                class="palette-sample"
-                                aria-hidden="true"
-                                data-palette={id}
-                                data-theme={interfaceScheme()}
-                            >
-                                <span class="palette-sheet">
-                                    <strong>Aa</strong>
-                                    <span class="palette-copy">
-                                        <i />
-                                        <i />
-                                        <i />
-                                    </span>
-                                </span>
-                                <span class="palette-inks">
-                                    <i />
-                                    <i />
-                                    <i />
-                                    <i />
-                                </span>
+                {(id) => (
+                    <span
+                        class="palette-sample"
+                        aria-hidden="true"
+                        data-palette={id}
+                        data-theme={interfaceScheme()}
+                    >
+                        <span class="palette-sheet">
+                            <strong>Aa</strong>
+                            <span class="palette-copy">
+                                <i />
+                                <i />
+                                <i />
                             </span>
-                            <span class="palette-caption">
-                                {sources[id].name}
-                            </span>
-                        </label>
-                    )}
-                </For>
+                        </span>
+                        <span class="palette-inks">
+                            <i />
+                            <i />
+                            <i />
+                            <i />
+                        </span>
+                    </span>
+                )}
+            </PaletteGrid>
+            <div class="appearance-head paper-head">
+                <h2>{t.reader.appearance}</h2>
+                <span>{t.settings.appearanceHint}</span>
             </div>
-            <div class="appearance-info">
-                <span>{t.settings.paletteHint}</span>
-                <Show when={current().url}>
-                    <a href={current().url} target="_blank" rel="noreferrer">
-                        {current().name} · {t.settings.paletteSource} ↗
-                    </a>
-                </Show>
-            </div>
-            <div class="appearance-paper">
-                <span
-                    class="paper-sample"
-                    style={paper().style}
-                    aria-hidden="true"
-                >
-                    A译
-                </span>
-                <span>
-                    <strong>{t.reader.appearance}</strong>
-                    <small>{t.settings.appearanceHint}</small>
-                </span>
-                <PaperThemeSelect />
-            </div>
+            <PaperPicker />
+            <small class="appearance-info">{t.settings.paletteHint}</small>
         </section>
     );
 }

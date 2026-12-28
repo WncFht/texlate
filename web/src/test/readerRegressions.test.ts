@@ -28,6 +28,7 @@ import DomPane from "../reader/panes/DomPane";
 import { createReaderStore, revKeyOf } from "../reader/state/readerStore";
 import { api, type ReaderInfo } from "../api/client";
 import { taskStore } from "../stores/tasks";
+import { paperTheme } from "../theme/preferences";
 import { settingsStore } from "../stores/settings";
 import { snap } from "./fakes";
 
@@ -604,7 +605,7 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
         patchPdfPage(page);
 
         // 1. 深色主题渲染 → 挂载 Blender
-        settingsStore.setPaperTheme("dark");
+        paperTheme.set("dark");
         page.render({
             canvasContext: ctx,
             viewport: { width: 1000, height: 1400 },
@@ -612,7 +613,7 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
         expect(ctx.fillText).not.toBe(origFillText);
 
         // 2. 切回 none → 彻底解绑恢复原方法
-        settingsStore.setPaperTheme("none");
+        paperTheme.set("none");
         page.render({
             canvasContext: ctx,
             viewport: { width: 1000, height: 1400 },

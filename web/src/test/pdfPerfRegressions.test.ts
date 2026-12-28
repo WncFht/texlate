@@ -105,7 +105,7 @@ import { createPdfSession } from "../reader/pdf/pdfSession";
 import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import { usePdfCards } from "../reader/pdf/pdfCards";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
-import { settingsStore } from "../stores/settings";
+import { paperTheme } from "../theme/preferences";
 import type { PdfDocLike } from "../reader/cite/citations";
 import PdfPane from "../reader/panes/PdfPane";
 
@@ -305,7 +305,7 @@ describe("Track 2A: Blender 性能与 scratch 生命周期", () => {
         blender.detach();
 
         // pdfTheme: 返回 undefined 不抛错；返回 { promise } 结束后释放 scratch
-        settingsStore.setPaperTheme("dark");
+        paperTheme.set("dark");
         let resolveRender!: () => void;
         const pg = {
             render: vi
@@ -343,7 +343,7 @@ describe("Track 2A: Blender 性能与 scratch 生命周期", () => {
         await Promise.resolve();
         expect(getLastCanvas()?.width).toBe(0);
         detachCanvasBlender(ctx);
-        settingsStore.setPaperTheme("none");
+        paperTheme.set("none");
     });
 
     it("pdfTheme 渲染 promise 被 reject 时仍释放 scratch 且不产生 unhandledRejection", async () => {
@@ -353,7 +353,7 @@ describe("Track 2A: Blender 性能与 scratch 生命周期", () => {
         const onUnhandled = (reason: unknown) => unhandled.push(reason);
         process.on("unhandledRejection", onUnhandled);
         try {
-            settingsStore.setPaperTheme("dark");
+            paperTheme.set("dark");
             let rejectRender!: (err: Error) => void;
             const pg = {
                 render: vi.fn((_params: unknown) => ({
@@ -389,7 +389,7 @@ describe("Track 2A: Blender 性能与 scratch 生命周期", () => {
         } finally {
             process.off("unhandledRejection", onUnhandled);
             detachCanvasBlender(ctx);
-            settingsStore.setPaperTheme("none");
+            paperTheme.set("none");
         }
     });
 

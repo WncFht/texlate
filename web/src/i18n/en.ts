@@ -519,7 +519,6 @@ export const t = {
         appearance: "Interface theme",
         palettes: "Interface palette",
         classic: "Classic",
-        paletteSource: "Source palette",
         paletteHint: "Saved in this browser",
 
         schemes: { auto: "System", light: "Light", dark: "Dark" },

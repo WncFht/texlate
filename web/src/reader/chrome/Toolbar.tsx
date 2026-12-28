@@ -18,7 +18,11 @@ import { editionInfo, editionsOf } from "../../library";
 import { goBack, navigate, route, setImmersive } from "../../router";
 
 import { taskStore } from "../../stores/tasks";
-import PaperThemeSelect from "../../components/PaperThemeSelect";
+import PaperPicker from "../../components/PaperPicker";
+import Dialog from "../../components/Dialog";
+import { paperName } from "../../theme/catalog";
+import { paperTheme } from "../../theme/preferences";
+import { currentPdfTheme, readerPalette } from "../../theme/palette";
 import {
     bindMenuDismiss,
     menuRoving,
@@ -111,6 +115,7 @@ export default function Toolbar(props: Props) {
     );
     const [menuOpen, setMenuOpen] = createSignal(false);
     const [moreOpen, setMoreOpen] = createSignal(false);
+    const [paperOpen, setPaperOpen] = createSignal(false);
     const [draft, setDraft] = createSignal(untrack(() => String(props.page)));
     const [editing, setEditing] = createSignal(false);
     let menuWrap!: HTMLDivElement;
@@ -469,6 +474,26 @@ export default function Toolbar(props: Props) {
                     </Show>
                 </div>
 
+                <Dialog
+                    open={paperOpen()}
+                    onClose={() => setPaperOpen(false)}
+                    ariaLabel={t.reader.appearance}
+                >
+                    <section class="paper-dialog">
+                        <header class="appearance-head">
+                            <h2>{t.reader.appearance}</h2>
+                            <button
+                                type="button"
+                                class="btn-ghost"
+                                aria-label={t.pane.close}
+                                onClick={() => setPaperOpen(false)}
+                            >
+                                <Icon name="close" size={16} />
+                            </button>
+                        </header>
+                        <PaperPicker />
+                    </section>
+                </Dialog>
                 {/* ⋯ 溢出菜单（桌面与窄屏共用；窄屏额外展开折叠控件） */}
                 <div
                     class="tb-menu-wrap tb-more-wrap"
@@ -553,15 +578,31 @@ export default function Toolbar(props: Props) {
                                 )}
                             </Show>
                             <div class="tb-menu-sep" />
-                            <label class="tb-menu-row">
+                            <button
+                                class="tb-menu-row"
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                aria-haspopup="dialog"
+                                onClick={() => {
+                                    closeMore();
+                                    moreBtn?.focus();
+                                    setPaperOpen(true);
+                                }}
+                            >
                                 <span class="tb-menu-label">
                                     {t.reader.appearance}
                                 </span>
-                                <PaperThemeSelect
-                                    inMenu
-                                    onKeyDown={stopMenuSelectNav}
-                                />
-                            </label>
+                                <span
+                                    class="paper-current"
+                                    style={
+                                        readerPalette(currentPdfTheme()).style
+                                    }
+                                >
+                                    {paperName(paperTheme.get())}
+                                </span>
+                                <Icon name="chevronRight" size={13} />
+                            </button>
                             <button
                                 type="button"
                                 role="menuitem"

@@ -505,7 +505,6 @@ export const t = {
         appearance: "界面主题",
         palettes: "界面配色",
         classic: "经典暖纸",
-        paletteSource: "原始色板",
         paletteHint: "仅在此浏览器自动保存",
 
         schemes: { auto: "跟随系统", light: "浅色", dark: "深色" },

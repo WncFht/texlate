@@ -1,32 +1,8 @@
 import { createSignal } from "solid-js";
 
-export const PALETTE_IDS = [
-    "classic",
-    "primer",
-    "radix",
-    "flexoki",
-    "cat",
-    "rose",
-] as const;
+import { PALETTE_IDS, PAPER_THEME_IDS } from "./catalog";
+
 export const UI_THEME_IDS = ["auto", "light", "dark"] as const;
-export const PAPER_THEME_IDS = [
-    "auto",
-    "none",
-    "dark",
-    "onedark",
-    "black",
-    "snow",
-    "sepia",
-    "paper",
-    "flexoki",
-    "dawn",
-    "jade",
-    "github",
-    "mocha",
-    "rose",
-] as const;
-export type UiThemeChoice = (typeof UI_THEME_IDS)[number];
-export type PaperThemeChoice = (typeof PAPER_THEME_IDS)[number];
 
 function preference<T extends string>(key: string, values: readonly T[]) {
     const read = (): T => {
@@ -63,21 +39,20 @@ export function interfaceScheme(): "light" | "dark" {
     return choice === "auto" ? (systemDark() ? "dark" : "light") : choice;
 }
 
-/** 标签页之间只同步发生变化的偏好。浏览器从后退缓存唤醒时重新读取两项。 */
+/** 标签页之间只同步发生变化的偏好。浏览器从后退缓存唤醒时重新读取偏好。 */
 export function watchAppearance() {
+    const preferences = [uiTheme, uiPalette, paperTheme];
     const syncSystem = () => setSystemDark(!!system?.matches);
     const syncTabs = (event: StorageEvent) => {
         if (event.storageArea && event.storageArea !== localStorage) return;
-        for (const pref of [uiTheme, uiPalette, paperTheme]) {
+        for (const pref of preferences) {
             if (event.key === null || event.key === pref.key) pref.refresh();
         }
     };
     const resume = (event: PageTransitionEvent) => {
         if (!event.persisted) return;
         syncSystem();
-        uiTheme.refresh();
-        uiPalette.refresh();
-        paperTheme.refresh();
+        for (const pref of preferences) pref.refresh();
     };
     syncSystem();
     system?.addEventListener?.("change", syncSystem);

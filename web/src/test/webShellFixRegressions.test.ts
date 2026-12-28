@@ -51,7 +51,7 @@ import Settings from "../pages/Settings";
 import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
 import { toast } from "../stores/toastStore";
-import { applyInterfaceTheme } from "../theme/preferences";
+import { applyInterfaceTheme, paperTheme } from "../theme/preferences";
 import { handlersOf, mkChannel, mkSnap, trackWatches } from "./_taskkit";
 import { mountToBody } from "./helpers";
 
@@ -148,13 +148,13 @@ describe("P0: 主题 color-scheme 防渗漏", () => {
     });
 
     it("applyInterfaceTheme 在无自定义色板时仍显式设置 inline colorScheme", () => {
-        settingsStore.setPaperTheme("none");
+        paperTheme.set("none");
         const el = document.documentElement;
         applyInterfaceTheme(el);
         expect(
             el.style.colorScheme === "light" || el.style.colorScheme === "dark",
         ).toBe(true);
-        settingsStore.setPaperTheme("auto");
+        paperTheme.set("auto");
     });
 });
 

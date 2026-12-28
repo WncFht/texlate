@@ -1,0 +1,255 @@
+.palette-sample[data-palette="classic"] {
+    --swatch-4: var(--ochre);
+}
+.appearance {
+    margin-bottom: 28px;
+}
+.appearance-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.appearance-head h2 {
+    margin: 0;
+    font: 600 18px var(--font-serif);
+}
+.palette-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+.palette-options .palette-option {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    gap: 0;
+    min-width: 0;
+    cursor: pointer;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    overflow: hidden;
+}
+.palette-option > input {
+    appearance: none;
+    position: absolute;
+    bottom: 11px;
+    right: 12px;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    cursor: inherit;
+}
+.palette-option > input:checked {
+    background: var(--cinnabar);
+    border: 4px solid var(--cinnabar);
+    box-shadow: inset 0 0 0 2px var(--panel);
+}
+.palette-option:has(:checked) {
+    border-color: var(--cinnabar);
+    box-shadow: 0 0 0 1px var(--cinnabar);
+}
+.palette-option:hover {
+    border-color: var(--cinnabar);
+}
+.palette-option:has(:focus-visible) {
+    outline: 2px solid var(--cinnabar);
+    outline-offset: 3px;
+}
+.palette-caption {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    padding: 8px 30px 8px 12px;
+    line-height: 1.45;
+    min-height: 38px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.palette-sample {
+    --swatch-3: var(--pine);
+    --swatch-4: var(--danger);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--paper);
+    padding: 15px;
+    border-bottom: 1px solid var(--line);
+}
+.palette-sheet {
+    display: flex;
+    align-items: center;
+    padding: 10px;
+    gap: 10px;
+    flex: 1;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    box-shadow: var(--shadow-sm);
+}
+.palette-sheet strong {
+    font: 600 27px/1.2 var(--font-serif);
+}
+.palette-copy {
+    flex: 1;
+    display: grid;
+    gap: 5px;
+}
+.palette-copy i {
+    height: 3px;
+    background: var(--line-strong);
+    border-radius: 4px;
+}
+.palette-copy i:first-child {
+    width: 72%;
+    background: var(--cinnabar);
+}
+.palette-copy i:last-child {
+    width: 57%;
+}
+.palette-inks {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+}
+.palette-inks i {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--ink);
+}
+.palette-inks i:nth-child(2) {
+    background: var(--cinnabar);
+}
+.palette-inks i:nth-child(3) {
+    background: var(--swatch-3);
+}
+.palette-inks i:nth-child(4) {
+    background: var(--swatch-4);
+}
+.appearance-info {
+    font-size: 12px;
+    color: var(--ink-2);
+    margin-top: -6px;
+}
+
+.paper-head {
+    margin-top: 8px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    justify-content: flex-start;
+    gap: 6px 14px;
+}
+.paper-head span {
+    font-size: 12px;
+    color: var(--ink-2);
+}
+/* 跟随界面和原色占首行，下方按浅色、深色排列。 */
+@media (min-width: 651px) {
+    .paper-options {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 10px 14px;
+    }
+    .paper-options .palette-option {
+        grid-column: span 2;
+    }
+    .paper-options .palette-option:nth-child(-n + 2) {
+        grid-column: span 3;
+    }
+}
+.paper-preview,
+.paper-current {
+    background: var(--page-bg-color);
+    color: var(--page-fg);
+}
+.paper-preview {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--line);
+    font: 22px/1.25 var(--font-serif);
+}
+.paper-preview strong {
+    font-weight: 500;
+}
+.paper-preview i {
+    color: var(--page-fg-2);
+    font-size: 16px;
+}
+.paper-current {
+    padding: 3px 8px;
+    font-size: 12px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+}
+.paper-dialog {
+    width: min(670px, calc(100vw - 24px));
+    max-height: calc(100dvh - 36px);
+    overflow: auto;
+    scroll-padding-top: 64px;
+    overscroll-behavior: contain;
+    padding: 0 20px 20px;
+    background: var(--paper);
+    border-radius: 14px;
+    box-shadow: var(--shadow-modal);
+}
+.paper-dialog .appearance-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 14px 0;
+    background: var(--paper);
+}
+.paper-dialog .btn-ghost {
+    padding: 8px;
+}
+@media (max-width: 650px) {
+    .paper-preview {
+        font-size: 20px;
+        padding: 6px 10px;
+    }
+    .paper-preview i {
+        font-size: 14px;
+    }
+    .paper-dialog {
+        padding: 0 12px 12px;
+    }
+    .paper-options .palette-caption {
+        padding-block: 5px;
+        min-height: 32px;
+    }
+    .paper-options .palette-option > input {
+        bottom: 8px;
+    }
+    .palette-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+    .palette-sample {
+        padding: 10px;
+        gap: 6px;
+    }
+    .palette-sheet {
+        padding: 7px;
+        gap: 5px;
+    }
+    .palette-inks i {
+        width: 11px;
+        height: 11px;
+    }
+    .palette-caption {
+        font-size: 12px;
+        padding-left: 8px;
+    }
+    .appearance-head .segmented-item {
+        padding-inline: 9px;
+    }
+}

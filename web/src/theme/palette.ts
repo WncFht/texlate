@@ -1,69 +1,10 @@
-// 纸色只供阅读器使用。PDF 图元与 HTML 文档的派生颜色从同一份色板取得。
+import { interfaceScheme, paperTheme } from "./preferences";
 import {
-    interfaceScheme,
-    paperTheme,
+    PAPER_THEMES,
     type PaperThemeChoice,
-} from "./preferences";
-import { t } from "../i18n";
-
-export interface PdfPageTheme {
-    background: string;
-    foreground: string;
-    invertImages?: boolean;
-}
-
-export interface PaperSlot extends PdfPageTheme {
-    /** 衬底覆写——默认派生 mix(bg,#000,92%)；近黑板压无可压，钉提亮值保页缘 */
-    gutter?: string;
-}
-
-export const PAPER_THEMES: Record<
-    Exclude<PaperThemeChoice, "auto" | "none">,
-    PaperSlot
-> = {
-    // 固定纸色取自原主题的页面背景与正文颜色，独立于界面配色。
-    flexoki: { background: "#fffcf0", foreground: "#100f0f" },
-    dawn: { background: "#faf4ed", foreground: "#464261" },
-    jade: { background: "#f4fbf7", foreground: "#1d3b31" },
-    github: { background: "#0d1117", foreground: "#f0f6fc" },
-    mocha: { background: "#1e1e2e", foreground: "#cdd6f4" },
-    rose: { background: "#191724", foreground: "#e0def4" },
-    dark: { background: "#17140f", foreground: "#e6ddcb" }, // 暖黑(=dark token)
-    onedark: {
-        background: "#282c34",
-        foreground: "#abb2bf",
-    },
-    black: {
-        background: "#000000",
-        foreground: "#ffffff",
-        invertImages: true,
-        gutter: "#0a0a0a",
-    },
-    snow: { background: "#eceff4", foreground: "#3b4252" },
-    sepia: { background: "#f4ecd8", foreground: "#5b4636" },
-    paper: {
-        background: "#f5f1e8",
-        foreground: "#211b12",
-    },
-};
-
-/** 槽位显示名——Toolbar/Settings 两处外观 select 共用 */
-export const PAPER_LABEL: Record<PaperThemeChoice, string> = {
-    flexoki: "Flexoki Light",
-    dawn: "Rosé Pine Dawn",
-    jade: "Radix Jade",
-    github: "GitHub Dark",
-    mocha: "Catppuccin Mocha",
-    rose: "Rosé Pine",
-    auto: t.reader.paperAuto,
-    none: t.reader.paperNone,
-    dark: t.reader.paperDark,
-    onedark: t.reader.paperOnedark,
-    black: t.reader.paperBlack,
-    snow: t.reader.paperSnow,
-    sepia: t.reader.paperSepia,
-    paper: t.reader.paperPaper,
-};
+    type PaperSlot,
+    type PdfPageTheme,
+} from "./catalog";
 
 const ORIGINAL: PdfPageTheme = { background: "#ffffff", foreground: "#1a1a1a" };
 
@@ -126,7 +67,11 @@ function mixForContrast(fg: string, bg: string, startPct: number) {
 }
 
 export function currentPdfTheme(): PaperSlot | null {
-    const choice = paperTheme.get();
+    return resolvePaper(paperTheme.get());
+}
+
+/** 预览与 PDF 渲染共用同一个解析规则，原色不启用图元改色。 */
+export function resolvePaper(choice: PaperThemeChoice): PaperSlot | null {
     if (choice === "none") return null;
     if (choice === "auto")
         return interfaceScheme() === "dark" ? PAPER_THEMES.dark : null;
