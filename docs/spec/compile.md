@@ -66,7 +66,7 @@ reconstruct 回写树
 兼容与回退引擎，面向需要 Unicode 字体链或触发 `hjfy-pdflatex` 回退的论文：
 
 - **编译命令**：`xelatex -no-shell-escape -interaction=nonstopmode -file-line-error -recorder -output-directory=out`（非 `best_effort` 时加 `-halt-on-error`）。
-- **中文支持注入**：根据论文兼容性注入 `ctex`（默认，含 `fontset=fandol,UTF8,zihao=false` 与若干防溢出/浮动体保护块）或回退到 `xeCJK` + `fontspec`。
+- **中文支持注入**：根据论文兼容性注入 `ctex`（默认，含 `fontset=fandol,UTF8,zihao=false` 与若干防溢出/浮动体保护块）或回退到 `xeCJK` + `fontspec`。若已安装 Noto Sans CJK SC，注入的 Fandol 正文、无衬线和等宽字族通过 xeCJK 自动补缺字。已有中文排版配置的论文沿用作者的字体设置。
 - **依赖与宏包**：结合 `kpsewhich`、离线 `ctan.TlpdbIndex` 与 `tlmgr --usermode install`（带文件锁与持久化查找缓存 `TEXLATE_TLMGR_CACHE`）补齐缺失宏包与字体映射（`updmap-user`）。
 - **PDF 锚点风格**：使用 `AnchorStyle.XDVIPDFMX`（`\special{pdf:content ...}` 写 `/TLXC` marked-content）。
 

@@ -540,3 +540,15 @@ def test_upgrade_multicol_registers_in_compat_shim() -> None:
     assert info["stripped"] == ["multicol"]
     assert "\\newenvironment{multicols}" in out_r
     assert out_r.count("\\newcount\\col@number") == 1
+
+
+@pytest.mark.parametrize("mode", ["ctex", "xecjk"])
+def test_cjk_fallback_only_for_injected_fonts(mode: str) -> None:
+    source = "\\documentclass{article}\n\\begin{document}正文\\end{document}"
+    tex, _ = inject_cjk(source, mode=mode)
+    assert r"\IfFontExistsTF{Noto Sans CJK SC}" in tex
+    for family in ("rm", "sf", "tt"):
+        assert rf"\setCJKfallbackfamilyfont{{\CJK{family}default}}" in tex
+    assert inject_cjk(tex, mode=mode)[0] == tex
+    custom = source.replace(r"\begin", "\\usepackage{xeCJK}\n\\begin")
+    assert inject_cjk(custom, mode=mode)[0] == custom

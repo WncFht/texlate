@@ -98,6 +98,16 @@ CJK_PRESENT_RE: Final = re.compile(
     r"|\\begin\s*\{CJK\*?\}"
 )
 
+# 只为本程序注入的 Fandol 字族补缺字，保留原有字形及度量。
+CJK_FONT_FALLBACK: Final[str] = r"""
+\IfFontExistsTF{Noto Sans CJK SC}{%
+  \xeCJKsetup{AutoFallBack=true}%
+  \setCJKfallbackfamilyfont{\CJKrmdefault}{Noto Sans CJK SC}%
+  \setCJKfallbackfamilyfont{\CJKsfdefault}{Noto Sans CJK SC}%
+  \setCJKfallbackfamilyfont{\CJKttdefault}{Noto Sans CJK SC}%
+}{}
+"""
+
 CJK_FIRST_USE_WARMUP: Final[str] = r"""
 % texlate: xeCJK first-use warmup (frontmatter \vbox poison)
 \ifdefined\XeTeXversion
@@ -378,7 +388,7 @@ def _inject_cjk_text(
         if mode == "ctex"
         else XECJK_BLOCK
     )
-    block += CJK_FIRST_USE_WARMUP + TIE_ACCENT_FIX
+    block += CJK_FONT_FALLBACK + CJK_FIRST_USE_WARMUP + TIE_ACCENT_FIX
     bd_in_main = any(
         m.start() > hits[0][0] for m in iter_depth0(BEGIN_DOC_RX, visible_tex(tex))
     )
