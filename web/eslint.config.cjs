@@ -39,6 +39,27 @@ const READER_BOUNDARY_PATTERNS = [
     },
 ];
 
+const HIGH_SIGNAL_RULES = {
+    eqeqeq: ["error", "smart"],
+    "array-callback-return": "error",
+    "default-case-last": "error",
+    "no-alert": "error",
+    "no-constructor-return": "error",
+    "no-else-return": "error",
+    "no-eval": "error",
+    "no-implied-eval": "error",
+    "no-return-assign": "error",
+    "no-self-compare": "error",
+    "no-sequences": "error",
+    "no-template-curly-in-string": "error",
+    "no-throw-literal": "error",
+    "no-unmodified-loop-condition": "error",
+    "no-unneeded-ternary": "error",
+    "no-unreachable-loop": "error",
+    "no-useless-rename": "error",
+    "object-shorthand": "error",
+};
+
 module.exports = tseslint.config(
     {
         ignores: [
@@ -74,6 +95,7 @@ module.exports = tseslint.config(
                 "error",
                 { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
             ],
+            ...HIGH_SIGNAL_RULES,
         },
     },
     {
@@ -89,6 +111,7 @@ module.exports = tseslint.config(
             ],
             "@typescript-eslint/no-non-null-assertion": "off",
             "@typescript-eslint/no-explicit-any": "off",
+            ...HIGH_SIGNAL_RULES,
         },
     },
     {

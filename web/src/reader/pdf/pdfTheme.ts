@@ -59,7 +59,7 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                 b.pageWidth = vp?.width ?? ctx.canvas.width;
                 b.pageHeight = vp?.height ?? ctx.canvas.height;
             } else {
-                // 切回 "none" 主题或 skipBlender：彻底解绑，防止旧 Blender 残留在复用 canvas 上
+                // 切回 "none" 主题或 skipBlender：解绑以防旧 Blender 残留在复用 canvas 上
                 detachCanvasBlender(ctx);
             }
         }

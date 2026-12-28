@@ -1,13 +1,5 @@
-// pdfSeq —— 纯 TS / Node 安全：zh.pdf `/TLXC` 锚解码 + Memoized SeqIndex。
-// 零 pdfjs-dist/web/pdf_viewer.mjs 依赖（Node 环境 vitest 直测）。
-//
-// 性能优化（替代每次 60ms hover 重新排序全量 seqLands）：
-//   SeqIndex 一次构建：
-//     - lands      按阅读序 (page, col, fraction) 升序排列
-//     - idxBySeq   seq → lands 下标 O(1)
-//     - byPage     page → 该页地标切片 O(1)（同行幅面 snap 仅扫本页，零全表扫描）
-//     - colsByPage page → 是否存在 col1 右栏地标 O(1)
-//     - projLands  按 1D 投影 (page, fraction) 升序（无 x 降级 O(log M) 二分）
+// pdfSeq —— 纯 TS（无 pdf_viewer 依赖）的 zh.pdf /TLXC 锚解码与记忆化 SeqIndex。
+// lands 按 (page, col, fraction) 排序；byPage 供同行幅面 snap 仅扫本页；projLands 供无 x 时二分查找。
 
 import { colOf, type AlignmentPair, type Pos } from "../logic/alignment";
 
@@ -93,7 +85,7 @@ const EMPTY_INDEX: SeqIndex = {
 
 const indexCache = new WeakMap<SeqPosMap, Partial<Record<SaSide, SeqIndex>>>();
 
-/** 构建（并按 WeakMap 记忆化）单侧 SeqIndex——60ms 悬停零排序、零全表扫描 */
+/** 构建并按 WeakMap 记忆化单侧 SeqIndex。 */
 export function buildSeqIndex(map: SeqPosMap, side: SaSide): SeqIndex {
     let rec = indexCache.get(map);
     if (rec?.[side]) return rec[side]!;
@@ -150,7 +142,7 @@ export function seqLands(map: SeqPosMap, side: SaSide): readonly SeqLand[] {
     return buildSeqIndex(map, side).lands;
 }
 
-/** O(log M) 含点块 floor 查表（行幅面 snap 仅扫本页 byPage，零全表扫描） */
+/** O(log M) 含点块 floor 查表（行幅面 snap 仅扫本页 byPage）。 */
 export function containingSeqIn(idx: SeqIndex, pos: Pos): number | null {
     const { lands, byPage, colsByPage, projLands } = idx;
     const first = lands[0];

@@ -32,7 +32,7 @@ import {
 } from "./pdfTheme";
 import type { PageSizeInfo } from "../logic/paneUtils";
 
-// 模块顶层一次性配置 workerSrc（pdfjs-dist 唯一来源，零多副本）
+// 模块顶层一次性配置 workerSrc
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface PdfOutlineNode {
@@ -252,7 +252,6 @@ export function createPdfSession(opts: {
             setError(err instanceof Error ? err.message : String(err));
     };
 
-    // 异步装载 PDF 文档
     loadingTask = getDocument({
         url: opts.url,
         cMapUrl: "/pdfjs/cmaps/",

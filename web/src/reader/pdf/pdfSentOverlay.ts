@@ -1,7 +1,6 @@
 /**
- * PDF 纯几何句级叠加层：零 DOM 抓取的 SentMapIndex 空间索引 + 每页百分比 .sa-overlay 四槽渲染器。
- * 位于 PDF.js <canvas> 之上、.textLayer 之下（pointer-events: none; z-index: 0），
- * 内存持有各槽逻辑矩形并订阅 PDF.js 生命周期事件，自动抵抗 PDFPageView.reset() / 缩放 / 主题切换 / 虚拟化。
+ * PDF 纯几何句级叠加层：提供 SentMapIndex 空间索引与每页百分比 .sa-overlay 四槽渲染器。
+ * 位于 <canvas> 之上、.textLayer 之下（pointer-events: none; z-index: 0），订阅 PDF.js 事件以抵抗 reset / 缩放 / 虚拟化。
  */
 
 import type { Pos } from "../logic/alignment";
@@ -134,10 +133,7 @@ export function hitBoxesAt(
     return bestGap ? { id: bestGap.id, seq: bestGap.seq } : null;
 }
 
-/**
- * 构建纯内存空间索引（零 DOM 依赖，可直接用于 Node 单测）：
- * 按侧别与页码分桶，hitAt 复用 hitBoxesAt。
- */
+/** 构建纯内存空间索引（无 DOM 依赖）：按侧别与页码分桶，hitAt 复用 hitBoxesAt。 */
 export function buildSentMapIndex(map: SentMap): SentMapIndex {
     const enPages = new Map<number, HitBox[]>();
     const zhPages = new Map<number, HitBox[]>();
@@ -256,9 +252,6 @@ const groupByPage = (rects: readonly SentRect[]): Map<number, SentRect[]> => {
     return out;
 };
 
-/**
- * 创建绑定到单个 PDF 窗格会话的纯几何句级叠加层控制器。
- */
 export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
     const slotRects: Record<OverlaySlot, Map<number, SentRect[]>> = {
         hot: new Map(),
@@ -271,7 +264,7 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
     let disposed = false;
 
     const placeBeforeTextLayer = (pageDiv: HTMLElement, ov: HTMLElement) => {
-        // 按文档顺序取最早出现的 .textLayer / .annotationLayer 作为插入锚点
+        // 确保 .sa-overlay 始终排在 .textLayer / .annotationLayer 之前（之上是选区与链接，之下是 canvas）
         const anchor = pageDiv.querySelector(
             ":scope > .textLayer, :scope > .annotationLayer",
         );
@@ -279,7 +272,6 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
             if (ov.parentElement !== pageDiv) pageDiv.appendChild(ov);
             return;
         }
-        // 确保 .sa-overlay 始终排在 .textLayer / .annotationLayer 之前（之上是选区与链接，之下是 canvas）
         if (
             ov.parentElement !== pageDiv ||
             (ov.compareDocumentPosition(anchor) &

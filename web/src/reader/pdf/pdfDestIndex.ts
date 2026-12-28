@@ -1,14 +1,6 @@
-// pdfDestIndex —— 3 级懒加载 PDF dest/seqPage 索引（取代原全量急切扫描 pdfDestScan.ts）。
-//
-// 3 级懒加载策略（打开 100 页对开仅扫 ≤5 页/栏，零主线程/worker 拥塞）：
-//   Tier 1 (scanWindow)：渲染/翻页时仅扫 [currentPage - 2, currentPage + 2] 视口窗；
-//   Tier 2 (resolveDest)：单 dest 按需 getDestination + getPageIndex + 缓存；
-//   Tier 3 (ensureAllPages / ensureAllDestPoints)：全文档页扫与 getDestinations()
-//           仅在真正需要时触发（打开 UsagesCard、seqPage 缺失、或 ⌘-Inspect 武装）。
-//
-// P0 #5 修复（hjfy-pdflatex 多片段 /TLXC BDC 锚）：
-//   scanPage 对同一 seq 记录最早页 min(page)，并在该页内记录跨所有片段的完整
-//   [min(begin), max(end)] 区间——无论扫描顺序如何，绝不被晚页覆盖或首片段截断。
+// pdfDestIndex —— 3 级懒加载 PDF dest/seqPage/tlxs 索引。
+// Tier 1 (scanWindow)：翻页仅扫 [currentPage-2, currentPage+2]；Tier 2 (resolveDest)：单 dest 按需解析并缓存；
+// Tier 3 (ensureAllPages / ensureAllDestPoints)：仅在 UsagesCard、seqPage 缺失或 Inspect 武装时触发。
 
 import {
     destPointOf,
@@ -289,8 +281,8 @@ export function createPdfDestIndex(deps: {
     };
 
     const commitSeq = (page: number, items: unknown[] | undefined) => {
-        // P0 #5：单页多片段 /TLXC BDC 锚聚合——先收集本页每个 seq 的完整
-        // [min(begin), max(end)]，再与全局 seqPageMap 按 min(page) 合并
+        // 多片段 /TLXC BDC 锚聚合：先收集本页每个 seq 的完整 [min(begin), max(end)]，
+        // 再与全局 seqPageMap 按 min(page) 合并，防止晚页覆盖或首片段截断
         const pageSpans = new Map<number, { begin: number; end: number }>();
         const mcStack: (number | null)[] = [];
         (items ?? []).forEach((it, i) => {
@@ -402,7 +394,6 @@ export function createPdfDestIndex(deps: {
         return run;
     };
 
-    /** Tier 1：仅扫当前页 ±2 窗口（最多 5 页） */
     const scanWindow = (centerPage: number) => {
         if (aborted) return;
         const total = deps.numPages();
@@ -414,7 +405,6 @@ export function createPdfDestIndex(deps: {
         }
     };
 
-    /** Tier 2：按需解析单个 named dest */
     const resolveDest = (name: string): Promise<DestPointRow | null> => {
         const hit = destPoint.get(name);
         if (hit) return Promise.resolve(hit);
@@ -435,7 +425,6 @@ export function createPdfDestIndex(deps: {
         return p;
     };
 
-    /** Tier 3a：按需扫描全部剩余页（螺旋外扫 + idle 切片） */
     const ensureAllPages = (opts?: { needSeq?: boolean }): Promise<void> => {
         if (aborted) return Promise.resolve();
         const needSeq = opts?.needSeq ?? true;
@@ -476,7 +465,6 @@ export function createPdfDestIndex(deps: {
         return p;
     };
 
-    /** Tier 3b：按需拉取 getDestinations() 全词表落点（idle 24 名/帧） */
     const ensureAllDestPoints = (): Promise<void> => {
         if (aborted) return Promise.resolve();
         if (allDestPointsPromise) return allDestPointsPromise;

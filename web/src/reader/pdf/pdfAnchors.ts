@@ -257,7 +257,7 @@ export const attachWheelForward = (
     return () => paneEl.removeEventListener("wheel", onWheel);
 };
 
-// ================================================================ 目标落点闪烁（供 #fig/#sec/#cite 导航与无 sentmap 坐标兜底）
+// ================================================================ 目标落点闪烁（供 #fig/#sec/#cite 导航与坐标兜底）
 
 /** 将显式 PDF 目标数组（支持间接引用对象与 0-based 页码）解析为源 PDF 归一化 Pos */
 export async function resolveExplicitDestPos(

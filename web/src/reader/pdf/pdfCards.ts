@@ -396,7 +396,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         }) => {
             scanAnnotRoot(e?.source?.annotationLayer?.div ?? e?.source?.div);
         };
-        // 先扫一次已渲染的批注层，再订阅 PDF.js 原生单页事件（取代全局 subtree MutationObserver）
+        // 先扫已渲染批注层，再订阅单页事件覆盖后续挂载页
         scanAnnotRoot(container);
         s.eventBus.on("annotationlayerrendered", onAnnotLayerRendered);
 

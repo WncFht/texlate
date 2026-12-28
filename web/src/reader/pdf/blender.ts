@@ -1,15 +1,6 @@
-// Blender —— PDF 暗色渲染的图元级改色器（Zotero pdf.js fork 同款算法的独立 TS 实现）。
-//
-// P0 #6 修复与性能重构：
-//   1. customDrawImage overlay 分支包 ctx.save()/restore()——根治 globalAlpha=0.8 泄漏；
-//   2. sWidth > 0 && sHeight > 0 && Number.isFinite(...) 守卫——拦截退化尺寸防 getImageData 崩溃；
-//   3. 路径包络追踪（beginPath/moveTo/lineTo/rect/bezierCurveTo/quadraticCurveTo/arc）：
-//      ctx.fill()（覆盖 \colorbox/\rowcolor/tcolorbox/Beamer 块；遇 Path2D 置 hasUnknownFill=true）、
-//      ctx.fillRect()、ctx.drawImage() 时写入变换后 bgRects；
-//      fillText 命中 bgRects（或 hasUnknownFill）时仅做 1×1 像素采样（4 字节）+ 4px 量化缓存
-//      （绘制即清缓存），彻底淘汰 14MB 全页 GPU 回读；
-//   4. 提供 resetRender() 与 detach()（完整还原 fillStyle/strokeStyle descriptor 与全部 canvas 方法），
-//      切换回 "none" 主题时零残留彻底解绑。
+// Blender —— PDF 暗色渲染的图元级改色器（拦截 Canvas2D 绘制与样式写入）。
+// 追踪 fill/fillRect/drawImage 的变换后 bgRects，仅在命中背景块时做 1×1 像素采样（4px 量化缓存，绘制即失效）；
+// 提供 resetRender() 隔离单页绘制态，以及 detach() 完整还原原始属性描述符与方法。
 
 interface LabTheme {
     background: string;
@@ -483,7 +474,7 @@ export class Blender {
         this.pixelCache.clear();
     }
 
-    /** 彻底解绑：恢复原 fillStyle/strokeStyle descriptor 与全部 canvas 方法 */
+    /** 还原原始 fillStyle/strokeStyle 属性描述符与被拦截的 canvas 方法。 */
     detach() {
         if (this.detached) return;
         this.detached = true;
@@ -685,7 +676,7 @@ export class Blender {
         const key = (qx << 16) ^ qy;
         const hit = this.pixelCache.get(key);
         if (hit) return hit;
-        // 仅回读 1×1 像素（4 字节），彻底消灭 14MB 全页 GPU 回读抖动
+        // 仅回读 1×1 像素（4 字节），避免全页 GPU 回读抖动
         const d = this.ctx.getImageData(xi, yi, 1, 1).data;
         const c = new Color([d[0]! / 255, d[1]! / 255, d[2]! / 255]);
         this.pixelCache.set(key, c);
@@ -1028,7 +1019,7 @@ export class Blender {
             offCtx.putImageData(imageData, 0, 0);
             drawBack();
         } else {
-            // save/restore 隔离 globalAlpha=0.8 与 globalCompositeOperation，杜绝泄漏到后续文字/线条
+            // save/restore 隔离 globalAlpha=0.8 与 globalCompositeOperation，防止泄漏到后续文字/线条
             this.ctx.save();
             this.ctx.globalCompositeOperation = "source-over";
             this.ctx.globalAlpha = entirePage ? 1 : 0.8;
