@@ -21,7 +21,7 @@ import {
     type RefMeta,
 } from "../cite/citations";
 import type { UsageEntry } from "../cite/usages";
-import type { PdfDestIndex } from "./pdfDestIndex";
+import { isTlxsDest, type PdfDestIndex } from "./pdfDestIndex";
 import type { PdfSession } from "./pdfSession";
 import {
     attachHoverCard,
@@ -370,8 +370,9 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
 
         const labelAnchor = (a: HTMLAnchorElement) => {
             const dest = destOf(a);
-            if (dest) deps.destIndex.destNames.add(dest);
-            if (a.hasAttribute("aria-label") || !dest?.startsWith("cite."))
+            if (!dest || isTlxsDest(dest)) return;
+            deps.destIndex.destNames.add(dest);
+            if (a.hasAttribute("aria-label") || !dest.startsWith("cite."))
                 return;
             const entry = deps.citeIndex()?.lookup(dest);
             a.setAttribute(

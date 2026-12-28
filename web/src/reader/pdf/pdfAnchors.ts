@@ -31,6 +31,7 @@ export interface LinkServiceLike {
 export interface PaneHandle extends PaneLike {
     readonly session: PdfSession | null;
     readonly sentOverlay?: PdfSentOverlay;
+    readonly destIndex?: PdfDestIndex;
     numPages(): number;
     pageNumber(): number;
     gotoPage(n: number): void;

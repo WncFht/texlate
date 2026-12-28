@@ -31,14 +31,25 @@ export interface SentMap {
 export type OverlaySide = "en" | "zh";
 export type OverlaySlot = "hot" | "peer" | "active" | "flash";
 
-export interface BeadBox {
-    beadId: number;
+export interface HitBox {
+    id: number;
     seq: number;
     x0: number;
     y0: number;
     x1: number;
     y1: number;
     area: number;
+}
+
+export interface HitResult {
+    id: number;
+    seq: number;
+}
+
+export interface PagePoint {
+    page: number;
+    nx: number;
+    ny: number;
 }
 
 export interface SentHit {
@@ -71,17 +82,69 @@ const SLOT_CLS: Record<OverlaySlot, string> = {
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+/** 统一二维矩形命中（SentMapIndex 与原生 tlxs.* 共用）：Pass 1 精确最小面积优先，Pass 2 ±25 行间容差。 */
+export function hitBoxesAt(
+    boxes: readonly HitBox[],
+    nx: number,
+    ny: number,
+): HitResult | null {
+    if (!boxes.length) return null;
+
+    let bestExact: HitBox | null = null;
+    for (const b of boxes) {
+        if (
+            nx >= b.x0 - HIT_X_PAD &&
+            nx <= b.x1 + HIT_X_PAD &&
+            ny >= b.y0 &&
+            ny <= b.y1
+        ) {
+            if (
+                !bestExact ||
+                b.area < bestExact.area ||
+                (b.area === bestExact.area && b.id < bestExact.id)
+            ) {
+                bestExact = b;
+            }
+        }
+    }
+    if (bestExact) return { id: bestExact.id, seq: bestExact.seq };
+
+    let bestGap: HitBox | null = null;
+    let bestDy = Infinity;
+    for (const b of boxes) {
+        if (
+            nx >= b.x0 - HIT_X_PAD &&
+            nx <= b.x1 + HIT_X_PAD &&
+            ny >= b.y0 - HIT_Y_GAP &&
+            ny <= b.y1 + HIT_Y_GAP
+        ) {
+            const dy = ny < b.y0 ? b.y0 - ny : ny > b.y1 ? ny - b.y1 : 0;
+            if (
+                !bestGap ||
+                dy < bestDy ||
+                (dy === bestDy &&
+                    (b.area < bestGap.area ||
+                        (b.area === bestGap.area && b.id < bestGap.id)))
+            ) {
+                bestGap = b;
+                bestDy = dy;
+            }
+        }
+    }
+    return bestGap ? { id: bestGap.id, seq: bestGap.seq } : null;
+}
+
 /**
  * 构建纯内存空间索引（零 DOM 依赖，可直接用于 Node 单测）：
- * 按侧别与页码分桶，hitAt 先做精确最小面积命中，再做 ±25 行间容差匹配。
+ * 按侧别与页码分桶，hitAt 复用 hitBoxesAt。
  */
 export function buildSentMapIndex(map: SentMap): SentMapIndex {
-    const enPages = new Map<number, BeadBox[]>();
-    const zhPages = new Map<number, BeadBox[]>();
+    const enPages = new Map<number, HitBox[]>();
+    const zhPages = new Map<number, HitBox[]>();
 
     const pushBox = (
-        buckets: Map<number, BeadBox[]>,
-        beadId: number,
+        buckets: Map<number, HitBox[]>,
+        id: number,
         seq: number,
         rect: SentRect,
     ) => {
@@ -92,7 +155,7 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
             buckets.set(page, list);
         }
         const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-        list.push({ beadId, seq, x0, y0, x1, y1, area });
+        list.push({ id, seq, x0, y0, x1, y1, area });
     };
 
     const beads = map.beads;
@@ -118,53 +181,9 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
         ny: number,
     ): SentHit | null => {
         const boxes = (side === "en" ? enPages : zhPages).get(page);
-        if (!boxes?.length) return null;
-
-        // Pass 1：精确纵范围 + ±20 横容差，面积最小优先
-        let bestExact: BeadBox | null = null;
-        for (const b of boxes) {
-            if (
-                nx >= b.x0 - HIT_X_PAD &&
-                nx <= b.x1 + HIT_X_PAD &&
-                ny >= b.y0 &&
-                ny <= b.y1
-            ) {
-                if (
-                    !bestExact ||
-                    b.area < bestExact.area ||
-                    (b.area === bestExact.area && b.beadId < bestExact.beadId)
-                ) {
-                    bestExact = b;
-                }
-            }
-        }
-        if (bestExact) return { beadId: bestExact.beadId, seq: bestExact.seq };
-
-        // Pass 2：行间空隙 ±25 纵容差，垂直距离最小、其次面积最小优先
-        let bestGap: BeadBox | null = null;
-        let bestDy = Infinity;
-        for (const b of boxes) {
-            if (
-                nx >= b.x0 - HIT_X_PAD &&
-                nx <= b.x1 + HIT_X_PAD &&
-                ny >= b.y0 - HIT_Y_GAP &&
-                ny <= b.y1 + HIT_Y_GAP
-            ) {
-                const dy = ny < b.y0 ? b.y0 - ny : ny > b.y1 ? ny - b.y1 : 0;
-                if (
-                    !bestGap ||
-                    dy < bestDy ||
-                    (dy === bestDy &&
-                        (b.area < bestGap.area ||
-                            (b.area === bestGap.area &&
-                                b.beadId < bestGap.beadId)))
-                ) {
-                    bestGap = b;
-                    bestDy = dy;
-                }
-            }
-        }
-        return bestGap ? { beadId: bestGap.beadId, seq: bestGap.seq } : null;
+        if (!boxes) return null;
+        const hit = hitBoxesAt(boxes, nx, ny);
+        return hit ? { beadId: hit.id, seq: hit.seq } : null;
     };
 
     const anchorPosOf = (side: OverlaySide, beadId: number): Pos | null => {
@@ -209,6 +228,11 @@ export interface PdfSentOverlay {
     clearAll(): void;
     hasActive(): boolean;
     clientRectsOf(rects: readonly SentRect[]): DOMRect[];
+    pointFromClient(
+        clientX: number,
+        clientY: number,
+        target?: EventTarget | null,
+    ): PagePoint | null;
     hitFromPoint(
         index: SentMapIndex,
         side: OverlaySide,
@@ -418,14 +442,12 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         return out;
     };
 
-    // 命中测试同样基于未旋转页面坐标系（与后端 PyMuPDF page.rect 坐标系一致）
-    const hitFromPoint = (
-        index: SentMapIndex,
-        side: OverlaySide,
+    // 坐标换算与命中测试均假设页面未旋转（与后端 PyMuPDF page.rect 坐标系一致）
+    const pointFromClient = (
         clientX: number,
         clientY: number,
         target?: EventTarget | null,
-    ): SentHit | null => {
+    ): PagePoint | null => {
         const container = host.viewer?.container ?? null;
         let pg: HTMLElement | null =
             target instanceof Element
@@ -448,7 +470,18 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         const nx = ((clientX - pr.left) / pr.width) * 10000;
         const ny = ((clientY - pr.top) / pr.height) * 10000;
         if (nx < 0 || nx > 10000 || ny < 0 || ny > 10000) return null;
-        return index.hitAt(side, page, nx, ny);
+        return { page, nx, ny };
+    };
+
+    const hitFromPoint = (
+        index: SentMapIndex,
+        side: OverlaySide,
+        clientX: number,
+        clientY: number,
+        target?: EventTarget | null,
+    ): SentHit | null => {
+        const pt = pointFromClient(clientX, clientY, target);
+        return pt ? index.hitAt(side, pt.page, pt.nx, pt.ny) : null;
     };
 
     const onPageEvent = (e: { pageNumber?: number }) => {
@@ -492,6 +525,7 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         clearAll,
         hasActive,
         clientRectsOf,
+        pointFromClient,
         hitFromPoint,
         dispose,
     };

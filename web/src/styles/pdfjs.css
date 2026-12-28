@@ -31,6 +31,11 @@
     margin: 1px auto 10px;
 }
 
+/* 隐藏原生句级跳转锚点 Link 注释（由 pdfDestIndex 读取几何并在 .sa-overlay 绘制，不响应手形光标或点击） */
+.annotationLayer .linkAnnotation:has(> a[href^="#tlxs."]) {
+    display: none;
+}
+
 /* ---------- 页面对位 ----------
    canvas 像素由 Blender 渲染期接管（web/src/reader/pdf/blender.ts + pdfTheme.ts,
    ADR-0020）——中性色映射色板 ramp、彩色保 Lab 色相、图片按类分治。

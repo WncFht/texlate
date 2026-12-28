@@ -16,6 +16,39 @@ import {
     type PdfPageLike,
 } from "../cite/citations";
 import { seqOfTextItem } from "./pdfSeq";
+import {
+    hitBoxesAt,
+    type HitBox,
+    type HitResult,
+    type SentRect,
+} from "./pdfSentOverlay";
+
+const TLXS_DEST_RE = /^tlxs\.(\d+)$/;
+export const TLXS_SEQ_STRIDE = 1000;
+const ANNOT_FLAG_HIDDEN = 2;
+const ANNOT_FLAG_NOVIEW = 32;
+const TLXS_MIN_SIDE_PT = 2.01;
+
+export function isTlxsDest(dest: unknown): boolean {
+    return typeof dest === "string" && TLXS_DEST_RE.test(dest);
+}
+
+export function parseTlxsId(dest: unknown): number | null {
+    if (typeof dest !== "string") return null;
+    const m = TLXS_DEST_RE.exec(dest);
+    if (!m) return null;
+    const id = Number(m[1]);
+    return Number.isSafeInteger(id) && id >= 0 ? id : null;
+}
+
+const clampNorm = (v: number): number => (v < 0 ? 0 : v > 10000 ? 10000 : v);
+
+type RawAnnot = {
+    subtype?: unknown;
+    annotationFlags?: unknown;
+    dest?: unknown;
+    rect?: number[];
+};
 
 export interface DestSite {
     page: number;
@@ -58,6 +91,16 @@ export interface PdfDestIndex {
     ensureAllPages(opts?: { needSeq?: boolean }): Promise<void>;
     /** Tier 3b：按需触发 getDestinations() 全词表落点解析（⌘-Inspect / 右键本体） */
     ensureAllDestPoints(): Promise<void>;
+    /** 命中指定页的原生 tlxs.<id> 行框（[0, 10000] 左上归一化坐标） */
+    hitTlxsAt(page: number, nx: number, ny: number): HitResult | null;
+    /** 获取已扫描页上某个 tlxs.<id> 的全部归一化行框 */
+    tlxsRectsOf(id: number): readonly SentRect[];
+    /** 指定页是否包含原生 tlxs.* 句框 */
+    hasTlxsOnPage(page: number): boolean;
+    /** 指定页已扫描的原生 tlxs.<id> 列表（按 y0, x0 阅读序去重） */
+    tlxsIdsOnPage(page: number): readonly number[];
+    /** 按需扫描单页注释（跳过 getTextContent）以提取 tlxs.* 行框 */
+    ensureTlxsPage(page: number): Promise<void>;
     /** 卸载置旗即止 */
     abort(): void;
 }
@@ -72,6 +115,8 @@ export function createPdfDestIndex(deps: {
     const destPos = new Map<number, DestPosRow[]>();
     const destPoint = new Map<string, DestPointRow>();
     const seqPageMap = new Map<number, SeqPageRow>();
+    const tlxsBoxesByPage = new Map<number, HitBox[]>();
+    const tlxsRectsById = new Map<number, SentRect[]>();
 
     const PAGE_OBJ_CACHE_LIMIT = 12;
     const annotScannedPages = new Set<number>();
@@ -136,7 +181,7 @@ export function createPdfDestIndex(deps: {
                     ? null
                     : Math.min(Math.max((pt.x - x0) / w, 0), 1);
             const row: DestPointRow = { page: pnum, frac, fx };
-            if (!destPoint.has(name)) {
+            if (!isTlxsDest(name) && !destPoint.has(name)) {
                 destPoint.set(name, row);
                 const arr =
                     destPos.get(pnum) ?? destPos.set(pnum, []).get(pnum)!;
@@ -148,16 +193,77 @@ export function createPdfDestIndex(deps: {
         }
     };
 
+    const tryRecordTlxsAnnot = (
+        page: number,
+        annot: RawAnnot,
+        getVp: () => ReturnType<PdfPageLike["getViewport"]>,
+    ) => {
+        const id = parseTlxsId(annot.dest);
+        if (id === null || !Array.isArray(annot.rect) || annot.rect.length < 4)
+            return;
+        const vp = getVp();
+        if (
+            !(vp.width > 0) ||
+            !(vp.height > 0) ||
+            typeof vp.convertToViewportPoint !== "function"
+        ) {
+            return;
+        }
+        const [x, y] = vp.convertToViewportPoint(
+            annot.rect[0]!,
+            annot.rect[1]!,
+        );
+        const [r, b] = vp.convertToViewportPoint(
+            annot.rect[2]!,
+            annot.rect[3]!,
+        );
+        if (Math.min(Math.abs(x - r), Math.abs(y - b)) < TLXS_MIN_SIDE_PT)
+            return;
+
+        const x0 = clampNorm((Math.min(x, r) / vp.width) * 10000);
+        const y0 = clampNorm((Math.min(y, b) / vp.height) * 10000);
+        const x1 = clampNorm((Math.max(x, r) / vp.width) * 10000);
+        const y1 = clampNorm((Math.max(y, b) / vp.height) * 10000);
+        const rect: SentRect = [page, x0, y0, x1, y1];
+        const boxes =
+            tlxsBoxesByPage.get(page) ??
+            tlxsBoxesByPage.set(page, []).get(page)!;
+        boxes.push({
+            id,
+            seq: Math.floor(id / TLXS_SEQ_STRIDE),
+            x0,
+            y0,
+            x1,
+            y1,
+            area: (x1 - x0) * (y1 - y0),
+        });
+        const rects =
+            tlxsRectsById.get(id) ?? tlxsRectsById.set(id, []).get(id)!;
+        rects.push(rect);
+        rects.sort((r1, r2) => r1[0] - r2[0] || r1[2] - r2[2] || r1[1] - r2[1]);
+    };
+
     const commitAnnots = (
         page: number,
         pg: PdfPageLike,
-        annots: { dest?: unknown; rect?: number[] }[] | undefined,
+        annots: RawAnnot[] | undefined,
     ) => {
         const pview = (pg as unknown as { view?: number[] }).view;
         const vw = pview && pview.length >= 4 ? pview[2]! - pview[0]! : 0;
         const vh = pview && pview.length >= 4 ? pview[3]! - pview[1]! : 0;
+        let vp: ReturnType<PdfPageLike["getViewport"]> | null = null;
+        const getVp = () => (vp ??= pg.getViewport({ scale: 1 }));
         for (const a of annots ?? []) {
-            if (typeof a?.dest !== "string") continue;
+            const flags =
+                typeof a?.annotationFlags === "number" ? a.annotationFlags : 0;
+            if (a?.subtype === "Link" && (flags & ANNOT_FLAG_HIDDEN) !== 0) {
+                tryRecordTlxsAnnot(page, a, getVp);
+                continue;
+            }
+            if ((flags & (ANNOT_FLAG_HIDDEN | ANNOT_FLAG_NOVIEW)) !== 0) {
+                continue;
+            }
+            if (typeof a?.dest !== "string" || isTlxsDest(a.dest)) continue;
             destNames.add(a.dest);
             const arr =
                 destSites.get(a.dest) ?? destSites.set(a.dest, []).get(a.dest)!;
@@ -252,15 +358,15 @@ export function createPdfDestIndex(deps: {
                 const pg = await getCachedPage(doc, page);
                 if (aborted) return;
 
-                let annots: { dest?: unknown; rect?: number[] }[] | undefined;
+                let annots: RawAnnot[] | undefined;
                 if (needAnnot) {
                     annots = await (
                         pg as PdfPageLike & {
                             getAnnotations?(o: {
                                 intent: string;
-                            }): Promise<{ dest?: unknown; rect?: number[] }[]>;
+                            }): Promise<RawAnnot[]>;
                         }
-                    ).getAnnotations?.({ intent: "display" });
+                    ).getAnnotations?.({ intent: "any" });
                     if (aborted) return;
                 }
 
@@ -403,6 +509,7 @@ export function createPdfDestIndex(deps: {
                     i += 24;
                     for (const [name, raw] of slice) {
                         if (aborted) break;
+                        if (isTlxsDest(name)) continue;
                         await recordDestPoint(doc, name, raw);
                     }
                     if (!aborted && i < entries.length) idle(() => void step());
@@ -413,6 +520,41 @@ export function createPdfDestIndex(deps: {
         })();
         return allDestPointsPromise;
     };
+
+    const hitTlxsAt = (
+        page: number,
+        nx: number,
+        ny: number,
+    ): HitResult | null => {
+        const boxes = tlxsBoxesByPage.get(page);
+        return boxes ? hitBoxesAt(boxes, nx, ny) : null;
+    };
+
+    const tlxsRectsOf = (id: number): readonly SentRect[] =>
+        tlxsRectsById.get(id) ?? [];
+
+    const hasTlxsOnPage = (page: number): boolean =>
+        (tlxsBoxesByPage.get(page)?.length ?? 0) > 0;
+
+    const tlxsIdsOnPage = (page: number): readonly number[] => {
+        const boxes = tlxsBoxesByPage.get(page);
+        if (!boxes?.length) return [];
+        const sorted = [...boxes].sort(
+            (a, b) => a.y0 - b.y0 || a.x0 - b.x0 || a.id - b.id,
+        );
+        const seen = new Set<number>();
+        const out: number[] = [];
+        for (const b of sorted) {
+            if (!seen.has(b.id)) {
+                seen.add(b.id);
+                out.push(b.id);
+            }
+        }
+        return out;
+    };
+
+    const ensureTlxsPage = (page: number): Promise<void> =>
+        scanPage(page, { needSeq: false });
 
     const abort = () => {
         aborted = true;
@@ -431,6 +573,11 @@ export function createPdfDestIndex(deps: {
         resolveDest,
         ensureAllPages,
         ensureAllDestPoints,
+        hitTlxsAt,
+        tlxsRectsOf,
+        hasTlxsOnPage,
+        tlxsIdsOnPage,
+        ensureTlxsPage,
         abort,
     };
 }

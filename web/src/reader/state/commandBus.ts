@@ -598,6 +598,7 @@ export function createCommandBus(
                 return {
                     pane: pdf.el,
                     overlay: pdf.sentOverlay,
+                    destIndex: pdf.destIndex,
                     pageOf: () => pdf.pageNumber(),
                     jumpPos: (pos, vf) => pdf.jump(pos, vf),
                 };

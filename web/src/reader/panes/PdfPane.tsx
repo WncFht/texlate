@@ -146,6 +146,9 @@ export default function PdfPane(props: PdfPaneProps) {
         get sentOverlay() {
             return sentOverlay;
         },
+        get destIndex() {
+            return destIndex;
+        },
         pages(): PageGeom[] {
             if (geomCache) return geomCache;
             const views = session()?.pageViews() ?? [];
