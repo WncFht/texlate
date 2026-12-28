@@ -92,6 +92,7 @@ class TreeRun:
     pipe: XlatPipeline
     engine_name: str = "hjfy-pdflatex"
     spans: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
+    sent_groups: dict[int, dict[int, list[list[int]]]] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- 签名与归因
@@ -416,10 +417,12 @@ async def retranslate_hits(
             continue
         if r.status == "ok":
             run.trans.setdefault(fidx, {})[ccid] = r.translation
+            run.sent_groups.get(fidx, {}).pop(ccid, None)
             rep["retranslated"].append(cid)
             adopted.add(cid)
         else:
             run.trans.get(fidx, {}).pop(ccid, None)
+            run.sent_groups.get(fidx, {}).pop(ccid, None)
             rep["reverted_rules"].append(cid)
         changed.add(cid)
     return rep
@@ -454,6 +457,7 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
             run.trans.get(fidx) or {},
             mark_seq0=seq0 if marks_on else None,
             mark_moving=False,
+            sent_groups=(run.sent_groups.get(fidx) or None) if marks_on else None,
         )
         if marks_on and (issues := seq_mark_issues(zh)):
             log.warning(
@@ -538,6 +542,7 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
         for cid in still_bad:
             fidx, ccid = split_cid(cid)
             run.trans.get(fidx, {}).pop(ccid, None)
+            run.sent_groups.get(fidx, {}).pop(ccid, None)
         fb_fidxs = {split_cid(c)[0] for c in still_bad}
         rep["fallback_rewritten"], fb_diffs = resplice_files(
             run,

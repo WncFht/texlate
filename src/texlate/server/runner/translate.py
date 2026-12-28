@@ -95,6 +95,7 @@ async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持
                         "status": "fallback_orig",
                         "translation": str(r["src_text"]),
                         "error_code": "env_judge",
+                        "sent_groups": None,
                     },
                 )
             )
@@ -434,7 +435,16 @@ async def apply_share_reconcile(
         "progress": PROGRESS["translating"][1],
     }
     if working is None:
-        runner.store.flush_chunk_batch(task_id, updates, [], counts)
+        db_updates = [
+            (
+                cid,
+                {**fields, "sent_groups": None}
+                if "translation" in fields and "sent_groups" not in fields
+                else fields,
+            )
+            for cid, fields in updates
+        ]
+        runner.store.flush_chunk_batch(task_id, db_updates, [], counts)
     else:
         working.apply(updates)
     runner.emit_stage(task_id, "translating", "对账完成", PROGRESS["translating"][1])

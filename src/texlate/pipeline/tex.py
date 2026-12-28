@@ -320,6 +320,8 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                     translations[cid] = res_c.translation
                     row["status"] = "ok"
                     row["translation"] = res_c.translation
+                    if res_c.sent_groups is not None:
+                        row["sent_groups"] = res_c.sent_groups
                 elif res_c is not None:
                     row["status"] = (
                         "fallback_orig" if res_c.status == "skipped" else "failed"

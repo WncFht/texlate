@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   error_code TEXT,
   attempts   INTEGER NOT NULL DEFAULT 0,
   warnings   TEXT,
+  sent_groups TEXT,
   PRIMARY KEY (task_id, chunk_id),
   UNIQUE (task_id, seq)
 );

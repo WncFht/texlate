@@ -67,7 +67,7 @@ def _en_died(res: CompRes) -> bool:
 
 
 def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
-    if suffix != ".tex" or b"TLXC" not in blob:
+    if suffix != ".tex" or (b"TLXC" not in blob and b"TlxS" not in blob):
         return blob
     text = blob.decode("utf-8", errors="replace")
     issues = seq_mark_issues(text)
@@ -89,6 +89,26 @@ def ph_frag_map_for_scans(scans: Mapping[str, ScanResult]) -> dict[str, dict[str
     return frag_of
 
 
+def _collect_chunk_trans_and_sg(
+    rel: str,
+    res: ScanResult,
+    translations: Mapping[str, str] | None,
+    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None,
+) -> tuple[dict[int, str], dict[int, Sequence[Sequence[int]] | None]]:
+    by_int: dict[int, str] = {}
+    sg_by_int: dict[int, Sequence[Sequence[int]] | None] = {}
+    if translations is None:
+        return by_int, sg_by_int
+    for c in res.chunks:
+        cid = chunk_db_id(rel, c.span.start, c.span.end)
+        zh = translations.get(cid)
+        if zh is not None:
+            by_int[c.id] = zh
+            if sent_groups is not None and cid in sent_groups:
+                sg_by_int[c.id] = sent_groups[cid]
+    return by_int, sg_by_int
+
+
 def splice_zh_tree(  # noqa: PLR0913
     base_dir: Path,
     zh_dir: Path,
@@ -96,6 +116,7 @@ def splice_zh_tree(  # noqa: PLR0913
     translations: Mapping[str, str],
     *,
     seq_marks: bool = True,
+    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> tuple[int, int, dict[int, dict[int, tuple[int, int]]]]:
     """复制不可变 ``base/`` 至 ``zh_dir``，按引擎无关安全锚点将译文拼接回源码。"""
@@ -113,12 +134,9 @@ def splice_zh_tree(  # noqa: PLR0913
         _check_cancelled(cb)
         cur0 = seq0
         seq0 += len(res.chunks)
-        by_int: dict[int, str] = {}
-        for c in res.chunks:
-            cid = chunk_db_id(rel, c.span.start, c.span.end)
-            zh = translations.get(cid)
-            if zh is not None:
-                by_int[c.id] = zh
+        by_int, sg_by_int = _collect_chunk_trans_and_sg(
+            rel, res, translations, sent_groups
+        )
         if not by_int:
             continue
         out, spans = reconstruct_with_spans(
@@ -126,6 +144,7 @@ def splice_zh_tree(  # noqa: PLR0913
             by_int,
             mark_seq0=cur0 if seq_marks else None,
             mark_moving=False,
+            sent_groups=(sg_by_int or None) if seq_marks else None,
         )
         if seq_marks and (issues := seq_mark_issues(out)):
             cb.log(f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
@@ -159,6 +178,8 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     callbacks: PipelineCallbacks,
     probe_fn: Callable[..., Any],
     deps_index: Any = None,  # noqa: ANN401
+    translations: Mapping[str, str] | None = None,
+    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
 ) -> tuple[Path | None, set[str]]:
     """基于不可变 ``base/`` 注入引擎无关安全锚点并编译原文 ``en.pdf``。"""
     _check_cancelled(callbacks)
@@ -174,12 +195,17 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
             seq0 += len(res.chunks)
             if not res.chunks:
                 continue
+            zh_by_int, sg_by_int = _collect_chunk_trans_and_sg(
+                rel, res, translations, sent_groups
+            )
             try:
                 out = reconstruct(
                     res,
                     None,
                     mark_seq0=cur0,
                     mark_moving=False,
+                    sent_groups=sg_by_int or None,
+                    tlxs_translations=zh_by_int if sg_by_int else None,
                 )
             except Exception as e:  # noqa: BLE001
                 callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")

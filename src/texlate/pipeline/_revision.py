@@ -7,8 +7,12 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.fs import atomic_json, sha256_file
+from texlate.core.sent_split import normalize_sent_groups
 from texlate.pipeline.config import FIX_OVERLAY_EXTS, chunk_db_id, zh_slot
 from texlate.xlat.prompts import PaperPromptPrefix, normalize_kind
+
+_PLAIN_ENTRY_LEN = 3
+_SG_ENTRY_LEN = 4
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -100,7 +104,12 @@ def _support_digest(base_dir: Path, scans: Mapping[str, ScanResult]) -> str:
 
 
 def _values(rows: Sequence[Mapping[str, Any]]) -> list[list[Any]]:
-    return [[r["chunk_id"], r["status"], zh_slot(r)] for r in rows]
+    out: list[list[Any]] = []
+    for r in rows:
+        sg = normalize_sent_groups(r.get("sent_groups"))
+        base = [r["chunk_id"], r["status"], zh_slot(r)]
+        out.append([*base, sg] if sg is not None else base)
+    return out
 
 
 def save_revision(  # noqa: PLR0913
@@ -182,7 +191,15 @@ def load_revision(
         raise RevisionMismatchError(msg)
     rows = plan_rows(scans)
     try:
-        for row, (cid, status, text) in zip(rows, content["chunks"], strict=True):
+        for row, entry in zip(rows, content["chunks"], strict=True):
+            if len(entry) == _PLAIN_ENTRY_LEN:
+                cid, status, text = entry
+                raw_sg = None
+            elif len(entry) == _SG_ENTRY_LEN:
+                cid, status, text, raw_sg = entry
+            else:
+                msg = "译块条目格式无效"
+                raise RevisionMismatchError(msg)
             if (
                 cid != row["chunk_id"]
                 or status not in {"ok", "failed", "fallback_orig"}
@@ -192,6 +209,12 @@ def load_revision(
                 msg = "译块未完整交付或不匹配"
                 raise RevisionMismatchError(msg)
             row.update(status=status, translation=text or row["src_text"])
+            if raw_sg is not None:
+                sent_groups = normalize_sent_groups(raw_sg)
+                if sent_groups is None:
+                    msg = "译块句组格式无效"
+                    raise RevisionMismatchError(msg)
+                row["sent_groups"] = sent_groups
         prefix = (
             PaperPromptPrefix.from_dict(content["prefix"])
             if content["prefix"] is not None
@@ -217,7 +240,9 @@ def same_rows(
         if any(new[key] != old[key] for key in keys):
             return False
         if seq != replacing_seq and (
-            new["status"] != old["status"] or zh_slot(new) != zh_slot(old)
+            new["status"] != old["status"]
+            or zh_slot(new) != zh_slot(old)
+            or new.get("sent_groups") != old.get("sent_groups")
         ):
             return False
     return True

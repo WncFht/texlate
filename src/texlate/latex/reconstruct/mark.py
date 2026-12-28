@@ -52,10 +52,16 @@ def emit_anchor(seq: int) -> tuple[str, str]:
     return (f"\\TLXCB{{{mcid}}}", "\\TLXCE{}")
 
 
-#: 锚点完整性检查与剥离正则（含前置 ``\leavevmode``，不匹配导言区宏定义，剥离后逐字节还原原文）。
+#: 原生 PDF 句级跳转宏（与 ``hjfy-pdflatex`` 及 ``ANCHOR_PREAMBLE`` 契约逐字节一致）。
+TLXS_OPEN_RX = re.compile(r"\\TlxSB\{(\d+)\}")
+_TLXS_CLOSE_RX = re.compile(r"\\TlxSE\{\}")
+
+#: 锚点完整性检查与剥离正则（含前置 ``\leavevmode`` 与 ``\TlxSB``/``\TlxSE``，剥离后逐字节还原原文）。
 SEQ_MARK_OPEN_RX = re.compile(r"(?:\\leavevmode)?\\TLXCB\{(\d+)\}")
 _SEQ_MARK_EMC_RX = re.compile(r"\\TLXCE\{\}")
-SEQ_MARK_RX = re.compile(r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\})")
+SEQ_MARK_RX = re.compile(
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\})"
+)
 
 #: soul/ulem 族逐 token 重扫参数——whatsit 进参会触发 "Reconstruction failed" 编译错。
 _MARK_SOUL_CS = frozenset(
@@ -433,7 +439,7 @@ _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")
 
 #: 参区尾端已发锚点剥除，确保前块 ``\TLXCE{}`` 不遮蔽其前悬宏。
 _MARK_SPECIAL_TAIL_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\s)*$"
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\s)*$"
 )
 
 
@@ -564,6 +570,11 @@ def _is_safe_prose_head(s: str) -> bool:
     """
     if not s:
         return False
+    # 窥视 \TlxSB{id} 后的真实首字符，保证段落起手仍发射 \leavevmode 让 \TLXCB 落在 hmode
+    if (m_tlxs := TLXS_OPEN_RX.match(s)) is not None:
+        s = s[m_tlxs.end() :]
+        if not s:
+            return False
     ch = s[0]
     if ch == "\\":
         return _SAFE_INLINE_MACRO_RX.match(s) is not None
@@ -750,7 +761,7 @@ def _piece_site_map(res: ScanResult) -> dict[int, frozenset[str]]:
 
 
 def seq_mark_issues(text: str) -> list[str]:
-    r"""注锚失衡诊断（经 ``mask_tex`` 屏蔽注释与逐字区）：``\TLXCB``/``\TLXCE{}`` 数量差与 MCID 重复（``[]`` 表示干净）。"""
+    r"""注锚失衡诊断（经 ``mask_tex`` 屏蔽注释与逐字区）：``\TLXCB``/``\TLXCE{}`` 与 ``\TlxSB``/``\TlxSE{}`` 配对及 ID 唯一性（``[]`` 表示干净）。"""
     vis = mask_tex(text)
     opens = SEQ_MARK_OPEN_RX.findall(vis)
     emc = len(_SEQ_MARK_EMC_RX.findall(vis))
@@ -760,6 +771,13 @@ def seq_mark_issues(text: str) -> list[str]:
     dup = sorted(m for m, n in Counter(opens).items() if n > 1)
     if dup:
         issues.append("dup_mcid=" + ",".join(dup[:5]))
+    tlxs_opens = TLXS_OPEN_RX.findall(vis)
+    tlxs_closes = len(_TLXS_CLOSE_RX.findall(vis))
+    if len(tlxs_opens) != tlxs_closes:
+        issues.append(f"tlxs_b={len(tlxs_opens)} tlxs_e={tlxs_closes}")
+    dup_tlxs = sorted(m for m, n in Counter(tlxs_opens).items() if n > 1)
+    if dup_tlxs:
+        issues.append("dup_tlxs=" + ",".join(dup_tlxs[:5]))
     return issues
 
 

@@ -654,8 +654,11 @@ class TestBisectDedupBudgetAndWarmup:
         pipe = pl.XlatPipeline(_TruncLongSingle())
         res = asyncio.run(pipe.run([pl.ChunkIn("big", src, "para")]))
         assert res[0].status == "partial"
+        from texlate.xlat.sent_groups import annotate_source_sentences  # noqa: PLC0415
+
+        expected_first, _ = annotate_source_sentences(src, "para")
         assert len(seen_lens) == 3  # noqa: PLR2004 -- 整块截断 1 + 左右半各 1
-        assert seen_lens[0] == len(src)
+        assert seen_lens[0] == len(expected_first)
         assert seen_lens[1] < len(src)
         assert seen_lens[2] < len(src)
 

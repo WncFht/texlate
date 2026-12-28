@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.core.config import utc_now
 from texlate.core.fs import atomic_json
+from texlate.core.sent_split import normalize_sent_groups
 
 try:
     import fcntl
@@ -126,6 +127,8 @@ class ChunkRecord:
     warnings: list[str] = field(default_factory=list)
     #: 失败成因（""|auth|provider|crash|validate）——error_code 归一输入
     error_kind: str = ""
+    #: 译期句级对齐区间 ``[[en_s, en_e, zh_s, zh_e], ...]``（可选，供原生 ``tlxs.*`` 注标）
+    sent_groups: list[list[int]] | None = None
 
     @classmethod
     def from_dict(cls, r: dict[str, Any]) -> ChunkRecord:
@@ -146,11 +149,12 @@ class ChunkRecord:
             attempts=int(r.get("attempts", 0)),
             warnings=list(r.get("warnings") or []),
             error_kind=str(r.get("error_kind") or ""),
+            sent_groups=normalize_sent_groups(r.get("sent_groups")),
         )
 
     def as_dict(self) -> dict[str, Any]:
         """→ ``state.jsonl`` chunk 记录 dict（``record()`` 落盘形态的唯一出处）。"""
-        return {
+        out: dict[str, Any] = {
             "chunk_id": self.chunk_id,
             "source": self.source,
             "translation": self.translation,
@@ -164,6 +168,9 @@ class ChunkRecord:
             "warnings": self.warnings,
             "error_kind": self.error_kind,
         }
+        if self.sent_groups is not None:
+            out["sent_groups"] = self.sent_groups
+        return out
 
     @property
     def fell_back(self) -> bool:

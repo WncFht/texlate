@@ -31,6 +31,7 @@ from texlate.compile.align.match import (
 )
 from texlate.compile.align.sentmap import build_sentmap
 from texlate.compile.align.stream import (
+    _MUPDF_LOCK,
     _char_stream,
     _font_cache_ctx,
     _norm_chars,
@@ -38,6 +39,7 @@ from texlate.compile.align.stream import (
 )
 from texlate.core.fs import atomic_json, sha256_file
 from texlate.core.nets import PH_RX
+from texlate.core.sent_split import PROSE_KINDS, TLXS_SEQ_STRIDE
 from texlate.core.text import is_cjk_cp
 
 if TYPE_CHECKING:
@@ -48,7 +50,64 @@ log = logging.getLogger(__name__)
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
+_TLXS_NAME_PREFIX: Final = "tlxs."
 SEQPOS_CACHE_VERSION: Final = 8
+
+
+def _pdf_tlxs_names(pdf_path: Path) -> set[str]:
+    """提取 PDF named destinations 中全部原生 ``tlxs.*`` 句级跳转名称集合。"""
+    try:
+        import pymupdf  # noqa: PLC0415
+    except ImportError:
+        return set()
+    try:
+        with _MUPDF_LOCK:
+            doc = pymupdf.open(str(pdf_path))
+            try:
+                names = doc.resolve_names()
+            finally:
+                doc.close()
+    except Exception:  # noqa: BLE001 -- 探测失败保守回退启发式 sentmap
+        return set()
+    if not isinstance(names, dict):
+        return set()
+    return {
+        k
+        for k in names
+        if isinstance(k, str)
+        and k.startswith(_TLXS_NAME_PREFIX)
+        and k[len(_TLXS_NAME_PREFIX) :].isdigit()
+    }
+
+
+def pdf_has_native_tlxs(pdf_path: Path) -> bool:
+    """检查单个 PDF 是否包含原生 ``tlxs.<id>`` 命名目标。"""
+    return bool(_pdf_tlxs_names(pdf_path))
+
+
+def _has_native_tlxs(
+    en_pdf: Path,
+    zh_pdf: Path,
+    chunks: list[dict[str, Any]],
+) -> bool:
+    """双侧 PDF 含共享 ``tlxs.<id>`` 目标且覆盖 ≥50% 已译散文块时返回 ``True``。"""
+    en_names = _pdf_tlxs_names(en_pdf)
+    if not en_names:
+        return False
+    shared = en_names & _pdf_tlxs_names(zh_pdf)
+    if not shared:
+        return False
+    prose_seqs = {
+        int(c["seq"])
+        for c in chunks
+        if isinstance(c.get("seq"), int)
+        and c.get("zh")
+        and str(c.get("kind") or "para") in PROSE_KINDS
+    }
+    if not prose_seqs:
+        return False
+    covered_seqs = {int(n[len(_TLXS_NAME_PREFIX) :]) // TLXS_SEQ_STRIDE for n in shared}
+    return len(covered_seqs & prose_seqs) * 2 >= len(prose_seqs)
 
 
 @dataclass(slots=True)
@@ -785,6 +844,7 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
         return hit
     al = loaded_dual.get("alignment")
     pairs = al.get("pairs") if isinstance(al, dict) else None
+    native_tlxs = _has_native_tlxs(en_pdf, zh_pdf, chunks)
     try:
         seqpos, sentmap = _compute_alignment(
             en_pdf,
@@ -792,7 +852,7 @@ def align_for_build(  # noqa: C901, PLR0913 -- 指纹校验与双产物原子落
             chunks,
             source_root=source_root,
             pairs=pairs,
-            with_sentmap=True,
+            with_sentmap=not native_tlxs,
         )
     except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
         log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)

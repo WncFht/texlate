@@ -18,7 +18,11 @@ from texlate.pipeline.config import (
 )
 from texlate.pipeline.logfix import TreeRun, alogfix_round
 from texlate.pipeline.tex_base import _check_cancelled
-from texlate.pipeline.tex_compile import _seq_marks_enabled, build_revision
+from texlate.pipeline.tex_compile import (
+    _seq_marks_enabled,
+    build_revision,
+    drop_sent_groups_for,
+)
 from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import (
     ChunkIn,
@@ -51,7 +55,7 @@ def _resid_sweep_enabled(config: RunConfig) -> bool:
     return not env_flag(ENV_NO_RESID_SWEEP, default=False)
 
 
-async def compile_and_align_revision(  # noqa: C901, PLR0913
+async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排残英清扫、logfix 与跨引擎构建主入口
     *,
     base_dir: Path,
     work_dir: Path,
@@ -96,6 +100,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
         )
 
     revised = dict(translations)
+    resid_mutated: set[str] = set()
     if translator is not None and _resid_sweep_enabled(config):
         sources = {
             str(r["chunk_id"]): str(r["src_text"])
@@ -114,6 +119,8 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
         _check_cancelled(callbacks)
         for cid, text in updates.items():
             if not pair_feedback(sources[cid], text):
+                if revised.get(cid) != text:
+                    resid_mutated.add(cid)
                 revised[cid] = text
             else:
                 callbacks.log(f"resid_sweep: rejected invalid translation for {cid}")
@@ -122,6 +129,12 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
                 f"resid_sweep: {metrics['replaced']}/{metrics['spans']} spans 补译"
                 f"（{metrics['kept_en']} 留原）"
             )
+    eff_rows = drop_sent_groups_for(chunk_rows, resid_mutated)
+    sg_by_cid = {
+        str(r["chunk_id"]): r["sent_groups"]
+        for r in eff_rows
+        if r.get("sent_groups") is not None
+    }
 
     async def rescue(
         zh_dir: Path,
@@ -136,10 +149,12 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
             raise RuntimeError(msg)
         scan_list = [(zh_dir / rel, sres) for rel, sres in scans.items()]
         trans_by_fidx: dict[int, dict[int, str]] = {}
+        sg_by_fidx: dict[int, dict[int, list[list[int]]]] = {}
         chunk_ins: dict[str, ChunkIn] = {}
         db_of: dict[tuple[int, int], str] = {}
         for fidx, (rel, sres) in enumerate(scans.items()):
             fmap: dict[int, str] = {}
+            sgmap: dict[int, list[list[int]]] = {}
             for c in sres.chunks:
                 db_cid = chunk_db_id(rel, c.span.start, c.span.end)
                 # 日志归因可能命中同一行的原文，不能借此重译已明确回退的块。
@@ -149,7 +164,11 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
                 db_of[fidx, c.id] = db_cid
                 chunk_ins[key] = chunk_to_in(c, chunk_id=key, ph_map=sres.ph_map)
                 fmap[c.id] = cur_trans[db_cid]
+                if db_cid in sg_by_cid:
+                    sgmap[c.id] = sg_by_cid[db_cid]
             trans_by_fidx[fidx] = fmap
+            if sgmap:
+                sg_by_fidx[fidx] = sgmap
         lf_pipe = XlatPipeline(
             translator,
             config=PipelineConfig(
@@ -167,6 +186,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
             chunk_ins=chunk_ins,
             pipe=lf_pipe,
             engine_name=engine_name,
+            sent_groups=sg_by_fidx,
         )
         logfix_rep, res, v_lf = await alogfix_round(
             trun,
@@ -199,7 +219,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913
         scans=scans,
         translations=revised,
         prefix=eff_prefix,
-        chunk_rows=chunk_rows,
+        chunk_rows=eff_rows,
         config=config,
         callbacks=callbacks,
         policy=policy,

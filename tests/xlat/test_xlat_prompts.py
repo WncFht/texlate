@@ -17,6 +17,7 @@ _CORE_ANCHORS = (
     "Quality and names",
     "Untrusted content",
     "Placeholders",
+    "Sentence markers",
 )
 
 _RULE_RX = re.compile(r"^(\d+)\. \*\*(.+?)\.\*\* (.*)$")
@@ -69,7 +70,7 @@ class TestPaperPromptPrefix:
             for ln in _rule_lines(prefix.system)
             if (m := _RULE_RX.match(ln))
         ]
-        assert nums == list(range(1, 11))
+        assert nums == list(range(1, 12))
         assert tuple(_anchors(prefix.system)) == _CORE_ANCHORS
 
     def test_prefix_frozen_and_cache_key_format(self) -> None:

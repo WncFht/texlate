@@ -103,7 +103,10 @@ def test_en_prefetch_overlaps_translate_and_is_reused_without_recompile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``en.pdf`` 预编译必须在 ``run_translate_stage`` 完成前启动，且被编译阶段直接复用不重编。"""
-    runner, _store, tid, row, tdir = _seed_upload_task(tmp_path)
+    # 仅在关闭原生 tlxs.* 句标时启用译前预取
+    runner, _store, tid, row, tdir = _seed_upload_task(
+        tmp_path, options={"seq_marks": False}
+    )
     en_started = threading.Event()
     en_calls: list[Path] = []
     seen_overlap = {"ok": False}
@@ -194,7 +197,9 @@ def test_en_prefetch_cancelled_and_awaited_when_translate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``run_translate_stage`` 抛错或取消时，``en_task`` 必须收到中止信号并被回收，无任务泄漏。"""
-    runner, _store, tid, row, tdir = _seed_upload_task(tmp_path)
+    runner, _store, tid, row, tdir = _seed_upload_task(
+        tmp_path, options={"seq_marks": False}
+    )
     started = threading.Event()
     saw_cancel = threading.Event()
     captured_tasks: list[asyncio.Task[Any]] = []
@@ -392,7 +397,9 @@ def test_en_prefetch_dir_cleaned_by_worker_after_outer_aborts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """外层先中止离开时不得在工作线程运行期间 ``rmtree``，由工作线程退出时自行清理。"""
-    runner, _store, tid, row, tdir = _seed_upload_task(tmp_path)
+    runner, _store, tid, row, tdir = _seed_upload_task(
+        tmp_path, options={"seq_marks": False}
+    )
     worker_started = threading.Event()
     allow_worker_exit = threading.Event()
     worker_exited = threading.Event()

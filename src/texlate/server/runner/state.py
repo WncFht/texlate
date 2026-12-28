@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.core.config import ENV_COMPILE_TIMEOUT, env_float, opt_switch
 from texlate.core.fs import sha256_file
+from texlate.core.sent_split import normalize_sent_groups
 from texlate.pipeline.config import (
     DB_TO_PIPE,
     FAILED_DB,
@@ -201,9 +202,14 @@ class WorkingChunks:
         self.by_id = {r["chunk_id"]: r for r in rows}
 
     def apply(self, updates: list[tuple[str, dict[str, Any]]]) -> None:
-        """按 chunk_id 应用翻译、环境判定和共享包对账结果。"""
+        """按 chunk_id 应用翻译、环境判定和共享包对账结果；未同步句组时清旧偏移。"""
         for cid, fields in updates:
-            self.by_id[cid].update(fields)
+            row = self.by_id[cid]
+            row.update(fields)
+            if ("translation" in fields and "sent_groups" not in fields) or (
+                "sent_groups" in fields and fields["sent_groups"] is None
+            ):
+                row.pop("sent_groups", None)
 
 
 class DBStateBridge:
@@ -256,6 +262,7 @@ class DBStateBridge:
                 skipped=(status == "fallback_orig"),
                 attempts=attempts,
                 warnings=warnings,
+                sent_groups=normalize_sent_groups(r.get("sent_groups")),
             )
             recs[rec.chunk_id] = rec
             if status == "ok":
@@ -607,6 +614,7 @@ def flush_chunk_updates(  # noqa: PLR0913, PLR0917 -- 显式桥接存储与缓�
                         else None
                     ),
                     "attempts": rec.attempts,
+                    "sent_groups": normalize_sent_groups(rec.sent_groups),
                 },
             )
         )

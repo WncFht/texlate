@@ -14,6 +14,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from texlate.compile.align.assemble import pdf_has_native_tlxs
 from texlate.compile.engine import (
     CompRes,
     Engine,
@@ -182,6 +183,37 @@ def _should_fallback_to_xelatex(
     )
 
 
+def _sent_groups_by_cid(
+    chunk_rows: Sequence[Mapping[str, Any]],
+) -> dict[str, list[list[int]]]:
+    return {
+        str(r["chunk_id"]): r["sent_groups"]
+        for r in chunk_rows
+        if r.get("sent_groups") is not None
+    }
+
+
+def drop_sent_groups_for(
+    chunk_rows: Sequence[dict[str, Any]], mutated_cids: set[str]
+) -> list[dict[str, Any]]:
+    """对已改译或回退的分块剥离旧 ``sent_groups`` 偏移，未变行原样保留。"""
+    if not mutated_cids:
+        return list(chunk_rows)
+    return [
+        {k: v for k, v in r.items() if k != "sent_groups"}
+        if str(r["chunk_id"]) in mutated_cids
+        else r
+        for r in chunk_rows
+    ]
+
+
+def need_native_en_pdf(
+    sg_by_cid: Mapping[str, object], *, seq_marks: bool, engine_name: str
+) -> bool:
+    """``hjfy-pdflatex`` 启用注标且存在句级区间时，``en.pdf`` 必须带同构 ``tlxs.*`` 编译。"""
+    return bool(sg_by_cid) and seq_marks and engine_name == "hjfy-pdflatex"
+
+
 async def _prepare_candidate(  # noqa: PLR0913
     base_dir: Path,
     zh_dir: Path,
@@ -190,6 +222,7 @@ async def _prepare_candidate(  # noqa: PLR0913
     *,
     scans: Mapping[str, ScanResult],
     translations: Mapping[str, str],
+    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
     seq_marks: bool,
     expect_cjk: bool,
     callbacks: PipelineCallbacks,
@@ -201,6 +234,7 @@ async def _prepare_candidate(  # noqa: PLR0913
         scans,
         translations,
         seq_marks=seq_marks,
+        sent_groups=sent_groups,
         callbacks=callbacks,
     )
     callbacks.sink_event("stage", {"stage": "inject"})
@@ -281,6 +315,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     eng = _make_engine(config, engine_name)
     seq_marks = _seq_marks_enabled(config)
     cur_trans = dict(translations)
+    sg_by_cid = _sent_groups_by_cid(chunk_rows)
 
     expect_cjk = bool(cur_trans) and len(chunk_rows) > 0
     leftover_ph, rejected = await _prepare_candidate(
@@ -290,6 +325,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
         engine_name,
         scans=scans,
         translations=cur_trans,
+        sent_groups=sg_by_cid,
         seq_marks=seq_marks,
         expect_cjk=expect_cjk,
         callbacks=callbacks,
@@ -313,14 +349,30 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
     en_sigs: set[str] = set(existing_en_sigs or ())
     en_done = en_attempted
     pending_en_task = en_prefetch_task
-    if existing_en_pdf is not None and await asyncio.to_thread(existing_en_pdf.is_file):
+    need_native_en = (
+        need_native_en_pdf(sg_by_cid, seq_marks=seq_marks, engine_name=engine_name)
+        and config.compile_en
+    )
+    reuse_existing_en = (
+        existing_en_pdf is not None
+        and await asyncio.to_thread(existing_en_pdf.is_file)
+        and (
+            not need_native_en
+            or await asyncio.to_thread(pdf_has_native_tlxs, existing_en_pdf)
+        )
+    )
+    if reuse_existing_en and existing_en_pdf is not None:
         en_pdf = build_dir / "en.pdf"
         await candidate_write(copy_build_pdf, existing_en_pdf, en_pdf)
         en_done = True
-    elif pending_en_task is not None:
-        # 预取任务仍在后台执行：暂不阻塞，让 zh.pdf 与 en.pdf 并行编译
+    elif not need_native_en and pending_en_task is not None:
+        # 预取任务仍在后台执行：无原生句级锚需求时与 zh.pdf 并行编译
         pass
-    elif not en_done and config.compile_en:
+    elif need_native_en or (not en_done and config.compile_en):
+        if pending_en_task is not None:
+            # 丢弃未带 tlxs.* 句标的预编译任务，改用真实 sent_groups 重编对称 en.pdf
+            await _cancel_task_safely(pending_en_task)
+            pending_en_task = None
         en_done = True
         en_pdf, en_sigs = await candidate_write(
             compile_en_pdf,
@@ -336,6 +388,8 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915
             callbacks=callbacks,
             probe_fn=_safe_probe,
             deps_index=config.deps_index,
+            translations=cur_trans if sg_by_cid else None,
+            sent_groups=sg_by_cid or None,
         )
 
     callbacks.sink_event("stage", {"stage": "compile", "engine": engine_name})
@@ -560,6 +614,13 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 cb.log(
                     f"cross-engine fallback: {primary_engine} -> xelatex (zero re-translation, reusing base/)"
                 )
+                mutated_for_xe = {
+                    str(r["chunk_id"])
+                    for r in chunk_rows
+                    if attempt.updated_translations.get(str(r["chunk_id"]))
+                    != translations.get(str(r["chunk_id"]))
+                }
+                xe_rows = drop_sent_groups_for(chunk_rows, mutated_for_xe)
                 xe_attempt = await _build_single_engine(
                     base_dir=base_dir,
                     build_dir=staging.enter_context(candidate_dir(work_dir)),
@@ -567,7 +628,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     main_rel=main_rel,
                     scans=scans,
                     translations=attempt.updated_translations,
-                    chunk_rows=chunk_rows,
+                    chunk_rows=xe_rows,
                     config=config,
                     callbacks=cb,
                     policy=pol,
@@ -615,12 +676,14 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 text = winner.updated_translations[cid]
                 if row.get("status") != "ok" or row.get("translation") != text:
                     row.update(status="ok", translation=text, error_code=None)
+                    row.pop("sent_groups", None)
             elif row.get("status") == "ok" or cid in translations:
                 row.update(
                     status="fallback_orig",
                     translation=row["src_text"],
                     error_code="logfix_reverted",
                 )
+                row.pop("sent_groups", None)
             effective_rows.append(row)
         # 在胜出构建目录 winner.build_dir 内统一打包最终产物
         artifacts = await package_and_publish(

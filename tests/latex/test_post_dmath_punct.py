@@ -440,7 +440,7 @@ class TestPromptRulesP2:
     """提示词版本号与 LaTeX/prose 域隔离验证。"""
 
     def test_prompt_version_and_latex_rules(self) -> None:
-        assert prompts.PROMPT_VERSION == "xlat-prompt-2026-1228-literals"
+        assert prompts.PROMPT_VERSION == "xlat-prompt-2026-1228-sentgroups"
         latex_prefix = prompts.build_paper_prefix(prompt_domain="latex")
         assert "[[DMATH_n]]" in latex_prefix.system
         assert "NEVER append" in latex_prefix.system

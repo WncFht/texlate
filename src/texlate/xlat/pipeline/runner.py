@@ -17,6 +17,7 @@ import logging
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
+from texlate.core.sent_split import normalize_sent_groups
 from texlate.xlat import hymt, placeholders, prompts
 from texlate.xlat._errors import HTTP_UNAUTHORIZED
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
@@ -53,6 +54,12 @@ from texlate.xlat.retry import (
     bare_token_audit,
     clean_generated_spaces,
     no_contract_retry,
+)
+from texlate.xlat.sent_groups import (
+    annotate_source_sentences,
+    parse_sentence_groups,
+    sent_groups_enabled,
+    strip_sentence_markers,
 )
 from texlate.xlat.state import StateStore, segment_key
 from texlate.xlat.validate.veto import apply_veto, has_veto
@@ -138,6 +145,7 @@ def _clone_for_duplicate(dup: ChunkIn, rep: ChunkResult) -> ChunkResult:
         attempts=0,
         warnings=[*rep.warnings],
         error_kind=rep.error_kind,
+        sent_groups=normalize_sent_groups(rep.sent_groups),
     )
 
 
@@ -190,6 +198,13 @@ class XlatPipeline:
         self._dedup_followers: dict[str, list[ChunkIn]] = {}
 
     # ------------------------------------------------------------ 前缀物化与缓存
+
+    @property
+    def use_sent_groups(self) -> bool:
+        """当前翻译管线是否启用译期句级标记。"""
+        return sent_groups_enabled(
+            translation_only=self._hymt, prompt_domain=self.cfg.prompt_domain
+        )
 
     @property
     def doc_glossary(self) -> dict[str, str]:
@@ -402,7 +417,7 @@ class XlatPipeline:
             )
             self._effective_batch_chars = shrunk
 
-    async def _batch_exec(  # noqa: C901, PLR0911, PLR0912 -- 批执行 + 自适应预二分 + 截断/解析失败二分 + 并发成员修复
+    async def _batch_exec(  # noqa: C901, PLR0911, PLR0912, PLR0915 -- 批执行 + 自适应预二分 + 截断/解析失败二分 + 并发成员修复
         self, send: list[tuple[int, ChunkIn]], batch_id: str
     ) -> dict[int, ChunkResult]:
         """实发子集的批量往返：超自适应上限先本地预二分，截断或解析失败二分，多成员修复并发。"""
@@ -456,7 +471,14 @@ class XlatPipeline:
 
         prefix = self._ensure_prefix()
         members = [c for _i, c in send]
-        payload, enc_members = encode_batch_members([c.content for c in members])
+        use_sent_groups = self.use_sent_groups
+        annotated = [
+            annotate_source_sentences(c.content, c.kind)
+            if use_sent_groups
+            else (c.content, [])
+            for c in members
+        ]
+        payload, enc_members = encode_batch_members([text for text, _sp in annotated])
         user = self.cfg.source_message(members, payload)
 
         raw: str | None = None
@@ -511,9 +533,17 @@ class XlatPipeline:
         out: dict[int, ChunkResult] = {}
         degrade_tasks: list[tuple[int, ChunkIn, str, str]] = []
         for k, ((i, c), part) in enumerate(zip(send, parts, strict=True)):
+            decoded = placeholders.decode_newlines(part)
+            sent_groups: list[list[int]] | None = None
+            if use_sent_groups:
+                clean_zh, sent_groups = parse_sentence_groups(
+                    c.content, decoded, annotated[k][1]
+                )
+            else:
+                clean_zh = decoded
             zh, err, warnings = assess_answer(
                 c.content,
-                placeholders.decode_newlines(part),
+                clean_zh,
                 audit_err=bare_token_audit(enc_members[k], part),
                 repair_fn=self._repair_fn(c),
                 validate_fn=self.validator,
@@ -522,8 +552,13 @@ class XlatPipeline:
                 # 批成功但该成员校验败 → 收集后并发进 KV 温热有界修复（附草稿与错误）
                 degrade_tasks.append((i, c, zh, err))
                 continue
+            if zh != clean_zh:
+                sent_groups = None
             if self.reconcile_fn is not None:
-                zh = self.reconcile_fn(c, zh)
+                reconciled = self.reconcile_fn(c, zh)
+                if reconciled != zh:
+                    sent_groups = None
+                zh = reconciled
             self._cache_store(c, zh)
             out[i] = ChunkResult(
                 chunk_id=c.chunk_id,
@@ -535,6 +570,7 @@ class XlatPipeline:
                 batch_id=batch_id,
                 attempts=1,
                 warnings=warnings,
+                sent_groups=sent_groups,
             )
         if degrade_tasks:
             degraded = await asyncio.gather(
@@ -578,7 +614,10 @@ class XlatPipeline:
         )
         if res.status in ("ok", "partial"):
             if self.reconcile_fn is not None:
-                res.translation = self.reconcile_fn(c, res.translation)
+                reconciled = self.reconcile_fn(c, res.translation)
+                if reconciled != res.translation:
+                    res.sent_groups = None
+                res.translation = reconciled
             if use_cache:
                 self._cache_store(c, res.translation)
         return res
@@ -649,9 +688,12 @@ class XlatPipeline:
         except Exception as e:  # noqa: BLE001 -- 传输崩=保留原译，不算一次有效修复
             log.debug("retranslate %s transport failed: %s", c.chunk_id, e)
             return None
+        decoded_re = placeholders.decode_newlines(raw)
+        if self.use_sent_groups:
+            decoded_re = strip_sentence_markers(decoded_re, src=c.content)
         zh, err, warnings = assess_answer(
             c.content,
-            placeholders.decode_newlines(raw),
+            decoded_re,
             audit_err=bare_token_audit(c.content, raw),
             repair_fn=self._repair_fn(c),
             validate_fn=self.validator,

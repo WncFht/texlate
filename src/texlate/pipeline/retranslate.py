@@ -20,7 +20,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.fs import copytree_asset_links
-from texlate.pipeline._artifacts import package_and_publish
+from texlate.core.sent_split import normalize_sent_groups
+from texlate.pipeline._artifacts import compile_en_pdf, package_and_publish
 from texlate.pipeline._overlay import apply_fix_overlay
 from texlate.pipeline._pdf_refs import copy_build_pdf
 from texlate.pipeline._revision import (
@@ -41,13 +42,15 @@ from texlate.pipeline.config import (
     zh_slot,
 )
 from texlate.pipeline.logfix import merge_flags
-from texlate.pipeline.tex_base import _check_cancelled, parse_base
+from texlate.pipeline.tex_base import _check_cancelled, _safe_probe, parse_base
 from texlate.pipeline.tex_compile import (
     _accepted_pdf,
     _compile_and_judge,
     _make_engine,
     _prepare_candidate,
+    _sent_groups_by_cid,
     _seq_marks_enabled,
+    need_native_en_pdf,
 )
 from texlate.xlat.client import usage_stage
 from texlate.xlat.pipeline import (
@@ -170,6 +173,9 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
                         r["chunk_id"], current.get("translation")
                     ),
                 )
+                sg_copy = normalize_sent_groups(current.get("sent_groups"))
+                if sg_copy is not None:
+                    r["sent_groups"] = sg_copy
     if not mismatch and not same_rows(chunk_rows, previous, replacing_seq=target_seq):
         mismatch = "已发布块与译稿不一致"
     if mismatch:
@@ -244,6 +250,9 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             if chunk_res.warnings
             else None,
         )
+        updated_rows[target_seq].pop("sent_groups", None)
+        sg_by_cid = _sent_groups_by_cid(updated_rows)
+        seq_marks_on = _seq_marks_enabled(config)
 
         eng = _make_engine(config, engine_name)
         _, rejected = await _prepare_candidate(
@@ -253,7 +262,8 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             engine_name,
             scans=scans,
             translations=updated_trans,
-            seq_marks=_seq_marks_enabled(config),
+            sent_groups=sg_by_cid,
+            seq_marks=seq_marks_on,
             expect_cjk=bool(updated_trans),
             callbacks=cb,
         )
@@ -290,9 +300,29 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
                 f"hunks={overlay_replay['applied_hunks']}"
             )
 
-        # 沿用上一已发布版本的 en.pdf（若存在）
+        # 含原生句级锚时按更新后的 sent_groups 重编 en.pdf 保持双侧对称；否则沿用旧 en.pdf
         en_pdf: Path | None = None
-        if prior_build_dir is not None and (prior_build_dir / "en.pdf").is_file():
+        if need_native_en_pdf(
+            sg_by_cid, seq_marks=seq_marks_on, engine_name=engine_name
+        ):
+            en_pdf, _ = await candidate_write(
+                compile_en_pdf,
+                base_dir,
+                build_dir / "en",
+                build_dir / "en.pdf",
+                main_rel,
+                eng,
+                scans,
+                seq_marks=True,
+                timeout=config.compile_timeout,
+                fixloop_on=False,
+                callbacks=cb,
+                probe_fn=_safe_probe,
+                deps_index=config.deps_index,
+                translations=updated_trans,
+                sent_groups=sg_by_cid,
+            )
+        elif prior_build_dir is not None and (prior_build_dir / "en.pdf").is_file():
             en_pdf = build_dir / "en.pdf"
             copy_build_pdf(prior_build_dir / "en.pdf", en_pdf)
 

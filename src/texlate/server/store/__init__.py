@@ -159,6 +159,7 @@ class Store:
                     conn.execute("PRAGMA user_version = 4")
             if ver < 6:  # noqa: PLR2004 -- 执行号和已发布稿输入目录
                 self._ensure_revision_fields()
+            self._ensure_chunk_sent_groups()
         except BaseException:
             self._conn = None
             conn.close()
@@ -176,6 +177,13 @@ class Store:
             if "published_options_json" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN published_options_json TEXT")
             conn.execute("PRAGMA user_version = 6")
+
+    def _ensure_chunk_sent_groups(self) -> None:
+        """幂等补齐存量 ``chunks.sent_groups`` 列（兼容所有历史 ``user_version``）。"""
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(chunks)")}
+        if "sent_groups" not in cols:
+            with self._tx() as conn:
+                conn.execute("ALTER TABLE chunks ADD COLUMN sent_groups TEXT")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:

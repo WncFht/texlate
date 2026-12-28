@@ -70,6 +70,7 @@ from texlate.server.store import RevisionInput
 from texlate.xlat.client import AuthError
 from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import MockTranslator
+from texlate.xlat.sent_groups import sent_groups_enabled
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -526,24 +527,38 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             for c in translator_clients(task_translator):
                 c.usage_sink = task_usage_sink
 
-        # 在译前启动隔离的 en.pdf 预编译，使 LLM 等待期与 TeX 编译充分重叠
+        # 译前预编译仅在无需译期原生 tlxs.* 句标时启动（避免白编后被丢弃重编）
         if not is_share_import:
             route_prefer = str(opts.get("engine") or cfg_json.get("engine") or "auto")
             prefetch_route = route_project(base_dir, prefer=route_prefer)
-            if _should_prefetch_en(
+            prefetch_seq_marks = opt_switch(
+                opts,
+                "seq_marks",
+                lambda: not env_flag(ENV_NO_SEQ_MARKS, default=False),
+            )
+            primary_eng_name = (
+                prefetch_route.engines[0] if prefetch_route.engines else ""
+            )
+            skip_for_native_tlxs = (
+                primary_eng_name == "hjfy-pdflatex"
+                and prefetch_seq_marks
+                and sent_groups_enabled(
+                    translation_only=is_hymt(
+                        getattr(task_translator, "model", "")
+                        or secrets.model
+                        or str(row["model"])
+                    ),
+                    prompt_domain="latex",
+                )
+            )
+            if not skip_for_native_tlxs and _should_prefetch_en(
                 runner, is_share_import=is_share_import, route=prefetch_route
             ):
                 en_prefetch_dir = new_candidate_dir(task_root)
-                primary_eng_name = prefetch_route.engines[0]
                 en_eng = (
                     runner.engine_factory(primary_eng_name)
                     if runner.engine_factory is not None
                     else engine_for(primary_eng_name)
-                )
-                prefetch_seq_marks = opt_switch(
-                    opts,
-                    "seq_marks",
-                    lambda: not env_flag(ENV_NO_SEQ_MARKS, default=False),
                 )
                 prefetch_policy = RepairPolicy.resolve(opts)
                 en_cb = PipelineCallbacks(

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from texlate.core.models import ChunkIn
+from texlate.core.sent_split import normalize_sent_groups
 from texlate.xlat import placeholders, prompts
 from texlate.xlat.batch import (
     BATCH_MAX_CHARS,
@@ -79,6 +80,8 @@ class ChunkResult:
     #: 失败成因分类（打标处在异常现场赋值）："" | auth | provider | crash |
     #: validate——auth 闸计数与 error_code 归一的共同输入。
     error_kind: str = ""
+    #: 译期句级对齐区间 ``[[en_s, en_e, zh_s, zh_e], ...]``（可选，供原生 ``tlxs.*`` 注标）
+    sent_groups: list[list[int]] | None = None
 
     @property
     def fell_back(self) -> bool:
@@ -112,6 +115,7 @@ class ChunkResult:
             attempts=rec.attempts,
             warnings=[*rec.warnings],
             error_kind=rec.error_kind,
+            sent_groups=normalize_sent_groups(rec.sent_groups),
         )
 
     def to_record(self) -> ChunkRecord:
@@ -129,6 +133,7 @@ class ChunkResult:
             attempts=self.attempts,
             warnings=self.warnings,
             error_kind=self.error_kind,
+            sent_groups=normalize_sent_groups(self.sent_groups),
         )
 
 

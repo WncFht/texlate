@@ -965,26 +965,29 @@ def unicode_math_fix(zh: str) -> str:
     return "".join(out)
 
 
+def transform_zh_chunk(vtex: str, span: Span, zh: str) -> str:
+    r"""单条译文预处理链：行首 ``\cs`` 归位 → ``unicode_math_fix`` → ``LATIN_ITEM_RX`` 保险丝。"""
+    return LATIN_ITEM_RX.sub(
+        r"\\item ",
+        unicode_math_fix(_restore_linestarts(vtex, span, zh)),
+    )
+
+
 def translation_tokens(
     res: ScanResult, translations: dict[int, str] | None
 ) -> dict[str, str]:
     r"""``{chunk_id: 译文}`` → ``{"[[CHUNK_k]]": 落盘位译文本}`` token 映射。
 
-    ``reconstruct``/``logfix`` 同一构造——译文侧变换链
-    ``_restore_linestarts`` 行首 ``\cs`` 归位 → ``unicode_math_fix`` →
-    ``LATIN_ITEM_RX`` 保险丝逐条同序施加；``res.chunks`` 界外/非 int
-    键直通原值。``None`` → 空映射（identity 面无译文本）。
+    ``reconstruct``/``logfix`` 同一构造；``res.chunks`` 界外/非 int 键跳过行首归位。
+    ``None`` → 空映射（identity 面无译文本）。
     """
     if translations is None:
         return {}
     return {
-        f"[[CHUNK_{k}]]": LATIN_ITEM_RX.sub(
-            r"\\item ",
-            unicode_math_fix(
-                _restore_linestarts(res.vtex, res.chunks[k].span, v)
-                if isinstance(k, int) and 0 <= k < len(res.chunks)
-                else v
-            ),
+        f"[[CHUNK_{k}]]": (
+            transform_zh_chunk(res.vtex, res.chunks[k].span, v)
+            if isinstance(k, int) and 0 <= k < len(res.chunks)
+            else LATIN_ITEM_RX.sub(r"\\item ", unicode_math_fix(v))
         )
         for k, v in translations.items()
     }

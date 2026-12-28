@@ -14,7 +14,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from texlate.core.models import normalize_kind
 from texlate.core.nets import needs_seam_space
+from texlate.core.sent_split import split_en_source
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,
@@ -26,6 +28,7 @@ from texlate.latex.reconstruct.fix import (
     dblbrace_arg_fix,
     post_display_math_punct_fix,
     seg_join,
+    transform_zh_chunk,
     translation_tokens,
 )
 from texlate.latex.reconstruct.mark import (
@@ -43,15 +46,23 @@ from texlate.latex.reconstruct.mark import (
     SEQ_MARK_OPEN_RX,
     _in_align_preamble,
     _open_cs,
+    _pending_arg,
+    _pending_opt_arg,
     _piece_site_map,
     _wrap_seq_mark,
     in_env_args,
 )
+from texlate.latex.reconstruct.sent_mark import apply_tlxs_marks, compute_tlxs_groups
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from texlate.latex.model import ScanResult
 
 log = logging.getLogger(__name__)
+
+#: 原生 ``tlxs.*`` 跳过的上下文（移动参数、写流上下文及表格文本）
+_MARK_NON_TLXS_CTX = _MARK_MOVING_CTX | _MARK_SKIP_CTX | frozenset({"table_text"})
 
 
 class _Expander:
@@ -73,6 +84,9 @@ class _Expander:
         mark_seq0: int | None = None,
         mark_moving: bool = False,
         record_spans: bool = False,
+        raw_zh_map: Mapping[int, str] | None = None,
+        tlxs_is_zh: bool = False,
+        sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     ) -> None:
         self.res = res
         self.trans = trans_map
@@ -87,6 +101,11 @@ class _Expander:
         )
         self.mark_moving = mark_moving
         self.record_spans = record_spans
+        self._tlxs_zh = raw_zh_map if mark_seq0 is not None else None
+        self._tlxs_is_zh = tlxs_is_zh
+        self._tlxs_sg: Mapping[int, Sequence[Sequence[int]] | None] = sent_groups or {}
+        self._plain_en: _Expander | None = None
+        self._plain_zh: _Expander | None = None
         self._chunk_spans: dict[int, tuple[int, int]] = {}
         # piece 级 site 上下文（顶层 expand_body 前由 reconstruct 逐 piece 写入）
         self._site_cs: frozenset[str] = frozenset()
@@ -106,12 +125,93 @@ class _Expander:
             if c.context not in ("para", "item") and f"[[CHUNK_{c.id}]]" in trans_map
         }
 
+    def _get_plain_en(self) -> _Expander:
+        if self._plain_en is None:
+            self._plain_en = _Expander(self.res, {}, glue_latin=False)
+        return self._plain_en
+
+    def _get_plain_zh(self) -> _Expander:
+        if self._plain_zh is None:
+            zh_trans = (
+                self.trans
+                if self._tlxs_is_zh
+                else translation_tokens(
+                    self.res, dict(self._tlxs_zh) if self._tlxs_zh is not None else None
+                )
+            )
+            self._plain_zh = _Expander(self.res, zh_trans, glue_latin=False)
+        return self._plain_zh
+
+    def _is_tlxs_safe(
+        self, chunk_idx: int | None, prev_out: str, *, arg_zone: bool, in_align: bool
+    ) -> bool:
+        if (
+            self._tlxs_zh is None
+            or chunk_idx is None
+            or in_align
+            or arg_zone
+            or _pending_arg(prev_out) is not None
+            or not (0 <= chunk_idx < len(self.res.chunks))
+            or chunk_idx not in self._tlxs_zh
+        ):
+            return False
+        chunk = self.res.chunks[chunk_idx]
+        if (chunk.context or "").lower() in _MARK_NON_TLXS_CTX:
+            return False
+        return not (
+            (
+                chunk.content.lstrip().startswith("[")
+                or self._tlxs_zh[chunk_idx].lstrip().startswith("[")
+            )
+            and _pending_opt_arg(prev_out)
+        )
+
+    def _maybe_apply_tlxs(
+        self, chunk_idx: int | None, body: str, tlxs_seq: int | None
+    ) -> str:
+        if tlxs_seq is None or self._tlxs_zh is None or chunk_idx is None:
+            return body
+        raw_zh = self._tlxs_zh.get(chunk_idx)
+        if not (0 <= chunk_idx < len(self.res.chunks)) or raw_zh is None:
+            return body
+        chunk = self.res.chunks[chunk_idx]
+        sg = self._tlxs_sg.get(chunk_idx)
+        # 严格句级门控：缺失 sent_groups 时仅放行单句块，绝不将多句段退化为整段 tlxs
+        if (
+            not sg
+            and len(split_en_source(chunk.content, normalize_kind(chunk.context))) > 1
+        ):
+            return body
+        groups = compute_tlxs_groups(
+            chunk.content,
+            raw_zh,
+            sg,
+            tlxs_seq,
+            self._get_plain_en().expand_body,
+            self._get_plain_zh().expand_body,
+        )
+        if not groups:
+            return body
+        if self._tlxs_is_zh:
+            return transform_zh_chunk(
+                self.res.vtex,
+                chunk.span,
+                apply_tlxs_marks(raw_zh, groups, side="zh"),
+            )
+        return apply_tlxs_marks(chunk.content, groups, side="en")
+
     def expand(self, token: str) -> str:  # token 形如 [[X_n]]
         """单 token → 展开体（memo 命中直返）。"""
         text, _spans = self._expand_tracked(token)
         return text
 
-    def _expand_tracked(self, token: str) -> tuple[str, dict[int, tuple[int, int]]]:
+    def _expand_tracked(
+        self,
+        token: str,
+        *,
+        chunk_idx: int | None = None,
+        tlxs_seq: int | None = None,
+    ) -> tuple[str, dict[int, tuple[int, int]]]:
         """单 token 展开并返回相对返回文本的 chunk span 映射。"""
         memoize = self.mark is None and not self.record_spans
         memo = self.memo
@@ -124,14 +224,16 @@ class _Expander:
         if body is None:
             body = self.res.ph_map.get(token)
         if body is None:
-            m = CHUNK_RX.fullmatch(token)
-            idx = int(m.group(1)) if m else -1
-            if 0 <= idx < len(self.res.chunks):
-                body = self.res.chunks[idx].content
+            if chunk_idx is None:
+                m = CHUNK_RX.fullmatch(token)
+                chunk_idx = int(m.group(1)) if m is not None else -1
+            if 0 <= chunk_idx < len(self.res.chunks):
+                body = self.res.chunks[chunk_idx].content
             else:
                 if token not in self.res.ph_reserved:
                     self.dangling.add(token)
                 body = token
+        body = self._maybe_apply_tlxs(chunk_idx, body, tlxs_seq)
         expanded, spans = self.expand_body_tracked(
             body, fold_par=token in self.short_arg
         )
@@ -259,9 +361,24 @@ class _Expander:
             site_cs = outer[0] | _open_cs(pre)
             tail = pre if pre.strip() else outer[1]
             head = post if post.strip() else outer[2]
+            mark_hit = self._mark_seq(tok, site_cs, tail, head)
+            cm = CHUNK_RX.fullmatch(tok)
+            chunk_idx = int(cm.group(1)) if cm is not None else None
+            prev_out = (
+                next((s for s in reversed(segs) if s.strip()), tail)
+                if mark_hit is not None
+                else ""
+            )
+            tlxs_seq: int | None = None
+            if mark_hit is not None and self._is_tlxs_safe(
+                chunk_idx, prev_out, arg_zone=mark_hit[1], in_align=mark_hit[2]
+            ):
+                tlxs_seq = mark_hit[0]
             self._ctx_chain.append((site_cs, tail, head))
             try:
-                exp, child_spans = self._expand_tracked(tok)
+                exp, child_spans = self._expand_tracked(
+                    tok, chunk_idx=chunk_idx, tlxs_seq=tlxs_seq
+                )
             finally:
                 self._ctx_chain.pop()
             if (
@@ -272,10 +389,8 @@ class _Expander:
                 and segs[-1].endswith("\n")
             ):
                 segs[-1] = segs[-1][:-1]
-            mark_hit = self._mark_seq(tok, site_cs, tail, head)
             if mark_hit is not None and exp != tok:
                 seq, arg_zone, in_align = mark_hit
-                prev_out = next((s for s in reversed(segs) if s.strip()), tail)
                 wrapped = _wrap_seq_mark(
                     exp,
                     seq,
@@ -301,12 +416,13 @@ class _Expander:
                             for k, (s, e) in child_spans.items()
                         }
                 exp = wrapped
-            if self.record_spans:
-                cm = CHUNK_RX.fullmatch(tok)
-                if cm is not None:
-                    cid = int(cm.group(1))
-                    if 0 <= cid < len(self.res.chunks) and exp:
-                        child_spans = {**child_spans, cid: (0, len(exp))}
+            if (
+                self.record_spans
+                and chunk_idx is not None
+                and 0 <= chunk_idx < len(self.res.chunks)
+                and exp
+            ):
+                child_spans = {**child_spans, chunk_idx: (0, len(exp))}
             segs.append(exp)
             seg_spans.append(child_spans if self.record_spans else {})
             prev_ph = True
@@ -398,17 +514,25 @@ def _realign_spans(
     return aligned
 
 
-def _reconstruct_impl(
+def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
     record_spans: bool = False,
+    sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
+    tlxs_translations: Mapping[int, str] | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     r"""``reconstruct`` 与 ``reconstruct_with_spans`` 共享的单源重建实现。"""
     glue_latin = translations is not None
     marking = mark_seq0 is not None
+    tlxs_is_zh = translations is not None
+    raw_zh_map: Mapping[int, str] | None = (
+        translations
+        if (tlxs_is_zh and sent_groups)
+        else (tlxs_translations if sent_groups else None)
+    )
     ex = _Expander(
         res,
         translation_tokens(res, translations),
@@ -416,6 +540,9 @@ def _reconstruct_impl(
         mark_seq0=mark_seq0 if marking else None,
         mark_moving=mark_moving,
         record_spans=record_spans,
+        raw_zh_map=raw_zh_map,
+        tlxs_is_zh=tlxs_is_zh,
+        sent_groups=sent_groups,
     )
     out: list[str] = []
     out_spans: list[dict[int, tuple[int, int]]] = []
@@ -457,12 +584,14 @@ def _reconstruct_impl(
     return result, spans
 
 
-def reconstruct_with_spans(
+def reconstruct_with_spans(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选句级注标参数
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
+    sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
+    tlxs_translations: Mapping[int, str] | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``。
 
@@ -474,15 +603,19 @@ def reconstruct_with_spans(
         mark_seq0=mark_seq0,
         mark_moving=mark_moving,
         record_spans=True,
+        sent_groups=sent_groups,
+        tlxs_translations=tlxs_translations,
     )
 
 
-def reconstruct(
+def reconstruct(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选句级注标参数
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
     mark_moving: bool = False,
+    sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
+    tlxs_translations: Mapping[int, str] | None = None,
 ) -> str:
     r"""按 pieces splice + 占位符 DAG 递归展开（docs/spec/latex-pipeline.md 伪码原样）。"""
     result, _spans = _reconstruct_impl(
@@ -491,5 +624,7 @@ def reconstruct(
         mark_seq0=mark_seq0,
         mark_moving=mark_moving,
         record_spans=False,
+        sent_groups=sent_groups,
+        tlxs_translations=tlxs_translations,
     )
     return result

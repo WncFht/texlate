@@ -89,9 +89,31 @@ ANCHOR_PREAMBLE: Final[str] = r"""
   \ifx\@tlx@stk\@empty\else
     \expandafter\@tlx@pop\@tlx@stk\@nil
   \fi}
+\protected\def\@tlxs@start#1{%
+  \ifdefined\pdfdest
+    \ifdefined\pdfstartlink
+      \ifmmode\else
+        \pdfdest name{tlxs.#1} xyz\relax
+        \pdfstartlink attr{/F 3 /Border[0 0 0] /TLXS #1}user{/Subtype /Link /Dest (tlxs.#1)}%
+      \fi
+    \fi
+  \fi
+}
+\protected\def\TlxSB#1{%
+  \ifvmode
+    \@ifundefined{AddToHookNext}{}{\AddToHookNext{para/begin}{\@tlxs@start{#1}}}%
+  \else
+    \@tlxs@start{#1}%
+  \fi
+}
+\protected\def\TlxSE#1{%
+  \ifdefined\pdfendlink
+    \ifmmode\else\pdfendlink\fi
+  \fi
+}
 \AtBeginDocument{%
   \@ifundefined{pdfstringdefDisableCommands}{}{%
-    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble}}%
+    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble}}%
 }
 \makeatother
 """

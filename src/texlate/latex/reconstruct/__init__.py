@@ -59,6 +59,7 @@ from texlate.latex.reconstruct.mark import (
     SEQ_MARK_OPEN_RX,
     SEQ_MARK_RX,
     SEQ_MARK_TAG,
+    TLXS_OPEN_RX,
     _brace_events,
     _in_align_preamble,
     _mark_arg_spec,
@@ -74,6 +75,13 @@ from texlate.latex.reconstruct.mark import (
     seq_mark_issues,
     strip_seq_marks,
 )
+from texlate.latex.reconstruct.sent_mark import (
+    MAX_TLXS_GROUPS,
+    TLXS_SEQ_STRIDE,
+    apply_tlxs_marks,
+    compute_tlxs_groups,
+    tlxs_id,
+)
 from texlate.latex.reconstruct.validate import (
     TranslationVerdict,
     validate_result,
@@ -82,11 +90,14 @@ from texlate.latex.reconstruct.validate import (
 
 __all__ = [
     "LATIN_ITEM_RX",
+    "MAX_TLXS_GROUPS",
     "PAR_RUN_RX",
     "SEQ_MARK_BASE",
     "SEQ_MARK_OPEN_RX",
     "SEQ_MARK_RX",
     "SEQ_MARK_TAG",
+    "TLXS_OPEN_RX",
+    "TLXS_SEQ_STRIDE",
     "_BRACE_TOK_RX",
     "_C1_CTRL_RX",
     "_CJK_PUNCT_CLOSE_RX",
@@ -129,11 +140,13 @@ __all__ = [
     "_scan_balanced_group",
     "_split_arg_head",
     "_wrap_seq_mark",
+    "apply_tlxs_marks",
     "cjk_glue_fix",
     "cjk_macro_space_fix",
     "cjk_mixed_paren_fix",
     "cjk_punct_close_guard",
     "cjk_punct_macro_break_fix",
+    "compute_tlxs_groups",
     "dblbrace_arg_fix",
     "emit_anchor",
     "in_env_args",
@@ -144,6 +157,7 @@ __all__ = [
     "seq_mark_issues",
     "splice_emit_issues",
     "strip_seq_marks",
+    "tlxs_id",
     "translation_tokens",
     "unicode_math_fix",
     "validate_result",

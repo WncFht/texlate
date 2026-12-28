@@ -35,6 +35,11 @@ from texlate.xlat.pipeline.types import (
     PipelineConfig,
 )
 from texlate.xlat.retry import assess_answer, bare_token_audit
+from texlate.xlat.sent_groups import (
+    annotate_source_sentences,
+    parse_sentence_groups,
+    sent_groups_enabled,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -285,6 +290,7 @@ class _ChunkCtx:
     calls_made: int = 0
     budget_hit: bool = False
     warnings: list[str] = field(default_factory=list)
+    sent_groups: list[list[int]] | None = None
     _parent: _ChunkCtx | None = None
     _local_cap: int | None = None
     _local_used: int = 0
@@ -338,6 +344,42 @@ class _ChunkCtx:
     def translation_only(self) -> bool:
         return hymt.is_hymt(getattr(self.translator, "model", "") or "")
 
+    @property
+    def use_sent_groups(self) -> bool:
+        return sent_groups_enabled(
+            translation_only=self.translation_only,
+            prompt_domain=self.cfg.prompt_domain,
+        )
+
+    def _finalize_translation(
+        self,
+        text: str,
+        core: str,
+        encoded: str,
+        raw: str,
+        sent_spans: list[tuple[int, int]],
+    ) -> tuple[str, str, list[str]]:
+        decoded = placeholders.decode_newlines(raw)
+        clean_zh, sent_groups = (
+            parse_sentence_groups(core, decoded, sent_spans)
+            if self.use_sent_groups
+            else (decoded, None)
+        )
+        candidate = clean_zh + text[len(core) :]
+        zh, err, warnings = assess_answer(
+            text,
+            candidate,
+            audit_err=bare_token_audit(encoded, raw),
+            repair_fn=self.repair_fn,
+            validate_fn=self.validator,
+        )
+        self._root.sent_groups = (
+            sent_groups
+            if (not err and sent_groups is not None and zh == candidate)
+            else None
+        )
+        return zh, err, warnings
+
     async def translate_text(
         self,
         text: str,
@@ -352,7 +394,15 @@ class _ChunkCtx:
             stripped = text.rstrip(" \t\r\n")
             if not stripped.endswith("\\"):
                 core = stripped
-        encoded = placeholders.encode_newlines(core)[0]
+        # 仅完整原块的首译附加句标，避免修复/二分片段破坏源句编号与偏移
+        sent_src, sent_spans = (
+            annotate_source_sentences(core, self.chunk.kind)
+            if (
+                self.use_sent_groups and previous is None and text == self.chunk.content
+            )
+            else (core, [])
+        )
+        encoded = placeholders.encode_newlines(sent_src)[0]
         table: dict[str, str] = {}
         if self.translation_only:
             user, table = hymt.encode(
@@ -371,13 +421,7 @@ class _ChunkCtx:
             if restored is None:
                 return "", "temporary TeX marker mismatch", []
             raw = restored
-        return assess_answer(
-            text,
-            placeholders.decode_newlines(raw) + text[len(core) :],
-            audit_err=bare_token_audit(encoded, raw),
-            repair_fn=self.repair_fn,
-            validate_fn=self.validator,
-        )
+        return self._finalize_translation(text, core, encoded, raw, sent_spans)
 
     async def invoke(
         self,
@@ -732,6 +776,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                     batch_id=batch_id,
                     attempts=ctx.calls_made,
                     warnings=ctx.warnings,
+                    sent_groups=ctx.sent_groups if status_k1 == "ok" else None,
                 )
             ctx.warnings.append(f"k1 truncation exhausted: {err_k1 or e}")
             return ChunkResult(
@@ -772,6 +817,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 batch_id=batch_id,
                 attempts=ctx.calls_made,
                 warnings=ctx.warnings,
+                sent_groups=ctx.sent_groups,
             )
         prev_zh, prev_err = zh0, err0
 

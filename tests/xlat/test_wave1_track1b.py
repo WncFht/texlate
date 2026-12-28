@@ -676,7 +676,10 @@ class TestPromptPrefixResidAndLogfix:
             for i in range(6)
         }
         run = SimpleNamespace(
-            pipe=_FakePipe(), chunk_ins=chunk_ins, trans={0: {3: "old"}}
+            pipe=_FakePipe(),
+            chunk_ins=chunk_ins,
+            trans={0: {3: "old"}},
+            sent_groups={},
         )
         rep = asyncio.run(retranslate_hits(run, hits, cap=5))  # type: ignore[arg-type]
         assert peak > 1
@@ -706,7 +709,9 @@ class TestPromptPrefixResidAndLogfix:
             f"0:{i}": {"file": "main.tex", "line": i + 1, "head": "err"}
             for i in range(3)
         }
-        run = SimpleNamespace(pipe=_FlakyPipe(), chunk_ins=chunk_ins, trans={})
+        run = SimpleNamespace(
+            pipe=_FlakyPipe(), chunk_ins=chunk_ins, trans={}, sent_groups={}
+        )
         rep = asyncio.run(retranslate_hits(run, hits, cap=5))  # type: ignore[arg-type]
         assert rep["retranslated"] == ["0:0", "0:2"]
         assert rep["kept_transport_err"] == ["0:1"]

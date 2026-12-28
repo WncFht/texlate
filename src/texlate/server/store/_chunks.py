@@ -6,9 +6,32 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+from texlate.core.sent_split import normalize_sent_groups
 from texlate.server.store._common import CHUNKS_PAGE_MAX, _qmarks, _Repo, _set_clause
+
+
+def _encode_sent_groups(val: object) -> str | None:
+    norm = normalize_sent_groups(val)
+    return json.dumps(norm, separators=(",", ":")) if norm is not None else None
+
+
+def _decode_chunk_row(row: dict[str, Any]) -> dict[str, Any]:
+    raw = row.get("sent_groups")
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = None
+        norm = normalize_sent_groups(parsed)
+        if norm is not None:
+            row["sent_groups"] = norm
+            return row
+    row.pop("sent_groups", None)
+    return row
+
 
 #: 预览窄列（``chunks_page``/``chunks_by_seqs`` 共用）——流式预览端点
 #: 消费的固定列集，``src_text``/``translation`` 全文列只走这两路出。
@@ -33,8 +56,8 @@ class ChunkRepo(_Repo):
         with self._tx() as conn:
             conn.executemany(
                 "INSERT INTO chunks (task_id, seq, chunk_id, src_file,"
-                " byte_start, byte_end, kind, src_text)"
-                " VALUES (?,?,?,?,?,?,?,?)",
+                " byte_start, byte_end, kind, src_text, sent_groups)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         task_id,
@@ -45,19 +68,20 @@ class ChunkRepo(_Repo):
                         r["byte_end"],
                         r["kind"],
                         r["src_text"],
+                        _encode_sent_groups(r.get("sent_groups")),
                     )
                     for r in rows
                 ],
             )
 
     def replace_revision(self, task_id: str, rows: list[dict[str, Any]]) -> None:
-        """一次切换已验收的完整块集，保留失败原因与重试记录。"""
+        """一次切换已验收的完整块集，保留失败原因、重试记录与句级区间。"""
         with self._tx() as conn:
             conn.execute("DELETE FROM chunks WHERE task_id = ?", (task_id,))
             conn.executemany(
                 "INSERT INTO chunks (task_id, seq, chunk_id, src_file, byte_start, byte_end,"
-                " kind, src_text, status, translation, error_code, attempts, warnings)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " kind, src_text, status, translation, error_code, attempts, warnings, sent_groups)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     (
                         task_id,
@@ -73,6 +97,7 @@ class ChunkRepo(_Repo):
                         r.get("error_code"),
                         r.get("attempts", 0),
                         r.get("warnings"),
+                        _encode_sent_groups(r.get("sent_groups")),
                     )
                     for r in rows
                 ),
@@ -102,7 +127,7 @@ class ChunkRepo(_Repo):
         rows = self.conn.execute(
             "SELECT * FROM chunks WHERE task_id = ? ORDER BY seq", (task_id,)
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [_decode_chunk_row(dict(r)) for r in rows]
 
     def delete_chunks(self, task_id: str) -> int:
         """清任务全部 chunks（retry 换 main 等解析产物作废面）→ 删行数。"""
@@ -132,7 +157,14 @@ class ChunkRepo(_Repo):
                     attempts=old["attempts"],
                     warnings=old["warnings"],
                 )
+                sg_norm = normalize_sent_groups(old.get("sent_groups"))
+                if sg_norm is not None:
+                    row["sent_groups"] = sg_norm
+                else:
+                    row.pop("sent_groups", None)
                 restored += 1
+            else:
+                row.pop("sent_groups", None)
         return len(parsed_rows) - restored
 
     def reconcile_parsed_chunks(
@@ -225,11 +257,16 @@ class ChunkRepo(_Repo):
         )
 
     def update_chunk(self, task_id: str, chunk_id: str, fields: dict[str, Any]) -> None:
-        """单块状态更新（由批量 flush 事务调用，不单独 commit）。"""
-        sets = _set_clause(fields)
+        """单块状态更新（由批量 flush 事务调用，不单独 commit）；统一编码 ``sent_groups``。"""
+        row_fields = (
+            {**fields, "sent_groups": _encode_sent_groups(fields["sent_groups"])}
+            if "sent_groups" in fields
+            else fields
+        )
+        sets = _set_clause(row_fields)
         self.conn.execute(
             f"UPDATE chunks SET {sets} WHERE task_id = ? AND chunk_id = ?",  # noqa: S608 -- 键名全为内部白名单
-            (*fields.values(), task_id, chunk_id),
+            (*row_fields.values(), task_id, chunk_id),
         )
 
     def record_retranslate_error(
