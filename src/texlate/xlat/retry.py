@@ -26,6 +26,7 @@ from ._errors import (
     ChatError,
     EmptyContentError,
     MalformedResponseError,
+    RetryableHTTPError,
 )
 from .placeholders import (
     MEDSP,
@@ -140,7 +141,7 @@ async def call_with_backoff[T](
             if delay is None:
                 if isinstance(e, TimeoutError) and not isinstance(e, ChatError):
                     msg = f"timeout after {attempt + 1} tries"
-                    raise ChatError(msg) from e
+                    raise RetryableHTTPError(msg, retryable=True) from e
                 raise
             if on_retry:
                 on_retry(attempt, e, delay)

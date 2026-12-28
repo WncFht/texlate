@@ -544,12 +544,15 @@ def _simulate(  # noqa: C901 -- oracle 复刻编排路由，分支即语义面
             exp[members[0].chunk_id] = _exp_single(members[0].content)
             return
         kinds = {_marker_of(m.content) for m in members}
-        # 批级异常优先级与 ScriptedTranslator 一致：AUTH → E500/E5XX → CRASH（均整批跳过不二分）
+        # 批级异常优先级与 ScriptedTranslator 一致：AUTH → E500 → E5XX → CRASH
+        # AUTH/E500/CRASH 整批跳过不二分；瞬时 retryable E5XX 降级为逐块执行不连坐健康兄弟
         skip_kind = (
             "auth"
             if _M_AUTH in kinds
             else "provider"
-            if (_M_E500 in kinds or _M_E5XX in kinds)
+            if _M_E500 in kinds
+            else None
+            if _M_E5XX in kinds
             else "crash"
             if _M_CRASH in kinds
             else None
@@ -563,6 +566,10 @@ def _simulate(  # noqa: C901 -- oracle 复刻编排路由，分支即语义面
                     translation=m.content,
                     attempts=0,
                 )
+            return
+        if _M_E5XX in kinds:
+            for m in members:
+                exp[m.chunk_id] = _exp_single(m.content)
             return
         for m in members:
             if _marker_of(m.content) == _M_BAD:

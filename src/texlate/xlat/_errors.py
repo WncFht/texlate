@@ -295,6 +295,41 @@ def _stream_rescuable(e: ChatError) -> bool:
     )
 
 
+def is_transient_provider_error(e: BaseException) -> bool:
+    """判定是否为可降级单块重试的瞬时 provider/传输错误。
+
+    覆盖超时、429 限流、408/409/425/5xx 以及网络/流中断；排除
+    401/403/402/404 与非重试 4xx 等致命错误，避免无意义放大。
+    """
+    if isinstance(e, TimeoutError):
+        return True
+    if not isinstance(e, ChatError):
+        return False
+    if isinstance(
+        e,
+        (
+            AuthError,
+            BillingError,
+            EndpointNotFoundError,
+            ClientRejectedError,
+            ContentFilterError,
+            LengthTruncatedError,
+            EmptyContentError,
+            MalformedResponseError,
+        ),
+    ):
+        return False
+    if e.status in (
+        HTTP_BAD_REQUEST,
+        HTTP_UNAUTHORIZED,
+        HTTP_FORBIDDEN,
+        HTTP_PAYMENT_REQUIRED,
+        HTTP_NOT_FOUND,
+    ):
+        return False
+    return e.retryable
+
+
 def _raise_for_finish(
     finish: str,
     content: str,

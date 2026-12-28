@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 from texlate.core.models import ChunkIn
 from texlate.core.sent_split import normalize_sent_groups
 from texlate.xlat import hymt, placeholders, prompts
-from texlate.xlat._errors import HTTP_UNAUTHORIZED
+from texlate.xlat._errors import HTTP_UNAUTHORIZED, is_transient_provider_error
 from texlate.xlat.authgate import AuthGate, AuthTrippedError, _kind_of
 from texlate.xlat.batch import (
     encode_batch_members,
@@ -483,6 +483,7 @@ class XlatPipeline:
 
         raw: str | None = None
         should_bisect = False
+        degrade_singles = False
         try:
             # 父批拆分前释放许可，子批、单译和修复共同遵守任务并发。
             async with self._slots:
@@ -510,11 +511,21 @@ class XlatPipeline:
                 type(e).__name__,
             )
             should_bisect = True
-        except ChatError as e:
-            # 429/5xx/传输错误或非重试错误（Auth/Billing/400）：不二分放大负载，整批回退原文
-            return {
-                i: self._skip(c, str(e), batch_id, kind=_kind_of(e)) for i, c in send
-            }
+        except (ChatError, TimeoutError) as e:
+            if is_transient_provider_error(e):
+                # 瞬时 provider/传输错误（超时/429/5xx/断流）：复用单块路径重试，不整批直弃
+                log.warning(
+                    "batch %s (%d items) hit transient %s → degrade to singles",
+                    batch_id,
+                    len(send),
+                    type(e).__name__,
+                )
+                degrade_singles = True
+            else:
+                return {
+                    i: self._skip(c, str(e), batch_id, kind=_kind_of(e))
+                    for i, c in send
+                }
         except Exception as e:  # noqa: BLE001 -- 非协议级崩溃亦不盲目二分，整批安全回退
             log.debug("batch %s crashed (%s) → skip", batch_id, e)
             return {
@@ -524,6 +535,10 @@ class XlatPipeline:
 
         if should_bisect:
             return await self._bisect_batch(send, batch_id)
+        if degrade_singles:
+            # 批级瞬时 provider 失败拆单恢复：在 hard_cap 内补足单块基线配额，避免 32 块批打穿整篇预算
+            self.budget.credit_pre_bisect(len(send))
+            return await self._degrade_batch([(i, c, None) for i, c in send], batch_id)
 
         parts = parse_batch_response(raw, len(members)) if raw is not None else None
         if parts is None:
@@ -531,7 +546,7 @@ class XlatPipeline:
             return await self._bisect_batch(send, batch_id)
 
         out: dict[int, ChunkResult] = {}
-        degrade_tasks: list[tuple[int, ChunkIn, str, str]] = []
+        degrade_tasks: list[tuple[int, ChunkIn, tuple[str, str] | None]] = []
         for k, ((i, c), part) in enumerate(zip(send, parts, strict=True)):
             decoded = placeholders.decode_newlines(part)
             sent_groups: list[list[int]] | None = None
@@ -550,7 +565,7 @@ class XlatPipeline:
             )
             if err:
                 # 批成功但该成员校验败 → 收集后并发进 KV 温热有界修复（附草稿与错误）
-                degrade_tasks.append((i, c, zh, err))
+                degrade_tasks.append((i, c, (zh, err)))
                 continue
             if zh != clean_zh:
                 sent_groups = None
@@ -573,14 +588,7 @@ class XlatPipeline:
                 sent_groups=sent_groups,
             )
         if degrade_tasks:
-            degraded = await asyncio.gather(
-                *(
-                    self._degrade_one(c, batch_id, initial_failure=(zh, err))
-                    for _i, c, zh, err in degrade_tasks
-                )
-            )
-            for (i, _c, _zh, _err), res in zip(degrade_tasks, degraded, strict=True):
-                out[i] = res
+            out.update(await self._degrade_batch(degrade_tasks, batch_id))
         return out
 
     # ------------------------------------------------------------ 单块与回灌重译
@@ -630,14 +638,33 @@ class XlatPipeline:
         initial_failure: tuple[str, str] | None = None,
     ) -> ChunkResult:
         """批量退路：单块走 KV 温热有界修复；传输/认证异常归 ``skipped``。"""
+        if self.auth_gate.tripped:
+            return self._skip(c, "auth gate tripped", batch_id, kind="auth")
         try:
             return await self._one_chunk(
                 c, batch_id=batch_id, initial_failure=initial_failure
             )
         except ChatError as e:
-            return self._skip(c, f"degraded single: {e}", batch_id, kind=_kind_of(e))
+            res = self._skip(c, f"degraded single: {e}", batch_id, kind=_kind_of(e))
+            if res.error_kind == "auth":
+                self.auth_gate.record(res)
+            return res
         except Exception as e:  # noqa: BLE001 -- 单块异常不拖全批
             return self._skip(c, f"degraded single crash: {e}", batch_id, kind="crash")
+
+    async def _degrade_batch(
+        self,
+        tasks: list[tuple[int, ChunkIn, tuple[str, str] | None]],
+        batch_id: str,
+    ) -> dict[int, ChunkResult]:
+        """并发将批成员降级至既有单块路径 ``_degrade_one``。"""
+        degraded = await asyncio.gather(
+            *(
+                self._degrade_one(c, batch_id, initial_failure=init)
+                for _i, c, init in tasks
+            )
+        )
+        return {i: res for (i, _c, _init), res in zip(tasks, degraded, strict=True)}
 
     async def retranslate_chunk(
         self, c: ChunkIn, compile_feedback: str

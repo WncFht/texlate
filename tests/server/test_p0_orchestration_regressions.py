@@ -684,3 +684,56 @@ def test_compat_routes_deleted_404(client: TestClient) -> None:
     """Deleted hjfy compat routes ``/api/arxivStatus`` and ``/api/arxivFiles`` return 404."""
     assert client.get("/api/arxivStatus/2401.00001").status_code == HTTPStatus.NOT_FOUND
     assert client.get("/api/arxivFiles/2401.00001").status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("rows", "failed", "compile_clean", "expected"),
+    [
+        (
+            [
+                {"status": "fallback_orig", "error_code": "provider_error"},
+                {"status": "fallback_orig", "error_code": "provider_error"},
+            ],
+            2,
+            True,
+            "含 2 段因接口异常保留原文",
+        ),
+        (
+            [
+                {"status": "failed", "error_code": "validate"},
+                {"status": "fallback_orig", "error_code": "placeholder_mismatch"},
+            ],
+            2,
+            True,
+            "含 2 段校验未通过保留原文",
+        ),
+        (
+            [
+                {"status": "fallback_orig", "error_code": "provider_error"},
+                {"status": "failed", "error_code": "validate"},
+            ],
+            2,
+            True,
+            "含 2 段保留原文",
+        ),
+        ([], 0, False, "编译有警告"),
+        (
+            [{"status": "fallback_orig", "error_code": "provider_error"}],
+            1,
+            False,
+            "含 1 段因接口异常保留原文，编译有警告",
+        ),
+    ],
+)
+def test_partial_compile_message_is_factual(
+    rows: list[dict[str, str]],
+    failed: int,
+    compile_clean: bool,  # noqa: FBT001 -- pytest.mark.parametrize argument
+    expected: str,
+) -> None:
+    """Partial compile message reports factual chunk/warning summaries without jargon."""
+    from texlate.server.runner.tex import _partial_compile_message  # noqa: PLC0415
+
+    msg = _partial_compile_message(rows, failed=failed, compile_clean=compile_clean)
+    assert msg == expected
+    assert "判据未全绿" not in msg

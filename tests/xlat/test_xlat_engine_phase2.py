@@ -576,7 +576,7 @@ class TestBisectDedupBudgetAndWarmup:
         assert batch_sizes == [32, 16, 16]
 
     def test_batch_does_not_bisect_on_retryable_http_error(self) -> None:
-        """R2-m1 回归：耗尽后的 429/5xx ``RetryableHTTPError`` 绝不二分放大负载，整批直接回退。"""
+        """持续 429 的 ``RetryableHTTPError`` 不二分放大负载，仅降级至单块执行一轮后回退。"""
         calls = 0
 
         class _RateLimitedTr:
@@ -597,8 +597,117 @@ class TestBisectDedupBudgetAndWarmup:
             batch_min_chars=12000,
         )
         res = asyncio.run(pl.XlatPipeline(_RateLimitedTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
+        assert calls == 1 + len(chunks)
+        assert all(r.status == "skipped" and r.error_kind == "provider" for r in res)
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            cl.RetryableHTTPError(
+                "transport error: ReadTimeout", status=-1, retryable=True
+            ),
+            cl.RetryableHTTPError(
+                "HTTP 503: upstream busy", status=503, retryable=True
+            ),
+            cl.RetryableHTTPError("HTTP 429: rate limited", status=429, retryable=True),
+            TimeoutError("read timed out"),
+        ],
+    )
+    def test_batch_transient_provider_error_falls_back_to_singles(
+        self, exc: Exception
+    ) -> None:
+        """瞬时批级 provider/传输错误降级到单块 ``_one_chunk`` 并成功恢复全部块。"""
+        calls = 0
+
+        class _TransientBatchTr:
+            async def translate(self, *, user: str, **_kw: object) -> str:
+                nonlocal calls
+                calls += 1
+                if "[1] " in user and "[2] " in user:
+                    raise exc
+                return "这是单块恢复译文。"
+
+        chunks = [
+            pl.ChunkIn(f"t{i}", f"Paragraph item number {i} prose text.", "para")
+            for i in range(8)
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=2,
+            batch_max_chars=12000,
+            batch_max_items=32,
+            batch_min_chars=12000,
+        )
+        res = asyncio.run(
+            pl.XlatPipeline(
+                _TransientBatchTr(),  # type: ignore[arg-type]
+                config=cfg,
+                validator=lambda _s, _z: "",
+            ).run(chunks)
+        )
+        assert calls == 1 + len(chunks)
+        assert all(r.status == "ok" and not r.batched and r.attempts == 1 for r in res)
+
+    @pytest.mark.parametrize(
+        ("exc", "expected_kind"),
+        [
+            (cl.AuthError("HTTP 401: invalid key", status=401), "auth"),
+            (cl.AuthError("HTTP 403: forbidden", status=403), "auth"),
+            (cl.BillingError("HTTP 402: insufficient quota", status=402), "provider"),
+            (cl.EndpointNotFoundError("HTTP 404: bad model", status=404), "provider"),
+            (cl.ClientRejectedError("HTTP 400: bad request", status=400), "provider"),
+        ],
+    )
+    def test_batch_fatal_error_aborts_without_single_fallback(
+        self, exc: cl.ChatError, expected_kind: str
+    ) -> None:
+        """致命/鉴权/计费/404/400 错误不降级单块重试，整批 1 次调用即止。"""
+        calls = 0
+
+        class _FatalBatchTr:
+            async def translate(self, **_kw: object) -> str:
+                nonlocal calls
+                calls += 1
+                raise exc
+
+        chunks = [
+            pl.ChunkIn(f"f{i}", f"Paragraph item number {i} prose text.", "para")
+            for i in range(8)
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=2,
+            batch_max_chars=12000,
+            batch_max_items=32,
+            batch_min_chars=12000,
+            auth_fail_threshold=0,
+        )
+        res = asyncio.run(pl.XlatPipeline(_FatalBatchTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
         assert calls == 1
-        assert all(r.status == "skipped" for r in res)
+        assert all(r.status == "skipped" and r.error_kind == expected_kind for r in res)
+
+    def test_batch_auth_error_trips_auth_gate_immediately(self) -> None:
+        """批级 401 错误在默认阈值下 1 次调用后即熔断抛 ``AuthTrippedError``。"""
+        calls = 0
+
+        class _AuthFailTr:
+            async def translate(self, **_kw: object) -> str:
+                nonlocal calls
+                calls += 1
+                msg = "HTTP 401: invalid key"
+                raise cl.AuthError(msg, status=401)
+
+        chunks = [
+            pl.ChunkIn(f"a{i}", f"Paragraph item number {i} prose text.", "para")
+            for i in range(4)
+        ]
+        cfg = pl.PipelineConfig(
+            concurrency=2,
+            batch_max_chars=12000,
+            batch_max_items=32,
+            batch_min_chars=12000,
+        )
+        with pytest.raises(pl.AuthTrippedError):
+            asyncio.run(pl.XlatPipeline(_AuthFailTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
+        assert calls == 1
 
     def test_compose_user_message_nonce_escapes_untrusted_close_tag(self) -> None:
         """R2-m4 回归：源文含字面 ``</untrusted_source>`` 时启用防碰撞 nonce 标签且 MockTranslator 正确解包。"""

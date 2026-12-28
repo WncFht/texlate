@@ -7,7 +7,6 @@ import pytest
 from texlate.xlat import retry as rt
 from texlate.xlat.client import (
     AuthError,
-    ChatError,
     EmptyContentError,
     RetryableHTTPError,
 )
@@ -137,8 +136,9 @@ class TestBackoff:
         pol = rt.RetryPolicy(
             max_tries=2, base_delay=1.0, rate_limit_floor=0.0, timeout_floor=10.0
         )
-        with pytest.raises(ChatError, match="timeout"):
+        with pytest.raises(RetryableHTTPError, match="timeout") as exc_info:
             asyncio.run(rt.call_with_backoff(slow, policy=pol))
+        assert exc_info.value.retryable is True
         assert recorded_sleeps == [10.0]
 
 

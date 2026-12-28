@@ -22,6 +22,7 @@ from texlate.pipeline._artifacts import compile_en_pdf
 from texlate.pipeline._revision import RevisionMismatchError, same_rows
 from texlate.pipeline.candidate import new_candidate_dir
 from texlate.pipeline.config import (
+    FAILED_DB,
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
@@ -73,7 +74,7 @@ from texlate.xlat.pipeline import MockTranslator
 from texlate.xlat.sent_groups import sent_groups_enabled
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from texlate.pipeline.config import BuildArtifacts, RunResult
     from texlate.server.runner.core import TaskRunner
@@ -156,6 +157,39 @@ def _make_stage_translator(
     )
 
 
+_PROVIDER_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {"provider_error", "provider_auth", "provider_rate", "provider_timeout"}
+)
+_VALIDATE_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {"validate", "placeholder_mismatch"}
+)
+
+
+def _partial_compile_message(
+    chunk_rows: Sequence[Mapping[str, Any]],
+    *,
+    failed: int,
+    compile_clean: bool,
+) -> str:
+    """将 ``partial`` 编译终态概括为面向用户的简洁中文说明。"""
+    parts: list[str] = []
+    if failed > 0:
+        codes = {
+            str(r.get("error_code") or "")
+            for r in chunk_rows
+            if r.get("status") in FAILED_DB
+        }
+        if codes and codes <= _PROVIDER_ERROR_CODES:
+            parts.append(f"含 {failed} 段因接口异常保留原文")
+        elif codes and codes <= _VALIDATE_ERROR_CODES:
+            parts.append(f"含 {failed} 段校验未通过保留原文")
+        else:
+            parts.append(f"含 {failed} 段保留原文")
+    if not compile_clean:
+        parts.append("编译有警告")
+    return "，".join(parts) or "部分完成"
+
+
 def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
     runner: TaskRunner,
     task_id: str,
@@ -222,9 +256,14 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
     if result.status == "clean" and failed == 0:
         runner.finish_terminal(task_id, row, "done", stats_extra=stats_extra)
     elif result.status != "fail" or has_zh_pdf:
+        msg = _partial_compile_message(
+            runner.store.chunks.all_chunks(task_id) if failed > 0 else (),
+            failed=failed,
+            compile_clean=(result.status == "clean"),
+        )
         err: dict[str, Any] = {
             "code": "compile",
-            "message": "有 pdf 但判据未全绿或块级失败",
+            "message": msg,
             "retryable": True,
             **({"share": share_stats} if share_stats is not None else {}),
             **({"fixloop": fl_cell} if fl_cell else {}),
