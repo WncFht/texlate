@@ -1,13 +1,4 @@
-"""L2 统一 TeX 翻译与编译编排入口（``pipeline/tex.py``）。
-
-供 CLI、Server 与基准测试共享的唯一 TeX 管线编排入口：
-
-1. ``prepare_base`` / ``parse_base``（见 ``tex_base.py``）：准备不可变、引擎无关的 ``base/``
-   并解析稳定分块；
-2. 经 ``xlat.pipeline.XlatPipeline`` 异步翻译，支持校验、术语表与断点续跑；
-3. ``compile_and_align_revision``（见 ``tex_revision.py``）：构建隔离目录
-   ``builds/rev-<N>-<eng>-<token>/``，支持跨引擎零重译回退、双语对齐与原子发布。
-"""
+"""L2 统一 TeX 翻译与编译编排入口（``pipeline/tex/run.py``）。"""
 
 from __future__ import annotations
 
@@ -162,7 +153,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
     work_dir.mkdir(parents=True, exist_ok=True)
     base_dir = work_dir / "base"
 
-    # 1. 准备不可变、引擎无关的 base/
+    # 1. 准备 base/
     cb.stage("parsing", "规范化源工程", 10)
     try:
         main_rel, norm_stats = await asyncio.to_thread(
@@ -186,7 +177,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             },
         )
 
-    # 2. 引擎无关源码解析
+    # 2. 解析源码
     parsed = await asyncio.to_thread(
         parse_base,
         base_dir,
@@ -196,7 +187,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
     )
     cb.stage("parsing", "解析完成", 25)
 
-    # 3. 翻译阶段（共享缓存命中时直接复用 pre_translations）
+    # 3. 翻译阶段
     tr = translator if translator is not None else MockTranslator()
     usage, saved_sinks = (
         _attach_usage_meter(tr)
@@ -223,7 +214,6 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             cb.stage("translating", "翻译中", 25)
             cb.sink_event("stage", {"stage": "translate"})
 
-            # 译前未知环境判定：被拦截环境直接跳过翻译，不白烧 token
             specialized = not adapter_for(
                 getattr(tr, "model", "") or config.model or ""
             ).supports_system
@@ -329,7 +319,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             )
             cb.stage("translating", "翻译完成", 85)
 
-        # 4. 隔离修订版编译 + 跨引擎零重译回退 + 对齐 + 原子发布
+        # 4. 编译与发布
         cb.stage("compiling", "编译", 90)
         result = await compile_and_align_revision(
             base_dir=base_dir,

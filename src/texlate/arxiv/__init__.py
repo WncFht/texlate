@@ -1,13 +1,4 @@
-"""arXiv 源获取层：fetch / sniff / unpack / cache / locate / ratelimit（规格 docs/spec/arxiv-source.md）。
-
-典型用法::
-
-    from texlate.arxiv import Fetcher, RateLimiter, SourceCache, acquire_source
-
-    cache = SourceCache()
-    fetcher = Fetcher(RateLimiter(cache.root / "ratelimit.json"))
-    res = acquire_source("1412.6980", fetcher=fetcher, cache=cache)
-"""
+"""arXiv 源获取层：fetch / sniff / unpack / cache / locate / ratelimit。"""
 
 from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import CacheEntry, CacheError, SourceCache, default_cache_root

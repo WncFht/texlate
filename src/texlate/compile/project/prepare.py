@@ -1,20 +1,4 @@
-r"""引擎无关公共预处理层（``compile/project/prepare.py``）。
-
-``prepare_common(root, main=None)`` 在 ``latex.parse`` 之前对原始源码树只执行一次，
-将其规范化为只读 ``base/``：
-
-1. 将 ``aipcheck.tex`` 等无效校验文件替换为无害占位符；
-2. 剥除前导二进制垃圾前缀（Mac Finder-info/资源叉 NUL 块）；
-3. 调用 ``transcode_tree`` 统一 UTF-8 转码、清理中间产物并净化 PS/EPS；
-4. 执行引擎无关 TeX 卫生处理（``\end{comment}`` 尾空白、浮体定位符、手工断词、
-   ``inputenc`` 统一为 ``[utf8]``、剥除过时 DVI/PS 驱动选项）；
-5. 复用随源 ``.bbl`` 书目（含 revtex ``\auto@bib`` 解除）；
-6. 将 LaTeX 2.09 ``\documentstyle`` 升级为 LaTeX2e ``\documentclass``；
-7. 重写越界相对路径 ``../``。
-
-架构不变量：本模块零引擎耦合，绝不注入 ``fontspec``/``xeCJK``/``ctex``/``xetex`` 等
-引擎专属内容。
-"""
+r"""引擎无关公共源码预处理（转码、卫生修正、随源 bbl 与 LaTeX 2.09 升级）。"""
 
 from __future__ import annotations
 
@@ -101,8 +85,6 @@ _TABBING_ENV_RX: Final = re.compile(
     r"\\begin\s*\{tabbing\}.*?\\end\s*\{tabbing\}", re.DOTALL
 )
 
-#: 非 UTF-8 inputenc 选项 → 统一改为 ``utf8``（文件已转码为 UTF-8，
-#: ``hjfy-pdflatex`` 原生受益，``xelatex.prepare()`` 后续直接剥离）。
 _LEGACY_INPUTENC_RX: Final = re.compile(
     r"\\(?P<cmd>usepackage|RequirePackage)\s*\[\s*(?P<opt>[^\]\n]+?)\s*\]\s*\{inputenc\}"
 )
@@ -138,7 +120,6 @@ _NON_UTF8_INPUTENC_OPTS: Final[frozenset[str]] = frozenset(
     }
 )
 
-#: 过时 DVI/PS 驱动选项（剥除而非强改 ``xetex``，双引擎均自动选原生驱动）。
 _DVI_DRIVER_TOKENS: Final[frozenset[str]] = frozenset(
     {
         "dvips",
@@ -404,11 +385,7 @@ def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选�
 
 
 def strip_dvi_driver_options(text: str) -> str:
-    r"""剥除过时 DVI/PS 驱动选项（``dvips`` 等），而非强写 ``xetex``。
-
-    剥除后 ``graphicx``/``hyperref``/``xcolor`` 在 ``hjfy-pdflatex`` 下自动选
-    ``pdftex``、在 ``xelatex`` 下自动选 ``xetex``，彻底引擎无关。
-    """
+    r"""剥除过时 DVI/PS 驱动选项（交由各引擎自动选原生驱动）。"""
     new_text, _count = rewrite_driver_options(
         text,
         drop=_DVI_DRIVER_TOKENS,

@@ -1,16 +1,4 @@
-"""server 域共享运行时小件——TTL 缓存 + 按 running loop 分桶的 client 池。
-
-``_TtlCache``：routers 只读代理面（discover/refs）共用的进程内缓存——
-弱新鲜度 + 容量有界 LRU 头出。
-
-``LoopClientPool``：httpx ``AsyncClient`` 与 xlat ``ChatClient`` 共撞的
-同一坑——连接池绑创建时 running loop，跨环复用炸 "attached to a
-different loop"，aclose 也回不去已关 loop（RuntimeError）。按环分桶
-懒建 + 死环摘除收敛；键用 loop 对象本体强引用（``id()`` 键在环销毁后
-会被新环复用地址，捞到死环绑定的 client 每请求炸 ``RuntimeError``——
-非 ``httpx.HTTPError`` 类，归一错误面翻不出 502 直 500）。死环条目
-只摘不关——FD 归 GC 是各调用方既定接受形态。
-"""
+"""有界 LRU TTL 缓存与按 running loop 对象分桶的客户端池。"""
 
 from __future__ import annotations
 
@@ -62,13 +50,7 @@ class _Aclosable(Protocol):
 
 
 class LoopClientPool[C: _Aclosable]:
-    """按 running loop 分桶的 client 池（懒建 + 死环摘除 + 尽力收尾）。
-
-    ``factory`` 每桶一调、在消费 loop 上建 client（重依赖可在其内惰载）；
-    ``label`` 只进收尾失败 debug 日志。``live``/``aclose_current`` 给
-    per-call 消费面（ephemeral loop 用后即关本环桶）；``aclose_all``
-    给进程级 lifespan 收尾钩。
-    """
+    """按 running loop 对象分桶的 client 池（避免跨环复用与 ``id()`` 地址复用问题）。"""
 
     def __init__(self, factory: Callable[[], C], *, label: str) -> None:
         """存构造回调与日志前缀——``get()`` 懒建桶的输入面。"""

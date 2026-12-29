@@ -14,9 +14,6 @@ from texlate.latex.tables import (
     TRANSPARENT_NAMES,
 )
 
-# ------------------------------------------------------------------ 常量
-
-# 原语集（§8.2 expandables；if* 另由 startswith('if') 兜）
 _PRIMS = {
     "def",
     "edef",
@@ -100,9 +97,7 @@ _PRIMS = {
     "ifpdfabsdim",
 }
 
-# ``\edef`` 扫参期可展原语名集（``_exec_prim`` 分派面的无副作用子集）——
-# ``\def/\let/\input/\catcode/\newif`` 族与 ``makeat*``/组原语不可展，
-# ``\edef`` 体内原样留存（调用点再执行）；``if*`` 另由 startswith 兜。
+# \edef 扫参期可展原语（无副作用子集；if* 由 startswith 另兜）
 _EAGER_PRIMS = frozenset(
     {
         "expandafter",
@@ -118,12 +113,9 @@ _EAGER_PRIMS = frozenset(
     }
 )
 
-# gullet 真展开的宏 kind（其余 pass-through 交分段器保护调用点，§6.2）
-# env_begin/env_end 不在内：展开产物 \begin/\end 是 def 位 gen>0 token，
-# 会被分段器收进 [[EXPAND]] 组、env 配对丢失——raw cs 交分段器按宏端点处理
+# 不含 env_begin/env_end，避免展开后的 \begin/\end 被包进 [[EXPAND]]
 _EXPAND_KINDS = {"transparent_expand"}
 
-# \ifdefined/ifundefined 的"已定义"判定补充集：内建命令名（§8.6 可求值档）
 _BUILTINS = (
     CITE_NAMES
     | REF_NAMES
@@ -160,7 +152,6 @@ _BUILTINS = (
     }
 )
 
-# 数学特征 cs 名（§6.1 math 判定；无文本 + 含特征 → math）
 _MATH_CS = {
     "ensuremath",
     "mathbb",
@@ -439,12 +430,8 @@ _MATH_CS = {
     "Omega",
 }
 
-# `\(`/`\)`/`\[`/`\]` 单字符 cs 也是数学特征
 _MATH_CS |= {"(", ")", "[", "]"}
 
-# 把后续流切进数学态的 cs 名：内核 ``\math``/``\displaymath``/``\eqnarray``
-# 族与 ``\(`/``\[``——``\newenvironment`` before 体尾命中即 body_role=math。
-# （env 名与 cs 名同拼写，``MATH_ENVS`` 直接复用）
 _MATH_OPEN_CS = MATH_ENVS | {"(", "["}
 
 _DIGITS = frozenset("0123456789")

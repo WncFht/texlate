@@ -1,19 +1,4 @@
-r"""请求纪律：按 host 限速桶 + (host, path) 断路器 + 日预算（docs/spec/arxiv-source.md）。
-
-- **限速**：每 host ≥3.05s 全局间隔、零并发（官方 ToU：≤1 req/3s、单连接）。
-  arxiv.org / export.arxiv.org / oaipmh.arxiv.org 三个独立桶。
-- **断路器**：同 (host, path-class) 连续 2 次 429/406/403 → 按路径 park。实测
-  限流按路径不按 host（export 的 /api 429 时 /src 照常 200）→ park 键带
-  path-class；惩罚窗口 >30min、无 Retry-After → 初始 park 取 30min，
-  逐次翻倍封顶 2h。
-- **日预算**：直采 ~150–200 发/日护栏（实测 ~150 发后 /src 回 406）。
-- 状态 JSON 落盘（checkpoint 可恢复）；clock/sleep 可注入便于测试。
-
-时间口径：park/间隔用**墙钟**（``time.time``）——monotonic 无法跨进程
-持久化，代价是 NTP 回拨会延长 park。状态文件**单写者假设**：多实例同
-``state_path`` 并发 ``_save`` 会丢更新——
-零并发纪律本身要求单连接单进程，不引锁。
-"""
+r"""arXiv 请求限速：按 host pacing、按 ``(host, path-class)`` 断路器与日预算（状态用墙钟，单写者）。"""
 
 from __future__ import annotations
 
@@ -36,20 +21,13 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 每 host 最小请求间隔（官方 3s + 0.05s 余量）
 GAP_SECONDS: Final = 3.05
-#: 直采日预算（实测 ~150 发后 /src 406 渐升；留余量取 180）
 DAILY_BUDGET: Final = 180
-#: 初始 park 时长（惩罚窗口实测 >30min，取保守起步 30min）
 PARK_BASE_SECONDS: Final = 1800.0
-#: park 翻倍上限 2h（docs/spec/arxiv-source.md）
 PARK_MAX_SECONDS: Final = 7200.0
-#: 断路器触发阈值：同 (host,path) 连续 N 次 429/406/403
 BREAKER_STRIKES: Final = 2
-#: park 时长 jitter 上限（jitter span 0.2 → 合法 park ≤ 1.2×park_max，取 1.25 余量）
 _PARK_JITTER_HI: Final = 1.25
-#: park_step 钳制上限——只喂 ``2**step`` 指数退避，park_max 在 step=2 即饱和；
-#: ≥1024 时 ``float * int`` 即 OverflowError（损坏状态/超长会话可达）
+#: 防止异常大的 ``park_step`` 导致 ``2 ** step`` 溢出。
 _PARK_STEP_MAX: Final = 60
 
 _CONTENT_PATH_RE: Final = re.compile(
@@ -154,9 +132,7 @@ class RateLimiter:
             day = str(data.get("day", ""))
             n = max(int(data.get("requests_today", 0)), 0)
             if n > self.policy.daily_budget:
-                # 越域值（acquire 在 >=budget 即拒，正常路径产不出超预算计数
-                # ——必为腐坏写入/政策收缩）。钳回预算：语义仍是「今日耗尽」
-                # fail-closed，但 9e9 之类巨值不再原样落盘续存。
+                # 钳回预算保持 fail-closed，避免异常巨值继续落盘。
                 log.warning(
                     "ratelimit requests_today=%d over daily budget %d, clamped",
                     n,
@@ -166,8 +142,7 @@ class RateLimiter:
             now = self._now()
             buckets = {
                 key: _Bucket(
-                    # 非有限/越界值会让 acquire 睡到 OverflowError 或永久
-                    # park——按字段钳回合法域（类型错仍走整份重零的老路）
+                    # 钳回合法域，避免腐坏状态导致 OverflowError 或永久 park。
                     last_ts=_clamp_finite(float(b.get("last_ts", 0.0)), now),
                     consec_429=max(int(b.get("consec_429", 0)), 0),
                     park_until=_clamp_finite(
@@ -270,10 +245,7 @@ class RateLimiter:
             HTTPStatus.NOT_ACCEPTABLE,
             HTTPStatus.FORBIDDEN,
         ):
-            # 429=边缘限流；406=IP 配额惩罚窗口（实测 /src 分钟级 406）；
-            # 403=denied.html 机器人检测封禁（整 IP 连坐、~20min 自解，
-            # karpathy/arxiv-sanity#80 口径）——不 park 会把整段预算打在
-            # 已封 IP 上；park 窗恰好覆盖自解时间。
+            # 429=限流，406=IP 配额窗，403=机器人检测封禁（均按路径 park）。
             b.consec_429 += 1
             if b.consec_429 >= BREAKER_STRIKES:
                 dur = min(

@@ -25,54 +25,28 @@ _CJK_RX = re.compile(
 
 
 def _insert_masked(s: str, rx: re.Pattern[str], piece: str) -> str:
-    r"""``mask_tex`` 视图命中点后插 ``piece``（verbatim/comment 体字面不可编辑，逆序回放）。
-
-    命中位在等长遮盖视图上取——遮盖位与原串逐字节对齐，逆序回放使前序
-    插入不扰后序命中位。``cjk_glue_fix``/``cjk_punct_close_guard`` 同骨架。
-    """
+    # 在等长 mask_tex 视图定位，逆序回放原串以避开 verbatim/comment 且不错位
     hits = [(m.end(), m.end(), piece) for m in rx.finditer(mask_tex(s))]
     return apply_edits(s, hits)
 
 
 def cjk_glue_fix(s: str) -> str:
-    r"""``\cmd这是`` → ``\cmd 这是``：控制字后直接贴 CJK 时插空格。
-
-    控制字后随空格在 TeX 里被吸收 → 源码语义不变，渲染更稳。
-    命中点在 ``mask_tex`` 视图上找——verbatim/comment 体内的 ``\cmd中``
-    是字面内容，不可编辑（等长遮盖位对齐，逆序回放）。
-    """
+    r"""在控制字紧接 CJK 字符时插入空格。"""
     return _insert_masked(s, _CJK_RX, " ")
 
 
-#: FullRight 类 CJK 标点（xeCJK punct 类右半族）——与暴露面普查口径一致。
 _CJK_PUNCT_RIGHT = "，。、；：？！’”）】》〉」』〕〗"
-
-#: CJK 标点前瞻护栏命中形：``。\end{sl}`` → ``。{}\end{sl}``。
-#: xeCJK CheckFullRight（默认 on）对标点后 token 做 peek 前瞻，
-#: ``\peek_remove_spaces`` 跳空格——``。 \end`` 同样踩。前瞻把
-#: ``\end{env}`` 部分展开，对作者速记伪环境（``\end<env>`` 未定义）会上抛 undefined_cs。
-#: 跟随者白名单只收 close-ish（``\end{``/``\)``/``\]``），免误伤 ``\(`` 与字母 cs。
-#: ``[ \t]*(?:\n[ \t]*)?`` 容 ≤1 换行（单 ``\n``≡空格 token，前瞻
-#: 照跳）；``\n\n``=``\par`` 天然断链，排除在匹配外。
+# 断 xeCJK CheckFullRight 前瞻，防展开伪环境 \end<env> 报错；排除 \n\n 段界
 _CJK_PUNCT_CLOSE_RX = re.compile(
     r"[" + _CJK_PUNCT_RIGHT + r"](?=[ \t]*(?:\n[ \t]*)?\\(?:end\{|\)|\]))"
 )
 
 
 def cjk_punct_close_guard(s: str) -> str:
-    r"""CJK 标点后贴 close-ish token → 标点后插 ``{}`` 断前瞻链。
-
-    ``{}`` 空组是恒等 token（无输出、非空格），peek 前瞻落在 ``{}``
-    上即断链，不再吞 ``\end``/``\)``/``\]``——可对全部暴露点无条件
-    适用，无需探测 ``\end<env>`` 是否有定义。命中点取 ``mask_tex``
-    视图（verbatim/comment 体字面不可编辑），原串逆序回放——与
-    ``cjk_glue_fix`` 同规。
-    """
+    r"""在 CJK 右标点紧贴 ``\end{``/``\)``/``\]`` 前插入 ``{}`` 断前瞻链。"""
     return _insert_masked(s, _CJK_PUNCT_CLOSE_RX, "{}")
 
 
-#: 引用/标签族 ``\cs{{key}}`` 双层花括形（内层组使 key 带上 ``{}`` 导致 undefined ref）。
-#: 仅当外层组恰为单层内组时折叠（``{a{b}c}``/``{{a},{b}}`` 不收）；长名在前免 ``cite`` 吞 ``citep``/``citet``。
 _DBL_BRACE_ARG_RX = re.compile(
     r"\\(citealp|citep|citet|autoref|eqref|pageref|nameref|footref"
     r"|footnote|label|cref|Cref|cite|ref)(\*?)[ \t]*\{\s*\{([^{}]*)\}\s*\}"
@@ -80,12 +54,7 @@ _DBL_BRACE_ARG_RX = re.compile(
 
 
 def dblbrace_arg_fix(s: str) -> str:
-    r"""``\ref{{key}}`` → ``\ref{key}``：译文双层花括机械折叠（splice 后归一）。
-
-    只在译文路径启用（identity 面保持逐字节）；命中点取 ``mask_tex``
-    遮盖视图——verbatim/comment 体内的字面 ``{{}}`` 不动——原串逆序
-    回放替换（``_insert_masked`` 同骨架，插换同位）。
-    """
+    r"""折叠引用/标签族命令的双层花括号 ``\ref{{key}}`` → ``\ref{key}``。"""
     masked = mask_tex(s)
     edits = [
         (
@@ -160,25 +129,20 @@ def _find_matching_open(
     return None
 
 
-#: 参与后置标点修复的显示数学环境（源自 ``DISPLAY_MATH_ENVS`` 单源）：
-#: 显式排除 ``subequations``（外层编号包装容器，包裹内部 equation/align，本身并非公式体）
+# 排除 subequations 容器
 _DMATH_BASE_ENVS = sorted(
     {e.rstrip("*") for e in DISPLAY_MATH_ENVS if e.rstrip("*") != "subequations"},
     key=len,
     reverse=True,
 )
 _DMATH_ENV_NAMES = "|".join(re.escape(e) for e in _DMATH_BASE_ENVS)
-#: 显示数学开/闭定界符扫描正则（环境 / ``\[`` / ``\]`` / ``$$``）
 _DISPLAY_MATH_TOK_RX = re.compile(
     rf"\\(?P<kind>begin|end)\{{(?P<env>(?:{_DMATH_ENV_NAMES})\*?)\}}"
     r"|\\(?P<brk>[\[\]])"
     r"|(?P<dd>\$\$)"
 )
-#: 紧随显示数学闭合符后的标点串（绝不跨空行 ``\n\n``；连续标点单次消费以保幂等）
 _POST_DMATH_PUNCT_RX = re.compile(r"([ \t]*(?:\n[ \t]*)?)([，。；：、,.;:]+)")
-#: 数学体末尾已有标点集合（分支 A：视为重复，直接删后置标点）
 _DMATH_TRAILING_PUNCT = frozenset({",", ".", ";", ":"})
-#: 分支 B：后置标点折入数学体时的 ASCII 映射（排除 ``：`` / ``、``）
 _DMATH_PUNCT_MAP: dict[str, str] = {
     "。": ".",
     "，": ",",
@@ -187,24 +151,16 @@ _DMATH_PUNCT_MAP: dict[str, str] = {
     ",": ",",
     ";": ";",
 }
-#: 内层包裹环境闭合符（分支 A 全部剥离判重；分支 B 仅剥离前 4 类以将标点折入末行）
 _DMATH_INNER_ENV_ALL_RX = re.compile(
     r"\\end\{(?P<inner>aligned|split|gathered|alignedat|cases|dcases|rcases)\}$"
 )
 _DMATH_INNER_ENV_FOLD_NAMES = frozenset({"aligned", "split", "gathered", "alignedat"})
-#: 无参数尾随噪声命令（不含 ``\\`` / 间距单字符命令，后二者单独判反斜杠奇偶）
 _DMATH_TRIVIAL_CS_RX = re.compile(
     r"\\(?:nonumber|notag|quad|qquad|hfill)(?![a-zA-Z@])$"
 )
-#: 可跳过带花括参数尾随命令（\label / \tag / \tag* / \hspace / \hspace* / \phantom 族）
 _DMATH_BRACED_SKIP_RX = re.compile(r"\\(?:label|tag|hspace|[hv]?phantom)\*?[ \t]*$")
-#: 末尾文本包裹命令（提取内部去除空白后的末字符判重）
 _DMATH_TEXT_WRAP_RX = re.compile(r"\\(?:text|mbox|textrm|mathrm)[ \t]*$")
-#: ``\right.`` 不可见空定界符（末尾的 ``.`` 不是句号）
 _DMATH_RIGHT_NULL_RX = re.compile(r"\\right[ \t]*\.$")
-
-
-#: 短控制序列尾随间距/换行（反斜杠 + 单符 / 双反斜杠 / 星形双反斜杠）
 _DMATH_SHORT_TAILS: tuple[tuple[str, int], ...] = (
     (r"\\*", 3),
     (r"\\", 2),
@@ -333,16 +289,6 @@ def _rstrip_dmath_ws_and_ctrl_space(masked: str, body_start: int, pos: int) -> i
 def _scan_dmath_tail(
     s: str, masked: str, body_start: int, close_start: int
 ) -> tuple[str | None, int]:
-    r"""向左扫描显示数学体，返回 ``(有效末字符, 分支 B 安全插入点)``。
-
-    ``masked`` 自动将 ``%...`` 注释与 verbatim 置为空格，向左跳空白即可
-    同时跳过注释与空白；遇到末尾 ``\ `` / ``\<tab>`` / ``\<nl>`` 控制空格
-    时一并跳过（绝不将 ``\`` 与插入标点融合成 ``\.``）；遇到 ``\right.``
-    空定界符时返回非标点哨兵 ``")"`` 以便分支 B 折入标点；遇到末尾
-    ``\text{...}`` / ``\mbox{...}`` / ``\textrm{...}`` / ``\mathrm{...}``
-    时，若去除空白后为空或纯间距则继续跳过，若末字符为标点则视作数学体
-    有效末字符。
-    """
     pos = close_start
     insert_pos: int | None = None
     while pos > body_start:
@@ -352,8 +298,7 @@ def _scan_dmath_tail(
         nxt, upd_ins = _skip_dmath_tail_atom(masked, body_start, pos)
         if nxt is not None:
             if not upd_ins and insert_pos is None:
-                # cases/dcases/rcases 等外层包装：分支 B 插在 \end{cases} 之后；
-                # 其余可折入尾随项保持 insert_pos=None，最终落到有效末字符之后（注释/\label/\end{aligned} 之前）
+                # cases 族外层包装在 \end{cases} 后折入标点
                 insert_pos = pos
             pos = nxt
             continue
@@ -455,13 +400,7 @@ def _dmath_span_edits(
 
 
 def post_display_math_punct_fix(s: str) -> str:
-    r"""清理显示数学块闭合符后孤立的标点（分支 A 删重复，分支 B 折入公式体）。
-
-    仅在 ``mask_tex`` 遮盖视图上配对 ``DISPLAY_MATH_ENVS``（排除外层
-    ``subequations`` 容器）、``\[...\]`` 与 ``$$...$$``（开 ``$$`` 绝不
-    误判为闭 ``$$``），且不跨空行、不碰省略号 ``..``/``...``、不改动注释
-    与 verbatim 体内字面；连续标点单次消费以保证严格幂等。
-    """
+    r"""清理显示数学块闭合符后的孤立标点。"""
     if not any(ch in s for ch in "，。；：、,.;:"):
         return s
     masked = mask_tex(s)
@@ -471,7 +410,6 @@ def post_display_math_punct_fix(s: str) -> str:
     return apply_edits(s, edits)
 
 
-#: 半/全角混配短 ASCII 括号标签（如 ``(a）`` / ``（i)``）→ 统一半角 ``(a)`` / ``(i)``
 _CJK_MIXED_PAREN_RX = re.compile(
     r"\(([A-Za-z0-9][A-Za-z0-9.,\-\u2013\u2014~ ]{0,15})）"
     r"|（([A-Za-z0-9][A-Za-z0-9.,\-\u2013\u2014~ ]{0,15})\)"
@@ -479,11 +417,7 @@ _CJK_MIXED_PAREN_RX = re.compile(
 
 
 def cjk_mixed_paren_fix(s: str) -> str:
-    r"""修复短 ASCII 标签的半全角混配括号（如 ``(a）`` → ``(a)``、``（i)`` → ``(i)``）。
-
-    在 ``mask_tex_and_math`` 遮盖视图上定位（注释/verbatim/数学体均不动），
-    内容禁止包含括号字符，天然豁免 ``（图 1(b)）`` 等合法嵌套括号。
-    """
+    r"""统一短 ASCII 标签的半全角混配括号。"""
     if "（" not in s and "）" not in s:
         return s
     masked = mask_tex_and_math(s)
@@ -500,11 +434,7 @@ def cjk_mixed_paren_fix(s: str) -> str:
 
 
 def cjk_macro_space_fix(s: str) -> str:
-    r"""清除紧邻 CJK 汉字与 ``\cite*`` / ``\mbox`` / ``\cref`` / ``\Cref`` / ``\ref`` / ``\eqref`` 的多余 ``[ \t~]+``。
-
-    只在 ``mask_tex`` + 数学定界遮盖视图上定位（注释/verbatim/数学均不动），
-    且只删除原文 ``s`` 中本身就是未遮盖 ``[ \t~]`` 的字符，绝不误删行内公式或注释。
-    """
+    r"""清除 CJK 汉字与常见引用/``\mbox`` 宏间的多余 ``[ \t~]+``。"""
     if "\\" not in s or (" " not in s and "\t" not in s and "~" not in s):
         return s
     masked = mask_tex_and_math(s)
@@ -521,14 +451,12 @@ def cjk_macro_space_fix(s: str) -> str:
     return apply_edits(s, edits)
 
 
-#: CJK 标点与紧随内联文本宏之间注入的零宽可断胶水（``\relax`` 防止 TeX 继续向前扫描 ``plus``/``minus``）。
+# \relax 防 TeX 继续向前扫描 plus/minus
 _CJK_PUNCT_BREAK_GLUE = r"\hskip 0pt\relax"
-#: 仅匹配未遮盖 CJK 标点 ``[、；，。：]`` 紧邻内联文本格式化宏（自然排除已插入的 ``\hskip``/``\hspace``/``\allowbreak``，严格幂等）。
 _CJK_PUNCT_MACRO_BREAK_RX = re.compile(
     r"[、；，。：](?=\\(?:texttt|textbf|textit|emph|url|nolinkurl|path|code|textsf|textsc)(?![a-zA-Z@]))"
 )
-#: 参数会进入标题/目录/PDF 书签等移动参数或 ``\pdfstringdef`` 的宏 → 必选 ``{...}`` 参数个数。
-#: 在其参数内跳过 ``\hskip 0pt\relax`` 注入，避免旧版 hyperref 报 ``Token not allowed in a PDF string``。
+# 书签/PDF 字符串参数区跳过零宽胶水注入，防 hyperref 报错
 _PDFSTRING_MACRO_BRACES: dict[str, int] = {
     "part": 1,
     "chapter": 1,
@@ -604,18 +532,7 @@ def _mask_pdfstring_args(masked: str, s: str) -> str:
 
 
 def cjk_punct_macro_break_fix(s: str) -> str:
-    r"""在 CJK 标点 ``[、；，。：]`` 与紧邻 ``\texttt``/``\textbf``/``\emph``/``\url`` 等宏间插入 ``\hskip 0pt\relax``。
-
-    ``hjfy-pdflatex`` 在 ``、；，。：`` 后紧接内联文本宏时不插入可断胶水（即使有
-    ``\allowbreak`` 也可能在长链上严重溢出右页边距）；插入零宽纯胶水
-    ``\hskip 0pt\relax`` 在不断行时零视觉变化，在需要断行时可彻底消除 overfull hbox。
-
-    安全边界：
-    - 使用 ``mask_tex_and_math`` 跳过注释、verbatim 与行内/显示数学；
-    - 额外跳过章节标题/``\title``/``\author``/``\pdfbookmark``/``\texorpdfstring`` 等
-      PDF 字符串/书签宏参数区；
-    - 仅当标点紧邻目标宏（前面不是 ``\hskip``/``\hspace``/``\allowbreak``）时触发，严格幂等。
-    """
+    r"""在 CJK 标点与紧随内联文本宏间插入零宽可断胶水 ``\hskip 0pt\relax``。"""
     if "\\" not in s or not any(ch in s for ch in "、；，。："):
         return s
     masked = _mask_pdfstring_args(mask_tex_and_math(s), s)
@@ -627,7 +544,6 @@ def cjk_punct_macro_break_fix(s: str) -> str:
     return apply_edits(s, edits)
 
 
-#: 译文落稿后确定性修复管线（``reconstruct`` / ``_realign_spans`` / ``emit`` 单源）。
 POST_FIXES = (
     cjk_glue_fix,
     post_display_math_punct_fix,
@@ -640,34 +556,18 @@ POST_FIXES = (
 
 
 def apply_post_fixes(text: str) -> str:
-    """按 ``POST_FIXES`` 固定顺序执行全部译文落稿后确定性修复。"""
+    """按 ``POST_FIXES`` 顺序执行全部译文后处理修复。"""
     for fn in POST_FIXES:
         text = fn(text)
     return text
 
 
-#: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上会融合成更长 cs 名（如 ``\itemFSU``）。
-#: 接缝判据 ``needs_seam_space`` 走 ``core.texscan`` 单源（ASCII 字母头，孤 ``\@`` 不收），
-#: 不复用 ``xlat.batch._CS_TAIL_RX``（后者含星形及 ``$`` 锚，语义为 cut retreat 安检）。
-
-#: 译文体内 ``\item`` 与大写首字母黏合的保险丝。``\\item(?=[A-Z])`` 不影响
-#: ``\itemsep`` 类小写命令；仅作用译文体，避免改动源文合法 cs token。
 LATIN_ITEM_RX = re.compile(r"\\item(?=[A-Z])")
-
-#: 行首控制字采集：``\obeylines``/``^^M``-delimited 参数等换行语义域里，
-#: 行首 ``\X`` 是定界 token；段落切分压成单行后定界符丢失会导致扫描奔到 EOF。
-#: 普通 catcode 下 ``\n``≡空格为恒等改写，因此无需探测作用域，全量 chunk 统一适用。
 _LINESTART_CS_RX = re.compile(r"(?m)^[ \t]*\\([a-zA-Z@]+)")
 
 
 def _restore_linestarts(vtex: str, span: Span, zh: str) -> str:
-    r"""行首 ``\cs`` 归位：源 span 内行首控制字若在译文里被压回行中，插 ``\n`` 复位。
-
-    只在译文本面打 ``text␣\X`` → ``text\n\X``——``(?<=\S)`` 要求空白串
-    前置非空白字符：已在行首（``\n ␣\X`` 形）的 ``\X`` 不动，避免旧式匹配从空白串
-    中段拆出孤儿空格行（被 TeX 视作 ``\par``）。占位符 token 无 ``\`` 天然豁免；行中
-    无空格黏合的 ``text\X`` 不改——插 ``\n`` 会凭空多出一个空格 token，语义不再恒等。
-    """
+    # 仅复位 text␣\X → text\n\X，避免在已有空白前拆出空行变成 \par
     names = {m.group(1) for m in _LINESTART_CS_RX.finditer(vtex, span.start, span.end)}
     if not names:
         return zh
@@ -680,16 +580,7 @@ def _restore_linestarts(vtex: str, span: Span, zh: str) -> str:
 
 
 def seg_join(segs: list[str]) -> str:
-    r"""相邻展开段接缝守卫：``\cs`` 尾 + 字母头 → 接缝插空格。
-
-    源文 ``\cs`` 与后继字母之间恒有分隔（空格/换行/注释——缺省即单
-    cs 名 ``\itemFSU``，segmenter 从不把 cs token 切进两段）——接缝
-    两侧直接拼出 ``\cs<letter>`` 必是分隔被吞（译文回显/占位展开边
-    界），补空格恢复名字边界。体内部的 ``\fooBar`` 用户宏不在接缝
-    上，天然豁免——这也是它比平铺 ``\\item(?=[A-Z])`` 后处理安全
-    的原因（``\itemsep``/``\parindent``/``\partial`` 语料万级存量，
-    平铺即误伤）。
-    """
+    r"""拼接展开段，在 ``\cs`` 尾与字母头接缝处补空格。"""
     out: list[str] = []
     for seg in segs:
         if not seg:
@@ -700,12 +591,6 @@ def seg_join(segs: list[str]) -> str:
     return "".join(out)
 
 
-# ---------------------------------------------------------------- unicode → math
-#: 模型译文里游离的 Unicode 数学字符 → LaTeX 命令。文本字体（lmroman/Fandol）
-#: 没有这些字形，会触发 missing_character 丢字。
-#: 包 ``$\cdot$`` 走数学字体渲染——不依赖任何字体探测的确定解。
-#: 只收**确定缺席**的字符（希腊字母全谱 + 数学算子/关系/箭头）；±§°–— 等
-#: TU 文本字体常备字形不在表内——过度包裹反而改变原文排版语义。
 # fmt: off
 _TEXT_TO_MATH: dict[str, str] = {
     # 希腊小写
@@ -755,31 +640,18 @@ _TEXT_TO_MATH: dict[str, str] = {
 # fmt: on
 
 _UNICODE_MATH_RX = re.compile("[" + "".join(re.escape(c) for c in _TEXT_TO_MATH) + "]")
-
-#: 短参写回的 ``\par`` 折叠：命令参数位（``\caption``/``\section``/``\footnote``
-#: 等 chunk-arg 语境，``Chunk.context`` 非 ``para``/``item``）里 ``\n\n``
-#: 是 ``\par``——nameref ``\NR@gettitle``/``\@sect`` 等非 ``\long`` 读取宏
-#: 遇之即 runaway（如译文自带 ``\n`` 叠 ph 体前导 ``\n  `` 在 ``\caption`` 参数内合成 ``\n\n``）。
-#: 展开后统一压成单 ``\n``；正文段（``para``/``item``）的 ``\n\n`` 合法，不动。
 PAR_RUN_RX = re.compile(r"\n(?:[ \t\r]*\n)+")
-
-#: 译文侧的占位符切分（typed ``[[X_n]]`` + 裸 ``[[NAME]]`` 都算——模型可能
-#: 把 [[SL]] 等编码 token 原样回显，其内部不许进 unicode→math 替换）。
-#: 捕获组保留分隔符——``re.split`` 产出 [文本，token, 文本，...] 交错序列。
+# 同时跳过 typed [[X_n]] 与裸 [[NAME]] 占位符
 _TRANS_PH_RX = re.compile(rf"((?:{PH_RX.pattern})|(?:\[\[[A-Z][A-Z_]*\]\]))")
 
 
 def unicode_math_fix(zh: str) -> str:
-    r"""译文非占位符段内的 Unicode 数学字符 → ``$\alpha$`` 形式。
-
-    占位符 token 整段豁免（``[[MATH_1]]`` 体内是原样回放的受保护原文，
-    其内部 ``$\beta$`` 已是合法数学）。已写成 ``\beta``/``$..$`` 的不动。
-    """
+    r"""将译文非占位符段内的游离 Unicode 数学字符包为 ``$...$``。"""
     parts = _TRANS_PH_RX.split(zh)
     out: list[str] = []
     for i, seg in enumerate(parts):
         if i % 2:
-            out.append(seg)  # 占位符 token 原样
+            out.append(seg)
         else:
             out.append(
                 _UNICODE_MATH_RX.sub(lambda m: f"${_TEXT_TO_MATH[m.group(0)]}$", seg)
@@ -788,7 +660,7 @@ def unicode_math_fix(zh: str) -> str:
 
 
 def transform_zh_chunk(vtex: str, span: Span, zh: str) -> str:
-    r"""单条译文预处理链：行首 ``\cs`` 归位 → ``unicode_math_fix`` → ``LATIN_ITEM_RX`` 保险丝。"""
+    r"""执行单条译文预处理链。"""
     return LATIN_ITEM_RX.sub(
         r"\\item ",
         unicode_math_fix(_restore_linestarts(vtex, span, zh)),
@@ -798,11 +670,7 @@ def transform_zh_chunk(vtex: str, span: Span, zh: str) -> str:
 def translation_tokens(
     res: ScanResult, translations: dict[int, str] | None
 ) -> dict[str, str]:
-    r"""``{chunk_id: 译文}`` → ``{"[[CHUNK_k]]": 落盘位译文本}`` token 映射。
-
-    ``reconstruct``/``logfix`` 同一构造；``res.chunks`` 界外/非 int 键跳过行首归位。
-    ``None`` → 空映射（identity 面无译文本）。
-    """
+    r"""构造 ``{"[[CHUNK_k]]": 预处理后译文}`` 映射。"""
     if translations is None:
         return {}
     return {

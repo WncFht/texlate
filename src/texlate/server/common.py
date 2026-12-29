@@ -1,10 +1,4 @@
-"""``texlate.server`` 顶层共享小件（app/routers/runner 共用）。
-
-``slim_terminal_tasks`` 统一 ``create_app`` retention loop 与
-``POST /api/tasks/slim`` 的终态瘦身扫描口径；``src_tar_path``/``norm_doi`` 供
-routers（refs/srccut）与 ``bibexport`` 共享（``norm_doi`` 含 URL unquote）。
-运行时仅依赖 ``store`` 与 stdlib，不引入 fastapi。
-"""
+"""服务端顶层共享辅助：终态瘦身扫描、DOI 归一与任务目录路径约束。"""
 
 from __future__ import annotations
 
@@ -24,11 +18,7 @@ if TYPE_CHECKING:
     from texlate.server.runner import TaskRunner
     from texlate.server.store import Store
 
-# 任务目录里的本地状态件：不是可服务产物（不进 files 表），但 sweep
-# 必须留——reading.json 是用户阅读位置（删了每拍静默丢进度），
-# seqpos.json / sentmap.json 是对位与句级几何缓存（删了 reader 首开重付
-# ~11s+ 重解析，撞上前端 15s 超时即 "signal timed out"），
-# export-state/prefix.json 供单块重译复用冻结前缀（KV 缓存命中）。
+# 非 files 表登记但瘦身必须保留：阅读进度、几何缓存与冻结前缀
 _TASK_LOCAL_KEEP = frozenset(
     {"reading.json", "seqpos.json", "sentmap.json", "export-state/prefix.json"}
 )
@@ -48,16 +38,7 @@ async def slim_terminal_tasks(
     tenant: str | None = None,
     dry: bool = False,
 ) -> tuple[int, int]:
-    """终态任务瘦身扫描 → ``(slimmed, freed_bytes)``。
-
-    白名单 = files 表登记路径（``file_get`` 可服务面）+ ``_TASK_LOCAL_KEEP``
-    本地状态件。保留已发布稿的修订快照、修复补丁与 ``base`` 整树。
-    单块重译（``_ensure_scans`` 重解析 base/ + resplice 写 zh/）与
-    share 打包的 glossary 指纹都读活树。``dry=True`` 同口径只算不删——
-    给 UI 出「约可释放 X」预估。
-
-    每个任务独立复核在途状态，清理期间由 runner 拒绝同任务重试或重译。
-    """
+    """终态任务瘦身扫描，保留已登记产物、本地状态件与已发布稿 ``base/``，返回 ``(slimmed, freed_bytes)``。"""
     slimmed = 0
     freed = 0
     for tid in store.tasks.terminal_task_ids(tenant):
@@ -101,10 +82,7 @@ _DOI_RX = re.compile(r"^10\.\d{4,9}/\S+$", re.IGNORECASE)
 
 
 def norm_doi(raw: object) -> str | None:
-    """归一化 DOI：去除前缀、百分号解码、截断查询/锚点并转小写。
-
-    非法形态或非 ``str`` 输入统一返回 ``None``。
-    """
+    """归一化 DOI（去前缀、解码、截断查询/锚点并转小写）；非法返回 ``None``。"""
     if not isinstance(raw, str):
         return None
     d = _DOI_PREFIX_RX.sub("", raw.strip())

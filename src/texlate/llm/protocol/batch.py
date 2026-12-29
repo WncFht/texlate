@@ -1,11 +1,4 @@
-r"""批量协议：全量入批 + K 量化等大装箱 + ``[n]`` 编号 + ``@@`` 兜底 + 句界切分。
-
-- 分桶：取消 short/long 分桶，全量入批以削减固定请求开销。
-- 装箱：顺序等大填充 + K 量化波次对齐（``max_chars=12000``、``max_items=32``）。
-- 协议：请求 ``[1] xxx\n[2] yyy``（已移除冗余的 ``keep:`` 名单前缀与回声剥离，
-  省去每批 15%–28% 未命中缓存的用户输入 token）；响应按行首锚定 ``[n]`` 解析，
-  ``@@`` 独占行兜底；解析失败返回 ``None`` 交由上层二分拆批。
-"""
+r"""批量协议：K 量化等大装箱、``[n]`` 编号主协议、``@@`` 兜底与句界切分。"""
 
 from __future__ import annotations
 
@@ -25,32 +18,22 @@ from texlate.llm.protocol.placeholders import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-#: 单批 payload 硬顶（含 `[n] ` 编号开销；12K 字符 ≈ 4.2K 输出 token，
-#: max_tokens=8192 下为 reasoning+content 留足余量）
+#: 12K 字符 ≈ 4.2K 输出 token，为 max_tokens=8192 下 reasoning+content 留余量
 BATCH_MAX_CHARS = 12000
-#: 单批成员软顶——`[n]` 协议对条数不敏感（实测 53 条干净解析、产线 40+ 条
-#: 全过），此值只为整批退单翻的爆炸半径兜底
+#: 限制整批退单翻的爆炸半径
 BATCH_MAX_ITEMS = 32
-#: 每批有效负载下限——低于此拆批不如少发：单请求 ~2.9s 固定开销与平行
-#: decode 收益的盈亏平衡点量级（D/批 ≈ 5.3ms×字符，拆批省 decode 须 >2.9s）
+#: 低于此负载拆批不抵单请求固定开销
 BATCH_MIN_CHARS = 2500
-#: `[n] ` 编号开销估计（用于装箱容量计算）
 BATCH_ITEM_OVERHEAD = 8
-#: 超大原子 chunk 的切分阈值（> 此值先切分再入批/单翻）
 CHUNK_HARD_LIMIT = 6000
 
 T = TypeVar("T")
 
-#: 响应解析主协议：`[n]` 序号节——只认行首锚定（译文里 `[12]` 引用号遍地
-#: 都是，行内 `[k]` 与协议序号在 token 层不可区分，非锚定切分是错配面）。
+#: 仅认行首锚定，避免误切译文行内 [k] 引用号
 _NUM_LINE_RX = re.compile(r"^\s*\[(\d+)\]", re.MULTILINE)
-#: `@@` 兜底分隔（独占一行的 @@；模型不按编号时 spec 允许此退路）
 _ATAT_LINE_RX = re.compile(r"^\s*@@\s*$", re.MULTILINE)
-#: 单行 `@@` 判定——编号段内协议残码剥除用
 _ATAT_ONLY_RX = re.compile(r"\s*@@\s*")
-#: `@@` 段内的协议序号泄漏闸：非嵌套 `[k]`——`[[k]]` 双括号属占位符族字面、
-#: 不吃内层（`[k]` k∉{1..n} 不可能是序号分隔符，按引用号内容放行，见
-#: parse_batch_response 安全侧裁定）。
+#: 排除双括号占位符，检查 @@ 段内是否泄漏序号 [k]
 _LEAKED_MARK_RX = re.compile(r"(?<!\[)\[(\d+)\](?!\])")
 
 
@@ -63,17 +46,7 @@ def pack_batches(  # noqa: PLR0913 -- 装箱旋钮面即 PipelineConfig.batch_* 
     item_overhead: int = BATCH_ITEM_OVERHEAD,
     workers: int = 1,
 ) -> list[list[int]]:
-    r"""顺序等大装箱 + K 量化波次对齐 → 每批是 contents 的下标列表（保持原序）。
-
-    目标批数 ``n_req`` 取三者最大：``ceil(total/max_chars)``（payload 硬顶）、
-    ``min(workers, total//min_chars)``（并行填充——总负载太小不硬凑 K，
-    低于 ``min_chars``/批 的拆分发不如少发）；``n_req > workers`` 时向上取
-    workers 整数倍（K 量化——13 请求在 K=10 上留 3-worker 半空波次，
-    取 20 反而每批更小、波次整齐）。随后按 ``target = total/n_req`` 顺序
-    等大填充；``max_chars``/``max_items`` 是硬顶，任何时候都可提前封批
-    （等大只是目标，硬顶优先）。单成员超 ``max_chars`` 的原子块不拆——
-    独占一批原样放行（>hard_limit 的上游已切分，此处纯防御）。
-    """
+    r"""按顺序等大装箱并对 ``n_req > workers`` 向上取 ``workers`` 整数倍（硬顶优先）。"""
     lens = [len(t) + item_overhead for t in contents]
     if not lens:
         return []
@@ -112,23 +85,14 @@ def encode_batch(contents: Sequence[str]) -> str:
 
 
 def encode_batch_members(contents: Sequence[str]) -> tuple[str, list[str]]:
-    r"""``encode_batch`` 的成员级形态：``(拼接 payload, 各成员编码后文本)``。
-
-    行形统一为 ``[i] <enc>``（无冗余 ``keep:`` 名单前缀）。成员编码只跑一次，
-    调用方可直接拿 ``members[k]`` 作为 ``bare_token_audit`` 的同源基线。
-    """
+    r"""返回 ``(拼接 payload, 各成员编码后文本)``，单次编码兼供 ``bare_token_audit``。"""
     members = [encode_newlines(text)[0] for text in contents]
     lines = [f"[{i}] {enc}" for i, enc in enumerate(members, 1)]
     return "\n".join(lines), members
 
 
 def _parse_numbered(text: str, n: int, rx: re.Pattern[str]) -> list[str] | None:
-    """按 ``rx`` 标号切：序号多重集须恰为 {1..n}（乱序归位），段段非空。
-
-    段内 ``@@`` 独占行按协议残码剥除——``@@`` 是 spec 兜底分隔符而非译文
-    内容，编号响应里混入的 ``@@`` 行保留原文即字面泄漏进 PDF；剥除后段空
-    视同空段，整批拒收。
-    """
+    """按标号切分并校验序号多重集恰为 ``{1..n}`` 且段段非空（剥除段内残余 ``@@`` 行）。"""
     matches = list(rx.finditer(text))
     if not matches:
         return None
@@ -145,11 +109,7 @@ def _parse_numbered(text: str, n: int, rx: re.Pattern[str]) -> list[str] | None:
 
 
 def parse_batch_response(text: str, n: int) -> list[str] | None:
-    """解析批量响应为 n 段译文；失败返回 ``None``（调用方按二分拆批处理）。
-
-    主协议 ``[n]``：只认行首锚定匹配（行内 ``[12]`` 引用号天然免疫）；编号
-    缺席时 ``@@`` 独占行兜底切分。
-    """
+    """解析批量响应为 ``n`` 段译文（行首 ``[n]`` 优先，``@@`` 兜底）；失败返回 ``None``。"""
     text = EOL_RX.sub("\n", text).strip()
     if not text or n <= 0:
         return None
@@ -159,7 +119,7 @@ def parse_batch_response(text: str, n: int) -> list[str] | None:
         return out
 
     parts = [p.strip() for p in _ATAT_LINE_RX.split(text)]
-    # 裸 `[n]` 桩段按空槽丢弃——否则 n=1 时 `[1]` 回显会原样漏成译文
+    # 丢弃裸 [n] 桩段，避免 n=1 时原样漏成译文
     parts = [p for p in parts if p and not STUB_ONLY_RX.fullmatch(p)]
     if len(parts) != n:
         return None
@@ -170,11 +130,7 @@ def parse_batch_response(text: str, n: int) -> list[str] | None:
 
 
 def split_long_chunk(text: str, *, max_chars: int = CHUNK_HARD_LIMIT) -> list[str]:
-    """超大原子 chunk 按句界二分（闭合 scope 边界 + 句号优先、大写开头次优）。
-
-    docs/spec/translate.md「超大原子 chunk 先切分再入批」——不切会爆单请求上下文
-    （避免超大原子块撑爆单请求上下文）。返回保持顺序的片段列表。
-    """
+    """超大原子 chunk 按句界切分，返回保序片段列表。"""
     if max_chars < 1 or len(text) <= max_chars:
         return [text]  # max_chars<1 时不可切——原样返回胜过死循环
     out: list[str] = []
@@ -188,35 +144,17 @@ def split_long_chunk(text: str, *, max_chars: int = CHUNK_HARD_LIMIT) -> list[st
     return out
 
 
-#: 切点避让的原子 span：占位符（``[[X_n]]``/``[[SL]]`` 系）与控制字/转义
-#: （``\cmd``/``\%``）——切开占位符两半都过不了对账；切开 ``\cmd`` 会在
-#: 重组译文里留下 ``\``+CJK 熔合或 ``%`` 起头注释吞行（undefined cs/吞文本）。
-#: ``\cmd`` 后随的 ``[opt]``/``{arg}`` 参数组并入同一原子（可叠多组、允许
-#: 空白间隔、仅罩非嵌套组——TeX 参数扫描本就跳过组间空白）——cs 名与参数组
-#: 切开会让前片悬 ``\cmd`` 收尾、后片孤儿 ``{arg}`` 起头，两半独立送翻都
-#: 失去配对结构。嵌套/未闭合组的接缝残余由 ``_safe_cut`` 兜底。
+#: 避让占位符与 \cmd(+非嵌套参数组)，嵌套/未闭合组由 _safe_cut 兜底
 _ATOMIC_CUT_RX = re.compile(
     r"\[\[[A-Z][A-Z_]*\]\]|\[\[[A-Z_]+_\d+\]\]"
     r"|\\[a-zA-Z@]+\*?(?:\s*\[[^\[\]]*\])?(?:\s*\{[^{}]*\})*"
     r"|\\."
 )
-#: cs 名收尾判定（``_safe_cut`` 复合原子兜底用——组头前窗口 rstrip 后以
-#: ``\cmd`` 结尾即 cs↔参数组接缝）。
 _CS_TAIL_RX = re.compile(r"\\[a-zA-Z@]+\*?$")
 
 
 def _group_end(text: str, start: int, cap: int) -> int | None:
-    r"""``text[start]``（``{``/``[``）起的配对括号组尾后位置。
-
-    ``\\`` 转义双跳；超 ``cap`` 或未闭合 → ``None``。同开符深度计——
-    ``nest=text[start]`` 即原 depth 语义（``{`` 组内 ``[`` 是字面）。
-    非开符位 ``start`` → ``None``（旧实现把任意字符当同符计深是死面——
-    调用方只喂 ``{``/``[`` 位，见 ``_cs_arg_heads``）。
-
-    姊妹面 :func:`texlate.compile.project.mask.group_end`——同为
-    ``core.texscan.match_brace`` 栈配委托但异契约（``nest="{"`` 恒不嵌
-    ``[``、``%``→EOL 注释跳过、无 cap、失败返 ``len``），勿并。
-    """
+    r"""返回 ``{``/``[`` 起的同符配对尾后位置；与 ``compile.project.mask.group_end`` 契约不同勿并。"""
     if start >= len(text) or text[start] not in "{[":
         return None
     return match_brace(
@@ -225,16 +163,7 @@ def _group_end(text: str, start: int, cap: int) -> int | None:
 
 
 def _cs_arg_heads(text: str, cut: int, w: int) -> list[int]:
-    r"""``cut`` 处的候选参数组头（内→外）。
-
-    - ``cut`` 自身是 ``{``/``[``（组缝/组开头切点）；
-    - ``[w, cut)`` 内未闭合的组头栈（``cut`` 在组内的切点，含嵌套——
-      ``_ATOMIC_CUT_RX`` 只罩非嵌套组的残余面）；
-    - 紧邻 ``cut`` 左侧刚闭合的组头（``}{``/``]{`` 参数组链接缝，组间
-      空白跳过——TeX 参数扫描本就忽略组间空白）。
-
-    ``\\`` 转义双跳；配型错位的闭括号忽略。
-    """
+    r"""返回 ``cut`` 处的候选参数组头（内→外），覆盖当前字符、未闭合栈与紧邻左闭合组。"""
     heads: list[int] = []
     if cut < len(text) and text[cut] in "{[":
         heads.append(cut)
@@ -260,12 +189,7 @@ def _cs_arg_heads(text: str, cut: int, w: int) -> list[int]:
 
 
 def _safe_cut(text: str, cut: int, lo: int) -> int:
-    """``cut`` 落在原子 span 内部时退到 span 头（头越不过 ``lo`` 则进到 span 尾）。
-
-    span 都很短（≤40 字符），只在 cut 附近 ±64 窗口里找——不切实际的长 span
-    也不会被漏（``[[`` token/控制字没有 >40 字符的形态）。cs 复合原子的
-    嵌套/未闭合组残余由 ``_cs_arg_heads`` 兜底同则退/进。
-    """
+    r"""若 ``cut`` 落在原子 span 或 ``\cmd`` 参数组内，则退至头部（越 ``lo`` 则进至尾部）。"""
     for m in _ATOMIC_CUT_RX.finditer(text, max(0, cut - 64), min(len(text), cut + 64)):
         if m.start() < cut < m.end():
             return m.start() if m.start() >= lo else m.end()
@@ -284,18 +208,12 @@ def _safe_cut(text: str, cut: int, lo: int) -> int:
     return cut
 
 
-#: 切点前尾词——``Fig.``/``e.g.``/``et al.``/``Sec.`` 缩写位识别用
 _ABBREV_TAIL_RX = re.compile(r"([A-Za-z][A-Za-z.]*)$")
-#: 无点尾词的缩写长度上界（``Fig``/``Sec``/``Dr``）
 _ABBREV_MAX_WORD = 3
 
 
 def abbrev_cut(text: str, i: int) -> bool:
-    """``text[i]``（``.!?`` 位）是缩写尾点则不切——劈开产碎头 + 语义半截块。
-
-    尾词含 ``.``（``e.g.``/``al.``）或 ≤3 字母（``Fig``/``Sec``/``Eq``/``Dr``）→ 缩写位。保守向偏欠切——``is.``/``wow!``
-    这类真句尾小词也被放过，欠切只让块偏大，过切才毁句。
-    """
+    """判定 ``text[i]`` 是否为缩写尾点（含 ``.`` 或 ≤3 字母词，宁欠切勿毁句）。"""
     m = _ABBREV_TAIL_RX.search(
         text, 0, i
     )  # endpos 截窗——$ 语义同 text[:i]，免 O(i) 拷贝
@@ -306,14 +224,7 @@ def abbrev_cut(text: str, i: int) -> bool:
 
 
 def sentence_ends(text: str, stop: int | None = None) -> Iterator[int]:
-    r"""闭合-scope 句号切点逐枚产出：depth==0 的 ``.!?`` 后随空白处的 ``i+1`` 位。
-
-    后随判定吃 `` ``/``\n`` 与 ``[[SL]]``/``[[PL]]`` 编码换行 token——encoded
-    文本里换行全转 token（``encode_newlines`` 产物），不认 token 则换行分句
-    文本整段无切点（行级修复恒退 1 片不可达）。``\\`` 转义双跳 + ``{}`` 深度
-    跟踪 + ``abbrev_cut`` 缩写位豁免；``stop`` 限扫描窗。切位语义归消费方：
-    ``_best_split`` 记窗内最右切点，``bisect_text`` 按近中点二分。
-    """
+    r"""产出 ``depth==0`` 的 ``.!?`` 后随空白或 ``[[SL]]``/``[[PL]]`` 的句界切点。"""
     depth = 0
     i, n = 0, len(text) if stop is None else min(len(text), stop)
     while i < n:

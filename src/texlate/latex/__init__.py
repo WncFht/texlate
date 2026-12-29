@@ -1,14 +1,4 @@
-"""LaTeX 半解析管线：pieces / macros / inputs / splice（规格 docs/spec/latex-pipeline.md）。
-
-典型用法::
-
-    from texlate.latex import parse_file, reconstruct
-
-    res = parse_file("main.tex")            # 展平 + 半解析
-    for c in res.chunks:                    # 可译段
-        translations[c.id] = translate(c)
-    out = reconstruct(res, translations)    # splice 回重建
-"""
+"""LaTeX 半解析、占位符重构与校验入口。"""
 
 from texlate.latex.api import parse_file, parse_tex
 from texlate.latex.reconstruct import (

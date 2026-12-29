@@ -1,13 +1,4 @@
-"""``service`` 子命令簇：本地 web 服务的后台生命周期管理。
-
-``web`` 动词的常驻包装——同一 ``service.lock`` 语义（flock=真值、meta
-``{pid,url}`` = 提示）：``status``/``stop`` 靠锁面 meta × pid 存活 ×
-``/api/health`` 三源合成定位在跑实例；``start`` 脱离会话 spawn
-``python -m texlate web``
-（父进程退出服务照活，与 zotero 插件 bootstrap 同语义不同实现）。
-``TEXLATE_MODE=server`` 部署不持锁——status 经 health 应答侧认，
-stop 拒杀非锁面实例。
-"""
+"""``service`` 子命令簇：本地 web 服务的后台生命周期管理（基于 ``service.lock``）。"""
 
 from __future__ import annotations
 
@@ -43,15 +34,10 @@ service_app = typer.Typer(
 )
 app.add_typer(service_app, name="service")
 
-#: ``/api/health`` 单次探活上限——回环地址，挂死即降级（不等 TCP 超时）。
 _HEALTH_TIMEOUT_S = 3.0
-#: ``_pid_cmdline`` 系统工具上限（powershell CIM 冷启慢于 ps，留余量）。
 _CMDLINE_TIMEOUT_S = 5.0
-#: 轮询节拍（stop 等退场 / start 等就绪共用）。
 _POLL_S = 0.4
-#: SIGTERM 后的体面退场宽限；超时 posix 升级 SIGKILL。
 _STOP_TIMEOUT_S = 15.0
-#: ``_fmt_age`` 秒→分钟/时/天进位阈。
 _MIN_S = 60
 _HOUR_S = 3600
 _DAY_S = 86400
@@ -59,15 +45,7 @@ _DAY_S = 86400
 
 @dataclass(frozen=True, slots=True)
 class _ServiceStatus:
-    """``service.lock`` 观测面：``state`` ∈ ``running|degraded|stopped``。
-
-    ``running`` = 探活 ``/api/health`` 应答 ok——``pid`` 为锁面登记持有者，
-    缺席 = 无锁拉起（``TEXLATE_MODE=server`` 或 ``python -m texlate.server``
-    直连）；``foreign`` 非空 = 应答实例 ``data_dir`` 与本观测根不符（端口
-    被别家实例占用）。``degraded`` = 锁面 pid 存活但 health 无应答（起服中/
-    卡死/pid 撞号）。``stopped`` = 无存活迹象——锁文件残留 meta 是常态停机
-    遗迹（flock 随进程退出释放但文件不删），不算异常。
-    """
+    """``service.lock`` 观测面：``state`` ∈ ``running|degraded|stopped``。"""
 
     state: str
     pid: int | None
@@ -81,11 +59,7 @@ class _ServiceStatus:
 
 
 def _read_lock_meta(root: Path) -> dict[str, Any]:
-    """``<root>/service.lock`` meta（缺席/损坏/非 dict → ``{}``）——只读不写。
-
-    与 ``web._service_lock`` 的拿锁路径刻意分家：探测绝不 flock/truncate，
-    否则 status 自己就成锁持有者还会覆写 meta。
-    """
+    """只读读取 ``<root>/service.lock`` meta（不 flock/truncate）；失败返回 ``{}``。"""
     try:
         meta = json.loads((root / "service.lock").read_bytes() or b"{}")
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
@@ -94,11 +68,7 @@ def _read_lock_meta(root: Path) -> dict[str, Any]:
 
 
 def _pid_alive(pid: int) -> bool:
-    """Pid 存活探针：posix ``kill(pid, 0)``；nt 走 ``OpenProcess`` 可开即活。
-
-    Windows 的 ``os.kill`` 不支持 signal 0 语义（非 CTRL 族信号一律
-    TerminateProcess——0 也会真杀），故分平台实现。
-    """
+    """Pid 存活探针（Windows ``os.kill(pid, 0)`` 会真杀进程，须分平台实现）。"""
     if pid <= 0:
         return False
     if os.name == "nt":
@@ -131,12 +101,7 @@ def _pid_alive_nt(pid: int) -> bool:
 
 
 def _pid_cmdline(pid: int) -> str:
-    """获取指定 PID 的命令行用于进程身份核验；获取失败返回空串。
-
-    停止服务前校验进程身份，防止 ``service.lock`` 中的 PID 被复用后误杀其他进程。
-    POSIX 使用 ``ps``；Windows 使用 PowerShell CIM 查询
-    （``Get-CimInstance Win32_Process``）。
-    """
+    """获取指定 PID 命令行以核验身份，防锁文件 PID 复用误杀。"""
     argv = (
         [
             "powershell",
@@ -162,11 +127,7 @@ def _pid_cmdline(pid: int) -> str:
 
 
 def _health_probe(url: str) -> dict[str, Any]:
-    """``GET {url}/api/health`` → body dict；不应答/非 2xx/坏 body → ``{}``。
-
-    与 doctor 网关探活同手法——health 应答是「有 texlate 在服务」的
-    唯一硬证据（pid 可撞号、锁 meta 可残留）。
-    """
+    """探活 ``GET {url}/api/health``，不可用或非 ok 返回 ``{}``。"""
     try:
         r = httpx.get(f"{url}/api/health", timeout=_HEALTH_TIMEOUT_S)
     except (httpx.HTTPError, httpx.InvalidURL):
@@ -201,11 +162,7 @@ def _fmt_age(started_at: str) -> str:
 
 
 def _probe_service(root: Path, url_hint: str = "") -> _ServiceStatus:
-    """``service.lock`` meta × pid 存活 × ``/api/health`` 三源合成观测态。
-
-    url 决议序：meta.url > ``url_hint`` > 缺省绑定面（无锁实例只能按
-    绑定面猜）。
-    """
+    """合成锁面 meta、pid 存活与 ``/api/health`` 观测状态。"""
     meta = _read_lock_meta(root)
     pid_raw = meta.get("pid")
     pid = pid_raw if isinstance(pid_raw, int) else None
@@ -268,11 +225,7 @@ def _service_log(root: Path) -> Path:
 
 
 def _spawn_detached(argv: list[str], log_path: Path) -> int:
-    """脱离会话 spawn → 返回子进程 pid。
-
-    posix ``start_new_session`` 脱离会话 + std 三流重定向（父进程退出
-    服务照活）；nt 走 ``DETACHED_PROCESS|CREATE_NO_WINDOW``。
-    """
+    """脱离会话 spawn 子进程并返回 PID。"""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as log_fh:
         if os.name == "nt":
@@ -366,10 +319,7 @@ def service_status(
         bool, typer.Option("--json", help="机器可读输出（供脚本/插件）")
     ] = False,
 ) -> None:
-    """查看本地服务状态：锁面 meta × pid 存活 × ``/api/health`` 三源合成。
-
-    退出码：``running`` 且非他目占用 → 0；``degraded``/``stopped``/``foreign`` → 1。
-    """
+    """查看本地服务状态（``running`` 且非他目占用返回 0，否则 1）。"""
     st = _probe_service(_resolve_root(data_dir), url_hint)
     if as_json:
         typer.echo(
@@ -424,12 +374,7 @@ def service_start(  # noqa: PLR0913 -- CLI 选项面与 texlate web 对齐
         typer.Option("--open/--no-open", help="就绪后打开浏览器（缺省开）"),
     ] = True,
 ) -> None:
-    """后台拉起服务：脱离会话 spawn ``python -m texlate web`` 后轮询就绪。
-
-    已运行 → 指到实例并退出（同 ``web`` 的锁竞争语义）；目标端口被别家
-    texlate（数据目录不符）或锁面 pid 卡占 → 拒 spawn 并指认。spawn 早期
-    输出落 ``<data_dir>/logs/service-launch.log``。
-    """
+    """后台拉起本地 web 服务并轮询就绪。"""
     root = _resolve_root(data_dir)
     target = _connect_url(host, port)
     target_health = _health_probe(target)
@@ -501,12 +446,7 @@ def service_stop(
         typer.Option("--timeout", help="SIGTERM 后等退场秒数", min=1),
     ] = _STOP_TIMEOUT_S,
 ) -> None:
-    """停止服务：锁面 meta pid → SIGTERM → 超时升级 SIGKILL（posix）。
-
-    只杀「锁面登记 + 身份可核验」的实例：health 应答但锁面无存活 pid
-    （server 模式/外部拉起）、应答实例属别家数据目录、或 pid 命令核验
-    不到 texlate（撞号）→ 拒杀指认人工处置。
-    """
+    """停止本地服务（仅终止锁面登记且身份可核验的实例）。"""
     st = _probe_service(_resolve_root(data_dir))
     if st.state == "stopped":
         typer.echo("未在运行")
@@ -572,11 +512,7 @@ def service_restart(
         typer.Option("--wait", help="等就绪上限秒数", min=0),
     ] = 30.0,
 ) -> None:
-    """重启 = ``stop``（在跑才停）+ ``start``；未在运行则直接拉起。
-
-    锁面无存活 pid 的实例（无锁拉起）stop 拒杀——restart 随之落到
-    start 的「已在运行/他占」分支如实报出。
-    """
+    """重启本地服务（在跑则先停后起，否则直接拉起）。"""
     st = _probe_service(_resolve_root(data_dir))
     if st.state != "stopped" and st.pid is not None and st.pid_alive:
         service_stop(data_dir=data_dir)

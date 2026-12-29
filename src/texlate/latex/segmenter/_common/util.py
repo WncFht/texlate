@@ -1,8 +1,4 @@
-r"""``latex.segmenter._common.util`` — 杂项常量/小 helper。
-
-清洗/注释/保护类型小表 + ``CHUNK_ARG_SPEC`` 解析缓存 + 组内再生保护常量 +
-``_pick_cut`` 切点优先级链（``_split_bounds``/``_split_rendered`` 共用）。
-"""
+r"""``latex.segmenter._common.util``: 杂项常量与切点 helper。"""
 
 from __future__ import annotations
 
@@ -16,10 +12,6 @@ from texlate.latex.tables import CHUNK_MAX
 
 if TYPE_CHECKING:
     from texlate.latex.model import ArgSpec
-
-# ---------------------------------------------------------------- 表常量
-# 原 ``segmenter/tables.py``——收回本模块直接定义；
-# args/core/env/group/mainloop/pending 仍经本模块取。
 
 _LEAD_WS_RX = re.compile(r"\s*")
 _TRAIL_WS_RX = re.compile(r"\s*$")
@@ -38,36 +30,23 @@ _CHUNK_SPEC_CACHE: dict[str, list[ArgSpec]] = {}
 
 
 def _chunk_spec_cached(spec_str: str) -> list[ArgSpec]:
-    """``CHUNK_ARG_SPEC`` 签名串 → ``list[ArgSpec]``（解析一次缓存）。"""
     if spec_str not in _CHUNK_SPEC_CACHE:
         _CHUNK_SPEC_CACHE[spec_str] = parse_argspec(spec_str)
     return _CHUNK_SPEC_CACHE[spec_str]
 
 
 _COMMENT_GAP_RX = re.compile(r"%[^\n]*")
-# 参数体内裸 ``%`` 注释（``\%`` 转义由 ``\\.`` 分支先吃掉）——in_arg 渲染串
-# 的 ``%`` 必为真注释（token 层已证非 \verb/url 体内）
 _ARG_COMMENT_RX = re.compile(r"\\.|%[^\n]*")
 
-
-# 组内再生保护段的配对前瞻上限（env/math/delim 扫描步数）
 _GRP_SCAN_CAP = 4000
-#: 组内 consumed marker 的非副作用白名单（input 换源 / if 选支回放）；
-#: 其余 tag（def 族/let/catcode/newif/ifundefined…）都在展开时改过宏表，
-#: surface 无法再生其副作用——命中即整组回 literal（_close_group）。
+# 仅纯控制流 marker 允许留在展开组内，其余改宏表的副作用 marker 会使整组回退 literal
 _GRP_FLOW_TAGS = ("input:", "input_tag:", "endinput", "if:", "fi:")
 
 
-def _pick_cut(s: str, i: int, hard: int) -> int:  # noqa: C901 — 切点优先级链，平铺即 §3.8 规则序
-    r"""切点优先级链（§3.8）：``[[X_n]]`` 尾 > 段界 ``\n\n`` > 句读空白 > 硬切。
-
-    返回相对 ``i`` 的切长。硬切兜底：找横跨 ``hard`` 的占位符切到它尾后
-    （scanner-audit F7——ph 不腰斩）。``_split_bounds``/``_split_rendered``
-    共用（旧 ``_split_core`` 是同源字节版）。
-    """
+def _pick_cut(s: str, i: int, hard: int) -> int:  # noqa: C901 -- chunk cut-point priority chain
     window = s[i:hard]
     cut = -1
-    for m in PH_RX.finditer(window):  # 占位符尾是最安全切点
+    for m in PH_RX.finditer(window):
         cut = m.end()
     if cut <= 0:
         ws = window.rfind("\n\n")
@@ -80,7 +59,7 @@ def _pick_cut(s: str, i: int, hard: int) -> int:  # noqa: C901 — 切点优先�
                 cut = ws + len(ch)
                 break
     if cut <= 0:
-        # 硬切：找横跨 hard 的 token 切到它尾后（scanner-audit F7）
+        # 切到横跨 hard 的占位符尾后，避免腰斩占位符
         cut = hard - i
         for m in PH_RX.finditer(s, i):
             if m.start() >= hard:

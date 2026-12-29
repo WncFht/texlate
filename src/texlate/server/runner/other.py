@@ -70,7 +70,7 @@ async def run_html_task(
     if not (src_dir / ".fetch-done").is_file():
         runner.emit_stage(task_id, "fetching", "取源", PROGRESS["fetching"][0])
 
-        def _do_html_fetch() -> Any:  # noqa: ANN401
+        def _do_html_fetch() -> Any:  # noqa: ANN401 -- 延迟引用外部 fetch 结果对象
             own = runner.fetcher is None
             cache = runner.source_cache()
             fetcher = runner.fetcher or Fetcher(
@@ -106,7 +106,7 @@ async def run_html_task(
         runner.emit_stage(task_id, "fetching", "取源完成", PROGRESS["fetching"][1])
         html_doc = fetched.doc
     else:
-        from texlate.arxiv.html import parse_arxiv_html  # noqa: PLC0415
+        from texlate.arxiv.html import parse_arxiv_html  # noqa: PLC0415 -- 仅续跑命中分支按需加载
 
         html_doc = parse_arxiv_html(
             (src_dir / "index.html").read_text(encoding="utf-8"),

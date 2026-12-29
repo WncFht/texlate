@@ -1,8 +1,4 @@
-r"""Needle 与归一化字符流的三遍匹配（A 顺序骨架 / B 夹逼补缺 / C 全流兜底）及栏位换算。
-
-锚定采用 6-gram 位置索引与 ``SequenceMatcher`` 覆盖率双闸（最长单块阈随针长封顶 64，
-防止 ``\cite`` 渲染切碎长段）；``_COL_SPLIT_X`` 与前端阅读序栏判定同口径。
-"""
+r"""Needle 与归一化字符流的三遍匹配（顺序骨架 / 夹逼补缺 / 全流兜底）。"""
 
 from __future__ import annotations
 
@@ -18,47 +14,31 @@ from texlate.core.text import is_cjk_cp
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-#: _min_cov 针长分档
 _COV_SHORT = 30
 _COV_MID = 80
-#: 锚定 gram 长（字符）；needle 更短则取全长
 _GRAM = 6
-#: 单 gram 频度上限——超了没锚定价值（常见串）
 _GRAM_FREQ = 240
-#: 补缺候选打分上限
 _CAND_CAP = 48
-#: pass-C 无窗兜底的 cov 阈——无界 fuzzy 命中抬门槛宁缺勿滥
 _PASSC_COV = 0.9
-#: pass-A 接受命中允许的最大前跳（流字符）——超了宁可 miss 让
-# pass-B 邻位夹逼判，防止一次误锚把 cursor 拖到 doc 尾连锁塌方
+# 限制 pass-A 单次前跳，避免误锚拖飞 cursor
 _JUMP_CAP = 6000
 _SKIP_PROBE_MIN = 300
-#: 针头验收：位置证据（标 occurrence / snap 命中位）必须裹住针头。
-#: 针深嵌标腹（引文汤裹标题、粗标跨块裹全段）或 snap 尾锚投影起点时，
-#: 报位会退化为标顶或臆造起点而非针位。LEAD 为针头距证据起点容差（章/图表标签前缀），
-#: N 为校验针长，BLK 为实块下限，SKIP 为头块针内偏移容差，COV 为窗内针头覆盖阈。
 _MARK_HEAD_LEAD = 12
 _MARK_HEAD_N = 16
 _MARK_HEAD_BLK = 6
 _MARK_HEAD_SKIP = 4
 _MARK_HEAD_COV = 0.6
-#: 引文数字缝桥接的流侧缝宽上限（'[12,46,101,423]' 类连引）
 _CITE_GAP = 20
-#: CJK 密集数学公式缝桥接上限（行内公式渲染宽度明显大于纯数字连引）
 _MATH_GAP = 48
-#: 短 CJK 针放行有效信息量下限（eff_ln = ln + 2*cjk_count）
 _CJK_SHORT_EFF = 12
-#: 浮动 caption/table_text 跨页搜索窗（±3 页）与防误锚长度门槛
 _FLOAT_PAGE_WIN = 3
 _FLOAT_MIN_LEN = 4
 _FLOAT_UNAMBIG_LEN = 6
 _FLOAT_SHORT_MAX_CANDS = 2
-#: 浮动模板去重：精确全局复核的最小针长与重叠比例阈值
 _FLOAT_EXACT_DEDUP_LEN = 12
 _FLOAT_OVERLAP_RATIO = 0.5
-#: 桥接缝里 ≥3 字母连跑 = 真词插入——渲染件残件（数字/bib 标签/符号）不桥
 _GAP_WORD_RX = re.compile(r"[a-zA-Z]{3,}")
-#: 栏判定 x 中点契约（col = x>=0.45 ? 1 : 0）——与前端阅读序键同口径
+# 与前端阅读序栏判定同口径：col = x >= 0.45 ? 1 : 0
 _COL_SPLIT_X = 0.45
 
 
@@ -93,19 +73,12 @@ def _gram_index(stream: str) -> dict[str, list[int]]:
 
 
 def _sm_cov(stream: str, lo: int, hi: int, needle: str) -> tuple[float, int, int, int]:
-    """窗口内 matching_blocks → (覆盖率，针起点投影位，匹配尾位，最长单块)。
-
-    报告位是针起点投影 ``lo+blocks[0].a-blocks[0].b``（clamp 到 lo）——
-    记首块位在针有前导残段时系统性偏后，易产生跨页假锚。
-    """
     if not needle:
         return 0.0, lo, lo, 0
     sm = SequenceMatcher(None, stream[lo:hi], needle, autojunk=False)
     blocks = sm.get_matching_blocks()
     cov = sum(b.size for b in blocks) / len(needle)
-    # 渲染件缝桥接：相邻 block 在针上连续（needle 已剥 [[CITE_n]]/[[REF_n]]/
-    # [[MATH_n]]）而流侧仅隔短渲染件。CJK 主导针在纯非 CJK 数学缝上的
-    # 容宽放宽至 _MATH_GAP，避免行内公式切碎中文段落。
+    # 桥接已剥占位符留下的短渲染件缝（引文数字/行内公式）
     cjk_n = _cjk_count(needle)
     cjk_dom = cjk_n > 0 and (
         cjk_n >= max(3, len(needle) // 3)
@@ -149,13 +122,6 @@ def _text_cov(marked: str, needle: str) -> float:
 
 
 def _head_ok(text: str, needle: str) -> bool:
-    """针头验收：``text``（已归一、始于声位）头窗内须裹针头。
-
-    位置证据（标内文本 / snap 命中报位下游流）只在针头在场时才认作
-    针起点——深嵌命中裹针腹而针头缺席时，声位只是投影臆造。双闸：
-    ≥BLK 实块的首个须压在针头上段（b≤SKIP——尾锚命中的实块都从针
-    腹起，1~2 字散块占位只算噪声），全窗针头覆盖再过阈。
-    """
     head = needle[:_MARK_HEAD_N]
     if not head:
         return False
@@ -322,7 +288,7 @@ def _page_window_offsets(
     return lo, max(lo, hi)
 
 
-def _skips_pending(  # noqa: PLR0913, PLR0917 -- 探针参数即上下文六件，拆包反损可读
+def _skips_pending(  # noqa: PLR0913, PLR0917 -- 跳段探测参数
     stream: str,
     needles: list[tuple[int, str]],
     ni: int,
@@ -330,13 +296,6 @@ def _skips_pending(  # noqa: PLR0913, PLR0917 -- 探针参数即上下文六件�
     prev_end: int,
     p: int,
 ) -> bool:
-    """命中 p 相对光标是大前跳、且后续针在跳段里有真命中 → 浮动/重排块。
-
-    pass-A 光标假设「针序≈流序」——浮动体/栏重排会让一针的真位越过
-    后续数针：无探针的 ``prev_end`` 前推会饿死中间针。判据是在跳段内跑
-    ``_match_bounded`` 过阈——单 gram 出现太弱，英文常见 gram 会让探针常开冻结光标。
-    探后 3 针以容错紧邻的空针/漏网针；仅当跳段无待匹配文（真鸿沟：图表/公式区）才推进光标。
-    """
     if p - prev_end <= _SKIP_PROBE_MIN:
         return False
     for _s, nxt in needles[ni + 1 : ni + 4]:
@@ -352,13 +311,7 @@ def _offset_at(
     frac: float,
     x: float | None = None,
 ) -> int:
-    """(page,frac,x) → 同栏最近行界的字符流 offset（marks↔流界换算）。
-
-    双栏页 bounds 的 (page,frac) 非单调（先左栏到底再右栏），bisect
-    无定义——候选=同页同栏（x 两侧 col 一致）里 |Δfrac| 最小者；x 缺席
-    退化全页最近；页缺退化全文档最近。
-    """
-
+    # 双栏 bounds 的 (page, frac) 非单调，须按同页同栏过滤再取最近行
     def col(v: float | None) -> int:
         return 1 if v is not None and v >= _COL_SPLIT_X else 0
 
@@ -398,7 +351,7 @@ def _exact_positions(stream: str, needle: str, cap: int = _CAND_CAP) -> list[int
     return out
 
 
-def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 三遍骨架 + 补缺是单算法阶梯，拆开反失上下文
+def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 三遍匹配阶梯
     needles: list[tuple[int, str]],
     stream: str,
     prior: dict[int, int] | None = None,
@@ -410,12 +363,6 @@ def _match_side(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- 三遍骨�
     bounds: list[tuple[int, int, float, float, float]] | None = None,
     float_seqs: set[int] | None = None,
 ) -> dict[int, tuple[int, int]]:
-    """Needle 序列 → ``seq -> (lo, hi)`` 流区间（保留匹配尾端供句级密铺精修）。
-
-    三遍：A 顺序骨架；B 邻位夹逼补缺（短/浮动 ``caption``/``table_text`` 在
-    ``prior`` 存在时支持 ``±3`` 页窗口多候选按距 ``prior`` 最近消歧）；
-    C 全流扫描兜底段级重排。``ph_counts`` 按占位符数量自适应放宽局部匹配窗。
-    """
     if order:
         big = 1 << 30
 

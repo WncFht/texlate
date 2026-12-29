@@ -1,10 +1,4 @@
-r"""声明依赖静态探针 + ``compiled_dependencies`` 权威集差分。
-
-- ``target_probe``：编译前扫主文件 preamble 的 ``\usepackage``/``\documentclass``/
-  ``\input`` 声明依赖，区分 ``local`` / ``tl_pkg`` / ``missing`` 并提取
-  ``-shell-escape`` 等构建旗标与诊断注记；
-- ``deps_diff``：差分 ``CompRes.deps``（``.fls`` 权威集）与期望集。
-"""
+r"""声明依赖静态探针与 ``.fls`` 权威集差分。"""
 
 from __future__ import annotations
 
@@ -98,11 +92,11 @@ class _ScanCtx:
 
 
 def _load_index() -> TlpdbIndex | None:
-    from texlate.compile.engine.ctan import TlpdbIndex  # noqa: PLC0415
+    from texlate.compile.engine.ctan import TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
 
     try:
         return TlpdbIndex.load()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- tlpdb 索引损坏/缺席按不可用降级
         return None
 
 

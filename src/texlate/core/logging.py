@@ -44,9 +44,6 @@ _LOG_FILE_MAX_BYTES = 4 * 1024 * 1024
 _LOG_FILE_BACKUPS = 3
 
 
-#: ``install_log_scrub`` 额外覆盖的具名 logger（uvicorn 系自带 handler，
-#: propagate 链上各自独立判定；texlate 根包 logger 本身无 handler，
-#: 挂上挡本源直写）。
 _LOG_NAMES = ("texlate", "uvicorn", "uvicorn.error", "uvicorn.access")
 
 
@@ -107,12 +104,12 @@ def _resolve_level(level: str | int | None, default: int) -> int:
 
 
 def level_from_flags(verbose: int, quiet: int) -> int:
-    """CLI ``-v/-q`` count 旗标 → 级别：-v INFO、-vv+ DEBUG、-q ERROR、-qq CRITICAL。"""
-    if quiet >= 2:  # noqa: PLR2004
+    """将 ``-v/-q`` 计数旗标映射为日志级别。"""
+    if quiet >= 2:  # noqa: PLR2004 -- -qq 对应 CRITICAL
         return logging.CRITICAL
     if quiet:
         return logging.ERROR
-    if verbose >= 2:  # noqa: PLR2004
+    if verbose >= 2:  # noqa: PLR2004 -- -vv 对应 DEBUG
         return logging.DEBUG
     if verbose:
         return logging.INFO
@@ -193,19 +190,11 @@ def configure_server_logging(data_dir: Path) -> Path | None:
 def install_log_scrub(
     key_provider: Callable[[], Iterable[str]] | None = None,
 ) -> RedactFilter:
-    """把 :class:`RedactFilter` 挂到 root logger 与其全部现有 handler。
-
-    语义坑：logger 级 filter 只在记录「本源」logger 上判定，传播链上
-    每个 handler 独立判定——所以 root logger 本体（拦直接
-    ``logging.warning(...)`` 的本源记录）+ root handlers（拦
-    ``texlate.*``/三方传播上来的记录）+ uvicorn 系私有 handler 都要挂。
-    重复调用先卸旧 filter 再挂新的（key_provider 轮换/多次装配幂等）。
-    须在 uvicorn log config 就绪后调用（app lifespan 起点）。
-    """
+    """将 :class:`RedactFilter` 幂等挂到 root、texlate 与 uvicorn logger 及各自 handler（须在 uvicorn log config 就绪后调用）。"""
     filt = RedactFilter(key_provider)
     loggers = [logging.getLogger(), *(logging.getLogger(n) for n in _LOG_NAMES)]
     for lg in loggers:
-        # 快照后再卸——removeFilter 原地改 filters，边遍历边删会跳过后邻旧件
+        # 快照后再卸：removeFilter 原地改列表会跳过相邻项。
         for old in [f for f in lg.filters if isinstance(f, RedactFilter)]:
             lg.removeFilter(old)
         lg.addFilter(filt)

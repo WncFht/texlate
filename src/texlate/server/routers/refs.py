@@ -1,19 +1,4 @@
-"""refs 路由：引用悬浮卡的文献条目远端元数据代理（远端机会型增强）。
-
-前端从 dual.json ph 索引出 ``bibkey → {arxivId?, doi?}`` 线索，本路由
-批量解成 title/authors/year/venue/citationCount/tldr。设计约束：浏览器绝不按
-hover 直连 S2/OpenAlex——免 key 池 429
-是常态，必须服务端代理 + TTL + 负缓存。主路上游 S2 ``/paper/batch``
-（``ARXIV:``/``DOI:`` 前缀一批同解两类 id，≤500/批）；S2 漏网的 DOI
-条目通过 Crossref ``/works/{doi}`` 补齐（公共池限速 5rps，并发上限 4）。
-
-机会型面：任一上游失败 ``degraded=true`` 仍 200 尽力返回——绝不 502
-打错误面（卡字段缺位前端静默隐藏）。缓存 ``_TtlCache``（单源
-``texlate.server.ttlcache``）双桶：命中 24h、miss 负缓存 10min
-（429 风暴期不重复鞭尸上游）。httpx client 按 loop 分桶 +
-``_aclose_clients`` lifespan 钩——跨环复用炸 "attached to a
-different loop"（discover.py 同款坑，池机制同在 ``_ttlcache``）。
-"""
+"""引用悬浮卡元数据代理（S2 批量 + Crossref 兜底，失败 ``degraded=true`` 仍 200）。"""
 
 from __future__ import annotations
 
@@ -61,7 +46,6 @@ _MAX_DOI = 256
 _MAX_ARXIV = 64
 
 
-#: 上游 id（``ARXIV:x``/``DOI:x``）→ meta 24h；miss 负缓存 10min 挡 429 鞭尸
 _meta_cache = _TtlCache[dict[str, Any]](ttl=86400, max_entries=4096)
 _neg_cache = _TtlCache[dict[str, Any]](ttl=600, max_entries=2048)
 
@@ -79,9 +63,6 @@ def _new_client() -> httpx.AsyncClient:
     )
 
 
-#: loop 分桶 AsyncClient——连接池绑创建时 running loop（跨环复用炸
-#: "attached to a different loop"）；桶管理/死环摘除/收尾单源
-#: ``LoopClientPool``（``texlate.server.ttlcache``）
 _clients = LoopClientPool(_new_client, label="refs")
 
 
@@ -177,11 +158,9 @@ async def _s2_batch(ids: list[str]) -> dict[str, dict[str, Any] | None]:
         params={"fields": _S2_FIELDS},
         json={"ids": ids},
     )
-    # 4xx/5xx（含 429）一律 raise_for_status 上抛——调用方归并 degraded
     resp.raise_for_status()
     arr = resp.json()
-    # 200 但非 list（网关层 {"error":…} 等异常体）按整挂处理——否则每个 sid
-    # 都被误当 resolved-miss 负缓存 10min 且 degraded 不置位
+    # 非 list 响应（如 {"error":...}）按整批失败抛错，防误写入负缓存
     if not isinstance(arr, list):
         msg = "s2 batch: non-list body"
         raise TypeError(msg)
@@ -236,8 +215,7 @@ async def _s2_resolve(
             continue
         for key, sid, doi in batch:
             if sid not in got:
-                # 数组截短=该 id 根本没回包（unknown 非 miss）——不 poison
-                # 负缓存，DOI 条目照常转 Crossref 兜底
+                # 数组截短视为未回包，不写负缓存，DOI 仍走 Crossref 兜底
                 degraded = True
                 if doi:
                     s2_miss_doi.append((key, doi))
@@ -282,7 +260,6 @@ async def _cr_fallback(
 async def _lookup(payload: RefsLookupRequest) -> dict[str, Any]:
     jobs = _collect_jobs(payload.refs)
     meta: dict[str, dict[str, Any]] = {}
-    # 1) 缓存命中直出；2) S2 批量解 miss；3) DOI 漏网 Crossref 补
     todo: list[tuple[str, str, str | None]] = []
     for key, s2id, _doi in jobs:
         hit = _meta_cache.get(s2id)
@@ -390,8 +367,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     async def refs_lookup(payload: RefsLookupRequest) -> dict[str, Any]:
         return await _lookup(payload)
 
-    # -------------------------------------------------- kept refs
-
     @app.get(
         "/api/task/{task_id}/refs/kept",
         response_model=KeptRefsResponse,
@@ -417,8 +392,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         request: Request, task_id: str, key: str
     ) -> dict[str, Any]:
         return _kept_delete(deps, request, task_id, key)
-
-    # -------------------------------------------------- refs.bib
 
     @app.get("/api/task/{task_id}/refs.bib")
     async def refs_bib(request: Request, task_id: str) -> Response:

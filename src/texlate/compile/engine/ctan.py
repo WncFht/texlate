@@ -1,20 +1,4 @@
-"""ctan — tlpdb 离线索引 → tlnet 拉包 → cwd 平铺遮蔽（compile 层共享件）。
-
-CTAN 拉包/索引是 compile 层共享件
-(``probe``/``engine``/``fixloop`` 同层消费)，全仓直引本模块。
-
-关键约束（细节见 ``docs/research/2026-10-16-编译与修复实验.md``）：
-  - tlpdb 路径 ``tlpkg/texlive.tlpdb.xz``，解析生成 ``filemap.json`` basename 索引
-  - ``archive/<pkg>.tar.xz`` 顶层前缀不统一（``texmf-dist/`` 或裸 ``tex/``），
-    落地支持平铺 basename 或保留 ``tex/`` 树配 ``-Z search-path``
-  - cwd 平铺遮蔽 bundle 仅限 TeX 输入层文件（.sty/.cls/.tfm/…）；物理字体
-    （.pfb/.pk/.vf）与 xdvipdfmx 层走改写规则兜底
-  - tlnet 只发最新版 → version_guard 比对 expl3/LaTeX2e 要求，新版过新则跳过
-
-缓存约定：``$TEXLATE_CACHE`` > ``data_root()/cache`` (``TEXLATE_DATA_DIR``
-> ``~/.texlate``) 下 ``texlive.tlpdb`` 原件 + ``filemap.json`` 索引
-(远端仓库知识，与环境冷热无关)。
-"""
+"""tlpdb 离线索引、tlnet 拉包与 cwd 平铺遮蔽。"""
 
 from __future__ import annotations
 
@@ -40,13 +24,9 @@ __all__ = [
 ]
 
 MIRROR = "https://mirror.ctan.org/systems/texlive/tlnet"
-TLPDB_RELPATH = "tlpkg/texlive.tlpdb.xz"  # 探针纠错：非 tlnet/texlive.tlpdb.gz (404)
+TLPDB_RELPATH = "tlpkg/texlive.tlpdb.xz"
 
-# 索引收录扩展名 (探针 §2: 在任务白名单上加 .clo/.vf/.ofm/.ovp ——
-# ctex 有 .clo 字号文件，不索引则无法从缺 .clo 反查包)。
-# .tex/.rtx 仅索引不平铺：binhex.tex/epsf.tex/tikzlibrary*.code.tex
-# 类缺名可反查真包，但修复须走 usertree/tlmgr 安装 —— basename 平铺
-# 会撞名遮蔽工程自身 .tex。
+# .tex/.rtx 仅索引不平铺，避免同名遮蔽工程源文件
 INDEX_EXTS = {
     ".sty",
     ".cls",
@@ -64,24 +44,18 @@ INDEX_EXTS = {
     ".tex",
     ".rtx",
 }
-#: 只从 tlpdb ``runfiles`` 段收录的扩展名：docfiles/srcfiles 的同名
-#: .tex 量大 (示例/文档源) 且 kpsewhich 本就跑不到，收录只喂噪声候选。
 _RUNFILES_ONLY_EXTS = {".tex", ".rtx"}
-# 允许平铺进 cwd 的扩展名 = TeX 输入层; .pfb/.pk 物理字体不在输入层
-# 射程内; .tex/.rtx 只索引不平铺 (basename 平铺即撞名遮蔽工程源文件)。
 OVERLAY_EXTS = INDEX_EXTS - {".pfb", ".tex", ".rtx"}
-# tar 内已知顶层前缀 (探针 §2 踩坑：前缀不统一)
 _TAR_PREFIXES = ("texmf-dist/", "texmf/", "tex/")
 _TLPDB_FILE_SECTIONS = {"runfiles", "docfiles", "srcfiles"}
 
-Fetcher = Callable[[str], bytes]  # url → body (测试注入点)
+Fetcher = Callable[[str], bytes]
 
 
 class CtanFetchError(Exception):
-    """远端包校验失败（路径穿越成员 / 超限 / 流损坏）——整包拒收。"""
+    """远端包校验失败（路径穿越、超限或流损坏）。"""
 
 
-#: 远端拉取/解压安全上限（tlnet 包按不可信输入处理，只拦炸弹/穿越）。
 DEFAULT_DOWNLOAD_CAP: Final = 128 * 1024 * 1024
 DEFAULT_INFLATED_CAP: Final = 512 * 1024 * 1024
 DEFAULT_MEMBER_CAP: Final = 64 * 1024 * 1024
@@ -91,29 +65,27 @@ DEFAULT_MEMBERS_CAP: Final = 20_000
 
 @dataclass(frozen=True, slots=True)
 class FetchCaps:
-    """远端包下载/解压/落盘上限；默认值对 tlnet 合法负载数量级富余。"""
+    """远端包下载、解压与落盘上限。"""
 
-    max_download: int = DEFAULT_DOWNLOAD_CAP  # 单响应体字节
-    max_inflated: int = DEFAULT_INFLATED_CAP  # xz 解压产物字节
-    max_members: int = DEFAULT_MEMBERS_CAP  # tar 成员数
-    max_member_bytes: int = DEFAULT_MEMBER_CAP  # 单成员解压后字节
-    max_total_bytes: int = DEFAULT_TOTAL_CAP  # 单包落盘总量
+    max_download: int = DEFAULT_DOWNLOAD_CAP
+    max_inflated: int = DEFAULT_INFLATED_CAP
+    max_members: int = DEFAULT_MEMBERS_CAP
+    max_member_bytes: int = DEFAULT_MEMBER_CAP
+    max_total_bytes: int = DEFAULT_TOTAL_CAP
 
 
-#: 缺省上限单例（frozen+slots 不可变，跨调用共享安全）。
 DEFAULT_CAPS: Final = FetchCaps()
 
 
 def default_cache_dir() -> Path:
-    """``$TEXLATE_CACHE`` > ``data_root()/cache`` (``TEXLATE_DATA_DIR`` > ``~/.texlate``)."""
+    """返回默认缓存目录（``$TEXLATE_CACHE`` 优先）。"""
     return cache_root()
 
 
 def _http_get(url: str, *, cap: int = DEFAULT_DOWNLOAD_CAP) -> bytes:
-    """流式 GET + 下载体上限；超 cap 抛 CtanFetchError（防失陷镜像炸弹）。"""
-    import httpx  # noqa: PLC0415  # 延迟加载：纯索引路径不依赖网络栈
+    import httpx  # noqa: PLC0415 -- 避免纯索引路径导入网络栈
 
-    from texlate.compile.toolchain import _read_capped  # noqa: PLC0415  # 同上网段惰载
+    from texlate.compile.toolchain import _read_capped  # noqa: PLC0415 -- 同上惰载
 
     with httpx.stream("GET", url, timeout=60.0, follow_redirects=True) as resp:
         resp.raise_for_status()
@@ -168,11 +140,7 @@ class TlpdbIndex:
 
     @classmethod
     def from_tlpdb(cls, path: Path) -> TlpdbIndex:
-        """解析 texlive.tlpdb 文本建索引 (tlpdb_index.py 探针移植)。
-
-        块格式：``name <pkg>`` + ``runfiles/docfiles/srcfiles`` 缩进清单，
-        剥 ``RELOC/`` 前缀取 basename。
-        """
+        """解析 ``texlive.tlpdb`` 文本构建 basename 索引。"""
         table: dict[str, list[str]] = {}
         pkg: str | None = None
         section: str | None = None
@@ -255,8 +223,7 @@ class TlpdbIndex:
             return [v] if isinstance(v, str) else []
         hits = self.table.get(basename, [])
         stem = basename.rsplit(".", 1)[0]
-        # 消歧启发：包名==stem 的排最前 (hyperxmp.sty→hyperxmp);
-        # 406 个多包 basename (探针 §2) 其余保持 tlpdb 序
+        # 与 stem 同名包优先
         return sorted(hits, key=lambda p: (p != stem, p))
 
     def suggest(self, stem: str, limit: int = 5) -> list[str]:
@@ -272,10 +239,7 @@ def fetch_tlpdb(
     fetcher: Fetcher | None = None,
     caps: FetchCaps = DEFAULT_CAPS,
 ) -> Path:
-    """``tlpkg/texlive.tlpdb.xz`` → 解压 ``texlive.tlpdb`` 落 dest_dir。
-
-    tmp→os.replace 原子落盘，保证并发 ``from_tlpdb`` 只会见到完整的一代索引。
-    """
+    """下载解压 ``texlive.tlpdb.xz`` 并原子落盘。"""
     raw = _fetch_capped(f"{mirror}/{TLPDB_RELPATH}", fetcher, caps.max_download)
     dest_dir.mkdir(parents=True, exist_ok=True)
     out = dest_dir / "texlive.tlpdb"
@@ -288,16 +252,7 @@ def fetch_tlpdb(
 def _overlay_members(
     tf: tarfile.TarFile, dest: Path, *, overlay: str, caps: FetchCaps
 ) -> list[str]:
-    """解包 tar 成员到 dest; 返回落盘相对路径表。
-
-    overlay="flat": 只取 OVERLAY_EXTS 的 basename 平铺 (cwd 遮蔽 bundle)
-    overlay="tree": 剥 texmf-dist/tex 前缀后按 relpath 落 (配 -Z search-path)
-
-    不用 ``extractall(filter="data")``——「消毒后放行」与本层「拒绝即拒收」
-    口径不符，且成员数/单成员/总量上限需逐成员自走（同 unpack.py 取舍）。
-    任何成员名过不了 :func:`_norm_member_name`（穿越/abs/盘符/反斜杠/NUL）
-    或触碰上限 → CtanFetchError 整包拒收 + 撤回本轮已落盘文件。
-    """
+    # 拒绝即整包回滚（不用 extractall(filter="data")）
     members = tf.getmembers()
     if len(members) > caps.max_members:
         msg = f"too_many_members:{len(members)}"
@@ -357,7 +312,7 @@ def _check_member_caps(m: tarfile.TarInfo, total: int, caps: FetchCaps) -> None:
         raise CtanFetchError(msg)
 
 
-def fetch_package(  # noqa: PLR0913  # mirror/overlay/fetcher/caps 注入面即签名
+def fetch_package(  # noqa: PLR0913 -- 镜像/落盘/注入依赖显式签名
     pkg: str,
     dest_dir: Path,
     *,

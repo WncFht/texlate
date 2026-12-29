@@ -1,7 +1,4 @@
-r"""原生 PDF ``tlxs.<id>`` 句级跳转宏注入（``id = seq * 1000 + group_idx``，``1 <= group_idx <= 999``）。
-
-给定相同输入与双侧展开器，``en.pdf`` 与 ``zh.pdf`` 严格合并相同的花括号失衡邻组并发射相同的 ``\TlxSB``/``\TlxSE{}`` 集合。
-"""
+r"""原生 PDF ``tlxs.<id>`` 句级跳转宏注入。"""
 
 from __future__ import annotations
 
@@ -28,20 +25,18 @@ if TYPE_CHECKING:
 MAX_TLXS_GROUPS: Final = MAX_SENT_GROUPS
 
 _BRACE_CHAR_RX: Final = re.compile(r"[{}]")
-#: 组内禁止跨 TeX 段落、展示数学或块环境边界（``\par``、空行、``\[``/``\]``、``$$``、``\begin{``），
-#: 以免 ``\pdfstartlink`` 被切入多段水平列表而导致 ``\pdfendlink`` 失配。
+# 组内禁跨段落/展示数学/块环境界，防 \pdfstartlink 与 \pdfendlink 失配
 _INTERNAL_VMODE_RX: Final = re.compile(
     r"\\par(?![a-zA-Z@])|\n[ \t\r]*\n|\\\[|\\\]|\$\$|\\begin\{"
 )
 
 
 def tlxs_id(seq: int, group_idx: int) -> int:
-    """计算全局唯一句组 ID：``seq * 1000 + group_idx``（``group_idx`` 1-based，上限 999）。"""
+    """计算全局句组 ID。"""
     return seq * TLXS_SEQ_STRIDE + group_idx
 
 
 def _brace_delta_and_min(s: str) -> tuple[int, int]:
-    r"""返回 ``mask_tex`` 后文本的 ``(净花括号深度, 最低运行深度)``（跳过转义 ``\\{``/``\\}``）。"""
     masked = mask_tex(s)
     depth = min_depth = 0
     for m in _BRACE_CHAR_RX.finditer(masked):
@@ -53,7 +48,6 @@ def _brace_delta_and_min(s: str) -> tuple[int, int]:
 
 
 def _is_safe_tlxs_head(expanded_head: str) -> bool:
-    r"""在 ``_is_safe_prose_head`` 基础上额外放行行内数学 ``$...$`` / ``\(...\)``（排除 ``$$`` 与 ``\[``）。"""
     if not expanded_head:
         return False
     if expanded_head.startswith("$"):
@@ -68,7 +62,6 @@ def _valid_raw_groups(
     en_len: int,
     zh_len: int,
 ) -> list[tuple[int, int, int, int]]:
-    """校验传入句组边界单调且落在文本内；否则退回整块单组 ``[(0, en_len, 0, zh_len)]``。"""
     norm = normalize_sent_groups(groups, en_len=en_len, zh_len=zh_len, max_groups=None)
     if norm is not None:
         return [(ea, eb, za, zb) for ea, eb, za, zb in norm]
@@ -81,7 +74,6 @@ def _safe_span(
     hi: int,
     expand_fn: Callable[[str], str],
 ) -> tuple[int, int] | None:
-    r"""剥离首尾空白、前导 ``\\noindent``/``\\indent`` 与尾注/``\\par`` 并做安全起手校验。"""
     bounds = trim_span(text, lo, hi)
     if bounds is None:
         return None
@@ -108,7 +100,7 @@ def _safe_span(
     return (lo, hi)
 
 
-def compute_tlxs_groups(  # noqa: PLR0913, PLR0917 -- 双侧文本与展开器显式对称传入
+def compute_tlxs_groups(  # noqa: PLR0913, PLR0917 -- symmetric EN/ZH inputs and expanders
     en_text: str,
     zh_text: str,
     sent_groups: Sequence[Sequence[int]] | None,
@@ -116,11 +108,7 @@ def compute_tlxs_groups(  # noqa: PLR0913, PLR0917 -- 双侧文本与展开器�
     expand_en: Callable[[str], str],
     expand_zh: Callable[[str], str],
 ) -> list[tuple[int, int, int, int, int]]:
-    """计算双侧共用的安全句组表 ``[(id, en_s, en_e, zh_s, zh_e), ...]``。
-
-    展开后任一侧花括号失衡（或运行深度跌破 0）即与后续邻组自动合并；
-    块尾仍失衡则放弃本块注标以保证 pdfTeX 零组错配；组数封顶 ``MAX_TLXS_GROUPS``。
-    """
+    """计算双侧共用的安全句组表；任一侧失衡则合并邻组，块尾仍失衡则放弃注标。"""
     raw = _valid_raw_groups(sent_groups, len(en_text), len(zh_text))
     merged: list[tuple[int, int, int, int]] = []
     cur_start: tuple[int, int] | None = None

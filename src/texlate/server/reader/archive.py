@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 归档内单成员及整包文本读取上限，防止 zip/tar 炸弹耗尽内存。
 ARCHIVE_MEMBER_CAP = 16 << 20
 ARCHIVE_TOTAL_CAP = 64 << 20
 
@@ -30,11 +29,7 @@ def norm_archive_rel(name: str) -> str | None:
 
 
 class BlobArchive:
-    """磁盘归档 blob 的有界读取面：tar(r:*) → zip → 裸文本三形态探测。
-
-    供 ``bibexport``（流式遍历 ``.bib``/``.bbl``/``.tex``）与 ``srccut``（按归一化
-    相对路径随机读取成员）共用。
-    """
+    """磁盘归档 blob 有界读取器（tar → zip → 裸文本三形态探测）。"""
 
     def __init__(self, path: Path) -> None:
         """记录 blob 路径；句柄打开推迟至首次读取。"""

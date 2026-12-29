@@ -189,8 +189,6 @@ class TaskRunner:
         )
         return entry.reasoning_effort if entry is not None else ""
 
-    # ------------------------------------------------------------ 生命周期
-
     def start(self) -> None:
         """在当前事件循环上启动调度协程与心跳协程。"""
         self._loop = asyncio.get_running_loop()
@@ -282,10 +280,8 @@ class TaskRunner:
                 cur = asyncio.current_task()
                 if cur is not None and cur.cancelling() > 0:
                     raise
-            except Exception:  # noqa: BLE001, S112
+            except Exception:  # noqa: BLE001, S112 -- 关停阶段尽力等待后台协程退出
                 continue
-
-    # ------------------------------------------------------------ 队列操作
 
     def enqueue(self, task_id: str, secrets: Secrets | None = None) -> None:
         """将任务 ID 推入执行队列。"""
@@ -366,8 +362,6 @@ class TaskRunner:
             tid == task_id for tid, _seq in self._retr_pending
         )
 
-    # ------------------------------------------------------------ 运行时公开接口（线程桥接、存储与事件推送）
-
     def on_loop(self, fn: Callable[..., _T], *args: object, **kw: object) -> _T:
         """确保回调在事件循环线程执行（工作线程通过 ``call_soon_threadsafe`` 投递）。"""
         if self._loop is None or threading.get_ident() == self._loop_tid:
@@ -377,7 +371,7 @@ class TaskRunner:
         def _run() -> None:
             try:
                 fut.set_result(fn(*args, **kw))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001 -- 原样转交 Future 给工作线程调用方
                 fut.set_exception(e)
 
         self._loop.call_soon_threadsafe(_run)
@@ -421,7 +415,7 @@ class TaskRunner:
             self._src_cache = SourceCache(self.data_dir / "src-cache")
         return self._src_cache
 
-    def bind_resolved_cache_key(  # noqa: PLR0913
+    def bind_resolved_cache_key(  # noqa: PLR0913 -- 钉版后重算寻址键显式参数面
         self,
         task_id: str,
         row: dict[str, Any],
@@ -460,8 +454,6 @@ class TaskRunner:
             row["cache_key"] = None
         else:
             row["cache_key"] = resolved_key
-
-    # ------------------------------------------------------------ SSE 事件推送与产物发布
 
     def _emit_if_active(
         self, task_id: str, action: Callable[[], object], *, force: bool = False
@@ -549,7 +541,7 @@ class TaskRunner:
             ),
         )
 
-    def publish_artifacts_atomic(  # noqa: PLR0913
+    def publish_artifacts_atomic(  # noqa: PLR0913 -- 原子发布修订版显式参数面
         self,
         task_id: str,
         rev: int,
@@ -603,7 +595,7 @@ class TaskRunner:
 
         self.on_loop(_commit)
 
-    def finish_terminal(  # noqa: PLR0913
+    def finish_terminal(  # noqa: PLR0913 -- 终态推进与事件广播显式参数面
         self,
         task_id: str,
         row: Mapping[str, Any],
@@ -663,8 +655,6 @@ class TaskRunner:
             },
         )
 
-    # ------------------------------------------------------------ dispatcher
-
     def _pop_queued_count(self, task_id: str) -> None:
         remaining = self._queued_counts.get(task_id, 0) - 1
         if remaining > 0:
@@ -695,7 +685,7 @@ class TaskRunner:
             log.exception("active %s raised during stop drain", label)
 
     async def _dispatch_loop(self) -> None:
-        assert self._queue is not None  # noqa: S101
+        assert self._queue is not None  # noqa: S101 -- start() 已初始化队列
         while True:
             item = await self._queue.get()
             item_tid = item.task_id if isinstance(item, _RetranslateJob) else item
@@ -822,8 +812,6 @@ class TaskRunner:
                 continue
             with contextlib.suppress(Exception):
                 self.store.tasks.heartbeat(cur[0])
-
-    # ------------------------------------------------------------ top-level task execution
 
     async def _execute_task(  # noqa: C901 -- task kind & error router
         self,

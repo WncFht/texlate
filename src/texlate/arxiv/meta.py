@@ -1,18 +1,4 @@
-r"""元数据层：Atom API 主源 + OAI-PMH 兜底（docs/spec/arxiv-source.md）。
-
-- ``fetch_metadata``：``export.arxiv.org/api/query?id_list=…`` Atom feed →
-  ``PaperMeta``（title/authors/categories/published/updated/
-  resolved_version/comment/doi/journal_ref/links）。Atom 无 ``license`` 与
-  版本史——Atom 不可用/无条目时降级 OAI-PMH ``GetRecord``，
-  ``metadataPrefix=arXivRaw``（独占 ``<version>`` 版本史 + license 唯一
-  机读源；OAI 已迁 ``oaipmh.arxiv.org``，独立第三限流桶）。
-- ``resolve_version``：裸 id → 最新 ``vN``；带 ``want``（或 id 自带 vN 钉）
-  → 存在性校验。版本天然连续 ``1..latest``，一次拉取够两种判断。
-
-纪律：全部请求过 ``Fetcher``（per-host 限速桶 + (host,path) 断路器 +
-日预算）。无网/超时/park/预算/解析失败一律 ``None``，不抛——调用方判空。
-id 形非法仍 ``ValueError``（与 ``head_src`` 一致的调用方错误语义）。
-"""
+r"""论文元数据层：Atom API 主源，OAI-PMH ``arXivRaw`` 兜底（提供版本史与 license）。"""
 
 from __future__ import annotations
 
@@ -32,11 +18,8 @@ from texlate.arxiv.ratelimit import BudgetExhaustedError, ParkedError
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element
 
-#: Atom API 端点（export 桶；arxiv.org/api 302 到此，直接打 canonical）
 ATOM_API: Final = "https://export.arxiv.org/api/query"
-#: OAI-PMH baseURL（已迁出 export——/oai2 全动词 301 到此；独立第三限流桶）
 OAI_BASE: Final = "https://oaipmh.arxiv.org/oai"
-#: OAI 元数据前缀：arXivRaw 独占版本史 + license（docs/research/2026-10-16-获取与语料实验.md）
 OAI_PREFIX: Final = "arXivRaw"
 
 _ATOM_NS: Final = "http://www.w3.org/2005/Atom"
@@ -82,12 +65,7 @@ class VersionInfo:
 
 @dataclass(slots=True)
 class PaperMeta:
-    """Meta schema + ``versions``（仅 OAI 源有真值）+ ``source`` 留痕。
-
-    Atom 钉版查询（``id_list=id vN``）时 feed 只描述该版——
-    ``resolved_version`` = 钉版号；``latest_version`` 此时是「已见最新」
-    而非论文真 latest。裸 id 查询 / OAI 源时 ``latest_version`` 即真 latest。
-    """
+    """论文元数据（Atom 钉版查询时 ``resolved_version`` 为钉版号而非论文真 latest）。"""
 
     arxiv_id: str
     resolved_version: int | None
@@ -132,11 +110,7 @@ def _get(fetcher: Fetcher, url: str) -> httpx.Response | None:
 
 
 def _atom_entry(entry: Element) -> PaperMeta | None:
-    """单 ``<entry>`` → PaperMeta；错误/无效 entry → None。
-
-    坏 id 时 API 回 ``<title>Error</title>`` 形态的错误 entry——其 ``<id>``
-    不是 abs URL，``normalize_arxiv_id`` + id 校验即滤除。
-    """
+    """将 Atom ``<entry>`` 解析为 ``PaperMeta``；错误或无效 entry 返回 ``None``。"""
     eid, ver = normalize_arxiv_id(_text(entry, f"{{{_ATOM_NS}}}id"))
     if not valid_id(eid):
         return None
@@ -194,12 +168,7 @@ def _parse_atom(body: bytes) -> PaperMeta | None:
 
 
 def _parse_oai(body: bytes, pin: int | None) -> PaperMeta | None:
-    """OAI-PMH GetRecord(arXivRaw) → PaperMeta。
-
-    OAI 错误即 200 + ``<error code='…'>``（idDoesNotExist 等）→ None；
-    墓碑记录（``status="deleted"``）无 metadata → 同样 None。
-    ``pin`` 在版本史内 → resolved_version 记钉版，否则记最新版。
-    """
+    """将 OAI-PMH ``arXivRaw`` 响应解析为 ``PaperMeta``（错误或墓碑返回 ``None``）。"""
     root = ElementTree.fromstring(body)
     if root.find(f"{{{_OAI_NS}}}error") is not None:
         return None
@@ -212,7 +181,7 @@ def _parse_oai(body: bytes, pin: int | None) -> PaperMeta | None:
     parsed: list[VersionInfo] = []
     for v in rec.findall(f"{{{_RAW_NS}}}version"):
         nv = v.get("version", "").removeprefix("v")
-        # v0/缺号不是真版本——收下会污染 has_version(0)/pin=0 边界
+        # 忽略 v0/缺号，以免污染 has_version(0) 边界。
         if not nv.isdigit() or int(nv) < 1:
             continue
         parsed.append(
@@ -222,7 +191,7 @@ def _parse_oai(body: bytes, pin: int | None) -> PaperMeta | None:
                 size=_text(v, f"{{{_RAW_NS}}}size"),
             )
         )
-    # 按版本号排序取真值——文档序不保证升序时 published/updated 会颠倒
+    # 按版本号排序，避免 XML 文档序倒置 published/updated。
     versions = tuple(sorted(parsed, key=lambda v: v.version))
     cats = tuple(_text(rec, f"{{{_RAW_NS}}}categories").split())
     latest = max((v.version for v in versions), default=None)
@@ -287,12 +256,7 @@ def _oai_meta(fetcher: Fetcher, base: str, pin: int | None) -> PaperMeta | None:
 
 
 def fetch_metadata(arxiv_id: str, *, fetcher: Fetcher) -> PaperMeta | None:
-    """Atom 主源 → OAI-PMH 兜底。无网/超时/park/无条目 → ``None``。
-
-    Atom entry ``<id>`` 无 vN 尾巴（裸 abs URL 形态）时 ``resolved_version``
-    为 ``None``——``or`` 短路会把版本史解析机会吞掉，故显式续走 OAI；
-    OAI 也挂时 Atom 残值（无版本号的 meta）仍比 ``None`` 有用。
-    """
+    """查询元数据（Atom 主源，缺版本号或失败时续走 OAI-PMH 兜底）。"""
     base, pin = req_base_ver(arxiv_id)
     meta = _atom_meta(fetcher, base, pin)
     if meta is not None and meta.resolved_version is not None:
@@ -303,11 +267,7 @@ def fetch_metadata(arxiv_id: str, *, fetcher: Fetcher) -> PaperMeta | None:
 def resolve_version(
     arxiv_id: str, want: int | None = None, *, fetcher: Fetcher
 ) -> int | None:
-    """裸 id → 最新版本号；``want``/id 自带 vN 钉 → 存在则返回该号否则 None。
-
-    一次裸 id 元数据拉取同时覆盖两种判断（版本连续 ``1..latest``）；
-    主源 Atom、兜底 OAI arXivRaw 版本史，全挂 → None。
-    """
+    """解析最新版本或校验指定 ``want`` 版本是否存在。"""
     base, pin = req_base_ver(arxiv_id)
     want = want if want is not None else pin
     meta = fetch_metadata(base, fetcher=fetcher)

@@ -1,10 +1,4 @@
-"""xlat 端点归一与模型枚举原语。
-
-``xlat.client`` 内部子模块：``normalize_base_url`` 端点归一、
-``LOOPBACK_HOSTS`` / ``TAILNET_V4`` 网络信任域常量、``get_json`` /
-``model_ids_from`` / ``list_models`` / ``probe_chat``。
-叶子不引 ``client``（环断）。
-"""
+"""端点归一、网络信任域常量与模型枚举原语。"""
 
 from __future__ import annotations
 
@@ -31,10 +25,7 @@ if TYPE_CHECKING:
 
     from texlate.llm.gateway.client import ChatClient
 
-# ---------------------------------------------------------------- 端点归一 / 信任域
-
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-#: tailnet CGNAT 段（与 ``channels.validate._is_plaintext_ok_host`` 同信任域）
 TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 
 
@@ -48,9 +39,6 @@ def normalize_base_url(base_url: str) -> str:
     return url.rstrip("/")
 
 
-# ---------------------------------------------------------------- 枚举与探活
-
-
 async def get_json(
     http: httpx.AsyncClient,
     base_url: str,
@@ -58,11 +46,7 @@ async def get_json(
     path: str,
     status_gate: Callable[[httpx.Response], None],
 ) -> tuple[Any, str]:
-    """``GET {base_url}{path}`` → (parsed JSON, 脱敏 body 摘要)。
-
-    传输/HTTP 状态/JSON 解析错误按 ``_chat_once`` 同口径分类抛出；
-    返回的 ``snippet``（响应体前 200 字符脱敏）留给调用方拼形状错误消息。
-    """
+    """``GET {base_url}{path}``，返回 ``(parsed_json, 脱敏前 200 字符摘要)``。"""
     try:
         resp = await http.get(
             f"{base_url}{path}",
@@ -80,11 +64,7 @@ async def get_json(
 
 
 def model_ids_from(items: object) -> list[str] | None:
-    """``/v1/models`` 的 ``data`` 成员 → 模型 id 列；非 list 回 ``None``。
-
-    ``list_models``（上方）与渠道探针 ``probe_channel`` 的同一形状合同
-    ——list 闸 + dict+``id`` 逐成员过滤 + ``str()`` 强转。
-    """
+    """提取 ``/v1/models`` 的 ``data`` 模型 id 列表；非 list 返回 ``None``。"""
     if not isinstance(items, list):
         return None
     return [str(m["id"]) for m in items if isinstance(m, dict) and "id" in m]
@@ -96,8 +76,7 @@ async def list_models(client: ChatClient) -> list[str]:
     if not isinstance(data, dict):
         msg = f"non-object JSON response: {snippet}"
         raise MalformedResponseError(msg)
-    # ``or []``：``data`` 缺失/None/空值按空集过闸（非畸形）——与 providers
-    # 侧 ``data.get("data")`` 直取的 None 失败口径刻意不同，勿并
+    # data 缺失/None/空值视为合法空集
     ids = model_ids_from(data.get("data") or [])
     if ids is None:
         msg = f"unexpected data field: {snippet}"

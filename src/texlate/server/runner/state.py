@@ -78,7 +78,7 @@ def artifact_urls(store: Store, task_id: str) -> dict[str, str]:
     }
 
 
-def scrub_deep(value: Any, api_key: str) -> Any:  # noqa: ANN401
+def scrub_deep(value: Any, api_key: str) -> Any:  # noqa: ANN401 -- 递归处理任意 JSON 值
     """递归脱敏可 JSON 序列化载荷中的敏感凭据。"""
     if isinstance(value, str):
         return scrub(value, api_key)
@@ -148,9 +148,6 @@ def share_artifact_paths(
     return out
 
 
-# ---------------------------------------------------------------- Secrets & RunContext
-
-
 @dataclass(slots=True)
 class Secrets:
     """仅存内存的调用凭据（绝不落盘至 SQLite 或日志）。"""
@@ -186,9 +183,6 @@ class RunContext:
     secrets: Secrets
     root: Path
     memo: dict[str, Any] = field(default_factory=dict)
-
-
-# ---------------------------------------------------------------- DBStateBridge & SegmentCache
 
 
 class WorkingChunks:
@@ -293,7 +287,7 @@ class DBStateBridge:
         term_dict: object = None,
     ) -> None:
         """将可选的诊断映射文件持久化到 ``state_dir``。"""
-        from texlate.core.fs import atomic_json  # noqa: PLC0415
+        from texlate.core.fs import atomic_json  # noqa: PLC0415 -- 延迟导入避开冷路径开销
 
         out = self._state_dir
         if out is None:
@@ -523,7 +517,7 @@ def _cache_prefix(material: str, secrets: Secrets, tenant: str) -> str:
     return prefix
 
 
-def make_segment_cache(  # noqa: PLR0913
+def make_segment_cache(  # noqa: PLR0913 -- 段级缓存键构造显式参数面
     store: Store,
     *,
     base_dir: Path,

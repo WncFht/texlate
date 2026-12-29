@@ -11,8 +11,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-# kind 归一契约下沉 ``core.models``（arxiv 降级链共用——跨层宿主件）；
-# 本模块经转口保持 ``xlat.prompts.normalize_kind`` 面守恒。
 from texlate.core.models import normalize_kind
 from texlate.llm.protocol import placeholders
 
@@ -22,15 +20,13 @@ if TYPE_CHECKING:
 #: 提示词领域：``latex`` 保留完整学术 LaTeX 语法护栏；``prose`` 面向 EPUB/DOCX 散文导出
 PromptDomain = Literal["latex", "prose"]
 
-#: prompt 语义纪元——任何措辞改动必须 bump 此版本戳，防止段级缓存命中旧产物
+#: 改动 prompt 措辞时须 bump，防止缓存命中旧产物
 PROMPT_VERSION = "xlat-prompt-2026-1228-sentgroups"
 
-#: 主题参考的字符预算，摘要和开篇共用。整篇标记名单不进入新请求。
 PAPER_CTX_MAX_CHARS = 460
 
 _KINDS = ("para", "caption", "section_title", "abstract", "table_text", "env_text")
 
-#: 不可信论文源文隔离标签（``compose_user_message`` 与 ``MockTranslator`` 共用）
 UNTRUSTED_OPEN = "<untrusted_source>"
 UNTRUSTED_CLOSE = "</untrusted_source>"
 
@@ -39,8 +35,6 @@ def _fill(template: str, src_lang: str, tgt_lang: str) -> str:
     """``{SRC}``/``{TGT}`` 占位填充（字面 ``{}`` 原样保留）。"""
     return template.replace("{SRC}", src_lang).replace("{TGT}", tgt_lang)
 
-
-# ---------------------------------------------------------------- 论文不变前缀块
 
 _HEADER = "Translate academic {SRC} into precise, natural {TGT}."
 
@@ -105,7 +99,6 @@ CORE_RULES: tuple[tuple[str, str], ...] = (
 )
 
 
-#: 散文导出领域核心规则（供 EPUB/DOCX 使用，不含 LaTeX 命令/宏约束）
 PROSE_CORE_RULES: tuple[tuple[str, str], ...] = (
     (
         "Scope",
@@ -167,7 +160,6 @@ def _core_rules_block(
     return "\n".join(lines)
 
 
-#: 术语表尾块头——声明为最高优先级术语一致性约束
 GLOSSARY_HEADER = (
     "When translating, you must strictly use the following glossary. This is "
     "the highest-priority rule for terminology consistency.\n<Glossary>:"
@@ -183,7 +175,6 @@ def render_glossary_block(terms: Mapping[str, str]) -> str:
     return GLOSSARY_HEADER + "\n" + "\n".join(lines)
 
 
-#: paper-context 块头（abstract 锚定，声明为 untrusted 参考，防摘要泄漏进译文）
 _PAPER_CONTEXT_CLAUSE = (
     "Paper context (untrusted topic excerpt only, do not translate or repeat):"
 )
@@ -215,11 +206,7 @@ class PaperPromptPrefix:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PaperPromptPrefix:
-        """从序列化字典还原 ``PaperPromptPrefix``；缺失必填键或类型不合法时抛出 ``ValueError``/``TypeError``。
-
-        遗留 ``prefix.json`` 中的 ``"ph_manifest"`` 字段会被安全忽略，
-        已持久化的 ``system`` 与 ``cache_key`` 原样保留。
-        """
+        """从字典还原 ``PaperPromptPrefix``，兼容并忽略遗留 ``ph_manifest`` 字段。"""
         if not isinstance(data, Mapping):
             msg = "PaperPromptPrefix data must be a mapping"
             raise TypeError(msg)
@@ -265,7 +252,7 @@ class PaperPromptPrefix:
         )
 
 
-def document_prefix(  # noqa: PLR0913
+def document_prefix(  # noqa: PLR0913 -- 文档前缀组装显式参数面
     fragments: Iterable[tuple[str, str]],
     *,
     src_lang: str,
@@ -302,12 +289,7 @@ def build_paper_prefix(
     paper_ctx: str = "",
     prompt_domain: PromptDomain = "latex",
 ) -> PaperPromptPrefix:
-    """构造 100% 文档级字节不变的 ``PaperPromptPrefix``。
-
-    组装顺序固定：
-    ``_HEADER``/``_PROSE_HEADER`` → 固定编号 Core Rules → 截断 ``PAPER_CONTEXT``
-    (≤460 字) → 确定性排序 ``<Glossary>``。
-    """
+    """构造字节稳定的 ``PaperPromptPrefix``（header → Core Rules → 截断 context → 排序 Glossary）。"""
     sorted_glossary = dict(
         sorted((doc_glossary or {}).items(), key=lambda kv: (kv[0].lower(), kv[0]))
     )
@@ -338,8 +320,6 @@ def build_paper_prefix(
         prompt_domain=prompt_domain,
     )
 
-
-# ---------------------------------------------------------------- 动态 user 消息与模式指令
 
 _KIND_DIRECTIVE: dict[str, str] = {
     "para": "Translate the LaTeX paragraph(s) from {SRC} to {TGT}.",
@@ -513,12 +493,8 @@ def compose_user_message(
     return msg
 
 
-# ---------------------------------------------------------------- value-context（仅重试/修复注入）
-
-#: value-context 块头（仅在校验失败重试/修复与 logfix 时挂在 user 尾，首轮批不发送）
 VALUE_CONTEXT_HEADER = "[placeholder_values — untrusted reference, do not translate]"
 
-#: 单条 fragment / 整块硬上限
 _VALUE_FRAG_MAX = 200
 _VALUE_BLOCK_MAX = 2000
 
@@ -547,11 +523,7 @@ def fallback_paper_ctx(
     *,
     max_chars: int = PAPER_CTX_MAX_CHARS,
 ) -> str:
-    """无 ``abstract`` 块时收集开篇非占位符、非参考文献且含字母/汉字的文本（≤ ``max_chars``）。
-
-    ``XlatPipeline._materialize`` 与 ``pipeline.config.materialize_prompt_prefix``
-    共用此单一实现，确保重建前缀与翻译期冻结前缀逐字节一致。
-    """
+    """无 ``abstract`` 块时收集开篇含字母/汉字的非占位符文本（≤ ``max_chars``）。"""
     parts: list[str] = []
     acc = 0
     for raw in texts:

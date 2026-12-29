@@ -1,20 +1,4 @@
-"""KV 温热的有界单块翻译与修复引擎 + 槽位机械原语 + 自适应全局 ``BudgetGuard``。
-
-核心纪律：
-1. **全程复用同一冻结 ``PaperPromptPrefix``**（含 ``cache_key``），严禁修复/slots
-   分支另起冷前缀；
-2. **单块调用封顶 ``MAX_REPAIR_CALLS_PER_CHUNK = 5``**，叠加任务级自适应
-   ``BudgetGuard(max(24, 3 * n_initial_work_items + 12))``，杜绝重试风暴；
-3. **对称子预算与并发二分**：按句二分时为左右两半分配对称子配额
-   ``half_cap = max(1, remaining // 2)`` 并经 ``asyncio.gather`` 并发执行，
-   左半永不饿死右半；校验二分限制在深度 1 为热前缀 ``slots`` 预留预算，
-   截断恢复保持最大深度 2；
-4. **``K==1`` 截断处理**：优先在 ``_best_split`` 句界按句二分，仅当块不可切分时
-   回退单次 ``max_tokens=16384``；
-5. **校验失败修复状态机**（代码混排将唯一一次 slots 移到最前）：
-   热前缀带错重试（附 ``previous_validation_error`` + ``render_value_context``）
-   → 按句并发二分（深度 1，对称子预算）→ 热前缀单轮 ``slots`` → ``fallback_orig``。
-"""
+"""KV 温热的有界单块翻译与修复引擎、槽位原语与全局 ``BudgetGuard``。"""
 
 from __future__ import annotations
 
@@ -59,34 +43,27 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 单块修复/单发总调用次数硬上限（首轮 1 + 热修复 1 + 深度 1 并发二分 2 + 热 slots 1 = 5）
+#: 首轮 1 + 热修复 1 + 深度 1 并发二分 2 + 热 slots 1 = 5
 MAX_REPAIR_CALLS_PER_CHUNK = 5
-#: 截断恢复按句二分递归最大深度
 MAX_BISECT_DEPTH = 2
-#: 校验失败按句二分最大深度（限制为 1 以为热前缀 slots 预留调用配额）
+#: 限制为 1，为热前缀 slots 预留配额
 _VALIDATION_BISECT_DEPTH = 1
-#: 单句无句号时的空白二分最小字符数（过短块不强行按空格劈开，改走 16k 兜底）
 _MIN_WHITESPACE_BISECT_CHARS = 80
-#: 二分所需的最小字符长度
 _MIN_BISECT_LEN = 2
 
-#: 槽位 token 形态（``⟪S0000⟫``）
 SLOT_PREFIX = "⟪S"
 SLOT_SUFFIX = "⟫"
 SLOT_NAME_RX = re.compile(r"⟪S\d{4,}⟫")
-#: 槽/占位符 token 的括号字符集——``_valid_slot_text`` 按字符出现拒收，罩住规范形与非规范残码
 _SLOT_PH_BRACKETS = ("⟪", "⟫", "[[", "]]")
-#: 槽值"非空"判定的零宽字符集（``str.strip()`` 不吃零宽字符，防止零宽-only 应答静默丢正文）
+#: str.strip() 不剥零宽字符，防止零宽-only 槽值静默丢正文
 _SLOT_ZW_CHARS = "\u200b\u200c\u200d\ufeff\u2060\u00ad\u180e"
-#: 象形括号邻 ``S\d{4,}`` 的槽 token 形变回显（入口拒收，避免泄漏进装配译文）
+#: 拒收象形括号变形回显，防止泄漏进装配译文
 _SLOT_ECHO_RX = re.compile(
     r"[⟦⟨｟《「［【]\s*[Ss]\d{4,}\s*[⟧⟩｠》」］】]"
     r"|[⟦⟨｟《「［【]\s*[Ss]\d{4,}"
     r"|[Ss]\d{4,}\s*[⟧⟩｠》」］】]"
 )
-#: 每批槽位数
 SLOTS_PER_BATCH = 8
-#: slots 模式单槽最大字符（过长槽按 ``split_long_chunk`` 句界二分）
 SLOT_MAX_CHARS = 1500
 
 
@@ -99,12 +76,7 @@ _TEX_BOUNDARY = re.compile(
 def _make_slots(
     encoded: str, *, lock_tex: bool = False
 ) -> tuple[dict[str, str], list[tuple[str, str]]]:
-    """把（已换行编码的）文本切成散文槽位 + 占位符/raw 交错序列。
-
-    返回 ``({sid: 散文原文}, seq)``；``seq = [("slot"|"ph"|"raw", payload), ...]``。
-    空散文段不产生槽位（相邻占位符直接相连），纯空白段以 ``raw`` 保留。
-    超 ``SLOT_MAX_CHARS`` 的散文段按句界二分成连续槽位。
-    """
+    """将已换行编码文本切为散文槽位与占位符/raw 交错序列，返回 ``({sid: 原文}, seq)``。"""
     seq: list[tuple[str, str]] = []
     slots: dict[str, str] = {}
 
@@ -158,13 +130,7 @@ def _assemble_slots(seq: list[tuple[str, str]], translated: dict[str, str]) -> s
 
 
 class BudgetGuard:
-    """任务级自适应 LLM 调用预算闸：``max(24, 3 * n_initial_work_items + 12)``。
-
-    支持在**未发 LLM 请求前的本地预二分**通过 ``credit_pre_bisect`` 动态补额，
-    上限受 ``hard_cap`` 硬顶钳制（显式 ``override`` 时 ``hard_cap == max_calls`` 严禁扩容）；
-    错误驱动的二分/重试不予补额。触发上限后不再发出新的重试/修复请求，剩余失败块直接
-    降级 ``fallback_orig`` 并附明确告警，杜绝重试风暴烧穿预算。
-    """
+    """任务级 LLM 调用预算闸；仅本地预二分可经 ``credit_pre_bisect`` 在 ``hard_cap`` 内补额。"""
 
     def __init__(self, max_calls: int, *, hard_cap: int | None = None) -> None:
         """初始化预算上限（至少允许 1 次调用；``hard_cap`` 为预二分动态扩容硬顶）。"""
@@ -274,7 +240,7 @@ def bisect_text(
         return None
     limit = max(2, (n * 2) // 3)
     cut = _best_split(text, limit)
-    # 拒绝在非空白位置硬劈（单无空格超长串视为不可分，交给 16384 兜底）
+    # 拒绝在非空白位置硬劈，交由 16384 兜底
     if cut <= 0 or cut >= n:
         return None
     if not (text[cut - 1].isspace() or text[cut].isspace()):
@@ -424,7 +390,7 @@ class _ChunkCtx:
             error_kind=error_kind,
             sent_groups=sent_groups,
         )
-        res._veto_checked = veto_checked  # noqa: SLF001
+        res._veto_checked = veto_checked  # noqa: SLF001 -- 写入 ChunkResult 内部否决标记
         return res
 
     @property
@@ -690,7 +656,7 @@ async def _recover_k1_truncation(
     src = ctx.chunk.content
     with usage_stage("retry"):
         avail = min(ctx.calls_left, ctx.budget.remaining)
-        if (parts := bisect_text(src, allow_whitespace_fallback=True)) and avail >= 2:  # noqa: PLR2004
+        if (parts := bisect_text(src, allow_whitespace_fallback=True)) and avail >= 2:  # noqa: PLR2004 -- 左右各至少 1 次调用
             left, sep, right = parts
             merged, b_err = await _bisect_pair_concurrent(
                 ctx,

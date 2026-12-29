@@ -1,7 +1,4 @@
-"""L2 共享缓存寻址、打包、校验与引擎无关分块对账（``pipeline/share.py``）。
-
-严格位于 L2 层（零 ``server`` 依赖），兼容扁平产物目录与 ``builds/rev-<N>-<eng>-<token>/`` 路径映射。
-"""
+"""L2 共享缓存寻址、打包、校验与引擎无关分块对账（``pipeline/share.py``）。"""
 
 from __future__ import annotations
 
@@ -62,9 +59,8 @@ KEY_PART_FIELDS: Final = (
     "pipeline_ver",
 )
 _EMPTY_OK: Final = frozenset({"version", "glossary_hash"})
-#: 管线产物与共享包语义纪元——与包版本号 ``__version__`` 解耦，仅在产物协议演进时升级
+#: 与包版本号 ``__version__`` 解耦，仅在产物协议演进时升级。
 PIPELINE_SCHEMA: Final = "texlate-p2"
-#: 共享清单 ``pipeline_ver`` 字段值（不再重复嵌套 ``PROMPT_VERSION``，由 ``prompt_ver`` 独立承载）
 PIPELINE_VERSION: Final = PIPELINE_SCHEMA
 _MANIFEST_MAX: Final = 1 << 20
 _MEMBER_MAX: Final = 256 << 20
@@ -117,7 +113,7 @@ def _norm_version(version: object) -> str:
     return v if v.startswith("v") else f"v{v}"
 
 
-def share_key(  # noqa: PLR0913, PLR0917
+def share_key(  # noqa: PLR0913, PLR0917 -- 公开内容寻址 7 段签名
     arxiv_id: str,
     version: int | str | None,
     model: str,
@@ -192,7 +188,7 @@ def _artifact_options(
     }
 
 
-def cache_key_for(  # noqa: PLR0913
+def cache_key_for(  # noqa: PLR0913 -- 产物级去重缓存键入参面
     *,
     arxiv_id: str,
     version: int | None,
@@ -307,7 +303,7 @@ def _derive_key(parts: Mapping[str, str]) -> str:
     )
 
 
-def share_manifest(  # noqa: PLR0913
+def share_manifest(  # noqa: PLR0913 -- 规范 7 段共享清单构造入参
     *,
     arxiv_base: str,
     version: int | None,
@@ -439,11 +435,7 @@ def pack_share(
     out_dir: Path | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
 ) -> Path:
-    """打包现有产物与自校验 ``manifest.json``，产出 ``{share_key}.share.zip``。
-
-    ``artifact_paths`` 可显式指定 ``"zh-src.zip"`` / ``"zh.pdf"`` / ``"dual.json"``
-    的路径（例如 ``builds/rev-<N>-<eng>-<token>/`` 下的产物）；未指定时默认从 ``work_dir`` 读取。
-    """
+    """打包现有产物与自校验 ``manifest.json``，产出 ``{share_key}.share.zip``。"""
     bundle, _mf = _pack_share_with_manifest(
         work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths
     )
@@ -739,7 +731,7 @@ def index_lookup(index_path: Path, share_key: str) -> dict[str, Any] | None:
     return rows.get(share_key)
 
 
-def task_cache_key(  # noqa: PLR0913 -- 与 cache_key_for 参数面对齐，从 options 统一派生默认值
+def task_cache_key(  # noqa: PLR0913 -- 与 cache_key_for 参数面对齐
     *,
     arxiv_id: str,
     version: int | None,
@@ -870,12 +862,7 @@ def reconcile_share_chunks(  # noqa: C901 -- 对账决策矩阵
     *,
     should_cancel: Callable[[], bool] | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, int]]:
-    """将共享包中的 ``dual.json`` 与本地 ``base/`` 分块执行引擎无关对账。
-
-    返回 ``(chunk_updates, stats)``，其中 ``chunk_updates`` 为 ``[(chunk_id, fields)]``，
-    ``stats`` 为 ``{total, matched, dropped, missed, extra}``。若 JSON 损坏或零命中，
-    抛出 :class:`ShareRejectError`。
-    """
+    """将 ``dual.json`` 与本地 ``base/`` 分块执行对账，返回 ``(chunk_updates, stats)``；损坏或零命中抛 ``ShareRejectError``。"""
     try:
         if dual_path.stat().st_size > _DUAL_JSON_MAX:
             msg = f"dual.json too large: >{_DUAL_JSON_MAX}B"

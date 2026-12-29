@@ -51,12 +51,7 @@ class MalformedEpubError(ExportError):
 
 @dataclass
 class ExportReport:
-    """EPUB/DOCX 导出统一报告。
-
-    ``units`` = 送编排层的单元数（占位/纯装饰段不列入）；``translated`` =
-    实际插译段数；``unchanged`` = 译文逐字同原文（echo/回退，不重复插入）；
-    ``skipped``/``fault`` = 编排层三振回退原文/真失败。
-    """
+    """EPUB/DOCX 导出统一报告。"""
 
     src: Path
     dst: Path
@@ -112,33 +107,17 @@ def resolve_export_options(  # noqa: PLR0913 -- 向后兼容的公共关键字�
     )
 
 
-#: ``target_lang`` 写回面的白名单形态（BCP47 子集）。``_restamp_opf`` 是正则
-#: 文本替换——不校验会把 ``zh<x="1">`` 这类值原样写进 OPF 造成 XML 注入。
+#: 白名单防 OPF 正则文本替换时的 XML 注入。
 _LANG_SAFE_RE = re.compile(r"[\w-]+")
 
 
 def safe_language(language: str | None) -> str | None:
-    """``target_lang`` → 可安全写入 XML 的语言码；非 BCP47 形态返回 ``None``。
-
-    ``None`` 语义 = 不写任何语言章/语言元素——比把畸形值塞进 OPF 再把
-    整本书变成非法 XML 诚实得多。
-    """
+    """返回可安全写入 XML 的 BCP47 子集语言码；非法返回 ``None``。"""
     return language if language and _LANG_SAFE_RE.fullmatch(language) else None
 
 
 def coerce_glossary(glossary: GlossaryArg | None) -> Glossary | None:
-    """``glossary`` 便利入参 → ``Glossary | None``（``XlatPipeline`` 契约形）。
-
-    - ``None``/``Glossary`` → 原样（``None`` = 无术语层）；
-    - ``Mapping`` → 逐条成 ``user`` 层 ``TermEntry``——内存输入不隐式叠
-      文件层（``~/.texlate/glossary.yaml``/``default.csv`` 不混入），空 zh
-      同文件层语义落保原语；
-    - ``str``/``Path`` → ``Glossary.load(user_path=…)``——与 tex 主链
-      ``server.runner.translators.load_task_glossary`` 同形（user 表叠内建 default 层；``~`` 展开）；
-    - 路径缺席/不可读/格式非法 → ``ExportError``：``Glossary.load`` 对缺席
-      ``user_path`` 静默跳过（分层 API 语义），公开入口先验存在——
-      否则用户表又是静默丢弃。
-    """
+    """将 ``glossary`` 归一为 ``Glossary | None``；文件路径不存在或损坏抛 ``ExportError``。"""
     if glossary is None or isinstance(glossary, Glossary):
         return glossary
     if isinstance(glossary, Mapping):
@@ -216,22 +195,7 @@ def apply_translations[U: _ApplyUnit](
     insert: Callable[[U, ChunkResult, str], str | None],
     counts_unchanged: Callable[[U], bool] = _all_units,
 ) -> ApplyCounts:
-    """``_apply`` 公共骨架——EPUB/DOCX 两分支的回放 - 预判 - 插译 - 计数全同构。
-
-    差异三点经参数面注入：
-
-    - ``preview_zh``: 与各自 insert 同口径的"净化后译文"预判（DOCX 只
-      ``sanitize_xml_text``；EPUB 先 ``reconcile_markers`` 再 sanitize）；
-    - ``counts_unchanged``: 该单元是否参与 unchanged 预判——EPUB 的 ncx
-      单元无条件写回故除外；缺省全参与；
-    - ``insert``: 真插译，收 preview 已净化的 ``zh`` 免双算，返回警告行
-      （无警告 ``None``——DOCX ``insert_after`` 本无返回，lambda 包一层即
-      ``None``）。
-
-    unchanged 三判据（空译/纯 ``[n]`` 序号桩/echo 原文）与两侧 insert 内部
-    的跳过判据同口径：预判不过即不会真插，计 ``unchanged``——插了也只是
-    无字空壳段，``translated`` 计数不变量会破。
-    """
+    """EPUB/DOCX 公共译文回放、unchanged 预判、插译与计数骨架。"""
     counts = ApplyCounts()
     for u in units:
         r = results.get(u.job_id)
@@ -255,15 +219,7 @@ def apply_translations[U: _ApplyUnit](
 
 
 def _export_validator(src: str, zh: str) -> str:
-    """``XlatPipeline`` 校验回调的 export 变体：marker 差异先调和再对账。
-
-    EPUB 单元签发的 ``[[TAG_n]]`` marker 由 ``reconcile_markers`` 宽容调和
-    （markers.py pinned 规则：绝不因 marker 重试——丢的句尾补回、臆造剥掉）。
-    默认 ``diff`` 直判会把丢/臆造 marker 当校验失败，白烧阶梯重试、三振后
-    整段回退原文。``issued=None`` 调和把 sent 内全部 marker 形 token 视同
-    签发（含书内字面同形 token——单现的丢字不再追责，多重集差仍抓），diff
-    随之对 marker 差异免疫；非 marker 校验口径与默认件一致。
-    """
+    """先用 ``reconcile_markers`` 宽容调和 marker 再对账，避免因 marker 差异重试。"""
     return _ph_diff(src, reconcile_markers(src, zh)).describe()
 
 
@@ -374,8 +330,6 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
             reconcile_fn=reconcile_fn,
         )
     except RecursionError as e:
-        # 超深 ``w:p`` 子树在 ``insert_after`` 的 deepcopy/序列化路径同样
-        # 撞 RecursionError——折进 ExportError 族，裸内置异常不许逃逸
         msg = f"{fmt.upper()} 文档嵌套过深，无法翻译: {src.name}"
         raise err_cls(msg) from e
 

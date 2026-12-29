@@ -1,19 +1,4 @@
-r"""全引擎共享版式与锚点导言层（``compile/project/layout.py``）。
-
-以 ``hjfy-pdflatex`` 为第一公民的零侵入版式策略：
-
-- ``ANCHOR_PREAMBLE`` / ``inject_anchor_preamble``：引擎无关 ``\TLXCB`` / ``\TLXCE``
-  安全标记内容宏（垂直模式自动跳过、嵌套深度计数保证 ``BDC``/``EMC`` 100% 配对、
-  ``\pdfstringdefDisableCommands`` 彻底消除书签乱码与 ``hyperref`` 警告），
-  供 ``zh.pdf`` 与 ``en.pdf`` 共用；
-- ``OVERFLOW_MITIGATION``：非收紧 ``\emergencystretch`` 段落溢出缓解；
-- ``THEOREM_ANCHOR_SHIM``：共享计数器 theorem 双 named-dest 锚点补丁（仅 ``xelatex``）；
-- ``demote_wrapfloats``：wrapfigure/wraptable/wrapfloat 降级（仅 ``xelatex``）；
-- ``FLOAT_SIZING`` / ``relax_float_specs_text``：仅保留供被动 ``fix`` 在日志明确报错
-  （``Float too large`` / ``Too many unprocessed floats`` / ``Float(s) lost``）时触发，
-  永不主动注入；
-- ``apply_shared_layout``：总编排入口。
-"""
+r"""共享版式与 ``/TLXC`` 锚点导言注入。"""
 
 from __future__ import annotations
 
@@ -487,11 +472,7 @@ _WRAP_STATIC_PLACEMENTS: Final = frozenset({"r", "l", "i", "o"})
 
 
 def float_wrapfloats_text(tex: str) -> tuple[str, int]:
-    r"""将 ``wrapfigure`` / ``wraptable`` / ``wrapfloat`` 的小写原地定位 ``{r/l/i/o}`` 升为浮动 ``{R/L/I/O}``。
-
-    保留原版文字环绕布局，仅允许 ``wrapfig.sty`` 在中译页高变化导致页底放不下时
-    自动浮到下一页顶部，消除撞穿页脚与次页窄栏白洞。注释与 verbatim 内绝不触碰。
-    """
+    r"""将 ``wrapfigure``/``wraptable``/``wrapfloat`` 小写定位升为大写浮动定位。"""
     vis = visible_tex(tex)
     edits: list[tuple[int, int, str]] = []
     for m in _ENV_TOKEN_RX.finditer(vis):
@@ -598,16 +579,7 @@ def apply_shared_layout(
     engine_family: str = "hjfy-pdflatex",
     seq_marks: bool = False,
 ) -> dict[str, object]:
-    r"""按引擎族执行最小侵入版式与锚点导言注入（仅作用于构建目录）。
-
-    - ``seq_marks=True``：幂等注入 ``ANCHOR_PREAMBLE``（``\TLXCB``/``\TLXCE``）；
-    - ``expect_cjk=False``：跳过一切 CJK 版式补丁；
-    - ``hjfy-pdflatex`` / ``pdftex``（``expect_cjk=True``）：注入 ``OVERFLOW_MITIGATION`` +
-      ``float_wrapfloats``（仅将小写原地 ``{r/l/i/o}`` 升为浮动 ``{R/L/I/O}`` 保留环绕布局，
-      零 ``wrapfigure`` 降级、零 ``\@endfloatbox`` 劫持、零定理锚点补丁）；
-    - ``xelatex`` / ``xetex``（``expect_cjk=True``）：注入 ``OVERFLOW_MITIGATION`` +
-      ``THEOREM_ANCHOR_SHIM`` + ``demote_wrapfloats``。
-    """
+    r"""按引擎族注入最小侵入版式与可选锚点导言。"""
     info: dict[str, object] = {}
     if seq_marks:
         info["anchor_preamble"] = inject_anchor_preamble(root, main_rel)

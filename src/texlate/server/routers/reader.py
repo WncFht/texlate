@@ -94,7 +94,7 @@ def _read_sentmap_sha(path: Path) -> str | None:
         return None
 
 
-def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
+def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂载 reader 端点与路径校验
     """挂载 reader 端点（所有产物路径均由 store.files + published_rev 解析）。"""
 
     @app.get(
@@ -153,7 +153,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
         )
         for side, kind in doc_kinds:
             if isinstance(docs.get(side), dict):
-                # 仅取 SQLite files 表中的 sha256，避免与 dual.json 内部 version 不一致触发 409
+                # 仅用 SQLite files 表 sha256，防与 dual.json 内部 version 不一致触发 409
                 sha = _sha_of(files, URL_KIND[kind])
                 docs[side]["url"] = (
                     f"/api/files/{task_id}/{kind}?version={sha}"
@@ -168,7 +168,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915
             else f"/api/files/{task_id}/dual.json"
         )
 
-        # 严格从已发布修订路径解析 en_pdf / zh_pdf / seqpos.json
         en_pdf, zh_pdf, _sentmap_path, known_shas = _resolve_align_paths(
             task_root, files, dual_path
         )

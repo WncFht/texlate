@@ -1,14 +1,4 @@
-"""EPUB/DOCX 双语插译导出（不依赖 EbookLib）。
-
-输入为 ``.epub`` / ``.docx`` 文档，输出为原文段落后附译文的双语同构文档。
-翻译编排原生异步复用 ``xlat.XlatPipeline``，对外提供 ``aexport_document``、
-``aexport_epub`` 与 ``aexport_docx``。
-
-用法::
-
-    from texlate.formats import aexport_document
-    report = await aexport_document(Path("book.epub"), Path("book.zh.epub"), translator)
-"""
+"""EPUB/DOCX 双语插译导出（不依赖 EbookLib）。"""
 
 from __future__ import annotations
 
@@ -54,15 +44,11 @@ __all__ = [
     "sniff_format",
 ]
 
-#: mimetype 嗅探有界读上限——经 ``core.fs.bounded_zip_read`` 有界读取，防 inflate 炸弹
 _SNIFF_HEAD_BYTES = 64
 
 
 def sniff_format(path: Path) -> str | None:
-    """Zip 内容嗅探：``mimetype``/``word/document.xml`` → ``"epub"``/``"docx"``。
-
-    后缀只作参考——内容为准（与 arxiv 层 sniff 同纪律）。
-    """
+    """按 zip 内容嗅探 ``"epub"`` / ``"docx"``；无法识别返回 ``None``。"""
     try:
         with zipfile.ZipFile(path) as zf:
             names = set(zf.namelist())
@@ -78,10 +64,8 @@ def sniff_format(path: Path) -> str | None:
         RuntimeError,
         NotImplementedError,
         zipfile.BadZipFile,
-        zlib.error,  # 成员 deflate 流中段坏——解压失败同属"无法识别"
+        zlib.error,
     ):
-        # 加密/未知压缩方法/超限 mimetype 也会走到这里——嗅探失败即"无法识别"；
-        # ValueError 面 = 内嵌 NUL 的病态路径（io.open 抛）或 bounded_zip_read 超限
         pass
     return None
 

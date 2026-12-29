@@ -293,7 +293,7 @@ def assess_tracking(workdir: Path, stem: str) -> dict[str, Any]:
 def cjk_ratio(pdf_path: Path, *, max_pages: int = 8) -> float | None:
     """计算 PDF 前 ``max_pages`` 页中 CJK/(CJK+Latin) 字符占比。"""
     try:
-        from pypdf import PdfReader  # noqa: PLC0415
+        from pypdf import PdfReader  # noqa: PLC0415 -- 可选路径延迟导入 pypdf
 
         cjk = alpha = 0
         for page in PdfReader(str(pdf_path)).pages[:max_pages]:
@@ -302,7 +302,7 @@ def cjk_ratio(pdf_path: Path, *, max_pages: int = 8) -> float | None:
                     cjk += 1
                 elif ch.isalpha():
                     alpha += 1
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- PDF 解析失败仅作降级返回 None
         return None
     total = cjk + alpha
     return cjk / total if total else 0.0
@@ -453,7 +453,7 @@ def harvest_outputs(job: BabeldocJob) -> dict[str, Path]:
     return out
 
 
-def _judge_run(  # noqa: C901, PLR0911, PLR0913
+def _judge_run(  # noqa: C901, PLR0911, PLR0913 -- babeldoc 终态裁决表
     job: BabeldocJob,
     *,
     rc: int,
@@ -531,9 +531,9 @@ async def _spawn(argv: list[str]) -> tuple[asyncio.subprocess.Process, int]:
     if pty is not None:
         try:
             read_fd, write_fd = pty.openpty()
-            import fcntl  # noqa: PLC0415
-            import struct  # noqa: PLC0415
-            import termios  # noqa: PLC0415
+            import fcntl  # noqa: PLC0415 -- 仅 POSIX PTY 可用时导入
+            import struct  # noqa: PLC0415 -- 仅 POSIX PTY 可用时导入
+            import termios  # noqa: PLC0415 -- 仅 POSIX PTY 可用时导入
 
             fcntl.ioctl(
                 write_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0)

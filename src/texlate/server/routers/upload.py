@@ -5,8 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-# FastAPI 注册期 eval_str 解析端点签名注解——Request/Response 须驻运行时
-from fastapi import Request, Response  # noqa: TC002
+from fastapi import Request, Response  # noqa: TC002 -- FastAPI 注册期解析端点签名注解
 
 from texlate.compile.toolchain import find_tool
 from texlate.core.fs import safe_filename
@@ -34,12 +33,7 @@ if TYPE_CHECKING:
 
 
 def _check_upload_route(route: str, babeldoc: str | None, filename: str) -> None:
-    """魔数路由 → 错误面：unknown 400、pdf 无 babeldoc 501。
-
-    docx/epub 经 ``export_document`` 双语插译通路（runner ``run_doc_task``），
-    转换器是进程内 export 包（bs4/lxml/python-docx 均为硬依赖），无外部
-    工具探测面。
-    """
+    """校验魔数路由：``unknown`` 返回 400，``upload_pdf`` 缺少 babeldoc 返回 501。"""
     if route == "unknown":
         raise _api_error(400, f"无法识别上传格式: {filename}", "unsupported_format")
     if route == "upload_pdf" and babeldoc is None:
@@ -82,26 +76,20 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         file = _require_file_part(form)
         try:
             filename = file.filename or "upload.bin"
-            # 魔数路由读全 blob（gzip/zip 容器判定非头字节可定）——CPU+ 读盘
-            # 秒级，卸出事件循环；临时 bytes 不出本函数域
             route = await asyncio.to_thread(_sniff_upload_path, file.path, filename)
             _check_upload_route(route, deps.babeldoc or find_tool("babeldoc"), filename)
             model, target_lang, options = _upload_fields(request, form, deps)
-            # re.sub 白名单放行 ``.``——``..`` 原样幸存会打成目录写（500+
-            # 孤儿 task 目录），建行前先拒。>255B 名（NAME_MAX）会让落盘
-            # 提前拒绝超长文件名，避免落盘时触发 ENAMETOOLONG 导致 500。
+            # 白名单放行 '.'，显式拒绝 '..' 与超 NAME_MAX 名以防 500
             safe = safe_filename(filename)
             if safe in (".", "..") or len(safe) > _FILENAME_MAX:
                 raise _api_error(
                     400, f"unsafe filename: {filename!r}", "invalid_request"
                 )
-            # 先落 blob（建行前），再建行 + 入队——task_id 两侧共用
             task_id = new_task_id()
             updir = deps.task_dir(task_id) / "upload"
 
             def _stage() -> None:
                 updir.mkdir(parents=True, exist_ok=True)
-                # spool → 任务目录同文件系统 rename——零拷贝交接
                 file.path.replace(updir / (safe or "upload.bin"))
 
             try:
@@ -121,14 +109,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:
                     incoming_bytes=file.size,
                 )
             except Exception:
-                # 建行/入队任何失败——upload blob 目录一并收掉，不留孤儿；
-                # rmtree 是重 I/O，卸出事件循环
                 await deps.drop_task_dir(task_id)
                 raise
             if str(row["id"]) != task_id:
-                # idempotent 命中旧行——本次落盘 blob 成孤儿，连带目录清掉
                 await deps.drop_task_dir(task_id)
             return _accepted(row, status, extra)
         finally:
-            # 仍躺 spool 即本次未消费——收掉（已 rename 走则 no-op）
             _discard_part(file)

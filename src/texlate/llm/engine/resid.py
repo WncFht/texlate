@@ -1,35 +1,4 @@
-r"""块内残英补译。主流程只返回按块 ID 索引的修订，独立工具可对文件树操作。
-
-生产路径在拼接前调用 ``sweep_chunks``，只处理调用方选定的块。占位符和已有
-中文隔断英文片段，遇到无法识别用途的裸命令或分组时保留原块。
-独立工具 ``sweep_tree`` 可扫描文件树内所有 TeX 文件。两条路径共享以下规则。
-
-- ``mask_tex`` 等长遮盖（注释+verbatim 族+comment 死环境+``\verb``/
-  ``\lstinline``）+ ``thebibliography`` 体额外排除（bib 留英合法，
-  同 ``[[BIB_`` 豁免口径）；``MATH_ENVS`` 体+行内 ``$..$``/``$$..$$``/
-  ``\(..\)``/``\[..\]`` 全遮——数学域 ``\text{英}`` 译了出 tofu；
-- 空行分段 → ``\\``/``&``/``{}``/``$``/``%``/``#``/``^``/``_``/``~``/
-  ``|`` 字符族切 run（单 ``\n`` 不切——胞格散文常 80 列硬折行）；
-- 片首 cs 名剥除——``\`` 切分后残片以 cs 名开头时剥 ``\item``/``\section``
-  头（否则 ``\item`` 变 ``\中文`` 断命令）；span 再裁到 alnum 核心，
-  边沿 ``()``/``.``/``,`` 标点留原文保配对；
-- 判据沿用 ``nets`` 门槛+豁免：≥8 词、≥40 拉丁、tech/人名/ident-list
-  三豁免；另设**短胞格档** ≥4 词、≥18 拉丁——QC 残英网按渲染行计词，
-  数据表短语行卡 nets 门槛漏收照样积成 residual_en；数字 token 过半
-  与逗号单字段全小写清单两闸防啃 cite 键串/版本串；键值型命令参数
-  （``\cite``/``\ref``/``\label``/``\url``/``\tikzset`` 族）整段预置
-  哨兵；``[...]`` 键表按花括号深度切顶层逗号段——键名置哨兵、
-  ``=value`` 值域留扫（pgfkeys 选项翻中文即 ``key_unknown`` 断编译），
-  ``\item``/``\caption`` 散文括号豁免；
-- 遮盖区是硬边界——``mask_tex`` 遮区逐位转 ``\x00`` 哨兵、env/math
-  遮区两端置哨兵：span 按原文坐标回写，遮区跨进 run 会把 ``% 注释``/
-  ``\verb``/``$..$`` 原始文本一并吃掉；
-- span 去重逐条翻译，``resid`` role 复用段级缓存桶——续跑不
-  重烧；
-- 清理闸：回译含结构符（``\{}&$%#^_~``/``[[``）或零 CJK → 弃置留
-  英文——宁留原文不出结构污染；
-- 按原文同位右到左回写，不碰任何 LaTeX 结构件。
-"""
+r"""块内残英补译：``sweep_chunks`` 处理选定译块，``sweep_tree`` 为独立文件树工具。"""
 
 from __future__ import annotations
 
@@ -93,44 +62,27 @@ __all__ = [
 ]
 
 
-#: span 分切字符族——cs/组/单元格/数学/注释/上下标/粘连/vert 界一律断；
-#: 单 ``\n`` 不切（散文源文常 80 列硬折行，切了碎成欠阈残段漏收），
-#: 空行级段落界由 ``_PARA_BOUND_RX`` 先行切开。``\x00`` 是遮盖区哨
-#: 兵——``mask_tex`` 遮区（注释/``\verb``/verbatim 族/死环境）逐位转哨
-#: 兵、env/math 遮区两端各置一个；否则遮盖区跨进 run 变成内部空白，
-#: 回写时把坐标内原始 ``$..$``/``\verb``/注释文本一并吃掉。
+#: 单 \n 不切（避开 80 列硬折行）；\x00 为遮盖区哨兵，防回写吞掉遮区原文
 _SPAN_DELIM_RX: Final = re.compile(r"[\\{}&$%#^_~|\x00]")
 _PARA_BOUND_RX: Final = re.compile(r"\n[ \t]*\n")
-#: 回译清理闸：span 嵌在 ``&``/``{}``/cs 邻域，回译带任一类结构符即弃。
 _ZH_BAD_RX: Final = re.compile(r"[\\{}&$%#^_~]|\[\[")
 
-#: 文献环境体边界——``mask_tex_and_math`` 不覆盖 ``thebibliography``（bib 留英合法）。
+#: mask_tex_and_math 不覆盖 thebibliography（bib 留英合法）
 _BIB_BEGIN_RX: Final = re.compile(r"\\begin\s*\{\s*thebibliography\s*\}")
 _BIB_END_RX: Final = re.compile(r"\\end\s*\{\s*thebibliography\s*\}")
 
-#: 片首控制序列名——``\`` 切分后残片以 cs 名开头（``\item 散文``），剥掉
-#: cs 名 + 可选 ``*``+可选 ``[..]`` 参及后随空白，否则 ``\item`` 变 ``\中文``
-#: 断命令。``\section{题目}`` 的 cs 名片剥空自身，brace 内正文照常评。
-#: 散文括号 cs（``\item``/``\caption``/章节族）的 ``[..]`` 是读者可见散
-#: 文不是选项——走 ``_CS_HEAD_NOOPT_RX`` 不吃括号，留给键表罩 + 抽取面。
+#: 剥除片首控制序列头（含可选 [...]），防 \item 被拼成 \中文；散文括号命令走 _CS_HEAD_NOOPT_RX
 _CS_HEAD_RX: Final = re.compile(r"[A-Za-z@]+\*?[ \t]*(\[[^\]\n]*\])?[ \t]*")
 _CS_HEAD_NOOPT_RX: Final = re.compile(r"[A-Za-z@]+\*?[ \t]*")
 _CS_NAME_RX: Final = re.compile(r"[A-Za-z@]+\*?")
 
-#: 短胞格档——QC 残英网按**渲染行**计词（``≥4`` 词），数据表短语行
-#: 5-8 词/20-37 拉丁虽低于 nets 门槛仍会落入 residual_en。两闸防误啃：token 半数含数字拒收
-#: （``cite{a2008,b2010}`` 多键串/版本串），逗号单字段全小写清单拒收
-#: （``smith, jones, taylor`` 形 cite 键串——``PMS, CTT`` 类大写缩写表
-#: 仍放行，这类本就是 QC 想翻的对象）。
+#: 短胞格档阈值（低于 nets 门槛但可能触发按行计词的残英检测）
 _SPAN_MIN_WORDS_SHORT: Final = 4
 _SPAN_MIN_LATIN_SHORT: Final = 18
 _KEYLIST_MIN_SEGS: Final = 2
 _DIGIT_IN_RX: Final = re.compile(r"\d")
 
-#: 键值型命令参数整体排除——``\cite{...}``/``\ref``/``\label``/``\url``/
-#: ``\path``/``\input`` 族的括号内容是键名不是散文，二级降阈后 4+ 键
-#: 串会够线被误译断引用；整段预置哨兵比分切后猜形稳。嵌套花括号的
-#: ``\tikzset`` 族另走 ``_BRACE_ARG_CS_RX`` 配对扫描。
+#: 整段预置哨兵排除引用/标签/路径等键值参数；嵌套花括号另走 _BRACE_ARG_CS_RX
 _KEY_ARG_RX: Final = re.compile(
     r"\\(?:cite[A-Za-z]*|nocite|ref|eqref|pageref|autoref|[cC]ref|label|"
     r"input|include|includegraphics|bibliography|bibliographystyle|"
@@ -138,40 +90,22 @@ _KEY_ARG_RX: Final = re.compile(
     r"(?:\[[^\]\n]*\][ \t]*){0,2}\{[^}\n]*\}"
 )
 
-#: ``\tikzset``/``\pgfplotsset``/``\pgfkeys``/``\hypersetup`` 族的 brace
-#: 参整段罩——参数体是键表可能嵌套 ``{...}``（``a/.style={k=v}``），
-#: 扁平 ``[^}\n]*`` 只能吃到首个 ``}`` 就断。正则只定位 cs 头，``{}`` 区间由配对扫描给。
+#: \tikzset 族花括号参数可嵌套 {...}，由 match_brace 配对扫描定位
 _BRACE_ARG_CS_RX: Final = re.compile(
     r"\\(?:tikzset|pgfplotsset|pgfkeys|pgfqkeys|pgfkeysalso|"
     r"usetikzlibrary|hypersetup)\b"
 )
 _BRACE_ARG_MAX: Final = 2
 
-#: ``[...]`` 选项表——pgfkeys 键表（``\addplot[only marks, mark=*, mark
-#: options={fill=white}]``/``\begin{axis}[scale only axis, width=...]``）
-#: 形状与散文不可分，但键名翻成中文即 ``key_unknown``/``dirty_pdf`` 编译
-#: 损毁。按花括号深度切顶层逗号段：每段键部（首个
-#: 深度 -0 ``=`` 前）须为 pgfkeys 名形；``=`` 段只哨兵键名、值域照常可
-#: 扫（``xlabel={Time (s)}`` 值是散文该译）——但 ``.style={键表}`` 形值
-#: 自身是键表时整段哨兵；布尔键段整段哨兵。全键形且（任一带 ``=`` 或
-#: 全短键 ≥2 段）才算键表——单段无 ``=`` 的长散文括号（``[see Section
-#: 3]`` 类）不误伤；键串散文假阳代价=漏译一行，远轻于断编译。``\n``
-#: 许可跨行选项表。扁平 ``\[[^\[\]]*\]`` 吃不了嵌套 ``[``（如
-#: ``legend image code/.code={\draw[#1] ...}`` 值域内层括号会截断整表匹配）。
-#: 开符只定位起点，闭位走 ``match_bracket``
-#: 配对扫描（未闭合保守回退行尾）；``\[``/``\]`` 转义（display math）不计深度。
+#: pgfkeys [...] 键表开符定位（嵌套括号由 match_bracket 配对，转义 \[ 不计）
 _BRACKET_OPEN_RX: Final = re.compile(r"(?<!\\)\[")
 _KEY_NAME_RX: Final = re.compile(r"[A-Za-z@*./][A-Za-z0-9@* .+_'/-]*")
 _KEYLIST_MAX_KEY_WORDS: Final = 3
-#: ``key={...}`` 值域暗语标记——内层键表之外的代码体（``\draw``/``#1``/
-#: tikz 路径 ``;``）整段哨兵，只罩键名会让 code 值漏进扫描面。
+#: 值域含命令/#/; 时整段哨兵，避免代码体漏进扫描面
 _CODE_VALUE_RX: Final = re.compile(r"\\[A-Za-z@*]|[#;]")
-#: 键名后缀即 code/style 族——``grid style``/``.append style``/``.code``
-#: 值域恒为键表或代码。``label`` 也算（``label={fig:x}`` 是内部引用键），
-#: 但须 ``/``、``.``、空白或串首前缀——``xlabel``/``ylabel`` 不能误中。
+#: 键名后缀属样式/代码/引用键（前缀约束避免误中 xlabel/ylabel）
 _CODE_KEY_RX: Final = re.compile(r"(?:^|[\s/.])(?:style|code|cmd|label)$")
-#: 散文括号 cs 豁免——``\item[标签]``/``\caption[短题]``/章节的 ``[..]``
-#: 是面向读者的散文不是键表；括号前 text 尾落这类 cs 时跳过键表面罩。
+#: 以下散文命令后的 [...] 是读者可见文本，不按键表遮盖
 _PROSE_BRACKET_CS: Final = frozenset(
     {
         "item",
@@ -232,13 +166,7 @@ def _key_part(seg: str) -> tuple[str, bool]:
 
 
 def _seg_whole_mask(key_norm: str, vstr: str) -> bool:
-    r"""``key=val`` 段是否整段哨兵——值域非散文即罩。
-
-    三触发：code 键名（``.code``/``.style``/``label``——值恒非散文）；
-    非 ``{}`` 包裹值（枚举/数字/暗语——``anchor=north west`` 实证留在
-    可见面会与 ``] (节点名) at (x,y`` 桥成 run 全段被翻）；``{}`` 值
-    内层合键表形或含暗语标记（``\x`` cs/``#``/``;``）。
-    """
+    r"""判断 ``key=val`` 是否整段遮盖（code/style 键、非花括号值、嵌套键表或含代码字符）。"""
     if _CODE_KEY_RX.search(key_norm):
         return True
     if not (vstr.startswith("{") and vstr.endswith("}")):
@@ -251,14 +179,7 @@ def _seg_whole_mask(key_norm: str, vstr: str) -> bool:
 
 
 def _keylist_mask_spans(inner: str, base: int, depth: int = 0) -> list[tuple[int, int]]:
-    r"""键表内哨兵区间（``inner``=``[...]``/``{...}`` 体文，``base``=全文坐标）。
-
-    非键表形 → ``[]``。``=`` 段默认只罩键名（``xlabel={散文}`` 值留扫）；
-    值恰为 ``{...}`` 包裹且自身合键表形（``.style={k=v,...}``）→ 整段
-    哨兵——样式体的键是两级键表，只罩键名会让内层键漏进扫描面
-    （``chip/.style={圆角=2pt}`` 实证）。键名校验前压平内部空白——跨行
-    选项表的键名可能含 ``\n``。
-    """
+    r"""返回键表内需遮盖的区间；非键表形返 ``[]``（嵌套键表整段遮盖）。"""
     bounds = _top0_segs(inner)
     spans: list[tuple[int, int]] = []
     has_eq = False
@@ -296,12 +217,7 @@ def _line_end(text: str, start: int) -> int:
 
 
 def _brace_arg_spans(masked: str) -> list[tuple[int, int]]:
-    r"""``\tikzset`` 族 cs 后的 ``{...}`` 参区间——花括号配对扫描。
-
-    cs 名后跳过 ``[opt]`` 与空白，逐个 ``{`` 起配对到平衡 ``}``；未闭合
-    罩到行尾（保守）。最多 ``_BRACE_ARG_MAX`` 个连排参（``\pgfqkeys``
-    带路径+键表两参）。
-    """
+    r"""返回 ``\tikzset`` 族后的 ``{...}`` 参数区间（未闭合保守罩到行尾）。"""
     out: list[tuple[int, int]] = []
     for m in _BRACE_ARG_CS_RX.finditer(masked):
         pos = m.end()
@@ -324,12 +240,10 @@ def _brace_arg_spans(masked: str) -> list[tuple[int, int]]:
     return out
 
 
-#: 残英微批默认容量（4000 字符 / 32 条，避免 1 span = 1 HTTP 请求开销）
 RESID_BATCH_MAX_CHARS: Final = 4000
 RESID_BATCH_MAX_ITEMS: Final = 32
 
-#: 行内无害排版包裹命令白名单——``find_resid_spans`` 对这些单参数排版壳做
-#: 等长透传，防止 ``\mbox{...}`` / ``\textbf{...}`` 把完整英文句从中间劈碎。
+#: 行内排版壳等长透传，防将完整英文句劈碎
 _TRANSPARENT_INLINE_CS: Final = (
     "mbox",
     "textup",
@@ -362,28 +276,24 @@ _SYS_BATCH_PROMPT: Final = (
     "delimiters, no quotes, no explanations. Keep proper nouns, numbers and "
     "units as appropriate for an academic translation."
 )
-#: role 里压版本——改 prompt/口径直接 bump，旧桶条目自然失效免逐桶清。
+#: 改 prompt/口径时 bump 此值以失效旧缓存桶
 _CACHE_ROLE: Final = "resid"
 
 
 @dataclasses.dataclass(frozen=True)
 class SweepOpts:
-    """``sweep_tree`` 调参束——并发/温度/上限、目标语种与微批容量随调用方对齐。"""
+    """``sweep_tree`` 调参束。"""
 
     concurrency: int = 8
     temperature: float = 0.2
     max_tokens: int = REASONING_MIN_MAX_TOKENS
-    #: 单次请求超时秒——断流/挂起连接受 ``wait_for`` 强收归 kept_en
     span_timeout: float = 300.0
     batch_max_chars: int = RESID_BATCH_MAX_CHARS
     batch_max_items: int = RESID_BATCH_MAX_ITEMS
-    #: 目标语言码（``"en"`` 时残英清扫直接跳过）
     target_lang: str = "zh-CN"
-    #: 清扫阶段总 LLM 调用预算上限覆写（``None`` 时随初始批数自适应）
     max_calls: int | None = None
 
 
-#: B008——默认 opts 走模块级单例，默认参位不落调用形。
 DEFAULT_OPTS: Final = SweepOpts()
 
 
@@ -400,11 +310,7 @@ def _excl_bib_regions(masked: str) -> list[tuple[int, int]]:
 
 
 def _edge_bounds(run: str) -> tuple[int, int]:
-    """Strip 后 run 的 alnum 核心区间——边沿 ``()[].,;:'`` 标点留给原文。
-
-    span 只换核心：``(similar to X)`` 的 ``()`` 留位保配对，``图 3)`` 类
-    尾括不被回译吃掉。
-    """
+    """返回 strip 后 run 的 ASCII 字母数字核心区间，边沿标点留给原文保配对。"""
     i0 = 0
     n = len(run)
     while i0 < n and not (run[i0].isascii() and run[i0].isalnum()):
@@ -416,11 +322,7 @@ def _edge_bounds(run: str) -> tuple[int, int]:
 
 
 def _span_ok(core: str) -> bool:
-    """候选核心是否真残英散文——``nets`` 残英网同款门槛 + 豁免。
-
-    span 天生 verbatim（未送译的源文直留），``_ident_list_run`` 在 nets
-    侧的 ``core in ss`` 前置此处恒真——名表列无条件豁免。
-    """
+    """判定候选核心是否为残英散文（复用 ``nets`` 门槛与豁免，另含短胞格档）。"""
     if not core:
         return False
     words = RESID_EN_WORD_RX.findall(core)
@@ -455,7 +357,7 @@ def _mask_zones(text: str, base: str) -> str:
     masked = "".join(chars)
     pos = 0
     while (m := _BRACKET_OPEN_RX.search(masked, pos)) is not None:
-        pos = m.start() + 1  # 内层 ``[`` 照常再扫——``#1`` 形自败不罩
+        pos = m.start() + 1  # 内层 [ 仍需再扫
         if _PROSE_BRACKET_CS_RX.search(masked[max(0, m.start() - 72) : m.start()]):
             continue
         end = match_bracket(masked, m.start(), verbatim=True)
@@ -472,12 +374,7 @@ def _mask_zones(text: str, base: str) -> str:
 def _unwrap_transparent_inline(
     masked: str,
 ) -> tuple[str, list[tuple[int, int]]]:
-    r"""等长透传无害行内排版包裹（``\mbox``/``\textbf``/``\emph`` 等），防句中劈碎。
-
-    将合法的 ``\cmd{inner}`` 壳（``\cmd{`` 与配对 ``}``）替换为等长空格，
-    保留 ``len(masked) == len(text)`` 坐标严格对齐，并返回全部被展开包裹的
-    ``(ws, we)`` 区间表供后续括号平衡边界对齐使用。
-    """
+    r"""等长替换无害行内排版壳为空格以保坐标对齐，并返回包裹区间表。"""
     wrappers: list[tuple[int, int]] = []
     cur = masked
     for _ in range(_TRANSPARENT_MAX_DEPTH):
@@ -508,13 +405,7 @@ def _unwrap_transparent_inline(
 def _balance_wrapper_span(
     start: int, end: int, wrappers: list[tuple[int, int]]
 ) -> tuple[int, int]:
-    r"""确保替换区间 ``[start, end)`` 不半截劈开任何已透传行内包裹的 ``{``/``}``。
-
-    - 若区间完全落在包裹内部（``ws <= start and end <= we``），保持不动（外层
-      ``\textbf{...}`` 完整保留）；
-    - 若区间跨越包裹边界（如 ``\textbf{Hello world} and more``），自动扩张到
-      完整吞下 ``[ws, we)``，保证回写后 0 未闭合花括号。
-    """
+    r"""扩张跨包裹边界的替换区间至完整覆盖 ``[ws, we)``，避免产生未闭合花括号。"""
     if not wrappers:
         return start, end
     changed = True
@@ -531,13 +422,9 @@ def _balance_wrapper_span(
 
 
 def find_resid_spans(text: str) -> list[tuple[int, int, str]]:
-    r"""残英 span 抽取：zh ``.tex`` 文本 → ``(start, end, span_text)`` 列表。
-
-    ``mask_tex_and_math`` 等长遮盖 + 行内无害排版壳（``\mbox``/``\textbf``/
-    ``\emph`` 等）等长透传取位——span 落在原文坐标系，调用方按 ``end`` 降序回写。
-    """
+    r"""抽取原文坐标系下的残英 span ``(start, end, span_text)``（按 ``end`` 降序回写）。"""
     base = mask_tex_and_math(text, unclosed_to_eol=True)
-    if len(base) != len(text):  # 等长契约违约——坐标系不可用，整文弃扫
+    if len(base) != len(text):  # 等长契约失效，坐标系不可用
         return []
     masked = _mask_zones(text, base)
     unwrapped, wrappers = _unwrap_transparent_inline(masked)
@@ -698,7 +585,7 @@ def _resid_messages(
     return (_SYS_BATCH_PROMPT if batch else _SYS_PROMPT), body, None
 
 
-async def sweep_tree(  # noqa: PLR0913
+async def sweep_tree(  # noqa: PLR0913 -- 独立文件树清扫入口显式参数面
     root: Path,
     translator: Translator,
     opts: SweepOpts = DEFAULT_OPTS,
@@ -806,7 +693,7 @@ class _SweepCtx:
             self.aborted = True
             self.table[run] = None
             return
-        except Exception:  # noqa: BLE001 — 单 span 败不拖篇，留英文
+        except Exception:  # noqa: BLE001 -- 单 span 失败留英文不拖垮整篇
             self.table[run] = None
             return
         if out is None:
@@ -832,7 +719,7 @@ class _SweepCtx:
             return "skip", None
         except _BISECT_ERRORS:
             return "bisect", None
-        except Exception:  # noqa: BLE001 — 非合同违约类错误/超时不二分，跳过本批
+        except Exception:  # noqa: BLE001 -- 非合同违约错误或超时跳过本批不二分
             return "skip", None
         if raw is None:
             return "skip", None
@@ -865,7 +752,7 @@ class _SweepCtx:
         self.mark_none(runs)
 
 
-async def sweep_chunks(  # noqa: PLR0913
+async def sweep_chunks(  # noqa: PLR0913 -- 块级残英清扫入口显式参数面
     texts: Mapping[str, str],
     translator: Translator,
     opts: SweepOpts = DEFAULT_OPTS,

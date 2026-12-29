@@ -1,8 +1,4 @@
-r"""工程文件遍历、统一 UTF-8 转码与 PS/EPS 注释净化（``compile/project/transcode.py``）。
-
-负责非源码支持文件的 UTF-8 转码、中间产物截尾清理、PS/EPS 注释净化与
-``%%BoundingBox: (atend)`` 回填，以及符号链接安全的文件遍历原语。
-"""
+r"""工程文件遍历、统一 UTF-8 转码与 PS/EPS 注释净化。"""
 
 from __future__ import annotations
 

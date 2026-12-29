@@ -31,18 +31,9 @@ if TYPE_CHECKING:
 
 
 class _Classify:
-    # ------------------------------------------------------------ 分类
-
     def _classify(
         self, body: list[Tok], nargs: int
     ) -> tuple[str, str, tuple[bool, ...]]:
-        r"""定义时分类（§6.1 + §6.2 二分）。
-
-        ``env_begin/env_end`` → ``classify_body`` 表面全匹配；
-        无文本 → ``math``（含数学特征）/``opaque``；
-        有文本 → ``transparent_expand``（体去 ``#i`` 位仍有文本）
-        /``transparent_inline``。
-        """
         surf = _surface(body)
         mk, target = classify_body(surf)
         if mk is MacroKind.ENV_BEGIN:
@@ -53,8 +44,7 @@ class _Classify:
             return "opaque", "", ()
         if not body_has_text(surf):
             if _bare_cs(body) is not None:
-                # 体=单枚 cs 的纯别名（\nc→\newcommand）：opaque 会让调用点
-                # 交出本体、目标 primitive/宏永不执行——退回走正常分派
+                # 纯单 cs 别名不能标 opaque，否则目标宏/原语永不执行
                 return "transparent_expand", "", ()
             return ("math" if self._has_math(body) else "opaque"), "", ()
         rest = _surface(self._strip_param_refs(body))
@@ -63,7 +53,6 @@ class _Classify:
 
     @staticmethod
     def _has_math(body: list[Tok]) -> bool:
-        r"""体含数学特征：``$``/``^``/``_``/``\(``/``\[``/数学 cs 名。"""
         for t in body:
             if t.kind == "mathshift":
                 return True
@@ -75,7 +64,6 @@ class _Classify:
 
     @staticmethod
     def _strip_param_refs(body: list[Tok]) -> list[Tok]:
-        """去 ``#n`` 参数引用对（§6.2 判据：体文本是否全经参数位进入）。"""
         out: list[Tok] = []
         i, n = 0, len(body)
         while i < n:

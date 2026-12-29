@@ -1,7 +1,4 @@
-"""Stage 1 LaTeX 感知分句（中文实现并重导英文入口）与 Stage 2 单调 DP 句级对位。
-
-纯函数、零 LLM；长枚举句仅在双侧枚举标记严格同序同数时细分为子句对。
-"""
+"""双语句子序列单调 DP 对位与同序枚举细分。"""
 
 from __future__ import annotations
 
@@ -101,16 +98,11 @@ def _has_cross_id_conflict(en_sents: Sequence[str], zh_sents: Sequence[str]) -> 
     return False
 
 
-def align_chunk_sentences(  # noqa: C901 -- 1:1 快路与单调 DP 回溯紧密内聚
+def align_chunk_sentences(  # noqa: C901 -- 1:1 快路与单调 DP 回溯
     en_sents: Sequence[str],
     zh_sents: Sequence[str],
 ) -> list[tuple[tuple[int, int], tuple[int, int]]]:
-    """将单块的双语句子序列单调对齐为 ``[((e0, e1), (z0, z1)), ...]``。
-
-    纯函数、零 LLM、可插拔替换：
-    - 同句数且零跨句占位符 ID 冲突 → 1:1 快路；
-    - 否则执行单调 DP（长度比 + ``mergePenalty`` + 精确占位符 ID 锚点 + 数字奖励）。
-    """
+    """将单块的双语句子序列单调对齐为索引区间对列表。"""
     ne, nz = len(en_sents), len(zh_sents)
     if ne == 0 or nz == 0:
         return []
@@ -246,11 +238,7 @@ def _maybe_subsplit_enum(
 def sentence_groups(
     en: str, zh: str, kind: str = "para"
 ) -> list[tuple[tuple[int, int], tuple[int, int]]]:
-    """返回一个译块内的双语句组，供各排版路径复用。
-
-    两侧都是原始输入串的 Python 字符半开区间。缺失侧记作 (0, 0)。
-    枚举细分与句子合并在此完成，页面位置由调用方独立解析。
-    """
+    """返回译块内双语句组的半开字符区间对（缺失侧为 ``(0, 0)``）。"""
     english = split_en_source(en, kind)
     chinese = split_zh_source(zh, kind)
     if not english:

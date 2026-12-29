@@ -1,17 +1,7 @@
-r"""遮蔽视图与 TeX 词法小件：normalize/inject 所有正则定位都打在这里。
-
-方法论（docs/spec/compile.md）：`visible_tex()` 把 verbatim 族环境、`\verb`、行内 `%`
-注释做**等长空格遮盖**（`\n` 保留 → 行号与 offset 不变），调用方在视图上定位、
-回原文做 span 编辑。**定位视图 ≠ 改写目标**——masked view 绝不能拷回原文，
-否则注释行变空行、跨行参数被劈断。
-
-配套证据 docs/research/2026-10-16-编译与修复实验.md。
-"""
+r"""等长遮盖视图与 TeX 括号配对/回放编辑原语。"""
 
 from __future__ import annotations
 
-# TeX 换行扫描正则与 ``core.texscan`` 同一编译态单源——私名直引，
-# facade 私有转口未收此件。
 from texlate.core.texscan import (
     _NL_RX,
     mask_comments,
@@ -20,40 +10,21 @@ from texlate.core.texscan import (
 from texlate.core.text import apply_edits as _apply_edits
 from texlate.latex.chars import match_brace
 
-#: 归一化层逐文件手术的扩展名集（.tex 之外，作者自带 .sty/.cls 同样要改）。
 TEX_SOURCE_SUFFIXES = {".tex", ".sty", ".cls", ".cfg", ".def", ".clo", ".fd", ".ltx"}
 
 
 def without_comments(text: str) -> str:
-    r"""剥掉行内 `%` 注释（等长空格替代，offset 保持）。不处理 verbatim 环境。
-
-    只用于"注释会不会骗人"语义不敏感的场景（如 `\bibliography` 名提取）；
-    逐字环境敏感的场景必须用 :func:`visible_tex`。
-    """
+    r"""等长剥除行内 ``%`` 注释（不处理 verbatim 环境）。"""
     return mask_comments(text)
 
 
 def visible_tex(text: str, *, mask_comment_environments: bool = True) -> str:
-    r"""注释 + 逐字环境的等长遮盖视图；offset/行号与原文字节级对齐。
-
-    实现单源在 :func:`texlate.core.texscan.mask_tex`。
-    `mask_comment_environments=False` 用于 comment.sty 手术自身——
-    `\end{comment}` 行尾空白修复需要看见 comment 环境内部。
-    """
+    r"""返回注释与逐字环境的等长空格遮盖视图（保持行号与 offset）。"""
     return mask_tex(text, mask_dead=mask_comment_environments)
 
 
 def group_end(s: str, pos: int) -> int:
-    r"""从 `s[pos]` 的 `{`/`[` 读到配对的闭括号，返回其**后**一个 offset。
-
-    感知转义 `\{`、嵌套与 `%` 注释；找不到配对时返回 `len(s)`。
-    核心循环 = ``latex.chars.match_brace`` 参数化栈配（`{` 恒压 `}`、
-    `[` 仅最外层可作 opener，`[\r\n]` 注释界）。
-
-    姊妹面 ``xlat.batch._group_end``——同为 ``match_brace`` 委托但异契约
-    （``nest`` 随开符同符计深、``%`` 按字面过、``cap`` 界、失败返
-    ``None``/非开符返 ``None``），勿并。
-    """
+    r"""返回 ``s[pos]`` 处 ``{``/``[`` 配对闭符后一位；未配对返回 ``len(s)``。"""
     if pos >= len(s) or s[pos] not in "[{":
         return pos
     e = match_brace(s, pos, openers="[{", nest="{", eol=_NL_RX)

@@ -1,18 +1,4 @@
-"""``refs.bib`` 导出组装：Lane A 原始 ``.bib``、Lane B 远端解析、Lane C 元数据合成。
-
-三级解析顺序（参见 ``docs/spec/reader.md``）：
-
-- **Lane A**：key 命中源码包内 ``*.bib`` 时直接输出原条目，并置顶其引用的
-  ``@STRING`` 定义闭包；对 hyperref 小写化的键名提供大小写折叠兜底。
-- **Lane B**：无原始条目但存在 arXiv/DOI 线索时，经 crosscite 获取 BibTeX；
-  无 ID 仅有文本时走 Crossref ``query.bibliographic`` 兜底分支并要求
-  ``title-overlap >= 0.5`` 门控。远端解析限制并发 4、单请求 15s、总超时 ~20s。
-- **Lane C**：根据已收藏的 RefMeta 快照合成 ``@misc``；无元数据时退化为
-  ``note={text}`` 或最小 ``@misc{key}`` 占位。
-
-远端分支失败、超时或重叠度不足时自动降级至 Lane C，绝不返回 502；
-降级 key 由 ``build_bib`` 返回，供端点写入 ``X-Refs-Degraded`` 头与文件注释。
-"""
+"""``refs.bib`` 导出组装：Lane A 原始 ``.bib``、Lane B 远端解析、Lane C 元数据合成（失败降级不抛 502）。"""
 
 from __future__ import annotations
 
@@ -40,17 +26,13 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 远端解析总超时上限（秒）与并发上限。
 REMOTE_DEADLINE_S = 20.0
 REMOTE_CONCURRENCY = 4
-#: Crossref bibliographic 兜底分支的标题词重叠门控阈值（防止误匹配）。
 CROSSREF_MIN_OVERLAP = 0.5
-#: Crossref Works REST API 根地址（供 ``bibexport`` 与 ``routers/refs`` 共用）。
 CROSSREF_API = "https://api.crossref.org/works"
 _CROSSREF_API = CROSSREF_API
 _BIBTEX_ACCEPT = {"Accept": "application/x-bibtex"}
 _SRC_SUFFIXES = (".bib", ".bbl", ".tex")
-#: 归档上限单源在 ``server.archive``
 _ARCHIVE_MEMBER_CAP = ARCHIVE_MEMBER_CAP
 _ARCHIVE_TOTAL_CAP = ARCHIVE_TOTAL_CAP
 
@@ -60,24 +42,14 @@ _BIBITEM_RX = re.compile(
     r"(?=\\bibitem|\\end\{thebibliography\}|\Z)",
     re.DOTALL,
 )
-#: 上下文前缀臂（``extract_ids`` 优先臂）——裸 id 形状单源在
-#: ``arxiv.fetch.ARXIV_ID_FIND_RX``，本件只补 arxiv.org/arXiv: 前缀闸
 _ARXIV_CTX_RX = re.compile(
     r"(?:arxiv\.org/(?:abs|pdf)/|arXiv[:\s])" + ARXIV_ID_FIND_RX.pattern,
     re.IGNORECASE,
 )
 
 
-# ------------------------------------------------------------ .bib 解析原语
-
-
 def parse_bib(src: str) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
-    """粗 .bib 解析：``{key: (type, 原文段)}`` + ``{@string 名 (lower): 原文}``。
-
-    brace-balanced 扫描 ``@type{key, …}``——entry 自身的开分隔符定计数
-    （``{`` 开只数 ``{}``，``(`` 开只数 ``()``）；同 key 首现胜
-    （``setdefault``），``@preamble``/``@comment`` 跳过。
-    """
+    """粗解析 ``.bib`` 返回 ``({key: (type, 原文)}, {@string lower: 原文})``（同 key 首现胜）。"""
     entries: dict[str, tuple[str, str]] = {}
     strings: dict[str, str] = {}
     for m in _BIB_ENTRY_RX.finditer(src):
@@ -161,9 +133,6 @@ def extract_ids(text: str) -> tuple[str | None, str | None]:
     return arxiv, doi
 
 
-# ------------------------------------------------------------ 物料装配
-
-
 @dataclass(slots=True)
 class SrcIndex:
     """src blob 扫出的引用物料面。"""
@@ -237,11 +206,7 @@ def _norm_arxiv(raw: object) -> str | None:
 def plan_items(
     keys: list[str], idx: SrcIndex, kept: dict[str, dict[str, Any]]
 ) -> list[RefItem]:
-    """Key 清单 → 物料表。
-
-    verbatim 命中、ids（kept 快照优先 → 文本抽取）、bibitem 清理文本、
-    kept RefMeta 快照一次归并。
-    """
+    """汇总各引用键的原文、ID 线索（kept 优先于文本抽取）与元数据快照。"""
     items: list[RefItem] = []
     for key in keys:
         kp = kept.get(key) or {}
@@ -271,9 +236,6 @@ def plan_items(
     return items
 
 
-# ------------------------------------------------------------ Lane B 远端解析
-
-
 def rewrite_key(bib: str, key: str) -> str:
     """将远端 BibTeX 的首个条目键改写为文档内部的引用键。"""
     return re.sub(r"(@[A-Za-z]+\s*[({])\s*[^,\s]+", r"\1" + key, bib, count=1)
@@ -295,11 +257,7 @@ def token_overlap(a: str, b: str) -> float:
 async def _crosscite(
     client: httpx.AsyncClient, doi: str, key: str, *, tries: int = 2
 ) -> str | None:
-    """``GET doi.org/{doi}`` Accept x-bibtex → 改写 key 的 bibtex 原文。
-
-    瞬时失败（SSL 抖动/5xx/429）重试 ``tries`` 次；404/410 硬 miss 不重试；
-    回包非 ``@`` 开头（上游格式漂移）按 miss 降级不炸。
-    """
+    """拉取 ``doi.org/{doi}`` BibTeX 并改写条目键；404/410 或非 ``@`` 回包直接降级 ``None``。"""
     url = f"https://doi.org/{quote(doi)}"
     for attempt in range(tries):
         try:
@@ -396,10 +354,7 @@ async def resolve_remote(
     *,
     deadline: float = REMOTE_DEADLINE_S,
 ) -> dict[str, str]:
-    """受并发上限 4 与总超时约束的批量远端解析，返回 ``{key: bibtex}``。
-
-    超时未完成项按失败处理，由 ``build_bib`` 统一降级合成，本函数不向上抛出异常。
-    """
+    """限并发与总超时批量解析远端 BibTeX；超时或失败项交由上层降级合成，不抛异常。"""
     sem = asyncio.Semaphore(REMOTE_CONCURRENCY)
     tasks = [asyncio.ensure_future(_resolve_one(client, sem, it)) for it in items]
     try:
@@ -414,9 +369,6 @@ async def resolve_remote(
         if isinstance(res, tuple) and res[1]:
             out[res[0]] = res[1]
     return out
-
-
-# ------------------------------------------------------------ Lane C 合成
 
 
 def _esc(s: str) -> str:
@@ -460,9 +412,6 @@ def meta_to_bib(key: str, meta: dict[str, Any] | None, text: str = "") -> str:
     return f"@misc{{{k},\n{body}\n}}"
 
 
-# ------------------------------------------------------------ 总装
-
-
 def build_bib(
     items: list[RefItem],
     remote: dict[str, str],
@@ -470,12 +419,7 @@ def build_bib(
     *,
     truncated: bool = False,
 ) -> tuple[str, list[str]]:
-    """物料 + 远端结果 → refs.bib 全文 + 降级 key 表。
-
-    Lane A verbatim 优先；Lane B 远端命中次之；其余落 Lane C 合成——
-    ``remote_worthy`` 而没解到 bibtex 的计入 degraded（头部注释 + 响应头
-    双层报告）。``@STRING`` defs 闭包随 verbatim 条目置顶注释块。
-    """
+    """按 verbatim > 远端 > 合成组装 ``refs.bib``（置顶所需 ``@STRING`` 闭包），返回 ``(文本, 降级键)``。"""
     header = ["% texlate refs.bib export"]
     if truncated:
         header.append("% WARNING: key list truncated to export cap")

@@ -125,7 +125,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     secrets: Secrets,
     task_root: Path,
     scans: Mapping[str, Any],
-    glossary: Any,  # noqa: ANN401
+    glossary: Any,  # noqa: ANN401 -- 兼容 Glossary 或测试替身
     cancel_flag: threading.Event,
     *,
     working: WorkingChunks | None = None,
@@ -183,7 +183,6 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     attach_usage_sinks(translator, usage_sink)
 
-    # 译前未知环境判定：拦截环境直接跳过翻译，不送入 XlatPipeline
     blocked_cids = await apply_env_judge(
         runner, task_id, row, scans, translator, opts, working=working
     )

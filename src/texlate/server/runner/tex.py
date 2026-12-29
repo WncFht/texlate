@@ -299,7 +299,7 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
         )
 
 
-def _publish_tex(  # noqa: PLR0913
+def _publish_tex(  # noqa: PLR0913 -- 修订版原子发布显式参数面
     runner: TaskRunner,
     row: Mapping[str, Any],
     artifacts: BuildArtifacts,
@@ -594,7 +594,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
 
                 def _run_en_prefetch() -> tuple[Path | None, set[str]]:
                     nonlocal en_cleaned
-                    assert en_prefetch_dir is not None  # noqa: S101
+                    assert en_prefetch_dir is not None  # noqa: S101 -- 外层分支保证已创建预编译目录
                     try:
                         if en_abort.is_set() or cancel_flag.is_set():
                             return None, set()

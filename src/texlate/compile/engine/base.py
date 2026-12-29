@@ -1,9 +1,4 @@
-r"""唯一 ``Engine`` Protocol + ``CompRes`` + ``_TeXLiveBase``（``compile/engine/base.py``）。
-
-彻底废除旧 ``_xelatex/`` 四 Mixin、``_eng.`` monkeypatch 缝与 ``_tectonic.py``：
-``HjfyPdflatexEngine`` 与 ``XelatexEngine`` 共用唯一基座 ``_TeXLiveBase``，
-编译末一次性运行 ``compile.log.texlog.parse_log_text`` 落 ``CompRes.parsed_log``。
-"""
+r"""``Engine`` 协议、``CompRes`` 结果结构与 ``_TeXLiveBase`` 执行底座。"""
 
 from __future__ import annotations
 
@@ -113,7 +108,7 @@ class CompRes:
     sandbox_mode: str = "off"
     flags_applied: list[str] = field(default_factory=list)
     flags_dropped: list[str] = field(default_factory=list)
-    # 最后一趟同时改写这两个文件才记录。复用旧 aux 的单趟构建不能证明对象身份。
+    # 仅在最后一趟同时改写 pdf 与 aux 时记录
     reference_stamp: tuple[int, int] | None = None
 
     def reference_aux(self) -> Path | None:
@@ -724,7 +719,7 @@ class _TeXLiveBase:
                 res.timed_out = True
             res.passes = p
             outputs.append(out_s)
-            # halt-on-error 在文末重读 aux 时可能尚未写出 PDF。仅借用已有第二趟。
+            # halt-on-error 在文末重读 aux 尚未出 PDF 时，借用已有第二趟
             if (
                 p == 1
                 and fresh_aux

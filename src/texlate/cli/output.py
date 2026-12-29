@@ -1,18 +1,4 @@
-"""``cli/`` 终端输出件：stderr Console 单例 + ``ReportSink`` 实况渲染。
-
-``console`` 是全 CLI 唯一 rich Console——``configure_logging`` 的
-RichHandler 与 ``CliSink`` 的 Progress 必须写同一实例，否则两个
-Console 抢同一 stderr 的 Live 刷新区会错乱。Console 不绑文件对象
-（``file`` 缺省动态解析 ``sys.stderr``）——CliRunner 捕获安全；
-非 tty 自动无色、``is_terminal=False`` 时 Progress 走 ``disable``
-退化线输出。
-
-事件面与 server SSE 同源（``pipeline.config.ReportSink``）：``stage`` 边界帧、
-``translate`` start/chunk/done 进度帧、``logfix``/``fixloop`` done/round
-帧、``log()`` 自由行——瘦客户端 ``thin.py`` SSE 渲染吃同形状 payload，
-帧→行（``logfix_done_line``/``fixloop_frame_line``）与 chunk 进度策略件
-（``_ChunkProgress``）与本模块共用。
-"""
+"""``cli/`` 终端输出件：全 CLI 唯一 stderr ``Console`` 单例与 ``ReportSink`` 渲染器。"""
 
 from __future__ import annotations
 
@@ -38,13 +24,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 全 CLI 唯一 rich Console（stderr——stdout 是 JSON 契约面，永不写）。
+#: 写入 stderr（stdout 专留 JSON 输出）；全 CLI 共用避免 Live 区域冲突。
 console = Console(stderr=True)
-
-#: 非 tty 退化线输出节奏——每 ~1/10 总量一行（零进度条环境不刷行）。
 _FALLBACK_DIV = 10
-
-#: stage 名 → 行首标签（未登记名原样小写输出）。
 _STAGE_LABELS = {
     "route": "route",
     "normalize": "normalize",
@@ -63,9 +45,6 @@ def status(msg: str) -> None:
     console.print(f"→ {msg}", style="cyan")
 
 
-#: fixloop cell ``log`` 重放行里的逐规则/清扫噪音——逐条 ``cond skip``、
-#: 引擎不适用行、轮次小结（已由紧凑 round 帧渲染）与 aux-sweep 清扫账。
-#: 动作叙事行（``apply``/``warn-preempt``/``landing sync``/``wire`` 等）不在此列。
 _TRACE_NOISE_RE = re.compile(
     r"cond skip|: skip \(|escalate skip|: (?:skip|unsupported) on "
     r"|fixloop: r\d+:|aux-sweep"
@@ -73,11 +52,7 @@ _TRACE_NOISE_RE = re.compile(
 
 
 def log_line_filtered(msg: str) -> bool:
-    """``log()`` 自由行是否该在终端隐去——噪音形状且 ``texlate`` logger 未到 DEBUG。
-
-    全量 trace 不失：``-vv``/``TEXLATE_LOG=debug`` 放行全部行；server 侧
-    任务日志抽屉/落盘文件本就收全量（过滤只是 CLI 呈现层的事）。
-    """
+    """非 DEBUG 级别下过滤 fixloop 逐规则噪音行。"""
     return not log.isEnabledFor(logging.DEBUG) and bool(_TRACE_NOISE_RE.search(msg))
 
 
@@ -155,13 +130,7 @@ def make_translate_progress() -> Progress:
 
 
 class _ChunkProgress:
-    """chunk 计数 → tty 进度条 / 非 tty 退化行的 sink 无关策略件。
-
-    tty 下 ``make_translate_progress`` Live 条 advance；非 tty 按
-    ``_FALLBACK_DIV`` 节奏节流单行。
-    ``close()`` 停 Live——断流/终帧/回轮询前必须收工，否则刷新区残留。
-    ``CliSink``（本地管道）与 ``thin.py`` SSE 跟随共用本策略。
-    """
+    """分块进度：tty 下渲染 Live 进度条，非 tty 节流输出文本行。"""
 
     def __init__(self, label: str = "chunks") -> None:
         self._label = label
@@ -194,13 +163,7 @@ class _ChunkProgress:
 
 
 class CliSink:
-    """``ReportSink`` → stderr 渲染：stage 行 + translate 进度条 + 修复帧。
-
-    Protocol 结构化满足（不显式继承——本模块保持轻 import，不拖
-    pipeline 依赖栈进 ``texlate version`` 等轻命令）。tty 下 translate
-    走 Live 进度条；非 tty（管道/CliRunner/CI）退化为每 ~1/10 一行 +
-    起止行——行数有界不刷屏。``log()`` 自由行一律 dim。
-    """
+    """``ReportSink`` 的 stderr 渲染实现（不显式继承以保持轻导入）。"""
 
     def __init__(self) -> None:
         """初始化分块进度器与状态计数。"""

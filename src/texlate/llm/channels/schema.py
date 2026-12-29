@@ -39,8 +39,6 @@ from texlate.llm.gateway.client import (
     REASONING_EFFORTS as _XLAT_REASONING_EFFORTS,
 )
 
-# ---------------------------------------------------------------- 文件契约常量
-
 CHANNELS_FILE: Final = "channels.json"
 SCHEMA_VERSION: Final = 2
 MAX_CHANNELS: Final = 16
@@ -55,8 +53,6 @@ REASONING_EFFORTS: Final[tuple[str, ...]] = _XLAT_REASONING_EFFORTS
 
 _ID_RX: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _KEY_ENV_RX: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
-
-# ---------------------------------------------------------------- 服务商预设
 
 #: 服务商预设目录：``preset`` 字段允许值与新建渠道表单预填源。
 CHANNEL_PRESETS: Final[tuple[dict[str, Any], ...]] = (
@@ -140,9 +136,6 @@ ModelProbeVerdict = Literal[
     "unreachable",
     "skipped",
 ]
-
-
-# ---------------------------------------------------------------- 校验与派生辅助
 
 
 def _none_to_empty(v: object) -> object:
@@ -267,9 +260,6 @@ def _dedupe_and_cap_models(entries: list[ModelEntry]) -> list[ModelEntry]:
         msg = f"models 至多 {MAX_MODELS_PER_CHANNEL} 条"
         raise ValueError(msg)
     return out
-
-
-# ---------------------------------------------------------------- 领域模型
 
 
 class ModelEntry(BaseModel):
@@ -498,9 +488,6 @@ class ChannelsFile(BaseModel):
     version: Literal[2] = SCHEMA_VERSION
     channels: list[ChannelRecord] = Field(default_factory=list)
     route: RouteConfig = Field(default_factory=RouteConfig)
-
-
-# ---------------------------------------------------------------- HTTP API DTO
 
 
 class PublicChannel(BaseModel):

@@ -1,9 +1,4 @@
-"""L2 TeX 管线单引擎构建、跨引擎回退与双语对齐阶段（``pipeline/tex_compile.py``）。
-
-负责从不可变 ``base/`` 与已翻译文本块构建隔离目录 ``builds/rev-<N>-<eng>-<token>/``，
-执行编译、预检、日志级修复与规则修复循环；当主力 ``hjfy-pdflatex`` 遇到不兼容或
-不可恢复失败时，基于同一份译文零重译回退至 ``xelatex``，并产出 ``dual.json`` 与 ``seqpos.json``。
-"""
+"""L2 TeX 管线单引擎构建、跨引擎回退与双语对齐阶段（``pipeline/tex/compile.py``）。"""
 
 from __future__ import annotations
 
@@ -361,7 +356,6 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
         await candidate_write(copy_build_pdf, existing_en_pdf, en_pdf)
         en_done = True
     elif not need_native_en and pending_en_task is not None:
-        # 预取任务仍在后台执行：无原生句级锚需求时与 zh.pdf 并行编译
         pass
     elif need_native_en or (not en_done and config.compile_en):
         if pending_en_task is not None:
@@ -544,12 +538,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
 ) -> RunResult:
-    """构建隔离目录 ``builds/rev-<rev>-<eng>-<token>/``，支持跨引擎零重译回退与双语对齐。
-
-    若主力引擎 ``hjfy-pdflatex`` 遇到 ``fontspec``、中文缺字、段错误或不可恢复编译失败，
-    且路由候选包含 ``xelatex``，则直接复用同一不可变 ``base/`` 与已翻译分块构建
-    ``builds/rev-<rev>-xelatex-<token>/``，无需重新翻译。
-    """
+    """构建隔离修订目录，主引擎不可恢复失败时基于同一份译文回退 ``xelatex``。"""
     cb = callbacks or PipelineCallbacks()
     cb.check_cancelled()
     with ExitStack() as staging:
@@ -680,7 +669,6 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                 )
                 row.pop("sent_groups", None)
             effective_rows.append(row)
-        # 在胜出构建目录 winner.build_dir 内统一打包最终产物
         artifacts = await package_and_publish(
             base_dir=base_dir,
             rev=rev,

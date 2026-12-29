@@ -1,8 +1,4 @@
-"""纯 Python 静态 file→TeX Live 包映射与 babel 别名表。
-
-替代原 ``rules/00-base.yaml`` 的 ``filemap`` 段与 ``40-install.yaml`` 的
-``file_aliases``，零启动 IO，支持 ``None`` 显式屏蔽已知毒件（如 ``graphicx.tex``）。
-"""
+"""静态 file→TeX Live 包映射与 babel 别名表。"""
 
 from __future__ import annotations
 
@@ -31,7 +27,7 @@ DENYLIST_PLATFORM_SUFFIXES: Final[frozenset[str]] = frozenset(
 
 DENYLIST_PREFIXES: Final[tuple[str, ...]] = ("tlmgr", "tlgs")
 
-#: 手工覆盖表（``None`` 表示已知非 TL / 毒件，跳过装包交由 shim 处理）。
+# None 表示已知非 TL/毒件，跳过装包交由 shim 处理
 FILEMAP_OVERRIDES: Final[dict[str, str | None]] = {
     "binhex.tex": "kastrup",
     "epsf.tex": "epsf",
@@ -141,7 +137,7 @@ FILEMAP_OVERRIDES: Final[dict[str, str | None]] = {
     "vietnamese.ldf": "babel-vietnamese",
 }
 
-#: babel 选项名 ≠ 实档名的显式别名桥（供 ``babel_lang_ldf_install`` 规则查表）。
+# babel 选项名与实档名映射
 BABEL_FILE_ALIASES: Final[dict[str, tuple[str, ...]]] = {
     "ukrainian": ("ukraineb.ldf",),
     "hungarian": ("magyar.ldf",),

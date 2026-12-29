@@ -45,7 +45,7 @@ def _find(channels: list[ChannelRecord], cid: str) -> ChannelRecord | None:
 
 def _cred_text(c: ChannelRecord) -> str:
     """格式化渠道凭据状态：内联 key、环境变量或无凭据。"""
-    from texlate.core.config import env_raw  # noqa: PLC0415
+    from texlate.core.config import env_raw  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
 
     if c.api_key:
         return "Key 已存"
@@ -106,7 +106,7 @@ def channels_test(cid: str) -> None:
 
     退出码：第一阶段通过且（无模型或至少一个模型 usable）返回 0，否则返回 1。
     """
-    from texlate.llm.channels import (  # noqa: PLC0415
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
         credential_for,
         probe_channel,
     )
@@ -185,7 +185,7 @@ def channels_set_effort(
     ],
 ) -> None:
     """设置指定渠道下某模型的 ``reasoning_effort`` 并写回 ``channels.json``。"""
-    from texlate.llm.channels import (  # noqa: PLC0415
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
         REASONING_EFFORTS,
         local_model_name,
         wire_model,

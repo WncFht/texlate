@@ -1,10 +1,4 @@
-"""渠道异步两阶段行为探针与上游模型目录发现。
-
-- 第一阶段（``discover_models`` / ``_stage1_probe``）：调用 ``list_models`` 检测
-  端点可达性、鉴权状态与可用模型清单。
-- 第二阶段（``probe_channel``）：按并发上限逐模型发起翻译探句，校验占位符
-  完整保留与中文输出质量；所有异常均归类为可读 verdict 并脱敏。
-"""
+"""渠道异步两阶段行为探针与上游模型目录发现。"""
 
 from __future__ import annotations
 
@@ -45,23 +39,19 @@ from texlate.llm.gateway.client import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-#: 占位符完整性探句：三处 ``[[X_N]]`` 占位符必须原样保留在译文中。
 PROBE_SENTENCE: Final = (
     "Translate the following English sentence into Simplified Chinese. "
     "Output the translation only and preserve every [[X_N]] placeholder "
     "byte-identically.\n\n"
     "The [[MATH_1]] norm satisfies [[MATH_2]] \\le 1; see [[CITE_1]]."
 )
-#: 探针超时与 token 预算与生产翻译路径对齐。
 DIRECTORY_TIMEOUT_S: Final = 8
 MODEL_TIMEOUT_S: Final = 25
 PROBE_TIMEOUT: Final = httpx.Timeout(MODEL_TIMEOUT_S, connect=8.0)
 PROBE_MAX_TOKENS: Final = REASONING_MIN_MAX_TOKENS
 _PROBE_CONCURRENCY: Final = 4
 _PROBE_TOKENS: Final = ("[[MATH_1]]", "[[MATH_2]]", "[[CITE_1]]")
-#: 第一阶段模型目录截断上限。
 _STAGE1_MODELS_MAX: Final = 50
-#: 第一阶段命中以下状态时跳过第二阶段（模型全部记为 ``skipped``）。
 _STAGE2_SKIP: Final = frozenset({"auth_failed", "unreachable", "timeout"})
 _DETAIL_MAX_LEN: Final = 300
 
@@ -94,12 +84,7 @@ def _truncated_verdict(
 
 
 def _probe_error_verdict(e: Exception, api_key: str) -> tuple[ModelProbeVerdict, str]:
-    """将第二阶段异常映射为 ``(verdict, detail)``。
-
-    显式分类 ``EmptyContentError`` 与 ``LengthTruncatedError``：截断时按
-    ``partial_content`` 评估探句质量（短探句保住占位符与中文仍判 ``usable``
-    并附截断说明），避免被误报为 ``http_error``。
-    """
+    """将第二阶段异常映射为 ``(verdict, detail)``；截断时按 ``partial_content`` 判定。"""
     raw = str(e) if isinstance(e, ChatError) else f"{type(e).__name__}: {e}"
     detail = _red(raw, api_key)
     if isinstance(e, ContentFilterError):
@@ -231,10 +216,7 @@ async def probe_channel(
     protocol: str,
     models: Sequence[ModelEntry],
 ) -> ProbeReport:
-    """执行两阶段渠道行为探针并返回强类型 ``ProbeReport``。
-
-    发往上游时使用 ``wire_model``（重定向名优先）；报告字典键统一为本地模型名。
-    """
+    """执行两阶段探针并返回 ``ProbeReport``（上游用 ``wire_model``，键用本地模型名）。"""
     client = ChatClient(base_url=base_url, api_key=api_key, dialect=protocol or "auto")
     at = datetime.now(UTC).isoformat(timespec="seconds")
     fp = key_fingerprint(api_key)

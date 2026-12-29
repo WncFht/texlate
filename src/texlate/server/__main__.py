@@ -1,7 +1,4 @@
-"""``python -m texlate.server`` —— uvicorn 入口。
-
-``--port/--host/--data-dir``；缺省绑 127.0.0.1:8765（local 单机形态）。
-"""
+"""``python -m texlate.server`` uvicorn 入口。"""
 
 from __future__ import annotations
 
@@ -17,7 +14,6 @@ from texlate.core.config import (
 )
 from texlate.core.fs import set_data_dir
 
-#: TCP 端口上限
 _PORT_MAX = 65535
 
 
@@ -57,10 +53,10 @@ def main() -> None:
 
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
-    from texlate.core.logging import configure_server_logging  # noqa: PLC0415
-    from texlate.server.app import create_app  # noqa: PLC0415
-    from texlate.server.http import _exposed_bind_warning  # noqa: PLC0415
-    from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415
+    from texlate.core.logging import configure_server_logging  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.app import create_app  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.http import _exposed_bind_warning  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
     warning = _exposed_bind_warning(args.host)
     if warning is not None:

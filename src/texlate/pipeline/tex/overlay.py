@@ -129,14 +129,7 @@ def apply_fix_overlay(  # noqa: C901, PLR0912, PLR0915 -- 确定性回放多阶�
     *,
     spliced_rels: set[str] | None = None,
 ) -> dict[str, Any]:
-    """将已采集的 ``fix-overlay/`` 回放到新修订版的 ``zh/`` 目录。
-
-    - ``added_files``：原样复制；
-    - ``deleted_files``：直接删除；
-    - 不在 ``spliced_rels`` 中的 ``modified_files``：原样复制；
-    - 在 ``spliced_rels`` 中的 ``modified_files``：按 ``patches.json`` 逐块重放
-      文本差异，保留新重译段落同时保留导言区与宏修复。
-    """
+    """将 ``fix-overlay/`` 回放到 ``zh/``（``spliced_rels`` 走逐块差异重放以保留新译文）。"""
     mpath = overlay_dir / "manifest.json"
     if not mpath.is_file():
         return {"applied_files": [], "applied_hunks": 0, "engine_flags": []}

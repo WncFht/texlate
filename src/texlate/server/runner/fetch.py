@@ -129,7 +129,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv �
                 stage="fetching",
             )
         entry = res.entry
-        assert entry is not None  # noqa: S101
+        assert entry is not None  # noqa: S101 -- OK/HIT 分支保证 entry 非空
         extra: dict[str, object] = {
             "arxiv_id": f"{entry.arxiv_id}v{entry.resolved_version}",
             "title": title or row.get("title") or str(entry.meta.get("title") or ""),
@@ -342,7 +342,7 @@ async def maybe_share_pack(  # noqa: PLR0911 -- 前置条件早退检查
             secrets.api_key,
             force=True,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 -- 共享打包失败仅告警不影响主任务
         runner.emit_warning(
             task_id,
             "share_pack",

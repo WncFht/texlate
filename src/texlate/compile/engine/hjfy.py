@@ -1,20 +1,4 @@
-r"""主力引擎 ``HjfyPdflatexEngine``（``compile/engine/hjfy.py``）。
-
-基于 TeX Live 原生 pdfTeX 内核的 CJK 透明支持引擎：
-
-- 沙箱外幂等预热 ``pdflatex.fmt``（``fcntl.flock`` 并发锁 + 临时目录原子落位），
-  编译时以 ``HJFY_NO_AUTO_FMT=1`` + ``TEXFORMATS=<fmt_dir>:`` + ``extra_read``
-  只读挂入 bwrap；
-- 确定性 6 槽中文字体路径解析（``HJFY_CJK_SERIF`` / ``HJFY_CJK_SERIF_BOLD`` /
-  ``HJFY_CJK_SANS`` / ``HJFY_CJK_SANS_BOLD`` / ``HJFY_CJK_MONO`` /
-  ``HJFY_CJK_ITALIC`` + ``HJFY_CJK_LANG=SC`` + ``HJFY_CJK_SCALE=0.92``），
-  全部解析出的字体父目录统一随 ``extra_read`` 挂入 bwrap 只读白名单；
-- 沙箱外 ``gs`` 预转 ``.eps``/``.ps``/``.epsf``/``.epsi`` → 同目录 ``.pdf``
-  并自动剥除 ``\includegraphics`` 显式 PS 后缀；
-- 轻量中文标签与 ``babel``/``cleveref`` 汉化 ``HJFY_ZH_LOCALIZATION``
-  （经 ``begindocument/end`` 钩子与 ``\captionsenglish`` 避免被 ``babel`` 覆写，
-  零 ``ctex``/``xeCJK``/``fontspec``、零版式/字体劫持，仅 ``expect_cjk=True`` 时注入）。
-"""
+r"""主力引擎 ``HjfyPdflatexEngine``（原生 pdfTeX + 透明 CJK）。"""
 
 from __future__ import annotations
 
@@ -236,9 +220,7 @@ _INCGFX_PS_RX: Final = re.compile(
 _XETEX_DROP: Final[frozenset[str]] = frozenset({"xetex"})
 _XETEX_WORD_RX: Final = re.compile(r"\bxetex\b")
 
-#: 6 个 CJK 字体环境变量槽位的候选文件名表。
-#: 单语种简中 OTF/TTF 严格排在多语种 .ttc 集合之前：hjfy-pdflatex 固定打开 .ttc 的
-#: face index 0（Arch Linux 的 Noto*CJK-*.ttc 中 index 0 为日文字形，忽略 HJFY_CJK_LANG=SC）。
+# 单语种 OTF/TTF 须排在 .ttc 前（hjfy-pdflatex 固定取 face 0）
 _CJK_SLOT_CANDIDATES: Final[dict[str, tuple[str, ...]]] = {
     "HJFY_CJK_SERIF": (
         "NotoSerifCJKsc-Regular.otf",
@@ -378,7 +360,6 @@ def _font_search_roots() -> list[Path]:
 _DEFAULT_FONT_SEARCH_ROOTS: Final = _font_search_roots
 
 
-#: 繁体中文（TC）优先字形候选表：单语种繁中 OTF/TTF 严格排在多语种 .ttc 之前。
 _CJK_SLOT_CANDIDATES_TC: Final[dict[str, tuple[str, ...]]] = {
     "HJFY_CJK_SERIF": (
         "NotoSerifCJKtc-Regular.otf",
@@ -699,7 +680,7 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         with contextlib.ExitStack() as stack:
             fh = stack.enter_context(lock_path.open("a+b"))
             with contextlib.suppress(ImportError, OSError):
-                import fcntl  # noqa: PLC0415
+                import fcntl  # noqa: PLC0415 -- 仅 POSIX 可用
 
                 fcntl.flock(fh, fcntl.LOCK_EX)
                 stack.callback(fcntl.flock, fh, fcntl.LOCK_UN)

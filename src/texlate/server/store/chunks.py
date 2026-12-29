@@ -1,8 +1,4 @@
-"""chunks 聚合 repo：解析产物块行（断点恢复物证）。
-
-``flush_chunk_batch`` 是跨聚合事务（chunks + translation_cache + tasks
-计数器），留在 ``__init__`` 门面编排；这里只出块级件。
-"""
+"""``chunks`` 表仓储：解析产物块行与断点恢复物证。"""
 
 from __future__ import annotations
 
@@ -33,12 +29,8 @@ def _decode_chunk_row(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-#: 预览窄列（``chunks_page``/``chunks_by_seqs`` 共用）——流式预览端点
-#: 消费的固定列集，``src_text``/``translation`` 全文列只走这两路出。
 _PREVIEW_COLS = "seq, chunk_id, kind, status, src_text, translation"
 
-#: copy-latex span 列（``spans_by_seqs`` 专用）——``_PREVIEW_COLS`` 无
-#: ``src_file``/``byte_*`` span 列，不复用。
 _SPAN_COLS = "seq, chunk_id, src_file, byte_start, byte_end, kind, src_text"
 
 
@@ -46,13 +38,7 @@ class ChunkRepo(_Repo):
     """``chunks`` 表仓储，负责分块写入与查询。"""
 
     def insert_chunks(self, task_id: str, rows: list[dict[str, Any]]) -> None:
-        """批量插 chunks（parsing 完成物证）。
-
-        executemany 中途失败会留下未提交的隐式事务——下一个无关
-        ``commit()`` 会把半成品 chunks 静默落库（``has_chunks`` 误判
-        parsing 完成、resume 拿残缺块集跑翻译）。显式事务 + 失败
-        rollback，与 ``flush_chunk_batch`` 同口径。
-        """
+        """显式事务批量插入 chunks，防中途失败留下半成品误判 parsing 完成。"""
         with self._tx() as conn:
             conn.executemany(
                 "INSERT INTO chunks (task_id, seq, chunk_id, src_file,"
@@ -196,13 +182,7 @@ class ChunkRepo(_Repo):
     def chunks_page(
         self, task_id: str, *, offset: int = 0, limit: int = 100
     ) -> tuple[list[dict[str, Any]], int]:
-        """Chunks 窄列分页（流式预览端点 U1 供）→ ``(rows, total)``，seq 升序。
-
-        只选预览消费列（``seq/chunk_id/kind/status/src_text/translation``）；
-        ``src_text``/``translation`` 是全文列，``limit`` 钳
-        ``[0, CHUNKS_PAGE_MAX]``、``offset`` 钳 ``≥0``——负值/超限按边界
-        收，不炸调用方。
-        """
+        """窄列分页返回 ``(rows, total)``（``limit`` 钳 ``[0, CHUNKS_PAGE_MAX]``）。"""
         lim = max(0, min(int(limit), CHUNKS_PAGE_MAX))
         off = max(0, int(offset))
         rows = self.conn.execute(
@@ -215,11 +195,7 @@ class ChunkRepo(_Repo):
     def chunks_by_seqs(
         self, task_id: str, seqs: list[int]
     ) -> tuple[list[dict[str, Any]], int]:
-        """按 seq 集定点取块（增量轮询供：web 端按 SSE 已知状态只拉脏 seq）。
-
-        ``(rows, total)``——rows 仅命中 seq，seq 升序；total 仍是全集大小
-        （与 ``chunks_page`` 同契约，前端分页计数不换语义）。空 seqs 短路。
-        """
+        """按 seq 集定点返回 ``(rows, total)``（``total`` 仍为全集大小）。"""
         total = self._count(task_id)
         if not seqs:
             return [], total
@@ -232,12 +208,7 @@ class ChunkRepo(_Repo):
         return [dict(r) for r in rows], total
 
     def spans_by_seqs(self, task_id: str, seqs: list[int]) -> list[dict[str, Any]]:
-        """按 seq 集取 span 列（copy-latex ``POST /latex`` 供）→ seq 升序命中行。
-
-        列集 ``seq,chunk_id,src_file,byte_start,byte_end,kind,src_text``——
-        ``byte_*`` 是 ``decode_tex`` 后 str 的字符偏移（列名谎称，切片方
-        负责对 str 切）。空 seqs 短路。
-        """
+        """按 seq 集取 span 列（``byte_*`` 为 ``decode_tex`` 后字符串的字符偏移）。"""
         if not seqs:
             return []
         rows = self.conn.execute(
@@ -287,11 +258,7 @@ class ChunkRepo(_Repo):
         )
 
     def chunk_counts(self, task_id: str) -> dict[str, int]:
-        """Counters 聚合：total/done(已处理含失败)/failed(回退 + 失败)。
-
-        缓存命中数不在 chunks 表粒度——真值见 ``tasks.cached_chunks``
-        （``flush_chunk_batch`` 计数落列 → snapshot.counters.cached）。
-        """
+        """聚合 ``total`` / ``done`` / ``failed``（缓存命中数存于 ``tasks.cached_chunks``）。"""
         row = self.conn.execute(
             "SELECT COUNT(*) AS total,"
             " SUM(CASE WHEN status IN ('ok','fallback_orig','failed')"

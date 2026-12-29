@@ -1,11 +1,4 @@
-"""xlat 错误面：ChatError 分类学 + HTTP 状态归类 + 分支判据 + 脱敏/传输包装。
-
-``xlat.client`` 内部子模块：HTTP/协议层错误分类学、``classify_status``
-状态码→异常映射（docs/spec/translate.md HTTP 层）、
-``_raise_for_finish`` 终态闸与传输族异常包装——
-全部经 ``client`` 门面回引，``from texlate.llm.gateway.client import X`` 钉点面不变。
-叶子不引 ``client``（环断）。
-"""
+"""HTTP/协议层错误分类学、状态码映射与传输异常包装。"""
 
 from __future__ import annotations
 
@@ -17,9 +10,6 @@ import httpx
 from texlate.core.text import SECRET_PATTERNS as _SECRET_PATTERNS
 from texlate.core.text import scrub
 
-# ---------------------------------------------------------------- 常量
-
-#: HTTP 状态码（classify 判定表）
 HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
 HTTP_UNAUTHORIZED = 401
@@ -27,15 +17,9 @@ HTTP_FORBIDDEN = 403
 HTTP_PAYMENT_REQUIRED = 402
 HTTP_NOT_FOUND = 404
 HTTP_TOO_MANY_REQUESTS = 429
-#: 除 429 外的可重试 4xx
 RETRYABLE_4XX = frozenset({408, 409, 425})
-#: 5xx 下限
 SERVER_ERROR_MIN = 500
-#: Retry-After 尊重上限（超过直接拒，不等）
 MAX_RETRY_AFTER_S = 60.0
-
-
-# ---------------------------------------------------------------- 错误分类（docs/spec/translate.md HTTP 层）
 
 
 class XlatError(Exception):
@@ -56,12 +40,7 @@ class ChatError(XlatError):
         usage: object = None,
         model: str = "",
     ) -> None:
-        """HTTP 层错误：status（传输层 -1）+ retryable + retry_after + 可选用量。
-
-        ``max_tries`` 收窄该错误在 ``call_with_backoff`` 里的总尝试数
-        （None = 跟随 RetryPolicy.max_tries）；``usage`` 携带 200 终态违约
-        （截断/空返回/过滤）前的已计费 token 用量，供先记账后抛错铁律消费。
-        """
+        """构造 HTTP/协议层错误（``status=-1`` 表传输层错误；``usage`` 供先记账后抛错）。"""
         super().__init__(message)
         self.status = status
         self.retryable = retryable
@@ -88,15 +67,7 @@ class ClientRejectedError(ChatError):
 
 
 class ContentFilterError(ChatError):
-    """上游内容过滤拒答（400 ``error.code`` / 200 ``finish_reason`` / anthropic ``refusal``）。
-
-    按内容判死的确定性拒绝：同模重试必同死，但**换模有救**（过滤策略随
-    provider/模型而异；上游 BabelDOC #580 多模回退路径生产实证同判）。
-    ``retryable=True`` 不为同模退避（``max_tries=1`` 零翻身防放大），
-    是喂 ``_batch_call`` ``not retryable→整批 skip`` 短路转 degrade-to-singles——
-    一个毒 chunk 不再把整批拖回原文。
-    ``status`` 记真实 HTTP 码（200 形=合同违约族，400 形=请求拒绝）。
-    """
+    """上游内容过滤拒答；``retryable=True`` 且 ``max_tries=1`` 以触发换模或拆单而不盲目同模重试。"""
 
     def __init__(
         self,
@@ -122,12 +93,7 @@ class RetryableHTTPError(ChatError):
 
 
 class LengthTruncatedError(ChatError):
-    """`finish_reason=="length"`——输出被截断，交由语义二分层拆分处理。
-
-    ``max_tries=1`` 避免传输层同参数盲重试（直接交上层拆批/按句二分），
-    且禁止在模型回退链静默切模（保留热 KV 前缀与语义拆分路径）。
-    ``status`` 记 200——与 Empty/Malformed 同族合同违约。
-    """
+    """``finish_reason=="length"`` 截断；``max_tries=1`` 直接交由上层拆批或二分。"""
 
     def __init__(
         self,
@@ -150,11 +116,7 @@ class LengthTruncatedError(ChatError):
 
 
 class EmptyContentError(ChatError):
-    """HTTP 200 但 content 为空（reasoning 模型预算被思考烧光的典型形态）。
-
-    retryable 但 ``max_tries=2``（只翻身一次），且禁止在模型回退链静默切模。
-    ``status`` 记真实 HTTP 码 200：这是合同违约不是传输故障。
-    """
+    """HTTP 200 但正文为空；``retryable=True`` 且 ``max_tries=2``。"""
 
     def __init__(
         self,
@@ -175,13 +137,7 @@ class EmptyContentError(ChatError):
 
 
 class MalformedResponseError(ChatError):
-    """HTTP 200 但响应体非协议形态（非 JSON / choices 空 / 形状不符）。
-
-    与 ``EmptyContentError`` 同族——200 合同违约而非传输故障：网关/前置
-    代理瞬时吐 HTML 错误页或半截 JSON 是实测形态，retryable 才有翻身机会；
-    ``max_tries=2`` 封顶（持续畸形 = 端点坏了，不烧满 policy 上限）。
-    ``status`` 记 200 让退避走 base·2^attempt、回退路径判定 switchable。
-    """
+    """HTTP 200 但响应体非协议形态；``retryable=True`` 且 ``max_tries=2``。"""
 
     def __init__(self, message: str) -> None:
         """畸形 200 响应：retryable + 总尝试数封顶 2。"""
@@ -189,30 +145,23 @@ class MalformedResponseError(ChatError):
 
 
 def _retry_after(headers: httpx.Headers) -> float | None:
-    """解析 Retry-After 头（秒数或 HTTP-date）；>60s 不等直接拒。"""
+    """解析 Retry-After 头（仅接受 ≤60s 的 ASCII 十进制秒数，否则返回 ``None``）。"""
     raw = headers.get("retry-after")
     if not raw:
         return None
     raw = raw.strip()
-    # isascii 闸：str.isdigit 覆盖 Unicode No 类（²³¹ 等上标——latin-1 线上字节
-    # 0xB9/0xB2/0xB3 解码形态），float() 解析不了它们，不闸会漏 ValueError
+    # str.isdigit 含 Unicode 上标数字，float() 无法解析
     if raw.isascii() and raw.isdigit():
         secs = float(raw)
         return secs if secs <= MAX_RETRY_AFTER_S else None
-    # HTTP-date 形态退化为 None（不值得为它引 email.utils 解析链）
     return None
 
 
 def _body_retry_after(body: str) -> float | None:
-    """从错误 JSON body 的 `error.retry_after` 读秒数。
-
-    部分网关将 429 的 retry_after 放在 JSON body 而无 HTTP Retry-After 头，
-    故 body 优先、header 兜底。
-    """
+    """从错误 JSON ``error.retry_after`` 读取秒数（429 时优先于响应头）。"""
     try:
         data = json.loads(body)
     except (json.JSONDecodeError, TypeError, RecursionError):
-        # RecursionError：网关可构造 KB 级超深嵌套（[~20000 层撞解释器上限）
         return None
     err = data.get("error") if isinstance(data, dict) else None
     raw = err.get("retry_after") if isinstance(err, dict) else None
@@ -225,18 +174,7 @@ def _body_retry_after(body: str) -> float | None:
 def classify_status(
     status: int, redacted_body: str, headers: httpx.Headers
 ) -> ChatError:
-    """HTTP 状态码 → 异常类型（docs/spec/translate.md 状态码分类表）。
-
-    429 的 retry_after 解析序：body `error.retry_after` → header `Retry-After`
-    → 无（退 `3^attempt` 下限 5s）。429 是多租户共享流量触发（healthz 常驻他户
-    22~26 active），与本地并发宽度无关——不为它缩 Semaphore。
-
-    ``redacted_body`` 契约=调用侧已按自家 api_key 脱敏的响应体（字面 key
-    只有调用侧知道，函数内模式级 ``scrub`` 管不了它）；进异常消息前再
-    过一次 ``scrub(..., strict=True)``（幂等——pattern 级 secret 形态的防御兜底，
-    预脱敏文本二次过不变）。``_body_retry_after`` 吃同一脱敏串——脱敏可能把
-    JSON 搅坏致 retry_after 解析不到，属可接受降级（回退 header/默认）。
-    """
+    """将 HTTP 状态码映射为 ``ChatError`` 子类；``redacted_body`` 须已按 api_key 脱敏。"""
     msg = f"HTTP {status}: {scrub(redacted_body, strict=True)[:300]}"
     if status in (HTTP_UNAUTHORIZED, HTTP_FORBIDDEN):
         return AuthError(msg, status=status)
@@ -261,11 +199,7 @@ def classify_status(
 
 
 def is_transient_provider_error(e: BaseException) -> bool:
-    """判定是否为可降级单块重试的瞬时 provider/传输错误。
-
-    覆盖超时、429 限流、408/409/425/5xx 以及网络/流中断；排除
-    401/403/402/404 与非重试 4xx 等致命错误，避免无意义放大。
-    """
+    """判定是否为可降级单块重试的瞬时 provider/传输错误（排除 401/402/403/404 与非重试 4xx）。"""
     if isinstance(e, TimeoutError):
         return True
     if not isinstance(e, ChatError):
@@ -303,13 +237,7 @@ def _raise_for_finish(
     usage: object = None,
     model: str = "",
 ) -> None:
-    """finish_reason 异常态早抛——``length``/``content_filter``/空正文三分支。
-
-    ``content_filter`` 携带的半截正文不可用——静默接受会把过滤截断译文落盘。
-    ``detail`` 带方言侧原始诊断（anthropic ``stop_reason`` 原文、responses
-    ``incomplete_details.reason``/refusal 文本），``[..]`` 尾缀进错误消息。
-    ``usage`` 与 ``model`` 挂载到异常实例，确保客户端先记账后重抛。
-    """
+    """对 ``length`` / ``content_filter`` / 空正文早抛并挂载 ``usage`` 与 ``model``。"""
     suffix = f" [{detail}]" if detail else ""
     if finish == "length" and not content:
         msg = (
@@ -332,14 +260,9 @@ def _raise_for_finish(
         raise EmptyContentError(msg, usage=usage, model=model)
 
 
-# ---------------------------------------------------------------- 脱敏
-
-#: 严档 secret 形态表——单源 ``core.text.SECRET_PATTERNS``，本模块
-#: 别名转口保 ``xlat._errors._SECRET_PATTERNS`` 钉点名不变；
-#: 覆盖不变量 ``tests/llm/test_secret_patterns.py`` 钉住。
+#: 转口保留模块属性名供单测检查覆盖率
 _ = _SECRET_PATTERNS
 
-#: 传输族异常四元组——``except`` 子句直接吃元组；``_chat_once``/``get_json`` 同源
 _TRANSPORT_ERRORS = (
     httpx.InvalidURL,
     httpx.TransportError,

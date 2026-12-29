@@ -1,7 +1,4 @@
-"""``tasks`` 表仓储：任务建行、查询、状态机迁移与启动恢复。
-
-所有方法经 ``self.conn`` 复用 ``Store`` 管理的共享 SQLite 连接。
-"""
+"""``tasks`` 表仓储：建行、查询、状态机迁移与启动恢复。"""
 
 from __future__ import annotations
 
@@ -29,15 +26,9 @@ if TYPE_CHECKING:
     import sqlite3
 
 
-# ``_CACHE_KEY_HELD_STATUSES`` 与 ``_READABLE_SQL`` 单源在 ``_common.py``，
-# 直接插值至 ``DDL`` ``uq_tasks_cachekey_active`` 谓词以保同集同序。
-
-#: 终态 IN 列表/绑定参数渲染件——terminal_task_ids/retention_candidates/
-#: terminal_oldest_first 三处共用（sorted 序固定，占位符与参数一一对应）。
 _TERMINAL_IN = f"({_qmarks(TERMINAL_STATUSES)})"
 _TERMINAL_ARGS: tuple[str, ...] = tuple(sorted(TERMINAL_STATUSES))
 
-#: 排除 mock 任务行：使用强类型整型列 ``is_mock`` 替代 ``json_extract``。
 _MOCK_RUN_EXCLUDE = " AND is_mock = 0"
 
 
@@ -136,11 +127,7 @@ class TaskRepo(_Repo):
         return rows, total
 
     def find_active_by_cache_key(self, cache_key: str) -> dict[str, Any] | None:
-        """同 cache_key 的 ACTIVE/interrupted 任务（部分唯一索引覆盖集）。
-
-        IN 列表渲染字面量（``_CACHE_KEY_HELD_STATUSES``，与 DDL 谓词同集）
-        而非绑定参数——参数化丢部分索引资格，见常量注。
-        """
+        """查同 ``cache_key`` 占槽任务（渲染字面量 IN 列表以保留部分唯一索引资格）。"""
         row = self.conn.execute(
             "SELECT * FROM tasks WHERE cache_key = ? AND status IN"  # noqa: S608 -- 状态集为内部枚举字面量渲染，cache_key 仍走绑定
             f" ({_sql_str_list(_CACHE_KEY_HELD_STATUSES)})"
@@ -153,12 +140,7 @@ class TaskRepo(_Repo):
     def find_needs_auth_by_cache_key(
         self, cache_key: str, *, tenant: str | None = None
     ) -> dict[str, Any] | None:
-        """查找同 ``cache_key`` 的 ``needs_auth`` 终态任务，供缺 key 重交复用。
-
-        ``needs_auth`` 不在 ``uq_tasks_cachekey_active`` 谓词内（不占唯一
-        槽），同键重复提交不产生 IntegrityError——建行侧必须显式查本函数
-        才能 200 收编到既有缺 key 行（用户补 key 走该行的 retry 通道）。
-        """
+        """查同 ``cache_key`` 的 ``needs_auth`` 终态行（不占唯一索引，需显式收编）。"""
         row = self.conn.execute(
             "SELECT * FROM tasks WHERE cache_key = ? AND status = 'needs_auth'"
             " AND (? IS NULL OR tenant = ?) ORDER BY created_at DESC LIMIT 1",
@@ -169,13 +151,7 @@ class TaskRepo(_Repo):
     def find_reusable(
         self, cache_key: str, *, tenant: str | None = None
     ) -> dict[str, Any] | None:
-        """同 cache_key 已完成任务——reuse 命中依据（仅 ``done``）。
-
-        ``partial`` 不收：partial 是降级交付（inject/route reject、修复链未
-        收敛），``_finish_reuse`` 会原样镜像其终态 + ``error_json``——把腐
-        产物克隆给后来者等于毒传播。partial 命中方应走真跑（修复链可能
-        收敛成 done）。``mock_run`` 标记行同样不收，避免 mock 译文被复用。
-        """
+        """查同 ``cache_key`` 的非 mock ``done`` 任务（排除 ``partial`` 防降级产物传播）。"""
         row = self.conn.execute(
             "SELECT * FROM tasks WHERE cache_key = ? AND status = 'done'"  # noqa: S608 -- _MOCK_RUN_EXCLUDE 是模块内常量片段，非外部输入
             f"{_MOCK_RUN_EXCLUDE}"
@@ -227,12 +203,7 @@ class TaskRepo(_Repo):
         return [str(r["id"]) for r in rows]
 
     def queued_rows(self) -> list[dict[str, Any]]:
-        """库内残留 ``queued`` 行（header 源除外）——``TaskRunner`` 重启补放面。
-
-        窄列 ``id``/``model``，``created_at, id`` 升序——与内存队列 FIFO
-        同口径。header 凭证随进程死亡不可恢复（``recover_startup`` 已分流
-        ``needs_auth``），此处防御性排除。
-        """
+        """返回非 header 源的残留 ``queued`` 行（按 FIFO 序），供启动重放。"""
         rows = self.conn.execute(
             "SELECT id, model FROM tasks WHERE status = 'queued'"
             " AND auth_source != 'header' ORDER BY created_at, id"
@@ -261,8 +232,6 @@ class TaskRepo(_Repo):
             cur = self.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
         return cur.rowcount > 0
 
-    # ------------------------------------------------------------ 状态迁移
-
     def transition(  # noqa: C901, PLR0913 -- 状态机守卫 + 字段表平铺
         self,
         task_id: str,
@@ -274,17 +243,7 @@ class TaskRepo(_Repo):
         error: dict[str, Any] | object | None = _UNSET,
         force: bool = False,
     ) -> dict[str, Any]:
-        """守卫迁移。``force`` 为 runner 内部通道（状态机正向推进）。
-
-        API 侧只允许 cancel（ACTIVE→cancelled）与 retry
-        （RETRYABLE_FROM→queued）——其余迁移一律 TransitionError。
-
-        读 - 判 - 写（get → 守卫判定 → UPDATE）整体同步执行、无 await：
-        单写者纪律下全部调用都在 loop 线程串行（工作线程经事件循环
-        回弹；``check_same_thread`` 缺省开——越线程直调
-        当场 ``ProgrammingError`` 炸响而非静默竞写），判定与写之间无
-        插入窗，不需要 ``UPDATE ... WHERE status=?`` 条件写兜底。
-        """
+        """同步守卫迁移（单写者 loop 串行无 await；非 ``force`` 仅允许 cancel/retry）。"""
         with self._tx():
             row = self.get(task_id)
             if row is None:
@@ -377,9 +336,7 @@ class TaskRepo(_Repo):
                     n_needs_auth += 1
                 else:
                     n_interrupted += 1
-            # queued + header 源：凭证只活在死亡进程的内存 secrets 里，
-            # 永远等不到——分流 needs_auth（用户带 key retry 可续）；其余
-            # queued 由 TaskRunner.start 重放回内存队列续跑
+            # queued + header 凭据已随旧进程丢失，分流为 needs_auth
             now_q = time.time()
             n_needs_auth += conn.execute(
                 "UPDATE tasks SET status = 'needs_auth', stage = NULL,"

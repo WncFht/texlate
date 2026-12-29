@@ -8,13 +8,7 @@ from texlate.latex.mouth import (
 
 
 def _surface(toks: list[Tok] | tuple[Tok, ...]) -> str:
-    r"""Token 表面文本：cs → ``\name``，其余 → ``text``（分类/名拼接用）。
-
-    cs 后紧邻 letter token 补一个空格——``\text foo`` 源里被吸收的空白
-    在 token 流里已不存在，不补则 ``\textfoo`` 被 ``_STRIP_CS_RX`` 整体
-    当命令名剥掉，含文本的体误判 opaque（``\begin{`` 不受影响：
-    lbrace 非 letter）。
-    """
+    # cs 后紧邻 letter 补空格，防被当成合并控制词剥掉
     parts: list[str] = []
     n = len(toks)
     for i, t in enumerate(toks):
@@ -28,16 +22,10 @@ def _surface(toks: list[Tok] | tuple[Tok, ...]) -> str:
 
 
 def _tok_eq(a: Tok, b: Tok) -> bool:
-    """Token 结构相等（kind+text；忽略 pos/gen）。"""
     return a.kind == b.kind and a.text == b.text
 
 
 def _bare_cs(body: list[Tok]) -> Tok | None:
-    r"""体为单枚 cs（边沿空白不计）→ 该 cs；否则 ``None``。
-
-    ``\newcommand{\nc}{\newcommand}`` 纯别名形的判据——edge-stripped
-    只认一枚，多 token 体（``\foo\bar``）不走别名路。
-    """
     i, j = 0, len(body)
     while i < j and body[i].kind in ("space", "eol_par"):
         i += 1
@@ -49,17 +37,9 @@ def _bare_cs(body: list[Tok]) -> Tok | None:
 
 
 def _has_at_cs(body: list[Tok]) -> bool:
-    r"""体含 @-letter cs token（``\@startsection``/``\z@``/裸 ``\@``）。
-
-    @ 收进 cs 名只在 ``\makeatletter`` 语境成立；展开把 ``\@x`` 序列化进
-    正文（@=other）会重解析为 ``\@``+字母（``\spacefactor`` 义）——替换体
-    离开 makeatletter 即不可编译，此类宏只能 opaque 原样保留调用点，编译期
-    由 tex 内被保留的 def 自己展开。
-    """
+    # 含 @ 的控制序列离开 \makeatletter 后不可重解析，须保持 opaque
     if any(t.kind == "cs" and "@" in t.text for t in body):
         return True
-    # ``\csname a@b\endcsname``：@ 以 letter/other 身份进体，csname 在展开期
-    # 才合成 @-cs——同源泄漏的第二路径，同判 opaque。
     if any(t.kind == "cs" and t.text == "csname" for t in body):
         return any(t.kind in ("letter", "other") and t.text == "@" for t in body)
     return False
@@ -68,15 +48,7 @@ def _has_at_cs(body: list[Tok]) -> bool:
 def expand_def(
     body: list[Tok], params: dict[int, list[Tok] | None], trig: Tok
 ) -> list[Tok]:
-    r"""``#n`` 代入。
-
-    - ``##`` → 字面 ``#``；``#``+数字 → ``params[k]``（参数 token 保持自身
-      pos/gen——它们是真实源 token）；``#``+非数字 → 容忍为字面 ``#``（不崩）；
-    - ``previous == 'ifx'`` 时参数外包 ``{ }``；
-    - 体产出的 token 打 ``gen=trig.gen+1``、``origin=最外层调用点``——顶层
-      调用的 origin 先打 ``trig.pos``（cs 名），``_invoke`` 返回前由
-      ``_stamp_call_origin`` 补打为含 args 的整调用区间。
-    """
+    r"""展开宏体中的 ``#n`` 与 ``##`` 参数占位符。"""
     gen = trig.gen + 1
     origin = trig.origin or trig.pos
     out: list[Tok] = []

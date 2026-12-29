@@ -1,9 +1,4 @@
-"""pipeline Translator 协议 + 网关适配域。
-
-``Translator`` 是最小编排协议：真路径 = ``GatewayTranslator``（ChatClient +
-HTTP 退避 + scope 并发限流 + ``prompt_cache_key`` 透传，已废除 8k→32k 盲放大），
-mock 路径 = ``.mock.MockTranslator``。
-"""
+"""``Translator`` 最小编排协议与 ``GatewayTranslator`` 网关适配器。"""
 
 from __future__ import annotations
 
@@ -24,16 +19,9 @@ from texlate.llm.protocol.retry import RetryPolicy, call_with_backoff
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
 
-# ---------------------------------------------------------------- scope 信号量池
-
 
 class _ScopePool:
-    """``(running loop, scope)`` → ``asyncio.Semaphore`` 分桶池——进程级限流面。
-
-    ``asyncio.Semaphore`` 是 loop-affine（首次阻塞 acquire 绑当时
-    loop）——ephemeral loop（doc 路 ``asyncio.run``）与主 loop 的同名
-    scope 必须分桶，跨 loop 复用即 "attached to a different loop"。
-    """
+    """按 ``(running loop, scope)`` 分桶的信号量池（避免 ``Semaphore`` 跨 loop 绑定报错）。"""
 
     def __init__(self) -> None:
         self._buckets: dict[
@@ -84,10 +72,7 @@ class _ScopePool:
         return _release
 
 
-#: 进程级 scope 信号量池单例——服务/渠道/模型三层并发上限的承载件
 _scope_pool = _ScopePool()
-
-# ---------------------------------------------------------------- Translator 协议
 
 
 class Translator(Protocol):
@@ -135,16 +120,12 @@ async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate
     return await translator.translate(**kwargs)
 
 
-#: LLM 输出裸 C0 控制符（``\x09\x0a\x0d`` 合法空白保留）——剥除防 JSON 解析拒收与 TeX 编译报错
+#: 剥除裸 C0 控制符（保留 \t\n\r），防 JSON 解析拒收与 TeX 编译报错
 _C0_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class GatewayTranslator:
-    """``ChatClient`` 的 Translator 适配：HTTP 退避 + scope 限流 + ``prompt_cache_key`` 透传。
-
-    遇到 ``LengthTruncatedError`` 不再盲目放大 ``8k → 32k`` 重试，而是直接上抛交由
-    上层语义二分（批拆半 / 单块按句二分）在热前缀上拆分处理。
-    """
+    """``ChatClient`` 适配：HTTP 退避 + scope 限流 + ``prompt_cache_key`` 透传；截断直接上抛。"""
 
     def __init__(  # noqa: PLR0913 -- client/model + policy/chain/limit/effort 独立旋钮
         self,
@@ -183,7 +164,7 @@ class GatewayTranslator:
                 max_tokens=max_tokens,
                 extra=dict(adapter.fixed_extra),
             )
-        # 渠道显式配置的非空 reasoning_effort 始终优先；仅自动/未配置时接受阶段档位提示
+        # 渠道显式 reasoning_effort 优先，未配置时才用阶段提示
         effective_effort = self.reasoning_effort or (reasoning_effort or "")
         return ChatOptions(
             temperature=temperature,

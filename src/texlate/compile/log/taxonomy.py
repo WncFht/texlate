@@ -1,9 +1,4 @@
-r"""编译错误分类器与归因桶（``compile/log/taxonomy.py``）。
-
-消费 ``compile.log.texlog.ParsedLog`` 与 ``compile/log/taxonomy_rules.py`` 中的规则表，
-为 ``compile/log/judge.py``、``compile/fix/fixloop.py`` 和 ``pipeline/logfix.py`` 提供统一的
-错误分类与归因桶匹配。
-"""
+r"""编译错误分类器与归因桶。"""
 
 from __future__ import annotations
 

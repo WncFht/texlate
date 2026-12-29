@@ -1,9 +1,4 @@
-r"""xlat 输入契约与跨层占位符原语（L0）。
-
-``ChunkIn`` 是翻译管线的输入块类型；``KIND_ALIASES`` / ``normalize_kind``
-是 scanner context → 六 kind 的归一表；``PH_RX`` / ``PhIssuer`` 是
-``[[TYPE_n]]`` 占位符词法与单调签发器单源。
-"""
+r"""xlat 输入契约与占位符原语（L0）。"""
 
 from __future__ import annotations
 
@@ -50,8 +45,7 @@ class ChunkIn:
     chunk_id: str
     content: str
     kind: str = "para"
-    #: ``{ph_token: 原文 fragment}``——recover_copied_tokens 的判定底账；
-    #: 给了才启用阶梯的抄回修复分支（None = 不启用）。
+    #: ``{ph_token: 原文 fragment}``；非 ``None`` 时启用抄回修复。
     ph_fragments: dict[str, str] | None = None
 
 

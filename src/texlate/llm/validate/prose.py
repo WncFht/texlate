@@ -23,8 +23,6 @@ from texlate.llm.validate.tables import (
 )
 from texlate.llm.validate.tex import COMMENT_PH_RX
 
-# ---------------------------------------------------------------- 残英与专名 helper
-
 _RESID_EN_MIN_EST: Final = 10
 _RESID_EN_NAME_MIN_TOKENS: Final = 3
 _RESID_EN_NAME_CAP_SHARE: Final = 0.70
@@ -167,8 +165,6 @@ def residual_en_net(src: str, zh: str) -> list[str]:
     return hits
 
 
-# ---------------------------------------------------------------- 散文规则
-
 _MIN_PROSE_TOKENS: Final = 10
 _MIN_LATIN_FOR_CJK_CHECK: Final = 8
 _NONLING_RX: Final = re.compile(
@@ -255,9 +251,6 @@ def _check_residual_en(ctx: _Ctx) -> None:
         )
         for run in residual_en_net(ctx.src, ctx.zh)
     )
-
-
-# ---------------------------------------------------------------- 交付守卫
 
 
 def _tail_unterminated_comment(toks: list[tuple[str, str, int]], sm: str) -> str | None:

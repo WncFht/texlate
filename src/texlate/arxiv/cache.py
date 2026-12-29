@@ -1,18 +1,4 @@
-r"""source-tier 钉版缓存（docs/spec/arxiv-source.md）。
-
-布局（``root`` 默认 ``cache/src``，由调用方给）::
-
-    {root}/{arxiv_id}v{resolved_version}/
-        raw.{tar.gz|gz|pdf|bin}   原始 blob 字节原样（可重放）
-        extracted/                过滤后树（pdf_only/unknown 无此目录）
-        files.txt                 每行一个相对路径
-        mtree.txt                 path<TAB>size<TAB>sha256<TAB>kind[<TAB>-> target][<TAB>stub]
-        meta.json                 requested_id/resolved_version/etag/…
-
-缓存键永远用 **resolved version**（裸 id 经 HEAD 文件名解析出 vN）。
-发布原子化：``.staging-{uuid}`` 构建 → ``Path.rename`` 换入；已有目录先改名
-``.old-{uuid}`` 备份，换入失败回滚（借 arxiv-to-prompt 的模式）。
-"""
+r"""source-tier 钉版缓存（``{root}/{id}v{n}/``，staging + backup 原子换入）。"""
 
 from __future__ import annotations
 
@@ -35,12 +21,7 @@ def default_cache_root() -> Path:
     return cache_root() / "src"
 
 
-#: find_versions 的 glob 消毒：id 只许这些字符（glob 元字符 ``*?[]`` 全拒）
 _SAFE_GLOB_ID: re.Pattern[str] = re.compile(r"[A-Za-z0-9._/-]+")
-
-#: ``resolved_version`` 入路径前的上界——版本号取自 content-disposition
-#: 文件名/调用方钉版，无界会把 ``{id}v{ver}`` 目录名吹超 NAME_MAX，stat
-#: 抛 ENAMETOOLONG 成崩溃路径。真实 arXiv 版本远低于此。
 _MAX_RESOLVED_VERSION: Final = 999_999
 
 
@@ -82,13 +63,7 @@ class SourceCache:
         self.root = Path(root) if root is not None else default_cache_root()
 
     def entry_dir(self, arxiv_id: str, resolved_version: int) -> Path:
-        """条目目录（旧式 id 自带 archive/ 段，自然嵌套）。
-
-        id 逃逸 root 或版本号越界（<1 或超 ``_MAX_RESOLVED_VERSION``）→
-        ``CacheError``（路径穿越与不可表示版本统一硬拒，入路径前最后拦截点）。
-        NUL/ENAMETOOLONG/symlink loop 等病态 id → 同 ``CacheError``（经
-        ``core.fs.safe_resolve`` 收口——调用方错误语义与越界分支一致）。
-        """
+        """返回条目目录；越界、逃逸 ``root`` 或不可表示路径抛 ``CacheError``。"""
         if not 1 <= resolved_version <= _MAX_RESOLVED_VERSION:
             msg = f"resolved_version out of range: {resolved_version}"
             raise CacheError(msg)
@@ -104,12 +79,7 @@ class SourceCache:
         return d
 
     def find_versions(self, arxiv_id: str) -> list[int]:
-        """已缓存版本清单（升序）。id 含 glob 元字符或 ``..`` 段直接空集。
-
-        前导 ``/`` 也要拒——``_SAFE_GLOB_ID`` 字符集放行 ``/``，但
-        ``/etc`` 会让 ``root.glob("/etcv*")`` 成绝对模式抛
-        ``NotImplementedError``。
-        """
+        """返回已缓存版本号（升序）；含 glob 元字符、前导 ``/`` 或 ``..`` 时返回空集。"""
         if (
             not _SAFE_GLOB_ID.fullmatch(arxiv_id)
             or arxiv_id.startswith("/")
@@ -179,8 +149,7 @@ class SourceCache:
                 backup.rename(dest)  # 回滚
             raise
         if backup is not None:
-            # 备份可能是散文件（dest 位曾被 stray file 占用）——rmtree 对
-            # 非目录静默失败会留 .old-* 残渣
+            # 备份可能是散文件，rmtree 对非目录静默失败会留残渣。
             if backup.is_dir() and not backup.is_symlink():
                 shutil.rmtree(backup, ignore_errors=True)
             else:

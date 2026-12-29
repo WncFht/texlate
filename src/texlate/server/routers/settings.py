@@ -1,9 +1,4 @@
-"""settings 路由：public 读面 + 合并写（任务策略/外观/配额键）。
-
-端点面全部归 ``routers/channels.py``（渠道表/路由/探针/预设）——
-``/api/settings/test`` 探活与 ``/api/providers`` 预设目录已撤。
-server 形态写路径由 ``_settings_write_gate`` 关闭（settings.json/env 管理）。
-"""
+"""settings 路由：读取与局部更新（server 模式关闭写路径）。"""
 
 from __future__ import annotations
 
@@ -25,19 +20,12 @@ if TYPE_CHECKING:
 
     from texlate.server.routers.deps import AppDeps
 
-#: server 形态 ``GET /api/settings`` 摘键：前端不消费且泄漏部署拓扑
-#: （``glossary_dir`` 宿主文件系统路径、``cors_origins`` 部署方跨域策略）。
-#: ``quota_*`` 保留——多租户下配额上限是租户自身策略面，非拓扑。
+#: server 模式隐藏部署拓扑键（保留 quota_* 供租户查看）
 _SERVER_SETTINGS_HIDDEN = frozenset({"cors_origins", "glossary_dir"})
 
 
 def _settings_write_gate() -> None:
-    """Server 模式 settings 写路径关闭（PUT settings 是本地单机默认形态）。
-
-    多租户形态下 settings.json 是部署方全局配置——租户可写即可改
-    配额/CORS/glossary_dir 越部署方管理面。server 形态的写管理走
-    settings.json 文件 / env / CLI。
-    """
+    """Server 模式禁止通过 API 修改全局 ``settings.json``。"""
     if server_mode() == "server":
         raise _api_error(
             403,

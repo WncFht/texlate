@@ -1,31 +1,4 @@
-"""DOCX 双语插译管线（python-docx deepcopy ``w:p`` + ``addnext``）。
-
-遍历面：
-
-- 正文段落 + 表格 + 文本框 + ``w:sdt`` 内容控件：``body.iter(w:p)`` 一次全
-  覆盖——``w:p`` 不可能嵌套，descendant iter 按文档序命中全部（含表格
-  单元格、``w:txbxContent``、``w:sdtContent`` 内的段落）。外层 ``w:p`` 的
-  文本抽取经"嵌套 ``w:p`` 祖先"判据跳过文本框段落，防双重计词。
-- 页眉页脚/脚注/尾注/批注：``doc.part.package`` 的裸 part——``header*.xml``/
-  ``footer*.xml`` 各自成 part；``footnotes.xml``/``endnotes.xml``/
-  ``comments.xml`` 未被 python-docx 建模（plain ``Part``），走 ``part.blob``
-  lxml 解析、插译后写回 ``part._blob``。
-- 跳过：``w:instrText``/``w:fldSimple``（域代码/TOC 域）、``w:del``/``w:delText``
-  /``w:moveFrom``（修订删除/移出侧）、``m:oMath`` 系、``w:rt`` 注音、
-  ``w:vanish``/``w:specVanish`` 隐藏 run、``mc:Fallback`` 子树（与
-  ``mc:Choice`` 同内容的重复序列化）、TOC 样式段落（域内残留 ``w:t``——
-  页码反正失效，不花请求）。
-- 图文/公式段：抽取只拼非保护 ``w:t``；保护物是整段主体 → 无 ``w:t`` →
-  unit 不成立自然跳过（双语模式原文段反正留着）。
-
-插译 = ``deepcopy(w:p)`` → 剥到只剩 ``w:pPr``（numPr/缩进/段落样式 id 连坐
-继承——译文列表项拿到自己的编号）→ ``addnext`` → ``add_run`` 译文 +
-首个 run 的 ``rPr`` 深拷（字体字号继承）+ ``w:eastAsia=SimSun`` +
-``w:color=555555``。重打包零成本：``doc.save()`` 全量保 part。
-
-断点与 EPUB 同构：job_id = ``docx:{part}:{index}:{sha256(text)[:16]}``，
-``StateStore`` 键控续跑。
-"""
+"""DOCX 双语插译管线（deepcopy ``w:p`` + ``addnext``；正文、表格、文本框与页眉/页脚/脚注/批注全覆盖）。"""
 
 from __future__ import annotations
 
@@ -42,8 +15,6 @@ from docx.oxml.ns import qn
 from docx.oxml.parser import parse_xml
 from docx.shared import RGBColor
 from docx.text.paragraph import Paragraph
-
-# lxml.etree 是编译扩展（.so + .pyx 源）——ty 无 stub 面可解析，运行侧正常。
 from lxml import etree  # ty: ignore[unresolved-import]
 
 from texlate.core.models import ChunkIn
@@ -72,8 +43,6 @@ if TYPE_CHECKING:
     from docx.document import Document as DocumentObject
     from docx.opc.part import Part
     from docx.types import ProvidesStoryPart
-
-    # ty 同样看不见编译扩展内的 ``_Element``——注解按 Unknown 退化。
     from lxml.etree import _Element  # ty: ignore[unresolved-import]
 
     from texlate.llm.translator import Translator
@@ -83,9 +52,7 @@ log = logging.getLogger(__name__)
 
 _PIPELINE_VERSION = "export-docx-2026-10"
 
-#: ``w:p`` 段落内保护子树——其 ``w:t`` 不拼进送模型文本。``w:p`` 自身在内：
-#: 外层段落的 descendant iter 会摸到文本框/``w:sdt`` 内嵌套 ``w:p`` 的
-#: ``w:t``——那些文字归内层自己的 unit，本判据防双重计词。
+#: 含 ``w:p`` 自身：防外层段落 descendant iter 重复计入文本框/sdt 嵌套段落。
 _PROTECTED_ANCESTOR = frozenset(
     {
         qn("m:oMath"),
@@ -98,33 +65,19 @@ _PROTECTED_ANCESTOR = frozenset(
     }
 )
 
-#: ``w:rPr`` 下把 run 渲染成不可见的属性——其文本不送模型，rPr 也不做译文模板。
-#: OnOff 型属性（CT_OnOff）：``w:val`` 缺省 = 开，``0``/``false``/``off``
-#: 是显式关态——写了 ``<w:vanish w:val="0"/>`` 的 run 是可见的，不算隐藏
 _HIDDEN_PROPS = (qn("w:vanish"), qn("w:specVanish"))
-
-#: 永不送模型的文本节点（``w:instrText`` 是域代码本体；``w:delText`` 是已删文本）
 _SKIP_NODE = frozenset({qn("w:instrText"), qn("w:delText")})
-
-#: 字面字符贡献节点：``w:tab``→``\t``，``w:br``/``w:cr``→``\n``（归一化时折叠），
-#: ``w:noBreakHyphen``→``-``（丢掉会把 ``non-breaking`` 粘成一个错词）
 _LITERAL_NODE = {
     qn("w:tab"): "\t",
     qn("w:br"): "\n",
     qn("w:cr"): "\n",
     qn("w:noBreakHyphen"): "-",
 }
-
-#: ``mc:AlternateContent`` 的 ``mc:Fallback`` 与 ``mc:Choice`` 是同一份内容的
-#: 双份序列化（如文本框的 VML 兜底）——其 ``w:p`` 不枚举，否则同一文本送两遍
+#: ``mc:Fallback`` 与 ``mc:Choice`` 为重复序列化分支，不重复枚举。
 _MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
-
-#: 页眉页脚/脚注/尾注/批注 part 的文件名形态
 _EXTRA_PART_RE = re.compile(
     r"^/word/(header\d*|footer\d*|footnotes|endnotes|comments)\.xml$"
 )
-
-#: TOC 段落样式名（中英文模板常见形态）
 _TOC_STYLE_RE = re.compile(r"(?i)^(toc|tableofcontents|contents)\s*\d*$")
 
 
@@ -142,10 +95,7 @@ class DocxUnit:
 
 
 def _protected(node: _Element, stop: _Element) -> bool:
-    """``node``（``w:t`` 等）在 ``stop``（所属 ``w:p``）之下是否位于保护子树。
-
-    额外查 ``w:r`` 祖先的 ``w:rPr`` 隐藏标记——隐藏 run 不送模型。
-    """
+    """判断 ``node`` 在 ``stop`` 之下是否处于保护子树或隐藏 run 内。"""
     el = node.getparent()
     while el is not None and el is not stop:
         if el.tag in _PROTECTED_ANCESTOR:
@@ -193,14 +143,7 @@ def _toc_styled(p_el: _Element) -> bool:
 
 
 def _part_root(part: Part) -> _Element | None:
-    """裸 part → 可编辑 lxml 根。
-
-    python-docx 建模的 part（``XmlPart`` 系）直接改 ``_element``；未建模的
-    （footnotes/endnotes/comments 等 plain ``Part``）解 ``blob``，插译完由
-    调用方 ``_commit_part`` 写回 ``part._blob``。解析走 ``oxml_parser``
-    （``resolve_entities=False`` 加固 + 自定义元素类表）——``w:p`` 落到
-    ``CT_P``，插译的 ``add_run``/``get_or_add_*`` 对全部 part 一致可用。
-    """
+    """返回可编辑 lxml 根（未建模的 plain ``Part`` 解析 ``blob`` 后需 ``_commit_part`` 回写）。"""
     element = getattr(part, "_element", None)
     if element is not None:
         return element
@@ -215,10 +158,7 @@ def _part_root(part: Part) -> _Element | None:
 
 
 def _commit_part(part: Part, root: _Element) -> None:
-    """Plain ``Part`` 的改动回写（``part.blob`` 读 ``_blob``——赋新值即生效）。
-
-    ``XmlPart`` 的 ``_element`` 是原地改的，无需提交。
-    """
+    """回写未建模 plain ``Part`` 的 XML 字节（``XmlPart`` 原地修改无需提交）。"""
     if getattr(part, "_element", None) is not None:
         return
     part._blob = etree.tostring(  # noqa: SLF001 -- 裸 part 唯一写回面
@@ -247,12 +187,7 @@ def _iter_paras(root: _Element) -> Iterator[_Element]:
 def _iter_surfaces(
     doc: DocumentObject,
 ) -> Iterator[tuple[str, _Element, Part | None, _Element | None]]:
-    """``(part_name, w:p, part, part_root)``——body + 附属 part 两面。
-
-    body 用 ``doc.element.body.iter(w:p)`` 全覆盖（表格/文本框/sdt 嵌套段落
-    一网打尽）；其余面按 partname 扫 package parts，``part_root`` 回传供
-    ``_commit_part`` 写回。
-    """
+    """遍历正文与页眉/页脚/脚注/尾注/批注中的所有可译 ``w:p``。"""
     body = doc.element.body
     if body is None:
         msg = "document.xml 缺少 w:body——不是可翻的 DOCX"
@@ -299,12 +234,7 @@ def iter_units(
 
 
 def _first_rpr(p_el: _Element) -> _Element | None:
-    """首个可见文本 run 的 ``w:rPr``——译文 run 的格式模板。
-
-    经 ``w:t`` 定位而非直系 ``w:r``：``w:hyperlink``/``w:sdt``/``w:smartTag``
-    包裹的 run 也能命中；``_protected`` 顺带排掉隐藏 run——隐藏 run 的 rPr
-    克隆过去译文会跟着隐形。
-    """
+    """取首个可见文本 run 的 ``w:rPr``（排除隐藏 run，以免译文随之隐形）。"""
     for t in p_el.iter(qn("w:t")):
         if _protected(t, p_el):
             continue
@@ -325,19 +255,13 @@ def _east_asia_font(language: str) -> str:
 
 
 def insert_after(p_el: _Element, zh_text: str, language: str) -> None:
-    """Deepcopy ``w:p`` → 剥到 ``w:pPr`` → ``addnext`` → 写入译文 run。
-
-    pPr 深拷把 numPr/缩进/段落样式一起继承；书签/修订标记随
-    非 pPr 子树剥掉，不产生重复锚点/域 id；``w14:paraId``/``w14:textId``
-    是逐段唯一锚点 id，克隆必须剥除。``rPr`` 子元素走 ``get_or_add_*``
-    按 schema 序落位；``w:lang`` 是 docx 侧的 texlate-zh 标记等价物。
-    """
-    zh_text = sanitize_xml_text(zh_text)  # 控制字符会让 lxml 序列化硬炸全链
+    """深拷 ``w:p`` 保留 ``w:pPr``，紧接原段后插入译文 run。"""
+    zh_text = sanitize_xml_text(zh_text)
     new_ct_p = deepcopy(p_el)
     for child in list(new_ct_p):
         if child.tag != qn("w:pPr"):
             new_ct_p.remove(child)
-    # sectPr 是结构边界不是样式：克隆携带会在源段后复制出一个空分节
+    # 克隆 sectPr 会在源段后复制出空分节。
     new_ppr = new_ct_p.find(qn("w:pPr"))
     if new_ppr is not None:
         for sect in new_ppr.findall(qn("w:sectPr")):
@@ -345,16 +269,15 @@ def insert_after(p_el: _Element, zh_text: str, language: str) -> None:
     for attr in (qn("w14:paraId"), qn("w14:textId")):
         new_ct_p.attrib.pop(attr, None)
     p_el.addnext(new_ct_p)
-    # 脱体段落无 story part——python-docx 的 parent 仅在 ``.part`` 属性链上
-    # 消费，add_run/元素操作全走 ``_p``，None 是刻意的 detached 挂法。
+    # detached 段落仅操作 _p，不访问 parent.part。
     para = Paragraph(new_ct_p, cast("ProvidesStoryPart", None))
     run = para.add_run(zh_text)
     src_rpr = _first_rpr(p_el)
     if src_rpr is not None:
         run._r.insert(0, deepcopy(src_rpr))  # noqa: SLF001 -- oxml 内部面即接口
-    rpr = run._r.get_or_add_rPr()  # noqa: SLF001
+    rpr = run._r.get_or_add_rPr()  # noqa: SLF001 -- oxml 内部面即接口
     rpr.get_or_add_rFonts().set(qn("w:eastAsia"), _east_asia_font(language))
-    rpr.get_or_add_color().val = RGBColor(0x55, 0x55, 0x55)  # 双语区分色
+    rpr.get_or_add_color().val = RGBColor(0x55, 0x55, 0x55)
     if language:
         lang = rpr.find(qn("w:lang"))
         if lang is None:
@@ -419,7 +342,6 @@ async def atranslate_docx(  # noqa: PLR0913 -- 兼容既有关键字参数面与
             parts_to_commit[u.part_name] = (part, root)
 
     def _apply(results: Mapping[str, ChunkResult]) -> ApplyCounts:
-        # preview 与 insert_after 的 sanitize 同口径（见 common.apply_translations）
         return apply_translations(
             units,
             results,

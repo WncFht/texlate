@@ -1,8 +1,4 @@
-"""``channels.json``（v2 格式）原子持久化存储。
-
-提供 mtime+size 缓存、深拷贝 ``ChannelsFile`` 返回、损坏文件隔离、
-凭据互斥合并、``last_probe`` 继承、默认渠道初始化与路由解析。
-"""
+"""``channels.json``（v2）0600 原子持久化存储与路由解析。"""
 
 from __future__ import annotations
 
@@ -41,11 +37,7 @@ log = logging.getLogger(__name__)
 
 
 def _load_channel_tolerant(raw: object) -> ChannelRecord | None:
-    """容错解析单条渠道记录：严重损坏时丢弃该条而不影响其余渠道。
-
-    手改文件若同时写入 ``api_key`` 与 ``key_env``，优先保留环境变量引用；
-    非法 ``key_env`` 或损坏 ``last_probe`` 降级清空。
-    """
+    """容错解析单条渠道记录；同时存在 ``api_key`` 与 ``key_env`` 时优先保留后者。"""
     if not isinstance(raw, Mapping):
         return None
     cleaned = dict(raw)
@@ -175,11 +167,7 @@ class ChannelStore:
         self._load_lock = threading.Lock()
 
     def load(self) -> ChannelsFile:
-        """读取 ``channels.json`` 并返回深拷贝的强类型 ``ChannelsFile``。
-
-        文件不存在返回空配置；JSON 损坏时隔离文件并返回空配置；版本号不匹配时
-        告警并返回空配置；单条损坏渠道丢弃不影响其余条目。
-        """
+        """读取 ``channels.json`` 并返回深拷贝；缺失、损坏或版本不匹配时返回空配置。"""
         try:
             st = self.path.stat()
             sig: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
@@ -359,7 +347,7 @@ class ChannelStore:
             return None
         data = self.load()
         if active_cooldowns is None:
-            from texlate.llm import channels as _pkg  # noqa: PLC0415
+            from texlate.llm import channels as _pkg  # noqa: PLC0415 -- 延迟导入防循环并读取包级 cooldowns
 
             active_cooldowns = _pkg.cooldowns
         return select_route(

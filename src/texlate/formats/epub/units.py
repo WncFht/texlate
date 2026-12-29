@@ -1,9 +1,4 @@
-"""EPUB 翻译单元枚举：block owner 判定 + run 切分 + NCX navLabel 单元。
-
-bbm plan 模式裁剪——文本节点归最近 block 祖先，嵌套 block 与非
-``<pre>`` ``<br>`` 切 run；跳过判据（NON_CONTENT/ruby/exclude/pagebreak/
-hidden）与行内 marker 候选判定全在本叶。
-"""
+"""EPUB 翻译单元枚举：block owner 判定、run 切分与 NCX ``<text>`` 单元。"""
 
 from __future__ import annotations
 
@@ -46,16 +41,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: NCX 解析器——bs4 "xml" 后端是裸 ``etree.XMLParser``（无实体/网络限制），
-#: 上传文档面一律走显式加固
+#: 禁用外部实体与网络，防上传文档 XML 攻击。
 _SAFE_XML = etree.XMLParser(resolve_entities=False, no_network=True)
 
 
 def _inline_hidden(element: Tag) -> bool:
-    """Style 属性内联 ``display:none``，或 HTML ``hidden`` 属性。
-
-    ``aria-hidden`` 刻意不算——它只对辅助技术隐藏，常规出现在完全可见内容上。
-    """
+    """检查 ``hidden`` 属性或内联 ``display:none``（忽略 ``aria-hidden``）。"""
     if element.has_attr("hidden"):
         return True
     style = element.get("style")
@@ -105,11 +96,7 @@ def _nearest_block(node: PageElement) -> Tag | None:
 
 
 def _renders_between(node: PageElement, owner: Tag) -> bool:
-    """保留但未拥有的文本是否真的渲染在两个 run 之间。
-
-    隐藏文本与 ruby 注音留在 DOM 却不分隔两侧文字（注音渲染在基字*上方*），
-    所以都不能切断 segment。
-    """
+    """判断未拥有文本是否渲染在两个 run 之间（排除隐藏元素与 ruby 注音）。"""
     for ancestor in node.parents:
         if ancestor is owner:
             return True
@@ -137,11 +124,7 @@ def _visible_text(root: Tag) -> str:
 
 
 def _marker_candidate(element: Tag, owned_ids: set[int], owner: Tag) -> bool:
-    """这个行内元素能否被原子 marker 顶替（bbm ``_marker_candidate`` 移植）。
-
-    只收：不持有本 owner 任何可译文本、渲染得出东西、且短到能站在句子里的
-    受保护内容。嵌套 block/``<br>`` 是真正的分隔，token 顶替不了。
-    """
+    """判断行内受保护元素能否替换为原子 marker。"""
     if any(
         id(n) in owned_ids for n in element.descendants if type(n) is NavigableString
     ):
@@ -165,8 +148,7 @@ def _marker_candidate(element: Tag, owned_ids: set[int], owner: Tag) -> bool:
         if node.name in RENDERED_VOID_TAGS:
             holds_void = True
     if holds_void:
-        # ``<a href="full.jpg"><img/></a>``：wrapper 不持有可译文本、渲染的
-        # 正是被替换元素渲染的——取 *wrapper* 做 marker 源，写回时图带链接
+        # 包裹 img 等替换元素时取外层链接做 marker，写回后保留链接。
         return True
     return any(
         type(n) is NavigableString and str(n).strip() and _renders_between(n, owner)
@@ -175,12 +157,7 @@ def _marker_candidate(element: Tag, owned_ids: set[int], owner: Tag) -> bool:
 
 
 def _separate_brs(root: Tag | BeautifulSoup) -> None:
-    """``one<br/>two`` 不许读成 "onetwo"：每个 ``<br>`` 都要在文本流里留词界。
-
-    ``<wbr>`` 刻意不动（不空格相连正是 word-break opportunity 的语义）。
-    非 ``<pre>`` ``<br>`` 后插换行文本（多余空白不渲染）；``<pre>`` 内
-    ``<br>`` 直接换成换行文本——pre 保留换行，渲染等价且文本节点天然分隔。
-    """
+    """在 ``<br>`` 处写入换行以保词界（忽略 ``<wbr>``）。"""
     for br in root.find_all("br"):
         if br.find_parent("pre") is None:
             br.insert_after(NavigableString("\n"))
@@ -188,22 +165,17 @@ def _separate_brs(root: Tag | BeautifulSoup) -> None:
             br.replace_with(NavigableString("\n"))
 
 
-def _owner_events(  # noqa: C901 -- bbm 事件流移植，分支密度即蓝图
+def _owner_events(  # noqa: C901 -- 事件流状态机分派
     owner: Tag, owned_ids: set[int]
 ) -> Iterator[tuple[str, object]]:
-    """按文档序产出 owner 自身行内内容的事件流（bbm ``_iter_owner_events`` 移植）。
-
-    产出 ``("owned", node)`` / ``("glue", node)`` / ``("marker", element)``；
-    barrier 不直接产出——遇到下一个 owned 文本时以 ``("barrier", why)`` 先行
-    放出（why ∈ block/br/skipped）。
-    """
+    """产出 owner 行内内容事件流（``owned`` / ``glue`` / ``marker`` / 延迟 ``barrier``）。"""
     pending: list[str | None] = [None]
 
     def barrier(why: str) -> None:
         if pending[0] is None:
             pending[0] = why
 
-    def walk(element: Tag) -> Iterator[tuple[str, object]]:  # noqa: C901, PLR0912 -- 同上：barrier/marker/递归分派逐分支对应蓝图规则
+    def walk(element: Tag) -> Iterator[tuple[str, object]]:  # noqa: C901, PLR0912 -- barrier/marker/递归分派
         for child in element.children:
             if isinstance(child, Tag):
                 if child.name in BLOCK_TAGS:
@@ -217,8 +189,7 @@ def _owner_events(  # noqa: C901 -- bbm 事件流移植，分支密度即蓝图
                     yield "marker", child
                     continue
                 if child.name in RENDERED_VOID_TAGS:
-                    # 替换元素大多为空，但 canvas/object/video/iframe 可带
-                    # fallback 文本——无该特性阅读器确实显示它，必须可达
+                    # canvas/object/video/iframe 可能含 fallback 可译文本。
                     barrier("skipped")
                     if any(
                         type(n) is NavigableString and id(n) in owned_ids
@@ -240,21 +211,16 @@ def _owner_events(  # noqa: C901 -- bbm 事件流移植，分支密度即蓝图
                 yield "glue", child
             elif _renders_between(child, owner):
                 barrier("skipped")
-            # 否则 invisible——不入流也不分隔
 
     yield from walk(owner)
 
 
-def _runs_for_owner(  # noqa: C901 -- 事件流→run 的 case 分派，拆分只会打散 emit 生命周期
+def _runs_for_owner(  # noqa: C901 -- 事件流转 run 分派
     owner: Tag,
     owned_ids: set[int],
     ordinals: Ordinals,
 ) -> Iterator[tuple[list, dict[str, Tag], str]]:
-    """Owner 的事件流 → 各 run 的 ``(run_nodes, markers, text)``。
-
-    以结构化 ``parts: list[str | Tag]`` 组装 run 片段，直接按元素位置分配
-    碰撞回避 marker token，无需私有区哨兵字符或源文剥离正则。
-    """
+    """将 owner 事件流组装为 ``(run_nodes, markers, text)``。"""
     run_nodes: list = []
     parts: list[str | Tag] = []
 
@@ -284,7 +250,7 @@ def _runs_for_owner(  # noqa: C901 -- 事件流→run 的 case 分派，拆分�
         if kind == "marker":
             parts.append(cast("Tag", node))
             continue
-        # owned / glue 文本片段——glue 只在 run 已开时才带词间空白
+        # glue 仅在 run 已开时携带词间空白。
         if kind == "owned" or (kind == "glue" and parts):
             if kind == "owned":
                 run_nodes.append(node)
@@ -300,12 +266,7 @@ def iter_units(
     *,
     exclude_tags: Iterable[str] = DEFAULT_EXCLUDE_TAGS,
 ) -> Iterator[Unit]:
-    """枚举全部翻译单元（bbm plan 模式裁剪：block owner + run 切分）。
-
-    超深嵌套 DOM 上 bs4 的递归遍历（``descendants``/``find_all``）撞
-    ``RecursionError``——折进 ``MalformedEpubError``，裸内置异常不许逃逸
-    ``ExportError`` 族。
-    """
+    """枚举全部翻译单元（深嵌套 ``RecursionError`` 转为 ``MalformedEpubError``）。"""
     try:
         yield from _iter_units(book, soups, exclude_tags=exclude_tags)
     except RecursionError as e:
@@ -362,10 +323,7 @@ def _iter_units(  # noqa: C901, PLR0912 -- 枚举主循环：记录趟/owner 趟
                     soup=soup,
                 )
 
-    # NCX 全部 ``<text>`` 本地名元素：navLabel/text 之外还覆盖 docTitle/
-    # docAuthor 的 ``<text>`` 子节点——EPUB2 目录的可见文本面，翻成
-    # ``原文 / 译文`` 双串（枚举面刻意比 navLabel 宽，二者同写回路径）。
-    # 走加固 lxml 而非 bs4 "xml"（后者是裸 XMLParser）；解析失败只弃 NCX 面。
+    # 覆盖 navLabel、docTitle 与 docAuthor 下的全部 <text> 元素。
     if book.ncx_path and book.ncx_path in book.members:
         try:
             ncx_root = etree.fromstring(book.members[book.ncx_path], parser=_SAFE_XML)

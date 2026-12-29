@@ -1,4 +1,4 @@
-r"""~15 族高频老期刊类/退役包轻量替身字典（``compile/fix/shims.py``）。"""
+r"""高频老期刊类/退役包轻量替身字典。"""
 
 from __future__ import annotations
 

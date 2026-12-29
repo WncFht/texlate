@@ -32,17 +32,8 @@ if TYPE_CHECKING:
 
 _THIN_TERMINAL = frozenset(TERMINAL_STATUSES)
 _THIN_POLL_S = 2.0
-#: SSE 断流带 ``Last-Event-ID`` 重连上限——尽后剩余预算归 ``_thin_wait`` 轮询。
 _SSE_RETRIES = 2
-#: server 回收 task_id 白名单形（``new_task_id`` 产 ``t_``+hex；测试桩
-#: ``t_thin*`` 形兼容到 ``[A-Za-z0-9_-]``）——回收值直拼 URL 路径与
-#: 下载 dest 目录名，``/`` ``\\`` ``.`` 形会穿出 ``/api/task/`` namespace
-#: 或逃逸 dest 仓外，必须在 ``_thin_submit`` 边界挡下。
-#: 与 ``store._common.valid_task_id``（``t_``+16hex 严档）刻意两档分层：
-#: 服务端自有任务 ID 格式校验由 ``server`` 侧承担；本正则用于客户端参数校验。
-#: 瘦客户端对**对端回收值**的注入安全白名单——cli 不许 import server 层，
-#: 且对端 id 形制不属本库管辖，只需保证拼路径不逃逸，故宽形为正确口径
-#: 而非可收紧的欠严。
+#: 客户端防路径逃逸白名单（宽于服务端严档 task_id 校验）。
 _THIN_TASK_ID_RX = re.compile(r"t_[A-Za-z0-9_-]+")
 
 
@@ -83,8 +74,6 @@ def _thin_run(  # noqa: C901, PLR0911, PLR0913 -- 与 run 的 --server 选项面
         headers["x-texlate-dialect"] = dialect
     opts: dict[str, object] = {"engine": engine}
     if front_matter is not None:
-        # 显式全集 dict——未列名 = 关（不落服务端缺省，CLI 白名单语义）；
-        # 键集单源 ``core.contracts.FRONT_MATTER_NAMES``，sorted 保 wire 字节确定
         opts["front_matter"] = {
             k: k in front_matter for k in sorted(FRONT_MATTER_NAMES)
         }
@@ -113,8 +102,6 @@ def _thin_run(  # noqa: C901, PLR0911, PLR0913 -- 与 run 的 --server 选项面
                     err=True,
                 )
                 return 1
-            # lost = 快照通道已失联（清单必同挂）；needs_auth = 任务未产出
-            # ——两者跳过产物下载，其余终态照试（fault/interrupted 可能有部分件）
             artifacts = (
                 {}
                 if final in ("lost", "needs_auth")
@@ -142,11 +129,7 @@ def _thin_run(  # noqa: C901, PLR0911, PLR0913 -- 与 run 的 --server 选项面
 def _thin_submit(
     client: httpx.Client, pinned: str, payload: dict[str, object]
 ) -> str | None:
-    """``POST /api/arxiv/{id}/translate`` → task_id；失败打 stderr 返回 None。
-
-    409 ``duplicate_active`` 不是错误——复用其 task_id 自然 attach 到
-    同 cache_key 的进行中任务。
-    """
+    """提交翻译任务并返回 ``task_id``（409 复用进行中任务）；失败返回 ``None``。"""
     resp = client.post(f"/api/arxiv/{pinned}/translate", json=payload)
     if resp.status_code == HTTPStatus.CONFLICT:
         body = resp.json()
@@ -213,13 +196,7 @@ def _thin_wait(
 
 
 def _thin_follow(client: httpx.Client, task_id: str, wait: float) -> str | None:
-    """SSE 实况跟随 → 终态 status；``wait<=0``/非 SSE/重连尽 → ``_thin_wait`` 兜底。
-
-    ``GET /api/task/{id}`` 带 ``Accept: text/event-stream``——Content-Type 不符
-    即关流回轮询（MockTransport/无 SSE 的旧 server 全走兜底路径）。断流带
-    ``Last-Event-ID`` 重连 ``_SSE_RETRIES`` 次（``task_events`` 重放补齐），
-    尽后剩余等待预算归快照轮询。超时返回 None。
-    """
+    """SSE 实况跟随至终态（非 SSE 或重连耗尽时回退 ``_thin_wait``）。"""
     if wait <= 0:
         return _thin_wait(client, task_id, wait)
     deadline = time.monotonic() + wait
@@ -245,14 +222,7 @@ def _thin_follow(client: httpx.Client, task_id: str, wait: float) -> str | None:
 
 
 class _SseFollow:
-    """单任务 SSE 消费端：帧解析 → stderr 渲染；``_last_id`` 水位跨重连任。
-
-    帧面（``server/events.py`` wire 协议）：``id:``/``event:``/``data:`` 字段 +
-    空行分发、``:`` 前缀 ping 注释行。事件类型：``snapshot``（连接首帧，
-    seq=0 现场合成）、``stage``/``chunk``/``log``/``warning``/``error``/
-    ``logfix``/``fixloop`` 实况帧、``resync``（重放缺口提示——
-    拉新快照重置水位）、``done`` 终帧。
-    """
+    """单任务 SSE 消费端，跨重连维护 ``_last_id`` 水位。"""
 
     def __init__(self, client: httpx.Client, task_id: str) -> None:
         self._client = client
@@ -262,12 +232,7 @@ class _SseFollow:
         self._chunk_progress = _ChunkProgress()
 
     def stream_once(self, deadline: float) -> tuple[str, str | None]:
-        """开一路 SSE 流消费到终帧/断流/超时 → ``(kind, value)``。
-
-        ``kind`` ∈ ``status``（终态，value=status）/ ``poll``（响应非 SSE——
-        回轮询）/ ``retry``（流早夭——带 ``_last_id`` 续放）/ ``timeout``
-        （等待预算尽）。
-        """
+        """消费一路 SSE 流至终帧/断流/超时，返回 ``(status|poll|retry|timeout, value)``。"""
         headers = {"Accept": "text/event-stream"}
         if self._last_id:
             headers["Last-Event-ID"] = str(self._last_id)
@@ -452,11 +417,7 @@ def _thin_download(
 def _thin_fetch_one(
     client: httpx.Client, dest: Path, kind: str, rec: Mapping[str, Any]
 ) -> str | None:
-    r"""单产物流式下载：``.{name}.part`` 临时件 + sha256 过了才 rename。
-
-    中断/校验不符不留半成品正名件；产物名取 url 末段，``.``/``..``/``\\``
-    非法名跳过（防 ``dest`` 外逃逸）。失败打 stderr 返回 None。
-    """
+    r"""流式下载单产物至 ``.part``，校验 sha256 通过后原子落盘。"""
     url = str(rec.get("url") or "")
     if not url:
         return None

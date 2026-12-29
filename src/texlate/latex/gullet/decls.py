@@ -1,9 +1,4 @@
-r"""``latex/gullet`` ``\newcommand`` 族与 ``\let``/``\newif``/``\catcode``。
-
-同名异件：``texlate.core.texscan`` 是文档声明/结构探测**正则**族
-（``\documentclass``/``\begin{document}`` 等）——宏声明执行归本件，
-声明字面探测归彼。
-"""
+r"""``latex/gullet``: ``\newcommand`` 族与 ``\let``/``\newif``/``\catcode``。"""
 
 from __future__ import annotations
 
@@ -52,10 +47,7 @@ if TYPE_CHECKING:
 
 
 class _Decls:
-    # ------------------------------------------------------------ \newcommand 族
-
     def _read_def_name(self: Gullet, trace: list[Tok]) -> str | None:
-        r"""``{\cmd}`` 或 ``\cmd`` 读宏名（``name:cs``）。"""
         t = self._rt_skip(trace)
         if t is None:
             return None
@@ -70,7 +62,6 @@ class _Decls:
         return None
 
     def _read_opt_int(self: Gullet, trace: list[Tok]) -> int | None:
-        """可选 ``[n]``：返回 int 值；缺席 ``None``（组 token 照常入 ``trace``）。"""
         grp = self._read_grouping(trace, "[", "]")
         if grp is None:
             return None
@@ -82,10 +73,7 @@ class _Decls:
 
     @staticmethod
     def _opt_default_spec(nargs: int | None, default: list[Tok] | None) -> list[Arg]:
-        r"""``[N][d]`` → ``spec=[o(d)]+m×(N-1)``；``d`` 缺席 → ``m×N``。
-
-        N **含**可选位——``\newcommand`` 族与 ``\newenvironment`` 同式。
-        """
+        # N 含可选位
         spec: list[Arg] = []
         n = nargs or 0
         if default is not None:
@@ -94,7 +82,7 @@ class _Decls:
         spec.extend(Arg("m") for _ in range(n))
         return spec
 
-    def _register_cmd(  # noqa: PLR0913, PLR0917 — 登记尾参数面即各定义点所持上下文
+    def _register_cmd(  # noqa: PLR0913, PLR0917 -- shared macro registration context
         self: Gullet,
         tag: str,
         mname: str,
@@ -107,12 +95,6 @@ class _Decls:
         global_: bool = False,
         head: Tok | None = None,
     ) -> Tok:
-        r"""``\newcommand``/xparse/``\def`` 族共用登记尾：classify → ``MacroDef`` → marker。
-
-        ``provide`` → ``setdefault``（全链查无才写顶帧）；``global_``/``head``
-        由 ``_do_prefix`` 链透传——provide 与 ``global_`` 不共现（前缀链只接
-        ``\def``/``\let``/``\newif``），``setdefault`` 恒写顶帧是安全的。
-        """
         kind, target, protect = self._classify(body, self._param_count(spec))
         h = head or trig
         scope = "global" if global_ else "local"
@@ -133,21 +115,17 @@ class _Decls:
         return self._consumed(f"{tag}:{mname}", trig, trace, head)
 
     def _do_newcmd(self: Gullet, trig: Tok, name: str) -> Tok | None:
-        r"""``\newcommand[*]{\n}[N][d]{B}``。
-
-        ``*`` 只吃 token；``[N][d]`` 同在 → ``spec=[o(d)]+m×(N-1)``——N **含**可选位。
-        """
         trace = self._trace = []
         self._read_star(trace, "*")
         mname = self._read_def_name(trace)
         if mname is None:
             return self._def_fail(trig, trace, "newcommand name")
         nargs = self._read_opt_int(trace)
-        default = self._read_grouping(trace, "[", "]")  # 缺省值是 token 列非 int
+        default = self._read_grouping(trace, "[", "]")
         brace = self._rt_skip(trace)
         if brace is None or brace.kind != "lbrace":
             return self._def_fail(trig, trace, "newcommand body")
-        bi = len(trace) - 1  # 开 ``{`` 在 trace 的索引（_rt_skip 刚入账）
+        bi = len(trace) - 1
         body = self._read_balanced(trace)
         if not _group_closed(trace, bi):
             return self._def_fail(trig, trace, "newcommand body unterminated")
@@ -157,7 +135,6 @@ class _Decls:
         )
 
     def _do_newenv(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\newenvironment[*]{env}[N][d]{before}{after}``。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         envname = self._read_env_name(trace)
@@ -172,7 +149,7 @@ class _Decls:
         if after is None:
             return self._def_fail(trig, trace, "newenvironment after")
         spec = self._opt_default_spec(nargs, default)
-        kind = "transparent"  # env 保护性归分段器按 ENV 表裁决
+        kind = "transparent"
         self.macros.set_env(
             EnvDef(
                 name=envname,
@@ -186,20 +163,12 @@ class _Decls:
         return self._consumed(f"newenv:{envname}", trig, trace)
 
     def _env_is_math(self: Gullet, env: str) -> bool:
-        r"""Env 名判数学：内建 ``MATH_ENVS`` / 已注册 ``body_role=math`` 用户 env。"""
         if env in MATH_ENVS or env.rstrip("*") in MATH_ENVS:
             return True
         reg = self.macros.lookup_env(env)
         return reg is not None and reg.body_role == "math"
 
     def _env_body_role(self: Gullet, before: list[Tok]) -> str:
-        r"""``\newenvironment`` before 体尾开数学 → ``"math"``（否则 ``""``）。
-
-        before 尾含 ``\eqnarray`` 时 env 体实为数学，
-        无名表可追——尾部推断覆盖 ``$``/``$$``、``\eqnarray`` 族内核名、
-        ``\(`/``\[``、``\begin{math-env}``、env_begin→math-env 宏端点与
-        ``body_role=math`` 用户 env 套娃；其余一律 ``""``。
-        """
         i = len(before) - 1
         while i >= 0 and before[i].kind in ("space", "eol_par"):
             i -= 1
@@ -223,7 +192,6 @@ class _Decls:
         return "math" if math else ""
 
     def _env_tail_begin_role(self: Gullet, before: list[Tok], i: int) -> str:
-        r"""``\begin{env}`` 收尾尾形：回找配对 ``{``，前驱 cs 为 ``\begin`` 才取 env 名。"""
         depth, j = 1, i - 1
         while j >= 0:
             if before[j].kind == "rbrace":
@@ -244,31 +212,28 @@ class _Decls:
         return "math" if self._env_is_math(env) else ""
 
     def _read_env_name(self: Gullet, trace: list[Tok]) -> str | None:
-        """``{env}`` 读环境名（``name:str``）。"""
         grp = self._read_grouping(trace, "{", "}")
         if grp is None:
             return None
         return _surface(grp).strip()
 
     def _do_newtheorem(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\newtheorem{n}[c]{cap}[w]`` → 定理类 env。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         envname = self._read_env_name(trace)
         if envname is None:
             return self._def_fail(trig, trace, "newtheorem name")
-        self._read_grouping(trace, "[", "]")  # [counter] 吃掉不用
+        self._read_grouping(trace, "[", "]")
         cap = self._read_grouping(trace, "{", "}")
         if cap is None:
             return self._def_fail(trig, trace, "newtheorem caption")
-        self._read_grouping(trace, "[", "]")  # [within]
+        self._read_grouping(trace, "[", "]")
         self.macros.set_env(
             EnvDef(name=envname, spec=[Arg("o")], caption=cap, kind="theorem")
         )
         return self._consumed(f"newtheorem:{envname}", trig, trace)
 
     def _do_mathop(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\DeclareMathOperator[*]{\n}{B}`` → 体包 ``\operatorname{B}``（amsmath.py:111-123）。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         mname = self._read_def_name(trace)
@@ -296,10 +261,6 @@ class _Decls:
         return self._consumed(f"mathop:{mname}", trig, trace)
 
     def _do_xparse(self: Gullet, trig: Tok, name: str) -> Tok | None:
-        r"""``\NewDocumentCommand{\n}{spec}{B}``（§4.3 xparse 子集）。
-
-        spec 含 ``v/b/e/E/x`` → 整条不登记（体原样退回走字面）。
-        """
         trace = self._trace = []
         mname = self._read_def_name(trace)
         if mname is None:
@@ -323,19 +284,9 @@ class _Decls:
             provide=name == "ProvideDocumentCommand",
         )
 
-    def _parse_xparse(  # noqa: C901, PLR0911, PLR0912 — SpecItem 角色平铺即 §4.3 lowering 表
+    def _parse_xparse(  # noqa: C901, PLR0911, PLR0912 -- SpecItem role lowering
         self: Gullet, s: str
     ) -> list[Arg] | None:
-        r"""Xparse spec 串 → ``list[Arg]``；不支持字母 → ``None``。
-
-        共享扫描 ``macro_table.scan_xparse`` 产 ``SpecItem`` 语义角色，本
-        路降 ``Arg``（缺省/``u``/``e`` 载荷经 ``self._lex`` 活体猫码物
-        化——签名串是静态数据，默认猫码 ``Mouth`` 物化是表路
-        ``parse_argspec`` 的事）。``verb``/``body``/``embel_dft``/``xexp``
-        与 ``toks`` 缺席、定界对截断（``open_c==""``）→ fail-closed
-        ``None``（整条不登记）；``name``（``n``）无 ``Arg`` 槽型——按旧
-        路未知字母跳过同规。
-        """
         out: list[Arg] = []
         for it in scan_xparse(s):
             role = it.role
@@ -348,7 +299,6 @@ class _Decls:
             elif role == "dreq_dft":
                 if it.open_c == "":
                     return None
-                # R<> 带缺省 → 等价 'o' 自定界
                 a = Arg("o", open=it.open_c, close=it.close_c)
                 a.default = self._lex(it.default or "")
                 out.append(a)
@@ -364,7 +314,6 @@ class _Decls:
             elif role == "dreq":
                 if it.open_c == "":
                     return None
-                # r<> 必填：literal_match 开符 + delim 收内容（只占一槽）
                 out.append(
                     Arg(
                         "literal_match",
@@ -390,30 +339,21 @@ class _Decls:
                     return None
                 out.append(Arg("e", delim=self._lex(it.toks)))
             elif role == "name":
-                continue  # ``n`` 裸名参无 Arg 槽型——旧路未知字母跳过同规
+                continue
             else:
-                return None  # verb/body/embel_dft/xexp/未知角色 → 整条不登记
+                return None
         return out
 
     def _lex(self: Gullet, s: str) -> list[Tok]:
-        """字面串 → token 列（xparse 默认值/``u{}`` 定界用；共享 cats）。"""
         return list(Mouth(s, -1, self.cats))
-
-    # ------------------------------------------------------------ \let/\newif/\catcode
 
     def _do_let(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
     ) -> Tok | None:
-        r"""``\let\a[=]\b``。
-
-        cs 目标 → 当时表项**快照**（MacroDef/IfCond/IfSetter/原语名 str /
-        None）；非 cs → 字面 token 别名。``global_``/``head`` 由
-        ``_do_prefix`` 链透传（``\global\let`` 写底帧、marker 从前缀起算）。
-        """
         trace = self._trace = []
         scope = "global" if global_ else "local"
         nt = self._rt_skip(trace)
-        # ``active`` 目标不登记：active token 永不查 macros，写进去只会毒同名 cs
+        # active token 不查 macros，登记会污染同名 cs
         if nt is None or nt.kind != "cs":
             self.unread(trace)
             return trig
@@ -432,8 +372,6 @@ class _Decls:
                 or src.text in _BUILTINS
                 or src.text in _MATH_CS
             ):
-                # 原语/内建/数学命令名引用：\let\mycite\cite、\let\ra\rangle
-                # 换名后调用点按绑定名出流（下游按名分派拿到真身）
                 tgt = src.text
             else:
                 tgt = None
@@ -445,12 +383,6 @@ class _Decls:
     def _do_newif(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
     ) -> Tok | None:
-        r"""``\newif\ifX`` 三项登记。
-
-        ``\ifX`` → ``IfCond`` 求值项；``\Xtrue``/``\Xfalse`` → ``IfSetter``
-        写 ``ifflags[flag]``，token 本体原样交分段器。``global_``/``head``
-        由 ``_do_prefix`` 链透传（``\global\newif`` 三项写底帧）。
-        """
         trace = self._trace = []
         scope = "global" if global_ else "local"
         nt = self._rt_skip(trace)
@@ -466,12 +398,6 @@ class _Decls:
         return self._consumed(f"newif:{flag}", trig, trace, head)
 
     def _do_catcode(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\catcode<num>=<num>``。
-
-        字符码位 = TeX ``<number>``：``` `` ``x`` 字符码 / 十进制 / ``'`` 八
-        进制 / ``"`` 十六进制；``\cs``/``{`` 起头的寄存器形不求值、经
-        ``trace`` 完整回滚保 token。
-        """
         trace = self._trace = []
         t = self._rt_skip(trace)
         if t is None:

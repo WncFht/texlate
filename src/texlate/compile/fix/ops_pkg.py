@@ -60,7 +60,7 @@ def option_clash_merge(
             for m in live_matches(_USE_RX, t)
             if payload in [x.strip() for x in m["names"].split(",")]
         ]
-        if len(hits) < 2:  # noqa: PLR2004
+        if len(hits) < 2:  # noqa: PLR2004 -- 至少两处装载才需合并
             continue
         merged = ",".join(
             dict.fromkeys(

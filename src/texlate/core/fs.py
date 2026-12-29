@@ -87,12 +87,7 @@ def safe_rel(
     reject_surrogates: bool = False,
     reject_dot_runs: bool = False,
 ) -> PurePosixPath | None:
-    """``name`` → ``PurePosixPath``; 空名/绝对路径/反斜杠/盘符/``..`` 段/NUL → ``None``。
-
-    可选参数按需收紧：``strip_dot_prefix`` 剥除 ``.``/空段且空结果返回 ``None``；
-    ``reject_ctrl`` 拒绝 ASCII 控制字符与 DEL；``reject_surrogates`` 拒绝代理区码点；
-    ``reject_dot_runs`` 拒绝 ``..``/``...``/``".. "`` 穿越变体段。
-    """
+    """将相对路径名规范化为 ``PurePosixPath``；非法或越界返回 ``None``。"""
     if (
         not name
         or "\x00" in name
@@ -147,8 +142,7 @@ def cache_root() -> Path:
 
 
 # ---------------------------------------------------------------- 文件摘要与不可变资源硬链
-#: 严格不可变二进制/插图/字体扩展名白名单——绝不可纳入 .tex/.sty/.cls/.bib/.bst/.aux/.bbl/.def/.cfg
-#: 或未知扩展名，防止后续原地 write_text() 污染 src-cache/ 或 base/。
+#: 仅限不可变二进制/资源扩展名，防止后续原地写 .tex/.sty 等文件污染源缓存。
 _HARDLINK_ASSET_EXTS: Final[frozenset[str]] = frozenset(
     {
         ".png",
@@ -197,11 +191,7 @@ def copytree_asset_links(
     ignore: Callable[[Any, list[str]], Iterable[str]] | None = None,
     dirs_exist_ok: bool = False,
 ) -> Path:
-    """复制目录树：仅对 ``_HARDLINK_ASSET_EXTS`` 不可变资源尝试硬链，其余文件一律 ``shutil.copy2``。
-
-    ``os.link`` 遇到跨文件系统（``EXDEV``）、硬链数上限（``EMLINK``）或权限受限（``EPERM``）等
-    ``OSError`` 时无感回退至 ``shutil.copy2``。
-    """
+    """复制目录树；仅对 ``_HARDLINK_ASSET_EXTS`` 尝试硬链，失败回退 ``copy2``。"""
 
     def _copy_or_link(src_item: str, dst_item: str) -> str:
         src_p = Path(src_item)
@@ -240,7 +230,6 @@ def copytree_asset_links(
 
 
 # ---------------------------------------------------------------- 原子落盘
-#: ``_replace_retry`` 尝试上限——读者持柄是微秒/毫秒级瞬态，~0.3s 预算足够。
 _REPLACE_ATTEMPTS: Final = 60
 
 
@@ -302,11 +291,7 @@ def bounded_zip_read(
     member: zipfile.ZipInfo | str,
     max_bytes: int,
 ) -> bytes:
-    """有界读取 zip 成员：按 ``max_bytes + 1`` 截断防声明 size 谎报炸弹。
-
-    实际解压字节数超过 ``max_bytes`` 抛 ``ZipCapError``（``ValueError`` 子类）；
-    底层 zip/zlib/IO 异常原样上抛供调用方按域映射。
-    """
+    """按 ``max_bytes + 1`` 有界读取 zip 成员，超限抛 ``ZipCapError``。"""
     info = zf.getinfo(member) if isinstance(member, str) else member
     if info.file_size > max_bytes:
         msg = (

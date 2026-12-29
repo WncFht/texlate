@@ -46,11 +46,7 @@ def _doc_run(argv: list[str]) -> subprocess.CompletedProcess[bytes] | None:
 
 
 def _doc_tool_version(path: str, flag: str = "--version") -> str:
-    """``tool --version`` 首个非空行（stdout 优先、stderr 兜底）；跑不出 → ``""``。
-
-    tectonic 0.15 ``--version`` 把 ``tectonic 0.15.0``+``Tectonic 0.15.0``
-    无分隔打进同一行——semver 后紧跟大写粘连段即截断。
-    """
+    """读取工具 ``--version`` 首个非空行（截断 tectonic 无分隔粘连尾）。"""
     r = _doc_run([path, flag])
     if r is None:
         return ""
@@ -75,11 +71,7 @@ def _doc_python() -> _Check:
 
 
 def _doc_engines() -> list[_Check]:
-    """编译引擎双探：hjfy-pdflatex（``resolve_tool`` 含托管件）+ xelatex（``find_tool``）。
-
-    与 ``/api/health`` 同探测函数。单缺记 warn（auto 路由还有另一腿）；
-    双双缺席升级 fail——``texlate run`` 无引擎可编译。
-    """
+    """探测 ``hjfy-pdflatex`` 与 ``xelatex`` 可用性。"""
     hjfy = toolchain.resolve_tool("hjfy-pdflatex")
     xelatex = find_tool("xelatex")
     none = hjfy is None and xelatex is None
@@ -135,7 +127,7 @@ _HJFY_CJK_SLOTS = (
 
 def _doc_hjfy_cjk_slots() -> tuple[int, list[str]]:
     """探测 ``hjfy-pdflatex`` 的 6 个中文字体槽位，返回 ``(已解析数, 缺失槽位列表)``。"""
-    from texlate.compile.engine.hjfy import HjfyPdflatexEngine  # noqa: PLC0415
+    from texlate.compile.engine.hjfy import HjfyPdflatexEngine  # noqa: PLC0415 -- 延迟加载引擎模块
 
     try:
         resolved = HjfyPdflatexEngine().resolve_cjk_fonts()
@@ -146,11 +138,7 @@ def _doc_hjfy_cjk_slots() -> tuple[int, list[str]]:
 
 
 def _doc_cjk_fonts() -> _Check:
-    """CJK 字体：检查 TeX Live/系统 CJK 字体及 ``hjfy-pdflatex`` 6 槽中文字体。
-
-    ``kpsewhich``/``fc-list`` 双缺 → ``n/a``；确认中文字体通路且 ``hjfy`` 6 槽齐全 → ``ok``；
-    若存在缺槽或 ``xelatex`` 字体不可用则降级为 ``warn`` 并列出缺失槽位。
-    """
+    """检查 TeX Live/系统 CJK 字体及 ``hjfy-pdflatex`` 6 槽中文字体。"""
     kp = find_tool("kpsewhich")
     fc = find_tool("fc-list")
     if kp is None and fc is None:
@@ -217,13 +205,8 @@ def _doc_pdftotext() -> _Check:
 
 
 def _doc_gateway() -> _Check:
-    """BYOK 网关连通：``GET {base}/v1/models`` 5s 探活（与 client.py 同端点）。
-
-    配置面 = ``resolve_route()`` 决议渠道 + env 兜底（env > 渠道，与
-    ``resolve_auth`` 同序）；什么都没配 → n/a。key 只进请求头，
-    绝不进输出。
-    """
-    from texlate.core.config import (  # noqa: PLC0415
+    """探测 BYOK 网关 ``GET {base}/v1/models`` 连通性（key 仅入请求头）。"""
+    from texlate.core.config import (  # noqa: PLC0415 -- 检查项内延迟载入
         ENV_BASE_URL,
         ENV_DIALECT,
         env_raw,
@@ -232,7 +215,7 @@ def _doc_gateway() -> _Check:
         ChannelStore,
         validate_dialect,
     )
-    from texlate.llm.gateway.client import (  # noqa: PLC0415
+    from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 检查项内延迟载入
         DEFAULT_BASE_URL,
         dialect_for_url,
         dialect_headers,
@@ -333,12 +316,7 @@ def _doc_babeldoc() -> _Check:
 
 
 def _doc_service() -> _Check:
-    """本地 web 服务实况——``service`` 动词同探测件（``_cli._probe_service`` 缝）。
-
-    running → ok；应答实例数据目录他属 → warn（端口被别家占用）；
-    pid 活但 health 不应答 → warn（起服中/卡死）；未在运行 → n/a
-    （常驻服务是可选项，缺席非环境缺陷）。
-    """
+    """探测本地 web 服务状态。"""
     st = _probe_service(toolchain.data_root())
     if st.state == "running":
         if st.foreign:
@@ -360,12 +338,8 @@ def _doc_service() -> _Check:
 
 
 def _doc_channels() -> _Check:
-    """``channels.json`` 渠道静态面——盘点条数、活动路由、``key_env`` 状态与 ``reasoning_effort``。
-
-    缺席 → n/a（首个写点会 ``bootstrap`` 播种缺省渠道）；
-    在场 → 条数/启用数/路由决议命中；存在隔离残件或活动渠道 ``key_env`` 未设时记 ``warn``。
-    """
-    from texlate.core.config import env_raw  # noqa: PLC0415
+    """盘点 ``channels.json`` 条数、活动路由、``key_env`` 状态与隔离残件。"""
+    from texlate.core.config import env_raw  # noqa: PLC0415 -- 检查项内延迟载入
     from texlate.llm.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
 
     root = toolchain.data_root()
@@ -415,13 +389,7 @@ def _doc_channels() -> _Check:
 
 @app.command()
 def doctor() -> None:
-    """环境自检：逐项 ``ok``/``warn``/``fail``/``n/a`` + 一行说明。
-
-    覆盖：python≥3.12、编译引擎（hjfy-pdflatex/xelatex）、CJK 字体
-    （kpsewhich/fc-list）、pdftotext、BYOK 网关连通、数据目录可写、
-    babeldoc、本地服务实况、渠道盘点。任一 ``fail`` → 退出码 1；
-    全 ok/warn/n/a → 0。
-    """
+    """环境自检，逐项输出 ``ok``/``warn``/``fail``/``n/a``（任一 ``fail`` 退出 1）。"""
     checks = [
         _doc_python(),
         *_doc_engines(),

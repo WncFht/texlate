@@ -1,8 +1,4 @@
-"""TeX 修订版物化与产物打包辅助（``pipeline/artifacts.py``）。
-
-负责将译文拼接至 ``zh/``、基于不可变 ``base/`` 编译 ``en.pdf``、打包 ``zh-src.zip``、
-生成 ``dual.json``/``seqpos.json``/``sentmap.json``，以及在无 PDF 时生成回退 ``md.zip``。
-"""
+"""TeX 修订版物化与产物打包（``zh/``、``en.pdf``、``zh-src.zip``、``dual.json``、``seqpos.json``、``md.zip``）。"""
 
 from __future__ import annotations
 

@@ -18,12 +18,11 @@ if TYPE_CHECKING:
 
     from texlate.latex.model import ScanResult
 
-# 以源文件为坐标，围栏里的空行不能让后半段重新进入翻译。
+# 围栏内空行不得截断围栏块
 _FENCE = re.compile(
     r"(?m)^[ \t]*```[\w.+-]*[ \t]*\r?\n(?:(?![ \t]*```|[ \t]*\\(?:begin|end)\{)[^\n]*\n)*[ \t]*```[ \t]*\r?$"
 )
 _INLINE_FENCE = re.compile(r"```[^`]*```")
-# 只在配对定界符内识别程序文本。TeX 的 `word'、``quote'' 和重音不能配成代码。
 _INLINE = re.compile(
     r"(?P<code>(?<![\\`])`(?![\s`])(?:\\[^\n]|[^\\`{}\n])+(?<!\s)`(?![\w`]))"
     r"|(?P<typewriter>(?<!\\)\\texttt\{)"
@@ -32,13 +31,11 @@ _INLINE = re.compile(
     r"|(?P<space>(?<!\\)(?:\\ )+)"
 )
 _SOFT_WRAP = re.compile(r"(?<=[^\s\\])[ \t]*\r?\n[ \t]*(?=\S)")
-# TeX 显式换行分隔的程序清单。只识别等宽声明所在组内的独立技术行。
 _MONO = re.compile(r"\{(?:\\[a-zA-Z@]+\s*)*?\\ttfamily\b")
 _LINE = re.compile(r"\\\\(?:\[[^\]]*\])?\s*")
 
 
 def _declarations(raw: str) -> bool:
-    r"""仅有控制序列及参数的配置块。真正的模板参数 #1 与转义的正文 \#1 分开。"""
     if not raw.startswith("\\") or not re.search(r"(?<!\\)#[1-9]", raw):
         return False
     pos = 0
@@ -56,7 +53,6 @@ def _declarations(raw: str) -> bool:
 
 
 def _listing(source: str, start: int, end: int) -> bool:
-    """无围栏的独立缩进清单要求多行、共同缩进、程序符号且没有叙述信号。"""
     left = source.rfind("\n", 0, start) + 1
     indent = source[left:start]
     if not indent or not indent.isspace() or PH_RX.search(source[start:end]):
@@ -74,7 +70,6 @@ def _listing(source: str, start: int, end: int) -> bool:
 
 
 def _mono_rows(text: str) -> Iterator[tuple[int, int, PhType]]:
-    """等宽段按显式换行分区，管道两侧仍属于同一条命令。"""
     for m in _MONO.finditer(text):
         end = match_brace(text, m.start())
         if end is None:
@@ -91,7 +86,6 @@ def _mono_rows(text: str) -> Iterator[tuple[int, int, PhType]]:
 
 
 def _inline_spans(text: str) -> Iterator[tuple[int, int, PhType]]:
-    """产出互不重叠的保护区间。普通文本（包括等宽体中的完整句子）仍可译。"""
     pos = 0
     for match in _INLINE.finditer(text):
         start, end = match.span()
@@ -124,7 +118,6 @@ def _inline_spans(text: str) -> Iterator[tuple[int, int, PhType]]:
 
 
 def _project(raw: str, text: str, issue: Callable[[str, PhType], str]) -> str:
-    # 表层文本可能已压平空白。独立围栏从源文件取回缩进。
     blocks = list(_INLINE_FENCE.finditer(raw)) if "```" in text else []
     spans = list(_mono_rows(text))
     spans.extend(_inline_spans(text))
@@ -149,13 +142,12 @@ def _project(raw: str, text: str, issue: Callable[[str, PhType], str]) -> str:
 
 
 def protect_literals(scan: ScanResult) -> None:
-    """原文、译文共用同一组区间和签发器。只改变翻译面，保留原文重建路径。"""
+    """将程序示例与声明投影为占位符（仅改翻译面）。"""
     fences = [m.span() for m in _FENCE.finditer(scan.vtex)]
     issuer = PlaceholderIssuer()
     expand = _Expander(scan, {}, glue_latin=False)
 
     def issue(body: str, role: PhType = PhType.VERB) -> str:
-        # dual.json 和段缓存只取直接绑定，不应看到嵌套标记的局部编号。
         if PH_RX.search(body):
             body = expand.expand_body(body)
         return issuer.new(role, body, scan.ph_map, scan.ph_reserved)

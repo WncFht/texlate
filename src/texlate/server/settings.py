@@ -1,9 +1,4 @@
-"""本地设置存储层（``settings.json``），保存任务策略、并发、配额与外观配置。
-
-模型端点与密钥配置位于 :mod:`texlate.llm.channels`（``channels.json``）；
-本模块不存储 API key 或渠道凭据。运行时凭据解析由 :mod:`texlate.server.auth`
-负责，日志脱敏装配由 :mod:`texlate.core.logging` 负责。
-"""
+"""本地设置存储层（``settings.json``），保存任务策略、并发、配额与外观配置。"""
 
 from __future__ import annotations
 
@@ -35,16 +30,12 @@ DEFAULT_TARGET_LANG = "zh-CN"
 
 SETTINGS_FILE = "settings.json"
 
-#: 上传/解包上限
 UPLOAD_CAP = 80 * 1024 * 1024
 INFLATED_CAP = 300 * 1024 * 1024
 MAX_FILES = 4000
 
-#: 编译引擎白名单（单源在 ``server.schemas.common`` / ``compile.engine.route``）
 ENGINES = ENGINE_NAMES
 
-#: 编译超时秒数：默认值取 ``compile.engine.DEFAULT_TIMEOUT``，
-#: 上限由本模块定义并供 ``server.runner.state.env_timeout`` 复用。
 DEFAULT_COMPILE_TIMEOUT_S = DEFAULT_TIMEOUT
 COMPILE_TIMEOUT_MAX_S = 86400.0
 
@@ -62,19 +53,11 @@ def server_mode() -> str:
 
 
 def share_dir(root: Path | None = None) -> Path:
-    """共享包发布目录：``TEXLATE_SHARE_DIR`` > ``<root>/share``（root 缺省 ``data_dir()``）。
-
-    runner share 完成钩把 ``{share_key}.share.zip`` + 旁挂 ``index.jsonl``
-    落此——指向静态托管/对象存储挂载点即完成文件级发布。惰性建目录
-    （pack/index_append 各自 mkdir parents）。
-    """
+    """共享包发布目录：``TEXLATE_SHARE_DIR`` > ``<root>/share``（惰性建目录）。"""
     raw = env_raw(ENV_SHARE_DIR)
     if raw:
         return Path(raw).expanduser()
     return (root if root is not None else data_dir()) / "share"
-
-
-# ---------------------------------------------------------------- 字段校验件
 
 
 def _check_glossary_dir(value: object) -> str:
@@ -93,11 +76,7 @@ def _check_glossary_dir(value: object) -> str:
 
 
 def _parse_origin(value: object) -> str | None:
-    """CORS origin 归一化：``scheme://host[:port]`` 小写形；非法形态返 None。
-
-    浏览器 Origin 头恒按小写序列化——``HTTP://EXAMPLE.COM`` 原样入库永不
-    匹配（静默死配），故按 ``u.hostname``（已小写）+ ``u.port`` 重组。
-    """
+    """将 CORS origin 归一为小写 ``scheme://host[:port]``（匹配浏览器 Origin 序列化）；非法返 ``None``。"""
     o = str(value or "").strip().rstrip("/")
     if not o:
         return None
@@ -123,8 +102,7 @@ def _parse_origin(value: object) -> str | None:
     host = u.hostname
     if ":" in host:  # IPv6 字面量补回方括号
         host = f"[{host}]"
-    # 浏览器 Origin 头恒省略 scheme 默认端口——显式写的 :80/:443 剥掉，
-    # 否则归一化结果与真实 Origin 永不相等，配置成静默死配
+    # 浏览器 Origin 头省略默认端口，剥除 :80/:443 防静默失配
     if port == (80 if u.scheme == "http" else 443):
         port = None
     netloc = host if port is None else f"{host}:{port}"
@@ -198,9 +176,6 @@ def _check_enum(name: str, allowed: Collection[str]) -> Callable[[Any], Any]:
     return check
 
 
-# ---------------------------------------------------------------- 读径容错件
-
-
 def _load_origins(value: object) -> list[str]:
     """``cors_origins`` 容错读：非法项记 warning 丢弃（手改文件不炸 load）。"""
     if not isinstance(value, list):
@@ -216,13 +191,7 @@ def _load_origins(value: object) -> list[str]:
 
 
 def _load_str(value: object, default: str) -> str:
-    """字符串字段容错读：不可 UTF-8 编码（孤 surrogate）→ 默认。
-
-    损坏文件里的孤 surrogate 若原样透传进 ``merged``，``save()`` 的
-    ``atomic_json``（``ensure_ascii=False``）写盘即 ``UnicodeEncodeError``
-    ——此后每次 ``save`` 都炸，settings 面永久不可写。回落默认让
-    ``load()`` 自愈。
-    """
+    """字符串容错读：含孤 surrogate（不可 UTF-8 编码）时回落默认以自愈 ``save()``。"""
     s = str(value or default)
     try:
         s.encode("utf-8")
@@ -251,14 +220,7 @@ def _load_quota(value: object) -> int:
 
 
 def _load_concurrency(value: object) -> int:
-    """``concurrency`` 容错读：非法值 → 10；clamp 1–16 与写径 ``_check_concurrency`` 同域。
-
-    ``load()`` 其余字段的强转（``str``/``bool``）永不炸——唯一会抛的是
-    本项 ``int()``；手改文件留个 ``"abc"`` 会炸穿 ``load()`` 连带全部
-    ``_auth``/settings 端点 500，与 ``_load_quota`` 同口径容错回落。
-    缺省 10 对齐翻译阶段历史每任务并发数，同时作为服务级全局并发上限
-    （``_scope_limits`` global scope）。
-    """
+    """``concurrency`` 容错读：非法值回落 10，并 clamp 到 1–16。"""
     raw = value or 10
     if not isinstance(raw, (str, bytes, bytearray, int, float)):
         return 10
@@ -280,12 +242,7 @@ def _load_compile_timeout(value: object) -> float:
 
 
 def _load_bool(value: object, *, default: bool) -> bool:
-    """布尔字段容错读：str 走 falsy 集（``opt_bool`` 同口径）。
-
-    手改 ``"false"``/``"0"`` 若直接 ``bool()`` 会反读为 True——写入端
-    严格拒绝非 bool，读取端按字符串语义解析以保持对称。
-    缺键（None）落 default，其余类型维持 ``bool()`` 语义。
-    """
+    """布尔容错读：字符串按 falsy 集解析，避免 ``"false"``/``"0"`` 被误判为 ``True``。"""
     if value is None:
         return default
     if isinstance(value, str):
@@ -293,17 +250,9 @@ def _load_bool(value: object, *, default: bool) -> bool:
     return bool(value)
 
 
-# ---------------------------------------------------------------- 字段 spec 表
-
-
 @dataclass(frozen=True, slots=True)
 class _FieldSpec:
-    """``settings.json`` 单字段声明（字段列表、写入校验与读取容错单源定义）。
-
-    ``scalar``：写入端标量类型校验（``str``/``bool``；``None`` 表示由 ``check``
-    自行处理容器或数值类型）；``load``：读取端容错归一化；``check``：写入端校验器
-    （``None`` 表示仅做标量类型检查）。新增字段只需在 ``_FIELD_SPECS`` 添加一行。
-    """
+    """``settings.json`` 单字段声明（读写容错与校验单源）。"""
 
     name: str
     scalar: type | None
@@ -363,16 +312,12 @@ _FIELD_SPECS: tuple[_FieldSpec, ...] = (
 
 _FIELD_NAMES = tuple(spec.name for spec in _FIELD_SPECS)
 
-#: 标量类型校验报错文案（``str``/``bool`` 之外新增标量类型时须同步扩充）。
+#: 新增标量类型时须同步扩充
 _SCALAR_LABEL: Final[dict[type, str]] = {str: "字符串", bool: "布尔值"}
 
 
 def _normalize_updates(values: dict[str, Any]) -> None:
-    """``save`` 的逐字段校验与归一化（就地改写 ``values``）。
-
-    先对全字段执行标量类型检查（拒绝将容器误序列化为字符串），再按声明表顺序
-    逐字段运行 ``check`` 校验与归一化。
-    """
+    """就地校验并归一化待写入字段（先标量类型检查，再运行 ``check``）。"""
     for spec in _FIELD_SPECS:
         if (
             spec.name in values
@@ -386,16 +331,8 @@ def _normalize_updates(values: dict[str, Any]) -> None:
             values[spec.name] = spec.check(values[spec.name])
 
 
-# ---------------------------------------------------------------- 设置存储
-
-
 class SettingsStore:
-    """``settings.json``（0600）任务策略/外观键存取。
-
-    BYOK 端点字段已全面迁出（``channels.json`` 唯一事实源）——本 store
-    只管 target_lang/engine/concurrency/glossary/quota 等任务策略与
-    外观键；mtime 标记缓存 + 深拷贝出参 + 0600 原子写。
-    """
+    """``settings.json``（0600 原子写）任务策略/外观键存储（带 mtime 缓存与深拷贝出参）。"""
 
     FIELDS = _FIELD_NAMES
 
@@ -403,23 +340,14 @@ class SettingsStore:
         """Root = 数据目录（已 0700 建妥）。"""
         self.root = root
         self.path = root / SETTINGS_FILE
-        #: ``save`` 临界区串行锁——load→merge→write 原靠事件循环单线程
-        #: 隐式串行；``settings_put`` 经 ``asyncio.to_thread`` 卸载后并发
-        #: PUT 在 worker 线程真并行，无锁会丢更新
+        #: 保护 to_thread 并发 PUT 的 load→merge→write 临界区
         self._save_lock = threading.Lock()
-        #: ``load`` 磁盘缓存：``(mtime_ns, size) | None 标记 → 归一化 dict``。
-        #: app 每请求 + RedactFilter 每条 record 都调 load——标记不变
-        #: 直接命中，省读盘+parse。``_save`` 写盘后显式失效兜底粗粒度
-        #: mtime 文件系统（同秒同大小写盘标记不变）的漏判。
+        #: (mtime_ns, size) 缓存；写后显式置 None 兜底粗粒度 mtime
         self._load_cache: tuple[tuple[int, int] | None, dict[str, Any]] | None = None
         self._load_lock = threading.Lock()
 
     def load(self) -> dict[str, Any]:
-        """读 settings.json；缺席/损坏回落默认。
-
-        返回缓存本体的深拷贝——调用方可能就地改 ``cors_origins`` 等
-        嵌套容器；浅拷贝会让改动穿透进缓存体，污染后续全部 ``load()``。
-        """
+        """读取 ``settings.json`` 并返回深拷贝（防调用方就地污染缓存）；缺失/损坏回落默认。"""
         try:
             st = self.path.stat()
             sig: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
@@ -435,10 +363,7 @@ class SettingsStore:
                     if isinstance(raw, dict):
                         data = {k: raw[k] for k in self.FIELDS if k in raw}
                 except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-                    # UnicodeDecodeError 是 ValueError 非 JSONDecodeError——
-                    # GBK 存盘的手改文件漏它会炸穿 load()（每请求经 deps.auth
-                    # 调用），连带 save() 修复路径一并锁死；与 pipeline/share.py
-                    # ``dual.json`` 读径同口径
+                    # 捕 UnicodeDecodeError，防止手改 GBK 文件锁死 load()/save()
                     log.warning("settings.json 损坏（%s）→ 用默认值", e)
             out = self._normalize(data)
             self._load_cache = (sig, out)
@@ -457,13 +382,11 @@ class SettingsStore:
     def _save(self, updates: dict[str, Any]) -> dict[str, Any]:
         """``save`` 临界区本体——调用方须已持 ``_save_lock``。"""
         old = self.load()
-        # 白名单收口：API 层已滤 + 回显 ignored，此处再闸直调面——未知键
-        # 永不进 settings.json。
+        # 未知键拦截（兜底非 API 直调）
         values = {k: v for k, v in updates.items() if k in self.FIELDS}
         _normalize_updates(values)
         merged = old | values
-        # 预检：任一值不可 UTF-8 编码（孤 surrogate）时 atomic_json 半路炸
-        # 会留半写文件——先序列化探雷，炸了按非法更新处理，磁盘零写
+        # 预检 UTF-8 可编码性，避免 atomic_json 中途失败留下半写文件
         try:
             json.dumps(merged, ensure_ascii=False).encode("utf-8")
         except UnicodeEncodeError as e:

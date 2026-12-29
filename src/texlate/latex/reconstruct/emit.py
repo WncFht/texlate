@@ -1,10 +1,4 @@
-r"""``latex.reconstruct.emit`` — splice 落稿哨兵。
-
-``splice_emit_issues`` 四分支体检：``emit_brace_skew`` 花括净深背离 /
-``emit_env_unpaired`` env 配对崩坏 / ``emit_trans_dropped`` 交付译文
-字符加权覆盖 <90% / ``emit_fffd``+``emit_c1_ctrl`` 解码腐坏烙渣。
-只报不拦——note 串由调用方并入 ``slot_diffs`` 对账通道。
-"""
+r"""``latex.reconstruct.emit``: splice 落稿检查。"""
 
 from __future__ import annotations
 
@@ -22,42 +16,23 @@ from texlate.latex.reconstruct.fix import (
 from texlate.latex.reconstruct.mark import _brace_events, strip_seq_marks
 
 _ENV_TOKEN_COUNT_RX = re.compile(r"\\(begin|end)\s*\{([^{}\s]+)\}")
-#: C1 控制面（U+0080–U+009F）——上游 decode 漏检的双编码腐坏兜捕哨兵。
 _C1_CTRL_RX = re.compile(r"[\x80-\x9f]")
 
-#: ``emit_trans_dropped`` 覆盖加权的片段长度下限——短片段对 post-fix
-#: 触碰过敏，低于此长不进字符加权口径。
 _SEG_HIT_MIN_CHARS: Final = 6
 _WS_TIE_RX: Final = re.compile(r"[\s~]+")
-#: 显示数学占位符（``[[DMATH_n]]``）后紧跟的后置标点：
-#: ``post_display_math_punct_fix`` 会删除或折入公式体，归一化时一并剥除以免误报丢译文；
-#: 排除 ``..``/``...`` 省略号与连续标点残余
+# 排除省略号，剥除将被 post_display_math_punct_fix 删除/折入的 [[DMATH_n]] 后置标点
 _POST_DMATH_PH_PUNCT_RX: Final = re.compile(
     r"(\[\[DMATH_\d+\]\])[ \t]*(?:\n[ \t]*)?(?![，。；：、,.;:]*\.\.)[，。；：、,.;:]+"
 )
 
 
-def splice_emit_issues(  # noqa: C901 -- 四分支哨兵平铺即清单
+def splice_emit_issues(  # noqa: C901 -- four emit integrity checks
     src_tex: str,
     zh_tex: str,
     translations: dict[int, str] | None,
     rel: str,
 ) -> list[str]:
-    r"""Splice 落稿哨兵：zh 产物体检 → note 串（``[]``=干净，``emit_*`` 命名）。
-
-    - ``emit_brace_skew``：src/zh 花括净深背离（如 ``\edcorr{a}{b}`` 第二实参
-      被译文抬出括号导致配对区发散）；
-      双侧取 ``mask_tex`` 遮盖视图净深**差**，src 自带失衡不重复归咎。
-    - ``emit_env_unpaired``：zh 内某环境 ``\begin``/``\end`` 数不等且
-      src 同环境配对正常——splice/译文新引入的配对崩坏（译文内补写
-      ``\begin`` 忘 ``\end`` 即此形）。
-    - ``emit_trans_dropped``：交付译文逐字面段（``[[PH_n]]`` 占位符切开）
-      逐字出现在 zh 的字符加权覆盖 <90%（如整段译文交付但产物半途截断）。
-    - ``emit_fffd``/``emit_c1_ctrl``：U+FFFD/C1 控制面烙进 zh 源——
-      上游解码腐坏的落稿端可见哨兵。
-
-    只报不拦：note 由调用方并入 ``slot_diffs`` 对账通道。
-    """
+    """检查译文 splice 产物（只报不拦），返回 ``emit_*`` 问题列表。"""
     issues: list[str] = []
 
     def _brace_depth(text: str) -> int:
@@ -90,9 +65,7 @@ def splice_emit_issues(  # noqa: C901 -- 四分支哨兵平铺即清单
         )
         total = hit = 0
         for t in translations.values():
-            # 与 reconstruct 译文侧确定性后处理保持双侧对称归一（单源 ``apply_post_fixes``）；
-            # 未展开的 ``[[DMATH_n]]`` 无法在源侧探测公式尾字符，按 ``post_display_math_punct_fix``
-            # 同序先行剥除其后置标点。
+            # 对称归一化后比对；未展开的 [[DMATH_n]] 无法探测公式尾字符，先剥后置标点
             t_norm = apply_post_fixes(
                 _POST_DMATH_PH_PUNCT_RX.sub(r"\1", unicode_math_fix(t))
             ).replace(_CJK_PUNCT_BREAK_GLUE, "")

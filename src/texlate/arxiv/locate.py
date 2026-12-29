@@ -1,18 +1,4 @@
-r"""主文件定位 + \input 拓扑（docs/spec/arxiv-source.md）。
-
-候选：``*.tex``/``*.ltx`` 中剥注释后含 ``\documentclass``/``\documentstyle``
-的文件。裁决序：``\begin{document}`` 优先 → include 图的**根**优先 →
-文件名先验（``main|paper|ms|root|manuscript|thesis|{id}``，顶层目录优先）→
-仍 ≥2 个独立根则 ``multi_doc`` 并取 include-degree 最大者。零候选 → 非
-LaTeX（plain TeX ``\bye`` / ConTeXt ``\starttext``）→ 进降级链。
-
-``\input`` 八形态：``\input{…}`` / 裸 ``\input file`` / ``\include`` / ``\InputIfFileExists`` / ``\subfile`` /
-``\import{dir}{file}`` / ``\subimport`` / ``\includestandalone`` /
-``\CatchFileBetweenTags``；另有 ``\bibliography{x}`` → ``x.bbl``。
-
-路径解析基准序：**编译 CWD（主文件目录）→ 项目根 → including 文件
-目录**；扩展名补全 ``.tex → .sty → 裸名``。
-"""
+r"""主文件定位与 ``\input`` 拓扑展平（基准序：主文件目录 → 项目根 → 引用文件目录）。"""
 
 from __future__ import annotations
 
@@ -51,14 +37,7 @@ def _cmd(name: str, tail: str) -> re.Pattern[str]:
     return re.compile(r"\\" + name + CMD_BOUNDARY + tail)
 
 
-# (command, pattern, arg_group, dir_group)。八形态 + bibliography；
-# 全部带控制词边界（\\include 不会误吞 \includegraphics）。
-# 对 core.texscan.INPUT_BRACED_RX/INPUT_BARE_RX 是有意超集而非漂移复抄：
-# 那对服务 compile probe/inject，只盖 input/include/InputIfFileExists
-# 的 braced/bare 高频形（\b 词界、named-group 取参）；本表做拓扑全扫，
-# 多收 subfile/includestandalone/CatchFileBetweenTags/双参 import 族/
-# bibliography，边界统一 CMD_BOUNDARY（@ 排外，与声明探测族同口径），
-# arg 按位序组取。两族口径不同属刻意，勿盲目单源化。
+#: 拓扑全扫超集（与 ``core.texscan`` 的精简正则口径不同，勿合并）。
 _REF_RES: Final = (
     ("input", _cmd("input", r"\s*" + _BRACED), 1, None),
     (
@@ -111,12 +90,7 @@ class InputRef:
 
 @dataclass(slots=True)
 class FileNode:
-    r"""单个 .tex 文件的扫描结果。
-
-    ``stripped`` = 剥注释但保 verbatim 字面量的视图（pdf_wrapper 计数用）；
-    ``scanned`` = 连 verbatim 体也遮盖的代码视图（documentclass/``\\input``/
-    ``\\bibliography`` 判定用——逐字环境内不执行，不产生边与候选）。
-    """
+    r"""单个 ``.tex`` 文件的扫描结果（``scanned`` 已遮盖注释与 verbatim 体）。"""
 
     path: str
     raw: str
@@ -154,13 +128,7 @@ class LocateResult:
 
 
 def _iter_files(root: Path) -> list[str]:
-    r"""全树相对路径（posix 形），含非 .tex（\input 可指 .sty/无后缀）。
-
-    ``os.walk(followlinks=False)`` 而非 ``rglob``——py3.12 ``rglob`` 跟随
-    目录符号链且无环检测，unpack 放行的 in-tree symlink 环会炸
-    RecursionError。walk 下 dir symlink 不递归但仍列 dirnames——按
-    ``is_symlink`` 收为叶条目。
-    """
+    r"""列举全树相对路径（``followlinks=False`` 防 in-tree symlink 环）。"""
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         base = Path(dirpath)
@@ -404,10 +372,7 @@ def _add_jobname_bbl(
     lowermap: dict[str, str],
     main: str,
 ) -> None:
-    r"""\bibliography 实际消费的是 \jobname.bbl（主文件词干）。
-
-    bib 缺失但 ``.bbl`` 存在时仍可正常编译。
-    """
+    r"""补充 ``\jobname.bbl``（bib 缺失而 ``.bbl`` 在盘时仍可编译）。"""
     has_bibref = any(
         ref.command == "bibliography" for node in nodes.values() for ref in node.refs
     )

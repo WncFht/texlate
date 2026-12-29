@@ -1,9 +1,4 @@
-"""翻译编排数据契约域：常量与结果/配置 dataclass。
-
-``ChunkResult`` 与 ``PipelineConfig`` 是编排三方（编排器、
-worker 侧消费方、export/logfix）的共同词汇；常量定案值见
-docs/spec/translate.md.
-"""
+"""翻译编排数据契约：常量、``ChunkResult`` 与 ``PipelineConfig``。"""
 
 from __future__ import annotations
 
@@ -25,19 +20,12 @@ if TYPE_CHECKING:
 
     from texlate.core.models import ChunkIn
 
-#: 翻译温度（docs/spec/translate.md：0.2~0.3 保守值；judge/抽取 0）
 TRANSLATE_TEMPERATURE = 0.2
-#: 翻译输出预算（reasoning 模型下限；短输出不亏——按量计费）
 TRANSLATE_MAX_TOKENS = REASONING_MIN_MAX_TOKENS
-#: K==1 不可分单块截断时的兜底输出预算（仅不可二分时启用，废除 8k→32k 盲放大）
+#: K==1 不可分单块截断时的兜底输出预算
 SINGLE_TRUNC_FALLBACK_MAX_TOKENS = 16384
-#: 默认并发（provider 限额 10~50 可调）
 DEFAULT_CONCURRENCY = 10
-#: paper-context 锚定块的 abstract 截断上限（与 prompts.PAPER_CTX_MAX_CHARS 同源）
 PAPER_CTX_MAX_CHARS = prompts.PAPER_CTX_MAX_CHARS
-
-
-# ---------------------------------------------------------------- 输出
 
 
 @dataclass
@@ -54,22 +42,14 @@ class ChunkResult:
     skip_reason: str = ""
     attempts: int = 0
     warnings: list[str] = field(default_factory=list)
-    #: 失败成因分类（打标处在异常现场赋值）："" | auth | provider | crash |
-    #: validate——auth 闸计数与 error_code 归一的共同输入。
     error_kind: str = ""
-    #: 译期句级对齐区间 ``[[en_s, en_e, zh_s, zh_e], ...]``（可选，供原生 ``tlxs.*`` 注标）
     sent_groups: list[list[int]] | None = None
-    #: 内部幂等标记：是否已被 ``AuthGate.record`` 入账（防 ``_degrade_one`` → ``_ledger_outcome`` 双计）
     _auth_recorded: bool = field(default=False, repr=False, compare=False, init=False)
-    #: 内部标记：当前 ``(source, translation)`` 是否已通过 ``pair_feedback``（含全部 6 条否决网）
     _veto_checked: bool = field(default=False, repr=False, compare=False, init=False)
 
     @property
     def fell_back(self) -> bool:
-        """zh≡src 有意回退簿记（单源派生）——DB 侧 ``fallback_orig`` 同语义。
-
-        ``status == "skipped"``，或 ``fault`` + 回退原文 + 记有 ``skip_reason``。
-        """
+        """是否已回退原文（``skipped``，或 ``fault`` 且回退原文并带 ``skip_reason``）。"""
         return self.status == "skipped" or (
             self.status == "fault"
             and self.translation == self.source
@@ -78,10 +58,7 @@ class ChunkResult:
 
     @classmethod
     def from_dict(cls, r: dict[str, Any]) -> ChunkResult:
-        """``state.jsonl`` chunk 记录 dict → ``ChunkResult``（容忍历史 ``skipped`` 键）。
-
-        坏字段抛 ``KeyError``/``TypeError``/``ValueError``——调用方逐条隔离跳记。
-        """
+        """从 ``state.jsonl`` dict 还原（兼容历史 ``skipped`` 键）；坏字段直接抛错交由调用方隔离。"""
         status = str(r.get("status", "ok"))
         if r.get("skipped") and status == "ok":
             status = "skipped"
@@ -123,7 +100,7 @@ class ChunkResult:
 
 @dataclass
 class PipelineConfig:
-    """编排参数（docs/spec/translate.md 定案默认值）。"""
+    """翻译管线编排参数。"""
 
     concurrency: int = DEFAULT_CONCURRENCY
     batch_max_chars: int = BATCH_MAX_CHARS
@@ -134,16 +111,11 @@ class PipelineConfig:
     max_tokens: int = TRANSLATE_MAX_TOKENS
     src_lang: str = "English"
     tgt_lang: str = "Chinese"
-    #: 提示词领域：``"latex"`` 启用完整学术 LaTeX 规则；``"prose"`` 用于 EPUB/DOCX 散文导出
     prompt_domain: prompts.PromptDomain = "latex"
-    #: 连续 auth-fail 块数熔断阈值（T2；≤0 = 不熔断）
+    #: 连续 auth-fail 熔断阈值（≤0 不熔断）
     auth_fail_threshold: int = 3
-    #: 逐篇术语抽取件（``autogloss.extract_terms`` 的 partial）——
-    #: ``async (masked_texts) -> {en: zh}``；None=关。抽取结果进 doc_glossary
-    #: 底层（同 key 由既有四层表赢——curated 覆盖 auto）。调用方负责
-    #: memoize（worker ctx.memo / e2e 单例），否则 resume 会重抽。
+    #: 调用方须自行 memoize，否则续跑会重抽
     auto_glossary_fn: Callable[[list[str]], Awaitable[dict[str, str]]] | None = None
-    #: 全局调用预算闸上限覆写（None = 自适应 ``max(24, 3 * n_initial_work_items + 12)``）
     max_calls: int | None = None
     context_guidance: bool = True
 

@@ -1,8 +1,4 @@
-"""``translation_cache`` 表仓储：段级缓存读写与命中计数聚合。
-
-命中计数缓冲由 ``Store`` 持有（``store._cache_hits``），避免每次缓存命中都触发
-``fsync``；缓冲随 ``flush_chunk_batch``、达到阈值或 ``close()`` 时批量落盘。
-"""
+"""``translation_cache`` 表仓储与命中计数聚合（缓冲由 ``Store`` 持有）。"""
 
 from __future__ import annotations
 
@@ -21,11 +17,10 @@ if TYPE_CHECKING:
 class CacheRepo(_Repo):
     """``translation_cache`` 表仓储，持有对共享命中计数缓冲的引用。"""
 
-    #: 命中记账兜底阈值——正常靠 ``flush_chunk_batch``/``close`` 顺带落；
-    #: 长串纯命中不触发批写时按此 distinct-key 量自立事务落一次。
+    #: 纯命中不触发批写时按 distinct-key 数量兜底刷盘
     _CACHE_HIT_FLUSH = 64
 
-    #: ``cache_get_many`` 分批 ``IN`` 查询批大小（SQLITE_MAX_VARIABLE_NUMBER 下限 999 留余量）
+    #: 留余量给 SQLITE_MAX_VARIABLE_NUMBER (999)
     _IN_BATCH = 500
 
     def __init__(self, store: Store, hits: dict[str, int]) -> None:
@@ -34,11 +29,7 @@ class CacheRepo(_Repo):
         self._hits = hits
 
     def count_hit(self, key: str) -> None:
-        """命中记账：缓冲 ``+1``，distinct-key 量达 ``_CACHE_HIT_FLUSH`` 兜底落盘。
-
-        ``cache_get`` 与 runner ``SegmentCache``（``store.cache.count_hit``）
-        共用——预载命中不经 ``cache_get`` 也走同一聚合桶/同一兜底。
-        """
+        """命中计数 +1；distinct-key 达 ``_CACHE_HIT_FLUSH`` 时兜底落盘。"""
         self._hits[key] = self._hits.get(key, 0) + 1
         if len(self._hits) >= self._CACHE_HIT_FLUSH:
             self._drain_cache_hits()
@@ -54,13 +45,7 @@ class CacheRepo(_Repo):
         return str(row["translation"])
 
     def cache_get_many(self, keys: Iterable[str]) -> dict[str, str]:
-        """段缓存分批 ``IN`` 批读 → ``{key: translation}`` 命中子集。
-
-        ``SegmentCache.prewarm`` 的预载面——5k 逐键 ``cache_get`` 会把
-        同等次数 SELECT 全堵在 loop 线程。命中**不**记 ``hit_count``：
-        预载是读面优化不是真命中，记账留给消费点
-        （``__getitem__``→``count_hit``）单发不双发。
-        """
+        """分批 ``IN`` 预载缓存（不计 ``hit_count``，留给消费点单发记账）。"""
         keys = list(keys)
         out: dict[str, str] = {}
         for i in range(0, len(keys), self._IN_BATCH):
@@ -87,12 +72,7 @@ class CacheRepo(_Repo):
         return cur.rowcount > 0
 
     def cache_put_batch(self, cache_puts: list[tuple[str, str, str, str]]) -> None:
-        """段缓存批量 upsert：单次 ``executemany`` 写入并复用 ``_tx()`` 可重入事务。
-
-        调用方已在事务内时走 ``SAVEPOINT`` 随外层原子提交（如 ``flush_chunk_batch``）；
-        独立调用时自启 ``BEGIN IMMEDIATE`` 事务。``ON CONFLICT DO UPDATE`` 仅覆写译件
-        四列，主键冲突时保留原 ``hit_count`` 与 ``created_at``。
-        """
+        """经可重入 ``_tx()`` 批量 upsert；主键冲突时保留原 ``hit_count`` 与 ``created_at``。"""
         if not cache_puts:
             return
         now = time.time()

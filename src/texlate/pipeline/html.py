@@ -156,7 +156,7 @@ def html_ph_frag_map(doc: HtmlDoc) -> dict[str, dict[str, str]]:
     return {b.key: dict(b.ph) for b in doc.blocks if b.ph}
 
 
-def emit_html_artifacts(  # noqa: PLR0913
+def emit_html_artifacts(  # noqa: PLR0913 -- HTML 产物写出显式入参面
     src_html_path: Path,
     out_dir: Path,
     chunk_rows: Sequence[dict[str, Any]],

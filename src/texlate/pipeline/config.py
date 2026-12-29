@@ -1,9 +1,4 @@
-"""L2 管线类型化配置、回调接口、异常与策略（``pipeline/config.py``）。
-
-严格位于 L2 层：仅导入 ``core`` 与 L1 领域包，不依赖 ``server`` 或 ``cli``。
-分块、术语表、冻结前缀与用量计量辅助分别收口于 ``_chunks.py`` 与 ``_xlat_support.py``，
-此处按静态导入重导出以维持稳定公共面。
-"""
+"""L2 管线类型化配置、回调接口、异常与策略（``pipeline/config.py``）。"""
 
 from __future__ import annotations
 
@@ -67,12 +62,10 @@ _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
     "author": False,
 }
 
-#: 不纳入 zh-src.zip 与 fix-overlay 差异对比的阶段哨兵文件。
 SENTINELS: Final[frozenset[str]] = frozenset(
     {".fetch-done", ".base-done", ".splice-done", ".compile-done"}
 )
 
-#: 允许纳入 fix-overlay 快照与回放的 TeX 及支持文件后缀。
 FIX_OVERLAY_EXTS: Final[frozenset[str]] = frozenset(
     {
         ".tex",

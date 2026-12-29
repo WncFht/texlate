@@ -1,9 +1,4 @@
-"""SSE 事件总线：``task_events`` 落盘 + 内存订阅扇出。
-
-写路径只在 loop 线程：``publish`` → store.events.append_event（seq 单调）→
-扇出到该任务的订阅队列。断线重放走 ``store.events.events_since(last_id)``；
-``snapshot`` 事件不落盘——连接建立时由任务行现场合成（seq=0）。
-"""
+"""SSE 事件总线：``task_events`` 落盘与内存订阅扇出。"""
 
 from __future__ import annotations
 
@@ -18,13 +13,10 @@ if TYPE_CHECKING:
 
     from texlate.server.store import Store
 
-#: 订阅队列上限——停滞消费者（慢网络/挂起连接）不无限吃内存：
-#: 溢出即摘除订阅并压 ``_RESYNC`` 哨兵断流，客户端按 SSE 协议带
-#: ``Last-Event-ID`` 重连走 ``events_since`` 重放补齐（task_events 是
-#: 重放凭据，丢内存队列不丢事件）。量级参照 ``EVENT_CAP``。
+#: 队列溢出即摘除并压 _RESYNC 断流，客户端按 Last-Event-ID 重放补齐
 _SUB_QUEUE_MAX = 512
 
-#: 断流哨兵（队列专用类型，永不落盘/上电线）——stream 读到即 return。
+#: 内存队列专用断流哨兵，不落盘不下发
 _RESYNC: dict[str, Any] = {"seq": -1, "type": "_resync", "data": {}}
 
 
@@ -38,15 +30,7 @@ def _cut(q: asyncio.Queue[dict[str, Any]]) -> None:
 def _gap_frame(
     replay: list[dict[str, Any]], last_event_id: int
 ) -> dict[str, Any] | None:
-    """重放缺口检测 → ``resync`` 提示帧（无缺口 / 新连 ``last_event_id=0`` → ``None``）。
-
-    缺口 = 首个可重放 seq 跳号（``last_event_id+1 .. first_seq-1`` 已被
-    EVENT_CAP 滚动淘汰）。帧 ``seq`` 取 ``first_seq-1``：大于客户端
-    水位线故前端 dedup 不吞；又小于后续真实帧，客户端 Last-Event-ID
-    推进到它后断线重连仍从 ``first_seq`` 续放，零漏帧。
-    ``data = {gap_after, resume_from}``——前端据它拉新 snapshot 重置
-    水位线（旧版客户端无 ``resync`` 监听器，静默忽略不坏事）。
-    """
+    """检测重放缺口并返回 ``seq=first_seq-1`` 的 ``resync`` 帧（无缺口返回 ``None``）。"""
     if not replay or last_event_id <= 0:
         return None
     first_seq = int(replay[0]["seq"])
@@ -68,11 +52,7 @@ class EventBus:
         self._subs: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
 
     def publish(self, task_id: str, etype: str, data: dict[str, Any]) -> int:
-        """事件落盘并扇出；返回分配的 seq。
-
-        ``append_event`` 返 ``0`` = 任务行已删、事件未落盘——不扇出
-        （订阅侧靠 delete 前的 done 帧已收场，幽灵帧只会污染水位线）。
-        """
+        """落盘并扇出事件；``append_event`` 返回 ``0``（任务已删）时不扇出。"""
         seq = self._store.events.append_event(task_id, etype, data)
         if seq == 0:
             return 0
@@ -110,15 +90,7 @@ class EventBus:
     async def stream(
         self, task_id: str, *, last_event_id: int = 0
     ) -> AsyncIterator[dict[str, Any]]:
-        """重放 + 实时混合流：先补 seq>last_event_id 的落盘事件，再转发订阅流。
-
-        订阅先于重放注册，消灭间隙；实时侧按 seq 去重。任务终态（done
-        事件落地）且队列排空后流自然结束。retry 复活过的任务重放段含
-        上一轮 ``done`` 帧——只有落在重放段末尾且当前 status 仍终态的
-        ``done`` 才终流；其余（旧轮残留 / 任务已复活）跳过防假死。
-        ``last_event_id`` 落在已淘汰区段（首个重放 seq 跳号）时先 yield
-        ``resync`` 提示帧再续放（契约见 :func:`_gap_frame`）。
-        """
+        """先注册订阅再重放落盘事件，跳过旧轮 ``done``，存在缺口时先发 ``resync``。"""
         q = self.subscribe(task_id)
         delivered = last_event_id
         try:
@@ -138,8 +110,7 @@ class EventBus:
                 yield ev
             row = self._store.get(task_id)
             if row is None or row["status"] in TERMINAL_STATUSES:
-                # 终态但 done 事件缺席（recover_startup 直改库等）或行已删
-                # （delete 端点先发 done 再删行——本订阅晚注册即错过）——不空等
+                # 终态但缺 done 事件（或行已删）时不空等
                 return
             while True:
                 ev = await q.get()

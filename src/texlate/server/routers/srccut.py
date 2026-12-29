@@ -1,21 +1,11 @@
-"""LaTeX 源码复制路由：将选区 ``seqs`` 切片为原始 ``.tex`` 片段。
-
-``POST /api/task/{task_id}/latex``：接收 ``seqs`` 及可选首尾锚点，返回
-``{latex, chunks, files, mode_used, approx?, truncated?}``。
-核心切片逻辑位于 :mod:`texlate.server.reader.srccut`，本模块负责租户校验、任务类型校验、
-请求体绑定与通过 ``asyncio.to_thread`` 卸载文件 I/O。
-
-只读接口：终态任务的分块行与 ``base/`` 源码树不可变，翻译进行中的任务在分块落库后
-亦可直接调用。
-"""
+"""LaTeX 源码复制路由：``POST /api/task/{task_id}/latex``。"""
 
 from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-# FastAPI 注册期 eval_str 解析端点签名注解——Request 须驻运行时
-from fastapi import Request  # noqa: TC002
+from fastapi import Request  # noqa: TC002 -- FastAPI 注册期解析端点签名注解
 
 from texlate.server.common import published_input_root, src_tar_path, task_file_path
 from texlate.server.http import _api_error
@@ -57,7 +47,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         rows = deps.store.chunks.spans_by_seqs(task_id, list(req.seqs))
         task_dir = deps.task_dir(task_id)
         try:
-            # 文件 IO（base 树读/tar 成员拆/dual.json 解析）卸出事件循环
             return await asyncio.to_thread(
                 srccut.cut_latex,
                 task_dir=published_input_root(task_dir, row),

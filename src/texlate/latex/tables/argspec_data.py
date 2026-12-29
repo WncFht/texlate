@@ -1,12 +1,7 @@
-r"""CTAN 宏/环境参数签名静态数据（由原 ``data/argspec.json`` 迁移）。
-
-不按包门控：由 ``tables.argspec.argspec_tables()`` 物化为
-``ArgspecEntry`` 查表。
-"""
+r"""CTAN 宏/环境参数签名静态数据。"""
 
 from __future__ import annotations
 
-# 无签名 policy="literal" 宏按原 package 分组，零重复保留全字段。
 # fmt: off
 LITERAL_PACKAGES: dict[str, frozenset[str]] = {
     "latex-literal": frozenset({

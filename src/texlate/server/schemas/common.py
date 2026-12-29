@@ -13,8 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from texlate.compile.engine.route import ENGINE_NAMES
 from texlate.core.contracts import TARGET_LANGS, TERMINAL_STATUSES
 
-# ---------------------------------------------------------------- Literal 类型别名（唯一真源）
-
 ActiveStatus = Literal["queued", "fetching", "parsing", "translating", "compiling"]
 TerminalStatus = Literal[
     "done", "partial", "fault", "cancelled", "interrupted", "needs_auth"
@@ -125,8 +123,6 @@ UrlArtifactKind = Literal[
     "share.zip",
 ]
 
-# ---------------------------------------------------------------- 由 Literal 派生的运行时有序常量
-
 #: 11 态任务生命周期有序常量。
 ACTIVE_STATUSES: Final[tuple[str, ...]] = get_args(ActiveStatus)
 TASK_STATUSES: Final[tuple[str, ...]] = (*ACTIVE_STATUSES, *TERMINAL_STATUSES)
@@ -199,9 +195,6 @@ def omit_none(*, default: object = None, **kwargs: Any) -> Any:  # noqa: ANN401 
     extra = dict(kwargs.pop("json_schema_extra", None) or {})
     extra["x-omit-none"] = True
     return Field(default=default, json_schema_extra=extra, **kwargs)
-
-
-# ---------------------------------------------------------------- 通用响应模型
 
 
 class ApiErrorBody(BaseModel):

@@ -1,15 +1,4 @@
-r"""极简两态静态引擎路由（``compile/engine/route.py``）。
-
-- 显式指定 ``prefer in ("hjfy-pdflatex", "xelatex")``：首选指定引擎，另一引擎作兜底；
-- 仅扫描主文档依赖闭包（经 ``main_rel`` 或 ``find_main_tex`` 解析的可达 ``\input``/
-  ``\include`` 与实际加载的本地 ``.cls``/``.sty``），并在扫描前剥离引擎条件分支
-  （``\ifxetex``/``\ifluatex``/``\ifXeTeX``/``\ifLuaTeX``/``\ifPDFTeX``/``\ifpdftex``/
-  ``\sys_if_engine_*`` 等）：
-  - 命中无条件 ``UNICODE_ENGINE_PKG_RX``（``fontspec``/``unicode-math``/``xeCJK``/
-    ``polyglossia``/``xunicode``/``xltxtra``/``\set*font``）→ ``("xelatex",)``；
-  - 其余默认 ``("hjfy-pdflatex", "xelatex")``（``hjfy_enabled=False`` 时退回
-    ``("xelatex",)``），罕见动态/嵌套 ``.sty`` 报错由 G2 Gate 零重译切回 ``xelatex``。
-"""
+r"""两态静态引擎路由（Unicode 宏包走 ``xelatex``，其余优先 ``hjfy-pdflatex``）。"""
 
 from __future__ import annotations
 
@@ -55,14 +44,12 @@ UNICODE_ENGINE_PKG_RX: Final = re.compile(
 
 _ROUTE_FILE_CAP: Final = 512
 
-#: expl3 引擎条件宏（``\sys_if_engine_xetex:T`` / ``:TF`` / ``:F`` 等）。
 _EXPL3_ENGINE_IF_RX: Final = re.compile(
     r"\\(?:sys_if_engine_(?P<eng1>xetex|luatex|pdftex)"
     r"|(?P<eng2>xetex|luatex|pdftex)_if_engine)"
     r"(?::(?P<branch>TF|T|F))?(?![A-Za-z_:@])"
 )
 
-#: 经典 TeX 引擎条件起手（含 ``\ifxetex`` / ``\ifPDFTeX`` / ``\ifdefined\XeTeXversion`` 等）。
 _TEX_ENGINE_IF_RX: Final = re.compile(
     r"\\(?:"
     r"(?P<non_pdf>ifxetex|ifXeTeX|ifluatex|ifLuaTeX|iftutex|ifTUTeX"
@@ -74,12 +61,10 @@ _TEX_ENGINE_IF_RX: Final = re.compile(
     r")"
 )
 
-#: 声明前缀：紧贴在 ``\if*`` 前时不视为条件分支起手（避免 ``\newif\ifxetex`` 误判）。
+# 避免将 \newif\ifxetex 声明视作条件起手
 _IF_DECL_PREFIX_RX: Final = re.compile(
     r"\\(?:newif|def|edef|gdef|xdef|let|newcommand|renewcommand|providecommand)\s*\*?\s*$"
 )
-
-#: 条件嵌套扫描 token（仅匹配条件开关与 ``\else``/``\fi``，含裸 TeX 原语 ``\if``）。
 _COND_TOK_RX: Final = re.compile(r"\\(if[A-Za-z@]*|else|fi)(?![A-Za-z@])")
 _NON_COND_IF_CS: Final = frozenset(
     {
@@ -117,7 +102,6 @@ _NON_COND_IF_CS: Final = frozenset(
     }
 )
 
-#: 本地宏包/文档类依赖提取正则。
 _LOCAL_DEP_RX: Final = re.compile(
     r"\\(?P<cmd>documentclass|LoadClass|LoadClassWithOptions"
     r"|usepackage|RequirePackage|RequirePackageWithOptions)\*?"

@@ -32,7 +32,6 @@ def _dfs_flat(texs: dict[str, Path], root: str) -> list[str]:
     flat: list[str] = []
 
     def resolve(tgt: str, base: str) -> str | None:
-        # \input{sec} 无后缀；目标对根相对，少数对含入文件目录相对
         tgt = tgt.strip().replace("\\", "/")
         base_dir = posixpath.dirname(base)
         for t in (tgt, f"{tgt}.tex", f"{tgt}.ltx"):
@@ -102,14 +101,7 @@ def _collect_tex_order(task_dir: Path) -> list[str]:
 
 
 def _doc_order(task_dir: Path, chunks: list[dict[str, Any]]) -> dict[int, int]:
-    r"""Chunk seq → 文档序 rank。
-
-    ``dual.json`` 的 chunk 序按 ``src_file`` 字典序排列，与 PDF 阅读序不同，
-    会破坏 pass-A 光标与 pass-B ``s < seq`` 夹逼的线性假设。这里从 ``base/``
-    （缺则 ``zh/`` 或 ``task_dir``）经 ``find_main_tex`` 定位主文档根并 DFS
-    展平 ``\input/\include/\subfile``，按文件序 × 文件内 seq 序合成全局 rank；
-    无根时文件按 min-seq 兜底排序。
-    """
+    # dual.json 按 src_file 字典序存储，须按 \input DFS 重建 PDF 阅读序
     by_file: dict[str, list[int]] = {}
     for c in chunks:
         seq, sf = c.get("seq"), c.get("src_file")

@@ -31,12 +31,8 @@ from texlate.server.settings import (
     MAX_FILES,
 )
 
-#: zip 成员名拒绝面：绝对路径/盘符
 _BAD_ZIP_NAME = re.compile(r"^(?:[a-zA-Z]:|/|\\)")
-#: zip 流式解压块大小（64KB，杜绝整文件读入内存导致 OOM）
 _ZIP_CHUNK_BYTES = 64 * 1024
-
-# ---------------------------------------------------------------- 上传解包
 
 
 def _open_zip_target(target: Path, rel_s: str) -> tuple[BinaryIO | None, str | None]:
@@ -58,13 +54,7 @@ def _zip_member_stream_write(  # noqa: C901, PLR0913 -- 流式解压、限额校
     file_cap: int,
     total_remaining: int,
 ) -> tuple[int, str | None]:
-    """按 64KB 真流式解压单成员并实时计量真实解压字节，超限即中止并清理半成品。
-
-    完全不信任 zip 头部声称的 ``info.file_size``：若真实解压字节超出单文件上限
-    ``file_cap`` 或剩余总量预算 ``total_remaining``，立即删除半成品并抛出
-    ``UnpackError``，彻底拦截伪造头部的 zip-bomb。目录/文件冲突或单段超长名
-    等成员级 IO 异常返回拒绝告警串，不拖死整包。
-    """
+    """按 64KB 流式解压并按真实字节限额（不信任头部 ``info.file_size``），防 zip-bomb。"""
     t_parts = PurePosixPath(rel_s).parts
     target = dest.joinpath(*t_parts)
     try:
@@ -184,14 +174,7 @@ def _unpack_zip_zf(zf: zipfile.ZipFile, dest: Path) -> list[str]:
 
 
 def unpack_zip(data: bytes, dest: Path) -> list[str]:
-    """Zip 真流式安全解包（upload_tex 路线；tar/gz 走 ``unpack_sniffed``）。
-
-    拒绝：绝对路径/盘符/``..`` 逃逸/超过 4000 文件/真实解压单文件或总量超限。
-    按 64KB 块流式计数实际解压字节（绝不信任头部 ``file_size``），发现 zip-bomb
-    溢出立即删除半成品并抛出 ``UnpackError``。
-    与 ``arxiv.unpack`` tar 侧同族：dup 成员告警覆盖（last-wins）、
-    casefold 冲突改名 ``~cN``、成员名撞已建目录（或其路径段撞已落文件）告警跳过。
-    """
+    """流式安全解包 zip，拦截路径逃逸、超量文件与真实解压字节超限。"""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
@@ -223,7 +206,7 @@ def _zip_kind_from_zf(zf: zipfile.ZipFile) -> str:
             with zf.open("mimetype") as fp:
                 head = fp.read(64).strip()
         except (KeyError, RuntimeError, NotImplementedError, OSError):
-            head = b""  # 加密/坏成员与 _zip_member_payload 同族——退 upload_tex 交解包处报错
+            head = b""  # 加密/坏成员退回 upload_tex 交解包处报错
     if head == b"application/epub+zip" or "META-INF/container.xml" in names:
         return "epub"
     return "upload_tex"
@@ -290,13 +273,7 @@ def _validate_gzip_path(path: Path, *, max_inflated: int = MAX_INFLATED) -> bool
 
 
 def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | None]:
-    r"""上传载荷统一分类 → ``(类别, SniffResult|None)``。
-
-    ``sniff_upload``（任务 kind 路由）的判据级联。统一序：
-    ``%PDF`` → ``PK\x03\x04`` → tar/single_gz(``sniff``) → tex 后缀/可解码
-    文本 → ``unknown``。tar/single 分支的解压载荷随 ``SniffResult`` 返回，
-    消费方直喂 ``unpack_sniffed`` 不二次 gunzip。
-    """
+    r"""按魔数与内容将上传载荷分类为 ``(类别, SniffResult | None)``。"""
     if data[:4] == b"%PDF":
         return "pdf", None
     if data[:4] == b"PK\x03\x04":
@@ -312,11 +289,7 @@ def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | Non
 
 
 def sniff_upload(data: bytes, filename: str) -> str:
-    """上传魔数路由 → ``upload_pdf|upload_tex|docx|epub|unknown``。
-
-    判据级联单源在 ``_classify_upload``；本函数只做 kind 映射，zip 容器再经
-    ``_zip_kind`` 细分 docx/epub。
-    """
+    """上传魔数路由：``upload_pdf|upload_tex|docx|epub|unknown``。"""
     kind, _s = _classify_upload(data, filename)
     if kind == "pdf":
         return "upload_pdf"
@@ -342,11 +315,7 @@ def sniff_upload_path(path: Path, filename: str) -> str:
 
 
 def _looks_text(data: bytes) -> bool:
-    """粗糙文本判定：前 64KB 可 UTF-8 解码且无 NUL（NUL 探窗与解码同窗）。
-
-    NUL 是合法 UTF-8 码点——仅靠解码校验无法拦截二进制文件；探窗此前只有
-    4KB，NUL 落在 (4KB,64KB) 的二进制会误判文本写成 ``.tex``。
-    """
+    """前 64KB 无 NUL 且可 UTF-8 解码（NUL 合法于 UTF-8，需显式拦截二进制）。"""
     head = data[:65536]
     if b"\x00" in head:
         return False

@@ -1,4 +1,4 @@
-r"""TeX Live 包探测、filemap 反查与按需安装纯函数集（自 ``compile/engine/base.py`` 拆出）。"""
+r"""TeX Live 包探测、filemap 反查与按需安装。"""
 
 from __future__ import annotations
 
@@ -79,11 +79,11 @@ def probe_file(
 
 
 def _filemap_index(fname: str, repository: str | None) -> list[str] | None:
-    from texlate.compile.engine.ctan import MIRROR, TlpdbIndex  # noqa: PLC0415
+    from texlate.compile.engine.ctan import MIRROR, TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
 
     try:
         idx = TlpdbIndex.ensure(mirror=repository or MIRROR)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- 索引异常时回退 tlmgr 在线查询
         return None
     return idx.query(fname)
 
@@ -146,7 +146,7 @@ def _install_lock(texmfhome: Path | None) -> Iterator[None]:
     base = Path(texmfhome) if texmfhome else tlmgr_search_cache_path().parent
     try:
         base.mkdir(parents=True, exist_ok=True)
-        import fcntl  # noqa: PLC0415
+        import fcntl  # noqa: PLC0415 -- 仅 POSIX 可用
     except (OSError, ImportError):
         yield
         return
@@ -174,7 +174,7 @@ def _fetch_into_usertree(
     pkgs: list[str],
     dest: Path,
 ) -> bool:
-    from texlate.compile.engine.ctan import MIRROR, fetch_package  # noqa: PLC0415
+    from texlate.compile.engine.ctan import MIRROR, fetch_package  # noqa: PLC0415 -- 避免循环导入
 
     for pkg in pkgs:
         try:
@@ -184,7 +184,7 @@ def _fetch_into_usertree(
                 mirror=ctx.repository or MIRROR,
                 overlay="tree",
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 -- 单包拉取失败继续尝试其余候选
             log.debug("usertree fetch %s skipped: %r", pkg, e)
         ctx.probe_cache.clear()
         if ctx.probe_fn(fname) is not None:

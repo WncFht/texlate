@@ -1,8 +1,4 @@
-"""share 域路由：``.share.zip`` 导入（校验解包→建行）与终态任务事后打包发布。
-
-share 导入/导出两端点 + manifest key_parts 白名单闸
-+ share.zip 任务目录镜像登记（产物面 ``share.zip`` kind）。
-"""
+"""share 路由：``.share.zip`` 导入与终态任务事后打包发布。"""
 
 from __future__ import annotations
 
@@ -15,8 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-# FastAPI 注册期 eval_str 解析端点签名注解——Request/Response 须驻运行时
-from fastapi import Request, Response  # noqa: TC002
+from fastapi import Request, Response  # noqa: TC002 -- FastAPI 注册期解析端点签名注解
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
@@ -64,12 +59,7 @@ log = logging.getLogger(__name__)
 def _share_parts_checked(
     parts: dict[str, str],
 ) -> tuple[str, str, str, str, int | None]:
-    """Manifest key_parts → ``(base, ver_s, model, lang, ver)`` 白名单校验。
-
-    ``arxiv_id`` 必须裸 id（版本只走 ``version`` 键，嵌 ``vN`` 后缀即
-    400）；``target_lang`` ∈ TARGET_LANGS；``model`` 过 ``validate_model``；
-    ``version`` 仅接受 ``vN`` 形式或空串（非数字形式在此直接拒绝）。所有违例返回 ``share_invalid``。
-    """
+    """校验 manifest ``key_parts``（裸 ``arxiv_id``、合法语言/模型、``vN`` 或空版本）。"""
     base, embedded = normalize_arxiv_id(parts["arxiv_id"])
     if embedded is not None or not valid_id(base):
         raise _api_error(
@@ -145,24 +135,19 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 return unpack_share(bundle, tdir / "share")
 
             try:
-                # 逐成员 sha256+ 解压跑满 CPU 秒级——卸出事件循环（share_pack 同口径）
                 mf = await asyncio.to_thread(_stage)
                 parts = mf.key_parts
                 base, ver_s, model, lang, ver = _share_parts_checked(parts)
                 options = _form_options(form)
                 options.pop("channel_id", None)  # 共享包使用清单元数据，不指定本地渠道
-                # 审计载荷强制覆盖——调用方 options 不得伪造 share 来源字段；
-                # 注入后再次校验序列化大小上限。
+                # 强制覆盖防调用方伪造 share 来源；注入后重验大小上限
                 options["share"] = {
                     "share_key": mf.share_key,
                     "contributor": mf.contributor,
                     "created_at": mf.created_at,
                     "key_parts": dict(parts),
                 }
-                # 任务 fm 锁定为包内容集——对账面要求本地扫描集与生产者
-                # 同料（多扫必 miss、少扫留 extra）；同时让 cache_key/
-                # 扫描/manifest 三面对同一显式 dict 自洽。调用方自带
-                # front_matter 在此被覆盖（∩NAMES 挡包内脏串）
+                # 锁定为包内 front_matter（∩NAMES 过滤脏串），保持对账与 cache_key 一致
                 bundle_fm = (
                     frozenset(
                         x.strip()
@@ -196,8 +181,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                         target_lang=lang,
                         api_key=auth.api_key,
                         source="eprint",
-                        # 包内容随生产者 fm 定形——导入任务须与后续同 fm
-                        # 请求同桶（key_parts 缺键 = 前置全盖过的历史包）
                         front_matter=bundle_fm,
                         reasoning_effort=effort,
                         options=options,
@@ -217,18 +200,15 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     400, f"share bundle invalid: {e}", "share_invalid"
                 ) from e
             except sqlite3.IntegrityError:
-                # reuse 语义下并发同键撞 ACTIVE 唯一索引——归 duplicate_active
                 await deps.drop_task_dir(tid)
                 raise _api_error(
                     409, "active task exists", "duplicate_active"
                 ) from None
             except Exception:
-                # 落盘/解包/校验/建行/入队任何失败（含 _ApiError 与非预期异常）
-                # ——task 目录一并收掉，不留孤儿
                 await deps.drop_task_dir(tid)
                 raise
             if str(row["id"]) != tid:
-                # reuse/idempotent 命中旧行——本次解包现场作废（行从未建）
+                # 命中旧行，清理未消费的解包目录
                 await deps.drop_task_dir(tid)
             return _accepted(row, status, extra)
         finally:

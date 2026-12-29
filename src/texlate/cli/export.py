@@ -60,7 +60,7 @@ def export(
     DRM 声明/fixed-layout/畸形包落翻译前拒开；中断留 ``{dst}.state/`` 自动续跑。
     """
     from texlate.formats import aexport_document  # noqa: PLC0415 -- 重依赖延迟导入
-    from texlate.formats.common import ExportError  # noqa: PLC0415
+    from texlate.formats.common import ExportError  # noqa: PLC0415 -- 重依赖延迟导入
 
     translator = _export_translator(model, mock=mock)
     path = path.expanduser()
@@ -94,24 +94,15 @@ def export(
 
 
 def _export_translator(model: str | None, *, mock: bool) -> Translator:
-    """按 env/key 构造网关翻译器，否则回落 Mock。
-
-    ``TEXLATE_TRANSLATOR`` 经 ``translator_mode`` 归一、白名单
-    ``TRANSLATOR_MODES``（``mock|gateway``）——其他非空值（typo 形）
-    exit 2 显式拒，不静默按 auto 回落；``gateway`` 无 key 同样 exit 2
-    （缺 key 的网关调用必败，不静默回落 Mock 产占位译文）；无 key 隐式
-    回落 Mock 时打 stderr 提示——占位译文当真译文是真实踩坑面。凭证
-    四件套走 ``env_credentials``（``TEXLATE_API_KEY`` 优先 + provider
-    专名 env 兜底，与 server ``env_key_for`` 同口径）。
-    """
+    """按 env/key 构造网关翻译器；未配置 key 且未强指定 gateway 时回落 Mock。"""
     from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 重依赖延迟导入
         DEFAULT_BASE_URL,
         DEFAULT_MODEL,
         ChatClient,
         env_credentials,
     )
-    from texlate.llm.mock import MockTranslator  # noqa: PLC0415
-    from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415
+    from texlate.llm.mock import MockTranslator  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415 -- 重依赖延迟导入
 
     force = translator_mode()
     env_url, api_key, env_model, env_dialect = env_credentials()
@@ -163,10 +154,10 @@ def oxide(
     ] = "latexml_oxide",
 ) -> None:
     """离线生成双语 HTML，无法唯一对应的块保留原文（Linux x86_64）。"""
-    import subprocess  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415 -- 子命令延迟导入
 
-    from texlate.arxiv.html import HtmlError  # noqa: PLC0415
-    from texlate.pipeline.oxide import build_oxide  # noqa: PLC0415
+    from texlate.arxiv.html import HtmlError  # noqa: PLC0415 -- 子命令延迟导入
+    from texlate.pipeline.oxide import build_oxide  # noqa: PLC0415 -- 子命令延迟导入
 
     try:
         report = build_oxide(source, main=main, dual=dual, out=out, binary=binary)

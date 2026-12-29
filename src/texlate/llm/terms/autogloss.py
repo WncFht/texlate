@@ -1,8 +1,4 @@
-"""从论文摘要、标题和正文样本提取双语术语。所有批共享一份等待预算。
-
-单批请求或解析失败时保留其他批的有效结果。总预算耗尽时抛出 TimeoutError，
-由翻译管线继续使用人工术语和内置词表，外部取消原样传播。
-"""
+"""从摘要、标题和正文样本提取双语术语；总预算耗尽抛 ``TimeoutError``，单批失败不影响他批。"""
 
 from __future__ import annotations
 
@@ -30,34 +26,26 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 术语抽取路径默认模型——非 judge 面；引 ``DEFAULT_MODEL`` 钉在免费集池首
 EXTRACT_MODEL = DEFAULT_MODEL
-#: 单批打包上限（字符）——合并为单批 12k 优先采样（摘要 + 节标题 + 等距正文），兼顾精度与耗时
 EXTRACT_BATCH_CHARS = 12000
-#: 单篇抽取调用封顶（默认 1 批，调用数减半并减少并发抖动）
 EXTRACT_MAX_BATCHES = 1
-#: 短标题类片段长度上限（优先收录进抽取语料，提升专业术语覆盖率）
 _HEADING_MAX_CHARS = 160
-#: 短标题配额占单批上限比例的分母（至多占 cap 的 1/5）
+#: 短标题配额占单批上限 1/5
 _HEADING_BUDGET_DIVISOR = 5
-#: 枚举任务低温即可（探针定案值）
 EXTRACT_TEMPERATURE = 0.1
-#: reasoning 模型思考也吃预算——单源引 client 下限
 EXTRACT_MAX_TOKENS = REASONING_MIN_MAX_TOKENS
-#: 可选的术语增强不能长时间阻塞正文。
+#: 可选增强不得长时间阻塞正文翻译
 EXTRACT_TIMEOUT_S = 20.0
-#: 单条 src 长度上限——BabelDOC 同款 100 字闸（更长 = 句子泄漏非术语）
+#: 超长文本通常是句子泄漏而非术语
 SRC_MAX_CHARS = 100
-#: src==tgt 保原语条目的最短长度（``"AI"→"AI"`` 类短回显当噪音弃）
+#: 丢弃 "AI"→"AI" 类短原语回显
 MIN_KEEP_CHARS = 3
-#: 归一化去尾 s 的最短词长（更短的词去尾会削掉词干）
 _MIN_SINGULAR_LEN = 4
-#: 这些词尾的 s 不是复数（business/class/analysis/status 词干防削）
+#: 这些词尾的 s 不是复数（business/class/analysis/status）
 _PLURAL_SAFE_TAILS = ("ss", "us", "is")
-#: prompt 占位符条款的约定关键词——钉测与 prompt 引同一常量，防条款漂移
+#: 单测与 SYSTEM_PROMPT 共用此关键词防条款漂移
 MASK_CLAUSE_KEYWORD = "opaque"
 
-#: 静态 system 抽取指令（跨批复用同一 system 前缀以命中 KV 缓存）
 SYSTEM_PROMPT = """\
 You are an expert multilingual terminologist. Extract key terms from the text and translate them into Simplified Chinese.
 
@@ -87,7 +75,6 @@ For terms "LLM", "GPT":
   {"src": "GPT", "tgt": "GPT"}
 ]"""
 
-#: 静态抽取指令对应的稳定 KV 缓存键（跨任务复用同一 ``SYSTEM_PROMPT`` 前缀）
 _AUTOGLOSS_CACHE_KEY: Final = (
     "texlate:autogloss:"
     + hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
@@ -130,13 +117,7 @@ def _json_span(cleaned: str) -> object:
 
 
 def _parse_pairs(content: str) -> list[tuple[str, str]]:
-    """模型应答 → ``(src, tgt)`` 对列；整体形态非约定 → ``TermParseError``。
-
-    接受裸数组 / `````` 围栏 / ``<json>`` 围栏 / 前后散文包裹四形态（散文形
-    走 ``_json_span`` 最外 ``[…]`` 切片）。逐条校验：dict+src/tgt、
-    src<SRC_MAX_CHARS、无 ``[[`` 占位符泄漏、src==tgt 短回显丢弃——单条
-    畸形跳过不炸批，整批 JSON 坏才抛。
-    """
+    """解析模型应答为 ``(src, tgt)`` 对列；单条畸形跳过，整体非约定 JSON 抛 ``TermParseError``。"""
     cleaned = _clean_json_output(content)
     try:
         data: object = json.loads(cleaned)
@@ -155,19 +136,14 @@ def _parse_pairs(content: str) -> list[tuple[str, str]]:
         if src == tgt and len(src) < MIN_KEEP_CHARS:
             continue
         if "[[" in src or "[[" in tgt:
-            # 占位符泄漏——[[X_n]] 进术语表会原样污染 system prompt
+            # 防占位符泄漏进 system prompt
             continue
         pairs.append((src, tgt))
     return pairs
 
 
 def _norm_key(src: str) -> str:
-    """表决归一键：小写 + 空白折叠 + 末词复数去尾 s（返回键不走此键，保留原文形）。
-
-    ``System size`` / ``system sizes`` / ``system  size`` → 同键。
-    ``_PLURAL_SAFE_TAILS`` 词尾（ss/us/is）不是复数 s，词干防削。只动末词——
-    短语中部复数属原文差异，归一过狠会把真异词并票。
-    """
+    """表决归一键：小写、折叠空白并对末词去复数 ``s``（仅用于票数聚合，返回键保留原文）。"""
     s = re.sub(r"\s+", " ", src.strip().lower())
     head, _, last = s.rpartition(" ")
     if (
@@ -186,12 +162,7 @@ def _is_heading_like(text: str) -> bool:
 
 
 def _pick_corpus(texts: list[str], cap: int) -> list[str]:
-    """优先收录开篇摘要与短节标题，余量按全篇等距抽样补齐至 ``cap`` 字符。
-
-    - 全文不超过 ``cap`` 时原样返回；
-    - 首条即超 ``cap`` 时仍保底返回首条（oversized-singleton 合同，不把整篇静默丢成 ``{}``）；
-    - 短单行标题类片段优先占据至多 ``cap // 5`` 配额，其余正文片段按等距步长覆盖全篇并按原文序合并。
-    """
+    """优先收录开篇与短标题（≤``cap // 5``），余量等距抽样；首条即超限时仍保留首条。"""
     total = sum(len(t) for t in texts)
     if total <= cap:
         return list(texts)
@@ -210,7 +181,7 @@ def _pick_corpus(texts: list[str], cap: int) -> list[str]:
     body_idxs = [idx for idx in range(len(texts)) if idx not in heading_idxs]
     body_cap = max(1, cap - heading_acc)
     body_total = sum(len(texts[idx]) for idx in body_idxs)
-    stride = max(1, -(-body_total // body_cap))  # ceil
+    stride = max(1, -(-body_total // body_cap))
     picked_idxs: set[int] = set(heading_idxs)
     acc = heading_acc
     for picked_body, idx in enumerate(body_idxs[::stride]):
@@ -269,13 +240,7 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
     max_batches: int = EXTRACT_MAX_BATCHES,
     reasoning_effort: str = "",
 ) -> dict[str, str]:
-    """Masked chunk 文列 → ``{en: zh}`` 术语表（并发多批抽取 + 确定性多数表决）。
-
-    流程：``_pick_corpus`` 等距抽样到 ``batch_chars*max_batches`` 字内 →
-    ``_pack_batches`` 打包 → ``asyncio.gather`` 并发执行各批 ``_ask``
-    （``usage_stage("autogloss")``）→
-    按原批序合并 ``_parse_pairs`` 并多数表决，确保并发下结果仍完全确定。
-    """
+    """并发多批抽取双语术语并按确定性多数表决返回 ``{en: zh}``。"""
     if batch_chars < 1 or max_batches < 1:
         msg = f"batch_chars={batch_chars} / max_batches={max_batches} must be >= 1"
         raise ValueError(msg)

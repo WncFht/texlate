@@ -1,10 +1,4 @@
-r"""L0 编译沙箱与子进程 runner。
-
-- 工具发现 ``find_tool``（``shutil.which`` + macOS 常见 TeX/brew 落点，零向上依赖）；
-- env **白名单**（``_ENV_PASS_EXACT`` + ``ENV_KEEP_PREFIXES`` 含 ``HJFY_``/``TEXFORMATS`` + ``_ENV_FORCED``）；
-- macOS ``sandbox-exec`` + Linux ``bwrap``（支持 ``extra_read`` 只读挂入、``extra_rw`` 读写挂入、``cache_root()``）；
-- 子进程执行件 ``run_process``（进程组隔离/单调钟排干环/超时 killpg/POSIX rlimits/``_RunawaySentry`` 活哨）。
-"""
+r"""L0 编译沙箱（sandbox-exec / bwrap）与子进程 runner。"""
 
 from __future__ import annotations
 
@@ -298,7 +292,7 @@ def run_process(  # noqa: PLR0913 -- 子进程参数面集中声明
     """同步跑子进程：进程组隔离 + 超时 killpg + 输出封顶 + POSIX rlimits。"""
     t0 = time.time()
     try:
-        proc = subprocess.Popen(  # noqa: S603
+        proc = subprocess.Popen(  # noqa: S603 -- cmd 由内部工具链组装，无 shell=True
             cmd,
             cwd=str(cwd),
             env=env,
@@ -306,7 +300,7 @@ def run_process(  # noqa: PLR0913 -- 子进程参数面集中声明
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL,
             start_new_session=(sys.platform != "win32"),
-            preexec_fn=_rlimit_preexec(timeout),  # noqa: PLW1509
+            preexec_fn=_rlimit_preexec(timeout),  # noqa: PLW1509 -- 仅设置 rlimit 软帽，非多线程 fork 问题
         )
     except OSError as e:
         return None, f"exec failed: {e}", time.time() - t0, False
@@ -363,7 +357,6 @@ _ENV_PASS_EXACT = {
     "SOURCE_DATE_EPOCH",
 }
 
-#: 透传父进程的 env 前缀（单源 ``core.config.ENV_KEEP_PREFIXES``，含 ``HJFY_`` / ``TEXFORMATS``）。
 _ENV_PASS_PREFIX: Final[tuple[str, ...]] = ENV_KEEP_PREFIXES
 
 _ENV_FORCED = {
@@ -508,15 +501,15 @@ _BWRAP_KPSE_RO: Final = (
     "TEXMFINIT",
 )
 _KPATHSEA_ELEM_RX: Final = re.compile(r"[\s,{}" + re.escape(os.pathsep) + r"]+")
-_SANDBOX_TMP: Final = "/tmp"  # noqa: S108
+_SANDBOX_TMP: Final = "/tmp"  # noqa: S108 -- bwrap tmpfs 挂载点路径字面量
 
 
 @lru_cache(maxsize=1)
 def _texmfdist() -> str | None:
-    """解 ``TEXMFDIST``（fontconfig conf 的 opentype 树锚点；无 → None）。"""
+    """查询 ``TEXMFDIST``（fontconfig 锚点）；不可用返回 ``None``。"""
     try:
         proc = subprocess.run(
-            ["kpsewhich", "-var-value", "TEXMFDIST"],  # noqa: S607
+            ["kpsewhich", "-var-value", "TEXMFDIST"],  # noqa: S607 -- 查询系统 TeX 发行版路径
             capture_output=True,
             text=True,
             encoding="utf-8",

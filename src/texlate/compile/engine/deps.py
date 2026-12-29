@@ -1,9 +1,4 @@
-"""依赖记录解析：TeX Live ``-recorder`` 产出的 ``.fls`` 权威输入集。
-
-``hjfy-pdflatex`` 与 ``xelatex`` 同属 TeX Live 生态，统一通过 ``-recorder``
-产出 ``{stem}.fls``。``compiled_dependencies`` 提取工程根目录内实际被编译器
-读取的 TeX 输入文件集。
-"""
+"""从 ``-recorder`` 产出的 ``.fls`` 解析工程内实际读取的 TeX 依赖。"""
 
 from __future__ import annotations
 

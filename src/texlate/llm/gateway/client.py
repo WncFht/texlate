@@ -1,11 +1,4 @@
-"""LLM 客户端：OpenAI/Anthropic/Responses 三方言与错误分类。
-
-- 默认后端 ``http://127.0.0.1:3033``（本地 OpenAI 兼容网关），任意 OpenAI 兼容
-  端点可经 ``TEXLATE_BASE_URL`` / Settings 覆盖；
-- reasoning 模型（swe-2-*/deepseek/kimi-k3/inkling）的 ``reasoning_content``
-  与 ``content`` 分字段返回且共同计入 ``max_tokens``；
-- ``dialect`` 支持 ``auto|openai|anthropic|responses``，``auto`` 按主机名推导。
-"""
+"""LLM 客户端：OpenAI / Anthropic / Responses 三方言与错误分类。"""
 
 from __future__ import annotations
 
@@ -112,20 +105,11 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------- 常量
-
-#: read=300 给 bg 类请求的闸内排队留余量——网关 fg/bg 分级下 bg 可排队
-#: ~120s 才开始出首字节，read 覆盖 TTFB（每次 read 间隔计时，非全程预算）
+#: read=300 覆盖网关排队期的 TTFB（单次 read 间隔计时，非全程预算）
 DEFAULT_TIMEOUT = httpx.Timeout(180.0, connect=10.0, read=300.0)
 
-#: 网关默认端点/模型——server.settings 与 fixloop.llm_hook 的兜底共同
-#: 引这里，防两处字面量漂移（settings 侧是 UX 缺省，hook 侧是 env 兜底，
-#: 指向同一网关事实）。默认本地网关；任意 OpenAI 兼容端点可经
-#: TEXLATE_BASE_URL / server Settings 页覆盖
 DEFAULT_BASE_URL = "http://127.0.0.1:3033"
 DEFAULT_MODEL = "swe-2-medium"
-
-# ---------------------------------------------------------------- provider 识别（host→provider）
 
 
 _EXACT_HOST_PROVIDER: dict[str, str] = {
@@ -144,7 +128,7 @@ def provider_for_url(base_url: str) -> str:
     try:
         host = (urlsplit(base_url).hostname or "").lower()
     except ValueError:
-        host = ""  # 畸形 URL 按未知 host 处理（落空到 "custom"），请求期 InvalidURL→ChatError 再报
+        host = ""  # 畸形 URL 归 "custom"，交请求期 InvalidURL→ChatError 报出
     if host in LOOPBACK_HOSTS:
         return "gateway"
     if exact := _EXACT_HOST_PROVIDER.get(host):
@@ -162,7 +146,6 @@ def provider_for_url(base_url: str) -> str:
     return "custom"
 
 
-#: provider → 环境变量名（BYOK 读 key 的约定，docs/spec/translate.md）
 PROVIDER_KEY_ENV: dict[str, str] = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
@@ -175,11 +158,7 @@ PROVIDER_KEY_ENV: dict[str, str] = {
 
 
 def env_key_for_url(base_url: str) -> str:
-    """``TEXLATE_API_KEY`` 直读，空则按 ``PROVIDER_KEY_ENV[provider_for_url(base_url)]`` 兜底专名 env。
-
-    调用方须传**已决议**端点（默认网关也算）才够得着
-    ``TEXLATE_GATEWAY_KEY``/``DASHSCOPE_API_KEY`` 等专名 env。
-    """
+    """优先读 ``TEXLATE_API_KEY``，否则按已决议端点匹配 ``PROVIDER_KEY_ENV``。"""
     api_key = env_raw(ENV_API_KEY)
     if api_key:
         return api_key
@@ -188,13 +167,7 @@ def env_key_for_url(base_url: str) -> str:
 
 
 def env_credentials() -> tuple[str, str, str, str]:
-    """``TEXLATE_*`` 凭证四件套统一读法 → ``(base_url, api_key, model, dialect)``。
-
-    ``api_key`` 走 ``env_key_for_url``（``TEXLATE_API_KEY`` 优先 + provider
-    专名 env 兜底）；provider 按 ``base_url or DEFAULT_BASE_URL`` 决议——
-    env 未配端点时默认网关的 ``TEXLATE_GATEWAY_KEY`` 也读得到。
-    model/dialect 原样透传——校验归各调用面边界（``validate_*``）。
-    """
+    """读取 ``TEXLATE_*`` 凭证四元组 ``(base_url, api_key, model, dialect)``（未校验）。"""
     base_url = env_raw(ENV_BASE_URL)
     return (
         base_url,
@@ -204,13 +177,10 @@ def env_credentials() -> tuple[str, str, str, str]:
     )
 
 
-#: provider → 请求方言（"openai" = /v1/chat/completions；"anthropic" = /v1/messages）
 _PROVIDER_DIALECT: dict[str, str] = {
     "anthropic": "anthropic",
 }
-#: 显式方言值（settings/header/env/ctor 白名单；"auto" = 按 host 推导）
 _DIALECT_VALUES = frozenset({"openai", "anthropic", "responses"})
-#: settings 写径枚举——含 ``auto`` 缺省值；``ChatClient(dialect=)`` 同款
 API_DIALECTS = frozenset({"auto"} | _DIALECT_VALUES)
 
 
@@ -229,17 +199,14 @@ def dialect_for_url(base_url: str, dialect: str | None = None) -> str:
     return _dialect_for(provider_for_url(base_url), dialect)
 
 
-#: 单次 HTTP 200 记账终态词表
 UsageOutcome = Literal["ok", "truncated", "empty", "filtered"]
 
-#: HTTP 200 终态违约异常 → 记账 outcome 映射
 _ERROR_USAGE_OUTCOMES: tuple[tuple[type[ChatError], UsageOutcome], ...] = (
     (LengthTruncatedError, "truncated"),
     (EmptyContentError, "empty"),
     (ContentFilterError, "filtered"),
 )
 
-#: 当前调用所属阶段上下文变量（默认 ``translate``），各调用面经 ``usage_stage`` 打标
 CURRENT_USAGE_STAGE: ContextVar[str] = ContextVar(
     "texlate_usage_stage", default="translate"
 )
@@ -309,7 +276,7 @@ _VALUE_REJECT_MARKERS: tuple[str, ...] = (
     "not one of",
     "expected one of",
 )
-#: ``reasoning_effort`` 低档值拒绝时的渐进退让阶梯（避免直接剥离回落至默认 medium 思考）
+#: 低档 reasoning_effort 拒收时的退让阶梯（避免直接剥离回落默认思考）
 _EFFORT_STEP_DOWN: dict[str, str] = {
     "none": "minimal",
     "minimal": "low",
@@ -317,7 +284,6 @@ _EFFORT_STEP_DOWN: dict[str, str] = {
 }
 _EFFORT_RANK: dict[str, int] = {"none": 0, "minimal": 1, "low": 2}
 
-#: 进程级能力降级缓存 TTL（30 分钟）与容量上限
 _CAP_CACHE_TTL_S = 1800.0
 _CAP_CACHE_MAX_ENTRIES = 256
 _CAP_CACHE_LOCK = threading.Lock()
@@ -414,8 +380,7 @@ def _is_reasoning_value_rejection(
         or ("reasoning_effort" not in body and "reasoning" not in body)
     ):
         return False
-    # OpenRouter 对强制思考模型拒绝关闭思考（reasoning.enabled=false）时走取值退让，
-    # 避免全局拉黑 reasoning_effort 导致显式 high 请求被误剥离。
+    # OpenRouter 拒绝关闭强制思考时按取值退让，避免误剥离显式 high 请求
     if (
         eff == "none"
         and "reasoning" in body
@@ -458,17 +423,8 @@ def _detect_unsupported_params(body: dict[str, Any], err_text: str) -> set[str]:
     return bad
 
 
-# ---------------------------------------------------------------- 客户端
-
-
 class ChatClient:
-    """异步 chat 客户端：OpenAI 兼容 / Anthropic / Responses 三方言。
-
-    用法::
-
-        async with ChatClient("http://127.0.0.1:3033", "sk-your-key") as c:
-            r = await c.chat("your-model", messages, temperature=0.2, max_tokens=8192)
-    """
+    """异步 chat 客户端，支持 OpenAI / Anthropic / Responses 三方言。"""
 
     def __init__(  # noqa: PLR0913 -- endpoint/key + provider/dialect/timeout/http + usage_sink 全是独立旋钮
         self,
@@ -481,12 +437,7 @@ class ChatClient:
         http: httpx.AsyncClient | None = None,
         usage_sink: Callable[[UsageRecord], None] | None = None,
     ) -> None:
-        """按 base_url 自动识别 provider/方言；`http` 传入外部 client 时不自持。
-
-        ``dialect``：``None``/``""``/``"auto"`` → 按 provider 推导；显式值
-        （``_DIALECT_VALUES``）面向 host 识别不了的 BYOK 异形端点——
-        responses-only 反代、非 ``api.anthropic.com`` 的 anthropic 兼容代理。
-        """
+        """按 ``base_url`` 推导 provider/方言；传入外部 ``http`` 时不接管其关闭。"""
         self.base_url = normalize_base_url(base_url)
         self.api_key = api_key
         self.provider = provider or provider_for_url(base_url)
@@ -496,7 +447,6 @@ class ChatClient:
             timeout=timeout or DEFAULT_TIMEOUT,
             headers={"Content-Type": "application/json"},
         )
-        #: 每次成功 ``chat()`` 后调用的记账回调（可后挂——worker 侧接线点）
         self.usage_sink = usage_sink
 
     @property
@@ -522,8 +472,6 @@ class ChatClient:
         """关闭底层 http client（仅当自持时）。"""
         if self._own:
             await self._http.aclose()
-
-    # ------------------------------------------------------------ 公开 API
 
     async def chat(
         self,
@@ -667,7 +615,7 @@ class ChatClient:
                     stepped,
                 )
                 return next_opts
-        # 仅提取受控参数名枚举，直接检原始 resp.text 防短 api_key 脱敏误伤参数名
+        # 仅检受控参数名，读原始 resp.text 避免短 api_key 脱敏误伤参数名
         bad = _detect_unsupported_params(body, err_text)
         if bad:
             _record_unsupported_params(cap_key, bad)
@@ -690,11 +638,7 @@ class ChatClient:
         *,
         req_timeout: httpx.Timeout | None = None,
     ) -> ChatResult:
-        """单模型单次 chat 往返。支持按 ``(base_url, model)`` 自动降级 400 可选参数与先记账后抛错。
-
-        ``req_timeout`` 为单次请求覆盖（探活收紧用）；None = 跟随 client 默认——
-        绝不传 ``None`` 进 ``post()``（httpx 的 None 是「关超时」而非「默认」）。
-        """
+        """单次 chat 往返（支持 400 可选参数降级）；``req_timeout=None`` 时不透传，避免关闭 httpx 默认超时。"""
         kw: dict[str, Any] = {"timeout": req_timeout} if req_timeout is not None else {}
         effective_opts = self._apply_capability_cache(model, opts)
 
@@ -740,8 +684,6 @@ class ChatClient:
 
         msg = "_chat_once: unreachable"
         raise ChatError(msg)
-
-    # ------------------------------------------------------------ 枚举与探活委托
 
     async def get_json(self, path: str) -> tuple[Any, str]:
         """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)。"""

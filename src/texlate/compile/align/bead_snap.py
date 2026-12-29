@@ -1,8 +1,4 @@
-"""Stage 3 锚点查找、浮动空洞切分与 ``LineGeom`` 连续密铺吸附。
-
-涵盖 ``_find_anchor_pos`` 定位、``_subtract_holes``/``_gap_split_bead_span`` 空洞与膨胀切分，
-以及 ``_snap_cuts_to_geom``/``_snap_bead_bounds``/``_tile_chunk_beads`` 几何吸附。
-"""
+"""锚点定位、浮动空洞切分与 ``LineGeom`` 密铺吸附。"""
 
 from __future__ import annotations
 
@@ -21,11 +17,8 @@ from texlate.core.sent_split import is_en_abbrev_dot
 from texlate.core.text import is_cjk_cp
 from texlate.core.text import merge_intervals as _merge_intervals
 
-#: 矩形整数缩放因子（0..10000 对应 0%..100%）
 _SCALE = 10000
-#: 单行纵高相对正文包络的允许溢出比例
 _PROSE_PAD = 0.25
-#: 首句前吸开引号/括号数上限；末句后吸标点数上限
 _LEAD_OPEN_MAX = 2
 _TRAIL_PUNCT_MAX = 6
 
@@ -33,16 +26,13 @@ _DMATH_RX = re.compile(r"\[\[DMATH_\d+\]\]")
 _DMATH_START_RX = re.compile(r"^\[\[DMATH_\d+\]\]")
 _DMATH_END_RX = re.compile(r"\[\[DMATH_\d+\]\][\s.,;:!?。，；：！？]*$")
 
-#: 首/末句吸附符号集合
 _OPEN_QUOTES = frozenset("“‘「『《（「([\"'")
 _TRAIL_PUNCT = frozenset(".,;:!?。，；：！？…”’」』》）)]}%‰°′″％")
-#: 句末标点几何对齐扫描上限（原始 PDF 字符）
 _SNAP_BACK_MAX = 96
 _SNAP_FWD_BASE = 48
 _SNAP_FWD_CAP = 160
 _SNAP_END_SCAN_MAX = 16
 _SNAP_END_SCAN_CAP = 96
-#: 膨胀 bead 内浮动表/图/算法间隙切分阈值
 _FLOAT_GAP_MIN = 120
 _FLOAT_GAP_MULT = 5
 _FLOAT_GAP_PAD = 64
@@ -50,12 +40,10 @@ _FLOAT_SM_MAX_SPAN = 6000
 _SM_MAX_ND = 1500
 _SM_MAX_PROD = 4_000_000
 
-#: 句子终结标点正则（剥除尾随空白/闭合符/尾引用后判定）
 _ZH_SENT_END_RX = re.compile(
     r"[。！？](?:[\s”’」』》）】)\]}\"']|\[\[(?:CITE|REF)_\d+\]\])*$"
 )
 _EN_SENT_END_RX = re.compile(r"[.!?](?:[\s)\]}>\"'”’]|\[\[(?:CITE|REF)_\d+\]\])*$")
-#: 源码首尾引用/占位符特征正则（用于精修尾部保留与括号吸附）
 _TRAIL_PH_RX = re.compile(
     r"\[\[[A-Z0-9_]+_\d+\]\]\s*[\s.,;:!?。，；：！？…”’」』》）)]}]*$"
 )
@@ -66,12 +54,8 @@ _SRC_START_CITE_RX = re.compile(r"^\s*\[\[(?:CITE|REF)_\d+\]\]")
 _CITE_BRACKET_RX = re.compile(r"^\s*\[[\d,\s\-–—;a-zA-Z.]+\]")
 _NUM_CITE_BRACKET_RX = re.compile(r"^\s*\[\d+(?:\s*[,\-–—]\s*\d+)*\]")
 _CITE_PAREN_RX = re.compile(r"^\s*\([^()\[\]]*\d{4}[^()\[\]]*\)")
-#: 句尾引用括号平衡/吸附的最大前瞻字符数
 _LINE_TAIL_SCAN_MAX = 48
 _LINE_LEAD_SCAN_MAX = 32
-
-
-# ---------------------------------------------------------------- 锚点定位
 
 
 def _fuzzy_anchor_pos(
@@ -91,8 +75,7 @@ def _fuzzy_anchor_pos(
     b0 = bl[0]
     first_a = win_lo + b0.a
     if b0.b > 0:
-        # 句首紧跟被剥占位符（如 `最后[[CITE_54]]为…`、`因此[[REF_92]]…`）时，
-        # 盲减 b0.b 会切入前句引文/交叉引用；改在局部左窗内精确反搜引导前缀
+        # 句首紧跟被剥占位符时盲减 b0.b 会切入前句引文，改在左窗反搜前缀
         srch_lo = max(lo, first_a - max(b0.b * 4, 24) - 96)
         lead = nd[: b0.b]
         j_lead = stream.rfind(lead, srch_lo, first_a)
@@ -127,7 +110,6 @@ def _find_anchor_pos(
             pre = nd[:probe_len]
             j2 = stream.find(pre, lo, hi)
             if j2 >= 0:
-                # 同步用尾锚精修终点，避免句中剥除占位符导致 `j2 + len(nd)` 系统性偏短
                 if len(nd) > probe_len:
                     suf = nd[-probe_len:]
                     end_hi = min(hi, j2 + len(nd) * 2 + 160)
@@ -939,7 +921,7 @@ def _sentence_anchor(
         return hit
     for start, end in holes:
         if start <= hit[0] < end or start < hit[1] <= end:
-            # 起点不在空洞中也可能向前搜到图注。只在可见正文中重找精确命中。
+            # 仅在可见正文中重找，避开浮动图注内的同名命中
             for left, right in _subtract_holes(lo, hi, holes):
                 index = stream.find(nd, left, right)
                 if index >= 0:
@@ -986,12 +968,9 @@ def _tile_chunk_beads(  # noqa: C901, PLR0912, PLR0913, PLR0917 -- 连续密铺�
             and prev_hit is not None
             and not (prev_ends_dmath and not starts_with_dmath)
         ):
-            # 前导占位符特判：改锚上一句尾端，避免切点落到公式/引用之后；
-            # 若上句以 [[DMATH_n]] 结尾而本句以非 DMATH 占位符开头，跳过以免吸入独立公式
             cuts[k] = prev_hit[1]
             continue
         if nds[k]:
-            # 先推进至上句尾端并跳过排除空洞，防止重复前缀匹配回落到上一句内
             search_lo = (
                 _skip_holes(prev_hit[1], holes)
                 if prev_hit is not None and prev_hit[1] < chunk_hi

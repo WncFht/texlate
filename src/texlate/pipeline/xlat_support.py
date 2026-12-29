@@ -55,12 +55,8 @@ def resolve_glossary_layers(
     gdir: str = "",
     confined: bool = True,
 ) -> tuple[Path | None, Path | None, bool]:
-    """解析任务的 ``(user_layer, local_layer, user_rejected)`` 术语表路径。
-
-    ``confined=True``（服务端/管线默认）严格限制 ``gpath`` 在 ``base_dir`` / ``gdir`` 内；
-    ``confined=False``（CLI 本地打包）允许展开用户主目录路径。
-    """
-    from texlate.llm.terms.glossary import LOCAL_GLOSSARY_NAME  # noqa: PLC0415
+    """解析 ``(user_layer, local_layer, user_rejected)``；``confined=True`` 限制在允许根目录内。"""
+    from texlate.llm.terms.glossary import LOCAL_GLOSSARY_NAME  # noqa: PLC0415 -- 延迟加载术语表模块
 
     user_layer: Path | None = None
     user_rejected = False
@@ -87,7 +83,7 @@ def load_glossary(  # noqa: PLR0913 -- 显式分层术语表入参
     on_error: Callable[[Exception], None] | None = None,
 ) -> Glossary | None:
     """按内建 + 学科分类 + 用户层 + 工程本地层加载并合并 ``Glossary``。"""
-    from texlate.llm.terms.glossary import Glossary  # noqa: PLC0415
+    from texlate.llm.terms.glossary import Glossary  # noqa: PLC0415 -- 延迟加载术语表模块
 
     user_path, local_path, rejected = resolve_glossary_layers(
         base_dir, gpath=gpath, gdir=gdir, confined=True
@@ -101,7 +97,7 @@ def load_glossary(  # noqa: PLR0913 -- 显式分层术语表入参
                 user_path=user_path, local_path=local_path, categories=cats
             )
         return Glossary.load(local_path=local_path, categories=cats)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 -- 术语表加载失败经 on_error 降级
         if on_error is not None:
             on_error(e)
         return None
@@ -120,7 +116,7 @@ def auto_glossary_fn(
     store: dict[str, Any] = {} if memo is None else memo
 
     async def _fn(texts: list[str]) -> dict[str, str]:
-        from texlate.llm.terms.autogloss import extract_terms  # noqa: PLC0415
+        from texlate.llm.terms.autogloss import extract_terms  # noqa: PLC0415 -- 仅启用自动术语时导入
 
         if memo_key not in store:
             store[memo_key] = await extract_terms(
@@ -148,10 +144,7 @@ def _blank_stage_usage() -> dict[str, Any]:
 
 
 def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
-    """创建用量累计字典及对应的 ``ChatClient.usage_sink`` 回调。
-
-    统一累计调用次数、输入/输出/缓存读取/缓存写入/思考 token、截断次数与分阶段明细 ``by_stage``。
-    """
+    """创建用量累计字典与对应的 ``ChatClient.usage_sink`` 回调（含 ``by_stage`` 明细）。"""
     meter: dict[str, Any] = {
         **_blank_stage_usage(),
         "by_stage": {},
@@ -223,7 +216,7 @@ def save_prompt_prefix(path: Path, prefix: PaperPromptPrefix) -> None:
 
 def load_prompt_prefix(path: Path) -> PaperPromptPrefix | None:
     """从磁盘加载已持久化的 ``PaperPromptPrefix``；文件缺失或损坏时返回 ``None``。"""
-    from texlate.llm.protocol.prompts import PaperPromptPrefix  # noqa: PLC0415
+    from texlate.llm.protocol.prompts import PaperPromptPrefix  # noqa: PLC0415 -- 延迟加载 prompts 模块
 
     if not safe_is_file(path):
         return None
@@ -253,7 +246,7 @@ def materialize_prompt_prefix(  # noqa: PLR0913 -- 重建冻结前缀可选参�
     context_guidance: bool = True,
 ) -> PaperPromptPrefix:
     """当 ``prefix.json`` 缺席时，根据分块输入、自动/人工术语表重建 ``PaperPromptPrefix``。"""
-    from texlate.llm.protocol.prompts import document_prefix  # noqa: PLC0415
+    from texlate.llm.protocol.prompts import document_prefix  # noqa: PLC0415 -- 延迟加载 prompts 模块
 
     return document_prefix(
         ((str(r.get("kind") or ""), str(r.get("src_text") or "")) for r in chunk_rows),

@@ -1,8 +1,4 @@
-"""渠道路由选择、三级凭据解析与进程内两级冷却熔断器。
-
-冷却状态为进程内单例（``cooldowns``），按 ``(channel_id, wire_model)`` 与
-``channel_id`` 两级记录到期时间戳；路由选择时自动跳过处于冷却期的候选。
-"""
+"""渠道路由选择、三级凭据解析与进程内两级冷却熔断器。"""
 
 from __future__ import annotations
 
@@ -35,7 +31,6 @@ from texlate.llm.protocol.adapters import adapter_for
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-#: 冷却时长分级（秒）：凭据错误长冷却、模型不可用长冷却、可重试故障短冷却。
 _COOLDOWN_AUTH_S: Final = 300.0
 _COOLDOWN_MODEL_S: Final = 600.0
 _COOLDOWN_RETRYABLE_S: Final = 60.0
@@ -53,10 +48,7 @@ class RoutedChannel:
 
 
 class Cooldowns:
-    """``(channel_id, wire_model)`` 与 ``channel_id`` 两级进程内冷却表。
-
-    线程安全，写入时自动清理过期条目以避免内存无限增长。
-    """
+    """``(channel_id, wire_model)`` 与 ``channel_id`` 两级线程安全冷却表。"""
 
     def __init__(self) -> None:
         """初始化空冷却表与互斥锁。"""
@@ -90,14 +82,7 @@ class Cooldowns:
         return [c.id for c in channels if self.is_cooled(c.id, "")]
 
     def mark_error(self, channel_id: str, wire: str, e: ChatError) -> float:
-        """按错误类型记录冷却并返回冷却时长（``0.0`` 表示不冷却）。
-
-        - 渠道级（``wire=""``）：认证/计费错误（300s）或网络传输错误（60s）。
-        - 不冷却：内容审核拒绝（``ContentFilterError``）、输出截断
-          （``LengthTruncatedError``）与单次空响应（``EmptyContentError``），
-          防止任意调用方因输入过大或推理截断误冷却健康模型。
-        - 模型级：模型不存在（600s）、可重试错误（60s）或其他错误（600s）。
-        """
+        """按错误类型记录冷却并返回 TTL（内容过滤/截断/空响应不冷却，防误熔断健康模型）。"""
         if not channel_id:
             return 0.0
         if isinstance(e, (AuthError, BillingError)):
@@ -127,16 +112,11 @@ class Cooldowns:
             self._sweep_locked(time.monotonic())
 
 
-#: 进程级冷却表单例，跨任务共享近期失败记录。
 cooldowns = Cooldowns()
 
 
 def credential_for(channel: ChannelRecord) -> tuple[str, str]:
-    """按三级优先级解析渠道凭据：内联 key > 绑定环境变量 > 服务商默认环境变量。
-
-    返回值 ``(api_key, source)`` 中 ``source`` 取值为
-    ``channel`` / ``env:<NAME>`` / ``provider_env`` / ``none``。
-    """
+    """按内联 key > ``key_env`` > 服务商默认 env 解析凭据，返回 ``(api_key, source)``。"""
     if channel.api_key:
         return channel.api_key, "channel"
     if channel.key_env:
@@ -179,16 +159,7 @@ def select_route(
     *,
     active_cooldowns: Cooldowns | None = None,
 ) -> RoutedChannel | None:
-    """按优先级与冷却状态选择当前生效渠道与模型；无可用候选时返回 ``None``。
-
-    选择规则：
-    1. 仅考虑已启用的渠道；若 ``route.channel_id != "auto"`` 则仅允许该渠道。
-    2. 按 ``priority`` 降序遍历（同优先级保持原有顺序）。
-    3. 第一轮：若 ``route.model`` 非空，优先命中配置了该本地名或线上名的启用模型。
-    4. 第二轮：回退到最高优先级未冷却渠道的首个启用模型（全部停用则跳过该渠道；
-       若渠道未配置模型列表且 ``route.model`` 非空，则按裸模型名直发）。
-    5. 处于渠道级或模型级冷却中的候选均跳过。
-    """
+    """按优先级与冷却状态选择渠道与模型；无可用候选时返回 ``None``。"""
     cd = active_cooldowns if active_cooldowns is not None else cooldowns
     candidates = [c for c in channels if c.enabled]
     if not candidates:

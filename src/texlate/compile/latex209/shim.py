@@ -1,26 +1,7 @@
-r"""``compile.latex209.shim`` — LaTeX 2.09 兼容垫片字符串定义。
-
-转换产物注入的 TeX 垫块文本：``COMPAT_SHIM`` 通用 209 残留补位、
-``_PRE_CLASS_SHIM`` 内核浮体寄存器（``\documentclass`` 之前执行）、
-``_MULTICOLS_SHIM`` 剥包环境透传、``REVTEX209_CORE``/``_REVTEX209_SHIM``
-revtex4-2 删除面 polyfill（与 fixloop ``_REVTEX209_POLYFILL`` 同义，
-共享负载核 ``REVTEX209_CORE`` 单源在本叶）。
-"""
+r"""LaTeX 2.09 兼容垫片常量。"""
 
 from __future__ import annotations
 
-#: 209 内建残留的 compat 块——随转换产物注入，全部幂等/守护式定义。
-#: 后半块是 209 时代序言面残留：``\ifnfssone``/``\ifnfsstwo``/
-#: ``\ifCUPmtlplainloaded``（mn→mnras 稿序言的 CUP 三闸模板：oldfss 已置
-#: false 跳 ``{\rm}`` 支；nfssone/nfsstwo 皆置 false——mnras.cls:214-343
-#: 已原生吸收 ``\rmn``/``\mathbfss``/``\upi``/``\leqslant`` 全套模板宏，
-#: 任一支进真都会 ``\newcommand`` 撞类定义硬错；CUPmtlplainloaded 由
-#: mnras.cls 自携，守护只为无类补给的文稿）；
-#: 旧字体开关 ``\rm``..``\sc``（elsarticle/瘦 .cls 壳一条不声明，
-#: 随源 .sty 体在装载期就消费 ``\bf``/``\it``）；``\cal`` 取本家形；
-#: plain/lfonts 字体系 ``\tenrm``/``\*mi``；``\theorembodyfont``→amsthm
-#: ``\thm@bodyfont`` 转寄；``\address``/``\collab``/``\abstracts``
-#: 渲染型透传（均按正文位透传，不收吞参形）。
 COMPAT_SHIM = r"""% texlate: LaTeX 2.09 compatibility shim
 \usepackage{latexsym}
 \providecommand{\vruleheight}{\vrule height}
@@ -108,8 +89,7 @@ COMPAT_SHIM = r"""% texlate: LaTeX 2.09 compatibility shim
 \makeatother"""
 
 
-#: 2.09 内核浮体间距寄存器——2e 内核不分配，209 时代类体在装载期裸赋值消费。
-#: 必须在 ``\documentclass`` 之前执行（COMPAT_SHIM 落在 docclass 行后，类装载缝已过）。
+# 须在 \documentclass 之前执行
 _PRE_CLASS_SHIM = r"""% texlate: LaTeX 2.09 kernel registers (pre-class)
 \makeatletter
 \@ifundefined{@maxsep}{\newdimen\@maxsep}{}
@@ -117,12 +97,6 @@ _PRE_CLASS_SHIM = r"""% texlate: LaTeX 2.09 kernel registers (pre-class)
 \makeatother"""
 
 
-#: ``multicols``/``multicols*`` 透传环境——multicol 被剥后正文 ``\begin{multicols}{n}``
-#: 仍需可解析（209 revtex 单栏时代作者常用它裹整个正文凑双栏；revtex4-2 的
-#: ltxgrid 已接管分页，列数参弃之）。``\newcount\col@number`` 置 0 中和
-#: ltxgrid longtable 分支 ``\ifnum\col@number>\@ne`` 的缺数软错。
-#: 分配件（``\col@number``/``\multicolsep``）放在 COMPAT_SHIM 通用块，
-#: 供自携 ``multicols`` 定义的文稿复用；本块只做环境透传。
 _MULTICOLS_SHIM = r"""% texlate: multicol incompatible with target class — env passthrough
 \makeatletter
 \ifx\multicols\@undefined
@@ -132,8 +106,6 @@ _MULTICOLS_SHIM = r"""% texlate: multicol incompatible with target class — env
 \makeatother"""
 
 
-#: revtex 2.09 兼容核心宏定义（``\twocolumn`` / ``\@makecol`` / ``\pacs``）。
-#: ``\pacs`` 使用 ``\long\def`` 以兼容含空行的实参；``\AtBeginDocument`` 内部使用单 ``#1``。
 REVTEX209_CORE = (
     "\\providecommand{\\twocolumn}[1][]{#1}\n"
     "\\@ifundefined{@makecol}"
@@ -142,9 +114,6 @@ REVTEX209_CORE = (
 )
 
 
-#: revtex 2.09 兼容补丁：补回 revtex4-2 移除的 2.09 接口。
-#: 涵盖 ``\frontmatter@init``（初始化后自封防重入）、``REVTEX209_CORE``、
-#: ``\wideabs``，以及 ``\maketitle`` 前后均可调用的 ``\abstract`` 复活钩子。
 _REVTEX209_SHIM = (
     "% texlate: revtex 2.09 surface polyfill (revtex4-2 deletes the 209 surface)\n"
     "\\makeatletter\n"

@@ -1,9 +1,4 @@
-"""送模型前的文本过滤与归一化（bbm ``helper.py``/``plan.py`` 对应件）。
-
-归一化 = 零宽字符剥除 + 空白折叠；过滤器判"不该送模型的文本"：纯数字、
-纯 URL、``Figure N``/``Listing N``/``Source:``/ISBN 这类 apparatus 文本。
-EPUB 与 DOCX 两条管线共用同一口径。
-"""
+"""送模型前的文本归一化与过滤（EPUB/DOCX 共用）。"""
 
 from __future__ import annotations
 
@@ -13,12 +8,8 @@ import string
 
 from texlate.llm.protocol.placeholders import is_placeholder_only
 
-#: 零宽/软连字符：留在文档里，从送模型文本剥掉（软连字符把词切成半 token）
 _INVISIBLE_CHARS_RE = re.compile("[\\u00ad\\u200b\\ufeff]")
-
-#: XML 1.0 非法字符（Char 产生式的补集相关项）：控制字符除 \t\n\r、孤代理、
-#: U+FFFE/U+FFFF。bs4 对它们逐字节透传、lxml 在序列化时硬炸——写回译文与
-#: 出包序列化前必须剥除，否则产出物是连 XML 解析器都打不开的非法文档。
+#: XML 1.0 非法字符（lxml 序列化会抛错）。
 _XML_ILLEGAL_RE = re.compile(
     "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\ud800-\\udfff\\ufffe\\uffff]"
 )
@@ -29,7 +20,6 @@ def sanitize_xml_text(text: str) -> str:
     return _XML_ILLEGAL_RE.sub("", text)
 
 
-#: bbm helper.py 的 URL 正则（前缀匹配版与全串版分开用）
 _URL_PATTERN = (
     r"(http[s]?://|www\.)+(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\(\),]|"
     r"(?:%[0-9a-fA-F][0-9a-fA-F]))+"
@@ -40,9 +30,7 @@ _PURE_URL_RE = re.compile(_URL_PATTERN)
 _LISTING_RE = re.compile(r"^Listing\s*\d+")
 _FIGURE_RE = re.compile(r"^Figure\s*\d+")
 _ISBN_RE = re.compile(r"^[Ee]?ISBN\s*\d[\d\s]*$")
-#: ``Figure N``/``Listing N`` 短 apparatus 标签的长度帽（ISBN 由 ``_ISBN_RE``
-#: 自判不吃本帽——``ISBN 978-0-...`` 本就短；帽只闸散文句不被 ``^Figure\s*\d``
-#: 前缀误吞，如 ``Figure 3 shows ...`` 长句放行）
+#: 长度帽避免误吞 ``Figure 3 shows ...`` 类正文句。
 _APPARATUS_MAX = 80
 
 
@@ -62,11 +50,7 @@ def is_special_text(text: str) -> bool:
 
 
 def is_apparatus_text(text: str) -> bool:
-    """``Figure N``/``Listing N``/``Source:``/ISBN/纯数字空白——bbm ``not_trans``。
-
-    过滤器只拦整段 apparatus；``Figure 3 shows ...`` 这类散文不受影响
-    （``_FIGURE_RE`` 命中但长度超帽即放行）。
-    """
+    """判断是否为纯 apparatus 文本（``Figure N``/``Listing N``/``Source:``/ISBN/纯数字）。"""
     stripped = text.strip()
     return any(
         [
@@ -81,20 +65,12 @@ def is_apparatus_text(text: str) -> bool:
 
 
 def is_unit_text(text: str) -> bool:
-    """送模型文本的枚举接受判据：非空 + 非 special/apparatus/纯占位。
-
-    DOCX ``iter_units`` 与 EPUB ``iter_units`` 两处枚举（正文 run/NCX
-    navLabel）同一口径。
-    """
+    """判断归一化文本是否可作为翻译单元。"""
     return bool(text) and not (
         is_special_text(text) or is_apparatus_text(text) or is_placeholder_only(text)
     )
 
 
 def job_digest(text: str) -> str:
-    """``job_id`` 的内容锚：``sha256(text)[:16]``——断点续跑的稳定键。
-
-    DOCX/EPUB 两侧 job_id 共用同一锚（``docx.iter_units``/``epub.units``）——
-    ``[:16]`` 截断契约只有这一个定义点。
-    """
+    """返回 ``job_id`` 内容锚 ``sha256(text)[:16]``。"""
     return hashlib.sha256(text.encode()).hexdigest()[:16]

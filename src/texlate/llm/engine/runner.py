@@ -1,14 +1,4 @@
-"""扁平单类 ``XlatPipeline`` 编排器。
-
-职责闭环：
-1. 物化唯一冻结 ``PaperPromptPrefix``（支持外部传入预构建 ``prefix`` 供
-   ``logfix``/``retranslate``/``resid_sweep`` 0% 冷启动复用）；
-2. 路由与直通网：续跑装载 + 纯占位符 / ``[[BIB_`` / 非词法块直通 + 超长块切分；
-3. 批前缓存预热 + 篇内 ``seg_key`` 同文去重（只译一次、结果扇出回填全部重复块）；
-4. 最短非空工作项单飞热身 → N worker 并发消费队列；
-5. 批截断 / 批解析失败优先二分拆批（``K/2 + K/2``，不雪崩为 K 路单翻），
-   单块校验失败转 ``repair.translate_or_repair_chunk``（≤5 次/块 + ``BudgetGuard``）。
-"""
+"""异步翻译编排器 ``XlatPipeline``：冻结前缀、缓存去重、热身、二分批译与有界修复。"""
 
 from __future__ import annotations
 
@@ -75,11 +65,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: ``WorkItem.payload`` 的 kind↔形态 union
 WorkPayload = ChunkIn | tuple[int, list[ChunkIn]] | tuple[ChunkIn, list[ChunkIn]]
-#: 批截断后自适应缩批系数（首次截断即温和缩至触发截断批字符数的 75%）
 _ADAPTIVE_SHRINK_RATIO = 0.75
-#: 触发自适应缩批所需的最小多成员截断事件数（首次截断即缩批避免连续撞截断）
 _ADAPTIVE_SHRINK_MIN_EVENTS = 1
 
 
@@ -149,8 +136,8 @@ def _clone_for_duplicate(dup: ChunkIn, rep: ChunkResult) -> ChunkResult:
         error_kind=rep.error_kind,
         sent_groups=normalize_sent_groups(rep.sent_groups),
     )
-    cloned._veto_checked = rep._veto_checked  # noqa: SLF001
-    cloned._auth_recorded = True  # noqa: SLF001
+    cloned._veto_checked = rep._veto_checked  # noqa: SLF001 -- 复用代表块否决状态标记
+    cloned._auth_recorded = True  # noqa: SLF001 -- 重复块不重复计入 auth 闸
     return cloned
 
 
@@ -188,21 +175,14 @@ class XlatPipeline:
         self.on_result = on_result
         self.reconcile_fn = reconcile_fn
         self.auth_gate = AuthGate(self.cfg.auth_fail_threshold)
-        #: 是否由外部显式注入冻结前缀（True 时 ``run()`` 直接复用，False 时每次 ``run()`` 按文档物化）
         self._pinned_prefix = prefix is not None
-        #: 冻结的论文级前缀（``run()`` 物化或外部注入；全阶段复用）
         self.prefix: PaperPromptPrefix | None = prefix
-        #: 任务级自适应调用预算闸（``run()`` 按初始工作单元数重设）
         self.budget: BudgetGuard = BudgetGuard.for_work_items(
             0, override=self.cfg.max_calls
         )
-        #: 运行时自适应批字符上限（遇截断后自动收缩，避免后续同规模批重复撞截断）
         self._effective_batch_chars: int = self.cfg.batch_max_chars
-        #: 多成员批截断事件计数（达到 ``_ADAPTIVE_SHRINK_MIN_EVENTS`` 后缩批）
         self._truncation_events: int = 0
         self._dedup_followers: dict[str, list[ChunkIn]] = {}
-
-    # ------------------------------------------------------------ 前缀物化与缓存
 
     @property
     def use_sent_groups(self) -> bool:
@@ -331,8 +311,6 @@ class XlatPipeline:
 
         return _repair
 
-    # ------------------------------------------------------------ 账本收口
-
     @staticmethod
     def _skip(
         c: ChunkIn, reason: str, batch_id: str = "", *, kind: str = ""
@@ -355,10 +333,10 @@ class XlatPipeline:
             self.on_result(r)
 
     def _ledger_outcome(self, fatal: _FatalLedger, r: ChunkResult) -> None:
-        if not r._veto_checked:  # noqa: SLF001
+        if not r._veto_checked:  # noqa: SLF001 -- 读取 ChunkResult 内部否决标记
             ledger_veto(fatal, r)
-        if not r._auth_recorded:  # noqa: SLF001
-            r._auth_recorded = True  # noqa: SLF001
+        if not r._auth_recorded:  # noqa: SLF001 -- 读取 ChunkResult 内部入账标记
+            r._auth_recorded = True  # noqa: SLF001 -- 防止重复入账
             ledger_call(fatal, r, "auth_gate.record", self.auth_gate.record)
         ledger_call(fatal, r, "emit", self._emit)
 
@@ -378,8 +356,6 @@ class XlatPipeline:
                     dup_res = _clone_for_duplicate(dup, r)
                     done_map[dup.chunk_id] = dup_res
                     self._ledger_outcome(fatal, dup_res)
-
-    # ------------------------------------------------------------ 批量与二分路径
 
     async def _one_batch(
         self, members: list[ChunkIn], batch_id: str
@@ -521,7 +497,7 @@ class XlatPipeline:
             should_bisect = True
         except (ChatError, TimeoutError) as e:
             if is_transient_provider_error(e):
-                # 瞬时 provider/传输错误（超时/429/5xx/断流）：复用单块路径重试，不整批直弃
+                # 瞬时 provider/传输错误走单块路径重试，不整批直弃
                 log.warning(
                     "batch %s (%d items) hit transient %s → degrade to singles",
                     batch_id,
@@ -544,7 +520,7 @@ class XlatPipeline:
         if should_bisect:
             return await self._bisect_batch(send, batch_id)
         if degrade_singles:
-            # 批级瞬时 provider 失败拆单恢复：在 hard_cap 内补足单块基线配额，避免 32 块批打穿整篇预算
+            # 批级瞬时失败拆单恢复时补足基线配额，防单批耗尽整篇预算
             self.budget.credit_pre_bisect(len(send))
             return await self._degrade_batch([(i, c, None) for i, c in send], batch_id)
 
@@ -567,7 +543,6 @@ class XlatPipeline:
                 reconcile_fn=self.reconcile_fn,
             )
             if fin.error:
-                # 批成功但该成员校验败 → 收集后并发进 KV 温热有界修复（附草稿与错误）
                 degrade_tasks.append((i, c, (fin.translation, fin.error)))
                 continue
             self._cache_store(c, fin.translation, veto_checked=fin.veto_checked)
@@ -583,13 +558,11 @@ class XlatPipeline:
                 warnings=fin.warnings,
                 sent_groups=fin.sent_groups,
             )
-            res._veto_checked = fin.veto_checked  # noqa: SLF001
+            res._veto_checked = fin.veto_checked  # noqa: SLF001 -- 记录内部否决状态
             out[i] = res
         if degrade_tasks:
             out.update(await self._degrade_batch(degrade_tasks, batch_id))
         return out
-
-    # ------------------------------------------------------------ 单块与回灌重译
 
     async def _one_chunk(
         self,
@@ -623,12 +596,12 @@ class XlatPipeline:
                 c,
                 res.translation,
                 sent_groups=res.sent_groups,
-                veto_checked=res._veto_checked,  # noqa: SLF001
+                veto_checked=res._veto_checked,  # noqa: SLF001 -- 读取内部否决状态
                 reconcile_fn=self.reconcile_fn,
             )
             res.translation = zh
             res.sent_groups = sent_groups
-            res._veto_checked = veto_checked  # noqa: SLF001
+            res._veto_checked = veto_checked  # noqa: SLF001 -- 更新内部否决状态
             if use_cache:
                 self._cache_store(c, res.translation, veto_checked=veto_checked)
         return res
@@ -651,7 +624,7 @@ class XlatPipeline:
             res = self._skip(c, f"degraded single: {e}", batch_id, kind=_kind_of(e))
             if res.error_kind == "auth":
                 self.auth_gate.record(res)
-                res._auth_recorded = True  # noqa: SLF001
+                res._auth_recorded = True  # noqa: SLF001 -- 防止降级路径双计
             return res
         except Exception as e:  # noqa: BLE001 -- 单块异常不拖全批
             return self._skip(c, f"degraded single crash: {e}", batch_id, kind="crash")
@@ -752,8 +725,6 @@ class XlatPipeline:
         )
         apply_veto(r)
         return r
-
-    # ------------------------------------------------------------ 队列编排与主入口
 
     async def _process(self, item: WorkItem) -> list[ChunkResult]:
         """统一工作单元执行（热身与 worker 共用）。"""
@@ -930,7 +901,7 @@ class XlatPipeline:
         seq = 0
         for kind, grp_chunks in by_kind.items():
             contents = [c.content for c in grp_chunks]
-            # 仅正文段落按并发度切多批；小体量 kind（标题/图注/摘要等）紧装箱防碎片化
+            # 仅正文段落按并发度切多批，避免小体量 kind 碎片化
             eff_workers = self.cfg.concurrency if kind == "para" else 1
             for grp in pack_batches(
                 contents,
@@ -1076,7 +1047,6 @@ class XlatPipeline:
         if self.state is not None:
             self.state.start(len(chunks))
 
-        # 批前缓存预热 + 篇内同文去重
         unique_pending, unique_splits = self._prewarm_and_dedup(
             pending, split_items, done_map, fatal
         )

@@ -1,8 +1,4 @@
-r"""L2 编译修复循环的 LLM 回退补丁钩子（``pipeline/llmfix.py``）。
-
-在规则修复耗尽后，提取报错上下文请求 LLM 产出最小精确替换补丁，经路径与安全
-校验后应用到构建目录；由 ``pipeline.logfix`` 统一对外导出。
-"""
+r"""L2 编译修复循环的 LLM 回退补丁钩子（``pipeline/tex/llmfix.py``）。"""
 
 from __future__ import annotations
 
@@ -176,7 +172,7 @@ def _extract_json(raw: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _one_patch(it: Any) -> Patch | str:  # noqa: ANN401
+def _one_patch(it: Any) -> Patch | str:  # noqa: ANN401 -- 解析未校验 JSON 条目
     if not isinstance(it, dict):
         return f"{it!r:.60}: not an object"
     f, o, n = it.get("file"), it.get("old"), it.get("new")
@@ -263,12 +259,7 @@ def _apply_patches(
 
 
 class LlmFixer:
-    """面向 ``compile.fix.fixloop`` 的统一 LLM 回退补丁执行器（``LlmHook`` 实现）。
-
-    直接复用任务级 ``Translator``，在同步 ``to_thread`` 修复线程内通过
-    ``asyncio.run_coroutine_threadsafe`` 桥接回主事件循环，零私有 ``ChatClient``、
-    零守护线程、零全局信号量，并统一打标 ``usage_stage("llmfix")``。
-    """
+    """面向 ``compile.fix.fixloop`` 的 LLM 回退补丁钩子（线程内桥接主事件循环，打标 ``llmfix``）。"""
 
     def __init__(  # noqa: PLR0913 -- 显式配置钩子参数面
         self,
@@ -361,7 +352,7 @@ class LlmFixer:
         system, user = self._prompt(ctx, pl)
         try:
             raw = self._run_ask(system, user)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 -- LLM 调用失败转为未应用补丁结果
             return FixActionResult(
                 applied=False, detail=f"llm_hook: call failed {type(e).__name__}: {e}"
             )
@@ -388,7 +379,7 @@ class LlmFixer:
         )
 
 
-def make_llm_hook(**kwargs: Any) -> LlmHook:  # noqa: ANN401
+def make_llm_hook(**kwargs: Any) -> LlmHook:  # noqa: ANN401 -- 透传 LlmFixer 构造参数
     """构造与 ``compile.fix.fixloop`` 兼容的 ``LlmFixer`` 钩子。"""
     return LlmFixer(**kwargs)
 

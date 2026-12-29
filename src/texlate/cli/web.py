@@ -32,15 +32,8 @@ def _connect_url(host: str, port: int) -> str:
 def _service_lock(
     root: Path, host: str, port: int
 ) -> tuple[IO[bytes] | None, str | None]:
-    """``<data_dir>/service.lock`` 单实例锁（local 形态）。
-
-    返回 ``(fh, None)`` = 拿到锁——**fh 必须活到进程终止**（flock 随 fd
-    关闭/进程退出自动释放）；``(None, url)`` = 锁被持有即已有实例在跑，
-    url 取自锁文件元数据（缺席按 host/port 推）；``(None, None)`` = 退化
-    放行（``TEXLATE_MODE=server`` 多副本部署 / 无 fcntl 平台 / 锁文件
-    不可写——不加锁也不拦起服）。
-    """
-    from texlate.server.settings import server_mode  # noqa: PLC0415
+    """获取 local 模式 ``service.lock`` 单实例锁；返回的句柄须活到进程退出。"""
+    from texlate.server.settings import server_mode  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
     if server_mode() == "server":
         return None, None
@@ -55,8 +48,7 @@ def _service_lock(
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as e:
-        # 只有「锁被持有」族 errno 走已运行实例路径——其余（如 ENOLCK/
-        # 文件系统错）按退化契约放行，不误报「已在运行」
+        # 仅锁竞争 errno 判定为已运行，其余按退化契约放行。
         if e.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
             fh.close()
             return None, None
@@ -69,8 +61,7 @@ def _service_lock(
             pass
         fh.close()
         return None, url or _connect_url(host, port)
-    # "a+b" 写恒落 EOF——truncate(0) 显式清零再写，免得上任持有者的
-    # 元数据残留拼出非法 JSON（读侧解析失败会回退 host/port 推断）。
+    # a+b 写落 EOF，先截断清零以免残留旧 JSON。
     try:
         fh.truncate(0)
         fh.write(
@@ -78,7 +69,6 @@ def _service_lock(
         )
         fh.flush()
     except OSError:
-        # meta 写失败但 flock 有效——无 meta 放行优于崩（读侧会回退推断）
         pass
     return fh, None
 
@@ -106,22 +96,16 @@ def web(
         ),
     ] = False,
 ) -> None:
-    """起 web 服务：FastAPI + SSE + 任务队列。
-
-    local 形态单实例：``<data_dir>/service.lock`` flock
-    被持有 → 浏览器打开已运行实例并退出，而不是端口冲突或静默双开。
-    ``python -m texlate.server`` 是低层入口、不经此锁（瘦客户端自动
-    拉起/容器内的预期通路）。
-    """
+    """启动 FastAPI + SSE 本地 web 服务（local 模式受 ``service.lock`` 单实例约束）。"""
     if data_dir is not None:
         set_data_dir(data_dir)
     if trust_tailnet:
         os.environ[ENV_TRUST_TAILNET] = "1"
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
-    from texlate.server.app import create_app  # noqa: PLC0415
-    from texlate.server.http import _exposed_bind_warning  # noqa: PLC0415
-    from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415
+    from texlate.server.app import create_app  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.http import _exposed_bind_warning  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
     try:
         root = _data_dir()
@@ -140,10 +124,8 @@ def web(
     warning = _exposed_bind_warning(host)
     if warning is not None:
         typer.echo(warning, err=True)
-    from texlate.core.logging import configure_server_logging  # noqa: PLC0415
+    from texlate.core.logging import configure_server_logging  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
-    # try 只罩日志装/建 app——uvicorn 起服 bind 失败是自打日志 +
-    # ``SystemExit(1)`` 自退路径，不抛 OSError
     try:
         configure_server_logging(root)
         asgi = create_app()

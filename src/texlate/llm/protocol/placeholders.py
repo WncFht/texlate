@@ -1,14 +1,4 @@
-r"""占位符编解码与 src↔zh 对账（规格 docs/spec/translate.md，口径对齐 rules 校验层）。
-
-契约边界：
-- `[[TYPE_n]]` 带号占位符——`ph_map` 侧受保护片段；PhType 全枚举（含
-  ENV/COMMENT/COND/ENVTAG 等 in_arg 产物）均走此形态。
-- `[[NAME]]` 裸标记仅 SL/PL 换行编码系与脆弱空白族间距保护（`[[SL]]`/`[[PL]]`/`[[SP]]`/`[[NBSP]]`/`[[THINSP]]`/`[[MEDSP]]`/`[[THICKSP]]`/`[[NEGSP]]` 及 `_RAW` 变体）——无 `_n` 后缀。
-- 换行编码只接管段内 `\n`（分段边界在 chunk 层管理，`[[PL]]` 仅作 `\n\n+` 防御编码）。
-- 占位符多重集 diff + lev≤2 模糊配对与 `rule_validator.check_placeholder` 同口径——
-  本模块是 xlat 层自带的轻量对账，正式校验器经 pipeline 的
-  `validator(src, zh) -> str` 缝替换（返回空串=通过）。
-"""
+r"""占位符编解码、字面转义闭链与 src↔zh 多重集对账。"""
 
 from __future__ import annotations
 
@@ -50,62 +40,36 @@ def lev_capped(a: str, b: str, cap: int) -> int:
     return min(prev[-1], cap + 1)
 
 
-# ---------------------------------------------------------------- 正则
-
-#: 带号占位符 [[TYPE_n]]——签发侧唯一定义在 ``latex.placeholder.PH_RX``，此处为别名
 TYPED_PH_RX = PH_RX
-#: 裸结构标记——实际产出只有 [[SL]]/[[PL]] 系；ENV/COMMENT/COND/ENVTAG 是
-#: PhType 成员、走带号 [[ENV_n]] 形态。本正则取超集口径（zh 侧任何裸 ALLCAPS
-#: 标记都算候选，含模型臆造的 [[ENV]] 类变体），与 TYPED_PH_RX 不相交——
-#: `[A-Z_]+` 不吃数字。
-#: 已知盲区：转义哨兵 `[[__TEXLATE_{tag}_LIT{n}__]]` 以 `_` 起头，
-#: 对 ANY_PH_RX/PH_ANY_LIKE_RX 均不可见（src/zh 对称保留即无害，但源字面
-#: 本身含哨兵语法时若被模型丢弃则无信号）；单级转义 `[[SL_RAW]]` 已在管辖内。
+#: 取裸 ALLCAPS 超集（不与含数字的 TYPED_PH_RX 相交）；LIT 哨兵对 ANY_PH_RX 不可见
 BARE_PH_RX = re.compile(r"\[\[[A-Z][A-Z_]*\]\]")
-#: 任一占位符形态
 ANY_PH_RX = re.compile(rf"(?:{TYPED_PH_RX.pattern})|(?:{BARE_PH_RX.pattern})")
-#: 纯占位符 chunk（可含空白分隔的多个占位符）——不发请求直接落盘
 PURE_PH_RX = re.compile(
     rf"\s*(?:{ANY_PH_RX.pattern})(?:\s+(?:{ANY_PH_RX.pattern}))*\s*"
 )
 
-#: 批量 ``[n]`` 协议的退化残留：回复只剩序号桩 = 实质空译。
-#: ``parse_batch_response`` 序号路径会把裸 ``[1]``（单块批的"空槽"回复）
-#: 原样当译文留下——插出去是根号渣，按空译判 unchanged。xlat/batch.py
-#: 的 ``_STUB_ONLY_RX`` 与 export/common.py 的 ``STUB_ONLY_RE`` 同口径
-#: 单源在此（export/common.py 已 import 本模块，方向不反）。
+#: 仅剩 [n] 序号桩视为实质空译
 STUB_ONLY_RX = re.compile(r"\s*(?:\[\d+\]\s*)+")
 
-#: 换行编码 token
 SOFT_NEWLINE = "[[SL]]"
 PARA_NEWLINE = "[[PL]]"
-#: 源文本字面 `[[SL]]`/`[[PL]]` 的转义形态（防编码碰撞）
 SOFT_NEWLINE_RAW = "[[SL_RAW]]"
 PARA_NEWLINE_RAW = "[[PL_RAW]]"
-#: 脆弱间距命令 `\ ` 的保护 token——裸 `\ ` 对模型不显著易丢失，
-#: 编码成占位符吃 Placeholders 条款保护契约；decode 回 `\ ` 后才进校验。
-#: 同族 `~`/`\,`/`\:`/`\;`/`\!` 各占一 token 保 decode 无损；
-#: 裸标记语法 [A-Z_]+ 不吃数字，命名不带参数位。
+#: 裸间距命令易被模型吞掉，编码为占位符受保护，decode 后还原
 SOFT_SPACE = "[[SP]]"
-#: 源文本字面 `[[SP]]` 的转义形态
 SOFT_SPACE_RAW = "[[SP_RAW]]"
-NBSP = "[[NBSP]]"  # `~` 不可断空格
+NBSP = "[[NBSP]]"  # ~
 NBSP_RAW = "[[NBSP_RAW]]"
-THINSP = "[[THINSP]]"  # `\,`
+THINSP = "[[THINSP]]"  # \,
 THINSP_RAW = "[[THINSP_RAW]]"
-MEDSP = "[[MEDSP]]"  # `\:`
+MEDSP = "[[MEDSP]]"  # \:
 MEDSP_RAW = "[[MEDSP_RAW]]"
-THICKSP = "[[THICKSP]]"  # `\;`
+THICKSP = "[[THICKSP]]"  # \;
 THICKSP_RAW = "[[THICKSP_RAW]]"
-NEGSP = "[[NEGSP]]"  # `\!` 负 thin
+NEGSP = "[[NEGSP]]"  # \!
 NEGSP_RAW = "[[NEGSP_RAW]]"
 
-#: 字面转义链族表——(tag, token, RAW 形，源字面)。字面 token 的防碰撞转义是
-#: 不限定深的闭链：``token→RAW→sentinel(2)→sentinel(3)→…`` 逐级升层
-#: （sentinel 级名程序化生成，见 ``_sentinel``），decode 反向逐级降回——
-#: 替代旧定深四相链（开放端：源含 ``LIT2`` 级以上字面时 decode 降级失真）。
-#: SL/PL 族源字面是换行游程不由 lit 位编码（lit 空串占位），其余六族
-#: lit 是 TeX 脆弱间距字面（互不为子串，族内序位无关）。
+#: (tag, token, RAW, lit)；字面防碰撞转义走不限深闭链 token→RAW→LIT→LIT2→…
 _NEWLINE_FAM: tuple[tuple[str, str, str, str], ...] = (
     ("SL", SOFT_NEWLINE, SOFT_NEWLINE_RAW, ""),
     ("PL", PARA_NEWLINE, PARA_NEWLINE_RAW, ""),
@@ -118,16 +82,13 @@ _SPACE_FAM: tuple[tuple[str, str, str, str], ...] = (
     ("THICKSP", THICKSP, THICKSP_RAW, "\\;"),
     ("NEGSP", NEGSP, NEGSP_RAW, "\\!"),
 )
-#: 全族序——各族 token/RAW/sentinel 名面互不为子串，升降链逐族独立应用。
 _ALL_FAM: tuple[tuple[str, str, str, str], ...] = _NEWLINE_FAM + _SPACE_FAM
 
-#: 各族哨兵级扫描器：``LIT``=level 2、``LIT{n}``=level n+1。
 _SENT_RX = {
     tag: re.compile(rf"\[\[__TEXLATE_{tag}_LIT(\d*)__\]\]")
     for tag, _tok, _raw, _lit in _ALL_FAM
 }
 
-#: 转义链首个哨兵级（RAW 之上）——``LIT`` 形无数字后缀。
 _SENT_BASE = 2
 
 
@@ -143,14 +104,7 @@ def _sent_d(tag: str, d: str) -> str:
 
 
 def _sentinel_ds(text: str, tag: str) -> list[str]:
-    """文中规范哨兵后缀升序去重表（``""``=level 2 恒排首）。
-
-    ``_SENT_RX`` 命中的非规范后缀（``"0"``/``"1"``/前导零形）不在升降链
-    管辖内——编码双向均不产出也不吃，原样透传，此剔除。级序走
-    ``(len, 字典序)`` 而非 ``int()``：稀疏在册级迭代不撑开区间
-    （``LIT99999999`` 级字面曾致 ~1e8 次空转 replace），且任意长后缀
-    不触 int 位限（``LIT{9×5000}`` 曾 ValueError 炸链）。
-    """
+    """返回规范哨兵后缀升序去重表；按 ``(len, str)`` 排序以避开 ``int()`` 位限与稀疏空转。"""
     ds = {
         d for d in _SENT_RX[tag].findall(text) if d == "" or (d[0] != "0" and d != "1")
     }
@@ -178,12 +132,7 @@ def _dec_pred(d: str) -> str:
 
 
 def _escape_family(text: str, tag: str, tok: str, raw: str) -> str:
-    """单族字面转义闭链。
-
-    在册哨兵自顶向下逐级 bump（sent(k)→sent(k+1)），再 RAW→sent(2)、
-    token→RAW——任意深的字面 token 升一层即脱离当前级，先升高级故产物
-    不会被本级及以下的后续替换二次吃掉。
-    """
+    """自顶向下升层（sent→sent+1, RAW→sent(2), tok→RAW），避免新产物被后续替换二次命中。"""
     for d in reversed(_sentinel_ds(text, tag)):
         succ = "2" if d == "" else _dec_succ(d)
         text = text.replace(_sent_d(tag, d), _sent_d(tag, succ))
@@ -191,11 +140,7 @@ def _escape_family(text: str, tag: str, tok: str, raw: str) -> str:
 
 
 def _unescape_family(text: str, tag: str, tok: str, raw: str) -> str:
-    """解码降链。
-
-    RAW→token、sent(2)→RAW，再在册 sent(k)→sent(k-1) 自 3 升序——k 级降出的
-    k-1 级是终态字面（其档位已过），不会被二次降。
-    """
+    """反向降链（RAW→tok, sent(2)→RAW, sent(k)→sent(k-1) 升序），避免降级产物被二次降。"""
     text = text.replace(raw, tok).replace(_sentinel(tag, _SENT_BASE), raw)
     for d in _sentinel_ds(text, tag):
         text = text.replace(_sent_d(tag, d), _sent_d(tag, _dec_pred(d)))
@@ -203,11 +148,7 @@ def _unescape_family(text: str, tag: str, tok: str, raw: str) -> str:
 
 
 _FUZZY_LEV_CAP = 2
-#: 从模糊候选里剥出核心 token（去括号/空白），供 ``fold_core=True`` 的 lev 配对。
 _PH_CORE_RX = re.compile(r"[A-Za-z0-9_]+")
-
-
-# ---------------------------------------------------------------- 基础操作
 
 
 def find_all(text: str) -> list[str]:
@@ -216,12 +157,7 @@ def find_all(text: str) -> list[str]:
 
 
 def ph_type(ph: str) -> str:
-    """占位符 token → 类型名：``[[REF_5]]``→``REF``，无 ``_`` 前缀段时原样返回。
-
-    刻意裸 ``rpartition``——``_`` 尾段不做数字守卫，``[[NBSP_RAW]]``→``NBSP``。
-    ``_BENIGN_EXTRA_TYPES`` 豁免与 ``pipeline.seg_key`` 段键快照（=缓存键）
-    均依赖此口径，勿加 ``isdigit`` 守卫。
-    """
+    """取占位符类型名（刻意裸 ``rpartition("_")`` 不加 ``isdigit`` 守卫，``[[NBSP_RAW]]``→``NBSP``）。"""
     body = ph.strip("[]")
     return body.rpartition("_")[0] or body
 
@@ -231,17 +167,11 @@ def is_placeholder_only(text: str) -> bool:
     return bool(PURE_PH_RX.fullmatch(text))
 
 
-#: `\n\n+` 判空段下限（`\n` 是 SL、`\n\n` 起算 PL）
 _PARA_BREAK_MIN = 2
 
 
 def encode_newlines(text: str) -> tuple[str, dict[str, int]]:
-    r"""段内换行 → `[[SL]]`，`\n\n+` → `[[PL]]`（防御编码，正常 chunk 不该有空段）。
-
-    先做字面 token 逐级转义防碰撞（不限定深闭链——族内自顶向下升层，
-    任意深字面 token 都能无损 round-trip），再编码；返回
-    (编码文本, {source_sl, source_pl})。
-    """
+    r"""转义字面 token 与脆弱空白后编码换行（``\n``→``[[SL]]``，``\n\n+``→``[[PL]]``）。"""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     escaped = normalized
     for tag, tok, raw, _lit in _ALL_FAM:
@@ -275,19 +205,12 @@ def encode_newlines(text: str) -> tuple[str, dict[str, int]]:
     return "".join(out), {"source_sl": sl, "source_pl": pl}
 
 
-#: 响应侧行界归一：`\r\n`/`\r`/VT/FF/NEL/U+2028/U+2029 统一按 `\n`——
-#: 行首锚定覆盖所有真实换行形态，模型裸发 Unicode 行界分隔序号时仍按
-#: 锚定路径解析（`\x1c`–`\x1e` 属 splitlines 超集但非行界语义，不收）。
+#: 行界归一（含 VT/FF/NEL/U+2028/U+2029，不收非行界 \x1c-\x1e）
 EOL_RX = re.compile("\r\n|[\r\x0b\x0c\x85\u2028\u2029]")
 
 
 def decode_newlines(text: str) -> str:
-    r"""`[[SL]]`→`\n`、`[[PL]]`→`\n\n`、空白族 token→字面，随后还原被转义的字面 token。
-
-    先经 ``EOL_RX`` 归一裸行界符——单块阶梯分支（73ffa4c 前 1-member 组走
-    批解析自带 ``EOL_RX``）曾漏此步，``\x0b`` 直落 export 被 sanitize
-    抹平而非归一成 ``\n``（export 控制符契约钉）。
-    """
+    r"""先经 ``EOL_RX`` 归一裸行界符，再还原换行/空白占位符与转义字面 token。"""
     decoded = EOL_RX.sub("\n", text)
     decoded = decoded.replace(PARA_NEWLINE, "\n\n").replace(SOFT_NEWLINE, "\n")
     for _tag, tok, _raw, lit in _SPACE_FAM:
@@ -297,14 +220,7 @@ def decode_newlines(text: str) -> str:
     return decoded
 
 
-# ---------------------------------------------------------------- src↔zh 对账
-
-
-#: extra 判定豁免的占位符类型——载荷无内容的幂等标记（``[[NBSP]]`` 解码即
-#: ``~``）。模型把源文字面 ``~``（``Fig.~[[REF_5]]``/``H.~Tan``）规范成
-#: ``[[NBSP]]`` 是更正确的掩码恢复而非缺陷；计入 extra 判负只会白触发
-#: 成员级单发重翻。
-#: 豁免仅用于此处的轻量对账。交付时由 ``_check_placeholder`` 检查解码后的译文。
+#: 仅在轻量对账中豁免无载荷 [[NBSP]] 多余项；交付校验仍检查解码后译文
 _BENIGN_EXTRA_TYPES = frozenset({"NBSP"})
 
 
@@ -509,11 +425,7 @@ def diff(
     benign_extra: frozenset[str] = _BENIGN_EXTRA_TYPES,
     benign_miss: frozenset[str] = frozenset(),
 ) -> PhDiff:
-    """占位符多重集差分 + Kuhn lev≤2 最大匹配（与 rules ``check_placeholder`` 同源）。
-
-    ``fold_core=False`` 保持原 token 距离口径（全角 ``【MATH_1】`` lev=4 判 extra）；
-    注释区净多出占位符不进模糊候选，直接计 ``extra``。
-    """
+    """占位符多重集差分与 Kuhn lev≤2 最大匹配（``fold_core=False``；注释区净增直计 ``extra``）。"""
     m = match_placeholders(
         src,
         zh,
@@ -532,11 +444,7 @@ def diff(
 
 
 def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:
-    r"""逐片段类型选边界守卫——裸 ``replace`` 会把 token 嵌进更长文本。
-
-    ``\alpha`` 命中 ``\alphax`` 内、``$x$`` 命中 ``$$x$$`` 内、``42`` 命中
-    ``42.5`` 内。
-    """
+    r"""按片段类型选边界守卫，避免 ``\alpha`` 误配 ``\alphax`` 或 ``$x$`` 误配 ``$$x$$``。"""
     pat = re.escape(fragment)
     if fragment.startswith("$") and fragment.endswith("$"):
         return re.compile(rf"(?<!\$){pat}(?!\$)")
@@ -548,15 +456,10 @@ def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:
 
 
 def recover_copied_tokens(zh: str, ph_map: Mapping[str, str]) -> tuple[str, list[str]]:
-    """模型把受保护原文抄回译文时，**exact+unique** 才换回 token（docs/spec/translate.md）。
-
-    仅当占位符在 zh 中缺失、且其原文片段在 zh 中恰好出现一次时替换。
-    返回 (修复后译文，已修复占位符列表)。
-    """
+    """当缺失占位符的原文片段在 ``zh`` 中恰好唯一命中时换回 token。"""
     present = set(ANY_PH_RX.findall(zh))
     recovered: list[str] = []
-    # 长 fragment 先认领——`$x$` 是 `$$x$$` 的子串，短者先换会把长 fragment
-    # 的副本啃坏（`$$x$$`→`$[[MATH_1]]$`），长者随之永远失配。
+    # 长片段先认领，防 $x$ 啃坏 $$x$$ 副本
     for ph, fragment in sorted(ph_map.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         if ph in present or not fragment:
             continue

@@ -1,8 +1,4 @@
-"""LLM 渠道与请求参数边界校验：``base_url``、``model`` 与 ``dialect``。
-
-供渠道数据层（``texlate.llm.channels``）、服务端鉴权层（``texlate.server.auth``）
-及各路由模块共享，不含任何服务端状态或 HTTP 框架依赖。
-"""
+"""LLM 渠道与请求参数边界校验：``base_url``、``model`` 与 ``dialect``。"""
 
 from __future__ import annotations
 
@@ -16,7 +12,6 @@ from texlate.llm.gateway.client import (
     normalize_base_url,
 )
 
-#: 模型名最大长度限制。
 MODEL_MAX_LEN = 200
 
 

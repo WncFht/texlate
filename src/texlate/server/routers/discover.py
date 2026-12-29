@@ -1,11 +1,4 @@
-"""discover 路由：alphaXiv 公共面只读代理（feed/搜索/导读/OG 卡）。
-
-alphaXiv 的 CORS 固定回 ``allow-origin: https://www.alphaxiv.org``——
-浏览器侧第三方直连被挡，发现层数据只能由服务端代取（参见
-``docs/research/2026-10-16-产品路线依据.md``）。全部是机会型增强、不进核心管线：feed/search/og 上游失败
-归一 502 ``discover_upstream``，前端整块隐藏；overview 链上任一环
-404 或目标语言未生成回 ``{"available": false}``，网络/5xx 才 502。
-"""
+"""alphaXiv 公共只读代理路由（feed / 搜索 / 导读 / OG 卡，规避浏览器 CORS）。"""
 
 from __future__ import annotations
 
@@ -37,16 +30,12 @@ log = logging.getLogger(__name__)
 
 _AX_API = "https://api.alphaxiv.org"
 
-#: feed 参数白名单（单源在 ``server.schemas.discover``）
 _FEED_SORTS = frozenset(FEED_SORTS)
 _FEED_INTERVALS = frozenset(FEED_INTERVALS)
 
 _SEARCH_Q_MAX = 200
 
 
-#: 进程内 TTL 缓存——feed 10min、搜索 2min、导读 30min、OG 字节 24h。
-#: 都是只读公共数据的弱新鲜度面；容量上界防内存账失控。
-#: （``_TtlCache``/loop 分桶池单源在 ``texlate.server.ttlcache``）
 _feed_cache = _TtlCache[dict[str, Any]](ttl=600, max_entries=64)
 _search_cache = _TtlCache[list[dict[str, Any]]](ttl=120, max_entries=256)
 _overview_cache = _TtlCache[dict[str, Any]](ttl=1800, max_entries=256)
@@ -65,9 +54,6 @@ def _new_client() -> httpx.AsyncClient:
     )
 
 
-#: 按事件环分桶的 AsyncClient——httpx 连接池绑创建时的 running loop，
-#: 跨环复用炸 "attached to a different loop"（桶管理/死环摘除/尽力收尾
-#: 单源在 ``LoopClientPool``）。
 _clients = LoopClientPool(_new_client, label="discover")
 
 
@@ -77,11 +63,7 @@ def _client() -> httpx.AsyncClient:
 
 
 async def aclose_clients() -> None:
-    """尽力关闭全部事件循环桶内的上游 HTTP 客户端，供应用 lifespan 收尾调用。
-
-    异环或已关闭事件循环绑定的 client 在关闭时可能抛出 ``RuntimeError``，
-    已由 ``aclose_all`` 逐条隔离处理。
-    """
+    """尽力关闭全部事件循环桶内的上游 HTTP 客户端。"""
     await _clients.aclose_all()
 
 
@@ -104,12 +86,7 @@ def _check_2xx(resp: httpx.Response, what: str) -> None:
 
 
 def _ax_json[T](resp: httpx.Response, what: str, expect: type[T]) -> T:
-    """解析上游 ``.json()`` 并校验顶层类型：非法 JSON 或非 ``expect`` 类型返回 502 ``discover_upstream``。
-
-    裸 ``resp.json()`` 的 ``JSONDecodeError``、以及下游 ``.get``/下标撞上
-    非标量形状的 ``AttributeError``/``TypeError`` 都会漏成无码 500——
-    上游数据病归一到本口径（端点 ``-> dict`` 注解同理救不了运行时形状）。
-    """
+    """解析上游 JSON 并校验顶层类型；异常体统一返回 502 ``discover_upstream``。"""
     try:
         data = resp.json()
     except (TypeError, ValueError) as e:
@@ -126,12 +103,7 @@ def _ax_json[T](resp: httpx.Response, what: str, expect: type[T]) -> T:
 
 
 def _checked_arxiv_id(raw: str) -> str:
-    """校验 arXiv id 形态。
-
-    ``normalize_arxiv_id``+``valid_id`` 单源口径（compat/tasks 同套，
-    容忍 ``arXiv:``/URL/``.pdf`` 等装饰形）；``vN`` 钉版形原样拼回
-    转发上游。
-    """
+    """归一化并校验 arXiv id（保留 ``vN`` 版本后缀）。"""
     base, ver = normalize_arxiv_id(raw)
     if not valid_id(base):
         raise _api_error(400, f"bad arxiv id {raw!r}", "invalid_request")
@@ -300,7 +272,7 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         body = await _fetch_overview(aid)
         if body is None:
             body = {"available": False}
-        # 负结果同进 30min 缓存——否则未收录论文每次首页加载都打穿三步上游链
+        # 缓存负结果，防止未收录论文每次打穿三步上游链
         _overview_cache.put(aid, body)
         return JSONResponse(body)
 
@@ -316,6 +288,6 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
             _check_2xx(resp, "open-graph")
             cached = resp.content
             _og_cache.put(aid, cached)
-        # 渲染图按 id 稳定——私有缓存一天（no_store_mw 认 request.state 标记）
+        # 渲染图按 id 稳定，允许私有缓存 1 天
         request.state.cache_control = "private, max-age=86400"
         return Response(content=cached, media_type="image/png")

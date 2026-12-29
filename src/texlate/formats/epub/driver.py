@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from lxml import etree  # ty: ignore[unresolved-import]  # 编译扩展无 stub，同 docx.py
+from lxml import etree  # ty: ignore[unresolved-import]
 
 from texlate.core.models import ChunkIn
 from texlate.formats.common import (
@@ -37,8 +37,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _PIPELINE_VERSION = "export-epub-2026-10"
-
-# unit kind 一律 ``para``：``_KIND_RULES`` 仅覆盖 LaTeX 语境，EPUB 散文用 para 最宽条款与占位符契约即可。
 
 
 async def atranslate_epub(  # noqa: PLR0913 -- 兼容既有关键字参数面与 ExportOptions 对象
@@ -85,11 +83,7 @@ async def atranslate_epub(  # noqa: PLR0913 -- 兼容既有关键字参数面与
     )
 
     def _flush_and_save(translated: int) -> None:
-        """DOM 改动 → members 字节 → 出包（成功与半成品两路共用）。
-
-        ``translated == 0`` 时不注 CSS——无 ``texlate-zh`` 节点的书不该
-        长出一个引用空类的 ``<style>``。
-        """
+        """回写成员字节并出包（``translated == 0`` 时不注入空用 CSS）。"""
         if translated:
             _inject_css(soups)
         _restamp_opf(book, lang)
@@ -125,7 +119,6 @@ async def atranslate_epub(  # noqa: PLR0913 -- 兼容既有关键字参数面与
         return reconcile_markers(c.content, zh, issued=issued_by_id.get(c.chunk_id))
 
     chunks = [ChunkIn(u.job_id, u.text, u.kind) for u in units]
-    # 枚举后段（state/pipeline/清理/报告）与 DOCX 分支逐行同构——共享 common.arun_export
     return await arun_export(
         src,
         dst,

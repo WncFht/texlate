@@ -1,8 +1,4 @@
-"""files 聚合 repo：产物登记 + 租户配额用量。
-
-``tenant_usage`` 跨表 JOIN tasks 读（files.bytes 按租户聚合）——只读
-查询，归本 repo 一并持有。
-"""
+"""``files`` 表仓储：产物登记、查询与租户配额用量统计。"""
 
 from __future__ import annotations
 
@@ -88,12 +84,7 @@ class FileRepo(_Repo):
         }
 
     def delete_file(self, task_id: str, kind: str) -> str | None:
-        """删产物登记行 → 被删行的 ``path``；无行返回 ``None``。
-
-        派生产物失效面（retry 换 main / splice 失效重建）摘行用——磁盘件
-        清理由调用方按返回 path 负责（``delete_task_guard`` 同分工：表行与
-        ``tasks/{id}/`` 文件分两层）。
-        """
+        """删除产物登记行并返回原 ``path``（磁盘文件清理由调用方负责）；无行返回 ``None``。"""
         with self._tx() as conn:
             rec = self.file_record(task_id, kind)
             if rec is None:

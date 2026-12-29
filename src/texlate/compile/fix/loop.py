@@ -1,9 +1,4 @@
-r"""编译修复循环规则注册表（``compile/fix/loop.py``）。
-
-聚合 41 条按 ``(category, payload)`` 与 ``order`` 派发的修复规则，具体算子实现按领域拆分在：
-``ops_fs``（文件发现/宏包安装/编码与中间件）、``ops_graphics``（图形资源）、
-``ops_pkg``（宏包冲突与常见语法）、``ops_bib``（书目与支持文件）与 ``ops_layout``（版面溢出）。
-"""
+r"""编译修复循环规则注册表（``LOOP_RULES``）。"""
 
 from __future__ import annotations
 

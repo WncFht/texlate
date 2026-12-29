@@ -1,12 +1,4 @@
-"""L2 TeX 管线基础准备与解析阶段（``pipeline/tex_base.py``）。
-
-负责引擎无关的前置阶段以及编译依赖探针辅助：
-
-1. ``prepare_base``：复制源码树到不可变 ``base/``，执行 ``prepare_common`` 预处理、
-   入口文件定位与路由校验；
-2. ``parse_base``：调用 ``scan_tex_tree`` 提取与引擎无关的待翻译文本块；
-3. ``_safe_probe`` / ``_log_probe_diff``：安全调用 ``target_probe`` 并输出依赖差分日志。
-"""
+"""L2 TeX 管线基础准备、解析与依赖探针辅助（``pipeline/tex/base.py``）。"""
 
 from __future__ import annotations
 
@@ -63,11 +55,7 @@ def prepare_base(
     main_override: str = "",
     callbacks: PipelineCallbacks | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """从 ``src_dir`` 创建不可变、引擎无关的 ``base/`` 目录。
-
-    仅执行 ``compile.project.prepare.prepare_common()``，绝不将 ``fontspec``/``xeCJK``/
-    ``ctex`` 或引擎专属锚点写入 ``base/``。
-    """
+    """从 ``src_dir`` 创建不可变、引擎无关的 ``base/`` 目录（仅执行 ``prepare_common``）。"""
     cb = callbacks or PipelineCallbacks()
     cb.check_cancelled()
     if base_dir.exists():
@@ -210,13 +198,13 @@ def _safe_probe(  # noqa: PLR0913 -- 显式注入探针回调与依赖索引
     cb: PipelineCallbacks,
     *,
     engine_name: str = "",
-    deps_index: Any = None,  # noqa: ANN401
+    deps_index: Any = None,  # noqa: ANN401 -- 可选外部依赖索引对象
     probe_fn: Callable[..., Any] | None = None,
-) -> Any:  # noqa: ANN401
+) -> Any:  # noqa: ANN401 -- 返回 ProbeReport 或 None
     try:
         fn = probe_fn if probe_fn is not None else target_probe
         rep = fn(work, main_rel, deps_index=deps_index)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 -- 探针异常降级不中断编译
         cb.log(f"probe crashed: {e}")
         return None
     n_tl = sum(1 for d in rep.deps if d.resolved == "tl_pkg")
@@ -238,7 +226,7 @@ def _safe_probe(  # noqa: PLR0913 -- 显式注入探针回调与依赖索引
     return rep
 
 
-def _log_probe_diff(probe_rep: Any, res: CompRes, cb: PipelineCallbacks) -> None:  # noqa: ANN401
+def _log_probe_diff(probe_rep: Any, res: CompRes, cb: PipelineCallbacks) -> None:  # noqa: ANN401 -- 兼容任意探针报告对象
     if probe_rep is None:
         return
     diff = deps_diff(probe_rep.inputs, res.deps)

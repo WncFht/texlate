@@ -1,22 +1,17 @@
-r"""字符级原语层——单遍逐字符扫描的共享低层工具（零依赖叶）。
-
-不 import texlate 任何模块——``model``/``tables``/``segmenter``/
-``macro_table``/``flatten``/``gullet`` 全单向依赖此叶，无环。
-``model`` 再出口保持 ``from texlate.latex.model import ws_skip`` 调用面。
-"""
+r"""零依赖字符级扫描原语。"""
 
 from __future__ import annotations
 
 import re
 
 from texlate.core.texscan import (
-    is_escaped_bs as is_escaped_bs,  # noqa: PLC0414
+    is_escaped_bs as is_escaped_bs,  # noqa: PLC0414 -- re-export
 )
 from texlate.core.texscan import (
-    match_brace as match_brace,  # noqa: PLC0414
+    match_brace as match_brace,  # noqa: PLC0414 -- re-export
 )
 from texlate.core.texscan import (
-    match_bracket as match_bracket,  # noqa: PLC0414
+    match_bracket as match_bracket,  # noqa: PLC0414 -- re-export
 )
 
 _WS = " \t\n\r"
@@ -32,16 +27,7 @@ def ws_skip(tex: str, i: int) -> int:
 
 
 def ws_skip_arg(tex: str, i: int) -> int:
-    r"""参数读取专用 ws_skip：不跨段落边界；``%`` 注释透明跳过。
-
-    TeX 不定界参数扫描只跳 space token——``\n[ \t\r]*\n`` 即 ``\par``，
-    停在 ``\par`` 涉及的 ``\n`` 处（调用方看到空白字符 → 参数不成立）。
-    ``%`` 吃掉到行尾**含换行**；吃注释后处新行态——紧跟的空行仍是
-    ``\par``（``\section% c\n\n{T}`` 不取参，``\section% c\n{T}`` 取参）。
-    停止位约定：``\par`` 对内任一 ``\n`` 位置重入本函数仍停（幂等）——
-    ``_args`` 按参数项循环从停止位重扫；遇 ``%`` 跳过到行尾以免
-    ``\cite%\n{key}`` 参数错位。
-    """
+    r"""跳过参数前空白与 ``%`` 注释，不越过 ``\par`` 空行（停止位重入幂等）。"""
     n = len(tex)
     while i < n:
         c = tex[i]
@@ -50,7 +36,7 @@ def ws_skip_arg(tex: str, i: int) -> int:
             if k < 0:
                 return n
             i = k + 1
-            continue  # 新行态交给 \n 分支统一判（含下方后向检查）
+            continue
         if c not in _WS:
             return i
         if c == "\n":
@@ -59,8 +45,7 @@ def ws_skip_arg(tex: str, i: int) -> int:
                 k += 1
             if k < n and tex[k] == "\n":
                 return i
-            # 幂等：本 \n 是某 par 对的后一个换行（前向已看不到配对首 \n）
-            # ——回看前一非空白若为 \n 同样停住
+            # 幂等：当前 \n 若为 par 对的后一个换行，同样停住
             k = i - 1
             while k >= 0 and tex[k] in " \t\r":
                 k -= 1
@@ -71,17 +56,15 @@ def ws_skip_arg(tex: str, i: int) -> int:
 
 
 def has_par_break(s: str) -> bool:
-    r"""``s`` 内含段落边界（``\n`` + 空白* + ``\n``，与主循环 §3.1.4 同判据）。"""
+    r"""``s`` 是否含段落边界（空行）。"""
     return bool(_PAR_BREAK_RX.search(s))
 
 
 def read_cmd_name(tex: str, i: int) -> tuple[str, int]:
-    r"""``tex[i]=='\\'`` → (名字, 命令后一位)。字母+``@`` 串、``\@``+字母串或非字母单字符。"""
+    r"""从 ``tex[i]=='\\'`` 读取控制序列名与后一位（含 ``\@foo`` 整名）。"""
     j = i + 1
     n = len(tex)
     if j < n and tex[j] == "@" and j + 1 < n and tex[j + 1].isalpha():
-        # `\@input` 类 @-宏整名读取——字节层无 catcode 概念，按 makeatletter
-        # 语义收（\@ 后紧跟字母串时整体视作宏名一部分，否则 orphan）
         k = j + 1
         while k < n and (tex[k].isalpha() or tex[k] == "@"):
             k += 1
@@ -97,13 +80,7 @@ def read_cmd_name(tex: str, i: int) -> tuple[str, int]:
 
 
 def strip_brace_comments(raw: str) -> str:
-    r"""``{arg}`` 花括实参内 ``%``→EOL 注释段剔除（tokenize 语义）。
-
-    ``\begin{%\ncomment}``/``\input{%\nfile}`` 的实参是 ``comment``/``file``
-    ——注释段留在名里会让 DEAD_ENVS 查表/missing_input 查找整体失手。
-    ``\X`` 跳双字符——``\%`` 转义名不剥。``env_name_at`` 与
-    ``flatten._try_input`` 共用的共享原语。
-    """
+    r"""剥除花括号实参内的 ``%``→EOL 注释段（保留 ``\%``）。"""
     if "%" not in raw:
         return raw
     out: list[str] = []
@@ -124,13 +101,7 @@ def strip_brace_comments(raw: str) -> str:
 
 
 def env_name_at(tex: str, i: int) -> tuple[str | None, int]:
-    r"""``{name}`` 读取：ws 后 ``{env}`` → (名, ``}`` 后一位)；否则 (None, i)。
-
-    ``\begin/\end`` 的参数读取同样不跨段落边界（ws_skip_arg）。
-    名内 ``%`` 注释段按 tokenize 语义整段剔除（含其换行）——
-    ``\begin{%\ncomment}`` 的名字是 ``comment``；注释段
-    原样留在名里会让 DEAD_ENVS 等查表全数失手、环境走字面退化路。
-    """
+    r"""读取不跨段落的 ``{name}`` 并剥除内部注释；失败返回 ``(None, i)``。"""
     pos = ws_skip_arg(tex, i)
     if pos < len(tex) and tex[pos] == "{":
         e = match_brace(tex, pos)
@@ -141,11 +112,7 @@ def env_name_at(tex: str, i: int) -> tuple[str | None, int]:
 
 
 def unescaped_dollar_odd(body: str) -> bool:
-    r"""``body`` 内未转义 ``$`` 计数为奇 → True（math-debt 判据）。
-
-    ``%`` 到行尾跳过——注释内 ``$`` 在 TeX 配对域外（编辑器平衡伪注释），
-    计入会把闭合完好的数学体误判为奇、给下一枚 ``$`` 发假债。
-    """
+    r"""跳过转义与 ``%`` 注释后，``body`` 内 ``$`` 数是否为奇。"""
     odd = False
     i, n = 0, len(body)
     while i < n:
@@ -164,12 +131,7 @@ def unescaped_dollar_odd(body: str) -> bool:
 
 
 def skip_verb_at(tex: str, name: str, j: int) -> int | None:
-    r"""``\verb``/``\lstinline`` 定界体跳过：返回体后一位；非定界形 → None。
-
-    ``j`` = 命令名后一位。``\verb*?``、``\lstinline[opt]``
-    前缀与 ``{...}`` 配对形都认；定界符搜索上限 = 下一 ``\n``。
-    scanner/flatten/_find_env_end/_process_if 四处共用同一判据。
-    """
+    r"""跳过 ``\verb``/``\lstinline`` 定界体（含 ``*``/``[opt]``/``{...}``），失败返回 ``None``。"""
     n = len(tex)
     k = j
     if name == "verb" and k < n and tex[k] == "*":

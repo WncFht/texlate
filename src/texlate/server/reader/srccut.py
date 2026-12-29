@@ -1,17 +1,6 @@
-"""LaTeX 源码复制服务端纯逻辑：将选区 ``seqs`` 映射为原始 ``.tex`` 切片。
+"""将选区 ``seqs`` 映射为原始 ``.tex`` 切片（``base/`` → ``src.tar``+校验头 → ``dual.json`` 近似）。
 
-``POST /api/task/{id}/latex`` 的核心实现（见 ``docs/spec/reader.md``）：
-三级回退切片、句子级锚点裁剪、连续区段原文回收、边界扩展与定界符拼接，
-全部为同步纯逻辑；文件 I/O 由路由层通过 ``asyncio.to_thread`` 卸载。
-
-坐标系约定：
-
-- ``byte_start``/``byte_end`` 实际表示 ``decode_tex`` 解码后字符串的
-  **字符偏移**（``Mouth.i`` 语义），不可按原始字节偏移直接切片。
-- 权威坐标以 ``base/`` 归一化源码树为准；``src.tar`` 原件仅在归一化未改写
-  目标文件且通过校验头验证时采用，不匹配则直接放弃该分支。
-- 三级路径均失败时，回退至 ``dual.json`` 中的 ``chunks[seq].en`` 配合
-  ``ph`` 占位符反掩码重构（透出 ``approx: true`` 供前端提示）。
+``byte_start``/``byte_end`` 为 ``decode_tex`` 后的字符偏移，非原始字节偏移。
 """
 
 from __future__ import annotations
@@ -30,26 +19,16 @@ from texlate.server.reader.archive import BlobArchive, norm_archive_rel
 if TYPE_CHECKING:
     from pathlib import Path
 
-#: 请求面硬帽
 SEQS_MAX = 300
 ANCHOR_MAX = 400
-#: 输出 UTF-8 字节帽——超界截尾 + ``truncated:true``
 OUT_CAP = 256 << 10
-#: tar 分支校验头最小归一化长度——取首个达标的字面量片段作为锚针。
 _TAR_HEAD_MIN = 8
-#: anchor 定位最低置信度：最长公共块不足 ``len(anchor_norm)`` × 0.6 时该侧回退整块。
 _ANCHOR_MIN_CONF = 0.6
-#: 归一化 anchor 最短有效长——过短定位全是噪声
 _ANCHOR_MIN_LEN = 4
-#: ph 反掩码递归轮帽（cl-span-extract 同款）
 _UNMASK_ROUNDS = 100
-#: 壳边回扫上限（字符）——``\section{…}\label{…}`` 恒在数百字符内
 _EDGE_MAX = 512
-#: 空白行=段落界——壳边扩展不跨界抓料
 _EDGE_BLANK = re.compile(r"(?:\n[ \t]*){2,}")
-#: env 开合 token——壳尾配平扫描用
 _ENV_RX = re.compile(r"\\(begin|end)\{([^}]+)\}")
-#: 壳头带入 env 时壳尾追 ``\end`` 的前探上限（字符）——大表/图体可至数十 K
 _ENV_TAIL_MAX = 64 << 10
 
 
@@ -75,14 +54,8 @@ class LatexRequest:
     gaps: bool
 
 
-# ------------------------------------------------------------------ 路径/成员
-
-
 _norm_rel = norm_archive_rel
 _BlobSrc = BlobArchive
-
-
-# ------------------------------------------------------------------ 归一化面
 
 
 def _norm_cmp(s: str) -> str:
@@ -91,12 +64,7 @@ def _norm_cmp(s: str) -> str:
 
 
 def _head_ok(frag: str, src_text: str) -> bool:
-    r"""Tar 分支校验头验证：``src_text`` 首个达标字面量段须是切片归一化前缀。
-
-    将 ``src_text`` 按 ``[[TYPE_n]]`` 占位符分段，取首个归一化长度达到
-    ``_TAR_HEAD_MIN`` 的字面量段进行前缀匹配；若因源码归一化导致坐标漂移而
-    无法匹配或找不到达标段，则放弃 tar 切片，改由近似重构兜底。
-    """
+    """验证 ``src_text`` 首个达标字面量段是否为 tar 切片归一化前缀。"""
     hay = _norm_cmp(frag)
     for piece in PH_RX.split(src_text):
         needle = _norm_cmp(piece)
@@ -132,9 +100,7 @@ def _dual_map(dual_path: Path | None) -> dict[int, dict[str, Any]]:
     return out
 
 
-# ------------------------------------------------------------------ 句子锚点裁剪
-
-#: 渲染文本 → LaTeX 对照面的字符归一（智能引号/撇号/破折号/NBSP）
+#: 渲染文本→LaTeX 字符归一（智能引号/撇号/破折号/NBSP）
 _ANCHOR_MAP = str.maketrans(
     {
         "‘": "'",
@@ -154,11 +120,7 @@ def _norm_anchor(s: str) -> str:
 
 
 def _norm_mapped(s: str) -> tuple[str, list[int]]:
-    """归一化串 + ``pos[i]`` = 归一化第 i 字符的原文偏移（末位追加 ``len(s)``）。
-
-    与 ``_norm_anchor`` 同规则（引号归一 + ws 折叠 + 去前导空白），逐字符
-    记原文坐标供 difflib 命中映回 raw 偏移。
-    """
+    """返回归一化字符串及字符到原文偏移的映射表（末位为 ``len(s)``）。"""
     out: list[str] = []
     pos: list[int] = []
     prev_ws = False
@@ -181,13 +143,7 @@ def _norm_mapped(s: str) -> tuple[str, list[int]]:
 
 
 def _anchor_span(piece: str, anchor: str) -> tuple[int, int] | None:
-    """Anchor 归一化 → 切片内 difflib 定位 ``(raw_lo, raw_hi)``；不足 → ``None``。
-
-    最长匹配块外推 anchor 起/终点到归一化坐标，再经 ``_norm_mapped``
-    位置表映回原文偏移（cl-arb-sel anchor 臂同款外推）。最长块 <
-    ``len(anchor_norm) × _ANCHOR_MIN_CONF`` 判失配——**退 whole 不报错**
-    （spec §后端 4：置信不足即降级档，是正确行为非失败）。
-    """
+    """用 difflib 定位 anchor 的原文区间；置信不足时返回 ``None`` 以退回 whole 档。"""
     na = _norm_anchor(anchor)
     if len(na) < _ANCHOR_MIN_LEN:
         return None
@@ -224,9 +180,6 @@ def _snap_hi(piece: str, cut: int) -> int:
     return len(piece)
 
 
-# ------------------------------------------------------------------ 切片主链
-
-
 @dataclass(slots=True)
 class _Piece:
     """单块切片产物 + run 合并/壳边扩展所需的同源坐标。"""
@@ -235,12 +188,11 @@ class _Piece:
     src_file: str
     text: str
     approx: bool
-    #: 同源文本标识（``base:file``/``tar:file``/``""``=approx）——同 key 且
-    #: seq 相邻才并 run（跨 arm 坐标不互通、approx 无文件坐标）
+    #: ``base:file`` / ``tar:file`` / ``""``（跨 arm 坐标不互通）
     src_key: str = ""
     span_start: int = 0
     span_end: int = 0
-    #: sent 档实裁侧——置位端拼接期跳过壳边扩展（裁掉的料不能被捞回）
+    #: sent 档已裁剪端拼接时跳过壳边扩展
     clip_lo: bool = False
     clip_hi: bool = False
 
@@ -330,11 +282,7 @@ class _Cutter:
         )
 
     def edge_lo(self, src_file: str, start: int) -> int:
-        r"""``start`` 前最后一个空白行界的右端（壳头界）；无界 → ``start``。
-
-        span 只圈可译正文——``\section{`` 壳头与随行注释/``\label`` 落在
-        span 前，回扫 ``_EDGE_MAX`` 内最近空白行界之后即壳起点。
-        """
+        r"""回扫 ``_EDGE_MAX`` 至最近空白行界右端（纳入 ``\section{`` 等壳头）。"""
         text, _arm = self.resolve(src_file)
         if text is None:
             return start
@@ -342,14 +290,7 @@ class _Cutter:
         return ms[-1].end() if ms else start
 
     def edge_hi(self, src_file: str, end: int, opened: list[str] | None = None) -> int:
-        r"""``end`` 后第一个空白行界的左端（壳尾界）；无界 → ``end``。
-
-        ``}\label{…}`` 壳尾在 span 后、空白行前——第一个空白行界之左即壳终点。
-        ``opened`` 非空 = 壳头/正文已含未闭合 ``\begin{env}``——尾继续吃到
-        配对 ``\end``（``_ENV_TAIL_MAX`` 内）；吃不到按原界交付。
-        空 opened 时区域出现无配对 ``\end`` 的孤儿 ``\begin{env}`` → 截在
-        其前（不带半张表/图进切片）。
-        """
+        r"""前探至空白行界；``opened`` 非空时追配对 ``\end``，否则在孤儿 ``\begin`` 前截断。"""
         text, _arm = self.resolve(src_file)
         if text is None:
             return end
@@ -379,14 +320,7 @@ class _Cutter:
 def _sent_clips(
     rows: list[dict[str, Any]], pieces: list[_Piece | None], req: LatexRequest
 ) -> tuple[dict[int, tuple[int, int]], set[int], set[int]]:
-    """Sent 档边界块裁剪位 ``{row_i: (lo, hi)}`` + 实裁侧集 ``(lo_cut, hi_cut)``。
-
-    anchor 属「请求 seq 边界块」：行缺失（seqs 含无行 seq）时错块裁剪
-    比不裁更糟，故按 ``rows[0].seq == min(seqs)`` / ``rows[-1] == max``
-    对齐后才裁。定位失配/置信不足 → 不进表（该侧自然退 whole）。
-    ``lo_cut``/``hi_cut`` 记哪侧真裁过——拼接期对应侧跳过壳边扩展
-    （否则裁掉的头/尾会被 ``edge_lo``/``edge_hi`` 重新捞回）。
-    """
+    """计算 sent 档边界块裁剪区间与实裁侧集合（仅在首末 seq 精确对齐时裁剪）。"""
     clips: dict[int, tuple[int, int]] = {}
     lo_cut: set[int] = set()
     hi_cut: set[int] = set()
@@ -409,12 +343,7 @@ def _sent_clips(
 def _apply_sent_clips(
     rows: list[dict[str, Any]], pieces: list[_Piece | None], req: LatexRequest
 ) -> bool:
-    """Sent 档裁剪应用：回写 ``piece.text`` + span 坐标 + 实裁侧旗标 → 是否裁过。
-
-    span 同步保 ``text == text[span_start:span_end]`` 不变量——拼接期 verbatim
-    run 切片依赖该坐标；``clip_lo``/``clip_hi`` 旗标供 ``_join_pieces`` 跳过
-    对应侧壳边扩展。
-    """
+    """应用 sent 档裁剪并同步 span 坐标与 ``clip_lo``/``clip_hi`` 旗标。"""
     if req.mode != "sent":
         return False
     clipped = False
@@ -433,10 +362,7 @@ def _apply_sent_clips(
 
 
 def _open_envs(text: str, lo: int, hi: int) -> list[str]:
-    r"""``text[lo:hi]`` 内未闭合的 ``\begin{env}`` 名栈（顶在尾）。
-
-    同名顶匹才 pop——``\begin{a}\begin{b}\end{a}`` 保守视为全未闭。
-    """
+    r"""返回 ``text[lo:hi]`` 内未闭合环境名栈（仅同名栈顶匹配才 pop）。"""
     stack: list[str] = []
     for mm in _ENV_RX.finditer(text, lo, hi):
         if mm.group(1) == "begin":
@@ -447,11 +373,7 @@ def _open_envs(text: str, lo: int, hi: int) -> list[str]:
 
 
 def _run_hi(cutter: _Cutter, text: str, src_file: str, lo: int, piece: _Piece) -> int:
-    r"""Run 尾界：sent 实裁侧取 span；否则空白行界 + env 配平。
-
-    ``document`` 帧 env 不追 ``\end``——壳头偶带 ``\begin{document}``
-    会把全文件尾段拉进小选区切片。
-    """
+    r"""Run 尾界：已裁剪侧取 span，否则外扩并配平 env（不追 ``document`` 帧以免拉入全文件尾）。"""
     if piece.clip_hi:
         return piece.span_end
     opened = _open_envs(text, lo, piece.span_end)
@@ -466,19 +388,7 @@ def _join_pieces(
     pieces: list[_Piece | None],
     req: LatexRequest,
 ) -> tuple[str, list[str]]:
-    r"""切片行集 → ``(latex, files)``：连续同源 run 发 verbatim 源区间 + 壳边扩展。
-
-    ``gaps`` 开时同 ``src_key`` + seq 相邻的连续块并作一个 run，整段发
-    ``text[lo:hi]`` 原文——间区恒为非 chunk 料（表格/公式/图体/注释），
-    一体回收不设单段上限（由 ``OUT_CAP`` 作为总输出上限）；``lo``/``hi`` 各外扩到
-    最近空白行界（``edge_lo``/``edge_hi``），``\section{`` 壳头与
-    ``}\label`` 壳尾随之入切；壳头带入的 env 未闭合时 ``edge_hi``
-    追配对 ``\end`` 配平。被 sent clip 裁过的端不扩，直接取裁剪后
-    span 坐标。run 长 1（``gaps`` 关或邻块断裂）等价「逐块 + 壳边
-    扩展」。approx 块无文件坐标发 ``piece.text``，未解析块按 ``%``
-    占位注释落位；跨 ``src_file`` 恒插 ``% ── file: {src_file} ──``
-    注释界标（LaTeX 安全，防异文件切片静默串接）。
-    """
+    """合并连续同源 run（含壳边扩展）并插入跨文件注释界标，返回 ``(latex, files)``。"""
     out: list[str] = []
     files_seen: list[str] = []
     i = 0
@@ -535,12 +445,7 @@ def cut_latex(
     rows: list[dict[str, Any]],
     req: LatexRequest,
 ) -> dict[str, Any]:
-    r"""行集 → ``{latex,chunks,files,mode_used,approx?,truncated?}``。
-
-    每块三级回落：``base/{src_file}`` 字符切片 → ``src.tar`` 成员切片 +
-    校验头 → ``dual.json`` ``en+ph`` 反掩码（``approx``）。全块皆败 →
-    ``SrcCutError(422)``；单块失败按 ``%`` 注释占位（不拖垮其余切片）。
-    """
+    """三级回落切片并拼接 LaTeX；全块失败抛 ``SrcCutError(422)``。"""
     if not rows:
         raise SrcCutError(422, "源全不可得：seqs 无命中 chunk", "no_source")
     with _Cutter(task_dir, src_tar, dual_path) as cutter:
@@ -549,13 +454,9 @@ def cut_latex(
         if resolved == 0:
             raise SrcCutError(422, "源全不可得", "no_source")
 
-        # ---------------- sent 档：边界块 anchor 定位 → 句界外扩 ----------------
         clipped = _apply_sent_clips(rows, pieces, req)
-
-        # ---------------- 拼接：连续 run verbatim + 壳边扩展 + 跨文件界标 -------
         latex, files_seen = _join_pieces(cutter, rows, pieces, req)
 
-    # ---------------- 输出帽 + 响应面 ----------------
     data = latex.encode("utf-8")
     truncated = len(data) > OUT_CAP
     if truncated:

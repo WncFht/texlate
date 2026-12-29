@@ -1,10 +1,4 @@
-r"""精简兜底引擎 ``XelatexEngine``（``compile/engine/xelatex.py``）。
-
-承接 ``fontspec``/``unicode-math``/``xeCJK`` 原生 Unicode 稿与 ``hjfy-pdflatex``
-缺字/崩溃快速回退。彻底剥离旧 20k XeTeX 补丁海（无 ``cjkmap``/``latin.py``/
-``shadow.py``/``TEXT_8BIT_FALLBACK``），只保留最小 pdfTeX 剥离与精简
-``ctex``/``xeCJK`` 注入。
-"""
+r"""兜底引擎 ``XelatexEngine`` 与最小 ``ctex``/``xeCJK`` 注入。"""
 
 from __future__ import annotations
 
@@ -128,7 +122,6 @@ TIE_ACCENT_FIX: Final[str] = r"""
 \fi
 """
 
-#: 精简版数学模式 CJK 兜底（仅 FandolSong 符号字体，移除 Libertinus/CMU 8-bit 补丁海）。
 CJK_MATH_FALLBACK: Final[str] = r"""
 % texlate: math CJK fallback via FandolSong symbol font
 \ifdefined\Umathcode

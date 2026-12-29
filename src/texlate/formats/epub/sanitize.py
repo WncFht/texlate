@@ -1,9 +1,4 @@
-"""EPUB DOM 净化：html.parser 宽容构造 → 可序列化为合法 XML。
-
-载入时一次性做（在 DOM 上做而非 ``_serialize_soup`` 每次做——后者非幂等）：
-raw-text 预转义、Comment/Declaration/Doctype/PI/顶层 CDATA 整形、tag/attr
-名与未绑定前缀整形、多根/裸文本成员套 ``<html><body>`` 保单一根元素。
-"""
+"""载入时一次性将 ``html.parser`` 宽容 DOM 净化为可序列化合法 XML（非幂等操作不得移入序列化阶段）。"""
 
 from __future__ import annotations
 
@@ -22,15 +17,9 @@ from bs4.element import (
     TemplateString,
 )
 
-#: XML Name 字符集（保守 ASCII 子集）：首字符字母/``_``，后续加数字/``.-:``
 _XML_NAME_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
 _XML_NAME_CHARS = _XML_NAME_START | frozenset("0123456789.-:")
-
-#: NCName 字符集——QName 的 prefix/local 两段与 ``xmlns:`` 声明的 local
-#: 都不得含 ``:``（``a:b:c``/``xmlns:a:b`` 是非法 QName/声明）
 _XML_NCNAME_CHARS = _XML_NAME_CHARS - {":"}
-
-#: doctype 名的合法尾：``PUBLIC "lit" "lit"`` 或 ``SYSTEM "lit"``（引号配对）
 _DOCTYPE_TAIL_RE = re.compile(
     r"""(?:PUBLIC\s+(['"]).*?\1\s+(['"]).*?\2|SYSTEM\s+(['"]).*?\3)\s*\Z""",
     re.DOTALL,
@@ -49,10 +38,7 @@ def _is_xml_ncname(s: str) -> bool:
 
 
 def _clean_xml_name(name: str, fallback: str, *, allow_colon: bool = True) -> str:
-    """剥掉 XML Name 非法字符；剥到 NameStartChar 起算，剥空回退 ``fallback``。
-
-    ``allow_colon=False`` 用于 QName 的 local 段——残留 ``:`` 同样是非法名。
-    """
+    """剥除 XML Name 非法字符；剥空回退 ``fallback``。"""
     chars = _XML_NAME_CHARS if allow_colon else _XML_NCNAME_CHARS
     kept = "".join(c for c in name if c in chars)
     i = 0
@@ -62,13 +48,7 @@ def _clean_xml_name(name: str, fallback: str, *, allow_colon: bool = True) -> st
 
 
 def _prefix_bound(tag: Tag, prefix: str, declared: set[str]) -> bool:
-    """``prefix`` 在净化后是否仍绑定。
-
-    ``xml`` 前缀恒绑定（XML Namespaces 保留）；``declared`` 是本元素上能
-    活过净化的 ``xmlns:`` 声明 local 集（非法声明自身即被剥除，不能给
-    前缀背书）；祖先链按 ``descendants`` 文档序已先净化，读到的
-    ``xmlns:prefix`` 都是存活形。
-    """
+    """检查 ``prefix`` 是否为 ``xml``、本元素存活声明或祖先声明绑定。"""
     if prefix == "xml" or prefix in declared:
         return True
     return any(
@@ -77,11 +57,7 @@ def _prefix_bound(tag: Tag, prefix: str, declared: set[str]) -> bool:
 
 
 def _ensure_single_root(soup: BeautifulSoup) -> None:
-    """文档树整根：top-level 恰一个元素才可能是合法 XML。
-
-    fragment 多根/裸文本/顶层 CDATA 成员 → 内容整体套进 ``<html><body>``
-    （doctype/``<?xml`` 等 prolog 构造随之沉入 body，由逐节点规则清位）。
-    """
+    """多根或存在顶层字符数据时包裹进 ``<html><body>``。"""
     tags = 0
     stray = False
     for c in soup.contents:
@@ -102,13 +78,7 @@ def _ensure_single_root(soup: BeautifulSoup) -> None:
 
 
 def _sanitize_tag(tag: Tag) -> None:
-    """tag/attr 名整形：非法字符剥除；未绑定命名空间前缀取本地名。
-
-    QName 两段（prefix/local）各自须为合法 NCName——``a:b:c``/``xmlns:0x``
-    这类宽容构造原样透传会把非法 QName 写进产出；前缀绑定只认净化后能
-    活下来的 ``xmlns:prefix`` 声明（先算 ``declared`` 再整形，乱序属性
-    里后置声明同样算数）。
-    """
+    """整形 tag/attr 名称与未绑定命名空间前缀。"""
     declared = {
         key[len("xmlns:") :]
         for key in tag.attrs
@@ -117,10 +87,8 @@ def _sanitize_tag(tag: Tag) -> None:
     new_attrs: dict[str, str | AttributeValueList] = {}
     for key, val in tag.attrs.items():
         if key == "xmlns":
-            clean_key = key  # 默认命名空间声明自身即绑定源，原样保留
+            clean_key = key
         elif key.startswith("xmlns:"):
-            # xmlns local 必须是合法 NCName——非法声明（``xmlns:0x``/``xmlns:a:b``）
-            # 原样保留等于给非法前缀背书
             clean_key = key if _is_xml_ncname(key[len("xmlns:") :]) else ""
         elif ":" in key:
             prefix, _sep, local = key.partition(":")
@@ -148,11 +116,7 @@ def _sanitize_tag(tag: Tag) -> None:
 
 
 def _sanitize_pi(soup: BeautifulSoup, node: ProcessingInstruction) -> None:
-    """PI 整形为可序列化形（bs4 序列化为 ``<?``+text+``>``，text 须 ``?`` 收尾）。
-
-    剥掉 ``<``/``&``/``?`` 防提前终结与残留字符数据；target 须为合法
-    Name，``xml`` target 只在文档首位（XML decl 位）合法。
-    """
+    """将 PI 整形为合法 XML 序列化形（``xml`` target 仅限文档首位）。"""
     body = str(node).replace("<", "").replace("&", "").replace("?", "")
     parts = body.split(None, 1)
     target = parts[0] if parts else ""
@@ -168,11 +132,7 @@ def _sanitize_pi(soup: BeautifulSoup, node: ProcessingInstruction) -> None:
 
 
 def _sanitize_doctype(soup: BeautifulSoup, node: Doctype) -> None:
-    """Doctype 整形：只在 prolog（根元素前、唯一）合法。
-
-    html.parser 把内部子集截断在首个 ``>`` 必残，非 ``PUBLIC``/``SYSTEM``
-    合法尾一律压回裸名。
-    """
+    """整形 Doctype（仅保留根前首个，非标准尾部压回裸名）。"""
     if node.parent is not soup or any(
         isinstance(s, (Tag, Doctype)) for s in node.find_previous_siblings()
     ):
@@ -193,28 +153,13 @@ _RAW_TEXT_AMP_RE = re.compile(
 
 
 def _escape_raw_text(text: str) -> str:
-    """raw-text 节点内容的 XML 化转义：``&`` 只在不构成合法 XML 实体时补转。
-
-    ``html.parser`` 对 ``<script>``/``<style>``/``<template>`` 不解实体——
-    源里的 ``&amp;`` 已是序列化形，``saxutils.escape`` 无脑转 ``&`` 会产出
-    ``&amp;amp;``，产出重进管线逐轮累积 ``amp;``（非幂等）。裸 ``&`` 与
-    ``<``/``>`` 仍须转义（``<`` 防提前终结、``>`` 防 ``]]>`` 非法序列）；
-    ``&nbsp;`` 等非预定义实体转为字面量 ``&amp;nbsp;``——EPUB XHTML 无 DTD，
-    保留原名会产出未定义实体非法件。
-    """
+    """转义 raw-text 节点（仅转不构成合法 XML 实体的 ``&``，保幂等）。"""
     text = _RAW_TEXT_AMP_RE.sub("&amp;", text)
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _sanitize_dom(soup: BeautifulSoup) -> None:
-    """载入时一次性 DOM 净化：html.parser 宽容构造 → 可序列化为合法 XML。
-
-    - ``Script``/``Stylesheet``/``TemplateString`` 内容走 cdata 直通面不转义
-      → 预转义一次（在 DOM 上做而非 ``_serialize_soup`` 每次做——后者非幂等）；
-    - ``Comment`` 折叠 ``-{2,}``/剥尾 ``-``；``Declaration`` 独立节点必非法；
-    - ``Doctype``/PI/顶层 CDATA 见各自子规则；tag/attr 名与未绑定前缀整形；
-    - 多根/裸文本成员套 ``<html><body>`` 保单一根元素。
-    """
+    """载入时一次性将 DOM 净化为合法 XML 可序列化结构。"""
     _ensure_single_root(soup)
     for node in list(soup.descendants):
         if isinstance(node, (Script, Stylesheet, TemplateString)):

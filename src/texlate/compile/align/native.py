@@ -1,8 +1,4 @@
-"""compile.align.native — 原生 ``tlxs.*`` 命名目标热路径（零 ``pymupdf`` 依赖）。
-
-仅通过 ``pypdf`` ``named_destinations`` 推导 ``seqpos`` 与覆盖判定，完全避免
-PyMuPDF ``rawdict``、字符流扫描与 ``sentmap`` 构建。
-"""
+"""原生 ``tlxs.*`` 命名目标读取与 ``seqpos`` 推导。"""
 
 from __future__ import annotations
 

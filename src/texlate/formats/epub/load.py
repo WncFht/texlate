@@ -27,12 +27,7 @@ _OPF_NS = "{http://www.idpf.org/2007/opf}"
 
 XHTML_MEDIA_TYPES = frozenset({"application/xhtml+xml", "text/html"})
 
-#: 成员解压上限——上传 EPUB 是不可信面（``UPLOAD_CAP`` 只闸压缩态 80MB），
-#: ``zf.read`` 无界解整成员即 inflate 炸弹面；粒度仿 ``share.py`` ``_MEMBER_MAX``
 _EPUB_MEMBER_MAX = 256 << 20
-
-#: 全本解压合计闸——``members`` 把全本解进内存，成员闸管单点、本闸管总量
-#: （仿 ``share.py`` ``_INFLATED_MAX``）；80MB 压缩帽下真书放大远低于此
 _EPUB_INFLATED_MAX = 512 << 20
 
 
@@ -109,16 +104,10 @@ def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- �
             raise FixedLayoutError(msg)
 
     def member_path(href: str) -> str | None:
-        """Manifest ``href`` → zip 成员名：percent-decode 优先、原样兜底。
-
-        OPF ``href`` 是 URI——``ch%201.xhtml`` 指成员 ``ch 1.xhtml``（真书
-        InDesign/转换器产物）；``unquote`` 后缺席再试原样（成员名逐字印着
-        ``%20`` 的畸形产物宽容）。
-        """
-        raw = href.split("#", 1)[0]  # manifest href 按 spec 无 fragment
+        """解析 manifest ``href`` 为 zip 成员名（``unquote`` 优先，原样兜底）。"""
+        raw = href.split("#", 1)[0]
         for cand in (unquote(raw), raw):
             path = posixpath.join(opf_dir, cand) if opf_dir else cand
-            # ``../``/``./`` 是合法 URI 相对引用——不 normpath 会查无成员
             path = posixpath.normpath(path)
             if path in members:
                 return path

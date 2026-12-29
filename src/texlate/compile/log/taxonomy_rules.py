@@ -1,8 +1,4 @@
-r"""编译错误分类规则表（``compile/log/taxonomy_rules.py``）。
-
-声明式 ``TAXONOMY_HEAD`` / ``TAXONOMY_TAIL`` / ``TAXONOMY_WARN`` 规则表与
-``TaxonomyRule`` 数据结构，由 ``compile/log/taxonomy.py`` 消费。
-"""
+r"""声明式编译错误分类规则表。"""
 
 from __future__ import annotations
 

@@ -1,19 +1,4 @@
-"""FastAPI 应用装配入口（参见 ``docs/spec/server.md``）。
-
-``create_app()`` 组装 ``Store``（SQLite 单写者）、``EventBus``（SSE 扇出）、
-``TaskRunner``（``start_worker=False`` 供测试控制后台调度）、``SettingsStore`` 与
-``ChannelStore``，通过 ``AppDeps`` 注入 ``server/routers/`` 各业务路由模块。
-
-跨路由横切能力：
-- ``/api`` 响应默认附加 ``Cache-Control: no-store``；
-- ``request_gate_mw`` 负责本地模式 Host 白名单、写操作 ``Origin``/``Sec-Fetch-Site``
-  同源校验与服务端模式匿名写 401 鉴权；
-- ``JsonBodyCapMiddleware`` 与 multipart 流式落盘、统一错误响应位于 :mod:`texlate.server.http`；
-- 孤儿目录清扫与保留策略清理位于 :mod:`texlate.server.sweep`。
-
-凭据安全约定：``X-Texlate-*`` 请求头仅驻留内存 ``Secrets``，绝不落库或写入日志；
-``GET /api/channels`` 仅返回 ``has_api_key`` 与环境变量名，绝不暴露密钥明文。
-"""
+"""FastAPI 应用装配入口（``create_app``）。"""
 
 from __future__ import annotations
 
@@ -98,8 +83,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     settings_store = SettingsStore(root)
     channels_store = ChannelStore(root)
-    # 一次性迁移：channels.json 缺席时把 settings BYOK/endpoints v1/connections
-    # 物化进 channels.json 并退役源文件；全缺则播种缺省 gateway 渠道
+    # 缺席时写入默认渠道
     channels_store.bootstrap()
     salt = server_salt(root)
     store = Store(root / "texlate.db")
@@ -119,8 +103,6 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             ENV_COMPILE_TIMEOUT, settings_store.load()["compile_timeout"]
         ),
     )
-    #: multipart 文件字段流式落盘目录（``_parse_multipart`` 写入面）；
-    #: 残骸由 lifespan 启动段清扫。
     spool_dir = root / "tmp" / "upload-spool"
     deps = AppDeps(
         root=root,
@@ -142,13 +124,12 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        # uvicorn log config 此时已就绪，filter 落到
-        # root+uvicorn 全部 handler（传播链上各 handler 独立判定）。
+        # uvicorn 日志配置就绪后再挂脱敏过滤器
         install_log_scrub(_key_provider)
         store.open()
         recovered = store.tasks.recover_startup()
         orphans = _sweep_orphan_task_dirs(store, root)
-        # 上传 spool 目录只收流式落盘的临时件——进程被杀留的残骸启动即清
+        # 清理进程异常退出遗留的上传临时件
         spool_dir.mkdir(parents=True, exist_ok=True)
         for stale in spool_dir.iterdir():
             with suppress(OSError):
@@ -183,26 +164,14 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     app.state.channels_store = channels_store
     app.state.babeldoc = babeldoc
 
-    # ------------------------------------------------------------ 横切
-
-    # 最内层用户中间件：位于 request_gate_mw 内侧、ExceptionMiddleware 外侧，
-    # 在 FastAPI 读取请求体前拦截超 4MB 的 JSON 载荷与非法 Content-Type。
+    # 须位于 request_gate_mw 内侧，在 FastAPI 读体前拦截超限 JSON
     app.add_middleware(JsonBodyCapMiddleware)
 
     @app.middleware("http")
     async def request_gate_mw(  # noqa: PLR0911 -- 逐层安全校验早退返回
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        """入站安全中间件：本地回环与 Host 白名单、写操作跨站防护与服务端写鉴权。
-
-        - 本地模式双重校验：TCP 对端必须为回环地址（或显式信任的 tailnet），
-          且 ``Host`` 头不能为空并须命中允许的主机列表；
-        - ``/api`` 写操作：拒绝 ``Sec-Fetch-Site: cross-site``；带 ``Origin`` 时
-          须同源或命中服务端 ``cors_origins`` 白名单；无浏览器头的 CLI/脚本放行；
-        - 服务端模式写操作必须携带 ``X-Texlate-Key``，否则返回 401。
-
-        前缀判断统一基于剥离 ``root_path`` 后的 ``_route_path``，防止反代子路径绕过。
-        """
+        """入站安全闸：本地回环/Host 白名单、写操作跨站防护与服务端写鉴权（剥离 ``root_path``）。"""
         if server_mode() != "server":
             allow_tailnet = trust_tailnet()
             peer = request.client.host if request.client is not None else ""
@@ -244,15 +213,13 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     ) -> Response:
         resp = await call_next(request)
         if _route_path(request.scope).startswith("/api"):
-            # 端点可经 request.state.cache_control 覆盖——内容寻址产物
-            # （/api/files ?version=sha 匹配）放 private,immutable
+            # 端点可通过 request.state.cache_control 覆盖（如内容寻址产物）
             resp.headers["Cache-Control"] = (
                 getattr(request.state, "cache_control", None) or "no-store"
             )
         return resp
 
-    # 服务端模式 CORS 白名单：配置为空时不挂载中间件（由浏览器同源策略拦截跨域）。
-    # 本地模式不启用此项，由 request_gate_mw 的同源校验负责跨站防护。
+    # 仅服务端模式配置了 cors_origins 时挂载；本地模式由 request_gate_mw 拦跨站
     _origins: list[str] = []
     if server_mode() == "server":
         _origins = list(settings_store.load().get("cors_origins") or [])
@@ -265,14 +232,12 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
                     "content-type",
                     "idempotency-key",
                     "last-event-id",
-                    # BYOK 头面与 ``BYOK_FIELDS`` 单源——加字段自动进 CORS
                     *(spec.header for spec in BYOK_FIELDS),
                 ],
             )
     app.state.cors_origins = _origins
 
-    # 选择性 GZip 出站压缩位于最外层（Starlette 后注册先执行）：跳过 Range/206、
-    # 二进制与 SSE 响应，其余 JSON/HTML/JS/CSS 仍按阈值压缩。
+    # 最外层挂载（Starlette 后注册先执行），跳过 Range/二进制/SSE
     app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
     @app.exception_handler(_ApiError)
@@ -309,8 +274,6 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             for e in errors[:3]
         )
         return _json_error(400, msgs or "请求参数校验失败", "invalid_request")
-
-    # ------------------------------------------------------------ 路由 + SPA
 
     register_routers(app, deps)
     install_openapi_schemas(app)

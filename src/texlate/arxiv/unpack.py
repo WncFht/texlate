@@ -1,27 +1,4 @@
-r"""e-print 解包：逐成员路径安全 + mtree 清单（docs/spec/arxiv-source.md）。
-
-逐成员检查（缺一不可）：
-
-- 拒绝：``..``、绝对路径（``/`` 或盘符）、包外 symlink/hardlink、
-  device/fifo/socket 等特殊文件、setuid/setgid 位、控制字符与非 UTF-8
-  原名（tarfile surrogateescape 代理区——manifest/meta.json 无法编码）。
-- 规范化：``./`` 前缀剥离、重复名去重（last-wins）、大小写折叠冲突
-  改名（``~cN``）+ 告警。经 kept symlink 祖先写穿的别名成员共享同一
-  物理落点——解包末尾按落点对账，先到条目的内容字段改记为盘上实况
-  （last-wins 赢家），记录实际变化的记 ``dup_member_overwrite``。
-- 成员级 IO 病态（超长名、dangling/自环链接父级等 errno 白名单）降级
-  ``reject_io``；成员流中途坏头（tarfile 静默停枚举、尾部留非零块）
-  整包 ``UnpackError``——mtree 不能谎报完整。
-- 上限：解压总量 ≤512MB、成员 ≤20k、单文件 ≤100MB。
-- stub：成员 <100B 或 ``%auto-ignore`` 前缀 → 标 stub（留盘但不进抽样）。
-
-落盘：``extracted/`` 过滤后树 + 每成员 ``(path, size, sha256)`` 记入
-``members``，由 :func:`write_manifest` 产出 ``files.txt``/``mtree.txt``。
-
-实现说明：不用 ``tarfile.extractall(filter="data")``——``data`` 过滤器是
-「消毒后放行」语义（剥高位权限、改写链接名），与本层「拒绝即拒绝」口径
-不符，且不覆盖大小写折叠/重复名/容量上限/mtree，故逐成员自走。
-"""
+r"""e-print 安全解包：逐成员路径校验、去重改名与 mtree 清单（不用 ``filter="data"`` 以保持拒绝语义）。"""
 
 from __future__ import annotations
 
@@ -40,21 +17,14 @@ from texlate.core.fs import atomic_write, safe_filename, safe_rel, safe_resolve
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-#: 资源上限（docs/spec/arxiv-source.md）
 MAX_MEMBERS: Final = 20_000
 MAX_FILE_BYTES: Final = 100 * 1024 * 1024
 MAX_TOTAL_BYTES: Final = 512 * 1024 * 1024
-#: stub 成员阈值：<100B 或 %auto-ignore 前缀
 STUB_SIZE: Final = 100
 STUB_PREFIX: Final = b"%auto-ignore"
 
 _BAD_LINK_RX: Final = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]|^/|^[A-Za-z]:")
-#: 成员级可拒的 IO 错：超长名、dangling/自环 symlink 父级、环链——纯输入构造
-#: 可触发，降级为告警跳过；ENOSPC/EIO 等全局错仍上抛整包失败。
-#: EINVAL 收 win32 名语义面——超长名/非法字符/保留名/尾点空格在 win 上不是
-#: ENAMETOOLONG 而是 EINVAL（POSIX 侧该 errno 从成员写路径本不可达，
-#: 并入白名单零代价）。EACCES 收落点探测/写穿的 deny（win32 坏 reparse、
-#: 只读在席件）——单个落点不可归因不该流产整包
+#: 成员级输入病态 errno 降级告警（EINVAL/EACCES 覆盖 win32 非法名与坏 reparse）。
 _MEMBER_ERRNOS: Final = frozenset(
     {
         errno.ENAMETOOLONG,
@@ -321,10 +291,7 @@ class _TarWalker:
                 if len(members) > MAX_MEMBERS:
                     msg = f"too_many_members:{len(members)}"
                     raise UnpackError(msg)
-                # getmembers 遇坏头静默停枚举（errorlevel=2 也不抛）——
-                # offset 停在终止扫描的那一块：全零 = 正常 EOF 标记（其后
-                # 残留旧数据尾巴属真实包形态）；非零 = 无法
-                # 解析的头块、其后成员全丢——mtree 不能谎报完整，硬拒
+                # getmembers 遇坏头会静默停在非零块；全零才是正常 EOF。
                 fh.seek(tf.offset)
                 if fh.read(512).strip(b"\x00"):
                     msg = f"corrupt member stream at offset {tf.offset}"
@@ -409,9 +376,6 @@ class _TarWalker:
         low = rel.lower()
         prev = self.seen.get(low)
         if prev is not None and prev != rel:
-            # 大小写折叠冲突（foo/ 对已见 Foo 成员）——大小写不敏感 FS
-            # 上会静默合并目录；子成员路径在 tar 里固定无法 rename，
-            # 告警留痕后跳过
             self.res.warnings.append(f"casefold_dir:{prev}~{rel}")
             return
         self._drop_pending(rel)
@@ -450,8 +414,7 @@ class _TarWalker:
 
     def _link(self, m: tarfile.TarInfo, rel: str) -> None:
         ln = m.linkname
-        # linkname 先查本体：绝对路径/盘符经 _link_rel 归一化会被折成 in-tree，
-        # 只查解析结果会漏掉真实逃逸（symlink_to 用的是原始 linkname）。
+        # 先检查原始 linkname（绝对路径/盘符经 _link_rel 会被折叠）。
         if not ln or _BAD_LINK_RX.search(ln):
             self.res.warnings.append(f"reject_link:{rel}->{_safe(ln)}")
             return
@@ -459,9 +422,6 @@ class _TarWalker:
         if not _in_tree(target_rel):
             self.res.warnings.append(f"reject_link:{rel}->{_safe(m.linkname)}")
             return
-        # 与 file 同套 _claim：精确重名 → dup_member_overwrite（last-wins），
-        # 大小写折叠 → 改名。此前无条件 _unique_rename 会把精确重名也改成
-        # ~cN 幽灵成员并让旧链接残留。
         rel = self._claim(rel)
         self._drop_pending(rel)
         if m.issym():

@@ -1,8 +1,4 @@
-"""产物清扫与保留策略后台维护模块。
-
-包含启动阶段孤儿目录清理（``_sweep_orphan_task_dirs``）与周期性保留策略
-（``sweep_once`` / ``retention_loop``），不依赖 FastAPI。
-"""
+"""产物清扫与保留策略后台维护（启动孤儿清理与周期淘汰）。"""
 
 from __future__ import annotations
 
@@ -48,11 +44,7 @@ def dir_size(d: Path) -> int:
 def retention_drop_order(
     candidates: Iterable[str], *, total_bytes: int, cap_bytes: int
 ) -> Generator[str, int, None]:
-    """按容量上限驱动淘汰顺序的协程生成器。
-
-    每轮产出下一个候选 ``task_id``，调用方执行删除后通过 ``send(freed)``
-    反馈释放字节数，直至总占用降至 ``cap_bytes`` 以下或候选耗尽。
-    """
+    """按容量上限逐个产出待淘汰 ``task_id``，调用方经 ``send(freed)`` 回传释放字节。"""
     for tid in candidates:
         if total_bytes <= cap_bytes:
             break

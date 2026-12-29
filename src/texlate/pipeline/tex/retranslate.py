@@ -1,7 +1,4 @@
-"""单块原子重译：重译失败或重编译验收未过时保持旧版 ``published_rev`` 完整不变。
-
-成功时在隔离候选目录内回放上一版的 ``fix-overlay/``、重算对齐数据并调用 ``on_publish``。
-"""
+"""单块原子重译（重译失败或重编译未过时保持 ``published_rev`` 不变）。"""
 
 from __future__ import annotations
 
@@ -260,7 +257,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
                 message=f"重译注入被拒（{rejected}）——保留旧版 rev={published_rev}",
             )
 
-        # 回放上一已发布版本的 fix-overlay/（不覆盖新拼接的重译块）
+        # 回放上一已发布版本的 fix-overlay/。
         overlay_replay: dict[str, Any] = {
             "applied_files": [],
             "applied_hunks": 0,
@@ -274,7 +271,6 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
                 zh_dir,
                 spliced_rels=set(scans),
             )
-            # 将 overlay 延续到新版本，确保后续重译仍可复用
             overlay_dir = build_dir / "fix-overlay"
             copytree_asset_links(
                 prior_build_dir / "fix-overlay",

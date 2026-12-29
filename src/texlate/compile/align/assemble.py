@@ -1,11 +1,4 @@
-"""``compile.align.assemble`` — 双侧位置合成 + 句级几何缓存装配。
-
-原生 ``tlxs.*`` 双侧构建直接从 ``pypdf`` ``named_destinations`` 推导 ``seqpos``
-（零 PyMuPDF ``rawdict``、零字符流扫描、零 ``sentmap``）；非原生构建走单次
-``_char_stream`` 遍历同时产出 ``seqpos`` 与 ``sentmap``。``align_for_build`` 是
-唯一缓存入口，按 ``SEQPOS_CACHE_VERSION`` 原子写入 ``seqpos.json`` 与可选
-``sentmap.json``。
-"""
+"""双侧位置合成与句级几何缓存装配。"""
 
 from __future__ import annotations
 
@@ -69,30 +62,19 @@ class BuildAlignResult:
     sentmap_path: Path | None = None
 
 
-#: 孤儿 snap 判据：BDC 裹字形数下限（页断沉底错锚）/ 针长下限 / 双向寻位页窗
 _ORPHAN_CHARS = 4
 _ORPHAN_MIN_ND = 8
 _ORPHAN_PAGES = 5
-#: mark 校验 SM 覆盖阈——occurrence 标内文本对 zh needle 低于则不可信
 _MARK_COV = 0.35
-#: 实标兜底：裹字形数下限（目录/LOF 重放行达不到的量级）与针覆盖地板
-#: （防 splice 错位裹进全无关段）。snap 寻不到针时末锚定标按位兜底。
 _MARK_FALLBACK_CHARS = 48
 _MARK_FB_COV = 0.10
-#: 小碎片兜底副车道：页中区（f<0.92，folio 区之上）裹 ≥8 字形的锚定标
-#: 免针地板——十几字形内针覆盖噪声过高；folio 区小碎片多为页码残件，不兜。
 _MARK_FB_CHARS_LO = 8
 _MARK_FB_MAXFRAC = 0.92
-#: 页眉页脚 replay 剔出：同 fraction 跨 ≥3 页的 occurrence 视作模板运行头
-#: 逐页同位重打（如 ``\title`` 注锚被页眉每页回放，淹没真标）；周期性与前缀长度无关。
+# 同 fraction 跨 ≥3 页视作页眉页脚模板重打
 _MARK_REPLAY_PAGES = 3
-
-# ---------------------------------------------------------------- 装配
 
 
 def _needles(chunks: list[dict[str, Any]], side: str) -> list[tuple[int, str]]:
-    # zh 侧单字信息量高——2 字 CJK needle（「推理」式 \textit 短题）在
-    # 邻位夹逼窗内仍有辨识度；en 侧 4 以下几乎必误锚
     min_len = 2 if side == "zh" else 4
     out: list[tuple[int, str]] = []
     for c in chunks:
@@ -128,9 +110,7 @@ def _pos_at(
     if i + 1 < len(bounds):
         ln = bounds[i + 1][0] - b[0]
         if ln > 0 and b[4] > b[3]:
-            # 针首字按行内字位内插：同视觉行多 seq 锚（如 TOC 行/行内多标）
-            # 若行级 x0 并列会导致 x 序失效、向最右吸错邻。
-            # 栏身份固定行左缘：col0 行内插越中缝会把通栏行针记成 col1。
+            # col0 行内插不得越过中缝，避免通栏行针误记为 col1
             xi = x + (off - b[0]) / ln * (b[4] - b[3])
             x = min(xi, _COL_SPLIT_X - 0.001) if b[3] < _COL_SPLIT_X else xi
     return {"page": b[1], "fraction": b[2], "x": x, "x1": b[4]}
@@ -146,17 +126,9 @@ def _row_extent(
     frac: float,
     x: float | None,
 ) -> tuple[float, float] | None:
-    """(page,frac) 最近行界 → (行左缘 x0, 行右缘 x1)——mark 锚补行幅面。
-
-    锚行须同页且 |Δfrac|≤半行级容差；mark 自带 x 时还要求 x 落回该行
-    ``[x0,x1]`` 内（防把标记 snap 到同 frac 的异行）。
-    """
     cands = [b for b in bounds if b[1] == page]
     if not cands:
         return None
-    # 先按 frac 收窄到同视觉行（双栏同线左右段常同 frac），行集里再按
-    # x 行距（到 [x0,x1] 幅面距离）定栏，防左栏行 x1+eps 吸住右栏标；
-    # x 全行不认领（>eps）即拒，避免把标记吸附到同 frac 的异行。
     near = [b for b in cands if abs(b[2] - frac) <= _ROW_EPS]
     if not near:
         return None
@@ -172,13 +144,6 @@ def _row_extent(
 def _interp_t(
     pairs: list[dict[str, Any]] | None, o_pos: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """O Pos → t Pos 分段线性插值（``alignment.pairs`` 地标杆）。
-
-    zh.pdf textLayer 无 ToUnicode 时 CJK 全错码点、文本匹配是死路——
-    pairs 的 (original,translated) 点列按 page+frac 线性化后分段映射。
-    低于首地标取首值；超出末地标 → None（钳位会把整尾 seq 塌缩到
-    同一锚——单侧 emit 兜底比假锚强）。
-    """
     pts: list[tuple[float, float]] = []
     for p in pairs or []:
         o, t = p.get("original"), p.get("translated")
@@ -222,7 +187,7 @@ def _interp_t(
     return t_pos
 
 
-def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，参面=校验输入全集
+def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验与 snap 链
     marks: dict[int, list[dict[str, Any]]],
     nd_map: dict[int, str],
     stream: str,
@@ -232,22 +197,6 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
     n_needles: int = 0,
     out_pools: dict[int, list[dict[str, Any]]] | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[str, list[int]] | None]:
-    """Validate marked seqs → trusted anchor occurrences（双侧同件：zh/en 共用校验+snap 链）。
-
-    mark 校验：occurrence 先过周期性 replay 剔出——同 fraction 跨
-    ≥``_MARK_REPLAY_PAGES`` 页的是页眉页脚模板重打（正文锚不周期）；
-    再对 needle SM 覆盖 + 针头验收——cov≥阈 之外还要求针起点投影贴
-    标头（``start ≤ _MARK_HEAD_LEAD``）且头窗实裹针头：深嵌标腹的
-    occurrence（引文汤裹标题 verbatim、粗标跨块裹整段）标顶≠针位，
-    剔出可信集落 snap 路寻真起点。同 MCID 重放（hyperref/TOC）首
-    occurrence 常落目录页；可信集取末个（TOC 在前真标在后）；
-    全低分/无锚 → 不可信，留待 snap/needle 路。
-
-    孤儿 snap：标记不可信/裹字形过少（页断沉底 + fr≤0.85 中页错锚）
-    → 语义匹配在标称页 ±5 页双向寻真位；命中同样过针头验收，防止尾锚
-    投影起点的异文命中覆盖真位；救不回的留 needle 路。返回 ``(trusted, gidx)``——
-    gidx 供调用方复用于 ``_match_side``（未命中 needle 补缺同索引），无需时为 None。
-    """
     trusted: dict[int, dict[str, Any]] = {}
     pools: dict[int, list[dict[str, Any]]] = {}
     for seq, occs in marks.items():
@@ -314,11 +263,7 @@ def _mark_trusted(  # noqa: C901, PLR0912, PLR0913 -- 双侧共用校验件，�
                             "text": occ.get("text", ""),
                         }
                         continue
-            # 实标兜底：snap 寻不到针（如数学符号/引文渲染汤切碎针体导致 need_blk 不可达）
-            # 或针过短时，裹足量字形的末锚定 occurrence 按位兜底——
-            # BDC/EMC 落点随字形走，cov 低是针被稀释而非位置错。TOC/LOF
-            # 重放落文档前序故取末锚定即正文；裹字过少的小碎片（如页断沉底）
-            # 无位置证据不兜，针覆盖地板防裹进全无关段；兜底池已剔除页眉 replay。
+            # 实标兜底：snap 失败且末锚定标裹足量字形时按位兜底
             if seq not in trusted:
                 anch = pools.get(seq, [])
                 if anch:
@@ -755,7 +700,7 @@ def _build_fingerprint(
         "en_sha256": en_sha,
         "zh_sha256": zh_sha,
         "dual_sha256": dual_sha,
-        # 安装几何提取器后必须重算，旧的仅段落缓存没有句子坐标。
+        # 安装 pymupdf 后必须重算以补齐句级坐标
         "geometry": importlib.util.find_spec("pymupdf") is not None,
     }
 
@@ -826,7 +771,7 @@ def _write_align_cache(  # noqa: PLR0913 -- 双产物落盘参数显式传入
     )
 
 
-def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物原子落盘同流，显式路径契约签名
+def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显式传入
     en_pdf: Path,
     zh_pdf: Path,
     dual_path: Path,
@@ -836,11 +781,7 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物原子落盘同
     source_root: Path | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
 ) -> BuildAlignResult | None:
-    """懒算并缓存 ``seqpos.json``（原生 ``tlxs.*`` 零 ``pymupdf``，非原生单遍产出 ``sentmap.json``）。
-
-    ``known_shas`` 可传入已计算的 ``(en_sha, zh_sha, dual_sha)`` 跳过重复磁盘哈希；
-    当 ``seqpos.json`` 指纹命中但引用的 ``sentmap.json`` 缺失时自动重算补齐。
-    """
+    """懒算并缓存 ``seqpos.json`` 与可选 ``sentmap.json``。"""
     loaded_dual = _load_dual_dict(dual_path, dual)
     chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
     if (

@@ -1,9 +1,4 @@
-"""pipeline 结果账本域：``_FatalLedger`` + skip/直通落形 + 双档收账辅助。
-
-扁平无状态函数取代旧 ``_XlatLedger`` mixin（消除假 ``TYPE_CHECKING`` 桩）。
-普通 ``Exception`` 记 log 续走、``BaseException`` 收进 ``_FatalLedger`` 由
-``_drain``/``run()`` 序章尾重抛，防 worker 死亡导致 ``queue.join()`` 死锁。
-"""
+"""pipeline 结果账本辅助：致命异常归集与 skip/直通落形。"""
 
 from __future__ import annotations
 
@@ -23,12 +18,7 @@ log = logging.getLogger(__name__)
 
 
 class _FatalLedger:
-    """``BaseException`` 收账本——双档网的致命档归集位。
-
-    普通 ``Exception`` 逐点 log 续走；``BaseException``（KI/SE/GE）收进本账
-    绝不外泄——逃逸即杀 worker → ``queue.join()`` 死锁。消费约定：
-    ``bool(fatal)`` 为「已挂」判据，``raise_first`` 在收敛位重抛首笔。
-    """
+    """归集 worker 内的 ``BaseException`` 并在收敛点重抛，防 worker 死亡致 ``queue.join()`` 死锁。"""
 
     __slots__ = ("_items",)
 

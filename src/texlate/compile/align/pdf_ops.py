@@ -1,13 +1,4 @@
-"""compile.align.pdf_ops — PDF 内容流轻量扫描（Form XObject 排除 + ``/TLXC`` 标记几何）。
-
-以正则快扫 + 精确 ``q/Q/cm`` 与 ``BT/ET/Tm/Td/TD/T*/TL/Tz/Tf/Tj/TJ/'/"`` 状态机
-替代昂贵的 ``pypdf.PageObject.extract_text()``：
-1. ``/TLXC`` 标记面只需要 ``(y, x, sz, est_w)`` 与 ``chars`` 粗计，绝不解析 ToUnicode CMap
-   （彻底消除 ``fontTools is required`` 与 ``Odd-length string`` 警告及 10 万级 CMap 解析开销）；
-2. 单次打开 ``PdfReader``、单遍扫描 ``xobj_pages | marked_pages`` 同时产出非 ``/TLXC``
-   Form XObject 排除包围盒与 ``/TLXC`` 标记 occurrence（含跨页开放 ``seq_stack`` 续接）；
-3. 遇到嵌套未转义括号、内联图像 ``BI`` 或异常结构时，单页无缝回落 ``pypdf.ContentStream``。
-"""
+"""PDF 内容流轻量扫描（Form XObject 排除盒与 ``/TLXC`` 标记几何）。"""
 
 from __future__ import annotations
 
@@ -26,15 +17,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 锚 fraction 取行顶而非基线：tm 的 y 是基线原点，floor 语义下点击行
-#: 上半会漏回上一条 seq——行顶=基线+ascender
+# 行顶 = 基线 + ascender（Tm y 为基线）
 _ASC = 0.8
-#: BDC 操作数个数（tag + properties）
 _BDC_ARGC = 2
-#: Form XObject 排除面积分位区间（跳过微小装饰图标与整页包裹容器）
 _FORM_MIN_AREA = 0.005
 _FORM_MAX_AREA = 0.85
-#: 递归进入含 /TLXC 的 Form XObject 最大深度与单页最大调用次数防护
 _MAX_FORM_DEPTH = 16
 _MAX_FORM_VISITS = 5000
 _MAT_LEN = 6
@@ -51,7 +38,6 @@ _MIN_FONT_W_GROUP = 2
 _MIN_FONT_W_RANGE = 3
 _MAX_W_RANGE_SPAN = 4096
 
-#: ASCII 字节常量（避免词法切分与转义解码热循环中的魔术数）
 _B_LF = 10
 _B_CR = 13
 _B_PCT = 37
@@ -73,7 +59,6 @@ _OPERAND_START_BYTES = frozenset(
     (_B_SLASH, _B_LPAREN, _B_LT, _B_MINUS, _B_PLUS, _B_DOT)
 )
 
-#: TLXC BDC 标记名（PDF NameObject 字符串化形态）与原始字节预检标记
 _SEQ_MARK_NAME = f"/{SEQ_MARK_TAG}"
 _SEQ_MARK_BYTES = _SEQ_MARK_NAME.encode("ascii")
 
@@ -81,9 +66,7 @@ Mat6 = tuple[float, float, float, float, float, float]
 BBox4 = tuple[float, float, float, float]
 ObjKey = int | tuple[int, int]
 
-#: 内容流快速词法正则：
-#: - 普通无嵌套 (...) 字面串走 C 级快路径（DOTALL 支持 `\\\n` 续行）；
-#: - 末尾 lone `(` / `)` 分支仅在嵌套括号或畸形串时触发，交由单页 ContentStream 回落。
+# 末尾孤立括号仅在嵌套/畸形串时匹配，触发 pypdf.ContentStream 回落
 _TOK_RX = re.compile(
     rb"%[^\r\n]*"
     rb"|<<|>>|\[|\]"
@@ -95,7 +78,6 @@ _TOK_RX = re.compile(
     re.DOTALL,
 )
 
-#: 仅关注几何 / 标记 / 字体 / 文本显示 / Form XObject / 内联图像算子，其余绘图算子直接清栈
 _INTEREST_OPS = frozenset(
     (
         b"q",
@@ -198,12 +180,7 @@ def _xobj_contains_tlxc(xobj: object) -> bool:
 
 
 def _fitz_page_has_tlxc(doc: object, page: object, xobj_cache: dict[int, bool]) -> bool:
-    """通过已打开的 pymupdf 文档快速预检页面及引用 Form XObject 是否含 ``/TLXC``。
-
-    ``xobj_cache`` 跨页缓存已确认结果的 Form XObject xref，既防重复解压扫描又
-    天然免疫循环引用；遇坏 xref / 非 bytes 流 / 任意异常一律保守返回 ``True``，
-    绝不误跳过含标记页面。调用方须持有 ``_MUPDF_LOCK``。
-    """
+    """预检页面及 Form XObject 是否含 ``/TLXC``（调用方须持 ``_MUPDF_LOCK``）。"""
     fitz_doc = cast("Any", doc)
     fitz_page = cast("Any", page)
     try:
@@ -239,11 +216,7 @@ def _page_has_tlxc_marker(
     *,
     _xobj_cache: dict[int, bool] | None = None,
 ) -> bool:
-    """判断页面 ``/Contents`` 或其传递引用的 Form XObject 是否含 ``b"/TLXC"``。
-
-    优先复用已打开的 ``fitz_doc`` 做 C 级快检（调用方须在单线程/锁内使用）；
-    否则走 pypdf 原始流递归预检。任何不可读/异常结构均保守返回 ``True``。
-    """
+    """判断页面或其 Form XObject 是否含 ``/TLXC``（异常保守返回 True）。"""
     if fitz_doc is not None and page_idx is not None:
         return _fitz_page_has_tlxc(
             fitz_doc,
@@ -672,7 +645,7 @@ def _extract_stream_ops(
             fast = _tokenize_content_stream(bytes(raw))
             if fast is not None:
                 return fast
-    from pypdf.generic import ContentStream  # noqa: PLC0415
+    from pypdf.generic import ContentStream  # noqa: PLC0415 -- 嵌套括号/内联图像回落时懒载
 
     return [
         (op, list(operands))
@@ -817,10 +790,7 @@ def _record_text_show(
 
 
 def _check_form_tlxc(ctx: _WalkCtx, xobj: object, ref: object, xkey: ObjKey) -> bool:
-    """检查 Form XObject 是否含 ``/TLXC``（整页无标记 XObject 时直接 O(1) 短路）。
-
-    绝不误信父流直检的 ``False``：子 XObject 仍可能携带 ``/TLXC``。
-    """
+    # 不可信父流直检的 False：子 XObject 仍可能含 /TLXC
     if not ctx.xobj_may_have_tlxc:
         ctx.tlxc_cache[xkey] = False
         return False
@@ -1085,14 +1055,7 @@ def scan_pdf_ops(  # noqa: PLR0913 -- 可选关键词参数对齐上游预检数
     fitz_xobj_tlxc: dict[int, bool] | None = None,
     xobj_tlxc_pages: set[int] | None = None,
 ) -> tuple[dict[int, list[BBox4]], dict[int, list[dict[str, Any]]]]:
-    """单次打开 ``PdfReader``、单遍扫描内容流，同时返回 ``(excl_by_page, marks)``。
-
-    - 仅扫描 ``xobj_pages`` 与 ``marked_pages``（及跨页开放 ``seq_stack`` 续页）；
-    - 当 ``xobj_pages`` 为空且 ``(not collect_marks or marked_pages == set())`` 时，
-      直接返回 ``({}, {})``，完全不打开 ``pypdf.PdfReader``；
-    - 可选传入 ``fitz_xobj_tlxc`` / ``xobj_tlxc_pages`` 以 O(1) 跳过整页均不含
-      ``/TLXC`` 的 Form XObject（同时绝不误跳过嵌套子 XObject 含标记的页面）。
-    """
+    """单次打开 ``PdfReader`` 扫描 ``(excl_by_page, marks)``。"""
     x_pages = xobj_pages or set()
     if not x_pages and (
         not collect_marks or (marked_pages is not None and not marked_pages)

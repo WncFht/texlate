@@ -1,8 +1,4 @@
-"""store 包共享底料：DDL/状态机枚举/错误码/id 工具。
-
-叶模块（``_tasks``/``_chunks``/``_files``/``_cache``/``_events``/``_usage``）
-与 ``__init__`` 门面都从这里取常量——单源防漂移；本文件不依赖任何叶。
-"""
+"""store 包共享底料：DDL、状态枚举、SQL 片段与任务目录瘦身。"""
 
 from __future__ import annotations
 
@@ -52,11 +48,9 @@ def _sql_str_list(items: Iterable[str]) -> str:
     return ",".join(f"'{s}'" for s in items)
 
 
-#: cache_key 占用态有序元组 = ``ACTIVE_STATUSES ∪ {"interrupted"}``。
-#: 与 DDL ``uq_tasks_cachekey_active`` 谓词同源同序渲染，确保 SQLite 认部分索引蕴涵。
+#: 须与 DDL uq_tasks_cachekey_active 谓词同源同序渲染以保部分索引命中
 _CACHE_KEY_HELD_STATUSES: Final[tuple[str, ...]] = (*_ACTIVE_STATUSES, "interrupted")
 
-#: 可阅读判定 SQL 片段（表别名约定为 ``t``），供 ``_tasks.py`` 与 ``_usage.py`` 共用。
 _READABLE_SQL: Final = (
     "(EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id AND f.kind='dual_json')"
     " AND EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id"
@@ -73,10 +67,8 @@ def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-#: SQLite schema 版本号（单源，与 ``DDL`` 末尾 ``PRAGMA user_version`` 同值）。
 _SCHEMA_VERSION: Final = 6
 
-#: DDL（可直接执行；外键 + 部分唯一索引压实 reuse 语义）
 DDL = f"""
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -212,37 +204,25 @@ CREATE TABLE IF NOT EXISTS kept_refs (
 PRAGMA user_version = {_SCHEMA_VERSION};
 """
 
-#: 11 态机（单源在 ``server.schemas.common``）
 ACTIVE_STATUSES: Final[frozenset[str]] = frozenset(_ACTIVE_STATUSES)
 TERMINAL_STATUSES: Final[frozenset[str]] = frozenset(_TERMINAL_STATUSES)
 
-#: retry 允许的源态（单源在 ``server.schemas.common``）
 RETRYABLE_FROM: Final[frozenset[str]] = frozenset(_RETRYABLE_STATUSES)
 
-#: task_events 每任务滚动上限
 EVENT_CAP = 2000
 
-#: ``chunks_page`` 单页上限——``src_text``/``translation`` 全文列，页大即 MB 级
-#: 载荷。``/api/task/{id}/chunks`` 的 ``limit`` Query 上限须与此同值（单源），
-#: 声明界高于钳位即静默丢尾页
+#: 须与 /api/task/{id}/chunks 的 limit 上限同值，防静默丢尾页
 CHUNKS_PAGE_MAX = 500
 
-#: ``snapshot.warnings`` 回放上限——只留最近 N 条 warning 事件
 _WARNINGS_CAP = 200
 
-#: 错误码枚举（单源在 ``server.schemas.common``）
 ERROR_CODES: Final[frozenset[str]] = frozenset(_ERROR_CODES)
 
 _TASK_ID_PREFIX = "t_"
-_TASK_ID_LEN = len(_TASK_ID_PREFIX) + 16  # t_ + 16 hex
+_TASK_ID_LEN = len(_TASK_ID_PREFIX) + 16
 
-#: transition 参数的"未传"哨兵（None 是合法值——清 error/stage 要用）
+#: transition 的"未传"哨兵（区分省略与显式传 None 清字段）
 _UNSET: Any = object()
-
-
-# ------------------------------------------------------------ SQL 拼块件
-# 包内占位符/SET 子句/枚举字面量渲染单源——叶 repo 一律从这里取，
-# 防各聚合手滚漂移。
 
 
 def _qmarks(items: Sized) -> str:
@@ -262,21 +242,7 @@ def slim_task_dir(
     *,
     dry: bool = False,
 ) -> int:
-    """删 ``task_root`` 内未登记路径 + 摘空目录 → 释放字节数（幂等、纯 FS）。
-
-    ``dry=True`` 只走同一口径核算将释放的字节——不 unlink 不 rmdir，
-    供 API 端给 UI 出「约可释放 X」预估。
-
-    ``keep`` = files 表登记的相对路径集（posix 分隔）——``file_get`` 的
-    可服务面即白名单：产物字节一个不动，管线脚手架（build 目录/展开
-    源码/tar 包外的中间件）全删。``keep_dirs`` = 整棵保留的子树
-    （如 done/partial 的 ``zh``/``base``——单块重译与 share 打包的
-    glossary 指纹都读活树），其内文件不走白名单逐件判。
-
-    lexically 非法的 keep 项（绝对路径或含 ``..``）不生效，与 ``file_get`` 的路径限制一致。
-    符号链接一律删除（不跟随目标、不计字节）；空目录自底向上清理，根目录保留。
-    并发删除或缺失按 OSError 忽略；活跃任务的排除由调用方（``runner.inflight_task_ids``）负责。
-    """
+    """删除 ``task_root`` 内未登记文件与空目录（跳过符号链接目标，忽略非法 keep 项）。"""
     if task_root.is_symlink() or not task_root.is_dir():
         return 0
 
@@ -293,7 +259,7 @@ def slim_task_dir(
     dirs: list[Path] = []
     with contextlib.suppress(OSError):
         for p in task_root.rglob("*"):
-            # symlink 先于 is_dir 判定——dir 型 symlink 不递归不登记，直接摘链
+            # 目录型 symlink 不递归，直接摘链
             if not p.is_symlink() and p.is_dir():
                 dirs.append(p)
                 continue

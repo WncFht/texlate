@@ -44,7 +44,7 @@ _SUPPORT_EXTS: Final = frozenset(
 )
 
 
-def _res(ok: bool, detail: str = "", *, needs_pass: bool = False) -> FixActionResult:  # noqa: FBT001
+def _res(ok: bool, detail: str = "", *, needs_pass: bool = False) -> FixActionResult:  # noqa: FBT001 -- 规则结果紧凑构造助手
     return FixActionResult(applied=ok, detail=detail, needs_pass=needs_pass)
 
 

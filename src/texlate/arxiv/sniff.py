@@ -1,20 +1,4 @@
-r"""e-print 线缆格式判别与 pdf_wrapper 源码壳检测（docs/spec/arxiv-source.md）。
-
-判别顺序（魔数优先，content-disposition 只作预检提示）::
-
-    bytes[0:2] == 1f 8b   → gzip 封装
-      └ gunzip → tarfile 试开成功 → tar 多文件
-                 否则             → 单文件 .tex 本体
-    bytes[0:4] == "%PDF"  → PDF 直投（无源码 → sidecar）
-    其他                  → 遗留格式告警（实测已绝迹，95% 上界 <1.6%）
-
-另补一条 docs 未写的廉价分支：裸 blob 能开 tar 流 → 未压缩 tar
-（arXiv 历史上出现过未压缩 tar 提交）。
-
-第四态 ``pdf_wrapper``：源码包合法、有 ``\documentclass``，但正文是
-``\includepdf``/``\pdfpages`` 壳。hasSrc 之外加正文
-含量检测：剥 preamble 后 section==0 ∧ 文本 <2KB → 判 wrapper，走降级链。
-"""
+r"""e-print 线缆格式判别（魔数优先）与 ``pdf_wrapper`` 源码壳检测。"""
 
 from __future__ import annotations
 
@@ -93,15 +77,7 @@ def _gunzip(blob: bytes, cap: int) -> tuple[bytes | None, int, bool]:
 
 
 def _is_tar(payload: bytes) -> bool:
-    """判定 payload 是否 tar 流——``tarfile`` 试开裁决而非 ustar 魔数硬分。
-
-    魔数命中只说明 offset 257 有 ``ustar`` 字面：单文件 .tex 正文撞字面
-    曾误判 TAR 致合法 e-print 整包拒收；零成员空 tar 全零无魔数曾落
-    单文件分支写成幻影 ``{stem}.tex``。真值 = ``unpack_tar`` 同口径
-    ``mode="r:"`` 能否开流——与解包端判定天然一致（v7 无魔数 tar 同获
-    覆盖）。全零非空 payload 先分流 TAR：零成员包无头可验，且新版
-    tarfile 对全零流直接 ReadError——走 unpack 空树不落幻影文件。
-    """
+    """用 ``tarfile.open(mode="r:")`` 试开判别 tar 流（全零非空流视作空 tar）。"""
     if payload and payload.count(0) == len(payload):
         return True
     try:
@@ -157,10 +133,8 @@ class WrapperVerdict:
     matched: list[str] = field(default_factory=list)
 
 
-# \includepdf / \includepdfmerge / \includepdfset（pdfpages 宏包）
 _INCLUDEPDF_RE: Final = re.compile(r"\\includepdf\w*")
-#: 可选 ``[short]`` 实参须放行——``\section[s]{l}`` 漏计曾低估 n_sections
-#: 致 includepdf+ 可选参 section 的真文档成 is_stub/is_wrapper 假阳。
+#: 须放行 ``[short]`` 可选参，避免漏计 section 误判 wrapper。
 _SECTION_RE: Final = re.compile(
     r"\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)"
     r"\*?\s*(?:\[[^\]]*\])?\s*\{"
@@ -190,12 +164,7 @@ def _visible_text(body: str) -> str:
 def check_pdf_wrapper(
     source: str, *, text_cap: int = WRAPPER_TEXT_CAP, pre_stripped: bool = False
 ) -> WrapperVerdict:
-    r"""检测 includepdf 包装壳。``source`` 为主文件全文（未剥注释亦可）。
-
-    ``pre_stripped=True`` 表示 ``source`` 已是 ``mask_tex`` 输出
-    （如 ``locate`` 的预遮盖视图）——跳过内部重复剥离；
-    遮盖是幂等变换，两口径结果一致。
-    """
+    r"""检测 ``\includepdf`` 包装壳（``pre_stripped=True`` 跳过重复遮盖）。"""
     stripped = source if pre_stripped else mask_tex(source, keep_verbatim=True)
     body = _body_text(stripped)
     includepdf_hits = _INCLUDEPDF_RE.findall(body)

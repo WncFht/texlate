@@ -1,9 +1,4 @@
-r"""L2 编译错误归因、分块反馈重译与修复循环辅助（``pipeline/logfix.py``）。
-
-直接消费 ``latex.reconstruct.reconstruct_with_spans``、``compile.log.texlog.ParsedLog`` 与
-``compile.log.taxonomy.logfix_bucket_rx``，支持引擎无关安全锚点重拼接，并导出
-``pipeline.llmfix`` 中的 ``LlmFixer``、``Patch`` 与 ``make_llm_hook``。
-"""
+r"""L2 编译错误归因、分块反馈重译与修复循环辅助（``pipeline/tex/logfix.py``）。"""
 
 from __future__ import annotations
 
@@ -151,10 +146,7 @@ def chunk_spans(
     mark_seq0: int | None = None,
     mark_moving: bool = False,
 ) -> dict[int, tuple[int, int] | None]:
-    """调用 ``reconstruct_with_spans`` 计算 ``{chunk_id: (start, end) | None}``。
-
-    当磁盘文本因导言区注入等原因与重新拼接结果不一致时，按顺序贪心重对齐区间。
-    """
+    """按 ``reconstruct_with_spans`` 计算分块区间；磁盘文本有注入偏移时贪心重对齐。"""
     rebuilt, raw_spans = reconstruct_with_spans(
         res,
         trans,
@@ -361,7 +353,6 @@ def attr_localize(
 # ---------------------------------------------------------------- logfix 执行轮次
 
 
-#: ``logfix.retranslate_hits`` 并发上限（在保持回写确定性顺序的前提下缩短修复轮次墙钟）
 _LOGFIX_CONCURRENCY: Final = 4
 
 
@@ -475,7 +466,7 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     if touched_main:
         with suppress(InjectRejectError):
             prepare_build(work, main_rel, eng_name, seq_marks=marks_on)
-        # prepare_build 会向主文件（或前导子件）注入导言区，使拼接期字节区间失效
+        # prepare_build 注入导言区后主文件字节区间失效。
         for fidx in fidxs:
             if run.scans[fidx][0] == main_path:
                 run.spans.pop(fidx, None)

@@ -133,27 +133,8 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
         ),
     ] = 0,
 ) -> None:
-    """端到端：取源/本地目录 → normalize → mock 翻译 → 引擎适配 → 编译 → 判定。
-
-    翻译走 ``XlatPipeline(MockTranslator)`` + rules 校验器（驱动在 ``texlate.pipeline.tex``）
-    ——全链产品 API，不触网（arxiv id 源走缓存/在线取源除外）。
-
-    ``--offline``/``TEXLATE_OFFLINE=1``：取源零网络——本地目录源无
-    影响；arXiv id 源只查本地 src-cache（钉版精确查、未钉版取已缓存
-    最高版），无缓存报 ``offline_no_cache`` 退出 1，不静默降级联网。
-
-    退出码：0 = clean/partial（远端 done/partial）；1 = 编译失败（修复链
-    走尽仍无 pdf），--server 侧另含终态 fault/cancelled/interrupted、
-    快照失联（lost）与 --wait 超时；2 = 用法错（未知引擎/--server 选项
-    脱离/--work-dir 非空/本地目录喂 --server）与策略拒绝
-    （status=partial+reject_at），--server 侧另含提交被拒、传输错/
-    非法 JSON 响应与 needs_auth 终态。
-
-    ``--server URL`` 切换为瘦客户端：``POST /api/arxiv/{id}/translate`` →
-    2s 快照轮询（不依赖 SSE 客户端栈）→ 产物 sha256 校验下载。同 cache_key 重跑会自然
-    attach 到进行中任务（409 duplicate_active 复用其 task_id）。
-    """
-    # typer min=0.0 拦不住 nan（nan<0 恒假）——非有限秒数让超时/等待语义失效
+    """端到端运行本地 mock 管线，或通过 ``--server`` 切换为远端瘦客户端。"""
+    # typer min=0.0 拦不住 nan。
     if not math.isfinite(timeout) or (wait is not None and not math.isfinite(wait)):
         typer.echo("--timeout/--wait 需要有限秒数", err=True)
         raise typer.Exit(2)
@@ -197,8 +178,6 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     if src_dir is None:
         raise typer.Exit(1)
 
-    # --work-dir 保护由 _populate_work_dir 收口；整个填充 + 管线都在 try 内，
-    # 保证 mkdtemp 临时目录在 copytree 失败时也清掉。
     work = (
         work_dir.expanduser()
         if work_dir is not None

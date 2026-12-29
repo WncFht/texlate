@@ -23,12 +23,7 @@ if TYPE_CHECKING:
 def chunk_to_in(
     c: Chunk, *, chunk_id: str | None = None, ph_map: dict[str, str] | None = None
 ) -> ChunkIn:
-    """``Chunk`` → ``ChunkIn`` 唯一适配点（context → kind 走 ``normalize_kind``）。
-
-    ``chunk_id`` 缺省 ``str(c.id)``；多文件编排时调用方给命名空间 id
-    （如 ``f"{file_idx}:{c.id}"``）。``ph_map`` 给 ScanResult.ph_map 时按
-    块内出现的 token 裁出 ``ph_fragments``，武装抄回修复分支。
-    """
+    """将 ``Chunk`` 适配为 ``ChunkIn``（传入 ``ph_map`` 时按块内 token 裁出 ``ph_fragments``）。"""
     frags: dict[str, str] | None = None
     if ph_map is not None:
         toks = c.placeholders or placeholders.TYPED_PH_RX.findall(c.content)
@@ -127,10 +122,10 @@ def scan_tree(
 def pdf_pages(pdf: Path) -> int:
     """使用 pypdf 统计 PDF 页数（读取失败或缺失时返回 0）。"""
     try:
-        from pypdf import PdfReader  # noqa: PLC0415
+        from pypdf import PdfReader  # noqa: PLC0415 -- 延迟导入 pypdf
 
         return len(PdfReader(str(pdf)).pages)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 -- 读取失败归 0
         return 0
 
 

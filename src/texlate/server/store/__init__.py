@@ -1,10 +1,4 @@
-"""SQLite 任务库：连接生命周期、跨表原子编排与强类型子仓库访问。
-
-单写者连接运行于事件循环线程，启用 WAL、外键与 ``busy_timeout=5000``。
-``Store`` 持有连接与七个子仓库（``tasks`` / ``chunks`` / ``files`` /
-``cache`` / ``events`` / ``usage`` / ``kept``），并提供跨表原子事务
-（``flush_chunk_batch`` / ``publish_revision`` / ``snapshot``）。
-"""
+"""SQLite 单写者任务库（WAL + 外键）与七个子仓储跨表原子编排。"""
 
 from __future__ import annotations
 
@@ -106,8 +100,6 @@ class Store:
         self.usage = UsageRepo(self)
         self.kept = KeptRepo(self)
 
-    # ------------------------------------------------------------ 连接生命周期
-
     def open(self) -> None:
         """建立连接：新库建表并写 ``user_version``，非当前版本存量库快速失败。"""
         if self._conn is not None:
@@ -198,8 +190,6 @@ class Store:
         """返回已打开的共享连接；调用方须确保已先调用 ``open()``。"""
         assert self._conn is not None  # noqa: S101 -- open() 前置是类内契约
         return self._conn
-
-    # ------------------------------------------------------------ 跨聚合原子编排
 
     def flush_chunk_batch(
         self,
@@ -330,8 +320,6 @@ class Store:
             for kind, path, size, sha in prepared
         }
 
-    # ------------------------------------------------------------ 快照组装
-
     def snapshot(self, task_id: str, *, artifacts: dict[str, str]) -> dict[str, Any]:
         """组装单任务完整快照（供 ``GET /api/task/{id}`` 与 SSE ``snapshot`` 帧使用）。"""
         row = self.tasks.get(task_id)
@@ -397,8 +385,6 @@ class Store:
         cfg = row_json(row, "config_json")
         if cfg.get("glossary"):
             snap["glossary"] = cfg["glossary"]
-
-    # ------------------------------------------------------------ 核心高频快捷方法
 
     def create_task(  # noqa: PLR0913 -- 与 TaskRepo.create_task 参数一致
         self,

@@ -1,15 +1,4 @@
-r"""重试与译文后评原语：HTTP 指数退避、裸结构 token 审计与 decode 后统一评估。
-
-提供三项核心原语供 ``xlat.pipeline`` 与 ``xlat.autogloss`` 共用：
-
-1. ``call_with_backoff`` —— HTTP 层指数退避：``base_delay·2^attempt``；
-   429/限流走 ``3^attempt``（下限 5s）；超时下限 10s；尊重 ``Retry-After``；
-   ``retryable=False`` 的错误（401/403/402/404/其余 4xx）立即抛出。
-2. ``bare_token_audit`` —— decode 前对账：核验八族换行/脆弱空白 token 多重集，
-   赦免 ``[[NBSP]]`` 丢失、拦截锻造 token 注入。
-3. ``assess_answer`` —— decode 后统一评估：坍缩标点清理 → 占位符抄回修复 →
-   校验回调汇总。
-"""
+r"""HTTP 指数退避、decode 前结构 token 审计与 decode 后译文评估原语。"""
 
 from __future__ import annotations
 
@@ -60,28 +49,19 @@ def no_contract_retry() -> Iterator[None]:
         NO_CONTRACT_RETRY.reset(token)
 
 
-# ---------------------------------------------------------------- HTTP 退避
-
-
 @dataclass
 class RetryPolicy:
-    """HTTP 层退避参数（docs/spec/translate.md：3~5 试、429 ³ 阶、timeout 下限 10s）。"""
+    """HTTP 层退避参数。"""
 
     max_tries: int = 5
     base_delay: float = 1.0
     rate_limit_floor: float = 5.0
     timeout_floor: float = 10.0
-    # 单次睡眠硬顶：无上限时指数退避在限流风暴期可能睡数小时，限制退避上限而非试次。
     max_delay: float = 180.0
 
 
 def _backoff_delay(e: BaseException, attempt: int, p: RetryPolicy) -> float | None:
-    """本次失败应睡多久；``None`` = 不重试（non-retryable 或已是最后一试）。
-
-    ``ChatError.max_tries`` 收窄该错误自己的总尝试数（EmptyContentError
-    只翻身一次——连续空响应不是瞬时抖动，不值得烧满 policy 上限）。
-    多成员批路径经 ``no_contract_retry()`` 禁用契约违约类的盲目同尺寸重试。
-    """
+    """计算下次重试等待秒数；返回 ``None`` 表示不再重试。"""
     if NO_CONTRACT_RETRY.get() and isinstance(
         e, (EmptyContentError, MalformedResponseError)
     ):
@@ -120,11 +100,7 @@ async def call_with_backoff[T](
     policy: RetryPolicy | None = None,
     on_retry: Callable[[int, BaseException, float], None] | None = None,
 ) -> T:
-    """指数退避调用。``ChatError.retryable=False`` 的错误立即抛。
-
-    延迟：``base·2^attempt``；429 → ``base·3^attempt`` 且 ≥ ``rate_limit_floor``；
-    timeout → ≥ ``timeout_floor``；``Retry-After`` 头从其值（>60s 已在 client 层拒掉）。
-    """
+    """指数退避调用；``ChatError.retryable=False`` 立即抛出。"""
     p = policy or RetryPolicy()
     if p.max_tries < 1:
         msg = f"call_with_backoff: max_tries={p.max_tries} < 1"
@@ -150,15 +126,7 @@ async def call_with_backoff[T](
     raise ChatError(msg)
 
 
-# ---------------------------------------------------------------- 译文对账与后评
-
-#: 换行/脆弱空白八族 token——``decode_newlines`` 把它们还原成非 token 字符
-#: （``\n``/``\n\n``/``\ ``/``~``/``\,``/``\:``/``\;``/``\!``），post-decode
-#: 的 ``diff``/拦截网对它们全盲：模型凭空铸 token（``[[NEGSP]]``→``\!`` 落进
-#: 文本域是数学模式专属命令、编译炸弹）或丢 token（``[[SL]]`` 丢→吞换行）都
-#: 是静默注入/丢失，只能前置到 decode 前按「模型所见输入 vs 原始应答」逐族
-#: 对账。哨兵族 ``[[__TEXLATE_*_LIT*__]]`` 对 ANY_PH_RX 对称不可见故不计；
-#: ``*_RAW`` 族 decode 后仍是 token 形，归 leftover/diff 网管辖。
+#: 须在 decode_newlines 前对账的八族 token（解码后变成普通字符，post-decode 校验全盲）
 _DECODE_FAM_TOKENS: tuple[str, ...] = (
     SOFT_NEWLINE,
     PARA_NEWLINE,
@@ -170,22 +138,12 @@ _DECODE_FAM_TOKENS: tuple[str, ...] = (
     NEGSP,
 )
 
-#: 丢失向宽容族——``[[NBSP]]`` 丢失只少一个 ``~`` 防断行空格（CJK 译文里几乎
-#: 不可见，与 ``validate/cs.py`` 丢 ``~`` 降级 WARN 同口径）。只赦 in>out（丢）；
-#: in<out（凭空铸 token）维持硬败——``\!``/``\:`` 类落入文本域是编译炸弹。
+#: 仅豁免 [[NBSP]] 丢失（in>out）；凭空铸出任何 token（in<out）一律硬败
 _BENIGN_MISS_TOKENS: frozenset[str] = frozenset({NBSP})
 
 
 def bare_token_audit(shown_src: str, zh_raw: str) -> str:
-    """Decode 前对账：``shown_src`` 与生应答 ``zh_raw`` 的八族 token 多重集须逐族相等。
-
-    ``shown_src`` 取各调用点实际发给模型的文本形态——批/单块修复是
-    ``encode_newlines`` 产物，logfix 重译是未编码原文（模型所见不同，期望
-    多重集随之不同）。返回违规描述（``""``=通过），走各路径现成的校验失败通道。
-
-    ``_BENIGN_MISS_TOKENS`` 族只赦「丢」（in>out）；「多」（in<out）一切族
-    硬败——锻造标记不可放行。赦免计数走 ``log.info`` 留观测面。
-    """
+    """Decode 前逐族核对 ``shown_src`` 与 ``zh_raw`` 的八族 token 多重集，返回违规描述或 ``""``。"""
     bad: list[str] = []
     forgiven: list[str] = []
     for tok in _DECODE_FAM_TOKENS:
@@ -206,9 +164,7 @@ def bare_token_audit(shown_src: str, zh_raw: str) -> str:
     return "structural token multiset mismatch: " + ", ".join(bad)
 
 
-#: 模型输出退化坍缩标记：20+ 连排句读标点 → 坍成单 ``.``（BabelDOC
-#: ``il_translator_llm_only.py`` :754 同款清理；合法 LaTeX 源不产 20+
-#: 连排点——TOC 点线是编译期生成，源文本无此形态）。
+#: 折叠模型退化产生的 20+ 连排标点
 _PUNCT_RUN_RX = re.compile(r"[.。…，]{20,}")
 
 
@@ -225,13 +181,7 @@ def assess_answer(
     repair_fn: Callable[[str, str], tuple[str, list[str]]] | None,
     validate_fn: Callable[[str, str], str],
 ) -> tuple[str, str, list[str]]:
-    """Decode 后统一后评：坍缩标点清理 → 占位符抄回修复 → ``audit_err or validate``。
-
-    ``zh`` 取各调用点 decode 产物（``decode_newlines``/槽位装配/二分拼合）；
-    ``audit_err`` 是 decode 前 ``bare_token_audit`` 的对账结果（无该闸的路径省略）。
-    返回 ``(zh, err, warnings)``——``err`` 空串即通过；``warnings``（修复抄回记录）
-    只在调用方采纳该件时并入账本，被拒件不留 "recovered" 伪报。
-    """
+    """Decode 后统一评估：坍缩标点清理 → 占位符抄回修复 → ``audit_err or validate_fn``。"""
     zh = _PUNCT_RUN_RX.sub(".", clean_generated_spaces(src, zh))
     warnings: list[str] = []
     if repair_fn is not None:

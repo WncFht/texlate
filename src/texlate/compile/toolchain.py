@@ -1,13 +1,4 @@
-"""统一工具链托管分发（``compile/toolchain.py``）。
-
-以 ``ToolSpec`` 统一托管便携编译二进制（主含 ``hjfy-pdflatex``）：
-
-- 解析顺序：显式环境变量（如 ``HJFY_PDFLATEX_BIN``）→ ``find_tool(name)``
-  （PATH / macOS 落点）→ 托管目录 ``<data>/tools/<name>``；
-- ``install_tool(spec)``：sha256 唯一信任锚、150MB 流式下载封顶、单文件提取、
-  ``mkstemp`` + ``chmod 0o755`` + ``replace`` 原子落位、``--version`` 自检；
-- 开关：``TEXLATE_NO_DOWNLOAD`` 优先，``CI`` 环境默认禁止自动下载。
-"""
+"""便携编译工具链托管分发（``hjfy-pdflatex`` 等）。"""
 
 from __future__ import annotations
 
@@ -254,7 +245,7 @@ def resolve_tool(name: str) -> str | None:
 
 def _smoke(binary: Path) -> bool:
     try:
-        r = subprocess.run(  # noqa: S603
+        r = subprocess.run(  # noqa: S603 -- 执行经 sha256 校验的本地二进制
             [str(binary), "--version"],
             capture_output=True,
             timeout=30,

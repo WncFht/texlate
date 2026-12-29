@@ -1,13 +1,4 @@
-"""SPA 静态产物定位与挂载（``web/dist`` → 包内 ``server/static/``）。
-
-产物由 ``scripts/build-web.sh`` 拷入（gitignored 构建产物，wheel 经
-pyproject ``[tool.hatch.build] artifacts`` 携带）。前端走 hash 路由
-（``#/``、``#/reader/:id``、``#/settings``），``StaticFiles(html=True)``
-即够，不需要 index.html fallback 路由。
-
-开发期 ``vite build --watch`` 可设 ``TEXLATE_SPA_DIR=web/dist`` 直挂
-产物目录，免拷贝。
-"""
+"""SPA 静态产物定位与挂载（``TEXLATE_SPA_DIR`` > 包内 ``server/static/``）。"""
 
 from __future__ import annotations
 
@@ -25,8 +16,6 @@ if TYPE_CHECKING:
     from starlette.types import Scope
 
 log = logging.getLogger(__name__)
-
-# SPA 产物目录环境变量名（开发期可直接指向 ``web/dist``），定义于 ``texlate.core.config.ENV_SPA_DIR``。
 
 
 def spa_dir() -> Path | None:
@@ -63,13 +52,7 @@ def mount_spa(app: FastAPI) -> bool:
     base = os.path.realpath(static)  # lookup_path 产 realpath——relpath 基准须同尺
 
     class _SpaFiles(StaticFiles):
-        """SPA 缓存策略：``index.html`` ``no-cache``，``assets/`` 哈希产物 ``immutable``，``pdfjs/`` 7 天缓存。
-
-        按实际 serve 的文件判（``file_response`` 而非 ``get_response``）
-        ——``/`` normpath 成 ``.``、子目录 index 等请求形都归一到产物面。
-        类定义收在函数内——模块级 import StaticFiles 会破 server/__init__
-        的轻依赖纪律。
-        """
+        """按实际文件设置缓存策略（``index.html`` no-cache，``assets/`` immutable，``pdfjs/`` 7d）。"""
 
         def file_response(
             self,

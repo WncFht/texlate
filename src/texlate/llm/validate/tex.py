@@ -24,8 +24,6 @@ from texlate.llm.validate.tables import (
     STRUCT_CMDS,
 )
 
-# ---------------------------------------------------------------- 占位符
-
 #: 结构占位符：必须保持行首锚定（`\bibitem` 脱位 mid-paragraph → 编译损伤）。
 STRUCTURAL_PH_RX: Final = re.compile(r"\[\[BIBITEM_\d+\]\]")
 #: 注释占位符（``%`` 展开吞到 EOL）。
@@ -163,8 +161,6 @@ def _check_placeholder(ctx: _Ctx) -> None:
 
     _check_ph_anchor(snc, znc, issues)
 
-
-# ---------------------------------------------------------------- 结构配对
 
 KEY_CMD_RX: Final = re.compile(
     r"\\[a-zA-Z@]*[Cc]ites\*?"
@@ -411,8 +407,6 @@ def _check_math(ctx: _Ctx) -> None:
         )
 
 
-# ---------------------------------------------------------------- 控制序列
-
 _NONASCII_RX: Final = re.compile(r"[^\x00-\x7f]")
 _PH_IN_CS_RX: Final = re.compile(r"\\[a-zA-Z@]+\[\[[^\[\]\n]{1,48}?\]\][a-zA-Z@]")
 _MIN_FUSED_PREFIX: Final = 3
@@ -653,8 +647,6 @@ def _check_dangerous_cs(ctx: _Ctx) -> None:
             )
         )
 
-
-# ---------------------------------------------------------------- 字面安全
 
 _URL = re.compile(
     r"(?:https?://|ftp://|www\.)(?:[a-z0-9_~:/?#@!$&'()*+,;=.%-]|\\[_%&#])+",

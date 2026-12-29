@@ -1,11 +1,4 @@
-r"""编译层 TeX ``.log`` 单遍结构化解析与红线信号表（``compile/log/texlog.py``）。
-
-合并原 ``core/diagnostic.py`` + ``core/texlog_scan.py`` + ``core/texlog.py``：
-1. 红线信号单源表（``REDLINES_BY_ID`` / ``LayerSpec`` / ``name_pattern``）；
-2. 文件栈追踪、错误/警告正则、失控输出判据、缺字扫掠豁免与事件流原语；
-3. 单遍解析输出 ``ParsedLog``（首错排他/含行双口径栈、多上下文窗、EOF 窗口、
-   9 类警告与红线归因、错误截顶与 ``attribution_dict()``）。
-"""
+r"""TeX ``.log`` 单遍结构化解析与红线信号表。"""
 
 from __future__ import annotations
 
@@ -367,7 +360,7 @@ def is_project_file(token: str | None, root: Path | None = None) -> bool:
         if (
             root is not None
             and not probed
-            and (len(token) > 255 or len(os.fsencode(token)) > 255)  # noqa: PLR2004
+            and (len(token) > 255 or len(os.fsencode(token)) > 255)  # noqa: PLR2004 -- POSIX 文件名长度上限
         ):
             probed = True
         return probed or root is None
@@ -478,7 +471,7 @@ def _misschar_cp(what: str, cp: str | None) -> int | None:
     w = what.strip()
     if m := _CARET_NAME_RX.fullmatch(w):
         o = ord(m.group(1))
-        return o - 64 if o >= 64 else o + 64  # noqa: PLR2004
+        return o - 64 if o >= 64 else o + 64  # noqa: PLR2004 -- TeX ^^X 控制字符偏移
     if m := _CARET_HEX_RX.fullmatch(w):
         return int(m.group(1), 16)
     if len(w) == 1:
@@ -495,7 +488,7 @@ def _misschar_sweep_hits(log_text: str) -> int:
         if font == "nullfont":
             continue
         cp = _misschar_cp(m.group("what"), m.group("cp"))
-        if cp is not None and (cp < 0x20 or cp == 0x7F):  # noqa: PLR2004
+        if cp is not None and (cp < 0x20 or cp == 0x7F):  # noqa: PLR2004 -- ASCII C0/DEL 控制码区间
             seqs.setdefault(font, []).append(cp)
     hits = 0
     for cps in seqs.values():
@@ -894,7 +887,7 @@ def _classify_warning(
         m = _MISSING_CHAR_CP_RX.search(line)
         if m is not None:
             cp = int(m.group(1), 16)
-            if cp == 0xFFFD:  # noqa: PLR2004
+            if cp == 0xFFFD:  # noqa: PLR2004 -- Unicode 替换字符 U+FFFD
                 cls = "fffd_glyph"
             elif is_cjk_cp(cp):
                 ws.cjk_missing += 1

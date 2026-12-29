@@ -1,7 +1,4 @@
-"""L1 PDF 双语对位收口包（named-dest 锚点链 + seq 级精确位置对位）。
-
-CLI 与 Server 共用同一静态导出实现。
-"""
+"""PDF 双语对位导出（named-dest 锚点链与句/段级位置对位）。"""
 
 from __future__ import annotations
 

@@ -1,20 +1,4 @@
-r"""在线获取线缆层：HEAD 预检 → GET e-print（端到端编排在 ``acquire.py``）。
-
-规格 docs/spec/arxiv-source.md：
-
-- ``HEAD /src/{id}[vN]``：``content-disposition`` 文件名给出
-  resolved_version + 打包格式（``arXiv-{id}v{N}.tar.gz|.gz|.pdf``），
-  ``content-length`` 上限检查（拒 >150MB），``etag`` 供重验证。
-- GET 带 ``If-None-Match``/``If-Modified-Since`` → 304 免下载。
-- 退避：429/406/5xx 重试 3 次 +10s/+30s/+90s（±20% jitter）；
-  ``Retry-After`` 有则从其值；404 不重试记 ``not_found``。
-- 故障转移：export.arxiv.org 是全站镜像、第二下载桶——某 host 被 park
-  时自动切另一桶。
-
-WAF 备注：``Accept-Encoding: identity`` 会触发
-arXiv WAF → 406；httpx 默认 ``gzip, deflate[, br]`` 安全，不要改回
-identity。本地代理出口 IP 偶发被 WAF → /src/ 分钟级 406 窗，属瞬时。
-"""
+r"""在线获取线缆层：HEAD 预检、条件 GET 与镜像故障转移（勿设 ``Accept-Encoding: identity``，会触发 arXiv WAF 406）。"""
 
 from __future__ import annotations
 
@@ -59,15 +43,10 @@ DEFAULT_UA: Final = (
     f"texlate/{__version__} (+https://github.com/wncfht/texlate; "
     "mailto:research@texlate.dev)"
 )
-#: 包体上限（docs/spec/arxiv-source.md：拒 >150MB）
 DL_CAP: Final = 150 * 1024 * 1024
-#: 重试间隔表（docs/spec/arxiv-source.md：+10s → +30s → +90s，±20% jitter）
 RETRY_DELAYS: Final = (10.0, 30.0, 90.0)
-#: Retry-After 可兑现上限（5min）：高于退避表上限 90s×jitter、远低于断路器
-#: park 档（30min 起）。超出视同不可兑现与 inf 同归终态——不钳短硬等，
-#: 免得真去 sleep 数天级的有限巨值（1e6s ≈ 11.5 天）。
+#: 超出上限视同不可兑现（直接终止重试，避免 sleep 数天级巨值）。
 MAX_RETRY_AFTER_S: Final = 300.0
-#: 命中瞬时类的状态码（429 限流 / 406 IP 配额窗 / 5xx）
 TRANSIENT_STATUS: Final = frozenset(
     {
         HTTPStatus.NOT_ACCEPTABLE,  # 406 IP 配额窗
@@ -210,8 +189,7 @@ def _retry_delay(url: str, attempt: int, resp: httpx.Response | None) -> float:
         with contextlib.suppress(ValueError):
             secs = float(ra)
             if secs > MAX_RETRY_AFTER_S:
-                # 有限但不可兑现（sleep 会真等）——与 inf 同归终态；
-                # nan 比较恒 False → 仍走 max(delay, nan)=delay 回落语义
+                # nan 比较恒 False，仍回落原 delay。
                 return math.inf
             delay = max(delay, secs)
     return delay
@@ -229,11 +207,7 @@ def _make_client(*, trust_env: bool) -> httpx.Client:
 
 
 def _env_proxy_set() -> bool:
-    """Env 有正向代理（https/all 任一）且未被 ``no_proxy=*`` 全豁免。
-
-    粗判——只为「传输层全灭时值得直连兜底」提供开关；host 级 no_proxy
-    豁免不精确展开（那种情况直连路径只是白探一次单发，代价有界）。
-    """
+    """环境变量中存在正向代理且未被 ``no_proxy=*`` 全豁免。"""
     if not any(
         os.environ.get(k)
         for k in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
@@ -264,12 +238,7 @@ class Fetcher:
         self._attempts = len(RETRY_DELAYS) + 1
 
     def close(self) -> None:
-        """关连接池（幂等——重复调用安全）。
-
-        当前安装的 ``self.client`` 一律关——含注入件：注入方即把连接池
-        生命周期交给 ``with Fetcher()``/显式 ``close()`` 管；惰性直连路径
-        （若开过）同关。
-        """
+        """幂等关闭当前 client（含注入件）与惰性直连 client。"""
         self.client.close()
         if self._direct_client is not None and self._direct_client is not self.client:
             self._direct_client.close()
@@ -312,22 +281,13 @@ class Fetcher:
         *,
         attempts: int | None = None,
     ) -> tuple[httpx.Response, T | None]:
-        """退避重试驱动：``fn`` 打一发返 ``(resp, 结果)``——结果 ``None``=瞬时续重试。
-
-        只重试传输层瞬时失败（TransportError/OSError）与 ``TRANSIENT_STATUS``
-        响应；DecodingError/TooManyRedirects 等确定性 RequestError 立即上抛——
-        重试无意义且白烧日预算与退避时间。Parked/Budget 直接上抛（交上层
-        切 host）。瞬时耗尽归 ``(last_resp, None)`` 由调用方裁决；纯传输
-        失败耗尽抛 ``httpx.TransportError``。``label`` 仅用于重试告警日志。
-        """
+        """退避重试驱动：仅重试瞬时失败；确定性错误、Parked 与 Budget 直接上抛。"""
         last_exc: Exception | None = None
         last_resp: httpx.Response | None = None
         for attempt in range(self._attempts if attempts is None else attempts):
             if attempt:
                 delay = _retry_delay(url, attempt, last_resp)
                 if not math.isfinite(delay):
-                    # Retry-After 要求不可兑现的等待（inf）——重试无意义，
-                    # 归最后响应为终态（429 → 上层 ERROR/PARKED 分类）
                     break
                 why = (
                     f"HTTP {last_resp.status_code}"
@@ -368,12 +328,7 @@ class Fetcher:
         client: httpx.Client | None = None,
         attempts: int | None = None,
     ) -> httpx.Response:
-        """单 URL 请求 + 退避重试。Parked/Budget 直接上抛（交上层切 host）。
-
-        只重试传输层瞬时失败（TransportError/OSError）；DecodingError/
-        TooManyRedirects 等确定性 RequestError 立即上抛——重试无意义且
-        白烧日预算与退避时间。
-        """
+        """单 URL 请求 + 退避重试（Parked/Budget 与确定性 RequestError 直接上抛）。"""
 
         def once() -> tuple[httpx.Response, httpx.Response | None]:
             resp = self._request_once(method, url, headers, client=client)
@@ -392,14 +347,7 @@ class Fetcher:
         client: httpx.Client | None = None,
         attempts: int | None = None,
     ) -> tuple[httpx.Response, bytes]:
-        """流式 GET + 收 body（``DL_CAP``+1B 即断）。退避/限速纪律同 ``_request``。
-
-        ``client.stream`` 只收 header 后逐 chunk 累计——恶意超大响应不再
-        ``resp.content`` 全量进内存后才查闸。返回的 ``resp`` 已出 stream
-        上下文（流已关），status/headers/url 仍可读，body 不再可读；
-        ``body`` 截断在 ``DL_CAP+1`` 处由上层判 ``TOO_LARGE``。非 200 或
-        瞬时重试耗尽的 body 归 ``b""``（上层只按 status 裁决）。
-        """
+        """流式 GET 并在 ``DL_CAP + 1`` 字节截断；非 200 或重试耗尽返回 ``b""``。"""
         c = self.client if client is None else client
 
         def once() -> tuple[httpx.Response, bytes | None]:
@@ -422,12 +370,7 @@ class Fetcher:
         client: httpx.Client | None = None,
         attempts: int | None = None,
     ) -> T:
-        """按 hosts 序尝试，跳过被 park 的 host；全 park 抛首个 ParkedError。
-
-        全 host 传输层失败且 env 代理在链 → 切 ``trust_env=False`` 直连路径
-        单发重探一轮（显式传入 ``(direct, 1)`` 避免原地改写 ``self.client``
-        与 ``self._attempts``；必走代理的环境最坏损失每 host 一次 connect 超时）。
-        """
+        """按 hosts 序尝试（跳过 park）；全传输失败且存在 env 代理时切直连重探一轮。"""
         active_client = self.client if client is None else client
         active_attempts = self._attempts if attempts is None else attempts
         first_park: ParkedError | None = None
@@ -448,8 +391,7 @@ class Fetcher:
         ):
             log.warning("all hosts transport-failed → direct retry (bypass env proxy)")
             result = self._across_hosts(fn, client=direct, attempts=1)
-            # 直连探通 → client 粘住余下生命周期（代理路径已证死，head+get 不再各
-            # 挨一轮代理重试），并关闭被替换的内建代理连接池防泄漏
+            # 直连探通后粘住并关闭旧代理池。
             old_client = self.client
             self.client = direct
             if self._owns_client and old_client is not direct:
@@ -517,11 +459,7 @@ class Fetcher:
         etag: str = "",
         last_modified: str = "",
     ) -> SrcResult:
-        """GET e-print：先 HEAD（可复用传入的），再带条件头 GET，魔数判别。
-
-        ``head=None`` 时内置 HEAD 预检——其 park/传输失败与 GET 请求分支同归
-        ``PARKED``/``ERROR``；``BudgetExhaustedError`` 同 GET 请求分支原样上抛。
-        """
+        """执行 HEAD 预检与条件 GET，并用魔数判别包体格式（``BudgetExhaustedError`` 原样上抛）。"""
         base, ver = req_base_ver(arxiv_id, version)
         if head is None:
             try:
@@ -601,11 +539,7 @@ def _body_result(resp: httpx.Response, head: HeadInfo, body: bytes) -> SrcResult
 
 
 def _refresh_head(resp: httpx.Response, head: HeadInfo) -> HeadInfo | None:
-    """GET 的 cd/etag 比 HEAD 新（两请求间可能发了新版）——以 GET 为准。
-
-    cd 文件名带版本标记但版本不可解析 → None（malformed wire 数据，不可
-    盲目沿用 HEAD 版本钉入缓存，上层归 ERROR）。
-    """
+    """以 GET 响应头刷新版本与验证头；版本标记非法时返回 ``None``。"""
     cd = _cd_filename(resp.headers)
     m = _CD_VER_RE.search(cd)
     new_ver = head.resolved_version

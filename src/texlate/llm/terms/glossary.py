@@ -1,20 +1,4 @@
-"""三级术语表 + 文档级过滤烤进稳定 system prompt（docs/spec/translate.md）。
-
-yaml 装载走 PyYAML safe_load；`flatten_terms` 把 `{en: zh}` / `{en: {target: zh}}` /
-`{"terms": {...}}` 三种形态归一为平表，list 值拒绝（宁可拒载不静默读歪）。
-
-层级（高→低优先级，先写者胜）：
-
-    ① 用户表     数据目录/glossary.yaml | --glossary user.csv    独占覆盖
-    ② 论文级     output/{paper}/glossary.local.yaml              介于 user 与 category
-    ③ category  terms/{primary_cat}.csv（+ 次 category 并集，声明序先命中先写）
-    ④ 内建默认   terms/default.csv                               兜底
-
-术语表只保存词条。短公式与引文类型通过当前成员的参考信息发送。
-
-种子表 `terms/*.csv` 搬运自 LaTeXTrans（MIT），
-category→file 映射 `terms/index.yaml`——加领域不改代码。
-"""
+"""四层术语表（用户 > 论文级 > category > 默认）与文档级前缀稳定过滤。"""
 
 from __future__ import annotations
 
@@ -40,22 +24,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 随包分发的种子术语表目录（与本模块同居 ``llm/terms/``）
 DEFAULT_TERMS_DIR = Path(__file__).resolve().parent
-#: 论文级覆盖文件名（优先级介于 user 与 category 之间）
 LOCAL_GLOSSARY_NAME = "glossary.local.yaml"
 
 
 def user_glossary_path() -> Path:
-    """用户级术语表缺省位置（优先级最高）：``data_root()/glossary.yaml``。
-
-    调用点现读——``TEXLATE_DATA_DIR`` > ``~/.texlate``（``data_root`` 同口径）；
-    ``--data-dir`` 等运行期 env 写入也命中，import 期冻结的常量形会错过。
-    """
+    """按当前 ``data_root()`` 现算用户级术语表路径，避免冻结运行期 env。"""
     return data_root() / "glossary.yaml"
 
 
-#: 用户级术语表覆盖钩（None 时实时求值 ``user_glossary_path()``）。
 USER_GLOSSARY_PATH: Path | None = None
 
 
@@ -65,28 +42,18 @@ def _default_user_path() -> Path:
     return override if override is not None else user_glossary_path()
 
 
-#: ASCII 词字符集——词边界 ``\w`` 在 ``re.ASCII`` 旗下口径
 _ASCII_WORD = frozenset(string.ascii_letters + string.digits + "_")
-#: ws-flex 缝字符集——``[~\s]+``（``re.ASCII`` 旗下 ``\s`` = 六空白符 + 字面 ``~``）
 _SEAM = frozenset("~ \t\n\r\f\v")
-#: 术语切词——``re.split(r"[\s~]+")`` 同口径（unicode ``\s``）
 _TERM_SPLIT_RX = re.compile(r"[~\s]+")
 
 
 def _afold(s: str) -> str:
-    """ASCII-only 折大小写——``re.IGNORECASE | re.ASCII`` 等价口径。
-
-    非 ASCII 字母不折叠，与 ``str.lower`` 刻意区分。
-    """
+    """仅折叠 ASCII 大小写，等价于 ``re.IGNORECASE | re.ASCII``。"""
     return "".join(c.upper() if "a" <= c <= "z" else c for c in s)
 
 
 def _seam_match(words: list[str], fc: str, i: int) -> int:
-    r"""``fc`` 位置 ``i`` 起词序列缝扫——命中返尾位，否则 -1。
-
-    ``[~\s]+`` 贪心吃缝后接字面词；缝字符永不构成词首，故全吃即唯一
-    对法（正则回溯无路可退，语义等价）。
-    """
+    r"""从 ``fc[i]`` 起贪心扫词与 ``[~\s]+`` 缝；命中返回尾位，否则 -1。"""
     j = i + len(words[0])
     for w in words[1:]:
         k = j
@@ -109,13 +76,7 @@ def _zero_width_hit(fc: str) -> bool:
 
 
 def _term_hit(en: str, fc: str) -> bool:
-    """折后 corpus ``fc`` 上的术语词边界命中判定（``doc_filter`` 热路径）。
-
-    逐术语 ``re.search`` 退化为 O(#terms × corpus 字节)，故换成 corpus 一次
-    ``_afold`` + 首词 ``str.find`` 锚定 + ``_seam_match`` 缝扫。与
-    ``tests/fuzz/test_fuzz_glossary.py`` 的 ``_oracle_term_hit`` 保持同算法。
-    空/纯缝 en 退化 ``_zero_width_hit``（零宽断言口径）。
-    """
+    """在已折叠 ``fc`` 上做词边界命中判定（空/纯缝术语退化为零宽扫描）。"""
     words = [_afold(w) for w in _TERM_SPLIT_RX.split(en.strip()) if w]
     if not words:
         return _zero_width_hit(fc)
@@ -147,8 +108,6 @@ class Glossary:
 
     terms: dict[str, TermEntry] = field(default_factory=dict)
 
-    # ------------------------------------------------------------ 加载
-
     @classmethod
     def load(
         cls,
@@ -159,20 +118,14 @@ class Glossary:
         terms_dir: Path = DEFAULT_TERMS_DIR,
         include_default: bool = True,
     ) -> Glossary:
-        """按优先级装载四层。`categories` 为 arXiv category 声明序（先命中先写）。
-
-        加载顺序 = 优先级从高到低，`setdefault` 语义保证先写者胜。
-        """
+        """按优先级（user > local > category > default）装载四层，先写者胜。"""
         g = cls()
-        # ① 用户表（缺省读 数据目录/glossary.yaml；显式 path 优先）
         u = user_path if user_path is not None else _default_user_path()
         if safe_is_file(u):
             g._merge(load_table(u), "user")
-        # ② 论文级覆盖
         if local_path is not None and safe_is_file(local_path):
             g._merge(load_table(local_path), "local")
-        # ③ category 表（声明序先命中先写）；index 条目 resolve 后须落
-        # terms_dir 内——``..``/绝对路径/symlink 外指一律按无文件跳过（D4）
+        # 拒绝越出 terms_dir 的路径或 symlink
         index = load_index(terms_dir / "index.yaml")
         tdir = safe_resolve(terms_dir)
         for cat in categories:
@@ -186,7 +139,6 @@ class Glossary:
                 ):
                     continue
                 g._merge(load_table(cand), f"category:{cat}")
-        # ④ 内建默认表
         if include_default:
             default = terms_dir / "default.csv"
             if safe_is_file(default):
@@ -197,16 +149,8 @@ class Glossary:
         for en, zh in table.items():
             self.terms.setdefault(en, TermEntry(en, zh, source))
 
-    # ------------------------------------------------------------ 文档级过滤
-
     def doc_filter(self, texts: Iterable[str]) -> dict[str, str]:
-        r"""扫全部 chunk 源文本，筛出本文实际出现的术语 → `{en: zh}` 有序表。
-
-        命中语义 = `(?<!\\w)term(?!\\w)`（IGNORECASE|ASCII、词内 `[~\\s]+` 缝）
-        整篇过滤一次——保证 system prompt 恒定；实现走 `_term_hit` 扫描
-        （corpus 只 `_afold` 一次，非逐术语 `re.search`）。渲染排序：术语按
-        en（IGNORECASE）字典序——逐字节稳定是前缀缓存命中前提。
-        """
+        """筛出文本实际出现的术语并按忽略大小写字典序返回，保证前缀字节稳定。"""
         corpus = _afold("\n".join(texts))
         real: list[TermEntry] = [
             entry for en, entry in self.terms.items() if _term_hit(en, corpus)
@@ -217,9 +161,6 @@ class Glossary:
     def as_dict(self) -> dict[str, str]:
         """`{en: zh}` 平铺（term_dict.json 落盘用）。"""
         return {e.en: e.zh for e in self.terms.values()}
-
-
-# ---------------------------------------------------------------- 表文件加载
 
 
 def load_table(path: Path) -> dict[str, str]:
@@ -233,11 +174,7 @@ def load_table(path: Path) -> dict[str, str]:
 
 
 def _csv_data_lines(f: Iterable[str]) -> Iterator[str]:
-    """``#`` 起头注释行剥除——判定在**原始行**上做（RFC 引号形 ``"#tag"`` 是数据）。
-
-    ``in_quotes`` 跨行近似跟踪：引号字段内嵌换行的 ``#`` 行是字段内容非注释；
-    裸 ``"`` 中场出现属畸形输入，跟踪漂移最坏只多收一条注释形术语，不崩。
-    """
+    """剥除原始行上的 ``#`` 注释行（跟踪引号跨行，保留引号内 ``"#tag"`` 数据）。"""
     in_quotes = False
     for line in f:
         if not in_quotes and line.lstrip().startswith("#"):
@@ -256,8 +193,7 @@ def _csv_data_lines(f: Iterable[str]) -> Iterator[str]:
 def load_csv(path: Path) -> dict[str, str]:
     """两列无表头 `en,zh`（LaTeXTrans 语料兼容）。空行/# 注释行跳过。"""
     out: dict[str, str] = {}
-    # _csv.field_size_limit 默认 128KiB——单字段超限抛 csv.Error 整表拒载。
-    # 抬到平台上限后解析、读完还原（limit 是 _csv 模块全局态）。
+    # _csv 默认 128KiB 会拒载大字段，临时抬至平台上限并在 finally 还原
     old_limit = csv.field_size_limit()
     new_limit = sys.maxsize
     while True:
@@ -268,7 +204,7 @@ def load_csv(path: Path) -> dict[str, str]:
         else:
             break
     try:
-        # utf-8-sig：Excel 导出的 BOM 会让首行 en 黏上 U+FEFF 永远查无此词
+        # utf-8-sig 剥除 Excel BOM，防首行键名黏上 U+FEFF
         with path.open(encoding="utf-8-sig", newline="") as f:
             for row in csv.reader(_csv_data_lines(f)):
                 if not row:
@@ -289,11 +225,7 @@ def load_yaml(path: Path) -> dict[str, str]:
 
 
 def load_index(path: Path) -> dict[str, list[str]]:
-    """`terms/index.yaml`：cat → 文件名（逗号分隔字符串或单层 list 皆可）。
-
-    不走 `load_yaml`/`flatten_terms`——术语表拒绝 list 值是刻意的，
-    但 index 的 list 形态是合法输入（`cat: [a.csv, b.csv]`）。
-    """
+    """读取 ``index.yaml``（cat → 逗号串或单层 list；不复用拒绝 list 的 ``flatten_terms``）。"""
     if not path.exists():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -318,12 +250,7 @@ def load_index(path: Path) -> dict[str, list[str]]:
 
 
 def flatten_terms(data: object, *, name: str) -> dict[str, str]:
-    """把 yaml/csv 读出的结构归一为 `{en: zh}`。
-
-    接受 `{en: zh}`、`{en: {target: zh, ...}}`、`{"terms": {...}}` 三种形态。
-    yaml 空值（``en:``/``~``/``{target: null}``）按保原语处理——``str(None)``
-    会把字面 ``"None"`` 注进 prompt。
-    """
+    """将术语结构归一为 ``{en: zh}``；YAML 空值按保原语处理，避免注入 ``"None"``。"""
     if data is None:
         return {}
     if not isinstance(data, dict):

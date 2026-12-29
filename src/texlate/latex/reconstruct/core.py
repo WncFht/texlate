@@ -1,7 +1,4 @@
-r"""``latex.reconstruct.core`` — pieces 拼接、占位符 DAG 展开与可选锚点/译文后处理链。
-
-``_Expander`` 在关闭注锚与 span 记录时启用 memo；开启注锚时站点语境随引用点变化。
-"""
+r"""``latex.reconstruct.core``: pieces 拼接、占位符 DAG 展开与可选锚点注入。"""
 
 from __future__ import annotations
 
@@ -49,19 +46,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 原生 ``tlxs.*`` 跳过的上下文（移动参数、写流上下文及表格文本）
 _MARK_NON_TLXS_CTX = _MARK_MOVING_CTX | _MARK_SKIP_CTX | frozenset({"table_text"})
 
 
 class _Expander:
-    r"""``[[X_n]]`` 占位符 DAG 递归展开器（``reconstruct``/``chunk_spans`` 单源）。
-
-    ``trans_map`` = ``translation_tokens`` 产物；``glue_latin`` 开接缝
-    守卫（译文落盘侧恒真，identity 路径恒假）。``expand`` 解析优先级
-    ``trans_map → ph_map → CHUNK_RX.fullmatch → chunks[idx].content →
-    字面``；memo + ``active`` 环检内建（译文侧自指/互指环留字面），
-    查无实体的 token 记 ``dangling``（``ph_reserved`` 豁免）。
-    """
+    r"""``[[X_n]]`` 占位符 DAG 展开器；解析序为 ``trans_map → ph_map → chunks → 字面``。"""
 
     def __init__(  # noqa: PLR0913 -- 展开器配置旋钮集中声明
         self,
@@ -81,7 +70,6 @@ class _Expander:
         self.glue_latin = glue_latin
         self.memo: dict[str, str] = {}
         self.active: set[str] = set()
-        # seq 注锚表：{chunk_idx: seq}；None → 不注锚（identity/chunk_spans 同径）
         self.mark = (
             {c.id: mark_seq0 + c.id for c in res.chunks}
             if mark_seq0 is not None
@@ -95,16 +83,12 @@ class _Expander:
         self._plain_en: _Expander | None = None
         self._plain_zh: _Expander | None = None
         self._chunk_spans: dict[int, tuple[int, int]] = {}
-        # piece 级 site 上下文（顶层 expand_body 前由 reconstruct 逐 piece 写入）
         self._site_cs: frozenset[str] = frozenset()
         self._site_prev = ""
         self._site_next = ""
-        # 嵌套体空缘回落外层邻居文本判闸，避免嵌套 [[CHUNK_n]] 一律弃注。
+        # 嵌套体空缘回落外层邻居文本判闸
         self._ctx_chain: list[tuple[frozenset[str], str, str]] = []
-        # 查无实体的 ph token 保留字面并记名
         self.dangling: set[str] = set()
-        # 短参 chunk 集：context 非 para/item 的已译 [[CHUNK_n]]——展开后
-        # ``\n\n`` 压单 ``\n``（见 PAR_RUN_RX 注）。
         self.short_arg: set[str] = {
             f"[[CHUNK_{c.id}]]"
             for c in res.chunks
@@ -162,7 +146,7 @@ class _Expander:
             return body
         chunk = self.res.chunks[chunk_idx]
         sg = self._tlxs_sg.get(chunk_idx)
-        # 严格句级门控：缺失 sent_groups 时仅放行单句块，绝不将多句段退化为整段 tlxs
+        # 缺 sent_groups 时仅放行单句块，避免多句段退化为整段 tlxs
         if (
             not sg
             and len(split_en_source(chunk.content, normalize_kind(chunk.context))) > 1
@@ -186,8 +170,8 @@ class _Expander:
             )
         return apply_tlxs_marks(chunk.content, groups, side="en")
 
-    def expand(self, token: str) -> str:  # token 形如 [[X_n]]
-        """单 token → 展开体（memo 命中直返）。"""
+    def expand(self, token: str) -> str:
+        """展开单个占位符 token。"""
         text, _spans = self._expand_tracked(token)
         return text
 
@@ -198,13 +182,12 @@ class _Expander:
         chunk_idx: int | None = None,
         tlxs_seq: int | None = None,
     ) -> tuple[str, dict[int, tuple[int, int]]]:
-        """单 token 展开并返回相对返回文本的 chunk span 映射。"""
         memoize = self.mark is None and not self.record_spans
         memo = self.memo
         if memoize and token in memo:
             return memo[token], {}
         if token in self.active:
-            return token, {}  # 译文侧自指/互指环（ph_map 构造上无环）→ 留字面
+            return token, {}
         self.active.add(token)
         body = self.trans.get(token)
         if body is None:
@@ -229,23 +212,14 @@ class _Expander:
         return expanded, spans
 
     def set_site(self, cs: frozenset[str], prev: str, nxt: str) -> None:
-        """Piece 级 site 上下文写入——``reconstruct`` 逐顶层 piece 调用。"""
+        """写入顶层 piece 的注锚上下文。"""
         self._site_cs = cs
         self._site_prev = prev
         self._site_next = nxt
 
-    def _mark_seq(  # noqa: C901, PLR0911, PLR0912 -- 闸阶梯逐条早返即谓词本体，分支数=规则数
+    def _mark_seq(  # noqa: C901, PLR0911, PLR0912 -- anchor safety guard ladder
         self, tok: str, site_cs: frozenset[str], tail: str, head: str
     ) -> tuple[int, bool, bool] | None:
-        r"""引用点注锚判定——``(seq, arg_zone, in_align)`` 或 ``None``（判不出则不注）。
-
-        谓词全貌见 docs/spec/reader-alignment.md §2.2：
-        soul 栈/对齐 env/skip context/moving-arg/行间界五闸。
-        ``site_cs``/``tail``/``head`` 由 ``push_ph`` 逐层解析——嵌套体
-        空缘已回落 ``_ctx_chain`` 外层邻居文本，嵌套引用点同样可判。
-        ``arg_zone=True`` 时 ``push_ph`` 把开锚挪到展开体前导读参串尾；
-        ``in_align=True`` 时禁止发射 ``\leavevmode``。
-        """
         if self.mark is None:
             return None
         m = CHUNK_RX.fullmatch(tok)
@@ -267,21 +241,17 @@ class _Expander:
         if site_cs & _MARK_SOUL_CS:
             return None
         if site_cs & _MARK_NONTEXT_CS:
-            return None  # 结构参括号内——whatsit 腐蚀 key/url/文件名言义
+            return None
         if not self.mark_moving and (
             ctx in _MARK_MOVING_CTX or site_cs & _MARK_MOVING_CTX
         ):
             return None
-        # ``\\`` 前贴闸仅非对齐面用——对齐内 ``\\ x`` 的 whatsit 进下一
-        # 行首单元格（cell 起点隐式成立），合法不落 noalign 区。
+        # 对齐环境内 \\ 后紧跟下一行首单元格，不落 noalign 区
         if _MARK_ROW_TAIL_RX.search(tail) and not in_align:
             return None
         if in_align:
             if _MARK_RULE_HEAD_RX.match(head):
                 return None
-            # 展开体缘同样拦：whatsit 贴 ``\multicolumn``/``\omit`` 破
-            # omit 前瞻；尾贴 ``\\``/行规则 EMC 落下一行首（后续不可见
-            # 行规即成 misplaced）——ph 边 token 解一层再判。
             exp = self._unroll_edge(
                 self.trans.get(tok) or chunk.content or "", head=True
             )
@@ -300,10 +270,6 @@ class _Expander:
         return seq, (not in_align) and in_env_args(tail), in_align
 
     def _unroll_edge(self, body: str, *, head: bool) -> str:
-        r"""展开体头/尾的 ph token 原地代一层。
-
-        ``[[CMD_n]]`` 边下的 ``\\multicolumn``/``\\\\`` 对齐缘判定须看字面。
-        """
         for _ in range(2):
             m = _PH_EDGE_HEAD_RX.match(body) if head else _PH_EDGE_TAIL_RX.search(body)
             if not m:
@@ -315,16 +281,17 @@ class _Expander:
         return body
 
     def expand_body(self, body: str, *, fold_par: bool = False) -> str:
-        r"""字面+ph 交错体展开——token 递归展开后过接缝守卫。"""
+        r"""展开字面与占位符交错的正文体。"""
         text, _spans = self.expand_body_tracked(body, fold_par=fold_par)
         return text
 
-    def expand_body_tracked(  # noqa: C901, PLR0915 -- 展平+注锚+span 累加一体化单流
+    def expand_body_tracked(  # noqa: C901, PLR0915 -- fused expand/mark/span pass
         self, body: str, *, fold_par: bool = False
     ) -> tuple[str, dict[int, tuple[int, int]]]:
+        """展开正文体并追踪各 ``chunk_id`` 的字符区间。"""
         segs: list[str] = []
         seg_spans: list[dict[int, tuple[int, int]]] = []
-        prev_ph = False  # segs[-1] 是否 ph 展开体（ph↔ph 接缝无字面侧可剥）
+        prev_ph = False
 
         def push_literal(seg: str) -> None:
             nonlocal prev_ph
@@ -554,7 +521,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
     return result, spans
 
 
-def reconstruct_with_spans(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选句级注标参数
+def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
@@ -563,7 +530,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选�
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
-    """单次重建同时产出 ``(最终文本, {chunk_id: (char_start, char_end)})``，供 ``pipeline/logfix.py`` 等单遍归因。"""
+    """重建文本并返回 ``{chunk_id: (char_start, char_end)}``。"""
     return _reconstruct_impl(
         res,
         translations,
@@ -575,7 +542,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选�
     )
 
 
-def reconstruct(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选句级注标参数
+def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
     res: ScanResult,
     translations: dict[int, str] | None = None,
     *,
@@ -584,7 +551,7 @@ def reconstruct(  # noqa: PLR0913 -- 对齐 _reconstruct_impl 可选句级注标
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
 ) -> str:
-    r"""按 pieces splice + 占位符 DAG 递归展开（docs/spec/latex-pipeline.md 伪码原样）。"""
+    """按 pieces 拼接并展开占位符 DAG。"""
     result, _spans = _reconstruct_impl(
         res,
         translations,

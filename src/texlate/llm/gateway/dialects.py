@@ -1,12 +1,4 @@
-"""xlat 方言编解码：openai / anthropic / responses 三族的无状态纯函数。
-
-请求头、请求体、端点路径与响应解析全部扁平为无状态纯函数（``build_request`` /
-``parse_response`` 统一分发，三族 ``openai_*`` / ``anthropic_*`` /
-``responses_*`` 可直接单测与复用）；``apply_reasoning_policy`` 统一按方言
-归一化 ``reasoning_effort``、思考开启时剥离 ``temperature`` 并守住
-``max_tokens`` 下限，同时支持 OpenAI/Responses ``prompt_cache_key`` 与
-Anthropic ``cache_control: ephemeral``。
-"""
+"""OpenAI / Anthropic / Responses 三方言无状态请求构造与响应解析。"""
 
 from __future__ import annotations
 
@@ -20,12 +12,11 @@ from texlate.llm.gateway.errors import (
     _raise_for_finish,
 )
 
-#: reasoning 模型最小输出预算（思考先烧预算，过小配额会全耗在思考上 → content 空）
+#: 思考先烧预算，过小配额会导致 content 为空
 REASONING_MIN_MAX_TOKENS = 8192
-#: reasoning_effort 显式开启时的最小输出预算（正文 ~4.2K + 思考 ~4-8K 防截断）
 REASONING_ACTIVE_MIN_MAX_TOKENS = 16384
 
-#: 受支持的 reasoning_effort 枚举（空串表示不发送，不盲发 "none" 防不兼容网关报 400）
+#: 空串表示不发送，避免向不兼容网关盲发 "none" 触发 400
 REASONING_EFFORTS: tuple[str, ...] = (
     "none",
     "minimal",
@@ -35,7 +26,6 @@ REASONING_EFFORTS: tuple[str, ...] = (
     "max",
 )
 
-#: Anthropic extended thinking 按 effort 档位映射的默认预算 token 数
 _ANTHROPIC_THINKING_BUDGET: dict[str, int] = {
     "minimal": 1024,
     "low": 2048,
@@ -43,9 +33,6 @@ _ANTHROPIC_THINKING_BUDGET: dict[str, int] = {
     "high": 6144,
     "max": 10240,
 }
-
-
-# ---------------------------------------------------------------- 结果类型
 
 
 @dataclass
@@ -85,14 +72,7 @@ class ChatOptions:
 
 
 def apply_reasoning_policy(options: ChatOptions) -> ChatOptions:
-    """按 ``reasoning_effort`` 统一规范化采样与输出预算参数。
-
-    - ``""``（未配置）或 ``"none"``（显式关思考）：保持 ``temperature`` 与
-      ``max_tokens`` 原样不动，不强抬输出预算。
-    - 思考开启（``effort not in ("", "none")``）：
-      1. 剥离 ``temperature``（三方言思考开启时均禁发/不兼容 ``temperature``）；
-      2. 当调用方指定了 ``max_tokens`` 时守住 ``REASONING_ACTIVE_MIN_MAX_TOKENS`` 下限。
-    """
+    """按 ``reasoning_effort`` 归一化采样与输出预算（开启思考时剥离 ``temperature`` 并守住输出下限）。"""
     effort = (options.reasoning_effort or "").strip().lower()
     if effort in ("", "none"):
         if effort == options.reasoning_effort:
@@ -110,8 +90,6 @@ def apply_reasoning_policy(options: ChatOptions) -> ChatOptions:
         reasoning_effort=effort,
     )
 
-
-# ---------------------------------------------------------------- 共用形状闸
 
 _TYPE_LABELS: dict[type[Any], str] = {
     dict: "an object",
@@ -139,8 +117,7 @@ def _apply_prompt_cache_key(
 def _usage_int(value: object) -> int:
     """响应 usage 数值字段 → int；非数值/非有限值（str 不可解析、容器、NaN/inf）一律 ``MalformedResponseError``。"""
     try:
-        # 入面是任意 JSON 值——cast 只对齐 ty 的 int() 受容面，
-        # ``or 0`` 的 falsy→0 语义与异常分类路径不动。
+        # cast 仅对齐 ty 对 int() 的类型约束，保留 falsy→0 语义
         return int(cast("Any", value) or 0)
     except (TypeError, ValueError, OverflowError) as e:
         msg = f"usage field is not a finite integer (got {type(value).__name__})"
@@ -169,9 +146,6 @@ def _require_ascii_key(api_key: str) -> None:
     if not api_key.isascii():
         msg = "api_key contains non-ASCII characters"
         raise ChatError(msg)
-
-
-# ---------------------------------------------------------------- OpenAI 方言
 
 
 def openai_headers(api_key: str) -> dict[str, str]:
@@ -308,12 +282,7 @@ def _openai_usage(usage_raw: object) -> Usage:
 
 
 def parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
-    """OpenAI 200 体 → ``ChatResult``；先解析用量再做终态闸判定。
-
-    强校验只覆盖结构形状（choices/message/usage 容器类型、content 为
-    str、usage 字段可数值化）；标量字段类型污染（finish_reason/model/
-    reasoning_content 非 str 原样穿透）属观测容忍面，不在此拦。
-    """
+    """OpenAI 200 响应体 → ``ChatResult``；先解析用量再执行终态闸（标量异常值透传）。"""
     choices = payload.get("choices") or []
     if not isinstance(choices, list) or not choices:
         msg = "response has no choices"
@@ -336,12 +305,7 @@ def parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
     )
 
 
-# ---------------------------------------------------------------- Anthropic 方言
-
-#: anthropic ``stop_reason`` → openai ``finish_reason`` 词表（``_raise_for_finish``
-#: 只吃后者）——``parse_anthropic`` 的唯一映射点；未收录值原样穿透，
-#: ``end_turn``/``stop_sequence``/``tool_use`` 等非异常终态不进异常分支，
-#: 原词保留进 ``ChatResult.finish_reason``
+#: 仅映射异常终态；未收录值（如 end_turn/stop_sequence/tool_use）原样保留
 _ANTHROPIC_FINISH: dict[str, str] = {
     "max_tokens": "length",
     "refusal": "content_filter",
@@ -358,11 +322,7 @@ def anthropic_headers(api_key: str) -> dict[str, str]:
 
 
 def dialect_headers(dialect: str, api_key: str) -> dict[str, str]:
-    """生效方言 → 鉴权头分派——``anthropic`` 走 ``x-api-key``，其余 Bearer。
-
-    ``build_request`` 与外部探活面（cli ``doctor``）的同口径件；
-    空 key 语义由各方言头函数自理（openai 不发头、anthropic 发空值）。
-    """
+    """按方言分派鉴权头（``anthropic`` 用 ``x-api-key``，其余用 Bearer）。"""
     if dialect == "anthropic":
         return anthropic_headers(api_key)
     return openai_headers(api_key)
@@ -459,9 +419,6 @@ def parse_anthropic(
     )
 
 
-# ---------------------------------------------------------------- Responses 方言
-
-
 def responses_body(
     model: str,
     messages: list[dict[str, str]],
@@ -469,11 +426,7 @@ def responses_body(
     *,
     prompt_cache_key: str | None = None,
 ) -> dict[str, Any]:
-    """Responses 请求体：system→``instructions``；会话角色→``input`` message items。
-
-    经 ``apply_reasoning_policy`` 归一并支持 ``prompt_cache_key``；``max_tokens``→
-    ``max_output_tokens``，``response_format``→``text.format`` 原样透传。
-    """
+    """Responses 请求体：system→``instructions``，会话角色→``input`` message items。"""
     opts = apply_reasoning_policy(options)
     instructions = "\n".join(m["content"] for m in messages if m["role"] == "system")
     items: list[dict[str, Any]] = []
@@ -560,11 +513,7 @@ def _responses_usage(usage_raw: object) -> Usage:
 
 
 def _responses_stream_finish(resp: object, *, incomplete: bool) -> str:
-    """Responses 终帧 ``response`` 对象 → openai 词表 finish_reason。
-
-    completed→stop；incomplete→reason 分 content_filter/length；
-    refusal 块任何终态都判 content_filter。
-    """
+    """将 Responses 终态映射为 openai ``finish_reason`` 词表（含 refusal 优先判 ``content_filter``）。"""
     if not isinstance(resp, dict):
         return "length" if incomplete else "stop"
     if _resp_has_refusal(resp):
@@ -634,9 +583,6 @@ def parse_responses(
         model=resp_model,
         latency_s=round(latency, 3),
     )
-
-
-# ---------------------------------------------------------------- 统一无状态分发
 
 
 def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面

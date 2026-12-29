@@ -20,11 +20,7 @@ if TYPE_CHECKING:
 
 
 def _strip_duplicate_ids(element: Tag) -> Tag:
-    """剥掉克隆元素及其全部后代的 id。
-
-    译文是同一内容的第二次渲染，不是第二个锚点（epubcheck RSC-005；内部
-    链接也不许落到译文上）。
-    """
+    """剥除克隆元素及后代的 ``id``，防重复锚点。"""
     if isinstance(element, Tag):
         element.attrs.pop("id", None)
         for descendant in element.descendants:
@@ -47,11 +43,7 @@ def _restamp_language(element: Tag, language: str) -> Tag:
 
 
 def _translation_host(element: Tag) -> Tag:
-    """译文可追加进的元素。
-
-    nav ``<li>`` 例外：其内容模型是 ``(a|span),ol?``，落点定位进
-    ``<a>/<span>``（bbm ``translation_host``）。
-    """
+    """返回可追加译文的容器（nav ``<li>`` 内须落入 ``<a>``/``<span>``）。"""
     if element.name == "li" and element.find_parent("nav") is not None:
         label = element.find(["a", "span"], recursive=False)
         if label is not None:
@@ -98,11 +90,7 @@ def _inline_subtree_root(node: PageElement, owner: Tag) -> PageElement:
 
 
 def _markup_covers_run(markup: object, owned: set[int]) -> bool:
-    """该 markup 是否恰好罩住整段 run 的文本。
-
-    罩住才可克隆承载译文（罩一半则不许——把整句译文交给一个碎片样式，
-    正是 <a> 吞句的坑）。
-    """
+    """判断 ``markup`` 是否完整覆盖整段 run 文本。"""
     return isinstance(markup, Tag) and owned <= {
         id(n) for n in markup.descendants if isinstance(n, NavigableString)
     }
@@ -149,19 +137,13 @@ def _insert_clone_translation(
     new_p.clear()
     new_p.string = text
     _strip_duplicate_ids(new_p)
-    # new_p 是 owner 的克隆——attrs 与 owner 相同，语言章继承源声明面 +
-    # ``texlate-zh`` class 即 ``_stamp_translation`` 两件事
     _stamp_translation(new_p, owner, language)
     owner.insert_after(new_p)
     return new_p
 
 
 def _restore_markers(unit: Unit, inserted: Tag) -> None:
-    """把每个 marker 的源元素克隆放回 token 落点（bbm ``_restore_markers``）。
-
-    只在*刚插入的节点*里找 token——扫 owner 或下一个兄弟在两个方向上都错：
-    源段自己印着 ``⟦⟧`` 同形字面文本的书会把源节点挪进译文。
-    """
+    """仅在新插入节点内将 marker 替换回源元素克隆。"""
     tokens = list(unit.markers)
     if not tokens or not isinstance(inserted, Tag):
         return
@@ -190,28 +172,18 @@ def _restore_markers(unit: Unit, inserted: Tag) -> None:
 
 
 def _insert_dom(unit: Unit, zh: str, language: str) -> str | None:
-    """净化后译文的 DOM 插入尾：ncx 写回/空壳·echo 闸/三形态插译/marker 复原。
-
-    ``zh`` 是已按 ``reconcile_markers``+``sanitize_xml_text`` 同口径净化的
-    译文——``apply_translations`` preview 分支算过的结果直入免双算
-    （``insert_translation`` 对生译文先净化再交本函数）。返回 DOM 侧
-    警告行（无 ``<body>`` 锚定落痕），无警告 ``None``。
-    """
+    """将已净化译文插入 DOM，并返回可选警告行。"""
     warn: str | None = None
     if unit.ncx_text is not None:
         unit.ncx_text.text = f"{unit.text} / {zh}"
         return warn
     if not zh.strip() or STUB_ONLY_RE.fullmatch(zh):
-        return warn  # 空译文/纯 ``[n]`` 序号桩——插出去只是空壳或线渣
+        return warn
     owner = cast("Tag", unit.owner)
     soup = cast("BeautifulSoup", unit.soup)
     if zh.strip() == unit.text.strip():
-        return warn  # 译文=原文（echo/回退）——插入只会制造同文重复
-    # 无 <body> 的畸形文档里 owner 退到 <html> 乃至文档根：克隆会在根部造出
-    # 第二个顶层元素（对 BeautifulSoup 根 insert_after 直接抛 NotImplementedError）
-    # ——与 <body> 同走锚定，锚点是 run 尾节点、其父非空，insert_after 落得住。
-    # fragment 文档（如裸 ``<p>x</p>``）顶层 block 同理：父即文档根的 owner
-    # 走克隆照样双根，必须锚定。
+        return warn
+    # 顶层 owner 克隆会制造双根或对 BeautifulSoup 抛 NotImplementedError，须走锚定。
     root_owner = (
         owner.name == "html"
         or isinstance(owner, BeautifulSoup)
@@ -240,13 +212,7 @@ def _insert_dom(unit: Unit, zh: str, language: str) -> str | None:
 def insert_translation(
     unit: Unit, zh_text: str, language: str, *, zh: str | None = None
 ) -> str | None:
-    """按 EPUB 插译形态规则插译；返回警告行（marker 调和有动作时）。
-
-    ``zh_text`` 是生译文——marker 报告始终按它记调和动作。``zh`` 是调用方
-    已按同口径（``reconcile_markers``+``sanitize_xml_text``）净化的译文，
-    给则直入 ``_insert_dom`` 免双算（``apply_translations`` preview 分支复用）；
-    缺省 ``None`` 时本函数自行净化。
-    """
+    """插译并按生译文 ``zh_text`` 生成 marker 调和告警；传入预净化 ``zh`` 可跳过重复净化。"""
     warn = marker_report(unit.job_id, unit.text, zh_text, issued=unit.markers)
     if zh is None:
         zh = sanitize_xml_text(  # 译文带 XML 非法字符会把整篇变非法文档

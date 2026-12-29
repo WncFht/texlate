@@ -1,30 +1,4 @@
-r"""arXiv 原生 HTML 降级链 phase 1（latexml 探针裁决 arxiv-html-first）。
-
-``GET /html/{id}[vN]`` → ``article.ltx_document`` DOM 分块 → ``ChunkIn``：
-
-- 块模型：``div.ltx_para`` → para；``h1–h6.ltx_title*`` → title（``span.ltx_tag``
-  编号剥离）；``figcaption.ltx_caption`` → caption（figure/table 保护容器内
-  照挖，对齐 latex segmenter 语义）；``li.ltx_bibitem``、``figure.ltx_*``、
-  listing/authors/dates → support 块（不译——``\bibitem``/``\author`` 在
-  latex 侧即 ``[[BIB]]``/``[[AUTHOR]]`` 保护族，降级链保持同口径）。
-  pre-2000 e-print 无 ``ltx_title_document``：首个 ``ltx_titlepage``/
-  ``ltx_logical-block`` 容器内首个 ``font-size`` 超过 100% 的元素兜底为
-  title 块，宿主 para/p 内联时跳过该元素防文本双计。
-- 行内保护：``<math>`` 与 ``*.ltx_equation*`` → ``[[MATH_n]]``；
-  ``cite.ltx_cite`` → ``[[CITE_n]]``；``a[href^="#"]`` → ``[[REF_n]]``；
-  ``span.ltx_note`` → ``[[NOTE_n]]``（note 体另产 footnote 块，对齐
-  ``\footnote`` chunk-arg）；媒体/图形 → ``[[GRAPHICS_n]]``；
-  ``span.ltx_ERROR`` → ``[[CMD_n]]``；``*.ltx_tabular`` → ``[[TABLE_n]]``。
-  ph 值保留元素 outer HTML。导出时由 ``editable_html`` 记录文本节点，
-  ``HtmlTarget.project`` 只修改这些文本，公式、代码和引用保留原节点。
-- chrome：只取 ``article.ltx_document`` 内部（页头/TOC/页脚天然在外）；
-  article 内 ``nav``/``ltx_pagination``/``script`` 等经跳过分派剥离。
-
-错误分类同 ``fetch.py`` 族：404 或 200 stub（无 ``ltx_document``——撤稿/
-「HTML not available」/abs 回落页同形）→ ``HtmlNotAvailableError``；
-其余非 200 → ``HtmlFetchError``；传输瞬时失败走 ``Fetcher._request``
-退避纪律（429/406/5xx + TransportError 重试），Parked/Budget 原样上抛。
-"""
+r"""arXiv 原生 HTML 降级链：解析 ``article.ltx_document`` 为 ``ChunkIn`` 并支持文本回写。"""
 
 from __future__ import annotations
 
@@ -58,13 +32,10 @@ class HtmlError(Exception):
 
 
 class HtmlNotAvailableError(HtmlError):
-    """该 id 无可用 HTML：404 或 200 stub（撤稿/未渲染/abs 回落页）。
-
-    ``status`` 保留线缆状态码（stub 命中时为 200），``detail`` 记判据。
-    """
+    """该 id 无可用 HTML（404 或无 ``ltx_document`` 的 200 stub）。"""
 
     def __init__(self, arxiv_id: str, *, status: int, detail: str = "") -> None:
-        """记录 id + 线缆状态 + 判据。"""
+        """初始化异常并记录状态码与判据。"""
         self.arxiv_id = arxiv_id
         self.status = status
         self.detail = detail
@@ -89,13 +60,7 @@ class HtmlFetchError(HtmlError):
 
 @dataclass(slots=True)
 class HtmlBlock:
-    """DOM 块。``key`` = 元素稳定 id（缺失合成 ``b{n}``，撞号加 ``#k``）。
-
-    ``context`` 沿用 latex scanner 的 context 词表（para/section/title/
-    abstract/caption/keywords/footnote），support 块用自身类名
-    （bibitem/figure/listing/authors/dates/equation），``doc_chunks``
-    按 :data:`TRANSLATE_CTX` 白名单出 chunk——support 块只占位保序。
-    """
+    """DOM 块（``key`` 优先取元素 ``id``，缺失合成 ``b{n}``，撞号加 ``#k``）。"""
 
     key: str
     context: str
@@ -115,15 +80,7 @@ class HtmlDoc:
 
 @dataclass(slots=True)
 class _InlineCtx:
-    """行内抽取共享态：签发器 + 保留字面集 + 全局 ph_map + 迟发 footnote 队列。
-
-    ``issuer`` = 裸名 ``[[TYPE_n]]`` 签发器（单源 :class:`texlate.core.models.
-    PhIssuer`——``NOTE``/``TABLE`` 等枚举外 TYPE 不经 ``PhType`` 强类型面）。
-    ``reserved`` = 源文自带 ``[[X_n]]`` 字面集——签发撞上会让 reconstruct
-    把原文当占位符展开，遇撞顺延编号。``title_el`` = pre-2000 兜底题元
-    （``_fallback_title`` 判出）——宿主块内联时整体跳过：title 块独立
-    产出，文本不双计入账。
-    """
+    """行内抽取共享态（占位符签发、保留字面集与迟发 footnote 队列）。"""
 
     issuer: PhIssuer
     ph_map: dict[str, str]
@@ -140,7 +97,6 @@ class _InlineCtx:
 
 # ---------------------------------------------------------------- 行内抽取
 
-#: 不产生文本的 tag（chrome/脚本类——article 内防御，article 外本就不取）
 _SKIP_TAGS: Final = frozenset(
     {
         "script",
@@ -156,8 +112,6 @@ _SKIP_TAGS: Final = frozenset(
         "header",
     }
 )
-#: 不产生文本的 class 前缀——ltx_tag=自动编号、ltx_title=标题自成块、
-#: ltx_note_mark=脚注标号、TOC/pagination=页内 chrome
 _SKIP_CLASS_PREFIX: Final = (
     "ltx_tag",
     "ltx_title",
@@ -168,7 +122,7 @@ _SKIP_CLASS_PREFIX: Final = (
     "ltx_tocentry",
     "ltx_toclist",
 )
-#: 块级元素——自成块不内联（防嵌套时文本重复入账）
+#: 块级元素自成块不内联，防嵌套重复入账。
 _SKIP_BLOCK_CLS: Final = frozenset(
     {
         "ltx_para",
@@ -197,12 +151,7 @@ def _classes(el: Tag) -> set[str]:
 
 
 def _attr_str(el: Tag, name: str) -> str:
-    """单值属性 → ``str``。
-
-    bs4 ``Tag.get`` 联合类型含 ``AttributeValueList``——那是多值属性
-    （``class``/``rel`` 等）的形状，单值属性（``href``/``style``/``id``）
-    运行期恒为 ``str``，isinstance 收窄即诚实的静态口径。
-    """
+    """将单值属性收窄为 ``str``（过滤 bs4 多值属性列表）。"""
     v = el.get(name)
     return v if isinstance(v, str) else ""
 
@@ -212,12 +161,7 @@ def _has_prefix(cls: set[str], prefixes: tuple[str, ...]) -> bool:
 
 
 def _inline_text(el: Tag, ctx: _InlineCtx) -> str:
-    """元素内联文本：保护元素 token 化，其余按文档序取文本，空白 squash。
-
-    迭代 + 显式栈（栈存子代迭代器）——深层行内嵌套（数千层 span/em）
-    不触递归上限：RecursionError 不在 ``HtmlError`` 族内，逃逸会掀翻
-    降级链调用方的 ``except HtmlError``。
-    """
+    """迭代抽取元素内联文本（避免深层嵌套触发 RecursionError 逃逸 ``HtmlError``）。"""
     ctx.slots = [[]]
     parts: list[str] = []
     stack: list[Iterator[PageElement]] = [iter(el.children)]
@@ -232,13 +176,10 @@ def _inline_text(el: Tag, ctx: _InlineCtx) -> str:
     return " ".join("".join(parts).split())
 
 
-def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内元素→token/跳过/下钻的分派表，分支即 DOM 契约条目
+def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内节点分派表即 DOM 契约
     node: PageElement, ctx: _InlineCtx, parts: list[str]
 ) -> Tag | None:
-    """单节点分派：token/文本入账返回 ``None``；透明内联容器返回自身。
-
-    由 ``_inline_text`` 显式栈下钻其子代（保文档序、免递归）。
-    """
+    """单节点分派；透明内联容器返回自身由显式栈下钻。"""
     if isinstance(node, NavigableString):
         if not isinstance(node, _NON_TEXT):
             parts.append(str(node))
@@ -250,7 +191,7 @@ def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内元素→token/跳过
     name = node.name or ""
     cls = _classes(node)
     if node is ctx.title_el:
-        return None  # 兜底题元——title 块已产出，宿主块不吞其文本
+        return None  # title 块已独立产出，避免双计
     if (
         name in _SKIP_TAGS
         or _has_prefix(cls, _SKIP_CLASS_PREFIX)
@@ -287,13 +228,12 @@ def _inline_node(  # noqa: C901, PLR0911, PLR0912 -- 行内元素→token/跳过
         if href.startswith("#"):
             parts.append(ctx.tok("REF", node))
             return None
-        # 外链：锚文本照译（latex ``\href{url}{text}`` 文本参数分支同口径）
     if name in {"ul", "ol"}:
-        return None  # item 体自带 ltx_para 块，列表节点不吞文本
+        return None
     if name == "br":
         parts.append(" ")
         return None
-    return node  # 透明内联容器——子代入显式栈续走
+    return node
 
 
 # ---------------------------------------------------------------- 块分派
@@ -408,12 +348,7 @@ def _block_ph(text: str, ph_map: dict[str, str]) -> dict[str, str]:
 
 
 def _fallback_title(art: Tag) -> Tag | None:
-    r"""pre-2000 兜底题元（无 ``h1.ltx_title_document`` 时启用）。
-
-    首个 ``ltx_titlepage``/``ltx_logical-block`` 容器内首个 ``font-size``
-    超 100% 的元素即文档标题——老转换器把 ``\title`` 渲成容器内放大字体
-    而非 ltx_title*。无容器或无放大字体 → ``None``。
-    """
+    r"""无 ``h1.ltx_title_document`` 时回退取题录容器内首个 ``font-size > 100%`` 元素。"""
     if art.find("h1", class_="ltx_title_document") is not None:
         return None
     for box in art.find_all("div"):
@@ -426,16 +361,10 @@ def _fallback_title(art: Tag) -> Tag | None:
     return None
 
 
-def _enumerate_blocks(  # noqa: C901, PLR0915 -- 块分派 + support/嵌套闸 + footnote 排放，语句即枚举规则
+def _enumerate_blocks(  # noqa: C901, PLR0915 -- 块分派与 footnote 排队单源枚举
     art: Tag, ctx: _InlineCtx
 ) -> Iterator[tuple[Tag, str, str, str, dict[str, str]]]:
-    """``article.ltx_document`` 内按文档序产 ``(元素，key, context, text, ph)``。
-
-    唯一枚举真源——``parse_arxiv_html`` 与 ``marked_html`` 共用：key 派生
-    （元素 ``id`` 优先，缺失合成 ``b{n}``，撞号 ``#k``）与 footnote 排放
-    序必须两侧一致，否则 ``data-chunk`` 锚与块表错位。``_inline_text``
-    的 note 排队副作用是枚举语义的一部分，标注用途也照跑。
-    """
+    """按文档序产出 ``(el, key, context, text, ph)``（``parse_arxiv_html`` 与 ``marked_html`` 单源）。"""
     seen: set[str] = set()
     synth = 0
     ctx.title_el = _fallback_title(art)
@@ -498,12 +427,7 @@ def _enumerate_blocks(  # noqa: C901, PLR0915 -- 块分派 + support/嵌套闸 +
 
 
 def _article_ctx(html: str, arxiv_id: str) -> tuple[BeautifulSoup, Tag, _InlineCtx]:
-    """soup→``article.ltx_document``→``_InlineCtx`` 公共前奏。
-
-    ``parse_arxiv_html`` 与 ``marked_html`` 同源——stub 判据 detail 串
-    单源，两侧枚举的是同一棵 DOM（marked 的 ``data-chunk`` 锚写在返回
-    的 soup 上）。无 ``article.ltx_document`` → ``HtmlNotAvailableError``。
-    """
+    """解析 ``article.ltx_document`` 并构造 ``_InlineCtx``；缺失抛 ``HtmlNotAvailableError``。"""
     soup = BeautifulSoup(html, "lxml")
     art = soup.find("article", class_="ltx_document")
     if art is None:
@@ -515,18 +439,12 @@ def _article_ctx(html: str, arxiv_id: str) -> tuple[BeautifulSoup, Tag, _InlineC
 
 
 def parse_arxiv_html(html: str, *, arxiv_id: str = "") -> HtmlDoc:
-    """HTML 全文 → 文档序块模型。
-
-    无 ``article.ltx_document`` → ``HtmlNotAvailableError``（stub/回落页
-    与 fetch 侧同型判据，parse 单用也安全）。
-    """
+    """解析 HTML 全文为文档序 ``HtmlDoc``；无 ``article.ltx_document`` 抛 ``HtmlNotAvailableError``。"""
     _soup, art, ctx = _article_ctx(html, arxiv_id)
     blocks = [
         HtmlBlock(key, context, text, ph)
         for _el, key, context, text, ph in _enumerate_blocks(art, ctx)
     ]
-    # ctx.title_el 已在 _enumerate_blocks 枚举时判出（同 h1 短路 + titlepage
-    # 容器扫描）——直接复用，不再第二遍扫 DOM
     title_el = art.find("h1", class_="ltx_title_document") or ctx.title_el
     title = (
         " ".join(title_el.get_text(" ", strip=True).split())
@@ -589,12 +507,7 @@ def editable_html(
 
 
 def marked_html(html: str, *, arxiv_id: str = "") -> str:
-    """同源枚举给每个块元素注 ``data-chunk=block.key`` → 序列化全文。
-
-    emit 锚点：en/zh 产物经同一份标记 DOM 派生，``[data-chunk]`` 值与
-    ``HtmlDoc.blocks``/chunks 行 ``chunk_id`` 严格 1:1（DomPane 的
-    PageGeom 契约）。无 ``article.ltx_document`` → ``HtmlNotAvailableError``。
-    """
+    """为每个块注入 ``data-chunk=key`` 后序列化 HTML。"""
     soup, _targets = editable_html(html, arxiv_id=arxiv_id)
     return str(soup)
 
@@ -603,12 +516,7 @@ def marked_html(html: str, *, arxiv_id: str = "") -> str:
 
 
 def doc_chunks(doc: HtmlDoc, *, id_prefix: str = "") -> list[ChunkIn]:
-    """``HtmlDoc`` → ``XlatPipeline`` 输入块。
-
-    白名单 context + 非空文本才产块；``kind`` 经 ``normalize_kind`` 归一
-    （与 latex scanner chunk 同族——para/caption/section_title/abstract），
-    ``ph_fragments`` 携块内 token→片段武装抄回修复分支。
-    """
+    """过滤 ``HtmlDoc`` 中可译非空块并构造 ``ChunkIn`` 列表。"""
     out: list[ChunkIn] = []
     for b in doc.blocks:
         if b.context not in TRANSLATE_CTX or not b.text.strip():
@@ -625,10 +533,7 @@ def doc_chunks(doc: HtmlDoc, *, id_prefix: str = "") -> list[ChunkIn]:
 
 
 def reinsert(text: str, ph_map: Mapping[str, str]) -> str:
-    """译文中 ``[[TYPE_n]]`` 回插原 HTML 片段。
-
-    单趟 ``sub``——片段内部若含类 token 字面不级联展开。
-    """
+    """单趟回插 ``[[TYPE_n]]`` 为原始 HTML 片段（不级联展开）。"""
     return PH_RX.sub(lambda m: ph_map.get(m.group(0), m.group(0)), text)
 
 
@@ -638,12 +543,7 @@ def reinsert(text: str, ph_map: Mapping[str, str]) -> str:
 def fetch_html(
     arxiv_id: str, *, version: int | None = None, fetcher: Fetcher | None = None
 ) -> str:
-    """GET ``https://arxiv.org/html/{id}[vN]`` 取 HTML 全文。
-
-    挂 ``Fetcher`` 而非裸 client：同域同限流域（pacing/断路器/日预算）、
-    ``_request`` 退避重试、``_across_hosts`` export 镜像故障转移——与
-    e-print 获取同一纪律。``fetcher=None`` 自建即用即关。
-    """
+    """通过 ``Fetcher`` 获取 ``/html/{id}[vN]`` 全文（共用限速、退避与镜像转移）。"""
     base, ver = req_base_ver(arxiv_id, version)
     own = fetcher is None
     f = fetcher or Fetcher()

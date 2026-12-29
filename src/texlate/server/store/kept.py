@@ -1,10 +1,4 @@
-"""kept_refs 聚合 repo：CiteCard ☆ 收藏的引用条目快照。
-
-payload 列存自含 JSON 文本（``{label,text,arxivId,doi,meta}``——dom 路
-``bib.bibN`` 序数 key 随版本漂移时导出仍可用快照合成）；表无 tenant
-列——隔离由 ``task_id`` 经 ``deps.get_task`` 租户校验传导，任务删行
-``ON DELETE CASCADE`` 级联清理。
-"""
+"""``kept_refs`` 表仓储：收藏引用条目自含快照（租户隔离经 ``task_id`` 传导）。"""
 
 from __future__ import annotations
 
@@ -14,7 +8,7 @@ from typing import Any
 
 from texlate.server.store.common import StoreError, _Repo
 
-#: payload 序列化后字节上限（与 DDL CHECK 一致，API 层先校验，存储层兜底）。
+#: 与 DDL CHECK 一致，存储层兜底
 KEPT_PAYLOAD_MAX = 65536
 
 

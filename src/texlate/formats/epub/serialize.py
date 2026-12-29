@@ -1,9 +1,4 @@
-"""EPUB 写回：soups → 成员字节 → OCF 合法 zip（mimetype 首位 STORED）。
-
-含 ``book_soups``（成员字节 → 净化 soup 表）、``_serialize_soup``（soup →
-utf-8 字节 + xml decl 改写）、CSS 内嵌、``dc:language`` 外科式改写、
-出包成员名门禁与 ``save_epub``。
-"""
+"""EPUB 写回：净化 soup 序列化、CSS 内嵌、``dc:language`` 改写与 OCF zip 出包。"""
 
 from __future__ import annotations
 
@@ -29,31 +24,22 @@ log = logging.getLogger(__name__)
 
 _ZH_CSS = ".texlate-zh{color:#555}"
 
-#: 文档开头 ``<?xml ... encoding="X"?>`` 声明的 encoding 值——bs4 序列化原样
-#: 保留 PI（只改写 meta charset），源声明（如 ISO-8859-1）会对 utf-8 字节说谎
+#: bs4 序列化保留原 <?xml encoding=...?>，须改写为 utf-8。
 _XML_DECL_ENCODING_RE = re.compile(
     r"\A(\ufeff?\s*<\?xml\b[^>]*?\bencoding\s*=\s*)([\"'])[^\"']*([\"'])"
 )
 
-#: OPF ``dc:language`` 的外科式改写——整树 ET 重写会把 ``opf:file-as`` 之类
-#: 属性换成生成前缀，正则只动这一个元素的文本内容；自闭合
-#: ``<dc:language/>`` 形一并命中（group(2) 为 ``None``——原地展开，不能落进
-#: elif 再插一条，否则产出两个 dc:language）
+#: 仅局部替换避免 ET 重写命名空间前缀；兼容自闭合 ``<dc:language/>``。
 _DC_LANGUAGE_RE = re.compile(
     r"<([A-Za-z_][\w.-]*):language\b[^>]*(?:>([^<]*)</\1:language>|\s*/>)"
 )
 
-#: ``xmlns:dc`` 绑定判定——裸子串 ``in`` 会被 ``xmlns:dcterms`` 撞脸（其前缀
-#: 正是 ``xmlns:dc``），未绑定却补 ``<dc:language>`` 元素 = 产出非法 XML
+#: 正则防 ``xmlns:dcterms`` 误撞 ``xmlns:dc``。
 _DC_XMLNS_RE = re.compile(r"\bxmlns:dc\s*=")
 
 
 def book_soups(book: EpubBook) -> dict[str, BeautifulSoup]:
-    """``doc_paths`` → 净化 soup 表（成员字节经 ``html.parser`` + ``_sanitize_dom``）。
-
-    ``translate_epub`` 与外部逐 soup 操作面（测试锚点/工具）共用同一构造口——
-    保证插译锚点落到的 DOM 与出包序列化的 DOM 是同一份净化形。
-    """
+    """将 ``book.doc_paths`` 成员解析并净化为 soup 表。"""
     soups = {p: BeautifulSoup(book.members[p], "html.parser") for p in book.doc_paths}
     for soup in soups.values():
         _sanitize_dom(soup)
@@ -61,11 +47,7 @@ def book_soups(book: EpubBook) -> dict[str, BeautifulSoup]:
 
 
 def _serialize_soup(soup: BeautifulSoup) -> bytes:
-    """DOM → utf-8 成员字节：剥 XML 非法字符 + 改写 xml decl encoding。
-
-    净化在 str 层做（utf-8 多字节续字节 ≥0x80，不会误伤双字节序列）；
-    decl 改写只认文档开头的 ``<?xml``（合法 decl 位置，顶多前带 BOM/空白）。
-    """
+    """DOM 序列化为 UTF-8 字节，剥 XML 非法字符并改写 XML 声明编码。"""
     text = sanitize_xml_text(str(soup))
     text = _XML_DECL_ENCODING_RE.sub(r"\g<1>\g<2>utf-8\g<3>", text, count=1)
     return text.encode("utf-8")
@@ -83,12 +65,7 @@ def _inject_css(soups: dict[str, BeautifulSoup]) -> None:
 
 
 def _restamp_opf(book: EpubBook, language: str | None) -> None:
-    """首条 ``dc:language`` → 目标语言。
-
-    ``dc:identifier`` 不动——它是字体混淆的密钥源，照抄 zip 条目即免处理。
-    ``language=None``（非法 ``target_lang``）时整步跳过——
-    正则文本替换面对注入值没有转义层。
-    """
+    """仅改写首条 ``dc:language``（保留 ``dc:identifier`` 以免破坏混淆字体密钥）。"""
     if language is None:
         return
     raw = book.members[book.opf_path]
@@ -100,12 +77,9 @@ def _restamp_opf(book: EpubBook, language: str | None) -> None:
     m = _DC_LANGUAGE_RE.search(text)
     if m:
         if m.group(2) is not None:
-            # span 替换而非字符串 replace——语言码（la/an/gu…）可能是标签名/
-            # 属性的子串，replace 会先命中它们把元素改残（`dc:zh-CNnguage` 事故）
+            # 按 span 替换，避免短语言码误替标签名或属性子串。
             text = text[: m.start(2)] + language + text[m.end(2) :]
         else:
-            # 自闭合 ``<dc:language/>``：在 ``/>`` 处原地展开成完整元素，
-            # 保留既有属性（正则尾即以 ``/>`` 收尾）
             text = (
                 text[: m.end() - 2]
                 + f">{language}</{m.group(1)}:language>"
@@ -129,16 +103,10 @@ def _validate_member_name(name: str) -> None:
 
 
 def save_epub(dst: Path | str, book: EpubBook) -> None:
-    """OCF 硬约束：``mimetype`` 第一且 ZIP_STORED；其余按原 infolist 序 DEFLATED。
-
-    成员名先全量过 ``_validate_member_name``——先于建包拒绝，不在 ``dst``
-    留半截 zip。
-    """
+    """校验成员名后按 OCF 约束写出 zip（``mimetype`` 首位且 ``ZIP_STORED``）。"""
     for name in book.members:
         _validate_member_name(name)
     with zipfile.ZipFile(dst, "w") as out:
-        # 输入缺/坏 mimetype 都可能出现（畸形输入可翻），产出侧必须写规范值——
-        # 照抄会让 sniff_format 连自家出包都认不出
         out.writestr(
             "mimetype",
             b"application/epub+zip",
