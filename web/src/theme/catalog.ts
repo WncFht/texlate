@@ -2,6 +2,7 @@
 import { t } from "../i18n";
 
 export const UI_PALETTES = {
+    studio: t.workspace.studio,
     classic: t.settings.classic,
     primer: "GitHub Primer",
     radix: "Radix Grass",

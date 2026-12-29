@@ -27,9 +27,9 @@
 
 .fx-panel {
     margin-top: 14px;
-    padding: 8px 14px;
+    padding: 10px 16px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 12px;
     background: var(--panel);
     font-size: 13px;
 }

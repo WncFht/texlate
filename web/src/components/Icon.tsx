@@ -3,6 +3,17 @@
 import type { JSX } from "solid-js";
 
 export type IconName =
+    | "star"
+    | "sun"
+    | "moon"
+    | "folder"
+    | "plus"
+    | "link"
+    | "agent"
+    | "language"
+    | "sparkle"
+    | "upload"
+    | "tune"
     | "power"
     | "cancel"
     | "settings"
@@ -41,6 +52,58 @@ export interface IconProps {
 
 const renderPaths = (name: IconName): JSX.Element => {
     switch (name) {
+        case "star":
+            return (
+                <path d="m12 2 3.1 6.4 7 .95-5.1 5 1.2 7L12 18l-6.2 3.35 1.2-7-5.1-5 7-.95Z" />
+            );
+        case "sun":
+            return (
+                <>
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5" />
+                </>
+            );
+        case "moon":
+            return (
+                <path d="M21 13.4A9.1 9.1 0 0 1 10.6 3 9.2 9.2 0 1 0 21 13.4Z" />
+            );
+        case "folder":
+            return (
+                <path d="M3 8V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8h18" />
+            );
+        case "plus":
+            return <path d="M5 12h14M12 5v14" />;
+        case "link":
+            return (
+                <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7" />
+            );
+        case "agent":
+            return (
+                <>
+                    <rect x="4" y="6" width="16" height="14" rx="4" />
+                    <path d="M12 2v4m-4 6v2m8-2v2M2 11v4m20-4v4" />
+                </>
+            );
+        case "language":
+            return (
+                <path d="M2 5h12M8 2v3m3 0C10 11 6 15 2 17m3-9q2 5 6 7m0 6 5-12h1l5 12m-9-4h7" />
+            );
+        case "sparkle":
+            return (
+                <path d="M10 3q.6 8.3 8 9-7.4.7-8 9-.7-8.3-8-9 7.3-.7 8-9Zm9-1v6m-3-3h6" />
+            );
+        case "upload":
+            return (
+                <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-7 5-5 5 5" />
+            );
+        case "tune":
+            return (
+                <>
+                    <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+                    <circle cx="8.5" cy="7" r="2.5" />
+                    <circle cx="15.5" cy="17" r="2.5" />
+                </>
+            );
         case "power":
         case "cancel":
             return (

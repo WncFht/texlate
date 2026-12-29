@@ -90,6 +90,25 @@ function chooseLocal() {
 }
 
 describe("Home version selection", () => {
+    it("按阅读时间打开原来的译本，跳过不可读记录，输入论文时隐藏续读入口", () => {
+        const { input, nav } = mountHome(Home);
+        const resume = () =>
+            document.querySelector<HTMLAnchorElement>(".home-resume");
+        expect(resume()).toBeNull();
+        taskStore.patch("t_3", { last_read_at: 300 });
+        expect(resume()).toBeNull();
+        taskStore.patch("t_2", { last_read_at: 100 });
+        expect(resume()?.getAttribute("href")).toBe("#/reader/t_2");
+        taskStore.patch("t_1", { last_read_at: 200 });
+        expect(resume()?.textContent).toContain(task.title);
+        type(input, "2501.14788");
+        expect(resume()).toBeNull();
+        type(input, "");
+        resume()!.click();
+        expect(nav.mock.calls[0][0]).toBe("#/reader/t_1");
+        expect(mocks.translate).not.toHaveBeenCalled();
+    });
+
     it("opens readable versions by canonical paper ID without a submission", () => {
         const { input, form, nav } = mountHome(Home);
         type(input, "https://arxiv.org/pdf/2501.14787v1.pdf");

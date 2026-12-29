@@ -261,7 +261,7 @@ it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且�
         const area = document.querySelector(".appearance")!;
         expect(area.querySelector("a")).toBeNull();
         expect(area.querySelectorAll(".interface-options input")).toHaveLength(
-            6,
+            7,
         );
         expect(area.querySelectorAll(".paper-preview")).toHaveLength(14);
         const bg = (key: string) =>

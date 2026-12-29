@@ -3,6 +3,7 @@
 
 import { createMemo, Show } from "solid-js";
 import { isTerminal } from "../api/client";
+import Icon from "../components/Icon";
 import Link from "../components/Link";
 import { fmt, t } from "../i18n";
 import { taskStore } from "../stores/tasks";
@@ -12,7 +13,9 @@ export default function ActiveLine() {
     const activeTasks = createMemo(() =>
         taskStore.state.tasks.filter((x) => !isTerminal(x.status)),
     );
-    const firstActive = () => activeTasks()[0];
+    const firstActive = () =>
+        activeTasks().find((task) => task.status !== "queued") ??
+        activeTasks().at(-1);
 
     return (
         <Show when={activeTasks().length > 0}>
@@ -27,16 +30,23 @@ export default function ActiveLine() {
                 </span>
                 <Show when={firstActive()}>
                     {(fa) => (
-                        <span class="home-active-first">
-                            {fa().title || fa().arxiv_id || fa().task_id}
+                        <>
+                            <span class="home-active-first">
+                                {fa().title || fa().arxiv_id || fa().task_id}
+                            </span>
+                            {/* 百分比独立成格：长标题省略时进度不被一起截掉 */}
                             <Show when={fa().progress > 0}>
-                                {" "}
-                                {fa().progress}%
+                                <span class="home-active-pct">
+                                    {fa().progress}%
+                                </span>
                             </Show>
-                        </span>
+                        </>
                     )}
                 </Show>
-                <span class="home-active-more">{t.home.activeMore} →</span>
+                <span class="home-active-more">
+                    {t.home.activeMore}
+                    <Icon name="chevronRight" size={14} />
+                </span>
             </Link>
         </Show>
     );

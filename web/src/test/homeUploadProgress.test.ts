@@ -120,7 +120,11 @@ describe("Home 上传进度条", () => {
         await flush();
 
         expect(upBtn.disabled).toBe(true);
-        expect(upBtn.textContent).toBe(t.home.upload);
+        expect(upBtn.getAttribute("aria-label")).toBe(t.home.upload);
+        expect(upBtn.querySelector("strong")?.textContent).toBe(
+            t.workspace.upload,
+        );
+        expect(upBtn.textContent).not.toContain(t.home.uploading);
         expect(document.body.querySelector(".up-progress")).toBeNull();
     });
 

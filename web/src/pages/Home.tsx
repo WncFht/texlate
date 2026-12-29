@@ -1,5 +1,4 @@
-// Home —— 纯入口页：arXiv 输入 + 文件上传 + 选项（任务管理 #/tasks、
-// alphaXiv 榜单 #/discover 已拆出；此处只留进行中提示行指路）。
+// 首页提供 arXiv 输入、文件上传和翻译选项，附进行中任务和最近译本的入口。
 // 结构（reader/chrome/taskActions 同例）：编排逻辑全在 home/ 簇工厂（options/
 // search/upload/submit/health/dropzone），渲染片段在同簇组件——
 // 本页只留表单态、布局 JSX 与装配。
@@ -20,6 +19,7 @@ import Icon from "../components/Icon";
 import Link from "../components/Link";
 import { hrefOf, navigate } from "../router";
 import ActiveLine from "../home/ActiveLine";
+import ResumeReading from "../home/ResumeReading";
 import HealthLine from "../home/HealthLine";
 import OptionsForm from "../home/OptionsForm";
 import SuggestList from "../home/SuggestList";
@@ -178,10 +178,7 @@ export default function Home(props: {
             onDrop={dz.onDrop}
         >
             <section class="hero">
-                <header class="home-title">
-                    <h1>{t.home.heading}</h1>
-                    <Link to={{ page: "tasks" }}>{t.home.tasks} →</Link>
-                </header>
+                <h1 class="screen-reader">{t.home.heading}</h1>
                 <form
                     class="arxiv-form"
                     onSubmit={(e) => {
@@ -189,11 +186,40 @@ export default function Home(props: {
                         submit();
                     }}
                 >
-                    <label class="picker-label" for="home-id">
+                    <button
+                        type="button"
+                        class="drop-surface btn-ghost"
+                        disabled={busy()}
+                        onClick={() => fileInput.click()}
+                        aria-label={t.home.upload}
+                    >
+                        <span class="drop-art" aria-hidden="true">
+                            <span class="art-sheet">A</span>
+                            <span class="art-sheet">文</span>
+                            <span class="art-icon">
+                                <Icon name="upload" size={16} />
+                            </span>
+                        </span>
+                        <strong>
+                            {up.uploading()
+                                ? t.home.uploading
+                                : dz.dragOn()
+                                  ? t.workspace.release
+                                  : t.workspace.upload}
+                        </strong>
+                        <span>{t.workspace.formats}</span>
+                    </button>
+                    <div class="input-divider">{t.workspace.or}</div>
+                    <label class="screen-reader" for="home-id">
                         {t.home.paperInput}
                     </label>
                     <div class="arxiv-row">
                         <div class="arxiv-field">
+                            <Icon
+                                name="link"
+                                size={19}
+                                class="arxiv-link-icon"
+                            />
                             <input
                                 class="arxiv-input"
                                 id="home-id"
@@ -244,21 +270,9 @@ export default function Home(props: {
                             }}
                         />
                     </Show>
-                    <ModelPicker opts={opts} busy={busy()} />
-                    <div class="home-files">
-                        <button
-                            type="button"
-                            class="btn-ghost"
-                            disabled={busy()}
-                            onClick={() => fileInput?.click()}
-                        >
-                            <Icon name="paperclip" size={16} />
-                            {up.uploading() ? t.home.uploading : t.home.upload}
-                        </button>
-                        <div class="upload-formats">
-                            <span class="drop-hint">{t.home.dropHint}</span>
-                            <div>{t.home.formats}</div>
-                        </div>
+                    <div class="translation-bar">
+                        <ModelPicker opts={opts} busy={busy()} />
+                        <OptionsForm opts={opts} />
                     </div>
                     <input
                         ref={(el) => (fileInput = el)}
@@ -339,10 +353,18 @@ export default function Home(props: {
                     upPct={up.upPct}
                     batchLabel={up.batchLabel}
                 />
-                <OptionsForm opts={opts} />
-                <HealthLine hh={hh} />
             </section>
             <ActiveLine />
+            <Show when={!arxivId().trim()}>
+                <ResumeReading />
+            </Show>
+            <footer class="home-footer">
+                <HealthLine hh={hh} />
+                <Link to={{ page: "settings" }}>
+                    {t.home.configure}
+                    <Icon name="chevronRight" size={14} />
+                </Link>
+            </footer>
         </main>
     );
 }

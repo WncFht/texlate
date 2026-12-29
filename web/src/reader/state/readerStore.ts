@@ -308,10 +308,23 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 setInfo(r);
                 setReaderGone(false);
                 if (!preserveReading) {
-                    if (r.documents.translated)
+                    if (r.documents.translated) {
                         taskStore.patch(id, {
                             last_read_at: Date.now() / 1000,
                         });
+                        // 只读第一页就返回也要记入最近阅读。服务端合并字段，
+                        // 只传版本以保留已有页码、缩放和滚动位置。
+                        void api
+                            .putPosition(
+                                id,
+                                {
+                                    document_version:
+                                        r.documents.translated.version,
+                                },
+                                { keepalive: true },
+                            )
+                            .catch(() => undefined);
+                    }
                     const rd = r.reading;
                     if (rd) {
                         if (rd.mode) setMode(rd.mode);

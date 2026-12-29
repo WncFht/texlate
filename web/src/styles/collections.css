@@ -184,3 +184,42 @@
     --danger: #ff9592;
     --ochre: var(--ochre-deep);
 }
+
+/* 白色工作区。阅读纸色仍由阅读器独立控制。 */
+[data-palette="studio"][data-theme="light"] {
+    --paper: #ffffff;
+    --paper-2: #f5f6f8;
+    --panel: #ffffff;
+    --ink: #191a1d;
+    --ink-2: #545761;
+    --ink-3: #696d77;
+    --line: #e6e7ea;
+    --line-strong: #c6c9d0;
+    --cinnabar: #1d1e22;
+    --cinnabar-deep: #141518;
+    --on-accent: #ffffff;
+    --pine: #216855;
+    --ochre-deep: #865c00;
+    --danger: #b43823;
+    --ochre: #976902;
+    --shadow: 0 3px 12px rgb(36 42 60 / 5%);
+    --shadow-sm: 0 1px 3px rgb(36 42 60 / 5%);
+    --shadow-pop: 0 8px 24px rgb(20 23 33 / 9%);
+}
+[data-palette="studio"][data-theme="dark"] {
+    --paper: #141517;
+    --paper-2: #282a2e;
+    --panel: #1c1d21;
+    --ink: #f5f6f8;
+    --ink-2: #c5c7cf;
+    --ink-3: #a1a4b0;
+    --line: #33353c;
+    --line-strong: #494c56;
+    --cinnabar: #f0f1f3;
+    --cinnabar-deep: #ffffff;
+    --on-accent: #141517;
+    --pine: #80ceaf;
+    --ochre-deep: #ffcb77;
+    --danger: #ff9288;
+    --ochre: #e5b35e;
+}

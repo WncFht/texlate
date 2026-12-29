@@ -20,7 +20,13 @@ import ErrorFallback from "./components/ErrorFallback";
 import Link from "./components/Link";
 import ToastHost from "./components/ToastHost";
 import { immersive, route } from "./router";
-import { applyInterfaceTheme, watchAppearance } from "./theme/preferences";
+import Icon from "./components/Icon";
+import {
+    applyInterfaceTheme,
+    watchAppearance,
+    interfaceScheme,
+    uiTheme,
+} from "./theme/preferences";
 import { taskStore } from "./stores/tasks";
 import { t } from "./i18n";
 
@@ -73,35 +79,70 @@ export default function App() {
         <div class="app">
             <nav class="topnav" classList={{ hidden: immersive() }}>
                 <Link to={{ page: "home" }} class="brand">
-                    {t.appName}
+                    <img src="/texlate.svg" width="33" height="33" alt="" />
+                    <span>{t.appName}</span>
                 </Link>
-                <Link
-                    to={{ page: "home" }}
-                    classList={{ on: route().page === "home" }}
-                >
-                    {t.nav.translate}
-                </Link>
-                <Link
-                    to={{ page: "tasks" }}
-                    classList={{ on: route().page === "tasks" }}
-                >
-                    {t.nav.tasks}
-                    <Show when={activeCount() > 0}>
-                        <span class="nav-badge">{activeCount()}</span>
-                    </Show>
-                </Link>
-                <Link
-                    to={{ page: "discover" }}
-                    classList={{ on: route().page === "discover" }}
-                >
-                    {t.nav.discover}
-                </Link>
-                <Link
-                    to={{ page: "settings" }}
-                    classList={{ on: route().page === "settings" }}
-                >
-                    {t.nav.settings}
-                </Link>
+                <div class="primary-nav">
+                    <Link
+                        to={{ page: "home" }}
+                        classList={{ on: route().page === "home" }}
+                    >
+                        {t.nav.translate}
+                    </Link>
+                    <Link
+                        to={{ page: "tasks" }}
+                        classList={{ on: route().page === "tasks" }}
+                    >
+                        {t.nav.tasks}
+                        <Show when={activeCount() > 0}>
+                            <span class="nav-badge">{activeCount()}</span>
+                        </Show>
+                    </Link>
+                    <Link
+                        to={{ page: "discover" }}
+                        classList={{ on: route().page === "discover" }}
+                    >
+                        {t.nav.discover}
+                    </Link>
+                </div>
+                <div class="nav-preferences">
+                    <button
+                        type="button"
+                        class="theme-toggle"
+                        aria-label={
+                            interfaceScheme() === "light"
+                                ? t.workspace.dark
+                                : t.workspace.light
+                        }
+                        title={
+                            interfaceScheme() === "light"
+                                ? t.workspace.dark
+                                : t.workspace.light
+                        }
+                        onClick={() =>
+                            uiTheme.set(
+                                interfaceScheme() === "light"
+                                    ? "dark"
+                                    : "light",
+                            )
+                        }
+                    >
+                        <Icon
+                            name={
+                                interfaceScheme() === "light" ? "moon" : "sun"
+                            }
+                            size={17}
+                        />
+                    </button>
+                    <Link
+                        aria-label={t.nav.settings}
+                        to={{ page: "settings" }}
+                        classList={{ on: route().page === "settings" }}
+                    >
+                        <Icon name="settings" size={16} />
+                        <span>{t.nav.settings}</span>
+                    </Link>
+                </div>
             </nav>
             <ErrorBoundary
                 fallback={(err, reset) => (

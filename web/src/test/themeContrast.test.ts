@@ -238,14 +238,14 @@ describe("界面和阅读纸色相互独立", () => {
             expect(pref.interfaceScheme()).toBe("dark");
             pref.applyInterfaceTheme(document.documentElement);
             expect(palette.currentPdfTheme()).toMatchObject({
-                background: "#17140f",
+                background: "#141517",
             });
             media.matches = false;
             media.dispatchEvent(new Event("change"));
             expect(pref.interfaceScheme()).toBe("light");
             pref.applyInterfaceTheme(document.documentElement);
             expect(palette.currentPdfTheme()).toMatchObject({
-                background: "#f5f1e8",
+                background: "#ffffff",
             });
             pref.uiTheme.set("light");
             pref.paperTheme.set("sepia");

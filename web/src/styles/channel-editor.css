@@ -31,7 +31,7 @@
 }
 
 .ch-drawer .ch-cell-in[aria-invalid="true"] {
-    border-color: var(--cinnabar);
+    border-color: var(--danger);
 }
 
 .ch-fetch-models .ch-pick-item code {

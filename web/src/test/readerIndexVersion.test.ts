@@ -89,6 +89,18 @@ async function openReader(id: string) {
 }
 
 describe("阅读器文档与索引版本一致性", () => {
+    it("没有滚动也持久记录阅读，不覆盖页码，版本刷新不重复记入", async () => {
+        const id = "t_first_page";
+        const put = vi.spyOn(api, "putPosition").mockResolvedValue(undefined);
+        const { reload } = await openReader(id);
+        expect(put).toHaveBeenCalledWith(
+            id,
+            { document_version: "v1" },
+            { keepalive: true },
+        );
+        await reload();
+        expect(put).toHaveBeenCalledTimes(1);
+    });
     it("files 先到只预取，以 reader 的版本为准，迟到的预取不能覆盖新译文", async () => {
         const id = "t_race_files";
         const { reader, files, get, store, reload } = await openReader(id);

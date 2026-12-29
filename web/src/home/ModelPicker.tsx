@@ -1,6 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import type { ChannelModel } from "../api/client";
-import Link from "../components/Link";
+import Icon from "../components/Icon";
 import { t } from "../i18n";
 import { TARGET_LANGS } from "../options";
 import { settingsStore } from "../stores/settings";
@@ -16,6 +16,24 @@ const describe = (name: string, model: string, entry?: ChannelModel) =>
         .filter(Boolean)
         .join(" · ");
 
+const localAgent = (model: string) =>
+    (
+        ({
+            "codex-local": "Codex",
+            "claude-local": "Claude Code",
+            "agy-local": "Antigravity · agy",
+            "zcode-local": "ZCode",
+        }) as Record<string, string>
+    )[model] ?? model;
+const language = (id: string) =>
+    (
+        ({
+            "zh-CN": t.workspace.simplified,
+            "zh-TW": t.workspace.traditional,
+            en: "English",
+        }) as Record<string, string>
+    )[id] ?? id;
+
 export default function ModelPicker(props: {
     opts: HomeOptions;
     busy: boolean;
@@ -26,6 +44,7 @@ export default function ModelPicker(props: {
         const v = view();
         const c = v?.channels.find((ch) => ch.id === v.active_id);
         if (!v || !c) return props.opts.optKey().trim() ? t.home.optKey : "";
+        if (c.preset === "local-agent") return localAgent(v.active_model);
         return describe(
             c.name || c.id,
             v.active_model,
@@ -47,7 +66,10 @@ export default function ModelPicker(props: {
                             key: JSON.stringify([c.id, model]),
                             channel: c.id,
                             model,
-                            label: describe(c.name || c.id, model, m),
+                            label:
+                                c.preset === "local-agent"
+                                    ? localAgent(model)
+                                    : describe(c.name || c.id, model, m),
                         },
                     ];
                 });
@@ -62,15 +84,11 @@ export default function ModelPicker(props: {
 
     return (
         <div class="home-pickers">
-            <div>
-                <div class="picker-label">
-                    <label for="home-model">{t.home.channelModel}</label>
-                    <Show when={view()}>
-                        <Link to={{ page: "settings" }}>
-                            {t.home.configure}
-                        </Link>
-                    </Show>
-                </div>
+            <div class="model-menu">
+                <Icon name="agent" size={17} />
+                <label class="screen-reader" for="home-model">
+                    {t.home.channelModel}
+                </label>
                 <select
                     id="home-model"
                     class="tx-select"
@@ -113,8 +131,9 @@ export default function ModelPicker(props: {
                     />
                 </Show>
             </div>
-            <label>
-                <span class="picker-label">{t.home.optLang}</span>
+            <label class="language-menu">
+                <Icon name="language" size={17} />
+                <span class="screen-reader">{t.home.optLang}</span>
                 <select
                     class="tx-select"
                     disabled={props.busy}
@@ -125,10 +144,12 @@ export default function ModelPicker(props: {
                 >
                     <option value="">
                         {t.home.defaultRoute} ·{" "}
-                        {settingsStore.settings()?.target_lang || "…"}
+                        {language(settingsStore.settings()?.target_lang || "…")}
                     </option>
                     <For each={TARGET_LANGS}>
-                        {(lang) => <option value={lang}>{lang}</option>}
+                        {(lang) => (
+                            <option value={lang}>{language(lang)}</option>
+                        )}
                     </For>
                 </select>
             </label>

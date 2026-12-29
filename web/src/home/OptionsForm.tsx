@@ -2,6 +2,7 @@
 // 行描述（label/hint/控件形/信号绑定）由 options.ts 的 optCommon/optAdv
 // 出——本件只留控件渲染（optControl/optRow）与折叠组 JSX。
 
+import Icon from "../components/Icon";
 import { createMemo, For, type JSX, Show } from "solid-js";
 import Segmented from "../components/Segmented";
 import { fmt, t } from "../i18n";
@@ -92,7 +93,7 @@ export default function OptionsForm(props: { opts: HomeOptions }) {
     return (
         <details class="task-opts">
             <summary>
-                {t.home.options}
+                <Icon name="tune" size={15} /> {t.home.options}
                 <Show when={overrideCount() > 0}>
                     <span class="opts-badge">
                         {fmt(
