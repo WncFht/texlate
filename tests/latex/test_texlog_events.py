@@ -10,7 +10,7 @@ r"""texlog 单遍事件流钉点。
 
 from __future__ import annotations
 
-from texlate.compile.texlog import (
+from texlate.compile.log.texlog import (
     iter_log_events,
     match_error_line,
     parse_log_text,

@@ -59,7 +59,7 @@ def build_dossier(
         "cases": cases,
         "work": inv,
         "vault_copies": vault_copies or [],
-        "taxonomy_engine": "compile.taxonomy" if _ruleset() else "unavailable",
+        "taxonomy_engine": "compile.log.taxonomy" if _ruleset() else "unavailable",
     }
     if all_runs is not None:
         d["all_runs"] = all_runs

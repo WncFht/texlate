@@ -536,14 +536,14 @@ def _ensure_en(ctx) -> tuple[Path | None, dict]:
         shutil.rmtree(en_root)  # 无 marker 的存量 = 上次半途崩——重投
     fsutil.copy_mutating(src, en_root)
     # 入口 tex：records 带不来的走 find_main_tex 探测（旧 rec.main 正身）
-    from texlate.compile.mainfile import find_main_tex
+    from texlate.compile.project.mainfile import find_main_tex
 
     main = find_main_tex(en_root)
     if main is None:
         return None, {"unpaired_reason": "no_main_tex"}
     main_rel = main.relative_to(en_root).as_posix()
     from texlate.compile.engine import XelatexEngine
-    from texlate.compile.judge import judge
+    from texlate.compile.log.judge import judge
 
     texmf = _texmf(ctx.paper_dir())
     eng = XelatexEngine(
@@ -708,9 +708,9 @@ spec = Spec(
         # 被测/测具面进 fp：en 编译链（引擎+judge+ 入口探测）+ 本 spec 自身
         # 自动计；pypdf 属 site-packages 无法钉仓内路径——版本随行进 metrics。
         "src/texlate/compile/engine",
-        "src/texlate/compile/judge.py",
-        "src/texlate/compile/mainfile.py",
+        "src/texlate/compile/log/judge.py",
+        "src/texlate/compile/project/mainfile.py",
         "src/texlate/core/texlog.py",
-        "src/texlate/compile/taxonomy.py",
+        "src/texlate/compile/log/taxonomy.py",
     ],
 )

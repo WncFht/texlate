@@ -231,14 +231,14 @@ def _engine():
 def _demote(root: Path) -> int | None:
     """lazy-import zh 侧降级手术——函数缺席（fix 未落）返 None 记 skip。"""
     try:
-        from texlate.compile.layout import demote_wrapfloats
+        from texlate.compile.project.layout import demote_wrapfloats
     except ImportError:
         return None
     return demote_wrapfloats(root)
 
 
 def _find_main(root: Path) -> str:
-    from texlate.compile.mainfile import find_main_tex
+    from texlate.compile.project.mainfile import find_main_tex
 
     m = find_main_tex(root)
     return m.relative_to(root).as_posix() if m else "main.tex"
@@ -530,9 +530,9 @@ spec = Spec(
     lake=True,
     env_probes=["python", "hjfy-pdflatex", "xelatex", "pdftohtml", "pdftotext"],
     code_deps=[
-        "src/texlate/compile/prepare.py",
-        "src/texlate/compile/layout.py",
-        "src/texlate/compile/mainfile.py",
+        "src/texlate/compile/project/prepare.py",
+        "src/texlate/compile/project/layout.py",
+        "src/texlate/compile/project/mainfile.py",
         "src/texlate/compile/engine",
     ],
 )

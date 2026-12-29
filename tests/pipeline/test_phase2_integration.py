@@ -12,8 +12,8 @@ import pytest
 from conftest import RecordingEngine
 
 from texlate.compile.engine import prepare_build
-from texlate.compile.fixops.types import FixContext
-from texlate.compile.texlog import parse_log_text
+from texlate.compile.fix.types import FixContext
+from texlate.compile.log.texlog import parse_log_text
 from texlate.latex.api import parse_tex
 from texlate.latex.model import Chunk, ScanResult, Span
 from texlate.latex.reconstruct import reconstruct, seq_mark_issues, strip_seq_marks

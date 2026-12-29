@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import pytest
 from conftest import MINI_TEX, RecordingEngine, failing_engine
 
-from texlate.compile.fixloop import FixOutcome
+from texlate.compile.fix.fixloop import FixOutcome
 from texlate.llm.client import ChatError
 from texlate.llm.mock import MockTranslator
 from texlate.pipeline.config import PipelineCallbacks, RunConfig

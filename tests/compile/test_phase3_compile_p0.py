@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Self
 
 import pytest
 
-from texlate.compile import fixloop, judge, latex209, layout, taxonomy
+from texlate.compile import latex209
 from texlate.compile.align import assemble, docorder, stream
 from texlate.compile.engine import (
     HJFY_ZH_LOCALIZATION,
@@ -29,12 +29,14 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fixops import _helpers as fix_helpers
-from texlate.compile.fixops import ops_bib, ops_fs
-from texlate.compile.fixops.gates import hjfy_missing_glyph_fallback
-from texlate.compile.fixops.slotrev import table as slotrev_table
-from texlate.compile.fixops.types import FixContext
-from texlate.compile.texlog import parse_log_text
+from texlate.compile.fix import fixloop, ops_bib, ops_fs
+from texlate.compile.fix import helpers as fix_helpers
+from texlate.compile.fix.gates import hjfy_missing_glyph_fallback
+from texlate.compile.fix.slotrev import table as slotrev_table
+from texlate.compile.fix.types import FixContext
+from texlate.compile.log import judge, taxonomy
+from texlate.compile.log.texlog import parse_log_text
+from texlate.compile.project import layout
 
 if TYPE_CHECKING:
     from collections.abc import Callable

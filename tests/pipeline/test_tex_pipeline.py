@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from conftest import MINI_TEX, RecordingEngine
 
 from texlate.compile.engine import CompRes
-from texlate.compile.texlog import parse_log_text
+from texlate.compile.log.texlog import parse_log_text
 from texlate.llm.mock import MockTranslator
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
 from texlate.pipeline.tex import (
@@ -328,7 +328,7 @@ def test_precheck_runs_once_before_logfix_and_skips_in_fixloop(
     """``precheck_pass`` runs exactly once before ``logfix`` and ``run_fixloop`` gets ``skip_precheck=True``."""
     import pytest  # noqa: PLC0415
 
-    from texlate.compile.fixops.types import FixOutcome  # noqa: PLC0415
+    from texlate.compile.fix.types import FixOutcome  # noqa: PLC0415
     from texlate.pipeline import tex_compile as tc  # noqa: PLC0415
 
     assert isinstance(monkeypatch, pytest.MonkeyPatch)

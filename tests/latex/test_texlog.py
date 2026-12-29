@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from texlate.compile.texlog import (
+from texlate.compile.log.texlog import (
     file_stack_at,
     is_project_file,
     looks_like_input_file,

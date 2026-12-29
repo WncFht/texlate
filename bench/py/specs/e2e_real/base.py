@@ -11,7 +11,7 @@ _bootstrap.ensure()
 from specs import _benchlite as benchlib
 from specs._layoutqc.marks import inject_layout_marks
 from specs._shared import _gate, _last_done
-from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
 from texlate.pipeline.tex import base_condition
 
 # ---------------------------------------------------------------- stage: base

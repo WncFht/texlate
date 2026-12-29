@@ -5,7 +5,7 @@ r"""Phase 2 Track B 全面回归与真实二进制冒烟测试（``tests/compile
 - ``apply_shared_layout`` 引擎族分层策略（``hjfy-pdflatex`` 零侵入、``xelatex`` 按需补丁、
   ``expect_cjk=False`` 跳过 CJK 版式、全仓零 ``.25`` ``\floatpagefraction`` 破坏）；
 - ``prepare_build`` 正确透传 ``expect_cjk`` / ``engine_family`` / ``seq_marks``；
-- 被动 ``fixops/ops_layout.py``：仅在日志明确报 ``Too many unprocessed floats`` /
+- 被动 ``fix/ops_layout.py``：仅在日志明确报 ``Too many unprocessed floats`` /
   ``Float(s) lost`` 时触发 ``float_unprocessed_relax``，仅报 ``Float too large`` 时触发
   ``\hsize`` 感知 ``float_oversize_fit``，且 ``tabular_overfull_fit`` 无 ``graphicx`` 选项冲突；
 - ``HjfyPdflatexEngine`` 全部 6 槽中文字体解析 + ``HJFY_CJK_LANG=SC`` + ``bwrap`` 只读挂载；
@@ -31,7 +31,6 @@ from pypdf.generic import ContentStream
 import texlate.compile.engine.base as eng_mod
 import texlate.compile.engine.hjfy as hjfy_mod
 import texlate.core.sandbox as sb
-from texlate.compile import layout as layout_mod
 from texlate.compile import toolchain
 from texlate.compile.align import build_alignment, compute_seqpos
 from texlate.compile.align.stream import _char_stream
@@ -43,23 +42,24 @@ from texlate.compile.engine import (
     XelatexEngine,
     prepare_build,
 )
-from texlate.compile.fixloop import run_fixloop
-from texlate.compile.fixops.ops_layout import (
+from texlate.compile.fix.fixloop import run_fixloop
+from texlate.compile.fix.ops_layout import (
     float_oversize_fit,
     float_unprocessed_relax,
     tabular_overfull_fit,
 )
-from texlate.compile.fixops.types import FixContext
-from texlate.compile.judge import judge_compile
-from texlate.compile.layout import (
+from texlate.compile.fix.types import FixContext
+from texlate.compile.log.judge import judge_compile
+from texlate.compile.log.taxonomy import classify_parsed_log
+from texlate.compile.log.texlog import parse_log_text
+from texlate.compile.project import layout as layout_mod
+from texlate.compile.project.layout import (
     ANCHOR_PREAMBLE,
     FLOAT_SIZING,
     OVERFLOW_MITIGATION,
     apply_shared_layout,
     inject_anchor_preamble,
 )
-from texlate.compile.taxonomy import classify_parsed_log
-from texlate.compile.texlog import parse_log_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -108,7 +108,7 @@ def _bind_sources(cmd: list[str]) -> set[str]:
 
 # ================================================================ 1. 版式与锚点导言策略
 def test_no_float_relax_point25_mutilation_globally() -> None:
-    """全仓 ``compile/layout.py`` 彻底移除 ``FLOAT_RELAX`` 与 ``.25`` ``\\floatpagefraction``。"""
+    """全仓 ``compile/project/layout.py`` 彻底移除 ``FLOAT_RELAX`` 与 ``.25`` ``\\floatpagefraction``。"""
     assert not hasattr(layout_mod, "FLOAT_RELAX")
     assert ".25" not in OVERFLOW_MITIGATION
     assert (

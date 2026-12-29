@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from texlate.compile.mask import apply_edits, group_end, visible_tex
+from texlate.compile.project.mask import apply_edits, group_end, visible_tex
 from texlate.core.texscan import CMD_BOUNDARY, cs_events_spans
 from texlate.latex.model import ws_skip
 

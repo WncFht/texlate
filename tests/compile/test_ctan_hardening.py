@@ -12,7 +12,7 @@ import pytest
 from conftest import MIRROR, make_tar, make_tarxz, tar_dir, tar_reg
 
 from texlate.arxiv.unpack import unpack_tar
-from texlate.compile.ctan import (
+from texlate.compile.engine.ctan import (
     CtanFetchError,
     FetchCaps,
     fetch_package,

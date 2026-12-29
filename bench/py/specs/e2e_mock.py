@@ -61,7 +61,7 @@ from specs._sabotage import (
     SabotageTranslator,
 )
 from texlate.compile.engine import route_project
-from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
 from texlate.pipeline import logfix as logfix_mod
 from texlate.pipeline.config import RunConfig
 from texlate.pipeline.tex import base_condition, run_tex_pipeline

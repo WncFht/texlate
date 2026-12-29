@@ -30,7 +30,7 @@ from specs._shared import (
     _swap_in,
     case_bridge,
 )
-from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
 
 # ---------------------------------------------------------------- stage: fixloop
 

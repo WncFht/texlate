@@ -56,8 +56,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.compile.engine import Engine
-    from texlate.compile.fixops.types import LlmHook
-    from texlate.compile.judge import Verdict
+    from texlate.compile.fix.types import LlmHook
+    from texlate.compile.log.judge import Verdict
     from texlate.llm.glossary import Glossary
     from texlate.llm.types import ChunkResult
 

@@ -26,7 +26,6 @@ from pypdf.generic import DictionaryObject, NameObject, NumberObject
 
 from texlate.compile import toolchain
 from texlate.compile.align.stream import _bdc_seq, _char_stream
-from texlate.compile.cases import CaseSink
 from texlate.compile.engine import (
     CompRes,
     HjfyPdflatexEngine,
@@ -34,11 +33,12 @@ from texlate.compile.engine import (
     engine_for,
     route_project,
 )
-from texlate.compile.fixloop import precheck_pass, run_fixloop
-from texlate.compile.judge import judge_compile
-from texlate.compile.prepare import prepare_common
-from texlate.compile.taxonomy import classify_parsed_log, logfix_bucket_rx
-from texlate.compile.texlog import parse_log_text
+from texlate.compile.fix.fixloop import precheck_pass, run_fixloop
+from texlate.compile.log.cases import CaseSink
+from texlate.compile.log.judge import judge_compile
+from texlate.compile.log.taxonomy import classify_parsed_log, logfix_bucket_rx
+from texlate.compile.log.texlog import parse_log_text
+from texlate.compile.project.prepare import prepare_common
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import reconstruct
 
@@ -530,7 +530,7 @@ def test_extract_tar_safely_enforces_member_and_size_caps(tmp_path: Path) -> Non
     import io  # noqa: PLC0415
     import tarfile  # noqa: PLC0415
 
-    from texlate.compile.fixops.precheck import _extract_tar_safely  # noqa: PLC0415
+    from texlate.compile.fix.precheck import _extract_tar_safely  # noqa: PLC0415
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tf:

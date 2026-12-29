@@ -43,8 +43,8 @@ from typing import TYPE_CHECKING
 import pytest
 from _fuzzkit import fuzz_rng, short, soup_join, soup_pick
 
-import texlate.compile.texlog as texlog_mod
-from texlate.compile.texlog import (
+import texlate.compile.log.texlog as texlog_mod
+from texlate.compile.log.texlog import (
     DOS_EPS_MAGIC,
     file_stack_at,
     is_dos_eps,

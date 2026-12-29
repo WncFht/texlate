@@ -283,7 +283,7 @@ spec = Spec(
     code_deps=[
         "src/texlate/xlat/validate",
         "src/texlate/latex",
-        "src/texlate/compile/mainfile.py",
+        "src/texlate/compile/project/mainfile.py",
         "bench/py/specs/validbench/pseudo.py",
         "bench/py/specs/validbench/corrupt.py",
         "bench/py/specs/validbench/cases.py",

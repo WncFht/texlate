@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from conftest import DOC, scan_doc
 
 from texlate.compile.engine import CompRes
-from texlate.compile.texlog import LogErrorRecord as LogError
+from texlate.compile.log.texlog import LogErrorRecord as LogError
 from texlate.pipeline.logfix import TreeRun, err_signature, err_signatures
 from texlate.pipeline.logfix import attr_localize as _attr_localize
 

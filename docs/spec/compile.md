@@ -1,16 +1,16 @@
 # 编译引擎与自动修复契约
 
-范围：`src/texlate/compile/` 全目录——引擎路由与双引擎（`hjfy-pdflatex` / `xelatex`）、工具链安装、沙箱与子进程、预处理与中文注入、LaTeX 2.09 升级、判定与探测、日志分类、纯 Python 自动修复循环（`fixloop.py` + `fixops/`）。翻译编排与规则校验归 [translate.md](translate.md) 与 [validate.md](validate.md)；双语对齐解码（`compile/align/`）归 [seqpos-decoder.md](seqpos-decoder.md)；解析与锚点注入归 [latex-pipeline.md](latex-pipeline.md)。
+范围：`src/texlate/compile/` 全目录——引擎路由与双引擎（`hjfy-pdflatex` / `xelatex`）、工具链安装、沙箱与子进程、预处理与中文注入、LaTeX 2.09 升级、判定与探测、日志分类、纯 Python 自动修复循环（`compile/fix/`）。翻译编排与规则校验归 [translate.md](translate.md) 与 [validate.md](validate.md)；双语对齐解码（`compile/align/`）归 [seqpos-decoder.md](seqpos-decoder.md)；解析与锚点注入归 [latex-pipeline.md](latex-pipeline.md)。
 
 ## 0. 总览
 
 ```text
 reconstruct 回写树
-  → compile/prepare.py (prepare_common：非 UTF-8 转码、LaTeX 2.09 升级、路径与注释规整)
+  → compile/project/prepare.py (prepare_common：非 UTF-8 转码、LaTeX 2.09 升级、路径与注释规整)
   → compile/engine/route.py (route_project 静态路由)
   → engine.prepare (引擎专属预处理 + 中文支持注入 + 版式保护)
-  → 沙箱编译 (engine.compile) → compile/judge.py 判定
-  → precheck → pipeline/logfix.py 日志归因重译 → compile/fixloop.py (+ pipeline/llmfix.py)
+  → 沙箱编译 (engine.compile) → compile/log/judge.py 判定
+  → precheck → pipeline/logfix.py 日志归因重译 → compile/fix/fixloop.py (+ pipeline/llmfix.py)
   → 跨引擎回退 (hjfy-pdflatex → xelatex，必要时) → zh.pdf
 ```
 
@@ -89,15 +89,15 @@ reconstruct 回写树
 
 ## 3. 预处理、版式与 LaTeX 2.09
 
-### 3.1 通用预处理（`compile/prepare.py`）
+### 3.1 通用预处理（`compile/project/prepare.py`）
 
-`prepare_common` 在回写源码后、引擎编译前执行无条件规整，所有源码正则定位均运行在 `compile/mask.py::visible_tex` 等长遮蔽视图（遮盖 verbatim、注释等原样区域）上并逆序应用编辑以保持行号稳定：
+`prepare_common` 在回写源码后、引擎编译前执行无条件规整，所有源码正则定位均运行在 `compile/project/mask.py::visible_tex` 等长遮蔽视图（遮盖 verbatim、注释等原样区域）上并逆序应用编辑以保持行号稳定：
 
 - 剥离文件头异常字节与非法控制字符，将非 UTF-8 源码及 `.bib`/`.bbl`/`.bst`/`.aux` 辅助文件统一转码为 UTF-8（并截除可能被缓冲劈断的尾部残行）。
 - 仅在此处统一执行一次 LaTeX 2.09 升级（`compile/latex209/`：`upgrade_209` 将 `\documentstyle` 升级为对应 `\documentclass` 与兼容垫片，修复旧式数学字体切换与数学内裸引用），引擎层不再重复调用。
 - 清理或中和已知的损坏中间产物与越界相对路径，复用随稿打包的 `.bbl`，并在 `xelatex` 路径下处理遗留拉丁字体与冲突驱动选项。
 
-### 3.2 版式保护（`compile/layout.py`）
+### 3.2 版式保护（`compile/project/layout.py`）
 
 `apply_shared_layout` 在双引擎前施加共享的保守版式保护：
 
@@ -107,13 +107,13 @@ reconstruct 回写树
 
 ### 3.3 主文件定位、依赖权威与静态探测
 
-- `compile/mainfile.py::find_main_tex`：在顶层深度识别含 `\documentclass` 且在 `\input` 闭包内含 `\begin{document}` 的主文件，按辅助文件降权、常见主名、目录深度与正文体量排序；无主文件时通过 `classify_no_main` 区分 LaTeX 2.09、plain TeX 与非源码。
-- `compile/deps.py::compiled_dependencies`：以编译器实测记录（`.fls` `INPUT` 行）作为工程实际参与编译的文件集合权威，静态 `\input` 扫描仅用于首次编译失败前的兜底估算。
-- `compile/probe.py`：提供静态 preamble 依赖探测作为诊断辅助，不阻塞主编译链。
+- `compile/project/mainfile.py::find_main_tex`：在顶层深度识别含 `\documentclass` 且在 `\input` 闭包内含 `\begin{document}` 的主文件，按辅助文件降权、常见主名、目录深度与正文体量排序；无主文件时通过 `classify_no_main` 区分 LaTeX 2.09、plain TeX 与非源码。
+- `compile/engine/deps.py::compiled_dependencies`：以编译器实测记录（`.fls` `INPUT` 行）作为工程实际参与编译的文件集合权威，静态 `\input` 扫描仅用于首次编译失败前的兜底估算。
+- `compile/project/probe.py`：提供静态 preamble 依赖探测作为诊断辅助，不阻塞主编译链。
 
-## 4. 判定与日志分类（`compile/judge.py` + `compile/taxonomy.py`）
+## 4. 判定与日志分类（`compile/log/judge.py` + `compile/log/taxonomy.py`）
 
-### 4.1 编译判定（`compile/judge.py`）
+### 4.1 编译判定（`compile/log/judge.py`）
 
 `judge(res, *, expect_cjk, log_text) -> Verdict` 综合退出状态、PDF 存在性、错误分类与文字层探针给出 `clean` / `partial` / `fail`：
 
@@ -121,19 +121,19 @@ reconstruct 回写树
 - `expect_cjk=True` 时经 `pdftotext` 检查 CJK 字符产出：零中文字节直接触发 `tofu_veto` 判 `fail`，避免“有 PDF 但全是豆腐块或漏译”的静默故障；少量缺字或非阻塞警告落入 `partial` 并记录 `reasons`/`notes`。
 - 检查缺失字符计数（排除 `nullfont` 试排与良性扫描）、机位占位符审计与定理重述宏风险。
 
-### 4.2 日志解析与错误分类（`core/texlog.py` + `compile/taxonomy.py`）
+### 4.2 日志解析与错误分类（`core/texlog.py` + `compile/log/taxonomy.py`）
 
 `core/texlog.py` 是 `.log` 解析的唯一底层实现，统一提取 `^!` 与 `file:line:` 错误记录、括号文件栈（含 EOF 弹出栈顶归因）及关键警告（如非法 UTF-8、U+FFFD、缺字、缺图、overfull hbox、超大浮动体）。
 
-`compile/taxonomy.py` 将解析后的日志映射为规范化的 `(category, payload)` 错误类别，供判定器与修复循环消费，并支持多候选错误提取（`err_candidates`）用于首错无法直接修复时的次级匹配。
+`compile/log/taxonomy.py` 将解析后的日志映射为规范化的 `(category, payload)` 错误类别，供判定器与修复循环消费，并支持多候选错误提取（`err_candidates`）用于首错无法直接修复时的次级匹配。
 
-## 5. 纯 Python 自动修复循环（`compile/fixloop.py` + `compile/fixops/`）
+## 5. 纯 Python 自动修复循环（`compile/fix/`）
 
 编译自动修复循环完全由类型化 Python 规则实现（无 YAML/DSL 解析器），按三阶段组织：
 
-- **Gate 阶段（`fixops/gates.py`）**：每轮分类后优先评估跨引擎与策略门控（如 `hjfy-pdflatex` 遇到段错误、Unicode 宏包冲突或大量缺字时立即中止本引擎并交由编排层切至 `xelatex`）。
-- **Precheck 阶段（`fixops/precheck.py`）**：编译前一次性清理明确结构问题（伪装 tar blob 展开、子文件多余 `\documentclass` 剥离、机位参数回退 `fixops/slotrev/`、构建指令提取）。
-- **Loop 阶段（`fixops/loop.py` + `fixops/shims.py`）**：在 `max_rounds`（默认 8 轮）内每轮按顺序匹配首条适用规则、应用单一修复并重编，覆盖：
+- **Gate 阶段（`fix/gates.py`）**：每轮分类后优先评估跨引擎与策略门控（如 `hjfy-pdflatex` 遇到段错误、Unicode 宏包冲突或大量缺字时立即中止本引擎并交由编排层切至 `xelatex`）。
+- **Precheck 阶段（`fix/precheck.py`）**：编译前一次性清理明确结构问题（伪装 tar blob 展开、子文件多余 `\documentclass` 剥离、机位参数回退 `fix/slotrev/`、构建指令提取）。
+- **Loop 阶段（`fix/loop.py` + `fix/shims.py`）**：在 `max_rounds`（默认 8 轮）内每轮按顺序匹配首条适用规则、应用单一修复并重编，覆盖：
     - 缺失文件与宏包：主包装提升、工程内文件归位、TikZ/PGF 库与 Babel 语言文件补装、TeX Live 宏包/TFM 安装、常见旧期刊最小垫片（`shims.py`）。
     - 图形与资产：EPS→PDF 转换与后缀松绑、大小写文件名链接、坏 PDF 资产净化、缺失图片占位。
     - 编码与中间产物：非 UTF-8 重编码、截断 `.aux`/`.toc` 清理再生。
@@ -146,7 +146,7 @@ reconstruct 回写树
 - **去重与停滞检测**：按 `(rule_id, payload)` 去重；同一错误签名连续出现达到上限且本轮无有效变更时提前退出为 `stuck`。
 - **入口保底（floor snapshot）**：修复前备份入口已存在的 PDF；若修复耗尽导致无 PDF 且非策略拒绝，则恢复入口 PDF 并标记回退，防止修复使结果劣化。
 - **LLM 升级钩子（`pipeline/llmfix.py::LlmFixer`）**：当确定性规则无法覆盖当前错误且配置了可用模型时，作为低优先级兜底被调用。补丁应用前经过四重校验：工作目录相对路径限制、仅允许 `.tex`/`.sty`/`.cls`、禁止危险原语（`\write18`/`\directlua`/管道输入等）以及精确单次匹配替换。
-- **病例沉淀（`compile/cases.py`）**：按需记录每轮分类、动作与终态，供离线回归与评测分析。
+- **病例沉淀（`compile/log/cases.py`）**：按需记录每轮分类、动作与终态，供离线回归与评测分析。
 
 ### 参考文献
 

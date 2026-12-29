@@ -3,7 +3,7 @@ r"""compilebench — corpus 原文直编基线评测器（``compilebench_v3.py``
 每格 = (paper × cond × engine)：``arm`` = cond（``baseline`` 原文直编 /
 ``zh`` normalize+prepare_chinese(ctex) 后直编，docs/spec/benchmark.md §B3
 网格），``variant`` = ``{engine}@{EPOCH}``。判定走产品
-``engine_for`` + ``compile.judge``（expect_cjk=False），冷 TEXMF 沙箱
+``engine_for`` + ``compile.log.judge``（expect_cjk=False），冷 TEXMF 沙箱
 （每篇 ``paper_dir()/_texmf`` 独立 TEXMFHOME/VAR/CONFIG，同 paper 各格
 经 same_id_serial 串行共享）。
 
@@ -299,7 +299,7 @@ def _cold_texmf(pdir: Path) -> Path:
 def _run_engine(eng_name: str, wdir: Path, main_rel: str, texmf: Path):
     """产品 engine.compile + judge —— 参数面逐行对齐旧驱动。"""
     from texlate.compile.engine import engine_for
-    from texlate.compile.judge import judge
+    from texlate.compile.log.judge import judge
 
     kw: dict = {}
     if eng_name == "xelatex":
@@ -393,8 +393,8 @@ def _cb_compile(ctx) -> dict:
     """run_paper 单格化：src 投影 → route/find_main 检测 → （zh 臂
     normalize+inject）→ 产品引擎编译 + judge → case+metrics 全字段。"""
     from texlate.compile.engine import InjectRejectError, prepare_build, route_project
-    from texlate.compile.mainfile import classify_no_main, find_main_tex
-    from texlate.compile.prepare import prepare_common
+    from texlate.compile.project.mainfile import classify_no_main, find_main_tex
+    from texlate.compile.project.prepare import prepare_common
 
     prepare_chinese = prepare_build
     normalize_project = prepare_common

@@ -2,7 +2,7 @@ r"""唯一 ``Engine`` Protocol + ``CompRes`` + ``_TeXLiveBase``（``compile/engi
 
 彻底废除旧 ``_xelatex/`` 四 Mixin、``_eng.`` monkeypatch 缝与 ``_tectonic.py``：
 ``HjfyPdflatexEngine`` 与 ``XelatexEngine`` 共用唯一基座 ``_TeXLiveBase``，
-编译末一次性运行 ``compile.texlog.parse_log_text`` 落 ``CompRes.parsed_log``。
+编译末一次性运行 ``compile.log.texlog.parse_log_text`` 落 ``CompRes.parsed_log``。
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 
-from texlate.compile.deps import compiled_dependencies
-from texlate.compile.engine import _pkg
-from texlate.compile.engine._cache import load_search_cache
-from texlate.compile.texlog import (
+from texlate.compile.engine import pkg
+from texlate.compile.engine.cache import load_search_cache
+from texlate.compile.engine.deps import compiled_dependencies
+from texlate.compile.log.texlog import (
     DRIVER_FATAL_RE,
     ParsedLog,
     driver_fatal_line,
@@ -424,7 +424,7 @@ def _bibdata_resolvable(aux_text: str, wdir: Path, out: Path) -> bool:
     return False
 
 
-def run_biber(  # noqa: PLR0913 -- 跨 engine/base 与 fixops/ops_bib 共用的 biber 执行入口
+def run_biber(  # noqa: PLR0913 -- 跨 engine/base 与 fix/ops_bib 共用的 biber 执行入口
     stem: str,
     *,
     wdir: Path,
@@ -548,7 +548,7 @@ class _TeXLiveBase:
 
     def probe_file(self, fname: str, *, cwd: Path | None = None) -> str | None:
         """经本地目录与 ``kpsewhich`` 探测文件可解析路径（带进程内 memo）。"""
-        return _pkg.probe_file(
+        return pkg.probe_file(
             fname,
             cwd=cwd,
             texmfhome=self.texmfhome,
@@ -558,7 +558,7 @@ class _TeXLiveBase:
 
     def filemap(self, fname: str) -> list[str]:
         """``FILEMAP_OVERRIDES`` 优先 → ``TlpdbIndex`` → ``tlmgr`` 反查宏包名。"""
-        return _pkg.filemap(
+        return pkg.filemap(
             fname,
             repository=self.repository,
             search_cache=self._search_cache_map(),
@@ -567,7 +567,7 @@ class _TeXLiveBase:
 
     def install_file(self, fname: str, *, font_related: bool = False) -> bool:
         """``tlmgr --usermode install`` + CTAN overlay + doc-only 搬迁兜底。"""
-        ok, inited = _pkg.install_file(
+        ok, inited = pkg.install_file(
             fname,
             font_related=font_related,
             texmfhome=self.texmfhome,
@@ -584,7 +584,7 @@ class _TeXLiveBase:
 
     def rebuild_fontmaps(self) -> bool:
         """``updmap-user`` 重建用户级字体映射。"""
-        return _pkg.rebuild_fontmaps(
+        return pkg.rebuild_fontmaps(
             usertree_env_fn=self._usertree_env,
             probe_cache=self._probe_cache,
         )

@@ -13,21 +13,21 @@ import re
 from pathlib import Path
 from typing import Final, Literal
 
-from texlate.compile._docseams import (
+from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
+from texlate.compile.project.docseams import (
     _sentinel_wrap,
     _splice_after_seams,
     _splice_before_document,
     find_docclass_ends,
 )
-from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
-from texlate.compile.mainfile import _resolve_input
-from texlate.compile.mask import (
+from texlate.compile.project.mainfile import _resolve_input
+from texlate.compile.project.mask import (
     TEX_SOURCE_SUFFIXES,
     apply_edits,
     group_end,
     visible_tex,
 )
-from texlate.compile.prepare import (
+from texlate.compile.project.prepare import (
     _DRIVER_PACKAGES,
     iter_project_files,
     read_tex_bytes,

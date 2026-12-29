@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from texlate.compile.align import assemble
-from texlate.compile.layout import ANCHOR_PREAMBLE, inject_anchor_preamble
+from texlate.compile.project.layout import ANCHOR_PREAMBLE, inject_anchor_preamble
 from texlate.core.models import ChunkIn
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import (
@@ -735,7 +735,7 @@ class TestServerStoreAndInvalidation:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from texlate.compile.engine.base import CompRes  # noqa: PLC0415
-        from texlate.compile.judge import Verdict  # noqa: PLC0415
+        from texlate.compile.log.judge import Verdict  # noqa: PLC0415
         from texlate.pipeline import logfix  # noqa: PLC0415
 
         tex = (
@@ -948,7 +948,7 @@ class TestServerStoreAndInvalidation:
         def _fake_compile_and_judge(
             *_a: object, **_kw: object
         ) -> tuple[CompRes, object]:
-            from texlate.compile.judge import Verdict  # noqa: PLC0415
+            from texlate.compile.log.judge import Verdict  # noqa: PLC0415
 
             pdf = tmp_path / "retr_zh.pdf"
             _make_pdf(pdf, "zh", dest_name="tlxs.1001")

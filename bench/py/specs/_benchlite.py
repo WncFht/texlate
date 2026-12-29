@@ -238,8 +238,8 @@ def judge_dict(res, *, expect_cjk: bool) -> dict:
     ``{cat, pay}``（M1 物化，still-manual-audit-2026-09-17）——records 侧
     聚合桶 (other/errors>3/syntax) 由 dossier/triage 直读细分。
     """
-    from texlate.compile.judge import judge
-    from texlate.compile.texlog import parse_comp_log as _log_parse
+    from texlate.compile.log.judge import judge
+    from texlate.compile.log.texlog import parse_comp_log as _log_parse
 
     v = judge(res, expect_cjk=expect_cjk)
     return {
@@ -275,8 +275,8 @@ def judge_dict(res, *, expect_cjk: bool) -> dict:
 def _taxonomy_of(res) -> dict:
     """CompRes → taxonomy ``{cat, pay}`` (first_error 二级类)。"""
     try:
-        from texlate.compile.taxonomy import classify_parsed_log
-        from texlate.compile.texlog import parse_comp_log
+        from texlate.compile.log.taxonomy import classify_parsed_log
+        from texlate.compile.log.texlog import parse_comp_log
 
         pl = parse_comp_log(res)
         cat, pay = classify_parsed_log(

@@ -10,7 +10,7 @@ _bootstrap.ensure()
 
 from specs._shared import _gate
 from specs.soak.items import _HYDRATABLE, _catalog
-from texlate.compile.mainfile import find_main_tex
+from texlate.compile.project.mainfile import find_main_tex
 
 #: fmt 死路词表（本路径永不可解——reject 的 manifest_dead_end 系）。
 _BAD_FMTS = frozenset({"stub", "pdf", "error"})

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from texlate.compile.prepare import (
+from texlate.compile.project.prepare import (
     prepare_common,
     use_bundled_bibliography,
 )

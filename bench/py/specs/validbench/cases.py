@@ -31,7 +31,7 @@ PARSE_TIMEOUT_S = 30
 
 def _pick_root(src: Path) -> Path | None:
     """find_main_tex 定主档 (产品同款启发式); 无候选退最大 .tex."""
-    from texlate.compile.mainfile import find_main_tex
+    from texlate.compile.project.mainfile import find_main_tex
 
     m = find_main_tex(src)
     if m is not None:

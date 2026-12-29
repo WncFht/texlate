@@ -19,17 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.compile._docseams import find_docclass_ends
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
 from texlate.compile.engine.xelatex import InjectRejectError, XelatexEngine
-from texlate.compile.layout import apply_shared_layout, inject_anchor_preamble
-from texlate.compile.mainfile import (
+from texlate.compile.project.docseams import find_docclass_ends
+from texlate.compile.project.layout import apply_shared_layout, inject_anchor_preamble
+from texlate.compile.project.mainfile import (
     _MAIN_TEX_SUFFIXES,
     _resolve_input,
     find_main_tex,
 )
-from texlate.compile.mask import group_end, visible_tex
-from texlate.compile.prepare import iter_project_files, read_tex_safe
+from texlate.compile.project.mask import group_end, visible_tex
+from texlate.compile.project.prepare import iter_project_files, read_tex_safe
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.texscan import clean_decl_name, iter_input_args
 

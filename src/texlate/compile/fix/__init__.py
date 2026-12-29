@@ -1,0 +1,35 @@
+r"""纯 Python 修复算子与规则表。"""
+
+from __future__ import annotations
+
+from texlate.compile.fix.gates import GATE_RULES
+from texlate.compile.fix.loop import LOOP_RULES
+from texlate.compile.fix.precheck import PRECHECK_RULES
+from texlate.compile.fix.shims import (
+    JOURNAL_CS_POLYFILL,
+    LEGACY_JOURNAL_SHIMS,
+    LegacyShim,
+    legacy_journal_shim,
+)
+from texlate.compile.fix.types import (
+    FixActionResult,
+    FixContext,
+    FixOutcome,
+    FixRule,
+    LlmHook,
+)
+
+__all__ = [
+    "GATE_RULES",
+    "JOURNAL_CS_POLYFILL",
+    "LEGACY_JOURNAL_SHIMS",
+    "LOOP_RULES",
+    "PRECHECK_RULES",
+    "FixActionResult",
+    "FixContext",
+    "FixOutcome",
+    "FixRule",
+    "LegacyShim",
+    "LlmHook",
+    "legacy_journal_shim",
+]

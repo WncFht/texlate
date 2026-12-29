@@ -17,7 +17,7 @@ from texlate.compile.latex209.tables import (
     _KERNEL_OPTS,
     _PKG_OPTS,
 )
-from texlate.compile.mask import visible_tex
+from texlate.compile.project.mask import visible_tex
 from texlate.core.encoding import decode_tex
 from texlate.core.fs import is_tar_disguised
 

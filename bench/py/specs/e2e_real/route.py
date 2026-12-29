@@ -9,7 +9,7 @@ _bootstrap.ensure()
 from specs._shared import _gate
 from specs.e2e_real.frame import _frame_sha
 from texlate.compile.engine import route_project
-from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
 
 # ---------------------------------------------------------------- stage: route
 

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from texlate.compile.align import extract_landmarks
-from texlate.compile.layout import THEOREM_ANCHOR_SHIM, inject_shared_preamble
+from texlate.compile.project.layout import THEOREM_ANCHOR_SHIM, inject_shared_preamble
 
 DOC = (
     "\\documentclass{amsart}\n"

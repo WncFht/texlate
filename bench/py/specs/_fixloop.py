@@ -39,8 +39,8 @@ from specs import _bootstrap
 _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
-from texlate.compile.ctan import TlpdbIndex
 from texlate.compile.engine import HjfyPdflatexEngine, XelatexEngine
+from texlate.compile.engine.ctan import TlpdbIndex
 from texlate.core.sandbox import child_env, find_tool, run_process
 
 _rs_cache = None

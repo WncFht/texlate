@@ -15,9 +15,9 @@ import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.mainfile import classify_no_main, find_main_tex
-from texlate.compile.prepare import prepare_common
-from texlate.compile.probe import deps_diff, target_probe
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.prepare import prepare_common
+from texlate.compile.project.probe import deps_diff, target_probe
 from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
@@ -65,7 +65,7 @@ def prepare_base(
 ) -> tuple[str, dict[str, Any]]:
     """从 ``src_dir`` 创建不可变、引擎无关的 ``base/`` 目录。
 
-    仅执行 ``compile.prepare.prepare_common()``，绝不将 ``fontspec``/``xeCJK``/
+    仅执行 ``compile.project.prepare.prepare_common()``，绝不将 ``fontspec``/``xeCJK``/
     ``ctex`` 或引擎专属锚点写入 ``base/``。
     """
     cb = callbacks or PipelineCallbacks()

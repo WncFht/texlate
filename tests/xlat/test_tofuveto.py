@@ -15,7 +15,7 @@ import pytest
 from conftest import judge_mod, make_comp_res
 
 from texlate.compile.engine.xelatex import inject_xetex_cjk
-from texlate.compile.judge import judge
+from texlate.compile.log.judge import judge
 
 
 def _prep(root: Path, name: str = "main.tex") -> dict:

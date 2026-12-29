@@ -1,6 +1,6 @@
 """paired_slot_diff：src↔zh 机位实参配对 diff 探针单测。"""
 
-from texlate.compile.judge import paired_slot_diff
+from texlate.compile.log.judge import paired_slot_diff
 
 REL = "main.tex"
 

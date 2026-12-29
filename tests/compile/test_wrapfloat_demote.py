@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from texlate.compile.layout import (
+from texlate.compile.project.layout import (
     apply_shared_layout,
     demote_wrapfloats,
 )
-from texlate.compile.layout import demote_wrapfloats_text as _demote_wrapfloats_text
+from texlate.compile.project.layout import (
+    demote_wrapfloats_text as _demote_wrapfloats_text,
+)
 
 prepare_chinese = apply_shared_layout
 

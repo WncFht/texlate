@@ -518,7 +518,7 @@ def case_bridge(ctx):
     由账道末行胜天然覆盖）。fixloop_bench 的具名 kwargs
     (corpus_id/cond/engine) 由 ``**kw`` 直通承载。惰性 CaseSink 载入：
     本模块顶层不依赖 texlate。"""
-    from texlate.compile.fixloop import CaseSink
+    from texlate.compile.fix.fixloop import CaseSink
 
     class _CaseBridge(CaseSink):
         def __init__(self, ctx) -> None:

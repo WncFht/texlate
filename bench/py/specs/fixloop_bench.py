@@ -1,7 +1,7 @@
 """fixloop_bench — B3 营救率评测器（原 ``bench/py/fixloop_bench.py`` baseline 臂）。
 
 每篇 × 每引擎一格：湖投影 → 剥 mode 拷贝 → 产品化
-``texlate.compile.fixloop.fixloop``（编译→logparse→taxonomy→规则修复→重编，
+``texlate.compile.fix.fixloop.fixloop``（编译→logparse→taxonomy→规则修复→重编，
 ≤ruleset max_rounds=8 轮）。营救率 = baseline FAIL 格内经 fixloop 出
 pdf/clean 层的比例——聚合归分析动词，本 spec 只落逐格 verdict
 + baseline 对拍字段进 eval_records。
@@ -82,7 +82,7 @@ from specs import _fixloop as _flx
 from specs import _select as _sel  # run 期收窄单源（ids/only/n 管道）
 from specs._shared import case_bridge
 from texlate.compile.engine import route_project
-from texlate.compile.fixloop import run_fixloop
+from texlate.compile.fix.fixloop import run_fixloop
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = Path(os.environ.get("TEXLATE_CORPUS", str(ROOT / "bench/corpus")))
@@ -456,14 +456,12 @@ spec = Spec(
     code_deps=[
         # 被测面进 fp：fixloop 引擎 + 规则库 + 配方层 + 引擎/装包/路由件——
         # 任一改动 → stale 标记（重测 = bump EPOCH 换 cell 键）。
-        "src/texlate/compile/fixloop.py",
-        "src/texlate/compile/fixops",
+        "src/texlate/compile/fix",
         "bench/py/specs/_fixloop.py",
         "src/texlate/compile/engine",
-        "src/texlate/compile/ctan.py",
-        "src/texlate/compile/mainfile.py",
-        "src/texlate/compile/judge.py",
-        "src/texlate/compile/taxonomy.py",
+        "src/texlate/compile/project/mainfile.py",
+        "src/texlate/compile/log/judge.py",
+        "src/texlate/compile/log/taxonomy.py",
         "src/texlate/core/texlog.py",
         "src/texlate/compile/toolchain.py",
     ],

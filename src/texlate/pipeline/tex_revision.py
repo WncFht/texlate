@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.compile.engine import CompRes
-    from texlate.compile.judge import Verdict
+    from texlate.compile.log.judge import Verdict
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
     from texlate.llm.glossary import Glossary

@@ -13,8 +13,8 @@ _bootstrap.ensure()
 
 from specs._shared import _gate, _swap_in
 from texlate.compile.engine import route_project
-from texlate.compile.mainfile import classify_no_main, find_main_tex
-from texlate.compile.prepare import prepare_common
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.prepare import prepare_common
 
 normalize_project = prepare_common
 from texlate.latex.api import scan_tex_tree

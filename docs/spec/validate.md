@@ -58,7 +58,7 @@
 
 ## 4. 编译日志解析与告警（`core/texlog.py`）
 
-`core/texlog.py` 统一承担 `.log` 文本解析与告警抽取，供 `compile/judge.py`、`compile/taxonomy.py`、`compile/fixloop.py` 与 `pipeline/logfix.py` 共享：
+`core/texlog.py` 统一承担 `.log` 文本解析与告警抽取，供 `compile/log/judge.py`、`compile/log/taxonomy.py`、`compile/fix/fixloop.py` 与 `pipeline/logfix.py` 共享：
 
 - **双格式错误识别**：同时识别传统 `^!` 行与 `-file-line-error` 输出的 `file:line:` 行，并排除各类 `Warning` 与汇总尾行。
 - **文件栈与 EOF 归因**：按括号栈跟踪出错时的活动文件；面对 `File ended while scanning` 等弹栈错误，从错误行前邻近弹出的文件恢复肇事文件（`eof_file`）。
@@ -85,7 +85,7 @@ L2 编排层（`pipeline/tex.py`）的编译修复顺序固定为：**`precheck`
 | 规则校验 | `RulesReport.ok` / 严重级 | `error` / `warn`                                 | `xlat/validate/report.py` |
 | 拦截网   | `check_veto`              | 5 类硬否决网（命中即拒绝缓存/回退原文）          | `xlat/validate/veto.py`   |
 | 日志解析 | `ParsedLog`               | `n_errors`、`errors`、`warnings`、`warnings_sys` | `core/texlog.py`          |
-| 编译判决 | `Verdict.status`          | `clean` / `partial` / `fail`                     | `compile/judge.py`        |
+| 编译判决 | `Verdict.status`          | `clean` / `partial` / `fail`                     | `compile/log/judge.py`    |
 
 ### 参考文献
 

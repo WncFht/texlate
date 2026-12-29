@@ -25,7 +25,7 @@ from specs._shared import (
     _xlat_marker,
 )
 from texlate.compile.engine import InjectRejectError, prepare_build, route_project
-from texlate.compile.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
 
 prepare_chinese = prepare_build
 

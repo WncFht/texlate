@@ -12,7 +12,7 @@ import pytest
 from conftest import make_comp_res as _res
 
 from texlate.compile.engine import CompRes
-from texlate.compile.judge import count_missing_chars, judge, log_died_mid_doc
+from texlate.compile.log.judge import count_missing_chars, judge, log_died_mid_doc
 
 
 # ---------------------------------------------------------------- judge
@@ -119,7 +119,7 @@ def test_judge_signal_death_masked_by_later_pass(tmp_path: Path) -> None:
 
 def _judge_mod() -> ModuleType:
     """judge 子模块对象（包级 re-export 的同名函数遮蔽了模块属性路径）。"""
-    return importlib.import_module("texlate.compile.judge")
+    return importlib.import_module("texlate.compile.log.judge")
 
 
 def test_judge_cjk_zero_dirty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

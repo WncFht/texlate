@@ -421,7 +421,7 @@ class RecordingEngine:
         import asyncio  # noqa: PLC0415
 
         from texlate.compile.engine import CompRes  # noqa: PLC0415
-        from texlate.compile.texlog import parse_log_text  # noqa: PLC0415
+        from texlate.compile.log.texlog import parse_log_text  # noqa: PLC0415
 
         if should_cancel is not None and should_cancel():
             raise asyncio.CancelledError
@@ -489,7 +489,7 @@ def judge_mod() -> ModuleType:
     """judge 子模块对象（包级 re-export 同名函数遮蔽模块属性路径）。"""
     import importlib  # noqa: PLC0415
 
-    return importlib.import_module("texlate.compile.judge")
+    return importlib.import_module("texlate.compile.log.judge")
 
 
 def make_comp_res(
@@ -506,7 +506,7 @@ def make_comp_res(
     钉 ``/nonexistent.pdf`` + 1024（fuzz/misschar 臂只读 log，不碰 pdf 路径）。
     """
     from texlate.compile.engine import CompRes  # noqa: PLC0415
-    from texlate.compile.texlog import parse_log_text  # noqa: PLC0415
+    from texlate.compile.log.texlog import parse_log_text  # noqa: PLC0415
 
     res = CompRes(engine="xelatex")
     res.ok = not timed_out

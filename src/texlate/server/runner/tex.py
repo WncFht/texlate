@@ -10,8 +10,8 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.compile.cases import CaseSink
 from texlate.compile.engine import RouteDecision, engine_for, route_project
+from texlate.compile.log.cases import CaseSink
 from texlate.core.config import (
     ENV_NO_RESID_SWEEP,
     ENV_NO_SEQ_MARKS,

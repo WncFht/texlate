@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 from conftest import DOC, scan_doc
 
-from texlate.compile.layout import ANCHOR_PREAMBLE as _ANCHOR_PREAMBLE
+from texlate.compile.project.layout import ANCHOR_PREAMBLE as _ANCHOR_PREAMBLE
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
     reconstruct,

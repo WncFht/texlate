@@ -34,7 +34,7 @@ from texlate.compile.latex209.tables import (
     _STD_CLASSES,
     _TOPSKIP_ASSIGN_RE,
 )
-from texlate.compile.mask import visible_tex
+from texlate.compile.project.mask import visible_tex
 from texlate.core.sandbox import child_env, run_process
 from texlate.core.texscan import (
     DOCSTYLE_DECL_RX,

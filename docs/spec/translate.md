@@ -11,7 +11,7 @@ latex.api.scan_tex_tree (chunks[])
   → 文档术语过滤 + 冻结 system 前缀
   → 按角色组织 user 消息，按成员限定标记提示
   → 全量装箱成批 / 超长块切分 → 并发 worker 池 + 重试阶梯 → xlat/validate 即时校验与拦截网
-  → reconstruct 回写源码 → compile/prepare 预处理与注入 → 编译 + logfix + fixloop
+  → reconstruct 回写源码 → compile/project/prepare 预处理与注入 → 编译 + logfix + fixloop
 ```
 
 核心原则：**出 PDF 不等于翻译成功**。占位符完整性、残余英文、危险控制序列与中文产出判定独立于编译器运行[^texglot]。

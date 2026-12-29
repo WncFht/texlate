@@ -12,8 +12,8 @@ from conftest import DOC, scan_doc
 
 from texlate.arxiv.html import parse_arxiv_html
 from texlate.compile.engine import CompRes
-from texlate.compile.fixloop import FixContext
-from texlate.compile.texlog import parse_log_text
+from texlate.compile.fix.fixloop import FixContext
+from texlate.compile.log.texlog import parse_log_text
 from texlate.core.models import ChunkIn
 from texlate.formats.common import ExportReport
 from texlate.llm.mock import MockTranslator
@@ -112,7 +112,7 @@ class TestLogfix:
             parsed_log=parse_log_text("Output written on disk.\n", project_root=work),
             rc=0,
         )
-        from texlate.compile.judge import Verdict  # noqa: PLC0415
+        from texlate.compile.log.judge import Verdict  # noqa: PLC0415
 
         rep, last_res, verdict = asyncio.run(
             alogfix_round(

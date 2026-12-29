@@ -14,7 +14,7 @@
 ## 2. 注释引用纪律
 
 - **禁引 `tmp/` 路径作证据源**。`tmp/` 是 gitignored 临时区，清仓即断链；持久证据指针使用 `git show <sha>:<path>` 或已入库仓相对路径。
-- **跨文件锚写「模块 + 符号名」**（例如 `compile.fixops.loop.run_fix_ops`、`pipeline.tex.run_tex_pipeline`），不写易漂移的裸行号。`file:L###` 仅在带 commit 锚的取证记录中允许（`foo.py@abc1234:L123`）。
+- **跨文件锚写「模块 + 符号名」**（例如 `compile.fix.loop.run_fix_ops`、`pipeline.tex.run_tex_pipeline`），不写易漂移的裸行号。`file:L###` 仅在带 commit 锚的取证记录中允许（`foo.py@abc1234:L123`）。
 - 引用 spec 优先写文件与主题标题；移动或合并章节时同步修复全部引用。
 - 涉及时效的状态说明标注日期戳（例如 `（2026-10 时点）`）。
 

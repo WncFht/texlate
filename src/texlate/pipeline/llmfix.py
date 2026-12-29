@@ -13,15 +13,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.compile.fixops.types import FixActionResult
+from texlate.compile.fix.types import FixActionResult
 from texlate.core.fs import safe_resolve
 from texlate.core.text import JSON_FENCE_RX
 from texlate.llm.client import usage_stage
 from texlate.llm.translator import call_translator
 
 if TYPE_CHECKING:
-    from texlate.compile.fixops.types import FixContext, LlmHook
-    from texlate.compile.texlog import ParsedLog
+    from texlate.compile.fix.types import FixContext, LlmHook
+    from texlate.compile.log.texlog import ParsedLog
     from texlate.llm.translator import Translator
 
 DEFAULT_TIMEOUT_S: Final = 60.0
@@ -263,7 +263,7 @@ def _apply_patches(
 
 
 class LlmFixer:
-    """面向 ``compile.fixloop`` 的统一 LLM 回退补丁执行器（``LlmHook`` 实现）。
+    """面向 ``compile.fix.fixloop`` 的统一 LLM 回退补丁执行器（``LlmHook`` 实现）。
 
     直接复用任务级 ``Translator``，在同步 ``to_thread`` 修复线程内通过
     ``asyncio.run_coroutine_threadsafe`` 桥接回主事件循环，零私有 ``ChatClient``、
@@ -389,7 +389,7 @@ class LlmFixer:
 
 
 def make_llm_hook(**kwargs: Any) -> LlmHook:  # noqa: ANN401
-    """构造与 ``compile.fixloop`` 兼容的 ``LlmFixer`` 钩子。"""
+    """构造与 ``compile.fix.fixloop`` 兼容的 ``LlmFixer`` 钩子。"""
     return LlmFixer(**kwargs)
 
 

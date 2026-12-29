@@ -1,7 +1,7 @@
 r"""L2 编译错误归因、分块反馈重译与修复循环辅助（``pipeline/logfix.py``）。
 
-直接消费 ``latex.reconstruct.reconstruct_with_spans``、``compile.texlog.ParsedLog`` 与
-``compile.taxonomy.logfix_bucket_rx``，支持引擎无关安全锚点重拼接，并导出
+直接消费 ``latex.reconstruct.reconstruct_with_spans``、``compile.log.texlog.ParsedLog`` 与
+``compile.log.taxonomy.logfix_bucket_rx``，支持引擎无关安全锚点重拼接，并导出
 ``pipeline.llmfix`` 中的 ``LlmFixer``、``Patch`` 与 ``make_llm_hook``。
 """
 
@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.engine import InjectRejectError, prepare_build
-from texlate.compile.judge import paired_slot_diff
-from texlate.compile.taxonomy import logfix_bucket_rx
-from texlate.compile.texlog import (
+from texlate.compile.log.judge import paired_slot_diff
+from texlate.compile.log.taxonomy import logfix_bucket_rx
+from texlate.compile.log.texlog import (
     LogErrorRecord,
     ParsedLog,
     log_text_of,
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from texlate.compile.engine import CompRes
-    from texlate.compile.judge import Verdict
+    from texlate.compile.log.judge import Verdict
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
     from texlate.llm.runner import XlatPipeline

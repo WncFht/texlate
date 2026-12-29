@@ -214,7 +214,7 @@ def _group_end(text: str, start: int, cap: int) -> int | None:
     非开符位 ``start`` → ``None``（旧实现把任意字符当同符计深是死面——
     调用方只喂 ``{``/``[`` 位，见 ``_cs_arg_heads``）。
 
-    姊妹面 :func:`texlate.compile.mask.group_end`——同为
+    姊妹面 :func:`texlate.compile.project.mask.group_end`——同为
     ``core.texscan.match_brace`` 栈配委托但异契约（``nest="{"`` 恒不嵌
     ``[``、``%``→EOL 注释跳过、无 cap、失败返 ``len``），勿并。
     """

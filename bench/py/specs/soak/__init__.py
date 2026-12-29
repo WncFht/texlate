@@ -98,9 +98,9 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fixloop import run_fixloop
-from texlate.compile.mainfile import classify_no_main, find_main_tex
-from texlate.compile.prepare import prepare_common
+from texlate.compile.fix.fixloop import run_fixloop
+from texlate.compile.project.mainfile import classify_no_main, find_main_tex
+from texlate.compile.project.prepare import prepare_common
 
 prepare_chinese = prepare_build
 normalize_project = prepare_common

@@ -1,4 +1,4 @@
-"""编译层 ``compile/texlog.py`` 四合一单遍 ``ParsedLog`` 全量契约测试（5+1 项不变量）。"""
+"""编译层 ``compile/log/texlog.py`` 四合一单遍 ``ParsedLog`` 全量契约测试（5+1 项不变量）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from texlate.compile.texlog import (
+from texlate.compile.log.texlog import (
     CTX_LINES,
     DOS_EPS_MAGIC,
     EOF_POP_WINDOW,

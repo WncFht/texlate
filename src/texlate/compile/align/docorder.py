@@ -7,7 +7,7 @@ import posixpath
 import re
 from typing import TYPE_CHECKING
 
-from texlate.compile.mainfile import find_main_tex
+from texlate.compile.project.mainfile import find_main_tex
 from texlate.core.texscan import mask_tex
 
 if TYPE_CHECKING:

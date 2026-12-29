@@ -368,6 +368,19 @@ def test_cli_to_server_import_allowlist() -> None:
     )
 
 
+def test_no_private_module_filenames() -> None:
+    """全仓 ``src/texlate/`` 永久零非 dunder 私有模块文件名（``_*.py``）。"""
+    offenders = sorted(
+        p.relative_to(SRC_ROOT).as_posix()
+        for p in SRC_ROOT.rglob("_*.py")
+        if p.name not in {"__init__.py", "__main__.py"}
+    )
+    assert not offenders, (
+        "Private `_*.py` module filenames forbidden in src/texlate/:\n"
+        + "\n".join(offenders)
+    )
+
+
 def test_pyproject_ty_exclude_is_empty() -> None:
     """全仓 ``[tool.ty.src].exclude`` 永久清零，防类型检查回退。"""
     import tomllib  # noqa: PLC0415

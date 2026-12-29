@@ -1,6 +1,6 @@
 """mask.py 遮蔽视图与 group_end 的单测（decode_tex 单源在 textutil）。"""
 
-from texlate.compile.mask import (
+from texlate.compile.project.mask import (
     apply_edits,
     group_end,
     visible_tex,

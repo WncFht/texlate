@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from texlate.compile.taxonomy import classify_parsed_log
-from texlate.compile.texlog import parse_log_file as parse_log
+from texlate.compile.log.taxonomy import classify_parsed_log
+from texlate.compile.log.texlog import parse_log_file as parse_log
 
 LOGS = Path(__file__).resolve().parents[1] / "fixtures" / "logs"
 REPO = Path(__file__).resolve().parents[2]

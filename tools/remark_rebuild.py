@@ -27,8 +27,8 @@ from _env import DB, TASKS
 from _seqpos_lib import _char_stream
 from texlate.compile.align import build_alignment
 from texlate.compile.engine import engine_for, prepare_build
-from texlate.compile.fixloop import run_fixloop
-from texlate.compile.probe import target_probe
+from texlate.compile.fix.fixloop import run_fixloop
+from texlate.compile.project.probe import target_probe
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.reconstruct import (
     reconstruct,

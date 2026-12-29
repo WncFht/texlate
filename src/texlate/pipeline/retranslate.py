@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-    from texlate.compile.judge import Verdict
+    from texlate.compile.log.judge import Verdict
     from texlate.latex.model import ScanResult
     from texlate.llm.glossary import Glossary
     from texlate.llm.prompts import PaperPromptPrefix

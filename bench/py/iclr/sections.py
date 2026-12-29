@@ -32,7 +32,7 @@ _bootstrap.ensure()
 
 from specs import _benchlite as benchlib
 
-from texlate.compile.mainfile import find_main_tex
+from texlate.compile.project.mainfile import find_main_tex
 
 REPO = Path(__file__).resolve().parents[3]
 

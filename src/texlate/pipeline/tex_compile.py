@@ -22,9 +22,9 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fixloop import FixOutcome, precheck_pass, run_fixloop
-from texlate.compile.judge import Verdict, judge
-from texlate.compile.texlog import log_text_of
+from texlate.compile.fix.fixloop import FixOutcome, precheck_pass, run_fixloop
+from texlate.compile.log.judge import Verdict, judge
+from texlate.compile.log.texlog import log_text_of
 from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
     from pathlib import Path
 
-    from texlate.compile.fixops.types import LlmHook
+    from texlate.compile.fix.types import LlmHook
     from texlate.latex.model import ScanResult
     from texlate.llm.prompts import PaperPromptPrefix
 

@@ -230,10 +230,10 @@ def parse_sig(sig):
 
 
 def retired_names():
-    """fixops ``LEGACY_JOURNAL_SHIMS`` 键 ∪ 常识集；texlate 不可用时退回常识集。"""
+    """fix ``LEGACY_JOURNAL_SHIMS`` 键 ∪ 常识集；texlate 不可用时退回常识集。"""
     names = set(KNOWN_RETIRED)
     try:
-        from texlate.compile.fixops.shims import LEGACY_JOURNAL_SHIMS
+        from texlate.compile.fix.shims import LEGACY_JOURNAL_SHIMS
 
         names |= set(LEGACY_JOURNAL_SHIMS)
     except Exception as e:  # shim 表只是归类提示，读不到不致命

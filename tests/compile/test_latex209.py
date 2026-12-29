@@ -15,7 +15,7 @@ from texlate.compile.latex209 import main as latex209_main
 from texlate.compile.latex209 import upgrade_209
 from texlate.compile.latex209.main import _target_resolvable
 from texlate.compile.latex209.shim import COMPAT_SHIM
-from texlate.compile.prepare import prepare_common
+from texlate.compile.project.prepare import prepare_common
 
 prepare_chinese = inject_xetex_cjk
 

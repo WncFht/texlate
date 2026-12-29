@@ -17,9 +17,9 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.engine import Engine, engine_for
-from texlate.compile.judge import judge
-from texlate.compile.probe import target_probe
-from texlate.compile.texlog import log_text_of
+from texlate.compile.log.judge import judge
+from texlate.compile.log.texlog import log_text_of
+from texlate.compile.project.probe import target_probe
 from texlate.core.config import ENV_AUTO_GLOSSARY, ENV_ENV_JUDGE, env_switch
 from texlate.llm.adapters import adapter_for
 from texlate.llm.mock import MockTranslator
