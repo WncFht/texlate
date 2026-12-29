@@ -282,4 +282,4 @@ def token_usage(name, usage, cached):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=19696)
+    uvicorn.run(app, host="127.0.0.1", port=19697)

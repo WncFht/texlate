@@ -338,7 +338,7 @@ def test_unavailable_selected_channel_never_uses_gateway_for_enrichment(
     channel = {
         "id": "agent",
         "preset": "local-agent",
-        "base_url": "http://127.0.0.1:19696/v1",
+        "base_url": "http://127.0.0.1:19697/v1",
         "enabled": False,
         "models": [{"model": "reader"}],
     }
@@ -357,7 +357,7 @@ def test_only_explicit_enrichment_calls_selected_model(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TEXLATE_API_KEY", "local")
-    monkeypatch.setenv("TEXLATE_BASE_URL", "http://127.0.0.1:19696/v1")
+    monkeypatch.setenv("TEXLATE_BASE_URL", "http://127.0.0.1:19697/v1")
     monkeypatch.setenv("TEXLATE_MODEL", "chosen")
     call = AsyncMock(
         return_value=SimpleNamespace(

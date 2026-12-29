@@ -72,7 +72,7 @@ CHANNEL_PRESETS: Final[tuple[dict[str, Any], ...]] = (
         "id": "local-agent",
         "name": "本机 Agent",
         "protocol": "openai",
-        "base_url": "http://127.0.0.1:19696/v1",
+        "base_url": "http://127.0.0.1:19697/v1",
         "models": ["codex-local"],
         "key_env": "",
     },
