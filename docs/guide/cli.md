@@ -118,7 +118,7 @@ texlate version                # 打印版本号
 texlate tools install-hjfy     # 探测或安装 hjfy-pdflatex 引擎
 ```
 
-`install-hjfy` 探测环境变量 `HJFY_PDFLATEX_BIN` / 系统 PATH / 托管件 / 缺失四态；缺失时下载钉版构建到数据目录 `tools/` 下（sha256 校验、原子落位）。已可用就报落点退出。`TEXLATE_NO_DOWNLOAD=1` 或 CI 环境下默认不自动下载（CI 里可用 `TEXLATE_NO_DOWNLOAD=0` 强制开）。
+`install-hjfy` 探测环境变量 `HJFY_PDFLATEX_BIN` / 系统 PATH / 托管件 / 缺失四态；缺失时下载钉版构建到数据目录 `tools/` 下（sha256 校验、原子落位）。已可用就报落点退出。Linux 和 macOS 均提供 x86_64 与 ARM64 构建。下载、校验或可执行文件自检失败时，命令以状态码 1 退出。`TEXLATE_NO_DOWNLOAD=1` 或 CI 环境下默认不自动下载（CI 里可用 `TEXLATE_NO_DOWNLOAD=0` 强制开）。
 
 ## 环境变量
 

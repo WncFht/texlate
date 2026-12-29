@@ -74,6 +74,16 @@ class TestInstallHjfy:
         assert str(target) in result.stdout
         assert toolchain.HJFY_PDFLATEX_SPEC.version in result.stdout
 
+    def test_no_path_is_not_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """自动安装或自检失败时 ensure 返回 None，显式安装命令必须失败。"""
+        _probe(monkeypatch, None, None)
+        monkeypatch.setattr(toolchain, "download_allowed", lambda: True)
+        monkeypatch.setattr(toolchain, "ensure_hjfy_pdflatex", lambda: None)
+        result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
+        assert result.exit_code == 1
+        assert "安装失败" in result.stderr
+        assert "已安装" not in result.stdout
+
     def test_missing_install_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """下载/校验失败 → 错误落 stderr + exit 1。"""
         _probe(monkeypatch, None, None)

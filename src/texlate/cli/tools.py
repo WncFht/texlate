@@ -49,4 +49,9 @@ def tools_install_hjfy() -> None:
     ) as e:
         typer.echo(f"hjfy-pdflatex 安装失败：{e}", err=True)
         raise typer.Exit(1) from None
+    if path is None:
+        typer.echo(
+            "hjfy-pdflatex 安装失败，请查看上方日志或设置 HJFY_PDFLATEX_BIN", err=True
+        )
+        raise typer.Exit(1)
     typer.echo(f"hjfy-pdflatex: 已安装 {toolchain.HJFY_PDFLATEX_SPEC.version} → {path}")

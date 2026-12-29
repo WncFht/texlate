@@ -76,17 +76,17 @@ HJFY_PDFLATEX_SPEC: Final = ToolSpec(
             "hjfy-pdflatex-v0.1.4-linux-x86_64.tar.gz",
             "380a6d9d807efb4b82103db8a69fae79009c95739d1cc48c28f01d82f860ad42",
         ),
-        ("Linux", "aarch64"): (
+        ("Linux", "arm64"): (
             "hjfy-pdflatex-v0.1.4-linux-aarch64.tar.gz",
             "dee337b571ab21a674dab626d08f27fe37db03740db0d726dcafc90eeddc0428",
         ),
         ("Darwin", "arm64"): (
-            "hjfy-pdflatex-v0.1.4-macos-arm64.tar.gz",
-            "",
+            "hjfy-pdflatex-v0.1.4-macos-aarch64.tar.gz",
+            "b36606d7750be4cbc38bb5afd77840bf68a354ee20af7d1115b9045145dc0d63",
         ),
         ("Darwin", "x86_64"): (
             "hjfy-pdflatex-v0.1.4-macos-x86_64.tar.gz",
-            "",
+            "89d00723373184d37a3c4497660dcefae9b39cc1b6371dbda833ed5efcc9ee04",
         ),
     },
     url_template=(
