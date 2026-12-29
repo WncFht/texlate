@@ -28,7 +28,7 @@ from texlate.latex.tables import (
     NONALPHA_RX,
 )
 
-from ._common import (
+from .common import (
     _COMMENT_GAP_RX,
     _LEAD_WS_RX,
     _TRAIL_WS_RX,

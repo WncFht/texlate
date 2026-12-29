@@ -32,7 +32,7 @@ TeXlate 的 LaTeX 层做的是**半解析**（semi-parsing）：单遍正向扫�
 旧规格的五条公理全部成立，且全部落到具体机制上：
 
 1. **单遍正向、绝不抛异常**：参数不匹配是 `ArgMismatch` 控制流信号（`entries.py::ArgMismatch`），调用方 `unread(trace)` 回吐后把触发 token 本体交下游——任何解析失败都退化成字面/保护段，字节不丢。
-2. **分支序即语义**：分派表行序是规范本身——主流 `_DISPATCH_FAMS`（`mainloop.py`）、组内 `_GRP_SURFACE_FAMS`、跨界 `_PEND_SPEC_FAMS`（`pending.py`）三面共享名→判据绑定 `_common._FAM_BIND`，行序各面自排，`tests/latex/test_dispatch_mirror.py` 逐名裁决三面族序。
+2. **分支序即语义**：分派表行序是规范本身——主流 `_DISPATCH_FAMS`（`mainloop.py`）、组内 `_GRP_SURFACE_FAMS`、跨界 `_PEND_SPEC_FAMS`（`pending.py`）三面共享名→判据绑定 `common._FAM_BIND`，行序各面自排，`tests/latex/test_dispatch_mirror.py` 逐名裁决三面族序。
 3. **含 `%` 的构造先于 `%` 分支消费**：注释在 Mouth 层吞掉（永不成为 token），下游所有「`%` 分支」只处理渲染串里的字面 `%`（`_arg_comment_ph`）。
 4. **splice 只用调用点/原始字节 span**：`Tok.origin` 记最外层调用点坐标；展开组 identity 面收拢为 `[[EXPAND_n]]`，其体 = 调用点 vtex 切片——译文侧展开时落回原字节，绝不落展开产物。
 5. **一切降级 splice-safe**：所有 bail 路径（参不匹配、组未闭、跨界、超代数）都以「回吐 + 字面/保护」收尾，identity 不破是硬验收。
@@ -41,7 +41,7 @@ TeXlate 的 LaTeX 层做的是**半解析**（semi-parsing）：单遍正向扫�
 
 `pieces` 无缝平铺 `[0, len(vtex))`（`Piece.span` 首尾相接）是头号不变式，`validate_result` 的 `pieces_gap` 规则专门校验。
 
-`vtex` = 叙事序虚拟文本（`segmenter/_common/rec.py::_Vtex`）：一切 span/piece/chunk 坐标都在 vtex 系。`Segmenter._cover_to(fid, end)` 把 `file_texts[fid][cons:end]` 追加映射进 vtex——token 之间的间隙字节（注释残骸、折叠空白）随覆盖自动进 vtex，这是 Mouth 吞注释后 identity 不破的机制。多文件 `\input` 内联后 vtex 即展平文本的同构面。
+`vtex` = 叙事序虚拟文本（`segmenter/common/rec.py::_Vtex`）：一切 span/piece/chunk 坐标都在 vtex 系。`Segmenter._cover_to(fid, end)` 把 `file_texts[fid][cons:end]` 追加映射进 vtex——token 之间的间隙字节（注释残骸、折叠空白）随覆盖自动进 vtex，这是 Mouth 吞注释后 identity 不破的机制。多文件 `\input` 内联后 vtex 即展平文本的同构面。
 
 ### 2.4 run 双轨与展开组
 
@@ -131,7 +131,7 @@ gullet 静默消费的字节段（`\def` 串、`\if` 条件区、`\input` 调用
 
 ### 4.9 TokenSource 契约
 
-`segmenter/_common/tok.py::TokenSource` Protocol 是分段器对源的全部要求：`macros`/`pop_seq`/`push_seq`/`unmatched_open`/`eof_pops`/`read`/`unread`/`skip_past`/`scope_push`/`scope_pop`/`live_inputs`/`env_sig`/`input_expand`/`text_run_end`。`Gullet` 是生产实现；`_ListSource`（deque 回放源，`eof_pops=False`、`unmatched_open` 持真集）供参数/组内子扫描重放 token 列。
+`segmenter/common/tok.py::TokenSource` Protocol 是分段器对源的全部要求：`macros`/`pop_seq`/`push_seq`/`unmatched_open`/`eof_pops`/`read`/`unread`/`skip_past`/`scope_push`/`scope_pop`/`live_inputs`/`env_sig`/`input_expand`/`text_run_end`。`Gullet` 是生产实现；`_ListSource`（deque 回放源，`eof_pops=False`、`unmatched_open` 持真集）供参数/组内子扫描重放 token 列。
 
 ## 5. Segmenter：展开流 → pieces/chunks
 
@@ -171,7 +171,7 @@ gullet 静默消费的字节段（`\def` 串、`\if` 条件区、`\input` 调用
 
 ### 5.3 preamble 档
 
-`\begin{document}` 检出前为 preamble 态：`_doc_begin_of`（`_common.py`）双重闸——`mask_tex` 视图 + `BEGIN_DOC_RX` 命中 + `DOCCLASS_RX` 见过 `\documentclass`。态内 token 一律 `_cover_to` 字面盖过，不发 piece（EOF flush 一次性 LITERAL）；例外是 `front_matter` 白名单（`ScanState.front_matter`，`{"abstract","title","author"}` 子集）——命中项走 `_preamble_chunk_arg`/`_preamble_doc_end` 照常 emit chunk（`abstract` env 前置发射、`title`/`author` 经 `_preamble_chunk_arg`）。`\usepackage`/`\RequirePackage`/`\documentclass` 在此态由 `_note_pkgs` 登记 `state.pkgs`（argspec 门控语料，§5.9）；无 `\begin{document}` 的文档在 boundary 行 `_PKG_CMDS` 同点补登记。
+`\begin{document}` 检出前为 preamble 态：`_doc_begin_of`（`common/`）双重闸——`mask_tex` 视图 + `BEGIN_DOC_RX` 命中 + `DOCCLASS_RX` 见过 `\documentclass`。态内 token 一律 `_cover_to` 字面盖过，不发 piece（EOF flush 一次性 LITERAL）；例外是 `front_matter` 白名单（`ScanState.front_matter`，`{"abstract","title","author"}` 子集）——命中项走 `_preamble_chunk_arg`/`_preamble_doc_end` 照常 emit chunk（`abstract` env 前置发射、`title`/`author` 经 `_preamble_chunk_arg`）。`\usepackage`/`\RequirePackage`/`\documentclass` 在此态由 `_note_pkgs` 登记 `state.pkgs`（argspec 门控语料，§5.9）；无 `\begin{document}` 的文档在 boundary 行 `_PKG_CMDS` 同点补登记。
 
 ### 5.4 覆盖账本与 piece 发射
 

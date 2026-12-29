@@ -26,6 +26,8 @@ from texlate.server.store import StoreError
 from texlate.server.ttlcache import LoopClientPool, _TtlCache
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import httpx
     from fastapi import FastAPI
 
@@ -48,6 +50,35 @@ _MAX_ARXIV = 64
 
 _meta_cache = _TtlCache[dict[str, Any]](ttl=86400, max_entries=4096)
 _neg_cache = _TtlCache[dict[str, Any]](ttl=600, max_entries=2048)
+_src_index_cache = _TtlCache[bibexport.SrcIndex](ttl=600, max_entries=64)
+
+
+def _src_index_cache_key(task_id: str, src_path: Path | None) -> str | None:
+    """构造 ``SrcIndex`` 缓存键；源包缺失或无法 stat 时返回 ``None``。"""
+    if src_path is None:
+        return None
+    try:
+        st = src_path.stat()
+    except OSError:
+        return None
+    return f"{task_id}\0{src_path}\0{st.st_mtime_ns}\0{st.st_size}\0{st.st_ino}"
+
+
+async def _load_src_index_cached(
+    task_id: str, src_path: Path | None
+) -> bibexport.SrcIndex:
+    """按 ``(task_id, path, mtime_ns, size, ino)`` 缓存 ``SrcIndex``，源文件变更或删除自动失效。"""
+    key = await asyncio.to_thread(_src_index_cache_key, task_id, src_path)
+    if key is None:
+        return bibexport.SrcIndex()
+    hit = _src_index_cache.get(key)
+    if hit is not None:
+        return hit
+    idx = await asyncio.to_thread(bibexport.load_src_index, src_path)
+    # 仅在源文件未被并发替换/删除时回填，防止将新旧混态写入旧键。
+    if await asyncio.to_thread(_src_index_cache_key, task_id, src_path) == key:
+        _src_index_cache.put(key, idx)
+    return idx
 
 
 def _new_client() -> httpx.AsyncClient:
@@ -326,7 +357,7 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
     all_flag = _qint(request, "all")
     download = _qint(request, "download")
     kept = deps.store.kept.kept_list(task_id)
-    idx = await asyncio.to_thread(bibexport.load_src_index, src_tar_path(deps, task_id))
+    idx = await _load_src_index_cached(task_id, src_tar_path(deps, task_id))
 
     if keys:
         wanted = [k.strip() for k in keys.split(",") if k.strip()]

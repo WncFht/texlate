@@ -346,10 +346,6 @@ class ChannelStore:
         if not self.path.exists():
             return None
         data = self.load()
-        if active_cooldowns is None:
-            from texlate.llm import channels as _pkg  # noqa: PLC0415 -- 延迟导入防循环并读取包级 cooldowns
-
-            active_cooldowns = _pkg.cooldowns
         return select_route(
             data.channels, data.route, active_cooldowns=active_cooldowns
         )

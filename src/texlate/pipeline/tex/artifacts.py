@@ -264,16 +264,19 @@ def zip_zh_sources(
             if not f.is_file() or f.is_symlink():
                 continue
             rel = f.relative_to(zh_dir)
+            suffix = f.suffix.lower()
             if (
-                f.suffix.lower() == ".aux"
+                suffix == ".aux"
                 or f.name in SENTINELS
                 or (len(rel.parts) > 1 and rel.parts[0].startswith("_"))
             ):
                 continue
-            blob = _scrub_imbalanced_marks(
-                rel.as_posix(), f.suffix.lower(), f.read_bytes()
-            )
-            zf.writestr(rel.as_posix(), blob)
+            arcname = rel.as_posix()
+            if suffix == ".tex":
+                blob = _scrub_imbalanced_marks(arcname, suffix, f.read_bytes())
+                zf.writestr(arcname, blob)
+            else:
+                zf.write(f, arcname)
     return zip_path
 
 

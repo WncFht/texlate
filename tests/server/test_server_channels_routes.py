@@ -125,8 +125,10 @@ class TestGetPut:
     ) -> None:
         """渠道级冷却中 → cooling 出 id；pin 冷却渠道 → active_id 空（无路由）。"""
         from texlate.llm import channels as ch  # noqa: PLC0415
+        from texlate.llm.channels import routing  # noqa: PLC0415
 
         cd = ch.Cooldowns()
+        monkeypatch.setattr(routing, "cooldowns", cd)
         monkeypatch.setattr(ch, "cooldowns", cd)
         _put_channels(client, [_channel("ch-a")])
         r = client.post("/api/channels/route", json={"channel_id": "ch-a", "model": ""})

@@ -50,6 +50,7 @@ class ModelAdapter:
 
 
 DEFAULT_ADAPTER = ModelAdapter(name="default")
+NO_FALLBACK_ADAPTER = ModelAdapter(name="no_fallback", allow_fallback=False)
 HYMT_ADAPTER = ModelAdapter(
     name="hymt",
     supports_system=False,
@@ -64,17 +65,22 @@ HYMT_ADAPTER = ModelAdapter(
     max_tokens_cap=2048,
 )
 
+_NO_FALLBACK_LEAVES = frozenset({"deepseek-v4.1-flash", "deepseek-v4-flash"})
+
 
 def adapter_for(model: str) -> ModelAdapter:
     """Return the capability adapter for ``model`` (empty/unknown → ``DEFAULT_ADAPTER``)."""
     if model and hymt.is_hymt(model):
         return HYMT_ADAPTER
+    if model and model.rsplit("/", 1)[-1].lower() in _NO_FALLBACK_LEAVES:
+        return NO_FALLBACK_ADAPTER
     return DEFAULT_ADAPTER
 
 
 __all__ = [
     "DEFAULT_ADAPTER",
     "HYMT_ADAPTER",
+    "NO_FALLBACK_ADAPTER",
     "ModelAdapter",
     "PrepareTextFn",
     "adapter_for",

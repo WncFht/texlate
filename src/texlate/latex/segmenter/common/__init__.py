@@ -6,7 +6,7 @@ from texlate.core.texscan import BEGIN_DOC_RX, DOCCLASS_RX, mask_tex
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import ArgSpec, PhType, Span
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.segmenter._common.fams import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.fams import (  # noqa: F401 -- re-export
     _ENV_CS,
     _FAM_BIND,
     _MATH_CLOSE_CS,
@@ -20,7 +20,7 @@ from texlate.latex.segmenter._common.fams import (  # noqa: F401 -- re-export
     _fams,
     _inline_lit_cs,
 )
-from texlate.latex.segmenter._common.prose import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.prose import (  # noqa: F401 -- re-export
     _COMMA_LIST_RX,
     _DEAD_ARG_NAMES,
     _DEAD_TAIL_NAMES,
@@ -37,7 +37,7 @@ from texlate.latex.segmenter._common.prose import (  # noqa: F401 -- re-export
     _prose_text_hit,
     _prose_word_hit,
 )
-from texlate.latex.segmenter._common.rec import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.rec import (  # noqa: F401 -- re-export
     _ArgTok,
     _doc_begin_of,
     _env_mand_count,
@@ -48,7 +48,7 @@ from texlate.latex.segmenter._common.rec import (  # noqa: F401 -- re-export
     _verb_delim_tok,
     _Vtex,
 )
-from texlate.latex.segmenter._common.slots import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.slots import (  # noqa: F401 -- re-export
     _ACCENT_SLOTS,
     _BSBS_SLOTS,
     _COND_GROUP_ARGS,
@@ -78,7 +78,7 @@ from texlate.latex.segmenter._common.slots import (  # noqa: F401 -- re-export
     _WalkRes,
     _WSpec,
 )
-from texlate.latex.segmenter._common.tail import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.tail import (  # noqa: F401 -- re-export
     _BSBS_OPT_RX,
     _DIMEN_NUM,
     _DIMEN_UNIT,
@@ -95,7 +95,7 @@ from texlate.latex.segmenter._common.tail import (  # noqa: F401 -- re-export
     _TAIL_RX,
     _WS_NOPAR,
 )
-from texlate.latex.segmenter._common.tok import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.tok import (  # noqa: F401 -- re-export
     _TEXT_RUN_HEADS,
     TokenSource,
     _is_arg_stop,
@@ -103,7 +103,7 @@ from texlate.latex.segmenter._common.tok import (  # noqa: F401 -- re-export
     _pull_cursor,
     _Unpull,
 )
-from texlate.latex.segmenter._common.util import (  # noqa: F401 -- re-export
+from texlate.latex.segmenter.common.util import (  # noqa: F401 -- re-export
     _ARG_COMMENT_RX,
     _CHUNK_SPEC_CACHE,
     _COMMENT_GAP_RX,

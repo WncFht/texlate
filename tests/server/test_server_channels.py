@@ -104,7 +104,10 @@ def store(tmp_path: Path) -> ch.ChannelStore:
 @pytest.fixture
 def fresh_cooldowns(monkeypatch: pytest.MonkeyPatch) -> ch.Cooldowns:
     """模块级 ``cooldowns`` 换成空表——冷却断言不被跨用例落戳污染。"""
+    from texlate.llm.channels import routing  # noqa: PLC0415
+
     cd = ch.Cooldowns()
+    monkeypatch.setattr(routing, "cooldowns", cd)
     monkeypatch.setattr(ch, "cooldowns", cd)
     return cd
 

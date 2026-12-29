@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.util``: 杂项常量与切点 helper。"""
+r"""``latex.segmenter.common.util``: 杂项常量与切点 helper。"""
 
 from __future__ import annotations
 

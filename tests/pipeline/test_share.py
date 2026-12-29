@@ -20,6 +20,7 @@ from texlate.pipeline.share import (
     REQUIRED_ARTIFACTS,
     SHARE_FORMAT,
     ShareError,
+    glossary_content_hash,
     index_append,
     index_lookup,
     pack_share,
@@ -777,3 +778,38 @@ def test_index_blank_lines_tolerated(tmp_path: Path) -> None:
     idx.write_text('\n{"share_key": "a"}\n   \n', encoding="utf-8")
     assert index_lookup(idx, "a") == {"share_key": "a"}
     assert index_lookup(idx, "b") is None
+
+
+def test_glossary_content_hash_streams_exact_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``glossary_content_hash`` 流式分块摘要须与整文件读入算法字节等值。"""
+    user_blob = b"term-user\n" * 10_000
+    local_blob = b"term-local\n" * 8_000
+    user_layer = tmp_path / "user.yml"
+    local_layer = tmp_path / "local.yml"
+    user_layer.write_bytes(user_blob)
+    local_layer.write_bytes(local_blob)
+
+    expected = hashlib.sha256(
+        hashlib.sha256(user_blob).digest() + hashlib.sha256(local_blob).digest()
+    ).hexdigest()
+
+    def forbid_read_bytes(self: Path) -> bytes:
+        msg = f"unexpected read_bytes on {self}"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(Path, "read_bytes", forbid_read_bytes)
+    assert (
+        glossary_content_hash(user_layer=user_layer, local_layer=local_layer)
+        == expected
+    )
+    assert (
+        glossary_content_hash(
+            user_layer=None,
+            fallback_user=user_layer,
+            local_layer=local_layer,
+        )
+        == expected
+    )
+    assert glossary_content_hash(user_layer=None, local_layer=None) == ""

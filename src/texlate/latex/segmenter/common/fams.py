@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.fams``: 分派族表与行判据谓词。"""
+r"""``latex.segmenter.common.fams``: 分派族表与行判据谓词。"""
 
 from __future__ import annotations
 

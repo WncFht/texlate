@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.rec``: 记录型与 env/vtex helper。"""
+r"""``latex.segmenter.common.rec``: 记录型与 env/vtex helper。"""
 
 from __future__ import annotations
 

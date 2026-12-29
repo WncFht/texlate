@@ -13,10 +13,10 @@ from texlate.latex.placeholder import (
     PlaceholderIssuer,
 )
 
-from ._common import (
+from .args import _Args
+from .common import (
     _doc_begin_of,
 )
-from .args import _Args
 from .core import _Core
 from .env import _Env
 from .group import _Group

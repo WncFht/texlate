@@ -38,7 +38,8 @@ from texlate.latex.tables import (
     TRANSPARENT_NAMES,
 )
 
-from ._common import (
+from .args.read import delim_step
+from .common import (
     _ACCENT_SLOTS,
     _ENV_CS,
     _FOREACH_NAMES,
@@ -63,7 +64,6 @@ from ._common import (
     _verb_delim_tok,
     _WSpec,
 )
-from .args.read import delim_step
 
 if TYPE_CHECKING:
     from texlate.latex.segmenter import Segmenter

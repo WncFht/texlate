@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.slots``: 待绑参槽列与 ``_WSpec`` 归一投影。"""
+r"""``latex.segmenter.common.slots``: 待绑参槽列与 ``_WSpec`` 归一投影。"""
 
 from __future__ import annotations
 

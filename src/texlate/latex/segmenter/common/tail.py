@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.tail``: 非文本尾参正则扫。"""
+r"""``latex.segmenter.common.tail``: 非文本尾参正则扫。"""
 
 from __future__ import annotations
 

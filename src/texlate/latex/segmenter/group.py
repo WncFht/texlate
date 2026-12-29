@@ -26,7 +26,8 @@ from texlate.latex.tables import (
     looks_like_colspec,
 )
 
-from ._common import (
+from .args.read import delim_step
+from .common import (
     _BSBS_SLOTS,
     _GRP_BSBS_CONTENT_RX,
     _GRP_SCAN_CAP,
@@ -44,7 +45,6 @@ from ._common import (
     _WalkRes,
     _WSpec,
 )
-from .args.read import delim_step
 
 if TYPE_CHECKING:
     import re

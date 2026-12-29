@@ -187,8 +187,8 @@ def select_route(
             continue
         return _routed_bundle(ch, entry)
 
-    # 指定不允许回退的本地模型后，即使渠道冷却也不把它的请求改发其他模型。
-    if not adapter_for(want).allow_fallback:
+    # 指定单段本地模型后，即使渠道冷却也不把它的请求改发其他模型。
+    if not adapter_for(want).supports_system:
         return None
 
     for ch in candidates:

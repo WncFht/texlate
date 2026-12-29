@@ -6,11 +6,12 @@ import contextlib
 import logging
 import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 
-from texlate.compile.engine import pkg
+import texlate.compile.engine.pkg as pkg  # noqa: PLR0402 -- 直引子模块避开 compile.engine 包级静态 SCC
 from texlate.compile.engine.cache import load_search_cache
 from texlate.compile.engine.deps import compiled_dependencies
 from texlate.compile.log.texlog import (
@@ -305,7 +306,8 @@ def _bbl_complete(bbl: Path) -> bool:
 
 def _bbl_decl_version(bbl: Path) -> str | None:
     try:
-        head = bbl.read_bytes()[:_BBL_HEAD_BYTES]
+        with bbl.open("rb") as fh:
+            head = fh.read(_BBL_HEAD_BYTES)
     except OSError:
         return None
     m = _BBL_VER_RX.search(head)
@@ -332,12 +334,15 @@ def _bbl_version_skewed(bbl: Path, probe: Callable[[str], str | None]) -> bool:
 
 def _bcf_intact(bcf: Path) -> bool:
     try:
-        data = bcf.read_bytes()
+        size = bcf.stat().st_size
+        if size < _BCF_MIN_BYTES:
+            return False
+        with bcf.open("rb") as fh:
+            fh.seek(max(0, size - _BCF_TAIL_BYTES))
+            tail = fh.read(_BCF_TAIL_BYTES)
     except OSError:
         return False
-    if len(data) < _BCF_MIN_BYTES:
-        return False
-    return _BCF_TAIL_RX.search(data[-_BCF_TAIL_BYTES:]) is not None
+    return _BCF_TAIL_RX.search(tail) is not None
 
 
 def _aux_cite_keys(text: str) -> set[str]:
@@ -833,7 +838,7 @@ class _TeXLiveBase:
         def _backup(bbl: Path) -> Path | None:
             try:
                 bak = bbl.with_name(bbl.name + ".fixloop-bak")
-                bak.write_bytes(bbl.read_bytes())
+                shutil.copyfile(bbl, bak)
             except OSError:
                 return None
             return bak
@@ -895,6 +900,7 @@ class _TeXLiveBase:
 
         if (tool := find_tool("bibtex")) is None:
             return ran
+        all_bbls: list[Path] | None = None
         for aux in sorted(out.rglob("*.aux"), key=lambda p: p.as_posix())[
             :_BIB_AUX_SCAN_MAX
         ]:
@@ -925,19 +931,22 @@ class _TeXLiveBase:
                     _rollback(bak, bbl)
                 continue
             if not _bibdata_resolvable(text, wdir, out):
-                strays = [
-                    p
-                    for p in sorted(
+                if all_bbls is None:
+                    all_bbls = sorted(
                         set(wdir.rglob("*.bbl")) | set(out.rglob("*.bbl")),
                         key=lambda p: p.as_posix(),
                     )
+                strays = [
+                    p
+                    for p in all_bbls
                     if p.resolve() != bbl.resolve()
                     and p.suffix == ".bbl"
                     and _bbl_stray_candidate(p)
                 ]
                 if len(strays) == 1:
                     with contextlib.suppress(OSError):
-                        bbl.write_bytes(strays[0].read_bytes())
+                        shutil.copyfile(strays[0], bbl)
+                        all_bbls.append(bbl)
                         ran.append(f"adopt:{strays[0].name}->{bbl.name}")
                 continue
             rel = aux.relative_to(out).with_suffix("").as_posix()

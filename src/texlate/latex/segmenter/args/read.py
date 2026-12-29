@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from texlate.latex.model import ArgSpec
-from texlate.latex.segmenter._common import (
+from texlate.latex.segmenter.common import (
     TokenSource,
     _ArgTok,
     _pull_delim_pair,

@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from texlate.latex.model import PhType, ScanWarning, Span
-from texlate.latex.segmenter._common import (
+from texlate.latex.segmenter.args.read import _ArgsRead
+from texlate.latex.segmenter.common import (
     _ARG_COMMENT_RX,
     _DEAD_ARG_NAMES,
     _DEAD_TAIL_NAMES,
@@ -15,14 +16,13 @@ from texlate.latex.segmenter._common import (
     _ListSource,
     _prose_text_hit,
 )
-from texlate.latex.segmenter.args.read import _ArgsRead
 from texlate.latex.tables import MAX_GEN
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanState
     from texlate.latex.mouth import Tok
     from texlate.latex.segmenter import Segmenter
-    from texlate.latex.segmenter._common import _Vtex
+    from texlate.latex.segmenter.common import _Vtex
 
 # 不含 \author：其 \and 连名易误过词链门
 _PROSE_BLOCK_NAMES = frozenset(

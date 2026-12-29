@@ -23,7 +23,7 @@ from texlate.latex.reconstruct import (
 )
 from texlate.latex.reconstruct.mark import _pending_arg, _pending_opt_arg
 from texlate.latex.segmenter import Segmenter
-from texlate.latex.segmenter._common import _ListSource
+from texlate.latex.segmenter.common import _ListSource
 from texlate.latex.tables import PROTECTED_ENVS, argspec_lookup, argspec_lookup_env
 
 # ---------------------------------------------------------------- P0 #1: emit / fix / core / mark

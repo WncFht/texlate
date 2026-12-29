@@ -41,7 +41,7 @@ from texlate.latex.tables import (
     TRANSPARENT_NAMES,
 )
 
-from ._common import (
+from .common import (
     _GRP_FLOW_TAGS,
     _MATH_CLOSE_CS,
     _MATH_TEXTARG,

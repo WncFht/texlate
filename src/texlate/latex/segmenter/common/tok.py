@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.tok``: token 源抽象。"""
+r"""``latex.segmenter.common.tok``: token 源抽象。"""
 
 from __future__ import annotations
 

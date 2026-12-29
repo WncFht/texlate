@@ -172,7 +172,7 @@ CREATE TABLE IF NOT EXISTS task_events (
 CREATE INDEX IF NOT EXISTS idx_events_task_type_seq
   ON task_events (task_id, type, seq);
 
--- T4：全阶段真实 usage/latency 聚合（ChatClient.usage_sink → worker 单源记账）
+-- 全阶段真实 usage/latency 聚合（ChatClient.usage_sink → runner 单源记账）
 CREATE TABLE IF NOT EXISTS task_usage (
   task_id            TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
   model              TEXT NOT NULL DEFAULT '',
@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS task_usage (
   updated_at         REAL NOT NULL
 );
 
--- M4 Phase B：kept refs 收藏（misc-pack 实现文档 §M4）。payload 是自含
+-- kept refs 收藏。payload 是自含
 -- RefMeta 快照 JSON 文本（`label/text/arxivId/doi/meta`——dom 路 key 漂移
 -- 时导出不受影响）；无 tenant 列——task_id 经 get_task 租户闸即隔离；
 -- 任务删行 ON DELETE CASCADE 殉葬。64KB 上限 CHECK 兜底（API 层先闸）。

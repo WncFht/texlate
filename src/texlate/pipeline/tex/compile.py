@@ -1,4 +1,4 @@
-"""L2 TeX 管线单引擎构建、跨引擎回退与双语对齐阶段（``pipeline/tex/compile.py``）。"""
+"""L2 TeX 管线单引擎构建、跨引擎回退与修订发布阶段（``pipeline/tex/compile.py``）。"""
 
 from __future__ import annotations
 

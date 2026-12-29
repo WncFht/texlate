@@ -52,7 +52,7 @@
 | `settings`    | `server/settings.py` vs `server/routers/settings.py` vs `server/schemas/settings.py`              | 服务端配置存储与策略 vs HTTP 路由 vs Pydantic DTO                           |
 | `share`       | L2 `pipeline/share.py` vs L3 `cli/share.py` vs L3 `server/routers/share.py`                       | 共享包键/打包/校验核心 vs CLI 命令 vs HTTP 路由                             |
 | `core`        | L0 `core/` vs `latex/segmenter/core.py` vs `latex/reconstruct/core.py` vs `server/runner/core.py` | 基础公共层 vs 分块器核心 vs 回写器核心 vs 任务运行器核心                    |
-| `prose`       | `latex/segmenter/_common/prose.py` vs `xlat/validate/prose.py`                                    | LaTeX 散文判定原语 vs 译文散文质量/残英/长度校验规则                        |
+| `prose`       | `latex/segmenter/common/prose.py` vs `xlat/validate/prose.py`                                     | LaTeX 散文判定原语 vs 译文散文质量/残英/长度校验规则                        |
 | `srccut`      | `server/reader/srccut.py` vs `server/routers/srccut.py` vs `server/schemas/srccut.py`             | 源码切片算法 vs HTTP 路由 vs Pydantic DTO                                   |
 | `validate`    | `latex/reconstruct/validate.py` vs `xlat/validate/` vs `server/validate.py`                       | 解析回写结构校验 vs 译文块级规则与拦截网 vs 服务端输入/URL 安全校验         |
 | `kernel`      | `bench/py/kernel/` vs `tests/bench_kernel/`                                                       | bench 账本内核 vs 对应测试套件                                              |

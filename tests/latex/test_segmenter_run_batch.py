@@ -29,7 +29,7 @@ from texlate.latex.model import ScanResult, ScanState
 from texlate.latex.mouth import CatTable, Mouth
 from texlate.latex.placeholder import PlaceholderIssuer
 from texlate.latex.segmenter import Segmenter
-from texlate.latex.segmenter._common import _ListSource
+from texlate.latex.segmenter.common import _ListSource
 from texlate.latex.segmenter.core import _Core
 from texlate.latex.segmenter.mainloop import _MainLoop
 

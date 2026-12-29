@@ -7,7 +7,7 @@ inputtail（0697124）只排 ``INPUT_SCAN_CMDS``∪``{endinput}``——operandce
 载荷、``\end{env}`` 环境名、``\vskip3pt plus1pt`` 的 ``plus1pt``、
 ``\setlength\parskip{3pt}`` 的 ``{3pt}``。修复双臂：
 
-- ``_OPERAND_SCAN_STOP``（_common.py）：名表并集 + 内联原语集 + ``if*``
+- ``_OPERAND_SCAN_STOP``（common/）：名表并集 + 内联原语集 + ``if*``
   前瞻模式——终止符 cs 永不作操作数，回本族分派（boundary/protect/
   cond/透明/探针）自收其参。寄存器/内部量/盒引用/数产生子（``\count``/
   ``\baselineskip``/``\fontdimen``/``\box``/``\the``/``\numexpr``）不排。
@@ -29,7 +29,7 @@ from _segkit import (
 )
 from conftest import blob
 
-from texlate.latex.segmenter._common import _OPERAND_CS
+from texlate.latex.segmenter.common import _OPERAND_CS
 
 _OPERAND_CS_RX = re.compile(_OPERAND_CS)
 

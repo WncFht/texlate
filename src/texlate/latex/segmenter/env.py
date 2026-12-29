@@ -28,7 +28,7 @@ from texlate.latex.tables import (
     looks_like_colspec,
 )
 
-from ._common import (
+from .common import (
     _VERB_LIKE,
     TokenSource,
     _chunk_spec_cached,

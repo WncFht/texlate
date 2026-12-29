@@ -17,7 +17,6 @@ from texlate.compile.align.pdf_ops import (
     _BBOX_LEN,
     _SEQ_MARK_BYTES,
     _bdc_seq,
-    _fitz_page_has_tlxc,
     _page_has_tlxc_marker,  # noqa: F401 -- 供测试直接经 stream 模块访问
     scan_pdf_ops,
 )
@@ -504,8 +503,6 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
             width = float(page.rect.width) or 1.0
             height = float(page.rect.height) or 1.0
             dims.append((width, height))
-            if marked_pages is not None and _fitz_page_has_tlxc(doc, page, xobj_cache):
-                marked_pages.add(pi)
             try:
                 for entry in page.get_xobjects():
                     xref = int(entry[0])
@@ -529,6 +526,19 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
                 log.debug(
                     "seqpos: %s p%d xobject scan failed: %s", path.name, pi + 1, exc
                 )
+            if marked_pages is not None:
+                if pi in xobj_tlxc_pages:
+                    marked_pages.add(pi)
+                else:
+                    try:
+                        raw = page.read_contents()
+                        if (
+                            not isinstance(raw, (bytes, bytearray))
+                            or _SEQ_MARK_BYTES in raw
+                        ):
+                            marked_pages.add(pi)
+                    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
+                        marked_pages.add(pi)
             try:
                 page_raws.append(page.get_text("rawdict", flags=rawdict_flags))
             except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档

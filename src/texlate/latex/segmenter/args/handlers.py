@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 import texlate.latex.tables as _tables
 from texlate.latex.gullet import MacroDef
 from texlate.latex.model import ArgSpec, PhType, ScanWarning, match_brace
-from texlate.latex.segmenter._common import (
+from texlate.latex.segmenter.args.chunk import _ArgsChunk
+from texlate.latex.segmenter.args.prose import _PROSE_BLOCK_NAMES
+from texlate.latex.segmenter.common import (
     _BSBS_OPT_RX,
     _COND_GROUP_ARGS,
     _DEAD_ARG_NAMES,
@@ -22,8 +24,6 @@ from texlate.latex.segmenter._common import (
     _pend_call_slots,
     _verb_delim_tok,
 )
-from texlate.latex.segmenter.args.chunk import _ArgsChunk
-from texlate.latex.segmenter.args.prose import _PROSE_BLOCK_NAMES
 from texlate.latex.tables import (
     BOUNDARY_TAIL,
     DIMEN_TAIL_KIND,
@@ -36,7 +36,7 @@ from texlate.latex.tables import (
 if TYPE_CHECKING:
     from texlate.latex.model import ScanState, Span
     from texlate.latex.mouth import Tok
-    from texlate.latex.segmenter._common import _Vtex
+    from texlate.latex.segmenter.common import _Vtex
 
 
 class _ArgsHandlers(_ArgsChunk):

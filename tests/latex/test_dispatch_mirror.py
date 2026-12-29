@@ -1,7 +1,7 @@
 r"""双分派表镜像钉 —— ``_dispatch`` ↔ ``_group_surface``/``_pend_spec_of``。
 
 三面分派表历史上的 (族 tag → 判据) 绑定曾逐表复写、单侧漂移静默；今
-``_common._FAM_BIND`` 单源携带绑定，三面行序投影
+``common._FAM_BIND`` 单源携带绑定，三面行序投影
 ``_DISPATCH_FAMS``/``_GRP_SURFACE_FAMS``/``_PEND_SPEC_FAMS``（行 =
 ``(族 tag, 名集 | 谓词 | None 动态行)``）经 ``_fams`` 派生：
 
@@ -26,7 +26,7 @@ from conftest import DOC
 
 from texlate.latex import parse_tex
 from texlate.latex.model import PieceKind
-from texlate.latex.segmenter._common import _FAM_BIND
+from texlate.latex.segmenter.common import _FAM_BIND
 from texlate.latex.segmenter.mainloop import _DISPATCH_FAMS
 from texlate.latex.segmenter.pending import _GRP_SURFACE_FAMS, _PEND_SPEC_FAMS
 from texlate.latex.tables import (

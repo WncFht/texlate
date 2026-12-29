@@ -1,4 +1,4 @@
-r"""``latex.segmenter._common.prose``: 散文参门控。"""
+r"""``latex.segmenter.common.prose``: 散文参门控。"""
 
 from __future__ import annotations
 

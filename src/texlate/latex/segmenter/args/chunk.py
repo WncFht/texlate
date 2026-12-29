@@ -15,20 +15,20 @@ from texlate.latex.model import (
     Span,
 )
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.segmenter._common import (
+from texlate.latex.segmenter.args.prose import _ArgsProse
+from texlate.latex.segmenter.args.protect import _ArgsProtect
+from texlate.latex.segmenter.common import (
     _HYPERREF_BRACE_MAX,
     _chunk_spec_cached,
     _hyperref_brace_split,
     _pick_cut,
 )
-from texlate.latex.segmenter.args.prose import _ArgsProse
-from texlate.latex.segmenter.args.protect import _ArgsProtect
 from texlate.latex.tables import CHUNK_ARG_SPEC, CHUNK_MAX, CS_RX, MAX_GEN
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanState
     from texlate.latex.mouth import Tok
-    from texlate.latex.segmenter._common import TokenSource, _ArgTok, _Vtex
+    from texlate.latex.segmenter.common import TokenSource, _ArgTok, _Vtex
 
 _TRANSLATABLE_TEXT_RX = re.compile(
     r"[A-Za-z\u00c0-\u024f\u0370-\u052f]{2,}|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]"

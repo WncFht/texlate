@@ -18,12 +18,12 @@ r"""segmenter 面包 fuzz——「绝不抛异常」铁规 + identity + validate
 修复后 XPASS 即拆钉信号）：
 
 - [FIXED] S1：``\@`` + ASCII 字母 → reconstruct 注入伪空格 →
-  identity 破。根因：``_common.py`` ``_LETTER_TAIL_RX`` 把孤 ``\@``
+  identity 破。根因：``common/`` ``_LETTER_TAIL_RX`` 把孤 ``\@``
   尾当「字母结尾 csname」匹配（``@`` 在字符类里）→ ``core.py``
   ``_rappend`` 的 prev-ends-``\<letters>`` + next-starts-letter 判定
   触发，插入 ``" "``。``\@foo``→``\@ foo``、``\alpha\@beta``→
   ``\alpha\@ beta``。修法落地：``\\[a-zA-Z@]*[a-zA-Z]\Z``（尾字符
-  必须真字母，``@`` 只许中位）——``_common.py``/``scanner.py``
+  必须真字母，``@`` 只许中位）——``common/``/``scanner.py``
   （``letters_cut`` 同源）/``reconstruct.py _CS_TAIL_RX``（译文接缝
   同族）三处同改。``\@`` 是控制符号不吞后继空格；``\ds@list`` 族
   中位 ``@`` 不受影响。

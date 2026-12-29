@@ -27,7 +27,8 @@ from texlate.latex.tables import (
     TRANSPARENT_NAMES,
 )
 
-from ._common import (
+from .args.read import delim_step
+from .common import (
     _ACCENT_SLOTS,
     _BSBS_SLOTS,
     _ENV_CS,
@@ -60,7 +61,6 @@ from ._common import (
     _pull_until_group,
     _slot_elem,
 )
-from .args.read import delim_step
 from .grpscan import (
     _GrpScan,
     _PendRem,

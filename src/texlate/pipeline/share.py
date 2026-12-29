@@ -29,7 +29,7 @@ from texlate.core.config import (
     opt_switch,
     utc_now,
 )
-from texlate.core.fs import safe_is_file, safe_resolve
+from texlate.core.fs import safe_is_file, safe_resolve, sha256_file
 from texlate.core.text import CJK_RX, append_jsonl
 from texlate.llm.protocol.prompts import PROMPT_VERSION
 from texlate.llm.validate import validate_pair
@@ -248,7 +248,7 @@ def glossary_content_hash(
     hashed = 0
     for f in files:
         try:
-            h.update(hashlib.sha256(f.read_bytes()).digest())
+            h.update(bytes.fromhex(sha256_file(f)))
         except OSError as e:
             if f in strict:
                 msg = f"glossary layer {f} unreadable: {e}"

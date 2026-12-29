@@ -369,15 +369,23 @@ def test_cli_to_server_import_allowlist() -> None:
 
 
 def test_no_private_module_filenames() -> None:
-    """全仓 ``src/texlate/`` 永久零非 dunder 私有模块文件名（``_*.py``）。"""
+    """全仓 ``src/texlate/`` 永久零非 dunder 私有模块文件名（``_*.py``）与私有目录名（``_*``）。"""
     offenders = sorted(
         p.relative_to(SRC_ROOT).as_posix()
         for p in SRC_ROOT.rglob("_*.py")
         if p.name not in {"__init__.py", "__main__.py"}
     )
-    assert not offenders, (
-        "Private `_*.py` module filenames forbidden in src/texlate/:\n"
-        + "\n".join(offenders)
+    private_dirs = sorted(
+        p.relative_to(SRC_ROOT).as_posix()
+        for p in SRC_ROOT.rglob("_*")
+        if p.is_dir()
+        and p.name != "__pycache__"
+        and not (p.name.startswith("__") and p.name.endswith("__"))
+    )
+    problems = offenders + [f"{d}/" for d in private_dirs]
+    assert not problems, (
+        "Private `_*.py` modules or `_*` directories forbidden in src/texlate/:\n"
+        + "\n".join(problems)
     )
 
 

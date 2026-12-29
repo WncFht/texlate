@@ -6,13 +6,13 @@ import re
 from typing import TYPE_CHECKING
 
 from texlate.latex.model import PhType, ScanWarning, match_brace
-from texlate.latex.segmenter._common import _kv_list_shaped, _verb_delim_tok
 from texlate.latex.segmenter.args.read import _ArgsRead
+from texlate.latex.segmenter.common import _kv_list_shaped, _verb_delim_tok
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanState, Span
     from texlate.latex.mouth import Tok
-    from texlate.latex.segmenter._common import TokenSource, _Vtex
+    from texlate.latex.segmenter.common import TokenSource, _Vtex
 
 _CITE_RANGE_KEY_RX = re.compile(r"\s*\d+\s*-+\s*\d+\s*")
 

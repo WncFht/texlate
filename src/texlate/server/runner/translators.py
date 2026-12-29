@@ -257,7 +257,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
                 continue
             wire = wire_model(entry)
             if (
-                not adapter_for(wire).allow_fallback
+                not adapter_for(wire).supports_system
                 or wire in exclude
                 or cooldowns.is_cooled(ch.id, wire)
             ):
@@ -279,7 +279,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
         if entry is None:
             continue
         wire = wire_model(entry)
-        if not adapter_for(wire).allow_fallback or cooldowns.is_cooled(ch.id, wire):
+        if not adapter_for(wire).supports_system or cooldowns.is_cooled(ch.id, wire):
             continue
         base_url = ch.base_url
         key, _src = credential_for(ch)
@@ -309,11 +309,11 @@ def _check_model_route(
         secrets.channel_id
         and entry is None
         and (
-            not adapter_for(secrets.model).allow_fallback
+            not adapter_for(secrets.model).supports_system
             or (
                 ch is not None
                 and any(
-                    not adapter_for(wire_model(e)).allow_fallback for e in ch.models
+                    not adapter_for(wire_model(e)).supports_system for e in ch.models
                 )
             )
         )
@@ -351,18 +351,12 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
         raise AuthError(msg)
 
     model = secrets.model or DEFAULT_MODEL
-    # 这两种翻译协议固定模型，传输层仍可在原端点退避重试。
-    leaf = model.rsplit("/", 1)[-1].lower()
-    if (
-        secrets.pinned is not None
-        or not adapter_for(model).allow_fallback
-        or leaf in {"deepseek-v4.1-flash", "deepseek-v4-flash"}
-    ):
+    if secrets.pinned is not None or not adapter_for(model).allow_fallback:
         retry = False
     retry_model = ""
     if retry:
         rm = str(options.get("retry_model") or "").strip()
-        if rm and rm != model and adapter_for(rm).allow_fallback:
+        if rm and rm != model and adapter_for(rm).supports_system:
             try:
                 retry_model = validate_model(rm)
             except ValueError:
