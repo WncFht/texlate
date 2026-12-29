@@ -10,6 +10,13 @@ from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final, Protocol
 
+from texlate.compile.contracts import (
+    DOS_EPS_MAGIC,
+    DRIVER_FATAL_RE,
+    PS_CONVERT_EXTS,
+    PS_GRAPHIC_EXTS,
+    driver_fatal_line,
+)
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.sandbox import (
     _RUNAWAY_PAGE_MAX,
@@ -252,11 +259,6 @@ _TEX_FILE_EXTS: Final[frozenset[str]] = frozenset(
         "ovp",
     }
 )
-PS_GRAPHIC_EXTS: Final[frozenset[str]] = frozenset(
-    {".eps", ".epsf", ".epsi", ".ps", ".mps"}
-)
-PS_CONVERT_EXTS: Final[frozenset[str]] = PS_GRAPHIC_EXTS - {".mps"}
-DOS_EPS_MAGIC: Final[bytes] = b"\xc5\xd0\xd3\xc6"
 
 _OPEN_TOKEN_RX: Final = re.compile(r"[^\s(){}]+")
 _FILE_EXT_RX: Final = re.compile(r"[a-z][a-z0-9_]{0,9}")
@@ -417,17 +419,10 @@ _NONERR_MSG_SRC = r"(?:" + _WARN_MSG_SRC + r"|" + _FATAL_TRAILER_SRC + r")"
 _NONERR_MSG_RE = re.compile(r"^" + _NONERR_MSG_SRC)
 NONERR_FILELINE_RE = re.compile(r"^" + _ERR_FNAME + r":\d+:\s*" + _NONERR_MSG_SRC)
 ERR_BANG_RE = re.compile(r"^!")
-DRIVER_FATAL_RE = re.compile(r"(?m)^\s*(\w+:\s*fatal:[^\n]*)$")
 
 _L_NUM_SRC = r"l\.(\d+)"
 L_NUM_ROW_SRC = r"l\.\d+"
 L_NUM_RE = re.compile(r"^" + _L_NUM_SRC)
-
-
-def driver_fatal_line(text: str) -> str | None:
-    """``text`` 里首个驱动 fatal 行（strip + ≤300 字符）；无则 ``None``。"""
-    m = DRIVER_FATAL_RE.search(text)
-    return m.group(1).strip()[:300] if m else None
 
 
 # ================================================================ Runaway 判据

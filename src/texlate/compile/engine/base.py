@@ -7,17 +7,20 @@ import logging
 import os
 import re
 import shutil
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 
 import texlate.compile.engine.pkg as pkg  # noqa: PLR0402 -- 直引子模块避开 compile.engine 包级静态 SCC
+from texlate.compile.contracts import (
+    DRIVER_FATAL_RE,
+    CompRes,
+    _reference_stamp,
+    driver_fatal_of,
+)
 from texlate.compile.engine.cache import load_search_cache
 from texlate.compile.engine.deps import compiled_dependencies
 from texlate.compile.log.texlog import (
-    DRIVER_FATAL_RE,
     ParsedLog,
-    driver_fatal_line,
     parse_log_text,
 )
 from texlate.core.config import ENV_TLNET, env_raw
@@ -83,64 +86,6 @@ __all__ = [
 ]
 
 
-@dataclass(slots=True)
-class CompRes:
-    """单次编译结果（唯一事实载体，内嵌单遍 ``ParsedLog``）。"""
-
-    engine: str
-    ok: bool = False
-    workdir: Path | None = None
-    pdf: Path | None = None
-    pdf_bytes: int = 0
-    log_path: Path | None = None
-    log_text: str = ""
-    parsed_log: ParsedLog | None = None
-    log_truncated: bool = False
-    input_truncated: bool = False
-    timed_out: bool = False
-    sentry_reason: str | None = None
-    seconds: float = 0.0
-    passes: int = 0
-    rc: int | None = None
-    killed_signal: int | None = None
-    bib_ran: list[str] = field(default_factory=list)
-    stdout_tail: str = ""
-    deps: list[str] | None = None
-    sandbox_mode: str = "off"
-    flags_applied: list[str] = field(default_factory=list)
-    flags_dropped: list[str] = field(default_factory=list)
-    # 仅在最后一趟同时改写 pdf 与 aux 时记录
-    reference_stamp: tuple[int, int] | None = None
-
-    def reference_aux(self) -> Path | None:
-        """若最终 PDF 或主辅助文件已被覆盖，放弃本次引用证据。"""
-        if (
-            self.pdf
-            and self.reference_stamp
-            and self.reference_stamp == _reference_stamp(self.pdf)
-        ):
-            return self.pdf.with_suffix(".aux")
-        return None
-
-    @property
-    def has_pdf(self) -> bool:
-        """是否产出非空 PDF。"""
-        return self.pdf is not None and self.pdf_bytes > 0
-
-
-def _output_time(path: Path) -> int:
-    try:
-        if path.is_file() and not path.is_symlink():
-            return path.stat().st_mtime_ns
-    except OSError:
-        return 0
-    return 0
-
-
-def _reference_stamp(pdf: Path) -> tuple[int, int]:
-    return _output_time(pdf), _output_time(pdf.with_suffix(".aux"))
-
-
 @runtime_checkable
 class Engine(Protocol):
     """全系统唯一编译引擎协议。"""
@@ -198,20 +143,6 @@ class Engine(Protocol):
 
 
 # ================================================================ 编译辅助纯函数
-def driver_fatal_of(res: CompRes) -> str | None:
-    """从 ``CompRes.stdout_tail`` 检测下游驱动致命中止行（失败相才计）。"""
-    line = driver_fatal_line(res.stdout_tail or "")
-    if line is None:
-        return None
-    if res.killed_signal is not None:
-        return line
-    if res.rc is not None and res.rc != 0:
-        return line
-    if not res.has_pdf:
-        return line
-    return None
-
-
 def _salvage_driver_fatal(pl: ParsedLog, res: CompRes) -> None:
     if driver_fatal_of(res) is None:
         return

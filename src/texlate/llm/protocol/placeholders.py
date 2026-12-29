@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -443,6 +444,7 @@ def diff(
     )
 
 
+@lru_cache(maxsize=512)
 def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:
     r"""按片段类型选边界守卫，避免 ``\alpha`` 误配 ``\alphax`` 或 ``$x$`` 误配 ``$$x$$``。"""
     pat = re.escape(fragment)

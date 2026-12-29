@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from texlate.compile.engine.route import UNICODE_ENGINE_PKG_RX
+from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX
 from texlate.compile.latex209.tables import _KERNEL_OPTS
 from texlate.compile.project.mask import visible_tex
 from texlate.compile.project.prepare import iter_project_files
@@ -25,7 +25,7 @@ from texlate.core.texscan import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from texlate.compile.engine.ctan import TlpdbIndex
+    from texlate.compile.ctan import TlpdbIndex
 
 __all__ = [
     "DepProbe",
@@ -92,7 +92,7 @@ class _ScanCtx:
 
 
 def _load_index() -> TlpdbIndex | None:
-    from texlate.compile.engine.ctan import TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
+    from texlate.compile.ctan import TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
 
     try:
         return TlpdbIndex.load()

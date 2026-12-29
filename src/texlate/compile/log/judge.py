@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, cast
 
-from texlate.compile.engine.base import CompRes, driver_fatal_of
+from texlate.compile.contracts import CompRes, driver_fatal_of
 from texlate.compile.log.taxonomy import (
     DIRTY_FIRST_CATEGORIES,
     classify_head,

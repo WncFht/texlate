@@ -343,18 +343,51 @@ def _span_ok(core: str) -> bool:
     )
 
 
+def _apply_mask_spans(text: str, spans: list[tuple[int, int]]) -> str:
+    r"""将 ``spans`` 指定的字符区间等长替换为 ``\x00``（无区间时零拷贝返回）。"""
+    if not spans:
+        return text
+    spans.sort()
+    out: list[str] = []
+    cur = 0
+    for raw_start, end in spans:
+        start = max(raw_start, cur)
+        if end <= start:
+            continue
+        if start > cur:
+            out.append(text[cur:start])
+        out.append("\x00" * (end - start))
+        cur = end
+    if cur == 0:
+        return text
+    if cur < len(text):
+        out.append(text[cur:])
+    return "".join(out)
+
+
+def _blank_span(seg: str) -> str:
+    r"""将片段等长替换为空格，保留 ``\r``/``\n`` 行界。"""
+    if "\n" not in seg and "\r" not in seg:
+        return " " * len(seg)
+    return "".join(c if c in "\r\n" else " " for c in seg)
+
+
 def _mask_zones(text: str, base: str) -> str:
     r"""全部哨兵面罩管道——``mask_tex_and_math`` 差区+文献体+键值参+键表。"""
-    chars = ["\x00" if a != b else b for a, b in zip(text, base, strict=True)]
-    masked = "".join(chars)
-    for s, e in _excl_bib_regions(masked):
-        chars[s:e] = "\x00" * (e - s)
-    for s, e in _brace_arg_spans(masked):
-        chars[s:e] = "\x00" * (e - s)
-    for m in _KEY_ARG_RX.finditer(masked):
-        chars[m.start() : m.end()] = "\x00" * (m.end() - m.start())
+    masked = (
+        base
+        if text == base
+        else "".join(["\x00" if a != b else b for a, b in zip(text, base, strict=True)])
+    )
+    zone_spans = [
+        *_excl_bib_regions(masked),
+        *_brace_arg_spans(masked),
+        *(m.span() for m in _KEY_ARG_RX.finditer(masked)),
+    ]
+    if zone_spans:
+        masked = _apply_mask_spans(masked, zone_spans)
     # 括号配对与前导 cs lookbehind 须看到前序遮盖后的最新视图。
-    masked = "".join(chars)
+    bracket_spans: list[tuple[int, int]] = []
     pos = 0
     while (m := _BRACKET_OPEN_RX.search(masked, pos)) is not None:
         pos = m.start() + 1  # 内层 [ 仍需再扫
@@ -364,11 +397,10 @@ def _mask_zones(text: str, base: str) -> str:
         if end is None:
             end = _line_end(masked, m.start())
         inner_end = end - 1 if masked[end - 1 : end] == "]" else end
-        for s, e in _keylist_mask_spans(
-            masked[m.start() + 1 : inner_end], m.start() + 1
-        ):
-            chars[s:e] = "\x00" * (e - s)
-    return "".join(chars)
+        bracket_spans.extend(
+            _keylist_mask_spans(masked[m.start() + 1 : inner_end], m.start() + 1)
+        )
+    return _apply_mask_spans(masked, bracket_spans)
 
 
 def _unwrap_transparent_inline(
@@ -378,27 +410,28 @@ def _unwrap_transparent_inline(
     wrappers: list[tuple[int, int]] = []
     cur = masked
     for _ in range(_TRANSPARENT_MAX_DEPTH):
-        chars = list(cur)
-        found = False
+        parts: list[str] | None = None
+        pos = 0
         for m in _TRANSPARENT_WRAP_RX.finditer(cur):
-            if "\n\n" in m.group(1) or _PARA_BOUND_RX.search(m.group(1)) is not None:
+            body = m.group(1)
+            if "\n\n" in body or _PARA_BOUND_RX.search(body) is not None:
                 continue
             ws, we = m.start(), m.end()
             if is_escaped_bs(cur, ws):
                 continue
-            body_s = m.start(1)
-            body_e = m.end(1)
-            for idx in range(ws, body_s):
-                if chars[idx] not in "\r\n":
-                    chars[idx] = " "
-            for idx in range(body_e, we):
-                if chars[idx] not in "\r\n":
-                    chars[idx] = " "
+            body_s, body_e = m.start(1), m.end(1)
+            if parts is None:
+                parts = []
+            parts.append(cur[pos:ws])
+            parts.append(_blank_span(cur[ws:body_s]))
+            parts.append(body)
+            parts.append(_blank_span(cur[body_e:we]))
+            pos = we
             wrappers.append((ws, we))
-            found = True
-        if not found:
+        if parts is None:
             break
-        cur = "".join(chars)
+        parts.append(cur[pos:])
+        cur = "".join(parts)
     return cur, wrappers
 
 

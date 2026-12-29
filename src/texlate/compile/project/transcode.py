@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from texlate.compile.log.texlog import DOS_EPS_MAGIC, PS_GRAPHIC_EXTS
+from texlate.compile.contracts import DOS_EPS_MAGIC, PS_GRAPHIC_EXTS
 from texlate.compile.project.mask import TEX_SOURCE_SUFFIXES
 from texlate.core.encoding import EncodingVerdict, decode_tex, decode_tex_with
 from texlate.core.fs import is_tar_disguised

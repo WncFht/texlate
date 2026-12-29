@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
 from texlate.compile.engine.xelatex import InjectRejectError, XelatexEngine
 from texlate.compile.project.docseams import find_docclass_ends
@@ -35,12 +36,6 @@ __all__ = [
 ]
 
 ENGINE_NAMES: Final[tuple[str, ...]] = ("auto", "hjfy-pdflatex", "xelatex")
-
-UNICODE_ENGINE_PKG_RX: Final = re.compile(
-    r"\\(?:usepackage|RequirePackage|LoadClass)\s*(?:\[[^\]]*\])?\s*"
-    r"\{[^}]*\b(?:fontspec|unicode-math|xeCJK|polyglossia|xunicode|xltxtra|luatexja)\b"
-    r"|\\set(?:main|sans|mono|CJK\w*)font\b"
-)
 
 _ROUTE_FILE_CAP: Final = 512
 

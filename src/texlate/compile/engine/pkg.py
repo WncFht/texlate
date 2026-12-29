@@ -79,7 +79,7 @@ def probe_file(
 
 
 def _filemap_index(fname: str, repository: str | None) -> list[str] | None:
-    from texlate.compile.engine.ctan import MIRROR, TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
+    from texlate.compile.ctan import MIRROR, TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
 
     try:
         idx = TlpdbIndex.ensure(mirror=repository or MIRROR)
@@ -174,7 +174,7 @@ def _fetch_into_usertree(
     pkgs: list[str],
     dest: Path,
 ) -> bool:
-    from texlate.compile.engine.ctan import MIRROR, fetch_package  # noqa: PLC0415 -- 避免循环导入
+    from texlate.compile.ctan import MIRROR, fetch_package  # noqa: PLC0415 -- 避免循环导入
 
     for pkg in pkgs:
         try:

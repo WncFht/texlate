@@ -251,6 +251,12 @@ class TestRecoverCopiedTokens:
         assert out == "令 [[CMD_1]] 与 [[NUM_1]] 同现"
         assert sorted(recovered) == ["[[CMD_1]]", "[[NUM_1]]"]
 
+    def test_copied_boundary_rx_cached(self) -> None:
+        boundary_rx = ph._copied_boundary_rx  # noqa: SLF001 -- 验证私有边界正则缓存命中
+        rx1 = boundary_rx(r"\alpha")
+        rx2 = boundary_rx(r"\alpha")
+        assert rx1 is rx2
+
 
 class TestSentinelClosedLoop:
     """字面 sentinel 任意深 round-trip——闭链替代定深四相（旧链 level≥3 字面有损）。"""

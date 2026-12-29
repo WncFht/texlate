@@ -245,6 +245,104 @@ def _tarjan_cycles(edges: dict[str, set[str]]) -> list[list[str]]:
     return st.cycles
 
 
+def _subpkg_node(pkg_root: Path, name: str) -> str:
+    return name if (pkg_root / name).is_dir() else f"@{name}"
+
+
+def _collect_subpkg_import_from(
+    node: ast.ImportFrom,
+    pkg_name: str,
+    pkg_root: Path,
+    cur_pkg_parts: list[str],
+    deps: list[tuple[str, int, str]],
+) -> None:
+    prefix = f"texlate.{pkg_name}."
+    if node.level == 0 and node.module:
+        if node.module == f"texlate.{pkg_name}":
+            deps.extend(
+                (_subpkg_node(pkg_root, alias.name), node.lineno, alias.name)
+                for alias in node.names
+            )
+        elif node.module.startswith(prefix):
+            head = node.module[len(prefix) :].split(".")[0]
+            deps.append((_subpkg_node(pkg_root, head), node.lineno, node.module))
+    elif node.level > 0:
+        up = node.level - 1
+        if up > len(cur_pkg_parts):
+            return
+        base = cur_pkg_parts[: len(cur_pkg_parts) - up]
+        if base:
+            deps.append((_subpkg_node(pkg_root, base[0]), node.lineno, f".{base[0]}"))
+        elif node.module:
+            head = node.module.split(".")[0]
+            deps.append((_subpkg_node(pkg_root, head), node.lineno, f".{node.module}"))
+        else:
+            deps.extend(
+                (_subpkg_node(pkg_root, alias.name), node.lineno, f".{alias.name}")
+                for alias in node.names
+            )
+
+
+def _extract_subpkg_deps(
+    py_file: Path, rel: Path, pkg_name: str, pkg_root: Path
+) -> list[tuple[str, int, str]]:
+    """AST 提取单文件对同包内子包/根模块的全部静态与动态依赖。"""
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    cur_pkg_parts = list(rel.with_suffix("").parts[:-1])
+    prefix = f"texlate.{pkg_name}."
+    deps: list[tuple[str, int, str]] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith(prefix):
+                    head = alias.name[len(prefix) :].split(".")[0]
+                    deps.append((_subpkg_node(pkg_root, head), node.lineno, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            _collect_subpkg_import_from(node, pkg_name, pkg_root, cur_pkg_parts, deps)
+        elif isinstance(node, ast.Call) and _is_import_module_call(node) and node.args:
+            arg0 = node.args[0]
+            if (
+                isinstance(arg0, ast.Constant)
+                and isinstance(arg0.value, str)
+                and arg0.value.startswith(prefix)
+            ):
+                head = arg0.value[len(prefix) :].split(".")[0]
+                deps.append(
+                    (
+                        _subpkg_node(pkg_root, head),
+                        node.lineno,
+                        f"import_module({arg0.value!r})",
+                    )
+                )
+    return deps
+
+
+def _build_subpackage_graph(
+    pkg_name: str,
+) -> tuple[dict[str, set[str]], dict[tuple[str, str], list[str]]]:
+    """扫描 ``src/texlate/<pkg_name>/**/*.py`` 构造子包/根模块有向依赖图。"""
+    pkg_root = SRC_ROOT / pkg_name
+    edges: dict[str, set[str]] = defaultdict(set)
+    locs: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    for py_file in sorted(pkg_root.rglob("*.py")):
+        rel = py_file.relative_to(pkg_root)
+        if len(rel.parts) == 1 and rel.name == "__init__.py":
+            continue
+        src_node = (
+            rel.with_suffix("").parts[0] if len(rel.parts) > 1 else f"@{rel.stem}"
+        )
+        edges.setdefault(src_node, set())
+        for tgt_node, lineno, raw in _extract_subpkg_deps(
+            py_file, rel, pkg_name, pkg_root
+        ):
+            if tgt_node != src_node:
+                edges[src_node].add(tgt_node)
+                locs[(src_node, tgt_node)].append(f"{rel.as_posix()}:{lineno} ({raw})")
+    return edges, locs
+
+
 # ---------------------------------------------------------------- 门禁用例
 def test_l0_core_has_zero_non_core_texlate_imports() -> None:
     """L0 铁律：``core/`` 不得导入任何其他 ``texlate.*`` 包（静态与动态均零）。"""
@@ -270,6 +368,27 @@ def test_zero_package_level_cycles_tarjan_scc() -> None:
                 if b in s
             )
         pytest.fail("Package-level import cycles detected:\n" + "\n".join(lines))
+
+
+@pytest.mark.parametrize("pkg", ["compile", "llm"])
+def test_zero_subpackage_cycles_tarjan_scc(pkg: str) -> None:
+    """``compile/`` 与 ``llm/`` 内部子包与根模块构成严格 DAG（Tarjan SCC 零环）。"""
+    edges, locs = _build_subpackage_graph(pkg)
+    cycles = _tarjan_cycles(edges)
+    if cycles:
+        lines: list[str] = []
+        for scc in cycles:
+            s = set(scc)
+            lines.append(f"Cycle SCC in {pkg}/ {scc}:")
+            lines.extend(
+                f"  {a} -> {b}: {locs[(a, b)][:5]}"
+                for a in scc
+                for b in sorted(edges.get(a, ()))
+                if b in s
+            )
+        pytest.fail(
+            f"Subpackage-level import cycles detected in {pkg}/:\n" + "\n".join(lines)
+        )
 
 
 @pytest.mark.parametrize("pkg", sorted(L1_FORBIDDEN))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from texlate.compile.contracts import visible_tex
 from texlate.compile.latex209.tables import (
     _DS_AT_RE,
     _GLOB_SAFE_RE,
@@ -11,7 +12,6 @@ from texlate.compile.latex209.tables import (
     _KERNEL_OPTS,
     _PKG_OPTS,
 )
-from texlate.compile.project.mask import visible_tex
 from texlate.core.encoding import decode_tex
 from texlate.core.fs import is_tar_disguised
 

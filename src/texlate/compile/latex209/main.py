@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from texlate.compile.contracts import visible_tex
 from texlate.compile.latex209.math import _fix_math_209
 from texlate.compile.latex209.route import (
     _ds_at_bridge,
@@ -28,7 +29,6 @@ from texlate.compile.latex209.tables import (
     _STD_CLASSES,
     _TOPSKIP_ASSIGN_RE,
 )
-from texlate.compile.project.mask import visible_tex
 from texlate.core.sandbox import child_env, run_process
 from texlate.core.texscan import (
     DOCSTYLE_DECL_RX,

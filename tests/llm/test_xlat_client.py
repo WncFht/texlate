@@ -197,6 +197,48 @@ class TestUsageSink:
         r = asyncio.run(c.chat("m1", _MSGS))
         assert r.content == "OK"
 
+    def test_usage_sink_chain_dedups_and_flattens(self) -> None:
+        log_events: list[str] = []
+
+        def s1(_rec: cl.UsageRecord) -> None:
+            log_events.append("s1")
+
+        def s2(_rec: cl.UsageRecord) -> None:
+            log_events.append("s2")
+
+        def s3(_rec: cl.UsageRecord) -> None:
+            log_events.append("s3")
+
+        rec: cl.UsageRecord = {
+            "model": "m1",
+            "prompt_tokens": 1,
+            "completion_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+            "latency_s": 0.1,
+            "stage": "translate",
+            "outcome": "ok",
+        }
+        assert cl.chain_usage_sink(None, s1) is s1
+        assert cl.chain_usage_sink(s1, s1) is s1
+
+        chained = cl.chain_usage_sink(s1, s2)
+        assert isinstance(chained, cl.UsageSinkChain)
+        assert chained.sinks == (s1, s2)
+        assert cl.chain_usage_sink(chained, s2) is chained
+
+        extended = cl.chain_usage_sink(chained, cl.UsageSinkChain((s2, s3)))
+        assert isinstance(extended, cl.UsageSinkChain)
+        assert extended.sinks == (s1, s2, s3)
+        # chain_usage_sink 不原地修改已有链，便于作用域恢复
+        assert chained.sinks == (s1, s2)
+
+        extended(rec)
+        assert log_events == ["s1", "s2", "s3"]
+        chained.add(s1).add(s3)
+        assert chained.sinks == (s1, s2, s3)
+
 
 class TestChatEdges:
     def test_empty_content_error_contract(self) -> None:

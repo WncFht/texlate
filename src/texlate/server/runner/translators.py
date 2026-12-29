@@ -26,6 +26,7 @@ from texlate.llm.gateway.client import (
     EmptyContentError,
     EndpointNotFoundError,
     LengthTruncatedError,
+    chain_usage_sink,
     normalize_base_url,
     provider_for_url,
 )
@@ -483,26 +484,7 @@ def load_task_glossary(
 def attach_usage_sinks(translator: object, sink: Callable[[UsageRecord], None]) -> None:
     """将 ``sink`` 幂等链入翻译器关联 ``ChatClient`` 的现有 ``usage_sink``（避免覆盖或双计）。"""
     for c in translator_clients(translator):
-        prev = c.usage_sink
-        if prev is None:
-            c.usage_sink = sink
-            continue
-        prev_sinks: tuple[Callable[[UsageRecord], None], ...] = getattr(
-            prev, "_texlate_sinks", (prev,)
-        )
-        if sink in prev_sinks:
-            continue
-        sinks = (*prev_sinks, sink)
-
-        def _chained(
-            rec: UsageRecord,
-            _sinks: tuple[Callable[[UsageRecord], None], ...] = sinks,
-        ) -> None:
-            for s in _sinks:
-                s(rec)
-
-        setattr(_chained, "_texlate_sinks", sinks)  # noqa: B010 -- 链式去重标记
-        c.usage_sink = _chained
+        c.usage_sink = chain_usage_sink(c.usage_sink, sink)
 
 
 __all__ = [

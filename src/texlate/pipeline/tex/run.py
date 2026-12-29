@@ -14,6 +14,7 @@ from texlate.compile.project.probe import target_probe
 from texlate.core.config import ENV_AUTO_GLOSSARY, ENV_ENV_JUDGE, env_switch
 from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.engine.state import StateStore
+from texlate.llm.gateway.client import chain_usage_sink
 from texlate.llm.mock import MockTranslator
 from texlate.llm.protocol.adapters import adapter_for
 from texlate.llm.types import ChunkResult, PipelineConfig
@@ -92,19 +93,7 @@ def _attach_usage_meter(
     for client in translator_clients(tr):
         prev = client.usage_sink
         saved.append((client, prev))
-        if prev is None:
-            client.usage_sink = sink
-        else:
-
-            def _chained(
-                rec: UsageRecord,
-                _p: Callable[[UsageRecord], None] = prev,
-                _s: Callable[[UsageRecord], None] = sink,
-            ) -> None:
-                _p(rec)
-                _s(rec)
-
-            client.usage_sink = _chained
+        client.usage_sink = chain_usage_sink(prev, sink)
     return usage, saved
 
 

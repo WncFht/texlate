@@ -62,7 +62,7 @@ from texlate.llm.gateway.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 __all__ = [
     "API_DIALECTS",
@@ -91,8 +91,10 @@ __all__ = [
     "Usage",
     "UsageOutcome",
     "UsageRecord",
+    "UsageSinkChain",
     "XlatError",
     "apply_reasoning_policy",
+    "chain_usage_sink",
     "dialect_for_url",
     "dialect_headers",
     "env_credentials",
@@ -234,6 +236,54 @@ class UsageRecord(TypedDict):
     latency_s: float
     stage: str
     outcome: UsageOutcome
+
+
+class UsageSinkChain:
+    """组合多个 ``usage_sink`` 回调，按对象标识去重并顺序派发。"""
+
+    __slots__ = ("_sinks",)
+
+    def __init__(self, sinks: Iterable[Callable[[UsageRecord], None]] = ()) -> None:
+        """初始化回调链并按对象标识去重。"""
+        self._sinks: tuple[Callable[[UsageRecord], None], ...] = ()
+        for sink in sinks:
+            self.add(sink)
+
+    @property
+    def sinks(self) -> tuple[Callable[[UsageRecord], None], ...]:
+        """当前已挂载的回调元组。"""
+        return self._sinks
+
+    def add(self, sink: Callable[[UsageRecord], None]) -> Self:
+        """按对象标识幂等追加回调（嵌套链自动展平）。"""
+        items = sink.sinks if isinstance(sink, UsageSinkChain) else (sink,)
+        unique = list(self._sinks)
+        for item in items:
+            if not any(existing is item for existing in unique):
+                unique.append(item)
+        if len(unique) != len(self._sinks):
+            self._sinks = tuple(unique)
+        return self
+
+    def __call__(self, rec: UsageRecord) -> None:
+        """按注册顺序逐个调用全部回调。"""
+        for sink in self._sinks:
+            sink(rec)
+
+
+def chain_usage_sink(
+    existing: Callable[[UsageRecord], None] | None,
+    sink: Callable[[UsageRecord], None],
+) -> Callable[[UsageRecord], None]:
+    """将 ``sink`` 幂等链入 ``existing``（不原地修改已有链，便于作用域恢复）。"""
+    if existing is None or existing is sink:
+        return sink
+    if isinstance(existing, UsageSinkChain):
+        items = sink.sinks if isinstance(sink, UsageSinkChain) else (sink,)
+        if all(any(cur is item for cur in existing.sinks) for item in items):
+            return existing
+        return UsageSinkChain((*existing.sinks, *items))
+    return UsageSinkChain((existing, sink))
 
 
 _CONTEXT_LIMIT_MARKERS: tuple[str, ...] = (
