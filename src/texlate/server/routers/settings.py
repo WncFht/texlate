@@ -32,7 +32,7 @@ _SERVER_SETTINGS_HIDDEN = frozenset({"cors_origins", "glossary_dir"})
 
 
 def _settings_write_gate() -> None:
-    """Server 模式 settings 写路径关闭（§4.1：PUT settings 是本地单机默认形态）。
+    """Server 模式 settings 写路径关闭（PUT settings 是本地单机默认形态）。
 
     多租户形态下 settings.json 是部署方全局配置——租户可写即可改
     配额/CORS/glossary_dir 越部署方管理面。server 形态的写管理走

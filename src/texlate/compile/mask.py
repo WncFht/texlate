@@ -5,7 +5,6 @@ r"""遮蔽视图与 TeX 词法小件：normalize/inject 所有正则定位都打
 回原文做 span 编辑。**定位视图 ≠ 改写目标**——masked view 绝不能拷回原文，
 否则注释行变空行、跨行参数被劈断。
 
-移植自 texglot `app/sources.py`/`app/latex.py`（Apache-2.0，模式借用），
 配套证据 docs/research/2026-10-16-编译与修复实验.md。
 """
 

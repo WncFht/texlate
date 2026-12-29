@@ -142,13 +142,7 @@ DEFAULT_TIMEOUT = httpx.Timeout(180.0, connect=10.0, read=300.0)
 DEFAULT_BASE_URL = "http://127.0.0.1:3033"
 DEFAULT_MODEL = DEFAULT_MODEL_PREFERENCE[0]
 
-#: ``chat`` 流式回退路径开关 env（``ChatClient(stream_fallback=)`` 显式值优先）。
-#: 默认关：失败路径请求数钉在回退路径合同内（半死网关不放大）；网关非流式
-#: 路由退化（2026-09-19 非流式全模型 502、stream 独活形态）时操作员一键开——
-#: 名本体注册在 ``core.config``，同名回引
-
-
-# ---------------------------------------------------------------- provider 识别（host→provider，照 texglot providers.py）
+# ---------------------------------------------------------------- provider 识别（host→provider）
 
 
 _EXACT_HOST_PROVIDER: dict[str, str] = {
@@ -200,8 +194,6 @@ PROVIDER_KEY_ENV: dict[str, str] = {
 def env_key_for_url(base_url: str) -> str:
     """``TEXLATE_API_KEY`` 直读，空则按 ``PROVIDER_KEY_ENV[provider_for_url(base_url)]`` 兜底专名 env。
 
-    provider 键兜底单源——server ``env_key_for`` 与 fixloop ``_env_key_for``
-    曾各带一份同逻辑副本（``llm_hook`` 注记「正式单源待提升 ``xlat.client``」）。
     调用方须传**已决议**端点（默认网关也算）才够得着
     ``TEXLATE_GATEWAY_KEY``/``DASHSCOPE_API_KEY`` 等专名 env。
     """
@@ -487,7 +479,7 @@ def _detect_unsupported_params(body: dict[str, Any], err_text: str) -> set[str]:
 
 
 class ChatClient:
-    """异步 chat 客户端：OpenAI 兼容 / Anthropic 双方言 + 网关免费集发现。
+    """异步 chat 客户端：OpenAI 兼容 / Anthropic / Responses 三方言 + 网关免费集发现。
 
     用法::
 
@@ -579,9 +571,8 @@ class ChatClient:
 
         流式回退路径（opt-in：``stream_fallback`` 旋钮/``TEXLATE_STREAM_FALLBACK``
         开才生效，默认关——失败路径请求数钉在回退路径合同内）：对
-        ``_stream_rescuable`` 判定的「非流式路由死亡」形错误（传输族/5xx，
-        2026-09-19 网关非流式全模型 502、stream 独活实证），非切模型级
-        错误原地经 ``chat_stream`` 补一发（无候选可枚举）；切模型级错误
+        ``_stream_rescuable`` 判定的「非流式路由死亡」形错误（传输族/5xx），
+        非切模型级错误原地经 ``chat_stream`` 补一发（无候选可枚举）；切模型级错误
         先走降级枚举，非流式链全员阵亡后再给最后一个路由死亡形的模型
         补一发。补发失败一律回落原错误链语义（``last`` 上抛不变）。
         ``probe_model`` 走 ``_chat_once`` 直发、刻意不经此路径——流式
@@ -621,8 +612,7 @@ class ChatClient:
         """模型回退链执行体：枚举免费集逐候选补发，全灭后流式补最后一发。
 
         中途见过「路由死亡」形错误（``_stream_rescuable``）就记下该模型，
-        非流式链全员阵亡后给它经 ``chat_stream`` 补一发（2026-09-19 网关
-        非流式 502、stream 独活的事故形态）；补发也死 → 上抛 ``last``
+        非流式链全员阵亡后给它经 ``chat_stream`` 补一发；补发也死 → 上抛 ``last``
         （最后观察错误语义不变）。
         """
         last = first_err
@@ -871,13 +861,11 @@ class ChatClient:
     ) -> AsyncIterator[StreamEvent]:
         """SSE 流式：逐 delta yield StreamEvent，终帧收 done（三方言各自事件族）。
 
-        B4a 实测注意：swe-2 系是假流式——上游缓存后转发，delta 全挤在末 ~0.3s，
-        TTFT≈总时长，stream 不能当进度信号；价值在两块——``stream_options.
-        include_usage`` 拿末帧 usage 记账、非流式路由死亡时独活兜底。
-
-        现状：生产消费方 = ``chat`` 的流式回退路径（``_chat_via_stream``，
-        opt-in：``stream_fallback``/``TEXLATE_STREAM_FALLBACK`` 开才生效，
-        见模块 docstring 注记）；其余仍仅 tests/smoke 消费。
+        注意：部分上游模型为假流式（缓存后转发，delta 集中于末尾，TTFT≈总时长），
+        stream 不能作为进度信号；其用途是借 ``stream_options.include_usage``
+        拿末帧 usage 记账，以及非流式路由失效时兜底（``chat`` 回退路径
+        ``_chat_via_stream``，仅在 ``stream_fallback`` / ``TEXLATE_STREAM_FALLBACK``
+        开启时生效）。
         """
         opts = self._apply_capability_cache(model, options or ChatOptions())
         url, headers, body = self._request_plan(model, messages, opts, stream=True)

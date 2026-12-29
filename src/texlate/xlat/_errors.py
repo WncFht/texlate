@@ -207,8 +207,8 @@ def _retry_after(headers: httpx.Headers) -> float | None:
 def _body_retry_after(body: str) -> float | None:
     """从错误 JSON body 的 `error.retry_after` 读秒数。
 
-    B4a 实测：本网关 429 的 retry_after 在 body（`error.retry_after` 秒，
-    观测 16~22s），HTTP 层无 Retry-After 头——body 优先、header 兜底。
+    部分网关将 429 的 retry_after 放在 JSON body 而无 HTTP Retry-After 头，
+    故 body 优先、header 兜底。
     """
     try:
         data = json.loads(body)
@@ -226,7 +226,7 @@ def _body_retry_after(body: str) -> float | None:
 def classify_status(
     status: int, redacted_body: str, headers: httpx.Headers
 ) -> ChatError:
-    """HTTP 状态码 → 异常类型（docs/spec/translate.md 状态码分类表 + B4a 429 body 修订）。
+    """HTTP 状态码 → 异常类型（docs/spec/translate.md 状态码分类表）。
 
     429 的 retry_after 解析序：body `error.retry_after` → header `Retry-After`
     → 无（退 `3^attempt` 下限 5s）。429 是多租户共享流量触发（healthz 常驻他户
@@ -286,8 +286,7 @@ def _stream_rescuable(e: ChatError) -> bool:
 
     200 合同违约族（空响应/截断/畸形/过滤）与 4xx 判定级错误不补——换协议
     不更换算/判定结果，只白多一请求。传输族（``status<0``）与 5xx 才是
-    「非流式路由死了、stream 可能独活」的实测形态（2026-09-19 网关非流式
-    全模型 502 事故）。注意与 ``_model_switchable`` 正交：传输错误不切模
+    「非流式路由不可用而 stream 仍可用」的形态。注意与 ``_model_switchable`` 正交：传输错误不切模
     （同端点同死）但值得补发——换的是协议路径不是模型。
     """
     return isinstance(e, RetryableHTTPError) and (

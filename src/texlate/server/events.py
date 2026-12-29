@@ -1,4 +1,4 @@
-"""SSE 事件总线：``task_events`` 落盘 + 内存订阅扇出（web-layer §2.2/§3.4.3）。
+"""SSE 事件总线：``task_events`` 落盘 + 内存订阅扇出。
 
 写路径只在 loop 线程：``publish`` → store.events.append_event（seq 单调）→
 扇出到该任务的订阅队列。断线重放走 ``store.events.events_since(last_id)``；

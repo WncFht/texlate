@@ -1,6 +1,6 @@
-"""DOCX 双语插译管线（doc-formats.md §3——python-docx deepcopy ``w:p`` + ``addnext``）。
+"""DOCX 双语插译管线（python-docx deepcopy ``w:p`` + ``addnext``）。
 
-遍历面（doc-formats.md §3 遍历矩阵落地）：
+遍历面：
 
 - 正文段落 + 表格 + 文本框 + ``w:sdt`` 内容控件：``body.iter(w:p)`` 一次全
   覆盖——``w:p`` 不可能嵌套，descendant iter 按文档序命中全部（含表格
@@ -326,7 +326,7 @@ def _east_asia_font(language: str) -> str:
 def insert_after(p_el: _Element, zh_text: str, language: str) -> None:
     """Deepcopy ``w:p`` → 剥到 ``w:pPr`` → ``addnext`` → 写入译文 run。
 
-    pPr 深拷把 numPr/缩进/段落样式一起继承（doc-formats.md §3）；书签/修订标记随
+    pPr 深拷把 numPr/缩进/段落样式一起继承；书签/修订标记随
     非 pPr 子树剥掉，不产生重复锚点/域 id；``w14:paraId``/``w14:textId``
     是逐段唯一锚点 id，克隆必须剥除。``rPr`` 子元素走 ``get_or_add_*``
     按 schema 序落位；``w:lang`` 是 docx 侧的 texlate-zh 标记等价物。

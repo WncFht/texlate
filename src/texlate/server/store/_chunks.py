@@ -1,4 +1,4 @@
-"""chunks 聚合 repo：解析产物块行（2026-09-15-web-layer.md §3.4.1 断点恢复物证）。
+"""chunks 聚合 repo：解析产物块行（断点恢复物证）。
 
 ``flush_chunk_batch`` 是跨聚合事务（chunks + translation_cache + tasks
 计数器），留在 ``__init__`` 门面编排；这里只出块级件。
@@ -38,7 +38,7 @@ def _decode_chunk_row(row: dict[str, Any]) -> dict[str, Any]:
 _PREVIEW_COLS = "seq, chunk_id, kind, status, src_text, translation"
 
 #: copy-latex span 列（``spans_by_seqs`` 专用）——``_PREVIEW_COLS`` 无
-#: ``src_file``/``byte_*`` span 列，新方法不复用（实现文档 §后端 2）。
+#: ``src_file``/``byte_*`` span 列，不复用。
 _SPAN_COLS = "seq, chunk_id, src_file, byte_start, byte_end, kind, src_text"
 
 
@@ -46,7 +46,7 @@ class ChunkRepo(_Repo):
     """``chunks`` 表仓储，负责分块写入与查询。"""
 
     def insert_chunks(self, task_id: str, rows: list[dict[str, Any]]) -> None:
-        """批量插 chunks（parsing 完成物证，§3.4.1）。
+        """批量插 chunks（parsing 完成物证）。
 
         executemany 中途失败会留下未提交的隐式事务——下一个无关
         ``commit()`` 会把半成品 chunks 静默落库（``has_chunks`` 误判

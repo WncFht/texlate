@@ -1,33 +1,26 @@
-r"""Gullet：回压式不动点展开（参照 plasTeX ``TeX.__iter__`` 实现）。
+r"""Gullet：回压式不动点展开。
 
 宏展开的**唯一**发生地：拉取 Mouth 原始 token → 命中宏表/原语则按预编译
 spec 读参 → 代入 → 推回流前端（不动点，不 return）。行为规格见
-docs/spec/latex-pipeline.md；以下保留与 plasTeX 的实现取舍。
+docs/spec/latex-pipeline.md。
 
-与 plasTeX 的刻意分歧（规格内留档项）：
+关键实现约定：
 
-- ``\def`` 参数文本**定义时**编译为 ``spec``——plasTeX 每次调用重走
-  参数文本（``Definition.invoke __init__.py:1177`` 起）；语义等价，省每调用解析。
-- 定界参数支持**多 token** 定界序列（``#1 abc`` 的 ``abc`` 整体是 delim）；
-  plasTeX 只逐单 token 匹配（``__init__.py:1214``）——多 token 更贴 TeX。
+- ``\def`` 参数文本**定义时**编译为 ``spec``，省去每次调用重解析。
+- 定界参数支持**多 token** 定界序列（``#1 abc`` 的 ``abc`` 整体是 delim）。
 - ``\if`` 两档：可求值 → ``process_if`` 只推回选中支；不可求值 →
   条件按语法消费 + ``\ifX`` 界标 token 直交分段器，**两分支都进**（召回优先）。
-  ``\ifhmode/\ifvmode`` 常量取 plasTeX 真值 True/False（``tables.py``
-  ``IF_CONST`` 已同值修正，v1 scanner 消费它）。
-- 参数不匹配 → ``raise ArgMismatch`` + 全部已读 token 退回；
-  plasTeX 只 log.info 然后 break 继续（``__init__.py:1226``）——"继续"会
-  默吞参数字节，对 splice 模型更危险。
-- 三级限制（plasTeX 无任何限制）：``gen>=MAX_GEN`` 不再展开 / ``steps>BUDGET``
-  全停 / ``inputs>MAX_INPUTS`` 拒压栈。
+  ``\ifhmode/\ifvmode`` 常量取 True/False（与 ``tables.IF_CONST`` 同值）。
+- 参数不匹配 → ``raise ArgMismatch`` + 全部已读 token 退回，不默吞参数字节。
+- 三级限制：``gen>=MAX_GEN`` 不再展开 / ``steps>BUDGET`` 全停 /
+  ``inputs>MAX_INPUTS`` 拒压栈。
 """
 
 from __future__ import annotations
 
 # ------------------------------------------------------------------ 兼容面
-# 旧单文件模块属性面的在役子集：``BUDGET``（tests monkeypatch 面——
-# ``Gullet._budget`` 覆写读本模块全局迟绑定，core 侧纯方法分派无回指
-# import）、``_tok_eq``（bench gullet_bench 消费）。
-# 其余泄漏导入名零消费已修剪；``__all__`` 即公共面。
+# 模块属性导出：``BUDGET``（tests monkeypatch 面——core 侧纯方法分派
+# 无回指 import）、``_tok_eq``（bench 消费）；``__all__`` 即公共面。
 from texlate.latex.tables import (
     BUDGET as BUDGET,
 )

@@ -1,6 +1,6 @@
 """任务生命周期路由：arxiv 建任务 + 快照/SSE + chunks 分页 + 列表 + cancel/retry/delete。
 
-原 ``create_app`` §2.1/§2.2/§2.5 任务域端点（+ 单块重译）。共享闭包经
+任务域端点（含单块重译）。共享闭包经
 ``AppDeps`` 方法化：``deps.auth``/``deps.get_task``/``deps.secrets_for``/
 ``deps.create_and_enqueue``。
 """
@@ -165,8 +165,8 @@ def _merge_retry_options(
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
-    """挂载任务域端点（§2.1/§2.2/§2.5 + retranslate）。"""
-    # ------------------------------------------------------------ §2.1 arxiv
+    """挂载任务域端点（含 retranslate）。"""
+    # ------------------------------------------------------------ arxiv
 
     @app.post(
         "/api/arxiv/{arxiv_id:path}/translate",
@@ -178,7 +178,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         arxiv_id: str,
         payload: Annotated[TranslateRequest, _TRANSLATE_BODY_DEFAULT],
     ) -> Response:
-        """建 arxiv 任务：202 + cache_key dedup/reuse（§2.1）。"""
+        """建 arxiv 任务：202 + cache_key dedup/reuse。"""
         base, ver = normalize_arxiv_id(arxiv_id)
         if not valid_id(base):
             return _json_error(
@@ -235,7 +235,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         )
         return _accepted(row, status, extra)
 
-    # ------------------------------------------------------------ §2.2 task/SSE
+    # ------------------------------------------------------------ task/SSE
 
     @app.get(
         "/api/task/{task_id}",
@@ -342,7 +342,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             headers=headers,
         )
 
-    # ------------------------------------------------------------ §2.5 helpers
+    # ------------------------------------------------------------ helpers
 
     @app.get("/api/tasks", response_model=TaskListResponse)
     async def tasks_list(

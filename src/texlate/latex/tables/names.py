@@ -321,7 +321,7 @@ BOUNDARY_NAMES = {
     "addtocounter",
     # 寄存器声明原语：``\newskip\footskip`` 裸 cs 名参不收则下一个
     # ``\footskip14pt`` 的首枚 ``\footskip`` 被当操作数吃掉、``14pt``
-    # 孤悬漏单位字母（hep-th/9703214:768 实证）。``\newif`` 由 gullet
+    # 孤悬漏单位字母。``\newif`` 由 gullet
     # 登记（IfSetter）不在此列。
     "newskip",
     "newdimen",

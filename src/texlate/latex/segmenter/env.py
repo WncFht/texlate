@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）。"""
+r"""``latex/segmenter`` 环境处理：``\begin/\end`` 与对界 DSL 块。"""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ class _Env:
         即失败（par 不可能是 env 名的合法成分——docstring 旧稿只写了
         半句，名内判据补上）。名内花括号按 ``match_brace`` 深度配对。
         失败返回 ``(None, None, consumed)``——调用方负责
-        ``unread(consumed)``（v1 返回 ``i`` 原位重扫的等价物）。
+        ``unread(consumed)``（原位重扫）。
 
         不变式：``env is None`` ⟺ ``close_t is None``——调用方只判
         ``env`` 即可。扫描本体 = ``_common._scan_envtag``（组内对价
@@ -143,7 +143,7 @@ class _Env:
                 k = dead_env_end(self.file_texts[fid], env, close_t.pos[2])
             elif env.startswith("filecontents"):
                 # filecontents 逐行读体、end 行首独占才算闭合（kernel 语义）——
-                # 裸 find 会被体内 PostScript/注释里的行中 \end decoy 截短（W26）
+                # 裸 find 会被体内 PostScript/注释里的行中 \end 诱饵截短
                 rx = re.compile(rf"(?m)^[ \t]*{re.escape(pat)}")
                 fm = rx.search(self.file_texts[fid], close_t.pos[2])
                 k = -1 if fm is None else fm.end() - len(pat)
@@ -170,7 +170,7 @@ class _Env:
                 return
             _tag, last, _body = hit
             vspan = self._cover_to(last.pos[0], last.pos[2])
-            # v1：math env ph 进 run（行内/行间数学嵌段语义），非独立 piece
+            # math env ph 进 run（行内/行间数学嵌段语义），非独立 piece
             self._rappend_ph(
                 self._ph(pht, self.vt.slice(v_begin.start, vspan.end)),
                 Span(v_begin.start, vspan.end),
@@ -206,7 +206,7 @@ class _Env:
                 self.env_stack.append(env)
                 src.scope_push()
                 return
-            # in_arg 未知/结构环境 → 整段 [[ENV]] 进 run（v1 泄漏 C2 修复）
+            # in_arg 未知/结构环境 → 整段 [[ENV]] 进 run
             hit = self._find_env_end(src, env, t.pos)
             if hit is None:
                 # 未闭合也吃环境尾参——ENVTAG 界延到 preamble 后（R2 同规）
@@ -286,7 +286,7 @@ class _Env:
         self._flush_run(vspan.start)
         self._emit(vspan.start, vspan.end)
         if env == "document" and not self.in_arg:
-            # \end{document} 之后全逐字（顶层截停，v1 row5）
+            # \end{document} 之后全逐字（顶层截停）
             tail = self._cover_to(fid, len(self.file_texts[fid]))
             self._emit(vspan.end, tail.end)
             self._stop = True
@@ -299,7 +299,7 @@ class _Env:
             self._preamble = True
 
     def _env_pop(self: Segmenter, env: str, vpos: int) -> int:
-        r"""v1 ``_env_pop`` 移植：弹 env 栈，返回弹出数（= scope_pop 次数）。
+        r"""弹 env 栈，返回弹出数（= scope_pop 次数）。
 
         栈顶即 target → 1；深匹配 → 隐式弹中间层 + ``env_mismatch``；
         栈空/无匹配 → ``stray_end`` + 0。
@@ -324,7 +324,7 @@ class _Env:
     def _handle_pair_block(
         self: Segmenter, t: Tok, src: TokenSource, name: str, m: object | None
     ) -> None:
-        r"""``cs`` 对界 DSL 块（``\labellist…\endlabellist`` pinlabel 形，W29）。
+        r"""``cs`` 对界 DSL 块（``\labellist…\endlabellist`` pinlabel 形）。
 
         体走 ``_env_with_mined`` 同款 mined 子扫：``\pinlabel {tex}``
         等 CHUNK_ARG 体命令照产 chunk，``at x y`` 坐标脚手架随 ENV 体
@@ -392,7 +392,7 @@ class _Env:
                     return x, c2, collected[: -(1 + len(grp))]
                 continue
 
-    def _eat_env_args(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — opt/mand/colspec 三段判定平铺即 v1 行序
+    def _eat_env_args(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — opt/mand/colspec 三段判定平铺
         self: Segmenter,
         src: TokenSource,
         fid: int,
@@ -404,8 +404,8 @@ class _Env:
         r"""``\begin`` 行尾 token 版：版式 ``[opt]`` + 强制 ``{arg}`` 数。
 
         ``[opt]`` 内容过 ``env_opt_is_format``——版式参吃掉进 LITERAL，
-        定理类标题正文退回随主流进 chunk（F6 修复语义）。mand =
-        ``ENV_MANDATORY_ARG`` ∪ 登记 ``spec`` 的 ``m`` 槽数。v1
+        定理类标题正文退回随主流进 chunk。mand =
+        ``ENV_MANDATORY_ARG`` ∪ 登记 ``spec`` 的 ``m`` 槽数。
         ``ws_skip_arg`` 结果恒入 ``pos``——ws token 拉出即消费（字节
         随 ``_cover_to`` 进 begin 行），只参数 token 未中才 ``unread``。
         ``ae`` 非空且带签名 → :meth:`_eat_env_args_spec` 签名驱动版。
@@ -418,7 +418,7 @@ class _Env:
             x = self._peek_nonspace(src, pulled)
             if x is None:
                 if pulled:
-                    pos = pulled[-1].pos[2]  # par/EOF 前 ws 已消费（v1 pos 过 ws）
+                    pos = pulled[-1].pos[2]  # par/EOF 前 ws 已消费
                 break
             if x.kind == "other" and x.text == "[":
                 hit = self._collect_group(src, x, brace=False)
@@ -540,8 +540,8 @@ class _Env:
             )
             vend = self._cover_to(last.pos[0], last.pos[2])
             return self.vt.slice(vbegin.start, vend.end), vend.end
-        # v1 ``MINED_ONLY + in_arg=False``：run 全 literal 但分派照常——
-        # \caption 照产 chunk（in_arg=True 会内联化不产，T12 回归）
+        # ``mined=True, in_arg=False``：run 全 literal 但分派照常——
+        # \caption 照产 chunk（in_arg=True 会内联化不产）
         sub = self.spawn(in_arg=False, mined=True)
         sub.env_stack.append(env)
         sub.scan(cast("TokenSource", _ListSource(body_toks)), self.file_texts)
@@ -563,8 +563,7 @@ class _Env:
         r"""宏表查名（``Alias`` 解一层）。
 
         Gullet 源查 ``src.macros``；``_ListSource`` 子扫查共享的
-        ``state.macros``——同一张表，v1 平表在子扫内可查的对应物
-        （in_arg/env 体里的 ``\\beq`` 端点宏也命中）。时点近似：表
+        ``state.macros``——同一张表（in_arg/env 体里的 ``\\beq`` 端点宏也命中）。时点近似：表
         反映的是子扫启动位的 scope 态，体内迟定义不回看。
         """
         tab = src.macros or self.state.macros
@@ -631,7 +630,7 @@ class _Env:
         起点 = 首元 ``pos[1]``、体 token 列供 ``_env_with_mined`` 重放；
         未命中退回全部已收 token 返回 None。
         ``*`` 两侧归一（泄漏 C1）；verb 定界体/嵌套 verbatim env 体内
-        假 ``\end`` 不计（v1 ``skip_verb_at``/VERBATIM 跳的 token 版）。
+        假 ``\end`` 不计（跳过 verb/verbatim 体）。
 
         F12：未闭合扫描把端点事件存 ``_env_dead`` 墓标（``_EnvDeadTok``
         ——seq+pos 锚，详见类 docstring）；同 target、签名未变的后续查询
@@ -689,7 +688,7 @@ class _Env:
                 n, c, grp = self._env_name(src)
                 if n is None:
                     # 失败 token 退回重分派——grp 里可能藏着真 \end{target}
-                    # （``\begin \end{figure}`` 形），v1 pos 不动等价
+                    # （``\begin \end{figure}`` 形）
                     src.unread(grp)
                     continue
                 c = cast("Tok", c)  # n 非 None ⟹ c 非 None（_env_name 不变式）
@@ -818,7 +817,7 @@ class _Env:
 
         ``True`` = 本 token 已处置（调用方 ``continue``）。前瞻 ``read()``
         不触发展开——``\input`` 族收进 body_toks 会随 ``_ListSource`` 子扫
-        漏网成 literal（v1 flatten 先内联），交回源正常展开
+        漏网成 literal，交回源正常展开
         （``input_expand`` 契约）：marker 顶替已入列的 cs（pos 覆盖整调
         用）、新源 token 由后续 ``read()`` 照常进 collected；
         ``_ListSource`` 恒 ``(False, None)`` 落回原分派。

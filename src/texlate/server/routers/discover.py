@@ -1,9 +1,8 @@
 """discover 路由：alphaXiv 公共面只读代理（feed/搜索/导读/OG 卡）。
 
 alphaXiv 的 CORS 固定回 ``allow-origin: https://www.alphaxiv.org``——
-浏览器侧第三方直连被挡，发现层数据只能由服务端代取（逆向报告
-``docs/research/2026-10-16-产品路线依据.md``，端点形状
-均实测过）。全部是机会型增强、不进核心管线：feed/search/og 上游失败
+浏览器侧第三方直连被挡，发现层数据只能由服务端代取（参见
+``docs/research/2026-10-16-产品路线依据.md``）。全部是机会型增强、不进核心管线：feed/search/og 上游失败
 归一 502 ``discover_upstream``，前端整块隐藏；overview 链上任一环
 404 或目标语言未生成回 ``{"available": false}``，网络/5xx 才 502。
 """
@@ -67,8 +66,8 @@ def _new_client() -> httpx.AsyncClient:
 
 
 #: 按事件环分桶的 AsyncClient——httpx 连接池绑创建时的 running loop，
-#: 跨环复用炸 "attached to a different loop"（worker ``_PerCallTranslator``
-#: 同款坑，桶管理/死环摘除/尽力收尾单源在 ``LoopClientPool``）。
+#: 跨环复用炸 "attached to a different loop"（桶管理/死环摘除/尽力收尾
+#: 单源在 ``LoopClientPool``）。
 _clients = LoopClientPool(_new_client, label="discover")
 
 

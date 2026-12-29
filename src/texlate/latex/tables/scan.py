@@ -65,7 +65,7 @@ def strip_fname_quotes(fname: str) -> str:
 
 
 # cs 对界 DSL 块（非 ``\begin/\end`` 形）：开 cs 名 → 闭 cs 名。
-# ``\labellist…\endlabellist``（pinlabel，W29）——体按保护环境走
+# ``\labellist…\endlabellist``（pinlabel）——体按保护环境走
 # ``_env_with_mined`` mined 子扫：``\pinlabel {tex}`` 标签文照挖、
 # ``at x y`` 坐标脚手架不外泄进 chunk。闭名 cs 孤现 → ``[[CMD]]``。
 PAIR_BLOCK_CMDS: dict[str, str] = {

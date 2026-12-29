@@ -108,7 +108,7 @@ class SourceCache:
 
         前导 ``/`` 也要拒——``_SAFE_GLOB_ID`` 字符集放行 ``/``，但
         ``/etc`` 会让 ``root.glob("/etcv*")`` 成绝对模式抛
-        ``NotImplementedError``（审计实证）。
+        ``NotImplementedError``。
         """
         if (
             not _SAFE_GLOB_ID.fullmatch(arxiv_id)
@@ -180,7 +180,7 @@ class SourceCache:
             raise
         if backup is not None:
             # 备份可能是散文件（dest 位曾被 stray file 占用）——rmtree 对
-            # 非目录静默失败会留 .old-* 残渣（审计实证）
+            # 非目录静默失败会留 .old-* 残渣
             if backup.is_dir() and not backup.is_symlink():
                 shutil.rmtree(backup, ignore_errors=True)
             else:

@@ -11,7 +11,7 @@ r"""在线获取线缆层：HEAD 预检 → GET e-print（端到端编排在 ``a
 - 故障转移：export.arxiv.org 是全站镜像、第二下载桶——某 host 被 park
   时自动切另一桶。
 
-WAF 备注（build_corpus.py 实测）：``Accept-Encoding: identity`` 会触发
+WAF 备注：``Accept-Encoding: identity`` 会触发
 arXiv WAF → 406；httpx 默认 ``gzip, deflate[, br]`` 安全，不要改回
 identity。本地代理出口 IP 偶发被 WAF → /src/ 分钟级 406 窗，属瞬时。
 """
@@ -151,7 +151,7 @@ _NO_HEAD: Final = HeadInfo(http_status=0, url="")
 
 
 # ---------------------------------------------------------------- canon 响应头正则
-# 纯 ID 规范化逻辑已拆分至 ``texlate.arxiv.id``，本模块保留静态重导出兼容既有调用方。
+# ID 规范化函数来自 ``texlate.arxiv.id``，本模块保留静态重导出以兼容调用方。
 
 _CD_FN_RE: Final = re.compile(r'filename="?([^";]+)')
 _CD_VER_RE: Final = re.compile(

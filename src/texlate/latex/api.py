@@ -67,8 +67,7 @@ def parse_file(
 
 
 # ------------------------------------------------------------------ 树扫描段
-#: ``.rtx.tex``（REVTeX 运行时转储，regress4-1003.1717）——静默跳过不进任何
-#: 名单。
+#: ``.rtx.tex``（REVTeX 运行时转储）——静默跳过不进任何名单。
 RTX_TEX_SUFFIX: Final = ".rtx.tex"
 #: ``.code.tex``（tikzlibrary 机制件）——散文门前置记 support，按原文保留。
 CODE_TEX_SUFFIX: Final = ".code.tex"
@@ -155,7 +154,7 @@ def _drop_unreachable(  # noqa: C901, PLR0912 -- fail-open 闸序平铺即安全
 
     e-print tarball 可能嵌整份复件论文（``A Baseline…/main.tex``），
     主文件链永不引用——其 chunk 全为幽灵：译文照翻（token 双倍烧）、DOM 双份
-    渲染、zh 注锚永不落 PDF（seqpos 缺 ``t`` 侧全来自幽灵区）。
+    渲染、zh 注锚永不落 PDF。
 
     闭包 = ``parse_file(main, flatten=True, top_dir=root)`` 的 ``res.inputs``
     绝对路径集——gullet 展平内联即引擎真相：``\input``/``\include``/

@@ -247,7 +247,7 @@ async def discover_free_models(
 ) -> list[FreeModel]:
     """免费集动态发现：panel 筛 free+promo.active+enabled ∩ /v1/models ∩ 探活。
 
-    promo 到期（如 glm-5-2 2026-09-16）后该 uid 自然掉出——绝不硬编码。
+    promo 到期后该 uid 自然掉出——绝不硬编码。
     `probe=False` 只做两步交集（清单≠可用，正式选路必须 probe）。
     生产调用方：``fallback_candidates``（``chat`` 回退路径经此枚举）。
     """

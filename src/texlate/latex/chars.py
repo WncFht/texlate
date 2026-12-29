@@ -1,10 +1,8 @@
 r"""字符级原语层——单遍逐字符扫描的共享低层工具（零依赖叶）。
 
-扶正自 ``model.py`` 的原语区（分层修复：``model`` 是数据层，本文件
 不 import texlate 任何模块——``model``/``tables``/``segmenter``/
-``macro_table``/``flatten``/``gullet`` 全单向依赖此叶，无环）。
-旧 ``from texlate.latex.model import ws_skip`` 调用面由 ``model``
-再出口保持。
+``macro_table``/``flatten``/``gullet`` 全单向依赖此叶，无环。
+``model`` 再出口保持 ``from texlate.latex.model import ws_skip`` 调用面。
 """
 
 from __future__ import annotations
@@ -33,8 +31,8 @@ def ws_skip_arg(tex: str, i: int) -> int:
     ``%`` 吃掉到行尾**含换行**；吃注释后处新行态——紧跟的空行仍是
     ``\par``（``\section% c\n\n{T}`` 不取参，``\section% c\n{T}`` 取参）。
     停止位约定：``\par`` 对内任一 ``\n`` 位置重入本函数仍停（幂等）——
-    ``_args`` 按参数项循环从停止位重扫（scanner-audit F4-par 修复）。
-    scanner-audit F4：此前遇 ``%`` 即停 → ``\cite%\n{key}`` 参数错位泄漏。
+    ``_args`` 按参数项循环从停止位重扫；遇 ``%`` 跳过到行尾以免
+    ``\cite%\n{key}`` 参数错位。
     """
     n = len(tex)
     while i < n:
@@ -208,7 +206,7 @@ def env_name_at(tex: str, i: int) -> tuple[str | None, int]:
 
     ``\begin/\end`` 的参数读取同样不跨段落边界（ws_skip_arg）。
     名内 ``%`` 注释段按 tokenize 语义整段剔除（含其换行）——
-    ``\begin{%\ncomment}`` 的名字是 ``comment``（W11 泛化）；注释段
+    ``\begin{%\ncomment}`` 的名字是 ``comment``；注释段
     原样留在名里会让 DEAD_ENVS 等查表全数失手、环境走字面退化路。
     """
     pos = ws_skip_arg(tex, i)
@@ -224,7 +222,7 @@ def unescaped_dollar_odd(body: str) -> bool:
     r"""``body`` 内未转义 ``$`` 计数为奇 → True（math-debt 判据）。
 
     ``%`` 到行尾跳过——注释内 ``$`` 在 TeX 配对域外（编辑器平衡伪注释），
-    计入会把闭合完好的数学体误判为奇、给下一枚 ``$`` 发假债（W92）。
+    计入会把闭合完好的数学体误判为奇、给下一枚 ``$`` 发假债。
     """
     odd = False
     i, n = 0, len(body)
@@ -247,7 +245,7 @@ def skip_verb_at(tex: str, name: str, j: int) -> int | None:
     r"""``\verb``/``\lstinline`` 定界体跳过：返回体后一位；非定界形 → None。
 
     ``j`` = 命令名后一位。``\verb*?``、``\lstinline[opt]``
-    前缀与 ``{...}`` 配对形都认；定界符搜索上限 = 下一 ``\n``（W9）。
+    前缀与 ``{...}`` 配对形都认；定界符搜索上限 = 下一 ``\n``。
     scanner/flatten/_find_env_end/_process_if 四处共用同一判据。
     """
     n = len(tex)

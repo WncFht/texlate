@@ -6,13 +6,11 @@ r"""主文件定位 + \input 拓扑（docs/spec/arxiv-source.md）。
 仍 ≥2 个独立根则 ``multi_doc`` 并取 include-degree 最大者。零候选 → 非
 LaTeX（plain TeX ``\bye`` / ConTeXt ``\starttext``）→ 进降级链。
 
-``\input`` 八形态：``\input{…}`` / 裸 ``\input file``（1502.01589 实测
-25 处）/ ``\include`` / ``\InputIfFileExists`` / ``\subfile`` /
+``\input`` 八形态：``\input{…}`` / 裸 ``\input file`` / ``\include`` / ``\InputIfFileExists`` / ``\subfile`` /
 ``\import{dir}{file}`` / ``\subimport`` / ``\includestandalone`` /
 ``\CatchFileBetweenTags``；另有 ``\bibliography{x}`` → ``x.bbl``。
 
-路径解析基准序（corpus39-profile 实测修正 docs/spec/arxiv-source.md「相对 including 文件
-目录 → 退项目根」）：**编译 CWD（主文件目录）→ 项目根 → including 文件
+路径解析基准序：**编译 CWD（主文件目录）→ 项目根 → including 文件
 目录**；扩展名补全 ``.tex → .sty → 裸名``。
 """
 
@@ -161,7 +159,7 @@ def _iter_files(root: Path) -> list[str]:
     ``os.walk(followlinks=False)`` 而非 ``rglob``——py3.12 ``rglob`` 跟随
     目录符号链且无环检测，unpack 放行的 in-tree symlink 环会炸
     RecursionError。walk 下 dir symlink 不递归但仍列 dirnames——按
-    ``is_symlink`` 收为叶条目（原 ``is_file() or is_symlink()`` 口径同款）。
+    ``is_symlink`` 收为叶条目。
     """
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -408,8 +406,7 @@ def _add_jobname_bbl(
 ) -> None:
     r"""\bibliography 实际消费的是 \jobname.bbl（主文件词干）。
 
-    bib 缺、bbl 在即正常编译——1502.01589：24 个 .bib 全缺但
-    planck_parameters_2015.bbl 在包内。
+    bib 缺失但 ``.bbl`` 存在时仍可正常编译。
     """
     has_bibref = any(
         ref.command == "bibliography" for node in nodes.values() for ref in node.refs

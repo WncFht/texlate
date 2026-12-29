@@ -58,11 +58,9 @@ TYPED_PH_RX = PH_RX
 #: PhType 成员、走带号 [[ENV_n]] 形态。本正则取超集口径（zh 侧任何裸 ALLCAPS
 #: 标记都算候选，含模型臆造的 [[ENV]] 类变体），与 TYPED_PH_RX 不相交——
 #: `[A-Z_]+` 不吃数字。
-#: 盲区登记（2026-09-17，不修）：转义哨兵 `[[__TEXLATE_{tag}_LIT{n}__]]` 以 `_`
-#: 起头对 ANY_PH_RX/PH_ANY_LIKE_RX 均不可见——src/zh 对称不可见故保留即干净，
-#: 但源字面即哨兵形时模型丢弃哨兵无信号（静默丢字面）。触发条件=源 .tex 字面
-#: 含哨兵语法（真实语料≈0，自指/对抗文档才命中）；单级转义 `[[SL_RAW]]` 已在
-#: 管辖内。若要收口须同步扩 ANY_PH_RX 与 rules.PH_ANY_LIKE_RX 两处口径。
+#: 已知盲区：转义哨兵 `[[__TEXLATE_{tag}_LIT{n}__]]` 以 `_` 起头，
+#: 对 ANY_PH_RX/PH_ANY_LIKE_RX 均不可见（src/zh 对称保留即无害，但源字面
+#: 本身含哨兵语法时若被模型丢弃则无信号）；单级转义 `[[SL_RAW]]` 已在管辖内。
 BARE_PH_RX = re.compile(r"\[\[[A-Z][A-Z_]*\]\]")
 #: 任一占位符形态
 ANY_PH_RX = re.compile(rf"(?:{TYPED_PH_RX.pattern})|(?:{BARE_PH_RX.pattern})")
@@ -84,12 +82,10 @@ PARA_NEWLINE = "[[PL]]"
 #: 源文本字面 `[[SL]]`/`[[PL]]` 的转义形态（防编码碰撞）
 SOFT_NEWLINE_RAW = "[[SL_RAW]]"
 PARA_NEWLINE_RAW = "[[PL_RAW]]"
-#: 脆弱间距命令 `\ ` 的保护 token——裸 `\ ` 对模型不显著（E21/E22 cs_dropped
-#: 实测主因，s40 11/4365 chunk 因此三振），编码成占位符吃 Placeholders 条款保护契约；
-#: decode 回 `\ ` 后才进校验，rules 计数口径不变。同族扩列 (2026-09-17,
-#: realpostfix2 E22 实证：2203.13012 `~` 丢、2403.15096 `\,`/`\;` 丢) ——
-#: `~`/`\,`/`\:`/`\;`/`\!` 各占一 token 保 decode 无损; 裸标记语法
-#: [A-Z_]+ 不吃数字，命名不带参数位。
+#: 脆弱间距命令 `\ ` 的保护 token——裸 `\ ` 对模型不显著易丢失，
+#: 编码成占位符吃 Placeholders 条款保护契约；decode 回 `\ ` 后才进校验。
+#: 同族 `~`/`\,`/`\:`/`\;`/`\!` 各占一 token 保 decode 无损；
+#: 裸标记语法 [A-Z_]+ 不吃数字，命名不带参数位。
 SOFT_SPACE = "[[SP]]"
 #: 源文本字面 `[[SP]]` 的转义形态
 SOFT_SPACE_RAW = "[[SP_RAW]]"
@@ -321,7 +317,7 @@ def decode_newlines(text: str) -> str:
 #: extra 判定豁免的占位符类型——载荷无内容的幂等标记（``[[NBSP]]`` 解码即
 #: ``~``）。模型把源文字面 ``~``（``Fig.~[[REF_5]]``/``H.~Tan``）规范成
 #: ``[[NBSP]]`` 是更正确的掩码恢复而非缺陷；计入 extra 判负只会白触发
-#: 成员级单发重翻（batchmodel-2026-09-18 §6 实测批内 NBSP 喷发）。
+#: 成员级单发重翻。
 #: 豁免仅用于此处的轻量对账。交付时由 ``_check_placeholder`` 检查解码后的译文。
 _BENIGN_EXTRA_TYPES = frozenset({"NBSP"})
 
@@ -348,7 +344,7 @@ class PhDiff:
         return not (self.missing or self.real_extra or self.misspelled)
 
     def describe(self) -> str:
-        """一行错误描述，喂给 corrector 的 [Error] 段 / errors_report。"""
+        """一行错误描述，供重试反馈 / errors_report 使用。"""
         parts = [f"missing placeholder: {ph}" for ph in self.missing]
         parts += [f"extra/unrecognized placeholder: {ph}" for ph in self.real_extra]
         parts += [
@@ -553,7 +549,7 @@ def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:
     r"""逐片段类型选边界守卫——裸 ``replace`` 会把 token 嵌进更长文本。
 
     ``\alpha`` 命中 ``\alphax`` 内、``$x$`` 命中 ``$$x$$`` 内、``42`` 命中
-    ``42.5`` 内。上游 texglot llm.py:148-156 三守卫同款。
+    ``42.5`` 内。
     """
     pat = re.escape(fragment)
     if fragment.startswith("$") and fragment.endswith("$"):

@@ -7,8 +7,8 @@ error——结构族/非 ASCII 融合 cs 同档；src 丢失方向脆弱间距�
 双侧夹持标记、``_check_bare_cs`` 裸 cs 两子类（数学域外数学 cs +
 前缀+大写后缀粘合，与 macro 泛条目有意分层双报）、
 ``_check_dangerous_cs`` ``DANGEROUS_CS`` 表名净差（IO/定义覆写/
-catcode/装包逃逸族）。判定口径单源 ``core.nets.*_net`` 与 pipeline
-拦截副层逐字节一致。
+catcode/装包逃逸族）。判定口径单源在 ``xlat.validate._nets.*_net``，
+供 ``xlat.validate.veto.VETO_NETS`` 复用。
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ STRUCT_CMDS: Final = frozenset(
     }
 )
 
-#: 脆弱间距命令（E21/E22 cs_dropped 硬判据覆盖集）：
+#: 脆弱间距命令（cs_dropped 硬判据覆盖集）：
 #: ``\<空格>`` ``\,`` ``\;`` ``\:`` ``\!`` 为词法层 bs token；``~`` 是活动字符。
 FRAGILE_BS: Final = frozenset({"\\ ", "\\,", "\\;", "\\:", "\\!"})
 FRAGILE_CHARS: Final = frozenset("~")
@@ -92,12 +92,12 @@ def _cs_names_toks(
 
 
 def _cs_names(s: str) -> tuple[Counter[str], Counter[str]]:
-    """``_cs_names_toks(_lex(s))``——fuzz oracle 用的字符串入口。"""
+    """``_cs_names_toks(_lex(s))`` 的字符串入口。"""
     return _cs_names_toks(_lex(s))
 
 
 def _macro_new_issues(sn: Counter[str], zn: Counter[str], issues: list[Issue]) -> None:
-    """zh−src 新增方向：E24 全档 error（新控制词即拒收，转义族 bs 天然豁免）。"""
+    """zh−src 新增方向：全档 error（新控制词即拒收，转义族 bs 天然豁免）。"""
     new = zn - sn
     for nme in sorted(new):
         if _NONASCII_RX.search(nme):
@@ -129,7 +129,7 @@ def _macro_new_issues(sn: Counter[str], zn: Counter[str], issues: list[Issue]) -
 
 
 def _check_macro(ctx: _Ctx) -> None:
-    """控制序列双向 diff（E21/E22/E24 修订口径，调齐 ``~`` 宽容度）。
+    """控制序列双向 diff（对 ``~`` 放宽至 warn，其余脆弱间距保持 error）。
 
     zh−src 新增：全档 error（结构族/非 ASCII 融合 cs 同档处理）。
     src−zh 丢失：``FRAGILE_BS`` 脆弱间距命令计数差（cs_dropped）=error；
@@ -169,7 +169,7 @@ def _check_item_glue(ctx: _Ctx) -> None:
     r"""``\item``+ASCII 字母粘合标记（``\itemFSU`` 类，管线引入，编译炸弹）。
 
     走 ``_lex`` cs 流而非裸正则：``\\itemX``（``\\`` 断行 + 文本）不误判，
-    注释区天然豁免。后缀须含大写字母——与 ``core.nets.bare_cs_net`` 同口径，
+    注释区天然豁免。后缀须含大写字母——与 ``_nets.bare_cs_net`` 同口径，
     全小写延申按真实 cs 豁免（``\itemsep``/``\itemize``/``\itemindent``）。
     src 自带粘连靠 src↔zh 净差豁免；只报 zh 多出计数。
     """
@@ -210,9 +210,9 @@ def _check_ph_in_cs(ctx: _Ctx) -> None:
     ——``\protect[[REF_n]]``/``\em[[CMD_n]]``/``\S[[REF_n]]``），只查
     前侧会灾难级误报；``\\`` 控制符号 + ``[[PH]]``（display-math 形）
     由 ``[a-zA-Z@]+`` 必需字母排除。注释区屏蔽豁免；src 自带同形
-    （占位符本就贴命令名落位，实测 2/5413）按整串净差豁免。盲区
-    记档：``\cs[[KEY_n]]`` 类尾邻载荷字母头也会融合，但 validator
-    拿不到 ph_map 判不了类型——后续按 ph 类型白名单再补。
+    （占位符本就贴命令名落位）按整串净差豁免。已知盲区：
+    ``\cs[[KEY_n]]`` 类尾邻载荷字母头也会融合，但 validator 拿不到 ph_map
+    判不了类型。
     """
     extra = ph_in_cs_net(ctx.src, ctx.zh)
     if extra:
@@ -230,15 +230,13 @@ def _check_ph_in_cs(ctx: _Ctx) -> None:
 
 
 def _check_bare_cs(ctx: _Ctx) -> None:
-    r"""译文裸 cs 注入（realpostfix2 0905.4907 实证标记），两类编译炸弹。
+    r"""译文裸 cs 注入，两类编译炸弹。
 
-    E24 起 ``macro`` 规则对**全部**新增 cs 已报泛 error——本规则把其中
-    **编译即炸**的两个子类再以位置标记单列 error（命中名在 macro
-    报表同现一条泛条目：有意分层而非重复缺陷——泛条目不带文本域/
-    粘合前缀定位，corrector 反馈与子类聚类需要本条的诊断载荷；
-    ``macro`` 的全名覆盖由 fuzz 分类 oracle 固定，剔除会破坏钉面）。
-    判定口径单源在 ``core.nets.bare_cs_net``（pipeline ``_intercept_bare_cs``
-    副层共用），``nme in MATH_CS`` 拆子类：
+    ``macro`` 规则对**全部**新增 cs 已报泛 error——本规则把其中
+    **编译即炸**的两个子类再以位置标记单列 error（与 macro 有意分层：
+    泛条目不带文本域/粘合前缀定位，重试反馈与子类聚类需要本条诊断载荷）。
+    判定口径单源在 ``_nets.bare_cs_net``（``veto.VETO_NETS`` 共用），
+    ``nme in MATH_CS`` 拆子类：
 
     - **数学域外数学 cs**：``\alpha``/``\to`` 类数学模式命令出现在 zh
       文本域（zh 自带 ``$..$``/``\\(\\)`` 内豁免——那是合法修正方向），
@@ -297,8 +295,7 @@ def _check_dangerous_cs(ctx: _Ctx) -> None:
     ``bare_cs`` 未管的良形非数学危险 cs：``\input{/etc/passwd}``/
     ``\write18``（词法 ``write``+``18``）/``\def``/``\catcode``/
     ``\csname`` 逃逸族——数学域不豁免（``$\input$`` 照样执行）。判定口径
-    单源在 ``core.nets.dangerous_cs_net``（pipeline
-    ``_intercept_dangerous_cs`` 副层共用）。已知盲区挂账：
+    单源在 ``_nets.dangerous_cs_net``（``veto.VETO_NETS`` 共用）。已知盲区：
     ``\begin{filecontents}`` 类 env 名参数写文件不产 cs 事件，归 env
     名面另网。
     """

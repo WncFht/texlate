@@ -48,10 +48,7 @@ if TYPE_CHECKING:
 
 class _ArgsHandlers(_ArgsChunk):
     # ------------------------------------------------------------ 宿主契约（ty 静态面）
-    # god-class 机械拆分的静态代价：``Segmenter``（``__init__.py``）经 mixin
-    # 链注入的状态/方法在本文件孤检时对 ty 不可见——``TYPE_CHECKING`` 声明
-    # 即契约，签名与宿主 mixin（``core.py``/``mainloop.py``/``pending.py``）
-    # 定义保持一致；宿主签名改动时同步此处。
+    # 宿主契约：``Segmenter`` 经 mixin 注入的状态/方法，签名须与宿主定义同步。
     if TYPE_CHECKING:
         # ``_Core.__init__`` 注入的状态
         state: ScanState
@@ -138,7 +135,7 @@ class _ArgsHandlers(_ArgsChunk):
     ) -> None:
         r"""``\input`` 族漏网（gullet 未解析成功）：literal + ``inputs[]``。
 
-        in_arg → ``[[CMD]]`` 进 run（v1 row10）。``{file}``/``import`` 双参/
+        in_arg → ``[[CMD]]`` 进 run。``{file}``/``import`` 双参/
         裸文件名三形；in_arg 裸名形文件名并入 CMD 保护段（不在则留 arg
         文本被译、splice 出 ``\input 译文`` 炸 missing_file）。
         """
@@ -204,7 +201,7 @@ class _ArgsHandlers(_ArgsChunk):
                     # 亦不可证，记 input_dyn 作 fail-open 信号
                     if "\\" in self.file_texts[fid][x.pos[2] : closer.pos[1]]:
                         self.state.input_dyn += 1
-                    # v1 此处 ws_skip（全空白）非 ws_skip_arg——跨 \n\n
+                    # 此处跳过全空白含 \n\n（非 ws_skip_arg）
                     p2: list[Tok] = []
                     y = self._read_skipws(src, p2)
                     if y is not None and y.kind == "lbrace":
@@ -222,7 +219,7 @@ class _ArgsHandlers(_ArgsChunk):
                 else:
                     fname = self.file_texts[fid][x.pos[2] : closer.pos[1]].strip()
             else:
-                self._unread_pulled(src, pulled)  # 组已退回；ws 回放（v1 end=j 重扫）
+                self._unread_pulled(src, pulled)  # 组已退回；ws 回放
         elif x is not None and x.kind in ("letter", "other") and x.text == '"':
             # 引号裸名 ``\input"a b.tex"``（web2c 带空格名）——连同双引号
             # 收至闭引号 token，缺席收到流尾；span 须整吞否则文件名漏成散文
@@ -259,10 +256,10 @@ class _ArgsHandlers(_ArgsChunk):
             self.state.inputs.append((vspan.start, strip_fname_quotes(fname)))
 
     def _handle_protect_block(self, t: Tok, src: TokenSource) -> None:
-        r"""``\author[opt]{..}`` 整块保护 → ``[[AUTHOR]]``（v1 row12）。
+        r"""``\author[opt]{..}`` 整块保护 → ``[[AUTHOR]]``。
 
-        ``{arg}`` 未跟随时 abort：``end`` 恒停在 ``b``（只护 ``\author``
-        本体，v1 :885 同规）——``[opt]`` 段回放主流重扫。若把 ``[opt]``
+        ``{arg}`` 未跟随时 abort：``end`` 恒停在 ``b``（只护 ``\author`` 本体）——
+        ``[opt]`` 段回放主流重扫。若把 ``[opt]``
         盖进 ph 体而 token 又回放，同段字节既受保护又进 run surface →
         译文双份（S2）。``_PROSE_BLOCK_NAMES`` 白名单名先走
         ``_mine_prose_block`` 散文挖掘——命中即返，无命中全参回放走
@@ -311,7 +308,7 @@ class _ArgsHandlers(_ArgsChunk):
         r"""边界命令：flush + LITERAL（含 ``BOUNDARY_TAIL``/dimen 尾参）。
 
         ``\item`` 置 ``force_chunk``（label ``[o]`` 不收——可译文本留 run）。
-        in_arg → ``[[CMD]]`` 进 run（v1 row14）。``\vskip 3pt`` 这类裸操作
+        in_arg → ``[[CMD]]`` 进 run。``\vskip 3pt`` 这类裸操作
         数尾参走 ``_tail_scan_end`` 字节扫随命令进 LITERAL/``[[CMD]]``——
         否则 ``pt``/``em`` 裸进 surface 被翻译（illegal_unit）。
         """
@@ -354,7 +351,7 @@ class _ArgsHandlers(_ArgsChunk):
         r"""``\textcolor{red}{text}``/``\colorbox``：头参 ``[model]{name}`` → ``[[CMD]]``。
 
         ``{text}`` 留主流续扫（色名非文本槽位——裸落 surface 译成
-        ``Undefined color``，loop1 slots③ 主错因）。argspec 同名条目
+        ``Undefined color``）。argspec 同名条目
         是 chunk-arg 但只挂 xcolor 包——族表先行不吃门控。
         """
         fid, _a, b = t.pos
@@ -387,8 +384,8 @@ class _ArgsHandlers(_ArgsChunk):
 
         ``to|spread``+dimen 命中 → ``\cs<spec>`` 整段 ``[[CMD]]``，
         其后 ``{body}`` 组照主流续扫（``\hbox`` 透明体语义不变——体文
-        进 chunk）；``to`` 关键字裸落 surface 被译是 hep-th/9703214:933
-        实证。未命中回各名原路：``\hbox`` 透明字面、``\vbox`` 族回未知
+        进 chunk）；``to`` 关键字裸落 surface 会被误译。
+        未命中回各名原路：``\hbox`` 透明字面、``\vbox`` 族回未知
         命令探针（``{body}`` 照常整调保护）。
         """
         fid, _a, b = t.pos
@@ -409,7 +406,7 @@ class _ArgsHandlers(_ArgsChunk):
         空格由 TeX 规则跳过，参判定同款；cs 参只收单字符名，``\begin``
         类多字符名不算参）。参缺席（``eol_par``/跨 fid/无参 token 种）
         → 裸名退回按旧规内联字面。参在位则基字随 cs 进占位——``c``/``n``
-        落 chunk 被译成 ``\c{这是译文}`` 是 0806.3144 的 misschar 根因
+        落 chunk 被译成 ``\c{这是译文}`` 会引发 misschar 错
         （accent+CJK 语义上恒无意义）。
         """
         fid, _a, _b = t.pos
@@ -491,20 +488,18 @@ class _ArgsHandlers(_ArgsChunk):
     def _handle_cond(
         self, t: Tok, src: TokenSource, name: str, m: object | None
     ) -> None:
-        r"""``\if`` 两档界标（v1 ``_handle_cond`` token 版，§8.6）。
+        r"""``\if`` 两档界标。
 
         可求值 ``\if`` 已被 gullet ``process_if`` 消费成 ``if:``/``fi:``
         marker 夹心，不到此。到此者：
 
         - ``if*`` MacroDef（``\ifAnonymous{T}{F}`` 双参调用形）→ 整调用
-          ``[[COND]]``（in_arg）/``[[CMD]]`` 保护（v1 ``_protect_call``——
-          透明分流会把命令名放进 run surface → conditional 泄漏）；
+          ``[[COND]]``（in_arg）/``[[CMD]]`` 保护（透明分流会把命令名放进 run surface → conditional 泄漏）；
         - 不可求值 ``\ifX``（``\ifx`` 宏比较/未知 if*/溢界 IfCond）→
           条件段已被 gullet 按语法吃掉（字节成 gap），界标 LITERAL 盖
           ``\ifX`` + 条件区（``read()`` 窥下一 raw token 取起点后退回）；
-          **双支自流**——``\else``/``\fi`` 各自再到此出 LITERAL 界标，
-          与 v1 收集+回放的逐 piece 序列等价（嵌套免计深、verb 体假
-          ``\fi`` 由 verb 处理器 ``skip_past`` 天然挡）；
+          **双支自流**——``\else``/``\fi`` 各自再到此出 LITERAL 界标
+          （嵌套免计深、verb 体假 ``\fi`` 由 verb 处理器 ``skip_past`` 天然挡）；
         - 裸 ``\else/\or/\fi`` 散件 / ``\Xtrue``/``\Xfalse``（IfSetter，
           旗标 gullet 已写）→ flush + LITERAL 盖本体；
         - in_arg 一律 ``[[COND]]`` 进 run（``if*`` 同窥位盖条件区）。
@@ -523,7 +518,7 @@ class _ArgsHandlers(_ArgsChunk):
                     end = nxt.pos[1]
         for _ in range(_COND_GROUP_ARGS.get(name, 0)):
             # 名/表达式槽 ``{..}`` 并入界标覆盖（``\iftoggle{proofs}`` 名槽
-            # 裸落 surface 会被译——1306.0026/1511.02547）；``{T}{F}`` 支
+            # 裸落 surface 会被译）；``{T}{F}`` 支
             # 不在吸收数内，留主流照常进 chunk。跨 fid/gen>0 组不收——字节
             # 异源判不了界，全量回放是保守等价物。
             pulled: list[Tok] = []
@@ -603,7 +598,7 @@ class _ArgsHandlers(_ArgsChunk):
     def _handle_unknown_cs(  # noqa: C901, PLR0911 — 未知 cs 兜底分派早退平铺，顺序即语义
         self, t: Tok, src: TokenSource, name: str = "", m: object | None = None
     ) -> None:
-        r"""未知命令（v1 row19）：argspec 表兜底 + ``{``/``[`` 探针。
+        r"""未知命令：argspec 表兜底 + ``{``/``[`` 探针。
 
         宏表未命中（``m is None``）先查 ``argspec_lookup``——已加载包
         的签名驱动 policy 分派；表外维持探针：参数命中 → ``[[CMD]]``
@@ -701,7 +696,7 @@ class _ArgsHandlers(_ArgsChunk):
             return
         # 与 ``_handle_opaque_macro`` 同款散文参挖掘：投机参里的 ``{散文}``
         # 抠出 [[CMD]] 覆盖子扫渲进 run surface——``\@maketitle{…prose…}``
-        # 类调用块不再整块蒸发（1803.00127 实测）。宏名/非散文参/散文参
+        # 类调用块不再整块蒸发。宏名/非散文参/散文参
         # 花括号所在结构段仍 [[CMD]] 原文。
         prose_args = self._prose_args_gated(name or t.text, t, fid, args, "probe")
         self._cover_gap(fid, t.pos[1])

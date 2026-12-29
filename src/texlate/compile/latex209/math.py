@@ -3,8 +3,7 @@ r"""``compile.latex209.math`` — 数学域模态走查与两类受限转写。
 模态域判定单源：``$`` 系定界 + 数学环境体为数学域、``_TEXTARG_CS_209``
 命令实参为文本域，嵌套域按 ``_innermost`` 最内层判。两族转写：
 ``{\em/\it/\bf X}`` switch 组 → 数学字母命令、数学域裸 cite 族调用
-``\mbox{}`` 包裹；``wrap_math_cites`` 是 cite 分支的独立出口（fixloop
-``cite_in_math_mbox`` 规则复用同走查）。
+``\mbox{}`` 包裹；``wrap_math_cites`` 是 cite 分支的独立出口。
 """
 
 from __future__ import annotations
@@ -20,14 +19,13 @@ from texlate.latex.model import ws_skip
 #: 数学域 209 字体开关组 ``{\em/\it/\bf X}`` → 2e 数学字母命令映射。
 #: 209 时代 ``\em``/``\it``/``\bf`` 是 switch（组内余生全换体）；2e 下
 #: ``\em`` 经 ``\@nomath`` 警告后落到 ``\itshape``——``\not@math@alphabet``
-#: 硬报 ``Command \itshape invalid in math mode``（astro-ph/9910310
-#: ``\sum_{{\em fields}\,i}`` 实证标记）。``\it``/``\bf`` 经
+#: 硬报 ``Command \itshape invalid in math mode``。``\it``/``\bf`` 经
 #: ``\@fontswitch``+``\math@bgroup`` 在数学域本就退化出组 switch 语义
 #: 不报错，仍一并归一为参数形消歧。``\rm/\sf/\tt/\cal/\mit`` 同机制
 #: 本就正确不动；``\sl/\sc`` 数学域仅 ``\@nomath`` 警告丢字形（无标准
 #: 数学字母对应，改写即改语义）不动。
 #: 过渡期稿混用 2e 声明形 ``{\bfseries/\itshape/\rmfamily/\sffamily/\ttfamily
-#: X}`` 同踩 ``\not@math@alphabet`` 硬报（gr-qc/9901082 实证）——并入映射；
+#: X}`` 同踩 ``\not@math@alphabet`` 硬报，一并映射；
 #: ``\slshape/\scshape/\upshape/\mdseries/\normalfont`` 无单义数学字母
 #: 对应（sl→mathit 属语义改写）保守不收。
 _MATH_SWITCH_209: Final = {
@@ -55,11 +53,10 @@ _MATH_SWITCH_RE: Final = re.compile(
 #: ``\cite`` → ``\rtx@citex`` → ``\NAT@citex``/``\@citex`` 的未定义引用标记是
 #: ``{\reset@font\bfseries ?}`` **无盒**直排（natbib.sty:385/518；alias 路径
 #: :607 同形 ``(alias?)``），``\bfseries`` 在数学域触发 ``\not@math@alphabet``
-#: 硬报 ``Command \bfseries invalid in math mode``（gr-qc/9901082
-#: ``$\phi^i_{\pm}=0 \cite{HawMos}.$`` 实证）。
+#: 硬报 ``Command \bfseries invalid in math mode``。
 #: fixloop halt_on_error 让编译死在 thebibliography 之前、``\bibcite`` 永不
 #: 写回 aux → 引用每轮保持未定义 → 同错自续；``\mbox{\cite{..}}`` 把标记
-#: 放回文本域（min6 实证首遍净过），已定义引用盒内外渲染一致（min7）——
+#: 放回文本域，已定义引用盒内外渲染一致——
 #: 命中即裹、不判定义与否。清单取 natbib.sty ``\DeclareRobustCommand`` 全
 #: 引用面（含 ``\citeyearpar``/``\citefullauthor``/``\citetalias``/``\citepalias``
 #: 与大写句首形 ``\Citet`` 系，同走 ``\@citex``/alias 标记路径）；内核
@@ -327,10 +324,8 @@ def _cite_mbox_edits(
 def wrap_math_cites(tex: str) -> tuple[str, int]:
     r"""数学域内裸 cite 族调用 ``\cite[..]{k}`` → ``\mbox{\cite[..]{k}}``；返回 ``(new_tex, n)``。
 
-    ``_fix_math_209`` cite 分支的独立出口——非 209 时代稿 (fixloop
-    ``cite_in_math_mbox`` 规则, invalid_in_math 标记) 复用同一模态域
-    走查；机制/清单论证见 ``_MATH_CITE_CS_209`` 注。``visible_tex``
-    遮盖面定位 + ``apply_edits`` 回填保行号。幂等——已裹调用居
+    ``_fix_math_209`` cite 分支的独立出口；机制/清单见 ``_MATH_CITE_CS_209`` 注。
+    ``visible_tex`` 遮盖面定位 + ``apply_edits`` 回填保行号。幂等——已裹调用居
     ``\mbox`` 文本域不再命中。
     """
     vis = visible_tex(tex)

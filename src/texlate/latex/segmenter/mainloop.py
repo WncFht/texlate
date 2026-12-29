@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）。"""
+r"""``latex/segmenter`` 主循环、命令分派、数学扫描与 ``\verb`` 处理。"""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ _DISPATCH_FAMS: tuple[tuple[str, object], ...] = _fams(
     "accent",
     "inline-literal",
     "macro",  # row18：gullet 宏表 env_begin/env_end/opaque/math
-    "pair-block",  # row18b：cs 对界 DSL 块（W29 pinlabel）
+    "pair-block",  # row18b：cs 对界 DSL 块（pinlabel）
     "unknown",  # row19：尾参扫→keyarg→argspec→探针→逐字
 )
 
@@ -114,7 +114,7 @@ class _MainLoop:
         ``doc_begin`` = fid-0 上 ``\\begin{document}`` 的 ``\\begin`` 起点
         （api mask 视图判定，<0 = 无 preamble）：>0 时进 preamble 档——
         token 照常过 gullet（``\\def`` 登记/``\\if`` 求值/``\\input`` 内联
-        全生效），分段侧一律 LITERAL 到该边界（v1 整段 ``_emit`` 对价）。
+        全生效），分段侧一律 LITERAL 到该边界。
         """
         self.file_texts = files
         self._doc_begin = doc_begin
@@ -126,7 +126,7 @@ class _MainLoop:
         )
         # 栈成员变更事件门：``pop_seq``/``push_seq`` 不变即 live 快照不失真
         # （fid 进出栈唯一通道是 read() 弹栈 / push_source / unread 合成源，
-        # 均计数）——免每 token 重建 dict diff（pdotaph2 986K 次重建省掉）。
+        # 均计数）——免每 token 重建 dict diff。
         stack_ck = (src.pop_seq, src.push_seq)
         while not self._stop:
             t = src.next_expanded()
@@ -154,7 +154,7 @@ class _MainLoop:
                 stack_ck = (src.pop_seq, src.push_seq)
                 # 子文件源耗尽被 read() 弹栈：尾部不成 token 的字节（注释/
                 # 空白尾）补盖 + 零宽 run 项（surface="" 不落译文面，ident
-                # 随归属 piece 进 identity）——v1 flatten 保留这些字节。
+                # 随归属 piece 进 identity）。
                 # \endinput 主动截停的尾巴不盖（flatten 同语义丢弃）。
                 # 快照持 Mouth 引用：弹栈对象续命一拍，防 id() 地址复用把
                 # 真弹栈遮蔽成"仍在栈"。
@@ -406,7 +406,7 @@ class _MainLoop:
         return src.text_run_end(t, self.file_texts)
 
     def _dispatch(self: Segmenter, t: Tok, src: TokenSource) -> None:  # noqa: C901, PLR0911, PLR0912, PLR0915 — §3.2 分派表 19 行平铺，顺序即语义
-        r"""cs/结构 token 主分派——v1 ``_dispatch_cmd`` 的 token 版逐行移植。"""
+        r"""cs/结构 token 主分派。"""
         fid, _a, b = t.pos
         if t.kind in _TEXT_RUN_HEADS and t.gen == 0:
             # 纯文本 run 批量化快路（fix#9 cut-2）——非 ``_DISPATCH_FAMS`` 行，
@@ -418,7 +418,7 @@ class _MainLoop:
                 return
         if t.kind == "cs":
             name = t.text
-            # 1. \verb|..|/\lstinline 定界形（EOL 上限，W9/W10）
+            # 1. \verb|..|/\lstinline 定界形（EOL 上限）
             if name in _VERB_LIKE:
                 self._handle_verb(t, src)
                 return
@@ -472,7 +472,7 @@ class _MainLoop:
                 return
             # 12c. 盒规格尾参：``\hbox to\hsize{``/``\vbox spread2pt``——
             #      ``to|spread``+dimen 随 cs 进 [[CMD]]，``{body}`` 续扫；
-            #      ``to`` 裸落 surface 被译是 hep-th/9703214 实证。
+            #      ``to`` 裸落 surface 会被误译。
             if name in BOX_TAIL_NAMES:
                 self._handle_box_tail(t, src, name)
                 return
@@ -511,7 +511,7 @@ class _MainLoop:
                 self._handle_bsbs(t, src)
                 return
             # 16c. accent 族单参保护：``\c{c}``/``\~n`` 参字母+CJK 恒无意义
-            #      （0806.3144 参被译 ``\c{这是译文}``→组合符无字槽）
+            #      （防参被译成中文导致组合符无字槽）
             if _accent_cs(name):
                 self._handle_accent(t, src)
                 return
@@ -528,8 +528,7 @@ class _MainLoop:
                 return
             # 18. gullet 宏表命中：env_begin/env_end 宏端点走 \begin/\end
             #     同路（target_env 已知免读 {env} 组；_find_env_end 认宏
-            #     端点事件）；opaque/math（体无文本不展开——math 即 v1
-            #     OPAQUE 含数学特征的那半）→ 整调用 [[MACRO]]
+            #     端点事件）；opaque/math（体无文本不展开）→ 整调用 [[MACRO]]
             kind = getattr(m, "kind", "")
             if kind == "env_begin":
                 self._handle_env_begin(t, src, cast("MacroDef | None", m))
@@ -540,8 +539,7 @@ class _MainLoop:
             if kind in ("opaque", "math"):
                 self._handle_opaque_macro(t, src, m)
                 return
-            # 18b. cs 对界 DSL 块（``\labellist…\endlabellist`` pinlabel
-            #      形，W29）——宏行之后：同名 env_begin/opaque 宏登记
+            # 18b. cs 对界 DSL 块（``\labellist…\endlabellist`` pinlabel 形）——宏行之后：同名 env_begin/opaque 宏登记
             #      优先；体走 mined 子扫（\pinlabel 标签文照挖、
             #      ``at x y`` 脚手架不外泄），孤闭 cs → [[CMD]]
             if name in PAIR_BLOCK_ALL:
@@ -597,7 +595,7 @@ class _MainLoop:
         r"""``$``/``$$`` 配对：拉 token 到同窗 mathshift 止（``$$``=紧邻双 token）。
 
         混排闭符 ``\)/\]`` 同收——LaTeX 数学态内 ``\)=`` ``$``、``\]=``
-        ``$$``，不收则越过真闭符吞散文、``$`` 奇偶翻转（0806.1984）。
+        ``$$``，不收则越过真闭符吞散文、``$`` 奇偶翻转。
         """
         fid, _a, b = t.pos
         disp = False
@@ -616,16 +614,16 @@ class _MainLoop:
         # PiCTeX ``\beginpicture...\endpicture`` 体内允许空行——eol_par
         # 正常是数学断段闸（真孤 ``$`` 兜底），但未闭合 beginpicture 区
         # 内空行是 DSL 惯用排版，断段会把 ``at``/``from``/``to``/``units``
-        # 关键字群卸进正文被译（1404.0443 pictex 图全灭实证）；闭区外
+        # 关键字群卸进正文被译；闭区外
         # eol_par 语义不变。内层 ``$..$``（``\put{$\bullet$}``）在
         # pictex 区同样不吃边界权——随体收。
         pictex_open = False
         # ``\(/\[`` 内层开符深度：``\def\({\left(}\def\){\right)}`` 重定义
-        # 面（1306.6030）里 ``\)/\]`` 是普通定界符不是 ``$`` 闭符——配深
+        # 面里 ``\)/\]`` 是普通定界符不是 ``$`` 闭符——配深
         # 吃掉，否则混排闭符启发式提前关 MATH、``$`` 奇偶翻转串行吞噬。
         inner = 0
         # ``\begin/\end`` 内层环境深度：``$$\begin{array}`` 区空行是语料
-        # 实态（1907.10351/2410.17903/math-0605790 array 格间空行）——
+        # 实态（如 array 格间空行）——
         # env 内 eol_par 不吃断段权，否则 ``$$`` 永不配对、双定界符裸落
         # 散文成 dollar leak；env 外 eol_par 语义不变。``\text`` 族正文
         # 参由 ``_math_skip_textarg`` 整收不经本环——其内 begin/end 不计。
@@ -679,21 +677,20 @@ class _MainLoop:
                     continue
                 # 混排闭符：``\)/\]`` 在 LaTeX 数学态语义即 ``$/$$``——
                 # ``$...\)``/``$$...\]`` 收作闭符，否则越过真闭符续吞散文、
-                # 奇偶翻转（0806.1984 ``$\alpha(x)\), for all $p \in S$``
-                # ", for all " 落数学、"\p" 裸进散文被译，miss×12）。
+                # 奇偶翻转（如 ``$\alpha(x)\), for all $p \in S$`` 会让
+                # ", for all " 落入数学态、"\p" 裸进散文被译）。
                 end_tok = x
                 break
             if x.kind == "cs" and x.text in _MATH_TEXTARG:
                 # \text 族正文参重进文本态——体内（含嵌套组）$ 属组内配
-                # 对，不跳扫会在内层 $ 处截断外层数学（0806.3472 残留）。
+                # 对，不跳扫会在内层 $ 处截断外层数学。
                 body.append(x)
                 self._math_skip_textarg(src, body)
                 continue
             body.append(x)
         if end_tok is None:
             # disp 时 ``nxt``（``$$`` 第二枚 ``$``）已 read 出流——一并盖掉，
-            # 否则丢 token：surface 剩单 ``$``、源字节成孤儿（0806.3472 的
-            # ``Missing $``/``Display math should end with $$`` 错因）。
+            # 否则丢 token：surface 剩单 ``$``、源字节成孤儿（引发 Missing $ 错）。
             # 孤定界符不再逐字进 run（``$`` 裸落可译 chunk = dollar leak
             # 主族残留）——[[CMD]] 单项保真：字节全保、chunk 只见占位符。
             vspan = self._cover_ph(
@@ -769,11 +766,11 @@ class _MainLoop:
 
     # ------------------------------------------------------------ verb
 
-    def _handle_verb(self: Segmenter, t: Tok, src: TokenSource) -> None:  # noqa: C901, PLR0912 — verb 三形各一支，平铺即 W9/W10
+    def _handle_verb(self: Segmenter, t: Tok, src: TokenSource) -> None:  # noqa: C901, PLR0912 — verb 三形各一支
         r"""``\\verb|..|``/``\\verb*``/``\\lstinline[opt]|..|``/``{...}`` 配对形。
 
         定界符 = 命令后首个非空白 token；``{..}`` 配对形按平衡组收；
-        文件字节搜闭合（EOL 上限）+ ``skip_past`` resync（W9）。
+        文件字节搜闭合（EOL 上限）+ ``skip_past`` resync。
         """
         fid, _a, b = t.pos
         name = t.text
@@ -782,11 +779,11 @@ class _MainLoop:
         if d is not None:
             pulled.append(d)
         if d is not None and name.startswith("verb") and d.text == "*":
-            d = src.read()  # \verb* 星号吃掉（v1 裸位判定，无 ws_skip）
+            d = src.read()  # \verb* 星号吃掉（裸位判定，无 ws_skip）
             if d is not None:
                 pulled.append(d)
         if name == "lstinline":
-            # v1 此处 ws_skip（全空白含 \n\n）非 ws_skip_arg
+            # 此处跳过全空白含 \n\n（非 ws_skip_arg）
             while d is not None and d.kind in ("space", "eol_par"):
                 d = src.read()
                 if d is not None:
@@ -806,9 +803,8 @@ class _MainLoop:
             self._rappend_tok(t)
             return
         if d.kind == "lbrace":
-            # \verb{...} 配对形：字节级逐字配对（``%`` 不作注释，v1
-            # match_brace(verbatim=True) 同）——token 收集会被 ``%``
-            # 吃掉闭括号直排 EOF
+            # \verb{...} 配对形：字节级逐字配对（``%`` 不作注释）——
+            # token 收集会被 ``%`` 吃掉闭括号直排 EOF
             e = match_brace(self.file_texts[fid], d.pos[1], verbatim=True)
             if e is None:
                 src.unread(pulled)  # 未消费任何组 token——全量回放（含 d）
@@ -816,8 +812,7 @@ class _MainLoop:
                 return
             self._protect_span(PhType.VERB, fid, t.pos[1], e, src=src)
             return
-        # 定界符 = token 的文件首字符（cs → ``\``；多字符 token 取首字符，
-        # 与 v1 单字符 ``d = tex[k]`` 语义一致）
+        # 定界符 = token 的文件首字符（cs → ``\``；多字符 token 取首字符）
         delim = self.file_texts[fid][d.pos[1]]
         ftext = self.file_texts[fid]
         close = ftext.find(delim, d.pos[1] + 1)

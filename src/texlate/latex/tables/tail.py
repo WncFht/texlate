@@ -58,7 +58,7 @@ BOUNDARY_TAIL: dict[str, list[ArgSpec]] = {
     "RequirePackage": [ArgSpec("o"), ArgSpec("m")],
 }
 
-# 裸操作数/赋值形命令的尾参种别（loop1 slots 修复）：``\vskip3pt``、
+# 裸操作数/赋值形命令的尾参种别：``\vskip3pt``、
 # ``\hangindent=.5em``、``\vrule width 2pt``、``\font\cs=cmr10 at 12pt``
 # 这类非文本槽位在 ``{}`` 组外——BOUNDARY_TAIL 的组参规则与未知命令
 # 探针都够不着，单位字母裸进 surface 即被翻译（illegal_unit 主错因）。
@@ -207,8 +207,8 @@ DIMEN_TAIL_KIND: dict[str, str] = {
     "defaulthyphenchar": "count",
     "defaultskewchar": "count",
     # 算术/寄存器赋值双操作数：``<op><lval>[by|=]<rval>``——``by``/``=``
-    # 间隔关键字裸落 surface 即被译（math/9901091 ``\multiply\ione by 10``
-    # 5843 errs 实证；``\skewchar\fivmi='77``/``\setbox0=\hbox to3cm``
+    # 间隔关键字裸落 surface 即被译（如 ``\multiply\ione by 10`` /
+    # ``\skewchar\fivmi='77`` / ``\setbox0=\hbox to3cm``
     # 同构——rvalue 盒原语再叠 ``to|spread`` 尾由 arith 形自带）。
     "advance": "arith",
     "multiply": "arith",
@@ -237,18 +237,18 @@ DIMEN_TAIL_KIND: dict[str, str] = {
 
 # 盒规格尾参（``to|spread <dim>``）命令——``\hbox`` 是透明名（体文续扫），
 # ``\vbox``/``\vtop``/``\vcenter`` 走未知命令路；四者同享 boxspec 尾扫，
-# ``to``/``spread`` 关键字+dimen 不落 surface（hep-th/9703214 ``\hbox
-# to\hsize{`` 的 ``to`` 被译实证）。主分派在透明/未知两路前截获。
+# ``to``/``spread`` 关键字+dimen 不落 surface（防 ``\hbox to\hsize{`` 的 ``to`` 被译）。
+# 主分派在透明/未知两路前截获。
 BOX_TAIL_NAMES = {"hbox", "vbox", "vtop", "vcenter"}
 
-# 头参非文本、尾参可译的透明命令（loop1 slots③）：``\textcolor{red}{text}``
+# 头参非文本、尾参可译的透明命令：``\textcolor{red}{text}``
 # 的 ``{red}``/``[model]`` 进 [[CMD]]、``{text}`` 留主流——argspec 同名条目
 # 是 chunk-arg policy 但 ``textcolor`` 只挂 xcolor 包（文档靠 color/类定义
 # 引入时门控失效），族表先行为确定性修正。
 #
 # graphicx/内核盒族同理且更强：argspec ``chunk-arg`` 的 in_arg 分支把字面
 # 参段裸字节并进 run surface（``\multirow{5}{*}{\rotatebox[origin=c]{90}``
-# 的 ``[origin=c]`` 进 chunk 被译——2310.16788 实证），本表 in_arg/组内
+# 的 ``[origin=c]`` 进 chunk 被译），本表 in_arg/组内
 # 两路都是 spec 驱动 ``[[CMD]]``，确定性盖过签名表。spec 只列到头参为
 # 止——其后 ``{text}`` 组随主流可译。``\makebox``/``\framebox`` 的
 # picture-mode ``(x,y)`` 参不收：``(`` 前导在散文里撞真括号（picture

@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：spec 参数读取 + invoke 代入。"""
+r"""``latex/gullet`` 参数读取与 ``invoke`` 代入。"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 class _Args:
     # ------------------------------------------------------------ 参数读取
-    # 全部走 read()（原始未展开流，与 plasTeX ``TeX`` 行为一致）；消费计入 trace。
+    # 全部走 read()（原始未展开流）；消费计入 trace。
 
     def _rt(self: Gullet, trace: list[Tok]) -> Tok | None:
         """``read()`` + 消费计入 ``trace``（退回账户）。"""
@@ -49,7 +49,7 @@ class _Args:
         self.unread([t])
 
     def _read_undelimited(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        r"""不定界参（参照 plasTeX ``TeX.readToken``）。
+        r"""不定界参。
 
         跳前导空白后：``{`` → 平衡组（剥外层括号）；``$`` → 到下一 ``$`` 止
         （含两端）；``eol_par`` → 退回 + mismatch；其余 → 单 token。
@@ -92,7 +92,7 @@ class _Args:
     def _read_grouping(  # noqa: C901 — 自定界组三类开符合一
         self: Gullet, trace: list[Tok], open_c: str, close_c: str
     ) -> list[Tok] | None:
-        r"""``[..]``/``<..>`` 可选参（参照 plasTeX ``TeX.readGrouping``）。
+        r"""``[..]``/``<..>`` 可选参。
 
         首非空白 token 非 opener → 退回 + ``None``（缺席）；读到 close 止
         （配对计数；定界 token 消费不入参）。流尽 → ``ArgMismatch``。
@@ -146,10 +146,10 @@ class _Args:
         return grp
 
     def _read_delimited(self: Gullet, trace: list[Tok], delim: list[Tok]) -> list[Tok]:
-        r"""定界参（``__init__.py:1211-1219``）：读到后缀==``delim`` 止。
+        r"""定界参：读到后缀==``delim`` 止。
 
         定界 token 消费不入参；``{`` 起平衡组整组入参（**含括号**——组内
-        定界符不匹配，比 plasTeX 逐 token 判定更贴 TeX）。流尽 → mismatch。
+        定界符不匹配）。流尽 → mismatch。
         """
         out: list[Tok] = []
         k = len(delim)
@@ -170,7 +170,7 @@ class _Args:
                 return out
 
     def _read_until_lbrace(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        r"""``#{`` 型：读到 ``lbrace`` 退回不消费（``__init__.py:1196-1205``）。"""
+        r"""``#{`` 型：读到 ``lbrace`` 退回不消费。"""
         out: list[Tok] = []
         while True:
             t = self._rt(trace)

@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：expandafter/csname/ifundefined。"""
+r"""``latex/gullet`` 展开原语：``\expandafter``/``\csname``/``\ifundefined`` 等。"""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ class _Expand:
     # ------------------------------------------------------------ expandafter/csname/ifundefined
 
     def _do_expandafter(self: Gullet, _trig: Tok) -> Tok | None:
-        r"""``\expandafter\t1\t2``：``t2`` 展开一次再推回（参照 plasTeX ``Primitives``）。
+        r"""``\expandafter\t1\t2``：``t2`` 展开一次再推回。
 
         推回序为 ``[t1]+展开结果``；触发 token 本体已消费不退回（gap literal）。
         """
@@ -177,7 +177,7 @@ class _Expand:
         return [t]
 
     def _do_csname(self: Gullet, _trig: Tok) -> Tok | None:
-        r"""``\csname..\endcsname`` → 合成 cs token 推回（参照 plasTeX ``Primitives``）。"""
+        r"""``\csname..\endcsname`` → 合成 cs token 推回。"""
         self.unread([self._read_csname()])
         return None
 
@@ -200,7 +200,7 @@ class _Expand:
         return Tok("cs", "".join(name), pos)
 
     def _do_ifundefined(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\@ifundefined{name}{T}{F}`` 选支推回（Base/LaTeX ``__init__.py:36-45``）。
+        r"""``\@ifundefined{name}{T}{F}`` 选支推回。
 
         ``name`` 已定义（宏表/原语/内建名集）→ 推 ``F``；否则推 ``T``。
         """
@@ -231,7 +231,7 @@ class _Expand:
     # ------------------------------------------------------------ romannumeral/uppercase
 
     def _do_romannumeral(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\romannumeral<num>`` → 罗马字母推回（W28 idiom 的展起始分支）。
+        r"""``\romannumeral<num>`` → 罗马字母推回。
 
         产物恒经 ``unread`` 回主流：``n>0`` → 小写罗马 letter token
         （``gen+1``/``origin=调用区间``——与宏代入同构，覆盖由 origin 兜）；
@@ -258,7 +258,7 @@ class _Expand:
         ]
 
     def _do_case(self: Gullet, trig: Tok, *, upper: bool) -> Tok | None:
-        r"""``\uppercase``/``\lowercase{..}``（W28 idiom 的壳分支）。
+        r"""``\uppercase``/``\lowercase{..}``。
 
         ``<general text>`` 扫 ``{`` 走 get_x_token 语义——途中可展开 token
         （``\expandafter``/``\csname``/``\romannumeral``/可展宏）就地展开，

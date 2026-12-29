@@ -1,4 +1,4 @@
-"""BYOK 凭证决议簇 —— header/env 两级回落 + 租户指纹（§4.3）。
+"""BYOK 凭证决议簇 —— header/env 两级回落 + 租户指纹。
 
 ``api_key`` 入口优先级（高→低）：请求头 ``X-Texlate-*`` > 环境变量
 （渠道 ``key_env`` 专名先于泛用 provider env）；``base_url``/``model``/
@@ -215,7 +215,7 @@ def _resolve_field(
 def tenant_for(api_key: str, *, mode: str, salt: str) -> str:
     """租户指纹：local 模式恒 ``local``；server 模式 ``k_+sha256(key+salt)[:12]``。
 
-    key 不入库、指纹入库（§4.3）；server 模式无 key 请求归入匿名桶。
+    key 不入库、指纹入库；server 模式无 key 请求归入匿名桶。
     """
     if mode != "server":
         return "local"

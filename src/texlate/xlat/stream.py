@@ -52,7 +52,7 @@ class StreamEvent:
     ``done`` 事件可携 ``usage``——openai 末帧 usage（请求侧
     ``stream_options.include_usage``）与各方言原生 usage 帧（anthropic
     ``message_*``、responses 终帧 ``response.usage``）借 ``done`` 壳递出
-    （事件词表被 fuzz 固定三类，不扩 kind）；终态判别看
+    （事件词表固定三类，不扩 kind）；终态判别看
     ``finish_reason``/流终止标记而非 kind——usage 载体帧非终态。
     """
 
@@ -113,7 +113,7 @@ def _sse_events(line: str) -> tuple[list[StreamEvent], bool]:
         if isinstance(ch, dict):
             events.extend(_sse_choice_events(ch))
     # ``include_usage`` 末帧：``choices`` 空、``usage`` 顶置——借 ``done``
-    # 壳递出记账（事件词表被 fuzz 固定三类，不扩 kind；``done`` flag 不动，
+    # 壳递出记账（事件词表固定三类，不扩 kind；``done`` flag 不动，
     # 终端判别仍在 ``[DONE]`` 字面）；畸形 usage 帧按行级容错跳过
     # （同坏 JSON 口径）
     u = chunk.get("usage")
@@ -237,7 +237,7 @@ def _sse_responses_data(
     incomplete→reason 分 content_filter/length（refusal 块同判 filter）；
     ``response.completed``/``incomplete`` 带完整 response 对象——refusal
     只在终帧层查，逐 ``refusal.delta`` 不单独成事件（与非流式
-    ``_parse_responses`` 同口径）。
+    ``parse_responses`` 同口径）。
     """
     t = chunk.get("type")
     events: list[StreamEvent] = []

@@ -88,7 +88,7 @@ def _hit_status(cached: CacheEntry) -> AcquireStatus:
 
 
 def _stale_warnings(fetcher: Fetcher, base: str, hit_ver: int) -> list[str]:
-    """§1.4 stale 探测：feed 宣告最新版 > 命中版 → 提示新版（不自动升级）。
+    """Stale 探测：feed 宣告最新版 > 命中版 → 提示新版（不自动升级）。
 
     best-effort——``resolve_version``（Atom→OAI 链）把一切失败归一成
     None，不挡命中；离线分支零网络不走这里。

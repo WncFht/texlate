@@ -84,7 +84,7 @@ def is_unit_text(text: str) -> bool:
     """送模型文本的枚举接受判据：非空 + 非 special/apparatus/纯占位。
 
     DOCX ``iter_units`` 与 EPUB ``iter_units`` 两处枚举（正文 run/NCX
-    navLabel）同一口径——原 ``docx._is_unit_text`` 上收为本公开件。
+    navLabel）同一口径。
     """
     return bool(text) and not (
         is_special_text(text) or is_apparatus_text(text) or is_placeholder_only(text)

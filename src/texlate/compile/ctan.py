@@ -1,19 +1,15 @@
-"""ctan — tlpdb 离线索引 → tlnet 拉包 → cwd 平铺遮蔽 (compile 层共享件，F2 归位)。
+"""ctan — tlpdb 离线索引 → tlnet 拉包 → cwd 平铺遮蔽（compile 层共享件）。
 
 CTAN 拉包/索引是 compile 层共享件
 (``probe``/``engine``/``fixloop`` 同层消费)，全仓直引本模块。
 
-实证基础 ``docs/research/2026-10-16-编译与修复实验.md``:
-  - tlpdb 正确路径 ``tlpkg/texlive.tlpdb.xz`` (~2.8MB xz → 20.7MB),
-    解析出 8148 包 / 138K basename 索引，构建 0.14s, filemap.json ~5.5MB
-  - ``archive/<pkg>.tar.xz`` 单包 2-136KB 秒级; tar 顶层前缀不统一
-    (``texmf-dist/`` 或裸 ``tex/``), 落地两策略：平铺 basename /
-    保留 ``tex/`` 树配 ``-Z search-path``
-  - cwd 平铺遮蔽 bundle 实测成立 (ctex 2.5.10 遮蔽 2.5.8 → 0 错)
-  - **仅限 TeX 输入层文件** (.sty/.cls/.tfm/…); 物理字体 (.pfb/.pk/.vf)
-    与 xdvipdfmx 层不在射程 —— 走改写规则兜底
-  - tlnet 只发最新版 → version_guard 比对 expl3/LaTeX2e 要求，
-    新版过新则跳过 (ctex 2.6.5 vs bundle expl3 2022/07/14 实证)
+关键约束（细节见 ``docs/research/2026-10-16-编译与修复实验.md``）：
+  - tlpdb 路径 ``tlpkg/texlive.tlpdb.xz``，解析生成 ``filemap.json`` basename 索引
+  - ``archive/<pkg>.tar.xz`` 顶层前缀不统一（``texmf-dist/`` 或裸 ``tex/``），
+    落地支持平铺 basename 或保留 ``tex/`` 树配 ``-Z search-path``
+  - cwd 平铺遮蔽 bundle 仅限 TeX 输入层文件（.sty/.cls/.tfm/…）；物理字体
+    （.pfb/.pk/.vf）与 xdvipdfmx 层走改写规则兜底
+  - tlnet 只发最新版 → version_guard 比对 expl3/LaTeX2e 要求，新版过新则跳过
 
 缓存约定：``$TEXLATE_CACHE`` > ``data_root()/cache`` (``TEXLATE_DATA_DIR``
 > ``~/.texlate``) 下 ``texlive.tlpdb`` 原件 + ``filemap.json`` 索引
@@ -85,9 +81,7 @@ class CtanFetchError(Exception):
     """远端包校验失败（路径穿越成员 / 超限 / 流损坏）——整包拒收。"""
 
 
-#: 远端拉取/解压安全上限（audit-2026-09-16 H3: tlnet 包按不可信输入处理）。
-#: 实证基线：tlpdb.xz ~2.8MB→20.7MB, 单包 tar.xz 2-136KB —— 下列默认值
-#: 对合法负载有数量级富余，只拦失陷镜像的炸弹/穿越。
+#: 远端拉取/解压安全上限（tlnet 包按不可信输入处理，只拦炸弹/穿越）。
 DEFAULT_DOWNLOAD_CAP: Final = 128 * 1024 * 1024
 DEFAULT_INFLATED_CAP: Final = 512 * 1024 * 1024
 DEFAULT_MEMBER_CAP: Final = 64 * 1024 * 1024
@@ -280,9 +274,7 @@ def fetch_tlpdb(
 ) -> Path:
     """``tlpkg/texlive.tlpdb.xz`` → 解压 ``texlive.tlpdb`` 落 dest_dir。
 
-    tmp→os.replace 原子落盘：并发 ``ensure`` 的 ``from_tlpdb`` 流式读
-    只能见到完整的一代 (fixloop-bench 冷启动实测撞过半写文件 →
-    索引缺条目 → 假 "no package provides")。
+    tmp→os.replace 原子落盘，保证并发 ``from_tlpdb`` 只会见到完整的一代索引。
     """
     raw = _fetch_capped(f"{mirror}/{TLPDB_RELPATH}", fetcher, caps.max_download)
     dest_dir.mkdir(parents=True, exist_ok=True)

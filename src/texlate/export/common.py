@@ -127,12 +127,12 @@ def safe_language(language: str | None) -> str | None:
 def coerce_glossary(glossary: GlossaryArg | None) -> Glossary | None:
     """``glossary`` 便利入参 → ``Glossary | None``（``XlatPipeline`` 契约形）。
 
-    - ``None``/``Glossary`` → 原样（``None`` = 无术语层，行为同旧版）；
+    - ``None``/``Glossary`` → 原样（``None`` = 无术语层）；
     - ``Mapping`` → 逐条成 ``user`` 层 ``TermEntry``——内存输入不隐式叠
       文件层（``~/.texlate/glossary.yaml``/``default.csv`` 不混入），空 zh
       同文件层语义落保原语；
     - ``str``/``Path`` → ``Glossary.load(user_path=…)``——与 tex 主链
-      ``worker._make_glossary`` 同形（user 表叠内建 default 层；``~`` 展开）；
+      ``server.runner.translators.load_task_glossary`` 同形（user 表叠内建 default 层；``~`` 展开）；
     - 路径缺席/不可读/格式非法 → ``ExportError``：``Glossary.load`` 对缺席
       ``user_path`` 静默跳过（分层 API 语义），公开入口先验存在——
       否则用户表又是静默丢弃。

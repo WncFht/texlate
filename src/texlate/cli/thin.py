@@ -149,7 +149,7 @@ def _thin_submit(
     """``POST /api/arxiv/{id}/translate`` → task_id；失败打 stderr 返回 None。
 
     409 ``duplicate_active`` 不是错误——复用其 task_id 自然 attach 到
-    同 cache_key 的进行中任务（§2.1 dedup 语义）。
+    同 cache_key 的进行中任务。
     """
     resp = client.post(f"/api/arxiv/{pinned}/translate", json=payload)
     if resp.status_code == HTTPStatus.CONFLICT:

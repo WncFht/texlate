@@ -31,7 +31,7 @@ from texlate.latex.tables import (
 
 # 数学内正文参命令：``{..}`` 参重进文本态，体内 ``$`` 属组内配对、不关外
 # 层数学——``_on_math`` 体扫遇此族整参跳扫（``\text{...$x$...}`` 在内层
-# ``$`` 截断外层 = 0806.3472 ``missing_character`` 残留面）。``parbox`` 类
+# ``$`` 截断外层会引发 ``missing_character``）。``parbox`` 类
 # 多参命令不在列（正文非首参，定序跳扫够不着）。
 _MATH_TEXTARG_OPT_CAP = 2  # ``makebox``/``framebox`` 式 ``[opt]`` 前缀上限
 _MATH_TEXTARG = frozenset(
@@ -131,7 +131,7 @@ _FAM_BIND: dict[str, object] = {
     "macro": None,  # 主流 row18：gullet 宏表 env_begin/env_end/opaque/math
     "env-macro": None,  # 组内对价：env_begin/env_end 宏端点
     "opaque": None,  # 组内对价：opaque/math 宏 spec 走参（_grp_spec_walk 余量分支）
-    "pair-block": PAIR_BLOCK_ALL,  # cs 对界 DSL 块（W29 pinlabel）
+    "pair-block": PAIR_BLOCK_ALL,  # cs 对界 DSL 块（pinlabel）
     "argspec": None,
     "keyarg": None,  # _keyarg_tail 宏体尾 key-arg（pend 面独有）
     "tail": DIMEN_TAIL_KIND,  # 非 BOUNDARY 的 dimen/assign 尾参（组面独有）

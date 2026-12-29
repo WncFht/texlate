@@ -1,8 +1,8 @@
 """refs 路由：引用悬浮卡的文献条目远端元数据代理（远端机会型增强）。
 
 前端从 dual.json ph 索引出 ``bibkey → {arxivId?, doi?}`` 线索，本路由
-批量解成 title/authors/year/venue/citationCount/tldr。设计铁律（引用
-UX 调研 §0/§4）：浏览器绝不按 hover 直连 S2/OpenAlex——免 key 池 429
+批量解成 title/authors/year/venue/citationCount/tldr。设计约束：浏览器绝不按
+hover 直连 S2/OpenAlex——免 key 池 429
 是常态，必须服务端代理 + TTL + 负缓存。主路上游 S2 ``/paper/batch``
 （``ARXIV:``/``DOI:`` 前缀一批同解两类 id，≤500/批）；S2 漏网的 DOI
 条目通过 Crossref ``/works/{doi}`` 补齐（公共池限速 5rps，并发上限 4）。
@@ -380,7 +380,7 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:
-    """``POST /api/refs/lookup`` + M4：kept CRUD 与 ``refs.bib`` 导出端点。"""
+    """``POST /api/refs/lookup``、kept CRUD 与 ``refs.bib`` 导出端点。"""
 
     @app.post(
         "/api/refs/lookup",
@@ -390,7 +390,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     async def refs_lookup(payload: RefsLookupRequest) -> dict[str, Any]:
         return await _lookup(payload)
 
-    # -------------------------------------------------- M4 Phase B：kept refs
+    # -------------------------------------------------- kept refs
 
     @app.get(
         "/api/task/{task_id}/refs/kept",
@@ -418,7 +418,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     ) -> dict[str, Any]:
         return _kept_delete(deps, request, task_id, key)
 
-    # -------------------------------------------------- M4 Phase A：refs.bib
+    # -------------------------------------------------- refs.bib
 
     @app.get("/api/task/{task_id}/refs.bib")
     async def refs_bib(request: Request, task_id: str) -> Response:

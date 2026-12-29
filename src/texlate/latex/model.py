@@ -86,8 +86,8 @@ class PhType(Enum):
     MACRO = auto()
     KEY = auto()
     AUTHOR = auto()
-    COMMENT = auto()  # in_arg 注释（泄漏 B 修复）
-    COND = auto()  # in_arg 条件式（泄漏 D 修复）
+    COMMENT = auto()  # in_arg 注释
+    COND = auto()  # in_arg 条件式
     ENVTAG = auto()  # in_arg 透明环境 begin/end 行
     EXPAND = auto()  # 展开组 identity 面（segmenter：体=调用点 vtex 切片）
 

@@ -1,7 +1,4 @@
-r"""L0 TeX 词法与结构扫描单源 —— 遮盖视图、文档声明与 cite/bib 键。
-
-整合自 ``mask`` / ``decls`` / ``cite`` 三件套，保精确行为不变。
-"""
+r"""L0 TeX 词法与结构扫描单源 —— 遮盖视图、文档声明与 cite/bib 键。"""
 
 from __future__ import annotations
 
@@ -109,7 +106,7 @@ def is_escaped_bs(text: str, pos: int) -> bool:
 
 
 #: ``\begin{env}`` 识别：环境名需 ``re.escape``——名单含 ``*`` 字面，
-#: 直接进 alternation 会把 ``verbatim*`` 解析成 ``verbat``+``im*``（旧实现即此 bug）。
+#: 直接进 alternation 会把 ``verbatim*`` 解析成 ``verbat``+``im*``。
 _VERBATIM_BEGIN_RX: Final = re.compile(
     r"\\begin\s*\{(" + "|".join(re.escape(e) for e in sorted(VERBATIM_ENVS)) + r")\}"
 )
@@ -194,8 +191,8 @@ def _inline_verb_span(text: str, i: int, n: int) -> tuple[int, int, int] | None:
 
     ``\lstinline`` 允许 ``[opt]`` 前缀，定界符取首个非空白字符。
     ``\verb``/``\verb*`` 定界符扫描跳过水平空白 token（``\verb |x|`` ≡
-    ``\verb|x|``，latex 实证）；紧跟换行时换行本身为定界符、下一整行是
-    逐字内容（latex 实证 ``\verb\n|x| after`` 全行 cmtt）。但跳过空白后
+    ``\verb|x|``）；紧跟换行时换行本身为定界符、下一整行是
+    逐字内容（如 ``\verb\n|x| after`` 整行逐字）。但跳过空白后
     落行尾则**不**定界——等长遮盖下被遮区段留下的空格会桥到行间 ``\r\n``
     上产出假 span、吞掉同一行真实内容，破坏 ``mask_tex`` 幂等。
     ``{`` 定界时配 ``}``；未闭合或跨行不算。
@@ -223,7 +220,7 @@ def _inline_verb_span(text: str, i: int, n: int) -> tuple[int, int, int] | None:
     delimiter = text[start]
     if delimiter in "\r\n":
         # ``\r\n`` 对是一个行尾——``\r`` 定界 + 紧邻 ``\n`` 时跨过整个 eol，
-        # 逐字内容从下个字开始、到下一行尾终结（latex 实证）。但空白跳过
+        # 逐字内容从下个字开始、到下一行尾终结。但空白跳过
         # 后落行尾则不定界：被遮区段留下的空格会桥到行间 ``\r\n`` 上产出
         # 假 span 吞掉同行真实内容，破坏 ``mask_tex`` 幂等。
         off = 2 if text[start : start + 2] == "\r\n" else 1
@@ -237,8 +234,8 @@ def _inline_verb_span(text: str, i: int, n: int) -> tuple[int, int, int] | None:
     return (start + 1, end, end + 1)
 
 
-#: memo 上界：normalize 一次工程内同份文本被 13+ pass 复扫（B14 画像
-#: fix#5），内容键 lru_cache 消重——键即输入对象，改写管线 pass 间文本
+#: memo 上界：normalize 一次工程内同份文本会被 13+ pass 复扫，
+#: 内容键 lru_cache 消重——键即输入对象，改写管线 pass 间文本
 #: 一旦变动自然换新键，无陈旧命中面。条数封顶 + 单件输入阈值防巨型件
 #: pin 双份内存；超阈直调实现，行为不变仅失加速。
 _MEMO_MAXSIZE: Final = 512
@@ -300,8 +297,7 @@ def _mask_tex(  # noqa: C901 -- 深度门新增两分支即语义面
             env = _DEAD_BEGIN_RX.match(text, i)
         # 花括号内 ``\begin{env}`` 不是活环境开——宏定义/参数体内的字面
         # 序列（verbatim 本就不能进参；``\newcommand{\bc}{\begin{comment}}``
-        # 别名形态若误开环境且无行锚 ``\end{comment}`` 会吞到 EOF，
-        # corpus_daily 2609.20015 ``no_main_tex`` 实证）。
+        # 别名形态若误开环境且无行锚 ``\end{comment}`` 会吞到 EOF）。
         if env is not None and depth == 0:
             stop = _env_stop(text, env[1], env.end(), dead=not is_verbatim)
             if not (keep_verbatim and is_verbatim):
@@ -315,8 +311,7 @@ def _mask_tex(  # noqa: C901 -- 深度门新增两分支即语义面
             i = verb_end
             continue
         command = _COMMAND_RX.match(text, i)
-        # match.end() 是绝对 offset——必须赋值不是累加（旧实现 i+=end 会把
-        # i 推到 ~2i，大段注释逃逸遮盖）。
+        # match.end() 是绝对 offset——必须赋值而非累加，防止注释逃逸遮盖。
         i = command.end() if command else i + 1
     return "".join(chars)
 
@@ -498,10 +493,9 @@ BEGIN_DOC_RX: Final = re.compile(r"\\begin\s*\{document\}")
 END_DOC_RX: Final = re.compile(r"\\end\s*\{document\}")
 
 # ------------------------------------------------------------------
-# ``\documentclass``/``\documentstyle`` 声明探测族（单源：audit-2026-09 §2.2
-# 「六站三方言」收编）。边界统一 ``@`` 排外——``\makeatletter`` 语境的
-# ``\documentclass@foo`` 是异名 cs 而非声明命令；``\b``/``(?![a-zA-Z])`` 旧
-# 写法分别误吞 ``@`` 后随、误拒 ``_``/数字后随，均弃。
+# ``\documentclass``/``\documentstyle`` 声明探测族。边界统一 ``@`` 排外——
+# ``\makeatletter`` 语境的 ``\documentclass@foo`` 是异名 cs 而非声明命令；
+# ``\b``/``(?![a-zA-Z])`` 分别会误吞 ``@`` 后随或误拒 ``_``/数字后随。
 #: 视图归调用方（visible_tex/mask_tex/剥注释面），本族只管 pattern。
 CMD_BOUNDARY: Final = r"(?![a-zA-Z@])"
 
@@ -536,8 +530,7 @@ DOCCLASS_OPTS_RX: Final = re.compile(
 #: 时子件 ``\documentclass`` 起至 ``\begin{document}`` 区间被吞（standalone
 #: 包 subpreambles 收集或跳过），声明行**之前**的文本却在母档 body 语境
 #: 执行——前置块里 preamble-only cs（``\PassOptionsTo*``）落 body 即
-#: "Can be used only in preamble"（2310.16788 birds_eye_view/side_view
-#: :1,14；2609.19210/2609.20069 standalone 图件 :1 实案）。standalone 类
+#: "Can be used only in preamble"。standalone 类
 #: 独立编译件会因此失去前导块——图件作主档罕见，代价可受。消费侧同族
 #: 约定：遮盖/剥注释视图判定。
 SUBDOC_CHILD_RX: Final = re.compile(
@@ -568,7 +561,7 @@ INPUT_BRACED_RX: Final = re.compile(
     r"\\(?P<verb>input|include|InputIfFileExists)\b\s*\{(?P<arg>[^}]+)\}"
 )
 INPUT_BARE_RX: Final = re.compile(r"\\input\s+(?P<arg>[^\s{}%\\]+)")
-#: 更宽的 ``\input`` 族谱系（subfile/import/subimport/includestandalone/
+# 更宽的 ``\input`` 族谱系（subfile/import/subimport/includestandalone/
 #: CatchFileBetweenTags/bibliography）刻意不单源成一枚 ``*_RX``——import 系
 #: 双参（dir+file）、CatchFileBetweenTags 前导 token 参、bibliography 逗号
 #: 分片，per-command 参数组语义单正则承载不了；超集口径仍在

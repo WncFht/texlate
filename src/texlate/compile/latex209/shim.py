@@ -15,18 +15,12 @@ from __future__ import annotations
 #: false 跳 ``{\rm}`` 支；nfssone/nfsstwo 皆置 false——mnras.cls:214-343
 #: 已原生吸收 ``\rmn``/``\mathbfss``/``\upi``/``\leqslant`` 全套模板宏，
 #: 任一支进真都会 ``\newcommand`` 撞类定义硬错；CUPmtlplainloaded 由
-#: mnras.cls:1707 自携，守护只为无类补给的文稿——astro-ph/9901066 实证）；
-#: 旧字体开关 ``\rm``..``\sc``（article.cls:490-496
-#: 逐字面——elsarticle/瘦 .cls 壳一条不声明，随源 .sty 体在装载期就消费
-#: ``\bf``/``\it``：aipproc.sty:74-84,331-334,1189+,1409+，astro-ph/0104245
-#: 实证）；``\cal`` 取 latex209.def:290 本家形（amsart.cls:452 系注释掉的
-#: compat-only 残留，math-ph/0408053 实证）；plain/lfonts 字体系
-#: ``\tenrm``/``\*mi``（hep-th/9901066 ``\tenrm``、hep-th/9703214
-#: ``\skewchar\fivmi`` 全族实证）；``\theorembodyfont``→amsthm
-#: ``\thm@bodyfont`` 转寄（math/9901046 ``\theorembodyfont{\sl}`` 实证）；
-#: ``\address``/``\collab``/``\abstracts`` 渲染型透传（sprocl/elsart 时代
-#: 命令，gr-qc/9901019、hep-ex/9703017、hep-ph/0104302 实证——全在正文位
-#: 调用，序言位调用形态无实证不收吞参形）。
+#: mnras.cls 自携，守护只为无类补给的文稿）；
+#: 旧字体开关 ``\rm``..``\sc``（elsarticle/瘦 .cls 壳一条不声明，
+#: 随源 .sty 体在装载期就消费 ``\bf``/``\it``）；``\cal`` 取本家形；
+#: plain/lfonts 字体系 ``\tenrm``/``\*mi``；``\theorembodyfont``→amsthm
+#: ``\thm@bodyfont`` 转寄；``\address``/``\collab``/``\abstracts``
+#: 渲染型透传（均按正文位透传，不收吞参形）。
 COMPAT_SHIM = r"""% texlate: LaTeX 2.09 compatibility shim
 \usepackage{latexsym}
 \providecommand{\vruleheight}{\vrule height}
@@ -114,11 +108,8 @@ COMPAT_SHIM = r"""% texlate: LaTeX 2.09 compatibility shim
 \makeatother"""
 
 
-#: 2.09 内核浮体间距寄存器——latex209.def:167-168 在 compat 入口（类/样式
-#: 装载之前）分配；2e 内核不分配，209 时代类体在装载期就裸赋值消费
-#: （aipproc.sty:207/213 ``\@maxsep 20pt``/``\@dblmaxsep 20pt``,
-#: astro-ph/0104245）。必须在 ``\documentclass`` 之前执行——COMPAT_SHIM 落
-#: 在 docclass 行后，类装载缝已过，寄存器来不及定义。
+#: 2.09 内核浮体间距寄存器——2e 内核不分配，209 时代类体在装载期裸赋值消费。
+#: 必须在 ``\documentclass`` 之前执行（COMPAT_SHIM 落在 docclass 行后，类装载缝已过）。
 _PRE_CLASS_SHIM = r"""% texlate: LaTeX 2.09 kernel registers (pre-class)
 \makeatletter
 \@ifundefined{@maxsep}{\newdimen\@maxsep}{}
@@ -130,9 +121,8 @@ _PRE_CLASS_SHIM = r"""% texlate: LaTeX 2.09 kernel registers (pre-class)
 #: 仍需可解析（209 revtex 单栏时代作者常用它裹整个正文凑双栏；revtex4-2 的
 #: ltxgrid 已接管分页，列数参弃之）。``\newcount\col@number`` 置 0 中和
 #: ltxgrid longtable 分支 ``\ifnum\col@number>\@ne`` 的缺数软错。
-#: 分配件（``\col@number``/``\multicolsep``）已上移到 COMPAT_SHIM 通用
-#: 块——自携 ``multicols`` 定义的文稿不经剥包路也消费寄存器
-#: （cond-mat/9910148 实证），本块只剩环境透传。
+#: 分配件（``\col@number``/``\multicolsep``）放在 COMPAT_SHIM 通用块，
+#: 供自携 ``multicols`` 定义的文稿复用；本块只做环境透传。
 _MULTICOLS_SHIM = r"""% texlate: multicol incompatible with target class — env passthrough
 \makeatletter
 \ifx\multicols\@undefined

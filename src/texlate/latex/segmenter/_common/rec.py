@@ -171,7 +171,7 @@ class _EnvDeadTok(NamedTuple):
     重拉会复用游标槽位，pos 锚才稳定）。查询定位 = 本次 ``\begin`` tag
     首 token 的 ``pos`` 在 ``begin_pos`` 命中（失败扫描到过 EOF，本查询
     tag 必已录；verbatim 跳读区内的除外——未录即落正常扫描）。盈余判据
-    ``S(seq)`` 与 v1 ``_EnvDead`` 同式；命中后按 ``end_tag`` 文件区间
+    ``S(seq)`` 命中后按 ``end_tag`` 文件区间
     ``(fid, tag_start, tag_end)`` 回放拉取（end_ret 的 token 版）。
     """
 
@@ -247,7 +247,7 @@ def _verb_delim_tok(t: Tok) -> bool:
 
 
 def _doc_begin_of(tex0: str) -> int:
-    r"""fid-0 ``\\begin{document}`` 的 ``\\begin`` 起点（v1 mask 视图双门同规则）。"""
+    r"""fid-0 ``\\begin{document}`` 的 ``\\begin`` 起点（mask 视图双门同规则）。"""
     masked = mask_tex(tex0)
     mdoc = BEGIN_DOC_RX.search(masked)
     mpream = DOCCLASS_RX.search(masked)

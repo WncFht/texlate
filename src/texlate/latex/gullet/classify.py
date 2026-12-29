@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：体分类（math/opaque 判定）。"""
+r"""``latex/gullet`` 宏体分类（math/opaque 判定）。"""
 
 from __future__ import annotations
 

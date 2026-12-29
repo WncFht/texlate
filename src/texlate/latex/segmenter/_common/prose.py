@@ -34,15 +34,14 @@ _COMMA_LIST_RX = re.compile(r"\s*[\w@*.\-/]+\s*(?:,\s*[\w@*.\-/]+\s*)*,?\s*")
 # ``{..}`` 组判形前的 ``%`` 注释剥离——keyval/名单组常以注释行起头
 # （``\lstdefinelanguage{lean}{\n% c\nmathescape=false,..}``），裸套
 # ``_KEYVAL_GROUP_RX``/``_COMMA_LIST_RX`` 在 ``%`` 处即断 → 组判成散文
-# → 键位译成 ``这是译文`` → ``Package keyval Error``（2105.00041
-# lstlean.tex 实证）。``\%`` 转义不剥。
+# → 键位被译 → ``Package keyval Error``）。``\%`` 转义不剥。
 _KV_COMMENT_RX = re.compile(r"(?<!\\)%[^\n\r]*")
 
 
 # 键值/裸键逗号列判形（``_KEYVAL_GROUP_RX`` 的宽口径版）：tikz/pgf 键值列常
 # 裸键起头或全裸键——``[rectangle, draw, text width=8em, text centered,
-# rounded corners, minimum height=4em]``（2009.03715）、``[draw, -latex]``、
-# ``[black!10]``、``[orcid=,email=]``（2410.17963/2403.01255 实证）。逐项
+# rounded corners, minimum height=4em]``、``[draw, -latex]``、
+# ``[black!10]``、``[orcid=,email=]``）。逐项
 # 逗号切分后：任一项 ``key=`` 形（``text width=8em`` 的 ``width=``、
 # ``key =v`` 的空格皆中）即键值列；或全项皆机读键 token——``-latex``
 # 箭头名、``blue!50`` 色阶、``/`` 路径键、``.`` 缀名皆收——亦判键值列。
@@ -78,12 +77,12 @@ _OPAQUE_ARG_PROSE_RX = re.compile(
 
 #: 吞块宏名闸（opaque 分支 + 探针分支同罩）：``\comment{...}`` 按惯例是隐藏批注
 #: 宏（comment.sty / 作者自定义 ``\newcommand{\comment}[1]{}``），参内散文
-#: 抬进译文面会把源 PDF 本不显示的内部注记印进译文 PDF（W50 语义）。
+#: 抬进译文面会把源 PDF 本不显示的内部注记印进译文 PDF。
 #: ``todo``/``fixme``/``note`` 不收——todonotes/fixme 包默认内联渲染参数，
 #: 误收会把真可见文本藏起来；``comment`` 是唯一不歧义的吞块约定名。
 _SWALLOW_ARG_NAMES = frozenset({"comment"})
 
-#: 死文本参名闸（changes 族 W27）：``\deleted``/``\removed`` 参是被删
+#: 死文本参名闸（changes 族）：``\deleted``/``\removed`` 参是被删
 #: 文本——抠出翻译会把终稿不显示的删改内容印进译文面。与吞块闸不同：
 #: 吞块是源文本就隐藏，死文本是修订标记语义下的非终稿内容。
 _DEAD_ARG_NAMES = frozenset({"deleted", "removed"})
@@ -97,7 +96,7 @@ def _prose_word_hit(text: str) -> bool:
     r"""剔净文本的词链判据：≥4 个 ``[A-Za-z]{2,}`` 连词、非全大写 → 散文。"""
     for mm in _OPAQUE_ARG_PROSE_RX.finditer(text):
         words = WORD_RX.findall(mm.group(0))
-        if len(words) >= 4 and not all(  # noqa: PLR2004 - scout 散文判据连词下限
+        if len(words) >= 4 and not all(  # noqa: PLR2004 - 散文判据连词下限
             w == w.upper() for w in words
         ):
             return True
@@ -127,7 +126,7 @@ def _prose_arg_hit(name: str, nth: int, text: str) -> bool:
 
     流侧对价 = ``_opaque_arg_prose``（``file_texts[fid][cs:ce]`` 切片喂同
     管线）；组内 ``text`` = ``_grp_surfs`` join——gen>0 token 无本段字节，
-    token 级重建文本走同一判据集。``_SWALLOW_ARG_NAMES``（吞块 W50）/
+    token 级重建文本走同一判据集。``_SWALLOW_ARG_NAMES``（吞块）/
     ``_DEAD_ARG_NAMES``（被删死文本）整调用不挖；``_DEAD_TAIL_NAMES``
     只放首参——``\replaced{新}{旧}`` 的 ``{旧}`` 是被替换死文本不译。
     """

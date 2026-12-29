@@ -1,7 +1,7 @@
 """``xlat.validate.ph`` — 占位符一致性校验规则。
 
 复用 ``xlat.placeholders.match_placeholders`` 单源匹配引擎（``fold_core=True`` +
-``PH_ANY_LIKE_RX``），叠加 E22 序守恒 warn、``_check_ph_anchor`` 行锚定双类
+``PH_ANY_LIKE_RX``），叠加序守恒 warn、``_check_ph_anchor`` 行锚定双类
 （BIBITEM 行首 + COMMENT 整行/行尾）与 ``_ph_in_comments`` 注释区专项。
 """
 
@@ -23,7 +23,7 @@ STRUCTURAL_PH_RX: Final = re.compile(r"\[\[BIBITEM_\d+\]\]")
 
 #: 注释占位符（``%`` 展开吞到 EOL）。src 独占整行的 ``[[COMMENT_n]]`` 在 zh
 #: 所在行必须整行只剩注释占位符——同行非注释邻居，前缀是 splice 残留垃圾、
-#: 后缀是被注释吃掉的死字节（repro-2410b §4c）；src 行中的（ph 恒行尾，
+#: 后缀是被注释吃掉的死字节；src 行中的（ph 恒行尾，
 #: 注释天然吃到换行）zh 尾段同样只许注释占位符。
 COMMENT_PH_RX: Final = re.compile(r"\[\[COMMENT_\d+\]\]")
 _COMMENT_LINE_RX: Final = re.compile(r"[ \t]*(?:\[\[COMMENT_\d+\]\][ \t]*)+")
@@ -48,9 +48,9 @@ def _line_tail(s: str, end: int) -> str:
 def _check_ph_anchor(snc: str, znc: str, issues: list[Issue]) -> None:
     r"""行锚定占位符脱位 → error（BIBITEM 行首 + COMMENT 整行/行尾两类）。
 
-    BIBITEM 类（E22 硬判据余量）：src 行首锚定的 token 在 zh 带行内前缀
+    BIBITEM 类：src 行首锚定的 token 在 zh 带行内前缀
     → ``\\bibitem`` 落进段中编译损伤。
-    COMMENT 类（repro-2410b §4c）：``%`` 展开吞到 EOL——src 独占整行的
+    COMMENT 类：``%`` 展开吞到 EOL——src 独占整行的
     ``[[COMMENT_n]]`` 在 zh 同行不得混入非注释内容（前缀是 splice 残留
     垃圾注入注释槽位，后缀是被注释吃掉的死字节）；src 行中的 ph 恒处
     行尾（注释天然吃到换行），zh 尾段混入非注释内容同款报错。
@@ -107,7 +107,7 @@ def _ph_in_comments(toks: list[tuple[str, str, int]]) -> Counter[str]:
     r"""注释区（``%``→行尾，``\%`` 豁免）内正规形占位符计数。
 
     mask 口径下注释区整体不可见，必须单独点算——zh 注释里臆造的占位符
-    splice 后字面残留（sabotage 实测逃逸），src 自带注释占位符作净差豁免。
+    splice 后字面残留，src 自带注释占位符作净差豁免。
     入参为 ``_lex`` token 流（``_Ctx.lex_src``/``lex_zh`` 共享视图）。
     """
     c: Counter[str] = Counter()

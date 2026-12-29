@@ -1,14 +1,9 @@
-"""``texlate.server`` 顶层共享件——app/routers/server 叶双侧消费的同口径小件。
+"""``texlate.server`` 顶层共享小件（app/routers/runner 共用）。
 
-``slim_terminal_tasks``：``create_app`` retention loop 与
-``POST /api/tasks/slim`` 端点的同一套终态瘦身扫描——两头曾各写一份
-逐字节同构的循环（keep 白名单/keep_dirs/竞窗收窄口径漂移即双份维护
-事故）。``src_tar_path``/``norm_doi``：routers refs/srccut 与
-bibexport 三叶的私有拷贝单源化（``norm_doi`` 收编 bibexport 的
-unquote 严格超集口径）。落点不选 ``store/_common``（其约定是「不依赖
-任何叶」的常量 + 纯 FS 底料，async 编排进不去）也不选 ``worker/_common``
-（worker 域内件，app/routers 拉它别扭）。轻依赖纪律同包 ``__init__``：
-运行时只 import ``store`` 与 stdlib——fastapi 件一概不进本叶。
+``slim_terminal_tasks`` 统一 ``create_app`` retention loop 与
+``POST /api/tasks/slim`` 的终态瘦身扫描口径；``src_tar_path``/``norm_doi`` 供
+routers（refs/srccut）与 ``bibexport`` 共享（``norm_doi`` 含 URL unquote）。
+运行时仅依赖 ``store`` 与 stdlib，不引入 fastapi。
 """
 
 from __future__ import annotations

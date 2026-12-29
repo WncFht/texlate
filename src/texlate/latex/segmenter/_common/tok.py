@@ -93,8 +93,7 @@ class TokenSource(Protocol):
 class _ListSource:
     """in_arg 子扫的 token 列表源（token 已展开，read==next_expanded）。
 
-    ``deque`` 而非 list：大体 env/arg 子扫下 ``pop(0)`` 是 O(n)
-    memmove——2410.17998 实测 2.4M 次出队吃掉 22s。
+    ``deque`` 而非 list：大体 env/arg 子扫下 ``pop(0)`` 是 O(n) memmove。
     """
 
     # ---- ``TokenSource`` 能力面缺省值：固定回放源无展开态 ----
@@ -108,8 +107,7 @@ class _ListSource:
         self._q = deque(toks)
         # ``_collect_group`` 扫到队尾未配对的 open 位 (pos, gen)：token 列
         # 构造即定（unread 只回放已见 token、skip_past 只删），「无配对」
-        # 判终身成立——同 open 的后续探针 O(1) fast-fail，不再 O(尾长) 重扫
-        # （2410.17998 实测 145 次失败重扫 = 18.6M/19M token 拉取）。
+        # 判终身成立——同 open 的后续探针 O(1) fast-fail，不再 O(尾长) 重扫。
         self.unmatched_open: set[tuple[tuple[int, int, int], int]] = set()
 
     def next_expanded(self) -> Tok | None:

@@ -1,13 +1,12 @@
-r"""arXiv 源码字节 → str 的按文件分档解码（~600 行自包含编码判定簇）。
+r"""arXiv 源码字节 → str 的按文件分档解码（自包含编码判定簇）。
 
-语料实测 ~3.6% 的 .tex 不是 UTF-8——裸 ``errors="replace"`` 会把正文炸成
-U+FFFD 喂给翻译层。旧兜底链 ``utf-8 → gb18030 → cp1252 → latin-1`` 有系统性
-误吃：gb18030 把 latin 对字节（``é``+ASCII 字母是合法 gb 二字节）解成
-CJK——字节探测必须先判定编码族再解码，判定依据逐文件落
-``EncodingVerdict`` 供 normalize 归因。
+语料中部分 .tex 不是 UTF-8——裸 ``errors="replace"`` 会把正文炸成
+U+FFFD 喂给翻译层。顺序兜底链 ``utf-8 → gb18030 → cp1252 → latin-1`` 会把
+latin 对字节（``é``+ASCII 字母是合法 gb 二字节）误解成 CJK——字节探测必须
+先判定编码族再解码，判定依据逐文件落 ``EncodingVerdict`` 供 normalize 归因。
 
-依赖方向：``mask``（``mask_tex`` 遮盖面扫声明 + memo 上界常量）与
-``cjk``（bisect 判定件 + ``is_cjk_cp``）单向引用，不回引 facade。
+依赖方向：单向引用 ``core.texscan``（``mask_tex`` 与 memo 上界常量）与
+``core.text``（bisect 区间判定与 ``is_cjk_cp``），不回引 facade。
 """
 
 from __future__ import annotations
@@ -27,8 +26,8 @@ log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- 编码判定
 #: ``\usepackage[<opt>]{inputenc}`` / ``\inputencoding{<opt>}`` / 魔数注释
-#: / SWP ``CodePage:`` 的声明名 → python codec。声明只作参考（corpus 实证：
-#: decl=utf8 实 cp1252、decl=cp866 实 cp1252、decl=latin1 实 utf8），最终
+#: / SWP ``CodePage:`` 的声明名 → python codec。声明只作参考（与实际
+#: 字节常不一致，如 decl=utf8 实 cp1252、decl=latin1 实 utf8），最终
 #: 以字节判定为准。
 _DECLARED_CODECS: Final = {
     "utf8": "utf-8",
@@ -192,7 +191,7 @@ def _char_class(ch: str) -> str:
 
 
 _TYPO_PUNCT: Final = frozenset("“”‘’‚„‹›«»–—…†‡•′″")
-#: 评分权重（corpus 校准值，勿拍脑袋调——改动须过 encoding_probe 全量）。
+#: 评分权重（改动须过 encoding_probe 全量验证）。
 _RUN_CHAR_SCORE: Final = 4.0  # 同脚本连排每字
 _RUN_CHAR_CAP: Final = 20  # 连排计分上限（防一次长 run 锁死）
 _SINGLE_LATIN_SCORE: Final = 1.0
@@ -212,7 +211,7 @@ _NONLATIN_MASS_SCORE: Final = 3.0
 _C1_LO: Final = 0x80
 _C1_HI: Final = 0x9F
 #: 数学/科学符号面——applemac 0xA3=``≤``、0xD0=``–`` 这类单字节证据
-#: 只有符号分能压过 cp1252 的 ``£``/``Ð`` 字面解（hep-ph/9910443 实证）。
+#: 只有符号分能压过 cp1252 的 ``£``/``Ð`` 字面解。
 _MATH_PUNCT: Final = frozenset("≤≥≠±×÷·∂∇∫∮∑∏√∞∈∉⊂⊃∪∩∧∨¬≈≡∝←→↑↓↔")
 _MOJIBAKE_RX: Final = re.compile(r"[ÃÂ][\u0080-\u00bf]|â€.")
 #: blob 内存在真 UTF-8 多字节序列（2+ 字节 lead+continuation）才算混合文件。
@@ -255,8 +254,8 @@ def _score_text(text: str) -> float:  # noqa: C901, PLR0912 — 逐字计分，�
             score += _RUN_CHAR_SCORE * min(run_len, _RUN_CHAR_CAP)
         elif run_len:
             # 孤立字符只有 latin 重音是强证据；非拉丁单字（cp866 把
-            # 0xA3 吃成 ``г``、抢赢 cp1252 的 ``£``——hep-ph/9910443
-            # 实证）只给半分——非拉丁真身靠连排长度取胜。
+            # 0xA3 吃成 ``г``、抢赢 cp1252 的 ``£``）只给半分——非拉丁真身
+            # 靠连排长度取胜。
             score += (
                 _SINGLE_LATIN_SCORE
                 if run_class == "latin_ext"
@@ -335,8 +334,7 @@ _SINGLE_BYTE_CODECS: Final = (
 #: 双字节候选族。gb18030 对几乎任意字节可解（4 字节扩展段吞一切）——
 #: 族间仲裁只能看产出质量，不能看 decode 成败。euc_kr 被移出：GBK
 #: 字节对落在 euc_kr A1-FE 区时 strict 解出假谚文，+4 专属面加分反杀
-#: 真 gb18030（2105.03820 decl=cp936 实测 29:14）——arXiv 韩文语料
-#: 实测为零，误路由代价大于假想覆盖。
+#: 真 gb18030；韩文语料覆盖罕见，误路由代价大于收益。
 _CJK_CODECS: Final = ("gb18030", "big5", "shift_jis", "euc_jp")
 #: 声明 codec 值里的 CJK 族（含 cp 别名——``codecs.lookup("cp936")`` 能解，
 #: ``_declared_codec`` 会原样返回而非归一到 ``gbk``）。``cp54936`` 不在列：
@@ -358,7 +356,7 @@ def _cjk_decode_score(text: str) -> float:
     """双字节解码质量分：表意字 +1，假名/谚文再 +4（族铁证），FFFD -20。
 
     假名/谚文是专属面——SJIS 字节被 gb18030 误吃只产表意字垃圾
-    （cond-mat/0111097 实测 ``82f0…``→"擖偟偰…" vs sjis→"入してください"）。
+    （如 ``82f0…`` 被误解为 ``擖偟偰…`` 而非 ``入してください``）。
     """
     score = 0.0
     for ch in text:
@@ -517,8 +515,8 @@ def _sniff_strict_utf8(
     try:
         blob.decode("utf-8")
     except UnicodeDecodeError as err:
-        # 尾部半截 UTF-8 序列 = 截断文件（aux/bib 8192B 边界劈断同型，
-        # 2211.13013）——仍属 UTF-8 家族；decode_tex_with 用 replace
+        # 尾部半截 UTF-8 序列 = 截断文件（aux/bib 8192B 边界劈断同型）
+        # ——仍属 UTF-8 家族；decode_tex_with 用 replace
         # 兜一个 FFFD 收尾，远好过误入 gb18030/cp1252 检测器把全文
         # 炸成乱码后转码写回。判别：已解码前缀须自带多字节序列——
         # 纯 ASCII 前缀 + 尾部孤立高字节（latin-1 "café" 的 0xE9 同报
@@ -544,7 +542,7 @@ def _sniff_cjk_family(
     # 双字节族快判：高字节「前位亦高」相邻占比 ≥60% 且总量 ≥8——真
     # GBK/SJIS/Big5/EUC 文的高字节两两相连；latin/cyrillic 的高字节被
     # ASCII 断开（latin 重音后随字母落在 gb trail 区间会把「下位字节」
-    # 判据喂满——1206.5832 的 7 个稀疏重音曾误判 gb18030，故改相邻口径）。
+    # 判据喂满，故改相邻口径以防稀疏重音误判 gb18030）。
     # 守卫：坏点稀疏的「大体合法 UTF-8」文件不交双字节族——gb18030 会把
     # UTF-8 三字节当合法对整段吞成 CJK 乱码，该走 mixed 分段。
     # run 口径：n_high=ΣL、adjacent=Σ(L-1)——不建逐字节索引表；utf8_bad
@@ -568,7 +566,7 @@ def _sniff_cjk_family(
                 # 西里尔否决：真 cp1251 文的高字节同样全相邻（相邻占比
                 # 分不出「成对编码」与「纯西里尔连排」）——cp1251 解码出
                 # 常见字母成规模连排即真俄文；GBK 被 cp1251 误吃必混入
-                # ЅЎў 等罕见字母（2105.03820 实测 25%）。declared 为 CJK
+                # ЅЎў 等罕见字母。declared 为 CJK
                 # 族时声明先验直通——短 GBK 串在 cp1251 下罕见字占比
                 # 低是固有歧义，作者声明说了算。
                 veto = False
@@ -651,8 +649,7 @@ def _eol_norm(text: str) -> str:
     r"""``\r\n``/``\r`` → ``\n``——TeX 输入处理同口径。
 
     下游（mask/词法/mouth）逐 ``\n`` 假设不再逐点设防：CR-only/混合 EOL
-    文件的 ``%`` 注释曾吞到 EOF，整篇 bd 不可见 → no_main_tex
-    （1608.02631/gr-qc/0605005 取证）。
+    文件的 ``%`` 注释会吞到 EOF，导致 ``\begin{document}`` 不可见。
     """
     return text.replace("\r\n", "\n").replace("\r", "\n")
 

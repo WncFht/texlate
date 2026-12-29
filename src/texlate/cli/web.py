@@ -32,7 +32,7 @@ def _connect_url(host: str, port: int) -> str:
 def _service_lock(
     root: Path, host: str, port: int
 ) -> tuple[IO[bytes] | None, str | None]:
-    """``<data_dir>/service.lock`` 单实例锁（web-layer §6 本地形态）。
+    """``<data_dir>/service.lock`` 单实例锁（local 形态）。
 
     返回 ``(fh, None)`` = 拿到锁——**fh 必须活到进程终止**（flock 随 fd
     关闭/进程退出自动释放）；``(None, url)`` = 锁被持有即已有实例在跑，
@@ -108,7 +108,7 @@ def web(
 ) -> None:
     """起 web 服务：FastAPI + SSE + 任务队列。
 
-    local 形态单实例（web-layer §6）：``<data_dir>/service.lock`` flock
+    local 形态单实例：``<data_dir>/service.lock`` flock
     被持有 → 浏览器打开已运行实例并退出，而不是端口冲突或静默双开。
     ``python -m texlate.server`` 是低层入口、不经此锁（瘦客户端自动
     拉起/容器内的预期通路）。
@@ -143,7 +143,7 @@ def web(
     from texlate.core.logging import configure_server_logging  # noqa: PLC0415
 
     # try 只罩日志装/建 app——uvicorn 起服 bind 失败是自打日志 +
-    # ``SystemExit(1)`` 自退路径，不抛 OSError（原 except 永远捕不到）
+    # ``SystemExit(1)`` 自退路径，不抛 OSError
     try:
         configure_server_logging(root)
         asgi = create_app()

@@ -229,7 +229,7 @@ NULL_SINK: Final[ReportSink] = _NullSink()
 
 @dataclass(slots=True)
 class BuildArtifacts:
-    """落盘在 ``builds/rev-<N>-<engine>/`` 内的可交付构建产物集合。"""
+    """落盘在 ``builds/rev-<N>-<engine>-<token>/`` 内的可交付构建产物集合。"""
 
     rev: int
     engine: str

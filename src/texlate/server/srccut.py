@@ -30,7 +30,7 @@ from texlate.xlat.batch import sentence_ends
 if TYPE_CHECKING:
     from pathlib import Path
 
-#: 请求面硬帽（实现文档 §后端改动 + §风险 9）
+#: 请求面硬帽
 SEQS_MAX = 300
 ANCHOR_MAX = 400
 #: 输出 UTF-8 字节帽——超界截尾 + ``truncated:true``

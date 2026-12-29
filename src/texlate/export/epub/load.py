@@ -36,7 +36,7 @@ _EPUB_MEMBER_MAX = 256 << 20
 _EPUB_INFLATED_MAX = 512 << 20
 
 
-def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- 拆包校验每分支即一条 doc-formats.md 拒翻规则，拆开反而对不上 §2
+def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- 拆包校验每分支对应一条拒翻规则
     """读全本：DRM 预检 → zip 成员表 → container → OPF → 文档面枚举。"""
     if check_epub(src) == "drm":
         raise DrmError(DRM_MESSAGE)
@@ -100,7 +100,6 @@ def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- �
         raise MalformedEpubError(msg) from e
 
     # fixed-layout（pre-paginated）插译必破版式——警告级拒翻
-    # （doc-formats.md §2 收尾「EPUB 特有注意点」段；亦见 §5 边界表）
     for meta in opf.iter(f"{_OPF_NS}meta"):
         if (
             meta.get("property") == "rendition:layout"

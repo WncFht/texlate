@@ -12,7 +12,7 @@ r"""e-print 线缆格式判别与 pdf_wrapper 源码壳检测（docs/spec/arxiv-
 （arXiv 历史上出现过未压缩 tar 提交）。
 
 第四态 ``pdf_wrapper``：源码包合法、有 ``\documentclass``，但正文是
-``\includepdf``/``\pdfpages`` 壳（1412.6980v9 实证）。hasSrc 之外加正文
+``\includepdf``/``\pdfpages`` 壳。hasSrc 之外加正文
 含量检测：剥 preamble 后 section==0 ∧ 文本 <2KB → 判 wrapper，走降级链。
 """
 
@@ -142,8 +142,7 @@ def sniff(blob: bytes, *, max_inflated: int = MAX_INFLATED) -> SniffResult:
 class WrapperVerdict:
     r"""pdf_wrapper 判定结果。
 
-    ``is_wrapper`` = 有 includepdf 类命令 ∧ section==0 ∧ 可见文本 <2KB
-    （1412.6980v9 校准：298B 源码、正文仅一条 ``\\includepdf``）。
+    ``is_wrapper`` = 有 includepdf 类命令 ∧ section==0 ∧ 可见文本 <2KB。
     ``is_stub`` 放宽 includepdf 要求——正文退化的其他形态也标出。
     """
 

@@ -98,7 +98,7 @@ def _primary_docstyle(vis: str) -> re.Match[str] | None:
     r"""首个 brace 深度 0 的 ``\documentstyle``——真声明点。
 
     深度>0 命中（``\newcommand{\ds}{\documentstyle{..}}`` 宏体、``\ifmain{..}``
-    实参）不是声明点——全文搜首个会把 COMPAT_SHIM 塞进 def 体（fuzz I5）。
+    实参）不是声明点——全文搜首个会把 COMPAT_SHIM 塞进 def 体。
     """
     return next(iter_depth0(DOCSTYLE_DECL_RX, vis), None)
 
@@ -189,7 +189,7 @@ def upgrade_209(  # noqa: C901, PLR0912 -- 守卫链 + shim 分派逐支对应�
         lines.append(_MULTICOLS_SHIM)
     if pkg_opts:
         # shim 必须先于路由出的 \usepackage——209 时代 .sty 加载时就要见到
-        # \footheight/\ifoldfss 等定义（2501.05407 nips.sty 实证）。
+        # \footheight/\ifoldfss 等定义。
         lines.append("\\usepackage{" + ",".join(pkg_opts) + "}")
     new_tex = tex[: m.start()] + "\n".join(lines) + tex[m.end() :]
     # 残余 \documentstyle 记号改名（遮盖视图定位、原文回填，倒序保 offset）。
@@ -198,8 +198,7 @@ def upgrade_209(  # noqa: C901, PLR0912 -- 守卫链 + shim 分派逐支对应�
         new_tex = new_tex[: dm.start()] + "\\documentclass" + new_tex[dm.end() :]
     dropped_topskip = 0
     if target == "revtex4-2":
-        # ltxgrid 输出例程不容运行期 topskip 改写（gr-qc/0104075 实证
-        # \topskip 0mm → enddoc \clearpage 7 万页死循环）——209 preamble
+        # ltxgrid 输出例程不容运行期 topskip 改写（会导致 enddoc \clearpage 死循环）——209 preamble
         # 的裸 topskip 赋值升上来即毒根，逐语句首位活赋值删除。
         new_tex, dropped_topskip = _drop_topskip_assigns(new_tex)
     # 209 数学域两族转写——``{\em X}`` 升上来在数学域必报

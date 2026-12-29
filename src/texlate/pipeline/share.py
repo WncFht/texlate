@@ -1,6 +1,6 @@
 """L2 共享缓存寻址、打包、校验与引擎无关分块对账（``pipeline/share.py``）。
 
-严格位于 L2 层（零 ``server`` 依赖），兼容扁平产物目录与 ``builds/rev-N-<eng>/`` 路径映射。
+严格位于 L2 层（零 ``server`` 依赖），兼容扁平产物目录与 ``builds/rev-<N>-<eng>-<token>/`` 路径映射。
 """
 
 from __future__ import annotations
@@ -442,7 +442,7 @@ def pack_share(
     """打包现有产物与自校验 ``manifest.json``，产出 ``{share_key}.share.zip``。
 
     ``artifact_paths`` 可显式指定 ``"zh-src.zip"`` / ``"zh.pdf"`` / ``"dual.json"``
-    的路径（例如 ``builds/rev-N-<eng>/`` 下的产物）；未指定时默认从 ``work_dir`` 读取。
+    的路径（例如 ``builds/rev-<N>-<eng>-<token>/`` 下的产物）；未指定时默认从 ``work_dir`` 读取。
     """
     bundle, _mf = _pack_share_with_manifest(
         work_dir, manifest, out_dir=out_dir, artifact_paths=artifact_paths

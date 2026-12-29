@@ -1,11 +1,11 @@
 r"""元数据层：Atom API 主源 + OAI-PMH 兜底（docs/spec/arxiv-source.md）。
 
 - ``fetch_metadata``：``export.arxiv.org/api/query?id_list=…`` Atom feed →
-  ``PaperMeta``（§3.2 schema：title/authors/categories/published/updated/
+  ``PaperMeta``（title/authors/categories/published/updated/
   resolved_version/comment/doi/journal_ref/links）。Atom 无 ``license`` 与
   版本史——Atom 不可用/无条目时降级 OAI-PMH ``GetRecord``，
   ``metadataPrefix=arXivRaw``（独占 ``<version>`` 版本史 + license 唯一
-  机读源；OAI 已迁 ``oaipmh.arxiv.org``，独立第三限流桶，见 §1.1）。
+  机读源；OAI 已迁 ``oaipmh.arxiv.org``，独立第三限流桶）。
 - ``resolve_version``：裸 id → 最新 ``vN``；带 ``want``（或 id 自带 vN 钉）
   → 存在性校验。版本天然连续 ``1..latest``，一次拉取够两种判断。
 
@@ -82,7 +82,7 @@ class VersionInfo:
 
 @dataclass(slots=True)
 class PaperMeta:
-    """§3.2 meta schema + ``versions``（仅 OAI 源有真值）+ ``source`` 留痕。
+    """Meta schema + ``versions``（仅 OAI 源有真值）+ ``source`` 留痕。
 
     Atom 钉版查询（``id_list=id vN``）时 feed 只描述该版——
     ``resolved_version`` = 钉版号；``latest_version`` 此时是「已见最新」
@@ -212,7 +212,7 @@ def _parse_oai(body: bytes, pin: int | None) -> PaperMeta | None:
     parsed: list[VersionInfo] = []
     for v in rec.findall(f"{{{_RAW_NS}}}version"):
         nv = v.get("version", "").removeprefix("v")
-        # v0/缺号不是真版本——收下会污染 has_version(0)/pin=0 边界（审计实证）
+        # v0/缺号不是真版本——收下会污染 has_version(0)/pin=0 边界
         if not nv.isdigit() or int(nv) < 1:
             continue
         parsed.append(
@@ -222,7 +222,7 @@ def _parse_oai(body: bytes, pin: int | None) -> PaperMeta | None:
                 size=_text(v, f"{{{_RAW_NS}}}size"),
             )
         )
-    # 按版本号排序取真值——文档序不保证升序时 published/updated 会颠倒（审计实证）
+    # 按版本号排序取真值——文档序不保证升序时 published/updated 会颠倒
     versions = tuple(sorted(parsed, key=lambda v: v.version))
     cats = tuple(_text(rec, f"{{{_RAW_NS}}}categories").split())
     latest = max((v.version for v in versions), default=None)

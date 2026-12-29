@@ -1,9 +1,7 @@
 """``AppDeps``：``create_app`` 装配产物 → 路由叶的依赖注入面。
 
-原 ``create_app`` 内的请求级共享闭包（auth 三级决议 / tenant 隔离取行 /
-配额闸 / dedup-建行 - 入队阶梯）收为方法——叶子 ``register(app, deps)``
-拿到的同一个实例即当时的装配快照（store/runner/settings_store/salt 皆
-同一对象，行为与原闭包捕获逐字等价）。
+封装请求级共享依赖（auth 三级决议 / tenant 隔离取行 / 配额闸 /
+dedup-建行-入队阶梯）；各路由叶经 ``register(app, deps)`` 共享同一装配实例。
 """
 
 from __future__ import annotations
@@ -68,7 +66,7 @@ class AppDeps:
     ip_quota: OrderedDict[str, list[int]] = field(default_factory=OrderedDict)
 
     def auth(self, request: Request) -> AuthContext:
-        """BYOK 逐项决议（§4.1）：key 走 header > 渠道 key_env > provider env，其余 header > env > 缺省；非法 header 值 → 400。
+        """BYOK 逐项决议：key 走 header > 渠道 key_env > provider env，其余 header > env > 缺省；非法 header 值 → 400。
 
         头面直传 ``request.headers``——查名按 ``BYOK_FIELDS`` 单源，本层
         不再枚举 ``X-Texlate-*`` 字面量。每请求缓存到 ``request.state``：
@@ -179,7 +177,7 @@ class AppDeps:
         )
 
     def snapshot(self, task_id: str) -> dict[str, Any]:
-        """§2.2 快照 + 产物 URL 映射——``store.snapshot`` 与 ``artifact_urls`` 的固定组合。"""
+        """快照 + 产物 URL 映射——``store.snapshot`` 与 ``artifact_urls`` 的固定组合。"""
         return self.store.snapshot(
             task_id, artifacts=artifact_urls(self.store, task_id)
         )
@@ -270,7 +268,7 @@ class AppDeps:
             # oracle 权衡：shared 模式下 dedup 命中可被他租户探测
             # （「这篇论文是否译过」存在性侧信道）——hjfy 对等共享缓存是
             # 既定产品特性，须消除时 TEXLATE_CACHE_SCOPE=per_key 按
-            # 凭证指纹分桶（见 settings.cache_scope）。
+            # 凭证指纹分桶（见 pipeline.share.cache_scope）。
             active = store.tasks.find_active_by_cache_key(cache_key)
             if active is not None:
                 raise _api_error(
@@ -286,7 +284,7 @@ class AppDeps:
             # needs_auth 终态行不占 cache_key 唯一槽——同键再撞不产
             # IntegrityError，须显式查收编：缺 key 用户重交同论文回
             # 既有 needs_auth 行（200 + task_id），补 key 走该行 retry
-            # 通道，而非再堆一条新死行（misc-pack §M1 风险 1）。
+            # 通道，而非再堆一条新死行。
             needs = store.tasks.find_needs_auth_by_cache_key(
                 cache_key, tenant=auth.tenant
             )
@@ -299,8 +297,7 @@ class AppDeps:
         )
         if mock_env and kind != "share":
             # env mock 形态建行即打 mock_run 审计键——queued 未跑的行
-            # 也提前进排除集（worker 侧 ``_flag_mock_run`` 在 resolve 时
-            # 对 factory/存量行补同一标记，两处幂等会合）。share 豁免：
+            # 也提前进排除集（runner 在执行阶段对 factory/存量行补同一标记，
             # 共享包译文是真实产物非 mock 占位，误标会把真译文踢出
             # reuse 命中集。
             options = {**options, "mock_run": 1}
@@ -311,14 +308,12 @@ class AppDeps:
             "glossary": str(
                 options.get("glossary") or auth.settings.get("glossary") or ""
             ),
-            # settings 侧受信术语表根（worker 的 glossary 相对路径解析根之一；
+            # settings 侧受信术语表根（runner 的 glossary 相对路径解析根之一；
             # 不透传请求面，防调用方自选根绕 confine）
             "glossary_dir": str(auth.settings.get("glossary_dir") or ""),
             "engine": str(options.get("engine") or "auto"),
             "context_guidance": auth.settings.get("context_guidance", True),
-            # 任务并发缺省 = settings.concurrency（服务级并发单源）——
-            # 原 ``or 3`` 硬编码把 settings 旋钮写成死键（读侧在
-            # ``_stage_translate`` 的 options→config 回落链上）
+            # 任务并发缺省对齐 settings.concurrency（读侧按 options→config 回落）。
             "concurrency": int(
                 options.get("concurrency") or auth.settings.get("concurrency") or 3
             ),
@@ -357,7 +352,7 @@ class AppDeps:
                     ) from None
                 # 持槽行已迁出 ACTIVE（查 - 写窗内完成/取消）：needs_auth
                 # 撞键行收编 200——缺 key 重交指向可补 key 的既有行，
-                # 不发无 task_id 的 409 死信（misc-pack §M1 风险 1）
+                # 不发无 task_id 的 409 死信
                 needs = store.tasks.find_needs_auth_by_cache_key(
                     cache_key, tenant=auth.tenant
                 )
@@ -370,7 +365,7 @@ class AppDeps:
                 kw["cache_key"] = None
                 row = store.create_task(**kw)
             else:
-                # fresh：cache_key 撞活跃行——放弃 dedup 键强行新建（§2.1）
+                # fresh：cache_key 撞活跃行——放弃 dedup 键强行新建
                 kw["cache_key"] = None
                 row = store.create_task(**kw)
         if auth.source == "none" and not explicit_mock and kind != "share":

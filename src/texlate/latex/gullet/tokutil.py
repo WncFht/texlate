@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：token 表面/相等/代入工具。"""
+r"""``latex/gullet`` token 表面、结构相等与 ``#n`` 代入工具。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def _surface(toks: list[Tok] | tuple[Tok, ...]) -> str:
 
 
 def _tok_eq(a: Tok, b: Tok) -> bool:
-    """Token 结构相等（kind+text；忽略 pos/gen——plasTeX ``t == a`` 同义）。"""
+    """Token 结构相等（kind+text；忽略 pos/gen）。"""
     return a.kind == b.kind and a.text == b.text
 
 
@@ -54,7 +54,7 @@ def _has_at_cs(body: list[Tok]) -> bool:
     @ 收进 cs 名只在 ``\makeatletter`` 语境成立；展开把 ``\@x`` 序列化进
     正文（@=other）会重解析为 ``\@``+字母（``\spacefactor`` 义）——替换体
     离开 makeatletter 即不可编译，此类宏只能 opaque 原样保留调用点，编译期
-    由 tex 内被保留的 def 自己展开（0707.3950 ``\section`` 实证）。
+    由 tex 内被保留的 def 自己展开。
     """
     if any(t.kind == "cs" and "@" in t.text for t in body):
         return True
@@ -68,12 +68,11 @@ def _has_at_cs(body: list[Tok]) -> bool:
 def expand_def(
     body: list[Tok], params: dict[int, list[Tok] | None], trig: Tok
 ) -> list[Tok]:
-    r"""``#n`` 代入（``expandDef __init__.py:1096-1127`` 直接移植）。
+    r"""``#n`` 代入。
 
     - ``##`` → 字面 ``#``；``#``+数字 → ``params[k]``（参数 token 保持自身
-      pos/gen——它们是真实源 token）；``#``+非数字 → 容忍为字面 ``#``
-      （plasTeX ``int(t)`` 会崩，我们选择不崩）；
-    - ``previous == 'ifx'`` 时参数外包 ``{ }``（``__init__.py:1116`` 同款 hack）；
+      pos/gen——它们是真实源 token）；``#``+非数字 → 容忍为字面 ``#``（不崩）；
+    - ``previous == 'ifx'`` 时参数外包 ``{ }``；
     - 体产出的 token 打 ``gen=trig.gen+1``、``origin=最外层调用点``——顶层
       调用的 origin 先打 ``trig.pos``（cs 名），``_invoke`` 返回前由
       ``_stamp_call_origin`` 补打为含 args 的整调用区间。

@@ -71,9 +71,7 @@ class RetryPolicy:
     base_delay: float = 1.0
     rate_limit_floor: float = 5.0
     timeout_floor: float = 10.0
-    # 单次睡眠硬顶：3^attempt/2^attempt 无盖时风暴期高 attempt 会睡数小时
-    # （2026-09-24 soak 实证：429 风暴后 12 格全沉 ~160min、上游恢复仍不出井）。
-    # 拉满的是试次持久性，不是单次睡眠长度。
+    # 单次睡眠硬顶：无上限时指数退避在限流风暴期可能睡数小时，限制退避上限而非试次。
     max_delay: float = 180.0
 
 

@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 MAX_MEMBERS: Final = 20_000
 MAX_FILE_BYTES: Final = 100 * 1024 * 1024
 MAX_TOTAL_BYTES: Final = 512 * 1024 * 1024
-#: stub 成员阈值：<100B 或 %auto-ignore 前缀（实测 42B 占位混入案例）
+#: stub 成员阈值：<100B 或 %auto-ignore 前缀
 STUB_SIZE: Final = 100
 STUB_PREFIX: Final = b"%auto-ignore"
 
@@ -324,7 +324,7 @@ class _TarWalker:
                     raise UnpackError(msg)
                 # getmembers 遇坏头静默停枚举（errorlevel=2 也不抛）——
                 # offset 停在终止扫描的那一块：全零 = 正常 EOF 标记（其后
-                # 残留旧数据尾巴属真实包形态，9702009 实证）；非零 = 无法
+                # 残留旧数据尾巴属真实包形态）；非零 = 无法
                 # 解析的头块、其后成员全丢——mtree 不能谎报完整，硬拒
                 fh.seek(tf.offset)
                 if fh.read(512).strip(b"\x00"):
@@ -412,7 +412,7 @@ class _TarWalker:
         if prev is not None and prev != rel:
             # 大小写折叠冲突（foo/ 对已见 Foo 成员）——大小写不敏感 FS
             # 上会静默合并目录；子成员路径在 tar 里固定无法 rename，
-            # 告警留痕后跳过（audit-2026-09-16 codehealth 补漏）
+            # 告警留痕后跳过
             self.res.warnings.append(f"casefold_dir:{prev}~{rel}")
             return
         self._drop_pending(rel)
@@ -462,7 +462,7 @@ class _TarWalker:
             return
         # 与 file 同套 _claim：精确重名 → dup_member_overwrite（last-wins），
         # 大小写折叠 → 改名。此前无条件 _unique_rename 会把精确重名也改成
-        # ~cN 幽灵成员并让旧链接残留（审计实证）。
+        # ~cN 幽灵成员并让旧链接残留。
         rel = self._claim(rel)
         self._drop_pending(rel)
         if m.issym():

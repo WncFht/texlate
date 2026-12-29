@@ -128,7 +128,7 @@ def _clean_task_options(
 
 
 def _accepted(row: dict[str, Any], status: int, extra: dict[str, Any]) -> JSONResponse:
-    """202/200 任务响应统一形状（§2.1）。"""
+    """202/200 任务响应统一形状。"""
     tid = str(row["id"])
     body = {
         "task_id": tid,

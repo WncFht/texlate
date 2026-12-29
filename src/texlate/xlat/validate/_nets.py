@@ -1,6 +1,6 @@
 r"""翻译校验域 net 检测器簇与共享口径件（``xlat/validate/_nets.py``）。
 
-从 ``core/nets.py`` 迁入的翻译校验专属模块；跨层底层原语（``PH_RX`` / ``PhIssuer`` /
+翻译校验专属模块；跨层底层原语（``PH_RX`` / ``PhIssuer`` /
 ``JSON_FENCE_RX`` / ``TECH_CHAR_RX`` / ``technical_payload`` / ``cs_events_spans`` /
 ``needs_seam_space``）仍宿于 ``texlate.core.nets``。
 """

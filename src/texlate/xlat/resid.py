@@ -19,12 +19,11 @@ r"""块内残英补译。主流程只返回按块 ID 索引的修订，独立工
   与逗号单字段全小写清单两闸防啃 cite 键串/版本串；键值型命令参数
   （``\cite``/``\ref``/``\label``/``\url``/``\tikzset`` 族）整段预置
   哨兵；``[...]`` 键表按花括号深度切顶层逗号段——键名置哨兵、
-  ``=value`` 值域留扫（pgfkeys 选项翻中文即 ``key_unknown`` 断编译，
-  2609.20069 实证），``\item``/``\caption`` 散文括号豁免；
+  ``=value`` 值域留扫（pgfkeys 选项翻中文即 ``key_unknown`` 断编译），
+  ``\item``/``\caption`` 散文括号豁免；
 - 遮盖区是硬边界——``mask_tex`` 遮区逐位转 ``\x00`` 哨兵、env/math
   遮区两端置哨兵：span 按原文坐标回写，遮区跨进 run 会把 ``% 注释``/
-  ``\verb``/``$..$`` 原始文本一并吃掉（旧桥接形实测吞数学对，zh 树
-  ``$`` 计数差为普查口径）；
+  ``\verb``/``$..$`` 原始文本一并吃掉；
 - span 去重逐条翻译，``resid`` role 复用段级缓存桶——续跑不
   重烧；
 - 清理闸：回译含结构符（``\{}&$%#^_~``/``[[``）或零 CJK → 弃置留
@@ -96,9 +95,7 @@ __all__ = [
 #: 空行级段落界由 ``_PARA_BOUND_RX`` 先行切开。``\x00`` 是遮盖区哨
 #: 兵——``mask_tex`` 遮区（注释/``\verb``/verbatim 族/死环境）逐位转哨
 #: 兵、env/math 遮区两端各置一个；否则遮盖区跨进 run 变成内部空白，
-#: 回写时把坐标内原始 ``$..$``/``\verb``/注释文本一并吃掉（1906.00256
-#: 实测胞格 ``Low-amplitude $\sim 0.05$ mag in $VRI$`` 类混排重灾区，
-#: 旧桥接形 zh 树 ``$`` 计数亏 28 实证）。
+#: 回写时把坐标内原始 ``$..$``/``\verb``/注释文本一并吃掉。
 _SPAN_DELIM_RX: Final = re.compile(r"[\\{}&$%#^_~|\x00]")
 _PARA_BOUND_RX: Final = re.compile(r"\n[ \t]*\n")
 #: 回译清理闸：span 嵌在 ``&``/``{}``/cs 邻域，回译带任一类结构符即弃。
@@ -118,8 +115,7 @@ _CS_HEAD_NOOPT_RX: Final = re.compile(r"[A-Za-z@]+\*?[ \t]*")
 _CS_NAME_RX: Final = re.compile(r"[A-Za-z@]+\*?")
 
 #: 短胞格档——QC 残英网按**渲染行**计词（``≥4`` 词），数据表短语行
-#: 5-8 词/20-37 拉丁虽低于 nets 门槛照样积成 residual_en（1906.00256
-#: 实测 73 行主块全是这类）。两闸防误啃：token 半数含数字拒收
+#: 5-8 词/20-37 拉丁虽低于 nets 门槛仍会落入 residual_en。两闸防误啃：token 半数含数字拒收
 #: （``cite{a2008,b2010}`` 多键串/版本串），逗号单字段全小写清单拒收
 #: （``smith, jones, taylor`` 形 cite 键串——``PMS, CTT`` 类大写缩写表
 #: 仍放行，这类本就是 QC 想翻的对象）。
@@ -141,8 +137,7 @@ _KEY_ARG_RX: Final = re.compile(
 
 #: ``\tikzset``/``\pgfplotsset``/``\pgfkeys``/``\hypersetup`` 族的 brace
 #: 参整段罩——参数体是键表可能嵌套 ``{...}``（``a/.style={k=v}``），
-#: 扁平 ``[^}\n]*`` 只能吃到首个 ``}`` 就断（2609.20069 ``chip/.style``
-#: 漏罩实证）。正则只定位 cs 头，``{}`` 区间由配对扫描给。
+#: 扁平 ``[^}\n]*`` 只能吃到首个 ``}`` 就断。正则只定位 cs 头，``{}`` 区间由配对扫描给。
 _BRACE_ARG_CS_RX: Final = re.compile(
     r"\\(?:tikzset|pgfplotsset|pgfkeys|pgfqkeys|pgfkeysalso|"
     r"usetikzlibrary|hypersetup)\b"
@@ -152,16 +147,15 @@ _BRACE_ARG_MAX: Final = 2
 #: ``[...]`` 选项表——pgfkeys 键表（``\addplot[only marks, mark=*, mark
 #: options={fill=white}]``/``\begin{axis}[scale only axis, width=...]``）
 #: 形状与散文不可分，但键名翻成中文即 ``key_unknown``/``dirty_pdf`` 编译
-#: 损毁（2609.20069 实测）。按花括号深度切顶层逗号段：每段键部（首个
+#: 损毁。按花括号深度切顶层逗号段：每段键部（首个
 #: 深度 -0 ``=`` 前）须为 pgfkeys 名形；``=`` 段只哨兵键名、值域照常可
 #: 扫（``xlabel={Time (s)}`` 值是散文该译）——但 ``.style={键表}`` 形值
 #: 自身是键表时整段哨兵；布尔键段整段哨兵。全键形且（任一带 ``=`` 或
 #: 全短键 ≥2 段）才算键表——单段无 ``=`` 的长散文括号（``[see Section
 #: 3]`` 类）不误伤；键串散文假阳代价=漏译一行，远轻于断编译。``\n``
-#: 许可跨行选项表（``\begin{axis}[\n scale only axis,...`` 实证逃脱面）。
-#: 扁平 ``\[[^\[\]]*\]`` 吃不了嵌套 ``[``——``legend image code/.code=
-#: {\draw[#1] ...}`` 值域内层括号截断整表匹配，\begin{axis} 键表全漏
-#: （2609.20069 v1.5 实证）。开符只定位起点，闭位走 ``match_bracket``
+#: 许可跨行选项表。扁平 ``\[[^\[\]]*\]`` 吃不了嵌套 ``[``（如
+#: ``legend image code/.code={\draw[#1] ...}`` 值域内层括号会截断整表匹配）。
+#: 开符只定位起点，闭位走 ``match_bracket``
 #: 配对扫描（未闭合保守回退行尾）；``\[``/``\]`` 转义（display math）不计深度。
 _BRACKET_OPEN_RX: Final = re.compile(r"(?<!\\)\[")
 _KEY_NAME_RX: Final = re.compile(r"[A-Za-z@*./][A-Za-z0-9@* .+_'/-]*")

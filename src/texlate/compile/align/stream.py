@@ -1,4 +1,4 @@
-"""seqpos.stream — 归一字母表 + PDF → 归一字符流抽取 (seqpos 子包叶)。
+"""``compile.align.stream`` — 归一字母表 + PDF → 归一字符流抽取。
 
 两侧归一原语：``_tex_strip``（LaTeX 源 → 渲染态近似，与前端
 ``copylatex.ts texStrip`` 同形——needle 侧）与 ``_norm_chars``
@@ -191,9 +191,8 @@ def _reading_order(  # noqa: C901, PLR0912, PLR0915 -- 中缝扫描/左右归类
 
     页宽中段 28%~72% 扫最少穿线的竖带作中缝——穿线按 part 覆盖计：
     同基线左右栏被聚成一行时其 bbox 横贯整带，按行 bbox 计数会把所有
-    候选 x 顶过阈值误杀真缝（merged-row 双栏页实证）。整带跨越行
-    （标题/跨栏图题）对所有候选 x 等权计数，穿越计数一律排除（IEEE
-    首页实证）。跨缝多 part 行先在缝带拆成两条独立行再分类——左右栏
+    候选 x 顶过阈值误杀真缝。整带跨越行
+    （标题/跨栏图题）对所有候选 x 等权计数，穿越计数一律排除。跨缝多 part 行先在缝带拆成两条独立行再分类——左右栏
     文字永不 join 进同一 run；part 自身跨缝（通栏标题 run）不拆，留
     给 span 判为区界。区内先左栏顶到底、再右栏。无可靠中缝 → 单栏原序。
     """
@@ -255,7 +254,7 @@ def _reading_order(  # noqa: C901, PLR0912, PLR0915 -- 中缝扫描/左右归类
     gr = xs[ri]
     # 采样量化修正：探针撞 >thr 停步时缝缘真值落在相邻两样本之间，
     # 各侧外扩半步取中点估计——3pt 采样把 ~12pt 物理缝量成 9pt 会
-    # 假阴性丢整页栏序（带内 0 穿线两侧 45+ 实证）；
+    # 假阴性丢整页栏序；
     # 探针撞 lo/hi 扫描界的方向不外扩（真界未知，保守不加）。
     gw = gr - gl
     if li > 0:
@@ -300,7 +299,7 @@ def _reading_order(  # noqa: C901, PLR0912, PLR0915 -- 中缝扫描/左右归类
         split.append(ln)
     # 臆造中缝闸：单栏 ragged 页的右浮动行（落款/右对齐块）会把留白
     # 撑成假缝，少数浮动行被划进右栏沉底重排——拆分后双侧行数任一
-    # 侧过少即非真双栏（对抗复核探针实证 y=365 行被排到页尾）
+    # 侧过少即非真双栏
     if (
         sum(1 for ln in split if ln[3] <= gl) < _GUTTER_MIN_SIDE
         or sum(1 for ln in split if ln[2] >= gr) < _GUTTER_MIN_SIDE
@@ -996,8 +995,7 @@ def _install_font_cache_hook() -> None:
 def _font_cache_ctx() -> Iterator[None]:
     """缓存 pypdf Font——extract 每页重建页内全部 Font。
 
-    CJK ToUnicode CMap 10 万级逐项重解析是 ``_char_stream`` 的绝对大头
-    （profile 实证 19s/29s）。通过进程级一次性安装的分发器 +
+    CJK ToUnicode CMap 逐项重解析是 ``_char_stream`` 的主要开销。通过进程级一次性安装的分发器 +
     ``ContextVar`` 承载每次调用独占的缓存字典：并发 ``asyncio.to_thread``
     互不覆盖 ``Font.from_font_resource`` 类属性，退出即释放缓存无泄漏。
     """

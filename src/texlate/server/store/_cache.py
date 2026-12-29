@@ -36,8 +36,8 @@ class CacheRepo(_Repo):
     def count_hit(self, key: str) -> None:
         """命中记账：缓冲 ``+1``，distinct-key 量达 ``_CACHE_HIT_FLUSH`` 兜底落盘。
 
-        ``cache_get`` 与 worker ``SegmentCache._count_hit``（``store.count_hit``
-        透传）共用——预载命中不经 ``cache_get`` 也走同一聚合桶/同一兜底。
+        ``cache_get`` 与 runner ``SegmentCache``（``store.cache.count_hit``）
+        共用——预载命中不经 ``cache_get`` 也走同一聚合桶/同一兜底。
         """
         self._hits[key] = self._hits.get(key, 0) + 1
         if len(self._hits) >= self._CACHE_HIT_FLUSH:

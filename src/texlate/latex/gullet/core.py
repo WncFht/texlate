@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：源栈 + 主循环 + 原语分派。"""
+r"""``latex/gullet`` 核心：源栈 + 主循环 + 原语分派。"""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ class _Core:
         """
         self.cats = cats if cats is not None else CatTable()
         self.macros = macros if macros is not None else ScopeMacroTable()
-        self.inputs: list[Mouth] = []  # 输入栈（对应 plasTeX ``TeX.inputs``）
+        self.inputs: list[Mouth] = []  # 输入栈
         self.file_texts: list[str] = []  # file_id → 源文本
         self.file_paths: list[str] = []  # file_id → 路径（'' = 内存源）
         self.ifflags: dict[str, bool] = {}  # \newif 旗标
@@ -75,7 +75,7 @@ class _Core:
         self.warnings: list[ScanWarning] = []
         self.root_dir = root_dir
         self.top_dir = top_dir or root_dir
-        self._seen: set[str] = set()  # \input 绝对路径祖先栈（W12：进栈压、弹栈撤）
+        self._seen: set[str] = set()  # \input 绝对路径祖先栈（进栈压、弹栈撤）
         self._seen_fid: dict[int, str] = {}  # file_id → 已登记绝对路径
         self._trace: list[Tok] = []  # 当前 invoke 已消费 token（退回用）
         # 栈成员变更事件钟：read() 弹栈 / push_source / unread 合成源——
@@ -105,7 +105,7 @@ class _Core:
         return fid
 
     def read(self: Gullet) -> Tok | None:
-        """拉原始 token（参照 plasTeX ``TeX.itertokens``）：栈顶耗尽即弹。"""
+        """拉原始 token：栈顶耗尽即弹。"""
         while self.inputs:
             t = self.inputs[-1].next()
             if t is not None:
@@ -119,7 +119,7 @@ class _Core:
         return None
 
     def unread(self: Gullet, toks: list[Tok] | tuple[Tok, ...]) -> None:
-        """推回前端（参照 plasTeX ``TeX.pushTokens``）：栈空 → 新建 token 源。"""
+        """推回前端：栈空 → 新建 token 源。"""
         if not toks:
             return
         if not self.inputs:
@@ -235,7 +235,7 @@ class _Core:
     # ------------------------------------------------------------ 主循环
 
     def next_expanded(self: Gullet, *, eager: bool = False) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — 分派顺序即 §8.2/§8.6（宏表先行）
-        r"""展开主循环（参照 plasTeX ``TeX.__iter__``）。
+        r"""展开主循环。
 
         拉原始 token → 非 cs 直交 → cs 查宏表（先行：``\ifb`` 单位宏 /
         ``\ifAnonymous{T}{F}`` 双参宏不落入 if 族）→ 命中且可展开则读参代入

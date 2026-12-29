@@ -450,7 +450,7 @@ def meta_to_bib(key: str, meta: dict[str, Any] | None, text: str = "") -> str:
     if not fields:
         note = re.sub(r"\s{2,}", " ", text).strip()
         if not note:
-            return f"@misc{{{k}}}"  # 空壳（kept-refs-design 风险 2 已知退化）
+            return f"@misc{{{k}}}"  # 无可合成字段时退化为空条目
         return f"@misc{{{k},\n  note = {{{_esc(note)}}}\n}}"
     body = ",\n".join(f"  {f} = {{{_esc(v)}}}" for f, v in fields)
     return f"@misc{{{k},\n{body}\n}}"

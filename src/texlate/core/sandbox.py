@@ -1,4 +1,4 @@
-r"""L0 编译沙箱与子进程 runner（合并原 ``compile/sandbox.py`` + ``compile/proc.py``）。
+r"""L0 编译沙箱与子进程 runner。
 
 - 工具发现 ``find_tool``（``shutil.which`` + macOS 常见 TeX/brew 落点，零向上依赖）；
 - env **白名单**（``_ENV_PASS_EXACT`` + ``ENV_KEEP_PREFIXES`` 含 ``HJFY_``/``TEXFORMATS`` + ``_ENV_FORCED``）；

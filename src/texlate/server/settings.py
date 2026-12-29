@@ -34,9 +34,8 @@ log = logging.getLogger(__name__)
 DEFAULT_TARGET_LANG = "zh-CN"
 
 SETTINGS_FILE = "settings.json"
-#: ``SALT_FILE`` 归 auth.py（``server_salt`` 同叶），经上方 import 转口。
 
-#: 上传/解包上限（texglot 常量，web-layer §2.4）
+#: 上传/解包上限
 UPLOAD_CAP = 80 * 1024 * 1024
 INFLATED_CAP = 300 * 1024 * 1024
 MAX_FILES = 4000
@@ -44,10 +43,8 @@ MAX_FILES = 4000
 #: 编译引擎白名单（单源在 ``server.schemas.common`` / ``compile.engine.route``）
 ENGINES = ENGINE_NAMES
 
-#: 编译超时秒数：默认单源 ``compile.engine.DEFAULT_TIMEOUT``（docs/spec/
-#: compile.md）经 engine facade 转口；上限仍本地镜像 worker ``_env_timeout``
-#: 域（``_ENV_TIMEOUT_MAX_S``=86400——settings 不反向 import worker 防环），
-#: 待 hoist 至 ``compile/engine/_base.py`` 后与默认值同槽转口
+#: 编译超时秒数：默认值取 ``compile.engine.DEFAULT_TIMEOUT``，
+#: 上限由本模块定义并供 ``server.runner.state.env_timeout`` 复用。
 DEFAULT_COMPILE_TIMEOUT_S = DEFAULT_TIMEOUT
 COMPILE_TIMEOUT_MAX_S = 86400.0
 
@@ -67,9 +64,9 @@ def server_mode() -> str:
 def share_dir(root: Path | None = None) -> Path:
     """共享包发布目录：``TEXLATE_SHARE_DIR`` > ``<root>/share``（root 缺省 ``data_dir()``）。
 
-    worker share 完成钩把 ``{share_key}.share.zip`` + 旁挂 ``index.jsonl``
-    落此——指向静态托管/对象存储挂载点即完成发布（2026-09-16-shared-cache.md §7
-    文件级服务端形态）。惰性建目录（pack/index_append 各自 mkdir parents）。
+    runner share 完成钩把 ``{share_key}.share.zip`` + 旁挂 ``index.jsonl``
+    落此——指向静态托管/对象存储挂载点即完成文件级发布。惰性建目录
+    （pack/index_append 各自 mkdir parents）。
     """
     raw = env_raw(ENV_SHARE_DIR)
     if raw:

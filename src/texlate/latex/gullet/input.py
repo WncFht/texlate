@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：\input 族。"""
+r"""``latex/gullet`` ``\input`` 族解析与压栈。"""
 
 from __future__ import annotations
 

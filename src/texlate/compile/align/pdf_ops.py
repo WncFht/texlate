@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 #: 锚 fraction 取行顶而非基线：tm 的 y 是基线原点，floor 语义下点击行
-#: 上半会漏回上一条 seq（实字形矩形仿真实证）——行顶=基线+ascender
+#: 上半会漏回上一条 seq——行顶=基线+ascender
 _ASC = 0.8
 #: BDC 操作数个数（tag + properties）
 _BDC_ARGC = 2

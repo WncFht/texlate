@@ -1,4 +1,4 @@
-"""store 包共享底料：DDL/列级迁移/状态机枚举/错误码/id 工具（2026-09-15-web-layer.md §3.2-§3.4）。
+"""store 包共享底料：DDL/列级迁移/状态机枚举/错误码/id 工具。
 
 叶模块（``_tasks``/``_chunks``/``_files``/``_cache``/``_events``/``_usage``）
 与 ``__init__`` 门面都从这里取常量——单源防漂移；本文件不依赖任何叶。
@@ -88,7 +88,7 @@ def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
     return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
 
 
-#: §3.2 DDL（可直接执行；外键 + 部分唯一索引压实 reuse 语义）
+#: DDL（可直接执行；外键 + 部分唯一索引压实 reuse 语义）
 DDL = f"""
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -222,14 +222,14 @@ CREATE TABLE IF NOT EXISTS kept_refs (
 );
 """
 
-#: 11 态机（§3.3，单源在 ``server.schemas.common``）
+#: 11 态机（单源在 ``server.schemas.common``）
 ACTIVE_STATUSES: Final[frozenset[str]] = frozenset(_ACTIVE_STATUSES)
 TERMINAL_STATUSES: Final[frozenset[str]] = frozenset(_TERMINAL_STATUSES)
 
-#: retry 允许的源态（§3.3 迁移守卫，单源在 ``server.schemas.common``）
+#: retry 允许的源态（单源在 ``server.schemas.common``）
 RETRYABLE_FROM: Final[frozenset[str]] = frozenset(_RETRYABLE_STATUSES)
 
-#: task_events 每任务滚动上限（§3.2 表注）
+#: task_events 每任务滚动上限
 EVENT_CAP = 2000
 
 #: ``chunks_page`` 单页上限——``src_text``/``translation`` 全文列，页大即 MB 级
@@ -240,7 +240,7 @@ CHUNKS_PAGE_MAX = 500
 #: ``snapshot.warnings`` 回放上限——只留最近 N 条 warning 事件
 _WARNINGS_CAP = 200
 
-#: 错误码枚举（§2.2，单源在 ``server.schemas.common``）
+#: 错误码枚举（单源在 ``server.schemas.common``）
 ERROR_CODES: Final[frozenset[str]] = frozenset(_ERROR_CODES)
 
 _TASK_ID_PREFIX = "t_"
@@ -344,7 +344,7 @@ class StoreError(Exception):
 
 
 class TransitionError(StoreError):
-    """非法状态迁移（§3.3 守卫）——API 层映射 409。"""
+    """非法状态迁移——API 层映射 409。"""
 
     def __init__(self, task_id: str, current: str, target: str) -> None:
         """记录 当前→目标 迁移对。"""

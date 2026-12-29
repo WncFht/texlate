@@ -1,4 +1,4 @@
-"""扁平单类 ``XlatPipeline`` 编排器（取代原 5-Mixin 与假 ``TYPE_CHECKING`` 桩）。
+"""扁平单类 ``XlatPipeline`` 编排器。
 
 职责闭环：
 1. 物化唯一冻结 ``PaperPromptPrefix``（支持外部传入预构建 ``prefix`` 供
@@ -7,7 +7,7 @@
 3. 批前缓存预热 + 篇内 ``seg_key`` 同文去重（只译一次、结果扇出回填全部重复块）；
 4. 最短非空工作项单飞热身 → N worker 并发消费队列；
 5. 批截断 / 批解析失败优先二分拆批（``K/2 + K/2``，不雪崩为 K 路单翻），
-   单块校验失败转 ``repair.translate_or_repair_chunk``（≤4 次/块 + ``BudgetGuard``）。
+   单块校验失败转 ``repair.translate_or_repair_chunk``（≤5 次/块 + ``BudgetGuard``）。
 """
 
 from __future__ import annotations
@@ -197,7 +197,7 @@ class XlatPipeline:
         )
         #: 运行时自适应批字符上限（遇截断后自动收缩，避免后续同规模批重复撞截断）
         self._effective_batch_chars: int = self.cfg.batch_max_chars
-        #: 多成员批截断事件计数（≥2 次才缩批，避免单次异常硬块拖垮后续健康批）
+        #: 多成员批截断事件计数（达到 ``_ADAPTIVE_SHRINK_MIN_EVENTS`` 后缩批）
         self._truncation_events: int = 0
         self._dedup_followers: dict[str, list[ChunkIn]] = {}
 
@@ -406,7 +406,7 @@ class XlatPipeline:
         return left_res | right_res
 
     def _on_batch_truncated(self, batch_id: str, batch_chars: int) -> None:
-        """记录多成员批截断事件；第 2 次起按 0.75 温和缩批。"""
+        """记录多成员批截断事件；达到 ``_ADAPTIVE_SHRINK_MIN_EVENTS`` 后按 0.75 温和缩批。"""
         self._truncation_events += 1
         if self._truncation_events < _ADAPTIVE_SHRINK_MIN_EVENTS:
             return

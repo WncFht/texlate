@@ -22,7 +22,7 @@ from texlate.core.texscan import (
 from .mask import group_end, visible_tex
 
 #: ``\begin{逐字/失活环境}`` opener——遮盖视图把 opener 本身也抹成空白，
-#: 判断 docclass 行尾是否藏吞行环境必须查原文 tail（fuzz I4）。
+#: 判断 docclass 行尾是否藏吞行环境必须查原文 tail。
 _ENV_OPEN_RE = re.compile(
     r"\\begin\s*\{(?:"
     + "|".join(re.escape(e) for e in sorted(VERBATIM_ENVS | DEAD_ENVS))
@@ -64,8 +64,7 @@ def _docclass_close(vis: str, start: int) -> int:  # noqa: C901 -- 遮盖视图�
             dc -= 1
             if seen_brace and dc == 0 and db <= 0:
                 # 畸形 ``{cls}[opts]`` 形态（选项段落在类名花括**后**——
-                # 1003.0691 ``\documentclass{article}[11pt,onecolumn,letter]``、
-                # 1803.00252 ``{revtex4}[12pt]`` 实档）：不吞则缝位停在 ``}``，
+                # 兼容 ``\documentclass{article}[11pt,onecolumn,letter]`` 等畸形序：不吞则缝位停在 ``}``，
                 # ``[opts]`` 孤儿化成 stray-text 页 + Missing ``\begin{document}``。
                 # 只认 ``[``——``{`` 尾随组是普通文本组不可吞。
                 arg = _trailing_arg(vis, j + 1)
@@ -119,8 +118,7 @@ def _trailing_arg(vis: str, pos: int) -> int | None:
 def _nested_construct_end(vis: str, start: int, depth: int) -> int:
     r"""depth>0 docclass 命中的构造尾：最外包容组的 depth-0 闭 ``}`` 之后 offset。
 
-    ``\IfFileExists{cls}{..\doclass..}{..}`` 形（0812.0615 lang10.tex
-    实证）：命中点在 arg2 内（depth 1），先扫到 arg2 闭 ``}``（depth→0），
+    ``\IfFileExists{cls}{..\doclass..}{..}`` 形：命中点在 arg2 内（depth 1），先扫到 arg2 闭 ``}``（depth→0），
     再吞同构造紧随的 ``{..}``/``[..]`` 实参——缝落整个条件构造之后，
     任一分支执行 prologue 都在真声明后；若停在 arg2 闭 ``}``，注入物会被
     当 arg3 扫走。空白跨行可吞；空行（``\par`` 边界）截断实参扫描。
@@ -172,16 +170,15 @@ def find_docclass_ends(tex: str) -> list[tuple[int, int, str]]:
 
     在 visible_tex 等长遮盖视图上扫（注释/verbatim 命中天然消失，offset
     与原文对齐）。brace depth>0 的命中分两路：宏体（`\newcommand{\ds}{\
-    \documentstyle}` 类，1706.07796）仍非真声明点——跳过，零缝时归
+    \documentstyle}` 类）仍非真声明点——跳过，零缝时归
     ``_macro_proxy_seams``；可执行组/条件实参内命中（`\IfFileExists{cls}
-    {..\doclass..}{..}` 形，B5a）缝取**整个构造的 depth-0 收尾**——
+    {..\doclass..}{..}` 形）缝取**整个构造的 depth-0 收尾**——
     ``_nested_construct_end`` 扫到最外包容组闭 ``}`` 再吞同构造尾随
     实参，prologue 落构造后任一分支皆在真声明后。
 
     条件分支内命中**不判死活**（`\ifpdf A \else B \fi` 双 docclass 是
     sigma/jhep 系标准形态；`\ifemulate`/`\ifdefined` 同理）——调用方逐缝
-    注入，哪条分支执行哪条分支生效（loop1 A 桶：旧版取首个命中，落死分支
-    则注入物整段进死代码 → 中文静默缺失）。
+    注入，哪条分支执行哪条分支生效（避免单取首个命中而落入死分支）。
     """
     vis = visible_tex(tex)
     hits: list[tuple[int, int, str]] = []
@@ -278,8 +275,7 @@ def _balance_or_fallback(tex: str, out: str, block: str, n: int) -> str:
     r"""注入后条件平衡自检：失衡回退 ``\documentclass`` 缝前位 / 文件头。
 
     注入只追加 ``\n``+块（块内 ``\if/\fi`` 恒成对，净深差应为
-    ``n×block_delta``）；失衡 ⇒ 缝位咬穿逐字遮蔽或条件分支错位
-    （1107.0304 ``Incomplete \iffalse`` 全稿吞没类）。回退重插首个
+    ``n×block_delta``）；失衡 ⇒ 缝位咬穿逐字遮蔽或条件分支错位。回退重插首个
     ``\documentclass`` **前**（缝前位不在任何条件/逐字遮蔽内）；块内
     ``\usepackage`` 在该位是内核级硬错（latex.ltx ``\usepackage before
     \documentclass``），回退副本先降为 ``\RequirePackage``（前导区语义
@@ -338,8 +334,7 @@ def _splice_before_document(
     bd 命中取 ``iter_depth0``：``\def\bd{\begin{document}}``/``\newcommand``
     宏体内的 bd 字样不是真文档起点——裸 finditer 把注入块楔进 ``\def\bd{``
     与 ``\begin{document}}`` 之间，宏体吞含 ``#1`` 的定义即 "Illegal
-    parameter number in definition of \bd"（hep-th/0307203、
-    hep-th/9910011、0905.0876 实案）；depth>0 一律不算锚点。
+    parameter number in definition of \bd"）；depth>0 一律不算锚点。
     无合格 bd 则原样返回（调用方负责退化路径）。
     """
     positions = sorted(

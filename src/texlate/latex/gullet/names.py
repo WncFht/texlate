@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：原语/内建/数学常量表。"""
+r"""``latex/gullet`` 原语、内建与数学常量名表。"""
 
 from texlate.latex.tables import (
     BOUNDARY_NAMES,

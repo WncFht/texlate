@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 def _check_upload_route(route: str, babeldoc: str | None, filename: str) -> None:
     """魔数路由 → 错误面：unknown 400、pdf 无 babeldoc 501。
 
-    docx/epub 经 ``export_document`` 双语插译通路（worker ``_run_doc``），
+    docx/epub 经 ``export_document`` 双语插译通路（runner ``run_doc_task``），
     转换器是进程内 export 包（bs4/lxml/python-docx 均为硬依赖），无外部
     工具探测面。
     """
@@ -69,7 +69,7 @@ def _upload_fields(
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:
-    """挂载上传端点（§2.4）。"""
+    """挂载上传端点。"""
 
     @app.post(
         "/api/upload",
@@ -77,7 +77,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model_exclude_none=True,
     )
     async def upload(request: Request) -> Response:
-        """Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub（§2.4）。"""
+        """Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub。"""
         form = await _parse_multipart(request, deps.spool_dir)
         file = _require_file_part(form)
         try:
@@ -121,12 +121,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:
                     incoming_bytes=file.size,
                 )
             except Exception:
-                # 建行/入队任何失败——upload blob 目录一并收掉，不留孤儿（B4）；
+                # 建行/入队任何失败——upload blob 目录一并收掉，不留孤儿；
                 # rmtree 是重 I/O，卸出事件循环
                 await deps.drop_task_dir(task_id)
                 raise
             if str(row["id"]) != task_id:
-                # idempotent 命中旧行——本次落盘 blob 成孤儿，连带目录清掉（B4）
+                # idempotent 命中旧行——本次落盘 blob 成孤儿，连带目录清掉
                 await deps.drop_task_dir(task_id)
             return _accepted(row, status, extra)
         finally:

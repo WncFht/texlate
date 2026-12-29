@@ -36,7 +36,7 @@ class Issue:
     found: str | None = None
 
     def to_dict(self) -> dict[str, object]:
-        """序列化为 corrector 反馈字段可用的一级字典。"""
+        """序列化为重试反馈字段可用的一级字典。"""
         d: dict[str, object] = {
             "rule": self.rule,
             "severity": self.severity.value,
@@ -93,7 +93,7 @@ class RulesReport:
         }
 
     def feedback(self) -> str:
-        """给带错重翻 corrector 的紧凑错误描述（docs/spec/translate.md 反馈字段化）。"""
+        """给带错重翻的紧凑错误描述（docs/spec/translate.md 反馈字段化）。"""
         return "\n".join(i.message for i in self.issues if i.severity is Severity.ERROR)
 
     def __str__(self) -> str:

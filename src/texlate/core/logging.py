@@ -43,7 +43,7 @@ _LOG_FILE_BACKUPS = 3
 
 
 def scrub(text: str, api_key: str = "") -> str:
-    """显式 key 值 + 已知 secret 形态抹除（§4.2 第一道防线）。"""
+    """显式 key 值 + 已知 secret 形态抹除（第一道防线）。"""
     out = text
     if api_key:
         out = out.replace(api_key, "***")
@@ -53,7 +53,7 @@ def scrub(text: str, api_key: str = "") -> str:
 
 
 class RedactFilter(logging.Filter):
-    """日志脱敏（§4.2 第二道防线，防三方库把请求体打进 traceback）。"""
+    """日志脱敏（第二道防线，防三方库把请求体打进 traceback）。"""
 
     def __init__(self, key_provider: Callable[[], Iterable[str]] | None = None) -> None:
         """key_provider: ``() -> Iterable[str]``，None 时只抹正则形态。"""

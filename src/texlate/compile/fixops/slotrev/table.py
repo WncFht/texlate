@@ -37,8 +37,7 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # (translatedabstract{french}/Mizar{x,Y,A} 实证锚点); opt 位与
     # 尾随 mand 参全收。末尾分支 ``|_OPTC`` 收 opt-only 站
     # (\begin{tikzpicture}[kv] 类)。mand 参用 ``_ARGNL`` 跨行容忍 —
-    # 参内字面换行合法 (2609.19556 ``{General\ninstructions}``: src
-    # 站捕不进 → envarg 26≠28 整跳，7 站 zh 参全漏)。
+    # 参内字面换行合法（用 ``_ARGNL`` 跨行容忍避免 src 漏捕致计数分歧）。
     (
         "envarg",
         re.compile(
@@ -220,7 +219,6 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # ``left = \rlabel{Rec}`` 与空格 → spec 同域可打印 ASCII, 严格
     # ident 拒)。kv 行不盖：premise/conclusion mand 参多层花括号跨行
     # ``_ARG`` 吃不进致 opt 亦漏捕; 故 opt-only 行独立于 kv 表。
-    # 1708.07366 ``\inferrule*[这是译文 = \rlabel{Rec}]`` 实证锚点。
     (
         "inferkv",
         re.compile(r"\\infer(?:rule)?" + CMD_BOUNDARY + r"\*?\s*" + _OPTC),
@@ -505,12 +503,11 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
             + _ARGB
         ),
     ),
-    # ── 2026-09-20 primgap: 原语 cs 与 ``{``-组之间 gap 机位 ──
+    # ── primgap: 原语 cs 与 ``{``-组之间 gap 机位 ──
     # 捕获面与全表其他 kind 正交 —— 既有行捕获组全在 ``{}``/``[]``/
-    # ``\csname`` 体内，此 kind 收 ``\vadjust 这是译文{\vskip 1pt}``
-    # (2609.19815) / ``\leaders\hbox 这是译文{...}`` (2609.20633 ×12)
-    # 形：译面把原语 keyword/dimen 尾巴 (``pre``/``to .55em``/
-    # ``spread 2pt``/``16``/``12``) 落上 chunk → 写在 cs 与 ``{``
+    # ``\csname`` 体内，此 kind 收 ``\vadjust 这是译文{\vskip 1pt}`` /
+    # ``\leaders\hbox 这是译文{...}`` 形：译面把原语 keyword/dimen 尾巴
+    # (``pre``/``to .55em``/``spread 2pt``/``16``/``12``) 写在 cs 与 ``{``
     # 之间 (slotleak 车道裁决)。域 = 必需下接 ``{`` 的
     # 原语族; gap 域 spec ident (可打印 ASCII, 含空格/反斜杠)。
     # ``\leaders\hbox to .55em{`` 复合站 finditer 不重叠 → 单命中，
@@ -528,10 +525,9 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
             + r"\s*([^{}\n]*?)\{"
         ),
     ),
-    # ── 2026-09-20 slotfix: tcb 族 kv 选项组机位 ──
+    # ── tcb 族 kv 选项组机位 ──
     # ``\begin{tcblisting}{enhanced,\n breakable,\n listing options={...}}``
-    # 形 (2609.20423 实证：跨行 + 嵌套 ``{}`` 选项组整组 zh 化 →
-    # ``/tcb/这是译文`` pgfkeys 错) —— ``_ARG`` 吃不进换行与嵌组，
+    # 形 (跨行 + 嵌套 ``{}`` 选项组误译会触发 ``/tcb/...`` pgfkeys 错) —— ``_ARG`` 吃不进换行与嵌组，
     # 严格/宽松 ident 均拒带空白 kv → 独立 kind: ``_ARGB``/``_OPTB``
     # 平衡组捕获 (≤2/≤1 层嵌套，空行截断) + kvnl ident (可打印
     # ASCII+``\t\n\r``, 且须含 ``=``/``,``/``#`` kv 形 —— 防
@@ -554,8 +550,7 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # ``\newtcblisting``/``\newtcolorbox``/``\newtcbox`` (new/renew/
     # provide + xparse ``\NewTCBListing``/``\NewTCBox``/``\NewTColorBox``
     # 系) def 尾选项组 —— ``{name}[n]{opts}``/``{name}{spec}{opts}``
-    # 的末组即 kv 机位 (``#n`` 形参位同域，2609.19556
-    # ``\newtcblisting{promptbox}[2]{...#1...#2}`` 实证锚点); 名参与
+    # 的末组即 kv 机位 (``#n`` 形参位同域); 名参与
     # 中置 ``[n]``/``[default]``/``{spec}`` 组只吃不捕。
     (
         "tcbopt",
@@ -572,12 +567,10 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
             + _ARGB
         ),
     ),
-    # ── 2026-09-20 zhleakimpl: pgfplots 数据表机位 ──
-    # ``\pgfplotstableread{内联数值表}\cs`` 整参 zh 化 (2609.19828 实证：
-    # 头行 ``gpus cells dofs ...`` ×9 + ``7.045e-03`` 的 ``e`` →
-    # ``这是译文``, 下游 pgfplots "too many columns" → 100-error
-    # abort)。数据参位恒为机位 (内联表/csname/文件名/kv 皆机器引用 →
-    # 含 CJK 必译污): ``_ARGB`` 平衡组收跨行数据 + spec 域 ident —
+    # ── pgfplots 数据表机位 ──
+    # ``\pgfplotstableread{内联数值表}\cs`` 整参被译会触发 pgfplots
+    # "too many columns" 错。数据参位恒为机位 (内联表/csname/文件名/kv
+    # 皆机器引用): ``_ARGB`` 平衡组收跨行数据 + spec 域 ident —
     # 纯数值表无 ``=``,``/``#``, kvnl 形断言会拒收，故不加 kv 门控
     # (勿并入 ``_IDENT_KVNL_KINDS``)。``[]`` 头 (``[col sep=...]``)
     # 同机位 ``_OPTB`` 捕。
@@ -599,8 +592,7 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # ``\addplot[opts] table[opts]{data}`` 系 —— 数据源 keyword
     # (table/file/coordinates/expression/function/gnuplot/shell/
     # graphics) 可缺省：pgfplots 语法上 ``\addplot`` 后 ``{...}``
-    # 只能是数据/表达式 plot spec (非散文位), 裸 ``{expr}`` 同盖
-    # (2609.19828 roofline ``\addplot[opt]{3.6*x}`` 实证); keyword
+    # 只能是数据/表达式 plot spec (非散文位), 裸 ``{expr}`` 同盖; keyword
     # 门控仍防 ``\addplot[opt] 散文{...}`` 误收。``\addplot3``/
     # ``\addplot+`` 变体同收; tikz ``\draw plot table`` 的 ``plot``
     # 是裸词非 cs, 结构上不盖。

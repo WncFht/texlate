@@ -94,7 +94,7 @@ def export(
 
 
 def _export_translator(model: str | None, *, mock: bool) -> Translator:
-    """worker._make_translator 的无 ctx 版：env/key → 网关，否则 Mock。
+    """按 env/key 构造网关翻译器，否则回落 Mock。
 
     ``TEXLATE_TRANSLATOR`` 经 ``translator_mode`` 归一、白名单
     ``TRANSLATOR_MODES``（``mock|gateway``）——其他非空值（typo 形）

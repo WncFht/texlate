@@ -1,7 +1,6 @@
 """产物文件路由：清单 + kind 白名单下载（``?version=sha256`` 内容寻址）。
 
-§2.3 端点 + URL kind → media_type 表与 ``src.tar`` 物理 mime 嗅探——
-媒体表只服务本域，随叶内聚。
+URL kind → media_type 表与 ``src.tar`` 物理 mime 嗅探随本域内聚。
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ if TYPE_CHECKING:
 
     from texlate.server.routers.deps import AppDeps
 
-#: URL kind → media_type（§2.3 表）。``src.tar`` 不在表内——它的物理类型
+#: URL kind → media_type。``src.tar`` 不在表内——它的物理类型
 #: 随任务 kind 变化（e-print tar.gz / 上传原文件回读），走 ``_src_tar_media``。
 _MEDIA = {
     "en.pdf": "application/pdf",
@@ -79,7 +78,7 @@ def _src_tar_media(task_kind: str, path: Path) -> str:
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
-    """挂载产物文件端点（§2.3）。"""
+    """挂载产物文件端点。"""
 
     @app.get("/api/files/{task_id}", response_model=FileManifestResponse)
     async def files_list(request: Request, task_id: str) -> Response:
@@ -152,7 +151,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         if media.startswith("text/html"):
             # html 产物同源伺服——直接导航时文档内幸存脚本可在同源上下文
             # 打 mutating /api；CSP sandbox（无 allow-*）整文档脚本全灭。
-            # 纵深防御：worker _sanitize_dom 主防线 + 前端 DOMPurify 之外的
+            # 纵深防御：export.epub.sanitize._sanitize_dom 主防线 + 前端 DOMPurify 之外的
             # 服务端兜底；不挡 img-src（sandbox 只禁脚本）
             headers = {**(headers or {}), "Content-Security-Policy": "sandbox"}
         # stat_result 直传：__call__ 跳过惰性 stat——不给 is_file→serve 留

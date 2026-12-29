@@ -1,4 +1,4 @@
-"""``python -m texlate.server`` —— uvicorn 入口（§6 本地形态）。
+"""``python -m texlate.server`` —— uvicorn 入口。
 
 ``--port/--host/--data-dir``；缺省绑 127.0.0.1:8765（local 单机形态）。
 """

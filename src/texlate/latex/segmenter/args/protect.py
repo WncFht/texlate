@@ -21,17 +21,14 @@ if TYPE_CHECKING:
     from texlate.latex.mouth import Tok
     from texlate.latex.segmenter._common import TokenSource, _Vtex
 
-# ``\cite{15-20}`` 把区间当键写（W90）——逗号项中纯数字 - 数字形即误植，
+# ``\cite{15-20}`` 把区间当键写——逗号项中纯数字 - 数字形即误植，
 # ``smith-2020``/``key-a`` 合法键不中。
 _CITE_RANGE_KEY_RX = re.compile(r"\s*\d+\s*-+\s*\d+\s*")
 
 
 class _ArgsProtect(_ArgsRead):
     # ------------------------------------------------------------ 宿主契约（ty 静态面）
-    # god-class 机械拆分的静态代价：``Segmenter``（``__init__.py``）经 mixin
-    # 链注入的状态/方法在本文件孤检时对 ty 不可见——``TYPE_CHECKING`` 声明
-    # 即契约，签名与宿主 mixin（``core.py``/``mainloop.py``/``pending.py``）
-    # 定义保持一致；宿主签名改动时同步此处。
+    # 宿主契约：``Segmenter`` 经 mixin 注入的状态/方法，签名须与宿主定义同步。
     if TYPE_CHECKING:
         # ``_Core.__init__`` 注入的状态
         state: ScanState
@@ -57,14 +54,14 @@ class _ArgsProtect(_ArgsRead):
     ) -> None:
         r"""命令 + ``*?`` + ``[opt]*`` + ``{args}*`` 整段 → ``[[typ_n]]`` 进 run。
 
-        ``mand`` = ``{...}`` 组上限（v1 ``_protect_call`` 同参）：cite/ref/
+        ``mand`` = ``{...}`` 组上限：cite/ref/
         protect 族全是单 key 签名传 1——``\cite{a}{b}`` 的 ``{b}`` 是正文
         不是参数，吞进去就永不进 chunk（audit 次要 2）。组内对价：
         ``_grp_call_end``（展开组 surface 侧的同款尾参扫描）。
         """
         fid, _a, b = t.pos
         end = b
-        # v1 ``_protect_call``：``*``/定界符都查 ``tex[pos]`` 裸位——不 ws_skip
+        # ``*``/定界符都查裸位——不 ws_skip
         x = src.read()
         if x is not None and x.kind == "other" and x.text == "*":
             end = x.pos[2]
@@ -138,8 +135,7 @@ class _ArgsProtect(_ArgsRead):
         ``\bibitem(13)`` 圆括号标号形——``(`` 直贴消费尾即签名，
         标号漏进 chunk 面但整调用仍原样保真；``\cite{15-20}`` 把区间当
         键写——逗号项中纯数字-数字形即误植（``smith-2020``/
-        ``key-a`` 合法键不中），保护照旧记哨兵供归因。v1 同款判形在
-        ``scanner._protect_warns``。
+        ``key-a`` 合法键不中），保护照旧记哨兵供归因。
         """
         if t.text == "bibitem" and self.file_texts[fid][end : end + 1] == "(":
             self.state.warnings.append(
@@ -161,14 +157,12 @@ class _ArgsProtect(_ArgsRead):
         r"""Protect 调用实参之后续吃键值形 ``{..}``/``[..]`` 组 → 新 end。
 
         aipproc ``\author{name}{address=..,email=..}`` 第二参是 keyval 签名
-        ——只护首组会让 keyval 组裸进 chunk，``key=`` 键位被译成
-        ``这是译文=``，splice 后 ``\setkeys`` 炸 ``Package keyval Error``
-        （0905.0330/0905.2183/1012.1143/astro-ph/0408494/0605512 五格）。
-        同型 ``[kv]`` 尾参同收：ceurart/elsarticle ``\author[..]{n}[orcid=..,
-        email=..]``（2410.17963/2403.01255）、biblatex ``\printbibliography
-        [title={..},segment=1]``（2403.09125）、``\tikzstyle{n}=[rectangle,
-        draw,text width=8em,..]``/``\tikzstyle{n} = [draw, -latex]``
-        （2009.03715/2403.14735——``=`` 起头可选，并入试探列随败退回放）。
+        ——只护首组会让 keyval 组裸进 chunk，键位被译后 ``\setkeys`` 报
+        ``Package keyval Error``。同型 ``[kv]`` 尾参同收：ceurart/elsarticle
+        ``\author[..]{n}[orcid=..,email=..]``、biblatex
+        ``\printbibliography[title={..},segment=1]``、
+        ``\tikzstyle{n}=[rectangle,draw,text width=8em,..]`` /
+        ``\tikzstyle{n} = [draw, -latex]``（``=`` 起头可选，并入试探列随败退回放）。
         形状门（``_kv_list_shaped``——任一项 ``key=`` 或全项裸键 token）把
         ``{散文}``/``[see Fig. 1]`` 误吞面压掉——非键值组全量回放由主流
         重扫，与今日行为同。``eol_par`` 段界不跨（``_peek_nonspace`` 内建）；

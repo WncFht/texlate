@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）。"""
+r"""``latex/segmenter`` 状态与账本核心：覆盖/run/piece/flush/展开组。"""
 
 from __future__ import annotations
 
@@ -61,13 +61,13 @@ class _Core:
     ) -> None:
         r"""共享 ``state``；``in_arg`` 子扫 = run 全 literal + 嵌套内联。
 
-        ``mined`` = 保护环境体挖掘扫（v1 ``MINED_ONLY``）：run 全 literal
+        ``mined`` = 保护环境体挖掘扫：run 全 literal
         但分派照常——``\\caption`` 照产 chunk（``in_arg`` 则内联不产）。
         """
         self.state = state
         self.in_arg = in_arg
         self.mined = mined
-        self.gen = gen  # 子扫代数（MAX_GEN 回压，v1 同值语义）
+        self.gen = gen  # 子扫代数（MAX_GEN 回压）
         self.vt = _Vtex()
         self.cons: dict[int, int] = {}  # fid → 文件内已消费位
         self.file_texts: list[str] = []  # fid → 源文本（gullet.file_texts 对齐）
@@ -97,7 +97,7 @@ class _Core:
 
         覆盖账本共享 = 子扫覆盖直落父 vtex 区间（连续无断）；``pieces``
         独立——子产出经 ``join(p.text)`` 渲染串回父层消费，不与父
-        pieces 平铺（v1 ``spawn`` 同构，契约 §6 in_arg 子扫）。
+        pieces 平铺（``in_arg`` 子扫契约）。
         """
         sub = type(self)(
             self.state,
@@ -125,8 +125,7 @@ class _Core:
     def _cover_text(self, fid: int, end: int) -> tuple[Span, str]:
         """``_cover_to`` + 返回所盖文本。
 
-        省掉刚盖段的 ``vt.slice`` 反查（bisect+join 逐 token 开销，
-        pdotaph2 815K 次）。
+        省掉刚盖段的 ``vt.slice`` 反查（避免逐 token bisect+join 开销）。
         """
         a = self._cons(fid)
         if end <= a:
@@ -142,8 +141,7 @@ class _Core:
 
         Mouth 三类字节不成 token：``\cs`` 后空格（控制词吞空格规则）、
         折叠连续空白、``%`` 注释。它们随覆盖进 vtex/ident 但 surface
-        永不可见——v1 字节扫会把其中空白扫进 run（``\ie x`` →
-        ``\ie x`` 而非 ``\iex``）。规则：去注释后纯空白且非空 → ``" "``。
+        永不可见。规则：去注释后纯空白且非空 → ``" "``。
         ``cons0`` = 覆盖前锚：调用方在 ``_cover_to`` 前先取
         ``self._cons(fid)`` 快照再盖（pre-cover 唯一形态——post-cover
         锚账本已随间隙剖分改版移除，见 ``_cover_gap``）。
@@ -159,9 +157,7 @@ class _Core:
         保护段/调用点的 cover 一律先过此闸：``\\ie \\cite{a}`` 的被吞空格、
         ``%`` 注释这类非 token 字节不再并入 ph 体——surface 取
         ``_gap_surface`` 渲染形（``" "``/``""``）、ident 持原字节。不剖
-        则该空格只上 surface 轨：in_arg/mined 子扫渲染走 ident 轨会丢
-        （v1 渲染面有空格——``\\section{A\\foo \\cite{x}}`` 曾渲成
-        ``A\\foo[[CITE_1]]``，v1 为 ``A\\foo [[CITE_1]]``）。
+        则该空格只上 surface 轨：in_arg/mined 子扫渲染走 ident 轨会丢。
         """
         cons0 = self._cons(fid)
         if tok_start <= cons0:
@@ -197,7 +193,7 @@ class _Core:
         r"""Ph 项进 run（surface=ident=占位符）。
 
         调用点前的间隙字节由调用方 ``_cover_gap`` 先剖成独立字面项——
-        此处 vspan 头即构造首字节，ph 体与 v1 逐字节一致。
+        此处 vspan 头即构造首字节，保持 ph 体与源码字节对齐。
         """
         if not ph:
             return  # 空 body（零宽回放）——无项可挂
@@ -643,7 +639,7 @@ class _Core:
         （arg token 被 gullet 再展开的 ``\\Nrx`` 族）同属本组——surface
         并入、identity 由本组 ``[[EXPAND]]`` 调用切片兜底；否则内层展开
         会把外层组提前关闭，其后 arg token 裸落顶层 dispatch（已盖字节
-        二次分派 → 零宽 ENV + 前缀复制，1803.09012 diverged 根因）。
+        二次分派 → 零宽 ENV + 前缀复制）。
         """
         o = self._open_origin
         if o is None:

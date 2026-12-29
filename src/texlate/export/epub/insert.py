@@ -240,7 +240,7 @@ def _insert_dom(unit: Unit, zh: str, language: str) -> str | None:
 def insert_translation(
     unit: Unit, zh_text: str, language: str, *, zh: str | None = None
 ) -> str | None:
-    """按 doc-formats.md §1 插译形态集插译；返回警告行（marker 调和有动作时）。
+    """按 EPUB 插译形态规则插译；返回警告行（marker 调和有动作时）。
 
     ``zh_text`` 是生译文——marker 报告始终按它记调和动作。``zh`` 是调用方
     已按同口径（``reconcile_markers``+``sanitize_xml_text``）净化的译文，

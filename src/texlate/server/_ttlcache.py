@@ -1,7 +1,7 @@
 """server 域共享运行时小件——TTL 缓存 + 按 running loop 分桶的 client 池。
 
 ``_TtlCache``：routers 只读代理面（discover/refs）共用的进程内缓存——
-弱新鲜度 + 容量有界 LRU 头出（原 discover/refs 逐字节双份，单源于此）。
+弱新鲜度 + 容量有界 LRU 头出。
 
 ``LoopClientPool``：httpx ``AsyncClient`` 与 xlat ``ChatClient`` 共撞的
 同一坑——连接池绑创建时 running loop，跨环复用炸 "attached to a
@@ -9,8 +9,7 @@ different loop"，aclose 也回不去已关 loop（RuntimeError）。按环分�
 懒建 + 死环摘除收敛；键用 loop 对象本体强引用（``id()`` 键在环销毁后
 会被新环复用地址，捞到死环绑定的 client 每请求炸 ``RuntimeError``——
 非 ``httpx.HTTPError`` 类，归一错误面翻不出 502 直 500）。死环条目
-只摘不关——FD 归 GC 是各调用方既定接受形态（原 discover/refs/
-``_PerCallTranslator`` 三份同构，单源于此）。
+只摘不关——FD 归 GC 是各调用方既定接受形态。
 """
 
 from __future__ import annotations

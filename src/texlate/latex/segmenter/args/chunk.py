@@ -57,10 +57,7 @@ def _is_translatable_chunk(rendered: str) -> bool:
 
 class _ArgsChunk(_ArgsProse, _ArgsProtect):
     # ------------------------------------------------------------ 宿主契约（ty 静态面）
-    # god-class 机械拆分的静态代价：``Segmenter``（``__init__.py``）经 mixin
-    # 链注入的状态/方法在本文件孤检时对 ty 不可见——``TYPE_CHECKING`` 声明
-    # 即契约，签名与宿主 mixin（``core.py``/``mainloop.py``/``pending.py``）
-    # 定义保持一致；宿主签名改动时同步此处。
+    # 宿主契约：``Segmenter`` 经 mixin 注入的状态/方法，签名须与宿主定义同步。
     if TYPE_CHECKING:
         # ``_Core.__init__`` 注入的状态
         state: ScanState
@@ -101,8 +98,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         ``_preamble_chunk_arg`` 共用（bail/发射尾各异，留在调用方）。
         """
         fid, _a, b = t.pos
-        # v1：``pos = ws_skip_arg(j)`` 后先吃 ``*``（``\section*{T}``），
-        # 未中退回走 ``_args_tok`` 的 peek 重拉
+        # 先吃 ``*``（``\section*{T}``），未中退回走 ``_args_tok`` 的 peek 重拉
         pulled: list[Tok] = []
         x = self._peek_nonspace(src, pulled)
         if x is not None and x.kind == "other" and x.text == "*":
@@ -124,9 +120,8 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
     def _handle_chunk_arg(self, t: Tok, src: TokenSource, name: str) -> None:
         r"""``\section[opt]{arg}`` token 版：前缀 LITERAL，arg → 独立 chunk。
 
-        v1 ``_handle_chunk_arg`` 逐行移植：arg token 经 ``_args_tok`` 拉出
-        （消费位入覆盖账），内容 token 喂 ``_ListSource`` 子扫——渲染串含
-        ``[[X_n]]`` 自解析（ident=part 直传 ``_new_chunk``）。
+        arg token 经 ``_args_tok`` 拉出（消费位入覆盖账），内容 token 喂
+        ``_ListSource`` 子扫——渲染串含 ``[[X_n]]`` 自解析（ident=part 直传 ``_new_chunk``）。
         """
         fid, _a, _b = t.pos
         _b, args, target = self._chunk_target_args(t, src, name)
@@ -342,7 +337,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             if e.policy in ("protect", "key"):
                 # 签名零参/参数缺席但本体仍要保护（\printindex 类）——
                 # 裸名进 run 会被译文面当真词处理；尾随 ``[kv]`` 选参同收
-                # （``\printbibliography[title={..},segment=1]`` 2403.09125）
+                # （如 ``\printbibliography[title={..},segment=1]``）
                 self._cover_ph(fid, self._keyval_tail_end(src, b), PhType.CMD, gap=t)
                 return
             self._rappend_tok(t)
@@ -429,8 +424,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             for op, x in ops:
                 if op == "lit":
                     # 非文本参/括号字面段不进 run surface——``[[CMD]]`` 代位
-                    # （2310.16788 ``[origin=c]``→``[这是译文]`` 机理：凡
-                    # argspec chunk-arg 名 in_arg 皆漏）
+                    # （如 ``[origin=c]`` 误译为中文；凡 argspec chunk-arg 名 in_arg 均保护）
                     vmark = self._cover_ph(fid, cast("int", x), PhType.CMD).end
                     continue
                 vmark = self._rappend_subscan(cast("_ArgTok", x), vmark)

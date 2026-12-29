@@ -1,4 +1,4 @@
-"""FastAPI 应用装配入口（参见 ``docs/spec/web-layer.md``）。
+"""FastAPI 应用装配入口（参见 ``docs/spec/server.md``）。
 
 ``create_app()`` 组装 ``Store``（SQLite 单写者）、``EventBus``（SSE 扇出）、
 ``TaskRunner``（``start_worker=False`` 供测试控制后台调度）、``SettingsStore`` 与
@@ -142,7 +142,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        # §4.2 第二道防线：uvicorn log config 此时已就绪，filter 落到
+        # uvicorn log config 此时已就绪，filter 落到
         # root+uvicorn 全部 handler（传播链上各 handler 独立判定）。
         install_log_scrub(_key_provider)
         store.open()

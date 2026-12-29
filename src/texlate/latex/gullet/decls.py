@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：\newcommand 族 + \let/\newif/\catcode。
+r"""``latex/gullet`` ``\newcommand`` 族与 ``\let``/``\newif``/``\catcode``。
 
 同名异件：``texlate.core.texscan`` 是文档声明/结构探测**正则**族
 （``\documentclass``/``\begin{document}`` 等）——宏声明执行归本件，
@@ -84,8 +84,7 @@ class _Decls:
     def _opt_default_spec(nargs: int | None, default: list[Tok] | None) -> list[Arg]:
         r"""``[N][d]`` → ``spec=[o(d)]+m×(N-1)``；``d`` 缺席 → ``m×N``。
 
-        N **含**可选位（plasTeX ``nargs-1`` ``__init__.py:1145-1147``）——
-        ``\newcommand`` 族与 ``\newenvironment`` 同式。
+        N **含**可选位——``\newcommand`` 族与 ``\newenvironment`` 同式。
         """
         spec: list[Arg] = []
         n = nargs or 0
@@ -134,10 +133,9 @@ class _Decls:
         return self._consumed(f"{tag}:{mname}", trig, trace, head)
 
     def _do_newcmd(self: Gullet, trig: Tok, name: str) -> Tok | None:
-        r"""``\newcommand[*]{\n}[N][d]{B}``（参照 plasTeX ``Definitions``）。
+        r"""``\newcommand[*]{\n}[N][d]{B}``。
 
-        ``*`` 只吃 token；``[N][d]`` 同在 → ``spec=[o(d)]+m×(N-1)``——
-        N **含**可选位（plasTeX ``nargs-1`` ``__init__.py:1145-1147``）。
+        ``*`` 只吃 token；``[N][d]`` 同在 → ``spec=[o(d)]+m×(N-1)``——N **含**可选位。
         """
         trace = self._trace = []
         self._read_star(trace, "*")
@@ -159,7 +157,7 @@ class _Decls:
         )
 
     def _do_newenv(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\newenvironment[*]{env}[N][d]{before}{after}``（参照 plasTeX ``Definitions``）。"""
+        r"""``\newenvironment[*]{env}[N][d]{before}{after}``。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         envname = self._read_env_name(trace)
@@ -174,7 +172,7 @@ class _Decls:
         if after is None:
             return self._def_fail(trig, trace, "newenvironment after")
         spec = self._opt_default_spec(nargs, default)
-        kind = "transparent"  # env 保护性归分段器按 ENV 表裁决（v1 一律 transparent）
+        kind = "transparent"  # env 保护性归分段器按 ENV 表裁决
         self.macros.set_env(
             EnvDef(
                 name=envname,
@@ -197,7 +195,7 @@ class _Decls:
     def _env_body_role(self: Gullet, before: list[Tok]) -> str:
         r"""``\newenvironment`` before 体尾开数学 → ``"math"``（否则 ``""``）。
 
-        1003.0112（miss×180）：before 尾 ``\eqnarray`` 的 env 体实为数学，
+        before 尾含 ``\eqnarray`` 时 env 体实为数学，
         无名表可追——尾部推断覆盖 ``$``/``$$``、``\eqnarray`` 族内核名、
         ``\(`/``\[``、``\begin{math-env}``、env_begin→math-env 宏端点与
         ``body_role=math`` 用户 env 套娃；其余一律 ``""``。
@@ -253,7 +251,7 @@ class _Decls:
         return _surface(grp).strip()
 
     def _do_newtheorem(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\newtheorem{n}[c]{cap}[w]``（参照 plasTeX ``Definitions``）→ 定理类 env。"""
+        r"""``\newtheorem{n}[c]{cap}[w]`` → 定理类 env。"""
         trace = self._trace = []
         self._read_star(trace, "*")
         envname = self._read_env_name(trace)
@@ -406,7 +404,7 @@ class _Decls:
     def _do_let(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
     ) -> Tok | None:
-        r"""``\let\a[=]\b``（参照 plasTeX ``Primitives`` / ``Context``）。
+        r"""``\let\a[=]\b``。
 
         cs 目标 → 当时表项**快照**（MacroDef/IfCond/IfSetter/原语名 str /
         None）；非 cs → 字面 token 别名。``global_``/``head`` 由
@@ -435,7 +433,7 @@ class _Decls:
                 or src.text in _MATH_CS
             ):
                 # 原语/内建/数学命令名引用：\let\mycite\cite、\let\ra\rangle
-                # 换名后调用点按绑定名出流（W46——下游按名分派拿到真身）
+                # 换名后调用点按绑定名出流（下游按名分派拿到真身）
                 tgt = src.text
             else:
                 tgt = None
@@ -447,7 +445,7 @@ class _Decls:
     def _do_newif(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
     ) -> Tok | None:
-        r"""``\newif\ifX`` 三项登记（参照 plasTeX ``Context.newif``）。
+        r"""``\newif\ifX`` 三项登记。
 
         ``\ifX`` → ``IfCond`` 求值项；``\Xtrue``/``\Xfalse`` → ``IfSetter``
         写 ``ifflags[flag]``，token 本体原样交分段器。``global_``/``head``
@@ -468,7 +466,7 @@ class _Decls:
         return self._consumed(f"newif:{flag}", trig, trace, head)
 
     def _do_catcode(self: Gullet, trig: Tok) -> Tok | None:
-        r"""``\catcode<num>=<num>``（参照 plasTeX ``Primitives``）。
+        r"""``\catcode<num>=<num>``。
 
         字符码位 = TeX ``<number>``：``` `` ``x`` 字符码 / 十进制 / ``'`` 八
         进制 / ``"`` 十六进制；``\cs``/``{`` 起头的寄存器形不求值、经

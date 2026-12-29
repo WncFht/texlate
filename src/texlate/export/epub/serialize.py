@@ -85,8 +85,7 @@ def _inject_css(soups: dict[str, BeautifulSoup]) -> None:
 def _restamp_opf(book: EpubBook, language: str | None) -> None:
     """首条 ``dc:language`` → 目标语言。
 
-    ``dc:identifier`` 不动——它是字体混淆的密钥源，照抄 zip 条目即免处理
-    （doc-formats.md §2 收尾「EPUB 特有注意点」段；亦见 §5 边界表）。
+    ``dc:identifier`` 不动——它是字体混淆的密钥源，照抄 zip 条目即免处理。
     ``language=None``（非法 ``target_lang``）时整步跳过——
     正则文本替换面对注入值没有转义层。
     """

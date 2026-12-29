@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）。"""
+r"""``latex/segmenter`` 跨边界待绑参：流侧 pend/absorb。"""
 
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ _GRP_SURFACE_FAMS: tuple[tuple[str, object], ...] = _fams(
     "accent",
     "inline-literal",  # 无参行内字面——argspec/探针前截
     "opaque",  # opaque/math 宏 spec 走参（主流 row18 对价）
-    "pair-block",  # cs 对界块组内整段 ENV ph（W29）
+    "pair-block",  # cs 对界块组内整段 ENV ph
     "argspec",
     "probe",  # _grp_probe_end → CMD（散文参挖掘）/逐字
 )

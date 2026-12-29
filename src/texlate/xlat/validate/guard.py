@@ -1,11 +1,10 @@
 r"""``xlat.validate.guard`` — 交付守卫校验规则。
 
-两族交付面守卫：``_check_protocol_echo`` 协议字面回显（corrector
-三段式节标/rules 反馈消息/``slot_validation_failures``/``[compile_error]``
-被当正文交付——multiset 可吻合而载荷脏；词表 ``_ECHO_SIGS`` 单源，
-bench ``DIRTY_SIGS`` 同源 import）、``_check_comment_eof`` 尾段未终结
-注释（``[[COMMENT_n]]``/字面 ``%`` 到 EOF 无 ``\\n``，splice 接缝吞
-后随字面首行 → ``\\@xdblarg`` runaway 族实证）。
+两族交付面守卫：``_check_protocol_echo`` 协议字面回显（重试节标/
+rules 反馈消息/``slot_validation_failures``/``[compile_error]`` 被当正文
+交付——multiset 可吻合而载荷脏；词表 ``_ECHO_SIGS`` 单源，bench
+``DIRTY_SIGS`` 同源 import）、``_check_comment_eof`` 尾段未终结注释
+（``[[COMMENT_n]]``/字面 ``%`` 到 EOF 无 ``\\n``，splice 接缝吞后随字面首行）。
 """
 
 from __future__ import annotations
@@ -21,13 +20,11 @@ from texlate.xlat.validate.report import Issue, Severity
 if TYPE_CHECKING:
     from texlate.xlat.validate.lex import _Ctx
 
-#: 协议回显标记（repro-2410b §4b 交付守卫）：rules 反馈消息实际 emit 串 +
-#: 重试协议字面（三段式节标/``previous_validation_error`` 尾拼/
-#: ``slot_validation_failures`` 字段/``[compile_error]`` logfix 回灌标）。
-#: 本表为唯一词表单源——bench ``DIRTY_SIGS``（``specs/_sabotage.py``）
-#: 经 import 同源，勿再复抄副本（复抄面曾静默漂移：词表项的全角冒号
-#: 改写脱离了 emit 串）。交付 zh 出现即 prompt/反馈被当正文回显；
-#: ``[这是译文]``/``[word]`` 行内合法产出不在表内不误伤。
+#: 协议回显标记：rules 反馈消息实际 emit 串 + 重试协议字面
+#: （节标/``previous_validation_error`` 尾拼/``slot_validation_failures``
+#: 字段/``[compile_error]`` logfix 回灌标）。本表为唯一词表单源——
+#: bench ``DIRTY_SIGS``（``specs/_sabotage.py``）经 import 同源，勿再复抄
+#: 副本。交付 zh 出现即 prompt/反馈被当正文回显；行内合法译文不在表内不误伤。
 _ECHO_SIGS: Final = (
     BINDING_HEADER,
     "占位符缺失：",  # _pair_placeholder_typos
@@ -74,12 +71,10 @@ def _tail_unterminated_comment(toks: list[tuple[str, str, int]], sm: str) -> str
 
 
 def _check_comment_eof(ctx: _Ctx) -> None:
-    r"""译文尾段未终结注释 → error（rt1 ``\@xdblarg`` runaway 族实证，4 cell 同形）。
+    r"""译文尾段未终结注释 → error。
 
     ``[[COMMENT_n]]``/字面 ``%`` 到 zh EOF 无 ``\n``：splice 接缝把 chunk 后
-    字面首行吞进注释——``\caption{`` 的 ``}`` 落进 ``%`` 行 → ``\@xdblarg``
-    runaway（1109.5754/0905.1718/1306.5799/2003.10917：corrector 分支丢尾
-    ``\n``，``bare_token_audit`` 对未编码 src 的 ``[[SL]]`` 基线恒 0 看不见）。
+    字面首行吞进注释，可能导致后随参数闭合符 ``}`` 变成注释而引发编译失衡。
     src 尾段同形豁免——源 chunk 以未终结注释收尾时后随字面本就以该注释的
     ``\n`` 终结符起头，zh 同形即忠实复现。
     """
@@ -102,17 +97,14 @@ def _check_comment_eof(ctx: _Ctx) -> None:
 
 
 def _check_protocol_echo(ctx: _Ctx) -> None:
-    r"""协议回显守卫：zh 净多出 corrector/rules 协议字面 → error。
+    r"""协议回显守卫：zh 净多出重试/校验协议字面 → error。
 
-    repro-2410b §4b：Mode-B mock 把三段式 prompt 当正文翻，交付块带
-    节标 + ``占位符缺失：`` 反馈行 + body 重复——占位符 multiset 可吻合
-    而载荷脏（反馈行里 ``[[COMMENT_14]]`` splice 出 ``%`` 吞掉 chunk 外
-    ``}`` → early_eof）。真模型 parrot prompt furniture 是同款逃逸通道，
-    与 ``pipeline._intercept_leftover_ph`` 同层（error → 重译/回退原文）。
+    防止模型或 mock 把提示词节标与反馈行当正文交付（此时占位符 multiset
+    仍可能吻合而载荷脏，例如反馈行里的 ``[[COMMENT_n]]`` splice 出 ``%``
+    吞掉块外 ``}``）。与 ``veto.VETO_NETS`` 同层（error → 重译/回退原文）。
     词表 ``_ECHO_SIGS`` 单源（bench ``DIRTY_SIGS`` 同源 import）——
-    子串直配 + src↔zh 净差（src 自带同形串属忠实翻译不追责；校验行话
-    + 节标形态合法译文不产出）。``<untrusted_source[_nonce]>`` 起止标走
-    ``_UNTRUSTED_TAG_RX`` 一并覆盖防碰撞 nonce 变体。
+    子串直配 + src↔zh 净差（src 自带同形串属忠实翻译不追责）。
+    ``<untrusted_source[_nonce]>`` 起止标走 ``_UNTRUSTED_TAG_RX`` 一并覆盖防碰撞 nonce 变体。
     """
     for sig in _ECHO_SIGS:
         if sig in _UNTRUSTED_TAGS:

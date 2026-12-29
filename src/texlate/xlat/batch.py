@@ -26,9 +26,8 @@ from .placeholders import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-#: 单批 payload 硬顶（含 `[n] ` 编号开销；12K 字符 ≈ 4.2K 输出 token——
-#: out_tok/字符产线 p90=0.348，max_tokens=8192 下 reasoning+content 留足余量；
-#: 再大逼近上限且 decode 主导下对 makespan 无补，见 batchmodel-2026-09-18 §8/9）
+#: 单批 payload 硬顶（含 `[n] ` 编号开销；12K 字符 ≈ 4.2K 输出 token，
+#: max_tokens=8192 下为 reasoning+content 留足余量）
 BATCH_MAX_CHARS = 12000
 #: 单批成员软顶——`[n]` 协议对条数不敏感（实测 53 条干净解析、产线 40+ 条
 #: 全过），此值只为整批退单翻的爆炸半径兜底
@@ -175,7 +174,7 @@ def split_long_chunk(text: str, *, max_chars: int = CHUNK_HARD_LIMIT) -> list[st
     """超大原子 chunk 按句界二分（闭合 scope 边界 + 句号优先、大写开头次优）。
 
     docs/spec/translate.md「超大原子 chunk 先切分再入批」——不切会爆单请求上下文
-    （实测 109K/77K 原子块，cost-model §5.3）。返回保持顺序的片段列表。
+    （避免超大原子块撑爆单请求上下文）。返回保持顺序的片段列表。
     """
     if max_chars < 1 or len(text) <= max_chars:
         return [text]  # max_chars<1 时不可切——原样返回胜过死循环
@@ -288,15 +287,14 @@ def _safe_cut(text: str, cut: int, lo: int) -> int:
 
 #: 切点前尾词——``Fig.``/``e.g.``/``et al.``/``Sec.`` 缩写位识别用
 _ABBREV_TAIL_RX = re.compile(r"([A-Za-z][A-Za-z.]*)$")
-#: 无点尾词的缩写长度上界（texglot llm.py:85-90 同款：``Fig``/``Sec``/``Dr``）
+#: 无点尾词的缩写长度上界（``Fig``/``Sec``/``Dr``）
 _ABBREV_MAX_WORD = 3
 
 
 def abbrev_cut(text: str, i: int) -> bool:
     """``text[i]``（``.!?`` 位）是缩写尾点则不切——劈开产碎头 + 语义半截块。
 
-    texglot llm.py:85-90 同款：尾词含 ``.``（``e.g.``/``al.``）或 ≤3 字母
-    （``Fig``/``Sec``/``Eq``/``Dr``）→ 缩写位。保守向偏欠切——``is.``/``wow!``
+    尾词含 ``.``（``e.g.``/``al.``）或 ≤3 字母（``Fig``/``Sec``/``Eq``/``Dr``）→ 缩写位。保守向偏欠切——``is.``/``wow!``
     这类真句尾小词也被放过，欠切只让块偏大，过切才毁句。
     """
     m = _ABBREV_TAIL_RX.search(

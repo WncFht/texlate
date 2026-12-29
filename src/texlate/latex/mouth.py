@@ -1,7 +1,6 @@
-r"""Mouth：字符 → token（参照 plasTeX ``Tokenizer`` 实现）。
+r"""Mouth：字符 → token（TeX catcode 三态分词器）。
 
-Token 与 splice 契约见 ``docs/spec/latex-pipeline.md``；
-与 plasTeX 的刻意分歧如下：
+Token 与 splice 契约见 ``docs/spec/latex-pipeline.md``，关键实现约定如下：
 
 - ``Tok.pos`` 是 ``(file_id, start, end)`` 三元组而非规格的
   ``(file_id, offset)``：splice 覆盖校验需要 end——注释、被吞的定义区段、
@@ -36,7 +35,7 @@ __all__ = [
 ]
 
 # ------------------------------------------------------- catcode（TeX 16 类）
-# 类别码序号与默认表同 plasTeX ``Tokenizer.DEFAULT_CATEGORIES`` 保持一致
+# 类别码序号与默认表遵循标准 TeX catcode 编号
 CC_ESCAPE = 0
 CC_BGROUP = 1
 CC_EGROUP = 2
@@ -69,7 +68,7 @@ _CODE_TO_KIND = {
     CC_ALIGNMENT: "other",
 }
 
-# Mouth 三态：N=行首 M=行中 S=吸空白（对应 plasTeX ``Tokenizer.STATE_*``）
+# Mouth 三态：N=行首 M=行中 S=吸空白
 _S = 1
 _M = 2
 _N = 4
@@ -122,7 +121,7 @@ class CatTable:
     _MISSING = -1  # undo 帧里"写入前未登记"哨兵（catcode 域 0-15 外）
 
     def __init__(self) -> None:
-        """建默认 TeX catcode 表（plasTeX DEFAULT_CATEGORIES 同值）。"""
+        """建默认 TeX catcode 表。"""
         m: dict[str, int] = {}
         m["\\"] = CC_ESCAPE
         m["{"] = CC_BGROUP
@@ -156,7 +155,7 @@ class CatTable:
         return self._m.items()
 
     def code(self, ch: str) -> int:
-        """查 catcode；未登记字符 → ``CC_OTHER``（plasTeX whichCode 同义）。"""
+        """查 catcode；未登记字符 → ``CC_OTHER``。"""
         return self._m.get(ch, CC_OTHER)
 
     def set(self, ch: str, code: int) -> None:
@@ -224,11 +223,10 @@ def _text_run_rx(cats: CatTable) -> re.Pattern[str]:
 
 
 class Mouth:
-    r"""单输入源的字符→token 机（plasTeX ``Tokenizer.__iter__``）。
+    r"""单输入源的字符→token 机。
 
-    ``tokbuf`` 回压缓冲**先空先出**（``push_tokens`` 逆序塞左端，
-    ``Tokenizer.pushTokens``）；缓冲 token 不更新 ``_prev``/state（plasTeX
-    同——缓冲 pop 在 ``prev = token`` 之前）。
+    ``tokbuf`` 回压缓冲**先空先出**（``push_tokens`` 逆序塞左端）；
+    缓冲 token 不更新 ``_prev``/state。
     """
 
     def __init__(
@@ -247,13 +245,13 @@ class Mouth:
     def from_tokens(
         cls, toks: list[Tok], cats: CatTable | None = None, file_id: int = -1
     ) -> Mouth:
-        """纯 token 输入源（plasTeX ``input([tokens])`` 同构）。"""
+        """纯 token 输入源。"""
         m = cls("", file_id=file_id, cats=cats)
         m.tokbuf.extend(toks)
         return m
 
     def push_tokens(self, toks: list[Tok]) -> None:
-        """逆序塞左端——``unread``/展开推回的落点（参照 plasTeX ``Tokenizer``）。"""
+        """逆序塞左端——``unread``/展开推回的落点。"""
         if toks:
             self.tokbuf.extendleft(reversed(toks))
 
@@ -291,10 +289,10 @@ class Mouth:
             raise StopIteration
         return t
 
-    def next(self) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — 三态机分支平铺（对应 plasTeX ``Tokenizer`` 三态机）
+    def next(self) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — 三态机分支平铺
         r"""产下一枚 token；源尽 → ``None``。
 
-        三态折叠（逐条对 plasTeX）：
+        三态迁移：
 
         - LETTER/OTHER → state M，直产；
         - SPACE：S/N 态跳过；M 态 → 产 Space + 转 S；
@@ -378,7 +376,7 @@ class Mouth:
             return t
 
     def _read_escape(self) -> Tok | None:
-        r"""``\`` 已消费 → 读转义序列（参照 plasTeX ``Tokenizer``）。"""
+        r"""``\`` 已消费 → 读转义序列。"""
         buf, n = self.buf, len(self.buf)
         start = self.i - 1
         self.state = _M
@@ -406,7 +404,7 @@ class Mouth:
             self.state = _S
             return Tok("space", " ", (self.file_id, start, self.i))
         # 单字符 cs（\<非字母>）；token[-1] ∈ ascii_letters → 转 S
-        # （常态不可能——字母走的是上面分支；保留 plasTeX 同款判定）
+        # （常态不可能——字母走的是上面分支；保留兜底判定）
         if c in _LETTERS:
             self.state = _S
         return Tok("cs", c, (self.file_id, start, self.i))

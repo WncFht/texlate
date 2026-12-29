@@ -37,8 +37,7 @@ log = logging.getLogger(__name__)
 
 _PIPELINE_VERSION = "export-epub-2026-10"
 
-#: unit kind 一律 ``para``——``_KIND_RULES`` 的合法键是 LaTeX 语境（xlat/
-#: 不属本模块），EPUB 散文用 para 的最宽条款 + 占位符契约已够
+# unit kind 一律 ``para``：``_KIND_RULES`` 仅覆盖 LaTeX 语境，EPUB 散文用 para 最宽条款与占位符契约即可。
 
 
 async def atranslate_epub(  # noqa: PLR0913 -- 兼容既有关键字参数面与 ExportOptions 对象

@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：\if 族 + process_if。"""
+r"""``latex/gullet`` ``\if`` 族求值与 ``process_if``。"""
 
 from __future__ import annotations
 
@@ -97,9 +97,9 @@ class _Cond:
             # \ifmmode 不经本求值（测试已钉：test_latex_cond.py）
             return False
         if name == "ifhmode":
-            return True  # plasTeX 常量（参照 plasTeX ``Primitives``），tables.IF_CONST 同值
+            return True  # 常量，与 tables.IF_CONST 同值
         if name == "ifvmode":
-            return False  # 同上（参照 plasTeX ``Primitives``）
+            return False  # 同上
         if name == "ifinner":
             return False
         if name in ("ifeof", "ifvoid", "ifhbox", "ifvbox"):
@@ -207,7 +207,7 @@ class _Cond:
         return "".join(chars)
 
     def _read_number(self: Gullet, trace: list[Tok] | None = None) -> float | None:  # noqa: C901, PLR0911, PLR0912 — TeX <number> 各形态一分支
-        r"""读 TeX 数（参照 plasTeX ``TeX.readInteger`` 的精简实现）。
+        r"""读 TeX 数（精简实现）。
 
         可选符号 + 数字串 / ``'77`` 八进制 / ``"ff`` 十六进制 / ``` `` `x`` 字符码 /
         ``\cs`` 寄存器（消费但不求值）/ ``{..}`` 组（同）。不可求值 → ``None``。
@@ -281,14 +281,14 @@ class _Cond:
         _putback(t)
         return None
 
-    def process_if(  # noqa: C901 — 案例收集循环分支平铺（对应 plasTeX ``TeX.processIfContent``）
+    def process_if(  # noqa: C901 — 案例收集循环分支平铺
         self: Gullet,
-        which: bool | int,  # noqa: FBT001 — \ifcase 值与 True/False 同槽（plasTeX which 同形）
+        which: bool | int,  # noqa: FBT001 — \ifcase 值与 True/False 同槽
         *,
         trig: Tok,
         tail_tag: str = "",
     ) -> int | None:
-        r"""``processIfContent`` 移植（参照 plasTeX ``TeX.processIfContent``）+ 界标夹心。
+        r"""条件分支收集与界标夹心。
 
         原始流收集 case 到 ``\fi``（``\else/\or`` 分案例；只计**真条件**
         嵌套——``\newif`` 注册的 ``IfCond``、``\let`` 到 if 原语的别名、
@@ -299,9 +299,8 @@ class _Cond:
         返回 ``lead_end`` = 选支首 token 文件起点（空选支 = ``\fi``/末读
         token 末）：调用方 ``if:`` marker 盖 ``[trig.start, lead_end)``
         = 条件 + 前置死支 + 分案符；尾 marker 盖 ``[选支末, fi_end)`` =
-        后置死支 + ``\fi``——死支字节全成 LITERAL，与 v1 ``_process_if``
-        逐 piece 等价（此前死支折 gap 进 chunk gspan，译文面被整段替换
-        丢失）。边界 token 跨 fid → ``None``，调用方退回旧端点。
+        后置死支 + ``\fi``——死支字节全成 LITERAL，防死支折 gap 进 chunk gspan
+        而在译文面被替换丢失。边界 token 跨 fid → ``None``，调用方退回旧端点。
         """
         cases: list[list[Tok]] = [[]]
         else_idx: int | None = None  # \else 支索引（\ifcase 超界回落地）
@@ -352,7 +351,7 @@ class _Cond:
             cases[-1].append(t)
         if not terminated:
             self._warn("if_unterminated", None, "if")
-        cases.append([])  # 无 else 支的默认（参照 plasTeX ``TeX``）
+        cases.append([])  # 无 else 支的默认
         idx = (
             which
             if isinstance(which, int) and not isinstance(which, bool)
@@ -360,7 +359,7 @@ class _Cond:
         )
         if idx >= len(cases):
             # \ifcase 超界 → \else 支；无 \else → 追加的空支
-            # （plasTeX 此处 IndexError 裸奔；TeX 语义 = else 支）
+            # （TeX 语义 = else 支，避免越界崩溃）
             idx = else_idx if else_idx is not None else len(cases) - 1
         sel = cases[idx]
         # 界标端点：边界 token（选支首尾、\fi/末读）须同 fid——跨文件

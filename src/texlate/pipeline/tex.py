@@ -159,7 +159,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
     cache: Any = None,  # noqa: ANN401 -- 兼容 MutableMapping 或 SegmentCache 鸭子类型
     pre_translations: Mapping[str, str] | None = None,
 ) -> RunResult:
-    """L2 统一 TeX 全流程：``src -> base/ -> parse -> translate -> builds/rev-N-eng/ -> publish``。"""
+    """L2 统一 TeX 全流程：``src -> base/ -> parse -> translate -> builds/rev-<N>-<eng>-<token>/ -> publish``。"""
     cb = callbacks or PipelineCallbacks()
     work_dir = config.work_dir
     work_dir.mkdir(parents=True, exist_ok=True)

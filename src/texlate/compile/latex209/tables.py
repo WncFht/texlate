@@ -161,7 +161,7 @@ _CLASS_MAP: dict[str, _ClassSpec] = {
 #: ``.sty`` 文件，进 ``\usepackage`` 才会真正加载；错留类选项位则静默不加载。
 _PKG_OPTS = frozenset(
     {
-        # graphics 族（普查高频头：epsfig 83 / epsf 71 / psfig 50）
+        # graphics 族
         "epsf",
         "epsfig",
         "psfig",
@@ -171,8 +171,7 @@ _PKG_OPTS = frozenset(
         "pstricks",
         "rotate",
         # axodraw 是真包（Vermaseren 非商用许可 → off-CTAN，vendor/stubs 有
-        # 替身）——209 选项位即装载语义，留类选项位则静默不加载，
-        # hep-ph/0111339 \LongArrow/\Line undefined_cs 实证（axodraw 车道）。
+        # 替身）——209 选项位即装载语义，留类选项位则静默不加载。
         "axodraw",
         # AMS 族
         "amsmath",
@@ -225,7 +224,7 @@ _PKG_OPTS = frozenset(
         "flushrt",
         "hangcaption",
         "nato",
-        # AAS/journal 随源惯例（普查高频：aaspp4 13 / aasms4 9；CTAN 有档）
+        # AAS/journal 随源惯例
         "aaspp4",
         "aasms4",
         "aas2pp4",
@@ -243,15 +242,14 @@ _INCOMPAT_PKGS: dict[str, frozenset[str]] = {
     "revtex4-2": frozenset({"cite", "mcite", "multicol"}),
 }
 
-#: 实证 ds@ 选项机类（随源 .sty 以 ``\ds@<opt>``/``\@namedef{ds@<opt>}`` 分发
+#: 已知 ds@ 选项机类（随源 .sty 以 ``\ds@<opt>``/``\@namedef{ds@<opt>}`` 分发
 #: 选项；2e 无此机制，ias.cls 也不存在——无树可调时按名硬拒）。
 _DS_AT_CLASSES = frozenset({"ias", "jaa", "julie"})
 
 #: revtex4-2/ltxgrid 毒根：209 时代 preamble 的裸 ``\topskip <dim>`` 赋值。
 #: ltxgrid 输出例程以类载入时的 topskip 为分页网格基准，声明后任何改写都
-#: 让页盒丈量失同步——``\topskip 0mm`` 实证 ``\end{document}`` ``\clearpage``
-#: 死循环（每页 6.66pt overfull 残量重排不尽，7 万页 SIGKILL）；正值不循环
-#: 但整页被吞 "No pages of output"（双侧实证）。只删
+#: 让页盒丈量失同步——``\topskip 0mm`` 会致 ``\end{document}`` ``\clearpage``
+#: 死循环，正值则整页被吞（"No pages of output"）。只删
 #: 语句首位的活赋值（行首/``}``/``;`` 之后），``\ifdim\topskip``、
 #: ``\dimen=\topskip`` 这类读用形态不动；花括号内局部赋值作用域自动回滚，
 #: ``iter_depth0`` 口径天然豁免。

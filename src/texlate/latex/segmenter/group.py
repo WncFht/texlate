@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）。"""
+r"""``latex/segmenter`` 组收集、参数走查与组内探针。"""
 
 from __future__ import annotations
 
@@ -807,7 +807,7 @@ class _Group:
         ``ae`` 带签名 → ``_grp_spec_args_end`` 位序走参；否则版式 ``[opt]``
         （``env_opt_is_format`` 闸）+ ``ENV_MANDATORY_ARG``/``reg.spec``
         的 ``{m}`` 数吃进 ENVTAG 界——否则 preamble ``{lRLc}`` 这类非文本
-        参裸进 surface 被翻译（``Illegal pream-token``，loop1 slots⑤）。
+        参裸进 surface 被翻译（导致 ``Illegal pream-token``）。
         """
         if ae is not None and ae.signature:
             return self._grp_spec_args_end(
@@ -851,7 +851,7 @@ class _Group:
         走参记录的 ``cand``（同形复扫已并）——``[o]`` 组非散文槽位不挖
         （``lbrace`` 开位滤除）；``_prose_arg_hit`` 名闸 + keyval/逗号名单/
         裸键列形状门 + 词链判据与流侧 ``_opaque_arg_prose``、组内
-        ``_grp_opaque_args`` 同口径（``\\comment`` 吞块 W50、``\\deleted``
+        ``_grp_opaque_args`` 同口径（``\\comment`` 吞块、``\\deleted``
         死文本、``\\replaced`` 尾参死文本同罩）。散文参内层由调用方
         ``_grp_scan`` 子扫渲 surface。
         """

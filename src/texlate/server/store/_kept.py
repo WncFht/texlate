@@ -1,4 +1,4 @@
-"""kept_refs 聚合 repo：CiteCard ☆ 收藏的引用条目快照（M4 Phase B）。
+"""kept_refs 聚合 repo：CiteCard ☆ 收藏的引用条目快照。
 
 payload 列存自含 JSON 文本（``{label,text,arxivId,doi,meta}``——dom 路
 ``bib.bibN`` 序数 key 随版本漂移时导出仍可用快照合成）；表无 tenant

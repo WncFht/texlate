@@ -79,7 +79,7 @@ class _ArgsRead:
     def _read_skipws(src: TokenSource, pulled: list[Tok]) -> Tok | None:
         r"""``ws_skip``（全空白含 ``\n\n``）的 token 版。
 
-        ``\lstinline``/``\import`` 第二参等 v1 用 ``ws_skip`` 而非
+        ``\lstinline``/``\import`` 第二参等处跳过全空白而非
         ``ws_skip_arg`` 的位点。读过的 ws token 进 ``pulled``，
         返回首个非空白 token（不 append）。
         """
@@ -208,12 +208,12 @@ class _ArgsRead:
         has_opt: bool = False,
         allow_single_token: bool = True,
     ) -> tuple[list[_ArgTok], int]:
-        r"""v1 ``_args`` 的 token 版：按 argspec 从 ``read()`` 流读参。
+        r"""按 argspec 从 ``read()`` 流读参。
 
         ``pos0`` = cs 名后文件位（零消费时零宽锚点）。返回 ``(args, end)``，
         ``end`` = 最后消费位。每参前置 ws token 记进 ``pulled``——命中并入
-        ``all_toks``（放弃路径 ``_unread_args`` 一并回放，与 v1「pos 不动
-        全量重扫」等价）；未中连同目标 token 一起 ``unread``。
+        ``all_toks``（放弃路径 ``_unread_args`` 一并回放）；未中连同目标 token
+        一起 ``unread``。
 
         组内列扫对价 = ``_walk_spec_toks``（``_aspec_elem`` 归一）——本
         面是拉取/回放契约（``pulled``/``committed``/``all_toks`` 账本 +
@@ -230,7 +230,7 @@ class _ArgsRead:
             pulled: list[Tok] = []
             x = self._peek_nonspace(src, pulled)
             if x is None:
-                # par/EOF 停：ws 回放主流重扫（v1 主循环从 end 续读）
+                # par/EOF 停：ws 回放主流重扫
                 self._unread_pulled(src, pulled)
                 out.append(_ArgTok.empty(fid, end, s))
                 continue
@@ -238,7 +238,7 @@ class _ArgsRead:
                 if x.kind == "lbrace":
                     hit = self._collect_group(src, x, brace=True)
                     if hit is None:
-                        # 组 token 已退回；ws 回放（v1 pos 停原位的等价物）
+                        # 组 token 已退回；ws 回放
                         self._unread_pulled(src, pulled)
                         break
                     inner, closer = hit

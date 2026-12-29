@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：表项类型 + scope 宏表。"""
+r"""``latex/gullet`` 表项类型与 scope 宏表。"""
 
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ class ScopeMacroTable:
         return entry.target if isinstance(entry, Alias) else entry
 
     def env_sig(self, target: str) -> frozenset:
-        r"""Target env 端点宏签名（v1 ``_env_sig`` scope 版）：全链快照。
+        r"""Target env 端点宏签名（全链快照）。
 
         ``(name, kind, scope_depth)`` 三元组集——迟到 ``\def`` 登记/改义/
         scope 弹出使墓标事件面失真即作废（分段器 ``_EnvDeadTok.sig`` 键）。

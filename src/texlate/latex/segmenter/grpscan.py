@@ -1,4 +1,4 @@
-r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）：``_grp_*`` 组内 surface 扫描引擎。"""
+r"""``latex/segmenter`` 组内 surface 扫描引擎（``_grp_*``）。"""
 
 from __future__ import annotations
 
@@ -96,8 +96,7 @@ class _GrpScan:
 
         ``_handle_verb``/``_protect_cs`` 定界支的组内镜像：cs 定界
         （``\\``）由下一 cs token 闭合，其余按 ``kind+text`` 同符配对；
-        ``eol_par`` 与盖了源换行的 space token 是 EOL 上限（W9 同义——
-        定界搜索不过行）。
+        ``eol_par`` 与盖了源换行的 space token 是 EOL 上限（定界搜索不过行）。
         """
         d = toks[j]
         n = len(toks)
@@ -245,7 +244,7 @@ class _GrpScan:
         返回 ``list[str]``——段界在 ``_close_group`` 重拼为同一 run 的
         ``\\n\\n`` 段内分隔（全或无发射：逐段冲刷会把空 ident 尾段交给
         literal 路径丢字节——``\\parbox`` 参内 ``\\par`` 切断的
-        ``}``/``\\end{env}`` 蒸发，hep-ph/9910403 ``\\@iiiparbox``
+        ``}``/``\\end{env}`` 蒸发，如 ``\\@iiiparbox``
         runaway 族）。
 
         返回 ``None`` = 整组 bail（``_close_group`` 转 literal 兜底）：
@@ -616,7 +615,7 @@ class _GrpScan:
                 # 组内 BOUNDARY_TAIL/dimen 尾参（顶层 _handle_boundary 对价，
                 # in_arg=COMMAND 整调用保护）：结构尾参 ``{2mm}``/``[o]``、裸
                 # 操作数 ``\vskip 3pt`` 随命令进 [[CMD]]——裸落 surface 会被
-                # 翻译 ``mm``/``pt``（illegal_unit，loop1 slots①）。
+                # 翻译 ``mm``/``pt``（防 illegal_unit）。
                 # spec 缺席不预吃 ``[opt]``——``\item[label]`` 的 label 是
                 # 可译文本须留 surface（主流同规）。
                 spec = BOUNDARY_TAIL.get(name)
@@ -629,16 +628,14 @@ class _GrpScan:
                 elif spec is not None:
                     # 位序走参——``n`` 槽认裸 cs token（``\setlength\parskip``
                     # 组内形）；旧 ``_grp_call_end`` 只数 ``{..}`` 组，裸名形
-                    # 漏 ``{4pt}`` 进 surface（illegal_unit 波实证：
-                    # 1608.02270 ``\setlength\arraycolsep{2pt}`` 34 处残留）
+                    # 漏 ``{4pt}`` 进 surface（防 ``\setlength\arraycolsep{2pt}`` 残留）。
                     j = self._grp_spec_args_end(toks, i + 1, spec, (), None)
                 self._cat_surf(
                     out, self._grp_ph(PhType.CMD, self._grp_surfs(toks[i:j]))
                 )
                 i = j
                 continue
-            # —— 以下各行镜像 _dispatch 行 13–19 的组内对价（非文本槽位不
-            #    裸进 surface——loop1 slots 修复的组内侧）——
+            # —— 以下各行镜像 _dispatch 行 13–19 的组内对价（非文本槽位不裸进 surface）——
             if name == "\\":
                 j2 = self._grp_bsbs(toks, i)
                 if j2 is not None:
@@ -684,7 +681,7 @@ class _GrpScan:
             if _accent_cs(name):
                 # accent 单参保护（主流 _handle_accent 对价）：{x} 组或
                 # 单 token 参随 cs 进 [[CMD]]——参字母裸落 surface 会被
-                # 翻译（0806.3144 同族，花括号形前由探针兜底、裸参形是洞）。
+                # 翻译（花括号形前由探针兜底、裸参形易漏）。
                 # 走参 = ``["a"]`` 槽列（``_pend_spec_of`` accent 行同形）
                 j = self._walk_spec_toks(
                     toks, i + 1, [_slot_elem(s) for s in _ACCENT_SLOTS]

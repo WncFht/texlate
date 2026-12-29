@@ -28,15 +28,13 @@ from texlate.latex.tables import (
 )
 
 # ---------------------------------------------------------------- 非文本尾参扫
-# 裸操作数/赋值形命令的 dimension 尾（loop1 slots 修复）：``\vskip3pt``、
+# 裸操作数/赋值形命令的 dimension 尾：``\vskip3pt``、
 # ``\\[5pt]``、``\hangindent=.5em``、``\vrule width 2pt``、``\font\cs=cmr10
 # at 12pt`` 的非文本槽位不在 ``{}`` 组内——探针与组参规则都够不着，单位
 # 字母裸进 surface 即被翻译（illegal_unit 主错因）。原子 = cs 操作数
 # （``\hskip \labelsep``）或 NUM+UNIT——UNIT 硬性要求（裸数字不是
 # dimension）。UNIT 不做字母词界前瞻：TeX 单位扫描是定长关键字匹配，
-# ``10ptReceived`` = ``10pt`` + ``Received`` 文本（physics/9901057 实证——
-# ``\baselineskip=10pt`` 后紧跟 Received 无空格，前瞻拒配曾致整尾漏进
-# surface）。``1in`` 后 ``put`` 等同理。
+# ``10ptReceived`` = ``10pt`` + ``Received`` 文本（前瞻拒配会漏整尾进 surface）。``1in`` 后 ``put`` 等同理。
 _DIMEN_NUM = r"(?:\d+[.,]\d*|[.,]\d+|\d+|\.)"
 _DIMEN_UNIT = (
     r"(?:true[ \t]*)?"
@@ -488,8 +486,7 @@ _TAIL_RX = {
     # ``\fontdimen2\font=5pt``/``\countdef\I=5``/``\count0=5``/
     # ``\setbox0=\hbox to3cm``——``by``/``=`` 间隔可省（``\advance\X\Y``），
     # rvalue 后允许 glue 尾（``\advance\S by -2pt plus1pt``）与盒规格尾
-    # （``\setbox`` 的 ``\hbox to<dim>``——``to`` 裸落被译的实证在
-    # hep-th/9703214、``by`` 在 math/9901091）。
+    # （``\setbox`` 的 ``\hbox to<dim>``，``to``/``by`` 裸落会被误译）。
     "arith": re.compile(
         r"(?:"
         + _WS_NOPAR

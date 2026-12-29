@@ -111,11 +111,10 @@ def _zero_width_hit(fc: str) -> bool:
 def _term_hit(en: str, fc: str) -> bool:
     """折后 corpus ``fc`` 上的术语词边界命中判定（``doc_filter`` 热路径）。
 
-    逐术语 ``re.search``（O(#terms × corpus 字节)——725 词 × 150KB 实测
-    ~1.05s/篇）换成 corpus 一次 ``_afold`` + 首词 ``str.find`` 锚定 +
-    ``_seam_match`` 缝扫（~15×）。与 ``tests/fuzz/test_fuzz_glossary.py`` 的
-    ``_oracle_term_hit`` 同算法——``test_fuzz_doc_filter_oracle`` 差分钉。
-    空/纯缝 en 退化 ``_zero_width_hit``（旧零宽断言口径保持）。
+    逐术语 ``re.search`` 退化为 O(#terms × corpus 字节)，故换成 corpus 一次
+    ``_afold`` + 首词 ``str.find`` 锚定 + ``_seam_match`` 缝扫。与
+    ``tests/fuzz/test_fuzz_glossary.py`` 的 ``_oracle_term_hit`` 保持同算法。
+    空/纯缝 en 退化 ``_zero_width_hit``（零宽断言口径）。
     """
     words = [_afold(w) for w in _TERM_SPLIT_RX.split(en.strip()) if w]
     if not words:

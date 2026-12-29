@@ -1,7 +1,6 @@
 """L1 PDF 双语对位收口包（named-dest 锚点链 + seq 级精确位置对位）。
 
-合并原顶层 ``texlate.align`` 与 ``texlate.server.seqpos`` 至 ``compile`` 层，
-静态导出；CLI 与 Server 共用同一实现。
+CLI 与 Server 共用同一静态导出实现。
 """
 
 from __future__ import annotations

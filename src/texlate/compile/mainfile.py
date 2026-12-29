@@ -45,8 +45,7 @@ _MAIN_TEX_SUFFIXES = (".tex", ".ltx")
 _MASS_FILE_CAP = 1024
 
 #: ``filecontents`` 环境成员抽取：``\begin{filecontents[*]}{name}`` 写的文件
-#: 物理不在包内，但编译时 TeX 会把它落到工作目录再 ``\input``——自解包形态
-#: （1502.06414 index_preprint.tex：50+ 成员包真 doc，外层尾行 ``\input{index}``）。
+#: 物理不在包内，但编译时 TeX 会把它落到工作目录再 ``\input``——自解包形态。
 #: 遮盖视图把环境连 begin 行整体抹平，抽取必须在 ``keep_verbatim`` 视图做：
 #: 注释内的伪 ``\begin{filecontents}`` 已被抹掉，成员体原样保留。
 _FILECONTENTS_BEGIN_RX = re.compile(
@@ -62,9 +61,7 @@ _PREF_BASENAMES = ("main.tex", "paper.tex", "ms.tex")
 
 #: 附件/存档件名指纹（``_-``/``.`` 词元边界，逐路径段匹配）：supp/appendix/si
 #: 补充材料族 + old/archive/backup 版本存档族。整件附件档与薄壳编排 main
-#: 同十进制量级桶时文件大小会反选——2303.16206 ``supp.tex`` 压
-#: ``iclr2023_conference.tex`` 壳、2503.16248 ``old-main.tex`` 压
-#: ``00_main.tex`` 壳、2609.19320 ``SI_Appendix.tex`` 压 ``root.tex`` 实证；
+#: 同十进制量级桶时文件大小会反选整件附件/存档档压过薄壳编排 main；
 #: 命中者沉底先于名加成裁决。短词元（si/sm/app/old/bak）只收边界整词——
 #: ``simulation``/``application`` 类真文档名不误伤。
 _AUX_NAME_RX = re.compile(
@@ -75,8 +72,7 @@ _AUX_NAME_RX = re.compile(
 )
 
 #: ``\title`` 参数的附件自报指纹：整题即 "Supplementary Material" 类，或
-#: 尾段以 ``-``/``:`` 等分隔后接 supplement/appendix 族词
-#: （2303.16206 ``supp.tex`` 题 "… - Supplementary"）。中段裸词不算——
+#: 尾段以 ``-``/``:`` 等分隔后接 supplement/appendix 族词。中段裸词不算——
 #: "Dietary Supplement …" 类真论文题不误伤。
 _AUX_TITLE_RX = re.compile(
     r"(?:^\s*(?:supplement(?:ary|s|al)?|supporting\s+information|"
@@ -242,9 +238,8 @@ def _closure_has_document(
 ) -> bool:
     r"""``\begin{document}`` 在本体或 ``\input`` 传递闭包任一文件中可见。
 
-    编排壳 main（``\documentclass`` + ``\input{body}``，bd 落在被拉入的
-    子文件——cs/0408015 ``main.tex→body.tex``、2105.00092
-    ``main.tex→begin.tex`` 形态）按本谓词收为候选；闭包文件与本体同在
+    编排壳 main（``\documentclass`` + ``\input{body}``，bd 落在被拉入的子文件）
+    按本谓词收为候选；闭包文件与本体同在
     遮盖视图判定，注释掉的 bd/``\input`` 不计。``virtual`` 提供
     filecontents 虚拟成员表（自解包形态）时磁盘缺席再探虚拟文件。
     """
@@ -265,9 +260,7 @@ def _closure_has_docclass(
 ) -> bool:
     r"""``\documentclass``/``\documentstyle`` 在本体或 ``\input`` 闭包可见。
 
-    W99 形态：docclass 写在被 ``\input`` 拉入的 helper 里（0905.2435
-    ``body.tex`` ``\input seki-deckblatt-3`` → helper 内
-    ``\documentclass[twoside,12pt]{\whatSEKIDOCUMENTCLASS}`` 宏参类名），
+    docclass 写在被 ``\input`` 拉入的 helper 里（含宏参类名）时，
     主文件本体零声明但 TeX 编译照常——候选识别与 bd 同口径走闭包。
     """
     if DOCCLASS_RX.search(text):
@@ -291,8 +284,7 @@ def _body_mass(
     裸 body 长度分不出「1K 的 ``\include`` 编排壳」与「1.5K 的 tikz 图」，
     故按「这篇 document 实际拉进多少 .tex 内容」计：本体 body 可见非空白
     字符 + body 内 ``\input``/``\include`` 可解析目标的传递闭包逐文件
-    同口径计数（1803.02985 E 桶：thesis.tex 本体 ~0.7K/闭包 ~400K，
-    standalone 图 body ~1.5K/闭包 0）。环引由 visited 集收，规模上界
+    同口径计数。环引由 visited 集收，规模上界
     ``_MASS_FILE_CAP``。
     """
     mass = len(re.sub(r"\s", "", body))
@@ -306,23 +298,17 @@ def find_main_tex(root: Path) -> Path | None:  # noqa: C901, PLR0912 — 候选�
 
     候选门槛：`\documentclass`/`\documentstyle` 必须在文件本体（遮盖视图），
     `\begin{document}` 允许落在本体的 `\input`/`\include` 传递闭包内——
-    编排壳 main 只拉子文件、bd 在下游（cs/0408015、2105.00092 形态）。
+    编排壳 main 只拉子文件、bd 在下游。
 
     排序：附件/存档件沉底（路径段词元命中 supp/appendix/archive 族或
-    ``\title`` 自报附件——同量级桶平时文件大小会让整件 supp/old 档
-    压过薄壳编排 main：2303.16206/2503.16248/2609.19320 实证）→
-    main/paper/ms 名（只在候选最浅层生效——子目录 ``main.tex`` 不再
-    全局抢槽，2210.03294 ``4Num_Example/main.tex`` 实证）→ 英文正文
-    优先（多语种版本不靠 UTF-8 字节数
-    排序——多字节文字系统性吃亏；名先于语种——译后 splice 树主档变
-    CJK 众数，语种档会把真 main 输给 standalone 英文表档，
-    ds209diag #191 四格误选实证）→ 模板参档后置（``\documentclass``
-    的 ``[...]`` 里含控制序列 = 类文档模板算选项，如 aipguide
-    ``[\optionlist]{aipproc}``；真论文写字面选项——1206.0565 类发行
-    捆绑包中 guide/check 档 body 量比正主还大，需在深度/量级前挡下）
-    → 目录深度 → 实质 body 量级
-    （`\begin{document}` 后可见字符 + `\input` 闭包的十进制位数——
-    standalone 图档/document 薄壳与真 main 分野，1803.02985 E 桶修法；
+    ``\title`` 自报附件，避免同量级桶平时压过薄壳编排 main）→
+    main/paper/ms 名（只在候选最浅层生效，防子目录 ``main.tex`` 抢槽）→
+    英文正文优先（多语种版本不靠 UTF-8 字节数排序；名先于语种，避免译后
+    主档变 CJK 众数时输给 standalone 英文表档）→ 模板参档后置
+    （``\documentclass`` 的 ``[...]`` 里含控制序列 = 类文档模板算选项，
+    如 aipguide ``[\optionlist]{aipproc}``）→ 目录深度 → 实质 body 量级
+    （`\begin{document}` 后可见字符 + `\input` 闭包的十进制位数，
+    区分 standalone 图档/薄壳与真 main；
     只仲裁量级差，近等值回退文件大小，避免 `ver1/`、`old/`、diff 档
     这类版本目录副本被几个百分点翻盘）→ 文件大小。
     """
@@ -374,8 +360,8 @@ def find_main_tex(root: Path) -> Path | None:  # noqa: C901, PLR0912 — 候选�
             continue
         _admit(rel, text)
     if not candidates:
-        # W99 二遍（纯增量——只把 ``<none>`` 翻成 main，不搅动已有池序）：
-        # docclass 可经 ``\input`` 闭包供给（helper 文件/W99 宏参类名，
+        # 二遍（纯增量——只把空池翻成 main，不搅动已有池序）：
+        # docclass 可经 ``\input`` 闭包供给（helper 文件/宏参类名，
         # 或 filecontents 虚拟成员）——本体无声明但 bd+dc 双闭包齐者入池。
         for p, rel, text in scanned:
             if not (
@@ -410,8 +396,7 @@ def find_main_tex(root: Path) -> Path | None:  # noqa: C901, PLR0912 — 候选�
     }
 
     # 名加成只计候选最浅层——任意深度 ``main.tex`` 全局抢名槽会让示例/
-    # 实验子目录的薄档压过根层真 main（2210.03294 ``4Num_Example/main.tex``
-    # 压 ``EoS_iclr2023.tex`` 壳实证）。
+    # 实验子目录的薄档压过根层真 main。
     pref_depth = min(len(Path(rel).parts) for rel in candidates)
 
     candidates.sort(
@@ -430,7 +415,7 @@ def find_main_tex(root: Path) -> Path | None:  # noqa: C901, PLR0912 — 候选�
 
 #: ``classify_no_main`` 的 plain-TeX/AMS-TeX 指纹：``\magnification``/``\magstep``
 #: /``\bye``/``\font\<cs>`` 装载原语、裸 ``\end``（负向断言挡 ``\end{env}``）、
-#: ``\input`` 的 209 前宏包名（attr 报告 §1.2 实测集 + gr-qc/9901068 补）。
+#: ``\input`` 的 209 前宏包名。
 #: 只在无 dc/ds 的空池上判定——LaTeX 工程到不了这层，指纹误伤面天然有界。
 _PLAIN_TEX_RE = re.compile(
     r"\\magnification\b|\\magstep\b|\\bye\b|\\font\\|\\end\b(?!\s*\{)"
@@ -441,7 +426,6 @@ _PLAIN_TEX_RE = re.compile(
 def classify_no_main(root: Path) -> str | None:
     r"""``find_main_tex`` 空池归因：确认不可修的上游形态 → 子码；存疑 → ``None``。
 
-    P-D 细分（bench/results/no-main-tex-attr-2026-09-17/report.md §3）——
     全树 ``*.tex`` 遮盖视图（注释/verbatim 内命中不算）上归桶：
 
     - ``"latex209"``：无 ``\documentclass`` 但有 ``\documentstyle``——209 时代

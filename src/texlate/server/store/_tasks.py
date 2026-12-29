@@ -173,10 +173,8 @@ class TaskRepo(_Repo):
 
         ``partial`` 不收：partial 是降级交付（inject/route reject、修复链未
         收敛），``_finish_reuse`` 会原样镜像其终态 + ``error_json``——把腐
-        产物克隆给后来者等于毒传播（``t_f74894ebc691aaf4`` 缺包 partial
-        被 reuse 克隆给 ``t_74d635d226e68251`` 实证）。partial 命中方请
-        走真跑（修复链可能收敛成 done）。``mock_run`` 标记行同不收（M1：
-        mock 译文复用即毒传播——命中方走真跑）。
+        产物克隆给后来者等于毒传播。partial 命中方应走真跑（修复链可能
+        收敛成 done）。``mock_run`` 标记行同样不收，避免 mock 译文被复用。
         """
         row = self.conn.execute(
             "SELECT * FROM tasks WHERE cache_key = ? AND status = 'done'"  # noqa: S608 -- _MOCK_RUN_EXCLUDE 是模块内常量片段，非外部输入
@@ -265,7 +263,7 @@ class TaskRepo(_Repo):
 
     # ------------------------------------------------------------ 状态迁移
 
-    def transition(  # noqa: C901, PLR0913 -- 状态机守卫 + 字段表平铺即 §3.3
+    def transition(  # noqa: C901, PLR0913 -- 状态机守卫 + 字段表平铺
         self,
         task_id: str,
         to: str,
@@ -276,14 +274,14 @@ class TaskRepo(_Repo):
         error: dict[str, Any] | object | None = _UNSET,
         force: bool = False,
     ) -> dict[str, Any]:
-        """守卫迁移。``force`` 为 worker 内部通道（状态机正向推进）。
+        """守卫迁移。``force`` 为 runner 内部通道（状态机正向推进）。
 
         API 侧只允许 cancel（ACTIVE→cancelled）与 retry
         （RETRYABLE_FROM→queued）——其余迁移一律 TransitionError。
 
         读 - 判 - 写（get → 守卫判定 → UPDATE）整体同步执行、无 await：
-        单写者纪律下全部调用都在 loop 线程串行（worker 线程经
-        ``_on_loop`` 回弹；``check_same_thread`` 缺省开——越线程直调
+        单写者纪律下全部调用都在 loop 线程串行（工作线程经事件循环
+        回弹；``check_same_thread`` 缺省开——越线程直调
         当场 ``ProgrammingError`` 炸响而非静默竞写），判定与写之间无
         插入窗，不需要 ``UPDATE ... WHERE status=?`` 条件写兜底。
         """
@@ -320,7 +318,7 @@ class TaskRepo(_Repo):
                 fields["finished_at"] = time.time()
                 fields["stage"] = None
             if to == "queued":
-                # 重入队：清 worker 认领标记与 stage
+                # 重入队：清认领标记与 stage
                 fields["worker_id"] = None
                 fields["stage"] = None
                 fields["error_json"] = None
@@ -358,7 +356,7 @@ class TaskRepo(_Repo):
         )
 
     def recover_startup(self) -> dict[str, int]:
-        """启动恢复（§3.4.4）：遗留 ACTIVE → interrupted；header 源 → needs_auth。"""
+        """启动恢复：遗留 ACTIVE → interrupted；header 源 → needs_auth。"""
         active = tuple(ACTIVE_STATUSES - {"queued"})
         qmarks = _qmarks(active)
         with self._tx() as conn:

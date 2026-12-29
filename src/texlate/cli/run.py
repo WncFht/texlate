@@ -150,8 +150,7 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     非法 JSON 响应与 needs_auth 终态。
 
     ``--server URL`` 切换为瘦客户端：``POST /api/arxiv/{id}/translate`` →
-    2s 快照轮询（web-layer §7 开放问题 1 明列的等价通道，不依赖 SSE
-    客户端栈）→ 产物 sha256 校验下载。同 cache_key 重跑会自然
+    2s 快照轮询（不依赖 SSE 客户端栈）→ 产物 sha256 校验下载。同 cache_key 重跑会自然
     attach 到进行中任务（409 duplicate_active 复用其 task_id）。
     """
     # typer min=0.0 拦不住 nan（nan<0 恒假）——非有限秒数让超时/等待语义失效
@@ -199,7 +198,7 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
         raise typer.Exit(1)
 
     # --work-dir 保护由 _populate_work_dir 收口；整个填充 + 管线都在 try 内，
-    # 保证 mkdtemp 临时目录在 copytree 失败时也清掉（原先泄漏）。
+    # 保证 mkdtemp 临时目录在 copytree 失败时也清掉。
     work = (
         work_dir.expanduser()
         if work_dir is not None

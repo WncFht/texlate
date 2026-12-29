@@ -24,8 +24,7 @@ _MOCK_TOKEN_RX = re.compile(
     r"⟨\d+(?:-\d+)?⟩|\[\[[A-Z_]+_\d+\]\]|\[\[[A-Z][A-Z_]*\]\]|\\[a-zA-Z@]+\*?|\\(?!\[\[).|[][(){}|~$&]"
 )
 #: 行内字母 run（mock 译文替换单位；``[^\n]`` 不跨行——保住换行布局）
-#: 勘误 2026-09-17（登记不修）：ASCII 盲区——西里尔/希腊文等非 ASCII 散文
-#: 原样回显不进译文（scout-triage-2026-09-17 F-echo 1 格，low）。
+#: 已知盲区：仅匹配 ASCII 字母 run，西里尔/希腊文等非 ASCII 散文原样回显。
 #: 本件是 bench ``specs/_qualframe._mock_translate`` 的同名同源单源——
 #: bench 侧应 import 本叶而非自持副本（token/prose-run/zh 串三件套漂移面）。
 _PROSE_RUN_RX = re.compile(r"[a-zA-Z][^\n]*[a-zA-Z]|[a-zA-Z]")
@@ -56,7 +55,7 @@ def unwrap_untrusted(user: str) -> str:
 _MOCK_HEAD_RX = re.compile(r"^\[\d+\](?:[ \t]|$)")
 _MOCK_BATCH_MIN_HEADS = 2
 
-#: mock 译文密度：每 ~8 个英文字符折一倍 ``MOCK_ZH``——E24 token 比带
+#: mock 译文密度：每 ~8 个英文字符折一倍 ``MOCK_ZH``——token 比带
 #: [0.3,3.0] 下 mock 输出须贴近真实 CJK 密度（4 字固定桩对任何
 #: est≥10 的 src 都是坍缩比，会触发 length error 假 fault）。
 _MOCK_ZH_PER_CHARS = 8

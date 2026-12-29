@@ -305,7 +305,7 @@ def share_pack(
     """本地任务产物 → ``{share_key}.share.zip``（opt-in 分享到社区缓存的第一步）。
 
     key_parts 七组分来源：``arxiv_id``/``version`` 取任务行钉版形
-    （worker fetch 后落 ``{id}v{N}``）、``model``/``target_lang`` 取任务行、
+    （fetch 后落 ``{id}v{N}``）、``model``/``target_lang`` 取任务行、
     ``prompt_ver``/``pipeline_ver`` 取本装管线常量、``glossary_hash`` 由
     自定义术语表层内容派生——取不到一律显式报错，不编造进键。
     """
@@ -389,8 +389,7 @@ def share_unpack(
     """``.share.zip`` → 校验解包 + 打印 manifest 摘要。
 
     只机械校验格式/share_key 自洽/逐产物 sha256 对账——译文可信度由
-    消费端重跑 splice/validate/compile 保证（2026-09-16-shared-cache.md §5 信任
-    模型），本命令不解语义无信任。
+    消费端重跑 splice/validate/compile 保证，本命令不解语义无信任。
     """
     stem = bundle.name.removesuffix(".share.zip")
     if not stem or stem == bundle.name:

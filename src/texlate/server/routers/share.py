@@ -1,6 +1,6 @@
 """share 域路由：``.share.zip`` 导入（校验解包→建行）与终态任务事后打包发布。
 
-原 ``create_app`` share 导入/导出两端点 + manifest key_parts 白名单闸
+share 导入/导出两端点 + manifest key_parts 白名单闸
 + share.zip 任务目录镜像登记（产物面 ``share.zip`` kind）。
 """
 
@@ -125,7 +125,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         端点只做机械校验（``unpack_share``：format/share_key 自洽/逐产物
         sha256 对账）+ key_parts 白名单（arxiv_id 形态、target_lang ∈
         TARGET_LANGS、model 合法性、version 钉版形 ``vN``）；译文可信度
-        由 worker ``_run_share`` 全链重跑承担（2026-09-16-shared-cache.md §5）。
+        由 runner ``run_tex_or_share`` 全链重跑承担。
         model/lang/arxiv_id/version 一律取 manifest key_parts（内容生产
         者口径）——与上传者自身 model 设置不同**不拒**：包自描述，任务行
         记 manifest 真值，上传者配置不进寻址。``cache_key`` 按钉版形态
@@ -224,7 +224,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 ) from None
             except Exception:
                 # 落盘/解包/校验/建行/入队任何失败（含 _ApiError 与非预期异常）
-                # ——task 目录一并收掉，不留孤儿（upload 端点 B4 同口径）
+                # ——task 目录一并收掉，不留孤儿
                 await deps.drop_task_dir(tid)
                 raise
             if str(row["id"]) != tid:
@@ -236,10 +236,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
 
     @app.post("/api/task/{task_id}/share/pack", response_model=SharePackResponse)
     async def share_pack(request: Request, task_id: str) -> Response:  # noqa: C901, PLR0911 -- 守卫阶梯平铺
-        """终态任务事后打 ``.share.zip``（2026-09-16-shared-cache.md §6「完成后提示分享」服务端面）。
+        """终态任务事后打 ``.share.zip``。
 
-        与 worker ``_maybe_share_pack`` 完成钩同口径：key_parts 由
-        ``worker.share_pack_manifest`` 从任务行现值派生，产物取
+        与 runner ``maybe_share_pack`` 完成钩同口径：key_parts 由
+        ``share_pack_manifest_for_row`` 从任务行现值派生，产物取
         ``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial
         包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``
         （html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk

@@ -1,4 +1,4 @@
-"""上传物 unpack/sniff 安全件（原 ``worker.py`` 上传解包段，与类无关）。"""
+"""上传物 unpack/sniff 安全件。"""
 
 from __future__ import annotations
 
@@ -292,9 +292,7 @@ def _validate_gzip_path(path: Path, *, max_inflated: int = MAX_INFLATED) -> bool
 def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | None]:
     r"""上传载荷统一分类 → ``(类别, SniffResult|None)``。
 
-    ``sniff_upload``（任务 kind 路由）的判据级联；``worker/fetch._fetch_upload``
-    （``upload_tex`` 解包分派）曾自持一份序相反的级联（``sniff()`` 先于
-    ``PK`` 判定），收编目标是同消费本函数。统一序：
+    ``sniff_upload``（任务 kind 路由）的判据级联。统一序：
     ``%PDF`` → ``PK\x03\x04`` → tar/single_gz(``sniff``) → tex 后缀/可解码
     文本 → ``unknown``。tar/single 分支的解压载荷随 ``SniffResult`` 返回，
     消费方直喂 ``unpack_sniffed`` 不二次 gunzip。
@@ -314,7 +312,7 @@ def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | Non
 
 
 def sniff_upload(data: bytes, filename: str) -> str:
-    """上传魔数路由（§2.4）→ ``upload_pdf|upload_tex|docx|epub|unknown``。
+    """上传魔数路由 → ``upload_pdf|upload_tex|docx|epub|unknown``。
 
     判据级联单源在 ``_classify_upload``；本函数只做 kind 映射，zip 容器再经
     ``_zip_kind`` 细分 docx/epub。

@@ -1,9 +1,9 @@
-"""seqpos.assemble — 双侧位置合成 + 句级几何缓存装配 (seqpos 子包叶)。
+"""``compile.align.assemble`` — 双侧位置合成 + 句级几何缓存装配。
 
 原生 ``tlxs.*`` 双侧构建直接从 ``pypdf`` ``named_destinations`` 推导 ``seqpos``
 （零 PyMuPDF ``rawdict``、零字符流扫描、零 ``sentmap``）；非原生构建走单次
 ``_char_stream`` 遍历同时产出 ``seqpos`` 与 ``sentmap``。``align_for_build`` 是
-唯一缓存入口，按 ``SEQPOS_CACHE_VERSION = 8`` 原子写入 ``seqpos.json`` 与可选
+唯一缓存入口，按 ``SEQPOS_CACHE_VERSION`` 原子写入 ``seqpos.json`` 与可选
 ``sentmap.json``。
 """
 

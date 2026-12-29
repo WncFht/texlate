@@ -37,8 +37,7 @@ if TYPE_CHECKING:
 #: protect-block 散文白名单：``\markright``/``\markboth`` 运行头与
 #: ``\address``/``\institute``/``\affiliation`` 机构隶属段装的是真散文
 #: （界外项「protect-block 第三分支同型蒸发」核销）。``\author`` 不入——
-#: ``\and`` 连名过 4 词门会把人名抬进译文面（专名翻译有害 + W56 内嵌
-#: 图面）；``\date``/``\email``/``\orcid``/``\recdate``/``\publishedin``
+#: ``\and`` 连名过 4 词门会把人名抬进译文面（避免专名误译）；``\date``/``\email``/``\orcid``/``\recdate``/``\publishedin``
 #: 等是日期/标识元数据非散文槽位，词链门天然不中也无需挖。
 _PROSE_BLOCK_NAMES = frozenset(
     {"markright", "markboth", "address", "institute", "affiliation"}
@@ -74,10 +73,7 @@ _BODY_CS_NAMES = frozenset(
 
 class _ArgsProse(_ArgsRead):
     # ------------------------------------------------------------ 宿主契约（ty 静态面）
-    # god-class 机械拆分的静态代价：``Segmenter``（``__init__.py``）经 mixin
-    # 链注入的状态/方法在本文件孤检时对 ty 不可见——``TYPE_CHECKING`` 声明
-    # 即契约，签名与宿主 mixin（``core.py``/``mainloop.py``/``pending.py``）
-    # 定义保持一致；宿主签名改动时同步此处。
+    # 宿主契约：``Segmenter`` 经 mixin 注入的状态/方法，签名须与宿主定义同步。
     if TYPE_CHECKING:
         # ``_Core.__init__`` 注入的状态
         state: ScanState
@@ -149,8 +145,8 @@ class _ArgsProse(_ArgsRead):
         ``key=`` 起头的 keyval 组不挖——``{pdftitle={长标题}}`` 值内散文会连
         ``key=`` 键位一起抬进译文面（``_keyval_tail_end`` 同款形状门，
         ``\setkeys`` 炸面）；逗号分隔机读名单同罩——``{arrows, automata,
-        backgrounds, calendar}`` 类库/包/文件列抠出翻译即断链（1907.03868
-        实遇）。``\index``/``\label`` 整调用判形前剥除——零宽标记不当隔墙
+        backgrounds, calendar}`` 类库/包/文件列抠出翻译即断链。
+        ``\index``/``\label`` 整调用判形前剥除——零宽标记不当隔墙
         （参内嵌句面）。内容剔注释+cs 后 ≥4 连词即散文。
         """
         if a.fe <= a.fs or a.cs <= a.fs:

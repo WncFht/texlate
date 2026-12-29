@@ -9,15 +9,15 @@ r"""``\input/\include`` 展平（docs/spec/latex-pipeline.md）。
 - 注释内 ``\input`` 在 Mouth 层吞掉天然不触发；verbatim env / ``\verb`` 内不触发。
 - ``\subfile``/``\includestandalone`` 展开时剥 document 壳
   （``\begin{document}`` 前与 ``\end{document}`` 起的内容丢弃——子文件自带
-  document 壳时正文才能见光，``\end{document}`` 只在顶层截停，2609.06443 实修）。
+  document 壳时正文才能见光，``\end{document}`` 只在顶层截停）。
 - 防护：``MAX_INPUTS=8`` 深度 + ``_seen`` 祖先栈断环
-  （W12 已修：栈内命中断真环，兄弟位合法重包含照常内联；
+  （栈内命中断真环，兄弟位合法重包含照常内联；
   主文件路径在 ``parse_file`` 预种——``\input{self}`` 直接断）。
   ``openin_any`` 等价闸：候选 real path 必须落在已解析
   根集（file_dir/root_dir/top_dir）内——``..``/绝对路径/根内
   symlink 指出界的候选按 miss 处理，永不进 ``read_bytes``
-  （不可信 e-print 经 ``\input`` 读本机文件 = 外泄面；与 v2
-  ``gullet`` 共用 ``resolve_input`` 同一实现）。``\includeonly`` 忽略。
+  （防不可信 e-print 经 ``\input`` 读本机文件；与 ``gullet`` 共用
+  ``resolve_input``）。``\includeonly`` 忽略。
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def strip_doc_shell(tex: str) -> str:
 
     找不到 ``\begin{document}`` → 原样返回；只有壳标记残缺时尽力取正文。
     壳标记查找跑 ``mask_tex`` 视图——注释/逐字里的假 ``\begin{document}``
-    （arXiv 子文件常见注释掉的备用壳）不参与定位（W11 同源修复）。
+    （arXiv 子文件常见注释掉的备用壳）不参与定位。
     """
     masked = mask_tex(tex)
     b = BEGIN_DOC_RX.search(masked)
@@ -75,10 +75,9 @@ def resolve_input(
 ) -> str | None:
     r"""``\input`` 查找序唯一实现：including 目录 → 根目录 → paper topdir → basename 补 ``.tex``。
 
-    v2 ``gullet/input.py`` ``_resolve_input`` 与本模块 ``_resolve`` 同调此口
-    ——语义以 v2 为准（F8 扩展名序、resolved 命中归并）。``top_dir`` 是论文
-    顶层目录兜底（深位 root 文件按 e-print 根的相对路径 ``\input``，
-    hep-ex/0307068 ``./LaTeX/zeus/…`` 实例）；空串/None 不作根
+    ``gullet/input.py`` ``_resolve_input`` 与本模块 ``_resolve`` 同调此口。
+    ``top_dir`` 是论文顶层目录兜底（深位 root 文件按 e-print 根的相对路径
+    ``\input``）；空串/None 不作根
     （``Path("")`` 会按 cwd 解析，同为泄漏面）。
 
     ``openin_any`` 等价闸：候选的 **real path** 必须落在已解析
@@ -86,7 +85,7 @@ def resolve_input(
     symlink 指出界一律按 miss，永不进 ``read_bytes``（敌意 e-print 经
     ``\input`` 读本机文件 = 外泄面）。
 
-    扩展名序（F8）：``fname`` 无扩展名 → 先 ``.tex``/``.TEX`` 补全再
+    扩展名序：``fname`` 无扩展名 → 先 ``.tex``/``.TEX`` 补全再
     裸名（TeX 对无扩展名 ``\input`` 追加 ``.tex``——裸名垃圾文件不得
     压过 ``foo.tex``）；带显式扩展名 → 原样查找不追加。
     """
@@ -106,7 +105,7 @@ def resolve_input(
 
         存在性判在 resolved 形上——``resolve`` 对缺席中间目录做词法 ``..``
         消解（``sub/../x`` 里 sub 缺席时也归并出 ``x``），与 TeX 开件语义
-        对齐（v2 口径；symlink 环/NUL 按 miss——字节扫描可递 NUL 名，
+        对齐（symlink 环/NUL 按 miss——字节扫描可递 NUL 名，
         ``ValueError`` 一并收）。
         """
         try:
@@ -121,7 +120,7 @@ def resolve_input(
     # 历史第三段「各根 × 裸名」恒被首段候选覆盖，不再单开。
     # 「有无扩展名」判据 = 尾段字母起头——``Path.suffix`` 把词干点号误当
     # 扩展名（arXiv ``N.N_name`` 命名族 ``2.1.10_CC`` → ``.10_CC``），漏补
-    # .tex 即漏解（e116 实证 67/74 件 missing_input）；``.tex`` 独认则
+    # .tex 即漏解；``.tex`` 独认则
     # ``defs.sty`` 显式扩展名被追加的 ``defs.sty.tex`` 影子压过。
     sfx = Path(fname).suffix
     names = (
@@ -147,7 +146,7 @@ def _resolve(
 
 
 def read_input_blob(path: str) -> bytes:
-    r"""``\input`` 目标字节读取 + tar 伪装闸（``_read_file``/v2 gullet 共用）。"""
+    r"""``\input`` 目标字节读取 + tar 伪装闸（``_read_file``/``gullet`` 共用）。"""
     blob = Path(path).read_bytes()
     if is_tar_disguised(blob):
         # tar 伪装件——成员字节经 decode_tex（永不抛）解出假散文，内联进
@@ -207,7 +206,7 @@ def flatten_inputs(  # noqa: C901, PLR0912, PLR0913, PLR0915 — 单遍逐字符
                 # \end{comment} 是体字面，不闭合
                 k = dead_env_end(tex, verb_env, i)
             elif verb_env.startswith("filecontents"):
-                # 与 v2 segmenter 同款锚定（W26）：filecontents 闭环境须行首
+                # 与 segmenter 同款锚定：filecontents 闭环境须行首
                 # 独占——裸 find 会被体内 PostScript/注释的行中 \end 诱饵截短
                 fm = re.compile(rf"(?m)^[ \t]*{re.escape(pat)}").search(tex, i)
                 k = -1 if fm is None else fm.end() - len(pat)
@@ -385,7 +384,7 @@ def _try_input(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — �
     if not fname or "\\" in fname:
         # 含 cs 的文件名是计算式（\@journal\substyle@ext）——无法按字面
         # 解析，非输入尝试：退回走普通逐字面，不计 missing_input
-        # （与 v2 ``_do_input`` 同点滤除，W104 诚实降级口径）
+        # （与 ``_do_input`` 同点滤除，诚实降级口径）
         return None
     hit = _resolve(fname, file_dir, root_dir, top_dir=top_dir)
     if hit is None:
@@ -397,8 +396,7 @@ def _try_input(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — �
     rpath = str(Path(hit).resolve())
     if rpath in seen:
         # seen 是**祖先栈**语义（展开期间驻留、返回后弹出）——只断真环
-        # a→b→a；兄弟位序合法重包含照常内联（W12 修复：曾为全局
-        # once-set，第二个 \input{shared} 的内容整体丢失）。
+        # a→b→a；兄弟位序合法重包含照常内联。
         return None
     try:
         sub = _read_file(hit)

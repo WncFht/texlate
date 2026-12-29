@@ -1,4 +1,4 @@
-"""HTTP 请求层门面：重导出拆分为 ``_http_errors`` / ``_multipart`` / ``_middleware`` / ``_security`` 的公共符号。"""
+"""HTTP 请求层门面：重导出 ``_http_errors`` / ``_multipart`` / ``_middleware`` / ``_security`` 的公共符号。"""
 
 from __future__ import annotations
 

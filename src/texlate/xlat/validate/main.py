@@ -73,7 +73,7 @@ def validate_pair(src: str, zh: str) -> RulesReport:
     """对 ``(src_chunk, zh_chunk)`` 跑 ``_CHECKERS`` 全表检查，返回结构化 verdict。
 
     ``report.ok`` 为 True 即可送 cst/拼回；False 时 ``report.feedback()``
-    的文本可直接进 corrector 的 ``previous_validation_error`` 字段。
+    的文本可直接进重试反馈的 ``previous_validation_error`` 字段。
     """
     rep = RulesReport(src_len=len(src), zh_len=len(zh))
     ctx = _Ctx(src, zh, rep.issues)
@@ -83,9 +83,5 @@ def validate_pair(src: str, zh: str) -> RulesReport:
 
 
 def pair_feedback(src: str, zh: str) -> str:
-    """``validate_pair(src, zh).feedback()``——pipeline.validator 签名对齐版。
-
-    多个调用分支（pipeline / server runner）曾各手写同一 RulesReport→str lambda
-    适配；反馈文本语义归本层。
-    """
+    """``validate_pair(src, zh).feedback()`` 的便捷入口。"""
     return validate_pair(src, zh).feedback()

@@ -19,7 +19,7 @@ class EventRepo(_Repo):
         """事件落盘 → 分配递增 seq；同事务滚动截断到 EVENT_CAP。
 
         任务行已被 ``DELETE`` 的迟到 publish（FK 无从依附，裸 INSERT 会
-        ``IntegrityError`` 炸回 worker）：``INSERT…SELECT…WHERE EXISTS``
+        ``IntegrityError`` 炸回 runner）：``INSERT…SELECT…WHERE EXISTS``
         静默丢弃，返回 ``0`` 哨兵（``0`` 即 snapshot 合成帧 seq，天然
         「未落盘」语义）——调用方据 ``0`` 跳过扇出。正常路径返回
         ``MAX(seq)+1`` 不变。

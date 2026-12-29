@@ -1,4 +1,4 @@
-r"""``latex/gullet`` 子模块——god-class 机械拆分（行为零变）：\def 族。"""
+r"""``latex/gullet`` ``\def`` 族定义与折叠。"""
 
 from __future__ import annotations
 
@@ -53,10 +53,10 @@ class _DefCmd:
         eager: bool = False,
         head: Tok | None = None,
     ) -> Tok | None:
-        r"""``\def\name<参数文本>{体}``（参照 plasTeX ``DefCommand``）。
+        r"""``\def\name<参数文本>{体}``。
 
         参数文本 = ``\name`` 与首个 ``{`` 间全部 token，定义时编译为 spec；
-        ``##`` 检出后体/参数文本同折叠一层（参照 plasTeX ``Primitives``）。
+        ``##`` 检出后体/参数文本同折叠一层。
         ``\edef/\xdef``（``eager``）先对体跑一遍展开再登记（哨兵界标法）。
         ``head`` = ``\long/\outer/\global`` 前缀链首 token（marker span
         从它起算；缺省 = ``trig``）。
@@ -65,7 +65,7 @@ class _DefCmd:
         nt = self._rt_skip(trace)
         # ``active`` 目标不登记：active token 永不查 macros，写进去只会毒同名 cs
         if nt is None or nt.kind != "cs":
-            # 名非 cs = 正文谈 \def 的笔法（v1 _read_def_name None → 静默不记）
+            # 名非 cs = 正文谈 \def 的笔法，静默不记
             self.unread(trace)
             return trig
         mname = nt.text
@@ -89,7 +89,7 @@ class _DefCmd:
             return self._def_fail(trig, trace, "param text illegal")
         if self._has_double_hash(ptext):
             # `##` 在**参数文本**（非体）出现 → 该 def 写深了一层，ptext+ 体同折
-            # （参照 plasTeX ``DefCommand``，判定域为 args；体里的 ## 归 expand_def 管）
+            # 判定域为 args；体里的 ## 归 expand_def 管
             ptext = self._fold_hashes(ptext)
             body = self._fold_hashes(body)
             spec = self._compile_param_text(ptext, has_brace=True)
@@ -175,7 +175,7 @@ class _DefCmd:
 
     @staticmethod
     def _fold_hashes(toks: list[Tok]) -> list[Tok]:
-        r"""``##`` 折叠一层（参照 plasTeX ``Primitives``）：每段 ``#`` 连跑去一。
+        r"""``##`` 折叠一层：每段 ``#`` 连跑去一。
 
         k 个连续 ``#`` + 非 ``#`` → k−1 个 ``#`` 留下。
         """
