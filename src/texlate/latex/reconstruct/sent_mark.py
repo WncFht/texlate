@@ -14,7 +14,7 @@ from texlate.core.sent_split import (
     normalize_sent_groups,
     trim_span,
 )
-from texlate.core.texscan import mask_tex
+from texlate.core.texscan import is_escaped_bs, mask_tex
 from texlate.latex.reconstruct.mark import (
     _NOINDENT_HEAD_RX,
     _is_safe_prose_head,
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 MAX_TLXS_GROUPS: Final = MAX_SENT_GROUPS
 
-_ESCAPE_OR_BRACE_RX: Final = re.compile(r"\\.|[{}]")
+_BRACE_CHAR_RX: Final = re.compile(r"[{}]")
 #: 组内禁止跨 TeX 段落、展示数学或块环境边界（``\par``、空行、``\[``/``\]``、``$$``、``\begin{``），
 #: 以免 ``\pdfstartlink`` 被切入多段水平列表而导致 ``\pdfendlink`` 失配。
 _INTERNAL_VMODE_RX: Final = re.compile(
@@ -42,15 +42,13 @@ def tlxs_id(seq: int, group_idx: int) -> int:
 
 def _brace_delta_and_min(s: str) -> tuple[int, int]:
     r"""返回 ``mask_tex`` 后文本的 ``(净花括号深度, 最低运行深度)``（跳过转义 ``\\{``/``\\}``）。"""
-    depth = 0
-    min_depth = 0
-    for m in _ESCAPE_OR_BRACE_RX.finditer(mask_tex(s)):
-        tok = m.group(0)
-        if tok == "{":
-            depth += 1
-        elif tok == "}":
-            depth -= 1
-            min_depth = min(min_depth, depth)
+    masked = mask_tex(s)
+    depth = min_depth = 0
+    for m in _BRACE_CHAR_RX.finditer(masked):
+        if is_escaped_bs(masked, m.start()):
+            continue
+        depth += 1 if m.group(0) == "{" else -1
+        min_depth = min(min_depth, depth)
     return depth, min_depth
 
 

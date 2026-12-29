@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from texlate.core.nets import needs_seam_space
 from texlate.core.texscan import mask_tex, mask_tex_and_math
-from texlate.core.text import CJK_RANGES, is_cjk_cp
+from texlate.core.text import CJK_RANGES, apply_edits, is_cjk_cp
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket, ws_skip
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import DISPLAY_MATH_ENVS
@@ -31,10 +31,8 @@ def _insert_masked(s: str, rx: re.Pattern[str], piece: str) -> str:
     命中位在等长遮盖视图上取——遮盖位与原串逐字节对齐，逆序回放使前序
     插入不扰后序命中位。``cjk_glue_fix``/``cjk_punct_close_guard`` 同骨架。
     """
-    hits = [m.end() for m in rx.finditer(mask_tex(s))]
-    for pos in reversed(hits):
-        s = s[:pos] + piece + s[pos:]
-    return s
+    hits = [(m.end(), m.end(), piece) for m in rx.finditer(mask_tex(s))]
+    return apply_edits(s, hits)
 
 
 def cjk_glue_fix(s: str) -> str:
@@ -98,9 +96,7 @@ def dblbrace_arg_fix(s: str) -> str:
         )
         for m in _DBL_BRACE_ARG_RX.finditer(masked)
     ]
-    for start, end, repl in reversed(edits):
-        s = s[:start] + repl + s[end:]
-    return s
+    return apply_edits(s, edits)
 
 
 _CJK_MACRO_RX = re.compile(
@@ -119,22 +115,6 @@ def _scan_macro_end(masked: str, start: int) -> int | None:
     if i >= n or masked[i] != "{":
         return None
     return match_brace(masked, i, verbatim=True)
-
-
-def _apply_deletions(s: str, dels: list[tuple[int, int]]) -> str:
-    """删除互不重叠的 ``[start, end)`` 区间（O(N) 切片拼接）。"""
-    if not dels:
-        return s
-    dels.sort()
-    parts: list[str] = []
-    cursor = 0
-    for start, end in dels:
-        if start < cursor:
-            continue
-        parts.append(s[cursor:start])
-        cursor = end
-    parts.append(s[cursor:])
-    return "".join(parts)
 
 
 def _space_run_before(s: str, masked: str, pos: int) -> tuple[int, int] | None:
@@ -489,12 +469,7 @@ def post_display_math_punct_fix(s: str) -> str:
     edits: list[tuple[int, int, str]] = []
     for body_start, close_start, close_end in _iter_display_math_spans(masked, s):
         edits.extend(_dmath_span_edits(s, masked, body_start, close_start, close_end))
-    if not edits:
-        return s
-    edits.sort(key=lambda e: (e[0], e[1]), reverse=True)
-    for start, end, repl in edits:
-        s = s[:start] + repl + s[end:]
-    return s
+    return apply_edits(s, edits)
 
 
 #: 半/全角混配短 ASCII 括号标签（如 ``(a）`` / ``（i)``）→ 统一半角 ``(a)`` / ``(i)``
@@ -522,11 +497,7 @@ def cjk_mixed_paren_fix(s: str) -> str:
             continue
         inner = m.group(1) if m.group(1) is not None else m.group(2)
         edits.append((start, end, f"({inner})"))
-    if not edits:
-        return s
-    for start, end, repl in reversed(edits):
-        s = s[:start] + repl + s[end:]
-    return s
+    return apply_edits(s, edits)
 
 
 def cjk_macro_space_fix(s: str) -> str:
@@ -538,17 +509,17 @@ def cjk_macro_space_fix(s: str) -> str:
     if "\\" not in s or (" " not in s and "\t" not in s and "~" not in s):
         return s
     masked = mask_tex_and_math(s)
-    dels: list[tuple[int, int]] = []
+    edits: list[tuple[int, int, str]] = []
     for m in _CJK_MACRO_RX.finditer(masked):
         if (before := _space_run_before(s, masked, m.start())) is not None:
-            dels.append(before)
+            edits.append((*before, ""))
         arg_end = _scan_macro_end(masked, m.end())
         if (
             arg_end is not None
             and (after := _space_run_after(s, masked, arg_end)) is not None
         ):
-            dels.append(after)
-    return _apply_deletions(s, dels)
+            edits.append((*after, ""))
+    return apply_edits(s, edits)
 
 
 #: CJK 标点与紧随内联文本宏之间注入的零宽可断胶水（``\relax`` 防止 TeX 继续向前扫描 ``plus``/``minus``）。
@@ -649,16 +620,31 @@ def cjk_punct_macro_break_fix(s: str) -> str:
     if "\\" not in s or not any(ch in s for ch in "、；，。："):
         return s
     masked = _mask_pdfstring_args(mask_tex_and_math(s), s)
-    hits: list[int] = []
-    for m in _CJK_PUNCT_MACRO_BREAK_RX.finditer(masked):
-        pos = m.end()
-        if masked[m.start()] == s[m.start()] and masked[pos] == s[pos]:
-            hits.append(pos)
-    if not hits:
-        return s
-    for pos in reversed(hits):
-        s = s[:pos] + _CJK_PUNCT_BREAK_GLUE + s[pos:]
-    return s
+    edits = [
+        (m.end(), m.end(), _CJK_PUNCT_BREAK_GLUE)
+        for m in _CJK_PUNCT_MACRO_BREAK_RX.finditer(masked)
+        if masked[m.start()] == s[m.start()] and masked[m.end()] == s[m.end()]
+    ]
+    return apply_edits(s, edits)
+
+
+#: 译文落稿后确定性修复管线（``reconstruct`` / ``_realign_spans`` / ``emit`` 单源）。
+POST_FIXES = (
+    cjk_glue_fix,
+    post_display_math_punct_fix,
+    cjk_mixed_paren_fix,
+    cjk_punct_close_guard,
+    dblbrace_arg_fix,
+    cjk_macro_space_fix,
+    cjk_punct_macro_break_fix,
+)
+
+
+def apply_post_fixes(text: str) -> str:
+    """按 ``POST_FIXES`` 固定顺序执行全部译文落稿后确定性修复。"""
+    for fn in POST_FIXES:
+        text = fn(text)
+    return text
 
 
 #: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上会融合成更长 cs 名（如 ``\itemFSU``）。

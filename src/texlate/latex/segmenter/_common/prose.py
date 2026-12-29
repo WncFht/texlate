@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from texlate.latex.tables import CS_RX, WORD_RX
+
 # ------------------------------------------------------------- 散文参门控
 # 调用点散文参判定的单源管线：流侧 ``_opaque_arg_prose``（``file_texts``
 # 切片喂 ``_prose_text_hit``）、组内 ``_prose_arg_hit``/``_grp_opaque_args``
@@ -69,11 +71,10 @@ _ZERO_WIDTH_ARG_RX = re.compile(r"\\(?:index|label)\s*(?:\[[^\]\n]*\]\s*)?\{[^{}
 # 剔 ``%`` 注释与 cs（``\emph`` 类名不计词），再要 ≥4 个 ``[A-Za-z]{2,}``
 # 连词（容标点分隔）、非全大写缩写列——``\sortbibitem{KEY}``/``\bibinfo{f}``
 # 的 cite-key/字段名参天然不命中，逐参内容判定（参位白名单会断 key 链）。
-_OPAQUE_ARG_STRIP_RX = re.compile(r"%[^\n]*|\\[A-Za-z@]+|\\.")
+_OPAQUE_ARG_STRIP_RX = re.compile(r"%[^\n]*|" + CS_RX.pattern)
 _OPAQUE_ARG_PROSE_RX = re.compile(
     r"[A-Za-z]{2,}(?:[ \t]*[,;:'’\-–—()/&]*[ \t\n]+[A-Za-z]{2,}){3,}"
 )
-_OPAQUE_ARG_WORD_RX = re.compile(r"[A-Za-z]{2,}")
 
 #: 吞块宏名闸（opaque 分支 + 探针分支同罩）：``\comment{...}`` 按惯例是隐藏批注
 #: 宏（comment.sty / 作者自定义 ``\newcommand{\comment}[1]{}``），参内散文
@@ -95,7 +96,7 @@ _DEAD_TAIL_NAMES = frozenset({"replaced"})
 def _prose_word_hit(text: str) -> bool:
     r"""剔净文本的词链判据：≥4 个 ``[A-Za-z]{2,}`` 连词、非全大写 → 散文。"""
     for mm in _OPAQUE_ARG_PROSE_RX.finditer(text):
-        words = _OPAQUE_ARG_WORD_RX.findall(mm.group(0))
+        words = WORD_RX.findall(mm.group(0))
         if len(words) >= 4 and not all(  # noqa: PLR2004 - scout 散文判据连词下限
             w == w.upper() for w in words
         ):

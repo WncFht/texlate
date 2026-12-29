@@ -12,9 +12,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from texlate.latex.gullet import _tok_eq
 from texlate.latex.model import ArgSpec
-from texlate.latex.segmenter._common import TokenSource, _ArgTok
+from texlate.latex.segmenter._common import (
+    TokenSource,
+    _ArgTok,
+    _pull_delim_pair,
+    _pull_delim_seq,
+    _pull_embell_arg,
+    _pull_until_group,
+)
 from texlate.latex.tables import FILENAME_CHARS
 
 if TYPE_CHECKING:
@@ -300,24 +306,11 @@ class _ArgsRead:
                         break  # 定界强制缺失 → 参数不匹配，停读
                     out.append(_ArgTok.empty(fid, end, s))
                     continue
-                dtoks = [x]
-                inner = []
-                closer = None
-                while True:
-                    y = src.read()
-                    if y is None or y.kind == "eol_par":
-                        if y is not None:
-                            dtoks.append(y)
-                        break
-                    dtoks.append(y)
-                    if y.kind != "cs" and y.text == cl:
-                        closer = y
-                        break
-                    inner.append(y)
+                dtoks, closer = _pull_delim_pair(src, x, cl)
                 if closer is None:
                     self._unread_pulled(src, pulled, *dtoks)
                     break
-                out.append(_ArgTok.group(fid, x, closer, inner, pulled, s))
+                out.append(_ArgTok.group(fid, x, closer, dtoks[1:-1], pulled, s))
                 end = closer.pos[2]
             elif s.kind == "e":
                 # 修饰参 ``e{^_}``：逐个 token 试吃 ``X{arg}``/``X<tok>``，
@@ -329,6 +322,11 @@ class _ArgsRead:
                 inner = []
                 if s.delim:
                     rest = list(dict.fromkeys(s.delim))
+
+                    def _pull_brace(tok: Tok) -> list[Tok] | None:
+                        hit = self._collect_group(src, tok, brace=True)
+                        return None if hit is None else [tok, *hit[0], hit[1]]
+
                     while rest:
                         ip: list[Tok] = []
                         y = self._peek_nonspace(src, ip)
@@ -341,23 +339,15 @@ class _ArgsRead:
                         rest.remove(y.text)
                         end = y.pos[2]
                         jp: list[Tok] = []
-                        z = self._peek_nonspace(src, jp)
-                        if z is not None and z.kind == "lbrace":
-                            hit = self._collect_group(src, z, brace=True)
-                            if hit is not None:
-                                g_inner, g_close = hit
-                                etoks.extend([*jp, z, *g_inner, g_close])
-                                inner.extend([z, *g_inner, g_close])
-                                end = g_close.pos[2]
-                            else:
-                                self._unread_pulled(src, jp)  # 组 token 已退回
-                        elif z is not None and z.kind != "cs":
-                            etoks.extend(jp)
-                            etoks.append(z)
-                            inner.append(z)
-                            end = z.pos[2]
-                        else:
-                            self._unread_pulled(src, jp, z)
+                        tail = _pull_embell_arg(
+                            lambda jp=jp: self._peek_nonspace(src, jp),
+                            _pull_brace,
+                            lambda z, jp=jp: self._unread_pulled(src, jp, z),
+                        )
+                        if tail:
+                            etoks.extend([*jp, *tail])
+                            inner.extend(tail)
+                            end = tail[-1].pos[2]
                 out.append(_ArgTok(fid, es, end, es, end, inner, etoks, s))
             elif s.kind == "u" and s.delim_toks:
                 # ``#1<seq>`` 定界参：滑窗 ``_tok_eq`` 逐枚比对 delim 序列——
@@ -366,39 +356,15 @@ class _ArgsRead:
                 # ``eol_par``/EOF 先至 → 全退回 ``break``——不跨段界追 delim
                 # （``_find_math_close_tok`` 与 ``d/r`` closer-miss 同款
                 # runaway 防护）。
+                def _pull_brace_u(tok: Tok) -> list[Tok] | None:
+                    hit = self._collect_group(src, tok, brace=True)
+                    return None if hit is None else [tok, *hit[0], hit[1]]
+
                 k = len(s.delim_toks)
-                dtoks: list[Tok] = []
-                runaway = False
-                if x.kind == "lbrace":
-                    grp = self._collect_group(src, x, brace=True)
-                    if grp is None:
-                        runaway = True  # 组 token 已由 _collect_group 退回
-                    else:
-                        g_inner, g_close = grp
-                        dtoks.extend([x, *g_inner, g_close])
-                else:
-                    dtoks.append(x)
-                while not runaway:
-                    if len(dtoks) >= k and all(
-                        _tok_eq(dtoks[-k + j], s.delim_toks[j]) for j in range(k)
-                    ):
-                        break
-                    y = src.read()
-                    if y is None or y.kind == "eol_par":
-                        if y is not None:
-                            dtoks.append(y)
-                        runaway = True
-                        break
-                    if y.kind == "lbrace":
-                        grp = self._collect_group(src, y, brace=True)
-                        if grp is None:
-                            runaway = True  # 同上——已拉 token 全退回
-                            break
-                        g_inner, g_close = grp
-                        dtoks.extend([y, *g_inner, g_close])
-                        continue
-                    dtoks.append(y)
-                if runaway:
+                dtoks, matched = _pull_delim_seq(
+                    src, s.delim_toks, _pull_brace_u, first=x
+                )
+                if not matched:
                     self._unread_pulled(src, pulled, *dtoks)
                     break
                 inner = dtoks[:-k]
@@ -420,25 +386,9 @@ class _ArgsRead:
                 # ``#1{`` 形：读到 ``lbrace`` 退回——``{`` 不消费、不计入
                 # inner（TeX ``#{`` 语义：组留主流自行分流）。``eol_par``/
                 # EOF 先至 → 全退回 ``break``（runaway 防护同 'u'）。
-                gtoks: list[Tok] = []
-                hit = x.kind == "lbrace"
-                if hit:
-                    src.unread([x])
-                else:
-                    gtoks.append(x)
-                while not hit:
-                    y = src.read()
-                    if y is None or y.kind == "eol_par":
-                        if y is not None:
-                            gtoks.append(y)
-                        break
-                    if y.kind == "lbrace":
-                        src.unread([y])
-                        hit = True
-                        break
-                    gtoks.append(y)
-                if not hit:
-                    self._unread_pulled(src, pulled, *gtoks)
+                gtoks = _pull_until_group(src, x)
+                if gtoks is None:
+                    self._unread_pulled(src, pulled)
                     break
                 out.append(
                     _ArgTok(

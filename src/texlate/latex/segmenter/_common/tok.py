@@ -199,6 +199,15 @@ class _Unpull(Protocol):
     def __call__(self, x: Tok | None = None) -> None: ...
 
 
+def _is_arg_stop(x: Tok | None, fid: int | None = None, *, par: bool = True) -> bool:
+    r"""参扫界 token 判据：``None``(EOF)/``eol_par``/（若给定 ``fid``）``gen>0``/异 fid。"""
+    return (
+        x is None
+        or (par and x.kind == "eol_par")
+        or (fid is not None and (x.gen > 0 or x.pos[0] != fid))
+    )
+
+
 def _pull_cursor(
     src: TokenSource, fid: int, pulled: list[Tok], committed: Callable[[], int]
 ) -> tuple[_Unpull, Callable[[], Tok | None]]:
@@ -227,7 +236,7 @@ def _pull_cursor(
             if x.kind == "space":
                 pulled.append(x)
                 continue
-            if x.kind == "eol_par" or x.gen > 0 or x.pos[0] != fid:
+            if _is_arg_stop(x, fid):
                 src.unread([x])
                 return None
             return x

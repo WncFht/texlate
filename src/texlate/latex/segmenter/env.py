@@ -23,8 +23,8 @@ from texlate.latex.tables import (
     ARG_TRANSPARENT_ENVS,
     INPUT_CMDS,
     MAX_GEN,
+    OPAQUE_BODY_ENVS,
     PAIR_BLOCK_CMDS,
-    VERBATIM_ENVS,
     looks_like_colspec,
 )
 
@@ -706,7 +706,7 @@ class _Env:
                         return x, c, collected[: -(1 + len(grp))]
                     continue
                 if n.rstrip("*") != target:
-                    if n in VERBATIM_ENVS and x.text == "begin":
+                    if n in OPAQUE_BODY_ENVS and x.text == "begin":
                         self._skip_verbatim_env_toks(src, n, collected)
                     continue
                 if x.text == "begin":

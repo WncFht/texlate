@@ -388,7 +388,7 @@ def test_family_env_mandatory_arg_beats_argspec_protect() -> None:
 
 
 def test_family_verbatim_beats_argspec_protect() -> None:
-    r"""``filecontents``（argspec protect 但 ∈ VERBATIM_ENVS）→ ``[[VERB]]``；
+    r"""``filecontents``（argspec protect 但 ∈ OPAQUE_BODY_ENVS）→ ``[[VERB]]``；
     ``\end`` 行锚定收尾，体内 ``%`` 不成注释。"""
     res = scan(
         "Before\n\\begin{filecontents}{x.bib}line % pct\n\\end{filecontents}\nafter."

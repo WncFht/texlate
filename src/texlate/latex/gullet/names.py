@@ -100,6 +100,24 @@ _PRIMS = {
     "ifpdfabsdim",
 }
 
+# ``\edef`` 扫参期可展原语名集（``_exec_prim`` 分派面的无副作用子集）——
+# ``\def/\let/\input/\catcode/\newif`` 族与 ``makeat*``/组原语不可展，
+# ``\edef`` 体内原样留存（调用点再执行）；``if*`` 另由 startswith 兜。
+_EAGER_PRIMS = frozenset(
+    {
+        "expandafter",
+        "csname",
+        "noexpand",
+        "ifundefined",
+        "@ifundefined",
+        "@ifxundefined",
+        "romannumeral",
+        "uppercase",
+        "lowercase",
+        "par",
+    }
+)
+
 # gullet 真展开的宏 kind（其余 pass-through 交分段器保护调用点，§6.2）
 # env_begin/env_end 不在内：展开产物 \begin/\end 是 def 位 gen>0 token，
 # 会被分段器收进 [[EXPAND]] 组、env 配对丢失——raw cs 交分段器按宏端点处理

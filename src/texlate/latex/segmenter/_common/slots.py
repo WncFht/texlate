@@ -11,7 +11,13 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
+from texlate.latex.gullet import _tok_eq
+
+from .tok import TokenSource, _is_arg_stop
+
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     from texlate.latex.gullet import Arg
     from texlate.latex.model import ArgSpec
     from texlate.latex.mouth import Tok
@@ -44,8 +50,127 @@ _SLOT_TEST_LEN = 2  # ``tC`` 槽宽（t + 测试字符）
 # 走参元的同形单源：名→槽形改动只改一处（``_slot_elem`` 逐位归一投影进
 # ``_walk_spec_toks``）。
 _HYPERREF_SLOTS: tuple[str, ...] = ("s", "e")  # hyperref 行（key,text 首参形）
+_HYPERREF_BRACE_MAX = 4  # ``\hyperref{URL}{cat}{name}{text}`` 最大花括号参个数
 _BSBS_SLOTS: tuple[str, ...] = ("s", "b")  # ``\\`` 行（``group._grp_bsbs`` 同形）
 _ACCENT_SLOTS: tuple[str, ...] = ("a",)  # accent 行
+
+
+def _hyperref_brace_split(n_groups: int) -> tuple[int, int]:
+    r"""``\hyperref`` 花括号形参数计数 → ``(保护键参个数, 有效总参个数)``。
+
+    仅 4 参 ``{URL}{cat}{name}{text}`` 与 2 参 ``{key}{text}``（及单参 ``{key}``）
+    合法；3 参回退 2 参（第 3 组退回主流）。
+    """
+    if n_groups == _HYPERREF_BRACE_MAX:
+        return 3, 4
+    eff = 2 if n_groups == 3 else n_groups  # noqa: PLR2004
+    return 1, eff
+
+
+def _ends_with_toks(seq: Sequence[Tok], delim: Sequence[Tok]) -> bool:
+    """判断 ``seq`` 尾段是否与 ``delim`` 逐 token 等价（``_tok_eq``）。"""
+    k = len(delim)
+    return len(seq) >= k and all(_tok_eq(seq[-k + j], delim[j]) for j in range(k))
+
+
+def _pull_delim_pair(
+    src: TokenSource, open_t: Tok, close_c: str, *, fid: int | None = None
+) -> tuple[list[Tok], Tok | None]:
+    """从 ``open_t`` 起读取定界对直至 ``close_c``（非 cs）或参扫界 → ``(dtoks, closer)``。"""
+    dtoks = [open_t]
+    while True:
+        y = src.read()
+        if y is None or _is_arg_stop(y, fid):
+            if y is not None:
+                dtoks.append(y)
+            return dtoks, None
+        dtoks.append(y)
+        if y.kind != "cs" and y.text == close_c:
+            return dtoks, y
+
+
+def _pull_until_group(
+    src: TokenSource, first: Tok, *, fid: int | None = None
+) -> list[Tok] | None:
+    """读取至 ``lbrace``（``{`` 退回不消费）；遇参扫界或 EOF 全部退回返 ``None``。"""
+    if first.kind == "lbrace":
+        src.unread([first])
+        return []
+    gtoks = [first]
+    while True:
+        y = src.read()
+        if y is None or _is_arg_stop(y, fid):
+            if y is not None:
+                gtoks.append(y)
+            src.unread(gtoks)
+            return None
+        if y.kind == "lbrace":
+            src.unread([y])
+            return gtoks
+        gtoks.append(y)
+
+
+def _pull_delim_seq(  # noqa: PLR0913 — 流侧定界滑窗共享面（源/定界/拉组/首 token/续扫窗/fid）
+    src: TokenSource,
+    delim: Sequence[Tok],
+    pull_group: Callable[[Tok], list[Tok] | None],
+    *,
+    first: Tok | None = None,
+    initial_seq: Sequence[Tok] = (),
+    fid: int | None = None,
+) -> tuple[list[Tok], bool]:
+    """滑窗匹配 ``delim``（平衡 ``{..}`` 组屏蔽内部定界）→ ``(新拉 tokens, 是否命中)``。"""
+    seq = list(initial_seq)
+    dtoks: list[Tok] = []
+    if first is not None:
+        if first.kind == "lbrace":
+            grp = pull_group(first)
+            if grp is None:
+                return dtoks, False
+            seq.extend(grp)
+            dtoks.extend(grp)
+        else:
+            seq.append(first)
+            dtoks.append(first)
+    while True:
+        if _ends_with_toks(seq, delim):
+            return dtoks, True
+        y = src.read()
+        if y is None or _is_arg_stop(y, fid):
+            if y is not None:
+                dtoks.append(y)
+            return dtoks, False
+        if y.kind == "lbrace":
+            grp = pull_group(y)
+            if grp is None:
+                return dtoks, False
+            seq.extend(grp)
+            dtoks.extend(grp)
+        else:
+            seq.append(y)
+            dtoks.append(y)
+
+
+def _pull_embell_arg(
+    peek: Callable[[], Tok | None],
+    pull_group: Callable[[Tok], list[Tok] | None],
+    on_fail: Callable[[Tok | None], None],
+) -> list[Tok]:
+    """读取 ``e{..}`` 修饰符后的 ``{arg}`` 或单非 cs token；缺席回调 ``on_fail``。"""
+    z = peek()
+    if z is None:
+        on_fail(None)
+        return []
+    if z.kind == "lbrace":
+        grp = pull_group(z)
+        if grp is None:
+            on_fail(None)
+            return []
+        return grp
+    if z.kind != "cs":
+        return [z]
+    on_fail(z)
+    return []
 
 
 def _cond_slots(name: str) -> list[str]:

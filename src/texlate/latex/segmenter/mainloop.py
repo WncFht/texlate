@@ -2,19 +2,28 @@ r"""``latex/segmenter`` 子模块——god-class 机械拆分（行为零变）�
 
 from __future__ import annotations
 
+import re
 from typing import (
     TYPE_CHECKING,
     cast,
 )
 
 from texlate.core.texscan import DOCCLASS_NAMES
+from texlate.latex.chars import (
+    has_par_break,
+    is_escaped_bs,
+    match_brace,
+    match_bracket,
+    read_cmd_name,
+    strip_brace_comments,
+    ws_skip_arg,
+)
 from texlate.latex.gullet import (
     IfSetter,
 )
 from texlate.latex.model import (
     PhType,
     ScanWarning,
-    match_brace,
 )
 from texlate.latex.placeholder import (
     PH_RX,
@@ -848,9 +857,39 @@ class _MainLoop:
         m = _TAIL_RX[kind].match(self.file_texts[fid], pos, pos + _TAIL_CAP)
         return m.end() if m is not None and m.end() > pos else None
 
-    def _tikz_tail_end(  # noqa: C901, PLR0911, PLR0912 — 字节级 ; 定界扫：深度/注释/终止判定逐字符平铺
-        self: Segmenter, fid: int, pos: int
+    _END_CS_RX = re.compile(r"\\end(?![A-Za-z@])")
+
+    @staticmethod
+    def _skip_ws_nopar(tex: str, i: int, limit: int) -> int | None:
+        """跳过空格/制表/``%`` 注释/单换行；遇段界空行或越界返回 ``None``。"""
+        j = ws_skip_arg(tex, i)
+        return None if j >= limit or tex[j] == "\n" else j
+
+    @classmethod
+    def _scan_nopar_group(
+        cls, tex: str, i: int, *, brace: bool, cap: int | None = None
     ) -> int | None:
+        r"""平衡扫描 ``{..}``/``[..]``，拒绝段界空行与非注释/未转义 ``\end``。"""
+        if brace:
+            end = match_brace(tex, i, cap=cap)
+        elif cap is not None:
+            rel = match_bracket(tex[i:cap], 0)
+            end = None if rel is None else i + rel
+        else:
+            end = match_bracket(tex, i)
+        if end is None or (cap is not None and end > cap):
+            return None
+        body = tex[i:end]
+        if has_par_break(body):
+            return None
+        clean = strip_brace_comments(body)
+        if any(
+            not is_escaped_bs(clean, m.start()) for m in cls._END_CS_RX.finditer(clean)
+        ):
+            return None
+        return end
+
+    def _tikz_tail_end(self: Segmenter, fid: int, pos: int) -> int | None:
         r"""裸 ``\tikz <path>;`` 语句的 ``;`` 定界尾扫 → end；非路径形 → None。
 
         ``\tikz`` 的 argspec ``o o m`` 认不出无 ``[``/``{`` 起头的裸
@@ -859,7 +898,7 @@ class _MainLoop:
         （path 起点族；``{`` 起头是 ``\tikz{...}`` 短形归 argspec
         ``m`` 参，散文里 ``\tikz``+文字的误伤面也压掉）；之后 ``{..}``/
         ``[..]`` 组内、``\\X`` 转义、``%`` 注释内的 ``;`` 都不算界；
-        ``\\end{``/``\n\n``（par 界）/EOF 即中止回落旧路。
+        ``\\end``/``\n\n``（par 界）/EOF 即中止回落旧路。
         """
         tex = self.file_texts[fid]
         n = len(tex)
@@ -868,149 +907,41 @@ class _MainLoop:
             i += 1
         if i >= n or tex[i] not in "\\([":
             return None
-        depth = 0
         while i < n:
             c = tex[i]
-            if c == "\\":
-                if tex.startswith("\\end{", i):
-                    return None
-                i += 2
-                continue
-            if c == "%":
-                k = tex.find("\n", i)
-                if k < 0:
-                    return None
-                i = k + 1
-                continue
-            if c == "\n":
-                k = i + 1
-                while k < n and tex[k] in " \t\r":
-                    k += 1
-                if k >= n or tex[k] == "\n":
-                    return None
-                i += 1
-                continue
-            if c in "{[":
-                depth += 1
-            elif c in "}]":
-                if depth == 0:
-                    return None  # 深度外闭括 = 越过所在参数界（in_arg 调用）
-                depth -= 1
-            elif c == ";" and depth == 0:
+            if c == ";":
                 return i + 1
-            i += 1
-        return None
-
-    @staticmethod
-    def _foreach_skip_ws(tex: str, i: int, n: int) -> int | None:
-        """跳过空格/制表/``%`` 注释/单换行；遇段界空行或未换行注释 EOF 返回 ``None``。"""
-        while i < n:
-            c = tex[i]
-            if c in " \t\r":
-                i += 1
-            elif c == "%":
-                k = tex.find("\n", i)
-                if k < 0:
-                    return None
-                i = k + 1
-            elif c == "\n":
-                k = i + 1
-                while k < n and tex[k] in " \t\r":
-                    k += 1
-                if k >= n or tex[k] == "\n":
-                    return None
-                i = k
-            else:
-                return i
-        return i
-
-    @staticmethod
-    def _foreach_is_end(tex: str, i: int, n: int) -> bool:
-        r"""判断字节偏移 ``i`` 是否为独立的 ``\end`` 控制序列（排除 ``\endcsname`` 等）。"""
-        return tex.startswith("\\end", i) and (
-            i + 4 >= n or not (tex[i + 4].isalpha() or tex[i + 4] == "@")
-        )
-
-    def _foreach_scan_opts(
-        self: Segmenter, tex: str, i: int, cap: int, n: int
-    ) -> int | None:
-        r"""扫描 ``\foreach`` 的 ``[options]`` 组 → 闭界后偏移；失衡/段界/``\end`` → ``None``。
-
-        镜像 ``delim_step`` 独立维护 ``g_depth``（``{``/``}`` 嵌套深度）与
-        ``depth``（``[``/``]`` 嵌套深度），避免 ``[a={foo]bar}]`` 提前闭合。
-        """
-        depth = 1
-        g_depth = 0
-        i += 1
-        while i < cap and depth > 0:
-            next_i = self._foreach_skip_ws(tex, i, cap)
-            if next_i is None or next_i >= cap:
-                return None
-            i = next_i
-            c2 = tex[i]
-            if c2 == "\\":
-                if self._foreach_is_end(tex, i, n) or i + 1 >= n:
-                    return None
-                # 单个 ``\`` 后紧跟换行时不吞掉 ``\n``，交由下一轮 _foreach_skip_ws 检查空行段界
-                i += 1 if tex[i + 1] == "\n" else 2
-                continue
-            if c2 == "{":
-                g_depth += 1
-            elif c2 == "}" and g_depth > 0:
-                g_depth -= 1
-            elif g_depth == 0 and c2 == "[":
-                depth += 1
-            elif g_depth == 0 and c2 == "]":
-                depth -= 1
-            i += 1
-        return i if depth == 0 else None
-
-    def _foreach_scan_list(self: Segmenter, tex: str, i: int, n: int) -> int | None:
-        r"""扫描 ``in`` 后的 ``{<list>}`` 花括号组 → 闭界后偏移；失衡/段界/``\end`` → ``None``。"""
-        depth = 1
-        k = i + 1
-        while k < n:
-            next_k = self._foreach_skip_ws(tex, k, n)
-            if next_k is None or next_k >= n:
-                return None
-            k = next_k
-            c = tex[k]
             if c == "\\":
-                if self._foreach_is_end(tex, k, n) or k + 1 >= n:
-                    return None
-                k += 1 if tex[k + 1] == "\n" else 2
-                continue
-            if c == "{":
-                depth += 1
-            elif c == "}":
-                depth -= 1
-                if depth == 0:
-                    return k + 1
-            k += 1
+                name, k = read_cmd_name(tex, i)
+                nxt = k if name and name != "end" else None
+            elif c in "%\n":
+                nxt = self._skip_ws_nopar(tex, i, n)
+            elif c in "{[":
+                nxt = self._scan_nopar_group(tex, i, brace=c == "{")
+            elif c in "}]":
+                return None  # 越过所在参数界（in_arg 调用）
+            else:
+                nxt = i + 1
+            if nxt is None:
+                return None
+            i = nxt
         return None
 
-    def _foreach_scan_arg(self: Segmenter, tex: str, i: int, n: int) -> int | None:
+    @classmethod
+    def _foreach_scan_arg(cls, tex: str, i: int, n: int) -> int | None:
         r"""扫描 ``in`` 后的 ``{<list>|\cs}`` 列表参数 → 闭界后偏移；非列表形 → ``None``。"""
-        next_i = self._foreach_skip_ws(tex, i, n)
-        if next_i is None or next_i >= n:
+        arg_i = cls._skip_ws_nopar(tex, i, n)
+        if arg_i is None:
             return None
-        i = next_i
-        if tex[i] == "{":
-            return self._foreach_scan_list(tex, i, n)
-        if tex[i] == "\\":
-            if self._foreach_is_end(tex, i, n):
-                return None
-            k = i + 1
-            if k >= n or not (tex[k].isalpha() or tex[k] == "@"):
-                return None
-            while k < n and (tex[k].isalpha() or tex[k] == "@"):
-                k += 1
-            return k
+        if tex[arg_i] == "{":
+            return cls._scan_nopar_group(tex, arg_i, brace=True)
+        if tex[arg_i] == "\\":
+            name, k = read_cmd_name(tex, arg_i)
+            if name and name != "end" and (name[0].isalpha() or name[0] == "@"):
+                return k
         return None
 
-    def _foreach_tail_end(  # noqa: C901 — 字节级循环头分派
-        self: Segmenter, fid: int, pos: int
-    ) -> int | None:
+    def _foreach_tail_end(self: Segmenter, fid: int, pos: int) -> int | None:
         r"""``\foreach ... in {<list>|\cs}`` 循环头字节扫 → end；非循环形 → None。
 
         仅覆盖循环头（变量表、可选 ``[options]``、``in`` 关键字与列表参数），
@@ -1025,26 +956,17 @@ class _MainLoop:
         i = pos
         has_var = False
         while i < cap:
-            next_i = self._foreach_skip_ws(tex, i, cap)
-            if next_i is None or next_i >= cap:
+            next_i = self._skip_ws_nopar(tex, i, cap)
+            if next_i is None:
                 return None
             i = next_i
             c = tex[i]
             if c == "\\":
-                if self._foreach_is_end(tex, i, n) or i + 1 >= n:
-                    return None
-                i += 1
-                if tex[i].isalpha() or tex[i] == "@":
-                    while i < n and (tex[i].isalpha() or tex[i] == "@"):
-                        i += 1
-                else:
-                    i += 1
+                name, k = read_cmd_name(tex, i)
+                nxt = k if name and name != "end" else None
                 has_var = True
             elif c == "[":
-                opt_end = self._foreach_scan_opts(tex, i, cap, n)
-                if opt_end is None:
-                    return None
-                i = opt_end
+                nxt = self._scan_nopar_group(tex, i, brace=False, cap=cap)
             elif (
                 has_var
                 and tex.startswith("in", i)
@@ -1053,7 +975,10 @@ class _MainLoop:
             ):
                 return self._foreach_scan_arg(tex, i + 2, n)
             elif c in "/,():.":
-                i += 1
+                nxt = i + 1
             else:
                 return None
+            if nxt is None:
+                return None
+            i = nxt
         return None

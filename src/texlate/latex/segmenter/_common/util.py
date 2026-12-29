@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 # 原 ``segmenter/tables.py``——收回本模块直接定义；
 # args/core/env/group/mainloop/pending 仍经本模块取。
 
-_CLEAN_CMD_RX = re.compile(r"\\[a-zA-Z@]+\*?|\\[^a-zA-Z]")
-_CLEAN_NONALPHA_RX = re.compile(r"[^a-zA-Z]")
 _LEAD_WS_RX = re.compile(r"\s*")
 _TRAIL_WS_RX = re.compile(r"\s*$")
 

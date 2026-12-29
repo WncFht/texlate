@@ -13,9 +13,10 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-from texlate.latex.model import ArgSpec, MacroKind, ws_skip
+from texlate.latex.chars import match_brace, ws_skip
+from texlate.latex.model import ArgSpec, MacroKind
 from texlate.latex.mouth import Mouth
-from texlate.latex.tables import PROTECTED_PARAM_CMDS
+from texlate.latex.tables import CS_RX, NONALPHA_RX, PROTECTED_PARAM_CMDS, WORD_RX
 
 _ENV_BEGIN_RX = re.compile(r"\\begin\{([^}]*)\}")
 _ENV_END_TAIL_RX = re.compile(r"\\end\{([^}]*)\}\s*$")
@@ -27,20 +28,15 @@ _ENV_END_TAIL_RX = re.compile(r"\\end\{([^}]*)\}\s*$")
 # 原语前缀不挡端点登记，带自然文本的前缀仍 TRANSPARENT）。
 _CSNAME_END_TAIL_RX = re.compile(r"\\csname\s*end([a-zA-Z@*]+)\s*\\endcsname\s*$")
 _STRIP_PARAM_RX = re.compile(r"#[1-9]?")
-_STRIP_CS_RX = re.compile(r"\\[a-zA-Z@]+\*?")
-_STRIP_CS1_RX = re.compile(r"\\[^a-zA-Z]")
-_NONALPHA_RX = re.compile(r"[^a-zA-Z]")
-_WORD_RX = re.compile(r"[a-zA-Z]{2,}")
 _PARAM_TOK_RX = re.compile(r"\\[a-zA-Z@]+\*?|#[1-9]|[{}\[\]]")
 
 
 def body_has_text(body: str) -> bool:
     """宏体是否含自然文本（去命令/参数记号后 ≥2 连续字母）。"""
     s = _STRIP_PARAM_RX.sub(" ", body)
-    s = _STRIP_CS_RX.sub(" ", s)
-    s = _STRIP_CS1_RX.sub(" ", s)
-    s = _NONALPHA_RX.sub(" ", s)
-    return bool(_WORD_RX.search(s))
+    s = CS_RX.sub(" ", s)
+    s = NONALPHA_RX.sub(" ", s)
+    return bool(WORD_RX.search(s))
 
 
 def protected_param_positions(body: str, nargs: int) -> tuple[bool, ...]:  # noqa: C901 — token 流状态机，平铺即分派表
@@ -330,16 +326,9 @@ def _spec_braced(spec: str, i: int, op: str, cl: str) -> tuple[str | None, int]:
 def _spec_group(spec: str, i: int) -> tuple[str | None, int]:
     """``{..}`` 平衡读取（``E{toks}{dfts}`` 的 dfts 槽——内容本身含嵌套组）。"""
     pos = ws_skip(spec, i)
-    if pos < len(spec) and spec[pos] == "{":
-        depth, j = 1, pos + 1
-        while j < len(spec) and depth:
-            if spec[j] == "{":
-                depth += 1
-            elif spec[j] == "}":
-                depth -= 1
-            j += 1
-        if depth == 0:
-            return spec[pos + 1 : j - 1], j
+    end = match_brace(spec, pos, verbatim=True)
+    if end is not None:
+        return spec[pos + 1 : end - 1], end
     return None, i
 
 

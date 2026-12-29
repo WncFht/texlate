@@ -12,9 +12,6 @@ from texlate.core.texscan import (
     DEAD_ENVS,
     dead_end_anchored,
 )
-from texlate.latex.gullet import (
-    _tok_eq,
-)
 from texlate.latex.model import (
     ArgSpec,
     PhType,
@@ -24,8 +21,8 @@ from texlate.latex.tables import (
     ARG_TRANSPARENT_ENVS,
     ENV_MANDATORY_ARG,
     MATH_ENVS,
+    OPAQUE_BODY_ENVS,
     PROTECTED_ENVS,
-    VERBATIM_ENVS,
     looks_like_colspec,
 )
 
@@ -39,6 +36,7 @@ from ._common import (
     _aspec_elem,
     _call_slots,
     _chunk_spec_cached,
+    _ends_with_toks,
     _env_mand_count,
     _prose_arg_hit,
     _scan_envtag,
@@ -255,6 +253,72 @@ class _Group:
                     return j + 1
         return None
 
+    def _walk_embell(
+        self: Segmenter, toks: list[Tok], end: int, e_chars: tuple[str, ...]
+    ) -> tuple[int, bool, bool, tuple[str, ...]]:
+        """组内 ``e{..}`` 修饰参走扫 → ``(end, stopped, tail_pend, rest)``。"""
+        n = len(toks)
+        rest = list(e_chars)
+        tail_pend = False
+        while rest:
+            k2 = end
+            while k2 < n and toks[k2].kind == "space":
+                k2 += 1
+            if k2 >= n:
+                return end, True, tail_pend, tuple(rest)
+            if toks[k2].kind in ("cs", "eol_par") or toks[k2].text not in rest:
+                break
+            rest.remove(toks[k2].text)
+            end = k2 + 1
+            tail_pend = True
+            k2 = end
+            while k2 < n and toks[k2].kind == "space":
+                k2 += 1
+            if k2 >= n:
+                continue  # 尾位未决——下轮符扫统一出 pending
+            tail_pend = False
+            if toks[k2].kind == "lbrace":
+                e = self._grp_bal(toks, k2, brace=True)
+                if e is not None:
+                    end = e
+            elif toks[k2].kind not in ("cs", "eol_par"):
+                end = k2 + 1
+        return end, False, False, tuple(rest)
+
+    def _walk_dseq(
+        self: Segmenter, toks: list[Tok], k: int, delim_toks: tuple[Tok, ...]
+    ) -> tuple[int | None, list[Tok] | None]:
+        """组内 ``#1<seq>`` 滑窗定界参走扫 → ``(end | None, pend_ctx | None)``。"""
+        n = len(toks)
+        kk = len(delim_toks)
+        seq: list[Tok] = []
+        k2 = k
+        if toks[k].kind == "lbrace":
+            e = self._grp_bal(toks, k2, brace=True)
+            if e is None:
+                return None, None
+            seq.extend(toks[k2:e])
+            k2 = e
+        else:
+            seq.append(toks[k2])
+            k2 += 1
+        while True:
+            if _ends_with_toks(seq, delim_toks):
+                return k2, None
+            if k2 >= n:
+                return None, seq[max(0, len(seq) - (kk - 1)) :]
+            if toks[k2].kind == "eol_par":
+                return None, None
+            if toks[k2].kind == "lbrace":
+                e = self._grp_bal(toks, k2, brace=True)
+                if e is None:
+                    return None, None
+                seq.extend(toks[k2:e])
+                k2 = e
+            else:
+                seq.append(toks[k2])
+                k2 += 1
+
     def _walk_spec_toks(  # noqa: C901, PLR0911, PLR0912, PLR0915 — 归一槽型各一分支，平铺即三字母表语义并集
         self: Segmenter,
         toks: list[Tok],
@@ -434,80 +498,18 @@ class _Group:
                         break
                     end = k2 + 1
             elif kind == "embell":  # ``e``：逐枚 ``X{arg}``/``X<tok>``（xparse 修饰参）
-                rest = list(el.e_chars)
-                tail_pend = False  # 已吃 ``X``、``{arg}``/``<tok>`` 尾位未决
-                stop = False
-                while rest:
-                    k2 = end
-                    while k2 < n and toks[k2].kind == "space":
-                        k2 += 1
-                    if k2 >= n:
-                        stop = True
-                        break
-                    if toks[k2].kind in ("cs", "eol_par") or toks[k2].text not in rest:
-                        break
-                    rest.remove(toks[k2].text)
-                    end = k2 + 1
-                    tail_pend = True
-                    k2 = end
-                    while k2 < n and toks[k2].kind == "space":
-                        k2 += 1
-                    if k2 >= n:
-                        continue  # 尾位未决——下轮符扫统一出 pending
-                    tail_pend = False
-                    if toks[k2].kind == "lbrace":
-                        e = self._grp_bal(toks, k2, brace=True)
-                        if e is not None:
-                            end = e
-                    elif toks[k2].kind not in ("cs", "eol_par"):
-                        end = k2 + 1
+                end, stop, tail_pend, rest_t = self._walk_embell(toks, end, el.e_chars)
                 if stop:
                     return _WalkRes(
-                        end, cand, ei, ("e-arg",) if tail_pend else None, tuple(rest)
+                        end, cand, ei, ("e-arg",) if tail_pend else None, rest_t
                     )
             elif kind == "dseq":  # ``#1<seq>`` 定界参：滑窗 ``_tok_eq`` 比对
-                kk = len(el.delim_toks)
-                seq: list[int] = []
-                k2 = k
-                runaway = False
-                if x.kind == "lbrace":
-                    e = self._grp_bal(toks, k2, brace=True)
-                    if e is None:
-                        runaway = True
-                    else:
-                        seq.extend(range(k2, e))
-                        k2 = e
-                else:
-                    seq.append(k2)
-                    k2 += 1
-                matched = False
-                pend_mid = False
-                while not runaway and not matched and not pend_mid:
-                    if len(seq) >= kk and all(
-                        _tok_eq(toks[seq[len(seq) - kk + j2]], el.delim_toks[j2])
-                        for j2 in range(kk)
-                    ):
-                        matched = True
-                    elif k2 >= n:
-                        pend_mid = True
-                    elif toks[k2].kind == "eol_par":
-                        runaway = True
-                    elif toks[k2].kind == "lbrace":
-                        e = self._grp_bal(toks, k2, brace=True)
-                        if e is None:
-                            runaway = True
-                        else:
-                            seq.extend(range(k2, e))
-                            k2 = e
-                    else:
-                        seq.append(k2)
-                        k2 += 1
-                if pend_mid:
-                    ctx = [toks[j] for j in seq[max(0, len(seq) - (kk - 1)) :]]
-                    return _WalkRes(end, cand, ei, ("delim", ctx), None)
-                if not matched:
+                d_end, pend_ctx = self._walk_dseq(toks, k, el.delim_toks)
+                if pend_ctx is not None:
+                    return _WalkRes(end, cand, ei, ("delim", pend_ctx), None)
+                if d_end is None:
                     break  # runaway = 整调用止
-                end = k2
+                end = d_end
             elif kind == "ugroup":  # ``#{`` 形：读到 ``lbrace`` 不消费
                 k2 = k
                 while (
@@ -783,7 +785,7 @@ class _Group:
         r"""Argspec env 条目查询——``_handle_env_begin`` 族表门控同集。"""
         if (
             reg is not None
-            or env in VERBATIM_ENVS
+            or env in OPAQUE_BODY_ENVS
             or env in MATH_ENVS
             or env in PROTECTED_ENVS
             or env in ARG_TRANSPARENT_ENVS

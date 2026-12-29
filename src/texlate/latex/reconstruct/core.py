@@ -14,13 +14,7 @@ from texlate.core.sent_split import split_en_source
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,
-    cjk_glue_fix,
-    cjk_macro_space_fix,
-    cjk_mixed_paren_fix,
-    cjk_punct_close_guard,
-    cjk_punct_macro_break_fix,
-    dblbrace_arg_fix,
-    post_display_math_punct_fix,
+    apply_post_fixes,
     seg_join,
     transform_zh_chunk,
     translation_tokens,
@@ -479,17 +473,7 @@ def _realign_spans(
         orig = raw[s:e]
         if not orig:
             continue
-        post = cjk_punct_macro_break_fix(
-            cjk_macro_space_fix(
-                dblbrace_arg_fix(
-                    cjk_punct_close_guard(
-                        cjk_mixed_paren_fix(
-                            post_display_math_punct_fix(cjk_glue_fix(orig))
-                        )
-                    )
-                )
-            )
-        )
+        post = apply_post_fixes(orig)
         expected = max(0, s + delta)
         hit = _find_nearest(final, post, expected)
         matched_len = len(post)
@@ -564,13 +548,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
         )
     result = raw
     if translations:
-        result = cjk_glue_fix(result)
-        result = post_display_math_punct_fix(result)
-        result = cjk_mixed_paren_fix(result)
-        result = cjk_punct_close_guard(result)
-        result = dblbrace_arg_fix(result)
-        result = cjk_macro_space_fix(result)
-        result = cjk_punct_macro_break_fix(result)
+        result = apply_post_fixes(result)
         if record_spans:
             spans = _realign_spans(raw, result, spans)
     return result, spans

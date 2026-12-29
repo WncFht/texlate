@@ -11,6 +11,12 @@ import re
 
 from texlate.latex.tables.names import CITE_NAMES, REF_NAMES
 
+# ---------------------------------------------------------------- 共享正则
+
+CS_RX = re.compile(r"\\[a-zA-Z@]+\*?|\\[^a-zA-Z]")
+NONALPHA_RX = re.compile(r"[^a-zA-Z]")
+WORD_RX = re.compile(r"[a-zA-Z]{2,}")
+
 # ---------------------------------------------------------------- \if 两档
 
 COND_RX = re.compile(r"^(if[a-zA-Z@]*|else|fi|or)$")

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import re
 
+from texlate.latex.tables.scan import CS_RX
+
 # ---------------------------------------------------------------- 列型前导启发
 
-_COLSPEC_CS_RX = re.compile(r"\\[a-zA-Z@]+\*?|\\.")
 #: 剥内层花括号组——``*`` 紧随的 ``{n}`` 是 array-repeat 计数，剥了 ``*``
 #: 成孤儿、star 配对永死（``*{2}{p{3cm}}`` 剥 ``{2}`` 后 spec 不再可达）。
 _COLSPEC_GROUP_RX = re.compile(r"(?<!\*)\{[^{}]*\}")
@@ -37,7 +38,7 @@ def looks_like_colspec(content: str) -> bool:
     已知误伤面（代价低于列参裸泄，罕见——真 ``tabular`` 族走
     ``ENV_MANDATORY_ARG`` 不经此路）。
     """
-    s = _COLSPEC_CS_RX.sub("", content)
+    s = CS_RX.sub("", content)
     while True:
         # star 解卷优先——同迭代剥组会吃掉刚解出的 spec 组（``*{2}{cl}``
         # 中态），嵌套 ``*{m}{…}`` 须等多一轮才能被 star 看见；

@@ -23,10 +23,15 @@ from texlate.latex.model import (
     Span,
 )
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.segmenter._common import _CLEAN_CMD_RX, _chunk_spec_cached, _pick_cut
+from texlate.latex.segmenter._common import (
+    _HYPERREF_BRACE_MAX,
+    _chunk_spec_cached,
+    _hyperref_brace_split,
+    _pick_cut,
+)
 from texlate.latex.segmenter.args.prose import _ArgsProse
 from texlate.latex.segmenter.args.protect import _ArgsProtect
-from texlate.latex.tables import CHUNK_ARG_SPEC, CHUNK_MAX, MAX_GEN
+from texlate.latex.tables import CHUNK_ARG_SPEC, CHUNK_MAX, CS_RX, MAX_GEN
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanState
@@ -46,7 +51,7 @@ def _is_translatable_chunk(rendered: str) -> bool:
     ``[[URL_3]]``）返回 ``False``，直出 ``PieceKind.LITERAL`` 而不入块表。
     """
     stripped = PH_RX.sub(" ", rendered)
-    stripped = _CLEAN_CMD_RX.sub(" ", stripped)
+    stripped = CS_RX.sub(" ", stripped)
     return _TRANSLATABLE_TEXT_RX.search(stripped) is not None
 
 
@@ -262,24 +267,26 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         if nxt_hr is None or nxt_hr.kind != "lbrace":
             return False
         hit_hr = self._try_args(
-            src, fid, [ArgSpec("m")] * 4, b, allow_single_token=False
+            src,
+            fid,
+            [ArgSpec("m")] * _HYPERREF_BRACE_MAX,
+            b,
+            allow_single_token=False,
         )
         if hit_hr is None:
             return False
         args_hr, end_hr = hit_hr
         consumed = [a for a in args_hr if a.fe > a.fs]
-        if len(consumed) == 3:  # noqa: PLR2004 -- 仅 4 参或 2 参形态合法，3 参回退 2 参并吐回第 3 组
-            self._unread_args(src, args_hr[2:])
-            consumed = consumed[:2]
+        n_key, n_eff = _hyperref_brace_split(len(consumed))
+        if n_eff < len(consumed):
+            self._unread_args(src, args_hr[n_eff:])
+            consumed = consumed[:n_eff]
             end_hr = consumed[-1].fe
-        n_hr = len(consumed)
-        roles_hr = (
-            ("key",) * (n_hr - 1) + ("text",) if n_hr >= 2 else ("key",)  # noqa: PLR2004
-        )
+        roles_hr = ("key",) * n_key + ("text",) * (n_eff - n_key)
         e_hr = ArgspecEntry(
             name=e.name,
             package=e.package,
-            signature=" ".join(["m"] * n_hr),
+            signature=" ".join(["m"] * n_eff),
             arg_roles=roles_hr,
             policy="chunk-arg",
         )

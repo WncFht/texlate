@@ -37,6 +37,7 @@ from .expand import (
     _MISMATCH,
 )
 from .names import (
+    _EAGER_PRIMS,
     _PRIMS,
 )
 
@@ -233,13 +234,17 @@ class _Core:
 
     # ------------------------------------------------------------ 主循环
 
-    def next_expanded(self: Gullet) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — 分派顺序即 §8.2/§8.6（宏表先行）
+    def next_expanded(self: Gullet, *, eager: bool = False) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — 分派顺序即 §8.2/§8.6（宏表先行）
         r"""展开主循环（参照 plasTeX ``TeX.__iter__``）。
 
         拉原始 token → 非 cs 直交 → cs 查宏表（先行：``\ifb`` 单位宏 /
         ``\ifAnonymous{T}{F}`` 双参宏不落入 if 族）→ 命中且可展开则读参代入
         推回（不 return，不动点）；否则查原语；都不中 → 直交分段器。
+
+        ``eager=True`` 为 ``\edef/\xdef`` 扫参期可展子集：不执行 ``IfSetter``
+        副作用，原语分派收窄到 ``_EAGER_PRIMS`` + ``if*``。
         """
+        prims = _EAGER_PRIMS if eager else _PRIMS
         while True:
             t = self.read()
             if t is None:
@@ -277,7 +282,8 @@ class _Core:
                         f"if:{name}", t, None, end=end if end is not None else t.pos[2]
                     )
                 if isinstance(r, IfSetter):
-                    self.ifflags[r.flag] = r.value
+                    if not eager:
+                        self.ifflags[r.flag] = r.value
                     return t
                 if isinstance(r, Tok):  # \let 字面别名 → 以触发位交出
                     return Tok(r.kind, r.text, t.pos, t.gen, t.origin)
@@ -286,7 +292,7 @@ class _Core:
                     name = r
                 else:
                     return t  # Alias(None)：定义时未解析 → 未知命令
-            if name in _PRIMS or name.startswith("if"):
+            if name in prims or name.startswith("if"):
                 if not self._can_expand(t):
                     return t
                 self.steps += 1

@@ -55,9 +55,9 @@ DISPLAY_MATH_ENVS |= {e + "*" for e in list(DISPLAY_MATH_ENVS)}
 # 数学环境族 → [[DMATH_n]] / [[MATH_n]]（含 * 变体，单源在 texlate.core.texscan）
 MATH_ENVS = set(_MATH_ENVS)
 
-# 逐字环境：整体跳过，% 不是注释，内部不挖 caption
-# 名单单源在 texlate.core.texscan（逐字族 ∪ 失活族——对 scanner 都是不透体）
-VERBATIM_ENVS = set(_VERBATIM_ENVS) | set(_DEAD_ENVS)
+# 逐字环境 ∪ 失活族（comment）——对 scanner 都是不透体，% 不是注释，内部不挖 caption
+# 名单单源在 texlate.core.texscan；避免遮蔽 core.texscan.VERBATIM_ENVS
+OPAQUE_BODY_ENVS = set(_VERBATIM_ENVS) | set(_DEAD_ENVS)
 
 # 保护环境：整段 → [[ENV_n]]，但内部递归挖 \caption/\footnote 为 chunk
 PROTECTED_ENVS = {

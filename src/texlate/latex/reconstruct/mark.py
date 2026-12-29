@@ -10,7 +10,9 @@ from collections import Counter
 from functools import cache
 from typing import TYPE_CHECKING
 
+from texlate.core.nets import PH_RX
 from texlate.core.texscan import mask_tex
+from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.tables import (
     ACCENT_CHARS,
@@ -212,62 +214,16 @@ _MARK_RULE_TAIL_RX = re.compile(
 _MARK_BEGIN_RX = re.compile(r"\\begin\s*\{[^{}]*\}")
 
 
-def _scan_brace_group(s: str, i: int) -> int | None:
-    """从 ``i`` 处的 ``{`` 扫描平衡 ``}``，返回闭合后索引；未闭合返回 ``None``。"""
-    n = len(s)
-    depth = 1
-    j = i + 1
-    while j < n:
-        c = s[j]
-        if c == "\\":
-            j += 2
-            continue
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return j + 1
-        j += 1
-    return None
-
-
-def _scan_bracket_group(s: str, i: int) -> int | None:
-    """从 ``i`` 处的 ``[`` 扫描平衡 ``]``（内部跟踪嵌套 ``{...}``），返回闭合后索引。"""
-    n = len(s)
-    b_depth = 1
-    g_depth = 0
-    j = i + 1
-    while j < n:
-        c = s[j]
-        if c == "\\":
-            j += 2
-            continue
-        if c == "{":
-            g_depth += 1
-        elif c == "}" and g_depth > 0:
-            g_depth -= 1
-        elif g_depth == 0:
-            if c == "[":
-                b_depth += 1
-            elif c == "]":
-                b_depth -= 1
-                if b_depth == 0:
-                    return j + 1
-        j += 1
-    return None
-
-
 def _scan_balanced_group(s: str, i: int) -> int | None:
     r"""从 ``i`` 处的 ``{`` 或 ``[`` 扫描平衡闭合位置，返回闭界后索引；未闭合返回 ``None``。
 
-    正确跳过反斜杠转义（``\{``、``\}`` 等），并在 ``[...]`` 内跟踪嵌套 ``{...}``。
+    复用 ``chars.match_brace`` / ``chars.match_bracket``（``verbatim=True`` 按字面处理 ``%``）。
     """
     ch = s[i]
     if ch == "{":
-        return _scan_brace_group(s, i)
+        return match_brace(s, i, verbatim=True)
     if ch == "[":
-        return _scan_bracket_group(s, i)
+        return match_bracket(s, i, verbatim=True)
     return None
 
 
@@ -534,18 +490,10 @@ def _pending_opt_arg(text: str) -> bool:
 
 def _split_trailing_comment(s: str) -> tuple[str, str]:
     r"""若 ``s`` 末行含未转义 ``%`` 注释，将 ``%...`` 切到尾段以避免吞掉 ``\TLXCE{}``。"""
-    line_start = s.rfind("\n") + 1
-    i = line_start
-    n = len(s)
-    while i < n:
-        if s[i] == "%":
-            bs = 0
-            j = i - 1
-            while j >= 0 and s[j] == "\\":
-                bs += 1
-                j -= 1
-            if bs % 2 == 0:
-                return s[:i], s[i:]
+    i = s.rfind("\n") + 1
+    while (i := s.find("%", i)) != -1:
+        if not is_escaped_bs(s, i):
+            return s[:i], s[i:]
         i += 1
     return s, ""
 
@@ -555,8 +503,8 @@ def _pending_arg(text: str) -> tuple[str, int] | None:
     return _pending_slot(text, include_opt=False)
 
 
-_PH_EDGE_HEAD_RX = re.compile(r"^\s*(\[\[[A-Z]+_\d+\]\])")
-_PH_EDGE_TAIL_RX = re.compile(r"(\[\[[A-Z]+_\d+\]\])\s*$")
+_PH_EDGE_HEAD_RX = re.compile(rf"^\s*({PH_RX.pattern})")
+_PH_EDGE_TAIL_RX = re.compile(rf"({PH_RX.pattern})\s*$")
 
 #: 前导空白与 ``\noindent``/``\indent`` 识别。
 _LEAD_SPACE_RX = re.compile(r"^([ \t\r\n]+)")
@@ -701,7 +649,7 @@ def _wrap_seq_mark(
         prefix_head, target_body = _split_arg_head(core_body)
     elif target_body.lstrip().startswith("[") and _pending_opt_arg(prev_out):
         ws_len = len(target_body) - len(target_body.lstrip())
-        end_b = _scan_bracket_group(target_body, ws_len)
+        end_b = match_bracket(target_body, ws_len, verbatim=True)
         if end_b is None:
             return exp
         prefix_head = target_body[:end_b]
@@ -721,15 +669,10 @@ _BRACE_TOK_RX = re.compile(r"\\([a-zA-Z@]+\*?)[ \t]*\{|[{}]")
 def _brace_events(text: str) -> Iterator[tuple[str, str | None]]:
     r"""``\cs{``/``{``/``}`` 事件流（``\{`` 字面豁免——前驱奇数个 ``\``）。"""
     for m in _BRACE_TOK_RX.finditer(text):
-        g = m.group(0)
-        if g == "}":
+        if m.group(0) == "}":
             yield ("close", None)
             continue
-        i = m.end() - 1  # '{' 位置
-        bs = 0
-        while i - bs - 1 >= 0 and text[i - bs - 1] == "\\":
-            bs += 1
-        if bs % 2:
+        if is_escaped_bs(text, m.end() - 1):
             continue  # \{ 字面花括号
         yield ("open", m.group(1))
 
@@ -760,16 +703,11 @@ def _piece_site_map(res: ScanResult) -> dict[int, frozenset[str]]:
         while start is not None and start <= m.start():
             out[start] = snap()
             start = next(starts, None)
-        g = m.group(0)
-        if g == "}":
+        if m.group(0) == "}":
             if stack:
                 stack.pop()
             continue
-        i = m.end() - 1
-        bs = 0
-        while i - bs - 1 >= 0 and masked[i - bs - 1] == "\\":
-            bs += 1
-        if bs % 2:
+        if is_escaped_bs(masked, m.end() - 1):
             continue
         stack.append(m.group(1))
     while start is not None:

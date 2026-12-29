@@ -24,11 +24,11 @@ from texlate.latex.placeholder import (
 from texlate.latex.tables import (
     CHUNK_MAX,
     CHUNK_MIN,
+    CS_RX,
+    NONALPHA_RX,
 )
 
 from ._common import (
-    _CLEAN_CMD_RX,
-    _CLEAN_NONALPHA_RX,
     _COMMENT_GAP_RX,
     _LEAD_WS_RX,
     _TRAIL_WS_RX,
@@ -441,8 +441,8 @@ class _Core:
         trail = len(trail_m.group(0)) if trail_m else 0
         hi = len(s) - trail
         clean = PH_RX.sub(" ", s[lead:hi])
-        clean = _CLEAN_CMD_RX.sub(" ", clean)
-        clean = _CLEAN_NONALPHA_RX.sub(" ", clean).strip()
+        clean = CS_RX.sub(" ", clean)
+        clean = NONALPHA_RX.sub(" ", clean).strip()
         force = self.force_chunk
         self.force_chunk = False
         if len(clean) < CHUNK_MIN and not (force and clean):

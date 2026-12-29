@@ -5,10 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import texlate.latex.tables as _tables
-from texlate.latex.gullet import (
-    MacroDef,
-    _tok_eq,
-)
 from texlate.latex.model import (
     ScanWarning,
     Span,
@@ -54,9 +50,14 @@ from ._common import (
     _cond_slots,
     _fams,
     _inline_lit_cs,
+    _is_arg_stop,
     _pend_call_slots,
     _pend_slot_of,
     _pull_cursor,
+    _pull_delim_pair,
+    _pull_delim_seq,
+    _pull_embell_arg,
+    _pull_until_group,
     _slot_elem,
 )
 from .args.read import delim_step
@@ -66,6 +67,9 @@ from .grpscan import (
 )
 
 if TYPE_CHECKING:
+    from texlate.latex.gullet import (
+        MacroDef,
+    )
     from texlate.latex.segmenter import Segmenter
 
 r"""``Segmenter`` 跨边界待绑参——流侧 pend/absorb 机械。组内 ``_grp_*``
@@ -131,16 +135,6 @@ _PEND_SPEC_FAMS: tuple[tuple[str, object], ...] = _fams(
 # 名→槽形改动只改一处（``_slot_elem`` 逐位归一投影进 ``_walk_spec_toks``）；
 # ``_HYPERREF_SLOTS``/``_BSBS_SLOTS``/``_ACCENT_SLOTS``/``_cond_slots``/
 # ``_call_slots`` 已收 ``_common``（``_PEND_CALL*``/``_PEND_PROBE`` 同族）。
-
-
-def _pull_boundary(x: Tok | None, fid: int, *, par: bool = True) -> bool:
-    r"""参扫界 token 判据：``None``(EOF)/``eol_par``/``gen>0``/异 fid。
-
-    ``_absorb_slots``/``_absorb_spec``/``_absorb_grp_tail`` 拉参扫的统一界
-    判（各 docstring 的「界 token」契约）；``par=False`` = ``eol_par`` 不作
-    界——``_absorb_grp_tail`` 组内续收里 par 是组内容物。
-    """
-    return x is None or (par and x.kind == "eol_par") or x.gen > 0 or x.pos[0] != fid
 
 
 class _Pending(_GrpScan):
@@ -290,17 +284,9 @@ class _Pending(_GrpScan):
                 continue
             if s.startswith("d") and len(s) == _SLOT_PAIR_LEN:
                 if x.kind != "cs" and x.text == s[1]:
-                    seq = [x]
-                    while True:
-                        y = src.read()
-                        if y is None or _pull_boundary(y, fid):
-                            src.unread([*seq, *([y] if y is not None else [])])
-                            seq = []
-                            break
-                        seq.append(y)
-                        if y.kind != "cs" and y.text == s[2]:
-                            break
-                    if not seq:
+                    seq, closer = _pull_delim_pair(src, x, s[2], fid=fid)
+                    if closer is None:
+                        src.unread(seq)
                         unpull()
                         break
                     pulled.extend(seq)
@@ -335,7 +321,7 @@ class _Pending(_GrpScan):
         seq: list[Tok] = []
         while True:
             y = src.read()
-            if y is None or _pull_boundary(y, fid, par=False):
+            if y is None or _is_arg_stop(y, fid, par=False):
                 if y is not None:
                     src.unread([y])
                 src.unread(seq)
@@ -368,25 +354,17 @@ class _Pending(_GrpScan):
         committed = 0
         unpull, peek = _pull_cursor(src, fid, pulled, lambda: committed)
 
+        def _pull_brace(tok: Tok) -> list[Tok] | None:
+            return self._pull_group(src, tok, brace=True, fid=fid)
+
         def e_arg_tail() -> None:
             # ``e`` 参已吃 ``X`` 的 ``{arg}``/``<tok>`` 尾位（可缺省——
             # cs/界 token/缺席只留符，不算失配）
             nonlocal committed
-            z = peek()
-            if z is None:
-                unpull()
-            elif z.kind == "lbrace":
-                grp = self._pull_group(src, z, brace=True, fid=fid)
-                if grp is None:
-                    unpull()
-                else:
-                    pulled.extend(grp)
-                    committed = len(pulled)
-            elif z.kind != "cs":
-                pulled.append(z)
+            tail = _pull_embell_arg(peek, _pull_brace, unpull)
+            if tail:
+                pulled.extend(tail)
                 committed = len(pulled)
-            else:
-                src.unread([z])
 
         for ai, a in enumerate(spec):
             kind = a.kind
@@ -464,56 +442,33 @@ class _Pending(_GrpScan):
                     e_arg_tail()
                 continue
             if kind == "delim" and a.delim:
-                kk = len(a.delim)
-                # 滑窗续扫态：ctx = 组内已吃尾列（比对用，不在 pulled——
+                # 滑窗续扫态：init_seq = 组内已吃尾列（比对用，不在 pulled——
                 # 已属组内 toks）；新拉 token 同进 seq（窗比对）与 pulled
-                seq: list[Tok] = (
+                init_seq: list[Tok] = (
                     list(cont[1])
                     if ai == 0 and cont is not None and cont[0] == "delim"
                     else []
                 )
-                runaway = False
-                if not seq:
-                    x = peek()
-                    if x is None:
+                first_d: Tok | None = None
+                if not init_seq:
+                    first_d = peek()
+                    if first_d is None:
                         unpull()
                         break
-                    if x.kind == "lbrace":
-                        grp = self._pull_group(src, x, brace=True, fid=fid)
-                        if grp is None:
-                            unpull()
-                            break
-                        seq.extend(grp)
-                        pulled.extend(grp)
-                    else:
-                        seq.append(x)
-                        pulled.append(x)
-                matched = False
-                while not runaway and not matched:
-                    if len(seq) >= kk and all(
-                        _tok_eq(seq[len(seq) - kk + j2], a.delim[j2])
-                        for j2 in range(kk)
-                    ):
-                        matched = True
-                        continue
-                    y = src.read()
-                    if y is None or _pull_boundary(y, fid):
-                        if y is not None:
-                            src.unread([y])
-                        runaway = True
-                    elif y.kind == "lbrace":
-                        grp = self._pull_group(src, y, brace=True, fid=fid)
-                        if grp is None:
-                            runaway = True
-                        else:
-                            seq.extend(grp)
-                            pulled.extend(grp)
-                    else:
-                        seq.append(y)
-                        pulled.append(y)
+                dtoks, matched = _pull_delim_seq(
+                    src,
+                    a.delim,
+                    _pull_brace,
+                    first=first_d,
+                    initial_seq=init_seq,
+                    fid=fid,
+                )
                 if not matched:
+                    if dtoks:
+                        src.unread(dtoks)
                     unpull()
                     break
+                pulled.extend(dtoks)
                 committed = len(pulled)
                 continue
             if kind == "until_group":
@@ -521,26 +476,11 @@ class _Pending(_GrpScan):
                 if x is None:
                     unpull()
                     break
-                if x.kind == "lbrace":
-                    src.unread([x])  # ``{`` 不消费——零宽位成立、组留主流
-                    committed = len(pulled)
-                    continue
-                pulled.append(x)
-                found = False
-                while True:
-                    y = src.read()
-                    if y is None or _pull_boundary(y, fid):
-                        if y is not None:
-                            src.unread([y])
-                        break
-                    if y.kind == "lbrace":
-                        src.unread([y])
-                        found = True
-                        break
-                    pulled.append(y)
-                if not found:
+                gtoks = _pull_until_group(src, x, fid=fid)
+                if gtoks is None:
                     unpull()
                     break
+                pulled.extend(gtoks)
                 committed = len(pulled)
                 continue
             # 其余（literal_match/eq/空 delim/brace_after 形）→ 零宽位不消费

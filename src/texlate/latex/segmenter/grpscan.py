@@ -43,6 +43,7 @@ from ._common import (
     _ENV_CS,
     _FOREACH_NAMES,
     _GRP_SCAN_CAP,
+    _HYPERREF_BRACE_MAX,
     _HYPERREF_SLOTS,
     _MATH_OPEN_CS,
     _PROTECT_TYP,
@@ -54,6 +55,7 @@ from ._common import (
     _cond_slots,
     _env_ph_type,
     _gspec_elem,
+    _hyperref_brace_split,
     _inline_lit_cs,
     _pend_call_slots,
     _prose_arg_hit,
@@ -459,22 +461,12 @@ class _GrpScan:
                 while k < n and toks[k].kind == "space":
                     k += 1
                 if k < n and toks[k].kind == "lbrace":
-                    ends: list[int] = []
-                    cur = k
-                    for _ in range(4):
-                        while cur < n and toks[cur].kind == "space":
-                            cur += 1
-                        if cur >= n or toks[cur].kind != "lbrace":
-                            break
-                        eb = self._grp_bal(toks, cur, brace=True)
-                        if eb is None:
-                            break
-                        ends.append(eb)
-                        cur = eb
-                    if len(ends) == 4:  # noqa: PLR2004 — 4 参形 {URL}{cat}{name}{text}，前 3 参保护
-                        j = ends[2]
-                    elif ends:  # 1/2/3 参形（3 参回退 2 参）仅保护首参，其余留 surface
-                        j = ends[0]
+                    cand = self._walk_spec_toks(
+                        toks, k, (_WSpec("mand"),) * _HYPERREF_BRACE_MAX
+                    ).cand
+                    if cand:
+                        n_key, _ = _hyperref_brace_split(len(cand))
+                        j = cand[n_key - 1][2]
                     else:
                         j = i + 1
                 else:

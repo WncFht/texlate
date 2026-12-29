@@ -21,8 +21,8 @@ from texlate.latex.tables import (
     DISPLAY_MATH_ENVS,
     ENV_MANDATORY_ARG,
     MATH_ENVS,
+    OPAQUE_BODY_ENVS,
     PROTECTED_ENVS,
-    VERBATIM_ENVS,
 )
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ def _env_ph_type(
         ae.body_role if ae is not None else "",
         reg.body_role if reg is not None else "",
     )
-    if env in VERBATIM_ENVS or "verbatim" in roles:
+    if env in OPAQUE_BODY_ENVS or "verbatim" in roles:
         return PhType.VERB
     if env in DISPLAY_MATH_ENVS:
         return PhType.DMATH

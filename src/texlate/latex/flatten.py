@@ -49,7 +49,7 @@ from texlate.latex.model import (
 from texlate.latex.tables import (
     FILENAME_CHARS,
     MAX_INPUTS,
-    VERBATIM_ENVS,
+    OPAQUE_BODY_ENVS,
     strip_fname_quotes,
 )
 
@@ -232,7 +232,7 @@ def flatten_inputs(  # noqa: C901, PLR0912, PLR0913, PLR0915 — 单遍逐字符
         name, j = read_cmd_name(tex, i)
         if name == "begin":
             env, e2 = env_name_at(tex, j)
-            if env in VERBATIM_ENVS:
+            if env in OPAQUE_BODY_ENVS:
                 verb_env = env
             out.append(tex[i : e2 or j])
             i = e2 or j

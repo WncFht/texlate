@@ -15,37 +15,12 @@ from texlate.latex.mouth import (
 
 from .entries import (
     Arg,
-    ArgMismatch,
-    IfCond,
-    IfSetter,
-)
-from .expand import (
-    _BLOCKED,
-    _MISMATCH,
 )
 
 if TYPE_CHECKING:
     from texlate.latex.gullet import (
         Gullet,
     )
-
-# ``\edef`` 扫参期可展原语名集（``_exec_prim`` 分派面的无副作用子集）——
-# ``\def/\let/\input/\catcode/\newif`` 族与 ``makeat*``/组原语不可展，
-# ``\edef`` 体内原样留存（调用点再执行）；``if*`` 另由 startswith 兜。
-_EAGER_PRIMS = frozenset(
-    {
-        "expandafter",
-        "csname",
-        "noexpand",
-        "ifundefined",
-        "@ifundefined",
-        "@ifxundefined",
-        "romannumeral",
-        "uppercase",
-        "lowercase",
-        "par",
-    }
-)
 
 
 def _group_closed(trace: list[Tok], bi: int) -> bool:
@@ -131,79 +106,18 @@ class _DefCmd:
 
         哨兵 kind 非 cs、不在任何分派面 → 必然原样浮出；``\noexpand`` 打标
         的 token 带 ``xprotect`` 存进体（调用点再展开时见标跳一次）。
-        drain 走 ``_eager_step``——TeX ``\edef`` 只展开可展 token，副作用
-        原语（``\def/\let/\input/\catcode`` 族）扫参期**不执行**、原样留体
+        drain 走 ``next_expanded(eager=True)``——TeX ``\edef`` 只展开可展 token，
+        副作用原语（``\def/\let/\input/\catcode`` 族）扫参期**不执行**、原样留体
         （``\edef\x{\def\y{a}}`` 的 ``\y`` 登记属调用时语义，不在此触发）。
         """
         sentinel = Tok("_edef_end", "", (-1, -1, -1))
         self.unread([*body, sentinel])
         out: list[Tok] = []
         while True:
-            t = self._eager_step()
+            t = self.next_expanded(eager=True)
             if t is None or t is sentinel:
                 return out
             out.append(t)
-
-    def _eager_step(self: Gullet) -> Tok | None:  # noqa: C901, PLR0911, PLR0912 — next_expanded 的可展子集分派
-        r"""``\edef`` drain 单步——``next_expanded`` 的可展开子集同构。
-
-        宏表侧同径（可展 ``MacroDef`` 代入 / ``IfCond`` 求值 / 别名换名），
-        原语侧收窄到 ``_EAGER_PRIMS`` + ``if*``：副作用原语与 ``IfSetter``
-        直交字面——``\edef`` 扫参期不执行，随体留存到调用点。
-        """
-        while True:
-            t = self.read()
-            if t is None:
-                return None
-            if t.kind != "cs":
-                return t
-            if t.xprotect:
-                t.xprotect = False  # \noexpand 打标：见标跳过一次展开
-                return t
-            name = t.text
-            entry = self.macros.lookup(name)
-            if entry is not None:
-                r = self.macros.resolve(entry)
-                out = self._try_expand_macro(t, r, count_step=True)
-                if isinstance(out, list):
-                    self.unread(out)
-                    continue
-                if out is _BLOCKED or out is _MISMATCH:
-                    return t
-                if isinstance(r, IfCond):
-                    if not self._can_expand(t):
-                        return t
-                    self.steps += 1
-                    # 界标夹心同主流（process_if 契约见 cond.py）
-                    end = self.process_if(
-                        self.ifflags.get(r.flag, False), trig=t, tail_tag=f"fi:{name}"
-                    )
-                    return self._consumed(
-                        f"if:{name}", t, None, end=end if end is not None else t.pos[2]
-                    )
-                if isinstance(r, IfSetter):
-                    return t  # 写 ifflags 是副作用——扫参期留字面
-                if isinstance(r, Tok):  # \let 字面别名 → 以触发位交出
-                    return Tok(r.kind, r.text, t.pos, t.gen, t.origin)
-                if isinstance(r, str):  # \let 到原语名 → 换名走原语分派
-                    t = Tok("cs", r, t.pos, t.gen, t.origin)
-                    name = r
-                else:
-                    return t  # Alias(None)：定义时未解析 → 未知命令
-            if name in _EAGER_PRIMS or name.startswith("if"):
-                if not self._can_expand(t):
-                    return t
-                self.steps += 1
-                self._trace = []
-                try:
-                    out = self._exec_prim(t)
-                except ArgMismatch:
-                    self.unread(self._trace)
-                    return t  # §3.5：退回已读 + 本体交出
-                if out is None:
-                    continue
-                return out
-            return t
 
     @staticmethod
     def _trace_end(trace: list[Tok]) -> int:

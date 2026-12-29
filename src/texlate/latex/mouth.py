@@ -22,6 +22,10 @@ import string
 import weakref
 from collections import deque
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import ItemsView
 
 __all__ = [
     "CC_LETTER",
@@ -142,6 +146,15 @@ class CatTable:
         # 的失效键；不改表的 push/空帧 pop 不递增，免每 ``}`` 重建缓存。
         self._v = 0
 
+    @property
+    def version(self) -> int:
+        """内容版本钟：``set``/非空帧 ``pop`` 时递增，供派生缓存失效判定。"""
+        return self._v
+
+    def items(self) -> ItemsView[str, int]:
+        """只读视图：遍历已登记 ``(字符, catcode)`` 项。"""
+        return self._m.items()
+
     def code(self, ch: str) -> int:
         """查 catcode；未登记字符 → ``CC_OTHER``（plasTeX whichCode 同义）。"""
         return self._m.get(ch, CC_OTHER)
@@ -186,7 +199,7 @@ class CatTable:
 _RUN_CATCODES = frozenset(
     {CC_LETTER, CC_OTHER, CC_SUPER, CC_SUB, CC_ALIGNMENT, CC_PARAMETER}
 )
-# 猫码表 → 派生 run 正则缓存：``CatTable._v`` 版本钟在 set/pop 改表时递增。
+# 猫码表 → 派生 run 正则缓存：``CatTable.version`` 版本钟在 set/pop 改表时递增。
 _RUN_RX_CACHE: weakref.WeakKeyDictionary[CatTable, tuple[int, re.Pattern[str]]] = (
     weakref.WeakKeyDictionary()
 )
@@ -197,21 +210,16 @@ def _text_run_rx(cats: CatTable) -> re.Pattern[str]:
 
     ``T`` = run 集字符类的补（``SPACE``/``EOL`` 猫码字符本就不在 run 集，
     无须另排）；夹心空格取字面 ``" "``——space token surface 恒 ``" "``，
-    仅当原字节就是它时合并才不偏 surface。``cats._v`` 失配即重建——
+    仅当原字节就是它时合并才不偏 surface。``cats.version`` 失配即重建——
     ``\catcode``/``\makeatletter`` 改表后沿用旧正则会静默错切（proto 实证）。
     """
     ent = _RUN_RX_CACHE.get(cats)
-    if ent is not None and ent[0] == cats._v:  # noqa: SLF001 — 版本钟即缓存契约面
+    ver = cats.version
+    if ent is not None and ent[0] == ver:
         return ent[1]
-    dead = "".join(
-        sorted(
-            ch
-            for ch, c in cats._m.items()  # noqa: SLF001 — 同库内部表
-            if c not in _RUN_CATCODES
-        )
-    )
+    dead = "".join(sorted(ch for ch, c in cats.items() if c not in _RUN_CATCODES))
     rx = re.compile("[^" + re.escape(dead) + "]+(?: [^" + re.escape(dead) + "]+)*")
-    _RUN_RX_CACHE[cats] = (cats._v, rx)  # noqa: SLF001
+    _RUN_RX_CACHE[cats] = (ver, rx)
     return rx
 
 
