@@ -42,6 +42,9 @@ class ChunkEventData(BaseModel):
     cached: int
     failed: int
     items: list[ChunkEventItem]
+    prompt_tokens: int | None = omit_none()
+    completion_tokens: int | None = omit_none()
+    cached_tokens: int | None = omit_none()
 
 
 class LogEventData(BaseModel):

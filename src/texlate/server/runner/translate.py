@@ -220,11 +220,12 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     sse_items: list[dict[str, Any]] = []
     tokens_est = int(row.get("tokens") or 0)
     prior_usage = runner.store.usage.usage_for(task_id)
-    prior_real_tokens = (
-        int(prior_usage["prompt_tokens"]) + int(prior_usage["completion_tokens"])
-        if prior_usage is not None
-        else 0
+    prior_prompt = int(prior_usage["prompt_tokens"]) if prior_usage is not None else 0
+    prior_completion = (
+        int(prior_usage["completion_tokens"]) if prior_usage is not None else 0
     )
+    prior_cached = int(prior_usage["cached_tokens"]) if prior_usage is not None else 0
+    prior_real_tokens = prior_prompt + prior_completion
     last_flush = time.monotonic()
 
     def on_result(r: ChunkResult) -> None:
@@ -303,9 +304,13 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     def _flush_now(*, emit_stage: bool = True) -> None:
         nonlocal progress, reported_retries, next_report, sticky_gloss_notice
-        live_real = int(usage.get("prompt_tokens", 0) or 0) + int(
-            usage.get("completion_tokens", 0) or 0
-        )
+        cur_prompt = int(usage.get("prompt_tokens", 0) or 0)
+        cur_completion = int(usage.get("completion_tokens", 0) or 0)
+        cur_cached = int(usage.get("cached_tokens", 0) or 0)
+        live_real = cur_prompt + cur_completion
+        live_prompt = prior_prompt + cur_prompt
+        live_completion = prior_completion + cur_completion
+        live_cached = prior_cached + cur_cached
         live_tokens: int | None
         if is_mock:
             live_tokens = tokens_est
@@ -343,17 +348,18 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             }
             items_now = list(sse_items)
             sse_items.clear()
-            runner.bus.publish(
-                task_id,
-                "chunk",
-                {
-                    "done": c["done"],
-                    "total": c["total"],
-                    "cached": c["cached"],
-                    "failed": c["failed"],
-                    "items": items_now,
-                },
-            )
+            payload: dict[str, Any] = {
+                "done": c["done"],
+                "total": c["total"],
+                "cached": c["cached"],
+                "failed": c["failed"],
+                "items": items_now,
+            }
+            if not is_mock and (live_prompt > 0 or live_completion > 0):
+                payload["prompt_tokens"] = live_prompt
+                payload["completion_tokens"] = live_completion
+                payload["cached_tokens"] = live_cached
+            runner.bus.publish(task_id, "chunk", payload)
 
     frozen_prefix: PaperPromptPrefix | None = None
     run_task = asyncio.create_task(pipe.run(inputs)) if inputs else None

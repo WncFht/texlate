@@ -5,7 +5,7 @@
 // 每格独立 memo 读 items[i].status——chunk 帧只触达被写动的格，
 // 不再每帧 O(total) slice+全量重建（5000 段 × 5000 帧的教训）。
 
-import { createMemo, Index } from "solid-js";
+import { createMemo, Index, Show } from "solid-js";
 import type { ChunkItem } from "../api/client";
 import { fmt, t } from "../i18n";
 
@@ -15,6 +15,8 @@ interface Props {
     cached?: number;
     failed?: number;
     items?: ChunkItem[]; // dense：index = seq，已是累积态
+    /** 隐藏顶部计数行（上方已有 .stat-strip 时复用避免重复） */
+    hideMeta?: boolean;
     /** 失败格点击（seq 回传）——缺省则无交互 */
     onCellClick?: (seq: number) => void;
 }
@@ -54,17 +56,21 @@ export default function ProgressGrid(props: Props) {
 
     return (
         <div class="progress-grid-wrap">
-            <div class="progress-grid-meta">
-                <span>
-                    {t.progress.doneChunks} {props.done}/{props.total}
-                </span>
-                <span>
-                    {t.progress.cached} {props.cached ?? 0}
-                </span>
-                <span classList={{ bad: (props.failed ?? 0) > 0 }}>
-                    {t.progress.failed} {props.failed ?? 0}
-                </span>
-            </div>
+            <Show when={!props.hideMeta}>
+                <div class="progress-grid-meta">
+                    <span>
+                        {t.progress.doneChunks} {props.done}/{props.total}
+                    </span>
+                    <Show when={(props.cached ?? 0) > 0}>
+                        <span>
+                            {t.progress.cached} {props.cached}
+                        </span>
+                    </Show>
+                    <span classList={{ bad: (props.failed ?? 0) > 0 }}>
+                        {t.progress.failed} {props.failed ?? 0}
+                    </span>
+                </div>
+            </Show>
             <div
                 class="progress-grid"
                 role="group"

@@ -543,6 +543,14 @@
             "title": "Cached",
             "type": "integer"
           },
+          "cached_tokens": {
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
+          "completion_tokens": {
+            "title": "Completion Tokens",
+            "type": "integer"
+          },
           "done": {
             "title": "Done",
             "type": "integer"
@@ -557,6 +565,10 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "prompt_tokens": {
+            "title": "Prompt Tokens",
+            "type": "integer"
           },
           "total": {
             "title": "Total",

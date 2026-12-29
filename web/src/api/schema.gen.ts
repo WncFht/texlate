@@ -107,9 +107,12 @@ export interface components {
     };
     ChunkEventData: {
       cached: number;
+      cached_tokens?: number;
+      completion_tokens?: number;
       done: number;
       failed: number;
       items: components["schemas"]["ChunkEventItem"][];
+      prompt_tokens?: number;
       total: number;
     };
     ChunkEventFrame: {

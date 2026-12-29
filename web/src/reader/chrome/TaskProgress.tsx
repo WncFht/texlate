@@ -16,8 +16,8 @@ import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
 import { fmtClock, fmtElapsed } from "../logic/paneUtils";
-import { fmtInt, parseWarningTag } from "../../taskStats";
-import { t } from "../../i18n";
+import { fmtCompactTokens, fmtInt, parseWarningTag } from "../../taskStats";
+import { fmt, t } from "../../i18n";
 
 const STAGES: TaskStage[] = ["fetching", "parsing", "translating", "compiling"];
 
@@ -52,15 +52,36 @@ export default function TaskProgress(props: Props) {
     const progStats = () => {
         const c = props.live?.chunk;
         const k = props.task?.counters;
+        const u = props.task?.usage;
         const polling = props.live?.transport === "polling";
         const primary = polling ? k : c;
         const fallback = polling ? c : k;
+        const liveTok =
+            c?.prompt_tokens != null || c?.completion_tokens != null;
+        const cTotal = (c?.prompt_tokens ?? 0) + (c?.completion_tokens ?? 0);
+        const uTotal = (u?.prompt_tokens ?? 0) + (u?.completion_tokens ?? 0);
+        const useUsage =
+            uTotal > 0 && (!liveTok || (polling && uTotal >= cTotal));
+        const dropStaleLive =
+            !useUsage && liveTok && polling && (k?.tokens ?? 0) > cTotal;
+        const tokSrc = useUsage ? u : dropStaleLive ? undefined : c;
+        const promptTokens = tokSrc?.prompt_tokens;
+        const completionTokens = tokSrc?.completion_tokens;
+        const cachedTokens = tokSrc?.cached_tokens;
+        const hasBreakdown =
+            promptTokens != null &&
+            completionTokens != null &&
+            (promptTokens > 0 || completionTokens > 0);
         return {
             done: primary?.done ?? fallback?.done ?? 0,
             total: primary?.total ?? fallback?.total ?? 0,
             cached: primary?.cached ?? fallback?.cached ?? 0,
             failed: primary?.failed ?? fallback?.failed ?? 0,
             tokens: k?.tokens ?? 0,
+            promptTokens,
+            completionTokens,
+            cachedTokens,
+            hasBreakdown,
         };
     };
     const elapsed = () => {
@@ -280,18 +301,75 @@ export default function TaskProgress(props: Props) {
                         {progStats().done}/{progStats().total}
                     </dd>
                 </div>
-                <div class="stat">
-                    <dt>{t.progress.cached}</dt>
-                    <dd class="stat-num">{progStats().cached}</dd>
-                </div>
+                <Show when={progStats().cached > 0}>
+                    <div class="stat">
+                        <dt>{t.progress.cached}</dt>
+                        <dd class="stat-num">{progStats().cached}</dd>
+                    </div>
+                </Show>
                 <div class="stat">
                     <dt>{t.progress.failed}</dt>
                     <dd class="stat-num">{progStats().failed}</dd>
                 </div>
-                <div class="stat">
-                    <dt>{t.progress.tokens}</dt>
-                    <dd class="stat-num">{fmtInt(progStats().tokens)}</dd>
-                </div>
+                <Show
+                    when={progStats().hasBreakdown}
+                    fallback={
+                        <div class="stat">
+                            <dt>{t.progress.tokens}</dt>
+                            <dd class="stat-num">
+                                {fmtInt(progStats().tokens)}
+                            </dd>
+                        </div>
+                    }
+                >
+                    <div class="stat">
+                        <dt>{t.progress.tokensIo}</dt>
+                        <dd
+                            class="stat-num"
+                            title={fmt(t.progress.tokensIoTitle, {
+                                in: fmtInt(progStats().promptTokens!),
+                                out: fmtInt(progStats().completionTokens!),
+                                total: fmtInt(
+                                    progStats().promptTokens! +
+                                        progStats().completionTokens!,
+                                ),
+                            })}
+                        >
+                            {fmtCompactTokens(progStats().promptTokens!)} /{" "}
+                            {fmtCompactTokens(progStats().completionTokens!)}
+                        </dd>
+                    </div>
+                </Show>
+                <Show
+                    when={
+                        progStats().hasBreakdown &&
+                        (progStats().promptTokens ?? 0) > 0
+                    }
+                >
+                    <div class="stat">
+                        <dt>{t.progress.promptCache}</dt>
+                        <dd
+                            class="stat-num"
+                            title={fmt(t.progress.promptCacheTitle, {
+                                cached: fmtInt(progStats().cachedTokens ?? 0),
+                                prompt: fmtInt(progStats().promptTokens!),
+                            })}
+                        >
+                            {Math.min(
+                                100,
+                                Math.max(
+                                    0,
+                                    Math.round(
+                                        ((progStats().cachedTokens ?? 0) /
+                                            progStats().promptTokens!) *
+                                            100,
+                                    ),
+                                ),
+                            )}
+                            %
+                        </dd>
+                    </div>
+                </Show>
                 <div class="stat">
                     <dt>{t.progress.elapsed}</dt>
                     <dd class="stat-num">{fmtElapsed(elapsed())}</dd>
@@ -319,6 +397,7 @@ export default function TaskProgress(props: Props) {
                         cached={progStats().cached}
                         failed={progStats().failed}
                         items={props.live?.chunkItems ?? []}
+                        hideMeta
                         onCellClick={jumpLog}
                     />
                 </div>
