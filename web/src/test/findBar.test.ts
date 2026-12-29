@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
-// FindBar 组件面：eventBus 订阅 / find 派发载荷 / 250ms 输入防抖 /
-// Enter→again（shiftKey→findPrevious）/ 选项变更即时派发 / Escape 与 ✕ 的
-// findbarclose+onClose 语义。Escape 回归钉：keydown 是 Solid 委托事件
-// （监听挂 document），须 stopImmediatePropagation 才拦得住同节点注册的
-// document 级 Esc 监听（DocInfo 弹层/菜单）——只 stopPropagation 会双关。
+// FindBar 组件面：
+// - 回退 PDF.js 模式：eventBus 订阅 / 250ms 防抖派发 / Enter→again / ✕ 关闭
+// - 双语检索模式：渲染 P.{page} + 片段列表 / 计数 `1 / N` / Enter 循环跳转 / 点击跳转
+// - Escape 交由统一 EscStack 处理
+// - setPdfFindScrollSuppressed 抑制与恢复 scrollMatchIntoView
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
-import { FindBar, type EventBusLike } from "../reader/panes/PdfChrome";
+import type { DualChunk } from "../api/client";
+import {
+    FindBar,
+    setPdfFindScrollSuppressed,
+    type EventBusLike,
+} from "../reader/panes/PdfChrome";
 
 interface Bus {
     dispatch: ReturnType<typeof vi.fn>;
@@ -27,9 +32,12 @@ const type = (v: string) => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
-const mount = (onClose = vi.fn()) => {
+const mount = (
+    extra: Partial<Parameters<typeof FindBar>[0]> = {},
+    onClose = vi.fn(),
+) => {
     dispose = render(
-        () => FindBar({ eventBus: busOf, open: true, onClose }),
+        () => FindBar({ eventBus: busOf, open: true, onClose, ...extra }),
         document.body,
     );
     return onClose;
@@ -46,7 +54,7 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-describe("FindBar", () => {
+describe("FindBar (PDF fallback mode)", () => {
     it("挂载即订阅 updatefindmatchescount / updatefindcontrolstate", () => {
         mount();
         const chans = bus.on.mock.calls.map((c) => c[0]);
@@ -65,7 +73,7 @@ describe("FindBar", () => {
         expect(bus.dispatch).toHaveBeenCalledTimes(1);
         const [ev, payload] = bus.dispatch.mock.calls[0];
         expect(ev).toBe("find");
-        expect(payload.type).toBeUndefined(); // type 缺省 = 新查询
+        expect(payload.type).toBeUndefined();
         expect(payload).toMatchObject({
             query: "attention",
             phraseSearch: true,
@@ -102,20 +110,6 @@ describe("FindBar", () => {
         });
     });
 
-    it("选项变更即时派发——highlightallchange 携带新 hlAll 态", () => {
-        mount();
-        document.body
-            .querySelectorAll<HTMLInputElement>(
-                ".fb-opts input[type=checkbox]",
-            )[0]
-            .click(); // highlightAll: true → false
-        expect(bus.dispatch).toHaveBeenCalledTimes(1);
-        expect(bus.dispatch.mock.calls[0][1]).toMatchObject({
-            type: "highlightallchange",
-            highlightAll: false,
-        });
-    });
-
     it("Escape 不由 FindBar 局部截断，放行交统一 EscStack 按优先级塌层", () => {
         const onClose = mount();
         const docSpy = vi.fn();
@@ -140,5 +134,101 @@ describe("FindBar", () => {
         document.body.querySelectorAll<HTMLButtonElement>(".fb-btn")[2].click();
         expect(bus.dispatch).toHaveBeenCalledWith("findbarclose", {});
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("FindBar (bilingual mode)", () => {
+    const chunks: DualChunk[] = [
+        {
+            seq: 1,
+            en: "Nesterov momentum accelerates optimization.",
+            zh: "涅斯捷罗夫动量加速优化。",
+            status: "ok",
+        },
+        {
+            seq: 3,
+            en: "Second Nesterov occurrence here.",
+            zh: "强化学习方法也采用该技术。",
+            status: "ok",
+        },
+    ];
+    const seqpos = {
+        "1": { o: { page: 1, fraction: 0.2 }, t: { page: 2, fraction: 0.1 } },
+        "3": { o: { page: 4, fraction: 0.5 }, t: { page: 5, fraction: 0.3 } },
+    };
+
+    it("renders P.{page} list with underlined match, counter, and jumps on Enter/Shift+Enter/click", () => {
+        const onJumpMatch = vi.fn();
+        mount({ chunks, seqpos, activeSide: "translated", onJumpMatch });
+        type("Nesterov");
+
+        expect(document.body.querySelector(".fb-count")?.textContent).toBe(
+            "1 / 2",
+        );
+        const rows =
+            document.body.querySelectorAll<HTMLButtonElement>(".fb-hit-row");
+        expect(rows).toHaveLength(2);
+        expect(rows[0]!.querySelector(".fb-hit-page")?.textContent).toBe("P.2");
+        expect(rows[0]!.querySelector("mark.fb-hit-mark")?.textContent).toBe(
+            "Nesterov",
+        );
+        expect(rows[1]!.querySelector(".fb-hit-page")?.textContent).toBe("P.5");
+
+        // First Enter jumps to match 0, second Enter advances to match 1
+        input().dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+        expect(onJumpMatch).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({ seq: 1, page: 2, side: "en" }),
+            "Nesterov",
+        );
+        input().dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+        expect(onJumpMatch).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ seq: 3, page: 5, side: "en" }),
+            "Nesterov",
+        );
+        expect(document.body.querySelector(".fb-count")?.textContent).toBe(
+            "2 / 2",
+        );
+
+        // Shift+Enter steps back to match 0
+        input().dispatchEvent(
+            new KeyboardEvent("keydown", {
+                key: "Enter",
+                shiftKey: true,
+                bubbles: true,
+            }),
+        );
+        expect(onJumpMatch).toHaveBeenNthCalledWith(
+            3,
+            expect.objectContaining({ seq: 1, page: 2 }),
+            "Nesterov",
+        );
+
+        // Clicking second row jumps directly to it
+        rows[1]!.click();
+        expect(onJumpMatch).toHaveBeenNthCalledWith(
+            4,
+            expect.objectContaining({ seq: 3, page: 5 }),
+            "Nesterov",
+        );
+    });
+});
+
+describe("setPdfFindScrollSuppressed", () => {
+    it("temporarily suppresses scrollMatchIntoView and restores original", () => {
+        const orig = vi.fn();
+        const fc = { scrollMatchIntoView: orig };
+        setPdfFindScrollSuppressed(fc, true);
+        fc.scrollMatchIntoView();
+        expect(orig).not.toHaveBeenCalled();
+
+        setPdfFindScrollSuppressed(fc, false);
+        fc.scrollMatchIntoView();
+        expect(orig).toHaveBeenCalledTimes(1);
     });
 });

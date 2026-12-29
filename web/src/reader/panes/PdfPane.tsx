@@ -41,7 +41,6 @@ import {
     type PdfPaneProps,
 } from "../pdf/pdfAnchors";
 import { usePdfCards } from "../pdf/pdfCards";
-import { DocInfo, FindBar, PdfSidebar } from "./PdfChrome";
 import { t } from "../../i18n";
 
 const clampViewportFrac = (v?: number): number =>
@@ -51,12 +50,8 @@ export default function PdfPane(props: PdfPaneProps) {
     let paneEl!: HTMLDivElement;
     let containerEl!: HTMLDivElement;
     let viewerEl!: HTMLDivElement;
-    let findInput: HTMLInputElement | undefined;
-    let findBtn: HTMLButtonElement | undefined;
 
     const [session, setSession] = createSignal<PdfSession | null>(null);
-    const [findOpen, setFindOpen] = createSignal(false);
-    const [infoOpen, setInfoOpen] = createSignal(false);
 
     const pdfDoc = (): PdfDocLike | null =>
         (session()?.document() ?? null) as unknown as PdfDocLike | null;
@@ -110,25 +105,6 @@ export default function PdfPane(props: PdfPaneProps) {
     let geomCache: PageGeom[] | null = null;
     const invalidateGeom = () => {
         geomCache = null;
-    };
-
-    const openFind = (query?: string) => {
-        setInfoOpen(false);
-        setFindOpen(true);
-        props.onActivate?.();
-        queueMicrotask(() => {
-            if (query != null && findInput) {
-                findInput.value = query;
-                findInput.dispatchEvent(new Event("input", { bubbles: true }));
-            }
-            findInput?.focus();
-            if (query != null) findInput?.select();
-        });
-    };
-
-    const closeFind = () => {
-        setFindOpen(false);
-        findBtn?.focus();
     };
 
     let edSelected = false;
@@ -185,24 +161,15 @@ export default function PdfPane(props: PdfPaneProps) {
         scrollTopFor(pos) {
             return scrollTopFor(this, pos);
         },
-        openFind,
+        goToDest: (dest, source) => {
+            void nav.goToDest(dest, source);
+        },
         escOpen: (l) =>
             l === "cite"
                 ? cards.card() != null || cards.ucard() != null
-                : l === "find"
-                  ? findOpen()
-                  : l === "info"
-                    ? infoOpen()
-                    : false,
+                : false,
         escClose: (l) => {
-            if (l === "cite") {
-                cards.closeAll();
-            } else if (l === "find") {
-                session()?.eventBus.dispatch("findbarclose", {});
-                closeFind();
-            } else if (l === "info") {
-                setInfoOpen(false);
-            }
+            if (l === "cite") cards.closeAll();
         },
         pdfjsState: () => ({
             armed: (session()?.annotationEditorMode() ?? 0) !== 0,
@@ -413,13 +380,6 @@ export default function PdfPane(props: PdfPaneProps) {
         });
     });
 
-    // 文档信息面板打开时按需拉取文件大小，避免打开 PDF 即触发 getDownloadInfo
-    createEffect(() => {
-        if (infoOpen()) {
-            void session()?.ensureDownloadInfo();
-        }
-    });
-
     // 文档标题上报
     createEffect(() => {
         const title = session()?.meta().title;
@@ -441,23 +401,6 @@ export default function PdfPane(props: PdfPaneProps) {
             data-side={props.side}
             onPointerDown={() => props.onActivate?.()}
         >
-            <PdfSidebar
-                session={session}
-                onOpenFind={openFind}
-                findBtnRef={(el) => (findBtn = el)}
-                onToggleInfo={() =>
-                    setInfoOpen((v) => {
-                        const next = !v;
-                        if (next && findOpen()) {
-                            session()?.eventBus.dispatch("findbarclose", {});
-                            setFindOpen(false);
-                        }
-                        return next;
-                    })
-                }
-                onOutlineJump={(dest) => void nav.goToDest(dest, "outline")}
-                annotName={props.annotName}
-            />
             <div class="pane-body">
                 {/* pdfjs-dist@6.3 硬约束 DOM 壳：pdf-stage(relative) → pdf-container(absolute;inset:0;overflow:auto) → .pdfViewer */}
                 <div class="pdf-stage">
@@ -560,21 +503,6 @@ export default function PdfPane(props: PdfPaneProps) {
                                     );
                                 cards.closeUcard();
                             }}
-                        />
-                    )}
-                </Show>
-                <FindBar
-                    eventBus={() => session()?.eventBus}
-                    open={findOpen()}
-                    inputRef={(el) => (findInput = el)}
-                    onClose={closeFind}
-                />
-                <Show when={infoOpen() && session()}>
-                    {(s) => (
-                        <DocInfo
-                            meta={s().meta()}
-                            numPages={s().numPages()}
-                            onClose={() => setInfoOpen(false)}
                         />
                     )}
                 </Show>

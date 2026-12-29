@@ -267,6 +267,10 @@ type SavedProp = {
     desc?: PropertyDescriptor;
 };
 
+const UNKNOWN_SAMPLE_MISS_LIMIT = 64;
+const COLOR_CACHE_LIMIT = 512;
+const UNKNOWN_FILL_LIGHTNESS_LIMIT = 32;
+
 export class Blender {
     pageWidth = 0;
     pageHeight = 0;
@@ -274,18 +278,23 @@ export class Blender {
     private ctx: CanvasRenderingContext2D;
     private theme!: LabTheme;
     private styleCache = new Map<string, string>();
+    private colorCache = new Map<string, Color>();
     private pixelCache = new Map<number, Color>();
     private bgRects: BBox[] = [];
     private pathBounds: BBox | null = null;
     private hasUnknownFill = false;
+    private unknownFillLs: number[] = [];
+    private unknownSampleMisses = 0;
     private background!: Color;
     private backgroundHex = "";
     private foreground!: Color;
+    private foregroundHex = "";
     private gradient!: (p: number) => Color;
     private dark = false;
     private forceInversion = false;
     private fullPageImageDetected = false;
     private detached = false;
+    private aborted = false;
     private renderToken = 0;
     private scratchCanvas: HTMLCanvasElement | null = null;
     private scratchCtx: CanvasRenderingContext2D | null = null;
@@ -351,21 +360,33 @@ export class Blender {
         this.origFillStyle = this.interceptStyle(ctx, "fillStyle");
         this.interceptStyle(ctx, "strokeStyle");
 
-        // 路径包络追踪（在调用点按当前 CTM 投影进设备坐标）
+        // 路径包络追踪（在调用点按当前 CTM 投影进设备坐标）；所有钩子仅包裹改色逻辑，绝不抛错中断 PDF.js
         ctx.beginPath = () => {
             this.pathBounds = null;
             this.origBeginPath();
         };
         ctx.moveTo = (x: number, y: number) => {
-            this.expandPathPoint(x, y);
+            try {
+                this.expandPathPoint(x, y);
+            } catch {
+                /* noop */
+            }
             this.origMoveTo(x, y);
         };
         ctx.lineTo = (x: number, y: number) => {
-            this.expandPathPoint(x, y);
+            try {
+                this.expandPathPoint(x, y);
+            } catch {
+                /* noop */
+            }
             this.origLineTo(x, y);
         };
         ctx.rect = (x: number, y: number, w: number, h: number) => {
-            this.expandPathRect(x, y, w, h);
+            try {
+                this.expandPathRect(x, y, w, h);
+            } catch {
+                /* noop */
+            }
             this.origRect(x, y, w, h);
         };
         ctx.bezierCurveTo = (
@@ -376,10 +397,14 @@ export class Blender {
             x: number,
             y: number,
         ) => {
-            const m = ctx.getTransform();
-            this.expandPathPointWith(m, cp1x, cp1y);
-            this.expandPathPointWith(m, cp2x, cp2y);
-            this.expandPathPointWith(m, x, y);
+            try {
+                const m = ctx.getTransform();
+                this.expandPathPointWith(m, cp1x, cp1y);
+                this.expandPathPointWith(m, cp2x, cp2y);
+                this.expandPathPointWith(m, x, y);
+            } catch {
+                /* noop */
+            }
             this.origBezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y);
         };
         ctx.quadraticCurveTo = (
@@ -388,9 +413,13 @@ export class Blender {
             x: number,
             y: number,
         ) => {
-            const m = ctx.getTransform();
-            this.expandPathPointWith(m, cpx, cpy);
-            this.expandPathPointWith(m, x, y);
+            try {
+                const m = ctx.getTransform();
+                this.expandPathPointWith(m, cpx, cpy);
+                this.expandPathPointWith(m, x, y);
+            } catch {
+                /* noop */
+            }
             this.origQuadraticCurveTo(cpx, cpy, x, y);
         };
         ctx.arc = (
@@ -401,36 +430,69 @@ export class Blender {
             e: number,
             ccw?: boolean,
         ) => {
-            this.expandPathRect(x - r, y - r, r * 2, r * 2);
+            try {
+                this.expandPathRect(x - r, y - r, r * 2, r * 2);
+            } catch {
+                /* noop */
+            }
             this.origArc(x, y, r, s, e, ccw);
         };
 
         ctx.fill = ((...a: unknown[]) => {
             this.origFill(...a);
-            this.pixelCache.clear();
-            const first = a[0];
-            if (
-                (typeof Path2D !== "undefined" && first instanceof Path2D) ||
-                (first != null && typeof first === "object")
-            ) {
-                this.hasUnknownFill = true;
-            } else if (this.pathBounds) {
-                this.recordBgRect(this.pathBounds);
+            try {
+                const first = a[0];
+                if (
+                    (typeof Path2D !== "undefined" &&
+                        first instanceof Path2D) ||
+                    (first != null && typeof first === "object")
+                ) {
+                    this.recordUnknownFill();
+                } else {
+                    if (this.pixelCache.size > 0) this.pixelCache.clear();
+                    if (this.pathBounds) {
+                        this.recordBgRect(this.pathBounds);
+                    }
+                }
+            } catch {
+                /* noop */
             }
         }) as typeof ctx.fill;
 
         ctx.fillRect = (x: number, y: number, w: number, h: number) => {
             this.origFillRect(x, y, w, h);
-            this.pixelCache.clear();
-            this.recordBgRect(this.rectBBox(x, y, w, h));
+            try {
+                if (this.pixelCache.size > 0) this.pixelCache.clear();
+                this.recordBgRect(this.rectBBox(x, y, w, h));
+            } catch {
+                /* noop */
+            }
         };
         ctx.stroke = ((...a: unknown[]) => {
             this.origStroke(...a);
-            if (this.effectiveLineWidth() >= 2) this.pixelCache.clear();
+            try {
+                if (
+                    this.pixelCache.size > 0 &&
+                    this.effectiveLineWidth() >= 2
+                ) {
+                    this.pixelCache.clear();
+                }
+            } catch {
+                /* noop */
+            }
         }) as typeof ctx.stroke;
         ctx.strokeRect = (x: number, y: number, w: number, h: number) => {
             this.origStrokeRect(x, y, w, h);
-            if (this.effectiveLineWidth() >= 2) this.pixelCache.clear();
+            try {
+                if (
+                    this.pixelCache.size > 0 &&
+                    this.effectiveLineWidth() >= 2
+                ) {
+                    this.pixelCache.clear();
+                }
+            } catch {
+                /* noop */
+            }
         };
         ctx.fillText = (
             text: string,
@@ -439,14 +501,22 @@ export class Blender {
             maxWidth?: number,
         ) => {
             if (
-                (!this.hasUnknownFill && this.bgRects.length === 0) ||
+                this.aborted ||
+                (!this.hasUnknownFill &&
+                    this.unknownFillLs.length === 0 &&
+                    this.bgRects.length === 0) ||
                 typeof ctx.fillStyle !== "string"
             ) {
                 return this.origFillText(text, x, y, maxWidth);
             }
             const style = ctx.fillStyle;
-            const mapped = this.resolveTextFillOverride(text, x, y, style);
-            if (mapped === undefined) {
+            let mapped: string | null = null;
+            try {
+                mapped = this.resolveTextFillOverride(text, x, y, style);
+            } catch {
+                return this.origFillText(text, x, y, maxWidth);
+            }
+            if (mapped == null) {
                 return this.origFillText(text, x, y, maxWidth);
             }
             this.origFillStyle(mapped);
@@ -456,8 +526,10 @@ export class Blender {
                 this.origFillStyle(style);
             }
         };
-        ctx.drawImage = ((...a: unknown[]) =>
-            this.customDrawImage(a)) as typeof ctx.drawImage;
+        ctx.drawImage = ((...a: unknown[]) => {
+            if (this.aborted) return;
+            this.customDrawImage(a);
+        }) as typeof ctx.drawImage;
     }
 
     /** 释放复用的离屏 scratch canvas GPU 显存 */
@@ -477,12 +549,22 @@ export class Blender {
         if (tok === this.renderToken) this.releaseScratch(false);
     }
 
+    /** 取消当前渲染令牌：置 aborted 标志并立即释放 scratch canvas，阻止 cancel→endDrawing 期间同步像素循环 */
+    abort(tok: number) {
+        if (tok !== this.renderToken) return;
+        this.aborted = true;
+        this.releaseScratch(false);
+    }
+
     /** 每次 pg.render() 前复位单页绘制态并返回渲染令牌 */
     resetRender(): number {
         const tok = ++this.renderToken;
+        this.aborted = false;
         this.bgRects.length = 0;
         this.pathBounds = null;
         this.hasUnknownFill = false;
+        this.unknownFillLs.length = 0;
+        this.unknownSampleMisses = 0;
         this.pixelCache.clear();
         this.fullPageImageDetected = false;
         this.forceInversion = !!this.theme.invertImages;
@@ -496,6 +578,7 @@ export class Blender {
         this.background = new Color(theme.background);
         this.backgroundHex = this.background.hex.toLowerCase();
         this.foreground = new Color(theme.foreground);
+        this.foregroundHex = this.foreground.hex.toLowerCase();
         this.gradient = this.background.range(this.foreground);
         this.dark = this.background.lightness < this.foreground.lightness;
         this.forceInversion = !!theme.invertImages;
@@ -508,6 +591,7 @@ export class Blender {
     detach() {
         if (this.detached) return;
         this.detached = true;
+        this.aborted = true;
         this.renderToken++;
         const target = this.ctx as unknown as Record<string, unknown>;
         for (const [prop, saved] of this.savedProps) {
@@ -519,10 +603,13 @@ export class Blender {
         }
         this.savedProps.clear();
         this.styleCache.clear();
+        this.colorCache.clear();
         this.pixelCache.clear();
         this.bgRects.length = 0;
         this.pathBounds = null;
         this.hasUnknownFill = false;
+        this.unknownFillLs.length = 0;
+        this.unknownSampleMisses = 0;
         this.releaseScratch(true);
     }
 
@@ -534,12 +621,79 @@ export class Blender {
         return scale > 0 ? lw * scale : lw;
     }
 
-    private isPageBgFill(): boolean {
+    private parseColor(style: string): Color {
+        const norm = style.trim().toLowerCase();
+        const hit = this.colorCache.get(norm);
+        if (hit) return hit;
+        const c = new Color(norm);
+        if (this.colorCache.size >= COLOR_CACHE_LIMIT) {
+            this.colorCache.clear();
+        }
+        this.colorCache.set(norm, c);
+        return c;
+    }
+
+    private isOpaqueColorCloseTo(hex: string, target: Color): boolean {
         const fs = this.ctx.fillStyle;
         if (typeof fs !== "string") return false;
         const norm = fs.trim().toLowerCase();
-        if (norm === this.backgroundHex) return true;
-        return new Color(norm).deltaE(this.background) <= 2.3;
+        if (norm === hex) return true;
+        if (norm.startsWith("#") && norm.length === 9) return false;
+        const c = this.parseColor(norm);
+        if (c.alpha < 0.99) return false;
+        return c.deltaE(target) <= 2.3;
+    }
+
+    private isPageBgFill(): boolean {
+        return this.isOpaqueColorCloseTo(this.backgroundHex, this.background);
+    }
+
+    private isPageFgFill(): boolean {
+        return this.isOpaqueColorCloseTo(this.foregroundHex, this.foreground);
+    }
+
+    private hasUnknownFillConflict(textL: number): boolean {
+        if (this.hasUnknownFill) return true;
+        for (let i = 0; i < this.unknownFillLs.length; i++) {
+            if (Math.abs(textL - this.unknownFillLs[i]!) < 30) return true;
+        }
+        return false;
+    }
+
+    private recordUnknownFill() {
+        const fs = this.ctx.fillStyle;
+        if (typeof fs !== "string") {
+            // 渐变/图案无法静态推断亮度，保留未知回退并重置采样预算
+            if (this.pixelCache.size > 0) this.pixelCache.clear();
+            this.hasUnknownFill = true;
+            this.unknownSampleMisses = 0;
+            return;
+        }
+        const isBg = this.isPageBgFill();
+        if (
+            isBg &&
+            this.bgRects.length === 0 &&
+            !this.hasUnknownFill &&
+            this.unknownFillLs.length === 0
+        ) {
+            // 纯白纸清屏（Path2D）不污染未知填充状态
+            return;
+        }
+        if (this.pixelCache.size > 0) this.pixelCache.clear();
+        if (isBg || this.isPageFgFill()) {
+            // 页面底色与纯前景（分数线/标点/黑线等）不触发全局逐字像素采样
+            return;
+        }
+        const l = Math.round(this.parseColor(fs).lightness);
+        if (
+            this.unknownFillLs.length < UNKNOWN_FILL_LIGHTNESS_LIMIT &&
+            !this.unknownFillLs.includes(l)
+        ) {
+            this.unknownFillLs.push(l);
+        } else if (this.unknownFillLs.length >= UNKNOWN_FILL_LIGHTNESS_LIMIT) {
+            this.hasUnknownFill = true;
+        }
+        this.unknownSampleMisses = 0;
     }
 
     private pushBgRect(box: BBox) {
@@ -547,6 +701,7 @@ export class Blender {
         if (this.bgRects.length >= 512) {
             this.bgRects.length = 0;
             this.hasUnknownFill = true;
+            this.unknownSampleMisses = 0;
             return;
         }
         this.bgRects.push(box);
@@ -558,6 +713,7 @@ export class Blender {
         if (
             this.bgRects.length === 0 &&
             !this.hasUnknownFill &&
+            this.unknownFillLs.length === 0 &&
             this.isPageBgFill()
         )
             return;
@@ -636,8 +792,12 @@ export class Blender {
             Object.defineProperty(ctx, prop, {
                 get: () => cur,
                 set: (v: string | CanvasGradient | CanvasPattern) => {
-                    const mapped = this.getCanvasStyle(v);
-                    cur = mapped ?? v;
+                    try {
+                        const mapped = this.getCanvasStyle(v);
+                        cur = mapped ?? v;
+                    } catch {
+                        cur = v;
+                    }
                 },
                 configurable: true,
                 enumerable: true,
@@ -652,10 +812,14 @@ export class Blender {
             get: () => originalGet.call(ctx),
             set: (v: string | CanvasGradient | CanvasPattern) => {
                 originalSet.call(ctx, v);
-                const cur = originalGet.call(ctx) as
-                    string | CanvasGradient | CanvasPattern;
-                const mapped = this.getCanvasStyle(cur);
-                if (mapped !== undefined) originalSet.call(ctx, mapped);
+                try {
+                    const cur = originalGet.call(ctx) as
+                        string | CanvasGradient | CanvasPattern;
+                    const mapped = this.getCanvasStyle(cur);
+                    if (mapped !== undefined) originalSet.call(ctx, mapped);
+                } catch {
+                    /* 改色异常不得中断 PDF.js executeOperatorList */
+                }
             },
             configurable: true,
             enumerable: true,
@@ -665,8 +829,7 @@ export class Blender {
         };
     }
 
-    private hitsBackground(x: number, y: number): boolean {
-        if (this.hasUnknownFill) return true;
+    private hitsKnownBgRect(x: number, y: number): boolean {
         for (let i = this.bgRects.length - 1; i >= 0; i--) {
             const b = this.bgRects[i]!;
             if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY)
@@ -680,7 +843,19 @@ export class Blender {
         tx: number,
         ty: number,
         style: string,
-    ): string | undefined {
+    ): string | null {
+        if (this.aborted) return null;
+        const hasKnownRects = this.bgRects.length > 0;
+        let canProbeUnknown =
+            (this.hasUnknownFill || this.unknownFillLs.length > 0) &&
+            this.unknownSampleMisses < UNKNOWN_SAMPLE_MISS_LIMIT;
+        if (canProbeUnknown && !this.hasUnknownFill) {
+            canProbeUnknown = this.hasUnknownFillConflict(
+                this.parseColor(style).lightness,
+            );
+        }
+        if (!hasKnownRects && !canProbeUnknown) return null;
+
         const mtr = this.ctx.measureText(text);
         const dx = mtr.width / 2;
         const dy =
@@ -688,19 +863,37 @@ export class Blender {
                 (mtr.actualBoundingBoxDescent ?? 0)) /
             2;
         const { x, y } = this.transformPt(tx + dx, ty - dy);
-        if (!this.hitsBackground(x, y)) return undefined;
-        const bg = this.samplePixel(x, y);
+        const hitKnown = hasKnownRects && this.hitsKnownBgRect(x, y);
+        if (!hitKnown && !canProbeUnknown) return null;
+
+        const bg = this.samplePixel(x, y, !hitKnown);
+        if (!bg) return null;
         const mapped = this.getCanvasStyle(style, bg);
-        return mapped !== undefined && mapped !== style ? mapped : undefined;
+        return mapped !== undefined && mapped !== style ? mapped : null;
     }
 
-    private samplePixel(x: number, y: number): Color {
+    private samplePixel(
+        x: number,
+        y: number,
+        isSpeculative = false,
+    ): Color | null {
+        if (this.aborted) return null;
         const xi = Math.round(x);
         const yi = Math.round(y);
-        const cw = this.ctx.canvas.width;
-        const ch = this.ctx.canvas.height;
-        if (xi < 0 || yi < 0 || xi >= cw || yi >= ch)
-            return new Color([0, 0, 0]);
+        const cw = this.ctx.canvas?.width ?? 0;
+        const ch = this.ctx.canvas?.height ?? 0;
+        if (
+            !Number.isFinite(xi) ||
+            !Number.isFinite(yi) ||
+            cw <= 0 ||
+            ch <= 0 ||
+            xi < 0 ||
+            yi < 0 ||
+            xi >= cw ||
+            yi >= ch
+        ) {
+            return null;
+        }
         const qx = xi >> 2;
         const qy = yi >> 2;
         const key = (qx << 16) ^ qy;
@@ -710,6 +903,13 @@ export class Blender {
         const d = this.ctx.getImageData(xi, yi, 1, 1).data;
         const c = new Color([d[0]! / 255, d[1]! / 255, d[2]! / 255]);
         this.pixelCache.set(key, c);
+        if (isSpeculative) {
+            if (this.background.deltaE(c) <= 2.3) {
+                this.unknownSampleMisses++;
+            } else {
+                this.unknownSampleMisses = 0;
+            }
+        }
         return c;
     }
 
@@ -805,257 +1005,288 @@ export class Blender {
     }
 
     private customDrawImage(args: unknown[]) {
-        this.pixelCache.clear();
-        const img = args[0] as CanvasImageSource | null;
-        if (!img) {
-            this.origDrawImage(...args);
-            return;
-        }
-        const [bgR, bgG, bgB] = this.background.rgb.map((e) => e * 255);
-        const [fgR, fgG, fgB] = this.foreground.rgb.map((e) => e * 255);
-        let sx: number, sy: number, sWidth: number, sHeight: number;
-        let dx: number, dy: number, dWidth: number, dHeight: number;
-        const iw =
-            (img as HTMLImageElement).naturalWidth ||
-            (img as HTMLCanvasElement).width ||
-            0;
-        const ih =
-            (img as HTMLImageElement).naturalHeight ||
-            (img as HTMLCanvasElement).height ||
-            0;
-        if (args.length === 3) {
-            [dx, dy] = args.slice(1) as [number, number];
-            sWidth = iw;
-            sHeight = ih;
-            [sx, sy, dWidth, dHeight] = [0, 0, sWidth, sHeight];
-        } else if (args.length === 5) {
-            [dx, dy, dWidth, dHeight] = args.slice(1) as [
-                number,
-                number,
-                number,
-                number,
-            ];
-            sWidth = iw;
-            sHeight = ih;
-            [sx, sy] = [0, 0];
-        } else if (args.length === 9) {
-            [sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight] = args.slice(
-                1,
-            ) as number[] as [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-            ];
-        } else {
-            this.origDrawImage(...args);
-            return;
-        }
-
-        // 尺寸守卫：0/负/非有限尺寸直接透传，避免 offCanvas/getImageData 抛 IndexSizeError；
-        // dWidth/dHeight 为 0 时绘制不可见，跳过 scratch 分配与像素回读。
-        if (
-            !(sWidth > 0) ||
-            !(sHeight > 0) ||
-            dWidth === 0 ||
-            dHeight === 0 ||
-            !Number.isFinite(sWidth) ||
-            !Number.isFinite(sHeight) ||
-            !Number.isFinite(dx) ||
-            !Number.isFinite(dy) ||
-            !Number.isFinite(dWidth) ||
-            !Number.isFinite(dHeight)
-        ) {
-            this.origDrawImage(...args);
-            return;
-        }
-
-        const box = this.rectBBox(dx, dy, dWidth, dHeight);
-        this.pushBgRect(box);
-
-        const pageWidth = this.pageWidth || this.ctx.canvas.width;
-        const pageHeight = this.pageHeight || this.ctx.canvas.height;
-        const width = box.maxX - box.minX;
-        const height = box.maxY - box.minY;
-        const entirePage =
-            Math.abs(pageWidth * pageHeight - width * height) <
-            pageWidth * pageHeight * 0.25;
-
-        // 按当前 CTM 列范数计算实际设备像素（兼容 HiDPI/缩放/旋转），
-        // 不超过源图尺寸（不放大）并将最长边封顶 2048px 以控显存与回读耗时。
-        const MAX_SCRATCH_EDGE = 2048;
-        const m = this.ctx.getTransform();
-        const devW = Math.hypot(m.a, m.b) * Math.abs(dWidth);
-        const devH = Math.hypot(m.c, m.d) * Math.abs(dHeight);
-        let targetW =
-            devW > 0 && Number.isFinite(devW) ? Math.min(sWidth, devW) : sWidth;
-        let targetH =
-            devH > 0 && Number.isFinite(devH)
-                ? Math.min(sHeight, devH)
-                : sHeight;
-        if (!(targetW > 0) || !(targetH > 0)) {
-            targetW = sWidth;
-            targetH = sHeight;
-        }
-        const maxEdge = Math.max(targetW, targetH);
-        if (maxEdge > MAX_SCRATCH_EDGE) {
-            const k = MAX_SCRATCH_EDGE / maxEdge;
-            targetW *= k;
-            targetH *= k;
-        }
-        targetW = Math.max(1, Math.round(targetW));
-        targetH = Math.max(1, Math.round(targetH));
-        if (!this.scratchCanvas) {
-            this.scratchCanvas = document.createElement("canvas");
-            this.scratchCtx = this.scratchCanvas.getContext("2d", {
-                willReadFrequently: true,
-            });
-        }
-        const offCanvas = this.scratchCanvas;
-        const offCtx = this.scratchCtx;
-        if (!offCtx) {
-            this.origDrawImage(...args);
-            return;
-        }
-        if (offCanvas.width !== targetW || offCanvas.height !== targetH) {
-            offCanvas.width = targetW;
-            offCanvas.height = targetH;
-        } else {
-            offCtx.clearRect(0, 0, targetW, targetH);
-        }
-        offCtx.drawImage(
-            img,
-            sx,
-            sy,
-            sWidth,
-            sHeight,
-            0,
-            0,
-            offCanvas.width,
-            offCanvas.height,
-        );
-        const imageData = offCtx.getImageData(
-            0,
-            0,
-            offCanvas.width,
-            offCanvas.height,
-        );
-
-        let type: "gradient" | "invert" | "replace" | "overlay" = "overlay";
-        if (this.forceInversion) {
-            type = "invert";
-        } else if (entirePage) {
-            const lightness = this.averageLightness(imageData);
-            if (!this.fullPageImageDetected) {
-                this.fullPageImageDetected = true;
-                if (this.dark && lightness >= 150) {
-                    type = "invert";
-                    this.forceInversion = true;
-                }
+        if (this.aborted) return;
+        let drew = false;
+        try {
+            if (this.pixelCache.size > 0) this.pixelCache.clear();
+            const img = args[0] as CanvasImageSource | null;
+            if (!img) {
+                drew = true;
+                this.origDrawImage(...args);
+                return;
             }
+            const [bgR, bgG, bgB] = this.background.rgb.map((e) => e * 255);
+            const [fgR, fgG, fgB] = this.foreground.rgb.map((e) => e * 255);
+            let sx: number, sy: number, sWidth: number, sHeight: number;
+            let dx: number, dy: number, dWidth: number, dHeight: number;
+            const iw =
+                (img as HTMLImageElement).naturalWidth ||
+                (img as HTMLCanvasElement).width ||
+                0;
+            const ih =
+                (img as HTMLImageElement).naturalHeight ||
+                (img as HTMLCanvasElement).height ||
+                0;
+            if (args.length === 3) {
+                [dx, dy] = args.slice(1) as [number, number];
+                sWidth = iw;
+                sHeight = ih;
+                [sx, sy, dWidth, dHeight] = [0, 0, sWidth, sHeight];
+            } else if (args.length === 5) {
+                [dx, dy, dWidth, dHeight] = args.slice(1) as [
+                    number,
+                    number,
+                    number,
+                    number,
+                ];
+                sWidth = iw;
+                sHeight = ih;
+                [sx, sy] = [0, 0];
+            } else if (args.length === 9) {
+                [sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight] = args.slice(
+                    1,
+                ) as number[] as [
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                ];
+            } else {
+                drew = true;
+                this.origDrawImage(...args);
+                return;
+            }
+
+            // 尺寸守卫：0/负/非有限坐标或尺寸直接透传，避免 offCanvas/getImageData 抛 IndexSizeError；
+            // dWidth/dHeight 为 0 时绘制不可见，跳过 scratch 分配与像素回读。
             if (
-                !this.dark &&
-                lightness >= 150 &&
-                this.neutralRatio(imageData) >= 0.9
+                !(sWidth > 0) ||
+                !(sHeight > 0) ||
+                dWidth === 0 ||
+                dHeight === 0 ||
+                !Number.isFinite(sx) ||
+                !Number.isFinite(sy) ||
+                !Number.isFinite(sWidth) ||
+                !Number.isFinite(sHeight) ||
+                !Number.isFinite(dx) ||
+                !Number.isFinite(dy) ||
+                !Number.isFinite(dWidth) ||
+                !Number.isFinite(dHeight)
             ) {
-                type = "gradient";
+                drew = true;
+                this.origDrawImage(...args);
+                return;
             }
-        } else {
-            const colors = this.distinctColors(imageData, 3);
-            if (colors === 0) return;
-            if (colors <= 2) type = "replace";
-        }
 
-        const data = imageData.data;
-        const drawBack = () => {
-            if (args.length === 3)
-                this.origDrawImage(offCanvas, dx, dy, dWidth, dHeight);
-            else if (args.length === 5)
-                this.origDrawImage(offCanvas, dx, dy, dWidth, dHeight);
-            else
-                this.origDrawImage(
-                    offCanvas,
-                    0,
-                    0,
-                    offCanvas.width,
-                    offCanvas.height,
-                    dx,
-                    dy,
-                    dWidth,
-                    dHeight,
-                );
-        };
+            const box = this.rectBBox(dx, dy, dWidth, dHeight);
+            this.pushBgRect(box);
 
-        if (type === "gradient") {
-            for (let i = 0; i < data.length; i += 4) {
-                if (!data[i + 3]) continue;
-                const r = data[i]!;
-                const g = data[i + 1]!;
-                const b = data[i + 2]!;
-                if (!this.isNeutral(r, g, b, 12)) continue;
-                const br = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-                data[i] = Math.round(bgR! + (fgR! - bgR!) * (1 - br));
-                data[i + 1] = Math.round(bgG! + (fgG! - bgG!) * (1 - br));
-                data[i + 2] = Math.round(bgB! + (fgB! - bgB!) * (1 - br));
+            const pageWidth = this.pageWidth || this.ctx.canvas?.width || 0;
+            const pageHeight = this.pageHeight || this.ctx.canvas?.height || 0;
+            const pageArea = pageWidth * pageHeight;
+            const width = box.maxX - box.minX;
+            const height = box.maxY - box.minY;
+            const entirePage =
+                pageArea > 0 &&
+                Math.abs(pageArea - width * height) < pageArea * 0.25;
+
+            // 按当前 CTM 列范数计算实际设备像素（兼容 HiDPI/缩放/旋转），
+            // 不超过源图尺寸（不放大）并将最长边封顶 2048px 以控显存与回读耗时。
+            const MAX_SCRATCH_EDGE = 2048;
+            const m = this.ctx.getTransform();
+            const devW = Math.hypot(m.a, m.b) * Math.abs(dWidth);
+            const devH = Math.hypot(m.c, m.d) * Math.abs(dHeight);
+            let targetW =
+                devW > 0 && Number.isFinite(devW)
+                    ? Math.min(sWidth, devW)
+                    : sWidth;
+            let targetH =
+                devH > 0 && Number.isFinite(devH)
+                    ? Math.min(sHeight, devH)
+                    : sHeight;
+            if (!(targetW > 0) || !(targetH > 0)) {
+                targetW = sWidth;
+                targetH = sHeight;
             }
-            offCtx.putImageData(imageData, 0, 0);
-            drawBack();
-        } else if (type === "replace") {
-            for (let i = 0; i < data.length; i += 4) {
-                const r = data[i]!;
-                const g = data[i + 1]!;
-                const b = data[i + 2]!;
-                const avg = (r + g + b) / 3;
-                const neutral = this.isNeutral(r, g, b, 1);
-                if (neutral && avg > 200) {
-                    data[i] = bgR!;
-                    data[i + 1] = bgG!;
-                    data[i + 2] = bgB!;
-                } else if (neutral && avg < 50) {
-                    data[i] = fgR!;
-                    data[i + 1] = fgG!;
-                    data[i + 2] = fgB!;
+            const maxEdge = Math.max(targetW, targetH);
+            if (maxEdge > MAX_SCRATCH_EDGE) {
+                const k = MAX_SCRATCH_EDGE / maxEdge;
+                targetW *= k;
+                targetH *= k;
+            }
+            targetW = Math.max(1, Math.round(targetW));
+            targetH = Math.max(1, Math.round(targetH));
+            if (!this.scratchCanvas) {
+                this.scratchCanvas = document.createElement("canvas");
+                this.scratchCtx = this.scratchCanvas.getContext("2d", {
+                    willReadFrequently: true,
+                });
+            }
+            const offCanvas = this.scratchCanvas;
+            const offCtx = this.scratchCtx;
+            if (!offCtx) {
+                drew = true;
+                this.origDrawImage(...args);
+                return;
+            }
+            if (offCanvas.width !== targetW || offCanvas.height !== targetH) {
+                offCanvas.width = targetW;
+                offCanvas.height = targetH;
+            } else {
+                offCtx.clearRect(0, 0, targetW, targetH);
+            }
+            offCtx.drawImage(
+                img,
+                sx,
+                sy,
+                sWidth,
+                sHeight,
+                0,
+                0,
+                offCanvas.width,
+                offCanvas.height,
+            );
+            if (this.aborted) return;
+            const imageData = offCtx.getImageData(
+                0,
+                0,
+                offCanvas.width,
+                offCanvas.height,
+            );
+
+            let type: "gradient" | "invert" | "replace" | "overlay" = "overlay";
+            if (this.forceInversion) {
+                type = "invert";
+            } else if (entirePage) {
+                const lightness = this.averageLightness(imageData);
+                if (!this.fullPageImageDetected) {
+                    this.fullPageImageDetected = true;
+                    if (this.dark && lightness >= 150) {
+                        type = "invert";
+                        this.forceInversion = true;
+                    }
+                }
+                if (
+                    !this.dark &&
+                    lightness >= 150 &&
+                    this.neutralRatio(imageData) >= 0.9
+                ) {
+                    type = "gradient";
+                }
+            } else {
+                const colors = this.distinctColors(imageData, 3);
+                if (colors === 0) return;
+                if (colors <= 2) type = "replace";
+            }
+
+            const data = imageData.data;
+            const drawBack = () => {
+                if (args.length === 3 || args.length === 5)
+                    this.origDrawImage(offCanvas, dx, dy, dWidth, dHeight);
+                else
+                    this.origDrawImage(
+                        offCanvas,
+                        0,
+                        0,
+                        offCanvas.width,
+                        offCanvas.height,
+                        dx,
+                        dy,
+                        dWidth,
+                        dHeight,
+                    );
+            };
+
+            if (type === "gradient") {
+                for (let i = 0; i < data.length; i += 4) {
+                    if (!data[i + 3]) continue;
+                    const r = data[i]!;
+                    const g = data[i + 1]!;
+                    const b = data[i + 2]!;
+                    if (!this.isNeutral(r, g, b, 12)) continue;
+                    const br = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+                    data[i] = Math.round(bgR! + (fgR! - bgR!) * (1 - br));
+                    data[i + 1] = Math.round(bgG! + (fgG! - bgG!) * (1 - br));
+                    data[i + 2] = Math.round(bgB! + (fgB! - bgB!) * (1 - br));
+                }
+                offCtx.putImageData(imageData, 0, 0);
+                drew = true;
+                drawBack();
+            } else if (type === "replace") {
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i]!;
+                    const g = data[i + 1]!;
+                    const b = data[i + 2]!;
+                    const avg = (r + g + b) / 3;
+                    const neutral = this.isNeutral(r, g, b, 1);
+                    if (neutral && avg > 200) {
+                        data[i] = bgR!;
+                        data[i + 1] = bgG!;
+                        data[i + 2] = bgB!;
+                    } else if (neutral && avg < 50) {
+                        data[i] = fgR!;
+                        data[i + 1] = fgG!;
+                        data[i + 2] = fgB!;
+                    }
+                }
+                offCtx.putImageData(imageData, 0, 0);
+                drew = true;
+                drawBack();
+            } else if (type === "invert") {
+                for (let i = 0; i < data.length; i += 4) {
+                    const invR = 255 - data[i]!;
+                    const invG = 255 - data[i + 1]!;
+                    const invB = 255 - data[i + 2]!;
+                    const br =
+                        (invR * 0.299 + invG * 0.587 + invB * 0.114) / 255;
+                    const factor = (br - 0.5) * 2;
+                    let oR = invR;
+                    let oG = invG;
+                    let oB = invB;
+                    if (factor > 0) {
+                        oR = invR + factor * (fgR! - invR);
+                        oG = invG + factor * (fgG! - invG);
+                        oB = invB + factor * (fgB! - invB);
+                    } else if (factor < 0) {
+                        const t = -factor;
+                        oR = invR + t * (bgR! - invR);
+                        oG = invG + t * (bgG! - invG);
+                        oB = invB + t * (bgB! - invB);
+                    }
+                    data[i] = Math.min(255, Math.max(0, Math.round(oR)));
+                    data[i + 1] = Math.min(255, Math.max(0, Math.round(oG)));
+                    data[i + 2] = Math.min(255, Math.max(0, Math.round(oB)));
+                }
+                offCtx.putImageData(imageData, 0, 0);
+                drew = true;
+                drawBack();
+            } else {
+                // save/restore 隔离 globalAlpha=0.8 防止泄漏；保留非 source-over 的混合模式（multiply/screen 等）
+                this.ctx.save();
+                try {
+                    const op = this.ctx.globalCompositeOperation;
+                    if (!op || op === "source-over") {
+                        this.ctx.globalCompositeOperation = "source-over";
+                        this.ctx.globalAlpha = entirePage ? 1 : 0.8;
+                    }
+                    drew = true;
+                    this.origDrawImage(...args);
+                } finally {
+                    this.ctx.restore();
                 }
             }
-            offCtx.putImageData(imageData, 0, 0);
-            drawBack();
-        } else if (type === "invert") {
-            for (let i = 0; i < data.length; i += 4) {
-                const invR = 255 - data[i]!;
-                const invG = 255 - data[i + 1]!;
-                const invB = 255 - data[i + 2]!;
-                const br = (invR * 0.299 + invG * 0.587 + invB * 0.114) / 255;
-                const factor = (br - 0.5) * 2;
-                let oR = invR;
-                let oG = invG;
-                let oB = invB;
-                if (factor > 0) {
-                    oR = invR + factor * (fgR! - invR);
-                    oG = invG + factor * (fgG! - invG);
-                    oB = invB + factor * (fgB! - invB);
-                } else if (factor < 0) {
-                    const t = -factor;
-                    oR = invR + t * (bgR! - invR);
-                    oG = invG + t * (bgG! - invG);
-                    oB = invB + t * (bgB! - invB);
+        } catch {
+            if (!drew && !this.aborted) {
+                try {
+                    this.origDrawImage(...args);
+                } catch {
+                    /* noop */
                 }
-                data[i] = Math.min(255, Math.max(0, Math.round(oR)));
-                data[i + 1] = Math.min(255, Math.max(0, Math.round(oG)));
-                data[i + 2] = Math.min(255, Math.max(0, Math.round(oB)));
             }
-            offCtx.putImageData(imageData, 0, 0);
-            drawBack();
-        } else {
-            // save/restore 隔离 globalAlpha=0.8 与 globalCompositeOperation，防止泄漏到后续文字/线条
-            this.ctx.save();
-            this.ctx.globalCompositeOperation = "source-over";
-            this.ctx.globalAlpha = entirePage ? 1 : 0.8;
-            this.origDrawImage(...args);
-            this.ctx.restore();
         }
     }
 

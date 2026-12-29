@@ -3,7 +3,7 @@
 import { createMemo, For, Show } from "solid-js";
 import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
-import { canonStrip } from "../arxivId";
+import { canonArxivKey, canonStrip } from "../arxivId";
 import { settingsStore } from "../stores/settings";
 import { isDocKind } from "../taskFiles";
 import Icon from "./Icon";
@@ -143,6 +143,12 @@ export default function TaskRow(props: {
         hasEditions() && props.editionsMenu?.() === props.task.task_id;
     const baseArxivId = () =>
         canonStrip(props.task.arxiv_id ?? "").base || props.task.arxiv_id || "";
+    const isPaperRow = () =>
+        readable() && Boolean(canonArxivKey(props.task.arxiv_id));
+    const rowTitle = () =>
+        isPaperRow() && !props.task.title
+            ? baseArxivId()
+            : paperLabel(props.task);
     const extraEngine = () => nonDefaultEngine(props.task);
     const showLang = () =>
         props.task.target_lang && props.task.target_lang !== DEFAULT_LANG
@@ -170,8 +176,8 @@ export default function TaskRow(props: {
                 class="task-row"
                 to={{ page: "reader", taskId: props.task.task_id }}
             >
-                <span class="task-title" title={paperLabel(props.task)}>
-                    {paperLabel(props.task)}
+                <span class="task-title" title={rowTitle()}>
+                    {rowTitle()}
                 </span>
                 <Show when={!readable()}>
                     <span class={`task-status st-${props.task.status}`}>
@@ -191,16 +197,32 @@ export default function TaskRow(props: {
                                     "k-doc": isDocKind(props.task.kind),
                                 }}
                             >
-                                {t.kind[props.task.kind] ?? props.task.kind}
+                                {isPaperRow()
+                                    ? t.kind.arxiv
+                                    : (t.kind[props.task.kind] ??
+                                      props.task.kind)}
                             </span>
                         }
                     >
-                        <span class="task-id">{props.task.arxiv_id}</span>
-                        <Show when={props.task.kind === "arxiv_html"}>
+                        <span class="task-id">
+                            {isPaperRow() ? baseArxivId() : props.task.arxiv_id}
+                        </span>
+                        <Show
+                            when={
+                                !isPaperRow() &&
+                                props.task.kind === "arxiv_html"
+                            }
+                        >
                             <span class="task-kind">{t.kind.arxiv_html}</span>
                         </Show>
                     </Show>
-                    <Show when={readable() && props.task.status !== "done"}>
+                    <Show
+                        when={
+                            !isPaperRow() &&
+                            readable() &&
+                            props.task.status !== "done"
+                        }
+                    >
                         <span
                             class="task-partial"
                             title={props.task.error?.message}
@@ -217,13 +239,13 @@ export default function TaskRow(props: {
                                 props.task.status}
                         </span>
                     </Show>
-                    <Show when={showLang()}>
+                    <Show when={!isPaperRow() && showLang()}>
                         {(lang) => <span class="task-lang">{lang()}</span>}
                     </Show>
-                    <Show when={props.task.model}>
+                    <Show when={!isPaperRow() && props.task.model}>
                         <span class="task-model">{props.task.model}</span>
                     </Show>
-                    <Show when={extraEngine()}>
+                    <Show when={!isPaperRow() && extraEngine()}>
                         {(eng) => <span class="task-engine">{eng()}</span>}
                     </Show>
                     <Show when={!readable() && errOf(props.task)}>

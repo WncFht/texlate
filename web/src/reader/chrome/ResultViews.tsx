@@ -549,7 +549,7 @@ export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
         ["S", t.reader.helpSync],
         ["[ / ]", t.reader.helpPages],
         ["+ / - / 0", t.reader.helpZoom],
-        ["Ctrl+F", t.reader.helpFind],
+        ["Ctrl+F / /", t.reader.helpFind],
         ["L", t.reader.helpFindSel],
         ["C", t.reader.helpCopy],
         ["Backspace", t.reader.helpNavBack],

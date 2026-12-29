@@ -37,6 +37,7 @@ vi.mock("../stores/tasks", () => ({
 }));
 
 import type { TaskSnapshot } from "../api/client";
+import { primaryEdition } from "../library";
 import { resetTaskListUiState } from "../components/TaskList";
 import { settingsStore } from "../stores/settings";
 import { toast } from "../stores/toastStore";
@@ -474,8 +475,11 @@ describe("论文库交付与查找", () => {
             groupedRow.querySelector("a.task-row")?.getAttribute("href"),
         ).toBe("#/reader/a");
         expect(groupedRow.querySelector(".task-id")?.textContent).toBe(
-            "2609.20807v1",
+            "2609.20807",
         );
+        expect(groupedRow.querySelector(".task-model")).toBeNull();
+        expect(groupedRow.querySelector(".task-partial")).toBeNull();
+        expect(groupedRow.querySelector(".task-kind")).toBeNull();
         expect(groupedRow.querySelector(".task-engine")).toBeNull();
         expect(groupedRow.querySelector(".task-lang")).toBeNull();
         expect(groupedRow.querySelector(".task-another")).toBeNull();
@@ -552,43 +556,164 @@ describe("论文库交付与查找", () => {
         expect(emptyCta?.getAttribute("href")).toBe("#/arxiv/2612.04545");
     });
 
-    it("默认引擎 hjfy-pdflatex 与默认语言 zh-CN 隐藏，非默认引擎/HTML/语言保留", () => {
+    it("可读 arXiv 论文主行仅保留标题与基础编号，非可读或非 arXiv 任务保留状态与详情", () => {
         renderList([
             snap("def", {
                 title: "Default",
                 arxiv_id: "2609.00001v1",
+                model: "deepseek-v4.1-flash",
                 published_engine: "hjfy-pdflatex",
                 target_lang: "zh-CN",
             }),
             snap("xe", {
                 title: "XeLaTeX",
                 arxiv_id: "2609.00002v1",
+                model: "hy-mt3-1.8b",
                 published_engine: "xelatex",
                 target_lang: "en",
+                status: "partial",
+                readable: true,
             }),
             snap("html", {
                 title: "HtmlPaper",
                 kind: "arxiv_html",
                 arxiv_id: "2609.00003v2",
+                model: "hy-mt3-1.8b",
                 published_engine: "html",
+            }),
+            snap("fail", {
+                title: "FailedPaper",
+                arxiv_id: "2609.00004v2",
+                model: "deepseek-v4.1-flash",
+                published_engine: "xelatex",
+                target_lang: "en",
+                status: "fault",
+                readable: false,
+                error: { code: "E_TEX", message: "boom" },
             }),
         ]);
         const wrapOf = (title: string) =>
             [...root.querySelectorAll(".task-wrap")].find(
                 (w) => w.querySelector(".task-title")?.textContent === title,
             )!;
-        expect(wrapOf("Default").querySelector(".task-engine")).toBeNull();
-        expect(wrapOf("Default").querySelector(".task-lang")).toBeNull();
+        for (const [title, baseId] of [
+            ["Default", "2609.00001"],
+            ["XeLaTeX", "2609.00002"],
+            ["HtmlPaper", "2609.00003"],
+        ]) {
+            const w = wrapOf(title);
+            expect(w.querySelector(".task-id")?.textContent).toBe(baseId);
+            expect(w.querySelector(".task-engine")).toBeNull();
+            expect(w.querySelector(".task-lang")).toBeNull();
+            expect(w.querySelector(".task-kind")).toBeNull();
+            expect(w.querySelector(".task-model")).toBeNull();
+            expect(w.querySelector(".task-partial")).toBeNull();
+        }
+        const failed = wrapOf("FailedPaper");
+        expect(failed.querySelector(".task-status")?.textContent).toBe(
+            t.status.fault,
+        );
+        expect(failed.querySelector(".task-id")?.textContent).toBe(
+            "2609.00004v2",
+        );
+        expect(failed.querySelector(".task-model")?.textContent).toBe(
+            "deepseek-v4.1-flash",
+        );
+        expect(failed.querySelector(".task-engine")?.textContent).toBe(
+            "xelatex",
+        );
+        expect(failed.querySelector(".task-lang")?.textContent).toBe("en");
+        expect(failed.querySelector(".task-err")?.textContent).toBe("[E_TEX]");
+    });
+    it("primaryEdition 排序优先级：last_read_at > done > 更高 v* > created_at", () => {
+        const unreadUnverOld = snap("unver-old", {
+            arxiv_id: "2612.41057",
+            status: "done",
+            readable: true,
+            created_at: 100,
+        });
+        const unreadV1DoneNew = snap("v1-done-new", {
+            arxiv_id: "2612.41057v1",
+            status: "done",
+            readable: true,
+            created_at: 300,
+        });
+        const unreadV2DoneOld = snap("v2-done-old", {
+            arxiv_id: "2612.41057v2",
+            status: "done",
+            readable: true,
+            created_at: 200,
+        });
+        const unreadV10DoneOld = snap("v10-done-old", {
+            arxiv_id: "2612.41057v10",
+            status: "done",
+            readable: true,
+            created_at: 150,
+        });
+        const unreadV10DoneNew = snap("v10-done-new", {
+            arxiv_id: "2612.41057v10",
+            status: "done",
+            readable: true,
+            created_at: 400,
+        });
+        const unreadV99PartialNew = snap("v99-partial", {
+            arxiv_id: "2612.41057v99",
+            status: "partial",
+            readable: true,
+            created_at: 999,
+        });
+        const readOlder = snap("read-older", {
+            arxiv_id: "2612.41057v1",
+            status: "partial",
+            readable: true,
+            last_read_at: 100,
+            created_at: 50,
+        });
+        const readNewer = snap("read-newer", {
+            arxiv_id: "2612.41057",
+            status: "partial",
+            readable: true,
+            last_read_at: 200,
+            created_at: 10,
+        });
+        const nonReadableRead = snap("unreadable", {
+            arxiv_id: "2612.41057v99",
+            status: "fault",
+            readable: false,
+            last_read_at: 9999,
+            created_at: 9999,
+        });
+
+        // 1) last_read_at 最高者胜（忽略不可读项的 last_read_at）
         expect(
-            wrapOf("XeLaTeX").querySelector(".task-engine")?.textContent,
-        ).toBe("xelatex");
-        expect(wrapOf("XeLaTeX").querySelector(".task-lang")?.textContent).toBe(
-            "en",
+            primaryEdition([
+                nonReadableRead,
+                unreadV10DoneNew,
+                readOlder,
+                readNewer,
+            ]).task_id,
+        ).toBe("read-newer");
+        expect(primaryEdition([unreadV10DoneNew, readOlder]).task_id).toBe(
+            "read-older",
+        );
+        // 2) done 优于 partial（即使 partial 版本更高、创建更新）
+        expect(
+            primaryEdition([unreadV99PartialNew, unreadUnverOld]).task_id,
+        ).toBe("unver-old");
+        // 3) 更高 arXiv 版本号（v10 > v2 > v1 > 无版本）
+        expect(primaryEdition([unreadUnverOld, unreadV1DoneNew]).task_id).toBe(
+            "v1-done-new",
+        );
+        expect(primaryEdition([unreadV1DoneNew, unreadV2DoneOld]).task_id).toBe(
+            "v2-done-old",
         );
         expect(
-            wrapOf("HtmlPaper").querySelector(".task-kind")?.textContent,
-        ).toBe("HTML");
-        expect(wrapOf("HtmlPaper").querySelector(".task-engine")).toBeNull();
+            primaryEdition([unreadV2DoneOld, unreadV10DoneOld]).task_id,
+        ).toBe("v10-done-old");
+        // 4) 同优先级同版本取最新 created_at
+        expect(
+            primaryEdition([unreadV10DoneOld, unreadV10DoneNew]).task_id,
+        ).toBe("v10-done-new");
     });
     it("按译文是否存在筛选，并按上次阅读时间排序", () => {
         renderList([

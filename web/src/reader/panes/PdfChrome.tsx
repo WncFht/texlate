@@ -1,40 +1,73 @@
 /**
- * PDF 侧边辅助控件：包含按需懒渲染的缩略图/大纲/附件侧栏（PdfSidebar）、
- * 页内查找栏（FindBar）与文档元信息弹层（DocInfo）。
+ * PDF 侧边辅助控件：统一左浮层目录/缩略图抽屉（PdfSidebar）与
+ * 键盘唤起的双语检索/回退查找浮条（FindBar）。
  */
 
 import {
     createEffect,
+    createMemo,
     createSignal,
     For,
     onCleanup,
     onMount,
     Show,
     untrack,
-    type JSX,
 } from "solid-js";
-import { AnnotationEditorType } from "pdfjs-dist";
-import type { PdfDocMeta, PdfOutlineNode, PdfSession } from "../pdf/pdfSession";
-import { parenText, t } from "../../i18n";
+import type { DualChunk } from "../../api/client";
+import type { PdfOutlineNode, PdfSession } from "../pdf/pdfSession";
+import type { SeqPosMap } from "../pdf/pdfSeq";
+import type { DocId } from "../logic/alignment";
+import {
+    searchBilingualChunks,
+    type BilingualMatch,
+} from "../logic/bilingualSearch";
+import { t } from "../../i18n";
 import Icon from "../../components/Icon";
-import { fmtBytes } from "../../taskFiles";
 import { interfaceScheme } from "../../theme/preferences";
 import {
     FIND_STATE,
     findCountText,
-    fmtDate,
     outlineColor,
-    pageSizeText,
     type FindCount,
 } from "../logic/paneUtils";
 
-export type SideTab = "thumbs" | "outline" | "attach";
+export type SideTab = "outline" | "thumbs";
 
 const THUMB_W = 136;
 const TOP_OVERLAY_SEL =
-    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .docinfo, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 const MODAL_OVERLAY_SEL =
-    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .docinfo, .ctx-menu, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+
+// ================================================================ PDF.js 滚动抑制
+
+const savedScrollMatch = new WeakMap<object, (...args: unknown[]) => void>();
+
+/** 双语跳转高亮时抑制 PDFFindController 自动滚离目标页，关闭或回退查找时恢复。 */
+export function setPdfFindScrollSuppressed(
+    fc: object | null | undefined,
+    suppressed: boolean,
+): void {
+    if (!fc) return;
+    const target = fc as {
+        scrollMatchIntoView?: (...args: unknown[]) => void;
+    };
+    if (suppressed) {
+        if (
+            !savedScrollMatch.has(fc) &&
+            typeof target.scrollMatchIntoView === "function"
+        ) {
+            savedScrollMatch.set(fc, target.scrollMatchIntoView);
+            target.scrollMatchIntoView = () => {};
+        }
+        return;
+    }
+    const orig = savedScrollMatch.get(fc);
+    if (orig) {
+        target.scrollMatchIntoView = orig;
+        savedScrollMatch.delete(fc);
+    }
+}
 
 // ================================================================ 懒渲染缩略图条
 
@@ -48,6 +81,7 @@ function ThumbTile(props: {
     let hostEl!: HTMLDivElement;
     const [visible, setVisible] = createSignal(false);
     let renderedKey = "";
+    let renderedDoc: unknown = null;
 
     onCleanup(() => {
         if (canvasEl) {
@@ -80,7 +114,7 @@ function ThumbTile(props: {
         const epoch = props.session.themeEpoch();
         if (!doc) return;
         const key = `${props.pageNum}|${epoch}`;
-        if (renderedKey === key) return;
+        if (renderedDoc === doc && renderedKey === key) return;
 
         let cancelled = false;
         let renderTask: { cancel(): void; promise: Promise<void> } | null =
@@ -105,7 +139,10 @@ function ThumbTile(props: {
                     viewport: vp,
                 });
                 return renderTask.promise.then(() => {
-                    if (!cancelled) renderedKey = key;
+                    if (!cancelled) {
+                        renderedDoc = doc;
+                        renderedKey = key;
+                    }
                 });
             })
             .catch(() => {
@@ -220,46 +257,31 @@ function OutlineItem(props: {
     );
 }
 
-// ================================================================ 侧栏 Rail + Drawer
+// ================================================================ 统一左浮层抽屉（目录 / 缩略图）
 
 export function PdfSidebar(props: {
+    open: boolean;
     session(): PdfSession | null;
-    onOpenFind(): void;
-    findBtnRef?(el: HTMLButtonElement): void;
-    onToggleInfo(): void;
+    onClose(): void;
+    triggerEl?(): HTMLElement | undefined;
     onOutlineJump?(dest: unknown): void;
-    annotName?: string;
 }) {
-    const [tab, setTab] = createSignal<SideTab | null>(null);
-    const [saving, setSaving] = createSignal(false);
-    const toggle = (k: SideTab) => setTab((cur) => (cur === k ? null : k));
-    let railEl: HTMLElement | undefined;
+    const [tab, setTab] = createSignal<SideTab>("outline");
     let sideEl: HTMLElement | undefined;
-    const railBtnRefs = new Map<SideTab, HTMLButtonElement>();
-    const narrowQuery =
-        typeof window !== "undefined"
-            ? window.matchMedia?.("(max-width: 960px)")
-            : undefined;
-    const [narrowDrawer, setNarrowDrawer] = createSignal(
-        !!narrowQuery?.matches,
-    );
-    onMount(() => {
-        if (!narrowQuery) return;
-        const onChange = () => setNarrowDrawer(narrowQuery.matches);
-        narrowQuery.addEventListener?.("change", onChange);
-        onCleanup(() => narrowQuery.removeEventListener?.("change", onChange));
-    });
-    // 窄屏下侧栏为浮动抽屉：挂冒泡监听让全局 EscStack（editor > cite > find > menu > info > help > sel）
-    // 优先消费 Escape；外部点击亦跳过已打开的顶层浮层，避免误关抽屉背后的弹层。
+
+    // 挂冒泡监听让全局 EscStack（editor > cite > find > menu > info > help > sel）
+    // 优先消费 Escape；外部点击跳过触发钮与已打开的顶层浮层，避免误关抽屉背后的弹层。
     createEffect(() => {
-        if (!tab() || !narrowDrawer()) return;
+        if (!props.open) return;
         const onDown = (e: PointerEvent) => {
             const target = e.target;
             if (!(target instanceof Node)) return;
-            if (railEl?.contains(target) || sideEl?.contains(target)) return;
+            if (sideEl?.contains(target)) return;
+            const trigger = props.triggerEl?.();
+            if (trigger?.contains(target)) return;
             if (target instanceof Element && target.closest(TOP_OVERLAY_SEL))
                 return;
-            setTab(null);
+            props.onClose();
         };
         const onKey = (e: KeyboardEvent) => {
             if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -270,9 +292,8 @@ export function PdfSidebar(props: {
             )
                 return;
             if (document.querySelector(MODAL_OVERLAY_SEL)) return;
-            const prev = untrack(tab);
-            setTab(null);
-            if (prev) railBtnRefs.get(prev)?.focus();
+            props.onClose();
+            props.triggerEl?.()?.focus();
         };
         document.addEventListener("pointerdown", onDown);
         document.addEventListener("keydown", onKey);
@@ -283,177 +304,94 @@ export function PdfSidebar(props: {
     });
 
     const outline = () => props.session()?.outline() ?? null;
-    const attachments = () => props.session()?.attachments() ?? [];
     const pageList = () => {
         const n = props.session()?.numPages() ?? 0;
         return Array.from({ length: n }, (_, i) => i + 1);
     };
     const curPage = () => props.session()?.pageNumber() ?? 1;
 
-    const annotOn = () =>
-        props.session()?.annotationEditorMode() ===
-        AnnotationEditorType.HIGHLIGHT;
-    const toggleAnnot = () =>
-        props
-            .session()
-            ?.setAnnotationEditorMode(
-                annotOn()
-                    ? AnnotationEditorType.NONE
-                    : AnnotationEditorType.HIGHLIGHT,
-            );
-    const hasAnnot = () => props.session()?.hasAnnot() ?? false;
-
-    // 存在未下载的高亮批注时拦截离开页面，避免会话内批注意外丢失
-    createEffect(() => {
-        if (!hasAnnot()) return;
-        const onBeforeUnload = (e: BeforeUnloadEvent) => {
-            e.preventDefault();
-            e.returnValue = t.pane.annotLeaveConfirm;
-            return e.returnValue;
-        };
-        window.addEventListener("beforeunload", onBeforeUnload);
-        onCleanup(() =>
-            window.removeEventListener("beforeunload", onBeforeUnload),
-        );
-    });
-
-    const annotFile = () => {
-        if (props.annotName) return props.annotName;
-        const base = (props.session()?.meta().filename ?? "document").replace(
-            /\.pdf$/i,
-            "",
-        );
-        return `${base}-annotated.pdf`;
-    };
-
-    const saveAnnot = async () => {
-        const s = props.session();
-        if (!s || !hasAnnot() || saving()) return;
-        setSaving(true);
-        try {
-            await s.saveAnnotated(annotFile());
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    const TABS: { key: SideTab; icon: JSX.Element; label: string }[] = [
-        {
-            key: "thumbs",
-            icon: <Icon name="grid" size={15} />,
-            label: t.pane.thumbs,
-        },
-        {
-            key: "outline",
-            icon: <Icon name="list" size={15} />,
-            label: t.pane.outline,
-        },
-        {
-            key: "attach",
-            icon: <Icon name="paperclip" size={15} />,
-            label: t.pane.attach,
-        },
+    const TABS: { key: SideTab; label: string }[] = [
+        { key: "outline", label: t.pane.outline },
+        { key: "thumbs", label: t.pane.thumbs },
     ];
 
     const tabLabel = () =>
-        TABS.find((b) => b.key === tab())?.label ?? t.pane.rail;
+        TABS.find((b) => b.key === tab())?.label ?? t.pane.outline;
 
     return (
-        <>
-            <nav
-                ref={(el) => (railEl = el)}
-                class="pane-rail"
-                aria-label={t.pane.rail}
+        <Show when={props.open}>
+            <aside
+                ref={(el) => (sideEl = el)}
+                class="pane-side"
+                aria-label={tabLabel()}
             >
-                <For each={TABS}>
-                    {(b) => (
-                        <button
-                            ref={(el) => railBtnRefs.set(b.key, el)}
-                            type="button"
-                            class="rail-btn"
-                            classList={{ on: tab() === b.key }}
-                            title={b.label}
-                            aria-label={b.label}
-                            aria-pressed={tab() === b.key}
-                            onClick={() => toggle(b.key)}
-                        >
-                            {b.icon}
-                        </button>
-                    )}
-                </For>
-                <span class="rail-sep" aria-hidden="true" />
-                <button
-                    type="button"
-                    class="rail-btn"
-                    ref={(el) => props.findBtnRef?.(el)}
-                    title={parenText(t.pane.find, "Ctrl+F")}
-                    aria-label={t.pane.find}
-                    onClick={() => props.onOpenFind()}
-                >
-                    <Icon name="search" size={15} />
-                </button>
-                <button
-                    type="button"
-                    class="rail-btn"
-                    title={t.pane.info}
-                    aria-label={t.pane.info}
-                    onClick={() => props.onToggleInfo()}
-                >
-                    <Icon name="info" size={15} />
-                </button>
-                <button
-                    type="button"
-                    class="rail-btn"
-                    classList={{ on: annotOn() }}
-                    title={annotOn() ? t.pane.annotOffTip : t.pane.annotTip}
-                    aria-label={t.pane.annot}
-                    aria-pressed={annotOn()}
-                    onClick={toggleAnnot}
-                >
-                    <Icon name="edit" size={15} />
-                </button>
-                <button
-                    type="button"
-                    class="rail-btn"
-                    classList={{ "has-annot": hasAnnot() }}
-                    disabled={!hasAnnot() || saving()}
-                    title={
-                        hasAnnot() ? t.pane.annotUnsaved : t.pane.annotSaveEmpty
-                    }
-                    aria-label={t.pane.annotSave}
-                    onClick={() => void saveAnnot()}
-                >
-                    <Icon name="download" size={15} />
-                    <Show when={hasAnnot()}>
-                        <span class="rail-dot" aria-hidden="true" />
-                    </Show>
-                </button>
-            </nav>
-            <Show when={tab()}>
-                <aside
-                    ref={(el) => (sideEl = el)}
-                    class="pane-side"
-                    aria-label={tabLabel()}
-                >
-                    <Show when={tab() === "thumbs" && props.session()}>
+                <div class="side-head">
+                    <div class="side-tabs" role="tablist">
+                        <For each={TABS}>
+                            {(b) => (
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    class="side-tab"
+                                    classList={{ on: tab() === b.key }}
+                                    aria-selected={tab() === b.key}
+                                    onClick={() => setTab(b.key)}
+                                >
+                                    {b.label}
+                                </button>
+                            )}
+                        </For>
+                    </div>
+                    <button
+                        type="button"
+                        class="side-close"
+                        title={t.pane.close}
+                        aria-label={t.pane.close}
+                        onClick={() => {
+                            props.onClose();
+                            props.triggerEl?.()?.focus();
+                        }}
+                    >
+                        <Icon name="close" size={13} />
+                    </button>
+                </div>
+                <div class="side-scroll">
+                    <Show
+                        when={tab() === "outline" && props.session()}
+                        fallback={
+                            <Show
+                                when={tab() === "outline"}
+                                fallback={
+                                    <Show when={props.session()}>
+                                        {(s) => (
+                                            <div class="side-thumbs">
+                                                <For each={pageList()}>
+                                                    {(n) => (
+                                                        <ThumbTile
+                                                            pageNum={n}
+                                                            selected={
+                                                                curPage() === n
+                                                            }
+                                                            session={s()}
+                                                            onPick={() =>
+                                                                s().gotoPage(n)
+                                                            }
+                                                        />
+                                                    )}
+                                                </For>
+                                            </div>
+                                        )}
+                                    </Show>
+                                }
+                            >
+                                <p class="side-empty muted">
+                                    {t.pane.noOutline}
+                                </p>
+                            </Show>
+                        }
+                    >
                         {(s) => (
-                            <div class="side-fill side-thumbs">
-                                <For each={pageList()}>
-                                    {(n) => (
-                                        <ThumbTile
-                                            pageNum={n}
-                                            selected={curPage() === n}
-                                            session={s()}
-                                            onPick={() => s().gotoPage(n)}
-                                        />
-                                    )}
-                                </For>
-                            </div>
-                        )}
-                    </Show>
-                    <Show when={tab() === "outline" && props.session()}>
-                        {(s) => (
-                            <div class="side-fill side-body">
+                            <div class="side-body">
                                 <Show
                                     when={outline()?.length ? outline() : null}
                                     keyed
@@ -482,62 +420,13 @@ export function PdfSidebar(props: {
                             </div>
                         )}
                     </Show>
-                    <Show when={tab() === "attach"}>
-                        <div class="side-fill side-body">
-                            <Show
-                                when={
-                                    attachments().length ? attachments() : null
-                                }
-                                keyed
-                                fallback={
-                                    <p class="side-empty muted">
-                                        {t.pane.noAttach}
-                                    </p>
-                                }
-                            >
-                                {(list) => (
-                                    <ul class="att-list">
-                                        <For each={list}>
-                                            {(a) => (
-                                                <li>
-                                                    <button
-                                                        type="button"
-                                                        class="att-item"
-                                                        title={a.filename}
-                                                        onClick={() =>
-                                                            props
-                                                                .session()
-                                                                ?.openOrDownloadData(
-                                                                    a.content,
-                                                                    a.filename,
-                                                                )
-                                                        }
-                                                    >
-                                                        <span class="att-name">
-                                                            {a.filename}
-                                                        </span>
-                                                        <span class="att-size muted">
-                                                            {fmtBytes(
-                                                                a.content
-                                                                    .length,
-                                                            )}
-                                                        </span>
-                                                    </button>
-                                                </li>
-                                            )}
-                                        </For>
-                                    </ul>
-                                )}
-                            </Show>
-                        </div>
-                    </Show>
-                </aside>
-            </Show>
-        </>
+                </div>
+            </aside>
+        </Show>
     );
 }
 
-// ================================================================ FindBar
+// ================================================================ FindBar（双语检索 + PDF.js 回退）
 
 export interface EventBusLike {
     on(ev: string, fn: (e: object) => void): void;
@@ -545,45 +434,137 @@ export interface EventBusLike {
     dispatch(ev: string, data: object): void;
 }
 
+export interface FindQuerySeed {
+    text: string;
+    seq: number;
+}
+
 export function FindBar(props: {
     eventBus(): EventBusLike | null | undefined;
     open: boolean;
     inputRef?(el: HTMLInputElement): void;
     onClose(): void;
+    /** 存在非空 chunks 时启用双语全文检索，否则回退 PDF.js 原生查找 */
+    chunks?: readonly DualChunk[];
+    seqpos?: SeqPosMap | null;
+    activeSide?: DocId;
+    querySeed?: FindQuerySeed | null;
+    onJumpMatch?(match: BilingualMatch, query: string): void;
+    onHighlightPdf?(query: string): void;
+    onBeforeFallbackFind?(): void;
 }) {
     const [query, setQuery] = createSignal("");
+    const [activeIdx, setActiveIdx] = createSignal(0);
     const [count, setCount] = createSignal<FindCount | null>(null);
     const [state, setState] = createSignal<number | null>(null);
-    const [hlAll, setHlAll] = createSignal(true);
-    const [matchCase, setMatchCase] = createSignal(false);
-    const [entireWord, setEntireWord] = createSignal(false);
-    const [matchDiac, setMatchDiac] = createSignal(false);
 
     let debTimer = 0;
+    let hasJumped = false;
+    let lastSeedSeq = -1;
+    const rowRefs = new Map<number, HTMLButtonElement>();
     const DEBOUNCE_MS = 250;
     onCleanup(() => window.clearTimeout(debTimer));
 
-    const emit = (type?: string, findPrevious = false) => {
+    const bilingualOn = () => (props.chunks?.length ?? 0) > 0;
+    const matches = createMemo<BilingualMatch[]>(() => {
+        if (!props.open || !bilingualOn()) return [];
+        const q = query().trim();
+        if (!q) return [];
+        return searchBilingualChunks(props.chunks, q, {
+            seqpos: props.seqpos,
+            activeSide: props.activeSide,
+        });
+    });
+
+    const emitFallback = (type?: string, findPrevious = false) => {
         window.clearTimeout(debTimer);
         debTimer = 0;
         const bus = props.eventBus();
         if (!bus || !props.open) return;
+        props.onBeforeFallbackFind?.();
         bus.dispatch("find", {
             type,
             query: query(),
             phraseSearch: true,
-            caseSensitive: matchCase(),
-            entireWord: entireWord(),
-            highlightAll: hlAll(),
-            matchDiacritics: matchDiac(),
+            caseSensitive: false,
+            entireWord: false,
+            highlightAll: true,
+            matchDiacritics: false,
             findPrevious,
         });
     };
 
     const emitDebounced = () => {
         window.clearTimeout(debTimer);
-        debTimer = window.setTimeout(() => emit(), DEBOUNCE_MS);
+        setCount({ current: 0, total: 0 });
+        setState(FIND_STATE.found);
+        if (bilingualOn()) {
+            const q = query().trim();
+            if (!q) {
+                props.onHighlightPdf?.("");
+                return;
+            }
+            debTimer = window.setTimeout(() => {
+                debTimer = 0;
+                if (props.open) props.onHighlightPdf?.(q);
+            }, DEBOUNCE_MS);
+            return;
+        }
+        debTimer = window.setTimeout(() => emitFallback(), DEBOUNCE_MS);
     };
+
+    const scrollRowIntoView = (idx: number) => {
+        queueMicrotask(() =>
+            rowRefs.get(idx)?.scrollIntoView?.({ block: "nearest" }),
+        );
+    };
+
+    const jumpTo = (idx: number) => {
+        const list = matches();
+        const item = list[idx];
+        if (!item) return;
+        setActiveIdx(idx);
+        hasJumped = true;
+        scrollRowIntoView(idx);
+        props.onJumpMatch?.(item, query().trim());
+    };
+
+    const stepMatch = (prev: boolean) => {
+        window.clearTimeout(debTimer);
+        debTimer = 0;
+        const list = matches();
+        if (list.length > 0) {
+            let next: number;
+            if (!hasJumped) {
+                next = prev ? list.length - 1 : 0;
+            } else {
+                next = prev
+                    ? (activeIdx() - 1 + list.length) % list.length
+                    : (activeIdx() + 1) % list.length;
+            }
+            jumpTo(next);
+            return;
+        }
+        emitFallback("again", prev);
+    };
+
+    // query 变化时重置双语列表选中索引
+    createEffect(() => {
+        query();
+        setActiveIdx(0);
+        hasJumped = false;
+    });
+
+    // 外部选区查找 / 重复打开带 seed 写入查询词
+    createEffect(() => {
+        const seed = props.querySeed;
+        if (!seed || seed.seq === lastSeedSeq) return;
+        lastSeedSeq = seed.seq;
+        setQuery(seed.text);
+        setActiveIdx(0);
+        hasJumped = false;
+        if (props.open) emitDebounced();
+    });
 
     createEffect(() => {
         const bus = props.eventBus();
@@ -616,8 +597,10 @@ export function FindBar(props: {
     createEffect(() => {
         const now = props.open;
         untrack(() => {
-            if (now && !wasOpen && query()) emit();
-            else if (!now && wasOpen) {
+            if (now && !wasOpen && query().trim()) {
+                if (bilingualOn()) props.onHighlightPdf?.(query().trim());
+                else emitFallback();
+            } else if (!now && wasOpen) {
                 setCount(null);
                 setState(null);
             }
@@ -628,11 +611,35 @@ export function FindBar(props: {
     const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Enter") {
             e.preventDefault();
-            emit("again", e.shiftKey);
+            stepMatch(e.shiftKey);
         }
     };
 
-    const notFound = () => state() === FIND_STATE.notFound && query() !== "";
+    const countLabel = () => {
+        const q = query().trim();
+        if (!q) return "";
+        const list = matches();
+        if (list.length > 0) return `${activeIdx() + 1} / ${list.length}`;
+        if (bilingualOn()) {
+            const fb = findCountText(state(), count(), "");
+            return fb || t.pane.findNone;
+        }
+        return findCountText(state(), count(), t.pane.findNone);
+    };
+
+    const notFound = () => {
+        const q = query().trim();
+        if (!q) return false;
+        if (matches().length > 0) return false;
+        if (bilingualOn()) {
+            return !(
+                count() &&
+                count()!.total > 0 &&
+                state() !== FIND_STATE.notFound
+            );
+        }
+        return state() === FIND_STATE.notFound;
+    };
 
     return (
         <Show when={props.open}>
@@ -652,13 +659,16 @@ export function FindBar(props: {
                         }}
                         onKeyDown={onKeyDown}
                     />
+                    <span class="fb-count" aria-live="polite">
+                        {countLabel()}
+                    </span>
                     <button
                         type="button"
                         class="fb-btn"
                         title={t.pane.findPrev}
                         aria-label={t.pane.findPrev}
-                        disabled={!query()}
-                        onClick={() => emit("again", true)}
+                        disabled={!query().trim()}
+                        onClick={() => stepMatch(true)}
                     >
                         <Icon name="arrowUp" size={14} />
                     </button>
@@ -667,18 +677,11 @@ export function FindBar(props: {
                         class="fb-btn"
                         title={t.pane.findNext}
                         aria-label={t.pane.findNext}
-                        disabled={!query()}
-                        onClick={() => emit("again")}
+                        disabled={!query().trim()}
+                        onClick={() => stepMatch(false)}
                     >
                         <Icon name="arrowDown" size={14} />
                     </button>
-                    <span class="fb-count" aria-live="polite">
-                        {findCountText(
-                            state(),
-                            count(),
-                            query() ? t.pane.findNone : "",
-                        )}
-                    </span>
                     <button
                         type="button"
                         class="fb-btn"
@@ -689,139 +692,50 @@ export function FindBar(props: {
                         <Icon name="close" size={14} />
                     </button>
                 </div>
-                <div class="fb-opts">
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={hlAll()}
-                            onChange={(e) => {
-                                setHlAll(e.currentTarget.checked);
-                                emit("highlightallchange");
-                            }}
-                        />
-                        {t.pane.highlightAll}
-                    </label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={matchCase()}
-                            onChange={(e) => {
-                                setMatchCase(e.currentTarget.checked);
-                                emit();
-                            }}
-                        />
-                        {t.pane.matchCase}
-                    </label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={entireWord()}
-                            onChange={(e) => {
-                                setEntireWord(e.currentTarget.checked);
-                                emit();
-                            }}
-                        />
-                        {t.pane.entireWord}
-                    </label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={matchDiac()}
-                            onChange={(e) => {
-                                setMatchDiac(e.currentTarget.checked);
-                                emit();
-                            }}
-                        />
-                        {t.pane.matchDiacritics}
-                    </label>
-                </div>
+                <Show when={matches().length > 0}>
+                    <div
+                        class="fb-results"
+                        role="listbox"
+                        aria-label={t.pane.find}
+                    >
+                        <For each={matches()}>
+                            {(m, i) => (
+                                <button
+                                    ref={(el) => {
+                                        rowRefs.set(i(), el);
+                                        onCleanup(() => {
+                                            if (rowRefs.get(i()) === el)
+                                                rowRefs.delete(i());
+                                        });
+                                    }}
+                                    type="button"
+                                    role="option"
+                                    class="fb-hit-row"
+                                    classList={{ active: i() === activeIdx() }}
+                                    aria-selected={i() === activeIdx()}
+                                    onClick={() => jumpTo(i())}
+                                >
+                                    <span class="fb-hit-page">
+                                        {m.page != null
+                                            ? `P.${m.page}`
+                                            : `#${m.seq + 1}`}
+                                    </span>
+                                    <span class="fb-hit-snip">
+                                        {m.snippet.slice(0, m.matchStart)}
+                                        <mark class="fb-hit-mark">
+                                            {m.snippet.slice(
+                                                m.matchStart,
+                                                m.matchEnd,
+                                            )}
+                                        </mark>
+                                        {m.snippet.slice(m.matchEnd)}
+                                    </span>
+                                </button>
+                            )}
+                        </For>
+                    </div>
+                </Show>
             </div>
         </Show>
-    );
-}
-
-// ================================================================ DocInfo
-
-export function DocInfo(props: {
-    meta: PdfDocMeta;
-    numPages: number;
-    onClose(): void;
-}) {
-    const rows = (): [string, string][] => {
-        const s = props.meta;
-        return (
-            [
-                [t.pane.fFilename, s.filename],
-                [t.pane.fTitle, s.title],
-                [t.pane.fAuthor, s.author],
-                [t.pane.fSubject, s.subject],
-                [t.pane.fKeywords, s.keywords],
-                [t.pane.fCreator, s.creator],
-                [t.pane.fProducer, s.producer],
-                [t.pane.fVersion, s.version],
-                [
-                    t.pane.fPages,
-                    props.numPages ? String(props.numPages) : undefined,
-                ],
-                [
-                    t.pane.fPageSize,
-                    s.pageSize
-                        ? pageSizeText(s.pageSize, {
-                              portrait: t.pane.portrait,
-                              landscape: t.pane.landscape,
-                          })
-                        : undefined,
-                ],
-                [
-                    t.pane.fSize,
-                    s.filesize != null ? fmtBytes(s.filesize) : undefined,
-                ],
-                [
-                    t.pane.fLinearized,
-                    s.isLinearized == null
-                        ? undefined
-                        : s.isLinearized
-                          ? t.pane.yes
-                          : t.pane.no,
-                ],
-                [
-                    t.pane.fCreated,
-                    s.creationDate ? fmtDate(s.creationDate) : undefined,
-                ],
-                [
-                    t.pane.fModified,
-                    s.modificationDate
-                        ? fmtDate(s.modificationDate)
-                        : undefined,
-                ],
-            ] as [string, string | undefined][]
-        ).filter(([, v]) => !!v) as [string, string][];
-    };
-
-    return (
-        <div class="docinfo" role="dialog" aria-label={t.pane.info}>
-            <div class="docinfo-head">
-                <h3>{t.pane.info}</h3>
-                <button
-                    type="button"
-                    class="fb-btn"
-                    title={t.pane.close}
-                    aria-label={t.pane.close}
-                    onClick={() => props.onClose()}
-                >
-                    <Icon name="close" size={14} />
-                </button>
-            </div>
-            <dl class="docinfo-grid">
-                <For each={rows()}>
-                    {([k, v]) => (
-                        <>
-                            <dt>{k}</dt>
-                            <dd>{v}</dd>
-                        </>
-                    )}
-                </For>
-            </dl>
-        </div>
     );
 }

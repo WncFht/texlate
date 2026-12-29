@@ -3,7 +3,6 @@
 // 引用目标分类 citekind、时间格式化 timefmt。
 
 import type { DualJson, ReaderInfo } from "../../api/client";
-import type { DocId } from "./alignment";
 
 // ------------------------------------------------------------ 查找/大纲/文档信息
 
@@ -79,10 +78,6 @@ export function fmtDate(d: Date | null | undefined): string {
     return d instanceof Date && !Number.isNaN(d.getTime())
         ? d.toLocaleString()
         : "—";
-}
-
-export function annotFileName(taskId: string, side: DocId): string {
-    return `${taskId}-${side === "original" ? "en" : "zh"}-annotated.pdf`;
 }
 
 export const paneSide = (p: { side?: string }): "en" | "zh" =>

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// a11y 散点回归：DocInfo 弹层 Escape 关闭；TaskList 行进度条
-// role=progressbar 带任务名 aria-label。
+// a11y 散点回归：TaskList 行进度条 role=progressbar 带任务名 aria-label。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,13 +17,10 @@ vi.mock("../api/client", async (importOriginal) =>
 );
 
 import { render } from "solid-js/web";
-import { DocInfo } from "../reader/panes/PdfChrome";
 import TaskList from "../components/TaskList";
 import type { TaskSnapshot } from "../api/client";
-import { flush, resetHomeMocks } from "./_homekit";
+import { resetHomeMocks } from "./_homekit";
 
-// 本文件直挂 DocInfo/TaskList（非经 mountHome）——dispose/afterEach 仍自留；
-// _homekit 顶层 afterEach 只摘 mountHome 的件并清 body，与本件互补
 let dispose: (() => void) | undefined;
 
 beforeEach(() => {
@@ -37,29 +33,6 @@ afterEach(() => {
     dispose?.();
     dispose = undefined;
     document.body.innerHTML = "";
-});
-
-describe("DocInfo 文档信息弹层", () => {
-    const meta = { filename: "a.pdf", title: "Demo Paper" };
-
-    it("渲染 dialog 与文档元数据，点击关闭钮触发 onClose（Esc 由统一 EscStack 托管）", async () => {
-        const onClose = vi.fn();
-        dispose = render(
-            () => DocInfo({ meta, numPages: 5, onClose }),
-            document.body,
-        );
-        await flush();
-        expect(document.body.querySelector("[role='dialog']")).not.toBeNull();
-        expect(document.body.textContent).toContain("a.pdf");
-        expect(document.body.textContent).toContain("5");
-        // 不挂独立 document Escape 监听（Esc 归全局 EscStack）
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-        expect(onClose).not.toHaveBeenCalled();
-        document.body
-            .querySelector<HTMLButtonElement>(".docinfo .fb-btn")
-            ?.click();
-        expect(onClose).toHaveBeenCalledTimes(1);
-    });
 });
 
 describe("TaskList 进度条 a11y", () => {

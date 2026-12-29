@@ -65,7 +65,15 @@ export function groupPapers(rows: readonly TaskSnapshot[]) {
     return groups;
 }
 
-/** 同篇多译本中选出主行：优先最近读过的可读译本，否则取最新创建。 */
+function editionVersion(task: TaskSnapshot): number {
+    const { ver } = canonStrip(task.arxiv_id ?? "");
+    return ver != null && ver >= 1 ? ver : 0;
+}
+
+/**
+ * 同篇多译本中选出主行：优先最近读过的可读译本，再优先可读、
+ * 完整译文（done）、更高 arXiv 版本号（v2 > v1 > 无版本），最后取最新创建。
+ */
 export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
     return [...group].sort((a, b) => {
         const aRead = canRead(a) ? (a.last_read_at ?? 0) : 0;
@@ -74,6 +82,11 @@ export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
         const aReadable = Number(canRead(a));
         const bReadable = Number(canRead(b));
         if (aReadable !== bReadable) return bReadable - aReadable;
+        const aDone = Number(a.status === "done");
+        const bDone = Number(b.status === "done");
+        if (aDone !== bDone) return bDone - aDone;
+        const verDiff = editionVersion(b) - editionVersion(a);
+        if (verDiff !== 0) return verDiff;
         return b.created_at - a.created_at;
     })[0];
 }

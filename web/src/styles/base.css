@@ -158,8 +158,10 @@ button {
     .btn-ghost,
     .topnav a,
     .segmented-item,
-    .rail-btn,
-    .fb-btn
+    .side-tab,
+    .side-close,
+    .fb-btn,
+    .fb-hit-row
 ) {
     transition:
         color 0.14s ease,
@@ -175,8 +177,10 @@ button {
         .btn-ghost,
         .topnav a,
         .segmented-item,
-        .rail-btn,
-        .fb-btn
+        .side-tab,
+        .side-close,
+        .fb-btn,
+        .fb-hit-row
     ) {
         transition: none;
     }
@@ -197,12 +201,13 @@ button {
     .tb-select,
     .tb-page input,
     .topnav a,
-    .rail-btn,
+    .side-tab,
+    .side-close,
     .fb-btn,
     .fb-input,
+    .fb-hit-row,
     .ol-caret,
     .ol-item,
-    .att-item,
     .thumb-btn,
     .task-del,
     .task-dlt

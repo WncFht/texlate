@@ -70,6 +70,9 @@ interface Props {
     onRefs?(): void;
     refsTotal?: number;
     refsCount?: number;
+    onToggleOutline?(): void;
+    outlineOpen?: boolean;
+    outlineBtnRef?(el: HTMLButtonElement): void;
 }
 
 const ZOOMS = [
@@ -226,6 +229,20 @@ export default function Toolbar(props: Props) {
                 >
                     <Icon name="arrowLeft" size={14} />
                 </button>
+                <Show when={props.onToggleOutline}>
+                    <button
+                        type="button"
+                        class="tb-btn tb-icon-btn tb-outline-btn"
+                        classList={{ on: !!props.outlineOpen }}
+                        ref={(el) => props.outlineBtnRef?.(el)}
+                        onClick={() => props.onToggleOutline?.()}
+                        title={t.pane.outline}
+                        aria-label={t.pane.outline}
+                        aria-pressed={!!props.outlineOpen}
+                    >
+                        <Icon name="list" size={14} />
+                    </button>
+                </Show>
                 <Show
                     when={
                         editions().length > 1 &&

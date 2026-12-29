@@ -48,6 +48,10 @@ import { cmdLabel, menuItemsFor, useContextMenu } from "../chrome/ContextMenu";
 import type { FloatBarApi, FloatBarItem } from "../chrome/FloatBar";
 import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { DomPaneHandle } from "../panes/DomPane";
+import {
+    setPdfFindScrollSuppressed,
+    type FindQuerySeed,
+} from "../panes/PdfChrome";
 import { createCopyLatexHost, type LatexCardState } from "./copyLatexHost";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
@@ -113,6 +117,11 @@ export function createCommandBus(
         setRawStatsOpen(next);
     };
     const [refsOpen, setRefsOpen] = createSignal(false);
+    const [findOpen, setFindOpen] = createSignal(false);
+    const [findSeed, setFindSeed] = createSignal<FindQuerySeed | null>(null);
+    let findSeedSeq = 0;
+    let findInputEl: HTMLInputElement | undefined;
+    let findReturnFocus: HTMLElement | null = null;
     const [menuCard, setMenuCard] = createSignal<{
         rect: DOMRect;
         hit: HitCtx;
@@ -296,6 +305,49 @@ export function createCommandBus(
         return row ? chunkUntranslated(row) : false;
     };
 
+    const openFind = (query?: string) => {
+        if (store.mode() === "guide") return;
+        const curActive = document.activeElement;
+        if (
+            curActive instanceof HTMLElement &&
+            !curActive.closest(".findbar")
+        ) {
+            findReturnFocus = curActive;
+        }
+        if (query != null) {
+            setFindSeed({ text: query, seq: ++findSeedSeq });
+        }
+        setFindOpen(true);
+        queueMicrotask(() => {
+            findInputEl?.focus();
+            if (query != null || (findInputEl && findInputEl.value)) {
+                findInputEl?.select();
+            }
+        });
+    };
+
+    const closeFind = () => {
+        if (!findOpen()) return;
+        setFindOpen(false);
+        for (const side of ["original", "translated"] as const) {
+            const h = store.handles()[side];
+            if (!h || !("session" in h) || !h.session) continue;
+            h.session.eventBus.dispatch("findbarclose", {});
+            setPdfFindScrollSuppressed(h.session.findController, false);
+        }
+        const back = findReturnFocus;
+        findReturnFocus = null;
+        if (back && back !== document.body && back.isConnected) {
+            back.focus();
+        } else {
+            try {
+                store.handles()[store.active()]?.el?.focus();
+            } catch {
+                /* 窗格已卸载 */
+            }
+        }
+    };
+
     const snap = (target: Element | null, pdfPos?: Pos | null): HitCtx => {
         const bodies: Element[] = [];
         for (const s of ["original", "translated"] as const) {
@@ -331,11 +383,9 @@ export function createCommandBus(
             normalizePdfText: pdf?.session?.normalizeSelectionText,
             caps: { discover: true, linkScheme: true },
         });
-        const side = store.sideOfHit(hit);
-        const h = store.handles()[side];
         hit.caps.navBack = nav.navStack.canBack();
         hit.caps.navFwd = nav.navStack.canFwd();
-        hit.caps.findInPane = !!h && "openFind" in h;
+        hit.caps.findInPane = store.mode() !== "guide";
         hit.caps.retx =
             store.canRetranslate() &&
             (hit.view === "html" || hit.view === "pdf" || hit.view === "dom");
@@ -343,12 +393,8 @@ export function createCommandBus(
     };
 
     const depsFor = (hit: HitCtx): CmdDeps => {
-        const staticSide = store.sideOfHit(hit);
         return {
-            openFind: (q) => {
-                const h = store.handles()[staticSide];
-                if (h && "openFind" in h) h.openFind(q);
-            },
+            openFind: (q) => openFind(q),
             navBack: () => nav.navBack(),
             navFwd: () => nav.navFwd(),
             citeCard: () => openMenuCard(hit),
@@ -564,8 +610,14 @@ export function createCommandBus(
         },
     });
     escStack.bind("find", {
-        isOpen: () => forEachEsc("escOpen", "find"),
-        close: () => forEachEsc("escClose", "find"),
+        isOpen: () => findOpen() || forEachEsc("escOpen", "find"),
+        close: () => {
+            if (findOpen()) {
+                closeFind();
+                return;
+            }
+            forEachEsc("escClose", "find");
+        },
     });
     escStack.bind("menu", {
         isOpen: () => ctxm.isOpen() || shareOpen() || statsOpen(),
@@ -652,11 +704,9 @@ export function createCommandBus(
     // ---------- 键盘分发 + ⌘-Inspect + 公式点击委托 ----------
     const dispatchAction = (action: string) => {
         switch (action) {
-            case "ui:find": {
-                const h = store.handles()[store.active()];
-                if (h && "openFind" in h) h.openFind();
+            case "ui:find":
+                openFind();
                 return;
-            }
             case "ui:help":
                 setHelpOpen((v) => !v);
                 return;
@@ -774,6 +824,13 @@ export function createCommandBus(
         refsOpen,
         setRefsOpen,
         setRefsDismiss,
+        findOpen,
+        findSeed,
+        setFindInputRef: (el: HTMLInputElement) => {
+            findInputEl = el;
+        },
+        openFind,
+        closeFind,
         menuCard,
         setMenuCard,
         latexCard,

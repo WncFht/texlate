@@ -581,6 +581,31 @@ export function createNavController(store: ReaderStore) {
 
     const gotoPage = (n: number) => gotoPageInternal(n, false);
 
+    const jumpToSeq = (seq: number, page?: number): void => {
+        clearAllMirrorTimers();
+        navEpoch++;
+        onNavBegin();
+        let jumpedAny = false;
+        for (const side of ["original", "translated"] as const) {
+            if (!store.paneVisible(side)) continue;
+            const h = store.handles()[side];
+            if (!h) continue;
+            const pos = deepSeqTarget(side, seq);
+            if (!pos) continue;
+            try {
+                h.jump(pos);
+                if ("flashAtPos" in h) h.flashAtPos?.(pos);
+                jumpedAny = true;
+            } catch {
+                /* 窗格拆解期跳过 */
+            }
+        }
+        if (!jumpedAny && page != null && page >= 1) {
+            gotoPageInternal(page, true);
+        }
+        persistPosition();
+    };
+
     const stepPage = (d: number) => {
         const cur = pageNums()[store.active()] ?? 1;
         const total = store.pageCounts()[store.active()] || 1;
@@ -791,6 +816,7 @@ export function createNavController(store: ReaderStore) {
         setSync,
         applyZoom,
         gotoPage,
+        jumpToSeq,
         stepPage,
         onDividerDown,
         planModeChange,

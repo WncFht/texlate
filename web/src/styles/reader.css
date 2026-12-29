@@ -515,24 +515,11 @@
     display: none;
 }
 
-/* PDF 侧栏未保存批注提示圆点 */
-.pane-rail .rail-btn {
-    position: relative;
-}
-
-.pane-rail .rail-btn.has-annot {
-    color: var(--ochre-deep);
-}
-
-.rail-dot {
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--cinnabar);
-    pointer-events: none;
+/* 顶栏目录抽屉开关保持单色克制 */
+.reader-toolbar .tb-outline-btn.on {
+    color: var(--ink);
+    border-color: var(--line);
+    background: var(--paper-2);
 }
 
 /* ---------- 双栏 ---------- */

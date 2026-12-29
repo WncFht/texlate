@@ -2,7 +2,7 @@
 
 @import "./progress.css"; /* 进行中视图 / 流式预览 / 棋盘格 */
 @import "./reader.css"; /* 阅读器壳 / 双栏 / 拖拽条 / 跳回 / 窄屏阅读器适配 */
-@import "./panes.css"; /* PDF 侧件（rail/侧栏/findbar/信息）+ HTML 降级视图 */
+@import "./panes.css"; /* PDF 侧栏/findbar + HTML 降级视图 */
 /* pdfjs-dist/web/pdf_viewer.css 与 pdfjs.css 随 PdfPane 异步分包加载（完整保留 Highlight 编辑器） */
 @import "./observability.css"; /* 统计条 / 时间线 / 连接徽章 / 结果面板 / share */
 @import "./filelist.css"; /* 产物下载清单 */

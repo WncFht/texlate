@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 
 vi.mock("pdfjs-dist", () => ({
@@ -259,58 +260,60 @@ describe("Blender gamut mapping and transparent image handling", () => {
     });
 });
 
-describe("PdfSidebar 窄屏抽屉可访问性与关闭", () => {
-    it("pane-side 暴露当前标签 aria-label，窄屏支持 Escape 与外部点击关闭", () => {
-        const media = Object.assign(new EventTarget(), {
-            matches: true,
-            addEventListener: EventTarget.prototype.addEventListener,
-            removeEventListener: EventTarget.prototype.removeEventListener,
-        });
-        vi.stubGlobal("matchMedia", () => media);
-
+describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
+    it("无 .pane-rail，仅暴露目录/缩略图标签，支持 Escape 与外部点击关闭", () => {
+        const trigger = document.createElement("button");
+        document.body.appendChild(trigger);
         const host = document.createElement("div");
         document.body.appendChild(host);
+        const [open, setOpen] = createSignal(true);
         const dispose = render(
             () =>
                 PdfSidebar({
+                    get open() {
+                        return open();
+                    },
                     session: () => null,
-                    onOpenFind: () => {},
-                    onToggleInfo: () => {},
+                    triggerEl: () => trigger,
+                    onClose: () => setOpen(false),
                 }),
             host,
         );
 
-        const outlineBtn = host.querySelectorAll<HTMLButtonElement>(
-            ".pane-rail .rail-btn",
-        )[1]!;
-        outlineBtn.click();
+        expect(host.querySelector(".pane-rail")).toBeNull();
+        const tabs = host.querySelectorAll<HTMLButtonElement>(".side-tab");
+        expect(tabs).toHaveLength(2);
+
         const aside = host.querySelector("aside.pane-side");
         expect(aside).not.toBeNull();
-        expect(aside?.getAttribute("aria-label")).toBe(
-            outlineBtn.getAttribute("aria-label"),
-        );
+        expect(aside?.getAttribute("aria-label")).toBe(tabs[0]!.textContent);
 
         // Escape 收起并把焦点还给触发钮
         document.dispatchEvent(
             new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
         );
         expect(host.querySelector("aside.pane-side")).toBeNull();
-        expect(document.activeElement).toBe(outlineBtn);
+        expect(document.activeElement).toBe(trigger);
 
         // 外部点击收起
-        outlineBtn.click();
+        setOpen(true);
         expect(host.querySelector("aside.pane-side")).not.toBeNull();
         document.body.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
         );
         expect(host.querySelector("aside.pane-side")).toBeNull();
 
+        // 点击触发钮本身不应被外部点击监听误拦截
+        setOpen(true);
+        trigger.dispatchEvent(
+            new PointerEvent("pointerdown", { bubbles: true }),
+        );
+        expect(host.querySelector("aside.pane-side")).not.toBeNull();
+
         // 有顶层浮层或已先注册的 EscStack 消费 Escape 时，不得抢先关闭背后抽屉
         const overlay = document.createElement("div");
         overlay.className = "cite-card";
         document.body.appendChild(overlay);
-        outlineBtn.click();
-        expect(host.querySelector("aside.pane-side")).not.toBeNull();
         overlay.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
         );
@@ -329,9 +332,8 @@ describe("PdfSidebar 窄屏抽屉可访问性与关闭", () => {
         };
         document.addEventListener("keydown", escHandler);
         try {
-            // 重新开关以保证 drawer 监听注册在 escHandler 之后（模拟真实挂载顺序）
-            outlineBtn.click();
-            outlineBtn.click();
+            setOpen(false);
+            setOpen(true);
             document.dispatchEvent(
                 new KeyboardEvent("keydown", {
                     key: "Escape",

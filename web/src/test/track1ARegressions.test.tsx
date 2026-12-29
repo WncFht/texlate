@@ -514,50 +514,33 @@ describe("Track 1A: cursor.ts 视觉 toast 反馈", () => {
     });
 });
 
-describe("Track 1A: PdfChrome 未保存批注保护", () => {
-    it("hasAnnot() 为真时显示圆点并挂载 beforeunload，清零后自动移除", () => {
-        const [dirty, setDirty] = createSignal(false);
+describe("Track 1A: PdfSidebar 极简目录/缩略图抽屉", () => {
+    it("移除 .pane-rail / 批注 / 附件 / DocInfo，仅保留目录与缩略图双标签", () => {
         const fakeSession = {
             outline: () => null,
-            attachments: () => [],
-            numPages: () => 1,
+            numPages: () => 2,
             pageNumber: () => 1,
-            annotationEditorMode: () => 0,
-            setAnnotationEditorMode: vi.fn(),
-            hasAnnot: dirty,
-            meta: () => ({ filename: "a.pdf" }),
-            saveAnnotated: vi.fn(),
         } as unknown as PdfSession;
 
         dispose = render(
             () => (
                 <PdfSidebar
+                    open={true}
                     session={() => fakeSession}
-                    onOpenFind={() => {}}
-                    onToggleInfo={() => {}}
+                    onClose={() => {}}
                 />
             ),
             document.body,
         );
 
+        expect(document.querySelector(".pane-rail")).toBeNull();
         expect(document.querySelector(".rail-dot")).toBeNull();
-        const evClean = new Event("beforeunload", { cancelable: true });
-        window.dispatchEvent(evClean);
-        expect(evClean.defaultPrevented).toBe(false);
-
-        setDirty(true);
-        expect(
-            document.querySelector(".rail-btn.has-annot .rail-dot"),
-        ).not.toBeNull();
-        const evDirty = new Event("beforeunload", { cancelable: true });
-        window.dispatchEvent(evDirty);
-        expect(evDirty.defaultPrevented).toBe(true);
-
-        setDirty(false);
-        expect(document.querySelector(".rail-dot")).toBeNull();
-        const evCleared = new Event("beforeunload", { cancelable: true });
-        window.dispatchEvent(evCleared);
-        expect(evCleared.defaultPrevented).toBe(false);
+        expect(document.querySelector(".att-list")).toBeNull();
+        expect(document.querySelector(".docinfo")).toBeNull();
+        const tabs = [...document.querySelectorAll(".side-tab")].map(
+            (el) => el.textContent,
+        );
+        expect(tabs).toEqual([t.pane.outline, t.pane.thumbs]);
     });
 });
 

@@ -134,7 +134,6 @@ export function ctxName(t: EventTarget | null): string {
               : "fbBtn";
     if (he.closest?.(".cite-card")) return "cardBtn";
     if (he.closest?.(".kbd-help, .help-ov")) return "helpOv";
-    if (he.closest?.(".docinfo")) return "infoOv";
     if (he.isContentEditable) return "ce";
     if (he.tagName === "TEXTAREA") return "ta";
     if (he.tagName === "SELECT") return "sel";
@@ -321,6 +320,10 @@ export function attachReaderKeys(
                 return;
             case "?":
                 done("ui:help");
+                return;
+            case "/":
+                e.preventDefault();
+                done("ui:find");
                 return;
             case "Backspace":
                 e.preventDefault();

@@ -38,7 +38,12 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
     pg.render = (params) => {
         const theme = untrack(currentPdfTheme);
         const ctx =
-            params?.canvasContext ?? params?.canvas?.getContext?.("2d") ?? null;
+            params?.canvasContext ??
+            params?.canvas?.getContext?.("2d", {
+                alpha: false,
+                willReadFrequently: true,
+            }) ??
+            null;
         let b: Blender | undefined;
         let tok: number | undefined;
         if (ctx) {
@@ -56,18 +61,30 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                 }
                 tok = b.resetRender();
                 const vp = params.viewport;
-                b.pageWidth = vp?.width ?? ctx.canvas.width;
-                b.pageHeight = vp?.height ?? ctx.canvas.height;
+                b.pageWidth = ctx.canvas?.width || vp?.width || 0;
+                b.pageHeight = ctx.canvas?.height || vp?.height || 0;
             } else {
                 // 切回 "none" 主题或 skipBlender：解绑以防旧 Blender 残留在复用 canvas 上
                 detachCanvasBlender(ctx);
             }
         }
-        const task = orig(params) as { promise?: Promise<unknown> } | undefined;
+        const task = orig(params) as
+            | {
+                  promise?: Promise<unknown>;
+                  cancel?: (...args: unknown[]) => unknown;
+              }
+            | undefined;
         if (b && tok !== undefined) {
             const blender = b;
             const renderTok = tok;
             const cleanup = () => blender.releaseScratchIf(renderTok);
+            if (task && typeof task.cancel === "function") {
+                const origCancel = task.cancel.bind(task);
+                task.cancel = (...args: unknown[]) => {
+                    blender.abort(renderTok);
+                    return origCancel(...args);
+                };
+            }
             task?.promise?.then?.(cleanup, cleanup);
         }
         return task;
@@ -115,7 +132,12 @@ export function applyPdfTheme(target: PdfThemeTarget | null | undefined) {
     if (viewer?._pages) {
         for (const pv of viewer._pages) {
             if (!theme && pv?.canvas) {
-                detachCanvasBlender(pv.canvas.getContext("2d"));
+                detachCanvasBlender(
+                    pv.canvas.getContext("2d", {
+                        alpha: false,
+                        willReadFrequently: true,
+                    }),
+                );
             }
             if (pv?.pdfPage) patchPdfPage(pv.pdfPage);
             pv?.reset?.({ keepTextLayer: true });

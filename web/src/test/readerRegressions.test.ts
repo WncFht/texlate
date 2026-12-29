@@ -687,6 +687,7 @@ describe("生命周期与 3 级懒加载回归", () => {
     });
 
     it("PdfDestIndex.scanWindow: 100 页文档仅扫 currentPage ± 2（≤5 页）且默认跳过 getTextContent", async () => {
+        vi.useFakeTimers();
         const scanned: number[] = [];
         const getTextContent = vi.fn(async () => ({ items: [] }));
         const fakeDoc = {
@@ -707,7 +708,7 @@ describe("生命周期与 3 级懒加载回归", () => {
         });
 
         idx.scanWindow(10);
-        await new Promise((r) => setTimeout(r, 20));
+        await vi.advanceTimersByTimeAsync(150);
         expect(scanned.sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12]);
         expect(scanned.length).toBeLessThanOrEqual(5);
         expect(getTextContent).not.toHaveBeenCalled();

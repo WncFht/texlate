@@ -321,6 +321,8 @@ const CELLS: Cell[] = [
     },
     { ctx: "setInputEd", key: "Escape", P: "pass", pdfjs: "unselect" },
     { ctx: "setInputEd", key: "t", P: "pass", pdfjs: null },
+    { ctx: "body", key: "/", P: "ui:find" },
+    { ctx: "setInputEd", key: "/", P: "pass", prevented: false },
 ];
 
 describe("CELLS matrix (proposed column)", () => {

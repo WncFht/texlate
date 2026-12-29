@@ -394,7 +394,19 @@ export function createPdfDestIndex(deps: {
         return run;
     };
 
-    const scanWindow = (centerPage: number) => {
+    const SCAN_WINDOW_DEBOUNCE_MS = 120;
+    let scanWindowTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingWindowPage: number | null = null;
+
+    const clearScanWindowTimer = () => {
+        if (scanWindowTimer !== null) {
+            clearTimeout(scanWindowTimer);
+            scanWindowTimer = null;
+        }
+        pendingWindowPage = null;
+    };
+
+    const flushScanWindow = (centerPage: number) => {
         if (aborted) return;
         const total = deps.numPages();
         if (!total) return;
@@ -403,6 +415,20 @@ export function createPdfDestIndex(deps: {
         for (let p = lo; p <= hi; p++) {
             void scanPage(p);
         }
+    };
+
+    const scanWindow = (centerPage: number) => {
+        if (aborted) return;
+        const total = deps.numPages();
+        if (!total) return;
+        pendingWindowPage = centerPage;
+        if (scanWindowTimer !== null) clearTimeout(scanWindowTimer);
+        scanWindowTimer = setTimeout(() => {
+            const target = pendingWindowPage;
+            scanWindowTimer = null;
+            pendingWindowPage = null;
+            if (target !== null) flushScanWindow(target);
+        }, SCAN_WINDOW_DEBOUNCE_MS);
     };
 
     const resolveDest = (name: string): Promise<DestPointRow | null> => {
@@ -546,6 +572,7 @@ export function createPdfDestIndex(deps: {
 
     const abort = () => {
         aborted = true;
+        clearScanWindowTimer();
         pageObjCache.clear();
         resolvedSingle.clear();
     };

@@ -25,7 +25,7 @@ import ProgressGrid from "../components/ProgressGrid";
 import { fmtCompactTokens, type ResultStats } from "../taskStats";
 import { t } from "../i18n";
 import { other, type DocId, type Pos } from "./logic/alignment";
-import { annotFileName, clamp } from "./logic/paneUtils";
+import { clamp } from "./logic/paneUtils";
 import Toolbar from "./chrome/Toolbar";
 import TaskProgress from "./chrome/TaskProgress";
 import { FloatBar } from "./chrome/FloatBar";
@@ -43,6 +43,12 @@ import RefsPanel from "./cards/RefsPanel";
 import HtmlPane from "./panes/HtmlPane";
 import DomPane from "./panes/DomPane";
 import GuidePane from "./panes/GuidePane";
+import {
+    FindBar,
+    PdfSidebar,
+    setPdfFindScrollSuppressed,
+} from "./panes/PdfChrome";
+import type { PaneHandle } from "./pdf/pdfAnchors";
 import { createReaderStore, type AnyHandle } from "./state/readerStore";
 import {
     createNavController,
@@ -105,6 +111,9 @@ export default function ReaderShell(props: ReaderShellProps) {
     let shareBtnEl: HTMLButtonElement | undefined;
     let statsPop: HTMLDivElement | undefined;
     let statsBtnEl: HTMLButtonElement | undefined;
+    let outlineBtnEl: HTMLButtonElement | undefined;
+
+    const [drawerOpen, setDrawerOpen] = createSignal(false);
 
     // 4 个严格 DAG 控制器：readerStore → navController → commandBus → alignController
     const store = createReaderStore({
@@ -182,6 +191,57 @@ export default function ReaderShell(props: ReaderShellProps) {
     const [pdfNonces, setPdfNonces] = createSignal<Record<DocId, number>>({
         original: 0,
         translated: 0,
+    });
+
+    // 统一目录/缩略图抽屉与 PDF 回退查找共用的活动 PDF 窗格句柄
+    const activePdfHandle = createMemo<PaneHandle | null>(() => {
+        if (!store.isPdf() || store.mode() === "guide") return null;
+        const handles = store.handles();
+        const active = store.active();
+        const candidates: DocId[] =
+            store.mode() === "split"
+                ? [active, other(active)]
+                : [store.mode() as DocId];
+        for (const side of candidates) {
+            const h = handles[side];
+            if (h && "session" in h && h.session) return h;
+        }
+        return null;
+    });
+    const drawerSession = () => activePdfHandle()?.session ?? null;
+
+    const highlightPdfPanes = (q: string) => {
+        const trimmed = q.trim();
+        for (const side of ["original", "translated"] as const) {
+            if (!store.paneVisible(side)) continue;
+            const h = store.handles()[side];
+            if (!h || !("session" in h) || !h.session) continue;
+            if (!trimmed) {
+                h.session.eventBus.dispatch("findbarclose", {});
+                setPdfFindScrollSuppressed(h.session.findController, false);
+                continue;
+            }
+            setPdfFindScrollSuppressed(h.session.findController, true);
+            h.session.eventBus.dispatch("find", {
+                query: trimmed,
+                phraseSearch: true,
+                caseSensitive: false,
+                entireWord: false,
+                highlightAll: true,
+                matchDiacritics: false,
+                findPrevious: false,
+            });
+        }
+    };
+
+    // 切离 PDF 或进入导读模式时自动收起抽屉/查找浮条
+    createEffect(() => {
+        if (!store.isPdf() || store.mode() === "guide") {
+            setDrawerOpen(false);
+        }
+        if (store.mode() === "guide" && cmd.findOpen()) {
+            cmd.closeFind();
+        }
     });
 
     // 分栏条/空白区滚轮转发到活动窗格
@@ -453,10 +513,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         url={store.docUrl(side)}
                                         side={side}
                                         scaleValue={store.zoom()}
-                                        annotName={annotFileName(
-                                            props.taskId,
-                                            side,
-                                        )}
                                         active={store.active() === side}
                                         citeIndex={store.citeIndex()}
                                         citeMeta={store.citeMeta}
@@ -624,6 +680,13 @@ export default function ReaderShell(props: ReaderShellProps) {
                         onRefs={() => cmd.setRefsOpen(true)}
                         refsTotal={cmd.refsTotal()}
                         refsCount={cmd.refsCount()}
+                        onToggleOutline={
+                            store.isPdf() && store.mode() !== "guide"
+                                ? () => setDrawerOpen((v) => !v)
+                                : undefined
+                        }
+                        outlineOpen={drawerOpen()}
+                        outlineBtnRef={(el) => (outlineBtnEl = el)}
                     />
                     <Show when={cmd.statsOpen() && showStatsBtn()}>
                         <div
@@ -808,6 +871,42 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <Show when={store.mode() === "guide"}>
                         <GuidePane
                             arxivId={store.task()?.arxiv_id ?? undefined}
+                        />
+                    </Show>
+                    <Show when={store.isPdf() && store.mode() !== "guide"}>
+                        <PdfSidebar
+                            open={drawerOpen()}
+                            session={drawerSession}
+                            triggerEl={() => outlineBtnEl}
+                            onClose={() => setDrawerOpen(false)}
+                            onOutlineJump={(dest) =>
+                                activePdfHandle()?.goToDest?.(dest, "outline")
+                            }
+                        />
+                    </Show>
+                    <Show when={store.mode() !== "guide"}>
+                        <FindBar
+                            open={cmd.findOpen()}
+                            chunks={store.dual()?.chunks ?? []}
+                            seqpos={store.seqposMap()}
+                            activeSide={store.active()}
+                            eventBus={() =>
+                                activePdfHandle()?.session?.eventBus
+                            }
+                            querySeed={cmd.findSeed()}
+                            inputRef={cmd.setFindInputRef}
+                            onJumpMatch={(m, q) => {
+                                nav.jumpToSeq(m.seq, m.page);
+                                highlightPdfPanes(q);
+                            }}
+                            onHighlightPdf={(q) => highlightPdfPanes(q)}
+                            onBeforeFallbackFind={() =>
+                                setPdfFindScrollSuppressed(
+                                    activePdfHandle()?.session?.findController,
+                                    false,
+                                )
+                            }
+                            onClose={() => cmd.closeFind()}
                         />
                     </Show>
                     <Show

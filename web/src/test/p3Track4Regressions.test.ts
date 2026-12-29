@@ -239,7 +239,7 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
         expect(document.body.querySelectorAll(".warn-list li").length).toBe(7);
     });
 
-    it("hides default hjfy-pdflatex engine and shows non-default xelatex / HTML badges in TaskRow", () => {
+    it("hides default hjfy-pdflatex engine and shows non-default badges on non-readable rows, while keeping readable arXiv rows pure", () => {
         const defaultSnap = makeSnap({
             published_engine: "hjfy-pdflatex",
             target_lang: "zh-CN",
@@ -317,6 +317,43 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
             "HTML",
         );
         expect(document.body.querySelector(".task-engine")).toBeNull();
+
+        dispose();
+        document.body.innerHTML = "";
+        dispose = render(
+            () =>
+                TaskRow({
+                    task: makeSnap({
+                        kind: "arxiv_html",
+                        published_engine: "html",
+                        arxiv_id: "2612.04545v2",
+                        title: "HtmlPaper",
+                        model: "hy-mt3-1.8b",
+                        status: "partial",
+                        readable: true,
+                    }),
+                    acting: () => null,
+                    deleting: () => null,
+                    cleaning: () => false,
+                    retryMenu: () => null,
+                    setRetryMenu: vi.fn(),
+                    onCancel: vi.fn(),
+                    onRetry: vi.fn(),
+                    onDelete: vi.fn(),
+                }),
+            document.body,
+        );
+        expect(document.body.querySelector(".task-title")?.textContent).toBe(
+            "HtmlPaper",
+        );
+        expect(document.body.querySelector(".task-id")?.textContent).toBe(
+            "2612.04545",
+        );
+        expect(document.body.querySelector(".task-kind")).toBeNull();
+        expect(document.body.querySelector(".task-model")).toBeNull();
+        expect(document.body.querySelector(".task-engine")).toBeNull();
+        expect(document.body.querySelector(".task-lang")).toBeNull();
+        expect(document.body.querySelector(".task-partial")).toBeNull();
     });
 });
 

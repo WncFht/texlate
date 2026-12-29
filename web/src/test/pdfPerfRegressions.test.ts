@@ -954,3 +954,401 @@ describe("Track 1: pdfSession 隐藏态缩放守卫", () => {
         session.dispose();
     });
 });
+
+describe("PDF fast-scroll 根因修复回归", () => {
+    it("patchPdfPage 传 { alpha: false, willReadFrequently: true } 并用设备像素 pageWidth/pageHeight（0 时回退 viewport）", () => {
+        const scratchCtx = {
+            clearRect: vi.fn(),
+            drawImage: vi.fn(),
+            getImageData: vi.fn(
+                (_x: number, _y: number, w: number, h: number) => ({
+                    data: new Uint8ClampedArray(w * h * 4).fill(240),
+                    width: w,
+                    height: h,
+                }),
+            ),
+            putImageData: vi.fn(),
+        };
+        const origCreate = document.createElement.bind(document);
+        vi.spyOn(document, "createElement").mockImplementation(
+            (tag: string) => {
+                const el = origCreate(tag);
+                if (tag === "canvas") {
+                    vi.spyOn(
+                        el as HTMLCanvasElement,
+                        "getContext",
+                    ).mockReturnValue(
+                        scratchCtx as unknown as CanvasRenderingContext2D,
+                    );
+                }
+                return el;
+            },
+        );
+
+        paperTheme.set("dark");
+        try {
+            const { ctx } = makeFakeCtx();
+            (ctx.canvas as unknown as { width: number; height: number }).width =
+                1600;
+            (
+                ctx.canvas as unknown as { width: number; height: number }
+            ).height = 2000;
+            const getContext = vi.fn(() => ctx);
+            const canvas = { getContext } as unknown as HTMLCanvasElement;
+            const pg = { render: vi.fn((_p: unknown) => undefined) };
+            patchPdfPage(pg);
+
+            // DPR=2：canvas 为 1600×2000，viewport 为 800×1000
+            pg.render({ canvas, viewport: { width: 800, height: 1000 } });
+            expect(getContext).toHaveBeenCalledWith("2d", {
+                alpha: false,
+                willReadFrequently: true,
+            });
+
+            // 1600×2000 浅色扫描页应命中 entirePage 并走 invert（putImageData）
+            ctx.drawImage(
+                { width: 1600, height: 2000 } as HTMLCanvasElement,
+                0,
+                0,
+                1600,
+                2000,
+            );
+            expect(scratchCtx.putImageData).toHaveBeenCalledTimes(1);
+
+            // canvas 宽高为 0 时回退 viewport (800×1000)
+            scratchCtx.putImageData.mockClear();
+            const { ctx: zeroCtx } = makeFakeCtx();
+            (
+                zeroCtx.canvas as unknown as { width: number; height: number }
+            ).width = 0;
+            (
+                zeroCtx.canvas as unknown as { width: number; height: number }
+            ).height = 0;
+            const pg2 = { render: vi.fn((_p: unknown) => undefined) };
+            patchPdfPage(pg2);
+            pg2.render({
+                canvasContext: zeroCtx,
+                viewport: { width: 800, height: 1000 },
+            });
+            zeroCtx.drawImage(
+                { width: 800, height: 1000 } as HTMLCanvasElement,
+                0,
+                0,
+                800,
+                1000,
+            );
+            expect(scratchCtx.putImageData).toHaveBeenCalledTimes(1);
+
+            detachCanvasBlender(ctx);
+            detachCanvasBlender(zeroCtx);
+        } finally {
+            paperTheme.set("none");
+        }
+    });
+
+    it("task.cancel() 在 origCancel() 之前 abort Blender，endDrawing→customDrawImage 立即短路且不误伤新渲染", () => {
+        const { getLastCanvas } = stubScratchCanvas();
+        const { ctx } = makeFakeCtx();
+        const origDrawImage = ctx.drawImage as ReturnType<typeof vi.fn>;
+        paperTheme.set("dark");
+        try {
+            let task1ScratchAtCancel = -1;
+            let task1Cancelled = false;
+            const pg = {
+                render: vi
+                    .fn()
+                    .mockImplementationOnce(() => ({
+                        promise: new Promise<void>(() => {}),
+                        cancel: () => {
+                            if (task1Cancelled) return;
+                            task1Cancelled = true;
+                            task1ScratchAtCancel = getLastCanvas()?.width ?? -1;
+                            // 模拟 PDF.js cancel() 同步调用 gfx.endDrawing() -> drawImage
+                            ctx.drawImage(
+                                {
+                                    width: 800,
+                                    height: 1000,
+                                } as HTMLCanvasElement,
+                                0,
+                                0,
+                                800,
+                                1000,
+                            );
+                        },
+                    }))
+                    .mockImplementationOnce(() => ({
+                        promise: new Promise<void>(() => {}),
+                        cancel: vi.fn(),
+                    })),
+            };
+            patchPdfPage(pg);
+
+            const task1 = pg.render({
+                canvasContext: ctx,
+                viewport: { width: 1000, height: 1400 },
+            }) as { cancel(): void };
+            // 先画一张图分配 scratch
+            ctx.drawImage(
+                { width: 200, height: 100 } as HTMLCanvasElement,
+                0,
+                0,
+                200,
+                100,
+            );
+            expect(getLastCanvas()?.width).toBe(200);
+            origDrawImage.mockClear();
+
+            // 取消 task1：在 origCancel() 运行前已释放 scratch，且 endDrawing 的 drawImage 直接短路
+            task1.cancel();
+            expect(task1ScratchAtCancel).toBe(0);
+            expect(origDrawImage).not.toHaveBeenCalled();
+
+            // 新渲染启动后再调用旧 task1.cancel() 不得 abort 新渲染
+            pg.render({
+                canvasContext: ctx,
+                viewport: { width: 1000, height: 1400 },
+            });
+            ctx.drawImage(
+                { width: 260, height: 130 } as HTMLCanvasElement,
+                0,
+                0,
+                260,
+                130,
+            );
+            expect(getLastCanvas()?.width).toBe(260);
+            task1.cancel();
+            expect(getLastCanvas()?.width).toBe(260);
+            ctx.drawImage(
+                { width: 300, height: 150 } as HTMLCanvasElement,
+                0,
+                0,
+                300,
+                150,
+            );
+            expect(getLastCanvas()?.width).toBe(300);
+        } finally {
+            detachCanvasBlender(ctx);
+            paperTheme.set("none");
+        }
+    });
+
+    it("Blender 守卫：NaN/零尺寸 samplePixel 与非有限 sx/sy 不抛错；overlay 保留非 source-over 混合模式；hook 异常不中断绘制", () => {
+        const { getLastCanvas } = stubScratchCanvas();
+        const { ctx, getImageData } = makeFakeCtx();
+        const origDrawImage = ctx.drawImage as ReturnType<typeof vi.fn>;
+        const origFillText = ctx.fillText as ReturnType<typeof vi.fn>;
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+            invertImages: false,
+        });
+        blender.pageWidth = 1000;
+        blender.pageHeight = 1400;
+
+        // 1. samplePixel 遇到 NaN / 零尺寸 canvas 安全返回 null 且不回读
+        ctx.fillStyle = "#e0e0e0";
+        ctx.fillRect(0, 0, 500, 500);
+        ctx.fillStyle = "#000000";
+        expect(() => ctx.fillText("nan", Number.NaN, 50)).not.toThrow();
+        (ctx.canvas as unknown as { width: number; height: number }).width = 0;
+        (ctx.canvas as unknown as { width: number; height: number }).height = 0;
+        expect(() => ctx.fillText("zero", 50, 50)).not.toThrow();
+        expect(getImageData).not.toHaveBeenCalled();
+
+        // 恢复画布尺寸
+        (ctx.canvas as unknown as { width: number; height: number }).width =
+            1000;
+        (ctx.canvas as unknown as { width: number; height: number }).height =
+            1400;
+
+        // 2. customDrawImage 遇到非有限 sx/sy 直接透传且不分配 scratch
+        expect(() =>
+            ctx.drawImage(
+                { width: 200, height: 150 } as HTMLCanvasElement,
+                Number.NaN,
+                0,
+                100,
+                100,
+                0,
+                0,
+                100,
+                100,
+            ),
+        ).not.toThrow();
+        expect(getLastCanvas()).toBeNull();
+
+        // 3. overlay 分支保留非 source-over globalCompositeOperation 与原 globalAlpha
+        let observedOp = "";
+        let observedAlpha = -1;
+        origDrawImage.mockImplementationOnce(() => {
+            observedOp = ctx.globalCompositeOperation;
+            observedAlpha = ctx.globalAlpha;
+        });
+        // 使用彩色像素确保走 overlay（而非 distinctColors <= 2 的 replace）
+        const colorPixels = new Uint8ClampedArray(16 * 4);
+        for (let i = 0; i < 16; i++) {
+            colorPixels[i * 4] = (i * 37) % 255;
+            colorPixels[i * 4 + 1] = (i * 71) % 255;
+            colorPixels[i * 4 + 2] = (i * 113) % 255;
+            colorPixels[i * 4 + 3] = 255;
+        }
+        const origCreate = document.createElement.bind(document);
+        vi.spyOn(document, "createElement").mockImplementation(
+            (tag: string) => {
+                const el = origCreate(tag);
+                if (tag === "canvas") {
+                    vi.spyOn(
+                        el as HTMLCanvasElement,
+                        "getContext",
+                    ).mockReturnValue({
+                        clearRect: vi.fn(),
+                        drawImage: vi.fn(),
+                        getImageData: vi.fn(() => ({
+                            data: colorPixels,
+                            width: 4,
+                            height: 4,
+                        })),
+                        putImageData: vi.fn(),
+                    } as unknown as CanvasRenderingContext2D);
+                }
+                return el;
+            },
+        );
+        ctx.globalCompositeOperation = "multiply";
+        ctx.globalAlpha = 0.5;
+        ctx.drawImage({ width: 4, height: 4 } as HTMLCanvasElement, 0, 0, 4, 4);
+        expect(observedOp).toBe("multiply");
+        expect(observedAlpha).toBe(0.5);
+
+        // 4. Blender 内部 hook 异常不会抛入 PDF.js
+        getImageData.mockImplementationOnce(() => {
+            throw new Error("tainted canvas");
+        });
+        expect(() => ctx.fillText("safe", 50, 50)).not.toThrow();
+        expect(origFillText).toHaveBeenCalledWith("safe", 50, 50, undefined);
+
+        blender.detach();
+    });
+
+    it("Blender Path2D fill 不再触发全页 hasUnknownFill 逐字回读，同时保持高亮底框文字反转", () => {
+        const { ctx, getImageData } = makeFakeCtx();
+        const blender = new Blender(ctx, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+        });
+        blender.pageWidth = 1000;
+        blender.pageHeight = 1400;
+
+        // 1. 纯白清屏 + 黑色分数线/标点 + 浅粉彩底纹（L > 85 → 压暗至 L ~ 15..27）均不触发逐字回读
+        ctx.fillStyle = "#ffffff";
+        ctx.fill({} as Path2D);
+        ctx.fillStyle = "#000000";
+        ctx.fill({} as Path2D);
+        ctx.fillStyle = "#fff9db";
+        ctx.fill({} as Path2D);
+        ctx.fillStyle = "#000000";
+        for (let i = 0; i < 150; i++) {
+            ctx.fillText("a", i * 6, 100);
+        }
+        expect(getImageData).not.toHaveBeenCalled();
+
+        // 2. 明亮彩色底纹（#ffcc00）后的盒内文字仍会被反转以保证可读性
+        const boxHex = (() => {
+            ctx.fillStyle = "#ffcc00";
+            return ctx.fillStyle;
+        })();
+        const br = parseInt(boxHex.slice(1, 3), 16);
+        const bg = parseInt(boxHex.slice(3, 5), 16);
+        const bb = parseInt(boxHex.slice(5, 7), 16);
+        ctx.fill({} as Path2D);
+        blender.detach();
+
+        // 直接检测传给内部 origFillText 时的 ctx.fillStyle
+        const seenFills: string[] = [];
+        const { ctx: ctx2, getImageData: getImageData2 } = makeFakeCtx();
+        const innerFillText = ctx2.fillText as ReturnType<typeof vi.fn>;
+        innerFillText.mockImplementation(() => {
+            seenFills.push(ctx2.fillStyle as string);
+        });
+        const blender2 = new Blender(ctx2, {
+            background: "#17140f",
+            foreground: "#e8e3d9",
+        });
+        blender2.pageWidth = 1000;
+        blender2.pageHeight = 1400;
+        ctx2.fillStyle = "#ffcc00";
+        ctx2.fill({} as Path2D);
+        getImageData2.mockImplementation((_x, _y, w, h) => ({
+            data: new Uint8ClampedArray([br, bg, bb, 255]),
+            width: w,
+            height: h,
+        }));
+        ctx2.fillStyle = "#000000";
+        ctx2.fillText("inside-box", 50, 50);
+        expect(seenFills[0]).toBe("#17140f");
+
+        // 3. 离开高亮底框落回背景纸面后，连续 miss 达到预算上限即停止回读
+        getImageData2.mockClear();
+        getImageData2.mockImplementation((_x, _y, w, h) => ({
+            data: new Uint8ClampedArray([0x17, 0x14, 0x0f, 255]),
+            width: w,
+            height: h,
+        }));
+        for (let i = 0; i < 200; i++) {
+            ctx2.fillText("b", i * 8, 300);
+        }
+        expect(getImageData2.mock.calls.length).toBeLessThanOrEqual(64);
+        blender2.detach();
+    });
+
+    it("pdfDestIndex.scanWindow 防抖 120ms 合并快速滚动，abort() 清理待执行定时器，scanPage 保持即时", async () => {
+        vi.useFakeTimers();
+        try {
+            const scanned: number[] = [];
+            const fakeDoc = {
+                getPage: vi.fn(async (n: number) => {
+                    scanned.push(n);
+                    return {
+                        getViewport: () => ({ width: 600, height: 800 }),
+                        getAnnotations: async () => [],
+                        getTextContent: async () => ({ items: [] }),
+                    };
+                }),
+            } as unknown as PdfDocLike;
+
+            const idx = createPdfDestIndex({
+                pdfDoc: () => fakeDoc,
+                numPages: () => 50,
+                currentPage: () => 1,
+            });
+
+            // 连续快滚 1 → 5 → 10 → 20：期间零 Worker RPC
+            idx.scanWindow(1);
+            await vi.advanceTimersByTimeAsync(40);
+            idx.scanWindow(5);
+            await vi.advanceTimersByTimeAsync(40);
+            idx.scanWindow(10);
+            await vi.advanceTimersByTimeAsync(40);
+            idx.scanWindow(20);
+            expect(scanned).toEqual([]);
+
+            // 120ms 后仅扫描最终页 20 ± 2
+            await vi.advanceTimersByTimeAsync(120);
+            expect(scanned.sort((a, b) => a - b)).toEqual([18, 19, 20, 21, 22]);
+
+            // 直接调用 scanPage 保持即时（不走防抖）
+            scanned.length = 0;
+            await idx.scanPage(3);
+            expect(scanned).toEqual([3]);
+
+            // abort() 取消待执行的 scanWindow 定时器
+            scanned.length = 0;
+            idx.scanWindow(40);
+            idx.abort();
+            await vi.advanceTimersByTimeAsync(500);
+            expect(scanned).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
