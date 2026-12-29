@@ -248,28 +248,7 @@ def _iter_dicts(value: object) -> Iterator[dict[str, Any]]:
         yield from (x for x in value if isinstance(x, dict))
 
 
-def _count_trackers(data: dict[str, Any], samples: list[str]) -> tuple[int, int, int]:
-    total = errors = fallbacks = 0
-    for section in ("page", "cross_page", "cross_column"):
-        for page in _iter_dicts(data.get(section)):
-            for para in _iter_dicts(page.get("paragraph")):
-                for t in _iter_dicts(para.get("llm_translate_trackers")):
-                    total += 1
-                    if t.get("has_error"):
-                        errors += 1
-                        msg = str(t.get("error_message") or "").strip()
-                        if msg and len(samples) < _MAX_ERROR_SAMPLES:
-                            samples.append(msg[:200])
-                    if t.get("fallback_to_translate"):
-                        fallbacks += 1
-    return total, errors, fallbacks
-
-
-def assess_tracking(workdir: Path, stem: str) -> dict[str, Any]:
-    """汇总 babeldoc 追踪 JSON 中的段落总数、错误数与回退数。"""
-    total = errors = fallbacks = 0
-    samples: list[str] = []
-    paths = tracking_paths(workdir, stem)
+def _tracking_paragraphs(paths: list[Path]) -> Iterator[dict[str, Any]]:
     for tp in paths:
         try:
             data = json.loads(tp.read_text(encoding="utf-8"))
@@ -278,14 +257,40 @@ def assess_tracking(workdir: Path, stem: str) -> dict[str, Any]:
             continue
         if not isinstance(data, dict):
             continue
-        t, e, f = _count_trackers(data, samples)
-        total += t
-        errors += e
-        fallbacks += f
+        for section in ("page", "cross_page", "cross_column"):
+            for page in _iter_dicts(data.get(section)):
+                yield from _iter_dicts(page.get("paragraph"))
+
+
+def assess_tracking(workdir: Path, stem: str) -> dict[str, Any]:
+    """质量判定沿用逐次尝试的计数，用户提示按片段去重并比较段级最终输出。"""
+    total = errors = fallbacks = 0
+    affected = unchanged = 0
+    samples: list[str] = []
+    paths = tracking_paths(workdir, stem)
+    for para in _tracking_paragraphs(paths):
+        flagged = False
+        for t in _iter_dicts(para.get("llm_translate_trackers")):
+            total += 1
+            if t.get("has_error"):
+                errors += 1
+                flagged = True
+                msg = str(t.get("error_message") or "").strip()
+                if msg and len(samples) < _MAX_ERROR_SAMPLES:
+                    samples.append(msg[:200])
+            if t.get("fallback_to_translate"):
+                fallbacks += 1
+                flagged = True
+        if flagged:
+            affected += 1
+            if para.get("input") and para["input"] == para.get("output"):
+                unchanged += 1
     return {
         "total": total,
         "errors": errors,
         "fallbacks": fallbacks,
+        "affected_paragraphs": affected,
+        "unchanged_affected_paragraphs": unchanged,
         "error_samples": samples,
         "tracking_found": bool(paths),
     }
@@ -454,6 +459,20 @@ def harvest_outputs(job: BabeldocJob) -> dict[str, Path]:
     return out
 
 
+def _tracking_warning(track: dict[str, Any]) -> str:
+    count = track.get("affected_paragraphs")
+    subject = f"有 {count} 个片段" if count else "部分片段"
+    reasons = []
+    if track["errors"]:
+        reasons.append("报错")
+    if track["fallbacks"]:
+        reasons.append("触发回退")
+    message = f"翻译时{subject}{'或'.join(reasons)}"
+    if same := track.get("unchanged_affected_paragraphs"):
+        message += f"，其中 {same} 个片段的最终输出与输入相同"
+    return f"{message}。请核对译文。"
+
+
 def _judge_run(  # noqa: C901, PLR0911, PLR0913
     job: BabeldocJob,
     *,
@@ -490,11 +509,11 @@ def _judge_run(  # noqa: C901, PLR0911, PLR0913
         err = (
             track["error_samples"][0]
             if track["error_samples"]
-            else f"{errors}/{total} 段落翻译失败"
+            else f"共 {total} 次翻译尝试，其中 {errors} 次报错"
         )
         return "failed", "babeldoc_translate", err, True
     if errors or fallbacks:
-        return "degraded", None, f"{errors} 段出错 / {fallbacks} 段回退保原文", True
+        return "degraded", None, _tracking_warning(track), True
     if (
         feed.stats.get("total_tokens") == 0
         and feed.stats.get("cache_hit_prompt_tokens", 0) == 0

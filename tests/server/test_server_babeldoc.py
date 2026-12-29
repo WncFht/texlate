@@ -49,11 +49,11 @@ stem = src.stem
 mode = os.environ.get("FAKE_BABELDOC_MODE", "ok")
 
 
-def tracking(tracker):
+def tracking(paragraphs):
     d = workdir / stem
     d.mkdir(parents=True, exist_ok=True)
     (d / "translate_tracking.json").write_text(
-        json.dumps({"page": [{"paragraph": [{"llm_translate_trackers": [tracker]}]}]}),
+        json.dumps({"page": [{"paragraph": paragraphs}]}),
         encoding="utf-8",
     )
 
@@ -73,7 +73,26 @@ elif mode == "zero":
     print("Total tokens: 0", file=sys.stderr)
     sys.exit(0)
 elif mode == "degraded":
-    tracking({"has_error": False, "fallback_to_translate": True})
+    tracking([{"llm_translate_trackers": [{"has_error": False, "fallback_to_translate": True}]}])
+    emit()
+    print("Total tokens: 55", file=sys.stderr)
+    sys.exit(0)
+elif mode in ("retried", "half_errors"):
+    # 同一片段的初次报错及回退尝试分别记录，最终输出在段级。
+    rows = [
+        {
+            "input": source,
+            "output": result,
+            "llm_translate_trackers": [
+                {"has_error": True, "fallback_to_translate": True},
+                {"has_error": False, "fallback_to_translate": False, "output": result},
+            ],
+        }
+        for source, result in (("Normalized", "归一化"), ("Gemini-flash-2.0", "Gemini-flash-2.0"))
+    ]
+    if mode == "retried":
+        rows.append({"llm_translate_trackers": [{"has_error": False}]})
+    tracking(rows)
     emit()
     print("Total tokens: 55", file=sys.stderr)
     sys.exit(0)
@@ -84,7 +103,7 @@ else:
     print("Parse PDF (1/5) 10/10", file=sys.stderr)
     print("translate 40/100", file=sys.stderr)
     print("translate 100/100", file=sys.stderr)
-    tracking({"has_error": False, "fallback_to_translate": False})
+    tracking([{"llm_translate_trackers": [{"has_error": False, "fallback_to_translate": False}]}])
     emit()
     print("Total tokens: 120", file=sys.stderr)
     sys.exit(0)
@@ -93,16 +112,14 @@ else:
 _PDF_BYTES = b"%PDF-1.4 fake bytes for upload"
 
 
-def _upload_pdf(client: TestClient, **kw: object) -> str:
-    # M1：无 key 建行即 needs_auth 终态、worker 永不到达——默认带 key
-    # （test_key_only_in_toml 自带 headers 时 setdefault 不覆盖）
-    kw.setdefault("headers", {"X-Texlate-Key": "sk-test"})
+def _upload_pdf(client: TestClient, *, headers: dict[str, str] | None = None) -> str:
+    # 默认带测试 key，未认证的任务会在 worker 之前终止。
     body = upload(
         client,
         name="paper.pdf",
         data=_PDF_BYTES,
         content_type="application/pdf",
-        **kw,
+        headers=headers if headers is not None else {"X-Texlate-Key": "sk-test"},
     )
     return str(body["task_id"])
 
@@ -112,17 +129,17 @@ def _sse_events(client: TestClient, tid: str) -> list[tuple[str, dict]]:
     return [(ev, d) for _i, ev, d in sse_frames(client, tid)]
 
 
-def _job(tmp_path: Path, **kw: object) -> bd.BabeldocJob:
-    """``BabeldocJob`` 小工厂——默认面与 ``test_server_m3_fixes._job`` 同体。"""
-    base = {
-        "src": tmp_path / "a.pdf",
-        "outdir": tmp_path / "o",
-        "workdir": tmp_path / "w",
-        "model": "m1",
-        "base_url": "http://gw.local:3003",
-    }
-    base.update(kw)
-    return bd.BabeldocJob(**base)  # type: ignore[arg-type]
+def _job(
+    tmp_path: Path, *, base_url: str = "http://gw.local:3003", api_key: str = ""
+) -> bd.BabeldocJob:
+    return bd.BabeldocJob(
+        src=tmp_path / "a.pdf",
+        outdir=tmp_path / "o",
+        workdir=tmp_path / "w",
+        model="m1",
+        base_url=base_url,
+        api_key=api_key,
+    )
 
 
 @pytest.fixture
@@ -216,9 +233,37 @@ class TestRunPdf:
         snap = wait_terminal(pdf_client, tid)
         assert snap["status"] == "partial"
         assert snap["error"]["code"] == "degraded"
+        assert snap["error"]["message"] == "翻译时有 1 个片段触发回退。请核对译文。"
         # 降级单仍交付产物
         artifacts = pdf_client.get(f"/api/files/{tid}").json()["artifacts"]
         assert "zh_pdf" in artifacts
+
+    def test_retried_counts_attempts_but_warns_once_per_paragraph(
+        self, pdf_client: TestClient, clean_env: pytest.MonkeyPatch
+    ) -> None:
+        clean_env.setenv("FAKE_BABELDOC_MODE", "retried")
+        tid = _upload_pdf(pdf_client)
+        snap = wait_terminal(pdf_client, tid)
+        assert snap["status"] == "partial"
+        assert snap["error"]["message"] == (
+            "翻译时有 2 个片段报错或触发回退，其中 1 个片段的最终输出与输入相同。请核对译文。"
+        )
+        done = next(d for t, d in _sse_events(pdf_client, tid) if t == "done")
+        stats = done["stats"]["babeldoc"]
+        assert (
+            stats["paragraphs"],
+            stats["error_paragraphs"],
+            stats["fallback_paragraphs"],
+        ) == (5, 2, 2)
+
+    def test_retries_do_not_relax_failure_threshold(
+        self, pdf_client: TestClient, clean_env: pytest.MonkeyPatch
+    ) -> None:
+        clean_env.setenv("FAKE_BABELDOC_MODE", "half_errors")
+        snap = wait_terminal(pdf_client, _upload_pdf(pdf_client))
+        assert snap["status"] == "fault"
+        assert snap["error"]["code"] == "babeldoc_translate"
+        assert snap["error"]["message"] == "共 4 次翻译尝试，其中 2 次报错"
 
     def test_cancel_kills_sidecar(
         self, pdf_client: TestClient, clean_env: pytest.MonkeyPatch
