@@ -9,6 +9,7 @@ import pytest
 
 from texlate.channels.routing import Cooldowns, select_route
 from texlate.channels.schema import ChannelRecord, ModelEntry, RouteConfig
+from texlate.channels.store import ChannelStore
 from texlate.server.runner import RunContext, Secrets, resolve_translator, translators
 from texlate.xlat.client import AuthError, ChatClient
 
@@ -93,3 +94,50 @@ def test_local_route_does_not_select_cloud_during_cooldown() -> None:
     assert chosen.channel.id == "local"
     cooldowns.mark("local", "", 60)
     assert select_route(channels, route, active_cooldowns=cooldowns) is None
+
+
+def test_local_agent_requires_selection_and_never_switches_cli(
+    tmp_path: Path,
+    clean_env: pytest.MonkeyPatch,  # noqa: ARG001
+) -> None:
+    agent = ChannelRecord(
+        id="agent",
+        preset="local-agent",
+        base_url="http://127.0.0.1:19696/v1",
+        api_key="local",
+        models=[ModelEntry(model="codex-local"), ModelEntry(model="claude-local")],
+    )
+    cloud = ChannelRecord(
+        id="cloud",
+        base_url="https://example.org",
+        api_key="test",
+        models=[ModelEntry(model="primary"), ModelEntry(model="secondary")],
+    )
+    channels = [agent, cloud]
+    cd = Cooldowns()
+    route = select_route(channels, RouteConfig(), active_cooldowns=cd)
+    assert route is not None
+    assert route.channel.id == "cloud"
+    cd.mark("agent", "claude-local", 60)
+    pinned = RouteConfig(channel_id="agent", model="claude-local")
+    assert select_route(channels, pinned, active_cooldowns=cd) is None
+
+    ChannelStore(tmp_path).save(channels)
+    for ch, retry_model, expected in (
+        (agent, "claude-local", []),
+        (cloud, "", ["secondary"]),
+    ):
+        secret = Secrets(
+            channel_id=ch.id,
+            base_url=ch.base_url,
+            model=ch.models[0].model,
+            api_key=ch.api_key,
+        )
+        tr = resolve_translator(
+            data_dir=tmp_path,
+            run_ctx=RunContext("t_test", {}, secret, tmp_path),
+            options={"retry_model": retry_model},
+        )
+        assert isinstance(tr, translators.FallbackTranslator)
+        assert [arm.model for arm in tr._fallbacks] == expected  # noqa: SLF001
+        asyncio.run(tr.aclose())

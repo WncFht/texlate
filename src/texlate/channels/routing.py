@@ -180,6 +180,7 @@ def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三
 
     选择规则：
     1. 仅考虑已启用的渠道；若 ``route.channel_id != "auto"`` 则仅允许该渠道。
+       本机 Agent 需指定渠道；指定模型不可用时，不切换到其它 CLI。
     2. 按 ``priority`` 降序遍历（同优先级保持原有顺序）。
     3. 第一轮：若 ``route.model`` 非空，优先命中配置了该本地名或线上名的启用模型。
     4. 第二轮：回退到最高优先级未冷却渠道的首个启用模型（全部停用则取首条；
@@ -187,12 +188,16 @@ def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三
     5. 处于渠道级或模型级冷却中的候选均跳过。
     """
     cd = active_cooldowns if active_cooldowns is not None else cooldowns
-    candidates = [c for c in channels if c.enabled]
-    if not candidates:
-        return None
-    if route.channel_id != "auto":
-        pinned = next((c for c in candidates if c.id == route.channel_id), None)
-        candidates = [pinned] if pinned is not None else []
+    candidates = [
+        c
+        for c in channels
+        if c.enabled
+        and (
+            c.preset != "local-agent"
+            if route.channel_id == "auto"
+            else c.id == route.channel_id
+        )
+    ]
     candidates.sort(key=lambda c: -c.priority)
     want = route.model
 
@@ -219,6 +224,10 @@ def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三
 
     for ch in candidates:
         if cd.is_cooled(ch.id, ""):
+            continue
+        if ch.preset == "local-agent" and (
+            want or not any(e.enabled for e in ch.models)
+        ):
             continue
         if ch.models:
             entry = next((e for e in ch.models if e.enabled), ch.models[0])

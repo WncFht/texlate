@@ -69,6 +69,14 @@ CHANNEL_PRESETS: Final[tuple[dict[str, Any], ...]] = (
         "key_env": "TEXLATE_API_KEY",
     },
     {
+        "id": "local-agent",
+        "name": "本机 Agent",
+        "protocol": "openai",
+        "base_url": "http://127.0.0.1:19696/v1",
+        "models": ["codex-local"],
+        "key_env": "",
+    },
+    {
         "id": "deepseek",
         "name": "DeepSeek",
         "protocol": "openai",

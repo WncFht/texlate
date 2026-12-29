@@ -100,6 +100,30 @@ def test_missing_channel_key_requires_original_channel(client: TestClient) -> No
     assert client.app.state.runner.secrets[tid].api_key == SELECTED["api_key"]
 
 
+def test_local_agent_default_stays_pinned_after_route_change(
+    client: TestClient,
+) -> None:
+    runner = client.app.state.runner
+    _configure(
+        client,
+        preset="local-agent",
+        base_url="http://127.0.0.1:19696/v1",
+        protocol="openai",
+        api_key="local",
+        models=[{"model": "codex-local"}, {"model": "claude-local"}],
+    )
+    runner.channels_store.update_route({"channel_id": "second", "model": "codex-local"})
+    tid = mk_api_task(client, ARXIV)
+    runner.channels_store.update_route({"channel_id": "first", "model": "wire"})
+    restored = runner.pinned_secrets(get_row(client, tid))
+    assert restored is not None
+    assert (restored.channel_id, restored.model) == ("second", "codex-local")
+    explicit = mk_api_task(
+        client, ARXIV, model="claude-local", options={"channel_id": "second"}
+    )
+    assert runner.secrets[explicit].model == "claude-local"
+
+
 def test_upload_retry_and_retranslate(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

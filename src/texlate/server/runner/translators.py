@@ -245,7 +245,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
     if not cstore.path.is_file():
         return []
     channels = sorted(
-        (c for c in cstore.load().channels if c.enabled),
+        (c for c in cstore.load().channels if c.enabled and c.preset != "local-agent"),
         key=lambda c: -c.priority,
     )
     active_id = str(secrets.channel_id or "")
@@ -350,10 +350,13 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
         raise AuthError(msg)
 
     model = secrets.model or DEFAULT_MODEL
-    # 这两种翻译协议固定模型，传输层仍可在原端点退避重试。
+    ch, ch_entry = channel_of(data_dir, secrets, channels_store=channels_store)
+    _check_model_route(secrets, ch, ch_entry)
+    # 本机 Agent 的不同模型可能启动不同的 CLI，只允许原模型上的传输重试。
     leaf = model.rsplit("/", 1)[-1].lower()
     if (
         secrets.pinned is not None
+        or (ch is not None and ch.preset == "local-agent")
         or is_hymt(model)
         or leaf in {"deepseek-v4.1-flash", "deepseek-v4-flash"}
     ):
@@ -367,8 +370,6 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
             except ValueError:
                 if on_warning is not None:
                     on_warning("retry_model", f"options.retry_model {rm!r} 非法，忽略")
-    ch, ch_entry = channel_of(data_dir, secrets, channels_store=channels_store)
-    _check_model_route(secrets, ch, ch_entry)
     cid = ch.id if ch is not None else ""
     sstore = settings_store or SettingsStore(data_dir)
     gcap = int(sstore.load().get("concurrency") or 0)

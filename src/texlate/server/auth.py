@@ -331,7 +331,8 @@ def routed_auth(
         source=source,
         tenant=tenant_for(key, mode=mode, salt=salt),
         channel_id=ch.id,
-        pinned=routed if pinned else None,
+        # 本机 Agent 也要记住原渠道，重启和单段重译时不能跟随新的默认渠道。
+        pinned=routed if pinned or ch.preset == "local-agent" else None,
         settings=settings or {},
     )
 

@@ -212,6 +212,10 @@ class TestPresets:
         deepseek = next(p for p in presets if p["id"] == "deepseek")
         assert deepseek["base_url"] == "https://api.deepseek.com"
         assert "has_env_key" in deepseek
+        agent = next(p for p in presets if p["id"] == "local-agent")
+        assert agent["protocol"] == "openai"
+        assert agent["base_url"] == "http://127.0.0.1:19696/v1"
+        assert agent["models"] == ["codex-local"]
 
 
 class TestProbe:
