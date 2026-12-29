@@ -20,18 +20,18 @@ classifiers = [
 dependencies = [
   "beautifulsoup4>=4.15.0",
   "defusedxml>=0.7.1",
-  "fastapi>=0.115",
-  "httpx>=0.28",
-  "lxml>=5",
+  "fastapi>=0.168.5",
+  "httpx>=0.29.0",
+  "lxml>=6.2.1",
   "pikepdf>=10.20.0",
-  "pypdf>=5.0",
+  "pypdf>=7.4.2",
   "python-docx>=1.2.0",
-  "python-multipart>=0.0.9",
-  "pyyaml>=6.0.3",
+  "python-multipart>=0.0.37",
+  "pyyaml>=6.0.5",
   "rich>=13",
-  "sse-starlette>=2.1",
-  "typer>=0.12",
-  "uvicorn>=0.30",
+  "sse-starlette>=4.0.3",
+  "typer>=0.30.1",
+  "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
@@ -44,13 +44,13 @@ Issues = "https://github.com/WncFht/texlate/issues"
 
 [dependency-groups]
 dev = [
-  "markdown-it-py>=3",
-  "pytest>=8",
-  "pytest-asyncio>=0.24",
+  "markdown-it-py>=4.4.0",
+  "pytest>=9.2.0",
+  "pytest-asyncio>=1.5.0",
   # AGPL 可选件：不入 wheel 依赖面，但 dev/CI 须装——seqpos 双遍主路径
   # （_text_layer+_marks_layer 几何回填）只有 pymupdf 在场才被测到，
   # 缺席时静默走 pypdf 兜底面、occ["text"] 归一口径不同。
-  "pymupdf>=1.24",
+  "pymupdf>=2.3",
 ]
 
 [[tool.uv.index]]
