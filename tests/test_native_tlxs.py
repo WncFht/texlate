@@ -242,6 +242,32 @@ class TestTlxsInjection:
         assert strip_seq_marks(en_out) == tex
         assert strip_seq_marks(zh_out).endswith(f"{zh}\n\\end{{document}}\n")
 
+    @pytest.mark.parametrize("gap", ["", " ", "\n"])
+    def test_close_links_before_paragraph_switch(self, gap: str) -> None:
+        r"""\besidefigure 在内部结束当前 minipage 后再打开图框，句锚必须在正文侧闭合。"""
+        en = r"This evaluation reports comparable image accuracy. \besidefigure"
+        zh = "本次评估报告了相近的图像准确率。" + gap + r"\besidefigure"
+        tex = f"\\documentclass{{article}}\n\\begin{{document}}\n{en}\n\\end{{document}}\n"
+        res = parse_tex(tex)
+        para = res.chunks[0]
+        sg = {para.id: [[0, len(en), 0, len(zh)]]}
+        trans = {para.id: zh}
+        orig = reconstruct(
+            res, None, mark_seq0=1, sent_groups=sg, tlxs_translations=trans
+        )
+        translated = reconstruct(res, trans, mark_seq0=1, sent_groups=sg)
+        assert r".\TlxSE{}\TLXCE{} \besidefigure" in orig
+        assert r"。\TlxSE{}\TLXCE{}" + gap + r"\besidefigure" in translated
+        assert strip_seq_marks(orig) == tex
+        assert strip_seq_marks(translated) == tex.replace(en, zh)
+
+    def test_keep_inline_macros_inside_sentence(self) -> None:
+        text = r"Results for \LaTeX. \emph{Note}"
+        groups = compute_tlxs_groups(text, text, None, 1, str, str)
+        assert apply_tlxs_marks(text, groups, side="en") == (
+            r"\TlxSB{1001}" + text + r"\TlxSE{}"
+        )
+
     def test_strict_sentence_level_gating_no_multi_sentence_fallback(self) -> None:
         tex = (
             "\\documentclass{article}\n"

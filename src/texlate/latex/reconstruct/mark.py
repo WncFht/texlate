@@ -532,8 +532,12 @@ _PH_EDGE_TAIL_RX = re.compile(r"(\[\[[A-Z]+_\d+\]\])\s*$")
 #: 前导空白与 ``\noindent``/``\indent`` 识别。
 _LEAD_SPACE_RX = re.compile(r"^([ \t\r\n]+)")
 _NOINDENT_HEAD_RX = re.compile(r"^(\\(?:noindent|indent)(?![a-zA-Z@])[ \t]*)")
-#: 尾部换行或 ``\par`` 识别——闭锚必须置于其前以留在水平模式内。
-_TRAIL_VMODE_RX = re.compile(r"(?:[ \t]*\\par(?![a-zA-Z@])|[ \t]*\r?\n)\s*$")
+#: 句末独立的无参宏可能在内部关闭当前 minipage（如 \besidefigure）。
+#: 在宏前结束句级链接和段落标记。包裹段落时句号后可能已有 \TlxSE{}。
+_TRAIL_VMODE_RX = re.compile(
+    r"(?:[ \t]*\\par(?![a-zA-Z@])|[ \t]*\r?\n"
+    r"|(?:(?<=[.!?。！？])|(?<=[.!?。！？]\\TlxSE\{\}))\s*\\[a-zA-Z@]+)\s*$"
+)
 #: 前文已显式进入水平模式的尾缀识别（避免重复发射 ``\leavevmode``）。
 _PREV_HMODE_TAIL_RX = re.compile(
     r"\\(?:noindent|indent|leavevmode)(?![a-zA-Z@])[ \t]*$"
@@ -603,7 +607,7 @@ def _wrap_body_with_hmode(
 
 
 def _split_tail_vmode_and_comment(core: str) -> tuple[str, str]:
-    r"""剥离尾部的未转义 ``%`` 注释、换行与 ``\par``，确保 ``\TLXCE{}`` 落于其前。"""
+    r"""拆出尾注、换行和可能结束段落的句末命令，使句锚和段锚在原水平列表内闭合。"""
     core_body, ws_tail = core, ""
     while True:
         changed = False
@@ -639,7 +643,7 @@ def _wrap_seq_mark(
     - ``arg_zone`` → 跳过前导环境参数串再包裹正文；
     - 前导 ``\noindent``/``\indent`` 推至开锚前；仅非对齐环境的安全正文首字符前发
       ``\leavevmode\TLXCB{mcid}``，其余发普通 ``\TLXCB{mcid}``；
-    - 闭锚 ``\TLXCE{}`` 置于尾部未转义 ``%`` 注释、换行与 ``\par`` 之前，保证在水平模式内闭合。
+    - 闭锚 ``\TLXCE{}`` 置于尾注、换行和句末独立命令之前，保证在水平模式内闭合。
     """
     open_tok, close_tok = emit_anchor(seq)
     pend_prev = _pending_arg(prev_out)
