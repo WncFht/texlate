@@ -34,8 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Final
 
-from texlate.arxiv._texutil import TEX_EXT
-from texlate.arxiv.sniff import BlobKind, SniffResult
+from texlate.arxiv.sniff import TEX_EXT, BlobKind, SniffResult
 from texlate.core.fs import atomic_write, safe_filename, safe_rel, safe_resolve
 
 if TYPE_CHECKING:

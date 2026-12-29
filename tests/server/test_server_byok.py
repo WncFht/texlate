@@ -141,7 +141,7 @@ class TestNoKeyLeak:
 
     def test_scrub_filter(self) -> None:
         """settings.scrub 抹显式 key 值。"""
-        from texlate.server.logredact import scrub  # noqa: PLC0415 -- 轻依赖但聚类
+        from texlate.core.logging import scrub  # noqa: PLC0415 -- 轻依赖但聚类
 
         out = scrub("Authorization: Bearer sk-abc123 key=sk-abc123", "sk-abc123")
         assert "sk-abc123" not in out

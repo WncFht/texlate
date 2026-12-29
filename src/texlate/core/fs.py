@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import time
@@ -28,6 +29,7 @@ __all__ = [
     "copytree_asset_links",
     "data_root",
     "is_tar_disguised",
+    "quarantine_file",
     "safe_filename",
     "safe_is_dir",
     "safe_is_file",
@@ -114,6 +116,16 @@ def safe_filename(name: str, *, strip_dirs: bool = True) -> str:
     """将文件名或标识收口为 ASCII 安全串（默认剥目录，非白名单字符替换为 ``_``）。"""
     base = PurePosixPath(name.replace("\\", "/")).name if strip_dirs else name
     return _SAFE_FILENAME_RX.sub("_", base)
+
+
+def quarantine_file(path: Path) -> Path | None:
+    """将损坏文件重命名隔离为 ``<stem>-invalid-<8hex><suffix>`` 并返回新路径；``OSError`` 返回 ``None``。"""
+    bad = path.with_name(f"{path.stem}-invalid-{secrets.token_hex(4)}{path.suffix}")
+    try:
+        path.rename(bad)
+    except OSError:
+        return None
+    return bad
 
 
 # ---------------------------------------------------------------- 数据与缓存根

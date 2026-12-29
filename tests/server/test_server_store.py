@@ -345,6 +345,9 @@ class TestUsage:
             task_cols = {
                 str(r["name"]) for r in s.conn.execute("PRAGMA table_info(tasks)")
             }
+            chunk_cols = {
+                str(r["name"]) for r in s.conn.execute("PRAGMA table_info(chunks)")
+            }
             indexes = {
                 str(r["name"])
                 for r in s.conn.execute(
@@ -352,6 +355,7 @@ class TestUsage:
                 )
             }
             assert "cached_tokens" in usage_cols
+            assert "sent_groups" in chunk_cols
             assert {"idempotency_key", "published_rev", "published_engine"} <= task_cols
             assert "idx_tasks_idem" in indexes
             assert "idx_events_task_type_seq" in indexes
@@ -359,26 +363,23 @@ class TestUsage:
         finally:
             s.close()
 
-    def test_migrate_v3_to_v4_adds_events_index(self, tmp_path: Path) -> None:
-        """存量 user_version=3 库升级到 4 时幂等补建 ``idx_events_task_type_seq``。"""
+    def test_incompatible_schema_version_rejected(self, tmp_path: Path) -> None:
+        """存量非 v6 库快速失败，且合法 v6 库二次打开幂等。"""
         db_path = tmp_path / "v3.db"
         s_init = Store(db_path)
         s_init.open()
-        s_init.conn.execute("DROP INDEX IF EXISTS idx_events_task_type_seq")
         s_init.conn.execute("PRAGMA user_version = 3")
         s_init.close()
 
-        s = Store(db_path)
-        s.open()
-        try:
-            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
-            idx_names = {r[1] for r in s.conn.execute("PRAGMA index_list(task_events)")}
-            assert "idx_events_task_type_seq" in idx_names
-        finally:
-            s.close()
+        s_bad = Store(db_path)
+        with pytest.raises(RuntimeError, match="unsupported database schema version 3"):
+            s_bad.open()
 
-        # 二次打开幂等
-        s2 = Store(db_path)
+        fresh = tmp_path / "v6.db"
+        s1 = Store(fresh)
+        s1.open()
+        s1.close()
+        s2 = Store(fresh)
         s2.open()
         try:
             assert s2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004

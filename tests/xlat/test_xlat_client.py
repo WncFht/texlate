@@ -17,17 +17,14 @@ import pytest
 from _xlatkit import (
     chat_payload,
     connect_error,
-    drain,
     json_resp,
     mock_client,
-    panel_entry,
     recording,
 )
 
 from texlate.xlat import _dialects as dial
 from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
-from texlate.xlat import stream as st
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -311,77 +308,6 @@ class TestDialectSelection:
             cl.dialect_for_url(_BASE, "bogus")
 
 
-class TestStreamEdges:
-    def test_transport_error_retryable(self) -> None:
-        c = _mock(connect_error("reset"))
-
-        with pytest.raises(cl.RetryableHTTPError, match="transport error"):
-            asyncio.run(drain(c, "m1", _MSGS))
-
-
-class TestProbeEdges:
-    def test_finish_length_rejected(self) -> None:
-        """非 stop 收尾即使 content 非空也判探活失败。"""
-        c = _mock(lambda _r: json_resp(chat_payload("OK", finish="length")))
-        fm = asyncio.run(c.probe_model("m1"))
-        assert not fm.probe_ok
-        assert "finish" in fm.probe_error
-
-    def test_finish_absent_accepted(self) -> None:
-        payload = {"choices": [{"message": {"content": "OK"}}]}
-        c = _mock(lambda _r: json_resp(payload))
-        assert asyncio.run(c.probe_model("m1")).probe_ok
-
-    def test_probe_error_redacts_api_key(self) -> None:
-        """探活异常文本过 redact——api_key 值不外泄到 probe_error。"""
-
-        def boom(r: httpx.Request) -> httpx.Response:
-            msg = f"auth failed for {r.headers['authorization']}"
-            raise httpx.ConnectError(msg)
-
-        c = _mock(boom, api_key="supersecret")
-        fm = asyncio.run(c.probe_model("m1"))
-        assert not fm.probe_ok
-        assert "supersecret" not in fm.probe_error
-        assert "Bearer" not in fm.probe_error
-
-
-class TestDiscoverCap:
-    def _handler(
-        self, uids: list[str], probed: list[str]
-    ) -> Callable[[httpx.Request], httpx.Response]:
-        def handler(req: httpx.Request) -> httpx.Response:
-            if req.url.path == "/panel/api/models":
-                return json_resp({"models": [panel_entry(u) for u in uids]})
-            if req.url.path == "/v1/models":
-                return json_resp({"e": 1}, status=503)  # 退化为只信 panel
-            probed.append(json.loads(req.content)["model"])
-            return json_resp(chat_payload("OK"))
-
-        return handler
-
-    def test_default_cap_drops_overflow(self) -> None:
-        """候选超 max_probe（默认 12）时溢出项直接不进返回集。"""
-        uids = [f"f{i:02d}" for i in range(13)]
-        probed: list[str] = []
-        c = _mock(self._handler(uids, probed))
-        found = asyncio.run(c.discover_free_models())
-        assert {m.uid for m in found} == set(uids[:12])
-        assert set(probed) == set(uids[:12])
-        assert all(m.probe_ok for m in found)
-
-    def test_max_probe_param(self) -> None:
-        probed: list[str] = []
-        c = _mock(self._handler(["a", "b", "c"], probed))
-        found = asyncio.run(c.discover_free_models(max_probe=2))
-        assert len(found) == 2  # noqa: PLR2004
-        assert set(probed) == {"a", "b"}
-
-    def test_panel_scalar_payload_empty(self) -> None:
-        c = _mock(lambda _r: json_resp("nope"))
-        assert asyncio.run(c.panel_models()) == []
-
-
 class TestProviderAndUrlExtra:
     def test_azure_and_regional_qwen(self) -> None:
         assert cl.provider_for_url("https://my.openai.azure.com") == "openai"
@@ -468,18 +394,11 @@ def test_classify_429_deep_json_body() -> None:
     assert err.retry_after is None
 
 
-def test_sse_events_deep_json_line_skipped() -> None:
-    """SSE ``data:`` 行超深嵌套 → 按坏行跳过（同坏 JSON 口径），不杀流。"""
-    events, done = st._sse_events(f"data: {_DEEP_JSON}")  # noqa: SLF001
-    assert events == []
-    assert done is False
-
-
-@pytest.mark.parametrize("call", ["chat", "list_models", "panel_models"])
+@pytest.mark.parametrize("call", ["chat", "list_models"])
 def test_client_deep_json_success_body_is_malformed(call: str) -> None:
     """200 成功体超深嵌套 → ``MalformedResponseError``（原 RecursionError 裸逃）。
 
-    ``chat``/``list_models``/``panel_models`` 三处 ``resp.json()`` 同型修复。
+    ``chat``/``list_models`` 两处 ``resp.json()`` 同型修复。
     """
 
     def handler(_req: httpx.Request) -> httpx.Response:
@@ -489,10 +408,8 @@ def test_client_deep_json_success_body_is_malformed(call: str) -> None:
         c = mock_client(handler, base_url="http://gw.test", api_key="k")
         if call == "chat":
             coro = c.chat("m", [{"role": "user", "content": "hi"}])
-        elif call == "list_models":
-            coro = c.list_models()
         else:
-            coro = c.panel_models()
+            coro = c.list_models()
         with pytest.raises(cl.MalformedResponseError):
             await coro
         await c.aclose()
@@ -522,7 +439,6 @@ class TestStatelessDialects:
             model="gpt-5",
             messages=msgs,
             options=opts,
-            stream=False,
         )
         assert url_oa == "https://api.example.com/v1/chat/completions"
         assert hdr_oa == {"Authorization": "Bearer sk-1"}
@@ -537,7 +453,6 @@ class TestStatelessDialects:
             model="o3",
             messages=msgs,
             options=opts,
-            stream=False,
         )
         assert url_rp == "https://api.example.com/v1/responses"
         assert hdr_rp == {"Authorization": "Bearer sk-1"}
@@ -553,7 +468,6 @@ class TestStatelessDialects:
             model="claude-4",
             messages=msgs,
             options=opts,
-            stream=False,
         )
         assert url_an == "https://api.anthropic.com/v1/messages"
         assert hdr_an["x-api-key"] == "sk-ant"

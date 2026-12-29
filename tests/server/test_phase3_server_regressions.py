@@ -4,7 +4,7 @@
 - P0 #13：``TaskRunner.stop()`` 排空在跑任务后再返回，避免 ``store.close()`` 竞态；
 - P0 #14：``DELETE /api/task/{id}`` 与 ``_sweep_delete`` 保护在途重译任务；
 - P0 #15：``unpack_zip`` 真流式拦截伪造 ``file_size=1`` 与超限 zip-bomb，及 ``srccut``/``bibexport`` 有界读；
-- Store ``isolation_level=None`` + 可重入 ``_tx()`` + ``user_version 2 → 3`` + ``CacheRepo.prune``
+- Store ``isolation_level=None`` + 可重入 ``_tx()`` + 非 v6 库快速失败 + ``CacheRepo.prune``
   + ``wal_checkpoint`` + ``queue_position`` + ``KeptRepo`` 字节文案；
 - 删 ``json_body_guard`` 后 413/415 仍由 ``JsonBodyCapMiddleware`` 完整执守；
 - ``routers/refs.py`` 统一返回 ``invalid_request``。
@@ -278,16 +278,18 @@ def test_srccut_and_bibexport_bounded_archive_reads(
     assert "small.bib" in members
 
 
-def test_store_tx_reentrant_and_upgrade_v2_to_v3(tmp_path: Path) -> None:
-    """Store：``isolation_level=None``、可重入 ``_tx()`` 与 ``user_version 2→3`` 升级。"""
-    db_path = tmp_path / "v2.db"
-    s_init = Store(db_path)
+def test_store_tx_reentrant_and_rejects_old_version(tmp_path: Path) -> None:
+    """Store：``isolation_level=None``、可重入 ``_tx()`` 与 ``user_version=2`` 快速失败。"""
+    old_db = tmp_path / "v2.db"
+    s_init = Store(old_db)
     s_init.open()
-    s_init.conn.execute("DROP INDEX IF EXISTS idx_cache_last_hit")
     s_init.conn.execute("PRAGMA user_version = 2")
     s_init.close()
 
-    store = Store(db_path)
+    with pytest.raises(RuntimeError, match="unsupported database schema version 2"):
+        Store(old_db).open()
+
+    store = Store(tmp_path / "v6.db")
     store.open()
     try:
         assert store.conn.isolation_level is None

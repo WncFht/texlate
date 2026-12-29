@@ -3,7 +3,7 @@ r"""comment 族（``DEAD_ENVS``）行锚终结——``_env_stop`` dead 臂的 sc
 comment.sty 排除环境按**行**吞体：``\end{env}`` 须列 0 起、行内独占
 （``}`` 后仅空格到行尾/EOF）才终结。mask 视图已按此判死；本文件钉住
 两个 scan 视图同判——segmenter（raw find + token 级 ``_find_env_end``/
-``_skip_verbatim_env_toks``）、``flatten_inputs``：
+``_skip_verbatim_env_toks``）：
 
 - 行中 ``x\end{comment}`` 不终结（列非 0）；
 - ``\end {comment}``/``\end{ comment }`` 断序列不终结；
@@ -20,7 +20,7 @@ from texlate.core.texscan import (
     dead_end_anchored,
     dead_env_end,
 )
-from texlate.latex.flatten import flatten_inputs
+from texlate.latex import parse_file
 from texlate.latex.model import ScanResult
 
 
@@ -140,28 +140,22 @@ def test_no_nesting_begin_inside() -> None:
     assert "Beta live words here." in chunked
 
 
-# ---------------------------------------------------------------- flatten 面
+# ---------------------------------------------------------------- parse_file 面
 
 
-def test_flatten_input_inside_dead_region(tmp_path: Path) -> None:
+def test_input_inside_dead_region(tmp_path: Path) -> None:
     r"""``\\input`` 落在 comment 死区（行中端点之后）不展开——与 mask 视图一致。"""
     (tmp_path / "sub.tex").write_text("SUBFILE CONTENT HERE", encoding="utf-8")
-    tex = (
+    main = tmp_path / "main.tex"
+    main.write_text(
         "\\begin{comment}\n"
         "dead x\\end{comment} still dead\n"
         "\\input{sub}\n"
         "\\end{comment}\n"
-        "\\input{sub}\n"
+        "\\input{sub}\n",
+        encoding="utf-8",
     )
-    out = flatten_inputs(tex, str(tmp_path))
+    res = parse_file(main)
     # 死区内 \input 原样保留；锚定端点后的那次照常展开
-    assert out.count("SUBFILE CONTENT HERE") == 1
-    assert "\\input{sub}" in out
-
-
-def test_flatten_unanchored_end_leaves_all_dead(tmp_path: Path) -> None:
-    r"""全图无行锚端点：``\\input`` 在体任何位置都不展开（体判死到 EOF）。"""
-    (tmp_path / "sub.tex").write_text("SUBFILE CONTENT HERE", encoding="utf-8")
-    tex = "\\begin{comment}\ndead x\\end{comment} still dead\n\\input{sub}\n"
-    out = flatten_inputs(tex, str(tmp_path))
-    assert "SUBFILE CONTENT HERE" not in out
+    assert res.vtex.count("SUBFILE CONTENT HERE") == 1
+    assert "\\input{sub}" in res.vtex

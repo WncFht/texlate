@@ -1,10 +1,9 @@
-r"""argspec.json 表 + 分段器接线：签名分派 / env 体路由。
+r"""argspec 静态表 + 分段器接线：签名分派 / env 体路由。
 
-数据资产 ``src/texlate/latex/data/argspec.json``（CTAN 签名合成，
-生成脚本已退役）。装载走
-``tables.argspec_tables()``（``importlib.resources`` + ``@cache``）；
-查表 ``argspec_lookup``/``argspec_lookup_env`` 均不门控——名出现
-本身即工程级加载证据（per-file pkgs 会漏跨文件导言包），用户
+数据资产 ``src/texlate/latex/tables/argspec_data.py``（原
+``data/argspec.json`` 迁移）。装载走 ``tables.argspec_tables()``
+（``@cache``）；查表 ``argspec_lookup``/``argspec_lookup_env`` 均不门控——
+名出现本身即工程级加载证据（per-file pkgs 会漏跨文件导言包），用户
 ``\newcommand``/``\newenvironment`` 撞名由调用方 reg 先短路。
 分段器挂点：``_handle_unknown_cs``（宏表未命中的未知 cs → policy
 分派）与 ``_handle_env_begin``（族表不知的 env → body_role 路由）。
@@ -26,10 +25,13 @@ def scan(body: str, preamble: str = "", doc: str = ART) -> ScanResult:
 
 
 def test_loader_tables() -> None:
-    r"""``argspec_tables`` 装载 JSON → ``(macros, envs)`` 条目字段齐全。"""
+    r"""``argspec_tables`` 装载静态数据 → ``(macros, envs)`` 条目字段齐全。"""
     macros, envs = argspec_tables()
-    assert len(macros) > 1000  # noqa: PLR2004 — 全表规模冒烟线
-    assert len(envs) > 200  # noqa: PLR2004
+    assert len(macros) == 1493  # noqa: PLR2004 — 迁移基线规模钉
+    assert len(envs) == 267  # noqa: PLR2004
+    assert sum(1 for e in macros.values() if e.guessed) == 64  # noqa: PLR2004
+    assert sum(1 for e in macros.values() if e.also_in) == 10  # noqa: PLR2004
+    assert sum(1 for e in macros.values() if e.policy == "literal") == 1086  # noqa: PLR2004
     frametitle = macros["frametitle"]
     assert frametitle.package == "beamer"
     assert frametitle.policy == "chunk-arg"
@@ -50,7 +52,7 @@ def test_lookup_ungated() -> None:
     """
     assert argspec_lookup("frametitle") is not None
     assert argspec_lookup("multicolumn") is not None
-    # 硬编码族已覆盖的命令从 argspec.json 裁剪，由族表直接截获
+    # 硬编码族已覆盖的命令从 argspec 表裁剪，由族表直接截获
     assert argspec_lookup("section") is None
     assert argspec_lookup_env("dcases") is not None
     assert argspec_lookup("pageref") is not None

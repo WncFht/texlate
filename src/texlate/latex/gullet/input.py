@@ -11,7 +11,7 @@ from typing import (
 )
 
 from texlate.core.encoding import decode_tex
-from texlate.latex.flatten import (
+from texlate.latex.inputs import (
     extract_tag_region,
     read_input_blob,
     resolve_input,
@@ -87,7 +87,7 @@ class _Input:
             g2 = self._req_grouping(trace, "{", "}")
             sub = _surface(g1).strip()
             fn = _surface(g2).strip()
-            # 同 flatten ``\import`` join——POSIX 分隔是 TeX 语义，win
+            # 同 ``\import`` join——POSIX 分隔是 TeX 语义，win
             # Path join 的反斜杠会撞下方 ``"\\" in fname`` 闸
             fname = str(PurePosixPath(sub) / fn) if sub else fn
         elif name == "InputIfFileExists":
@@ -174,9 +174,9 @@ class _Input:
     def _resolve_input(
         fname: str, file_dir: str, root_dir: str, *, top_dir: str = ""
     ) -> str | None:
-        r"""``texlate.latex.flatten.resolve_input`` 的 static 契约面。
+        r"""``texlate.latex.inputs.resolve_input`` 的 static 契约面。
 
-        查找序/``openin_any`` 闸/扩展名序（F8）实现已并入 flatten——本方法
+        查找序/``openin_any`` 闸/扩展名序（F8）实现宿于 ``inputs``——本方法
         仅留签名面（fuzz oracle/tests 直调），``top_dir`` 空串等价缺席。
         """
         return resolve_input(fname, file_dir, root_dir, top_dir=top_dir)

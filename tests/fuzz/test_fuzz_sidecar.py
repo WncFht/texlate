@@ -81,9 +81,10 @@ from _fuzzkit import fuzz_rng
 from conftest import make_app
 
 from texlate.channels import CHANNEL_PRESETS, validate
+from texlate.core import logging as logredact
 from texlate.pipeline import pdf as bd
 from texlate.pipeline.share import cache_scope
-from texlate.server import auth, logredact, settings
+from texlate.server import auth, settings
 from texlate.xlat.client import DEFAULT_MODEL
 
 if TYPE_CHECKING:

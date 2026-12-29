@@ -1,4 +1,4 @@
-"""store 包共享底料：DDL/列级迁移/状态机枚举/错误码/id 工具。
+"""store 包共享底料：DDL/状态机枚举/错误码/id 工具。
 
 叶模块（``_tasks``/``_chunks``/``_files``/``_cache``/``_events``/``_usage``）
 与 ``__init__`` 门面都从这里取常量——单源防漂移；本文件不依赖任何叶。
@@ -87,6 +87,9 @@ def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
         return 0.0
     return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
 
+
+#: SQLite schema 版本号（单源，与 ``DDL`` 末尾 ``PRAGMA user_version`` 同值）。
+_SCHEMA_VERSION: Final = 6
 
 #: DDL（可直接执行；外键 + 部分唯一索引压实 reuse 语义）
 DDL = f"""
@@ -220,6 +223,8 @@ CREATE TABLE IF NOT EXISTS kept_refs (
   updated_at REAL NOT NULL,
   PRIMARY KEY (task_id, ref_key)
 );
+
+PRAGMA user_version = {_SCHEMA_VERSION};
 """
 
 #: 11 态机（单源在 ``server.schemas.common``）

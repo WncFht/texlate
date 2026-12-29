@@ -42,11 +42,6 @@
   （csv 默认 field_size_limit，docstring 未记此错型）。
 - CONFIRMED D6：``#`` 起头术语连 RFC 引号也保不住——注释判定跑在
   解引号后的字段上，``"#tag",zh`` 与 ``#tag,zh`` 同被静默丢。
-- CONFIRMED D7：``sort_key`` 非全序——``[[A_1]]``/``[[A_01]]``、``A``/
-  ``[[A]]`` 等碰撞对的 tie 落 ``set`` 迭代序 = 哈希序 → ``Glossary.load``/
-  ``doc_filter``/``collect_doc_placeholders`` 三处注入序随
-  ``PYTHONHASHSEED`` 跨进程漂移（实证：seed 0/1/2 产出三种序），
-  违背 docstring「逐字节稳定是前缀缓存命中前提」。
 - CONFIRMED D8：目录型层文件/类目条目——``exists()`` 对目录放行后
   ``load_table`` 按后缀抛 ``ValueError`` 或 ``open()`` 抛
   ``IsADirectoryError`` 出 ``load``，而非按无文件跳过。
@@ -99,7 +94,6 @@ from texlate.xlat.glossary import (
     load_table,
     load_yaml,
 )
-from texlate.xlat.placeholders import sort_key
 
 if TYPE_CHECKING:
     import random
@@ -1046,22 +1040,6 @@ def test_fuzz_load_precedence_oracle(  # noqa: C901 -- 分层构造天然多支�
             include_default=include_default,
         )
         assert [(k, v.zh, v.source) for k, v in g2.terms.items()] == got
-
-
-# ---------------------------------------------------------------- sort_key / 占位符序
-
-
-def test_sort_key_order_pins() -> None:
-    """TYPE 字典序 + n 数值序；裸标记 n=-1 排同型前；碰撞对实证存在。"""
-    assert sort_key("[[A_2]]") < sort_key("[[A_10]]")  # 数值序非字典序
-    assert sort_key("[[A]]") < sort_key("[[A_1]]")  # 裸先带号后
-    # D7 碰撞面：不同 token 同 key —— tie 落 set 迭代序（哈希序）
-    assert sort_key("[[A_1]]") == sort_key("[[A_01]]")
-    assert sort_key("A") == sort_key("[[A]]")
-    assert sort_key("x_3") == sort_key("[[x_3]]")
-    # 任意字符串不抛（喂给排序键的输入不受信）
-    for s in ("", "[", "]", "_5", "a_", "__", "[[", "x_1_2", "日本語"):
-        sort_key(s)
 
 
 # ---------------------------------------------------------------- doc_filter

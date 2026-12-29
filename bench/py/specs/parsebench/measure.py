@@ -26,7 +26,6 @@ _bootstrap.ensure()
 from specs._leak import LEAK_PATTERNS
 from texlate.core.encoding import decode_tex
 from texlate.latex import (
-    flatten_inputs,
     parse_file,
     reconstruct,
     validate_result,
@@ -80,19 +79,17 @@ def ph_tail_risk(res) -> int:
 def parse_one(path: Path, timeout_s: int) -> dict:
     """api.parse_file（产品路径）+ SIGALRM 超时——**仅 worker 主线程可跑**。
 
-    gullet 自解析 \\input 内联——vtex = 展开机产出；``flat`` 仍由
-    flatten_inputs 算出供 vtex_vs_src 对照（展开足迹 = vtex 与 flatten
-    输出的差异）。返回 {ok,res,flat,ms}|{ok,error,ms}.
+    gullet 自解析 \\input 内联——vtex = 展开机产出；``orig`` 为解码后
+    主文件源码，供 ``vtex_vs_src`` 对照。返回 {ok,res,orig,ms}|{ok,error,ms}.
     """
     t0 = time.perf_counter()
     signal.signal(signal.SIGALRM, _alarm)
     signal.alarm(timeout_s)
     try:
         orig = decode_tex(path.read_bytes())
-        flat = flatten_inputs(orig, str(path.parent), str(path.parent))
         res = parse_file(str(path))
         ms_ = (time.perf_counter() - t0) * 1000
-        return {"ok": True, "res": res, "flat": flat, "ms": round(ms_, 1)}
+        return {"ok": True, "res": res, "orig": orig, "ms": round(ms_, 1)}
     except ParseTimeout:
         return {"ok": False, "error": f"Timeout(>{timeout_s}s)", "ms": timeout_s * 1000}
     except Exception as e:
@@ -257,8 +254,8 @@ def file_metrics(
             "quick_ratio": ratio,
             "first_diff_at": first_diff,
         }
-        # 展开足迹：vtex vs 展平源 (strict = 展开机对本文件无净改动)
-        entry["vtex_vs_src"] = classify_recon(r["flat"], res.vtex)[0]
+        # 展开足迹：vtex vs 解码后主文件源码 (strict = 展开机对本文件无净改动)
+        entry["vtex_vs_src"] = classify_recon(r["orig"], res.vtex)[0]
         entry["fake"] = {
             "residue_chunk_ph": rb["residue_chunk_ph"],
             "residue_protect_ph": rb["residue_protect_ph"],

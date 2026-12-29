@@ -38,25 +38,12 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
             runner.run(http.aclose())
 
 
-def test_cold_start_rescues_same_model_with_stream(gateway: Gateway) -> None:
+def test_cold_start_propagates_502_without_stream_rescue(gateway: Gateway) -> None:
     cli, calls, replies = gateway
-    replies.extend(
-        [
-            httpx.Response(502),
-            httpx.Response(
-                200,
-                text='data: {"choices":[{"delta":{"content":"译"},"finish_reason":"stop"}]}\n\n'
-                "data: [DONE]\n\n",
-            ),
-        ]
-    )
-    result = xlatbench._wire_call(cli, "fixed", [])  # noqa: SLF001
-    assert result["text"] == "译"
-    assert result["via_stream"]
-    assert [(c["model"], c.get("stream", False)) for c in calls] == [
-        ("fixed", False),
-        ("fixed", True),
-    ]
+    replies.append(httpx.Response(502))
+    with pytest.raises(xlatbench.ChatError):
+        xlatbench._wire_call(cli, "fixed", [])  # noqa: SLF001
+    assert [c["model"] for c in calls] == ["fixed"]
 
 
 @pytest.mark.usefixtures("broot")

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.arxiv.fetch import Fetcher
 from texlate.arxiv.ratelimit import RateLimiter
+from texlate.core.logging import scrub
 from texlate.core.sandbox import find_tool
 from texlate.pipeline.config import (
     BuildArtifacts,
@@ -29,7 +30,6 @@ from texlate.pipeline.pdf import (
 )
 from texlate.pipeline.pdf import default_timeout as babeldoc_default_timeout
 from texlate.pipeline.tex import build_dual_and_seqpos
-from texlate.server.logredact import scrub
 from texlate.server.runner.state import (
     PROGRESS,
     RunContext,

@@ -31,20 +31,13 @@ from texlate.channels.schema import (
 )
 from texlate.channels.validate import validate_model
 from texlate.core.config import env_raw
-from texlate.core.fs import atomic_json
+from texlate.core.fs import atomic_json, quarantine_file
 from texlate.xlat.client import normalize_base_url
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 log = logging.getLogger(__name__)
-
-
-def _quarantine(path: Path, why: str, *args: object) -> None:
-    """将损坏的配置文件重命名隔离为 ``*-invalid-<rand>`` 并记录告警。"""
-    bad = path.with_name(f"{path.stem}-invalid-{secrets.token_hex(4)}{path.suffix}")
-    path.rename(bad)
-    log.warning(why, *args, bad.name)
 
 
 def _load_channel_tolerant(raw: object) -> ChannelRecord | None:
@@ -209,7 +202,11 @@ class ChannelStore:
             json.JSONDecodeError,
             RecursionError,
         ) as e:
-            _quarantine(self.path, "channels.json 损坏（%s）→ quarantined as %s", e)
+            bad = quarantine_file(self.path)
+            if bad is not None:
+                log.warning("channels.json 损坏（%s）→ quarantined as %s", e, bad.name)
+            else:
+                log.warning("channels.json 损坏且隔离失败（%s）", e)
             return ChannelsFile()
         if not isinstance(raw, dict) or raw.get("version") != SCHEMA_VERSION:
             log.warning(

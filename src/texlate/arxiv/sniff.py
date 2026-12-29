@@ -27,11 +27,14 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 
-from texlate.arxiv._texutil import strip_comments
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     END_DOC_RX,
+    mask_tex,
 )
+
+#: TeX 主文件扩展名（含 ``.ltx``/``.latex``）
+TEX_EXT: Final = (".tex", ".ltx", ".latex")
 
 GZIP_MAGIC: Final = b"\x1f\x8b"
 PDF_MAGIC: Final = b"%PDF"
@@ -189,11 +192,11 @@ def check_pdf_wrapper(
 ) -> WrapperVerdict:
     r"""检测 includepdf 包装壳。``source`` 为主文件全文（未剥注释亦可）。
 
-    ``pre_stripped=True`` 表示 ``source`` 已是 ``strip_comments`` 输出
-    （如 ``locate`` 的 ``FileNode.stripped`` 视图）——跳过内部重复剥离；
-    剥除是幂等变换，两口径结果一致。
+    ``pre_stripped=True`` 表示 ``source`` 已是 ``mask_tex`` 输出
+    （如 ``locate`` 的预遮盖视图）——跳过内部重复剥离；
+    遮盖是幂等变换，两口径结果一致。
     """
-    stripped = source if pre_stripped else strip_comments(source)
+    stripped = source if pre_stripped else mask_tex(source, keep_verbatim=True)
     body = _body_text(stripped)
     includepdf_hits = _INCLUDEPDF_RE.findall(body)
     n_sections = len(_SECTION_RE.findall(body))

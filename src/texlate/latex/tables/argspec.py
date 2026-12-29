@@ -1,48 +1,60 @@
-r"""``latex.tables.argspec`` — ``data/argspec.json`` 装载与查表。
+r"""``latex.tables.argspec`` — 静态参数签名表装载与查表。
 
-``argspec_tables`` 懒加载 + 进程级缓存 → ``(macros, envs)`` 两张
+``argspec_tables`` 懒构造 + 进程级缓存 → ``(macros, envs)`` 两张
 ``name → ArgspecEntry`` 表；``argspec_lookup``/``argspec_lookup_env``
 宏/env 两路查表——均不按包门控。
 """
 
 from __future__ import annotations
 
-import json
 from functools import cache
-from importlib import resources
 
 from texlate.latex.model import ArgspecEntry
-
-# ---------------------------------------------------------------- argspec.json
+from texlate.latex.tables.argspec_data import (
+    ALSO_IN,
+    ENVS,
+    GUESSED_MACROS,
+    LITERAL_PACKAGES,
+    MACROS,
+)
 
 
 @cache
 def argspec_tables() -> tuple[dict[str, ArgspecEntry], dict[str, ArgspecEntry]]:
-    r"""``data/argspec.json`` → ``(macros, envs)`` 两张 ``name → ArgspecEntry`` 表。
+    r"""静态签名表 → ``(macros, envs)`` 两张 ``name → ArgspecEntry`` 表。
 
-    懒加载 + 进程级缓存（~500KB JSON 只在首个未知 cs 命中时读一次）。
-    条目照抄 JSON 字段；``guessed`` = source 含 ``guessed-signature``
-    （族规则推断签名，审计可回滚）；``also_in`` 收跨包重名登记。
+    懒构造 + 进程级缓存。``LITERAL_PACKAGES`` 物化为无签名
+    ``policy="literal"`` 条目；``GUESSED_MACROS`` 标 ``guessed=True``
+    （族规则推断签名，审计可回滚）；``ALSO_IN`` 收跨包重名登记。
 
     包门已退役：工程按 ``\\input`` 拆开后体文件查不到导言区包名，两侧查表
     均不按包过滤。
     """
-    raw = resources.files("texlate.latex").joinpath("data/argspec.json")
-    data = json.loads(raw.read_text(encoding="utf-8"))
     macros: dict[str, ArgspecEntry] = {}
-    envs: dict[str, ArgspecEntry] = {}
-    for key, dst in (("macros", macros), ("environments", envs)):
-        for name, e in data.get(key, {}).items():
-            dst[name] = ArgspecEntry(
-                name=name,
-                package=e.get("package", ""),
-                signature=e.get("signature", ""),
-                arg_roles=tuple(e.get("arg_roles", ())),
-                policy=e.get("policy", "protect"),
-                body_role=e.get("body_role", ""),
-                guessed="guessed-signature" in e.get("source", ()),
-                also_in=frozenset(e.get("also_in", "").split()),
-            )
+    for pkg, names in LITERAL_PACKAGES.items():
+        for name in names:
+            macros[name] = ArgspecEntry(name=name, package=pkg, policy="literal")
+    for name, (pkg, sig, roles, policy) in MACROS.items():
+        macros[name] = ArgspecEntry(
+            name=name,
+            package=pkg,
+            signature=sig,
+            arg_roles=roles,
+            policy=policy,
+            guessed=name in GUESSED_MACROS,
+            also_in=ALSO_IN.get(name, frozenset()),
+        )
+    envs: dict[str, ArgspecEntry] = {
+        name: ArgspecEntry(
+            name=name,
+            package=pkg,
+            signature=sig,
+            arg_roles=roles,
+            policy=policy,
+            body_role=body_role,
+        )
+        for name, (pkg, sig, roles, policy, body_role) in ENVS.items()
+    }
     return macros, envs
 
 

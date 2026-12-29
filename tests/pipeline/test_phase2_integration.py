@@ -65,13 +65,11 @@ _MINI_DOC = (
 
 
 class TestStoreUpgradeAndSingleSourceUsage:
-    """R7：``PRAGMA user_version < 2`` 无损升级旧库 + ``record_usage`` 同事务同步 ``tasks.tokens``。"""
+    """R7：存量旧版 ``user_version=0`` 库快速失败 + 新库 DDL 全列 + ``record_usage`` 同步 ``tasks.tokens``。"""
 
-    def test_preexisting_db_user_version_0_upgrades_cleanly(
-        self, tmp_path: Path
-    ) -> None:
+    def test_preexisting_db_user_version_0_rejected(self, tmp_path: Path) -> None:
         db_path = tmp_path / "legacy.db"
-        # 构造旧版 user_version=0 库：task_usage 仅含老 8 列，保留 1 条存量任务与用量
+        # 构造旧版 user_version=0 库：task_usage 仅含老 8 列
         raw = sqlite3.connect(str(db_path))
         raw.executescript(
             """
@@ -110,87 +108,18 @@ class TestStoreUpgradeAndSingleSourceUsage:
         assert raw.execute("PRAGMA user_version").fetchone()[0] == 0
         raw.close()
 
+        with pytest.raises(RuntimeError, match="unsupported database schema version 0"):
+            Store(db_path).open()
+
+    def test_fresh_db_has_is_mock_and_usage_cols(self, tmp_path: Path) -> None:
+        """新库 DDL 直接包含 ``tasks.is_mock`` 与全部 ``task_usage`` 列，且二次打开幂等。"""
+        db_path = tmp_path / "fresh.db"
         store = Store(db_path)
         store.open()
         try:
-            ver = store.conn.execute("PRAGMA user_version").fetchone()[0]
-            assert ver == 6  # noqa: PLR2004 -- schema 版本 6
-            legacy = store.get("t_0000000000000001")
-            assert legacy is not None
-            assert legacy["published_input"] is None
-            cols = {r[1] for r in store.conn.execute("PRAGMA table_info(task_usage)")}
-            assert {
-                "cache_write_tokens",
-                "reasoning_tokens",
-                "truncated_calls",
-                "by_stage_json",
-            } <= cols
-            # 存量数据完整保留，且派生 cache_hit_rate 正确
-            usage = store.usage.usage_for("t_0000000000000001")
-            assert usage is not None
-            assert usage["prompt_tokens"] == 350  # noqa: PLR2004
-            assert usage["completion_tokens"] == 150  # noqa: PLR2004
-            assert usage["cached_tokens"] == 175  # noqa: PLR2004
-            assert usage["cache_hit_rate"] == pytest.approx(0.5)
-            assert usage["reasoning_tokens"] == 0
-            assert usage["truncated_calls"] == 0
-            assert usage["by_stage"] == {}
-        finally:
-            store.close()
-
-        # 二次打开幂等无异常
-        store2 = Store(db_path)
-        store2.open()
-        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
-        store2.close()
-
-    def test_preexisting_db_missing_is_mock_and_all_five_usage_cols_upgrades_cleanly(
-        self, tmp_path: Path
-    ) -> None:
-        """R2-B1 回归：老库既缺 ``tasks.is_mock`` 又缺 5 个 ``task_usage`` 新列时无损升级并回填 ``is_mock``。"""
-        db_path = tmp_path / "very_old.db"
-        raw = sqlite3.connect(str(db_path))
-        raw.executescript(
-            """
-            CREATE TABLE tasks (
-              id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done',
-              stage TEXT, progress INTEGER NOT NULL DEFAULT 100, message TEXT NOT NULL DEFAULT '',
-              title TEXT NOT NULL DEFAULT '', arxiv_id TEXT, source_name TEXT NOT NULL DEFAULT '',
-              main_tex TEXT NOT NULL DEFAULT '', target_lang TEXT NOT NULL, model TEXT NOT NULL,
-              config_json TEXT NOT NULL DEFAULT '{}', options_json TEXT NOT NULL DEFAULT '{}',
-              auth_source TEXT NOT NULL DEFAULT 'none', tenant TEXT NOT NULL DEFAULT 'local',
-              cache_key TEXT, idempotency_key TEXT,
-              total_chunks INTEGER NOT NULL DEFAULT 0, done_chunks INTEGER NOT NULL DEFAULT 0,
-              cached_chunks INTEGER NOT NULL DEFAULT 0, failed_chunks INTEGER NOT NULL DEFAULT 0,
-              tokens INTEGER NOT NULL DEFAULT 0, error_json TEXT, worker_id TEXT,
-              published_rev INTEGER NOT NULL DEFAULT 0, published_engine TEXT,
-              created_at REAL NOT NULL, updated_at REAL NOT NULL,
-              started_at REAL, finished_at REAL
-            );
-            CREATE TABLE task_usage (
-              task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-              model TEXT NOT NULL DEFAULT '',
-              calls INTEGER NOT NULL DEFAULT 0,
-              prompt_tokens INTEGER NOT NULL DEFAULT 0,
-              completion_tokens INTEGER NOT NULL DEFAULT 0,
-              latency_s REAL NOT NULL DEFAULT 0,
-              updated_at REAL NOT NULL
-            );
-            INSERT INTO tasks
-              (id, kind, status, target_lang, model, options_json, cache_key, created_at, updated_at)
-              VALUES
-              ('t_0000000000000010', 'arxiv', 'done', 'zh-CN', 'm1', '{"mock_run": true}', 'ck_mock', 1.0, 1.0),
-              ('t_0000000000000011', 'arxiv', 'done', 'zh-CN', 'm1', '{"mock_run": false}', 'ck_real', 1.0, 1.0),
-              ('t_0000000000000012', 'arxiv', 'done', 'zh-CN', 'm1', 'not-valid-json', 'ck_bad', 1.0, 1.0);
-            """
-        )
-        raw.close()
-
-        store = Store(db_path)
-        store.open()
-        try:
+            assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
             task_cols = {r[1] for r in store.conn.execute("PRAGMA table_info(tasks)")}
-            assert "is_mock" in task_cols
+            assert {"is_mock", "published_input"} <= task_cols
             usage_cols = {
                 r[1] for r in store.conn.execute("PRAGMA table_info(task_usage)")
             }
@@ -202,22 +131,30 @@ class TestStoreUpgradeAndSingleSourceUsage:
                 "by_stage_json",
             } <= usage_cols
 
-            # 回填验证：mock_run: true → is_mock=1；其余（含损坏 JSON）→ 0
-            r_mock = store.get("t_0000000000000010")
-            r_real = store.get("t_0000000000000011")
-            r_bad = store.get("t_0000000000000012")
-            assert r_mock is not None
-            assert r_mock["is_mock"] == 1
-            assert r_real is not None
-            assert r_real["is_mock"] == 0
-            assert r_bad is not None
-            assert r_bad["is_mock"] == 0
-
-            # find_reusable / create_task / record_usage 全通
+            mock_tid = new_task_id()
+            real_tid = new_task_id()
+            store.create_task(
+                task_id=mock_tid,
+                kind="arxiv",
+                target_lang="zh-CN",
+                model="m1",
+                cache_key="ck_mock",
+                is_mock=True,
+            )
+            store.create_task(
+                task_id=real_tid,
+                kind="arxiv",
+                target_lang="zh-CN",
+                model="m1",
+                cache_key="ck_real",
+                is_mock=False,
+            )
+            store.transition(mock_tid, "done", force=True)
+            store.transition(real_tid, "done", force=True)
             assert store.tasks.find_reusable("ck_mock") is None
             reused = store.tasks.find_reusable("ck_real")
             assert reused is not None
-            assert reused["id"] == "t_0000000000000011"
+            assert reused["id"] == real_tid
 
             new_tid = new_task_id()
             store.create_task(
@@ -238,8 +175,15 @@ class TestStoreUpgradeAndSingleSourceUsage:
             u = store.usage.usage_for(new_tid)
             assert u is not None
             assert u["cached_tokens"] == 50  # noqa: PLR2004
+            assert u["cache_hit_rate"] == pytest.approx(0.5)
         finally:
             store.close()
+
+        # 二次打开幂等无异常
+        store2 = Store(db_path)
+        store2.open()
+        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
+        store2.close()
 
     def test_record_usage_merges_stages_and_syncs_tasks_tokens_atomically(
         self, tmp_path: Path

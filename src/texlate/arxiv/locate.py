@@ -23,14 +23,14 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from texlate.arxiv._texutil import TEX_EXT, strip_comments
-from texlate.arxiv.sniff import check_pdf_wrapper
+from texlate.arxiv.sniff import TEX_EXT, check_pdf_wrapper
 from texlate.core.encoding import decode_tex
 from texlate.core.fs import safe_rel
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     CMD_BOUNDARY,
     DOCCLASS_RX,
+    mask_tex,
 )
 
 _FILENAME_PRIOR: Final = frozenset(
@@ -381,8 +381,8 @@ def locate(root: Path, arxiv_id: str = "") -> LocateResult:
 
     _add_jobname_bbl(res, nodes, fileset, lowermap, main)
 
-    # 仅对选中的主文件按需剥注释并保留 verbatim 体供 pdf_wrapper 检测
-    main_stripped = strip_comments(nodes[main].raw, keep_verbatim=True)
+    # 仅对选中的主文件按需遮盖注释并保留 verbatim 体供 pdf_wrapper 检测
+    main_stripped = mask_tex(nodes[main].raw, keep_verbatim=True)
     verdict = check_pdf_wrapper(main_stripped, pre_stripped=True)
     res.pdf_wrapper = verdict.is_wrapper
     if verdict.is_wrapper:
@@ -436,7 +436,7 @@ def _scan_nodes(
         except OSError as e:
             res.warnings.append(f"unreadable:{rel}:{e}")
             continue
-        scanned = strip_comments(raw, keep_verbatim=False)
+        scanned = mask_tex(raw, keep_verbatim=False)
         nodes[rel] = FileNode(
             path=rel,
             raw=raw,

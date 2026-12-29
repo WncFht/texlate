@@ -148,7 +148,7 @@ def _usage_int(value: object) -> int:
 
 
 def _resp_has_refusal(resp: dict[str, Any]) -> bool:
-    """Responses 终帧 ``response`` 对象是否含 refusal 块（``_sse_responses_data`` 用）。"""
+    """Responses ``response`` 对象是否含 refusal 块。"""
     output = resp.get("output")
     if not isinstance(output, list):
         return False
@@ -240,12 +240,11 @@ def _apply_openai_reasoning(body: dict[str, Any], effort: str, provider: str) ->
         body["reasoning_effort"] = effort
 
 
-def openai_body(  # noqa: PLR0913 -- 方言纯函数参数面（含 provider 映射）
+def openai_body(
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
     *,
-    stream: bool,
     prompt_cache_key: str | None = None,
     provider: str = "",
 ) -> dict[str, Any]:
@@ -266,11 +265,6 @@ def openai_body(  # noqa: PLR0913 -- 方言纯函数参数面（含 provider 映
         body["response_format"] = opts.response_format
     _apply_openai_reasoning(body, opts.reasoning_effort, provider)
     _apply_prompt_cache_key(body, opts, prompt_cache_key)
-    if stream:
-        body["stream"] = True
-        # 末帧 usage 是流式唯一的记账来源——``chat`` 流式回退路径靠它回填
-        # ``usage_sink``（不带此参的端点静默不返 usage 帧，兜底按零记账）
-        body["stream_options"] = {"include_usage": True}
     if opts.extra:
         body.update(opts.extra)
     return body
@@ -347,8 +341,7 @@ def parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
 #: anthropic ``stop_reason`` → openai ``finish_reason`` 词表（``_raise_for_finish``
 #: 只吃后者）——``parse_anthropic`` 的唯一映射点；未收录值原样穿透，
 #: ``end_turn``/``stop_sequence``/``tool_use`` 等非异常终态不进异常分支，
-#: 原词保留进 ``ChatResult.finish_reason``（``probe_model`` 认 ``end_turn``/
-#: ``stop_sequence``——``tool_use`` 不在其接受集，探活无 tools 正常不会出现）
+#: 原词保留进 ``ChatResult.finish_reason``
 _ANTHROPIC_FINISH: dict[str, str] = {
     "max_tokens": "length",
     "refusal": "content_filter",
@@ -379,8 +372,6 @@ def anthropic_body(
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
-    *,
-    stream: bool,
 ) -> dict[str, Any]:
     """Anthropic 请求体：system 带 ``cache_control: ephemeral``，支持按需开启 thinking。"""
     opts = apply_reasoning_policy(options)
@@ -409,8 +400,6 @@ def anthropic_body(
         body["temperature"] = opts.temperature
     if thinking is not None:
         body["thinking"] = thinking
-    if stream:
-        body["stream"] = True
     if opts.extra:
         body.update(opts.extra)
     return body
@@ -428,36 +417,6 @@ def _anthropic_blocks(payload: dict[str, Any]) -> tuple[str, str]:
         elif b.get("type") == "thinking":
             thinks.append(_expect(b.get("thinking") or "", str, "thinking block value"))
     return "".join(texts), "".join(thinks)
-
-
-def _anthropic_usage(u: object, field: str) -> Usage | None:
-    """``usage`` 子帧 → ``Usage``；保留 ``cache_read/creation_input_tokens``。
-
-    ``field`` ∈ ``input_tokens``（``message_start`` 帧）/
-    ``output_tokens``（``message_delta`` 帧）——anthropic 把两侧计数
-    拆在两帧报，``_chat_via_stream`` 端靠 ``_merge_usage`` 合并；畸形回 ``None``。
-    """
-    if not isinstance(u, dict):
-        return None
-    try:
-        n = _usage_int(u.get(field))
-        cached = _usage_int(u.get("cache_read_input_tokens"))
-        cache_write = _usage_int(u.get("cache_creation_input_tokens"))
-    except MalformedResponseError:
-        return None
-    if field == "input_tokens":
-        return Usage(
-            prompt_tokens=n + cached + cache_write,
-            cached_tokens=cached,
-            cache_write_tokens=cache_write,
-            raw=u,
-        )
-    return Usage(
-        completion_tokens=n,
-        cached_tokens=cached,
-        cache_write_tokens=cache_write,
-        raw=u,
-    )
 
 
 def parse_anthropic(
@@ -508,7 +467,6 @@ def responses_body(
     messages: list[dict[str, str]],
     options: ChatOptions,
     *,
-    stream: bool,
     prompt_cache_key: str | None = None,
 ) -> dict[str, Any]:
     """Responses 请求体：system→``instructions``；会话角色→``input`` message items。
@@ -542,8 +500,6 @@ def responses_body(
     if opts.reasoning_effort:
         body["reasoning"] = {"effort": opts.reasoning_effort}
     _apply_prompt_cache_key(body, opts, prompt_cache_key)
-    if stream:
-        body["stream"] = True
     if opts.extra:
         body.update(opts.extra)
     return body
@@ -691,7 +647,6 @@ def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
-    stream: bool,
     provider: str = "",
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     """无状态方言请求构造 → ``(url, headers, body)``。"""
@@ -699,18 +654,18 @@ def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面
         return (
             f"{base_url}/v1/messages",
             anthropic_headers(api_key),
-            anthropic_body(model, messages, options, stream=stream),
+            anthropic_body(model, messages, options),
         )
     if dialect == "responses":
         return (
             f"{base_url}/v1/responses",
             openai_headers(api_key),
-            responses_body(model, messages, options, stream=stream),
+            responses_body(model, messages, options),
         )
     return (
         f"{base_url}/v1/chat/completions",
         openai_headers(api_key),
-        openai_body(model, messages, options, stream=stream, provider=provider),
+        openai_body(model, messages, options, provider=provider),
     )
 
 

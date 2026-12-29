@@ -1,7 +1,7 @@
 r"""parsebench — ``texlate.latex`` 产品管线语料评测器 (docs/spec/benchmark.md §B1) 的 Spec v2 移植。
 
 对 ``bench/corpus/manifest*.jsonl`` 框架内每篇湖格做逐 .tex 测量：
-decode_tex + flatten_inputs + parse_file（产品路径）→ parse ok/error/ms、
+decode_tex + parse_file（产品路径）→ parse ok/error/ms、
 chunk 字符 median/p90/max、6 族泄漏正则命中与逐条 examples、identity
 往返三档（strict/normalized/diverged + first_diff + quick_ratio）、
 fake-translation splice 残留（chunk_ph/protect_ph）与孤儿 chunk、
@@ -140,7 +140,6 @@ if TYPE_CHECKING:
     )
     from texlate.core.encoding import decode_tex
     from texlate.latex import (
-        flatten_inputs,
         parse_file,
         reconstruct,
         validate_result,
@@ -241,7 +240,6 @@ _EXTRA_BINDINGS = {
     "Spec": "kernel.spec",
     "Stage": "kernel.spec",
     "decode_tex": "texlate.core.encoding",
-    "flatten_inputs": "texlate.latex",
     "parse_file": "texlate.latex",
     "reconstruct": "texlate.latex",
     "validate_result": "texlate.latex",
@@ -275,7 +273,6 @@ __all__ = [
     "fake_translation",
     "file_metrics",
     "find_roots",
-    "flatten_inputs",
     "is_non_utf8",
     "is_tex",
     "json",

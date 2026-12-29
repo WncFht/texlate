@@ -18,7 +18,7 @@ import pytest
 from _tarkit import _tar_blob as _tar_kit
 
 from texlate.latex.api import parse_file, scan_tex_tree
-from texlate.latex.flatten import flatten_inputs
+from texlate.latex.inputs import read_input_blob
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,26 +66,33 @@ def test_parse_file_rejects_tar(tmp_path: Path) -> None:
     assert excinfo.value.errno == errno.EINVAL
 
 
-def test_flatten_inputs_skips_tar(tmp_path: Path) -> None:
+def test_input_skips_tar(tmp_path: Path) -> None:
     """``\\input`` 命中 tar：成员文本不内联，命令按字面回吐（非展开面）。"""
     blob = _tar_blob(
         ("chap/inner.tex", b"MEMBERPROSE \\documentclass{article}\n"),
     )
     (tmp_path / "chap.tex").write_bytes(blob)
-    out = flatten_inputs(
+    with pytest.raises(OSError, match="tar archive") as excinfo:
+        read_input_blob(str(tmp_path / "chap.tex"))
+    assert excinfo.value.errno == errno.EINVAL
+    main = tmp_path / "main.tex"
+    main.write_text(
         "\\documentclass{article}\n\\begin{document}\n\\input{chap}\n\\end{document}\n",
-        str(tmp_path),
+        encoding="utf-8",
     )
-    assert "\\input{chap}" in out
-    assert "MEMBERPROSE" not in out  # 成员字节永不得进展平输出
-    assert out.count("\\documentclass") == 1  # 成员 dc 不得混入
+    res = parse_file(main)
+    assert "\\input{chap}" in res.vtex
+    assert "MEMBERPROSE" not in res.vtex  # 成员字节永不得进展平输出
+    assert res.vtex.count("\\documentclass") == 1  # 成员 dc 不得混入
 
 
-def test_flatten_inputs_real_still_inlines(tmp_path: Path) -> None:
+def test_input_real_still_inlines(tmp_path: Path) -> None:
     """对照臂：真 .tex 成员照常内联——闸不误伤正常 ``\\input`` 展开。"""
     (tmp_path / "chap.tex").write_text("real body text\n", encoding="utf-8")
-    out = flatten_inputs("head\n\\input{chap}\ntail\n", str(tmp_path))
-    assert "real body text" in out
+    main = tmp_path / "main.tex"
+    main.write_text("head\n\\input{chap}\ntail\n", encoding="utf-8")
+    res = parse_file(main)
+    assert "real body text" in res.vtex
 
 
 def test_ustar_text_no_false_positive(tmp_path: Path) -> None:

@@ -27,7 +27,6 @@ from texlate.latex import (
     validate_result,
     validate_translation,
 )
-from texlate.latex.flatten import flatten_inputs
 from texlate.latex.model import ScanResult
 from texlate.xlat.pipeline import (
     ChunkIn,
@@ -186,12 +185,9 @@ def test_synthetic_multifile_flatten(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     res = parse_file(main)
-    flat = flatten_inputs(
-        main.read_text(encoding="utf-8"), str(tmp_path), str(tmp_path)
-    )
-    assert "\\cite{b}" in flat  # 展平确已发生
-    assert reconstruct(res) == flat
-    _assert_mock_chain(res, flat)
+    assert "\\cite{b}" in res.vtex  # 展平确已发生
+    assert reconstruct(res) == res.vtex
+    _assert_mock_chain(res, res.vtex)
 
 
 def test_all_fault_splices_source() -> None:
@@ -240,15 +236,12 @@ def test_corpus_paper_full_chain(paper: str, main: str) -> None:
         path = CORPUS / paper / "extracted" / main  # v3 标准布局
     if not path.is_file():
         pytest.skip(f"{paper}/{main} 不在语料内")
-    d = str(path.resolve().parent)  # 与 parse_file 内部 flatten 同参
-    flat = flatten_inputs(path.read_text(encoding="utf-8", errors="replace"), d, d)
-
     res = parse_file(path)
     assert res.chunks, f"{paper} 未产出 chunk"
     # v2 identity 基准 = res.vtex（调用点 ident 保真 + 展开产物在后）——
-    # 宏展开区与 v1 flat 逐字节本就有别，不拿 flat 当基准
+    # 宏展开区与原始文件逐字节本就有别，以 vtex 为基准
     assert reconstruct(res) == res.vtex  # identity 逐字节
     structural = [w for w in validate_result(res) if w.kind in _STRUCTURAL_WARN_KINDS]
     assert structural == []
 
-    _assert_mock_chain(res, flat)
+    _assert_mock_chain(res, res.vtex)

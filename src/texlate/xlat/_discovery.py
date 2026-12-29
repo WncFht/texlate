@@ -1,84 +1,40 @@
-"""xlat 免费集发现面：端点闸判定 + 面板/v1 枚举 + 探活 + 偏好排序。
+"""xlat 端点归一与模型枚举原语。
 
 ``xlat.client`` 内部子模块：``normalize_base_url`` 端点归一、
-``is_free_gateway_url`` 网络位置闸（loopback/tailnet——发现/探活链只准
-打这个面）、``FreeModel`` 载具、``get_json``/``list_models``/
-``panel_models``/``probe_model``/``discover_free_models``/
-``fallback_candidates`` 发现链与 ``rank_models`` 排序。叶子不引 ``client``（环断）。
+``LOOPBACK_HOSTS`` / ``TAILNET_V4`` 网络信任域常量、``get_json`` /
+``model_ids_from`` / ``list_models`` / ``probe_chat``。
+叶子不引 ``client``（环断）。
 """
 
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import json
-import logging
-import time
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import urlsplit
-
-import httpx
+from typing import TYPE_CHECKING, Any
 
 from texlate.xlat._dialects import (
-    REASONING_MIN_MAX_TOKENS,
     ChatOptions,
     ChatResult,
     openai_headers,
 )
 from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
-    ChatError,
     MalformedResponseError,
     _transport_error,
     redact,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import httpx
+
     from texlate.xlat.client import ChatClient
 
-log = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------- 常量
-
-#: 探活请求预算——对齐生产径：reasoning 模型思考链同吃 max_tokens，
-#: 小预算会把可用模型判成 finish=length 假阴（与 server 渠道探针同口径，
-#: OpenRouter 实测佐证见 server/channels.py PROBE_MAX_TOKENS 注）
-PROBE_MAX_TOKENS = REASONING_MIN_MAX_TOKENS
-PROBE_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
-
-#: 免费集偏好序（动态发现后按此排序——不是免费集本身，命中才选；
-#: 自有网关按实际模型集调整或经 TEXLATE_MODEL 指定）
-DEFAULT_MODEL_PREFERENCE = ("swe-2-medium", "swe-2-high", "swe-2-max", "glm-5-2")
-#: 免费集禁用名单（契约事故史/不可预算）
-DEFAULT_MODEL_DENYLIST = frozenset({"swe-1-7", "swe-1-7-medium"})
-#: 单次 chat 回退路径最多补发候选数（对齐 §1.7 备选链深度 medium→high→max，
-#: 防半死网关上一次调用放大成十数发——外层 ``call_with_backoff`` 还会整体重试）
-FALLBACK_MAX_CANDIDATES = 3
-
-
-# ---------------------------------------------------------------- 载具
-
-
-@dataclass
-class FreeModel:
-    """动态发现的一个免费模型（panel 元数据 + 探活结果）。"""
-
-    uid: str
-    promo_end: str = ""
-    context_tokens: int = 0
-    supports_thinking: bool = False
-    probe_ok: bool = False
-    probe_latency_s: float = 0.0
-    probe_error: str = ""
-
-
-# ---------------------------------------------------------------- 端点归一/闸判定
+# ---------------------------------------------------------------- 端点归一 / 信任域
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-#: tailnet CGNAT 段（与 ``server.validate._is_plaintext_ok_host`` 同信任域——
-#: 自有网段上跑的只会是部署方自有服务，探活打过去不烧第三方 quota）
+#: tailnet CGNAT 段（与 ``channels.validate._is_plaintext_ok_host`` 同信任域）
 TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 
 
@@ -92,37 +48,7 @@ def normalize_base_url(base_url: str) -> str:
     return url.rstrip("/")
 
 
-def is_free_gateway_url(base_url: str) -> bool:
-    """内置免费网关判定：host ∈ loopback ∪ tailnet（CGNAT / ``*.ts.net``）。
-
-    发现/探活链只准打这个面——公网 BYOK 预设（anthropic/deepseek/qwen/
-    openai）与任意 custom 公网端点一律 False，一个探测请求都不发。
-    ``provider_for_url`` 单独不能当闸：tailnet 网关（``*.ts.net``/
-    CGNAT）解析成 ``"custom"``，BYOK 也可以是 custom——端点身份只能
-    看网络位置。
-    """
-    try:
-        host = (urlsplit(normalize_base_url(base_url)).hostname or "").lower()
-    except ValueError:
-        return False  # 畸形 URL 必非内置网关——发现/探活面零放行
-    if host in LOOPBACK_HOSTS or host.endswith(".ts.net"):
-        return True
-    try:
-        return ipaddress.ip_address(host) in TAILNET_V4
-    except ValueError:
-        return False
-
-
-def _safe_int(value: object) -> int:
-    """面板元数据字段 → int；coerce 失败退化 0——展示元数据非合同字段，单字段畸形不挡成员入集。"""
-    try:
-        # 同 ``_dialects._usage_int``——cast 只对齐 int() 受容面。
-        return int(cast("Any", value) or 0)
-    except (TypeError, ValueError, OverflowError):
-        return 0
-
-
-# ---------------------------------------------------------------- 发现链
+# ---------------------------------------------------------------- 枚举与探活
 
 
 async def get_json(
@@ -179,22 +105,6 @@ async def list_models(client: ChatClient) -> list[str]:
     return ids
 
 
-async def panel_models(client: ChatClient) -> list[dict[str, Any]]:
-    """`GET /panel/api/models` → 面板模型表（含 cost_tier/promo/disabled）。"""
-    data, snippet = await client.get_json("/panel/api/models")
-    if isinstance(data, dict):
-        models = data.get("models") or []
-        # 可迭代但非 list（str/dict）走逐成员过滤回 []；不可迭代标量
-        # （int/bool/float）与 list_models 的 data 字段同口径报畸形
-        if not isinstance(models, Iterable):
-            msg = f"unexpected models field: {snippet}"
-            raise MalformedResponseError(msg)
-        return [m for m in models if isinstance(m, dict)]
-    if isinstance(data, list):
-        return [m for m in data if isinstance(m, dict)]
-    return []
-
-
 async def probe_chat(
     client: ChatClient,
     uid: str,
@@ -203,111 +113,5 @@ async def probe_chat(
     *,
     req_timeout: httpx.Timeout | None = None,
 ) -> ChatResult:
-    """``client.probe_chat`` 委托入口：指定模型直发，绕开 ``chat`` 回退路径/退避。"""
+    """``client.probe_chat`` 委托入口：指定模型直发，绕开退避。"""
     return await client.probe_chat(uid, messages, opts, req_timeout=req_timeout)
-
-
-async def probe_model(client: ChatClient, uid: str) -> FreeModel:
-    """探活单模型：一次最小 chat 往返（方言随 ``client.dialect``），要求非空 content。
-
-    复用 ``client.probe_chat``——request 组装/响应解析/错误分类三方口径一致，
-    ``PROBE_TIMEOUT`` 经其单次请求覆盖收紧。
-    """
-    t0 = time.monotonic()
-    try:
-        r = await client.probe_chat(
-            uid,
-            [{"role": "user", "content": "Reply with exactly: OK"}],
-            ChatOptions(max_tokens=PROBE_MAX_TOKENS),
-            req_timeout=PROBE_TIMEOUT,
-        )
-    except Exception as e:  # noqa: BLE001 -- 探活对任意失败都返回不可用，绝不抛出
-        return FreeModel(
-            uid=uid,
-            probe_ok=False,
-            probe_error=redact(str(e), client.api_key)[:200],
-            probe_latency_s=round(time.monotonic() - t0, 2),
-        )
-    ok = bool(r.content.strip()) and r.finish_reason in (
-        "",
-        "stop",
-        "end_turn",
-        "stop_sequence",
-    )
-    return FreeModel(
-        uid=uid,
-        probe_ok=ok,
-        probe_error="" if ok else f"empty content or bad finish ({r.finish_reason})",
-        probe_latency_s=round(r.latency_s, 2),
-    )
-
-
-async def discover_free_models(
-    client: ChatClient, *, probe: bool = True, max_probe: int = 12
-) -> list[FreeModel]:
-    """免费集动态发现：panel 筛 free+promo.active+enabled ∩ /v1/models ∩ 探活。
-
-    promo 到期后该 uid 自然掉出——绝不硬编码。
-    `probe=False` 只做两步交集（清单≠可用，正式选路必须 probe）。
-    生产调用方：``fallback_candidates``（``chat`` 回退路径经此枚举）。
-    """
-    panel = await client.panel_models()
-    try:
-        v1_ids = set(await client.list_models())
-    except ChatError:
-        v1_ids = set()  # /v1/models 挂了不挡发现路（退化为只信 panel）
-
-    candidates: list[FreeModel] = []
-    for m in panel:
-        if m.get("cost_tier") != "free":
-            continue
-        if m.get("disabled"):
-            continue
-        promo = m.get("promo")
-        if not isinstance(promo, dict) or not promo.get("active"):
-            continue
-        uid = str(m.get("uid") or "")
-        if not uid or (v1_ids and uid not in v1_ids):
-            continue
-        candidates.append(
-            FreeModel(
-                uid=uid,
-                promo_end=str(promo.get("end_date") or ""),
-                context_tokens=_safe_int(m.get("context_tokens")),
-                supports_thinking=bool(m.get("supports_thinking")),
-            )
-        )
-    if not probe or not candidates:
-        return candidates
-
-    sem = asyncio.Semaphore(4)
-
-    async def _probe(fm: FreeModel) -> FreeModel:
-        async with sem:
-            probed = await client.probe_model(fm.uid)
-            fm.probe_ok = probed.probe_ok
-            fm.probe_latency_s = probed.probe_latency_s
-            fm.probe_error = probed.probe_error
-            return fm
-
-    return list(await asyncio.gather(*(_probe(fm) for fm in candidates[:max_probe])))
-
-
-async def fallback_candidates(client: ChatClient) -> list[str]:
-    """委托 ``client.fallback_candidates()``（惰性发现与锁归 ``ChatClient`` 自持）。"""
-    return await client.fallback_candidates()
-
-
-# ---------------------------------------------------------------- 排序
-
-
-def rank_models(
-    discovered: list[FreeModel],
-    *,
-    preference: tuple[str, ...] = DEFAULT_MODEL_PREFERENCE,
-    denylist: frozenset[str] = DEFAULT_MODEL_DENYLIST,
-) -> list[str]:
-    """探活通过的免费集 → 有序候选 uid 表（denylist 剔除；偏好序在前，其余按 uid 字典序）。"""
-    alive = {m.uid for m in discovered if m.probe_ok} - set(denylist)
-    pref = [u for u in preference if u in alive]
-    return pref + sorted(alive - set(pref))

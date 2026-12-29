@@ -101,13 +101,11 @@ class GatewayChat:
         api_key: str = "",
         model: str = DEFAULT_MODEL,
         *,
-        stream_fallback=None,
         timeout=None,
     ) -> None:
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
-        self._stream_fallback = stream_fallback
         self._timeout = timeout
         self._pump = _Pump()
         self._client = None
@@ -122,7 +120,6 @@ class GatewayChat:
                     self.base_url,
                     self.api_key,
                     timeout=self._timeout,
-                    stream_fallback=self._stream_fallback,
                 )
 
             self._client = self._pump.run(_make())

@@ -7,7 +7,7 @@ import hashlib
 import os
 from typing import TYPE_CHECKING
 
-from texlate.core.fs import copytree_asset_links, sha256_file
+from texlate.core.fs import copytree_asset_links, quarantine_file, sha256_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,3 +102,20 @@ def test_sha256_file_matches_hashlib(tmp_path: Path) -> None:
     fp.write_bytes(data)
 
     assert sha256_file(fp) == hashlib.sha256(data).hexdigest()
+
+
+def test_quarantine_file_renames_and_returns_none_on_missing(tmp_path: Path) -> None:
+    """``quarantine_file`` 重命名损坏文件为 ``<stem>-invalid-<8hex><suffix>``，缺失时返回 ``None``。"""
+    fp = tmp_path / "channels.json"
+    fp.write_text("{bad", encoding="utf-8")
+
+    bad = quarantine_file(fp)
+    assert bad is not None
+    assert not fp.exists()
+    assert bad.exists()
+    assert bad.parent == tmp_path
+    assert bad.name.startswith("channels-invalid-")
+    assert bad.suffix == ".json"
+    assert bad.read_text(encoding="utf-8") == "{bad"
+
+    assert quarantine_file(tmp_path / "missing.json") is None

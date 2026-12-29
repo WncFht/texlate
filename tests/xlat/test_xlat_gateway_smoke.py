@@ -26,18 +26,6 @@ pytestmark = [
 
 
 @pytest.mark.asyncio
-async def test_free_set_discovery_live() -> None:
-    """panel 免费集字段齐全、∩ /v1/models、探活至少一个可用。"""
-    async with ChatClient(GATEWAY_URL, GATEWAY_KEY) as c:
-        free = await c.discover_free_models()
-    assert free, "panel 免费集为空——promo 全过期？"
-    alive = [m for m in free if m.probe_ok]
-    assert alive, f"免费集探活全灭：{[(m.uid, m.probe_error) for m in free]}"
-    for m in alive:
-        assert m.promo_end, f"{m.uid} promo_end 缺失"
-
-
-@pytest.mark.asyncio
 async def test_swe2_medium_placeholder_contract() -> None:
     """swe-2-medium 真实往返：译文保留全部占位符（C9 硬契约）。"""
     src = (

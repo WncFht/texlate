@@ -5,7 +5,6 @@ from pathlib import Path
 from conftest import DOC, scan_doc
 
 from texlate.latex import parse_file, parse_tex, reconstruct
-from texlate.latex.flatten import flatten_inputs
 
 # ---------------------------------------------------------------- W11
 
@@ -62,8 +61,10 @@ def test_w12_seen_blocks_legit_reinclude(tmp_path: Path) -> None:
     （旧行为：全局 once-set，第二个 ``\input{shared}`` 内容整体丢失。）
     """
     (tmp_path / "shared.tex").write_text("SHARED CONTENT", encoding="utf-8")
-    out = flatten_inputs("\\input{shared}\nx\n\\input{shared}", str(tmp_path))
-    assert out.count("SHARED CONTENT") == 2  # noqa: PLR2004 - 两次都内联
+    main = tmp_path / "main.tex"
+    main.write_text("\\input{shared}\nx\n\\input{shared}", encoding="utf-8")
+    res = parse_file(main)
+    assert res.vtex.count("SHARED CONTENT") == 2  # noqa: PLR2004 - 两次都内联
 
 
 def test_w12_cycle_still_breaks(tmp_path: Path) -> None:
@@ -74,9 +75,12 @@ def test_w12_cycle_still_breaks(tmp_path: Path) -> None:
     """
     (tmp_path / "a.tex").write_text("A[\\input{b}]A", encoding="utf-8")
     (tmp_path / "b.tex").write_text("B{\\input{a}}B", encoding="utf-8")
-    out = flatten_inputs("\\input{a}", str(tmp_path))
+    main = tmp_path / "main.tex"
+    main.write_text("\\input{a}", encoding="utf-8")
+    res = parse_file(main)
     # a 展开含 b；b 内的 \input{a} 命中祖先栈 → 该命令逐字留存不再展开
-    assert out == "A[B{\\input{a}}B]A"
+    assert "A[B{\\input{a}}B]A" in res.vtex
+    assert "\\input{a}" in res.vtex
 
 
 def test_w12_self_include_blocked(tmp_path: Path) -> None:

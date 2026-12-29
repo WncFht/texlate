@@ -18,6 +18,7 @@ from texlate.core.fs import sha256_file
 from texlate.server.store._cache import CacheRepo
 from texlate.server.store._chunks import ChunkRepo
 from texlate.server.store._common import (
+    _SCHEMA_VERSION,
     _SNAPSHOT_OPTS_DROP,
     _UNSET,
     ACTIVE_STATUSES,
@@ -108,89 +109,45 @@ class Store:
     # ------------------------------------------------------------ 连接生命周期
 
     def open(self) -> None:
-        """建立连接并幂等执行主 DDL 与版本迁移；重复调用安全。"""
+        """建立连接：新库建表并写 ``user_version``，非当前版本存量库快速失败。"""
         if self._conn is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.path), timeout=5.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.executescript(DDL)
-        self._conn = conn
         try:
-            ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
-            if ver < 2:  # noqa: PLR2004 -- schema 版本 2
-                with self._tx():
-                    task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
-                    if "is_mock" not in task_cols:
-                        conn.execute(
-                            "ALTER TABLE tasks"
-                            " ADD COLUMN is_mock INTEGER NOT NULL DEFAULT 0"
-                        )
-                        conn.execute(
-                            "UPDATE tasks SET is_mock = 1"
-                            " WHERE json_valid(options_json)"
-                            " AND json_extract(options_json, '$.mock_run') = 1"
-                        )
-                    cols = {r[1] for r in conn.execute("PRAGMA table_info(task_usage)")}
-                    for col, col_def in (
-                        ("cached_tokens", "INTEGER NOT NULL DEFAULT 0"),
-                        ("cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"),
-                        ("reasoning_tokens", "INTEGER NOT NULL DEFAULT 0"),
-                        ("truncated_calls", "INTEGER NOT NULL DEFAULT 0"),
-                        ("by_stage_json", "TEXT NOT NULL DEFAULT '{}'"),
-                    ):
-                        if col not in cols:
-                            conn.execute(
-                                f"ALTER TABLE task_usage ADD COLUMN {col} {col_def}"
-                            )
-                    conn.execute("PRAGMA user_version = 2")
-                ver = 2
-            if ver < 3:  # noqa: PLR2004 -- schema 版本 3（段缓存淘汰索引）
-                with self._tx():
-                    conn.execute(
-                        "CREATE INDEX IF NOT EXISTS idx_cache_last_hit"
-                        " ON translation_cache(last_hit_at)"
-                    )
-                    conn.execute("PRAGMA user_version = 3")
-                ver = 3
-            if ver < 4:  # noqa: PLR2004 -- schema 版本 4（事件按类型回放复合索引）
-                with self._tx():
-                    conn.execute(
-                        "CREATE INDEX IF NOT EXISTS idx_events_task_type_seq"
-                        " ON task_events (task_id, type, seq)"
-                    )
-                    conn.execute("PRAGMA user_version = 4")
-            if ver < 6:  # noqa: PLR2004 -- 执行号和已发布稿输入目录
-                self._ensure_revision_fields()
-            self._ensure_chunk_sent_groups()
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA foreign_keys = ON")
+            self._init_schema(conn)
+            self._conn = conn
         except BaseException:
             self._conn = None
             conn.close()
             raise
 
-    def _ensure_revision_fields(self) -> None:
-        with self._tx() as conn:
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
-            if "execution_no" not in cols:
-                conn.execute(
-                    "ALTER TABLE tasks ADD COLUMN execution_no INTEGER NOT NULL DEFAULT 1"
+    def _init_schema(self, conn: sqlite3.Connection) -> None:
+        ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if ver == 0:
+            has_tables = conn.execute(
+                "SELECT 1 FROM sqlite_master"
+                " WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+            ).fetchone()
+            if has_tables is not None:
+                msg = (
+                    f"unsupported database schema version 0 at {self.path} "
+                    f"(expected {_SCHEMA_VERSION}); recreate the database"
                 )
-            if "published_input" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN published_input TEXT")
-            if "published_options_json" not in cols:
-                conn.execute("ALTER TABLE tasks ADD COLUMN published_options_json TEXT")
-            conn.execute("PRAGMA user_version = 6")
-
-    def _ensure_chunk_sent_groups(self) -> None:
-        """幂等补齐存量 ``chunks.sent_groups`` 列（兼容所有历史 ``user_version``）。"""
-        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(chunks)")}
-        if "sent_groups" not in cols:
-            with self._tx() as conn:
-                conn.execute("ALTER TABLE chunks ADD COLUMN sent_groups TEXT")
+                raise RuntimeError(msg)
+            conn.executescript(DDL)
+            conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        elif ver != _SCHEMA_VERSION:
+            msg = (
+                f"unsupported database schema version {ver} at {self.path} "
+                f"(expected {_SCHEMA_VERSION}); recreate the database"
+            )
+            raise RuntimeError(msg)
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:

@@ -31,6 +31,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from texlate import __version__
 from texlate.channels import ChannelStore
 from texlate.core.config import ENV_COMPILE_TIMEOUT
+from texlate.core.logging import install_log_scrub
 from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.events import EventBus
 from texlate.server.http import (
@@ -45,7 +46,6 @@ from texlate.server.http import (
     _tailnet_peer,
     trust_tailnet,
 )
-from texlate.server.logredact import install_log_scrub
 from texlate.server.routers import AppDeps, discover, refs, register_routers
 from texlate.server.runner import (
     RunContext,

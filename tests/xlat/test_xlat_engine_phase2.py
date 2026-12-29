@@ -153,7 +153,6 @@ class TestReasoningAndCapabilityDowngrade:
                 model="m",
                 messages=_MSGS,
                 options=opts,
-                stream=False,
             )
             assert "reasoning_effort" not in body
             assert "reasoning" not in body
@@ -169,7 +168,6 @@ class TestReasoningAndCapabilityDowngrade:
             model="m",
             messages=_MSGS,
             options=opts,
-            stream=False,
         )
         assert body_oa["reasoning_effort"] == "none"
         assert body_oa["temperature"] == 0.2  # noqa: PLR2004
@@ -182,7 +180,6 @@ class TestReasoningAndCapabilityDowngrade:
             model="claude",
             messages=_MSGS,
             options=opts,
-            stream=False,
         )
         assert "thinking" not in body_an
         assert body_an["temperature"] == 0.2  # noqa: PLR2004
@@ -377,69 +374,8 @@ class TestAnthropicCachingAndUsage:
                 {"role": "user", "content": "hi"},
             ],
             options=cl.ChatOptions(),
-            stream=False,
         )
         assert "system" not in body_ws
-
-    def test_anthropic_sse_preserves_cache_read_and_write_tokens(self) -> None:
-        sse_body = "\n".join(
-            [
-                "data: "
-                + json.dumps(
-                    {
-                        "type": "message_start",
-                        "message": {
-                            "usage": {
-                                "input_tokens": 100,
-                                "cache_read_input_tokens": 800,
-                                "cache_creation_input_tokens": 250,
-                            }
-                        },
-                    }
-                ),
-                "data: "
-                + json.dumps(
-                    {
-                        "type": "content_block_delta",
-                        "delta": {"type": "text_delta", "text": "流式译文"},
-                    }
-                ),
-                "data: "
-                + json.dumps(
-                    {
-                        "type": "message_delta",
-                        "delta": {"stop_reason": "end_turn"},
-                        "usage": {"output_tokens": 33},
-                    }
-                ),
-                "",
-            ]
-        )
-        calls = {"n": 0}
-
-        def handler(_req: httpx.Request) -> httpx.Response:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return httpx.Response(502, text="bad gateway")
-            return httpx.Response(200, text=sse_body)
-
-        recs: list[cl.UsageRecord] = []
-        c = mock_client(
-            handler,
-            base_url="https://api.anthropic.com",
-            api_key="k",
-            usage_sink=recs.append,
-            stream_fallback=True,
-        )
-        r = asyncio.run(c.chat("claude-sonnet", _MSGS))
-        assert r.content == "流式译文"
-        assert r.usage.prompt_tokens == 1150  # noqa: PLR2004 -- 100 + 800 + 250 总输入归一
-        assert r.usage.completion_tokens == 33  # noqa: PLR2004
-        assert r.usage.cached_tokens == 800  # noqa: PLR2004
-        assert r.usage.cache_write_tokens == 250  # noqa: PLR2004
-        assert recs[0]["prompt_tokens"] == 1150  # noqa: PLR2004
-        assert recs[0]["cached_tokens"] == 800  # noqa: PLR2004
-        assert recs[0]["cache_write_tokens"] == 250  # noqa: PLR2004
 
 
 class TestAccountingIronLaw:
@@ -521,7 +457,6 @@ class TestAccountingIronLaw:
             return json_resp(chat_payload("半截", finish="length", model=body["model"]))
 
         c = mock_client(handler, base_url="http://127.0.0.1:3033", api_key="k")
-        c._free_uids = ["fallback-m1", "fallback-m2"]  # noqa: SLF001
         with pytest.raises(cl.LengthTruncatedError):
             asyncio.run(c.chat("primary-m", _MSGS))
         assert models_hit == ["primary-m"]

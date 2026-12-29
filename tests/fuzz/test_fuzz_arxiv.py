@@ -56,7 +56,6 @@ if TYPE_CHECKING:
 
 from conftest import FakeClock, make_targz, mk_fetcher
 
-from texlate.arxiv._texutil import strip_comments
 from texlate.arxiv.acquire import acquire_source
 from texlate.arxiv.cache import CacheError, SourceCache
 from texlate.arxiv.fetch import (
@@ -105,6 +104,7 @@ from texlate.arxiv.sniff import (
     check_pdf_wrapper,
     sniff,
 )
+from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
 from texlate.xlat.prompts import normalize_kind
 
@@ -486,21 +486,20 @@ def test_wrapper_directed() -> None:
     assert not v2.is_wrapper
 
 
-# ---------------------------------------------------------------- strip_comments
+# ---------------------------------------------------------------- mask_tex
 
 
-def test_fuzz_strip_comments() -> None:
-    """任意文本：不抛、行数守恒、幂等、行尾无空白。"""
+def test_fuzz_mask_tex() -> None:
+    """任意文本：不抛、等长、行数守恒、幂等。"""
     rng = fuzz_rng(_SEED + 6)
     pieces = [*_TEXT_POOL, "%", "\\%", "%%", "\r\n", "\t", "verb|x|"]
     for _ in range(_STRIP_ITERS):
         src = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 30)))
         for kv in (True, False):
-            out = strip_comments(src, keep_verbatim=kv)
+            out = mask_tex(src, keep_verbatim=kv)
+            assert len(out) == len(src)
             assert out.count("\n") == src.count("\n")
-            assert strip_comments(out, keep_verbatim=kv) == out
-            for line in out.split("\n"):
-                assert line == line.rstrip()
+            assert mask_tex(out, keep_verbatim=kv) == out
 
 
 # ---------------------------------------------------------------- ratelimit

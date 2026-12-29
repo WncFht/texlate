@@ -105,16 +105,6 @@ class TestFindAllAndSort:
         text = "a [[MATH_2]] b [[CITE_1]] c [[SL]] d"
         assert ph.find_all(text) == ["[[MATH_2]]", "[[CITE_1]]", "[[SL]]"]
 
-    def test_sort_key_order(self) -> None:
-        phs = ["[[MATH_12]]", "[[CITE_3]]", "[[MATH_2]]", "[[SL]]", "[[AUTHOR_1]]"]
-        assert sorted(phs, key=ph.sort_key) == [
-            "[[AUTHOR_1]]",
-            "[[CITE_3]]",
-            "[[MATH_2]]",
-            "[[MATH_12]]",
-            "[[SL]]",
-        ]
-
     def test_is_placeholder_only(self) -> None:
         assert ph.is_placeholder_only("[[MATH_1]]")
         assert ph.is_placeholder_only("  [[ENV_3]] [[MATH_1]]  ")

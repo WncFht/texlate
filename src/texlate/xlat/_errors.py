@@ -2,9 +2,8 @@
 
 ``xlat.client`` 内部子模块：HTTP/协议层错误分类学、``classify_status``
 状态码→异常映射（docs/spec/translate.md HTTP 层）、``_model_switchable``
-（``chat`` 回退路径切模判据）/``_stream_rescuable``（流式回退路径补发判据）、
-``_raise_for_finish`` 终态闸、secret 脱敏原语与传输族异常包装——全部经
-``client`` 门面回引，``from texlate.xlat.client import X`` 钉点面不变。
+（切模判据）、``_raise_for_finish`` 终态闸、secret 脱敏原语与传输族异常包装——
+全部经 ``client`` 门面回引，``from texlate.xlat.client import X`` 钉点面不变。
 叶子不引 ``client``（环断）。
 """
 
@@ -281,19 +280,6 @@ def _model_switchable(e: ChatError) -> bool:
     return e.retryable
 
 
-def _stream_rescuable(e: ChatError) -> bool:
-    """非流式路由疑似死亡（传输族/5xx）——``chat`` 流式回退路径的补发判据。
-
-    200 合同违约族（空响应/截断/畸形/过滤）与 4xx 判定级错误不补——换协议
-    不更换算/判定结果，只白多一请求。传输族（``status<0``）与 5xx 才是
-    「非流式路由不可用而 stream 仍可用」的形态。注意与 ``_model_switchable`` 正交：传输错误不切模
-    （同端点同死）但值得补发——换的是协议路径不是模型。
-    """
-    return isinstance(e, RetryableHTTPError) and (
-        e.status < 0 or e.status >= SERVER_ERROR_MIN
-    )
-
-
 def is_transient_provider_error(e: BaseException) -> bool:
     """判定是否为可降级单块重试的瞬时 provider/传输错误。
 
@@ -383,7 +369,7 @@ def redact(text: str, api_key: str = "") -> str:
     return out
 
 
-#: 传输族异常四元组——``except`` 子句直接吃元组；``_chat_once``/``chat_stream``/``_get_json`` 同源
+#: 传输族异常四元组——``except`` 子句直接吃元组；``_chat_once``/``get_json`` 同源
 _TRANSPORT_ERRORS = (
     httpx.InvalidURL,
     httpx.TransportError,

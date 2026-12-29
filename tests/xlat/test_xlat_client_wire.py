@@ -1,9 +1,8 @@
 r"""``ChatClient`` 线路层离线测试——``httpx.MockTransport`` 全 fake，不触真网关。
 
-覆盖 test_xlat_client 之外的线路面：``chat``/``chat_stream``/
-``list_models``/``panel_models``/``probe_model``/``discover_free_models``
-的请求构造、响应解析、错误分类与免费集发现流水线；anthropic 与
-responses 方言全线套件（请求组装/响应解析/错误归约/SSE/探活）同归此。
+覆盖 test_xlat_client 之外的线路面：``chat``/``list_models``
+的请求构造、响应解析与错误分类；anthropic 与 responses 方言全线
+套件（请求组装/响应解析/错误归约）同归此。
 
 seam 是既有的 ``http`` 构造参数（外部 client 注入、不自持）——
 ``ChatClient(base_url, key, http=httpx.AsyncClient(transport=MockTransport))``。
@@ -20,15 +19,11 @@ import pytest
 from _xlatkit import (
     chat_payload,
     connect_error,
-    drain,
     json_resp,
     mock_client,
-    panel_entry,
     recording,
 )
 
-from texlate.core.config import ENV_STREAM_FALLBACK
-from texlate.xlat import _discovery as disc
 from texlate.xlat import client as cl
 
 if TYPE_CHECKING:
@@ -47,7 +42,6 @@ def _client(
     api_key: str = KEY,
     *,
     dialect: str | None = None,
-    stream_fallback: bool | None = None,
 ) -> cl.ChatClient:
     """本文件默认 BASE/KEY 的 mock client（外部 http，aclose 不关）。"""
     return mock_client(
@@ -55,7 +49,6 @@ def _client(
         base_url=base_url,
         api_key=api_key,
         dialect=dialect,
-        stream_fallback=stream_fallback,
     )
 
 
@@ -451,100 +444,8 @@ class TestResponsesDialect:
         with pytest.raises(cl.MalformedResponseError):
             asyncio.run(c.chat("m1", _MSGS))
 
-    def test_stream_events(self) -> None:
-        """SSE: output_text.delta→content, reasoning_summary→reasoning, completed→done."""
-        sse = (
-            b'data: {"type":"response.output_text.delta","delta":"x"}\n\n'
-            b'data: {"type":"response.reasoning_summary_text.delta",'
-            b'"delta":"r"}\n\n'
-            b'data: {"type":"response.completed","response":{"status":"completed"}}\n\n'
-        )
-        c = _client(lambda _r: httpx.Response(200, content=sse), dialect="responses")
 
-        events = asyncio.run(drain(c, "m1", _MSGS))
-        assert [(e.kind, e.delta) for e in events[:2]] == [
-            ("content", "x"),
-            ("reasoning", "r"),
-        ]
-        assert events[-1].kind == "done"
-        assert events[-1].finish_reason == "stop"
-
-    def test_stream_incomplete_finish(self) -> None:
-        sse = (
-            b'data: {"type":"response.incomplete","response":'
-            b'{"incomplete_details":{"reason":"max_output_tokens"}}}\n\n'
-        )
-        c = _client(lambda _r: httpx.Response(200, content=sse), dialect="responses")
-
-        events = asyncio.run(drain(c, "m1", _MSGS))
-        assert events[-1].kind == "done"
-        assert events[-1].finish_reason == "length"
-
-    def test_stream_failed_raises(self) -> None:
-        sse = (
-            b'data: {"type":"response.failed","response":'
-            b'{"error":{"message":"die"}}}\n\n'
-        )
-        c = _client(lambda _r: httpx.Response(200, content=sse), dialect="responses")
-
-        with pytest.raises(cl.ChatError, match="die"):
-            asyncio.run(drain(c, "m1", _MSGS))
-
-    def test_probe_model_uses_responses_endpoint(self) -> None:
-        """探活随方言——responses client 的 ``probe_model`` 打 ``/v1/responses``。"""
-
-        def handler(_r: httpx.Request) -> httpx.Response:
-            return json_resp(_RESPONSES_OK)
-
-        c = _client(_recording(handler), dialect="responses")
-        fm = asyncio.run(c.probe_model("m1"))
-        assert fm.probe_ok
-        assert _REQS[0].url.path == "/v1/responses"
-
-
-# ---------------------------------------------------------------- chat_stream
-
-
-class TestChatStream:
-    def test_sse_event_sequence(self) -> None:
-        sse = (
-            b'data: {"choices":[{"delta":{"reasoning_content":"\xe6\x80\x9d"}}]}\n\n'
-            b'data: {"choices":[{"delta":{"content":"\xe4\xbd\xa0"}}]}\n\n'
-            b'data: {"choices":[{"delta":{"content":"\xe5\xa5\xbd"}}]}\n\n'
-            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
-            b"data: [DONE]\n\n"
-        )
-        c = _client(_recording(lambda _r: httpx.Response(200, content=sse)))
-
-        events = asyncio.run(drain(c, "m1", _MSGS))
-        kinds = [ev.kind for ev in events]
-        assert kinds == ["reasoning", "content", "content", "done", "done"]
-        assert events[1].delta == "你"
-        assert events[3].finish_reason == "stop"
-
-        body = json.loads(_REQS[0].content)
-        assert body["stream"] is True
-
-    def test_bad_lines_skipped(self) -> None:
-        sse = (
-            b": comment\n"
-            b"data: {not json}\n"
-            b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
-            b"data: [DONE]\n\n"
-        )
-        c = _client(lambda _r: httpx.Response(200, content=sse))
-
-        kinds = [ev.kind for ev in asyncio.run(drain(c, "m", _MSGS))]
-        assert kinds == ["content", "done"]
-
-    def test_stream_error_status(self) -> None:
-        c = _client(lambda _r: json_resp({"error": "x"}, status=503))
-
-        with pytest.raises(cl.RetryableHTTPError):
-            asyncio.run(drain(c, "m", _MSGS))
-
-
-# ---------------------------------------------------------------- models / panel
+# ---------------------------------------------------------------- models
 
 
 class TestModelEndpoints:
@@ -561,147 +462,6 @@ class TestModelEndpoints:
         c = _client(lambda _r: json_resp({"e": 1}, status=401))
         with pytest.raises(cl.AuthError):
             asyncio.run(c.list_models())
-
-    def test_panel_models_dict_and_list(self) -> None:
-        for payload in ({"models": [{"uid": "x"}]}, [{"uid": "x"}]):
-            c = _client(lambda _r, p=payload: json_resp(p))
-            out = asyncio.run(c.panel_models())
-            assert out == [{"uid": "x"}]
-
-
-# ---------------------------------------------------------------- probe / discover
-
-
-class TestProbeModel:
-    def test_probe_ok(self) -> None:
-        c = _client(_recording(lambda _r: json_resp(chat_payload("OK"))))
-        fm = asyncio.run(c.probe_model("m1"))
-        assert fm.probe_ok
-        assert fm.probe_error == ""
-        assert fm.probe_latency_s >= 0
-        body = json.loads(_REQS[0].content)
-        assert body["model"] == "m1"
-        assert body["max_tokens"] == disc.PROBE_MAX_TOKENS
-
-    def test_probe_http_error(self) -> None:
-        c = _client(lambda _r: json_resp({"e": 1}, status=429))
-        fm = asyncio.run(c.probe_model("m1"))
-        assert not fm.probe_ok
-        # probe 走 _chat_once——classify_status 口径带 body 摘要
-        assert fm.probe_error.startswith("HTTP 429:")
-
-    def test_probe_empty_content(self) -> None:
-        c = _client(lambda _r: json_resp(chat_payload("")))
-        fm = asyncio.run(c.probe_model("m1"))
-        assert not fm.probe_ok
-        assert "empty" in fm.probe_error
-
-    def test_probe_never_raises(self) -> None:
-        c = _client(connect_error("down"))
-        fm = asyncio.run(c.probe_model("m1"))
-        assert not fm.probe_ok
-        assert fm.probe_error  # 异常文本进 error，不抛出
-
-
-class TestDiscoverFreeModels:
-    def _gateway(
-        self, probe_fail: frozenset[str] = frozenset()
-    ) -> Callable[[httpx.Request], httpx.Response]:
-        panel = [
-            panel_entry("free-ok"),
-            panel_entry("free-dead"),
-            panel_entry("disabled", disabled=True),
-            panel_entry("inactive", promo={"active": False}),
-            panel_entry("paid", cost_tier="paid"),
-            panel_entry("not-in-v1"),
-        ]
-
-        def handler(req: httpx.Request) -> httpx.Response:
-            if req.url.path == "/panel/api/models":
-                return json_resp({"models": panel})
-            if req.url.path == "/v1/models":
-                return json_resp(
-                    {
-                        "data": [
-                            {"id": u}
-                            for u in (
-                                "free-ok",
-                                "free-dead",
-                                "disabled",
-                                "inactive",
-                                "paid",
-                            )
-                        ]
-                    }
-                )
-            if req.url.path == "/v1/chat/completions":
-                uid = json.loads(req.content)["model"]
-                if uid in probe_fail:
-                    return json_resp({"e": 1}, status=500)
-                return json_resp(chat_payload("OK"))
-            return httpx.Response(404)
-
-        return handler
-
-    def test_filter_intersection_and_probe(self) -> None:
-        c = _client(_recording(self._gateway(probe_fail=frozenset({"free-dead"}))))
-        found = asyncio.run(c.discover_free_models())
-        by_uid = {m.uid: m for m in found}
-
-        # 交集：free + promo.active + 未 disabled + ∈/v1/models
-        assert set(by_uid) == {"free-ok", "free-dead"}
-        assert by_uid["free-ok"].probe_ok
-        assert by_uid["free-ok"].probe_error == ""
-        assert not by_uid["free-dead"].probe_ok
-        assert by_uid["free-dead"].probe_error.startswith("HTTP 500:")
-        # panel 元数据搬进 FreeModel
-        assert by_uid["free-ok"].promo_end == "2026-10-01"
-        assert by_uid["free-ok"].context_tokens == 131072  # noqa: PLR2004
-        assert by_uid["free-ok"].supports_thinking
-
-        # 探活只对候选发 POST
-        probed = {
-            json.loads(r.content)["model"]
-            for r in _REQS
-            if r.url.path == "/v1/chat/completions"
-        }
-        assert probed == {"free-ok", "free-dead"}
-
-    def test_v1_models_down_degrades(self) -> None:
-        """/v1/models 挂 → 退化为只信 panel 过滤（不挡发现路）。"""
-
-        def handler(req: httpx.Request) -> httpx.Response:
-            if req.url.path == "/panel/api/models":
-                return json_resp({"models": [panel_entry("only-panel")]})
-            if req.url.path == "/v1/models":
-                return json_resp({"e": 1}, status=503)
-            return json_resp(chat_payload("OK"))
-
-        c = _client(handler)
-        found = asyncio.run(c.discover_free_models())
-        assert [m.uid for m in found] == ["only-panel"]
-        assert found[0].probe_ok
-
-    def test_no_probe_mode(self) -> None:
-        posts = 0
-
-        def handler(req: httpx.Request) -> httpx.Response:
-            nonlocal posts
-            if req.method == "POST":
-                posts += 1
-            if req.url.path == "/panel/api/models":
-                return json_resp({"models": [panel_entry("a")]})
-            return json_resp({"data": [{"id": "a"}]})
-
-        c = _client(handler)
-        found = asyncio.run(c.discover_free_models(probe=False))
-        assert [m.uid for m in found] == ["a"]
-        assert posts == 0
-
-    def test_panel_error_propagates(self) -> None:
-        c = _client(lambda _r: json_resp({"e": 1}, status=401))
-        with pytest.raises(cl.AuthError):
-            asyncio.run(c.discover_free_models())
 
 
 # ---------------------------------------------------------------- 生命周期
@@ -747,16 +507,6 @@ class TestTransportAndContract:
             asyncio.run(c.chat("m1", _MSGS))
         assert ei.value.retryable
         assert ei.value.status < 0  # 传输族 status=-1 → 降级臂不切模
-
-    def test_decoding_error_wrapped_in_stream(self) -> None:
-        def boom(req: httpx.Request) -> httpx.Response:
-            err = httpx.DecodingError("corrupt gzip", request=req)
-            raise err
-
-        c = _client(boom)
-
-        with pytest.raises(cl.RetryableHTTPError):
-            asyncio.run(drain(c, "m1", _MSGS))
 
     def test_invalid_url_non_retryable(self) -> None:
         """坏 base_url 的 ``InvalidURL`` 是 plain Exception——曾逃逸成 crash 类。"""
@@ -844,10 +594,9 @@ class TestTransportAndContract:
         assert "overloaded_error" in str(ei.value)
 
     def test_malformed_base_url_no_crash_at_init(self) -> None:
-        """畸形 base_url：构造/provider 识别/网关判定不炸——请求期以非重试 ChatError 报出。"""
+        """畸形 base_url：构造/provider 识别不炸——请求期以非重试 ChatError 报出。"""
         bad = "http://[bad::url"
         assert cl.provider_for_url(bad) == "custom"
-        assert not disc.is_free_gateway_url(bad)
         http = httpx.AsyncClient(
             transport=httpx.MockTransport(lambda _r: json_resp({}))
         )
@@ -855,109 +604,6 @@ class TestTransportAndContract:
         with pytest.raises(cl.ChatError) as ei:
             asyncio.run(c.chat("m1", _MSGS))
         assert not ei.value.retryable
-
-
-# ---------------------------------------------------------------- 流式兜底臂（stream_fallback）
-
-
-def _sse(content: str, finish: str = "stop") -> bytes:
-    """单 content delta + finish 终帧 + [DONE] 的 OpenAI SSE 体。"""
-    d = json.dumps({"choices": [{"delta": {"content": content}}]}, ensure_ascii=False)
-    f = json.dumps({"choices": [{"delta": {}, "finish_reason": finish}]})
-    return f"data: {d}\n\ndata: {f}\n\ndata: [DONE]\n\n".encode()
-
-
-class TestStreamRescue:
-    """``stream_fallback`` opt-in 兜底臂——非流式路由死亡 → ``chat_stream`` 补发。
-
-    钉的是 2026-09-19 网关非流式全模型 502、stream 独活的事故形态：
-    ``_stream_rescuable``（传输族 status<0 / 5xx）∧ 旋钮双闸才补发；
-    补发侧 status==200 合同违约直接上抛（比原路由死亡更新鲜、可行动）。
-    """
-
-    def test_transport_error_rescued_by_stream(self) -> None:
-        """ConnectError（status=-1，非切模型级）→ 原地流式补发成功。"""
-        calls = {"n": 0}
-
-        def handler(_r: httpx.Request) -> httpx.Response:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                msg = "non-stream route dead"
-                raise httpx.ConnectError(msg)
-            return httpx.Response(200, content=_sse("流式兜底译文"))
-
-        c = _client(_recording(handler), stream_fallback=True)
-        r = asyncio.run(c.chat("m1", _MSGS))
-        assert r.content == "流式兜底译文"
-        assert len(_REQS) == 2  # noqa: PLR2004 -- 原发 + 流式补发各一
-        assert _REQS[1].url.path == "/v1/chat/completions"
-        assert json.loads(_REQS[1].content)["stream"] is True
-
-    def test_5xx_rescued_by_stream(self) -> None:
-        """502（切模型级）→ 候选枚举空 → 末位 rescue_target 流式补发。"""
-        calls = {"n": 0}
-
-        def handler(_r: httpx.Request) -> httpx.Response:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return json_resp({"error": "x"}, status=502)
-            return httpx.Response(200, content=_sse("流式译文"))
-
-        # 非 loopback base_url：is_free_gateway_url False → 降级臂零探测请求
-        c = _client(
-            _recording(handler), base_url="http://gw.test", stream_fallback=True
-        )
-        r = asyncio.run(c.chat("m1", _MSGS))
-        assert r.content == "流式译文"
-        assert len(_REQS) == 2  # noqa: PLR2004 -- 无 /panel//v1/models 探测噪音
-        posts = [q for q in _REQS if q.url.path == "/v1/chat/completions"]
-        assert len(posts) == 2  # noqa: PLR2004
-        assert json.loads(posts[1].content)["stream"] is True
-
-    def test_knob_off_no_reissue(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """默认关——原 RetryableHTTPError 直接上抛，一个补发请求都不发。"""
-        monkeypatch.delenv(ENV_STREAM_FALLBACK, raising=False)
-        c = _client(_recording(connect_error("refused")))
-        with pytest.raises(cl.RetryableHTTPError):
-            asyncio.run(c.chat("m1", _MSGS))
-        assert len(_REQS) == 1
-
-    def test_auth_error_not_rescued(self) -> None:
-        """401 AuthError 是判定级错误——非 ``_stream_rescuable``，不补发。"""
-        c = _client(
-            _recording(lambda _r: json_resp({"error": "x"}, status=401)),
-            stream_fallback=True,
-        )
-        with pytest.raises(cl.AuthError):
-            asyncio.run(c.chat("m1", _MSGS))
-        assert len(_REQS) == 1
-
-    def test_empty_content_not_rescued(self) -> None:
-        """200 空 content（合同违约族 status=200）不在补发面——只发一次。"""
-        c = _client(
-            _recording(lambda _r: json_resp(chat_payload("   "))),
-            base_url="http://gw.test",  # 免降级臂对 loopback 网关发发现请求
-            stream_fallback=True,
-        )
-        with pytest.raises(cl.EmptyContentError):
-            asyncio.run(c.chat("m1", _MSGS))
-        assert len(_REQS) == 1
-
-    def test_rescue_stream_contract_violation_reraises(self) -> None:
-        """补发 stream 自身 200 合同违约（finish=length）→ 上抛不回落原链。"""
-        calls = {"n": 0}
-
-        def handler(_r: httpx.Request) -> httpx.Response:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                msg = "dead"
-                raise httpx.ConnectError(msg)
-            return httpx.Response(200, content=_sse("半截", finish="length"))
-
-        c = _client(_recording(handler), stream_fallback=True)
-        with pytest.raises(cl.LengthTruncatedError):
-            asyncio.run(c.chat("m1", _MSGS))
-        assert len(_REQS) == 2  # noqa: PLR2004
 
 
 class TestReasoningEffortDialects:

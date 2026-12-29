@@ -1,4 +1,4 @@
-"""LaTeX 半解析管线：pieces / macros / flatten / splice（规格 docs/spec/latex-pipeline.md）。
+"""LaTeX 半解析管线：pieces / macros / inputs / splice（规格 docs/spec/latex-pipeline.md）。
 
 典型用法::
 
@@ -11,7 +11,6 @@
 """
 
 from texlate.latex.api import parse_file, parse_tex
-from texlate.latex.flatten import flatten_inputs
 from texlate.latex.reconstruct import (
     reconstruct,
     validate_result,
@@ -19,7 +18,6 @@ from texlate.latex.reconstruct import (
 )
 
 __all__ = [
-    "flatten_inputs",
     "parse_file",
     "parse_tex",
     "reconstruct",

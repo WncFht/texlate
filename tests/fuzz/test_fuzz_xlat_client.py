@@ -1,95 +1,46 @@
-"""xlat/client.py 对抗性 fuzz——协议形状容忍、URL 闸、脱敏、降级臂不变量。
+"""xlat/client.py 对抗性 fuzz——协议形状容忍、URL 归一、脱敏与记账不变量。
 
-与既有覆盖的分工：``test_xlat_client.py``/``test_xlat_client_wire.py``/
-``test_xlat_freemodel.py`` 钉正向线路与已知分支；本文件做随机/对抗变异，
-把「只许 ``ChatError`` 逃逸」的文档化契约逐面压一遍。
+与既有覆盖的分工：``test_xlat_client.py``/``test_xlat_client_wire.py``
+钉正向线路与已知分支；本文件做随机/对抗变异，把「只许 ``ChatError`` 逃逸」
+的文档化契约逐面压一遍。
 
-不变量清单（观测语义均经 ``tmp/client-fuzz/`` 探针实证）：
+不变量清单：
 
 - ``classify_status``：任意 int 状态码 + 任意 ASCII body/header → 按表分类
   且只回 ``ChatError`` 子类；``retry_after ∈ {None} ∪ [0, 60]``；消息体
   ``HTTP {status}:`` 前缀 + body 截 300。
 - ``_body_retry_after``：任意 JSON 文本 → ``None`` 或 ``[0,60]`` float，
   绝不抛（含 NaN/Infinity/超深嵌套/bool/负值/超限——bool 与越界一律拒）。
-- ``_sse_events``：非 ``data:`` 行与坏 JSON 一律 ``([], False)``；``[DONE]``
-  （strip 后）是唯一 done 触发；well-formed chunk 的事件序保序且
-  kind ∈ {reasoning, content, done}.
 - ``_parse_openai``/``_parse_anthropic``：产出 ``ChatResult`` 时
   ``content.strip()`` 非空、``finish_reason`` 非截断标记、usage 字段为
   int、``latency_s == round(x, 3)``；不静默造 content。
-- ``discover_free_models``：返回集 == 独立 oracle 过滤序（free ∧ promo.active
-  ∧ 非 disabled ∧ 非空 uid ∧ 非空 ``/v1/models`` 交集），panel 序即返回序。
-- ``rank_models``：结果 ⊆ 探活集 ∧ denylist 剔除 ∧ 偏好序在前其余字典序，
-  无重复、确定性。
-- ``probe_model``：任意响应形态只回 ``FreeModel`` 绝不抛（``Exception`` 层
-  全兜）；``probe_ok`` iff 200 ∧ 非空 content ∧ finish ∈ {None, "stop"}。
-- ``is_free_gateway_url``/``provider_for_url``/``normalize_base_url``/
-  ``redact``：任意 str 输入绝不抛；``redact`` 幂等且显式 api_key 值绝不留存。
-- ``chat`` 降级臂：非 switchable 错误（auth/计费/其余 4xx/传输）零探测请求；
-  臂中遇非 switchable 立即上抛该错误；候选全灭上抛**最后**一次失败；
-  候选表不含请求模型自身；``usage_sink`` 每次成功往返恰记一笔。
-- ``fallback_candidates``：并发调用只跑一次发现（锁 + memoize）；结果
-  ≤ ``FALLBACK_MAX_CANDIDATES``；非网关端点恒 ``[]`` 零请求。
+- ``provider_for_url``/``normalize_base_url``/``redact``：任意 str 输入绝不抛；
+  ``redact`` 幂等且显式 api_key 值绝不留存。
+- ``usage_sink``：每次成功往返与 200 终态违约恰记一笔。
 
-缺陷钉账（修复前用 `xfail(strict=True)` 钉住**期望**契约——2026-09-17
-七族 CONFIRMED 全修落地、钉已拆；逃逸计数断言翻转为钉零，非零即回归；
-观测语义类钉用普通断言 + OBSERVED/WONTFIX 注脚）：
+缺陷钉账（2026-09-17 七族 CONFIRMED 全修落地；观测语义类钉用普通断言 + OBSERVED/WONTFIX 注脚）：
 
 - C1 ``_retry_after`` Unicode 数字缝：**FIXED**——``isascii() and isdigit()``
   收窄，上标数字退化为 ``None``（同 HTTP-date 待遇）。
-- C2 ``_sse_events`` 形状缝：**FIXED**——chunk 非 dict/``choices`` 非 list
-  整行跳过；成员/``delta`` 非 dict 逐成员跳过。
 - C3 ``_parse_openai`` 形状缝：**FIXED**——choices/message/usage/details
   容器类型 + content 为 str + usage 字段 ``_usage_int`` 数值化校验，形状错
-  一律 ``MalformedResponseError`` → ``chat`` 降级臂恢复可达。
+  一律 ``MalformedResponseError``。
 - C4 ``_parse_anthropic`` 同族：**FIXED**——error/content/blk/text/
   thinking/usage 同口径校验。
-- C5 ``discover_free_models`` 成员字段缝：**FIXED**——``promo`` 非 dict
-  滤除该成员（对齐 oracle 过滤序）；``context_tokens`` 经 ``_safe_int``
-  coerce 失败退化 0（展示元数据不挡入集）。
-- C6 ``panel_models`` ``models`` 字段不可迭代缝：**FIXED**——非可迭代
-  标量报 ``MalformedResponseError``（对齐 ``list_models`` 同形态口径）；
-  可迭代非 list（str/dict）仍逐成员过滤回 ``[]``。
 - C7 非 ASCII ``api_key``：**FIXED**——``_require_ascii_key`` 在双方言
   header 构造点前置校验，``ChatError``（non-retryable）替代
   ``UnicodeEncodeError`` 裸逃。
-- P1 ``LengthTruncatedError.status``：**FIXED**（评估升级为 CONFIRMED——
-  status=-1 是事实错误字段且把退避倒挂到 ``timeout_floor``）——记
-  ``status=HTTP_OK``，退避与 Empty/Malformed 同档 ``base·2^attempt``。
-- P2 ``httpx.LocalProtocolError``（客户端协议违例——真线上非法 header
-  值如含换行的 api_key 触发）被归 ``RetryableHTTPError`` 传输重试族，
-  会烧满退避再死。**PLAUSIBLE→OBSERVED**（误分类非破坏；C7 已前置
-  拦掉非 ASCII 子集）。
-- P3 ``usage_sink`` 记 ``payload.model``（响应自报）而非请求模型——
-  网关不回 ``model`` 字段时记 ``""``，回错名时错账。观测语义钉。
-- P4 ``list_models``/``discover`` uid 走 ``str()`` 强转：``None``→``"None"``、
-  ``5``→``"5"``、``""`` 原样收、``true``→``"True"``——垃圾 id 流进
-  模型清单/发现交集。观测语义钉。
-- P5 ``ChatOptions.extra`` 可覆盖 ``model``/``messages``/``stream``
-  键（``body.update(extra)`` 在最后）。观测语义钉——调用方 footgun。
-- P6 ``_anthropic_body`` 对缺 ``role``/``content`` 键或非 dict 成员的
-  messages 裸抛 ``KeyError``/``TypeError``——调用方输入边界无校验。
-  **WONTFIX**（caller-side 输入合同违例，非响应形状逃逸；本波只收
-  wire 侧裸逃面）。
-- P7 ``is_free_gateway_url`` 观测面：只看 host 不看 scheme
-  （``ftp://127.0.0.1`` → True——下游 ``InvalidURL`` fail-closed 兜底）；
-  schemeless ``127.0.0.1:3003`` → False；``urlsplit`` 剥 ``\\t\\r\\n``
-  与 httpx 解析口径分叉（gate 说 loopback、请求期 httpx 拒——
-  分歧方向保守、不放大探测面）。观测语义钉。
-- P8 ``normalize_base_url`` 单次只剥一层已知后缀——
-  ``http://x/v1/v1`` → ``http://x/v1``（非幂等）；大小写敏感
-  （``/V1`` 不剥）。观测语义钉。
-- P9 ``finish_reason``/``model``/``reasoning_content``/``stop_reason``
-  非 str 原样进 ``ChatResult``/``StreamEvent`` 字段（类型污染：
-  ``finish_reason=5``、``model=5``、``delta=["x"]``）。观测语义钉。
-- P10 ``redact`` 模式缝（观测）：``token = x``（``=`` 前空格破模式）/
-  ``password=x``/``key=x`` 不命中模式表；``sk-`` 需 ≥8 位、``sk-ant-``
-  需 ≥4 位；显式 ``api_key`` 字面替换兜底实值。观测语义钉。
-- P11 ``rank_models`` 可对 ``FreeModel(uid="", probe_ok=True)`` 回 ``[""]``
-  （falsy 空串成员）。观测语义钉。
-- P12 ``panel_models`` 与 ``list_models`` 容忍度不对称：顶层标量
-  ``"nope"`` → panel 回 ``[]``、list 抛 ``MalformedResponseError``。
-  观测语义钉。
+- P1 ``LengthTruncatedError.status``：**FIXED**——记 ``status=HTTP_OK``，
+  退避与 Empty/Malformed 同档 ``base·2^attempt``。
+- P2 ``httpx.LocalProtocolError`` 被归 ``RetryableHTTPError`` 传输重试族。
+  **OBSERVED**。
+- P3 ``usage_sink`` 记 ``payload.model``（响应自报）而非请求模型。观测语义钉。
+- P4 ``list_models`` id 走 ``str()`` 强转。观测语义钉。
+- P5 ``ChatOptions.extra`` 可覆盖 ``model``/``messages`` 键。观测语义钉。
+- P6 ``anthropic_body`` 对缺键/非 dict messages 裸抛 ``KeyError``/``TypeError``。**WONTFIX**。
+- P8 ``normalize_base_url`` 单次只剥一层已知后缀；大小写敏感。观测语义钉。
+- P9 ``finish_reason``/``model``/``reasoning_content`` 非 str 原样进 ``ChatResult``。观测语义钉。
+- P10 ``redact`` 模式缝。观测语义钉。
 """
 
 from __future__ import annotations
@@ -103,19 +54,13 @@ import pytest
 from _fuzzkit import fuzz_rng
 from _xlatkit import (
     chat_payload,
-    connect_error,
-    drain,
     json_resp,
     mock_client,
-    panel_entry,
-    recording,
 )
 
 from texlate.xlat import _dialects as dial
-from texlate.xlat import _discovery as disc
 from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
-from texlate.xlat import stream as st
 from texlate.xlat.retry import RetryPolicy, _backoff_delay
 
 if TYPE_CHECKING:
@@ -129,20 +74,12 @@ _BYOK = "https://example.com"  # custom 公网——发现/探活面零放行，
 _ANTHROPIC = "https://api.anthropic.com"
 _MSGS = [{"role": "user", "content": "hi"}]
 _KEY = "test-key-123"
-#: ``probe_model`` 的探活请求指纹（client.py:831）——fake 网关据此区分
-#: 探测与真实请求，否则候选的探活会被错误表打死、降级臂无从枚举。
-_PROBE_TEXT = "Reply with exactly: OK"
 
 _FUZZ_ITERS = 2000
-_FUZZ_ITERS_MED = 800
 _FUZZ_ITERS_WIRE = 250
 
 #: C3/C4 形状缝的历史逃逸族——2026-09-17 修复后应收空，非零即回归
 _PARSE_ESCAPES = (AttributeError, TypeError, ValueError, KeyError, OverflowError)
-#: C2 SSE 形状缝的历史逃逸族——同上应收空
-_SSE_ESCAPES = (AttributeError, TypeError)
-#: C5 discover 成员字段缝的历史逃逸族——同上应收空
-_DISCOVER_ESCAPES = (AttributeError, TypeError, ValueError, OverflowError)
 
 
 def _mock(
@@ -477,132 +414,6 @@ class TestModelSwitchable:
             assert errs._model_switchable(e) == want  # noqa: SLF001
 
 
-# ---------------------------------------------------------------- _sse_events / chat_stream
-
-
-class TestSseEvents:
-    _sse = staticmethod(st._sse_events)  # noqa: SLF001
-
-    def test_fuzz_non_data_lines_never_done(self) -> None:
-        """非 ``data:`` 前缀行恒 ``([], False)``。"""
-        rng = fuzz_rng(20261106)
-        for _ in range(_FUZZ_ITERS):
-            line = "".join(
-                rng.choice('data: [DONE]{}"x,5 \r') for _ in range(rng.randint(0, 20))
-            )
-            if line.startswith("data:"):
-                continue
-            events, done = self._sse(line)
-            assert events == []
-            assert not done
-
-    def test_done_token_forms(self) -> None:
-        """strip 后恰为 ``[DONE]`` 才 done；``data:[DONE]``（无空格）同样。"""
-        for line in ("data: [DONE]", "data:[DONE]", "data:   [DONE]   "):
-            events, done = self._sse(line)
-            assert done
-            assert [e.kind for e in events] == ["done"]
-        for line in ("data: [DONE", "data: [DONE]x", "data: [done]"):
-            events, done = self._sse(line)
-            assert not done
-            assert events == []
-
-    def test_fuzz_json_lines_escape_family(self) -> None:
-        """``data: <随机 JSON>``：产出事件或跳过——绝不静默出 done、零逃逸。"""
-        rng = fuzz_rng(20261107)
-        escapes: dict[str, int] = {}
-        for _ in range(_FUZZ_ITERS):
-            line = f"data: {json.dumps(_gen_json(rng))}"
-            try:
-                events, done = self._sse(line)
-            except _SSE_ESCAPES as e:
-                # C2 已修——任何残余逃逸都记账到族，下方断言钉零
-                escapes[type(e).__name__] = escapes.get(type(e).__name__, 0) + 1
-                continue
-            assert not done  # 只有 [DONE] 字面触发 done
-            for ev in events:
-                assert ev.kind in ("reasoning", "content", "done")
-        assert not escapes  # C2 修复后逃逸面恒空——非零即回归
-
-    @pytest.mark.parametrize(
-        "line",
-        [
-            "data: 5",
-            "data: null",
-            'data: "x"',
-            "data: [1,2]",
-            "data: true",
-            'data: {"choices": 5}',
-            'data: {"choices": "x"}',
-            'data: {"choices": [null]}',
-            'data: {"choices": ["s"]}',
-            'data: {"choices": [{"delta": "x"}]}',
-        ],
-    )
-    def test_bad_shape_lines_skipped(self, line: str) -> None:
-        """C2：非协议形状 data 行应被跳过而非抛出。"""
-        events, done = self._sse(line)
-        assert events == []
-        assert not done
-
-    def test_event_field_type_pollution_observed(self) -> None:
-        """P9 观测：delta/finish_reason 非 str 原样进 ``StreamEvent`` 字段。"""
-        events, _ = self._sse('data: {"choices": [{"delta": {"content": 5}}]}')
-        assert events[0].delta == 5  # noqa: PLR2004 -- 观测：非 str 穿透
-        events, _ = self._sse('data: {"choices": [{"finish_reason": 5}]}')
-        assert events[0].finish_reason == 5  # noqa: PLR2004
-        events, _ = self._sse(
-            'data: {"choices": [{"delta": {"reasoning_content": ["x"]}}]}'
-        )
-        assert events[0].delta == ["x"]
-
-    def test_multi_event_per_line_order(self) -> None:
-        """单 chunk 多事件保序：reasoning → content → done。"""
-        events, done = self._sse(
-            'data: {"choices": [{"delta": {"reasoning_content": "r", '
-            '"content": "c"}, "finish_reason": "stop"}]}'
-        )
-        assert not done
-        assert [e.kind for e in events] == ["reasoning", "content", "done"]
-        assert events[2].finish_reason == "stop"
-
-    def test_stream_bad_chunk_survivable(self) -> None:
-        """C2 e2e：流中夹杂 ``data: 5`` 应不炸流。"""
-        sse = (
-            b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'
-            b"data: 5\n\n"
-            b'data: {"choices":[{"delta":{"content":"b"}}]}\n\n'
-            b"data: [DONE]\n\n"
-        )
-        c = _mock(lambda _r: httpx.Response(200, content=sse))
-
-        events = asyncio.run(drain(c, "m", _MSGS))
-        assert [e.delta for e in events if e.kind == "content"] == ["a", "b"]
-
-    def test_stream_dialect_routed(self) -> None:
-        """``chat_stream`` 按生效方言路由——anthropic client 打 ``/v1/messages``
-        + ``x-api-key``，消费 anthropic SSE 事件族（不再恒走 OpenAI 方言）。"""
-        reqs: list[httpx.Request] = []
-
-        def handler(_r: httpx.Request) -> httpx.Response:
-            sse = (
-                b'data: {"type":"content_block_delta","delta":'
-                b'{"type":"text_delta","text":"hi"}}\n\n'
-                b'data: {"type":"message_stop"}\n\n'
-            )
-            return httpx.Response(200, content=sse)
-
-        c = _mock(recording(handler, reqs), base_url=_ANTHROPIC)
-
-        events = asyncio.run(drain(c, "m", _MSGS))
-        assert reqs[0].url.path == "/v1/messages"
-        assert reqs[0].headers["x-api-key"] == _KEY
-        assert "authorization" not in reqs[0].headers
-        assert json.loads(reqs[0].content)["stream"] is True
-        assert [e.delta for e in events if e.kind == "content"] == ["hi"]
-        assert events[-1].kind == "done"
-
-
 # ---------------------------------------------------------------- _parse_openai / _parse_anthropic
 
 
@@ -699,33 +510,6 @@ class TestParseOpenaiFuzz:
         assert r.finish_reason == 5  # noqa: PLR2004
         assert r.reasoning == 5  # noqa: PLR2004
 
-    def test_malformed_shape_enters_fallback_arm(self) -> None:
-        """C3 修复钉：形状错降级为 ``MalformedResponseError`` → 降级臂正常枚举。
-
-        修复前裸逃 ``AttributeError`` 绕过 ``except ChatError``，零探测直接崩；
-        现在臂触发——panel/v1models/探活请求链走完（候选探活同形状被打死
-        → ``probe_ok=False`` → 候选空 → 上抛最后失败）。
-        """
-        reqs: list[str] = []
-
-        def handler(r: httpx.Request) -> httpx.Response:
-            reqs.append(r.url.path)
-            if r.url.path == "/v1/chat/completions":
-                return json_resp({"choices": [None]})
-            if r.url.path == "/panel/api/models":
-                return json_resp({"models": [panel_entry("alt")]})
-            return json_resp({"data": [{"id": "alt"}]})
-
-        c = _mock(handler)  # loopback 网关——触发发现链
-        with pytest.raises(cl.MalformedResponseError):
-            asyncio.run(c.chat("m1", _MSGS))
-        assert reqs == [
-            "/v1/chat/completions",  # m1 首发
-            "/panel/api/models",  # 降级臂惰性发现
-            "/v1/models",
-            "/v1/chat/completions",  # alt 探活（同形状 → probe_ok=False）
-        ]
-
 
 class TestParseAnthropicFuzz:
     def test_fuzz_payload_escape_family(self) -> None:
@@ -795,176 +579,15 @@ class TestParseAnthropicFuzz:
             asyncio.run(c.chat("m", ["notadict"]))
 
 
-# ---------------------------------------------------------------- discover / panel / list_models
+# ---------------------------------------------------------------- list_models
 
 
-class TestDiscoverFuzz:
-    def _gateway(
-        self,
-        members: list[dict[str, Any]],
-        v1: list[str],
-        probed: list[str],
-    ) -> Callable[[httpx.Request], httpx.Response]:
-        def handler(req: httpx.Request) -> httpx.Response:
-            if req.url.path == "/panel/api/models":
-                return json_resp({"models": members})
-            if req.url.path == "/v1/models":
-                return json_resp({"data": [{"id": u} for u in v1]})
-            if req.url.path == "/v1/chat/completions":
-                probed.append(str(json.loads(req.content)["model"]))
-                return json_resp(chat_payload("OK"))
-            return httpx.Response(404)
-
-        return handler
-
-    @staticmethod
-    def _oracle(members: list[dict[str, Any]], v1: set[str]) -> list[str]:
-        """发现过滤的独立重放（只覆盖良形字段——畸形属 C5 逃逸面）。
-
-        镜像 client.py:877-887 判定序：cost_tier → disabled → promo.active
-        → uid 非空 → 非空 v1 交集（空 v1 不过滤——``/v1/models`` 挂了
-        退化为只信 panel）。
-        """
-        out = []
-        for m in members:
-            if m.get("cost_tier") != "free":
-                continue
-            if m.get("disabled"):
-                continue
-            promo = m.get("promo")
-            if not isinstance(promo, dict) or not promo.get("active"):
-                continue
-            uid = str(m.get("uid") or "")
-            if not uid or (v1 and uid not in v1):
-                continue
-            out.append(uid)
-        return out
-
-    def test_fuzz_members_oracle(self) -> None:
-        """随机 panel 成员集 → 返回 uid 序 == 独立 oracle 或落 C5 逃逸族。"""
-        rng = fuzz_rng(20261110)
-        escapes = 0
-        for _ in range(_FUZZ_ITERS_MED):
-            members = [
-                {
-                    "uid": rng.choice(["a", "b", "c", "", 5, None]),
-                    "cost_tier": rng.choice(["free", "paid", "FREE", 5]),
-                    "disabled": rng.choice([False, True, "", "yes"]),
-                    "promo": rng.choice(
-                        [
-                            {"active": True},
-                            {"active": False},
-                            {"active": 1},
-                            {},
-                            "yes",
-                            None,
-                        ]
-                    ),
-                    "context_tokens": rng.choice([0, 131072, "abc", True, None]),
-                }
-                for _ in range(rng.randint(0, 5))
-            ]
-            v1 = rng.choice([[], ["a"], ["a", "b", "c"]])
-            probed: list[str] = []
-            c = _mock(self._gateway(members, v1, probed))
-            try:
-                got = asyncio.run(c.discover_free_models(probe=False))
-            except _DISCOVER_ESCAPES:
-                escapes += 1  # C5 已修——残余逃逸记账，下方断言钉零
-                continue
-            # 无逃逸 ⇒ oracle 必须精确复现（promo 非 dict 滤除、ctx coerce 0）
-            assert [m.uid for m in got] == self._oracle(members, set(v1))
-        assert escapes == 0  # C5 修复后逃逸面恒空——非零即回归
-
-    @pytest.mark.parametrize(
-        "member",
-        [
-            panel_entry("a", promo="yes"),
-            panel_entry("a", promo=1),
-            panel_entry("a", promo=[{"active": True}]),
-            panel_entry("a", context_tokens="abc"),
-            panel_entry("a", context_tokens=[1]),
-        ],
-    )
-    def test_malformed_member_typed(self, member: dict[str, Any]) -> None:
-        """C5：畸形成员应类型化报错或跳过，不裸逃。"""
-        probed: list[str] = []
-        c = _mock(self._gateway([member], ["a"], probed))
-        try:
-            out = asyncio.run(c.discover_free_models(probe=False))
-        except cl.ChatError:
-            return  # 类型化错误属可接受修复
-        assert isinstance(out, list)
-
-    def test_context_tokens_inf_coerced_zero(self) -> None:
-        """C5 修复钉：``context_tokens: 1e999`` → coerce 0，成员照常入集（修复前 ``OverflowError`` 裸逃）。"""
-
-        def handler(req: httpx.Request) -> httpx.Response:
-            if req.url.path == "/panel/api/models":
-                return httpx.Response(
-                    200,
-                    text=(
-                        '{"models":[{"uid":"a","cost_tier":"free",'
-                        '"promo":{"active":true},"context_tokens":1e999}]}'
-                    ),
-                )
-            if req.url.path == "/v1/models":
-                return json_resp({"data": [{"id": "a"}]})
-            return json_resp(chat_payload("OK"))
-
-        c = _mock(handler)
-        out = asyncio.run(c.discover_free_models(probe=False))
-        assert [m.uid for m in out] == ["a"]
-        assert out[0].context_tokens == 0
-
-    def test_malformed_member_filtered_via_fallback_observed(self) -> None:
-        """C5 修复钉：``promo`` 非 dict 成员在过滤层被剔除——
-        ``fallback_candidates`` 得 ``[]``（修复前靠臂级 ``except Exception`` 兜底）。"""
-        c = _mock(self._gateway([panel_entry("a", promo="yes")], ["a"], []))
-        assert asyncio.run(c.fallback_candidates()) == []
-
-    def test_member_field_coercion_observed(self) -> None:
-        """P4 观测：uid/end_date 走 ``str()`` 强转——``5``→``"5"``、
-        ``["x"]``→``"['x']"``、``2026``→``"2026"``；truthy ``active``/
-        ``disabled`` 按真值计。"""
-        probed: list[str] = []
-        members = [
-            panel_entry(5),
-            panel_entry(["x"]),
-            panel_entry("gone", disabled="yes"),
-            panel_entry("live", promo={"active": "yes", "end_date": 2026}),
-        ]
-        c = _mock(self._gateway(members, [], probed))
-        out = asyncio.run(c.discover_free_models(probe=False))
-        assert [m.uid for m in out] == ["5", "['x']", "live"]
-        assert out[-1].promo_end == "2026"
-
-
-class TestListPanelAsymmetry:
-    def test_scalar_toplevel_asymmetry_observed(self) -> None:
-        """P12 观测：顶层标量 ``"nope"`` → panel 回 ``[]``、list 抛 Malformed。"""
+class TestListModelsFuzz:
+    def test_scalar_toplevel_malformed(self) -> None:
+        """顶层标量 ``"nope"`` → list_models 抛 MalformedResponseError。"""
         c = _mock(lambda _r: json_resp("nope"), base_url=_BYOK)
-        assert asyncio.run(c.panel_models()) == []
         with pytest.raises(cl.MalformedResponseError):
             asyncio.run(c.list_models())
-
-    @pytest.mark.parametrize("field", [5, True])
-    def test_noniterable_models_field_typed(self, field: object) -> None:
-        """C6：``{"models": <非可迭代>}`` 应与 ``list_models`` 同口径 ``MalformedResponseError``。"""
-        c = _mock(lambda _r: json_resp({"models": field}), base_url=_BYOK)
-        with pytest.raises(cl.MalformedResponseError):
-            asyncio.run(c.panel_models())
-
-    def test_iterable_nondict_models_filtered_observed(self) -> None:
-        """观测：``models`` 为 str/dict/混合 list → 逐成员 dict 过滤。"""
-        for field, want in [
-            ("s", []),
-            ({"a": 1}, []),
-            ([[1], {"uid": "x"}, "junk"], [{"uid": "x"}]),
-            (None, []),
-        ]:
-            c = _mock(lambda _r, f=field: json_resp({"models": f}), base_url=_BYOK)
-            assert asyncio.run(c.panel_models()) == want
 
     def test_list_models_id_coercion_observed(self) -> None:
         """P4 观测：``str(m["id"])`` 强转——``None``→``"None"``、``""`` 原样、
@@ -986,69 +609,12 @@ class TestListPanelAsymmetry:
         assert asyncio.run(c.list_models()) == ["None", "5", "", "True", "['x']"]
 
 
-# ---------------------------------------------------------------- rank_models
-
-
-class TestRankModelsFuzz:
-    def test_fuzz_oracle(self) -> None:
-        """随机 FreeModel 集 → 偏好序前缀 + 其余字典序，无重复、∈ 探活集。"""
-        rng = fuzz_rng(20261111)
-        pool = [
-            "swe-2-medium",
-            "swe-2-high",
-            "swe-2-max",
-            "glm-5-2",
-            "a",
-            "zz",
-            "swe-1-7",
-        ]
-        for _ in range(_FUZZ_ITERS):
-            discovered = [
-                cl.FreeModel(uid=u, probe_ok=rng.random() < 0.6)  # noqa: PLR2004
-                for u in (rng.choice(pool) for _ in range(rng.randint(0, 8)))
-            ]
-            out = disc.rank_models(discovered)
-            alive = {m.uid for m in discovered if m.probe_ok} - set(
-                disc.DEFAULT_MODEL_DENYLIST
-            )
-            assert set(out) == alive
-            assert len(out) == len(set(out))
-            pref = [u for u in disc.DEFAULT_MODEL_PREFERENCE if u in alive]
-            assert out[: len(pref)] == pref
-            assert out[len(pref) :] == sorted(set(out[len(pref) :]))
-
-    def test_empty_uid_edge_observed(self) -> None:
-        """P11 观测：``uid=""`` 探活成员 → ``rank_models`` 回 ``[""]``（falsy 空串）。"""
-        assert disc.rank_models([cl.FreeModel(uid="", probe_ok=True)]) == [""]
-
-    def test_denylist_beats_preference(self) -> None:
-        """denylist 一票否决优先于偏好序。"""
-        out = disc.rank_models(
-            [
-                cl.FreeModel(uid="swe-1-7", probe_ok=True),
-                cl.FreeModel(uid="swe-2-medium", probe_ok=True),
-            ],
-            preference=("swe-1-7", "swe-2-medium"),
-        )
-        assert out == ["swe-2-medium"]
-
-    def test_dup_uid_alive_wins_observed(self) -> None:
-        """观测：同 uid 死/活两条 → 活者胜（set 语义）。"""
-        out = disc.rank_models(
-            [
-                cl.FreeModel(uid="a", probe_ok=True),
-                cl.FreeModel(uid="a", probe_ok=False),
-            ]
-        )
-        assert out == ["a"]
-
-
 # ---------------------------------------------------------------- URL 面
 
 
 class TestUrlSurfaces:
     def test_fuzz_never_raises(self) -> None:
-        """三 URL 函数对任意 str 绝不抛。"""
+        """URL 函数对任意 str 绝不抛。"""
         rng = fuzz_rng(20261112)
         soup = "htp:/@.[]abcXYZ01234:/\t\n\x00é²-_%~?#&="
         for _ in range(_FUZZ_ITERS):
@@ -1061,43 +627,13 @@ class TestUrlSurfaces:
                 "openai",
                 "custom",
             )
-            assert isinstance(disc.is_free_gateway_url(u), bool)
             assert isinstance(cl.normalize_base_url(u), str)
 
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "http://127.0.0.1.evil.com:3003",
-            "http://localhost.attacker.example:3003",
-            "http://evil.ts.net.attacker.example:3003",
-            "http://100.63.255.255:3003",
-            "http://100.128.0.0:3003",
-            "http://2130706433:3003",  # 127.0.0.1 十进制编码——严格闸不认
-            "http://0x7f.0.0.1:3003",  # 十六进制编码——同上
-            "http://127.0.0.1.:3003",  # 尾点 loopback——保守 miss
-            "http://ts.net:3003",  # 裸 ts.net 无子域
-            "http://%6cocalhost:3003",  # %-编码不展开
-            "http://[fd7a:115c:a1e0::1]:3003",  # tailnet IPv6——V4 网段外保守 miss
-        ],
-    )
-    def test_hostile_lookalikes_rejected(self, url: str) -> None:
-        """自由网关闸的敌意同形面一律拒——探活面不外溢。"""
-        assert not disc.is_free_gateway_url(url)
-
-    def test_scheme_ignored_observed(self) -> None:
-        """P7 观测：闸只看 host——``ftp://``/protocol-relative 也认 loopback。"""
-        assert disc.is_free_gateway_url("ftp://127.0.0.1:3003")
-        assert disc.is_free_gateway_url("//127.0.0.1:3003")
-        # schemeless 无 host → 保守 miss
-        assert not disc.is_free_gateway_url("127.0.0.1:3003")
-
     def test_urlsplit_ws_stripping_divergence_observed(self) -> None:
-        """P7 观测：``urlsplit`` 剥 ``\\t\\r\\n`` → 闸/provider 认 ``localhost``；
-        httpx 请求期以 ``InvalidURL`` 拒——gate/actual 分歧方向保守（探测
-        请求根本发不出）。"""
+        """``urlsplit`` 剥 ``\\t\\r\\n`` → provider 认 ``localhost``；
+        httpx 请求期以 ``InvalidURL`` 拒。"""
         u = "http://local\nhost:3003"
         assert cl.provider_for_url(u) == "gateway"
-        assert disc.is_free_gateway_url(u)
         c = _mock(lambda _r: json_resp(chat_payload("OK")), base_url=u)
         with pytest.raises(cl.ChatError, match="invalid request URL"):
             asyncio.run(c.chat("m1", _MSGS))
@@ -1106,8 +642,6 @@ class TestUrlSurfaces:
         """``@`` 后才是真 host——userinfo 伪装不改变判定。"""
         assert cl.provider_for_url("http://evil.com@127.0.0.1:3003") == "gateway"
         assert cl.provider_for_url("http://127.0.0.1@evil.com:3003") == "custom"
-        assert disc.is_free_gateway_url("http://user:pass@100.64.0.1:3003")
-        assert not disc.is_free_gateway_url("http://user:pass@100.64.0.1.evil.com")
 
     def test_normalize_not_idempotent_observed(self) -> None:
         """P8 观测：单调用只剥一层已知后缀——叠层后缀需多次调用。"""
@@ -1220,16 +754,14 @@ class TestRequestAssembly:
         assert h["anthropic-version"] == "2023-06-01"
 
     def test_extra_overrides_protocol_keys_observed(self) -> None:
-        """P5 观测：``extra`` 可覆盖 ``model``/``messages``/``stream``。"""
+        """P5 观测：``extra`` 可覆盖 ``model``/``messages``。"""
         body = dial.openai_body(
             "m1",
             _MSGS,
-            cl.ChatOptions(extra={"model": "evil", "messages": [], "stream": False}),
-            stream=True,
+            cl.ChatOptions(extra={"model": "evil", "messages": []}),
         )
         assert body["model"] == "evil"
         assert body["messages"] == []
-        assert body["stream"] is False
 
     def test_provider_override_wins(self) -> None:
         """显式 ``provider`` 压过 host 识别——custom host 走 anthropic 方言。"""
@@ -1271,101 +803,7 @@ class TestRequestAssembly:
         assert ei.value.status < 0
 
 
-# ---------------------------------------------------------------- chat() 降级臂 / sink
-
-
-class TestFallbackArm:
-    def _gateway(
-        self,
-        chat_status: dict[str, int],
-        uids: tuple[str, ...] = ("aa-free", "zz-free"),
-    ) -> Callable[[httpx.Request], httpx.Response]:
-        """panel 报 uids 全活（探活恒 200）；真实 chat 按 chat_status 回码。"""
-
-        def handler(req: httpx.Request) -> httpx.Response:
-            if req.url.path == "/panel/api/models":
-                return json_resp({"models": [panel_entry(u) for u in uids]})
-            if req.url.path == "/v1/models":
-                return json_resp({"data": [{"id": u} for u in uids]})
-            if req.url.path == "/v1/chat/completions":
-                body = json.loads(req.content)
-                uid = str(body["model"])
-                if body["messages"][0]["content"] == _PROBE_TEXT:
-                    return json_resp(chat_payload("OK", model=uid))  # 探活恒活
-                status = chat_status.get(uid, 200)
-                if status != 200:  # noqa: PLR2004
-                    return json_resp({"e": 1}, status=status)
-                return json_resp(chat_payload("OK", model=uid))
-            return httpx.Response(404)
-
-        return handler
-
-    def test_mid_arm_non_switchable_aborts(self) -> None:
-        """臂中遇非 switchable（401）立即上抛该错误——后续候选不再试。"""
-        posts: list[str] = []
-
-        def spy(r: httpx.Request) -> httpx.Response:
-            if r.url.path == "/v1/chat/completions":
-                body = json.loads(r.content)
-                if body["messages"][0]["content"] != _PROBE_TEXT:
-                    posts.append(str(body["model"]))
-            return self._gateway({"first": 503, "aa-free": 401})(r)
-
-        c = _mock(spy)
-        with pytest.raises(cl.AuthError):
-            asyncio.run(c.chat("first", _MSGS))
-        assert posts == ["first", "aa-free"]  # zz-free 未被触及
-
-    def test_all_fail_raises_last_observed(self) -> None:
-        """候选全灭上抛**最后**一次失败——非首发错误。"""
-        c = _mock(self._gateway({"m": 500, "aa-free": 503, "zz-free": 429}))
-        with pytest.raises(cl.RetryableHTTPError) as ei:
-            asyncio.run(c.chat("m", _MSGS))
-        assert ei.value.status == 429  # noqa: PLR2004 -- 最后一个候选的错误
-
-    def test_requested_model_skipped_in_candidates(self) -> None:
-        """候选表含请求模型自身时跳过——不原地重打。"""
-        posts: list[str] = []
-
-        def spy(r: httpx.Request) -> httpx.Response:
-            if r.url.path == "/v1/chat/completions":
-                body = json.loads(r.content)
-                if body["messages"][0]["content"] != _PROBE_TEXT:
-                    posts.append(str(body["model"]))
-            return self._gateway({"aa-free": 503}, uids=("aa-free", "zz-free"))(r)
-
-        c = _mock(spy)
-        r = asyncio.run(c.chat("aa-free", _MSGS))
-        assert r.model == "zz-free"
-        assert posts == ["aa-free", "zz-free"]
-
-    def test_concurrent_discovery_single_flight(self) -> None:
-        """并发 ``fallback_candidates`` 只跑一次发现（锁 + memoize）。"""
-        panels: list[httpx.Request] = []
-
-        def spy(r: httpx.Request) -> httpx.Response:
-            if r.url.path == "/panel/api/models":
-                panels.append(r)
-            return self._gateway({})(r)
-
-        c = _mock(spy)
-
-        async def go() -> list[list[str]]:
-            return list(
-                await asyncio.gather(*(c.fallback_candidates() for _ in range(8)))
-            )
-
-        outs = asyncio.run(go())
-        assert len(panels) == 1
-        assert all(o == outs[0] for o in outs)
-
-    def test_candidates_capped(self) -> None:
-        """候选表 ≤ ``FALLBACK_MAX_CANDIDATES``——发现更多也截。"""
-        uids = ("swe-2-medium", "swe-2-high", "swe-2-max", "glm-5-2", "zz5")
-        c = _mock(self._gateway({}, uids=uids))
-        out = asyncio.run(c.fallback_candidates())
-        assert out == list(uids[: disc.FALLBACK_MAX_CANDIDATES])
-        assert disc.FALLBACK_MAX_CANDIDATES == 3  # noqa: PLR2004
+# ---------------------------------------------------------------- usage_sink
 
 
 class TestUsageSinkFuzz:
@@ -1419,46 +857,6 @@ class TestUsageSinkFuzz:
         )
         asyncio.run(c.chat("requested-model", _MSGS))
         assert recs[0]["model"] == ""
-
-
-# ---------------------------------------------------------------- probe_model
-
-
-class TestProbeFuzz:
-    def test_fuzz_never_raises_oracle(self) -> None:
-        """任意响应形态只回 ``FreeModel``——``probe_ok`` 与独立判据一致。"""
-        rng = fuzz_rng(20261117)
-        for _ in range(_FUZZ_ITERS_WIRE):
-            status = rng.choice([200, 200, 200, 429, 500, 503])
-            payload = _gen_openai_payload(rng)
-            c = _mock(
-                lambda _r, p=payload, s=status: httpx.Response(s, text=json.dumps(p))
-            )
-            fm = asyncio.run(c.probe_model("m1"))  # 任意形状绝不抛
-            assert isinstance(fm, cl.FreeModel)
-            assert fm.probe_latency_s >= 0
-            if status != 200:  # noqa: PLR2004
-                assert not fm.probe_ok
-                # probe 复用 _chat_once——错误是 classify_status 口径带 body 摘要
-                assert fm.probe_error.startswith(f"HTTP {status}:")
-            elif fm.probe_ok:
-                # oracle：content 非空白 ∧ finish 归一后 ∈ {"", stop, end_turn,
-                # stop_sequence}（_parse_openai `or ""` 归一 + probe 接受集）
-                choices = payload.get("choices")
-                ch = choices[0] if isinstance(choices, list) and choices else {}
-                content = (ch.get("message") or {}).get("content") or ""
-                assert content.strip()
-                fin = ch.get("finish_reason") or ""
-                assert fin in ("", "stop", "end_turn", "stop_sequence")
-            else:
-                assert fm.probe_error
-
-    def test_probe_error_capped_200(self) -> None:
-        """观测：异常文本进 ``probe_error`` 截 200 字符。"""
-        c = _mock(connect_error("x" * 500))
-        fm = asyncio.run(c.probe_model("m1"))
-        assert not fm.probe_ok
-        assert len(fm.probe_error) <= 200  # noqa: PLR2004
 
 
 # ---------------------------------------------------------------- 合同违约错误字段语义
@@ -1525,43 +923,3 @@ class TestChatWireFuzz:
             if err is not None and status != 200:  # noqa: PLR2004
                 assert err.status == status
         assert escapes == 0  # C3 修复后逃逸面恒空——非零即回归
-
-    def test_fuzz_stream_only_known_outcomes(self) -> None:
-        """随机 SSE 字节汤 → 事件流 | ChatError（坏形状行跳过）；
-        ``[DONE]`` 之后绝不再产事件。"""
-        rng = fuzz_rng(20261119)
-        escapes = 0
-        soup_lines = [
-            'data: {"choices":[{"delta":{"content":"x"}}]}',
-            'data: {"choices":[{"finish_reason":"stop"}]}',
-            "data: [DONE]",
-            "data: {bad json}",
-            "data: 5",
-            ": comment",
-            "",
-            "data: null",
-            "junk line",
-        ]
-        for _ in range(_FUZZ_ITERS_WIRE):
-            lines = [rng.choice(soup_lines) for _ in range(rng.randint(0, 8))]
-            body = ("\n\n".join(lines) + "\n\n").encode()
-            c = _mock(lambda _r, b=body: httpx.Response(200, content=b))
-            try:
-                events = asyncio.run(drain(c, "m", _MSGS))
-            except cl.ChatError:
-                continue
-            except _SSE_ESCAPES:
-                escapes += 1  # C2 已修——残余逃逸记账，末尾断言钉零
-                continue
-            # [DONE] 命中即 return——其后行不得产事件
-            done_idx = next(
-                (i for i, ln in enumerate(lines) if ln.strip() == "data: [DONE]"),
-                len(lines),
-            )
-            live = lines[:done_idx]
-            max_content = sum('content":"x"' in ln for ln in live)
-            got_content = sum(
-                1 for e in events if e.kind == "content" and e.delta == "x"
-            )
-            assert got_content == max_content
-        assert escapes == 0  # C2 修复后逃逸面恒空——非零即回归

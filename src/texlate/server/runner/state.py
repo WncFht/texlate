@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.core.config import ENV_COMPILE_TIMEOUT, env_float, opt_switch
 from texlate.core.fs import sha256_file
+from texlate.core.logging import scrub
 from texlate.core.sent_split import normalize_sent_groups
 from texlate.pipeline.config import (
     chunk_error_code,
@@ -22,7 +23,6 @@ from texlate.pipeline.share import (
     share_manifest,
 )
 from texlate.server._common import confine_task_path, published_input_root
-from texlate.server.logredact import scrub
 from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,

@@ -68,9 +68,7 @@ from texlate.xlat._dialects import ChatOptions, ChatResult, Usage
 from texlate.xlat._errors import (
     ChatError,
     LengthTruncatedError,
-    _stream_rescuable,
 )
-from texlate.xlat.stream import _chat_via_stream
 from texlate.xlat.validate import (
     FRAGILE_BS,
     FRAGILE_CHARS,
@@ -407,15 +405,9 @@ def _wire_call(cli, model, messages, *, options=None, timeout_s=None):
     via_stream = False
     unmetered = False
     try:
-        try:
-            res = cli._pump.run(
-                client._chat_once(model, messages, opts, req_timeout=timeout)
-            )
-        except ChatError as e:
-            if not _stream_rescuable(e):
-                raise
-            via_stream = True
-            res = cli._pump.run(_chat_via_stream(client, model, messages, opts))
+        res = cli._pump.run(
+            client._chat_once(model, messages, opts, req_timeout=timeout)
+        )
     except LengthTruncatedError as e:
         # PaidSession 只对返回值记账；空截断也须先入账再由格内策略重试。
         unmetered = e.usage is None

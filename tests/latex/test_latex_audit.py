@@ -13,7 +13,6 @@ from _fuzzkit import fuzz_rng
 from conftest import DOC, blob, ph_bodies, scan_doc
 
 from texlate.latex import parse_file, parse_tex, reconstruct
-from texlate.latex.flatten import flatten_inputs
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import validate_result
@@ -163,34 +162,29 @@ def test_audit_protect_call_opt_not_across_parbreak() -> None:
     assert not any("[opt]" in v for v in res.ph_map.values())
 
 
-# ---------------------------------------------------------------- flatten
+# ---------------------------------------------------------------- input 边界
 
 
-def test_audit_flatten_verb_eol_cap(tmp_path: Path) -> None:
-    r"""flatten 的 ``\\verb`` 定界搜索带 EOL 上限（对齐 scanner W9 修复）。
+def test_audit_input_verb_eol_cap(tmp_path: Path) -> None:
+    r"""``\\verb`` 定界搜索带 EOL 上限（对齐 scanner W9 修复）。
 
     跨行找闭符会把下一行的 ``\\input`` 误吞进假 verb 体 → 真实 include 丢失。
     """
     Path(tmp_path, "real.tex").write_text("REALFILE", encoding="utf-8")
-    tex = "a \\verb|never closed\n\\input{real}\nb | later"
-    out = flatten_inputs(tex, str(tmp_path))
+    main = Path(tmp_path, "main.tex")
+    main.write_text("a \\verb|never closed\n\\input{real}\nb | later", encoding="utf-8")
+    res = parse_file(main)
     # verb 在行尾终止 → \input{real} 正常触发并展开
-    assert "REALFILE" in out
+    assert "REALFILE" in res.vtex
 
 
-def test_audit_flatten_lstinline_opt_prefix(tmp_path: Path) -> None:
-    r"""``\\lstinline[opt]|x|`` 的 ``[opt]`` 在 flatten 也被跳过。"""
+def test_audit_input_lstinline_opt_prefix(tmp_path: Path) -> None:
+    r"""``\\lstinline[opt]|x|`` 的 ``[opt]`` 跳过后体内的 ``\\input`` 不展开。"""
     Path(tmp_path, "real.tex").write_text("REALFILE", encoding="utf-8")
-    tex = "\\lstinline[language=T]|\\input{real}| rest"
-    out = flatten_inputs(tex, str(tmp_path))
-    assert "REALFILE" not in out  # lstinline 内容里的 \input 不得展开
-
-
-def test_audit_flatten_endinput_truncates() -> None:
-    r"""``\\endinput`` 丢弃当前文件余下内容（TeX 语义；corpus 24 文件在用）。"""
-    out = flatten_inputs("keep \\endinput discarded", "definitely-no-such-dir")
-    assert "discarded" not in out
-    assert "keep" in out
+    main = Path(tmp_path, "main.tex")
+    main.write_text("\\lstinline[language=T]|\\input{real}| rest", encoding="utf-8")
+    res = parse_file(main)
+    assert "REALFILE" not in res.vtex  # lstinline 内容里的 \input 不得展开
 
 
 def test_audit_scanner_endinput_cutoff() -> None:

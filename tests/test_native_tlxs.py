@@ -588,26 +588,10 @@ class TestPipelineSentGroups:
 
 
 class TestServerStoreAndInvalidation:
-    """SQLite ``chunks.sent_groups`` 迁移/往返与各修订路径失效保护。"""
+    """SQLite ``chunks.sent_groups`` 往返与各修订路径失效保护。"""
 
-    def test_sqlite_migration_and_roundtrip(self, tmp_path: Path) -> None:
-        import sqlite3  # noqa: PLC0415
-
+    def test_sqlite_sent_groups_roundtrip(self, tmp_path: Path) -> None:
         db = tmp_path / "texlate.db"
-        # 模拟缺 sent_groups 列的旧库（user_version=6）
-        raw = sqlite3.connect(str(db))
-        raw.execute(
-            "CREATE TABLE chunks ("
-            " task_id TEXT NOT NULL, seq INTEGER NOT NULL, chunk_id TEXT NOT NULL,"
-            " src_file TEXT NOT NULL, byte_start INTEGER NOT NULL, byte_end INTEGER NOT NULL,"
-            " kind TEXT NOT NULL, src_text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',"
-            " translation TEXT, error_code TEXT, attempts INTEGER NOT NULL DEFAULT 0,"
-            " warnings TEXT, PRIMARY KEY (task_id, chunk_id), UNIQUE (task_id, seq))"
-        )
-        raw.execute("PRAGMA user_version = 6")
-        raw.commit()
-        raw.close()
-
         store = Store(db)
         store.open()
         try:

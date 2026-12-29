@@ -21,6 +21,7 @@ from texlate.arxiv.unpack import UnpackError
 from texlate.channels import ChannelStore
 from texlate.compile.engine import InjectRejectError
 from texlate.core.config import translator_mode
+from texlate.core.logging import scrub
 from texlate.export.common import ExportError
 from texlate.pipeline.config import (
     BuildArtifacts,
@@ -37,7 +38,6 @@ from texlate.server.auth import (
     resolve_auth,
     routed_auth,
 )
-from texlate.server.logredact import scrub
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
 from texlate.server.runner.state import (
     COMPILE_TIMEOUT,

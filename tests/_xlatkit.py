@@ -19,14 +19,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-def mock_client(  # noqa: PLR0913 -- 透传 ChatClient 构造面，kwarg 名即接口
+def mock_client(
     handler: Callable[[httpx.Request], httpx.Response],
     *,
     base_url: str,
     api_key: str,
     usage_sink: Callable[[cl.UsageRecord], None] | None = None,
     dialect: str | None = None,
-    stream_fallback: bool | None = None,
 ) -> cl.ChatClient:
     """MockTransport 注入的 ChatClient（外部 http client，``_own=False``）。"""
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -36,7 +35,6 @@ def mock_client(  # noqa: PLR0913 -- 透传 ChatClient 构造面，kwarg 名即�
         http=http,
         usage_sink=usage_sink,
         dialect=dialect,
-        stream_fallback=stream_fallback,
     )
 
 
@@ -77,23 +75,6 @@ def json_resp(payload: object, status: int = 200, **headers: str) -> httpx.Respo
     return httpx.Response(status, json=payload, headers=httpx.Headers(headers))
 
 
-def panel_entry(uid: object, **kw: object) -> dict[str, Any]:
-    """``/panel/api/models`` 条目合成——``**kw`` 覆盖/附加任意字段。
-
-    ``uid`` 刻意不收 ``str``——fuzz/对抗面会喂 ``5``/``["x"]`` 等非 str 成员。
-    """
-    base: dict[str, Any] = {
-        "uid": uid,
-        "cost_tier": "free",
-        "promo": {"active": True, "end_date": "2026-10-01"},
-        "context_tokens": 131072,
-        "max_output_tokens": 8192,
-        "supports_thinking": True,
-    }
-    base.update(kw)
-    return base
-
-
 def connect_error(msg: str) -> Callable[[httpx.Request], httpx.Response]:
     """恒 ``httpx.ConnectError`` 的 boom handler（传输错误族钉件）。"""
 
@@ -101,10 +82,3 @@ def connect_error(msg: str) -> Callable[[httpx.Request], httpx.Response]:
         raise httpx.ConnectError(msg)
 
     return boom
-
-
-async def drain(
-    c: cl.ChatClient, model: str, msgs: list[dict[str, str]]
-) -> list[cl.StreamEvent]:
-    """``chat_stream`` 全量收集——MockTransport 下的 drain idiom 单源。"""
-    return [ev async for ev in c.chat_stream(model, msgs)]

@@ -51,7 +51,6 @@ class TestProviderAwareOpenAIDialect:
             model="deepseek-chat",
             messages=_MSGS,
             options=cl.ChatOptions(reasoning_effort="none", max_tokens=512),
-            stream=False,
             provider="deepseek",
         )
         assert b_off["thinking"] == {"type": "disabled"}
@@ -64,7 +63,6 @@ class TestProviderAwareOpenAIDialect:
             model="deepseek-reasoner",
             messages=_MSGS,
             options=cl.ChatOptions(reasoning_effort="high", max_tokens=512),
-            stream=False,
             provider="deepseek",
         )
         assert b_on["thinking"] == {"type": "enabled"}
@@ -79,7 +77,6 @@ class TestProviderAwareOpenAIDialect:
             model="qwen3",
             messages=_MSGS,
             options=cl.ChatOptions(reasoning_effort="none", max_tokens=512),
-            stream=False,
             provider="qwen",
         )
         assert b_off["enable_thinking"] is False
@@ -92,7 +89,6 @@ class TestProviderAwareOpenAIDialect:
             model="qwen3",
             messages=_MSGS,
             options=cl.ChatOptions(reasoning_effort="medium", max_tokens=512),
-            stream=False,
             provider="qwen",
         )
         assert b_on.get("enable_thinking") is not True
@@ -107,7 +103,6 @@ class TestProviderAwareOpenAIDialect:
             model="Anthropic/claude-3.7-sonnet",
             messages=orig_msgs,
             options=cl.ChatOptions(reasoning_effort="none", max_tokens=512),
-            stream=False,
             provider="openrouter",
         )
         assert b_claude["reasoning"] == {"enabled": False}
@@ -129,7 +124,6 @@ class TestProviderAwareOpenAIDialect:
             model="google/gemini-2.5-pro",
             messages=orig_msgs,
             options=cl.ChatOptions(reasoning_effort="low", max_tokens=512),
-            stream=False,
             provider="openrouter",
         )
         assert b_gem["reasoning"] == {"effort": "low"}
@@ -143,7 +137,6 @@ class TestProviderAwareOpenAIDialect:
             model="openai/gpt-5",
             messages=orig_msgs,
             options=cl.ChatOptions(reasoning_effort="high", max_tokens=512),
-            stream=False,
             provider="openrouter",
         )
         assert b_oa["reasoning"] == {"effort": "high"}
@@ -157,7 +150,6 @@ class TestProviderAwareOpenAIDialect:
             model="anthropic/claude-sonnet-4",
             messages=_MSGS,
             options=cl.ChatOptions(reasoning_effort="none", max_tokens=512),
-            stream=False,
             provider=cl.provider_for_url("https://api.o10.top"),
         )
         assert body["reasoning_effort"] == "none"
