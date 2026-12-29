@@ -91,6 +91,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             alignment: { kind: "pages" },
             documents: {
                 original: { url: "/en.pdf", version: "v1", pages: 2 },
+                translated: { url: "/zh.pdf", version: "v1", pages: 2 },
             },
             dual_url: "/api/files/t_par/dual.json?version=abc123",
             reading: { mode: "translated", zoom: "125%", sync: false },
@@ -101,7 +102,10 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             expect(store.zoom()).toBe("125%");
             expect(store.syncing()).toBe(false);
         });
+        // PDF 视图在首屏落地（pdfSettled）前不拉 dual.json，避免抢占连接池
         expect(store.dual()).toBeUndefined();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        store.setPdfSettled(true);
         await vi.waitFor(() =>
             expect(globalThis.fetch).toHaveBeenCalledTimes(1),
         );
@@ -180,12 +184,12 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
     });
 
     it("preserveReading 重载失败时保留既有 dual，首载失败时落 null 防卡 loading", async () => {
-        vi.spyOn(api, "reader").mockResolvedValue({
+        vi.spyOn(api, "reader").mockImplementation(async () => ({
             view: "html",
             alignment: { kind: "pages" },
             documents: {},
             reading: { mode: "original", zoom: "75%" },
-        });
+        }));
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "snapshot").mockResolvedValue(
             snap("t_keep_dual", { status: "done", published_rev: 1 }),
@@ -216,7 +220,9 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             revKey: "rev:1:done",
             skipSnapshot: true,
         });
-        expect(store.dual()?.chunks?.[0]?.zh).toBe("甲");
+        await vi.waitFor(() =>
+            expect(store.dual()?.chunks?.[0]?.zh).toBe("甲"),
+        );
 
         store.setMode("split");
         await store.loadReader({
@@ -224,7 +230,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             revKey: "rev:2:done",
             skipSnapshot: true,
         });
-        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
         // 既有 dual 不被清空，阅读模式也保留
         expect(store.dual()?.chunks?.[0]?.zh).toBe("甲");
         expect(store.mode()).toBe("split");
@@ -245,7 +251,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             revKey: "rev:1:done",
             skipSnapshot: true,
         });
-        expect(store2.dual()).toBeNull();
+        await vi.waitFor(() => expect(store2.dual()).toBeNull());
         dispose2();
     });
 
@@ -371,14 +377,31 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         dispose();
     });
 
-    it("freshSnap 返回更新终态 rev 时不误标为已加载，允许后续重载新 rev", async () => {
-        taskStore.upsert(
-            snap("t_new_rev", {
-                status: "done",
-                published_rev: 1,
-                last_seq: 1,
-            }),
-        );
+    it("boot() 命中稀疏列表行时延后 snapshot 至次级门控，回包携带更新终态 rev 时重载新 rev", async () => {
+        const sparseRow = {
+            task_id: "t_new_rev",
+            kind: "arxiv" as const,
+            status: "done" as const,
+            progress: 100,
+            message: "",
+            counters: {},
+            error: null,
+            published_rev: 1,
+            last_seq: 1,
+            created_at: 1_700_000_000,
+            updated_at: 1_700_000_000,
+            arxiv_id: null,
+            model: "",
+            published_engine: null,
+            source_name: "",
+            stage: null,
+            target_lang: "zh-CN" as const,
+            title: "Sparse",
+        };
+        vi.spyOn(api, "tasks").mockResolvedValueOnce([sparseRow]);
+        await taskStore.refresh();
+        expect(taskStore.isRich("t_new_rev")).toBe(false);
+
         const readerSpy = vi.spyOn(api, "reader").mockResolvedValue({
             view: "pdf",
             alignment: { kind: "pages" },
@@ -387,21 +410,13 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             },
         });
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
-        vi.spyOn(api, "snapshot")
-            .mockResolvedValueOnce(
-                snap("t_new_rev", {
-                    status: "done",
-                    published_rev: 2,
-                    last_seq: 9,
-                }),
-            )
-            .mockResolvedValue(
-                snap("t_new_rev", {
-                    status: "done",
-                    published_rev: 2,
-                    last_seq: 9,
-                }),
-            );
+        const snapSpy = vi.spyOn(api, "snapshot").mockResolvedValue(
+            snap("t_new_rev", {
+                status: "done",
+                published_rev: 2,
+                last_seq: 9,
+            }),
+        );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -416,6 +431,14 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         });
 
         await vi.waitFor(() => {
+            expect(store.info()?.view).toBe("pdf");
+        });
+        // 首屏 PDF 落地前不发 snapshot
+        expect(snapSpy).not.toHaveBeenCalled();
+
+        store.setPdfSettled(true);
+        await vi.waitFor(() => {
+            expect(snapSpy).toHaveBeenCalledTimes(1);
             expect(readerSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
             expect(store.task()?.published_rev).toBe(2);
         });
@@ -475,7 +498,9 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         await loadPromise;
         expect(fetchSpy).toHaveBeenCalledTimes(1);
         expect(filesSpy).not.toHaveBeenCalled();
-        expect(store.dual()?.chunks?.[0]?.zh).toBe("嗨");
+        await vi.waitFor(() =>
+            expect(store.dual()?.chunks?.[0]?.zh).toBe("嗨"),
+        );
 
         dispose();
     });

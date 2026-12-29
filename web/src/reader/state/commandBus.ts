@@ -128,7 +128,12 @@ export function createCommandBus(
         if (next) setRawShareOpen(false);
         setRawStatsOpen(next);
     };
-    const [refsOpen, setRefsOpen] = createSignal(false);
+    const [refsOpen, setRawRefsOpen] = createSignal(false);
+    const setRefsOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+        const next = typeof v === "function" ? v(refsOpen()) : v;
+        if (next) store.setWantSecondary(true);
+        setRawRefsOpen(next);
+    };
     const [findOpen, setFindOpen] = createSignal(false);
     const [findSeed, setFindSeed] = createSignal<FindQuerySeed | null>(null);
     let findSeedSeq = 0;
@@ -384,6 +389,7 @@ export function createCommandBus(
 
     const openFind = (query?: string) => {
         if (store.mode() === "guide") return;
+        store.setWantSecondary(true);
         const curActive = document.activeElement;
         if (
             curActive instanceof HTMLElement &&

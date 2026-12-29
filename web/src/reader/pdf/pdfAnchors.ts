@@ -104,6 +104,7 @@ export interface PdfPaneProps {
         source?: NavJumpSource,
     ): void;
     onDocTitle?(title: string): void;
+    onSettled?(): void;
     onReload?(): void;
 }
 

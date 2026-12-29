@@ -52,6 +52,10 @@ const [state, setState] = createStore<TasksState>({
     live: {},
 });
 
+const richTasks = new Map<string, string>();
+const richKeyOf = (row: Pick<TaskSnapshot, "published_rev" | "status">) =>
+    `${row.published_rev}:${row.status}`;
+
 const [idIndex, setIdIndex] = createStore<Record<string, number>>({});
 
 function syncIdIndex() {
@@ -140,6 +144,9 @@ const arxivIndex = createRoot(() =>
  * （快照语义——服务端不发即无此值）、等值叶不触写。
  */
 function upsertTask(snap: TaskSnapshot) {
+    if (Object.hasOwn(snap, "warnings")) {
+        richTasks.set(snap.task_id, richKeyOf(snap));
+    }
     const i = rowIndex(snap.task_id);
     if (i < 0) {
         batch(() => {
@@ -202,6 +209,7 @@ function hasHoleOrNull(list: readonly unknown[]): boolean {
 /** 列表行的 null 在详情中对应缺省值。同一轮保留已取得的诊断和产物。 */
 function inheritRich(s: TaskRow, cur: TaskSnapshot | undefined): TaskSnapshot {
     const isRerun = !!cur && isTerminal(cur.status) && !isTerminal(s.status);
+    if (isRerun) richTasks.delete(s.task_id);
     const prior = isRerun ? undefined : cur;
     return {
         ...s,
@@ -343,6 +351,7 @@ function convergeTerminal(taskId: string, s: TaskSnapshot) {
 /** 清理已删任务的观测、水位线、intents 竞态桥与 live 状态（不含 tasks 数组移行）。 */
 function cleanDroppedTaskMeta(taskId: string) {
     ignoreListThrough.set(taskId, listReqSeq);
+    richTasks.delete(taskId);
     tp.drop(taskId);
     forgetTaskEvents(taskId);
     // 竞态桥里指向已删任务的登记一并清——否则 taskByArxiv 在 TTL 内
@@ -635,6 +644,7 @@ export const taskStore = {
      *  pin 默认 true（Reader 聚焦）；列表行内重试传 { pin: false } 防 SSE pin 槽泄漏。 */
     resetLive(taskId: string, opts?: { pin?: boolean }) {
         ignoreListThrough.set(taskId, listReqSeq);
+        richTasks.delete(taskId);
         const pin = opts?.pin ?? true;
         tp.revive(taskId); // 新轮给 SSE 一次复活机会
         tp.unwant(taskId);
@@ -667,6 +677,16 @@ export const taskStore = {
 
     task(taskId: string): TaskSnapshot | undefined {
         return rowOf(taskId);
+    },
+
+    /** 内存中是否已持有该任务当前 rev+status 的完整富快照（非 /api/tasks 稀疏行） */
+    isRich(taskId: string): boolean {
+        const row = rowOf(taskId);
+        return (
+            !!row &&
+            Object.hasOwn(row, "warnings") &&
+            richTasks.get(taskId) === richKeyOf(row)
+        );
     },
 
     /**

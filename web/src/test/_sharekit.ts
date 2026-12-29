@@ -28,9 +28,10 @@ export interface ShareMocks {
     openTaskEvents: Mock;
 }
 
-/** unwatch 能力面——调用方注入 taskStore（本件静态引会与 vi.mock 工厂成环） */
+/** unwatch/remove 能力面——调用方注入 taskStore（本件静态引会与 vi.mock 工厂成环） */
 export interface Unwatcher {
     unwatch(taskId: string): void;
+    remove?(taskId: string): Promise<void>;
 }
 
 /**
@@ -130,9 +131,17 @@ export function unmountReader() {
  * afterEach 叠加即可。
  */
 export function trackShareTeardown(store: Unwatcher, tid: string) {
-    afterEach(() => {
+    afterEach(async () => {
         unmountReader();
         store.unwatch(tid);
+        if (store.remove) {
+            const { api } = await import("../api/client");
+            const delSpy = vi
+                .spyOn(api, "deleteTask")
+                .mockResolvedValue(undefined);
+            await store.remove(tid).catch(() => undefined);
+            delSpy.mockRestore();
+        }
         document.body.innerHTML = "";
         vi.unstubAllGlobals();
     });

@@ -23,6 +23,7 @@ dependencies = [
   "fastapi>=0.115",
   "httpx>=0.28",
   "lxml>=5",
+  "pikepdf>=10.20.0",
   "pypdf>=5.0",
   "python-docx>=1.2.0",
   "python-multipart>=0.0.9",
@@ -51,6 +52,10 @@ dev = [
   # 缺席时静默走 pypdf 兜底面、occ["text"] 归一口径不同。
   "pymupdf>=1.24",
 ]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
 
 # 全仓 src/texlate 达成 ty@0.0.82 0 诊断基线（exclude 永久清空，CI 钉死）。
 [tool.ty.src]

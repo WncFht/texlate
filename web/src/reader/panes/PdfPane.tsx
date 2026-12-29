@@ -367,9 +367,14 @@ export default function PdfPane(props: PdfPaneProps) {
                     () => {
                         if (session() === s) {
                             destIndex.scanWindow(s.pageNumber());
+                            if (props.visible !== false) props.onSettled?.();
                         }
                     },
-                    () => undefined,
+                    () => {
+                        if (session() === s && props.visible !== false) {
+                            props.onSettled?.();
+                        }
+                    },
                 );
             },
         });
@@ -889,6 +894,13 @@ export default function PdfPane(props: PdfPaneProps) {
         const s = session();
         if (!s) return;
         props.onPageChange?.(s.pageNumber(), s.numPages());
+    });
+
+    // 首屏加载失败时同样释放次级资源门控
+    createEffect(() => {
+        if (session()?.error() && props.visible !== false) {
+            props.onSettled?.();
+        }
     });
 
     return (

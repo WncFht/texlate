@@ -29,26 +29,32 @@ const Reader = lazy(() => import("./pages/Reader"));
 const Discover = lazy(() => import("./pages/Discover"));
 const Settings = lazy(() => import("./pages/Settings"));
 
+function scheduleIdle(fn: () => void): () => void {
+    if (typeof window.requestIdleCallback === "function") {
+        const id = window.requestIdleCallback(fn);
+        return () => window.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(fn, 1500);
+    return () => window.clearTimeout(id);
+}
+
 export default function App() {
     createRenderEffect(() => applyInterfaceTheme(document.documentElement));
     onMount(() => onCleanup(watchAppearance()));
 
     onMount(() => {
-        // 任务列表全局面：徽标/进行中提示/Tasks 页共享一份 store——
-        // TTL 门内幂等，落地 #/reader 直开也顺手预热
+        // 直开 #/reader 时把列表预热推入空闲期，避免抢占首屏 HTTP/1.1 连接池
+        if (route().page === "reader") {
+            onCleanup(scheduleIdle(() => void taskStore.ensureFresh()));
+            return;
+        }
         void taskStore.ensureFresh();
     });
 
-    // 仅在有活跃任务时空闲预取 Reader；已完成预取或无活跃任务时不再调度空回调
+    // 任务列表非空且尚未预取过时，空闲预取 Reader；已完成预取则不再调度
     createEffect(() => {
-        if (isReaderPrefetched() || taskStore.activeCount() <= 0) return;
-        if (typeof window.requestIdleCallback === "function") {
-            const id = window.requestIdleCallback(prefetchReader);
-            onCleanup(() => window.cancelIdleCallback?.(id));
-        } else {
-            const id = window.setTimeout(prefetchReader, 1500);
-            onCleanup(() => window.clearTimeout(id));
-        }
+        if (isReaderPrefetched() || taskStore.state.tasks.length === 0) return;
+        onCleanup(scheduleIdle(prefetchReader));
     });
 
     /** 深链参数只喂 Home——其余页不携带，narrow 后取 arxivId */

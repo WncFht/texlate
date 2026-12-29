@@ -39,6 +39,25 @@ def pdf_labels(pdf: Path, digest: str) -> dict[str, str]:
     return {}
 
 
+def linearize_pdf(path: Path) -> None:
+    """将新编译 PDF 无损重写为 Linearized（Fast Web View）格式；失败保留原文件。"""
+    tmp = path.with_name(f".{path.name}.linearize.tmp")
+    try:
+        import pikepdf  # noqa: PLC0415 -- 仅新产物落盘时按需导入
+
+        with pikepdf.open(path) as pdf:
+            pdf.save(
+                tmp,
+                linearize=True,
+                object_stream_mode=pikepdf.ObjectStreamMode.generate,
+                compress_streams=True,
+            )
+        tmp.replace(path)
+    except Exception:
+        log.warning("pdf linearization skipped: %s", path, exc_info=True)
+        tmp.unlink(missing_ok=True)
+
+
 def copy_build_pdf(source: Path, target: Path, result: CompRes | None = None) -> None:
     """复制验收后的 PDF。只随编译结果读取 aux，复用 PDF 时只读已绑定的索引。"""
     shutil.copyfile(source, target)
@@ -62,6 +81,8 @@ def copy_build_pdf(source: Path, target: Path, result: CompRes | None = None) ->
                 and not pos_src.is_symlink()
             ):
                 shutil.copyfile(pos_src, pos_dst)
+            if result.pdf is not None and source == result.pdf:
+                linearize_pdf(target)
             aux = result.reference_aux()
             if aux is None or source != result.pdf:
                 return

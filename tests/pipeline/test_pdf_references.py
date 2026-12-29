@@ -7,14 +7,16 @@ import shutil
 import zipfile
 from pathlib import Path
 
+import pikepdf
 import pytest
+from pypdf import PdfReader
 
 from texlate.compile.align.references import pair_labels, read_labels
 from texlate.compile.engine import XelatexEngine
 from texlate.core.fs import sha256_file
 from texlate.pipeline.config import PipelineCallbacks
 from texlate.pipeline.tex.artifacts import build_dual_and_seqpos, zip_zh_sources
-from texlate.pipeline.tex.pdf_refs import copy_build_pdf, pdf_labels
+from texlate.pipeline.tex.pdf_refs import copy_build_pdf, linearize_pdf, pdf_labels
 
 
 def test_aux_requires_unique_key_and_destination(tmp_path: Path) -> None:
@@ -124,3 +126,45 @@ def test_zip_zh_sources_streams_assets_and_scrubs_tex(
         assert zf.read("figs/fig.pdf") == pdf_blob
         assert zf.read("figs/fig.png") == png_blob
         assert zf.read("refs.bib") == bib_blob
+
+
+def test_linearize_pdf_preserves_pages_and_handles_corrupt_input(
+    tmp_path: Path,
+) -> None:
+    # 合成两页含内容流的非压缩非线性化 PDF
+    src = tmp_path / "sample.pdf"
+    with pikepdf.new() as pdf:
+        for text in ("Hello Page One", "Hello Page Two"):
+            page = pdf.add_blank_page(page_size=(300, 400))
+            page.Contents = pdf.make_stream(
+                f"BT /F1 12 Tf 20 350 Td ({text}) Tj ET".encode("ascii")
+            )
+            page.Resources = pikepdf.Dictionary(
+                Font=pikepdf.Dictionary(
+                    F1=pikepdf.Dictionary(
+                        Type=pikepdf.Name.Font,
+                        Subtype=pikepdf.Name.Type1,
+                        BaseFont=pikepdf.Name.Helvetica,
+                    )
+                )
+            )
+        pdf.save(src, linearize=False, compress_streams=False)
+
+    with pikepdf.open(src) as before:
+        assert not before.is_linearized
+        before_texts = [p.extract_text() for p in PdfReader(src).pages]
+        before_pages = len(before.pages)
+
+    linearize_pdf(src)
+
+    with pikepdf.open(src) as after:
+        assert after.is_linearized
+        assert len(after.pages) == before_pages
+    assert [p.extract_text() for p in PdfReader(src).pages] == before_texts
+
+    # 损坏 PDF：原样保留且不留临时文件
+    corrupt = tmp_path / "corrupt.pdf"
+    corrupt.write_bytes(b"not a real pdf")
+    linearize_pdf(corrupt)
+    assert corrupt.read_bytes() == b"not a real pdf"
+    assert not list(tmp_path.glob("*.linearize.tmp"))

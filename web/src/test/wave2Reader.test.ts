@@ -491,6 +491,11 @@ describe("Wave 2 Part 2: derived active / readingCache / align_pending", () => {
 
         await vi.waitFor(() => {
             expect(store.info()?.documents.translated?.url).toBe("/z.pdf");
+        });
+        // PDF 首屏未落地前不抢发 /align
+        expect(alignSpy).not.toHaveBeenCalled();
+        store.setPdfSettled(true);
+        await vi.waitFor(() => {
             expect(alignSpy).toHaveBeenCalledWith("t_align");
         });
         // align 尚未返回时 info 已可用，alignPending 为独立细粒度信号

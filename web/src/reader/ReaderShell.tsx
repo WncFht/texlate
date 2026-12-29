@@ -42,9 +42,7 @@ import LatexCard from "./cards/LatexCard";
 import { PopoverCard } from "./cards/PopoverCard";
 import RefsPanel from "./cards/RefsPanel";
 import RefTaskChip from "../components/RefTaskChip";
-import HtmlPane from "./panes/HtmlPane";
-import DomPane from "./panes/DomPane";
-import GuidePane from "./panes/GuidePane";
+import PdfPane from "./panes/PdfPane";
 import {
     FindBar,
     PdfSidebar,
@@ -61,11 +59,9 @@ import {
 import { createCommandBus } from "./state/commandBus";
 import { createAlignController } from "./state/alignController";
 
-const PdfPane = lazy(() => import("./panes/PdfPane"));
-
-export function preloadPdfPane(): Promise<unknown> {
-    return PdfPane.preload();
-}
+const HtmlPane = lazy(() => import("./panes/HtmlPane"));
+const DomPane = lazy(() => import("./panes/DomPane"));
+const GuidePane = lazy(() => import("./panes/GuidePane"));
 
 const SPLIT_PCT_KEY = "texlate.reader.splitPct";
 
@@ -275,9 +271,6 @@ export default function ReaderShell(props: ReaderShellProps) {
 
     // 分栏条/空白区滚轮转发到活动窗格
     onMount(() => {
-        if (store.view() !== "html" && store.view() !== "dom") {
-            void PdfPane.preload().catch(() => {});
-        }
         const onWheel = (e: WheelEvent) => {
             const pe = panesEl();
             if (e.ctrlKey || e.metaKey || !pe) return;
@@ -433,6 +426,12 @@ export default function ReaderShell(props: ReaderShellProps) {
         </Show>
     );
 
+    const paneLoading = () => (
+        <div class="pane-veil">
+            <div class="spinner" role="status" aria-label={t.reader.loading} />
+        </div>
+    );
+
     const renderSlot = (side: DocId) => {
         const version = () =>
             store.info()?.documents[side]?.version || undefined;
@@ -470,24 +469,67 @@ export default function ReaderShell(props: ReaderShellProps) {
                                 }
                             >
                                 {(_v) => (
-                                    <DomPane
+                                    <Suspense fallback={paneLoading()}>
+                                        <DomPane
+                                            side={side}
+                                            url={store.docUrl(side)}
+                                            zoom={store.zoom()}
+                                            currentArxivId={
+                                                store.task()?.arxiv_id ?? null
+                                            }
+                                            chunks={store.dual()?.chunks ?? []}
+                                            active={store.active() === side}
+                                            citeMeta={store.citeMeta}
+                                            citeKept={citeKept}
+                                            onToggleKeep={onToggleKeep}
+                                            onUsageIndex={(idx) =>
+                                                store.setUsageIndex(side, idx)
+                                            }
+                                            pairUsageIndex={() =>
+                                                store.usageIndexOf(other(side))
+                                            }
+                                            onReady={(h) => paneReady(side, h)}
+                                            onDispose={(h) =>
+                                                paneDisposed(side, h)
+                                            }
+                                            onActivate={() =>
+                                                store.setActive(side)
+                                            }
+                                            onScroll={() =>
+                                                nav.onUserScroll(side)
+                                            }
+                                            onNavBegin={nav.onNavBegin}
+                                            onDestJump={(d, pre, post) =>
+                                                nav.onDestJump(
+                                                    side,
+                                                    d,
+                                                    pre,
+                                                    post,
+                                                )
+                                            }
+                                        />
+                                    </Suspense>
+                                )}
+                            </Show>
+                        }
+                    >
+                        <Show
+                            when={store.view() !== "html"}
+                            fallback={
+                                <Suspense fallback={paneLoading()}>
+                                    <HtmlPane
                                         side={side}
-                                        url={store.docUrl(side)}
+                                        chunks={store.dual()?.chunks ?? []}
                                         zoom={store.zoom()}
                                         currentArxivId={
                                             store.task()?.arxiv_id ?? null
                                         }
-                                        chunks={store.dual()?.chunks ?? []}
+                                        canRetranslate={store.canRetranslate()}
+                                        onRetranslate={(seq) =>
+                                            store.retranslateChunk(seq)
+                                        }
+                                        isRetxPending={store.isRetxPending}
                                         active={store.active() === side}
-                                        citeMeta={store.citeMeta}
-                                        citeKept={citeKept}
-                                        onToggleKeep={onToggleKeep}
-                                        onUsageIndex={(idx) =>
-                                            store.setUsageIndex(side, idx)
-                                        }
-                                        pairUsageIndex={() =>
-                                            store.usageIndexOf(other(side))
-                                        }
                                         onReady={(h) => paneReady(side, h)}
                                         onDispose={(h) => paneDisposed(side, h)}
                                         onActivate={() => store.setActive(side)}
@@ -497,35 +539,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                             nav.onDestJump(side, d, pre, post)
                                         }
                                     />
-                                )}
-                            </Show>
-                        }
-                    >
-                        <Show
-                            when={store.view() !== "html"}
-                            fallback={
-                                <HtmlPane
-                                    side={side}
-                                    chunks={store.dual()?.chunks ?? []}
-                                    zoom={store.zoom()}
-                                    currentArxivId={
-                                        store.task()?.arxiv_id ?? null
-                                    }
-                                    canRetranslate={store.canRetranslate()}
-                                    onRetranslate={(seq) =>
-                                        store.retranslateChunk(seq)
-                                    }
-                                    isRetxPending={store.isRetxPending}
-                                    active={store.active() === side}
-                                    onReady={(h) => paneReady(side, h)}
-                                    onDispose={(h) => paneDisposed(side, h)}
-                                    onActivate={() => store.setActive(side)}
-                                    onScroll={() => nav.onUserScroll(side)}
-                                    onNavBegin={nav.onNavBegin}
-                                    onDestJump={(d, pre, post) =>
-                                        nav.onDestJump(side, d, pre, post)
-                                    }
-                                />
+                                </Suspense>
                             }
                         >
                             <Show
@@ -540,90 +554,66 @@ export default function ReaderShell(props: ReaderShellProps) {
                                 }
                             >
                                 {(_v) => (
-                                    <Suspense
-                                        fallback={
-                                            <div class="pane-veil">
-                                                <div
-                                                    class="spinner"
-                                                    role="status"
-                                                    aria-label={
-                                                        t.pane.pdfLoading
-                                                    }
-                                                />
-                                            </div>
+                                    <PdfPane
+                                        url={store.docUrl(side)}
+                                        side={side}
+                                        scaleValue={store.zoom()}
+                                        currentArxivId={
+                                            store.task()?.arxiv_id ?? null
                                         }
-                                    >
-                                        <PdfPane
-                                            url={store.docUrl(side)}
-                                            side={side}
-                                            scaleValue={store.zoom()}
-                                            currentArxivId={
-                                                store.task()?.arxiv_id ?? null
-                                            }
-                                            visible={store.paneVisible(side)}
-                                            dividerDragging={nav.dividerDragging()}
-                                            hasSentmap={
-                                                store.sentmap() !== null
-                                            }
-                                            takeTargetPos={() =>
-                                                takeTargetPosFor(side)
-                                            }
-                                            active={store.active() === side}
-                                            citeIndex={store.citeIndex()}
-                                            citeMeta={store.citeMeta}
-                                            citeKept={citeKept}
-                                            onToggleKeep={onToggleKeep}
-                                            onTranslateRef={(entry) =>
-                                                cmd.translateEntry(entry)
-                                            }
-                                            refStatusOf={(id) =>
-                                                taskStore.taskByArxiv(id)
-                                            }
-                                            onReady={(h) => paneReady(side, h)}
-                                            onDispose={(h) =>
-                                                paneDisposed(side, h)
-                                            }
-                                            onPageChange={(p) =>
-                                                nav.setPageNums((s) => ({
-                                                    ...s,
-                                                    [side]: p,
-                                                }))
-                                            }
-                                            onActivate={() =>
-                                                store.setActive(side)
-                                            }
-                                            onScroll={() =>
-                                                nav.onUserScroll(side)
-                                            }
-                                            onNavBegin={nav.onNavBegin}
-                                            onDestJump={(
+                                        visible={store.paneVisible(side)}
+                                        dividerDragging={nav.dividerDragging()}
+                                        hasSentmap={store.sentmap() !== null}
+                                        takeTargetPos={() =>
+                                            takeTargetPosFor(side)
+                                        }
+                                        active={store.active() === side}
+                                        citeIndex={store.citeIndex()}
+                                        citeMeta={store.citeMeta}
+                                        citeKept={citeKept}
+                                        onToggleKeep={onToggleKeep}
+                                        onTranslateRef={(entry) =>
+                                            cmd.translateEntry(entry)
+                                        }
+                                        refStatusOf={(id) =>
+                                            taskStore.taskByArxiv(id)
+                                        }
+                                        onReady={(h) => paneReady(side, h)}
+                                        onDispose={(h) => paneDisposed(side, h)}
+                                        onPageChange={(p) =>
+                                            nav.setPageNums((s) => ({
+                                                ...s,
+                                                [side]: p,
+                                            }))
+                                        }
+                                        onActivate={() => store.setActive(side)}
+                                        onScroll={() => nav.onUserScroll(side)}
+                                        onNavBegin={nav.onNavBegin}
+                                        onDestJump={(d, pre, post, source) =>
+                                            nav.onDestJump(
+                                                side,
                                                 d,
                                                 pre,
                                                 post,
                                                 source,
-                                            ) =>
-                                                nav.onDestJump(
-                                                    side,
-                                                    d,
-                                                    pre,
-                                                    post,
-                                                    source,
-                                                )
-                                            }
-                                            onDocTitle={(ti) =>
-                                                store.setDocTitles((m) => ({
-                                                    ...m,
-                                                    [side]: ti,
-                                                }))
-                                            }
-                                            onReload={() =>
-                                                setPdfNonces((m) => ({
-                                                    ...m,
-                                                    [side]: m[side] + 1,
-                                                }))
-                                            }
-                                        />
-                                    </Suspense>
+                                            )
+                                        }
+                                        onDocTitle={(ti) =>
+                                            store.setDocTitles((m) => ({
+                                                ...m,
+                                                [side]: ti,
+                                            }))
+                                        }
+                                        onSettled={() =>
+                                            store.setPdfSettled(true)
+                                        }
+                                        onReload={() =>
+                                            setPdfNonces((m) => ({
+                                                ...m,
+                                                [side]: m[side] + 1,
+                                            }))
+                                        }
+                                    />
                                 )}
                             </Show>
                         </Show>
@@ -931,9 +921,11 @@ export default function ReaderShell(props: ReaderShellProps) {
                     </Show>
                     {renderSlot("translated")}
                     <Show when={store.mode() === "guide"}>
-                        <GuidePane
-                            arxivId={store.task()?.arxiv_id ?? undefined}
-                        />
+                        <Suspense fallback={paneLoading()}>
+                            <GuidePane
+                                arxivId={store.task()?.arxiv_id ?? undefined}
+                            />
+                        </Suspense>
                     </Show>
                     <Show when={store.isPdf() && store.mode() !== "guide"}>
                         <PdfSidebar

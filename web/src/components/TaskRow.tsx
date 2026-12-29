@@ -5,7 +5,7 @@ import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
 import { arxivBaseId, canonArxivKey } from "../arxivId";
 import { settingsStore } from "../stores/settings";
-import { prefetchReader } from "../prefetch";
+import { prefetchReader, preloadReaderData } from "../prefetch";
 import { isDocKind } from "../taskFiles";
 import Icon from "./Icon";
 import Link from "./Link";
@@ -186,17 +186,21 @@ export default function TaskRow(props: {
     let retryBtn: HTMLButtonElement | undefined;
     let edWrap: HTMLElement | undefined;
     let edBtn: HTMLButtonElement | undefined;
+    const prefetch = (withData = false) => {
+        if (!readable()) return;
+        prefetchReader();
+        if (withData) preloadReaderData(props.task.task_id);
+    };
     return (
         <div class="task-wrap">
             {/* 统一 Link 路由：保留中键/修饰键/复制链接原生行为 */}
             <Link
                 class="task-row"
                 to={{ page: "reader", taskId: props.task.task_id }}
-                onPointerEnter={() => {
-                    if (readable()) prefetchReader();
-                }}
-                onFocus={() => {
-                    if (readable()) prefetchReader();
+                onPointerEnter={() => prefetch()}
+                onFocus={() => prefetch()}
+                onPointerDown={(e) => {
+                    if (e.button === 0) prefetch(true);
                 }}
             >
                 <span class="task-title" title={rowTitle()}>

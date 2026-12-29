@@ -78,6 +78,12 @@ async function openReader(id: string) {
         return createReaderStore({ taskId: () => id });
     });
     await vi.waitFor(() => {
+        expect(store.info()?.documents.translated?.version).toBe("v1");
+    });
+    // PDF 视图在 pdfSettled 前不发次级索引请求
+    expect(get).not.toHaveBeenCalled();
+    store.setPdfSettled(true);
+    await vi.waitFor(() => {
         expect(store.dual()?.chunks?.[0]?.zh).toBe("v1");
         expect(store.sentmapIndex()).not.toBeNull();
     });
@@ -107,8 +113,10 @@ describe("阅读器文档与索引版本一致性", () => {
         info.resolve(metadata(id, "v2"));
         await loading;
         expect(files).not.toHaveBeenCalled();
-        expect(store.dual()?.chunks?.[0]?.zh).toBe("v2");
-        expect(store.sentmap()?.beads[0].s).toBe(2);
+        await vi.waitFor(() => {
+            expect(store.dual()?.chunks?.[0]?.zh).toBe("v2");
+            expect(store.sentmap()?.beads[0].s).toBe(2);
+        });
         expect(store.zoom()).toBe("150%");
     });
 
@@ -126,16 +134,20 @@ describe("阅读器文档与索引版本一致性", () => {
         expect(store.sentmapIndex()).toBeNull();
         pending.resolve(new Response(null, { status: 409 }));
         await loading;
-        expect(store.dual()).toBeNull();
-        expect(store.sentmapIndex()).toBeNull();
+        await vi.waitFor(() => {
+            expect(store.dual()).toBeNull();
+            expect(store.sentmapIndex()).toBeNull();
+        });
 
         const info = metadata(id, "v3");
         delete info.sentmap_url;
         reader.mockResolvedValueOnce(info);
         get.mockResolvedValueOnce(dual("v2"));
         await reload();
-        expect(store.dual()).toBeNull();
-        expect(store.sentmap()).toBeNull();
+        await vi.waitFor(() => {
+            expect(store.dual()).toBeNull();
+            expect(store.sentmap()).toBeNull();
+        });
     });
 
     it("同版网络故障可保留当前索引，句图撤销时只清句图", async () => {
@@ -204,6 +216,9 @@ describe("单段重译收敛", () => {
             const { store, reader, get, reload } = await openReader(id);
             reader.mockResolvedValue({ ...metadata(id, "v1"), view });
             await reload();
+            await vi.waitFor(() => {
+                expect(store.dual()?.chunks?.[1]?.zh).toBe("v1");
+            });
             reader.mockClear();
             let version = "v1";
             reader.mockImplementation(async () => ({
@@ -250,10 +265,12 @@ describe("单段重译收敛", () => {
             const second = store.retranslateChunk(1);
             await vi.advanceTimersByTimeAsync(1600);
             await first;
+            await vi.advanceTimersByTimeAsync(0);
             expect(store.dual()?.chunks?.[0].zh).toBe("v2");
             expect(store.isRetxPending(1)).toBe(true);
             await vi.advanceTimersByTimeAsync(1600);
             await second;
+            await vi.advanceTimersByTimeAsync(0);
             expect(reader).toHaveBeenCalledTimes(2);
             expect(store.dual()?.chunks?.[1].zh).toBe("v3");
             expect(store.isRetxPending(1)).toBe(false);
