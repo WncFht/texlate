@@ -273,7 +273,7 @@ def test_srccut_and_bibexport_bounded_archive_reads(
         assert blob_src.member("small.bib") == b"@article{k1, title={Ok}}\n"
 
     monkeypatch.setattr(bibexport, "_ARCHIVE_MEMBER_CAP", 512)
-    members = dict(bibexport._iter_member_texts(big_zip.read_bytes(), "big.zip"))  # noqa: SLF001
+    members = dict(bibexport._iter_member_texts_path(big_zip, "big.zip"))  # noqa: SLF001
     assert "huge.tex" not in members
     assert "small.bib" in members
 
@@ -399,13 +399,21 @@ def test_store_prune_wal_checkpoint_queue_position_and_kept_msg(
                 }
             ],
         )
-        store.update_chunk_and_recount(
-            tid_q1,
-            "c0",
-            {"status": "ok", "translation": "你好"},
-            cached=0,
-            progress=100,
-        )
+        with store._tx():  # noqa: SLF001 -- test fixture verifying tokens preserved
+            store.chunks.update_chunk(
+                tid_q1, "c0", {"status": "ok", "translation": "你好"}
+            )
+            counts = store.chunks.chunk_counts(tid_q1)
+            store.tasks._set_fields(  # noqa: SLF001 -- test fixture verifying tokens preserved
+                tid_q1,
+                {
+                    "total_chunks": counts["total"],
+                    "done_chunks": counts["done"],
+                    "cached_chunks": 0,
+                    "failed_chunks": counts["failed"],
+                    "progress": 100,
+                },
+            )
         assert (store.get(tid_q1) or {}).get("tokens") == 777  # noqa: PLR2004
 
         with pytest.raises(StoreError, match="bytes"):

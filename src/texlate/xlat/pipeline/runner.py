@@ -62,6 +62,7 @@ from texlate.xlat.sent_groups import (
     strip_sentence_markers,
 )
 from texlate.xlat.state import StateStore, segment_key
+from texlate.xlat.validate.main import pair_feedback
 from texlate.xlat.validate.veto import apply_veto, has_veto
 
 if TYPE_CHECKING:
@@ -133,7 +134,7 @@ def _is_non_lexical(text: str) -> bool:
 
 def _clone_for_duplicate(dup: ChunkIn, rep: ChunkResult) -> ChunkResult:
     """将代表块的翻译结果扇出克隆给篇内同文重复块。"""
-    return ChunkResult(
+    cloned = ChunkResult(
         chunk_id=dup.chunk_id,
         source=dup.content,
         translation=rep.translation,
@@ -147,6 +148,9 @@ def _clone_for_duplicate(dup: ChunkIn, rep: ChunkResult) -> ChunkResult:
         error_kind=rep.error_kind,
         sent_groups=normalize_sent_groups(rep.sent_groups),
     )
+    cloned._veto_checked = rep._veto_checked  # noqa: SLF001
+    cloned._auth_recorded = True  # noqa: SLF001
+    return cloned
 
 
 class XlatPipeline:
@@ -246,7 +250,6 @@ class XlatPipeline:
                 tgt_lang=self.cfg.tgt_lang,
                 doc_glossary={},
                 paper_ctx="",
-                ph_manifest="",
                 prompt_domain=self.cfg.prompt_domain,
             )
             return self.prefix
@@ -280,9 +283,9 @@ class XlatPipeline:
             masked_snapshot=repr((self.cfg.context_guidance, bindings)),
         )
 
-    def _cache_store(self, c: ChunkIn, zh: str) -> None:
+    def _cache_store(self, c: ChunkIn, zh: str, *, veto_checked: bool = False) -> None:
         """写入段级缓存；过不了否决网的译文拒写防毒化。"""
-        if self.cache is None or has_veto(c.content, zh):
+        if self.cache is None or (not veto_checked and has_veto(c.content, zh)):
             return
         self.cache[self.seg_key(c)] = zh
 
@@ -350,8 +353,11 @@ class XlatPipeline:
             self.on_result(r)
 
     def _ledger_outcome(self, fatal: _FatalLedger, r: ChunkResult) -> None:
-        ledger_veto(fatal, r)
-        ledger_call(fatal, r, "auth_gate.record", self.auth_gate.record)
+        if not r._veto_checked:  # noqa: SLF001
+            ledger_veto(fatal, r)
+        if not r._auth_recorded:  # noqa: SLF001
+            r._auth_recorded = True  # noqa: SLF001
+            ledger_call(fatal, r, "auth_gate.record", self.auth_gate.record)
         ledger_call(fatal, r, "emit", self._emit)
 
     def _collect(
@@ -567,15 +573,17 @@ class XlatPipeline:
                 # 批成功但该成员校验败 → 收集后并发进 KV 温热有界修复（附草稿与错误）
                 degrade_tasks.append((i, c, (zh, err)))
                 continue
+            veto_checked = self.validator is pair_feedback and zh == clean_zh
             if zh != clean_zh:
                 sent_groups = None
             if self.reconcile_fn is not None:
                 reconciled = self.reconcile_fn(c, zh)
                 if reconciled != zh:
                     sent_groups = None
+                    veto_checked = False
                 zh = reconciled
-            self._cache_store(c, zh)
-            out[i] = ChunkResult(
+            self._cache_store(c, zh, veto_checked=veto_checked)
+            res = ChunkResult(
                 chunk_id=c.chunk_id,
                 source=c.content,
                 translation=zh,
@@ -587,6 +595,8 @@ class XlatPipeline:
                 warnings=warnings,
                 sent_groups=sent_groups,
             )
+            res._veto_checked = veto_checked  # noqa: SLF001
+            out[i] = res
         if degrade_tasks:
             out.update(await self._degrade_batch(degrade_tasks, batch_id))
         return out
@@ -625,9 +635,14 @@ class XlatPipeline:
                 reconciled = self.reconcile_fn(c, res.translation)
                 if reconciled != res.translation:
                     res.sent_groups = None
+                    res._veto_checked = False  # noqa: SLF001
                 res.translation = reconciled
             if use_cache:
-                self._cache_store(c, res.translation)
+                self._cache_store(
+                    c,
+                    res.translation,
+                    veto_checked=res._veto_checked,  # noqa: SLF001
+                )
         return res
 
     async def _degrade_one(
@@ -648,6 +663,7 @@ class XlatPipeline:
             res = self._skip(c, f"degraded single: {e}", batch_id, kind=_kind_of(e))
             if res.error_kind == "auth":
                 self.auth_gate.record(res)
+                res._auth_recorded = True  # noqa: SLF001
             return res
         except Exception as e:  # noqa: BLE001 -- 单块异常不拖全批
             return self._skip(c, f"degraded single crash: {e}", batch_id, kind="crash")
@@ -982,6 +998,8 @@ class XlatPipeline:
                 else:
                     try:
                         results = await self._process(item)
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:
                         log.exception("worker item crashed")
                         results = [

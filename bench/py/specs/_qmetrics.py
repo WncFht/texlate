@@ -20,7 +20,7 @@ spec 复用；不带 benchlib/stagerun_lib 驱动胶（iter_jsonl/latest_by
 
 code_deps（私有 API 钉入 fp code 分量）：src/texlate/align.py
 （``_category``/``extract_landmarks``）、src/texlate/xlat/glossary.py
-（``_TERM_BOUNDARY``/``LOCAL_GLOSSARY_NAME``/``Glossary``/``TermEntry``/
+（``LOCAL_GLOSSARY_NAME``/``Glossary``/``TermEntry``/
 ``load_table``）、specs/_leak.py（LEAK_PATTERNS）。
 """
 
@@ -42,12 +42,14 @@ from specs._leak import LEAK_PATTERNS  # 六族正则单源——勿复制防口
 from texlate.compile.align.landmarks import _category, extract_landmarks
 from texlate.core.fs import safe_is_file
 from texlate.xlat.glossary import (
-    _TERM_BOUNDARY,
     LOCAL_GLOSSARY_NAME,  # noqa: F401 — 刻意再导出（spec 侧 local 层锚名）
     Glossary,
     TermEntry,
     load_table,
 )
+
+#: 文档级术语词边界正则模板（IGNORECASE|ASCII；原 glossary._TERM_BOUNDARY 已删）。
+_TERM_BOUNDARY = r"(?<!\w){}(?!\w)"
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 

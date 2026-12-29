@@ -74,7 +74,6 @@ def export(
                 out,
                 translator,
                 glossary=glossary,
-                close_translator=False,
             )
         finally:
             aclose = getattr(translator, "aclose", None)

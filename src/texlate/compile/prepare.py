@@ -10,7 +10,7 @@ r"""引擎无关公共预处理层（``compile/prepare.py``）。
    ``inputenc`` 统一为 ``[utf8]``、剥除过时 DVI/PS 驱动选项）；
 5. 复用随源 ``.bbl`` 书目（含 revtex ``\auto@bib`` 解除）；
 6. 将 LaTeX 2.09 ``\documentstyle`` 升级为 LaTeX2e ``\documentclass``；
-7. 重写越界相对路径 ``../`` 并提供安全路径审计 ``source_path_violations``。
+7. 重写越界相对路径 ``../``。
 
 架构不变量：本模块零引擎耦合，绝不注入 ``fontspec``/``xeCJK``/``ctex``/``xetex`` 等
 引擎专属内容。
@@ -23,7 +23,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 from texlate.compile.latex209 import upgrade_209
 from texlate.compile.mask import TEX_SOURCE_SUFFIXES, apply_edits, visible_tex
@@ -42,9 +42,6 @@ from texlate.compile.transcode import (
 from texlate.core.encoding import decode_tex, decode_tex_with
 from texlate.core.fs import _tar_disguised, safe_is_file, safe_resolve
 from texlate.core.texscan import CMD_BOUNDARY
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +64,6 @@ __all__ = [
     "read_tex_safe",
     "rebase_project_paths",
     "sanitize_tex_hygiene",
-    "source_path_violations",
     "strip_dvi_driver_options",
     "strip_lead_junk",
     "transcode_tree",
@@ -474,41 +470,6 @@ def rebase_project_paths(root: Path, main: str) -> list[str]:
     for path, edits in changes.items():
         locations.extend(_apply_rebase_edits(root, path, decoded[path], edits))
     return sorted(locations)
-
-
-def _is_within(root: Path, candidate: Path) -> bool:
-    resolved = safe_resolve(candidate)
-    return resolved is not None and resolved.is_relative_to(root)
-
-
-def source_path_violations(
-    root: Path, main: str | None = None
-) -> Iterator[tuple[Path, re.Match[str], str]]:
-    r"""审计 ``\input``/``\include``/``\includegraphics``/``\openin``/``\openout`` 越界与管道。"""
-    root = root.resolve()
-    cwd = (root / main).parent if main else root
-    for p in iter_project_files(root, TEX_SOURCE_SUFFIXES | AUX_BIB_SUFFIXES):
-        raw = read_tex_safe(p)
-        if raw is None:
-            continue
-        text = visible_tex(raw)
-        for match in re.finditer(
-            r"\\(?:input|include|includegraphics)(?![A-Za-z@])\s*"
-            r"(?:\[[^]]*\])?\s*(?:\{([^{}]*)\}|([^\s{}%]+))"
-            r"|\\(?:openin|openout)(?![A-Za-z@])\s*"
-            r"(?:\\[a-zA-Z@]+|\d+)\s*=\s*(?:\{([^{}]*)\}|([^\s{}%]+))",
-            text,
-        ):
-            name = next(g for g in match.groups() if g is not None).strip()
-            absolute = re.match(r"/|~|[A-Za-z]:", name)
-            outside = ".." in Path(name).parts and not _is_within(root, cwd / name)
-            if absolute or outside or name.startswith("|"):
-                message = (
-                    r"源码包含外部命令输入（\input{|cmd}），受限编译不支持"
-                    if name.startswith("|")
-                    else "引用超出工程目录，请将依赖文件放入源码包并使用相对路径"
-                )
-                yield p, match, message
 
 
 # ================================================================ 总编排入口

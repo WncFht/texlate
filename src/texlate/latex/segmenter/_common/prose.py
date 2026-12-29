@@ -3,8 +3,7 @@ r"""``latex.segmenter._common.prose`` — 散文参门控。
 调用点散文参判定的单源管线：keyval/逗号名单/裸键列形状门 +
 ``\\index``/``\\label`` 零宽调用剥除 + ≥4 连词词链判据 +
 吞块/死文本名闸（``_SWALLOW_ARG_NAMES``/``_DEAD_*``）。流侧
-``_opaque_arg_prose``、组内 ``_prose_arg_hit``/``_grp_opaque_args``、
-``_grp_arg_prose`` 三面共享。
+``_opaque_arg_prose`` 与组内 ``_prose_arg_hit``/``_grp_opaque_args`` 共享。
 """
 
 from __future__ import annotations
@@ -14,11 +13,12 @@ import re
 # ------------------------------------------------------------- 散文参门控
 # 调用点散文参判定的单源管线：流侧 ``_opaque_arg_prose``（``file_texts``
 # 切片喂 ``_prose_text_hit``）、组内 ``_prose_arg_hit``/``_grp_opaque_args``
-# （``_grp_surfs`` join 喂同一管线）、``_grp_arg_prose``（token 级重建文本
-# 直喂 ``_prose_word_hit``）三面共享本节判据。
+# （``_grp_surfs`` join 喂同一管线）共享本节判据。
 
-# ``{key=val,..}``/``{flag,key=..}`` 起头的 keyval 组形状——键名字符面取宽
-# （字母数字 ``_@*.-``），逗号前缀只收裸键位，``{散文}``/``{key 散文}`` 不中。
+# ``{key=val,..}``/``{flag,key=..}`` 起头的严格 keyval 组形状——键名字符面
+# 取宽（字母数字 ``_@*.-``），逗号前缀只收裸键位，``{散文}``/``{Smith}``
+# 不中。保留供 ``group._grp_keyval_tail_end`` 使用（散文门控已由
+# ``_kv_list_shaped`` 宽口径覆盖）。
 _KEYVAL_GROUP_RX = re.compile(r"\s*(?:[\w@*.\-]+[ \t]*,[ \t]*)*[\w@*.\-]+[ \t]*=")
 
 # 逗号分隔机读名单形状——``\usetikzlibrary{arrows, automata, backgrounds,
@@ -93,11 +93,7 @@ _DEAD_TAIL_NAMES = frozenset({"replaced"})
 
 
 def _prose_word_hit(text: str) -> bool:
-    r"""剔净文本的词链判据：≥4 个 ``[A-Za-z]{2,}`` 连词、非全大写 → 散文。
-
-    ``_grp_arg_prose``（token 级重建文本——cs token 已剔为空白、注释
-    在 token 流本无）直喂本判据；文本口径走 ``_prose_text_hit``。
-    """
+    r"""剔净文本的词链判据：≥4 个 ``[A-Za-z]{2,}`` 连词、非全大写 → 散文。"""
     for mm in _OPAQUE_ARG_PROSE_RX.finditer(text):
         words = _OPAQUE_ARG_WORD_RX.findall(mm.group(0))
         if len(words) >= 4 and not all(  # noqa: PLR2004 - scout 散文判据连词下限
@@ -116,12 +112,10 @@ def _prose_text_hit(text: str) -> bool:
     零宽调用先剥除不当词链隔墙，剔注释+cs 后过词链判据。
     """
     stripped = _KV_COMMENT_RX.sub(" ", text)
-    if _KEYVAL_GROUP_RX.match(stripped) is not None:
-        return False  # ``{key=..}`` 组——键位非散文，整参保持 opaque
     if _COMMA_LIST_RX.fullmatch(stripped):
         return False  # 逗号名单（库/包/文件列）——机读槽位不挖
     if _kv_list_shaped(text, 0, len(text)):
-        return False  # 裸键起头/全裸键键值列——宽口径键值判形同罩
+        return False  # 键值/裸键起头/全裸键逗号列——宽口径键值判形统一覆盖
     text = _ZERO_WIDTH_ARG_RX.sub(" ", text)
     text = _OPAQUE_ARG_STRIP_RX.sub(" ", text)
     return _prose_word_hit(text)

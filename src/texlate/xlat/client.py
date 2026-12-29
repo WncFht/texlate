@@ -35,7 +35,6 @@ from texlate.core.config import (
     env_raw,
 )
 from texlate.xlat._dialects import (
-    REASONING_ACTIVE_MIN_MAX_TOKENS,
     REASONING_EFFORTS,
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
@@ -94,7 +93,6 @@ __all__ = [
     "DEFAULT_TIMEOUT",
     "LOOPBACK_HOSTS",
     "PROVIDER_KEY_ENV",
-    "REASONING_ACTIVE_MIN_MAX_TOKENS",
     "REASONING_EFFORTS",
     "REASONING_MIN_MAX_TOKENS",
     "TAILNET_V4",

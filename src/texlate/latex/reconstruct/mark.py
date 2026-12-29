@@ -14,8 +14,13 @@ from texlate.core.texscan import mask_tex
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.tables import (
     ACCENT_CHARS,
+    CHUNK_ARG_NAMES,
     CHUNK_ARG_SPEC,
+    CITE_NAMES,
+    PROTECT_NAMES,
+    REF_NAMES,
     TRANSPARENT_HEAD_SPEC,
+    TRANSPARENT_NAMES,
     argspec_tables,
 )
 
@@ -71,54 +76,31 @@ _MARK_SOUL_CS = frozenset(
     }
 )
 
-#: 结构参族——锚点落在其 ``{...}`` 参内会破坏 cite key / ref 标签 / url / 文件名 / 长度。
-_MARK_NONTEXT_CS = frozenset(
+#: 仅在锚点侧保护、不在 ``CITE_NAMES | REF_NAMES | PROTECT_NAMES`` 内的结构参命令。
+_MARK_NONTEXT_EXTRA = frozenset(
     {
-        "cite",
-        "citep",
-        "citet",
-        "citealp",
-        "citealt",
-        "citeauthor",
-        "citeyear",
-        "citeyearpar",
-        "parencite",
-        "textcite",
-        "autocite",
-        "footcite",
-        "smartcite",
-        "nocite",
-        "ref",
-        "eqref",
-        "pageref",
-        "autoref",
-        "nameref",
-        "cref",
-        "vref",
-        "label",
-        "url",
-        "nolinkurl",
-        "path",
+        "addvspace",
+        "documentclass",
         "email",
-        "doi",
-        "index",
         "glossary",
-        "bibliography",
-        "bibliographystyle",
-        "input",
+        "hspace",
+        "hyphenation",
         "include",
         "includeonly",
+        "input",
+        "nolinkurl",
+        "RequirePackage",
         "usepackage",
-        "requirepackage",
-        "documentclass",
-        "includegraphics",
-        "includepdf",
-        "bibitem",
-        "hspace",
         "vspace",
-        "addvspace",
-        "hyphenation",
     }
+)
+
+#: 结构参族——锚点落在其 ``{...}`` 参内会破坏 cite key / ref 标签 / url / 文件名 / 长度。
+#: 直接由 ``CITE_NAMES | REF_NAMES | PROTECT_NAMES`` 派生并统一小写（与 ``_open_cs``/
+#: ``_piece_site_map`` 的小写集合对齐，防两处清单漂移与大小写漏配）。
+_MARK_NONTEXT_CS = frozenset(
+    name.lower()
+    for name in (CITE_NAMES | REF_NAMES | PROTECT_NAMES | _MARK_NONTEXT_EXTRA)
 )
 
 #: 对齐族环境（小写且去除 ``*`` 后的规范名）：行间或 ``\noalign``/``\omit`` 前瞻位严禁落锚。
@@ -341,7 +323,7 @@ def _split_arg_head(body: str) -> tuple[str, str]:
     return body[:end], body[end:]
 
 
-#: TeX 原语、数学宏与少量未入 ``argspec.json`` 的锚点参数型签补充表。
+#: TeX 原语、数学宏与已从 ``argspec.json`` 裁剪的硬编码族锚点参数型签补充表（键小写）。
 _MARK_PRIMITIVE_SPECS: dict[str, tuple[str, ...]] = {
     "begin": ("nontext",),
     "end": ("nontext",),
@@ -360,6 +342,40 @@ _MARK_PRIMITIVE_SPECS: dict[str, tuple[str, ...]] = {
     "addtocontents": ("nontext", "text"),
     "includepdf": ("opt", "nontext"),
     "include": ("opt", "nontext"),
+    # 从 argspec.json 裁剪的硬编码族非默认型签（与裁剪前逐名一致）
+    "address": ("opt", "nontext"),
+    "addtocounter": ("nontext", "nontext"),
+    "addtolength": ("nontext", "nontext"),
+    "affiliation": ("nontext",),
+    "author": ("opt", "text"),
+    "date": ("opt", "text"),
+    "documentclass": ("opt", "nontext"),
+    "email": ("opt", "nontext"),
+    "footnotemark": ("opt",),
+    "hspace": ("nontext",),
+    "inst": ("nontext",),
+    "institute": ("nontext",),
+    "item": ("opt",),
+    "linebreak": ("opt",),
+    "markboth": ("nontext",),
+    "markright": ("nontext",),
+    "newcounter": ("nontext", "opt"),
+    "newtheorem": ("nontext", "opt", "nontext", "opt"),
+    "nopagebreak": ("opt",),
+    "orcid": ("nontext",),
+    "pagebreak": ("opt",),
+    "pagenumbering": ("nontext",),
+    "pagestyle": ("nontext",),
+    "preprintnumber": ("nontext",),
+    "publishedin": ("nontext",),
+    "recdate": ("nontext",),
+    "requirepackage": ("opt", "nontext"),
+    "setcounter": ("nontext", "nontext"),
+    "setlength": ("nontext", "nontext"),
+    "tableofcontents": ("opt",),
+    "thispagestyle": ("nontext",),
+    "usepackage": ("opt", "nontext"),
+    "vspace": ("nontext",),
 }
 
 #: ``TRANSPARENT_HEAD_SPEC`` 中无尾随正文参数的纯结构命令。
@@ -371,6 +387,17 @@ _TRANSPARENT_HEAD_NO_TEXT = frozenset(
         "titleclass",
         "titlecontents",
         "usebox",
+    }
+)
+
+#: ``TRANSPARENT_NAMES`` 中原 ``argspec.json`` 无签名（返回 ``None``）的条目。
+_TRANSPARENT_NO_SPEC = frozenset(
+    {
+        "noindent",
+        "textcircled",
+        "textquote",
+        "textsubscript",
+        "textsuperscript",
     }
 )
 
@@ -405,22 +432,24 @@ def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
     ``argspec.json`` 与重音单参族，确保重建锚点判定与分段器签名表零漂移。
     """
     key = name.rstrip("*").lower()
+    result: tuple[str, ...] | None = None
     if key in _MARK_PRIMITIVE_SPECS:
-        return _MARK_PRIMITIVE_SPECS[key]
-    if key in TRANSPARENT_HEAD_SPEC:
+        result = _MARK_PRIMITIVE_SPECS[key]
+    elif key in TRANSPARENT_HEAD_SPEC:
         head = _spec_from_argspec_list(TRANSPARENT_HEAD_SPEC[key], set()) or ()
         out = (*head, "text") if key not in _TRANSPARENT_HEAD_NO_TEXT else head
-        return out or None
-    if key in CHUNK_ARG_SPEC:
-        spec_s, tidx = CHUNK_ARG_SPEC[key]
-        return _spec_from_argspec_list(parse_argspec(spec_s), {tidx})
-    entry = _argspec_lower().get(key)
-    if entry is not None and entry.signature:
+        result = out or None
+    elif key in CHUNK_ARG_NAMES:
+        spec_s, tidx = CHUNK_ARG_SPEC.get(key, ("om", 1))
+        result = _spec_from_argspec_list(parse_argspec(spec_s), {tidx})
+    elif key in TRANSPARENT_NAMES and key not in _TRANSPARENT_NO_SPEC:
+        result = ("text",)
+    elif (entry := _argspec_lower().get(key)) is not None and entry.signature:
         text_idx = {i for i, r in enumerate(entry.arg_roles) if r == "text"}
-        return _spec_from_argspec_list(parse_argspec(entry.signature), text_idx)
-    if key in _ACCENT_LOWER:
-        return ("nontext",)
-    return None
+        result = _spec_from_argspec_list(parse_argspec(entry.signature), text_idx)
+    elif key in _ACCENT_LOWER:
+        result = ("nontext",)
+    return result
 
 
 #: 参区尾端控制序列扫描（控制字与单字符控制符同收）。

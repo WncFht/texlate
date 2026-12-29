@@ -61,11 +61,11 @@ from texlate.server.runner.translate import (
 )
 from texlate.server.runner.translators import (
     aclose_translator,
+    attach_usage_sinks,
     drain_usage_meter,
     load_task_glossary,
     new_usage_meter,
     resolve_translator,
-    translator_clients,
 )
 from texlate.server.store import RevisionInput
 from texlate.xlat.client import AuthError
@@ -81,8 +81,6 @@ if TYPE_CHECKING:
     from texlate.xlat.pipeline import Translator
     from texlate.xlat.prompts import PaperPromptPrefix
 
-_DEFAULT_COMPILE_AND_ALIGN: Final = compile_and_align_revision
-
 
 def _should_prefetch_en(
     runner: TaskRunner,
@@ -90,13 +88,11 @@ def _should_prefetch_en(
     is_share_import: bool,
     route: RouteDecision,
 ) -> bool:
-    """判定当前任务是否应在译期并行预编译 ``en.pdf``（跳过单测 mock 编排路径）。"""
+    """判定当前任务是否应在译期并行预编译 ``en.pdf``。"""
     _ = runner
     if is_share_import or route.reject or not route.engines:
         return False
-    if route.engines[0] not in ("hjfy-pdflatex", "xelatex"):
-        return False
-    return compile_and_align_revision is _DEFAULT_COMPILE_AND_ALIGN
+    return route.engines[0] in ("hjfy-pdflatex", "xelatex")
 
 
 def _delivered_translations(db_rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -554,8 +550,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 ),
                 on_served=_on_served,
             )
-            for c in translator_clients(task_translator):
-                c.usage_sink = task_usage_sink
+            attach_usage_sinks(task_translator, task_usage_sink)
 
         # 译前预编译仅在无需译期原生 tlxs.* 句标时启动（避免白编后被丢弃重编）
         if not is_share_import:
@@ -632,7 +627,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 en_task = asyncio.create_task(asyncio.to_thread(_run_en_prefetch))
 
         if not share_sourced:
-            tr_out = await run_translate_stage(
+            prefix, seg_cache = await run_translate_stage(
                 runner,
                 task_id,
                 row,
@@ -645,8 +640,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 translator=task_translator,
                 usage_meter=(task_usage, task_usage_sink),
             )
-            if isinstance(tr_out, tuple) and len(tr_out) == 2:  # noqa: PLR2004 -- (prefix, seg_cache)
-                prefix, seg_cache = tr_out
 
         runner.emit_stage(task_id, "compiling", "编译", PROGRESS["compiling"][0])
         opts = row_json(runner.store.get(task_id) or row, "options_json")
@@ -689,8 +682,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                     opts,
                     sink=task_usage_sink,
                 )
-                for c in translator_clients(task_translator):
-                    c.usage_sink = task_usage_sink
+                attach_usage_sinks(task_translator, task_usage_sink)
 
         llm_hook = None
         if (
@@ -848,8 +840,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             task_id, f"retranslate skipped（无 BYOK）: {e}", secrets.api_key, force=True
         )
         return
-    for c in translator_clients(translator):
-        c.usage_sink = usage_sink
+    attach_usage_sinks(translator, usage_sink)
 
     db_rows = runner.store.all_chunks(task_id)
     glossary = load_task_glossary(base_dir, cfg_json, opts)

@@ -124,10 +124,13 @@ def test_en_prefetch_overlaps_translate_and_is_reused_without_recompile(
         out_en_pdf.write_bytes(b"%PDF-1.4 prefetched-en")
         return out_en_pdf, {"sig:en"}
 
-    async def _fake_translate_stage(*_args: object, **_kwargs: object) -> None:
+    async def _fake_translate_stage(
+        *_args: object, **_kwargs: object
+    ) -> tuple[None, None]:
         # 等到 en 预取线程实际启动，证明与翻译阶段重叠执行
         assert await asyncio.to_thread(en_started.wait, 5.0)
         seen_overlap["ok"] = True
+        return None, None
 
     monkeypatch.setattr(runner_tex, "compile_en_pdf", _fake_compile_en)
     monkeypatch.setattr(tex_compile, "compile_en_pdf", _fake_compile_en)
@@ -366,10 +369,10 @@ def test_fallback_translator_forwards_reasoning_effort() -> None:
     assert seen == [("m1", "none"), ("m2", "none")]
 
 
-def test_should_prefetch_en_false_when_compile_and_align_mocked(
+def test_should_prefetch_en_routes_by_engine_and_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """即使 ``runner.engine_factory`` 已注入，若编排入口被 mock 也必须跳过预取。"""
+    """``_should_prefetch_en`` 仅依 ``is_share_import``/``route.reject``/``route.engines`` 判定。"""
     runner, _store, _tid, _row, _tdir = _seed_upload_task(tmp_path)
     route = RouteDecision(engines=("hjfy-pdflatex",))
     assert (
@@ -377,6 +380,28 @@ def test_should_prefetch_en_false_when_compile_and_align_mocked(
             runner, is_share_import=False, route=route
         )
         is True
+    )
+    assert (
+        runner_tex._should_prefetch_en(  # noqa: SLF001
+            runner, is_share_import=True, route=route
+        )
+        is False
+    )
+    assert (
+        runner_tex._should_prefetch_en(  # noqa: SLF001
+            runner,
+            is_share_import=False,
+            route=RouteDecision(engines=("hjfy-pdflatex",), reject="unsupported"),
+        )
+        is False
+    )
+    assert (
+        runner_tex._should_prefetch_en(  # noqa: SLF001
+            runner,
+            is_share_import=False,
+            route=RouteDecision(engines=("other",)),
+        )
+        is False
     )
 
     async def _mock_compile_and_align(**_kw: object) -> object:
@@ -389,7 +414,7 @@ def test_should_prefetch_en_false_when_compile_and_align_mocked(
         runner_tex._should_prefetch_en(  # noqa: SLF001
             runner, is_share_import=False, route=route
         )
-        is False
+        is True
     )
 
 

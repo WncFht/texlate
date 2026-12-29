@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import os
 import sys
-import tarfile
 import zipfile
 from typing import TYPE_CHECKING
 
@@ -17,10 +16,10 @@ from texlate.core.config import (
     filtered_env,
 )
 from texlate.core.fs import (
+    ZipCapError,
     atomic_json,
     bounded_zip_read,
     cache_root,
-    safe_extract,
 )
 from texlate.core.sandbox import child_env
 
@@ -133,7 +132,7 @@ def test_bwrap_wrap_and_apply_sandbox_ro_bind_extra_read(
 def test_core_fs_unified_helpers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``cache_root`` / ``atomic_json`` / ``bounded_zip_read`` / ``safe_extract`` 基础契约。"""
+    """``cache_root`` / ``atomic_json`` / ``bounded_zip_read`` 基础契约。"""
     monkeypatch.delenv("TEXLATE_CACHE", raising=False)
     monkeypatch.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
     assert cache_root() == tmp_path / "data" / "cache"
@@ -150,72 +149,6 @@ def test_core_fs_unified_helpers(
         zf.writestr("big.txt", b"x" * 100)
     with zipfile.ZipFile(io.BytesIO(zbuf.getvalue())) as zf:
         assert bounded_zip_read(zf, "a.txt", 10) == b"hello"
-        with pytest.raises(ValueError, match="exceeds cap"):
+        with pytest.raises(ZipCapError, match="exceeds cap") as exc_info:
             bounded_zip_read(zf, "big.txt", 50)
-
-    tbuf = io.BytesIO()
-    with tarfile.open(fileobj=tbuf, mode="w") as tf:
-        info = tarfile.TarInfo("dir/ok.tex")
-        payload = b"\\documentclass{article}\n"
-        info.size = len(payload)
-        tf.addfile(info, io.BytesIO(payload))
-    dest_ok = tmp_path / "untar_ok"
-    with tarfile.open(fileobj=io.BytesIO(tbuf.getvalue()), mode="r:") as tf:
-        landed = safe_extract(tf, dest_ok)
-    assert landed == ["dir/ok.tex"]
-    assert (dest_ok / "dir" / "ok.tex").read_bytes() == payload
-
-    bad_buf = io.BytesIO()
-    with tarfile.open(fileobj=bad_buf, mode="w") as tf:
-        i1 = tarfile.TarInfo("good.tex")
-        i1.size = 2
-        tf.addfile(i1, io.BytesIO(b"ok"))
-        i2 = tarfile.TarInfo("../evil.tex")
-        i2.size = 3
-        tf.addfile(i2, io.BytesIO(b"bad"))
-    dest_bad = tmp_path / "untar_bad"
-    dest_bad.mkdir()
-    with (
-        tarfile.open(fileobj=io.BytesIO(bad_buf.getvalue()), mode="r:") as tf,
-        pytest.raises(ValueError, match="unsafe tar member"),
-    ):
-        safe_extract(tf, dest_bad)
-    assert not (dest_bad / "good.tex").exists()
-
-
-def test_safe_extract_prefix_stripping_preserves_dotfiles_and_rejects_traversal(
-    tmp_path: Path,
-) -> None:
-    """``_safe_tar_rel`` 精准剥 ``./`` 前缀：保留点文件、拒收 ``./../`` 与 ``.//`` 穿越。"""
-    # 1. 合法点文件 "./.latexmkrc" 保留前导点原名落盘
-    dot_buf = io.BytesIO()
-    with tarfile.open(fileobj=dot_buf, mode="w") as tf:
-        info = tarfile.TarInfo("./.latexmkrc")
-        payload = b"$pdf_mode = 1;\n"
-        info.size = len(payload)
-        tf.addfile(info, io.BytesIO(payload))
-    dest_dot = tmp_path / "dot"
-    dest_dot.mkdir()
-    with tarfile.open(fileobj=io.BytesIO(dot_buf.getvalue()), mode="r:") as tf:
-        landed = safe_extract(tf, dest_dot)
-    assert landed == [".latexmkrc"]
-    assert (dest_dot / ".latexmkrc").read_bytes() == payload
-
-    # 2. "./../escape.tex" 与 ".//etc/passwd" 均抛 ValueError 并回滚已落盘文件
-    for bad_name in ("./../escape.tex", ".//etc/passwd"):
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tf:
-            ok_info = tarfile.TarInfo("good.tex")
-            ok_info.size = 2
-            tf.addfile(ok_info, io.BytesIO(b"ok"))
-            bad_info = tarfile.TarInfo(bad_name)
-            bad_info.size = 4
-            tf.addfile(bad_info, io.BytesIO(b"evil"))
-        dest = tmp_path / f"reject_{abs(hash(bad_name))}"
-        dest.mkdir()
-        with (
-            tarfile.open(fileobj=io.BytesIO(buf.getvalue()), mode="r:") as tf,
-            pytest.raises(ValueError, match="unsafe tar member"),
-        ):
-            safe_extract(tf, dest)
-        assert not (dest / "good.tex").exists()
+        assert exc_info.value.reason == "declared_size"

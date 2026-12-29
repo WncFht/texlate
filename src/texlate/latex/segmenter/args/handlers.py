@@ -9,7 +9,7 @@ dimen 尾参/``\item`` 置 ``force_chunk``）/``\textcolor`` 透明头/
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import texlate.latex.tables as _tables
 from texlate.latex.gullet import MacroDef
@@ -31,11 +31,11 @@ from texlate.latex.segmenter._common import (
 )
 from texlate.latex.segmenter.args.chunk import _ArgsChunk
 from texlate.latex.segmenter.args.prose import _PROSE_BLOCK_NAMES
-from texlate.latex.segmenter.grpscan import _IMPORT2
 from texlate.latex.tables import (
     BOUNDARY_TAIL,
     DIMEN_TAIL_KIND,
     FILENAME_CHARS,
+    IMPORT2_CMDS,
     TRANSPARENT_HEAD_SPEC,
     strip_fname_quotes,
 )
@@ -199,7 +199,7 @@ class _ArgsHandlers(_ArgsChunk):
             if hit is not None:
                 _inner, closer = hit
                 end = closer.pos[2]
-                if name in _IMPORT2:
+                if name in IMPORT2_CMDS:
                     # dir 参含 cs → 动态目录前缀——file 参纵为字面闭包
                     # 亦不可证，记 input_dyn 作 fail-open 信号
                     if "\\" in self.file_texts[fid][x.pos[2] : closer.pos[1]]:
@@ -671,7 +671,7 @@ class _ArgsHandlers(_ArgsChunk):
                     self._cover_ph(fid, fe_end, PhType.CMD, gap=t)
                     self._skip_past(src, fid, fe_end)
                     return
-            e = _tables.argspec_lookup(nm, cast("set[str]", self.state.pkgs))
+            e = _tables.argspec_lookup(nm)
             if e is not None:
                 self._handle_argspec_cs(t, src, e)
                 return

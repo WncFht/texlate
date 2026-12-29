@@ -1457,10 +1457,7 @@ def test_fuzz_protocol_echo_oracle() -> None:
     """协议字面净差 → error，×N 与净差一致。"""
     rng = fuzz_rng(20261016)
     sigs = [
-        "占位符缺失:",
-        "[Original]",
-        "[Translation]",
-        "[Error]",
+        "占位符缺失：",
         "previous_validation_error",
         "slot_validation_failures",
         "[compile_error]",

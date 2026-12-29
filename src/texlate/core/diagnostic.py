@@ -47,7 +47,6 @@ class RedLine:
     logattr: LayerSpec | None = None
     logattr_redline: bool = False
     judge: LayerSpec | None = None
-    concept_only: bool = False
 
 
 REDLINES: Final[tuple[RedLine, ...]] = (
@@ -141,18 +140,6 @@ REDLINES: Final[tuple[RedLine, ...]] = (
             "thm_restate_loaded",
             r"thm-restate\.sty|Package: thm-restate\b",
         ),
-    ),
-    RedLine(
-        id="upstream_asset_absent",
-        concept_only=True,
-    ),
-    RedLine(
-        id="perpage_fnsymbol_firstpass",
-        concept_only=True,
-    ),
-    RedLine(
-        id="latex209_class_absent",
-        concept_only=True,
     ),
 )
 

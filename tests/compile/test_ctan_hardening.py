@@ -15,8 +15,6 @@ from texlate.arxiv.unpack import unpack_tar
 from texlate.compile.ctan import (
     CtanFetchError,
     FetchCaps,
-    TlpdbIndex,
-    ctan_fetch,
     fetch_package,
     fetch_tlpdb,
 )
@@ -137,21 +135,6 @@ def test_tlpdb_caps_applied(tmp_path: Path) -> None:
         fetch_tlpdb(
             MIRROR, tmp_path, fetcher=lambda _u: lzma.compress(b"x" * 64), caps=caps
         )
-
-
-def test_ctan_fetch_hostile_pkg_falls_through(tmp_path: Path) -> None:
-    idx = TlpdbIndex({"w.sty": ["evil", "good"]})
-    good = make_tarxz({"texmf-dist/tex/g/w.sty": b"g"})
-
-    def fetcher(url: str) -> bytes:
-        if "evil" in url:
-            return make_tarxz({"texmf-dist/../../escape.sty": b"e"})
-        return good
-
-    res = ctan_fetch("w.sty", tmp_path, idx, mirror=MIRROR, fetcher=fetcher)
-    assert res.ok
-    assert res.pkg == "good"
-    assert not (tmp_path / "escape.sty").exists()
 
 
 # ---------------------------------------------------------------- arXiv unpack tar：dir casefold 缺口回归

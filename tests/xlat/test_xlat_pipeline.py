@@ -33,7 +33,9 @@ class _BadBatchTranslator(pl.MockTranslator):
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
+        _ = reasoning_effort
         if "| batch]" in user or user.startswith("[1]"):
             self.calls.append({"system": system, "user": user})
             return "garbage response without markers"
@@ -415,7 +417,7 @@ class _SelectiveAuthTranslator(pl.MockTranslator):
         super().__init__()
         self.seen: list[str] = []
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
         self,
         *,
         system: str,
@@ -423,6 +425,8 @@ class _SelectiveAuthTranslator(pl.MockTranslator):
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         self.seen.append(user)
         if "BAD" in user:
@@ -434,6 +438,8 @@ class _SelectiveAuthTranslator(pl.MockTranslator):
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            prompt_cache_key=prompt_cache_key,
+            reasoning_effort=reasoning_effort,
         )
 
 
@@ -521,6 +527,85 @@ class TestAuthGate:
         assert g.consecutive == 2  # noqa: PLR2004 -- 二连不清零
         g.record(_auth_rec("d"))
         assert g.tripped
+
+    def test_degraded_auth_error_not_double_counted(self) -> None:
+        """单块降级 401/403 在 ``_degrade_one`` 提前入账且经 ``_collect`` 后 ``consecutive`` 仅 +1（不双计）。"""
+        cfg = pl.PipelineConfig(concurrency=1, batch_max_items=1, auth_fail_threshold=3)
+        pipe = pl.XlatPipeline(_AuthFailTranslator(), config=cfg)
+        out = asyncio.run(pipe.run([mk_chunk("only one", "a0")]))
+        assert out[0].error_kind == "auth"
+        assert pipe.auth_gate.consecutive == 1
+        assert pipe.auth_gate.auth_failures == 1
+        assert not pipe.auth_gate.tripped
+
+        # 阈值 1 时在 _degrade_one 当场即熔断，经 _collect 后仍只记 1 次
+        cfg1 = pl.PipelineConfig(
+            concurrency=1, batch_max_items=1, auth_fail_threshold=1
+        )
+        pipe1 = pl.XlatPipeline(_AuthFailTranslator(), config=cfg1)
+        with pytest.raises(pl.AuthTrippedError):
+            asyncio.run(pipe1.run([mk_chunk("trip now", "a1")]))
+        assert pipe1.auth_gate.consecutive == 1
+        assert pipe1.auth_gate.auth_failures == 1
+
+    def test_pair_feedback_skips_redundant_veto_unless_reconciled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """新鲜译文经 ``pair_feedback`` 通过后不重复跑 veto；``reconcile_fn`` 改动译文则重新跑 veto。"""
+        import texlate.xlat.pipeline.ledger as ledger_mod  # noqa: PLC0415
+        import texlate.xlat.pipeline.runner as runner_mod  # noqa: PLC0415
+        from texlate.xlat.validate import pair_feedback  # noqa: PLC0415
+
+        has_calls = 0
+        apply_calls = 0
+        orig_has = runner_mod.has_veto
+        orig_apply = ledger_mod.apply_veto
+
+        def _spy_has(s: str, z: str) -> bool:
+            nonlocal has_calls
+            has_calls += 1
+            return orig_has(s, z)
+
+        def _spy_apply(r: pl.ChunkResult) -> bool:
+            nonlocal apply_calls
+            apply_calls += 1
+            return orig_apply(r)
+
+        monkeypatch.setattr(runner_mod, "has_veto", _spy_has)
+        monkeypatch.setattr(ledger_mod, "apply_veto", _spy_apply)
+
+        cache: dict[str, str] = {}
+        c = mk_chunk("Short alpha sentence.", "c1")
+        pipe = pl.XlatPipeline(
+            pl.MockTranslator(), validator=pair_feedback, cache=cache
+        )
+        out = asyncio.run(pipe.run([c]))
+        assert out[0].status == "ok"
+        assert has_calls == 0
+        assert apply_calls == 0
+
+        # 缓存命中路径必须始终跑 veto
+        pipe_hit = pl.XlatPipeline(
+            pl.MockTranslator(), validator=pair_feedback, cache=cache
+        )
+        out_hit = asyncio.run(pipe_hit.run([c]))
+        assert out_hit[0].status == "ok"
+        assert has_calls >= 1
+        assert apply_calls == 1
+
+        # reconcile_fn 改写译文时必须失效标记并重跑 veto
+        has_calls = 0
+        apply_calls = 0
+        pipe_rec = pl.XlatPipeline(
+            pl.MockTranslator(),
+            validator=pair_feedback,
+            cache={},
+            reconcile_fn=lambda _c, z: z + "。",
+        )
+        out_rec = asyncio.run(pipe_rec.run([c]))
+        assert out_rec[0].status == "ok"
+        assert has_calls == 1
+        assert apply_calls == 1
 
     def test_threshold_zero_disables(self) -> None:
         """auth_fail_threshold<=0 → 闸停用（auth-fail 仍照常记 skipped）。"""
@@ -796,7 +881,9 @@ class TestValueContextInjection:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 if len(self.calls) == 0:
                     self.calls.append({"system": system, "user": user})
                     return "missing token draft"
@@ -864,7 +951,9 @@ class _SlotsOnlyTranslator:
         max_tokens: int,  # noqa: ARG002 -- Translator 协议签名固定
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
+        _ = reasoning_effort
         self.calls.append(
             {
                 "system": system,

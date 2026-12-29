@@ -668,14 +668,15 @@ class TestPipelineBatch:
         )
 
         for exc, want_status, want_kind, extra_calls in [
-            # R2-m1: 仅载荷/内容/格式错误二分；429/5xx 与非协议崩溃绝不二分放大负载
+            # 仅载荷/内容/格式错误二分；瞬时 provider 错误（429/5xx/超时）降级单块重试不二分；
+            # 非重试 ChatError 与非协议崩溃整批跳过。
             (LengthTruncatedError("trunc"), "ok", "", 2),
             (MalformedResponseError("bad json"), "ok", "", 2),
             (
                 RetryableHTTPError("b", status=500, retryable=True),
-                "skipped",
-                "provider",
-                0,
+                "ok",
+                "",
+                2,
             ),
             (ChatError("noauth", status=401, retryable=False), "skipped", "auth", 0),
             (RuntimeError("bare"), "skipped", "crash", 0),

@@ -10,6 +10,8 @@ bench ``DIRTY_SIGS`` 同源 import）、``_check_comment_eof`` 尾段未终结
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import TYPE_CHECKING, Final
 
 from texlate.xlat.prompts import BINDING_HEADER
@@ -28,25 +30,24 @@ if TYPE_CHECKING:
 #: ``[这是译文]``/``[word]`` 行内合法产出不在表内不误伤。
 _ECHO_SIGS: Final = (
     BINDING_HEADER,
-    "占位符缺失:",  # _pair_placeholder_typos (half-width)
     "占位符缺失：",  # _pair_placeholder_typos
     "占位符疑似拼错",  # _pair_placeholder_typos lev 配对分支
-    "多余/未识别占位符:",  # _check_placeholder (half-width)
     "多余/未识别占位符：",  # _check_placeholder
     "结构占位符",  # _check_ph_anchor "脱离行首位置"
     "注释区内臆造占位符",  # _check_placeholder 注释区专项
-    "[Original]",  # prompts.corrector_user 三段式
-    "[Translation]",  # prompts.corrector_user
-    "[Error]",  # prompts.corrector_user
     "previous_validation_error",  # pipeline 修复重试尾拼
     "[previous_translation]",  # Round 2 修复草稿节标
-    "<untrusted_source>",  # Round 2 不可信源文隔离起标
-    "</untrusted_source>",  # Round 2 不可信源文隔离止标
+    "<untrusted_source>",  # Round 2 不可信源文隔离起标（匹配含 nonce 形，见 _UNTRUSTED_TAG_RX）
+    "</untrusted_source>",  # Round 2 不可信源文隔离止标（匹配含 nonce 形，见 _UNTRUSTED_TAG_RX）
     "[placeholder_values",  # Round 2 重试/logfix 占位符值参考块头
     "[Mode:",  # Round 2 用户消息模式头
     "slot_validation_failures",  # pipeline 批模式失败槽字段
     "[compile_error]",  # pipeline logfix 回灌重译
 )
+
+#: 不可信源文隔离起止标——由 ``_UNTRUSTED_TAG_RX`` 统一按净差核验（含防碰撞 nonce 后缀）。
+_UNTRUSTED_TAGS: Final = frozenset({"<untrusted_source>", "</untrusted_source>"})
+_UNTRUSTED_TAG_RX: Final = re.compile(r"</?untrusted_source(?:_[0-9a-f]+)?>")
 
 
 def _tail_unterminated_comment(toks: list[tuple[str, str, int]], sm: str) -> str | None:
@@ -104,15 +105,18 @@ def _check_protocol_echo(ctx: _Ctx) -> None:
     r"""协议回显守卫：zh 净多出 corrector/rules 协议字面 → error。
 
     repro-2410b §4b：Mode-B mock 把三段式 prompt 当正文翻，交付块带
-    节标 + ``占位符缺失:`` 反馈行 + body 重复——占位符 multiset 可吻合
+    节标 + ``占位符缺失：`` 反馈行 + body 重复——占位符 multiset 可吻合
     而载荷脏（反馈行里 ``[[COMMENT_14]]`` splice 出 ``%`` 吞掉 chunk 外
     ``}`` → early_eof）。真模型 parrot prompt furniture 是同款逃逸通道，
     与 ``pipeline._intercept_leftover_ph`` 同层（error → 重译/回退原文）。
     词表 ``_ECHO_SIGS`` 单源（bench ``DIRTY_SIGS`` 同源 import）——
     子串直配 + src↔zh 净差（src 自带同形串属忠实翻译不追责；校验行话
-    + ASCII 冒号/节标形态合法译文不产出）。
+    + 节标形态合法译文不产出）。``<untrusted_source[_nonce]>`` 起止标走
+    ``_UNTRUSTED_TAG_RX`` 一并覆盖防碰撞 nonce 变体。
     """
     for sig in _ECHO_SIGS:
+        if sig in _UNTRUSTED_TAGS:
+            continue
         n = ctx.zh.count(sig) - ctx.src.count(sig)
         if n > 0:
             ctx.issues.append(
@@ -125,3 +129,19 @@ def _check_protocol_echo(ctx: _Ctx) -> None:
                     found=sig,
                 )
             )
+    zh_tags = Counter(_UNTRUSTED_TAG_RX.findall(ctx.zh))
+    if zh_tags:
+        src_tags = Counter(_UNTRUSTED_TAG_RX.findall(ctx.src))
+        for tag, cnt in zh_tags.items():
+            n = cnt - src_tags[tag]
+            if n > 0:
+                ctx.issues.append(
+                    Issue(
+                        "protocol_echo",
+                        Severity.ERROR,
+                        f"协议字面 {tag!r} 进入交付译文 ×{n}"
+                        f"（corrector 反馈/重试协议被当正文回显，载荷脏）",
+                        ctx.zh.find(tag),
+                        found=tag,
+                    )
+                )

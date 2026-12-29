@@ -10,9 +10,7 @@
   伪 ``..`` 形态）永不逃逸、永不在界内输入上抛。
 - ``Glossary.load`` 四层序 user > local > category（声明序 → 文件序，
   先写者胜）> default——随机分层构造对独立 oracle 逐 ``(zh, source)``
-  对账。v5：⑤层 ph 恒等注入已删（O(占位符)×O(调用) 重发事故根因），
-  点名走 ``placeholders.render_placeholder_manifest`` 单行压
-  ``<Glossary>`` 末行；其排序种子无关性由子进程实证钉续保。
+  对账。v5：⑤层 ph 恒等注入已删（O(占位符)×O(调用) 重发事故根因）。
 - ``flatten_terms``：三形态归一 + 非 mapping/顶层 list 值只抛
   ``TypeError``；``load_csv`` 对界内文本恒回 ``dict[str, str]``（键非空）
   且逐字节确定；``load_index`` 缺/空 → ``{}``、结构脏 → ``TypeError``。
@@ -83,7 +81,6 @@ from __future__ import annotations
 import os
 import re
 import string
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -102,7 +99,7 @@ from texlate.xlat.glossary import (
     load_table,
     load_yaml,
 )
-from texlate.xlat.placeholders import render_placeholder_manifest, sort_key
+from texlate.xlat.placeholders import sort_key
 
 if TYPE_CHECKING:
     import random
@@ -1062,53 +1059,9 @@ def test_sort_key_order_pins() -> None:
     assert sort_key("[[A_1]]") == sort_key("[[A_01]]")
     assert sort_key("A") == sort_key("[[A]]")
     assert sort_key("x_3") == sort_key("[[x_3]]")
-    # 任意字符串不抛（喂给排序键的输入不受信——manifest 入参同理）
+    # 任意字符串不抛（喂给排序键的输入不受信）
     for s in ("", "[", "]", "_5", "a_", "__", "[[", "x_1_2", "日本語"):
         sort_key(s)
-
-
-def _ph_order_in_subprocess(seed: int) -> str:
-    """``PYTHONHASHSEED=seed`` 子进程里的 manifest 渲染（D7 实证仪，v5 续保）。"""
-    toks = [
-        "[[A_1]]",
-        "[[A_01]]",
-        "[[A_2]]",
-        "[[A_02]]",
-        "A",
-        "[[A]]",
-        "x_3",
-        "[[x_3]]",
-    ]
-    code = (
-        "from texlate.xlat.placeholders import render_placeholder_manifest;"
-        f"print(render_placeholder_manifest({toks!r}))"
-    )
-    r = subprocess.run(  # noqa: S603 -- 固定 argv 无外部输入
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PYTHONHASHSEED": str(seed)},
-        check=True,
-        timeout=60,
-    )
-    return r.stdout.strip()
-
-
-def test_placeholder_order_seed_independent() -> None:
-    """D7 已修（v5 续保）：manifest 渲染序与 ``PYTHONHASHSEED`` 无关——
-    ``render_placeholder_manifest``/``collect_doc_placeholders`` 排序键
-    ``(sort_key, ph)`` 全序消歧。"""
-    orders = {_ph_order_in_subprocess(seed) for seed in (0, 1, 2, 42, 1337)}
-    assert len(orders) == 1
-
-
-def test_placeholder_dedup_and_order() -> None:
-    """v5：去重 + ``sort_key`` 序挪到 manifest 渲染（非碰撞面逐字节确定）。"""
-    out = render_placeholder_manifest(["[[B_2]]", "[[A_10]]", "[[A_2]]", "[[A_2]]"])
-    assert out == (
-        "- placeholders used in this document (preserve each verbatim): "
-        "[[A_2]], [[A_10]], [[B_2]]"
-    )
 
 
 # ---------------------------------------------------------------- doc_filter

@@ -22,11 +22,13 @@ from texlate.latex.tables import (
     CHUNK_ARG_NAMES,
     CHUNK_ARG_SPEC,
     COND_RX,
+    IMPORT2_CMDS,
     INPUT_SCAN_CMDS,
     PAIR_BLOCK_ALL,
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
     TRANSPARENT_HEAD_SPEC,
+    TRANSPARENT_NAMES,
 )
 
 from ._common import (
@@ -59,7 +61,6 @@ from ._common import (
 )
 from .args.read import delim_step
 from .grpscan import (
-    _IMPORT2,
     _GrpScan,
     _PendRem,
 )
@@ -595,7 +596,7 @@ class _Pending(_GrpScan):
         里 ``m``/``v``/``n`` 位计数目即真参目（``o``/``s`` 由 ``_protect_cs``
         自身的星/可选步覆盖）。``\cite`` ``o m`` → 1，行为不变。
         """
-        e = _tables.argspec_lookup(name, cast("set[str]", self.state.pkgs))
+        e = _tables.argspec_lookup(name)
         if e is None or not e.signature:
             return 1
         spec = _chunk_spec_cached(e.signature)
@@ -636,7 +637,10 @@ class _Pending(_GrpScan):
             slots = _cond_slots(name)
             return (slots or None), ""
         if name in INPUT_SCAN_CMDS:
-            return (list(_PEND_CALL2) if name in _IMPORT2 else list(_PEND_CALL1)), ""
+            return (
+                (list(_PEND_CALL2) if name in IMPORT2_CMDS else list(_PEND_CALL1)),
+                "",
+            )
         m = self._resolve_macro(src, name)
         if getattr(m, "kind", "") in ("env_begin", "env_end"):
             return None, ""  # env 尾参走 ``_grp_env_args_end`` 另一机制
@@ -687,13 +691,13 @@ class _Pending(_GrpScan):
             # 对界块开/闭 cs 无槽形——``\pinlabel{tex}`` 等体 token
             # 留主流（探针槽会误吸界外 pinlabel 参进组）
             return None, ""
+        if m is None and name in TRANSPARENT_NAMES and name != "footnotemark":
+            return None, ""
+        if m is None and name == "footnotemark":
+            return ["o"], ""
         # 宏表登记名不吃 argspec（主流 ``_handle_unknown_cs`` ``m is None``
         # 闸同规——登记名走下方 keyarg/探针，包签名不得领槽）
-        e = (
-            _tables.argspec_lookup(name, cast("set[str]", self.state.pkgs))
-            if m is None
-            else None
-        )
+        e = _tables.argspec_lookup(name) if m is None else None
         if e is not None:
             if e.policy in ("literal", "transparent"):
                 return None, ""

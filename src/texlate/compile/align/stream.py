@@ -374,100 +374,104 @@ def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺是抽取
     """
     from pypdf import PdfReader  # noqa: PLC0415 -- 与 align.py 同例懒载
 
-    reader = PdfReader(str(path))
     chars: list[str] = []
     bounds: list[tuple[int, int, float, float, float]] = []
     marks: dict[int, list[dict[str, Any]]] = {}
     mstack: list[dict[str, Any] | None] = []
     char_off = 0
-    for pi, page in enumerate(reader.pages):
-        runs: list[tuple[float, float, float, str, float | None, list[RawChar]]] = []
-        height = float(page.mediabox.height)
-        width = float(page.mediabox.width)
-        mstack.clear()
-
-        def vt(
-            text: str,
-            cm: list[float],
-            tm: list[float],
-            font: object,  # noqa: ARG001 -- 签名由 pypdf 定死
-            size: float,
-            _runs: list[
+    with contextlib.closing(PdfReader(str(path))) as reader:
+        for pi, page in enumerate(reader.pages):
+            runs: list[
                 tuple[float, float, float, str, float | None, list[RawChar]]
-            ] = runs,
-            _st: list[dict[str, Any] | None] = mstack,
-            _h: float = height,
-            _w: float = width,
-        ) -> None:
-            if not text.strip():
-                return
-            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
-            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
-            _runs.append((y, x, float(size or 10.0), text, None, []))
-            occ = next((e for e in reversed(_st) if e is not None), None)
-            if occ is not None:
-                t = text.strip()
-                occ["text"].append(t)
-                occ["chars"] += len(t)
-                if occ["fraction"] is None:
-                    occ["fraction"] = round(
-                        1 - (y + _ASC * float(size or 10.0)) / _h, 5
-                    )
-                    occ["x"] = round(x / _w, 5)
+            ] = []
+            height = float(page.mediabox.height)
+            width = float(page.mediabox.width)
+            mstack.clear()
 
-        def vob(
-            op: bytes,
-            args: list[object],
-            cm: list[float],  # noqa: ARG001 -- 签名由 pypdf 定死
-            tm: list[float],  # noqa: ARG001 -- 同上；锚位改由 vt 首 run 记
-            _pi: int = pi,
-            _st: list[dict[str, Any] | None] = mstack,
-            _marks: dict[int, list[dict[str, Any]]] = marks,
-        ) -> None:
-            if op == b"EMC":
-                if _st:
-                    _st.pop()
-                return
-            if op != b"BDC":
-                return
-            seq = _bdc_seq(args)
-            if seq < 0:
-                _st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
-                return
-            occ: dict[str, Any] = {
-                "page": _pi + 1,
-                "fraction": None,
-                "x": None,
-                "text": [],
-                "chars": 0,
-            }
-            _marks.setdefault(seq, []).append(occ)
-            _st.append(occ)
+            def vt(
+                text: str,
+                cm: list[float],
+                tm: list[float],
+                font: object,  # noqa: ARG001 -- 签名由 pypdf 定死
+                size: float,
+                _runs: list[
+                    tuple[float, float, float, str, float | None, list[RawChar]]
+                ] = runs,
+                _st: list[dict[str, Any] | None] = mstack,
+                _h: float = height,
+                _w: float = width,
+            ) -> None:
+                if not text.strip():
+                    return
+                y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+                x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+                _runs.append((y, x, float(size or 10.0), text, None, []))
+                occ = next((e for e in reversed(_st) if e is not None), None)
+                if occ is not None:
+                    t = text.strip()
+                    occ["text"].append(t)
+                    occ["chars"] += len(t)
+                    if occ["fraction"] is None:
+                        occ["fraction"] = round(
+                            1 - (y + _ASC * float(size or 10.0)) / _h, 5
+                        )
+                        occ["x"] = round(x / _w, 5)
 
-        try:
-            page.extract_text(
-                visitor_text=vt,
-                visitor_operand_before=vob if collect_marks else None,
-            )
-        except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
-            log.debug("seqpos: %s p%d extract_text failed: %s", path.name, pi + 1, exc)
-            continue
-        ordered, _gut = _reading_order(_cluster_lines(runs), width)
-        for ln in ordered:
-            nc = _norm_chars("".join(p[1] for p in ln[1]))
-            if not nc:
-                continue
-            bounds.append(
-                (
-                    char_off,
-                    pi + 1,
-                    round(1 - (ln[0] + _ASC * ln[4]) / height, 5),
-                    round(ln[2] / width, 5),
-                    round(ln[3] / width, 5),
+            def vob(
+                op: bytes,
+                args: list[object],
+                cm: list[float],  # noqa: ARG001 -- 签名由 pypdf 定死
+                tm: list[float],  # noqa: ARG001 -- 同上；锚位改由 vt 首 run 记
+                _pi: int = pi,
+                _st: list[dict[str, Any] | None] = mstack,
+                _marks: dict[int, list[dict[str, Any]]] = marks,
+            ) -> None:
+                if op == b"EMC":
+                    if _st:
+                        _st.pop()
+                    return
+                if op != b"BDC":
+                    return
+                seq = _bdc_seq(args)
+                if seq < 0:
+                    _st.append(None)  # 外来/无 MCID BDC 占位——配对 EMC 不吃里层 mark
+                    return
+                occ: dict[str, Any] = {
+                    "page": _pi + 1,
+                    "fraction": None,
+                    "x": None,
+                    "text": [],
+                    "chars": 0,
+                }
+                _marks.setdefault(seq, []).append(occ)
+                _st.append(occ)
+
+            try:
+                page.extract_text(
+                    visitor_text=vt,
+                    visitor_operand_before=vob if collect_marks else None,
                 )
-            )
-            chars.append(nc)
-            char_off += len(nc)
+            except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
+                log.debug(
+                    "seqpos: %s p%d extract_text failed: %s", path.name, pi + 1, exc
+                )
+                continue
+            ordered, _gut = _reading_order(_cluster_lines(runs), width)
+            for ln in ordered:
+                nc = _norm_chars("".join(p[1] for p in ln[1]))
+                if not nc:
+                    continue
+                bounds.append(
+                    (
+                        char_off,
+                        pi + 1,
+                        round(1 - (ln[0] + _ASC * ln[4]) / height, 5),
+                        round(ln[2] / width, 5),
+                        round(ln[3] / width, 5),
+                    )
+                )
+                chars.append(nc)
+                char_off += len(nc)
     for occs in marks.values():
         for occ in occs:
             occ["text"] = "".join(occ["text"])

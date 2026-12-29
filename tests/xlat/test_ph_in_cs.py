@@ -38,7 +38,7 @@ class _Fuser(pl.MockTranslator):
         super().__init__()
         self.marker = marker
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
         self,
         *,
         system: str,
@@ -46,6 +46,8 @@ class _Fuser(pl.MockTranslator):
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """mock 译文 + cs 名中段融合（批量形态逐成员行内替换）。"""
         raw = await super().translate(
@@ -54,6 +56,8 @@ class _Fuser(pl.MockTranslator):
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            prompt_cache_key=prompt_cache_key,
+            reasoning_effort=reasoning_effort,
         )
         if self.marker is not None and self.marker not in user:
             return raw

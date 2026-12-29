@@ -82,6 +82,10 @@ class ChunkResult:
     error_kind: str = ""
     #: 译期句级对齐区间 ``[[en_s, en_e, zh_s, zh_e], ...]``（可选，供原生 ``tlxs.*`` 注标）
     sent_groups: list[list[int]] | None = None
+    #: 内部幂等标记：是否已被 ``AuthGate.record`` 入账（防 ``_degrade_one`` → ``_ledger_outcome`` 双计）
+    _auth_recorded: bool = field(default=False, repr=False, compare=False, init=False)
+    #: 内部标记：当前 ``(source, translation)`` 是否已通过 ``pair_feedback``（含全部 6 条否决网）
+    _veto_checked: bool = field(default=False, repr=False, compare=False, init=False)
 
     @property
     def fell_back(self) -> bool:

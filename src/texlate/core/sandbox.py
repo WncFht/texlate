@@ -695,7 +695,8 @@ def _bwrap_wrap(  # noqa: PLR0913 -- 挂载面组装参数即签名
     extra_rw_res = [Path(p).resolve() for p in extra_rw]
     extra_read_res = [Path(p).resolve() for p in extra_read]
     extra_read_strs = {str(p) for p in extra_read_res}
-    tool = find_tool("bwrap") or "bwrap"
+    tool = find_tool("bwrap")
+    assert tool is not None  # noqa: S101 -- _bwrap_capable() 已验证 bwrap 可用
     rw, ro = _bwrap_mounts(
         cmd[0],
         root=root,

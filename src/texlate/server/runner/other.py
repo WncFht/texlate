@@ -42,10 +42,10 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translate import run_translate_stage
 from texlate.server.runner.translators import (
     aclose_translator,
+    attach_usage_sinks,
     load_task_glossary,
     new_usage_meter,
     resolve_translator,
-    translator_clients,
 )
 from texlate.xlat.pipeline import ChunkResult, MockTranslator
 
@@ -205,8 +205,7 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
             "使用 MockTranslator（显式 mock 模式）",
             secrets.api_key,
         )
-    for c in translator_clients(translator):
-        c.usage_sink = usage_sink
+    attach_usage_sinks(translator, usage_sink)
 
     is_mock = isinstance(translator, MockTranslator)
     prior_usage = runner.store.usage.usage_for(task_id)

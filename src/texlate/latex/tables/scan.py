@@ -1,9 +1,8 @@
-r"""``latex.tables.scan`` — 扫描层共享表与 \\if 两档。
+r"""``latex.tables.scan`` — 扫描层共享表与 \\if 判据。
 
-\\if 两档分族（``COND_RX``/``IF_CONST*``）、``PROTECTED_PARAM_CMDS``
-保护位参数启发、scan 层 \\input 触发面（``INPUT_SCAN_CMDS``/
-``IMPORT2_CMDS``/``FILENAME_CHARS``/``strip_fname_quotes``）、cs 对界
-DSL 块 ``PAIR_BLOCK_*``。
+``COND_RX``、``PROTECTED_PARAM_CMDS`` 保护位参数启发、scan 层
+\\input 触发面（``INPUT_SCAN_CMDS``/``IMPORT2_CMDS``/``FILENAME_CHARS``/
+``strip_fname_quotes``）、cs 对界 DSL 块 ``PAIR_BLOCK_*``。
 """
 
 from __future__ import annotations
@@ -16,17 +15,8 @@ from texlate.latex.tables.names import CITE_NAMES, REF_NAMES
 
 COND_RX = re.compile(r"^(if[a-zA-Z@]*|else|fi|or)$")
 
-# 恒值 \if 族（可求值，docs/spec/latex-pipeline.md）
-# 真值以 plasTeX 为准（与 plasTeX ``Primitives`` 一致，默认 ifvmode=False/
-# ifhmode=True——展开语境恒按"正在水平排版"处理）；此前写反会让
-# 顶层 \ifhmode/\ifvmode 选中死分支进 chunk。
-IF_CONST_FALSE = {"ifeof", "ifinner", "ifvoid", "ifhbox", "ifvbox"}
-IF_CONST = {"ifhmode": True, "ifvmode": False}
-
 # 保护位参数启发：#i 落在这些命令参数位 → 该位 [[KEY]]
 PROTECTED_PARAM_CMDS = CITE_NAMES | REF_NAMES | {"label", "url", "includegraphics"}
-
-_WS_CHARS = " \t\n"
 
 # ---------------------------------------------------------------- 扫描层共享表
 

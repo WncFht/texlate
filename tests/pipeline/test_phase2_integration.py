@@ -772,8 +772,16 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
-                _ = (system, user, temperature, max_tokens, response_format)
+                _ = (
+                    system,
+                    user,
+                    temperature,
+                    max_tokens,
+                    response_format,
+                    reasoning_effort,
+                )
                 seen_keys.append((self.model, prompt_cache_key))
                 if self.fail:
                     msg = "retryable boom"

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import re
+import tarfile
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from texlate.arxiv.sniff import (
+    GZIP_MAGIC,
+    MAX_INFLATED,
+    PDF_MAGIC,
     BlobKind,
     SniffError,
     SniffResult,
@@ -136,6 +142,46 @@ def _zip_member_stream_write(  # noqa: C901, PLR0913 -- 流式解压、限额校
     return written, None
 
 
+def _unpack_zip_zf(zf: zipfile.ZipFile, dest: Path) -> list[str]:
+    """对已打开的 ``ZipFile`` 执行流式安全解包。"""
+    warnings: list[str] = []
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    if len(infos) > MAX_FILES:
+        msg = f"too_many_files:{len(infos)}"
+        raise UnpackError(msg)
+    total = 0
+    seen: dict[str, str] = {}
+    dest.mkdir(parents=True, exist_ok=True)
+    for info in infos:
+        rel = PurePosixPath(info.filename)
+        parts = [p for p in rel.parts if p not in ("", ".")]
+        if _BAD_ZIP_NAME.match(info.filename) or any(p == ".." for p in parts):
+            warnings.append(f"reject:{info.filename}")
+            continue
+        rel_s = PurePosixPath(*parts).as_posix()
+        low = rel_s.lower()
+        if low in seen and seen[low] != rel_s:
+            new_rel = _unique_rename(rel_s, seen)
+            warnings.append(f"casefold_rename:{rel_s}->{new_rel}")
+            rel_s, low = new_rel, new_rel.lower()
+        elif low in seen:
+            warnings.append(f"dup_member_overwrite:{rel_s}")
+        seen[low] = rel_s
+        written, w = _zip_member_stream_write(
+            zf,
+            info,
+            dest,
+            rel_s,
+            file_cap=MAX_FILE_BYTES,
+            total_remaining=INFLATED_CAP - total,
+        )
+        if w:
+            warnings.append(w)
+        else:
+            total += written
+    return warnings
+
+
 def unpack_zip(data: bytes, dest: Path) -> list[str]:
     """Zip 真流式安全解包（upload_tex 路线；tar/gz 走 ``unpack_sniffed``）。
 
@@ -145,77 +191,101 @@ def unpack_zip(data: bytes, dest: Path) -> list[str]:
     与 ``arxiv.unpack`` tar 侧同族：dup 成员告警覆盖（last-wins）、
     casefold 冲突改名 ``~cN``、成员名撞已建目录（或其路径段撞已落文件）告警跳过。
     """
-    warnings: list[str] = []
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
         msg = f"corrupt zip: {e}"
         raise UnpackError(msg) from e
     with zf:
-        infos = [i for i in zf.infolist() if not i.is_dir()]
-        if len(infos) > MAX_FILES:
-            msg = f"too_many_files:{len(infos)}"
-            raise UnpackError(msg)
-        total = 0
-        seen: dict[str, str] = {}
-        dest.mkdir(parents=True, exist_ok=True)
-        for info in infos:
-            rel = PurePosixPath(info.filename)
-            parts = [p for p in rel.parts if p not in ("", ".")]
-            if _BAD_ZIP_NAME.match(info.filename) or any(p == ".." for p in parts):
-                warnings.append(f"reject:{info.filename}")
-                continue
-            rel_s = PurePosixPath(*parts).as_posix()
-            low = rel_s.lower()
-            if low in seen and seen[low] != rel_s:
-                new_rel = _unique_rename(rel_s, seen)
-                warnings.append(f"casefold_rename:{rel_s}->{new_rel}")
-                rel_s, low = new_rel, new_rel.lower()
-            elif low in seen:
-                warnings.append(f"dup_member_overwrite:{rel_s}")
-            seen[low] = rel_s
-            written, w = _zip_member_stream_write(
-                zf,
-                info,
-                dest,
-                rel_s,
-                file_cap=MAX_FILE_BYTES,
-                total_remaining=INFLATED_CAP - total,
-            )
-            if w:
-                warnings.append(w)
-            else:
-                total += written
-    return warnings
+        return _unpack_zip_zf(zf, dest)
+
+
+def unpack_zip_path(path: Path, dest: Path) -> list[str]:
+    """直接从磁盘路径流式解包 zip（避免把 80MB 上传包整体读入内存）。"""
+    try:
+        zf = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as e:
+        msg = f"corrupt zip: {e}"
+        raise UnpackError(msg) from e
+    with zf:
+        return _unpack_zip_zf(zf, dest)
+
+
+def _zip_kind_from_zf(zf: zipfile.ZipFile) -> str:
+    """对已打开的 ``ZipFile`` 细分 docx/epub/upload_tex。"""
+    names = set(zf.namelist())
+    if "word/document.xml" in names:
+        return "docx"
+    head = b""
+    if "mimetype" in names:
+        try:
+            with zf.open("mimetype") as fp:
+                head = fp.read(64).strip()
+        except (KeyError, RuntimeError, NotImplementedError, OSError):
+            head = b""  # 加密/坏成员与 _zip_member_payload 同族——退 upload_tex 交解包处报错
+    if head == b"application/epub+zip" or "META-INF/container.xml" in names:
+        return "epub"
+    return "upload_tex"
 
 
 def _zip_kind(data: bytes) -> str:
-    """PK 容器细分：docx/epub/upload_tex（坏 zip 交解包处报错）。
-
-    探针按格式合同收紧——tex 工程 zip 内嵌同名件不误路由：docx 锚
-    ``word/document.xml``（OPC 包级固定件，成员名恒根相对）；epub 按 OCF
-    判——``mimetype`` 成员体 == ``application/epub+zip``（``zf.open`` 有界
-    读 64B：``zf.read`` 全量回拉会把声明巨成员的 zip-bomb 解压进 RAM），
-    或 ``META-INF/container.xml`` 在位（缺 mimetype 的畸形可翻本兜底）——
-    裸 ``*.opf`` 后缀扫描会误吃 tex 包内嵌的同名件，弃用。
-    """
+    """PK 容器细分：docx/epub/upload_tex（坏 zip 交解包处报错）。"""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            names = set(zf.namelist())
-            if "word/document.xml" in names:
-                return "docx"
-            head = b""
-            if "mimetype" in names:
-                try:
-                    with zf.open("mimetype") as fp:
-                        head = fp.read(64).strip()
-                except (KeyError, RuntimeError, NotImplementedError, OSError):
-                    head = b""  # 加密/坏成员与 _zip_member_payload 同族——退 upload_tex 交解包处报错
-            if head == b"application/epub+zip" or "META-INF/container.xml" in names:
-                return "epub"
+            return _zip_kind_from_zf(zf)
     except zipfile.BadZipFile:
         pass  # 坏 zip 交给 upload_tex 路在解包处报错
     return "upload_tex"
+
+
+def _zip_kind_path(path: Path) -> str:
+    """直接从磁盘路径细分 PK 容器（避免 80MB 整读进内存）。"""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return _zip_kind_from_zf(zf)
+    except zipfile.BadZipFile:
+        pass
+    return "upload_tex"
+
+
+def _is_all_zero_nonempty(path: Path) -> bool:
+    """流式判定文件是否非空且全零（零成员空 tar 兼容）。"""
+    saw_any = False
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                return saw_any
+            saw_any = True
+            if chunk.count(0) != len(chunk):
+                return False
+
+
+def _is_tar_path(path: Path) -> bool:
+    """流式判定磁盘文件是否为 tar 流（与 ``arxiv.sniff._is_tar`` 同口径）。"""
+    if _is_all_zero_nonempty(path):
+        return True
+    try:
+        with tarfile.open(name=path, mode="r:"):
+            return True
+    except (tarfile.TarError, OSError, EOFError, ValueError):
+        return False
+
+
+def _validate_gzip_path(path: Path, *, max_inflated: int = MAX_INFLATED) -> bool:
+    """流式校验 gzip 流完整性；超 ``max_inflated`` 即停并视为 gzip（交解包层拒）。"""
+    total = 0
+    try:
+        with gzip.GzipFile(filename=path, mode="rb") as gz:
+            while True:
+                chunk = gz.read(1 << 20)
+                if not chunk:
+                    return True
+                total += len(chunk)
+                if total > max_inflated:
+                    return True
+    except (OSError, EOFError, zlib.error):
+        return False
 
 
 def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | None]:
@@ -245,9 +315,8 @@ def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | Non
 def sniff_upload(data: bytes, filename: str) -> str:
     """上传魔数路由（§2.4）→ ``upload_pdf|upload_tex|docx|epub|unknown``。
 
-    判据级联单源在 ``_classify_upload``（``worker/fetch._fetch_upload``
-    待收编同消费）；本函数只做 kind 映射，zip 容器再经 ``_zip_kind`` 细分
-    docx/epub。
+    判据级联单源在 ``_classify_upload``；本函数只做 kind 映射，zip 容器再经
+    ``_zip_kind`` 细分 docx/epub。
     """
     kind, _s = _classify_upload(data, filename)
     if kind == "pdf":
@@ -255,6 +324,22 @@ def sniff_upload(data: bytes, filename: str) -> str:
     if kind == "zip":
         return _zip_kind(data)
     return "unknown" if kind == "unknown" else "upload_tex"
+
+
+def sniff_upload_path(path: Path, filename: str) -> str:
+    """流式磁盘路径版上传魔数路由（避免 80MB 上传包整体读入内存）。"""
+    with path.open("rb") as fh:
+        head = fh.read(65536)
+    if head[:4] == PDF_MAGIC:
+        return "upload_pdf"
+    if head[:4] == b"PK\x03\x04":
+        return _zip_kind_path(path)
+    if head[:2] == GZIP_MAGIC:
+        return "upload_tex" if _validate_gzip_path(path) else "unknown"
+    if _is_tar_path(path):
+        return "upload_tex"
+    text = filename.lower().endswith((".tex", ".ltx", ".latex", ".txt"))
+    return "upload_tex" if text or _looks_text(head) else "unknown"
 
 
 def _looks_text(data: bytes) -> bool:

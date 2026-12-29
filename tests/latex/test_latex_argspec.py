@@ -48,13 +48,12 @@ def test_lookup_ungated() -> None:
     调用方 reg 先短路（主流 ``_handle_unknown_cs`` 仅 ``m is None``
     查表、``_argspec_env`` 先查 ``reg``），到不了表签名。
     """
-    assert argspec_lookup("frametitle", set()) is not None
-    assert argspec_lookup("frametitle", {"beamer"}) is not None
-    assert argspec_lookup("section", set()) is not None
-    assert argspec_lookup_env("dcases", set()) is not None
-    assert argspec_lookup_env("dcases", {"mathtools"}) is not None
-    assert argspec_lookup("pageref", set()) is not None
-    assert argspec_lookup("pageref", {"hyperref"}) is not None
+    assert argspec_lookup("frametitle") is not None
+    assert argspec_lookup("multicolumn") is not None
+    # 硬编码族已覆盖的命令从 argspec.json 裁剪，由族表直接截获
+    assert argspec_lookup("section") is None
+    assert argspec_lookup_env("dcases") is not None
+    assert argspec_lookup("pageref") is not None
 
 
 def test_ungated_cmd_uses_signature() -> None:

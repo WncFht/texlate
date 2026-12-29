@@ -9,7 +9,7 @@ revtex4-2 ``\topskip`` 活赋值删除、首个深度 0 ``\documentstyle`` 定�
 from __future__ import annotations
 
 import shutil
-import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from texlate.compile.latex209.math import _fix_math_209
@@ -35,6 +35,7 @@ from texlate.compile.latex209.tables import (
     _TOPSKIP_ASSIGN_RE,
 )
 from texlate.compile.mask import visible_tex
+from texlate.core.sandbox import child_env, run_process
 from texlate.core.texscan import (
     DOCSTYLE_DECL_RX,
     DOCSTYLE_RX,
@@ -43,7 +44,6 @@ from texlate.core.texscan import (
 
 if TYPE_CHECKING:
     import re
-    from pathlib import Path
 
 
 def _target_resolvable(root: Path | None, target: str) -> bool:
@@ -62,19 +62,18 @@ def _target_resolvable(root: Path | None, target: str) -> bool:
     if kpse is None:
         return True
     try:
-        proc = subprocess.run(  # noqa: S603 — 固定 argv 无 shell
+        rc, out, _secs, timed_out = run_process(
             [kpse, "--", f"{target}.cls"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-            check=False,
+            cwd=root if root is not None else Path.cwd(),
+            env=child_env(),
+            timeout=15.0,
+            merge_stderr=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError:
         return True
-    return proc.returncode == 0 and bool(proc.stdout.strip())
+    if rc is None or timed_out:
+        return True
+    return rc == 0 and bool(out.strip())
 
 
 def _drop_topskip_assigns(tex: str) -> tuple[str, int]:

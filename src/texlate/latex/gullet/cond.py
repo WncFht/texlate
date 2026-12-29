@@ -206,15 +206,26 @@ class _Cond:
             break
         return "".join(chars)
 
-    def _read_number(self: Gullet) -> float | None:  # noqa: C901, PLR0911, PLR0912 — TeX <number> 各形态一分支
+    def _read_number(self: Gullet, trace: list[Tok] | None = None) -> float | None:  # noqa: C901, PLR0911, PLR0912 — TeX <number> 各形态一分支
         r"""读 TeX 数（参照 plasTeX ``TeX.readInteger`` 的精简实现）。
 
         可选符号 + 数字串 / ``'77`` 八进制 / ``"ff`` 十六进制 / ``` `` `x`` 字符码 /
         ``\cs`` 寄存器（消费但不求值）/ ``{..}`` 组（同）。不可求值 → ``None``。
+        传入 ``trace`` 时全部已消费 token 记入该账（供失败回滚）。
         """
+
+        def _next() -> Tok | None:
+            return self._rt(trace) if trace is not None else self.read()
+
+        def _putback(tok: Tok) -> None:
+            if trace is not None:
+                self._pushback(trace, tok)
+            else:
+                self.unread([tok])
+
         sign = 1.0
         while True:
-            t = self.read()
+            t = _next()
             if t is None:
                 return None
             if t.kind == "space":
@@ -227,44 +238,47 @@ class _Cond:
             break
         if t.kind != "cs" and t.text and t.text in _DIGITS:
             digits = t.text + self._read_run(
-                lambda x: x.kind != "cs" and x.text in _DIGITS
+                lambda x: x.kind != "cs" and x.text in _DIGITS, trace
             )
             return sign * int(digits)
         if t.kind != "cs" and t.text == "'":  # 八进制
-            digits = self._read_run(lambda x: x.kind != "cs" and x.text in "01234567")
+            digits = self._read_run(
+                lambda x: x.kind != "cs" and x.text in "01234567", trace
+            )
             return sign * int(digits or "0", 8)
         if t.kind != "cs" and t.text == '"':  # 十六进制
             digits = self._read_run(
-                lambda x: x.kind != "cs" and x.text.lower() in "0123456789abcdef"
+                lambda x: x.kind != "cs" and x.text.lower() in "0123456789abcdef",
+                trace,
             )
             return sign * int(digits or "0", 16)
         if t.kind != "cs" and t.text == "`":  # 字符码
-            t2 = self.read()
+            t2 = _next()
             if t2 is None:
                 return None
             return sign * ord(t2.text[0] if t2.text else "\x00")
         if t.kind == "lbrace":
-            trace: list[Tok] = [t]
-            self._read_balanced(trace)  # 组：消费不求值
+            sub = trace if trace is not None else [t]
+            self._read_balanced(sub)  # 组：消费不求值
             return None
         if t.kind == "cs":
             # 寄存器/内部量：消费下标数/`x/{group}，不求值
-            t2 = self.read()
+            t2 = _next()
             if t2 is None:
                 return None
             if t2.kind != "cs" and t2.text in _DIGITS:
-                self._read_run(lambda x: x.kind != "cs" and x.text in _DIGITS)
+                self._read_run(lambda x: x.kind != "cs" and x.text in _DIGITS, trace)
                 return None
             if t2.kind != "cs" and t2.text == "`":
-                self.read()
+                _next()
                 return None
             if t2.kind == "lbrace":
-                trace = [t2]
-                self._read_balanced(trace)
+                sub = trace if trace is not None else [t2]
+                self._read_balanced(sub)
                 return None
-            self.unread([t2])
+            _putback(t2)
             return None
-        self.unread([t])
+        _putback(t)
         return None
 
     def process_if(  # noqa: C901 — 案例收集循环分支平铺（对应 plasTeX ``TeX.processIfContent``）

@@ -22,12 +22,8 @@ from texlate.arxiv.fetch import (
 )
 from texlate.arxiv.locate import DocKind, InputRef, LocateResult, locate
 from texlate.arxiv.meta import (
-    DegradeReason,
-    DegradeResult,
-    DegradeTier,
     PaperMeta,
     VersionInfo,
-    degrade,
     fetch_metadata,
     resolve_version,
 )
@@ -62,9 +58,6 @@ __all__ = [
     "BudgetExhaustedError",
     "CacheEntry",
     "CacheError",
-    "DegradeReason",
-    "DegradeResult",
-    "DegradeTier",
     "DocKind",
     "FetchStatus",
     "Fetcher",
@@ -86,7 +79,6 @@ __all__ = [
     "acquire_source",
     "check_pdf_wrapper",
     "default_cache_root",
-    "degrade",
     "fetch_metadata",
     "locate",
     "normalize_arxiv_id",

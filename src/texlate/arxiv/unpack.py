@@ -32,7 +32,7 @@ import re
 import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import IO, Final
 
 from texlate.arxiv._texutil import TEX_EXT
 from texlate.arxiv.sniff import BlobKind, SniffResult
@@ -328,8 +328,12 @@ class _TarWalker:
 
     def run(self, payload: bytes) -> UnpackResult:
         """解整个 tar 流。"""
+        return self.run_fileobj(io.BytesIO(payload))
+
+    def run_fileobj(self, fh: IO[bytes]) -> UnpackResult:
+        """从可寻址二进制文件流解整个 tar 流（避免整包读入内存）。"""
         try:
-            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as tf:
+            with tarfile.open(fileobj=fh, mode="r:") as tf:
                 members = tf.getmembers()
                 if len(members) > MAX_MEMBERS:
                     msg = f"too_many_members:{len(members)}"
@@ -338,7 +342,8 @@ class _TarWalker:
                 # offset 停在终止扫描的那一块：全零 = 正常 EOF 标记（其后
                 # 残留旧数据尾巴属真实包形态，9702009 实证）；非零 = 无法
                 # 解析的头块、其后成员全丢——mtree 不能谎报完整，硬拒
-                if payload[tf.offset : tf.offset + 512].strip(b"\x00"):
+                fh.seek(tf.offset)
+                if fh.read(512).strip(b"\x00"):
                     msg = f"corrupt member stream at offset {tf.offset}"
                     raise UnpackError(msg)
                 for m in members:
@@ -548,6 +553,11 @@ class _TarWalker:
 def unpack_tar(payload: bytes, dest: Path) -> UnpackResult:
     """解已解压的 tar 字节流到 ``dest``（逐成员安全过滤）。"""
     return _TarWalker(dest).run(payload)
+
+
+def unpack_tar_fileobj(fh: IO[bytes], dest: Path) -> UnpackResult:
+    """从可寻址二进制文件流安全解包 tar 到 ``dest``。"""
+    return _TarWalker(dest).run_fileobj(fh)
 
 
 def _single_tex_name(stem_hint: str) -> str:

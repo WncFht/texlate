@@ -8,8 +8,6 @@ mock 路径 = ``.mock.MockTranslator``。
 from __future__ import annotations
 
 import asyncio
-import functools
-import inspect
 import re
 import threading
 from typing import TYPE_CHECKING, Any, Protocol
@@ -110,54 +108,6 @@ class Translator(Protocol):
         ...
 
 
-def _fn_accepts_kw(fn: Callable[..., object], name: str) -> bool:
-    """检查可调用对象是否接受指定关键字参数。"""
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-    if name in params:
-        return True
-    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-
-
-def _fn_accepts_cache_key(fn: Callable[..., object]) -> bool:
-    """检查可调用对象是否接受 ``prompt_cache_key`` 关键字参数。"""
-    return _fn_accepts_kw(fn, "prompt_cache_key")
-
-
-@functools.lru_cache(maxsize=128)
-def _type_accepts_cache_key(cls: type) -> bool:
-    """按 ``Translator`` 类型缓存 ``prompt_cache_key`` 签名判定，避免每次调用反复 ``inspect.signature``。"""
-    fn = getattr(cls, "translate", None)
-    return callable(fn) and _fn_accepts_kw(fn, "prompt_cache_key")
-
-
-@functools.lru_cache(maxsize=128)
-def _type_accepts_reasoning_effort(cls: type) -> bool:
-    """按 ``Translator`` 类型缓存 ``reasoning_effort`` 签名判定。"""
-    fn = getattr(cls, "translate", None)
-    return callable(fn) and _fn_accepts_kw(fn, "reasoning_effort")
-
-
-def _accepts_cache_key(translator: object) -> bool:
-    """检查 ``translator.translate`` 是否接受 ``prompt_cache_key``（常规实例命中类型缓存）。"""
-    inst_dict = getattr(translator, "__dict__", None)
-    if isinstance(inst_dict, dict) and "translate" in inst_dict:
-        fn = inst_dict["translate"]
-        return callable(fn) and _fn_accepts_kw(fn, "prompt_cache_key")
-    return _type_accepts_cache_key(type(translator))
-
-
-def _accepts_reasoning_effort(translator: object) -> bool:
-    """检查 ``translator.translate`` 是否接受 ``reasoning_effort``（常规实例命中类型缓存）。"""
-    inst_dict = getattr(translator, "__dict__", None)
-    if isinstance(inst_dict, dict) and "translate" in inst_dict:
-        fn = inst_dict["translate"]
-        return callable(fn) and _fn_accepts_kw(fn, "reasoning_effort")
-    return _type_accepts_reasoning_effort(type(translator))
-
-
 async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate 参数
     translator: Translator,
     *,
@@ -178,9 +128,9 @@ async def call_translator(  # noqa: PLR0913 -- 统一透传 Translator.translate
     }
     if response_format is not None:
         kwargs["response_format"] = response_format
-    if prompt_cache_key is not None and _accepts_cache_key(translator):
+    if prompt_cache_key is not None:
         kwargs["prompt_cache_key"] = prompt_cache_key
-    if reasoning_effort is not None and _accepts_reasoning_effort(translator):
+    if reasoning_effort is not None:
         kwargs["reasoning_effort"] = reasoning_effort
     return await translator.translate(**kwargs)
 

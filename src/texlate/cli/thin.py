@@ -254,7 +254,7 @@ class _SseFollow:
     帧面（``server/events.py`` wire 协议）：``id:``/``event:``/``data:`` 字段 +
     空行分发、``:`` 前缀 ping 注释行。事件类型：``snapshot``（连接首帧，
     seq=0 现场合成）、``stage``/``chunk``/``log``/``warning``/``error``/
-    ``logfix``/``fixloop``/``precheck`` 实况帧、``resync``（重放缺口提示——
+    ``logfix``/``fixloop`` 实况帧、``resync``（重放缺口提示——
     拉新快照重置水位）、``done`` 终帧。
     """
 
@@ -367,9 +367,6 @@ class _SseFollow:
             self._on_logfix(payload)
         elif event == "fixloop":
             self._on_fixloop(payload)
-        elif event == "precheck":
-            if payload.get("phase") == "done":
-                status("precheck done")
         else:
             console.print(f"· {event} {payload}", style="dim", highlight=False)
         return None

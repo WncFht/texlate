@@ -16,7 +16,7 @@ from texlate.core.nets import (  # noqa: F401
     PhIssuer,
 )
 
-# 签发侧词法/签发器单源下沉 ``core.models``（arxiv 降级链同消费——跨层宿主件），
+# 签发侧词法/签发器单源下沉 ``core.nets``（arxiv 降级链同消费——跨层宿主件），
 # 本模块保持 ``latex.placeholder.PH_RX``/``PlaceholderIssuer`` canonical 面。
 # model 是零反向依赖数据层（eager 仅 chars），placeholder→model 单向无环。
 from texlate.latex.model import PhType
@@ -27,9 +27,9 @@ CHUNK_RX = re.compile(r"\[\[CHUNK_(\d+)\]\]")
 class PlaceholderIssuer(PhIssuer):
     r"""单一单调计数器（编号冲突教训的扶正）——``PhType`` 强类型面。
 
-    签发计数/避让逻辑单源在 :class:`texlate.core.models.PhIssuer`；本类只把
+    签发计数/避让逻辑单源在 :class:`texlate.core.nets.PhIssuer`；本类只把
     ``typ`` 接成 ``PhType`` 枚举（裸名 ``str`` 亦兼容——枚举外 TYPE 经
-    ``core.models`` 面直签）。
+    ``core.nets`` 面直签）。
 
     >>> issuer = PlaceholderIssuer()
     >>> m = {}

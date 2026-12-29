@@ -156,11 +156,6 @@ def target_lang_name(lang: str | None) -> str:
     return lang
 
 
-def _default_reconcile(c: ChunkIn, zh: str) -> str:
-    """导出默认 marker 调和钩子：在 ``apply_veto`` 与段级缓存写入前清理/补齐 ``[[TAG_n]]``。"""
-    return reconcile_markers(c.content, zh)
-
-
 class _ApplyUnit(Protocol):
     """``apply_translations`` 对单元的最低面：结果键 ``job_id`` + echo 比对 ``text``。"""
 
@@ -263,15 +258,13 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
     reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
-    close_translator: bool = False,
 ) -> tuple[dict[str, ChunkResult], ApplyCounts]:
     """原生异步 ``XlatPipeline`` 全编排 + 半成品落盘——EPUB/DOCX 两驱动共用核心。
 
     直接 ``await pipe.run(chunks)``，不在运行中事件循环内嵌套 ``asyncio.run``；
     统一注入散文领域提示词（``prompt_domain="prose"``）、目标语种 ``tgt_lang``、
-    可选段级缓存与前置 marker 调和钩子（避免 EPUB 调和前被 ``apply_veto`` 误杀）。
-    ``close_translator=True`` 供同步桥接（ephemeral loop 收尾前 in-loop
-    关闭 loop-bound httpx 连接池）使用。
+    可选段级缓存与可选前置 marker 调和钩子（仅 EPUB 等显式传入 ``reconcile_fn``
+    的驱动启用 ``[[TAG_n]]`` 调和与宽松校验，避免误伤 DOCX）。
     Ctrl-C/异常按 ``store`` 已落盘译文回放 apply+save 后再抛（bbm
     ``_save_temp_book`` 语义——半成品双语件总比没有强）。
     """
@@ -292,22 +285,13 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
         config=cfg,
         state=store,
         glossary=g,
-        validator=_export_validator,
+        validator=_export_validator if reconcile_fn is not None else None,
         cache=cache,
         on_result=on_result,
-        reconcile_fn=reconcile_fn if reconcile_fn is not None else _default_reconcile,
+        reconcile_fn=reconcile_fn,
     )
     try:
-        try:
-            raw_results = await pipe.run(chunks)
-        finally:
-            if close_translator:
-                aclose = getattr(translator, "aclose", None)
-                if aclose is not None:
-                    try:
-                        await aclose()
-                    except Exception:
-                        log.debug("translator aclose failed", exc_info=True)
+        raw_results = await pipe.run(chunks)
         results = {r.chunk_id: r for r in raw_results}
     except BaseException:
         _completed, recs = store.load()
@@ -344,7 +328,6 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
     reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
-    close_translator: bool = False,
 ) -> ExportReport:
     """原生异步枚举后段公共尾：``StateStore`` → ``adrive_pipeline`` → 清理 → ``ExportReport``。"""
     state_dir = state_dir or dst.with_name(dst.name + ".state")
@@ -367,7 +350,6 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
             concurrency=concurrency,
             cache=cache,
             reconcile_fn=reconcile_fn,
-            close_translator=close_translator,
         )
     except RecursionError as e:
         # 超深 ``w:p`` 子树在 ``insert_after`` 的 deepcopy/序列化路径同样

@@ -16,12 +16,12 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.core.config import ENV_CACHE, ENV_DATA_DIR, env_raw
 
 if TYPE_CHECKING:
-    import tarfile
     import zipfile
     from collections.abc import Callable, Iterable
 
 __all__ = [
     "_TAR_HEADER_LEN",
+    "ZipCapError",
     "_tar_disguised",
     "_tar_header_ok",
     "atomic_json",
@@ -30,7 +30,6 @@ __all__ = [
     "cache_root",
     "copytree_asset_links",
     "data_root",
-    "safe_extract",
     "safe_is_dir",
     "safe_is_file",
     "safe_rel",
@@ -249,6 +248,15 @@ def atomic_json(path: Path, obj: object, *, compact: bool = False) -> None:
 
 
 # ---------------------------------------------------------------- 归档安全原语
+class ZipCapError(ValueError):
+    """zip 成员读取超出字节上限，携带结构化 ``reason``（``declared_size`` / ``inflated_size``）。"""
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        """记录超限原因 ``reason`` 并透传错误消息。"""
+        super().__init__(message)
+        self.reason = reason
+
+
 def bounded_zip_read(
     zf: zipfile.ZipFile,
     member: zipfile.ZipInfo | str,
@@ -256,8 +264,8 @@ def bounded_zip_read(
 ) -> bytes:
     """有界读取 zip 成员：按 ``max_bytes + 1`` 截断防声明 size 谎报炸弹。
 
-    实际解压字节数超过 ``max_bytes`` 抛 ``ValueError``；底层 zip/zlib/IO
-    异常原样上抛供调用方按域映射。
+    实际解压字节数超过 ``max_bytes`` 抛 ``ZipCapError``（``ValueError`` 子类）；
+    底层 zip/zlib/IO 异常原样上抛供调用方按域映射。
     """
     info = zf.getinfo(member) if isinstance(member, str) else member
     if info.file_size > max_bytes:
@@ -265,108 +273,13 @@ def bounded_zip_read(
             f"zip member {info.filename!r} declared size exceeds cap: "
             f"{info.file_size}B > {max_bytes}B"
         )
-        raise ValueError(msg)
+        raise ZipCapError(msg, reason="declared_size")
     with zf.open(info) as fp:
         blob = fp.read(max_bytes + 1)
     if len(blob) > max_bytes:
         msg = f"zip member {info.filename!r} inflated size exceeds cap: >{max_bytes}B"
-        raise ValueError(msg)
+        raise ZipCapError(msg, reason="inflated_size")
     return blob
-
-
-def _safe_tar_rel(raw_name: str) -> PurePosixPath | None:
-    """校验 tar 成员相对路径：剥前导 ``./`` 后委托 ``safe_rel``。"""
-    if not raw_name or "\x00" in raw_name or "\\" in raw_name:
-        return None
-    cleaned = raw_name
-    while cleaned.startswith("./"):
-        cleaned = cleaned[2:]
-    if not cleaned or cleaned in (".", "/"):
-        return None
-    return safe_rel(cleaned)
-
-
-def _extract_tar_member(  # noqa: PLR0913 -- 单成员安全解包参数面
-    tf: tarfile.TarFile,
-    m: tarfile.TarInfo,
-    dest_root: Path,
-    *,
-    total: int,
-    max_member_bytes: int,
-    max_total_bytes: int,
-) -> tuple[str, int] | None:
-    """校验并解包单个 tar 常规文件成员，返回 ``(rel_posix, bytes_written)``。"""
-    if not m.isfile():
-        return None
-    rel = _safe_tar_rel(m.name)
-    if rel is None:
-        msg = f"unsafe tar member name: {m.name!r}"
-        raise ValueError(msg)
-    if m.size > max_member_bytes:
-        msg = f"tar member too large: {m.name!r} ({m.size}B > {max_member_bytes}B)"
-        raise ValueError(msg)
-    if total + m.size > max_total_bytes:
-        msg = f"tar extract total exceeds {max_total_bytes}B"
-        raise ValueError(msg)
-    src = tf.extractfile(m)
-    if src is None:
-        return None
-    data = src.read(max_member_bytes + 1)
-    if len(data) > max_member_bytes:
-        msg = f"tar member stream exceeds cap: {m.name!r}"
-        raise ValueError(msg)
-    if total + len(data) > max_total_bytes:
-        msg = f"tar extract total exceeds {max_total_bytes}B"
-        raise ValueError(msg)
-    target = (dest_root / rel).resolve()
-    if not target.is_relative_to(dest_root):
-        msg = f"tar member escapes destination: {m.name!r}"
-        raise ValueError(msg)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return rel.as_posix(), len(data)
-
-
-def safe_extract(
-    tf: tarfile.TarFile,
-    dest: Path,
-    *,
-    max_members: int = 20_000,
-    max_member_bytes: int = 64 * 1024 * 1024,
-    max_total_bytes: int = 512 * 1024 * 1024,
-) -> list[str]:
-    """安全解压 tar 常规文件成员到 ``dest``，违背路径/上限约束整包回滚并抛 ``ValueError``。
-
-    拒绝穿越路径/绝对路径/反斜杠/盘符/NUL、超限成员数与字节上限，忽略非常规文件
-    （目录/符号链/硬链/设备节点不落盘）。
-    """
-    members = tf.getmembers()
-    if len(members) > max_members:
-        msg = f"tar archive exceeds max_members ({len(members)} > {max_members})"
-        raise ValueError(msg)
-    dest_root = dest.resolve()
-    landed: list[str] = []
-    total = 0
-    try:
-        for m in members:
-            res = _extract_tar_member(
-                tf,
-                m,
-                dest_root,
-                total=total,
-                max_member_bytes=max_member_bytes,
-                max_total_bytes=max_total_bytes,
-            )
-            if res is not None:
-                rel_str, nbytes = res
-                total += nbytes
-                landed.append(rel_str)
-    except BaseException:
-        for rel_str in landed:
-            with contextlib.suppress(OSError):
-                (dest_root / rel_str).unlink()
-        raise
-    return landed
 
 
 # ---------------------------------------------------------------- tar 伪装闸

@@ -285,8 +285,10 @@ class RecordingTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """入账 → 剥 ``<untrusted_source>`` → marker 派发 → slots → 批/独员路由。"""
+        _ = reasoning_effort
         body = _unwrap_untrusted(user)
         if self._record == "dict":
             self.calls.append(

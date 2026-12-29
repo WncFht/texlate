@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -37,7 +36,7 @@ from texlate.pipeline.logfix import judge_unknown_envs
 from texlate.xlat.pipeline import ChunkIn, MockTranslator
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from texlate.compile.engine import CompRes
@@ -211,18 +210,18 @@ def build_chunk_inputs(
 # ---------------------------------------------------------------- 依赖探针辅助
 
 
-def _safe_probe(
+def _safe_probe(  # noqa: PLR0913 -- 显式注入探针回调与依赖索引
     work: Path,
     main_rel: str,
     cb: PipelineCallbacks,
     *,
     engine_name: str = "",
     deps_index: Any = None,  # noqa: ANN401
+    probe_fn: Callable[..., Any] | None = None,
 ) -> Any:  # noqa: ANN401
     try:
-        tex_mod = sys.modules.get("texlate.pipeline.tex")
-        probe_fn = getattr(tex_mod, "target_probe", target_probe)
-        rep = probe_fn(work, main_rel, deps_index=deps_index)
+        fn = probe_fn if probe_fn is not None else target_probe
+        rep = fn(work, main_rel, deps_index=deps_index)
     except Exception as e:  # noqa: BLE001
         cb.log(f"probe crashed: {e}")
         return None

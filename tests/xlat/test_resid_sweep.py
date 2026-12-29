@@ -455,6 +455,7 @@ class _MapTranslator:
         user: str,
         temperature: float,  # noqa: ARG002 -- 协议形参伪件不消费
         max_tokens: int,  # noqa: ARG002 -- 协议形参伪件不消费
+        **_kw: object,
     ) -> str:
         self.calls.append(user)
         if user in self.raise_on:

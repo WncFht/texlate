@@ -20,7 +20,6 @@ from texlate.compile.engine import InjectRejectError, prepare_build
 from texlate.compile.judge import paired_slot_diff
 from texlate.compile.taxonomy import logfix_bucket_rx
 from texlate.core.config import (
-    ENV_ENV_JUDGE,
     ENV_NO_SEQ_MARKS,
     env_flag,
 )
@@ -656,7 +655,6 @@ def fixloop_cell_parts(
 
 
 __all__ = [
-    "ENV_ENV_JUDGE",
     "LOGFIX_MAX_CHUNKS",
     "VERDICT_RANK",
     "LlmFixer",

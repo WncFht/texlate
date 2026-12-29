@@ -44,8 +44,9 @@ class _RecordingTranslator:
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
-        _ = (temperature, max_tokens, response_format)
+        _ = (temperature, max_tokens, response_format, reasoning_effort)
         self.calls.append(
             {
                 "system": system,
@@ -63,13 +64,13 @@ def test_prompt_prefix_save_load_roundtrip_and_fallback(tmp_path: Path) -> None:
         tgt_lang="Chinese",
         doc_glossary={"Transformer": "变换器"},
         paper_ctx="Abstract context.",
-        ph_manifest="[[MATH_1]]",
     )
     path = tmp_path / "export-state" / PROMPT_PREFIX_FILE
     save_prompt_prefix(path, prefix)
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["cache_key"] == prefix.cache_key
     assert raw["doc_glossary"] == {"Transformer": "变换器"}
+    assert "ph_manifest" not in raw
     assert "prompt_domain" in raw
 
     loaded = load_prompt_prefix(path)
@@ -78,7 +79,13 @@ def test_prompt_prefix_save_load_roundtrip_and_fallback(tmp_path: Path) -> None:
     assert loaded.cache_key == prefix.cache_key
     assert loaded.doc_glossary == {"Transformer": "变换器"}
     assert loaded.paper_ctx == "Abstract context."
-    assert loaded.ph_manifest == "[[MATH_1]]"
+
+    # 遗留磁盘 prefix.json 携带 ph_manifest 键时应静默忽略并原样保留 system/cache_key
+    legacy_raw = {**raw, "ph_manifest": "[[MATH_1]]"}
+    legacy_path = tmp_path / "legacy-prefix.json"
+    legacy_path.write_text(json.dumps(legacy_raw), encoding="utf-8")
+    legacy_loaded = load_prompt_prefix(legacy_path)
+    assert legacy_loaded == prefix
 
     # 缺失与损坏文件返回 None
     assert load_prompt_prefix(tmp_path / "missing.json") is None

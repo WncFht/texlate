@@ -746,7 +746,8 @@ class _Env:
                         break
                     collected.append(y)
                     if y.kind == "cs" and y.text == "endcsname":
-                        if "".join(str(z) for z in ctoks) == "end" + target:
+                        # cs token 仅贡献名（不含 \），与 gullet._read_csname 同口径
+                        if "".join(z.text for z in ctoks) == "end" + target:
                             depth -= 1
                             if depth == 0:
                                 return x, y, collected[: -(len(ctoks) + 2)]

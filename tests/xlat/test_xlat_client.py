@@ -25,7 +25,6 @@ from _xlatkit import (
 )
 
 from texlate.xlat import _dialects as dial
-from texlate.xlat import _discovery as disc
 from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
 from texlate.xlat import stream as st
@@ -123,31 +122,6 @@ class TestRedact:
     def test_sk_patterns(self) -> None:
         out = errs.redact("key=sk-xxxxxxxxxxxxxxxx leaked")
         assert "sk-xxxxxxxxxxxxxxxx" not in out
-
-
-class TestPickModel:
-    def _m(self, uid: str, *, ok: bool = True) -> cl.FreeModel:
-        return cl.FreeModel(uid=uid, probe_ok=ok)
-
-    def test_preference_order(self) -> None:
-        got = disc.pick_model([self._m("swe-2-max"), self._m("swe-2-medium")])
-        assert got == "swe-2-medium"  # 偏好序第一
-
-    def test_denylist_wins(self) -> None:
-        got = disc.pick_model([self._m("swe-1-7"), self._m("glm-5-2")])
-        assert got == "glm-5-2"  # swe-1-7 被 denylist 一票否决
-
-    def test_dead_preference_falls_through(self) -> None:
-        got = disc.pick_model([self._m("swe-2-medium", ok=False), self._m("glm-5-2")])
-        assert got == "glm-5-2"
-
-    def test_empty_alive(self) -> None:
-        assert disc.pick_model([self._m("swe-1-7")]) is None
-        assert disc.pick_model([]) is None
-
-    def test_unknown_alive_sorted(self) -> None:
-        got = disc.pick_model([self._m("zz-model"), self._m("aa-model")])
-        assert got == "aa-model"  # 偏好序外按字典序取最小
 
 
 # ---------------------------------------------------------------- wire 补钉（MockTransport）
@@ -554,7 +528,7 @@ class TestStatelessDialects:
         assert hdr_oa == {"Authorization": "Bearer sk-1"}
         assert body_oa["reasoning_effort"] == "high"
         assert "temperature" not in body_oa
-        assert body_oa["max_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
+        assert body_oa["max_tokens"] == dial.REASONING_ACTIVE_MIN_MAX_TOKENS
 
         url_rp, hdr_rp, body_rp = dial.build_request(
             "responses",
@@ -570,7 +544,7 @@ class TestStatelessDialects:
         assert body_rp["reasoning"] == {"effort": "high"}
         assert "temperature" not in body_rp
         assert body_rp["instructions"] == "You translate."
-        assert body_rp["max_output_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
+        assert body_rp["max_output_tokens"] == dial.REASONING_ACTIVE_MIN_MAX_TOKENS
 
         url_an, hdr_an, body_an = dial.build_request(
             "anthropic",

@@ -527,8 +527,9 @@ def make_comp_res(
 
 @pytest.fixture
 def fake_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, RecordingEngine]:
-    """``texlate.pipeline.tex.engine_for`` 换 RecordingEngine + judge CJK 计数钉成 500。"""
+    """``pipeline.tex_compile.engine_for`` / ``tex.engine_for`` 换 RecordingEngine + judge CJK 计数钉成 500。"""
     from texlate.pipeline import tex as pipe_tex  # noqa: PLC0415
+    from texlate.pipeline import tex_compile as pipe_tex_compile  # noqa: PLC0415
 
     engines: dict[str, RecordingEngine] = {}
 
@@ -537,6 +538,7 @@ def fake_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, RecordingEngine]:
         engines.setdefault(name, eng)
         return eng
 
+    monkeypatch.setattr(pipe_tex_compile, "engine_for", factory)
     monkeypatch.setattr(pipe_tex, "engine_for", factory)
     for key in ("TEXLATE_ENV_JUDGE", "TEXLATE_NO_LOGFIX", "TEXLATE_NO_FIXLOOP"):
         monkeypatch.delenv(key, raising=False)

@@ -85,8 +85,8 @@
 - P10 ``redact`` 模式缝（观测）：``token = x``（``=`` 前空格破模式）/
   ``password=x``/``key=x`` 不命中模式表；``sk-`` 需 ≥8 位、``sk-ant-``
   需 ≥4 位；显式 ``api_key`` 字面替换兜底实值。观测语义钉。
-- P11 ``pick_model`` 可对 ``FreeModel(uid="", probe_ok=True)`` 回 ``""``
-  （falsy 非 None）。观测语义钉。
+- P11 ``rank_models`` 可对 ``FreeModel(uid="", probe_ok=True)`` 回 ``[""]``
+  （falsy 空串成员）。观测语义钉。
 - P12 ``panel_models`` 与 ``list_models`` 容忍度不对称：顶层标量
   ``"nope"`` → panel 回 ``[]``、list 抛 ``MalformedResponseError``。
   观测语义钉。
@@ -986,7 +986,7 @@ class TestListPanelAsymmetry:
         assert asyncio.run(c.list_models()) == ["None", "5", "", "True", "['x']"]
 
 
-# ---------------------------------------------------------------- rank_models / pick_model
+# ---------------------------------------------------------------- rank_models
 
 
 class TestRankModelsFuzz:
@@ -1018,9 +1018,8 @@ class TestRankModelsFuzz:
             assert out[len(pref) :] == sorted(set(out[len(pref) :]))
 
     def test_empty_uid_edge_observed(self) -> None:
-        """P11 观测：``uid=""`` 探活成员 → ``pick_model`` 回 ``""``（falsy 非 None）。"""
+        """P11 观测：``uid=""`` 探活成员 → ``rank_models`` 回 ``[""]``（falsy 空串）。"""
         assert disc.rank_models([cl.FreeModel(uid="", probe_ok=True)]) == [""]
-        assert disc.pick_model([cl.FreeModel(uid="", probe_ok=True)]) == ""
 
     def test_denylist_beats_preference(self) -> None:
         """denylist 一票否决优先于偏好序。"""

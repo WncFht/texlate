@@ -16,7 +16,6 @@ from texlate.xlat import pipeline as pl
 from texlate.xlat import prompts, resid
 from texlate.xlat import retry as rt
 from texlate.xlat.pipeline import repair as rp
-from texlate.xlat.pipeline import translator as tr_mod
 from texlate.xlat.validate import _ECHO_SIGS, Severity, validate_pair
 
 if TYPE_CHECKING:
@@ -201,7 +200,6 @@ class TestPaperPromptPrefixSerialization:
             tgt_lang="Traditional Chinese",
             doc_glossary={"attention": "注意力", "backbone": "骨幹網路"},
             paper_ctx="Abstract context text.",
-            ph_manifest="- placeholders used in this document: [[MATH_1]]",
             prompt_domain=domain,
         )
         data = prefix.to_dict()
@@ -210,13 +208,19 @@ class TestPaperPromptPrefixSerialization:
             "tgt_lang",
             "doc_glossary",
             "paper_ctx",
-            "ph_manifest",
             "system",
             "cache_key",
             "prompt_domain",
         }
         restored = prompts.PaperPromptPrefix.from_dict(json.loads(json.dumps(data)))
         assert restored == prefix
+
+        # 遗留磁盘 prefix.json 含 ph_manifest 键 → 忽略该键并原样保留 system/cache_key
+        legacy = {**data, "ph_manifest": "- legacy manifest: [[MATH_1]]"}
+        legacy_restored = prompts.PaperPromptPrefix.from_dict(legacy)
+        assert legacy_restored == prefix
+        assert legacy_restored.system == data["system"]
+        assert legacy_restored.cache_key == data["cache_key"]
 
     def test_from_dict_defaults_prompt_domain_to_latex_and_validates(self) -> None:
         prefix = prompts.build_paper_prefix(doc_glossary={"a": "甲"})
@@ -252,7 +256,9 @@ class TestRepairBudgetAndConcurrency:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 nonlocal slots_called
                 if response_format and response_format.get("type") == "json_object":
                     slots_called = True
@@ -295,7 +301,9 @@ class TestRepairBudgetAndConcurrency:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 nonlocal in_flight, max_in_flight, right_seen
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
@@ -352,7 +360,9 @@ class TestRepairBudgetAndConcurrency:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 nonlocal in_flight, max_in_flight
                 if "| batch]" in user:
                     # 批内 2 条均故意丢占位符 → 触发并发 _degrade_one
@@ -405,7 +415,9 @@ class TestPhase3SpeedAndCleanups:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 nonlocal trunc_count
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
@@ -456,7 +468,9 @@ class TestPhase3SpeedAndCleanups:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 nonlocal trunc_count
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
@@ -505,41 +519,6 @@ class TestPhase3SpeedAndCleanups:
             "[Mode:",
         ):
             assert sig in _ECHO_SIGS
-
-    def test_accepts_cache_key_cached_by_type_and_respects_instance_override(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        tr_mod._type_accepts_cache_key.cache_clear()  # noqa: SLF001
-
-        class _DemoTr:
-            async def translate(
-                self,
-                *,
-                system: str,
-                user: str,
-                temperature: float,
-                max_tokens: int,
-                prompt_cache_key: str | None = None,
-            ) -> str:
-                _ = (system, user, temperature, max_tokens, prompt_cache_key)
-                return "ok"
-
-        t1, t2 = _DemoTr(), _DemoTr()
-        assert tr_mod._accepts_cache_key(t1) is True  # noqa: SLF001
-        info1 = tr_mod._type_accepts_cache_key.cache_info()  # noqa: SLF001
-        assert tr_mod._accepts_cache_key(t2) is True  # noqa: SLF001
-        info2 = tr_mod._type_accepts_cache_key.cache_info()  # noqa: SLF001
-        assert info2.hits == info1.hits + 1
-
-        # 实例级覆写 translate 不受类型缓存误导
-        async def _no_key(
-            *, system: str, user: str, temperature: float, max_tokens: int
-        ) -> str:
-            _ = (system, user, temperature, max_tokens)
-            return "ok"
-
-        monkeypatch.setattr(t2, "translate", _no_key)
-        assert tr_mod._accepts_cache_key(t2) is False  # noqa: SLF001
 
     def test_dead_legacy_symbols_deleted(self) -> None:
         for mod, name in (
@@ -612,7 +591,9 @@ class TestBudgetPreBisectAndMaxTokensFloor:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 nonlocal trunc_calls
                 assert max_tokens == cl.REASONING_MIN_MAX_TOKENS
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(

@@ -3,7 +3,7 @@ r"""builtins.slotrev.ident — 机位 ident 白名单族 + ``_is_ident`` 谓词 
 严格/宽松/spec/kvnl 四档字符域 + per-kind 分派: ``colspec*`` 前缀族与
 inferkv/primgap/pgtable 走 spec 域 (可打印 ASCII+``\t\n\r``), font 走
 宽松 (含空格/'/()/&), tcbopt 走 kvnl (另须 ``=``,``#`` kv 形), 其余严格。
-``_BROADCAST_KINDS``/``_NOTE_CAP`` 是 revert 引擎的配套常量。
+``_BROADCAST_KINDS`` 是 revert 引擎的配套常量。
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ __all__ = [
     "_IDENT_SPEC_RX",
     "_IDENT_STRICT_RX",
     "_KVNL_SHAPE_RX",
-    "_NOTE_CAP",
     "_is_ident",
 ]
 
@@ -63,9 +62,6 @@ _IDENT_KVNL_KINDS = frozenset({"tcbopt"})
 #: keyword/dimen 机料的 primgap 启用 —— 其余 kind 计数分歧仍整跳
 #: (错位 revert 比不复原更糟); src 多值/空集 → 同样整跳。
 _BROADCAST_KINDS = frozenset({"primgap"})
-
-#: note 面站点/分歧条目封顶 (与 judge._MACHINE_SLOT_MAX 同量级)。
-_NOTE_CAP = 20
 
 
 def _is_ident(arg: str, kind: str) -> bool:

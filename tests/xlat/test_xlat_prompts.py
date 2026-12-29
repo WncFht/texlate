@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from texlate.xlat import placeholders, prompts
+from texlate.xlat import prompts
 
 _CORE_ANCHORS = (
     "Scope",
@@ -47,12 +47,10 @@ class TestPaperPromptPrefix:
         base = prompts.build_paper_prefix(
             doc_glossary={"backbone": "骨干网络", "attention": "注意力"},
             paper_ctx="Abstract text with [[MATH_1]].",
-            ph_manifest=placeholders.render_placeholder_manifest(["[[MATH_1]]"]),
         )
         reordered = prompts.build_paper_prefix(
             doc_glossary={"attention": "注意力", "backbone": "骨干网络"},
             paper_ctx="Abstract text with [[MATH_1]].",
-            ph_manifest=placeholders.render_placeholder_manifest(["[[MATH_1]]"]),
         )
         assert reordered.system == base.system
         assert reordered.cache_key == base.cache_key
@@ -84,14 +82,9 @@ class TestPaperPromptPrefix:
         with pytest.raises(AttributeError):
             p.system = "mutated"  # type: ignore[misc]
 
-    def test_paper_ctx_and_manifest_caps(self) -> None:
-        p = prompts.build_paper_prefix(
-            paper_ctx="X" * 6000,
-            ph_manifest=placeholders.PH_MANIFEST_HEADER
-            + ", ".join(f"[[MATH_{i}]]" for i in range(500)),
-        )
+    def test_paper_ctx_cap(self) -> None:
+        p = prompts.build_paper_prefix(paper_ctx="X" * 6000)
         assert len(p.paper_ctx) == prompts.PAPER_CTX_MAX_CHARS
-        assert len(p.ph_manifest) <= prompts.PH_MANIFEST_MAX_CHARS
         assert "X" * prompts.PAPER_CTX_MAX_CHARS in p.system
         assert "X" * (prompts.PAPER_CTX_MAX_CHARS + 1) not in p.system
 
@@ -106,17 +99,14 @@ class TestPaperPromptPrefix:
         assert "，。；：？！（）" in p
         assert prompts.PLACEHOLDER_CLAUSE in p
 
-    def test_glossary_and_manifest_ordering(self) -> None:
-        manifest = placeholders.render_placeholder_manifest(["[[MATH_1]]"])
+    def test_glossary_ordering(self) -> None:
         p = prompts.build_paper_prefix(
             doc_glossary={"attention": "注意力"},
             paper_ctx="ctx text",
-            ph_manifest=manifest,
         ).system
         assert p.index("1. **Scope.**") < p.index("Paper context")
         assert p.index("Paper context") < p.index("<Glossary>:")
-        assert p.index("- attention: 注意力") < p.index(manifest)
-        assert p.rstrip().endswith(manifest)
+        assert p.rstrip().endswith("- attention: 注意力")
 
     @pytest.mark.parametrize("guidance", [True, False])
     def test_document_context_keeps_role_and_terms_without_marker_values(
@@ -135,7 +125,6 @@ class TestPaperPromptPrefix:
             context_guidance=guidance,
         )
         assert ("We compare" in prefix.system) is guidance
-        assert not prefix.ph_manifest
         assert "[[MATH_12345]]" not in prefix.system
         assert "[[MATH_9999]]" not in prefix.system
         assert "prior work: 前人工作" in prefix.system

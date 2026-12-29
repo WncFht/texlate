@@ -128,6 +128,30 @@ _FETCH_TO_ACQ: Final = {
 }
 
 
+def _cache_err_result(
+    base: str, ver: int | None, err: CacheError, *, head: HeadInfo | None = None
+) -> AcquireResult:
+    detail = (
+        f"bad_version:{ver}" if "out of range" in str(err) else f"cache_error:{err}"
+    )
+    return AcquireResult(AcquireStatus.ERROR, base, head=head, detail=detail)
+
+
+def _lookup_cache(
+    cache: SourceCache, base: str, ver: int, head: HeadInfo
+) -> tuple[CacheEntry | None, AcquireResult | None]:
+    try:
+        cached = cache.get(base, ver)
+        if cached is None and cache.entry_dir(base, ver).exists():
+            # 条目目录在但 meta 不可读——缓存损坏不静默重下（烧日预算），归 error 待清理
+            return None, AcquireResult(
+                AcquireStatus.ERROR, base, head=head, detail="corrupt_cache"
+            )
+    except CacheError as e:
+        return None, _cache_err_result(base, ver, e, head=head)
+    return cached, None
+
+
 def _head_phase(
     base: str, ver_req: int | None, fetcher: Fetcher, cache: SourceCache
 ) -> tuple[HeadInfo | AcquireResult, CacheEntry | None]:
@@ -157,13 +181,9 @@ def _head_phase(
             ),
             None,
         )
-    cached = cache.get(base, ver)
-    if cached is None and cache.entry_dir(base, ver).exists():
-        # 条目目录在但 meta 不可读——缓存损坏不静默重下（烧日预算），归 error 待清理
-        return (
-            AcquireResult(AcquireStatus.ERROR, base, head=head, detail="corrupt_cache"),
-            None,
-        )
+    cached, cache_err = _lookup_cache(cache, base, ver, head)
+    if cache_err is not None:
+        return cache_err, None
     if cached is not None and head.etag and cached.etag == head.etag:
         return _hit_result(fetcher, base, ver, cached, head), cached
     return head, cached
@@ -290,7 +310,12 @@ def _offline_phase(base: str, ver_req: int | None, cache: SourceCache) -> Acquir
     缓存终态透传同在线路径（pdf_only/unknown 不伪装 hit）；无缓存或钉的
     版本未缓存 → ``error/offline_no_cache``，不静默换版本、不降级上网。
     """
-    entry = cache.get(base, ver_req) if ver_req is not None else cache.get_latest(base)
+    try:
+        entry = (
+            cache.get(base, ver_req) if ver_req is not None else cache.get_latest(base)
+        )
+    except CacheError as e:
+        return _cache_err_result(base, ver_req, e)
     if entry is None:
         want = f"{base}v{ver_req}" if ver_req is not None else base
         return AcquireResult(

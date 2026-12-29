@@ -5,7 +5,7 @@ from __future__ import annotations
 from bisect import (
     bisect_left,
 )
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import texlate.latex.tables as _tables
 from texlate.core.texscan import (
@@ -41,7 +41,6 @@ from ._common import (
     _chunk_spec_cached,
     _env_mand_count,
     _prose_arg_hit,
-    _prose_word_hit,
     _scan_envtag,
     _slot_elem,
     _WalkRes,
@@ -791,7 +790,7 @@ class _Group:
             or env in ENV_MANDATORY_ARG
         ):
             return None
-        return _tables.argspec_lookup_env(env, cast("set[str]", self.state.pkgs))
+        return _tables.argspec_lookup_env(env)
 
     def _grp_env_args_end(
         self: Segmenter,
@@ -840,17 +839,6 @@ class _Group:
         """
         res = self._walk_spec_toks(toks, i + 1, [_slot_elem(s) for s in _PEND_PROBE])
         return res if res.end > i + 1 else None
-
-    def _grp_arg_prose(self: Segmenter, inner: list[Tok]) -> bool:
-        r"""组内 ``{..}`` 参内容的散文判据——``_opaque_arg_prose`` 的 token 级对价。
-
-        组内 token 的 ``pos`` 指调用点/定义体（gen>0 无本段字节），不能
-        ``file_texts`` 切片——token 级重建文本：cs token 剔为空白（等价
-        字节版 ``\\`` 剥除分支；注释在 token 流本无），其余 ``_tok_surface``
-        拼接后过同款 ≥4 连词、非全大写判据。
-        """
-        text = "".join(" " if t.kind == "cs" else self._tok_surface(t) for t in inner)
-        return _prose_word_hit(text)
 
     def _grp_probe_prose_args(
         self: Segmenter, toks: list[Tok], probe: _WalkRes, name: str

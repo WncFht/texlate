@@ -15,7 +15,7 @@
 - ``insert_chunks``/``flush_chunk_batch`` 显式事务——中途失败全回滚，
   不留半成品（``has_chunks``/计数器/段缓存零污染）；
 - ``translation_cache`` REPLACE 保 ``hit_count``（COALESCE 读旧行）；
-- ``delete_task`` FK CASCADE 清 chunks/files/events/usage，二次删 False；
+- ``delete_task_guard`` FK CASCADE 清 chunks/files/events/usage，二次删 False；
 - ``recover_startup`` 遗留 ACTIVE → interrupted/needs_auth（header 分流），
   queued 残留 worker_id 清场、终态行不碰，幂等——二次跑全零；
 - 多连接（每线程自持 Store）并发写同库不死锁、seq 各自连续；
@@ -391,13 +391,13 @@ def test_delete_task_cascade_idempotent(tmp_path: Path) -> None:
     usage = s.usage.usage_for(tid)
     assert usage is not None
     assert usage["calls"] == _USAGE_CALLS  # upsert 累加
-    assert s.tasks.delete_task(tid)
+    assert s.tasks.delete_task_guard(tid, blocked=frozenset())
     assert s.get(tid) is None
     assert s.all_chunks(tid) == []
     assert s.files.list_files(tid) == {}
     assert s.events.events_since(tid, 0) == []
     assert s.usage.usage_for(tid) is None
-    assert not s.tasks.delete_task(tid)
+    assert not s.tasks.delete_task_guard(tid, blocked=frozenset())
     s.close()
 
 
@@ -567,7 +567,7 @@ def test_snapshot_counters_consistency(tmp_path: Path) -> None:
 
 
 def test_task_queries(tmp_path: Path) -> None:
-    """_list_tasks_all 租户隔离 + 过滤；find_active_by_cache_key；tenant_usage；
+    """list_tasks_page 租户隔离 + 过滤；find_active_by_cache_key；tenant_usage；
     delete_file 幂等回执。"""
     s = _store(tmp_path)
     ta = _mk_task(s, tenant="a", cache_key="k1")
@@ -575,8 +575,8 @@ def test_task_queries(tmp_path: Path) -> None:
     tc = _mk_task(s, tenant="b")
     _install(s, ta, "translating")
     _install(s, tb, "done")
-    assert {r["id"] for r in s.tasks._list_tasks_all("a")} == {ta, tb}  # noqa: SLF001 -- 测试专用私有方法
-    assert [r["id"] for r in s.tasks._list_tasks_all("a", status="done")] == [tb]  # noqa: SLF001
+    assert {r["id"] for r in s.tasks.list_tasks_page("a")[0]} == {ta, tb}
+    assert [r["id"] for r in s.tasks.list_tasks_page("a", status="done")[0]] == [tb]
     active = s.tasks.find_active_by_cache_key("k1")
     assert active is not None
     assert active["id"] == ta
@@ -703,7 +703,7 @@ def test_stream_terminal_row_short_circuit(tmp_path: Path) -> None:
         got = [ev async for ev in bus.stream(tid)]
         assert [e["seq"] for e in got] == [1]
         gone = _mk_task(s)
-        s.tasks.delete_task(gone)
+        s.tasks.delete_task_guard(gone, blocked=frozenset())
         got2 = [ev async for ev in bus.stream(gone)]
         assert got2 == []
 

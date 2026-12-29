@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import re
 import tarfile
@@ -161,25 +160,26 @@ def _iter_zip_texts(zf: zipfile.ZipFile, budget: int) -> Iterator[tuple[str, str
             log.debug("bibexport: zip member skip %s: %s", n, e)
 
 
-def _iter_member_texts(blob: bytes, hint: str) -> Iterator[tuple[str, str]]:
-    """Src blob → ``(member 名，utf-8 文本)``：tar 各族 → zip → 裸文本回退。
+def _iter_member_texts_path(src_path: Path, hint: str) -> Iterator[tuple[str, str]]:
+    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``：tar 各族 → zip → 裸文本回退。
 
-    对 tar/zip 成员统一采用 64KB 有界流式读取（单文件上限 ``_ARCHIVE_MEMBER_CAP``、
-    总计上限 ``_ARCHIVE_TOTAL_CAP``），超限或损坏成员逐件跳过，整包不炸且防 OOM。
+    直接以路径打开 tar/zip，避免把 80MB 归档整体读入内存；成员读取仍受
+    ``_ARCHIVE_MEMBER_CAP`` / ``_ARCHIVE_TOTAL_CAP`` 约束。
     """
     try:
-        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tf:
+        with tarfile.open(name=src_path, mode="r:*") as tf:
             yield from _iter_tar_texts(tf, _ARCHIVE_TOTAL_CAP)
             return
     except tarfile.TarError:
         pass
     try:
-        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        with zipfile.ZipFile(src_path) as zf:
             yield from _iter_zip_texts(zf, _ARCHIVE_TOTAL_CAP)
             return
     except zipfile.BadZipFile:
         pass
-    yield hint, blob[:_ARCHIVE_MEMBER_CAP].decode("utf-8", "replace")
+    with src_path.open("rb") as fh:
+        yield hint, fh.read(_ARCHIVE_MEMBER_CAP).decode("utf-8", "replace")
 
 
 def _bibitem_texts(src: str) -> Iterator[tuple[str, str]]:
@@ -234,25 +234,27 @@ class SrcIndex:
 
 
 def load_src_index(src_path: Path | None) -> SrcIndex:
-    """Src blob → ``SrcIndex``（纯同步 I/O——调用方 ``to_thread`` 卸载）。"""
+    """Src blob → ``SrcIndex``（纯同步流式 I/O——调用方 ``to_thread`` 卸载）。"""
     idx = SrcIndex()
     if src_path is None:
         return idx
     try:
-        blob = src_path.read_bytes()
+        if not src_path.is_file():
+            return idx
+        for name, src in _iter_member_texts_path(src_path, src_path.name):
+            low = name.lower()
+            if low.endswith(".bib"):
+                entries, strings = parse_bib(src)
+                for k, v in entries.items():
+                    idx.bib.setdefault(k, v)
+                idx.strings.update(strings)
+            if low.endswith((".bbl", ".tex")):
+                for key, body in _bibitem_texts(src):
+                    idx.bibitems.setdefault(key, clean_bib_text(body))
     except OSError:
         return idx
-    for name, src in _iter_member_texts(blob, src_path.name):
-        low = name.lower()
-        if low.endswith(".bib"):
-            entries, strings = parse_bib(src)
-            for k, v in entries.items():
-                idx.bib.setdefault(k, v)
-            idx.strings.update(strings)
-        if low.endswith((".bbl", ".tex")):
-            for key, body in _bibitem_texts(src):
-                idx.bibitems.setdefault(key, clean_bib_text(body))
-    idx.bib_ci = {k.lower(): k for k in idx.bib}
+    finally:
+        idx.bib_ci = {k.lower(): k for k in idx.bib}
     return idx
 
 

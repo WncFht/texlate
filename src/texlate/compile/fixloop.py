@@ -83,7 +83,7 @@ def _run_precheck(ctx: FixContext, eng: Engine) -> None:
 def _run_gates(
     ctx: FixContext, eng: Engine, comp_res: CompRes
 ) -> FixActionResult | None:
-    ctx._last_res = comp_res  # noqa: SLF001
+    ctx.last_res = comp_res
     for rule in GATE_RULES:
         if not _rule_matches_engine(rule, eng):
             continue
@@ -401,6 +401,7 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     project: str = "",
     corpus_id: str | None = None,
     cond: str | None = None,
+    skip_precheck: bool = False,
 ) -> FixOutcome:
     """运行纯 Python 编译修复循环（3 Gate + 4 Precheck + 41 Loop 规则）。"""
     _ = expect_cjk
@@ -422,7 +423,8 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
         llm_hook=llm_hook,
     )
     floor_bytes, floor_size = _snapshot_floor(wdir, rel)
-    _run_precheck(ctx, eng)
+    if not skip_precheck:
+        _run_precheck(ctx, eng)
 
     rounds: list[dict[str, Any]] = []
     gate_fired: list[str] = []

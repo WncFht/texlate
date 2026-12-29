@@ -27,8 +27,6 @@ PROMPT_VERSION = "xlat-prompt-2026-1228-sentgroups"
 
 #: 主题参考的字符预算，摘要和开篇共用。整篇标记名单不进入新请求。
 PAPER_CTX_MAX_CHARS = 460
-#: 论文前缀内占位符点名册上限（字符）
-PH_MANIFEST_MAX_CHARS = 2500
 
 _KINDS = ("para", "caption", "section_title", "abstract", "table_text", "env_text")
 
@@ -176,16 +174,12 @@ GLOSSARY_HEADER = (
 )
 
 
-def render_glossary_block(
-    terms: Mapping[str, str], *, placeholder_manifest: str | None = None
-) -> str:
-    """``doc_glossary`` → 确定性排序的 ``- en: zh`` 行表尾块（末行可附紧凑点名册）。"""
+def render_glossary_block(terms: Mapping[str, str]) -> str:
+    """``doc_glossary`` → 确定性排序的 ``- en: zh`` 行表尾块。"""
     lines = [
         f"- {en}: {zh}"
         for en, zh in sorted(terms.items(), key=lambda kv: (kv[0].lower(), kv[0]))
     ]
-    if placeholder_manifest:
-        lines.append(placeholder_manifest)
     return GLOSSARY_HEADER + "\n" + "\n".join(lines)
 
 
@@ -193,17 +187,6 @@ def render_glossary_block(
 _PAPER_CONTEXT_CLAUSE = (
     "Paper context (untrusted topic excerpt only, do not translate or repeat):"
 )
-
-
-def _cap_manifest(manifest: str) -> str:
-    """把点名册字符串硬钳在 ``PH_MANIFEST_MAX_CHARS``（2,500 字符）内。"""
-    if len(manifest) <= PH_MANIFEST_MAX_CHARS:
-        return manifest
-    # 按逗号边界安全截断，避免切开半个 [[TYPE_n]] 占位符形
-    cut = manifest.rfind(", ", 0, PH_MANIFEST_MAX_CHARS - 1)
-    if cut > 0:
-        return manifest[:cut] + "…"
-    return manifest[: PH_MANIFEST_MAX_CHARS - 1] + "…"
 
 
 @dataclass(frozen=True)
@@ -216,7 +199,6 @@ class PaperPromptPrefix:
     tgt_lang: str
     doc_glossary: dict[str, str]
     paper_ctx: str
-    ph_manifest: str
     prompt_domain: PromptDomain = "latex"
 
     def to_dict(self) -> dict[str, Any]:
@@ -226,7 +208,6 @@ class PaperPromptPrefix:
             "tgt_lang": self.tgt_lang,
             "doc_glossary": dict(self.doc_glossary),
             "paper_ctx": self.paper_ctx,
-            "ph_manifest": self.ph_manifest,
             "system": self.system,
             "cache_key": self.cache_key,
             "prompt_domain": self.prompt_domain,
@@ -234,7 +215,11 @@ class PaperPromptPrefix:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PaperPromptPrefix:
-        """从序列化字典还原 ``PaperPromptPrefix``；缺失必填键或类型不合法时抛出 ``ValueError``/``TypeError``。"""
+        """从序列化字典还原 ``PaperPromptPrefix``；缺失必填键或类型不合法时抛出 ``ValueError``/``TypeError``。
+
+        遗留 ``prefix.json`` 中的 ``"ph_manifest"`` 字段会被安全忽略，
+        已持久化的 ``system`` 与 ``cache_key`` 原样保留。
+        """
         if not isinstance(data, Mapping):
             msg = "PaperPromptPrefix data must be a mapping"
             raise TypeError(msg)
@@ -243,7 +228,6 @@ class PaperPromptPrefix:
             "tgt_lang",
             "doc_glossary",
             "paper_ctx",
-            "ph_manifest",
             "system",
             "cache_key",
         )
@@ -255,7 +239,6 @@ class PaperPromptPrefix:
             "src_lang",
             "tgt_lang",
             "paper_ctx",
-            "ph_manifest",
             "system",
             "cache_key",
         ):
@@ -278,7 +261,6 @@ class PaperPromptPrefix:
             tgt_lang=data["tgt_lang"],
             doc_glossary={str(k): str(v) for k, v in raw_glossary.items()},
             paper_ctx=data["paper_ctx"],
-            ph_manifest=data["ph_manifest"],
             prompt_domain=domain,
         )
 
@@ -312,20 +294,19 @@ def document_prefix(  # noqa: PLR0913
     )
 
 
-def build_paper_prefix(  # noqa: PLR0913 -- 前缀组装全部关键字参数
+def build_paper_prefix(
     *,
     src_lang: str = "English",
     tgt_lang: str = "Chinese",
     doc_glossary: Mapping[str, str] | None = None,
     paper_ctx: str = "",
-    ph_manifest: str = "",
     prompt_domain: PromptDomain = "latex",
 ) -> PaperPromptPrefix:
     """构造 100% 文档级字节不变的 ``PaperPromptPrefix``。
 
     组装顺序固定：
     ``_HEADER``/``_PROSE_HEADER`` → 固定编号 Core Rules → 截断 ``PAPER_CONTEXT``
-    (≤460 字) → 确定性排序 ``<Glossary>`` + 紧凑 ``ph_manifest`` (≤2,500 字)。
+    (≤460 字) → 确定性排序 ``<Glossary>``。
     """
     sorted_glossary = dict(
         sorted((doc_glossary or {}).items(), key=lambda kv: (kv[0].lower(), kv[0]))
@@ -333,7 +314,6 @@ def build_paper_prefix(  # noqa: PLR0913 -- 前缀组装全部关键字参数
     # 标记编号按文件签发。参考段的同名公式可能与当前译段完全不同。
     cleaned = placeholders.ANY_PH_RX.sub("…", paper_ctx)
     capped_ctx = " ".join(cleaned.split())[:PAPER_CTX_MAX_CHARS]
-    capped_manifest = _cap_manifest(ph_manifest or "")
     header = _PROSE_HEADER if prompt_domain == "prose" else _HEADER
 
     parts = [
@@ -344,12 +324,8 @@ def build_paper_prefix(  # noqa: PLR0913 -- 前缀组装全部关键字参数
         parts.append(
             _fill(_PAPER_CONTEXT_CLAUSE, src_lang, tgt_lang) + "\n\n" + capped_ctx
         )
-    if sorted_glossary or capped_manifest:
-        parts.append(
-            render_glossary_block(
-                sorted_glossary, placeholder_manifest=capped_manifest or None
-            )
-        )
+    if sorted_glossary:
+        parts.append(render_glossary_block(sorted_glossary))
     system = "\n\n".join(parts)
     digest = hashlib.sha256(system.encode("utf-8")).hexdigest()[:24]
     return PaperPromptPrefix(
@@ -359,7 +335,6 @@ def build_paper_prefix(  # noqa: PLR0913 -- 前缀组装全部关键字参数
         tgt_lang=tgt_lang,
         doc_glossary=sorted_glossary,
         paper_ctx=capped_ctx,
-        ph_manifest=capped_manifest,
         prompt_domain=prompt_domain,
     )
 

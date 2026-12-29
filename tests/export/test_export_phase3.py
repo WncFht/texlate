@@ -19,6 +19,8 @@ from texlate.xlat.placeholders import STUB_ONLY_RX
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 
 def _make_docx(path: Path, texts: list[str]) -> Path:
     doc = Document()
@@ -40,6 +42,7 @@ class _HallucinatingMarkerTranslator(MockTranslator):
         max_tokens: int,
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         out = await super().translate(
             system=system,
@@ -48,6 +51,7 @@ class _HallucinatingMarkerTranslator(MockTranslator):
             max_tokens=max_tokens,
             response_format=response_format,
             prompt_cache_key=prompt_cache_key,
+            reasoning_effort=reasoning_effort,
         )
         return out.replace("[[CODE_1]]", "") + " [[TAG_99]]"
 
@@ -176,3 +180,34 @@ def test_export_en_target_lang_forwarded_to_prompt(tmp_path: Path) -> None:
     assert report.translated == 1
     assert seen_systems
     assert "to English" in seen_systems[0]
+
+
+def test_docx_does_not_run_epub_tag_reconciliation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DOCX 默认不启用 EPUB ``[[TAG_n]]`` 调和与宽松校验器。"""
+    import texlate.export.common as export_common  # noqa: PLC0415
+    from texlate.xlat.pipeline import ChunkResult  # noqa: PLC0415
+
+    calls = 0
+
+    def _forbid_reconcile(*_a: object, **_k: object) -> str:
+        nonlocal calls
+        calls += 1
+        return ""
+
+    monkeypatch.setattr(export_common, "reconcile_markers", _forbid_reconcile)
+    src = _make_docx(tmp_path / "tag.docx", ["Literal text without markers."])
+    dst = tmp_path / "tag_out.docx"
+    results: list[ChunkResult] = []
+
+    class _TagEchoTr:
+        async def translate(self, **_kw: object) -> str:
+            return "保留 [[TAG_99]] 字面文本。"
+
+    report = asyncio.run(aexport_docx(src, dst, _TagEchoTr(), on_result=results.append))  # type: ignore[arg-type]
+    assert calls == 0
+    assert report.fault == 1
+    assert report.translated == 0
+    assert results
+    assert "[[TAG_99]]" in results[0].skip_reason

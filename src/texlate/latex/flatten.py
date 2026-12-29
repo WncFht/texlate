@@ -390,7 +390,9 @@ def _try_input(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 â€” å
     hit = _resolve(fname, file_dir, root_dir, top_dir=top_dir)
     if hit is None:
         if warnings is not None:
-            warnings.append(ScanWarning("missing_input", i, f"{name}:{fname}"))
+            warnings.append(
+                ScanWarning("missing_input", i, f"{name}:{fname}", path=fname)
+            )
         return None
     rpath = str(Path(hit).resolve())
     if rpath in seen:

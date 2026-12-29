@@ -147,3 +147,19 @@ def test_pipecore_scan_tree_auto_main(tmp_path: Path) -> None:
     assert "dup/main.tex" in support
     assert not fault
     assert chunks  # one.tex 的散文块在场
+
+
+def test_missing_input_warning_carries_structured_path(tmp_path: Path) -> None:
+    r"""``missing_input`` 告警携带结构化 ``path`` 字段，``_drop_unreachable`` 不反拆 ``detail``。"""
+    from texlate.latex.flatten import flatten_inputs  # noqa: PLC0415
+
+    res = parse_tex(r"\input{missing/a:b}")
+    warns = [w for w in res.warnings if w.kind == "missing_input"]
+    assert warns
+    assert warns[0].path == "missing/a:b"
+
+    fwarns = []
+    flatten_inputs(r"\input{missing/c@d}", str(tmp_path), warnings=fwarns)
+    fm = [w for w in fwarns if w.kind == "missing_input"]
+    assert fm
+    assert fm[0].path == "missing/c@d"

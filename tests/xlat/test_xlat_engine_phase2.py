@@ -52,7 +52,9 @@ class TestPaperPromptPrefixIdentity:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 recorded.append(
                     {
                         "system": system,
@@ -543,7 +545,9 @@ class TestBisectDedupBudgetAndWarmup:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
                 )[0]
@@ -738,7 +742,9 @@ class TestBisectDedupBudgetAndWarmup:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
                 )[0]
@@ -784,7 +790,9 @@ class TestBisectDedupBudgetAndWarmup:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 seen_max_tokens.append(max_tokens)
                 if max_tokens < pl.SINGLE_TRUNC_FALLBACK_MAX_TOKENS:
                     msg = "trunc"
@@ -842,7 +850,9 @@ class TestBisectDedupBudgetAndWarmup:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 body = user.split(prompts.UNTRUSTED_OPEN + "\n", 1)[1].split(
                     "\n" + prompts.UNTRUSTED_CLOSE, 1
                 )[0]
@@ -983,7 +993,9 @@ class TestAutoglossAndResidPhase2:
                 max_tokens: int,
                 response_format: dict[str, str] | None = None,
                 prompt_cache_key: str | None = None,
+                reasoning_effort: str | None = None,
             ) -> str:
+                _ = reasoning_effort
                 stages.append(cl.CURRENT_USAGE_STAGE.get())
                 return await super().translate(
                     system=system,

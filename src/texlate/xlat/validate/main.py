@@ -35,23 +35,15 @@ from texlate.xlat.validate.struct import (
     _check_key,
     _check_math,
 )
+from texlate.xlat.validate.veto import VETO_NETS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-#: 缓存否决级规则 ID 集合，与 ``xlat.validate.veto.VETO_NETS`` 对应：
+#: 缓存否决级规则 ID 集合，直接派生自 ``xlat.validate.veto.VETO_NETS``：
 #: 当段级缓存命中或断点续跑绕过 ``validate_pair`` 时，由这些 error 级规则
 #: 拦截异常译文交付。
-CACHE_VETO_RULES: Final = frozenset(
-    {
-        "placeholder",
-        "ph_in_cs",
-        "bare_cs",
-        "residual_en",
-        "dangerous_cs",
-        "unsafe_literal",
-    }
-)
+CACHE_VETO_RULES: Final = frozenset(n.mirror_rule for n in VETO_NETS)
 
 
 #: ``validate_pair`` 全量检查表（序即执行序）——新增/移除检查只动本表

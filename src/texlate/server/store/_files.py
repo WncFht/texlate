@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import time
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.fs import sha256_file
 from texlate.server.store._common import _Repo
 
 if TYPE_CHECKING:
@@ -35,9 +35,8 @@ class FileRepo(_Repo):
         if size is None and sha is None and data_dir is not None:
             full = data_dir / path
             if full.is_file():
-                blob = full.read_bytes()
-                size = len(blob)
-                sha = hashlib.sha256(blob).hexdigest()
+                size = full.stat().st_size
+                sha = sha256_file(full)
         self.conn.execute(
             "INSERT INTO files (task_id, kind, path, bytes, sha256, rev, created_at)"
             " VALUES (?,?,?,?,?,?,?)"
@@ -92,7 +91,7 @@ class FileRepo(_Repo):
         """删产物登记行 → 被删行的 ``path``；无行返回 ``None``。
 
         派生产物失效面（retry 换 main / splice 失效重建）摘行用——磁盘件
-        清理由调用方按返回 path 负责（``delete_task`` 同分工：表行与
+        清理由调用方按返回 path 负责（``delete_task_guard`` 同分工：表行与
         ``tasks/{id}/`` 文件分两层）。
         """
         with self._tx() as conn:

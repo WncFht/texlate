@@ -296,9 +296,6 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         参数随主流；``boundary`` flush+LITERAL；``protect``/``key``/
         ``verbatim``（+in_arg 的 boundary）整调用 ``[[CMD]]``；
         ``chunk-arg`` 走 :meth:`_emit_argspec_chunks`。
-
-        ``transparent``/``boundary`` 当前全条目被同名族表先截获——此路
-        不可达；到达即表/族漂移，记 ``argspec_shadowed`` 告警但语义照旧。
         """
         fid, _a, b = t.pos
         if e.policy == "verbatim":
@@ -312,13 +309,6 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         if e.policy == "literal":
             self._rappend_tok(t)
             return
-        if e.policy in ("transparent", "boundary"):
-            self.state.warnings.append(
-                ScanWarning("argspec_shadowed", len(self.vt), e.name)
-            )
-            if e.policy == "transparent":
-                self._rappend_tok(t)
-                return
         spec = _chunk_spec_cached(e.signature)
         if e.name == "hyperref" and self._try_hyperref_brace_form(t, src, e, fid, b):
             return

@@ -94,7 +94,6 @@ async def aexport_epub(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
     model: str | None = None,
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
-    close_translator: bool = False,
 ) -> ExportReport:
     """原生异步 EPUB → 双语 EPUB（``epub.atranslate_epub`` 的转调包装）。"""
     return await atranslate_epub(
@@ -108,7 +107,6 @@ async def aexport_epub(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
         model=model,
         concurrency=concurrency,
         cache=cache,
-        close_translator=close_translator,
     )
 
 
@@ -124,7 +122,6 @@ async def aexport_docx(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
     model: str | None = None,
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
-    close_translator: bool = False,
 ) -> ExportReport:
     """原生异步 DOCX → 双语 DOCX（``docx.atranslate_docx`` 的转调包装）。"""
     return await atranslate_docx(
@@ -138,7 +135,6 @@ async def aexport_docx(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
         model=model,
         concurrency=concurrency,
         cache=cache,
-        close_translator=close_translator,
     )
 
 
@@ -154,7 +150,6 @@ async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关
     model: str | None = None,
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
-    close_translator: bool = False,
 ) -> ExportReport:
     """原生异步按内容嗅探分派 EPUB/DOCX；``dst`` 缺省 ``{stem}_bilingual.{ext}``。"""
     src = Path(src)
@@ -176,7 +171,6 @@ async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关
             model=model,
             concurrency=concurrency,
             cache=cache,
-            close_translator=close_translator,
         )
     return await aexport_docx(
         src,
@@ -189,5 +183,4 @@ async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关
         model=model,
         concurrency=concurrency,
         cache=cache,
-        close_translator=close_translator,
     )

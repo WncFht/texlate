@@ -27,6 +27,7 @@ from texlate.latex.tables import (
     COND_RX,
     DIMEN_TAIL_KIND,
     FILENAME_CHARS,
+    IMPORT2_CMDS,
     INPUT_SCAN_CMDS,
     MAX_GEN,
     PAIR_BLOCK_ALL,
@@ -34,6 +35,7 @@ from texlate.latex.tables import (
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
     TRANSPARENT_HEAD_SPEC,
+    TRANSPARENT_NAMES,
 )
 
 from ._common import (
@@ -66,8 +68,6 @@ if TYPE_CHECKING:
 
 r"""``Segmenter`` 组内 surface 收拢引擎——``_close_group``/``_grp_pending`` 的
 组内对价（``_grp_*`` 族）；流侧 pend/absorb 机械在 ``pending.py``。"""
-
-_IMPORT2 = ("import", "subimport")
 
 
 class _PendRem(NamedTuple):
@@ -537,7 +537,7 @@ class _GrpScan:
                     self.state.input_dyn += 1
                     j = k + 1
                 else:
-                    j = self._grp_call_end(toks, i, 2 if name in _IMPORT2 else 1)
+                    j = self._grp_call_end(toks, i, 2 if name in IMPORT2_CMDS else 1)
                     if any(tk.kind == "cs" for tk in toks[k:j]):
                         # ``\input{\cs}``/``\import{\csdir}{f}`` 组内动态名
                         self.state.input_dyn += 1
@@ -765,11 +765,22 @@ class _GrpScan:
                     )
                     i = j3
                     continue
-            e2 = (
-                _tables.argspec_lookup(name, cast("set[str]", self.state.pkgs))
-                if m2 is None
-                else None
-            )
+            if m2 is None and name in TRANSPARENT_NAMES and name != "footnotemark":
+                # 透明行内命令（主流 row11 对价）：已从 argspec.json 裁剪，
+                # 此处直出命令名保留参数在 surface（footnotemark 仍按 _SIG_DIFFS 走 CMD）。
+                self._cat_surf(out, self._tok_surface(t))
+                i += 1
+                continue
+            if m2 is None and name == "footnotemark":
+                j2 = self._grp_spec_args_end(
+                    toks, i + 1, _chunk_spec_cached("o"), (), None
+                )
+                self._cat_surf(
+                    out, self._grp_ph(PhType.CMD, self._grp_surfs(toks[i:j2]))
+                )
+                i = j2
+                continue
+            e2 = _tables.argspec_lookup(name) if m2 is None else None
             if e2 is not None:
                 policy = e2.policy
                 if policy in ("literal", "transparent"):

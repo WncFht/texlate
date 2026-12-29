@@ -3,19 +3,18 @@
 单写者连接运行于事件循环线程，启用 WAL、外键与 ``busy_timeout=5000``。
 ``Store`` 持有连接与七个子仓库（``tasks`` / ``chunks`` / ``files`` /
 ``cache`` / ``events`` / ``usage`` / ``kept``），并提供跨表原子事务
-（``flush_chunk_batch`` / ``update_chunk_and_recount`` / ``publish_revision`` /
-``snapshot``）。
+（``flush_chunk_batch`` / ``publish_revision`` / ``snapshot``）。
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from texlate.core.fs import sha256_file
 from texlate.pipeline.config import row_json
 from texlate.server.store._cache import CacheRepo
 from texlate.server.store._chunks import ChunkRepo
@@ -264,35 +263,6 @@ class Store:
                 task_fields,
             )
 
-    def update_chunk_and_recount(  # noqa: PLR0913 -- 单块原子更新与重算计数器
-        self,
-        task_id: str,
-        chunk_id: str,
-        fields: dict[str, Any],
-        *,
-        cached: int,
-        progress: int,
-        tokens: int | None = None,
-    ) -> dict[str, int]:
-        """在同一事务内更新单条 chunk、重算完成/失败数并写回 ``tasks`` 计数器。"""
-        with self._tx():
-            self.chunks.update_chunk(task_id, chunk_id, fields)
-            counts = self.chunks.chunk_counts(task_id)
-            task_fields: dict[str, Any] = {
-                "total_chunks": counts["total"],
-                "done_chunks": counts["done"],
-                "cached_chunks": cached,
-                "failed_chunks": counts["failed"],
-                "progress": progress,
-            }
-            if tokens is not None:
-                task_fields["tokens"] = tokens
-            self.tasks._set_fields(  # noqa: SLF001 -- 同包事务内合批更新
-                task_id,
-                task_fields,
-            )
-        return counts
-
     @staticmethod
     def _prepare_revision_files(
         files: Mapping[str, Mapping[str, Any] | str],
@@ -311,9 +281,8 @@ class Store:
             if size is None and sha is None and data_dir is not None:
                 full = data_dir / path
                 if full.is_file():
-                    blob = full.read_bytes()
-                    size = len(blob)
-                    sha = hashlib.sha256(blob).hexdigest()
+                    size = full.stat().st_size
+                    sha = sha256_file(full)
             prepared.append((str(kind), path, size, sha))
         return prepared
 

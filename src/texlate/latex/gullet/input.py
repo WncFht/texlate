@@ -110,22 +110,22 @@ class _Input:
         hit = self._resolve_input(fname, file_dir, self.root_dir, top_dir=self.top_dir)
         if hit is None or str(Path(hit).resolve()) in self._seen:
             if hit is None:
-                self._warn("missing_input", trig, f"{name}:{fname}")
+                self._warn("missing_input", trig, f"{name}:{fname}", path=fname)
             raise ArgMismatch
         if len(self.inputs) > MAX_INPUTS:
-            self._warn("missing_input", trig, f"depth>{MAX_INPUTS}:{fname}")
+            self._warn("missing_input", trig, f"depth>{MAX_INPUTS}:{fname}", path=fname)
             raise ArgMismatch
         try:
             sub = decode_tex(read_input_blob(hit))
         except OSError:
-            self._warn("missing_input", trig, f"{name}:{fname}")
+            self._warn("missing_input", trig, f"{name}:{fname}", path=fname)
             raise ArgMismatch from None
         if shell:
             sub = strip_doc_shell(sub)
         if tag is not None:
             region = extract_tag_region(sub, tag)
             if region is None:
-                self._warn("missing_input", trig, f"tag:{tag}@{fname}")
+                self._warn("missing_input", trig, f"tag:{tag}@{fname}", path=fname)
                 raise ArgMismatch
             sub = region
         self.push_source(sub, hit)

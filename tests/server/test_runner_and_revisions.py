@@ -666,16 +666,28 @@ class TestRunnerEndToEndRevisions:
                     time.sleep(0.05)
                 pytest.fail("timed out waiting for retranslate chunk SSE event")
 
+            def _update_chunk(chunk_id: str, fields: dict[str, object]) -> None:
+                with store._tx():  # noqa: SLF001 -- test fixture direct update
+                    store.chunks.update_chunk(tid, chunk_id, fields)
+                    counts = store.chunks.chunk_counts(tid)
+                    store.tasks._set_fields(  # noqa: SLF001 -- test fixture direct update
+                        tid,
+                        {
+                            "total_chunks": counts["total"],
+                            "done_chunks": counts["done"],
+                            "cached_chunks": 0,
+                            "failed_chunks": counts["failed"],
+                            "progress": 100,
+                            "tokens": 0,
+                        },
+                    )
+
             # Case 1: mark chunk 0 as failed -> tasks.failed_chunks = 1; retranslate -> failed_chunks = 0
             c.portal.call(
                 partial(
-                    store.update_chunk_and_recount,
-                    tid,
+                    _update_chunk,
                     c0_id,
                     {"status": "failed", "error_code": "provider_error"},
-                    cached=0,
-                    tokens=0,
-                    progress=100,
                 )
             )
             before_fail = c.get(f"/api/task/{tid}").json()
@@ -694,13 +706,9 @@ class TestRunnerEndToEndRevisions:
             # Case 2: mark chunk 0 as pending -> tasks.done_chunks = total - 1; retranslate -> done_chunks = total
             c.portal.call(
                 partial(
-                    store.update_chunk_and_recount,
-                    tid,
+                    _update_chunk,
                     c0_id,
                     {"status": "pending", "translation": None},
-                    cached=0,
-                    tokens=0,
-                    progress=100,
                 )
             )
             before_pend = c.get(f"/api/task/{tid}").json()

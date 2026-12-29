@@ -320,3 +320,76 @@ class TestFixOverlay:
         assert "\\providecommand{\\fixmacro}{}" in zh2_main
         assert "新重译第一段。" in zh2_main
         assert "旧译文第一段。" not in zh2_main
+
+
+def test_precheck_runs_once_before_logfix_and_skips_in_fixloop(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """``precheck_pass`` runs exactly once before ``logfix`` and ``run_fixloop`` gets ``skip_precheck=True``."""
+    import pytest  # noqa: PLC0415
+
+    from texlate.compile.fixops.types import FixOutcome  # noqa: PLC0415
+    from texlate.pipeline import tex_compile as tc  # noqa: PLC0415
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    order: list[str] = []
+
+    class _DirtyEngine(RecordingEngine):
+        def compile(self, wdir: Path, main: str, **_kw: object) -> CompRes:
+            res = super().compile(wdir, main)
+            res.ok = False
+            res.pdf = None
+            res.pdf_bytes = 0
+            res.log_text = "! Undefined control sequence.\n"
+            res.parsed_log = parse_log_text(res.log_text, project_root=wdir)
+            return res
+
+    def _fake_precheck(*_a: object, **_k: object) -> dict[str, object]:
+        order.append("precheck")
+        return {"main": "main.tex", "actions": [], "overlay_files": []}
+
+    def _fake_fixloop(*_a: object, **kw: object) -> FixOutcome:
+        order.append(f"fixloop:skip={kw.get('skip_precheck')}")
+        return FixOutcome(verdict="unfixable:other", engine="xelatex")
+
+    async def _fake_rescue(
+        _zh_dir: Path,
+        _eng: str,
+        _trans: dict[str, str],
+        res: CompRes,
+        _compile_once: object,
+        _sigs: set[str],
+    ) -> tuple[dict[str, object], CompRes, None]:
+        order.append("logfix")
+        return {"actions": []}, res, None
+
+    monkeypatch.setattr(tc, "precheck_pass", _fake_precheck)
+    monkeypatch.setattr(tc, "run_fixloop", _fake_fixloop)
+
+    base_dir = tmp_path / "base"
+    base_dir.mkdir()
+    (base_dir / "main.tex").write_text(MINI_TEX, encoding="utf-8")
+    cfg = RunConfig(
+        work_dir=tmp_path,
+        engine="xelatex",
+        logfix_on=True,
+        fixloop_on=True,
+        compile_en=False,
+        engine_factory=_DirtyEngine,
+    )
+    asyncio.run(
+        tc._build_single_engine(  # noqa: SLF001
+            base_dir=base_dir,
+            build_dir=tmp_path / "b",
+            engine_name="xelatex",
+            main_rel="main.tex",
+            scans={},
+            translations={},
+            chunk_rows=[],
+            config=cfg,
+            callbacks=PipelineCallbacks(),
+            policy=tc.RepairPolicy.resolve(fixloop_on=True, logfix_on=True),
+            rescue=_fake_rescue,
+        )
+    )
+    assert order == ["precheck", "logfix", "fixloop:skip=True"]

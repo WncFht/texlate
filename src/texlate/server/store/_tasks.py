@@ -124,28 +124,6 @@ class TaskRepo(_Repo):
         ).fetchone()
         return dict(row) if row else None
 
-    def _list_tasks_all(
-        self, tenant: str, status: str | None = None
-    ) -> list[dict[str, Any]]:
-        """未分页全量任务列表——**测试专用**（``list_tasks_page`` 的排序对账 oracle）。
-
-        生产面一律走分页版：全量 ``SELECT *`` 无 LIMIT，任务行膨胀后是
-        白烧的内存/loop 时间，故降级为私有名只留测试引用。
-        """
-        if status:
-            rows = self.conn.execute(
-                "SELECT * FROM tasks WHERE tenant = ? AND status = ?"
-                " ORDER BY created_at DESC, id DESC",
-                (tenant, status),
-            ).fetchall()
-        else:
-            rows = self.conn.execute(
-                "SELECT * FROM tasks WHERE tenant = ?"
-                " ORDER BY created_at DESC, id DESC",
-                (tenant,),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
     def list_tasks_page(
         self,
         tenant: str,
@@ -297,16 +275,6 @@ class TaskRepo(_Repo):
             (created_at, created_at, task_id),
         ).fetchone()
         return int(row["pos"] or 0) if row is not None else 0
-
-    def delete_task(self, task_id: str) -> bool:
-        """删任务行——FK ``ON DELETE CASCADE`` 带走 chunks/files/events/usage。
-
-        当 ``blocked`` 为空时等价于无条件删除，保持单一 DELETE 实现路径。
-        不另滚 SQL。返回是否有行被删（API 层 ``_get_task`` 已做存在性
-        检查，这里只是幂等回执）。任务工作目录 ``tasks/{id}/`` 清理由
-        调用方负责。
-        """
-        return self.delete_task_guard(task_id, blocked=frozenset())
 
     def delete_task_guard(self, task_id: str, *, blocked: frozenset[str]) -> bool:
         """条件删除：status ∈ blocked 或行不存在 → False 不删；否则删行返 True。"""

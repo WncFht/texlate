@@ -51,7 +51,6 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
     model: str | None = None,
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
-    close_translator: bool = False,
 ) -> ExportReport:
     """原生异步 EPUB → 双语 EPUB 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。
 
@@ -140,5 +139,4 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         concurrency=concurrency,
         cache=cache,
         reconcile_fn=_reconcile_epub,
-        close_translator=close_translator,
     )

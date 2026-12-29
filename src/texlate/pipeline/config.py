@@ -172,21 +172,6 @@ def tgt_lang_name(target_lang: str) -> str:
     return {"zh-TW": "Traditional Chinese", "en": "English"}.get(target_lang, "Chinese")
 
 
-def _opt_switch(
-    options: Mapping[str, Any] | None,
-    key: str,
-    env_name: str,
-    *,
-    explicit: bool | None,
-) -> bool:
-    return opt_switch(
-        options,
-        key,
-        lambda: not env_flag(env_name, default=False),
-        explicit=explicit,
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class RepairPolicy:
     """解析后的修复开关（优先级：显式参数 > options > ``TEXLATE_NO_*``，默认开启）。"""
@@ -204,21 +189,24 @@ class RepairPolicy:
     ) -> RepairPolicy:
         """统一解析 ``fixloop`` 与 ``logfix`` 开关。"""
         return cls(
-            fixloop=_opt_switch(
-                options, "fixloop", ENV_NO_FIXLOOP, explicit=fixloop_on
+            fixloop=opt_switch(
+                options,
+                "fixloop",
+                lambda: not env_flag(ENV_NO_FIXLOOP, default=False),
+                explicit=fixloop_on,
             ),
-            logfix=_opt_switch(options, "logfix", ENV_NO_LOGFIX, explicit=logfix_on),
+            logfix=opt_switch(
+                options,
+                "logfix",
+                lambda: not env_flag(ENV_NO_LOGFIX, default=False),
+                explicit=logfix_on,
+            ),
         )
 
 
 def reject_verdict(verdict: object) -> bool:
     """判断修复或预检裁决字符串是否为 ``reject:<rid>`` 策略拒收。"""
     return str(verdict or "").startswith("reject:")
-
-
-def precheck_reject(rep: Mapping[str, Any] | None) -> bool:
-    """判断预检报告是否返回 ``reject:<rid>`` 拒收结论。"""
-    return reject_verdict((rep or {}).get("verdict"))
 
 
 # ---------------------------------------------------------------- 分块状态辅助
@@ -767,7 +755,6 @@ __all__ = [
     "md_member_name",
     "new_usage_meter",
     "pdf_pages",
-    "precheck_reject",
     "reject_verdict",
     "resolve_glossary_layers",
     "resolve_glossary_path",

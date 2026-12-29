@@ -191,12 +191,8 @@ def _drop_unreachable(  # noqa: C901, PLR0912 -- fail-open 闸序平铺即安全
     for w in res.warnings:
         if w.kind != "missing_input":
             continue
-        # detail 形：``cmd:fname``/``f{n} cmd:fname``/``depth>N:fname``/
-        # ``tag:t@fname``——末段 ``:``/``@`` 分界取文件名（含 ``:`` 的病理
-        # 名不撑，e-print 无此物）
-        fname = w.detail.split("@")[-1].split(":")[-1].strip()
-        if fname:
-            raw.append(fname)
+        if w.path:
+            raw.append(w.path)
     cand: set[str] = set()
     for n in raw:
         base = PurePosixPath(n.replace("\\", "/")).name

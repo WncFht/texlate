@@ -2,12 +2,6 @@ r"""``latex/segmenter`` 共享层——常量/helper/数据类（静态导出）
 
 from __future__ import annotations
 
-import re
-from bisect import bisect_left
-from collections import deque
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple, Protocol
-
 from texlate.core.texscan import BEGIN_DOC_RX, DOCCLASS_RX, mask_tex
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import ArgSpec, PhType, Span
@@ -170,20 +164,11 @@ __all__ = [
     "REF_NAMES",
     "TRANSPARENT_HEAD_SPEC",
     "TRANSPARENT_NAMES",
-    "TYPE_CHECKING",
     "VERBATIM_ENVS",
     "ArgSpec",
-    "NamedTuple",
     "PhType",
-    "Protocol",
     "Span",
     "TokenSource",
-    "annotations",
-    "bisect_left",
-    "dataclass",
-    "deque",
-    "field",
     "mask_tex",
     "parse_argspec",
-    "re",
 ]

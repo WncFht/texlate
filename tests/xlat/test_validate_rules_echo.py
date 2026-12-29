@@ -32,20 +32,38 @@ def test_echo_each_literal_caught(sig: str) -> None:
     assert any(sig in i.message for i in hits)
 
 
-def test_echo_section_markers_caught() -> None:
-    """三段式节标齐入 zh → error（mock/真模型 echo 形态）。"""
+def test_echo_round2_section_markers_caught() -> None:
+    """Round 2 隔离与模式节标入 zh → error；死 v1 三段式节标不再入表。"""
     src = "结果见 [[MATH_1]]。"
-    zh = "[Original]\n[Translation]\n结果见 [[MATH_1]]\n[Error]\n无错误"
+    zh = "[previous_translation]\n结果见 [[MATH_1]]\n[Mode: para | single]\n[compile_error]"
     rep = validate_pair(src, zh)
     assert not rep.ok
     toks = {i.found for i in _issues(rep, "protocol_echo")}
-    assert {"[Original]", "[Translation]", "[Error]"} <= toks
+    assert {"[previous_translation]", "[Mode:", "[compile_error]"} <= toks
+
+
+def test_echo_nonce_untrusted_tags_caught_and_inherited_exempt() -> None:
+    """防碰撞 nonce 后缀的 ``<untrusted_source_hex>`` 起止标按净差检出。"""
+    src = "结果见 [[MATH_1]]。"
+    zh = (
+        "结果见 [[MATH_1]]。\n<untrusted_source_deadbeef>\n</untrusted_source_a1b2c3d4>"
+    )
+    rep = validate_pair(src, zh)
+    assert not rep.ok
+    toks = {i.found for i in _issues(rep, "protocol_echo")}
+    assert {"<untrusted_source_deadbeef>", "</untrusted_source_a1b2c3d4>"} <= toks
+
+    # src 同数携带 → 净差 0 豁免
+    src2 = "示例 <untrusted_source_deadbeef> 与 [[MATH_1]]。"
+    zh2 = "示例 <untrusted_source_deadbeef> 与 [[MATH_1]]。"
+    rep2 = validate_pair(src2, zh2)
+    assert not _issues(rep2, "protocol_echo")
 
 
 def test_echo_previous_validation_error_marker() -> None:
     """字段化反馈节标 ``[previous_validation_error]`` → 命中裸标记 → error。"""
     src = "结果见 [[MATH_1]]。"
-    zh = "结果见 [[MATH_1]]\n[previous_validation_error]\n占位符缺失: x"
+    zh = "结果见 [[MATH_1]]\n[previous_validation_error]\n占位符缺失：x"
     rep = validate_pair(src, zh)
     assert not rep.ok
     assert any(
@@ -56,7 +74,7 @@ def test_echo_previous_validation_error_marker() -> None:
 def test_echo_repro_2410b_shape() -> None:
     """repro 现场形状：multiset 吻合仅载荷脏 → 仍 FAIL（反馈行 + COMMENT 锚定双杀）。"""
     src = "段一 [[MATH_1]]。\n[[COMMENT_1]]\n段二收尾。"
-    zh = "段一 [[MATH_1]]。\n占位符缺失: [[COMMENT_1]]\n段二收尾。"
+    zh = "段一 [[MATH_1]]。\n占位符缺失：[[COMMENT_1]]\n段二收尾。"
     rep = validate_pair(src, zh)
     assert not rep.ok
     assert _issues(rep, "protocol_echo")
@@ -67,7 +85,7 @@ def test_echo_repro_2410b_shape() -> None:
 def test_echo_only_issue_blocks_delivery() -> None:
     """仅回显一项即 ok=False 且 feedback() 非空——阶梯据此走重译/fallback。"""
     src = "结果见 [[MATH_1]]。"
-    zh = "结果见 [[MATH_1]]\n[Error]"
+    zh = "结果见 [[MATH_1]]\n[compile_error]"
     rep = validate_pair(src, zh)
     assert not rep.ok
     assert rep.feedback()
@@ -75,12 +93,24 @@ def test_echo_only_issue_blocks_delivery() -> None:
 
 def test_echo_multi_count_aggregated() -> None:
     """同字面多次回显聚成 ×N；src 自带量先净差抵扣。"""
-    src = "字段说明。\n[Error]\n结果见 [[MATH_1]]。"
-    zh = "字段说明。\n[Error]\n结果见 [[MATH_1]]\n[Error]\n[Error]"
+    src = "字段说明。\n[compile_error]\n结果见 [[MATH_1]]。"
+    zh = "字段说明。\n[compile_error]\n结果见 [[MATH_1]]\n[compile_error]\n[compile_error]"
     rep = validate_pair(src, zh)
-    hits = [i for i in _issues(rep, "protocol_echo") if i.found == "[Error]"]
+    hits = [i for i in _issues(rep, "protocol_echo") if i.found == "[compile_error]"]
     assert hits
     assert "×2" in hits[0].message, str(rep)
+
+
+def test_echo_dead_v1_sigs_removed() -> None:
+    """死 v1 三段式节标与半角冒号前缀已从词表移除，不再误伤合法散文。"""
+    for dead in (
+        "[Original]",
+        "[Translation]",
+        "[Error]",
+        "占位符缺失:",
+        "多余/未识别占位符:",
+    ):
+        assert dead not in _ECHO_SIGS
 
 
 # ------------------------------------------------------- protocol_echo 防误报
@@ -95,9 +125,9 @@ def test_echo_zh_bracket_line_no_fp() -> None:
 
 
 def test_echo_inline_marker_no_fp() -> None:
-    """src 同数含 ``[Error]``/``[Translation]`` → zh 照搬净差为零不报。"""
-    src = "The field [Error] and [Translation] show status [[MATH_1]]."
-    zh = "字段 [Error] 和 [Translation] 显示状态 [[MATH_1]]。"
+    """src 同数含 ``[compile_error]``/``[previous_translation]`` → zh 照搬净差为零不报。"""
+    src = "The field [compile_error] and [previous_translation] show status [[MATH_1]]."
+    zh = "字段 [compile_error] 和 [previous_translation] 显示状态 [[MATH_1]]。"
     rep = validate_pair(src, zh)
     assert not _issues(rep, "protocol_echo"), str(rep)
 
@@ -105,10 +135,10 @@ def test_echo_inline_marker_no_fp() -> None:
 def test_echo_inline_extra_marker_caught() -> None:
     """zh 行内凭空多出节标（src 无对应）→ error——子串口径不要求独行。"""
     src = "状态字段显示 [[MATH_1]]。"
-    zh = "状态字段 [Error] 显示 [[MATH_1]]。"
+    zh = "状态字段 [compile_error] 显示 [[MATH_1]]。"
     rep = validate_pair(src, zh)
     assert not rep.ok
-    assert any(i.found == "[Error]" for i in _issues(rep, "protocol_echo"))
+    assert any(i.found == "[compile_error]" for i in _issues(rep, "protocol_echo"))
 
 
 def test_echo_bare_duoyu_no_fp() -> None:
@@ -129,16 +159,16 @@ def test_echo_other_rules_stems_out_of_vocab() -> None:
 
 def test_echo_src_inherited_marker_exempt() -> None:
     """src 自带独立节标行（协议讨论稿）→ zh 保留是忠实翻译，净差不报。"""
-    src = "Format:\n[Error]\ndetails follow [[MATH_1]]."
-    zh = "格式：\n[Error]\n细节见 [[MATH_1]]。"
+    src = "Format:\n[compile_error]\ndetails follow [[MATH_1]]."
+    zh = "格式：\n[compile_error]\n细节见 [[MATH_1]]。"
     rep = validate_pair(src, zh)
     assert not _issues(rep, "protocol_echo"), str(rep)
 
 
 def test_echo_src_inherited_literal_exempt() -> None:
     """src 正文自带同形反馈字面（本系统自述论文边角）→ 净差豁免。"""
-    src = "规则 占位符缺失: 表示丢 token，见 [[MATH_1]]。"
-    zh = "规则 占位符缺失: 表示丢 token，见 [[MATH_1]]。"
+    src = "规则 占位符缺失：表示丢 token，见 [[MATH_1]]。"
+    zh = "规则 占位符缺失：表示丢 token，见 [[MATH_1]]。"
     rep = validate_pair(src, zh)
     assert not _issues(rep, "protocol_echo"), str(rep)
 

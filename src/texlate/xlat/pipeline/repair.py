@@ -40,6 +40,7 @@ from texlate.xlat.sent_groups import (
     parse_sentence_groups,
     sent_groups_enabled,
 )
+from texlate.xlat.validate.main import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -291,6 +292,7 @@ class _ChunkCtx:
     budget_hit: bool = False
     warnings: list[str] = field(default_factory=list)
     sent_groups: list[list[int]] | None = None
+    _veto_checked: bool = False
     _parent: _ChunkCtx | None = None
     _local_cap: int | None = None
     _local_used: int = 0
@@ -377,6 +379,12 @@ class _ChunkCtx:
             sent_groups
             if (not err and sent_groups is not None and zh == candidate)
             else None
+        )
+        self._root._veto_checked = (  # noqa: SLF001
+            not err
+            and self.validator is pair_feedback
+            and zh == candidate
+            and text == self.chunk.content
         )
         return zh, err, warnings
 
@@ -708,15 +716,17 @@ async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装
                 return None
             translated[sid] = val
 
+    assembled = _assemble_slots(seq, translated)
     candidate, err, w = assess_answer(
         ctx.chunk.content,
-        _assemble_slots(seq, translated),
+        assembled,
         repair_fn=ctx.repair_fn,
         validate_fn=ctx.validator,
     )
     if err:
         ctx.warnings.append(f"slots assembled but still invalid: {err}")
         return None
+    ctx._veto_checked = ctx.validator is pair_feedback and candidate == assembled  # noqa: SLF001
     ctx.warnings.extend(w)
     ctx.warnings.append("slots fallback path rescued")
     return candidate
@@ -808,7 +818,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
         zh0, err0, w0 = first
         if not err0:
             ctx.warnings.extend(w0)
-            return ChunkResult(
+            res = ChunkResult(
                 chunk_id=c.chunk_id,
                 source=c.content,
                 translation=zh0,
@@ -819,6 +829,8 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 warnings=ctx.warnings,
                 sent_groups=ctx.sent_groups,
             )
+            res._veto_checked = ctx._veto_checked  # noqa: SLF001
+            return res
         prev_zh, prev_err = zh0, err0
 
     # 代码混排块优先由本地装配不可变区间。通用散文保留整段纠错以允许语序变化。
@@ -828,7 +840,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
         encoded = placeholders.encode_newlines(c.content)[0]
         if (zh := await _try_hot_slots(ctx, encoded, lock_tex=slots_first)) is None:
             return None
-        return ChunkResult(
+        res = ChunkResult(
             chunk_id=c.chunk_id,
             source=c.content,
             translation=zh,
@@ -838,6 +850,8 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
             attempts=ctx.calls_made,
             warnings=ctx.warnings,
         )
+        res._veto_checked = ctx._veto_checked  # noqa: SLF001
+        return res
 
     with usage_stage("retry"):
         if slots_first and (recovered := await repair_slots()):
@@ -856,7 +870,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 zh1, err1, w1 = repaired
                 if not err1:
                     ctx.warnings.extend(w1)
-                    return ChunkResult(
+                    res = ChunkResult(
                         chunk_id=c.chunk_id,
                         source=c.content,
                         translation=zh1,
@@ -866,6 +880,8 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                         attempts=ctx.calls_made,
                         warnings=ctx.warnings,
                     )
+                    res._veto_checked = ctx._veto_checked  # noqa: SLF001
+                    return res
                 prev_zh, prev_err = zh1, err1
                 ctx.warnings.append(f"repair failed: {err1}")
 
@@ -894,7 +910,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                 if not b_err:
                     ctx.warnings.extend(b_w)
                     ctx.warnings.append("sentence-bisect repair rescued")
-                    return ChunkResult(
+                    res = ChunkResult(
                         chunk_id=c.chunk_id,
                         source=c.content,
                         translation=cand,
@@ -904,6 +920,10 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
                         attempts=ctx.calls_made,
                         warnings=ctx.warnings,
                     )
+                    res._veto_checked = (  # noqa: SLF001
+                        validator is pair_feedback and cand == merged
+                    )
+                    return res
                 prev_zh, prev_err = cand, b_err
                 ctx.warnings.append(f"sentence-bisect failed: {b_err}")
             else:

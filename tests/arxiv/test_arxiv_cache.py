@@ -144,3 +144,18 @@ def test_default_cache_root_unifies_onto_core_cache_root(
     monkeypatch.setenv("TEXLATE_CACHE", str(tmp_path / "custom-cache"))
     assert default_cache_root() == tmp_path / "custom-cache" / "src"
     assert SourceCache().root == tmp_path / "custom-cache" / "src"
+
+
+def test_entry_dir_out_of_range_version_raises_cache_error(tmp_path: Path) -> None:
+    cache = SourceCache(tmp_path / "src")
+    for bad_ver in (0, -1, 1_000_000):
+        with pytest.raises(CacheError, match="resolved_version out of range"):
+            cache.entry_dir("1502.01589", bad_ver)
+        with pytest.raises(CacheError, match="resolved_version out of range"):
+            cache.get("1502.01589", bad_ver)
+    staging = _stage_with_meta(cache)
+    try:
+        with pytest.raises(CacheError, match="resolved_version out of range"):
+            cache.commit(staging, "1502.01589", 1_000_000)
+    finally:
+        SourceCache.cleanup(staging)

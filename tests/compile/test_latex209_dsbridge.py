@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING
 import pytest
 from _latex209kit import target_always_resolvable  # noqa: F401
 
-from texlate.compile.latex209 import _DS_AT_CLASSES, upgrade_209
+from texlate.compile.latex209 import upgrade_209
+from texlate.compile.latex209.tables import _DS_AT_CLASSES
 
 if TYPE_CHECKING:
     from pathlib import Path

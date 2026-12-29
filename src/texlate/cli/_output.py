@@ -51,7 +51,6 @@ _STAGE_LABELS = {
     "translate": "translate",
     "inject": "inject",
     "compile": "compile",
-    "precheck": "precheck",
     "logfix": "logfix",
     "fixloop": "fixloop",
     "tounicode": "tounicode",

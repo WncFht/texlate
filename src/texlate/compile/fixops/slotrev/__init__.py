@@ -16,8 +16,9 @@ if TYPE_CHECKING:
 __all__ = ["revert_file_slots"]
 
 
-def _collect_hits(text: str, rx: re.Pattern[str]) -> list[tuple[int, int, str]]:
-    vis = visible_tex(text)
+def _collect_hits(
+    text: str, vis: str, rx: re.Pattern[str]
+) -> list[tuple[int, int, str]]:
     hits: list[tuple[int, int, str]] = []
     for m in rx.finditer(vis):
         for gi in range(1, rx.groups + 1):
@@ -55,11 +56,17 @@ def revert_file_slots(src: str, zh: str) -> tuple[str, int]:
     """对照源文 ``src`` 复原 ``zh`` 中被误译为 CJK 的机位实参。"""
     if CJK_RX.search(zh) is None:
         return zh, 0
+    src_vis = visible_tex(src)
+    zh_vis = visible_tex(zh)
     rxs = list(_SLOTREV_EXTRA_RXS) + list(_holder_rxs(src))
     edits: list[tuple[int, int, str]] = []
     for kind, rx in rxs:
         edits.extend(
-            _edits_for_kind(kind, _collect_hits(src, rx), _collect_hits(zh, rx))
+            _edits_for_kind(
+                kind,
+                _collect_hits(src, src_vis, rx),
+                _collect_hits(zh, zh_vis, rx),
+            )
         )
     if not edits:
         return zh, 0

@@ -252,12 +252,6 @@ def _macro_proxy_seams(
     return hits
 
 
-def find_docclass_end(tex: str) -> tuple[int, int, str] | None:
-    r"""首个可用 `\documentclass` 缝（``find_docclass_ends`` 的首元素）。"""
-    hits = find_docclass_ends(tex)
-    return hits[0] if hits else None
-
-
 #: 条件净深计数（遮盖视图）：``\if*`` 起始分支 / ``\fi`` 结束分支。
 _COND_OPEN_RX = re.compile(r"\\if[a-zA-Z@]*")
 _COND_CLOSE_RX = re.compile(r"\\fi(?![a-zA-Z@])")

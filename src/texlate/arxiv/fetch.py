@@ -465,7 +465,7 @@ class Fetcher:
         （若开过）同关。
         """
         self.client.close()
-        if self._direct_client is not None:
+        if self._direct_client is not None and self._direct_client is not self.client:
             self._direct_client.close()
 
     def _open_direct(self) -> httpx.Client | None:
@@ -485,10 +485,16 @@ class Fetcher:
     # ---- 底层 ----
 
     def _request_once(
-        self, method: str, url: str, headers: dict[str, str]
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        *,
+        client: httpx.Client | None = None,
     ) -> httpx.Response:
+        c = self.client if client is None else client
         self.limiter.acquire(url)
-        resp = self.client.request(method, url, headers=headers)
+        resp = c.request(method, url, headers=headers)
         self.limiter.report(url, resp.status_code)
         return resp
 
@@ -497,6 +503,8 @@ class Fetcher:
         url: str,
         label: str,
         fn: Callable[[], tuple[httpx.Response, T | None]],
+        *,
+        attempts: int | None = None,
     ) -> tuple[httpx.Response, T | None]:
         """退避重试驱动：``fn`` 打一发返 ``(resp, 结果)``——结果 ``None``=瞬时续重试。
 
@@ -508,7 +516,7 @@ class Fetcher:
         """
         last_exc: Exception | None = None
         last_resp: httpx.Response | None = None
-        for attempt in range(self._attempts):
+        for attempt in range(self._attempts if attempts is None else attempts):
             if attempt:
                 delay = _retry_delay(url, attempt, last_resp)
                 if not math.isfinite(delay):
@@ -546,7 +554,13 @@ class Fetcher:
         raise httpx.TransportError(msg) from last_exc
 
     def _request(
-        self, method: str, url: str, headers: dict[str, str]
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        *,
+        client: httpx.Client | None = None,
+        attempts: int | None = None,
     ) -> httpx.Response:
         """单 URL 请求 + 退避重试。Parked/Budget 直接上抛（交上层切 host）。
 
@@ -556,16 +570,21 @@ class Fetcher:
         """
 
         def once() -> tuple[httpx.Response, httpx.Response | None]:
-            resp = self._request_once(method, url, headers)
+            resp = self._request_once(method, url, headers, client=client)
             if resp.status_code in TRANSIENT_STATUS:
                 return resp, None
             return resp, resp
 
-        resp, _done = self._retry(url, method, once)
+        resp, _done = self._retry(url, method, once, attempts=attempts)
         return resp
 
     def _request_get_body(
-        self, url: str, headers: dict[str, str]
+        self,
+        url: str,
+        headers: dict[str, str],
+        *,
+        client: httpx.Client | None = None,
+        attempts: int | None = None,
     ) -> tuple[httpx.Response, bytes]:
         """流式 GET + 收 body（``DL_CAP``+1B 即断）。退避/限速纪律同 ``_request``。
 
@@ -575,10 +594,11 @@ class Fetcher:
         ``body`` 截断在 ``DL_CAP+1`` 处由上层判 ``TOO_LARGE``。非 200 或
         瞬时重试耗尽的 body 归 ``b""``（上层只按 status 裁决）。
         """
+        c = self.client if client is None else client
 
         def once() -> tuple[httpx.Response, bytes | None]:
             self.limiter.acquire(url)
-            with self.client.stream("GET", url, headers=headers) as resp:
+            with c.stream("GET", url, headers=headers) as resp:
                 self.limiter.report(url, resp.status_code)
                 if resp.status_code in TRANSIENT_STATUS:
                     return resp, None
@@ -586,21 +606,29 @@ class Fetcher:
                     return resp, b""
                 return resp, _read_capped(resp)
 
-        resp, body = self._retry(url, "GET", once)
+        resp, body = self._retry(url, "GET", once, attempts=attempts)
         return resp, b"" if body is None else body
 
-    def _across_hosts[T](self, fn: Callable[[str], T]) -> T:
+    def _across_hosts[T](
+        self,
+        fn: Callable[[str, httpx.Client, int], T],
+        *,
+        client: httpx.Client | None = None,
+        attempts: int | None = None,
+    ) -> T:
         """按 hosts 序尝试，跳过被 park 的 host；全 park 抛首个 ParkedError。
 
         全 host 传输层失败且 env 代理在链 → 切 ``trust_env=False`` 直连路径
-        单发重探一轮（代理抽风/断流自救；``self.client is direct`` 防重入，
-        必走代理的环境最坏损失每 host 一次 connect 超时）。
+        单发重探一轮（显式传入 ``(direct, 1)`` 避免原地改写 ``self.client``
+        与 ``self._attempts``；必走代理的环境最坏损失每 host 一次 connect 超时）。
         """
+        active_client = self.client if client is None else client
+        active_attempts = self._attempts if attempts is None else attempts
         first_park: ParkedError | None = None
         last_err: Exception | None = None
         for host in self.hosts:
             try:
-                return fn(host)
+                return fn(host, active_client, active_attempts)
             except ParkedError as e:
                 if first_park is None:
                     first_park = e
@@ -610,20 +638,16 @@ class Fetcher:
             last_err is not None
             and first_park is None
             and (direct := self._open_direct()) is not None
-            and self.client is not direct
+            and active_client is not direct
         ):
             log.warning("all hosts transport-failed → direct retry (bypass env proxy)")
-            prev_client, prev_attempts = self.client, self._attempts
-            self.client, self._attempts = direct, 1
-            try:
-                result = self._across_hosts(fn)
-            except Exception:
-                # 直连也不通 → 恢复代理路径，原异常继续上抛
-                self.client, self._attempts = prev_client, prev_attempts
-                raise
+            result = self._across_hosts(fn, client=direct, attempts=1)
             # 直连探通 → client 粘住余下生命周期（代理路径已证死，head+get 不再各
-            # 挨一轮代理重试）；attempts 恢复正常退避
-            self._attempts = prev_attempts
+            # 挨一轮代理重试），并关闭被替换的内建代理连接池防泄漏
+            old_client = self.client
+            self.client = direct
+            if self._owns_client and old_client is not direct:
+                old_client.close()
             return result
         if last_err is not None and first_park is None:
             raise last_err
@@ -638,7 +662,13 @@ class Fetcher:
         """HEAD 预检（一次请求 = hasSrc + 版本 + 三态格式预检）。"""
         base, ver = req_base_ver(arxiv_id, version)
         resp = self._across_hosts(
-            lambda host: self._request("HEAD", _src_url(host, base, ver), {})
+            lambda host, client, attempts: self._request(
+                "HEAD",
+                _src_url(host, base, ver),
+                {},
+                client=client,
+                attempts=attempts,
+            )
         )
         return _parse_head(resp, str(resp.url), ver)
 
@@ -651,13 +681,25 @@ class Fetcher:
     def head_path(self, path: str) -> httpx.Response:
         """HEAD 同 path 按 ``hosts`` 序跨镜像尝试——/html/、/pdf/ 降级探测用。"""
         return self._across_hosts(
-            lambda host: self._request("HEAD", f"https://{host}{path}", {})
+            lambda host, client, attempts: self._request(
+                "HEAD",
+                f"https://{host}{path}",
+                {},
+                client=client,
+                attempts=attempts,
+            )
         )
 
     def get_path(self, path: str) -> httpx.Response:
         """GET 同 path 按 ``hosts`` 序跨镜像尝试——/html/ 降级链取页用。"""
         return self._across_hosts(
-            lambda host: self._request("GET", f"https://{host}{path}", {})
+            lambda host, client, attempts: self._request(
+                "GET",
+                f"https://{host}{path}",
+                {},
+                client=client,
+                attempts=attempts,
+            )
         )
 
     def get_src(
@@ -692,7 +734,12 @@ class Fetcher:
             cond["If-Modified-Since"] = last_modified
         try:
             resp, body = self._across_hosts(
-                lambda host: self._request_get_body(_src_url(host, base, ver), cond)
+                lambda host, client, attempts: self._request_get_body(
+                    _src_url(host, base, ver),
+                    cond,
+                    client=client,
+                    attempts=attempts,
+                )
             )
         except ParkedError as e:
             return SrcResult(FetchStatus.PARKED, head, detail=str(e))

@@ -13,6 +13,11 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from texlate.compile import align as M  # noqa: N812 -- 测试惯例模块别名
+from texlate.compile.align import (
+    assemble as M_assemble,  # noqa: N812 -- 白盒私有 helper 归属子模块
+)
+from texlate.compile.align import match as M_match  # noqa: N812
+from texlate.compile.align import stream as M_stream  # noqa: N812
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -85,16 +90,16 @@ def _mk_pdf(
 
 class TestNorm:
     def test_norm_strips_punct_case_ligature(self) -> None:
-        assert M._norm_chars("Fi- nal: Text!") == "finaltext"  # noqa: SLF001 -- 白盒钉归一化
-        assert M._norm_chars("ﬁle") == "file"  # noqa: SLF001 -- NFKD 连字折叠
-        assert M._norm_chars("Café") == "cafe"  # noqa: SLF001 -- combining 剥 + lower
+        assert M_stream._norm_chars("Fi- nal: Text!") == "finaltext"  # noqa: SLF001 -- 白盒钉归一化
+        assert M_stream._norm_chars("ﬁle") == "file"  # noqa: SLF001 -- NFKD 连字折叠
+        assert M_stream._norm_chars("Café") == "cafe"  # noqa: SLF001 -- combining 剥 + lower
 
     def test_tex_strip_port(self) -> None:
-        s = M._tex_strip(  # noqa: SLF001 -- 白盒钉前端 port 语义
+        s = M_stream._tex_strip(  # noqa: SLF001 -- 白盒钉前端 port 语义
             r"See \cite{a} $x^2$ [[EQ_3]] \textbf{hi} \% done \\"
         )
         # cite 命令 + 数学 + 掩码+textbf 壳全剥，\% 留字面 %，\\ 变空格
-        n = M._norm_chars(s)  # noqa: SLF001 -- 同上
+        n = M_stream._norm_chars(s)  # noqa: SLF001 -- 同上
         assert "cite" not in n
         assert "x" not in n
         assert "EQ" not in n
@@ -109,7 +114,7 @@ class TestMatchSide:
         return [(s, f"chunk{s}textwithuniquemarker{s:03d}padding") for s in seqs]
 
     def test_sequential_hits(self) -> None:
-        off = M._match_side(self._needles(list(range(6))), self.STREAM)  # noqa: SLF001 -- 白盒钉两遍匹配
+        off = M_match._match_side(self._needles(list(range(6))), self.STREAM)  # noqa: SLF001 -- 白盒钉两遍匹配
         want = {s: self.STREAM.index(f"chunk{s}text") for s in range(6)}
         assert {k: v[0] for k, v in off.items()} == want
 
@@ -119,7 +124,7 @@ class TestMatchSide:
         stream = "chunk1aaa" + "x" * 100 + "chunk0bbb"
         needles = [(0, "chunk0bbb"), (1, "chunk1aaa")]
         prior = {0: 100, 1: 0}
-        off = M._match_side(needles, stream, prior)  # noqa: SLF001 -- 同上
+        off = M_match._match_side(needles, stream, prior)  # noqa: SLF001 -- 同上
         assert off[0][0] == stream.index("chunk0bbb")
         assert off[1][0] == 0
 
@@ -131,21 +136,21 @@ class TestMatchSide:
         nd1 = "x" * 5 + "w" * 10 + "a" * 1985
         stream = "x" * 10 + "w" * 10 + "a" * 1995 + "z" * 50
         needles = [(0, "x" * 10), (1, nd1), (2, "w" * 10)]
-        off = M._match_side(needles, stream, prior={1: 5})  # noqa: SLF001
+        off = M_match._match_side(needles, stream, prior={1: 5})  # noqa: SLF001
         assert off[2][0] == stream.index("w" * 10)
 
     def test_prior_band_excludes_far_false_anchor(self) -> None:
         """相似文本出现在带外 → miss 不误锚（seq174 实证面）。"""
         stream = "targetneedleAAA" + "z" * 50000 + "targetneedleAAA"
         prior = {0: 51000}
-        off = M._match_side([(0, "targetneedleAAA")], stream, prior)  # noqa: SLF001
+        off = M_match._match_side([(0, "targetneedleAAA")], stream, prior)  # noqa: SLF001
         assert off[0][0] == stream.rindex("targetneedleAAA")
 
     def test_inverted_bracket_window(self) -> None:
         """lo_known 邻位窗倒置（浮动锚）→ 退化局部窗仍能命中（seq161 实证）。"""
         stream = "a" * 100 + "mytarget" + "b" * 100
         # 前邻 offset=180 后邻 offset=10 —— 倒置
-        off = M._match_side(  # noqa: SLF001
+        off = M_match._match_side(  # noqa: SLF001
             [(5, "mytarget")], stream, lo_known={4: 180, 6: 10}
         )
         assert off[5][0] == 100  # noqa: PLR2004 -- 钉字面 offset
@@ -158,7 +163,7 @@ class TestMatchSide:
         stream = ("abcdefghij" * 7) + "q" * 3000
         # 中部 10 字腐坏 → ≥8 个缺席 gram；真位覆盖 70/80、最长块 50
         needle = "abcdefghij" * 5 + "Z" * 10 + "abcdefghij" * 2
-        off = M._match_side([(0, needle)], stream)  # noqa: SLF001
+        off = M_match._match_side([(0, needle)], stream)  # noqa: SLF001
         assert off[0][0] == 0
 
     def test_fragmented_cov_rejected(self) -> None:
@@ -168,12 +173,12 @@ class TestMatchSide:
         seg = "abcdefghij" * 2
         needle = (seg + "ZZ") * 3 + seg + "ZZ"  # 4×20 + 8 = 88
         stream = "x" * 50 + (seg + "qq") * 3 + seg + "y" * 50
-        off = M._match_side([(0, needle)], stream)  # noqa: SLF001
+        off = M_match._match_side([(0, needle)], stream)  # noqa: SLF001
         assert 0 not in off
 
     def test_short_needle_find_fallback(self) -> None:
         stream = "zz" + "ab" + "zz"
-        off = M._match_side([(0, "ab")], stream)  # noqa: SLF001
+        off = M_match._match_side([(0, "ab")], stream)  # noqa: SLF001
         assert off[0][0] == 2  # noqa: PLR2004 -- 钉字面 offset
 
     def test_float_jump_does_not_starve_following(self) -> None:
@@ -203,7 +208,7 @@ class TestMatchSide:
             (3, "seqDddd" + "d" * 30),
             (4, "seqEeee" + "e" * 30),
         ]
-        off = M._match_side(needles, stream)  # noqa: SLF001
+        off = M_match._match_side(needles, stream)  # noqa: SLF001
         assert off[2][0] == stream.index("seqCccc")
         assert off[3][0] == stream.index("seqDddd")
         assert off[1][0] == stream.index("seqBbbb")
@@ -225,7 +230,7 @@ class TestMatchSide:
             (1, "seqBbbb" + "b" * 30),
             (2, "seqCccc" + "c" * 30),
         ]
-        off = M._match_side(needles, stream)  # noqa: SLF001
+        off = M_match._match_side(needles, stream)  # noqa: SLF001
         assert off[1][0] == stream.index("seqBbbb")
         assert off[2][0] == stream.index("seqCccc")
 
@@ -239,7 +244,7 @@ class TestReadingOrder:
         for i, y in enumerate([700, 685, 670, 655, 640]):
             lines.append([y, [(350, f"R{i}", 210)], 350, 560, 10])
         lines.insert(0, [720, [(50, "TITLE", 510)], 50, 560, 14])
-        out, gut = M._reading_order(lines, 612)  # noqa: SLF001 -- 白盒钉栏切
+        out, gut = M_stream._reading_order(lines, 612)  # noqa: SLF001 -- 白盒钉栏切
         assert gut is not None
         seq = ["".join(p[1] for p in ln[1]) for ln in out]
         assert seq == [
@@ -258,7 +263,7 @@ class TestReadingOrder:
 
     def test_single_column_passthrough(self) -> None:
         lines = [[700 - i * 20, [(50, f"L{i}", 450)], 50, 500, 10] for i in range(4)]
-        out, gut = M._reading_order(lines, 612)  # noqa: SLF001
+        out, gut = M_stream._reading_order(lines, 612)  # noqa: SLF001
         assert gut is None
         assert [ln[1][0][1] for ln in out] == ["L0", "L1", "L2", "L3"]
 
@@ -269,7 +274,7 @@ class TestReadingOrder:
             y = 720 - i * 20
             # 一行两个 part：左栏段 + 右栏段（_cluster_lines 合并态）
             lines.append([y, [(60, f"L{i}", 50), (340, f"R{i}", 50)], 60, 390, 10])
-        out, gut = M._reading_order(lines, 612)  # noqa: SLF001
+        out, gut = M_stream._reading_order(lines, 612)  # noqa: SLF001
         assert gut is not None
         seq = ["".join(p[1] for p in ln[1]) for ln in out]
         assert seq == [*(f"L{i}" for i in range(10)), *(f"R{i}" for i in range(10))]
@@ -285,7 +290,7 @@ class TestReadingOrder:
             lines.append([y, [(60, f"L{i}", 50), (340, f"R{i}", 50)], 60, 390, 10])
         # 通栏标题行：一个 part 横跨缝带 + 一个右侧 part——含跨缝 part 不拆
         lines.insert(0, [760, [(60, "TITLEWIDE", 400), (500, "T2", 30)], 60, 530, 14])
-        out, gut = M._reading_order(lines, 612)  # noqa: SLF001
+        out, gut = M_stream._reading_order(lines, 612)  # noqa: SLF001
         assert gut is not None
         title = out[0]
         assert "".join(p[1] for p in title[1]) == "TITLEWIDET2"
@@ -300,7 +305,7 @@ class TestReadingOrder:
             [400 - i * 40, [(50, f"T{6 + i}", 230)], 50, 280, 10] for i in range(6)
         ]
         lines.append([140, [(420, "sig2", 100)], 420, 520, 10])
-        out, gut = M._reading_order(lines, 612)  # noqa: SLF001
+        out, gut = M_stream._reading_order(lines, 612)  # noqa: SLF001
         assert gut is None
         assert [ln[1][0][1] for ln in out] == [
             *(f"T{i}" for i in range(6)),
@@ -319,10 +324,10 @@ class TestOffsetAt:
             (100, 2, 0.1, 0.1, 0.4),
         ]
         # x=0.6(右栏) 目标 frac0.15：全页最近是 frac0.1 界，同栏只取右栏界
-        assert M._offset_at(bounds, 1, 0.15, 0.6) == 50  # noqa: SLF001, PLR2004
+        assert M_match._offset_at(bounds, 1, 0.15, 0.6) == 50  # noqa: SLF001, PLR2004
         # x 缺席 → 退化全页最近
-        assert M._offset_at(bounds, 1, 0.15) == 0  # noqa: SLF001
-        assert M._offset_at(bounds, 2, 0.05) == 100  # noqa: SLF001, PLR2004
+        assert M_match._offset_at(bounds, 1, 0.15) == 0  # noqa: SLF001
+        assert M_match._offset_at(bounds, 2, 0.05) == 100  # noqa: SLF001, PLR2004
 
 
 class TestInterpT:
@@ -334,7 +339,7 @@ class TestInterpT:
                 "translated": {"page": 1, "fraction": 0.2},
             }
         ]
-        assert M._interp_t(pairs, {"page": 9, "fraction": 0.9}) is None  # noqa: SLF001
+        assert M_assemble._interp_t(pairs, {"page": 9, "fraction": 0.9}) is None  # noqa: SLF001
 
     def test_intra_segment_kept(self) -> None:
         pairs = [
@@ -347,7 +352,7 @@ class TestInterpT:
                 "translated": {"page": 4, "fraction": 0.0},
             },
         ]
-        got = M._interp_t(pairs, {"page": 2, "fraction": 0.0})  # noqa: SLF001
+        got = M_assemble._interp_t(pairs, {"page": 2, "fraction": 0.0})  # noqa: SLF001
         assert got == {"page": 2, "fraction": 0.5}
 
     def test_interp_t_propagates_x(self) -> None:
@@ -362,14 +367,14 @@ class TestInterpT:
                 "translated": {"page": 4, "fraction": 0.0},
             },
         ]
-        got = M._interp_t(pairs, {"page": 2, "fraction": 0.0, "x": 0.6})  # noqa: SLF001
+        got = M_assemble._interp_t(pairs, {"page": 2, "fraction": 0.0, "x": 0.6})  # noqa: SLF001
         assert got == {"page": 2, "fraction": 0.5, "x": 0.6}
 
 
 class TestSmCov:
     def test_empty_needle_no_divzero(self) -> None:
         """空 needle 不再 ZeroDivisionError——返回全零四元组。"""
-        assert M._sm_cov("abc", 0, 3, "") == (0.0, 0, 0, 0)  # noqa: SLF001
+        assert M_match._sm_cov("abc", 0, 3, "") == (0.0, 0, 0, 0)  # noqa: SLF001
 
 
 class TestEndToEnd:
@@ -419,14 +424,14 @@ class TestEndToEnd:
                 ]
             ],
         )
-        cs = M._char_stream(zh, collect_marks=True)  # noqa: SLF001
+        cs = M_stream._char_stream(zh, collect_marks=True)  # noqa: SLF001
         marks = cs.marks
         occ = marks[0][0]
         # 外来 Span BDC 压 None——Inner1/2/3 都归属外层 TLXC
         # （单标量 cur_mark 在首个 EMC 即丢标，Outer3 会漏记）。
         # pymupdf 文本面下 occ["text"] 是归一流切片（几何回填）——
         # 大小写/标点剥除是 ``_text_cov`` 的输入口径，钉归一等价。
-        assert occ["text"] == M._norm_chars("Inner1Inner2Outer3")  # noqa: SLF001
+        assert occ["text"] == M_stream._norm_chars("Inner1Inner2Outer3")  # noqa: SLF001
         assert occ["chars"] == 18  # noqa: PLR2004 -- 钉字面裹字形数
         assert abs(occ["fraction"] - (1 - 708 / 792)) < 1e-4  # noqa: PLR2004
 
@@ -619,7 +624,7 @@ class TestEndToEnd:
             rows.append((60, y, f"Left{i}text"))
             rows.append((340, y, f"Right{i}text"))
         pdf = _mk_pdf(tmp_path / "dual.pdf", [rows])
-        cs = M._char_stream(pdf)  # noqa: SLF001
+        cs = M_stream._char_stream(pdf)  # noqa: SLF001
         stream, bounds, marks = cs.text, cs.bounds, cs.marks
         assert marks == {}
         assert stream.index("left9text") < stream.index("right0text")

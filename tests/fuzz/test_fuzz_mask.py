@@ -170,6 +170,10 @@ def _oracle_span(
         em = re.compile(
             r"(?<=[\r\n])\\end\{" + re.escape(m[1]) + r"\} *(?=[\r\n]|\Z)"
         ).search(text, m.end())
+    elif m[1].startswith("filecontents"):
+        em = re.compile(rf"(?m)^[ \t]*\\end\{{{re.escape(m[1])}\}}").search(
+            text, m.end()
+        )
     else:
         em = re.compile(r"\\end\{" + re.escape(m[1]) + r"\}").search(text, m.end())
     end = len(text) if em is None else em.end()

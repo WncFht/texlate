@@ -124,7 +124,7 @@ def drive_pipeline(
     *args: Any,  # noqa: ANN401
     **kwargs: Any,  # noqa: ANN401
 ) -> tuple[dict[str, ChunkResult], ApplyCounts]:
-    return asyncio.run(adrive_pipeline(*args, close_translator=True, **kwargs))
+    return asyncio.run(adrive_pipeline(*args, **kwargs))
 
 
 # ---------------------------------------------------------------- 常量
@@ -817,7 +817,7 @@ class _BoomTranslator:
     ``RuntimeError`` 爆出，钉的是契约违反而非调用内失败臂。
     """
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -825,8 +825,18 @@ class _BoomTranslator:
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
-        del system, user, temperature, max_tokens, response_format
+        del (
+            system,
+            user,
+            temperature,
+            max_tokens,
+            response_format,
+            prompt_cache_key,
+            reasoning_effort,
+        )
         msg = "translator boom"
         raise RuntimeError(msg)
 
@@ -842,7 +852,7 @@ class _TripTranslator:
         self._exc = exc
         self._mock = MockTranslator()
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -850,6 +860,8 @@ class _TripTranslator:
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         if "TRIPBASE" in user:
             raise self._exc
@@ -859,6 +871,8 @@ class _TripTranslator:
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            prompt_cache_key=prompt_cache_key,
+            reasoning_effort=reasoning_effort,
         )
 
 

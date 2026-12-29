@@ -1,7 +1,7 @@
 """probe.py 单测：声明依赖三分支解析 + 路由信号 + compiled_dependencies 差分。
 
 ``target_probe`` 用小型假 workdir（本地 sty/cls/子目录 input + 注入的迷你
-TlpdbIndex）覆盖 local/tl_pkg/missing 三分支；``deps_diff``/``dep_seen``
+TlpdbIndex）覆盖 local/tl_pkg/missing 三分支；``deps_diff``
 打 .fls/.mk 权威集对期望集的差分语义（真缺失 vs 路径/时序问题）。
 """
 
@@ -11,7 +11,6 @@ from conftest import _write
 
 from texlate.compile.ctan import TlpdbIndex
 from texlate.compile.probe import (
-    dep_seen,
     deps_diff,
     target_probe,
 )
@@ -261,12 +260,3 @@ def test_deps_diff_no_record() -> None:
     assert diff.unseen == ["main.tex"]
     assert diff.seen == []
     assert diff.saw("main.tex") is None
-
-
-def test_dep_seen_basename_and_none() -> None:
-    """fixloop 诊断消费点：basename 匹配 .fls 的 root 相对路径。"""
-    recorded = ["sub/foo.sty", "main.tex"]
-    assert dep_seen(recorded, "foo.sty") is True
-    assert dep_seen(recorded, "sub/foo.sty") is True
-    assert dep_seen(recorded, "bar.sty") is False
-    assert dep_seen(None, "foo.sty") is None

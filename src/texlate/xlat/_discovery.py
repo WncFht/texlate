@@ -4,7 +4,7 @@
 ``is_free_gateway_url`` 网络位置闸（loopback/tailnet——发现/探活链只准
 打这个面）、``FreeModel`` 载具、``_get_json``/``list_models``/
 ``panel_models``/``probe_model``/``discover_free_models``/
-``fallback_candidates`` 发现链与 ``rank_models``/``pick_model`` 排序。
+``fallback_candidates`` 发现链与 ``rank_models`` 排序。
 函数吃 ``client`` 形参并经其方法回探缝面（``_chat_once``/``_get_json``/
 ``discover_free_models``——monkeypatch 锚点语义不变）；``ChatClient``
 侧留薄委托（钉点名不变），门面回引常数与 ``FreeModel``。叶子不引
@@ -332,14 +332,3 @@ def rank_models(
     alive = {m.uid for m in discovered if m.probe_ok} - set(denylist)
     pref = [u for u in preference if u in alive]
     return pref + sorted(alive - set(pref))
-
-
-def pick_model(
-    discovered: list[FreeModel],
-    *,
-    preference: tuple[str, ...] = DEFAULT_MODEL_PREFERENCE,
-    denylist: frozenset[str] = DEFAULT_MODEL_DENYLIST,
-) -> str | None:
-    """从探活通过的免费集里按偏好序选模型（denylist 一票否决）。"""
-    ranked = rank_models(discovered, preference=preference, denylist=denylist)
-    return ranked[0] if ranked else None

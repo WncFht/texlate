@@ -24,7 +24,7 @@ from texlate.server.http import (
 )
 from texlate.server.schemas.tasks import AcceptedResponse
 from texlate.server.store import new_task_id
-from texlate.server.upload import sniff_upload
+from texlate.server.upload import sniff_upload_path
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -50,12 +50,8 @@ def _check_upload_route(route: str, babeldoc: str | None, filename: str) -> None
 
 
 def _sniff_upload_path(path: Path, filename: str) -> str:
-    """``read_bytes`` + ``sniff_upload`` 合体——80MB 整读同样压在线程内。
-
-    ``to_thread(sniff_upload, path.read_bytes(), ...)`` 的写法会让
-    ``read_bytes()`` 在事件循环上先求值——大文件同步读盘阻塞 loop。
-    """
-    return sniff_upload(path.read_bytes(), filename)
+    """在工作线程内流式嗅探上传格式（避免事件循环阻塞与 80MB 整读）。"""
+    return sniff_upload_path(path, filename)
 
 
 def _upload_fields(

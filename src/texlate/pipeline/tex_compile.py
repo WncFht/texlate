@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -47,7 +46,6 @@ from texlate.pipeline.config import (
     RepairPolicy,
     RunConfig,
     RunResult,
-    precheck_reject,
     reject_verdict,
 )
 from texlate.pipeline.logfix import (
@@ -98,9 +96,7 @@ __all__ = [
 def _make_engine(config: RunConfig, name: str) -> Engine:
     if config.engine_factory is not None:
         return config.engine_factory(name)
-    tex_mod = sys.modules.get("texlate.pipeline.tex")
-    factory = getattr(tex_mod, "engine_for", engine_for)
-    return factory(name)
+    return engine_for(name)
 
 
 def _seq_marks_enabled(config: RunConfig) -> bool:
@@ -438,7 +434,6 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- ÂçïÂ
         verdict.status != "clean"
         and policy.logfix
         and not config.share_sourced
-        and not precheck_reject(precheck_rep)
         and rescue is not None
     ):
         if pending_en_task is not None:
@@ -467,6 +462,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- ÂçïÂ
             compile_timeout=config.compile_timeout,
             llm_hook=llm_hook if not config.share_sourced else None,
             should_cancel=callbacks.should_cancel,
+            skip_precheck=precheck_rep is not None,
         )
         cell = fix_outcome.to_cell_dict()
         rounds_s, setup_s = fixloop_cell_parts(cell)

@@ -69,7 +69,7 @@ class TestProviderAwareOpenAIDialect:
         )
         assert b_on["thinking"] == {"type": "enabled"}
         assert "reasoning_effort" not in b_on
-        assert b_on["max_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
+        assert b_on["max_tokens"] == dial.REASONING_ACTIVE_MIN_MAX_TOKENS
 
     def test_qwen_none_uses_enable_thinking_false(self) -> None:
         _, _, b_off = dial.build_request(
@@ -96,7 +96,7 @@ class TestProviderAwareOpenAIDialect:
             provider="qwen",
         )
         assert b_on.get("enable_thinking") is not True
-        assert b_on["max_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
+        assert b_on["max_tokens"] == dial.REASONING_ACTIVE_MIN_MAX_TOKENS
 
     def test_openrouter_reasoning_and_cache_control(self) -> None:
         orig_msgs = [dict(m) for m in _MSGS]
@@ -134,7 +134,7 @@ class TestProviderAwareOpenAIDialect:
         )
         assert b_gem["reasoning"] == {"effort": "low"}
         assert isinstance(b_gem["messages"][0]["content"], list)
-        assert b_gem["max_tokens"] == cl.REASONING_ACTIVE_MIN_MAX_TOKENS
+        assert b_gem["max_tokens"] == dial.REASONING_ACTIVE_MIN_MAX_TOKENS
 
         _, _, b_oa = dial.build_request(
             "openai",
@@ -443,10 +443,10 @@ class TestEffortStepDownAndTTLCache:
 
 
 class TestStageTieredReasoningEffort:
-    def test_call_translator_skips_effort_for_legacy_double(self) -> None:
+    def test_call_translator_passes_effort_directly(self) -> None:
         seen: dict[str, Any] = {}
 
-        class _Legacy:
+        class _ProtocolTr:
             async def translate(
                 self,
                 *,
@@ -454,13 +454,14 @@ class TestStageTieredReasoningEffort:
                 user: str,  # noqa: ARG002
                 temperature: float,  # noqa: ARG002
                 max_tokens: int,  # noqa: ARG002
+                reasoning_effort: str | None = None,
             ) -> str:
-                seen["ok"] = True
+                seen["effort"] = reasoning_effort
                 return "done"
 
         out = asyncio.run(
             call_translator(
-                _Legacy(),  # type: ignore[arg-type]
+                _ProtocolTr(),  # type: ignore[arg-type]
                 system="s",
                 user="u",
                 temperature=0.1,
@@ -469,7 +470,7 @@ class TestStageTieredReasoningEffort:
             )
         )
         assert out == "done"
-        assert seen["ok"] is True
+        assert seen["effort"] == "none"
 
     def test_gateway_translator_respects_channel_effort_over_stage_hint(self) -> None:
         seen_opts: list[cl.ChatOptions] = []
@@ -601,7 +602,6 @@ class TestPromptPrefixResidAndLogfix:
         assert p_cfg.cache_key == p_pipe.cache_key
         assert p_cfg.doc_glossary == {"Transformer": "变换器"}
         assert p_cfg.paper_ctx.startswith("Opening section title")
-        assert not p_cfg.ph_manifest
         assert len(p_cfg.paper_ctx) <= prompts.PAPER_CTX_MAX_CHARS
 
     def test_resid_warmup_wave_and_seen_none(self, tmp_path: Path) -> None:

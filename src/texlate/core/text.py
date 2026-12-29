@@ -101,7 +101,6 @@ _API_KEY_RX: Final = re.compile(
 )
 
 _SK_STRICT_RX: Final = re.compile(r"sk-[A-Za-z0-9_-]{8,}")
-_SK_ANT_RX: Final = re.compile(r"sk-ant-[A-Za-z0-9_-]{4,}")
 _SK_WIDE_RX: Final = re.compile(r"sk-[A-Za-z0-9._-]{4,}")
 _KEY_WIDE_RX: Final = re.compile(r"key-[A-Za-z0-9._-]{4,}")
 
@@ -109,7 +108,6 @@ _KEY_WIDE_RX: Final = re.compile(r"key-[A-Za-z0-9._-]{4,}")
 SECRET_PATTERNS: Final = [
     _BEARER_RX,
     _SK_STRICT_RX,
-    _SK_ANT_RX,
     _AIZA_RX,
     _API_KEY_RX,
 ]

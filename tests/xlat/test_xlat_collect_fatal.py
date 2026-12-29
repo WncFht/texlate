@@ -335,3 +335,52 @@ class TestPrologueFatalLedger:
         assert ei.value is boom
         assert not stub.started  # 重抛先于 state.start()
         assert not t.calls
+
+
+class TestCancelledErrorPropagation:
+    """``asyncio.CancelledError`` 绝不被 ``_worker`` / ``ledger_call`` 吞成假 skipped 或 fatal。"""
+
+    def test_ledger_call_reraises_cancelled_error(self) -> None:
+        fatal = pl._FatalLedger()  # noqa: SLF001
+        r = pl.ChunkResult(chunk_id="c0", source="s", translation="t", kind="para")
+
+        def _cancel(_r: pl.ChunkResult) -> None:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            ledger_mod.ledger_call(fatal, r, "probe", _cancel)
+        assert not fatal
+
+    def test_worker_cancellation_no_fake_skipped_or_fatal(self) -> None:
+        started = asyncio.Event()
+        emitted: list[pl.ChunkResult] = []
+
+        class _HangingTr:
+            async def translate(self, **_kw: object) -> str:
+                started.set()
+                await asyncio.Event().wait()
+                return "unreachable"
+
+        async def _scenario() -> tuple[pl._FatalLedger, dict[str, pl.ChunkResult]]:
+            from texlate.xlat.pipeline.runner import WorkItem  # noqa: PLC0415
+
+            pipe = pl.XlatPipeline(
+                _HangingTr(),  # type: ignore[arg-type]
+                on_result=emitted.append,
+            )
+            queue: asyncio.Queue[WorkItem | None] = asyncio.Queue()
+
+            queue.put_nowait(WorkItem("single", _chunk("c_cancel")))
+            done_map: dict[str, pl.ChunkResult] = {}
+            fatal = pl._FatalLedger()  # noqa: SLF001
+            task = asyncio.create_task(pipe._worker(queue, done_map, fatal))  # noqa: SLF001
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return fatal, done_map
+
+        fatal, done_map = asyncio.run(_scenario())
+        assert not fatal
+        assert not done_map
+        assert not emitted

@@ -24,6 +24,7 @@ import pytest
 from conftest import ART, DOC, blob, check_invariants
 
 from texlate.latex import parse_file, parse_tex
+from texlate.latex.gullet import Gullet
 from texlate.latex.model import ScanResult
 
 CORPUS_V3 = Path(__file__).resolve().parents[2] / "bench" / "corpus"
@@ -122,3 +123,21 @@ def test_pstricks_no_chopped_cs_fragments() -> None:
     content = blob(res)
     m = _CHOPPED_CS_RX.search(content)
     assert m is None, "斩名残段进 chunk：" + m.group(0)
+
+
+# --------------------------------------------------------- _do_catcode 失败回滚
+
+
+def test_catcode_read_number_failure_rolls_back_trace() -> None:
+    r"""``_do_catcode`` 在 ``_read_number`` 失败时不静默丢弃已消费 token。"""
+    for src, expected_tail in (
+        (r"\catcode99999999=12", "99999999=12"),
+        (r"\catcode65=\count0 x", r"65=\count0x"),
+        (r"\catcode65={12} x", "65={12}x"),
+    ):
+        g = Gullet(src)
+        toks = g.expand_all()
+        assert toks[0].kind == "cs"
+        assert toks[0].text == "catcode"
+        rest = "".join(str(t) for t in toks[1:] if t.kind != "space")
+        assert rest == expected_tail, (src, rest)

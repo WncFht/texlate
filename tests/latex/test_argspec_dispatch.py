@@ -18,12 +18,10 @@ r"""argspec policy 分派黑盒测试——每条 policy 取真实宏端到端�
 罩名与探针 ``[[CMD]]``（罩 ``{..}`` 参）同 ph 形状、不同成因。
 """
 
-import pytest
 from conftest import ART, BEAMER, check_invariants
 
-import texlate.latex.tables as tables_mod
 from texlate.latex import parse_tex
-from texlate.latex.model import ArgspecEntry, PieceKind, ScanResult
+from texlate.latex.model import PieceKind, ScanResult
 from texlate.latex.tables import (
     ACCENT_CHARS,
     BOUNDARY_NAMES,
@@ -379,11 +377,10 @@ def test_env_theorem_opt_title_preserved() -> None:
 def test_transparent_boundary_all_family_shadowed() -> None:
     r"""遮蔽不变式：argspec ``transparent``/``boundary`` 的每条 macro 必须
     被 ``_dispatch`` 前段行（verb/begin/end/cite/ref/protect/href/input/
-    chunk-arg/protect-block/transparent/boundary/cond/literal）截获——
-    否则 ``_handle_argspec_cs`` 里"语义正确但未经族表校验"的分支会活过来。
+    chunk-arg/protect-block/transparent/boundary/cond/literal）截获。
 
-    今天 6/6 transparent ∈ TRANSPARENT_NAMES、45/45 boundary ∈
-    BOUNDARY_NAMES（或 begin/end）；表或族漂移引入未遮蔽条目时此测试响。"""
+    硬编码族遮蔽条目已从 argspec.json 裁剪，现仅余 ``begin``/``end``；
+    表或族漂移引入未遮蔽条目时此测试响。"""
     macros, _envs = argspec_tables()
     row_sets = (
         TRANSPARENT_NAMES
@@ -409,47 +406,3 @@ def test_transparent_boundary_all_family_shadowed() -> None:
         and not (len(name) == 1 and (name in ACCENT_CHARS or not name.isalpha()))
     ]
     assert not offenders
-
-
-def test_argspec_dead_path_reach_warns(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    r"""``transparent``/``boundary`` 分支今日不可达；一旦漂移使其可达，
-    记 ``argspec_shadowed`` 告警且语义照旧——用假条目强制走通验证。"""
-    real = tables_mod.argspec_lookup
-
-    def fake_lookup(name: str, pkgs: set[str]) -> ArgspecEntry | None:
-        if name == "zztrans":
-            return ArgspecEntry(
-                name="zztrans",
-                package="zzz",
-                signature="m",
-                arg_roles=("key",),
-                policy="transparent",
-            )
-        if name == "zzbreak":
-            return ArgspecEntry(name="zzbreak", package="zzz", policy="boundary")
-        return real(name, pkgs)
-
-    monkeypatch.setattr(tables_mod, "argspec_lookup", fake_lookup)
-
-    res = scan("Text \\zztrans{kk} more words here.")
-    assert any(
-        w.kind == "argspec_shadowed" and w.detail == "zztrans" for w in res.warnings
-    )
-    [c] = res.chunks
-    assert c.content == "Text \\zztrans{kk} more words here."
-
-    res2 = scan(
-        "First column text goes on here with enough words."
-        "\\zzbreak Second column text goes on here too."
-    )
-    assert any(
-        w.kind == "argspec_shadowed" and w.detail == "zzbreak" for w in res2.warnings
-    )
-    [lit] = [p for p in res2.pieces if p.text == "\\zzbreak"]
-    assert lit.kind is PieceKind.LITERAL
-    assert [c.content for c in res2.chunks] == [
-        "First column text goes on here with enough words.",
-        "Second column text goes on here too.",
-    ]

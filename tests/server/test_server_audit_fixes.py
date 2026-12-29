@@ -120,12 +120,16 @@ class TestListTasksPage:
         rows2, total2 = store.tasks.list_tasks_page("local", limit=2, offset=2)
         assert total2 == total
         assert not set(ids) & {r["id"] for r in rows2}
-        # created_at 倒序与 _list_tasks_all（测试专用全量版）同口径
+        # created_at 倒序与直接全量 SQL 对账
         all_rows, _ = store.tasks.list_tasks_page("local", limit=100)
-        assert [r["id"] for r in all_rows] == [
+        oracle_ids = [
             r["id"]
-            for r in store.tasks._list_tasks_all("local")  # noqa: SLF001 -- 私有测试专用方法正是本测试对账对象
+            for r in store.conn.execute(
+                "SELECT id FROM tasks WHERE tenant = ? ORDER BY created_at DESC, id DESC",
+                ("local",),
+            ).fetchall()
         ]
+        assert [r["id"] for r in all_rows] == oracle_ids
 
     def test_columns_cover_serializer(self, store: Store) -> None:
         """序列化消费的每个键都可从 Row 取到（缺列即 KeyError）。"""
@@ -559,7 +563,7 @@ class TestAppendEventDropped:
     def test_deleted_task_returns_zero(self, store: Store) -> None:
         tid = mk_task_row(store)["id"]
         store.events.append_event(tid, "a", {})  # seq1 落盘
-        store.tasks.delete_task(tid)  # CASCADE 带走事件
+        store.tasks.delete_task_guard(tid, blocked=frozenset())  # CASCADE 带走事件
         assert store.events.append_event(tid, "late", {}) == 0
         assert store.events.events_since(tid, 0) == []
         assert store.events.last_seq(tid) == 0
@@ -568,7 +572,7 @@ class TestAppendEventDropped:
         tid = mk_task_row(store)["id"]
         bus = EventBus(store)
         q = bus.subscribe(tid)
-        store.tasks.delete_task(tid)
+        store.tasks.delete_task_guard(tid, blocked=frozenset())
         assert bus.publish(tid, "progress", {}) == 0
         assert q.empty()
 

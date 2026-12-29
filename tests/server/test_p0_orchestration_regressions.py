@@ -421,8 +421,8 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
         {"total": 2, "done": 2, "cached": 0, "failed": 0, "tokens": 0, "progress": 85},
     )
 
-    async def _fake_translate_stage(*_a: object, **_k: object) -> None:
-        return None
+    async def _fake_translate_stage(*_a: object, **_k: object) -> tuple[None, None]:
+        return None, None
 
     async def _fake_compile(**kw: object) -> RunResult:
         # 单任务唯一 Translator 共享给 translate / resid_sweep / logfix / llm_hook
@@ -566,7 +566,7 @@ def test_task_retry_main_preserves_published_rev_and_engine(
 def test_share_pack_publish_unpacks_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``share_pack_publish`` verifies the packed bundle exactly once (no double unpack)."""
+    """``share_pack_publish`` verifies the packed bundle via ``_verify_packed_share`` without unpacking."""
     work = tmp_path / "work"
     work.mkdir()
     with zipfile.ZipFile(work / "zh-src.zip", "w") as zf:
@@ -574,14 +574,22 @@ def test_share_pack_publish_unpacks_once(
     (work / "dual.json").write_text('{"chunks": []}', encoding="utf-8")
 
     orig_unpack = pipe_share.unpack_share
-    calls = 0
+    orig_verify = pipe_share._verify_packed_share  # noqa: SLF001
+    unpack_calls = 0
+    verify_calls = 0
 
     def _counting_unpack(path: Path, dest: Path) -> ShareManifest:
-        nonlocal calls
-        calls += 1
+        nonlocal unpack_calls
+        unpack_calls += 1
         return orig_unpack(path, dest)
 
+    def _counting_verify(path: Path) -> ShareManifest:
+        nonlocal verify_calls
+        verify_calls += 1
+        return orig_verify(path)
+
     monkeypatch.setattr(pipe_share, "unpack_share", _counting_unpack)
+    monkeypatch.setattr(pipe_share, "_verify_packed_share", _counting_verify)
     manifest = {
         "arxiv_id": "2401.00001",
         "version": "v1",
@@ -594,7 +602,8 @@ def test_share_pack_publish_unpacks_once(
     bundle, mf = share_pack_publish(work, manifest, tmp_path / "out")
     assert bundle.is_file()
     assert mf.share_key
-    assert calls == 1
+    assert unpack_calls == 0
+    assert verify_calls == 1
 
 
 def test_env_judge_drops_blocked_env_chunk_in_sqlite(tmp_path: Path) -> None:

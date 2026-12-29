@@ -174,6 +174,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 options["front_matter"] = {
                     k: k in bundle_fm for k in ("abstract", "title", "author")
                 }
+                auth = deps.auth(request)
+                effort = deps.reasoning_effort_for(request, model)
+                if effort:
+                    options["reasoning_effort"] = effort
                 _options_json_checked(options)
                 row, status, extra = deps.create_and_enqueue(
                     request,
@@ -190,12 +194,18 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                         version=ver,
                         model=model,
                         target_lang=lang,
-                        api_key=deps.auth(request).api_key,
+                        api_key=auth.api_key,
+                        source="eprint",
                         # 包内容随生产者 fm 定形——导入任务须与后续同 fm
                         # 请求同桶（key_parts 缺键 = 前置全盖过的历史包）
                         front_matter=bundle_fm,
+                        reasoning_effort=effort,
                         options=options,
-                        config=deps.auth(request).settings,
+                        config={
+                            **auth.settings,
+                            "base_url": auth.base_url,
+                            "dialect": auth.dialect,
+                        },
                         glossary_hash=parts["glossary_hash"],
                     ),
                     task_id=tid,

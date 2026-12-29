@@ -316,7 +316,15 @@ class SessionTranslator:
         self.model = model
 
     async def translate(
-        self, *, system, user, temperature, max_tokens, response_format=None
+        self,
+        *,
+        system,
+        user,
+        temperature,
+        max_tokens,
+        response_format=None,
+        prompt_cache_key=None,
+        reasoning_effort=None,
     ) -> str:
         from texlate.xlat._dialects import ChatOptions
 
@@ -334,6 +342,8 @@ class SessionTranslator:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     response_format=response_format,
+                    prompt_cache_key=prompt_cache_key,
+                    reasoning_effort=reasoning_effort or "",
                 ),
             )
         except Exception as e:

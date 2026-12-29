@@ -870,7 +870,7 @@ class _ChaosTranslator:
         tokens = ANY_PH_RX.findall(content)
         return _CHAOS_VARIANTS[h % len(_CHAOS_VARIANTS)](content, tokens)
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- Translator 协议面
         self,
         *,
         system: str,  # noqa: ARG002 -- Translator 协议面
@@ -878,6 +878,8 @@ class _ChaosTranslator:
         temperature: float,  # noqa: ARG002 -- 同上
         max_tokens: int,  # noqa: ARG002 -- 同上
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,  # noqa: ARG002 -- 同上
+        reasoning_effort: str | None = None,  # noqa: ARG002 -- 同上
     ) -> str:
         """MockTranslator 同协议：批行回显编号 / JSON slots 同构。"""
         self.calls.append(user)
@@ -896,7 +898,7 @@ class _EmptyTranslator:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- Translator 协议面
         self,
         *,
         system: str,  # noqa: ARG002
@@ -904,6 +906,8 @@ class _EmptyTranslator:
         temperature: float,  # noqa: ARG002
         max_tokens: int,  # noqa: ARG002
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,  # noqa: ARG002
+        reasoning_effort: str | None = None,  # noqa: ARG002
     ) -> str:
         self.calls.append(user)
         return _protocol_reply(
@@ -921,7 +925,7 @@ class _AuthFailTranslator:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- Translator 协议面
         self,
         *,
         system: str,  # noqa: ARG002
@@ -929,6 +933,8 @@ class _AuthFailTranslator:
         temperature: float,  # noqa: ARG002
         max_tokens: int,  # noqa: ARG002
         response_format: dict[str, str] | None = None,  # noqa: ARG002
+        prompt_cache_key: str | None = None,  # noqa: ARG002
+        reasoning_effort: str | None = None,  # noqa: ARG002
     ) -> str:
         self.calls.append(user)
         msg = "401 bad key"

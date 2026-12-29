@@ -1,6 +1,5 @@
 """latex209.py 受限升级器 + inject 挂点的单测。"""
 
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,12 +11,10 @@ from texlate.compile.engine.xelatex import (
     inject_xetex_cjk,
 )
 from texlate.compile.engine.xelatex import _inject_cjk_text as inject_cjk
-from texlate.compile.latex209 import (
-    COMPAT_SHIM,
-    _target_resolvable,
-    upgrade_209,
-)
 from texlate.compile.latex209 import main as latex209_main
+from texlate.compile.latex209 import upgrade_209
+from texlate.compile.latex209.main import _target_resolvable
+from texlate.compile.latex209.shim import COMPAT_SHIM
 from texlate.compile.prepare import prepare_common
 
 prepare_chinese = inject_xetex_cjk
@@ -251,11 +248,13 @@ def test_upgrade_shipped_incompat_sty_stripped(tmp_path: Path) -> None:
     assert "\\usepackage{cite" not in out
 
 
-def _fake_kpse(rc: int, stdout: str = "") -> Callable[..., subprocess.CompletedProcess]:
-    """造 ``subprocess.run`` 替身：模拟 kpsewhich 命中/未命中。"""
+def _fake_kpse(
+    rc: int, stdout: str = ""
+) -> Callable[..., tuple[int | None, str, float, bool | str]]:
+    """造 ``run_process`` 替身：模拟 kpsewhich 命中/未命中。"""
 
-    def _run(*_a: object, **_k: object) -> subprocess.CompletedProcess:
-        return subprocess.CompletedProcess(args=[], returncode=rc, stdout=stdout)
+    def _run(*_a: object, **_k: object) -> tuple[int | None, str, float, bool | str]:
+        return rc, stdout, 0.0, False
 
     return _run
 
@@ -275,7 +274,7 @@ def test_target_resolvable_kpse_hit(
     """工程树无命中但 kpsewhich 找到 → True。"""
     monkeypatch.setattr(latex209_main.shutil, "which", lambda _n: "/usr/bin/kpsewhich")
     monkeypatch.setattr(
-        latex209_main.subprocess, "run", _fake_kpse(0, "/texmf/jpsj3.cls\n")
+        latex209_main, "run_process", _fake_kpse(0, "/texmf/jpsj3.cls\n")
     )
     assert _target_resolvable(tmp_path, "jpsj3") is True
 
@@ -285,7 +284,7 @@ def test_target_resolvable_both_miss(
 ) -> None:
     """双侧无命中 → False（触发 ``latex209_no_target`` 的条件）。"""
     monkeypatch.setattr(latex209_main.shutil, "which", lambda _n: "/usr/bin/kpsewhich")
-    monkeypatch.setattr(latex209_main.subprocess, "run", _fake_kpse(1))
+    monkeypatch.setattr(latex209_main, "run_process", _fake_kpse(1))
     assert _target_resolvable(tmp_path, "jpsj3") is False
 
 
@@ -296,11 +295,23 @@ def test_target_resolvable_no_kpse_fails_open(
     monkeypatch.setattr(latex209_main.shutil, "which", lambda _n: None)
     assert _target_resolvable(tmp_path, "jpsj3") is True
 
-    def _raise_fnf(*_a: object, **_k: object) -> subprocess.CompletedProcess:
+    def _raise_fnf(*_a: object, **_k: object) -> tuple[int | None, str, float, bool]:
         raise FileNotFoundError
 
-    monkeypatch.setattr(latex209_main.subprocess, "run", _raise_fnf)
+    monkeypatch.setattr(latex209_main, "run_process", _raise_fnf)
     monkeypatch.setattr(latex209_main.shutil, "which", lambda _n: "/gone/kpsewhich")
+    assert _target_resolvable(tmp_path, "jpsj3") is True
+
+    monkeypatch.setattr(
+        latex209_main,
+        "run_process",
+        lambda *_a, **_k: (None, "exec failed", 0.0, False),
+    )
+    assert _target_resolvable(tmp_path, "jpsj3") is True
+
+    monkeypatch.setattr(
+        latex209_main, "run_process", lambda *_a, **_k: (1, "", 15.0, True)
+    )
     assert _target_resolvable(tmp_path, "jpsj3") is True
 
 

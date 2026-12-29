@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -92,6 +93,8 @@ def ledger_call(
     """账本调用统一双档网：``Exception`` 记日志续走，``BaseException`` 入 ``fatal``。"""
     try:
         fn(r)
+    except asyncio.CancelledError:
+        raise
     except Exception:
         log.exception("%s failed for %s", name, r.chunk_id)
     except BaseException as e:

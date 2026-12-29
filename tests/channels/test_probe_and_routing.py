@@ -6,8 +6,8 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from texlate.channels import probe as ch_probe
-from texlate.channels.routing import Cooldowns
-from texlate.channels.schema import ModelEntry
+from texlate.channels.routing import Cooldowns, select_route
+from texlate.channels.schema import ChannelRecord, ModelEntry, RouteConfig
 from texlate.xlat.client import (
     AuthError,
     BillingError,
@@ -151,3 +151,20 @@ class TestCooldownsTruncationGuard:
             > 0
         )
         assert cd.is_cooled("ch_429", "m-rate")
+
+    def test_mark_sweeps_expired_without_deadlock(self) -> None:
+        cd = Cooldowns()
+        cd._until[("expired_ch", "")] = 0.0  # noqa: SLF001 -- 预置过期条目
+        cd.mark("fresh_ch", "m1", 60.0)
+        assert ("expired_ch", "") not in cd._until  # noqa: SLF001
+        assert cd.is_cooled("fresh_ch", "m1")
+
+    def test_select_route_skips_channel_when_all_models_disabled(self) -> None:
+        disabled_ch = ChannelRecord(
+            id="ch-disabled",
+            name="disabled",
+            base_url="https://api.example.com/v1",
+            enabled=True,
+            models=[ModelEntry(model="m1", enabled=False)],
+        )
+        assert select_route([disabled_ch], RouteConfig(channel_id="auto")) is None

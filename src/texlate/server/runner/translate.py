@@ -32,10 +32,10 @@ from texlate.server.runner.state import (
 )
 from texlate.server.runner.translators import (
     aclose_translator,
+    attach_usage_sinks,
     drain_usage_meter,
     new_usage_meter,
     resolve_translator,
-    translator_clients,
 )
 from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import (
@@ -183,9 +183,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             secrets.api_key,
         )
 
-    clients = translator_clients(translator)
-    for c in clients:
-        c.usage_sink = usage_sink
+    attach_usage_sinks(translator, usage_sink)
 
     # 译前未知环境判定：拦截环境直接跳过翻译，不送入 XlatPipeline
     blocked_cids = await apply_env_judge(

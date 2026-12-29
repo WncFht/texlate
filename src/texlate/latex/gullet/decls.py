@@ -471,9 +471,8 @@ class _Decls:
         r"""``\catcode<num>=<num>``（参照 plasTeX ``Primitives``）。
 
         字符码位 = TeX ``<number>``：``` `` ``x`` 字符码 / 十进制 / ``'`` 八
-        进制 / ``"`` 十六进制；``\cs``/``{`` 起头的寄存器形不求值、退回保
-        token（``_read_number`` 账外读，进了它肚的 token ``unread(trace)``
-        救不回——gate 只放字面数形首 token）。
+        进制 / ``"`` 十六进制；``\cs``/``{`` 起头的寄存器形不求值、经
+        ``trace`` 完整回滚保 token。
         """
         trace = self._trace = []
         t = self._rt_skip(trace)
@@ -488,7 +487,7 @@ class _Decls:
             ch = ct.text[0] if ct.text else "\x00"
         elif t.kind != "cs" and (t.text in _DIGITS or t.text in ("'", '"')):
             self._pushback(trace, t)
-            vn = self._read_number()
+            vn = self._read_number(trace)
             if vn is None or vn < 0 or vn > sys.maxunicode:
                 self.unread(trace)
                 return trig
@@ -499,7 +498,7 @@ class _Decls:
         eq = self._rt_skip(trace)
         if eq is not None and eq.text != "=":
             self._pushback(trace, eq)  # '=' 可选
-        v = self._read_number()
+        v = self._read_number(trace)
         if v is None:
             self.unread(trace)
             return trig

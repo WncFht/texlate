@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 # 兼容再出口：字符原语扶正于 ``chars.py``（零依赖叶），旧
 # ``from texlate.latex.model import ws_skip`` 调用面不破坏——
@@ -155,10 +155,11 @@ class ScanWarning:
 
     kind: str  # unclosed_env|unpaired_dollar|stray_end|debt_repair|def_parse_fail|
     #   letters_cut|expansion_overflow|if_unterminated|missing_input|
-    #   gen_overflow|ph_collision|env_mismatch|argspec_shadowed|expand_tail_dropped|
+    #   gen_overflow|ph_collision|env_mismatch|expand_tail_dropped|
     #   keyarg_unbound
     pos: int
     detail: str
+    path: str | None = None  # missing_input 等结构化文件名（免反向解析 detail）
 
 
 @dataclass(slots=True)
@@ -187,13 +188,7 @@ class ScanResult:
 
 @dataclass(slots=True)
 class ScanState:
-    r"""一切可变状态的共享容器（spawn 只共享这一个引用）。
-
-    ``pkgs`` 是死管残位：argspec 查表永不按包门控（``tables.argspec_lookup*``
-    的 ``_pkgs`` 是死参，外部测试固定 ``state.pkgs`` 读口与两参调用形），
-    写侧机械（segmenter ``\usepackage`` 登记分支）已拆除——ClassVar 空集
-    只保属性形态，不再有写方。
-    """
+    r"""一切可变状态的共享容器（spawn 只共享这一个引用）。"""
 
     issuer: PlaceholderIssuer
     ph_map: dict[str, str]
@@ -204,7 +199,6 @@ class ScanState:
     ph_reserved: set[str] = field(
         default_factory=set
     )  # 源文自带 [[X_n]] 形字面 → 签发避让
-    pkgs: ClassVar[frozenset[str]] = frozenset()
     #: preamble 前置发射白名单（{"abstract","title","author"} 子集）——
     #: ``\begin{document}`` 前命中的项照常 emit chunk，未登记项维持
     #: preamble 整段盖过（缺省空集 = 历史行为）。

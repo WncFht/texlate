@@ -67,7 +67,7 @@ class FixContext:
     needs_pass: bool = False
     llm_hook: LlmHook | None = None
     _text_cache: dict[Path, str | None] = field(default_factory=dict, repr=False)
-    _last_res: CompRes | None = field(default=None, repr=False)
+    last_res: CompRes | None = field(default=None, repr=False)
 
     def main_path(self) -> Path:
         """返回主 ``.tex`` 文件的绝对路径。"""

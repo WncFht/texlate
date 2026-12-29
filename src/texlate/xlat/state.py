@@ -181,7 +181,7 @@ class ChunkRecord:
 class StateStore:
     """`output/{paper}/` 五表 + append-only `state.jsonl` 的统一落盘口。
 
-    - `record(rec)`：completed+results 追加，按 `save_every` 以 O(1) 追加行写入 `state.jsonl`。
+    - `record(rec)`：更新 completed 集合，按 `save_every` 以 O(1) 追加行写入 `state.jsonl`。
     - `save_maps(chunks_map, placeholders_map, glossary)`：物化期一次写三表。
     - `load()`：续跑逐行回放 `state.jsonl` → (completed 集合，results 表)；崩溃截断行仅跳过不丢整档。
     """
@@ -209,11 +209,9 @@ class StateStore:
         #: 每完成 `save_every` 块追加刷盘一次（默认逐块 O(1) 追加）
         self.save_every = max(1, save_every)
         self._completed: dict[str, None] = {}  # dict 当有序 set——重试块不重复登记
-        self._results: list[dict[str, Any]] = []
         self._errors: list[dict[str, Any]] = []
         self._pending: list[dict[str, Any]] = []
         self._started_at = utc_now()
-        self._finished_at: str | None = None
         self._total_chunks = 0
         self._dirty = 0
 
@@ -240,10 +238,8 @@ class StateStore:
 
         completed_raw: dict[str, None] = {}
         results_map: dict[str, ChunkRecord] = {}
-        results_raw: list[dict[str, Any]] = []
         errors_raw: list[dict[str, Any]] = []
         started_at = self._started_at
-        finished_at = self._finished_at
         total_chunks = self._total_chunks
         valid_lines = 0
         bad_lines = 0
@@ -320,14 +316,11 @@ class StateStore:
                     continue
                 completed_raw[rec.chunk_id] = None
                 results_map[rec.chunk_id] = rec
-                results_raw.append(rec_raw)
                 err = obj.get("error")
                 if isinstance(err, dict):
                     errors_raw.append(err)
                 valid_lines += 1
             elif kind == "finish":
-                if isinstance(obj.get("finished_at"), str):
-                    finished_at = obj["finished_at"]
                 valid_lines += 1
             else:
                 bad_lines += 1
@@ -343,10 +336,8 @@ class StateStore:
             return set(), {}
 
         self._completed = completed_raw
-        self._results = results_raw
         self._errors = errors_raw
         self._started_at = started_at
-        self._finished_at = finished_at
         self._total_chunks = total_chunks
         return set(completed_raw), results_map
 
@@ -368,14 +359,13 @@ class StateStore:
         self.flush()
 
     def record(self, rec: ChunkRecord, *, error: dict[str, Any] | None = None) -> None:
-        """完成一块：completed+results 追加，按 save_every 以 O(1) 追加行落盘。
+        """完成一块：更新 completed，按 save_every 以 O(1) 追加行落盘。
 
         续跑重试会让同一 chunk_id 二次经过——completed 按 key 去重
         （jsonl 仍各追加一条，留重试审计痕迹，load() 后者覆盖前者）。
         """
         self._completed[rec.chunk_id] = None
         row = rec.as_dict()
-        self._results.append(row)
         entry: dict[str, Any] = {"type": "chunk", "record": row}
         if error is not None:
             err_row = {"chunk_id": rec.chunk_id, **error}
@@ -388,8 +378,8 @@ class StateStore:
 
     def finish(self) -> None:
         """收尾：追加 ``finish`` 尾行并刷盘；有错误时落 ``errors_report.json``。"""
-        self._finished_at = utc_now()
-        self._pending.append({"type": "finish", "finished_at": self._finished_at})
+        finished_at = utc_now()
+        self._pending.append({"type": "finish", "finished_at": finished_at})
         self.flush()
         if self._errors:
             atomic_json(self.outdir / self.ERRORS_FILE, self._errors)

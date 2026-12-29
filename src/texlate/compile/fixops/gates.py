@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final
 from texlate.compile.fixops.types import FixActionResult, FixContext, FixRule
 
 if TYPE_CHECKING:
-    from texlate.compile.engine.base import CompRes, Engine
+    from texlate.compile.engine.base import Engine
     from texlate.core.texlog import ParsedLog
 
 __all__ = [
@@ -34,10 +34,6 @@ _LATEX_UNICODE_ERR_RX: Final = re.compile(
 _NOT_APPLIED: Final = FixActionResult(applied=False)
 
 
-def _last_res(ctx: FixContext) -> CompRes | None:
-    return ctx._last_res  # noqa: SLF001
-
-
 def hjfy_sigsegv_fallback(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
@@ -45,7 +41,7 @@ def hjfy_sigsegv_fallback(
     _ = payload
     if eng.family != "pdftex":
         return _NOT_APPLIED
-    res = _last_res(ctx)
+    res = ctx.last_res
     sig = res.killed_signal if res is not None else None
     if sig is not None and sig in _CRASH_SIGNALS:
         return FixActionResult(

@@ -65,28 +65,11 @@ def _default_user_path() -> Path:
     return override if override is not None else user_glossary_path()
 
 
-#: 文档级过滤用的词边界正则模板（IGNORECASE|ASCII，照 ieeA `_build_glossary_hints`）
-_TERM_BOUNDARY = r"(?<!\w){}(?!\w)"
-
-
-def _term_pattern(en: str) -> str:
-    r"""术语→词边界 pattern：词内空白/``~`` 一律按 ``[~\s]+`` 折缝化。
-
-    源码断行/不断行空格（``computer~vision``、``Maximum\\nLikelihood``）
-    会把多词术语劈开——词内逐词 escape 后留缝，边界 lookaround 不动。
-    命中语义的正则成文合同——``doc_filter`` 热路径实现走 ``_term_hit``
-    扫描（等价口径见各 helper 注）。
-    """
-    parts = [p for p in re.split(r"[\s~]+", en.strip()) if p]
-    return _TERM_BOUNDARY.format("[~\\s]+".join(re.escape(p) for p in parts))
-
-
-#: ASCII 词字符集——``_term_pattern`` 的 ``\w`` 在 ``re.ASCII`` 旗下口径
+#: ASCII 词字符集——词边界 ``\w`` 在 ``re.ASCII`` 旗下口径
 _ASCII_WORD = frozenset(string.ascii_letters + string.digits + "_")
-#: ws-flex 缝字符集——``_term_pattern`` 的 ``[~\s]+``（``re.ASCII`` 旗下
-#: ``\s`` = 六空白符 + 字面 ``~``）
+#: ws-flex 缝字符集——``[~\s]+``（``re.ASCII`` 旗下 ``\s`` = 六空白符 + 字面 ``~``）
 _SEAM = frozenset("~ \t\n\r\f\v")
-#: 术语切词——``_term_pattern`` 内 ``re.split(r"[\s~]+")`` 同口径（unicode ``\s``）
+#: 术语切词——``re.split(r"[\s~]+")`` 同口径（unicode ``\s``）
 _TERM_SPLIT_RX = re.compile(r"[~\s]+")
 
 
@@ -126,7 +109,7 @@ def _zero_width_hit(fc: str) -> bool:
 
 
 def _term_hit(en: str, fc: str) -> bool:
-    """折后 corpus ``fc`` 上的 ``_term_pattern`` 命中判定（``doc_filter`` 热路径）。
+    """折后 corpus ``fc`` 上的术语词边界命中判定（``doc_filter`` 热路径）。
 
     逐术语 ``re.search``（O(#terms × corpus 字节)——725 词 × 150KB 实测
     ~1.05s/篇）换成 corpus 一次 ``_afold`` + 首词 ``str.find`` 锚定 +

@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import defusedxml.ElementTree
 from defusedxml.common import DefusedXmlException
 
-from texlate.core.fs import bounded_zip_read
+from texlate.core.fs import ZipCapError, bounded_zip_read
 from texlate.export.common import (
     DrmError,
     FixedLayoutError,
@@ -54,9 +54,11 @@ def load_epub(src: Path | str) -> EpubBook:  # noqa: C901, PLR0912, PLR0915 -- �
             if info.filename not in members:  # zip 重名条目只取首个
                 try:
                     blob = bounded_zip_read(zf, info, _EPUB_MEMBER_MAX)
-                except ValueError as e:
+                except ZipCapError as e:
                     kind = (
-                        "声明解压大小超限" if "declared size" in str(e) else "解压超限"
+                        "声明解压大小超限"
+                        if e.reason == "declared_size"
+                        else "解压超限"
                     )
                     msg = f"zip 成员 {info.filename} {kind}: {e}"
                     raise MalformedEpubError(msg) from e

@@ -1,4 +1,4 @@
-"""ctan — ``ctan_fetch`` 原语：tlpdb 离线索引 → tlnet 拉包 → cwd 平铺遮蔽 (compile 层共享件，F2 归位)。
+"""ctan — tlpdb 离线索引 → tlnet 拉包 → cwd 平铺遮蔽 (compile 层共享件，F2 归位)。
 
 CTAN 拉包/索引是 compile 层共享件
 (``probe``/``engine``/``fixloop`` 同层消费)，全仓直引本模块。
@@ -29,7 +29,7 @@ import lzma
 import re
 import tarfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -38,9 +38,7 @@ from texlate.core.fs import cache_root
 __all__ = [
     "CtanFetchError",
     "FetchCaps",
-    "FetchResult",
     "TlpdbIndex",
-    "ctan_fetch",
     "default_cache_dir",
     "fetch_package",
     "fetch_tlpdb",
@@ -287,18 +285,6 @@ class TlpdbIndex:
         return sorted(p for p in all_pkgs if p.startswith(stem))[:limit]
 
 
-@dataclass(slots=True)
-class FetchResult:
-    """ctan_fetch 返回：ok / 落盘文件 / advisory (索引未命中或版本过新)。"""
-
-    ok: bool
-    fname: str
-    pkg: str | None = None
-    files: list[str] = field(default_factory=list)
-    note: str = ""
-    advisory: str | None = None
-
-
 def fetch_tlpdb(
     mirror: str,
     dest_dir: Path,
@@ -411,71 +397,3 @@ def fetch_package(  # noqa: PLR0913  # mirror/overlay/fetcher/caps 注入面即�
     except tarfile.TarError as e:
         msg = f"not a tar stream: {e}"
         raise CtanFetchError(msg) from e
-
-
-def _overlay_gate(fname: str) -> str | None:
-    """后缀不在平铺层 → advisory 文本; 可平铺 → None。
-
-    .tex/.rtx 已在索引 (可反查真包) 但平铺即撞名遮蔽工程源;
-    物理字体 (.pfb/.pk) 不在 TeX 输入层 —— 两类分述。
-    """
-    ext = Path(fname).suffix.lower()
-    if ext in OVERLAY_EXTS:
-        return None
-    if ext in _RUNFILES_ONLY_EXTS:
-        return f"{ext} 只索引不平铺 (撞名遮蔽风险); 修复走 usertree/tlmgr 通路"
-    return f"{ext} 不在 TeX 输入层 (物理字体/xdvipdfmx 域须改写规则)"
-
-
-def ctan_fetch(  # noqa: PLR0913  # mirror/overlay/fetcher/caps 注入面即签名
-    fname: str,
-    wdir: Path,
-    index: TlpdbIndex,
-    *,
-    mirror: str = MIRROR,
-    overlay: str = "flat",
-    fetcher: Fetcher | None = None,
-    caps: FetchCaps = DEFAULT_CAPS,
-) -> FetchResult:
-    """``file→包索引→tlnet 拉取→cwd 平铺遮蔽`` 全链 (docs/spec/compile.md §6.5)。
-
-    - 索引查不到 → advisory 附候选包名 (suggest)
-    - 仅限平铺层：后缀不在 OVERLAY_EXTS 的文件不会落盘
-      (.tex/.rtx 可索引反查但不可平铺 —— basename 撞名遮蔽工程源)
-    """
-    stem = fname.rsplit(".", 1)[0]
-    if note := _overlay_gate(fname):
-        return FetchResult(ok=False, fname=fname, advisory=note)
-    pkgs = index.query(fname)
-    if not pkgs:
-        sug = index.suggest(stem)
-        hint = f"; 候选: {', '.join(sug)}" if sug else ""
-        return FetchResult(
-            ok=False, fname=fname, advisory=f"no TL package ships {fname}{hint}"
-        )
-    last_note = ""
-    for pkg in pkgs:
-        try:
-            landed = fetch_package(
-                pkg, wdir, mirror=mirror, overlay=overlay, fetcher=fetcher, caps=caps
-            )
-        except Exception as e:  # noqa: BLE001  # 网络/解包失败 → 试下一候选包
-            last_note = f"fetch {pkg}: {type(e).__name__}: {e}"
-            continue
-        if overlay == "flat" and fname not in landed:
-            # 包里没有目标文件 (索引按 basename 命中但整包未含？) —— 撤回
-            for rel in landed:
-                with contextlib.suppress(OSError):
-                    (wdir / rel).unlink()
-            last_note = f"{pkg} fetched but {fname} not inside"
-            continue
-        return FetchResult(
-            ok=True,
-            fname=fname,
-            pkg=pkg,
-            files=landed,
-            note=f"{pkg} -> {len(landed)} files",
-        )
-    return FetchResult(
-        ok=False, fname=fname, advisory=f"all candidates failed: {last_note}"
-    )

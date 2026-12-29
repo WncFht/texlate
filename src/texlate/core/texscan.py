@@ -78,8 +78,10 @@ def _env_stop(text: str, env: str, pos: int, *, dead: bool) -> int:
     r"""从 pos 找 ``\end{env}``，返回其结束后 offset；找不到返回 len(text)。
 
     verbatim 族终结是**逐字 token 序列** ``\end{env}``（kernel ``\@xverbatim``
-    定界字串 / listings 逐 ``\`` 探测 / filecontents 行内含即终）——行内
-    出现即终，但 ``\end {env}`` 空白断序列真实 TeX 不终结。
+    定界字串 / listings 逐 ``\`` 探测）——行内出现即终，但 ``\end {env}`` 空白
+    断序列真实 TeX 不终结。
+    filecontents 族终结须**行首独占**（与 ``flatten.py`` / ``segmenter/env.py``
+    同口径）：``(?m)^[ \t]*\end{env}``，防体内 PostScript/注释行中诱饵截短。
     comment 族终结是**行锚定整行比对**（comment.sty ``\ifx`` 比行内容 ==
     ``\end{env}``）——行首空格是 catcode-12 字面符不匹配、行尾空格被输入
     层剥除故容许；行内 ``x\end{comment}`` 与 ``\end {comment}`` 均不终结。
@@ -87,6 +89,10 @@ def _env_stop(text: str, env: str, pos: int, *, dead: bool) -> int:
     # 锚定 pos 搜索零切片——env 集有界，re 内部编译缓存兜住逐次 compile。
     if dead:
         ending = _dead_end_rx(env).search(text, pos)
+    elif env.startswith("filecontents"):
+        ending = re.compile(rf"(?m)^[ \t]*\\end\{{{re.escape(env)}\}}").search(
+            text, pos
+        )
     else:
         ending = re.compile(r"\\end\{" + re.escape(env) + r"\}").search(text, pos)
     return ending.end() if ending else len(text)
@@ -437,7 +443,7 @@ INPUT_BARE_RX: Final = re.compile(r"\\input\s+(?P<arg>[^\s{}%\\]+)")
 #: ``arxiv.locate._REF_RES``。
 
 
-def _iter_input_args(vis: str) -> Iterator[tuple[re.Match[str], str | None]]:
+def iter_input_args(vis: str) -> Iterator[tuple[re.Match[str], str | None]]:
     r"""``\input`` 族 braced+bare 两形命中流：``(match, clean_decl_name(arg))``。
 
     ``_walk_inputs``/probe ``_scan_inputs``/inject ``_input_hop_targets``
@@ -450,6 +456,10 @@ def _iter_input_args(vis: str) -> Iterator[tuple[re.Match[str], str | None]]:
         *INPUT_BARE_RX.finditer(vis),
     ):
         yield match, clean_decl_name(match["arg"])
+
+
+# 临时兼容别名：``compile/engine/route.py`` 仍引用旧私有名（本波范围外）。
+_iter_input_args = iter_input_args
 
 
 #: 声明名噪声过滤：``\w./+-`` 白名单字符集——含控制序列/括号/注释符的

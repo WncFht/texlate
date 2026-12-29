@@ -62,7 +62,6 @@ from texlate.xlat.client import (
     REASONING_MIN_MAX_TOKENS,
     AuthError,
     BillingError,
-    ChatError,
     ContentFilterError,
     EmptyContentError,
     LengthTruncatedError,
@@ -942,7 +941,7 @@ async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
             return "skip", None
         except _BISECT_ERRORS:
             return "bisect", None
-        except (ChatError, Exception):  # noqa: BLE001 — 非合同违约类错误/超时不二分，跳过本批
+        except Exception:  # noqa: BLE001 — 非合同违约类错误/超时不二分，跳过本批
             return "skip", None
         if raw is None:
             return "skip", None

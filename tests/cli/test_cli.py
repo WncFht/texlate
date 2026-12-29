@@ -25,7 +25,7 @@ from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.fetch import Fetcher
 from texlate.cli import app
 from texlate.cli import fetch as fetch_mod
-from texlate.pipeline import tex as pipe_tex
+from texlate.pipeline import tex_compile as pipe_tex_compile
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -134,7 +134,7 @@ class TestRun:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """编译无 pdf → status fail → exit 1（修复链走尽仍无 pdf）。"""
-        monkeypatch.setattr(pipe_tex, "engine_for", failing_engine)
+        monkeypatch.setattr(pipe_tex_compile, "engine_for", failing_engine)
         for key in ("TEXLATE_ENV_JUDGE", "TEXLATE_NO_LOGFIX", "TEXLATE_NO_FIXLOOP"):
             monkeypatch.delenv(key, raising=False)
         src = _src(tmp_path)

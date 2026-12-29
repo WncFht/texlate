@@ -1085,51 +1085,53 @@ def scan_pdf_ops(  # noqa: PLR0913 -- 可选关键词参数对齐上游预检数
         return {}, {}
     from pypdf import PdfReader  # noqa: PLC0415 -- 与 align.py 同例懒载
 
-    reader = PdfReader(str(path))
-    excl_by_page: dict[int, list[BBox4]] = {}
-    state = _ScanState(
-        reader=reader,
-        collect_marks=collect_marks,
-        seq_stack=[],
-        marks={},
-        font_cache={},
-        tlxc_cache={},
-        fitz_xobj_tlxc=fitz_xobj_tlxc,
-        xobj_tlxc_pages=xobj_tlxc_pages,
-    )
+    with contextlib.closing(PdfReader(str(path))) as reader:
+        excl_by_page: dict[int, list[BBox4]] = {}
+        state = _ScanState(
+            reader=reader,
+            collect_marks=collect_marks,
+            seq_stack=[],
+            marks={},
+            font_cache={},
+            tlxc_cache={},
+            fitz_xobj_tlxc=fitz_xobj_tlxc,
+            xobj_tlxc_pages=xobj_tlxc_pages,
+        )
 
-    for pi, page in enumerate(reader.pages):
-        need_excl = pi in x_pages
-        has_open_tlxc = any(s is not None for s in state.seq_stack)
-        need_marks = collect_marks and (
-            has_open_tlxc
-            or (
-                pi in marked_pages
-                if marked_pages is not None
-                else _page_has_tlxc_marker(page)
+        for pi, page in enumerate(reader.pages):
+            need_excl = pi in x_pages
+            has_open_tlxc = any(s is not None for s in state.seq_stack)
+            need_marks = collect_marks and (
+                has_open_tlxc
+                or (
+                    pi in marked_pages
+                    if marked_pages is not None
+                    else _page_has_tlxc_marker(page)
+                )
             )
-        )
-        if not need_excl and not need_marks:
-            continue
-        width, height = (
-            dims[pi]
-            if pi < len(dims)
-            else (float(page.mediabox.width), float(page.mediabox.height))
-        )
-        saved_stack = list(state.seq_stack)
-        try:
-            excl = _walk_page_stream(
-                state,
-                page,
-                pi + 1,
-                width,
-                height,
-                need_excl=need_excl,
+            if not need_excl and not need_marks:
+                continue
+            width, height = (
+                dims[pi]
+                if pi < len(dims)
+                else (float(page.mediabox.width), float(page.mediabox.height))
             )
-        except Exception as exc:  # noqa: BLE001 -- 单页异常不拖全文档
-            state.seq_stack[:] = saved_stack
-            log.debug("seqpos: %s p%d pdf_ops scan failed: %s", path.name, pi + 1, exc)
-            continue
-        if excl:
-            excl_by_page[pi] = excl
-    return excl_by_page, state.marks
+            saved_stack = list(state.seq_stack)
+            try:
+                excl = _walk_page_stream(
+                    state,
+                    page,
+                    pi + 1,
+                    width,
+                    height,
+                    need_excl=need_excl,
+                )
+            except Exception as exc:  # noqa: BLE001 -- 单页异常不拖全文档
+                state.seq_stack[:] = saved_stack
+                log.debug(
+                    "seqpos: %s p%d pdf_ops scan failed: %s", path.name, pi + 1, exc
+                )
+                continue
+            if excl:
+                excl_by_page[pi] = excl
+        return excl_by_page, state.marks

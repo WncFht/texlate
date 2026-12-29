@@ -67,9 +67,10 @@ class Cooldowns:
         """标记冷却：``wire=""`` 为渠道级冷却，非空为模型级冷却。"""
         if not channel_id or ttl <= 0:
             return
-        self._sweep()
+        now = time.monotonic()
         with self._lock:
-            self._until[(channel_id, wire)] = time.monotonic() + ttl
+            self._sweep_locked(now)
+            self._until[(channel_id, wire)] = now + ttl
 
     def is_cooled(self, channel_id: str, wire: str) -> bool:
         """渠道级或指定模型级任一处于冷却期时返回 ``True``。"""
@@ -116,12 +117,14 @@ class Cooldowns:
         self.mark(channel_id, scope_wire, ttl)
         return ttl
 
+    def _sweep_locked(self, now: float) -> None:
+        dead = [k for k, until in self._until.items() if until <= now]
+        for k in dead:
+            del self._until[k]
+
     def _sweep(self) -> None:
-        now = time.monotonic()
         with self._lock:
-            dead = [k for k, until in self._until.items() if until <= now]
-            for k in dead:
-                del self._until[k]
+            self._sweep_locked(time.monotonic())
 
 
 #: 进程级冷却表单例，跨任务共享近期失败记录。
@@ -170,7 +173,7 @@ def select_exact_route(
     return None
 
 
-def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三级清晰平铺
+def select_route(
     channels: Sequence[ChannelRecord],
     route: RouteConfig,
     *,
@@ -182,7 +185,7 @@ def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三
     1. 仅考虑已启用的渠道；若 ``route.channel_id != "auto"`` 则仅允许该渠道。
     2. 按 ``priority`` 降序遍历（同优先级保持原有顺序）。
     3. 第一轮：若 ``route.model`` 非空，优先命中配置了该本地名或线上名的启用模型。
-    4. 第二轮：回退到最高优先级未冷却渠道的首个启用模型（全部停用则取首条；
+    4. 第二轮：回退到最高优先级未冷却渠道的首个启用模型（全部停用则跳过该渠道；
        若渠道未配置模型列表且 ``route.model`` 非空，则按裸模型名直发）。
     5. 处于渠道级或模型级冷却中的候选均跳过。
     """
@@ -220,13 +223,12 @@ def select_route(  # noqa: C901 -- 固定渠道、显式模型匹配与回退三
     for ch in candidates:
         if cd.is_cooled(ch.id, ""):
             continue
-        if ch.models:
-            entry = next((e for e in ch.models if e.enabled), ch.models[0])
-        elif want:
-            entry = ModelEntry(model=want)
-        else:
-            continue
-        if cd.is_cooled(ch.id, wire_model(entry)):
+        entry = (
+            next((e for e in ch.models if e.enabled), None)
+            if ch.models
+            else (ModelEntry(model=want) if want else None)
+        )
+        if entry is None or cd.is_cooled(ch.id, wire_model(entry)):
             continue
         return _routed_bundle(ch, entry)
     return None

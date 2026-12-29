@@ -340,16 +340,24 @@ class _Core:
                 return out
             out.append(t)
 
-    def _warn(self: Gullet, kind: str, t: Tok | None, detail: str) -> None:
+    def _warn(
+        self: Gullet,
+        kind: str,
+        t: Tok | None,
+        detail: str,
+        *,
+        path: str | None = None,
+    ) -> None:
         """登记 ``ScanWarning``；pos 取 token 起点（无 token → 0）。
 
         ``ScanWarning.pos`` 是 int 装不下 fid——多文件时 detail 前挂
         ``f{fid} `` 前缀（fid=0 主文件不挂，单文件 detail 保持原样）。
+        ``path`` 携带结构化文件名（如 ``missing_input``），供下游直读。
         """
         if t is not None and t.pos[0] > 0:
             detail = f"f{t.pos[0]} {detail}"
         pos = t.pos[1] if t is not None else 0
-        self.warnings.append(ScanWarning(kind, pos, detail))
+        self.warnings.append(ScanWarning(kind, pos, detail, path=path))
 
     def _consumed(
         self: Gullet,

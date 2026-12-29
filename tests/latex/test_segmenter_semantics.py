@@ -537,3 +537,47 @@ def test_popped_source_cover_skips_buffered_fid(
             "\\usepackage{hyperref}\n",
         )
         assert res.ph_map["[[CMD_1]]"] == "\\hyperbaseurl{u%20}"
+
+
+# ------------------------------------------------------- Wave 1D 回归测试
+
+
+def test_env_end_csname_uses_token_text_without_backslash() -> None:
+    r"""``\csname end<env>\endcsname`` 内含 cs token 时按名拼接（不注入 ``\``）。"""
+    # \t 是 cs token（text="t"），旧实现拼出 "end\tabular" 失配导致 unclosed_env。
+    res = scan(
+        "Before.\n\\begin{tabular}{l}Cell\\csname end\\t abular\\endcsname\n"
+        "After paragraph with enough English words to emit a chunk.\n"
+    )
+    assert not any(w.kind == "unclosed_env" for w in res.warnings)
+    assert any("After paragraph" in c.content for c in res.chunks)
+
+
+def test_mask_tex_filecontents_requires_line_anchor() -> None:
+    r"""``mask_tex`` 的 ``filecontents`` 闭环境须行首独占，不被行中诱饵截短。"""
+    from texlate.core.texscan import mask_tex  # noqa: PLC0415
+
+    src = (
+        "\\begin{filecontents*}{x.eps}\n"
+        "% decoy \\end{filecontents*} mid-line\n"
+        "SECRET_AFTER_DECOY\n"
+        "\\end{filecontents*}\n"
+        "OUTSIDE\n"
+    )
+    vis = mask_tex(src)
+    assert "SECRET_AFTER_DECOY" not in vis
+    assert "OUTSIDE" in vis
+
+
+def test_mark_nontext_cs_derived_from_family_tables() -> None:
+    r"""``_MARK_NONTEXT_CS`` 由 ``CITE_NAMES | REF_NAMES | PROTECT_NAMES`` 派生并含 ``requirepackage``。"""
+    from texlate.latex.reconstruct.mark import _MARK_NONTEXT_CS  # noqa: PLC0415
+    from texlate.latex.tables import (  # noqa: PLC0415
+        CITE_NAMES,
+        PROTECT_NAMES,
+        REF_NAMES,
+    )
+
+    expected = {n.lower() for n in (CITE_NAMES | REF_NAMES | PROTECT_NAMES)}
+    assert expected <= _MARK_NONTEXT_CS
+    assert "requirepackage" in _MARK_NONTEXT_CS

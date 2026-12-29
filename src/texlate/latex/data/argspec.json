@@ -1008,15 +1008,6 @@
             "policy": "protect",
             "source": ["ctan:xparse", "default-skip"]
         },
-        "RequirePackage": {
-            "name": "RequirePackage",
-            "kind": "macro",
-            "package": "xparse",
-            "signature": "o m",
-            "arg_roles": ["skip", "key"],
-            "policy": "key",
-            "source": ["ctan:xparse", "manual"]
-        },
         "Rightarrow": {
             "name": "Rightarrow",
             "kind": "macro",
@@ -1280,24 +1271,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "abst": {
-            "name": "abst",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "abstract": {
-            "name": "abstract",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["skip", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "default-skip"]
-        },
         "abstractname": {
             "name": "abstractname",
             "kind": "macro",
@@ -1352,15 +1325,6 @@
             "policy": "protect",
             "source": ["ctan:latex2e", "default-skip"]
         },
-        "address": {
-            "name": "address",
-            "kind": "macro",
-            "package": "amsart",
-            "signature": "o m",
-            "arg_roles": ["skip", "skip"],
-            "policy": "protect",
-            "source": ["ctan:amsart", "default-skip"]
-        },
         "addtocontents": {
             "name": "addtocontents",
             "kind": "macro",
@@ -1369,24 +1333,6 @@
             "arg_roles": ["skip", "skip"],
             "policy": "protect",
             "source": ["ctan:latex2e", "default-skip"]
-        },
-        "addtocounter": {
-            "name": "addtocounter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m m",
-            "arg_roles": ["key", "skip"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
-        },
-        "addtolength": {
-            "name": "addtolength",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m m",
-            "arg_roles": ["key", "skip"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
         },
         "adjustbox": {
             "name": "adjustbox",
@@ -1405,15 +1351,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
-        },
-        "affiliation": {
-            "name": "affiliation",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "againframe": {
             "name": "againframe",
@@ -1567,15 +1504,6 @@
             "arg_roles": ["opt-text"],
             "policy": "chunk-arg",
             "source": ["ctan:exam", "manual"]
-        },
-        "appendix": {
-            "name": "appendix",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
         },
         "appendixname": {
             "name": "appendixname",
@@ -1748,15 +1676,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "author": {
-            "name": "author",
-            "kind": "macro",
-            "package": "amsart",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:amsart", "manual"]
-        },
         "autocite": {
             "name": "autocite",
             "kind": "macro",
@@ -1811,15 +1730,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "backmatter": {
-            "name": "backmatter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "backsim": {
             "name": "backsim",
             "kind": "macro",
@@ -1846,15 +1756,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "balance": {
-            "name": "balance",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
         },
         "bar": {
             "name": "bar",
@@ -2208,15 +2109,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "bigskip": {
-            "name": "bigskip",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "bigskipamount": {
             "name": "bigskipamount",
             "kind": "macro",
@@ -2433,15 +2325,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "bottomrule": {
-            "name": "bottomrule",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "bowtie": {
             "name": "bowtie",
             "kind": "macro",
@@ -2586,25 +2469,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "caption": {
-            "name": "caption",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["short", "captionText"]
-        },
-        "captionof": {
-            "name": "captionof",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "s m o m",
-            "arg_roles": ["skip", "key", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
         "card": {
             "name": "card",
             "kind": "macro",
@@ -2677,24 +2541,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "centering": {
-            "name": "centering",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
-        "centerline": {
-            "name": "centerline",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "cfrac": {
             "name": "cfrac",
             "kind": "macro",
@@ -2703,16 +2549,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "chapter": {
-            "name": "chapter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"]
         },
         "chaptername": {
             "name": "chaptername",
@@ -3011,15 +2847,6 @@
             "policy": "protect",
             "source": ["ctan:mathtools", "default-skip"]
         },
-        "cleardoublepage": {
-            "name": "cleardoublepage",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "clearemptydoublepage": {
             "name": "clearemptydoublepage",
             "kind": "macro",
@@ -3029,24 +2856,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "clearpage": {
-            "name": "clearpage",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
-        "cline": {
-            "name": "cline",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "clubsuit": {
             "name": "clubsuit",
             "kind": "macro",
@@ -3055,15 +2864,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "cmidrule": {
-            "name": "cmidrule",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
         },
         "colon": {
             "name": "colon",
@@ -3083,16 +2883,6 @@
             "policy": "protect",
             "source": ["ctan:xcolor", "default-skip"]
         },
-        "colorbox": {
-            "name": "colorbox",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m m",
-            "arg_roles": ["skip", "key", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "also_in": "xcolor"
-        },
         "colorlet": {
             "name": "colorlet",
             "kind": "macro",
@@ -3110,15 +2900,6 @@
             "arg_roles": ["skip", "skip", "skip"],
             "policy": "protect",
             "source": ["ctan:beamer", "default-skip"]
-        },
-        "columnbreak": {
-            "name": "columnbreak",
-            "kind": "macro",
-            "package": "multicol",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:multicol", "miniscanner-family"]
         },
         "columncolor": {
             "name": "columncolor",
@@ -3561,15 +3342,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "dashuline": {
-            "name": "dashuline",
-            "kind": "macro",
-            "package": "ulem",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["manual"]
-        },
         "dashv": {
             "name": "dashv",
             "kind": "macro",
@@ -3578,15 +3350,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "date": {
-            "name": "date",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "dbinom": {
             "name": "dbinom",
@@ -3957,24 +3720,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "documentclass": {
-            "name": "documentclass",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["skip", "key"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
-        },
-        "documentstyle": {
-            "name": "documentstyle",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "doi": {
             "name": "doi",
             "kind": "macro",
@@ -4082,15 +3827,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "dotuline": {
-            "name": "dotuline",
-            "kind": "macro",
-            "package": "ulem",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["manual"]
         },
         "doublebarwedge": {
             "name": "doublebarwedge",
@@ -4209,15 +3945,6 @@
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
         },
-        "email": {
-            "name": "email",
-            "kind": "macro",
-            "package": "amsart",
-            "signature": "o m",
-            "arg_roles": ["skip", "skip"],
-            "policy": "protect",
-            "source": ["ctan:amsart", "default-skip"]
-        },
         "emergencystretch": {
             "name": "emergencystretch",
             "kind": "macro",
@@ -4226,15 +3953,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "emph": {
-            "name": "emph",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "empty": {
             "name": "empty",
@@ -4280,15 +3998,6 @@
             "arg_roles": ["skip"],
             "policy": "protect",
             "source": ["ctan:latex2e", "default-skip"]
-        },
-        "enquote": {
-            "name": "enquote",
-            "kind": "macro",
-            "package": "csquotes",
-            "signature": "s m",
-            "arg_roles": ["skip", "text"],
-            "policy": "transparent",
-            "source": ["manual"]
         },
         "enskip": {
             "name": "enskip",
@@ -4515,15 +4224,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "fbox": {
-            "name": "fbox",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "fboxrule": {
             "name": "fboxrule",
             "kind": "macro",
@@ -4541,16 +4241,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "fcolorbox": {
-            "name": "fcolorbox",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m m m",
-            "arg_roles": ["skip", "key", "key", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual (m_roles 未用尽)"],
-            "also_in": "xcolor"
         },
         "figurename": {
             "name": "figurename",
@@ -4732,15 +4422,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "footnote": {
-            "name": "footnote",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["skip", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "footnotemargin": {
             "name": "footnotemargin",
             "kind": "macro",
@@ -4749,15 +4430,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "footnotemark": {
-            "name": "footnotemark",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["ctan:latex2e", "manual"]
         },
         "footnotesep": {
             "name": "footnotesep",
@@ -4777,15 +4449,6 @@
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
         },
-        "footnotetext": {
-            "name": "footnotetext",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["skip", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "footskip": {
             "name": "footskip",
             "kind": "macro",
@@ -4803,15 +4466,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "foreignquote": {
-            "name": "foreignquote",
-            "kind": "macro",
-            "package": "csquotes",
-            "signature": "s m m",
-            "arg_roles": ["skip", "key", "text"],
-            "policy": "chunk-arg",
-            "source": ["manual"]
         },
         "frac": {
             "name": "frac",
@@ -4839,15 +4493,6 @@
             "arg_roles": ["skip"],
             "policy": "protect",
             "source": ["ctan:latex2e", "default-skip"]
-        },
-        "framebox": {
-            "name": "framebox",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o o m",
-            "arg_roles": ["skip", "skip", "skip"],
-            "policy": "protect",
-            "source": ["ctan:latex2e", "manual (m_roles 未用尽)"]
         },
         "framesubtitle": {
             "name": "framesubtitle",
@@ -4893,15 +4538,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "frontmatter": {
-            "name": "frontmatter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
         },
         "frown": {
             "name": "frown",
@@ -5245,15 +4881,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "hbox": {
-            "name": "hbox",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
         "hdashline": {
             "name": "hdashline",
             "kind": "macro",
@@ -5326,15 +4953,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "hfill": {
-            "name": "hfill",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "hfilneg": {
             "name": "hfilneg",
             "kind": "macro",
@@ -5352,24 +4970,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "hl": {
-            "name": "hl",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "hline": {
-            "name": "hline",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
         },
         "hom": {
             "name": "hom",
@@ -5434,15 +5034,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "hskip": {
-            "name": "hskip",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "hslash": {
             "name": "hslash",
             "kind": "macro",
@@ -5451,15 +5042,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "hspace": {
-            "name": "hspace",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s m",
-            "arg_roles": ["skip", "skip"],
-            "policy": "protect",
-            "source": ["ctan:latex2e", "manual"]
         },
         "hss": {
             "name": "hss",
@@ -5749,15 +5331,6 @@
             "policy": "protect",
             "source": ["miniscanner-family", "guessed-signature"]
         },
-        "indent": {
-            "name": "indent",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "index": {
             "name": "index",
             "kind": "macro",
@@ -5938,24 +5511,6 @@
             "policy": "protect",
             "source": ["ctan:beamer", "default-skip"]
         },
-        "inst": {
-            "name": "inst",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "institute": {
-            "name": "institute",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
         "int": {
             "name": "int",
             "kind": "macro",
@@ -6091,17 +5646,6 @@
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
         },
-        "item": {
-            "name": "item",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o",
-            "arg_roles": ["opt-text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["label"],
-            "also_in": "beamer"
-        },
         "itemindent": {
             "name": "itemindent",
             "kind": "macro",
@@ -6227,15 +5771,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "keywords": {
-            "name": "keywords",
-            "kind": "macro",
-            "package": "beamer",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:beamer", "miniscanner-family"]
         },
         "l": {
             "name": "l",
@@ -6733,15 +6268,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "linebreak": {
-            "name": "linebreak",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "lineskip": {
             "name": "lineskip",
             "kind": "macro",
@@ -6777,24 +6303,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "listoffigures": {
-            "name": "listoffigures",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
-        "listoftables": {
-            "name": "listoftables",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
         },
         "listparindent": {
             "name": "listparindent",
@@ -7165,42 +6673,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "mainmatter": {
-            "name": "mainmatter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
-        "makeatletter": {
-            "name": "makeatletter",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
-        "makeatother": {
-            "name": "makeatother",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
-        "makebox": {
-            "name": "makebox",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "d() o o m",
-            "arg_roles": ["skip", "skip", "skip", "skip"],
-            "policy": "protect",
-            "source": ["ctan:latex2e", "manual (m_roles 未用尽)"]
-        },
         "makecell": {
             "name": "makecell",
             "kind": "macro",
@@ -7218,15 +6690,6 @@
             "arg_roles": ["skip"],
             "policy": "protect",
             "source": ["ctan:exam", "default-skip"]
-        },
-        "maketitle": {
-            "name": "maketitle",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
         },
         "maltese": {
             "name": "maltese",
@@ -7299,24 +6762,6 @@
             "arg_roles": ["skip"],
             "policy": "protect",
             "source": ["ctan:exam", "default-skip"]
-        },
-        "markboth": {
-            "name": "markboth",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "markright": {
-            "name": "markright",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "maskcolors": {
             "name": "maskcolors",
@@ -7660,15 +7105,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "mbox": {
-            "name": "mbox",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "mdseries": {
             "name": "mdseries",
             "kind": "macro",
@@ -7704,15 +7140,6 @@
             "arg_roles": [],
             "policy": "protect",
             "source": ["ctan:latex2e", "default-skip"]
-        },
-        "medskip": {
-            "name": "medskip",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
         },
         "medskipamount": {
             "name": "medskipamount",
@@ -7759,15 +7186,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "midrule": {
-            "name": "midrule",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "min": {
             "name": "min",
             "kind": "macro",
@@ -7803,15 +7221,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
-        },
-        "mkbibquote": {
-            "name": "mkbibquote",
-            "kind": "macro",
-            "package": "biblatex",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["manual"]
         },
         "mkern": {
             "name": "mkern",
@@ -8166,15 +7575,6 @@
             ],
             "also_in": "beamer"
         },
-        "newcounter": {
-            "name": "newcounter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m o",
-            "arg_roles": ["key", "key"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "newenvironment": {
             "name": "newenvironment",
             "kind": "macro",
@@ -8212,15 +7612,6 @@
             "policy": "key",
             "source": ["ctan:latex2e", "manual"]
         },
-        "newline": {
-            "name": "newline",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "newmint": {
             "name": "newmint",
             "kind": "macro",
@@ -8257,15 +7648,6 @@
             "policy": "key",
             "source": ["ctan:minted", "manual"]
         },
-        "newpage": {
-            "name": "newpage",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "newsavebox": {
             "name": "newsavebox",
             "kind": "macro",
@@ -8283,16 +7665,6 @@
             "arg_roles": ["skip", "skip", "skip", "skip"],
             "policy": "protect",
             "source": ["ctan:mathtools", "default-skip"]
-        },
-        "newtheorem": {
-            "name": "newtheorem",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s m o m o",
-            "arg_roles": ["skip", "key", "skip", "key", "skip"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual (m_roles 未用尽)"],
-            "also_in": "mathtools"
         },
         "newtheoremstyle": {
             "name": "newtheoremstyle",
@@ -8457,15 +7829,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "noindent": {
-            "name": "noindent",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "transparent",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "nolimits": {
             "name": "nolimits",
             "kind": "macro",
@@ -8519,15 +7882,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "nopagebreak": {
-            "name": "nopagebreak",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
         },
         "nopagecolor": {
             "name": "nopagecolor",
@@ -8907,15 +8261,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "onecolumn": {
-            "name": "onecolumn",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "only": {
             "name": "only",
             "kind": "macro",
@@ -8951,15 +8296,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "orcid": {
-            "name": "orcid",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "order": {
             "name": "order",
@@ -9087,15 +8423,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "pagebreak": {
-            "name": "pagebreak",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "pagecolor": {
             "name": "pagecolor",
             "kind": "macro",
@@ -9115,15 +8442,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "pagenumbering": {
-            "name": "pagenumbering",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "pagerange": {
             "name": "pagerange",
             "kind": "macro",
@@ -9142,15 +8460,6 @@
             "policy": "key",
             "source": ["ctan:cleveref", "manual"],
             "also_in": "hyperref"
-        },
-        "pagestyle": {
-            "name": "pagestyle",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
         },
         "paperheight": {
             "name": "paperheight",
@@ -9178,25 +8487,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "par": {
-            "name": "par",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
-        "paragraph": {
-            "name": "paragraph",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"]
         },
         "parallel": {
             "name": "parallel",
@@ -9260,17 +8550,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "part": {
-            "name": "part",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"],
-            "also_in": "beamer"
         },
         "partial": {
             "name": "partial",
@@ -9578,15 +8857,6 @@
             "policy": "protect",
             "source": ["ctan:xcolor", "default-skip"]
         },
-        "preprintnumber": {
-            "name": "preprintnumber",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
         "prescript": {
             "name": "prescript",
             "kind": "macro",
@@ -9703,15 +8973,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "publishedin": {
-            "name": "publishedin",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "qformat": {
             "name": "qformat",
@@ -9892,15 +9153,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "recdate": {
-            "name": "recdate",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "protect",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "ref": {
             "name": "ref",
@@ -10434,26 +9686,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "sect": {
-            "name": "sect",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "section": {
-            "name": "section",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"],
-            "also_in": "beamer"
-        },
         "sectionpage": {
             "name": "sectionpage",
             "kind": "macro",
@@ -10553,24 +9785,6 @@
             "policy": "key",
             "source": ["ctan:beamer", "manual (m_roles 未用尽)"]
         },
-        "setcounter": {
-            "name": "setcounter",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m m",
-            "arg_roles": ["key", "skip"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
-        },
-        "setlength": {
-            "name": "setlength",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m m",
-            "arg_roles": ["key", "skip"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "setminted": {
             "name": "setminted",
             "kind": "macro",
@@ -10597,15 +9811,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "setstretch": {
-            "name": "setstretch",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
         },
         "sf": {
             "name": "sf",
@@ -10886,15 +10091,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "smallskip": {
-            "name": "smallskip",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "smallskipamount": {
             "name": "smallskipamount",
             "kind": "macro",
@@ -10957,15 +10153,6 @@
             "arg_roles": ["skip", "skip", "skip"],
             "policy": "protect",
             "source": ["ctan:beamer", "default-skip"]
-        },
-        "sout": {
-            "name": "sout",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "space": {
             "name": "space",
@@ -11183,15 +10370,6 @@
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
         },
-        "subcaption": {
-            "name": "subcaption",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
         "subcaptionbox": {
             "name": "subcaptionbox",
             "kind": "macro",
@@ -11219,16 +10397,6 @@
             "policy": "protect",
             "source": ["ctan:beamer", "default-skip"]
         },
-        "subparagraph": {
-            "name": "subparagraph",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"]
-        },
         "subpart": {
             "name": "subpart",
             "kind": "macro",
@@ -11255,26 +10423,6 @@
             "arg_roles": ["skip", "skip", "key"],
             "policy": "key",
             "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "subsect": {
-            "name": "subsect",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["miniscanner-family", "guessed-signature"]
-        },
-        "subsection": {
-            "name": "subsection",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"],
-            "also_in": "beamer"
         },
         "subsectionpage": {
             "name": "subsectionpage",
@@ -11329,26 +10477,6 @@
             "arg_roles": ["skip", "skip"],
             "policy": "protect",
             "source": ["ctan:xcolor", "default-skip"]
-        },
-        "subsubsection": {
-            "name": "subsubsection",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s o m",
-            "arg_roles": ["skip", "opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"],
-            "named_arguments": ["starred", "tocTitle", "title"],
-            "also_in": "beamer"
-        },
-        "subtitle": {
-            "name": "subtitle",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "succ": {
             "name": "succ",
@@ -11638,15 +10766,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "tableofcontents": {
-            "name": "tableofcontents",
-            "kind": "macro",
-            "package": "beamer",
-            "signature": "o",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:beamer", "miniscanner-family"]
-        },
         "tag": {
             "name": "tag",
             "kind": "macro",
@@ -11854,15 +10973,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "textbf": {
-            "name": "textbf",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "textbf@beamer": {
             "name": "textbf@beamer",
             "kind": "macro",
@@ -11979,15 +11089,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "textcolor": {
-            "name": "textcolor",
-            "kind": "macro",
-            "package": "xcolor",
-            "signature": "o m m",
-            "arg_roles": ["skip", "key", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:xcolor", "manual"]
         },
         "textcopyleft": {
             "name": "textcopyleft",
@@ -12268,15 +11369,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "textit": {
-            "name": "textit",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "textlangle": {
             "name": "textlangle",
             "kind": "macro",
@@ -12322,15 +11414,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "textmd": {
-            "name": "textmd",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "textmu": {
             "name": "textmu",
             "kind": "macro",
@@ -12357,15 +11440,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "textnormal": {
-            "name": "textnormal",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "textnumero": {
             "name": "textnumero",
@@ -12592,24 +11666,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "textrm": {
-            "name": "textrm",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
-        "textsc": {
-            "name": "textsc",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "textsection": {
             "name": "textsection",
             "kind": "macro",
@@ -12627,24 +11683,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "textsf": {
-            "name": "textsf",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
-        "textsl": {
-            "name": "textsl",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "textsterling": {
             "name": "textsterling",
@@ -12718,15 +11756,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "texttt": {
-            "name": "texttt",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "textunderscore": {
             "name": "textunderscore",
             "kind": "macro",
@@ -12735,15 +11764,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "textup": {
-            "name": "textup",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "textvisiblespace": {
             "name": "textvisiblespace",
@@ -12789,15 +11809,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "thanks": {
-            "name": "thanks",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["skip", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "the": {
             "name": "the",
@@ -13231,15 +12242,6 @@
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
         },
-        "thispagestyle": {
-            "name": "thispagestyle",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["skip"],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "thispdfpagelabel": {
             "name": "thispdfpagelabel",
             "kind": "macro",
@@ -13303,15 +12305,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
-        },
-        "title": {
-            "name": "title",
-            "kind": "macro",
-            "package": "amsart",
-            "signature": "o m",
-            "arg_roles": ["opt-text", "text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:amsart", "manual"]
         },
         "titledquestion": {
             "name": "titledquestion",
@@ -13384,15 +12377,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "toprule": {
-            "name": "toprule",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
         },
         "topsep": {
             "name": "topsep",
@@ -13511,15 +12495,6 @@
             "policy": "literal",
             "source": ["miniscanner-family", "no-signature"]
         },
-        "twocolumn": {
-            "name": "twocolumn",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
         "twoheadleftarrow": {
             "name": "twoheadleftarrow",
             "kind": "macro",
@@ -13555,15 +12530,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "uline": {
-            "name": "uline",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "uncover": {
             "name": "uncover",
@@ -13609,15 +12575,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["math-literal-family", "no-signature"]
-        },
-        "underline": {
-            "name": "underline",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "chunk-arg",
-            "source": ["ctan:latex2e", "manual"]
         },
         "underrightarrow": {
             "name": "underrightarrow",
@@ -13871,15 +12828,6 @@
             "policy": "key",
             "source": ["manual", "guessed-signature"]
         },
-        "usepackage": {
-            "name": "usepackage",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "o m",
-            "arg_roles": ["skip", "key"],
-            "policy": "key",
-            "source": ["ctan:latex2e", "manual"]
-        },
         "usepgflibrary": {
             "name": "usepgflibrary",
             "kind": "macro",
@@ -13924,15 +12872,6 @@
             "arg_roles": ["skip"],
             "policy": "protect",
             "source": ["ctan:tikz", "default-skip"]
-        },
-        "uwave": {
-            "name": "uwave",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["miniscanner-family", "guessed-signature"]
         },
         "v": {
             "name": "v",
@@ -14222,15 +13161,6 @@
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
         },
-        "vfill": {
-            "name": "vfill",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["ctan:latex2e", "miniscanner-family"]
-        },
         "vfilneg": {
             "name": "vfilneg",
             "kind": "macro",
@@ -14311,24 +13241,6 @@
             "arg_roles": [],
             "policy": "literal",
             "source": ["literal-family", "no-signature"]
-        },
-        "vskip": {
-            "name": "vskip",
-            "kind": "macro",
-            "package": "miniscanner",
-            "signature": "",
-            "arg_roles": [],
-            "policy": "boundary",
-            "source": ["miniscanner-family", "no-signature"]
-        },
-        "vspace": {
-            "name": "vspace",
-            "kind": "macro",
-            "package": "latex2e",
-            "signature": "s m",
-            "arg_roles": ["skip", "skip"],
-            "policy": "protect",
-            "source": ["ctan:latex2e", "manual"]
         },
         "vss": {
             "name": "vss",
@@ -14491,15 +13403,6 @@
             "arg_roles": ["skip", "skip"],
             "policy": "protect",
             "source": ["ctan:mathtools", "default-skip"]
-        },
-        "xout": {
-            "name": "xout",
-            "kind": "macro",
-            "package": "ulem",
-            "signature": "m",
-            "arg_roles": ["text"],
-            "policy": "transparent",
-            "source": ["manual"]
         },
         "xrightarrow": {
             "name": "xrightarrow",

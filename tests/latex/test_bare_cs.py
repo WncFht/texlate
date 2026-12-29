@@ -59,7 +59,7 @@ class _Injector(pl.MockTranslator):
         self.payload = payload
         self.marker = marker
 
-    async def translate(
+    async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议参数面
         self,
         *,
         system: str,
@@ -67,6 +67,8 @@ class _Injector(pl.MockTranslator):
         temperature: float,
         max_tokens: int,
         response_format: dict[str, str] | None = None,
+        prompt_cache_key: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """mock 译文 + 注入（批输入定位 marker 成员，单发尾注）。"""
         raw = await super().translate(
@@ -75,6 +77,8 @@ class _Injector(pl.MockTranslator):
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            prompt_cache_key=prompt_cache_key,
+            reasoning_effort=reasoning_effort,
         )
         if self.marker is not None:
             if self.marker not in user:

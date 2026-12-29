@@ -3,7 +3,7 @@ r"""声明依赖静态探针 + ``compiled_dependencies`` 权威集差分。
 - ``target_probe``：编译前扫主文件 preamble 的 ``\usepackage``/``\documentclass``/
   ``\input`` 声明依赖，区分 ``local`` / ``tl_pkg`` / ``missing`` 并提取
   ``-shell-escape`` 等构建旗标与诊断注记；
-- ``deps_diff`` / ``dep_seen``：差分 ``CompRes.deps``（``.fls`` 权威集）与期望集。
+- ``deps_diff``：差分 ``CompRes.deps``（``.fls`` 权威集）与期望集。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.engine.route import UNICODE_ENGINE_PKG_RX
-from texlate.compile.latex209 import _KERNEL_OPTS
+from texlate.compile.latex209.tables import _KERNEL_OPTS
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files
 from texlate.core.encoding import decode_tex
@@ -37,7 +37,6 @@ __all__ = [
     "DepProbe",
     "DepsDiff",
     "ProbeReport",
-    "dep_seen",
     "deps_diff",
     "target_probe",
 ]
@@ -366,10 +365,3 @@ def deps_diff(expected: Iterable[str], recorded: Iterable[str] | None) -> DepsDi
         return DepsDiff(authoritative=False, expected=exp, recorded=frozenset())
     rec = frozenset(_norm_dep(p) for p in recorded)
     return DepsDiff(authoritative=True, expected=exp, recorded=rec)
-
-
-def dep_seen(recorded: Iterable[str] | None, fname: str) -> bool | None:
-    """判 ``recorded`` 是否记录过 ``fname``；记录缺席 → ``None``。"""
-    if recorded is None:
-        return None
-    return _dep_match(frozenset(_norm_dep(p) for p in recorded), fname)

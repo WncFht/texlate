@@ -65,7 +65,6 @@ class CaseSink:
             # REJECT 决策面：gate/loop 相 REJECT 不进 actions 列——verdict
             # ``reject:<rid>`` 的结构化名单，与 rules_fired 分工不重叠。
             "gate_fired": cell.get("gate_fired") or [],
-            "decline_notes": cell.get("decline_notes") or [],
             "advisories": cell.get("advisories") or [],
             "log_excerpt": cell.get("log_excerpt") or "",
         }

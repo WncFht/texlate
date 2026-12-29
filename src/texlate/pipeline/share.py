@@ -14,6 +14,7 @@ import os
 import secrets
 import shutil
 import tempfile
+import threading
 import zipfile
 import zlib
 from collections import defaultdict, deque
@@ -421,10 +422,7 @@ def _pack_share_with_manifest(
                 msg = f"manifest too large: {len(manifest_blob)}B > {_MANIFEST_MAX}B"
                 raise ShareError(msg)
             zf.writestr(MANIFEST_NAME, manifest_blob)
-        with tempfile.TemporaryDirectory(
-            prefix=f".{out.name}.verify.", dir=out.parent, ignore_cleanup_errors=True
-        ) as scratch:
-            verified_mf = unpack_share(tmp, Path(scratch))
+        verified_mf = _verify_packed_share(tmp)
         # 公共文件名按共享键复用，先为本次请求留存已校验的独立副本。
         if mirror_path is not None:
             shutil.copyfile(tmp, mirror_path)
@@ -616,6 +614,33 @@ def _publish_artifacts(
         shutil.rmtree(backup, ignore_errors=True)
 
 
+def _verify_packed_share(path: Path) -> ShareManifest:
+    """流式校验打包产物（CRC + manifest + 成员大小），免除全量自解压落盘。"""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                msg = f"corrupt member in packed bundle: {bad}"
+                raise ShareError(msg)
+            mf = _manifest_checked(_read_manifest(zf))
+            for name, art in mf.artifacts.items():
+                try:
+                    info = zf.getinfo(name)
+                except KeyError as e:
+                    msg = f"artifact member missing from bundle: {name}"
+                    raise ShareError(msg) from e
+                if info.file_size != art.size:
+                    msg = (
+                        f"size mismatch for {name}: "
+                        f"manifest {art.size}B != member {info.file_size}B"
+                    )
+                    raise ShareError(msg)
+            return mf
+    except (*_ZIP_ERRORS, UnicodeDecodeError) as e:
+        msg = f"not a readable share bundle: {path}"
+        raise ShareError(msg) from e
+
+
 def unpack_share(path: Path, dest: Path) -> ShareManifest:
     """校验并事务化解压 ``.share.zip`` 到 ``dest`` 目录。"""
     try:
@@ -663,6 +688,7 @@ def index_append(
 
 
 _INDEX_CACHE_MAX: Final = 8
+_INDEX_CACHE_LOCK = threading.Lock()
 _INDEX_CACHE: dict[Path, tuple[int, int, dict[str, dict[str, Any]]]] = {}
 
 
@@ -687,24 +713,29 @@ def _index_rows(text: str) -> tuple[dict[str, dict[str, Any]], list[int]]:
 
 
 def index_lookup(index_path: Path, share_key: str) -> dict[str, Any] | None:
-    """在 ``index.jsonl`` 中按 ``share_key`` 查表（后写覆盖，按文件 stat 缓存）。"""
+    """在 ``index.jsonl`` 中按 ``share_key`` 查表（后写覆盖，按文件 fstat 缓存）。"""
+    key_path = index_path.resolve()
     try:
-        st = index_path.stat()
-    except FileNotFoundError:
-        return None
-    hit = _INDEX_CACHE.get(index_path)
-    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-        return hit[2].get(share_key)
-    try:
-        text = index_path.read_text(encoding="utf-8")
+        with key_path.open("r", encoding="utf-8") as fh:
+            st = os.fstat(fh.fileno())
+            with _INDEX_CACHE_LOCK:
+                hit = _INDEX_CACHE.get(key_path)
+                if (
+                    hit is not None
+                    and hit[0] == st.st_mtime_ns
+                    and hit[1] == st.st_size
+                ):
+                    return hit[2].get(share_key)
+            text = fh.read()
     except FileNotFoundError:
         return None
     rows, bad_lines = _index_rows(text)
     if bad_lines:
-        log.warning("share index %s: skipped malformed lines %s", index_path, bad_lines)
-    if len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
-        _INDEX_CACHE.clear()
-    _INDEX_CACHE[index_path] = (st.st_mtime_ns, st.st_size, rows)
+        log.warning("share index %s: skipped malformed lines %s", key_path, bad_lines)
+    with _INDEX_CACHE_LOCK:
+        if len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
+            _INDEX_CACHE.clear()
+        _INDEX_CACHE[key_path] = (st.st_mtime_ns, st.st_size, rows)
     return rows.get(share_key)
 
 
