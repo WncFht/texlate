@@ -1,15 +1,18 @@
 // 论文库使用全站任务索引，切换页面时复用已加载的任务。
 import { onMount, Show } from "solid-js";
 import { taskStore } from "../stores/tasks";
+import { createLibrary } from "../library/controller";
+import Groups from "../library/Groups";
 import { groupPapers } from "../library";
 import TaskList from "../components/TaskList";
 import { labelColon, t } from "../i18n";
 
 export default function Tasks() {
     onMount(() => void taskStore.ensureFresh());
+    const catalog = createLibrary(() => taskStore.state.tasks);
 
     return (
-        <main class="page">
+        <main class="page paper-library">
             <h1 class="page-title">
                 {t.home.tasks}
                 <Show
@@ -49,7 +52,10 @@ export default function Tasks() {
                     </div>
                 }
             >
-                <TaskList tasks={taskStore.state.tasks} />
+                <div class="library-layout">
+                    <Groups catalog={catalog} />
+                    <TaskList tasks={catalog.visible()} catalog={catalog} />
+                </div>
             </Show>
         </main>
     );

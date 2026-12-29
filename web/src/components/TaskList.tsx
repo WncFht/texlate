@@ -28,10 +28,13 @@ import {
     paperLabel,
     searchWords,
 } from "../library";
+import type { LibraryController } from "../library/controller";
+import PaperTools from "../library/PaperTools";
 import { colonJoin, fmt, t } from "../i18n";
 
 interface Props {
     tasks: TaskSnapshot[];
+    catalog?: LibraryController;
 }
 
 type Filter = "all" | "active" | "done" | "recent" | "failed" | "editions";
@@ -138,7 +141,10 @@ export default function TaskList(props: Props) {
         [...props.tasks].sort(
             (a, b) =>
                 Number(isTerminal(a.status)) - Number(isTerminal(b.status)) ||
-                b.created_at - a.created_at,
+                Number(a.status === "queued") - Number(b.status === "queued") ||
+                (a.status === "queued"
+                    ? a.created_at - b.created_at
+                    : b.created_at - a.created_at),
         ),
     );
     const editions = createMemo(() =>
@@ -149,7 +155,13 @@ export default function TaskList(props: Props) {
     const buckets = createMemo(() => {
         const words = searchWords(query());
         const all = words.length
-            ? sorted().filter((task) => matchesPaper(task, words))
+            ? sorted().filter((task) =>
+                  matchesPaper(
+                      task,
+                      words,
+                      props.catalog?.searchText(task.task_id),
+                  ),
+              )
             : sorted();
         const readable = all.filter(canRead);
         const done = groupPapers(readable);
@@ -310,7 +322,9 @@ export default function TaskList(props: Props) {
                     <input
                         class="task-search"
                         type="search"
-                        placeholder={t.home.search}
+                        placeholder={
+                            props.catalog ? t.workspace.search : t.home.search
+                        }
                         aria-label={t.home.searchLabel}
                         value={query()}
                         onInput={(e) => {
@@ -429,7 +443,11 @@ export default function TaskList(props: Props) {
                 </span>
             </div>
             <Show when={props.tasks.length === 0}>
-                <p class="task-empty">{t.home.empty}</p>
+                <p class="task-empty">
+                    {props.catalog?.selected()
+                        ? t.workspace.noMatch
+                        : t.home.empty}
+                </p>
             </Show>
             <Show when={props.tasks.length > 0 && visible().size === 0}>
                 <p class="task-empty">{t.home.searchEmpty}</p>
@@ -460,20 +478,49 @@ export default function TaskList(props: Props) {
                             </Show>
                             <For each={rows()}>
                                 {(task) => (
-                                    <TaskRow
-                                        task={task}
-                                        grouped={multiple()}
-                                        now={now}
-                                        byReading={filter() === "recent"}
-                                        acting={acting}
-                                        deleting={deleting}
-                                        cleaning={cleaning}
-                                        retryMenu={retryMenu}
-                                        setRetryMenu={setRetryMenu}
-                                        onCancel={requestCancel}
-                                        onRetry={retryTask}
-                                        onDelete={requestDelete}
-                                    />
+                                    <div
+                                        classList={{
+                                            "paper-entry":
+                                                !!props.catalog?.paper(
+                                                    task.task_id,
+                                                ),
+                                        }}
+                                    >
+                                        <TaskRow
+                                            task={task}
+                                            grouped={multiple()}
+                                            now={now}
+                                            byReading={filter() === "recent"}
+                                            acting={acting}
+                                            deleting={deleting}
+                                            cleaning={cleaning}
+                                            retryMenu={retryMenu}
+                                            setRetryMenu={setRetryMenu}
+                                            onCancel={requestCancel}
+                                            onRetry={retryTask}
+                                            onDelete={requestDelete}
+                                        />
+                                        <Show when={props.catalog}>
+                                            {(catalog) => (
+                                                <PaperTools
+                                                    catalog={catalog()}
+                                                    task={task}
+                                                    query={query()}
+                                                    onKeyword={(word) => {
+                                                        setQuery(word);
+                                                        navigate(
+                                                            {
+                                                                page: "tasks",
+                                                                query: word,
+                                                            },
+                                                            { replace: true },
+                                                        );
+                                                        resetWindow();
+                                                    }}
+                                                />
+                                            )}
+                                        </Show>
+                                    </div>
                                 )}
                             </For>
                         </div>

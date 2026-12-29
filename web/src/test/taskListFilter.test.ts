@@ -98,6 +98,27 @@ describe("U5：搜索 + 筛选 + 活动置顶", () => {
         expect(rows()).toHaveLength(5);
     });
 
+    it("批量提交时优先显示正在执行的任务，随后按入队顺序显示等待任务", () => {
+        renderList([
+            snap("last", {
+                title: "third",
+                status: "queued",
+                created_at: 1_700_000_400,
+            }),
+            snap("next", {
+                title: "second",
+                status: "queued",
+                created_at: 1_700_000_300,
+            }),
+            ...seed,
+        ]);
+        expect(titles().slice(0, 3)).toEqual([
+            "active alpha",
+            "second",
+            "third",
+        ]);
+    });
+
     it("搜索子串过滤（标题/ID 命中）", async () => {
         renderList();
         const inp = root.querySelector(".task-search") as HTMLInputElement;

@@ -15,9 +15,11 @@ export function canRead(task: TaskSnapshot): boolean {
 export const paperLabel = (task: TaskSnapshot) =>
     task.title || task.arxiv_id || task.source_name || task.task_id;
 
+// 同一术语在不同译文里有两种常见译名，检索时统一，显示仍保留原文。
+export const searchText = (text: string) =>
+    text.toLowerCase().replaceAll("投机解码", "推测解码");
 export function searchWords(query: string): string[] {
-    return query
-        .toLowerCase()
+    return searchText(query)
         .trim()
         .replace(
             /^(?:arxiv:\s*|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/)/,
@@ -28,17 +30,22 @@ export function searchWords(query: string): string[] {
         .filter(Boolean);
 }
 
-export function matchesPaper(task: TaskSnapshot, words: string[]): boolean {
-    const text = [
-        task.title,
-        task.arxiv_id,
-        task.task_id,
-        task.source_name,
-        task.model,
-        task.published_engine,
-    ]
-        .join(" ")
-        .toLowerCase();
+export function matchesPaper(
+    task: TaskSnapshot,
+    words: string[],
+    extra = "",
+): boolean {
+    const text = searchText(
+        [
+            task.title,
+            task.arxiv_id,
+            task.task_id,
+            task.source_name,
+            task.model,
+            task.published_engine,
+            extra,
+        ].join(" "),
+    );
     // 「模型 4」中的独立数字不能命中编号中的 40、14 等片段。
     return words.every((word) =>
         words.length > 1 && /^\d+$/.test(word)

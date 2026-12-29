@@ -136,11 +136,16 @@ export default function TaskRow(props: {
                                 : t.status[props.task.status]}
                         </span>
                     </Show>
-                    <Show when={!isTerminal(props.task.status)}>
+                    <Show
+                        when={
+                            !isTerminal(props.task.status) &&
+                            props.task.stage &&
+                            props.task.stage !== props.task.status
+                        }
+                    >
                         <span>
                             {t.status[props.task.stage ?? props.task.status] ??
-                                props.task.stage ??
-                                props.task.status}
+                                props.task.stage}
                         </span>
                     </Show>
                     {/* 同 arXiv id 重复任务靠 model 区分 */}

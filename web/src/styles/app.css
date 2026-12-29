@@ -14,3 +14,4 @@
 @import "./responsive.css"; /* Shell 响应式 */
 @import "./motion.css"; /* 减少动态效果 */
 @import "./toast.css"; /* app 级 toast 栈（ToastHost + toastStore） */
+@import "./library.css";
