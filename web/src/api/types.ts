@@ -81,6 +81,7 @@ export type AlignmentRegion = S["AlignmentRegion"];
 export type Alignment = S["Alignment"];
 export type ReadingState = S["ReadingState"];
 export type ReaderInfo = S["ReaderInfoResponse"];
+export type AlignResponse = S["AlignResponse"];
 export type DualChunk = S["DualChunk"];
 export type DualJson = S["DualJson"];
 export type TaskChunkRow = S["TaskChunkRow"];

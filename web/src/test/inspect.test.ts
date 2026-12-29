@@ -140,7 +140,7 @@ describe("attachInspect 闸放行序", () => {
     it("卡内/控件 → 放行", () => {
         const s = setup();
         const card = document.createElement("div");
-        card.className = "cite-card";
+        card.className = "reader-pop cite-card";
         s.orig.body.appendChild(card);
         const r = clickOn(card, ACCEL);
         expect(s.hO.inspectAt).not.toHaveBeenCalled();

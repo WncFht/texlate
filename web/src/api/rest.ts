@@ -4,6 +4,7 @@
 import { createFp, fileFp, intentKey, intentSettle } from "./idem";
 import {
     ApiError,
+    type AlignResponse,
     type ArxivVersionsResponse,
     type AxOverview,
     type ByokHeaders,
@@ -45,7 +46,7 @@ const BASE = "/api";
 /** 默认请求超时（15s）；request() 支持通过 init.signal 覆盖（上传请求单独走 UPLOAD_TIMEOUT_MS）。 */
 export const REQUEST_TIMEOUT_MS = 15_000;
 
-/** /reader 首开的宽限——seqpos 缓存未命中时服务端懒算要重解析整本
+/** /align 懒算宽限——seqpos 缓存未命中时服务端要重解析整本
  *  pypdf CMap（实测大稿 ~19s），默认 15s 必然 abort 成 "signal timed out"。 */
 const READER_TIMEOUT_MS = 60_000;
 
@@ -422,7 +423,9 @@ export const api = {
     },
 
     reader: (taskId: string) =>
-        request<ReaderInfo>(`/task/${encodeURIComponent(taskId)}/reader`, {
+        request<ReaderInfo>(`/task/${encodeURIComponent(taskId)}/reader`),
+    align: (taskId: string) =>
+        request<AlignResponse>(`/task/${encodeURIComponent(taskId)}/align`, {
             signal: AbortSignal.timeout?.(READER_TIMEOUT_MS) ?? null,
         }),
     /**

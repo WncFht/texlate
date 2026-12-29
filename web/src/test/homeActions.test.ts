@@ -18,8 +18,9 @@ vi.mock("../api/client", async (importOriginal) => {
     };
 });
 
+import { parseArxivId } from "../arxivId";
 import { createHomeOptions } from "../home/options";
-import { createHomeSuggest, parseArxivId } from "../home/search";
+import { createHomeSuggest } from "../home/search";
 import { MAX_UPLOAD_BYTES, precheckUpload } from "../home/upload";
 
 beforeEach(() => {

@@ -15,6 +15,7 @@ import {
 } from "solid-js";
 
 import type { DocId, Pos } from "../logic/alignment";
+import { zoomToFontPx } from "../logic/paneUtils";
 import {
     chunkSideText,
     chunkUntranslated,
@@ -197,6 +198,7 @@ export interface HtmlPaneHandle extends ChunkPaneHandle {
 interface Props {
     side: DocId;
     chunks: DualChunk[];
+    zoom?: string;
     canRetranslate?: boolean;
     /** 宿主 readerStore.retranslateChunk(seq) —— 单段重译唯一主路 */
     onRetranslate?(seq: number): Promise<void> | void;
@@ -510,6 +512,13 @@ export default function HtmlPane(props: Props) {
         usagesCtl = null;
         geom.dispose();
         props.onDispose?.(handle);
+    });
+
+    createEffect(() => {
+        if (props.zoom) {
+            bodyEl.style.fontSize = `${zoomToFontPx(props.zoom)}px`;
+            geom.invalidate();
+        }
     });
 
     createEffect(() => {

@@ -14,7 +14,7 @@ import {
     Show,
 } from "solid-js";
 import { api, type TranslateResponse } from "../api/client";
-import { canonStrip } from "../arxivId";
+import { canonStrip, parseArxivId } from "../arxivId";
 import { editionsOf } from "../library";
 import ModelPicker from "../home/ModelPicker";
 import Versions from "../home/Versions";
@@ -30,7 +30,7 @@ import { createHomeDropzone } from "../home/dropzone";
 import { createHomeHealth } from "../home/health";
 import { createHomeOptions } from "../home/options";
 import { createHomeSubmit } from "../home/submit";
-import { createHomeSuggest, parseArxivId } from "../home/search";
+import { createHomeSuggest } from "../home/search";
 import { createHomeUpload, UPLOAD_EXTS } from "../home/upload";
 import { t } from "../i18n";
 import { settingsStore } from "../stores/settings";

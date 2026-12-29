@@ -172,14 +172,7 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
         s.destroy();
     });
 
-    it("navController planModeChange：skipAutoJump 跳过自动跳转，常规切换等待双 rAF 后跳转，gotoPage 解除跳后挂起", () => {
-        const rafQueue: FrameRequestCallback[] = [];
-        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-            rafQueue.push(cb);
-            return rafQueue.length;
-        });
-        vi.stubGlobal("cancelAnimationFrame", vi.fn());
-
+    it("navController planModeChange：skipAutoJump 跳过自动跳转，常规切换写入 pendingPos 并同步触发目标窗格 jump，gotoPage 解除跳后挂起", () => {
         let dispose!: () => void;
         try {
             const ctx = createRoot((d) => {
@@ -189,6 +182,7 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
                 const [syncing, setSyncing] = createSignal(true);
                 const [zoom, setZoom] = createSignal("page-width");
                 const [swapped] = createSignal(false);
+                const pending: Partial<Record<DocId, Pos>> = {};
                 const jumpOriginal = vi.fn();
                 const jumpTranslated = vi.fn();
 
@@ -234,17 +228,25 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
                     mapper: () => (pos: Pos) => pos,
                     paneVisible: (side: DocId) =>
                         mode() === "split" || mode() === side,
+                    setPendingPos: (side: DocId, pos: Pos | undefined) => {
+                        if (pos) pending[side] = pos;
+                        else delete pending[side];
+                    },
+                    takePendingPos: (side: DocId) => {
+                        const p = pending[side];
+                        delete pending[side];
+                        return p;
+                    },
                 } as unknown as ReaderStore;
 
                 const nav = createNavController(fakeStore);
                 return { nav, mode, setMode, origH, jumpTranslated };
             });
 
-            // 1) skipAutoJump: true → 切双栏前即激活 navMuteUntil、建引擎后 holdAfterJump 且不排 modeJumpRaf
+            // 1) skipAutoJump: true → 切双栏前即激活 navMuteUntil、建引擎后 holdAfterJump 且不跳
             ctx.nav.planModeChange("split", { skipAutoJump: true });
             expect(untrack(ctx.mode)).toBe("split");
             expect(ctx.nav.navMuteUntil()).toBeGreaterThan(performance.now());
-            expect(rafQueue).toHaveLength(0);
             expect(ctx.jumpTranslated).not.toHaveBeenCalled();
 
             // 2) gotoPage 调用 releaseJumpHold，使引擎立刻解除跳后挂起
@@ -255,21 +257,13 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
             expect(releaseSpy).toHaveBeenCalledTimes(1);
             expect(ctx.origH.gotoPage).toHaveBeenCalledWith(3);
 
-            // 3) 切回单栏，再测常规切双栏（translated 曾隐藏 → 双 rAF 后才 jump）
+            // 3) 切回单栏，再测常规切双栏 → 同步 jump（无双帧 rAF）
             ctx.setMode("original");
             ctx.nav.planModeChange("split");
             expect(untrack(ctx.mode)).toBe("split");
-            expect(rafQueue).toHaveLength(1);
-            // 第一帧 rAF：仅排第二帧，尚未 jump（留给 ResizeObserver reapplyFit）
-            rafQueue.shift()!(16);
-            expect(ctx.jumpTranslated).not.toHaveBeenCalled();
-            expect(rafQueue).toHaveLength(1);
-            // 第二帧 rAF：执行 jump
-            rafQueue.shift()!(32);
             expect(ctx.jumpTranslated).toHaveBeenCalledTimes(1);
         } finally {
             dispose?.();
-            vi.unstubAllGlobals();
         }
     });
 });

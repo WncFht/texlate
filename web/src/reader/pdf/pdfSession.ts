@@ -10,6 +10,7 @@ import {
     GlobalWorkerOptions,
     normalizeUnicode,
     PDFDateString,
+    PDFWorker,
     type PDFDocumentLoadingTask,
     type PDFDocumentProxy,
 } from "pdfjs-dist";
@@ -97,6 +98,7 @@ export interface PdfSession {
     /** 每次主题重渲递增，供缩略图条等订阅重绘 */
     themeEpoch(): number;
     gotoPage(n: number): void;
+    applyScale(v: string): void;
     setScaleValue(v: string): void;
     setScale(v: number): void;
     openOrDownloadData(data: Uint8Array, filename: string): void;
@@ -136,15 +138,31 @@ function filenameFromUrl(url: string): string {
     }
 }
 
-const isRelativeFitScale = (v: string): boolean =>
-    v === "page-width" || v === "page-fit" || v === "auto";
+let sharedWorker: PDFWorker | null = null;
+let workerRefs = 0;
+
+function acquirePdfWorker(): PDFWorker {
+    if (!sharedWorker) sharedWorker = new PDFWorker();
+    workerRefs++;
+    return sharedWorker;
+}
+
+function releasePdfWorker(): void {
+    if (workerRefs <= 0) return;
+    if (--workerRefs > 0 || !sharedWorker) return;
+    const w = sharedWorker;
+    sharedWorker = null;
+    try {
+        w.destroy();
+    } catch {
+        /* ignore */
+    }
+}
 
 export function createPdfSession(opts: {
     url: string;
     container: HTMLDivElement;
     viewerEl: HTMLDivElement;
-    /** 静态缩放值或实时缩放 getter（pagesinit 时按当前保存/选中值恢复，避免回退 page-width） */
-    scaleValue?: string | (() => string);
     onReady?(doc: PDFDocumentProxy): void;
 }): PdfSession {
     const ac = new AbortController();
@@ -152,6 +170,8 @@ export function createPdfSession(opts: {
     const linkService = new PDFLinkService({
         eventBus,
         ignoreDestinationZoom: true,
+        externalLinkTarget: 2, // LinkTarget.BLANK
+        externalLinkRel: "noopener noreferrer",
     });
     const findController = new PDFFindController({ eventBus, linkService });
     const downloadManager = new DownloadManager();
@@ -205,36 +225,12 @@ export function createPdfSession(opts: {
     const pageDiv = (page: number): HTMLElement | undefined =>
         pageViews()[page - 1]?.div;
 
-    const applyInitialScale = () => {
-        if (disposed) return;
-        const sv =
-            (typeof opts.scaleValue === "function"
-                ? opts.scaleValue()
-                : opts.scaleValue) || "page-width";
-        if (sv.endsWith("%")) {
-            const pct = Number(sv.slice(0, -1));
-            if (Number.isFinite(pct) && pct > 0) {
-                viewer.currentScale = pct / 100;
-                return;
-            }
-            if (opts.container.clientWidth <= 0) return;
-            viewer.currentScaleValue = "page-width";
-            return;
-        }
-        // 容器处于隐藏态（clientWidth <= 0）时跳过相对适配缩放，留待可见首帧由 ResizeObserver 补算
-        if (isRelativeFitScale(sv) && opts.container.clientWidth <= 0) return;
-        viewer.currentScaleValue = sv;
-    };
-    // setDocument 返回时页面节点可能还未创建。等 PDF.js 建好页面并设置缩放后
-    // 再通知窗格恢复阅读位置，避免把尚无布局的第一页写回服务器。
+    // setDocument 返回时页面节点可能还未创建，等 PDF.js 建好页面后再通知窗格接管布局与位置恢复。
     const onPagesInit = () => {
         const doc = untrack(docSig);
-        if (disposed || !doc) return;
-        applyInitialScale();
-        if (!untrack(loaded)) {
-            setLoaded(true);
-            opts.onReady?.(doc);
-        }
+        if (disposed || !doc || untrack(loaded)) return;
+        setLoaded(true);
+        opts.onReady?.(doc);
     };
     const onPageChanging = (e: { pageNumber?: number }) => {
         if (typeof e?.pageNumber === "number") setPageNumber(e.pageNumber);
@@ -252,8 +248,10 @@ export function createPdfSession(opts: {
             setError(err instanceof Error ? err.message : String(err));
     };
 
+    const worker = acquirePdfWorker();
     loadingTask = getDocument({
         url: opts.url,
+        worker,
         cMapUrl: "/pdfjs/cmaps/",
         cMapPacked: true,
         standardFontDataUrl: "/pdfjs/standard_fonts/",
@@ -272,7 +270,6 @@ export function createPdfSession(opts: {
             viewer.setDocument(pdfDocument);
             void viewer.pagesPromise?.catch(onLoadError);
             linkService.setDocument(pdfDocument, null);
-            findController.setDocument(pdfDocument);
             for (const v of pageViews()) {
                 if (v?.pdfPage) patchPdfPage(v.pdfPage);
             }
@@ -430,10 +427,21 @@ export function createPdfSession(opts: {
             if (!total) return;
             viewer.currentPageNumber = Math.min(Math.max(1, n), total);
         },
+        applyScale(v: string) {
+            if (disposed || !loaded()) return;
+            if (v.endsWith("%")) {
+                const pct = Number(v.slice(0, -1));
+                if (Number.isFinite(pct) && pct > 0) {
+                    viewer.currentScale = pct / 100;
+                    return;
+                }
+                viewer.currentScaleValue = "page-width";
+                return;
+            }
+            viewer.currentScaleValue = v;
+        },
         setScaleValue(v: string) {
             if (!loaded()) return;
-            if (isRelativeFitScale(v) && opts.container.clientWidth <= 0)
-                return;
             viewer.currentScaleValue = v;
         },
         setScale(v: number) {
@@ -484,8 +492,14 @@ export function createPdfSession(opts: {
                 /* ignore */
             }
             if (loadingTask) {
-                void loadingTask.destroy().catch(() => undefined);
+                const task = loadingTask;
                 loadingTask = null;
+                void task
+                    .destroy()
+                    .catch(() => undefined)
+                    .finally(releasePdfWorker);
+            } else {
+                releasePdfWorker();
             }
         },
     };

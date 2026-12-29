@@ -23,6 +23,7 @@ import {
     type FileKind,
     type FileManifest,
     type ReaderInfo,
+    type ReadingState,
     type TaskSnapshot,
 } from "../../api/client";
 import { keptRefs } from "../../stores/keptRefs";
@@ -38,7 +39,7 @@ import {
     type DocId,
     type Pos,
 } from "../logic/alignment";
-import { capturePos } from "../logic/sync";
+import { capturePos, type NavEntry } from "../logic/sync";
 import { resolveReaderView, type ReaderViewState } from "../logic/paneUtils";
 import { buildCiteIndex, type RefMeta } from "../cite/citations";
 import type { UsageIndex } from "../cite/usages";
@@ -146,6 +147,41 @@ async function fetchIndex<T>(url: string): Promise<T | null> {
 
 const RETX_POLL_MS = 1500;
 const RETX_MAX_POLLS = 45;
+const READING_CACHE_MAX = 20;
+
+export interface ReadingCacheEntry {
+    reading: ReadingState;
+    navEntries?: NavEntry[];
+    navIdx?: number;
+}
+
+const readingCache = new Map<string, ReadingCacheEntry>();
+
+export function readReadingCache(
+    taskId: string,
+): ReadingCacheEntry | undefined {
+    const hit = readingCache.get(taskId);
+    if (!hit) return undefined;
+    readingCache.delete(taskId);
+    readingCache.set(taskId, hit);
+    return hit;
+}
+
+export function writeReadingCache(
+    taskId: string,
+    entry: ReadingCacheEntry,
+): void {
+    readingCache.delete(taskId);
+    readingCache.set(taskId, entry);
+    if (readingCache.size > READING_CACHE_MAX) {
+        const oldest = readingCache.keys().next().value;
+        if (oldest !== undefined) readingCache.delete(oldest);
+    }
+}
+
+export function clearReadingCacheForTest(): void {
+    readingCache.clear();
+}
 
 export interface ReaderStoreDeps {
     taskId(): string;
@@ -167,7 +203,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const [mode, setMode] = createSignal<Mode>("split");
     const [syncing, setSyncing] = createSignal(true);
     const [zoom, setZoom] = createSignal("page-width");
-    const [active, setActive] = createSignal<DocId>("original");
+    const [activePref, setActivePref] = createSignal<DocId>("original");
+    const active = createMemo<DocId>(() => {
+        const m = mode();
+        return m === "original" || m === "translated" ? m : activePref();
+    });
     const [swapped, setSwapped] = createSignal(false);
     const [fatal, setFatal] = createSignal("");
     const [bannerFold, setBannerFold] = createSignal(false);
@@ -181,11 +221,19 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         Partial<Record<DocId, AnyHandle>>
     >({});
     const restoredSides = new Set<DocId>();
-    const pendingRestorePos = new Map<DocId, Pos>();
-    const consumePendingRestorePos = (side: DocId): Pos | null => {
-        const p = pendingRestorePos.get(side) ?? null;
-        pendingRestorePos.delete(side);
+    const pendingPos: Partial<Record<DocId, Pos>> = {};
+    const setPendingPos = (side: DocId, pos: Pos | undefined) => {
+        if (pos) pendingPos[side] = pos;
+        else delete pendingPos[side];
+    };
+    const takePendingPos = (side: DocId): Pos | undefined => {
+        const p = pendingPos[side];
+        delete pendingPos[side];
         return p;
+    };
+    const clearPendingPos = () => {
+        delete pendingPos.original;
+        delete pendingPos.translated;
     };
     const paneUsageIndexes = new Map<DocId, UsageIndex>();
 
@@ -223,7 +271,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         alive = false;
         loadEpoch++;
         inFlightEpoch = 0;
-        pendingRestorePos.clear();
+        clearPendingPos();
         paneUsageIndexes.clear();
     });
 
@@ -281,6 +329,17 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             if (!current()) return;
             const prev = info();
             const reuse = preserveReading && prev && sameEdition(prev, r);
+            const cached = !preserveReading ? readReadingCache(id) : undefined;
+            const effectiveReading =
+                cached &&
+                cached.reading.document_version ===
+                    r.documents.translated?.version
+                    ? cached.reading
+                    : r.reading;
+            const nextInfo =
+                effectiveReading !== r.reading
+                    ? { ...r, reading: effectiveReading }
+                    : r;
             // 版本号变化会导致 PdfPane/DomPane 通过 keyed 重挂，提前快照各侧滚动位以便恢复
             if (preserveReading) {
                 for (const side of docSides) {
@@ -290,7 +349,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     const nextVer = r.documents[side]?.version;
                     if (prevVer !== nextVer) {
                         try {
-                            pendingRestorePos.set(side, capturePos(h));
+                            setPendingPos(side, capturePos(h));
                         } catch {
                             /* 拆解期跳过 */
                         }
@@ -306,19 +365,19 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     prev.sentmap_url !== r.sentmap_url
                 )
                     setSentmap(null);
-                setInfo(r);
+                setInfo(nextInfo);
                 setReaderGone(false);
                 if (!preserveReading) {
                     if (r.documents.translated)
                         taskStore.patch(id, {
                             last_read_at: Date.now() / 1000,
                         });
-                    const rd = r.reading;
+                    const rd = effectiveReading;
                     if (rd) {
                         if (rd.mode) setMode(rd.mode);
                         if (rd.sync !== undefined) setSyncing(rd.sync);
                         if (rd.zoom) setZoom(rd.zoom);
-                        if (rd.active) setActive(rd.active);
+                        if (rd.active) setActivePref(rd.active);
                         if (typeof rd.swapped === "boolean")
                             setSwapped(rd.swapped);
                     }
@@ -332,7 +391,33 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 }
             });
 
-            if (r.sentmap_url) {
+            if (r.align_pending) {
+                void api
+                    .align(id)
+                    .then((al) => {
+                        if (!current()) return;
+                        setInfo((cur) =>
+                            cur
+                                ? {
+                                      ...cur,
+                                      align_pending: false,
+                                      seqpos: al.seqpos ?? cur.seqpos,
+                                      sentmap_url:
+                                          al.sentmap_url ?? cur.sentmap_url,
+                                  }
+                                : cur,
+                        );
+                        if (al.sentmap_url) {
+                            void fetchIndex<unknown>(al.sentmap_url).then(
+                                (raw) => {
+                                    const sm = parseSentMap(raw);
+                                    if (current() && sm) setSentmap(sm);
+                                },
+                            );
+                        }
+                    })
+                    .catch(() => undefined);
+            } else if (r.sentmap_url) {
                 void fetchIndex<unknown>(r.sentmap_url).then((raw) => {
                     const sm = parseSentMap(raw);
                     if (current() && sm) setSentmap(sm);
@@ -522,6 +607,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             loadEpoch++;
             loadedRevKey = null;
             inFlightRevKey = null;
+            clearPendingPos();
             setInfo(null);
             setDual(undefined);
             setSentmap(null);
@@ -904,7 +990,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         zoom,
         setZoom,
         active,
-        setActive,
+        setActive: setActivePref,
         swapped,
         setSwapped,
         fatal,
@@ -916,7 +1002,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         handles,
         setHandles,
         restoredSides,
-        consumePendingRestorePos,
+        setPendingPos,
+        takePendingPos,
         setUsageIndex,
         usageIndexOf,
         sideOfHit,

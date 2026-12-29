@@ -19,12 +19,12 @@ import {
     createRefStatus,
     estimateEta,
     fmtEta,
-    refViewOf,
     translateBandPct,
     type CiteTranslateDeps,
     type RefItem,
 } from "../reader/cite/citeTranslate";
-import { RefTaskChip } from "../reader/cards/RefsPanel";
+import { refViewOf } from "../library";
+import { RefTaskChip } from "../components/RefTaskChip";
 import { render } from "solid-js/web";
 import { fmt, t } from "../i18n";
 import { snap } from "./fakes";
@@ -96,8 +96,14 @@ describe("extractRefIds 裸 DOI 臂", () => {
     it("无 DOI 文本不产", () => {
         expect(extractRefIds("plain bib entry no ids").doi).toBeUndefined();
     });
-    it("arXiv 臂不破——新式 id 仍出", () => {
+    it("arXiv 臂不破——显式前缀与长条目可出，未来态与散文裸小数拒", () => {
         expect(extractRefIds("arXiv:2401.00001").arxivId).toBe("2401.00001");
+        expect(extractRefIds("arXiv:9901.1234").arxivId).toBeUndefined();
+        expect(
+            extractRefIds("Author et al. Scored 2401.00001 in test.").arxivId,
+        ).toBeUndefined();
+        const longEntry = `${"Author, ".repeat(35)}Title. arXiv:2401.00001.`;
+        expect(extractRefIds(longEntry).arxivId).toBe("2401.00001");
     });
 });
 
@@ -723,7 +729,7 @@ describe("RefTaskChip 行投影渲染", () => {
         d();
     });
 
-    it("queued 行 → 禁用态 chip（不入点击路）", () => {
+    it("queued 行 → 可点击 <a href=#/reader/{tid}>（不触发 onTranslate）", () => {
         const onT = vi.fn();
         const d = mount({
             arxivId: "x-q",
@@ -731,11 +737,58 @@ describe("RefTaskChip 行投影渲染", () => {
             live: () => undefined,
             onTranslate: onT,
         });
-        const el = chipEl() as HTMLButtonElement;
-        expect(el.disabled).toBe(true);
+        const el = chipEl()!;
+        expect(el.tagName).toBe("A");
+        expect(el.getAttribute("href")).toBe(`#/reader/${tid(8)}`);
+        expect(el.classList.contains("is-queued")).toBe(true);
         expect(el.textContent).toContain(t.cite.queued);
         el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         expect(onT).not.toHaveBeenCalled();
         d();
+    });
+
+    it("running 行 → 可点击链接并显示进度百分比（compiling 阶段不拼百分比）", () => {
+        const d1 = mount({
+            arxivId: "x-run",
+            task: () =>
+                snap(tid(9), {
+                    status: "translating",
+                    stage: "translating",
+                    progress: 42,
+                }),
+            live: () => undefined,
+        });
+        const el1 = chipEl()!;
+        expect(el1.tagName).toBe("A");
+        expect(el1.getAttribute("href")).toBe(`#/reader/${tid(9)}`);
+        expect(el1.classList.contains("is-running")).toBe(true);
+        expect(el1.textContent).toBe(`${t.cite.translating} 42%`);
+        d1();
+
+        const d2 = mount({
+            arxivId: "x-run-0",
+            task: () =>
+                snap(tid(10), {
+                    status: "fetching",
+                    stage: "fetching",
+                    progress: 0,
+                }),
+            live: () => undefined,
+        });
+        expect(chipEl()!.textContent).toBe(t.cite.translating);
+        d2();
+
+        const d3 = mount({
+            arxivId: "x-comp",
+            task: () =>
+                snap(tid(11), {
+                    status: "compiling",
+                    stage: "compiling",
+                    progress: 90,
+                }),
+            live: () => undefined,
+        });
+        expect(chipEl()!.textContent).toBe(t.citeTran.compiling);
+        d3();
     });
 });

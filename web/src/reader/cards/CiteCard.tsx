@@ -3,7 +3,7 @@
 import { Show, type JSX } from "solid-js";
 
 import type { BibEntry, RefMeta } from "../cite/citations";
-import { RefTaskChip } from "./RefsPanel";
+import { RefTaskChip } from "../../components/RefTaskChip";
 import { PopoverCard, type RectLike } from "./PopoverCard";
 import type { TaskSnapshot } from "../../api/client";
 import { fmt, t } from "../../i18n";

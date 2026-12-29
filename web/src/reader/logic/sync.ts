@@ -537,4 +537,14 @@ export class NavStack {
         this.idx = -1;
         this.bump();
     }
+
+    snapshot(): { entries: NavEntry[]; idx: number } {
+        return { entries: [...this.entries], idx: this.idx };
+    }
+
+    restore(entries: readonly NavEntry[], idx: number): void {
+        this.entries = [...entries];
+        this.idx = Math.min(Math.max(idx, -1), this.entries.length - 1);
+        this.bump();
+    }
 }

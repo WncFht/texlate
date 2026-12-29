@@ -153,7 +153,7 @@ export function PopoverCard(props: PopoverCardProps) {
                     el = n;
                     props.ref?.(n);
                 }}
-                class={props.class}
+                class={`reader-pop ${props.class}`}
                 role="dialog"
                 aria-label={props.ariaLabel}
                 style={{
@@ -419,7 +419,10 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
     spec.hostEl.addEventListener("focusin", onFocusIn);
     spec.hostEl.addEventListener("focusout", onFocusOut);
     spec.hostEl.addEventListener("keydown", onKeyDown);
-    scrollTarget.addEventListener("scroll", onScroll, { passive: true });
+    scrollTarget.addEventListener("scroll", onScroll, {
+        passive: true,
+        capture: true,
+    });
 
     return {
         cardEnter() {
@@ -451,7 +454,7 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             spec.hostEl.removeEventListener("focusin", onFocusIn);
             spec.hostEl.removeEventListener("focusout", onFocusOut);
             spec.hostEl.removeEventListener("keydown", onKeyDown);
-            scrollTarget.removeEventListener("scroll", onScroll);
+            scrollTarget.removeEventListener("scroll", onScroll, true);
         },
     };
 }

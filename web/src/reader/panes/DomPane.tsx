@@ -17,7 +17,7 @@ import {
 
 import type { DocId, Pos } from "../logic/alignment";
 import { sanitizeDomHtml } from "../logic/markdown";
-import { externalLinksBlank } from "../logic/paneUtils";
+import { externalLinksBlank, zoomToFontPx } from "../logic/paneUtils";
 import {
     bindChunkGeom,
     forEachSliced,
@@ -60,6 +60,7 @@ export interface DomPaneHandle extends ChunkPaneHandle {
 interface Props {
     side: DocId;
     url: string;
+    zoom?: string;
     active?: boolean;
     onReady?(h: DomPaneHandle): void;
     onDispose?(h: DomPaneHandle): void;
@@ -423,8 +424,8 @@ export default function DomPane(props: Props) {
             surfaceEl: bodyEl,
             hostEl: scrollEl,
             scrollEl,
-            cardSel: ".cite-card",
-            focusableInCardSel: ".cite-card button, .cite-card a[href]",
+            cardSel: ".reader-pop",
+            focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
             isOpen: () => card() != null,
             resolve(target) {
                 const a = anchorOf(target);
@@ -479,6 +480,13 @@ export default function DomPane(props: Props) {
         flashEl = null;
         geom.dispose();
         if (readyReported) props.onDispose?.(handle);
+    });
+
+    createEffect(() => {
+        if (props.zoom) {
+            bodyEl.style.fontSize = `${zoomToFontPx(props.zoom)}px`;
+            geom.invalidate();
+        }
     });
 
     createEffect(() => {

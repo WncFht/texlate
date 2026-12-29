@@ -3,7 +3,7 @@
 // fake），view.ts/taskFiles.ts/axsearch.ts 同例。
 
 import type { DiscoverPaper } from "../api/client";
-import { parseArxivId } from "../home/search";
+import { parseArxivId } from "../arxivId";
 
 /** 会话态保鲜窗——与服务端 feed 缓存（600s）同档，窗口内 hash 往返不重拉 */
 export const FEED_TTL_MS = 600_000;

@@ -21,7 +21,7 @@ import PurgeDialog from "./PurgeDialog";
 import Icon from "./Icon";
 import Link from "./Link";
 import TaskRow, { RETRYABLE } from "./TaskRow";
-import { parseArxivId } from "../home/search";
+import { parseArxivId } from "../arxivId";
 import {
     groupPapers,
     canRead,

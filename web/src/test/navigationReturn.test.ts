@@ -10,7 +10,6 @@ import {
     currentHistoryIdx,
     goBack,
     navigate,
-    readerHrefWithFrom,
     resetRouterForTest,
 } from "../router";
 import { NavStack } from "../reader/logic/sync";
@@ -111,6 +110,7 @@ function makeFakeStore(opts: {
     const [syncing, setSyncing] = createSignal(true);
     const [zoom, setZoom] = createSignal("page-width");
     const [swapped] = createSignal(false);
+    const pending: Partial<Record<DocId, Pos>> = {};
     return {
         taskId: opts.taskId ?? (() => "t1"),
         task: () => null,
@@ -133,6 +133,15 @@ function makeFakeStore(opts: {
         paneVisible: (side: DocId) =>
             (opts.mode?.() ?? mode()) === "split" ||
             (opts.mode?.() ?? mode()) === side,
+        setPendingPos: (side: DocId, pos: Pos | undefined) => {
+            if (pos) pending[side] = pos;
+            else delete pending[side];
+        },
+        takePendingPos: (side: DocId) => {
+            const p = pending[side];
+            delete pending[side];
+            return p;
+        },
     } as unknown as ReaderStore;
 }
 
@@ -187,7 +196,7 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
         expect(replaceSpy).toHaveBeenCalledWith({ texlateIdx: 0 }, "", "#/");
     });
 
-    it("Reader A → Reader B?from=A → Reader C?from=B 记录 texlateFrom 并通过 history.back 保留回程链", () => {
+    it("Reader A → Reader B → Reader C 通过 history.state.texlateFrom 保留回程链且不写 ?from=", () => {
         const backSpy = vi
             .spyOn(window.history, "back")
             .mockImplementation(() => {});
@@ -195,17 +204,17 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
         expect(currentHistoryIdx()).toBe(1);
         expect(currentHistoryFrom()).toBeUndefined();
 
-        navigate(readerHrefWithFrom("B"));
-        expect(window.location.hash).toBe("#/reader/B?from=A");
+        navigate({ page: "reader", taskId: "B" });
+        expect(window.location.hash).toBe("#/reader/B");
         expect(currentHistoryIdx()).toBe(2);
         expect(currentHistoryFrom()).toBe("A");
 
-        navigate(readerHrefWithFrom("C"));
-        expect(window.location.hash).toBe("#/reader/C?from=B");
+        navigate({ page: "reader", taskId: "C" });
+        expect(window.location.hash).toBe("#/reader/C");
         expect(currentHistoryIdx()).toBe(3);
         expect(currentHistoryFrom()).toBe("B");
 
-        // 在 C 上调用 returnToSrc → 走 history.back()，不会把 B?from=A 覆盖掉
+        // 在 C 上调用 returnToSrc → 走 history.back()，不会把 B 的 texlateFrom 覆盖掉
         createRoot((dispose) => {
             const store = makeFakeStore({
                 taskId: () => "C",
@@ -224,7 +233,7 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
         const replaceSpy = vi.spyOn(window.history, "replaceState");
 
         navigate({ page: "reader", taskId: "A" });
-        navigate(readerHrefWithFrom("B"));
+        navigate({ page: "reader", taskId: "B" });
         backSpy.mockClear();
         replaceSpy.mockClear();
 
@@ -241,7 +250,7 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
             nav.navBack();
             expect(backSpy).not.toHaveBeenCalled();
             expect(replaceSpy).not.toHaveBeenCalled();
-            expect(window.location.hash).toBe("#/reader/B?from=A");
+            expect(window.location.hash).toBe("#/reader/B");
             dispose();
         });
     });
@@ -588,25 +597,28 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
         });
     });
 
-    it("navigate({ replace: true }) 丢弃过期 texlateFrom，仅在目标 ?from= 与 prev 匹配时保留", () => {
+    it("navigate({ replace: true }) 在 reader 内替换新任务时保留 texlateFrom，离开 reader 或回到来源任务时清掉", () => {
         navigate({ page: "reader", taskId: "A" });
-        navigate(readerHrefWithFrom("B"));
+        navigate({ page: "reader", taskId: "B" });
         expect(currentHistoryFrom()).toBe("A");
         const idx = currentHistoryIdx();
 
-        // 同任务同 from 替换（如补全 ?seq=）保留 texlateFrom
-        navigate("#/reader/B?from=A&seq=7", { replace: true });
+        // 同任务替换（如补全 ?seq=）保留 texlateFrom
+        navigate("#/reader/B?seq=7", { replace: true });
         expect(currentHistoryIdx()).toBe(idx);
         expect(currentHistoryFrom()).toBe("A");
 
-        // 替换为无 from 的新任务（如重试跳转）必须清掉旧 texlateFrom
+        // reader 内替换为另一任务（如版次切换/重试跳转）保留上游 texlateFrom
         navigate("#/reader/C", { replace: true });
         expect(currentHistoryIdx()).toBe(idx);
+        expect(currentHistoryFrom()).toBe("A");
+
+        // 替换为来源任务本身或非阅读器页面时清掉 texlateFrom
+        navigate("#/reader/A", { replace: true });
         expect(currentHistoryFrom()).toBeUndefined();
 
-        // 再建一条带 from 的记录，替换为非阅读器页面也必须清掉 texlateFrom
-        navigate(readerHrefWithFrom("D"));
-        expect(currentHistoryFrom()).toBe("C");
+        navigate({ page: "reader", taskId: "D" });
+        expect(currentHistoryFrom()).toBe("A");
         navigate("#/tasks", { replace: true });
         expect(currentHistoryFrom()).toBeUndefined();
     });

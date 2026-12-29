@@ -46,6 +46,9 @@ vi.mock("pdfjs-dist", () => ({
     AnnotationEditorType: { NONE: 0 },
     GlobalWorkerOptions: { workerSrc: "" },
     PDFDateString: { toDateObject: () => null },
+    PDFWorker: class {
+        destroy() {}
+    },
     getDocument: () => ({
         promise: Promise.resolve(mockEventBusState.fakeDoc),
         destroy: () => Promise.resolve(),
@@ -511,11 +514,11 @@ describe("Track 2A: pdfSession 懒加载 downloadInfo", () => {
             container,
             viewerEl,
             onReady: ready,
-            scaleValue: "125%",
         });
         await Promise.resolve();
         expect(ready).not.toHaveBeenCalled();
         await vi.waitFor(() => expect(session.loaded()).toBe(true));
+        session.applyScale("125%");
         expect(session.viewer.currentScale).toBe(1.25);
         session.eventBus.dispatch("pagesinit", {});
         expect(ready).toHaveBeenCalledTimes(1);
@@ -763,14 +766,25 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
             HTMLElement.prototype,
             "clientWidth",
         );
+        const origClientHeight = Object.getOwnPropertyDescriptor(
+            HTMLElement.prototype,
+            "clientHeight",
+        );
         Object.defineProperty(HTMLElement.prototype, "clientWidth", {
             configurable: true,
             get() {
                 return width;
             },
         });
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+            configurable: true,
+            get() {
+                return width > 0 ? 600 : 0;
+            },
+        });
 
         const [scaleVal, setScaleVal] = createSignal<string>("page-width");
+        const [visible, setVisible] = createSignal(true);
         let dispose: (() => void) | undefined;
         try {
             let readyHandle:
@@ -783,6 +797,9 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
                         url: "/api/resize.pdf",
                         get scaleValue() {
                             return scaleVal();
+                        },
+                        get visible() {
+                            return visible();
                         },
                         onReady: (h) => {
                             readyHandle = h;
@@ -813,38 +830,51 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
                 for (const cb of [...roCallbacks]) cb();
             };
 
-            // 1. 宽度变化 800 → 640：防抖 80ms 后重算 page-width
+            // 1. 宽度变化 800 → 640：防抖 80ms 后经 syncLayout 重算 page-width
             fireResize(640);
             expect(scaleWrites).toEqual([]);
             vi.advanceTimersByTime(80);
             expect(scaleWrites).toEqual(["page-width"]);
 
-            // 2. 隐藏 width===0：忽略，不触发重算
+            // 2. 隐藏 width===0：忽略；RO 的 0→720 由 props.visible effect 接管，RO 不重复触发
+            setVisible(false);
             fireResize(0);
             vi.advanceTimersByTime(100);
             expect(scaleWrites).toEqual(["page-width"]);
-
-            // 3. 0 → 720 从隐藏切可见：立即重算，无需等 80ms
             fireResize(720);
+            vi.advanceTimersByTime(100);
+            expect(scaleWrites).toEqual(["page-width"]);
+
+            // 3. props.visible false → true：0ms 立即同步调用 syncLayout，无需等 80ms
+            setVisible(true);
             expect(scaleWrites).toEqual(["page-width", "page-width"]);
 
-            // 4. 固定数值缩放 "1.25"：宽度变化不覆盖
+            // 4. 固定数值缩放 "1.25"：props.scaleValue 变化触发一次 syncLayout，后续宽度变化不覆盖
             setScaleVal("1.25");
+            expect(scaleWrites).toEqual(["page-width", "page-width", "1.25"]);
             fireResize(900);
             vi.advanceTimersByTime(100);
-            expect(scaleWrites).toEqual(["page-width", "page-width"]);
+            expect(scaleWrites).toEqual(["page-width", "page-width", "1.25"]);
 
             // 5. 切回 "page-fit"：恢复自适应重算
             setScaleVal("page-fit");
+            expect(scaleWrites).toEqual([
+                "page-width",
+                "page-width",
+                "1.25",
+                "page-fit",
+            ]);
             fireResize(1024);
             vi.advanceTimersByTime(80);
             expect(scaleWrites).toEqual([
                 "page-width",
                 "page-width",
+                "1.25",
+                "page-fit",
                 "page-fit",
             ]);
 
-            // 6. wasHidden 切可见时立即失效几何缓存，后续读取不拿旧 offsetTop
+            // 6. clientWidth <= 0 时 pages() 返回 [] 且不缓存；恢复可见后读取最新 offsetTop
             const handle = readyHandle as unknown as {
                 pages(): { page: number; top: number; height: number }[];
             };
@@ -863,8 +893,10 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
                     _pages: { div: HTMLElement }[];
                 }
             )._pages = [{ div: p1Div }];
+            readyHandle!.session!.eventBus.dispatch("pagesloaded", {});
             expect(handle.pages()[0]?.top).toBe(10);
-            fireResize(0);
+            width = 0;
+            expect(handle.pages()).toEqual([]);
             p1Top = 42;
             fireResize(720);
             expect(handle.pages()[0]?.top).toBe(42);
@@ -878,13 +910,20 @@ describe("PdfPane: ResizeObserver 相对缩放宽度重算", () => {
                     origClientWidth,
                 );
             }
+            if (origClientHeight) {
+                Object.defineProperty(
+                    HTMLElement.prototype,
+                    "clientHeight",
+                    origClientHeight,
+                );
+            }
             globalThis.ResizeObserver = origRO;
         }
     });
 });
 
-describe("Track 1: pdfSession 隐藏态缩放守卫", () => {
-    it("容器 clientWidth <= 0 时跳过相对适配缩放，但不拦截数值缩放", async () => {
+describe("Track 1: pdfSession.applyScale 原始缩放设置", () => {
+    it("applyScale 将百分比写入 currentScale，其余值写入 currentScaleValue", async () => {
         mockEventBusState.fakeDoc = {
             numPages: 2,
             annotationStorage: null,
@@ -902,11 +941,6 @@ describe("Track 1: pdfSession 隐藏态缩放守卫", () => {
 
         const container = document.createElement("div");
         const viewerEl = document.createElement("div");
-        let w = 0;
-        Object.defineProperty(container, "clientWidth", {
-            configurable: true,
-            get: () => w,
-        });
         document.body.appendChild(container);
         container.appendChild(viewerEl);
 
@@ -914,7 +948,6 @@ describe("Track 1: pdfSession 隐藏态缩放守卫", () => {
             url: "/api/hidden.pdf",
             container,
             viewerEl,
-            scaleValue: "page-width",
         });
         await vi.waitFor(() => expect(session.loaded()).toBe(true));
 
@@ -933,23 +966,12 @@ describe("Track 1: pdfSession 隐藏态缩放守卫", () => {
             },
         });
 
-        // 隐藏态：pagesinit 与相对缩放均被守卫跳过
-        session.eventBus.dispatch("pagesinit", {});
-        session.setScaleValue("page-width");
-        session.setScaleValue("page-fit");
-        session.setScaleValue("auto");
-        expect(writes).toEqual([]);
-
-        // 数值缩放不受隐藏态拦截
-        session.setScaleValue("1.25");
-        session.setScale(1.5);
-        expect(writes).toEqual(["1.25"]);
+        session.applyScale("150%");
         expect(viewer.currentScale).toBe(1.5);
-
-        // 容器可见后相对缩放恢复生效
-        w = 720;
-        session.setScaleValue("page-width");
-        expect(writes).toEqual(["1.25", "page-width"]);
+        session.applyScale("page-width");
+        session.applyScale("page-fit");
+        session.applyScale("bad%");
+        expect(writes).toEqual(["page-width", "page-fit", "page-width"]);
 
         session.dispose();
     });

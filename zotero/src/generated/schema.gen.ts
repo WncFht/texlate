@@ -11,6 +11,10 @@ export interface components {
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
       task_id: string;
     };
+    AlignResponse: {
+      sentmap_url?: string;
+      seqpos?: Record<string, components["schemas"]["SeqPosEntry"]>;
+    };
     Alignment: {
       heights?: components["schemas"]["AlignmentHeights"];
       kind: string;
@@ -406,6 +410,7 @@ export interface components {
       translated?: components["schemas"]["ReaderDoc"];
     };
     ReaderInfoResponse: {
+      align_pending?: boolean;
       alignment: components["schemas"]["Alignment"];
       documents: components["schemas"]["ReaderDocuments"];
       dual_url?: string;

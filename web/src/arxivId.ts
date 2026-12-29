@@ -15,7 +15,7 @@ const PREFIX_RXS_LOOSE: readonly RegExp[] = [
 ];
 const PREFIX_RXS_STRICT: readonly RegExp[] = [
     /^(?:https?:\/\/)?(?:[\w.-]+\.)?arxiv\.org\/(?:abs|pdf|src|e-print|html|format)\/+/i,
-    /^https?:\/\/(?:[\w.-]+\.)?(?:ar5iv|alphaxiv)\.org\/(?:abs|pdf|html)\/+/i,
+    /^(?:https?:\/\/)?(?:[\w.-]+\.)?(?:ar5iv|alphaxiv)\.org\/(?:abs|pdf|html)\/+/i,
     /^https?:\/\/(?:[\w.-]+\.)?hjfy\.top\/arxiv\/+/i,
     /^https?:\/\/(?:dx\.|www\.)?doi\.org\//i,
     /^doi:\s*/i,
@@ -98,4 +98,97 @@ export function arxivVersionTag(
     if (!raw) return "";
     const { ver } = canonStrip(raw, strict);
     return ver != null && ver >= 1 ? `v${ver}` : "";
+}
+
+const ID_NEW_RX = /^(\d{2})(\d{2})\.(\d{4,5})$/;
+const ID_OLD_RX = /^([a-z-]+)\/(\d{2})(\d{2})\d{3}$/;
+
+/**
+ * 用户输入 → canon arXiv id（`base` 或 `basevN`）；不可解析 → null。
+ * era 闸：新形 YYMM∈[0704,当前YYMM]（9912=2099-12 未来态拒——spec
+ * 「YYMM≥0704」的不可能 id 判例靠上界实现）；旧形 YYMM∈9107..9912∪
+ * 0000..0703。v0/v1234 拒；v03→v3、V→v 归一。
+ */
+export function parseArxivId(raw: string): string | null {
+    const { base: s, ver } = canonStrip(raw, true);
+    if (ver !== null && ver < 1) return null; // v0 判非法（不静默去钉）
+
+    const now = new Date();
+    const curYYMM = (now.getFullYear() % 100) * 100 + (now.getMonth() + 1);
+    const nm = ID_NEW_RX.exec(s);
+    if (nm) {
+        const mm = Number(nm[2]);
+        const yymm = Number(nm[1]) * 100 + mm;
+        if (mm < 1 || mm > 12) return null;
+        if (yymm < 704 || yymm > curYYMM) return null;
+    } else {
+        const om = ID_OLD_RX.exec(s);
+        if (!om) return null;
+        const mm = Number(om[3]);
+        const yymm = Number(om[2]) * 100 + mm;
+        if (mm < 1 || mm > 12) return null;
+        if (!(yymm >= 9107 || yymm <= 703)) return null;
+    }
+    return ver != null ? `${s}v${ver}` : s;
+}
+
+/** 判断两个原始 arXiv 标识是否指向同一篇论文（忽略版本、前缀与旧式 class）。 */
+export function isSameArxiv(
+    a: string | null | undefined,
+    b: string | null | undefined,
+): boolean {
+    const ka = canonArxivKey(a);
+    return !!ka && ka === canonArxivKey(b);
+}
+
+const EXTRACT_MAX_LEN = 240;
+const EDGE_PUNCT_RX =
+    /^[\s("'“‘\[<{《「『]+|[\s)"'”’\]>},.;:!?。，；：！？》」』]+$/g;
+const TRAIL_PUNCT_RX = /[.,;:!?。，；：！？]+$/;
+const EXTRACT_URL_RX =
+    /(?<![A-Za-z0-9+.-/:@])(?:https?:\/\/)?(?:[\w.-]+\.)?(?:arxiv\.org\/(?:abs|pdf|src|e-print|html|format)|(?:ar5iv|alphaxiv)\.org\/(?:abs|pdf|html)|hjfy\.top\/arxiv)\/[^\s)"'”’\]>},;。，；：！？]+/gi;
+const EXTRACT_PREFIXED_RX =
+    /(?:(?<![A-Za-z0-9+.-])(?:https?:\/\/(?:dx\.|www\.)?doi\.org\/|doi:\s*)?10\.48550\/ar[Xx]iv\.|(?<![A-Za-z0-9+.-/:@])(?:oai\s*:\s*arxiv\.org\s*:\s*|arxiv\s*(?::|\.(?!org\b))\s*))([^\s)"'”’\]>},;。，；：！？]+)/gi;
+const EXTRACT_OLD_RX =
+    /(?<![A-Za-z0-9./-])([a-zA-Z-]+(?:\.[A-Za-z][A-Za-z-]*)?\/\d{7}(?:[vV]\d{1,3})?(?:\.pdf)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])/g;
+
+function firstValid(text: string, rx: RegExp): string | null {
+    rx.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(text))) {
+        const cand = m[0].replace(TRAIL_PUNCT_RX, "");
+        const parsed = parseArxivId(cand);
+        if (parsed) return parsed;
+    }
+    return null;
+}
+
+/**
+ * 从选中文本或文献条目中提取首个合法 arXiv ID（统一经 parseArxivId 校验，
+ * 单一 era 闸）。默认截断 240 字符；多词散文句中的裸小数不识别，仅接受显式
+ * URL / `10.48550/arXiv.` / `oai:arXiv.org:` / `arXiv:` 前缀或旧式 `archive/7digits`。
+ */
+export function extractArxivId(
+    text: string | null | undefined,
+    opts?: { maxLen?: number },
+): string | null {
+    if (!text) return null;
+    const trimmed = text.trim();
+    const maxLen = opts?.maxLen ?? EXTRACT_MAX_LEN;
+    if (!trimmed || trimmed.length > maxLen) return null;
+
+    const direct = parseArxivId(trimmed);
+    if (direct) return direct;
+
+    const unwrapped = trimmed.replace(EDGE_PUNCT_RX, "");
+    if (unwrapped && unwrapped !== trimmed && !/\s/.test(unwrapped)) {
+        const parsed = parseArxivId(unwrapped);
+        if (parsed) return parsed;
+    }
+
+    return (
+        firstValid(trimmed, EXTRACT_URL_RX) ??
+        firstValid(trimmed, EXTRACT_PREFIXED_RX) ??
+        firstValid(trimmed, EXTRACT_OLD_RX)
+    );
 }

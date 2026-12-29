@@ -14,6 +14,7 @@ import {
     untrack,
 } from "solid-js";
 
+import type { Pos } from "../logic/alignment";
 import {
     capturePos,
     jumpTo,
@@ -56,10 +57,9 @@ const DBLCLICK_MAX_OPS = 150_000;
 const DBLCLICK_MAX_MS = 20;
 const ZOOM_BTN_SIZE = 26;
 const ZOOM_BTN_PAD = 8;
-const HOVER_IGNORE_SEL =
-    "a, button, input, textarea, select, .cite-card, .usage-card";
+const HOVER_IGNORE_SEL = "a, button, input, textarea, select, .reader-pop";
 const DBLCLICK_IGNORE_SEL =
-    ".textLayer span, a, button, input, .annotationLayer, .cite-card, .usage-card";
+    ".textLayer span, a, button, input, .annotationLayer, .reader-pop";
 
 interface LightboxState {
     pdfPage: LightboxPdfPage;
@@ -156,8 +156,47 @@ export default function PdfPane(props: PdfPaneProps) {
     });
 
     let geomCache: PageGeom[] | null = null;
+    let hasLayout = false;
     const invalidateGeom = () => {
         geomCache = null;
+    };
+
+    const canSync = (): boolean => {
+        const s = session();
+        const c = s?.viewer.container;
+        return (
+            !!s &&
+            !!c &&
+            s.loaded() &&
+            s.numPages() > 0 &&
+            untrack(() => props.visible !== false) &&
+            c.clientWidth > 0 &&
+            c.clientHeight > 0
+        );
+    };
+
+    const syncLayout = (targetPos?: Pos): boolean => {
+        if (!canSync()) return false;
+        const s = session()!;
+        const anchor =
+            targetPos ?? (hasLayout ? capturePos(handle) : undefined);
+        const viewer = s.viewer as unknown as {
+            defaultRenderingQueue?: boolean;
+            update(): void;
+        };
+        const prevQueue = viewer.defaultRenderingQueue;
+        viewer.defaultRenderingQueue = false;
+        try {
+            s.applyScale(untrack(() => props.scaleValue) ?? "page-width");
+            invalidateGeom();
+            if (anchor) jumpTo(handle, anchor);
+            hasLayout = true;
+        } finally {
+            if (prevQueue !== undefined)
+                viewer.defaultRenderingQueue = prevQueue;
+        }
+        viewer.update();
+        return true;
     };
 
     let edSelected = false;
@@ -179,8 +218,11 @@ export default function PdfPane(props: PdfPaneProps) {
             return destIndex;
         },
         pages(): PageGeom[] {
+            const s = session();
+            const c = s?.viewer.container;
+            if (!c || c.clientWidth <= 0) return [];
             if (geomCache) return geomCache;
-            const views = session()?.pageViews() ?? [];
+            const views = s?.pageViews() ?? [];
             const out: PageGeom[] = [];
             views.forEach((v, i) => {
                 if (v?.div)
@@ -198,6 +240,7 @@ export default function PdfPane(props: PdfPaneProps) {
         gotoPage: (n) => session()?.gotoPage(n),
         setScaleValue: (v) => session()?.setScaleValue(v),
         setScale: (v) => session()?.setScale(v),
+        syncLayout,
         capture() {
             return capturePos(this);
         },
@@ -285,14 +328,25 @@ export default function PdfPane(props: PdfPaneProps) {
         dests: () => destIndex.destNames,
     };
 
+    const paletteKeyOf = () => {
+        const th = currentPdfTheme();
+        return th
+            ? `${th.background}|${th.foreground}|${!!th.invertImages}`
+            : "";
+    };
+    let prevPaletteKey = "";
+
     onMount(() => {
+        prevPaletteKey = paletteKeyOf();
         const s = createPdfSession({
             url: untrack(() => props.url),
             container: containerEl,
             viewerEl,
-            scaleValue: () => props.scaleValue ?? "page-width",
             onReady() {
                 invalidateGeom();
+                if (canSync()) {
+                    syncLayout(props.takeTargetPos?.());
+                }
                 props.onReady?.(handle);
                 // Tier 1：仅扫当前视口页 ±2（打开 100 页仅扫 ≤5 页）
                 destIndex.scanWindow(s.pageNumber());
@@ -641,22 +695,36 @@ export default function PdfPane(props: PdfPaneProps) {
         });
     });
 
-    // 纸面色板变化 → applyTheme（切回 "none" 时自动 detach Blender；首挂已按当前色板渲染，跳过冗余 2× 重绘）
-    let prevPaletteKey: string | null = null;
+    // 纸面色板变化 → applyTheme（切回 "none" 时自动 detach Blender；首挂色板已在 createPdfSession 时记录）
     createEffect(() => {
         const s = session();
         if (!s || !s.loaded()) return;
-        const th = currentPdfTheme();
-        const key = th
-            ? `${th.background}|${th.foreground}|${!!th.invertImages}`
-            : "";
-        if (prevPaletteKey === null) {
-            prevPaletteKey = key;
-            return;
-        }
+        const key = paletteKeyOf();
         if (key === prevPaletteKey) return;
         prevPaletteKey = key;
         s.applyTheme();
+    });
+
+    // 可见性 false → true：0ms 同步重算布局并消费待恢复位置
+    let prevVisible = untrack(() => props.visible !== false);
+    createEffect(() => {
+        const vis = props.visible !== false;
+        const turnedVisible = vis && !prevVisible;
+        prevVisible = vis;
+        if (turnedVisible && canSync()) {
+            syncLayout(props.takeTargetPos?.());
+        }
+    });
+
+    // 缩放值变化：可见且完成首排后统一经 syncLayout 原子更新（untrack visible，避免与 visible effect 双触）
+    let prevScaleValue = untrack(() => props.scaleValue);
+    createEffect(() => {
+        const next = props.scaleValue;
+        if (next === prevScaleValue) return;
+        prevScaleValue = next;
+        if (untrack(() => props.visible !== false) && hasLayout) {
+            syncLayout();
+        }
     });
 
     // 几何缓存失效 + editingstateschanged + 翻页滑窗扫
@@ -668,6 +736,7 @@ export default function PdfPane(props: PdfPaneProps) {
             "scalechanging",
             "rotationchanging",
             "pagesinit",
+            "pagesloaded",
             "pagesdestroy",
         ]) {
             bus.on(ev, invalidateGeom);
@@ -689,22 +758,13 @@ export default function PdfPane(props: PdfPaneProps) {
         bus.on("editingstateschanged", onEdState);
         bus.on("pagechanging", onPageChange);
 
-        // 容器宽度变化（分栏切换 / 拖分割条 / 侧栏展开 / 从隐藏切可见）时，对相对适配缩放模式重算适配宽度
+        // 容器宽度变化（分栏拖条 / 侧栏展开）：仅在已可见且宽度变化 ≥2px 时防抖 80ms 重算相对缩放；
+        // 隐藏态与 false → true 切换分别由 canSync 与 visible effect 接管。
         const isRelativeScale = (sv: string) =>
             sv === "page-width" || sv === "page-fit" || sv === "auto";
         const container = s.viewer.container;
         let lastWidth = container.clientWidth;
         let fitTimer: number | undefined;
-        const reapplyFit = () => {
-            const cur = session();
-            if (!cur || cur.viewer.container !== container) return;
-            if (!cur.loaded() || cur.numPages() <= 0) return;
-            if ((cur.viewer as { pagesCount?: number }).pagesCount === 0)
-                return;
-            const sv = untrack(() => props.scaleValue) ?? "page-width";
-            if (!isRelativeScale(sv)) return;
-            cur.setScaleValue(sv);
-        };
 
         const ro =
             typeof ResizeObserver === "function"
@@ -720,21 +780,28 @@ export default function PdfPane(props: PdfPaneProps) {
                           return;
                       }
                       const wasHidden = lastWidth <= 0;
-                      if (!wasHidden && Math.abs(nextW - lastWidth) < 2) return;
+                      if (wasHidden) {
+                          lastWidth = nextW;
+                          if (
+                              !hasLayout &&
+                              untrack(() => props.visible !== false)
+                          ) {
+                              syncLayout(props.takeTargetPos?.());
+                          }
+                          return;
+                      }
+                      if (Math.abs(nextW - lastWidth) < 2) return;
                       lastWidth = nextW;
                       if (fitTimer !== undefined) {
                           window.clearTimeout(fitTimer);
                           fitTimer = undefined;
                       }
-                      if (wasHidden) {
-                          reapplyFit();
-                          invalidateGeom();
-                      } else {
-                          fitTimer = window.setTimeout(() => {
-                              fitTimer = undefined;
-                              reapplyFit();
-                          }, 80);
-                      }
+                      fitTimer = window.setTimeout(() => {
+                          fitTimer = undefined;
+                          const sv =
+                              untrack(() => props.scaleValue) ?? "page-width";
+                          if (isRelativeScale(sv)) syncLayout();
+                      }, 80);
                   })
                 : null;
         ro?.observe(container);
@@ -746,6 +813,7 @@ export default function PdfPane(props: PdfPaneProps) {
                 "scalechanging",
                 "rotationchanging",
                 "pagesinit",
+                "pagesloaded",
                 "pagesdestroy",
             ]) {
                 bus.off(ev, invalidateGeom);

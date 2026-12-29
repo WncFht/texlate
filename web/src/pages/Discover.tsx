@@ -12,7 +12,7 @@ import { createDebouncedAxSearch } from "../arxivSearch";
 import { taskStore } from "../stores/tasks";
 import { canRead, matchesPaper, paperLabel, searchWords } from "../library";
 import Link from "../components/Link";
-import { readerHrefWithFrom, hrefOf, navigate } from "../router";
+import { hrefOf, navigate } from "../router";
 import {
     arxivCardId,
     dedup,
@@ -20,7 +20,7 @@ import {
     readFeedCache,
     writeFeedCache,
 } from "../discover/feed";
-import { parseArxivId } from "../home/search";
+import { parseArxivId } from "../arxivId";
 import { RefTaskChip } from "../components/RefTaskChip";
 import { t } from "../i18n";
 
@@ -397,7 +397,10 @@ export default function Discover() {
                                 {(row) => (
                                     <Link
                                         class="disc-hit disc-local"
-                                        to={readerHrefWithFrom(row.task_id)}
+                                        to={hrefOf({
+                                            page: "reader",
+                                            taskId: row.task_id,
+                                        })}
                                     >
                                         <span class="disc-hit-body">
                                             {paperLabel(row)}

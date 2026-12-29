@@ -50,6 +50,24 @@
         "title": "AcceptedResponse",
         "type": "object"
       },
+      "AlignResponse": {
+        "description": "``GET /api/task/{task_id}/align`` 响应。",
+        "properties": {
+          "sentmap_url": {
+            "title": "Sentmap Url",
+            "type": "string"
+          },
+          "seqpos": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeqPosEntry"
+            },
+            "title": "Seqpos",
+            "type": "object"
+          }
+        },
+        "title": "AlignResponse",
+        "type": "object"
+      },
       "Alignment": {
         "description": "嵌入在 ``dual.json`` 与阅读器元数据中的跨栏对齐表。",
         "properties": {
@@ -2054,6 +2072,10 @@
       "ReaderInfoResponse": {
         "description": "``GET /api/task/{task_id}/reader`` 响应。",
         "properties": {
+          "align_pending": {
+            "title": "Align Pending",
+            "type": "boolean"
+          },
           "alignment": {
             "$ref": "#/components/schemas/Alignment"
           },
@@ -4470,6 +4492,46 @@
         "summary": "Task Get"
       }
     },
+    "/api/task/{task_id}/align": {
+      "get": {
+        "description": "合并同任务并发对位请求并懒算返回 ``{seqpos, sentmap_url?}``。",
+        "operationId": "align_get_api_task__task_id__align_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlignResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Align Get"
+      }
+    },
     "/api/task/{task_id}/cancel": {
       "post": {
         "description": "ACTIVE → cancelled；跑中任务 cancel asyncio task + done 事件。",
@@ -4751,7 +4813,7 @@
     },
     "/api/task/{task_id}/reader": {
       "get": {
-        "description": "返回阅读器元数据 ``{documents, alignment, seqpos, reading, view, dual_url, sentmap_url?}``。",
+        "description": "返回阅读器元数据（仅查缓存不触发同步对位；缓存未命中时标记 ``align_pending``）。",
         "operationId": "reader_get_api_task__task_id__reader_get",
         "parameters": [
           {

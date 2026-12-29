@@ -40,6 +40,7 @@ export interface PaneHandle extends PaneLike {
     capture(): Pos;
     jump(pos: Pos, viewportFrac?: number): void;
     scrollTopFor(pos: Pos): number | null;
+    syncLayout?(targetPos?: Pos): boolean;
     openFind?(query?: string): void;
     goToDest?(dest: unknown, source?: NavJumpSource): void;
     mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
@@ -77,7 +78,9 @@ export interface PdfPaneProps {
     url: string;
     side: DocId;
     active?: boolean;
-    /** 初始/当前缩放值（例如 "page-width"、"page-fit"、"150%"），供 pagesinit 读取 */
+    visible?: boolean;
+    takeTargetPos?: () => Pos | undefined;
+    /** 当前缩放值（例如 "page-width"、"page-fit"、"150%"），由 syncLayout 统一落地 */
     scaleValue?: string;
     citeIndex?: CiteIndex;
     citeMeta?(key: string): RefMeta | undefined;

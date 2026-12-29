@@ -19,11 +19,11 @@ import { usePdfCards } from "../reader/pdf/pdfCards";
 import type { PdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import type { PdfSession } from "../reader/pdf/pdfSession";
 import { createReaderStore } from "../reader/state/readerStore";
-import { resetRouterForTest } from "../router";
+import { api, type ReaderInfo } from "../api/client";
+import { navigate, resetRouterForTest } from "../router";
 import { createNavController } from "../reader/state/navController";
 import { createCommandBus } from "../reader/state/commandBus";
 import { SentAlignSession } from "../reader/align/sentAlign";
-import { api, type ReaderInfo } from "../api/client";
 import { taskStore } from "../stores/tasks";
 import { snap } from "./fakes";
 
@@ -422,10 +422,11 @@ describe("W2 P1: commandBus stats/share 互斥与隐藏栏 EscStack 过滤", () 
     });
 });
 
-describe("W2 P1: navController 同任务 ?seq= / ?from= 响应式与 returnToSrc", () => {
-    it("hashchange 动态更新 fromTask 并在同任务切换 ?seq=N 时立即跳转已挂载窗格", async () => {
-        window.history.replaceState(null, "", "#/reader/t_nav?from=t_src");
+describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式与 returnToSrc", () => {
+    it("history.state.texlateFrom 驱动 fromTask 并在同任务切换 ?seq=N 时立即跳转已挂载窗格", async () => {
+        window.history.replaceState({ texlateIdx: 0 }, "", "#/reader/t_src");
         resetRouterForTest();
+        navigate({ page: "reader", taskId: "t_nav" });
         const jump = vi.fn();
         const handle = {
             side: "translated" as const,
@@ -474,26 +475,20 @@ describe("W2 P1: navController 同任务 ?seq= / ?from= 响应式与 returnToSrc
             expect(store.dual()?.chunks).toHaveLength(2);
             expect(nav.fromTask()).toBe("t_src");
 
-            window.history.replaceState(null, "", "#/reader/t_nav?seq=2");
+            window.history.replaceState(
+                { texlateIdx: 1, texlateFrom: "t_src" },
+                "",
+                "#/reader/t_nav?seq=2",
+            );
             window.dispatchEvent(new Event("hashchange"));
-            expect(nav.fromTask()).toBeNull();
             expect(jump).toHaveBeenCalledWith({ page: 2, fraction: 0 });
 
-            // returnToSrc 使用 replaceState 回到来源任务
-            window.history.replaceState(
-                null,
-                "",
-                "#/reader/t_nav?from=t_origin",
-            );
-            window.dispatchEvent(new Event("hashchange"));
-            expect(nav.fromTask()).toBe("t_origin");
-            const replaceSpy = vi.spyOn(window.history, "replaceState");
+            // returnToSrc 直接委托 goBack()（history.back）
+            const backSpy = vi
+                .spyOn(window.history, "back")
+                .mockImplementation(() => {});
             nav.returnToSrc();
-            expect(replaceSpy).toHaveBeenCalledWith(
-                { texlateIdx: 0 },
-                "",
-                "#/reader/t_origin",
-            );
+            expect(backSpy).toHaveBeenCalledTimes(1);
             dispose();
         });
         vi.unstubAllGlobals();
@@ -565,11 +560,11 @@ describe("W2 P1: readerStore preserveReading 版本变更保留滚动位 + reade
                 skipSnapshot: true,
             });
             expect(readerSpy).toHaveBeenCalledTimes(2);
-            expect(store.consumePendingRestorePos("translated")).toMatchObject({
+            expect(store.takePendingPos("translated")).toMatchObject({
                 page: 2,
                 fraction: 0.2,
             });
-            expect(store.consumePendingRestorePos("translated")).toBeNull();
+            expect(store.takePendingPos("translated")).toBeUndefined();
             // 清理 taskStore 状态避免污染其他用例
             taskStore.upsert(snap("t_keep", { status: "done" }));
             dispose();

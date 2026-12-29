@@ -11,7 +11,7 @@
 // 以 citeMeta 回调注入卡片。
 
 import type { DualJson, RefMeta } from "../../api/client";
-import { canonArxivKey } from "../../arxivId";
+import { canonArxivKey, extractArxivId } from "../../arxivId";
 import { PH_TOKEN_RX, phText, RESIDUE_RULES } from "../logic/markdown";
 
 export type { RefMeta };
@@ -39,30 +39,12 @@ export interface CiteIndex {
 const BIBITEM_VAL_RX = /^\\bibitem\b/;
 const BIBITEM_KEY_RX = /\\bibitem\s*(?:\[([^\]]*)\]\s*)?\{([^}]*)\}/;
 
-/** 新式 arXiv ID：YYMM.NNNNN——yymm 硬约束（year∈91..今年 | month∈01..12）
-    防 `\d{4}.\d{4}` 式误报（research §3.1） */
-function validNewArxivId(yymm: string): boolean {
-    const yy = Number(yymm.slice(0, 2));
-    const mm = Number(yymm.slice(2, 4));
-    const curYY = new Date().getFullYear() % 100;
-    const okYY = (yy >= 91 && yy <= 99) || (yy >= 0 && yy <= curYY);
-    return okYY && mm >= 1 && mm <= 12;
-}
-
 /** 条目文本 → arXiv ID / DOI（本地抽取行动链接 + 远端解析的键） */
 export function extractRefIds(text: string): {
     arxivId?: string;
     doi?: string;
 } {
-    let arxivId: string | undefined;
-    const m1 =
-        /(?:arxiv\.org\/(?:abs|pdf)\/|arXiv[:\s])([a-z-]+\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?/i.exec(
-            text,
-        ) ?? /\b(\d{4}\.\d{4,5})(?:v\d+)?\b/.exec(text);
-    if (m1) {
-        const id = m1[1];
-        if (id.includes("/") || validNewArxivId(id.slice(0, 4))) arxivId = id;
-    }
+    const arxivId = extractArxivId(text, { maxLen: Infinity }) ?? undefined;
     // 匹配裸 DOI（不带 doi.org/ 或 doi: 前缀的形式），与带前缀分支保持一致并在尾部剥离标点
     const m2 =
         /(?:doi\.org\/|doi[:\s]+)(10\.\d{4,9}\/\S+)/i.exec(text) ??

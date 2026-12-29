@@ -44,7 +44,7 @@ import type { DocId, Pos } from "../logic/alignment";
 
 const DRAG_GUARD_PX = 5;
 const HOVER_THROTTLE_MS = 50;
-const INTERACTIVE_SEL = "a, button, .annotationLayer, .cite-card, .usage-card";
+const INTERACTIVE_SEL = "a, button, .annotationLayer, .reader-pop";
 
 const docIdOf = (side: SaSide): DocId =>
     side === "zh" ? "translated" : "original";

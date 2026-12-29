@@ -2,47 +2,14 @@
 // 样式：discover.css / cite.css（零内联样式）；文案直读 t.cite.* / t.citeTran.*。
 
 import { createSignal, Show } from "solid-js";
-import { api, apiErrText, isFailed, type TaskSnapshot } from "../api/client";
+import { api, apiErrText, type TaskSnapshot } from "../api/client";
 import { taskStore } from "../stores/tasks";
 import type { TaskLive } from "../stores/liveFrames";
 import { toast } from "../stores/toastStore";
 import Link from "./Link";
-import { navigate, readerHrefWithFrom } from "../router";
+import { hrefOf, navigate } from "../router";
 import { fmt, t } from "../i18n";
-import { canRead } from "../library";
-
-type RefPhase = "idle" | "queued" | "running" | "done" | "failed" | "needsAuth";
-
-interface ChipView {
-    phase: RefPhase;
-    pct: number;
-    taskId?: string;
-    failedChunks: number;
-    stage?: string;
-}
-
-const projectView = (
-    row: TaskSnapshot | undefined,
-    live?: TaskLive | undefined,
-): ChipView => {
-    if (!row) {
-        return { phase: "idle", pct: 0, failedChunks: 0 };
-    }
-    const st = row.status;
-    const stage = live?.stage?.stage ?? row.stage ?? undefined;
-    const failedChunks =
-        live?.chunk?.failed ??
-        live?.done?.stats?.chunks_failed ??
-        row.counters?.failed ??
-        0;
-    const base = { taskId: row.task_id, failedChunks, stage };
-    if (st === "queued") return { ...base, phase: "queued", pct: 0 };
-    if (canRead(row)) return { ...base, phase: "done", pct: 100 };
-    if (st === "needs_auth") return { ...base, phase: "needsAuth", pct: 0 };
-    if (isFailed(st))
-        return { ...base, phase: "failed", pct: row.progress ?? 0 };
-    return { ...base, phase: "running", pct: row.progress ?? 0 };
-};
+import { refViewOf, type RefView } from "../library";
 
 export interface RefTaskChipProps {
     arxivId: string;
@@ -59,8 +26,8 @@ export function RefTaskChip(props: RefTaskChipProps) {
     const row = () => props.task?.() ?? taskStore.taskByArxiv(props.arxivId);
     const liveOf = (r: TaskSnapshot | undefined) =>
         r ? taskStore.live(r.task_id) : undefined;
-    const view = (): ChipView =>
-        projectView(row(), props.live?.() ?? liveOf(row()));
+    const view = (): RefView =>
+        refViewOf(row(), props.live?.() ?? liveOf(row()));
 
     const retryDefault = async (taskId: string) => {
         try {
@@ -93,10 +60,19 @@ export function RefTaskChip(props: RefTaskChipProps) {
                 (props.retry ?? retryDefault)(v.taskId),
             ).finally(() => setBusy(false));
         } else if (v.phase === "needsAuth" && v.taskId) {
-            (props.onAuth ?? ((id) => navigate(readerHrefWithFrom(id))))(
-                v.taskId,
-            );
+            (
+                props.onAuth ??
+                ((id) => navigate(hrefOf({ page: "reader", taskId: id })))
+            )(v.taskId);
         }
+    };
+
+    const linkHref = () => {
+        const v = view();
+        if (!v.taskId) return undefined;
+        if (v.phase === "done" || v.phase === "queued" || v.phase === "running")
+            return hrefOf({ page: "reader", taskId: v.taskId });
+        return undefined;
     };
 
     const label = (): string => {
@@ -105,8 +81,9 @@ export function RefTaskChip(props: RefTaskChipProps) {
             case "queued":
                 return t.cite.queued;
             case "running":
-                return v.stage === "compiling"
-                    ? t.citeTran.compiling
+                if (v.stage === "compiling") return t.citeTran.compiling;
+                return v.pct > 0
+                    ? `${t.cite.translating} ${Math.round(v.pct)}%`
                     : t.cite.translating;
             case "done":
                 return t.cite.openZh;
@@ -125,7 +102,7 @@ export function RefTaskChip(props: RefTaskChipProps) {
             fallback={null}
         >
             <Show
-                when={view().phase === "done" && view().taskId}
+                when={linkHref()}
                 fallback={
                     <button
                         type="button"
@@ -134,41 +111,45 @@ export function RefTaskChip(props: RefTaskChipProps) {
                             [`is-${view().phase}`]: true,
                             busy: busy(),
                         }}
-                        disabled={
-                            busy() ||
-                            view().phase === "queued" ||
-                            view().phase === "running"
-                        }
+                        disabled={busy()}
+                        onClick={onClick}
+                    >
+                        {label()}
+                    </button>
+                }
+            >
+                {(href) => (
+                    <Link
+                        class="ref-task-chip"
+                        classList={{ [`is-${view().phase}`]: true }}
+                        to={href()}
                         title={
                             view().phase === "running"
                                 ? `${view().pct}%`
                                 : undefined
                         }
-                        onClick={onClick}
                     >
                         {label()}
                         <Show when={view().phase === "queued"}>…</Show>
-                    </button>
-                }
-            >
-                <Link
-                    class="ref-task-chip is-done"
-                    to={readerHrefWithFrom(view().taskId ?? "")}
-                >
-                    {label()}
-                    <Show when={view().failedChunks > 0}>
-                        <span class="ref-chip-badge">
-                            {fmt(
-                                view().failedChunks === 1
-                                    ? t.citeTran.failedChunksOne
-                                    : t.citeTran.failedChunks,
-                                {
-                                    n: view().failedChunks,
-                                },
-                            )}
-                        </span>
-                    </Show>
-                </Link>
+                        <Show
+                            when={
+                                view().phase === "done" &&
+                                view().failedChunks > 0
+                            }
+                        >
+                            <span class="ref-chip-badge">
+                                {fmt(
+                                    view().failedChunks === 1
+                                        ? t.citeTran.failedChunksOne
+                                        : t.citeTran.failedChunks,
+                                    {
+                                        n: view().failedChunks,
+                                    },
+                                )}
+                            </span>
+                        </Show>
+                    </Link>
+                )}
             </Show>
         </Show>
     );

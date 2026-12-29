@@ -12,17 +12,11 @@ import {
     untrack,
 } from "solid-js";
 import { api, type ReadingState } from "../../api/client";
-import {
-    currentHistoryFrom,
-    currentHistoryIdx,
-    hrefOf,
-    navigate,
-    route,
-} from "../../router";
+import { currentHistoryFrom, goBack, navSeq, route } from "../../router";
 import { taskStore } from "../../stores/tasks";
 import type { Mode } from "../chrome/Toolbar";
 import { other, type DocId, type Pos } from "../logic/alignment";
-import { clamp, zoomToFontPx } from "../logic/paneUtils";
+import { clamp } from "../logic/paneUtils";
 import {
     capturePos,
     jumpTo,
@@ -32,11 +26,13 @@ import {
     type NavEntry,
     type NavJumpSource,
 } from "../logic/sync";
-import type { PaneHandle } from "../pdf/pdfAnchors";
 import { seqPos } from "../pdf/pdfSeq";
-import type { HtmlPaneHandle } from "../panes/HtmlPane";
-import type { DomPaneHandle } from "../panes/DomPane";
-import type { AnyHandle, ReaderStore } from "./readerStore";
+import {
+    readReadingCache,
+    writeReadingCache,
+    type AnyHandle,
+    type ReaderStore,
+} from "./readerStore";
 
 const JUMPBACK_PX = 500;
 const SAVE_DEBOUNCE_MS = 1000;
@@ -57,9 +53,7 @@ export function createNavController(store: ReaderStore) {
     let navEpoch = 0;
     let saveTimer = 0;
     let driftRaf = 0;
-    let modeJumpRaf = 0;
-    let pendingJump: { from: DocId; pos: Pos } | null = null;
-    let guideReturn: { from: DocId; pos: Pos } | null = null;
+    let pendingHoldAfterJump = false;
 
     interface PendingMirrorItem {
         dest: unknown;
@@ -84,6 +78,10 @@ export function createNavController(store: ReaderStore) {
         pendingMirror.clear();
     };
     const navStack = new NavStack();
+    const initCache = readReadingCache(untrack(store.taskId));
+    if (initCache?.navEntries?.length) {
+        navStack.restore(initCache.navEntries, initCache.navIdx ?? -1);
+    }
     const scrolledSides = new Set<DocId>();
 
     const bumpMute = (ms: number) => {
@@ -92,11 +90,6 @@ export function createNavController(store: ReaderStore) {
     };
 
     const navMuteUntil = () => muteUntilAt;
-    const consumePendingJump = () => {
-        const j = pendingJump;
-        pendingJump = null;
-        return j;
-    };
     const consumePendingMirror = (side: DocId) => {
         clearMirrorTimer(side);
         const pd = pendingMirror.get(side);
@@ -135,6 +128,12 @@ export function createNavController(store: ReaderStore) {
             }
         }
         if (Object.keys(positions).length === 0) return;
+        const docVer = store.info()?.documents.translated?.version;
+        const prevCached = readReadingCache(store.taskId());
+        const prevPos =
+            prevCached && prevCached.reading.document_version === docVer
+                ? prevCached.reading.positions
+                : undefined;
         const state: ReadingState = {
             positions,
             active: store.active(),
@@ -142,8 +141,14 @@ export function createNavController(store: ReaderStore) {
             zoom: store.zoom(),
             sync: store.syncing(),
             swapped: store.swapped(),
-            document_version: store.info()?.documents.translated?.version,
+            document_version: docVer,
         };
+        const snap = navStack.snapshot();
+        writeReadingCache(store.taskId(), {
+            reading: { ...state, positions: { ...prevPos, ...positions } },
+            navEntries: snap.entries,
+            navIdx: snap.idx,
+        });
         void api
             .putPosition(store.taskId(), state, opts)
             .catch(() => undefined);
@@ -163,8 +168,8 @@ export function createNavController(store: ReaderStore) {
         if (saveTimer) {
             window.clearTimeout(saveTimer);
             saveTimer = 0;
-            saveNow();
         }
+        saveNow({ keepalive: true });
     };
 
     // ---------- 漂移与跳回 ----------
@@ -420,9 +425,10 @@ export function createNavController(store: ReaderStore) {
     };
 
     const fromTask = createMemo<string | null>(() => {
-        const r = route();
-        if (r.page !== "reader" || r.taskId !== store.taskId()) return null;
-        return r.from && r.from !== store.taskId() ? r.from : null;
+        route();
+        navSeq();
+        const f = currentHistoryFrom();
+        return f && f !== store.taskId() ? f : null;
     });
     const deepSeq = createMemo<number | null>(() => {
         const r = route();
@@ -431,14 +437,7 @@ export function createNavController(store: ReaderStore) {
     });
 
     const returnToSrc = () => {
-        const f = fromTask();
-        if (!f) return;
-        // 站内从来源任务跳转而来时优先走浏览器后退，完整保留 A → B → C 回程链
-        if (currentHistoryIdx() > 0 && currentHistoryFrom() === f) {
-            window.history.back();
-            return;
-        }
-        navigate(hrefOf({ page: "reader", taskId: f }), { replace: true });
+        goBack();
     };
 
     const applyNavEntry = (entry: NavEntry, field: "pre" | "post") => {
@@ -528,6 +527,10 @@ export function createNavController(store: ReaderStore) {
         if (!a || !b) return;
         const e = new SyncEngine(a, b, store.mapper(), navMuteUntil);
         e.syncing = untrack(store.syncing);
+        if (pendingHoldAfterJump) {
+            pendingHoldAfterJump = false;
+            e.holdAfterJump();
+        }
         engine = e;
         onCleanup(() => e.dispose());
     });
@@ -549,24 +552,6 @@ export function createNavController(store: ReaderStore) {
         if (!on) updateDrift();
         persistPosition();
     };
-
-    const applyZoomTo = (h: AnyHandle | undefined, z: string) => {
-        if (!h || !z) return;
-        const ph = h as PaneHandle;
-        if (ph.setScaleValue) {
-            if (z.endsWith("%")) ph.setScale(Number(z.slice(0, -1)) / 100);
-            else ph.setScaleValue(z);
-            return;
-        }
-        (h as HtmlPaneHandle | DomPaneHandle).setFontSize?.(zoomToFontPx(z));
-    };
-
-    createEffect(() => {
-        const z = store.zoom();
-        for (const side of ["original", "translated"] as const) {
-            applyZoomTo(store.handles()[side], z);
-        }
-    });
 
     const applyZoom = (z: string) => {
         store.setZoom(z);
@@ -637,11 +622,11 @@ export function createNavController(store: ReaderStore) {
     const closeHiddenOverlays = (next: Mode) => {
         for (const s of ["original", "translated"] as const) {
             if (next === "split" || next === s) continue;
-            const h = store.handles()[s] as
-                PaneHandle | DomPaneHandle | undefined;
+            const h = store.handles()[s];
+            if (!h || !("escOpen" in h) || !("escClose" in h)) continue;
             for (const layer of ["cite", "find", "info"] as const) {
                 try {
-                    if (h?.escOpen?.(layer)) h.escClose?.(layer);
+                    if (h.escOpen?.(layer)) h.escClose?.(layer);
                 } catch {
                     /* 拆解期跳过 */
                 }
@@ -652,81 +637,90 @@ export function createNavController(store: ReaderStore) {
     const planModeChange = (next: Mode, opts?: { skipAutoJump?: boolean }) => {
         if (next === store.mode()) return;
         closeHiddenOverlays(next);
-        if (modeJumpRaf) {
-            window.cancelAnimationFrame(modeJumpRaf);
-            modeJumpRaf = 0;
+        const curMode = store.mode();
+        if (curMode === "original" || curMode === "translated") {
+            store.setActive(curMode);
         }
         if (next === "guide") {
             if (!store.task()?.arxiv_id) return;
-            const src =
-                store.handles()[store.active()] ??
-                store.handles().original ??
-                store.handles().translated;
-            guideReturn =
-                src && store.paneVisible(src.side)
-                    ? { from: src.side, pos: capturePos(src) }
-                    : null;
-            pendingJump = null;
             saveNow();
             clearSaveTimer();
             store.setMode(next);
             return;
         }
-        const ticket = store.mode() === "guide" ? guideReturn : null;
-        guideReturn = null;
-        if (opts?.skipAutoJump) {
-            pendingJump = null;
-        } else {
-            const src = ticket
-                ? null
-                : (store.handles()[store.active()] ??
-                  store.handles().original ??
-                  store.handles().translated);
-            const from = ticket?.from ?? src?.side;
-            const pos = ticket?.pos ?? (src ? capturePos(src) : null);
-            if (from && pos) {
-                const target: DocId = next === "split" ? other(from) : next;
-                const dst = store.handles()[target];
-                if (dst) {
-                    const to =
-                        from === target ? pos : store.mapper()(pos, from);
-                    const wasHidden = !store.paneVisible(target);
-                    const runJump = () => {
-                        modeJumpRaf = 0;
-                        if (store.handles()[target] !== dst) return;
-                        try {
-                            onNavBegin();
-                            dst.jump(to);
-                            engine?.holdAfterJump();
-                        } catch {
-                            /* 窗格已卸载，跳过迟到跳转 */
-                        }
-                    };
-                    if (wasHidden) {
-                        // 等待双帧 rAF：让 PdfPane 的 ResizeObserver 先完成 wasHidden -> reapplyFit + invalidateGeom
-                        modeJumpRaf = requestAnimationFrame(() => {
-                            modeJumpRaf = requestAnimationFrame(runJump);
-                        });
-                    } else {
-                        modeJumpRaf = requestAnimationFrame(runJump);
+        const fromGuide = curMode === "guide";
+        let srcSide: DocId | undefined;
+        let pos: Pos | null = null;
+        if (!opts?.skipAutoJump) {
+            if (fromGuide) {
+                srcSide = store.active();
+                const cached = readReadingCache(store.taskId());
+                pos =
+                    cached?.reading.positions?.[srcSide] ??
+                    store.info()?.reading?.positions?.[srcSide] ??
+                    null;
+            } else {
+                const src =
+                    store.handles()[store.active()] ??
+                    store.handles().original ??
+                    store.handles().translated;
+                srcSide = src?.side;
+                if (src) {
+                    try {
+                        pos = capturePos(src);
+                    } catch {
+                        pos = null;
                     }
-                } else {
-                    pendingJump = { from, pos };
                 }
             }
         }
         onNavBegin();
+        if (srcSide && pos) {
+            const targetSide: DocId = next === "split" ? other(srcSide) : next;
+            const targetPos =
+                srcSide === targetSide ? pos : store.mapper()(pos, srcSide);
+            store.setPendingPos(targetSide, targetPos);
+            pendingHoldAfterJump = next === "split";
+            store.setMode(next);
+            const dst = store.handles()[targetSide];
+            if (dst && store.paneVisible(targetSide)) {
+                const pending = store.takePendingPos(targetSide);
+                if (pending) {
+                    if ("syncLayout" in dst && dst.syncLayout) {
+                        if (!dst.syncLayout(pending)) {
+                            store.setPendingPos(targetSide, pending);
+                        }
+                    } else {
+                        try {
+                            dst.jump(pending);
+                            engine?.holdAfterJump();
+                        } catch {
+                            /* 窗格已卸载，跳过迟到跳转 */
+                        }
+                    }
+                }
+            }
+            if (next === "split") engine?.holdAfterJump();
+            persistPosition();
+            return;
+        }
+        pendingHoldAfterJump = next === "split";
         store.setMode(next);
         if (next === "split") engine?.holdAfterJump();
-        if (next !== "split") store.setActive(next as DocId);
         persistPosition();
     };
 
-    // 切换任务时清空上一篇的跳转返回栈与待发镜像
+    // 切换任务时清空上一篇的跳转返回栈与待发镜像，并按 readingCache 恢复新任务栈
     createEffect(
         on(
             () => store.taskId(),
-            () => clearNav(),
+            (id) => {
+                clearNav();
+                const c = readReadingCache(id);
+                if (c?.navEntries?.length) {
+                    navStack.restore(c.navEntries, c.navIdx ?? -1);
+                }
+            },
             { defer: true },
         ),
     );
@@ -778,7 +772,6 @@ export function createNavController(store: ReaderStore) {
         engine?.dispose();
         engine = null;
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
-        if (modeJumpRaf) window.cancelAnimationFrame(modeJumpRaf);
         clearAllMirrorTimers();
         flushSave();
     });
@@ -792,7 +785,6 @@ export function createNavController(store: ReaderStore) {
         setSplitPct,
         navStack,
         navMuteUntil,
-        consumePendingJump,
         consumePendingMirror,
         holdAfterJump,
         onNavBegin,

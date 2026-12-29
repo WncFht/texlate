@@ -46,6 +46,7 @@ const baseHit = (): HitCtx => ({
     sel: {
         text: "hello",
         trimmed: "hello",
+        arxivId: null,
         inChunk: true,
         chunks: ["0"],
         range: null,

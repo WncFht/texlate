@@ -293,9 +293,8 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             surfaceEl: container,
             hostEl: paneEl,
             scrollEl: container,
-            cardSel: ".cite-card, .usage-card",
-            focusableInCardSel:
-                ".cite-card button, .cite-card a[href], .usage-card button, .usage-card a[href]",
+            cardSel: ".reader-pop",
+            focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
             isOpen: () => card() != null || ucard() != null,
             captureClick: true,
             resolve(target) {

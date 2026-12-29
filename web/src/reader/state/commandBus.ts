@@ -14,10 +14,13 @@ import {
     onCleanup,
     onMount,
 } from "solid-js";
-import { type DualChunk, type KeptRef } from "../../api/client";
+import { api, type DualChunk, type KeptRef } from "../../api/client";
+import { isSameArxiv, parseArxivId } from "../../arxivId";
+import { refViewOf } from "../../library";
 import { settingsStore } from "../../stores/settings";
+import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
-import { hrefOf } from "../../router";
+import { hrefOf, navigate } from "../../router";
 import { fmt, t } from "../../i18n";
 import { other, type DocId, type Pos } from "../logic/alignment";
 import { cleanPdfCopyText, unmaskPlainChunk } from "../logic/cleanCopyText";
@@ -50,6 +53,11 @@ import { createCursorHost } from "../cmd/cursor";
 import { attachInspect, type InspectHandle } from "../cmd/inspect";
 import { cmdLabel, menuItemsFor, useContextMenu } from "../chrome/ContextMenu";
 import type { FloatBarApi, FloatBarItem } from "../chrome/FloatBar";
+import {
+    attachHoverCard,
+    type HoverCardCtl,
+    type RectLike,
+} from "../cards/PopoverCard";
 import type { PaneHandle } from "../pdf/pdfAnchors";
 import type { DomPaneHandle } from "../panes/DomPane";
 import {
@@ -131,6 +139,11 @@ export function createCommandBus(
         hit: HitCtx;
     } | null>(null);
     const [latexCard, setLatexCard] = createSignal<LatexCardState | null>(null);
+    const [arxivCard, setArxivCard] = createSignal<{
+        id: string;
+        rect: RectLike;
+    } | null>(null);
+    let arxivHoverCtl: HoverCardCtl | null = null;
     let refsDismiss: (() => void) | null = null;
     const setRefsDismiss = (fn: (() => void) | null) => {
         refsDismiss = fn;
@@ -236,7 +249,10 @@ export function createCommandBus(
             };
         },
         hasCredential: () => settingsStore.hasCredential(),
-        onNeedAuth: () => setRefsOpen(true),
+        onNeedAuth: () =>
+            toast.err(t.citeTran.toastAuth, {
+                action: { label: t.nav.settings, href: "#/settings" },
+            }),
     });
 
     const refsCount = (): number => {
@@ -274,6 +290,59 @@ export function createCommandBus(
         when: "cite.targetKind == 'bib'",
         run: () => {
             setRefsOpen(true);
+        },
+    });
+
+    const arxivBarLabel = (id: string): string => {
+        const row = taskStore.taskByArxiv(id);
+        const v = refViewOf(row, row ? taskStore.live(row.task_id) : undefined);
+        switch (v.phase) {
+            case "queued":
+                return `${t.cite.queued}… · ${id}`;
+            case "running":
+                return v.pct > 0
+                    ? `${t.cite.translating} ${Math.round(v.pct)}% · ${id}`
+                    : `${t.cite.translating} · ${id}`;
+            case "done":
+                return `${t.cite.openZh} ${id}`;
+            case "failed":
+                return `${t.cite.retryRef} ${id}`;
+            case "needsAuth":
+                return `${t.citeTran.authKeyCta} · ${id}`;
+            default:
+                return `${t.cite.translate} ${id}`;
+        }
+    };
+
+    reg.register({
+        id: "sel.arxiv",
+        title: "cite.translate",
+        sec: "sel",
+        bar: true,
+        when: "sel.arxivId",
+        run: async (c) => {
+            const id = c.hit.sel.arxivId;
+            if (!id) return;
+            const row = taskStore.taskByArxiv(id);
+            const v = refViewOf(
+                row,
+                row ? taskStore.live(row.task_id) : undefined,
+            );
+            if (v.phase === "idle") {
+                await ct.submit(id);
+            } else if (v.phase === "failed" && v.taskId) {
+                const res = await api.retry(v.taskId);
+                taskStore.resetLive(v.taskId, { pin: false });
+                taskStore.patch(v.taskId, {
+                    status: res.status,
+                    stage: undefined,
+                    message: undefined,
+                    error: null,
+                    progress: 0,
+                });
+            } else if (v.taskId) {
+                navigate(hrefOf({ page: "reader", taskId: v.taskId }));
+            }
         },
     });
 
@@ -394,6 +463,7 @@ export function createCommandBus(
             chunkText,
             zhUntranslated,
             citeIndex: store.citeIndex(),
+            currentArxivId: store.task()?.arxiv_id ?? null,
             dests: pdf?.dests?.(),
             normalizePdfText: pdf?.session
                 ? (raw) =>
@@ -465,15 +535,19 @@ export function createCommandBus(
         const hit = snap(aEl);
         const cmd = makeCmdCtx(hit, depsFor(hit));
         barCtx = cmd;
-        return reg
-            .enabled(cmd)
-            .filter((c) => c.bar)
-            .slice(0, 5)
-            .map((c) => ({
-                id: c.id,
-                label: cmdLabel(c),
-                hint: c.keys?.[0],
-            }));
+        const items = reg.enabled(cmd).filter((c) => c.bar);
+        items.sort(
+            (a, b) =>
+                Number(b.id === "sel.arxiv") - Number(a.id === "sel.arxiv"),
+        );
+        return items.slice(0, 5).map((c) => ({
+            id: c.id,
+            label:
+                c.id === "sel.arxiv" && hit.sel.arxivId
+                    ? arxivBarLabel(hit.sel.arxivId)
+                    : cmdLabel(c),
+            hint: c.keys?.[0],
+        }));
     };
 
     const barAction = (id: string) => {
@@ -521,7 +595,9 @@ export function createCommandBus(
                       label: (c, cctx) =>
                           c.id === "cite.jump"
                               ? citeJumpLabel(cctx.hit)
-                              : undefined,
+                              : c.id === "sel.arxiv" && cctx.hit.sel.arxivId
+                                ? arxivBarLabel(cctx.hit.sel.arxivId)
+                                : undefined,
                       onError: () => toast.err(t.menu.actionFailed),
                   })
                 : [],
@@ -652,6 +728,7 @@ export function createCommandBus(
         isOpen: () =>
             menuCard() != null ||
             latexCard() != null ||
+            arxivCard() != null ||
             refsOpen() ||
             forEachEsc("escOpen", "cite"),
         close: () => {
@@ -661,6 +738,10 @@ export function createCommandBus(
             }
             if (latexCard() != null) {
                 setLatexCard(null);
+                return;
+            }
+            if (arxivCard() != null) {
+                arxivHoverCtl?.close(true);
                 return;
             }
             if (refsOpen()) {
@@ -763,6 +844,52 @@ export function createCommandBus(
     createEffect(() => {
         store.sentmapIndex();
         cursorHost.syncSentmap();
+    });
+
+    // 外部 arXiv 链接统一悬浮卡（复用 PopoverCard + RefTaskChip）
+    createEffect(() => {
+        const el = refs.panesEl();
+        if (!el) {
+            arxivHoverCtl = null;
+            setArxivCard(null);
+            return;
+        }
+        const ARXIV_HREF_RX =
+            /^(?:https?:\/\/(?:[\w.-]+\.)?(?:(?:arxiv|ar5iv|alphaxiv)\.org\/|doi\.org\/10\.48550\/arxiv\.|hjfy\.top\/arxiv\/)|arxiv:|oai:arxiv\.org:)/i;
+        const ctl = attachHoverCard<string>({
+            surfaceEl: el,
+            hostEl: el,
+            scrollEl: el,
+            cardSel: ".reader-pop",
+            focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
+            isOpen: () => arxivCard() != null,
+            resolve(target) {
+                const a = (target as Element | null)?.closest?.(
+                    ".pane a[href]",
+                );
+                if (!a || !el.contains(a)) return null;
+                const href = (a.getAttribute("href") ?? "").trim();
+                if (!href || !ARXIV_HREF_RX.test(href)) return null;
+                const id = parseArxivId(href);
+                if (!id || isSameArxiv(id, store.task()?.arxiv_id)) return null;
+                return { key: a, payload: id };
+            },
+            onOpen(id, trigger) {
+                setArxivCard({
+                    id,
+                    rect:
+                        trigger.getClientRects()[0] ??
+                        trigger.getBoundingClientRect(),
+                });
+            },
+            onClose: () => setArxivCard(null),
+            onClick: (hit) => !!hit,
+        });
+        arxivHoverCtl = ctl;
+        onCleanup(() => {
+            ctl.dispose();
+            if (arxivHoverCtl === ctl) arxivHoverCtl = null;
+        });
     });
 
     // ---------- 键盘分发 + ⌘-Inspect + 公式点击委托 ----------
@@ -899,6 +1026,9 @@ export function createCommandBus(
         setMenuCard,
         latexCard,
         setLatexCard,
+        arxivCard,
+        arxivCardEnter: () => arxivHoverCtl?.cardEnter(),
+        arxivCardLeave: () => arxivHoverCtl?.cardLeave(),
         copiedCharsMsg: copyLatex.copiedCharsMsg,
         citeEntryOf,
         citeKeyOf,

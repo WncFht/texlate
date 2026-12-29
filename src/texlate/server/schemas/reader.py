@@ -116,6 +116,14 @@ class ReaderInfoResponse(BaseModel):
     view: ReaderViewKind
     dual_url: str | None = omit_none()
     sentmap_url: str | None = omit_none()
+    align_pending: bool | None = omit_none()
+
+
+class AlignResponse(BaseModel):
+    """``GET /api/task/{task_id}/align`` 响应。"""
+
+    seqpos: dict[str, SeqPosEntry] = Field(default_factory=dict)
+    sentmap_url: str | None = omit_none()
 
 
 class DualDocMeta(BaseModel):
@@ -155,6 +163,7 @@ class DualJson(BaseModel):
 
 
 __all__ = [
+    "AlignResponse",
     "Alignment",
     "AlignmentHeights",
     "AlignmentPair",

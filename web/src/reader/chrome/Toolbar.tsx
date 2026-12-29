@@ -15,7 +15,7 @@ import Icon from "../../components/Icon";
 import Link from "../../components/Link";
 import Segmented from "../../components/Segmented";
 import { editionInfo, editionLabel, editionsOf } from "../../library";
-import { goBack, navigate, route, setImmersive } from "../../router";
+import { goBack, navigate, setImmersive } from "../../router";
 
 import { taskStore } from "../../stores/tasks";
 import PaperPicker from "../../components/PaperPicker";
@@ -51,6 +51,7 @@ interface Props {
     downloads: DownloadItem[];
     arxivId?: string;
     taskId?: string;
+    fromTitle?: string;
     pageUnit?: string;
     onMode(m: Mode): void;
     onSync(on: boolean): void;
@@ -222,12 +223,30 @@ export default function Toolbar(props: Props) {
             <div class="tb-zone tb-left">
                 <button
                     type="button"
-                    class="tb-btn tb-icon-btn"
+                    class="tb-btn"
+                    classList={{ "tb-icon-btn": !props.fromTitle }}
                     onClick={goBack}
-                    title={t.reader.back}
-                    aria-label={t.reader.back}
+                    title={
+                        props.fromTitle
+                            ? `${t.reader.back} · ${props.fromTitle}`
+                            : t.reader.back
+                    }
+                    aria-label={
+                        props.fromTitle
+                            ? `${t.reader.back} · ${props.fromTitle}`
+                            : t.reader.back
+                    }
                 >
                     <Icon name="arrowLeft" size={14} />
+                    <Show when={props.fromTitle}>
+                        {(ft) => (
+                            <span>
+                                {ft().length > 18
+                                    ? `${ft().slice(0, 18)}…`
+                                    : ft()}
+                            </span>
+                        )}
+                    </Show>
                 </button>
                 <Show when={props.onToggleOutline}>
                     <button
@@ -255,15 +274,10 @@ export default function Toolbar(props: Props) {
                         aria-label={t.home.switchEdition}
                         title={t.home.switchEdition}
                         onChange={(event) => {
-                            const current = route();
                             navigate(
                                 {
                                     page: "reader",
                                     taskId: event.currentTarget.value,
-                                    from:
-                                        current.page === "reader"
-                                            ? current.from
-                                            : undefined,
                                 },
                                 { replace: true },
                             );

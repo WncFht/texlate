@@ -133,7 +133,7 @@ export function ctxName(t: EventTarget | null): string {
             : he.tagName === "INPUT"
               ? "fbInput"
               : "fbBtn";
-    if (he.closest?.(".cite-card")) return "cardBtn";
+    if (he.closest?.(".reader-pop")) return "cardBtn";
     if (he.closest?.(".kbd-help, .help-ov")) return "helpOv";
     if (he.isContentEditable) return "ce";
     if (he.tagName === "TEXTAREA") return "ta";

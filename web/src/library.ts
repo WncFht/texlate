@@ -1,5 +1,12 @@
-import type { TaskSnapshot } from "./api/client";
+import {
+    isFailed,
+    type TaskRow,
+    type TaskSnapshot,
+    type TaskStage,
+    type TaskStatus,
+} from "./api/client";
 import { arxivVersionTag, canonArxivKey, canonStrip } from "./arxivId";
+import type { TaskLive } from "./stores/liveFrames";
 import { t } from "./i18n";
 import { isDocKind } from "./taskFiles";
 
@@ -8,13 +15,71 @@ export const DEFAULT_ENGINE = "hjfy-pdflatex";
 export const DEFAULT_LANG = "zh-CN";
 
 /** 列表只取后端的交付标志。详情和实时完成事件带有实际文件清单。 */
-export function canRead(task: TaskSnapshot): boolean {
+export function canRead(task: TaskRow): boolean {
     if (isDocKind(task.kind)) return false;
     if (task.readable != null) return task.readable;
-    const files = task.artifacts;
+    const files = "artifacts" in task ? task.artifacts : undefined;
     if (files && Object.keys(files).length)
         return !!(files.dual_json && (files.zh_pdf || files.zh_html));
     return task.status === "done" || task.status === "partial";
+}
+
+export type RefPhase = "idle" | "queued" | "running" | "done" | "failed";
+/** chip 视图相：五态机 + needs_auth 单列（输 key CTA 不交状态机） */
+export type RefChipPhase = RefPhase | "needsAuth";
+
+export interface RefView {
+    phase: RefChipPhase;
+    /** 0-100；行路直读 progress 列（服务端同 band 口径，无需本地插值） */
+    pct: number;
+    taskId: string | undefined;
+    status: TaskStatus | undefined;
+    queuePos: number | undefined;
+    /** partial 徽标——chunk 帧/live.done stats/行 counters 三路取失败数 */
+    failedChunks: number;
+    /** running 细分（编译中 vs 翻译中粗相标签用） */
+    stage: TaskStage | undefined;
+}
+
+/**
+ * 论文任务行状态单一投影（RefTaskChip 与 citeTranslate 共用）：复用 canRead，
+ * 无 live 帧时直读行快照 status/progress/counters。
+ */
+export function refViewOf(
+    row: TaskSnapshot | undefined,
+    live?: TaskLive | undefined,
+): RefView {
+    if (!row) {
+        return {
+            phase: "idle",
+            pct: 0,
+            taskId: undefined,
+            status: undefined,
+            queuePos: undefined,
+            failedChunks: 0,
+            stage: undefined,
+        };
+    }
+    const st = row.status;
+    const stage = live?.stage?.stage ?? row.stage ?? undefined;
+    const failedChunks =
+        live?.chunk?.failed ??
+        live?.done?.stats?.chunks_failed ??
+        row.counters?.failed ??
+        0;
+    const base = {
+        taskId: row.task_id,
+        status: st,
+        queuePos: st === "queued" ? row.queue_position : undefined,
+        failedChunks,
+        stage,
+    };
+    if (st === "queued") return { ...base, phase: "queued", pct: 0 };
+    if (canRead(row)) return { ...base, phase: "done", pct: 100 };
+    if (st === "needs_auth") return { ...base, phase: "needsAuth", pct: 0 };
+    if (isFailed(st))
+        return { ...base, phase: "failed", pct: row.progress ?? 0 };
+    return { ...base, phase: "running", pct: row.progress ?? 0 };
 }
 
 export const paperLabel = (task: TaskSnapshot) =>

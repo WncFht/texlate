@@ -87,10 +87,8 @@ const writeSavedSideWidth = (width: number): void => {
     }
 };
 
-const TOP_OVERLAY_SEL =
-    "dialog[open], .fig-lightbox, .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
-const MODAL_OVERLAY_SEL =
-    "dialog[open], .fig-lightbox, .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+const OVERLAY_SEL =
+    "dialog[open], .fig-lightbox, .paper-dialog, .reader-pop, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 
 // ================================================================ PDF.js 滚动抑制
 
@@ -443,7 +441,7 @@ export function PdfSidebar(props: {
             if (sideEl?.contains(target)) return;
             const trigger = props.triggerEl?.();
             if (trigger?.contains(target)) return;
-            if (target instanceof Element && target.closest(TOP_OVERLAY_SEL))
+            if (target instanceof Element && target.closest(OVERLAY_SEL))
                 return;
             props.onClose();
         };
@@ -455,7 +453,7 @@ export function PdfSidebar(props: {
                     (e.target as HTMLElement).isContentEditable)
             )
                 return;
-            if (document.querySelector(MODAL_OVERLAY_SEL)) return;
+            if (document.querySelector(OVERLAY_SEL)) return;
             props.onClose();
             props.triggerEl?.()?.focus();
         };

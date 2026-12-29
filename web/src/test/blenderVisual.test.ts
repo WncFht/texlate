@@ -320,7 +320,7 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
 
         // 有顶层浮层或已先注册的 EscStack 消费 Escape 时，不得抢先关闭背后抽屉
         const overlay = document.createElement("div");
-        overlay.className = "cite-card";
+        overlay.className = "reader-pop cite-card";
         document.body.appendChild(overlay);
         overlay.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),

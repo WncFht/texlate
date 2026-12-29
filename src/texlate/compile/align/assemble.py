@@ -661,6 +661,8 @@ def _read_align_cache(
     cache_path: Path,
     sentmap_path: Path,
     fingerprint: dict[str, Any],
+    *,
+    verify_sentmap_sha: bool = True,
 ) -> BuildAlignResult | None:
     try:
         if not cache_path.is_file():
@@ -676,8 +678,10 @@ def _read_align_cache(
         return None
     sm_sha = cached.get("sentmap_sha256")
     if isinstance(sm_sha, str) and sm_sha:
-        # 校验 sentmap.json 实体文件存在且摘要一致，防止截断/损坏文件继续命中缓存
-        if not sentmap_path.is_file() or _sha256_file(sentmap_path) != sm_sha:
+        # 校验 sentmap.json 实体文件存在；热路径跳过全量摘要重算，/sentmap 与懒算路径保持完整校验
+        if not sentmap_path.is_file() or (
+            verify_sentmap_sha and _sha256_file(sentmap_path) != sm_sha
+        ):
             return None
         return BuildAlignResult(
             seqpos=cached["seqpos"],
@@ -685,6 +689,39 @@ def _read_align_cache(
             sentmap_path=sentmap_path,
         )
     return BuildAlignResult(seqpos=cached["seqpos"])
+
+
+def read_align_cache_fast(  # noqa: PLR0913 -- 与 align_for_build 保持一致的显式路径与指纹参数
+    en_pdf: Path,
+    zh_pdf: Path,
+    dual_path: Path,
+    cache_path: Path,
+    *,
+    dual: dict[str, Any] | None = None,
+    known_shas: tuple[str | None, str | None, str | None] | None = None,
+) -> BuildAlignResult | None:
+    """仅校验指纹与 ``sentmap.json`` 存在性，跳过对位计算与全量 ``sentmap`` 摘要流式校验。"""
+    if not (cache_path.is_file() and en_pdf.is_file() and zh_pdf.is_file()):
+        return None
+    loaded_dual = _load_dual_dict(dual_path, dual)
+    chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
+    if loaded_dual is None or not isinstance(chunks, list) or not chunks:
+        return None
+    fingerprint = _build_fingerprint(
+        en_pdf, zh_pdf, dual_path, loaded_dual=loaded_dual, known_shas=known_shas
+    )
+    if not (
+        fingerprint["en_sha256"]
+        and fingerprint["zh_sha256"]
+        and fingerprint["dual_sha256"]
+    ):
+        return None
+    return _read_align_cache(
+        cache_path,
+        cache_path.with_name(_SENTMAP),
+        fingerprint,
+        verify_sentmap_sha=False,
+    )
 
 
 def _build_fingerprint(

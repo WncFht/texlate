@@ -27,7 +27,7 @@ const FIXTURE = `
 <textarea id="ta"></textarea>
 <select id="selEl"><option>1</option></select>
 <div id="ce" contenteditable="true" tabindex="-1">editable</div>
-<div class="cite-card"><button id="cardClose" type="button">x</button></div>
+<div class="reader-pop cite-card"><button id="cardClose" type="button">x</button></div>
 <div class="kbd-help"><button type="button">h</button></div>`;
 
 type LayerName = "cite" | "find" | "menu" | "info" | "help";

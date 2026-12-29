@@ -9,7 +9,7 @@
 //   D. era 闸（新形 YYMM∈[0704,当月]；旧形 9107..9912∪0000..0703）。
 
 import { describe, expect, it } from "vitest";
-import { parseArxivId } from "../home/search";
+import { extractArxivId, isSameArxiv, parseArxivId } from "../arxivId";
 
 const ACCEPT: [string, string][] = [
     // ---- A. 30 形表 ----
@@ -158,5 +158,92 @@ describe("parseArxivId —— 对抗拒 + era 闸", () => {
         expect(parseArxivId("hep-th/9107001")).toBe("hep-th/9107001"); // 旧形上限
         expect(parseArxivId("hep-th/9912001")).toBe("hep-th/9912001");
         expect(parseArxivId("hep-th/9913001")).toBeNull(); // MM=13
+    });
+});
+
+describe("isSameArxiv —— 双侧归一比对", () => {
+    it("忽略版本、前缀与旧式 class 判定同篇", () => {
+        expect(isSameArxiv("2301.12345v2", "arXiv:2301.12345")).toBe(true);
+        expect(
+            isSameArxiv(
+                "https://arxiv.org/abs/math.GT/0309136v3",
+                "math--0309136",
+            ),
+        ).toBe(true);
+        expect(isSameArxiv("2301.12345", "2301.12346")).toBe(false);
+        expect(isSameArxiv("", "")).toBe(false);
+        expect(isSameArxiv(null, undefined)).toBe(false);
+    });
+});
+
+describe("extractArxivId —— URL / 显式前缀 / 旧式 / 独立 ID 与抗误报", () => {
+    it.each([
+        ["2301.12345", "2301.12345"],
+        ["2301.12345v03", "2301.12345v3"],
+        ["(2301.12345).", "2301.12345"],
+        ["arXiv:2301.12345 [cs.CL]", "2301.12345"],
+        [
+            "Vaswani et al. (2017). Attention. arXiv:1706.03762v7.",
+            "1706.03762v7",
+        ],
+        [
+            "See https://arxiv.org/abs/2301.12345?context=cs.LG#page=2.",
+            "2301.12345",
+        ],
+        ["See https://arxiv.org/pdf/2301.12345.pdf for details", "2301.12345"],
+        ["See https://arxiv.org/src/2301.12345", "2301.12345"],
+        ["See https://arxiv.org/e-print/hep-th/9901001", "hep-th/9901001"],
+        ["See https://arxiv.org/html/2301.12345v2", "2301.12345v2"],
+        ["See https://arxiv.org/format/2301.12345", "2301.12345"],
+        ["See ar5iv.org/abs/2301.12345", "2301.12345"],
+        ["See https://ar5iv.labs.arxiv.org/html/2301.12345", "2301.12345"],
+        ["See https://www.alphaxiv.org/pdf/2301.12345v2", "2301.12345v2"],
+        ["See https://hjfy.top/arxiv/math.GT/0309136v2", "math/0309136v2"],
+        ["See https://doi.org/10.48550/arXiv.2301.12345.", "2301.12345"],
+        ["Ref 10.48550/arXiv.hep-th/9901001v2 here", "hep-th/9901001v2"],
+        ["Proof in hep-th/9901001v3, Theorem 2.", "hep-th/9901001v3"],
+        ["See math.GT/0309136.", "math/0309136"],
+        ["参考https://arxiv.org/abs/2301.12345。", "2301.12345"],
+        ["参考arXiv:2301.12345。", "2301.12345"],
+        [
+            "Invalid https://arxiv.org/abs/9901.1234 then valid https://arxiv.org/abs/2301.12345",
+            "2301.12345",
+        ],
+    ])("提取 %s → %s", (input, want) => {
+        expect(extractArxivId(input)).toBe(want);
+    });
+
+    it.each([
+        "",
+        "   ",
+        "9901.1234",
+        "arXiv:9901.1234",
+        "https://arxiv.org/abs/9901.1234",
+        "1234.5678",
+        "The ratio was 2301.12345 in our experiment.",
+        "We observed 1706.03762 and 1810.04805.",
+        "arXiv preprint 2301.12345",
+        "ftp://arxiv.org/abs/2301.12345",
+        "javascript://arxiv.org/abs/2301.12345",
+        "https://arxiv.org:8080/abs/2301.12345",
+        "https://arxiv.org@evil.com/abs/2301.12345",
+        "https://arxiv.org.evil.com/abs/2301.12345",
+        "https://notarxiv.org/abs/2301.12345",
+        "https://arxiv.org/abs/2301.12345/extra",
+        "http://xxx.lanl.gov/abs/hep-th/9901001",
+        "https://doi.org/10.1145/3442188.3445922",
+        "hep-th/9901001.bak",
+        `${"a".repeat(230)} arXiv:2301.12345`,
+    ])("拒绝 %s → null", (input) => {
+        expect(extractArxivId(input)).toBeNull();
+    });
+
+    it("长度上限默认 240 字符，可由 maxLen 显式放宽", () => {
+        const longBib = `${"Author, ".repeat(35)}arXiv:2301.12345.`;
+        expect(longBib.length).toBeGreaterThan(240);
+        expect(extractArxivId(longBib)).toBeNull();
+        expect(extractArxivId(longBib, { maxLen: Infinity })).toBe(
+            "2301.12345",
+        );
     });
 });

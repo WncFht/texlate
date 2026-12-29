@@ -8,7 +8,7 @@ import { MATH_SEL } from "./hitContext";
 const ANCHOR_SEL =
     "a[href^='#'], .cite-ref, [data-bib-key], section.linkAnnotation a";
 const CARD_CHROME_SEL =
-    ".cite-card, .usage-card, .latex-card, button, input, textarea, select, [contenteditable='true']";
+    ".reader-pop, button, input, textarea, select, [contenteditable='true']";
 const EXT_LINK_SEL = "a[href^='http']";
 const TITLE_SEL = ".ltx_title, h1, h2, h3, h4, h5, h6";
 

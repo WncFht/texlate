@@ -2,6 +2,7 @@
 // 合并原 cmd/hitctx.ts + sel/coveredChunks.ts + sel/selection.ts。
 
 import type { Ctx } from "./commands";
+import { extractArxivId, isSameArxiv } from "../../arxivId";
 import { extractRefIds } from "../cite/citations";
 import {
     classifyDestName,
@@ -199,6 +200,7 @@ export type PaneSide = "en" | "zh";
 export interface HitSel {
     text: string;
     trimmed: string;
+    arxivId: string | null;
     inChunk: boolean;
     chunks: string[];
     range: Range | null;
@@ -281,6 +283,7 @@ export interface HitDeps {
     chunkText?(key: string, lang: PaneSide): string | null;
     zhUntranslated?(key: string): boolean;
     citeIndex?: CiteLookup;
+    currentArxivId?: string | null;
     dests?: ReadonlySet<string>;
     normalizePdfText?(text: string): string;
     caps?: Partial<Caps>;
@@ -637,10 +640,18 @@ export function snapshotHit(
         ...deps.caps,
     };
 
+    const selTrimmed = selText.trim();
+    const rawSelArxiv = selTrimmed ? extractArxivId(selTrimmed) : null;
+    const selArxivId =
+        rawSelArxiv && !isSameArxiv(rawSelArxiv, deps.currentArxivId)
+            ? rawSelArxiv
+            : null;
+
     return {
         sel: {
             text: selText,
-            trimmed: selText.trim(),
+            trimmed: selTrimmed,
+            arxivId: selArxivId,
             inChunk,
             chunks,
             range,
@@ -659,6 +670,7 @@ export function snapshotHit(
 export function flattenCtx(hit: HitCtx): Ctx {
     return {
         "sel.text": hit.sel.trimmed,
+        "sel.arxivId": hit.sel.arxivId,
         "sel.inChunk": hit.sel.inChunk,
         "sel.chunks": hit.sel.chunks.length > 0,
         "cite.targetKind": hit.cite.targetKind,
@@ -696,6 +708,7 @@ export function flattenCtx(hit: HitCtx): Ctx {
 
 export const CTX_KEYS: readonly string[] = [
     "sel.text",
+    "sel.arxivId",
     "sel.inChunk",
     "sel.chunks",
     "cite.targetKind",

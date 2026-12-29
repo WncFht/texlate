@@ -7,6 +7,7 @@ from texlate.compile.align.assemble import (
     BuildAlignResult,
     align_for_build,
     compute_seqpos,
+    read_align_cache_fast,
     sentmap_absent_in_fresh_cache,
 )
 from texlate.compile.align.geomap import (
@@ -53,6 +54,7 @@ __all__ = [
     "pair_pos_rects",
     "parse_pos_sidecar",
     "pdf_has_native_tlxs",
+    "read_align_cache_fast",
     "sentmap_absent_in_fresh_cache",
     "split_en_source",
     "split_zh_source",

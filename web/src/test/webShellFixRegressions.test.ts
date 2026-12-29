@@ -42,7 +42,7 @@ import ModelTable from "../channels/ModelTable";
 import SortModal from "../channels/SortModal";
 import TaskRow from "../components/TaskRow";
 import { createHomeHealth } from "../home/health";
-import { parseArxivId } from "../home/search";
+import { parseArxivId } from "../arxivId";
 import { createHomeSuggest } from "../home/search";
 import SuggestList from "../home/SuggestList";
 import { t } from "../i18n";

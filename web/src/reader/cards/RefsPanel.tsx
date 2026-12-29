@@ -1,4 +1,4 @@
-// RefsPanel + RefTaskChip —— 文献表抽屉面板与文献翻译五态钮。
+// RefsPanel —— 文献表抽屉面板。
 // 样式全部收进 styles/cite.css（零内联样式），文案直读 t.cite.* / t.citeTran.*，
 // Esc 塌层经 onRegisterDismiss 接入单一 EscStack（零独立 document keydown 监听）。
 
@@ -24,14 +24,9 @@ import {
 import type { BibEntry, RefMeta } from "../cite/citations";
 import Icon from "../../components/Icon";
 import Link from "../../components/Link";
-import {
-    RefTaskChip,
-    type RefTaskChipProps,
-} from "../../components/RefTaskChip";
-import { readerHrefWithFrom } from "../../router";
+import { RefTaskChip } from "../../components/RefTaskChip";
+import { hrefOf } from "../../router";
 import { fmt, t } from "../../i18n";
-
-export { RefTaskChip, type RefTaskChipProps };
 
 // ================================================================ RefsPanel
 
@@ -387,9 +382,10 @@ export default function RefsPanel(props: Props) {
                                         >
                                             {(tid) => (
                                                 <Link
-                                                    to={readerHrefWithFrom(
-                                                        tid(),
-                                                    )}
+                                                    to={hrefOf({
+                                                        page: "reader",
+                                                        taskId: tid(),
+                                                    })}
                                                     class="refs-row-text"
                                                 >
                                                     {e.text}

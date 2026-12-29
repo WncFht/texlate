@@ -11,7 +11,7 @@ import {
 import { t } from "../i18n";
 import { toast } from "../stores/toastStore";
 import type { HomeOptions } from "./options";
-import { parseArxivId } from "./search";
+import { parseArxivId } from "../arxivId";
 
 export function createHomeSubmit(deps: {
     id(): string;

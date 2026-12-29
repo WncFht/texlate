@@ -53,7 +53,7 @@ const SKIP_CLASSES = new Set([
     "chunk-badge",
     "chunk-retx",
     "sb",
-    "cite-card",
+    "reader-pop",
 ]);
 /** RESTRICTED_SPAN_PARENTS——span 非法子级容器：其内文本留裸片不包
     （包进去会被 reparse foster-parent 出去 → textContent 重排实证） */

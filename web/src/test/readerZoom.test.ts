@@ -1,22 +1,12 @@
 // @vitest-environment jsdom
-// Reader 缩放持久化落地回归：reading.zoom 恢复后必须应用到新挂载的
-// PdfPane handle——pdfSession 初值恒 page-width，不落 handle 就只有
-// Toolbar select 显示变了。PdfPane/HtmlPane 桩掉（pdfjs 不进 jsdom）。
+// Reader 缩放持久化落地回归：reading.zoom 恢复后必须直传 PdfPane.scaleValue
+// 与 HtmlPane.zoom（Wave 2 起由各窗格本地拥有缩放，不再经 navController 副作用下推）。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-    interface StubHandle {
-        setScale?: ReturnType<typeof vi.fn>;
-        setScaleValue?: ReturnType<typeof vi.fn>;
-        setFontSize?: ReturnType<typeof vi.fn>;
-    }
-    const paneHandles: Record<string, StubHandle> = {};
-    // 桩组件：同步读 props 即够（solid/reactivity 把 props 读当响应式误报，
-    // 桩无重挂语义）——onReady 走 microtask 模拟真实 pane 的异步上报。
-    // 两桩分列缩放面：PdfPane 是 setScale/setScaleValue；HtmlPane 镜像
-    // ChunkPaneHandle（setFontSize，无 setScaleValue）——applyZoomTo 按
-    // setScaleValue 有无分派，混桩会让 html 缩放支路永远走 pdf 臂。
+    const receivedScaleValue: Record<string, string[]> = {};
+    const receivedZoom: Record<string, string[]> = {};
     const base = (side: string) => ({
         side,
         el: document.createElement("div"),
@@ -28,31 +18,33 @@ const mocks = vi.hoisted(() => {
         openFind: vi.fn(),
     });
     const stub =
-        (extra: Record<string, unknown>) =>
-        (props: { side: string; onReady?(h: unknown): void }) => {
+        (kind: "pdf" | "html") =>
+        (props: {
+            side: string;
+            scaleValue?: string;
+            zoom?: string;
+            onReady?(h: unknown): void;
+        }) => {
             // eslint-disable-next-line solid/reactivity -- 测试桩同步读 props，无需追踪
             const { side, onReady } = props;
-            const h = { ...base(side), ...extra };
-            paneHandles[side] = h as StubHandle;
+            const h = base(side);
+            if (kind === "pdf") {
+                (receivedScaleValue[side] ??= []).push(props.scaleValue ?? "");
+            } else {
+                (receivedZoom[side] ??= []).push(props.zoom ?? "");
+            }
             queueMicrotask(() => onReady?.(h));
             return h.el;
         };
-    const pdfStub = stub({
-        session: null,
-        numPages: () => 3,
-        pageNumber: () => 1,
-        setScaleValue: vi.fn(),
-        setScale: vi.fn(),
-    });
-    const htmlStub = stub({ setFontSize: vi.fn() });
     return {
         snapshot: vi.fn(),
         reader: vi.fn(),
         files: vi.fn(),
         putPosition: vi.fn(),
-        paneHandles,
-        pdfStub,
-        htmlStub,
+        receivedScaleValue,
+        receivedZoom,
+        pdfStub: stub("pdf"),
+        htmlStub: stub("html"),
     };
 });
 
@@ -75,7 +67,7 @@ vi.mock("../reader/panes/HtmlPane", () => ({ default: mocks.htmlStub }));
 
 import { render } from "solid-js/web";
 import Reader from "../pages/Reader";
-import { zoomToFontPx } from "../reader/logic/paneUtils";
+import { clearReadingCacheForTest } from "../reader/state/readerStore";
 
 let dispose: (() => void) | undefined;
 
@@ -98,12 +90,15 @@ const INFO = {
 };
 
 beforeEach(() => {
+    clearReadingCacheForTest();
     mocks.snapshot.mockReset().mockResolvedValue(SNAP);
     mocks.reader.mockReset().mockResolvedValue(INFO);
     mocks.files.mockReset().mockResolvedValue({ artifacts: {} });
     mocks.putPosition.mockReset().mockResolvedValue(undefined);
-    for (const k of Object.keys(mocks.paneHandles)) delete mocks.paneHandles[k];
-    // dual.json 拉取：本用例走 info.alignment，dual 缺席即 null
+    for (const k of Object.keys(mocks.receivedScaleValue))
+        delete mocks.receivedScaleValue[k];
+    for (const k of Object.keys(mocks.receivedZoom))
+        delete mocks.receivedZoom[k];
     vi.stubGlobal(
         "fetch",
         vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) }),
@@ -118,26 +113,16 @@ afterEach(() => {
 });
 
 describe("Reader 缩放恢复落地", () => {
-    it("reading.zoom=150% → 两侧窗格挂载即收 setScale(1.5)", async () => {
+    it("reading.zoom=150% → 两侧 PdfPane 挂载即收 scaleValue='150%'", async () => {
         dispose = render(() => Reader({ taskId: "t_zoom" }), document.body);
 
         await vi.waitFor(() => {
-            expect(mocks.paneHandles.original?.setScale).toHaveBeenCalledWith(
-                1.5,
-            );
-            expect(mocks.paneHandles.translated?.setScale).toHaveBeenCalledWith(
-                1.5,
-            );
+            expect(mocks.receivedScaleValue.original).toContain("150%");
+            expect(mocks.receivedScaleValue.translated).toContain("150%");
         });
-        // % 值走 setScale；setScaleValue 至多被初值 page-width 命中
-        // （zoom 恢复前的挂载首帧），不带别的命名值
-        for (const call of mocks.paneHandles.original!.setScaleValue!.mock
-            .calls) {
-            expect(call[0]).toBe("page-width");
-        }
     });
 
-    it("命名缩放值 → setScaleValue 直传", async () => {
+    it("命名缩放值 → PdfPane.scaleValue 直传 page-fit", async () => {
         mocks.reader.mockResolvedValue({
             ...INFO,
             reading: { mode: "split", zoom: "page-fit", sync: true },
@@ -145,15 +130,13 @@ describe("Reader 缩放恢复落地", () => {
         dispose = render(() => Reader({ taskId: "t_zoom" }), document.body);
 
         await vi.waitFor(() => {
-            expect(
-                mocks.paneHandles.original?.setScaleValue,
-            ).toHaveBeenCalledWith("page-fit");
+            expect(mocks.receivedScaleValue.original).toContain("page-fit");
+            expect(mocks.receivedScaleValue.translated).toContain("page-fit");
         });
     });
 
-    it("view=html → 缩放走 setFontSize 档位（zoomToFontPx），不碰 setScaleValue", async () => {
+    it("view=html → 缩放直传 HtmlPane.zoom", async () => {
         mocks.reader.mockResolvedValue({ ...INFO, view: "html" });
-        // html 视图成立需 dual.chunks 非空（view.ts resolveReaderView）
         vi.stubGlobal(
             "fetch",
             vi.fn().mockResolvedValue({
@@ -168,16 +151,9 @@ describe("Reader 缩放恢复落地", () => {
         dispose = render(() => Reader({ taskId: "t_zoom" }), document.body);
 
         await vi.waitFor(() => {
-            const px = zoomToFontPx("150%");
-            expect(
-                mocks.paneHandles.original?.setFontSize,
-            ).toHaveBeenCalledWith(px);
-            expect(
-                mocks.paneHandles.translated?.setFontSize,
-            ).toHaveBeenCalledWith(px);
+            expect(mocks.receivedZoom.original).toContain("150%");
+            expect(mocks.receivedZoom.translated).toContain("150%");
         });
-        // html 臂：handle 无 setScaleValue —— 有即说明桩型/分派双双错位
-        expect(mocks.paneHandles.original?.setScaleValue).toBeUndefined();
-        expect(mocks.paneHandles.original?.setScale).toBeUndefined();
+        expect(mocks.receivedScaleValue.original).toBeUndefined();
     });
 });
