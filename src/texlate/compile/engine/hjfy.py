@@ -107,6 +107,12 @@ def _build_zh_localization(
         "}%\n"
         "\\def\\tlx@zh@localize{%\n"
         "  \\tlx@zh@captions\n"
+        # NeurIPS 等模板在 abstract 环境内直接排粗体 Abstract，不读 abstractname。
+        "  \\@ifpackageloaded{etoolbox}{%\n"
+        "    \\ifdefined\\abstract\n"
+        f"      \\patchcmd{{\\abstract}}{{\\bf Abstract}}{{\\bf {captions['abstractname']}}}{{}}{{}}%\n"
+        "    \\fi\n"
+        "  }{}%\n"
         "  \\@ifpackageloaded{babel}{%\n"
         "    \\ifdefined\\addto\n"
         "      \\ifdefined\\captionsenglish\\addto\\captionsenglish{\\tlx@zh@captions}\\fi\n"

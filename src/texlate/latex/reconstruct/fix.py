@@ -640,9 +640,9 @@ def cjk_macro_space_fix(s: str) -> str:
 
 #: CJK 标点与紧随内联文本宏之间注入的零宽可断胶水（``\relax`` 防止 TeX 继续向前扫描 ``plus``/``minus``）。
 _CJK_PUNCT_BREAK_GLUE = r"\hskip 0pt\relax"
-#: 仅匹配未遮盖 CJK 标点 ``[、；，。：]`` 紧邻内联文本格式化宏（自然排除已插入的 ``\hskip``/``\hspace``/``\allowbreak``，严格幂等）。
+#: 匹配顿号紧邻拉丁字母，或未遮盖 CJK 标点紧邻内联文本格式化宏（自然排除已插入的 ``\hskip``/``\hspace``/``\allowbreak``，严格幂等）。
 _CJK_PUNCT_MACRO_BREAK_RX = re.compile(
-    r"[、；，。：](?=\\(?:texttt|textbf|textit|emph|url|nolinkurl|path|code|textsf|textsc)(?![a-zA-Z@]))"
+    r"、(?=[A-Za-z])|[、；，。：](?=\\(?:texttt|textbf|textit|emph|url|nolinkurl|path|code|textsf|textsc)(?![a-zA-Z@]))"
 )
 #: 参数会进入标题/目录/PDF 书签等移动参数或 ``\pdfstringdef`` 的宏 → 必选 ``{...}`` 参数个数。
 #: 在其参数内跳过 ``\hskip 0pt\relax`` 注入，避免旧版 hyperref 报 ``Token not allowed in a PDF string``。
@@ -727,13 +727,15 @@ def cjk_punct_macro_break_fix(s: str) -> str:
     ``\allowbreak`` 也可能在长链上严重溢出右页边距）；插入零宽纯胶水
     ``\hskip 0pt\relax`` 在不断行时零视觉变化，在需要断行时可彻底消除 overfull hbox。
 
+    顿号分隔的英文名称列表也需要断点，避免多个专名被排成一整行。
+
     安全边界：
     - 使用 ``_mask_tex_and_math`` 跳过注释、verbatim 与行内/显示数学；
     - 额外跳过章节标题/``\title``/``\author``/``\pdfbookmark``/``\texorpdfstring`` 等
       PDF 字符串/书签宏参数区；
-    - 仅当标点紧邻目标宏（前面不是 ``\hskip``/``\hspace``/``\allowbreak``）时触发，严格幂等。
+    - 仅当标点紧邻目标宏或顿号紧邻拉丁字母（前面不是 ``\hskip``/``\hspace``/``\allowbreak``）时触发，严格幂等。
     """
-    if "\\" not in s or not any(ch in s for ch in "、；，。："):
+    if "、" not in s and ("\\" not in s or not any(ch in s for ch in "；，。：")):
         return s
     masked = _mask_pdfstring_args(_mask_tex_and_math(s), s)
     hits: list[int] = []
@@ -744,7 +746,9 @@ def cjk_punct_macro_break_fix(s: str) -> str:
     if not hits:
         return s
     for pos in reversed(hits):
-        s = s[:pos] + _CJK_PUNCT_BREAK_GLUE + s[pos:]
+        # 英文名称前的空格终止控制字 \relax，TeX 会吞掉它。
+        end = "" if s[pos] == "\\" else " "
+        s = s[:pos] + _CJK_PUNCT_BREAK_GLUE + end + s[pos:]
     return s
 
 

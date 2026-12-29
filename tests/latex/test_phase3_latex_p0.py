@@ -420,6 +420,18 @@ def test_cjk_punct_macro_break_fix_cases_and_safety() -> None:
         assert cjk_punct_macro_break_fix(skip) == skip
 
 
+def test_cjk_punct_break_before_latin_names() -> None:
+    src = "SWE-sweep、ProgramBench、GameDevBench、中文。"
+    got = cjk_punct_macro_break_fix(src)
+    assert (
+        got
+        == r"SWE-sweep、\hskip 0pt\relax ProgramBench、\hskip 0pt\relax GameDevBench、中文。"
+    )
+    assert cjk_punct_macro_break_fix(got) == got
+    protected = r"\section{A、B} $A、B$ % A、B"
+    assert cjk_punct_macro_break_fix(protected) == protected
+
+
 def test_cjk_punct_macro_break_fix_emit_symmetric() -> None:
     """``reconstruct`` 与 ``splice_emit_issues`` 对正文及章节标题均无 ``emit_trans_dropped`` 误报。"""
     src = (
