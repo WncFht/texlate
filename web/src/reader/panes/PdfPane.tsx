@@ -349,8 +349,15 @@ export default function PdfPane(props: PdfPaneProps) {
                     syncLayout(props.takeTargetPos?.());
                 }
                 props.onReady?.(handle);
-                // Tier 1：仅扫当前视口页 ±2（打开 100 页仅扫 ≤5 页）
-                destIndex.scanWindow(s.pageNumber());
+                // Tier 1：首屏第 1 页出图后再扫当前视口页 ±2，避免抢占首屏 render()
+                void s.whenFirstPageRendered().then(
+                    () => {
+                        if (session() === s) {
+                            destIndex.scanWindow(s.pageNumber());
+                        }
+                    },
+                    () => undefined,
+                );
             },
         });
         sentOverlay = createPdfSentOverlay(s);
@@ -413,13 +420,24 @@ export default function PdfPane(props: PdfPaneProps) {
         let isScrolling = false;
         let scrollIdleTimer = 0;
         let restTimer = 0;
+        let moveRaf = 0;
+        let pendingMoveEvent: PointerEvent | null = null;
         let lastX = 0;
         let lastY = 0;
         let lastHoverPageNum = 0;
         let lastHoverPageEl: HTMLElement | null = null;
         let disposed = false;
 
+        const cancelPendingMove = () => {
+            if (moveRaf) {
+                window.cancelAnimationFrame(moveRaf);
+                moveRaf = 0;
+            }
+            pendingMoveEvent = null;
+        };
+
         const clearRestTimer = () => {
+            cancelPendingMove();
             if (restTimer) {
                 window.clearTimeout(restTimer);
                 restTimer = 0;
@@ -514,7 +532,7 @@ export default function PdfPane(props: PdfPaneProps) {
             }, SCROLL_IDLE_MS);
         };
 
-        const onStagePointerMove = (e: PointerEvent) => {
+        const handleStagePointerMove = (e: PointerEvent) => {
             const tgt = e.target instanceof Element ? e.target : null;
             if (tgt?.closest(".fig-zoom-btn")) return;
             if (
@@ -604,6 +622,18 @@ export default function PdfPane(props: PdfPaneProps) {
                     );
                 });
             }, HOVER_REST_MS);
+        };
+
+        const onStagePointerMove = (e: PointerEvent) => {
+            pendingMoveEvent = e;
+            if (moveRaf) return;
+            moveRaf = window.requestAnimationFrame(() => {
+                moveRaf = 0;
+                const ev = pendingMoveEvent;
+                pendingMoveEvent = null;
+                if (disposed || !ev) return;
+                handleStagePointerMove(ev);
+            });
         };
 
         const onStagePointerLeave = () => {

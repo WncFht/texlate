@@ -27,7 +27,6 @@ import {
     type TaskSnapshot,
 } from "../../api/client";
 import { keptRefs } from "../../stores/keptRefs";
-import { settingsStore } from "../../stores/settings";
 import { mergeTaskError, taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import { downloadItems } from "../../taskFiles";
@@ -266,11 +265,51 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     let inFlightEpoch = 0;
     let loadedRevKey: string | null = null;
     let inFlightRevKey: string | null = null;
+    let manifestReqId = 0;
+    let manifestInFlightKey: string | null = null;
+    let manifestTriedKey: string | null = null;
+
+    const resetManifest = () => {
+        manifestReqId++;
+        manifestInFlightKey = null;
+        manifestTriedKey = null;
+        setManifest(null);
+    };
+
+    const ensureManifest = () => {
+        const id = taskId();
+        const key = `${id}:${loadedRevKey ?? ""}`;
+        if (
+            manifestInFlightKey === key ||
+            (manifest() !== null && manifestTriedKey === key)
+        )
+            return;
+        const reqId = ++manifestReqId;
+        manifestInFlightKey = key;
+        manifestTriedKey = key;
+        void api
+            .files(id)
+            .then((m) => {
+                if (reqId === manifestReqId && alive && taskId() === id) {
+                    setManifest(m);
+                }
+            })
+            .catch(() => {
+                if (reqId === manifestReqId && manifestTriedKey === key) {
+                    manifestTriedKey = null;
+                }
+            })
+            .finally(() => {
+                if (reqId === manifestReqId) manifestInFlightKey = null;
+            });
+    };
 
     onCleanup(() => {
         alive = false;
         loadEpoch++;
         inFlightEpoch = 0;
+        manifestReqId++;
+        manifestInFlightKey = null;
         clearPendingPos();
         paneUsageIndexes.clear();
     });
@@ -301,28 +340,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 ? Promise.resolve(null)
                 : api.snapshot(id).catch(() => null));
 
-        // files 可提前预取，但必须等 reader 确认版本才提交。
-        let dualRequest:
-            { url: string; result: Promise<DualJson | null> } | undefined;
-        const requestDual = (url: string) => {
-            if (dualRequest?.url !== url) {
-                dualRequest = { url, result: fetchIndex<DualJson>(url) };
-            }
-            return dualRequest.result;
-        };
         const reader = api.reader(id);
-        const filesStream = api
-            .files(id)
-            .catch(() => null)
-            .then((files) => {
-                const sha = files?.artifacts.dual_json?.sha256;
-                if (sha && !dualRequest && current()) {
-                    void requestDual(
-                        api.fileUrl(id, "dual.json", { version: sha }),
-                    );
-                }
-                return files;
-            });
 
         const streamA = (async () => {
             const r = await reader;
@@ -358,7 +376,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             }
             batch(() => {
                 // 允许 PDF 先显示，但不能让旧句框、译块跟着新页面挂载。
-                if (!reuse) setDual(undefined);
+                if (!reuse) {
+                    setDual(undefined);
+                    resetManifest();
+                }
                 if (
                     !reuse ||
                     !r.sentmap_url ||
@@ -424,10 +445,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 });
             }
 
-            if (!r.dual_url) await filesStream;
             if (!current()) return;
-            const dj = await requestDual(
-                r.dual_url ?? dualRequest?.url ?? api.fileUrl(id, "dual.json"),
+            const dj = await fetchIndex<DualJson>(
+                r.dual_url ?? api.fileUrl(id, "dual.json"),
             );
             if (!current()) return;
             // html 直接由 chunks 渲染。PDF/DOM 另有独立文件，版本须与双侧页面匹配。
@@ -443,11 +463,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         })();
 
         try {
-            const [, files, freshSnap] = await Promise.all([
-                streamA,
-                filesStream,
-                snapPromise,
-            ]);
+            const [, freshSnap] = await Promise.all([streamA, snapPromise]);
             if (!current()) return;
             const freshRk = revKeyOf(freshSnap);
             // 先落 loadedRevKey 与 inFlightRevKey，再写 taskStore/task：
@@ -463,8 +479,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 taskStore.watch(id);
                 return;
             }
-            setManifest(files);
-            loadedRevKey = rk ?? freshRk ?? revKeyOf(task()) ?? "loaded";
+            const claimedRk = inFlightEpoch === epoch ? inFlightRevKey : null;
+            loadedRevKey =
+                rk ?? claimedRk ?? freshRk ?? revKeyOf(task()) ?? "loaded";
             inFlightEpoch = 0;
             inFlightRevKey = null;
             if (freshSnap) {
@@ -570,7 +587,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 setInfo(null);
                 setDual(undefined);
                 setSentmap(null);
-                setManifest(null);
+                resetManifest();
                 setReaderGone(false);
             }
             taskStore.upsert(snap);
@@ -606,12 +623,13 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             setRetxTick((n) => n + 1);
             loadEpoch++;
             loadedRevKey = null;
+            inFlightEpoch = 0;
             inFlightRevKey = null;
             clearPendingPos();
             setInfo(null);
             setDual(undefined);
             setSentmap(null);
-            setManifest(null);
+            resetManifest();
             setReaderGone(false);
             setBannerFold(false);
             setTask((cur) =>
@@ -641,6 +659,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const reload = () => {
         setFatal("");
         loadedRevKey = null;
+        inFlightEpoch = 0;
         inFlightRevKey = null;
         void boot();
     };
@@ -720,7 +739,6 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     onMount(() => {
         void boot();
         void keptRefs.load(taskId());
-        if (!settingsStore.loaded()) void settingsStore.refresh();
     });
     onCleanup(() => taskStore.unwatch(taskId()));
 
@@ -732,10 +750,20 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         const cur = snap ?? task();
         const rk = revKeyOf(cur);
         if (rk && rk !== loadedRevKey && rk !== inFlightRevKey) {
-            void loadReader({
-                preserveReading: loadedRevKey !== null,
-                revKey: rk,
-            });
+            if (
+                loadedRevKey === null &&
+                inFlightEpoch !== 0 &&
+                inFlightEpoch === loadEpoch &&
+                inFlightRevKey === null
+            ) {
+                // 认领 boot() 并行预发的 reader 请求，避免 /api/tasks 先返回时重复发第 2 次
+                inFlightRevKey = rk;
+            } else {
+                void loadReader({
+                    preserveReading: loadedRevKey !== null,
+                    revKey: rk,
+                });
+            }
         } else if (done && !info() && !inFlightRevKey && !readerGone()) {
             void loadReader({ preserveReading: false });
         }
@@ -904,14 +932,31 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 .map((e) => ({ key: e.key, arxivId: e.arxivId, doi: e.doi })),
         );
         if (!refs.length) return;
-        void api
-            .refsLookup(refs)
-            // eslint-disable-next-line solid/reactivity -- 异步回包判迟到
-            .then((res) => {
-                if (refsSig() !== sig) return;
-                setRefMeta(res.meta ?? {});
-            })
-            .catch(() => undefined);
+        let cancelled = false;
+        const run = () => {
+            if (cancelled) return;
+            void api
+                .refsLookup(refs)
+                // eslint-disable-next-line solid/reactivity -- 异步回包判迟到
+                .then((res) => {
+                    if (cancelled || refsSig() !== sig) return;
+                    setRefMeta(res.meta ?? {});
+                })
+                .catch(() => undefined);
+        };
+        if (typeof window.requestIdleCallback === "function") {
+            const id = window.requestIdleCallback(run, { timeout: 1000 });
+            onCleanup(() => {
+                cancelled = true;
+                window.cancelIdleCallback?.(id);
+            });
+        } else {
+            const id = window.setTimeout(run, 0);
+            onCleanup(() => {
+                cancelled = true;
+                window.clearTimeout(id);
+            });
+        }
     });
 
     // ---------- document.title（进度可见 + 后台完成闪烁） ----------
@@ -983,6 +1028,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         info,
         dual,
         manifest,
+        ensureManifest,
         mode,
         setMode,
         syncing,

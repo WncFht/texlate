@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request, Response
@@ -214,10 +215,13 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     ) -> Response:
         resp = await call_next(request)
         if _route_path(request.scope).startswith("/api"):
-            # 端点可通过 request.state.cache_control 覆盖（如内容寻址产物）
-            resp.headers["Cache-Control"] = (
-                getattr(request.state, "cache_control", None) or "no-store"
+            # 端点可通过 request.state.cache_control 覆盖（如内容寻址产物）；4xx/5xx 一律 no-store
+            override = (
+                getattr(request.state, "cache_control", None)
+                if resp.status_code < HTTPStatus.BAD_REQUEST
+                else None
             )
+            resp.headers["Cache-Control"] = override or "no-store"
         return resp
 
     # 仅服务端模式配置了 cors_origins 时挂载；本地模式由 request_gate_mw 拦跨站

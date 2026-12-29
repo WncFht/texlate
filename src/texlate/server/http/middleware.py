@@ -192,7 +192,9 @@ class SelectiveGZipMiddleware:
                     and "content-encoding" not in resp_headers
                     and not _should_skip_gzip(ctype)
                 ):
-                    responder = GZipResponder(self.app, self.minimum_size)
+                    responder = GZipResponder(
+                        self.app, self.minimum_size, compresslevel=4
+                    )
                     responder.send = send
             if responder is not None:
                 await responder.send_with_compression(message)

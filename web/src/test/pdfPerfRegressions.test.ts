@@ -1060,6 +1060,20 @@ describe("PDF fast-scroll 根因修复回归", () => {
             );
             expect(scratchCtx.putImageData).toHaveBeenCalledTimes(1);
 
+            // 切回 "none" 原纸模式后不再强制申请 willReadFrequently: true，保留 GPU 加速路径
+            paperTheme.set("none");
+            const noneGetContext = vi.fn(() => ctx);
+            const noneCanvas = {
+                getContext: noneGetContext,
+            } as unknown as HTMLCanvasElement;
+            const pgNone = { render: vi.fn((_p: unknown) => undefined) };
+            patchPdfPage(pgNone);
+            pgNone.render({
+                canvas: noneCanvas,
+                viewport: { width: 800, height: 1000 },
+            });
+            expect(noneGetContext).not.toHaveBeenCalled();
+
             detachCanvasBlender(ctx);
             detachCanvasBlender(zeroCtx);
         } finally {

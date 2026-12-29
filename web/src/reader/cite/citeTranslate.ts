@@ -235,6 +235,8 @@ export interface CiteTranslateDeps {
     /** 凭证门判据——settingsStore.hasCredential()（===false 才闸；
         undefined=未加载/server 形态不闸，交给 401 回执面） */
     hasCredential?(): boolean | undefined;
+    /** 凭证门前按需预热设置/渠道态（直开阅读器等未预加载场景） */
+    ensureCredential?(): Promise<void>;
     /**
      * 401/凭证门未过 → 内联 key 面板回调节点。retry(key) 重发同
      * 请求（同 fp 新 idem key）；缺省 = err toast 指设置页。
@@ -362,6 +364,14 @@ export function createCiteTranslate(
 
     const keyReady = () => deps.hasCredential?.() !== false || !!sessionKey;
 
+    const ensureReady = async (
+        apiKey: string | undefined,
+    ): Promise<boolean> => {
+        if (apiKey) return true;
+        if (deps.ensureCredential) await deps.ensureCredential();
+        return keyReady();
+    };
+
     /**
      * 单条提交（内部——quiet 时压 toast，批量路自担汇总条）。
      * apiKey 缺省走 sessionKey→deps.byok() 链。
@@ -421,12 +431,12 @@ export function createCiteTranslate(
         }
     };
 
-    const submit: CiteTranslate["submit"] = (arxivId, opts = {}) => {
+    const submit: CiteTranslate["submit"] = async (arxivId, opts = {}) => {
         const apiKey = opts.apiKey ?? sessionKey;
-        // 凭证门（§E）：hasCredential()===false 且无 per-request key → 先出
+        // 凭证门（§E）：hasCredential()===false 且不持 per-request key → 先出
         // 内联 key 框，不裸发（local 无 key 提交会静默产 Mock 译文毒化
         // 段缓存——67% 段毒化实证，prefer=fresh 救不回）
-        if (!keyReady() && !apiKey) {
+        if (!(await ensureReady(apiKey))) {
             const retry = async (key: string) => {
                 sessionKey = key;
                 return submitRaw(arxivId, key, opts.quiet ?? false);
@@ -434,7 +444,7 @@ export function createCiteTranslate(
             fireNeedAuth(async (k) => {
                 await retry(k);
             });
-            return Promise.resolve({ kind: "auth", retry });
+            return { kind: "auth", retry };
         }
         return submitRaw(arxivId, apiKey, opts.quiet ?? false);
     };
@@ -448,7 +458,7 @@ export function createCiteTranslate(
     const submitAll: CiteTranslate["submitAll"] = async (items, opts = {}) => {
         const out: BatchOutcome = { submitted: 0, absorbed: 0, failed: [] };
         const apiKey = opts.apiKey ?? sessionKey;
-        if (!keyReady() && !apiKey) {
+        if (!(await ensureReady(apiKey))) {
             out.stoppedBy = "auth";
             fireNeedAuth(async (k) => {
                 sessionKey = k;

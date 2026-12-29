@@ -5,6 +5,7 @@ import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
 import { arxivBaseId, canonArxivKey } from "../arxivId";
 import { settingsStore } from "../stores/settings";
+import { prefetchReader } from "../prefetch";
 import { isDocKind } from "../taskFiles";
 import Icon from "./Icon";
 import Link from "./Link";
@@ -191,6 +192,12 @@ export default function TaskRow(props: {
             <Link
                 class="task-row"
                 to={{ page: "reader", taskId: props.task.task_id }}
+                onPointerEnter={() => {
+                    if (readable()) prefetchReader();
+                }}
+                onFocus={() => {
+                    if (readable()) prefetchReader();
+                }}
             >
                 <span class="task-title" title={rowTitle()}>
                     {rowTitle()}

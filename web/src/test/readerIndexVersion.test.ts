@@ -89,28 +89,24 @@ async function openReader(id: string) {
 }
 
 describe("阅读器文档与索引版本一致性", () => {
-    it("files 先到只预取，以 reader 的版本为准，迟到的预取不能覆盖新译文", async () => {
+    it("不再启动期急切拉取 files，严格按 reader 返回的 dual_url 版本拉取新译文", async () => {
         const id = "t_race_files";
         const { reader, files, get, store, reload } = await openReader(id);
         const info = deferred<ReaderInfo>();
-        const stale = deferred<Response>();
         reader.mockReturnValueOnce(info.promise);
-        files.mockResolvedValueOnce({
-            artifacts: {
-                dual_json: { sha256: "v1", url: "/dual", created_at: 0 },
-            },
-        });
+        files.mockClear();
         get.mockImplementation(async (url) => {
             if (String(url).includes("sentmap"))
                 return Response.json({ v: 1, beads: [{ s: 2, e: [], z: [] }] });
-            return String(url).endsWith("v1") ? stale.promise : dual("v2");
+            return dual("v2");
         });
         const loading = reload();
-        await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+        await Promise.resolve();
+        expect(files).not.toHaveBeenCalled();
+        expect(get).not.toHaveBeenCalled();
         info.resolve(metadata(id, "v2"));
         await loading;
-        stale.resolve(dual("v1"));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(files).not.toHaveBeenCalled();
         expect(store.dual()?.chunks?.[0]?.zh).toBe("v2");
         expect(store.sentmap()?.beads[0].s).toBe(2);
         expect(store.zoom()).toBe("150%");

@@ -419,12 +419,12 @@ class TestFilesCacheControl:
         return reg_artifact(client, tid, "zh_pdf", "zh.pdf")["sha256"]
 
     def test_version_match_immutable(self, client: TestClient) -> None:
-        """``?version=<sha256>`` 命中 → ``private, immutable``（be#11）。"""
+        """``?version=<sha256>`` 命中 → ``private, max-age=31536000, immutable``（be#11）。"""
         tid = mk_api_task(client, ARXIV)
         sha = self._register(client, tid)
         r = client.get(f"/api/files/{tid}/zh.pdf", params={"version": sha})
         assert r.status_code == HTTPStatus.OK
-        assert r.headers["Cache-Control"] == "private, immutable"
+        assert r.headers["Cache-Control"] == "private, max-age=31536000, immutable"
 
     def test_no_version_no_store(self, client: TestClient) -> None:
         tid = mk_api_task(client, ARXIV)

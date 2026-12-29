@@ -50,8 +50,8 @@ afterEach(() => {
     document.body.innerHTML = "";
 });
 
-describe("1. readerStore 并发双流 loadReader()", () => {
-    it("api.reader 与 api.files 并行启动；info 抢在 files/dual.json 前落位且 loadReader 仍等齐双流", async () => {
+describe("1. readerStore 并发装载与懒拉 manifest", () => {
+    it("启动期不再急切请求 api.files；reader 返回 dual_url 即直拉 dual.json，ensureManifest() 按需懒拉", async () => {
         const readerDef = deferred<ReaderInfo>();
         const filesDef = deferred<{
             artifacts: Record<string, { sha256?: string; url: string }>;
@@ -68,7 +68,9 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             snap("t_par", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
-        vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
+        const settingsSpy = vi
+            .spyOn(settingsStore, "refresh")
+            .mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockReturnValue(dualDef.promise);
 
         let dispose!: () => void;
@@ -78,17 +80,19 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             store = createReaderStore({ taskId: () => "t_par" });
         });
 
-        // 冷启动即并行发出 api.snapshot / api.reader / api.files（无需串行等待）
+        // 冷启动仅发出 api.snapshot / api.reader，不打冗余 api.files 或 settings.refresh
         expect(readerSpy).toHaveBeenCalledTimes(1);
-        expect(filesSpy).toHaveBeenCalledTimes(1);
+        expect(filesSpy).not.toHaveBeenCalled();
+        expect(settingsSpy).not.toHaveBeenCalled();
 
-        // Stream A 先完成：info 与 reading 立即生效，不被 Stream B 阻塞
+        // reader 返回后 info / reading 立即生效，并直接按 dual_url 拉取 dual.json
         readerDef.resolve({
             view: "pdf",
             alignment: { kind: "pages" },
             documents: {
                 original: { url: "/en.pdf", version: "v1", pages: 2 },
             },
+            dual_url: "/api/files/t_par/dual.json?version=abc123",
             reading: { mode: "translated", zoom: "125%", sync: false },
         });
         await vi.waitFor(() => {
@@ -97,13 +101,7 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             expect(store.zoom()).toBe("125%");
             expect(store.syncing()).toBe(false);
         });
-        // Stream B 尚未结案，dual 仍为 undefined
         expect(store.dual()).toBeUndefined();
-
-        // Stream B 完成：dual 就绪，且未重复请求 api.reader
-        filesDef.resolve({
-            artifacts: { dual_json: { sha256: "abc123", url: "/dual.json" } },
-        });
         await vi.waitFor(() =>
             expect(globalThis.fetch).toHaveBeenCalledTimes(1),
         );
@@ -122,7 +120,62 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             expect(store.dual()?.chunks?.[0]?.zh).toBe("你好"),
         );
         expect(readerSpy).toHaveBeenCalledTimes(1);
+        expect(filesSpy).not.toHaveBeenCalled();
 
+        // 打开下载菜单时按需懒拉 api.files，且幂等去重
+        store.ensureManifest();
+        store.ensureManifest();
+        expect(filesSpy).toHaveBeenCalledTimes(1);
+        filesDef.resolve({
+            artifacts: { dual_json: { sha256: "abc123", url: "/dual.json" } },
+        });
+        await vi.waitFor(() =>
+            expect(store.manifest()?.artifacts["dual_json"]?.sha256).toBe(
+                "abc123",
+            ),
+        );
+
+        dispose();
+    });
+
+    it("冷启动 /api/tasks 先于 snapshot 返回时认领在途 reader 请求，不重复发第 2 次 api.reader", async () => {
+        const snapDef = deferred<TaskSnapshot>();
+        const readerDef = deferred<ReaderInfo>();
+        vi.spyOn(api, "snapshot").mockReturnValue(snapDef.promise);
+        const readerSpy = vi
+            .spyOn(api, "reader")
+            .mockReturnValue(readerDef.promise);
+        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            new Response(JSON.stringify({ chunks: [] }), { status: 200 }),
+        );
+
+        let dispose!: () => void;
+        let store!: ReturnType<typeof createReaderStore>;
+        createRoot((d) => {
+            dispose = d;
+            store = createReaderStore({ taskId: () => "t_dedup_boot" });
+        });
+        expect(readerSpy).toHaveBeenCalledTimes(1);
+
+        // 模拟 App.tsx 的 /api/tasks 先行返回终态快照
+        taskStore.upsert(
+            snap("t_dedup_boot", { status: "done", published_rev: 1 }),
+        );
+        await Promise.resolve();
+        expect(readerSpy).toHaveBeenCalledTimes(1);
+
+        readerDef.resolve({
+            view: "pdf",
+            alignment: { kind: "pages" },
+            documents: {},
+            dual_url: "/api/files/t_dedup_boot/dual.json?version=v1",
+        });
+        snapDef.resolve(
+            snap("t_dedup_boot", { status: "done", published_rev: 1 }),
+        );
+        await vi.waitFor(() => expect(store.info()?.view).toBe("pdf"));
+        expect(readerSpy).toHaveBeenCalledTimes(1);
         dispose();
     });
 
@@ -196,7 +249,7 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         dispose2();
     });
 
-    it("boot() 命中已缓存终态任务时直接并行拉 reader/files/snapshot，不串行等 snapshot", async () => {
+    it("boot() 命中已缓存终态任务时直接并行拉 reader/snapshot，不打冗余 api.files", async () => {
         taskStore.upsert(
             snap("t_cached_done", { status: "done", published_rev: 3 }),
         );
@@ -211,7 +264,6 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             .spyOn(api, "files")
             .mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
-        vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
             new Response(null, { status: 404 }),
         );
@@ -223,10 +275,10 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             store = createReaderStore({ taskId: () => "t_cached_done" });
         });
 
-        // snapshot 尚未返回，reader 与 files 已经发出
+        // snapshot 尚未返回，reader 已经发出，且未急切拉 api.files
         await vi.waitFor(() => {
             expect(readerSpy).toHaveBeenCalledTimes(1);
-            expect(filesSpy).toHaveBeenCalledTimes(1);
+            expect(filesSpy).not.toHaveBeenCalled();
             expect(store.info()?.view).toBe("pdf");
         });
 
@@ -236,7 +288,7 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         dispose();
     });
 
-    it("冷启动未命中缓存时并行拉 snapshot/reader/files；非终态且 reader 报错时不置 fatal 并进入 watch", async () => {
+    it("冷启动未命中缓存时并行拉 snapshot/reader；非终态且 reader 报错时不置 fatal 并进入 watch", async () => {
         const snapDef = deferred<TaskSnapshot>();
         vi.spyOn(api, "snapshot").mockReturnValue(snapDef.promise);
         const readerSpy = vi
@@ -246,7 +298,6 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             .spyOn(api, "files")
             .mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
-        vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         const watchSpy = vi
             .spyOn(taskStore, "watch")
             .mockReturnValue({ close: vi.fn(), closed: false });
@@ -259,7 +310,7 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         });
 
         expect(readerSpy).toHaveBeenCalledTimes(1);
-        expect(filesSpy).toHaveBeenCalledTimes(1);
+        expect(filesSpy).not.toHaveBeenCalled();
 
         snapDef.resolve(
             snap("t_cold_active", { status: "translating", progress: 20 }),
@@ -372,23 +423,18 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         dispose();
     });
 
-    it("reader 先返回 dual_url 时立即竞速拉取 dual.json，不等待 files 且不重复请求", async () => {
+    it("reader 返回 dual_url 时立即拉取 dual.json，不请求 api.files 且不重复请求", async () => {
         const readerDef = deferred<ReaderInfo>();
-        const filesDef = deferred<{
-            artifacts: Record<
-                string,
-                { sha256?: string; url: string; created_at: number }
-            >;
-        }>();
         const dualDef = deferred<Response>();
 
         vi.spyOn(api, "reader").mockReturnValue(readerDef.promise);
-        vi.spyOn(api, "files").mockReturnValue(filesDef.promise as never);
+        const filesSpy = vi
+            .spyOn(api, "files")
+            .mockResolvedValue({ artifacts: {} } as never);
         vi.spyOn(api, "snapshot").mockResolvedValue(
             snap("t_race_reader", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
-        vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         const fetchSpy = vi
             .spyOn(globalThis, "fetch")
             .mockReturnValue(dualDef.promise);
@@ -406,7 +452,6 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             skipSnapshot: true,
         });
 
-        // reader 先返回并带 dual_url → files 尚未返回即开拉 dual.json
         readerDef.resolve({
             view: "pdf",
             alignment: { kind: "pages" },
@@ -419,16 +464,6 @@ describe("1. readerStore 并发双流 loadReader()", () => {
             "/api/files/t_race_reader/dual.json?version=sha-from-reader",
         );
 
-        // files 稍后返回带相同或不同 sha → 不重复 fetch dual.json，仍正常写入 manifest
-        filesDef.resolve({
-            artifacts: {
-                dual_json: {
-                    sha256: "sha-from-files",
-                    url: "/api/files/t_race_reader/dual.json",
-                    created_at: 1,
-                },
-            },
-        });
         dualDef.resolve(
             new Response(
                 JSON.stringify({
@@ -439,10 +474,8 @@ describe("1. readerStore 并发双流 loadReader()", () => {
         );
         await loadPromise;
         expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(filesSpy).not.toHaveBeenCalled();
         expect(store.dual()?.chunks?.[0]?.zh).toBe("嗨");
-        expect(store.manifest()?.artifacts["dual_json"]?.sha256).toBe(
-            "sha-from-files",
-        );
 
         dispose();
     });

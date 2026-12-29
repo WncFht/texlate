@@ -13,9 +13,9 @@ import {
 import { Portal } from "solid-js/web";
 import {
     currentPdfTheme,
-    detachCanvasBlender,
     patchPdfPage,
     setCanvasRenderOptions,
+    unbindCanvasBlender,
     type PdfPageRenderLike,
 } from "../pdf/pdfTheme";
 import type {
@@ -132,14 +132,7 @@ function computeCappedRender(
 
 function teardownCanvas(canvas: HTMLCanvasElement | undefined): void {
     if (!canvas) return;
-    const ctx = canvas.getContext("2d", {
-        alpha: false,
-        willReadFrequently: true,
-    });
-    if (ctx) {
-        detachCanvasBlender(ctx);
-        setCanvasRenderOptions(ctx, null);
-    }
+    unbindCanvasBlender(canvas);
     canvas.width = 0;
     canvas.height = 0;
 }
@@ -280,10 +273,12 @@ export default function FigureLightbox(props: FigureLightboxProps) {
 
         const launch = () => {
             if (disposed || gen !== renderGen) return;
-            const ctx = backCanvas.getContext("2d", {
-                alpha: false,
-                willReadFrequently: true,
-            });
+            const ctx = backCanvas.getContext(
+                "2d",
+                skip
+                    ? { alpha: false }
+                    : { alpha: false, willReadFrequently: true },
+            );
             if (!ctx) return;
 
             const pg = untrack(() => props.pdfPage);

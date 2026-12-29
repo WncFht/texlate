@@ -134,10 +134,12 @@ def test_reader_and_sentmap_immutable_409_and_lazy_compute(
         assert "align_pending" not in warm_body
         assert warm_body["seqpos"] == align_body["seqpos"]
 
-        # 3) 匹配 ?version= → 200 + private, immutable
+        # 3) 匹配 ?version= → 200 + private, max-age=31536000, immutable
         r_ok = client.get(sm_url)
         assert r_ok.status_code == 200  # noqa: PLR2004
-        assert r_ok.headers.get("cache-control") == "private, immutable"
+        assert (
+            r_ok.headers.get("cache-control") == "private, max-age=31536000, immutable"
+        )
         data = r_ok.json()
         assert data["v"] == 1
         assert len(data["beads"]) >= 1

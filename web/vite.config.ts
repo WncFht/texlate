@@ -113,10 +113,113 @@ function katexWoff2Only(): Plugin {
     };
 }
 
+/** Chrome/Skia 对含数千闭合子路径的单个 Path2D 调 closePath() 存在 O(N²) 退化；
+ *  在 pdf.js makePathFromDrawOPS 中按 64 个闭合子路径分段 addPath，像素完全等价。 */
+function pdfjsPath2DChunking(): Plugin {
+    const target = `function makePathFromDrawOPS(data) {
+  const path = new Path2D();
+  if (!data) {
+    return path;
+  }
+  for (let i = 0, ii = data.length; i < ii;) {
+    switch (data[i++]) {
+      case DrawOPS.moveTo:
+        path.moveTo(data[i++], data[i++]);
+        break;
+      case DrawOPS.lineTo:
+        path.lineTo(data[i++], data[i++]);
+        break;
+      case DrawOPS.curveTo:
+        path.bezierCurveTo(data[i++], data[i++], data[i++], data[i++], data[i++], data[i++]);
+        break;
+      case DrawOPS.quadraticCurveTo:
+        path.quadraticCurveTo(data[i++], data[i++], data[i++], data[i++]);
+        break;
+      case DrawOPS.closePath:
+        path.closePath();
+        break;
+      default:
+        warn(\`Unrecognized drawing path operator: \${data[i - 1]}\`);
+        break;
+    }
+  }
+  return path;
+}`;
+    const replacement = `function makePathFromDrawOPS(data) {
+  let path = new Path2D();
+  if (!data) {
+    return path;
+  }
+  let root = null;
+  let closed = 0;
+  for (let i = 0, ii = data.length; i < ii;) {
+    switch (data[i++]) {
+      case DrawOPS.moveTo:
+        if (closed >= 64) {
+          if (!root) root = new Path2D();
+          root.addPath(path);
+          path = new Path2D();
+          closed = 0;
+        }
+        path.moveTo(data[i++], data[i++]);
+        break;
+      case DrawOPS.lineTo:
+        path.lineTo(data[i++], data[i++]);
+        break;
+      case DrawOPS.curveTo:
+        path.bezierCurveTo(data[i++], data[i++], data[i++], data[i++], data[i++], data[i++]);
+        break;
+      case DrawOPS.quadraticCurveTo:
+        path.quadraticCurveTo(data[i++], data[i++], data[i++], data[i++]);
+        break;
+      case DrawOPS.closePath:
+        path.closePath();
+        closed++;
+        break;
+      default:
+        warn(\`Unrecognized drawing path operator: \${data[i - 1]}\`);
+        break;
+    }
+  }
+  if (root) {
+    root.addPath(path);
+    return root;
+  }
+  return path;
+}`;
+    return {
+        name: "texlate-pdfjs-path2d-chunking",
+        transform(code, id) {
+            if (!id.replace(/\\/g, "/").endsWith("pdfjs-dist/build/pdf.mjs")) {
+                return null;
+            }
+            if (!code.includes(target)) {
+                this.warn(
+                    "pdfjs-dist/build/pdf.mjs makePathFromDrawOPS signature changed; skipping Path2D chunking",
+                );
+                return null;
+            }
+            return { code: code.replace(target, replacement), map: null };
+        },
+    };
+}
+
 const API_TARGET = process.env.VITE_API_TARGET ?? "http://127.0.0.1:8765";
+const path2dPlugin = pdfjsPath2DChunking();
 
 export default defineConfig({
-    plugins: [solid(), pdfjsDevAssets(), katexWoff2Only(), pdfjsAssetsPlugin()],
+    plugins: [
+        solid(),
+        path2dPlugin,
+        pdfjsDevAssets(),
+        katexWoff2Only(),
+        pdfjsAssetsPlugin(),
+    ],
+    optimizeDeps: {
+        rolldownOptions: {
+            plugins: [path2dPlugin],
+        },
+    },
     server: {
         port: 5199,
         strictPort: true,

@@ -379,7 +379,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
                 "version_mismatch",
             )
         if version and version == cur_sha:
-            request.state.cache_control = "private, immutable"
+            request.state.cache_control = "private, max-age=31536000, immutable"
         return FileResponse(sentmap_path, media_type="application/json")
 
     @app.put(

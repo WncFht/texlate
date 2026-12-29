@@ -260,6 +260,14 @@ export function createCommandBus(
             };
         },
         hasCredential: () => settingsStore.hasCredential(),
+        ensureCredential: async () => {
+            if (
+                !settingsStore.loaded() &&
+                settingsStore.hasCredential() === undefined
+            ) {
+                await settingsStore.refresh();
+            }
+        },
         onNeedAuth: () =>
             toast.err(t.citeTran.toastAuth, {
                 action: { label: t.nav.settings, href: "#/settings" },

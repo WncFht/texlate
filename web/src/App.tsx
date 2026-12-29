@@ -22,22 +22,12 @@ import ToastHost from "./components/ToastHost";
 import { immersive, route } from "./router";
 import { applyInterfaceTheme, watchAppearance } from "./theme/preferences";
 import { taskStore } from "./stores/tasks";
+import { isReaderPrefetched, prefetchReader } from "./prefetch";
 import { t } from "./i18n";
 
 const Reader = lazy(() => import("./pages/Reader"));
 const Discover = lazy(() => import("./pages/Discover"));
 const Settings = lazy(() => import("./pages/Settings"));
-
-let readerPrefetched = false;
-
-/** 按需幂等预取 Reader 懒加载块（避免首页无活跃任务时冷启动白下重包） */
-export function prefetchReader(): void {
-    if (readerPrefetched) return;
-    readerPrefetched = true;
-    void import("./pages/Reader").catch(() => {
-        readerPrefetched = false;
-    });
-}
 
 export default function App() {
     createRenderEffect(() => applyInterfaceTheme(document.documentElement));
@@ -51,7 +41,7 @@ export default function App() {
 
     // 仅在有活跃任务时空闲预取 Reader；已完成预取或无活跃任务时不再调度空回调
     createEffect(() => {
-        if (readerPrefetched || taskStore.activeCount() <= 0) return;
+        if (isReaderPrefetched() || taskStore.activeCount() <= 0) return;
         if (typeof window.requestIdleCallback === "function") {
             const id = window.requestIdleCallback(prefetchReader);
             onCleanup(() => window.cancelIdleCallback?.(id));

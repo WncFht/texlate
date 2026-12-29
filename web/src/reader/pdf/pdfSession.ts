@@ -106,6 +106,8 @@ export interface PdfSession {
     applyTheme(): void;
     pageDiv(page: number): HTMLElement | undefined;
     pageViews(): PdfPageViewLike[];
+    /** 首屏第 1 页渲染完成信号（pdf.js 未暴露该属性时立即 resolve） */
+    whenFirstPageRendered(): Promise<unknown>;
     dispose(): void;
 }
 
@@ -225,6 +227,10 @@ export function createPdfSession(opts: {
     const pageDiv = (page: number): HTMLElement | undefined =>
         pageViews()[page - 1]?.div;
 
+    const whenFirstPageRendered = (): Promise<unknown> =>
+        (viewer as unknown as { onePageRendered?: Promise<unknown> | null })
+            .onePageRendered ?? Promise.resolve();
+
     // setDocument 返回时页面节点可能还未创建，等 PDF.js 建好页面后再通知窗格接管布局与位置恢复。
     const onPagesInit = () => {
         const doc = untrack(docSig);
@@ -252,6 +258,7 @@ export function createPdfSession(opts: {
     loadingTask = getDocument({
         url: opts.url,
         worker,
+        enableHWA: true,
         cMapUrl: "/pdfjs/cmaps/",
         cMapPacked: true,
         standardFontDataUrl: "/pdfjs/standard_fonts/",
@@ -287,70 +294,77 @@ export function createPdfSession(opts: {
                 storage.onAnnotationEditor = annotCb;
             }
 
-            // 后台拉取大纲/附件/元数据（不阻塞首屏就绪；filesize 延后至 ensureDownloadInfo 按需获取）
-            void Promise.allSettled([
-                pdfDocument.getOutline(),
-                pdfDocument.getAttachments(),
-                pdfDocument.getMetadata(),
-                pdfDocument.getPage(1),
-            ]).then(([olRes, attRes, metaRes, p1Res]) => {
+            // 大纲/附件/元数据延后至首屏第 1 页渲染完成后再拉取，避免抢占首屏解码与绘制
+            const loadDeferredMeta = () => {
                 if (disposed) return;
-                if (olRes.status === "fulfilled" && olRes.value) {
-                    setOutline(olRes.value as unknown as PdfOutlineNode[]);
-                }
-                if (attRes.status === "fulfilled" && attRes.value) {
-                    const raw = attRes.value as unknown;
-                    const list = (
-                        raw instanceof Map
-                            ? [...raw.values()]
-                            : Object.values(
-                                  raw as Record<string, PdfAttachmentItem>,
-                              )
-                    ) as PdfAttachmentItem[];
-                    setAttachments(list);
-                }
-                const nextMeta: PdfDocMeta = {
-                    filename: filenameFromUrl(opts.url),
-                };
-                if (metaRes.status === "fulfilled" && metaRes.value) {
-                    const info = (metaRes.value.info ?? {}) as Record<
-                        string,
-                        unknown
-                    >;
-                    const str = (k: string) =>
-                        typeof info[k] === "string" && info[k].trim()
-                            ? (info[k] as string).trim()
-                            : undefined;
-                    nextMeta.title = str("Title");
-                    nextMeta.author = str("Author");
-                    nextMeta.subject = str("Subject");
-                    nextMeta.keywords = str("Keywords");
-                    nextMeta.creator = str("Creator");
-                    nextMeta.producer = str("Producer");
-                    nextMeta.version = str("PDFFormatVersion");
-                    nextMeta.isLinearized =
-                        typeof info.IsLinearized === "boolean"
-                            ? info.IsLinearized
-                            : undefined;
-                    const cDate = str("CreationDate");
-                    const mDate = str("ModDate");
-                    nextMeta.creationDate = cDate
-                        ? PDFDateString.toDateObject(cDate)
-                        : null;
-                    nextMeta.modificationDate = mDate
-                        ? PDFDateString.toDateObject(mDate)
-                        : null;
-                }
-                if (p1Res.status === "fulfilled" && p1Res.value) {
-                    const vp = p1Res.value.getViewport({ scale: 1 });
-                    nextMeta.pageSize = parsePageSize(vp.width, vp.height);
-                }
-                setMeta((prev) =>
-                    prev.filesize != null
-                        ? { ...nextMeta, filesize: prev.filesize }
-                        : nextMeta,
-                );
-            });
+                void Promise.allSettled([
+                    pdfDocument.getOutline(),
+                    pdfDocument.getAttachments(),
+                    pdfDocument.getMetadata(),
+                    pdfDocument.getPage(1),
+                ]).then(([olRes, attRes, metaRes, p1Res]) => {
+                    if (disposed) return;
+                    if (olRes.status === "fulfilled" && olRes.value) {
+                        setOutline(olRes.value as unknown as PdfOutlineNode[]);
+                    }
+                    if (attRes.status === "fulfilled" && attRes.value) {
+                        const raw = attRes.value as unknown;
+                        const list = (
+                            raw instanceof Map
+                                ? [...raw.values()]
+                                : Object.values(
+                                      raw as Record<string, PdfAttachmentItem>,
+                                  )
+                        ) as PdfAttachmentItem[];
+                        setAttachments(list);
+                    }
+                    const nextMeta: PdfDocMeta = {
+                        filename: filenameFromUrl(opts.url),
+                    };
+                    if (metaRes.status === "fulfilled" && metaRes.value) {
+                        const info = (metaRes.value.info ?? {}) as Record<
+                            string,
+                            unknown
+                        >;
+                        const str = (k: string) =>
+                            typeof info[k] === "string" && info[k].trim()
+                                ? (info[k] as string).trim()
+                                : undefined;
+                        nextMeta.title = str("Title");
+                        nextMeta.author = str("Author");
+                        nextMeta.subject = str("Subject");
+                        nextMeta.keywords = str("Keywords");
+                        nextMeta.creator = str("Creator");
+                        nextMeta.producer = str("Producer");
+                        nextMeta.version = str("PDFFormatVersion");
+                        nextMeta.isLinearized =
+                            typeof info.IsLinearized === "boolean"
+                                ? info.IsLinearized
+                                : undefined;
+                        const cDate = str("CreationDate");
+                        const mDate = str("ModDate");
+                        nextMeta.creationDate = cDate
+                            ? PDFDateString.toDateObject(cDate)
+                            : null;
+                        nextMeta.modificationDate = mDate
+                            ? PDFDateString.toDateObject(mDate)
+                            : null;
+                    }
+                    if (p1Res.status === "fulfilled" && p1Res.value) {
+                        const vp = p1Res.value.getViewport({ scale: 1 });
+                        nextMeta.pageSize = parsePageSize(vp.width, vp.height);
+                    }
+                    setMeta((prev) =>
+                        prev.filesize != null
+                            ? { ...nextMeta, filesize: prev.filesize }
+                            : nextMeta,
+                    );
+                });
+            };
+            void whenFirstPageRendered().then(
+                loadDeferredMeta,
+                () => undefined,
+            );
         })
         .catch(onLoadError);
 
@@ -462,6 +476,7 @@ export function createPdfSession(opts: {
         },
         pageDiv,
         pageViews,
+        whenFirstPageRendered,
         dispose() {
             if (disposed) return;
             disposed = true;

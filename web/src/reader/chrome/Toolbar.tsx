@@ -74,6 +74,7 @@ interface Props {
     onToggleOutline?(): void;
     outlineOpen?: boolean;
     outlineBtnRef?(el: HTMLButtonElement): void;
+    onOpenDownloads?(): void;
 }
 
 const ZOOMS = [
@@ -462,7 +463,12 @@ export default function Toolbar(props: Props) {
                         aria-label={t.reader.download}
                         title={t.reader.download}
                         disabled={props.downloads.length === 0}
-                        onClick={() => setMenuOpen((v) => !v)}
+                        onPointerEnter={() => props.onOpenDownloads?.()}
+                        onFocus={() => props.onOpenDownloads?.()}
+                        onClick={() => {
+                            props.onOpenDownloads?.();
+                            setMenuOpen((v) => !v);
+                        }}
                         onKeyDown={(e) =>
                             menuTriggerKey(
                                 e,
@@ -536,7 +542,10 @@ export default function Toolbar(props: Props) {
                         aria-expanded={moreOpen()}
                         aria-label={t.reader.more}
                         title={t.reader.more}
-                        onClick={() => setMoreOpen((v) => !v)}
+                        onClick={() => {
+                            props.onOpenDownloads?.();
+                            setMoreOpen((v) => !v);
+                        }}
                         onKeyDown={(e) =>
                             menuTriggerKey(
                                 e,

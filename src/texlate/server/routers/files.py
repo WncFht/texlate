@@ -241,8 +241,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
                 f"version mismatch: have {rec['sha256'][:12]}",
                 "version_mismatch",
             )
-        if version and rec.get("sha256"):
-            request.state.cache_control = "private, immutable"
         headers = _download_headers(row, task_id, kind, download)
         path = confine_task_path(
             deps.task_dir(task_id), str(rec["path"]), must_exist=False
@@ -279,6 +277,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         if media.startswith("text/html"):
             # 同源 HTML 产物挂 CSP sandbox 禁用脚本（服务端纵深兜底）
             headers = {**(headers or {}), "Content-Security-Policy": "sandbox"}
+        if version and rec.get("sha256"):
+            request.state.cache_control = "private, max-age=31536000, immutable"
         # 直传 stat_result 避免 starlette 惰性 stat 的 TOCTOU 500
         return FileResponse(
             path, media_type=media, headers=headers, stat_result=stat_res

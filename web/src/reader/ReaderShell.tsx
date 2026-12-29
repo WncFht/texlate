@@ -63,6 +63,10 @@ import { createAlignController } from "./state/alignController";
 
 const PdfPane = lazy(() => import("./panes/PdfPane"));
 
+export function preloadPdfPane(): Promise<unknown> {
+    return PdfPane.preload();
+}
+
 const SPLIT_PCT_KEY = "texlate.reader.splitPct";
 
 const clampSplit = (v: number): number =>
@@ -747,6 +751,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                         }
                         outlineOpen={drawerOpen()}
                         outlineBtnRef={(el) => (outlineBtnEl = el)}
+                        onOpenDownloads={store.ensureManifest}
                     />
                     <Show when={cmd.statsOpen() && showStatsBtn()}>
                         <div

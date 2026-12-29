@@ -10,6 +10,7 @@ export { currentPdfTheme };
 
 const blenders = new WeakMap<CanvasRenderingContext2D, Blender>();
 const renderOptions = new WeakMap<CanvasRenderingContext2D, PdfRenderOptions>();
+const canvasCtxMap = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
 const PATCHED = Symbol("texlate-render-patched");
 
 export interface PdfRenderOptions {
@@ -22,8 +23,13 @@ export function setCanvasRenderOptions(
     opts: PdfRenderOptions | null,
 ): void {
     if (!ctx) return;
-    if (opts === null) renderOptions.delete(ctx);
-    else renderOptions.set(ctx, opts);
+    if (opts === null) {
+        renderOptions.delete(ctx);
+        if (ctx.canvas) canvasCtxMap.delete(ctx.canvas);
+    } else {
+        renderOptions.set(ctx, opts);
+        if (ctx.canvas) canvasCtxMap.set(ctx.canvas, ctx);
+    }
 }
 
 export interface PdfPageRenderLike {
@@ -50,30 +56,50 @@ export function detachCanvasBlender(
     }
 }
 
+/** 仅查既有 canvasCtxMap 解绑 Blender 与渲染选项，绝不触发 getContext("2d")。 */
+export function unbindCanvasBlender(
+    canvas: HTMLCanvasElement | null | undefined,
+): void {
+    if (!canvas) return;
+    const ctx = canvasCtxMap.get(canvas);
+    if (!ctx) return;
+    detachCanvasBlender(ctx);
+    renderOptions.delete(ctx);
+    canvasCtxMap.delete(canvas);
+}
+
 export function patchPdfPage(pg: PdfPageRenderLike) {
     if (pg[PATCHED]) return;
     pg[PATCHED] = true;
     const orig = pg.render.bind(pg);
     pg.render = (params) => {
         const theme = untrack(currentPdfTheme);
-        const ctx =
+        const existingCtx =
             params?.canvasContext ??
-            params?.canvas?.getContext?.("2d", {
-                alpha: false,
-                willReadFrequently: true,
-            }) ??
+            (params?.canvas ? canvasCtxMap.get(params.canvas) : undefined) ??
             null;
-        const opts = ctx ? renderOptions.get(ctx) : undefined;
+        const opts = existingCtx ? renderOptions.get(existingCtx) : undefined;
+        const needBlender = !!theme && !opts?.skipBlender;
+        // 仅在真正启用 Blender 时才请求 willReadFrequently: true，避免原纸模式锁死 CPU 栅格化
+        const ctx =
+            existingCtx ??
+            (needBlender
+                ? (params?.canvas?.getContext?.("2d", {
+                      alpha: false,
+                      willReadFrequently: true,
+                  }) ?? null)
+                : null);
+        if (ctx?.canvas) canvasCtxMap.set(ctx.canvas, ctx);
         let b: Blender | undefined;
         let tok: number | undefined;
         if (ctx) {
-            if (theme && !opts?.skipBlender) {
+            if (needBlender) {
                 b = blenders.get(ctx);
                 if (!b) {
-                    b = new Blender(ctx, theme);
+                    b = new Blender(ctx, theme!);
                     blenders.set(ctx, b);
                 } else {
-                    b.setTheme(theme);
+                    b.setTheme(theme!);
                 }
                 tok = b.resetRender();
                 const vp = params.viewport;
@@ -156,12 +182,7 @@ export function applyPdfTheme(target: PdfThemeTarget | null | undefined) {
     if (viewer?._pages) {
         for (const pv of viewer._pages) {
             if (!theme && pv?.canvas) {
-                detachCanvasBlender(
-                    pv.canvas.getContext("2d", {
-                        alpha: false,
-                        willReadFrequently: true,
-                    }),
-                );
+                detachCanvasBlender(canvasCtxMap.get(pv.canvas));
             }
             if (pv?.pdfPage) patchPdfPage(pv.pdfPage);
             pv?.reset?.({ keepTextLayer: true });
