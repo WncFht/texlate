@@ -686,3 +686,183 @@
 .pane-html .chunk-retx:disabled {
     color: var(--page-warn);
 }
+
+/* ---------- PDF 插图放大按钮与灯箱预览（克制单色） ---------- */
+
+.fig-zoom-btn {
+    position: absolute;
+    z-index: 6;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--panel) 90%, transparent);
+    backdrop-filter: blur(6px);
+    color: var(--ink-2);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    transition:
+        color 0.12s ease,
+        background-color 0.12s ease,
+        border-color 0.12s ease;
+}
+
+.fig-zoom-btn:hover,
+.fig-zoom-btn:focus-visible {
+    color: var(--ink);
+    border-color: var(--ink-2);
+    background: var(--panel);
+    outline: none;
+}
+
+.fig-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal-top);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgb(16 14 12 / 72%);
+    backdrop-filter: blur(8px);
+    overscroll-behavior: contain;
+    user-select: none;
+}
+
+.fig-lb-viewport {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.fig-lb-stage {
+    position: relative;
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--page-bg-color);
+    box-shadow: var(--shadow-modal);
+    transform-origin: center center;
+    will-change: transform;
+}
+
+.fig-lb-stage.is-orig-color {
+    background: #fff;
+}
+
+.fig-lb-stage.can-pan {
+    cursor: grab;
+}
+
+.fig-lb-stage.is-panning {
+    cursor: grabbing;
+}
+
+.fig-lb-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+}
+
+.fig-lb-bar {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 34px;
+    padding: 0 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--ink);
+    box-shadow: var(--shadow-pop);
+    font-size: 12px;
+}
+
+.fig-lb-label {
+    padding: 0 8px;
+    color: var(--ink-2);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.fig-lb-sep {
+    width: 1px;
+    height: 14px;
+    margin: 0 3px;
+    background: var(--line);
+}
+
+.fig-lb-btn,
+.fig-lb-zoom,
+.fig-lb-toggle {
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.fig-lb-btn {
+    width: 24px;
+    padding: 0;
+}
+
+.fig-lb-zoom {
+    min-width: 44px;
+    padding: 0 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.fig-lb-toggle {
+    padding: 0 9px;
+    font-size: 11.5px;
+}
+
+.fig-lb-btn:hover:not(:disabled),
+.fig-lb-zoom:hover,
+.fig-lb-toggle:hover,
+.fig-lb-toggle.on {
+    color: var(--ink);
+    background: var(--paper-2);
+}
+
+.fig-lb-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.fig-lb-btn:focus-visible,
+.fig-lb-zoom:focus-visible,
+.fig-lb-toggle:focus-visible {
+    outline: 2px solid var(--ink-2);
+    outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .fig-zoom-btn {
+        transition: none;
+    }
+}

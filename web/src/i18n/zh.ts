@@ -387,6 +387,11 @@ export const t = {
         pdfError: "PDF 加载失败：",
         loading: "加载中…",
         loadFailed: "加载失败",
+        figZoom: "放大查看图片",
+        figOrigColor: "原色",
+        figFollowTheme: "跟随主题",
+        figClose: "关闭预览",
+        figResetZoom: "重置缩放",
     },
     progress: {
         chunks: "段落进度",

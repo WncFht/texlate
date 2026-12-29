@@ -88,9 +88,9 @@ const writeSavedSideWidth = (width: number): void => {
 };
 
 const TOP_OVERLAY_SEL =
-    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+    "dialog[open], .fig-lightbox, .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 const MODAL_OVERLAY_SEL =
-    "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+    "dialog[open], .fig-lightbox, .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 
 // ================================================================ PDF.js 滚动抑制
 

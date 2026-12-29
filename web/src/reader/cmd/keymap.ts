@@ -8,6 +8,7 @@ import { collapseSelection, hasLiveSelection } from "./hitContext";
 // ---------------------------------------------------------------- EscStack
 
 export const ESC_ORDER = [
+    "lightbox",
     "editor",
     "cite",
     "find",
@@ -201,6 +202,45 @@ export function attachReaderKeys(
                 ms: performance.now() - t0,
             });
 
+        // 0. lightbox modal：仅放行 Esc 入统一 EscStack，拦截 Ctrl/Cmd+F 与 Tab 焦点逃逸
+        if (stack.isOpen("lightbox") && e.key !== "Escape") {
+            if (e.isComposing) {
+                pass();
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+                e.preventDefault();
+            } else if (e.key === "Tab") {
+                const dlg =
+                    document.querySelector<HTMLElement>(".fig-lightbox");
+                const focusables = dlg
+                    ? [
+                          ...dlg.querySelectorAll<HTMLElement>(
+                              "button:not(:disabled), [tabindex]:not([tabindex='-1'])",
+                          ),
+                      ]
+                    : [];
+                if (focusables.length > 0) {
+                    e.preventDefault();
+                    const cur = focusables.indexOf(
+                        document.activeElement as HTMLElement,
+                    );
+                    const next = e.shiftKey
+                        ? cur <= 0
+                            ? focusables.length - 1
+                            : cur - 1
+                        : cur < 0 || cur >= focusables.length - 1
+                          ? 0
+                          : cur + 1;
+                    focusables[next]?.focus();
+                } else {
+                    e.preventDefault();
+                }
+            }
+            e.stopImmediatePropagation();
+            pass();
+            return;
+        }
         // 1. Ctrl/Cmd+F
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
             e.preventDefault();

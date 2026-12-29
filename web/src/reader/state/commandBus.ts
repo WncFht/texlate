@@ -636,6 +636,14 @@ export function createCommandBus(
     };
 
     const escStack = new EscStack();
+    escStack.bind("lightbox", {
+        isOpen: () =>
+            forEachEsc("escOpen", "lightbox") ||
+            document.querySelector(".fig-lightbox") != null,
+        close: () => {
+            forEachEsc("escClose", "lightbox");
+        },
+    });
     escStack.bind("editor", {
         isOpen: () => pdfjsAgg().selected,
         passive: true,
@@ -700,11 +708,13 @@ export function createCommandBus(
     });
 
     const barSuppressed = () =>
+        escStack.isOpen("lightbox") ||
         escStack.isOpen("menu") ||
         escStack.isOpen("cite") ||
         escStack.isOpen("help");
 
     const cursorSuppressed = () =>
+        escStack.isOpen("lightbox") ||
         escStack.isOpen("menu") ||
         escStack.isOpen("cite") ||
         escStack.isOpen("find") ||

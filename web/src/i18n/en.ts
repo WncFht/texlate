@@ -398,6 +398,11 @@ export const t = {
         pdfError: "PDF failed to load: ",
         loading: "Loading…",
         loadFailed: "Load failed",
+        figZoom: "Zoom figure",
+        figOrigColor: "Original",
+        figFollowTheme: "Follow theme",
+        figClose: "Close preview",
+        figResetZoom: "Reset zoom",
     },
     progress: {
         chunks: "Chunk progress",

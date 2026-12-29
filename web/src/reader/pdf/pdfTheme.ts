@@ -9,13 +9,32 @@ import { currentPdfTheme } from "../../theme/palette";
 export { currentPdfTheme };
 
 const blenders = new WeakMap<CanvasRenderingContext2D, Blender>();
+const renderOptions = new WeakMap<CanvasRenderingContext2D, PdfRenderOptions>();
 const PATCHED = Symbol("texlate-render-patched");
+
+export interface PdfRenderOptions {
+    skipBlender?: boolean;
+    pageSize?: { width: number; height: number };
+}
+
+export function setCanvasRenderOptions(
+    ctx: CanvasRenderingContext2D | null | undefined,
+    opts: PdfRenderOptions | null,
+): void {
+    if (!ctx) return;
+    if (opts === null) renderOptions.delete(ctx);
+    else renderOptions.set(ctx, opts);
+}
 
 export interface PdfPageRenderLike {
     render(params: {
         canvasContext?: CanvasRenderingContext2D;
         canvas?: HTMLCanvasElement;
         viewport?: { width: number; height: number };
+        transform?: number[] | null;
+        annotationMode?: number;
+        background?: string;
+        optionalContentConfigPromise?: Promise<unknown> | null;
     }): unknown;
     [PATCHED]?: boolean;
 }
@@ -44,14 +63,11 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                 willReadFrequently: true,
             }) ??
             null;
+        const opts = ctx ? renderOptions.get(ctx) : undefined;
         let b: Blender | undefined;
         let tok: number | undefined;
         if (ctx) {
-            if (
-                theme &&
-                !(ctx as CanvasRenderingContext2D & { skipBlender?: boolean })
-                    .skipBlender
-            ) {
+            if (theme && !opts?.skipBlender) {
                 b = blenders.get(ctx);
                 if (!b) {
                     b = new Blender(ctx, theme);
@@ -61,8 +77,16 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                 }
                 tok = b.resetRender();
                 const vp = params.viewport;
-                b.pageWidth = ctx.canvas?.width || vp?.width || 0;
-                b.pageHeight = ctx.canvas?.height || vp?.height || 0;
+                b.pageWidth =
+                    opts?.pageSize?.width ||
+                    ctx.canvas?.width ||
+                    vp?.width ||
+                    0;
+                b.pageHeight =
+                    opts?.pageSize?.height ||
+                    ctx.canvas?.height ||
+                    vp?.height ||
+                    0;
             } else {
                 // 切回 "none" 主题或 skipBlender：解绑以防旧 Blender 残留在复用 canvas 上
                 detachCanvasBlender(ctx);

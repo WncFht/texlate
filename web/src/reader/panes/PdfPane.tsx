@@ -43,16 +43,68 @@ import {
 import { usePdfCards } from "../pdf/pdfCards";
 import { cleanPdfCopyText } from "../logic/cleanCopyText";
 import { t } from "../../i18n";
+import {
+    detectPageFigures,
+    readCachedFigures,
+    type FigBox,
+} from "../pdf/pdfFigureDetect";
+import FigureLightbox, { type LightboxPdfPage } from "./FigureLightbox";
+
+const SCROLL_IDLE_MS = 200;
+const HOVER_REST_MS = 250;
+const DBLCLICK_MAX_OPS = 150_000;
+const DBLCLICK_MAX_MS = 20;
+const ZOOM_BTN_SIZE = 26;
+const ZOOM_BTN_PAD = 8;
+const HOVER_IGNORE_SEL =
+    "a, button, input, textarea, select, .cite-card, .usage-card";
+const DBLCLICK_IGNORE_SEL =
+    ".textLayer span, a, button, input, .annotationLayer, .cite-card, .usage-card";
+
+interface LightboxState {
+    pdfPage: LightboxPdfPage;
+    box: FigBox;
+    pageNum: number;
+    figLabel: string;
+}
+
+interface HoverFigState {
+    pageNum: number;
+    pdfPage: LightboxPdfPage;
+    box: FigBox;
+    top: number;
+    left: number;
+}
+
+function hitFigureBox(boxes: FigBox[], fx: number, fy: number): FigBox | null {
+    let best: FigBox | null = null;
+    let bestArea = Infinity;
+    for (const b of boxes) {
+        if (fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1) {
+            const area = (b.x1 - b.x0) * (b.y1 - b.y0);
+            if (area < bestArea) {
+                best = b;
+                bestArea = area;
+            }
+        }
+    }
+    return best;
+}
 
 const clampViewportFrac = (v?: number): number =>
     v != null && Number.isFinite(v) ? Math.min(Math.max(v, 0.12), 0.78) : 0.18;
 
 export default function PdfPane(props: PdfPaneProps) {
     let paneEl!: HTMLDivElement;
+    let stageEl!: HTMLDivElement;
     let containerEl!: HTMLDivElement;
     let viewerEl!: HTMLDivElement;
 
     const [session, setSession] = createSignal<PdfSession | null>(null);
+    const [lightbox, setLightbox] = createSignal<LightboxState | null>(null);
+    const [hoverFig, setHoverFig] = createSignal<HoverFigState | null>(null);
+
+    const closeLightbox = () => setLightbox(null);
 
     const pdfDoc = (): PdfDocLike | null =>
         (session()?.document() ?? null) as unknown as PdfDocLike | null;
@@ -166,11 +218,14 @@ export default function PdfPane(props: PdfPaneProps) {
             void nav.goToDest(dest, source);
         },
         escOpen: (l) =>
-            l === "cite"
-                ? cards.card() != null || cards.ucard() != null
-                : false,
+            l === "lightbox"
+                ? lightbox() != null
+                : l === "cite"
+                  ? cards.card() != null || cards.ucard() != null
+                  : false,
         escClose: (l) => {
-            if (l === "cite") cards.closeAll();
+            if (l === "lightbox") closeLightbox();
+            else if (l === "cite") cards.closeAll();
         },
         pdfjsState: () => ({
             armed: (session()?.annotationEditorMode() ?? 0) !== 0,
@@ -298,7 +353,280 @@ export default function PdfPane(props: PdfPaneProps) {
         };
         containerEl.addEventListener("copy", onCopyCapture, true);
 
+        // 图片放大：被动滚动静默 + 指针停驻 250ms 后仅查缓存 opList，零主线程卡顿
+        let isScrolling = false;
+        let scrollIdleTimer = 0;
+        let restTimer = 0;
+        let lastX = 0;
+        let lastY = 0;
+        let lastHoverPageNum = 0;
+        let lastHoverPageEl: HTMLElement | null = null;
+        let disposed = false;
+
+        const clearRestTimer = () => {
+            if (restTimer) {
+                window.clearTimeout(restTimer);
+                restTimer = 0;
+            }
+        };
+
+        const hasSelection = () => {
+            const sel = containerEl.ownerDocument.getSelection();
+            return !!sel && !sel.isCollapsed;
+        };
+
+        const pdfPageOf = (pageNum: number): LightboxPdfPage | undefined => {
+            const pv = s.pageViews()[pageNum - 1];
+            return pv?.pdfPage as unknown as LightboxPdfPage | undefined;
+        };
+
+        const placeHoverBtn = (
+            clientX: number,
+            clientY: number,
+            pageEl: HTMLElement,
+            pdfPage: LightboxPdfPage,
+            pageNum: number,
+            boxes: FigBox[],
+        ) => {
+            if (!boxes.length || !stageEl || !pageEl.isConnected) {
+                setHoverFig(null);
+                return;
+            }
+            const pageRect = pageEl.getBoundingClientRect();
+            if (pageRect.width <= 0 || pageRect.height <= 0) {
+                setHoverFig(null);
+                return;
+            }
+            const fx = (clientX - pageRect.left) / pageRect.width;
+            const fy = (clientY - pageRect.top) / pageRect.height;
+            const hit = hitFigureBox(boxes, fx, fy);
+            if (!hit) {
+                setHoverFig(null);
+                return;
+            }
+            const stageRect = stageEl.getBoundingClientRect();
+            const figLeft =
+                pageRect.left - stageRect.left + hit.x0 * pageRect.width;
+            const figRight =
+                pageRect.left - stageRect.left + hit.x1 * pageRect.width;
+            const figTop =
+                pageRect.top - stageRect.top + hit.y0 * pageRect.height;
+            const figBottom =
+                pageRect.top - stageRect.top + hit.y1 * pageRect.height;
+            if (
+                figBottom < ZOOM_BTN_PAD ||
+                figTop > stageRect.height - ZOOM_BTN_PAD ||
+                figRight < ZOOM_BTN_PAD ||
+                figLeft > stageRect.width - ZOOM_BTN_PAD
+            ) {
+                setHoverFig(null);
+                return;
+            }
+            const maxLeft = Math.max(
+                ZOOM_BTN_PAD,
+                stageRect.width - ZOOM_BTN_SIZE - ZOOM_BTN_PAD,
+            );
+            const maxTop = Math.max(
+                ZOOM_BTN_PAD,
+                stageRect.height - ZOOM_BTN_SIZE - ZOOM_BTN_PAD,
+            );
+            const left = Math.max(
+                ZOOM_BTN_PAD,
+                Math.min(
+                    Math.max(
+                        figLeft + ZOOM_BTN_PAD,
+                        figRight - ZOOM_BTN_SIZE - ZOOM_BTN_PAD,
+                    ),
+                    maxLeft,
+                ),
+            );
+            const top = Math.min(
+                Math.max(ZOOM_BTN_PAD, figTop + ZOOM_BTN_PAD),
+                maxTop,
+            );
+            setHoverFig({ pageNum, pdfPage, box: hit, top, left });
+        };
+
+        const onScrollPassive = () => {
+            isScrolling = true;
+            clearRestTimer();
+            setHoverFig(null);
+            if (scrollIdleTimer) window.clearTimeout(scrollIdleTimer);
+            scrollIdleTimer = window.setTimeout(() => {
+                scrollIdleTimer = 0;
+                isScrolling = false;
+            }, SCROLL_IDLE_MS);
+        };
+
+        const onStagePointerMove = (e: PointerEvent) => {
+            const tgt = e.target instanceof Element ? e.target : null;
+            if (tgt?.closest(".fig-zoom-btn")) return;
+            if (
+                isScrolling ||
+                lightbox() != null ||
+                hasSelection() ||
+                cards.card() != null ||
+                cards.ucard() != null ||
+                tgt?.closest(HOVER_IGNORE_SEL)
+            ) {
+                clearRestTimer();
+                setHoverFig(null);
+                return;
+            }
+            const pageEl =
+                tgt?.closest<HTMLElement>("[data-page-number]") ?? null;
+            if (!pageEl || !containerEl.contains(pageEl)) {
+                clearRestTimer();
+                lastHoverPageNum = 0;
+                lastHoverPageEl = null;
+                setHoverFig(null);
+                return;
+            }
+            const pageNum = Number(pageEl.getAttribute("data-page-number"));
+            if (!Number.isFinite(pageNum) || pageNum < 1) {
+                clearRestTimer();
+                setHoverFig(null);
+                return;
+            }
+            const pdfPage = pdfPageOf(pageNum);
+            if (!pdfPage) {
+                clearRestTimer();
+                setHoverFig(null);
+                return;
+            }
+            lastX = e.clientX;
+            lastY = e.clientY;
+            lastHoverPageNum = pageNum;
+            lastHoverPageEl = pageEl;
+
+            const cached = readCachedFigures(pdfPage);
+            if (cached !== null) {
+                clearRestTimer();
+                placeHoverBtn(
+                    e.clientX,
+                    e.clientY,
+                    pageEl,
+                    pdfPage,
+                    pageNum,
+                    cached,
+                );
+                return;
+            }
+            setHoverFig(null);
+            clearRestTimer();
+            restTimer = window.setTimeout(() => {
+                restTimer = 0;
+                if (
+                    disposed ||
+                    isScrolling ||
+                    lightbox() != null ||
+                    lastHoverPageNum !== pageNum ||
+                    !lastHoverPageEl
+                ) {
+                    return;
+                }
+                void detectPageFigures(pdfPage).then((boxes) => {
+                    if (
+                        disposed ||
+                        isScrolling ||
+                        lightbox() != null ||
+                        lastHoverPageNum !== pageNum ||
+                        !lastHoverPageEl ||
+                        hasSelection() ||
+                        cards.card() != null ||
+                        cards.ucard() != null
+                    ) {
+                        return;
+                    }
+                    placeHoverBtn(
+                        lastX,
+                        lastY,
+                        lastHoverPageEl,
+                        pdfPage,
+                        pageNum,
+                        boxes,
+                    );
+                });
+            }, HOVER_REST_MS);
+        };
+
+        const onStagePointerLeave = () => {
+            clearRestTimer();
+            lastHoverPageNum = 0;
+            lastHoverPageEl = null;
+            setHoverFig(null);
+        };
+
+        const onDblClick = (e: MouseEvent) => {
+            if (
+                e.button !== 0 ||
+                e.ctrlKey ||
+                e.metaKey ||
+                e.altKey ||
+                e.shiftKey ||
+                hasSelection() ||
+                cards.card() != null ||
+                cards.ucard() != null
+            ) {
+                return;
+            }
+            const tgt = e.target instanceof Element ? e.target : null;
+            if (!tgt || tgt.closest(DBLCLICK_IGNORE_SEL)) return;
+            const pageEl = tgt.closest<HTMLElement>("[data-page-number]");
+            if (!pageEl || !containerEl.contains(pageEl)) return;
+            const pageNum = Number(pageEl.getAttribute("data-page-number"));
+            if (!Number.isFinite(pageNum) || pageNum < 1) return;
+            const pdfPage = pdfPageOf(pageNum);
+            if (!pdfPage) return;
+            const pageRect = pageEl.getBoundingClientRect();
+            if (pageRect.width <= 0 || pageRect.height <= 0) return;
+            const fx = (e.clientX - pageRect.left) / pageRect.width;
+            const fy = (e.clientY - pageRect.top) / pageRect.height;
+
+            void detectPageFigures(pdfPage, {
+                allowFetch: true,
+                maxOps: DBLCLICK_MAX_OPS,
+                maxMs: DBLCLICK_MAX_MS,
+            }).then((boxes) => {
+                if (disposed || session() !== s || !boxes.length) return;
+                const hit = hitFigureBox(boxes, fx, fy);
+                if (!hit) return;
+                setHoverFig(null);
+                setLightbox({
+                    pdfPage,
+                    box: hit,
+                    pageNum,
+                    figLabel: `p.${pageNum}`,
+                });
+            });
+        };
+
+        const clearHover = () => {
+            clearRestTimer();
+            setHoverFig(null);
+        };
+
+        containerEl.addEventListener("scroll", onScrollPassive, {
+            passive: true,
+        });
+        stageEl.addEventListener("pointermove", onStagePointerMove);
+        stageEl.addEventListener("pointerleave", onStagePointerLeave);
+        containerEl.addEventListener("dblclick", onDblClick);
+        s.eventBus.on("scalechanging", clearHover);
+        s.eventBus.on("rotationchanging", clearHover);
+
         onCleanup(() => {
+            disposed = true;
+            clearRestTimer();
+            if (scrollIdleTimer) window.clearTimeout(scrollIdleTimer);
+            containerEl.removeEventListener("scroll", onScrollPassive);
+            stageEl.removeEventListener("pointermove", onStagePointerMove);
+            stageEl.removeEventListener("pointerleave", onStagePointerLeave);
+            containerEl.removeEventListener("dblclick", onDblClick);
+            s.eventBus.off("scalechanging", clearHover);
+            s.eventBus.off("rotationchanging", clearHover);
+            setHoverFig(null);
+            setLightbox(null);
             win?.removeEventListener("keydown", onShiftKey, true);
             win?.removeEventListener("keyup", onShiftKey, true);
             win?.removeEventListener("blur", onShiftBlur);
@@ -455,7 +783,7 @@ export default function PdfPane(props: PdfPaneProps) {
         >
             <div class="pane-body">
                 {/* pdfjs-dist@6.3 硬约束 DOM 壳：pdf-stage(relative) → pdf-container(absolute;inset:0;overflow:auto) → .pdfViewer */}
-                <div class="pdf-stage">
+                <div ref={(el) => (stageEl = el)} class="pdf-stage">
                     <div
                         ref={(el) => (containerEl = el)}
                         class="pdf-container"
@@ -463,7 +791,61 @@ export default function PdfPane(props: PdfPaneProps) {
                     >
                         <div ref={(el) => (viewerEl = el)} class="pdfViewer" />
                     </div>
+                    <Show when={hoverFig()}>
+                        {(hf) => (
+                            <button
+                                type="button"
+                                class="fig-zoom-btn"
+                                style={{
+                                    top: `${Math.round(hf().top)}px`,
+                                    left: `${Math.round(hf().left)}px`,
+                                }}
+                                title={t.pane.figZoom}
+                                aria-label={t.pane.figZoom}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    const cur = hf();
+                                    setHoverFig(null);
+                                    setLightbox({
+                                        pdfPage: cur.pdfPage,
+                                        box: cur.box,
+                                        pageNum: cur.pageNum,
+                                        figLabel: `p.${cur.pageNum}`,
+                                    });
+                                }}
+                            >
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    width="13"
+                                    height="13"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.8"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    aria-hidden="true"
+                                >
+                                    <polyline points="15 3 21 3 21 9" />
+                                    <polyline points="9 21 3 21 3 15" />
+                                    <line x1="21" y1="3" x2="14" y2="10" />
+                                    <line x1="3" y1="21" x2="10" y2="14" />
+                                </svg>
+                            </button>
+                        )}
+                    </Show>
                 </div>
+                <Show when={lightbox()}>
+                    {(lb) => (
+                        <FigureLightbox
+                            pdfPage={lb().pdfPage}
+                            box={lb().box}
+                            pageNum={lb().pageNum}
+                            figLabel={lb().figLabel}
+                            fallbackFocus={() => containerEl}
+                            onClose={closeLightbox}
+                        />
+                    )}
+                </Show>
                 <Show when={cards.card()}>
                     {(c) => (
                         <CiteCard
