@@ -14,7 +14,7 @@ import {
 import Icon from "../../components/Icon";
 import Link from "../../components/Link";
 import Segmented from "../../components/Segmented";
-import { editionInfo, editionsOf } from "../../library";
+import { editionInfo, editionLabel, editionsOf } from "../../library";
 import { goBack, navigate, route, setImmersive } from "../../router";
 
 import { taskStore } from "../../stores/tasks";
@@ -256,12 +256,9 @@ export default function Toolbar(props: Props) {
                                 <option
                                     value={row.task_id}
                                     selected={props.taskId === row.task_id}
+                                    title={editionInfo(row)}
                                 >
-                                    {row.model || t.home.modelUnknown} ·{" "}
-                                    {editionInfo(row)}
-                                    {row.status === "partial"
-                                        ? " · " + t.home.partialRead
-                                        : ""}
+                                    {editionLabel(row)}
                                 </option>
                             )}
                         </For>

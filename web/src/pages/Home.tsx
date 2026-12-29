@@ -8,11 +8,13 @@ import {
     createEffect,
     createMemo,
     createSignal,
+    For,
     onCleanup,
     onMount,
     Show,
 } from "solid-js";
-import type { TranslateResponse } from "../api/client";
+import { api, type TranslateResponse } from "../api/client";
+import { canonStrip } from "../arxivId";
 import { editionsOf } from "../library";
 import ModelPicker from "../home/ModelPicker";
 import Versions from "../home/Versions";
@@ -61,6 +63,47 @@ export default function Home(props: {
 
     const opts = createHomeOptions();
     const parsedId = createMemo(() => parseArxivId(arxivId()));
+    const parsedParts = createMemo(() => {
+        const id = parsedId();
+        return id ? canonStrip(id, true) : null;
+    });
+    const baseId = createMemo(() => parsedParts()?.base ?? null);
+    const pinnedVer = createMemo(() => {
+        const ver = parsedParts()?.ver;
+        return ver != null && ver >= 1 ? `v${ver}` : "";
+    });
+    // 远端版本发现（按 baseId 防抖探测；失败静默忽略，绝不阻断提交）
+    const [remoteVersions, setRemoteVersions] = createSignal<string[]>([]);
+    let verSeq = 0;
+    let verTimer: ReturnType<typeof setTimeout> | undefined;
+    createEffect(() => {
+        const base = baseId();
+        if (verTimer !== undefined) {
+            clearTimeout(verTimer);
+            verTimer = undefined;
+        }
+        const seq = ++verSeq;
+        setRemoteVersions([]);
+        if (!base) return;
+        verTimer = setTimeout(() => {
+            verTimer = undefined;
+            api.arxivVersions(base)
+                .then((res) => {
+                    if (!alive || seq !== verSeq) return;
+                    const list = Array.isArray(res?.versions)
+                        ? [...res.versions].reverse()
+                        : [];
+                    setRemoteVersions(list);
+                })
+                .catch(() => {
+                    if (!alive || seq !== verSeq) return;
+                    setRemoteVersions([]);
+                });
+        }, 200);
+    });
+    onCleanup(() => {
+        if (verTimer !== undefined) clearTimeout(verTimer);
+    });
     const versions = createMemo(() =>
         editionsOf(taskStore.state.tasks, parsedId()),
     );
@@ -233,6 +276,46 @@ export default function Home(props: {
                                   : t.home.translate}
                         </button>
                     </div>
+                    <Show when={remoteVersions().length > 1}>
+                        <div class="home-ver-row">
+                            <label class="home-ver-label" for="home-version">
+                                {t.home.optVersion}
+                            </label>
+                            <select
+                                id="home-version"
+                                class="tx-select home-ver-select"
+                                disabled={busy()}
+                                value={pinnedVer()}
+                                onChange={(e) => {
+                                    const base = baseId();
+                                    if (!base) return;
+                                    const ver = e.currentTarget.value;
+                                    setArxivId(ver ? `${base}${ver}` : base);
+                                }}
+                            >
+                                <option value="" selected={!pinnedVer()}>
+                                    {t.home.versionLatest}
+                                </option>
+                                <For
+                                    each={
+                                        pinnedVer() &&
+                                        !remoteVersions().includes(pinnedVer())
+                                            ? [pinnedVer(), ...remoteVersions()]
+                                            : remoteVersions()
+                                    }
+                                >
+                                    {(ver) => (
+                                        <option
+                                            value={ver}
+                                            selected={pinnedVer() === ver}
+                                        >
+                                            {ver}
+                                        </option>
+                                    )}
+                                </For>
+                            </select>
+                        </div>
+                    </Show>
                     <Show when={versions().length > 0}>
                         <Versions
                             tasks={versions()}

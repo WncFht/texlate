@@ -435,14 +435,23 @@ describe("论文库交付与查找", () => {
         input.value = value;
         input.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    it("同一 arXiv 的可读译本合并，搜索多译本时能看到其它来源", () => {
+    it("同一 arXiv 的可读译本收进单行，菜单展示 v* 译本并支持删除和另译", async () => {
         const paper = { title: "One", arxiv_id: "2609.20807v1" };
         renderList([
-            snap("a", { ...paper, model: "Flash" }),
+            snap("a", {
+                ...paper,
+                model: "deepseek-v4.1-flash",
+                published_engine: "hjfy-pdflatex",
+                target_lang: "zh-CN",
+                created_at: 1700000000,
+                last_read_at: 999,
+            }),
             snap("b", {
                 ...paper,
+                kind: "arxiv_html",
                 arxiv_id: "2609.20807v2",
-                model: "Hy",
+                model: "hy-mt3-1.8b",
+                published_engine: "html",
                 status: "partial",
                 readable: true,
                 created_at: 1800000000,
@@ -451,27 +460,135 @@ describe("论文库交付与查找", () => {
             snap("d", { title: "One", arxiv_id: "2609.20808" }),
             snap("e", { title: "One", source_name: "One.tex" }),
         ]);
-        expect(root.querySelectorAll(".edition-group")).toHaveLength(1);
-        expect(rows()).toHaveLength(5);
+        // 5 条任务中 a/b 同论文合并为 1 行，总共 4 行
+        expect(root.querySelectorAll(".edition-group")).toHaveLength(0);
+        expect(root.querySelectorAll(".task-wrap")).toHaveLength(4);
+        expect(root.querySelectorAll(".task-read")).toHaveLength(0);
+        expect(root.querySelectorAll(".task-time")).toHaveLength(0);
+        expect(root.querySelectorAll(".task-time-m")).toHaveLength(0);
+        // 主行优先最近读过的可读译本 a
+        const groupedRow = [...root.querySelectorAll(".task-wrap")].find((w) =>
+            w.querySelector(".task-editions-btn"),
+        )!;
+        expect(
+            groupedRow.querySelector("a.task-row")?.getAttribute("href"),
+        ).toBe("#/reader/a");
+        expect(groupedRow.querySelector(".task-id")?.textContent).toBe(
+            "2609.20807v1",
+        );
+        expect(groupedRow.querySelector(".task-engine")).toBeNull();
+        expect(groupedRow.querySelector(".task-lang")).toBeNull();
+        expect(groupedRow.querySelector(".task-another")).toBeNull();
+
         click(chip(t.home.fActive));
         expect(rows().map((row) => row.getAttribute("href"))).toEqual([
             "#/reader/c",
         ]);
         click(chip(t.home.multiple));
         search("flash");
-        expect(titles()).toEqual(["Hy", "Flash"]);
-        expect(rows().map((row) => row.getAttribute("href"))).toEqual([
+        expect(rows()).toHaveLength(1);
+        expect(rows()[0].getAttribute("href")).toBe("#/reader/a");
+
+        // 展开多译本菜单：按创建新→旧展示 v2 HTML 部分译文 与 v1 deepseek
+        click(root.querySelector(".task-editions-btn")!);
+        await flush();
+        const menuLinks = [
+            ...root.querySelectorAll<HTMLAnchorElement>(".edition-menu-link"),
+        ];
+        expect(menuLinks.map((a) => a.getAttribute("href"))).toEqual([
             "#/reader/b",
             "#/reader/a",
         ]);
+        expect(menuLinks[0].textContent).toContain("v2 · hy-mt3-1.8b · HTML");
+        expect(menuLinks[0].textContent).toContain(t.home.partialRead);
+        expect(menuLinks[1].textContent).toContain("v1 · deepseek-v4.1-flash");
+        expect(menuLinks[1].getAttribute("aria-current")).toBe("true");
         expect(
-            root.querySelector(".edition-heading a")?.getAttribute("href"),
-        ).toBe("#/arxiv/2609.20807v2");
+            root.querySelector(".edition-menu-fresh")?.getAttribute("href"),
+        ).toBe("#/arxiv/2609.20807");
+
+        // 菜单内删除指定译本 b
+        const delBtns = [
+            ...root.querySelectorAll<HTMLButtonElement>(".edition-menu-del"),
+        ];
+        click(delBtns[0]);
+        await flush();
+        click(
+            document.body.querySelector(
+                "dialog.tx-dialog .tx-confirm-foot .btn-primary",
+            )!,
+        );
+        await flush();
+        expect(mocks.remove).toHaveBeenCalledWith("b");
+
         click(chip(t.home.fDone));
         expect(titles()).toEqual(["One"]);
         expect(rows()[0].getAttribute("href")).toBe("#/reader/a");
         search("missing");
         expect(rows()).toHaveLength(0);
+        expect(root.querySelector(".task-empty-cta")).toBeNull();
+    });
+
+    it("空搜索命中合法 arXiv ID 时显示跳转翻译页的快捷链接", async () => {
+        renderList(seed);
+        search("https://arxiv.org/abs/2612.04545v2");
+        await flush();
+        expect(rows()).toHaveLength(0);
+        const cta = root.querySelector<HTMLAnchorElement>(".task-empty-cta");
+        expect(cta).not.toBeNull();
+        expect(cta?.getAttribute("href")).toBe("#/arxiv/2612.04545v2");
+        expect(cta?.textContent).toBe(
+            t.home.translateArxiv.replace("{id}", "2612.04545v2"),
+        );
+
+        // 列表本身为空时输入合法 ID 也展示快捷翻译入口
+        dispose?.();
+        resetTaskListUiState();
+        renderList([]);
+        search("2612.04545");
+        await flush();
+        const emptyCta =
+            root.querySelector<HTMLAnchorElement>(".task-empty-cta");
+        expect(emptyCta?.getAttribute("href")).toBe("#/arxiv/2612.04545");
+    });
+
+    it("默认引擎 hjfy-pdflatex 与默认语言 zh-CN 隐藏，非默认引擎/HTML/语言保留", () => {
+        renderList([
+            snap("def", {
+                title: "Default",
+                arxiv_id: "2609.00001v1",
+                published_engine: "hjfy-pdflatex",
+                target_lang: "zh-CN",
+            }),
+            snap("xe", {
+                title: "XeLaTeX",
+                arxiv_id: "2609.00002v1",
+                published_engine: "xelatex",
+                target_lang: "en",
+            }),
+            snap("html", {
+                title: "HtmlPaper",
+                kind: "arxiv_html",
+                arxiv_id: "2609.00003v2",
+                published_engine: "html",
+            }),
+        ]);
+        const wrapOf = (title: string) =>
+            [...root.querySelectorAll(".task-wrap")].find(
+                (w) => w.querySelector(".task-title")?.textContent === title,
+            )!;
+        expect(wrapOf("Default").querySelector(".task-engine")).toBeNull();
+        expect(wrapOf("Default").querySelector(".task-lang")).toBeNull();
+        expect(
+            wrapOf("XeLaTeX").querySelector(".task-engine")?.textContent,
+        ).toBe("xelatex");
+        expect(wrapOf("XeLaTeX").querySelector(".task-lang")?.textContent).toBe(
+            "en",
+        );
+        expect(
+            wrapOf("HtmlPaper").querySelector(".task-kind")?.textContent,
+        ).toBe("HTML");
+        expect(wrapOf("HtmlPaper").querySelector(".task-engine")).toBeNull();
     });
     it("按译文是否存在筛选，并按上次阅读时间排序", () => {
         renderList([

@@ -1,6 +1,11 @@
 import type { TaskSnapshot } from "./api/client";
-import { canonArxivKey } from "./arxivId";
+import { canonArxivKey, canonStrip } from "./arxivId";
+import { t } from "./i18n";
 import { isDocKind } from "./taskFiles";
+
+/** 列表默认隐藏的引擎与目标语言，仅在偏离默认时展示。 */
+export const DEFAULT_ENGINE = "hjfy-pdflatex";
+export const DEFAULT_LANG = "zh-CN";
 
 /** 列表只取后端的交付标志。详情和实时完成事件带有实际文件清单。 */
 export function canRead(task: TaskSnapshot): boolean {
@@ -58,6 +63,41 @@ export function groupPapers(rows: readonly TaskSnapshot[]) {
         else groups.set(id, [row]);
     }
     return groups;
+}
+
+/** 同篇多译本中选出主行：优先最近读过的可读译本，否则取最新创建。 */
+export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
+    return [...group].sort((a, b) => {
+        const aRead = canRead(a) ? (a.last_read_at ?? 0) : 0;
+        const bRead = canRead(b) ? (b.last_read_at ?? 0) : 0;
+        if (aRead !== bRead) return bRead - aRead;
+        const aReadable = Number(canRead(a));
+        const bReadable = Number(canRead(b));
+        if (aReadable !== bReadable) return bReadable - aReadable;
+        return b.created_at - a.created_at;
+    })[0];
+}
+
+export function nonDefaultEngine(task: TaskSnapshot): string | null {
+    const eng = task.published_engine;
+    if (!eng || eng === DEFAULT_ENGINE) return null;
+    if (task.kind === "arxiv_html" && eng === "html") return null;
+    return eng;
+}
+
+export function editionLabel(task: TaskSnapshot): string {
+    const { ver } = canonStrip(task.arxiv_id ?? "");
+    const v = ver != null && ver >= 1 ? `v${ver}` : "";
+    const model = task.model || t.home.modelUnknown;
+    const html = task.kind === "arxiv_html" ? t.kind.arxiv_html : "";
+    const eng = nonDefaultEngine(task) ?? "";
+    const lang =
+        task.target_lang && task.target_lang !== DEFAULT_LANG
+            ? task.target_lang
+            : "";
+    const partial =
+        canRead(task) && task.status === "partial" ? t.home.partialRead : "";
+    return [v, model, html, eng, lang, partial].filter(Boolean).join(" · ");
 }
 
 export function editionsOf(

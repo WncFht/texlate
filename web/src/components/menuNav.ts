@@ -6,7 +6,7 @@
 
 import { createEffect, onCleanup } from "solid-js";
 
-const ITEMS = "[role='menuitem']";
+const ITEMS = "[role='menuitem']:not(:disabled)";
 
 /** menu 容器 onKeyDown：方向键/Home/End 在 menuitem 间循环聚焦；Tab 顺走收菜单 */
 export function menuRoving(e: KeyboardEvent, onTab: () => void): void {

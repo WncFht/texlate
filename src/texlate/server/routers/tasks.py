@@ -7,6 +7,7 @@ import json
 import shutil
 import time
 from contextlib import suppress
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Body, FastAPI, Header, Query, Request, Response
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, TypeAdapter
 from sse_starlette.sse import EventSourceResponse
 
+from texlate.arxiv.fetch import ARXIV_HOST, DEFAULT_UA, _parse_head, _src_url
 from texlate.arxiv.id import normalize_arxiv_id, valid_id
 from texlate.pipeline.share import task_cache_key
 from texlate.server.common import confine_task_path, slim_terminal_tasks
@@ -28,6 +30,7 @@ from texlate.server.http import (
 from texlate.server.runner import artifact_urls
 from texlate.server.schemas.tasks import (
     AcceptedResponse,
+    ArxivVersionsResponse,
     RetranslateChunkResponse,
     RetryRequest,
     SlimReport,
@@ -47,10 +50,14 @@ from texlate.server.store import (
     TransitionError,
     row_json,
 )
+from texlate.server.ttlcache import LoopClientPool, _TtlCache
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    import httpx
+
+    from texlate.arxiv.fetch import HeadInfo
     from texlate.server.routers.deps import AppDeps
 
 _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
@@ -58,6 +65,49 @@ _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 _LIST_ERROR_MESSAGE_MAX = 300
 _TRANSLATE_BODY_DEFAULT = Body(default_factory=TranslateRequest)
 _RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
+_versions_cache = _TtlCache[dict[str, Any]](ttl=1800, max_entries=256)
+
+
+def _new_arxiv_client() -> httpx.AsyncClient:
+    """本环懒建 arXiv 只读 HEAD 客户端。"""
+    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
+
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(10.0),
+        follow_redirects=True,
+        headers={"User-Agent": DEFAULT_UA, "Accept": "*/*"},
+    )
+
+
+_arxiv_clients = LoopClientPool(_new_arxiv_client, label="arxiv_versions")
+
+
+def _arxiv_client() -> httpx.AsyncClient:
+    """取当前事件循环的共享 arXiv 客户端。"""
+    return _arxiv_clients.get()
+
+
+async def aclose_clients() -> None:
+    """尽力关闭全部事件循环桶内的 arXiv HEAD 客户端。"""
+    await _arxiv_clients.aclose_all()
+
+
+async def _head_arxiv_src(base: str) -> HeadInfo:
+    """轻量 ``HEAD /src/{base}``（解析最新版本号；404/上游异常转标准 API 错误）。"""
+    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
+
+    url = _src_url(ARXIV_HOST, base, None)
+    try:
+        resp = await _arxiv_client().head(url)
+    except httpx.HTTPError as e:
+        raise _api_error(502, f"arxiv upstream: {e}", "arxiv_upstream") from e
+    if resp.status_code == HTTPStatus.NOT_FOUND:
+        raise _api_error(404, f"arxiv paper not found: {base}", "arxiv_not_found")
+    if resp.status_code != HTTPStatus.OK:
+        raise _api_error(502, f"arxiv upstream: {resp.status_code}", "arxiv_upstream")
+    return _parse_head(resp, str(resp.url), None)
+
+
 _RETRANSLATE_CURSOR = "X-Texlate-Retranslate-Cursor"
 _RetranslateCursor = Annotated[
     str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}:[0-9]{1,18}$")
@@ -159,6 +209,34 @@ def _merge_retry_options(
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端点面平铺
     """挂载任务域端点（含 retranslate）。"""
+
+    @app.get(
+        "/api/arxiv/{arxiv_id:path}/versions",
+        response_model=ArxivVersionsResponse,
+    )
+    async def arxiv_versions(arxiv_id: str) -> Response:
+        """轻量只读探测 arXiv 论文版本列表（``v1..vN`` 升序，按 base ID 缓存 30 分钟）。"""
+        base, _ver = normalize_arxiv_id(arxiv_id)
+        if not valid_id(base):
+            return _json_error(
+                400, f"invalid arxiv id: {arxiv_id!r}", "invalid_arxiv_id"
+            )
+        cached = _versions_cache.get(base)
+        if cached is not None:
+            return JSONResponse(cached)
+        head = await _head_arxiv_src(base)
+        latest = (
+            head.resolved_version
+            if head.resolved_version is not None and head.resolved_version >= 1
+            else None
+        )
+        body: dict[str, Any] = {
+            "arxiv_id": base,
+            "latest": latest,
+            "versions": [f"v{i}" for i in range(1, latest + 1)] if latest else [],
+        }
+        _versions_cache.put(base, body)
+        return JSONResponse(body)
 
     @app.post(
         "/api/arxiv/{arxiv_id:path}/translate",

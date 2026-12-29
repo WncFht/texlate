@@ -167,6 +167,39 @@
         "title": "ApiErrorBody",
         "type": "object"
       },
+      "ArxivVersionsResponse": {
+        "description": "``GET /api/arxiv/{arxiv_id}/versions`` 版本发现响应。",
+        "properties": {
+          "arxiv_id": {
+            "title": "Arxiv Id",
+            "type": "string"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "arxiv_id",
+          "versions"
+        ],
+        "title": "ArxivVersionsResponse",
+        "type": "object"
+      },
       "AxCitation": {
         "additionalProperties": true,
         "description": "alphaXiv 导读中的关联引用条目。",
@@ -3660,6 +3693,46 @@
           }
         },
         "summary": "Arxiv Translate"
+      }
+    },
+    "/api/arxiv/{arxiv_id}/versions": {
+      "get": {
+        "description": "轻量只读探测 arXiv 论文版本列表（``v1..vN`` 升序，按 base ID 缓存 30 分钟）。",
+        "operationId": "arxiv_versions_api_arxiv__arxiv_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "arxiv_id",
+            "required": true,
+            "schema": {
+              "title": "Arxiv Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArxivVersionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arxiv Versions"
       }
     },
     "/api/channels": {

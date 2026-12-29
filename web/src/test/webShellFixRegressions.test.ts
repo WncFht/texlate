@@ -415,7 +415,6 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         mountToBody(() =>
             TaskRow({
                 task: snap("row1", "done"),
-                now: () => Date.now(),
                 acting: () => null,
                 deleting: () => null,
                 cleaning: () => false,

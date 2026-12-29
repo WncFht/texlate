@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     tasks: vi.fn(),
     getChannels: vi.fn(),
     setChannelRoute: vi.fn(),
+    arxivVersions: vi.fn(),
     translate: vi.fn(),
     upload: vi.fn(),
     shareImport: vi.fn(),
@@ -17,11 +18,13 @@ vi.mock("../api/client", async (importOriginal) =>
     ),
 );
 
+import { render } from "solid-js/web";
 import { t } from "../i18n";
 import Home from "../pages/Home";
+import Toolbar from "../reader/chrome/Toolbar";
 import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
-import { mountHome, pick, resetHomeMocks, type } from "./_homekit";
+import { flush, mountHome, pick, resetHomeMocks, type } from "./_homekit";
 
 const task = {
     task_id: "t_1",
@@ -188,5 +191,151 @@ describe("Home version selection", () => {
         expect(byok).toEqual({ apiKey: "temp" });
         expect(body.model).toBeUndefined();
         expect(body.options.channel_id).toBeUndefined();
+    });
+
+    it("fetches arXiv versions, pre-selects pinned vN, and submits the chosen version with source", async () => {
+        mocks.arxivVersions.mockResolvedValue({
+            arxiv_id: "2501.14789",
+            latest: 2,
+            versions: ["v1", "v2"],
+        });
+        const { input, form } = mountHome(Home);
+        type(input, "2501.14789v1");
+        await vi.waitFor(() =>
+            expect(mocks.arxivVersions).toHaveBeenCalledWith("2501.14789"),
+        );
+        const select =
+            document.querySelector<HTMLSelectElement>("#home-version")!;
+        expect(select).not.toBeNull();
+        expect([...select.options].map((o) => o.value)).toEqual([
+            "",
+            "v2",
+            "v1",
+        ]);
+        expect(select.value).toBe("v1");
+
+        // Switch to html source channel and submit v1
+        const htmlBtn = [
+            ...document.querySelectorAll<HTMLButtonElement>(".opts-adv button"),
+        ].find((b) => b.textContent === t.home.srcHtml)!;
+        htmlBtn.click();
+        form.requestSubmit();
+        await vi.waitFor(() =>
+            expect(mocks.translate).toHaveBeenCalledTimes(1),
+        );
+        await flush();
+        expect(mocks.translate).toHaveBeenLastCalledWith(
+            "2501.14789v1",
+            expect.objectContaining({
+                options: expect.objectContaining({ source: "html" }),
+            }),
+            undefined,
+        );
+
+        // Switch to latest ("") — submits base ID without refetching versions
+        select.value = "";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        form.requestSubmit();
+        await vi.waitFor(() =>
+            expect(mocks.translate).toHaveBeenCalledTimes(2),
+        );
+        expect(mocks.translate).toHaveBeenLastCalledWith(
+            "2501.14789",
+            expect.objectContaining({
+                options: expect.objectContaining({ source: "html" }),
+            }),
+            undefined,
+        );
+        expect(mocks.arxivVersions).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps version selector hidden on single version or API failure", async () => {
+        mocks.arxivVersions.mockRejectedValueOnce(new Error("offline"));
+        const { input, form } = mountHome(Home);
+        type(input, "2501.14790");
+        await vi.waitFor(() =>
+            expect(mocks.arxivVersions).toHaveBeenCalledWith("2501.14790"),
+        );
+        expect(document.querySelector("#home-version")).toBeNull();
+        form.requestSubmit();
+        expect(mocks.translate).toHaveBeenCalledWith(
+            "2501.14790",
+            expect.anything(),
+            undefined,
+        );
+
+        mocks.arxivVersions.mockResolvedValueOnce({
+            arxiv_id: "2501.14791",
+            latest: 1,
+            versions: ["v1"],
+        });
+        type(input, "2501.14791");
+        await vi.waitFor(() =>
+            expect(mocks.arxivVersions).toHaveBeenCalledWith("2501.14791"),
+        );
+        expect(document.querySelector("#home-version")).toBeNull();
+    });
+
+    it("renders v* edition labels in Toolbar switcher and Home Versions list", async () => {
+        mocks.tasks.mockResolvedValue([
+            {
+                ...task,
+                task_id: "t_v1",
+                arxiv_id: "2501.14787v1",
+                model: "deepseek-v4.1-flash",
+                published_engine: "hjfy-pdflatex",
+                target_lang: "zh-CN",
+                created_at: 1700000000,
+            },
+            {
+                ...task,
+                task_id: "t_v2",
+                kind: "arxiv_html",
+                arxiv_id: "2501.14787v2",
+                model: "hy-mt3-1.8b",
+                published_engine: "html",
+                target_lang: "zh-CN",
+                status: "partial",
+                created_at: 1700100000,
+            },
+        ]);
+        await taskStore.refresh();
+
+        const dispose = render(
+            () =>
+                Toolbar({
+                    title: "Test Paper",
+                    mode: "split",
+                    syncing: true,
+                    zoom: "100%",
+                    page: 1,
+                    numPages: 5,
+                    downloads: [],
+                    arxivId: "2501.14787v2",
+                    taskId: "t_v2",
+                    onMode: () => {},
+                    onSync: () => {},
+                    onZoom: () => {},
+                    onGotoPage: () => {},
+                    onSwap: () => {},
+                    onRetry: () => {},
+                    onCancel: () => {},
+                }),
+            document.body,
+        );
+        try {
+            const opts = [
+                ...document.querySelectorAll<HTMLOptionElement>(
+                    ".tb-editions option",
+                ),
+            ];
+            expect(opts.map((o) => o.textContent)).toEqual([
+                `v2 · hy-mt3-1.8b · HTML · ${t.home.partialRead}`,
+                "v1 · deepseek-v4.1-flash",
+            ]);
+            expect(opts[0].selected).toBe(true);
+        } finally {
+            dispose();
+        }
     });
 });

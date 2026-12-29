@@ -133,3 +133,55 @@ class TestArxivHtmlE2E:
         assert snap["status"] == "fault"
         assert snap["error"]["code"] == "no_html_source"
         assert snap["error"]["retryable"] is False
+
+    def test_explicit_version_preserved_and_cache_key_isolated(
+        self,
+        html_client: TestClient,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        """显式 ``vN`` 在 ``arxiv_html`` 拉取与落库时不被 canonical ``v2`` 覆盖，且与不同版本/源隔离。"""
+        calls: list[tuple[str, int | None]] = []
+        fixture_with_v2 = FIXTURE.replace(
+            "<head>",
+            '<head><link rel="canonical" href="https://arxiv.org/html/2401.00009v2">',
+            1,
+        )
+
+        def _fetch(
+            base: str, *, version: int | None = None, fetcher: object = None
+        ) -> str:
+            _ = fetcher
+            calls.append((base, version))
+            return fixture_with_v2
+
+        clean_env.setattr("texlate.pipeline.html.fetch_html", _fetch)
+
+        tid_v1 = _post_html(html_client, "2401.00009v1")
+        snap_v1 = wait_terminal(html_client, tid_v1)
+        assert snap_v1["status"] == "done"
+        assert snap_v1["arxiv_id"] == "2401.00009v1"
+        assert calls == [("2401.00009", 1)]
+
+        # 同论文 v2 与 v1 的 html 任务互不复用
+        tid_v2 = _post_html(html_client, "2401.00009v2")
+        snap_v2 = wait_terminal(html_client, tid_v2)
+        assert snap_v2["status"] == "done"
+        assert snap_v2["arxiv_id"] == "2401.00009v2"
+        assert tid_v2 != tid_v1
+        assert calls == [("2401.00009", 1), ("2401.00009", 2)]
+
+        # 同版本 v1 的 eprint 与 html 任务 cache_key 隔离（另建任务而非复用）
+        r_eprint = html_client.post(
+            "/api/arxiv/2401.00009v1/translate",
+            json={"options": {"source": "eprint"}},
+        )
+        assert r_eprint.status_code == HTTPStatus.ACCEPTED
+        tid_eprint = str(r_eprint.json()["task_id"])
+        assert tid_eprint != tid_v1
+        wait_terminal(html_client, tid_eprint)
+        store = html_client.app.state.store  # type: ignore[attr-defined]
+        assert html_client.portal is not None
+        rows = html_client.portal.call(
+            lambda: [store.get(tid_v1), store.get(tid_v2), store.get(tid_eprint)]
+        )
+        assert len({r["cache_key"] for r in rows}) == len(rows)

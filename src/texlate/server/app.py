@@ -31,7 +31,7 @@ from texlate.server.http import (
     _tailnet_peer,
     trust_tailnet,
 )
-from texlate.server.routers import AppDeps, discover, refs, register_routers
+from texlate.server.routers import AppDeps, discover, refs, register_routers, tasks
 from texlate.server.runner import (
     RunContext,
     TaskRunner,
@@ -153,6 +153,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             bus.close_all()
             await discover.aclose_clients()
             await refs.aclose_clients()
+            await tasks.aclose_clients()
             store.close()
 
     app = FastAPI(title="texlate-server", version=__version__, lifespan=lifespan)

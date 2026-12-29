@@ -1,33 +1,24 @@
 // TaskRow —— 单行任务卡（TaskList 的 <For> 行体）。自 TaskList.tsx 拆出。
 
-import { Show, type Setter } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
+import { canonStrip } from "../arxivId";
 import { settingsStore } from "../stores/settings";
 import { isDocKind } from "../taskFiles";
 import Icon from "./Icon";
 import Link from "./Link";
-import { menuTriggerKey } from "./menuNav";
+import { bindMenuDismiss, menuRoving, menuTriggerKey } from "./menuNav";
 import RetryMenu from "./RetryMenu";
 import TaskDownloads from "./TaskDownloads";
 import { fmt, t } from "../i18n";
-import { editionInfo, canRead, paperLabel } from "../library";
-
-const MIN = 60_000;
-const HOUR = 3_600_000;
-const DAY = 86_400_000;
-
-/** 相对时间：7 天内用 t.time 模板，超出回退日期；now 由调用方 60s tick 驱动 */
-function fmtRel(ts: number, now: number): string {
-    const ms = ts < 1e12 ? ts * 1000 : ts;
-    const diff = now - ms;
-    const n = (v: number, tpl: string) => tpl.replace("{n}", String(v));
-    if (diff < MIN) return t.time.justNow;
-    if (diff < HOUR) return n(Math.floor(diff / MIN), t.time.minAgo);
-    if (diff < DAY) return n(Math.floor(diff / HOUR), t.time.hourAgo);
-    if (diff < 7 * DAY) return n(Math.floor(diff / DAY), t.time.dayAgo);
-    return new Date(ms).toLocaleDateString();
-}
+import {
+    canRead,
+    DEFAULT_LANG,
+    editionLabel,
+    nonDefaultEngine,
+    paperLabel,
+} from "../library";
 
 /** 行内重试分支允许的状态集合（对齐服务端 RETRYABLE_STATUSES，排除需跳设置的 needs_auth）。 */
 export const RETRYABLE = new Set([
@@ -37,41 +28,141 @@ export const RETRYABLE = new Set([
     "interrupted",
 ]);
 
+function EditionsMenu(props: {
+    editions: readonly TaskSnapshot[];
+    activeTaskId: string;
+    baseArxivId: string;
+    wrap(): HTMLElement | undefined;
+    trigger(): HTMLElement | undefined;
+    actionDisabled(task: TaskSnapshot): boolean;
+    onClose(): void;
+    onDelete(task: TaskSnapshot): void;
+}) {
+    bindMenuDismiss({
+        open: () => true,
+        close: () => props.onClose(),
+        wrap: () => props.wrap(),
+        trigger: () => props.trigger(),
+    });
+    const sorted = createMemo(() =>
+        [...props.editions].sort((a, b) => b.created_at - a.created_at),
+    );
+    return (
+        <span
+            class="retry-menu editions-menu"
+            role="menu"
+            onKeyDown={(e) => menuRoving(e, props.onClose)}
+        >
+            <For each={sorted()}>
+                {(ed) => {
+                    const active = () => ed.task_id === props.activeTaskId;
+                    return (
+                        <span
+                            class="edition-menu-row"
+                            classList={{ active: active() }}
+                            role="none"
+                        >
+                            <Link
+                                class="retry-item edition-menu-link"
+                                role="menuitem"
+                                tabIndex={-1}
+                                to={{ page: "reader", taskId: ed.task_id }}
+                                aria-current={active() ? "true" : undefined}
+                                onNavigate={() => props.onClose()}
+                            >
+                                <span
+                                    class="edition-menu-mark"
+                                    aria-hidden="true"
+                                >
+                                    {active() ? "·" : ""}
+                                </span>
+                                <span class="edition-menu-label">
+                                    {editionLabel(ed)}
+                                </span>
+                            </Link>
+                            <button
+                                type="button"
+                                class="edition-menu-del"
+                                role="menuitem"
+                                tabIndex={-1}
+                                disabled={props.actionDisabled(ed)}
+                                title={t.home.del}
+                                aria-label={`${t.home.delEdition}: ${editionLabel(ed)}`}
+                                onClick={() => {
+                                    props.onClose();
+                                    props.onDelete(ed);
+                                }}
+                            >
+                                <Icon name="close" size={12} />
+                            </button>
+                        </span>
+                    );
+                }}
+            </For>
+            <Show when={props.baseArxivId}>
+                {(base) => (
+                    <>
+                        <span class="edition-menu-sep" role="separator" />
+                        <Link
+                            class="retry-item edition-menu-fresh"
+                            role="menuitem"
+                            tabIndex={-1}
+                            to={{ page: "home", arxivId: base() }}
+                            onNavigate={() => props.onClose()}
+                        >
+                            {t.home.freshVersion}
+                        </Link>
+                    </>
+                )}
+            </Show>
+        </span>
+    );
+}
+
 /**
- * 单行任务卡——<For> 行体抽出：↻ 菜单 wrap/trigger ref 收成行内局部量
- * 随行生灭（旧父级 Map 按 task_id 登记 + 行卸载 delete 的账本省掉）；
- * 父级只下传谓词信号（armedId/busy/menu-open 判定）与动作回调。
+ * 单行任务卡——<For> 行体抽出：↻ / 多译本菜单 wrap/trigger ref 收成行内局部量
+ * 随行生灭；父级只下传谓词信号与动作回调。
  */
 export default function TaskRow(props: {
     task: TaskSnapshot;
-    now(): number;
-    byReading?: boolean;
-    grouped?: boolean;
+    editions?: readonly TaskSnapshot[];
     acting(): string | null;
     deleting(): string | null;
     cleaning(): boolean;
     retryMenu(): string | null;
-    setRetryMenu: Setter<string | null>;
+    setRetryMenu(id: string | null): void;
+    editionsMenu?(): string | null;
+    setEditionsMenu?(id: string | null): void;
     onCancel(task: TaskSnapshot): void;
     onRetry(task: TaskSnapshot, engine?: string | null): void;
     onDelete(task: TaskSnapshot): void;
 }) {
     const readable = () => canRead(props.task);
-    const time = () =>
-        props.byReading && props.task.last_read_at
-            ? fmt(t.home.readAgo, {
-                  time: fmtRel(props.task.last_read_at, props.now()),
-              })
-            : fmtRel(props.task.created_at, props.now());
+    const hasEditions = () => (props.editions?.length ?? 0) > 1;
+    const editionsOpen = () =>
+        hasEditions() && props.editionsMenu?.() === props.task.task_id;
+    const baseArxivId = () =>
+        canonStrip(props.task.arxiv_id ?? "").base || props.task.arxiv_id || "";
+    const extraEngine = () => nonDefaultEngine(props.task);
+    const showLang = () =>
+        props.task.target_lang && props.task.target_lang !== DEFAULT_LANG
+            ? props.task.target_lang
+            : null;
     // 终态 fault/partial 的 error 徽标内容
     const errOf = (x: TaskSnapshot): TaskError | null => {
         if (x.status !== "fault" && x.status !== "partial") return null;
         return x.error ?? null;
     };
-    // ↻ 菜单 wrap/trigger——行内局部 ref：Escape 回焦本行触发钮、外点
-    // 判定圈在本行 span 内；行卸载（过滤/删除/整表收敛）随组件生灭释放
+    const delDisabled = (task: TaskSnapshot) =>
+        !isTerminal(task.status) ||
+        props.acting() !== null ||
+        props.deleting() !== null ||
+        props.cleaning();
+    // ↻ 与多译本菜单 wrap/trigger——行内局部 ref：Escape 回焦本行触发钮、外点判定圈在本行 span 内
     let retryWrap: HTMLElement | undefined;
     let retryBtn: HTMLButtonElement | undefined;
+    let edWrap: HTMLElement | undefined;
+    let edBtn: HTMLButtonElement | undefined;
     return (
         <div class="task-wrap">
             {/* 统一 Link 路由：保留中键/修饰键/复制链接原生行为 */}
@@ -79,37 +170,17 @@ export default function TaskRow(props: {
                 class="task-row"
                 to={{ page: "reader", taskId: props.task.task_id }}
             >
-                <span
-                    class="task-title"
-                    title={
-                        props.grouped
-                            ? editionInfo(props.task)
-                            : paperLabel(props.task)
-                    }
-                >
-                    {props.grouped
-                        ? props.task.model || t.home.modelUnknown
-                        : paperLabel(props.task)}
+                <span class="task-title" title={paperLabel(props.task)}>
+                    {paperLabel(props.task)}
                 </span>
-                <Show
-                    when={readable()}
-                    fallback={
-                        <span class={`task-status st-${props.task.status}`}>
-                            {props.task.status === "partial"
-                                ? t.home.sourceOnly
-                                : (t.status[props.task.status] ??
-                                  props.task.status)}
-                        </span>
-                    }
-                >
-                    <span class="task-read">
-                        {props.task.last_read_at
-                            ? t.home.resume
-                            : t.home.readNow}
-                        <Icon name="chevronRight" size={14} />
+                <Show when={!readable()}>
+                    <span class={`task-status st-${props.task.status}`}>
+                        {props.task.status === "partial"
+                            ? t.home.sourceOnly
+                            : (t.status[props.task.status] ??
+                              props.task.status)}
                     </span>
                 </Show>
-                <span class="task-time">{time()}</span>
                 <span class="task-meta muted">
                     <Show
                         when={props.task.arxiv_id && props.task.title}
@@ -125,6 +196,9 @@ export default function TaskRow(props: {
                         }
                     >
                         <span class="task-id">{props.task.arxiv_id}</span>
+                        <Show when={props.task.kind === "arxiv_html"}>
+                            <span class="task-kind">{t.kind.arxiv_html}</span>
+                        </Show>
                     </Show>
                     <Show when={readable() && props.task.status !== "done"}>
                         <span
@@ -143,14 +217,13 @@ export default function TaskRow(props: {
                                 props.task.status}
                         </span>
                     </Show>
-                    {/* 同 arXiv id 重复任务靠 model 区分 */}
-                    <Show when={props.grouped}>
-                        <span>{props.task.target_lang}</span>
+                    <Show when={showLang()}>
+                        {(lang) => <span class="task-lang">{lang()}</span>}
                     </Show>
-                    <Show when={!props.grouped && props.task.model}>
+                    <Show when={props.task.model}>
                         <span class="task-model">{props.task.model}</span>
                     </Show>
-                    <Show when={props.task.published_engine}>
+                    <Show when={extraEngine()}>
                         {(eng) => <span class="task-engine">{eng()}</span>}
                     </Show>
                     <Show when={!readable() && errOf(props.task)}>
@@ -160,9 +233,6 @@ export default function TaskRow(props: {
                             </span>
                         )}
                     </Show>
-                    {/* 窄屏换位副本：≤640px 时 .task-time 隐藏、
-                    时间落到 meta 行保住可见（responsive.css） */}
-                    <span class="task-time-m">{time()}</span>
                 </span>
                 <Show when={!isTerminal(props.task.status)}>
                     <span
@@ -177,6 +247,49 @@ export default function TaskRow(props: {
                     </span>
                 </Show>
             </Link>
+            {/* 多译本紧凑切换器：单行折叠，菜单内直达各译本、删除单版或另译 */}
+            <Show when={hasEditions()}>
+                <span class="task-editions" ref={(el) => (edWrap = el)}>
+                    <button
+                        type="button"
+                        class="task-editions-btn"
+                        ref={(el) => (edBtn = el)}
+                        aria-haspopup="menu"
+                        aria-expanded={editionsOpen()}
+                        aria-label={t.home.switchEdition}
+                        onClick={() =>
+                            props.setEditionsMenu?.(
+                                editionsOpen() ? null : props.task.task_id,
+                            )
+                        }
+                        onKeyDown={(e) =>
+                            menuTriggerKey(
+                                e,
+                                () =>
+                                    props.setEditionsMenu?.(props.task.task_id),
+                                () => edWrap,
+                            )
+                        }
+                    >
+                        {fmt(t.home.editionsBtn, {
+                            n: props.editions!.length,
+                        })}{" "}
+                        ▾
+                    </button>
+                    <Show when={editionsOpen()}>
+                        <EditionsMenu
+                            editions={props.editions!}
+                            activeTaskId={props.task.task_id}
+                            baseArxivId={baseArxivId()}
+                            wrap={() => edWrap}
+                            trigger={() => edBtn}
+                            actionDisabled={delDisabled}
+                            onClose={() => props.setEditionsMenu?.(null)}
+                            onDelete={props.onDelete}
+                        />
+                    </Show>
+                </span>
+            </Show>
             {/* 行内快捷臂（U8）：统一收进卡片右缘，在途取消 / 可重试终态重试 /
             needs_auth 缺 key（远程服务模式直跳阅读器内联填 Key，本地跳设置） */}
             <Show when={!isTerminal(props.task.status)}>
@@ -253,7 +366,7 @@ export default function TaskRow(props: {
                     </Show>
                 </span>
             </Show>
-            <Show when={readable() && !props.grouped && props.task.arxiv_id}>
+            <Show when={readable() && !hasEditions() && props.task.arxiv_id}>
                 {(id) => (
                     <Link
                         class="task-another"
@@ -286,12 +399,7 @@ export default function TaskRow(props: {
                 classList={{
                     busy: props.deleting() === props.task.task_id,
                 }}
-                disabled={
-                    !isTerminal(props.task.status) ||
-                    props.acting() !== null ||
-                    props.deleting() !== null ||
-                    props.cleaning()
-                }
+                disabled={delDisabled(props.task)}
                 title={
                     !isTerminal(props.task.status)
                         ? t.home.delBusy

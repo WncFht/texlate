@@ -2,7 +2,7 @@ import { For } from "solid-js";
 import type { TaskSnapshot } from "../api/client";
 import Link from "../components/Link";
 import { t } from "../i18n";
-import { editionInfo, paperLabel } from "../library";
+import { editionInfo, editionLabel, paperLabel } from "../library";
 
 export default function Versions(props: {
     tasks: TaskSnapshot[];
@@ -21,17 +21,10 @@ export default function Versions(props: {
                     {(task) => (
                         <Link to={{ page: "reader", taskId: task.task_id }}>
                             <span>
-                                <strong>
-                                    {task.model || t.home.modelUnknown}
-                                </strong>
+                                <strong>{editionLabel(task)}</strong>
                                 <small>{editionInfo(task)}</small>
                             </span>
-                            <span>
-                                {task.status === "partial"
-                                    ? t.home.partialRead
-                                    : t.home.readNow}{" "}
-                                →
-                            </span>
+                            <span>{t.home.readNow} →</span>
                         </Link>
                     )}
                 </For>

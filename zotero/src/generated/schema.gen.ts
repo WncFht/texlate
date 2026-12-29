@@ -37,6 +37,11 @@ export interface components {
       task_id?: string;
       [key: string]: unknown;
     };
+    ArxivVersionsResponse: {
+      arxiv_id: string;
+      latest?: number | null;
+      versions: string[];
+    };
     AxCitation: {
       alphaxivLink?: string;
       fullCitation?: string;

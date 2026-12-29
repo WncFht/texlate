@@ -55,6 +55,7 @@ export type LogfixEvent = S["LogfixEventData"];
 
 export type TranslateOptions = S["TranslateRequest"];
 export type TranslateResponse = S["AcceptedResponse"];
+export type ArxivVersionsResponse = S["ArxivVersionsResponse"];
 export type SharePackResponse = S["SharePackResponse"];
 export type SlimReport = S["SlimReport"];
 export type LatexCutRequest = S["LatexCutRequest"];

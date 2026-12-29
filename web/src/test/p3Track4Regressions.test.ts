@@ -239,13 +239,15 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
         expect(document.body.querySelectorAll(".warn-list li").length).toBe(7);
     });
 
-    it("renders published_engine badge in TaskRow when present", () => {
-        const snap = makeSnap({ published_engine: "hjfy-pdflatex" });
+    it("hides default hjfy-pdflatex engine and shows non-default xelatex / HTML badges in TaskRow", () => {
+        const defaultSnap = makeSnap({
+            published_engine: "hjfy-pdflatex",
+            target_lang: "zh-CN",
+        });
         dispose = render(
             () =>
                 TaskRow({
-                    task: snap,
-                    now: () => Date.now(),
+                    task: defaultSnap,
                     acting: () => null,
                     deleting: () => null,
                     cleaning: () => false,
@@ -257,8 +259,64 @@ describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engin
                 }),
             document.body,
         );
-        const badge = document.body.querySelector(".task-engine");
-        expect(badge?.textContent).toBe("hjfy-pdflatex");
+        expect(document.body.querySelector(".task-engine")).toBeNull();
+        expect(document.body.querySelector(".task-lang")).toBeNull();
+        expect(document.body.querySelector(".task-read")).toBeNull();
+        expect(document.body.querySelector(".task-time")).toBeNull();
+        expect(document.body.querySelector(".task-time-m")).toBeNull();
+
+        dispose();
+        document.body.innerHTML = "";
+        dispose = render(
+            () =>
+                TaskRow({
+                    task: makeSnap({
+                        published_engine: "xelatex",
+                        target_lang: "en",
+                    }),
+                    acting: () => null,
+                    deleting: () => null,
+                    cleaning: () => false,
+                    retryMenu: () => null,
+                    setRetryMenu: vi.fn(),
+                    onCancel: vi.fn(),
+                    onRetry: vi.fn(),
+                    onDelete: vi.fn(),
+                }),
+            document.body,
+        );
+        expect(document.body.querySelector(".task-engine")?.textContent).toBe(
+            "xelatex",
+        );
+        expect(document.body.querySelector(".task-lang")?.textContent).toBe(
+            "en",
+        );
+
+        dispose();
+        document.body.innerHTML = "";
+        dispose = render(
+            () =>
+                TaskRow({
+                    task: makeSnap({
+                        kind: "arxiv_html",
+                        published_engine: "html",
+                        arxiv_id: "2612.04545v2",
+                    }),
+                    acting: () => null,
+                    deleting: () => null,
+                    cleaning: () => false,
+                    retryMenu: () => null,
+                    setRetryMenu: vi.fn(),
+                    onCancel: vi.fn(),
+                    onRetry: vi.fn(),
+                    onDelete: vi.fn(),
+                }),
+            document.body,
+        );
+        expect(document.body.querySelector(".task-kind")?.textContent).toBe(
+            "HTML",
+        );
+        expect(document.body.querySelector(".task-engine")).toBeNull();
     });
 });
 

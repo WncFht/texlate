@@ -4,6 +4,7 @@
 import { createFp, fileFp, intentKey, intentSettle } from "./idem";
 import {
     ApiError,
+    type ArxivVersionsResponse,
     type AxOverview,
     type ByokHeaders,
     type ChannelPreset,
@@ -255,6 +256,11 @@ export const api = {
         // 缺页时保留 store 的上次完整列表，避免把未收到的任务当作已删除。
         throw new Error("Incomplete task list");
     },
+
+    arxivVersions: (arxivId: string) =>
+        request<ArxivVersionsResponse>(
+            `/arxiv/${encodeURIComponent(arxivId)}/versions`,
+        ),
 
     translate(arxivId: string, body?: TranslateOptions, byok?: ByokHeaders) {
         return createRequest<TranslateResponse>(

@@ -21,11 +21,13 @@ import PurgeDialog from "./PurgeDialog";
 import Icon from "./Icon";
 import Link from "./Link";
 import TaskRow, { RETRYABLE } from "./TaskRow";
+import { parseArxivId } from "../home/search";
 import {
     groupPapers,
     canRead,
     matchesPaper,
     paperLabel,
+    primaryEdition,
     searchWords,
 } from "../library";
 import { colonJoin, fmt, t } from "../i18n";
@@ -61,9 +63,9 @@ export default function TaskList(props: Props) {
     const [cancelTarget, setCancelTarget] = createSignal<TaskSnapshot | null>(
         null,
     );
-    // ↻ 重试迷你菜单：打开的 task_id（null=全收）；wrap/trigger ref
-    // 随 TaskRow 收进行内局部量（Escape 回焦/外点判定契约不变）
+    // ↻ 重试 / 多译本迷你菜单：打开的 task_id（null=全收）
     const [retryMenu, setRetryMenu] = createSignal<string | null>(null);
+    const [editionsMenu, setEditionsMenu] = createSignal<string | null>(null);
     // 「清理 ▾」维护菜单 + 删除确认框；estBytes=slim dry-run 预估（开菜单懒拉）
     const [maintOpen, setMaintOpen] = createSignal(false);
     const [purgeRows, setPurgeRows] = createSignal<TaskSnapshot[]>([]);
@@ -106,12 +108,6 @@ export default function TaskList(props: Props) {
             savedScrollY = scroller.scrollTop;
             scroller.removeEventListener("scroll", onScroll);
         });
-    });
-    // fmtRel 60s tick——相对时间随墙钟刷新，不靠任务事件顺带更新
-    const [now, setNow] = createSignal(Date.now());
-    const tick = setInterval(() => setNow(Date.now()), 60_000);
-    onCleanup(() => {
-        clearInterval(tick);
     });
 
     const FILTERS: { value: Filter; label: string }[] = [
@@ -169,6 +165,10 @@ export default function TaskList(props: Props) {
         };
     });
     const visible = () => buckets()[filter()];
+    const emptyArxivId = createMemo(() => {
+        const q = query().trim();
+        return q ? parseArxivId(q) : null;
+    });
     const displayed = createMemo(() => [...visible().keys()].slice(0, limit()));
     const finished = createMemo(() =>
         displayed()
@@ -428,55 +428,61 @@ export default function TaskList(props: Props) {
                     </Show>
                 </span>
             </div>
-            <Show when={props.tasks.length === 0}>
+            <Show when={props.tasks.length === 0 && !emptyArxivId()}>
                 <p class="task-empty">{t.home.empty}</p>
             </Show>
-            <Show when={props.tasks.length > 0 && visible().size === 0}>
-                <p class="task-empty">{t.home.searchEmpty}</p>
+            <Show
+                when={
+                    visible().size === 0 &&
+                    (props.tasks.length > 0 || emptyArxivId() !== null)
+                }
+            >
+                <p class="task-empty">
+                    {t.home.searchEmpty}
+                    <Show when={emptyArxivId()}>
+                        {(id) => (
+                            <Link
+                                class="task-empty-cta"
+                                to={{ page: "home", arxivId: id() }}
+                            >
+                                {fmt(t.home.translateArxiv, { id: id() })}
+                            </Link>
+                        )}
+                    </Show>
+                </p>
             </Show>
             <For each={displayed()}>
                 {(key) => {
                     const rows = () => visible().get(key) ?? [];
-                    const multiple = () => rows().length > 1;
+                    const primary = () =>
+                        rows().length > 0 ? primaryEdition(rows()) : undefined;
                     return (
-                        <div classList={{ "edition-group": multiple() }}>
-                            <Show when={multiple()}>
-                                <header class="edition-heading">
-                                    <h2>{paperLabel(rows()[0])}</h2>
-                                    <span>
-                                        {fmt(t.home.editionCount, {
-                                            n: rows().length,
-                                        })}
-                                    </span>
-                                    <Link
-                                        to={{
-                                            page: "home",
-                                            arxivId: rows()[0].arxiv_id,
-                                        }}
-                                    >
-                                        {t.home.freshVersion}
-                                    </Link>
-                                </header>
-                            </Show>
-                            <For each={rows()}>
-                                {(task) => (
-                                    <TaskRow
-                                        task={task}
-                                        grouped={multiple()}
-                                        now={now}
-                                        byReading={filter() === "recent"}
-                                        acting={acting}
-                                        deleting={deleting}
-                                        cleaning={cleaning}
-                                        retryMenu={retryMenu}
-                                        setRetryMenu={setRetryMenu}
-                                        onCancel={requestCancel}
-                                        onRetry={retryTask}
-                                        onDelete={requestDelete}
-                                    />
-                                )}
-                            </For>
-                        </div>
+                        <Show when={primary()}>
+                            {(task) => (
+                                <TaskRow
+                                    task={task()}
+                                    editions={
+                                        rows().length > 1 ? rows() : undefined
+                                    }
+                                    acting={acting}
+                                    deleting={deleting}
+                                    cleaning={cleaning}
+                                    retryMenu={retryMenu}
+                                    setRetryMenu={(id) => {
+                                        if (id !== null) setEditionsMenu(null);
+                                        setRetryMenu(id);
+                                    }}
+                                    editionsMenu={editionsMenu}
+                                    setEditionsMenu={(id) => {
+                                        if (id !== null) setRetryMenu(null);
+                                        setEditionsMenu(id);
+                                    }}
+                                    onCancel={requestCancel}
+                                    onRetry={retryTask}
+                                    onDelete={requestDelete}
+                                />
+                            )}
+                        </Show>
                     );
                 }}
             </For>

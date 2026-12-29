@@ -130,6 +130,7 @@ from texlate.server.schemas.srccut import (
 )
 from texlate.server.schemas.tasks import (
     AcceptedResponse,
+    ArxivVersionsResponse,
     FrontMatterOptions,
     RetranslateChunkResponse,
     RetryRequest,
@@ -279,6 +280,7 @@ __all__ = [
     "AlignmentPair",
     "AlignmentRegion",
     "ApiErrorBody",
+    "ArxivVersionsResponse",
     "AxCitation",
     "AxSummary",
     "ChunkEventData",
