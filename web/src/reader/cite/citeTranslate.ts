@@ -19,6 +19,7 @@ import {
 } from "../../api/client";
 import { taskStore, type TaskLive } from "../../stores/tasks";
 import { toast, type ToastAction } from "../../stores/toastStore";
+import { translateBandPct } from "../../taskStats";
 import { fmt, t } from "../../i18n";
 import { canonRefId, type BibEntry } from "./citations";
 import { navigate, readerHrefWithFrom } from "../../router";
@@ -37,11 +38,6 @@ const RUN_STAGES: ReadonlySet<string> = new Set([
 ]);
 /** 交付桶——partial=降级交付归 done 相（徽标区分 failed_chunks） */
 const DONE_OK: ReadonlySet<string> = new Set(["done", "partial"]);
-
-/** translating 段内插值（与 server _translate_progress 同式 band） */
-export function translateBandPct(done: number, total: number): number {
-    return Math.min(85, 25 + Math.floor((60 * done) / Math.max(1, total)));
-}
 
 /**
  * SSE 帧 → 卡钮状态归约器（参考实现；帧逐次喂入，run_id 自增标记轮次）。

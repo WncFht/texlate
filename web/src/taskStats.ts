@@ -9,6 +9,11 @@ import type {
     TaskUsage,
 } from "./api/client";
 
+/** translating 段内插值（与 server translate_progress 同式 band） */
+export function translateBandPct(done: number, total: number): number {
+    return Math.min(85, 25 + Math.floor((60 * done) / Math.max(1, total)));
+}
+
 export interface ResultStats {
     tokens?: number;
     seconds?: number;

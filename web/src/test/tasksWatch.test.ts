@@ -6,13 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
     tasks: vi.fn(),
+    liveSeqWatermark: vi.fn(() => 0),
     snapshot: vi.fn(),
     openTaskEvents: vi.fn(),
 }));
 
 vi.mock("../api/client", async (importOriginal) => {
     const { clientModuleMock } = await import("./_taskkit");
-    return clientModuleMock(importOriginal, mocks);
+    return clientModuleMock(importOriginal, mocks, [
+        "openTaskEvents",
+        "liveSeqWatermark",
+    ]);
 });
 
 import { type TaskSnapshot } from "../api/client";
@@ -88,6 +92,54 @@ describe("taskStore 单槽 SSE 策略（MAX_SSE_TASKS = 1）", () => {
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
         expect(mocks.tasks).toHaveBeenCalled();
         expect(mocks.snapshot).not.toHaveBeenCalled();
+    });
+
+    it("回放旧阶段和译块时保留快照进度与历史明细", async () => {
+        const id = "replay";
+        mocks.tasks.mockResolvedValue([
+            { ...snap(id, "translating"), progress: 57, last_seq: 23 },
+        ]);
+        used.push(id);
+        taskStore.watch(id);
+        await taskStore.refresh();
+        const h = handlersOf(mocks, 0);
+        mocks.liveSeqWatermark.mockReturnValueOnce(8);
+        h.stage?.({ stage: "translating", progress: 25, message: "", at: 0 });
+        expect(taskStore.task(id)?.progress).toBe(57);
+        expect(taskStore.live(id)?.stages).toHaveLength(1);
+        mocks.liveSeqWatermark.mockReturnValueOnce(9);
+        h.chunk?.({
+            done: 1,
+            total: 523,
+            cached: 0,
+            failed: 0,
+            items: [{ seq: 0, status: "ok" }],
+        });
+        expect(taskStore.task(id)?.progress).toBe(57);
+        expect(taskStore.live(id)?.chunkItems[0]?.status).toBe("ok");
+    });
+
+    it("翻译进度随分块帧推进，迟到的分块不会覆盖编译进度", async () => {
+        const id = "progress";
+        mocks.tasks.mockResolvedValue([snap(id, "translating", 50)]);
+        used.push(id);
+        taskStore.watch(id);
+        await taskStore.refresh();
+
+        const h = handlersOf(mocks, 0);
+        h.stage?.({ stage: "translating", progress: 25, message: "", at: 0 });
+        const chunk = {
+            done: 235,
+            total: 523,
+            cached: 0,
+            failed: 0,
+            items: [],
+        };
+        h.chunk?.(chunk);
+        expect(taskStore.task(id)?.progress).toBe(51);
+        h.stage?.({ stage: "compiling", progress: 90, message: "", at: 1 });
+        h.chunk?.({ ...chunk, done: 523 });
+        expect(taskStore.task(id)?.progress).toBe(90);
     });
 
     it("done 终态收尾：关流并释放 logs/stages", async () => {

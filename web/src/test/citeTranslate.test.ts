@@ -20,10 +20,10 @@ import {
     estimateEta,
     fmtEta,
     refViewOf,
-    translateBandPct,
     type CiteTranslateDeps,
     type RefItem,
 } from "../reader/cite/citeTranslate";
+import { translateBandPct } from "../taskStats";
 import { RefTaskChip } from "../reader/cards/RefsPanel";
 import { render } from "solid-js/web";
 import { fmt, t } from "../i18n";

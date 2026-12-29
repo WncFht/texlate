@@ -28,6 +28,7 @@ import {
 } from "./liveFrames";
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
+import { translateBandPct } from "../taskStats";
 import { canRead } from "../library";
 import { canonArxivKey } from "../arxivId";
 import { hrefOf, navigate, readerTaskIdOfHash } from "../router";
@@ -345,6 +346,12 @@ function dropTask(taskId: string) {
     setState("tasks", (list) => list.filter((t) => t.task_id !== taskId));
 }
 
+// SSE 先送快照再回放历史帧。回放仍需补齐时间线和逐块状态，但不能改写快照中的阶段和进度。
+function replayed(row: TaskSnapshot): boolean {
+    const seq = liveSeqWatermark(row.task_id);
+    return seq > 0 && seq <= row.last_seq;
+}
+
 // 帧→状态归约 handlers（transport/resync 两键是传输自留地，不在此表）。
 // 需 unwant/rebalance 的帧（snapshot/done 终态沿、deleted 帧）经 tp 回调——
 // tp 在此对象字面量求值后才赋值，handler 体执行时已在位（惰性闭包）。
@@ -373,7 +380,7 @@ const tp = createTransport({
                 setState("live", taskId, "stages", (ss) => [...ss, e]);
                 // 字段级补丁——行引用不变，<For> 不整行重挂（M9）
                 const i = rowIndex(taskId);
-                if (i >= 0) {
+                if (i >= 0 && !replayed(state.tasks[i])) {
                     setState("tasks", i, "status", e.stage);
                     setState("tasks", i, "stage", e.stage);
                     setState("tasks", i, "progress", e.progress);
@@ -384,6 +391,20 @@ const tp = createTransport({
         chunk: (e) => {
             batch(() => {
                 setState("live", taskId, "chunk", e);
+                const i = rowIndex(taskId);
+                const row = state.tasks[i];
+                if (
+                    row?.status === "translating" &&
+                    e.total > 0 &&
+                    !replayed(row)
+                ) {
+                    setState(
+                        "tasks",
+                        i,
+                        "progress",
+                        translateBandPct(e.done, e.total),
+                    );
+                }
                 // 一帧一次 produce：空洞补齐+落位先在 draft 上算完再统一
                 // 落盘——跳到 seq=N 时逐格 setState 是 N 笔写（seq 上限
                 // 100k 即病态放大）；produce 仍只触达被写 index 的订阅，
