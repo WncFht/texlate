@@ -20,14 +20,18 @@ import { toast } from "../../stores/toastStore";
 import { hrefOf } from "../../router";
 import { fmt, t } from "../../i18n";
 import { other, type DocId, type Pos } from "../logic/alignment";
+import { cleanPdfCopyText, unmaskPlainChunk } from "../logic/cleanCopyText";
 import { chunkUntranslated } from "../logic/markdown";
 import { capturePos } from "../logic/sync";
+import { resolveGeomapMath } from "../cite/copyLatex";
+import type { PagePoint } from "../pdf/pdfSentOverlay";
 import type { BibEntry } from "../cite/citations";
 import {
     createCiteTranslate,
     type CiteSubmitOutcome,
 } from "../cite/citeTranslate";
 import {
+    cleanChunkElText,
     makeCmdCtx,
     registerCommands,
     Registry,
@@ -274,12 +278,6 @@ export function createCommandBus(
     });
 
     // ---------- copy-latex 宿主 ----------
-    const copyLatex = createCopyLatexHost({ store, reg, setLatexCard });
-
-    // ---------- 命中快照 + O(1) dualBySeq 索引 + 依赖面 ----------
-    let barApi: FloatBarApi | null = null;
-    let barCtx: CmdCtx | null = null;
-
     const dualBySeq = createMemo(() => {
         const m = new Map<string, DualChunk>();
         for (const c of store.dual()?.chunks ?? []) {
@@ -289,15 +287,28 @@ export function createCommandBus(
         return m;
     });
 
+    const copyLatex = createCopyLatexHost({
+        store,
+        reg,
+        setLatexCard,
+        chunkOf: (key) => dualBySeq().get(key),
+    });
+
+    // ---------- 命中快照 + O(1) dualBySeq 索引 + 依赖面 ----------
+    let barApi: FloatBarApi | null = null;
+    let barCtx: CmdCtx | null = null;
+
     const chunkText = (key: string, lang: PaneSide): string | null => {
         const row = dualBySeq().get(key);
         if (row) {
             const raw = lang === "en" ? row.en : row.zh;
-            return raw?.trim() || null;
+            if (!raw?.trim()) return null;
+            return unmaskPlainChunk(raw, row.ph) || null;
         }
         const body = store.bodyOf(lang === "en" ? "original" : "translated");
         const sel = `[data-chunk="${key.replace(/(["\\])/g, "\\$1")}"]`;
-        return body?.querySelector(sel)?.textContent?.trim() || null;
+        const el = body?.querySelector(sel);
+        return el ? cleanChunkElText(el) : null;
     };
 
     const zhUntranslated = (key: string): boolean => {
@@ -348,7 +359,11 @@ export function createCommandBus(
         }
     };
 
-    const snap = (target: Element | null, pdfPos?: Pos | null): HitCtx => {
+    const snap = (
+        target: Element | null,
+        pdfPos?: Pos | null,
+        pdfPoint?: PagePoint | null,
+    ): HitCtx => {
         const bodies: Element[] = [];
         for (const s of ["original", "translated"] as const) {
             const b = store.bodyOf(s);
@@ -380,9 +395,32 @@ export function createCommandBus(
             zhUntranslated,
             citeIndex: store.citeIndex(),
             dests: pdf?.dests?.(),
-            normalizePdfText: pdf?.session?.normalizeSelectionText,
+            normalizePdfText: pdf?.session
+                ? (raw) =>
+                      cleanPdfCopyText(pdf.session!.normalizeSelectionText(raw))
+                : cleanPdfCopyText,
             caps: { discover: true, linkScheme: true },
         });
+        if (hit.view === "pdf" && pdfPoint) {
+            const gm = resolveGeomapMath(
+                store.sentmapIndex(),
+                (seq) => dualBySeq().get(String(seq)),
+                hit.paneSide === "zh" ? "zh" : "en",
+                pdfPoint,
+            );
+            if (gm) hit.math.tex = gm.tex.tex;
+        } else if (hit.view !== "pdf" && hit.math.el) {
+            const phEl = hit.math.el.closest("[data-ph]");
+            const key = phEl?.getAttribute("data-ph")?.trim();
+            const chunkKey = phEl
+                ?.closest("[data-chunk]")
+                ?.getAttribute("data-chunk");
+            const phTex =
+                key && chunkKey
+                    ? dualBySeq().get(chunkKey)?.ph?.[key]?.trim()
+                    : undefined;
+            if (phTex) hit.math.tex = phTex;
+        }
         hit.caps.navBack = nav.navStack.canBack();
         hit.caps.navFwd = nav.navStack.canFwd();
         hit.caps.findInPane = store.mode() !== "guide";
@@ -518,12 +556,28 @@ export function createCommandBus(
                     const h = store.handles()[side] as PaneHandle | undefined;
                     return h?.posAtPoint?.(e.clientX, e.clientY) ?? null;
                 };
-                let hit = snap(target, pdfPosFor(target));
+                const pdfPointFor = (el: Element | null): PagePoint | null => {
+                    const pane = el?.closest(".pane-pdf");
+                    if (!pane) return null;
+                    const side: DocId =
+                        pane.getAttribute("data-side") === "translated"
+                            ? "translated"
+                            : "original";
+                    const h = store.handles()[side] as PaneHandle | undefined;
+                    return (
+                        h?.sentOverlay?.pointFromClient(
+                            e.clientX,
+                            e.clientY,
+                            el,
+                        ) ?? null
+                    );
+                };
+                let hit = snap(target, pdfPosFor(target), pdfPointFor(target));
                 if (target.closest(".pane-pdf") && !hit.cite.anchorEl) {
                     const alt = altAnchor();
                     if (alt && alt !== target) {
                         target = alt;
-                        hit = snap(alt, pdfPosFor(alt));
+                        hit = snap(alt, pdfPosFor(alt), pdfPointFor(alt));
                     }
                 }
                 const cmd = makeCmdCtx(hit, depsFor(hit));

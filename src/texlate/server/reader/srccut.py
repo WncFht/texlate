@@ -8,12 +8,14 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
 
 from texlate.core.archive import BlobArchive, norm_archive_rel
 from texlate.core.encoding import decode_tex
 from texlate.core.models import PH_RX
+from texlate.core.texscan import is_escaped_bs, mask_tex
 from texlate.llm.protocol.batch import sentence_ends
 
 if TYPE_CHECKING:
@@ -28,7 +30,7 @@ _ANCHOR_MIN_LEN = 4
 _UNMASK_ROUNDS = 100
 _EDGE_MAX = 512
 _EDGE_BLANK = re.compile(r"(?:\n[ \t]*){2,}")
-_ENV_RX = re.compile(r"\\(begin|end)\{([^}]+)\}")
+_ENV_RX = re.compile(r"\\(begin|end)\s*\{\s*([^}\s]+)\s*\}")
 _ENV_TAIL_MAX = 64 << 10
 
 
@@ -74,13 +76,13 @@ def _head_ok(frag: str, src_text: str) -> bool:
 
 
 def _unmask(text: str, ph: dict[str, str]) -> str:
-    """``[[TYPE_n]]`` → ph 体递归展开 ≤``_UNMASK_ROUNDS`` 轮（体内可再嵌 token）。"""
+    """``[[TYPE_n]]`` → ph 体递归展开 ≤``_UNMASK_ROUNDS`` 轮，并展开 ``[[SL]]``/``[[PL]]``。"""
     for _ in range(_UNMASK_ROUNDS):
         new = PH_RX.sub(lambda m: ph.get(m.group(0), m.group(0)), text)
         if new == text:
-            return new
+            break
         text = new
-    return text
+    return text.replace("[[PL]]", "\n\n").replace("[[SL]]", "\n")
 
 
 def _dual_map(dual_path: Path | None) -> dict[int, dict[str, Any]]:
@@ -100,7 +102,7 @@ def _dual_map(dual_path: Path | None) -> dict[int, dict[str, Any]]:
     return out
 
 
-#: 渲染文本→LaTeX 字符归一（智能引号/撇号/破折号/NBSP）
+#: 渲染文本→LaTeX 字符归一（智能引号/撇号/破折号/连字符/NBSP/连字）
 _ANCHOR_MAP = str.maketrans(
     {
         "‘": "'",
@@ -109,14 +111,31 @@ _ANCHOR_MAP = str.maketrans(
         "”": '"',
         "–": "-",
         "—": "-",
-        " ": " ",
+        "‐": "-",
+        "‑": "-",
+        "‒": "-",
+        "−": "-",
+        "\u00a0": " ",
+        "ﬁ": "fi",
+        "ﬂ": "fl",
+        "ﬀ": "ff",
+        "ﬃ": "ffi",
+        "ﬄ": "ffl",
+        "ﬅ": "st",
+        "ﬆ": "st",
     }
 )
 
 
+def _fold_char(ch: str) -> str:
+    """先做 NFKD 兼容分解，再经 ``_ANCHOR_MAP`` 折叠引号/破折号/NBSP/连字。"""
+    return unicodedata.normalize("NFKD", ch).translate(_ANCHOR_MAP)
+
+
 def _norm_anchor(s: str) -> str:
-    """Anchor 归一：引号归一 + 空白折叠 + strip（spec §后端 4 对照面）。"""
-    return re.sub(r"\s+", " ", s.translate(_ANCHOR_MAP)).strip()
+    """Anchor 归一：NFKD + 引号/破折号/NBSP/连字归一 + 空白折叠 + strip。"""
+    folded = "".join(_fold_char(c) for c in s)
+    return re.sub(r"\s+", " ", folded).strip()
 
 
 def _norm_mapped(s: str) -> tuple[str, list[int]]:
@@ -124,17 +143,18 @@ def _norm_mapped(s: str) -> tuple[str, list[int]]:
     out: list[str] = []
     pos: list[int] = []
     prev_ws = False
-    for i, c in enumerate(s.translate(_ANCHOR_MAP)):
-        if c.isspace():
-            if prev_ws:
+    for i, raw_c in enumerate(s):
+        for c in _fold_char(raw_c):
+            if c.isspace():
+                if prev_ws:
+                    continue
+                prev_ws = True
+                out.append(" ")
+                pos.append(i)
                 continue
-            prev_ws = True
-            out.append(" ")
+            prev_ws = False
+            out.append(c)
             pos.append(i)
-            continue
-        prev_ws = False
-        out.append(c)
-        pos.append(i)
     if out and out[0] == " ":
         out.pop(0)
         pos.pop(0)
@@ -216,6 +236,7 @@ class _Cutter:
         self._blob = _BlobSrc(src_tar) if src_tar is not None else None
         self._dual = _dual_map(dual_path)
         self._texts: dict[str, tuple[str | None, str]] = {}
+        self._masked: dict[str, str] = {}
 
     def close(self) -> None:
         """释放 ``_BlobSrc`` 持有的归档句柄。"""
@@ -281,6 +302,17 @@ class _Cutter:
             approx=True,
         )
 
+    def masked_text(self, src_file: str) -> str | None:
+        """返回注释与逐字环境等长遮盖视图（按文件缓存）。"""
+        if src_file in self._masked:
+            return self._masked[src_file]
+        text, _arm = self.resolve(src_file)
+        if text is None:
+            return None
+        masked = mask_tex(text)
+        self._masked[src_file] = masked
+        return masked
+
     def edge_lo(self, src_file: str, start: int) -> int:
         r"""回扫 ``_EDGE_MAX`` 至最近空白行界右端（纳入 ``\section{`` 等壳头）。"""
         text, _arm = self.resolve(src_file)
@@ -294,25 +326,28 @@ class _Cutter:
         text, _arm = self.resolve(src_file)
         if text is None:
             return end
+        masked = self.masked_text(src_file) or text
         m = _EDGE_BLANK.search(text, end, min(len(text), end + _EDGE_MAX))
         hi = m.start() if m else end
         if opened:
             need = list(opened)
             far = min(len(text), end + _ENV_TAIL_MAX)
-            for mm in _ENV_RX.finditer(text, end, far):
-                if mm.group(1) == "begin":
-                    need.append(mm.group(2))
-                elif need and mm.group(2) == need[-1]:
+            for tag, env, _pos in _iter_env_tokens(masked, end, far):
+                if tag == "begin":
+                    need.append(env)
+                elif need and env == need[-1]:
                     need.pop()
                     if not need:
-                        hi = max(hi, mm.end())
+                        # Re-locate exact end offset only on closing match
+                        mm_end = _ENV_RX.match(masked, _pos)
+                        hi = max(hi, mm_end.end() if mm_end else hi)
                         break
             return hi
         stack: list[tuple[str, int]] = []
-        for mm in _ENV_RX.finditer(text, end, hi):
-            if mm.group(1) == "begin":
-                stack.append((mm.group(2), mm.start()))
-            elif stack and stack[-1][0] == mm.group(2):
+        for tag, env, pos in _iter_env_tokens(masked, end, hi):
+            if tag == "begin":
+                stack.append((env, pos))
+            elif stack and stack[-1][0] == env:
                 stack.pop()
         return stack[0][1] if stack else hi
 
@@ -320,19 +355,21 @@ class _Cutter:
 def _sent_clips(
     rows: list[dict[str, Any]], pieces: list[_Piece | None], req: LatexRequest
 ) -> tuple[dict[int, tuple[int, int]], set[int], set[int]]:
-    """计算 sent 档边界块裁剪区间与实裁侧集合（仅在首末 seq 精确对齐时裁剪）。"""
+    """计算 sent 档边界块裁剪区间与实裁侧集合（按命中首末块裁剪）。"""
     clips: dict[int, tuple[int, int]] = {}
     lo_cut: set[int] = set()
     hi_cut: set[int] = set()
+    if not rows:
+        return clips, lo_cut, hi_cut
     first = pieces[0]
-    if req.head and first is not None and int(rows[0]["seq"]) == min(req.seqs):
+    if req.head and first is not None:
         span = _anchor_span(first.text, req.head)
         if span is not None:
             clips[0] = (_snap_lo(first.text, span[0]), len(first.text))
             lo_cut.add(0)
     li = len(rows) - 1
     last = pieces[li]
-    if req.tail and last is not None and int(rows[li]["seq"]) == max(req.seqs):
+    if req.tail and last is not None:
         span = _anchor_span(last.text, req.tail)
         if span is not None:
             clips[li] = (clips.get(li, (0, 0))[0], _snap_hi(last.text, span[1]))
@@ -361,25 +398,54 @@ def _apply_sent_clips(
     return clipped
 
 
-def _open_envs(text: str, lo: int, hi: int) -> list[str]:
-    r"""返回 ``text[lo:hi]`` 内未闭合环境名栈（仅同名栈顶匹配才 pop）。"""
+def _iter_env_tokens(masked: str, lo: int, hi: int) -> list[tuple[str, str, int]]:
+    return [
+        (mm.group(1), mm.group(2), mm.start())
+        for mm in _ENV_RX.finditer(masked, lo, hi)
+        if not is_escaped_bs(masked, mm.start())
+    ]
+
+
+def _open_envs(masked: str, lo: int, hi: int) -> list[str]:
+    r"""返回 ``masked[lo:hi]`` 内未闭合环境名栈（跳过注释/verb 与转义反斜杠）。"""
     stack: list[str] = []
-    for mm in _ENV_RX.finditer(text, lo, hi):
-        if mm.group(1) == "begin":
-            stack.append(mm.group(2))
-        elif stack and stack[-1] == mm.group(2):
+    for tag, env, _pos in _iter_env_tokens(masked, lo, hi):
+        if tag == "begin":
+            stack.append(env)
+        elif stack and stack[-1] == env:
             stack.pop()
     return stack
 
 
-def _run_hi(cutter: _Cutter, text: str, src_file: str, lo: int, piece: _Piece) -> int:
+def _run_hi(cutter: _Cutter, masked: str, src_file: str, lo: int, piece: _Piece) -> int:
     r"""Run 尾界：已裁剪侧取 span，否则外扩并配平 env（不追 ``document`` 帧以免拉入全文件尾）。"""
     if piece.clip_hi:
         return piece.span_end
-    opened = _open_envs(text, lo, piece.span_end)
+    opened = _open_envs(masked, lo, piece.span_end)
     if "document" in opened:
         opened = []
     return cutter.edge_hi(src_file, piece.span_end, opened)
+
+
+def _is_contained(span: tuple[int, int], emitted: list[tuple[int, int]]) -> bool:
+    s, e = span
+    return any(elo <= s and e <= ehi for elo, ehi in emitted)
+
+
+def _emit_entry(
+    out: list[str],
+    files_seen: list[str] | None,
+    src_file: str,
+    last_file: str | None,
+    body: str,
+) -> str:
+    if last_file is not None and src_file != last_file:
+        # 跨文件界标（LaTeX 注释形——不粘进语义，防异文件静默串接）
+        out.append(f"% ── file: {src_file} ──")
+    if files_seen is not None and src_file not in files_seen:
+        files_seen.append(src_file)
+    out.append(body)
+    return src_file
 
 
 def _join_pieces(
@@ -388,25 +454,34 @@ def _join_pieces(
     pieces: list[_Piece | None],
     req: LatexRequest,
 ) -> tuple[str, list[str]]:
-    """合并连续同源 run（含壳边扩展）并插入跨文件注释界标，返回 ``(latex, files)``。"""
+    """合并连续同源 run（含壳边扩展、包含去重）并插入跨文件注释界标，返回 ``(latex, files)``。"""
     out: list[str] = []
     files_seen: list[str] = []
+    emitted_by_key: dict[str, list[tuple[int, int]]] = {}
+    last_emitted_file: str | None = None
     i = 0
     while i < len(rows):
         piece = pieces[i]
         src_file = str(rows[i]["src_file"])
-        if i > 0 and src_file != str(rows[i - 1]["src_file"]):
-            # 跨文件界标（LaTeX 注释形——不粘进语义，防异文件静默串接）
-            out.append(f"% ── file: {src_file} ──")
         if piece is None:
-            out.append(f"% [seq {rows[i]['seq']}: source unavailable]")
+            last_emitted_file = _emit_entry(
+                out,
+                None,
+                src_file,
+                last_emitted_file,
+                f"% [seq {rows[i]['seq']}: source unavailable]",
+            )
             i += 1
             continue
-        if src_file not in files_seen:
-            files_seen.append(src_file)
         if not piece.src_key:
             # approx 重构体无文件坐标——不能进 run 也不能壳边扩展
-            out.append(piece.text)
+            last_emitted_file = _emit_entry(
+                out, files_seen, src_file, last_emitted_file, piece.text
+            )
+            i += 1
+            continue
+        emitted = emitted_by_key.setdefault(piece.src_key, [])
+        if _is_contained((piece.span_start, piece.span_end), emitted):
             i += 1
             continue
         j = i
@@ -418,21 +493,35 @@ def _join_pieces(
                 and nxt.src_key == piece.src_key
                 and str(rows[j + 1]["src_file"]) == src_file
                 and int(rows[j + 1]["seq"]) == int(rows[j]["seq"]) + 1
-                and end_piece.span_end <= int(rows[j + 1]["byte_start"])
+                and (
+                    end_piece.span_end <= int(rows[j + 1]["byte_start"])
+                    or (
+                        piece.span_start <= nxt.span_start
+                        and nxt.span_end <= end_piece.span_end
+                    )
+                )
             ):
                 j += 1
-                end_piece = nxt
+                if nxt.span_end > end_piece.span_end:
+                    end_piece = nxt
         text, _arm = cutter.resolve(src_file)
         if text is None:
-            out.append(piece.text)
+            chunk_text = piece.text
+            lo, hi = piece.span_start, end_piece.span_end
         else:
             lo = (
                 piece.span_start
                 if piece.clip_lo
                 else cutter.edge_lo(src_file, piece.span_start)
             )
-            hi = _run_hi(cutter, text, src_file, lo, end_piece)
-            out.append(text[lo:hi])
+            masked = cutter.masked_text(src_file) or text
+            hi = _run_hi(cutter, masked, src_file, lo, end_piece)
+            chunk_text = text[lo:hi]
+        if not _is_contained((lo, hi), emitted):
+            last_emitted_file = _emit_entry(
+                out, files_seen, src_file, last_emitted_file, chunk_text
+            )
+            emitted.append((lo, hi))
         i = j + 1
     return "\n\n".join(out), files_seen
 

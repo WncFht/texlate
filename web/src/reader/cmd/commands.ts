@@ -327,12 +327,23 @@ const openUrl = (deps: CmdDeps, url: string): void => {
     else window.open(url, "_blank", "noopener");
 };
 
+export const cleanChunkElText = (el: Element): string | null => {
+    const clone = el.cloneNode(true) as Element;
+    for (const noise of clone.querySelectorAll(
+        ".chunk-badge, .chunk-retx, .katex-mathml, annotation, script, style",
+    )) {
+        noise.remove();
+    }
+    return clone.textContent?.trim() || null;
+};
+
 const chunkTextOf = (ctx: CmdCtx, lang: PaneSide): string | null => {
     const c = ctx.hit.chunk;
     if (!c.key) return null;
-    if (ctx.hit.paneSide === lang && c.el)
-        return c.el.textContent?.trim() || null;
-    return ctx.deps.chunkText?.(c.key, lang) ?? null;
+    const fromDeps = ctx.deps.chunkText?.(c.key, lang) ?? null;
+    if (fromDeps != null && fromDeps !== "") return fromDeps;
+    if (ctx.hit.paneSide === lang && c.el) return cleanChunkElText(c.el);
+    return null;
 };
 
 const pairTextOf = (ctx: CmdCtx, key: string): string | null => {
@@ -448,7 +459,11 @@ export function registerCommands(
             when: "chunk.hasEn || chunk.hasNontext",
             run: (c) => {
                 const txt =
-                    chunkTextOf(c, "en") ?? c.hit.chunk.el?.textContent ?? "";
+                    chunkTextOf(c, "en") ??
+                    (c.hit.chunk.el
+                        ? cleanChunkElText(c.hit.chunk.el)
+                        : null) ??
+                    "";
                 writeText(c.deps, txt);
             },
         },
@@ -459,7 +474,11 @@ export function registerCommands(
             when: "chunk.hasZh && !chunk.zhUntranslated",
             run: (c) => {
                 const txt =
-                    chunkTextOf(c, "zh") ?? c.hit.chunk.el?.textContent ?? "";
+                    chunkTextOf(c, "zh") ??
+                    (c.hit.chunk.el
+                        ? cleanChunkElText(c.hit.chunk.el)
+                        : null) ??
+                    "";
                 writeText(c.deps, txt);
             },
         },

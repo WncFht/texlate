@@ -41,6 +41,7 @@ import {
     type PdfPaneProps,
 } from "../pdf/pdfAnchors";
 import { usePdfCards } from "../pdf/pdfCards";
+import { cleanPdfCopyText } from "../logic/cleanCopyText";
 import { t } from "../../i18n";
 
 const clampViewportFrac = (v?: number): number =>
@@ -250,7 +251,58 @@ export default function PdfPane(props: PdfPaneProps) {
             () => s.viewer.container,
         );
 
+        // PDF.js 在 .textLayer 冒泡阶段拦截 copy 并调用 stopEvent，必须在捕获阶段先清洗剪贴板文本。
+        // 按住 Shift 复制时跳过清洗，保留原始 PDF.js 文本层输出作逃生口。
+        let shiftHeld = false;
+        const onShiftKey = (e: KeyboardEvent) => {
+            shiftHeld = e.shiftKey;
+        };
+        const onShiftBlur = () => {
+            shiftHeld = false;
+        };
+        const win = containerEl.ownerDocument.defaultView;
+        win?.addEventListener("keydown", onShiftKey, true);
+        win?.addEventListener("keyup", onShiftKey, true);
+        win?.addEventListener("blur", onShiftBlur);
+
+        const onCopyCapture = (e: ClipboardEvent) => {
+            if (shiftHeld) return;
+            const active = containerEl.ownerDocument.activeElement;
+            const rawTgt = e.target as Node | null;
+            const tgt =
+                rawTgt instanceof Element
+                    ? rawTgt
+                    : (rawTgt?.parentElement ?? null);
+            const isEditable = (el: Element | null) =>
+                !!el &&
+                (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ||
+                    (el as HTMLElement).isContentEditable === true);
+            if (isEditable(active) || isEditable(tgt)) return;
+            const sel = containerEl.ownerDocument.getSelection();
+            if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+            for (let i = 0; i < sel.rangeCount; i++) {
+                if (
+                    !containerEl.contains(
+                        sel.getRangeAt(i).commonAncestorContainer,
+                    )
+                ) {
+                    return;
+                }
+            }
+            const raw = sel.toString();
+            if (!raw || !e.clipboardData) return;
+            const normalized = s.normalizeSelectionText(raw);
+            e.clipboardData.setData("text/plain", cleanPdfCopyText(normalized));
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        };
+        containerEl.addEventListener("copy", onCopyCapture, true);
+
         onCleanup(() => {
+            win?.removeEventListener("keydown", onShiftKey, true);
+            win?.removeEventListener("keyup", onShiftKey, true);
+            win?.removeEventListener("blur", onShiftBlur);
+            containerEl.removeEventListener("copy", onCopyCapture, true);
             detachWheel();
             destIndex.abort();
             props.onDispose?.(handle);

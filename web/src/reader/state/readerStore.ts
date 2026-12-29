@@ -45,6 +45,7 @@ import type { UsageIndex } from "../cite/usages";
 import { buildSeqIndex, seqPairs, type SeqIndex } from "../pdf/pdfSeq";
 import {
     buildSentMapIndex,
+    parseSentMap,
     type SentMap,
     type SentMapIndex,
 } from "../pdf/pdfSentOverlay";
@@ -332,9 +333,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             });
 
             if (r.sentmap_url) {
-                void fetchIndex<SentMap>(r.sentmap_url).then((sm) => {
-                    if (current() && sm && Array.isArray(sm.beads))
-                        setSentmap(sm);
+                void fetchIndex<unknown>(r.sentmap_url).then((raw) => {
+                    const sm = parseSentMap(raw);
+                    if (current() && sm) setSentmap(sm);
                 });
             }
 

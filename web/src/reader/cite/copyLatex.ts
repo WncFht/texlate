@@ -13,6 +13,13 @@
 //
 // 安全约定：本文件只产纯串——alttext/annotation/选区文本绝不 innerHTML。
 
+import { PH_TOKEN_EXACT_RX, unmaskPlainChunk } from "../logic/cleanCopyText";
+import type {
+    GeomapMath,
+    PagePoint,
+    SentMapIndex,
+} from "../pdf/pdfSentOverlay";
+
 // ---------------------------------------------------------------- 公式提取
 
 export interface MathTex {
@@ -21,11 +28,27 @@ export interface MathTex {
     approx: boolean;
 }
 
+export interface MathTexOpts {
+    /** 经 [data-ph] 占位符键反查 chunk.ph 中的逐字 LaTeX 源码。 */
+    phOf?(el: Element, key: string): string | null | undefined;
+}
+
 const ANN_SEL = "annotation[encoding='application/x-tex']";
 
-/** alttext → annotation[x-tex] 两路同步提取（无懒载）。 */
-export function mathTexSync(el: Element | null): MathTex | null {
+/** [data-ph]→chunk.ph → alttext → annotation[x-tex] 三路同步提取（无懒载）。 */
+export function mathTexSync(
+    el: Element | null,
+    opts: MathTexOpts = {},
+): MathTex | null {
     if (!el) return null;
+    if (opts.phOf) {
+        const phEl = el.closest("[data-ph]");
+        const key = phEl?.getAttribute("data-ph")?.trim();
+        if (phEl && key) {
+            const raw = opts.phOf(phEl, key)?.trim();
+            if (raw) return { tex: raw, approx: false };
+        }
+    }
     const alt = el.getAttribute("alttext");
     if (alt && alt.trim()) return { tex: alt, approx: false };
     const ann = el.matches(ANN_SEL) ? el : el.querySelector(ANN_SEL);
@@ -57,9 +80,9 @@ const loadM2L = (): Promise<Mml2Tex> => {
  */
 export async function mathTexFrom(
     el: Element | null,
-    opts: { convert?: Mml2Tex } = {},
+    opts: { convert?: Mml2Tex; phOf?: MathTexOpts["phOf"] } = {},
 ): Promise<MathTex | null> {
-    const sync = mathTexSync(el);
+    const sync = mathTexSync(el, opts);
     if (sync) return sync;
     if (!el) return null;
     const mml = mathmlOf(el);
@@ -169,10 +192,154 @@ export function selChunks(
     return out;
 }
 
-// ---------------------------------------------------------------- pdf 模糊锚定
+// ---------------------------------------------------------------- pdf 模糊锚定与 geomap v2 O(1) 直取
+
+export interface PdfChunkLike {
+    seq: number;
+    en?: string;
+    zh?: string;
+    ph?: Record<string, string>;
+}
 
 export interface PdfDualLike {
-    chunks?: { seq: number; en?: string; zh?: string }[] | null;
+    chunks?: PdfChunkLike[] | null;
+}
+
+export interface ResolvedGeomapMath {
+    readonly math: GeomapMath;
+    readonly tex: MathTex;
+    readonly inline: boolean;
+}
+
+export interface ResolvedGeomapLatex {
+    readonly tex: string;
+    readonly approx: boolean;
+    readonly chunks: number;
+    readonly seqs: number[];
+    readonly mode: CopyLatexMode;
+}
+
+/** O(1) 命中 geomap v2 公式框并从 chunk.ph[tok] 取出逐字 LaTeX。 */
+export function resolveGeomapMath(
+    index: SentMapIndex | null | undefined,
+    chunkOf: (seq: number) => Pick<PdfChunkLike, "ph"> | undefined,
+    side: "en" | "zh",
+    pt: PagePoint | null | undefined,
+): ResolvedGeomapMath | null {
+    if (!index || !pt) return null;
+    const m = index.hitMathAt(side, pt.page, pt.nx, pt.ny);
+    if (!m) return null;
+    const tex = chunkOf(m.s)?.ph?.[m.tok]?.trim();
+    if (!tex) return null;
+    return { math: m, tex: { tex, approx: false }, inline: m.d === 0 };
+}
+
+/** 从 Range.getClientRects() 首尾非空矩形映射到 PDF 归一化页面坐标。 */
+export function selectionEndPoints(
+    range: Range,
+    pointFromClient: (
+        clientX: number,
+        clientY: number,
+        target?: EventTarget | null,
+    ) => PagePoint | null,
+): { startPt: PagePoint | null; endPt: PagePoint | null } {
+    const rects = [...range.getClientRects()].filter(
+        (r) => r.width > 0 && r.height > 0,
+    );
+    if (!rects.length) return { startPt: null, endPt: null };
+    const first = rects[0]!;
+    const last = rects[rects.length - 1]!;
+    const elOf = (n: Node | null): Element | null =>
+        n ? (n.nodeType === 1 ? (n as Element) : n.parentElement) : null;
+    const startPt = pointFromClient(
+        first.left + Math.min(2, first.width / 2),
+        first.top + first.height / 2,
+        elOf(range.startContainer),
+    );
+    const endPt = pointFromClient(
+        last.right - Math.min(2, last.width / 2),
+        last.top + last.height / 2,
+        elOf(range.endContainer),
+    );
+    return { startPt, endPt };
+}
+
+/**
+ * 基于 geomap v2 的客户端 O(1) PDF 选区→LaTeX：
+ * - 首尾落在同一 maths 框：直接返回 chunk.ph[tok]（单公式无视 sent/whole 档位）；
+ * - sent 模式下首尾命中 sents：沿 en 侧 eo 区间合并并展开 ph（EN/ZH 双侧同口径）。
+ */
+export function pdfGeomapLatexForSelection(
+    index: SentMapIndex | null | undefined,
+    chunkOf: (seq: number) => Pick<PdfChunkLike, "en" | "ph"> | undefined,
+    side: "en" | "zh",
+    startPt: PagePoint | null | undefined,
+    endPt: PagePoint | null | undefined,
+    mode: CopyLatexMode = "sent",
+): ResolvedGeomapLatex | null {
+    if (!index || !startPt || !endPt || index.map.v !== 2) return null;
+
+    const mStart = index.hitMathAt(side, startPt.page, startPt.nx, startPt.ny);
+    const mEnd = index.hitMathAt(side, endPt.page, endPt.nx, endPt.ny);
+    if (mStart && mEnd && mStart.id === mEnd.id) {
+        const tex = chunkOf(mStart.s)?.ph?.[mStart.tok]?.trim();
+        if (tex) {
+            return {
+                tex,
+                approx: false,
+                chunks: 1,
+                seqs: [mStart.s],
+                mode: "sent",
+            };
+        }
+    }
+
+    if (mode !== "sent") return null;
+    const sStart = index.hitAt(side, startPt.page, startPt.nx, startPt.ny);
+    const sEnd = index.hitAt(side, endPt.page, endPt.nx, endPt.ny);
+    if (!sStart || !sEnd) return null;
+
+    const lo = Math.min(sStart.beadId, sEnd.beadId);
+    const hi = Math.max(sStart.beadId, sEnd.beadId);
+    const sents = index.map.sents ?? index.map.beads;
+    const spansBySeq = new Map<number, [number, number]>();
+    const order: number[] = [];
+    for (let i = lo; i <= hi; i++) {
+        const row = sents[i];
+        if (!row) continue;
+        const eo = row.eo;
+        if (!eo || eo[1] <= eo[0]) return null;
+        const prev = spansBySeq.get(row.s);
+        if (prev) {
+            prev[0] = Math.min(prev[0], eo[0]);
+            prev[1] = Math.max(prev[1], eo[1]);
+        } else {
+            spansBySeq.set(row.s, [eo[0], eo[1]]);
+            order.push(row.s);
+        }
+    }
+    if (!order.length) return null;
+
+    const parts: string[] = [];
+    for (const seq of order) {
+        const chunk = chunkOf(seq);
+        const en = chunk?.en;
+        const span = spansBySeq.get(seq)!;
+        if (!en) return null;
+        const a = Math.max(0, span[0]);
+        const b = Math.min(en.length, span[1]);
+        if (b <= a) return null;
+        const piece = unmaskPlainChunk(en.slice(a, b), chunk.ph);
+        if (piece) parts.push(piece);
+    }
+    if (!parts.length) return null;
+    return {
+        tex: parts.join("\n\n"),
+        approx: false,
+        chunks: order.length,
+        seqs: order,
+        mode: "sent",
+    };
 }
 
 /**
@@ -205,7 +372,7 @@ const toksOf = (s: string): string[] => normSel(s).match(TOK_RX) ?? [];
  */
 const texStrip = (s: string): string =>
     s
-        .replace(/\[\[[A-Z]+_\d+\]\]/g, " ")
+        .replace(PH_TOKEN_EXACT_RX, " ")
         .replace(/\$[^$]*\$|\\\([^)]*\\\)|\\\[[^\]]*\\\]/g, " ")
         .replace(/\\[a-zA-Z]+\*?(\[[^\]]*\])?/g, " ")
         .replace(/[{}]/g, " ")
@@ -231,14 +398,20 @@ const pdfRows = (dual: PdfDualLike, side: "en" | "zh"): PdfRow[] => {
     let rows = rec[side];
     if (!rows) {
         rows = (dual.chunks ?? [])
-            .map((c) => ({
-                seq: c.seq,
-                toks: toksOf(
-                    texStrip(
-                        (side === "zh" ? c.zh : c.en) ?? c.en ?? c.zh ?? "",
-                    ),
-                ),
-            }))
+            .map((c) => {
+                const raw =
+                    side === "zh"
+                        ? c.zh?.trim()
+                            ? c.zh
+                            : c.en
+                        : c.en?.trim()
+                          ? c.en
+                          : c.zh;
+                return {
+                    seq: c.seq,
+                    toks: toksOf(texStrip(raw ?? "")),
+                };
+            })
             .filter((r) => r.toks.length);
         rec[side] = rows;
     }

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from texlate.core.models import normalize_kind
 from texlate.core.sent_split import split_en_source
-from texlate.core.texscan import needs_seam_space
+from texlate.core.texscan import BEGIN_DOC_RX, mask_tex, needs_seam_space
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,
@@ -37,6 +37,11 @@ from texlate.latex.reconstruct.mark import (
     _wrap_seq_mark,
     in_env_args,
 )
+from texlate.latex.reconstruct.math_mark import (
+    MATH_PH_RX,
+    collect_math_marks,
+    has_begin_document,
+)
 from texlate.latex.reconstruct.sent_mark import apply_tlxs_marks, compute_tlxs_groups
 
 if TYPE_CHECKING:
@@ -64,6 +69,7 @@ class _Expander:
         raw_zh_map: Mapping[int, str] | None = None,
         tlxs_is_zh: bool = False,
         sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
+        math_id_start: int | None = None,
     ) -> None:
         self.res = res
         self.trans = trans_map
@@ -80,6 +86,18 @@ class _Expander:
         self._tlxs_zh = raw_zh_map if mark_seq0 is not None else None
         self._tlxs_is_zh = tlxs_is_zh
         self._tlxs_sg: Mapping[int, Sequence[Sequence[int]] | None] = sent_groups or {}
+        if mark_seq0 is not None and math_id_start is not None:
+            _entries, math_map, _next_id = collect_math_marks(
+                res, mark_seq0=mark_seq0, start_id=math_id_start
+            )
+            self._math_ids: dict[tuple[int, str], int] | None = math_map
+            self._in_document = not has_begin_document(res.vtex)
+        else:
+            self._math_ids = None
+            self._in_document = True
+        self._cur_chunk_seq = -1
+        self._in_math_depth = 0
+        self._emitted_mids: set[int] = set()
         self._plain_en: _Expander | None = None
         self._plain_zh: _Expander | None = None
         self._chunk_spans: dict[int, tuple[int, int]] = {}
@@ -217,6 +235,78 @@ class _Expander:
         self._site_prev = prev
         self._site_next = nxt
 
+    def _math_chunk_unsafe(self, tail: str) -> bool:
+        if self._cur_chunk_seq < 0 or self.mark is None:
+            return False
+        chunk = next(
+            (c for c in self.res.chunks if self.mark.get(c.id) == self._cur_chunk_seq),
+            None,
+        )
+        if chunk is None:
+            return False
+        ctx = (chunk.context or "").lower()
+        if ctx in _MARK_SKIP_CTX or (not self.mark_moving and ctx in _MARK_MOVING_CTX):
+            return True
+        env = (chunk.env or "").lower().rstrip("*")
+        return (
+            env.endswith("matrix")
+            or env.startswith("nice")
+            or (env in _MARK_ALIGN_ENVS and _in_align_preamble(tail))
+        )
+
+    def _math_mark_id(
+        self,
+        tok: str,
+        site_cs: frozenset[str],
+        tail: str,
+        head: str,
+        prev_out: str,
+    ) -> int | None:
+        if (
+            self._math_ids is None
+            or not self._in_document
+            or self._in_math_depth > 0
+            or MATH_PH_RX.fullmatch(tok) is None
+        ):
+            return None
+        mid = self._math_ids.get((self._cur_chunk_seq, tok))
+        if (
+            mid is None
+            or mid in self._emitted_mids
+            or site_cs & (_MARK_SOUL_CS | _MARK_NONTEXT_CS)
+            or (not self.mark_moving and site_cs & _MARK_MOVING_CTX)
+            or self._math_chunk_unsafe(tail)
+            or in_env_args(tail)
+            or _pending_arg(prev_out) is not None
+            or _MARK_ROW_TAIL_RX.search(tail)
+            or _MARK_ROW_HEAD_RX.match(head)
+        ):
+            return None
+        return mid
+
+    def _expand_child_ph(
+        self,
+        tok: str,
+        chunk_idx: int | None,
+        tlxs_seq: int | None,
+        *,
+        is_math_tok: bool,
+        ctx_entry: tuple[frozenset[str], str, str],
+    ) -> tuple[str, dict[int, tuple[int, int]]]:
+        prev_chunk_seq = self._cur_chunk_seq
+        if chunk_idx is not None and self.mark is not None and chunk_idx in self.mark:
+            self._cur_chunk_seq = self.mark[chunk_idx]
+        if is_math_tok:
+            self._in_math_depth += 1
+        self._ctx_chain.append(ctx_entry)
+        try:
+            return self._expand_tracked(tok, chunk_idx=chunk_idx, tlxs_seq=tlxs_seq)
+        finally:
+            self._ctx_chain.pop()
+            if is_math_tok:
+                self._in_math_depth -= 1
+            self._cur_chunk_seq = prev_chunk_seq
+
     def _mark_seq(  # noqa: C901, PLR0911, PLR0912 -- anchor safety guard ladder
         self, tok: str, site_cs: frozenset[str], tail: str, head: str
     ) -> tuple[int, bool, bool] | None:
@@ -295,6 +385,12 @@ class _Expander:
 
         def push_literal(seg: str) -> None:
             nonlocal prev_ph
+            if (
+                self._math_ids is not None
+                and not self._in_document
+                and BEGIN_DOC_RX.search(mask_tex(seg)) is not None
+            ):
+                self._in_document = True
             if fold_par:
                 seg = PAR_RUN_RX.sub("\n", seg)
                 if seg.startswith("\n") and segs and segs[-1].endswith("\n"):
@@ -317,23 +413,28 @@ class _Expander:
             mark_hit = self._mark_seq(tok, site_cs, tail, head)
             cm = CHUNK_RX.fullmatch(tok)
             chunk_idx = int(cm.group(1)) if cm is not None else None
+            is_math_tok = MATH_PH_RX.fullmatch(tok) is not None
+            need_prev = mark_hit is not None or (
+                self._math_ids is not None and is_math_tok
+            )
             prev_out = (
                 next((s for s in reversed(segs) if s.strip()), tail)
-                if mark_hit is not None
+                if need_prev
                 else ""
             )
+            math_mid = self._math_mark_id(tok, site_cs, tail, head, prev_out)
             tlxs_seq: int | None = None
             if mark_hit is not None and self._is_tlxs_safe(
                 chunk_idx, prev_out, arg_zone=mark_hit[1], in_align=mark_hit[2]
             ):
                 tlxs_seq = mark_hit[0]
-            self._ctx_chain.append((site_cs, tail, head))
-            try:
-                exp, child_spans = self._expand_tracked(
-                    tok, chunk_idx=chunk_idx, tlxs_seq=tlxs_seq
-                )
-            finally:
-                self._ctx_chain.pop()
+            exp, child_spans = self._expand_child_ph(
+                tok,
+                chunk_idx,
+                tlxs_seq,
+                is_math_tok=is_math_tok,
+                ctx_entry=(site_cs, tail, head),
+            )
             if (
                 fold_par
                 and not prev_ph
@@ -342,6 +443,9 @@ class _Expander:
                 and segs[-1].endswith("\n")
             ):
                 segs[-1] = segs[-1][:-1]
+            if math_mid is not None and exp != tok:
+                exp = f"\\TlxMB{{{math_mid}}}{exp}\\TlxME{{{math_mid}}}"
+                self._emitted_mids.add(math_mid)
             if mark_hit is not None and exp != tok:
                 seq, arg_zone, in_align = mark_hit
                 wrapped = _wrap_seq_mark(
@@ -466,6 +570,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
     record_spans: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
+    math_id_start: int | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     r"""``reconstruct`` 与 ``reconstruct_with_spans`` 共享的单源重建实现。"""
     glue_latin = translations is not None
@@ -486,6 +591,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
         raw_zh_map=raw_zh_map,
         tlxs_is_zh=tlxs_is_zh,
         sent_groups=sent_groups,
+        math_id_start=math_id_start,
     )
     out: list[str] = []
     out_spans: list[dict[int, tuple[int, int]]] = []
@@ -529,6 +635,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl option
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
+    math_id_start: int | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     """重建文本并返回 ``{chunk_id: (char_start, char_end)}``。"""
     return _reconstruct_impl(
@@ -539,6 +646,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl option
         record_spans=True,
         sent_groups=sent_groups,
         tlxs_translations=tlxs_translations,
+        math_id_start=math_id_start,
     )
 
 
@@ -550,6 +658,7 @@ def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
+    math_id_start: int | None = None,
 ) -> str:
     """按 pieces 拼接并展开占位符 DAG。"""
     result, _spans = _reconstruct_impl(
@@ -560,5 +669,6 @@ def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
         record_spans=False,
         sent_groups=sent_groups,
         tlxs_translations=tlxs_translations,
+        math_id_start=math_id_start,
     )
     return result

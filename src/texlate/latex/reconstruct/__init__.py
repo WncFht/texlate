@@ -77,6 +77,13 @@ from texlate.latex.reconstruct.mark import (
     seq_mark_issues,
     strip_seq_marks,
 )
+from texlate.latex.reconstruct.math_mark import (
+    MATH_PH_RX,
+    TLXM_CLOSE_RX,
+    TLXM_OPEN_RX,
+    MathMark,
+    collect_math_marks,
+)
 from texlate.latex.reconstruct.sent_mark import (
     MAX_TLXS_GROUPS,
     TLXS_SEQ_STRIDE,
@@ -92,6 +99,7 @@ from texlate.latex.reconstruct.validate import (
 
 __all__ = [
     "LATIN_ITEM_RX",
+    "MATH_PH_RX",
     "MAX_TLXS_GROUPS",
     "PAR_RUN_RX",
     "POST_FIXES",
@@ -99,6 +107,8 @@ __all__ = [
     "SEQ_MARK_OPEN_RX",
     "SEQ_MARK_RX",
     "SEQ_MARK_TAG",
+    "TLXM_CLOSE_RX",
+    "TLXM_OPEN_RX",
     "TLXS_OPEN_RX",
     "TLXS_SEQ_STRIDE",
     "_BRACE_TOK_RX",
@@ -129,6 +139,7 @@ __all__ = [
     "_TEXT_TO_MATH",
     "_TRANS_PH_RX",
     "_UNICODE_MATH_RX",
+    "MathMark",
     "TranslationVerdict",
     "_Expander",
     "_brace_events",
@@ -150,6 +161,7 @@ __all__ = [
     "cjk_mixed_paren_fix",
     "cjk_punct_close_guard",
     "cjk_punct_macro_break_fix",
+    "collect_math_marks",
     "compute_tlxs_groups",
     "dblbrace_arg_fix",
     "emit_anchor",

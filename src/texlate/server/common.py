@@ -63,6 +63,9 @@ async def slim_terminal_tasks(
                     # 重译时原文 PDF 会被复用，清理编译目录后仍需核对同版源键。
                     keep.add(f"{build_rel}/en.refs.json")
                     keep.add(f"{build_rel}/zh.refs.json")
+                    keep.add(f"{build_rel}/en.pos")
+                    keep.add(f"{build_rel}/zh.pos")
+                    keep.add(f"{build_rel}/geomap.meta.json")
                     keep_dirs_list.append(f"{build_rel}/fix-overlay")
         walk = partial(
             slim_task_dir, tasks_dir / tid, keep, tuple(keep_dirs_list), dry=dry

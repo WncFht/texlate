@@ -9,6 +9,12 @@ from texlate.compile.align.assemble import (
     compute_seqpos,
     sentmap_absent_in_fresh_cache,
 )
+from texlate.compile.align.geomap import (
+    GEOMAP_VERSION,
+    build_geomap_v2,
+    pair_pos_rects,
+    parse_pos_sidecar,
+)
 from texlate.compile.align.landmarks import (
     build_alignment,
     extract_landmarks,
@@ -29,6 +35,7 @@ from texlate.compile.align.stream import (
 )
 
 __all__ = [
+    "GEOMAP_VERSION",
     "SENTMAP_VERSION",
     "SEQPOS_CACHE_VERSION",
     "BuildAlignResult",
@@ -39,9 +46,12 @@ __all__ = [
     "align_chunk_sentences",
     "align_for_build",
     "build_alignment",
+    "build_geomap_v2",
     "build_sentmap",
     "compute_seqpos",
     "extract_landmarks",
+    "pair_pos_rects",
+    "parse_pos_sidecar",
     "pdf_has_native_tlxs",
     "sentmap_absent_in_fresh_cache",
     "split_en_source",

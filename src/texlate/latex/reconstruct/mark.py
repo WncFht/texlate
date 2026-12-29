@@ -11,6 +11,7 @@ from texlate.core.models import PH_RX
 from texlate.core.texscan import mask_tex
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.macro_table import parse_argspec
+from texlate.latex.reconstruct.math_mark import TLXM_CLOSE_RX, TLXM_OPEN_RX
 from texlate.latex.tables import (
     ACCENT_CHARS,
     CHUNK_ARG_NAMES,
@@ -45,7 +46,7 @@ _TLXS_CLOSE_RX = re.compile(r"\\TlxSE\{\}")
 SEQ_MARK_OPEN_RX = re.compile(r"(?:\\leavevmode)?\\TLXCB\{(\d+)\}")
 _SEQ_MARK_EMC_RX = re.compile(r"\\TLXCE\{\}")
 SEQ_MARK_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\})"
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\TlxME\{\d+\})"
 )
 
 # soul/ulem 族逐 token 重扫参数，whatsit 进参会编译失败
@@ -361,7 +362,7 @@ def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
 
 _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")
 _MARK_SPECIAL_TAIL_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\s)*$"
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\TlxME\{\d+\}|\s)*$"
 )
 
 
@@ -462,9 +463,14 @@ _SAFE_OPEN_PUNCT = frozenset("(\"'`“‘（【《〈「『—–")
 def _is_safe_prose_head(s: str) -> bool:
     if not s:
         return False
-    # 窥视 \TlxSB{id} 后的真实首字符，保证仍能按正文起手发射 \leavevmode
-    if (m_tlxs := TLXS_OPEN_RX.match(s)) is not None:
-        s = s[m_tlxs.end() :]
+    # 窥视 \TlxSB{id} / \TlxMB{id} 后的真实首字符，保证仍能按正文起手发射 \leavevmode
+    while True:
+        if (m_tlxs := TLXS_OPEN_RX.match(s)) is not None:
+            s = s[m_tlxs.end() :]
+        elif (m_tlxm := TLXM_OPEN_RX.match(s)) is not None:
+            s = s[m_tlxm.end() :]
+        else:
+            break
         if not s:
             return False
     ch = s[0]
@@ -643,6 +649,13 @@ def seq_mark_issues(text: str) -> list[str]:
     dup_tlxs = sorted(m for m, n in Counter(tlxs_opens).items() if n > 1)
     if dup_tlxs:
         issues.append("dup_tlxs=" + ",".join(dup_tlxs[:5]))
+    tlxm_opens = TLXM_OPEN_RX.findall(vis)
+    tlxm_closes = TLXM_CLOSE_RX.findall(vis)
+    if Counter(tlxm_opens) != Counter(tlxm_closes):
+        issues.append(f"tlxm_b={len(tlxm_opens)} tlxm_e={len(tlxm_closes)}")
+    dup_tlxm = sorted(m for m, n in Counter(tlxm_opens).items() if n > 1)
+    if dup_tlxm:
+        issues.append("dup_tlxm=" + ",".join(dup_tlxm[:5]))
     return issues
 
 

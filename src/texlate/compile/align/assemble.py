@@ -11,6 +11,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.align.docorder import _doc_order
+from texlate.compile.align.geomap import (
+    build_geomap_v2,
+    geomap_meta_name,
+    load_geomap_meta,
+    load_pdf_page_dims,
+    parse_pos_sidecar,
+    save_geomap_meta,
+)
 from texlate.compile.align.match import (
     _CITE_GAP,
     _COL_SPLIT_X,
@@ -44,6 +52,7 @@ from texlate.core.models import PH_RX
 from texlate.core.text import is_cjk_cp, merge_intervals
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
     from typing import Any
 
@@ -785,8 +794,10 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
     dual: dict[str, Any] | None = None,
     source_root: Path | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
+    math_entries: Sequence[tuple[int, int, str, int]] | None = None,
+    sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
 ) -> BuildAlignResult | None:
-    """懒算并缓存 ``seqpos.json`` 与可选 ``sentmap.json``。"""
+    """懒算并缓存 ``seqpos.json`` 与可选 ``sentmap.json``（含 ``.pos`` 旁车时输出 ``v=2``）。"""
     loaded_dual = _load_dual_dict(dual_path, dual)
     chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
     if (
@@ -805,6 +816,9 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
         return hit
     al = loaded_dual.get("alignment")
     pairs = al.get("pairs") if isinstance(al, dict) else None
+    en_pos = en_pdf.with_suffix(".pos")
+    zh_pos = zh_pdf.with_suffix(".pos")
+    has_pos = en_pos.is_file() or zh_pos.is_file()
     en_dests = _read_pdf_tlxs(en_pdf)
     zh_dests = _read_pdf_tlxs(zh_pdf) if en_dests else {}
     native_skipped = False
@@ -812,7 +826,7 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
         if _native_tlxs_covered(en_dests, zh_dests, chunks):
             seqpos = _seqpos_from_tlxs(en_dests, zh_dests, chunks)
             sentmap: dict[str, Any] | None = None
-            native_skipped = True
+            native_skipped = not has_pos
         else:
             seqpos, sentmap = _compute_alignment(
                 en_pdf,
@@ -822,6 +836,31 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
                 pairs=pairs,
                 with_sentmap=True,
             )
+        if has_pos:
+            meta_path = cache_path.with_name(geomap_meta_name())
+            eff_maths: Sequence[tuple[int, int, str, int]]
+            eff_sg: Mapping[int, Sequence[Sequence[int]]]
+            if math_entries is not None or sent_groups_by_seq is not None:
+                eff_maths = math_entries or ()
+                eff_sg = sent_groups_by_seq or {}
+                save_geomap_meta(meta_path, eff_maths, eff_sg)
+            else:
+                eff_maths, eff_sg = load_geomap_meta(meta_path)
+            en_samples = parse_pos_sidecar(en_pos) if en_pos.is_file() else []
+            zh_samples = parse_pos_sidecar(zh_pos) if zh_pos.is_file() else []
+            if en_samples or zh_samples:
+                sentmap = build_geomap_v2(
+                    en_samples=en_samples,
+                    zh_samples=zh_samples,
+                    en_page_dims=load_pdf_page_dims(en_pdf) if en_samples else None,
+                    zh_page_dims=load_pdf_page_dims(zh_pdf) if zh_samples else None,
+                    en_sha=str(fingerprint["en_sha256"]),
+                    zh_sha=str(fingerprint["zh_sha256"]),
+                    dual_sha=str(fingerprint["dual_sha256"]),
+                    math_entries=eff_maths,
+                    base_sentmap=sentmap,
+                    sent_groups_by_seq=eff_sg,
+                )
     except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
         log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)
         return None

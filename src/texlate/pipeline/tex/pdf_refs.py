@@ -8,6 +8,7 @@ import shutil
 from typing import TYPE_CHECKING
 
 from texlate.compile.align.references import read_labels
+from texlate.compile.project.layout import GEOMAP_POS_FILE
 from texlate.core.fs import atomic_json, sha256_file
 
 if TYPE_CHECKING:
@@ -43,11 +44,24 @@ def copy_build_pdf(source: Path, target: Path, result: CompRes | None = None) ->
     shutil.copyfile(source, target)
     index = target.with_suffix(".refs.json")
     index.unlink(missing_ok=True)
+    pos_dst = target.with_suffix(".pos")
+    pos_dst.unlink(missing_ok=True)
     try:
         if result is None:
+            pos_src = source.with_suffix(".pos")
+            if pos_src.is_file() and not pos_src.is_symlink():
+                shutil.copyfile(pos_src, pos_dst)
             digest = sha256_file(target)
             labels = pdf_labels(source, digest)
         else:
+            pos_src = result.pdf.with_name(GEOMAP_POS_FILE) if result.pdf else None
+            if (
+                pos_src is not None
+                and source == result.pdf
+                and pos_src.is_file()
+                and not pos_src.is_symlink()
+            ):
+                shutil.copyfile(pos_src, pos_dst)
             aux = result.reference_aux()
             if aux is None or source != result.pdf:
                 return

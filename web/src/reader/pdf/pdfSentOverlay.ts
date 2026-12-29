@@ -23,9 +23,87 @@ export interface SentBead {
     zo?: readonly [number, number];
 }
 
+export interface GeomapSent extends SentBead {
+    id?: number;
+}
+
+export interface GeomapMath {
+    id: number;
+    s: number;
+    tok: string;
+    /** 1 = display math，0 = inline math。 */
+    d: number;
+    e: readonly SentRect[];
+    z: readonly SentRect[];
+}
+
+export interface SentMapV1 {
+    v: 1;
+    beads: readonly SentBead[];
+}
+
+export interface SentMapV2 {
+    v: 2;
+    pdf_sha?: Readonly<Record<string, string>>;
+    dual_sha?: string;
+    sents: readonly GeomapSent[];
+    maths: readonly GeomapMath[];
+}
+
 export interface SentMap {
     v: number;
+    /** 归一化句表：v: 1 直读 beads；v: 2 由 sents 映射，保持既有消费者兼容。 */
     beads: readonly SentBead[];
+    pdf_sha?: Readonly<Record<string, string>>;
+    dual_sha?: string;
+    sents?: readonly GeomapSent[];
+    maths?: readonly GeomapMath[];
+}
+
+export type RawSentMap = SentMap | SentMapV1 | SentMapV2;
+
+/** 解析并归一化 sentmap.json（兼容 v: 1 beads 与 v: 2 sents + maths）。 */
+export function parseSentMap(raw: unknown): SentMap | null {
+    if (!raw || typeof raw !== "object") return null;
+    const obj = raw as Record<string, unknown>;
+    if (obj.v === 2 && Array.isArray(obj.sents)) {
+        const sents = obj.sents as readonly GeomapSent[];
+        const maths = Array.isArray(obj.maths)
+            ? (obj.maths as readonly GeomapMath[])
+            : [];
+        return {
+            v: 2,
+            beads: sents,
+            sents,
+            maths,
+            pdf_sha:
+                obj.pdf_sha && typeof obj.pdf_sha === "object"
+                    ? (obj.pdf_sha as Readonly<Record<string, string>>)
+                    : undefined,
+            dual_sha:
+                typeof obj.dual_sha === "string" ? obj.dual_sha : undefined,
+        };
+    }
+    if (Array.isArray(obj.beads)) {
+        const beads = obj.beads as readonly SentBead[];
+        return {
+            v: typeof obj.v === "number" ? obj.v : 1,
+            beads,
+            ...(Array.isArray(obj.sents)
+                ? { sents: obj.sents as readonly GeomapSent[] }
+                : {}),
+            ...(Array.isArray(obj.maths)
+                ? { maths: obj.maths as readonly GeomapMath[] }
+                : {}),
+            ...(obj.pdf_sha && typeof obj.pdf_sha === "object"
+                ? { pdf_sha: obj.pdf_sha as Readonly<Record<string, string>> }
+                : {}),
+            ...(typeof obj.dual_sha === "string"
+                ? { dual_sha: obj.dual_sha }
+                : {}),
+        };
+    }
+    return null;
 }
 
 export type OverlaySide = "en" | "zh";
@@ -65,6 +143,18 @@ export interface SentMapIndex {
         nx: number,
         ny: number,
     ): SentHit | null;
+    hitSentAt(
+        side: OverlaySide,
+        page: number,
+        nx: number,
+        ny: number,
+    ): GeomapSent | null;
+    hitMathAt(
+        side: OverlaySide,
+        page: number,
+        nx: number,
+        ny: number,
+    ): GeomapMath | null;
     rectsOf(side: OverlaySide, beadId: number): readonly SentRect[];
     anchorPosOf(side: OverlaySide, beadId: number): Pos | null;
 }
@@ -132,10 +222,13 @@ export function hitBoxesAt(
     return bestGap ? { id: bestGap.id, seq: bestGap.seq } : null;
 }
 
-/** 构建纯内存空间索引（无 DOM 依赖）：按侧别与页码分桶，hitAt 复用 hitBoxesAt。 */
-export function buildSentMapIndex(map: SentMap): SentMapIndex {
+/** 构建纯内存空间索引（无 DOM 依赖）：兼容 v: 1 beads 与 v: 2 sents + maths，hit* 复用 hitBoxesAt。 */
+export function buildSentMapIndex(rawMap: RawSentMap): SentMapIndex {
+    const map: SentMap = parseSentMap(rawMap) ?? { v: 1, beads: [] };
     const enPages = new Map<number, HitBox[]>();
     const zhPages = new Map<number, HitBox[]>();
+    const enMathPages = new Map<number, HitBox[]>();
+    const zhMathPages = new Map<number, HitBox[]>();
 
     const pushBox = (
         buckets: Map<number, HitBox[]>,
@@ -160,6 +253,13 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
         for (const r of bead.z) pushBox(zhPages, beadId, bead.s, r);
     }
 
+    const maths = map.maths ?? [];
+    for (let mathIdx = 0; mathIdx < maths.length; mathIdx++) {
+        const m = maths[mathIdx]!;
+        for (const r of m.e) pushBox(enMathPages, mathIdx, m.s, r);
+        for (const r of m.z) pushBox(zhMathPages, mathIdx, m.s, r);
+    }
+
     const rectsOf = (
         side: OverlaySide,
         beadId: number,
@@ -181,6 +281,32 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
         return hit ? { beadId: hit.id, seq: hit.seq } : null;
     };
 
+    const hitSentAt = (
+        side: OverlaySide,
+        page: number,
+        nx: number,
+        ny: number,
+    ): GeomapSent | null => {
+        const hit = hitAt(side, page, nx, ny);
+        if (!hit) return null;
+        const row = (map.sents ?? beads)[hit.beadId];
+        if (!row) return null;
+        const explicitId = (row as GeomapSent).id;
+        return explicitId !== undefined ? row : { ...row, id: hit.beadId };
+    };
+
+    const hitMathAt = (
+        side: OverlaySide,
+        page: number,
+        nx: number,
+        ny: number,
+    ): GeomapMath | null => {
+        const boxes = (side === "en" ? enMathPages : zhMathPages).get(page);
+        if (!boxes) return null;
+        const hit = hitBoxesAt(boxes, nx, ny);
+        return hit ? (maths[hit.id] ?? null) : null;
+    };
+
     const anchorPosOf = (side: OverlaySide, beadId: number): Pos | null => {
         const first = rectsOf(side, beadId)[0];
         if (!first) return null;
@@ -191,7 +317,7 @@ export function buildSentMapIndex(map: SentMap): SentMapIndex {
         };
     };
 
-    return { map, hitAt, rectsOf, anchorPosOf };
+    return { map, hitAt, hitSentAt, hitMathAt, rectsOf, anchorPosOf };
 }
 
 export interface PdfOverlayEventBus {

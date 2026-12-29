@@ -142,6 +142,7 @@ _DISPLAY_MATH_TOK_RX = re.compile(
     r"|(?P<dd>\$\$)"
 )
 _POST_DMATH_PUNCT_RX = re.compile(r"([ \t]*(?:\n[ \t]*)?)([，。；：、,.;:]+)")
+_TLXM_END_SKIP_RX = re.compile(r"\\TlxME\{\d+\}")
 _DMATH_TRAILING_PUNCT = frozenset({",", ".", ";", ":"})
 _DMATH_PUNCT_MAP: dict[str, str] = {
     "。": ".",
@@ -373,19 +374,22 @@ def _dmath_span_edits(
     s: str, masked: str, body_start: int, close_start: int, close_end: int
 ) -> list[tuple[int, int, str]]:
     """计算单个显示数学闭合符后的标点修复编辑列表。"""
-    am = _POST_DMATH_PUNCT_RX.match(masked, close_end)
+    after_end = close_end
+    if (tm := _TLXM_END_SKIP_RX.match(masked, after_end)) is not None:
+        after_end = tm.end()
+    am = _POST_DMATH_PUNCT_RX.match(masked, after_end)
     if am is None:
         return []
     p_start, p_end = am.start(2), am.end(2)
     post_run = s[p_start:p_end]
-    ws = s[close_end:p_start]
+    ws = s[after_end:p_start]
     if (
         masked[p_start:p_end] != post_run
-        or masked[close_end:p_start] != ws
+        or masked[after_end:p_start] != ws
         or ".." in post_run
     ):
         return []
-    del_start = close_end + ws.rfind("\n") + 1 if "\n" in ws else close_end
+    del_start = after_end + ws.rfind("\n") + 1 if "\n" in ws else after_end
     tail_ch, insert_pos = _scan_dmath_tail(s, masked, body_start, close_start)
     if tail_ch is None:
         return []

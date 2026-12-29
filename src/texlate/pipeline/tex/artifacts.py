@@ -16,6 +16,7 @@ from texlate.compile.project.layout import inject_anchor_preamble
 from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
+    collect_math_marks,
     reconstruct,
     reconstruct_with_spans,
     seq_mark_issues,
@@ -58,7 +59,9 @@ def _en_died(res: CompRes) -> bool:
 
 
 def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
-    if suffix != ".tex" or (b"TLXC" not in blob and b"TlxS" not in blob):
+    if suffix != ".tex" or (
+        b"TLXC" not in blob and b"TlxS" not in blob and b"TlxM" not in blob
+    ):
         return blob
     text = blob.decode("utf-8", errors="replace")
     issues = seq_mark_issues(text)
@@ -121,10 +124,15 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     leftover_ph = 0
     spans_by_fidx: dict[int, dict[int, tuple[int, int]]] = {}
     seq0 = 0
+    next_mid = 1
     for fidx, (rel, res) in enumerate(scans.items()):
         cb.check_cancelled()
         cur0 = seq0
         seq0 += len(res.chunks)
+        cur_mid = next_mid
+        _m_entries, _m_map, next_mid = collect_math_marks(
+            res, mark_seq0=cur0, start_id=cur_mid
+        )
         by_int, sg_by_int = _collect_chunk_trans_and_sg(
             rel, res, translations, sent_groups
         )
@@ -136,6 +144,7 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
             mark_seq0=cur0 if seq_marks else None,
             mark_moving=False,
             sent_groups=(sg_by_int or None) if seq_marks else None,
+            math_id_start=cur_mid if seq_marks else None,
         )
         if seq_marks and (issues := seq_mark_issues(out)):
             cb.log(f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
@@ -180,10 +189,15 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
 
     if seq_marks and scans:
         seq0 = 0
+        next_mid = 1
         n_marked = 0
         for rel, res in scans.items():
             cur0 = seq0
             seq0 += len(res.chunks)
+            cur_mid = next_mid
+            _m_entries, _m_map, next_mid = collect_math_marks(
+                res, mark_seq0=cur0, start_id=cur_mid
+            )
             if not res.chunks:
                 continue
             zh_by_int, sg_by_int = _collect_chunk_trans_and_sg(
@@ -197,6 +211,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
                     mark_moving=False,
                     sent_groups=sg_by_int or None,
                     tlxs_translations=zh_by_int if sg_by_int else None,
+                    math_id_start=cur_mid,
                 )
             except Exception as e:  # noqa: BLE001 -- 单文件注锚失败降级原样编译，不阻断 en.pdf
                 callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")
@@ -266,7 +281,7 @@ def zip_zh_sources(
             rel = f.relative_to(zh_dir)
             suffix = f.suffix.lower()
             if (
-                suffix == ".aux"
+                suffix in (".aux", ".pos")
                 or f.name in SENTINELS
                 or (len(rel.parts) > 1 and rel.parts[0].startswith("_"))
             ):
@@ -278,6 +293,38 @@ def zip_zh_sources(
             else:
                 zf.write(f, arcname)
     return zip_path
+
+
+def _build_tlxs_sent_groups(
+    chunk_rows: Sequence[Mapping[str, Any]],
+    frag_of: Mapping[str, Mapping[str, str]],
+) -> dict[int, list[list[int]]]:
+    """按注标期同源规则计算安全句组偏移，保证 ``geomap v2`` 的 ``eo/zo`` 与 ``sid`` 对齐。"""
+    from texlate.core.models import PH_RX  # noqa: PLC0415 -- 仅构图期按需展开占位符
+    from texlate.latex.reconstruct.sent_mark import (  # noqa: PLC0415 -- 对齐注标期句组表
+        compute_tlxs_groups,
+    )
+
+    out: dict[int, list[list[int]]] = {}
+    for r in chunk_rows:
+        seq_val = r.get("seq")
+        if not isinstance(seq_val, int):
+            continue
+        en_s = str(r.get("src_text") or "")
+        zh_s = str(r.get("translation") or "") if r.get("status") == "ok" else ""
+        if not en_s or not zh_s:
+            continue
+        ph_map = frag_of.get(str(r["chunk_id"])) or {}
+
+        def _expand(seg: str, _ph: Mapping[str, str] = ph_map) -> str:
+            return PH_RX.sub(lambda m: _ph.get(m.group(0), m.group(0)), seg)
+
+        groups = compute_tlxs_groups(
+            en_s, zh_s, r.get("sent_groups"), seq_val, _expand, _expand
+        )
+        if groups:
+            out[seq_val] = [[ea, eb, za, zb] for _sid, ea, eb, za, zb in groups]
+    return out
 
 
 def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参数
@@ -340,6 +387,16 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
         and zh_pdf.is_file()
     ):
         try:
+            math_entries: list[tuple[int, int, str, int]] = []
+            seq0 = 0
+            next_mid = 1
+            for res in scans.values():
+                entries, _m_map, next_mid = collect_math_marks(
+                    res, mark_seq0=seq0, start_id=next_mid
+                )
+                math_entries.extend(m.as_row() for m in entries)
+                seq0 += len(res.chunks)
+            sg_by_seq = _build_tlxs_sent_groups(chunk_rows, frag_of)
             sp = align_for_build(
                 en_pdf,
                 zh_pdf,
@@ -348,6 +405,8 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
                 dual=doc,
                 source_root=zh_dir,
                 known_shas=(en_sha, zh_sha, None),
+                math_entries=math_entries or None,
+                sent_groups_by_seq=sg_by_seq or None,
             )
             if sp is not None and seqpos_path.is_file():
                 seqpos_out = seqpos_path

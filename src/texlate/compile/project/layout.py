@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final, TypedDict
 
+from texlate.compile.contracts import apply_edits, group_end, visible_tex
 from texlate.compile.project.docseams import (
     _sentinel_wrap,
     _splice_after_seams,
@@ -12,7 +13,6 @@ from texlate.compile.project.docseams import (
     find_docclass_ends,
 )
 from texlate.compile.project.mainfile import _MAIN_TEX_SUFFIXES, _resolve_input
-from texlate.compile.project.mask import apply_edits, group_end, visible_tex
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
 from texlate.core.fs import safe_resolve
 from texlate.core.texscan import (
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ANCHOR_PREAMBLE",
     "FLOAT_SIZING",
+    "GEOMAP_POS_FILE",
     "OVERFLOW_MITIGATION",
     "THEOREM_ANCHOR_SHIM",
     "apply_shared_layout",
@@ -42,8 +43,10 @@ __all__ = [
     "relax_float_specs_text",
 ]
 
+GEOMAP_POS_FILE: Final = "texlate-geomap.pos"
+
 ANCHOR_PREAMBLE: Final[str] = r"""
-% texlate: safe /TLXC marked-content anchors
+% texlate: safe /TLXC marked-content anchors and geomap v2 \pdfsavepos sidecar
 \makeatletter
 \def\@tlx@stk{}%
 \def\@tlx@push#1{\xdef\@tlx@stk{#1\@tlx@stk}}%
@@ -74,10 +77,61 @@ ANCHOR_PREAMBLE: Final[str] = r"""
   \ifx\@tlx@stk\@empty\else
     \expandafter\@tlx@pop\@tlx@stk\@nil
   \fi}
+\newcount\@tlx@pp
+\@tlx@pp=1\relax
+\@ifundefined{AddToHook}{}{%
+  \AddToHook{shipout/after}{\global\advance\@tlx@pp\@ne}}%
+\def\@tlx@s@stk{}%
+\def\@tlx@spush#1{\xdef\@tlx@s@stk{{#1}\@tlx@s@stk}}%
+\def\@tlx@spop#1#2\@nil{\gdef\@tlx@s@stk{#2}\def\@tlx@sid{#1}}%
+\ifdefined\pdfsavepos
+  \def\@tlx@savepos{\pdfsavepos}%
+  \def\@tlx@lastx{\the\pdflastxpos}%
+  \def\@tlx@lasty{\the\pdflastypos}%
+\else\ifdefined\savepos
+  \def\@tlx@savepos{\savepos}%
+  \def\@tlx@lastx{\the\lastxpos}%
+  \def\@tlx@lasty{\the\lastypos}%
+\else
+  \let\@tlx@savepos\relax
+\fi\fi
+\ifdefined\pdfpageheight
+  \def\@tlx@pph{\number\pdfpageheight}%
+\else
+  \def\@tlx@pph{0}%
+\fi
+\ifdefined\columnwidth
+  \def\@tlx@cw{\number\columnwidth}%
+\else
+  \def\@tlx@cw{0}%
+\fi
+\ifdefined\paperheight
+  \def\@tlx@ph{\number\paperheight}%
+\else
+  \def\@tlx@ph{0}%
+\fi
+\ifx\@tlx@savepos\relax
+  \def\@tlx@wpos#1#2{}%
+\else
+  \newwrite\@tlx@pos
+  \immediate\openout\@tlx@pos=texlate-geomap.pos\relax
+  \def\@tlx@wpos#1#2{%
+    \@tlx@savepos
+    \write\@tlx@pos{#1 #2 \the\@tlx@pp\space \@tlx@lastx\space \@tlx@lasty\space \number\baselineskip\space \@tlx@cw\space \@tlx@pph\space \@tlx@ph}}%
+\fi
+\def\@tlx@wse#1{\@tlx@wpos{SE}{#1}}%
+\protected\def\TlxMB#1{%
+  \ifmmode\else\@tlx@wpos{MB}{#1}\fi
+}
+\protected\def\TlxME#1{%
+  \ifmmode\else\@tlx@wpos{ME}{#1}\fi
+}
 \protected\def\@tlxs@start#1{%
-  \ifdefined\pdfdest
-    \ifdefined\pdfstartlink
-      \ifmmode\else
+  \ifmmode\else
+    \@tlx@spush{#1}%
+    \@tlx@wpos{SB}{#1}%
+    \ifdefined\pdfdest
+      \ifdefined\pdfstartlink
         \pdfdest name{tlxs.#1} xyz\relax
         \pdfstartlink attr{/F 3 /Border[0 0 0] /TLXS #1}user{/Subtype /Link /Dest (tlxs.#1)}%
       \fi
@@ -92,13 +146,27 @@ ANCHOR_PREAMBLE: Final[str] = r"""
   \fi
 }
 \protected\def\TlxSE#1{%
-  \ifdefined\pdfendlink
-    \ifmmode\else\pdfendlink\fi
+  \ifmmode\else
+    \def\@tlx@sid{#1}%
+    \ifx\@tlx@sid\@empty
+      \ifx\@tlx@s@stk\@empty\else
+        \expandafter\@tlx@spop\@tlx@s@stk\@nil
+      \fi
+    \else
+      \ifx\@tlx@s@stk\@empty\else
+        \expandafter\@tlx@spop\@tlx@s@stk\@nil
+        \def\@tlx@sid{#1}%
+      \fi
+    \fi
+    \ifx\@tlx@sid\@empty\else
+      \expandafter\@tlx@wse\expandafter{\@tlx@sid}%
+    \fi
+    \ifdefined\pdfendlink\pdfendlink\fi
   \fi
 }
 \AtBeginDocument{%
   \@ifundefined{pdfstringdefDisableCommands}{}{%
-    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble}}%
+    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble\let\TlxMB\@gobble\let\TlxME\@gobble}}%
 }
 \makeatother
 """
