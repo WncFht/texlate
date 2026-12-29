@@ -19,9 +19,9 @@ from docx.oxml.ns import qn
 from docx.oxml.parser import parse_xml
 from lxml import etree
 
-from texlate.export import aexport_document, sniff_format
-from texlate.export.common import ExportReport, UnsupportedFormatError
-from texlate.export.docx import atranslate_docx, iter_units
+from texlate.formats import aexport_document, sniff_format
+from texlate.formats.common import ExportReport, UnsupportedFormatError
+from texlate.formats.docx import atranslate_docx, iter_units
 from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:

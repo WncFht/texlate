@@ -5,7 +5,7 @@ from __future__ import annotations
 import typer
 
 from texlate import __version__
-from texlate.cli._common import app
+from texlate.cli.common import app
 
 
 @app.command()

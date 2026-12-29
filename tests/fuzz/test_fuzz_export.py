@@ -84,17 +84,17 @@ from docx.oxml.ns import nsdecls, qn
 from docx.text.paragraph import Paragraph
 from lxml import etree
 
-from texlate.export import aexport_document, sniff_format
-from texlate.export.common import (
+from texlate.formats import aexport_document, sniff_format
+from texlate.formats.common import (
     ExportError,
     ExportReport,
     UnsupportedFormatError,
     coerce_glossary,
     safe_language,
 )
-from texlate.export.docx import atranslate_docx, insert_after
-from texlate.export.docx import iter_units as iter_docx_units
-from texlate.export.epub import (
+from texlate.formats.docx import atranslate_docx, insert_after
+from texlate.formats.docx import iter_units as iter_docx_units
+from texlate.formats.epub import (
     EpubBook,
     Unit,
     atranslate_epub,
@@ -103,13 +103,13 @@ from texlate.export.epub import (
     iter_units,
     load_epub,
 )
-from texlate.export.filters import (
+from texlate.formats.filters import (
     is_apparatus_text,
     is_special_text,
     normalize_text,
     sanitize_xml_text,
 )
-from texlate.export.markers import (
+from texlate.formats.markers import (
     MARKER_RE,
     Ordinals,
     find_markers,

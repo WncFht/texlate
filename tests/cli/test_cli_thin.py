@@ -18,7 +18,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from texlate.cli import app
-from texlate.cli._output import console
+from texlate.cli.output import console
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -434,10 +434,10 @@ class TestThinRun:
         """``fixloop`` round dict → 紧凑行；``log`` trace 噪音缺省滤、叙事行透传。"""
         import logging  # noqa: PLC0415
 
-        from texlate.cli import _output  # noqa: PLC0415
+        from texlate.cli import output  # noqa: PLC0415
 
-        monkeypatch.setattr(_output.log, "level", logging.WARNING)  # 钉缺省过滤态
-        _output.log.manager._clear_cache()  # noqa: SLF001 -- isEnabledFor 有缓存
+        monkeypatch.setattr(output.log, "level", logging.WARNING)  # 钉缺省过滤态
+        output.log.manager._clear_cache()  # noqa: SLF001 -- isEnabledFor 有缓存
         frames = [
             (
                 1,

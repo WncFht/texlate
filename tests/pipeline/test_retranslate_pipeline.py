@@ -347,7 +347,7 @@ def test_cancel_during_copy_cleans_up_after_writer_exits(
         (dest / "main.tex").write_text(MINI_TEX, encoding="utf-8")
         copied.set()
 
-    monkeypatch.setattr("texlate.pipeline._artifacts.copytree_asset_links", slow_copy)
+    monkeypatch.setattr("texlate.pipeline.artifacts.copytree_asset_links", slow_copy)
 
     async def cancel_replay() -> None:
         task = asyncio.create_task(

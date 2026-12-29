@@ -9,7 +9,7 @@ import json
 import time
 from typing import Any
 
-from texlate.server.store._common import _WARNINGS_CAP, EVENT_CAP, _Repo
+from texlate.server.store.common import _WARNINGS_CAP, EVENT_CAP, _Repo
 
 
 class EventRepo(_Repo):

@@ -1,4 +1,4 @@
-"""HTTP 错误响应、构建戳、任务接受响应与选项校验辅助（``server/_http_errors.py``）。"""
+"""HTTP 错误响应、构建戳、任务接受响应与选项校验辅助（``server/http/errors.py``）。"""
 
 from __future__ import annotations
 

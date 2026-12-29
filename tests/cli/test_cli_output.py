@@ -1,4 +1,4 @@
-"""``cli/_output`` 渲染件：fixloop 紧凑轮帧 + trace 噪音行过滤。
+"""``cli/output`` 渲染件：fixloop 紧凑轮帧 + trace 噪音行过滤。
 
 ``fixloop_round_line`` 把 ``cell["rounds"]`` 单轮 dict 渲成一行摘要；
 ``log_line_filtered`` 在 ``texlate`` logger 未到 DEBUG 时隐去逐规则
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.cli._output import (
+from texlate.cli.output import (
     CliSink,
     fixloop_round_line,
     log_line_filtered,
@@ -23,7 +23,7 @@ from texlate.cli._output import (
 if TYPE_CHECKING:
     from typing import Any
 
-_LOG = logging.getLogger("texlate.cli._output")
+_LOG = logging.getLogger("texlate.cli.output")
 
 
 @pytest.fixture(autouse=True)

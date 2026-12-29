@@ -32,8 +32,8 @@ from texlate.pipeline.share import (
     reconcile_share_chunks,
     share_pack_publish,
 )
-from texlate.server import srccut
 from texlate.server.events import EventBus
+from texlate.server.reader import srccut
 from texlate.server.runner import (
     Secrets,
     TaskRunner,

@@ -12,12 +12,12 @@ import defusedxml.ElementTree
 from defusedxml.common import DefusedXmlException
 
 from texlate.core.fs import ZipCapError, bounded_zip_read
-from texlate.export.common import (
+from texlate.formats.common import (
     DrmError,
     FixedLayoutError,
     MalformedEpubError,
 )
-from texlate.export.rights import DRM_MESSAGE, check_epub
+from texlate.formats.rights import DRM_MESSAGE, check_epub
 
 from .model import EpubBook
 

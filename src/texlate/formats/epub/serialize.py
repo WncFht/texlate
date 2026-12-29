@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING
 from bs4 import BeautifulSoup
 
 from texlate.core.fs import safe_rel
-from texlate.export.common import MalformedEpubError
-from texlate.export.filters import sanitize_xml_text
+from texlate.formats.common import MalformedEpubError
+from texlate.formats.filters import sanitize_xml_text
 
 from .sanitize import _sanitize_dom
 

@@ -21,7 +21,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from texlate.arxiv.id import normalize_arxiv_id, valid_id
 from texlate.pipeline.share import task_cache_key
-from texlate.server._common import confine_task_path, slim_terminal_tasks
+from texlate.server.common import confine_task_path, slim_terminal_tasks
 from texlate.server.events import sse_frame
 from texlate.server.http import (
     _accepted,

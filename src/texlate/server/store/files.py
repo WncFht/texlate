@@ -10,7 +10,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.fs import sha256_file
-from texlate.server.store._common import _Repo
+from texlate.server.store.common import _Repo
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from texlate.cli._common import app
+from texlate.cli.common import app
 from texlate.compile import toolchain
 
 if TYPE_CHECKING:

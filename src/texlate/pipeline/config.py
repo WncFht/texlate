@@ -24,7 +24,7 @@ from texlate.core.contracts import (
     TARGET_LANGS,
     usage_cache_hit_rate,
 )
-from texlate.pipeline._chunks import (
+from texlate.pipeline.chunks import (
     chunk_db_id,
     chunk_error_code,
     chunk_to_in,
@@ -36,7 +36,7 @@ from texlate.pipeline._chunks import (
     scan_tree,
     zh_slot,
 )
-from texlate.pipeline._xlat_support import (
+from texlate.pipeline.xlat_support import (
     PROMPT_PREFIX_FILE,
     auto_glossary_fn,
     drain_usage_meter,

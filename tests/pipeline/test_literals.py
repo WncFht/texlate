@@ -12,7 +12,7 @@ from texlate.latex.literals import protect_literals
 from texlate.llm import hymt
 from texlate.llm.runner import XlatPipeline
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline._revision import load_revision, plan_rows, save_revision
+from texlate.pipeline.revision import load_revision, plan_rows, save_revision
 from texlate.pipeline.tex_base import build_chunk_inputs, parse_base
 
 if TYPE_CHECKING:

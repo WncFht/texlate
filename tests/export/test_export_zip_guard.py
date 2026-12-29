@@ -25,10 +25,10 @@ import pytest
 from _zipkit import corrupt_member, ed, encdoc, wzip
 from docx import Document
 
-from texlate.export import _SNIFF_HEAD_BYTES, epub, sniff_format
-from texlate.export.common import MalformedEpubError, UnsupportedFormatError
-from texlate.export.docx import atranslate_docx
-from texlate.export.rights import check_epub
+from texlate.formats import _SNIFF_HEAD_BYTES, epub, sniff_format
+from texlate.formats.common import MalformedEpubError, UnsupportedFormatError
+from texlate.formats.docx import atranslate_docx
+from texlate.formats.rights import check_epub
 from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:
@@ -142,7 +142,7 @@ def test_translate_docx_iter_units_recursion_guard(
 ) -> None:
     """枚举段 ``RecursionError`` → ``UnsupportedFormatError``，不裸逃。"""
     src = _make_docx(tmp_path / "in.docx")
-    monkeypatch.setattr("texlate.export.docx.iter_units", _boom)
+    monkeypatch.setattr("texlate.formats.docx.iter_units", _boom)
     with pytest.raises(UnsupportedFormatError, match="嵌套过深"):
         asyncio.run(atranslate_docx(src, tmp_path / "out.docx", MockTranslator()))
 
@@ -156,7 +156,7 @@ def test_translate_docx_pipeline_recursion_guard(
     async def _aboom(*_a: object, **_k: object) -> NoReturn:
         raise RecursionError
 
-    monkeypatch.setattr("texlate.export.common.adrive_pipeline", _aboom)
+    monkeypatch.setattr("texlate.formats.common.adrive_pipeline", _aboom)
     with pytest.raises(UnsupportedFormatError, match="嵌套过深"):
         asyncio.run(atranslate_docx(src, tmp_path / "out.docx", MockTranslator()))
 
@@ -240,7 +240,7 @@ def test_load_epub_inflated_total_over_cap(
     """成员逐个过闸、解压合计超 ``_EPUB_INFLATED_MAX`` → ``MalformedEpubError``
     ——成员闸管单点、合计闸管总量；缩小常量钉住累计逻辑本身。"""
     src = wzip(tmp_path / "t.epub", {"a.bin": b"aaaa", "b.bin": b"bbbb"})
-    monkeypatch.setattr("texlate.export.epub.load._EPUB_INFLATED_MAX", 6)
+    monkeypatch.setattr("texlate.formats.epub.load._EPUB_INFLATED_MAX", 6)
     with pytest.raises(MalformedEpubError, match="解压合计超限"):
         epub.load_epub(src)
 

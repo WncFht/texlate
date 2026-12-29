@@ -11,8 +11,8 @@ from bs4 import BeautifulSoup
 from docx import Document
 from docx.oxml.ns import qn
 
-from texlate.export import aexport_document, aexport_docx, aexport_epub
-from texlate.export.common import STUB_ONLY_RE, target_lang_name
+from texlate.formats import aexport_document, aexport_docx, aexport_epub
+from texlate.formats.common import STUB_ONLY_RE, target_lang_name
 from texlate.llm.mock import MockTranslator
 from texlate.llm.placeholders import STUB_ONLY_RX
 
@@ -188,7 +188,7 @@ def test_docx_does_not_run_epub_tag_reconciliation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """DOCX 默认不启用 EPUB ``[[TAG_n]]`` 调和与宽松校验器。"""
-    import texlate.export.common as export_common  # noqa: PLC0415
+    import texlate.formats.common as export_common  # noqa: PLC0415
 
     calls = 0
 

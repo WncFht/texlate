@@ -95,7 +95,7 @@ def _main(
     ``-v/-q`` 只调 ``texlate.*`` 日志级别（stderr 实况/JSON stdout 契约
     不受影响）；``run`` 另有子命令位同名旗标（写子命令后）覆盖本层。
     """
-    from texlate.cli._output import console as _cli_console  # noqa: PLC0415
+    from texlate.cli.output import console as _cli_console  # noqa: PLC0415
     from texlate.core.logging import (  # noqa: PLC0415
         configure_logging,
         level_from_flags,

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from texlate.compile.align import align_for_build, sentmap_absent_in_fresh_cache
 from texlate.core.fs import atomic_json, sha256_file
-from texlate.server._common import confine_task_path
+from texlate.server.common import confine_task_path
 from texlate.server.http import _json_error
 from texlate.server.schemas.common import URL_KIND, OkResponse
 from texlate.server.schemas.reader import ReaderInfoResponse, ReadingState

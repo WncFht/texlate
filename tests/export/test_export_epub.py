@@ -17,16 +17,16 @@ from _exportkit import _CONTAINER_XML, _XHTML_TMPL, _epub, _epub_zip, _opf, _wri
 from bs4 import BeautifulSoup
 from lxml import etree
 
-from texlate.export import epub as epub_mod
-from texlate.export import sniff_format
-from texlate.export.common import (
+from texlate.formats import epub as epub_mod
+from texlate.formats import sniff_format
+from texlate.formats.common import (
     DrmError,
     ExportReport,
     FixedLayoutError,
     MalformedEpubError,
 )
-from texlate.export.epub import atranslate_epub, iter_units, load_epub
-from texlate.export.rights import check_epub
+from texlate.formats.epub import atranslate_epub, iter_units, load_epub
+from texlate.formats.rights import check_epub
 from texlate.llm.mock import MockTranslator
 from texlate.llm.state import StateStore
 from texlate.llm.types import ChunkResult

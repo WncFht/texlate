@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Annotated, Final
 
 import typer
 
-from texlate.cli._common import _CLI_PATH, app
+from texlate.cli.common import _CLI_PATH, app
 from texlate.core.config import (
     ENV_TRANSLATOR,
     translator_mode,
 )
 
 if TYPE_CHECKING:
-    from texlate.export.common import ExportReport
+    from texlate.formats.common import ExportReport
     from texlate.llm.translator import Translator
 
 #: ``ENV_TRANSLATOR`` 合法值集——空串表缺省自动，非空不在集内即 typo 形。
@@ -59,8 +59,8 @@ def export(
 
     DRM 声明/fixed-layout/畸形包落翻译前拒开；中断留 ``{dst}.state/`` 自动续跑。
     """
-    from texlate.export import aexport_document  # noqa: PLC0415 -- 重依赖延迟导入
-    from texlate.export.common import ExportError  # noqa: PLC0415
+    from texlate.formats import aexport_document  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.formats.common import ExportError  # noqa: PLC0415
 
     translator = _export_translator(model, mock=mock)
     path = path.expanduser()

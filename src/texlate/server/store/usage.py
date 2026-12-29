@@ -6,7 +6,7 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
-from texlate.server.store._common import _READABLE_SQL, _Repo, usage_cache_hit_rate
+from texlate.server.store.common import _READABLE_SQL, _Repo, usage_cache_hit_rate
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping

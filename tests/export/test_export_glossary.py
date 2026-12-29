@@ -23,10 +23,10 @@ from typer.testing import CliRunner
 
 from texlate.cli import app
 from texlate.cli import export as cli_export
-from texlate.export import aexport_document
-from texlate.export.common import ExportError, coerce_glossary
-from texlate.export.docx import atranslate_docx
-from texlate.export.epub import atranslate_epub
+from texlate.formats import aexport_document
+from texlate.formats.common import ExportError, coerce_glossary
+from texlate.formats.docx import atranslate_docx
+from texlate.formats.epub import atranslate_epub
 from texlate.llm.glossary import Glossary, TermEntry
 from texlate.llm.mock import MockTranslator
 

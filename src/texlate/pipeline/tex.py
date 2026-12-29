@@ -27,14 +27,13 @@ from texlate.llm.runner import XlatPipeline
 from texlate.llm.state import StateStore
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline._artifacts import (
+from texlate.pipeline.artifacts import (
     build_dual_and_seqpos,
     build_md_zip,
     ph_frag_map_for_scans,
     splice_zh_tree,
     zip_zh_sources,
 )
-from texlate.pipeline._overlay import apply_fix_overlay, capture_fix_overlay
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
@@ -51,6 +50,7 @@ from texlate.pipeline.config import (
     translator_clients,
     usage_cache_hit_rate,
 )
+from texlate.pipeline.overlay import apply_fix_overlay, capture_fix_overlay
 from texlate.pipeline.tex_base import (
     ParseOutcome,
     _safe_probe,

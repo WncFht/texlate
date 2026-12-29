@@ -19,7 +19,7 @@ from texlate.llm.runner import XlatPipeline
 from texlate.llm.state import StateStore
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import has_veto, validate_pair
-from texlate.pipeline._chunks import chunk_to_in
+from texlate.pipeline.chunks import chunk_to_in
 
 #: 公共散文负载（历史：凑过 SHORT_CHAR_LIMIT=300 单翻路径闸——闸已随
 #: 73ffa4c0 拆除，今仅作批量/单翻路径的定型填充）。

@@ -2,7 +2,7 @@
 
 ``POST /api/task/{task_id}/latex``：接收 ``seqs`` 及可选首尾锚点，返回
 ``{latex, chunks, files, mode_used, approx?, truncated?}``。
-核心切片逻辑位于 :mod:`texlate.server.srccut`，本模块负责租户校验、任务类型校验、
+核心切片逻辑位于 :mod:`texlate.server.reader.srccut`，本模块负责租户校验、任务类型校验、
 请求体绑定与通过 ``asyncio.to_thread`` 卸载文件 I/O。
 
 只读接口：终态任务的分块行与 ``base/`` 源码树不可变，翻译进行中的任务在分块落库后
@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING, Any
 # FastAPI 注册期 eval_str 解析端点签名注解——Request 须驻运行时
 from fastapi import Request  # noqa: TC002
 
-from texlate.server import srccut
-from texlate.server._common import published_input_root, src_tar_path, task_file_path
+from texlate.server.common import published_input_root, src_tar_path, task_file_path
 from texlate.server.http import _api_error
+from texlate.server.reader import srccut
 from texlate.server.schemas.srccut import LatexCutRequest, LatexCutResponse
 
 if TYPE_CHECKING:

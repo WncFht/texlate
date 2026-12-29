@@ -1,4 +1,4 @@
-"""本地回环、Tailnet 信任、Host 白名单与同源校验（``server/_security.py``）。"""
+"""本地回环、Tailnet 信任、Host 白名单与同源校验（``server/http/security.py``）。"""
 
 from __future__ import annotations
 

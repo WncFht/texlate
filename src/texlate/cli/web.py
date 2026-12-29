@@ -11,7 +11,7 @@ from typing import IO, Annotated
 
 import typer
 
-from texlate.cli._common import _CLI_PATH, app
+from texlate.cli.common import _CLI_PATH, app
 from texlate.core.config import (
     DEFAULT_BIND_HOST,
     DEFAULT_BIND_PORT,

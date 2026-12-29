@@ -14,7 +14,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from texlate.server._common import slim_terminal_tasks
+from texlate.server.common import slim_terminal_tasks
 from texlate.server.store import (
     ACTIVE_STATUSES,
     Store,

@@ -19,7 +19,7 @@ from _exportkit import _CONTAINER_XML, _XHTML_TMPL, _epub_zip
 from bs4 import BeautifulSoup
 from lxml import etree
 
-from texlate.export.epub import _sanitize_dom, atranslate_epub
+from texlate.formats.epub import _sanitize_dom, atranslate_epub
 from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:

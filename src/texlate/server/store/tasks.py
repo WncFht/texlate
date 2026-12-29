@@ -9,7 +9,7 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
-from texlate.server.store._common import (
+from texlate.server.store.common import (
     _CACHE_KEY_HELD_STATUSES,
     _READABLE_SQL,
     _UNSET,

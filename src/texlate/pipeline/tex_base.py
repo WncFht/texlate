@@ -23,9 +23,7 @@ from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.literals import protect_literals
 from texlate.llm.mock import MockTranslator
-from texlate.pipeline._artifacts import ph_frag_map_for_scans
-from texlate.pipeline._revision import matches_scan, plan_rows
-from texlate.pipeline._supplement import supplement_tables
+from texlate.pipeline.artifacts import ph_frag_map_for_scans
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RouteRejectError,
@@ -34,6 +32,8 @@ from texlate.pipeline.config import (
     default_front_matter,
 )
 from texlate.pipeline.logfix import judge_unknown_envs
+from texlate.pipeline.revision import matches_scan, plan_rows
+from texlate.pipeline.supplement import supplement_tables
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

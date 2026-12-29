@@ -15,7 +15,7 @@ from texlate.compile.engine import CompRes
 from texlate.compile.fixloop import FixContext
 from texlate.compile.texlog import parse_log_text
 from texlate.core.models import ChunkIn
-from texlate.export.common import ExportReport
+from texlate.formats.common import ExportReport
 from texlate.llm.mock import MockTranslator
 from texlate.llm.runner import XlatPipeline
 from texlate.pipeline import doc as pipe_doc

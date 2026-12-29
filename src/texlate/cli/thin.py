@@ -15,8 +15,8 @@ import httpx
 import typer
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.cli._common import _is_dir
-from texlate.cli._output import (
+from texlate.cli.common import _is_dir
+from texlate.cli.output import (
     _ChunkProgress,
     console,
     fixloop_frame_line,

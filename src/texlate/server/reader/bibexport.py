@@ -25,8 +25,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from texlate.arxiv.fetch import ARXIV_ID_FIND_RX, normalize_arxiv_id
-from texlate.server._archive import ARCHIVE_MEMBER_CAP, ARCHIVE_TOTAL_CAP, BlobArchive
-from texlate.server._common import norm_doi
+from texlate.server.archive import ARCHIVE_MEMBER_CAP, ARCHIVE_TOTAL_CAP, BlobArchive
+from texlate.server.common import norm_doi
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -46,7 +46,7 @@ CROSSREF_API = "https://api.crossref.org/works"
 _CROSSREF_API = CROSSREF_API
 _BIBTEX_ACCEPT = {"Accept": "application/x-bibtex"}
 _SRC_SUFFIXES = (".bib", ".bbl", ".tex")
-#: 归档上限单源在 ``server._archive``
+#: 归档上限单源在 ``server.archive``
 _ARCHIVE_MEMBER_CAP = ARCHIVE_MEMBER_CAP
 _ARCHIVE_TOTAL_CAP = ARCHIVE_TOTAL_CAP
 
@@ -119,7 +119,7 @@ def entry_uses_strings(raw: str, string_names: set[str]) -> set[str]:
 
 
 def _iter_member_texts_path(src_path: Path, hint: str) -> Iterator[tuple[str, str]]:
-    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``，复用 ``server._archive.BlobArchive``。"""
+    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``，复用 ``server.archive.BlobArchive``。"""
     with BlobArchive(src_path) as archive:
         yield from archive.iter_texts(
             _SRC_SUFFIXES,

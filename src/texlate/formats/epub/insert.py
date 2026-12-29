@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, cast
 
 from bs4 import BeautifulSoup, NavigableString, PageElement, Tag
 
-from texlate.export.common import STUB_ONLY_RE
-from texlate.export.filters import sanitize_xml_text
-from texlate.export.markers import marker_report, reconcile_markers, split_on_markers
+from texlate.formats.common import STUB_ONLY_RE
+from texlate.formats.filters import sanitize_xml_text
+from texlate.formats.markers import marker_report, reconcile_markers, split_on_markers
 
 from .tags import BLOCK_TAGS, SINGLETON_TAGS
 

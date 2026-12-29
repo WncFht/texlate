@@ -27,7 +27,7 @@ from texlate.pipeline.share import (
     glossary_content_hash,
     share_manifest,
 )
-from texlate.server._common import confine_task_path, published_input_root
+from texlate.server.common import confine_task_path, published_input_root
 from texlate.server.schemas.common import KIND_URL, URL_KIND
 from texlate.server.settings import (
     COMPILE_TIMEOUT_MAX_S,

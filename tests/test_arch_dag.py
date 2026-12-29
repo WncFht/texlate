@@ -6,7 +6,7 @@
 
 1. L0 纯净性：``core`` 零导入任何其他 ``texlate.*`` 包；
 2. 零包级循环依赖：全顶层包/模块 Tarjan SCC 均无大小 >1 的强连通分量；
-3. L1 严格隔离：``compile`` / ``latex`` / ``arxiv`` / ``export`` / ``xlat``
+3. L1 严格隔离：``compile`` / ``latex`` / ``arxiv`` / ``formats`` / ``llm``
    各禁止跨向非法同层/上层包；
 4. 常青模块零 PEP 562 ``def __getattr__`` 门面；
 5. 废弃历史模块/目录（``patchseams.py`` / ``textutil/`` / ``chunk.py`` /
@@ -28,18 +28,28 @@ SRC_ROOT: Final = Path(__file__).resolve().parent.parent / "src" / "texlate"
 #: L1 隔离禁令表：包名 → 禁止依赖的顶层包名集合（含上层 L2 ``pipeline`` 与 L3 ``server``/``cli``）。
 L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
     "llm": frozenset(
-        {"arxiv", "latex", "compile", "export", "pipeline", "server", "cli"}
+        {"arxiv", "latex", "compile", "formats", "pipeline", "server", "cli"}
     ),
     "compile": frozenset(
-        {"arxiv", "llm", "pipeline", "repair", "pipecore", "server", "cli", "e2e"}
+        {
+            "arxiv",
+            "llm",
+            "formats",
+            "pipeline",
+            "repair",
+            "pipecore",
+            "server",
+            "cli",
+            "e2e",
+        }
     ),
     "latex": frozenset(
-        {"arxiv", "llm", "compile", "export", "pipeline", "server", "cli"}
+        {"arxiv", "llm", "compile", "formats", "pipeline", "server", "cli"}
     ),
     "arxiv": frozenset(
-        {"latex", "llm", "compile", "export", "pipeline", "server", "cli"}
+        {"latex", "llm", "compile", "formats", "pipeline", "server", "cli"}
     ),
-    "export": frozenset(
+    "formats": frozenset(
         {
             "arxiv",
             "latex",
@@ -76,6 +86,7 @@ FORBIDDEN_PATHS: Final = (
     "validate",
     "channels",
     "xlat",
+    "export",
     "llm/pipeline",
     "xlat/intercept.py",
     "align.py",
@@ -92,6 +103,9 @@ FORBIDDEN_PATHS: Final = (
     "server/worker",
     "server/babeldoc.py",
     "server/channels",
+    "server/http.py",
+    "server/bibexport.py",
+    "server/srccut.py",
     "server/routers/compat.py",
     "server/validate.py",
 )

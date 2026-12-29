@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from texlate.cli._common import _CLI_FILE, _CLI_PATH, app
+from texlate.cli.common import _CLI_FILE, _CLI_PATH, app
 from texlate.latex.api import parse_file
 
 

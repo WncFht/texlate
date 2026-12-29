@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from lxml import etree  # ty: ignore[unresolved-import]  # 编译扩展无 stub，同 docx.py
 
 from texlate.core.models import ChunkIn
-from texlate.export.common import (
+from texlate.formats.common import (
     ApplyCounts,
     ExportOptions,
     ExportReport,
@@ -20,8 +20,8 @@ from texlate.export.common import (
     resolve_export_options,
     safe_language,
 )
-from texlate.export.filters import sanitize_xml_text
-from texlate.export.markers import reconcile_markers
+from texlate.formats.filters import sanitize_xml_text
+from texlate.formats.markers import reconcile_markers
 
 from .insert import insert_translation
 from .load import load_epub

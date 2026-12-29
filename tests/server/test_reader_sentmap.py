@@ -12,7 +12,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from starlette.testclient import TestClient
 
 from texlate.core.fs import sha256_file
-from texlate.server._common import slim_terminal_tasks
+from texlate.server.common import slim_terminal_tasks
 from texlate.server.routers import reader as reader_mod
 from texlate.server.store import new_task_id
 

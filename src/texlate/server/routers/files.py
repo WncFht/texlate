@@ -13,7 +13,7 @@ from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import FileResponse, JSONResponse
 
 from texlate.core.fs import safe_filename
-from texlate.server._common import confine_task_path
+from texlate.server.common import confine_task_path
 from texlate.server.http import _json_error
 from texlate.server.runner import KIND_URL, URL_KIND
 from texlate.server.schemas.files import FileManifestResponse

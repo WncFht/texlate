@@ -33,16 +33,16 @@ from texlate.llm.sent_groups import (
 )
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline._artifacts import _scrub_imbalanced_marks
-from texlate.pipeline._revision import (
+from texlate.pipeline.artifacts import _scrub_imbalanced_marks
+from texlate.pipeline.config import PipelineCallbacks, RunConfig
+from texlate.pipeline.logfix import TreeRun, alogfix_round, retranslate_hits
+from texlate.pipeline.retranslate import retranslate_chunk
+from texlate.pipeline.revision import (
     load_revision,
     plan_rows,
     same_rows,
     save_revision,
 )
-from texlate.pipeline.config import PipelineCallbacks, RunConfig
-from texlate.pipeline.logfix import TreeRun, alogfix_round, retranslate_hits
-from texlate.pipeline.retranslate import retranslate_chunk
 from texlate.pipeline.tex_compile import _build_single_engine
 from texlate.pipeline.tex_revision import compile_and_align_revision
 from texlate.server.runner.state import (
@@ -1102,7 +1102,7 @@ class TestAssembleNativeTlxs:
     def test_build_dual_and_seqpos_passes_known_shas(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from texlate.pipeline import _artifacts  # noqa: PLC0415
+        from texlate.pipeline import artifacts  # noqa: PLC0415
 
         en_pdf = tmp_path / "en.pdf"
         zh_pdf = tmp_path / "zh.pdf"
@@ -1113,12 +1113,12 @@ class TestAssembleNativeTlxs:
         def _spy_align(*_a: object, **kwargs: object) -> None:
             seen["known_shas"] = kwargs.get("known_shas")
 
-        monkeypatch.setattr(_artifacts, "align_for_build", _spy_align)
+        monkeypatch.setattr(artifacts, "align_for_build", _spy_align)
         monkeypatch.setattr(
-            _artifacts, "build_alignment", lambda *_a, **_k: {"kind": "pages"}
+            artifacts, "build_alignment", lambda *_a, **_k: {"kind": "pages"}
         )
-        monkeypatch.setattr(_artifacts, "pdf_labels", lambda *_a, **_k: [])
-        _artifacts.build_dual_and_seqpos(
+        monkeypatch.setattr(artifacts, "pdf_labels", lambda *_a, **_k: [])
+        artifacts.build_dual_and_seqpos(
             tmp_path,
             en_pdf=en_pdf,
             zh_pdf=zh_pdf,

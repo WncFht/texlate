@@ -29,17 +29,11 @@ from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
 )
-from texlate.pipeline._artifacts import (
+from texlate.pipeline.artifacts import (
     compile_en_pdf,
     package_and_publish,
     splice_zh_tree,
 )
-from texlate.pipeline._overlay import (
-    capture_fix_overlay,
-    snapshot_sources,
-)
-from texlate.pipeline._pdf_refs import copy_build_pdf
-from texlate.pipeline._revision import load_revision
 from texlate.pipeline.candidate import candidate_dir, candidate_write
 from texlate.pipeline.config import (
     PipelineCallbacks,
@@ -53,6 +47,12 @@ from texlate.pipeline.logfix import (
     fixloop_cell_parts,
     merge_flags,
 )
+from texlate.pipeline.overlay import (
+    capture_fix_overlay,
+    snapshot_sources,
+)
+from texlate.pipeline.pdf_refs import copy_build_pdf
+from texlate.pipeline.revision import load_revision
 from texlate.pipeline.tex_base import (
     _log_probe_diff,
     _safe_probe,

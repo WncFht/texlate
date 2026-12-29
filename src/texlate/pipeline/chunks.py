@@ -1,4 +1,4 @@
-"""L2 分块标识、状态投影、源码树扫描与打包辅助（``pipeline/_chunks.py``）。"""
+"""L2 分块标识、状态投影、源码树扫描与打包辅助（``pipeline/chunks.py``）。"""
 
 from __future__ import annotations
 

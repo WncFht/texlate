@@ -203,6 +203,7 @@ class CliSink:
     """
 
     def __init__(self) -> None:
+        """初始化分块进度器与状态计数。"""
         self._chunks = _ChunkProgress("translate")
         self._total = 0
         self._done = 0

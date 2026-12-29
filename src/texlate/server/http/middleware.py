@@ -1,4 +1,4 @@
-"""ASGI 中间件：JSON 请求体上限守卫、选择性 GZip 压缩与路由路径视图（``server/_middleware.py``）。"""
+"""ASGI 中间件：JSON 请求体上限守卫、选择性 GZip 压缩与路由路径视图（``server/http/middleware.py``）。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from starlette.datastructures import Headers
 from starlette.middleware.gzip import GZipResponder
 
-from texlate.server._http_errors import _json_error
+from texlate.server.http.errors import _json_error
 
 if TYPE_CHECKING:
     from fastapi.responses import JSONResponse

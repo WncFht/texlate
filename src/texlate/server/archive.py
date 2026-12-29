@@ -1,4 +1,4 @@
-"""有界归档读取原语：tar(r:*) → zip → 裸文本三形态统一访问（``server/_archive.py``）。"""
+"""有界归档读取原语：tar(r:*) → zip → 裸文本三形态统一访问（``server/archive.py``）。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Self
 
 from texlate.core.fs import safe_rel
-from texlate.server._common import read_stream_bounded
+from texlate.server.common import read_stream_bounded
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -57,9 +57,11 @@ class BlobArchive:
             self._zf = None
 
     def __enter__(self) -> Self:
+        """进入上下文管理器并返回自身。"""
         return self
 
     def __exit__(self, *_exc: object) -> None:
+        """退出上下文管理器并关闭底层归档句柄。"""
         self.close()
 
     def _ensure_open(self) -> None:

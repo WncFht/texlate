@@ -17,17 +17,9 @@ from texlate.llm.client import usage_stage
 from texlate.llm.runner import XlatPipeline
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline._artifacts import compile_en_pdf, package_and_publish
-from texlate.pipeline._chunks import chunk_to_in
-from texlate.pipeline._overlay import apply_fix_overlay
-from texlate.pipeline._pdf_refs import copy_build_pdf
-from texlate.pipeline._revision import (
-    RevisionMismatchError,
-    load_revision,
-    plan_rows,
-    same_rows,
-)
+from texlate.pipeline.artifacts import compile_en_pdf, package_and_publish
 from texlate.pipeline.candidate import candidate_dir, candidate_write
+from texlate.pipeline.chunks import chunk_to_in
 from texlate.pipeline.config import (
     BuildArtifacts,
     PipelineCallbacks,
@@ -37,6 +29,14 @@ from texlate.pipeline.config import (
     zh_slot,
 )
 from texlate.pipeline.logfix import merge_flags
+from texlate.pipeline.overlay import apply_fix_overlay
+from texlate.pipeline.pdf_refs import copy_build_pdf
+from texlate.pipeline.revision import (
+    RevisionMismatchError,
+    load_revision,
+    plan_rows,
+    same_rows,
+)
 from texlate.pipeline.tex_base import _safe_probe, parse_base
 from texlate.pipeline.tex_compile import (
     _accepted_pdf,

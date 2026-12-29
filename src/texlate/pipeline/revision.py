@@ -179,6 +179,7 @@ def load_revision(
     main_rel: str,
     target_lang: str,
 ) -> tuple[list[dict[str, Any]], PaperPromptPrefix | None]:
+    """读取并校验修订清单（入口、目标语言、扫描计划与支持文件须全一致）。"""
     content = _read(build_dir)["content"]
     if (
         content.get("version") != 1

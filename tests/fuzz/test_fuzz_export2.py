@@ -96,18 +96,18 @@ from _fuzzkit import (
 from _zipkit import ed, encdoc, wzip
 
 from texlate.core.models import ChunkIn
-from texlate.export import sniff_format
-from texlate.export.common import (
+from texlate.formats import sniff_format
+from texlate.formats.common import (
     ApplyCounts,
     ExportError,
     ExportOptions,
     adrive_pipeline,
     coerce_glossary,
 )
-from texlate.export.docx import insert_after
-from texlate.export.epub import EpubBook, load_epub, save_epub
-from texlate.export.markers import marker_report
-from texlate.export.rights import FONT_OBFUSCATION, PROTECTION_FILES, check_epub
+from texlate.formats.docx import insert_after
+from texlate.formats.epub import EpubBook, load_epub, save_epub
+from texlate.formats.markers import marker_report
+from texlate.formats.rights import FONT_OBFUSCATION, PROTECTION_FILES, check_epub
 from texlate.llm.mock import MockTranslator
 from texlate.llm.runner import XlatPipeline
 from texlate.llm.state import StateStore

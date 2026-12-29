@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING, cast
 from bs4 import BeautifulSoup, NavigableString, PageElement, Tag
 from lxml import etree  # ty: ignore[unresolved-import]  # 编译扩展无 stub，同 docx.py
 
-from texlate.export.common import MalformedEpubError
-from texlate.export.filters import (
+from texlate.formats.common import MalformedEpubError
+from texlate.formats.filters import (
     is_unit_text,
     job_digest,
     normalize_text,
 )
-from texlate.export.markers import (
+from texlate.formats.markers import (
     INLINE_MARKER_MAX_CHARS,
     INLINE_MARKER_WORDLESS_MAX_CHARS,
     Ordinals,

@@ -12,14 +12,14 @@ from conftest import RecordingEngine
 
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import reconstruct
-from texlate.pipeline._revision import (
+from texlate.pipeline.config import RunConfig
+from texlate.pipeline.retranslate import retranslate_chunk
+from texlate.pipeline.revision import (
     RevisionMismatchError,
     load_revision,
     save_revision,
 )
-from texlate.pipeline._supplement import supplement_tables
-from texlate.pipeline.config import RunConfig
-from texlate.pipeline.retranslate import retranslate_chunk
+from texlate.pipeline.supplement import supplement_tables
 from texlate.pipeline.tex import compile_and_align_revision, parse_base
 from texlate.pipeline.tex_compile import replay_revision
 

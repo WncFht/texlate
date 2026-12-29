@@ -10,8 +10,8 @@ import pytest
 from _exportkit import _epub, _write_epub
 from docx import Document
 
-from texlate.export import aexport_document
-from texlate.export.common import _translator_model
+from texlate.formats import aexport_document
+from texlate.formats.common import _translator_model
 from texlate.llm.client import ChatClient
 from texlate.llm.mock import MockTranslator
 from texlate.llm.translator import GatewayTranslator

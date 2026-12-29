@@ -12,7 +12,7 @@ from http import HTTPStatus
 import httpx
 import typer
 
-from texlate.cli._common import _is_file, app
+from texlate.cli.common import _is_file, app
 from texlate.cli.service import _probe_service
 from texlate.compile import toolchain
 from texlate.core.sandbox import find_tool

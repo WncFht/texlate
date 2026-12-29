@@ -6,7 +6,7 @@
 
 用法::
 
-    from texlate.export import aexport_document
+    from texlate.formats import aexport_document
     report = await aexport_document(Path("book.epub"), Path("book.zh.epub"), translator)
 """
 

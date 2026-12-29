@@ -40,7 +40,7 @@ PDF 视图直接基于 `pdfjs-dist@6.3.289` 的文档与渲染管线组织为模
 
 ## LaTeX 复制
 
-`POST /api/task/{task_id}/latex` 依据 `seq`、源文件 span 与可选选区锚返回源码切片。租户校验与源码可用性优先判定；`arxiv_html` 无原始 TeX 源，返回 `no_latex_source`。源树、源码归档与派生回退逻辑位于 `server/srccut.py`，绝不从渲染文本伪造逐字源码。
+`POST /api/task/{task_id}/latex` 依据 `seq`、源文件 span 与可选选区锚返回源码切片。租户校验与源码可用性优先判定；`arxiv_html` 无原始 TeX 源，返回 `no_latex_source`。源树、源码归档与派生回退逻辑位于 `server/reader/srccut.py`，绝不从渲染文本伪造逐字源码。
 
 原文选区支持句界裁剪或整段模式；译文侧无法将中文字符偏移直接映射回英文源码，统一回退整段。PDF 文本层模糊命中须在响应中如实返回 `approx`、`truncated` 与 `mode_used`。公式优先从 MathML `alttext` 或 KaTeX annotation 提取，近似结果显式标识；源码展示使用纯文本写入（如 `textContent`），禁止将论文 LaTeX 当作 HTML 注入。
 

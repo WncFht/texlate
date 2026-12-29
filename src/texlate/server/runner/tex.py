@@ -22,8 +22,7 @@ from texlate.llm.adapters import adapter_for
 from texlate.llm.client import AuthError
 from texlate.llm.mock import MockTranslator
 from texlate.llm.sent_groups import sent_groups_enabled
-from texlate.pipeline._artifacts import compile_en_pdf
-from texlate.pipeline._revision import RevisionMismatchError, same_rows
+from texlate.pipeline.artifacts import compile_en_pdf
 from texlate.pipeline.candidate import new_candidate_dir
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
@@ -39,10 +38,11 @@ from texlate.pipeline.config import (
 )
 from texlate.pipeline.logfix import make_llm_hook
 from texlate.pipeline.retranslate import retranslate_chunk
+from texlate.pipeline.revision import RevisionMismatchError, same_rows
 from texlate.pipeline.tex import compile_and_align_revision, parse_base, prepare_base
 from texlate.pipeline.tex_base import _safe_probe
 from texlate.pipeline.tex_compile import replay_revision
-from texlate.server._common import confine_task_path, published_input_root
+from texlate.server.common import confine_task_path, published_input_root
 from texlate.server.runner.fetch import (
     fetch_tex_source,
     maybe_share_pack,

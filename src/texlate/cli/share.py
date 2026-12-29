@@ -12,7 +12,7 @@ from urllib.parse import quote
 import typer
 
 from texlate.arxiv.fetch import normalize_arxiv_id
-from texlate.cli._common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
+from texlate.cli.common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
 from texlate.core.fs import data_root
 from texlate.pipeline.config import resolve_glossary_layers
 from texlate.pipeline.share import (

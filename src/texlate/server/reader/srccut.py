@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Self
 from texlate.core.encoding import decode_tex
 from texlate.core.models import PH_RX
 from texlate.llm.batch import sentence_ends
-from texlate.server._archive import BlobArchive, norm_archive_rel
+from texlate.server.archive import BlobArchive, norm_archive_rel
 
 if TYPE_CHECKING:
     from pathlib import Path

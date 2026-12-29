@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from conftest import MINI_TEX, RecordingEngine
 
-from texlate.cli._output import CliSink
+from texlate.cli.output import CliSink
 from texlate.llm.glossary import Glossary, TermEntry
 from texlate.llm.prompts import PaperPromptPrefix, build_paper_prefix
 from texlate.pipeline.config import (

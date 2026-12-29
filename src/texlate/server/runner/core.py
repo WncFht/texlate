@@ -21,7 +21,7 @@ from texlate.arxiv.unpack import UnpackError
 from texlate.compile.engine import InjectRejectError
 from texlate.core.config import translator_mode
 from texlate.core.logging import scrub
-from texlate.export.common import ExportError
+from texlate.formats.common import ExportError
 from texlate.llm.channels import ChannelStore
 from texlate.llm.client import AuthError, ChatError, RetryableHTTPError
 from texlate.pipeline.config import (
@@ -31,7 +31,6 @@ from texlate.pipeline.config import (
     StageError,
 )
 from texlate.pipeline.share import task_cache_key
-from texlate.server._common import published_input_root
 from texlate.server.auth import (
     env_base_url,
     env_model,
@@ -39,6 +38,7 @@ from texlate.server.auth import (
     resolve_auth,
     routed_auth,
 )
+from texlate.server.common import published_input_root
 from texlate.server.runner.other import run_doc_task, run_html_task, run_pdf_task
 from texlate.server.runner.state import (
     COMPILE_TIMEOUT,

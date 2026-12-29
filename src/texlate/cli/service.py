@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import httpx
 import typer
 
-from texlate.cli._common import _CLI_PATH, app
+from texlate.cli.common import _CLI_PATH, app
 from texlate.cli.web import _connect_url
 from texlate.core.config import (
     DEFAULT_BIND_HOST,

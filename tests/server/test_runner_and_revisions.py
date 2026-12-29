@@ -30,7 +30,7 @@ from conftest import (
 from starlette.testclient import TestClient
 
 from texlate.llm.mock import MockTranslator
-from texlate.server import _common
+from texlate.server import common
 from texlate.server.runner import tex as runner_tex
 from texlate.server.store import RevisionInput, Store, StoreError, new_task_id
 
@@ -358,7 +358,7 @@ def test_slim_excludes_only_the_task_being_cleaned(
         first, other = c.portal.call(seed)
         entered = threading.Event()
         release = threading.Event()
-        walk = _common.slim_task_dir
+        walk = common.slim_task_dir
 
         def paused(
             path: Path, keep: set[str], dirs: tuple[str, ...], *, dry: bool
@@ -367,7 +367,7 @@ def test_slim_excludes_only_the_task_being_cleaned(
             assert release.wait(5)
             return walk(path, keep, dirs, dry=dry)
 
-        clean_env.setattr(_common, "slim_task_dir", paused)
+        clean_env.setattr(common, "slim_task_dir", paused)
         slim = pool.submit(c.post, "/api/tasks/slim")
         try:
             assert entered.wait(5)

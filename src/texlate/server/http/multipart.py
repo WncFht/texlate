@@ -1,4 +1,4 @@
-"""multipart 流式落盘、表单字段校验与上传体上限守卫（``server/_multipart.py``）。"""
+"""multipart 流式落盘、表单字段校验与上传体上限守卫（``server/http/multipart.py``）。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from python_multipart.exceptions import ParseError as _MultipartParseError
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from texlate.server._http_errors import _api_error, _clean_task_options
+from texlate.server.http.errors import _api_error, _clean_task_options
 from texlate.server.settings import UPLOAD_CAP
 
 if TYPE_CHECKING:
@@ -37,9 +37,10 @@ class UploadPart:
 
 
 def _spool_part(
-    src: BinaryIO, dst: Path, budget: int, *, upload_cap: int = UPLOAD_CAP
+    src: BinaryIO, dst: Path, budget: int, *, upload_cap: int | None = None
 ) -> int:
     """``src`` fileobj → ``dst`` 流式拷贝（64KB 块），超 ``budget`` 即抛 413 并清半成品。"""
+    cap = UPLOAD_CAP if upload_cap is None else upload_cap
     written = 0
     try:
         with dst.open("wb") as out:
@@ -57,7 +58,7 @@ def _spool_part(
         raise
     if written > budget:
         dst.unlink(missing_ok=True)
-        raise _api_error(413, f"upload > {upload_cap}B", "upload_too_large")
+        raise _api_error(413, f"upload > {cap}B", "upload_too_large")
     return written
 
 
@@ -78,15 +79,14 @@ def _cap_request_body(request: Request, cap: int, code: str, label: str) -> None
 
 
 async def _parse_multipart(
-    request: Request, spool_dir: Path, *, upload_cap: int = UPLOAD_CAP
+    request: Request, spool_dir: Path, *, upload_cap: int | None = None
 ) -> dict[str, str | UploadPart]:
     """``multipart/form-data`` → ``{name: str | UploadPart}``（流式上限与落盘）。"""
+    cap = UPLOAD_CAP if upload_cap is None else upload_cap
     clen = request.headers.get("content-length", "")
-    if clen.isdigit() and int(clen) > upload_cap + _MULTIPART_OVERHEAD:
-        raise _api_error(413, f"upload > {upload_cap}B", "upload_too_large")
-    _cap_request_body(
-        request, upload_cap + _MULTIPART_OVERHEAD, "upload_too_large", "upload"
-    )
+    if clen.isdigit() and int(clen) > cap + _MULTIPART_OVERHEAD:
+        raise _api_error(413, f"upload > {cap}B", "upload_too_large")
+    _cap_request_body(request, cap + _MULTIPART_OVERHEAD, "upload_too_large", "upload")
     # starlette 的 multipart 判定是 media-type token byte-equal——原地归一大小写。
     ctype = request.headers.get("content-type", "")
     media, sep, params = ctype.partition(";")
@@ -103,13 +103,14 @@ async def _parse_multipart(
         form = await request.form()
     except _MultipartParseError as e:
         raise _api_error(400, f"malformed multipart: {e}", "invalid_request") from e
-    return await _collect_form(form, spool_dir, upload_cap=upload_cap)
+    return await _collect_form(form, spool_dir, upload_cap=cap)
 
 
 async def _collect_form(
-    form: FormData, spool_dir: Path, *, upload_cap: int = UPLOAD_CAP
+    form: FormData, spool_dir: Path, *, upload_cap: int | None = None
 ) -> dict[str, str | UploadPart]:
     """逐字段收集：文件流式落 spool、str 直收；中途失败就地回收已落盘件。"""
+    cap = UPLOAD_CAP if upload_cap is None else upload_cap
     out: dict[str, str | UploadPart] = {}
     file_bytes = 0
     try:
@@ -121,8 +122,8 @@ async def _collect_form(
                     _spool_part,
                     val.file,
                     tmp,
-                    upload_cap - file_bytes,
-                    upload_cap=upload_cap,
+                    cap - file_bytes,
+                    upload_cap=cap,
                 )
                 file_bytes += size
                 out[name] = UploadPart(filename=val.filename or "", path=tmp, size=size)

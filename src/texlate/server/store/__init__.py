@@ -15,9 +15,9 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from texlate.core.fs import sha256_file
-from texlate.server.store._cache import CacheRepo
-from texlate.server.store._chunks import ChunkRepo
-from texlate.server.store._common import (
+from texlate.server.store.cache import CacheRepo
+from texlate.server.store.chunks import ChunkRepo
+from texlate.server.store.common import (
     _SCHEMA_VERSION,
     _SNAPSHOT_OPTS_DROP,
     _UNSET,
@@ -40,11 +40,11 @@ from texlate.server.store._common import (
     usage_cache_hit_rate,
     valid_task_id,
 )
-from texlate.server.store._events import EventRepo
-from texlate.server.store._files import FileRepo
-from texlate.server.store._kept import KeptRepo
-from texlate.server.store._tasks import TaskRepo
-from texlate.server.store._usage import UsageRepo
+from texlate.server.store.events import EventRepo
+from texlate.server.store.files import FileRepo
+from texlate.server.store.kept import KeptRepo
+from texlate.server.store.tasks import TaskRepo
+from texlate.server.store.usage import UsageRepo
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping

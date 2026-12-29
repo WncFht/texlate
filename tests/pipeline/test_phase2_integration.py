@@ -32,7 +32,7 @@ from texlate.llm.client import (
 )
 from texlate.llm.prompts import PROMPT_VERSION
 from texlate.llm.translator import GatewayTranslator
-from texlate.pipeline._artifacts import compile_en_pdf, zip_zh_sources
+from texlate.pipeline.artifacts import compile_en_pdf, zip_zh_sources
 from texlate.pipeline.config import PipelineCallbacks, RunConfig, RunResult, chunk_db_id
 from texlate.pipeline.llmfix import LlmFixer
 from texlate.pipeline.logfix import judge_unknown_envs

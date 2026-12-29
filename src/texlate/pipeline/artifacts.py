@@ -1,4 +1,4 @@
-"""TeX 修订版物化与产物打包辅助（``pipeline/_artifacts.py``）。
+"""TeX 修订版物化与产物打包辅助（``pipeline/artifacts.py``）。
 
 负责将译文拼接至 ``zh/``、基于不可变 ``base/`` 编译 ``en.pdf``、打包 ``zh-src.zip``、
 生成 ``dual.json``/``seqpos.json``/``sentmap.json``，以及在无 PDF 时生成回退 ``md.zip``。
@@ -26,10 +26,8 @@ from texlate.latex.reconstruct import (
     splice_emit_issues,
     strip_seq_marks,
 )
-from texlate.pipeline._chunks import chunk_to_in
-from texlate.pipeline._pdf_refs import copy_build_pdf, pdf_labels
-from texlate.pipeline._revision import save_revision
 from texlate.pipeline.candidate import candidate_write, publish_candidate
+from texlate.pipeline.chunks import chunk_to_in
 from texlate.pipeline.config import (
     SENTINELS,
     BuildArtifacts,
@@ -41,6 +39,8 @@ from texlate.pipeline.config import (
     zh_slot,
 )
 from texlate.pipeline.logfix import err_signatures
+from texlate.pipeline.pdf_refs import copy_build_pdf, pdf_labels
+from texlate.pipeline.revision import save_revision
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

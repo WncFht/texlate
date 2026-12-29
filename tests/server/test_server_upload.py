@@ -144,7 +144,7 @@ class TestDocPipeline:
     ) -> list[dict[str, object]]:
         """``texlate.pipeline.doc.aexport_document`` 替换件：写假 dst + 放一炮 on_result。"""
         import texlate.pipeline.doc as pipe_doc  # noqa: PLC0415
-        from texlate.export.common import ExportReport  # noqa: PLC0415
+        from texlate.formats.common import ExportReport  # noqa: PLC0415
         from texlate.llm.types import ChunkResult  # noqa: PLC0415
 
         calls: list[dict[str, object]] = []
@@ -228,7 +228,7 @@ class TestDocPipeline:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """DrmError → fault(unsupported_format, 非 retryable)——拒翻不爆炸。"""
-        from texlate.export.common import DrmError  # noqa: PLC0415
+        from texlate.formats.common import DrmError  # noqa: PLC0415
 
         self._fake_export(monkeypatch, raise_exc=DrmError("drm protected"))
         with self._live(tmp_path) as c:

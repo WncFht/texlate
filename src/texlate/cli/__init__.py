@@ -16,6 +16,6 @@ from texlate.cli import (  # noqa: F401
     version,
     web,
 )
-from texlate.cli._common import app
+from texlate.cli.common import app
 
 __all__ = ["app"]

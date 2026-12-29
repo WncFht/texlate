@@ -15,8 +15,8 @@ from texlate.arxiv.fetch import (
     AcquireStatus,
     Fetcher,
 )
-from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, app
-from texlate.cli._output import status
+from texlate.cli.common import _CLI_PATH, _DEFAULT_CACHE, app
+from texlate.cli.output import status
 from texlate.core.config import ENV_OFFLINE, env_flag
 
 

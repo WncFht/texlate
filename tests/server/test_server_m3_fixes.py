@@ -219,7 +219,7 @@ class TestB3HealthBuildStamp:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """无 git/非仓路径 → ``""``（源码树外安装不炸）。"""
-        monkeypatch.setattr("texlate.server._http_errors.shutil.which", lambda _n: None)
+        monkeypatch.setattr("texlate.server.http.errors.shutil.which", lambda _n: None)
         assert http_mod._probe_git_commit() == ""  # noqa: SLF001
 
     def test_server_mode_health_minimal(self, server_client: TestClient) -> None:

@@ -20,7 +20,7 @@ from texlate.llm.mock import MockTranslator, unwrap_untrusted
 from texlate.llm.runner import XlatPipeline
 from texlate.llm.state import StateStore
 from texlate.llm.types import ChunkResult
-from texlate.pipeline._chunks import chunk_to_in
+from texlate.pipeline.chunks import chunk_to_in
 
 _FUSE_RX = re.compile(r"\\textbf\{?(\[\[[A-Z]+_\d+\]\])\}?")
 _FUSE_TO = r"\\te\1xtbf"

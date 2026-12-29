@@ -8,7 +8,7 @@ import zipfile
 import httpx
 import typer
 
-from texlate.cli._common import app
+from texlate.cli.common import app
 from texlate.compile import toolchain
 
 tools_app = typer.Typer(

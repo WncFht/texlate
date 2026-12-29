@@ -12,7 +12,7 @@ import json
 import time
 from typing import Any
 
-from texlate.server.store._common import StoreError, _Repo
+from texlate.server.store.common import StoreError, _Repo
 
 #: payload 序列化后字节上限（与 DDL CHECK 一致，API 层先校验，存储层兜底）。
 KEPT_PAYLOAD_MAX = 65536

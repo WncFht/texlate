@@ -9,7 +9,7 @@ hover 直连 S2/OpenAlex——免 key 池 429
 
 机会型面：任一上游失败 ``degraded=true`` 仍 200 尽力返回——绝不 502
 打错误面（卡字段缺位前端静默隐藏）。缓存 ``_TtlCache``（单源
-``texlate.server._ttlcache``）双桶：命中 24h、miss 负缓存 10min
+``texlate.server.ttlcache``）双桶：命中 24h、miss 负缓存 10min
 （429 风暴期不重复鞭尸上游）。httpx client 按 loop 分桶 +
 ``_aclose_clients`` lifespan 钩——跨环复用炸 "attached to a
 different loop"（discover.py 同款坑，池机制同在 ``_ttlcache``）。
@@ -25,10 +25,9 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.server import bibexport
-from texlate.server._common import norm_doi, src_tar_path
-from texlate.server._ttlcache import LoopClientPool, _TtlCache
+from texlate.server.common import norm_doi, src_tar_path
 from texlate.server.http import _api_error
+from texlate.server.reader import bibexport
 from texlate.server.schemas.refs import (
     KeptRef,
     KeptRefPutRequest,
@@ -39,6 +38,7 @@ from texlate.server.schemas.refs import (
     RefsLookupResponse,
 )
 from texlate.server.store import StoreError
+from texlate.server.ttlcache import LoopClientPool, _TtlCache
 
 if TYPE_CHECKING:
     import httpx
@@ -81,7 +81,7 @@ def _new_client() -> httpx.AsyncClient:
 
 #: loop 分桶 AsyncClient——连接池绑创建时 running loop（跨环复用炸
 #: "attached to a different loop"）；桶管理/死环摘除/收尾单源
-#: ``LoopClientPool``（``texlate.server._ttlcache``）
+#: ``LoopClientPool``（``texlate.server.ttlcache``）
 _clients = LoopClientPool(_new_client, label="refs")
 
 

@@ -756,7 +756,7 @@ def plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     又在 import 时已按当时环境冻结，运行期摘 env 不改已缓存的色域——须置
     None 让 ``style.render`` 走无色路径。
     """
-    from texlate.cli._output import console  # noqa: PLC0415
+    from texlate.cli.output import console  # noqa: PLC0415
 
     for key in ("FORCE_COLOR", "TTY_COMPATIBLE"):
         monkeypatch.delenv(key, raising=False)

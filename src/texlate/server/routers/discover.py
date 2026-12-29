@@ -17,7 +17,6 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.server._ttlcache import LoopClientPool, _TtlCache
 from texlate.server.http import _api_error
 from texlate.server.schemas.discover import (
     FEED_INTERVALS,
@@ -26,6 +25,7 @@ from texlate.server.schemas.discover import (
     DiscoverHit,
     DiscoverOverviewResponse,
 )
+from texlate.server.ttlcache import LoopClientPool, _TtlCache
 
 if TYPE_CHECKING:
     import httpx
@@ -46,7 +46,7 @@ _SEARCH_Q_MAX = 200
 
 #: 进程内 TTL 缓存——feed 10min、搜索 2min、导读 30min、OG 字节 24h。
 #: 都是只读公共数据的弱新鲜度面；容量上界防内存账失控。
-#: （``_TtlCache``/loop 分桶池单源在 ``texlate.server._ttlcache``）
+#: （``_TtlCache``/loop 分桶池单源在 ``texlate.server.ttlcache``）
 _feed_cache = _TtlCache[dict[str, Any]](ttl=600, max_entries=64)
 _search_cache = _TtlCache[list[dict[str, Any]]](ttl=120, max_entries=256)
 _overview_cache = _TtlCache[dict[str, Any]](ttl=1800, max_entries=256)

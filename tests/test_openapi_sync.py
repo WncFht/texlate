@@ -41,7 +41,7 @@ from texlate.server.schemas import (
     SSE_EVENT_TYPES,
     URL_KIND,
 )
-from texlate.server.store import _common as store_common
+from texlate.server.store import common as store_common
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -408,7 +408,7 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
                 )
             pytest.fail(f"unexpected path: {path}")
 
-    from texlate.server._ttlcache import _TtlCache  # noqa: PLC0415
+    from texlate.server.ttlcache import _TtlCache  # noqa: PLC0415
 
     monkeypatch.setattr(disc_mod, "_feed_cache", _TtlCache(ttl=60, max_entries=8))
     monkeypatch.setattr(disc_mod, "_search_cache", _TtlCache(ttl=60, max_entries=8))

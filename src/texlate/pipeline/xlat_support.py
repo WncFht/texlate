@@ -1,4 +1,4 @@
-"""L2 翻译支撑原语：术语表分层加载、冻结前缀持久化、用量计量与客户端收集（``pipeline/_xlat_support.py``）。"""
+"""L2 翻译支撑原语：术语表分层加载、冻结前缀持久化、用量计量与客户端收集（``pipeline/xlat_support.py``）。"""
 
 from __future__ import annotations
 

@@ -10,7 +10,7 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING
 
-from texlate.server.store._common import _qmarks, _Repo
+from texlate.server.store.common import _qmarks, _Repo
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

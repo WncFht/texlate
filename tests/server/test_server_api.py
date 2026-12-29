@@ -230,7 +230,7 @@ class TestUpload:
     def test_oversize_413(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("texlate.server.http.UPLOAD_CAP", 16)
+        monkeypatch.setattr("texlate.server.http.multipart.UPLOAD_CAP", 16)
         r = client.post(
             "/api/upload",
             files={"file": ("main.tex", MINI_TEX.encode(), "text/plain")},

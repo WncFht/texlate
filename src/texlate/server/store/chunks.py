@@ -10,7 +10,7 @@ import json
 from typing import Any
 
 from texlate.core.sent_split import normalize_sent_groups
-from texlate.server.store._common import CHUNKS_PAGE_MAX, _qmarks, _Repo, _set_clause
+from texlate.server.store.common import CHUNKS_PAGE_MAX, _qmarks, _Repo, _set_clause
 
 
 def _encode_sent_groups(val: object) -> str | None:

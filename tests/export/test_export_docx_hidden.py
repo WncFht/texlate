@@ -14,7 +14,7 @@ import pytest
 from docx import Document
 from docx.oxml.parser import parse_xml
 
-from texlate.export.docx import iter_units
+from texlate.formats.docx import iter_units
 
 if TYPE_CHECKING:
     from pathlib import Path

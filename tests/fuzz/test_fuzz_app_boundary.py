@@ -584,9 +584,9 @@ class TestContentLengthLies:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """CL 报小体真大：预检被绕，流式闸仍按实收字节 413。"""
-        import texlate.server.http as http_mod  # noqa: PLC0415 -- 测试内补丁对象
+        import texlate.server.http.multipart as multipart_mod  # noqa: PLC0415 -- 测试内补丁对象
 
-        monkeypatch.setattr(http_mod, "UPLOAD_CAP", 16)
+        monkeypatch.setattr(multipart_mod, "UPLOAD_CAP", 16)
         body = _mp([_file_part(b"y" * (128 * 1024), filename="big.bin")])
         r = client.post(
             "/api/upload",

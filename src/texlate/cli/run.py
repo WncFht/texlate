@@ -13,9 +13,9 @@ from typing import Annotated
 import typer
 
 from texlate.arxiv.fetch import AcquireStatus
-from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, _is_dir, app
-from texlate.cli._output import CliSink, console, status
+from texlate.cli.common import _CLI_PATH, _DEFAULT_CACHE, _is_dir, app
 from texlate.cli.fetch import _acquire, _echo_acquire
+from texlate.cli.output import CliSink, console, status
 from texlate.cli.thin import _thin_run
 from texlate.compile.engine.route import ENGINE_NAMES
 from texlate.core.config import ENV_OFFLINE, env_flag

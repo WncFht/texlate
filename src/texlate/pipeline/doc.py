@@ -1,6 +1,6 @@
 """L2 DOCX/EPUB 原生异步双语翻译编排（``pipeline/doc.py``）。
 
-直接 ``await texlate.export.aexport_document(...)``，并将实际模型名透传至
+直接 ``await texlate.formats.aexport_document(...)``，并将实际模型名透传至
 ``StateStore``，避免嵌套事件循环。
 """
 
@@ -10,8 +10,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from texlate.export import aexport_document
-from texlate.export.common import ExportError, ExportReport
+from texlate.formats import aexport_document
+from texlate.formats.common import ExportError, ExportReport
 from texlate.llm.translator import call_translator
 from texlate.pipeline.config import PipelineCallbacks
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from texlate.export.common import GlossaryArg
+    from texlate.formats.common import GlossaryArg
     from texlate.llm.translator import Translator
     from texlate.llm.types import ChunkResult
 
