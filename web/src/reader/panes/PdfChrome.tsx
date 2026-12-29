@@ -1,5 +1,5 @@
 /**
- * PDF 侧边辅助控件：包含按需懒渲染的缩略图/大纲/附件侧栏（PdfSidebar）、
+ * PDF 侧边辅助控件：包含按需懒渲染的缩略图/大纲/书签/附件侧栏（PdfSidebar）、
  * 页内查找栏（FindBar）与文档元信息弹层（DocInfo）。
  */
 
@@ -17,6 +17,7 @@ import { AnnotationEditorType } from "pdfjs-dist";
 import type { PdfDocMeta, PdfOutlineNode, PdfSession } from "../pdf/pdfSession";
 import { parenText, t } from "../../i18n";
 import Icon from "../../components/Icon";
+import PdfBookmarks from "./PdfBookmarks";
 import { fmtBytes } from "../../taskFiles";
 import {
     FIND_STATE,
@@ -27,7 +28,7 @@ import {
     type FindCount,
 } from "../logic/paneUtils";
 
-export type SideTab = "thumbs" | "outline" | "attach";
+export type SideTab = "thumbs" | "outline" | "bookmarks" | "attach";
 
 const THUMB_W = 136;
 
@@ -294,6 +295,11 @@ export function PdfSidebar(props: {
             label: t.pane.outline,
         },
         {
+            key: "bookmarks",
+            icon: <Icon name="bookmark" size={15} />,
+            label: t.pane.bookmarks,
+        },
+        {
             key: "attach",
             icon: <Icon name="paperclip" size={15} />,
             label: t.pane.attach,
@@ -414,6 +420,9 @@ export function PdfSidebar(props: {
                                 </Show>
                             </div>
                         )}
+                    </Show>
+                    <Show when={tab() === "bookmarks" && props.session()} keyed>
+                        {(session) => <PdfBookmarks session={session} />}
                     </Show>
                     <Show when={tab() === "attach"}>
                         <div class="side-fill side-body">

@@ -74,6 +74,7 @@ export interface PdfPageViewLike {
 }
 
 export interface PdfSession {
+    readonly url: string;
     readonly eventBus: EventBus;
     readonly linkService: PDFLinkService;
     readonly findController: PDFFindController;
@@ -392,6 +393,7 @@ export function createPdfSession(opts: {
     };
 
     return {
+        url: opts.url,
         eventBus,
         linkService,
         findController,

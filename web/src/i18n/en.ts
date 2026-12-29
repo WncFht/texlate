@@ -386,6 +386,14 @@ export const t = {
         rail: "Document panel",
         thumbs: "Thumbnails",
         outline: "Outline",
+        bookmarks: "Bookmarks",
+        addBookmark: "Bookmark page {n}",
+        removeBookmark: "Unmark page {n}",
+        bookmarkPage: "Page {n}",
+        bookmarkHint:
+            "Bookmarks stay in this browser, separately for each PDF.",
+        bookmarkError:
+            "Browser storage is unavailable. Check site data settings.",
         attach: "Attachments",
         find: "Find",
         info: "Document info",

@@ -27,6 +27,7 @@ export type IconName =
     | "moreHorizontal"
     | "help"
     | "bookRefs"
+    | "bookmark"
     | "grid"
     | "list"
     | "paperclip"
@@ -177,6 +178,10 @@ const renderPaths = (name: IconName): JSX.Element => {
                     <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
                     <line x1="12" y1="17" x2="12.01" y2="17" />
                 </>
+            );
+        case "bookmark":
+            return (
+                <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z" />
             );
         case "bookRefs":
             return (

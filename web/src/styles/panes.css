@@ -192,7 +192,27 @@
     cursor: default;
 }
 
-/* 附件 */
+.side-bookmarks .bookmark-toggle {
+    position: sticky;
+    top: 0;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 8px 4px;
+    background: var(--panel);
+    color: var(--cinnabar-deep);
+}
+
+.side-bookmarks .att-item {
+    color: var(--ink);
+    font-size: 13px;
+}
+
+.side-bookmarks .att-item[aria-current] {
+    border-color: var(--cinnabar);
+    color: var(--cinnabar-deep);
+}
+
+/* 书签与附件共用的列表 */
 
 .att-list {
     list-style: none;
