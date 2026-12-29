@@ -3,13 +3,49 @@
    默认 3 张预览可读），窄屏/缩放自动降列；rank 编号保榜单序列感。 */
 
 /* 控制行：sort chips + interval chips + 密度步进 + 右置搜索框
-   （复用任务页 .task-chip 族） */
+   （复用任务页 .task-chip 族；统一 34px 高只在本页生效） */
 .disc-controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 16px;
+    gap: 10px;
+    margin-bottom: 18px;
+}
+
+.disc-controls .task-chips {
+    max-width: 100%;
+    height: 34px;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+}
+
+.disc-controls .task-chip {
+    flex: none;
+    padding: 0 11px;
+    font-size: 13px;
+    border-radius: 7px;
+}
+
+.disc-controls .task-chip:hover:not(.on) {
+    color: var(--ink);
+}
+
+.disc-controls .task-chip.on {
+    font-weight: 500;
+}
+
+.disc-controls .task-chip:focus-visible {
+    outline-offset: -2px;
+}
+
+/* 与 base.css 的 .segmented 暗色同一配比：滑块恒亮于槽 */
+html[data-theme="dark"] .disc-controls .task-chips {
+    background: color-mix(in srgb, var(--ink) 5%, var(--paper));
+}
+
+html[data-theme="dark"] .disc-controls .task-chip.on {
+    background: color-mix(in srgb, var(--ink) 16%, var(--paper));
 }
 
 /* 密度步进：− n +，与 chips 同高同线的联排小控件 */
@@ -17,14 +53,15 @@
     flex: none;
     display: flex;
     align-items: center;
-    background: var(--panel);
+    height: 34px;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: 9px;
 }
 
 .ax-den-btn {
-    padding: 5px 10px;
-    font-size: 13px;
+    align-self: stretch;
+    padding: 0 10px;
+    font-size: 14px;
     line-height: 1;
     color: var(--ink-2);
     background: none;
@@ -44,7 +81,7 @@
 .ax-den-btn:focus-visible {
     outline: 2px solid var(--cinnabar);
     outline-offset: -2px;
-    border-radius: 5px;
+    border-radius: 8px;
 }
 
 .ax-den-n {
@@ -56,14 +93,21 @@
 }
 
 .disc-search {
+    flex: 0 1 260px;
     margin-left: auto;
     min-width: 200px;
-    padding: 6px 10px;
+    height: 34px;
+    padding: 0 12px;
     font-size: 13px;
     color: var(--ink);
     background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 9px;
+}
+
+.disc-search::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
 }
 
 .disc-search:focus-visible {
@@ -79,13 +123,17 @@
     font-weight: 400;
     letter-spacing: 0;
     color: var(--ink-3);
-    margin-left: 8px;
 }
 
 /* ---- 卡网格 ---- */
+/* min(…, 100%)：每行 2 张的 430px 档在手机上不再把页面撑出横向滚动 */
 .ax-grid {
+    --ax-pad: 16px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(var(--ax-min, 316px), 1fr));
+    grid-template-columns: repeat(
+        auto-fill,
+        minmax(min(var(--ax-min, 316px), 100%), 1fr)
+    );
     gap: 14px;
 }
 
@@ -95,7 +143,7 @@
     min-width: 0;
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     transition:
         border-color 0.14s ease,
@@ -104,10 +152,17 @@
 
 .ax-card:hover {
     border-color: var(--line-strong);
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-sm);
 }
 
 /* 高密度（≥5 列）：收起摘要与次要外链，防卡底操作行溢出 */
+.ax-grid.dense {
+    --ax-pad: 12px;
+}
+.ax-grid.dense .ax-card-title {
+    font-size: 14px;
+    -webkit-line-clamp: 4;
+}
 .ax-grid.dense .ax-card-desc,
 .ax-grid.dense .ax-link {
     display: none;
@@ -124,31 +179,39 @@
     text-decoration: none;
 }
 
-/* 预览：全宽出血 + 16:9；源图是竖版首页（816×1056）——cover + 顶锚
+/* 卡片 overflow:hidden 会裁掉外扩焦点环——画到内侧 */
+.ax-card-top:focus-visible {
+    outline-offset: -2px;
+    border-radius: 11px 11px 0 0;
+}
+
+/* 预览：全宽出血 + 2:1；源图是竖版首页（816×1056）——cover + 顶锚
    露出 标题/作者/摘要开头 而不是页面中段；onLoad 翻 opacity 淡入 */
 .ax-thumb {
     width: 100%;
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 2 / 1;
     object-fit: cover;
     object-position: top;
     display: block;
     background: var(--paper-2);
+    border-bottom: 1px solid var(--line);
     opacity: 0;
     transition: opacity 0.3s ease;
 }
 
-/* 缩略图缺席/失败占位：保持 16:9 高度对齐，展示等宽 arXiv ID */
+/* 整屏白纸首页在暗色界面里过亮，压一档 */
+html[data-theme="dark"] .ax-thumb {
+    filter: brightness(0.86);
+}
+
+/* 缩略图缺席/失败占位：保持 2:1 高度对齐，展示等宽 arXiv ID */
 .ax-thumb-ph {
     width: 100%;
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 2 / 1;
     display: grid;
     place-items: center;
     padding: 12px;
-    background: linear-gradient(
-        135deg,
-        var(--paper-2),
-        color-mix(in srgb, var(--paper-2) 60%, var(--panel))
-    );
+    background: color-mix(in srgb, var(--ink) 4%, var(--panel));
     border-bottom: 1px solid var(--line);
     font-family: var(--font-mono);
     font-size: 12px;
@@ -161,64 +224,72 @@
     align-items: baseline;
     gap: 8px;
     min-width: 0;
-    padding: 10px 12px 0;
+    padding: calc(var(--ax-pad) - 2px) var(--ax-pad) 0;
 }
 
-/* rank 编号：衬线页码数字——榜单真序列，不是装饰 */
+/* rank 编号：页码数字——榜单真序列，不是装饰 */
 .ax-rank {
     flex: none;
     font-family: var(--font-serif);
-    font-size: 13px;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--ink-3);
 }
 
 .ax-card-title {
     font-family: var(--font-serif);
-    font-size: 15px;
+    font-size: 16px;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 1.45;
     margin: 0;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-
-.ax-card-desc {
-    font-size: 12.5px;
-    color: var(--ink-2);
-    line-height: 1.55;
-    margin: 6px 0 0;
-    padding: 0 12px;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
 
+.ax-card-desc {
+    font-size: 13px;
+    color: var(--ink-2);
+    line-height: 1.65;
+    margin: 8px var(--ax-pad) 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* 数据一行、动作一行：两者挤同排时 meta 总被截断，动作也对不齐 */
 .ax-card-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: auto;
-    padding: 10px 12px 12px;
+    gap: 9px 8px;
+    margin: 12px var(--ax-pad) 0;
+    padding: 10px 0 12px;
+    border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
     font-size: 12px;
 }
 
-/* meta 行（浏览·日期·stars 拼串）：让位动作组，自身截断 */
-.ax-meta {
+/* meta 行（浏览·日期·stars 拼串） */
+.ax-card-foot .ax-meta {
+    flex: 1 0 100%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
 }
 
 .ax-foot-actions {
-    flex: none;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
 }
 
@@ -256,13 +327,13 @@
 
 .ax-skel .sk-img {
     width: 100%;
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 2 / 1;
 }
 
 .ax-skel .sk-line {
     height: 13px;
     border-radius: 4px;
-    margin: 12px 12px 0;
+    margin: 12px var(--ax-pad) 0;
 }
 
 .ax-skel .sk-line.short {
@@ -276,15 +347,48 @@
     padding: 0;
 }
 
-/* 窄屏：搜索框独占一行，卡内动作组只留主按钮 */
+/* 窄屏：搜索提到首行整宽；榜单与时间窗各占一行，放不下就横滑不折行 */
 @media (max-width: 640px) {
     .disc-search {
+        order: -1;
+        flex: 1 0 100%;
         margin-left: 0;
-        width: 100%;
+        height: 40px;
     }
 
-    .ax-card-foot .ax-link {
-        display: none;
+    .ax-grid {
+        --ax-pad: 14px;
+        gap: 12px;
+    }
+    .ax-thumb,
+    .ax-thumb-ph,
+    .ax-skel .sk-img {
+        aspect-ratio: 5 / 2;
+    }
+    .ax-card-desc {
+        font-size: 14px;
+    }
+
+    .disc-controls {
+        gap: 8px;
+        margin-bottom: 16px;
+    }
+
+    .disc-controls .task-chips {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .disc-controls .task-chip {
+        padding: 0 8px;
+    }
+}
+
+/* iOS 对小于 16px 的输入框会自动放大整页 */
+@media (pointer: coarse) {
+    .disc-search {
+        font-size: 16px;
     }
 }
 
@@ -334,11 +438,11 @@
 .disc-hit {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: 14px;
+    padding: 12px 16px;
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 12px;
     transition:
         border-color 0.14s ease,
         box-shadow 0.14s ease;
@@ -346,7 +450,7 @@
 
 .disc-hit:hover {
     border-color: var(--line-strong);
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow-sm);
 }
 
 .disc-hit-body {
@@ -358,8 +462,8 @@
 }
 
 .disc-hit-title {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 500;
     color: inherit;
     text-decoration: none;
     transition: color 0.14s ease;

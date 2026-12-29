@@ -7,7 +7,13 @@ import {
     onMount,
     Show,
 } from "solid-js";
-import { api, type DiscoverHit, type DiscoverPaper } from "../api/client";
+import {
+    api,
+    type DiscoverHit,
+    type DiscoverPaper,
+    type LibraryResponse,
+    type DiscoverCategory,
+} from "../api/client";
 import { createDebouncedAxSearch } from "../arxivSearch";
 import { taskStore } from "../stores/tasks";
 import { canRead, matchesPaper, paperLabel, searchWords } from "../library";
@@ -22,6 +28,15 @@ import {
 } from "../discover/feed";
 import { RefTaskChip } from "../components/RefTaskChip";
 import { t } from "../i18n";
+import { parseArxivId } from "../home/search";
+import { recommendations } from "../discover/interests";
+import TopicPicker, {
+    catalogMap,
+    displayName,
+    selectedTopics,
+    setSelectedTopics,
+} from "../discover/TopicPicker";
+import Icon from "../components/Icon";
 
 const PAGE_SIZE = 24;
 
@@ -63,13 +78,20 @@ let feedSeq = 0;
 // ---- 第一页 sessionStorage SWR：reload/超 TTL 先即渲缓存再后台纠偏 ----
 // 缓存读写/去重纯函数在 discover/feed.ts（TTL/容量常量同出一处，vitest 直测）
 
-const feedCacheKey = () => `${sort()}|${interval()}`;
+// 全学科沿用 sort|interval，筛选后的缓存与选择顺序无关。
+const feedCacheKey = () =>
+    [sort(), interval(), ...selectedTopics().slice().sort()].join("|");
+const [personal, setPersonal] = createSignal(false);
 
 const cardDesc = (p: DiscoverPaper): string => {
     const summary = p.paper_summary as
         { feedDescription?: string; summary?: string } | undefined;
     return (
-        p.feed_description || summary?.feedDescription || summary?.summary || ""
+        p.feed_description ||
+        summary?.feedDescription ||
+        summary?.summary ||
+        p.abstract ||
+        ""
     );
 };
 
@@ -143,6 +165,40 @@ const SkelCards = (props: { n: number }) => (
 );
 
 export default function Discover() {
+    const [catalog, setCatalog] = createSignal<DiscoverCategory[]>([]);
+    const [library, setLibrary] = createSignal<LibraryResponse>();
+    const [catalogError, setCatalogError] = createSignal(false);
+    const loadCatalog = async () => {
+        try {
+            setCatalog(await api.discoverTopics());
+            setCatalogError(false);
+        } catch {
+            setCatalogError(true);
+        }
+    };
+    const lookup = createMemo(() => catalogMap(catalog()));
+    const suggestions = createMemo(() => {
+        const data = library();
+        return data && personal()
+            ? recommendations(papers(), taskStore.state.tasks, data, lookup())
+            : [];
+    });
+    const reasons = createMemo(
+        () => new Map(suggestions().map((r) => [r.paper, r.reason])),
+    );
+    const visible = createMemo(() =>
+        personal() ? suggestions().map((r) => r.paper) : papers(),
+    );
+    const pickTopics = (values: string[]) => {
+        const previous = feedCacheKey();
+        setSelectedTopics(values);
+        setPersonal(false);
+        if (feedCacheKey() !== previous) resetFeed();
+    };
+    const showPersonal = () => {
+        pickTopics([]);
+        setPersonal(true);
+    };
     // 浏览器默认 lazy 在长列表上仍会一次请求数屏大图，只预取视口附近的卡片。
     const thumbs =
         typeof IntersectionObserver === "undefined"
@@ -192,6 +248,7 @@ export default function Discover() {
                 interval: interval(),
                 page: p,
                 pageSize: PAGE_SIZE,
+                topics: selectedTopics(),
             });
             // 被顶替的响应整包丢弃——数据/状态/lastFeedAt 都不落
             if (seq !== feedSeq) return;
@@ -254,6 +311,11 @@ export default function Discover() {
     };
 
     onMount(() => {
+        void loadCatalog();
+        void api
+            .library()
+            .then(setLibrary)
+            .catch(() => setPersonal(false));
         if (scroller) {
             scroller.scrollTop = scrollY;
             const remember = () => {
@@ -290,6 +352,19 @@ export default function Discover() {
                 {t.discover.title}
                 <span class="ax-via">{t.discover.via}</span>
             </h1>
+            <Show when={!searching()}>
+                <TopicPicker
+                    categories={catalog()}
+                    failed={catalogError()}
+                    retry={() => void loadCatalog()}
+                    onPick={pickTopics}
+                    personalized={personal()}
+                    onPersonal={showPersonal}
+                    canPersonalize={
+                        !!library() && !!taskStore.state.tasks.length
+                    }
+                />
+            </Show>
             <div class="disc-controls">
                 <div
                     class="task-chips"
@@ -474,6 +549,22 @@ export default function Discover() {
                         </button>
                     </div>
                 </Show>
+                <Show when={personal()}>
+                    <p class="personal-note">
+                        <Icon name="sparkle" size={15} />
+                        {t.topics.why}
+                    </p>
+                    <Show
+                        when={
+                            !visible().length &&
+                            papers().length &&
+                            !loading() &&
+                            library()
+                        }
+                    >
+                        <p class="disc-empty">{t.topics.empty}</p>
+                    </Show>
+                </Show>
                 <div
                     class="ax-grid"
                     classList={{ dense: density() >= 5 }}
@@ -481,9 +572,18 @@ export default function Discover() {
                     aria-busy={loading()}
                     style={{ "--ax-min": `${COL_MIN[density()]}px` }}
                 >
-                    <For each={papers()}>
+                    <For each={visible()}>
                         {(p, i) => {
                             const id = cardId(p);
+                            const tradable = parseArxivId(id);
+                            const tags = () =>
+                                (p.topics ?? [])
+                                    .filter(
+                                        (k) =>
+                                            lookup().has(k) &&
+                                            k !== "Computer Science",
+                                    )
+                                    .slice(0, 3);
                             const meta = cardMeta(p);
                             const showThumb = () =>
                                 Boolean(
@@ -498,7 +598,9 @@ export default function Discover() {
                                         class="ax-card-top"
                                         href={
                                             id
-                                                ? `https://arxiv.org/abs/${id}`
+                                                ? tradable
+                                                    ? `https://arxiv.org/abs/${tradable}`
+                                                    : `https://www.alphaxiv.org/abs/${id}`
                                                 : undefined
                                         }
                                         target="_blank"
@@ -567,23 +669,71 @@ export default function Discover() {
                                             </p>
                                         </Show>
                                     </a>
+                                    <Show when={reasons().get(p)}>
+                                        {(reason) => (
+                                            <div class="match-reason">
+                                                <Icon
+                                                    name="sparkle"
+                                                    size={14}
+                                                />
+                                                {reason()}
+                                            </div>
+                                        )}
+                                    </Show>
+                                    <Show when={tags().length}>
+                                        <div class="ax-tags">
+                                            <For each={tags()}>
+                                                {(tag) => (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            pickTopics([tag])
+                                                        }
+                                                        title={displayName(
+                                                            lookup(),
+                                                            tag,
+                                                        )}
+                                                    >
+                                                        {tag.includes(".")
+                                                            ? tag
+                                                            : displayName(
+                                                                  lookup(),
+                                                                  tag,
+                                                              )}
+                                                    </button>
+                                                )}
+                                            </For>
+                                        </div>
+                                    </Show>
                                     <div class="ax-card-foot">
                                         <span class="muted ax-meta">
                                             {meta}
                                         </span>
                                         <Show when={id}>
                                             <span class="ax-foot-actions">
-                                                <RefTaskChip
-                                                    arxivId={id}
-                                                    onTranslate={() =>
-                                                        navigate(
-                                                            hrefOf({
-                                                                page: "home",
-                                                                arxivId: id,
-                                                            }),
-                                                        )
+                                                <Show
+                                                    when={tradable}
+                                                    fallback={
+                                                        <span class="ax-only">
+                                                            {
+                                                                t.topics
+                                                                    .notImported
+                                                            }
+                                                        </span>
                                                     }
-                                                />
+                                                >
+                                                    <RefTaskChip
+                                                        arxivId={id}
+                                                        onTranslate={() =>
+                                                            navigate(
+                                                                hrefOf({
+                                                                    page: "home",
+                                                                    arxivId: id,
+                                                                }),
+                                                            )
+                                                        }
+                                                    />
+                                                </Show>
                                                 <a
                                                     class="ax-link"
                                                     href={`https://www.alphaxiv.org/abs/${id}`}
