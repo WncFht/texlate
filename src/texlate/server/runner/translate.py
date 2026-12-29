@@ -256,16 +256,20 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         prefix = seg_cache.bind_document(inputs, config, glossary)
     # bind_document 可能已包好词表缓存写入；只在流水线实际抽词时计时。
     extract = config.auto_glossary_fn
+    sticky_gloss_notice = False
     if extract is not None and prefix is None and not plain_only:
 
         async def extract_with_progress(texts: list[str]) -> dict[str, str]:
+            nonlocal sticky_gloss_notice
             report("正在提取全文术语")
             try:
                 terms = await extract(texts)
             except TimeoutError:
+                sticky_gloss_notice = True
                 report("术语提取超时，继续翻译正文")
                 raise
             except Exception:
+                sticky_gloss_notice = True
                 report("术语提取失败，继续翻译正文")
                 raise
             finally:
@@ -297,8 +301,8 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     reported_retries = 0
     next_report = 0.0
 
-    def _flush_now() -> None:
-        nonlocal progress, reported_retries, next_report
+    def _flush_now(*, emit_stage: bool = True) -> None:
+        nonlocal progress, reported_retries, next_report, sticky_gloss_notice
         live_real = int(usage.get("prompt_tokens", 0) or 0) + int(
             usage.get("completion_tokens", 0) or 0
         )
@@ -315,10 +319,14 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         if counts is not None:
             progress = counts["progress"]
         calls = usage.get("by_stage", {}).get("retry", {}).get("calls", 0)
-        if calls > reported_retries and time.monotonic() >= next_report:
+        if emit_stage and calls > reported_retries and time.monotonic() >= next_report:
             reported_retries = calls
             next_report = time.monotonic() + _RETRY_REPORT_SECONDS
+            sticky_gloss_notice = False
             report(f"正在翻译正文，累计 {calls} 次修复请求")
+        elif emit_stage and sticky_gloss_notice and counts is not None:
+            sticky_gloss_notice = False
+            report("正在翻译正文")
         if working is not None:
             sse_items.clear()
             if counts is not None:
@@ -379,7 +387,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             run_task.cancel()
             await asyncio.wait({run_task})
         with contextlib.suppress(Exception):
-            _flush_now()
+            _flush_now(emit_stage=False)
         snap = drain_usage_meter(usage)
         if snap["calls"] > 0:
             runner.store.usage.record_usage(task_id, model=str(row["model"]), **snap)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
@@ -213,10 +214,18 @@ class XlatPipeline:
             c.content for c in chunks if c.kind not in ("abstract", "section_title")
         ]
         ordered = abstracts + titles + others
+        started = time.monotonic()
         try:
             terms = await fn(ordered)
         except Exception as e:  # noqa: BLE001 -- 增强件失败只告警不致死
-            log.warning("auto-glossary extraction failed → 无 auto 层续跑: %s", e)
+            elapsed = time.monotonic() - started
+            detail = str(e).strip()
+            reason = (
+                f"{type(e).__name__}: {detail} ({elapsed:.1f}s)"
+                if detail
+                else f"{type(e).__name__} ({elapsed:.1f}s)"
+            )
+            log.warning("auto-glossary extraction failed → 无 auto 层续跑: %s", reason)
             return {}
         return terms or {}
 

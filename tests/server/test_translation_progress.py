@@ -92,3 +92,73 @@ async def test_translation_progress(
             assert not any("提取" in msg for msg in await run())
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("clean_env")
+@pytest.mark.parametrize(
+    ("error", "notice"),
+    [
+        (TimeoutError(), "术语提取超时，继续翻译正文"),
+        (ValueError("boom"), "术语提取失败，继续翻译正文"),
+    ],
+)
+async def test_autogloss_error_transitions_to_translating(
+    tmp_path: Path, error: Exception, notice: str
+) -> None:
+    store = mk_store(tmp_path)
+    runner = TaskRunner(store, EventBus(store), tmp_path)
+
+    class Translator:
+        model = "deepseek-v4.1-flash"
+
+        async def auto_glossary_fn(self, _texts: list[str]) -> dict[str, str]:
+            raise error
+
+        async def translate(self, **_kwargs: object) -> str:
+            return "这是符合条件的完整译文。"
+
+    try:
+        tid = new_task_id()
+        row = store.create_task(
+            task_id=tid,
+            kind="upload_tex",
+            target_lang="zh-CN",
+            model=Translator.model,
+            options={"auto_glossary": True},
+        )
+        root = tmp_path / "tasks" / tid
+        (root / "base").mkdir(parents=True)
+        store.chunks.insert_chunks(
+            tid,
+            [
+                mk_chunk_row(0, src_text="The reward is optimal for this policy."),
+                mk_chunk_row(1, src_text="The value function converges rapidly."),
+            ],
+        )
+        await run_translate_stage(
+            runner,
+            tid,
+            row,
+            Secrets(model=Translator.model),
+            root,
+            {},
+            None,
+            threading.Event(),
+            translator=Translator(),
+        )
+        stages = [
+            e["data"] for e in store.events.events_since(tid, 0) if e["type"] == "stage"
+        ]
+        messages = [s["message"] for s in stages]
+        progress = [s["progress"] for s in stages]
+        assert progress == sorted(progress)
+        assert notice in messages
+        assert messages.count("正在翻译正文") == 1
+        notice_idx = messages.index(notice)
+        translating_idx = messages.index("正在翻译正文")
+        assert notice_idx < translating_idx < len(messages) - 1
+        assert stages[translating_idx]["progress"] > stages[notice_idx]["progress"]
+        assert messages[-1] == "翻译完成"
+    finally:
+        store.close()
