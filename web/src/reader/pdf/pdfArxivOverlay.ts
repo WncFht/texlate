@@ -138,26 +138,28 @@ function scanNativeArxivLinks(
         ".annotationLayer section.linkAnnotation a[href]",
     );
     if (!anchors.length) return [];
+    // Read 阶段：集中完成全部属性与几何读取，避免与 dataset 写入交错引发强制同步回流。
     const pr = pageDiv.getBoundingClientRect();
     const canMeasure = pr.width > 0 && pr.height > 0;
+    const toClear: HTMLAnchorElement[] = [];
+    const toMark: HTMLAnchorElement[] = [];
     const out: NativeArxivRect[] = [];
     for (const a of anchors) {
         const href = (a.getAttribute("href") ?? "").trim();
-        if (!isArxivHref(href)) {
-            delete a.dataset.arxivNative;
-            continue;
-        }
-        const id = parseArxivId(href);
+        const id = isArxivHref(href) ? parseArxivId(href) : null;
         if (!id || isSameArxiv(id, curId)) {
-            delete a.dataset.arxivNative;
+            if (a.dataset.arxivNative !== undefined) toClear.push(a);
             continue;
         }
-        a.dataset.arxivNative = "1";
+        if (a.dataset.arxivNative !== "1") toMark.push(a);
         if (canMeasure) {
             const rect = normalizeRect(a.getBoundingClientRect(), pr);
             if (rect) out.push({ id, rect });
         }
     }
+    // Write 阶段：集中批量更新 dataset.arxivNative。
+    for (const a of toClear) delete a.dataset.arxivNative;
+    for (const a of toMark) a.dataset.arxivNative = "1";
     return out;
 }
 

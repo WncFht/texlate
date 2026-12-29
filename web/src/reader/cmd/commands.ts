@@ -1,195 +1,27 @@
-// commands —— 命令注册表内核（when 谓词编译器 + Registry）+ 阅读器内置命令表。
-// 合并原 cmd/cmdreg.ts + cmd/commands.ts，彻底删除 MENU_LABELS 临时垫片
-// （所有 menu.* 键已 100% 落地 i18n/zh.ts 与 en.ts）。
+// commands —— 命令注册表内核（类型安全谓词 Registry）+ 阅读器内置命令表。
+// 合并原 cmd/cmdreg.ts + cmd/commands.ts，彻底删除 MENU_LABELS 临时垫片与字符串 DSL 解析器。
 
-import { flattenCtx, type HitCtx, type PaneSide } from "./hitContext";
+import type { HitCtx, PaneSide } from "./hitContext";
 import { t, tPath } from "../../i18n";
 
-// ================================================================ when 求值
-
-export type Ctx = Record<string, unknown>;
-
-type Tok =
-    | { t: "key"; v: string }
-    | { t: "lit"; v: string | boolean }
-    | { t: "op"; v: "!" | "&&" | "||" | "==" | "!=" }
-    | { t: "lp" }
-    | { t: "rp" };
-
-type Ast =
-    | { k: "key"; v: string }
-    | { k: "not"; a: Ast }
-    | { k: "and" | "or"; a: Ast; b: Ast }
-    | { k: "eq" | "ne"; a: Ast; b: string | boolean };
-
-const TOKEN_RE =
-    /\s*(?:(==|!=|&&|\|\||!)|([()])|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|true|false)|([A-Za-z_][A-Za-z0-9_.-]*))/y;
-
-function lex(src: string): Tok[] {
-    const toks: Tok[] = [];
-    let i = 0;
-    while (i < src.length) {
-        TOKEN_RE.lastIndex = i;
-        const m = TOKEN_RE.exec(src);
-        if (!m || m.index !== i)
-            throw new Error(
-                `when: bad token at ${i} in ${JSON.stringify(src)}`,
-            );
-        i = TOKEN_RE.lastIndex;
-        if (m[1])
-            toks.push({
-                t: "op",
-                v: m[1] as "!" | "&&" | "||" | "==" | "!=",
-            });
-        else if (m[2] === "(") toks.push({ t: "lp" });
-        else if (m[2] === ")") toks.push({ t: "rp" });
-        else if (m[3] !== undefined) {
-            const s = m[3];
-            toks.push({
-                t: "lit",
-                v:
-                    s === "true"
-                        ? true
-                        : s === "false"
-                          ? false
-                          : s.slice(1, -1).replace(/\\(.)/g, "$1"),
-            });
-        } else toks.push({ t: "key", v: m[4]! });
-    }
-    return toks;
-}
-
-function parse(src: string): Ast {
-    const toks = lex(src);
-    let p = 0;
-    const peek = () => toks[p];
-    const eat = () => toks[p++];
-    const orExpr = (): Ast => {
-        let a = andExpr();
-        while (peek()?.t === "op" && (peek() as { v: string }).v === "||") {
-            eat();
-            a = { k: "or", a, b: andExpr() };
-        }
-        return a;
-    };
-    const andExpr = (): Ast => {
-        let a = unary();
-        while (peek()?.t === "op" && (peek() as { v: string }).v === "&&") {
-            eat();
-            a = { k: "and", a, b: unary() };
-        }
-        return a;
-    };
-    const unary = (): Ast => {
-        const t = peek();
-        if (t?.t === "op" && t.v === "!") {
-            eat();
-            return { k: "not", a: unary() };
-        }
-        return cmp();
-    };
-    const cmp = (): Ast => {
-        const a = primary();
-        const t = peek();
-        if (t?.t === "op" && (t.v === "==" || t.v === "!=")) {
-            eat();
-            const l = eat();
-            if (l?.t !== "lit")
-                throw new Error(
-                    `when: ${t.v} needs literal, got ${JSON.stringify(l)}`,
-                );
-            return { k: t.v === "==" ? "eq" : "ne", a, b: l.v };
-        }
-        return a;
-    };
-    const primary = (): Ast => {
-        const t = eat();
-        if (!t) throw new Error("when: unexpected end");
-        if (t.t === "key") return { k: "key", v: t.v };
-        if (t.t === "lp") {
-            const a = orExpr();
-            const r = eat();
-            if (r?.t !== "rp") throw new Error("when: missing )");
-            return a;
-        }
-        throw new Error(`when: unexpected ${JSON.stringify(t)}`);
-    };
-    const ast = orExpr();
-    if (p !== toks.length)
-        throw new Error(`when: trailing tokens in ${JSON.stringify(src)}`);
-    return ast;
-}
-
-function ev(a: Ast, ctx: Ctx): boolean {
-    switch (a.k) {
-        case "key":
-            return !!ctx[a.v];
-        case "not":
-            return !ev(a.a, ctx);
-        case "and":
-            return ev(a.a, ctx) && ev(a.b, ctx);
-        case "or":
-            return ev(a.a, ctx) || ev(a.b, ctx);
-        case "eq":
-            return eqVal(a.a, ctx) === a.b;
-        case "ne":
-            return eqVal(a.a, ctx) !== a.b;
-    }
-}
-const eqVal = (a: Ast, ctx: Ctx) =>
-    a.k === "key" ? (ctx[a.v] as string | boolean) : ev(a, ctx);
-
-const whenCache = new Map<string, (ctx: Ctx) => boolean>();
-export const whenCacheSize = () => whenCache.size;
-
-export function compileWhen(src: string): (ctx: Ctx) => boolean {
-    let f = whenCache.get(src);
-    if (!f) {
-        const ast = parse(src);
-        f = (ctx) => ev(ast, ctx);
-        whenCache.set(src, f);
-    }
-    return f;
-}
-
-export function evalWhen(src: string, ctx: Ctx): boolean {
-    return compileWhen(src)(ctx);
-}
-
-export function whenKeys(src: string): string[] {
-    const out: string[] = [];
-    const walk = (a: Ast) => {
-        if (a.k === "key") out.push(a.v);
-        else if (a.k === "not") walk(a.a);
-        else if (a.k === "and" || a.k === "or") {
-            walk(a.a);
-            walk(a.b);
-        } else walk(a.a);
-    };
-    walk(parse(src));
-    return out;
-}
-
-export interface Command<C extends Ctx = Ctx> {
+export interface Command<C = CmdCtx> {
     id: string;
     title: string;
-    when?: string;
-    enableWhen?: string;
+    when?: (ctx: C) => boolean;
+    enableWhen?: (ctx: C) => boolean;
     keys?: string[];
     sec?: string;
     bar?: boolean;
     run(ctx: C): void | Promise<void>;
 }
 
-export class Registry<C extends Ctx = Ctx> {
+export class Registry<C = CmdCtx> {
     private cmds: Command<C>[] = [];
     private byId = new Map<string, Command<C>>();
 
     register(cmd: Command<C>): this {
         if (this.byId.has(cmd.id))
             throw new Error(`cmdreg: duplicate id ${cmd.id}`);
-        if (cmd.when !== undefined) compileWhen(cmd.when);
-        if (cmd.enableWhen !== undefined) compileWhen(cmd.enableWhen);
         this.cmds.push(cmd);
         this.byId.set(cmd.id, cmd);
         return this;
@@ -211,15 +43,13 @@ export class Registry<C extends Ctx = Ctx> {
     }
 
     visible(ctx: C): Command<C>[] {
-        return this.cmds.filter(
-            (c) => c.when === undefined || compileWhen(c.when)(ctx),
-        );
+        return this.cmds.filter((c) => !c.when || c.when(ctx));
     }
     enabled(ctx: C): Command<C>[] {
         return this.visible(ctx).filter((c) => this.isEnabled(c, ctx));
     }
     isEnabled(cmd: Command<C>, ctx: C): boolean {
-        return cmd.enableWhen === undefined || compileWhen(cmd.enableWhen)(ctx);
+        return !cmd.enableWhen || cmd.enableWhen(ctx);
     }
     eval(ctx: C): Command<C>[] {
         return this.visible(ctx);
@@ -231,7 +61,7 @@ export class Registry<C extends Ctx = Ctx> {
     byKey(chord: string, ctx: C): Command<C> | undefined {
         for (const c of this.cmds) {
             if (!c.keys?.includes(chord)) continue;
-            if (c.when !== undefined && !compileWhen(c.when)(ctx)) continue;
+            if (c.when && !c.when(ctx)) continue;
             if (!this.isEnabled(c, ctx)) continue;
             return c;
         }
@@ -241,7 +71,7 @@ export class Registry<C extends Ctx = Ctx> {
     async run(id: string, ctx: C): Promise<boolean> {
         const c = this.byId.get(id);
         if (!c) return false;
-        if (c.when !== undefined && !compileWhen(c.when)(ctx)) return false;
+        if (c.when && !c.when(ctx)) return false;
         if (!this.isEnabled(c, ctx)) return false;
         await c.run(ctx);
         return true;
@@ -261,34 +91,15 @@ export class Registry<C extends Ctx = Ctx> {
     }
 }
 
-export function auditWhenKeys(
-    cmds: readonly Command[],
-    ctxKeys: readonly string[],
-): { id: string; clause: string; keys: string[] }[] {
-    const produced = new Set(ctxKeys);
-    const bad: { id: string; clause: string; keys: string[] }[] = [];
-    for (const c of cmds) {
-        for (const clause of ["when", "enableWhen"] as const) {
-            const src = c[clause];
-            if (src === undefined) continue;
-            const missing = [...new Set(whenKeys(src))].filter(
-                (k) => !produced.has(k),
-            );
-            if (missing.length) bad.push({ id: c.id, clause, keys: missing });
-        }
-    }
-    return bad;
-}
-
 // ================================================================ 内置命令表
 
-export interface CmdCtx extends Ctx {
+export interface CmdCtx {
     hit: HitCtx;
     deps: CmdDeps;
 }
 
 export function makeCmdCtx(hit: HitCtx, deps: CmdDeps): CmdCtx {
-    return { ...flattenCtx(hit), hit, deps };
+    return { hit, deps };
 }
 
 export interface CmdDeps {
@@ -350,7 +161,7 @@ export function registerCommands(
             sec: "sel",
             bar: true,
             keys: ["C"],
-            when: "sel.text",
+            when: (c) => !!c.hit.sel.trimmed,
             run: (c) => writeText(c.deps, c.hit.sel.text),
         },
         {
@@ -358,7 +169,10 @@ export function registerCommands(
             title: "menu.sel.copyPair",
             sec: "sel",
             bar: true,
-            when: "sel.text && sel.inChunk && chunk.counterpartAvail",
+            when: (c) =>
+                !!c.hit.sel.trimmed &&
+                c.hit.sel.inChunk &&
+                c.hit.chunk.counterpartAvail,
             run: (c) => {
                 const parts = c.hit.sel.chunks
                     .map((k) => pairTextOf(c, k))
@@ -375,21 +189,23 @@ export function registerCommands(
             sec: "sel",
             bar: true,
             keys: ["L"],
-            when: "sel.text && caps.findInPane",
+            when: (c) => !!c.hit.sel.trimmed && c.hit.caps.findInPane,
             run: (c) => c.deps.openFind?.(c.hit.sel.trimmed),
         },
         {
             id: "cite.card",
             title: "menu.cite.card",
             sec: "cite",
-            when: "cite.targetKind == 'bib' && (cite.entryText || cite.cardFillable)",
+            when: (c) =>
+                c.hit.cite.targetKind === "bib" &&
+                !!(c.hit.cite.entryText || c.hit.cite.cardFillable),
             run: (c) => c.deps.citeCard?.(c.hit.cite),
         },
         {
             id: "cite.jump",
             title: "menu.cite.jump",
             sec: "cite",
-            when: "cite.targetExists",
+            when: (c) => c.hit.cite.targetExists,
             run: (c) => c.deps.citeJump?.(c.hit.cite),
         },
         {
@@ -397,8 +213,11 @@ export function registerCommands(
             title: "menu.chunk.retx",
             sec: "chunk",
             bar: true,
-            when: "caps.retx && chunk.intSeq && sel.singleChunk",
-            enableWhen: "!chunk.pending",
+            when: (c) =>
+                c.hit.caps.retx &&
+                c.hit.chunk.intSeq !== null &&
+                c.hit.sel.singleChunk,
+            enableWhen: (c) => !c.hit.chunk.pending,
             run: (c) => {
                 if (c.hit.chunk.intSeq != null)
                     c.deps.retranslate?.(c.hit.chunk.intSeq);

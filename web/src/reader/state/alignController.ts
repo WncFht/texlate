@@ -96,6 +96,7 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
         host.handleOf(side)?.sentOverlay;
 
     const clearHover = () => {
+        if (hoverSide === null && hoverKey === null) return;
         hoverSide = null;
         hoverKey = null;
         overlayOf("en")?.clearHover();

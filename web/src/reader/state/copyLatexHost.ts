@@ -96,6 +96,7 @@ export function createCopyLatexHost(deps: {
     reg: Registry<CmdCtx>;
     setLatexCard(v: LatexCardState | null): void;
     chunkOf?(key: string): DualChunk | undefined;
+    hasOpenCard?(): boolean;
 }) {
     const { store, reg, setLatexCard } = deps;
 
@@ -313,7 +314,10 @@ export function createCopyLatexHost(deps: {
         title: "menu.sel.copyTex",
         sec: "sel",
         bar: true,
-        when: "sel.text && view != 'dom' && (sel.inChunk || view == 'pdf')",
+        when: (c) =>
+            !!c.hit.sel.trimmed &&
+            c.hit.view !== "dom" &&
+            (c.hit.sel.inChunk || c.hit.view === "pdf"),
         run: (c) => runSelLatex(c),
     });
 
@@ -579,30 +583,41 @@ export function createCopyLatexHost(deps: {
 
     const attachMathClick = (): (() => void) => {
         let downPt: { x: number; y: number } | null = null;
+        let moveRaf = 0;
+        let pendingMove: PointerEvent | null = null;
+        const cancelPendingMove = () => {
+            if (moveRaf) {
+                cancelAnimationFrame(moveRaf);
+                moveRaf = 0;
+            }
+            pendingMove = null;
+        };
         const isDragged = (e: MouseEvent): boolean =>
             e.detail > 0 &&
             downPt != null &&
             Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) >
                 PDF_DRAG_GUARD_PX;
         const onPointerDown = (e: PointerEvent) => {
+            cancelPendingMove();
             downPt = { x: e.clientX, y: e.clientY };
             const target = e.target instanceof Element ? e.target : null;
             if (hovered && !target?.closest(".math-tex-btn")) hideHover();
         };
         const onPointerCancel = () => {
+            cancelPendingMove();
             downPt = null;
         };
         const onDocPointerLeave = () => {
+            cancelPendingMove();
             if (hovered) hideHover();
         };
-        const onPointerMove = (e: PointerEvent) => {
-            if (e.pointerType === "touch" || e.buttons !== 0) return;
+        const handlePointerMove = (e: PointerEvent) => {
             // ⌘/Ctrl Inspect 激活时立刻让位，避免残留悬停微标与 math 槽
             if (e.metaKey || e.ctrlKey) {
                 if (hovered) hideHover();
                 return;
             }
-            if (document.querySelector(".reader-pop") != null) {
+            if (deps.hasOpenCard?.()) {
                 if (hovered) hideHover();
                 return;
             }
@@ -625,19 +640,21 @@ export function createCopyLatexHost(deps: {
                     true,
                 );
                 if (hit) {
-                    showHover(
-                        {
-                            kind: "pdf",
-                            key: `pdf:${hit.side}:${hit.math.id}`,
-                            ov: hit.ov,
-                            side: hit.side,
-                            math: hit.math,
-                            rect: hit.rect,
-                            tex: hit.tex,
-                            paneEl: pdfPane,
-                        },
-                        rectOfPdfMath(hit, e.clientX, e.clientY),
-                    );
+                    const next: HoveredDisplayMath = {
+                        kind: "pdf",
+                        key: `pdf:${hit.side}:${hit.math.id}`,
+                        ov: hit.ov,
+                        side: hit.side,
+                        math: hit.math,
+                        rect: hit.rect,
+                        tex: hit.tex,
+                        paneEl: pdfPane,
+                    };
+                    if (isSameHover(hovered, next)) {
+                        clearChipTimers();
+                        return;
+                    }
+                    showHover(next, rectOfPdfMath(hit, e.clientX, e.clientY));
                     return;
                 }
                 if (hovered) scheduleHideHover();
@@ -650,20 +667,35 @@ export function createCopyLatexHost(deps: {
                 );
                 if (host?.bodyEl) {
                     const el = outermostDisplayMath(rawDisplay, host.bodyEl);
-                    showHover(
-                        {
-                            kind: "dom",
-                            el,
-                            paneEl: el.closest(".pane"),
-                        },
-                        el.getBoundingClientRect(),
-                    );
+                    const next: HoveredDisplayMath = {
+                        kind: "dom",
+                        el,
+                        paneEl: el.closest(".pane"),
+                    };
+                    if (isSameHover(hovered, next)) {
+                        clearChipTimers();
+                        return;
+                    }
+                    showHover(next, el.getBoundingClientRect());
                     return;
                 }
             }
             if (hovered) scheduleHideHover();
         };
+        const onPointerMove = (e: PointerEvent) => {
+            if (e.pointerType === "touch" || e.buttons !== 0) return;
+            pendingMove = e;
+            if (!moveRaf) {
+                moveRaf = requestAnimationFrame(() => {
+                    moveRaf = 0;
+                    const ev = pendingMove;
+                    pendingMove = null;
+                    if (ev) handlePointerMove(ev);
+                });
+            }
+        };
         const onScrollOrResize = () => {
+            cancelPendingMove();
             if (hovered) hideHover();
             clearMathHover();
         };
@@ -754,6 +786,7 @@ export function createCopyLatexHost(deps: {
         document.addEventListener("click", onPdfClickCapture, true);
         document.addEventListener("click", onDocClick);
         return () => {
+            cancelPendingMove();
             hideHover();
             clearMathHover();
             chipEl = null;

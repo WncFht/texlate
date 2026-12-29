@@ -5,15 +5,9 @@
 //   - ⌘-Inspect → cmd/inspect.ts (attachInspect)
 //   - copy-latex + 公式卡委托 → state/copyLatexHost.ts (createCopyLatexHost)
 //   - 句游标宿主 → cmd/cursor.ts (createCursorHost)
-//   - 本模块聚焦命令注册、命中快照（O(1) dualBySeq 索引）、EscStack 与键盘分发。
+//   - 本模块聚焦命令注册、命中快照（复用 store.dualByKey 索引）、EscStack 与键盘分发。
 
-import {
-    createEffect,
-    createMemo,
-    createSignal,
-    onCleanup,
-    onMount,
-} from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { api, type DualChunk, type KeptRef } from "../../api/client";
 import { isArxivHref, isSameArxiv, parseArxivId } from "../../arxivId";
 import { refViewOf } from "../../library";
@@ -24,7 +18,6 @@ import { hrefOf, navigate } from "../../router";
 import { t } from "../../i18n";
 import { other, type Pos } from "../logic/alignment";
 import { cleanPdfCopyText, unmaskPlainChunk } from "../logic/cleanCopyText";
-import { chunkUntranslated } from "../logic/markdown";
 import { capturePos } from "../logic/sync";
 import { resolveGeomapMath } from "../cite/copyLatex";
 import type { PagePoint } from "../pdf/pdfSentOverlay";
@@ -322,7 +315,7 @@ export function createCommandBus(
         title: "cite.translate",
         sec: "sel",
         bar: true,
-        when: "sel.arxivId",
+        when: (c) => !!c.hit.sel.arxivId,
         run: async (c) => {
             const id = c.hit.sel.arxivId;
             if (!id) return;
@@ -350,27 +343,24 @@ export function createCommandBus(
     });
 
     // ---------- copy-latex 宿主 ----------
-    const dualBySeq = createMemo(() => {
-        const m = new Map<string, DualChunk>();
-        for (const c of store.dual()?.chunks ?? []) {
-            m.set(String(c.seq), c);
-            if (c.chunk_id) m.set(c.chunk_id, c);
-        }
-        return m;
-    });
-
     const copyLatex = createCopyLatexHost({
         store,
         reg,
         setLatexCard,
-        chunkOf: (key) => dualBySeq().get(key),
+        chunkOf: (key) => store.dualByKey().get(key),
+        hasOpenCard: () =>
+            menuCard() != null ||
+            latexCard() != null ||
+            arxivCard() != null ||
+            forEachEsc("escOpen", "cite") ||
+            forEachEsc("escOpen", "info"),
     });
 
-    // ---------- 命中快照 + O(1) dualBySeq 索引 + 依赖面 ----------
+    // ---------- 命中快照 + 依赖面 ----------
     let barCtx: CmdCtx | null = null;
 
     const chunkText = (key: string, lang: PaneSide): string | null => {
-        const row = dualBySeq().get(key);
+        const row = store.dualByKey().get(key);
         if (row) {
             const raw = lang === "en" ? row.en : row.zh;
             if (!raw?.trim()) return null;
@@ -380,11 +370,6 @@ export function createCommandBus(
         const sel = `[data-chunk="${key.replace(/(["\\])/g, "\\$1")}"]`;
         const el = body?.querySelector(sel);
         return el ? cleanChunkElText(el) : null;
-    };
-
-    const zhUntranslated = (key: string): boolean => {
-        const row = dualBySeq().get(key);
-        return row ? chunkUntranslated(row) : false;
     };
 
     const openFind = (query?: string) => {
@@ -459,12 +444,11 @@ export function createCommandBus(
                   : undefined;
         const hit = snapshotHit(target, undefined, {
             bodies: bodies.length ? bodies : undefined,
-            seqOf: store.seqOf(),
+            seqOf: (key) => store.dualByKey().get(key)?.seq ?? null,
             seqIndex,
             pdfPos,
             pending: store.retxPending,
             chunkText,
-            zhUntranslated,
             citeIndex: store.citeIndex(),
             currentArxivId: store.task()?.arxiv_id ?? null,
             dests: pdf?.dests?.(),
@@ -477,7 +461,7 @@ export function createCommandBus(
         if (hit.view === "pdf" && pdfPoint) {
             const gm = resolveGeomapMath(
                 store.sentmapIndex(),
-                (seq) => dualBySeq().get(String(seq)),
+                (seq) => store.dualByKey().get(String(seq)),
                 hit.paneSide === "zh" ? "zh" : "en",
                 pdfPoint,
             );
@@ -490,7 +474,7 @@ export function createCommandBus(
                 ?.getAttribute("data-chunk");
             const phTex =
                 key && chunkKey
-                    ? dualBySeq().get(chunkKey)?.ph?.[key]?.trim()
+                    ? store.dualByKey().get(chunkKey)?.ph?.[key]?.trim()
                     : undefined;
             if (phTex) hit.math.tex = phTex;
         }
@@ -729,7 +713,7 @@ export function createCommandBus(
 
     // ---------- 句游标宿主（DOM 走哨兵分句，PDF 直读 SentMapIndex） ----------
     const dualChunkOf = (seq: number): DualChunk | undefined =>
-        dualBySeq().get(String(seq));
+        store.dualByKey().get(String(seq));
 
     const cursorHost = createCursorHost({
         bodyOf: store.bodyOf,
@@ -765,10 +749,10 @@ export function createCommandBus(
         suppressed: cursorSuppressed,
     });
 
-    // sentmap.json 异步到达或 preserveReading 重载时自动同步 PDF 句游标
+    // 仅在游标已激活/挂载时响应 sentmapIndex 变更（未按 v 前绝不急切建索引）
     createEffect(() => {
         store.sentmapIndex();
-        cursorHost.syncSentmap();
+        if (cursorHost.isActive()) cursorHost.syncSentmap();
     });
 
     // 外部 arXiv 链接统一悬浮卡（复用 PopoverCard + RefTaskChip）

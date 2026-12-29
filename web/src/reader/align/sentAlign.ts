@@ -285,27 +285,42 @@ export class SentAlignSession {
         }
     }
 
+    private scopeForBead(st: SideState, bead: string): Element {
+        const ck = chunkKeyOfBead(bead);
+        const el = ck != null ? st.chunks.get(ck)?.el : undefined;
+        return el && st.body.contains(el) ? el : st.body;
+    }
+
     private writeBeads(
         side: SaSide,
         cs: ChunkState,
         beads: Bead[] | null,
     ): void {
-        const spans = [
-            ...cs.el.querySelectorAll("span.ens[data-sid], span.zhs[data-sid]"),
-        ];
-        for (const sp of spans) sp.removeAttribute("data-bead");
-        if (!beads) return;
+        const spans = cs.el.querySelectorAll(
+            "span.ens[data-sid], span.zhs[data-sid]",
+        );
+        const bySid = beads ? new Map<string, Element[]>() : null;
+        for (const sp of spans) {
+            sp.removeAttribute("data-bead");
+            if (!bySid) continue;
+            const sid = sp.getAttribute("data-sid");
+            if (!sid) continue;
+            const list = bySid.get(sid);
+            if (list) list.push(sp);
+            else bySid.set(sid, [sp]);
+        }
+        if (!beads || !bySid) return;
+        const ck = keyOf(cs);
         for (let b = 0; b < beads.length; b++) {
             const bd = beads[b]!;
             const k0 = side === "en" ? bd.en0 : bd.zh0;
             const k1 = side === "en" ? bd.en1 : bd.zh1;
+            const bead = `${ck}.${b}`;
             for (let k = k0; k < k1; k++) {
                 const sid = cs.sents[k]?.sid;
-                if (!sid) continue;
-                for (const sp of cs.el.querySelectorAll(
-                    attrSel("data-sid", sid),
-                ))
-                    sp.setAttribute("data-bead", `${keyOf(cs)}.${b}`);
+                const list = sid ? bySid.get(sid) : undefined;
+                if (!list) continue;
+                for (const sp of list) sp.setAttribute("data-bead", bead);
             }
         }
     }
@@ -365,7 +380,9 @@ export class SentAlignSession {
             const os = this.sides.get(dst);
             if (os) {
                 this.peerEls = [
-                    ...os.body.querySelectorAll(attrSel("data-bead", bead)),
+                    ...this.scopeForBead(os, bead).querySelectorAll(
+                        attrSel("data-bead", bead),
+                    ),
                 ];
                 for (const el of this.peerEls) el.classList.add("sa-peer");
             }
@@ -566,7 +583,11 @@ export class SentAlignSession {
     ): void {
         const st = this.sides.get(dst);
         if (!st?.body) return;
-        const els = [...st.body.querySelectorAll(attrSel("data-bead", bead))];
+        const els = [
+            ...this.scopeForBead(st, bead).querySelectorAll(
+                attrSel("data-bead", bead),
+            ),
+        ];
         if (!els.length) return;
         const pre = st.capture?.() ?? null;
         const first = els[0] as HTMLElement;
@@ -578,7 +599,7 @@ export class SentAlignSession {
                 const srcSt = this.sides.get(src);
                 return srcSt?.body
                     ? [
-                          ...srcSt.body.querySelectorAll(
+                          ...this.scopeForBead(srcSt, bead).querySelectorAll(
                               attrSel("data-bead", bead),
                           ),
                       ]
@@ -609,3 +630,8 @@ export class SentAlignSession {
 
 const keyOf = (cs: ChunkState): string =>
     cs.el.getAttribute("data-chunk") ?? "";
+
+const chunkKeyOfBead = (bead: string): string | null => {
+    const dot = bead.lastIndexOf(".");
+    return dot > 0 ? bead.slice(0, dot) : null;
+};

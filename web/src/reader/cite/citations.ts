@@ -81,43 +81,38 @@ export function buildCiteIndex(dual: DualJson | null | undefined): CiteIndex {
         const ph = c.ph;
         if (!ph) continue;
         const en = c.en ?? "";
-        // chunk 内全部掩码 token 的出现序——BIB token 的条目正文终点是
-        // 下一个 BIB token 起点（跨 chunk 的尾条在 chunk 尾截断）
-        const toks: { idx: number; end: number; kind: string; n: string }[] =
-            [];
+        if (!en.includes("[[BIB_")) continue;
+        // 单次扫描收集有效 \bibitem 偏移，再按相邻切片取正文，严格 O(K)。
+        const bibs: {
+            idx: number;
+            end: number;
+            key: string;
+            label?: string;
+        }[] = [];
         PH_TOKEN_RX.lastIndex = 0;
         let m: RegExpExecArray | null;
-        while ((m = PH_TOKEN_RX.exec(en)))
-            toks.push({
+        while ((m = PH_TOKEN_RX.exec(en))) {
+            if (m[1] !== "BIB") continue;
+            const body = ph[`[[BIB_${m[2]}]]`]?.trim();
+            if (!body || !BIBITEM_VAL_RX.test(body)) continue;
+            const km = BIBITEM_KEY_RX.exec(body);
+            if (!km) continue;
+            bibs.push({
                 idx: m.index,
                 end: m.index + m[0].length,
-                kind: m[1],
-                n: m[2],
+                key: km[2]!.trim(),
+                label: km[1]?.trim() || undefined,
             });
-        for (let i = 0; i < toks.length; i++) {
-            const tk = toks[i];
-            if (tk.kind !== "BIB") continue;
-            const body = ph[`[[BIB_${tk.n}]]`];
-            if (!body || !BIBITEM_VAL_RX.test(body.trim())) continue;
-            const km = BIBITEM_KEY_RX.exec(body.trim());
-            if (!km) continue;
-            const key = km[2].trim();
-            const nextBib = toks.slice(i + 1).find((t) => {
-                const b = ph[`[[${t.kind}_${t.n}]]`];
-                return (
-                    t.kind === "BIB" &&
-                    b != null &&
-                    BIBITEM_VAL_RX.test(b.trim())
-                );
-            });
-            const rawText = en.slice(tk.end, nextBib?.idx ?? en.length);
+        }
+        for (let i = 0; i < bibs.length; i++) {
+            const bib = bibs[i]!;
+            const rawText = en.slice(bib.end, bibs[i + 1]?.idx ?? en.length);
             const text = cleanBibText(rawText, ph);
             order += 1;
-            const label = km[1]?.trim() || `[${order}]`;
-            map.set(key, {
-                key,
+            map.set(bib.key, {
+                key: bib.key,
                 order,
-                label,
+                label: bib.label || `[${order}]`,
                 text,
                 ...extractRefIds(text),
             });

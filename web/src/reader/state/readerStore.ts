@@ -19,6 +19,7 @@ import {
     errText,
     isTerminal,
     REQUEST_TIMEOUT_MS,
+    type DualChunk,
     type DualJson,
     type FileKind,
     type FileManifest,
@@ -953,22 +954,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         return m ? buildSentMapIndex(m) : null;
     });
 
-    const seqOf = createMemo(() => {
-        const m = new Map<string, number>();
+    const dualByKey = createMemo(() => {
+        const m = new Map<string, DualChunk>();
         for (const c of dual()?.chunks ?? []) {
-            if (c.chunk_id) m.set(c.chunk_id, c.seq);
-            m.set(String(c.seq), c.seq);
-        }
-        return m;
-    });
-
-    const seqLenOf = createMemo(() => {
-        const m = new Map<number, { en: number; zh: number }>();
-        for (const c of dual()?.chunks ?? []) {
-            if (typeof c.seq !== "number") continue;
-            const strip = (s?: string) =>
-                (s ?? "").replace(/\[\[[A-Z]+_\d+\]\]/g, "").length;
-            m.set(c.seq, { en: strip(c.en), zh: strip(c.zh) });
+            m.set(String(c.seq), c);
+            if (c.chunk_id) m.set(c.chunk_id, c);
         }
         return m;
     });
@@ -1247,8 +1237,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         seqIndexZh,
         sentmap,
         sentmapIndex,
-        seqOf,
-        seqLenOf,
+        dualByKey,
         pageCounts,
         mapper,
         citeIndex,

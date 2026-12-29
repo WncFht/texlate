@@ -345,7 +345,8 @@ describe("Track B: FloatBar 顺序、chunk.retx 与 sel.arxiv 互斥", () => {
                 view: () => "html",
                 bodyOf: (s: string) => (s === "translated" ? body : undefined),
                 sideOfHit: () => "translated",
-                seqOf: () => new Map<string, number>(),
+                dualByKey: () =>
+                    new Map(dual.chunks.map((c) => [String(c.seq), c])),
                 seqIndexEn: () => undefined,
                 seqIndexZh: () => undefined,
                 sentmapIndex: () => null,
@@ -430,6 +431,7 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
         const pane = document.querySelector<HTMLDivElement>(".pane")!;
         const body = document.querySelector<HTMLDivElement>(".pane-html-body")!;
         let card: LatexCardState | null = null;
+        let openCard = false;
         let detach!: () => void;
         let host!: ReturnType<typeof createCopyLatexHost>;
         createRoot((dispose) => {
@@ -454,6 +456,7 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
                 setLatexCard: (v) => {
                     card = v;
                 },
+                hasOpenCard: () => openCard,
             });
             detach = host.attachMathClick();
             cleanup = () => {
@@ -468,6 +471,9 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
             getCard: () => card,
             resetCard: () => {
                 card = null;
+            },
+            setOpenCard: (v: boolean) => {
+                openCard = v;
             },
         };
     };
@@ -572,10 +578,13 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
             '<span class="katex"><math><semantics><annotation encoding="application/x-tex">b=2</annotation></semantics></math></span>';
         s.body.append(d1, d2);
 
+        const flushMove = () => vi.advanceTimersByTime(16);
+
         // 1) 同侧两个无 id 展示公式：d1 闪「已复制」后移到 d2，微标立即复原
         d1.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 10, clientY: 10 }),
         );
+        flushMove();
         const btn = document.querySelector<HTMLButtonElement>(".math-tex-btn")!;
         btn.click();
         await Promise.resolve();
@@ -585,6 +594,7 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
         d2.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 50, clientY: 50 }),
         );
+        flushMove();
         expect(btn.textContent).toBe(t.reader.copyLatex.chip);
         expect(btn.dataset.copied).toBeUndefined();
 
@@ -596,28 +606,30 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
         d1.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 10, clientY: 10 }),
         );
+        flushMove();
         btn.click();
         d2.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 50, clientY: 50 }),
         );
+        flushMove();
         resolveCopy();
         await Promise.resolve();
         await Promise.resolve();
         expect(btn.textContent).toBe(t.reader.copyLatex.chip);
 
         // 3) ⌘/Ctrl 悬停与弹出卡片存在时不显示微标；document pointerleave 立即收起
-        const pop = document.createElement("div");
-        pop.className = "reader-pop";
-        document.body.appendChild(pop);
+        s.setOpenCard(true);
         d1.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 10, clientY: 10 }),
         );
+        flushMove();
         expect(document.querySelector(".math-tex-btn")).toBeNull();
-        pop.remove();
+        s.setOpenCard(false);
 
         d1.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 10, clientY: 10 }),
         );
+        flushMove();
         expect(document.querySelector(".math-tex-btn")).not.toBeNull();
         document.dispatchEvent(makePointerEvent("pointerleave"));
         expect(document.querySelector(".math-tex-btn")).toBeNull();
@@ -632,6 +644,7 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
         disp.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 20, clientY: 20 }),
         );
+        vi.advanceTimersByTime(16);
         const btn = document.querySelector<HTMLButtonElement>(".math-tex-btn");
         expect(btn).not.toBeNull();
         expect(btn!.textContent).toBe(t.reader.copyLatex.chip);
@@ -651,6 +664,7 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
         bare.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 40, clientY: 40 }),
         );
+        vi.advanceTimersByTime(16);
         const btn2 =
             document.querySelector<HTMLButtonElement>(".math-tex-btn")!;
         btn2.click();
@@ -731,7 +745,11 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
             mapPos: (p) => p,
         });
         align.attachSide("en", pane);
-        ov.setSlot("hot", [[1, 1000, 1000, 9000, 3000]]);
+        // 先经真实指针移动悬停句框 (500, 120)，建立 alignController 悬停态并绘制 .sa-box.sa-hot
+        page.dispatchEvent(
+            makePointerEvent("pointermove", { clientX: 500, clientY: 120 }),
+        );
+        expect(page.querySelectorAll(".sa-box.sa-hot")).toHaveLength(1);
 
         let card: LatexCardState | null = null;
         const write = vi.spyOn(navigator.clipboard, "writeText");
@@ -770,9 +788,11 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
         });
 
         // 指针落到展示公式框 (500, 200) → 句级 hot 清除、绘制 sa-math、出微标
+        vi.advanceTimersByTime(60);
         page.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 500, clientY: 200 }),
         );
+        vi.advanceTimersByTime(16);
         expect(page.querySelectorAll(".sa-box.sa-hot")).toHaveLength(0);
         expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(1);
         const btn = document.querySelector<HTMLButtonElement>(".math-tex-btn")!;
@@ -792,13 +812,14 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
         ann.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 500, clientY: 200 }),
         );
+        vi.advanceTimersByTime(16);
         expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(1);
         expect(document.querySelector(".math-tex-btn")).not.toBeNull();
         // 外置微标置于公式框上方右上缘 (rect.top=150, h=22 → top=126)
         const chipPos =
             document.querySelector<HTMLButtonElement>(".math-tex-btn")!;
         expect(parseFloat(chipPos.style.top)).toBe(150 - 22 - 2);
-        // 紧贴 sticky 顶栏时自动翻至公式框下方 (rect.bottom + 2)
+        // 紧贴 sticky 顶栏时自动翻至公式框下方 (rect.bottom + 2)（滚动/重排先隐藏旧微标再悬停）
         pane.getBoundingClientRect = () =>
             ({
                 left: 0,
@@ -808,9 +829,11 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
                 width: 1000,
                 height: 860,
             }) as DOMRect;
+        window.dispatchEvent(new Event("resize"));
         ann.dispatchEvent(
             makePointerEvent("pointermove", { clientX: 500, clientY: 200 }),
         );
+        vi.advanceTimersByTime(16);
         expect(parseFloat(chipPos.style.top)).toBe(250 + 2);
         pane.getBoundingClientRect = () =>
             ({
@@ -836,6 +859,7 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
                     ...ACCEL,
                 }),
             );
+            vi.advanceTimersByTime(16);
             expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(0);
             expect(document.querySelector(".math-tex-btn")).toBeNull();
 
@@ -843,7 +867,7 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
             pane.dispatchEvent(
                 makePointerEvent("pointermove", { clientX: 50, clientY: 50 }),
             );
-            vi.advanceTimersByTime(150);
+            vi.advanceTimersByTime(166);
             expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(0);
             expect(document.querySelector(".math-tex-btn")).toBeNull();
         } finally {

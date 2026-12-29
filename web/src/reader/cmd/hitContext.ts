@@ -1,7 +1,6 @@
 // hitctx —— 命中语境快照 + 选区工具 + O(命中锚数) coveredChunks 解析器。
 // 合并原 cmd/hitctx.ts + sel/coveredChunks.ts + sel/selection.ts。
 
-import type { Ctx } from "./commands";
 import { extractArxivId, isSameArxiv } from "../../arxivId";
 import { extractRefIds } from "../cite/citations";
 import {
@@ -238,12 +237,6 @@ export interface HitChunk {
     el: Element | null;
     counterpartAvail: boolean;
     pending: boolean;
-    hasText: boolean;
-    hasEn: boolean;
-    hasZh: boolean;
-    zhUntranslated: boolean;
-    hasNontext: boolean;
-    hasPh: boolean;
 }
 
 export interface Caps {
@@ -282,7 +275,6 @@ export interface HitDeps {
     pdfPos?: Pos | null;
     pending?: ReadonlySet<number>;
     chunkText?(key: string, lang: PaneSide): string | null;
-    zhUntranslated?(key: string): boolean;
     citeIndex?: CiteLookup;
     currentArxivId?: string | null;
     dests?: ReadonlySet<string>;
@@ -300,7 +292,6 @@ const normSide = (raw: string | null): PaneSide | null =>
 export const MATH_SEL = "math, .katex, mjx-container";
 const CITE_SEL =
     "a.cite-ref, .ltx_cite, a.ltx_ref[href^='#'], a[href^='#bib.'], a[href^='#cite.'], section.linkAnnotation a[href^='#']";
-const NONTEXT_SEL = "table, math, img, svg, figure, video, canvas, iframe";
 
 function texOf(mathEl: Element): string | null {
     const alt = mathEl.getAttribute("alttext");
@@ -612,17 +603,7 @@ export function snapshotHit(
             ? m(chunkKey)
             : (m.get(chunkKey) ?? null);
     })();
-    const hasText = !!chunkEl?.textContent?.trim();
-    const ownText = hasText ? (chunkEl?.textContent ?? "") : null;
     const otherSide: PaneSide = paneSide === "zh" ? "en" : "zh";
-    const enText =
-        paneSide === "en"
-            ? ownText
-            : (chunkKey != null && deps.chunkText?.(chunkKey, "en")) || null;
-    const zhText =
-        paneSide === "zh"
-            ? ownText
-            : (chunkKey != null && deps.chunkText?.(chunkKey, "zh")) || null;
     const chunk: HitChunk = {
         key: chunkKey,
         intSeq,
@@ -637,14 +618,6 @@ export function snapshotHit(
             deps.chunkText != null &&
             deps.chunkText(chunkKey, otherSide) != null,
         pending: intSeq != null && (deps.pending?.has(intSeq) ?? false),
-        hasText,
-        hasEn: enText != null && enText.trim() !== "",
-        hasZh: zhText != null && zhText.trim() !== "",
-        zhUntranslated:
-            (paneSide === "zh" && !!chunkEl?.querySelector(".chunk-badge")) ||
-            (chunkKey != null && (deps.zhUntranslated?.(chunkKey) ?? false)),
-        hasNontext: !!chunkEl?.querySelector(NONTEXT_SEL),
-        hasPh: !!chunkEl?.querySelector("[data-ph]"),
     };
 
     const caps: Caps = {
@@ -721,81 +694,3 @@ export function snapshotHit(
         target,
     };
 }
-
-export function flattenCtx(hit: HitCtx): Ctx {
-    return {
-        "sel.text": hit.sel.trimmed,
-        "sel.arxivId": hit.sel.arxivId,
-        "sel.inChunk": hit.sel.inChunk,
-        "sel.singleChunk": hit.sel.singleChunk,
-        "sel.chunks": hit.sel.chunks.length > 0,
-        "cite.targetKind": hit.cite.targetKind,
-        "cite.targetExists": hit.cite.targetExists,
-        "cite.bibkey": hit.cite.bibkey,
-        "cite.entryText": hit.cite.entryText,
-        "cite.cardFillable": hit.cite.cardFillable,
-        "cite.arxivId": hit.cite.arxivId,
-        "cite.doi": hit.cite.doi,
-        "math.tex": hit.math.tex,
-        "math.mathml": hit.math.mathml,
-        "sent.sid": hit.sent?.sid ?? null,
-        "sent.bead": hit.sent?.bead ?? null,
-        "chunk.seq": hit.chunk.key,
-        "chunk.intSeq": hit.chunk.intSeq !== null,
-        "chunk.kind": hit.chunk.kind,
-        "chunk.counterpartAvail": hit.chunk.counterpartAvail,
-        "chunk.pending": hit.chunk.pending,
-        "chunk.hasEn": hit.chunk.hasEn,
-        "chunk.hasZh": hit.chunk.hasZh,
-        "chunk.zhUntranslated": hit.chunk.zhUntranslated,
-        "chunk.hasNontext": hit.chunk.hasNontext,
-        "chunk.hasPh": hit.chunk.hasPh,
-        view: hit.view,
-        paneSide: hit.paneSide,
-        "caps.findInPane": hit.caps.findInPane,
-        "caps.assist": hit.caps.assist,
-        "caps.retx": hit.caps.retx,
-        "caps.discover": hit.caps.discover,
-        "caps.navBack": hit.caps.navBack,
-        "caps.navFwd": hit.caps.navFwd,
-        "caps.linkScheme": hit.caps.linkScheme,
-    };
-}
-
-export const CTX_KEYS: readonly string[] = [
-    "sel.text",
-    "sel.arxivId",
-    "sel.inChunk",
-    "sel.singleChunk",
-    "sel.chunks",
-    "cite.targetKind",
-    "cite.targetExists",
-    "cite.bibkey",
-    "cite.entryText",
-    "cite.cardFillable",
-    "cite.arxivId",
-    "cite.doi",
-    "math.tex",
-    "math.mathml",
-    "sent.sid",
-    "sent.bead",
-    "chunk.seq",
-    "chunk.intSeq",
-    "chunk.kind",
-    "chunk.counterpartAvail",
-    "chunk.pending",
-    "chunk.hasEn",
-    "chunk.hasZh",
-    "chunk.zhUntranslated",
-    "chunk.hasNontext",
-    "chunk.hasPh",
-    "view",
-    "paneSide",
-    "caps.findInPane",
-    "caps.assist",
-    "caps.retx",
-    "caps.discover",
-    "caps.navBack",
-    "caps.navFwd",
-    "caps.linkScheme",
-];

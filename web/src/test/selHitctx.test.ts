@@ -2,11 +2,11 @@
 // selHitctx —— snapshotHit 命中语境快照（DomPane 真标记夹具）。
 // 断言面：cite 锚分类（bibitem/figure/equation/section + dest 名兜底）、
 // cite-ref data-key、math alttext/annotation、chunk_id→seq 映射、
-// pending 闸、counterpartAvail、zh badge、caps 缺省、flattenCtx 谓词键。
+// pending 闸、counterpartAvail、caps 缺省。
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyDestName, classifyLtxEl } from "../reader/logic/paneUtils";
-import { flattenCtx, snapshotHit, CTX_KEYS } from "../reader/cmd/hitContext";
+import { snapshotHit } from "../reader/cmd/hitContext";
 import { buildSeqIndex } from "../reader/pdf/pdfSeq";
 
 const FIXTURE = `
@@ -97,12 +97,6 @@ describe("snapshotHit: cite lane", () => {
         expect(hit.cite.cardFillable).toBe(true);
         expect(hit.cite.arxivId).toBe("2105.12345");
         expect(hit.cite.doi).toBe("10.1234/foo.bar");
-        // 谓词面
-        const flat = flattenCtx(hit);
-        expect(flat["cite.targetKind"]).toBe("bib");
-        expect(flat["cite.targetExists"]).toBe(true);
-        expect(flat["cite.cardFillable"]).toBe(true);
-        expect(flat["cite.arxivId"]).toBe("2105.12345");
     });
     it("figure anchor → figure kind via target ltx_figure", () => {
         const hit = snapshotHit(q("#figRef"), null);
@@ -183,7 +177,6 @@ describe("snapshotHit: math/chunk/caps lanes", () => {
         const hit = snapshotHit(q("#m1"), null);
         expect(hit.math.tex).toBe("h_{t}");
         expect(hit.math.mathml).toContain("<math");
-        expect(flattenCtx(hit)["math.tex"]).toBe("h_{t}");
     });
     it("chunk lane: dom key → intSeq via seqOf Map; pending flag", () => {
         const p2 = q("[data-chunk='S1.p2']");
@@ -194,10 +187,6 @@ describe("snapshotHit: math/chunk/caps lanes", () => {
         expect(hit.chunk.key).toBe("S1.p2");
         expect(hit.chunk.intSeq).toBe(12);
         expect(hit.chunk.pending).toBe(true);
-        expect(hit.chunk.hasPh).toBe(false);
-        const flat = flattenCtx(hit);
-        expect(flat["chunk.intSeq"]).toBe(true); // 布尔化——seq=0 免疫
-        expect(flat["chunk.seq"]).toBe("S1.p2");
     });
     it("chunk lane: html-side numeric key resolves intSeq directly", () => {
         const div = document.createElement("div");
@@ -212,19 +201,15 @@ describe("snapshotHit: math/chunk/caps lanes", () => {
             seqOf: new Map(),
         });
         expect(hit.chunk.intSeq).toBeNull();
-        expect(flattenCtx(hit)["chunk.intSeq"]).toBe(false);
     });
-    it("zh side: chunk-badge → zhUntranslated; counterpartAvail via chunkText", () => {
+    it("zh side: counterpartAvail via chunkText", () => {
         const zhChunk = q("#bodyZh [data-chunk='S1.p1']");
         const hit = snapshotHit(zhChunk, null, {
             chunkText: (k, lang) =>
                 k === "S1.p1" && lang === "en" ? "Intro text" : null,
         });
         expect(hit.paneSide).toBe("zh");
-        expect(hit.chunk.zhUntranslated).toBe(true);
         expect(hit.chunk.counterpartAvail).toBe(true);
-        expect(hit.chunk.hasEn).toBe(true); // 对侧文本解析到
-        expect(hit.chunk.hasZh).toBe(true); // 本侧有文本
     });
     it("caps defaults all false; overrides merge", () => {
         const hit = snapshotHit(q("#paneEn"), null);
@@ -259,8 +244,6 @@ describe("snapshotHit: sel lane", () => {
         expect(hit.sel.text).toContain("Intro text");
         expect(hit.sel.chunks).toEqual(["S1.p1", "S1.p2"]);
         expect(hit.sel.inChunk).toBe(true);
-        expect(flattenCtx(hit)["sel.text"]).toBeTruthy();
-        expect(flattenCtx(hit)["sel.chunks"]).toBe(true);
     });
     it("select-all on body → all chunks + inChunk (容器端点含锚)", () => {
         const body = q("#bodyEn");
@@ -269,11 +252,6 @@ describe("snapshotHit: sel lane", () => {
         const hit = snapshotHit(q("#paneEn"), sel, { bodies: [body] });
         expect(hit.sel.chunks.length).toBe(6);
         expect(hit.sel.inChunk).toBe(true);
-    });
-    it("CTX_KEYS ⊆ flattenCtx output keys (audit 基准自洽)", () => {
-        const hit = snapshotHit(null, null, {});
-        const produced = new Set(Object.keys(flattenCtx(hit)));
-        expect(CTX_KEYS.filter((k) => !produced.has(k))).toEqual([]);
     });
 });
 
