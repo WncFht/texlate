@@ -208,6 +208,94 @@ describe("Discover 实时任务态与布局", () => {
             document.body.querySelector(".disc-hit .ref-task-chip"),
         ).not.toBeNull();
     });
+
+    it("24 条混入 2 条非 arXiv slug 时过滤卡片但不误判尾页", async () => {
+        const valid = Array.from({ length: 22 }, (_, i) => ({
+            universal_paper_id: `2612.${String(40000 + i)}`,
+            title: `Paper ${i}`,
+        }));
+        mocks.discoverFeed.mockResolvedValue({
+            papers: [
+                {
+                    universal_paper_id: "2612.waiter",
+                    canonical_id: "2612.waiterv1",
+                    title: "Waiter Blog",
+                },
+                ...valid,
+                {
+                    universal_paper_id:
+                        "2612.weight-space-programming-compilation",
+                    title: "Weight Space Blog",
+                },
+            ],
+        });
+        dispose = render(() => Discover(), document.body);
+        const inp = document.body.querySelector(
+            ".disc-search",
+        ) as HTMLInputElement;
+        inp.value = "";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        const viewsBtn = [
+            ...document.body.querySelectorAll<HTMLButtonElement>(".task-chip"),
+        ].find((b) => b.textContent === t.discover.sorts.views);
+        viewsBtn?.click();
+
+        await vi.waitFor(() => {
+            expect(document.body.querySelectorAll(".ax-card").length).toBe(22);
+        });
+        const text = document.body.textContent ?? "";
+        expect(text).not.toContain("Waiter Blog");
+        expect(text).not.toContain("Weight Space Blog");
+        expect(
+            document.body.querySelector(".disc-more button")?.textContent,
+        ).toBe(t.discover.loadMore);
+    });
+
+    it("非 arXiv 搜索结果不生成 arxiv.org 链接与翻译按钮", async () => {
+        mocks.discoverSearch.mockResolvedValue([
+            {
+                paperId: "2612.waiter",
+                title: "Waiter Post",
+                snippet: "Not on arXiv",
+            },
+            {
+                paperId: "2612.weight-space-programming-compilation",
+                link: "https://www.alphaxiv.org/abs/2612.weight-space-programming-compilation",
+                title: "Weight Space Post",
+            },
+        ]);
+        dispose = render(() => Discover(), document.body);
+        const inp = document.body.querySelector(
+            ".disc-search",
+        ) as HTMLInputElement;
+        inp.value = "waiter";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        await vi.waitFor(
+            () => {
+                expect(document.body.querySelectorAll(".disc-hit").length).toBe(
+                    2,
+                );
+            },
+            { timeout: 1000 },
+        );
+        const links = [
+            ...document.body.querySelectorAll<HTMLAnchorElement>(
+                "a.disc-hit-title",
+            ),
+        ];
+        expect(links[0]?.getAttribute("href")).toBe(
+            "https://www.alphaxiv.org/abs/2612.waiter",
+        );
+        expect(links[1]?.getAttribute("href")).toBe(
+            "https://www.alphaxiv.org/abs/2612.weight-space-programming-compilation",
+        );
+        expect(
+            document.body.querySelectorAll(".disc-hit .ref-task-chip"),
+        ).toHaveLength(0);
+        // 清空搜索避免污染后续用例
+        inp.value = "";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
 });
 
 it("发现页优先呈现已有译文，外部搜索失败时仍能直接阅读", async () => {

@@ -61,7 +61,7 @@
     }
 
     [data-page-theme="dark"] .pdf-container .textLayer .highlight {
-        /* 12% / 16% 保证全部 168 种 UI×纸色组合在查找高亮下仍维持 ≥4.5:1 */
+        /* 12% / 16% 保证全部 196 种 UI×纸色组合在查找高亮下仍维持 ≥4.5:1 */
         --highlight-bg-color: color-mix(
             in srgb,
             var(--page-warn) 12%,

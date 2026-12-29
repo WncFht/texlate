@@ -3,6 +3,7 @@
 // fake），view.ts/taskFiles.ts/axsearch.ts 同例。
 
 import type { DiscoverPaper } from "../api/client";
+import { parseArxivId } from "../home/search";
 
 /** 会话态保鲜窗——与服务端 feed 缓存（600s）同档，窗口内 hash 往返不重拉 */
 export const FEED_TTL_MS = 600_000;
@@ -29,7 +30,9 @@ export const readFeedCache = (
         const map = JSON.parse(raw) as FeedCacheMap;
         const e = map[key];
         if (!e || now - e.ts > FEED_CACHE_TTL) return null;
-        return Array.isArray(e.rows) && e.rows.length ? e.rows : null;
+        if (!Array.isArray(e.rows)) return null;
+        const rows = e.rows.filter(isArxivCard);
+        return rows.length ? rows : null;
     } catch {
         return null;
     }
@@ -63,10 +66,18 @@ export const writeFeedCache = (
 export const cardId = (p: DiscoverPaper) =>
     p.universal_paper_id || p.canonical_id || "";
 
-/** feed 行去重：卡 id 再缺席回行 id；seen 跨调用复用（翻页累计已见） */
+/** 规范化合法 arXiv 卡 id；alphaXiv 博客/自定义 slug 等非 arXiv 条目返回 null */
+export const arxivCardId = (p: DiscoverPaper): string | null =>
+    parseArxivId(cardId(p));
+
+/** 卡是否为合法 arXiv 论文 */
+export const isArxivCard = (p: DiscoverPaper): boolean =>
+    arxivCardId(p) !== null;
+
+/** feed 行去重：仅准入合法 arXiv id 行；seen 跨调用复用（翻页累计已见） */
 export const dedup = (rows: DiscoverPaper[], seen: Set<string>) =>
     rows.filter((r) => {
-        const k = cardId(r) || r.id;
+        const k = arxivCardId(r);
         if (!k || seen.has(k)) return false;
         seen.add(k);
         return true;

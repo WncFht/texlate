@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { DiscoverPaper } from "../api/client";
 import {
+    arxivCardId,
     cardId,
     dedup,
     FEED_CACHE,
     FEED_CACHE_MAX,
     FEED_CACHE_TTL,
+    isArxivCard,
     readFeedCache,
     writeFeedCache,
 } from "../discover/feed";
@@ -45,6 +47,44 @@ describe("readFeedCache（第一页 SWR 缓存读）", () => {
         writeFeedCache("k", rows, st, 10_000);
         expect(readFeedCache("k", st, 10_000 + FEED_CACHE_TTL)).toEqual(rows);
         expect(readFeedCache("k", st, 10_000 + FEED_CACHE_TTL + 1)).toBeNull();
+    });
+
+    it("过滤缓存中已存的非 arXiv 条目；全部非法则返回 null", () => {
+        const st = memStorage();
+        writeFeedCache(
+            "Hot|7 Days",
+            [
+                paper({
+                    universal_paper_id: "2612.waiter",
+                    canonical_id: "2612.waiterv1",
+                }),
+                paper({ universal_paper_id: "2612.43279" }),
+                paper({
+                    universal_paper_id:
+                        "2612.weight-space-programming-compilation",
+                }),
+                paper({ canonical_id: "hep-th/9901001" }),
+            ],
+            st,
+            1000,
+        );
+        expect(readFeedCache("Hot|7 Days", st, 2000)?.map(cardId)).toEqual([
+            "2612.43279",
+            "hep-th/9901001",
+        ]);
+
+        writeFeedCache(
+            "Views|7 Days",
+            [
+                paper({
+                    universal_paper_id: "2612.waiter",
+                    canonical_id: "2612.waiterv1",
+                }),
+            ],
+            st,
+            1000,
+        );
+        expect(readFeedCache("Views|7 Days", st, 2000)).toBeNull();
     });
 
     it("坏 JSON / 空表 / 无存储 → null（不抛）", () => {
@@ -102,32 +142,71 @@ describe("cardId/dedup（跨页去重稳定键）", () => {
         expect(cardId(paper({}))).toBe("");
     });
 
-    it("dedup 回退链：卡 id 缺席再回行 id；无 id 行丢弃", () => {
+    it("arxivCardId/isArxivCard 保留合法 arXiv ID 并拦截非 arXiv slug", () => {
+        expect(arxivCardId(paper({ universal_paper_id: "2612.43279" }))).toBe(
+            "2612.43279",
+        );
+        expect(arxivCardId(paper({ universal_paper_id: "2612.43279v1" }))).toBe(
+            "2612.43279v1",
+        );
+        expect(arxivCardId(paper({ canonical_id: "hep-th/9901001" }))).toBe(
+            "hep-th/9901001",
+        );
+        expect(
+            isArxivCard(
+                paper({
+                    universal_paper_id: "2612.waiter",
+                    canonical_id: "2612.waiterv1",
+                }),
+            ),
+        ).toBe(false);
+        expect(
+            isArxivCard(
+                paper({
+                    universal_paper_id:
+                        "2612.weight-space-programming-compilation",
+                }),
+            ),
+        ).toBe(false);
+        expect(isArxivCard(paper({ id: "row-id" }))).toBe(false);
+    });
+
+    it("dedup 仅保留合法 arXiv ID 并去重；无卡 id 或非 arXiv 行丢弃", () => {
         const seen = new Set<string>();
         const rows = [
-            paper({ universal_paper_id: "u1" }),
-            paper({ universal_paper_id: "u1", title: "dup" }),
-            paper({ canonical_id: "c1" }),
+            paper({ universal_paper_id: "2612.43279" }),
+            paper({ universal_paper_id: "2612.43279", title: "dup" }),
+            paper({
+                universal_paper_id: "2612.waiter",
+                canonical_id: "2612.waiterv1",
+            }),
+            paper({
+                universal_paper_id: "2612.weight-space-programming-compilation",
+            }),
+            paper({ canonical_id: "hep-th/9901001" }),
+            paper({ universal_paper_id: "2612.43279v1" }),
             paper({ id: "row-id" }),
             paper({}),
         ];
         const out = dedup(rows, seen);
-        expect(
-            out.map((r) => r.universal_paper_id ?? r.canonical_id ?? r.id),
-        ).toEqual(["u1", "c1", "row-id"]);
+        expect(out.map(cardId)).toEqual([
+            "2612.43279",
+            "hep-th/9901001",
+            "2612.43279v1",
+        ]);
     });
 
     it("翻页：page>1 对累计 seen 集去重（榜单流动推回同篇）", () => {
-        const seen = new Set<string>(["u1", "c1"]);
+        const seen = new Set<string>(["2501.00001", "hep-th/9901001"]);
         const out = dedup(
             [
-                paper({ universal_paper_id: "u1" }), // 已见 → 丢
-                paper({ universal_paper_id: "u2" }), // 新 → 留
+                paper({ universal_paper_id: "2501.00001" }), // 已见 → 丢
+                paper({ universal_paper_id: "2612.43279" }), // 新 → 留
             ],
             seen,
         );
         expect(out).toHaveLength(1);
-        expect(out[0].universal_paper_id).toBe("u2");
-        expect(seen.has("u2")).toBe(true); // seen 被累计更新
+        expect(out[0].universal_paper_id).toBe("2612.43279");
+        expect(seen.has("2612.43279")).toBe(true); // seen 被累计更新
     });
 });

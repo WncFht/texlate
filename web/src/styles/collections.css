@@ -184,3 +184,41 @@
     --danger: #ff9592;
     --ochre: var(--ochre-deep);
 }
+
+/* One Dark Pro / Atom One */
+[data-palette="onedark"][data-theme="light"] {
+    --paper: #fafafa;
+    --paper-2: #eaeaeb;
+    --panel: #ffffff;
+    --ink: #383a42;
+    --ink-2: #696c77;
+    --ink-3: #696c77;
+    --line: #dbdbdc;
+    --line-strong: #b6b7bc;
+    /* 较 Atom One Light 原色（#4078f2 / #50a14f / #c18401 / #e45649）适度压暗以满足 WCAG AA。 */
+    --cinnabar: #3a6ddc;
+    --cinnabar-deep: #3461c4;
+    --on-accent: #ffffff;
+    --pine: #40813f;
+    --ochre-deep: #9a6a01;
+    --danger: #c44a3f;
+    --ochre: var(--ochre-deep);
+}
+[data-palette="onedark"][data-theme="dark"] {
+    --paper: #282c34;
+    --paper-2: #21252b;
+    --panel: #2c313c;
+    --ink: #abb2bf;
+    --ink-2: #9da5b4;
+    /* 原色 #828997 与 #e06c75 在 --panel 上低于 4.5:1，微幅提亮以满足 WCAG AA。 */
+    --ink-3: #9399a6;
+    --line: #3e4451;
+    --line-strong: #5c6370;
+    --cinnabar: #61afef;
+    --cinnabar-deep: #7dbdf2;
+    --on-accent: #21252b;
+    --pine: #98c379;
+    --ochre-deep: #e5c07b;
+    --danger: #e37981;
+    --ochre: var(--ochre-deep);
+}

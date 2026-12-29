@@ -14,12 +14,13 @@ import { canRead, matchesPaper, paperLabel, searchWords } from "../library";
 import Link from "../components/Link";
 import { readerHrefWithFrom, hrefOf, navigate } from "../router";
 import {
-    cardId,
+    arxivCardId,
     dedup,
     FEED_TTL_MS,
     readFeedCache,
     writeFeedCache,
 } from "../discover/feed";
+import { parseArxivId } from "../home/search";
 import { RefTaskChip } from "../components/RefTaskChip";
 import { t } from "../i18n";
 
@@ -129,6 +130,18 @@ const persistDensity = () => {
     }
 };
 
+/** 搜索命中外链：合法 arXiv id 跳 arXiv；否则回退至 http(s) 原链接或 alphaXiv */
+const hitHref = (
+    h: DiscoverHit,
+    arxivId: string | null,
+): string | undefined => {
+    if (arxivId) return `https://arxiv.org/abs/${arxivId}`;
+    if (h.link && /^https?:\/\//i.test(h.link)) return h.link;
+    if (h.paperId)
+        return `https://www.alphaxiv.org/abs/${encodeURIComponent(h.paperId)}`;
+    return undefined;
+};
+
 /** 骨架卡：与 .ax-card 解剖一致（16:9 图区 + 两行文本）防跳动 */
 const SkelCards = (props: { n: number }) => (
     <For each={Array.from({ length: props.n })}>
@@ -210,16 +223,15 @@ export default function Discover() {
                 const fresh = dedup(
                     rows,
                     new Set(
-                        prev
-                            .map((x) => cardId(x) || x.id)
-                            .filter((k): k is string => !!k),
+                        prev.map(arxivCardId).filter((k): k is string => !!k),
                     ),
                 );
                 addedCount = fresh.length;
                 if (addedCount > 0) setPapers([...prev, ...fresh]);
             }
             setPage(p);
-            // 返回不足一页或去重后零新增时终止翻页，避免无限点击「加载更多」空转
+            // 返回不足一页或去重/过滤后零新增时终止翻页，避免无限点击「加载更多」空转；
+            // 按原始 rows.length 判定，避免混入非 arXiv 条目被过滤后误判尾页
             if (rows.length < PAGE_SIZE || addedCount === 0) setEndFeed(true);
             setFailed(false);
             lastFeedAt = Date.now();
@@ -413,51 +425,59 @@ export default function Discover() {
                             </p>
                         </Show>
                         <For each={hits() ?? []}>
-                            {(h) => (
-                                <div class="disc-hit">
-                                    <div class="disc-hit-body">
-                                        <Show
-                                            when={h.paperId}
-                                            fallback={
-                                                <span class="disc-hit-title">
-                                                    {h.title ?? h.paperId}
+                            {(h) => {
+                                const arxivId = h.paperId
+                                    ? parseArxivId(h.paperId)
+                                    : null;
+                                const href = hitHref(h, arxivId);
+                                return (
+                                    <div class="disc-hit">
+                                        <div class="disc-hit-body">
+                                            <Show
+                                                when={href}
+                                                fallback={
+                                                    <span class="disc-hit-title">
+                                                        {h.title ?? h.paperId}
+                                                    </span>
+                                                }
+                                            >
+                                                {(url) => (
+                                                    <a
+                                                        class="disc-hit-title"
+                                                        href={url()}
+                                                        target="_blank"
+                                                        rel="noopener"
+                                                    >
+                                                        {h.title ??
+                                                            arxivId ??
+                                                            h.paperId}
+                                                    </a>
+                                                )}
+                                            </Show>
+                                            <Show when={h.snippet}>
+                                                <span class="disc-hit-snippet">
+                                                    {h.snippet}
                                                 </span>
-                                            }
-                                        >
+                                            </Show>
+                                        </div>
+                                        <Show when={arxivId}>
                                             {(pid) => (
-                                                <a
-                                                    class="disc-hit-title"
-                                                    href={`https://arxiv.org/abs/${pid()}`}
-                                                    target="_blank"
-                                                    rel="noopener"
-                                                >
-                                                    {h.title ?? pid()}
-                                                </a>
+                                                <RefTaskChip
+                                                    arxivId={pid()}
+                                                    onTranslate={() =>
+                                                        navigate(
+                                                            hrefOf({
+                                                                page: "home",
+                                                                arxivId: pid(),
+                                                            }),
+                                                        )
+                                                    }
+                                                />
                                             )}
                                         </Show>
-                                        <Show when={h.snippet}>
-                                            <span class="disc-hit-snippet">
-                                                {h.snippet}
-                                            </span>
-                                        </Show>
                                     </div>
-                                    <Show when={h.paperId}>
-                                        {(pid) => (
-                                            <RefTaskChip
-                                                arxivId={pid()}
-                                                onTranslate={() =>
-                                                    navigate(
-                                                        hrefOf({
-                                                            page: "home",
-                                                            arxivId: pid(),
-                                                        }),
-                                                    )
-                                                }
-                                            />
-                                        )}
-                                    </Show>
-                                </div>
-                            )}
+                                );
+                            }}
                         </For>
                     </div>
                 }
@@ -483,7 +503,7 @@ export default function Discover() {
                 >
                     <For each={papers()}>
                         {(p, i) => {
-                            const id = cardId(p);
+                            const id = arxivCardId(p) ?? "";
                             const meta = cardMeta(p);
                             const showThumb = () =>
                                 Boolean(

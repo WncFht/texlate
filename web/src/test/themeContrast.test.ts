@@ -288,7 +288,7 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
         expect(html).not.toContain("%23a63d2f");
     });
 
-    it("168 种 UI×纸色组合均满足 --page-accent/--page-warn ≥4.5:1、暗纸 --gutter ≥1.12 与 onedark 闪动 ≥4.5:1", () => {
+    it("196 种 UI×纸色组合均满足 --page-accent/--page-warn ≥4.5:1、暗纸 --gutter ≥1.12 与 onedark 闪动 ≥4.5:1", () => {
         const mixHex = (a: string, b: string, pct: number) => {
             const ra = parseHex(a);
             const rb = parseHex(b);
@@ -420,7 +420,7 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
                 }
             }
         }
-        expect(combos).toBe(168);
+        expect(combos).toBe(196);
     });
 
     it("文档面样式消除 UI 令牌泄漏并补齐纸色选区/查找/边框/导读契约", () => {
