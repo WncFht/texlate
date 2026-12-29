@@ -64,7 +64,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from _fuzzkit import fuzz_rng, soup_join, soup_pick
+from _fuzzkit import fuzz_iters, fuzz_rng, soup_join, soup_pick
 
 from texlate.compile.project.mask import (
     TEX_SOURCE_SUFFIXES,
@@ -339,7 +339,7 @@ _SOUP_TOKENS = [
 _P_ENV_WRAP = 0.08
 _P_ENV_UNCLOSED = 0.03
 _P_LONE_END = 0.04
-_MASK_ITERS = 2500
+_MASK_ITERS = fuzz_iters(2500)
 _FLAG_COMBOS = (
     {},
     {"mask_dead": False},
@@ -478,7 +478,7 @@ _GE_TOKENS = [
     "%noeol",
     "\\%inside",
 ]
-_GE_ITERS = 2500
+_GE_ITERS = fuzz_iters(2500)
 _GE_DEPTH = 80  # 远低于递归上限——深嵌套 RecursionError 已由 test_fuzz_normalize 钉
 
 

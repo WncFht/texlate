@@ -82,7 +82,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 
 from texlate.llm.terms.glossary import (
     Glossary,
@@ -100,8 +100,8 @@ if TYPE_CHECKING:
 
 # ---------------------------------------------------------------- 常量与 soup
 
-_FUZZ_ITERS = 800
-_FUZZ_ITERS_MED = 300
+_FUZZ_ITERS = fuzz_iters(800)
+_FUZZ_ITERS_MED = fuzz_iters(300)
 _SEED_JAIL = 2026091701
 _SEED_LOAD = 2026091702
 _SEED_CSV = 2026091703

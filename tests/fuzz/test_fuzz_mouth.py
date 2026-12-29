@@ -36,24 +36,20 @@ r"""mouth token 层 fuzz——pos 三元组 / tokbuf 回放 / catcode 切换 / E
 - 相邻 space 合法：``\<EOL>`` 产 space 不经 M 态空白闸（``a\<EOL> b``
   可产相连 space）。
 - ``\global`` 前缀的 catcode 写仍落本帧 undo（保守方向，docstring 留档）。
-
-台账：``tmp/mouth-fuzz/findings.txt``（本文件 ``test_write_findings_ledger``
-写出，2026-09-18 全绿）。
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from _fuzzkit import (
     assert_deterministic,
+    fuzz_iters,
     fuzz_rng,
     short,
     soup_join,
     soup_pick,
-    write_findings,
 )
 
 from texlate.latex.mouth import (
@@ -77,8 +73,8 @@ if TYPE_CHECKING:
 
 # ---------------------------------------------------------------- 常量与 soup
 
-_FUZZ_ITERS = 500
-_FUZZ_ITERS_MED = 250
+_FUZZ_ITERS = fuzz_iters(500)
+_FUZZ_ITERS_MED = fuzz_iters(250)
 _SEED_SOUP = 2026091801
 _SEED_PUSH = 2026091802
 _SEED_CATCODE = 2026091803
@@ -716,61 +712,3 @@ class TestTokSemantics:
         for o, t in zip(out, toks, strict=True):
             assert o is t
         assert m.next() is None
-
-
-# ---------------------------------------------------------------- findings 台账落盘
-
-
-def test_write_findings_ledger() -> None:
-    """台账写出——``tmp/mouth-fuzz/findings.txt``。"""
-    write_findings(
-        Path("tmp/mouth-fuzz/findings.txt"),
-        title="mouth-fuzz — D2c token 层不变量台账",
-        scope=(
-            "Mouth 三态 tokenize 的 pos 三元组良构/单调/指回源切片、tokbuf "
-            "回放等价（push_tokens/from_tokens/prefix-pushback）、catcode "
-            "中stream 改写归类、CatTable 组作用域 undo、EOF/resync 契约、"
-            "Tok src/str 字段语义"
-        ),
-        test_file="tests/fuzz/test_fuzz_mouth.py",
-        status="0 CONFIRMED / 0 PLAUSIBLE / 观察钉一簇（全绿 2026-09-18）",
-        observed=[
-            (
-                "sequence 入参不炸——无类型闸：bytes 逐字节产 (other, <int>)、"
-                "list 元素原样当字符分类、空 dict len==0 直接枯竭；标量 "
-                "TypeError（注解即文档，无运行时闸）"
-            ),
-            (
-                "a\\n\\n%x\\n\\nb → 单 eol_par：注释不改 _prev_kind，第二段空行 "
-                "被相邻去重整段吃掉（去重看上一枚流产出 token）"
-            ),
-            (
-                "\\<EOL> 产 space token 不经 M 态空白闸——相邻 space 合法；"
-                "其 pos 盖反斜杠+换行两字符、text 归一为 ' '"
-            ),
-            (
-                "\\ + EOF → 空名 cs（text='' pos 盖反斜杠）；^^X 序列不实现——"
-                "^^A 产 (^,^,A) 三枚独立 token（语料≈0，docstring 留档）"
-            ),
-            (
-                "EOF 不粘：枯竭 None 后 push_tokens 仍被服务（tokbuf 检查先于 "
-                "枯竭判定）——展开层文件尾推回依赖此"
-            ),
-            (
-                "\\global 前缀的 catcode 写仍落本帧 undo 随组回滚（保守方向，"
-                "write-through 未实现，set docstring 留档）"
-            ),
-        ],
-        notes=[
-            (
-                "回放等价成立根因：缓冲 pop 在 prev/state 更新之前返回（plasTeX "
-                "Tokenizer.py:319-331 同）——prefix-pushback 测试即钉此机制；"
-                "若未来缓冲 pop 改为更新 _prev_kind，eol_par 去重基线会漂移。"
-            ),
-            (
-                "catcode 断言只盖直产 kind 族：\\<ch> 控制符号与 space/eol_par "
-                "的 text 归一不受 ch 自身 catcode 约束，排除在归类断言外。"
-            ),
-        ],
-        scratch="tmp/mouth-fuzz/",
-    )

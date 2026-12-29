@@ -77,7 +77,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 from conftest import make_app
 
 from texlate.core import logging as logredact
@@ -97,7 +97,7 @@ if TYPE_CHECKING:
 _FEED_BYTES = 300
 _FEED_CHUNKS = 200
 _SAVE_THREADS = 8
-_SAVE_ITERS = 25
+_SAVE_ITERS = fuzz_iters(25)
 
 
 def _store_with(root: Path, data: object) -> settings.SettingsStore:

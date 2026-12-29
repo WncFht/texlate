@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING
 import pytest
 from _fuzzkit import (
     assert_deterministic,
+    fuzz_iters,
     fuzz_rng,
     short,
     soup_join,
@@ -71,8 +72,8 @@ if TYPE_CHECKING:
 
 # ---------------------------------------------------------------- 常量与 soup
 
-_FUZZ_ITERS = 600
-_FUZZ_ITERS_MED = 300
+_FUZZ_ITERS = fuzz_iters(600)
+_FUZZ_ITERS_MED = fuzz_iters(300)
 _SEED_SOUP = 2026091706
 _SEED_MUTATE = 2026091707
 _SEED_GROUP = 2026091708

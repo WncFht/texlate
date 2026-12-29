@@ -75,7 +75,7 @@ from xml.sax.saxutils import escape
 
 import pytest
 from _exportkit import _zip_only
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString
 from docx import Document
@@ -149,12 +149,12 @@ def translate_epub(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401
 # ------------------------------------------------------------------ 常量
 
 _ZH_LANG = "zh-CN"
-_ITERS_EPUB = 60
-_ITERS_DOCX = 40
-_ITERS_INSERT = 50
-_ITERS_UNITS = 80
-_ITERS_PURE = 400
-_ITERS_SNIFF = 100
+_ITERS_EPUB = fuzz_iters(60)
+_ITERS_DOCX = fuzz_iters(40)
+_ITERS_INSERT = fuzz_iters(50)
+_ITERS_UNITS = fuzz_iters(80)
+_ITERS_PURE = fuzz_iters(400)
+_ITERS_SNIFF = fuzz_iters(100)
 _DEEP_NEST = 2000
 _PARAID_EVERY = 5  # 每隔几段打 w14:paraId 锚（克隆必须剥）
 _P_SNIFF_MIME = 0.5  # sniff fuzz 里 mimetype 成员内容为规范值的概率

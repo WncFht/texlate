@@ -1,20 +1,18 @@
-"""fuzz 公共骨架——种子 RNG / soup 表驱动 / xfail 钉 / findings 台账写出。
+"""fuzz 公共骨架——种子 RNG / 迭代缩放 / soup 表驱动 / xfail 钉。
 
 从 ``test_fuzz_glossary`` / ``test_fuzz_xlat_client`` / ``test_fuzz_judge`` /
 ``test_fuzz_engine`` / ``test_fuzz_xlat_retry`` 五个既有 fuzz 文件抽取的
 共享件（只抽不写回——既有文件保持原样）。约定：
 
 - 全量确定性：一切随机源走 ``fuzz_rng(seed)``（``random.Random`` 包装，
-  ``# noqa: S311`` 集中在此处一次）；种子/迭代量写法各文件自便——
-  命名常量 ``_SEED_*``/``_FUZZ_ITERS*`` 或内联日期戳字面量皆可——
-  复现路径 = 同 seed 重跑。
+  ``# noqa: S311`` 集中在此处一次）；迭代数经 ``fuzz_iters(n)`` 读取
+  ``TEXLATE_FUZZ_SCALE`` 缩放（默认 ``1.0``，下限 ``1``）；复现路径 =
+  同 seed 重跑。
 - soup 表驱动：``soup_join``/``soup_pick`` 把「随机敌意输入」收敛成
   「从字符/片段汤里按概率拼」，汤表本身留在各测试文件（``#:`` 注释记档）。
 - 缺陷钉约定：CONFIRMED 钉产 ``pytest.mark.xfail(strict=True)``——
   钉的是**期望契约**，修复落地 XPASS 转红即拆钉信号；观察钉不用它
   （观察钉是普通断言，pin 当前行为防误读）。
-- findings 台账：``write_findings`` 统一写出 ``tmp/*-fuzz/findings.txt``
-  的既有格式（lane/id/severity/repro/file:line 口径）。
 - zip/jsonl 构造件：``zip_bytes``（``(成员名，字节)`` 对写 zip——
   ``dict.items()`` 直喂、重复名可表达）、``write_jsonl_rows``（父目录先建
   + 逐行 str 原样/``json.dumps(ensure_ascii=False)`` 写 JSONL）。
@@ -25,13 +23,13 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import io
 import json
+import math
+import os
 import random
 import re
 import zipfile
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -43,6 +41,16 @@ if TYPE_CHECKING:
 def fuzz_rng(seed: int) -> random.Random:
     """确定性 RNG——``random.Random(seed)`` 的唯一来源（S311 豁免集中点）。"""
     return random.Random(seed)  # noqa: S311 -- 确定性种子复现，非密码学
+
+
+def fuzz_iters(n: int) -> int:
+    """Scale fuzz iteration count by ``TEXLATE_FUZZ_SCALE`` (default ``1.0``, min ``1``)."""
+    raw = os.environ.get("TEXLATE_FUZZ_SCALE", "").strip()
+    scale = float(raw) if raw else 1.0
+    if not math.isfinite(scale):
+        msg = f"TEXLATE_FUZZ_SCALE must be finite, got {raw!r}"
+        raise ValueError(msg)
+    return max(1, round(n * max(0.0, scale)))
 
 
 def soup_pick(rng: random.Random, soup: Sequence[str]) -> str:
@@ -84,93 +92,6 @@ def assert_deterministic(
     for _ in range(rounds - 1):
         assert proj(fn()) == first
     return first
-
-
-@dataclass(frozen=True)
-class Finding:
-    """单条 findings 台账记录。
-
-    ``fid`` 台账号（``"D1"``/``"S1"``），``title`` 单行标题，
-    ``body`` 多行细节（repro/reachability/建议修法），``status`` 尾标
-    （``""`` / ``" [FIXED]"`` / ``" [NEW]"`` 等原样后缀）。
-    """
-
-    fid: str
-    title: str
-    body: str = ""
-    status: str = ""
-
-
-def _block(text: str, indent: str = "    ") -> str:
-    """多行 body 统一缩进——台账行内块格式。"""
-    return "\n".join(indent + ln if ln.strip() else "" for ln in text.splitlines())
-
-
-def write_findings(  # noqa: PLR0913 -- 台账每 kwarg 即一节，拆 dataclass 反而多一层簿记
-    path: Path,
-    *,
-    title: str,
-    scope: str,
-    test_file: str,
-    status: str,
-    confirmed: Sequence[Finding] = (),
-    observed: Sequence[str] = (),
-    notes: Sequence[str] = (),
-    extra_sections: Sequence[tuple[str, str]] = (),
-    scratch: str = "",
-    date: str | None = None,
-) -> None:
-    """写 ``tmp/*-fuzz/findings.txt`` 台账——沿用 glossary-fuzz 既有格式。
-
-    头块（scope/testfile/status/ruff）→ NOTES → CONFIRMED DEFECTS（
-    ``D#  title`` + 缩进 body）→ OBSERVED QUIRKS（bullet）→ 自定义节 →
-    scratch 尾注。``confirmed`` 空表时 CONFIRMED 节写 ``(none)``；节头
-    随 ``Finding.status`` 派生——全空才写 ``all pinned xfail-strict``，
-    否则写逐条尾标口径（``[FIXED]``/``[NEW]`` 等后缀已非钉语义）。
-    ``date`` 缺省取当天——台账头随重跑日滚动，不烙历史戳。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    head = f"{title} — {date or dt.datetime.now(dt.UTC).date().isoformat()}"
-    lines = [
-        head,
-        "=" * len(head),
-        f"Scope: {scope}",
-        f"Test file: {test_file}",
-        f"Status: {status}",
-        "ruff check + ruff format --check: clean.",
-        "",
-    ]
-    for note in notes:
-        lines += ["NOTE:", _block(note), ""]
-    lines += [
-        (
-            "CONFIRMED DEFECTS (all pinned xfail-strict; D# matches test-file ledger)"
-            if all(not f.status for f in confirmed)
-            else "CONFIRMED DEFECTS (status suffix per entry; D# matches test-file ledger)"
-        ),
-        "-" * 75,
-        "",
-    ]
-    if confirmed:
-        for f in confirmed:
-            lines.append(f"{f.fid}  {f.title}{f.status}")
-            if f.body:
-                lines.append(_block(f.body))
-            lines.append("")
-    else:
-        lines += ["(none)", ""]
-    if observed:
-        lines += [
-            "OBSERVED QUIRKS (pinned as behavior, not defects)",
-            "-" * 49,
-        ]
-        lines += [f"- {ob}" for ob in observed]
-        lines.append("")
-    for head, body in extra_sections:
-        lines += [head, "-" * len(head), body, ""]
-    if scratch:
-        lines += [f"Scratch: {scratch} (probes + repro scripts; gitignored)", ""]
-    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- zip/jsonl 构造件

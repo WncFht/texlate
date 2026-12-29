@@ -32,7 +32,7 @@ from texlate.compile.align.match import (
     _text_cov,
 )
 from texlate.compile.align.native import (
-    _has_native_tlxs,  # noqa: F401 -- 兼容旧路径导出（tests/test_native_tlxs.py）
+    _has_native_tlxs,  # noqa: F401 -- 兼容旧路径导出（tests/compile/test_native_tlxs.py）
     _native_tlxs_covered,
     _read_pdf_tlxs,
     _seqpos_from_tlxs,

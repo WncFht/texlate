@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 from _xlatkit import (
     chat_payload,
     json_resp,
@@ -76,8 +76,8 @@ _ANTHROPIC = "https://api.anthropic.com"
 _MSGS = [{"role": "user", "content": "hi"}]
 _KEY = "test-key-123"
 
-_FUZZ_ITERS = 2000
-_FUZZ_ITERS_WIRE = 250
+_FUZZ_ITERS = fuzz_iters(2000)
+_FUZZ_ITERS_WIRE = fuzz_iters(250)
 
 #: C3/C4 形状缝的历史逃逸族——2026-09-17 修复后应收空，非零即回归
 _PARSE_ESCAPES = (AttributeError, TypeError, ValueError, KeyError, OverflowError)

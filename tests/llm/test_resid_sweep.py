@@ -1,4 +1,4 @@
-"""tests/xlat/test_resid_sweep.py — ``xlat.resid`` zh 树残英清扫的出货闸件。
+"""tests/llm/test_resid_sweep.py — ``xlat.resid`` zh 树残英清扫的出货闸件。
 
 覆盖三面：
 

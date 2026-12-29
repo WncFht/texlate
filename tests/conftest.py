@@ -1,8 +1,8 @@
 """测试共享件：env 清洗 + fake engine/fetcher + client 工厂。
 
-autouse 仅两件无副作用的隔离件（用户术语表钉缺席 + RedactFilter 还原）；
-其余非 autouse——只服务显式取用 fixture 的测试文件（test_server_* /
-test_e2e / test_cli）。fastapi/starlette 只走函数内延迟导入。
+autouse 共四件隔离件（用户术语表钉缺席、LLM 能力缓存复位、RedactFilter 还原、
+TestClient loopback Host）；其余非 autouse——只服务显式取用 fixture 的测试文件
+（test_server_* / test_e2e / test_cli）。fastapi/starlette 只走函数内延迟导入。
 """
 
 from __future__ import annotations
@@ -215,8 +215,7 @@ def make_tar(
 ) -> bytes:
     """内存构造裸 tar——TarInfo 由调用方造（对抗性元数据成员专用）。
 
-    ``format`` 透传 ``tarfile.open``——ustar 钉版（``tarfile.USTAR_FORMAT``）
-    走这里或下面 ``tar_bytes`` 的缺省。
+    ``format`` 透传 ``tarfile.open``——ustar 钉版传 ``tarfile.USTAR_FORMAT``。
     """
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=format) as tf:
@@ -240,27 +239,6 @@ def tar_dir(name: str) -> tarfile.TarInfo:
     info.type = tarfile.DIRTYPE
     info.size = 0
     return info
-
-
-def tar_bytes(
-    members: dict[str, bytes] | Iterable[tuple[str, bytes]],
-    *,
-    format: int = tarfile.USTAR_FORMAT,  # noqa: A002 -- tarfile.open 形参同名
-) -> bytes:
-    """裸 tar 内存构造——``name→bytes`` 成员面，缺省钉 USTAR（``ustar`` 魔数 @257）。
-
-    dict 与 ``(name, bytes)`` 对列皆收（对列形保留重复名表达力）；
-    tar-gate 簇的 ``ustar_blob``/``_tar_bytes`` 本地副本统一收敛到此。
-    """
-    items = members.items() if isinstance(members, dict) else members
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=format) as tf:
-        for name, data in items:
-            tf.addfile(tar_reg(name, len(data)), io.BytesIO(data))
-    return buf.getvalue()
-
-
-MIRROR = "https://m.test/tlnet"
 
 
 def make_tarxz(
@@ -1100,3 +1078,16 @@ def write_tex(root: Path, rel: str, text: str) -> Path:
 
 #: ``_write`` 原位名同体——既有 ``from conftest import _write`` 取用面不改名。
 _write = write_tex
+
+_FUZZ_DIR = Path(__file__).resolve().parent / "fuzz"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Attach ``@pytest.mark.fuzz`` to every item collected under ``tests/fuzz/``."""
+    mark = pytest.mark.fuzz
+    for item in items:
+        if (
+            item.path.resolve().is_relative_to(_FUZZ_DIR)
+            and item.get_closest_marker("fuzz") is None
+        ):
+            item.add_marker(mark)

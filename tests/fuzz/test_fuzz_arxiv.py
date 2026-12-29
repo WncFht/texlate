@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 
 if TYPE_CHECKING:
     import random
@@ -109,15 +109,15 @@ from texlate.latex.placeholder import PH_RX
 from texlate.llm.protocol.prompts import normalize_kind
 
 _SEED = 0xA217
-_NORM_ITERS = 2000
-_SNIFF_ITERS = 800
-_WRAP_ITERS = 500
-_STRIP_ITERS = 400
+_NORM_ITERS = fuzz_iters(2000)
+_SNIFF_ITERS = fuzz_iters(800)
+_WRAP_ITERS = fuzz_iters(500)
+_STRIP_ITERS = fuzz_iters(400)
 _RL_OPS = 400
-_CACHE_ITERS = 300
-_HEAD_ITERS = 400
-_ACQ_ITERS = 150
-_META_ITERS = 400
+_CACHE_ITERS = fuzz_iters(300)
+_HEAD_ITERS = fuzz_iters(400)
+_ACQ_ITERS = fuzz_iters(150)
+_META_ITERS = fuzz_iters(400)
 _LOCATE_TREES = 120
 _GZIP_CAP = 4096
 _INT_DIGIT_CAP = 4300  # sys.get_int_max_str_digits() 默认上限
@@ -1982,7 +1982,7 @@ _HTML_FRAGS = (
     "☃é",
 )
 
-_HTML_ITERS = 300
+_HTML_ITERS = fuzz_iters(300)
 
 
 def test_fuzz_parse_html_random_soup() -> None:

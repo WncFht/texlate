@@ -36,7 +36,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 from conftest import chunk_row as _chunk_row
 from conftest import mk_store as _store
 from conftest import mk_task_id
@@ -58,8 +58,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _ALL_STATUSES = sorted(ACTIVE_STATUSES | TERMINAL_STATUSES)
-_WALK_ITERS = 1500
-_ID_ITERS = 300
+_WALK_ITERS = fuzz_iters(1500)
+_ID_ITERS = fuzz_iters(300)
 _SEQ_EVENTS = 400
 _N_TASKS = 4
 _N_SUBS = 4

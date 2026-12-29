@@ -59,6 +59,7 @@ import httpx
 import pytest
 from _fuzzkit import (
     RecordingTranslator,
+    fuzz_iters,
     fuzz_rng,
     soup_join,
     strip_feedback_reply,
@@ -160,8 +161,8 @@ _P_MARKER = 0.35
 _P_PURE = 0.12
 _P_BIB = 0.08
 _P_LONG = 0.1
-_FUZZ_ITERS = 3000
-_FUZZ_ITERS_MED = 1500
+_FUZZ_ITERS = fuzz_iters(3000)
+_FUZZ_ITERS_MED = fuzz_iters(1500)
 _SAFE_CUT_WINDOW = 64  # _safe_cut 探测半径——片段上界 = limit + 窗口
 _MODE_PRIVATE = 0o600
 _P_ST_GARBAGE = 0.3

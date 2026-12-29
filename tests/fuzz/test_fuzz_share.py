@@ -21,7 +21,7 @@ import zipfile
 from typing import TYPE_CHECKING
 
 import pytest
-from _fuzzkit import fuzz_rng
+from _fuzzkit import fuzz_iters, fuzz_rng
 from _sharekit import repack as _repack
 
 from texlate.pipeline.share import (
@@ -72,11 +72,11 @@ _SEED_ARTIFACT = 20260924
 _SEED_MUT_MANIFEST = 20260925
 _SEED_MUT_BYTES = 20260926
 _SEED_SHAREKEY = 20260927
-_FUZZ_ITERS_MANIFEST = 700
-_FUZZ_ITERS_ARTIFACT = 400
-_FUZZ_ITERS_MUT_MANIFEST = 700
-_FUZZ_ITERS_MUT_BYTES = 500
-_FUZZ_ITERS_SHAREKEY = 3000
+_FUZZ_ITERS_MANIFEST = fuzz_iters(700)
+_FUZZ_ITERS_ARTIFACT = fuzz_iters(400)
+_FUZZ_ITERS_MUT_MANIFEST = fuzz_iters(700)
+_FUZZ_ITERS_MUT_BYTES = fuzz_iters(500)
+_FUZZ_ITERS_SHAREKEY = fuzz_iters(3000)
 
 _VALID_POOL: dict[str, list[object]] = {
     "arxiv_id": ["1706.03762", "2401.00001", "cs/0601001"],

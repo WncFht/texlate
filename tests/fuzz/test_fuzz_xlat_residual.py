@@ -68,18 +68,16 @@ OBSERVED 钉（现行行为留档，定性待裁）：
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 from _fuzzkit import (
-    Finding,
     RecordingTranslator,
+    fuzz_iters,
     fuzz_rng,
     soup_join,
     soup_pick,
-    write_findings,
     zh_lines_reply,
     zh_prefix_reply,
 )
@@ -97,6 +95,7 @@ from texlate.llm.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from texlate.llm.gateway.client import ChatOptions
 
@@ -120,7 +119,7 @@ _FORGE_TOKENS: list[tuple[str, str]] = [
     ("[[NEGSP]]", "\\!"),
 ]
 
-_FUZZ_ITERS = 400
+_FUZZ_ITERS = fuzz_iters(400)
 _SENT_BLOCK = "sentence body number nine. "  # 铺 split/长度控制的底料
 _HARD = 120  # 与 _cfg 的 hard_limit 同源——oracle 复算切点用
 
@@ -807,121 +806,3 @@ class TestCollectFatalLedger:
         p = XlatPipeline(_T(), config=_cfg(), validator=_bad_validator, on_result=boom)
         with pytest.raises(KeyboardInterrupt):
             asyncio.run(_timed(p))
-
-
-# ---------------------------------------------------------------- findings 台账落盘
-
-
-def test_write_findings_ledger() -> None:
-    """台账写出——``tmp/fuzz-xlat-batch/findings.txt``（jsonl/md 由报告侧产出）。"""
-    write_findings(
-        Path(__file__).resolve().parents[2]
-        / "tmp"
-        / "fuzz-xlat-batch"
-        / "findings.txt",
-        title="xlat-residual-fuzz — B11 残余面台账",
-        scope=(
-            "pipeline split 臂簿记 / decode_newlines 先于校验的裸 token 锻造面 / "
-            "批成员段级缓存旁路 / dup chunk_id / retranslate_chunk 结果形 / "
-            "GatewayTranslator 放大臂 / worker BaseException"
-        ),
-        test_file="tests/fuzz/test_fuzz_xlat_residual.py",
-        status="4 FIXED (assertion-pinned) / 2 PLAUSIBLE / 观察钉一簇",
-        confirmed=[
-            Finding(
-                "D1",
-                "split 父块 attempts 不聚合 → AuthGate 盲（consecutive 不清/"
-                "non_auth 不计/all_failed 假阳）",
-                (
-                    "site: src/texlate/xlat/pipeline.py `_process` split 臂 "
-                    "(merged ChunkResult 无 attempts 字段)\n"
-                    "repro: test_split_parent_attempts_aggregated + "
-                    "test_split_success_counts_as_non_auth_evidence\n"
-                    "probe: tmp/fuzz-xlat-batch/probe.py P1——2×auth + 1×全成功 "
-                    "split(≥2 piece 真请求) → non_auth=0, all_failed=True\n"
-                    "修法: split 臂聚合 attempts=sum(piece.attempts)；或 "
-                    "AuthGate.record 增认 split 完成证据"
-                ),
-                status=" [FIXED]",
-            ),
-            Finding(
-                "D2",
-                "split fault → skipped=True 但 translation=merged≠source",
-                (
-                    "site: src/texlate/xlat/pipeline.py `_process` split 臂 "
-                    "(skipped=(status=='fault') + translation=' '.join)\n"
-                    "破 `skipped ⇒ translation==source` 不变量（test_fuzz_xlat "
-                    "oracle 明列 + _skip/fallback_orig 一路同构）\n"
-                    "blast radius: splice 按 status 闸不吃 merged；state.json/"
-                    "DB chunks 行以 fallback 语义持久化半译文\n"
-                    "修法: fault 父块 translation 回填 parent.source（或 "
-                    "skipped 不置——两头都须保不变量）"
-                ),
-                status=" [FIXED]",
-            ),
-            Finding(
-                "D3",
-                "裸 token 锻造洞——decode_newlines 先于 diff/三拦截网，"
-                "src 外 [[SL]]/[[PL]]/空间族 token 静默解码成交付字符",
-                (
-                    "sites: xlat/retry.py `_stage_whole`/`_stage_lines`/"
-                    "`_assemble_slots`（decode→repair→validate 序）+ "
-                    "xlat/pipeline.py `_one_batch`/`retranslate_chunk` 同款\n"
-                    "八族 token 解码字面: SL→\\n PL→\\n\\n SP→`\\ ` NBSP→~ "
-                    "THINSP→\\, MEDSP→\\: THICKSP→\\; NEGSP→\\!\n"
-                    "\\:/\\;/\\! 是数学模式专属——文本域出现即编译炸弹；"
-                    "bare_cs_net 不收控制符号、diff 只数 [[..]] 多重集、"
-                    "leftover 网查 post-decode 文本\n"
-                    "反向同洞：模型丢 [[SL]] 也无信号（source_sl/pl 计数无消费方）\n"
-                    "对照: [[MATH_9]] 型被 leftover 网拦降 fault（对照钉在案）\n"
-                    "修法: 校验前置到 decode 前按 token 多重集对账；或对 "
-                    "decode 产物增字符级网（\\!\\:\\; 文本域检出）"
-                ),
-                status=" [FIXED]",
-            ),
-            Finding(
-                "D4",
-                "批成员不查段级缓存——缓存命中 short 块仍入批烧 token 且被覆盖",
-                (
-                    "site: src/texlate/xlat/pipeline.py `_one_batch`——直发 "
-                    "encode_batch 全员，_cache_hit 只在 _one_chunk 内\n"
-                    "repro: test_cached_short_member_still_sent_in_batch——"
-                    "payload '[1] already translated text\\n[2] brand new text' "
-                    "含已缓存成员；成功应答 _cache_store 覆盖原条目\n"
-                    "旁证: 批 401 连坐 skip 也跳过逐成员缓存命中\n"
-                    "修法: _build_work_items/_one_batch 前置逐成员 _cache_hit "
-                    "短路（命中成员直接 _collect ok，不进批）"
-                ),
-                status=" [FIXED]",
-            ),
-        ],
-        observed=[
-            (
-                "P1 dup chunk_id 塌缩：run() 不查唯一——同位返回同一 ChunkResult "
-                "对象（source+translation 皆是后者），静默错配；e2e {fidx}:{cid} "
-                "命名保证唯一，pipeline 不拒（PLAUSIBLE）"
-            ),
-            (
-                "P2 空/纯空白块非 ph-only → 批毒退单翻 → 空 user 直发 → 任意应答 "
-                "ok 交付（_delivered 只看译文非空）（PLAUSIBLE）"
-            ),
-            (
-                "retranslate_chunk fault 形 skipped=False（fallback_orig 置 True "
-                "异形）——chunk_error_code 殊途同归 validate"
-            ),
-            "worker BaseException→fatal 收账→排空→run 重抛不挂死（E3 钉）",
-            (
-                "GatewayTranslator length 放大：<32768 内联放大一次；顶格直穿；"
-                "max_tries 轮各带一次放大（钉 seq [100,32768]*k）"
-            ),
-            "auth 熔断连坐 skip 不记 batch_id（_skip 默认 ''）",
-        ],
-        notes=[
-            (
-                "D3 修复方向若走「decode 前 token 多重集对账」：src_encoded 与 "
-                "zh_raw 的八族 token 多重集须相等——哨兵族（[[__TEXLATE_*_LIT*__]]）"
-                "已在 BARE_PH_RX 盲区外对称不可见，不计。"
-            )
-        ],
-        scratch="tmp/fuzz-xlat-batch/probe*.py",
-    )

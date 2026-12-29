@@ -46,11 +46,11 @@ from typing import TYPE_CHECKING
 
 from _fuzzkit import (
     assert_deterministic,
+    fuzz_iters,
     fuzz_rng,
     short,
     soup_join,
     soup_pick,
-    write_findings,
 )
 from conftest import text_of
 
@@ -64,8 +64,8 @@ if TYPE_CHECKING:
 
 # ---------------------------------------------------------------- 常量与 soup
 
-_FUZZ_ITERS_FS = 80  # 文件系统重构面——每迭代真落盘，量低于纯内存 fuzz
-_FUZZ_ITERS_MED = 40
+_FUZZ_ITERS_FS = fuzz_iters(80)  # 文件系统重构面——每迭代真落盘，量低于纯内存 fuzz
+_FUZZ_ITERS_MED = fuzz_iters(40)
 _TOKEN_CAP = 60_000  # 有限步闸：深度≤9 × 宽≤2 的工程展开远低于此
 _SEED_RESOLVE = 2026091801
 _SEED_PROJECT = 2026091802
@@ -632,49 +632,3 @@ class TestContractCorners:
         assert "HH" in surf
         assert "{YES}{NO}" in surf
         assert not g.warnings
-
-
-# ---------------------------------------------------------------- findings 台账落盘
-
-
-def test_write_findings_ledger() -> None:
-    """台账写出——``tmp/input-closure-fuzz/findings.txt``。"""
-    write_findings(
-        Path("tmp/input-closure-fuzz/findings.txt"),
-        title="input-closure-fuzz — \\input 多文件闭包台账",
-        scope=(
-            "gullet _resolve_input 候选序/openin_any 等价闸（file_dir→root→top，"
-            "real path 落根集）/ _seen 祖先栈断环静默/ MAX_INPUTS=8 深度闸/"
-            "八形态参数语法/怪名与逃逸面"
-        ),
-        test_file="tests/fuzz/test_fuzz_input_closure.py",
-        status="0 CONFIRMED / 观察钉一簇（直调 oracle 全等 + 工程级不变量全绿）",
-        observed=[
-            (
-                "\\InputIfFileExists 命中后 {then}{else} 双组留流面"
-                "（无选支语义）；miss 时整个调用形逐字回吐 + missing_input"
-            ),
-            "basename 回退静默抬升：\\input{nodir/foo} → root/foo.tex",
-            (
-                "祖先栈断环静默（零 warning）vs 缺件告警 missing_input——"
-                "观测性不对称，环点只能靠表面 \\input literal 识别"
-            ),
-            (
-                "命中目录 → read_bytes OSError → missing_input（与缺件同"
-                " kind，detail 无法区分目录/不存在）"
-            ),
-        ],
-        notes=[
-            (
-                "NUL 文件名到不了 _resolve_input——Mouth tokenize 期即丢"
-                "（\\input{a<NUL>b} 读到 ab）；直调 static 面 soup 不收 NUL。"
-            ),
-            (
-                "根内 fifo/设备文件：_hit 只查 exists() 不查 is_file() → "
-                "命中后 read_bytes 悬挂；e-print 路径不可达（unpack.py "
-                "isreg() 已滤 fifo/device/symlink 成员），仅本地手造工程"
-                "边角，不入钉。"
-            ),
-        ],
-        scratch="tmp/input-closure-fuzz",
-    )

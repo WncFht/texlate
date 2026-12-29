@@ -336,7 +336,7 @@ def _raise_for_finish(
 
 #: 严档 secret 形态表——单源 ``core.text.SECRET_PATTERNS``，本模块
 #: 别名转口保 ``xlat._errors._SECRET_PATTERNS`` 钉点名不变；
-#: 覆盖不变量 ``tests/xlat/test_secret_patterns.py`` 钉住。
+#: 覆盖不变量 ``tests/llm/test_secret_patterns.py`` 钉住。
 _ = _SECRET_PATTERNS
 
 #: 传输族异常四元组——``except`` 子句直接吃元组；``_chat_once``/``get_json`` 同源

@@ -2,7 +2,7 @@
 
 默认 skip——`TEXLATE_LIVE=1` + `TEXLATE_GATEWAY_KEY` 俱备才跑（网络测试，CI 默认不触网）：
 
-    TEXLATE_LIVE=1 TEXLATE_GATEWAY_KEY=… .venv/bin/python -m pytest tests/xlat/test_xlat_gateway_smoke.py -v
+    TEXLATE_LIVE=1 TEXLATE_GATEWAY_KEY=… .venv/bin/python -m pytest tests/llm/test_xlat_gateway_smoke.py -v
 """
 
 import os

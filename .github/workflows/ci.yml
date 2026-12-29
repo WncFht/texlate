@@ -184,9 +184,10 @@ jobs:
         run: uv run pytest tests/ --ignore=tests/fuzz -q
 
   # fuzz 冒烟：tests/fuzz/ 全文件面独立车道（~1800 用例，本地 ~1min）。
-  # _FUZZ_ITERS 各文件硬编码、无 env knob——冒烟边界靠 timeout-minutes 兜底
-  # 而非缩迭代；glob 自动收编后续新增 fuzz 文件。不装 node/bench-ts——
-  # 现有 fuzz 面无 tree-sitter 依赖（validate 只伪造 node_modules 目录）。
+  # 迭代数经 _fuzzkit.fuzz_iters 读取 TEXLATE_FUZZ_SCALE 缩放（默认 1.0）；
+  # 冒烟边界仍靠 timeout-minutes 兜底；glob 自动收编后续新增 fuzz 文件。
+  # 不装 node/bench-ts——现有 fuzz 面无 tree-sitter 依赖
+  # （validate 只伪造 node_modules 目录）。
   fuzz:
     name: Fuzz smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
