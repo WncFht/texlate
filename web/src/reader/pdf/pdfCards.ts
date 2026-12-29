@@ -5,12 +5,12 @@
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import {
-    anchorTextOf,
     citeAnchorOf,
     destLineText,
     destOf,
     type PdfPageDivOf,
 } from "./pdfAnchors";
+import { colOf } from "../logic/alignment";
 import { classifyDestName } from "../logic/paneUtils";
 import {
     extractBibAtDest,
@@ -20,8 +20,19 @@ import {
     type PdfDocLike,
     type RefMeta,
 } from "../cite/citations";
-import type { UsageEntry } from "../cite/usages";
-import { isTlxsDest, type PdfDestIndex } from "./pdfDestIndex";
+import {
+    formatTargetLabel,
+    mergeHits,
+    type UsageEntry,
+    type UsageKind,
+    type UsageSite,
+} from "../cite/usages";
+import {
+    isTlxsDest,
+    type DestSite,
+    type PdfDestIndex,
+    type SiteContext,
+} from "./pdfDestIndex";
 import type { PdfSession } from "./pdfSession";
 import {
     attachHoverCard,
@@ -29,7 +40,7 @@ import {
     type RectLike,
 } from "../cards/PopoverCard";
 import type { KeptRef } from "../../api/client";
-import { t } from "../../i18n";
+import { currentLang, t } from "../../i18n";
 
 export interface CardState {
     rect: DOMRect;
@@ -43,6 +54,7 @@ export interface CardState {
 export interface UcardState {
     rect: RectLike;
     entry: UsageEntry;
+    seq: number;
 }
 
 export interface PdfCardsDeps {
@@ -77,17 +89,34 @@ export interface PdfCards {
 
 const USAGE_HOVER = new Set(["figure", "table", "equation", "theorem"]);
 
+const sortDestSites = (sites: readonly DestSite[]): DestSite[] =>
+    [...sites].sort((a, b) => {
+        if (a.page !== b.page) return a.page - b.page;
+        const ca = colOf({ page: a.page, fraction: a.frac ?? 0, x: a.fx });
+        const cb = colOf({ page: b.page, fraction: b.frac ?? 0, x: b.fx });
+        if (ca !== cb) return ca - cb;
+        const fa = a.frac ?? 0;
+        const fb = b.frac ?? 0;
+        if (fa !== fb) return fa - fb;
+        return (a.fx ?? 0) - (b.fx ?? 0);
+    });
+
 export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
     const [card, setCard] = createSignal<CardState | null>(null);
     const [ucard, setUcard] = createSignal<UcardState | null>(null);
     let usageJumps: { page: number; y: number }[] = [];
     let cardSeq = 0;
+    let ucardSeq = 0;
     let hoverCtl: HoverCardCtl | null = null;
 
     const closeCard = () => setCard(null);
-    const closeUcard = () => setUcard(null);
+    const closeUcard = () => {
+        ucardSeq++;
+        setUcard(null);
+    };
     const closeAll = () => {
         hoverCtl?.clearTimers();
+        ucardSeq++;
         setCard(null);
         setUcard(null);
     };
@@ -138,69 +167,117 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             .catch(() => bumpCard(seq, { loading: false, notFound: true }));
     };
 
-    const destRowLabel = (dest: string, kind: string): string => {
-        const pt = deps.destIndex.destPoint.get(dest);
-        if (!pt) return "";
-        const line = destLineText(
-            deps.pageDiv,
-            pt.page,
-            pt.frac,
-            pt.fx ?? undefined,
-        );
-        if (!line) return "";
-        if (kind === "equation") {
-            const m = /\(\s*\d{1,3}[a-zA-Z]?\s*\)/.exec(line);
-            if (m) return m[0].replace(/\s+/g, "");
+    const resolveLabel = (
+        destName: string,
+        kind: UsageKind,
+        key: string,
+        anchor: Element | null,
+        contexts: readonly (SiteContext | null)[] | null,
+    ): string => {
+        if (kind === "bib") {
+            return deps.citeIndex()?.lookup(destName)?.label || key;
         }
-        const m =
-            /(Fig(?:ure)?s?\.?|Tab(?:le)?s?\.?|Sec(?:tion)?s?\.?|Eq(?:uation)?s?\.?|Theorem|Lemma|Proposition|Corollary|Algorithm|Appendix|图|表|式|节|章|定理|引理|命题|推论|算法|附录)\s*[\w.:-]{0,10}/.exec(
-                line,
-            );
-        if (m) return m[0].trim();
-        return line.split(/\s+/).slice(0, 4).join(" ");
+        const isZh = currentLang() === "zh";
+        const pt = deps.destIndex.destPoint.get(destName);
+        const targetLine = pt
+            ? destLineText(deps.pageDiv, pt.page, pt.frac, pt.fx ?? undefined)
+            : "";
+        const anchorRaw =
+            anchor?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        const seenAnchor = new Set<string>();
+        const siteAnchors: string[] = [];
+        for (const c of contexts ?? []) {
+            const s = c?.anchorText.trim();
+            if (s && !seenAnchor.has(s)) {
+                seenAnchor.add(s);
+                siteAnchors.push(s);
+            }
+        }
+        const cands = anchor
+            ? [...siteAnchors, anchorRaw, targetLine]
+            : [targetLine, ...siteAnchors];
+        const bare = formatTargetLabel(destName, kind, null, isZh);
+        for (const c of cands) {
+            if (!c) continue;
+            const formatted = formatTargetLabel(destName, kind, c, isZh);
+            if (formatted !== bare) return formatted;
+        }
+        return bare;
     };
 
     const buildUsageEntry = (
         destName: string,
         key: string,
         anchor: Element | null,
+        contexts: readonly (SiteContext | null)[] | null,
+        ordered?: readonly DestSite[],
     ): { entry: UsageEntry; jumps: { page: number; y: number }[] } => {
-        const sites = deps.destIndex.destSites.get(destName) ?? [];
+        const rawSites =
+            ordered ??
+            sortDestSites(deps.destIndex.destSites.get(destName) ?? []);
         const kind = classifyDestName(destName);
-        let label = kind === "bib" ? key : anchorTextOf(anchor);
-        if (
-            kind !== "bib" &&
-            (!label || label.length < 2 || !/[\p{L}\p{N}]/u.test(label))
-        )
-            label = destRowLabel(destName, kind) || label || key;
+        const label = resolveLabel(destName, kind, key, anchor, contexts);
+        const sites: UsageSite[] = [];
+        const jumps: { page: number; y: number }[] = [];
+        const seenBySent = new Map<string, number>();
+
+        rawSites.forEach((s, i) => {
+            const ctx = contexts?.[i] ?? null;
+            const anchorRec = {
+                id: destName,
+                ord: i,
+                chunkOrd: -1,
+                charOff: -1,
+                seq: null,
+            };
+            if (ctx?.text) {
+                const dk = `${s.page}\0${ctx.text}`;
+                const existingIdx = seenBySent.get(dk);
+                if (existingIdx != null) {
+                    const existing = sites[existingIdx]!;
+                    existing.anchors.push(anchorRec);
+                    if (ctx.hits.length) {
+                        existing.hits = mergeHits(
+                            [...(existing.hits ?? []), ...ctx.hits],
+                            existing.text.length,
+                        );
+                    }
+                    return;
+                }
+                seenBySent.set(dk, sites.length);
+            }
+            const text =
+                ctx?.text ||
+                (s.frac != null
+                    ? destLineText(deps.pageDiv, s.page, s.frac, s.fx).slice(
+                          0,
+                          140,
+                      ) || "…"
+                    : "…");
+            const order = sites.length;
+            jumps.push({ page: s.page, y: s.y });
+            sites.push({
+                text,
+                zhText: null,
+                page: s.page,
+                hits: ctx?.hits.length ? ctx.hits : undefined,
+                anchors: [anchorRec],
+                block: null,
+                order,
+                seq: null,
+            });
+        });
+
         return {
-            jumps: sites,
+            jumps,
             entry: {
                 target: {
                     kind,
-                    el: null as unknown as HTMLElement,
+                    el: null,
                     id: destName,
                     label,
                 },
-                sites: sites.map((s, i) => ({
-                    text:
-                        s.frac != null
-                            ? `p.${s.page} · ${destLineText(deps.pageDiv, s.page, s.frac, s.fx).slice(0, 60) || "…"}`
-                            : `p.${s.page}`,
-                    zhText: null,
-                    anchors: [
-                        {
-                            id: destName,
-                            ord: i,
-                            chunkOrd: -1,
-                            charOff: -1,
-                            seq: null,
-                        },
-                    ],
-                    block: null,
-                    order: i,
-                    seq: null,
-                })),
+                sites,
             },
         };
     };
@@ -234,22 +311,51 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
 
         closeCard();
         hoverCtl?.markOpened(anchor);
-        const built = buildUsageEntry(destName, key, anchor);
+        const seq = ++ucardSeq;
+        const built = buildUsageEntry(destName, key, anchor, null);
         usageJumps = built.jumps;
-        setUcard({ rect, entry: built.entry });
+        setUcard({ rect, entry: built.entry, seq });
 
-        // Tier 3a 懒扫：打开 UsagesCard 仅需引用站点，跳过全文档 getTextContent
+        // 首屏对已知站点立即并行抽句，不阻塞在 ensureAllPages 上；补扫若发现新站点再刷新一帧
         const snapDest = destName;
-        // eslint-disable-next-line solid/reactivity -- 异步补扫完成回调，现读当前 ucard 快照
-        void deps.destIndex.ensureAllPages({ needSeq: false }).then(() => {
+        let hydratedGen = 0;
+        const sitesSig = (list: readonly DestSite[]) =>
+            list
+                .map((s) => `${s.page}:${s.y}:${s.frac ?? ""}:${s.fx ?? ""}`)
+                .join("|");
+        const hydrateWith = async (ordered: readonly DestSite[]) => {
+            if (!ordered.length) return;
+            const myGen = ++hydratedGen;
+            const contexts = await deps.destIndex.extractSiteContexts(ordered);
+            if (seq !== ucardSeq || myGen !== hydratedGen) return;
             const cur = ucard();
-            if (!cur || cur.entry.target.id !== snapDest) return;
-            const refreshed = buildUsageEntry(snapDest, key, anchor);
-            if (refreshed.jumps.length !== cur.entry.sites.length) {
-                usageJumps = refreshed.jumps;
-                setUcard({ rect: cur.rect, entry: refreshed.entry });
-            }
-        });
+            if (!cur || cur.seq !== seq || cur.entry.target.id !== snapDest)
+                return;
+            const refreshed = buildUsageEntry(
+                snapDest,
+                key,
+                anchor,
+                contexts,
+                ordered,
+            );
+            usageJumps = refreshed.jumps;
+            setUcard({ rect: cur.rect, entry: refreshed.entry, seq });
+        };
+        const initialOrdered = sortDestSites(
+            deps.destIndex.destSites.get(snapDest) ?? [],
+        );
+        const initialSig = sitesSig(initialOrdered);
+        void hydrateWith(initialOrdered);
+        // eslint-disable-next-line solid/reactivity -- 异步补扫完成回调，现读当前 ucard 快照
+        void (async () => {
+            await deps.destIndex.ensureAllPages({ needSeq: false });
+            if (seq !== ucardSeq) return;
+            const allOrdered = sortDestSites(
+                deps.destIndex.destSites.get(snapDest) ?? [],
+            );
+            if (sitesSig(allOrdered) === initialSig) return;
+            await hydrateWith(allOrdered);
+        })();
         return true;
     };
 

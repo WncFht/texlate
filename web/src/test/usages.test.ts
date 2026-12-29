@@ -19,8 +19,11 @@ import {
     citeKeys,
     classifyTarget,
     fillPairZh,
+    formatTargetLabel,
+    kwicParts,
     maskedSentenceAt,
     maskedSentenceStarts,
+    normalizeWithHits,
     pdfCiteDests,
     sentenceAround,
     sentenceStarts,
@@ -141,6 +144,12 @@ describe("buildUsageIndex — 合成边界", () => {
         expect(e.sites[0].anchors.map((a) => a.ord)).toEqual([0, 1]);
         expect(e.sites[1].anchors.map((a) => a.ord)).toEqual([2]);
         expect(e.sites[0].text).toContain("one");
+        expect(
+            e.sites[0].hits?.map(([s, end]) => e.sites[0].text.slice(s, end)),
+        ).toEqual(["one", "two"]);
+        expect(
+            e.sites[1].hits?.map(([s, end]) => e.sites[1].text.slice(s, end)),
+        ).toEqual(["three"]);
     });
     it("子图锚归并宿主 figure（非 figure 面板）；嵌套 figure 自立条目", () => {
         const root = mini(`
@@ -195,17 +204,40 @@ describe("句界护栏", () => {
         expect(sentenceStarts(zh)).toEqual([0, 4]);
         expect(sentenceStarts("no period")).toEqual([0]);
     });
-    it("DOM 路 sentenceAround：含锚句 + anchorStart", () => {
+    it("DOM 路 sentenceAround：含锚句 + anchorStart + 归一化 hits", () => {
         const root = mini(
-            `<p>First <a href="#F1">ref</a> here. Second sentence.</p>`,
+            `<p>First   <a href="#F1">ref</a>\n  here. Second sentence.</p>`,
         );
         const p = root.querySelector("p")!;
         const a = root.querySelector("a")!;
         const s = sentenceAround(p, a)!;
         expect(s.text).toBe("First ref here.");
-        expect(s.anchorStart).toBe(6);
+        expect(s.anchorStart).toBe(8);
+        expect(s.hits).toEqual([[6, 9]]);
         const stray = document.createElement("a");
         expect(sentenceAround(p, stray)).toBeNull();
+    });
+    it("normalizeWithHits：折叠空白与边界裁剪保持区间精确", () => {
+        const r = normalizeWithHits("  foo   bar  ", [
+            [2, 5],
+            [8, 11],
+        ]);
+        expect(r.text).toBe("foo bar");
+        expect(r.hits.map(([s, e]) => r.text.slice(s, e))).toEqual([
+            "foo",
+            "bar",
+        ]);
+        expect(
+            normalizeWithHits("  foo  ", [
+                [0, 2],
+                [5, 7],
+            ]).hits,
+        ).toEqual([]);
+        const trimmed = normalizeWithHits("a  foo  b", [[1, 8]]);
+        expect(trimmed.text).toBe("a foo b");
+        expect(trimmed.hits.map(([s, e]) => trimmed.text.slice(s, e))).toEqual([
+            "foo",
+        ]);
     });
     it("掩码路：depth/转义/缩写/SL-PL 边界", () => {
         // depth>0 的 "." 不切；学术缩写豁免，普通短词不再误吞
@@ -438,6 +470,203 @@ describe("cardPlacement / classifyTarget / usageHostOf", () => {
         expect(classifyTarget(root.querySelector("#plain"))).toBeNull();
         expect(usageHostOf(root.querySelector(".ltx_tag_figure"))?.id).toBe(
             "F1",
+        );
+    });
+});
+
+describe("kwicParts / formatTargetLabel", () => {
+    it("kwicParts：短句保留多命中并合并重叠区间", () => {
+        expect(kwicParts("", [[0, 1]])).toEqual([]);
+        expect(
+            kwicParts("See Eq. (2) and Eq. (2) here.", [
+                [8, 11],
+                [20, 23],
+            ]),
+        ).toEqual([
+            { text: "See Eq. ", hit: false },
+            { text: "(2)", hit: true },
+            { text: " and Eq. ", hit: false },
+            { text: "(2)", hit: true },
+            { text: " here.", hit: false },
+        ]);
+        expect(
+            kwicParts("abcdef", [
+                [1, 3],
+                [2, 5],
+            ]),
+        ).toEqual([
+            { text: "a", hit: false },
+            { text: "bcde", hit: true },
+            { text: "f", hit: false },
+        ]);
+    });
+
+    it("kwicParts：超长文本围绕命中居中裁切并处理首尾与无命中回退", () => {
+        const lead = "alpha beta gamma delta epsilon ".repeat(5);
+        const tail = " zeta eta theta iota kappa".repeat(5);
+        const text = `${lead}(2)${tail}`;
+        const hitStart = lead.length;
+        const parts = kwicParts(text, [[hitStart, hitStart + 3]], 60);
+        const joined = parts.map((p) => p.text).join("");
+        expect(joined.startsWith("…")).toBe(true);
+        expect(joined.endsWith("…")).toBe(true);
+        expect(joined.length).toBeLessThanOrEqual(62);
+        expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(["(2)"]);
+
+        const nearStart = kwicParts(
+            `Start (1) ${"word ".repeat(30)}`,
+            [[6, 9]],
+            50,
+        );
+        expect(nearStart[0]!.text.startsWith("…")).toBe(false);
+        expect(nearStart.at(-1)!.text.endsWith("…")).toBe(true);
+
+        const nearEnd = kwicParts(
+            `${"word ".repeat(30)}end (9)`,
+            [[154, 157]],
+            50,
+        );
+        expect(nearEnd[0]!.text.startsWith("…")).toBe(true);
+        expect(nearEnd.at(-1)!.text.endsWith("…")).toBe(false);
+
+        const noHit = kwicParts("x".repeat(80), undefined, 40);
+        expect(noHit).toEqual([{ text: `${"x".repeat(40)}…`, hit: false }]);
+
+        // 无命中分支按词界回退截断
+        const noHitWords = kwicParts(
+            "alpha beta gamma delta epsilon zeta eta theta",
+            undefined,
+            19,
+        );
+        expect(noHitWords).toEqual([{ text: "alpha beta gamma…", hit: false }]);
+
+        // UTF-16 代理对（数学斜体 𝑥 / 𝛼）不被腰斩为孤立代理项
+        const mathText = `${"𝑎".repeat(10)} 𝑥 ${"𝑏".repeat(10)}`;
+        const mathParts = kwicParts(mathText, undefined, 11);
+        const mathOut = mathParts[0]!.text.replace(/…$/, "");
+        for (let i = 0; i < mathOut.length; i++) {
+            const code = mathOut.charCodeAt(i);
+            if (code >= 0xd800 && code <= 0xdbff) {
+                const next = mathOut.charCodeAt(i + 1);
+                expect(next).toBeGreaterThanOrEqual(0xdc00);
+                expect(next).toBeLessThanOrEqual(0xdfff);
+                i++;
+            } else {
+                expect(code < 0xdc00 || code > 0xdfff).toBe(true);
+            }
+        }
+    });
+
+    it("formatTargetLabel：规范中英文格式、保留单数字与复合号、过滤 *.caption.* 噪声", () => {
+        expect(formatTargetLabel("equation.2", "equation", "2", true)).toBe(
+            "式 (2)",
+        );
+        expect(formatTargetLabel("equation.2", "equation", "2", false)).toBe(
+            "Eq. (2)",
+        );
+        expect(
+            formatTargetLabel(
+                "equation.3.14",
+                "equation",
+                "x+1=y (3.14)",
+                true,
+            ),
+        ).toBe("式 (3.14)");
+        expect(
+            formatTargetLabel(
+                "equation.3.14",
+                "equation",
+                "f(0) = x + 1 (3.14)",
+                true,
+            ),
+        ).toBe("式 (3.14)");
+        expect(
+            formatTargetLabel("equation.2", "equation", "Section 3", false),
+        ).toBe("Eq.");
+        expect(
+            formatTargetLabel("equation.2", "equation", "ResNet-50", true),
+        ).toBe("公式");
+        expect(formatTargetLabel("equation.2", "equation", "Eq. 2", true)).toBe(
+            "式 (2)",
+        );
+        expect(formatTargetLabel("equation.3.14", "equation", null, true)).toBe(
+            "公式",
+        );
+        expect(formatTargetLabel("figure.1", "figure", "Fig. 1", true)).toBe(
+            "图 1",
+        );
+        expect(formatTargetLabel("figure.1", "figure", "Fig. 1", false)).toBe(
+            "Fig. 1",
+        );
+        expect(formatTargetLabel("figure.s1", "figure", "Fig. S1", true)).toBe(
+            "图 S1",
+        );
+        expect(formatTargetLabel("figure.s1", "figure", "Fig. S1", false)).toBe(
+            "Fig. S1",
+        );
+        expect(formatTargetLabel("figure.1", "figure", "ResNet-50", true)).toBe(
+            "图",
+        );
+        expect(
+            formatTargetLabel("figure.caption.5", "figure", null, true),
+        ).toBe("图");
+        expect(
+            formatTargetLabel(
+                "figure.caption.5",
+                "figure",
+                "figure.caption.5",
+                false,
+            ),
+        ).toBe("Fig.");
+        expect(formatTargetLabel("table.caption.3", "table", null, true)).toBe(
+            "表",
+        );
+        expect(
+            formatTargetLabel("table.2", "table", "Table caption 2", true),
+        ).toBe("表 2");
+        expect(formatTargetLabel("table.3", "table", "3", false)).toBe(
+            "Table 3",
+        );
+        expect(formatTargetLabel("theorem.2", "theorem", "2", true)).toBe(
+            "定理 2",
+        );
+        expect(formatTargetLabel("lemma.3", "theorem", "3", true)).toBe(
+            "引理 3",
+        );
+        expect(formatTargetLabel("lemma.3", "theorem", "3", false)).toBe(
+            "Lemma 3",
+        );
+        expect(formatTargetLabel("prop.1", "theorem", null, true)).toBe("命题");
+        expect(formatTargetLabel("cor.2", "theorem", "2", false)).toBe(
+            "Cor. 2",
+        );
+        expect(formatTargetLabel("def.4", "theorem", "4", true)).toBe("定义 4");
+        expect(formatTargetLabel("rem.1", "theorem", "1", false)).toBe(
+            "Remark 1",
+        );
+        expect(formatTargetLabel("subsection.3.3", "section", null, true)).toBe(
+            "第 3.3 节",
+        );
+        expect(
+            formatTargetLabel("subsection.3.3", "section", null, false),
+        ).toBe("Sec. 3.3");
+        expect(
+            formatTargetLabel("section.app", "section", "Appendix B", false),
+        ).toBe("App. B");
+        expect(
+            formatTargetLabel("section.app", "section", "附录 B", true),
+        ).toBe("附录 B");
+        expect(formatTargetLabel("appendix.A.1", "section", null, true)).toBe(
+            "附录 A.1",
+        );
+        expect(formatTargetLabel("appendix.A", "section", null, false)).toBe(
+            "App. A",
+        );
+        expect(formatTargetLabel("cite.vaswani", "bib", null, false)).toBe(
+            "vaswani",
+        );
+        expect(formatTargetLabel("cite.vaswani", "bib", "[1]", true)).toBe(
+            "[1]",
         );
     });
 });

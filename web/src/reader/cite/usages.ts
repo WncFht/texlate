@@ -113,12 +113,9 @@ export function attachUsages(
                 : null;
         },
         onOpen(entry, trigger, via) {
-            fire(
-                entry,
-                trigger as HTMLElement,
-                anchorRect(entry.target.el),
-                via,
-            );
+            const host = entry.target.el;
+            if (!host) return;
+            fire(entry, trigger as HTMLElement, anchorRect(host), via);
         },
         onClose() {
             if (!cardOpen) return;
@@ -130,16 +127,12 @@ export function attachUsages(
                 if (cardOpen) hoverCtl?.close(false);
                 return true;
             }
-            if (!hit) {
+            const host = hit?.payload.target.el;
+            if (!hit || !host) {
                 if (cardOpen) hoverCtl?.close(false);
                 return true;
             }
-            fire(
-                hit.payload,
-                hit.key as HTMLElement,
-                anchorRect(hit.payload.target.el),
-                "tap",
-            );
+            fire(hit.payload, hit.key as HTMLElement, anchorRect(host), "tap");
             return true;
         },
     });

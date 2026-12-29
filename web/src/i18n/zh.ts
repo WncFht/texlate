@@ -741,7 +741,7 @@ export const t = {
         count: "{n} 处引用",
         countOne: "{n} 处引用",
         empty: "正文中没有找到引用句",
-        jumpTo: "跳到目标本身",
+        jumpTo: "原位 →",
         gotoUsages: "{n} 处引用 →",
         degraded: "键映射不可靠——仅列句",
     },

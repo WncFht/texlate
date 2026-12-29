@@ -67,10 +67,289 @@ export function sentenceStarts(text: string): number[] {
     return starts;
 }
 
+/** 归一化空白并同步映射命中区间，供 DOM/PDF 两条取句管线复用。 */
+export function mergeHits(
+    hits: readonly [number, number][],
+    maxLen?: number,
+): [number, number][] {
+    const clean: [number, number][] = [];
+    for (const [rawS, rawE] of hits) {
+        const s = maxLen != null ? Math.max(0, Math.min(rawS, maxLen)) : rawS;
+        const e = maxLen != null ? Math.max(0, Math.min(rawE, maxLen)) : rawE;
+        if (e > s) clean.push([s, e]);
+    }
+    if (clean.length < 2) return clean;
+    clean.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const out: [number, number][] = [clean[0]!];
+    for (let i = 1; i < clean.length; i++) {
+        const cur = clean[i]!;
+        const last = out[out.length - 1]!;
+        if (cur[0] <= last[1]) {
+            if (cur[1] > last[1]) last[1] = cur[1];
+        } else {
+            out.push(cur);
+        }
+    }
+    return out;
+}
+
+export function normalizeWithHits(
+    raw: string,
+    rawHits: readonly [number, number][] = [],
+): { text: string; hits: [number, number][] } {
+    let out = "";
+    const map = new Int32Array(raw.length + 1);
+    let inSpace = false;
+    for (let i = 0; i < raw.length; i++) {
+        map[i] = out.length;
+        const ch = raw[i]!;
+        if (/\s/.test(ch)) {
+            if (out.length > 0 && !inSpace) {
+                out += " ";
+                inSpace = true;
+            }
+        } else {
+            out += ch;
+            inSpace = false;
+        }
+    }
+    if (out.endsWith(" ")) out = out.slice(0, -1);
+    const endLen = out.length;
+    map[raw.length] = endLen;
+    const mapped: [number, number][] = [];
+    for (const [hs, he] of rawHits) {
+        let s = Math.min(map[Math.max(0, Math.min(hs, raw.length))]!, endLen);
+        let e = Math.min(map[Math.max(0, Math.min(he, raw.length))]!, endLen);
+        while (s < e && /\s/.test(out[s]!)) s++;
+        while (e > s && /\s/.test(out[e - 1]!)) e--;
+        if (e > s) mapped.push([s, e]);
+    }
+    return { text: out, hits: mergeHits(mapped, endLen) };
+}
+
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+
+const snapCharStart = (s: string, i: number): number =>
+    i > 0 &&
+    i < s.length &&
+    isLowSurrogate(s.charCodeAt(i)) &&
+    isHighSurrogate(s.charCodeAt(i - 1))
+        ? i - 1
+        : i;
+
+const snapCharEnd = (s: string, i: number): number =>
+    i > 0 &&
+    i < s.length &&
+    isHighSurrogate(s.charCodeAt(i - 1)) &&
+    isLowSurrogate(s.charCodeAt(i))
+        ? i + 1
+        : i;
+
+/** 围绕首个命中区间做 KWIC 裁切并拆分为高亮/普通文本段，统一服务 PDF/DOM/HTML。 */
+export function kwicParts(
+    text: string,
+    hits?: readonly [number, number][],
+    maxLen = 140,
+): { text: string; hit: boolean }[] {
+    if (!text) return [];
+    const merged = hits?.length ? mergeHits(hits, text.length) : [];
+    let winStart = 0;
+    let winEnd = text.length;
+    if (text.length > maxLen) {
+        if (!merged.length) {
+            winEnd = maxLen;
+            if (
+                winEnd < text.length &&
+                !/\s/.test(text[winEnd]!) &&
+                !/\s/.test(text[winEnd - 1]!)
+            ) {
+                const sp = text.lastIndexOf(" ", winEnd - 1);
+                if (sp > Math.max(0, winEnd - 16)) winEnd = sp;
+            }
+        } else {
+            const first = merged[0]!;
+            const center = Math.floor((first[0] + first[1]) / 2);
+            winStart = Math.max(0, center - Math.floor(maxLen / 2));
+            winEnd = winStart + maxLen;
+            if (winEnd > text.length) {
+                winEnd = text.length;
+                winStart = Math.max(0, winEnd - maxLen);
+            }
+            if (
+                winStart > 0 &&
+                !/\s/.test(text[winStart]!) &&
+                !/\s/.test(text[winStart - 1]!)
+            ) {
+                const limit = Math.min(winStart + 16, first[0]);
+                const sp = text.indexOf(" ", winStart);
+                if (sp >= 0 && sp < limit) winStart = sp + 1;
+            }
+            if (
+                winEnd < text.length &&
+                !/\s/.test(text[winEnd]!) &&
+                !/\s/.test(text[winEnd - 1]!)
+            ) {
+                const limit = Math.max(winEnd - 16, first[1]);
+                const sp = text.lastIndexOf(" ", winEnd - 1);
+                if (sp > limit) winEnd = sp;
+            }
+        }
+        winStart = snapCharStart(text, winStart);
+        winEnd = snapCharEnd(text, winEnd);
+        while (winStart < winEnd && /\s/.test(text[winStart]!)) winStart++;
+        while (winEnd > winStart && /\s/.test(text[winEnd - 1]!)) winEnd--;
+    }
+    const parts: { text: string; hit: boolean }[] = [];
+    const push = (seg: string, hit: boolean) => {
+        if (!seg) return;
+        const prev = parts[parts.length - 1];
+        if (prev && prev.hit === hit) prev.text += seg;
+        else parts.push({ text: seg, hit });
+    };
+    if (winStart > 0) push("…", false);
+    let cursor = winStart;
+    for (const [hs, he] of merged) {
+        if (he <= winStart || hs >= winEnd) continue;
+        const s = Math.max(hs, winStart);
+        const e = Math.min(he, winEnd);
+        if (s > cursor) push(text.slice(cursor, s), false);
+        push(text.slice(s, e), true);
+        cursor = e;
+    }
+    if (cursor < winEnd) push(text.slice(cursor, winEnd), false);
+    if (winEnd < text.length) push("…", false);
+    return parts;
+}
+
+const CAPTION_NOISE_RX = /\.caption\./i;
+const NUM_CORE =
+    "(?:[A-Z]\\.\\d+(?:\\.\\d+)*[a-z]?|S\\d+(?:\\.\\d+)*[a-z]?|\\d+(?:\\.\\d+)*[a-z]?)";
+const EQ_PAREN_NUM_RX = new RegExp(`\\(\\s*(${NUM_CORE})\\s*\\)`, "gi");
+const EQ_PREFIX_NUM_RX = new RegExp(
+    `(?:^|[^A-Za-z0-9.-])(?:Eq(?:n|uation)?s?\\.?|式)\\s*(${NUM_CORE})(?=$|[^A-Za-z0-9-]|\\.(?:$|\\s|[^0-9]))`,
+    "i",
+);
+const BARE_NUM_RX = new RegExp(`^${NUM_CORE}$`, "i");
+const NUM_TOKEN_RX = new RegExp(
+    `(?:^|[^A-Za-z0-9.-])(${NUM_CORE})(?=$|[^A-Za-z0-9-]|\\.(?:$|\\s|[^0-9]))`,
+    "i",
+);
+const APPENDIX_NUM_RX =
+    /(?:^|[^A-Za-z0-9.-])(?:Appendix|App\.?|附录)\s*([A-Z](?:\.\d+)*|\d+(?:\.\d+)*)(?=$|[^A-Za-z0-9-]|\.(?:$|\s|[^0-9]))/i;
+const SAFE_DEST_NUM_RX =
+    /^(section|subsection|subsubsection|appendix)\.([A-Z](?:\.\d+)*|\d+(?:\.\d+)*)$/i;
+const THM_SUBTYPES: readonly [RegExp, string, string][] = [
+    [/^(?:lemma|lem)[._-]/i, "引理", "Lemma"],
+    [/^(?:prop|proposition)[._-]/i, "命题", "Prop."],
+    [/^(?:cor|corollary)[._-]/i, "推论", "Cor."],
+    [/^(?:def|definition)[._-]/i, "定义", "Def."],
+    [/^(?:rem|remark)[._-]/i, "注", "Remark"],
+];
+
+/** 规范化目标语义标题：显式过滤 *.caption.* 噪声，仅对节/附录前缀做 destName 兜底。 */
+export function formatTargetLabel(
+    destName: string,
+    kind: UsageKind,
+    rawNum: string | null,
+    isZh: boolean,
+): string {
+    if (kind === "bib") {
+        const clean = rawNum?.trim();
+        return (
+            clean ||
+            (destName.startsWith("cite.") ? destName.slice(5) : destName)
+        );
+    }
+    let num: string | null = null;
+    let isAppendix = /^appendix\./i.test(destName);
+    if (rawNum) {
+        const s = rawNum.trim();
+        if (s && !CAPTION_NOISE_RX.test(s)) {
+            if (kind === "equation") {
+                const parens = [...s.matchAll(EQ_PAREN_NUM_RX)];
+                if (parens.length) {
+                    num = parens[parens.length - 1]![1]!;
+                } else if (BARE_NUM_RX.test(s)) {
+                    num = s;
+                } else {
+                    const pm = EQ_PREFIX_NUM_RX.exec(s);
+                    if (pm) num = pm[1]!;
+                }
+            } else {
+                const am = kind === "section" ? APPENDIX_NUM_RX.exec(s) : null;
+                if (am) {
+                    isAppendix = true;
+                    num = am[1]!;
+                } else {
+                    const m = NUM_TOKEN_RX.exec(s);
+                    if (m) num = m[1]!;
+                }
+            }
+        }
+    }
+    if (!num && destName && !CAPTION_NOISE_RX.test(destName)) {
+        const dm = SAFE_DEST_NUM_RX.exec(destName);
+        if (dm) {
+            isAppendix = dm[1]!.toLowerCase() === "appendix";
+            num = dm[2]!;
+        }
+    }
+    switch (kind) {
+        case "equation":
+            return num
+                ? isZh
+                    ? `式 (${num})`
+                    : `Eq. (${num})`
+                : isZh
+                  ? "公式"
+                  : "Eq.";
+        case "figure":
+            return num
+                ? isZh
+                    ? `图 ${num}`
+                    : `Fig. ${num}`
+                : isZh
+                  ? "图"
+                  : "Fig.";
+        case "table":
+            return num
+                ? isZh
+                    ? `表 ${num}`
+                    : `Table ${num}`
+                : isZh
+                  ? "表"
+                  : "Table";
+        case "theorem": {
+            const sub = THM_SUBTYPES.find(([rx]) => rx.test(destName));
+            const head = sub
+                ? isZh
+                    ? sub[1]
+                    : sub[2]
+                : isZh
+                  ? "定理"
+                  : "Theorem";
+            return num ? `${head} ${num}` : head;
+        }
+        case "section":
+            if (!num) return isZh ? "章节" : "Sec.";
+            if (isAppendix) return isZh ? `附录 ${num}` : `App. ${num}`;
+            return isZh ? `第 ${num} 节` : `Sec. ${num}`;
+        default:
+            return rawNum?.trim() || destName;
+    }
+}
+
 export function sentenceAround(
     block: HTMLElement,
     anchor: Element,
-): { text: string; start: number; end: number; anchorStart: number } | null {
+): {
+    text: string;
+    start: number;
+    end: number;
+    anchorStart: number;
+    hits: [number, number][];
+} | null {
     const cm = cleanTextWithAnchor(block, anchor);
     if (!cm) return null;
     const starts = sentenceStarts(cm.text);
@@ -78,8 +357,12 @@ export function sentenceAround(
     while (i + 1 < starts.length && starts[i + 1]! <= cm.anchorStart) i++;
     const start = starts[i]!;
     const end = starts[i + 1] ?? cm.text.length;
-    const text = cm.text.slice(start, end).replace(/\s+/g, " ").trim();
-    return text ? { text, start, end, anchorStart: cm.anchorStart } : null;
+    const { text, hits } = normalizeWithHits(cm.text.slice(start, end), [
+        [cm.anchorStart - start, cm.anchorEnd - start],
+    ]);
+    return text
+        ? { text, start, end, anchorStart: cm.anchorStart, hits }
+        : null;
 }
 
 export function unmaskText(raw: string, ph: Record<string, string>): string {
@@ -174,7 +457,7 @@ export type UsageKind = Exclude<CiteKind, null>;
 
 export interface UsageTarget {
     kind: UsageKind;
-    el: HTMLElement;
+    el: HTMLElement | null;
     id: string;
     label: string;
 }
@@ -196,6 +479,8 @@ export interface UsageSite {
     order: number;
     seq: number | null;
     fraction?: number;
+    hits?: [number, number][];
+    page?: number;
 }
 
 export interface UsageEntry {
@@ -398,6 +683,12 @@ export function buildUsageIndex(
         );
         if (hit) {
             hit.anchors.push(anchor);
+            if (sent.hits.length) {
+                hit.hits = mergeHits(
+                    [...(hit.hits ?? []), ...sent.hits],
+                    hit.text.length,
+                );
+            }
         } else {
             entry.sites.push({
                 text: sent.text,
@@ -406,6 +697,7 @@ export function buildUsageIndex(
                 block,
                 order: blockOrder.get(block) ?? Number.MAX_SAFE_INTEGER,
                 seq: anchor.seq,
+                hits: sent.hits.length ? sent.hits : undefined,
             });
         }
     }
@@ -590,7 +882,7 @@ export function usageEntryFromCiteMap(
     return {
         target: {
             kind: "bib",
-            el: null as unknown as HTMLElement,
+            el: null,
             id: key,
             label,
         },

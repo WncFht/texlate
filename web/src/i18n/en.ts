@@ -765,7 +765,7 @@ export const t = {
         count: "{n} usages",
         countOne: "{n} usage",
         empty: "No citing sentences found in the text",
-        jumpTo: "Jump to target",
+        jumpTo: "Source →",
         gotoUsages: "{n} usages →",
         degraded: "key mapping unreliable — sentences only",
     },

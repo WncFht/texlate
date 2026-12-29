@@ -7,101 +7,140 @@
     position: fixed;
     z-index: var(--z-card); /* 与 .cite-card 同层——两卡互斥不会同框 */
     max-height: min(420px, 60vh);
-    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--panel);
     color: var(--ink);
     border: 1px solid var(--line-strong);
     border-radius: 10px;
     box-shadow: var(--shadow-pop);
-    padding: 10px 12px;
+    padding: 0;
     font: 13px/1.5 var(--font-ui);
 }
 .usage-card-head {
     display: flex;
-    justify-content: space-between;
     align-items: baseline;
     gap: 8px;
-    font-weight: 600;
-    margin-bottom: 6px;
+    flex: none;
+    padding: 9px 12px 8px;
+    border-bottom: 1px solid var(--line);
 }
 .usage-card-label {
+    font-weight: 600;
+    color: var(--cinnabar-deep);
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .usage-card-count {
-    color: var(--ink-2);
-    font-weight: 400;
+    color: var(--ink-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     flex: none;
 }
 .usage-card-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     margin: 0;
-    padding: 0;
+    padding: 4px 6px 6px;
     list-style: none;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
 }
 .usage-card-item {
     display: flex;
-    gap: 6px;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
     width: 100%;
     text-align: left;
     background: none;
     border: 0;
     color: inherit;
-    padding: 5px 6px;
+    padding: 6px;
     border-radius: 6px;
     cursor: pointer;
     font: inherit;
+    font-size: 12.5px;
+    line-height: 1.48;
 }
 .usage-card-item:hover,
 .usage-card-item:focus-visible {
-    background: color-mix(in srgb, var(--cinnabar) 12%, transparent);
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
     outline: none;
 }
 .usage-card-item:focus-visible {
     outline: 2px solid var(--cinnabar);
     outline-offset: -2px;
 }
-.usage-card-idx {
-    color: var(--ink-3);
-    flex: none;
-}
 .usage-card-sents {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    flex: 1 1 auto;
+}
+.usage-card-sent,
+.usage-card-sent-zh {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: break-word;
+}
+.usage-card-sent {
+    -webkit-line-clamp: 3;
 }
 .usage-card-sent-zh {
     color: var(--ink-2);
     font-size: 12px;
+    -webkit-line-clamp: 2;
+}
+.usage-hit {
+    background: color-mix(in srgb, var(--cinnabar) 11%, var(--panel));
+    color: color-mix(in srgb, var(--cinnabar-deep) 78%, var(--ink));
+    font-weight: 500;
+    border-radius: 2px;
+    padding: 0 2px;
+}
+.usage-card-page {
+    flex: none;
+    color: var(--ink-3);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 .usage-card-empty {
     color: var(--ink-2);
-    padding: 4px 2px;
-}
-.usage-card-foot {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--line);
+    padding: 12px;
+    font-size: 12.5px;
 }
 .usage-card-jump {
+    margin-inline-start: auto;
+    flex: none;
     background: none;
     border: 0;
-    color: var(--cinnabar-deep);
+    color: var(--ink-2);
     cursor: pointer;
-    padding: 2px 0;
+    padding: 1px 4px;
+    border-radius: 4px;
     font: inherit;
-    font-size: 12.5px;
+    font-size: 12px;
+    white-space: nowrap;
 }
 .usage-card-jump:hover,
 .usage-card-jump:focus-visible {
-    text-decoration: underline;
+    color: var(--cinnabar-deep);
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
     outline: none;
+}
+.usage-card-jump:focus-visible {
+    outline: 2px solid var(--cinnabar);
+    outline-offset: -1px;
 }
 
 /* CiteCard 脚部「N 处引用 →」切换钮——与 cite-card-jump 同系 */
