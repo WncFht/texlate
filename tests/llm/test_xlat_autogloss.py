@@ -180,6 +180,12 @@ class TestExtractTerms:
         assert got == {"OBC": "开放边界条件"}
         assert len(reqs) == len(plan)
 
+    def test_all_batches_failed_raises_first_error(self) -> None:
+        """全批均因网关报错失败时抛出首个异常，让上层可见。"""
+        client, _ = _mock([httpx.Response(500, json={"e": 1})])
+        with pytest.raises(ag.ChatError):
+            asyncio.run(ag.extract_terms(["a" * 2000], client))
+
     def test_prompt_mask_clause_and_params(self) -> None:
         """静态抽取指令拆至 system 消息（含掩码条款 + [[WORD_n]] 样例）；user 仅载语料。"""
         client, reqs = _mock([_ok("[]")])

@@ -53,6 +53,7 @@ describe("taskStore.remove（DELETE /task/{id} + 本地移除）", () => {
         expect(mocks.openTaskEvents).toHaveBeenCalledWith(
             "t_live",
             expect.anything(),
+            undefined,
         );
         expect(taskStore.live("t_live")).toBeDefined();
 

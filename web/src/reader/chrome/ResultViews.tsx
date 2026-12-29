@@ -5,6 +5,7 @@ import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
 import type { SharePackResponse, TaskSnapshot } from "../../api/client";
 import Icon from "../../components/Icon";
 import {
+    fmtCachePct,
     fmtInt,
     fmtThroughput,
     orderedStageUsage,
@@ -207,7 +208,7 @@ export function StatsDetails(props: { stats: ResultStats | null }) {
                             <div class="stat">
                                 <dt>{t.reader.statsCacheHitRate}</dt>
                                 <dd class="stat-num">
-                                    {`${((s().cacheHitRate ?? 0) * 100).toFixed(1)}%`}
+                                    {fmtCachePct(s().cacheHitRate ?? 0, 1)}
                                 </dd>
                             </div>
                         </Show>

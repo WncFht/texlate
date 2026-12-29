@@ -109,6 +109,7 @@ async def run_doc_pipeline(  # noqa: PLR0913 -- L2 公开契约参数面
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
     on_result: Callable[[ChunkResult], None] | None = None,
+    on_chunks: Callable[[list[str]], None] | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> DocRunResult:
     """经 ``export.aexport_document`` 执行原生异步 DOCX/EPUB 双语翻译。"""
@@ -131,6 +132,7 @@ async def run_doc_pipeline(  # noqa: PLR0913 -- L2 公开契约参数面
         state_dir=state_dir,
         glossary=glossary,
         on_result=on_result or cb.on_chunk_result,
+        on_chunks=on_chunks,
         model=str(resolved_model) if resolved_model else None,
     )
     for w in report.warnings:

@@ -195,6 +195,7 @@
         },
         "required": [
           "arxiv_id",
+          "latest",
           "versions"
         ],
         "title": "ArxivVersionsResponse",
@@ -601,6 +602,10 @@
           },
           "prompt_tokens": {
             "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
             "type": "integer"
           },
           "total": {

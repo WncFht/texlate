@@ -33,7 +33,6 @@ from texlate.pipeline.config import (
     save_prompt_prefix,
     tgt_lang_name,
     translator_clients,
-    usage_cache_hit_rate,
 )
 from texlate.pipeline.tex.artifacts import (
     build_dual_and_seqpos,
@@ -99,30 +98,9 @@ def _attach_usage_meter(
 
 def _usage_report_dict(model: str, usage: Mapping[str, Any]) -> dict[str, Any]:
     """将计量字典投影为 CLI JSON 报告的 ``usage`` 摘要对象。"""
-    prompt = int(usage.get("prompt_tokens", 0) or 0)
-    cached = int(usage.get("cached_tokens", 0) or 0)
-    by_stage_raw = usage.get("by_stage")
-    by_stage: dict[str, dict[str, Any]] = {}
-    if isinstance(by_stage_raw, dict):
-        for st, vals in by_stage_raw.items():
-            if isinstance(vals, dict):
-                by_stage[str(st)] = {
-                    **vals,
-                    "latency_s": round(float(vals.get("latency_s", 0.0) or 0.0), 3),
-                }
-    return {
-        "model": model,
-        "calls": int(usage.get("calls", 0) or 0),
-        "prompt_tokens": prompt,
-        "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
-        "cached_tokens": cached,
-        "cache_write_tokens": int(usage.get("cache_write_tokens", 0) or 0),
-        "reasoning_tokens": int(usage.get("reasoning_tokens", 0) or 0),
-        "truncated_calls": int(usage.get("truncated_calls", 0) or 0),
-        "cache_hit_rate": usage_cache_hit_rate(prompt, cached),
-        "latency_s": round(float(usage.get("latency_s", 0.0) or 0.0), 3),
-        "by_stage": by_stage,
-    }
+    from texlate.core.contracts import format_usage_summary  # noqa: PLC0415 -- 延迟加载报表投影
+
+    return format_usage_summary(model, dict(usage))
 
 
 async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L2 TeX 管线编排

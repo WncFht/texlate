@@ -63,10 +63,9 @@ from texlate.server.runner.translate import (
 )
 from texlate.server.runner.translators import (
     aclose_translator,
-    attach_usage_sinks,
-    drain_usage_meter,
     load_task_glossary,
     new_usage_meter,
+    record_usage_delta,
     resolve_translator,
 )
 from texlate.server.store import FAILED_DB, RevisionInput, row_json
@@ -101,18 +100,6 @@ def _delivered_translations(db_rows: list[dict[str, Any]]) -> dict[str, str]:
         if delivered_db(str(r["status"]), r["translation"])
         and isinstance(r["translation"], str)
     }
-
-
-def _record_usage_delta(
-    runner: TaskRunner,
-    task_id: str,
-    row: Mapping[str, Any],
-    usage: Mapping[str, Any],
-) -> None:
-    """将阶段用量单源写入 ``task_usage``（同事务自动同步 ``tasks.tokens``）。"""
-    if int(usage.get("calls", 0) or 0) <= 0:
-        return
-    runner.store.usage.record_usage(task_id, model=str(row["model"]), **usage)
 
 
 def _flush_seg_cache(
@@ -548,7 +535,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 ),
                 on_served=_on_served,
             )
-            attach_usage_sinks(task_translator, task_usage_sink)
 
         # 译前预编译仅在无需译期原生 tlxs.* 句标时启动（避免白编后被丢弃重编）
         if not is_share_import:
@@ -680,7 +666,6 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                     opts,
                     sink=task_usage_sink,
                 )
-                attach_usage_sinks(task_translator, task_usage_sink)
 
         llm_hook = None
         if (
@@ -769,7 +754,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
             _flush_seg_cache(runner, seg_cache)
         with contextlib.suppress(Exception):
             _flush_seg_cache(runner, resid_cache)
-        _record_usage_delta(runner, task_id, row, drain_usage_meter(task_usage))
+        record_usage_delta(runner.store, task_id, row, task_usage)
         if served_by:
             runner.merge_options(task_id, row, served_by=served_by)
         await aclose_translator(task_translator)
@@ -838,7 +823,6 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             task_id, f"retranslate skipped（无 BYOK）: {e}", secrets.api_key, force=True
         )
         return
-    attach_usage_sinks(translator, usage_sink)
 
     db_rows = runner.store.all_chunks(task_id)
     glossary = load_task_glossary(base_dir, cfg_json, opts)
@@ -881,7 +865,7 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             callbacks=cb,
         )
     finally:
-        _record_usage_delta(runner, task_id, row, drain_usage_meter(usage))
+        record_usage_delta(runner.store, task_id, row, usage)
         await aclose_translator(translator)
 
     if res.ok and res.published and res.translation is not None:

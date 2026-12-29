@@ -5,8 +5,8 @@ from __future__ import annotations
 import shutil
 from typing import TYPE_CHECKING, Final
 
+from texlate.compile.contracts import visible_tex
 from texlate.compile.fix.types import FixActionResult, FixContext
-from texlate.compile.project.mask import visible_tex
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.fs import safe_rel
 from texlate.core.sandbox import _apply_sandbox, child_env, find_tool, run_process

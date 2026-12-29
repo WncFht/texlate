@@ -35,8 +35,9 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translators import (
     aclose_translator,
     attach_usage_sinks,
-    drain_usage_meter,
+    live_token_breakdown,
     new_usage_meter,
+    record_usage_delta,
     resolve_translator,
 )
 from texlate.server.store import FAILED_DB, PIPE_TO_DB, row_json
@@ -181,7 +182,8 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             secrets.api_key,
         )
 
-    attach_usage_sinks(translator, usage_sink)
+    if not own_translator:
+        attach_usage_sinks(translator, usage_sink)
 
     blocked_cids = await apply_env_judge(
         runner, task_id, row, scans, translator, opts, working=working
@@ -275,7 +277,10 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 raise
             finally:
                 # 这时才确定实际使用的提示前缀。空表或超时也能复用同前缀的正文。
-                seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
+                if not cancel_flag.is_set():
+                    seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
+            if not terms:
+                sticky_gloss_notice = True
             report(
                 f"已提取 {len(terms)} 个术语，正在翻译正文"
                 if terms
@@ -304,13 +309,12 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     def _flush_now(*, emit_stage: bool = True) -> None:
         nonlocal progress, reported_retries, next_report, sticky_gloss_notice
-        cur_prompt = int(usage.get("prompt_tokens", 0) or 0)
-        cur_completion = int(usage.get("completion_tokens", 0) or 0)
-        cur_cached = int(usage.get("cached_tokens", 0) or 0)
-        live_real = cur_prompt + cur_completion
-        live_prompt = prior_prompt + cur_prompt
-        live_completion = prior_completion + cur_completion
-        live_cached = prior_cached + cur_cached
+        live_real, live_prompt, live_completion, live_cached = live_token_breakdown(
+            usage,
+            prior_prompt=prior_prompt,
+            prior_completion=prior_completion,
+            prior_cached=prior_cached,
+        )
         live_tokens: int | None
         if is_mock:
             live_tokens = tokens_est
@@ -332,11 +336,8 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         elif emit_stage and sticky_gloss_notice and counts is not None:
             sticky_gloss_notice = False
             report("正在翻译正文")
-        if working is not None:
-            sse_items.clear()
-            if counts is not None:
-                runner.emit_progress(task_id, counts["progress"])
-            return
+        if working is not None and counts is not None:
+            runner.emit_progress(task_id, counts["progress"])
         if counts is not None or sse_items:
             c = counts or {
                 "done": sum(1 for v in status_map.values() if v != "pending"),
@@ -355,7 +356,9 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 "failed": c["failed"],
                 "items": items_now,
             }
-            if not is_mock and (live_prompt > 0 or live_completion > 0):
+            if is_mock and live_tokens is not None:
+                payload["tokens"] = live_tokens
+            elif not is_mock and (live_prompt > 0 or live_completion > 0):
                 payload["prompt_tokens"] = live_prompt
                 payload["completion_tokens"] = live_completion
                 payload["cached_tokens"] = live_cached
@@ -394,9 +397,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             await asyncio.wait({run_task})
         with contextlib.suppress(Exception):
             _flush_now(emit_stage=False)
-        snap = drain_usage_meter(usage)
-        if snap["calls"] > 0:
-            runner.store.usage.record_usage(task_id, model=str(row["model"]), **snap)
+        snap = record_usage_delta(runner.store, task_id, row, usage)
         if served_by:
             runner.merge_options(task_id, row, served_by=served_by)
         if own_translator:

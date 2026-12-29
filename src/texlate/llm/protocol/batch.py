@@ -154,7 +154,7 @@ _CS_TAIL_RX = re.compile(r"\\[a-zA-Z@]+\*?$")
 
 
 def _group_end(text: str, start: int, cap: int) -> int | None:
-    r"""返回 ``{``/``[`` 起的同符配对尾后位置；与 ``compile.project.mask.group_end`` 契约不同勿并。"""
+    r"""返回 ``{``/``[`` 起的同符配对尾后位置；与 ``compile.contracts.group_end`` 契约不同勿并。"""
     if start >= len(text) or text[start] not in "{[":
         return None
     return match_brace(

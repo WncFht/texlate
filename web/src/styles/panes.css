@@ -26,6 +26,50 @@
     border-inline-end: 1px solid var(--line);
     box-shadow: var(--shadow-pop);
     z-index: calc(var(--z-menu) - 1);
+    overscroll-behavior: contain;
+}
+
+.side-resizer {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: -3px;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 2;
+    background: transparent;
+    transition: background 0.15s ease;
+}
+
+.side-resizer::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 3px;
+    height: 36px;
+    border-radius: 999px;
+    background: var(--cinnabar);
+    opacity: 0;
+    transition:
+        opacity 0.15s ease,
+        height 0.15s ease;
+    pointer-events: none;
+}
+
+.side-resizer:hover,
+.side-resizer.dragging,
+.side-resizer:focus-visible {
+    background: color-mix(in srgb, var(--cinnabar) 18%, transparent);
+    outline: none;
+}
+
+.side-resizer:hover::after,
+.side-resizer.dragging::after,
+.side-resizer:focus-visible::after {
+    opacity: 1;
+    height: 48px;
 }
 
 .pane-side[hidden] {
@@ -101,6 +145,7 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    overscroll-behavior: contain;
 }
 
 .side-body {
@@ -121,7 +166,7 @@
 .pane-side .thumb-item {
     display: flex;
     justify-content: center;
-    padding: 5px 0 2px;
+    padding: 5px 12px 2px;
 }
 
 .thumb-btn {
@@ -129,6 +174,7 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
+    max-width: 100%;
     padding: 3px;
     border: 1px solid var(--line);
     border-radius: 4px;
@@ -145,6 +191,8 @@
 
 .thumb-btn canvas {
     display: block;
+    max-width: 100%;
+    height: auto;
     background: var(--page-bg-color);
 }
 

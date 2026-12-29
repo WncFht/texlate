@@ -8,7 +8,15 @@ vi.mock("pdfjs-dist", () => ({
 }));
 
 import { Blender } from "../reader/pdf/blender";
-import { PdfSidebar } from "../reader/panes/PdfChrome";
+import {
+    clampSideWidth,
+    PdfSidebar,
+    SIDE_WIDTH_DEFAULT,
+    SIDE_WIDTH_KEY,
+    SIDE_WIDTH_MAX,
+    SIDE_WIDTH_MIN,
+    thumbWidthFor,
+} from "../reader/panes/PdfChrome";
 
 function rgbToLab(hex: string): [number, number, number] {
     const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -347,5 +355,169 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
         }
 
         dispose();
+    });
+
+    it("侧栏宽度夹紧、拖拽缩放、键盘调整、双击复位与 localStorage 持久化", () => {
+        localStorage.clear();
+        const origInnerWidth = window.innerWidth;
+        Object.defineProperty(window, "innerWidth", {
+            configurable: true,
+            value: 1200,
+        });
+        try {
+            // 夹紧与缩略图宽度计算
+            expect(clampSideWidth(120, 1200)).toBe(SIDE_WIDTH_MIN);
+            expect(clampSideWidth(640, 1200)).toBe(SIDE_WIDTH_MAX);
+            expect(clampSideWidth(600, 700)).toBe(420); // floor(700 * 0.6)
+            expect(clampSideWidth(240, 300)).toBe(180); // narrow viewport: hi < 200
+            expect(thumbWidthFor(240)).toBe(176);
+            expect(thumbWidthFor(520)).toBe(360);
+            expect(thumbWidthFor(200)).toBe(136);
+
+            // 预存宽度在挂载时读取并按当前视口夹紧
+            localStorage.setItem(SIDE_WIDTH_KEY, "380");
+            const host = document.createElement("div");
+            document.body.appendChild(host);
+            const dispose = render(
+                () =>
+                    PdfSidebar({
+                        open: true,
+                        session: () => null,
+                        onClose: () => {},
+                    }),
+                host,
+            );
+
+            const aside = host.querySelector<HTMLElement>("aside.pane-side")!;
+            const resizer = host.querySelector<HTMLElement>(".side-resizer")!;
+            expect(aside.style.width).toBe("380px");
+            expect(resizer.getAttribute("role")).toBe("separator");
+            expect(resizer.getAttribute("aria-valuenow")).toBe("380");
+
+            // 指针拖拽（jsdom 无 PointerEvent 时回退 MouseEvent，此处使用 PointerEvent 模拟）
+            vi.spyOn(aside, "getBoundingClientRect").mockReturnValue({
+                width: 380,
+                height: 600,
+                top: 0,
+                left: 0,
+                right: 380,
+                bottom: 600,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+            });
+            resizer.dispatchEvent(
+                new PointerEvent("pointerdown", {
+                    bubbles: true,
+                    button: 0,
+                    clientX: 380,
+                    pointerId: 1,
+                }),
+            );
+            expect(resizer.classList.contains("dragging")).toBe(true);
+            resizer.dispatchEvent(
+                new PointerEvent("pointermove", {
+                    bubbles: true,
+                    clientX: 460,
+                    pointerId: 1,
+                }),
+            );
+            expect(aside.style.width).toBe("460px");
+            resizer.dispatchEvent(
+                new PointerEvent("pointermove", {
+                    bubbles: true,
+                    clientX: 900,
+                    pointerId: 1,
+                }),
+            );
+            expect(aside.style.width).toBe(`${SIDE_WIDTH_MAX}px`);
+            resizer.dispatchEvent(
+                new PointerEvent("pointerup", {
+                    bubbles: true,
+                    pointerId: 1,
+                }),
+            );
+            expect(resizer.classList.contains("dragging")).toBe(false);
+            expect(localStorage.getItem(SIDE_WIDTH_KEY)).toBe(
+                String(SIDE_WIDTH_MAX),
+            );
+
+            // 键盘调整
+            resizer.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "ArrowLeft",
+                    shiftKey: true,
+                    bubbles: true,
+                }),
+            );
+            expect(aside.style.width).toBe(`${SIDE_WIDTH_MAX - 40}px`);
+            expect(localStorage.getItem(SIDE_WIDTH_KEY)).toBe(
+                String(SIDE_WIDTH_MAX - 40),
+            );
+
+            resizer.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "ArrowRight",
+                    bubbles: true,
+                }),
+            );
+            expect(aside.style.width).toBe(`${SIDE_WIDTH_MAX - 24}px`);
+
+            // 双击复位到默认宽度 240px
+            resizer.dispatchEvent(
+                new MouseEvent("dblclick", { bubbles: true }),
+            );
+            expect(aside.style.width).toBe(`${SIDE_WIDTH_DEFAULT}px`);
+            expect(localStorage.getItem(SIDE_WIDTH_KEY)).toBe(
+                String(SIDE_WIDTH_DEFAULT),
+            );
+
+            // 视口缩窄时显示宽度随之夹紧，但不覆盖 localStorage 中的用户偏好
+            const host2 = document.createElement("div");
+            document.body.appendChild(host2);
+            localStorage.setItem(SIDE_WIDTH_KEY, "460");
+            const dispose2 = render(
+                () =>
+                    PdfSidebar({
+                        open: true,
+                        session: () => null,
+                        onClose: () => {},
+                    }),
+                host2,
+            );
+            const aside2 = host2.querySelector<HTMLElement>("aside.pane-side")!;
+            expect(aside2.style.width).toBe("460px");
+            Object.defineProperty(window, "innerWidth", {
+                configurable: true,
+                value: 600,
+            });
+            window.dispatchEvent(new Event("resize"));
+            expect(aside2.style.width).toBe("360px"); // floor(600 * 0.6)
+            expect(localStorage.getItem(SIDE_WIDTH_KEY)).toBe("460");
+            dispose2();
+
+            // Home 键复位
+            resizer.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "ArrowRight",
+                    bubbles: true,
+                }),
+            );
+            resizer.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "Home",
+                    bubbles: true,
+                }),
+            );
+            expect(aside.style.width).toBe(`${SIDE_WIDTH_DEFAULT}px`);
+
+            dispose();
+        } finally {
+            Object.defineProperty(window, "innerWidth", {
+                configurable: true,
+                value: origInnerWidth,
+            });
+            localStorage.clear();
+        }
     });
 });

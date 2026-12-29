@@ -267,7 +267,7 @@ class ArxivVersionsResponse(BaseModel):
     """``GET /api/arxiv/{arxiv_id}/versions`` 版本发现响应。"""
 
     arxiv_id: str
-    latest: int | None = None
+    latest: int | None
     versions: list[str]
 
 

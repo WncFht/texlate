@@ -14,8 +14,8 @@ import texlate.compile.engine.pkg as pkg  # noqa: PLR0402 -- 直引子模块避�
 from texlate.compile.contracts import (
     DRIVER_FATAL_RE,
     CompRes,
-    _reference_stamp,
     driver_fatal_of,
+    reference_stamp,
 )
 from texlate.compile.engine.cache import load_search_cache
 from texlate.compile.engine.deps import compiled_dependencies
@@ -630,11 +630,11 @@ class _TeXLiveBase:
         p = 0
         while p < eff_passes:
             p += 1
-            prior = _reference_stamp(pdf)
+            prior = reference_stamp(pdf)
             rc, out_s, sec, to = run_process(
                 cmd, cwd=cwd, env=env, timeout=per_pass, should_cancel=should_cancel
             )
-            stamp = _reference_stamp(pdf)
+            stamp = reference_stamp(pdf)
             res.reference_stamp = (
                 stamp
                 if rc == 0

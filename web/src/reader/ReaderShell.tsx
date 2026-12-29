@@ -22,7 +22,7 @@ import { toast } from "../stores/toastStore";
 import { bindMenuDismiss } from "../components/menuNav";
 import Icon from "../components/Icon";
 import ProgressGrid from "../components/ProgressGrid";
-import { fmtCompactTokens, type ResultStats } from "../taskStats";
+import { fmtCachePct, fmtCompactTokens, type ResultStats } from "../taskStats";
 import { t } from "../i18n";
 import { other, type DocId, type Pos } from "./logic/alignment";
 import { clamp } from "./logic/paneUtils";
@@ -93,7 +93,7 @@ export function formatStatsPill(
     if (tok > 0) {
         const parts = [`${fmtCompactTokens(tok)} tok`];
         if (st?.cacheHitRate != null && (st.prompt ?? 0) > 0) {
-            parts.push(`${Math.round(st.cacheHitRate * 100)}%`);
+            parts.push(fmtCachePct(st.cacheHitRate, 0));
         }
         return parts.join(" · ");
     }
@@ -253,7 +253,14 @@ export default function ReaderShell(props: ReaderShellProps) {
             if (e.ctrlKey || e.metaKey || !panesEl) return;
             const tgt = e.target as Element | null;
             if (!tgt || !panesEl.contains(tgt)) return;
-            if (tgt.closest(".pane") || tgt.closest(".guide")) return;
+            if (
+                tgt.closest(".pane") ||
+                tgt.closest(".guide") ||
+                tgt.closest(".pane-side") ||
+                tgt.closest(".findbar") ||
+                tgt.closest(".nav-chip")
+            )
+                return;
             let el: HTMLElement | undefined;
             try {
                 el = store.handles()[store.active()]?.el;

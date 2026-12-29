@@ -171,3 +171,47 @@ def test_versions_upstream_5xx_and_transport_error_return_502(
     r_net = client.get("/api/arxiv/2612.04545/versions")
     assert r_net.status_code == HTTPStatus.BAD_GATEWAY
     assert r_net.json()["code"] == "arxiv_upstream"
+    assert r_net.json()["detail"] == "arxiv upstream error"
+
+
+def test_versions_empty_result_not_cached_and_huge_ver_clamped(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无版本或异常大版本号不写入 30min 缓存，且 ``latest`` 钳制为 ``None``。"""
+    seen = _install_mock_head(
+        monkeypatch,
+        lambda _req: httpx.Response(
+            HTTPStatus.OK,
+            headers={
+                "content-disposition": 'attachment; filename="arXiv-2612.04545v999999.tar.gz"'
+            },
+        ),
+    )
+    r1 = client.get("/api/arxiv/2612.04545/versions")
+    assert r1.status_code == HTTPStatus.OK
+    assert r1.json() == {"arxiv_id": "2612.04545", "latest": None, "versions": []}
+    r2 = client.get("/api/arxiv/2612.04545/versions")
+    assert r2.status_code == HTTPStatus.OK
+    assert len(seen) == 2  # noqa: PLR2004
+
+
+def test_versions_encoded_slash_old_style_id(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧式 arXiv ID 经 ``%2F`` 编码后仍正常解析。"""
+    _install_mock_head(
+        monkeypatch,
+        lambda _req: httpx.Response(
+            HTTPStatus.OK,
+            headers={
+                "content-disposition": 'attachment; filename="arXiv-hep-th9901001v2.tar.gz"'
+            },
+        ),
+    )
+    r = client.get("/api/arxiv/hep-th%2F9901001/versions")
+    assert r.status_code == HTTPStatus.OK
+    assert r.json() == {
+        "arxiv_id": "hep-th/9901001",
+        "latest": 2,
+        "versions": ["v1", "v2"],
+    }

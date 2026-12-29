@@ -63,11 +63,41 @@ export default function TaskList(props: Props) {
     const [cancelTarget, setCancelTarget] = createSignal<TaskSnapshot | null>(
         null,
     );
-    // ↻ 重试 / 多译本迷你菜单：打开的 task_id（null=全收）
-    const [retryMenu, setRetryMenu] = createSignal<string | null>(null);
-    const [editionsMenu, setEditionsMenu] = createSignal<string | null>(null);
-    // 「清理 ▾」维护菜单 + 删除确认框；estBytes=slim dry-run 预估（开菜单懒拉）
-    const [maintOpen, setMaintOpen] = createSignal(false);
+    // 统一互斥菜单状态：maint / retry / editions 三者天然互斥
+    type OpenMenu =
+        | { kind: "maint" }
+        | { kind: "retry" | "editions"; taskId: string }
+        | null;
+    const [openMenu, setOpenMenu] = createSignal<OpenMenu>(null);
+    const retryMenu = () => {
+        const m = openMenu();
+        return m?.kind === "retry" ? m.taskId : null;
+    };
+    const editionsMenu = () => {
+        const m = openMenu();
+        return m?.kind === "editions" ? m.taskId : null;
+    };
+    const maintOpen = () => openMenu()?.kind === "maint";
+    const setMaintOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+        const val = typeof next === "function" ? next(maintOpen()) : next;
+        setOpenMenu(val ? { kind: "maint" } : maintOpen() ? null : openMenu());
+    };
+    const setRetryMenu = (id: string | null) =>
+        setOpenMenu(
+            id != null
+                ? { kind: "retry", taskId: id }
+                : retryMenu() != null
+                  ? null
+                  : openMenu(),
+        );
+    const setEditionsMenu = (id: string | null) =>
+        setOpenMenu(
+            id != null
+                ? { kind: "editions", taskId: id }
+                : editionsMenu() != null
+                  ? null
+                  : openMenu(),
+        );
     const [purgeRows, setPurgeRows] = createSignal<TaskSnapshot[]>([]);
     const [estBytes, setEstBytes] = createSignal<number | null>(null);
     let estTried = false;
@@ -137,10 +167,8 @@ export default function TaskList(props: Props) {
                 b.created_at - a.created_at,
         ),
     );
-    const editions = createMemo(() =>
-        [...groupPapers(sorted().filter(canRead))].filter(
-            ([, group]) => group.length > 1,
-        ),
+    const allEditionsByPaper = createMemo(() =>
+        groupPapers(sorted().filter(canRead)),
     );
     const buckets = createMemo(() => {
         const words = searchWords(query());
@@ -149,10 +177,16 @@ export default function TaskList(props: Props) {
             : sorted();
         const readable = all.filter(canRead);
         const done = groupPapers(readable);
+        const editionsMap = new Map<string, TaskSnapshot[]>();
+        for (const [key, group] of done) {
+            if ((allEditionsByPaper().get(key)?.length ?? 0) > 1) {
+                editionsMap.set(key, group);
+            }
+        }
         return {
             all: groupPapers(all),
             done,
-            editions: new Map(editions().filter(([key]) => done.has(key))),
+            editions: editionsMap,
             recent: groupPapers(
                 readable
                     .filter((row) => row.last_read_at)
@@ -439,7 +473,7 @@ export default function TaskList(props: Props) {
             >
                 <p class="task-empty">
                     {t.home.searchEmpty}
-                    <Show when={emptyArxivId()}>
+                    <Show when={buckets().all.size === 0 && emptyArxivId()}>
                         {(id) => (
                             <Link
                                 class="task-empty-cta"
@@ -454,6 +488,8 @@ export default function TaskList(props: Props) {
             <For each={displayed()}>
                 {(key) => {
                     const rows = () => visible().get(key) ?? [];
+                    const fullEditions = () =>
+                        allEditionsByPaper().get(key) ?? [];
                     const primary = () =>
                         rows().length > 0 ? primaryEdition(rows()) : undefined;
                     return (
@@ -462,21 +498,17 @@ export default function TaskList(props: Props) {
                                 <TaskRow
                                     task={task()}
                                     editions={
-                                        rows().length > 1 ? rows() : undefined
+                                        fullEditions().length > 1
+                                            ? fullEditions()
+                                            : undefined
                                     }
                                     acting={acting}
                                     deleting={deleting}
                                     cleaning={cleaning}
                                     retryMenu={retryMenu}
-                                    setRetryMenu={(id) => {
-                                        if (id !== null) setEditionsMenu(null);
-                                        setRetryMenu(id);
-                                    }}
+                                    setRetryMenu={setRetryMenu}
                                     editionsMenu={editionsMenu}
-                                    setEditionsMenu={(id) => {
-                                        if (id !== null) setRetryMenu(null);
-                                        setEditionsMenu(id);
-                                    }}
+                                    setEditionsMenu={setEditionsMenu}
                                     onCancel={requestCancel}
                                     onRetry={retryTask}
                                     onDelete={requestDelete}

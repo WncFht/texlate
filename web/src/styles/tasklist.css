@@ -627,7 +627,7 @@
         font-size: 12px;
     }
 
-    .task-wrap > :is(.task-editions, .task-another, .task-retry, .task-dlt),
+    .task-wrap > :is(.task-another, .task-retry, .task-dlt),
     .task-wrap .task-act:not(:disabled),
     .task-wrap .task-del:not(:disabled) {
         opacity: 1;
@@ -638,6 +638,12 @@
     .task-wrap .task-dlt {
         width: 32px;
         height: 30px;
+    }
+
+    .editions-menu {
+        left: 0;
+        right: auto;
+        max-width: calc(100vw - 32px);
     }
 }
 
@@ -772,12 +778,4 @@
 .edition-menu-fresh {
     text-decoration: none;
     color: var(--ink-2);
-}
-
-@media (max-width: 640px) {
-    .editions-menu {
-        left: 0;
-        right: auto;
-        max-width: calc(100vw - 32px);
-    }
 }

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 __all__ = [
     "DB_TO_PIPE",
@@ -11,6 +14,7 @@ __all__ = [
     "PIPE_TO_DB",
     "TARGET_LANGS",
     "TERMINAL_STATUSES",
+    "format_usage_summary",
     "usage_cache_hit_rate",
 ]
 
@@ -50,3 +54,37 @@ def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
     if prompt_tokens <= 0 or cached_tokens <= 0:
         return 0.0
     return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
+
+
+def format_usage_summary(
+    model: str,
+    usage: Mapping[str, Any],
+    *,
+    by_stage: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """将计量字典投影为统一的 11 字段 ``usage`` 摘要（``latency_s`` 保留 3 位小数）。"""
+    prompt = int(usage.get("prompt_tokens", 0) or 0)
+    cached = int(usage.get("cached_tokens", 0) or 0)
+    if by_stage is None:
+        raw_stage = usage.get("by_stage")
+        by_stage = {}
+        if isinstance(raw_stage, dict):
+            for st, vals in raw_stage.items():
+                if isinstance(vals, dict):
+                    by_stage[str(st)] = {
+                        **vals,
+                        "latency_s": round(float(vals.get("latency_s", 0.0) or 0.0), 3),
+                    }
+    return {
+        "model": model,
+        "calls": int(usage.get("calls", 0) or 0),
+        "prompt_tokens": prompt,
+        "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
+        "cached_tokens": cached,
+        "cache_write_tokens": int(usage.get("cache_write_tokens", 0) or 0),
+        "reasoning_tokens": int(usage.get("reasoning_tokens", 0) or 0),
+        "truncated_calls": int(usage.get("truncated_calls", 0) or 0),
+        "cache_hit_rate": usage_cache_hit_rate(prompt, cached),
+        "latency_s": round(float(usage.get("latency_s", 0.0) or 0.0), 3),
+        "by_stage": by_stage,
+    }

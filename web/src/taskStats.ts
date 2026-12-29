@@ -97,6 +97,27 @@ export function orderedStageUsage(
     });
 }
 
+/** 缓存命中率钳位到 ``[0, 1]``（避免代理未计入缓存导致 >100% 或负数）。 */
+export function clampCacheRate(rate: number): number {
+    if (!Number.isFinite(rate)) return 0;
+    return Math.min(1, Math.max(0, rate));
+}
+
+/** 计算缓存命中率（无有效输入时返回 ``undefined``）。 */
+export function calcCacheHitRate(
+    prompt?: number | null,
+    cached?: number | null,
+): number | undefined {
+    if (prompt == null || prompt <= 0 || cached == null) return undefined;
+    return clampCacheRate(cached / prompt);
+}
+
+/** 格式化缓存命中率百分比字符串（如 ``85%`` / ``85.3%``）。 */
+export function fmtCachePct(rate: number, digits = 0): string {
+    const pct = clampCacheRate(rate) * 100;
+    return `${digits > 0 ? pct.toFixed(digits) : Math.round(pct)}%`;
+}
+
 /** 全字段缺席 → null（调用侧不渲染 stat-strip） */
 export function mergeResultStats(
     stats?: DoneStats,
@@ -109,10 +130,8 @@ export function mergeResultStats(
     const latency = usage?.latency_s;
     const cacheHitRate =
         usage?.cache_hit_rate != null
-            ? usage.cache_hit_rate
-            : prompt && prompt > 0 && cached != null
-              ? cached / prompt
-              : undefined;
+            ? clampCacheRate(usage.cache_hit_rate)
+            : calcCacheHitRate(prompt, cached);
     const tokens = stats?.tokens ?? counters?.tokens;
     const throughputBasis =
         completion != null && completion > 0

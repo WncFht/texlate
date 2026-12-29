@@ -1,5 +1,5 @@
 import type { TaskSnapshot } from "./api/client";
-import { canonArxivKey, canonStrip } from "./arxivId";
+import { arxivVersionTag, canonArxivKey, canonStrip } from "./arxivId";
 import { t } from "./i18n";
 import { isDocKind } from "./taskFiles";
 
@@ -21,22 +21,28 @@ export const paperLabel = (task: TaskSnapshot) =>
     task.title || task.arxiv_id || task.source_name || task.task_id;
 
 export function searchWords(query: string): string[] {
-    return query
-        .toLowerCase()
-        .trim()
-        .replace(
-            /^(?:arxiv:\s*|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/)/,
-            "",
-        )
-        .replace(/\.pdf(?:[?#].*)?$/, "")
-        .split(/\s+/)
-        .filter(Boolean);
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    if (tokens.length === 1) {
+        const stripped = canonStrip(trimmed, true);
+        if (stripped.base) {
+            const ver =
+                stripped.ver != null && stripped.ver >= 1
+                    ? `v${stripped.ver}`
+                    : "";
+            const norm = `${stripped.base}${ver}`.toLowerCase();
+            if (norm !== trimmed.toLowerCase()) return [norm];
+        }
+    }
+    return tokens.map((tok) => tok.toLowerCase());
 }
 
 export function matchesPaper(task: TaskSnapshot, words: string[]): boolean {
     const text = [
         task.title,
         task.arxiv_id,
+        canonArxivKey(task.arxiv_id),
         task.task_id,
         task.source_name,
         task.model,
@@ -72,7 +78,7 @@ function editionVersion(task: TaskSnapshot): number {
 
 /**
  * 同篇多译本中选出主行：优先最近读过的可读译本，再优先可读、
- * 完整译文（done）、更高 arXiv 版本号（v2 > v1 > 无版本），最后取最新创建。
+ * 完整译文（done）；双方均带显式 arXiv 版本号时取更高版本，否则取最新创建。
  */
 export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
     return [...group].sort((a, b) => {
@@ -85,8 +91,9 @@ export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
         const aDone = Number(a.status === "done");
         const bDone = Number(b.status === "done");
         if (aDone !== bDone) return bDone - aDone;
-        const verDiff = editionVersion(b) - editionVersion(a);
-        if (verDiff !== 0) return verDiff;
+        const aVer = editionVersion(a);
+        const bVer = editionVersion(b);
+        if (aVer >= 1 && bVer >= 1 && aVer !== bVer) return bVer - aVer;
         return b.created_at - a.created_at;
     })[0];
 }
@@ -99,8 +106,7 @@ export function nonDefaultEngine(task: TaskSnapshot): string | null {
 }
 
 export function editionLabel(task: TaskSnapshot): string {
-    const { ver } = canonStrip(task.arxiv_id ?? "");
-    const v = ver != null && ver >= 1 ? `v${ver}` : "";
+    const v = arxivVersionTag(task.arxiv_id);
     const model = task.model || t.home.modelUnknown;
     const html = task.kind === "arxiv_html" ? t.kind.arxiv_html : "";
     const eng = nonDefaultEngine(task) ?? "";
@@ -131,7 +137,5 @@ export function editionInfo(task: TaskSnapshot) {
     const date = new Date(
         task.created_at < 1e12 ? task.created_at * 1000 : task.created_at,
     );
-    return [task.target_lang, task.arxiv_id, date.toLocaleString()]
-        .filter(Boolean)
-        .join(" · ");
+    return date.toLocaleString();
 }

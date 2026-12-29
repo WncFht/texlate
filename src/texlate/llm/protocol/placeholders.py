@@ -444,17 +444,31 @@ def diff(
     )
 
 
-@lru_cache(maxsize=512)
-def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:
+_COPIED_RX_CACHE_MAX_LEN = 128
+
+
+def _compile_copied_boundary_rx(fragment: str) -> re.Pattern[str]:
     r"""按片段类型选边界守卫，避免 ``\alpha`` 误配 ``\alphax`` 或 ``$x$`` 误配 ``$$x$$``。"""
     pat = re.escape(fragment)
     if fragment.startswith("$") and fragment.endswith("$"):
         return re.compile(rf"(?<!\$){pat}(?!\$)")
-    if fragment.startswith("\\"):
+    if fragment.startswith("\\") and (fragment[-1].isalpha() or fragment[-1] == "@"):
         return re.compile(rf"{pat}(?![A-Za-z@])")
     if fragment[-1].isalnum() or fragment[-1] == "_":
         return re.compile(rf"{pat}(?![A-Za-z0-9_.])")
     return re.compile(pat)
+
+
+@lru_cache(maxsize=512)
+def _cached_copied_boundary_rx(fragment: str) -> re.Pattern[str]:
+    return _compile_copied_boundary_rx(fragment)
+
+
+def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:
+    """短片段走进程级 LRU，超长片段按需编译避免常驻内存与挤出热点。"""
+    if len(fragment) <= _COPIED_RX_CACHE_MAX_LEN:
+        return _cached_copied_boundary_rx(fragment)
+    return _compile_copied_boundary_rx(fragment)
 
 
 def recover_copied_tokens(zh: str, ph_map: Mapping[str, str]) -> tuple[str, list[str]]:
@@ -463,7 +477,7 @@ def recover_copied_tokens(zh: str, ph_map: Mapping[str, str]) -> tuple[str, list
     recovered: list[str] = []
     # 长片段先认领，防 $x$ 啃坏 $$x$$ 副本
     for ph, fragment in sorted(ph_map.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        if ph in present or not fragment:
+        if ph in present or not fragment or fragment not in zh:
             continue
         rx = _copied_boundary_rx(fragment)
         if len(rx.findall(zh)) == 1:

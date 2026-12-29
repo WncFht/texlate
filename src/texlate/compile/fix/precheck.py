@@ -7,10 +7,10 @@ import re
 import tarfile
 from typing import TYPE_CHECKING, Final
 
+from texlate.compile.contracts import visible_tex
 from texlate.compile.fix.helpers import rewrite_tree, safe_wdir_target
 from texlate.compile.fix.slotrev import revert_file_slots
 from texlate.compile.fix.types import FixActionResult, FixContext, FixRule
-from texlate.compile.project.mask import visible_tex
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.texscan import BEGIN_DOC_RX, END_DOC_RX
 from texlate.core.text import CJK_RX, apply_edits

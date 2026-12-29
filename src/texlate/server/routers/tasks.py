@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import shutil
 import time
 from contextlib import suppress
@@ -63,6 +64,8 @@ if TYPE_CHECKING:
 _ALL_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 #: 列表页截断错误消息，避免轮询重复拉取完整编译日志
 _LIST_ERROR_MESSAGE_MAX = 300
+_ARXIV_VERSION_MAX = 999
+log = logging.getLogger(__name__)
 _TRANSLATE_BODY_DEFAULT = Body(default_factory=TranslateRequest)
 _RETRY_BODY_DEFAULT = Body(default_factory=RetryRequest)
 _versions_cache = _TtlCache[dict[str, Any]](ttl=1800, max_entries=256)
@@ -100,7 +103,8 @@ async def _head_arxiv_src(base: str) -> HeadInfo:
     try:
         resp = await _arxiv_client().head(url)
     except httpx.HTTPError as e:
-        raise _api_error(502, f"arxiv upstream: {e}", "arxiv_upstream") from e
+        log.warning("arxiv HEAD %s failed: %s", base, e)
+        raise _api_error(502, "arxiv upstream error", "arxiv_upstream") from e
     if resp.status_code == HTTPStatus.NOT_FOUND:
         raise _api_error(404, f"arxiv paper not found: {base}", "arxiv_not_found")
     if resp.status_code != HTTPStatus.OK:
@@ -227,7 +231,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         head = await _head_arxiv_src(base)
         latest = (
             head.resolved_version
-            if head.resolved_version is not None and head.resolved_version >= 1
+            if head.resolved_version is not None
+            and 1 <= head.resolved_version <= _ARXIV_VERSION_MAX
             else None
         )
         body: dict[str, Any] = {
@@ -235,7 +240,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             "latest": latest,
             "versions": [f"v{i}" for i in range(1, latest + 1)] if latest else [],
         }
-        _versions_cache.put(base, body)
+        if latest is not None:
+            _versions_cache.put(base, body)
         return JSONResponse(body)
 
     @app.post(
@@ -316,8 +322,13 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         # RFC 9110：媒体类型大小写不敏感——TEXT/EVENT-STREAM 也应进 SSE
         if "text/event-stream" not in accept.lower():
             return JSONResponse(deps.snapshot(task_id))
+        raw_after = (
+            request.headers.get("last-event-id")
+            or request.query_params.get("after")
+            or "0"
+        )
         try:
-            last_id = int(request.headers.get("last-event-id", "0") or 0)
+            last_id = int(raw_after)
         except ValueError:
             last_id = 0
         # 钳位至 SQLite int64 范围，防 events_since 抛 OverflowError 断流
@@ -590,9 +601,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 upd_fields["cache_key"] = None
             if (change_main or mock_done) and not row["published_rev"]:
                 await _wipe_retry_artifacts(deps, task_id)
-                if mock_done:
-                    upd_fields["is_mock"] = 0
+            if mock_done:
+                upd_fields["is_mock"] = 0
+                upd_fields["tokens"] = 0
             deps.store.events.clear_warnings(task_id)
+            deps.store.events.append_event(task_id, "round", {})
             deps.store.tasks.update_fields(task_id, **upd_fields)
         except Exception:
             # 清理失败时不留 queued 半成品给调度器拾取

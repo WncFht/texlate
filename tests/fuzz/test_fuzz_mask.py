@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING
 import pytest
 from _fuzzkit import fuzz_iters, fuzz_rng, soup_join, soup_pick
 
-from texlate.compile.project.mask import (
+from texlate.compile.contracts import (
     TEX_SOURCE_SUFFIXES,
     apply_edits,
     group_end,

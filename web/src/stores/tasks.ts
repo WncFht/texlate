@@ -397,6 +397,27 @@ const tp = createTransport({
                         mergeChunkItemsInto(items, e.items, cap),
                     ),
                 );
+                const i = rowIndex(taskId);
+                if (i >= 0) {
+                    const prev = state.tasks[i]?.counters;
+                    const nextTokens =
+                        e.tokens != null
+                            ? e.tokens
+                            : e.prompt_tokens != null &&
+                                e.completion_tokens != null
+                              ? Math.max(
+                                    prev?.tokens ?? 0,
+                                    e.prompt_tokens + e.completion_tokens,
+                                )
+                              : (prev?.tokens ?? 0);
+                    setState("tasks", i, "counters", {
+                        done: e.done,
+                        total: e.total,
+                        cached: e.cached,
+                        failed: e.failed,
+                        tokens: nextTokens,
+                    });
+                }
             });
         },
         log: (e) => {

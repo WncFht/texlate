@@ -246,7 +246,9 @@ def _tarjan_cycles(edges: dict[str, set[str]]) -> list[list[str]]:
 
 
 def _subpkg_node(pkg_root: Path, name: str) -> str:
-    return name if (pkg_root / name).is_dir() else f"@{name}"
+    if (pkg_root / name).is_dir() or (pkg_root / f"{name}.py").is_file():
+        return name if (pkg_root / name).is_dir() else f"@{name}"
+    return "@__init__"
 
 
 def _collect_subpkg_import_from(
@@ -283,6 +285,41 @@ def _collect_subpkg_import_from(
             )
 
 
+def _extract_import_module_target(
+    node: ast.Call, pkg_name: str, pkg_root: Path
+) -> tuple[str, int, str] | None:
+    if not (_is_import_module_call(node) and node.args):
+        return None
+    arg0 = node.args[0]
+    if not (isinstance(arg0, ast.Constant) and isinstance(arg0.value, str)):
+        return None
+    prefix = f"texlate.{pkg_name}."
+    target = arg0.value
+    if target.startswith(prefix):
+        head = target[len(prefix) :].split(".")[0]
+        return (_subpkg_node(pkg_root, head), node.lineno, f"import_module({target!r})")
+    if target.startswith(".") and len(node.args) >= 2:  # noqa: PLR2004 -- importlib.import_module(name, package)
+        pkg_arg = node.args[1]
+        if isinstance(pkg_arg, ast.Constant) and isinstance(pkg_arg.value, str):
+            base = pkg_arg.value
+            if base == f"texlate.{pkg_name}" or base.startswith(prefix):
+                rel_base = (
+                    base[len(prefix) :].split(".") if base.startswith(prefix) else []
+                )
+                dots = len(target) - len(target.lstrip("."))
+                mod = target[dots:]
+                up = dots - 1
+                if up <= len(rel_base):
+                    rem = rel_base[: len(rel_base) - up]
+                    head = rem[0] if rem else (mod.split(".")[0] if mod else "__init__")
+                    return (
+                        _subpkg_node(pkg_root, head),
+                        node.lineno,
+                        f"import_module({target!r}, {base!r})",
+                    )
+    return None
+
+
 def _extract_subpkg_deps(
     py_file: Path, rel: Path, pkg_name: str, pkg_root: Path
 ) -> list[tuple[str, int, str]]:
@@ -300,21 +337,10 @@ def _extract_subpkg_deps(
                     deps.append((_subpkg_node(pkg_root, head), node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             _collect_subpkg_import_from(node, pkg_name, pkg_root, cur_pkg_parts, deps)
-        elif isinstance(node, ast.Call) and _is_import_module_call(node) and node.args:
-            arg0 = node.args[0]
-            if (
-                isinstance(arg0, ast.Constant)
-                and isinstance(arg0.value, str)
-                and arg0.value.startswith(prefix)
-            ):
-                head = arg0.value[len(prefix) :].split(".")[0]
-                deps.append(
-                    (
-                        _subpkg_node(pkg_root, head),
-                        node.lineno,
-                        f"import_module({arg0.value!r})",
-                    )
-                )
+        elif isinstance(node, ast.Call):
+            hit = _extract_import_module_target(node, pkg_name, pkg_root)
+            if hit is not None:
+                deps.append(hit)
     return deps
 
 
@@ -328,8 +354,6 @@ def _build_subpackage_graph(
 
     for py_file in sorted(pkg_root.rglob("*.py")):
         rel = py_file.relative_to(pkg_root)
-        if len(rel.parts) == 1 and rel.name == "__init__.py":
-            continue
         src_node = (
             rel.with_suffix("").parts[0] if len(rel.parts) > 1 else f"@{rel.stem}"
         )

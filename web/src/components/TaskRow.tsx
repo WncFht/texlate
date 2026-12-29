@@ -1,9 +1,9 @@
 // TaskRow —— 单行任务卡（TaskList 的 <For> 行体）。自 TaskList.tsx 拆出。
 
-import { createMemo, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { TaskError, TaskSnapshot } from "../api/client";
 import { api, isTerminal } from "../api/client";
-import { canonArxivKey, canonStrip } from "../arxivId";
+import { arxivBaseId, canonArxivKey } from "../arxivId";
 import { settingsStore } from "../stores/settings";
 import { isDocKind } from "../taskFiles";
 import Icon from "./Icon";
@@ -44,16 +44,34 @@ function EditionsMenu(props: {
         wrap: () => props.wrap(),
         trigger: () => props.trigger(),
     });
-    const sorted = createMemo(() =>
-        [...props.editions].sort((a, b) => b.created_at - a.created_at),
-    );
     return (
         <span
             class="retry-menu editions-menu"
             role="menu"
-            onKeyDown={(e) => menuRoving(e, props.onClose)}
+            onKeyDown={(e) => {
+                if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                    const target = e.target as HTMLElement | null;
+                    const row = target?.closest(".edition-menu-row");
+                    if (row) {
+                        const dest =
+                            e.key === "ArrowRight"
+                                ? row.querySelector<HTMLElement>(
+                                      ".edition-menu-del:not(:disabled)",
+                                  )
+                                : row.querySelector<HTMLElement>(
+                                      ".edition-menu-link",
+                                  );
+                        if (dest && dest !== target) {
+                            e.preventDefault();
+                            dest.focus();
+                            return;
+                        }
+                    }
+                }
+                menuRoving(e, props.onClose);
+            }}
         >
-            <For each={sorted()}>
+            <For each={props.editions}>
                 {(ed) => {
                     const active = () => ed.task_id === props.activeTaskId;
                     return (
@@ -83,7 +101,6 @@ function EditionsMenu(props: {
                             <button
                                 type="button"
                                 class="edition-menu-del"
-                                role="menuitem"
                                 tabIndex={-1}
                                 disabled={props.actionDisabled(ed)}
                                 title={t.home.del}
@@ -141,8 +158,7 @@ export default function TaskRow(props: {
     const hasEditions = () => (props.editions?.length ?? 0) > 1;
     const editionsOpen = () =>
         hasEditions() && props.editionsMenu?.() === props.task.task_id;
-    const baseArxivId = () =>
-        canonStrip(props.task.arxiv_id ?? "").base || props.task.arxiv_id || "";
+    const baseArxivId = () => arxivBaseId(props.task.arxiv_id);
     const isPaperRow = () =>
         readable() && Boolean(canonArxivKey(props.task.arxiv_id));
     const rowTitle = () =>
@@ -388,7 +404,7 @@ export default function TaskRow(props: {
                     </Show>
                 </span>
             </Show>
-            <Show when={readable() && !hasEditions() && props.task.arxiv_id}>
+            <Show when={readable() && !hasEditions() && baseArxivId()}>
                 {(id) => (
                     <Link
                         class="task-another"

@@ -41,9 +41,10 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translate import run_translate_stage
 from texlate.server.runner.translators import (
     aclose_translator,
-    attach_usage_sinks,
+    live_token_breakdown,
     load_task_glossary,
     new_usage_meter,
+    record_usage_delta,
     resolve_translator,
 )
 from texlate.server.store import PIPE_TO_DB, row_json
@@ -205,18 +206,27 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
             "使用 MockTranslator（显式 mock 模式）",
             secrets.api_key,
         )
-    attach_usage_sinks(translator, usage_sink)
 
     is_mock = isinstance(translator, MockTranslator)
     prior_usage = runner.store.usage.usage_for(task_id)
-    prior_real_tokens = (
-        int(prior_usage["prompt_tokens"]) + int(prior_usage["completion_tokens"])
-        if prior_usage is not None
-        else 0
+    prior_prompt = int(prior_usage["prompt_tokens"]) if prior_usage is not None else 0
+    prior_completion = (
+        int(prior_usage["completion_tokens"]) if prior_usage is not None else 0
     )
+    prior_cached = int(prior_usage["cached_tokens"]) if prior_usage is not None else 0
+    prior_real_tokens = prior_prompt + prior_completion
+    total_cnt = 0
+    seq_by_id: dict[str, int] = {}
     done_cnt = 0
     failed_cnt = 0
     tokens_est = int(row.get("tokens") or 0)
+
+    def on_chunks(chunk_ids: list[str]) -> None:
+        nonlocal total_cnt, seq_by_id
+        total_cnt = len(chunk_ids)
+        seq_by_id = {cid: idx for idx, cid in enumerate(chunk_ids)}
+        if total_cnt > 0:
+            runner.store.tasks.update_fields(task_id, total_chunks=total_cnt)
 
     def on_result(r: ChunkResult) -> None:
         nonlocal done_cnt, failed_cnt, tokens_est
@@ -224,37 +234,48 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
         if r.status in ("skipped", "fault"):
             failed_cnt += 1
         lo, hi = PROGRESS["translating"]
+        pct = (
+            min(hi - 1, lo + int(((hi - lo) * done_cnt) / total_cnt))
+            if total_cnt > 0
+            else min(hi - 1, lo + done_cnt)
+        )
         upd_fields: dict[str, Any] = {
             "done_chunks": done_cnt,
             "failed_chunks": failed_cnt,
-            "progress": min(hi - 1, lo + done_cnt),
+            "progress": pct,
         }
+        live_real, live_prompt, live_completion, live_cached = live_token_breakdown(
+            usage,
+            prior_prompt=prior_prompt,
+            prior_completion=prior_completion,
+            prior_cached=prior_cached,
+        )
         if is_mock:
             tokens_est += (len(r.source) + len(r.translation)) // 4
             upd_fields["tokens"] = tokens_est
-        else:
-            live_real = int(usage.get("prompt_tokens", 0) or 0) + int(
-                usage.get("completion_tokens", 0) or 0
-            )
-            if live_real > 0:
-                upd_fields["tokens"] = prior_real_tokens + live_real
+        elif live_real > 0:
+            upd_fields["tokens"] = prior_real_tokens + live_real
         runner.store.tasks.update_fields(task_id, **upd_fields)
-        runner.bus.publish(
-            task_id,
-            "chunk",
-            {
-                "done": done_cnt,
-                "total": 0,
-                "cached": 0,
-                "failed": failed_cnt,
-                "items": [
-                    {
-                        "seq": done_cnt,
-                        "status": PIPE_TO_DB.get(r.status, "failed"),
-                    }
-                ],
-            },
-        )
+        seq = seq_by_id.get(r.chunk_id, done_cnt - 1)
+        payload: dict[str, Any] = {
+            "done": done_cnt,
+            "total": total_cnt,
+            "cached": 0,
+            "failed": failed_cnt,
+            "items": [
+                {
+                    "seq": seq,
+                    "status": PIPE_TO_DB.get(r.status, "failed"),
+                }
+            ],
+        }
+        if is_mock:
+            payload["tokens"] = tokens_est
+        elif live_prompt > 0 or live_completion > 0:
+            payload["prompt_tokens"] = live_prompt
+            payload["completion_tokens"] = live_completion
+            payload["cached_tokens"] = live_cached
+        runner.bus.publish(task_id, "chunk", payload)
 
     glossary = load_task_glossary(task_root / "base", cfg_json, opts)
     cb = PipelineCallbacks(
@@ -271,14 +292,11 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
             model=secrets.model or str(row["model"]),
             state_dir=task_root / "export-state",
             glossary=glossary,
+            on_chunks=on_chunks,
             callbacks=cb,
         )
     finally:
-        if usage["calls"] > 0:
-            real_tok = usage["prompt_tokens"] + usage["completion_tokens"]
-            if real_tok > 0:
-                tokens_est = real_tok
-            runner.store.usage.record_usage(task_id, model=str(row["model"]), **usage)
+        record_usage_delta(runner.store, task_id, row, usage)
         await aclose_translator(translator)
 
     d_size, d_sha = await asyncio.to_thread(file_meta, dst)
@@ -385,17 +403,21 @@ async def run_pdf_task(  # noqa: C901, PLR0915 -- BabelDOC 完整生命周期
         should_cancel=cancel_flag.is_set,
     )
     tokens = int(run.stats.get("total_tokens") or 0)
-    runner.store.tasks.update_fields(task_id, tokens=tokens)
-    if tokens:
+    prompt_tok = int(run.stats.get("prompt_tokens") or 0)
+    comp_tok = int(run.stats.get("completion_tokens") or 0)
+    if prompt_tok + comp_tok > 0:
         runner.store.usage.record_usage(
             task_id,
             model=str(row["model"]),
             calls=0,
-            prompt_tokens=int(run.stats.get("prompt_tokens") or 0),
-            completion_tokens=int(run.stats.get("completion_tokens") or 0),
+            prompt_tokens=prompt_tok,
+            completion_tokens=comp_tok,
             cached_tokens=int(run.stats.get("cache_hit_prompt_tokens") or 0),
             latency_s=float(run.seconds),
         )
+    elif tokens > 0:
+        prior_tokens = int(row.get("tokens") or 0)
+        runner.store.tasks.update_fields(task_id, tokens=prior_tokens + tokens)
     files_map: dict[str, Path] = {"en_pdf": en_pdf}
     zh_pdf: Path | None = None
     if (mono := run.outputs.get("mono")) is not None:

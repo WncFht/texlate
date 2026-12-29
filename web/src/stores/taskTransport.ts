@@ -10,6 +10,7 @@ import {
     api,
     ApiError,
     isTerminal,
+    liveSeqWatermark,
     openTaskEvents,
     type TaskChannel,
     type TaskEventHandlers,
@@ -242,30 +243,35 @@ export function createTransport(hooks: TransportHooks): TaskTransport {
         hooks.ensureLive(taskId);
         hooks.setTransport(taskId, "connecting");
         snapshots.delete(taskId);
-        const ch = openTaskEvents(taskId, {
-            transport: (s, reason) => {
-                hooks.setTransport(taskId, s);
-                // 仅远端终拒（reason === "remote"）才标 sseDead 并探活；
-                // 本地主动关流（hidden 暂停 / 切页释放）绝不毒化 sseDead
-                if (
-                    s === "closed" &&
-                    reason === "remote" &&
-                    wanted.has(taskId) &&
-                    !sseDead.has(taskId)
-                ) {
-                    sseDead.add(taskId);
-                    void probeAfterClose(taskId);
-                }
+        const after = liveSeqWatermark(taskId);
+        const ch = openTaskEvents(
+            taskId,
+            {
+                transport: (s, reason) => {
+                    hooks.setTransport(taskId, s);
+                    // 仅远端终拒（reason === "remote"）才标 sseDead 并探活；
+                    // 本地主动关流（hidden 暂停 / 切页释放）绝不毒化 sseDead
+                    if (
+                        s === "closed" &&
+                        reason === "remote" &&
+                        wanted.has(taskId) &&
+                        !sseDead.has(taskId)
+                    ) {
+                        sseDead.add(taskId);
+                        void probeAfterClose(taskId);
+                    }
+                },
+                resync: () => {
+                    if (!wanted.has(taskId)) return;
+                    hooks.clearChunkLive(taskId);
+                    void settleSnapshot(taskId).then((settled) => {
+                        if (settled) rebalance();
+                    });
+                },
+                ...hooks.frameHandlers(taskId),
             },
-            resync: () => {
-                if (!wanted.has(taskId)) return;
-                hooks.clearChunkLive(taskId);
-                void settleSnapshot(taskId).then((settled) => {
-                    if (settled) rebalance();
-                });
-            },
-            ...hooks.frameHandlers(taskId),
-        });
+            after > 0 ? { after } : undefined,
+        );
         channels.set(taskId, ch);
         return ch;
     }

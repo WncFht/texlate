@@ -251,11 +251,14 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
         :max_batches
     ]
 
+    errors: list[Exception] = []
+
     async def _run_batch(i: int, batch: str) -> list[tuple[str, str]]:
         try:
             r = await _ask(client, model, batch, reasoning_effort)
             return _parse_pairs(r.content)
         except (ChatError, TermParseError) as e:
+            errors.append(e)
             log.warning("autogloss: 第 %d/%d 批放弃（%s）", i + 1, len(batches), e)
             return []
 
@@ -263,6 +266,8 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
         batch_results = await asyncio.gather(
             *(_run_batch(i, batch) for i, batch in enumerate(batches))
         )
+    if len(errors) == len(batches):
+        raise errors[0]
     votes: dict[str, list[str]] = {}
     forms: dict[str, list[str]] = {}
     for pairs in batch_results:

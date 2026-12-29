@@ -202,7 +202,10 @@ describe("Home version selection", () => {
         const { input, form } = mountHome(Home);
         type(input, "2501.14789v1");
         await vi.waitFor(() =>
-            expect(mocks.arxivVersions).toHaveBeenCalledWith("2501.14789"),
+            expect(mocks.arxivVersions).toHaveBeenCalledWith(
+                "2501.14789",
+                expect.any(AbortSignal),
+            ),
         );
         const select =
             document.querySelector<HTMLSelectElement>("#home-version")!;
@@ -254,7 +257,10 @@ describe("Home version selection", () => {
         const { input, form } = mountHome(Home);
         type(input, "2501.14790");
         await vi.waitFor(() =>
-            expect(mocks.arxivVersions).toHaveBeenCalledWith("2501.14790"),
+            expect(mocks.arxivVersions).toHaveBeenCalledWith(
+                "2501.14790",
+                expect.any(AbortSignal),
+            ),
         );
         expect(document.querySelector("#home-version")).toBeNull();
         form.requestSubmit();
@@ -271,9 +277,55 @@ describe("Home version selection", () => {
         });
         type(input, "2501.14791");
         await vi.waitFor(() =>
-            expect(mocks.arxivVersions).toHaveBeenCalledWith("2501.14791"),
+            expect(mocks.arxivVersions).toHaveBeenCalledWith(
+                "2501.14791",
+                expect.any(AbortSignal),
+            ),
         );
         expect(document.querySelector("#home-version")).toBeNull();
+    });
+
+    it("keeps fresh opt-in active when switching v* on the same paper", async () => {
+        mocks.tasks.mockResolvedValue([
+            {
+                ...task,
+                task_id: "t_exist",
+                arxiv_id: "2501.14789v1",
+                status: "done",
+                readable: true,
+            },
+        ]);
+        await taskStore.refresh();
+        mocks.arxivVersions.mockResolvedValue({
+            arxiv_id: "2501.14789",
+            latest: 2,
+            versions: ["v1", "v2"],
+        });
+        const { input, form } = mountHome(Home);
+        type(input, "2501.14789");
+        await vi.waitFor(() =>
+            expect(mocks.arxivVersions).toHaveBeenCalledWith(
+                "2501.14789",
+                expect.any(AbortSignal),
+            ),
+        );
+        const checkbox = document.querySelector<HTMLInputElement>(
+            '.home-versions input[type="checkbox"]',
+        )!;
+        checkbox.click();
+        await flush();
+        expect(checkbox.checked).toBe(true);
+
+        const select =
+            document.querySelector<HTMLSelectElement>("#home-version")!;
+        select.value = "v2";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+        expect(checkbox.checked).toBe(true);
+        const submit = form.querySelector<HTMLButtonElement>(
+            'button[type="submit"]',
+        )!;
+        expect(submit.disabled).toBe(false);
     });
 
     it("renders v* edition labels in Toolbar switcher and Home Versions list", async () => {

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from texlate.compile.contracts import visible_tex
 from texlate.core.fs import (
     safe_is_file,
     safe_resolve,
@@ -22,7 +23,6 @@ from texlate.core.texscan import (
     mask_tex,
 )
 
-from .mask import visible_tex
 from .prepare import iter_project_files as _iter_files
 from .prepare import read_tex_safe as _read_tex
 

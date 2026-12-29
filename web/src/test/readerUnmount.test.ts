@@ -94,6 +94,7 @@ describe("Reader 编排", () => {
             expect(mocks.openTaskEvents).toHaveBeenCalledWith(
                 "t1",
                 expect.anything(),
+                undefined,
             ),
         );
         expect(document.querySelector(".task-progress")).not.toBeNull();

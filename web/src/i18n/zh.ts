@@ -19,7 +19,6 @@ export const t = {
         modelName: "上游模型名",
         configure: "管理渠道",
         multiple: "多译本",
-        editionCount: "{n} 个译本",
         editionsBtn: "{n} 版",
         switchEdition: "切换译本",
         delEdition: "删除此译本",
@@ -62,7 +61,7 @@ export const t = {
         optGlossaryHint: "每行一条：源术语 = 目标术语",
         autoTerms: "自动提取术语",
         autoTermsHint:
-            "正文翻译前最多等待 20 秒。关闭后仍使用手动术语表。Hy-MT3 跳过自动提取。",
+            "正文翻译前最多等待 45 秒。关闭后仍使用手动术语表。Hy-MT3 跳过自动提取。",
         optGuidance: "上下文引导",
         optFmAbstract: "翻译摘要",
         optFmTitle: "翻译标题",
@@ -114,7 +113,6 @@ export const t = {
         resume: "继续阅读",
         partialRead: "部分译文",
         loadMore: "显示更多（剩余 {n}）",
-        readAgo: "{time}读过",
         sourceOnly: "暂无译文",
         cancel: "取消",
         maint: "清理",
@@ -197,12 +195,6 @@ export const t = {
         epub: "EPUB",
         share: "共享包",
     } as Record<string, string>,
-    time: {
-        justNow: "刚刚",
-        minAgo: "{n} 分钟前",
-        hourAgo: "{n} 小时前",
-        dayAgo: "{n} 天前",
-    },
     status: {
         queued: "排队中",
         fetching: "获取源码",
@@ -379,6 +371,8 @@ export const t = {
     pane: {
         thumbs: "缩略图",
         outline: "目录",
+        sideResizer: "侧栏宽度拖动条",
+        sideResizerTip: "拖动调整侧栏宽度；双击复位",
         find: "查找",
         close: "关闭",
         collapse: "折叠",

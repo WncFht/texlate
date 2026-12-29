@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from texlate.compile.ctan import MIRROR, TlpdbIndex, fetch_package
 from texlate.compile.engine.cache import (
     save_search_cache,
     tlmgr_search_cache_path,
@@ -79,8 +80,6 @@ def probe_file(
 
 
 def _filemap_index(fname: str, repository: str | None) -> list[str] | None:
-    from texlate.compile.ctan import MIRROR, TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
-
     try:
         idx = TlpdbIndex.ensure(mirror=repository or MIRROR)
     except Exception:  # noqa: BLE001 -- 索引异常时回退 tlmgr 在线查询
@@ -174,8 +173,6 @@ def _fetch_into_usertree(
     pkgs: list[str],
     dest: Path,
 ) -> bool:
-    from texlate.compile.ctan import MIRROR, fetch_package  # noqa: PLC0415 -- 避免循环导入
-
     for pkg in pkgs:
         try:
             fetch_package(

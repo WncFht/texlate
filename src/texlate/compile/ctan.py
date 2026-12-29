@@ -6,7 +6,9 @@ import contextlib
 import io
 import json
 import lzma
+import os
 import tarfile
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +18,19 @@ from texlate.core.archive import read_http_capped
 from texlate.core.fs import cache_root, safe_rel
 
 __all__ = [
+    "DEFAULT_CAPS",
+    "DEFAULT_DOWNLOAD_CAP",
+    "DEFAULT_INFLATED_CAP",
+    "DEFAULT_MEMBERS_CAP",
+    "DEFAULT_MEMBER_CAP",
+    "DEFAULT_TOTAL_CAP",
+    "INDEX_EXTS",
+    "MIRROR",
+    "OVERLAY_EXTS",
+    "TLPDB_RELPATH",
     "CtanFetchError",
     "FetchCaps",
+    "Fetcher",
     "TlpdbIndex",
     "default_cache_dir",
     "fetch_package",
@@ -186,13 +199,10 @@ class TlpdbIndex:
         d = cache_dir or default_cache_dir()
         d.mkdir(parents=True, exist_ok=True)
         p = d / "filemap.json"
-        tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps(self.table, ensure_ascii=False, sort_keys=True),
-            encoding="utf-8",
-            newline="",
+        _atomic_write_bytes(
+            p,
+            json.dumps(self.table, ensure_ascii=False, sort_keys=True).encode("utf-8"),
         )
-        tmp.replace(p)  # 原子换名：并发读只能见到完整的一代
         return p
 
     @classmethod
@@ -231,6 +241,22 @@ class TlpdbIndex:
         return sorted(p for p in all_pkgs if p.startswith(stem))[:limit]
 
 
+def _atomic_write_bytes(dest: Path, data: bytes) -> None:
+    """同目录唯一临时文件原子落盘（并发写互不踩踏，失败自动清理）。"""
+    fd, tmp_name = tempfile.mkstemp(
+        dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        tmp.replace(dest)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
 def fetch_tlpdb(
     mirror: str,
     dest_dir: Path,
@@ -242,45 +268,39 @@ def fetch_tlpdb(
     raw = _fetch_capped(f"{mirror}/{TLPDB_RELPATH}", fetcher, caps.max_download)
     dest_dir.mkdir(parents=True, exist_ok=True)
     out = dest_dir / "texlive.tlpdb"
-    tmp = out.with_suffix(".tlpdb.tmp")
-    tmp.write_bytes(_decompress_xz(raw, caps.max_inflated))
-    tmp.replace(out)
+    _atomic_write_bytes(out, _decompress_xz(raw, caps.max_inflated))
     return out
 
 
 def _overlay_members(
     tf: tarfile.TarFile, dest: Path, *, overlay: str, caps: FetchCaps
 ) -> list[str]:
-    # 拒绝即整包回滚（不用 extractall(filter="data")）
+    # 先全量校验并暂存，拒收即零写入、绝不误删目标目录已有同名文件
     members = tf.getmembers()
     if len(members) > caps.max_members:
         msg = f"too_many_members:{len(members)}"
         raise CtanFetchError(msg)
-    landed: list[str] = []
+    staged: list[tuple[str, bytes]] = []
     total = 0
-    try:
-        for m in members:
-            if not m.isfile():
-                continue
-            rel = _member_relpath(m.name, overlay)
-            if rel is None:
-                continue
-            _check_member_caps(m, total, caps)
-            src = tf.extractfile(m)
-            if src is None:
-                continue
-            target = dest / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            data = src.read()
-            target.write_bytes(data)
-            total += len(data)
-            landed.append(rel)
-    except CtanFetchError:
-        # 拒收即零残留：撤回本轮已落盘文件（空目录壳无妨）
-        for rel in landed:
-            with contextlib.suppress(OSError):
-                (dest / rel).unlink()
-        raise
+    for m in members:
+        if not m.isfile():
+            continue
+        rel = _member_relpath(m.name, overlay)
+        if rel is None:
+            continue
+        _check_member_caps(m, total, caps)
+        src = tf.extractfile(m)
+        if src is None:
+            continue
+        data = src.read()
+        total += len(data)
+        staged.append((rel, data))
+    landed: list[str] = []
+    for rel, data in staged:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_bytes(target, data)
+        landed.append(rel)
     return landed
 
 

@@ -83,3 +83,19 @@ export function canonArxivKey(raw: string | null | undefined): string {
     if (raw == null) return "";
     return canonStrip(raw).base.toLowerCase();
 }
+
+/** 剥离版本号与前缀后返回 base ID；空或无效时回退原串。 */
+export function arxivBaseId(raw: string | null | undefined): string {
+    if (!raw) return "";
+    return canonStrip(raw).base || raw;
+}
+
+/** 提取 ``vN`` 版本标签（仅 ``ver >= 1`` 有效，否则返回空串）。 */
+export function arxivVersionTag(
+    raw: string | null | undefined,
+    strict = false,
+): string {
+    if (!raw) return "";
+    const { ver } = canonStrip(raw, strict);
+    return ver != null && ver >= 1 ? `v${ver}` : "";
+}

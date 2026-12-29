@@ -7,6 +7,12 @@ import re
 from pathlib import Path
 from typing import Final, Literal
 
+from texlate.compile.contracts import (
+    TEX_SOURCE_SUFFIXES,
+    apply_edits,
+    group_end,
+    visible_tex,
+)
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
 from texlate.compile.project.docseams import (
     _sentinel_wrap,
@@ -15,12 +21,6 @@ from texlate.compile.project.docseams import (
     find_docclass_ends,
 )
 from texlate.compile.project.mainfile import _resolve_input
-from texlate.compile.project.mask import (
-    TEX_SOURCE_SUFFIXES,
-    apply_edits,
-    group_end,
-    visible_tex,
-)
 from texlate.compile.project.prepare import (
     _DRIVER_PACKAGES,
     iter_project_files,

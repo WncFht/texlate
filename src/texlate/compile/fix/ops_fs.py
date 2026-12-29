@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from texlate.compile.contracts import visible_tex
 from texlate.compile.fix.helpers import (
     _NOT_APPLIED,
     _copy_into,
@@ -18,7 +19,6 @@ from texlate.compile.fix.helpers import (
     safe_wdir_target,
 )
 from texlate.compile.project.filemap import BABEL_FILE_ALIASES
-from texlate.compile.project.mask import visible_tex
 from texlate.compile.project.prepare import INTERMEDIATE_SUFFIXES, iter_project_files
 from texlate.core.encoding import decode_tex
 

@@ -71,8 +71,15 @@ export function liveSeqWatermark(taskId: string): number {
 export function openTaskEvents(
     taskId: string,
     h: TaskEventHandlers,
+    opts?: { after?: number },
 ): TaskChannel {
-    const es = new EventSource(`${BASE}/task/${taskId}`);
+    const after =
+        opts?.after != null && opts.after > 0 ? Math.floor(opts.after) : 0;
+    const url =
+        after > 0
+            ? `${BASE}/task/${taskId}?after=${after}`
+            : `${BASE}/task/${taskId}`;
+    const es = new EventSource(url);
     let closed = false;
 
     const on = <T>(type: string, fn: (data: T, seq: number) => void) =>

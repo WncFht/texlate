@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from texlate.compile.contracts import visible_tex
 from texlate.compile.fix.slotrev.holder import _holder_rxs
 from texlate.compile.fix.slotrev.ident import _BROADCAST_KINDS, _is_ident
 from texlate.compile.fix.slotrev.table import _SLOTREV_EXTRA_RXS
-from texlate.compile.project.mask import visible_tex
 from texlate.core.text import CJK_RX
 
 if TYPE_CHECKING:

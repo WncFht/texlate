@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from _tarkit import _tar_blob
 from conftest import _write
 
-from texlate.compile.engine.ctan import TlpdbIndex
+from texlate.compile.ctan import TlpdbIndex
 from texlate.compile.project.probe import target_probe
 
 if TYPE_CHECKING:

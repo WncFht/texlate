@@ -251,6 +251,7 @@ export default function Toolbar(props: Props) {
                 >
                     <select
                         class="tb-select tb-editions"
+                        value={props.taskId}
                         aria-label={t.home.switchEdition}
                         title={t.home.switchEdition}
                         onChange={(event) => {

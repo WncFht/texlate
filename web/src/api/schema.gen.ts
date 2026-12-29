@@ -39,7 +39,7 @@ export interface components {
     };
     ArxivVersionsResponse: {
       arxiv_id: string;
-      latest?: number | null;
+      latest: number | null;
       versions: string[];
     };
     AxCitation: {
@@ -118,6 +118,7 @@ export interface components {
       failed: number;
       items: components["schemas"]["ChunkEventItem"][];
       prompt_tokens?: number;
+      tokens?: number;
       total: number;
     };
     ChunkEventFrame: {

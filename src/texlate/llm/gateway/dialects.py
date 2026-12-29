@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -115,13 +116,21 @@ def _apply_prompt_cache_key(
 
 
 def _usage_int(value: object) -> int:
-    """响应 usage 数值字段 → int；非数值/非有限值（str 不可解析、容器、NaN/inf）一律 ``MalformedResponseError``。"""
+    """响应 usage 数值字段 → 非负 int；非数值/非有限值抛 ``MalformedResponseError``，bool/负数/有限浮点宽松归一化以免打断正常译文。"""
+    if value is None or value == "" or isinstance(value, bool):
+        return 0
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            msg = f"usage field is not a finite integer (got {type(value).__name__})"
+            raise MalformedResponseError(msg)
+        return max(0, round(value))
     try:
-        # cast 仅对齐 ty 对 int() 的类型约束，保留 falsy→0 语义
-        return int(cast("Any", value) or 0)
+        # cast 仅对齐 ty 对 int() 的类型约束
+        n = int(cast("Any", value))
     except (TypeError, ValueError, OverflowError) as e:
         msg = f"usage field is not a finite integer (got {type(value).__name__})"
         raise MalformedResponseError(msg) from e
+    return max(0, n)
 
 
 def _resp_has_refusal(resp: dict[str, Any]) -> bool:
@@ -156,13 +165,24 @@ def openai_headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
+def _is_zero_val(v: object) -> bool:
+    if v == 0:
+        return True
+    if isinstance(v, str):
+        try:
+            return float(v) == 0.0
+        except ValueError:
+            return False
+    return False
+
+
 def _first_nonzero(*vals: object) -> object:
-    """按优先级取首个非空且非零的数值；全为空/零则返回首个非空值或 ``None``。"""
+    """按优先级取首个非空且非零的数值（含跳过 ``"0"`` 字符串）；全为空/零则返回首个非空值或 ``None``。"""
     first_present: object = None
     for v in vals:
         if v is None or v == "":
             continue
-        if v != 0:
+        if not _is_zero_val(v):
             return v
         if first_present is None:
             first_present = v

@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from texlate.llm.terms.glossary import Glossary
     from texlate.llm.translator import Translator
     from texlate.server.runner.state import RunContext, Secrets
+    from texlate.server.store import Store
 
 log = logging.getLogger(__name__)
 
@@ -323,7 +324,7 @@ def _check_model_route(
         raise AuthError(msg)
 
 
-def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
+def resolve_translator(  # noqa: C901, PLR0913, PLR0915 -- 翻译器解析策略
     *,
     data_dir: Path,
     run_ctx: RunContext,
@@ -338,7 +339,10 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
 ) -> Translator:
     """按优先级解析翻译器：注入工厂 → 模拟环境 → 渠道网关 → 缺 key 抛 ``AuthError``。"""
     if translator_factory is not None:
-        return translator_factory(run_ctx)
+        tr = translator_factory(run_ctx)
+        if sink is not None:
+            attach_usage_sinks(tr, sink)
+        return tr
     force = translator_mode()
     if force == "mock":
         return MockTranslator()
@@ -487,6 +491,38 @@ def attach_usage_sinks(translator: object, sink: Callable[[UsageRecord], None]) 
         c.usage_sink = chain_usage_sink(c.usage_sink, sink)
 
 
+def record_usage_delta(
+    store: Store,
+    task_id: str,
+    row: Mapping[str, Any],
+    usage: dict[str, Any],
+) -> dict[str, Any]:
+    """清零并落库阶段用量增量（同事务自动同步 ``tasks.tokens``），返回本次增量快照。"""
+    snap = drain_usage_meter(usage)
+    if int(snap.get("calls", 0) or 0) > 0:
+        store.usage.record_usage(task_id, model=str(row["model"]), **snap)
+    return snap
+
+
+def live_token_breakdown(
+    usage: Mapping[str, Any],
+    *,
+    prior_prompt: int = 0,
+    prior_completion: int = 0,
+    prior_cached: int = 0,
+) -> tuple[int, int, int, int]:
+    """返回 ``(cur_real, live_prompt, live_completion, live_cached)``。"""
+    cur_prompt = int(usage.get("prompt_tokens", 0) or 0)
+    cur_completion = int(usage.get("completion_tokens", 0) or 0)
+    cur_cached = int(usage.get("cached_tokens", 0) or 0)
+    return (
+        cur_prompt + cur_completion,
+        prior_prompt + cur_prompt,
+        prior_completion + cur_completion,
+        prior_cached + cur_cached,
+    )
+
+
 __all__ = [
     "FALLBACK_ARM_MAX",
     "FallbackTranslator",
@@ -495,8 +531,10 @@ __all__ = [
     "attach_usage_sinks",
     "channel_of",
     "drain_usage_meter",
+    "live_token_breakdown",
     "load_task_glossary",
     "new_usage_meter",
+    "record_usage_delta",
     "resolve_translator",
     "translator_clients",
 ]

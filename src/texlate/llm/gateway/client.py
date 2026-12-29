@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -238,13 +239,34 @@ class UsageRecord(TypedDict):
     outcome: UsageOutcome
 
 
+def _same_sink(
+    a: Callable[[UsageRecord], None], b: Callable[[UsageRecord], None]
+) -> bool:
+    """判定两个 sink 是否同一回调（兼容 Python 绑定方法每次访问新建包装对象）。"""
+    if a is b:
+        return True
+    return (
+        inspect.ismethod(a)
+        and inspect.ismethod(b)
+        and a.__self__ is b.__self__
+        and a.__func__ is b.__func__
+    )
+
+
+def _sink_items(
+    sink: Callable[[UsageRecord], None],
+) -> tuple[Callable[[UsageRecord], None], ...]:
+    """展平单回调或 ``UsageSinkChain`` 为元组。"""
+    return sink.sinks if isinstance(sink, UsageSinkChain) else (sink,)
+
+
 class UsageSinkChain:
-    """组合多个 ``usage_sink`` 回调，按对象标识去重并顺序派发。"""
+    """组合多个 ``usage_sink`` 回调，去重并逐项异常隔离地顺序派发。"""
 
     __slots__ = ("_sinks",)
 
     def __init__(self, sinks: Iterable[Callable[[UsageRecord], None]] = ()) -> None:
-        """初始化回调链并按对象标识去重。"""
+        """初始化回调链并去重。"""
         self._sinks: tuple[Callable[[UsageRecord], None], ...] = ()
         for sink in sinks:
             self.add(sink)
@@ -255,35 +277,42 @@ class UsageSinkChain:
         return self._sinks
 
     def add(self, sink: Callable[[UsageRecord], None]) -> Self:
-        """按对象标识幂等追加回调（嵌套链自动展平）。"""
-        items = sink.sinks if isinstance(sink, UsageSinkChain) else (sink,)
+        """幂等追加回调（嵌套链自动展平）。"""
         unique = list(self._sinks)
-        for item in items:
-            if not any(existing is item for existing in unique):
+        for item in _sink_items(sink):
+            if not any(_same_sink(existing, item) for existing in unique):
                 unique.append(item)
         if len(unique) != len(self._sinks):
             self._sinks = tuple(unique)
         return self
 
     def __call__(self, rec: UsageRecord) -> None:
-        """按注册顺序逐个调用全部回调。"""
+        """按注册顺序逐个调用全部回调，单个回调异常不影响下游记账。"""
         for sink in self._sinks:
-            sink(rec)
+            try:
+                sink(rec)
+            except Exception:
+                log.exception("usage_sink item failed")
 
 
 def chain_usage_sink(
     existing: Callable[[UsageRecord], None] | None,
     sink: Callable[[UsageRecord], None],
 ) -> Callable[[UsageRecord], None]:
-    """将 ``sink`` 幂等链入 ``existing``（不原地修改已有链，便于作用域恢复）。"""
-    if existing is None or existing is sink:
+    """将 ``sink`` 对称展平并幂等链入 ``existing``（不原地修改已有链，便于作用域恢复）。"""
+    if existing is None:
         return sink
-    if isinstance(existing, UsageSinkChain):
-        items = sink.sinks if isinstance(sink, UsageSinkChain) else (sink,)
-        if all(any(cur is item for cur in existing.sinks) for item in items):
-            return existing
-        return UsageSinkChain((*existing.sinks, *items))
-    return UsageSinkChain((existing, sink))
+    existing_items = _sink_items(existing)
+    if not existing_items:
+        return sink
+    new_items = [
+        item
+        for item in _sink_items(sink)
+        if not any(_same_sink(cur, item) for cur in existing_items)
+    ]
+    if not new_items:
+        return existing
+    return UsageSinkChain((*existing_items, *new_items))
 
 
 _CONTEXT_LIMIT_MARKERS: tuple[str, ...] = (
@@ -606,7 +635,7 @@ class ChatClient:
             return
         if result is not None:
             model, usage, lat, outcome = (
-                result.model,
+                result.model or fallback_model,
                 result.usage,
                 result.latency_s,
                 "ok",
@@ -729,7 +758,7 @@ class ChatClient:
                     error=e, fallback_model=model, latency_s=round(latency, 3)
                 )
                 raise
-            self.emit_usage(result)
+            self.emit_usage(result, fallback_model=model)
             return result
 
         msg = "_chat_once: unreachable"

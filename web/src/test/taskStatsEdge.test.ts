@@ -79,4 +79,25 @@ describe("mergeResultStats 边界", () => {
             logfix: { enabled: true, errors: 2, retranslated: 2, fallback: 0 },
         });
     });
+
+    it("cached_tokens > prompt_tokens 与越界 cache_hit_rate 统一钳位到 [0, 1]", () => {
+        expect(
+            mergeResultStats(undefined, undefined, {
+                prompt_tokens: 100,
+                cached_tokens: 150,
+            })?.cacheHitRate,
+        ).toBe(1);
+        expect(
+            mergeResultStats(undefined, undefined, {
+                prompt_tokens: 100,
+                cache_hit_rate: 1.4,
+            })?.cacheHitRate,
+        ).toBe(1);
+        expect(
+            mergeResultStats(undefined, undefined, {
+                prompt_tokens: 100,
+                cache_hit_rate: -0.2,
+            })?.cacheHitRate,
+        ).toBe(0);
+    });
 });

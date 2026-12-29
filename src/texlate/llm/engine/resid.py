@@ -344,14 +344,15 @@ def _span_ok(core: str) -> bool:
 
 
 def _apply_mask_spans(text: str, spans: list[tuple[int, int]]) -> str:
-    r"""将 ``spans`` 指定的字符区间等长替换为 ``\x00``（无区间时零拷贝返回）。"""
+    r"""将 ``spans`` 指定的字符区间等长替换为 ``\x00``（无区间时零拷贝返回，不修改入参）。"""
     if not spans:
         return text
-    spans.sort()
+    n = len(text)
     out: list[str] = []
     cur = 0
-    for raw_start, end in spans:
+    for raw_start, raw_end in sorted(spans):
         start = max(raw_start, cur)
+        end = min(raw_end, n)
         if end <= start:
             continue
         if start > cur:
@@ -360,7 +361,7 @@ def _apply_mask_spans(text: str, spans: list[tuple[int, int]]) -> str:
         cur = end
     if cur == 0:
         return text
-    if cur < len(text):
+    if cur < n:
         out.append(text[cur:])
     return "".join(out)
 

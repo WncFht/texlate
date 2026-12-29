@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX
+from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX, visible_tex
+from texlate.compile.ctan import TlpdbIndex
 from texlate.compile.latex209.tables import _KERNEL_OPTS
-from texlate.compile.project.mask import visible_tex
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.encoding import decode_tex
 from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
@@ -24,8 +24,6 @@ from texlate.core.texscan import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-    from texlate.compile.ctan import TlpdbIndex
 
 __all__ = [
     "DepProbe",
@@ -92,8 +90,6 @@ class _ScanCtx:
 
 
 def _load_index() -> TlpdbIndex | None:
-    from texlate.compile.ctan import TlpdbIndex  # noqa: PLC0415 -- 避免模块级重依赖
-
     try:
         return TlpdbIndex.load()
     except Exception:  # noqa: BLE001 -- tlpdb 索引损坏/缺席按不可用降级

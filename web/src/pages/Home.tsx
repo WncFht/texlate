@@ -72,22 +72,17 @@ export default function Home(props: {
         const ver = parsedParts()?.ver;
         return ver != null && ver >= 1 ? `v${ver}` : "";
     });
-    // 远端版本发现（按 baseId 防抖探测；失败静默忽略，绝不阻断提交）
+    // 远端版本发现（按 baseId 防抖探测并中止过期请求；失败静默忽略，绝不阻断提交）
     const [remoteVersions, setRemoteVersions] = createSignal<string[]>([]);
     let verSeq = 0;
-    let verTimer: ReturnType<typeof setTimeout> | undefined;
     createEffect(() => {
         const base = baseId();
-        if (verTimer !== undefined) {
-            clearTimeout(verTimer);
-            verTimer = undefined;
-        }
         const seq = ++verSeq;
         setRemoteVersions([]);
         if (!base) return;
-        verTimer = setTimeout(() => {
-            verTimer = undefined;
-            api.arxivVersions(base)
+        const ac = new AbortController();
+        const timer = setTimeout(() => {
+            api.arxivVersions(base, ac.signal)
                 .then((res) => {
                     if (!alive || seq !== verSeq) return;
                     const list = Array.isArray(res?.versions)
@@ -96,21 +91,22 @@ export default function Home(props: {
                     setRemoteVersions(list);
                 })
                 .catch(() => {
-                    if (!alive || seq !== verSeq) return;
+                    if (!alive || seq !== verSeq || ac.signal.aborted) return;
                     setRemoteVersions([]);
                 });
         }, 200);
-    });
-    onCleanup(() => {
-        if (verTimer !== undefined) clearTimeout(verTimer);
+        onCleanup(() => {
+            clearTimeout(timer);
+            ac.abort();
+        });
     });
     const versions = createMemo(() =>
         editionsOf(taskStore.state.tasks, parsedId()),
     );
-    // 另译只对明确勾选的论文有效，切换论文或深链后恢复默认。
+    // 另译只对明确勾选的论文有效（按 baseId 追踪，同论文切换 v* 不重置）。
     let freshId: string | null = null;
     createEffect(() => {
-        const id = parsedId();
+        const id = baseId();
         if (freshId && id !== freshId) {
             freshId = null;
             if (opts.optPrefer() === "fresh") opts.setOptPrefer("");
@@ -322,7 +318,7 @@ export default function Home(props: {
                             busy={busy()}
                             fresh={opts.optPrefer() === "fresh"}
                             setFresh={(on) => {
-                                freshId = on ? parsedId() : null;
+                                freshId = on ? baseId() : null;
                                 opts.setOptPrefer(on ? "fresh" : "");
                             }}
                         />

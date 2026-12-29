@@ -239,6 +239,27 @@ class TestUsageSink:
         chained.add(s1).add(s3)
         assert chained.sinks == (s1, s2, s3)
 
+        # 单回调异常不阻断下游 sink，绑定方法去重生效，对称展平空链
+        seen_after_err: list[str] = []
+
+        def boom(_r: cl.UsageRecord) -> None:
+            msg = "boom"
+            raise RuntimeError(msg)
+
+        class Recorder:
+            def on_usage(self, _r: cl.UsageRecord) -> None:
+                seen_after_err.append("rec")
+
+        recorder = Recorder()
+        isolated = cl.chain_usage_sink(boom, recorder.on_usage)
+        isolated = cl.chain_usage_sink(isolated, recorder.on_usage)
+        assert isinstance(isolated, cl.UsageSinkChain)
+        assert len(isolated.sinks) == 2  # noqa: PLR2004
+        isolated(rec)
+        assert seen_after_err == ["rec"]
+        assert cl.chain_usage_sink(s1, cl.UsageSinkChain(())) is s1
+        assert cl.chain_usage_sink(s1, cl.UsageSinkChain((s1,))) is s1
+
 
 class TestChatEdges:
     def test_empty_content_error_contract(self) -> None:

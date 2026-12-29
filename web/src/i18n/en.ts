@@ -19,7 +19,6 @@ export const t = {
         modelName: "Upstream model name",
         configure: "Manage channels",
         multiple: "Versions",
-        editionCount: "{n} versions",
         editionsBtn: "{n} ed.",
         switchEdition: "Switch translation",
         delEdition: "Delete version",
@@ -62,7 +61,7 @@ export const t = {
         optGlossaryHint: "One per line: source term = target term",
         autoTerms: "Extract terms",
         autoTermsHint:
-            "Wait up to 20 seconds before translating. Manual terms still apply when off. Hy-MT3 skips extraction.",
+            "Wait up to 45 seconds before translating. Manual terms still apply when off. Hy-MT3 skips extraction.",
         optGuidance: "Context guidance",
         optFmAbstract: "Translate abstract",
         optFmTitle: "Translate title",
@@ -115,7 +114,6 @@ export const t = {
         resume: "Resume",
         partialRead: "Partial translation",
         loadMore: "Show more ({n} remaining)",
-        readAgo: "Read {time}",
         sourceOnly: "No translation",
         cancel: "Cancel",
         maint: "Clean up",
@@ -203,12 +201,6 @@ export const t = {
         epub: "EPUB",
         share: "Share pack",
     } as Record<string, string>,
-    time: {
-        justNow: "just now",
-        minAgo: "{n} min ago",
-        hourAgo: "{n} hr ago",
-        dayAgo: "{n} d ago",
-    },
     status: {
         queued: "Queued",
         fetching: "Fetching source",
@@ -390,6 +382,8 @@ export const t = {
     pane: {
         thumbs: "Thumbnails",
         outline: "Outline",
+        sideResizer: "Sidebar resize handle",
+        sideResizerTip: "Drag to resize sidebar; double-click to reset",
         find: "Find",
         close: "Close",
         collapse: "Collapse",

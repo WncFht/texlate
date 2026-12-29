@@ -21,6 +21,7 @@ from texlate.compile.log.texlog import (
     log_text_of,
     name_pattern,
     parse_comp_log,
+    parse_log_text,
 )
 from texlate.compile.project.mainfile import _MAIN_TEX_SUFFIXES
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
@@ -147,8 +148,6 @@ def pdf_text_stats(pdf: Path, *, timeout: float = 60.0) -> tuple[int, int] | Non
 
 def count_missing_chars(log_text: str) -> int:
     """通过单遍 ``parse_log_text`` 计算净缺字数（已扣 nullfont 与 C0 扫掠）。"""
-    from texlate.compile.log.texlog import parse_log_text  # noqa: PLC0415 -- 避免模块级循环导入
-
     return parse_log_text(log_text).warnings.misschar_gate
 
 
@@ -314,9 +313,7 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
     baseline_missing_chars: int = 0,
 ) -> Verdict:
     """``CompRes`` → 唯一终态裁决 ``Verdict``（零二次日志解析）。"""
-    if log_text and res.parsed_log is None:
-        from texlate.compile.log.texlog import parse_log_text  # noqa: PLC0415 -- 避免模块级循环导入
-
+    if log_text and not isinstance(res.parsed_log, ParsedLog):
         pl = parse_log_text(log_text, project_root=res.workdir)
     else:
         pl = parse_comp_log(res)

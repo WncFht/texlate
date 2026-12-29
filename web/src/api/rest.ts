@@ -226,6 +226,9 @@ async function createRequest<T>(
     }
 }
 
+const encodeArxivPath = (id: string) =>
+    id.split("/").map(encodeURIComponent).join("/");
+
 export const api = {
     health: () => request<Health>("/health"),
     /**
@@ -257,15 +260,16 @@ export const api = {
         throw new Error("Incomplete task list");
     },
 
-    arxivVersions: (arxivId: string) =>
+    arxivVersions: (arxivId: string, signal?: AbortSignal) =>
         request<ArxivVersionsResponse>(
-            `/arxiv/${encodeURIComponent(arxivId)}/versions`,
+            `/arxiv/${encodeArxivPath(arxivId)}/versions`,
+            signal ? { signal } : undefined,
         ),
 
     translate(arxivId: string, body?: TranslateOptions, byok?: ByokHeaders) {
         return createRequest<TranslateResponse>(
             createFp("translate", { arxivId, body: body ?? null }, byok),
-            `/arxiv/${encodeURIComponent(arxivId)}/translate`,
+            `/arxiv/${encodeArxivPath(arxivId)}/translate`,
             {
                 method: "POST",
                 headers: {
@@ -460,12 +464,10 @@ export const api = {
     discoverSearch: (q: string) =>
         request<DiscoverHit[]>(`/discover/search?q=${encodeURIComponent(q)}`),
     discoverOverview: (arxivId: string) =>
-        request<AxOverview>(
-            `/discover/overview/${encodeURIComponent(arxivId)}`,
-        ),
+        request<AxOverview>(`/discover/overview/${encodeArxivPath(arxivId)}`),
     /** OG 卡 PNG 直链（img src 用，不经 request——二进制非 JSON） */
     discoverOgUrl: (arxivId: string) =>
-        `${BASE}/discover/og/${encodeURIComponent(arxivId)}`,
+        `${BASE}/discover/og/${encodeArxivPath(arxivId)}`,
 
     // ---------- refs：引用悬浮卡远端增强（机会型；失败静默降级） ----------
     refsLookup: (refs: RefLookupItem[]) =>

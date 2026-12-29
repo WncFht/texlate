@@ -77,6 +77,7 @@ class ExportOptions:
     state_dir: Path | None = None
     glossary: GlossaryArg | None = None
     on_result: Callable[[ChunkResult], None] | None = None
+    on_chunks: Callable[[list[str]], None] | None = None
     model: str | None = None
     concurrency: int | None = None
     cache: dict[str, str] | None = None
@@ -89,6 +90,7 @@ def resolve_export_options(  # noqa: PLR0913 -- 向后兼容的公共关键字�
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
     on_result: Callable[[ChunkResult], None] | None = None,
+    on_chunks: Callable[[list[str]], None] | None = None,
     model: str | None = None,
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
@@ -101,6 +103,7 @@ def resolve_export_options(  # noqa: PLR0913 -- 向后兼容的公共关键字�
         state_dir=state_dir,
         glossary=glossary,
         on_result=on_result,
+        on_chunks=on_chunks,
         model=model,
         concurrency=concurrency,
         cache=cache,
@@ -276,6 +279,8 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
         on_result=options.on_result,
         reconcile_fn=reconcile_fn,
     )
+    if options.on_chunks is not None:
+        options.on_chunks([c.chunk_id for c in chunks])
     try:
         raw_results = await pipe.run(chunks)
         results = {r.chunk_id: r for r in raw_results}

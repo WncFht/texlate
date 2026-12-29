@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from texlate.compile.contracts import group_end, visible_tex
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DEAD_ENVS,
@@ -12,8 +13,6 @@ from texlate.core.texscan import (
     iter_depth,
     iter_depth0,
 )
-
-from .mask import group_end, visible_tex
 
 # 遮盖视图会抹平逐字 opener，行尾探测须查原文
 _ENV_OPEN_RE = re.compile(

@@ -25,12 +25,11 @@ __all__ = [
     "UNICODE_ENGINE_PKG_RX",
     "CompRes",
     "ParsedLogLike",
-    "_output_time",
-    "_reference_stamp",
     "apply_edits",
     "driver_fatal_line",
     "driver_fatal_of",
     "group_end",
+    "reference_stamp",
     "visible_tex",
     "without_comments",
 ]
@@ -69,7 +68,8 @@ def _output_time(path: Path) -> int:
     return 0
 
 
-def _reference_stamp(pdf: Path) -> tuple[int, int]:
+def reference_stamp(pdf: Path) -> tuple[int, int]:
+    """返回 ``(pdf, aux)`` 的 mtime_ns 双元组，供校验 ``CompRes.parsed_log`` 新鲜度。"""
     return _output_time(pdf), _output_time(pdf.with_suffix(".aux"))
 
 
@@ -107,7 +107,7 @@ class CompRes:
         if (
             self.pdf
             and self.reference_stamp
-            and self.reference_stamp == _reference_stamp(self.pdf)
+            and self.reference_stamp == reference_stamp(self.pdf)
         ):
             return self.pdf.with_suffix(".aux")
         return None

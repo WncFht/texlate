@@ -14,10 +14,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final
 
+from texlate.compile.contracts import apply_edits, visible_tex
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
 from texlate.compile.log.texlog import PS_CONVERT_EXTS
 from texlate.compile.project.layout import _resolve_preamble_target
-from texlate.compile.project.mask import apply_edits, visible_tex
 from texlate.compile.project.prepare import (
     PS_GRAPHIC_SUFFIXES,
     iter_project_files,

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from conftest import _write
 
-from texlate.compile.engine.ctan import TlpdbIndex
+from texlate.compile.ctan import TlpdbIndex
 from texlate.compile.project.probe import (
     deps_diff,
     target_probe,

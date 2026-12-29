@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, apply_edits, visible_tex
 from texlate.compile.latex209 import upgrade_209
-from texlate.compile.project.mask import TEX_SOURCE_SUFFIXES, apply_edits, visible_tex
 from texlate.compile.project.transcode import (
     AUX_BIB_SUFFIXES,
     BINARY_SUFFIXES,

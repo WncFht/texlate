@@ -6,7 +6,8 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
-from texlate.server.store.common import _READABLE_SQL, _Repo, usage_cache_hit_rate
+from texlate.core.contracts import format_usage_summary
+from texlate.server.store.common import _READABLE_SQL, _Repo
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -157,21 +158,11 @@ class UsageRepo(_Repo):
         ).fetchone()
         if row is None:
             return None
-        prompt = int(row["prompt_tokens"])
-        cached = int(row["cached_tokens"])
-        return {
-            "model": str(row["model"]),
-            "calls": int(row["calls"]),
-            "prompt_tokens": prompt,
-            "completion_tokens": int(row["completion_tokens"]),
-            "cached_tokens": cached,
-            "cache_write_tokens": int(row["cache_write_tokens"]),
-            "reasoning_tokens": int(row["reasoning_tokens"]),
-            "truncated_calls": int(row["truncated_calls"]),
-            "cache_hit_rate": usage_cache_hit_rate(prompt, cached),
-            "latency_s": float(row["latency_s"]),
-            "by_stage": _parse_by_stage(row["by_stage_json"]),
-        }
+        return format_usage_summary(
+            str(row["model"]),
+            dict(row),
+            by_stage=_parse_by_stage(row["by_stage_json"]),
+        )
 
     def recent_reader_tasks(self) -> Iterator[dict[str, Any]]:
         """按完成时间倒序读取本机阅读器任务，保留请求失败而未记用量的情况。"""

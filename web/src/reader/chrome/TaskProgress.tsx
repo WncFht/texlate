@@ -16,7 +16,12 @@ import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
 import { fmtClock, fmtElapsed } from "../logic/paneUtils";
-import { fmtCompactTokens, fmtInt, parseWarningTag } from "../../taskStats";
+import {
+    fmtCachePct,
+    fmtCompactTokens,
+    fmtInt,
+    parseWarningTag,
+} from "../../taskStats";
 import { fmt, t } from "../../i18n";
 
 const STAGES: TaskStage[] = ["fetching", "parsing", "translating", "compiling"];
@@ -48,42 +53,52 @@ export default function TaskProgress(props: Props) {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => window.clearInterval(tick));
 
-    /** 降级轮询时以任务快照为准，保留最后的棋盘格供失败定位。 */
-    const progStats = () => {
+    /** 降级轮询时以任务快照为准，保留最后的棋盘格供失败定位；以严格有效性与单调总量仲裁 breakdown。 */
+    const progStats = createMemo(() => {
         const c = props.live?.chunk;
         const k = props.task?.counters;
         const u = props.task?.usage;
         const polling = props.live?.transport === "polling";
         const primary = polling ? k : c;
         const fallback = polling ? c : k;
-        const liveTok =
-            c?.prompt_tokens != null || c?.completion_tokens != null;
-        const cTotal = (c?.prompt_tokens ?? 0) + (c?.completion_tokens ?? 0);
-        const uTotal = (u?.prompt_tokens ?? 0) + (u?.completion_tokens ?? 0);
-        const useUsage =
-            uTotal > 0 && (!liveTok || (polling && uTotal >= cTotal));
-        const dropStaleLive =
-            !useUsage && liveTok && polling && (k?.tokens ?? 0) > cTotal;
-        const tokSrc = useUsage ? u : dropStaleLive ? undefined : c;
+        const validTok = (s?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+        }) =>
+            s?.prompt_tokens != null &&
+            s?.completion_tokens != null &&
+            s.prompt_tokens >= 0 &&
+            s.completion_tokens >= 0 &&
+            s.prompt_tokens + s.completion_tokens > 0;
+        const kTotal = k?.tokens ?? 0;
+        const cValid = validTok(c);
+        const uValid = validTok(u);
+        const cTotal = cValid ? c!.prompt_tokens! + c!.completion_tokens! : 0;
+        const uTotal = uValid ? u!.prompt_tokens! + u!.completion_tokens! : 0;
+        const uFresh = uValid && uTotal >= kTotal;
+        const cFresh = cValid && (!polling || cTotal >= kTotal);
+        const tokSrc =
+            uFresh && (!cFresh || uTotal >= cTotal)
+                ? u
+                : cFresh
+                  ? c
+                  : undefined;
         const promptTokens = tokSrc?.prompt_tokens;
         const completionTokens = tokSrc?.completion_tokens;
         const cachedTokens = tokSrc?.cached_tokens;
-        const hasBreakdown =
-            promptTokens != null &&
-            completionTokens != null &&
-            (promptTokens > 0 || completionTokens > 0);
+        const hasBreakdown = tokSrc != null;
         return {
             done: primary?.done ?? fallback?.done ?? 0,
             total: primary?.total ?? fallback?.total ?? 0,
             cached: primary?.cached ?? fallback?.cached ?? 0,
             failed: primary?.failed ?? fallback?.failed ?? 0,
-            tokens: k?.tokens ?? 0,
+            tokens: c?.tokens ?? k?.tokens ?? 0,
             promptTokens,
             completionTokens,
             cachedTokens,
             hasBreakdown,
         };
-    };
+    });
     const elapsed = () => {
         const ca = props.task?.created_at;
         return ca ? Math.max(0, now() / 1000 - ca) : 0;
@@ -283,7 +298,12 @@ export default function TaskProgress(props: Props) {
                         ` · ${fmtElapsed(now() / 1000 - stageStart()!)}`}
                 </p>
             </Show>
-            <Show when={quietSeconds() >= QUIET_SECONDS}>
+            <Show
+                when={
+                    quietSeconds() >= QUIET_SECONDS &&
+                    !(props.task?.message ?? "").includes("提取全文术语")
+                }
+            >
                 <p class="muted">
                     {t.progress.waiting.replace(
                         "{time}",
@@ -355,18 +375,11 @@ export default function TaskProgress(props: Props) {
                                 prompt: fmtInt(progStats().promptTokens!),
                             })}
                         >
-                            {Math.min(
-                                100,
-                                Math.max(
-                                    0,
-                                    Math.round(
-                                        ((progStats().cachedTokens ?? 0) /
-                                            progStats().promptTokens!) *
-                                            100,
-                                    ),
-                                ),
+                            {fmtCachePct(
+                                (progStats().cachedTokens ?? 0) /
+                                    progStats().promptTokens!,
+                                0,
                             )}
-                            %
                         </dd>
                     </div>
                 </Show>
@@ -375,7 +388,7 @@ export default function TaskProgress(props: Props) {
                     <dd class="stat-num">{fmtElapsed(elapsed())}</dd>
                 </div>
             </dl>
-            <Show when={props.live?.chunk}>
+            <Show when={props.live?.chunk && progStats().total > 0}>
                 <div class="tp-grid-block">
                     <div class="tp-grid-legend" aria-hidden="true">
                         <span>

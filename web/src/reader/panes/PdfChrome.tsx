@@ -25,6 +25,7 @@ import { t } from "../../i18n";
 import Icon from "../../components/Icon";
 import { interfaceScheme } from "../../theme/preferences";
 import {
+    clamp,
     FIND_STATE,
     findCountText,
     outlineColor,
@@ -33,7 +34,59 @@ import {
 
 export type SideTab = "outline" | "thumbs";
 
-const THUMB_W = 136;
+export const SIDE_WIDTH_KEY = "texlate.reader.sideWidth";
+export const SIDE_WIDTH_DEFAULT = 240;
+export const SIDE_WIDTH_MIN = 200;
+export const SIDE_WIDTH_MAX = 520;
+const SIDE_WIDTH_MAX_RATIO = 0.6;
+const SIDE_KEY_STEP = 16;
+const SIDE_KEY_STEP_SHIFT = 40;
+const THUMB_W_MIN = 136;
+const THUMB_W_MAX = 360;
+const THUMB_SETTLE_MS = 120;
+
+export const maxSideWidth = (viewportWidth = window.innerWidth): number => {
+    const vw =
+        Number.isFinite(viewportWidth) && viewportWidth > 0
+            ? viewportWidth
+            : SIDE_WIDTH_MAX / SIDE_WIDTH_MAX_RATIO;
+    return Math.min(SIDE_WIDTH_MAX, Math.floor(vw * SIDE_WIDTH_MAX_RATIO));
+};
+
+export const clampSideWidth = (
+    width: number,
+    viewportWidth = window.innerWidth,
+): number => {
+    const hi = maxSideWidth(viewportWidth);
+    const lo = Math.min(SIDE_WIDTH_MIN, hi);
+    return clamp(Math.round(width), lo, hi);
+};
+
+export const thumbWidthFor = (sideWidth: number): number =>
+    clamp(Math.round(sideWidth - 64), THUMB_W_MIN, THUMB_W_MAX);
+
+const readSavedSideWidth = (): number | null => {
+    try {
+        const raw = localStorage.getItem(SIDE_WIDTH_KEY);
+        if (raw == null) return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    } catch {
+        return null;
+    }
+};
+
+const writeSavedSideWidth = (width: number): void => {
+    try {
+        localStorage.setItem(
+            SIDE_WIDTH_KEY,
+            String(clampSideWidth(width, window.innerWidth)),
+        );
+    } catch {
+        /* 忽略 storage 限制 */
+    }
+};
+
 const TOP_OVERLAY_SEL =
     "dialog[open], .paper-dialog, .cite-card, .usage-card, .latex-card, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 const MODAL_OVERLAY_SEL =
@@ -75,6 +128,7 @@ function ThumbTile(props: {
     pageNum: number;
     selected: boolean;
     session: PdfSession;
+    width: number;
     onPick(): void;
 }) {
     let canvasEl!: HTMLCanvasElement;
@@ -112,8 +166,9 @@ function ThumbTile(props: {
         if (!visible()) return;
         const doc = props.session.document();
         const epoch = props.session.themeEpoch();
+        const thumbW = props.width;
         if (!doc) return;
-        const key = `${props.pageNum}|${epoch}`;
+        const key = `${props.pageNum}|${epoch}|${thumbW}`;
         if (renderedDoc === doc && renderedKey === key) return;
 
         let cancelled = false;
@@ -124,12 +179,12 @@ function ThumbTile(props: {
             .then((page) => {
                 if (cancelled) return;
                 const vp1 = page.getViewport({ scale: 1 });
-                const scale = vp1.width > 0 ? THUMB_W / vp1.width : 0.2;
+                const scale = vp1.width > 0 ? thumbW / vp1.width : 0.2;
                 const dpr = Math.min(window.devicePixelRatio || 1, 2);
                 const vp = page.getViewport({ scale: scale * dpr });
                 canvasEl.width = Math.max(1, Math.floor(vp.width));
                 canvasEl.height = Math.max(1, Math.floor(vp.height));
-                canvasEl.style.width = `${THUMB_W}px`;
+                canvasEl.style.width = `${thumbW}px`;
                 canvasEl.style.height = `${Math.round(vp.height / dpr)}px`;
                 const ctx = canvasEl.getContext("2d");
                 if (!ctx) return;
@@ -173,8 +228,8 @@ function ThumbTile(props: {
             >
                 <canvas
                     ref={(el) => (canvasEl = el)}
-                    width={THUMB_W}
-                    height={Math.round(THUMB_W * 1.35)}
+                    width={props.width}
+                    height={Math.round(props.width * 1.35)}
                 />
                 <span class="thumb-num">{props.pageNum}</span>
             </button>
@@ -267,7 +322,116 @@ export function PdfSidebar(props: {
     onOutlineJump?(dest: unknown): void;
 }) {
     const [tab, setTab] = createSignal<SideTab>("outline");
+    const [viewportW, setViewportW] = createSignal(window.innerWidth);
+    const initialW = clampSideWidth(
+        readSavedSideWidth() ?? SIDE_WIDTH_DEFAULT,
+        window.innerWidth,
+    );
+    const [sideWidth, setSideWidth] = createSignal(initialW);
+    const [thumbWidth, setThumbWidth] = createSignal(thumbWidthFor(initialW));
+    const [dragging, setDragging] = createSignal(false);
     let sideEl: HTMLElement | undefined;
+    let thumbTimer = 0;
+
+    const maxW = () => maxSideWidth(viewportW());
+    const minW = () => Math.min(SIDE_WIDTH_MIN, maxW());
+
+    const clearThumbTimer = () => {
+        if (thumbTimer) {
+            window.clearTimeout(thumbTimer);
+            thumbTimer = 0;
+        }
+    };
+
+    const settleThumbWidth = (width: number) => {
+        clearThumbTimer();
+        setThumbWidth(thumbWidthFor(width));
+    };
+
+    const scheduleThumbWidth = (width: number) => {
+        clearThumbTimer();
+        thumbTimer = window.setTimeout(() => {
+            thumbTimer = 0;
+            setThumbWidth(thumbWidthFor(width));
+        }, THUMB_SETTLE_MS);
+    };
+
+    const resetSideWidth = () => {
+        const next = clampSideWidth(SIDE_WIDTH_DEFAULT, viewportW());
+        setSideWidth(next);
+        settleThumbWidth(next);
+        writeSavedSideWidth(next);
+    };
+
+    const onResizerDown = (e: PointerEvent) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
+        e.preventDefault();
+        const bar = e.currentTarget as HTMLElement;
+        const startX = e.clientX;
+        const measured = sideEl?.getBoundingClientRect().width;
+        const startW = measured && measured > 0 ? measured : sideWidth();
+        const isRtl =
+            sideEl != null && getComputedStyle(sideEl).direction === "rtl";
+        setDragging(true);
+        try {
+            bar.setPointerCapture?.(e.pointerId);
+        } catch {
+            /* 忽略合成事件无活跃指针 */
+        }
+        const move = (ev: PointerEvent) => {
+            const dx = isRtl ? startX - ev.clientX : ev.clientX - startX;
+            setSideWidth(clampSideWidth(startW + dx, viewportW()));
+        };
+        const up = () => {
+            setDragging(false);
+            bar.removeEventListener("pointermove", move);
+            bar.removeEventListener("pointerup", up);
+            bar.removeEventListener("pointercancel", up);
+            bar.removeEventListener("lostpointercapture", up);
+            const cur = sideWidth();
+            settleThumbWidth(cur);
+            writeSavedSideWidth(cur);
+        };
+        bar.addEventListener("pointermove", move);
+        bar.addEventListener("pointerup", up);
+        bar.addEventListener("pointercancel", up);
+        bar.addEventListener("lostpointercapture", up);
+    };
+
+    const onResizerKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Home") {
+            e.preventDefault();
+            resetSideWidth();
+            return;
+        }
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const step = e.shiftKey ? SIDE_KEY_STEP_SHIFT : SIDE_KEY_STEP;
+        const isRtl =
+            sideEl != null && getComputedStyle(sideEl).direction === "rtl";
+        const dir = (e.key === "ArrowLeft" ? -1 : 1) * (isRtl ? -1 : 1);
+        const next = clampSideWidth(sideWidth() + dir * step, viewportW());
+        setSideWidth(next);
+        scheduleThumbWidth(next);
+        writeSavedSideWidth(next);
+    };
+
+    onMount(() => {
+        const onResize = () => {
+            const vw = window.innerWidth;
+            setViewportW(vw);
+            const next = clampSideWidth(sideWidth(), vw);
+            if (next !== sideWidth()) {
+                setSideWidth(next);
+                scheduleThumbWidth(next);
+            }
+        };
+        window.addEventListener("resize", onResize);
+        onCleanup(() => {
+            window.removeEventListener("resize", onResize);
+            clearThumbTimer();
+        });
+    });
 
     // 挂冒泡监听让全局 EscStack（editor > cite > find > menu > info > help > sel）
     // 优先消费 Escape；外部点击跳过触发钮与已打开的顶层浮层，避免误关抽屉背后的弹层。
@@ -323,6 +487,7 @@ export function PdfSidebar(props: {
             <aside
                 ref={(el) => (sideEl = el)}
                 class="pane-side"
+                style={{ width: `${sideWidth()}px` }}
                 aria-label={tabLabel()}
             >
                 <div class="side-head">
@@ -373,6 +538,7 @@ export function PdfSidebar(props: {
                                                                 curPage() === n
                                                             }
                                                             session={s()}
+                                                            width={thumbWidth()}
                                                             onPick={() =>
                                                                 s().gotoPage(n)
                                                             }
@@ -421,6 +587,21 @@ export function PdfSidebar(props: {
                         )}
                     </Show>
                 </div>
+                <div
+                    class="side-resizer"
+                    classList={{ dragging: dragging() }}
+                    role="separator"
+                    tabIndex={0}
+                    aria-orientation="vertical"
+                    aria-label={t.pane.sideResizer}
+                    aria-valuenow={sideWidth()}
+                    aria-valuemin={minW()}
+                    aria-valuemax={maxW()}
+                    title={t.pane.sideResizerTip}
+                    onPointerDown={onResizerDown}
+                    onKeyDown={onResizerKeyDown}
+                    onDblClick={resetSideWidth}
+                />
             </aside>
         </Show>
     );

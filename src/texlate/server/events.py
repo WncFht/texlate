@@ -43,6 +43,21 @@ def _gap_frame(
     }
 
 
+def _slice_after_round(
+    replay: list[dict[str, Any]], last_event_id: int
+) -> tuple[list[dict[str, Any]], int]:
+    """冷重放（``last_event_id <= 0``）截断至最新 ``round`` 边界之后。"""
+    if last_event_id > 0:
+        return replay, last_event_id
+    last_round = max(
+        (i for i, ev in enumerate(replay) if ev["type"] == "round"),
+        default=-1,
+    )
+    if last_round < 0:
+        return replay, last_event_id
+    return replay[last_round + 1 :], int(replay[last_round]["seq"])
+
+
 class EventBus:
     """每任务一组 ``asyncio.Queue`` 订阅者；发布 = 落盘 + 扇出。"""
 
@@ -87,10 +102,10 @@ class EventBus:
         if not subs:
             self._subs.pop(task_id, None)
 
-    async def stream(
+    async def stream(  # noqa: C901 -- 订阅+重放+轮次过滤+实时循环单一路径
         self, task_id: str, *, last_event_id: int = 0
     ) -> AsyncIterator[dict[str, Any]]:
-        """先注册订阅再重放落盘事件，跳过旧轮 ``done``，存在缺口时先发 ``resync``。"""
+        """先注册订阅再重放落盘事件：冷重放截断至最新 ``round`` 边界之后，过滤内部 ``round`` 与旧轮 ``done``。"""
         q = self.subscribe(task_id)
         delivered = last_event_id
         try:
@@ -98,8 +113,11 @@ class EventBus:
             gap = _gap_frame(replay, last_event_id)
             if gap is not None:
                 yield gap
+            replay, delivered = _slice_after_round(replay, delivered)
             for i, ev in enumerate(replay):
                 delivered = int(ev["seq"])
+                if ev["type"] == "round":
+                    continue
                 if ev["type"] == "done":
                     row = self._store.get(task_id)
                     terminal = row is None or row["status"] in TERMINAL_STATUSES
@@ -120,6 +138,8 @@ class EventBus:
                 if seq <= delivered:
                     continue
                 delivered = seq
+                if ev["type"] == "round":
+                    continue
                 yield ev
                 if ev["type"] == "done":
                     return
