@@ -22,11 +22,13 @@ from texlate.core.fs import bounded_zip_read
 from .common import (
     DrmError,
     ExportError,
+    ExportOptions,
     ExportReport,
     FixedLayoutError,
     GlossaryArg,
     MalformedEpubError,
     UnsupportedFormatError,
+    resolve_export_options,
 )
 from .docx import atranslate_docx
 from .epub import atranslate_epub
@@ -39,6 +41,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DrmError",
     "ExportError",
+    "ExportOptions",
     "ExportReport",
     "FixedLayoutError",
     "GlossaryArg",
@@ -82,11 +85,12 @@ def sniff_format(path: Path) -> str | None:
     return None
 
 
-async def aexport_epub(  # noqa: PLR0913 -- 原生异步公共 API 面，关键字参数
+async def aexport_epub(  # noqa: PLR0913 -- 兼容既有关键字参数面与 ExportOptions 对象
     src: Path,
     dst: Path,
     translator: Translator,
     *,
+    options: ExportOptions | None = None,
     target_lang: str = "zh-CN",
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
@@ -96,10 +100,8 @@ async def aexport_epub(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
     cache: dict[str, str] | None = None,
 ) -> ExportReport:
     """原生异步 EPUB → 双语 EPUB（``epub.atranslate_epub`` 的转调包装）。"""
-    return await atranslate_epub(
-        src,
-        dst,
-        translator,
+    opts = resolve_export_options(
+        options,
         target_lang=target_lang,
         state_dir=state_dir,
         glossary=glossary,
@@ -108,13 +110,15 @@ async def aexport_epub(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
         concurrency=concurrency,
         cache=cache,
     )
+    return await atranslate_epub(src, dst, translator, options=opts)
 
 
-async def aexport_docx(  # noqa: PLR0913 -- 原生异步公共 API 面，关键字参数
+async def aexport_docx(  # noqa: PLR0913 -- 兼容既有关键字参数面与 ExportOptions 对象
     src: Path,
     dst: Path,
     translator: Translator,
     *,
+    options: ExportOptions | None = None,
     target_lang: str = "zh-CN",
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
@@ -124,10 +128,8 @@ async def aexport_docx(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
     cache: dict[str, str] | None = None,
 ) -> ExportReport:
     """原生异步 DOCX → 双语 DOCX（``docx.atranslate_docx`` 的转调包装）。"""
-    return await atranslate_docx(
-        src,
-        dst,
-        translator,
+    opts = resolve_export_options(
+        options,
         target_lang=target_lang,
         state_dir=state_dir,
         glossary=glossary,
@@ -136,13 +138,15 @@ async def aexport_docx(  # noqa: PLR0913 -- 原生异步公共 API 面，关键�
         concurrency=concurrency,
         cache=cache,
     )
+    return await atranslate_docx(src, dst, translator, options=opts)
 
 
-async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关键字参数
+async def aexport_document(  # noqa: PLR0913 -- 兼容既有关键字参数面与 ExportOptions 对象
     src: Path,
     dst: Path | None,
     translator: Translator,
     *,
+    options: ExportOptions | None = None,
     target_lang: str = "zh-CN",
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
@@ -159,23 +163,8 @@ async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关
         raise UnsupportedFormatError(msg)
     if dst is None:
         dst = src.with_name(f"{src.stem}_bilingual{src.suffix}")
-    if fmt == "epub":
-        return await aexport_epub(
-            src,
-            dst,
-            translator,
-            target_lang=target_lang,
-            state_dir=state_dir,
-            glossary=glossary,
-            on_result=on_result,
-            model=model,
-            concurrency=concurrency,
-            cache=cache,
-        )
-    return await aexport_docx(
-        src,
-        dst,
-        translator,
+    opts = resolve_export_options(
+        options,
         target_lang=target_lang,
         state_dir=state_dir,
         glossary=glossary,
@@ -184,3 +173,6 @@ async def aexport_document(  # noqa: PLR0913 -- 原生异步公共 API 面，关
         concurrency=concurrency,
         cache=cache,
     )
+    if fmt == "epub":
+        return await aexport_epub(src, dst, translator, options=opts)
+    return await aexport_docx(src, dst, translator, options=opts)

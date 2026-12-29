@@ -14,6 +14,8 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
+from texlate.core.nets import JSON_FENCE_RX
+
 from .client import (
     DEFAULT_MODEL,
     REASONING_MIN_MAX_TOKENS,
@@ -100,23 +102,19 @@ Input Text:
 
 Return JSON ONLY. NO OTHER TEXT."""
 
-#: 围栏标签剥除序——``<json>``/``````json``/`````` 前缀 + ``</json>``/`````` 尾
-_FENCE_HEADS = ("<json>", "```json", "```")
-_FENCE_TAILS = ("</json>", "```")
-
 
 class TermParseError(ValueError):
     """抽取应答非约定 JSON 形态（坏 JSON / 非 list / 无 ``[…]`` 段）。"""
 
 
 def _clean_json_output(raw: str) -> str:
-    """剥 ``<json>``/`````` 围栏（BabelDOC ``_clean_json_output`` 同款，顺序先 ``json`` 后缀形）。"""
+    """剥 Markdown ``` 围栏（复用 ``core.nets.JSON_FENCE_RX``）或 ``<json>`` 标签。"""
     s = raw.strip()
-    for tag in _FENCE_HEADS:
-        s = s.removeprefix(tag)
-    for tag in _FENCE_TAILS:
-        s = s.removesuffix(tag)
-    return s.strip()
+    if m := JSON_FENCE_RX.match(s):
+        s = m.group("body").strip()
+    if s.startswith("<json>"):
+        s = s.removeprefix("<json>").removesuffix("</json>").strip()
+    return s
 
 
 def _json_span(cleaned: str) -> object:

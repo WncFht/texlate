@@ -6,13 +6,16 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fixops._helpers import (
+    _NOT_APPLIED,
+    _ok,
+    _res,
     inject_before_doc,
     live_matches,
     rewrite_tree,
     source_contains,
 )
-from texlate.compile.fixops.ops_fs import _NOT_APPLIED, _ok, _res
 from texlate.compile.layout import _resolve_preamble_target
+from texlate.compile.prepare import DRIVER_OPT_TOKENS, rewrite_driver_options
 from texlate.core.sandbox import find_tool
 from texlate.core.text import apply_edits
 
@@ -23,9 +26,6 @@ if TYPE_CHECKING:
 _USE_RX: Final = re.compile(
     r"\\(?:usepackage|RequirePackage)\s*(?P<opts>\[(?P<opts_inner>[^\]]*)\])?"
     r"\s*\{(?P<names>[^{}]*)\}"
-)
-_DRIVER_OPT_TOKENS: Final = frozenset(
-    {"dvips", "dvipdfm", "dvipdfmx", "pdftex", "xetex", "luatex", "vtex", "dvisvgm"}
 )
 
 
@@ -99,23 +99,28 @@ def option_clash_loadopt_strip(
     _ = eng
     if not payload:
         return _NOT_APPLIED
-
-    def _repl(m: re.Match[str]) -> str:
-        names = [x.strip() for x in m["names"].split(",")]
-        if payload not in names or not m["opts"]:
-            return m.group(0)
-        kept = [
-            o
-            for o in m["opts_inner"].split(",")
-            if o.strip().lower() not in _DRIVER_OPT_TOKENS
-        ]
-        if len(kept) == len(m["opts_inner"].split(",")):
-            return m.group(0)
-        g = m.group(0)
-        return g.replace(m["opts"], f"[{','.join(kept)}]" if kept else "", 1)
-
-    n, files = rewrite_tree(ctx, _USE_RX, _repl, exts=(".tex", ".sty", ".cls"))
-    return _res(n > 0, f"stripped driver opts of {payload} in {', '.join(files)}")
+    target = frozenset({payload})
+    total = 0
+    touched: list[str] = []
+    for f in ctx.tex_files((".tex", ".sty", ".cls")):
+        t = ctx.read(f)
+        if not t:
+            continue
+        new_t, n = rewrite_driver_options(
+            t,
+            drop=DRIVER_OPT_TOKENS,
+            packages=target,
+            include_documentclass=False,
+            include_passoptions=False,
+        )
+        if n > 0:
+            ctx.write(f, new_t)
+            total += n
+            try:
+                touched.append(f.relative_to(ctx.wdir).as_posix())
+            except ValueError:
+                touched.append(f.name)
+    return _res(total > 0, f"stripped driver opts of {payload} in {', '.join(touched)}")
 
 
 def option_clash_passopts(

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, Response
@@ -52,7 +51,7 @@ log = logging.getLogger(__name__)
 _S2_BATCH = "https://api.semanticscholar.org/graph/v1/paper/batch"
 _S2_FIELDS = "title,authors,year,venue,citationCount,tldr,externalIds"
 _S2_BATCH_MAX = 450
-_CR_WORKS = "https://api.crossref.org/works/"
+_CR_WORKS = f"{bibexport.CROSSREF_API}/"
 _CR_FALLBACK_MAX = 24
 _CR_CONCURRENCY = 4
 
@@ -193,17 +192,8 @@ async def _s2_batch(ids: list[str]) -> dict[str, dict[str, Any] | None]:
 
 async def _cr_work(doi: str) -> dict[str, Any] | None:
     """Crossref /works/{doi} 单条；miss/失败 → None。"""
-    try:
-        resp = await _client().get(f"{_CR_WORKS}{doi}")
-    except Exception:  # noqa: BLE001 -- InvalidURL 非 HTTPError；关 client RuntimeError 同视同 miss
-        return None
-    if resp.status_code != HTTPStatus.OK:
-        return None
-    try:
-        msg = resp.json().get("message")
-    except Exception:  # noqa: BLE001 -- 上游坏 JSON 视同 miss
-        return None
-    return _cr_to_meta(msg) if isinstance(msg, dict) else None
+    msg = await bibexport.crossref_get_message(_client(), f"{_CR_WORKS}{doi}")
+    return _cr_to_meta(msg) if msg is not None else None
 
 
 def _collect_jobs(refs: list[RefLookupItem]) -> list[tuple[str, str, str | None]]:

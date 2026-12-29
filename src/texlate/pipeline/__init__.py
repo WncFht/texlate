@@ -60,9 +60,11 @@ from texlate.pipeline.share import (
     index_lookup,
     pack_share,
     reconcile_share_chunks,
+    resolve_share_bundle,
     share_key,
     share_manifest,
     share_pack_publish,
+    task_cache_key,
     unpack_share,
 )
 from texlate.pipeline.tex import (
@@ -134,6 +136,7 @@ __all__ = [
     "parse_base",
     "prepare_base",
     "reconcile_share_chunks",
+    "resolve_share_bundle",
     "retranslate_chunk",
     "run_babeldoc",
     "run_doc_pipeline",
@@ -143,5 +146,6 @@ __all__ = [
     "share_key",
     "share_manifest",
     "share_pack_publish",
+    "task_cache_key",
     "unpack_share",
 ]

@@ -321,11 +321,15 @@ def _to_mat(raw: object) -> Mat6:
     return _DEFAULT_MAT
 
 
-def _transform_form_bbox(
+def _transform_form_bbox(  # noqa: PLR0913 -- 投影参数含可选旋转与最小占比阈值
     bbox: object,
     mat: Mat6,
     ctm: Mat6,
     crop: BBox4,
+    *,
+    rotation: int = 0,
+    min_w_frac: float = 0.0,
+    min_h_frac: float = 0.0,
 ) -> BBox4 | None:
     """将 Form XObject 的 ``/BBox`` 经 ``/Matrix @ CTM`` 投影为顶向下 ``[0..1]`` 页坐标。"""
     if not isinstance(bbox, (list, tuple)) or len(bbox) < _BBOX_LEN:
@@ -345,10 +349,21 @@ def _transform_form_bbox(
     cx0, cy0, cx1, cy1 = crop
     cw = max(1.0, cx1 - cx0)
     ch = max(1.0, cy1 - cy0)
-    nx0 = max(0.0, min(1.0, (min(xs) - cx0) / cw))
-    nx1 = max(0.0, min(1.0, (max(xs) - cx0) / cw))
-    ny0 = max(0.0, min(1.0, 1.0 - (max(ys) - cy0) / ch))
-    ny1 = max(0.0, min(1.0, 1.0 - (min(ys) - cy0) / ch))
+    if (max(xs) - min(xs)) / cw < min_w_frac or (max(ys) - min(ys)) / ch < min_h_frac:
+        return None
+    us = [(x - cx0) / cw for x in xs]
+    vs = [(y - cy0) / ch for y in ys]
+    match rotation % 360:
+        case 90:
+            nx_vals, ny_vals = vs, us
+        case 180:
+            nx_vals, ny_vals = [1.0 - u for u in us], vs
+        case 270:
+            nx_vals, ny_vals = [1.0 - v for v in vs], [1.0 - u for u in us]
+        case _:
+            nx_vals, ny_vals = us, [1.0 - v for v in vs]
+    nx0, nx1 = max(0.0, min(nx_vals)), min(1.0, max(nx_vals))
+    ny0, ny1 = max(0.0, min(ny_vals)), min(1.0, max(ny_vals))
     if nx1 <= nx0 or ny1 <= ny0:
         return None
     return (nx0, ny0, nx1, ny1)

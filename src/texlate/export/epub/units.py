@@ -35,7 +35,6 @@ from .tags import (
     NON_CONTENT_TAGS,
     NOTE_EPUB_TYPES,
     NOTE_ROLES,
-    PUA_SENTINEL_RE,
     RENDERED_VOID_TAGS,
     RUBY_ANNOTATION_TAGS,
 )
@@ -251,49 +250,45 @@ def _runs_for_owner(  # noqa: C901 -- 事件流→run 的 case 分派，拆分�
     owned_ids: set[int],
     ordinals: Ordinals,
 ) -> Iterator[tuple[list, dict[str, Tag], str]]:
-    r"""Owner 的事件流 → 各 run 的 ``(run_nodes, markers, text)``。
+    """Owner 的事件流 → 各 run 的 ``(run_nodes, markers, text)``。
 
-    两段式分配 marker token：先以 ``{i}`` 哨兵占位组装归一化文本，
-    再对成品文本做碰撞回避分配（token 须在送模型文本里恰好出现一次）。
-    哨兵用 PUA 而非控制字符：``normalize_text`` 剥 XML 非法字符，\x00 哨兵
-    活不到 replace。
+    以结构化 ``parts: list[str | Tag]`` 组装 run 片段，直接按元素位置分配
+    碰撞回避 marker token，无需私有区哨兵字符或源文剥离正则。
     """
     run_nodes: list = []
-    parts: list[str] = []
-    sentinels: list[tuple[str, Tag]] = []
-    seq = 0
+    parts: list[str | Tag] = []
 
     def emit() -> tuple[list, dict[str, Tag], str] | None:
-        if not run_nodes and not sentinels:
+        if not run_nodes and not any(isinstance(p, Tag) for p in parts):
             return None
-        text = normalize_text("".join(parts))
+        # 以单空格占位 Tag 边界，防止跨 marker 意外拼接出伪 token 文本。
+        plain = normalize_text("".join(" " if isinstance(p, Tag) else p for p in parts))
         markers: dict[str, Tag] = {}
-        for sentinel, el in sentinels:
-            token = ordinals.allocate(el.name, occupied=text, taken=markers)
-            markers[token] = el
-            text = text.replace(sentinel, f" {token} ", 1)
-        return (list(run_nodes), markers, normalize_text(text))
+        assembled: list[str] = []
+        for part in parts:
+            if isinstance(part, Tag):
+                token = ordinals.allocate(part.name, occupied=plain, taken=markers)
+                markers[token] = part
+                assembled.append(f" {token} ")
+            else:
+                assembled.append(part)
+        return (list(run_nodes), markers, normalize_text("".join(assembled)))
 
     for kind, node in _owner_events(owner, owned_ids):
         if kind == "barrier":
             out = emit()
             if out is not None:
                 yield out
-            run_nodes, parts, sentinels, seq = [], [], [], 0
+            run_nodes, parts = [], []
             continue
         if kind == "marker":
-            sentinel = f"{seq}"
-            seq += 1
-            sentinels.append((sentinel, cast("Tag", node)))
-            parts.append(sentinel)
+            parts.append(cast("Tag", node))
             continue
         # owned / glue 文本片段——glue 只在 run 已开时才带词间空白
         if kind == "owned" or (kind == "glue" and parts):
             if kind == "owned":
                 run_nodes.append(node)
-            # 源文逐字印着 / 会与哨兵碰撞：先命中字面位、真哨兵
-            # 残留进 sent 文本——装配前剥净（PUA 属不可见私有区，同零宽字符）
-            parts.append(PUA_SENTINEL_RE.sub("", str(node)))
+            parts.append(str(node))
     out = emit()
     if out is not None:
         yield out

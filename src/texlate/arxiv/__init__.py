@@ -18,7 +18,16 @@ from texlate.arxiv.fetch import (
     FetchStatus,
     HeadInfo,
     SrcResult,
+)
+from texlate.arxiv.id import (
+    ARXIV_ID_FIND_RX,
+    CanonError,
+    CanonId,
+    canon,
     normalize_arxiv_id,
+    req_base_ver,
+    try_canon,
+    valid_id,
 )
 from texlate.arxiv.locate import DocKind, InputRef, LocateResult, locate
 from texlate.arxiv.meta import (
@@ -52,12 +61,15 @@ from texlate.arxiv.unpack import (
 )
 
 __all__ = [
+    "ARXIV_ID_FIND_RX",
     "AcquireResult",
     "AcquireStatus",
     "BlobKind",
     "BudgetExhaustedError",
     "CacheEntry",
     "CacheError",
+    "CanonError",
+    "CanonId",
     "DocKind",
     "FetchStatus",
     "Fetcher",
@@ -77,16 +89,20 @@ __all__ = [
     "VersionInfo",
     "WrapperVerdict",
     "acquire_source",
+    "canon",
     "check_pdf_wrapper",
     "default_cache_root",
     "fetch_metadata",
     "locate",
     "normalize_arxiv_id",
     "path_class",
+    "req_base_ver",
     "resolve_version",
     "sniff",
+    "try_canon",
     "unpack_single",
     "unpack_sniffed",
     "unpack_tar",
+    "valid_id",
     "write_manifest",
 ]

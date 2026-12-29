@@ -84,17 +84,15 @@ class ChatOptions:
     extra: dict[str, Any] | None = None
 
 
-def apply_reasoning_policy(dialect: str, options: ChatOptions) -> ChatOptions:
-    """按方言与 ``reasoning_effort`` 统一规范化采样与输出预算参数。
+def apply_reasoning_policy(options: ChatOptions) -> ChatOptions:
+    """按 ``reasoning_effort`` 统一规范化采样与输出预算参数。
 
     - ``""``（未配置）或 ``"none"``（显式关思考）：保持 ``temperature`` 与
       ``max_tokens`` 原样不动，不强抬输出预算。
     - 思考开启（``effort not in ("", "none")``）：
-      1. 剥离 ``temperature``（Anthropic thinking 强约束禁发 temperature，
-         OpenAI/Responses 思考模式同样不兼容 temperature）；
+      1. 剥离 ``temperature``（三方言思考开启时均禁发/不兼容 ``temperature``）；
       2. 当调用方指定了 ``max_tokens`` 时守住 ``REASONING_ACTIVE_MIN_MAX_TOKENS`` 下限。
     """
-    _ = dialect  # 三方言当前对思考开启时的 temperature/max_tokens 护栏口径一致
     effort = (options.reasoning_effort or "").strip().lower()
     if effort in ("", "none"):
         if effort == options.reasoning_effort:
@@ -114,6 +112,28 @@ def apply_reasoning_policy(dialect: str, options: ChatOptions) -> ChatOptions:
 
 
 # ---------------------------------------------------------------- 共用形状闸
+
+_TYPE_LABELS: dict[type[Any], str] = {
+    dict: "an object",
+    list: "a list",
+    str: "a string",
+}
+
+
+def _expect[T](obj: object, typ: type[T], name: str) -> T:
+    """校验响应字段类型；不符则抛 ``MalformedResponseError``。"""
+    if isinstance(obj, typ):
+        return obj
+    msg = f"{name} is not {_TYPE_LABELS.get(typ, typ.__name__)}"
+    raise MalformedResponseError(msg)
+
+
+def _apply_prompt_cache_key(
+    body: dict[str, Any], opts: ChatOptions, override: str | None
+) -> None:
+    """统一写入 ``prompt_cache_key``（显式参数优先于 ``opts.prompt_cache_key``）。"""
+    if cache_key := (override or opts.prompt_cache_key):
+        body["prompt_cache_key"] = cache_key
 
 
 def _usage_int(value: object) -> int:
@@ -230,7 +250,7 @@ def openai_body(  # noqa: PLR0913 -- 方言纯函数参数面（含 provider 映
     provider: str = "",
 ) -> dict[str, Any]:
     """OpenAI 请求体组装——经 ``apply_reasoning_policy`` 归一并按 ``provider`` 映射思考与缓存参数。"""
-    opts = apply_reasoning_policy("openai", options)
+    opts = apply_reasoning_policy(options)
     wire_messages: list[dict[str, Any]] = (
         _with_openrouter_cache_control(messages)
         if provider == "openrouter"
@@ -245,9 +265,7 @@ def openai_body(  # noqa: PLR0913 -- 方言纯函数参数面（含 provider 映
     if opts.response_format is not None:
         body["response_format"] = opts.response_format
     _apply_openai_reasoning(body, opts.reasoning_effort, provider)
-    cache_key = prompt_cache_key or opts.prompt_cache_key
-    if cache_key:
-        body["prompt_cache_key"] = cache_key
+    _apply_prompt_cache_key(body, opts, prompt_cache_key)
     if stream:
         body["stream"] = True
         # 末帧 usage 是流式唯一的记账来源——``chat`` 流式回退路径靠它回填
@@ -260,40 +278,38 @@ def openai_body(  # noqa: PLR0913 -- 方言纯函数参数面（含 provider 映
 
 def _openai_usage(usage_raw: object) -> Usage:
     """OpenAI ``usage`` 对象 → ``Usage``——兼容 OpenAI/DeepSeek/OpenRouter/Gemini 缓存与思考字段。"""
-    if not isinstance(usage_raw, dict):
-        msg = "usage field is not an object"
-        raise MalformedResponseError(msg)
-    details = usage_raw.get("prompt_tokens_details") or {}
-    if not isinstance(details, dict):
-        msg = "usage.prompt_tokens_details is not an object"
-        raise MalformedResponseError(msg)
-    comp_details = usage_raw.get("completion_tokens_details") or {}
-    if not isinstance(comp_details, dict):
-        msg = "usage.completion_tokens_details is not an object"
-        raise MalformedResponseError(msg)
+    u = _expect(usage_raw, dict, "usage field")
+    details = _expect(
+        u.get("prompt_tokens_details") or {}, dict, "usage.prompt_tokens_details"
+    )
+    comp_details = _expect(
+        u.get("completion_tokens_details") or {},
+        dict,
+        "usage.completion_tokens_details",
+    )
     cached_val = _first_nonzero(
         details.get("cached_tokens"),
-        usage_raw.get("prompt_cache_hit_tokens"),
+        u.get("prompt_cache_hit_tokens"),
     )
     cache_write_val = _first_nonzero(
         details.get("cache_write_tokens"),
         details.get("cache_creation_input_tokens"),
-        usage_raw.get("cache_write_tokens"),
-        usage_raw.get("cache_creation_input_tokens"),
+        u.get("cache_write_tokens"),
+        u.get("cache_creation_input_tokens"),
     )
     reasoning_val = _first_nonzero(
         comp_details.get("reasoning_tokens"),
         comp_details.get("thoughts_token_count"),
-        usage_raw.get("completion_thinking_tokens"),
-        usage_raw.get("thoughts_token_count"),
+        u.get("completion_thinking_tokens"),
+        u.get("thoughts_token_count"),
     )
     return Usage(
-        prompt_tokens=_usage_int(usage_raw.get("prompt_tokens")),
-        completion_tokens=_usage_int(usage_raw.get("completion_tokens")),
+        prompt_tokens=_usage_int(u.get("prompt_tokens")),
+        completion_tokens=_usage_int(u.get("completion_tokens")),
         cached_tokens=_usage_int(cached_val),
         cache_write_tokens=_usage_int(cache_write_val),
         reasoning_tokens=_usage_int(reasoning_val),
-        raw=usage_raw,
+        raw=u,
     )
 
 
@@ -308,18 +324,9 @@ def parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
     if not isinstance(choices, list) or not choices:
         msg = "response has no choices"
         raise MalformedResponseError(msg)
-    ch = choices[0]
-    if not isinstance(ch, dict):
-        msg = "choices[0] is not an object"
-        raise MalformedResponseError(msg)
-    msg_obj = ch.get("message") or {}
-    if not isinstance(msg_obj, dict):
-        msg = "message field is not an object"
-        raise MalformedResponseError(msg)
-    content = msg_obj.get("content") or ""
-    if not isinstance(content, str):
-        msg = "message.content is not a string"
-        raise MalformedResponseError(msg)
+    ch = _expect(choices[0], dict, "choices[0]")
+    msg_obj = _expect(ch.get("message") or {}, dict, "message field")
+    content = _expect(msg_obj.get("content") or "", str, "message.content")
     reasoning = msg_obj.get("reasoning_content") or ""
     finish = ch.get("finish_reason") or ""
     resp_model = payload.get("model") or ""
@@ -376,7 +383,7 @@ def anthropic_body(
     stream: bool,
 ) -> dict[str, Any]:
     """Anthropic 请求体：system 带 ``cache_control: ephemeral``，支持按需开启 thinking。"""
-    opts = apply_reasoning_policy("anthropic", options)
+    opts = apply_reasoning_policy(options)
     system = "\n".join(m["content"] for m in messages if m["role"] == "system")
     conv = [m for m in messages if m["role"] != "system"]
     max_tokens = opts.max_tokens or REASONING_MIN_MAX_TOKENS
@@ -411,28 +418,15 @@ def anthropic_body(
 
 def _anthropic_blocks(payload: dict[str, Any]) -> tuple[str, str]:
     """响应 content 块列 → (text 合，thinking 合)；形状不符一律 ``MalformedResponseError``。"""
-    raw = payload.get("content") or []
-    if not isinstance(raw, list):
-        msg = "content field is not a list"
-        raise MalformedResponseError(msg)
+    raw = _expect(payload.get("content") or [], list, "content field")
     texts: list[str] = []
     thinks: list[str] = []
     for blk in raw:
-        if not isinstance(blk, dict):
-            msg = "content block is not an object"
-            raise MalformedResponseError(msg)
-        if blk.get("type") == "text":
-            text = blk.get("text") or ""
-            if not isinstance(text, str):
-                msg = "text block value is not a string"
-                raise MalformedResponseError(msg)
-            texts.append(text)
-        elif blk.get("type") == "thinking":
-            thinking = blk.get("thinking") or ""
-            if not isinstance(thinking, str):
-                msg = "thinking block value is not a string"
-                raise MalformedResponseError(msg)
-            thinks.append(thinking)
+        b = _expect(blk, dict, "content block")
+        if b.get("type") == "text":
+            texts.append(_expect(b.get("text") or "", str, "text block value"))
+        elif b.get("type") == "thinking":
+            thinks.append(_expect(b.get("thinking") or "", str, "thinking block value"))
     return "".join(texts), "".join(thinks)
 
 
@@ -471,20 +465,14 @@ def parse_anthropic(
 ) -> ChatResult:
     """Anthropic 200 体 → ``ChatResult``；先解析完整用量（含缓存读写）再做终态闸。"""
     if payload.get("type") == "error":
-        err = payload.get("error") or {}
-        if not isinstance(err, dict):
-            msg = "error field is not an object"
-            raise MalformedResponseError(msg)
+        err = _expect(payload.get("error") or {}, dict, "error field")
         detail = redact(str(err.get("message") or ""), api_key)
         msg = f"anthropic error {err.get('type')}: {detail}"
         raise ChatError(msg)
     content, reasoning = _anthropic_blocks(payload)
     finish = payload.get("stop_reason") or ""
     resp_model = payload.get("model") or ""
-    u = payload.get("usage") or {}
-    if not isinstance(u, dict):
-        msg = "usage field is not an object"
-        raise MalformedResponseError(msg)
+    u = _expect(payload.get("usage") or {}, dict, "usage field")
     raw_input = _usage_int(u.get("input_tokens"))
     cached = _usage_int(u.get("cache_read_input_tokens"))
     cache_write = _usage_int(u.get("cache_creation_input_tokens"))
@@ -515,7 +503,7 @@ def parse_anthropic(
 # ---------------------------------------------------------------- Responses 方言
 
 
-def responses_body(  # noqa: C901 -- Responses 字段映射逐项直写清晰易读
+def responses_body(
     model: str,
     messages: list[dict[str, str]],
     options: ChatOptions,
@@ -528,7 +516,7 @@ def responses_body(  # noqa: C901 -- Responses 字段映射逐项直写清晰易
     经 ``apply_reasoning_policy`` 归一并支持 ``prompt_cache_key``；``max_tokens``→
     ``max_output_tokens``，``response_format``→``text.format`` 原样透传。
     """
-    opts = apply_reasoning_policy("responses", options)
+    opts = apply_reasoning_policy(options)
     instructions = "\n".join(m["content"] for m in messages if m["role"] == "system")
     items: list[dict[str, Any]] = []
     for m in messages:
@@ -553,9 +541,7 @@ def responses_body(  # noqa: C901 -- Responses 字段映射逐项直写清晰易
         body["text"] = {"format": opts.response_format}
     if opts.reasoning_effort:
         body["reasoning"] = {"effort": opts.reasoning_effort}
-    cache_key = prompt_cache_key or opts.prompt_cache_key
-    if cache_key:
-        body["prompt_cache_key"] = cache_key
+    _apply_prompt_cache_key(body, opts, prompt_cache_key)
     if stream:
         body["stream"] = True
     if opts.extra:
@@ -563,46 +549,25 @@ def responses_body(  # noqa: C901 -- Responses 字段映射逐项直写清晰易
     return body
 
 
-def _list_field(value: object, what: str) -> list[Any]:
-    """Responses ``payload`` 列表字段形状闸——非 list 一律 ``MalformedResponseError``。"""
-    if isinstance(value, list):
-        return value
-    msg = f"{what} field is not a list"
-    raise MalformedResponseError(msg)
-
-
-def _str_field(blk: dict[str, Any], key: str, what: str) -> str:
-    """Responses 块标量字段形状闸——非 str 一律 ``MalformedResponseError``。"""
-    v = blk.get(key) or ""
-    if not isinstance(v, str):
-        msg = f"{what} value is not a string"
-        raise MalformedResponseError(msg)
-    return v
-
-
 def _responses_message_blocks(
     item: dict[str, Any], texts: list[str], refusals: list[str]
 ) -> None:
-    """``message`` item 的 content 块 → texts/refusals 累加（形状闸同 ``_list/_str_field``）。"""
-    for blk in _list_field(item.get("content") or [], "message content"):
-        if not isinstance(blk, dict):
-            msg = "content block is not an object"
-            raise MalformedResponseError(msg)
-        bt = blk.get("type")
+    """``message`` item 的 content 块 → texts/refusals 累加。"""
+    for blk in _expect(item.get("content") or [], list, "message content field"):
+        b = _expect(blk, dict, "content block")
+        bt = b.get("type")
         if bt == "output_text":
-            texts.append(_str_field(blk, "text", "output_text"))
+            texts.append(_expect(b.get("text") or "", str, "output_text value"))
         elif bt == "refusal":
-            refusals.append(_str_field(blk, "refusal", "refusal"))
+            refusals.append(_expect(b.get("refusal") or "", str, "refusal value"))
 
 
 def _responses_reasoning_blocks(item: dict[str, Any], thinks: list[str]) -> None:
     """``reasoning`` item 的 summary 块 → thinks 累加。"""
-    for s in _list_field(item.get("summary") or [], "reasoning summary"):
-        if not isinstance(s, dict):
-            msg = "summary item is not an object"
-            raise MalformedResponseError(msg)
-        if s.get("type") == "summary_text":
-            thinks.append(_str_field(s, "text", "summary_text"))
+    for s in _expect(item.get("summary") or [], list, "reasoning summary field"):
+        s_obj = _expect(s, dict, "summary item")
+        if s_obj.get("type") == "summary_text":
+            thinks.append(_expect(s_obj.get("text") or "", str, "summary_text value"))
 
 
 def _responses_blocks(payload: dict[str, Any]) -> tuple[str, str, list[str]]:
@@ -610,37 +575,31 @@ def _responses_blocks(payload: dict[str, Any]) -> tuple[str, str, list[str]]:
     texts: list[str] = []
     thinks: list[str] = []
     refusals: list[str] = []
-    for item in _list_field(payload.get("output") or [], "output"):
-        if not isinstance(item, dict):
-            msg = "output item is not an object"
-            raise MalformedResponseError(msg)
-        it = item.get("type")
+    for item in _expect(payload.get("output") or [], list, "output field"):
+        it_obj = _expect(item, dict, "output item")
+        it = it_obj.get("type")
         if it == "message":
-            _responses_message_blocks(item, texts, refusals)
+            _responses_message_blocks(it_obj, texts, refusals)
         elif it == "reasoning":
-            _responses_reasoning_blocks(item, thinks)
+            _responses_reasoning_blocks(it_obj, thinks)
     return "".join(texts), "".join(thinks), refusals
 
 
 def _responses_usage(usage_raw: object) -> Usage:
     """Responses ``usage`` 对象 → ``Usage``——含 ``cached_tokens`` 与 ``reasoning_tokens``。"""
-    if not isinstance(usage_raw, dict):
-        msg = "usage field is not an object"
-        raise MalformedResponseError(msg)
-    details = usage_raw.get("input_tokens_details") or {}
-    if not isinstance(details, dict):
-        msg = "usage.input_tokens_details is not an object"
-        raise MalformedResponseError(msg)
-    out_details = usage_raw.get("output_tokens_details") or {}
-    if not isinstance(out_details, dict):
-        msg = "usage.output_tokens_details is not an object"
-        raise MalformedResponseError(msg)
+    u = _expect(usage_raw, dict, "usage field")
+    details = _expect(
+        u.get("input_tokens_details") or {}, dict, "usage.input_tokens_details"
+    )
+    out_details = _expect(
+        u.get("output_tokens_details") or {}, dict, "usage.output_tokens_details"
+    )
     return Usage(
-        prompt_tokens=_usage_int(usage_raw.get("input_tokens")),
-        completion_tokens=_usage_int(usage_raw.get("output_tokens")),
+        prompt_tokens=_usage_int(u.get("input_tokens")),
+        completion_tokens=_usage_int(u.get("output_tokens")),
         cached_tokens=_usage_int(details.get("cached_tokens")),
         reasoning_tokens=_usage_int(out_details.get("reasoning_tokens")),
-        raw=usage_raw,
+        raw=u,
     )
 
 
@@ -678,10 +637,7 @@ def _responses_status_gate(  # noqa: PLR0913 -- Responses 终态闸参数（含�
             "content_filter", content, detail=detail, usage=usage, model=model
         )
     if status in ("failed", "cancelled"):
-        err = payload.get("error") or {}
-        if not isinstance(err, dict):
-            msg = "error field is not an object"
-            raise MalformedResponseError(msg)
+        err = _expect(payload.get("error") or {}, dict, "error field")
         detail = redact(str(err.get("message") or status), api_key)
         msg = f"responses status={status}: {detail}"
         raise ChatError(msg)
@@ -690,10 +646,9 @@ def _responses_status_gate(  # noqa: PLR0913 -- Responses 终态闸参数（含�
         raise MalformedResponseError(msg)
     detail = ""
     if status == "incomplete":
-        det = payload.get("incomplete_details") or {}
-        if not isinstance(det, dict):
-            msg = "incomplete_details field is not an object"
-            raise MalformedResponseError(msg)
+        det = _expect(
+            payload.get("incomplete_details") or {}, dict, "incomplete_details field"
+        )
         detail = str(det.get("reason") or "unknown")
     finish = _responses_stream_finish(payload, incomplete=status == "incomplete")
     _raise_for_finish(finish, content, detail=detail, usage=usage, model=model)
@@ -704,10 +659,7 @@ def parse_responses(
 ) -> ChatResult:
     """Responses 200 体 → ``ChatResult``；先解析用量再做终态闸，``finish_reason`` 归一成 openai 词表。"""
     if payload.get("type") == "error":
-        err = payload.get("error") or {}
-        if not isinstance(err, dict):
-            msg = "error field is not an object"
-            raise MalformedResponseError(msg)
+        err = _expect(payload.get("error") or {}, dict, "error field")
         detail = redact(str(err.get("message") or ""), api_key)
         msg = f"responses error {err.get('code')}: {detail}"
         raise ChatError(msg)

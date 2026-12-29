@@ -22,7 +22,6 @@ from texlate.pipeline._artifacts import compile_en_pdf
 from texlate.pipeline._revision import RevisionMismatchError, same_rows
 from texlate.pipeline.candidate import new_candidate_dir
 from texlate.pipeline.config import (
-    FAILED_DB,
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
@@ -33,7 +32,6 @@ from texlate.pipeline.config import (
     delivered_db,
     front_matter_of,
     load_prompt_prefix,
-    row_json,
 )
 from texlate.pipeline.logfix import make_llm_hook
 from texlate.pipeline.retranslate import retranslate_chunk
@@ -67,7 +65,7 @@ from texlate.server.runner.translators import (
     new_usage_meter,
     resolve_translator,
 )
-from texlate.server.store import RevisionInput
+from texlate.server.store import FAILED_DB, RevisionInput, row_json
 from texlate.xlat.client import AuthError
 from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import MockTranslator

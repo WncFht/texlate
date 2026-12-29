@@ -6,18 +6,15 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.core.config import ENV_NO_RESID_SWEEP, env_flag
 from texlate.pipeline.config import (
-    PROMPT_PREFIX_FILE,
     PipelineCallbacks,
     RepairPolicy,
     RunConfig,
     RunResult,
     chunk_db_id,
-    load_prompt_prefix,
-    materialize_prompt_prefix,
+    resolve_prompt_prefix,
     tgt_lang_name,
 )
 from texlate.pipeline.logfix import TreeRun, alogfix_round
-from texlate.pipeline.tex_base import _check_cancelled
 from texlate.pipeline.tex_compile import (
     _seq_marks_enabled,
     build_revision,
@@ -88,16 +85,15 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
         or is_hymt(getattr(translator, "model", "") or config.model or "")
     ):
         translator = None
-    eff_prefix = prefix
-    if eff_prefix is None:
-        eff_prefix = load_prompt_prefix(work_dir / "export-state" / PROMPT_PREFIX_FILE)
-    if eff_prefix is None and translator is not None:
-        eff_prefix = materialize_prompt_prefix(
-            chunk_rows,
-            tgt_lang=tgt_lang_name(config.target_lang),
-            context_guidance=config.context_guidance,
-            glossary=glossary,
-        )
+    eff_prefix = resolve_prompt_prefix(
+        work_dir=work_dir,
+        chunk_rows=chunk_rows,
+        tgt_lang=tgt_lang_name(config.target_lang),
+        prefix=prefix,
+        glossary=glossary,
+        context_guidance=config.context_guidance,
+        materialize=translator is not None,
+    )
 
     revised = dict(translations)
     resid_mutated: set[str] = set()
@@ -107,7 +103,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
             for r in chunk_rows
             if r.get("status") in {"ok", "fallback_orig"} and not r.get("error_code")
         }
-        _check_cancelled(callbacks)
+        callbacks.check_cancelled()
         updates, metrics = await sweep_chunks(
             {cid: revised.get(cid, src) for cid, src in sources.items()},
             translator,
@@ -116,7 +112,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
             target_lang=config.target_lang,
             cancelled=callbacks.cancelled,
         )
-        _check_cancelled(callbacks)
+        callbacks.check_cancelled()
         for cid, text in updates.items():
             if not pair_feedback(sources[cid], text):
                 if revised.get(cid) != text:
@@ -195,7 +191,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
             res,
             config.logfix_max_chunks,
             recompile=_compile_once,
-            checkpoint=lambda: _check_cancelled(callbacks),
+            checkpoint=callbacks.check_cancelled,
             baseline_sigs=en_sigs or None,
             seq_marks=_seq_marks_enabled(config),
         )

@@ -17,6 +17,7 @@ from texlate.compile.align.landmarks import (
     build_alignment,
     extract_landmarks,
 )
+from texlate.compile.align.native import pdf_has_native_tlxs
 from texlate.compile.align.sentmap import (
     SENTMAP_VERSION,
     align_chunk_sentences,
@@ -45,6 +46,7 @@ __all__ = [
     "build_sentmap",
     "compute_seqpos",
     "extract_landmarks",
+    "pdf_has_native_tlxs",
     "sentmap_absent_in_fresh_cache",
     "split_en_source",
     "split_zh_source",

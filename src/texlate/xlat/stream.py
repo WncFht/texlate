@@ -294,14 +294,14 @@ async def _stream_rescue(
 ) -> ChatResult | None:
     """流式回退路径入口——opt-in 旋钮 ∧ ``_stream_rescuable`` 双闸放行才补发。
 
-    ``client._stream_fallback`` 关（默认）恒 ``None``——失败路径请求数
+    ``client.stream_fallback`` 关（默认）恒 ``None``——失败路径请求数
     钉在回退路径合同内。补发拿到响应级判定（``status==200`` 合同违约族：
     截断/过滤/空/畸形）直接上抛——比原始路由死亡错误更新鲜、更可行
     动（带 ``partial_content``/max_tries 语义）；路由级失败（传输/
     HTTP 状态/非 ChatError 逃逸）一律 ``None`` 回落原降级链，绝不放大
     爆炸半径。
     """
-    if not client._stream_fallback or not _stream_rescuable(err):  # noqa: SLF001 -- 同包内部委托
+    if not client.stream_fallback or not _stream_rescuable(err):
         return None
     try:
         return await _chat_via_stream(client, model, messages, opts)
@@ -363,9 +363,7 @@ async def _chat_via_stream(  # noqa: C901 -- 三方言 SSE 聚合 + 先记账后
     try:
         _raise_for_finish(mapped, content, detail=detail, usage=usage, model=model)
     except ChatError as e:
-        client._emit_error_usage(  # noqa: SLF001 -- 同包内部委托（先记账后抛错铁律）
-            e, fallback_model=model, latency_s=latency_s
-        )
+        client.emit_usage(error=e, fallback_model=model, latency_s=latency_s)
         raise
     result = ChatResult(
         content=content,
@@ -375,5 +373,5 @@ async def _chat_via_stream(  # noqa: C901 -- 三方言 SSE 聚合 + 先记账后
         model=model,
         latency_s=latency_s,
     )
-    client._emit_usage(result)  # noqa: SLF001 -- 同包内部委托
+    client.emit_usage(result)
     return result

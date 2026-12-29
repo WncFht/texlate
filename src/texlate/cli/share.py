@@ -14,19 +14,15 @@ import typer
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.cli._common import _CLI_FILE, _CLI_PATH, _is_dir, _is_file, app
 from texlate.core.fs import data_root
-from texlate.pipeline.config import (
-    front_matter_of,
-    resolve_glossary_layers,
-    row_json,
-)
+from texlate.pipeline.config import resolve_glossary_layers
 from texlate.pipeline.share import (
     KEY_PART_FIELDS,
     ShareError,
-    cache_key_for,
     cache_scope,
     glossary_content_hash,
     pack_share,
     share_manifest,
+    task_cache_key,
     unpack_share,
 )
 
@@ -39,6 +35,14 @@ share_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(share_app, name="share")
+
+
+def _row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
+    try:
+        data = json.loads(str(row.get(key) or "{}"))
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _share_data_root(data_dir: Path | None) -> Path:
@@ -154,23 +158,14 @@ def _share_verify_pipeline(  # noqa: PLR0913, PLR0917 -- 键材料组与 manifes
             err=True,
         )
         return
-    fm = front_matter_of(options)
-    # ``source`` 同料进键（routers/tasks enqueue 同式）——html 任务的键带
-    # ``|src:html`` 成分，漏传则重算恒为 eprint 形、html 产物全被拒。
-    # 注意 key_parts/manifest 尚无 source 组分（异源包寻址待 share 层扩位）。
-    source = str(options.get("source") or "eprint")
-    effort = str(options.get("reasoning_effort") or "")
     expect = {
-        cache_key_for(
+        task_cache_key(
             arxiv_id=base,
             version=v,
             model=model,
             target_lang=lang,
-            source=source,
-            front_matter=fm,
-            reasoning_effort=effort,
             options=options,
-            config=row_json(row, "config_json"),
+            config=_row_json(row, "config_json"),
         )
         for v in (ver, None)
     }
@@ -328,10 +323,10 @@ def share_pack(
         typer.echo(f"任务行不在库中: {task_dir.name} @ {db}", err=True)
         raise typer.Exit(1)
     base, ver, model, lang = _share_fields(row)
-    opts = row_json(row, "options_json")
+    opts = _row_json(row, "options_json")
     # options 解析先于 verify——``front_matter`` 是 cache_key 组分，重算同料
     _share_verify_pipeline(row, base, ver, model, lang, opts)
-    cfg = row_json(row, "config_json")
+    cfg = _row_json(row, "config_json")
     try:
         manifest = share_manifest(
             arxiv_base=base,

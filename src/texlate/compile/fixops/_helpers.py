@@ -2,10 +2,12 @@ r"""修复规则共用纯工具函数（``compile/fixops/_helpers.py``）。"""
 
 from __future__ import annotations
 
+import shutil
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fixops.types import FixActionResult, FixContext
 from texlate.compile.mask import visible_tex
+from texlate.compile.prepare import iter_project_files
 from texlate.core.fs import safe_rel
 from texlate.core.sandbox import _apply_sandbox, child_env, find_tool, run_process
 from texlate.core.texscan import BEGIN_DOC_RX
@@ -19,6 +21,14 @@ if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
 
 __all__ = [
+    "_NOT_APPLIED",
+    "_SUPPORT_EXTS",
+    "_copy_into",
+    "_cwd",
+    "_find_by_name",
+    "_ok",
+    "_purge",
+    "_res",
     "inject_before_doc",
     "install_via_engine",
     "live_matches",
@@ -29,6 +39,52 @@ __all__ = [
 ]
 
 _NOT_APPLIED: Final = FixActionResult(applied=False)
+_SUPPORT_EXTS: Final = frozenset(
+    {".sty", ".cls", ".bst", ".def", ".clo", ".cfg", ".fd"}
+)
+
+
+def _res(ok: bool, detail: str = "", *, needs_pass: bool = False) -> FixActionResult:  # noqa: FBT001
+    return FixActionResult(applied=ok, detail=detail, needs_pass=needs_pass)
+
+
+def _ok(detail: str = "", *, needs_pass: bool = False) -> FixActionResult:
+    return FixActionResult(applied=True, detail=detail, needs_pass=needs_pass)
+
+
+def _cwd(ctx: FixContext) -> Path:
+    return ctx.main_path().parent
+
+
+def _find_by_name(ctx: FixContext, name: str, *, casefold: bool = False) -> list[Path]:
+    key = name.casefold() if casefold else name
+    out: list[Path] = []
+    for p in iter_project_files(ctx.wdir, None):
+        pn = p.name.casefold() if casefold else p.name
+        if pn == key:
+            out.append(p)
+    return out
+
+
+def _copy_into(ctx: FixContext, src: Path, rel: str) -> bool:
+    dest = safe_wdir_target(_cwd(ctx), rel) or safe_wdir_target(ctx.wdir, rel)
+    if dest is None or dest.exists():
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+    ctx.modified_files.add(dest)
+    return True
+
+
+def _purge(ctx: FixContext, exts: frozenset[str]) -> list[str]:
+    gone: list[str] = []
+    for p in iter_project_files(ctx.wdir, exts):
+        try:
+            p.unlink()
+        except OSError:
+            continue
+        gone.append(p.name)
+    return gone
 
 
 def safe_wdir_target(base: Path, raw_rel: str) -> Path | None:

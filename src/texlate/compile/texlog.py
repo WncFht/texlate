@@ -44,6 +44,7 @@ __all__ = [
     "MAX_WARN_SAMPLES",
     "NONERR_FILELINE_RE",
     "POST_LINES",
+    "PS_CONVERT_EXTS",
     "PS_GRAPHIC_EXTS",
     "REDLINES_BY_ID",
     "LayerSpec",
@@ -261,6 +262,7 @@ _TEX_FILE_EXTS: Final[frozenset[str]] = frozenset(
 PS_GRAPHIC_EXTS: Final[frozenset[str]] = frozenset(
     {".eps", ".epsf", ".epsi", ".ps", ".mps"}
 )
+PS_CONVERT_EXTS: Final[frozenset[str]] = PS_GRAPHIC_EXTS - {".mps"}
 DOS_EPS_MAGIC: Final[bytes] = b"\xc5\xd0\xd3\xc6"
 
 _OPEN_TOKEN_RX: Final = re.compile(r"[^\s(){}]+")

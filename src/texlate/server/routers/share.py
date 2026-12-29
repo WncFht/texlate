@@ -25,10 +25,10 @@ from texlate.pipeline.config import FRONT_MATTER_NAMES
 from texlate.pipeline.share import (
     REQUIRED_ARTIFACTS,
     ShareError,
-    cache_key_for,
-    index_lookup,
+    resolve_share_bundle,
     share_key,
     share_pack_publish,
+    task_cache_key,
     unpack_share,
 )
 from texlate.server.http import (
@@ -97,11 +97,11 @@ def _copy_share_hit(
 ) -> tuple[str, int, str] | None:
     """同一共享键下的包可能已被其他任务替换，校验本次实际复制的文件。"""
     try:
-        hit = index_lookup(out_dir / "index.jsonl", key)
-        name = str((hit or {}).get("url") or "")
-        if name in ("", ".", "..") or any(c in name for c in "/\\\x00"):
+        resolved = resolve_share_bundle(out_dir, key)
+        if resolved is None:
             return None
-        shutil.copyfile(out_dir / name, tmp)
+        name, bundle = resolved
+        shutil.copyfile(bundle, tmp)
         size, sha = file_meta(tmp)
     except (OSError, UnicodeDecodeError) as e:
         log.warning("share index or bundle unreadable for %s, repacking: %s", key, e)
@@ -189,7 +189,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     target_lang=lang,
                     options=options,
                     prefer="reuse",
-                    cache_key=cache_key_for(
+                    cache_key=task_cache_key(
                         arxiv_id=base,
                         version=ver,
                         model=model,

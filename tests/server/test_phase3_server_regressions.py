@@ -267,7 +267,7 @@ def test_srccut_and_bibexport_bounded_archive_reads(
         )
     )
 
-    monkeypatch.setattr(srccut, "_MEMBER_MAX_BYTES", 512)
+    monkeypatch.setattr("texlate.server._archive.ARCHIVE_MEMBER_CAP", 512)
     with srccut._BlobSrc(big_zip) as blob_src:  # noqa: SLF001
         assert blob_src.member("huge.tex") is None
         assert blob_src.member("small.bib") == b"@article{k1, title={Ok}}\n"

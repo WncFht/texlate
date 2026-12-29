@@ -99,6 +99,7 @@ from texlate.export import sniff_format
 from texlate.export.common import (
     ApplyCounts,
     ExportError,
+    ExportOptions,
     adrive_pipeline,
     coerce_glossary,
 )
@@ -124,6 +125,13 @@ def drive_pipeline(
     *args: Any,  # noqa: ANN401
     **kwargs: Any,  # noqa: ANN401
 ) -> tuple[dict[str, ChunkResult], ApplyCounts]:
+    if "options" not in kwargs:
+        opt_fields = {
+            k: kwargs.pop(k)
+            for k in ("glossary", "on_result", "concurrency", "cache")
+            if k in kwargs
+        }
+        kwargs["options"] = ExportOptions(**opt_fields)
     return asyncio.run(adrive_pipeline(*args, **kwargs))
 
 

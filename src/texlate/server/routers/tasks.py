@@ -19,9 +19,8 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, TypeAdapter
 from sse_starlette.sse import EventSourceResponse
 
-from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.pipeline.config import front_matter_of
-from texlate.pipeline.share import cache_key_for
+from texlate.arxiv.id import normalize_arxiv_id, valid_id
+from texlate.pipeline.share import task_cache_key
 from texlate.server._common import confine_task_path, slim_terminal_tasks
 from texlate.server.events import sse_frame
 from texlate.server.http import (
@@ -207,14 +206,13 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
             # 重算与 retry 同源，不靠当前渠道表回放历史产物。
             options["reasoning_effort"] = effort
         auth = deps.auth(request)
-        cache_key = cache_key_for(
+        cache_key = task_cache_key(
             arxiv_id=base,
             version=ver,
             model=model,
             target_lang=target_lang,
             api_key=auth.api_key,
             source=source,
-            front_matter=front_matter_of(options),
             reasoning_effort=effort,
             options=options,
             config={

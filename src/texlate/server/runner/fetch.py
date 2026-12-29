@@ -23,11 +23,11 @@ from texlate.arxiv.unpack import (
     unpack_tar_fileobj,
 )
 from texlate.core.fs import copytree_asset_links
-from texlate.pipeline.config import StageError, row_json
+from texlate.pipeline.config import StageError
 from texlate.pipeline.share import (
     OPTION_FALSE_WORDS,
     ShareError,
-    index_lookup,
+    resolve_share_bundle,
     share_key,
     share_pack_publish,
     unpack_share,
@@ -40,6 +40,7 @@ from texlate.server.runner.state import (
     share_pack_manifest_for_row,
 )
 from texlate.server.settings import share_dir
+from texlate.server.store import row_json
 from texlate.server.upload import (
     _is_tar_path,
     _looks_text,
@@ -248,7 +249,7 @@ def _is_tar_tmpfile(fh: Any, size: int) -> bool:  # noqa: ANN401 -- SpooledTempo
         return False
 
 
-def try_implicit_share_lookup(  # noqa: PLR0911 -- 逐级校验早退
+def try_implicit_share_lookup(
     runner: TaskRunner, task_id: str, task_root: Path, row: dict[str, Any]
 ) -> bool:
     """在本地共享包目录中查找匹配且校验通过的 ``.share.zip`` 缓存包。"""
@@ -270,17 +271,12 @@ def try_implicit_share_lookup(  # noqa: PLR0911 -- 逐级校验早退
         return False
     out_dir = share_dir(runner.data_dir)
     try:
-        hit = index_lookup(out_dir / "index.jsonl", key)
+        resolved = resolve_share_bundle(out_dir, key)
     except (OSError, UnicodeDecodeError):
         return False
-    if hit is None:
+    if resolved is None:
         return False
-    name = str(hit.get("url") or "")
-    if "/" in name or "\\" in name or "\x00" in name or name in ("", ".", ".."):
-        return False
-    bundle = out_dir / name
-    if not bundle.is_file():
-        return False
+    _name, bundle = resolved
     dest = task_root / "share"
     try:
         mf = unpack_share(bundle, dest)

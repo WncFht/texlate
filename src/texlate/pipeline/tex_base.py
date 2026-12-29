@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import shutil
 from dataclasses import dataclass
@@ -47,7 +46,6 @@ log = logging.getLogger(__name__)
 
 __all__ = [
     "ParseOutcome",
-    "_check_cancelled",
     "_log_probe_diff",
     "_safe_probe",
     "build_chunk_inputs",
@@ -55,11 +53,6 @@ __all__ = [
     "parse_base",
     "prepare_base",
 ]
-
-
-def _check_cancelled(cb: PipelineCallbacks) -> None:
-    if cb.cancelled():
-        raise asyncio.CancelledError
 
 
 def prepare_base(
@@ -75,7 +68,7 @@ def prepare_base(
     ``ctex`` 或引擎专属锚点写入 ``base/``。
     """
     cb = callbacks or PipelineCallbacks()
-    _check_cancelled(cb)
+    cb.check_cancelled()
     if base_dir.exists():
         shutil.rmtree(base_dir)
     copytree_asset_links(src_dir, base_dir)
@@ -133,7 +126,7 @@ def parse_base(
     tree = scan_tex_tree(
         base_dir,
         main=(base_dir / main_rel) if main_rel else None,
-        on_file=lambda _p: _check_cancelled(cb),
+        on_file=lambda _p: cb.check_cancelled(),
         supplement=supplement_tables,
         front_matter=fm,
     )

@@ -174,7 +174,7 @@ def test_convert_ps_to_pdf_cleans_tmp_on_non_oserror(
     monkeypatch.setattr(hjfy_mod, "run_process", _raise_runtime)
 
     with pytest.raises(RuntimeError, match="unexpected gs wrapper failure"):
-        HjfyPdflatexEngine._convert_ps_to_pdf(  # noqa: SLF001
+        hjfy_mod._convert_ps_to_pdf(  # noqa: SLF001
             "/fake/gs",
             tmp_path,
             (src, dst, dst.resolve()),

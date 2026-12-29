@@ -32,11 +32,14 @@ import re
 import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import IO, Final
+from typing import IO, TYPE_CHECKING, Final
 
 from texlate.arxiv._texutil import TEX_EXT
 from texlate.arxiv.sniff import BlobKind, SniffResult
 from texlate.core.fs import atomic_write, safe_filename, safe_rel, safe_resolve
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 #: 资源上限（docs/spec/arxiv-source.md）
 MAX_MEMBERS: Final = 20_000
@@ -83,20 +86,31 @@ class MemberEntry:
 
 @dataclass(slots=True)
 class UnpackResult:
-    """解包结果：成员清单 + 告警 + 字节统计。"""
+    """解包结果：字典背书成员清单（O(1) 覆盖去重）+ 告警 + 字节统计。"""
 
     dest: Path
-    members: list[MemberEntry] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     extracted_bytes: int = 0
-    #: ``members`` 路径索引——dup 覆写去重 O(1) 判存（20k 成员上限下
-    #: 逐条 list 重建是 O(n²) 扫描）
-    member_index: set[str] = field(default_factory=set, repr=False, compare=False)
+    _members: dict[str, MemberEntry] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+
+    @property
+    def members(self) -> list[MemberEntry]:
+        """按落盘序返回全部成员记录列表。"""
+        return list(self._members.values())
+
+    def put_member(self, entry: MemberEntry) -> None:
+        """写入或覆写成员记录（先删再插以保持 last-wins 插入序）。"""
+        self._members.pop(entry.path, None)
+        self._members[entry.path] = entry
 
     @property
     def files(self) -> list[str]:
         """常规文件相对路径（含 hardlink 物化产物），排序稳定。"""
-        return sorted(m.path for m in self.members if m.kind in ("file", "hardlink"))
+        return sorted(
+            m.path for m in self._members.values() if m.kind in ("file", "hardlink")
+        )
 
     @property
     def n_files(self) -> int:
@@ -111,7 +125,24 @@ class UnpackResult:
     @property
     def stub_files(self) -> list[str]:
         """Stub 成员路径。"""
-        return sorted(m.path for m in self.members if m.stub)
+        return sorted(m.path for m in self._members.values() if m.stub)
+
+
+def _guard_member_io[T](
+    res: UnpackResult,
+    rel: str,
+    op: Callable[[], T],
+    *,
+    default: T,
+) -> tuple[bool, T]:
+    """统一执行成员级 IO 操作：白名单 errno 降级记 ``reject_io``，全局错继续上抛。"""
+    try:
+        return True, op()
+    except OSError as e:
+        if e.errno not in _MEMBER_ERRNOS:
+            raise
+        res.warnings.append(f"reject_io:{rel}:{e.errno}")
+        return False, default
 
 
 def _safe(s: str) -> str:
@@ -171,26 +202,18 @@ def _unique_rename(rel: str, seen: dict[str, str]) -> str:
 
 def _dir_clash(res: UnpackResult, rel: str, target: Path) -> bool:
     """落点与既有实体路径冲突（同名目录 / 父段是文件）→ 告警并跳过。"""
-    try:
+
+    def _probe() -> bool:
         if target.is_dir() and not target.is_symlink():
-            # tar 里 dir 与同名 file 成员并存（或 casefold 冲突后的 FS 合并产物）
-            # ——write_bytes 打目录会抛 IsADirectoryError，降级为告警跳过
             res.warnings.append(f"reject_dir_clash:{rel}")
             return True
         if target.parent.exists() and not target.parent.is_dir():
-            # 父路径段是文件（foo 之后来 foo/bar）——mkdir 会抛 FileExistsError
-            # 整包流产，按成员级拒绝降级
             res.warnings.append(f"reject_dir_clash:{rel}")
             return True
-    except OSError as e:
-        if e.errno not in _MEMBER_ERRNOS:
-            raise
-        # 落点探测本身可拒——自环/环链 symlink（ELOOP）或 win32 deny
-        # （EACCES）、超长名（ENAMETOOLONG）都从 is_dir 随链下探抛出；
-        # 与成员写路径同 whitelist 口径降级，不写穿
-        res.warnings.append(f"reject_io:{rel}:{e.errno}")
-        return True
-    return False
+        return False
+
+    ok, clashed = _guard_member_io(res, rel, _probe, default=True)
+    return True if not ok else clashed
 
 
 def _member_loc(dest_res: Path, rel: str) -> Path:
@@ -205,29 +228,17 @@ def _member_loc(dest_res: Path, rel: str) -> Path:
 
 
 def _reconcile_aliases(res: UnpackResult) -> None:
-    """别名落点对账：经 kept symlink 祖先写穿的成员共享同一物理落点。
-
-    mtree 按字面成员路径记账，但盘上别名路径指向同一实体——后到写穿先到
-    （last-wins），先到条目的 size/sha256（乃至 kind/link_target）仍是声明时
-    旧值，与盘上实况不符。把各落点最末成员的内容字段回填到先到条目；涉入
-    symlink 时 kind/link_target 同样以赢家为准（lstat 类型已变）。内容字段
-    实际变化的条目记 ``dup_member_overwrite``（声明载荷被后到别名覆盖，
-    与字面重名同语义）；dir/dir 等记录本就一致的别名不告警。
-    """
-    if not res.members:
-        return
-    if not any(m.kind == "symlink" for m in res.members):
-        # 别名只能经 kept symlink 祖先写穿产生（新鲜 dest 契约：调用方总是
-        # 解进新建 extracted/）——零 symlink 包跳过整轮 resolve 对账。
-        # dirty dest 理论上可借预存 symlink 别名，非契约场景不盖。
+    """别名落点对账：经 kept symlink 祖先写穿的成员共享同一物理落点。"""
+    entries = list(res._members.values())  # noqa: SLF001 -- 同模块成员表对账
+    if not entries or not any(m.kind == "symlink" for m in entries):
         return
     dest_res = res.dest.resolve()
-    locs = [_member_loc(dest_res, m.path) for m in res.members]
-    winner = {loc: i for i, loc in enumerate(locs)}  # 后写序覆盖——最末为赢家
-    for i, (m, loc) in enumerate(zip(res.members, locs, strict=True)):
+    locs = [_member_loc(dest_res, m.path) for m in entries]
+    winner = {loc: i for i, loc in enumerate(locs)}
+    for i, (m, loc) in enumerate(zip(entries, locs, strict=True)):
         if i == winner[loc]:
             continue
-        w = res.members[winner[loc]]  # 赢家条目不会被改写，读到的是原始记录
+        w = entries[winner[loc]]
         kind, link = m.kind, m.link_target
         if m.kind == "symlink" or w.kind == "symlink":
             kind, link = w.kind, w.link_target
@@ -241,33 +252,21 @@ def _reconcile_aliases(res: UnpackResult) -> None:
         )
         if new == m:
             continue
-        res.members[i] = new
+        res._members[m.path] = new  # noqa: SLF001 -- 就地更新保序
         res.warnings.append(f"dup_member_overwrite:{m.path}")
-
-
-def _drop_member(res: UnpackResult, rel: str) -> None:
-    """覆盖同名成员时摘掉旧 mtree 条目（``members`` 与 ``member_index`` 同步）。"""
-    if rel in res.member_index:
-        res.members = [mm for mm in res.members if mm.path != rel]
-        res.member_index.discard(rel)
 
 
 def _hardlink_src_usable(
     res: UnpackResult, rel: str, target_rel: str, src: Path
 ) -> bool:
-    """Hardlink 源可用性探测。
-
-    非 file/是 symlink → ``hardlink_dangling``；探测可拒 → ``reject_io``
-    （环链/deny 同成员写路径 whitelist 口径）。告警已记。
-    """
-    try:
-        if src.is_file() and not src.is_symlink():
-            return True
-    except OSError as e:
-        if e.errno not in _MEMBER_ERRNOS:
-            raise
-        res.warnings.append(f"reject_io:{rel}:{e.errno}")
+    """Hardlink 源可用性探测。"""
+    ok, usable = _guard_member_io(
+        res, rel, lambda: src.is_file() and not src.is_symlink(), default=False
+    )
+    if not ok:
         return False
+    if usable:
+        return True
     res.warnings.append(f"hardlink_dangling:{rel}->{target_rel}")
     return False
 
@@ -284,9 +283,8 @@ def _write_entry(
         # 后到 file 覆盖同名 symlink：先摘链再写，否则 write_bytes 穿链改目标
         target.unlink()
     target.write_bytes(data)
-    _drop_member(res, rel)
     stub = len(data) < STUB_SIZE or data.startswith(STUB_PREFIX)
-    res.members.append(
+    res.put_member(
         MemberEntry(
             path=rel,
             size=len(data),
@@ -296,7 +294,6 @@ def _write_entry(
             stub=stub,
         )
     )
-    res.member_index.add(rel)
     res.extracted_bytes += len(data)
     if stub:
         res.warnings.append(f"stub_member:{rel}")
@@ -394,14 +391,13 @@ class _TarWalker:
         self._drop_pending(rel)
         fobj = tf.extractfile(m)
         data = fobj.read() if fobj else b""
-        try:
-            ok = _write_entry(self.res, rel, data, "file")
-        except OSError as e:
-            if e.errno not in _MEMBER_ERRNOS:
-                raise
-            self.res.warnings.append(f"reject_io:{rel}:{e.errno}")
-            return
-        if ok:
+        io_ok, ok = _guard_member_io(
+            self.res,
+            rel,
+            lambda: _write_entry(self.res, rel, data, "file"),
+            default=False,
+        )
+        if io_ok and ok:
             self.total += len(data)
 
     def _drop_pending(self, rel: str) -> None:
@@ -421,42 +417,37 @@ class _TarWalker:
             return
         self._drop_pending(rel)
         target = self.res.dest / rel
-        try:
+
+        def _probe_dir() -> bool:
             if target.is_dir() and not target.is_symlink():
-                # 同名目录重复成员幂等；隐式目录（成员父级 mkdir 产生、未登记）
-                # 补登记 + mtree
                 if prev is None:
                     self.seen[low] = rel
-                    self.res.members.append(
+                    self.res.put_member(
                         MemberEntry(path=rel, size=0, sha256="", kind="dir")
                     )
-                    self.res.member_index.add(rel)
-                return
+                return False
             if target.parent.exists() and not target.parent.is_dir():
                 self.res.warnings.append(f"reject_dir_clash:{rel}")
-                return
+                return False
             if target.exists() or target.is_symlink():
-                # 同名 file/symlink 已落盘——dir 成员迟到按 clash 拒
-                # （与 file-over-dir 对称：先到者保，后到同类冲突告警跳过）
                 self.res.warnings.append(f"reject_dir_clash:{rel}")
-                return
-        except OSError as e:
-            if e.errno not in _MEMBER_ERRNOS:
-                raise
-            # 同 _dir_clash——探测可拒按 reject_io 降级
-            self.res.warnings.append(f"reject_io:{rel}:{e.errno}")
+                return False
+            return True
+
+        io_ok, proceed = _guard_member_io(self.res, rel, _probe_dir, default=False)
+        if not io_ok or not proceed:
             return
         self.seen[low] = rel
-        try:
-            target.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            if e.errno not in _MEMBER_ERRNOS:
-                raise
+        io_ok, _ = _guard_member_io(
+            self.res,
+            rel,
+            lambda: target.mkdir(parents=True, exist_ok=True),
+            default=None,
+        )
+        if not io_ok:
             self.seen.pop(low, None)
-            self.res.warnings.append(f"reject_io:{rel}:{e.errno}")
             return
-        self.res.members.append(MemberEntry(path=rel, size=0, sha256="", kind="dir"))
-        self.res.member_index.add(rel)
+        self.res.put_member(MemberEntry(path=rel, size=0, sha256="", kind="dir"))
 
     def _link(self, m: tarfile.TarInfo, rel: str) -> None:
         ln = m.linkname
@@ -478,25 +469,21 @@ class _TarWalker:
             target = self.res.dest / rel
             if _dir_clash(self.res, rel, target):
                 return
-            try:
+
+            def _make_symlink() -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.exists() or target.is_symlink():
                     target.unlink()
                 target.symlink_to(m.linkname)
-            except OSError as e:
-                if e.errno not in _MEMBER_ERRNOS:
-                    raise
-                self.res.warnings.append(f"reject_io:{rel}:{e.errno}")
+
+            io_ok, _ = _guard_member_io(self.res, rel, _make_symlink, default=None)
+            if not io_ok:
                 return
-            # 覆盖同名 file 成员时摘掉旧 mtree 条目，
-            # 否则 files/mtree 把盘上 symlink 记成 file
-            _drop_member(self.res, rel)
-            self.res.members.append(
+            self.res.put_member(
                 MemberEntry(
                     path=rel, size=0, sha256="", kind="symlink", link_target=m.linkname
                 )
             )
-            self.res.member_index.add(rel)
             self.res.warnings.append(f"link_kept:{rel}->{m.linkname}")
         else:
             # hardlink：目标可能靠后出现，延迟物化
@@ -508,24 +495,20 @@ class _TarWalker:
             src = self.res.dest / target_rel
             if not _hardlink_src_usable(self.res, rel, target_rel, src):
                 continue
-            try:
-                data = src.read_bytes()
-            except OSError as e:
-                if e.errno not in _MEMBER_ERRNOS:
-                    raise
-                self.res.warnings.append(f"reject_io:{rel}:{e.errno}")
+            io_ok, data = _guard_member_io(self.res, rel, src.read_bytes, default=b"")
+            if not io_ok:
                 continue
             if self.total + len(data) > MAX_TOTAL_BYTES:
                 self.res.warnings.append(f"reject_totalcap:{rel}")
                 continue
-            try:
-                ok = _write_entry(self.res, rel, data, "hardlink", target_rel)
-            except OSError as e:
-                if e.errno not in _MEMBER_ERRNOS:
-                    raise
-                self.res.warnings.append(f"reject_io:{rel}:{e.errno}")
-                continue
-            if not ok:
+
+            def _write_hardlink(
+                _rel: str = rel, _data: bytes = data, _target: str = target_rel
+            ) -> bool:
+                return _write_entry(self.res, _rel, _data, "hardlink", _target)
+
+            io_ok, ok = _guard_member_io(self.res, rel, _write_hardlink, default=False)
+            if not io_ok or not ok:
                 continue
             self.res.warnings.append(f"hardlink_materialized:{rel}->{target_rel}")
             self.total += len(data)

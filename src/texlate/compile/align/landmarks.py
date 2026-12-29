@@ -12,6 +12,13 @@ import re
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, cast
 
+from texlate.compile.align.pdf_ops import (
+    Mat6,
+    _transform_form_bbox,
+)
+from texlate.compile.align.pdf_ops import (
+    _mul_mat as _multiply,
+)
 from texlate.compile.align.references import pair_labels
 
 if TYPE_CHECKING:
@@ -89,11 +96,17 @@ def _page_height(p: PageObject) -> float:
     return h if math.isfinite(h) and h > 0 else 792.0
 
 
-def _dest_yfrac(dest: Destination, height: float) -> float | None:
+def _dest_yfrac(
+    dest: Destination, height: float, mb_bottom: float = 0.0
+) -> float | None:
     """``/Top`` → 底向上 0..1；缺省/畸形 → None（按页顶锚处理，``_pos`` 出 0.0）。"""
     try:
         top = dest.get("/Top")
-        y = float(top) / height if top is not None else None
+        y = (
+            (float(top) - mb_bottom) / height
+            if top is not None and height > 0
+            else None
+        )
     except Exception as e:  # noqa: BLE001 -- float(巨型 NumberObject) OverflowError 等畸形 dest 当缺锚，不作废整侧
         log.debug("named dest /Top 解析失败，按页顶锚处理: %s", e)
         return None
@@ -210,20 +223,6 @@ _MIN_ART_W = 0.10
 _MIN_ART_H = 0.04
 
 
-def _multiply(first: tuple[float, ...], second: tuple[float, ...]) -> tuple[float, ...]:
-    """两个 PDF 仿射矩阵 (a,b,c,d,e,f) 相乘：first × second。"""
-    a, b, c, d, e, f = first
-    aa, bb, cc, dd, ee, ff = second
-    return (
-        a * aa + b * cc,
-        a * bb + b * dd,
-        c * aa + d * cc,
-        c * bb + d * dd,
-        e * aa + f * cc + ee,
-        e * bb + f * dd + ff,
-    )
-
-
 def _direct_metadata(value: Any) -> Any:  # noqa: ANN401 -- pypdf 对象图递归天然 Any
     """元数据字典规范化：剥掉 indirect 引用——对象号只在单 PDF 内有意义，跨文档标记必须解引用后比对。"""
     from pypdf.generic import (  # noqa: PLC0415 -- 重依赖惰性加载
@@ -272,7 +271,7 @@ def _graphic_signature(obj: DictionaryObject) -> str:
     return signature.hexdigest()
 
 
-def _graphic_regions(  # noqa: C901, PLR0912, PLR0915 -- content-stream 算子分派即分支表
+def _graphic_regions(  # noqa: C901, PLR0912 -- content-stream 算子分派即分支表
     page: PageObject,
 ) -> list[dict[str, Any]]:
     """扫一页 content stream，产出每个大图形的 ``{"signature","start","end"}``。
@@ -295,10 +294,12 @@ def _graphic_regions(  # noqa: C901, PLR0912, PLR0915 -- content-stream 算子�
     if stream is None:
         return []
     box = page.cropbox
-    width, height = float(box.width), float(box.height)
+    crop = (float(box.left), float(box.bottom), float(box.right), float(box.top))
+    if crop[2] <= crop[0] or crop[3] <= crop[1]:
+        return []
     rotation = int(page.rotation) % 360
-    matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    stack: list[tuple[float, ...]] = []
+    matrix: Mat6 = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    stack: list[Mat6] = []
     result: list[dict[str, Any]] = []
     for args, op in stream.operations:
         if op == b"q":
@@ -307,7 +308,7 @@ def _graphic_regions(  # noqa: C901, PLR0912, PLR0915 -- content-stream 算子�
             matrix = stack.pop() if stack else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
         elif op == b"cm" and len(args) == 6:  # noqa: PLR2004 -- cm 算子六参
             try:
-                matrix = _multiply(tuple(float(n) for n in args), matrix)
+                matrix = _multiply(cast("Mat6", tuple(float(n) for n in args)), matrix)
             except (TypeError, ValueError) as e:  # 畸形 cm 只丢该变换，不拖整页
                 log.debug("cm 算子参数畸形，跳过: %s", e)
         elif op == b"Do" and args:
@@ -317,38 +318,23 @@ def _graphic_regions(  # noqa: C901, PLR0912, PLR0915 -- content-stream 算子�
                 obj = cast("DictionaryObject", resources[args[0]].get_object())
                 if obj.get("/Subtype") not in ("/Form", "/Image"):
                     continue
-                bounds = obj.get("/BBox", (0, 0, 1, 1))
-                transform = _multiply(
-                    tuple(float(n) for n in obj.get("/Matrix", (1, 0, 0, 1, 0, 0))),
-                    matrix,
+                raw_mat = tuple(
+                    float(n) for n in obj.get("/Matrix", (1, 0, 0, 1, 0, 0))
                 )
-                a, b, c, d, e, f = transform
-                points = [
-                    (a * x + c * y + e, b * x + d * y + f)
-                    for x, y in (
-                        (float(bounds[0]), float(bounds[1])),
-                        (float(bounds[0]), float(bounds[3])),
-                        (float(bounds[2]), float(bounds[1])),
-                        (float(bounds[2]), float(bounds[3])),
-                    )
-                ]
-                xs, ys = zip(*points, strict=True)
-                if (max(xs) - min(xs)) / width < _MIN_ART_W or (
-                    max(ys) - min(ys)
-                ) / height < _MIN_ART_H:
+                if len(raw_mat) != 6:  # noqa: PLR2004 -- PDF /Matrix 为六元仿射矩阵
                     continue
-                match rotation:
-                    case 90:
-                        values = [(x - float(box.left)) / width for x in xs]
-                    case 180:
-                        values = [(y - float(box.bottom)) / height for y in ys]
-                    case 270:
-                        values = [1 - (x - float(box.left)) / width for x in xs]
-                    case _:
-                        values = [(float(box.top) - y) / height for y in ys]
-                top, bottom = max(0.0, min(values)), min(1.0, max(values))
-                if bottom <= top:
+                norm_bb = _transform_form_bbox(
+                    obj.get("/BBox", (0, 0, 1, 1)),
+                    cast("Mat6", raw_mat),
+                    matrix,
+                    crop,
+                    rotation=rotation,
+                    min_w_frac=_MIN_ART_W,
+                    min_h_frac=_MIN_ART_H,
+                )
+                if norm_bb is None:
                     continue
+                top, bottom = norm_bb[1], norm_bb[3]
                 signature = _graphic_signature(obj)
             except Exception as e:  # noqa: BLE001 -- 单块 artwork 畸形/签不了名只丢该图形，不拖整页
                 log.debug("artwork %s 落点/签名失败，丢弃该图形: %s", args[0], e)

@@ -93,8 +93,9 @@ _MASK_MATH_ENV_BASE: Final = sorted(
     reverse=True,
 )
 _MASK_MATH_BEGIN_RX: Final = re.compile(
-    rf"\\begin\{{((?:{'|'.join(re.escape(e) for e in _MASK_MATH_ENV_BASE)})\*?)\}}"
+    rf"\\begin\s*\{{\s*((?:{'|'.join(re.escape(e) for e in _MASK_MATH_ENV_BASE)})\*?)\s*\}}"
 )
+_MATH_ENV_TAG_RX: Final = re.compile(r"\\(begin|end)\s*\{\s*([A-Za-z@*]+)\s*\}")
 
 
 def is_escaped_bs(text: str, pos: int) -> bool:
@@ -339,8 +340,10 @@ def mask_comments(text: str) -> str:
 _mask_comments_memo = lru_cache(maxsize=_MEMO_MAXSIZE)(_mask_comments)
 
 
-def _find_math_end(masked: str, start: int, close: str) -> int:
-    """从数学定界符之后起扫描到对应闭合定界符结尾（尊重反斜杠转义）。"""
+def _find_math_end(
+    masked: str, start: int, close: str, *, unclosed_to_eol: bool = False
+) -> int:
+    """从数学定界符之后起扫描到对应闭合定界符结尾（尊重反斜杠转义；``unclosed_to_eol`` 时未闭合截于行尾）。"""
     j, n = start, len(masked)
     while j < n:
         if masked[j] == "\\":
@@ -351,36 +354,38 @@ def _find_math_end(masked: str, start: int, close: str) -> int:
         if masked.startswith(close, j):
             return j + len(close)
         j += 1
+    if unclosed_to_eol:
+        nl = masked.find("\n", start)
+        return n if nl == -1 else nl
     return n
 
 
 def _find_math_env_end(masked: str, body_start: int, env: str) -> int:
-    r"""从 ``\begin{env}`` 之后扫描到配对 ``\end{env}`` 结尾（支持同名嵌套，未闭合则到 EOF）。"""
-    open_tok = f"\\begin{{{env}}}"
-    close_tok = f"\\end{{{env}}}"
+    r"""从 ``\begin{env}`` 之后扫描到配对 ``\end{env}`` 结尾（容忍空白，支持同名嵌套，未闭合则到 EOF）。"""
     depth = 1
     j, n = body_start, len(masked)
     while j < n:
         if masked[j] == "\\":
-            if not is_escaped_bs(masked, j):
-                if masked.startswith(open_tok, j):
-                    depth += 1
-                    j += len(open_tok)
-                    continue
-                if masked.startswith(close_tok, j):
-                    depth -= 1
-                    j += len(close_tok)
+            if not is_escaped_bs(masked, j) and (
+                tm := _MATH_ENV_TAG_RX.match(masked, j)
+            ):
+                if tm.group(2) == env:
+                    depth += 1 if tm.group(1) == "begin" else -1
                     if depth == 0:
-                        return j
-                    continue
+                        return tm.end()
+                j = tm.end()
+                continue
             j += 2
             continue
         j += 1
     return n
 
 
-def mask_tex_and_math(s: str) -> str:
-    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]`` 与 ``MATH_ENVS``。"""
+def mask_tex_and_math(s: str, *, unclosed_to_eol: bool = False) -> str:
+    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]`` 与 ``MATH_ENVS``。
+
+    ``unclosed_to_eol=True`` 时未闭合行内/显示数学定界符仅遮盖到行尾，避免吞掉后续正文。
+    """
     masked = mask_tex(s)
     out = list(masked)
     i, n = 0, len(masked)
@@ -393,7 +398,7 @@ def mask_tex_and_math(s: str) -> str:
                 close = "\\)" if masked[i + 1] == "(" else "\\]"
                 body_start = i + 2
             elif (
-                masked.startswith("\\begin{", i)
+                masked.startswith("\\begin", i)
                 and (em := _MASK_MATH_BEGIN_RX.match(masked, i)) is not None
             ):
                 end = _find_math_env_end(masked, em.end(), em.group(1))
@@ -409,7 +414,7 @@ def mask_tex_and_math(s: str) -> str:
         if close is None:
             i += 1
             continue
-        end = _find_math_end(masked, body_start, close)
+        end = _find_math_end(masked, body_start, close, unclosed_to_eol=unclosed_to_eol)
         out[i:end] = "\x00" * (end - i)
         i = end
     return "".join(out)

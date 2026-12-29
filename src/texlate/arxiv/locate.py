@@ -121,7 +121,7 @@ class FileNode:
     """
 
     path: str
-    stripped: str
+    raw: str
     scanned: str
     has_documentclass: bool
     has_begin_document: bool
@@ -371,9 +371,11 @@ def locate(root: Path, arxiv_id: str = "") -> LocateResult:
     first = _resolve_all(nodes, fileset, lowermap, "")
     main = _choose(candidates, nodes, first, arxiv_id, res)
 
-    # 第二遍：换上主文件目录基准（CWD 语义）出最终边/序
+    # 第二遍：仅当主文件位于子目录（CWD ≠ 项目根）时重解最终边/序
     main_dir = _parent_dir(main)
-    final = _resolve_all(nodes, fileset, lowermap, main_dir)
+    final = (
+        first if main_dir == "" else _resolve_all(nodes, fileset, lowermap, main_dir)
+    )
     res.edges = final.edges
     res.unresolved = final.unresolved
     res.bibliographies = final.bibliographies
@@ -381,7 +383,9 @@ def locate(root: Path, arxiv_id: str = "") -> LocateResult:
 
     _add_jobname_bbl(res, nodes, fileset, lowermap, main)
 
-    verdict = check_pdf_wrapper(nodes[main].stripped, pre_stripped=True)
+    # 仅对选中的主文件按需剥注释并保留 verbatim 体供 pdf_wrapper 检测
+    main_stripped = strip_comments(nodes[main].raw, keep_verbatim=True)
+    verdict = check_pdf_wrapper(main_stripped, pre_stripped=True)
     res.pdf_wrapper = verdict.is_wrapper
     if verdict.is_wrapper:
         res.warnings.append(
@@ -435,11 +439,10 @@ def _scan_nodes(
         except OSError as e:
             res.warnings.append(f"unreadable:{rel}:{e}")
             continue
-        stripped = strip_comments(raw)
         scanned = strip_comments(raw, keep_verbatim=False)
         nodes[rel] = FileNode(
             path=rel,
-            stripped=stripped,
+            raw=raw,
             scanned=scanned,
             has_documentclass=bool(DOCCLASS_RX.search(scanned)),
             has_begin_document=bool(BEGIN_DOC_RX.search(scanned)),

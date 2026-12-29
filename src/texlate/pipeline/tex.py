@@ -42,6 +42,7 @@ from texlate.pipeline.config import (
     new_usage_meter,
     save_prompt_prefix,
     tgt_lang_name,
+    translator_clients,
     usage_cache_hit_rate,
 )
 from texlate.pipeline.tex_base import (
@@ -55,7 +56,6 @@ from texlate.pipeline.tex_base import (
 from texlate.pipeline.tex_revision import (
     compile_and_align_revision,
 )
-from texlate.xlat.client import ChatClient
 from texlate.xlat.hymt import is_hymt
 from texlate.xlat.pipeline import (
     ChunkResult,
@@ -70,7 +70,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.xlat.client import UsageRecord
+    from texlate.xlat.client import ChatClient, UsageRecord
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import Translator
     from texlate.xlat.prompts import PaperPromptPrefix
@@ -93,15 +93,6 @@ def _load_glossary(
     )
 
 
-def _translator_clients(tr: object) -> list[ChatClient]:
-    """收集翻译器下挂的全部 ``ChatClient`` 实例（用于 CLI 用量计量挂载）。"""
-    raw = getattr(tr, "clients", None)
-    if raw is not None:
-        return [c for c in raw if isinstance(c, ChatClient)]
-    single = getattr(tr, "client", None)
-    return [single] if isinstance(single, ChatClient) else []
-
-
 def _attach_usage_meter(
     tr: object,
 ) -> tuple[
@@ -110,7 +101,7 @@ def _attach_usage_meter(
     """向真实翻译器的 ``ChatClient`` 挂载组合 ``usage_sink``，返回计量字典与恢复清单。"""
     usage, sink = new_usage_meter()
     saved: list[tuple[ChatClient, Callable[[UsageRecord], None] | None]] = []
-    for client in _translator_clients(tr):
+    for client in translator_clients(tr):
         prev = client.usage_sink
         saved.append((client, prev))
         if prev is None:

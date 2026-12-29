@@ -22,6 +22,7 @@ from texlate.pipeline.config import (
     drain_usage_meter,
     load_glossary,
     new_usage_meter,
+    translator_clients,
 )
 from texlate.server.settings import SettingsStore, server_mode
 from texlate.xlat.client import (
@@ -52,15 +53,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FALLBACK_ARM_MAX: Final = 4
-
-
-def translator_clients(tr: object) -> list[ChatClient]:
-    """收集翻译器或其包装对象下持有的全部 ``ChatClient`` 实例。"""
-    raw = getattr(tr, "clients", None)
-    if raw is not None:
-        return [c for c in raw if isinstance(c, ChatClient)]
-    single = getattr(tr, "client", None)
-    return [single] if isinstance(single, ChatClient) else []
 
 
 async def aclose_clients(clients: Iterable[ChatClient]) -> None:

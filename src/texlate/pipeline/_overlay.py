@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.core.fs import atomic_json
+from texlate.core.fs import atomic_json, safe_resolve
 from texlate.pipeline.config import FIX_OVERLAY_EXTS, SENTINELS
 
 if TYPE_CHECKING:
@@ -164,8 +164,8 @@ def apply_fix_overlay(  # noqa: C901, PLR0912, PLR0915 -- 确定性回放多阶�
     def _safe_target(rel: str) -> Path | None:
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             return None
-        cand = (target_dir / rel).resolve()
-        return cand if cand.is_relative_to(target_r) else None
+        cand = safe_resolve(target_dir / rel)
+        return cand if cand is not None and cand.is_relative_to(target_r) else None
 
     for rel in manifest.get("deleted_files") or []:
         tgt = _safe_target(str(rel))

@@ -23,7 +23,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.latex209 import upgrade_209
 from texlate.compile.mask import TEX_SOURCE_SUFFIXES, apply_edits, visible_tex
@@ -44,11 +44,15 @@ from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
 from texlate.core.texscan import CMD_BOUNDARY
 from texlate.core.text import apply_edits as _splice_edits
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 log = logging.getLogger(__name__)
 
 __all__ = [
     "AUX_BIB_SUFFIXES",
     "BINARY_SUFFIXES",
+    "DRIVER_OPT_TOKENS",
     "INTERMEDIATE_SUFFIXES",
     "JUNK_FILE_MARKERS",
     "JUNK_FILE_STUBS",
@@ -64,6 +68,7 @@ __all__ = [
     "read_tex_bytes",
     "read_tex_safe",
     "rebase_project_paths",
+    "rewrite_driver_options",
     "sanitize_tex_hygiene",
     "strip_dvi_driver_options",
     "strip_lead_junk",
@@ -158,11 +163,18 @@ _DVI_DRIVER_TOKENS: Final[frozenset[str]] = frozenset(
         "xdvi",
     }
 )
-_DVI_DRIVER_SCOPE_RX: Final = re.compile(
-    r"(?P<head>\\(?:usepackage|RequirePackage))\s*\[(?P<opt>[^]]+)\]"
-    r"(?P<tail>\s*\{(?=[^}]*\b(?:hyperref|graphicx|graphics|color|xcolor)\b)[^}]*\})"
-    r"|(?P<dhead>\\documentclass)\s*\[(?P<dopt>[^]]+)\]"
-    r"|(?P<phead>\\PassOptionsTo(?:Package|Class))\s*\{(?P<popt>[^}]+)\}"
+DRIVER_OPT_TOKENS: Final[frozenset[str]] = frozenset(
+    {"dvips", "dvipdfm", "dvipdfmx", "pdftex", "xetex", "luatex", "vtex", "dvisvgm"}
+)
+_DRIVER_PACKAGES: Final[frozenset[str]] = frozenset(
+    {"hyperref", "graphicx", "graphics", "color", "xcolor"}
+)
+_DRIVER_SCOPE_RX: Final = re.compile(
+    r"(?P<head>\\(?:usepackage|RequirePackage|documentclass|LoadClass))\s*"
+    r"(?P<bracket>\[(?P<opt>[^]]+)\])"
+    r"(?P<tail>\s*\{(?P<names>[^}]*)\})?"
+    r"|(?P<phead>\\PassOptionsTo(?:Package|Class))\s*"
+    r"(?P<brace>\{(?P<popt>[^}]+)\})"
 )
 
 _AUTOBIB_DISARM: Final = (
@@ -300,13 +312,95 @@ def unify_inputenc_utf8(text: str) -> str:
     return apply_edits(text, edits)
 
 
-def _filter_driver_opts(opt_str: str) -> str | None:
-    """剔除过时 DVI/PS 驱动选项；无变化返回 ``None``。"""
-    parts = [p.strip() for p in opt_str.split(",")]
-    kept = [p for p in parts if p and p.lower() not in _DVI_DRIVER_TOKENS]
-    if len(kept) == len([p for p in parts if p]):
-        return None
-    return ",".join(kept)
+def _rewrite_opt_list(
+    raw_opts: str,
+    *,
+    drop: frozenset[str],
+    replace_fn: Callable[[str], str] | None,
+) -> str | None:
+    """按剥除集与逐项改写函数转换逗号分隔选项串；无变化返回 ``None``。"""
+    kept: list[str] = []
+    changed = False
+    for part in raw_opts.split(","):
+        stripped = part.strip()
+        if not stripped:
+            continue
+        if stripped.lower() in drop:
+            changed = True
+            continue
+        mapped = replace_fn(stripped) if replace_fn is not None else stripped
+        if mapped != stripped:
+            changed = True
+        kept.append(mapped)
+    return ",".join(kept) if changed else None
+
+
+def _driver_head_allowed(
+    m: re.Match[str],
+    *,
+    packages: frozenset[str] | None,
+    include_documentclass: bool,
+    include_loadclass: bool,
+) -> bool:
+    head = m.group("head")
+    if head == r"\documentclass":
+        return include_documentclass
+    if head == r"\LoadClass":
+        return include_loadclass
+    if head in (r"\usepackage", r"\RequirePackage") and packages is not None:
+        names = m.group("names")
+        return names is not None and any(
+            n.strip() in packages for n in names.split(",")
+        )
+    return True
+
+
+def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选项改写场景
+    text: str,
+    *,
+    drop: frozenset[str] = frozenset(),
+    replace_fn: Callable[[str], str] | None = None,
+    packages: frozenset[str] | None = None,
+    include_documentclass: bool = True,
+    include_loadclass: bool = False,
+    include_passoptions: bool = True,
+) -> tuple[str, int]:
+    r"""在遮蔽视图上统一剥除或改写宏包/文档类/``\PassOptionsTo*`` 驱动选项。"""
+    visible = visible_tex(text)
+    edits: list[tuple[int, int, str]] = []
+    for m in _DRIVER_SCOPE_RX.finditer(visible):
+        if m.group("opt") is not None:
+            if not _driver_head_allowed(
+                m,
+                packages=packages,
+                include_documentclass=include_documentclass,
+                include_loadclass=include_loadclass,
+            ):
+                continue
+            new_opts = _rewrite_opt_list(
+                text[m.start("opt") : m.end("opt")],
+                drop=drop,
+                replace_fn=replace_fn,
+            )
+            if new_opts is not None:
+                edits.append(
+                    (
+                        m.start("bracket"),
+                        m.end("bracket"),
+                        f"[{new_opts}]" if new_opts else "",
+                    )
+                )
+        elif m.group("popt") is not None and include_passoptions:
+            new_opts = _rewrite_opt_list(
+                text[m.start("popt") : m.end("popt")],
+                drop=drop,
+                replace_fn=replace_fn,
+            )
+            if new_opts is not None:
+                edits.append((m.start("popt"), m.end("popt"), new_opts))
+    if not edits:
+        return text, 0
+    return apply_edits(text, edits), len(edits)
 
 
 def strip_dvi_driver_options(text: str) -> str:
@@ -315,32 +409,12 @@ def strip_dvi_driver_options(text: str) -> str:
     剥除后 ``graphicx``/``hyperref``/``xcolor`` 在 ``hjfy-pdflatex`` 下自动选
     ``pdftex``、在 ``xelatex`` 下自动选 ``xetex``，彻底引擎无关。
     """
-    visible = visible_tex(text)
-    edits: list[tuple[int, int, str]] = []
-    for m in _DVI_DRIVER_SCOPE_RX.finditer(visible):
-        if m.group("opt") is not None:
-            filtered = _filter_driver_opts(text[m.start("opt") : m.end("opt")])
-            if filtered is None:
-                continue
-            head = text[m.start("head") : m.end("head")]
-            tail = text[m.start("tail") : m.end("tail")]
-            repl = f"{head}[{filtered}]{tail}" if filtered else f"{head}{tail}"
-            edits.append((m.start(), m.end(), repl))
-        elif m.group("dopt") is not None:
-            filtered = _filter_driver_opts(text[m.start("dopt") : m.end("dopt")])
-            if filtered is None:
-                continue
-            head = text[m.start("dhead") : m.end("dhead")]
-            repl = f"{head}[{filtered}]" if filtered else head
-            edits.append((m.start(), m.end(), repl))
-        elif m.group("popt") is not None:
-            filtered = _filter_driver_opts(text[m.start("popt") : m.end("popt")])
-            if filtered is None:
-                continue
-            head = text[m.start("phead") : m.end("phead")]
-            repl = f"{head}{{{filtered}}}" if filtered else f"{head}{{}}"
-            edits.append((m.start(), m.end(), repl))
-    return apply_edits(text, edits)
+    new_text, _count = rewrite_driver_options(
+        text,
+        drop=_DVI_DRIVER_TOKENS,
+        packages=_DRIVER_PACKAGES,
+    )
+    return new_text
 
 
 def sanitize_tex_hygiene(text: str) -> str:

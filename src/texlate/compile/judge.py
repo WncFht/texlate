@@ -113,6 +113,10 @@ _MACHINE_SLOT_RXS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 )
 _MACHINE_SLOT_MAX: Final = 20
 _SLOT_KEYLIST_KINDS: Final = frozenset({"cite", "bib"})
+_AUDIT_SLOT_RXS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    *_MACHINE_SLOT_RXS,
+    ("cite", CITE_FAMILY_RE),
+)
 
 
 @dataclass
@@ -188,7 +192,6 @@ def _slot_scan(
 
 def machine_slot_audit(workdir: Path) -> list[str]:
     """审计工作树 ``.tex/.ltx`` 中机位实参非 ASCII 污染 → note 列表。"""
-    rxs = (*_MACHINE_SLOT_RXS, ("cite", CITE_FAMILY_RE))
     hits: list[str] = []
     for tex in sorted(iter_project_files(workdir, _MAIN_TEX_SUFFIXES)):
         src = read_tex_safe(tex)
@@ -196,7 +199,7 @@ def machine_slot_audit(workdir: Path) -> list[str]:
             continue
         hits.extend(
             f"machine_slot_nonascii:{kind}:{tex.name}:{arg!r}"
-            for kind, arg in _slot_scan(src, rxs)
+            for kind, arg in _slot_scan(src, _AUDIT_SLOT_RXS)
         )
         if len(hits) >= _MACHINE_SLOT_MAX:
             break
@@ -423,9 +426,8 @@ def _slot_arg_multiset(
 
 def paired_slot_diff(src_tex: str, zh_tex: str, rel: str) -> list[str]:
     """src/zh 机位实参配对 diff：splice 后逐文件对账 → note 列表。"""
-    rxs = (*_MACHINE_SLOT_RXS, ("cite", CITE_FAMILY_RE))
-    src_ms = _slot_arg_multiset(src_tex, rxs)
-    zh_ms = _slot_arg_multiset(zh_tex, rxs)
+    src_ms = _slot_arg_multiset(src_tex, _AUDIT_SLOT_RXS)
+    zh_ms = _slot_arg_multiset(zh_tex, _AUDIT_SLOT_RXS)
     notes = [
         f"slot_arg_missing:{kind}:{rel}:{arg!r}"
         for (kind, arg), n in sorted((src_ms - zh_ms).items())

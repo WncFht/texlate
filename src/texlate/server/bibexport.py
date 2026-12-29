@@ -19,15 +19,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import tarfile
-import zipfile
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from texlate.arxiv.fetch import ARXIV_ID_FIND_RX, normalize_arxiv_id
-from texlate.server._common import norm_doi, read_stream_bounded
+from texlate.server._archive import ARCHIVE_MEMBER_CAP, ARCHIVE_TOTAL_CAP, BlobArchive
+from texlate.server._common import norm_doi
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,12 +41,14 @@ REMOTE_DEADLINE_S = 20.0
 REMOTE_CONCURRENCY = 4
 #: Crossref bibliographic 兜底分支的标题词重叠门控阈值（防止误匹配）。
 CROSSREF_MIN_OVERLAP = 0.5
-_CROSSREF_API = "https://api.crossref.org/works"
+#: Crossref Works REST API 根地址（供 ``bibexport`` 与 ``routers/refs`` 共用）。
+CROSSREF_API = "https://api.crossref.org/works"
+_CROSSREF_API = CROSSREF_API
 _BIBTEX_ACCEPT = {"Accept": "application/x-bibtex"}
 _SRC_SUFFIXES = (".bib", ".bbl", ".tex")
-#: 归档内单成员及整包文本读取上限，防止 zip/tar 炸弹耗尽内存
-_ARCHIVE_MEMBER_CAP = 16 << 20
-_ARCHIVE_TOTAL_CAP = 64 << 20
+#: 归档上限单源在 ``server._archive``
+_ARCHIVE_MEMBER_CAP = ARCHIVE_MEMBER_CAP
+_ARCHIVE_TOTAL_CAP = ARCHIVE_TOTAL_CAP
 
 _BIB_ENTRY_RX = re.compile(r"@([A-Za-z]+)\s*[({]")
 _BIBITEM_RX = re.compile(
@@ -117,69 +118,15 @@ def entry_uses_strings(raw: str, string_names: set[str]) -> set[str]:
     return hits
 
 
-def _iter_tar_texts(tf: tarfile.TarFile, budget: int) -> Iterator[tuple[str, str]]:
-    """有界流式遍历 tar 归档中的 ``.bib``/``.bbl``/``.tex`` 成员文本。"""
-    remaining = budget
-    for m in tf.getmembers():
-        if remaining <= 0:
-            break
-        if not m.isfile() or not m.name.lower().endswith(_SRC_SUFFIXES):
-            continue
-        f = tf.extractfile(m)
-        if f is None:
-            continue
-        try:
-            with f:
-                raw = read_stream_bounded(f, min(_ARCHIVE_MEMBER_CAP, remaining))
-            if raw is None:
-                log.debug("bibexport: tar member cap exceeded %s", m.name)
-                continue
-            remaining -= len(raw)
-            yield m.name, raw.decode("utf-8", "replace")
-        except Exception as e:  # noqa: BLE001 -- 坏成员跳过
-            log.debug("bibexport: member decode skip %s: %s", m.name, e)
-
-
-def _iter_zip_texts(zf: zipfile.ZipFile, budget: int) -> Iterator[tuple[str, str]]:
-    """有界流式遍历 zip 归档中的 ``.bib``/``.bbl``/``.tex`` 成员文本。"""
-    remaining = budget
-    for n in zf.namelist():
-        if remaining <= 0:
-            break
-        if not n.lower().endswith(_SRC_SUFFIXES):
-            continue
-        try:
-            with zf.open(n) as fh:
-                raw = read_stream_bounded(fh, min(_ARCHIVE_MEMBER_CAP, remaining))
-            if raw is None:
-                log.debug("bibexport: zip member cap exceeded %s", n)
-                continue
-            remaining -= len(raw)
-            yield n, raw.decode("utf-8", "replace")
-        except Exception as e:  # noqa: BLE001 -- 坏成员跳过
-            log.debug("bibexport: zip member skip %s: %s", n, e)
-
-
 def _iter_member_texts_path(src_path: Path, hint: str) -> Iterator[tuple[str, str]]:
-    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``：tar 各族 → zip → 裸文本回退。
-
-    直接以路径打开 tar/zip，避免把 80MB 归档整体读入内存；成员读取仍受
-    ``_ARCHIVE_MEMBER_CAP`` / ``_ARCHIVE_TOTAL_CAP`` 约束。
-    """
-    try:
-        with tarfile.open(name=src_path, mode="r:*") as tf:
-            yield from _iter_tar_texts(tf, _ARCHIVE_TOTAL_CAP)
-            return
-    except tarfile.TarError:
-        pass
-    try:
-        with zipfile.ZipFile(src_path) as zf:
-            yield from _iter_zip_texts(zf, _ARCHIVE_TOTAL_CAP)
-            return
-    except zipfile.BadZipFile:
-        pass
-    with src_path.open("rb") as fh:
-        yield hint, fh.read(_ARCHIVE_MEMBER_CAP).decode("utf-8", "replace")
+    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``，复用 ``server._archive.BlobArchive``。"""
+    with BlobArchive(src_path) as archive:
+        yield from archive.iter_texts(
+            _SRC_SUFFIXES,
+            member_cap=_ARCHIVE_MEMBER_CAP,
+            total_cap=_ARCHIVE_TOTAL_CAP,
+            raw_name=hint,
+        )
 
 
 def _bibitem_texts(src: str) -> Iterator[tuple[str, str]]:
@@ -369,25 +316,38 @@ async def _crosscite(
     return None
 
 
-async def _crossref_top_doi(client: httpx.AsyncClient, text: str) -> str | None:
-    """Crossref ``query.bibliographic`` rows=1 → 首条命中 DOI（无则 None）。"""
+async def crossref_get_message(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    params: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """请求 Crossref Works 端点并提取 JSON ``message`` 对象；失败或异常体返回 ``None``。"""
     try:
-        resp = await client.get(
-            _CROSSREF_API,
-            params={
-                "query.bibliographic": text[:300],
-                "rows": "1",
-                "mailto": "texlate@localhost",
-            },
-        )
-    except Exception:  # noqa: BLE001 -- 上游挂按 miss
+        resp = await client.get(url, params=params)
+    except Exception:  # noqa: BLE001 -- 网络/InvalidURL/关闭客户端皆按 miss 降级
         return None
     if resp.status_code != HTTPStatus.OK:
         return None
     try:
-        items = resp.json().get("message", {}).get("items") or []
-    except Exception:  # noqa: BLE001 -- 坏 JSON 按 miss
+        msg = resp.json().get("message")
+    except Exception:  # noqa: BLE001 -- 坏 JSON 视同 miss
         return None
+    return msg if isinstance(msg, dict) else None
+
+
+async def _crossref_top_doi(client: httpx.AsyncClient, text: str) -> str | None:
+    """Crossref ``query.bibliographic`` rows=1 → 首条命中 DOI（无则 None）。"""
+    msg = await crossref_get_message(
+        client,
+        _CROSSREF_API,
+        params={
+            "query.bibliographic": text[:300],
+            "rows": "1",
+            "mailto": "texlate@localhost",
+        },
+    )
+    items = (msg or {}).get("items") or []
     doi = items[0].get("DOI") if items and isinstance(items[0], dict) else None
     return doi if isinstance(doi, str) and doi else None
 

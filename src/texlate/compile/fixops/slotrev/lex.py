@@ -1,8 +1,8 @@
-r"""builtins.slotrev.lex — 机位实参词法件 (slotrev 拆分)。
+r"""compile.fixops.slotrev.lex — 机位实参词法件与列格式环境单源。
 
 ``_ARG``/``_OPT*``/``_GAP``/``_NBC``/``_ARGNL``/``_BGM``/``_ARGB``/``_OPTB``
-—— ``_SLOTREV_EXTRA_RXS`` 表与 ``_holder_rxs`` 动态行共用的正则片段
-单源 (平衡组/跨行/空行截断口径)。
+与 ``_COLSPEC_ENVS`` —— ``_SLOTREV_EXTRA_RXS`` 表与 ``_holder_rxs`` 动态行
+共用的正则片段与环境表唯一事实源（平衡组/跨行/空行截断口径）。
 """
 
 from __future__ import annotations
@@ -12,12 +12,51 @@ __all__ = [
     "_ARGB",
     "_ARGNL",
     "_BGM",
+    "_COLSPEC_ENVS",
+    "_COLSPEC_HOLDER_ENVS",
     "_GAP",
     "_NBC",
     "_OPT",
     "_OPTB",
     "_OPTC",
 ]
+
+#: 单参列格式环境表（``colspec`` 规则与 spec-holder 尾断言单源共享）。
+_COLSPEC_ENVS: tuple[str, ...] = (
+    "tabular",
+    "array",
+    "deluxetable",
+    "smalldeluxetable",
+    "sidewaysdeluxetable",
+    "sidewaystable",
+    "supertabular",
+    "mpsupertabular",
+    "longtable",
+    "xtabular",
+    "tabu",
+    "longtabu",
+    "tblr",
+    "longtblr",
+    "talltblr",
+    "booktabs",
+    "longtabs",
+    "talltabs",
+    "NiceTabular",
+    "NiceArray",
+    "pNiceArray",
+    "bNiceArray",
+    "BNiceArray",
+    "vNiceArray",
+    "VNiceArray",
+)
+#: spec-holder 尾断言额外涵盖的双参列格式环境（调用站只收首参）。
+_COLSPEC_HOLDER_ENVS: tuple[str, ...] = (
+    *_COLSPEC_ENVS,
+    "tabularx",
+    "tabulary",
+    "xltabular",
+    "NiceTabularX",
+)
 
 #: 同命令相邻实参间空白 (跨行随意); 仅 envarg 尾随参用受限 _GAP。
 _ARG = r"\{([^{}\n]*)\}"

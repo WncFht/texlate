@@ -24,17 +24,15 @@ from texlate.pipeline._revision import (
 )
 from texlate.pipeline.candidate import candidate_dir, candidate_write
 from texlate.pipeline.config import (
-    PROMPT_PREFIX_FILE,
     BuildArtifacts,
     PipelineCallbacks,
     RunConfig,
-    load_prompt_prefix,
-    materialize_prompt_prefix,
+    resolve_prompt_prefix,
     tgt_lang_name,
     zh_slot,
 )
 from texlate.pipeline.logfix import merge_flags
-from texlate.pipeline.tex_base import _check_cancelled, _safe_probe, parse_base
+from texlate.pipeline.tex_base import _safe_probe, parse_base
 from texlate.pipeline.tex_compile import (
     _accepted_pdf,
     _compile_and_judge,
@@ -186,16 +184,15 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
     target_ci = chunk_to_in(chunk, chunk_id=target_cid, ph_map=scan.ph_map)
 
     # 复用冻结前缀，重译候选不进入段级缓存。
-    eff_prefix = frozen or prefix
-    if eff_prefix is None:
-        eff_prefix = load_prompt_prefix(work_dir / "export-state" / PROMPT_PREFIX_FILE)
-    if eff_prefix is None:
-        eff_prefix = materialize_prompt_prefix(
-            chunk_rows,
-            tgt_lang=tgt_lang_name(config.target_lang),
-            context_guidance=config.context_guidance,
-            glossary=glossary,
-        )
+    eff_prefix = resolve_prompt_prefix(
+        work_dir=work_dir,
+        chunk_rows=chunk_rows,
+        tgt_lang=tgt_lang_name(config.target_lang),
+        prefix=frozen or prefix,
+        glossary=glossary,
+        context_guidance=config.context_guidance,
+        materialize=True,
+    )
     pipe = XlatPipeline(
         translator,
         config=PipelineConfig(
@@ -206,7 +203,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
         validator=pair_feedback,
         prefix=eff_prefix,
     )
-    _check_cancelled(cb)
+    cb.check_cancelled()
     with usage_stage("retranslate"):
         chunk_res = await pipe.retranslate_chunk(target_ci, feedback)
     if chunk_res is None:

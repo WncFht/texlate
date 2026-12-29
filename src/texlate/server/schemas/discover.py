@@ -2,30 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
 
 from texlate.server.schemas.common import omit_none
 
-FEED_SORTS: Final[tuple[str, ...]] = (
-    "Hot",
-    "Comments",
-    "Views",
-    "Likes",
-    "GitHub",
-    "Recent",
-)
-FEED_INTERVALS: Final[tuple[str, ...]] = (
-    "3 Days",
-    "7 Days",
-    "30 Days",
-    "90 Days",
-    "All time",
-)
-
 FeedSort = Literal["Hot", "Comments", "Views", "Likes", "GitHub", "Recent"]
 FeedInterval = Literal["3 Days", "7 Days", "30 Days", "90 Days", "All time"]
+
+FEED_SORTS: Final[tuple[str, ...]] = get_args(FeedSort)
+FEED_INTERVALS: Final[tuple[str, ...]] = get_args(FeedInterval)
 
 
 class DiscoverPaper(BaseModel):

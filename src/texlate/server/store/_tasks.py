@@ -10,9 +10,10 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from texlate.server.store._common import (
+    _CACHE_KEY_HELD_STATUSES,
+    _READABLE_SQL,
     _UNSET,
     ACTIVE_STATUSES,
-    DDL,
     RETRYABLE_FROM,
     STAGES,
     TERMINAL_STATUSES,
@@ -28,32 +29,8 @@ if TYPE_CHECKING:
     import sqlite3
 
 
-# ------------------------------------------------------------ 共享底料
-# ``_Repo`` 基类与 ``_qmarks``/``_set_clause``/``_sql_str_list`` SQL
-# 拼块件都已上抬 ``_common.py`` 作包内单源；本节余下的是 tasks 聚合
-# 自用的枚举序常量。
-
-#: cache_key 占用态集 = ``ACTIVE_STATUSES ∪ {"interrupted"}``——与
-#: ``_common.DDL`` 的 ``uq_tasks_cachekey_active`` 部分唯一索引谓词
-#: 同集**且同序**。查询侧渲染字面量 IN 列表（``_sql_str_list``）而非
-#: 绑定参数：SQLite 只对字面量逐项全同的 IN 列表认部分索引蕴涵——
-#: 同集异序或 ``IN (?,?,…)`` 参数化都丢 ``uq_tasks_cachekey_active``
-#: 复用查询索引列顺序（与 ``DDL`` 保持一致，避免回退扫描）：
-#: ``IF NOT EXISTS`` 不重建老库索引，序漂移 = 存量库永久丢索引。
-_CACHE_KEY_HELD_STATUSES = (
-    "queued",
-    "fetching",
-    "parsing",
-    "translating",
-    "compiling",
-    "interrupted",
-)
-assert frozenset(_CACHE_KEY_HELD_STATUSES) == ACTIVE_STATUSES | {  # noqa: S101 -- 集合契约：与 ACTIVE_STATUSES∪interrupted 锁步，漂移即坏 DDL/查询两侧同集前提
-    "interrupted"
-}
-#: 序契约压实：渲染字面量须为已部署 DDL 谓词的逐字子串——同集异序
-#: 对 ``DDL`` 文本直接做列序一致性断言。
-assert f"({_sql_str_list(_CACHE_KEY_HELD_STATUSES)})" in DDL  # noqa: S101 -- 序漂移即丢 uq_tasks_cachekey_active 部分索引资格，载入即炸响
+# ``_CACHE_KEY_HELD_STATUSES`` 与 ``_READABLE_SQL`` 单源在 ``_common.py``，
+# 直接插值至 ``DDL`` ``uq_tasks_cachekey_active`` 谓词以保同集同序。
 
 #: 终态 IN 列表/绑定参数渲染件——terminal_task_ids/retention_candidates/
 #: terminal_oldest_first 三处共用（sorted 序固定，占位符与参数一一对应）。
@@ -139,17 +116,15 @@ class TaskRepo(_Repo):
             where += " AND status = ?"
             params.append(status)
         rows = self.conn.execute(
-            "SELECT id, kind, status, stage, progress, message, title, arxiv_id,"  # noqa: S608 -- where 由内部字面量拼装，值全走绑定参数
-            " source_name, target_lang, model, created_at, updated_at,"
-            " total_chunks, done_chunks, cached_chunks, failed_chunks, tokens,"
-            " error_json, published_rev, published_engine,"
-            " (EXISTS(SELECT 1 FROM files f WHERE f.task_id=tasks.id AND f.kind='dual_json')"
-            " AND EXISTS(SELECT 1 FROM files f WHERE f.task_id=tasks.id"
-            " AND f.kind IN ('zh_pdf','zh_html'))) AS readable,"
+            "SELECT t.id, t.kind, t.status, t.stage, t.progress, t.message, t.title, t.arxiv_id,"  # noqa: S608 -- where 与 _READABLE_SQL 由内部字面量拼装，值全走绑定参数
+            " t.source_name, t.target_lang, t.model, t.created_at, t.updated_at,"
+            " t.total_chunks, t.done_chunks, t.cached_chunks, t.failed_chunks, t.tokens,"
+            " t.error_json, t.published_rev, t.published_engine,"
+            f" {_READABLE_SQL},"
             " (SELECT COALESCE(MAX(e.seq), 0) FROM task_events e"
-            " WHERE e.task_id = tasks.id) AS last_seq"
-            f" FROM tasks {where}"
-            " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            " WHERE e.task_id = t.id) AS last_seq"
+            f" FROM tasks t {where}"
+            " ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
         ).fetchall()
         total = int(

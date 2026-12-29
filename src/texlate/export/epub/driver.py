@@ -10,11 +10,13 @@ from lxml import etree  # ty: ignore[unresolved-import]  # 编译扩展无 stub�
 
 from texlate.export.common import (
     ApplyCounts,
+    ExportOptions,
     ExportReport,
     GlossaryArg,
     MalformedEpubError,
     apply_translations,
     arun_export,
+    resolve_export_options,
     safe_language,
 )
 from texlate.export.filters import sanitize_xml_text
@@ -39,11 +41,12 @@ _PIPELINE_VERSION = "export-epub-2026-10"
 #: 不属本模块），EPUB 散文用 para 的最宽条款 + 占位符契约已够
 
 
-async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共 API 参数面
+async def atranslate_epub(  # noqa: PLR0913 -- 兼容既有关键字参数面与 ExportOptions 对象
     src: Path | str,
     dst: Path | str,
     translator: Translator,
     *,
+    options: ExportOptions | None = None,
     target_lang: str = "zh-CN",
     state_dir: Path | None = None,
     glossary: GlossaryArg | None = None,
@@ -52,20 +55,23 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
     concurrency: int | None = None,
     cache: dict[str, str] | None = None,
 ) -> ExportReport:
-    """原生异步 EPUB → 双语 EPUB 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。
-
-    ``translator`` 走 ``XlatPipeline`` 全编排（批量/阶梯/断点复用，零改动）；
-    ``state_dir`` 缺省 ``{dst}.state/``——中断残留自动续跑，成功即清理。
-    ``glossary`` 入参归一见 ``common.coerce_glossary``。
-    Ctrl-C/异常时按已完成译文写一本半成品双语书再抛出（bbm ``_save_temp_book``
-    语义）。
-    """
+    """原生异步 EPUB → 双语 EPUB 全链（直接 await ``XlatPipeline``，不嵌套事件循环）。"""
+    opts = resolve_export_options(
+        options,
+        target_lang=target_lang,
+        state_dir=state_dir,
+        glossary=glossary,
+        on_result=on_result,
+        model=model,
+        concurrency=concurrency,
+        cache=cache,
+    )
     src = Path(src)
     dst = Path(dst)
     book = load_epub(src)
-    lang = safe_language(target_lang)
+    lang = safe_language(opts.target_lang)
     if lang is None:
-        log.warning("target_lang 非 BCP47 形态，跳过全部语言章: %r", target_lang)
+        log.warning("target_lang 非 BCP47 形态，跳过全部语言章: %r", opts.target_lang)
     try:
         soups = book_soups(book)
         units = list(iter_units(book, soups))
@@ -124,10 +130,8 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         src,
         dst,
         translator,
+        options=opts,
         lang=lang,
-        state_dir=state_dir,
-        glossary=glossary,
-        on_result=on_result,
         chunks=chunks,
         apply_fn=_apply,
         save_fn=_flush_and_save,
@@ -135,8 +139,5 @@ async def atranslate_epub(  # noqa: PLR0913 -- 原生异步驱动主链：公共
         fmt="epub",
         documents=len(book.doc_paths),
         pipeline_version=_PIPELINE_VERSION,
-        model=model,
-        concurrency=concurrency,
-        cache=cache,
         reconcile_fn=_reconcile_epub,
     )

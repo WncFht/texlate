@@ -43,26 +43,26 @@ from texlate.xlat.pipeline.ledger import (
     make_passthrough_result,
     make_skip_result,
 )
-from texlate.xlat.pipeline.repair import BudgetGuard, translate_or_repair_chunk
+from texlate.xlat.pipeline.repair import (
+    BudgetGuard,
+    apply_reconcile,
+    finalize_translation,
+    translate_or_repair_chunk,
+)
 from texlate.xlat.pipeline.translator import call_translator
 from texlate.xlat.pipeline.types import (
     ChunkResult,
     PipelineConfig,
 )
 from texlate.xlat.retry import (
-    assess_answer,
-    bare_token_audit,
     clean_generated_spaces,
     no_contract_retry,
 )
 from texlate.xlat.sent_groups import (
     annotate_source_sentences,
-    parse_sentence_groups,
     sent_groups_enabled,
-    strip_sentence_markers,
 )
 from texlate.xlat.state import StateStore, segment_key
-from texlate.xlat.validate.main import pair_feedback
 from texlate.xlat.validate.veto import apply_veto, has_veto
 
 if TYPE_CHECKING:
@@ -554,48 +554,34 @@ class XlatPipeline:
         out: dict[int, ChunkResult] = {}
         degrade_tasks: list[tuple[int, ChunkIn, tuple[str, str] | None]] = []
         for k, ((i, c), part) in enumerate(zip(send, parts, strict=True)):
-            decoded = placeholders.decode_newlines(part)
-            sent_groups: list[list[int]] | None = None
-            if use_sent_groups:
-                clean_zh, sent_groups = parse_sentence_groups(
-                    c.content, decoded, annotated[k][1]
-                )
-            else:
-                clean_zh = decoded
-            zh, err, warnings = assess_answer(
-                c.content,
-                clean_zh,
-                audit_err=bare_token_audit(enc_members[k], part),
+            fin = finalize_translation(
+                c,
+                part,
+                audit_src=enc_members[k],
                 repair_fn=self._repair_fn(c),
                 validate_fn=self.validator,
+                use_sent_groups=use_sent_groups,
+                sent_spans=annotated[k][1],
+                reconcile_fn=self.reconcile_fn,
             )
-            if err:
+            if fin.error:
                 # 批成功但该成员校验败 → 收集后并发进 KV 温热有界修复（附草稿与错误）
-                degrade_tasks.append((i, c, (zh, err)))
+                degrade_tasks.append((i, c, (fin.translation, fin.error)))
                 continue
-            veto_checked = self.validator is pair_feedback and zh == clean_zh
-            if zh != clean_zh:
-                sent_groups = None
-            if self.reconcile_fn is not None:
-                reconciled = self.reconcile_fn(c, zh)
-                if reconciled != zh:
-                    sent_groups = None
-                    veto_checked = False
-                zh = reconciled
-            self._cache_store(c, zh, veto_checked=veto_checked)
+            self._cache_store(c, fin.translation, veto_checked=fin.veto_checked)
             res = ChunkResult(
                 chunk_id=c.chunk_id,
                 source=c.content,
-                translation=zh,
+                translation=fin.translation,
                 kind=c.kind,
                 status="ok",
                 batched=True,
                 batch_id=batch_id,
                 attempts=1,
-                warnings=warnings,
-                sent_groups=sent_groups,
+                warnings=fin.warnings,
+                sent_groups=fin.sent_groups,
             )
-            res._veto_checked = veto_checked  # noqa: SLF001
+            res._veto_checked = fin.veto_checked  # noqa: SLF001
             out[i] = res
         if degrade_tasks:
             out.update(await self._degrade_batch(degrade_tasks, batch_id))
@@ -631,18 +617,18 @@ class XlatPipeline:
             initial_failure=initial_failure,
         )
         if res.status in ("ok", "partial"):
-            if self.reconcile_fn is not None:
-                reconciled = self.reconcile_fn(c, res.translation)
-                if reconciled != res.translation:
-                    res.sent_groups = None
-                    res._veto_checked = False  # noqa: SLF001
-                res.translation = reconciled
+            zh, sent_groups, veto_checked = apply_reconcile(
+                c,
+                res.translation,
+                sent_groups=res.sent_groups,
+                veto_checked=res._veto_checked,  # noqa: SLF001
+                reconcile_fn=self.reconcile_fn,
+            )
+            res.translation = zh
+            res.sent_groups = sent_groups
+            res._veto_checked = veto_checked  # noqa: SLF001
             if use_cache:
-                self._cache_store(
-                    c,
-                    res.translation,
-                    veto_checked=res._veto_checked,  # noqa: SLF001
-                )
+                self._cache_store(c, res.translation, veto_checked=veto_checked)
         return res
 
     async def _degrade_one(
@@ -731,17 +717,17 @@ class XlatPipeline:
         except Exception as e:  # noqa: BLE001 -- 传输崩=保留原译，不算一次有效修复
             log.debug("retranslate %s transport failed: %s", c.chunk_id, e)
             return None
-        decoded_re = placeholders.decode_newlines(raw)
-        if self.use_sent_groups:
-            decoded_re = strip_sentence_markers(decoded_re, src=c.content)
-        zh, err, warnings = assess_answer(
-            c.content,
-            decoded_re,
-            audit_err=bare_token_audit(c.content, raw),
+        fin = finalize_translation(
+            c,
+            raw,
+            audit_src=c.content,
             repair_fn=self._repair_fn(c),
             validate_fn=self.validator,
+            use_sent_groups=self.use_sent_groups,
+            strip_markers=True,
+            reconcile_fn=self.reconcile_fn,
         )
-        if err:
+        if fin.error:
             return ChunkResult(
                 chunk_id=c.chunk_id,
                 source=c.content,
@@ -749,20 +735,18 @@ class XlatPipeline:
                 kind=c.kind,
                 status="fault",
                 attempts=1,
-                warnings=[*warnings, f"retranslate still invalid: {err}"],
+                warnings=[*fin.warnings, f"retranslate still invalid: {fin.error}"],
                 error_kind="validate",
             )
-        if self.reconcile_fn is not None:
-            zh = self.reconcile_fn(c, zh)
         # 带反馈的候选只交给调用方验收，不写入普通译文缓存。
         r = ChunkResult(
             chunk_id=c.chunk_id,
             source=c.content,
-            translation=zh,
+            translation=fin.translation,
             kind=c.kind,
             status="ok",
             attempts=1,
-            warnings=warnings,
+            warnings=fin.warnings,
         )
         apply_veto(r)
         return r

@@ -6,11 +6,12 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fixops._helpers import (
+    _NOT_APPLIED,
+    _res,
     inject_before_doc,
     rewrite_tree,
     source_contains,
 )
-from texlate.compile.fixops.ops_fs import _NOT_APPLIED, _res
 from texlate.compile.layout import FLOAT_SIZING, relax_float_specs_text
 from texlate.compile.mask import visible_tex
 from texlate.core.text import apply_edits

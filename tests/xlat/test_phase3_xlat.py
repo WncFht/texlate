@@ -178,11 +178,30 @@ class TestResidPhase3:
         assert tr.calls == []
         assert tex.read_text(encoding="utf-8") == raw
 
-    def test_excl_math_regions_precompiled_matches_all_four_delimiters(self) -> None:
-        text = r"a $x+y$ b $$z^2$$ c \(u+v\) d \[w\] e"
-        regions = resid._excl_math_regions(text)  # noqa: SLF001
-        got = [text[s:e] for s, e in regions]
-        assert got == ["$x+y$", "$$z^2$$", r"\(u+v\)", r"\[w\]"]
+    def test_mask_tex_and_math_excludes_all_four_delimiters(self) -> None:
+        text = (
+            r"a $\text{hidden inline prose sentence here}$ "
+            r"b $$\text{hidden display prose sentence here}$$ "
+            r"c \(\text{hidden paren prose sentence here}\) "
+            r"d \[\text{hidden bracket prose sentence here}\] "
+            r"\begin {align} \text{hidden spaced env prose sentence here} \end {align} "
+            "Visible residual English sentence outside every math region."
+        )
+        spans = [s for _, _, s in resid.find_resid_spans(text)]
+        assert spans == ["Visible residual English sentence outside every math region"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Price is $5 on line one.\n\nThis is a clearly visible English residual prose sentence on line three.",
+            "Broken \\(x+y on line one.\n\nThis is a clearly visible English residual prose sentence on line three.",
+        ],
+    )
+    def test_unclosed_math_caps_at_eol(self, text: str) -> None:
+        spans = [s for _, _, s in resid.find_resid_spans(text)]
+        assert spans == [
+            "This is a clearly visible English residual prose sentence on line three"
+        ]
 
     def test_sweep_opts_default_max_tokens_is_8192(self) -> None:
         assert resid.SweepOpts().max_tokens == 8192  # noqa: PLR2004

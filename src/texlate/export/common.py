@@ -71,6 +71,45 @@ class ExportReport:
 #: ``export_*``/``translate_*`` 的 ``glossary`` 入参并集——归一处 ``coerce_glossary``。
 GlossaryArg = Glossary | Mapping[str, str] | str | Path
 
+
+@dataclass(frozen=True, slots=True)
+class ExportOptions:
+    """EPUB/DOCX 双语插译共享运行时选项（消除多层重复关键字透传）。"""
+
+    target_lang: str = "zh-CN"
+    state_dir: Path | None = None
+    glossary: GlossaryArg | None = None
+    on_result: Callable[[ChunkResult], None] | None = None
+    model: str | None = None
+    concurrency: int | None = None
+    cache: dict[str, str] | None = None
+
+
+def resolve_export_options(  # noqa: PLR0913 -- 向后兼容的公共关键字参数归一入口
+    options: ExportOptions | None = None,
+    *,
+    target_lang: str = "zh-CN",
+    state_dir: Path | None = None,
+    glossary: GlossaryArg | None = None,
+    on_result: Callable[[ChunkResult], None] | None = None,
+    model: str | None = None,
+    concurrency: int | None = None,
+    cache: dict[str, str] | None = None,
+) -> ExportOptions:
+    """优先使用显式 ``options``，否则由平铺关键字参数构造 :class:`ExportOptions`。"""
+    if options is not None:
+        return options
+    return ExportOptions(
+        target_lang=target_lang,
+        state_dir=state_dir,
+        glossary=glossary,
+        on_result=on_result,
+        model=model,
+        concurrency=concurrency,
+        cache=cache,
+    )
+
+
 #: ``target_lang`` 写回面的白名单形态（BCP47 子集）。``_restamp_opf`` 是正则
 #: 文本替换——不校验会把 ``zh<x="1">`` 这类值原样写进 OPF 造成 XML 注入。
 _LANG_SAFE_RE = re.compile(r"[\w-]+")
@@ -250,31 +289,20 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
     *,
     translator: Translator,
     store: StateStore,
-    glossary: GlossaryArg | None,
-    on_result: Callable[[ChunkResult], None] | None,
+    options: ExportOptions,
     apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
     save_fn: Callable[[int], None],
     lang: str | None = None,
-    concurrency: int | None = None,
-    cache: dict[str, str] | None = None,
     reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
 ) -> tuple[dict[str, ChunkResult], ApplyCounts]:
-    """原生异步 ``XlatPipeline`` 全编排 + 半成品落盘——EPUB/DOCX 两驱动共用核心。
-
-    直接 ``await pipe.run(chunks)``，不在运行中事件循环内嵌套 ``asyncio.run``；
-    统一注入散文领域提示词（``prompt_domain="prose"``）、目标语种 ``tgt_lang``、
-    可选段级缓存与可选前置 marker 调和钩子（仅 EPUB 等显式传入 ``reconcile_fn``
-    的驱动启用 ``[[TAG_n]]`` 调和与宽松校验，避免误伤 DOCX）。
-    Ctrl-C/异常按 ``store`` 已落盘译文回放 apply+save 后再抛（bbm
-    ``_save_temp_book`` 语义——半成品双语件总比没有强）。
-    """
-    g = coerce_glossary(glossary)
+    """原生异步 ``XlatPipeline`` 全编排 + 半成品落盘——EPUB/DOCX 两驱动共用核心。"""
+    g = coerce_glossary(options.glossary)
     cfg = PipelineConfig(
         tgt_lang=target_lang_name(lang),
         prompt_domain="prose",
     )
-    if concurrency is not None:
-        cfg.concurrency = max(1, concurrency)
+    if options.concurrency is not None:
+        cfg.concurrency = max(1, options.concurrency)
     auto_fn = getattr(translator, "auto_glossary_fn", None)
     if auto_fn is not None:
         cfg.auto_glossary_fn = cast(
@@ -286,8 +314,8 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
         state=store,
         glossary=g,
         validator=_export_validator if reconcile_fn is not None else None,
-        cache=cache,
-        on_result=on_result,
+        cache=options.cache,
+        on_result=options.on_result,
         reconcile_fn=reconcile_fn,
     )
     try:
@@ -313,10 +341,8 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
     dst: Path,
     translator: Translator,
     *,
+    options: ExportOptions,
     lang: str | None,
-    state_dir: Path | None,
-    glossary: GlossaryArg | None,
-    on_result: Callable[[ChunkResult], None] | None,
     chunks: list[ChunkIn],
     apply_fn: Callable[[Mapping[str, ChunkResult]], ApplyCounts],
     save_fn: Callable[[int], None],
@@ -324,16 +350,13 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
     fmt: str,
     documents: int,
     pipeline_version: str,
-    model: str | None = None,
-    concurrency: int | None = None,
-    cache: dict[str, str] | None = None,
     reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
 ) -> ExportReport:
     """原生异步枚举后段公共尾：``StateStore`` → ``adrive_pipeline`` → 清理 → ``ExportReport``。"""
-    state_dir = state_dir or dst.with_name(dst.name + ".state")
+    state_dir = options.state_dir or dst.with_name(dst.name + ".state")
     store = StateStore(
         state_dir,
-        model=_translator_model(translator, model),
+        model=_translator_model(translator, options.model),
         pipeline_version=pipeline_version,
         target_lang=target_lang_name(lang),
     )
@@ -342,13 +365,10 @@ async def arun_export(  # noqa: PLR0913 -- 双驱共享参数面（adrive_pipeli
             chunks,
             translator=translator,
             store=store,
-            glossary=glossary,
-            on_result=on_result,
+            options=options,
             apply_fn=apply_fn,
             save_fn=save_fn,
             lang=lang,
-            concurrency=concurrency,
-            cache=cache,
             reconcile_fn=reconcile_fn,
         )
     except RecursionError as e:

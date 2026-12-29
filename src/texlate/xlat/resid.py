@@ -40,11 +40,10 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.nets import technical_payload
-from texlate.core.texscan import mask_tex
+from texlate.core.texscan import mask_tex_and_math
 from texlate.core.text import CJK_RX
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.tables import MATH_ENVS
 from texlate.xlat import prompts
 from texlate.xlat.batch import (
     encode_batch_members,
@@ -105,20 +104,9 @@ _PARA_BOUND_RX: Final = re.compile(r"\n[ \t]*\n")
 #: 回译清理闸：span 嵌在 ``&``/``{}``/cs 邻域，回译带任一类结构符即弃。
 _ZH_BAD_RX: Final = re.compile(r"[\\{}&$%#^_~]|\[\[")
 
-_ENV_TAG_RX: Final = re.compile(r"\\(begin|end)\s*\{\s*([A-Za-z@*]+)\s*\}")
-#: 体文排除名单——数学族（``\text{}`` 内嵌英译了会出 tofu，数学域留英
-#: 合法）+ ``thebibliography``（``[[BIB_`` 豁免同源口径，文献留英合法）。
-_EXCL_ENVS: Final = set(MATH_ENVS) | {"thebibliography"}
-#: 行内数学开符——``\(...\)``/``\[...\]``/``$...$``/``$$...$$``；``\$``
-#: 转义符不配（前断言），``\\$`` 极端组合保守放行。
-_MATH_OPEN_RX: Final = re.compile(r"(?<!\\)(\$\$|\$)|\\[\[\(]")
-#: 预编译行内数学闭符表（外提避免在 ``_excl_math_regions`` 循环内反复 ``re.compile``）。
-_MATH_CLOSE_RX: Final[dict[str, re.Pattern[str]]] = {
-    r"\(": re.compile(r"\\\)"),
-    r"\[": re.compile(r"\\\]"),
-    "$": re.compile(r"(?<!\\)\$"),
-    "$$": re.compile(r"(?<!\\)\$\$"),
-}
+#: 文献环境体边界——``mask_tex_and_math`` 不覆盖 ``thebibliography``（bib 留英合法）。
+_BIB_BEGIN_RX: Final = re.compile(r"\\begin\s*\{\s*thebibliography\s*\}")
+_BIB_END_RX: Final = re.compile(r"\\end\s*\{\s*thebibliography\s*\}")
 
 #: 片首控制序列名——``\`` 切分后残片以 cs 名开头（``\item 散文``），剥掉
 #: cs 名 + 可选 ``*``+可选 ``[..]`` 参及后随空白，否则 ``\item`` 变 ``\中文``
@@ -402,53 +390,16 @@ class SweepOpts:
 DEFAULT_OPTS: Final = SweepOpts()
 
 
-def _excl_env_regions(masked: str) -> list[tuple[int, int]]:
-    r"""排除环境体区间——``\begin/\end`` 栈扫，名单 ``_EXCL_ENVS``。
-
-    非名单 env 照常入栈保持配对；同名近端配对，错位/未闭合名单体
-    遮到 EOF（bib 断尾常见，保守全丢）。verbatim/comment 族体已被
-    ``mask_tex`` 盖白——其中字面 ``\begin/\end`` 不可见，栈天然免疫。
-    """
-    stack: list[tuple[str, int]] = []
-    regions: list[tuple[int, int]] = []
-    for m in _ENV_TAG_RX.finditer(masked):
-        which, name = m.group(1), m.group(2)
-        if which == "begin":
-            stack.append((name, m.end()))
-            continue
-        for i in range(len(stack) - 1, -1, -1):
-            if stack[i][0] == name:
-                _n, body_start = stack[i]
-                if name in _EXCL_ENVS:
-                    regions.append((body_start, m.start()))
-                del stack[i:]
-                break
-    for name, body_start in stack:
-        if name in _EXCL_ENVS:
-            regions.append((body_start, len(masked)))
-    return regions
-
-
-def _excl_math_regions(masked: str) -> list[tuple[int, int]]:
-    r"""行内数学区间——``$..$``/``$$..$$``/``\(..\)``/``\[..\]`` 配对扫。
-
-    未闭合开符保守遮到行尾（字面 ``$`` 散兵不吞全文）。闭合查找使用模块级
-    预编译正则 ``_MATH_CLOSE_RX``，拒吃转义 ``\$``。
-    """
+def _excl_bib_regions(masked: str) -> list[tuple[int, int]]:
+    """``thebibliography`` 体区间（未闭合保守遮到 EOF）。"""
     regions: list[tuple[int, int]] = []
     pos = 0
-    while True:
-        m = _MATH_OPEN_RX.search(masked, pos)
-        if m is None:
-            return regions
-        cm = _MATH_CLOSE_RX[m.group(0)].search(masked, m.end())
-        if cm is None:
-            nl = masked.find("\n", m.start())
-            regions.append((m.start(), len(masked) if nl == -1 else nl))
-            pos = m.end()
-            continue
-        regions.append((m.start(), cm.end()))
-        pos = cm.end()
+    while (bm := _BIB_BEGIN_RX.search(masked, pos)) is not None:
+        em = _BIB_END_RX.search(masked, bm.end())
+        end = em.start() if em is not None else len(masked)
+        regions.append((bm.end(), end))
+        pos = em.end() if em is not None else len(masked)
+    return regions
 
 
 def _edge_bounds(run: str) -> tuple[int, int]:
@@ -494,29 +445,19 @@ def _span_ok(core: str) -> bool:
 
 
 def _mask_zones(text: str, base: str) -> str:
-    r"""全部哨兵面罩管道——``mask_tex`` 差区+排除 env/数学+键值参+键表。
-
-    返回等长工作文本：遮区逐位 ``\x00``/空白，可见面原样。
-    """
-    masked = "".join("\x00" if a != b else b for a, b in zip(text, base, strict=True))
-    chars = list(masked)
-    for s, e in _excl_env_regions(masked) + _excl_math_regions(masked):
-        chars[s:e] = [c if c in "\r\n" else " " for c in masked[s:e]]
-        if s < e:
-            chars[s] = chars[e - 1] = "\x00"
+    r"""全部哨兵面罩管道——``mask_tex_and_math`` 差区+文献体+键值参+键表。"""
+    chars = ["\x00" if a != b else b for a, b in zip(text, base, strict=True)]
     masked = "".join(chars)
+    for s, e in _excl_bib_regions(masked):
+        chars[s:e] = "\x00" * (e - s)
     for s, e in _brace_arg_spans(masked):
         chars[s:e] = "\x00" * (e - s)
-    masked = "".join(chars)
     for m in _KEY_ARG_RX.finditer(masked):
-        s, e = m.start(), m.end()
-        chars[s:e] = "\x00" * (e - s)
+        chars[m.start() : m.end()] = "\x00" * (m.end() - m.start())
+    # 括号配对与前导 cs lookbehind 须看到前序遮盖后的最新视图。
     masked = "".join(chars)
     pos = 0
-    while True:
-        m = _BRACKET_OPEN_RX.search(masked, pos)
-        if m is None:
-            break
+    while (m := _BRACKET_OPEN_RX.search(masked, pos)) is not None:
         pos = m.start() + 1  # 内层 ``[`` 照常再扫——``#1`` 形自败不罩
         if _PROSE_BRACKET_CS_RX.search(masked[max(0, m.start() - 72) : m.start()]):
             continue
@@ -595,11 +536,11 @@ def _balance_wrapper_span(
 def find_resid_spans(text: str) -> list[tuple[int, int, str]]:
     r"""残英 span 抽取：zh ``.tex`` 文本 → ``(start, end, span_text)`` 列表。
 
-    ``mask_tex`` 等长遮盖 + 行内无害排版壳（``\mbox``/``\textbf``/``\emph``
-    等）等长透传取位——span 落在原文坐标系，调用方按 ``end`` 降序回写。
+    ``mask_tex_and_math`` 等长遮盖 + 行内无害排版壳（``\mbox``/``\textbf``/
+    ``\emph`` 等）等长透传取位——span 落在原文坐标系，调用方按 ``end`` 降序回写。
     """
-    base = mask_tex(text)
-    if len(base) != len(text):  # mask_tex 等长契约违约——坐标系不可用，整文弃扫
+    base = mask_tex_and_math(text, unclosed_to_eol=True)
+    if len(base) != len(text):  # 等长契约违约——坐标系不可用，整文弃扫
         return []
     masked = _mask_zones(text, base)
     unwrapped, wrappers = _unwrap_transparent_inline(masked)
@@ -798,7 +739,136 @@ async def sweep_tree(  # noqa: PLR0913
     return metrics
 
 
-async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
+@dataclasses.dataclass
+class _SweepCtx:
+    """``sweep_chunks`` 执行态——收敛并发信号量、预算、缓存写入与批次二分方法。"""
+
+    translator: Translator
+    opts: SweepOpts
+    prefix: PaperPromptPrefix | None
+    cache: dict | None
+    seen_none: set[str] | None
+    cancelled: Callable[[], bool] | None
+    budget: BudgetGuard
+    sem: asyncio.Semaphore
+    metrics: dict[str, int]
+    table: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    aborted: bool = False
+
+    def cache_key(self, run: str) -> str:
+        return segment_key(
+            run,
+            _CACHE_ROLE,
+            masked_snapshot=self.prefix.cache_key if self.prefix else "",
+        )
+
+    def mark_none(self, runs: list[str]) -> None:
+        for r in runs:
+            self.table[r] = None
+
+    def record_result(self, run: str, raw_part: str) -> None:
+        zh = _clean_zh(clean_generated_spaces(run, decode_newlines(raw_part)))
+        if zh is not None and self.cache is not None:
+            self.cache[self.cache_key(run)] = zh
+        elif zh is None and self.seen_none is not None:
+            self.seen_none.add(run)
+        self.table[run] = zh
+
+    async def invoke(
+        self, system: str, user: str, prompt_cache_key: str | None
+    ) -> str | None:
+        async with self.sem:
+            if self.cancelled and self.cancelled():
+                raise asyncio.CancelledError
+            if self.aborted:
+                return None
+            with usage_stage("resid"):
+                return await asyncio.wait_for(
+                    call_translator(
+                        self.translator,
+                        system=system,
+                        user=user,
+                        temperature=self.opts.temperature,
+                        max_tokens=self.opts.max_tokens,
+                        prompt_cache_key=prompt_cache_key,
+                        reasoning_effort="none",
+                    ),
+                    timeout=self.opts.span_timeout,
+                )
+
+    async def translate_single(self, run: str) -> None:
+        if self.aborted or not self.budget.try_consume():
+            self.table[run] = None
+            return
+        system, user, prompt_cache_key = _resid_messages(
+            re.sub(r"\s+", " ", run), batch=False, prefix=self.prefix
+        )
+        try:
+            out = await self.invoke(system, user, prompt_cache_key)
+        except (AuthError, BillingError):
+            self.aborted = True
+            self.table[run] = None
+            return
+        except Exception:  # noqa: BLE001 — 单 span 败不拖篇，留英文
+            self.table[run] = None
+            return
+        if out is None:
+            self.table[run] = None
+            return
+        self.metrics["calls"] += 1
+        self.record_result(run, str(out))
+
+    async def request_batch(self, runs: list[str]) -> tuple[str, list[str] | None]:
+        """执行单次残英微批调用，返回 ``("ok", parts)`` / ``("bisect", None)`` / ``("skip", None)``。"""
+        payload, _members = encode_batch_members([re.sub(r"\s+", " ", r) for r in runs])
+        system, user, prompt_cache_key = _resid_messages(
+            payload, batch=True, prefix=self.prefix
+        )
+        try:
+            if len(runs) >= 2:  # noqa: PLR2004 -- 多成员批禁盲目合同重试，交由二分拆批
+                with no_contract_retry():
+                    raw = await self.invoke(system, user, prompt_cache_key)
+            else:
+                raw = await self.invoke(system, user, prompt_cache_key)
+        except (AuthError, BillingError):
+            self.aborted = True
+            return "skip", None
+        except _BISECT_ERRORS:
+            return "bisect", None
+        except Exception:  # noqa: BLE001 — 非合同违约类错误/超时不二分，跳过本批
+            return "skip", None
+        if raw is None:
+            return "skip", None
+        self.metrics["calls"] += 1
+        parts = parse_batch_response(str(raw), len(runs))
+        return ("bisect", None) if parts is None else ("ok", parts)
+
+    async def translate_batch(self, runs: list[str]) -> None:
+        if self.aborted:
+            self.mark_none(runs)
+            return
+        if len(runs) == 1:
+            await self.translate_single(runs[0])
+            return
+        if not self.budget.try_consume():
+            self.mark_none(runs)
+            return
+        status, parts = await self.request_batch(runs)
+        if status == "ok" and parts is not None:
+            for run, part in zip(runs, parts, strict=True):
+                self.record_result(run, part)
+            return
+        if status == "bisect" and not self.aborted:
+            mid = len(runs) // 2
+            await asyncio.gather(
+                self.translate_batch(runs[:mid]),
+                self.translate_batch(runs[mid:]),
+            )
+            return
+        self.mark_none(runs)
+
+
+async def sweep_chunks(  # noqa: PLR0913
     texts: Mapping[str, str],
     translator: Translator,
     opts: SweepOpts = DEFAULT_OPTS,
@@ -811,7 +881,7 @@ async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
     cancelled: Callable[[], bool] | None = None,
 ) -> tuple[dict[str, str], dict[str, int]]:
     """按唯一残英段微批请求，返回发生变化的完整块和本轮统计。"""
-    empty_metrics = {
+    metrics = {
         "files": 0,
         "spans": 0,
         "uniq": 0,
@@ -821,12 +891,11 @@ async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
         "replaced": 0,
     }
     if _is_english_target(target_lang, opts, prefix):
-        return {}, empty_metrics
+        return {}, metrics
 
     jobs = await asyncio.to_thread(_collect_jobs, texts, protected=protected)
     uniq = dict.fromkeys(run for _, _, spans in jobs for _, _, run in spans)
-    metrics = {
-        **empty_metrics,
+    metrics |= {
         "files": len(jobs),
         "spans": sum(len(s) for _p, _r, s in jobs),
         "uniq": len(uniq),
@@ -834,23 +903,28 @@ async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
     if not jobs:
         return {}, metrics
 
-    def cache_key(run: str) -> str:
-        return segment_key(
-            run, _CACHE_ROLE, masked_snapshot=prefix.cache_key if prefix else ""
-        )
-
-    table: dict[str, str | None] = {}
+    ctx = _SweepCtx(
+        translator=translator,
+        opts=opts,
+        prefix=prefix,
+        cache=cache,
+        seen_none=seen_none,
+        cancelled=cancelled,
+        budget=BudgetGuard.for_work_items(1, override=opts.max_calls),
+        sem=asyncio.Semaphore(max(1, opts.concurrency)),
+        metrics=metrics,
+    )
     pending: list[str] = []
     for run in uniq:
         if seen_none is not None and run in seen_none:
-            table[run] = None
+            ctx.table[run] = None
             continue
-        key = cache_key(run)
+        key = ctx.cache_key(run)
         if cache is not None and key in cache:
             zh = _clean_zh(str(cache[key]))
             if zh is not None:
                 metrics["cache_hits"] += 1
-                table[run] = zh
+                ctx.table[run] = zh
                 continue
         pending.append(run)
 
@@ -866,125 +940,18 @@ async def sweep_chunks(  # noqa: C901, PLR0913, PLR0915
         if pending
         else []
     )
-    budget = BudgetGuard.for_work_items(len(batches), override=opts.max_calls)
-    aborted = False
-    sem = asyncio.Semaphore(max(1, opts.concurrency))
-
-    def _mark_none(runs: list[str]) -> None:
-        for r in runs:
-            table[r] = None
-
-    def _record_result(run: str, raw_part: str) -> None:
-        zh = _clean_zh(clean_generated_spaces(run, decode_newlines(raw_part)))
-        if zh is not None and cache is not None:
-            cache[cache_key(run)] = zh
-        elif zh is None and seen_none is not None:
-            seen_none.add(run)
-        table[run] = zh
-
-    async def _invoke(system: str, user: str, cache_key: str | None) -> str | None:
-        async with sem:
-            if cancelled and cancelled():
-                raise asyncio.CancelledError
-            if aborted:
-                return None
-            with usage_stage("resid"):
-                return await asyncio.wait_for(
-                    call_translator(
-                        translator,
-                        system=system,
-                        user=user,
-                        temperature=opts.temperature,
-                        max_tokens=opts.max_tokens,
-                        prompt_cache_key=cache_key,
-                        reasoning_effort="none",
-                    ),
-                    timeout=opts.span_timeout,
-                )
-
-    async def _translate_single(run: str) -> None:
-        nonlocal aborted
-        if aborted or not budget.try_consume():
-            table[run] = None
-            return
-        system, user, cache_key = _resid_messages(
-            re.sub(r"\s+", " ", run), batch=False, prefix=prefix
-        )
-        try:
-            out = await _invoke(system, user, cache_key)
-        except (AuthError, BillingError):
-            aborted = True
-            table[run] = None
-            return
-        except Exception:  # noqa: BLE001 — 单 span 败不拖篇，留英文
-            table[run] = None
-            return
-        if out is None:
-            table[run] = None
-            return
-        metrics["calls"] += 1
-        _record_result(run, str(out))
-
-    async def _request_batch(runs: list[str]) -> tuple[str, list[str] | None]:
-        """执行单次残英微批调用，返回 ``("ok", parts)`` / ``("bisect", None)`` / ``("skip", None)``。"""
-        nonlocal aborted
-        payload, _members = encode_batch_members([re.sub(r"\s+", " ", r) for r in runs])
-        system, user, cache_key = _resid_messages(payload, batch=True, prefix=prefix)
-        try:
-            if len(runs) >= 2:  # noqa: PLR2004 -- 多成员批禁盲目合同重试，交由二分拆批
-                with no_contract_retry():
-                    raw = await _invoke(system, user, cache_key)
-            else:
-                raw = await _invoke(system, user, cache_key)
-        except (AuthError, BillingError):
-            aborted = True
-            return "skip", None
-        except _BISECT_ERRORS:
-            return "bisect", None
-        except Exception:  # noqa: BLE001 — 非合同违约类错误/超时不二分，跳过本批
-            return "skip", None
-        if raw is None:
-            return "skip", None
-        metrics["calls"] += 1
-        parts = parse_batch_response(str(raw), len(runs))
-        return ("bisect", None) if parts is None else ("ok", parts)
-
-    async def _translate_batch(runs: list[str]) -> None:
-        if aborted:
-            _mark_none(runs)
-            return
-        if len(runs) == 1:
-            await _translate_single(runs[0])
-            return
-        if not budget.try_consume():
-            _mark_none(runs)
-            return
-        status, parts = await _request_batch(runs)
-        if status == "ok" and parts is not None:
-            for run, part in zip(runs, parts, strict=True):
-                _record_result(run, part)
-            return
-        if status == "bisect" and not aborted:
-            mid = len(runs) // 2
-            await asyncio.gather(
-                _translate_batch(runs[:mid]),
-                _translate_batch(runs[mid:]),
-            )
-            return
-        _mark_none(runs)
-
+    ctx.budget = BudgetGuard.for_work_items(len(batches), override=opts.max_calls)
     if batches:
-        # 多批时先单飞最短批暖热 KV 缓存，再并发执行其余批次
         if len(batches) > 1:
             warmup_idx = min(
                 range(len(batches)),
                 key=lambda bi: sum(len(clean_for_pack[i]) for i in batches[bi]),
             )
             warmup_grp = batches.pop(warmup_idx)
-            await _translate_batch([pending[i] for i in warmup_grp])
+            await ctx.translate_batch([pending[i] for i in warmup_grp])
         if batches:
             await asyncio.gather(
-                *(_translate_batch([pending[i] for i in grp]) for grp in batches)
+                *(ctx.translate_batch([pending[i] for i in grp]) for grp in batches)
             )
 
-    return await asyncio.to_thread(_apply_jobs, jobs, table, metrics), metrics
+    return await asyncio.to_thread(_apply_jobs, jobs, ctx.table, metrics), metrics

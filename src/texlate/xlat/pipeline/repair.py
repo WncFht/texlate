@@ -39,6 +39,7 @@ from texlate.xlat.sent_groups import (
     annotate_source_sentences,
     parse_sentence_groups,
     sent_groups_enabled,
+    strip_sentence_markers,
 )
 from texlate.xlat.validate.main import pair_feedback
 
@@ -275,9 +276,98 @@ def bisect_text(
     return _split_core_with_sep(text, cut)
 
 
+@dataclass(slots=True)
+class FinalizedTranslation:
+    """译文解码、句标处理、审计校验、可选调和与 veto 判定产物。"""
+
+    translation: str
+    error: str
+    warnings: list[str]
+    sent_groups: list[list[int]] | None
+    veto_checked: bool
+
+
+def apply_reconcile(
+    chunk: ChunkIn,
+    zh: str,
+    *,
+    sent_groups: list[list[int]] | None,
+    veto_checked: bool,
+    reconcile_fn: Callable[[ChunkIn, str], str] | None,
+) -> tuple[str, list[list[int]] | None, bool]:
+    """执行可选 ``reconcile_fn``；若改写译文则清空 ``sent_groups`` 并作废 ``veto_checked``。"""
+    if reconcile_fn is None:
+        return zh, sent_groups, veto_checked
+    reconciled = reconcile_fn(chunk, zh)
+    if reconciled != zh:
+        return reconciled, None, False
+    return zh, sent_groups, veto_checked
+
+
+def finalize_translation(  # noqa: PLR0913 -- 后处理统一管道显式参数面
+    chunk: ChunkIn,
+    raw: str,
+    *,
+    src_text: str | None = None,
+    core_text: str | None = None,
+    audit_src: str,
+    repair_fn: Callable[[str, str], tuple[str, list[str]]] | None,
+    validate_fn: Callable[[str, str], str],
+    use_sent_groups: bool = False,
+    sent_spans: list[tuple[int, int]] | None = None,
+    strip_markers: bool = False,
+    reconcile_fn: Callable[[ChunkIn, str], str] | None = None,
+) -> FinalizedTranslation:
+    """统一译文收口：``decode_newlines → 句标解析/剥除 → assess_answer → reconcile → veto``。"""
+    text = chunk.content if src_text is None else src_text
+    core = text if core_text is None else core_text
+    decoded = placeholders.decode_newlines(raw)
+    sent_groups: list[list[int]] | None = None
+    if use_sent_groups:
+        if strip_markers:
+            clean_zh = strip_sentence_markers(decoded, src=core)
+        else:
+            clean_zh, sent_groups = parse_sentence_groups(
+                core, decoded, sent_spans or []
+            )
+    else:
+        clean_zh = decoded
+    candidate = clean_zh + text[len(core) :]
+    zh, err, warnings = assess_answer(
+        text,
+        candidate,
+        audit_err=bare_token_audit(audit_src, raw),
+        repair_fn=repair_fn,
+        validate_fn=validate_fn,
+    )
+    if err or zh != candidate:
+        sent_groups = None
+    veto_checked = (
+        not err
+        and validate_fn is pair_feedback
+        and zh == candidate
+        and text == chunk.content
+    )
+    if not err:
+        zh, sent_groups, veto_checked = apply_reconcile(
+            chunk,
+            zh,
+            sent_groups=sent_groups,
+            veto_checked=veto_checked,
+            reconcile_fn=reconcile_fn,
+        )
+    return FinalizedTranslation(
+        translation=zh,
+        error=err,
+        warnings=warnings,
+        sent_groups=sent_groups,
+        veto_checked=veto_checked,
+    )
+
+
 @dataclass
 class _ChunkCtx:
-    """单块翻译/修复运行上下文（支持对称子预算切分，防左半饿死右半）。"""
+    """单块翻译/修复运行上下文（扁平计数 + 显式分支 ``allowance`` 防并发二分抢额）。"""
 
     chunk: ChunkIn
     translator: Translator
@@ -287,60 +377,49 @@ class _ChunkCtx:
     validator: Callable[[str, str], str]
     repair_fn: Callable[[str, str], tuple[str, list[str]]] | None
     budget: BudgetGuard
+    batch_id: str = ""
     max_chunk_calls: int = MAX_REPAIR_CALLS_PER_CHUNK
     calls_made: int = 0
     budget_hit: bool = False
     warnings: list[str] = field(default_factory=list)
     sent_groups: list[list[int]] | None = None
-    _veto_checked: bool = False
-    _parent: _ChunkCtx | None = None
-    _local_cap: int | None = None
-    _local_used: int = 0
+    veto_checked: bool = False
 
     @property
-    def _root(self) -> _ChunkCtx:
-        cur = self
-        while cur._parent is not None:
-            cur = cur._parent
-        return cur
-
-    @property
-    def chunk_calls_left(self) -> int:
-        """当前分支剩余可用调用数（受本分支子配额与祖先/根块上限共同钳制）。"""
-        left = max(0, self.max_chunk_calls - self.calls_made)
-        if self._local_cap is not None:
-            left = min(left, max(0, self._local_cap - self._local_used))
-        if self._parent is not None:
-            left = min(left, self._parent.chunk_calls_left)
-        return left
+    def calls_left(self) -> int:
+        """本块剩余可用调用次数。"""
+        return max(0, self.max_chunk_calls - self.calls_made)
 
     def can_call(self, need: int = 1) -> bool:
-        """当前分支与全局预算是否均满足 ``need`` 次调用。"""
-        return self.chunk_calls_left >= need and self.budget.remaining >= need
+        """单块配额与全局预算是否均满足 ``need`` 次调用。"""
+        return self.calls_left >= need and self.budget.remaining >= need
 
-    def child(self, cap: int) -> _ChunkCtx:
-        """派生受独立上限 ``cap`` 约束的子上下文（并发二分时左右分支互不抢额）。"""
-        return _ChunkCtx(
-            chunk=self.chunk,
-            translator=self.translator,
-            slots=self.slots,
-            prefix=self.prefix,
-            cfg=self.cfg,
-            validator=self.validator,
-            repair_fn=self.repair_fn,
-            budget=self.budget,
-            max_chunk_calls=self.max_chunk_calls,
-            _parent=self,
-            _local_cap=max(0, cap),
+    def result(
+        self,
+        translation: str,
+        status: str,
+        *,
+        error_kind: str = "",
+        sent_groups: list[list[int]] | None = None,
+        veto_checked: bool = False,
+    ) -> ChunkResult:
+        """按当前上下文构建 ``ChunkResult``（fault 回退自动填入 ``skip_reason``）。"""
+        skip_reason = "; ".join(self.warnings) if status == "fault" else ""
+        res = ChunkResult(
+            chunk_id=self.chunk.chunk_id,
+            source=self.chunk.content,
+            translation=translation,
+            kind=self.chunk.kind,
+            status=status,
+            batch_id=self.batch_id,
+            skip_reason=skip_reason,
+            attempts=self.calls_made,
+            warnings=self.warnings,
+            error_kind=error_kind,
+            sent_groups=sent_groups,
         )
-
-    def _record_call(self) -> None:
-        if self._local_cap is not None:
-            self._local_used += 1
-        if self._parent is None:
-            self.calls_made += 1
-        else:
-            self._parent._record_call()  # noqa: SLF001 -- 同类父子预算链递推记账
+        res._veto_checked = veto_checked  # noqa: SLF001
+        return res
 
     @property
     def translation_only(self) -> bool:
@@ -353,56 +432,20 @@ class _ChunkCtx:
             prompt_domain=self.cfg.prompt_domain,
         )
 
-    def _finalize_translation(
-        self,
-        text: str,
-        core: str,
-        encoded: str,
-        raw: str,
-        sent_spans: list[tuple[int, int]],
-    ) -> tuple[str, str, list[str]]:
-        decoded = placeholders.decode_newlines(raw)
-        clean_zh, sent_groups = (
-            parse_sentence_groups(core, decoded, sent_spans)
-            if self.use_sent_groups
-            else (decoded, None)
-        )
-        candidate = clean_zh + text[len(core) :]
-        zh, err, warnings = assess_answer(
-            text,
-            candidate,
-            audit_err=bare_token_audit(encoded, raw),
-            repair_fn=self.repair_fn,
-            validate_fn=self.validator,
-        )
-        self._root.sent_groups = (
-            sent_groups
-            if (not err and sent_groups is not None and zh == candidate)
-            else None
-        )
-        self._root._veto_checked = (  # noqa: SLF001
-            not err
-            and self.validator is pair_feedback
-            and zh == candidate
-            and text == self.chunk.content
-        )
-        return zh, err, warnings
-
     async def translate_text(
         self,
         text: str,
         *,
         previous: tuple[str, str] | None = None,
         max_tokens: int | None = None,
+        record_meta: bool = True,
     ) -> tuple[str, str, list[str]] | None:
-        """首译、纠错和二分共用一次调用及校验。单段模型只看本次原文。"""
-        # 本地重试不让模型预测段尾缩进和换行，回填后仍执行完整对账。
+        """首译、纠错和二分共用一次调用及 ``finalize_translation`` 收口。"""
         core = text
         if self.translation_only and previous is not None:
             stripped = text.rstrip(" \t\r\n")
             if not stripped.endswith("\\"):
                 core = stripped
-        # 仅完整原块的首译附加句标，避免修复/二分片段破坏源句编号与偏移
         sent_src, sent_spans = (
             annotate_source_sentences(core, self.chunk.kind)
             if (
@@ -429,7 +472,21 @@ class _ChunkCtx:
             if restored is None:
                 return "", "temporary TeX marker mismatch", []
             raw = restored
-        return self._finalize_translation(text, core, encoded, raw, sent_spans)
+        fin = finalize_translation(
+            self.chunk,
+            raw,
+            src_text=text,
+            core_text=core,
+            audit_src=encoded,
+            repair_fn=self.repair_fn,
+            validate_fn=self.validator,
+            use_sent_groups=self.use_sent_groups,
+            sent_spans=sent_spans,
+        )
+        if record_meta:
+            self.sent_groups = fin.sent_groups
+            self.veto_checked = fin.veto_checked
+        return fin.translation, fin.error, fin.warnings
 
     async def invoke(
         self,
@@ -438,13 +495,13 @@ class _ChunkCtx:
         max_tokens: int | None = None,
         response_format: dict[str, str] | None = None,
     ) -> str | None:
-        """在分支子配额 + 单块上限 + 全局 ``BudgetGuard`` 三重约束下执行一次热前缀调用。"""
-        if self.chunk_calls_left < 1:
+        """在单块上限与全局 ``BudgetGuard`` 双重约束下执行一次热前缀调用。"""
+        if self.calls_left < 1:
             return None
         if not self.budget.try_consume():
-            self._root.budget_hit = True
+            self.budget_hit = True
             return None
-        self._record_call()
+        self.calls_made += 1
         async with self.slots:
             return await call_translator(
                 self.translator,
@@ -503,118 +560,120 @@ async def _bisect_pair_concurrent(  # noqa: PLR0913 -- 对称子预算并发二�
     on_trunc_only: bool,
     half_cap: int,
 ) -> tuple[str | None, str]:
-    """为左右半段分配对称子配额 ``half_cap`` 并经 ``asyncio.gather`` 并发翻译。"""
-    left_ctx = ctx.child(half_cap)
-    right_ctx = ctx.child(half_cap)
-    (l_zh, l_err), (r_zh, r_err) = await asyncio.gather(
+    """为左右半段分配互不抢额的对称配额 ``half_cap`` 并经 ``asyncio.gather`` 并发翻译。"""
+    (l_zh, l_err, l_w), (r_zh, r_err, r_w) = await asyncio.gather(
         _translate_piece_recursive(
-            left_ctx,
+            ctx,
             left,
             depth=depth,
             max_depth=max_depth,
             on_trunc_only=on_trunc_only,
+            allowance=half_cap,
         ),
         _translate_piece_recursive(
-            right_ctx,
+            ctx,
             right,
             depth=depth,
             max_depth=max_depth,
             on_trunc_only=on_trunc_only,
+            allowance=half_cap,
         ),
     )
-    ctx.warnings.extend(left_ctx.warnings)
-    ctx.warnings.extend(right_ctx.warnings)
+    ctx.warnings.extend(l_w)
+    ctx.warnings.extend(r_w)
     if l_zh is not None and r_zh is not None:
         return f"{l_zh}{sep}{r_zh}", ""
     return None, l_err or r_err or "bisect half failed"
 
 
-async def _translate_piece_recursive(  # noqa: C901, PLR0911 -- 递归并发二分 + 截断兜底状态机
+async def _try_16k_fallback(
+    ctx: _ChunkCtx,
+    text: str,
+    *,
+    allowance: int | None = None,
+    record_meta: bool = True,
+) -> tuple[str | None, str, list[str]]:
+    """不可二分（或达最大深度/余量不足）时的单次 ``SINGLE_TRUNC_FALLBACK_MAX_TOKENS`` 兜底。"""
+    fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
+    if (
+        ctx.translation_only
+        or fallback_toks <= ctx.cfg.max_tokens
+        or not ctx.can_call(1)
+        or (allowance is not None and allowance < 1)
+    ):
+        return None, "length truncated", []
+    try:
+        answer = await ctx.translate_text(
+            text, max_tokens=fallback_toks, record_meta=record_meta
+        )
+    except LengthTruncatedError as e:
+        return None, str(e), []
+    if answer is None:
+        return None, "budget exhausted", []
+    zh, err, w = answer
+    return (zh, "", w) if not err else (None, err, [])
+
+
+async def _translate_piece_recursive(  # noqa: PLR0913 -- 递归并发二分参数面
     ctx: _ChunkCtx,
     text: str,
     *,
     depth: int,
     max_depth: int,
     on_trunc_only: bool,
-) -> tuple[str | None, str]:
-    """递归按句并发二分翻译片段（受分支对称子配额与 ``max_depth`` 双重约束）。"""
+    allowance: int,
+) -> tuple[str | None, str, list[str]]:
+    """递归按句并发二分翻译片段（受分支独立 ``allowance`` 与 ``max_depth`` 双重约束）。"""
+    if allowance < 1:
+        return None, "budget exhausted", []
+    remaining_allowance = allowance - 1
+    allow_ws = False
+    err = ""
     try:
-        answer = await ctx.translate_text(text)
+        answer = await ctx.translate_text(text, record_meta=False)
     except LengthTruncatedError:
-        if depth < max_depth and (
-            parts := bisect_text(text, allow_whitespace_fallback=True)
-        ):
-            avail = min(ctx.chunk_calls_left, ctx.budget.remaining)
-            if avail >= 2:  # noqa: PLR2004 -- 左右各至少 1 次调用
-                left, sep, right = parts
-                return await _bisect_pair_concurrent(
-                    ctx,
-                    left,
-                    sep,
-                    right,
-                    depth=depth + 1,
-                    max_depth=max_depth,
-                    on_trunc_only=on_trunc_only,
-                    half_cap=max(1, avail // 2),
-                )
-        # 不可分或子配额不足继续二分：尝试单次 16384 兜底
-        fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
-        if (
-            not ctx.translation_only
-            and fallback_toks > ctx.cfg.max_tokens
-            and ctx.can_call(1)
-        ):
-            try:
-                second = await ctx.translate_text(text, max_tokens=fallback_toks)
-            except LengthTruncatedError as e:
-                return None, str(e)
-            if second is not None:
-                zh2, err2, w2 = second
-                if not err2:
-                    ctx.warnings.extend(w2)
-                    return zh2, ""
-                return None, err2
-        return None, "length truncated"
+        allow_ws = True
+        err = "length truncated"
+    else:
+        if answer is None:
+            return None, "budget exhausted", []
+        zh, err, w = answer
+        if not err:
+            return zh, "", w
 
-    if answer is None:
-        return None, "budget exhausted"
-    zh, err, w = answer
-    if not err:
-        ctx.warnings.extend(w)
-        return zh, ""
-
-    # 校验失败且允许进一步句界并发二分
     if (
-        not on_trunc_only
+        (allow_ws or not on_trunc_only)
         and depth < max_depth
-        and (parts := bisect_text(text, allow_whitespace_fallback=False))
+        and (parts := bisect_text(text, allow_whitespace_fallback=allow_ws))
+        and (avail := min(remaining_allowance, ctx.calls_left, ctx.budget.remaining))
+        >= 2  # noqa: PLR2004 -- 左右各至少 1 次调用
     ):
-        avail = min(ctx.chunk_calls_left, ctx.budget.remaining)
-        if avail >= 2:  # noqa: PLR2004 -- 左右各至少 1 次调用
-            left, sep, right = parts
-            return await _bisect_pair_concurrent(
-                ctx,
-                left,
-                sep,
-                right,
-                depth=depth + 1,
-                max_depth=max_depth,
-                on_trunc_only=False,
-                half_cap=max(1, avail // 2),
-            )
-    return None, err
+        left, sep, right = parts
+        merged, b_err = await _bisect_pair_concurrent(
+            ctx,
+            left,
+            sep,
+            right,
+            depth=depth + 1,
+            max_depth=max_depth,
+            on_trunc_only=on_trunc_only,
+            half_cap=avail // 2,
+        )
+        return merged, b_err, []
+    if allow_ws:
+        return await _try_16k_fallback(
+            ctx, text, allowance=remaining_allowance, record_meta=False
+        )
+    return None, err, []
 
 
-async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断并发二分与 16k 兜底出口
+async def _recover_k1_truncation(
     ctx: _ChunkCtx,
 ) -> tuple[str | None, str, str]:
-    """``K==1`` 截断恢复：优先按句并发二分（最大深度 2，对称子预算），不可分时单次抬至 16384。
-
-    返回 ``(zh | None, status_hint, err)``。
-    """
+    """``K==1`` 截断恢复：优先按句并发二分（最大深度 2，对称配额），不可分时单次抬至 16384。"""
     src = ctx.chunk.content
     with usage_stage("retry"):
-        avail = min(ctx.chunk_calls_left, ctx.budget.remaining)
+        avail = min(ctx.calls_left, ctx.budget.remaining)
         if (parts := bisect_text(src, allow_whitespace_fallback=True)) and avail >= 2:  # noqa: PLR2004
             left, sep, right = parts
             merged, b_err = await _bisect_pair_concurrent(
@@ -625,36 +684,30 @@ async def _recover_k1_truncation(  # noqa: PLR0911 -- K==1 截断并发二分与
                 depth=1,
                 max_depth=MAX_BISECT_DEPTH,
                 on_trunc_only=True,
-                half_cap=max(1, avail // 2),
+                half_cap=avail // 2,
             )
-            if merged is not None:
-                combined, err, w = assess_answer(
-                    src,
-                    merged,
-                    repair_fn=ctx.repair_fn,
-                    validate_fn=ctx.validator,
-                )
-                if not err:
-                    ctx.warnings.extend(w)
-                    ctx.warnings.append("k1 truncation rescued via sentence bisect")
-                    return combined, "partial", ""
-                return None, "", err
-            return None, "", b_err or "k1 bisect failed"
+            if merged is None:
+                return None, "", b_err or "k1 bisect failed"
+            combined, err, w = assess_answer(
+                src, merged, repair_fn=ctx.repair_fn, validate_fn=ctx.validator
+            )
+            if not err:
+                ctx.warnings.extend(w)
+                ctx.warnings.append("k1 truncation rescued via sentence bisect")
+                return combined, "partial", ""
+            return None, "", err
 
         # 不可切分时仅通用模型可追加输出预算。
-        if ctx.translation_only:
-            return None, "", "length truncated"
-        if not ctx.can_call(1):
-            return None, "", "budget exhausted on k1 truncation"
-        fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
-        try:
-            answer = await ctx.translate_text(src, max_tokens=fallback_toks)
-        except LengthTruncatedError as e:
-            return None, "", str(e)
-        if answer is None:
-            return None, "", "budget exhausted"
-        zh, err, w = answer
-        if not err:
+        if ctx.translation_only or not ctx.can_call(1):
+            reason = (
+                "length truncated"
+                if ctx.translation_only
+                else "budget exhausted on k1 truncation"
+            )
+            return None, "", reason
+        zh, err, w = await _try_16k_fallback(ctx, src, record_meta=True)
+        if zh is not None:
+            fallback_toks = max(ctx.cfg.max_tokens, SINGLE_TRUNC_FALLBACK_MAX_TOKENS)
             ctx.warnings.extend(w)
             ctx.warnings.append(
                 f"k1 unsplittable truncation rescued via max_tokens={fallback_toks}"
@@ -726,13 +779,126 @@ async def _try_hot_slots(  # noqa: C901, PLR0911 -- 单轮热前缀 slots 组装
     if err:
         ctx.warnings.append(f"slots assembled but still invalid: {err}")
         return None
-    ctx._veto_checked = ctx.validator is pair_feedback and candidate == assembled  # noqa: SLF001
+    ctx.veto_checked = ctx.validator is pair_feedback and candidate == assembled
     ctx.warnings.extend(w)
     ctx.warnings.append("slots fallback path rescued")
     return candidate
 
 
-async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- 有界单块状态机
+async def _try_hot_repair(
+    ctx: _ChunkCtx, prev_zh: str, prev_err: str
+) -> tuple[ChunkResult | None, str, str]:
+    """第 1 阶段修复：热前缀带错重试（附 ``render_value_context``）。"""
+    if not ctx.can_call(1):
+        return None, prev_zh, prev_err
+    try:
+        repaired = await ctx.translate_text(
+            ctx.chunk.content, previous=(prev_zh, prev_err)
+        )
+    except LengthTruncatedError:
+        ctx.warnings.append("repair truncated")
+        return None, prev_zh, prev_err
+    if repaired is None:
+        return None, prev_zh, prev_err
+    zh1, err1, w1 = repaired
+    if not err1:
+        ctx.warnings.extend(w1)
+        return ctx.result(zh1, "ok", veto_checked=ctx.veto_checked), zh1, ""
+    ctx.warnings.append(f"repair failed: {err1}")
+    return None, zh1, err1
+
+
+async def _try_bisect_repair(
+    ctx: _ChunkCtx, prev_zh: str, prev_err: str
+) -> tuple[ChunkResult | None, str, str]:
+    """第 2 阶段修复：按句并发二分（深度 1，左右对称配额各 1 次）。"""
+    if not ctx.can_call(2) or not (
+        parts := bisect_text(ctx.chunk.content, allow_whitespace_fallback=False)
+    ):
+        return None, prev_zh, prev_err
+    left, sep, right = parts
+    merged, piece_err = await _bisect_pair_concurrent(
+        ctx,
+        left,
+        sep,
+        right,
+        depth=1,
+        max_depth=_VALIDATION_BISECT_DEPTH,
+        on_trunc_only=False,
+        half_cap=1,
+    )
+    if merged is None:
+        ctx.warnings.append(f"sentence-bisect failed: {piece_err or 'piece error'}")
+        return None, prev_zh, prev_err
+    cand, b_err, b_w = assess_answer(
+        ctx.chunk.content,
+        merged,
+        repair_fn=ctx.repair_fn,
+        validate_fn=ctx.validator,
+    )
+    if not b_err:
+        ctx.warnings.extend(b_w)
+        ctx.warnings.append("sentence-bisect repair rescued")
+        return (
+            ctx.result(
+                cand,
+                "partial",
+                veto_checked=(ctx.validator is pair_feedback and cand == merged),
+            ),
+            cand,
+            "",
+        )
+    ctx.warnings.append(f"sentence-bisect failed: {b_err}")
+    return None, cand, b_err
+
+
+async def _run_initial_attempt(
+    ctx: _ChunkCtx,
+) -> tuple[ChunkResult | None, str, str]:
+    """执行首轮单块调用；截断时转 ``_recover_k1_truncation``。"""
+    src = ctx.chunk.content
+    try:
+        with usage_stage("translate"):
+            first = await ctx.translate_text(src)
+    except LengthTruncatedError as e:
+        zh_k1, status_k1, err_k1 = await _recover_k1_truncation(ctx)
+        if zh_k1 is not None:
+            return (
+                ctx.result(
+                    zh_k1,
+                    status_k1,
+                    sent_groups=ctx.sent_groups if status_k1 == "ok" else None,
+                    veto_checked=ctx.veto_checked if status_k1 == "ok" else False,
+                ),
+                "",
+                "",
+            )
+        ctx.warnings.append(f"k1 truncation exhausted: {err_k1 or e}")
+        return ctx.result(src, "fault", error_kind="provider"), "", ""
+    if first is None:
+        ctx.warnings.append("budget_guard_exceeded: fallback to original")
+        return ctx.result(src, "fault", error_kind="validate"), "", ""
+    zh0, err0, w0 = first
+    if not err0:
+        ctx.warnings.extend(w0)
+        return (
+            ctx.result(
+                zh0, "ok", sent_groups=ctx.sent_groups, veto_checked=ctx.veto_checked
+            ),
+            "",
+            "",
+        )
+    return None, zh0, err0
+
+
+async def _try_slots_repair(ctx: _ChunkCtx, *, lock_tex: bool) -> ChunkResult | None:
+    encoded = placeholders.encode_newlines(ctx.chunk.content)[0]
+    if (zh := await _try_hot_slots(ctx, encoded, lock_tex=lock_tex)) is None:
+        return None
+    return ctx.result(zh, "partial", veto_checked=ctx.veto_checked)
+
+
+async def translate_or_repair_chunk(  # noqa: PLR0913 -- 有界单块状态机入口
     c: ChunkIn,
     *,
     translator: Translator,
@@ -745,15 +911,7 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
     batch_id: str = "",
     initial_failure: tuple[str, str] | None = None,
 ) -> ChunkResult:
-    """KV 温热的有界单块翻译/修复入口（每块 ≤5 次调用，保 ``slots`` 可达）。
-
-    - ``initial_failure is None``：先执行首轮单块调用（截断时走 ``_recover_k1_truncation``）；
-    - 代码混排优先尝试一次本地槽位装配，失败后仍可纠错和二分；其余块按以下顺序修复：
-      1. 热前缀带错重试（附 ``render_value_context`` + 上轮错误）；
-      2. 按句并发二分（深度 1，左右对称子配额各 1 次，为 slots 预留预算）；
-      3. 热前缀 1 轮 ``slots``；
-      4. ``fallback_orig``。
-    """
+    """KV 温热的有界单块翻译/修复入口（每块 ≤5 次调用，保 ``slots`` 可达）。"""
     ctx = _ChunkCtx(
         chunk=c,
         translator=translator,
@@ -763,196 +921,35 @@ async def translate_or_repair_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, P
         validator=validator,
         repair_fn=repair_fn,
         budget=budget,
+        batch_id=batch_id,
     )
-    prev_zh = ""
-    prev_err = ""
-
-    # 0. 首轮单块调用（若由批内单块校验失败转入，则跳过首轮直接进修复）
     if initial_failure is not None:
         prev_zh, prev_err = initial_failure
     else:
-        try:
-            with usage_stage("translate"):
-                first = await ctx.translate_text(c.content)
-        except LengthTruncatedError as e:
-            zh_k1, status_k1, err_k1 = await _recover_k1_truncation(ctx)
-            if zh_k1 is not None:
-                return ChunkResult(
-                    chunk_id=c.chunk_id,
-                    source=c.content,
-                    translation=zh_k1,
-                    kind=c.kind,
-                    status=status_k1,
-                    batch_id=batch_id,
-                    attempts=ctx.calls_made,
-                    warnings=ctx.warnings,
-                    sent_groups=ctx.sent_groups if status_k1 == "ok" else None,
-                )
-            ctx.warnings.append(f"k1 truncation exhausted: {err_k1 or e}")
-            return ChunkResult(
-                chunk_id=c.chunk_id,
-                source=c.content,
-                translation=c.content,
-                kind=c.kind,
-                status="fault",
-                batch_id=batch_id,
-                skip_reason="; ".join(ctx.warnings),
-                attempts=ctx.calls_made,
-                warnings=ctx.warnings,
-                error_kind="provider",
-            )
-        if first is None:
-            ctx.warnings.append("budget_guard_exceeded: fallback to original")
-            return ChunkResult(
-                chunk_id=c.chunk_id,
-                source=c.content,
-                translation=c.content,
-                kind=c.kind,
-                status="fault",
-                batch_id=batch_id,
-                skip_reason="; ".join(ctx.warnings),
-                attempts=ctx.calls_made,
-                warnings=ctx.warnings,
-                error_kind="validate",
-            )
-        zh0, err0, w0 = first
-        if not err0:
-            ctx.warnings.extend(w0)
-            res = ChunkResult(
-                chunk_id=c.chunk_id,
-                source=c.content,
-                translation=zh0,
-                kind=c.kind,
-                status="ok",
-                batch_id=batch_id,
-                attempts=ctx.calls_made,
-                warnings=ctx.warnings,
-                sent_groups=ctx.sent_groups,
-            )
-            res._veto_checked = ctx._veto_checked  # noqa: SLF001
-            return res
-        prev_zh, prev_err = zh0, err0
+        initial_res, prev_zh, prev_err = await _run_initial_attempt(ctx)
+        if initial_res is not None:
+            return initial_res
 
-    # 代码混排块优先由本地装配不可变区间。通用散文保留整段纠错以允许语序变化。
     slots_first = not ctx.translation_only and "[[VERB_" in c.content
-
-    async def repair_slots() -> ChunkResult | None:
-        encoded = placeholders.encode_newlines(c.content)[0]
-        if (zh := await _try_hot_slots(ctx, encoded, lock_tex=slots_first)) is None:
-            return None
-        res = ChunkResult(
-            chunk_id=c.chunk_id,
-            source=c.content,
-            translation=zh,
-            kind=c.kind,
-            status="partial",
-            batch_id=batch_id,
-            attempts=ctx.calls_made,
-            warnings=ctx.warnings,
-        )
-        res._veto_checked = ctx._veto_checked  # noqa: SLF001
-        return res
-
     with usage_stage("retry"):
-        if slots_first and (recovered := await repair_slots()):
-            return recovered
-
-        # 1. 热前缀带错重试 + render_value_context
-        if ctx.can_call(1):
-            try:
-                repaired = await ctx.translate_text(
-                    c.content, previous=(prev_zh, prev_err)
-                )
-            except LengthTruncatedError:
-                repaired = None
-                ctx.warnings.append("repair truncated")
-            if repaired is not None:
-                zh1, err1, w1 = repaired
-                if not err1:
-                    ctx.warnings.extend(w1)
-                    res = ChunkResult(
-                        chunk_id=c.chunk_id,
-                        source=c.content,
-                        translation=zh1,
-                        kind=c.kind,
-                        status="ok",
-                        batch_id=batch_id,
-                        attempts=ctx.calls_made,
-                        warnings=ctx.warnings,
-                    )
-                    res._veto_checked = ctx._veto_checked  # noqa: SLF001
-                    return res
-                prev_zh, prev_err = zh1, err1
-                ctx.warnings.append(f"repair failed: {err1}")
-
-        # 2. 按句并发二分（深度 1，左右对称子配额各 1 次，为热 slots 预留额度）
-        if ctx.can_call(2) and (
-            parts := bisect_text(c.content, allow_whitespace_fallback=False)
-        ):
-            left, sep, right = parts
-            merged, piece_err = await _bisect_pair_concurrent(
-                ctx,
-                left,
-                sep,
-                right,
-                depth=1,
-                max_depth=_VALIDATION_BISECT_DEPTH,
-                on_trunc_only=False,
-                half_cap=1,
-            )
-            if merged is not None:
-                cand, b_err, b_w = assess_answer(
-                    c.content,
-                    merged,
-                    repair_fn=repair_fn,
-                    validate_fn=validator,
-                )
-                if not b_err:
-                    ctx.warnings.extend(b_w)
-                    ctx.warnings.append("sentence-bisect repair rescued")
-                    res = ChunkResult(
-                        chunk_id=c.chunk_id,
-                        source=c.content,
-                        translation=cand,
-                        kind=c.kind,
-                        status="partial",
-                        batch_id=batch_id,
-                        attempts=ctx.calls_made,
-                        warnings=ctx.warnings,
-                    )
-                    res._veto_checked = (  # noqa: SLF001
-                        validator is pair_feedback and cand == merged
-                    )
-                    return res
-                prev_zh, prev_err = cand, b_err
-                ctx.warnings.append(f"sentence-bisect failed: {b_err}")
-            else:
-                ctx.warnings.append(
-                    f"sentence-bisect failed: {piece_err or 'piece error'}"
-                )
-
+        if slots_first and (res := await _try_slots_repair(ctx, lock_tex=True)):
+            return res
+        res, prev_zh, prev_err = await _try_hot_repair(ctx, prev_zh, prev_err)
+        if res is not None:
+            return res
+        res, prev_zh, prev_err = await _try_bisect_repair(ctx, prev_zh, prev_err)
+        if res is not None:
+            return res
         if (
             not ctx.translation_only
             and not slots_first
-            and (recovered := await repair_slots())
+            and (res := await _try_slots_repair(ctx, lock_tex=False))
         ):
-            return recovered
+            return res
 
-    # 4. 全部修复路径耗尽或预算耗尽 → fallback_orig
     if ctx.budget_hit:
         ctx.warnings.append("budget_guard_exceeded: fallback to original")
     if prev_zh:
         ctx.warnings.append(f"best-effort zh (unspliced): {prev_zh[:200]}")
     ctx.warnings.append("all repair stages exhausted → fallback to original")
-    return ChunkResult(
-        chunk_id=c.chunk_id,
-        source=c.content,
-        translation=c.content,
-        kind=c.kind,
-        status="fault",
-        batch_id=batch_id,
-        skip_reason="; ".join(ctx.warnings),
-        attempts=ctx.calls_made,
-        warnings=ctx.warnings,
-        error_kind="validate",
-    )
+    return ctx.result(c.content, "fault", error_kind="validate")

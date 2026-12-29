@@ -1,19 +1,16 @@
-"""L2 管线类型化配置、回调接口、状态映射与扫描/术语表辅助（``pipeline/config.py``）。
+"""L2 管线类型化配置、回调接口、异常与策略（``pipeline/config.py``）。
 
 严格位于 L2 层：仅导入 ``core`` 与 L1 领域包，不依赖 ``server`` 或 ``cli``。
+分块、术语表、冻结前缀与用量计量辅助分别收口于 ``_chunks.py`` 与 ``_xlat_support.py``，
+此处按静态导入重导出以维持稳定公共面。
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
-from contextlib import suppress
+import asyncio
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from texlate.compile.mainfile import find_main_tex
 from texlate.core.config import (
     ENV_FRONT_MATTER,
     ENV_NO_FIXLOOP,
@@ -22,29 +19,45 @@ from texlate.core.config import (
     env_str,
     opt_switch,
 )
-from texlate.core.fs import atomic_json, safe_is_file, safe_resolve
-from texlate.latex.api import scan_tex_tree
-from texlate.xlat.pipeline import chunk_to_in
+from texlate.pipeline._chunks import (
+    chunk_db_id,
+    chunk_error_code,
+    delivered,
+    delivered_db,
+    dual_chunk_row,
+    md_member_name,
+    pdf_pages,
+    scan_tree,
+    zh_slot,
+)
+from texlate.pipeline._xlat_support import (
+    PROMPT_PREFIX_FILE,
+    auto_glossary_fn,
+    drain_usage_meter,
+    load_glossary,
+    load_prompt_prefix,
+    materialize_prompt_prefix,
+    new_usage_meter,
+    resolve_glossary_layers,
+    resolve_glossary_path,
+    resolve_prompt_prefix,
+    save_prompt_prefix,
+    translator_clients,
+    usage_cache_hit_rate,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
 
     from texlate.compile.engine import Engine
     from texlate.compile.fixops.types import LlmHook
     from texlate.compile.judge import Verdict
-    from texlate.core.models import ChunkIn
-    from texlate.latex.model import ScanResult
-    from texlate.xlat.client import ChatClient, UsageRecord
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import ChunkResult
-    from texlate.xlat.prompts import PaperPromptPrefix
-    from texlate.xlat.state import ChunkRecord
 
 #: L2 各管线共享的目标语言白名单（TeX / HTML / DOCX / EPUB / PDF）。
 TARGET_LANGS: Final[frozenset[str]] = frozenset({"zh-CN", "zh-TW", "en"})
-
-#: 冻结论文级前置 Prompt 的持久化文件名（位于 ``export-state/`` 目录下）。
-PROMPT_PREFIX_FILE: Final = "prefix.json"
 
 #: 前言要素开关白名单（供 ``options.front_matter`` 与 ``TEXLATE_FRONT_MATTER`` 使用）。
 FRONT_MATTER_NAMES: Final[frozenset[str]] = frozenset({"abstract", "title", "author"})
@@ -54,20 +67,6 @@ _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
     "title": True,
     "author": False,
 }
-
-#: 数据库分块状态与 XlatPipeline 状态的双向映射。
-DB_TO_PIPE: Final[dict[str, str]] = {
-    "ok": "ok",
-    "fallback_orig": "skipped",
-    "failed": "fault",
-}
-PIPE_TO_DB: Final[dict[str, str]] = {
-    "ok": "ok",
-    "partial": "ok",
-    "skipped": "fallback_orig",
-    "fault": "failed",
-}
-FAILED_DB: Final[frozenset[str]] = frozenset({"fallback_orig", "failed"})
 
 #: 不纳入 zh-src.zip 与 fix-overlay 差异对比的阶段哨兵文件。
 SENTINELS: Final[frozenset[str]] = frozenset(
@@ -209,375 +208,6 @@ def reject_verdict(verdict: object) -> bool:
     return str(verdict or "").startswith("reject:")
 
 
-# ---------------------------------------------------------------- 分块状态辅助
-
-
-def chunk_db_id(src_file: str, byte_start: int, byte_end: int) -> str:
-    """由 ``src_file:byte_start:byte_end`` 生成稳定的 24 位十六进制分块 ID。"""
-    return hashlib.sha256(f"{src_file}:{byte_start}:{byte_end}".encode()).hexdigest()[
-        :24
-    ]
-
-
-def delivered(status: str, translation: object) -> bool:
-    """判定 XlatPipeline 结果是否已交付有效译文（``ok``/``partial`` 且非空）。"""
-    return (
-        status in ("ok", "partial")
-        and isinstance(translation, str)
-        and bool(translation)
-    )
-
-
-def delivered_db(status: str, translation: object) -> bool:
-    """判定数据库分块行是否已交付有效译文（``status == 'ok'`` 且非空）。"""
-    return status == "ok" and isinstance(translation, str) and bool(translation)
-
-
-def zh_slot(row: Mapping[str, Any]) -> str:
-    """从分块行提取可交付译文，非 ok 或非字符串返回空串。"""
-    t = row.get("translation")
-    return (
-        t
-        if delivered_db(str(row.get("status") or ""), t) and isinstance(t, str)
-        else ""
-    )
-
-
-def chunk_error_code(rec: ChunkResult | ChunkRecord) -> str | None:
-    """将 ``ChunkResult``/``ChunkRecord`` 的失败状态映射为规范错误码。"""
-    if rec.error_kind in ("auth", "provider", "crash"):
-        return {
-            "auth": "provider_auth",
-            "provider": "provider_error",
-            "crash": "internal",
-        }[rec.error_kind]
-    if rec.fell_back:
-        if "placeholder" in rec.skip_reason:
-            return "placeholder_mismatch"
-        return "validate"
-    if rec.status == "fault":
-        return "validate" if rec.error_kind == "validate" else "provider_error"
-    return None
-
-
-def dual_chunk_row(r: Mapping[str, Any]) -> dict[str, Any]:
-    """将分块行字典投影为 ``dual.json`` 的 ``chunks[]`` 条目格式。"""
-    return {
-        "seq": r["seq"],
-        "chunk_id": r["chunk_id"],
-        "src_file": r["src_file"],
-        "en": r["src_text"],
-        "zh": zh_slot(r),
-        "kind": r["kind"],
-        "status": str(r["status"]),
-    }
-
-
-# ---------------------------------------------------------------- 扫描与术语表辅助
-
-
-def scan_tree(
-    root: Path,
-    *,
-    front_matter: frozenset[str] = frozenset(),
-    main: Path | None = None,
-) -> tuple[list[tuple[Path, ScanResult]], list[ChunkIn], list[str], list[str]]:
-    """调用 ``latex.api.scan_tex_tree`` 扫描 ``.tex`` 工程，返回 ``(scans, chunks, fault, support)``。"""
-    if main is None:
-        main = find_main_tex(root)
-    tree = scan_tex_tree(root, main=main, front_matter=front_matter)
-    scans: list[tuple[Path, ScanResult]] = []
-    chunks: list[ChunkIn] = []
-    for f, _rel, res in tree.parsed:
-        idx = len(scans)
-        scans.append((f, res))
-        chunks.extend(
-            chunk_to_in(c, chunk_id=f"{idx}:{c.id}", ph_map=res.ph_map)
-            for c in res.chunks
-        )
-    return scans, chunks, [rel for rel, _exc in tree.fault], tree.support
-
-
-def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
-    """容错解析任务表 ``*_json`` 字段为字典（损坏或非对象返回 ``{}``）。"""
-    try:
-        data = json.loads(str(row.get(key) or "{}"))
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def resolve_glossary_path(gpath: str, glossary_dir: str, base_dir: Path) -> Path | None:
-    """在受限根目录（依次为 ``base_dir``、``glossary_dir``）内解析相对术语表路径。"""
-    rel = Path(gpath)
-    if rel.is_absolute() or ".." in rel.parts:
-        return None
-    roots = [safe_resolve(base_dir)]
-    if glossary_dir:
-        with suppress(OSError, RuntimeError, ValueError):
-            roots.append(safe_resolve(Path(glossary_dir).expanduser()))
-    for base in roots:
-        if base is None:
-            continue
-        cand = safe_resolve(base / rel)
-        if cand is not None and cand.is_relative_to(base) and safe_is_file(cand):
-            return cand
-    return None
-
-
-def resolve_glossary_layers(
-    base_dir: Path,
-    *,
-    gpath: str = "",
-    gdir: str = "",
-    confined: bool = True,
-) -> tuple[Path | None, Path | None, bool]:
-    """解析任务的 ``(user_layer, local_layer, user_rejected)`` 术语表路径。
-
-    ``confined=True``（服务端/管线默认）严格限制 ``gpath`` 在 ``base_dir`` / ``gdir`` 内；
-    ``confined=False``（CLI 本地打包）允许展开用户主目录路径。
-    """
-    from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME  # noqa: PLC0415
-
-    user_layer: Path | None = None
-    user_rejected = False
-    if gpath:
-        if confined:
-            user_layer = resolve_glossary_path(gpath, gdir, base_dir)
-        else:
-            cand = Path(gpath).expanduser()
-            user_layer = cand if safe_is_file(cand) else None
-        if user_layer is None:
-            user_rejected = True
-    local = base_dir / LOCAL_GLOSSARY_NAME
-    local_layer = local if safe_is_file(local) else None
-    return user_layer, local_layer, user_rejected
-
-
-def load_glossary(  # noqa: PLR0913 -- 显式分层术语表入参
-    base_dir: Path,
-    *,
-    gpath: str = "",
-    gdir: str = "",
-    categories: Sequence[str] = (),
-    on_warning: Callable[[str, str], None] | None = None,
-    on_error: Callable[[Exception], None] | None = None,
-) -> Glossary | None:
-    """按内建 + 学科分类 + 用户层 + 工程本地层加载并合并 ``Glossary``。"""
-    from texlate.xlat.glossary import Glossary  # noqa: PLC0415
-
-    user_path, local_path, rejected = resolve_glossary_layers(
-        base_dir, gpath=gpath, gdir=gdir, confined=True
-    )
-    if rejected and on_warning is not None:
-        on_warning("glossary_rejected", f"glossary 不在允许根内或不存在: {gpath!r}")
-    cats = [c for c in categories if isinstance(c, str)]
-    try:
-        if user_path is not None:
-            return Glossary.load(
-                user_path=user_path, local_path=local_path, categories=cats
-            )
-        return Glossary.load(local_path=local_path, categories=cats)
-    except Exception as e:  # noqa: BLE001
-        if on_error is not None:
-            on_error(e)
-        return None
-
-
-def auto_glossary_fn(
-    client: ChatClient | None,
-    model: str,
-    memo: dict[str, Any] | None = None,
-    memo_key: str = "terms",
-    reasoning_effort: str = "",
-) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
-    """为 ``XlatPipeline`` 构造带缓存的自动术语抽取回调。"""
-    if client is None:
-        return None
-    store: dict[str, Any] = {} if memo is None else memo
-
-    async def _fn(texts: list[str]) -> dict[str, str]:
-        from texlate.xlat.autogloss import extract_terms  # noqa: PLC0415
-
-        if memo_key not in store:
-            store[memo_key] = await extract_terms(
-                texts,
-                client,
-                model=model,
-                reasoning_effort=reasoning_effort,
-            )
-        return store[memo_key]
-
-    return _fn
-
-
-def _blank_stage_usage() -> dict[str, Any]:
-    return {
-        "calls": 0,
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "cached_tokens": 0,
-        "cache_write_tokens": 0,
-        "reasoning_tokens": 0,
-        "truncated_calls": 0,
-        "latency_s": 0.0,
-    }
-
-
-def new_usage_meter() -> tuple[dict[str, Any], Callable[[UsageRecord], None]]:
-    """创建用量累计字典及对应的 ``ChatClient.usage_sink`` 回调。
-
-    统一累计调用次数、输入/输出/缓存读取/缓存写入/思考 token、截断次数与分阶段明细 ``by_stage``。
-    """
-    meter: dict[str, Any] = {
-        **_blank_stage_usage(),
-        "by_stage": {},
-    }
-
-    def sink(rec: UsageRecord) -> None:
-        prompt = int(rec.get("prompt_tokens", 0) or 0)
-        completion = int(rec.get("completion_tokens", 0) or 0)
-        cached = int(rec.get("cached_tokens", 0) or 0)
-        cache_write = int(rec.get("cache_write_tokens", 0) or 0)
-        reasoning = int(rec.get("reasoning_tokens", 0) or 0)
-        latency = float(rec.get("latency_s", 0.0) or 0.0)
-        stage = str(rec.get("stage") or "translate")
-        outcome = str(rec.get("outcome") or "ok")
-        is_trunc = 1 if outcome == "truncated" else 0
-
-        meter["calls"] += 1
-        meter["prompt_tokens"] += prompt
-        meter["completion_tokens"] += completion
-        meter["cached_tokens"] += cached
-        meter["cache_write_tokens"] += cache_write
-        meter["reasoning_tokens"] += reasoning
-        meter["truncated_calls"] += is_trunc
-        meter["latency_s"] += latency
-
-        by_stage: dict[str, dict[str, Any]] = meter["by_stage"]
-        st = by_stage.get(stage)
-        if st is None:
-            st = _blank_stage_usage()
-            by_stage[stage] = st
-        st["calls"] += 1
-        st["prompt_tokens"] += prompt
-        st["completion_tokens"] += completion
-        st["cached_tokens"] += cached
-        st["cache_write_tokens"] += cache_write
-        st["reasoning_tokens"] += reasoning
-        st["truncated_calls"] += is_trunc
-        st["latency_s"] += latency
-
-    return meter, sink
-
-
-def save_prompt_prefix(path: Path, prefix: PaperPromptPrefix) -> None:
-    """将冻结的 ``PaperPromptPrefix`` 原子持久化至 ``export-state/prefix.json``。"""
-    atomic_json(path, prefix.to_dict())
-
-
-def load_prompt_prefix(path: Path) -> PaperPromptPrefix | None:
-    """从磁盘加载已持久化的 ``PaperPromptPrefix``；文件缺失或损坏时返回 ``None``。"""
-    from texlate.xlat.prompts import PaperPromptPrefix  # noqa: PLC0415
-
-    if not safe_is_file(path):
-        return None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(raw, dict):
-        return None
-    try:
-        loaded = PaperPromptPrefix.from_dict(raw)
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not loaded.system or not loaded.cache_key:
-        return None
-    return loaded
-
-
-def materialize_prompt_prefix(  # noqa: PLR0913 -- 重建冻结前缀可选参数面
-    chunk_rows: Sequence[Mapping[str, Any]],
-    *,
-    tgt_lang: str,
-    src_lang: str = "English",
-    glossary: Glossary | None = None,
-    auto_terms: Mapping[str, str] | None = None,
-    prompt_domain: Literal["latex", "prose"] = "latex",
-    context_guidance: bool = True,
-) -> PaperPromptPrefix:
-    """当 ``prefix.json`` 缺席时，根据分块输入、自动/人工术语表重建 ``PaperPromptPrefix``。"""
-    from texlate.xlat.prompts import document_prefix  # noqa: PLC0415
-
-    return document_prefix(
-        ((str(r.get("kind") or ""), str(r.get("src_text") or "")) for r in chunk_rows),
-        src_lang=src_lang,
-        tgt_lang=tgt_lang,
-        glossary=glossary,
-        auto_terms=auto_terms,
-        prompt_domain=prompt_domain,
-        context_guidance=context_guidance,
-    )
-
-
-def drain_usage_meter(meter: dict[str, Any]) -> dict[str, Any]:
-    """取出当前用量快照并清零计数器，确保多阶段增量落库不重复计账。"""
-    snap: dict[str, Any] = {
-        "calls": int(meter.get("calls", 0) or 0),
-        "prompt_tokens": int(meter.get("prompt_tokens", 0) or 0),
-        "completion_tokens": int(meter.get("completion_tokens", 0) or 0),
-        "cached_tokens": int(meter.get("cached_tokens", 0) or 0),
-        "cache_write_tokens": int(meter.get("cache_write_tokens", 0) or 0),
-        "reasoning_tokens": int(meter.get("reasoning_tokens", 0) or 0),
-        "truncated_calls": int(meter.get("truncated_calls", 0) or 0),
-        "latency_s": float(meter.get("latency_s", 0.0) or 0.0),
-        "by_stage": {
-            str(k): dict(v)
-            for k, v in (meter.get("by_stage") or {}).items()
-            if isinstance(v, dict)
-        },
-    }
-    meter.update(_blank_stage_usage())
-    meter["by_stage"] = {}
-    return snap
-
-
-def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
-    """计算输入缓存命中率（范围 ``0.0..1.0``，保留 4 位小数）。"""
-    if prompt_tokens <= 0 or cached_tokens <= 0:
-        return 0.0
-    return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
-
-
-def pdf_pages(pdf: Path) -> int:
-    """使用 pypdf 统计 PDF 页数（读取失败或缺失时返回 0）。"""
-    try:
-        from pypdf import PdfReader  # noqa: PLC0415
-
-        return len(PdfReader(str(pdf)).pages)
-    except Exception:  # noqa: BLE001
-        return 0
-
-
-def md_member_name(src_file: str, seen: set[str]) -> str:
-    """将 TeX 源文件路径规范化为安全且唯一的 ``.md`` 压缩包成员名。"""
-    parts = [
-        p
-        for p in PurePosixPath(src_file.replace("\\", "/")).parts
-        if p not in ("", ".", "..") and not p.endswith(":")
-    ]
-    name = "/".join(parts) or "document"
-    name = re.sub(r"\.(?:tex|ltx|latex|txt)$", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"[^A-Za-z0-9_./+-]", "_", name).strip("/") or "document"
-    cand, n = name + ".md", 1
-    while cand in seen:
-        n += 1
-        cand = f"{name}~{n}.md"
-    seen.add(cand)
-    return cand
-
-
 # ---------------------------------------------------------------- 报告槽、回调、配置与结果
 
 
@@ -665,6 +295,11 @@ class PipelineCallbacks:
         """若已触发协作式取消则返回 ``True``。"""
         return bool(self.should_cancel is not None and self.should_cancel())
 
+    def check_cancelled(self) -> None:
+        """若已触发协作式取消则抛出 ``asyncio.CancelledError``。"""
+        if self.cancelled():
+            raise asyncio.CancelledError
+
     def sink_event(self, kind: str, payload: dict[str, Any]) -> None:
         """向已配置的事件槽发送结构化遥测事件。"""
         self.sink.event(kind, payload)
@@ -720,12 +355,10 @@ class RunResult:
 
 
 __all__ = [
-    "DB_TO_PIPE",
-    "FAILED_DB",
+    "ENV_FRONT_MATTER",
     "FIX_OVERLAY_EXTS",
     "FRONT_MATTER_NAMES",
     "NULL_SINK",
-    "PIPE_TO_DB",
     "PROMPT_PREFIX_FILE",
     "SENTINELS",
     "TARGET_LANGS",
@@ -758,10 +391,11 @@ __all__ = [
     "reject_verdict",
     "resolve_glossary_layers",
     "resolve_glossary_path",
-    "row_json",
+    "resolve_prompt_prefix",
     "save_prompt_prefix",
     "scan_tree",
     "tgt_lang_name",
+    "translator_clients",
     "usage_cache_hit_rate",
     "zh_slot",
 ]

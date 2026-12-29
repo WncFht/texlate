@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import secrets
 import stat as stat_mod
 from pathlib import PurePosixPath
@@ -33,14 +34,62 @@ from texlate.server.schemas.common import (
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Iterable, Sized
+    from collections.abc import Iterable, Mapping, Sized
     from contextlib import AbstractContextManager
     from pathlib import Path
 
     from texlate.server.store import Store
 
+
+def _sql_str_list(items: Iterable[str]) -> str:
+    """渲染 SQL 字符串字面量列表（``'a','b'``）——仅染内部枚举常量，外部输入禁入。"""
+    return ",".join(f"'{s}'" for s in items)
+
+
+#: cache_key 占用态有序元组 = ``ACTIVE_STATUSES ∪ {"interrupted"}``。
+#: 与 DDL ``uq_tasks_cachekey_active`` 谓词同源同序渲染，确保 SQLite 认部分索引蕴涵。
+_CACHE_KEY_HELD_STATUSES: Final[tuple[str, ...]] = (*_ACTIVE_STATUSES, "interrupted")
+
+#: 可阅读判定 SQL 片段（表别名约定为 ``t``），供 ``_tasks.py`` 与 ``_usage.py`` 共用。
+_READABLE_SQL: Final = (
+    "(EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id AND f.kind='dual_json')"
+    " AND EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id"
+    " AND f.kind IN ('zh_pdf','zh_html'))) AS readable"
+)
+
+#: 数据库分块状态与 XlatPipeline 状态的双向映射。
+DB_TO_PIPE: Final[dict[str, str]] = {
+    "ok": "ok",
+    "fallback_orig": "skipped",
+    "failed": "fault",
+}
+PIPE_TO_DB: Final[dict[str, str]] = {
+    "ok": "ok",
+    "partial": "ok",
+    "skipped": "fallback_orig",
+    "fault": "failed",
+}
+FAILED_DB: Final[frozenset[str]] = frozenset({"fallback_orig", "failed"})
+
+
+def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """容错解析任务表 ``*_json`` 字段为字典（损坏或非对象返回 ``{}``）。"""
+    try:
+        data = json.loads(str(row.get(key) or "{}"))
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
+    """计算输入缓存命中率（范围 ``0.0..1.0``，保留 4 位小数）。"""
+    if prompt_tokens <= 0 or cached_tokens <= 0:
+        return 0.0
+    return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
+
+
 #: §3.2 DDL（可直接执行；外键 + 部分唯一索引压实 reuse 语义）
-DDL = """
+DDL = f"""
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
@@ -57,8 +106,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   main_tex      TEXT NOT NULL DEFAULT '',
   target_lang   TEXT NOT NULL,
   model         TEXT NOT NULL,
-  config_json   TEXT NOT NULL DEFAULT '{}',
-  options_json  TEXT NOT NULL DEFAULT '{}',
+  config_json   TEXT NOT NULL DEFAULT '{{}}',
+  options_json  TEXT NOT NULL DEFAULT '{{}}',
   auth_source   TEXT NOT NULL DEFAULT 'none',
   tenant        TEXT NOT NULL DEFAULT 'local',
   cache_key     TEXT,
@@ -83,7 +132,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status  ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_tenant  ON tasks(tenant, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_cachekey_active
   ON tasks(cache_key) WHERE status IN
-  ('queued','fetching','parsing','translating','compiling','interrupted');
+  ({_sql_str_list(_CACHE_KEY_HELD_STATUSES)});
 -- 终态臂 find_reusable 查不了上面的 ACTIVE 部分唯一索引——无此索引则
 -- cache_key 等值查是全表扫（建行热路径，每次 create 都来）
 CREATE INDEX IF NOT EXISTS idx_tasks_cachekey
@@ -154,7 +203,7 @@ CREATE TABLE IF NOT EXISTS task_usage (
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
   truncated_calls    INTEGER NOT NULL DEFAULT 0,
-  by_stage_json      TEXT NOT NULL DEFAULT '{}',
+  by_stage_json      TEXT NOT NULL DEFAULT '{{}}',
   latency_s          REAL NOT NULL DEFAULT 0,
   updated_at         REAL NOT NULL
 );
@@ -214,11 +263,6 @@ def _qmarks(items: Sized) -> str:
 def _set_clause(fields: dict[str, Any]) -> str:
     """UPDATE SET 子句（``k = ?`` 逗号串）——键名全为调用方内部白名单。"""
     return ", ".join(f"{k} = ?" for k in fields)
-
-
-def _sql_str_list(items: Iterable[str]) -> str:
-    """渲染 SQL 字符串字面量列表（``'a','b'``）——仅染内部枚举常量，外部输入禁入。"""
-    return ",".join(f"'{s}'" for s in items)
 
 
 def slim_task_dir(

@@ -2,6 +2,7 @@ r"""纯 Python 修复循环（``compile/fixloop.py``）。"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -287,64 +288,74 @@ def _make_outcome(  # noqa: PLR0913 -- 输出摘要字段组装
     )
 
 
-def _finalize_tail(  # noqa: PLR0913 -- 尾段抢救与回滚上下文
-    ctx: FixContext,
-    eng: Engine,
-    *,
-    last_res: CompRes | None,
-    last_pl: ParsedLog | None,
-    last_cat: str | None,
-    last_verdict: str | None,
-    rounds: list[dict[str, Any]],
-    gate_fired: list[str],
-    started_fail: bool,
-    floor_bytes: bytes | None,
-    floor_size: int,
-    clean_err_max: int,
-    compile_timeout: float,
-    should_cancel: Callable[[], bool] | None,
-    case_sink: CaseSink | None,
-    project: str,
-    cond: str | None = None,
-) -> FixOutcome:
-    verdict = last_verdict
-    if (last_res is None or not last_res.has_pdf) and not (
-        should_cancel and should_cancel()
+@dataclass(slots=True)
+class _RunState:
+    """``run_fixloop`` 运行态容器，消除尾段抢救函数长参表。"""
+
+    ctx: FixContext
+    eng: Engine
+    floor_bytes: bytes | None
+    floor_size: int
+    clean_err_max: int
+    compile_timeout: float
+    should_cancel: Callable[[], bool] | None
+    case_sink: CaseSink | None
+    project: str
+    cond: str | None = None
+    rounds: list[dict[str, Any]] = field(default_factory=list)
+    gate_fired: list[str] = field(default_factory=list)
+    last_res: CompRes | None = None
+    last_pl: ParsedLog | None = None
+    last_cat: str | None = None
+    last_verdict: str | None = None
+    started_fail: bool = False
+
+
+def _finalize_tail(state: _RunState) -> FixOutcome:
+    verdict = state.last_verdict
+    if (state.last_res is None or not state.last_res.has_pdf) and not (
+        state.should_cancel and state.should_cancel()
     ):
-        last_res, last_pl = _compile_round(
-            ctx.wdir,
-            eng,
-            ctx,
-            timeout=compile_timeout,
-            should_cancel=should_cancel,
+        state.last_res, state.last_pl = _compile_round(
+            state.ctx.wdir,
+            state.eng,
+            state.ctx,
+            timeout=state.compile_timeout,
+            should_cancel=state.should_cancel,
             best_effort=True,
         )
-        if last_res.has_pdf:
+        if state.last_res.has_pdf:
             verdict = "best_effort_pdf"
     floor_restored = False
-    if floor_bytes is not None and floor_size > 0:
-        cur_size = last_res.pdf_bytes if last_res is not None else 0
-        if cur_size < floor_size * _FLOOR_SHRINK_RATIO:
-            floor_restored = _restore_floor(ctx.wdir, ctx.main_rel, floor_bytes)
+    if state.floor_bytes is not None and state.floor_size > 0:
+        cur_size = state.last_res.pdf_bytes if state.last_res is not None else 0
+        if cur_size < state.floor_size * _FLOOR_SHRINK_RATIO:
+            floor_restored = _restore_floor(
+                state.ctx.wdir, state.ctx.main_rel, state.floor_bytes
+            )
     final_v = _tail_verdict(
-        last_res, last_pl, last_cat, clean_err_max, last_verdict=verdict
+        state.last_res,
+        state.last_pl,
+        state.last_cat,
+        state.clean_err_max,
+        last_verdict=verdict,
     )
     outcome = _make_outcome(
-        ctx,
+        state.ctx,
         verdict=final_v,
-        res=last_res,
-        rounds=rounds,
-        gate_fired=gate_fired,
-        started_fail=started_fail,
+        res=state.last_res,
+        rounds=state.rounds,
+        gate_fired=state.gate_fired,
+        started_fail=state.started_fail,
         floor_restored=floor_restored,
-        project=project,
+        project=state.project,
     )
-    if case_sink is not None:
-        case_sink.record(
+    if state.case_sink is not None:
+        state.case_sink.record(
             outcome.to_cell_dict(),
-            corpus_id=project,
-            cond=cond,
-            engine=ctx.engine_name,
+            corpus_id=state.project,
+            cond=state.cond,
+            engine=state.ctx.engine_name,
         )
     return outcome
 
@@ -426,19 +437,24 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     if not skip_precheck:
         _run_precheck(ctx, eng)
 
-    rounds: list[dict[str, Any]] = []
-    gate_fired: list[str] = []
-    last_res: CompRes | None = None
-    last_pl: ParsedLog | None = None
-    last_cat: str | None = None
-    last_verdict: str | None = None
-    started_fail = False
+    state = _RunState(
+        ctx=ctx,
+        eng=eng,
+        floor_bytes=floor_bytes,
+        floor_size=floor_size,
+        clean_err_max=clean_err_max,
+        compile_timeout=compile_timeout,
+        should_cancel=should_cancel,
+        case_sink=case_sink,
+        project=proj_id,
+        cond=cond,
+    )
     prev_sig: tuple[str | None, str | None] | None = None
     streak = 0
 
     for rnd in range(1, max_rounds + 1):
         if should_cancel and should_cancel():
-            last_verdict = "cancelled"
+            state.last_verdict = "cancelled"
             break
         res, pl = _compile_round(
             wdir, eng, ctx, timeout=compile_timeout, should_cancel=should_cancel
@@ -446,7 +462,7 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
         cat, pay = classify_parsed_log(pl, timed_out=res.timed_out)
         ctx.err_cat, ctx.err_pay = cat, pay
         if rnd == 1:
-            started_fail = not res.has_pdf or pl.n_errors > clean_err_max
+            state.started_fail = not res.has_pdf or pl.n_errors > clean_err_max
         entry: dict[str, Any] = {
             "round": rnd,
             "category": cat,
@@ -455,14 +471,14 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
             "n_errors": pl.n_errors,
             "warnings": [],
         }
-        rounds.append(entry)
+        state.rounds.append(entry)
         if on_round is not None:
             on_round(entry)
-        last_res, last_pl, last_cat = res, pl, cat
+        state.last_res, state.last_pl, state.last_cat = res, pl, cat
 
         gate = _run_gates(ctx, eng, res)
         if gate is not None:
-            gate_fired.append(gate.detail or "gate")
+            state.gate_fired.append(gate.detail or "gate")
             v = (
                 f"fallback:{gate.fallback_engine}"
                 if gate.fallback_engine
@@ -472,10 +488,10 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
                 ctx,
                 verdict=v,
                 res=res,
-                rounds=rounds,
+                rounds=state.rounds,
                 fallback_engine=gate.fallback_engine,
-                gate_fired=gate_fired,
-                started_fail=started_fail,
+                gate_fired=state.gate_fired,
+                started_fail=state.started_fail,
                 project=proj_id,
             )
             if case_sink is not None:
@@ -491,10 +507,12 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
             if _needs_final_pass(rnd, res, pl, wdir=wdir, main_rel=rel):
                 # 自适应终编收敛趟（解齐交叉引用与书目）
                 ctx.needs_pass = True
-                last_res, last_pl = _compile_round(
+                state.last_res, state.last_pl = _compile_round(
                     wdir, eng, ctx, timeout=compile_timeout, should_cancel=should_cancel
                 )
-            last_verdict = "clean" if last_pl.n_errors == 0 else "acceptable_pdf"
+            state.last_verdict = (
+                "clean" if state.last_pl.n_errors == 0 else "acceptable_pdf"
+            )
             break
 
         cands: list[tuple[str | None, str | None]] = [(cat, pay)]
@@ -513,35 +531,17 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
                     ctx.needs_pass = True
                 applied = llm_out
         if applied is None:
-            last_verdict = f"unfixable:{cat or 'other'}"
+            state.last_verdict = f"unfixable:{cat or 'other'}"
             break
 
         sig = (cat, pay)
         streak = streak + 1 if sig == prev_sig else 1
         prev_sig = sig
         if streak >= _STUCK_STREAK and not applied.needs_pass:
-            last_verdict = "stuck"
+            state.last_verdict = "stuck"
             break
     else:
-        if last_verdict is None:
-            last_verdict = "max_rounds"
+        if state.last_verdict is None:
+            state.last_verdict = "max_rounds"
 
-    return _finalize_tail(
-        ctx,
-        eng,
-        last_res=last_res,
-        last_pl=last_pl,
-        last_cat=last_cat,
-        last_verdict=last_verdict,
-        rounds=rounds,
-        gate_fired=gate_fired,
-        started_fail=started_fail,
-        floor_bytes=floor_bytes,
-        floor_size=floor_size,
-        clean_err_max=clean_err_max,
-        compile_timeout=compile_timeout,
-        should_cancel=should_cancel,
-        case_sink=case_sink,
-        project=proj_id,
-        cond=cond,
-    )
+    return _finalize_tail(state)

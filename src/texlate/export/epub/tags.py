@@ -101,7 +101,3 @@ NOTE_ROLES = frozenset(["doc-footnote", "doc-endnote"])
 DEFAULT_EXCLUDE_TAGS: tuple[str, ...] = ("sup", "code")
 
 CSS_DISPLAY_RE = re.compile(r"(?:^|;)\s*display\s*:\s*([\w-]+)", re.IGNORECASE)
-
-#: ``units._runs_for_owner`` 的 marker 哨兵 ``{seq}`` 所用的两个 PUA
-#: 码点——源文逐字印着它们时必须剥除（防 ``text.replace`` 先命中字面位）
-PUA_SENTINEL_RE = re.compile("[]")

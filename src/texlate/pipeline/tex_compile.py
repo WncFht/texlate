@@ -54,7 +54,6 @@ from texlate.pipeline.logfix import (
     merge_flags,
 )
 from texlate.pipeline.tex_base import (
-    _check_cancelled,
     _log_probe_diff,
     _safe_probe,
     parse_base,
@@ -267,7 +266,7 @@ def _compile_and_judge(  # noqa: PLR0913 -- 显式传入编译与判定参数
         flags=flags,
         should_cancel=callbacks.should_cancel,
     )
-    _check_cancelled(callbacks)
+    callbacks.check_cancelled()
     v = judge(r, expect_cjk=expect_cjk, log_text=log_text_of(r))
     return r, v
 
@@ -306,7 +305,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
 ) -> _EngineBuildOutcome:
     """只在本次候选目录内回填和编译。"""
-    _check_cancelled(callbacks)
+    callbacks.check_cancelled()
     zh_dir = build_dir / "zh"
     eng = _make_engine(config, engine_name)
     seq_marks = _seq_marks_enabled(config)
@@ -552,7 +551,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
     ``builds/rev-<rev>-xelatex/``，无需重新翻译。
     """
     cb = callbacks or PipelineCallbacks()
-    _check_cancelled(cb)
+    cb.check_cancelled()
     with ExitStack() as staging:
         pending_en = en_prefetch_task
         try:

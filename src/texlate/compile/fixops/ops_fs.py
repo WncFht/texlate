@@ -3,27 +3,29 @@ r"""循环修复算子：文件发现、宏包安装、编码修复与损坏中�
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.filemap import BABEL_FILE_ALIASES
 from texlate.compile.fixops._helpers import (
+    _NOT_APPLIED,
+    _copy_into,
+    _cwd,
+    _find_by_name,
+    _ok,
+    _purge,
+    _res,
     install_via_engine,
     safe_wdir_target,
 )
-from texlate.compile.fixops.types import FixActionResult, FixContext
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import INTERMEDIATE_SUFFIXES, iter_project_files
 from texlate.core.encoding import decode_tex
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
+    from texlate.compile.fixops.types import FixActionResult, FixContext
 
-_NOT_APPLIED: Final = FixActionResult(applied=False)
-_SUPPORT_EXTS: Final = frozenset(
-    {".sty", ".cls", ".bst", ".def", ".clo", ".cfg", ".fd"}
-)
 _GENERATED_EXTS: Final = frozenset(
     {
         ".aux",
@@ -46,38 +48,6 @@ _GENERATED_EXTS: Final = frozenset(
         ".sout",
     }
 )
-
-
-def _res(ok: bool, detail: str = "", *, needs_pass: bool = False) -> FixActionResult:  # noqa: FBT001
-    return FixActionResult(applied=ok, detail=detail, needs_pass=needs_pass)
-
-
-def _ok(detail: str = "", *, needs_pass: bool = False) -> FixActionResult:
-    return FixActionResult(applied=True, detail=detail, needs_pass=needs_pass)
-
-
-def _cwd(ctx: FixContext) -> Path:
-    return ctx.main_path().parent
-
-
-def _find_by_name(ctx: FixContext, name: str, *, casefold: bool = False) -> list[Path]:
-    key = name.casefold() if casefold else name
-    out: list[Path] = []
-    for p in iter_project_files(ctx.wdir, None):
-        pn = p.name.casefold() if casefold else p.name
-        if pn == key:
-            out.append(p)
-    return out
-
-
-def _copy_into(ctx: FixContext, src: Path, rel: str) -> bool:
-    dest = safe_wdir_target(_cwd(ctx), rel) or safe_wdir_target(ctx.wdir, rel)
-    if dest is None or dest.exists():
-        return False
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dest)
-    ctx.modified_files.add(dest)
-    return True
 
 
 # ================================================================ C. 文件发现与包安装
@@ -211,17 +181,6 @@ def invalid_char_recode(
     """``Text line contains an invalid character`` → 非 UTF-8 源转码。"""
     _ = (eng, payload)
     return _recode_non_utf8(ctx)
-
-
-def _purge(ctx: FixContext, exts: frozenset[str]) -> list[str]:
-    gone: list[str] = []
-    for p in iter_project_files(ctx.wdir, exts):
-        try:
-            p.unlink()
-        except OSError:
-            continue
-        gone.append(p.name)
-    return gone
 
 
 def aux_purge_regen(

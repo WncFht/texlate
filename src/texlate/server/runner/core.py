@@ -27,10 +27,8 @@ from texlate.pipeline.config import (
     RouteRejectError,
     ShareRejectError,
     StageError,
-    front_matter_of,
-    row_json,
 )
-from texlate.pipeline.share import cache_key_for
+from texlate.pipeline.share import task_cache_key
 from texlate.server._common import published_input_root
 from texlate.server.auth import (
     env_base_url,
@@ -57,6 +55,7 @@ from texlate.server.store import (
     TERMINAL_STATUSES,
     StalePublicationError,
     Store,
+    row_json,
 )
 from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
 
@@ -75,6 +74,54 @@ _T = TypeVar("_T")
 
 _HEARTBEAT_S: Final = 15.0
 _STOP_DRAIN_TIMEOUT_S: Final = 10.0
+
+
+@dataclass(frozen=True, slots=True)
+class _ErrorSpec:
+    exc_types: tuple[type[Exception], ...]
+    status: str
+    code: str
+    retryable: bool = False
+    emit_error: bool = True
+    reject_at: str | None = None
+    msg_prefix: str = ""
+    use_reason: bool = False
+    fixed_message: str | None = None
+
+
+_STATIC_ERROR_SPECS: Final[tuple[_ErrorSpec, ...]] = (
+    _ErrorSpec((AuthError,), "fault", "provider_auth"),
+    _ErrorSpec(
+        (RouteRejectError,),
+        "partial",
+        "route_reject",
+        emit_error=False,
+        reject_at="route",
+        msg_prefix="route reject: ",
+        fixed_message="部分完成",
+    ),
+    _ErrorSpec(
+        (ShareRejectError,),
+        "partial",
+        "share_verify",
+        emit_error=False,
+        reject_at="share_verify",
+        msg_prefix="share verify: ",
+        fixed_message="部分完成",
+    ),
+    _ErrorSpec(
+        (InjectRejectError,),
+        "partial",
+        "inject_reject",
+        emit_error=False,
+        reject_at="inject",
+        msg_prefix="inject reject: ",
+        use_reason=True,
+        fixed_message="部分完成",
+    ),
+    _ErrorSpec((ExportError,), "fault", "unsupported_format"),
+    _ErrorSpec((UnpackError, ValueError, OSError), "fault", "parse"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,14 +439,13 @@ class TaskRunner:
             return
         opts = row_json(row, "options_json")
         effort = self.reasoning_effort_for(secrets)
-        resolved_key = cache_key_for(
+        resolved_key = task_cache_key(
             arxiv_id=base_id,
             version=ver,
             model=str(row["model"]),
             target_lang=str(row["target_lang"]),
             api_key=secrets.api_key,
             source=source,
-            front_matter=front_matter_of(opts),
             reasoning_effort=effort,
             options=opts,
             config=row_json(row, "config_json"),
@@ -417,12 +463,22 @@ class TaskRunner:
 
     # ------------------------------------------------------------ SSE 事件推送与产物发布
 
+    def _emit_if_active(
+        self, task_id: str, action: Callable[[], object], *, force: bool = False
+    ) -> None:
+        """在事件循环线程执行副作用；默认仅在非终态下触发。"""
+
+        def _do() -> None:
+            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
+                return
+            action()
+
+        self.on_loop(_do)
+
     def emit_stage(self, task_id: str, stage: str, message: str, progress: int) -> None:
         """推进任务阶段并广播 ``stage`` 事件。"""
 
         def _do() -> None:
-            if self.status_of(task_id) in TERMINAL_STATUSES:
-                return
             self.store.transition(
                 task_id, stage, message=message, progress=progress, force=True
             )
@@ -437,30 +493,24 @@ class TaskRunner:
                 },
             )
 
-        self.on_loop(_do)
+        self._emit_if_active(task_id, _do)
 
     def emit_progress(self, task_id: str, value: int) -> None:
         """更新任务进度百分比（仅在非终态下写入）。"""
-
-        def _do() -> None:
-            if self.status_of(task_id) in TERMINAL_STATUSES:
-                return
-            self.store.tasks.update_fields(task_id, progress=value)
-
-        self.on_loop(_do)
+        self._emit_if_active(
+            task_id, lambda: self.store.tasks.update_fields(task_id, progress=value)
+        )
 
     def emit_log(
         self, task_id: str, line: str, api_key: str, *, force: bool = False
     ) -> None:
         """脱敏后推送 ``log`` 事件。"""
         clean = scrub(line, api_key)
-
-        def _do() -> None:
-            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
-                return
-            self.bus.publish(task_id, "log", {"line": clean})
-
-        self.on_loop(_do)
+        self._emit_if_active(
+            task_id,
+            lambda: self.bus.publish(task_id, "log", {"line": clean}),
+            force=force,
+        )
 
     def emit_warning(
         self,
@@ -473,35 +523,31 @@ class TaskRunner:
     ) -> None:
         """脱敏后推送 ``warning`` 事件。"""
         clean = scrub(message, api_key)
-
-        def _do() -> None:
-            if not force and self.status_of(task_id) in TERMINAL_STATUSES:
-                return
-            self.bus.publish(task_id, "warning", {"code": code, "message": clean})
-
-        self.on_loop(_do)
+        self._emit_if_active(
+            task_id,
+            lambda: self.bus.publish(
+                task_id, "warning", {"code": code, "message": clean}
+            ),
+            force=force,
+        )
 
     def emit_logfix(self, task_id: str, report: dict[str, Any], api_key: str) -> None:
         """脱敏后推送 ``logfix`` 完成事件。"""
         clean = scrub_deep(report, api_key)
-
-        def _do() -> None:
-            if self.status_of(task_id) in TERMINAL_STATUSES:
-                return
-            self.bus.publish(task_id, "logfix", {"phase": "done", **clean})
-
-        self.on_loop(_do)
+        self._emit_if_active(
+            task_id,
+            lambda: self.bus.publish(task_id, "logfix", {"phase": "done", **clean}),
+        )
 
     def emit_fixloop(self, task_id: str, cell: dict[str, Any], api_key: str) -> None:
         """脱敏后推送 ``fixloop`` 完成事件。"""
         clean = scrub_deep(cell, api_key)
-
-        def _do() -> None:
-            if self.status_of(task_id) in TERMINAL_STATUSES:
-                return
-            self.bus.publish(task_id, "fixloop", {"phase": "done", "cell": clean})
-
-        self.on_loop(_do)
+        self._emit_if_active(
+            task_id,
+            lambda: self.bus.publish(
+                task_id, "fixloop", {"phase": "done", "cell": clean}
+            ),
+        )
 
     def publish_artifacts_atomic(  # noqa: PLR0913
         self,
@@ -779,7 +825,7 @@ class TaskRunner:
 
     # ------------------------------------------------------------ top-level task execution
 
-    async def _execute_task(  # noqa: C901, PLR0912, PLR0915 -- task kind & error router
+    async def _execute_task(  # noqa: C901 -- task kind & error router
         self,
         task_id: str,
         row: dict[str, Any],
@@ -829,36 +875,48 @@ class TaskRunner:
             raise
         except StalePublicationError as e:
             log.info("discarding %s", e)
-        except StageError as e:
-            clean = scrub(str(e), secrets.api_key)
+        except Exception as e:
+            if not self._handle_mapped_error(task_id, row, e, secrets.api_key):
+                log.exception("task %s crashed", task_id)
+                clean = scrub(f"{type(e).__name__}: {e}", secrets.api_key)
+                self.finish_terminal(
+                    task_id,
+                    row,
+                    "fault",
+                    err={"code": "internal", "message": clean, "retryable": True},
+                    message=clean,
+                    emit_error=True,
+                    progress=None,
+                )
+
+    def _handle_mapped_error(
+        self,
+        task_id: str,
+        row: Mapping[str, Any],
+        exc: Exception,
+        api_key: str,
+    ) -> bool:
+        """按声明式错误映射表将已知任务异常收敛为终态；未命中返回 ``False``。"""
+        if isinstance(exc, StageError):
+            clean = scrub(str(exc), api_key)
             self.finish_terminal(
                 task_id,
                 row,
                 "fault",
-                err={"code": e.code, "message": clean, "retryable": e.retryable},
+                err={"code": exc.code, "message": clean, "retryable": exc.retryable},
                 message=clean,
                 emit_error=True,
-                stage=e.stage,
+                stage=exc.stage,
                 progress=None,
             )
-        except AuthError as e:
-            clean = scrub(str(e), secrets.api_key)
-            self.finish_terminal(
-                task_id,
-                row,
-                "fault",
-                err={"code": "provider_auth", "message": clean, "retryable": False},
-                message=clean,
-                emit_error=True,
-                progress=None,
-            )
-        except RetryableHTTPError as e:
+            return True
+        if isinstance(exc, RetryableHTTPError):
             code = (
                 "provider_rate"
-                if e.status == HTTPStatus.TOO_MANY_REQUESTS
+                if exc.status == HTTPStatus.TOO_MANY_REQUESTS
                 else "provider_timeout"
             )
-            clean = scrub(str(e), secrets.api_key)
+            clean = scrub(str(exc), api_key)
             self.finish_terminal(
                 task_id,
                 row,
@@ -868,8 +926,42 @@ class TaskRunner:
                 emit_error=True,
                 progress=None,
             )
-        except ChatError as e:
-            clean = scrub(str(e), secrets.api_key)
+            return True
+        for spec in _STATIC_ERROR_SPECS:
+            if isinstance(exc, spec.exc_types):
+                raw_msg = (
+                    exc.reason
+                    if spec.use_reason and isinstance(exc, InjectRejectError)
+                    else str(exc)
+                )
+                err_msg = (
+                    f"{spec.msg_prefix}{raw_msg}"
+                    if spec.msg_prefix
+                    else scrub(raw_msg, api_key)
+                )
+                err: dict[str, Any] = {
+                    "code": spec.code,
+                    "message": err_msg,
+                    "retryable": spec.retryable,
+                }
+                if spec.reject_at is not None:
+                    err["reject_at"] = spec.reject_at
+                self.finish_terminal(
+                    task_id,
+                    row,
+                    spec.status,
+                    err=err,
+                    message=(
+                        spec.fixed_message
+                        if spec.fixed_message is not None
+                        else err_msg
+                    ),
+                    emit_error=spec.emit_error,
+                    progress=None,
+                )
+                return True
+        if isinstance(exc, ChatError):
+            clean = scrub(str(exc), api_key)
             self.finish_terminal(
                 task_id,
                 row,
@@ -877,92 +969,14 @@ class TaskRunner:
                 err={
                     "code": "provider_error",
                     "message": clean,
-                    "retryable": e.retryable,
+                    "retryable": exc.retryable,
                 },
                 message=clean,
                 emit_error=True,
                 progress=None,
             )
-        except RouteRejectError as e:
-            self.finish_terminal(
-                task_id,
-                row,
-                "partial",
-                err={
-                    "code": "route_reject",
-                    "message": f"route reject: {e}",
-                    "retryable": False,
-                    "reject_at": "route",
-                },
-                message="部分完成",
-                progress=None,
-            )
-        except ShareRejectError as e:
-            self.finish_terminal(
-                task_id,
-                row,
-                "partial",
-                err={
-                    "code": "share_verify",
-                    "message": f"share verify: {e}",
-                    "retryable": False,
-                    "reject_at": "share_verify",
-                },
-                message="部分完成",
-                progress=None,
-            )
-        except InjectRejectError as e:
-            self.finish_terminal(
-                task_id,
-                row,
-                "partial",
-                err={
-                    "code": "inject_reject",
-                    "message": f"inject reject: {e.reason}",
-                    "retryable": False,
-                    "reject_at": "inject",
-                },
-                message="部分完成",
-                progress=None,
-            )
-        except ExportError as e:
-            clean = scrub(str(e), secrets.api_key)
-            self.finish_terminal(
-                task_id,
-                row,
-                "fault",
-                err={
-                    "code": "unsupported_format",
-                    "message": clean,
-                    "retryable": False,
-                },
-                message=clean,
-                emit_error=True,
-                progress=None,
-            )
-        except (UnpackError, ValueError, OSError) as e:
-            clean = scrub(str(e), secrets.api_key)
-            self.finish_terminal(
-                task_id,
-                row,
-                "fault",
-                err={"code": "parse", "message": clean, "retryable": False},
-                message=clean,
-                emit_error=True,
-                progress=None,
-            )
-        except Exception as e:
-            log.exception("task %s crashed", task_id)
-            clean = scrub(f"{type(e).__name__}: {e}", secrets.api_key)
-            self.finish_terminal(
-                task_id,
-                row,
-                "fault",
-                err={"code": "internal", "message": clean, "retryable": True},
-                message=clean,
-                emit_error=True,
-                progress=None,
-            )
+            return True
+        return False
 
 
 __all__ = ["TaskRunner"]

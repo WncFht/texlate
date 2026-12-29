@@ -1,9 +1,9 @@
-r"""builtins.slotrev.table — 扩展机位表 ``_SLOTREV_EXTRA_RXS`` (slotrev 拆分)。
+r"""compile.fixops.slotrev.table — 扩展机位表 ``_SLOTREV_EXTRA_RXS``。
 
 judge ``_MACHINE_SLOT_RXS`` 不盖的机位头族, 逐 ``(kind, rx)``; rx 捕获
 组全为机位实参候选, 同一文件 src/zh 双侧命中数必须相等否则整 kind 跳。
 不改 judge 表: verdict 面 (``paired_slot_diff``/``machine_slot_audit``)
-行为字节级不变。词法件单源在 ``slotrev.lex``。
+行为字节级不变。词法件与 ``_COLSPEC_ENVS`` 单源在 ``compile.fixops.slotrev.lex``。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from texlate.compile.fixops.slotrev.lex import (
     _ARGB,
     _ARGNL,
     _BGM,
+    _COLSPEC_ENVS,
     _GAP,
     _OPT,
     _OPTB,
@@ -456,11 +457,9 @@ _SLOTREV_EXTRA_RXS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "colspec",
         re.compile(
-            r"\\begin\s*\{(?:tabular|array|deluxetable|smalldeluxetable|"
-            r"sidewaysdeluxetable|sidewaystable|supertabular|mpsupertabular|"
-            r"longtable|xtabular|tabu|longtabu|tblr|longtblr|talltblr|"
-            r"booktabs|longtabs|talltabs|NiceTabular|NiceArray|"
-            r"pNiceArray|bNiceArray|BNiceArray|vNiceArray|VNiceArray)\*?\}"
+            r"\\begin\s*\{(?:"
+            + "|".join(_COLSPEC_ENVS)
+            + r")\*?\}"
             + _GAP
             + r"(?:"
             + _OPT

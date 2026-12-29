@@ -163,6 +163,13 @@ class TestDiff:
         assert d.missing == ["[[NBSP]]"]
         assert not d.ok
 
+    def test_benign_extra_override_disables_exemption(self) -> None:
+        """显式传入 ``benign_extra=frozenset()`` 时 ``[[NBSP]]`` 判负。"""
+        d = ph.diff("hello", "hello [[NBSP]]", benign_extra=frozenset())
+        assert d.ok is False
+        assert d.real_extra == ["[[NBSP]]"]
+        assert "[[NBSP]]" in d.describe()
+
     def test_misspelled_lev2(self) -> None:
         """[[MATH_1]] → [MATH_1] 单层括号化是 lev=2 模糊候选，进 misspelled。"""
         d = ph.diff("x [[MATH_1]] y", "x [MATH_1] y")

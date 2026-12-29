@@ -207,6 +207,8 @@ def _unescape_family(text: str, tag: str, tok: str, raw: str) -> str:
 
 
 _FUZZY_LEV_CAP = 2
+#: 从模糊候选里剥出核心 token（去括号/空白），供 ``fold_core=True`` 的 lev 配对。
+_PH_CORE_RX = re.compile(r"[A-Za-z0-9_]+")
 
 
 # ---------------------------------------------------------------- 基础操作
@@ -316,6 +318,14 @@ def decode_newlines(text: str) -> str:
 # ---------------------------------------------------------------- src↔zh 对账
 
 
+#: extra 判定豁免的占位符类型——载荷无内容的幂等标记（``[[NBSP]]`` 解码即
+#: ``~``）。模型把源文字面 ``~``（``Fig.~[[REF_5]]``/``H.~Tan``）规范成
+#: ``[[NBSP]]`` 是更正确的掩码恢复而非缺陷；计入 extra 判负只会白触发
+#: 成员级单发重翻（batchmodel-2026-09-18 §6 实测批内 NBSP 喷发）。
+#: 豁免仅用于此处的轻量对账。交付时由 ``_check_placeholder`` 检查解码后的译文。
+_BENIGN_EXTRA_TYPES = frozenset({"NBSP"})
+
+
 @dataclass
 class PhDiff:
     """占位符 src↔zh 对账结果。`ok` = 无缺失/多余/拼错。"""
@@ -324,11 +334,13 @@ class PhDiff:
     extra: list[str] = field(default_factory=list)
     #: (译文里的疑似拼错 token, 期望 token) —— lev≤2 配对，可自动修复
     misspelled: list[tuple[str, str]] = field(default_factory=list)
+    #: extra 豁免类型集合（默认 ``_BENIGN_EXTRA_TYPES``；传入 ``frozenset()`` 关闭豁免）
+    benign_extra: frozenset[str] = _BENIGN_EXTRA_TYPES
 
     @property
     def real_extra(self) -> list[str]:
-        """``extra`` 剔除幂等无载荷类型（``_BENIGN_EXTRA_TYPES``）后的净多 token。"""
-        return [e for e in self.extra if ph_type(e) not in _BENIGN_EXTRA_TYPES]
+        """``extra`` 剔除幂等无载荷类型（``self.benign_extra``）后的净多 token。"""
+        return [e for e in self.extra if ph_type(e) not in self.benign_extra]
 
     @property
     def ok(self) -> bool:
@@ -346,69 +358,195 @@ class PhDiff:
         return "; ".join(parts)
 
 
-#: extra 判定豁免的占位符类型——载荷无内容的幂等标记（``[[NBSP]]`` 解码即
-#: ``~``）。模型把源文字面 ``~``（``Fig.~[[REF_5]]``/``H.~Tan``）规范成
-#: ``[[NBSP]]`` 是更正确的掩码恢复而非缺陷；计入 extra 判负只会白触发
-#: 成员级单发重翻（batchmodel-2026-09-18 §6 实测批内 NBSP 喷发）。
-#: 豁免仅用于此处的轻量对账。交付时由 ``_check_placeholder`` 检查解码后的译文。
-_BENIGN_EXTRA_TYPES = frozenset({"NBSP"})
-
-
-def _ph_in_comments(s: str, masked: str) -> Counter[str]:
+def _ph_in_comments(
+    s: str, masked: str, token_rx: re.Pattern[str] = ANY_PH_RX
+) -> Counter[str]:
     """注释区内占位符多重集 = 原文计数 − masked 计数（mask 保位等长，差集恰是注释区）。"""
-    return Counter(ANY_PH_RX.findall(s)) - Counter(ANY_PH_RX.findall(masked))
+    return Counter(token_rx.findall(s)) - Counter(token_rx.findall(masked))
 
 
-def diff(src: str, zh: str) -> PhDiff:
-    """占位符多重集差分 + lev≤2 模糊配对（与 rules `check_placeholder` 同口径）。
+def _typo_adjacency(
+    missing: list[str],
+    cands: list[str],
+    *,
+    lev_cap: int,
+    fold_core: bool,
+) -> tuple[list[list[int]], list[dict[int, int]]]:
+    """缺失↔候选 lev≤``lev_cap`` 邻接表（(lev, 下标) 升序）+ 距离表。"""
+    adj: list[list[int]] = []
+    cost: list[dict[int, int]] = []
+    for ph in missing:
+        ph_key = ph.strip("[]").upper() if fold_core else ph
+        row: list[tuple[int, int]] = []
+        cmap: dict[int, int] = {}
+        for ci, cand in enumerate(cands):
+            if fold_core:
+                core = _PH_CORE_RX.search(cand)
+                cand_key = (core.group(0) if core else cand).upper()
+            else:
+                cand_key = cand
+            d = lev_capped(ph_key, cand_key, lev_cap)
+            if d <= lev_cap:
+                row.append((d, ci))
+                cmap[ci] = d
+        adj.append([ci for _, ci in sorted(row)])
+        cost.append(cmap)
+    return adj, cost
 
-    xlat 语境下 src 内注释多已被 scanner 折叠为 `[[COMMENT]]`，但 zh 可能裸带 `%`。
-    注释豁免只盖内容差异——主比对仍对双侧 masked 文本做：正文占位符被挪进注释
-    按 missing 抓、注释内容改写/整条丢弃不追责；另加注释区专项，zh 注释内净多出
-    的占位符是 splice 字面残留（sabotage 实测逃逸），计 extra，与 rules 补丁同口径。
+
+def _max_pairs(adj: list[list[int]], n_cands: int) -> list[int]:
+    """Kuhn 增广路最大二分匹配 → ``match_of[cand]=missing``（-1=未配）。
+
+    使用迭代栈避免深递归触限。
     """
-    snc, znc = mask_comments(src), mask_comments(zh)
-    scnt = Counter(ANY_PH_RX.findall(snc))
-    zcnt = Counter(ANY_PH_RX.findall(znc))
-    missing = sorted((scnt - zcnt).elements())
-    # 模糊候选 = zh 侧多余完整 token + 拼变体；扫未遮盖 zh 与 rules 同口径
-    # （注释里的候选一样喂 lev 配对——错了顶多多一条 misspelled 提示）
+    match_of = [-1] * n_cands
+    for start in range(len(adj)):
+        seen: set[int] = set()
+        it = [0] * len(adj)
+        stack = [start]
+        pc = [-1]
+        free = -1
+        while stack and free < 0:
+            cur = stack[-1]
+            ci = -1
+            while it[cur] < len(adj[cur]):
+                cand = adj[cur][it[cur]]
+                it[cur] += 1
+                if cand not in seen:
+                    seen.add(cand)
+                    ci = cand
+                    break
+            if ci < 0:
+                stack.pop()
+                pc.pop()
+            elif match_of[ci] < 0:
+                free = ci
+            else:
+                stack.append(match_of[ci])
+                pc.append(ci)
+        if free >= 0:
+            ci = free
+            for j in range(len(stack) - 1, 0, -1):
+                match_of[ci] = stack[j]
+                ci = pc[j]
+            match_of[ci] = stack[0]
+    return match_of
+
+
+@dataclass(slots=True)
+class PhMatch:
+    """占位符 src↔zh 统一多重集差分与 Kuhn 最大匹配结果。"""
+
+    missing: list[str]
+    extra: list[str]
+    #: (译文候选, 期望 token, lev 距离)
+    misspelled: list[tuple[str, str, int]]
+    comment_extra: Counter[str]
+    src_seq: list[str]
+    zh_seq: list[str]
+    benign_extra: frozenset[str] = frozenset()
+
+
+def match_placeholders(  # noqa: PLR0913 -- 统一对账引擎显式策略参数面
+    src: str,
+    zh: str,
+    *,
+    token_rx: re.Pattern[str] = ANY_PH_RX,
+    masked_src: str | None = None,
+    masked_zh: str | None = None,
+    comment_extra: Counter[str] | None = None,
+    fold_core: bool = False,
+    benign_extra: frozenset[str] = frozenset(),
+    benign_miss: frozenset[str] = frozenset(),
+    lev_cap: int = _FUZZY_LEV_CAP,
+) -> PhMatch:
+    """占位符多重集差分 + Kuhn lev≤``lev_cap`` 最大匹配单源引擎。
+
+    ``benign_miss`` 在配对前按 ``ph_type`` 豁免缺失；``benign_extra`` 透传到
+    ``PhMatch.benign_extra``，保留 ``extra`` 供审计并由调用方按策略过滤（见 ``PhDiff.real_extra``）。
+    """
+    snc = mask_comments(src) if masked_src is None else masked_src
+    znc = mask_comments(zh) if masked_zh is None else masked_zh
+    sseq = token_rx.findall(snc)
+    zseq = token_rx.findall(znc)
+    scnt, zcnt = Counter(sseq), Counter(zseq)
+    raw_missing = sorted((scnt - zcnt).elements())
+    missing_in = (
+        [ph for ph in raw_missing if ph_type(ph) not in benign_miss]
+        if benign_miss
+        else raw_missing
+    )
+
     cands = list((zcnt - scnt).elements())
-    # src 里 verbatim 存在的同形 token（如引用标号 [RS80]）是原文内容而非
-    # 臆造占位符——按净差计数豁免，与 rules _check_placeholder 同口径
     src_literal = Counter(
         m.group(0)
         for m in PH_FUZZY_RX.finditer(src)
-        if not ANY_PH_RX.fullmatch(m.group(0))
+        if not token_rx.fullmatch(m.group(0))
     )
     zh_fuzzy = Counter(
         m.group(0)
         for m in PH_FUZZY_RX.finditer(zh)
-        if not ANY_PH_RX.fullmatch(m.group(0))
+        if not token_rx.fullmatch(m.group(0))
     )
     cands += list((zh_fuzzy - src_literal).elements())
+
+    adj, cost = _typo_adjacency(missing_in, cands, lev_cap=lev_cap, fold_core=fold_core)
+    match_of = _max_pairs(adj, len(cands))
+    paired = {mi: ci for ci, mi in enumerate(match_of) if mi >= 0}
     used: set[int] = set()
-    out = PhDiff()
-    for ph in missing:
-        best_idx, best_d = -1, _FUZZY_LEV_CAP + 1
-        for ci, cand in enumerate(cands):
-            if ci in used:
-                continue
-            d = lev_capped(ph, cand, _FUZZY_LEV_CAP)
-            if d < best_d:
-                best_idx, best_d = ci, d
-        if best_idx >= 0:
-            used.add(best_idx)
-            out.misspelled.append((cands[best_idx], ph))
-        else:
-            out.missing.append(ph)
-    out.extra = [cand for ci, cand in enumerate(cands) if ci not in used]
-    # 注释区专项：zh 注释内净多出的占位符计 extra——masked 主比对看不见，
-    # splice 后字面残留。不进 cands：它不是 missing 的拼错候选，是独立缺陷。
-    out.extra += sorted(
-        (_ph_in_comments(zh, znc) - _ph_in_comments(src, snc)).elements()
+    missing: list[str] = []
+    misspelled: list[tuple[str, str, int]] = []
+    for mi, ph in enumerate(missing_in):
+        ci = paired.get(mi)
+        if ci is None:
+            missing.append(ph)
+            continue
+        used.add(ci)
+        misspelled.append((cands[ci], ph, cost[mi][ci]))
+    extra = [cand for ci, cand in enumerate(cands) if ci not in used]
+    cmt_extra = (
+        comment_extra
+        if comment_extra is not None
+        else (_ph_in_comments(zh, znc, token_rx) - _ph_in_comments(src, snc, token_rx))
     )
-    return out
+    return PhMatch(
+        missing=missing,
+        extra=extra,
+        misspelled=misspelled,
+        comment_extra=cmt_extra,
+        src_seq=sseq,
+        zh_seq=zseq,
+        benign_extra=benign_extra,
+    )
+
+
+def diff(
+    src: str,
+    zh: str,
+    *,
+    benign_extra: frozenset[str] = _BENIGN_EXTRA_TYPES,
+    benign_miss: frozenset[str] = frozenset(),
+) -> PhDiff:
+    """占位符多重集差分 + Kuhn lev≤2 最大匹配（与 rules ``check_placeholder`` 同源）。
+
+    ``fold_core=False`` 保持原 token 距离口径（全角 ``【MATH_1】`` lev=4 判 extra）；
+    注释区净多出占位符不进模糊候选，直接计 ``extra``。
+    """
+    m = match_placeholders(
+        src,
+        zh,
+        token_rx=ANY_PH_RX,
+        fold_core=False,
+        benign_extra=benign_extra,
+        benign_miss=benign_miss,
+    )
+    extra = [*m.extra, *sorted(m.comment_extra.elements())]
+    return PhDiff(
+        missing=m.missing,
+        extra=extra,
+        misspelled=[(cand, expected) for cand, expected, _d in m.misspelled],
+        benign_extra=m.benign_extra,
+    )
 
 
 def _copied_boundary_rx(fragment: str) -> re.Pattern[str]:

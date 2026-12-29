@@ -557,7 +557,7 @@ class TestUploadEdges:
         """``_cap_request_body`` 的 JSON 闸：无 CL 的 JSON 体超 ``_JSON_BODY_CAP``
         → 413 ``body_too_large``（修前 ``request.body()`` 无界读进 RAM 后正常 202；
         JSON 端点与 upload 的 ``UPLOAD_CAP`` 已分闸）。"""
-        monkeypatch.setattr("texlate.server.http._JSON_BODY_CAP", 16)
+        monkeypatch.setattr("texlate.server._middleware._JSON_BODY_CAP", 16)
         big = b'{"options": {"k": "' + b"v" * 80000 + b'"}}'
         r = client.post(
             f"/api/arxiv/{ARXIV}/translate",

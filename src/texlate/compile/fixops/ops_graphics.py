@@ -7,34 +7,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fixops._helpers import (
-    rewrite_tree,
-    run_tool_in_wdir,
-)
-from texlate.compile.fixops.ops_fs import (
     _NOT_APPLIED,
     _copy_into,
     _find_by_name,
     _ok,
     _res,
+    rewrite_tree,
+    run_tool_in_wdir,
 )
 from texlate.compile.prepare import iter_project_files
+from texlate.compile.texlog import PS_CONVERT_EXTS
 from texlate.core.sandbox import find_tool
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
     from texlate.compile.fixops.types import FixActionResult, FixContext
 
-_GRAPHIC_EXTS: Final = (
-    ".pdf",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".eps",
-    ".ps",
-    ".epsf",
-    ".epsi",
-)
-_PS_EXTS: Final = frozenset({".eps", ".ps", ".epsf", ".epsi"})
+_GRAPHIC_EXTS: Final = (".pdf", ".png", ".jpg", ".jpeg", *sorted(PS_CONVERT_EXTS))
 _INCGFX_RX: Final = re.compile(
     r"(\\includegraphics\*?\s*(?:\[[^\]]*\]\s*)*)\{([^{}\n]+)\}"
 )
@@ -77,7 +66,7 @@ def graphic_ext_relax(
     if not payload:
         return _NOT_APPLIED
     p = Path(payload.replace("\\", "/"))
-    if p.suffix.lower() not in _PS_EXTS:
+    if p.suffix.lower() not in PS_CONVERT_EXTS:
         return _NOT_APPLIED
     sib = [
         q
@@ -86,16 +75,16 @@ def graphic_ext_relax(
     ]
     if not sib:
         return _NOT_APPLIED
-    n = _strip_graphic_ext(ctx, p.stem, _PS_EXTS)
+    n = _strip_graphic_ext(ctx, p.stem, PS_CONVERT_EXTS)
     return _res(n > 0, f"relaxed {n} graphic ext refs for {p.stem}")
 
 
 def eps_to_pdf(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
     """``ps_image`` → 宿主机 ``gs`` 预转 EPS/PS 为 PDF 并剥引用后缀。"""
     _ = (eng, payload)
-    from texlate.compile.engine.hjfy import HjfyPdflatexEngine  # noqa: PLC0415
+    from texlate.compile.engine.hjfy import preconvert_eps_ps  # noqa: PLC0415
 
-    info = HjfyPdflatexEngine().preconvert_eps_ps(ctx.wdir)
+    info = preconvert_eps_ps(ctx.wdir)
     raw_conv = info.get("converted", 0)
     raw_refs = info.get("rewritten_refs", 0)
     conv = raw_conv if isinstance(raw_conv, int) else 0

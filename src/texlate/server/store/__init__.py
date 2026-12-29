@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from texlate.core.fs import sha256_file
-from texlate.pipeline.config import row_json
 from texlate.server.store._cache import CacheRepo
 from texlate.server.store._chunks import ChunkRepo
 from texlate.server.store._common import (
@@ -23,16 +22,21 @@ from texlate.server.store._common import (
     _UNSET,
     ACTIVE_STATUSES,
     CHUNKS_PAGE_MAX,
+    DB_TO_PIPE,
     DDL,
     ERROR_CODES,
     EVENT_CAP,
+    FAILED_DB,
+    PIPE_TO_DB,
     RETRYABLE_FROM,
     STAGES,
     TERMINAL_STATUSES,
     StoreError,
     TransitionError,
     new_task_id,
+    row_json,
     slim_task_dir,
+    usage_cache_hit_rate,
     valid_task_id,
 )
 from texlate.server.store._events import EventRepo
@@ -48,9 +52,12 @@ if TYPE_CHECKING:
 __all__ = [
     "ACTIVE_STATUSES",
     "CHUNKS_PAGE_MAX",
+    "DB_TO_PIPE",
     "DDL",
     "ERROR_CODES",
     "EVENT_CAP",
+    "FAILED_DB",
+    "PIPE_TO_DB",
     "RETRYABLE_FROM",
     "STAGES",
     "TERMINAL_STATUSES",
@@ -62,6 +69,7 @@ __all__ = [
     "new_task_id",
     "row_json",
     "slim_task_dir",
+    "usage_cache_hit_rate",
     "valid_task_id",
 ]
 

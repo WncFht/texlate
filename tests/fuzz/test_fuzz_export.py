@@ -1842,15 +1842,22 @@ def test_dotdot_href(tmp_path: Path) -> None:
 
 
 def test_pua_sentinel_collision(tmp_path: Path) -> None:
-    """源文逐字印着 ``0`` → 不得抢占哨兵位/漏进 sent 文本。"""
+    """结构化 ``parts: list[str | Tag]`` 消除 PUA 哨兵：字面 ``0`` 不抢占图片 marker。"""
     body = '<p>Before 0 literal then <img src="i.png"/> after.</p>'
     src = _pin_book(body, tmp_path, "pua")
     book = load_epub(src)
     units = list(iter_units(book, _book_soups(book)))
     assert units
-    for u in units:
-        assert "" not in u.text, u.text
-        assert "" not in u.text, u.text
+    img_units = [u for u in units if u.markers]
+    assert len(img_units) == 1
+    u = img_units[0]
+    assert len(u.markers) == 1
+    token, el = next(iter(u.markers.items()))
+    assert el.name == "img"
+    assert el.get("src") == "i.png"
+    assert token in u.text
+    assert u.text.count(token) == 1
+    assert "0" in u.text
 
 
 def test_fragment_single_root(tmp_path: Path) -> None:

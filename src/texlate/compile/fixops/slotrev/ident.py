@@ -1,4 +1,4 @@
-r"""builtins.slotrev.ident — 机位 ident 白名单族 + ``_is_ident`` 谓词 (slotrev 拆分)。
+r"""compile.fixops.slotrev.ident — 机位 ident 白名单族 + ``_is_ident`` 谓词。
 
 严格/宽松/spec/kvnl 四档字符域 + per-kind 分派: ``colspec*`` 前缀族与
 inferkv/primgap/pgtable 走 spec 域 (可打印 ASCII+``\t\n\r``), font 走

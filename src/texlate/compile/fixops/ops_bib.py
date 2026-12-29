@@ -2,25 +2,22 @@ r"""循环修复算子：书目再生与随源支持文件恢复（``compile/fix
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from texlate.compile.engine.base import run_biber
 from texlate.compile.fixops._helpers import (
-    rewrite_tree,
-    run_tool_in_wdir,
-)
-from texlate.compile.fixops.ops_fs import (
     _NOT_APPLIED,
     _SUPPORT_EXTS,
     _cwd,
     _purge,
     _res,
+    rewrite_tree,
 )
 from texlate.compile.prepare import iter_project_files
-from texlate.core.sandbox import child_env, find_tool
+from texlate.core.sandbox import find_tool
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -56,21 +53,14 @@ def restore_support_from_src(
 def _run_biber_all(ctx: FixContext) -> FixActionResult:
     if find_tool("biber") is None:
         return _NOT_APPLIED
-    base_env = child_env()
     done: list[str] = []
     for bcf in sorted(iter_project_files(ctx.wdir, {".bcf"})):
-        bcf_dir = bcf.parent
-        extra_env = {
-            key: os.pathsep.join((str(ctx.wdir), str(bcf_dir), base_env.get(key, "")))
-            for key in ("BIBINPUTS", "BSTINPUTS")
-        }
-        rc, _out, to = run_tool_in_wdir(
-            ctx,
-            ["biber", bcf.stem],
+        rc, _out, _sec, to = run_biber(
+            bcf.stem,
+            wdir=ctx.wdir,
+            cwd=bcf.parent,
             timeout=60.0,
-            cwd=bcf_dir,
             sandbox=True,
-            extra_env=extra_env,
         )
         if rc == 0 and not to:
             done.append(bcf.name)

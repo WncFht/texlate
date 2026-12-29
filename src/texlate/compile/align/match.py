@@ -170,21 +170,15 @@ def _head_ok(text: str, needle: str) -> bool:
     return sum(b.size for b in bl) / len(head) >= _MARK_HEAD_COV
 
 
-def _match_bounded(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- gram 锚定 + 兜底 + 打分是同一段语义阶梯
+def _gram_candidates(
     needle: str,
     stream: str,
     gidx: dict[str, list[int]],
     lo: int,
     hi: int,
-    *,
-    ph_count: int = 0,
-) -> tuple[int, float, int]:
-    """[lo,hi] 界内 gram 锚定 + SM 打分 → (pos, cov, end)；无候选或低分 → (-1,·)。"""
+) -> set[int]:
+    """基于 6-gram 倒排索引在 ``[lo, hi]`` 附近收集锚定候选起点（无命中退回 ``str.find``）。"""
     ln = len(needle)
-    cjk_n = _cjk_count(needle)
-    eff_ln = ln + 2 * cjk_n
-    allow_cjk_sm = cjk_n > 0 and eff_ln >= _CJK_SHORT_EFF
-    ph_pad = max(0, ph_count) * 25
     g = min(_GRAM, ln)
     cand: set[int] = set()
     if g >= _GRAM:
@@ -206,6 +200,25 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- gram 锚定 + �
                 break
             cand.add(j)
             start = j + 1
+    return cand
+
+
+def _match_bounded(  # noqa: C901, PLR0913 -- gram 锚定 + 兜底 + 打分是同一段语义阶梯
+    needle: str,
+    stream: str,
+    gidx: dict[str, list[int]],
+    lo: int,
+    hi: int,
+    *,
+    ph_count: int = 0,
+) -> tuple[int, float, int]:
+    """[lo,hi] 界内 gram 锚定 + SM 打分 → (pos, cov, end)；无候选或低分 → (-1,·)。"""
+    ln = len(needle)
+    cjk_n = _cjk_count(needle)
+    eff_ln = ln + 2 * cjk_n
+    allow_cjk_sm = cjk_n > 0 and eff_ln >= _CJK_SHORT_EFF
+    ph_pad = max(0, ph_count) * 25
+    cand = _gram_candidates(needle, stream, gidx, lo, hi)
     best = (-1, 0.0, 0)
     need_blk = min(ln, max(4 if allow_cjk_sm else 6, 0.3 * ln), 64)
     mcov = _min_cov(ln, cjk_n)
@@ -250,7 +263,7 @@ def _match_bounded(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- gram 锚定 + �
     return best
 
 
-def _match_all(  # noqa: C901, PLR0912, PLR0913 -- gram 锚定+find 兜底+SM 打分为同一阶梯，拆散反失上下文
+def _match_all(  # noqa: PLR0913 -- gram 锚定+find 兜底+SM 打分为同一阶梯，拆散反失上下文
     needle: str,
     stream: str,
     gidx: dict[str, list[int]],
@@ -267,27 +280,7 @@ def _match_all(  # noqa: C901, PLR0912, PLR0913 -- gram 锚定+find 兜底+SM �
     eff_ln = ln + 2 * cjk_n
     allow_cjk_sm = cjk_n > 0 and eff_ln >= _CJK_SHORT_EFF
     ph_pad = max(0, ph_count) * 25
-    g = min(_GRAM, ln)
-    cand: set[int] = set()
-    if g >= _GRAM:
-        grams = sorted(
-            (len(gidx[needle[i : i + g]]), i)
-            for i in range(0, ln - g + 1, 4)
-            if 0 < len(gidx.get(needle[i : i + g], [])) <= _GRAM_FREQ
-        )
-        for _cnt, i in grams[:8]:
-            for p in gidx[needle[i : i + g]]:
-                s0 = p - i
-                if stream_lo - 40 <= s0 <= stream_hi + 40:
-                    cand.add(s0)
-    if not cand:
-        start = stream_lo
-        while len(cand) < _CAND_CAP:
-            j = stream.find(needle, start, stream_hi + ln)
-            if j < 0:
-                break
-            cand.add(j)
-            start = j + 1
+    cand = _gram_candidates(needle, stream, gidx, stream_lo, stream_hi)
     need_blk = min(ln, max(4 if allow_cjk_sm else 6, 0.3 * ln), 64)
     mcov = _min_cov(ln, cjk_n)
     out: list[tuple[int, float, int]] = []

@@ -32,7 +32,7 @@ from texlate.core.config import (
     opt_switch,
     utc_now,
 )
-from texlate.core.fs import safe_is_file
+from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.text import CJK_RX, append_jsonl
 from texlate.pipeline.config import (
     RepairPolicy,
@@ -739,6 +739,61 @@ def index_lookup(index_path: Path, share_key: str) -> dict[str, Any] | None:
     return rows.get(share_key)
 
 
+def task_cache_key(  # noqa: PLR0913 -- 与 cache_key_for 参数面对齐，从 options 统一派生默认值
+    *,
+    arxiv_id: str,
+    version: int | None,
+    model: str,
+    target_lang: str,
+    options: Mapping[str, Any],
+    config: Mapping[str, Any],
+    api_key: str = "",
+    source: str | None = None,
+    front_matter: frozenset[str] | None = None,
+    reasoning_effort: str | None = None,
+    glossary_hash: str = "",
+) -> str:
+    """从任务参数与配置快照统一派生去重 ``cache_key``，消除多端组装漂移。"""
+    return cache_key_for(
+        arxiv_id=arxiv_id,
+        version=version,
+        model=model,
+        target_lang=target_lang,
+        api_key=api_key,
+        source=str(options.get("source") or "eprint") if source is None else source,
+        front_matter=front_matter_of(options) if front_matter is None else front_matter,
+        reasoning_effort=(
+            str(options.get("reasoning_effort") or "")
+            if reasoning_effort is None
+            else reasoning_effort
+        ),
+        options=options,
+        config=config,
+        glossary_hash=glossary_hash,
+    )
+
+
+def resolve_share_bundle(out_dir: Path, key: str) -> tuple[str, Path] | None:
+    """按 ``share_key`` 查询 ``index.jsonl`` 并校验包文件名与目录边界，返回 ``(name, path)``。"""
+    hit = index_lookup(out_dir / "index.jsonl", key)
+    if hit is None:
+        return None
+    name = hit.get("url")
+    if not _name_ok(name):
+        return None
+    assert isinstance(name, str)  # noqa: S101 -- _name_ok 已校验 str
+    root_r = safe_resolve(out_dir)
+    bundle = safe_resolve(out_dir / name)
+    if (
+        root_r is None
+        or bundle is None
+        or not bundle.is_relative_to(root_r)
+        or not bundle.is_file()
+    ):
+        return None
+    return name, bundle
+
+
 def share_pack_publish(
     work_dir: Path,
     manifest: Mapping[str, object],
@@ -883,8 +938,10 @@ __all__ = [
     "index_lookup",
     "pack_share",
     "reconcile_share_chunks",
+    "resolve_share_bundle",
     "share_key",
     "share_manifest",
     "share_pack_publish",
+    "task_cache_key",
     "unpack_share",
 ]

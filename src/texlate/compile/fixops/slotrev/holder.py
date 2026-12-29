@@ -1,4 +1,4 @@
-r"""builtins.slotrev.holder — doc 自定义 spec-holder 宏探测 (slotrev 拆分)。
+r"""compile.fixops.slotrev.holder — doc 自定义 spec-holder 宏探测。
 
 def 体以 spec-env ``\begin`` 收尾的 ``\X{spec}`` 等价 ``\begin{ENV}{spec}``
 (1502.01845 ``\betb`` 实证) —— ``_holder_rxs`` 逐文件现查 def 名并现编
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from texlate.compile.fixops.slotrev.lex import _ARGB
+from texlate.compile.fixops.slotrev.lex import _ARGB, _COLSPEC_HOLDER_ENVS
 from texlate.core.texscan import (
     CMD_BOUNDARY,
     live_tex,
@@ -41,12 +41,7 @@ _HOLDER_DEF_RX = re.compile(
 #: 系/nicematrix/xltabular —— 双参 env 结尾的 holder 调用站只收首
 #: 参，参位仍全机位故收之无害)。
 _HOLDER_TAIL_RX = re.compile(
-    r"\\begin\s*\{(?:tabular|array|deluxetable|smalldeluxetable|"
-    r"sidewaysdeluxetable|sidewaystable|supertabular|mpsupertabular|"
-    r"longtable|xtabular|tabu|longtabu|tblr|longtblr|talltblr|"
-    r"booktabs|longtabs|talltabs|NiceTabular|NiceArray|"
-    r"pNiceArray|bNiceArray|BNiceArray|vNiceArray|VNiceArray|"
-    r"tabularx|tabulary|xltabular|NiceTabularX)\*?\}"
+    r"\\begin\s*\{(?:" + "|".join(_COLSPEC_HOLDER_ENVS) + r")\*?\}"
     r"\s*(?:\[[^\]\n]*\]\s*)?$"
 )
 #: 每文件 spec-holder 名发现上限 (防宏农场文 noise kinds 刷屏)。

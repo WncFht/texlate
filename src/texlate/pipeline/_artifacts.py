@@ -53,11 +53,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _check_cancelled(cb: PipelineCallbacks) -> None:
-    if cb.cancelled():
-        raise asyncio.CancelledError
-
-
 def _en_died(res: CompRes) -> bool:
     return bool(res.has_pdf) and (
         bool(log_died_mid_doc(log_text_of(res)))
@@ -121,7 +116,7 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
 ) -> tuple[int, int, dict[int, dict[int, tuple[int, int]]]]:
     """复制不可变 ``base/`` 至 ``zh_dir``，按引擎无关安全锚点将译文拼接回源码。"""
     cb = callbacks or PipelineCallbacks()
-    _check_cancelled(cb)
+    cb.check_cancelled()
     if zh_dir.exists():
         shutil.rmtree(zh_dir)
     copytree_asset_links(base_dir, zh_dir)
@@ -131,7 +126,7 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     spans_by_fidx: dict[int, dict[int, tuple[int, int]]] = {}
     seq0 = 0
     for fidx, (rel, res) in enumerate(scans.items()):
-        _check_cancelled(cb)
+        cb.check_cancelled()
         cur0 = seq0
         seq0 += len(res.chunks)
         by_int, sg_by_int = _collect_chunk_trans_and_sg(
@@ -182,7 +177,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
 ) -> tuple[Path | None, set[str]]:
     """基于不可变 ``base/`` 注入引擎无关安全锚点并编译原文 ``en.pdf``。"""
-    _check_cancelled(callbacks)
+    callbacks.check_cancelled()
     if en_work.exists():
         shutil.rmtree(en_work)
     copytree_asset_links(base_dir, en_work)
@@ -236,7 +231,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
         flags=probe_flags or None,
         should_cancel=callbacks.should_cancel,
     )
-    _check_cancelled(callbacks)
+    callbacks.check_cancelled()
     en_sigs = err_signatures(res)
     if (not res.has_pdf or _en_died(res)) and fixloop_on:
         fl = run_fixloop(

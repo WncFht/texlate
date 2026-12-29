@@ -27,7 +27,13 @@ from texlate.compile.mask import (
     group_end,
     visible_tex,
 )
-from texlate.compile.prepare import iter_project_files, read_tex_bytes, read_tex_safe
+from texlate.compile.prepare import (
+    _DRIVER_PACKAGES,
+    iter_project_files,
+    read_tex_bytes,
+    read_tex_safe,
+    rewrite_driver_options,
+)
 from texlate.core.encoding import decode_tex
 from texlate.core.fs import cache_root, is_tar_disguised, safe_resolve
 from texlate.core.sandbox import _texmfdist, find_tool
@@ -174,13 +180,6 @@ _PDFTEX_OUTPUT_RX: Final = re.compile(
 _USEPACKAGE_NAMES_RX: Final = re.compile(
     r"\\(?:usepackage|RequirePackage)\s*(?:\[[^]]*\])?\s*\{([^}]+)\}"
 )
-_PDFTEX_DRIVER_RX: Final = re.compile(r"(?:^|,)\s*(pdftex)\s*(?=,|$)")
-_DRIVER_SCOPE_RX: Final = re.compile(
-    r"\\(?:usepackage|RequirePackage)\s*\[([^]]+)\]"
-    r"\s*\{(?=[^}]*\b(?:hyperref|graphicx|graphics|color|xcolor)\b)[^}]*\}"
-    r"|\\documentclass\s*\[([^]]+)\]"
-    r"|\\PassOptionsTo(?:Package|Class)\s*\{([^}]+)\}"
-)
 
 
 def _filter_usepackage_names(
@@ -301,17 +300,14 @@ def _rewrite_pdf_primitives_xetex(text: str, *, doc_source: bool = True) -> str:
             for m in re.finditer(r"\\pdfoutput\s*=?\s*1\b", visible)
         )
     text = apply_edits(text, edits)
-
-    visible = visible_tex(text)
-    for match in reversed(list(_DRIVER_SCOPE_RX.finditer(visible))):
-        group = next(
-            i for i in range(1, len(match.groups()) + 1) if match[i] is not None
-        )
-        for option in reversed(list(_PDFTEX_DRIVER_RX.finditer(match[group]))):
-            start = match.start(group) + option.start(1)
-            end = match.start(group) + option.end(1)
-            text = text[:start] + "xetex" + text[end:]
-    return text
+    if "pdftex" not in text:
+        return text
+    new_text, _count = rewrite_driver_options(
+        text,
+        replace_fn=lambda tok: "xetex" if tok == "pdftex" else tok,
+        packages=_DRIVER_PACKAGES,
+    )
+    return new_text
 
 
 def _adapt_legacy_cjk_xetex(text: str) -> str:

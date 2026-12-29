@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from texlate.channels import wire_model
-from texlate.pipeline.config import row_json
+from texlate.server.store import row_json
 from texlate.xlat.client import normalize_base_url
 
 if TYPE_CHECKING:

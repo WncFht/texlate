@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 
 from texlate.compile.deps import compiled_dependencies
-from texlate.compile.engine._pkg import _TeXLivePkgMixin
+from texlate.compile.engine import _pkg
+from texlate.compile.engine._cache import load_search_cache
 from texlate.compile.texlog import (
     DRIVER_FATAL_RE,
     ParsedLog,
@@ -82,6 +83,7 @@ __all__ = [
     "EngineFamily",
     "_TeXLiveBase",
     "driver_fatal_of",
+    "run_biber",
 ]
 
 
@@ -422,8 +424,46 @@ def _bibdata_resolvable(aux_text: str, wdir: Path, out: Path) -> bool:
     return False
 
 
+def run_biber(  # noqa: PLR0913 -- 跨 engine/base 与 fixops/ops_bib 共用的 biber 执行入口
+    stem: str,
+    *,
+    wdir: Path,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    timeout: float = _BIB_TOOL_TIMEOUT_MAX,
+    sandbox: bool = True,
+    extra_rw: Iterable[Path] = (),
+    extra_read: Iterable[Path] = (),
+    should_cancel: Callable[[], bool] | None = None,
+) -> tuple[int | None, str, float, bool | str]:
+    """在工作目录下增补 ``BIBINPUTS``/``BSTINPUTS`` 并安全运行 ``biber``。"""
+    tool = find_tool("biber")
+    if tool is None:
+        return None, "", 0.0, False
+    bib_env = dict(child_env() if env is None else env)
+    for key in ("BIBINPUTS", "BSTINPUTS"):
+        bib_env[key] = os.pathsep.join((str(wdir), str(cwd), bib_env.get(key, "")))
+    wrapped, _mode = _apply_sandbox(
+        [tool, stem],
+        root=wdir,
+        out=cwd,
+        env=bib_env,
+        enabled=sandbox,
+        allow_net=False,
+        extra_rw=list(extra_rw),
+        extra_read=list(extra_read),
+    )
+    return run_process(
+        wrapped,
+        cwd=cwd,
+        env=bib_env,
+        timeout=timeout,
+        should_cancel=should_cancel,
+    )
+
+
 # ================================================================ _TeXLiveBase
-class _TeXLiveBase(_TeXLivePkgMixin):
+class _TeXLiveBase:
     """TeX Live 系引擎统一底座（``HjfyPdflatexEngine`` 与 ``XelatexEngine`` 共享）。"""
 
     name: str
@@ -500,6 +540,54 @@ class _TeXLiveBase(_TeXLivePkgMixin):
         if home and os.pathsep in home:
             env["TEXMFHOME"] = home.split(os.pathsep, 1)[0]
         return env
+
+    def _search_cache_map(self) -> dict[str, list[str]]:
+        if self._search_cache is None:
+            self._search_cache = load_search_cache()
+        return self._search_cache
+
+    def probe_file(self, fname: str, *, cwd: Path | None = None) -> str | None:
+        """经本地目录与 ``kpsewhich`` 探测文件可解析路径（带进程内 memo）。"""
+        return _pkg.probe_file(
+            fname,
+            cwd=cwd,
+            texmfhome=self.texmfhome,
+            probe_cache=self._probe_cache,
+            env_fn=lambda: self._env(None),
+        )
+
+    def filemap(self, fname: str) -> list[str]:
+        """``FILEMAP_OVERRIDES`` 优先 → ``TlpdbIndex`` → ``tlmgr`` 反查宏包名。"""
+        return _pkg.filemap(
+            fname,
+            repository=self.repository,
+            search_cache=self._search_cache_map(),
+            usertree_env_fn=self._usertree_env,
+        )
+
+    def install_file(self, fname: str, *, font_related: bool = False) -> bool:
+        """``tlmgr --usermode install`` + CTAN overlay + doc-only 搬迁兜底。"""
+        ok, inited = _pkg.install_file(
+            fname,
+            font_related=font_related,
+            texmfhome=self.texmfhome,
+            repository=self.repository,
+            usertree_inited=self._usertree_inited,
+            probe_cache=self._probe_cache,
+            probe_fn=self.probe_file,
+            filemap_fn=self.filemap,
+            usertree_env_fn=self._usertree_env,
+            rebuild_fontmaps_fn=self.rebuild_fontmaps,
+        )
+        self._usertree_inited = inited
+        return ok
+
+    def rebuild_fontmaps(self) -> bool:
+        """``updmap-user`` 重建用户级字体映射。"""
+        return _pkg.rebuild_fontmaps(
+            usertree_env_fn=self._usertree_env,
+            probe_cache=self._probe_cache,
+        )
 
     @staticmethod
     def _split_flags(flags: Iterable[str] | None) -> tuple[list[str], list[str]]:
@@ -789,9 +877,19 @@ class _TeXLiveBase(_TeXLivePkgMixin):
                 bak = _backup(bbl_main)
             if not need:
                 return ran
-            if (tool := find_tool("biber")) is None:
+            rc, _out_s, _sec, to = run_biber(
+                stem,
+                wdir=wdir,
+                cwd=out,
+                env=env,
+                timeout=budget,
+                sandbox=sandbox,
+                extra_rw=extra_rw,
+                extra_read=extra_ro,
+                should_cancel=should_cancel,
+            )
+            if rc is None and not to:
                 return ran
-            rc, _out_s, _sec, to = _run([tool, stem])
             if rc == 0 and not to and _bbl_complete(bbl_main):
                 ran.append(f"biber:{stem}")
                 if bak is not None:

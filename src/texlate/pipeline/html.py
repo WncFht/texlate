@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -19,7 +18,7 @@ from texlate.arxiv.html import (
     fetch_html,
     parse_arxiv_html,
 )
-from texlate.core.fs import atomic_json
+from texlate.core.fs import atomic_json, sha256_file
 from texlate.pipeline.config import (
     PipelineCallbacks,
     StageError,
@@ -157,10 +156,6 @@ def html_ph_frag_map(doc: HtmlDoc) -> dict[str, dict[str, str]]:
     return {b.key: dict(b.ph) for b in doc.blocks if b.ph}
 
 
-def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def emit_html_artifacts(  # noqa: PLR0913
     src_html_path: Path,
     out_dir: Path,
@@ -203,8 +198,8 @@ def emit_html_artifacts(  # noqa: PLR0913
     dual_doc: dict[str, Any] = {
         "version": 1,
         "documents": {
-            "original": {"version": _file_sha256(en_path), "pages": pages},
-            "translated": {"version": _file_sha256(zh_path), "pages": pages},
+            "original": {"version": sha256_file(en_path), "pages": pages},
+            "translated": {"version": sha256_file(zh_path), "pages": pages},
         },
         "alignment": {"kind": "pages"},
         "chunks": chunks,

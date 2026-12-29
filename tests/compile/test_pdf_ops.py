@@ -345,3 +345,31 @@ def test_pdf_ops_operand_bytes_type0_fallback_mcid_deref_and_unclosed_container(
     # 4) 未闭合 [ 或 << 返回 None 触发 ContentStream 回落
     assert pdf_ops._tokenize_content_stream(b"[(abc) -100") is None  # noqa: SLF001
     assert pdf_ops._tokenize_content_stream(b"/TLXC << /MCID 50000") is None  # noqa: SLF001
+
+
+def test_transform_form_bbox_rotates_both_axes_consistently() -> None:
+    """``_transform_form_bbox`` 在 0/90/180/270° 下同步旋转 ``x`` 与 ``y`` 轴并校验退化框。"""
+    import pytest  # noqa: PLC0415
+
+    # crop=(0,0,100,200), box: u in [0.1, 0.3], v in [0.2, 0.6]
+    crop = (0.0, 0.0, 100.0, 200.0)
+    bbox = (10.0, 40.0, 30.0, 120.0)
+    ident = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    expected = {
+        0: (0.1, 0.4, 0.3, 0.8),
+        90: (0.2, 0.1, 0.6, 0.3),
+        180: (0.7, 0.2, 0.9, 0.6),
+        270: (0.4, 0.7, 0.8, 0.9),
+    }
+    for rot, exp in expected.items():
+        got = pdf_ops._transform_form_bbox(bbox, ident, ident, crop, rotation=rot)  # noqa: SLF001
+        assert got is not None
+        assert got == pytest.approx(exp)
+
+    # 旋转后零宽/零高退化框须返回 None（含 90° 下 PDF y 轴退化）
+    assert (
+        pdf_ops._transform_form_bbox(  # noqa: SLF001
+            (10.0, 40.0, 30.0, 40.0), ident, ident, crop, rotation=90
+        )
+        is None
+    )

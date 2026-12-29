@@ -47,17 +47,18 @@ from texlate.xlat._dialects import (
 )
 from texlate.xlat._discovery import (
     DEFAULT_MODEL_PREFERENCE,
+    FALLBACK_MAX_CANDIDATES,
     LOOPBACK_HOSTS,
     TAILNET_V4,
     FreeModel,
-    _get_json,
     discover_free_models,
-    fallback_candidates,
+    get_json,
+    is_free_gateway_url,
     list_models,
     normalize_base_url,
     panel_models,
-    probe_chat,
     probe_model,
+    rank_models,
 )
 from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
@@ -255,6 +256,13 @@ def dialect_for_url(base_url: str, dialect: str | None = None) -> str:
 
 #: 单次 HTTP 200 记账终态词表
 UsageOutcome = Literal["ok", "truncated", "empty", "filtered"]
+
+#: HTTP 200 终态违约异常 → 记账 outcome 映射
+_ERROR_USAGE_OUTCOMES: tuple[tuple[type[ChatError], UsageOutcome], ...] = (
+    (LengthTruncatedError, "truncated"),
+    (EmptyContentError, "empty"),
+    (ContentFilterError, "filtered"),
+)
 
 #: 当前调用所属阶段上下文变量（默认 ``translate``），各调用面经 ``usage_stage`` 打标
 CURRENT_USAGE_STAGE: ContextVar[str] = ContextVar(
@@ -520,7 +528,7 @@ class ChatClient:
         #: 每次成功 ``chat()`` 后调用的记账回调（可后挂——worker 侧接线点）
         self.usage_sink = usage_sink
         #: ``chat`` 流式回退路径开关（见 ``ENV_STREAM_FALLBACK`` 注记）
-        self._stream_fallback = (
+        self.stream_fallback = (
             stream_fallback
             if stream_fallback is not None
             else env_flag(ENV_STREAM_FALLBACK, default=False)
@@ -701,18 +709,37 @@ class ChatClient:
             temperature=None if "temperature" in bad else opts.temperature,
         )
 
-    def _emit_usage_record(
+    def emit_usage(
         self,
+        result: ChatResult | None = None,
         *,
-        model: str,
-        usage: Usage,
-        latency_s: float,
-        outcome: UsageOutcome = "ok",
+        error: ChatError | None = None,
+        fallback_model: str = "",
+        latency_s: float = 0.0,
     ) -> None:
-        """向 ``usage_sink`` 发射一条完整记账记录；回调异常绝不拖垮主调用。"""
+        """向 ``usage_sink`` 记账：成功往返记 ``ok``，HTTP 200 终态违约记 ``truncated/empty/filtered``。"""
         sink = self.usage_sink
         if sink is None:
             return
+        if result is not None:
+            model, usage, lat, outcome = (
+                result.model,
+                result.usage,
+                result.latency_s,
+                "ok",
+            )
+        else:
+            if error is None or not isinstance(error.usage, Usage):
+                return
+            outcome_hit: UsageOutcome | None = None
+            for cls, name in _ERROR_USAGE_OUTCOMES:
+                if isinstance(error, cls):
+                    outcome_hit = name
+                    break
+            if outcome_hit is None:
+                return
+            model = error.model or fallback_model
+            usage, lat, outcome = error.usage, latency_s, outcome_hit
         try:
             sink(
                 {
@@ -722,49 +749,13 @@ class ChatClient:
                     "cached_tokens": usage.cached_tokens,
                     "cache_write_tokens": usage.cache_write_tokens,
                     "reasoning_tokens": usage.reasoning_tokens,
-                    "latency_s": latency_s,
+                    "latency_s": lat,
                     "stage": CURRENT_USAGE_STAGE.get(),
                     "outcome": outcome,
                 }
             )
         except Exception:
             log.exception("usage_sink failed")  # 记账回调绝不拖垮调用
-
-    def _emit_usage(self, result: ChatResult) -> None:
-        """``usage_sink`` 记账——成功往返恰一笔；回调炸不拖垮调用。"""
-        self._emit_usage_record(
-            model=result.model,
-            usage=result.usage,
-            latency_s=result.latency_s,
-            outcome="ok",
-        )
-
-    def _emit_error_usage(
-        self,
-        err: ChatError,
-        *,
-        fallback_model: str,
-        latency_s: float,
-    ) -> None:
-        """先记账后抛错铁律：HTTP 200 终态违约（截断/空返回/过滤）在重抛前入账。"""
-        usage = err.usage
-        if not isinstance(usage, Usage):
-            return
-        outcome: UsageOutcome | None = None
-        if isinstance(err, LengthTruncatedError):
-            outcome = "truncated"
-        elif isinstance(err, EmptyContentError):
-            outcome = "empty"
-        elif isinstance(err, ContentFilterError):
-            outcome = "filtered"
-        if outcome is None:
-            return
-        self._emit_usage_record(
-            model=err.model or fallback_model,
-            usage=usage,
-            latency_s=latency_s,
-            outcome=outcome,
-        )
 
     def _try_downgrade_400(
         self,
@@ -859,11 +850,11 @@ class ChatClient:
             try:
                 result = self._parse_payload(payload, latency)
             except ChatError as e:
-                self._emit_error_usage(
-                    e, fallback_model=model, latency_s=round(latency, 3)
+                self.emit_usage(
+                    error=e, fallback_model=model, latency_s=round(latency, 3)
                 )
                 raise
-            self._emit_usage(result)
+            self.emit_usage(result)
             return result
 
         msg = "_chat_once: unreachable"
@@ -909,11 +900,13 @@ class ChatClient:
         except _TRANSPORT_ERRORS as e:
             raise _transport_error(e) from e
 
-    # ------------------------------------------------------------ 发现薄委托（委托 _discovery）
+    # ------------------------------------------------------------ 发现与探活委托
 
-    async def _get_json(self, path: str) -> tuple[Any, str]:
-        """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)，委托 ``_discovery._get_json``。"""
-        return await _get_json(self, path)
+    async def get_json(self, path: str) -> tuple[Any, str]:
+        """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)。"""
+        return await get_json(
+            self._http, self.base_url, self.api_key, path, self._status_gate
+        )
 
     async def list_models(self) -> list[str]:
         """`GET /v1/models` → 模型 id 列表，委托 ``_discovery.list_models``。"""
@@ -935,8 +928,8 @@ class ChatClient:
         *,
         req_timeout: httpx.Timeout | None = None,
     ) -> ChatResult:
-        """指定模型直发一次 chat（绕开 ``chat`` 回退路径），委托 ``_discovery.probe_chat``。"""
-        return await probe_chat(self, uid, messages, opts, req_timeout=req_timeout)
+        """指定模型直发一次 chat（绕开 ``chat`` 回退路径与退避）。"""
+        return await self._chat_once(uid, messages, opts, req_timeout=req_timeout)
 
     async def discover_free_models(
         self, *, probe: bool = True, max_probe: int = 12
@@ -945,5 +938,15 @@ class ChatClient:
         return await discover_free_models(self, probe=probe, max_probe=max_probe)
 
     async def fallback_candidates(self) -> list[str]:
-        """免费集降级候选 uid 表，委托 ``_discovery.fallback_candidates``。"""
-        return await fallback_candidates(self)
+        """免费集降级候选 uid 表（偏好序、惰性发现、memoize，非内置网关恒空）。"""
+        if not is_free_gateway_url(self.base_url):
+            return []
+        if self._free_uids is None:
+            async with self._discovery_lock:
+                if self._free_uids is None:
+                    try:
+                        self._free_uids = rank_models(await self.discover_free_models())
+                    except Exception as e:  # noqa: BLE001 -- 发现失败静默退化，绝不挡 chat
+                        log.warning("免费集发现失败（%s）——模型降级臂停用", e)
+                        self._free_uids = []
+        return self._free_uids[:FALLBACK_MAX_CANDIDATES]

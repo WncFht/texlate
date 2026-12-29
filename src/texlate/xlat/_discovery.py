@@ -2,13 +2,9 @@
 
 ``xlat.client`` 内部子模块：``normalize_base_url`` 端点归一、
 ``is_free_gateway_url`` 网络位置闸（loopback/tailnet——发现/探活链只准
-打这个面）、``FreeModel`` 载具、``_get_json``/``list_models``/
+打这个面）、``FreeModel`` 载具、``get_json``/``list_models``/
 ``panel_models``/``probe_model``/``discover_free_models``/
-``fallback_candidates`` 发现链与 ``rank_models`` 排序。
-函数吃 ``client`` 形参并经其方法回探缝面（``_chat_once``/``_get_json``/
-``discover_free_models``——monkeypatch 锚点语义不变）；``ChatClient``
-侧留薄委托（钉点名不变），门面回引常数与 ``FreeModel``。叶子不引
-``client``（环断）。
+``fallback_candidates`` 发现链与 ``rank_models`` 排序。叶子不引 ``client``（环断）。
 """
 
 from __future__ import annotations
@@ -18,7 +14,7 @@ import ipaddress
 import json
 import logging
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
@@ -129,21 +125,27 @@ def _safe_int(value: object) -> int:
 # ---------------------------------------------------------------- 发现链
 
 
-async def _get_json(client: ChatClient, path: str) -> tuple[Any, str]:
+async def get_json(
+    http: httpx.AsyncClient,
+    base_url: str,
+    api_key: str,
+    path: str,
+    status_gate: Callable[[httpx.Response], None],
+) -> tuple[Any, str]:
     """``GET {base_url}{path}`` → (parsed JSON, 脱敏 body 摘要)。
 
     传输/HTTP 状态/JSON 解析错误按 ``_chat_once`` 同口径分类抛出；
     返回的 ``snippet``（响应体前 200 字符脱敏）留给调用方拼形状错误消息。
     """
     try:
-        resp = await client._http.get(  # noqa: SLF001 -- 同包内部委托
-            f"{client.base_url}{path}",
-            headers=openai_headers(client.api_key),
+        resp = await http.get(
+            f"{base_url}{path}",
+            headers=openai_headers(api_key),
         )
     except _TRANSPORT_ERRORS as e:
         raise _transport_error(e) from e
-    client._status_gate(resp)  # noqa: SLF001 -- 同上
-    snippet = redact(resp.text[:200], client.api_key)
+    status_gate(resp)
+    snippet = redact(resp.text[:200], api_key)
     try:
         return resp.json(), snippet
     except (json.JSONDecodeError, RecursionError) as e:
@@ -164,7 +166,7 @@ def model_ids_from(items: object) -> list[str] | None:
 
 async def list_models(client: ChatClient) -> list[str]:
     """`GET /v1/models` → 模型 id 列表。"""
-    data, snippet = await client._get_json("/v1/models")  # noqa: SLF001 -- 同包内部委托
+    data, snippet = await client.get_json("/v1/models")
     if not isinstance(data, dict):
         msg = f"non-object JSON response: {snippet}"
         raise MalformedResponseError(msg)
@@ -179,7 +181,7 @@ async def list_models(client: ChatClient) -> list[str]:
 
 async def panel_models(client: ChatClient) -> list[dict[str, Any]]:
     """`GET /panel/api/models` → 面板模型表（含 cost_tier/promo/disabled）。"""
-    data, snippet = await client._get_json("/panel/api/models")  # noqa: SLF001 -- 同包内部委托
+    data, snippet = await client.get_json("/panel/api/models")
     if isinstance(data, dict):
         models = data.get("models") or []
         # 可迭代但非 list（str/dict）走逐成员过滤回 []；不可迭代标量
@@ -201,24 +203,19 @@ async def probe_chat(
     *,
     req_timeout: httpx.Timeout | None = None,
 ) -> ChatResult:
-    """``_chat_once`` 的公开探活面：指定模型直发，绕开 ``chat`` 回退路径/退避。
-
-    行为探针（server ``channels.probe_channel`` 类消费方）的 verdict 必须
-    归属被测模型本人——经 ``chat`` 会被免费集回退路径静默换模代答，probe
-    结果撒谎。与 ``probe_model`` 同缝面（``_chat_once`` 单发出错不放大）。
-    """
-    return await client._chat_once(uid, messages, opts, req_timeout=req_timeout)  # noqa: SLF001 -- 同包内部委托
+    """``client.probe_chat`` 委托入口：指定模型直发，绕开 ``chat`` 回退路径/退避。"""
+    return await client.probe_chat(uid, messages, opts, req_timeout=req_timeout)
 
 
 async def probe_model(client: ChatClient, uid: str) -> FreeModel:
     """探活单模型：一次最小 chat 往返（方言随 ``client.dialect``），要求非空 content。
 
-    复用 ``_chat_once``——request 组装/响应解析/错误分类三方口径一致，
+    复用 ``client.probe_chat``——request 组装/响应解析/错误分类三方口径一致，
     ``PROBE_TIMEOUT`` 经其单次请求覆盖收紧。
     """
     t0 = time.monotonic()
     try:
-        r = await client._chat_once(  # noqa: SLF001 -- 同包内部委托
+        r = await client.probe_chat(
             uid,
             [{"role": "user", "content": "Reply with exactly: OK"}],
             ChatOptions(max_tokens=PROBE_MAX_TOKENS),
@@ -297,26 +294,8 @@ async def discover_free_models(
 
 
 async def fallback_candidates(client: ChatClient) -> list[str]:
-    """免费集降级候选 uid 表（``rank_models`` 偏好序）：惰性发现 + memoize。
-
-    非内置网关（``is_free_gateway_url`` False）与发现链任何失败一律
-    返回 []——BYOK/公网端点一个探测请求都不发，调用方静默退化为
-    静态模型行为。``chat`` 回退路径与 worker 侧枚举共用此面。
-    候选数封顶 ``FALLBACK_MAX_CANDIDATES``。
-    """
-    if not is_free_gateway_url(client.base_url):
-        return []
-    if client._free_uids is None:  # noqa: SLF001 -- 同包内部委托
-        async with client._discovery_lock:  # noqa: SLF001 -- 同上
-            if client._free_uids is None:  # noqa: SLF001 -- 同上
-                try:
-                    client._free_uids = rank_models(  # noqa: SLF001 -- 同上
-                        await client.discover_free_models()
-                    )
-                except Exception as e:  # noqa: BLE001 -- 发现失败静默退化，绝不挡 chat
-                    log.warning("免费集发现失败（%s）——模型降级臂停用", e)
-                    client._free_uids = []  # noqa: SLF001 -- 同上
-    return client._free_uids[:FALLBACK_MAX_CANDIDATES]  # noqa: SLF001 -- 同上
+    """委托 ``client.fallback_candidates()``（惰性发现与锁归 ``ChatClient`` 自持）。"""
+    return await client.fallback_candidates()
 
 
 # ---------------------------------------------------------------- 排序

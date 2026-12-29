@@ -17,6 +17,7 @@ from texlate.cli._common import _CLI_PATH, _DEFAULT_CACHE, _is_dir, app
 from texlate.cli._output import CliSink, console, status
 from texlate.cli.fetch import _acquire, _echo_acquire
 from texlate.cli.thin import _thin_run
+from texlate.compile.engine.route import ENGINE_NAMES
 from texlate.core.config import ENV_OFFLINE, env_flag
 from texlate.core.fs import copytree_asset_links
 from texlate.core.logging import (
@@ -160,9 +161,9 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     if not source.strip():
         typer.echo("source 为空——需要 arXiv id 或本地工程目录", err=True)
         raise typer.Exit(2)
-    if engine not in ("auto", "hjfy-pdflatex", "xelatex"):
+    if engine not in ENGINE_NAMES:
         typer.echo(
-            f"unknown --engine {engine!r} (expect auto|hjfy-pdflatex|xelatex)",
+            f"unknown --engine {engine!r} (expect {'|'.join(ENGINE_NAMES)})",
             err=True,
         )
         raise typer.Exit(2)

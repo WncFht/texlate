@@ -16,24 +16,19 @@
 
 from __future__ import annotations
 
-import contextlib
 import difflib
 import json
 import re
-import tarfile
-import zipfile
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import safe_rel
 from texlate.core.nets import PH_RX
-from texlate.server._common import read_stream_bounded
+from texlate.server._archive import BlobArchive, norm_archive_rel
 from texlate.xlat.batch import sentence_ends
 
-#: 单归档成员流式读取上限（16 MiB），防止恶意 tar/zip 成员耗尽内存
-_MEMBER_MAX_BYTES = 16 << 20
+if TYPE_CHECKING:
+    from pathlib import Path
 
 #: 请求面硬帽（实现文档 §后端改动 + §风险 9）
 SEQS_MAX = 300
@@ -83,134 +78,8 @@ class LatexRequest:
 # ------------------------------------------------------------------ 路径/成员
 
 
-def _norm_rel(name: str) -> str | None:
-    """``src_file``/成员名 → posix 相对路径；``..``/绝对/控字/空 → ``None``。"""
-    rel = safe_rel(name, strip_dot_prefix=True, reject_ctrl=True)
-    return rel.as_posix() if rel is not None else None
-
-
-class _BlobSrc:
-    """``src_tar`` 登记 blob 的成员读取面：tar(r:*) → zip → 裸文本 三形态。
-
-    arxiv 链恒 ``src.tar``（tar.* 系）；upload_tex 链登记 ``upload/{name}``
-    可能是 zip/tar/裸文本任一——探测按内容不按扩展名。成员名索引惰性
-    （首个 ``member`` 调用才扫目录）。
-    """
-
-    def __init__(self, path: Path) -> None:
-        """钉 blob 路径；开包推迟到首次查询。"""
-        self._path = path
-        self._tf: tarfile.TarFile | None = None
-        self._zf: zipfile.ZipFile | None = None
-        self._raw: bytes | None = None
-        self._names: dict[str, Any] = {}
-        self._indexed = False
-
-    def close(self) -> None:
-        """关闭已打开的 ``TarFile`` 或 ``ZipFile`` 归档句柄。"""
-        if self._tf is not None:
-            with contextlib.suppress(OSError):
-                self._tf.close()
-            self._tf = None
-        if self._zf is not None:
-            with contextlib.suppress(OSError):
-                self._zf.close()
-            self._zf = None
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        self.close()
-
-    def _open(self) -> None:
-        """三形态探测：tarfile 判魔数不吃扩展名；zip 次之；末位按裸文本。"""
-        try:
-            # TarFile 生命周期与 self 同寿（成员按需 extractfile 惰性读）——
-            # 不开 context manager：with 会在函数返回时即关包
-            self._tf = tarfile.open(self._path, mode="r:*")  # noqa: SIM115
-        except (OSError, tarfile.TarError):
-            self._tf = None
-        else:
-            return
-        try:
-            # 同上——ZipFile 持有供惰性 namelist 读
-            self._zf = zipfile.ZipFile(self._path)
-        except (OSError, zipfile.BadZipFile):
-            self._zf = None
-        else:
-            return
-        try:
-            with self._path.open("rb") as fh:
-                self._raw = read_stream_bounded(fh, _MEMBER_MAX_BYTES)
-        except OSError:
-            self._raw = None
-
-    def member(self, want: str) -> bytes | None:
-        """归一化成员名 ``want`` 命中 → 字节；未命中/坏包 → ``None``。"""
-        if not self._indexed:
-            self._open()
-            self._indexed = True
-        if self._tf is not None:
-            return self._member_tar(want)
-        if self._zf is not None:
-            return self._member_zip(want)
-        if self._raw is not None and PurePosixPath(want).name == self._path.name:
-            # 裸文本 blob（upload_tex 单文件直存）——按 basename 对靶
-            return self._raw
-        return None
-
-    def _member_tar(self, want: str) -> bytes | None:
-        """从 tar 归档读取成员（惰性构建名称索引，跳过 ``./`` 前缀与重复项）。"""
-        tf = self._tf
-        if tf is None:
-            return None
-        if not self._names:
-            for m in tf.getmembers():
-                if not m.isfile():
-                    continue
-                rel = _norm_rel(m.name)
-                if rel:
-                    self._names.setdefault(rel, m)
-        m = self._names.get(want)
-        if m is None:
-            return None
-        try:
-            f = tf.extractfile(m)
-        except (KeyError, OSError, tarfile.TarError):
-            return None
-        if f is None:
-            return None
-        try:
-            with f:
-                return read_stream_bounded(f, _MEMBER_MAX_BYTES)
-        except (OSError, tarfile.TarError):
-            return None
-
-    def _member_zip(self, want: str) -> bytes | None:
-        """从 zip 归档有界流式读取成员（名称归一化规则与 tar 路径一致）。"""
-        zf = self._zf
-        if zf is None:
-            return None
-        if not self._names:
-            for n in zf.namelist():
-                rel = _norm_rel(n)
-                if rel:
-                    self._names.setdefault(rel, n)
-        name = self._names.get(want)
-        if name is None:
-            return None
-        try:
-            with zf.open(name) as fh:
-                return read_stream_bounded(fh, _MEMBER_MAX_BYTES)
-        except (
-            KeyError,
-            OSError,
-            RuntimeError,
-            NotImplementedError,
-            zipfile.BadZipFile,
-        ):
-            return None
+_norm_rel = norm_archive_rel
+_BlobSrc = BlobArchive
 
 
 # ------------------------------------------------------------------ 归一化面
