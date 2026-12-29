@@ -61,38 +61,16 @@ import { createCopyLatexHost, type LatexCardState } from "./copyLatexHost";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
 
+import {
+    resolveZoomPercent,
+    stepZoomPercent,
+    ZOOM_MAX,
+    ZOOM_MIN,
+    ZOOM_STEPS,
+} from "../logic/pinchZoom";
+
 export type { LatexCardState } from "./copyLatexHost";
-
-const ZOOM_STEPS = [50, 75, 100, 125, 150, 200] as const;
-
-type ZoomHandle = {
-    session?: { viewer?: { currentScale?: number } } | null;
-};
-
-/** 解析当前缩放百分比：显式百分比直读，相对模式优先读取活动 PDF 窗格实时 scale。 */
-export function resolveZoomPercent(
-    raw: string,
-    handle: ZoomHandle | null | undefined,
-): number {
-    if (raw.endsWith("%")) {
-        const n = Number(raw.slice(0, -1));
-        if (Number.isFinite(n) && n > 0) return n;
-    }
-    const scale = handle?.session?.viewer?.currentScale;
-    if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) {
-        return Math.round(scale * 100);
-    }
-    return 100;
-}
-
-/** 按预设档位单步缩放；已在档位极值之外时返回 null，避免反向跳变。 */
-export function stepZoomPercent(cur: number, dir: 1 | -1): number | null {
-    if (dir > 0) return ZOOM_STEPS.find((s) => s > cur) ?? null;
-    for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
-        if (ZOOM_STEPS[i]! < cur) return ZOOM_STEPS[i]!;
-    }
-    return null;
-}
+export { resolveZoomPercent, stepZoomPercent, ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS };
 
 export function createCommandBus(
     store: ReaderStore,

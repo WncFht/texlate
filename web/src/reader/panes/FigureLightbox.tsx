@@ -26,6 +26,7 @@ import type {
 } from "../pdf/pdfFigureDetect";
 import { t } from "../../i18n";
 import Icon from "../../components/Icon";
+import { attachPinchGesture } from "../logic/pinchZoom";
 
 const ANNOTATION_MODE_ENABLE_FORMS = 2;
 const MAX_EDGE = 2560;
@@ -409,11 +410,29 @@ export default function FigureLightbox(props: FigureLightboxProps) {
             scheduleRender();
         };
         window.addEventListener("resize", onResize);
+        const pinchCtl = attachPinchGesture(
+            dialogEl,
+            {
+                onStart: () => {
+                    dragPointerId = null;
+                    pointerDownOnBackdrop = false;
+                    setPanning(false);
+                },
+                onChange: (factor, x, y, dx, dy) => {
+                    setZoomAt(zoom() * factor, x - dx, y - dy);
+                    if ((dx || dy) && zoom() > MIN_ZOOM + 1e-4) {
+                        setPan((p) => clampPan(p.x + dx, p.y + dy, zoom()));
+                    }
+                },
+            },
+            { plainWheel: true },
+        );
 
         onCleanup(() => {
             disposed = true;
             renderGen++;
             clearDeb();
+            pinchCtl.dispose();
             window.removeEventListener("resize", onResize);
             cancelBuf(0);
             cancelBuf(1);
@@ -430,14 +449,6 @@ export default function FigureLightbox(props: FigureLightboxProps) {
             }
         });
     });
-
-    // 滚轮围绕指针缩放
-    const onWheel = (e: WheelEvent) => {
-        e.preventDefault();
-        const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
-        const factor = Math.exp(-dy * 0.0022);
-        setZoomAt(zoom() * factor, e.clientX, e.clientY);
-    };
 
     // > 100% 拖拽平移
     let dragPointerId: number | null = null;
@@ -507,7 +518,6 @@ export default function FigureLightbox(props: FigureLightboxProps) {
                 aria-label={label()}
                 onPointerDown={onBackdropPointerDown}
                 onClick={onBackdropClick}
-                onWheel={onWheel}
             >
                 <div ref={(el) => (viewportEl = el)} class="fig-lb-viewport">
                     <div

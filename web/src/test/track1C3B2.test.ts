@@ -790,8 +790,10 @@ describe("缩放步进、HelpOverlay 句游标按键与阅读器 CSS 契约", ()
 
         expect(stepZoomPercent(138, 1)).toBe(150);
         expect(stepZoomPercent(138, -1)).toBe(125);
-        expect(stepZoomPercent(220, 1)).toBeNull();
+        expect(stepZoomPercent(220, 1)).toBe(250);
         expect(stepZoomPercent(220, -1)).toBe(200);
+        expect(stepZoomPercent(320, 1)).toBeNull();
+        expect(stepZoomPercent(320, -1)).toBe(300);
         expect(stepZoomPercent(40, -1)).toBeNull();
         expect(stepZoomPercent(40, 1)).toBe(50);
     });

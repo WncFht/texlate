@@ -31,6 +31,7 @@ import {
 import type { FileKind, TaskStatus } from "../../api/client";
 import { isTerminal } from "../../api/client";
 import { t } from "../../i18n";
+import { ZOOM_STEPS } from "../logic/pinchZoom";
 
 export type Mode = "original" | "translated" | "split" | "guide";
 
@@ -81,13 +82,10 @@ const ZOOMS = [
     "page-fit",
     "page-width",
     "auto",
-    "50%",
-    "75%",
-    "100%",
-    "125%",
-    "150%",
-    "200%",
+    ...ZOOM_STEPS.map((s) => `${s}%`),
 ] as const;
+
+const ZOOM_SET: ReadonlySet<string> = new Set(ZOOMS);
 
 const ZOOM_LABEL: Record<string, string> = {
     "page-fit": t.reader.zoomFit,
@@ -106,6 +104,44 @@ const SELECT_NAV_KEYS = new Set([
 
 function stopMenuSelectNav(e: KeyboardEvent) {
     if (SELECT_NAV_KEYS.has(e.key)) e.stopPropagation();
+}
+
+export function ZoomSelect(props: {
+    zoom: string;
+    inMenu?: boolean;
+    onZoom(z: string): void;
+}) {
+    let selEl: HTMLSelectElement | undefined;
+    // SolidJS createEffect 在所有 renderEffect（含 <Show> 与 <option value>）提交后执行，
+    // 保证任意连续自定义百分比（如 137% → 152% → page-width）都不会被浏览器重置为空白。
+    createEffect(() => {
+        const z = props.zoom;
+        if (selEl) selEl.value = z;
+    });
+    return (
+        <select
+            ref={(el) => (selEl = el)}
+            class={
+                props.inMenu
+                    ? "tb-select tx-select"
+                    : "tb-select tb-opt tx-select"
+            }
+            role={props.inMenu ? "menuitem" : undefined}
+            tabIndex={props.inMenu ? -1 : undefined}
+            onChange={(e) => props.onZoom(e.currentTarget.value)}
+            onKeyDown={props.inMenu ? stopMenuSelectNav : undefined}
+            aria-label={props.inMenu ? undefined : t.reader.zoom}
+        >
+            <Show when={!ZOOM_SET.has(props.zoom)}>
+                <option value={props.zoom} hidden>
+                    {props.zoom}
+                </option>
+            </Show>
+            <For each={ZOOMS}>
+                {(z) => <option value={z}>{ZOOM_LABEL[z] ?? z}</option>}
+            </For>
+        </select>
+    );
 }
 
 export default function Toolbar(props: Props) {
@@ -175,24 +211,6 @@ export default function Toolbar(props: Props) {
         Boolean(props.onStats) ||
         Boolean(props.onShare);
     const closeMore = () => setMoreOpen(false);
-
-    const renderZoomSelect = (inMenu: boolean) => (
-        <select
-            class={
-                inMenu ? "tb-select tx-select" : "tb-select tb-opt tx-select"
-            }
-            role={inMenu ? "menuitem" : undefined}
-            tabIndex={inMenu ? -1 : undefined}
-            value={props.zoom}
-            onChange={(e) => props.onZoom(e.currentTarget.value)}
-            onKeyDown={inMenu ? stopMenuSelectNav : undefined}
-            aria-label={inMenu ? undefined : t.reader.zoom}
-        >
-            <For each={ZOOMS}>
-                {(z) => <option value={z}>{ZOOM_LABEL[z] ?? z}</option>}
-            </For>
-        </select>
-    );
 
     const splitControls = () => [
         {
@@ -413,7 +431,7 @@ export default function Toolbar(props: Props) {
                     </span>
 
                     <span class="tb-sep tb-opt" aria-hidden="true" />
-                    {renderZoomSelect(false)}
+                    <ZoomSelect zoom={props.zoom} onZoom={props.onZoom} />
                 </Show>
 
                 <Show when={props.onStats}>
@@ -687,7 +705,11 @@ export default function Toolbar(props: Props) {
                                         <span class="tb-menu-label">
                                             {t.reader.zoom}
                                         </span>
-                                        {renderZoomSelect(true)}
+                                        <ZoomSelect
+                                            zoom={props.zoom}
+                                            inMenu
+                                            onZoom={props.onZoom}
+                                        />
                                     </label>
                                 </Show>
                                 <Show when={props.onStats}>

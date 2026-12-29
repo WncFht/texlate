@@ -558,6 +558,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         url={store.docUrl(side)}
                                         side={side}
                                         scaleValue={store.zoom()}
+                                        onZoom={(z) => nav.applyZoom(z, side)}
                                         currentArxivId={
                                             store.task()?.arxiv_id ?? null
                                         }

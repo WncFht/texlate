@@ -40,7 +40,7 @@ export interface PaneHandle extends PaneLike {
     capture(): Pos;
     jump(pos: Pos, viewportFrac?: number): void;
     scrollTopFor(pos: Pos): number | null;
-    syncLayout?(targetPos?: Pos): boolean;
+    syncLayout?(targetPos?: Pos, scaleOverride?: string): boolean;
     openFind?(query?: string): void;
     goToDest?(dest: unknown, source?: NavJumpSource): void;
     mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
@@ -84,6 +84,7 @@ export interface PdfPaneProps {
     takeTargetPos?: () => Pos | undefined;
     /** 当前缩放值（例如 "page-width"、"page-fit"、"150%"），由 syncLayout 统一落地 */
     scaleValue?: string;
+    onZoom?(zoom: string): void;
     currentArxivId?: string | null;
     citeIndex?: CiteIndex;
     citeMeta?(key: string): RefMeta | undefined;
@@ -234,7 +235,7 @@ export const attachWheelForward = (
     containerOf: () => HTMLElement | undefined,
 ): (() => void) => {
     const onWheel = (e: WheelEvent) => {
-        if (e.ctrlKey || e.metaKey) return;
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
         const container = containerOf();
         if (!container) return;
         let node = e.target as Element | null;

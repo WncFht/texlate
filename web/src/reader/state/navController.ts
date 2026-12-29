@@ -3,6 +3,7 @@
 // 单一统一配对 NavStack + 跨 PDF 目标坐标/引用安全映射 + 历史感知的 returnToSrc。
 
 import {
+    batch,
     createEffect,
     createMemo,
     createSignal,
@@ -558,8 +559,28 @@ export function createNavController(store: ReaderStore) {
         persistPosition();
     };
 
-    const applyZoom = (z: string) => {
-        store.setZoom(z);
+    const applyZoom = (z: string, srcSide?: DocId) => {
+        batch(() => {
+            store.setZoom(z);
+            if (srcSide && store.mode() === "split" && store.syncing()) {
+                const peerSide = other(srcSide);
+                const src = store.handles()[srcSide];
+                const peer = store.handles()[peerSide];
+                if (src && peer && store.paneVisible(peerSide)) {
+                    try {
+                        const mapped = store.mapper()(capturePos(src), srcSide);
+                        if ("syncLayout" in peer && peer.syncLayout) {
+                            peer.syncLayout(mapped, z);
+                        } else {
+                            peer.jump(mapped);
+                        }
+                    } catch {
+                        /* 窗格拆解期跳过 */
+                    }
+                }
+            }
+        });
+        bumpMute(250);
         persistPosition();
     };
 
