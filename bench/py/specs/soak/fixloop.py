@@ -25,7 +25,7 @@ from texlate.compile.fix.fixloop import run_fixloop
 from texlate.compile.project.mainfile import classify_no_main
 
 prepare_chinese = prepare_build
-from texlate.pipeline.logfix import make_llm_hook
+from texlate.pipeline.tex.logfix import make_llm_hook
 
 _ON_PRED: dict[str, object] = {
     "fail": lambda c: c.get("status") == "fail",

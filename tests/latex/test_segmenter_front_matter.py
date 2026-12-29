@@ -183,7 +183,7 @@ from texlate.pipeline.config import (  # noqa: E402
     default_front_matter,
     front_matter_of,
 )
-from texlate.pipeline.tex_base import parse_base  # noqa: E402
+from texlate.pipeline.tex.base import parse_base  # noqa: E402
 
 
 def test_front_matter_of_defaults() -> None:

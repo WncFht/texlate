@@ -13,15 +13,15 @@ from conftest import RecordingEngine
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import reconstruct
 from texlate.pipeline.config import RunConfig
-from texlate.pipeline.retranslate import retranslate_chunk
-from texlate.pipeline.revision import (
+from texlate.pipeline.tex import compile_and_align_revision, parse_base
+from texlate.pipeline.tex.compile import replay_revision
+from texlate.pipeline.tex.retranslate import retranslate_chunk
+from texlate.pipeline.tex.revision import (
     RevisionMismatchError,
     load_revision,
     save_revision,
 )
-from texlate.pipeline.supplement import supplement_tables
-from texlate.pipeline.tex import compile_and_align_revision, parse_base
-from texlate.pipeline.tex_compile import replay_revision
+from texlate.pipeline.tex.supplement import supplement_tables
 
 if TYPE_CHECKING:
     from pathlib import Path

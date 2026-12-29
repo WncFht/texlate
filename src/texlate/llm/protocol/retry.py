@@ -21,14 +21,14 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .errors import (
+from texlate.llm.gateway.errors import (
     HTTP_TOO_MANY_REQUESTS,
     ChatError,
     EmptyContentError,
     MalformedResponseError,
     RetryableHTTPError,
 )
-from .placeholders import (
+from texlate.llm.protocol.placeholders import (
     MEDSP,
     NBSP,
     NEGSP,

@@ -29,13 +29,13 @@ from texlate.llm.channels.validate import (
     validate_dialect,
     validate_model,
 )
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
     PROVIDER_KEY_ENV,
     provider_for_url,
 )
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     REASONING_EFFORTS as _XLAT_REASONING_EFFORTS,
 )
 

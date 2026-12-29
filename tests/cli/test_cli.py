@@ -25,7 +25,7 @@ from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.fetch import Fetcher
 from texlate.cli import app
 from texlate.cli import fetch as fetch_mod
-from texlate.pipeline import tex_compile as pipe_tex_compile
+from texlate.pipeline.tex import compile as pipe_tex_compile
 
 if TYPE_CHECKING:
     from pathlib import Path

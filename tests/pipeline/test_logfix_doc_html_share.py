@@ -16,23 +16,23 @@ from texlate.compile.fix.fixloop import FixContext
 from texlate.compile.log.texlog import parse_log_text
 from texlate.core.models import ChunkIn
 from texlate.formats.common import ExportReport
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
 from texlate.pipeline import doc as pipe_doc
 from texlate.pipeline.config import PipelineCallbacks
 from texlate.pipeline.html import emit_html_artifacts, html_chunk_rows, sanitize_dom
-from texlate.pipeline.logfix import (
-    LlmFixer,
-    TreeRun,
-    alogfix_round,
-    chunk_spans,
-    make_llm_hook,
-)
 from texlate.pipeline.share import (
     ShareRejectError,
     pack_share,
     reconcile_share_chunks,
     unpack_share,
+)
+from texlate.pipeline.tex.logfix import (
+    LlmFixer,
+    TreeRun,
+    alogfix_round,
+    chunk_spans,
+    make_llm_hook,
 )
 
 if TYPE_CHECKING:

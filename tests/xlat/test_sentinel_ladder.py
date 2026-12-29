@@ -14,7 +14,7 @@ import string
 import pytest
 from _fuzzkit import fuzz_rng
 
-from texlate.llm import placeholders as ph
+from texlate.llm.protocol import placeholders as ph
 
 _TAGS = ("SL", "PL", "SP", "NBSP", "THINSP", "MEDSP", "THICKSP", "NEGSP")
 _FAM = {tag: (tok, raw) for tag, tok, raw, _lit in ph._ALL_FAM}  # noqa: SLF001 -- 白盒钉族表

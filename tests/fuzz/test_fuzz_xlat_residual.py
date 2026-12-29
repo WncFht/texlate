@@ -85,20 +85,20 @@ from _fuzzkit import (
 )
 
 from texlate.core.models import ChunkIn
-from texlate.llm import placeholders as ph
-from texlate.llm.authgate import AuthGate
-from texlate.llm.batch import split_long_chunk
-from texlate.llm.client import AuthError, ChatError, LengthTruncatedError
-from texlate.llm.retry import RetryPolicy, bare_token_audit
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import StateStore
+from texlate.llm.engine.authgate import AuthGate
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import StateStore
+from texlate.llm.gateway.client import AuthError, ChatError, LengthTruncatedError
+from texlate.llm.protocol import placeholders as ph
+from texlate.llm.protocol.batch import split_long_chunk
+from texlate.llm.protocol.retry import RetryPolicy, bare_token_audit
 from texlate.llm.translator import GatewayTranslator
 from texlate.llm.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from texlate.llm.client import ChatOptions
+    from texlate.llm.gateway.client import ChatOptions
 
 # ---------------------------------------------------------------- 标记与底料
 
@@ -765,7 +765,7 @@ class TestCollectFatalLedger:
     def test_veto_ki_ledgered(
         self, monkeypatch: pytest.MonkeyPatch, target: str
     ) -> None:
-        from texlate.llm import ledger as ledger_mod  # noqa: PLC0415
+        from texlate.llm.engine import ledger as ledger_mod  # noqa: PLC0415
 
         orig = ledger_mod.apply_veto
 

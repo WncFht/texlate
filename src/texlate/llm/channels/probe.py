@@ -28,7 +28,7 @@ from texlate.llm.channels.schema import (
     local_model_name,
     wire_model,
 )
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     REASONING_MIN_MAX_TOKENS,
     AuthError,
     ChatClient,

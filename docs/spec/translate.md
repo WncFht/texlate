@@ -1,6 +1,6 @@
 # 翻译编排与缓存契约
 
-范围：`src/texlate/xlat/`（翻译编排、批量协议、占位符、提示词、术语表、重试阶梯、网关客户端与规则校验）、`src/texlate/pipeline/tex.py`（树级翻译装配）与 `src/texlate/pipeline/share.py`（缓存与共享键）。校验细节见 [validate.md](validate.md)；编译、预处理与修复见 [compile.md](compile.md)；上游解析与占位符产出见 [latex-pipeline.md](latex-pipeline.md)。
+范围：`src/texlate/xlat/`（翻译编排、批量协议、占位符、提示词、术语表、重试阶梯、网关客户端与规则校验）、`src/texlate/pipeline/tex/run.py`（树级翻译装配）与 `src/texlate/pipeline/share.py`（缓存与共享键）。校验细节见 [validate.md](validate.md)；编译、预处理与修复见 [compile.md](compile.md)；上游解析与占位符产出见 [latex-pipeline.md](latex-pipeline.md)。
 
 ## 0. 总览
 
@@ -18,7 +18,7 @@ latex.api.scan_tex_tree (chunks[])
 
 ## 1. 编排入口与主流程（`xlat/pipeline/`）
 
-`xlat/pipeline/runner.py::XlatPipeline.run` 驱动树级翻译，经 `pipeline/tex.py` 供 CLI、服务端运行器（`server/runner/tex.py`）与评测共用。
+`xlat/pipeline/runner.py::XlatPipeline.run` 驱动树级翻译，经 `pipeline/tex/run.py` 供 CLI、服务端运行器（`server/runner/tex.py`）与评测共用。
 
 在建立断点和缓存之前，`latex/literals.py` 按原文件区间识别成对的代码围栏、独立缩进的程序清单和带参数的模板声明。纯代码块直接回填。混合段落中的行内代码、标识符和路径使用 `[[VERB_n]]`，显式控制空格使用 `[[CMD_n]]`。两类标记沿用相同的数量校验和源码回填规则。`\texttt` 内的自然语言仍需翻译。
 

@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 from _xlatkit import chat_payload, json_resp, mock_client
 
-from texlate.llm import autogloss as ag
-from texlate.llm import client as cl
+from texlate.llm.terms import autogloss as ag
+
+if TYPE_CHECKING:
+    from texlate.llm.gateway import client as cl
 
 _BASE = "http://mock.local:3033"
 

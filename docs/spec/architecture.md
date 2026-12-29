@@ -12,7 +12,7 @@ arxiv / upload → latex.gullet + segmenter
   → PDF + compile.align (seqpos) + registered artifacts
 ```
 
-`pipeline/` 是 L2 统一编排层，供 CLI、服务端运行器（`server/runner/`）与评测共享同一套阶段契约、编译修复链与共享包逻辑；编译日志归因重译在 `pipeline/logfix.py`，LLM 修复钩子在 `pipeline/llmfix.py`，纯 Python 编译修复循环在 `compile/fix/`。修改公共管线语义前须核对 CLI、服务端与评测三类消费者，避免各自维护分叉的失败与重试逻辑。
+`pipeline/` 是 L2 统一编排层，供 CLI、服务端运行器（`server/runner/`）与评测共享同一套阶段契约、编译修复链与共享包逻辑；编译日志归因重译在 `pipeline/tex/logfix.py`，LLM 修复钩子在 `pipeline/tex/llmfix.py`，纯 Python 编译修复循环在 `compile/fix/`。修改公共管线语义前须核对 CLI、服务端与评测三类消费者，避免各自维护分叉的失败与重试逻辑。
 
 ## 四层 DAG 与模块所有权
 

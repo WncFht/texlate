@@ -11,10 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .errors import HTTP_FORBIDDEN, HTTP_UNAUTHORIZED, AuthError, ChatError
+from texlate.llm.gateway.errors import (
+    HTTP_FORBIDDEN,
+    HTTP_UNAUTHORIZED,
+    AuthError,
+    ChatError,
+)
 
 if TYPE_CHECKING:
-    from .types import ChunkResult
+    from texlate.llm.types import ChunkResult
 
 
 def _is_auth_error(e: BaseException) -> bool:

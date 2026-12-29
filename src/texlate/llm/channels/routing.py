@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.config import env_raw
-from texlate.llm.adapters import adapter_for
 from texlate.llm.channels.schema import (
     ChannelRecord,
     ModelEntry,
@@ -20,7 +19,7 @@ from texlate.llm.channels.schema import (
     local_model_name,
     wire_model,
 )
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     AuthError,
     BillingError,
     ChatError,
@@ -31,6 +30,7 @@ from texlate.llm.client import (
     RetryableHTTPError,
     env_key_for_url,
 )
+from texlate.llm.protocol.adapters import adapter_for
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

@@ -14,16 +14,16 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from texlate.core.fs import sha256_file
-from texlate.pipeline.artifacts import (
+from texlate.pipeline.config import dual_chunk_row, front_matter_of, load_prompt_prefix
+from texlate.pipeline.tex.artifacts import (
     ph_frag_map_for_scans,
     splice_zh_tree,
     zip_zh_sources,
 )
-from texlate.pipeline.config import dual_chunk_row, front_matter_of, load_prompt_prefix
-from texlate.pipeline.overlay import apply_fix_overlay
-from texlate.pipeline.revision import load_revision, same_rows, save_revision
-from texlate.pipeline.tex_base import parse_base
-from texlate.pipeline.tex_compile import prepare_build
+from texlate.pipeline.tex.base import parse_base
+from texlate.pipeline.tex.compile import prepare_build
+from texlate.pipeline.tex.overlay import apply_fix_overlay
+from texlate.pipeline.tex.revision import load_revision, same_rows, save_revision
 from texlate.server.common import confine_task_path, published_input_root
 from texlate.server.runner.tex import _delivered_translations
 

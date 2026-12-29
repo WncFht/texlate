@@ -14,7 +14,7 @@ from texlate.core.logging import (
     SECRET_LOG_PATTERNS,
     scrub,
 )
-from texlate.llm.errors import _SECRET_PATTERNS
+from texlate.llm.gateway.errors import _SECRET_PATTERNS
 
 #: 基表每条形态的代表串（``sk-`` 基表两档分开采样）。
 _SAMPLES: list[str] = [

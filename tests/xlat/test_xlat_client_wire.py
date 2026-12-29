@@ -24,7 +24,7 @@ from _xlatkit import (
     recording,
 )
 
-from texlate.llm import client as cl
+from texlate.llm.gateway import client as cl
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -652,7 +652,7 @@ class TestReasoningEffortDialects:
     def test_gateway_translator_and_autogloss_do_not_leak_reasoning_to_anthropic(
         self,
     ) -> None:
-        from texlate.llm import autogloss as ag  # noqa: PLC0415
+        from texlate.llm.terms import autogloss as ag  # noqa: PLC0415
         from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415
 
         anthro_text = {
@@ -689,7 +689,7 @@ class TestScopePoolBackoffRelease:
     """Bug 4A 回归：429 backoff sleep 期间释放 ``_scope_pool`` 槽位，不饿死同池健康请求。"""
 
     def test_backoff_sleep_releases_scope_slot(self) -> None:
-        from texlate.llm.retry import RetryPolicy  # noqa: PLC0415
+        from texlate.llm.protocol.retry import RetryPolicy  # noqa: PLC0415
         from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415
 
         events: list[str] = []

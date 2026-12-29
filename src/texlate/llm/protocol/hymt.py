@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from texlate.llm.placeholders import ANY_PH_RX
+from texlate.llm.protocol.placeholders import ANY_PH_RX
 
 _MODEL = re.compile(r"hy[-_]?mt3(?:[-_.:].+)?", re.IGNORECASE)
 _TEX = re.compile(

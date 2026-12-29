@@ -34,7 +34,7 @@ from texlate.core.config import (
 )
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.text import CJK_RX, append_jsonl
-from texlate.llm.prompts import PROMPT_VERSION
+from texlate.llm.protocol.prompts import PROMPT_VERSION
 from texlate.llm.validate import validate_pair
 from texlate.pipeline.config import (
     RepairPolicy,

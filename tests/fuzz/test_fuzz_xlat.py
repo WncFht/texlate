@@ -66,16 +66,16 @@ from _fuzzkit import (
 
 from texlate.core.models import ChunkIn
 from texlate.core.text import scrub
-from texlate.llm import batch as xb
-from texlate.llm import placeholders as ph
-from texlate.llm.authgate import AuthGate, AuthTrippedError
-from texlate.llm.client import AuthError, ChatClient, ChatError
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import (
+from texlate.llm.engine.authgate import AuthGate, AuthTrippedError
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import (
     StateStore,
     atomic_json,
     segment_key,
 )
+from texlate.llm.gateway.client import AuthError, ChatClient, ChatError
+from texlate.llm.protocol import batch as xb
+from texlate.llm.protocol import placeholders as ph
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import residual_en_net, validate_pair
 
@@ -832,7 +832,7 @@ def test_segment_key_sensitivity() -> None:
 
 def test_cache_key_for_scope_and_secret() -> None:
     """``worker.cache_key_for``：成分敏感；shared scope 忽略 api_key。"""
-    from texlate.llm.prompts import PROMPT_VERSION  # noqa: PLC0415
+    from texlate.llm.protocol.prompts import PROMPT_VERSION  # noqa: PLC0415
     from texlate.pipeline.share import PIPELINE_SCHEMA, cache_key_for  # noqa: PLC0415
 
     kw = {"arxiv_id": "1706.03762", "version": 2, "model": "m", "target_lang": "zh"}

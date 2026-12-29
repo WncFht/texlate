@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from texlate.llm import state as st
+from texlate.llm.engine import state as st
 from texlate.llm.types import ChunkResult
 
 _PRIVATE_MODE = 0o600
@@ -147,7 +147,7 @@ class TestStateStore:
             fh.write(
                 '{"type":"chunk","record":{"chunk_id":"c2","sou'
             )  # 模拟半行崩溃（无 \n）
-        with caplog.at_level(logging.WARNING, logger="texlate.llm.state"):
+        with caplog.at_level(logging.WARNING, logger="texlate.llm.engine.state"):
             resumed = st.StateStore(tmp_path)
             completed, recs = resumed.load()
         assert completed == {"c1"}
@@ -176,7 +176,7 @@ class TestStateStore:
             fh.write(
                 b'{"type":"chunk","record":{"chunk_id":"c2","translation":"\xe4\xb8'
             )
-        with caplog.at_level(logging.WARNING, logger="texlate.llm.state"):
+        with caplog.at_level(logging.WARNING, logger="texlate.llm.engine.state"):
             resumed = st.StateStore(tmp_path)
             completed, recs = resumed.load()
         assert completed == {"c1"}
@@ -224,7 +224,7 @@ class TestStateStore:
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
             encoding="utf-8",
         )
-        with caplog.at_level(logging.WARNING, logger="texlate.llm.state"):
+        with caplog.at_level(logging.WARNING, logger="texlate.llm.engine.state"):
             completed, recs = st.StateStore(tmp_path).load()
         assert completed == {"c1"}
         assert recs["c1"].translation == "t"

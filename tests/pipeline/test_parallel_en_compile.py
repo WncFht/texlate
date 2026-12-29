@@ -11,11 +11,11 @@ from conftest import MINI_TEX, RecordingEngine, mk_chunk_row, mk_store, mk_task_
 
 from texlate.compile.engine import CompRes, RouteDecision
 from texlate.latex.api import parse_tex
-from texlate.llm.client import ChatError
-from texlate.pipeline import tex_compile
+from texlate.llm.gateway.client import ChatError
 from texlate.pipeline.config import PipelineCallbacks, RunConfig, RunResult
-from texlate.pipeline.tex_base import parse_base
-from texlate.pipeline.tex_revision import compile_and_align_revision
+from texlate.pipeline.tex import compile as tex_compile
+from texlate.pipeline.tex.base import parse_base
+from texlate.pipeline.tex.revise import compile_and_align_revision
 from texlate.server.events import EventBus
 from texlate.server.runner import Secrets, TaskRunner
 from texlate.server.runner import tex as runner_tex

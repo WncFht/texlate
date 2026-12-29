@@ -41,7 +41,7 @@ from specs._leak import LEAK_PATTERNS  # 六族正则单源——勿复制防口
 # 刻意私有 API 依赖（code_deps 声明钉死）：
 from texlate.compile.align.landmarks import _category, extract_landmarks
 from texlate.core.fs import safe_is_file
-from texlate.llm.glossary import (
+from texlate.llm.terms.glossary import (
     LOCAL_GLOSSARY_NAME,  # noqa: F401 — 刻意再导出（spec 侧 local 层锚名）
     Glossary,
     TermEntry,

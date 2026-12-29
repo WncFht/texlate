@@ -21,19 +21,12 @@ from texlate.compile.log.judge import judge
 from texlate.compile.log.texlog import log_text_of
 from texlate.compile.project.probe import target_probe
 from texlate.core.config import ENV_AUTO_GLOSSARY, ENV_ENV_JUDGE, env_switch
-from texlate.llm.adapters import adapter_for
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import StateStore
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import StateStore
+from texlate.llm.protocol.adapters import adapter_for
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline.artifacts import (
-    build_dual_and_seqpos,
-    build_md_zip,
-    ph_frag_map_for_scans,
-    splice_zh_tree,
-    zip_zh_sources,
-)
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
@@ -50,8 +43,14 @@ from texlate.pipeline.config import (
     translator_clients,
     usage_cache_hit_rate,
 )
-from texlate.pipeline.overlay import apply_fix_overlay, capture_fix_overlay
-from texlate.pipeline.tex_base import (
+from texlate.pipeline.tex.artifacts import (
+    build_dual_and_seqpos,
+    build_md_zip,
+    ph_frag_map_for_scans,
+    splice_zh_tree,
+    zip_zh_sources,
+)
+from texlate.pipeline.tex.base import (
     ParseOutcome,
     _safe_probe,
     build_chunk_inputs,
@@ -59,7 +58,8 @@ from texlate.pipeline.tex_base import (
     parse_base,
     prepare_base,
 )
-from texlate.pipeline.tex_revision import (
+from texlate.pipeline.tex.overlay import apply_fix_overlay, capture_fix_overlay
+from texlate.pipeline.tex.revise import (
     compile_and_align_revision,
 )
 
@@ -67,9 +67,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.llm.client import ChatClient, UsageRecord
-    from texlate.llm.glossary import Glossary
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.gateway.client import ChatClient, UsageRecord
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)

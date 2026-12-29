@@ -329,7 +329,7 @@ def test_precheck_runs_once_before_logfix_and_skips_in_fixloop(
     import pytest  # noqa: PLC0415
 
     from texlate.compile.fix.types import FixOutcome  # noqa: PLC0415
-    from texlate.pipeline import tex_compile as tc  # noqa: PLC0415
+    from texlate.pipeline.tex import compile as tc  # noqa: PLC0415
 
     assert isinstance(monkeypatch, pytest.MonkeyPatch)
     order: list[str] = []

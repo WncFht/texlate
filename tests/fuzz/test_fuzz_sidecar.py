@@ -82,7 +82,7 @@ from conftest import make_app
 
 from texlate.core import logging as logredact
 from texlate.llm.channels import CHANNEL_PRESETS, validate
-from texlate.llm.client import DEFAULT_MODEL
+from texlate.llm.gateway.client import DEFAULT_MODEL
 from texlate.pipeline import pdf as bd
 from texlate.pipeline.share import cache_scope
 from texlate.server import auth, settings

@@ -18,16 +18,22 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 from texlate.core.models import ChunkIn
 from texlate.core.sent_split import normalize_sent_groups
-from texlate.llm import placeholders, prompts
-from texlate.llm.adapters import adapter_for
-from texlate.llm.authgate import AuthGate, AuthTrippedError, _kind_of
-from texlate.llm.batch import (
-    encode_batch_members,
-    pack_batches,
-    parse_batch_response,
-    split_long_chunk,
+from texlate.llm.engine.authgate import AuthGate, AuthTrippedError, _kind_of
+from texlate.llm.engine.ledger import (
+    _FatalLedger,
+    ledger_call,
+    ledger_veto,
+    make_passthrough_result,
+    make_skip_result,
 )
-from texlate.llm.client import (
+from texlate.llm.engine.repair import (
+    BudgetGuard,
+    apply_reconcile,
+    finalize_translation,
+    translate_or_repair_chunk,
+)
+from texlate.llm.engine.state import StateStore, segment_key
+from texlate.llm.gateway.client import (
     CURRENT_USAGE_STAGE,
     ChatError,
     ContentFilterError,
@@ -36,29 +42,23 @@ from texlate.llm.client import (
     MalformedResponseError,
     usage_stage,
 )
-from texlate.llm.errors import HTTP_UNAUTHORIZED, is_transient_provider_error
-from texlate.llm.ledger import (
-    _FatalLedger,
-    ledger_call,
-    ledger_veto,
-    make_passthrough_result,
-    make_skip_result,
+from texlate.llm.gateway.errors import HTTP_UNAUTHORIZED, is_transient_provider_error
+from texlate.llm.protocol import placeholders, prompts
+from texlate.llm.protocol.adapters import adapter_for
+from texlate.llm.protocol.batch import (
+    encode_batch_members,
+    pack_batches,
+    parse_batch_response,
+    split_long_chunk,
 )
-from texlate.llm.repair import (
-    BudgetGuard,
-    apply_reconcile,
-    finalize_translation,
-    translate_or_repair_chunk,
-)
-from texlate.llm.retry import (
+from texlate.llm.protocol.retry import (
     clean_generated_spaces,
     no_contract_retry,
 )
-from texlate.llm.sent_groups import (
+from texlate.llm.protocol.sent_groups import (
     annotate_source_sentences,
     sent_groups_enabled,
 )
-from texlate.llm.state import StateStore, segment_key
 from texlate.llm.translator import call_translator
 from texlate.llm.types import (
     ChunkResult,
@@ -69,8 +69,8 @@ from texlate.llm.validate import apply_veto, has_veto
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
-    from texlate.llm.glossary import Glossary
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)

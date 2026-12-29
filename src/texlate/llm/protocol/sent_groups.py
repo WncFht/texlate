@@ -16,7 +16,7 @@ from texlate.core.sent_split import (
     split_en_source,
     trim_span,
 )
-from texlate.llm.placeholders import TYPED_PH_RX
+from texlate.llm.protocol.placeholders import TYPED_PH_RX
 
 SENT_MARKER_RX: Final = re.compile(r"⟨(\d+)(?:-(\d+))?⟩")
 

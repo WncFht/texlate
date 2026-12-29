@@ -8,9 +8,9 @@ import time
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from texlate.core.config import ENV_ENV_JUDGE, env_flag, opt_switch
-from texlate.llm.adapters import adapter_for
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.protocol.adapters import adapter_for
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
 from texlate.pipeline.config import (
@@ -21,7 +21,7 @@ from texlate.pipeline.config import (
     tgt_lang_name,
 )
 from texlate.pipeline.share import reconcile_share_chunks
-from texlate.pipeline.tex_base import build_chunk_inputs, collect_blocked_env_cids
+from texlate.pipeline.tex.base import build_chunk_inputs, collect_blocked_env_cids
 from texlate.server.runner.state import (
     PROGRESS,
     DBStateBridge,
@@ -46,8 +46,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.llm.client import UsageRecord
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.gateway.client import UsageRecord
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
     from texlate.llm.translator import Translator
     from texlate.server.runner.core import TaskRunner
     from texlate.server.runner.state import WorkingChunks

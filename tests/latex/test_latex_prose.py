@@ -15,8 +15,8 @@ from texlate.latex.api import scan_tex_tree
 from texlate.latex.model import Chunk
 from texlate.latex.prose import file_has_prose, is_prose
 from texlate.latex.reconstruct import reconstruct
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MOCK_ZH, MockTranslator
-from texlate.llm.runner import XlatPipeline
 
 if TYPE_CHECKING:
     from pathlib import Path

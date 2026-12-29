@@ -25,8 +25,12 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from texlate.arxiv.fetch import ARXIV_ID_FIND_RX, normalize_arxiv_id
-from texlate.server.archive import ARCHIVE_MEMBER_CAP, ARCHIVE_TOTAL_CAP, BlobArchive
 from texlate.server.common import norm_doi
+from texlate.server.reader.archive import (
+    ARCHIVE_MEMBER_CAP,
+    ARCHIVE_TOTAL_CAP,
+    BlobArchive,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

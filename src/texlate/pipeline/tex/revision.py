@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.core.fs import atomic_json, sha256_file
 from texlate.core.sent_split import normalize_sent_groups
-from texlate.llm.prompts import PaperPromptPrefix, normalize_kind
+from texlate.llm.protocol.prompts import PaperPromptPrefix, normalize_kind
 from texlate.pipeline.config import FIX_OVERLAY_EXTS, chunk_db_id, zh_slot
 
 _PLAIN_ENTRY_LEN = 3

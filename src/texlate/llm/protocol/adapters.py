@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from texlate.llm import hymt
+from texlate.llm.protocol import hymt
 
 if TYPE_CHECKING:
     from collections.abc import Callable

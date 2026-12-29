@@ -4,8 +4,8 @@
 基线逐字节同源且不浪费未命中缓存的用户输入 token。
 """
 
-from texlate.llm import batch
-from texlate.llm.placeholders import encode_newlines
+from texlate.llm.protocol import batch
+from texlate.llm.protocol.placeholders import encode_newlines
 
 
 class TestEncodeBatchMembers:

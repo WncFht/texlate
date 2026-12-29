@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from conftest import mk_chunk, run_pipeline
 
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
 from texlate.llm.types import ChunkResult
 from texlate.llm.validate import (
     Severity,

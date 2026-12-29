@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 from _xlatkit import chat_payload, json_resp, mock_client
 
 from texlate.core.models import ChunkIn
-from texlate.llm import hymt
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.protocol import hymt
 from texlate.llm.translator import GatewayTranslator
 from texlate.llm.types import PipelineConfig
 from texlate.llm.validate import pair_feedback

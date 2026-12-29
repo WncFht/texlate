@@ -6,7 +6,7 @@ splice 字面残留（mock-sabotage 实测 1012.5411）。补丁口径：zh 注�
 masked missing（双向都覆盖，全文未遮盖单方案做不到的半边）。
 """
 
-from texlate.llm.placeholders import diff
+from texlate.llm.protocol.placeholders import diff
 
 # ------------------------------------------------------- 注释区占位符逃逸
 

@@ -30,7 +30,7 @@ from texlate.latex import (
 )
 from texlate.latex.model import ScanResult
 from texlate.llm.mock import MockTranslator
-from texlate.llm.prompts import all_kinds, normalize_kind
+from texlate.llm.protocol.prompts import all_kinds, normalize_kind
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import validate_pair
 

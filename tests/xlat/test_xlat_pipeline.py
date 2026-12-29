@@ -9,15 +9,15 @@ import pytest
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
 from texlate.core.models import ChunkIn
-from texlate.llm import prompts
-from texlate.llm.authgate import AuthGate, AuthTrippedError
-from texlate.llm.client import AuthError
-from texlate.llm.glossary import Glossary, TermEntry
-from texlate.llm.ledger import _FatalLedger
+from texlate.llm.engine.authgate import AuthGate, AuthTrippedError
+from texlate.llm.engine.ledger import _FatalLedger
+from texlate.llm.engine.repair import MAX_REPAIR_CALLS_PER_CHUNK
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import StateStore
+from texlate.llm.gateway.client import AuthError
 from texlate.llm.mock import MOCK_ZH, MockTranslator
-from texlate.llm.repair import MAX_REPAIR_CALLS_PER_CHUNK
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import StateStore
+from texlate.llm.protocol import prompts
+from texlate.llm.terms.glossary import Glossary, TermEntry
 from texlate.llm.types import PAPER_CTX_MAX_CHARS, ChunkResult, PipelineConfig
 from texlate.llm.validate import (
     CACHE_VETO_RULES,
@@ -558,8 +558,8 @@ class TestAuthGate:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """新鲜译文经 ``pair_feedback`` 通过后不重复跑 veto；``reconcile_fn`` 改动译文则重新跑 veto。"""
-        import texlate.llm.ledger as ledger_mod  # noqa: PLC0415
-        import texlate.llm.runner as runner_mod  # noqa: PLC0415
+        import texlate.llm.engine.ledger as ledger_mod  # noqa: PLC0415
+        import texlate.llm.engine.runner as runner_mod  # noqa: PLC0415
         from texlate.llm.validate import pair_feedback  # noqa: PLC0415
 
         has_calls = 0
@@ -779,7 +779,7 @@ class TestVetoRegistry:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``retranslate_chunk`` 直调 ``xlat.validate.veto.apply_veto``。"""
-        import texlate.llm.runner as runner_mod  # noqa: PLC0415
+        import texlate.llm.engine.runner as runner_mod  # noqa: PLC0415
 
         calls: list[str] = []
         orig = runner_mod.apply_veto

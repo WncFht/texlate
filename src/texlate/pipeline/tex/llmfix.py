@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.compile.fix.types import FixActionResult
 from texlate.core.fs import safe_resolve
 from texlate.core.text import JSON_FENCE_RX
-from texlate.llm.client import usage_stage
+from texlate.llm.gateway.client import usage_stage
 from texlate.llm.translator import call_translator
 
 if TYPE_CHECKING:

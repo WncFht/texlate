@@ -106,7 +106,7 @@ from texlate.arxiv.sniff import (
 )
 from texlate.core.texscan import mask_tex
 from texlate.latex.placeholder import PH_RX
-from texlate.llm.prompts import normalize_kind
+from texlate.llm.protocol.prompts import normalize_kind
 
 _SEED = 0xA217
 _NORM_ITERS = 2000

@@ -9,7 +9,7 @@ import pytest
 
 from texlate.llm.channels.routing import Cooldowns, select_route
 from texlate.llm.channels.schema import ChannelRecord, ModelEntry, RouteConfig
-from texlate.llm.client import AuthError, ChatClient
+from texlate.llm.gateway.client import AuthError, ChatClient
 from texlate.server.runner import RunContext, Secrets, resolve_translator, translators
 
 if TYPE_CHECKING:

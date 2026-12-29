@@ -9,8 +9,8 @@ import os
 
 import pytest
 
-from texlate.llm import placeholders
-from texlate.llm.client import DEFAULT_BASE_URL, ChatClient, ChatOptions
+from texlate.llm.gateway.client import DEFAULT_BASE_URL, ChatClient, ChatOptions
+from texlate.llm.protocol import placeholders
 
 GATEWAY_URL = os.environ.get("TEXLATE_GATEWAY_URL", DEFAULT_BASE_URL)
 GATEWAY_KEY = os.environ.get("TEXLATE_GATEWAY_KEY", "")

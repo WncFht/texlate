@@ -9,7 +9,7 @@ from __future__ import annotations
 import ipaddress
 from urllib.parse import urlsplit
 
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     API_DIALECTS,
     LOOPBACK_HOSTS,
     TAILNET_V4,

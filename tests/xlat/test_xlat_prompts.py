@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from texlate.llm import prompts
+from texlate.llm.protocol import prompts
 
 _CORE_ANCHORS = (
     "Scope",

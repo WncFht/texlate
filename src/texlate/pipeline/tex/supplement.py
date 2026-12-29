@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from texlate.latex.chars import match_brace
 from texlate.latex.model import Chunk, PieceKind, Span
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
-from texlate.llm.resid import find_resid_spans
+from texlate.llm.engine.resid import find_resid_spans
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

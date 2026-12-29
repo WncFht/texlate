@@ -32,7 +32,7 @@ from texlate.llm.channels.schema import (  # noqa: E402
     ModelProbeVerdict,
     Stage1Verdict,
 )
-from texlate.llm.client import API_DIALECTS  # noqa: E402
+from texlate.llm.gateway.client import API_DIALECTS  # noqa: E402
 from texlate.server.app import create_app  # noqa: E402
 from texlate.server.schemas import (  # noqa: E402
     ACTIVE_STATUSES,

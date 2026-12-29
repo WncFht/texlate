@@ -4,13 +4,13 @@ import asyncio
 
 import pytest
 
-from texlate.llm import repair as rp
-from texlate.llm import retry as rt
-from texlate.llm.client import (
+from texlate.llm.engine import repair as rp
+from texlate.llm.gateway.client import (
     AuthError,
     EmptyContentError,
     RetryableHTTPError,
 )
+from texlate.llm.protocol import retry as rt
 
 
 def _policy(

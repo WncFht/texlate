@@ -13,8 +13,8 @@ import json
 
 import httpx
 
-from texlate.llm import autogloss as ag
-from texlate.llm import client as cl
+from texlate.llm.gateway import client as cl
+from texlate.llm.terms import autogloss as ag
 
 _BASE = "http://mock.local:3033"
 

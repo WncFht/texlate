@@ -46,13 +46,9 @@ from texlate.core.texscan import (
     match_bracket,
 )
 from texlate.core.text import CJK_RX, technical_payload
-from texlate.llm import prompts
-from texlate.llm.batch import (
-    encode_batch_members,
-    pack_batches,
-    parse_batch_response,
-)
-from texlate.llm.client import (
+from texlate.llm.engine.repair import BudgetGuard
+from texlate.llm.engine.state import segment_key
+from texlate.llm.gateway.client import (
     REASONING_MIN_MAX_TOKENS,
     AuthError,
     BillingError,
@@ -62,10 +58,14 @@ from texlate.llm.client import (
     MalformedResponseError,
     usage_stage,
 )
-from texlate.llm.placeholders import decode_newlines
-from texlate.llm.repair import BudgetGuard
-from texlate.llm.retry import clean_generated_spaces, no_contract_retry
-from texlate.llm.state import segment_key
+from texlate.llm.protocol import prompts
+from texlate.llm.protocol.batch import (
+    encode_batch_members,
+    pack_batches,
+    parse_batch_response,
+)
+from texlate.llm.protocol.placeholders import decode_newlines
+from texlate.llm.protocol.retry import clean_generated_spaces, no_contract_retry
 from texlate.llm.translator import call_translator
 from texlate.llm.validate import (
     RESID_EN_MIN_LATIN,
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
     from texlate.llm.translator import Translator
 
 __all__ = [

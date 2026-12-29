@@ -13,11 +13,11 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 import yaml
 
 from texlate.formats.markers import reconcile_markers
-from texlate.llm.glossary import Glossary, TermEntry
-from texlate.llm.placeholders import STUB_ONLY_RX as STUB_ONLY_RE
-from texlate.llm.placeholders import diff as _ph_diff
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import StateStore
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import StateStore
+from texlate.llm.protocol.placeholders import STUB_ONLY_RX as STUB_ONLY_RE
+from texlate.llm.protocol.placeholders import diff as _ph_diff
+from texlate.llm.terms.glossary import Glossary, TermEntry
 from texlate.llm.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:

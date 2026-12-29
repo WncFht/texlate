@@ -18,13 +18,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.llm.resid import (
+from texlate.llm.engine.resid import (
     _CACHE_ROLE,
     _clean_zh,
     find_resid_spans,
     sweep_tree,
 )
-from texlate.llm.state import segment_key
+from texlate.llm.engine.state import segment_key
 from texlate.llm.validate import RESID_EN_MIN_LATIN
 
 if TYPE_CHECKING:

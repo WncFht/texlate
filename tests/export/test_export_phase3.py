@@ -14,7 +14,7 @@ from docx.oxml.ns import qn
 from texlate.formats import aexport_document, aexport_docx, aexport_epub
 from texlate.formats.common import STUB_ONLY_RE, target_lang_name
 from texlate.llm.mock import MockTranslator
-from texlate.llm.placeholders import STUB_ONLY_RX
+from texlate.llm.protocol.placeholders import STUB_ONLY_RX
 
 if TYPE_CHECKING:
     from pathlib import Path

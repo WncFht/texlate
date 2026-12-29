@@ -16,9 +16,9 @@ from pathlib import Path
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
 from texlate.latex import parse_tex, reconstruct
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import StateStore
 from texlate.llm.mock import MockTranslator, unwrap_untrusted
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import StateStore
 from texlate.llm.types import ChunkResult
 from texlate.pipeline.chunks import chunk_to_in
 

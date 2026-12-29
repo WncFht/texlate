@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 from conftest import FakeEngine
 
 from texlate.compile.engine.ctan import TlpdbIndex
-from texlate.pipeline import tex_base as pipe_tex_base
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
+from texlate.pipeline.tex import base as pipe_tex_base
 from texlate.pipeline.tex import compile_and_align_revision
 
 if TYPE_CHECKING:

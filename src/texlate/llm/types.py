@@ -11,14 +11,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.sent_split import normalize_sent_groups
-from texlate.llm import prompts
-from texlate.llm.batch import (
+from texlate.llm.gateway.client import REASONING_MIN_MAX_TOKENS
+from texlate.llm.protocol import prompts
+from texlate.llm.protocol.batch import (
     BATCH_MAX_CHARS,
     BATCH_MAX_ITEMS,
     BATCH_MIN_CHARS,
     CHUNK_HARD_LIMIT,
 )
-from texlate.llm.client import REASONING_MIN_MAX_TOKENS
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

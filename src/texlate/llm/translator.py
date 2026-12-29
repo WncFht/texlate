@@ -13,13 +13,13 @@ import threading
 from typing import TYPE_CHECKING, Any, Protocol
 
 from texlate.core.text import JSON_FENCE_RX
-from texlate.llm.adapters import adapter_for
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     ChatClient,
     ChatError,
     ChatOptions,
 )
-from texlate.llm.retry import RetryPolicy, call_with_backoff
+from texlate.llm.protocol.adapters import adapter_for
+from texlate.llm.protocol.retry import RetryPolicy, call_with_backoff
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable

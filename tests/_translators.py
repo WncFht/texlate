@@ -66,9 +66,9 @@ _bootstrap.ensure()
 import specs._sabotage as _sab  # noqa: E402 - Mode B/C 注入实现唯一事实源
 
 from texlate.latex.placeholder import PH_RX  # noqa: E402
-from texlate.llm.batch import split_long_chunk  # noqa: E402
 from texlate.llm.mock import MOCK_ZH, MockTranslator, _mock_translate_text  # noqa: E402
-from texlate.llm.placeholders import encode_newlines  # noqa: E402
+from texlate.llm.protocol.batch import split_long_chunk  # noqa: E402
+from texlate.llm.protocol.placeholders import encode_newlines  # noqa: E402
 from texlate.pipeline.config import delivered as _delivered_vals  # noqa: E402
 
 if TYPE_CHECKING:
@@ -229,7 +229,7 @@ def _selfcheck() -> None:
     import tempfile  # noqa: PLC0415
 
     from texlate.latex.api import parse_file  # noqa: PLC0415
-    from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
+    from texlate.llm.engine.runner import XlatPipeline  # noqa: PLC0415
     from texlate.llm.validate import validate_pair  # noqa: PLC0415
     from texlate.pipeline.chunks import chunk_to_in  # noqa: PLC0415
 

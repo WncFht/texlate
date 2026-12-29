@@ -118,7 +118,7 @@ def _no_user_glossary(tmp_path: Path) -> Iterator[None]:
     不能只回写当时算出的值（会落成冻结 attr、永久遮蔽惰性求值）：缺席
     的按 ``delattr`` 还原 ``__getattr__``，在场的才回写旧值。
     """
-    from texlate.llm import glossary as glossary_mod  # noqa: PLC0415
+    from texlate.llm.terms import glossary as glossary_mod  # noqa: PLC0415
 
     missing = tmp_path / "no-user-glossary.yaml"
     absent = object()
@@ -136,7 +136,7 @@ def _no_user_glossary(tmp_path: Path) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _reset_xlat_capability_cache() -> Iterator[None]:
     """用例前后清空进程级 LLM 能力降级缓存，防复用假 URL/模型名跨用例污染。"""
-    from texlate.llm.client import reset_capability_cache  # noqa: PLC0415
+    from texlate.llm.gateway.client import reset_capability_cache  # noqa: PLC0415
 
     reset_capability_cache()
     try:
@@ -529,8 +529,8 @@ def make_comp_res(
 @pytest.fixture
 def fake_engine(monkeypatch: pytest.MonkeyPatch) -> dict[str, RecordingEngine]:
     """``pipeline.tex_compile.engine_for`` / ``tex.engine_for`` 换 RecordingEngine + judge CJK 计数钉成 500。"""
-    from texlate.pipeline import tex as pipe_tex  # noqa: PLC0415
-    from texlate.pipeline import tex_compile as pipe_tex_compile  # noqa: PLC0415
+    from texlate.pipeline.tex import compile as pipe_tex_compile  # noqa: PLC0415
+    from texlate.pipeline.tex import run as pipe_tex  # noqa: PLC0415
 
     engines: dict[str, RecordingEngine] = {}
 
@@ -909,7 +909,7 @@ def run_pipeline(chunks: list[ChunkIn], **kw: object) -> list[ChunkResult]:
     """``asyncio.run(XlatPipeline(**kw).run(chunks))`` 同步壳。"""
     import asyncio  # noqa: PLC0415
 
-    from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
+    from texlate.llm.engine.runner import XlatPipeline  # noqa: PLC0415
 
     return asyncio.run(XlatPipeline(**kw).run(chunks))
 

@@ -15,8 +15,8 @@ import re
 import pytest
 from _fuzzkit import fuzz_rng
 
-from texlate.llm import placeholders as ph
-from texlate.llm import prompts
+from texlate.llm.protocol import placeholders as ph
+from texlate.llm.protocol import prompts
 
 #: 脆弱空白六族字面——SL/PL 的 lit 位是空串（换行游程不由 lit 编码），不列。
 _SPACE_LITS: tuple[tuple[str, str], ...] = (

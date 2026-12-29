@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from texlate.compile.project.mainfile import find_main_tex
 from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
-from texlate.llm import placeholders, prompts
+from texlate.llm.protocol import placeholders, prompts
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

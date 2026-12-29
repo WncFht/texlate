@@ -8,7 +8,7 @@ first session.request() builds it, and construction IS the paid
 assertion.
 
 The wire client is ``GatewayChat``: a SYNC facade over the async
-``texlate.llm.client.ChatClient``, because ``PaidSession.request()`` is
+``texlate.llm.gateway.client.ChatClient``, because ``PaidSession.request()`` is
 a synchronous call path. The facade owns one daemon event loop and runs
 every coroutine through it — safe from both bare worker threads and
 async-owned cells (which should call ``session.request`` via
@@ -114,7 +114,7 @@ class GatewayChat:
         if self._client is None:
 
             async def _make():
-                from texlate.llm.client import ChatClient
+                from texlate.llm.gateway.client import ChatClient
 
                 return ChatClient(
                     self.base_url,
@@ -131,7 +131,7 @@ class GatewayChat:
         into one when options is absent."""
         cli = self._cli()
         if options is None and kw:
-            from texlate.llm.dialects import ChatOptions
+            from texlate.llm.gateway.dialects import ChatOptions
 
             options = ChatOptions(**kw)
 
@@ -166,7 +166,7 @@ def devin_factory(
     (TEXLATE_API_KEY -> TEXLATE_GATEWAY_KEY -> ""; TEXLATE_BASE_URL ->
     loopback gateway). ``prices`` overrides the nominal table.
     """
-    from texlate.llm.client import env_key_for_url
+    from texlate.llm.gateway.client import env_key_for_url
 
     url = base_url or DEFAULT_BASE_URL
     key = api_key if api_key is not None else env_key_for_url(url)
@@ -232,7 +232,7 @@ def _respot_paid(exc: BaseException, *, feed_gate: bool) -> BaseException:
     cell (kernel error+auth_dead) instead of degrading rounds silently.
     """
     if feed_gate and isinstance(exc, paidmod.AuthError):
-        from texlate.llm.errors import AuthError as XlatAuth
+        from texlate.llm.gateway.errors import AuthError as XlatAuth
 
         return XlatAuth(str(exc), status=int(getattr(exc, "status", 0) or 401))
     if isinstance(exc, (*_PAID_ESCAPE, paidmod.AuthError)):
@@ -323,7 +323,7 @@ class SessionTranslator:
         prompt_cache_key=None,
         reasoning_effort=None,
     ) -> str:
-        from texlate.llm.dialects import ChatOptions
+        from texlate.llm.gateway.dialects import ChatOptions
 
         msgs = [
             {"role": "system", "content": system},

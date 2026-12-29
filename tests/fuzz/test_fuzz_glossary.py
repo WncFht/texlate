@@ -84,7 +84,7 @@ import pytest
 import yaml
 from _fuzzkit import fuzz_rng
 
-from texlate.llm.glossary import (
+from texlate.llm.terms.glossary import (
     Glossary,
     TermEntry,
     flatten_terms,

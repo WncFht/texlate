@@ -64,8 +64,8 @@ from specs._shared import devin_factory
 from texlate.arxiv.locate import locate
 from texlate.latex import parse_file
 from texlate.latex.placeholder import PH_RX
-from texlate.llm.dialects import ChatOptions, ChatResult, Usage
-from texlate.llm.errors import (
+from texlate.llm.gateway.dialects import ChatOptions, ChatResult, Usage
+from texlate.llm.gateway.errors import (
     ChatError,
     LengthTruncatedError,
 )

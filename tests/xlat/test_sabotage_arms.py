@@ -29,9 +29,9 @@ emb = pytest.importorskip(
 
 from texlate.core.models import ChunkIn  # noqa: E402
 from texlate.latex.placeholder import PH_RX  # noqa: E402
+from texlate.llm.engine.runner import XlatPipeline  # noqa: E402
 from texlate.llm.mock import _mock_translate_text  # noqa: E402
-from texlate.llm.placeholders import encode_newlines  # noqa: E402
-from texlate.llm.runner import XlatPipeline  # noqa: E402
+from texlate.llm.protocol.placeholders import encode_newlines  # noqa: E402
 from texlate.llm.types import ChunkResult  # noqa: E402
 
 if TYPE_CHECKING:
@@ -290,7 +290,7 @@ class TestResumeRecheck:
 
     def test_resume_retries_dropped_placeholder(self, tmp_path: Path) -> None:
         """丢失占位符未交付，续跑再次尝试。"""
-        from texlate.llm.state import StateStore  # noqa: PLC0415
+        from texlate.llm.engine.state import StateStore  # noqa: PLC0415
 
         seg = _seg_of_kind("drop_ph", "Resume probe")
         chunks = [ChunkIn(chunk_id="0:0", content=seg, kind="para")]

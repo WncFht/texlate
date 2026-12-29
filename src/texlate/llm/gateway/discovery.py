@@ -13,12 +13,12 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.text import scrub
-from texlate.llm.dialects import (
+from texlate.llm.gateway.dialects import (
     ChatOptions,
     ChatResult,
     openai_headers,
 )
-from texlate.llm.errors import (
+from texlate.llm.gateway.errors import (
     _TRANSPORT_ERRORS,
     MalformedResponseError,
     _transport_error,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     import httpx
 
-    from texlate.llm.client import ChatClient
+    from texlate.llm.gateway.client import ChatClient
 
 # ---------------------------------------------------------------- 端点归一 / 信任域
 

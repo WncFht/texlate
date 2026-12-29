@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Any, Literal
 # kind 归一契约下沉 ``core.models``（arxiv 降级链共用——跨层宿主件）；
 # 本模块经转口保持 ``xlat.prompts.normalize_kind`` 面守恒。
 from texlate.core.models import normalize_kind
-from texlate.llm import placeholders
+from texlate.llm.protocol import placeholders
 
 if TYPE_CHECKING:
-    from texlate.llm.glossary import Glossary
+    from texlate.llm.terms.glossary import Glossary
 
 #: 提示词领域：``latex`` 保留完整学术 LaTeX 语法护栏；``prose`` 面向 EPUB/DOCX 散文导出
 PromptDomain = Literal["latex", "prose"]

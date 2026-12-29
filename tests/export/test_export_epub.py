@@ -27,8 +27,8 @@ from texlate.formats.common import (
 )
 from texlate.formats.epub import atranslate_epub, iter_units, load_epub
 from texlate.formats.rights import check_epub
+from texlate.llm.engine.state import StateStore
 from texlate.llm.mock import MockTranslator
-from texlate.llm.state import StateStore
 from texlate.llm.types import ChunkResult
 
 if TYPE_CHECKING:

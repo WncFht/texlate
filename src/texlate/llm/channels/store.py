@@ -32,7 +32,7 @@ from texlate.llm.channels.schema import (
     key_fingerprint,
 )
 from texlate.llm.channels.validate import validate_model
-from texlate.llm.client import normalize_base_url
+from texlate.llm.gateway.client import normalize_base_url
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -9,14 +9,15 @@ from typing import TYPE_CHECKING
 import pytest
 
 from texlate.core.models import ChunkIn
-from texlate.llm import autogloss as ag
-from texlate.llm import batch as xb
-from texlate.llm import client as cl
-from texlate.llm import prompts, resid
-from texlate.llm import repair as rp
-from texlate.llm import retry as rt
+from texlate.llm.engine import repair as rp
+from texlate.llm.engine import resid
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.gateway import client as cl
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.protocol import batch as xb
+from texlate.llm.protocol import prompts
+from texlate.llm.protocol import retry as rt
+from texlate.llm.terms import autogloss as ag
 from texlate.llm.types import SINGLE_TRUNC_FALLBACK_MAX_TOKENS, PipelineConfig
 from texlate.llm.validate import _ECHO_SIGS, Severity, validate_pair
 

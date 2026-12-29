@@ -119,10 +119,10 @@ from texlate.formats.markers import (
     reconcile_markers,
     split_on_markers,
 )
-from texlate.llm.authgate import AuthTrippedError
-from texlate.llm.client import AuthError
+from texlate.llm.engine.authgate import AuthTrippedError
+from texlate.llm.gateway.client import AuthError
 from texlate.llm.mock import MockTranslator
-from texlate.llm.placeholders import ANY_PH_RX, is_placeholder_only
+from texlate.llm.protocol.placeholders import ANY_PH_RX, is_placeholder_only
 
 if TYPE_CHECKING:
     import random

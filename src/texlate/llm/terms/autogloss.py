@@ -15,8 +15,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.text import JSON_FENCE_RX
-
-from .client import (
+from texlate.llm.gateway.client import (
     DEFAULT_MODEL,
     REASONING_MIN_MAX_TOKENS,
     ChatError,
@@ -27,7 +26,7 @@ from .client import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from .client import ChatClient, ChatResult
+    from texlate.llm.gateway.client import ChatClient, ChatResult
 
 log = logging.getLogger(__name__)
 

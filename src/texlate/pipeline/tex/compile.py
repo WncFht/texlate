@@ -29,12 +29,6 @@ from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
 )
-from texlate.pipeline.artifacts import (
-    compile_en_pdf,
-    package_and_publish,
-    splice_zh_tree,
-)
-from texlate.pipeline.candidate import candidate_dir, candidate_write
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RepairPolicy,
@@ -42,22 +36,28 @@ from texlate.pipeline.config import (
     RunResult,
     reject_verdict,
 )
-from texlate.pipeline.logfix import (
-    VERDICT_RANK,
-    fixloop_cell_parts,
-    merge_flags,
+from texlate.pipeline.tex.artifacts import (
+    compile_en_pdf,
+    package_and_publish,
+    splice_zh_tree,
 )
-from texlate.pipeline.overlay import (
-    capture_fix_overlay,
-    snapshot_sources,
-)
-from texlate.pipeline.pdf_refs import copy_build_pdf
-from texlate.pipeline.revision import load_revision
-from texlate.pipeline.tex_base import (
+from texlate.pipeline.tex.base import (
     _log_probe_diff,
     _safe_probe,
     parse_base,
 )
+from texlate.pipeline.tex.candidate import candidate_dir, candidate_write
+from texlate.pipeline.tex.logfix import (
+    VERDICT_RANK,
+    fixloop_cell_parts,
+    merge_flags,
+)
+from texlate.pipeline.tex.overlay import (
+    capture_fix_overlay,
+    snapshot_sources,
+)
+from texlate.pipeline.tex.pdf_refs import copy_build_pdf
+from texlate.pipeline.tex.revision import load_revision
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
     from texlate.compile.fix.types import LlmHook
     from texlate.latex.model import ScanResult
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
 
     Rescue = Callable[
         [

@@ -13,12 +13,10 @@ from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.fs import copytree_asset_links
 from texlate.core.sent_split import normalize_sent_groups
-from texlate.llm.client import usage_stage
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.gateway.client import usage_stage
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline.artifacts import compile_en_pdf, package_and_publish
-from texlate.pipeline.candidate import candidate_dir, candidate_write
 from texlate.pipeline.chunks import chunk_to_in
 from texlate.pipeline.config import (
     BuildArtifacts,
@@ -28,17 +26,10 @@ from texlate.pipeline.config import (
     tgt_lang_name,
     zh_slot,
 )
-from texlate.pipeline.logfix import merge_flags
-from texlate.pipeline.overlay import apply_fix_overlay
-from texlate.pipeline.pdf_refs import copy_build_pdf
-from texlate.pipeline.revision import (
-    RevisionMismatchError,
-    load_revision,
-    plan_rows,
-    same_rows,
-)
-from texlate.pipeline.tex_base import _safe_probe, parse_base
-from texlate.pipeline.tex_compile import (
+from texlate.pipeline.tex.artifacts import compile_en_pdf, package_and_publish
+from texlate.pipeline.tex.base import _safe_probe, parse_base
+from texlate.pipeline.tex.candidate import candidate_dir, candidate_write
+from texlate.pipeline.tex.compile import (
     _accepted_pdf,
     _compile_and_judge,
     _make_engine,
@@ -47,6 +38,15 @@ from texlate.pipeline.tex_compile import (
     _seq_marks_enabled,
     need_native_en_pdf,
 )
+from texlate.pipeline.tex.logfix import merge_flags
+from texlate.pipeline.tex.overlay import apply_fix_overlay
+from texlate.pipeline.tex.pdf_refs import copy_build_pdf
+from texlate.pipeline.tex.revision import (
+    RevisionMismatchError,
+    load_revision,
+    plan_rows,
+    same_rows,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -54,8 +54,8 @@ if TYPE_CHECKING:
 
     from texlate.compile.log.judge import Verdict
     from texlate.latex.model import ScanResult
-    from texlate.llm.glossary import Glossary
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)

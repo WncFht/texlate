@@ -1,6 +1,6 @@
 # 校验与日志归因契约
 
-范围：`src/texlate/xlat/validate/`（纯 Python 规则校验与缓存拦截网）、`src/texlate/core/texlog.py`（编译日志解析与红线告警单源）、`src/texlate/pipeline/logfix.py`（编译日志归因与点名重译）、`src/texlate/latex/reconstruct/validate.py`（解析与回写结构校验）。翻译编排归 [translate.md](translate.md)；编译引擎与修复循环归 [compile.md](compile.md)；解析与占位符语义归 [latex-pipeline.md](latex-pipeline.md)。
+范围：`src/texlate/xlat/validate/`（纯 Python 规则校验与缓存拦截网）、`src/texlate/core/texlog.py`（编译日志解析与红线告警单源）、`src/texlate/pipeline/tex/logfix.py`（编译日志归因与点名重译）、`src/texlate/latex/reconstruct/validate.py`（解析与回写结构校验）。翻译编排归 [translate.md](translate.md)；编译引擎与修复循环归 [compile.md](compile.md)；解析与占位符语义归 [latex-pipeline.md](latex-pipeline.md)。
 
 ## 0. 总则
 
@@ -58,15 +58,15 @@
 
 ## 4. 编译日志解析与告警（`core/texlog.py`）
 
-`core/texlog.py` 统一承担 `.log` 文本解析与告警抽取，供 `compile/log/judge.py`、`compile/log/taxonomy.py`、`compile/fix/fixloop.py` 与 `pipeline/logfix.py` 共享：
+`core/texlog.py` 统一承担 `.log` 文本解析与告警抽取，供 `compile/log/judge.py`、`compile/log/taxonomy.py`、`compile/fix/fixloop.py` 与 `pipeline/tex/logfix.py` 共享：
 
 - **双格式错误识别**：同时识别传统 `^!` 行与 `-file-line-error` 输出的 `file:line:` 行，并排除各类 `Warning` 与汇总尾行。
 - **文件栈与 EOF 归因**：按括号栈跟踪出错时的活动文件；面对 `File ended while scanning` 等弹栈错误，从错误行前邻近弹出的文件恢复肇事文件（`eof_file`）。
 - **关键警告扫描**：识别非法 UTF-8、U+FFFD 替换符、缺失字形（排除 `nullfont` 试排，区分 CJK 码位）、缺失图片、overfull hbox 与超大浮动体，并将来自系统 texmf 或 DOS-EPS 的噪声降级为系统观察项（`warnings_sys`），不误罚论文工程。
 
-## 5. 日志归因与点名重译（`pipeline/logfix.py`）
+## 5. 日志归因与点名重译（`pipeline/tex/logfix.py`）
 
-当首次编译报错时，`pipeline/logfix.py` 在确定性 `fixloop` 之前先尝试把编译错误定位回具体译文块并点名重译（避免 `fixloop` 的源码改写被重回写覆盖）：
+当首次编译报错时，`pipeline/tex/logfix.py` 在确定性 `fixloop` 之前先尝试把编译错误定位回具体译文块并点名重译（避免 `fixloop` 的源码改写被重回写覆盖）：
 
 1. **跨度映射（`chunk_spans`）**：重建各源文件与译文块的字符/行偏移索引。
 2. **错误归因（`LogAttr` / `attr_localize`）**：将日志错误定位到目标文件与行号窗口，并应用豁免规则：
@@ -78,7 +78,7 @@
 
 ## 6. 修复链顺序与状态词表
 
-L2 编排层（`pipeline/tex.py`）的编译修复顺序固定为：**`precheck` → `logfix` 日志归因重译 → `fixloop`（含可选 `llmfix` 升级）→ 跨引擎回退（`hjfy-pdflatex` → `xelatex`）**。跨阶段比较使用单调等级防退化，确保最终交付不劣于已获得的更优编译结果。
+L2 编排层（`pipeline/tex/run.py`）的编译修复顺序固定为：**`precheck` → `logfix` 日志归因重译 → `fixloop`（含可选 `llmfix` 升级）→ 跨引擎回退（`hjfy-pdflatex` → `xelatex`）**。跨阶段比较使用单调等级防退化，确保最终交付不劣于已获得的更优编译结果。
 
 | 域       | 字段                      | 取值                                             | 定义位置                  |
 | -------- | ------------------------- | ------------------------------------------------ | ------------------------- |

@@ -27,8 +27,8 @@ from texlate.formats import aexport_document
 from texlate.formats.common import ExportError, coerce_glossary
 from texlate.formats.docx import atranslate_docx
 from texlate.formats.epub import atranslate_epub
-from texlate.llm.glossary import Glossary, TermEntry
 from texlate.llm.mock import MockTranslator
+from texlate.llm.terms.glossary import Glossary, TermEntry
 
 if TYPE_CHECKING:
     from pathlib import Path

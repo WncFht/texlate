@@ -104,7 +104,7 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
     四件套走 ``env_credentials``（``TEXLATE_API_KEY`` 优先 + provider
     专名 env 兜底，与 server ``env_key_for`` 同口径）。
     """
-    from texlate.llm.client import (  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 重依赖延迟导入
         DEFAULT_BASE_URL,
         DEFAULT_MODEL,
         ChatClient,

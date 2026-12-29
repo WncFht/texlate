@@ -440,8 +440,8 @@ def test_strip_seq_marks_all() -> None:
 
 # ---------------------------------------------------------------- resplice 面
 
-from texlate.pipeline.logfix import LogAttr, TreeRun  # noqa: E402
-from texlate.pipeline.logfix import resplice_files as _resplice  # noqa: E402
+from texlate.pipeline.tex.logfix import LogAttr, TreeRun  # noqa: E402
+from texlate.pipeline.tex.logfix import resplice_files as _resplice  # noqa: E402
 
 
 def _mk_run(

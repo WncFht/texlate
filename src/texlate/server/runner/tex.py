@@ -18,12 +18,10 @@ from texlate.core.config import (
     env_flag,
     opt_switch,
 )
-from texlate.llm.adapters import adapter_for
-from texlate.llm.client import AuthError
+from texlate.llm.gateway.client import AuthError
 from texlate.llm.mock import MockTranslator
-from texlate.llm.sent_groups import sent_groups_enabled
-from texlate.pipeline.artifacts import compile_en_pdf
-from texlate.pipeline.candidate import new_candidate_dir
+from texlate.llm.protocol.adapters import adapter_for
+from texlate.llm.protocol.sent_groups import sent_groups_enabled
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
@@ -36,12 +34,14 @@ from texlate.pipeline.config import (
     front_matter_of,
     load_prompt_prefix,
 )
-from texlate.pipeline.logfix import make_llm_hook
-from texlate.pipeline.retranslate import retranslate_chunk
-from texlate.pipeline.revision import RevisionMismatchError, same_rows
 from texlate.pipeline.tex import compile_and_align_revision, parse_base, prepare_base
-from texlate.pipeline.tex_base import _safe_probe
-from texlate.pipeline.tex_compile import replay_revision
+from texlate.pipeline.tex.artifacts import compile_en_pdf
+from texlate.pipeline.tex.base import _safe_probe
+from texlate.pipeline.tex.candidate import new_candidate_dir
+from texlate.pipeline.tex.compile import replay_revision
+from texlate.pipeline.tex.logfix import make_llm_hook
+from texlate.pipeline.tex.retranslate import retranslate_chunk
+from texlate.pipeline.tex.revision import RevisionMismatchError, same_rows
 from texlate.server.common import confine_task_path, published_input_root
 from texlate.server.runner.fetch import (
     fetch_tex_source,
@@ -74,7 +74,7 @@ from texlate.server.store import FAILED_DB, RevisionInput, row_json
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
     from texlate.llm.translator import Translator
     from texlate.pipeline.config import BuildArtifacts, RunResult
     from texlate.server.runner.core import TaskRunner

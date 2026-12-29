@@ -21,7 +21,7 @@ _bootstrap.ensure()
 
 from texlate.latex.placeholder import PH_RX
 from texlate.llm.mock import MockTranslator, unwrap_untrusted
-from texlate.llm.placeholders import decode_newlines, is_placeholder_only
+from texlate.llm.protocol.placeholders import decode_newlines, is_placeholder_only
 from texlate.llm.validate import _ECHO_SIGS
 
 MODE_B_RATE = 30  # 每段 ~30% 注一次幻觉破坏

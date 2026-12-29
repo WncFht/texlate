@@ -14,12 +14,12 @@ import pytest
 from conftest import MINI_TEX, RecordingEngine, failing_engine
 
 from texlate.compile.fix.fixloop import FixOutcome
-from texlate.llm.client import ChatError
+from texlate.llm.gateway.client import ChatError
 from texlate.llm.mock import MockTranslator
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
-from texlate.pipeline.retranslate import RetranslateResult, retranslate_chunk
 from texlate.pipeline.tex import capture_fix_overlay, parse_base, run_tex_pipeline
-from texlate.pipeline.tex_compile import build_revision, replay_revision
+from texlate.pipeline.tex.compile import build_revision, replay_revision
+from texlate.pipeline.tex.retranslate import RetranslateResult, retranslate_chunk
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -309,7 +309,7 @@ def test_offline_build_does_not_inherit_model_hook(tmp_path: Path) -> None:
         llm_hook=Mock(),
     )
     with patch(
-        "texlate.pipeline.tex_compile.run_fixloop",
+        "texlate.pipeline.tex.compile.run_fixloop",
         return_value=FixOutcome(verdict="fail"),
     ) as fixloop:
         result = asyncio.run(
@@ -347,7 +347,9 @@ def test_cancel_during_copy_cleans_up_after_writer_exits(
         (dest / "main.tex").write_text(MINI_TEX, encoding="utf-8")
         copied.set()
 
-    monkeypatch.setattr("texlate.pipeline.artifacts.copytree_asset_links", slow_copy)
+    monkeypatch.setattr(
+        "texlate.pipeline.tex.artifacts.copytree_asset_links", slow_copy
+    )
 
     async def cancel_replay() -> None:
         task = asyncio.create_task(

@@ -31,7 +31,7 @@ from texlate.core.config import (
     env_raw,
 )
 from texlate.core.text import scrub
-from texlate.llm.dialects import (
+from texlate.llm.gateway.dialects import (
     REASONING_EFFORTS,
     REASONING_MIN_MAX_TOKENS,
     ChatOptions,
@@ -42,14 +42,14 @@ from texlate.llm.dialects import (
     dialect_headers,
     parse_response,
 )
-from texlate.llm.discovery import (
+from texlate.llm.gateway.discovery import (
     LOOPBACK_HOSTS,
     TAILNET_V4,
     get_json,
     list_models,
     normalize_base_url,
 )
-from texlate.llm.errors import (
+from texlate.llm.gateway.errors import (
     _TRANSPORT_ERRORS,
     HTTP_BAD_REQUEST,
     HTTP_OK,

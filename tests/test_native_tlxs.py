@@ -22,10 +22,10 @@ from texlate.latex.reconstruct import (
     strip_seq_marks,
     tlxs_id,
 )
-from texlate.llm import prompts
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.sent_groups import (
+from texlate.llm.protocol import prompts
+from texlate.llm.protocol.sent_groups import (
     annotate_source_sentences,
     parse_sentence_groups,
     strip_sentence_markers,
@@ -33,18 +33,18 @@ from texlate.llm.sent_groups import (
 )
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline.artifacts import _scrub_imbalanced_marks
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
-from texlate.pipeline.logfix import TreeRun, alogfix_round, retranslate_hits
-from texlate.pipeline.retranslate import retranslate_chunk
-from texlate.pipeline.revision import (
+from texlate.pipeline.tex.artifacts import _scrub_imbalanced_marks
+from texlate.pipeline.tex.compile import _build_single_engine
+from texlate.pipeline.tex.logfix import TreeRun, alogfix_round, retranslate_hits
+from texlate.pipeline.tex.retranslate import retranslate_chunk
+from texlate.pipeline.tex.revise import compile_and_align_revision
+from texlate.pipeline.tex.revision import (
     load_revision,
     plan_rows,
     same_rows,
     save_revision,
 )
-from texlate.pipeline.tex_compile import _build_single_engine
-from texlate.pipeline.tex_revision import compile_and_align_revision
 from texlate.server.runner.state import (
     DBStateBridge,
     NullSegmentCache,
@@ -675,7 +675,7 @@ class TestServerStoreAndInvalidation:
     def test_resid_sweep_invalidates_mutated_sent_groups(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from texlate.pipeline import tex_revision  # noqa: PLC0415
+        from texlate.pipeline.tex import revise as tex_revision  # noqa: PLC0415
 
         tex = (
             "\\documentclass{article}\n"
@@ -736,7 +736,7 @@ class TestServerStoreAndInvalidation:
     ) -> None:
         from texlate.compile.engine.base import CompRes  # noqa: PLC0415
         from texlate.compile.log.judge import Verdict  # noqa: PLC0415
-        from texlate.pipeline import logfix  # noqa: PLC0415
+        from texlate.pipeline.tex import logfix  # noqa: PLC0415
 
         tex = (
             "\\documentclass{article}\n"
@@ -814,7 +814,7 @@ class TestServerStoreAndInvalidation:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from texlate.compile.engine.base import CompRes  # noqa: PLC0415
-        from texlate.pipeline import tex_compile  # noqa: PLC0415
+        from texlate.pipeline.tex import compile as tex_compile  # noqa: PLC0415
 
         tex = (
             "\\documentclass{article}\n"
@@ -896,7 +896,7 @@ class TestServerStoreAndInvalidation:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from texlate.compile.engine.base import CompRes  # noqa: PLC0415
-        from texlate.pipeline import retranslate as retr_mod  # noqa: PLC0415
+        from texlate.pipeline.tex import retranslate as retr_mod  # noqa: PLC0415
 
         tex = (
             "\\documentclass{article}\n"
@@ -1102,7 +1102,7 @@ class TestAssembleNativeTlxs:
     def test_build_dual_and_seqpos_passes_known_shas(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from texlate.pipeline import artifacts  # noqa: PLC0415
+        from texlate.pipeline.tex import artifacts  # noqa: PLC0415
 
         en_pdf = tmp_path / "en.pdf"
         zh_pdf = tmp_path / "zh.pdf"

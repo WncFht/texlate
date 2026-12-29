@@ -40,8 +40,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: 随包分发的种子术语表目录
-DEFAULT_TERMS_DIR = Path(__file__).resolve().parent / "terms"
+#: 随包分发的种子术语表目录（与本模块同居 ``llm/terms/``）
+DEFAULT_TERMS_DIR = Path(__file__).resolve().parent
 #: 论文级覆盖文件名（优先级介于 user 与 category 之间）
 LOCAL_GLOSSARY_NAME = "glossary.local.yaml"
 

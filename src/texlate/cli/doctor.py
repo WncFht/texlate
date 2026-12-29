@@ -232,7 +232,7 @@ def _doc_gateway() -> _Check:
         ChannelStore,
         validate_dialect,
     )
-    from texlate.llm.client import (  # noqa: PLC0415
+    from texlate.llm.gateway.client import (  # noqa: PLC0415
         DEFAULT_BASE_URL,
         dialect_for_url,
         dialect_headers,

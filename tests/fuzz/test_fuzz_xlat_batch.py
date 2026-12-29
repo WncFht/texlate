@@ -34,12 +34,12 @@ from typing import TYPE_CHECKING
 from _fuzzkit import RecordingTranslator, fuzz_rng
 
 from texlate.core.models import ChunkIn
-from texlate.llm import batch as xb
-from texlate.llm import placeholders as ph
-from texlate.llm import repair as rp
-from texlate.llm import retry as rt
-from texlate.llm.client import ChatError, RetryableHTTPError
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.engine import repair as rp
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.gateway.client import ChatError, RetryableHTTPError
+from texlate.llm.protocol import batch as xb
+from texlate.llm.protocol import placeholders as ph
+from texlate.llm.protocol import retry as rt
 from texlate.llm.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:
@@ -662,7 +662,7 @@ class TestPipelineBatch:
         assert t.calls[1]["system"] == t.calls[0]["system"]  # 100% 共享冻结前缀
 
     def test_retryable_error_degrades_all(self) -> None:
-        from texlate.llm.client import (  # noqa: PLC0415
+        from texlate.llm.gateway.client import (  # noqa: PLC0415
             LengthTruncatedError,
             MalformedResponseError,
         )

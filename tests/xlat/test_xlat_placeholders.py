@@ -3,7 +3,7 @@
 import subprocess
 import sys
 
-from texlate.llm import placeholders as ph
+from texlate.llm.protocol import placeholders as ph
 
 
 class TestNewlineCodec:
@@ -306,13 +306,13 @@ class TestMinimalPackageInit:
         assert not hasattr(x, "__getattr__")
 
     def test_placeholders_import_no_httpx(self) -> None:
-        """``import texlate.llm.placeholders`` 不经包 init 拉 httpx。"""
+        """``import texlate.llm.protocol.placeholders`` 不经包 init 拉 httpx。"""
         r = subprocess.run(
             [
                 sys.executable,
                 "-c",
                 (
-                    "import sys, texlate.llm.placeholders;"
+                    "import sys, texlate.llm.protocol.placeholders;"
                     "sys.exit(1 if 'httpx' in sys.modules else 0)"
                 ),
             ],

@@ -38,7 +38,7 @@ from texlate.llm.channels.validate import (
     validate_dialect,
     validate_model,
 )
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
     env_key_for_url,

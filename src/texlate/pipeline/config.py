@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     from texlate.compile.engine import Engine
     from texlate.compile.fix.types import LlmHook
     from texlate.compile.log.judge import Verdict
-    from texlate.llm.glossary import Glossary
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.types import ChunkResult
 
 _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {

@@ -14,8 +14,7 @@ import re
 from typing import TYPE_CHECKING, TypeVar
 
 from texlate.core.texscan import match_brace
-
-from .placeholders import (
+from texlate.llm.protocol.placeholders import (
     EOL_RX,
     PARA_NEWLINE,
     SOFT_NEWLINE,

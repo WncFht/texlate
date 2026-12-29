@@ -25,12 +25,17 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from texlate.llm import placeholders, prompts
-from texlate.llm.adapters import adapter_for
-from texlate.llm.batch import _best_split, _safe_cut, sentence_ends, split_long_chunk
-from texlate.llm.client import LengthTruncatedError, usage_stage
-from texlate.llm.retry import assess_answer, bare_token_audit
-from texlate.llm.sent_groups import (
+from texlate.llm.gateway.client import LengthTruncatedError, usage_stage
+from texlate.llm.protocol import placeholders, prompts
+from texlate.llm.protocol.adapters import adapter_for
+from texlate.llm.protocol.batch import (
+    _best_split,
+    _safe_cut,
+    sentence_ends,
+    split_long_chunk,
+)
+from texlate.llm.protocol.retry import assess_answer, bare_token_audit
+from texlate.llm.protocol.sent_groups import (
     annotate_source_sentences,
     parse_sentence_groups,
     sent_groups_enabled,
@@ -49,7 +54,7 @@ if TYPE_CHECKING:
     from typing import TypeGuard
 
     from texlate.core.models import ChunkIn
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
     from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)

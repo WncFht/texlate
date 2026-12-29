@@ -30,20 +30,7 @@ from texlate.pipeline.html import (
     html_ph_frag_map,
     sanitize_dom,
 )
-from texlate.pipeline.logfix import (
-    LOGFIX_MAX_CHUNKS,
-    VERDICT_RANK,
-    LlmFixer,
-    TreeRun,
-    alogfix_round,
-    attr_localize,
-    chunk_spans,
-    err_signature,
-    err_signatures,
-    make_llm_hook,
-)
 from texlate.pipeline.pdf import BabeldocJob, BabeldocRun, run_babeldoc
-from texlate.pipeline.retranslate import RetranslateResult, retranslate_chunk
 from texlate.pipeline.share import (
     ARTIFACT_NAMES,
     KEY_PART_FIELDS,
@@ -77,6 +64,19 @@ from texlate.pipeline.tex import (
     prepare_base,
     run_tex_pipeline,
 )
+from texlate.pipeline.tex.logfix import (
+    LOGFIX_MAX_CHUNKS,
+    VERDICT_RANK,
+    LlmFixer,
+    TreeRun,
+    alogfix_round,
+    attr_localize,
+    chunk_spans,
+    err_signature,
+    err_signatures,
+    make_llm_hook,
+)
+from texlate.pipeline.tex.retranslate import RetranslateResult, retranslate_chunk
 
 __all__ = [
     "ARTIFACT_NAMES",

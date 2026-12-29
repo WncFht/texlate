@@ -23,7 +23,7 @@ from texlate.core.config import translator_mode
 from texlate.core.logging import scrub
 from texlate.formats.common import ExportError
 from texlate.llm.channels import ChannelStore
-from texlate.llm.client import AuthError, ChatError, RetryableHTTPError
+from texlate.llm.gateway.client import AuthError, ChatError, RetryableHTTPError
 from texlate.pipeline.config import (
     BuildArtifacts,
     RouteRejectError,

@@ -7,7 +7,6 @@ import logging
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.config import opt_switch, translator_mode
-from texlate.llm.adapters import adapter_for
 from texlate.llm.channels import (
     ChannelRecord,
     ChannelStore,
@@ -18,7 +17,7 @@ from texlate.llm.channels import (
     wire_model,
 )
 from texlate.llm.channels.validate import validate_model
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     DEFAULT_MODEL,
     AuthError,
     BillingError,
@@ -31,6 +30,7 @@ from texlate.llm.client import (
     provider_for_url,
 )
 from texlate.llm.mock import MockTranslator
+from texlate.llm.protocol.adapters import adapter_for
 from texlate.llm.translator import GatewayTranslator, call_translator
 from texlate.pipeline.config import (
     auto_glossary_fn,
@@ -45,8 +45,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
-    from texlate.llm.client import UsageRecord
-    from texlate.llm.glossary import Glossary
+    from texlate.llm.gateway.client import UsageRecord
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.translator import Translator
     from texlate.server.runner.state import RunContext, Secrets
 

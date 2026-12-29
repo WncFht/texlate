@@ -12,7 +12,7 @@ from docx import Document
 
 from texlate.formats import aexport_document
 from texlate.formats.common import _translator_model
-from texlate.llm.client import ChatClient
+from texlate.llm.gateway.client import ChatClient
 from texlate.llm.mock import MockTranslator
 from texlate.llm.translator import GatewayTranslator
 

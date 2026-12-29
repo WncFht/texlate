@@ -29,8 +29,8 @@ from texlate.compile.project.mainfile import classify_no_main, find_main_tex
 from texlate.compile.project.prepare import prepare_common
 
 normalize_project = prepare_common
-from texlate.llm.authgate import AuthTrippedError
-from texlate.llm.retry import RetryPolicy
+from texlate.llm.engine.authgate import AuthTrippedError
+from texlate.llm.protocol.retry import RetryPolicy
 from texlate.llm.translator import GatewayTranslator
 from texlate.llm.types import PipelineConfig
 from texlate.llm.validate import validate_pair

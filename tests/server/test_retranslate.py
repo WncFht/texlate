@@ -20,7 +20,7 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
-from texlate.llm.client import ChatError
+from texlate.llm.gateway.client import ChatError
 from texlate.llm.mock import MockTranslator
 from texlate.server.store import Store
 

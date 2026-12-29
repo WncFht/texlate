@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from texlate.llm.placeholders import PH_FUZZY_RX, lev_capped
-from texlate.llm.prompts import BINDING_HEADER
+from texlate.llm.protocol.placeholders import PH_FUZZY_RX, lev_capped
+from texlate.llm.protocol.prompts import BINDING_HEADER
 
 #: 带号/无号占位符剥皮。
 PH_ANY_LIKE_RX: Final = re.compile(r"\[\[[A-Z][A-Z0-9_]*(?:_\d+)?\]\]")

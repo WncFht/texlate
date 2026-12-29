@@ -12,17 +12,18 @@ import pytest
 from _xlatkit import chat_payload, json_resp, mock_client
 
 from texlate.core.models import ChunkIn
-from texlate.llm import client as cl
-from texlate.llm import dialects as dial
-from texlate.llm import prompts, resid
+from texlate.llm.engine import resid
+from texlate.llm.engine.repair import _make_repair_user
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.gateway import client as cl
+from texlate.llm.gateway import dialects as dial
 from texlate.llm.mock import MockTranslator
-from texlate.llm.repair import _make_repair_user
-from texlate.llm.retry import RetryPolicy, call_with_backoff, no_contract_retry
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.protocol import prompts
+from texlate.llm.protocol.retry import RetryPolicy, call_with_backoff, no_contract_retry
 from texlate.llm.translator import GatewayTranslator, call_translator
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.pipeline.config import materialize_prompt_prefix
-from texlate.pipeline.logfix import judge_unknown_envs, retranslate_hits
+from texlate.pipeline.tex.logfix import judge_unknown_envs, retranslate_hits
 from texlate.server.runner.state import Secrets, make_resid_segment_cache
 from texlate.server.store import Store
 

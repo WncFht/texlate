@@ -10,11 +10,11 @@ reconstruct 回写树
   → compile/engine/route.py (route_project 静态路由)
   → engine.prepare (引擎专属预处理 + 中文支持注入 + 版式保护)
   → 沙箱编译 (engine.compile) → compile/log/judge.py 判定
-  → precheck → pipeline/logfix.py 日志归因重译 → compile/fix/fixloop.py (+ pipeline/llmfix.py)
+  → precheck → pipeline/tex/logfix.py 日志归因重译 → compile/fix/fixloop.py (+ pipeline/tex/llmfix.py)
   → 跨引擎回退 (hjfy-pdflatex → xelatex，必要时) → zh.pdf
 ```
 
-`pipeline/tex_revision.py` 在在线阶段把补译落实到译块，再调用 `pipeline/tex_compile.py` 构建。日志归因仍可在在线阶段按需请求修复。构建目录内的私有 `revision.json` 保存入口、目标语言、扫描计划摘要、配套源码摘要、译块和提示词前缀。它不进入下载清单或共享包。`replay_revision` 重扫原始输入并核对上述身份，使用冻结译稿重建，不建立翻译客户端。没有清单的旧构建无法直接离线回放。
+`pipeline/tex/revise.py` 在在线阶段把补译落实到译块，再调用 `pipeline/tex/compile.py` 构建。日志归因仍可在在线阶段按需请求修复。构建目录内的私有 `revision.json` 保存入口、目标语言、扫描计划摘要、配套源码摘要、译块和提示词前缀。它不进入下载清单或共享包。`replay_revision` 重扫原始输入并核对上述身份，使用冻结译稿重建，不建立翻译客户端。没有清单的旧构建无法直接离线回放。
 
 首译和单块重译共用候选目录、回填与预处理、编译判定、打包和封存逻辑。取消后若文件线程仍在写入，清理等线程完成再执行。发布回调失败只回收该候选。模型修复钩子只由在线主引擎显式传入，离线回放与后备引擎不继承。
 
@@ -145,7 +145,7 @@ reconstruct 回写树
 
 - **去重与停滞检测**：按 `(rule_id, payload)` 去重；同一错误签名连续出现达到上限且本轮无有效变更时提前退出为 `stuck`。
 - **入口保底（floor snapshot）**：修复前备份入口已存在的 PDF；若修复耗尽导致无 PDF 且非策略拒绝，则恢复入口 PDF 并标记回退，防止修复使结果劣化。
-- **LLM 升级钩子（`pipeline/llmfix.py::LlmFixer`）**：当确定性规则无法覆盖当前错误且配置了可用模型时，作为低优先级兜底被调用。补丁应用前经过四重校验：工作目录相对路径限制、仅允许 `.tex`/`.sty`/`.cls`、禁止危险原语（`\write18`/`\directlua`/管道输入等）以及精确单次匹配替换。
+- **LLM 升级钩子（`pipeline/tex/llmfix.py::LlmFixer`）**：当确定性规则无法覆盖当前错误且配置了可用模型时，作为低优先级兜底被调用。补丁应用前经过四重校验：工作目录相对路径限制、仅允许 `.tex`/`.sty`/`.cls`、禁止危险原语（`\write18`/`\directlua`/管道输入等）以及精确单次匹配替换。
 - **病例沉淀（`compile/log/cases.py`）**：按需记录每轮分类、动作与终态，供离线回归与评测分析。
 
 ### 参考文献

@@ -12,9 +12,9 @@ import pytest
 from texlate.compile.align.references import pair_labels, read_labels
 from texlate.compile.engine import XelatexEngine
 from texlate.core.fs import sha256_file
-from texlate.pipeline.artifacts import build_dual_and_seqpos, zip_zh_sources
 from texlate.pipeline.config import PipelineCallbacks
-from texlate.pipeline.pdf_refs import copy_build_pdf, pdf_labels
+from texlate.pipeline.tex.artifacts import build_dual_and_seqpos, zip_zh_sources
+from texlate.pipeline.tex.pdf_refs import copy_build_pdf, pdf_labels
 
 if TYPE_CHECKING:
     from pathlib import Path

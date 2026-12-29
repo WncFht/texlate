@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from texlate.llm.channels import probe as ch_probe
 from texlate.llm.channels.routing import Cooldowns, select_route
 from texlate.llm.channels.schema import ChannelRecord, ModelEntry, RouteConfig
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     AuthError,
     BillingError,
     ChatClient,

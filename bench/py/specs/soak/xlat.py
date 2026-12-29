@@ -27,10 +27,10 @@ from specs._shared import (
     _swap_in,
 )
 from specs._xlat_async import translate_tree_async
-from texlate.llm.authgate import AuthTrippedError
-from texlate.llm.glossary import LOCAL_GLOSSARY_NAME, Glossary
-from texlate.llm.prompts import PROMPT_VERSION
-from texlate.llm.retry import RetryPolicy
+from texlate.llm.engine.authgate import AuthTrippedError
+from texlate.llm.protocol.prompts import PROMPT_VERSION
+from texlate.llm.protocol.retry import RetryPolicy
+from texlate.llm.terms.glossary import LOCAL_GLOSSARY_NAME, Glossary
 from texlate.llm.translator import GatewayTranslator
 from texlate.llm.types import PipelineConfig
 from texlate.llm.validate import validate_pair

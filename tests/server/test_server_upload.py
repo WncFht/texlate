@@ -248,7 +248,7 @@ class TestDocPipeline:
 
         是 ``Glossary`` 实例（内建 default 层），不是 None。
         """
-        from texlate.llm.glossary import Glossary  # noqa: PLC0415
+        from texlate.llm.terms.glossary import Glossary  # noqa: PLC0415
 
         calls = self._fake_export(monkeypatch)
         with self._live(tmp_path) as c:

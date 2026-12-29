@@ -18,10 +18,10 @@ _bootstrap.ensure()
 
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import reconstruct
-from texlate.llm.resid import SweepOpts
-from texlate.llm.resid import sweep_tree as _resid_sweep_tree
-from texlate.llm.runner import XlatPipeline
-from texlate.llm.state import StateStore
+from texlate.llm.engine.resid import SweepOpts
+from texlate.llm.engine.resid import sweep_tree as _resid_sweep_tree
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.engine.state import StateStore
 from texlate.llm.validate import pair_feedback
 from texlate.pipeline.config import delivered
 from texlate.pipeline.config import scan_tree as _scan_tree

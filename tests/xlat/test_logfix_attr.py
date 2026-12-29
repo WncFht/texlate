@@ -14,8 +14,8 @@ from conftest import DOC, scan_doc
 
 from texlate.compile.engine import CompRes
 from texlate.compile.log.texlog import LogErrorRecord as LogError
-from texlate.pipeline.logfix import TreeRun, err_signature, err_signatures
-from texlate.pipeline.logfix import attr_localize as _attr_localize
+from texlate.pipeline.tex.logfix import TreeRun, err_signature, err_signatures
+from texlate.pipeline.tex.logfix import attr_localize as _attr_localize
 
 if TYPE_CHECKING:
     from pathlib import Path

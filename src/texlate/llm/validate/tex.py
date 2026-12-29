@@ -13,7 +13,7 @@ from texlate.core.texscan import (
     mask_tex_and_math,
     match_brace,
 )
-from texlate.llm.placeholders import ANY_PH_RX, match_placeholders
+from texlate.llm.protocol.placeholders import ANY_PH_RX, match_placeholders
 from texlate.llm.validate.base import Issue, Severity, _Ctx, _lex
 from texlate.llm.validate.tables import (
     DANGEROUS_CS,

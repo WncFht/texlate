@@ -9,7 +9,7 @@ import pytest
 from conftest import FakeEngine, make_app, upload_tex, wait_terminal
 from starlette.testclient import TestClient
 
-from texlate.llm.client import AuthError, ChatError, RetryableHTTPError
+from texlate.llm.gateway.client import AuthError, ChatError, RetryableHTTPError
 
 if TYPE_CHECKING:
     from pathlib import Path

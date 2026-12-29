@@ -12,10 +12,10 @@ from texlate.core.config import ENV_COMPILE_TIMEOUT, env_float, opt_switch
 from texlate.core.fs import sha256_file
 from texlate.core.logging import scrub
 from texlate.core.sent_split import normalize_sent_groups
-from texlate.llm.client import normalize_base_url
-from texlate.llm.glossary import _default_user_path as user_glossary_path
-from texlate.llm.prompts import PROMPT_VERSION, document_prefix
-from texlate.llm.state import StateStore
+from texlate.llm.engine.state import StateStore
+from texlate.llm.gateway.client import normalize_base_url
+from texlate.llm.protocol.prompts import PROMPT_VERSION, document_prefix
+from texlate.llm.terms.glossary import _default_user_path as user_glossary_path
 from texlate.llm.types import ChunkResult
 from texlate.pipeline.config import (
     chunk_error_code,
@@ -41,8 +41,8 @@ if TYPE_CHECKING:
 
     from texlate.core.models import ChunkIn
     from texlate.llm.channels.routing import RoutedChannel
-    from texlate.llm.glossary import Glossary
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.types import PipelineConfig
     from texlate.server.auth import AuthContext
     from texlate.server.store import Store

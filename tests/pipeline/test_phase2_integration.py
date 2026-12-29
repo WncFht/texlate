@@ -19,7 +19,7 @@ from texlate.latex.model import Chunk, ScanResult, Span
 from texlate.latex.reconstruct import reconstruct, seq_mark_issues, strip_seq_marks
 from texlate.llm.channels import probe as ch_probe
 from texlate.llm.channels import schema as ch_schema
-from texlate.llm.client import (
+from texlate.llm.gateway.client import (
     CURRENT_USAGE_STAGE,
     REASONING_EFFORTS,
     ChatClient,
@@ -30,14 +30,14 @@ from texlate.llm.client import (
     LengthTruncatedError,
     Usage,
 )
-from texlate.llm.prompts import PROMPT_VERSION
+from texlate.llm.protocol.prompts import PROMPT_VERSION
 from texlate.llm.translator import GatewayTranslator
-from texlate.pipeline.artifacts import compile_en_pdf, zip_zh_sources
 from texlate.pipeline.config import PipelineCallbacks, RunConfig, RunResult, chunk_db_id
-from texlate.pipeline.llmfix import LlmFixer
-from texlate.pipeline.logfix import judge_unknown_envs
 from texlate.pipeline.share import PIPELINE_SCHEMA, PIPELINE_VERSION, share_manifest
 from texlate.pipeline.tex import run_tex_pipeline
+from texlate.pipeline.tex.artifacts import compile_en_pdf, zip_zh_sources
+from texlate.pipeline.tex.llmfix import LlmFixer
+from texlate.pipeline.tex.logfix import judge_unknown_envs
 from texlate.server.events import EventBus
 from texlate.server.runner import (
     FallbackTranslator,
@@ -659,7 +659,7 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
                 reasoning_effort="",
             )
             from texlate.core.models import ChunkIn  # noqa: PLC0415
-            from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
+            from texlate.llm.engine.runner import XlatPipeline  # noqa: PLC0415
 
             class _NeverCalledTr:
                 model = "deepseek-chat"
@@ -804,9 +804,9 @@ class TestAnchorsAndCliUsageReport:
         self, tmp_path: Path
     ) -> None:
         """R1-M3/M4 回归：主文件剥锚后仍注入导言区供子文件使用，且 ``prepare_build`` 后失效主文件旧区间。"""
+        from texlate.llm.engine.runner import XlatPipeline  # noqa: PLC0415
         from texlate.llm.mock import MockTranslator  # noqa: PLC0415
-        from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
-        from texlate.pipeline.logfix import (  # noqa: PLC0415
+        from texlate.pipeline.tex.logfix import (  # noqa: PLC0415
             LogAttr,
             TreeRun,
             resplice_files,

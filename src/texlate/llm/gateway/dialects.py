@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from texlate.core.text import scrub
-from texlate.llm.errors import (
+from texlate.llm.gateway.errors import (
     ChatError,
     MalformedResponseError,
     _raise_for_finish,

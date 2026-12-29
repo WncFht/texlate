@@ -17,7 +17,7 @@ from fastapi import HTTPException, Request
 
 from texlate.core.config import ENV_TRANSLATOR, env_str
 from texlate.llm.channels.validate import validate_model
-from texlate.llm.client import AuthError
+from texlate.llm.gateway.client import AuthError
 from texlate.server.auth import (
     AuthContext,
     env_base_url,

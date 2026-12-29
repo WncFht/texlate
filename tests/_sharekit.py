@@ -26,7 +26,7 @@ from conftest import MINI_TEX, FakeEngine, FakeFetcher, make_app, make_targz
 
 from texlate.arxiv.cache import SourceCache
 from texlate.llm.mock import MockTranslator
-from texlate.llm.prompts import PROMPT_VERSION
+from texlate.llm.protocol.prompts import PROMPT_VERSION
 from texlate.pipeline.share import MANIFEST_NAME, PIPELINE_VERSION
 
 if TYPE_CHECKING:

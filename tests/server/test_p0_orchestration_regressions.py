@@ -22,7 +22,7 @@ from conftest import (
 )
 
 from texlate.latex.model import Chunk, ScanResult, Span
-from texlate.llm.client import ChatClient, UsageRecord
+from texlate.llm.gateway.client import ChatClient, UsageRecord
 from texlate.pipeline import share as pipe_share
 from texlate.pipeline.config import BuildArtifacts, RunResult
 from texlate.pipeline.doc import _CancellableTranslator

@@ -19,9 +19,9 @@ from pydantic import ValidationError
 
 from texlate.llm import channels as ch
 from texlate.llm.channels import probe as probe_mod
-from texlate.llm.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
-from texlate.llm.dialects import ChatResult, Usage
-from texlate.llm.errors import (
+from texlate.llm.gateway.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
+from texlate.llm.gateway.dialects import ChatResult, Usage
+from texlate.llm.gateway.errors import (
     AuthError,
     BillingError,
     ChatError,

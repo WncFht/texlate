@@ -13,7 +13,7 @@ import json
 import re
 from typing import Any
 
-from . import prompts
+from texlate.llm.protocol import prompts
 
 #: mock 译文固定串（e2e mock_a 同款：散文段 → 固定中文，token 原位不动）
 MOCK_ZH = "这是译文"

@@ -32,11 +32,11 @@ from collections.abc import Callable
 import pytest
 
 from texlate.core.models import ChunkIn
-from texlate.llm import ledger as ledger_mod
-from texlate.llm.authgate import AuthGate
-from texlate.llm.ledger import _FatalLedger
+from texlate.llm.engine import ledger as ledger_mod
+from texlate.llm.engine.authgate import AuthGate
+from texlate.llm.engine.ledger import _FatalLedger
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
-from texlate.llm.runner import XlatPipeline
 from texlate.llm.types import ChunkResult, PipelineConfig
 
 #: 测试侧以 ``batch_max_items=1`` 压每块成 ``("single", c)`` 工作单元——
@@ -361,7 +361,7 @@ class TestCancelledErrorPropagation:
                 return "unreachable"
 
         async def _scenario() -> tuple[_FatalLedger, dict[str, ChunkResult]]:
-            from texlate.llm.runner import WorkItem  # noqa: PLC0415
+            from texlate.llm.engine.runner import WorkItem  # noqa: PLC0415
 
             pipe = XlatPipeline(
                 _HangingTr(),  # type: ignore[arg-type]

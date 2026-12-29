@@ -3,7 +3,7 @@
 ``xlat.client`` 内部子模块：HTTP/协议层错误分类学、``classify_status``
 状态码→异常映射（docs/spec/translate.md HTTP 层）、
 ``_raise_for_finish`` 终态闸与传输族异常包装——
-全部经 ``client`` 门面回引，``from texlate.llm.client import X`` 钉点面不变。
+全部经 ``client`` 门面回引，``from texlate.llm.gateway.client import X`` 钉点面不变。
 叶子不引 ``client``（环断）。
 """
 

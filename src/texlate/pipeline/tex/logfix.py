@@ -36,10 +36,10 @@ from texlate.latex.reconstruct import (
     seq_mark_issues,
     strip_seq_marks,
 )
-from texlate.llm.client import usage_stage
+from texlate.llm.gateway.client import usage_stage
 from texlate.llm.translator import call_translator
-from texlate.pipeline.candidate import candidate_write
-from texlate.pipeline.llmfix import LlmFixer, Patch, make_llm_hook
+from texlate.pipeline.tex.candidate import candidate_write
+from texlate.pipeline.tex.llmfix import LlmFixer, Patch, make_llm_hook
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from texlate.compile.log.judge import Verdict
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
-    from texlate.llm.runner import XlatPipeline
+    from texlate.llm.engine.runner import XlatPipeline
     from texlate.llm.translator import Translator
     from texlate.llm.types import ChunkResult
 

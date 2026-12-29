@@ -735,9 +735,9 @@ class TestUnifiedAutoGlossaryWiring:
     ) -> None:
         import asyncio  # noqa: PLC0415
 
-        from texlate.llm import autogloss as ag_mod  # noqa: PLC0415
-        from texlate.llm.client import ChatClient  # noqa: PLC0415
-        from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
+        from texlate.llm.engine.runner import XlatPipeline  # noqa: PLC0415
+        from texlate.llm.gateway.client import ChatClient  # noqa: PLC0415
+        from texlate.llm.terms import autogloss as ag_mod  # noqa: PLC0415
         from texlate.pipeline.doc import _CancellableTranslator  # noqa: PLC0415
         from texlate.server.runner import (  # noqa: PLC0415
             FallbackTranslator,

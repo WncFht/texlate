@@ -105,16 +105,16 @@ from texlate.compile.project.prepare import prepare_common
 prepare_chinese = prepare_build
 normalize_project = prepare_common
 from texlate.latex.api import scan_tex_tree
-from texlate.llm.authgate import AuthTrippedError
-from texlate.llm.glossary import LOCAL_GLOSSARY_NAME, Glossary
-from texlate.llm.prompts import PROMPT_VERSION
-from texlate.llm.retry import RetryPolicy
+from texlate.llm.engine.authgate import AuthTrippedError
+from texlate.llm.protocol.prompts import PROMPT_VERSION
+from texlate.llm.protocol.retry import RetryPolicy
+from texlate.llm.terms.glossary import LOCAL_GLOSSARY_NAME, Glossary
 from texlate.llm.translator import GatewayTranslator
 from texlate.llm.types import PipelineConfig
 from texlate.llm.validate import validate_pair
 from texlate.pipeline.config import delivered
 from texlate.pipeline.config import scan_tree as _scan_tree
-from texlate.pipeline.logfix import make_llm_hook
+from texlate.pipeline.tex.logfix import make_llm_hook
 
 if TYPE_CHECKING:
     from specs.soak._spec import spec

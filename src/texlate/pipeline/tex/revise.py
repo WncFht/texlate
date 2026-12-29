@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.config import ENV_NO_RESID_SWEEP, env_flag
-from texlate.llm.adapters import adapter_for
+from texlate.llm.engine.resid import sweep_chunks
+from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
-from texlate.llm.resid import sweep_chunks
-from texlate.llm.runner import XlatPipeline
+from texlate.llm.protocol.adapters import adapter_for
 from texlate.llm.types import PipelineConfig
 from texlate.llm.validate import pair_feedback
 from texlate.pipeline.config import (
@@ -21,12 +21,12 @@ from texlate.pipeline.config import (
     resolve_prompt_prefix,
     tgt_lang_name,
 )
-from texlate.pipeline.logfix import TreeRun, alogfix_round
-from texlate.pipeline.tex_compile import (
+from texlate.pipeline.tex.compile import (
     _seq_marks_enabled,
     build_revision,
     drop_sent_groups_for,
 )
+from texlate.pipeline.tex.logfix import TreeRun, alogfix_round
 
 if TYPE_CHECKING:
     import asyncio
@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from texlate.compile.log.judge import Verdict
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
-    from texlate.llm.glossary import Glossary
-    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.protocol.prompts import PaperPromptPrefix
+    from texlate.llm.terms.glossary import Glossary
     from texlate.llm.translator import Translator
 
 
