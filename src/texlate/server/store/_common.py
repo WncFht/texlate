@@ -171,6 +171,26 @@ CREATE TABLE IF NOT EXISTS kept_refs (
   updated_at REAL NOT NULL,
   PRIMARY KEY (task_id, ref_key)
 );
+
+CREATE TABLE IF NOT EXISTS paper_groups (
+  id TEXT PRIMARY KEY,
+  tenant TEXT NOT NULL,
+  name TEXT NOT NULL COLLATE NOCASE,
+  UNIQUE (tenant, name)
+);
+-- 以论文为单位记录人工决定。空分组表示用户已忽略建议或主动移出。
+CREATE TABLE IF NOT EXISTS paper_choices (
+  tenant TEXT NOT NULL,
+  paper_key TEXT NOT NULL,
+  group_id TEXT REFERENCES paper_groups(id) ON DELETE SET NULL,
+  PRIMARY KEY (tenant, paper_key)
+);
+CREATE TABLE IF NOT EXISTS paper_insights (
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  rev INTEGER NOT NULL,
+  summary TEXT NOT NULL,
+  keywords TEXT NOT NULL
+);
 """
 
 #: 11 态机（§3.3，单源在 ``server.schemas.common``）

@@ -645,6 +645,41 @@
         "title": "CompilerAvailability",
         "type": "object"
       },
+      "DiscoverCategory": {
+        "description": "保留官网学科、子类和自定义主题的层次。",
+        "properties": {
+          "custom_categories": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoverTopic"
+            },
+            "title": "Custom Categories",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "subcategories": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoverTopic"
+            },
+            "title": "Subcategories",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label",
+          "subcategories",
+          "custom_categories"
+        ],
+        "title": "DiscoverCategory",
+        "type": "object"
+      },
       "DiscoverFeedResponse": {
         "additionalProperties": true,
         "description": "``GET /api/discover/feed`` 透明代理响应。",
@@ -817,6 +852,10 @@
             "title": "Publication Date",
             "type": "string"
           },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -834,6 +873,25 @@
           }
         },
         "title": "DiscoverPaper",
+        "type": "object"
+      },
+      "DiscoverTopic": {
+        "description": "alphaXiv 主题的榜单筛选值和网页标签。",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "DiscoverTopic",
         "type": "object"
       },
       "DoneEventData": {
@@ -1491,6 +1549,258 @@
           "mode_used"
         ],
         "title": "LatexCutResponse",
+        "type": "object"
+      },
+      "LibraryAction": {
+        "additionalProperties": false,
+        "description": "一次分组或索引编辑。移回未分组时显式传入空的 group_id。",
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "rename",
+              "delete",
+              "move",
+              "dismiss",
+              "enrich"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "LibraryAction",
+        "type": "object"
+      },
+      "LibraryGroup": {
+        "description": "用户创建的分组。",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LibraryGroup",
+        "type": "object"
+      },
+      "LibraryPaper": {
+        "description": "每个译本保留独立的摘要、关键词及段落定位。",
+        "properties": {
+          "abstract": {
+            "title": "Abstract",
+            "type": "string"
+          },
+          "abstract_original": {
+            "title": "Abstract Original",
+            "type": "string"
+          },
+          "enriched": {
+            "title": "Enriched",
+            "type": "boolean"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/LibrarySection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibrarySuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "abstract",
+          "abstract_original",
+          "sections",
+          "keywords",
+          "summary",
+          "enriched",
+          "suggestion"
+        ],
+        "title": "LibraryPaper",
+        "type": "object"
+      },
+      "LibraryResponse": {
+        "description": "论文信息以任务 ID 为键，同一 arXiv 论文的不同译本共享分组。",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "papers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LibraryPaper"
+            },
+            "title": "Papers",
+            "type": "object"
+          }
+        },
+        "required": [
+          "groups",
+          "papers"
+        ],
+        "title": "LibraryResponse",
+        "type": "object"
+      },
+      "LibrarySection": {
+        "description": "标题及当前章节首个可定位的译块，没有目标时 seq 为空。",
+        "properties": {
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "original": {
+            "title": "Original",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "original",
+          "level",
+          "seq"
+        ],
+        "title": "LibrarySection",
+        "type": "object"
+      },
+      "LibrarySuggestion": {
+        "description": "已有分组或重复出现的主题，不改变论文归属。",
+        "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paper_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Count"
+          },
+          "shared_topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "group_id",
+          "shared_topics",
+          "paper_count"
+        ],
+        "title": "LibrarySuggestion",
         "type": "object"
       },
       "LocalHealthResponse": {
@@ -3849,7 +4159,7 @@
     },
     "/api/discover/feed": {
       "get": {
-        "description": "返回榜单原始数据，compact 模式仅返回卡片使用的字段。",
+        "description": "榜单页码从 1 开始。重复 topic 参数取并集，compact 仅返回卡片字段。",
         "operationId": "discover_feed_api_discover_feed_get",
         "parameters": [
           {
@@ -3900,6 +4210,25 @@
               "default": false,
               "title": "Compact",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Topic"
             }
           }
         ],
@@ -4051,6 +4380,29 @@
         "summary": "Discover Search"
       }
     },
+    "/api/discover/topics": {
+      "get": {
+        "description": "提供 alphaXiv 的学科和主题目录，value 可直接作为榜单 topic 参数。",
+        "operationId": "discover_topics_api_discover_topics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiscoverCategory"
+                  },
+                  "title": "Response Discover Topics Api Discover Topics Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discover Topics"
+      }
+    },
     "/api/files/{task_id}": {
       "get": {
         "description": "产物清单（db kind → bytes/sha256/created_at/url）。",
@@ -4183,6 +4535,62 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/library": {
+      "get": {
+        "description": "返回双语索引、用户分组和建议。",
+        "operationId": "library_get_api_library_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Get"
+      },
+      "post": {
+        "description": "编辑单项偏好或显式请求模型细化索引，返回更新后的论文库。",
+        "operationId": "library_edit_api_library_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library Edit"
       }
     },
     "/api/refs/lookup": {

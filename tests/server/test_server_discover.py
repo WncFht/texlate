@@ -136,6 +136,56 @@ class TestCheckedArxivId:
 
 
 class TestFeed:
+    def test_topic_catalog(self, client: TestClient) -> None:
+        categories = {c["value"]: c for c in client.get("/api/discover/topics").json()}
+        cs = categories["Computer Science"]
+        assert {
+            "value": "cs.CV",
+            "label": "computer-vision-and-pattern-recognition",
+        } in cs["subcategories"]
+        assert {"value": "reasoning", "label": "reasoning"} in cs["custom_categories"]
+        assert set(categories) == {"Computer Science"}
+        assert any(t["value"] == "stat.ML" for t in cs["subcategories"])
+
+    def test_topics_filter_and_cache(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paper = {
+            "title": "Vision paper",
+            "topics": ["Computer Science", "cs.CV", "reasoning"],
+            "abstract": "a" * 600,
+            "source_name": "arXiv",
+            "github_url": "https://github.com/example/paper",
+        }
+        calls = _stub_ax(
+            monkeypatch,
+            {"/papers/v3/feed": _Resp(200, {"papers": [paper], "page": 0})},
+        )
+        url = "/api/discover/feed"
+        compact = client.get(
+            url, params={"topic": ["reasoning", "cs.CV", "cs.CV"], "compact": "true"}
+        ).json()
+        assert compact["papers"] == [
+            {**paper, "abstract": "a" * 480, "feed_description": ""}
+        ]
+        raw = client.get(url, params={"topic": ["cs.CV", "reasoning"]}).json()
+        assert raw == {"page": 1, "papers": [paper]}
+        assert len(calls) == 1
+        assert calls[0][1]["topics"] == '["cs.CV","reasoning"]'
+        assert calls[0][1]["pageNum"] == "0"
+
+        client.get(url, params={"topic": ["Computer Science", "stat.ML"]})
+        assert calls[1][1]["topics"] == '["Computer Science","stat.ML"]'
+        client.get(url)
+        assert "topics" not in calls[2][1]
+        calls_before_blank_topics = len(calls)
+        client.get(url, params={"topic": ["", " "]})
+        assert len(calls) == calls_before_blank_topics
+        next_page = raw["page"] + 1
+        second = client.get(url, params={"page": next_page}).json()
+        assert second["page"] == next_page
+        assert calls[3][1]["pageNum"] == "1"
+
     def test_compact_cards_do_not_change_cached_feed(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -184,7 +234,7 @@ class TestFeed:
         assert calls[0][1] == {
             "sort": "Hot",
             "interval": "7 Days",
-            "pageNum": "1",
+            "pageNum": "0",
             "pageSize": "30",
         }
         # 同键二次命中缓存——不再打上游
@@ -197,7 +247,7 @@ class TestFeed:
     ) -> None:
         calls = _stub_ax(monkeypatch, {"/papers/v3/feed": _Resp(200, {"items": []})})
         client.get("/api/discover/feed", params={"page": 500})
-        assert calls[0][1]["pageNum"] == "100"
+        assert calls[0][1]["pageNum"] == "99"
 
     def test_upstream_5xx(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch

@@ -19,6 +19,12 @@ export * from "./enums.gen";
 
 type S = components["schemas"];
 
+export type LibraryResponse = S["LibraryResponse"];
+export type LibraryAction = S["LibraryAction"];
+export type LibraryPaper = S["LibraryPaper"];
+export type LibraryGroup = S["LibraryGroup"];
+export type LibrarySection = S["LibrarySection"];
+
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type TaskStage = (typeof STAGES)[number];
 export type TaskKind = (typeof TASK_KINDS)[number];
@@ -113,6 +119,8 @@ export function isLocalHealth(
 }
 
 // ---------- Discover & Refs ----------
+export type DiscoverTopic = S["DiscoverTopic"];
+export type DiscoverCategory = S["DiscoverCategory"];
 export type DiscoverPaper = S["DiscoverPaper"];
 export type DiscoverFeed = S["DiscoverFeedResponse"];
 export type DiscoverHit = S["DiscoverHit"];

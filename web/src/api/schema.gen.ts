@@ -126,6 +126,12 @@ export interface components {
       "hjfy-pdflatex": boolean;
       xelatex: boolean;
     };
+    DiscoverCategory: {
+      custom_categories: components["schemas"]["DiscoverTopic"][];
+      label: string;
+      subcategories: components["schemas"]["DiscoverTopic"][];
+      value: string;
+    };
     DiscoverFeedResponse: {
       page?: number;
       papers?: components["schemas"]["DiscoverPaper"][];
@@ -163,10 +169,15 @@ export interface components {
       paper_group_id?: string;
       paper_summary?: Record<string, unknown>;
       publication_date?: string;
+      source_name?: string;
       title?: string;
       topics?: string[];
       universal_paper_id?: string;
       [key: string]: unknown;
+    };
+    DiscoverTopic: {
+      label: string;
+      value: string;
     };
     DoneEventData: {
       artifacts: Record<string, string>;
@@ -297,6 +308,42 @@ export interface components {
       latex: string;
       mode_used: "sent" | "whole";
       truncated?: boolean;
+    };
+    LibraryAction: {
+      action: "create" | "rename" | "delete" | "move" | "dismiss" | "enrich";
+      group_id?: string | null;
+      name?: string | null;
+      task_id?: string | null;
+    };
+    LibraryGroup: {
+      id: string;
+      name: string;
+    };
+    LibraryPaper: {
+      abstract: string;
+      abstract_original: string;
+      enriched: boolean;
+      group_id: string | null;
+      keywords: string[];
+      sections: components["schemas"]["LibrarySection"][];
+      suggestion: components["schemas"]["LibrarySuggestion"] | null;
+      summary: string;
+    };
+    LibraryResponse: {
+      groups: components["schemas"]["LibraryGroup"][];
+      papers: Record<string, components["schemas"]["LibraryPaper"]>;
+    };
+    LibrarySection: {
+      level: number;
+      original: string;
+      seq: number | null;
+      title: string;
+    };
+    LibrarySuggestion: {
+      group_id: string | null;
+      name: string;
+      paper_count: number | null;
+      shared_topics: string[];
     };
     LocalHealthResponse: {
       commit: string;

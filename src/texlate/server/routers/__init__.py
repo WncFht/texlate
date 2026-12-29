@@ -15,6 +15,7 @@ from texlate.server.routers import (
     channels,
     discover,
     files,
+    library,
     meta,
     reader,
     refs,
@@ -40,6 +41,7 @@ def register_routers(app: FastAPI, deps: AppDeps) -> None:
     """
     tasks.register(app, deps)
     files.register(app, deps)
+    library.register(app, deps)
     upload.register(app, deps)
     share.register(app, deps)
     meta.register(app, deps)

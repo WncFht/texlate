@@ -12,11 +12,14 @@ import {
     type ChannelRuntimeResponse,
     type ChannelsView,
     type ChannelWrite,
+    type DiscoverCategory,
     type DiscoverFeed,
     type DiscoverHit,
     type FileKind,
     type FileManifest,
     type Health,
+    type LibraryAction,
+    type LibraryResponse,
     type KeptRef,
     type KeptRefsResponse,
     type LatexCutRequest,
@@ -226,6 +229,17 @@ async function createRequest<T>(
 }
 
 export const api = {
+    library: () => request<LibraryResponse>("/library"),
+    editLibrary: (action: LibraryAction) =>
+        request<LibraryResponse>("/library", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(action),
+            signal:
+                action.action === "enrich"
+                    ? AbortSignal.timeout?.(300_000)
+                    : undefined,
+        }),
     health: () => request<Health>("/health"),
     /**
      * 任务列表全量拉取——服务端 ``limit`` 默认 100（上限 1000），裸调
@@ -436,7 +450,9 @@ export const api = {
     },
 
     // ---------- discover：alphaXiv 代理面（上游挂 → 502，调用方整块隐藏） ----------
+    discoverTopics: () => request<DiscoverCategory[]>("/discover/topics"),
     discoverFeed(opts?: {
+        topics?: string[];
         sort?: string;
         interval?: string;
         page?: number;
@@ -444,6 +460,7 @@ export const api = {
     }) {
         const q = new URLSearchParams();
         q.set("compact", "true");
+        for (const topic of opts?.topics ?? []) q.append("topic", topic);
         if (opts?.sort) q.set("sort", opts.sort);
         if (opts?.interval) q.set("interval", opts.interval);
         if (opts?.page != null) q.set("page", String(opts.page));

@@ -10,22 +10,26 @@ alphaXiv 的 CORS 固定回 ``allow-origin: https://www.alphaxiv.org``——
 
 from __future__ import annotations
 
+import json
 import logging
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Request, Response
+from fastapi import Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server._ttlcache import LoopClientPool, _TtlCache
+from texlate.server.alphaxiv_topics import CATEGORIES
 from texlate.server.http import _api_error
 from texlate.server.schemas.discover import (
     FEED_INTERVALS,
     FEED_SORTS,
+    DiscoverCategory,
     DiscoverFeedResponse,
     DiscoverHit,
     DiscoverOverviewResponse,
+    DiscoverTopic,
 )
 
 if TYPE_CHECKING:
@@ -43,6 +47,7 @@ _FEED_SORTS = frozenset(FEED_SORTS)
 _FEED_INTERVALS = frozenset(FEED_INTERVALS)
 
 _SEARCH_Q_MAX = 200
+_ABSTRACT_PREVIEW = 480
 
 
 #: 进程内 TTL 缓存——feed 10min、搜索 2min、导读 30min、OG 字节 24h。
@@ -193,9 +198,15 @@ def _card(paper: dict[str, Any]) -> dict[str, Any]:
         "title",
         "image_url",
         "github_stars",
+        "github_url",
+        "topics",
+        "source_name",
         "publication_date",
     )
     card = {k: paper[k] for k in fields if k in paper}
+    abstract = paper.get("abstract")
+    if isinstance(abstract, str) and abstract:
+        card["abstract"] = abstract[:_ABSTRACT_PREVIEW]
     summary = paper.get("paper_summary")
     if not isinstance(summary, dict):
         summary = {}
@@ -211,46 +222,74 @@ def _card(paper: dict[str, Any]) -> dict[str, Any]:
     return card
 
 
+async def _fetch_feed(
+    sort: str, interval: str, page: int, page_size: int, topic: list[str] | None
+) -> dict[str, Any]:
+    """榜单按实际发送的查询参数缓存，主题的选择顺序不影响结果。"""
+    if sort not in _FEED_SORTS:
+        raise _api_error(400, f"sort ∈ {sorted(_FEED_SORTS)}", "invalid_request")
+    if interval not in _FEED_INTERVALS:
+        raise _api_error(
+            400, f"interval ∈ {sorted(_FEED_INTERVALS)}", "invalid_request"
+        )
+    page_size = max(1, min(30, page_size))
+    topics = sorted({name.strip() for name in topic or [] if name.strip()})
+    params = {
+        "sort": sort,
+        "interval": interval,
+        # alphaXiv 从第 0 页开始，TeXlate 对外从第 1 页开始。
+        "pageNum": str(page - 1),
+        "pageSize": str(page_size),
+    }
+    if topics:
+        params["topics"] = json.dumps(topics, separators=(",", ":"))
+    key = json.dumps(params)
+    cached = _feed_cache.get(key)
+    if cached is None:
+        resp = await _ax_get("/papers/v3/feed", params=params)
+        _check_2xx(resp, "feed")
+        cached = _ax_json(resp, "feed", dict)
+        if "page" in cached:
+            cached["page"] = page
+        _feed_cache.put(key, cached)
+    return cached
+
+
 def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载 discover 端点（全是只读 GET，不占配额/租户面）。"""
+
+    @app.get("/api/discover/topics", response_model=list[DiscoverCategory])
+    async def discover_topics() -> list[DiscoverCategory]:
+        """提供 alphaXiv 的学科和主题目录，value 可直接作为榜单 topic 参数。"""
+        return [
+            DiscoverCategory(
+                value=value,
+                label=label,
+                subcategories=[
+                    DiscoverTopic(value=k, label=v) for k, v in subcategories.items()
+                ],
+                custom_categories=[DiscoverTopic(value=k, label=k) for k in custom],
+            )
+            for value, label, subcategories, custom in CATEGORIES
+        ]
 
     @app.get(
         "/api/discover/feed",
         response_model=DiscoverFeedResponse,
         response_model_exclude_none=True,
     )
-    async def discover_feed(
+    async def discover_feed(  # noqa: PLR0913 -- FastAPI 独立查询参数
         sort: str = "Hot",
         interval: str = "7 Days",
         page: int = 1,
         page_size: int = 12,
         *,
         compact: bool = False,
+        topic: Annotated[list[str] | None, Query()] = None,
     ) -> Response:
-        """返回榜单原始数据，compact 模式仅返回卡片使用的字段。"""
-        if sort not in _FEED_SORTS:
-            raise _api_error(400, f"sort ∈ {sorted(_FEED_SORTS)}", "invalid_request")
-        if interval not in _FEED_INTERVALS:
-            raise _api_error(
-                400, f"interval ∈ {sorted(_FEED_INTERVALS)}", "invalid_request"
-            )
+        """榜单页码从 1 开始。重复 topic 参数取并集，compact 仅返回卡片字段。"""
         page = max(1, min(100, page))
-        page_size = max(1, min(30, page_size))
-        key = f"{sort}|{interval}|{page}|{page_size}"
-        cached = _feed_cache.get(key)
-        if cached is None:
-            resp = await _ax_get(
-                "/papers/v3/feed",
-                params={
-                    "sort": sort,
-                    "interval": interval,
-                    "pageNum": str(page),
-                    "pageSize": str(page_size),
-                },
-            )
-            _check_2xx(resp, "feed")
-            cached = _ax_json(resp, "feed", dict)
-            _feed_cache.put(key, cached)
+        cached = await _fetch_feed(sort, interval, page, page_size, topic)
         papers = cached.get("papers")
         if compact and isinstance(papers, list):
             return JSONResponse(

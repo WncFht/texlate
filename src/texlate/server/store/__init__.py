@@ -1,8 +1,8 @@
 """SQLite 任务库：连接生命周期、跨表原子编排与强类型子仓库访问。
 
 单写者连接运行于事件循环线程，启用 WAL、外键与 ``busy_timeout=5000``。
-``Store`` 持有连接与七个子仓库（``tasks`` / ``chunks`` / ``files`` /
-``cache`` / ``events`` / ``usage`` / ``kept``），并提供跨表原子事务
+``Store`` 持有连接与子仓库（``tasks`` / ``chunks`` / ``files`` /
+``cache`` / ``events`` / ``usage`` / ``kept`` / ``library``），并提供跨表原子事务
 （``flush_chunk_batch`` / ``update_chunk_and_recount`` / ``publish_revision`` /
 ``snapshot``）。
 """
@@ -39,6 +39,7 @@ from texlate.server.store._common import (
 from texlate.server.store._events import EventRepo
 from texlate.server.store._files import FileRepo
 from texlate.server.store._kept import KeptRepo
+from texlate.server.store._library import LibraryRepo
 from texlate.server.store._tasks import TaskRepo
 from texlate.server.store._usage import UsageRepo
 
@@ -97,6 +98,7 @@ class Store:
         self.events = EventRepo(self)
         self.usage = UsageRepo(self)
         self.kept = KeptRepo(self)
+        self.library = LibraryRepo(self)
 
     # ------------------------------------------------------------ 连接生命周期
 

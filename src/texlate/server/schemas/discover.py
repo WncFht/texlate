@@ -28,6 +28,20 @@ FeedSort = Literal["Hot", "Comments", "Views", "Likes", "GitHub", "Recent"]
 FeedInterval = Literal["3 Days", "7 Days", "30 Days", "90 Days", "All time"]
 
 
+class DiscoverTopic(BaseModel):
+    """alphaXiv 主题的榜单筛选值和网页标签。"""
+
+    value: str
+    label: str
+
+
+class DiscoverCategory(DiscoverTopic):
+    """保留官网学科、子类和自定义主题的层次。"""
+
+    subcategories: list[DiscoverTopic]
+    custom_categories: list[DiscoverTopic]
+
+
 class DiscoverPaper(BaseModel):
     """alphaXiv 列表代理返回的单篇论文卡片。"""
 
@@ -38,6 +52,7 @@ class DiscoverPaper(BaseModel):
     universal_paper_id: str | None = omit_none()
     canonical_id: str | None = omit_none()
     title: str | None = omit_none()
+    source_name: str | None = omit_none()
     abstract: str | None = omit_none()
     feed_description: str | None = omit_none()
     image_url: str | None = omit_none()
@@ -114,10 +129,12 @@ __all__ = [
     "FEED_SORTS",
     "AxCitation",
     "AxSummary",
+    "DiscoverCategory",
     "DiscoverFeedResponse",
     "DiscoverHit",
     "DiscoverOverviewResponse",
     "DiscoverPaper",
+    "DiscoverTopic",
     "FeedInterval",
     "FeedSort",
 ]
