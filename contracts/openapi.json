@@ -3603,7 +3603,7 @@
   "paths": {
     "/api/arxiv/{arxiv_id}/translate": {
       "post": {
-        "description": "建 arxiv 任务：202 + cache_key dedup/reuse（§2.1）。",
+        "description": "建 arxiv 任务：202 + cache_key dedup/reuse。",
         "operationId": "arxiv_translate_api_arxiv__arxiv_id__translate_post",
         "parameters": [
           {
@@ -4280,7 +4280,7 @@
     },
     "/api/share/import": {
       "post": {
-        "description": "``.share.zip`` → 校验解包 → ``kind=\"share\"`` 任务入队。\n\n端点只做机械校验（``unpack_share``：format/share_key 自洽/逐产物\nsha256 对账）+ key_parts 白名单（arxiv_id 形态、target_lang ∈\nTARGET_LANGS、model 合法性、version 钉版形 ``vN``）；译文可信度\n由 worker ``_run_share`` 全链重跑承担（2026-09-16-shared-cache.md §5）。\nmodel/lang/arxiv_id/version 一律取 manifest key_parts（内容生产\n者口径）——与上传者自身 model 设置不同**不拒**：包自描述，任务行\n记 manifest 真值，上传者配置不进寻址。``cache_key`` 按钉版形态\n重算——后来的 ``id@vN`` 请求经 ``find_reusable`` 真命中本产物。",
+        "description": "``.share.zip`` → 校验解包 → ``kind=\"share\"`` 任务入队。\n\n端点只做机械校验（``unpack_share``：format/share_key 自洽/逐产物\nsha256 对账）+ key_parts 白名单（arxiv_id 形态、target_lang ∈\nTARGET_LANGS、model 合法性、version 钉版形 ``vN``）；译文可信度\n由 runner ``run_tex_or_share`` 全链重跑承担。\nmodel/lang/arxiv_id/version 一律取 manifest key_parts（内容生产\n者口径）——与上传者自身 model 设置不同**不拒**：包自描述，任务行\n记 manifest 真值，上传者配置不进寻址。``cache_key`` 按钉版形态\n重算——后来的 ``id@vN`` 请求经 ``find_reusable`` 真命中本产物。",
         "operationId": "share_import_api_share_import_post",
         "responses": {
           "200": {
@@ -5019,7 +5019,7 @@
     },
     "/api/task/{task_id}/share/pack": {
       "post": {
-        "description": "终态任务事后打 ``.share.zip``（2026-09-16-shared-cache.md §6「完成后提示分享」服务端面）。\n\n与 worker ``_maybe_share_pack`` 完成钩同口径：key_parts 由\n``worker.share_pack_manifest`` 从任务行现值派生，产物取\n``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial\n包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``\n（html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk\n不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表\n不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。\n响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径\n（包文件名）。",
+        "description": "终态任务事后打 ``.share.zip``。\n\n与 runner ``maybe_share_pack`` 完成钩同口径：key_parts 由\n``share_pack_manifest_for_row`` 从任务行现值派生，产物取\n``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial\n包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``\n（html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk\n不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表\n不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。\n响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径\n（包文件名）。",
         "operationId": "share_pack_api_task__task_id__share_pack_post",
         "parameters": [
           {
@@ -5142,7 +5142,7 @@
     },
     "/api/upload": {
       "post": {
-        "description": "Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub（§2.4）。",
+        "description": "Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub。",
         "operationId": "upload_api_upload_post",
         "responses": {
           "200": {
