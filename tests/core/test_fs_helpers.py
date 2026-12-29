@@ -7,7 +7,12 @@ import hashlib
 import os
 from typing import TYPE_CHECKING
 
-from texlate.core.fs import copytree_asset_links, quarantine_file, sha256_file
+from texlate.core.fs import (
+    copytree_asset_links,
+    link_or_copy,
+    quarantine_file,
+    sha256_file,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -119,3 +124,25 @@ def test_quarantine_file_renames_and_returns_none_on_missing(tmp_path: Path) -> 
     assert bad.read_text(encoding="utf-8") == "{bad"
 
     assert quarantine_file(tmp_path / "missing.json") is None
+
+
+def test_link_or_copy_hardlinks_and_falls_back_on_exdev(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``link_or_copy`` 优先硬链；``os.link`` 报 ``EXDEV`` 时回退独立复制。"""
+    src = tmp_path / "src.bin"
+    src.write_bytes(b"asset-bytes")
+
+    dst_link = tmp_path / "dst_link.bin"
+    link_or_copy(src, dst_link)
+    assert dst_link.read_bytes() == b"asset-bytes"
+    assert dst_link.stat().st_ino == src.stat().st_ino
+
+    def _raise_exdev(_src: object, _dst: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", _raise_exdev)
+    dst_copy = tmp_path / "dst_copy.bin"
+    link_or_copy(src, dst_copy)
+    assert dst_copy.read_bytes() == b"asset-bytes"
+    assert dst_copy.stat().st_ino != src.stat().st_ino

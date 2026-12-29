@@ -1,4 +1,4 @@
-"""有界归档读取原语：tar(r:*) → zip → 裸文本三形态统一访问（``server/archive.py``）。"""
+"""L0 有界流与归档读取原语：字节流/HTTP 响应有界读、zip 上限读与三形态 ``BlobArchive``。"""
 
 from __future__ import annotations
 
@@ -7,10 +7,7 @@ import logging
 import tarfile
 import zipfile
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Self
-
-from texlate.core.fs import safe_rel
-from texlate.server.common import read_stream_bounded
+from typing import IO, TYPE_CHECKING, Any, Protocol, Self
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -21,9 +18,96 @@ log = logging.getLogger(__name__)
 ARCHIVE_MEMBER_CAP = 16 << 20
 ARCHIVE_TOTAL_CAP = 64 << 20
 
+__all__ = [
+    "ARCHIVE_MEMBER_CAP",
+    "ARCHIVE_TOTAL_CAP",
+    "BlobArchive",
+    "ZipCapError",
+    "bounded_zip_read",
+    "norm_archive_rel",
+    "read_http_capped",
+    "read_stream_bounded",
+]
+
+
+class _ByteChunkResponse(Protocol):
+    """Minimal structural protocol matching ``httpx.Response.iter_bytes``."""
+
+    def iter_bytes(self, chunk_size: int | None = None) -> Iterator[bytes]: ...
+
+
+def read_stream_bounded(
+    stream: IO[bytes], cap: int, *, chunk_size: int = 65536
+) -> bytes | None:
+    """按块有界读取二进制流，累计超出 ``cap`` 字节立即中止并返回 ``None``。"""
+    if cap < 0:
+        return None
+    chunks: list[bytes] = []
+    seen = 0
+    while True:
+        to_read = min(chunk_size, max(1, cap - seen + 1))
+        chunk = stream.read(to_read)
+        if not chunk:
+            break
+        seen += len(chunk)
+        if seen > cap:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def read_http_capped(
+    resp: _ByteChunkResponse, cap: int, *, chunk_size: int = 65536
+) -> bytes | None:
+    """按块有界读取 HTTP 响应体，累计超出 ``cap`` 字节立即中止并返回 ``None``。"""
+    if cap < 0:
+        return None
+    chunks: list[bytes] = []
+    seen = 0
+    for chunk in resp.iter_bytes(chunk_size=chunk_size):
+        if not chunk:
+            continue
+        seen += len(chunk)
+        if seen > cap:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+class ZipCapError(ValueError):
+    """zip 成员读取超出字节上限，携带结构化 ``reason``（``declared_size`` / ``inflated_size``）。"""
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        """记录超限原因 ``reason`` 并透传错误消息。"""
+        super().__init__(message)
+        self.reason = reason
+
+
+def bounded_zip_read(
+    zf: zipfile.ZipFile,
+    member: zipfile.ZipInfo | str,
+    max_bytes: int,
+) -> bytes:
+    """按块有界读取 zip 成员，声明或解压大小超出 ``max_bytes`` 均抛 ``ZipCapError``。"""
+    info = zf.getinfo(member) if isinstance(member, str) else member
+    if info.file_size > max_bytes:
+        msg = (
+            f"zip member {info.filename!r} declared size exceeds cap: "
+            f"{info.file_size}B > {max_bytes}B"
+        )
+        raise ZipCapError(msg, reason="declared_size")
+    with zf.open(info) as fp:
+        blob = read_stream_bounded(fp, max_bytes)
+    if blob is None:
+        msg = f"zip member {info.filename!r} inflated size exceeds cap: >{max_bytes}B"
+        raise ZipCapError(msg, reason="inflated_size")
+    return blob
+
 
 def norm_archive_rel(name: str) -> str | None:
     """``src_file``/归档成员名 → posix 相对路径；``..``/绝对/控字/空 → ``None``。"""
+    from texlate.core.fs import safe_rel  # noqa: PLC0415 -- 避免与 core.fs 重导出互引成环
+
     rel = safe_rel(name, strip_dot_prefix=True, reject_ctrl=True)
     return rel.as_posix() if rel is not None else None
 
@@ -150,15 +234,17 @@ class BlobArchive:
     def _iter_tar_texts(
         self, suffixes: tuple[str, ...], member_cap: int, total_cap: int
     ) -> Iterator[tuple[str, str]]:
-        assert self._tf is not None  # noqa: S101 -- 调用方已判定归档形态
+        tf = self._tf
+        if tf is None:
+            return
         remaining = total_cap
-        for m in self._tf.getmembers():
+        for m in tf.getmembers():
             if remaining <= 0:
                 break
             if not m.isfile() or not m.name.lower().endswith(suffixes):
                 continue
             try:
-                f = self._tf.extractfile(m)
+                f = tf.extractfile(m)
                 if f is None:
                     continue
                 with f:
@@ -175,15 +261,17 @@ class BlobArchive:
     def _iter_zip_texts(
         self, suffixes: tuple[str, ...], member_cap: int, total_cap: int
     ) -> Iterator[tuple[str, str]]:
-        assert self._zf is not None  # noqa: S101 -- 调用方已判定归档形态
+        zf = self._zf
+        if zf is None:
+            return
         remaining = total_cap
-        for n in self._zf.namelist():
+        for n in zf.namelist():
             if remaining <= 0:
                 break
             if not n.lower().endswith(suffixes):
                 continue
             try:
-                with self._zf.open(n) as fh:
+                with zf.open(n) as fh:
                     raw = read_stream_bounded(fh, min(member_cap, remaining))
             except Exception as e:  # noqa: BLE001 -- 坏成员跳过
                 log.debug("archive zip member skip %s: %s", n, e)
@@ -217,11 +305,3 @@ class BlobArchive:
                 raw = fh.read(eff_member)
             name = self._path.name if raw_name is None else raw_name
             yield name, raw.decode("utf-8", "replace")
-
-
-__all__ = [
-    "ARCHIVE_MEMBER_CAP",
-    "ARCHIVE_TOTAL_CAP",
-    "BlobArchive",
-    "norm_archive_rel",
-]

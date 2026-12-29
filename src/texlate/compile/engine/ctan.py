@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from texlate.core.archive import read_http_capped
 from texlate.core.fs import cache_root, safe_rel
 
 __all__ = [
@@ -85,15 +86,13 @@ def default_cache_dir() -> Path:
 def _http_get(url: str, *, cap: int = DEFAULT_DOWNLOAD_CAP) -> bytes:
     import httpx  # noqa: PLC0415 -- 避免纯索引路径导入网络栈
 
-    from texlate.compile.toolchain import _read_capped  # noqa: PLC0415 -- 同上惰载
-
     with httpx.stream("GET", url, timeout=60.0, follow_redirects=True) as resp:
         resp.raise_for_status()
-        return _read_capped(
-            resp,
-            cap,
-            on_over=lambda cap: CtanFetchError(f"download exceeds {cap} bytes: {url}"),
-        )
+        data = read_http_capped(resp, cap)
+        if data is None:
+            msg = f"download exceeds {cap} bytes: {url}"
+            raise CtanFetchError(msg)
+        return data
 
 
 def _fetch_capped(url: str, fetcher: Fetcher | None, cap: int) -> bytes:

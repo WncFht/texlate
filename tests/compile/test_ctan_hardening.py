@@ -6,8 +6,11 @@ codehealth H3（overlay="tree" 只挡 ``../`` 前缀、解压无上限）与
 """
 
 import lzma
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 import pytest
 from conftest import MIRROR, make_tar, make_tarxz, tar_dir, tar_reg
 
@@ -15,6 +18,7 @@ from texlate.arxiv.unpack import unpack_tar
 from texlate.compile.engine.ctan import (
     CtanFetchError,
     FetchCaps,
+    _http_get,
     fetch_package,
     fetch_tlpdb,
 )
@@ -121,6 +125,35 @@ def test_download_cap_on_injected_fetcher(tmp_path: Path) -> None:
             fetcher=lambda _u: b"x" * 32,
             caps=caps,
         )
+
+
+def test_http_get_enforces_streaming_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ctan._http_get`` 直接复用 ``core.archive.read_http_capped`` 在流式超限时报错。"""
+
+    class _FakeResp:
+        def __init__(self, chunks: list[bytes]) -> None:
+            self._chunks = chunks
+            self.yielded = 0
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, chunk_size: int | None = None) -> Iterator[bytes]:
+            _ = chunk_size
+            for chunk in self._chunks:
+                self.yielded += 1
+                yield chunk
+
+    resp = _FakeResp([b"01234", b"56789", b"never"])
+
+    @contextmanager
+    def _fake_stream(*_args: object, **_kwargs: object) -> Iterator[_FakeResp]:
+        yield resp
+
+    monkeypatch.setattr(httpx, "stream", _fake_stream)
+    with pytest.raises(CtanFetchError, match="download exceeds 8 bytes"):
+        _http_get("https://example.invalid/pkg.tar.xz", cap=8)
+    assert resp.yielded == 2  # noqa: PLR2004 -- 第二块超限立即中止
 
 
 def test_not_a_tar_rejected(tmp_path: Path) -> None:

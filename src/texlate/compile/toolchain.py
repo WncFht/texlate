@@ -14,16 +14,14 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 import httpx
 
+from texlate.core.archive import read_http_capped
 from texlate.core.config import ENV_NO_DOWNLOAD, env_flag
 from texlate.core.fs import data_root
 from texlate.core.sandbox import find_tool
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -125,27 +123,14 @@ def asset_for(
     return url, digest, binary_name
 
 
-def _read_capped(
-    resp: httpx.Response, cap: int, *, on_over: Callable[[int], Exception]
-) -> bytes:
-    buf = io.BytesIO()
-    for chunk in resp.iter_bytes():
-        buf.write(chunk)
-        if buf.tell() > cap:
-            raise on_over(cap)
-    return buf.getvalue()
-
-
 def _fetch(url: str, client: httpx.Client, tool_name: str) -> bytes:
     with client.stream("GET", url) as resp:
         resp.raise_for_status()
-        return _read_capped(
-            resp,
-            _DOWNLOAD_CAP,
-            on_over=lambda cap: RuntimeError(
-                f"{tool_name} 归档超限（>{cap}B），拒绝安装"
-            ),
-        )
+        data = read_http_capped(resp, _DOWNLOAD_CAP)
+        if data is None:
+            msg = f"{tool_name} 归档超限（>{_DOWNLOAD_CAP}B），拒绝安装"
+            raise RuntimeError(msg)
+        return data
 
 
 def _extract_binary(archive: bytes, binary_name: str, tool_name: str) -> bytes:

@@ -12,7 +12,6 @@ from texlate.server.store import TERMINAL_STATUSES, slim_task_dir
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
-    from typing import IO
 
     from texlate.server.routers.deps import AppDeps
     from texlate.server.runner import TaskRunner
@@ -120,23 +119,3 @@ def task_file_path(
 def src_tar_path(deps: AppDeps, task_id: str) -> Path | None:
     """``src_tar`` 登记 blob 落盘定位：files 表登记 + resolve/is_relative_to 防逃逸。"""
     return task_file_path(deps, task_id, "src_tar", must_exist=True)
-
-
-def read_stream_bounded(
-    stream: IO[bytes], cap: int, *, chunk_size: int = 65536
-) -> bytes | None:
-    """按块有界读取二进制流，累计超出 ``cap`` 字节立即中止并返回 ``None``。"""
-    if cap < 0:
-        return None
-    chunks: list[bytes] = []
-    seen = 0
-    while True:
-        to_read = min(chunk_size, max(1, cap - seen + 1))
-        chunk = stream.read(to_read)
-        if not chunk:
-            break
-        seen += len(chunk)
-        if seen > cap:
-            return None
-        chunks.append(chunk)
-    return b"".join(chunks)

@@ -1,4 +1,4 @@
-r"""L0 文件系统与归档安全原语 —— 路径防御、数据/缓存根、原子落盘、有界解压与 tar 伪装闸。"""
+r"""L0 文件系统安全原语 —— 路径防御、数据/缓存根、原子落盘与 tar 伪装闸。"""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.core.archive import ZipCapError, bounded_zip_read
 from texlate.core.config import ENV_CACHE, ENV_DATA_DIR, env_raw
 
 if TYPE_CHECKING:
-    import zipfile
     from collections.abc import Callable, Iterable
 
 __all__ = [
@@ -29,6 +29,7 @@ __all__ = [
     "copytree_asset_links",
     "data_root",
     "is_tar_disguised",
+    "link_or_copy",
     "quarantine_file",
     "safe_filename",
     "safe_is_dir",
@@ -183,6 +184,11 @@ def _link_or_copy(src_p: Path, dst_p: Path) -> str:
     return os.fspath(dst_p)
 
 
+def link_or_copy(src: Path, dst: Path) -> None:
+    """优先硬链 ``src`` 到 ``dst``，跨盘或权限受限时回退 ``shutil.copy2``。"""
+    _link_or_copy(src, dst)
+
+
 def copytree_asset_links(
     src: str | os.PathLike[str],
     dst: str | os.PathLike[str],
@@ -274,37 +280,6 @@ def atomic_json(path: Path, obj: object, *, compact: bool = False) -> None:
         else json.dumps(obj, ensure_ascii=False, indent=2)
     )
     atomic_write(path, payload + "\n", mode=0o600)
-
-
-# ---------------------------------------------------------------- 归档安全原语
-class ZipCapError(ValueError):
-    """zip 成员读取超出字节上限，携带结构化 ``reason``（``declared_size`` / ``inflated_size``）。"""
-
-    def __init__(self, message: str, *, reason: str) -> None:
-        """记录超限原因 ``reason`` 并透传错误消息。"""
-        super().__init__(message)
-        self.reason = reason
-
-
-def bounded_zip_read(
-    zf: zipfile.ZipFile,
-    member: zipfile.ZipInfo | str,
-    max_bytes: int,
-) -> bytes:
-    """按 ``max_bytes + 1`` 有界读取 zip 成员，超限抛 ``ZipCapError``。"""
-    info = zf.getinfo(member) if isinstance(member, str) else member
-    if info.file_size > max_bytes:
-        msg = (
-            f"zip member {info.filename!r} declared size exceeds cap: "
-            f"{info.file_size}B > {max_bytes}B"
-        )
-        raise ZipCapError(msg, reason="declared_size")
-    with zf.open(info) as fp:
-        blob = fp.read(max_bytes + 1)
-    if len(blob) > max_bytes:
-        msg = f"zip member {info.filename!r} inflated size exceeds cap: >{max_bytes}B"
-        raise ZipCapError(msg, reason="inflated_size")
-    return blob
 
 
 # ---------------------------------------------------------------- tar 伪装闸

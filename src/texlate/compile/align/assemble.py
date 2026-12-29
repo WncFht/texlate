@@ -34,6 +34,7 @@ from texlate.compile.align.native import (
 from texlate.compile.align.sentmap import build_sentmap
 from texlate.compile.align.stream import (
     _char_stream,
+    _char_stream_pair,
     _font_cache_ctx,
     _norm_chars,
     _tex_strip,
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from typing import Any
 
 log = logging.getLogger(__name__)
+_DEFAULT_CHAR_STREAM = _char_stream
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
@@ -350,8 +352,11 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """单次 PDF 遍历同时计算 ``(seqpos, sentmap)``。"""
     with _font_cache_ctx():
-        en_cs = _char_stream(en_pdf, collect_marks=True)
-        zh_cs = _char_stream(zh_pdf, collect_marks=True)
+        if _char_stream is _DEFAULT_CHAR_STREAM:
+            en_cs, zh_cs = _char_stream_pair(en_pdf, zh_pdf, collect_marks=True)
+        else:
+            en_cs = _char_stream(en_pdf, collect_marks=True)
+            zh_cs = _char_stream(zh_pdf, collect_marks=True)
 
     en_stream, en_bounds, en_marks, en_geom = (
         en_cs.text,

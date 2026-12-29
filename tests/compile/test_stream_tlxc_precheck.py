@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pymupdf
 import pypdf
+import pytest
 from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -19,11 +21,6 @@ from pypdf.generic import (
 
 from texlate.compile.align import pdf_ops as pdf_ops_mod
 from texlate.compile.align import stream as stream_mod
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
 
 _DIRECT_SEQ = 3
 _DIRECT_PAGE = 2
@@ -409,3 +406,103 @@ def test_cyclic_form_xobjects_terminate_cleanly(tmp_path: Path) -> None:
             )
             is False
         )
+
+
+def test_open_mupdf_releases_fd_on_corrupt_pdf_even_when_exc_kept(
+    tmp_path: Path,
+) -> None:
+    """损坏 PDF 打开失败时，即使调用方保留异常对象也不滞留文件描述符。"""
+    fd_dir = Path("/proc/self/fd")
+    if not fd_dir.is_dir():
+        pytest.skip("requires /proc/self/fd")
+    bad_pdf = tmp_path / "corrupt.pdf"
+    bad_pdf.write_bytes(b"%PDF-1.4\ncorrupt garbage")
+    before = len(list(fd_dir.iterdir()))
+    caught: list[Exception] = []
+    n_trials = 5
+    for _ in range(n_trials):
+        try:
+            stream_mod._text_layer_impl(bad_pdf, scan_tlxc=True)  # noqa: SLF001
+        except Exception as exc:  # noqa: BLE001 -- 验证异常保留期间不漏句柄
+            caught.append(exc)
+    assert len(caught) == n_trials
+    assert len(list(fd_dir.iterdir())) == before
+
+
+def test_char_stream_pair_runs_scan_pdf_ops_concurrently_and_isolates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """双侧均需扫描时并发调用 ``scan_pdf_ops``，单侧异常仅降级该侧。"""
+    import threading  # noqa: PLC0415
+
+    w_en = PdfWriter()
+    _add_page(w_en, b"/TLXC << /MCID 1000000 >> BDC BT (Hello) Tj ET EMC")
+    en_pdf = _write_pdf(tmp_path / "en.pdf", w_en)
+
+    w_zh = PdfWriter()
+    _add_page(w_zh, b"/TLXC << /MCID 1000001 >> BDC BT (World) Tj ET EMC")
+    zh_pdf = _write_pdf(tmp_path / "zh.pdf", w_zh)
+
+    seq_en = stream_mod._char_stream(en_pdf, collect_marks=True)  # noqa: SLF001
+    seq_zh = stream_mod._char_stream(zh_pdf, collect_marks=True)  # noqa: SLF001
+
+    real_scan = stream_mod.scan_pdf_ops
+    barrier = threading.Barrier(2, timeout=5.0)
+    entered: list[Path] = []
+    lock = threading.Lock()
+
+    def _barrier_scan(path: Path, *args: object, **kwargs: object) -> object:
+        with lock:
+            entered.append(path)
+        barrier.wait()
+        return real_scan(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(stream_mod, "scan_pdf_ops", _barrier_scan)
+    pair_en, pair_zh = stream_mod._char_stream_pair(  # noqa: SLF001
+        en_pdf, zh_pdf, collect_marks=True
+    )
+    assert set(entered) == {en_pdf, zh_pdf}
+    assert pair_en == seq_en
+    assert pair_zh == seq_zh
+
+    # 单侧扫描异常仅降级该侧到 pypdf（geom 为 None），另一侧保持 PyMuPDF 几何
+    def _fail_en(path: Path, *args: object, **kwargs: object) -> object:
+        if path == en_pdf:
+            msg = "boom"
+            raise RuntimeError(msg)
+        return real_scan(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(stream_mod, "scan_pdf_ops", _fail_en)
+    fb_en, ok_zh = stream_mod._char_stream_pair(  # noqa: SLF001
+        en_pdf, zh_pdf, collect_marks=True
+    )
+    assert fb_en.geom is None
+    assert ok_zh.geom is not None
+    assert ok_zh == seq_zh
+
+
+def test_char_stream_pair_skips_pool_when_only_one_side_needs_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """仅一侧需 ``scan_pdf_ops`` 时直接在当前线程执行，不启动线程池。"""
+    import threading  # noqa: PLC0415
+
+    w_plain = PdfWriter()
+    _add_page(w_plain, b"BT (Plain) Tj ET")
+    plain_pdf = _write_pdf(tmp_path / "plain.pdf", w_plain)
+
+    w_marked = PdfWriter()
+    _add_page(w_marked, b"/TLXC << /MCID 1000000 >> BDC BT (Marked) Tj ET EMC")
+    marked_pdf = _write_pdf(tmp_path / "marked.pdf", w_marked)
+
+    main_tid = threading.get_ident()
+    seen: list[tuple[Path, int]] = []
+    real_scan = stream_mod.scan_pdf_ops
+
+    def _spy_scan(path: Path, *args: object, **kwargs: object) -> object:
+        seen.append((path, threading.get_ident()))
+        return real_scan(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(stream_mod, "scan_pdf_ops", _spy_scan)
+    stream_mod._char_stream_pair(plain_pdf, marked_pdf, collect_marks=True)  # noqa: SLF001
+    assert seen == [(marked_pdf, main_tid)]

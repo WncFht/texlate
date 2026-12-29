@@ -439,7 +439,7 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
             on_warning(
                 "channel_fallback",
                 f"翻译回退：{frm.model}@{frm_url} 失败"
-                f"（{type(e).__name__} status={e.status}）→ {to.model}@{to_url}",
+                f"({type(e).__name__} status={e.status})→ {to.model}@{to_url}",
             )
 
     def _on_served(arm: GatewayTranslator) -> None:

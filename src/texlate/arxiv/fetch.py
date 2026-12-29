@@ -28,6 +28,7 @@ from texlate.arxiv.id import (  # noqa: F401 -- 保持 arxiv.fetch 既有导入�
 )
 from texlate.arxiv.ratelimit import ParkedError, RateLimiter, jitter
 from texlate.arxiv.sniff import SniffError, SniffResult, sniff
+from texlate.core.archive import read_http_capped
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -346,22 +347,26 @@ class Fetcher:
         *,
         client: httpx.Client | None = None,
         attempts: int | None = None,
-    ) -> tuple[httpx.Response, bytes]:
-        """流式 GET 并在 ``DL_CAP + 1`` 字节截断；非 200 或重试耗尽返回 ``b""``。"""
+    ) -> tuple[httpx.Response, bytes | None]:
+        """流式 GET 并在超过 ``DL_CAP`` 时中止返回 ``None``；非 200 或重试耗尽返回 ``b""``。"""
         c = self.client if client is None else client
 
-        def once() -> tuple[httpx.Response, bytes | None]:
+        def once() -> tuple[httpx.Response, tuple[bytes, bool] | None]:
             self.limiter.acquire(url)
             with c.stream("GET", url, headers=headers) as resp:
                 self.limiter.report(url, resp.status_code)
                 if resp.status_code in TRANSIENT_STATUS:
                     return resp, None
                 if resp.status_code != HTTPStatus.OK:
-                    return resp, b""
-                return resp, _read_capped(resp)
+                    return resp, (b"", False)
+                raw = read_http_capped(resp, DL_CAP)
+                return resp, (b"", True) if raw is None else (raw, False)
 
-        resp, body = self._retry(url, "GET", once, attempts=attempts)
-        return resp, b"" if body is None else body
+        resp, result = self._retry(url, "GET", once, attempts=attempts)
+        if result is None:
+            return resp, b""
+        raw, too_large = result
+        return resp, None if too_large else raw
 
     def _across_hosts[T](
         self,
@@ -503,18 +508,8 @@ def _head_gate(head: HeadInfo) -> SrcResult | None:
     return None
 
 
-def _read_capped(resp: httpx.Response) -> bytes:
-    """流式收 body，``DL_CAP``+1B 即断——恶意超大响应不整量进内存。"""
-    buf = bytearray()
-    for chunk in resp.iter_bytes(chunk_size=65536):
-        buf += chunk
-        if len(buf) > DL_CAP:
-            return bytes(buf[: DL_CAP + 1])
-    return bytes(buf)
-
-
-def _body_result(resp: httpx.Response, head: HeadInfo, body: bytes) -> SrcResult:
-    """GET 响应 → SrcResult（304/404/200 + 魔数判别）。body 已截到 cap+1。"""
+def _body_result(resp: httpx.Response, head: HeadInfo, body: bytes | None) -> SrcResult:
+    """GET 响应 → SrcResult（304/404/200 + 魔数判别）。``body=None`` 表示超出 ``DL_CAP``。"""
     early = {
         HTTPStatus.NOT_MODIFIED: FetchStatus.NOT_MODIFIED,
         HTTPStatus.NOT_FOUND: FetchStatus.NOT_FOUND,
@@ -523,7 +518,7 @@ def _body_result(resp: httpx.Response, head: HeadInfo, body: bytes) -> SrcResult
         return SrcResult(early, head)
     if resp.status_code != HTTPStatus.OK:
         return SrcResult(FetchStatus.ERROR, head, detail=f"get:{resp.status_code}")
-    if len(body) > DL_CAP:
+    if body is None or len(body) > DL_CAP:
         return SrcResult(FetchStatus.TOO_LARGE, head)
     refreshed = _refresh_head(resp, head)
     if refreshed is None:

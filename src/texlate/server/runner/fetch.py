@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import gzip
 import logging
+import os
 import shutil
+import stat
 import tarfile
 import tempfile
 import zlib
@@ -64,6 +66,27 @@ _FETCH_NO_RETRY: Final = frozenset(
         AcquireStatus.NOT_FOUND,
     }
 )
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    """优先硬链接 ``src`` 至 ``dst``，跨文件系统或受限时回退复制。"""
+    src_st = src.stat()
+    try:
+        dst_st = os.lstat(dst)
+    except FileNotFoundError:
+        dst_st = None
+    if (
+        dst_st is not None
+        and stat.S_ISREG(dst_st.st_mode)
+        and (src_st.st_dev, src_st.st_ino) == (dst_st.st_dev, dst_st.st_ino)
+    ):
+        return
+    if dst_st is not None:
+        dst.unlink()
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
 
 
 async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv 与上传双路取源
@@ -150,7 +173,7 @@ async def fetch_tex_source(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- arXiv �
         await asyncio.to_thread(copytree_asset_links, entry.extracted_dir, src_dir)
         if entry.raw_path is not None and entry.raw_path.is_file():
             dst_tar = task_root / "src.tar"
-            await asyncio.to_thread(shutil.copyfile, entry.raw_path, dst_tar)
+            await asyncio.to_thread(_link_or_copy, entry.raw_path, dst_tar)
             size, sha = await asyncio.to_thread(file_meta, dst_tar)
             runner.store.files.put_file(
                 task_id, "src_tar", "src.tar", size=size, sha256=sha

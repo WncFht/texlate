@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.core.archive import ZipCapError, bounded_zip_read
 from texlate.core.config import (
     ENV_CACHE_SCOPE,
     ENV_ENV_JUDGE,
@@ -454,30 +455,20 @@ def _name_ok(name: object) -> bool:
     )
 
 
-def _read_member_capped(
-    zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int, what: str
-) -> bytes:
-    try:
-        with zf.open(info) as fp:
-            return fp.read(cap + 1)
-    except _ZIP_ERRORS as e:
-        msg = f"{what}: {e}"
-        raise ShareError(msg) from e
-
-
 def _read_manifest(zf: zipfile.ZipFile) -> dict[str, Any]:
     try:
         info = zf.getinfo(MANIFEST_NAME)
     except KeyError as e:
         msg = f"{MANIFEST_NAME} missing from bundle"
         raise ShareError(msg) from e
-    if info.file_size > _MANIFEST_MAX:
-        msg = f"{MANIFEST_NAME} too large: {info.file_size}B"
-        raise ShareError(msg)
-    blob = _read_member_capped(zf, info, _MANIFEST_MAX, f"{MANIFEST_NAME} unreadable")
-    if len(blob) > _MANIFEST_MAX:
-        msg = f"{MANIFEST_NAME} too large: {len(blob)}B"
-        raise ShareError(msg)
+    try:
+        blob = bounded_zip_read(zf, info, _MANIFEST_MAX)
+    except ZipCapError as e:
+        msg = f"{MANIFEST_NAME} too large: {e}"
+        raise ShareError(msg) from e
+    except _ZIP_ERRORS as e:
+        msg = f"{MANIFEST_NAME} unreadable: {e}"
+        raise ShareError(msg) from e
     try:
         doc = json.loads(blob)
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
@@ -568,7 +559,14 @@ def _extract_verified(
             f"manifest {art.size}B != member {info.file_size}B"
         )
         raise ShareError(msg)
-    blob = _read_member_capped(zf, info, art.size, f"corrupt member: {name}")
+    try:
+        blob = bounded_zip_read(zf, info, art.size)
+    except ZipCapError as e:
+        msg = f"sha256 mismatch for artifact: {name}"
+        raise ShareError(msg) from e
+    except _ZIP_ERRORS as e:
+        msg = f"corrupt member: {name}: {e}"
+        raise ShareError(msg) from e
     if len(blob) != art.size or hashlib.sha256(blob).hexdigest() != art.sha256:
         msg = f"sha256 mismatch for artifact: {name}"
         raise ShareError(msg)

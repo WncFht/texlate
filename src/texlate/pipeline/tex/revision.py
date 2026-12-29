@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
+import threading
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.fs import atomic_json, sha256_file
@@ -15,6 +18,7 @@ _PLAIN_ENTRY_LEN = 3
 _SG_ENTRY_LEN = 4
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
@@ -89,18 +93,47 @@ _INPUT_EXTS = FIX_OVERLAY_EXTS | {
 }
 
 
+_SUPPORT_HASH_CACHE_MAX = 4096
+_SUPPORT_HASH_CACHE: OrderedDict[tuple[str, int, int, int, int], str] = OrderedDict()
+_SUPPORT_HASH_LOCK = threading.Lock()
+
+
+def _cached_sha256_file(path: Path, st: os.stat_result | None = None) -> str:
+    """按 ``(path, dev, ino, size, mtime_ns)`` 缓存文件 SHA-256，避免重复哈希未变资源。"""
+    cur = st if st is not None else path.stat()
+    key = (str(path), cur.st_dev, cur.st_ino, cur.st_size, cur.st_mtime_ns)
+    with _SUPPORT_HASH_LOCK:
+        hit = _SUPPORT_HASH_CACHE.get(key)
+        if hit is not None:
+            _SUPPORT_HASH_CACHE.move_to_end(key)
+            return hit
+    digest = sha256_file(path)
+    with _SUPPORT_HASH_LOCK:
+        _SUPPORT_HASH_CACHE[key] = digest
+        _SUPPORT_HASH_CACHE.move_to_end(key)
+        while len(_SUPPORT_HASH_CACHE) > _SUPPORT_HASH_CACHE_MAX:
+            _SUPPORT_HASH_CACHE.popitem(last=False)
+    return digest
+
+
 def _support_digest(base_dir: Path, scans: Mapping[str, ScanResult]) -> str:
     """补足扫描计划未覆盖的宏、公式和参考文献等输入，只读取 base 下的源文件。"""
-    return _digest(
-        {
-            rel: sha256_file(path)
-            for path in base_dir.rglob("*")
-            if path.suffix.lower() in _INPUT_EXTS
-            and path != base_dir / "revision.json"
-            and (rel := path.relative_to(base_dir).as_posix()) not in scans
-            and path.is_file()
-        }
-    )
+    entries: dict[str, str] = {}
+    rev_path = base_dir / "revision.json"
+    for path in base_dir.rglob("*"):
+        if path.suffix.lower() not in _INPUT_EXTS or path == rev_path:
+            continue
+        rel = path.relative_to(base_dir).as_posix()
+        if rel in scans:
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        entries[rel] = _cached_sha256_file(path, st)
+    return _digest(entries)
 
 
 def _values(rows: Sequence[Mapping[str, Any]]) -> list[list[Any]]:

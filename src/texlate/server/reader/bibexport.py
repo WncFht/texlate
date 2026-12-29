@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from texlate.arxiv.fetch import ARXIV_ID_FIND_RX, normalize_arxiv_id
-from texlate.server.common import norm_doi
-from texlate.server.reader.archive import (
+from texlate.core.archive import (
     ARCHIVE_MEMBER_CAP,
     ARCHIVE_TOTAL_CAP,
     BlobArchive,
 )
+from texlate.server.common import norm_doi
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -95,7 +95,7 @@ def entry_uses_strings(raw: str, string_names: set[str]) -> set[str]:
 
 
 def _iter_member_texts_path(src_path: Path, hint: str) -> Iterator[tuple[str, str]]:
-    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``，复用 ``server.archive.BlobArchive``。"""
+    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``，复用 ``core.archive.BlobArchive``。"""
     with BlobArchive(src_path) as archive:
         yield from archive.iter_texts(
             _SRC_SUFFIXES,

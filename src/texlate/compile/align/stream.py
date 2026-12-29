@@ -7,8 +7,10 @@ import contextvars
 import logging
 import re
 import threading
+import traceback
 import unicodedata
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -26,6 +28,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
     from typing import Any
+
+    _ScanResult = tuple[
+        dict[int, list[tuple[float, float, float, float]]],
+        dict[int, list[dict[str, Any]]],
+    ]
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +103,29 @@ class CharStream:
     bounds: list[tuple[int, int, float, float, float]]
     marks: dict[int, list[dict[str, Any]]]
     geom: CharStreamGeom | None = None
+
+
+if TYPE_CHECKING:
+    _RawLine = tuple[int, float, float, float, float, str, str, list[RawChar]]
+
+
+@dataclass(slots=True)
+class _MupdfPrescan:
+    """MuPDF 轻量预扫结果（不滞留全书 ``rawdict`` 字典）。"""
+
+    path: Path
+    page_count: int
+    dims: list[tuple[float, float]]
+    marked_pages: set[int] | None
+    xobj_cache: dict[int, bool]
+    xobj_pages: set[int]
+    xobj_tlxc_pages: set[int]
+
+    def needs_scan(self, *, scan_tlxc: bool) -> bool:
+        """与 ``scan_pdf_ops`` 早退条件一致，避免空跑线程池。"""
+        return bool(self.xobj_pages) or (
+            scan_tlxc and (self.marked_pages is None or bool(self.marked_pages))
+        )
 
 
 # 与前端 copylatex.ts texStrip 同形
@@ -301,6 +331,104 @@ def _char_stream(path: Path, *, collect_marks: bool = False) -> CharStream:
     return _char_stream_pypdf(path, collect_marks=collect_marks)
 
 
+def _scan_one_side(
+    pre: _MupdfPrescan, side: Path, *, collect_marks: bool
+) -> _ScanResult | None:
+    try:
+        return _run_scan_pdf_ops(pre, scan_tlxc=collect_marks)
+    except Exception as exc:  # noqa: BLE001 -- 单侧扫描异常仅降级该侧
+        log.warning(
+            "seqpos: %s pymupdf 文本面失败(%s)——回落 pypdf 单遍",
+            side.name,
+            exc,
+        )
+        return None
+
+
+def _scan_pair_sides(
+    prescans: list[_MupdfPrescan | None],
+    sides: tuple[Path, Path],
+    *,
+    collect_marks: bool,
+) -> list[_ScanResult | None]:
+    pre0, pre1 = prescans
+    need0 = pre0 is not None and pre0.needs_scan(scan_tlxc=collect_marks)
+    need1 = pre1 is not None and pre1.needs_scan(scan_tlxc=collect_marks)
+    if pre0 is not None and pre1 is not None and need0 and need1:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f0 = pool.submit(_run_scan_pdf_ops, pre0, scan_tlxc=collect_marks)
+            f1 = pool.submit(_run_scan_pdf_ops, pre1, scan_tlxc=collect_marks)
+            out: list[_ScanResult | None] = []
+            for side, fut in zip(sides, (f0, f1), strict=True):
+                try:
+                    out.append(fut.result())
+                except Exception as exc:  # noqa: BLE001 -- 单侧扫描异常仅降级该侧
+                    log.warning(
+                        "seqpos: %s pymupdf 文本面失败(%s)——回落 pypdf 单遍",
+                        side.name,
+                        exc,
+                    )
+                    out.append(None)
+            return out
+    scans: list[_ScanResult | None] = [
+        ({}, {}) if pre is not None else None for pre in prescans
+    ]
+    for i, need in enumerate((need0, need1)):
+        pre = prescans[i]
+        if need and pre is not None:
+            scans[i] = _scan_one_side(pre, sides[i], collect_marks=collect_marks)
+    return scans
+
+
+def _char_stream_pair(
+    en_pdf: Path, zh_pdf: Path, *, collect_marks: bool = False
+) -> tuple[CharStream, CharStream]:
+    """抽取双侧字符流；两侧均需 ``scan_pdf_ops`` 时并发执行 pypdf 扫描。"""
+    try:
+        import pymupdf  # noqa: F401, PLC0415 -- AGPL 可选件探测
+    except ImportError:
+        return (
+            _char_stream_pypdf(en_pdf, collect_marks=collect_marks),
+            _char_stream_pypdf(zh_pdf, collect_marks=collect_marks),
+        )
+
+    sides = (en_pdf, zh_pdf)
+    prescans: list[_MupdfPrescan | None] = [None, None]
+    for i, path in enumerate(sides):
+        try:
+            prescans[i] = _prescan_mupdf(path, scan_tlxc=collect_marks)
+        except Exception as exc:  # noqa: BLE001 -- 单侧坏档仅降级该侧
+            log.warning(
+                "seqpos: %s pymupdf 文本面失败(%s)——回落 pypdf 单遍",
+                path.name,
+                exc,
+            )
+
+    scans = _scan_pair_sides(prescans, sides, collect_marks=collect_marks)
+    results: list[CharStream] = []
+    for i, path in enumerate(sides):
+        pre = prescans[i]
+        scan = scans[i]
+        if pre is not None and scan is not None:
+            try:
+                raw_lines = _extract_raw_lines_mupdf(pre, scan[0])
+                stream, bounds, dims, marks, geom = _assemble_text_layer(
+                    pre, raw_lines, scan[1]
+                )
+                if marks:
+                    _mark_text_geom(marks, stream, bounds, dims)
+                results.append(CharStream(stream, bounds, marks, geom))
+                continue
+            except Exception as exc:  # noqa: BLE001 -- pymupdf 坏档不拖全链
+                log.warning(
+                    "seqpos: %s pymupdf 文本面失败(%s)——回落 pypdf 单遍",
+                    path.name,
+                    exc,
+                )
+        results.append(_char_stream_pypdf(path, collect_marks=collect_marks))
+    return results[0], results[1]
+
+
 def _char_stream_pypdf(  # noqa: C901 -- 页循环 + 双 visitor 平铺
     path: Path, *, collect_marks: bool = False
 ) -> CharStream:
@@ -474,8 +602,303 @@ def _filter_chrome_lines(
     return kept
 
 
-def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取与过滤同流
-    path: Path, *, scan_tlxc: bool = False
+def _clear_exc_frames(exc: BaseException) -> None:
+    """清理异常回溯帧局部引用，防止损坏 PDF 打开失败时滞留 MuPDF 文件句柄。"""
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending:
+        cur = pending.pop()
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        if cur.__traceback__ is not None:
+            traceback.clear_frames(cur.__traceback__)
+        if cur.__cause__ is not None:
+            pending.append(cur.__cause__)
+        if cur.__context__ is not None:
+            pending.append(cur.__context__)
+
+
+def _open_mupdf(pymupdf_mod: Any, path: Path) -> Any:  # noqa: ANN401 -- 可选依赖懒载
+    """从磁盘路径打开 PDF（避免整档 ``read_bytes`` 缓冲），失败时立即释放回溯句柄。"""
+    try:
+        return pymupdf_mod.open(str(path))
+    except Exception as exc:
+        _clear_exc_frames(exc)
+        raise
+
+
+def _prescan_page_xobjects(  # noqa: PLR0913 -- 状态参数显式传入避免闭包
+    doc: Any,  # noqa: ANN401 -- 可选依赖懒载
+    page: Any,  # noqa: ANN401 -- 可选依赖懒载
+    pi: int,
+    name: str,
+    *,
+    xobj_cache: dict[int, bool],
+    xobj_pages: set[int],
+    xobj_tlxc_pages: set[int],
+) -> None:
+    try:
+        for entry in page.get_xobjects():
+            xref = int(entry[0])
+            if xref <= 0:
+                xobj_tlxc_pages.add(pi)
+                continue
+            cached = xobj_cache.get(xref)
+            if cached is None:
+                xstream = doc.xref_stream(xref)
+                if isinstance(xstream, (bytes, bytearray)):
+                    cached = _SEQ_MARK_BYTES in xstream
+                    xobj_cache[xref] = cached
+                else:
+                    cached = True
+            if cached:
+                xobj_tlxc_pages.add(pi)
+            elif int(entry[2]) == 0:
+                xobj_pages.add(pi)
+    except Exception as exc:  # noqa: BLE001 -- 单页异常保守标记含 /TLXC 且跳过排除
+        xobj_tlxc_pages.add(pi)
+        log.debug("seqpos: %s p%d xobject scan failed: %s", name, pi + 1, exc)
+
+
+def _page_needs_tlxc_scan(page: Any) -> bool:  # noqa: ANN401 -- 可选依赖懒载
+    try:
+        raw = page.read_contents()
+        return not isinstance(raw, (bytes, bytearray)) or _SEQ_MARK_BYTES in raw
+    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
+        return True
+
+
+def _prescan_mupdf(path: Path, *, scan_tlxc: bool) -> _MupdfPrescan:
+    import pymupdf  # noqa: PLC0415 -- 懒载重依赖
+
+    dims: list[tuple[float, float]] = []
+    marked_pages: set[int] | None = set() if scan_tlxc else None
+    xobj_cache: dict[int, bool] = {}
+    xobj_pages: set[int] = set()
+    xobj_tlxc_pages: set[int] = set()
+    with _MUPDF_LOCK, _open_mupdf(pymupdf, path) as doc:
+        page_count = doc.page_count
+        for pi in range(page_count):
+            page = doc[pi]
+            width = float(page.rect.width) or 1.0
+            height = float(page.rect.height) or 1.0
+            dims.append((width, height))
+            _prescan_page_xobjects(
+                doc,
+                page,
+                pi,
+                path.name,
+                xobj_cache=xobj_cache,
+                xobj_pages=xobj_pages,
+                xobj_tlxc_pages=xobj_tlxc_pages,
+            )
+            if marked_pages is not None and (
+                pi in xobj_tlxc_pages or _page_needs_tlxc_scan(page)
+            ):
+                marked_pages.add(pi)
+    return _MupdfPrescan(
+        path=path,
+        page_count=page_count,
+        dims=dims,
+        marked_pages=marked_pages,
+        xobj_cache=xobj_cache,
+        xobj_pages=xobj_pages,
+        xobj_tlxc_pages=xobj_tlxc_pages,
+    )
+
+
+def _run_scan_pdf_ops(pre: _MupdfPrescan, *, scan_tlxc: bool) -> _ScanResult:
+    return scan_pdf_ops(
+        pre.path,
+        pre.dims,
+        xobj_pages=pre.xobj_pages,
+        marked_pages=pre.marked_pages,
+        collect_marks=scan_tlxc,
+        fitz_xobj_tlxc=pre.xobj_cache,
+        xobj_tlxc_pages=pre.xobj_tlxc_pages,
+    )
+
+
+def _extract_raw_lines_mupdf(  # noqa: C901, PLR0912, PLR0915 -- 逐页 rawdict 流式抽取与过滤
+    pre: _MupdfPrescan,
+    excl_by_page: dict[int, list[tuple[float, float, float, float]]],
+) -> list[_RawLine]:
+    raw_lines: list[_RawLine] = []
+    if pre.page_count == 0:
+        return raw_lines
+    import pymupdf  # noqa: PLC0415 -- 懒载重依赖
+
+    # 关闭 TEXT_PRESERVE_IMAGES 避免无谓解码内嵌图像
+    rawdict_flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    raw_char_cls = RawChar
+    with _MUPDF_LOCK, _open_mupdf(pymupdf, pre.path) as doc:
+        for pi, (width, height) in enumerate(pre.dims):
+            try:
+                dd = doc[pi].get_text("rawdict", flags=rawdict_flags)
+            except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
+                log.debug(
+                    "seqpos: %s p%d pymupdf rawdict failed: %s",
+                    pre.path.name,
+                    pi + 1,
+                    exc,
+                )
+                continue
+            if dd is None:
+                continue
+            inv_w = 1.0 / width
+            inv_h = 1.0 / height
+            excl_bboxes = excl_by_page.get(pi)
+            runs: list[
+                tuple[float, float, float, str, float | None, list[RawChar]]
+            ] = []
+            for blk in dd["blocks"]:
+                if blk.get("type") != 0:
+                    continue
+                for ln in blk["lines"]:
+                    for sp in ln["spans"]:
+                        bb = sp.get("bbox")
+                        has_sp_bb = bb is not None and len(bb) >= _BBOX_LEN
+                        if has_sp_bb and excl_bboxes:
+                            cx = (float(bb[0]) + float(bb[2])) * 0.5 * inv_w
+                            cy = (float(bb[1]) + float(bb[3])) * 0.5 * inv_h
+                            if any(
+                                ex0 <= cx <= ex1 and ey0 <= cy <= ey1
+                                for ex0, ey0, ex1, ey1 in excl_bboxes
+                            ):
+                                continue
+                        sp_raw = sp.get("chars")
+                        if sp_raw:
+                            t_parts: list[str] = []
+                            sp_chars: list[RawChar] = []
+                            fallback_cb = bb if has_sp_bb else None
+                            for ch in sp_raw:
+                                c_val = ch.get("c")
+                                if not c_val:
+                                    continue
+                                t_parts.append(c_val)
+                                if c_val.isspace():
+                                    continue
+                                cb = ch.get("bbox")
+                                if cb is None or len(cb) < _BBOX_LEN:
+                                    cb = fallback_cb
+                                    if cb is None:
+                                        continue
+                                x0f = cb[0] * inv_w
+                                y0f = cb[1] * inv_h
+                                x1f = cb[2] * inv_w
+                                y1f = cb[3] * inv_h
+                                sp_chars.append(
+                                    raw_char_cls(
+                                        c=c_val,
+                                        x0=0.0 if x0f < 0.0 else min(x0f, 1.0),
+                                        y0=0.0 if y0f < 0.0 else min(y0f, 1.0),
+                                        x1=0.0 if x1f < 0.0 else min(x1f, 1.0),
+                                        y1=0.0 if y1f < 0.0 else min(y1f, 1.0),
+                                    )
+                                )
+                            t = "".join(t_parts)
+                            if not t.strip():
+                                continue
+                        else:
+                            t = sp.get("text", "")
+                            if not isinstance(t, str) or not t.strip():
+                                continue
+                            if has_sp_bb:
+                                sx0 = max(0.0, min(1.0, float(bb[0]) * inv_w))
+                                sy0 = max(0.0, min(1.0, float(bb[1]) * inv_h))
+                                sx1 = max(0.0, min(1.0, float(bb[2]) * inv_w))
+                                sy1 = max(0.0, min(1.0, float(bb[3]) * inv_h))
+                                sp_chars = [
+                                    raw_char_cls(
+                                        c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1
+                                    )
+                                    for c_val in t
+                                    if not c_val.isspace()
+                                ]
+                            else:
+                                sp_chars = []
+                        if not has_sp_bb:
+                            continue
+                        org = sp.get("origin")
+                        if org is not None:
+                            y_bu = height - float(org[1])
+                            x = float(org[0])
+                        else:
+                            y_bu = height - float(bb[3])
+                            x = float(bb[0])
+                        real_w = float(bb[2]) - float(bb[0])
+                        runs.append(
+                            (
+                                y_bu,
+                                x,
+                                float(sp.get("size") or 10.0),
+                                t,
+                                real_w,
+                                sp_chars,
+                            )
+                        )
+            ordered, _gut = _reading_order(_cluster_lines(runs), width)
+            for ln in ordered:
+                raw_text = "".join(p[1] for p in ln[1]).strip()
+                if not raw_text:
+                    continue
+                norm = _norm_chars(raw_text)
+                if not norm:
+                    continue
+                line_chars: list[RawChar] = []
+                for p in ln[1]:
+                    if p[3]:
+                        line_chars.extend(p[3])
+                fr = round(1 - (ln[0] + _ASC * ln[4]) / height, 5)
+                x0 = round(ln[2] / width, 5)
+                x1 = round(ln[3] / width, 5)
+                raw_lines.append(
+                    (pi + 1, fr, x0, x1, ln[4], raw_text, norm, line_chars)
+                )
+    return raw_lines
+
+
+def _normalize_line_chars(
+    line_chars: list[RawChar],
+    line_id: int,
+    norm_line: array[int],
+    norm_idx: array[int],
+) -> str:
+    emitted: list[str] = []
+    normalize = unicodedata.normalize
+    combining = unicodedata.combining
+    for raw_idx, rc in enumerate(line_chars):
+        ch_s = rc.c
+        if len(ch_s) == 1:
+            cp = ord(ch_s)
+            if cp < _ASCII_MAX:
+                lc = ch_s.lower()
+                if lc.isalnum():
+                    emitted.append(lc)
+                    norm_line.append(line_id)
+                    norm_idx.append(raw_idx)
+                continue
+            if _CJK_IDEO_LO <= cp <= _CJK_IDEO_HI:
+                emitted.append(ch_s)
+                norm_line.append(line_id)
+                norm_idx.append(raw_idx)
+                continue
+        for fc in normalize("NFKD", ch_s):
+            if combining(fc):
+                continue
+            lc = fc.lower()
+            if lc.isalnum():
+                emitted.append(lc)
+                norm_line.append(line_id)
+                norm_idx.append(raw_idx)
+    return "".join(emitted)
+
+
+def _assemble_text_layer(
+    pre: _MupdfPrescan,
+    raw_lines: list[_RawLine],
+    marks: dict[int, list[dict[str, Any]]],
 ) -> tuple[
     str,
     list[tuple[int, int, float, float, float]],
@@ -483,190 +906,6 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
     dict[int, list[dict[str, Any]]],
     CharStreamGeom,
 ]:
-    import pymupdf  # noqa: PLC0415 -- 懒载重依赖
-
-    # 关闭 TEXT_PRESERVE_IMAGES 避免无谓解码内嵌图像
-    rawdict_flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
-    dims: list[tuple[float, float]] = []
-    marked_pages: set[int] | None = set() if scan_tlxc else None
-    xobj_cache: dict[int, bool] = {}
-    xobj_pages: set[int] = set()
-    xobj_tlxc_pages: set[int] = set()
-    raw_lines: list[
-        tuple[int, float, float, float, float, str, str, list[RawChar]]
-    ] = []
-    page_raws: list[dict[str, Any] | None] = []
-    # 从内存流打开，避免损坏 PDF 构造失败时残留文件句柄
-    with _MUPDF_LOCK, pymupdf.open(stream=path.read_bytes(), filetype="pdf") as doc:
-        for pi in range(doc.page_count):
-            page = doc[pi]
-            width = float(page.rect.width) or 1.0
-            height = float(page.rect.height) or 1.0
-            dims.append((width, height))
-            try:
-                for entry in page.get_xobjects():
-                    xref = int(entry[0])
-                    if xref <= 0:
-                        xobj_tlxc_pages.add(pi)
-                        continue
-                    cached = xobj_cache.get(xref)
-                    if cached is None:
-                        xstream = doc.xref_stream(xref)
-                        if isinstance(xstream, (bytes, bytearray)):
-                            cached = _SEQ_MARK_BYTES in xstream
-                            xobj_cache[xref] = cached
-                        else:
-                            cached = True
-                    if cached:
-                        xobj_tlxc_pages.add(pi)
-                    elif int(entry[2]) == 0:
-                        xobj_pages.add(pi)
-            except Exception as exc:  # noqa: BLE001 -- 单页异常保守标记含 /TLXC 且跳过排除
-                xobj_tlxc_pages.add(pi)
-                log.debug(
-                    "seqpos: %s p%d xobject scan failed: %s", path.name, pi + 1, exc
-                )
-            if marked_pages is not None:
-                if pi in xobj_tlxc_pages:
-                    marked_pages.add(pi)
-                else:
-                    try:
-                        raw = page.read_contents()
-                        if (
-                            not isinstance(raw, (bytes, bytearray))
-                            or _SEQ_MARK_BYTES in raw
-                        ):
-                            marked_pages.add(pi)
-                    except Exception:  # noqa: BLE001 -- 结构异常/坏流保守回落扫描，永不漏标
-                        marked_pages.add(pi)
-            try:
-                page_raws.append(page.get_text("rawdict", flags=rawdict_flags))
-            except Exception as exc:  # noqa: BLE001 -- 单页坏不拖全文档
-                log.debug(
-                    "seqpos: %s p%d pymupdf rawdict failed: %s", path.name, pi + 1, exc
-                )
-                page_raws.append(None)
-
-    excl_by_page, marks = scan_pdf_ops(
-        path,
-        dims,
-        xobj_pages=xobj_pages,
-        marked_pages=marked_pages,
-        collect_marks=scan_tlxc,
-        fitz_xobj_tlxc=xobj_cache,
-        xobj_tlxc_pages=xobj_tlxc_pages,
-    )
-
-    raw_char_cls = RawChar
-    for pi, dd in enumerate(page_raws):
-        if dd is None:
-            continue
-        width, height = dims[pi]
-        inv_w = 1.0 / width
-        inv_h = 1.0 / height
-        excl_bboxes = excl_by_page.get(pi)
-        runs: list[tuple[float, float, float, str, float | None, list[RawChar]]] = []
-        for blk in dd["blocks"]:
-            if blk.get("type") != 0:
-                continue
-            for ln in blk["lines"]:
-                for sp in ln["spans"]:
-                    bb = sp.get("bbox")
-                    has_sp_bb = bb is not None and len(bb) >= _BBOX_LEN
-                    if has_sp_bb and excl_bboxes:
-                        cx = (float(bb[0]) + float(bb[2])) * 0.5 * inv_w
-                        cy = (float(bb[1]) + float(bb[3])) * 0.5 * inv_h
-                        if any(
-                            ex0 <= cx <= ex1 and ey0 <= cy <= ey1
-                            for ex0, ey0, ex1, ey1 in excl_bboxes
-                        ):
-                            continue
-                    sp_raw = sp.get("chars")
-                    if sp_raw:
-                        t_parts: list[str] = []
-                        sp_chars: list[RawChar] = []
-                        fallback_cb = bb if has_sp_bb else None
-                        for ch in sp_raw:
-                            c_val = ch.get("c")
-                            if not c_val:
-                                continue
-                            t_parts.append(c_val)
-                            if c_val.isspace():
-                                continue
-                            cb = ch.get("bbox")
-                            if cb is None or len(cb) < _BBOX_LEN:
-                                cb = fallback_cb
-                                if cb is None:
-                                    continue
-                            x0f = cb[0] * inv_w
-                            y0f = cb[1] * inv_h
-                            x1f = cb[2] * inv_w
-                            y1f = cb[3] * inv_h
-                            sp_chars.append(
-                                raw_char_cls(
-                                    c=c_val,
-                                    x0=0.0 if x0f < 0.0 else min(x0f, 1.0),
-                                    y0=0.0 if y0f < 0.0 else min(y0f, 1.0),
-                                    x1=0.0 if x1f < 0.0 else min(x1f, 1.0),
-                                    y1=0.0 if y1f < 0.0 else min(y1f, 1.0),
-                                )
-                            )
-                        t = "".join(t_parts)
-                        if not t.strip():
-                            continue
-                    else:
-                        t = sp.get("text", "")
-                        if not isinstance(t, str) or not t.strip():
-                            continue
-                        if has_sp_bb:
-                            sx0 = max(0.0, min(1.0, float(bb[0]) * inv_w))
-                            sy0 = max(0.0, min(1.0, float(bb[1]) * inv_h))
-                            sx1 = max(0.0, min(1.0, float(bb[2]) * inv_w))
-                            sy1 = max(0.0, min(1.0, float(bb[3]) * inv_h))
-                            sp_chars = [
-                                raw_char_cls(c=c_val, x0=sx0, y0=sy0, x1=sx1, y1=sy1)
-                                for c_val in t
-                                if not c_val.isspace()
-                            ]
-                        else:
-                            sp_chars = []
-                    if not has_sp_bb:
-                        continue
-                    org = sp.get("origin")
-                    if org is not None:
-                        y_bu = height - float(org[1])
-                        x = float(org[0])
-                    else:
-                        y_bu = height - float(bb[3])
-                        x = float(bb[0])
-                    real_w = float(bb[2]) - float(bb[0])
-                    runs.append(
-                        (
-                            y_bu,
-                            x,
-                            float(sp.get("size") or 10.0),
-                            t,
-                            real_w,
-                            sp_chars,
-                        )
-                    )
-        ordered, _gut = _reading_order(_cluster_lines(runs), width)
-        for ln in ordered:
-            raw_text = "".join(p[1] for p in ln[1]).strip()
-            if not raw_text:
-                continue
-            norm = _norm_chars(raw_text)
-            if not norm:
-                continue
-            line_chars: list[RawChar] = []
-            for p in ln[1]:
-                if p[3]:
-                    line_chars.extend(p[3])
-            fr = round(1 - (ln[0] + _ASC * ln[4]) / height, 5)
-            x0 = round(ln[2] / width, 5)
-            x1 = round(ln[3] / width, 5)
-            raw_lines.append((pi + 1, fr, x0, x1, ln[4], raw_text, norm, line_chars))
-
     kept_lines = _filter_chrome_lines(raw_lines)
     chars_out: list[str] = []
     bounds: list[tuple[int, int, float, float, float]] = []
@@ -674,39 +913,12 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
     norm_line: array[int] = array("I")
     norm_idx: array[int] = array("I")
     char_off = 0
-    normalize = unicodedata.normalize
-    combining = unicodedata.combining
     for pg, fr, x0, x1, _sz, _raw, norm, line_chars in kept_lines:
         if line_chars:
             line_id = len(geom_lines)
             py0, py1 = _prose_band(line_chars)
             geom_lines.append(LineGeom(pg, py0, py1, line_chars))
-            emitted: list[str] = []
-            for raw_idx, rc in enumerate(line_chars):
-                ch_s = rc.c
-                if len(ch_s) == 1:
-                    cp = ord(ch_s)
-                    if cp < _ASCII_MAX:
-                        lc = ch_s.lower()
-                        if lc.isalnum():
-                            emitted.append(lc)
-                            norm_line.append(line_id)
-                            norm_idx.append(raw_idx)
-                        continue
-                    if _CJK_IDEO_LO <= cp <= _CJK_IDEO_HI:
-                        emitted.append(ch_s)
-                        norm_line.append(line_id)
-                        norm_idx.append(raw_idx)
-                        continue
-                for fc in normalize("NFKD", ch_s):
-                    if combining(fc):
-                        continue
-                    lc = fc.lower()
-                    if lc.isalnum():
-                        emitted.append(lc)
-                        norm_line.append(line_id)
-                        norm_idx.append(raw_idx)
-            nc = "".join(emitted)
+            nc = _normalize_line_chars(line_chars, line_id, norm_line, norm_idx)
         else:
             nc = norm
             if nc:
@@ -722,10 +934,29 @@ def _text_layer_impl(  # noqa: C901, PLR0912, PLR0915 -- 单遍 rawdict 抽取�
     return (
         "".join(chars_out),
         bounds,
-        dims,
+        pre.dims,
         marks,
         CharStreamGeom(geom_lines, norm_line, norm_idx),
     )
+
+
+def _text_layer_impl(
+    path: Path, *, scan_tlxc: bool = False
+) -> tuple[
+    str,
+    list[tuple[int, int, float, float, float]],
+    list[tuple[float, float]],
+    dict[int, list[dict[str, Any]]],
+    CharStreamGeom,
+]:
+    pre = _prescan_mupdf(path, scan_tlxc=scan_tlxc)
+    excl_by_page, marks = (
+        _run_scan_pdf_ops(pre, scan_tlxc=scan_tlxc)
+        if pre.needs_scan(scan_tlxc=scan_tlxc)
+        else ({}, {})
+    )
+    raw_lines = _extract_raw_lines_mupdf(pre, excl_by_page)
+    return _assemble_text_layer(pre, raw_lines, marks)
 
 
 def _marks_layer(
