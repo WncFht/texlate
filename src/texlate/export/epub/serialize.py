@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
 
+from texlate.core.fs import safe_rel
 from texlate.export.common import MalformedEpubError
 from texlate.export.filters import sanitize_xml_text
 
@@ -45,10 +46,6 @@ _DC_LANGUAGE_RE = re.compile(
 #: ``xmlns:dc`` 绑定判定——裸子串 ``in`` 会被 ``xmlns:dcterms`` 撞脸（其前缀
 #: 正是 ``xmlns:dc``），未绑定却补 ``<dc:language>`` 元素 = 产出非法 XML
 _DC_XMLNS_RE = re.compile(r"\bxmlns:dc\s*=")
-
-#: Windows 驱动器绝对形（``C:/x``）——POSIX 侧不挡但对按名落盘的
-#: Windows 提取器是 zip-slip 同族。
-_DRIVE_ABS_RE = re.compile(r"[A-Za-z]:")
 
 
 def book_soups(book: EpubBook) -> dict[str, BeautifulSoup]:
@@ -125,30 +122,9 @@ def _restamp_opf(book: EpubBook, language: str | None) -> None:
     book.members[book.opf_path] = text.encode("utf-8")
 
 
-def _is_traversal_segment(seg: str) -> bool:
-    """``..`` 段及其 Windows 归一化同族（``".. "``/``"..."``——尾随空白/点被提取器剥落后仍是父目录引用形）。"""
-    dots = seg.replace(" ", "")
-    return dots.startswith("..") and not dots.strip(".")
-
-
 def _validate_member_name(name: str) -> None:
-    r"""出包成员名门禁：OCF 成员名是受限相对路径，敌意形态一律拒写。
-
-    ``load_epub`` 对成员名入侧宽容是刻意的（逐字节收进 ``members``），
-    但写出侧原样透传会把 zip-slip 形（``..`` 段、``/`` 绝对、``\\``
-    分隔、``X:`` 驱动器）流给下游按名落盘的提取器；NUL/控制字符更糟——
-    ``zipfile.ZipInfo`` 读写两侧都在首个 NUL 截断，``a\\x00evil`` 会写成
-    ``a`` 与真成员撞名顶替。stdlib 层没有「逐字节保留」支路，唯一诚实
-    的契约是拒绝。
-    """
-    if (
-        not name
-        or name.startswith("/")
-        or "\\" in name
-        or _DRIVE_ABS_RE.match(name)
-        or any(ord(c) < 0x20 for c in name)  # noqa: PLR2004 -- ASCII 控制字符界即语义（含 NUL）
-        or any(_is_traversal_segment(seg) for seg in name.split("/"))
-    ):
+    r"""出包成员名门禁：OCF 成员名是受限相对路径，敌意形态一律拒写。"""
+    if safe_rel(name, reject_ctrl=True, reject_dot_runs=True) is None:
         msg = f"非法 zip 成员名，拒绝出包: {name!r}"
         raise MalformedEpubError(msg)
 

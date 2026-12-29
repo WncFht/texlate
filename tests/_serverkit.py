@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 from conftest import MINI_TEX, FakeEngine, make_app
 
 from texlate.compile.engine import CompRes
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 from texlate.server.settings import SettingsStore
 from texlate.xlat.pipeline import MockTranslator
 

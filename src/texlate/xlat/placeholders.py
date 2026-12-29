@@ -20,12 +20,35 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-from texlate.core.nets import (
-    PH_FUZZY_RX,
-    lev_capped,
-)
 from texlate.core.texscan import mask_comments
 from texlate.latex.placeholder import PH_RX
+
+#: 模糊占位符候选（zh 侧变体）。
+PH_FUZZY_RX = re.compile(
+    r"\[\[(?=[^\[\]\n]{0,47}[A-Za-z])[^\[\]\n]{1,48}?\]\]"
+    r"|\[\[(?=[^\[\]\n]{0,47}[A-Za-z])[^\[\]\n]{1,48}?\](?!\])"
+    r"|(?<!\[)\[[A-Za-z_]+_?-?\d+\](?!\])"
+    r"|【(?=[^【】\n]{0,47}[A-Za-z])[^【】\n]{1,48}?】"
+)
+
+
+def lev_capped(a: str, b: str, cap: int) -> int:
+    """Levenshtein 距离，超 ``cap`` 提前返回 ``cap + 1``。"""
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        rowmin = i
+        for j, cb in enumerate(b, 1):
+            v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+            cur.append(v)
+            rowmin = min(rowmin, v)
+        if rowmin > cap:
+            return cap + 1
+        prev = cur
+    return min(prev[-1], cap + 1)
+
 
 # ---------------------------------------------------------------- 正则
 

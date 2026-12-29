@@ -16,8 +16,8 @@ from texlate.compile.align import align_for_build, build_alignment
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.judge import log_died_mid_doc, paired_slot_diff
 from texlate.compile.layout import inject_anchor_preamble
+from texlate.compile.texlog import log_text_of, parse_comp_log
 from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
-from texlate.core.texlog import log_text_of, parse_comp_log
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
     reconstruct,

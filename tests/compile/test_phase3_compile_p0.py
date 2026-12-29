@@ -34,7 +34,7 @@ from texlate.compile.fixops import ops_bib, ops_fs
 from texlate.compile.fixops.gates import hjfy_missing_glyph_fallback
 from texlate.compile.fixops.slotrev import table as slotrev_table
 from texlate.compile.fixops.types import FixContext
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable

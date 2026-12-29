@@ -36,7 +36,7 @@ from typing import IO, Final
 
 from texlate.arxiv._texutil import TEX_EXT
 from texlate.arxiv.sniff import BlobKind, SniffResult
-from texlate.core.fs import atomic_write, safe_rel, safe_resolve
+from texlate.core.fs import atomic_write, safe_filename, safe_rel, safe_resolve
 
 #: 资源上限（docs/spec/arxiv-source.md）
 MAX_MEMBERS: Final = 20_000
@@ -46,13 +46,7 @@ MAX_TOTAL_BYTES: Final = 512 * 1024 * 1024
 STUB_SIZE: Final = 100
 STUB_PREFIX: Final = b"%auto-ignore"
 
-_DRIVE_RE: Final = re.compile(r"^[A-Za-z]:")
-#: 成员名/链接名控制字符——POSIX 允许落盘但 TSV manifest（files.txt/mtree.txt）
-#: 行/列结构会被 \t \n 破坏（phantom 行、列错位），按路径非法一并拒绝
-_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
-#: 代理区码点——tarfile surrogateescape 解码出的非 UTF-8 原名。POSIX 能落盘，
-#: 但 mtree.txt/meta.json 写 utf-8 时炸 UnicodeEncodeError（审计实证），按非法拒
-_SURROGATE_RE: Final = re.compile(r"[\ud800-\udfff]")
+_BAD_LINK_RX: Final = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]|^/|^[A-Za-z]:")
 #: 成员级可拒的 IO 错：超长名、dangling/自环 symlink 父级、环链——纯输入构造
 #: 可触发，降级为告警跳过；ENOSPC/EIO 等全局错仍上抛整包失败。
 #: EINVAL 收 win32 名语义面——超长名/非法字符/保留名/尾点空格在 win 上不是
@@ -126,18 +120,11 @@ def _safe(s: str) -> str:
 
 
 def _norm_member(name: str) -> str | None:
-    """成员名规范化 → 相对路径；非法返回 None。
-
-    剥离 ``./`` 与空段；拒绝控制字符（含 NUL）、代理区（非 UTF-8 原名）、
-    绝对路径（``/`` 或 ``C:`` 盘符）、``..``。
-    """
-    if _CTRL_RE.search(name) or _SURROGATE_RE.search(name) or _DRIVE_RE.match(name):
-        return None
-    rel = safe_rel(name)
+    """成员名规范化 → 相对路径；非法返回 None（纯 ``.``/``./`` 返回空串）。"""
+    rel = safe_rel(name, reject_ctrl=True, reject_surrogates=True)
     if rel is None:
         return None
-    parts = [p for p in rel.parts if p not in ("", ".")]
-    return "/".join(parts) if parts else ""
+    return "" if not rel.parts else rel.as_posix()
 
 
 def _in_tree(rel: str) -> bool:
@@ -475,13 +462,7 @@ class _TarWalker:
         ln = m.linkname
         # linkname 先查本体：绝对路径/盘符经 _link_rel 归一化会被折成 in-tree，
         # 只查解析结果会漏掉真实逃逸（symlink_to 用的是原始 linkname）。
-        if (
-            not ln
-            or _CTRL_RE.search(ln)
-            or _SURROGATE_RE.search(ln)
-            or ln.startswith("/")
-            or _DRIVE_RE.match(ln)
-        ):
+        if not ln or _BAD_LINK_RX.search(ln):
             self.res.warnings.append(f"reject_link:{rel}->{_safe(ln)}")
             return
         target_rel = _link_rel(m, rel)
@@ -566,7 +547,7 @@ def _single_tex_name(stem_hint: str) -> str:
     name = re.sub(r"^arXiv-", "", name)
     name = re.sub(r"\.gz$", "", name)
     name = re.sub(r"\.tex$", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"[^A-Za-z0-9_.+-]", "_", name)
+    name = safe_filename(name, strip_dirs=False)
     return (name or "main") + ".tex"
 
 

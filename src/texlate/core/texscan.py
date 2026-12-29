@@ -55,6 +55,57 @@ VERBATIM_ENVS: Final = frozenset(
 )
 #: 失活环境（comment.sty）——内容对 TeX 不可见，遮盖口径同逐字。
 DEAD_ENVS: Final = frozenset({"comment", "comment*"})
+#: 数学环境基名与 ``*`` 变体全集（``latex.tables.names.MATH_ENVS`` 与 ``mask_tex_and_math`` 单源）。
+_MATH_ENV_BASE: Final = (
+    "equation",
+    "align",
+    "gather",
+    "multline",
+    "flalign",
+    "alignat",
+    "eqnarray",
+    "subequations",
+    "IEEEeqnarray",
+    "dmath",
+    "empheq",
+    "math",
+    "displaymath",
+    "cases",
+    "split",
+    "gathered",
+    "aligned",
+    "alignedat",
+    "array",
+    "matrix",
+    "pmatrix",
+    "bmatrix",
+    "vmatrix",
+    "Bmatrix",
+    "smallmatrix",
+    "equationarray",
+    "xxalignat",
+)
+MATH_ENVS: Final = frozenset(e for base in _MATH_ENV_BASE for e in (base, base + "*"))
+#: 遮盖视图使用的数学环境名（排除外层编号容器 ``subequations``）。
+_MASK_MATH_ENV_BASE: Final = sorted(
+    {e.rstrip("*") for e in MATH_ENVS if e.rstrip("*") != "subequations"},
+    key=len,
+    reverse=True,
+)
+_MASK_MATH_BEGIN_RX: Final = re.compile(
+    rf"\\begin\{{((?:{'|'.join(re.escape(e) for e in _MASK_MATH_ENV_BASE)})\*?)\}}"
+)
+
+
+def is_escaped_bs(text: str, pos: int) -> bool:
+    r"""判断 ``text[pos]`` 之前是否有奇数个连续反斜杠（偶数个表示未转义）。"""
+    cnt = 0
+    j = pos - 1
+    while j >= 0 and text[j] == "\\":
+        cnt += 1
+        j -= 1
+    return (cnt % 2) == 1
+
 
 #: ``\begin{env}`` 识别：环境名需 ``re.escape``——名单含 ``*`` 字面，
 #: 直接进 alternation 会把 ``verbatim*`` 解析成 ``verbat``+``im*``（旧实现即此 bug）。
@@ -288,6 +339,82 @@ def mask_comments(text: str) -> str:
 _mask_comments_memo = lru_cache(maxsize=_MEMO_MAXSIZE)(_mask_comments)
 
 
+def _find_math_end(masked: str, start: int, close: str) -> int:
+    """从数学定界符之后起扫描到对应闭合定界符结尾（尊重反斜杠转义）。"""
+    j, n = start, len(masked)
+    while j < n:
+        if masked[j] == "\\":
+            if masked.startswith(close, j):
+                return j + len(close)
+            j += 2
+            continue
+        if masked.startswith(close, j):
+            return j + len(close)
+        j += 1
+    return n
+
+
+def _find_math_env_end(masked: str, body_start: int, env: str) -> int:
+    r"""从 ``\begin{env}`` 之后扫描到配对 ``\end{env}`` 结尾（支持同名嵌套，未闭合则到 EOF）。"""
+    open_tok = f"\\begin{{{env}}}"
+    close_tok = f"\\end{{{env}}}"
+    depth = 1
+    j, n = body_start, len(masked)
+    while j < n:
+        if masked[j] == "\\":
+            if not is_escaped_bs(masked, j):
+                if masked.startswith(open_tok, j):
+                    depth += 1
+                    j += len(open_tok)
+                    continue
+                if masked.startswith(close_tok, j):
+                    depth -= 1
+                    j += len(close_tok)
+                    if depth == 0:
+                        return j
+                    continue
+            j += 2
+            continue
+        j += 1
+    return n
+
+
+def mask_tex_and_math(s: str) -> str:
+    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]`` 与 ``MATH_ENVS``。"""
+    masked = mask_tex(s)
+    out = list(masked)
+    i, n = 0, len(masked)
+    while i < n:
+        ch = masked[i]
+        close: str | None = None
+        body_start = i
+        if ch == "\\":
+            if i + 1 < n and masked[i + 1] in ("(", "["):
+                close = "\\)" if masked[i + 1] == "(" else "\\]"
+                body_start = i + 2
+            elif (
+                masked.startswith("\\begin{", i)
+                and (em := _MASK_MATH_BEGIN_RX.match(masked, i)) is not None
+            ):
+                end = _find_math_env_end(masked, em.end(), em.group(1))
+                out[i:end] = "\x00" * (end - i)
+                i = end
+                continue
+            else:
+                i += 2
+                continue
+        elif ch == "$":
+            close = "$$" if i + 1 < n and masked[i + 1] == "$" else "$"
+            body_start = i + len(close)
+        if close is None:
+            i += 1
+            continue
+        end = _find_math_end(masked, body_start, close)
+        out[i:end] = "\x00" * (end - i)
+        i = end
+    return "".join(out)
+
+
 # ---------------------------------------------------------------- 文件末尾截断
 
 #: 文档终止边界：首个 ``\end{document}`` 或 ``\endinput`` 之后引擎不再读取，
@@ -456,10 +583,6 @@ def iter_input_args(vis: str) -> Iterator[tuple[re.Match[str], str | None]]:
         *INPUT_BARE_RX.finditer(vis),
     ):
         yield match, clean_decl_name(match["arg"])
-
-
-# 临时兼容别名：``compile/engine/route.py`` 仍引用旧私有名（本波范围外）。
-_iter_input_args = iter_input_args
 
 
 #: 声明名噪声过滤：``\w./+-`` 白名单字符集——含控制序列/括号/注释符的

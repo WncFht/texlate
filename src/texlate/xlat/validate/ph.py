@@ -14,7 +14,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.core.nets import (
+from texlate.xlat.validate._nets import (
     PH_ANY_LIKE_RX,
     PH_FUZZY_RX,
     lev_capped,

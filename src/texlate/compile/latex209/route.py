@@ -19,7 +19,7 @@ from texlate.compile.latex209.tables import (
 )
 from texlate.compile.mask import visible_tex
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import _tar_disguised
+from texlate.core.fs import is_tar_disguised
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -61,7 +61,7 @@ def _uses_ds_at(root: Path | None, cls: str) -> bool:
             blob = cand.read_bytes()
         except OSError:
             continue
-        if _tar_disguised(blob):
+        if is_tar_disguised(blob):
             continue  # tar 伪装件——成员文本可含 ds@ 字样（inject._iter_tex 同闸）
         if _DS_AT_RE.search(visible_tex(decode_tex(blob))):
             return True
@@ -86,7 +86,7 @@ def _style209_path(root: Path | None, cls: str) -> str | None:
             blob = cand.read_bytes()
         except OSError:
             continue
-        if _tar_disguised(blob):
+        if is_tar_disguised(blob):
             continue
         return cand.relative_to(root).as_posix()
     return None

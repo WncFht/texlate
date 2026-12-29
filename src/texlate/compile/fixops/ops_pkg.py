@@ -10,11 +10,11 @@ from texlate.compile.fixops._helpers import (
     live_matches,
     rewrite_tree,
     source_contains,
-    splice_edits,
 )
 from texlate.compile.fixops.ops_fs import _NOT_APPLIED, _ok, _res
 from texlate.compile.layout import _resolve_preamble_target
 from texlate.core.sandbox import find_tool
+from texlate.core.text import apply_edits
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -85,7 +85,7 @@ def option_clash_merge(
             )
             for h in hits[1:]
         )
-        ctx.write(f, splice_edits(t, edits))
+        ctx.write(f, apply_edits(t, edits))
         changed += 1
     return _res(
         changed > 0, f"merged \\usepackage{{{payload}}} options in {changed} files"

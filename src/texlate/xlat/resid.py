@@ -39,14 +39,7 @@ import dataclasses
 import re
 from typing import TYPE_CHECKING, Final
 
-from texlate.core.nets import (
-    _RESID_EN_MIN_LATIN,
-    _RESID_EN_MIN_WORDS,
-    _RESID_EN_WORD_RX,
-    _ident_list_run,
-    _keep_verbatim_run,
-    technical_payload,
-)
+from texlate.core.nets import technical_payload
 from texlate.core.texscan import mask_tex
 from texlate.core.text import CJK_RX
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
@@ -73,6 +66,13 @@ from texlate.xlat.pipeline.translator import call_translator
 from texlate.xlat.placeholders import decode_newlines
 from texlate.xlat.retry import clean_generated_spaces, no_contract_retry
 from texlate.xlat.state import segment_key
+from texlate.xlat.validate._nets import (
+    RESID_EN_MIN_LATIN,
+    RESID_EN_MIN_WORDS,
+    RESID_EN_WORD_RX,
+    ident_list_run,
+    keep_verbatim_run,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -288,7 +288,7 @@ def _keylist_mask_spans(inner: str, base: int, depth: int = 0) -> list[tuple[int
         if not _KEY_NAME_RX.fullmatch(key_norm):
             return []
         has_eq = has_eq or eq
-        if not eq and len(_RESID_EN_WORD_RX.findall(key_norm)) > _KEYLIST_MAX_KEY_WORDS:
+        if not eq and len(RESID_EN_WORD_RX.findall(key_norm)) > _KEYLIST_MAX_KEY_WORDS:
             return []
         nseg += 1
         val = seg[len(ktxt) + 1 :] if eq else ""
@@ -475,9 +475,9 @@ def _span_ok(core: str) -> bool:
     """
     if not core:
         return False
-    words = _RESID_EN_WORD_RX.findall(core)
+    words = RESID_EN_WORD_RX.findall(core)
     lat = sum(1 for c in core if c.isascii() and c.isalpha())
-    if len(words) < _RESID_EN_MIN_WORDS or lat < _RESID_EN_MIN_LATIN:
+    if len(words) < RESID_EN_MIN_WORDS or lat < RESID_EN_MIN_LATIN:
         if len(words) < _SPAN_MIN_WORDS_SHORT or lat < _SPAN_MIN_LATIN_SHORT:
             return False
         dig = sum(1 for w in words if _DIGIT_IN_RX.search(w))
@@ -485,11 +485,11 @@ def _span_ok(core: str) -> bool:
             return False
         segs = [s.strip() for s in core.split(",") if s.strip()]
         if len(segs) >= _KEYLIST_MIN_SEGS and all(
-            len(_RESID_EN_WORD_RX.findall(s)) == 1 and s.islower() for s in segs
+            len(RESID_EN_WORD_RX.findall(s)) == 1 and s.islower() for s in segs
         ):
             return False
     return not (
-        technical_payload(core) or _keep_verbatim_run(core) or _ident_list_run(core)
+        technical_payload(core) or keep_verbatim_run(core) or ident_list_run(core)
     )
 
 

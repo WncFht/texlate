@@ -50,7 +50,7 @@ from specs._layoutqc.thresh import (
     UNTRANSLATED_CJK_MAX,
     UNTRANSLATED_LINES_MIN,
 )
-from texlate.core.nets import _keep_verbatim_run
+from texlate.xlat.validate._nets import keep_verbatim_run
 
 
 def _refs_cut(lines: list[str]) -> int:
@@ -269,7 +269,7 @@ def _plain_scan(
             continue
         if verb_hay is not None and len(blob) >= 4 and blob in verb_hay:
             continue
-        if _keep_verbatim_run(ln):
+        if keep_verbatim_run(ln):
             continue
         en_eff.append(ln)
     metrics["en_tail_cut"] = cut if cut < len(lines) else None

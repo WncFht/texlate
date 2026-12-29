@@ -18,7 +18,7 @@ from texlate.compile.latex209.tables import _KERNEL_OPTS
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import _tar_disguised, safe_is_file, safe_resolve
+from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DECL_TAIL,
@@ -213,7 +213,7 @@ def _scan_file(ctx: _ScanCtx, tex: Path, rel: str, queue: list[Path]) -> None:
     except OSError:
         ctx.rep.notes.append(f"{rel} 读取失败——跳过声明扫描")
         return
-    if _tar_disguised(blob):
+    if is_tar_disguised(blob):
         ctx.rep.notes.append(f"{rel} 是 tar 伪装件——跳过声明扫描")
         return
     raw_text = decode_tex(blob)

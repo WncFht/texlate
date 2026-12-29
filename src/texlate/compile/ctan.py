@@ -26,14 +26,13 @@ import contextlib
 import io
 import json
 import lzma
-import re
 import tarfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from texlate.core.fs import cache_root
+from texlate.core.fs import cache_root, safe_rel
 
 __all__ = [
     "CtanFetchError",
@@ -157,23 +156,10 @@ def _decompress_xz(raw: bytes, cap: int) -> bytes:
     return out
 
 
-_MEMBER_DRIVE_RE = re.compile(r"^[A-Za-z]:")
-
-
 def _norm_member_name(name: str) -> str | None:
-    """Tar 成员名 → 包内相对 posix 路径；非法形态返回 None。
-
-    拒绝：NUL、反斜杠（Windows 语义下是分隔符）、绝对路径、盘符、
-    任意位置的 ``..`` 段（中段 ``a/../x`` 与前缀 ``../x`` 同罪）。
-    """
-    if "\x00" in name or "\\" in name:
-        return None
-    if name.startswith("/") or _MEMBER_DRIVE_RE.match(name):
-        return None
-    parts = [p for p in name.split("/") if p not in ("", ".")]
-    if not parts or any(p == ".." for p in parts):
-        return None
-    return "/".join(parts)
+    """Tar 成员名 → 包内相对 posix 路径；非法形态返回 None。"""
+    rel = safe_rel(name, strip_dot_prefix=True)
+    return rel.as_posix() if rel is not None else None
 
 
 class TlpdbIndex:

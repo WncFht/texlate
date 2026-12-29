@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.core.nets import (
+from texlate.xlat.validate._nets import (
     MATH_CS,
     bare_cs_net,
     dangerous_cs_net,

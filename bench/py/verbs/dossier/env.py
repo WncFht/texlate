@@ -25,7 +25,7 @@ try:  # taxonomy 需 texlate 系依赖——bare python3 下由 main() 里
     # _maybe_reexec_venv 切仓内 .venv 重入；仍不可用时降级 sig 级
     from texlate.compile.fixops import GATE_RULES, LOOP_RULES, PRECHECK_RULES
     from texlate.compile.taxonomy import classify_parsed_log
-    from texlate.core.texlog import parse_log_file, parse_log_text
+    from texlate.compile.texlog import parse_log_file, parse_log_text
 
     _TAX_OK = True
 except Exception:

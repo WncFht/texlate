@@ -25,6 +25,7 @@ from texlate.arxiv.unpack import (
     UnpackError,
     _unique_rename,
 )
+from texlate.core.fs import safe_filename
 from texlate.server.settings import (
     INFLATED_CAP,
     MAX_FILES,
@@ -360,8 +361,7 @@ def _looks_text(data: bytes) -> bool:
 
 def _safe_name(name: str) -> str:
     """上传文件名 → 安全落盘名（剥目录、滤怪字符，空则 main.tex）。"""
-    base = PurePosixPath(name.replace("\\", "/")).name
-    base = re.sub(r"[^A-Za-z0-9_.+-]", "_", base)
+    base = safe_filename(name)
     if not base or not base.lower().endswith((".tex", ".ltx", ".latex", ".txt")):
         base = (base or "main") + ".tex"
     return base

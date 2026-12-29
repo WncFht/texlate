@@ -2,7 +2,7 @@ r"""唯一 ``Engine`` Protocol + ``CompRes`` + ``_TeXLiveBase``（``compile/engi
 
 彻底废除旧 ``_xelatex/`` 四 Mixin、``_eng.`` monkeypatch 缝与 ``_tectonic.py``：
 ``HjfyPdflatexEngine`` 与 ``XelatexEngine`` 共用唯一基座 ``_TeXLiveBase``，
-编译末一次性运行 ``core.texlog.parse_log_text`` 落 ``CompRes.parsed_log``。
+编译末一次性运行 ``compile.texlog.parse_log_text`` 落 ``CompRes.parsed_log``。
 """
 
 from __future__ import annotations
@@ -17,6 +17,12 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 
 from texlate.compile.deps import compiled_dependencies
 from texlate.compile.engine._pkg import _TeXLivePkgMixin
+from texlate.compile.texlog import (
+    DRIVER_FATAL_RE,
+    ParsedLog,
+    driver_fatal_line,
+    parse_log_text,
+)
 from texlate.core.config import ENV_TLNET, env_raw
 from texlate.core.fs import safe_resolve
 from texlate.core.sandbox import (
@@ -25,12 +31,6 @@ from texlate.core.sandbox import (
     child_env,
     find_tool,
     run_process,
-)
-from texlate.core.texlog import (
-    DRIVER_FATAL_RE,
-    ParsedLog,
-    driver_fatal_line,
-    parse_log_text,
 )
 
 if TYPE_CHECKING:

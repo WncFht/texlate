@@ -64,7 +64,6 @@ from _fuzzkit import (
     strip_feedback_reply,
 )
 
-from texlate.core.nets import residual_en_net
 from texlate.xlat import batch as xb
 from texlate.xlat import placeholders as ph
 from texlate.xlat._errors import redact
@@ -83,6 +82,7 @@ from texlate.xlat.state import (
     segment_key,
 )
 from texlate.xlat.validate import validate_pair
+from texlate.xlat.validate._nets import residual_en_net
 
 if TYPE_CHECKING:
     import random

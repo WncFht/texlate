@@ -281,7 +281,7 @@ _EXTRA_BINDINGS = {
 }
 _TEXLATE_EXPORTS = {
     "_MARK_ENVS": "specs._layoutqc.marks",
-    "_keep_verbatim_run": "texlate.core.nets",
+    "keep_verbatim_run": "texlate.xlat.validate._nets",
     "VERBATIM_ENVS": "texlate.core.texscan",
     "compare_marks": "specs._layoutqc.marks",
     "env_inventory": "specs._layoutqc.marks",

@@ -12,7 +12,7 @@ import pytest
 
 import texlate.core.sandbox as sb
 from texlate.core.config import (
-    _ENV_KEEP_PREFIXES,
+    ENV_KEEP_PREFIXES,
     filtered_env,
 )
 from texlate.core.fs import (
@@ -31,8 +31,8 @@ def test_hjfy_env_passthrough_and_secret_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``HJFY_*`` 与 ``TEXFORMATS`` 透传 ``filtered_env`` / ``child_env``，敏感 env 仍被剥离。"""
-    assert "HJFY_" in _ENV_KEEP_PREFIXES
-    assert "TEXFORMATS" in _ENV_KEEP_PREFIXES
+    assert "HJFY_" in ENV_KEEP_PREFIXES
+    assert "TEXFORMATS" in ENV_KEEP_PREFIXES
 
     fmt_spec = f"{tmp_path / 'hjfy-fmt'}:"
     monkeypatch.setenv("HJFY_CJK_FONT", "/fonts/NotoSerifCJK-Regular.ttc")

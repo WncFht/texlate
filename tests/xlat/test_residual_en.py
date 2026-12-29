@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from conftest import mk_chunk, run_pipeline
 
-from texlate.core.nets import residual_en_net
 from texlate.xlat import pipeline as pl
 from texlate.xlat.validate import Severity, validate_pair
+from texlate.xlat.validate._nets import residual_en_net
 
 _SRC = (
     "Alpha intro sentence. The quick brown fox jumps over the lazy dog "

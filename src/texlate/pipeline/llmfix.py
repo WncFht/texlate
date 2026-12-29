@@ -21,7 +21,7 @@ from texlate.xlat.pipeline.translator import call_translator
 
 if TYPE_CHECKING:
     from texlate.compile.fixops.types import FixContext, LlmHook
-    from texlate.core.texlog import ParsedLog
+    from texlate.compile.texlog import ParsedLog
     from texlate.xlat.pipeline import Translator
 
 DEFAULT_TIMEOUT_S: Final = 60.0

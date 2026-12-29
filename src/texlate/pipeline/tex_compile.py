@@ -24,11 +24,11 @@ from texlate.compile.engine import (
 )
 from texlate.compile.fixloop import FixOutcome, precheck_pass, run_fixloop
 from texlate.compile.judge import Verdict, judge
+from texlate.compile.texlog import log_text_of
 from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
 )
-from texlate.core.texlog import log_text_of
 from texlate.pipeline._artifacts import (
     compile_en_pdf,
     package_and_publish,

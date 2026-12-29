@@ -43,7 +43,7 @@ from texlate.compile.align.stream import (
 from texlate.core.fs import atomic_json, sha256_file
 from texlate.core.nets import PH_RX
 from texlate.core.sent_split import PROSE_KINDS, TLXS_SEQ_STRIDE
-from texlate.core.text import is_cjk_cp
+from texlate.core.text import is_cjk_cp, merge_intervals
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -833,15 +833,7 @@ def _compute_alignment(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单遍抽取
                         raw.append((a, b))
             if not raw:
                 continue
-            raw.sort()
-            merged = [raw[0]]
-            for a, b in raw[1:]:
-                pa, pb = merged[-1]
-                if a <= pb:
-                    merged[-1] = (pa, max(pb, b))
-                else:
-                    merged.append((a, b))
-            out_ivs[s] = merged
+            out_ivs[s] = merge_intervals(raw)
         return out_ivs
 
     sentmap: dict[str, Any] | None = None

@@ -40,8 +40,9 @@ from texlate.compile.transcode import (
     transcode_tree,
 )
 from texlate.core.encoding import decode_tex, decode_tex_with
-from texlate.core.fs import _tar_disguised, safe_is_file, safe_resolve
+from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
 from texlate.core.texscan import CMD_BOUNDARY
+from texlate.core.text import apply_edits as _splice_edits
 
 log = logging.getLogger(__name__)
 
@@ -423,12 +424,11 @@ def upgrade_latex209_tree(root: Path, main: str | None = None) -> dict[str, Any]
 def _apply_rebase_edits(
     root: Path, path: Path, text: str, edits: list[tuple[int, int, str]]
 ) -> list[str]:
-    locations: list[str] = []
-    for start, end, relative in sorted(edits, reverse=True):
-        locations.append(
-            f"{path.relative_to(root)}:{text.count(chr(10), 0, start) + 1}"
-        )
-        text = text[:start] + relative + text[end:]
+    locations = [
+        f"{path.relative_to(root)}:{text.count(chr(10), 0, start) + 1}"
+        for start, _end, _rel in sorted(edits, reverse=True)
+    ]
+    text = _splice_edits(text, edits)
     try:
         path.write_text(text, encoding="utf-8", newline="")
     except OSError:
@@ -481,7 +481,7 @@ def _prepare_tex_file(
     except OSError as e:
         log.debug("prepare 跳过不可读件 %s: %s", path, e)
         return
-    if _tar_disguised(original):
+    if is_tar_disguised(original):
         log.debug("prepare 跳过 tar 伪装件 %s", path)
         return
     blob = strip_lead_junk(original)

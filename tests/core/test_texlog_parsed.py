@@ -1,4 +1,4 @@
-"""L0 ``core/texlog.py`` 四合一单遍 ``ParsedLog`` 全量契约测试（5+1 项不变量）。"""
+"""编译层 ``compile/texlog.py`` 四合一单遍 ``ParsedLog`` 全量契约测试（5+1 项不变量）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from texlate.core.texlog import (
+from texlate.compile.texlog import (
     CTX_LINES,
     DOS_EPS_MAGIC,
     EOF_POP_WINDOW,
@@ -63,7 +63,7 @@ def test_invariant1_stack_before_vs_after_on_error_line() -> None:
 
 # ---------------------------------------------------------------- 不变量 2: 多上下文窗口
 def test_invariant2_context_windows_and_neighbor_truncation() -> None:
-    """验证 ``ctx_after`` 截断于邻错、``ctx_block`` 8 行、``pre`` 4 行、``post`` 6 行、``ctx9_text`` 9 行。"""
+    """验证 ``ctx_after`` 截断于邻错、``ctx_block`` 8 行、``pre`` 4 行、``post`` 6 行。"""
     lines = [
         "pre0",
         "pre1",
@@ -90,17 +90,12 @@ def test_invariant2_context_windows_and_neighbor_truncation() -> None:
     fe = pl.first_error
     assert fe is not None
     expected_log_line = 6
-    expected_ctx9 = CTX_LINES + 1
     assert fe.log_line == expected_log_line
     assert fe.pre == ("pre1", "pre2", "pre3", "No file T1cmr.fd.")
     assert len(fe.ctx_block) == CTX_LINES
     assert fe.ctx_block[0] == "! LaTeX Error: File `fig1' not found."
     assert len(fe.post) == POST_LINES
     assert fe.post[0].startswith("I could not locate")
-    # ctx9_text 含错误行 + 8 后续行，恰够到 +8 行 graphicx errhelp
-    ctx9_lines = fe.ctx9_text.splitlines()
-    assert len(ctx9_lines) == expected_ctx9
-    assert ctx9_lines[-1].startswith("I could not locate")
     assert len(fe.ctx_text.splitlines()) == CTX_LINES
     # ctx_after 不含错误行
     assert fe.ctx_after[0] == "follow1"

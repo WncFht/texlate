@@ -38,7 +38,7 @@ from texlate.compile.fixloop import precheck_pass, run_fixloop
 from texlate.compile.judge import judge_compile
 from texlate.compile.prepare import prepare_common
 from texlate.compile.taxonomy import classify_parsed_log, logfix_bucket_rx
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import reconstruct
 

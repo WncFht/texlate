@@ -25,14 +25,13 @@ from texlate.compile.engine.xelatex import InjectRejectError, XelatexEngine
 from texlate.compile.layout import apply_shared_layout, inject_anchor_preamble
 from texlate.compile.mainfile import (
     _MAIN_TEX_SUFFIXES,
-    _iter_input_args,
     _resolve_input,
     find_main_tex,
 )
 from texlate.compile.mask import group_end, visible_tex
 from texlate.compile.prepare import iter_project_files, read_tex_safe
 from texlate.core.fs import safe_is_file, safe_resolve
-from texlate.core.texscan import clean_decl_name
+from texlate.core.texscan import clean_decl_name, iter_input_args
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -247,7 +246,7 @@ def _collect_file_deps(resolved_root: Path, cur: Path, vis: str) -> list[Path]:
     r"""收集单个文件在去引擎条件后的本地 ``\input`` 与 ``.cls``/``.sty`` 依赖。"""
     deps: list[Path] = [
         tgt
-        for _im, arg in _iter_input_args(vis)
+        for _im, arg in iter_input_args(vis)
         if arg is not None and (tgt := _resolve_input(resolved_root, cur.parent, arg))
     ]
     for dm in _LOCAL_DEP_RX.finditer(vis):

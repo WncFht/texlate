@@ -8,7 +8,7 @@ from bisect import bisect_right
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
 try:
@@ -21,35 +21,59 @@ __all__ = [
     "CJK_RX",
     "SECRET_LOG_PATTERNS",
     "SECRET_PATTERNS",
-    "_CJK_LOS",
-    "_CJK_MERGED",
-    "_in_ranges",
-    "_merge_ranges",
     "append_jsonl",
+    "apply_edits",
+    "in_ranges",
     "is_cjk_cp",
+    "merge_intervals",
 ]
 
 
-# ---------------------------------------------------------------- 排序区间 bisect
-def _merge_ranges(
-    ranges: Iterable[tuple[int, int]],
-) -> tuple[tuple[int, int], ...]:
-    """区间列 → 排序不相交面（相邻并入）——bisect 单候选判定前提。"""
-    out: list[list[int]] = []
-    for lo, hi in sorted(ranges):
-        if out and lo <= out[-1][1] + 1:
-            out[-1][1] = max(out[-1][1], hi)
+# ---------------------------------------------------------------- 排序区间与编辑回放
+def merge_intervals(
+    intervals: Iterable[tuple[int, int]],
+    *,
+    gap: int = 0,
+) -> list[tuple[int, int]]:
+    """合并排序后的重叠/相邻区间（半开区间用 ``gap=0``，闭整数区间用 ``gap=1``）。"""
+    ivs = sorted(intervals)
+    if not ivs:
+        return []
+    out = [ivs[0]]
+    for a, b in ivs[1:]:
+        pa, pb = out[-1]
+        if a <= pb + gap:
+            out[-1] = (pa, max(pb, b))
         else:
-            out.append([lo, hi])
-    return tuple((p[0], p[1]) for p in out)
+            out.append((a, b))
+    return out
 
 
-def _in_ranges(
+def in_ranges(
     cp: int, los: tuple[int, ...], merged: tuple[tuple[int, int], ...]
 ) -> bool:
     """``any(lo <= cp <= hi)`` 的 bisect 版——``merged`` 须排序不相交。"""
     i = bisect_right(los, cp) - 1
     return i >= 0 and cp <= merged[i][1]
+
+
+def apply_edits(
+    text: str,
+    edits: Sequence[tuple[int, int, str]],
+    *,
+    preserve_lines: bool = False,
+) -> str:
+    """逆序回放 ``(start, end, replacement)`` 编辑列表；``preserve_lines=True`` 时补回被删换行以保行号。"""
+    if not edits:
+        return text
+    for start, end, repl in sorted(edits, reverse=True):
+        out = repl
+        if preserve_lines:
+            newlines = text[start:end].count("\n") - repl.count("\n")
+            if newlines > 0:
+                out += "\n" * newlines
+        text = text[:start] + out + text[end:]
+    return text
 
 
 # ---------------------------------------------------------------- CJK 码点面
@@ -69,13 +93,13 @@ CJK_RX: Final = re.compile(
     + "]"
 )
 
-_CJK_MERGED: Final = _merge_ranges(CJK_RANGES)
+_CJK_MERGED: Final = tuple(merge_intervals(CJK_RANGES, gap=1))
 _CJK_LOS: Final = tuple(lo for lo, _ in _CJK_MERGED)
 
 
 def is_cjk_cp(cp: int) -> bool:
     """码点是否落在 ``CJK_RANGES``（``Missing character:`` 码点判定用）。"""
-    return _in_ranges(cp, _CJK_LOS, _CJK_MERGED)
+    return in_ranges(cp, _CJK_LOS, _CJK_MERGED)
 
 
 # ---------------------------------------------------------------- JSONL 串行追加

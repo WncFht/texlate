@@ -20,16 +20,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 __all__ = [
-    "_TAR_HEADER_LEN",
     "ZipCapError",
-    "_tar_disguised",
-    "_tar_header_ok",
     "atomic_json",
     "atomic_write",
     "bounded_zip_read",
     "cache_root",
     "copytree_asset_links",
     "data_root",
+    "is_tar_disguised",
+    "safe_filename",
     "safe_is_dir",
     "safe_is_file",
     "safe_rel",
@@ -67,16 +66,54 @@ def safe_is_dir(path: Path) -> bool:
 
 
 _DRIVE_PREFIX_RX: Final = re.compile(r"^[A-Za-z]:")
+_CTRL_RX: Final = re.compile(r"[\x00-\x1f\x7f]")
+_SURROGATE_RX: Final = re.compile(r"[\ud800-\udfff]")
+_SAFE_FILENAME_RX: Final = re.compile(r"[^A-Za-z0-9_.+-]")
 
 
-def safe_rel(name: str) -> PurePosixPath | None:
-    """``name`` → ``PurePosixPath``; 空名/绝对路径/反斜杠/盘符/``..`` 段/NUL → ``None``。"""
-    if not name or "\x00" in name or "\\" in name or _DRIVE_PREFIX_RX.match(name):
+def _is_dot_run(seg: str) -> bool:
+    """``..`` 段及其 Windows 归一化同族（``".. "`` / ``"..."``）。"""
+    dots = seg.replace(" ", "")
+    return dots.startswith("..") and not dots.strip(".")
+
+
+def safe_rel(
+    name: str,
+    *,
+    strip_dot_prefix: bool = False,
+    reject_ctrl: bool = False,
+    reject_surrogates: bool = False,
+    reject_dot_runs: bool = False,
+) -> PurePosixPath | None:
+    """``name`` → ``PurePosixPath``; 空名/绝对路径/反斜杠/盘符/``..`` 段/NUL → ``None``。
+
+    可选参数按需收紧：``strip_dot_prefix`` 剥除 ``.``/空段且空结果返回 ``None``；
+    ``reject_ctrl`` 拒绝 ASCII 控制字符与 DEL；``reject_surrogates`` 拒绝代理区码点；
+    ``reject_dot_runs`` 拒绝 ``..``/``...``/``".. "`` 穿越变体段。
+    """
+    if (
+        not name
+        or "\x00" in name
+        or "\\" in name
+        or _DRIVE_PREFIX_RX.match(name)
+        or (reject_ctrl and _CTRL_RX.search(name))
+        or (reject_surrogates and _SURROGATE_RX.search(name))
+        or (reject_dot_runs and any(_is_dot_run(seg) for seg in name.split("/")))
+    ):
         return None
     rel = PurePosixPath(name)
     if rel.is_absolute() or ".." in rel.parts:
         return None
+    if strip_dot_prefix:
+        parts = [p for p in rel.parts if p not in ("", ".")]
+        return PurePosixPath(*parts) if parts else None
     return rel
+
+
+def safe_filename(name: str, *, strip_dirs: bool = True) -> str:
+    """将文件名或标识收口为 ASCII 安全串（默认剥目录，非白名单字符替换为 ``_``）。"""
+    base = PurePosixPath(name.replace("\\", "/")).name if strip_dirs else name
+    return _SAFE_FILENAME_RX.sub("_", base)
 
 
 # ---------------------------------------------------------------- 数据与缓存根
@@ -131,6 +168,15 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def _link_or_copy(src_p: Path, dst_p: Path) -> str:
+    """优先硬链 ``src_p`` 到 ``dst_p``，跨盘/权限等 ``OSError`` 回退 ``shutil.copy2``。"""
+    try:
+        os.link(src_p, dst_p)
+    except OSError:
+        return os.fspath(shutil.copy2(src_p, dst_p))
+    return os.fspath(dst_p)
+
+
 def copytree_asset_links(
     src: str | os.PathLike[str],
     dst: str | os.PathLike[str],
@@ -160,21 +206,13 @@ def copytree_asset_links(
                 tmp_link = Path(tmp_name)
                 try:
                     tmp_link.unlink()
-                    try:
-                        os.link(src_p, tmp_link)
-                    except OSError:
-                        shutil.copy2(src_p, tmp_link)
+                    _link_or_copy(src_p, tmp_link)
                     tmp_link.replace(dst_p)
                 except BaseException:
                     tmp_link.unlink(missing_ok=True)
                     raise
                 return dst_item
-            try:
-                os.link(src_p, dst_p)
-            except OSError:
-                return os.fspath(shutil.copy2(src_p, dst_p))
-            else:
-                return dst_item
+            return _link_or_copy(src_p, dst_p)
         return os.fspath(shutil.copy2(src_p, dst_p))
 
     return Path(
@@ -229,22 +267,12 @@ def atomic_write(path: Path, data: bytes | str, *, mode: int | None = 0o600) -> 
 
 def atomic_json(path: Path, obj: object, *, compact: bool = False) -> None:
     """tmp+rename+0600 原子 JSON 落盘。tmp 名带随机后缀防同路径并发撞名；compact=True 省略缩进。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    payload = (
+        json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        if compact
+        else json.dumps(obj, ensure_ascii=False, indent=2)
     )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            if compact:
-                json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
-            else:
-                json.dump(obj, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        Path(tmp_name).chmod(0o600)
-        _replace_retry(Path(tmp_name), path)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
+    atomic_write(path, payload + "\n", mode=0o600)
 
 
 # ---------------------------------------------------------------- 归档安全原语
@@ -314,7 +342,7 @@ def _tar_header_ok(head: bytes, start: int) -> bool:
     )
 
 
-def _tar_disguised(blob: bytes) -> bool:
+def is_tar_disguised(blob: bytes) -> bool:
     """Tar 伪装件判定：探测窗内 ``ustar`` 回推 ``_TAR_MAGIC_OFF`` 双校验。"""
     head = blob[: _TAR_SNIFF_WINDOW + _TAR_HEADER_LEN]
     pos = head.find(_TAR_MAGIC)

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from texlate.compile.engine.base import CompRes, Engine, EngineFamily
-    from texlate.core.texlog import ParsedLog
+    from texlate.compile.texlog import ParsedLog
 
 __all__ = [
     "FixActionResult",

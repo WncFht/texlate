@@ -9,6 +9,7 @@ from texlate.compile.mask import visible_tex
 from texlate.core.fs import safe_rel
 from texlate.core.sandbox import _apply_sandbox, child_env, find_tool, run_process
 from texlate.core.texscan import BEGIN_DOC_RX
+from texlate.core.text import apply_edits
 
 if TYPE_CHECKING:
     import re
@@ -25,7 +26,6 @@ __all__ = [
     "run_tool_in_wdir",
     "safe_wdir_target",
     "source_contains",
-    "splice_edits",
 ]
 
 _NOT_APPLIED: Final = FixActionResult(applied=False)
@@ -51,16 +51,6 @@ def live_matches(
     """在活代码视图（默认屏蔽注释与 verbatim）上枚举正则匹配。"""
     hay = visible_tex(text) if masked else text
     return rx.finditer(hay)
-
-
-def splice_edits(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
-    """按非重叠 ``(start, end, repl)`` 切片倒序拼接修改（保未改字节原样）。"""
-    if not edits:
-        return text
-    out = text
-    for s, e, repl in sorted(edits, key=lambda x: x[0], reverse=True):
-        out = out[:s] + repl + out[e:]
-    return out
 
 
 def rewrite_tree(
@@ -89,7 +79,7 @@ def rewrite_tree(
                 edits.append((m.start(), m.end(), new))
         if not edits:
             continue
-        ctx.write(f, splice_edits(t, edits))
+        ctx.write(f, apply_edits(t, edits))
         total += len(edits)
         try:
             touched.append(f.relative_to(ctx.wdir).as_posix())

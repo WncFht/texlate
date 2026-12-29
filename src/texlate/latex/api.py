@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from texlate.latex.model import ScanResult
 
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import _tar_disguised
+from texlate.core.fs import is_tar_disguised
 from texlate.latex.gullet import Gullet
 from texlate.latex.prose import file_has_prose
 from texlate.latex.segmenter import parse_tex as _parse_tex
@@ -49,7 +49,7 @@ def parse_file(
     if not main.is_file():  # fifo/设备/检查时点消失——read_bytes 会悬挂或裸 OSError
         raise OSError(errno.ENXIO, "not a regular file", str(main))
     blob = main.read_bytes()
-    if _tar_disguised(blob):
+    if is_tar_disguised(blob):
         # tar 伪装 .tex——成员字节不是 tex 面（decode_tex 永不抛，写回即腐蚀）
         raise OSError(errno.EINVAL, "tar archive disguised as .tex", str(main))
     tex = decode_tex(blob)

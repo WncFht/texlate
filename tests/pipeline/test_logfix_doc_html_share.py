@@ -13,7 +13,7 @@ from conftest import DOC, scan_doc
 from texlate.arxiv.html import parse_arxiv_html
 from texlate.compile.engine import CompRes
 from texlate.compile.fixloop import FixContext
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 from texlate.export.common import ExportReport
 from texlate.pipeline import doc as pipe_doc
 from texlate.pipeline.config import PipelineCallbacks

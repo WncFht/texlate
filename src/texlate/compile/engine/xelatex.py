@@ -29,7 +29,7 @@ from texlate.compile.mask import (
 )
 from texlate.compile.prepare import iter_project_files, read_tex_bytes, read_tex_safe
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import _tar_disguised, cache_root, safe_resolve
+from texlate.core.fs import cache_root, is_tar_disguised, safe_resolve
 from texlate.core.sandbox import _texmfdist, find_tool
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
@@ -477,7 +477,7 @@ def inject_xetex_cjk(
     r"""向主文件（或一跳 ``\input`` preamble）注入精简 ``ctex`` / ``xeCJK`` 支持。"""
     main_path = root / main if isinstance(main, str) else main
     blob = main_path.read_bytes()
-    if _tar_disguised(blob):
+    if is_tar_disguised(blob):
         raise InjectRejectError(reason="nontex")
     text = decode_tex(blob)
     new_text, info = _inject_cjk_text(text, mode=mode)

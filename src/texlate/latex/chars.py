@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from texlate.core.texscan import is_escaped_bs as is_escaped_bs  # noqa: PLC0414
+
 _WS = " \t\n\r"
 _PAR_BREAK_RX = re.compile(r"\n[ \t\r]*\n")
 
@@ -216,16 +218,6 @@ def env_name_at(tex: str, i: int) -> tuple[str | None, int]:
             raw = strip_brace_comments(tex[pos + 1 : e - 1])
             return raw.strip(), e
     return None, i
-
-
-def is_escaped_bs(text: str, pos: int) -> bool:
-    r"""判断 ``text[pos]`` 之前是否有奇数个连续反斜杠（偶数个表示未转义）。"""
-    cnt = 0
-    j = pos - 1
-    while j >= 0 and text[j] == "\\":
-        cnt += 1
-        j -= 1
-    return (cnt % 2) == 1
 
 
 def unescaped_dollar_odd(body: str) -> bool:

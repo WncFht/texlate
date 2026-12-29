@@ -13,13 +13,10 @@ from typing import TYPE_CHECKING
 from texlate.compile.align.stream import _tex_strip
 from texlate.core.nets import PH_RX
 from texlate.core.sent_split import (
-    _POST_PUNCT_CMD_RX,
-    _POST_PUNCT_PH_RX,
-    _TRAIL_REF_RX,
-    _build_protected_mask,
-    _is_en_abbrev_dot,
-    _trim_span,
+    build_protected_mask,
     split_en_source,
+    split_zh_source,
+    trim_span,
 )
 from texlate.core.text import is_cjk_cp
 
@@ -36,12 +33,6 @@ _ANCHOR_PH_RX = re.compile(
 )
 _NUM_RX = re.compile(r"\d+(?:\.\d+)?")
 _WORD_RX = re.compile(r"[A-Za-z]+")
-
-#: 中文行内小标题与闭合括号
-_ZH_RUNIN_RX = re.compile(
-    r"(?:\\(?:textbf|emph|textit|textsc|underline)\{[^{}\n]{1,120}[。！？!?]\}|\{[^{}\n]{1,80}[。！？!?]\})"
-)
-_ZH_CLOSERS = frozenset("”’」』》）】)]}\"'")
 
 #: DP 允许的单调合并步长
 _DP_MOVES: tuple[tuple[int, int], ...] = (
@@ -60,100 +51,6 @@ _ENUM_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\((?:[1-9]|10)\)"),
     re.compile(r"\([a-h]\)"),
 )
-
-# ---------------------------------------------------------------- Stage 1: 分句
-
-
-def split_zh_source(text: str, kind: str = "para") -> list[tuple[int, int]]:  # noqa: C901, PLR0912, PLR0915 -- 中文分句状态机单函数内聚
-    """LaTeX 感知中文分句 → ``dual.json`` 源串内的 ``(start, end)`` 字符区间列表。"""
-    trimmed = _trim_span(text, 0, len(text))
-    if trimmed is None:
-        return []
-    # bibitem / [[BIB_ / section_title / table_text 整块成 1 句
-    if kind in ("section_title", "table_text", "bibitem") or "[[BIB_" in text:
-        return [trimmed]
-
-    prot = _build_protected_mask(text)
-    spans: list[tuple[int, int]] = []
-    start = trimmed[0]
-    end_limit = trimmed[1]
-
-    rm = _ZH_RUNIN_RX.match(text, start, end_limit)
-    if rm is not None:
-        spans.append((rm.start(), rm.end()))
-        start = rm.end()
-        while start < end_limit and text[start].isspace():
-            start += 1
-
-    i = start
-    while i < end_limit:
-        ch = text[i]
-        if prot[i]:
-            i += 1
-            continue
-        is_cjk_end = ch in "。！？"
-        is_ascii_end = ch in ".!?"
-        if not is_cjk_end and not is_ascii_end:
-            i += 1
-            continue
-        p_end = i + 1
-        while p_end < end_limit and not prot[p_end] and text[p_end] in "。！？.!?":
-            p_end += 1
-        c_end = p_end
-        while c_end < end_limit and not prot[c_end] and text[c_end] in _ZH_CLOSERS:
-            c_end += 1
-        # 紧贴句末标点的尾随引用（如 `结果如上。[[CITE_1]]下一句。`）归入前句；
-        # 若引用后接空白（如 `。[[CITE_49]] 批判性地…` 的 \citet 句首），保留至下句
-        trm = _TRAIL_REF_RX.match(text, c_end, end_limit)
-        if trm is not None and (
-            trm.end() >= end_limit or not text[trm.end()].isspace()
-        ):
-            c_end = trm.end()
-            while c_end < end_limit and not prot[c_end] and text[c_end] in _ZH_CLOSERS:
-                c_end += 1
-        ws_end = c_end
-        while ws_end < end_limit and text[ws_end].isspace():
-            ws_end += 1
-        tail = text[ws_end:end_limit]
-        next_ch = tail[0] if tail else ""
-
-        if is_ascii_end:
-            if ch == "." and _is_en_abbrev_dot(text, i, next_ch):
-                i = c_end
-                continue
-            has_ws = ws_end > c_end
-            allow_ascii = (
-                not next_ch
-                or is_cjk_cp(ord(next_ch))
-                or bool(_POST_PUNCT_PH_RX.match(tail))
-                or bool(_POST_PUNCT_CMD_RX.match(tail))
-                or (has_ws and next_ch.isupper())
-                or (c_end > p_end and next_ch.isupper())
-            )
-            if not allow_ascii:
-                i = c_end
-                continue
-
-        seg = _trim_span(text, start, c_end)
-        if seg is not None:
-            spans.append(seg)
-        start = ws_end
-        rm2 = _ZH_RUNIN_RX.match(text, start, end_limit)
-        if rm2 is not None and rm2.end() < end_limit:
-            spans.append((rm2.start(), rm2.end()))
-            start = rm2.end()
-            while start < end_limit and text[start].isspace():
-                start += 1
-            i = start
-            continue
-        i = start
-
-    if start < end_limit:
-        seg = _trim_span(text, start, end_limit)
-        if seg is not None:
-            spans.append(seg)
-    return spans or [trimmed]
-
 
 # ---------------------------------------------------------------- Stage 2: 句对位
 
@@ -289,7 +186,7 @@ def _split_by_positions(
     pts = [0, *cuts, len(text)]
     out: list[tuple[int, int]] = []
     for a, b in pairwise(pts):
-        seg = _trim_span(text, a, b)
+        seg = trim_span(text, a, b)
         if seg is None:
             return None
         out.append((base_off + seg[0], base_off + seg[1]))
@@ -310,8 +207,8 @@ def _maybe_subsplit_enum(
     if en_words <= _ENUM_EN_WORDS and zh_chars <= _ENUM_ZH_CHARS:
         return None
 
-    e_prot = _build_protected_mask(es)
-    z_prot = _build_protected_mask(zs)
+    e_prot = build_protected_mask(es)
+    z_prot = build_protected_mask(zs)
 
     # 1) 编号枚举：(i)/(ii)/(iii)、(1)/(2)/(3)、(a)/(b)/(c)
     for rx in _ENUM_PATTERNS:
@@ -378,7 +275,6 @@ def sentence_groups(
 
 
 __all__ = [
-    "_is_en_abbrev_dot",
     "_maybe_subsplit_enum",
     "align_chunk_sentences",
     "sentence_groups",

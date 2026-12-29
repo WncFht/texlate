@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Self
 
 from texlate.core.encoding import decode_tex
+from texlate.core.fs import safe_rel
 from texlate.core.nets import PH_RX
 from texlate.server._common import read_stream_bounded
 from texlate.xlat.batch import sentence_ends
@@ -82,23 +83,10 @@ class LatexRequest:
 # ------------------------------------------------------------------ 路径/成员
 
 
-_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-
 def _norm_rel(name: str) -> str | None:
-    """``src_file``/成员名 → posix 相对路径；``..``/绝对/控字/空 → ``None``。
-
-    ``arxiv.unpack._norm_member`` 同口径本地件（私件不跨包引用）：剥 ``./``
-    与空段、拒绝对路径/盘符/``..``/控制字符。
-    """
-    if not name or _CTRL_RE.search(name):
-        return None
-    if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
-        return None
-    parts = [p for p in name.split("/") if p not in ("", ".")]
-    if not parts or any(p == ".." for p in parts):
-        return None
-    return "/".join(parts)
+    """``src_file``/成员名 → posix 相对路径；``..``/绝对/控字/空 → ``None``。"""
+    rel = safe_rel(name, strip_dot_prefix=True, reject_ctrl=True)
+    return rel.as_posix() if rel is not None else None
 
 
 class _BlobSrc:

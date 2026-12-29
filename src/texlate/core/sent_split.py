@@ -1,12 +1,12 @@
-"""L0 LaTeX 感知英文分句原语（供 ``xlat`` 与 ``compile.align`` 共享，零跨层依赖）。"""
+"""L0 LaTeX 感知中英文分句原语（供 ``xlat`` 与 ``compile.align`` 共享，零跨层依赖）。"""
 
 from __future__ import annotations
 
 import re
-from typing import Final
+from typing import Final, Literal
 
 from texlate.core.nets import PH_RX
-from texlate.core.text import is_cjk_cp
+from texlate.core.text import is_cjk_cp, merge_intervals
 
 #: 具备句级标记资格的散文分块类型（跨 xlat / compile / reconstruct 单源）
 PROSE_KINDS: Final[frozenset[str]] = frozenset(
@@ -82,12 +82,16 @@ _PROSE_ABBREVS = frozenset(
 )
 
 _INLINE_MATH_RX = re.compile(r"\$[^$]*\$|\\\([^)]*\\\)|\\\[[^\]]*\\\]")
-#: 行内小标题（如 \textbf{Title.} / {Title.}）
+#: 行内小标题（英文 / 中文）
 _EN_RUNIN_RX = re.compile(
     r"(?:\\(?:textbf|emph|textit|textsc|underline)\{[^{}\n]{1,120}[.!?]\}|\{[A-Z][^{}\n]{1,80}[.!?]\})"
 )
-#: 句末闭合括号与引号
+_ZH_RUNIN_RX = re.compile(
+    r"(?:\\(?:textbf|emph|textit|textsc|underline)\{[^{}\n]{1,120}[。！？!?]\}|\{[^{}\n]{1,80}[。！？!?]\})"
+)
+#: 句末闭合括号与引号（英文 / 中文）
 _EN_CLOSERS = frozenset(")]}\"'”’")
+_ZH_CLOSERS = frozenset("”’」』》）】)]}\"'")
 #: 句末标点后紧接时允许直接切分的占位符前缀或宏（不含 CITE/REF，避免尾注剥离至下句）
 _POST_PUNCT_PH_RX = re.compile(r"^\[\[(?:MACRO|CMD|DMATH|MATH)_\d+\]\]")
 _POST_PUNCT_CMD_RX = re.compile(r"^\\(?:textbf|emph|textit|textsc|section)")
@@ -99,27 +103,15 @@ _TRAIL_REF_RX = re.compile(
 _SENT_START_REF_RX = re.compile(r"^\[\[(?:CITE|REF)_\d+\]\]")
 
 
-def _protected_spans(text: str) -> list[tuple[int, int]]:
-    """收集 ``[[...]]`` 占位符与行内/行间数学的保护区间（内部禁止切句）。"""
-    spans: list[tuple[int, int]] = []
-    for rx in (PH_RX, _INLINE_MATH_RX):
-        spans.extend((m.start(), m.end()) for m in rx.finditer(text))
-    if not spans:
-        return spans
-    spans.sort()
-    merged: list[tuple[int, int]] = [spans[0]]
-    for s, e in spans[1:]:
-        ps, pe = merged[-1]
-        if s <= pe:
-            merged[-1] = (ps, max(pe, e))
-        else:
-            merged.append((s, e))
-    return merged
-
-
-def _build_protected_mask(text: str) -> bytearray:
+def build_protected_mask(text: str) -> bytearray:
+    """收集 ``[[...]]`` 占位符与行内/行间数学的保护掩码（内部禁止切句）。"""
+    spans = [
+        (m.start(), m.end())
+        for rx in (PH_RX, _INLINE_MATH_RX)
+        for m in rx.finditer(text)
+    ]
     mask = bytearray(len(text))
-    for s, e in _protected_spans(text):
+    for s, e in merge_intervals(spans):
         mask[s:e] = b"\x01" * (e - s)
     return mask
 
@@ -168,9 +160,6 @@ def normalize_sent_groups(
     return out
 
 
-_trim_span = trim_span
-
-
 def _prev_token_before_dot(text: str, dot_pos: int) -> str:
     j = dot_pos - 1
     while j >= 0 and (text[j].isalpha() or text[j] == "."):
@@ -178,20 +167,16 @@ def _prev_token_before_dot(text: str, dot_pos: int) -> str:
     return text[j + 1 : dot_pos]
 
 
-def _is_en_abbrev_dot(text: str, dot_pos: int, next_non_ws: str) -> bool:  # noqa: C901, PLR0911 -- 学术缩写/小数/首字母阶梯判定
+def is_en_abbrev_dot(text: str, dot_pos: int, next_non_ws: str) -> bool:  # noqa: C901, PLR0911 -- 学术缩写/小数/首字母阶梯判定
     """判断英文 ``.`` 是否属于小数、版本号、缩写或首字母缩写。"""
     prev_ch = text[dot_pos - 1] if dot_pos > 0 else ""
     next_ch = text[dot_pos + 1] if dot_pos + 1 < len(text) else ""
-    # 小数 / 版本号 / 域名（如 3.14 / v1.2 / github.com）
     if prev_ch.isdigit() and next_ch.isdigit():
         return True
     if prev_ch.isalpha() and next_ch.islower():
         if next_ch in ("g", "e") and text[
             max(0, dot_pos - 1) : dot_pos + 3
-        ].lower() in (
-            "e.g.",
-            "i.e.",
-        ):
+        ].lower() in ("e.g.", "i.e."):
             return True
         if prev_ch.islower() and not text[dot_pos + 1].isspace():
             return True
@@ -224,20 +209,68 @@ def _starts_sent_cite(tail: str) -> bool:
     return bool(after) and after[0] not in ")]}"
 
 
-def split_en_source(text: str, kind: str = "para") -> list[tuple[int, int]]:  # noqa: C901, PLR0912, PLR0915 -- 英文分句状态机单函数内聚
-    """LaTeX 感知英文分句 → 源串内的 ``(start, end)`` 字符区间列表。"""
-    trimmed = _trim_span(text, 0, len(text))
+def _ascii_split_allowed(  # noqa: PLR0913 -- 分句决策布尔组合
+    *,
+    is_zh: bool,
+    tail: str,
+    next_ch: str,
+    has_ws: bool,
+    after_closer: bool,
+    text: str,
+    ws_end: int,
+    end_limit: int,
+) -> bool:
+    """ASCII 句末标点（``.!?``）在非缩写处是否触发切句。"""
+    if not next_ch:
+        return True
+    post_ph_or_cmd = bool(_POST_PUNCT_PH_RX.match(tail)) or bool(
+        _POST_PUNCT_CMD_RX.match(tail)
+    )
+    if is_zh:
+        return (
+            is_cjk_cp(ord(next_ch))
+            or post_ph_or_cmd
+            or (has_ws and next_ch.isupper())
+            or (after_closer and next_ch.isupper())
+        )
+    if has_ws:
+        return (
+            next_ch.isupper()
+            or is_cjk_cp(ord(next_ch))
+            or next_ch in "\"'“‘("
+            or post_ph_or_cmd
+            or _starts_sent_cite(tail)
+            or bool(_EN_RUNIN_RX.match(text, ws_end, end_limit))
+        )
+    return (
+        post_ph_or_cmd
+        or is_cjk_cp(ord(next_ch))
+        or (after_closer and next_ch.isupper())
+    )
+
+
+def split_sentences(  # noqa: C901, PLR0912, PLR0915 -- 中英文共用分句状态机
+    text: str,
+    kind: str = "para",
+    *,
+    lang: Literal["en", "zh"] = "en",
+) -> list[tuple[int, int]]:
+    """LaTeX 感知中英文分句 → 源串内的 ``(start, end)`` 字符区间列表。"""
+    trimmed = trim_span(text, 0, len(text))
     if trimmed is None:
         return []
     if kind in ("section_title", "table_text", "bibitem") or "[[BIB_" in text:
         return [trimmed]
 
-    prot = _build_protected_mask(text)
+    is_zh = lang == "zh"
+    runin_rx = _ZH_RUNIN_RX if is_zh else _EN_RUNIN_RX
+    end_chars = "。！？.!?" if is_zh else ".!?"
+    closers = _ZH_CLOSERS if is_zh else _EN_CLOSERS
+    prot = build_protected_mask(text)
     spans: list[tuple[int, int]] = []
-    start = trimmed[0]
-    end_limit = trimmed[1]
+    start, end_limit = trimmed
 
-    rm = _EN_RUNIN_RX.match(text, start, end_limit)
+    rm = runin_rx.match(text, start, end_limit)
     if rm is not None:
         spans.append((rm.start(), rm.end()))
         start = rm.end()
@@ -247,91 +280,83 @@ def split_en_source(text: str, kind: str = "para") -> list[tuple[int, int]]:  # 
     i = start
     while i < end_limit:
         ch = text[i]
-        if prot[i] or ch not in ".!?":
+        if prot[i] or ch not in end_chars:
             i += 1
             continue
         p_end = i + 1
-        while p_end < end_limit and not prot[p_end] and text[p_end] in ".!?":
+        while p_end < end_limit and not prot[p_end] and text[p_end] in end_chars:
             p_end += 1
         c_end = p_end
-        while c_end < end_limit and not prot[c_end] and text[c_end] in _EN_CLOSERS:
+        while c_end < end_limit and not prot[c_end] and text[c_end] in closers:
             c_end += 1
         trm = _TRAIL_REF_RX.match(text, c_end, end_limit)
-        if trm is not None:
+        if trm is not None and (
+            not is_zh or trm.end() >= end_limit or not text[trm.end()].isspace()
+        ):
             c_end = trm.end()
-            while c_end < end_limit and not prot[c_end] and text[c_end] in _EN_CLOSERS:
+            while c_end < end_limit and not prot[c_end] and text[c_end] in closers:
                 c_end += 1
         ws_end = c_end
         while ws_end < end_limit and text[ws_end].isspace():
             ws_end += 1
-        has_ws = ws_end > c_end
         tail = text[ws_end:end_limit]
         next_ch = tail[0] if tail else ""
 
-        if ch == "." and _is_en_abbrev_dot(text, i, next_ch):
-            i = c_end
-            continue
-
-        do_split = (
-            not next_ch
-            or (
-                has_ws
-                and (
-                    next_ch.isupper()
-                    or is_cjk_cp(ord(next_ch))
-                    or next_ch in "\"'“‘("
-                    or bool(_POST_PUNCT_PH_RX.match(tail))
-                    or bool(_POST_PUNCT_CMD_RX.match(tail))
-                    or _starts_sent_cite(tail)
-                    or bool(_EN_RUNIN_RX.match(text, ws_end, end_limit))
-                )
-            )
-            or (
-                not has_ws
-                and (
-                    bool(_POST_PUNCT_PH_RX.match(tail))
-                    or bool(_POST_PUNCT_CMD_RX.match(tail))
-                    or is_cjk_cp(ord(next_ch))
-                    or (c_end > p_end and next_ch.isupper())
-                )
-            )
-        )
-
-        if do_split:
-            seg = _trim_span(text, start, c_end)
-            if seg is not None:
-                spans.append(seg)
-            start = ws_end
-            rm2 = _EN_RUNIN_RX.match(text, start, end_limit)
-            if rm2 is not None and rm2.end() < end_limit:
-                spans.append((rm2.start(), rm2.end()))
-                start = rm2.end()
-                while start < end_limit and text[start].isspace():
-                    start += 1
-                i = start
+        if ch in ".!?":
+            if ch == "." and is_en_abbrev_dot(text, i, next_ch):
+                i = c_end
                 continue
-            i = start
-            continue
-        i = c_end
+            if not _ascii_split_allowed(
+                is_zh=is_zh,
+                tail=tail,
+                next_ch=next_ch,
+                has_ws=ws_end > c_end,
+                after_closer=c_end > p_end,
+                text=text,
+                ws_end=ws_end,
+                end_limit=end_limit,
+            ):
+                i = c_end
+                continue
+
+        seg = trim_span(text, start, c_end)
+        if seg is not None:
+            spans.append(seg)
+        start = ws_end
+        rm2 = runin_rx.match(text, start, end_limit)
+        if rm2 is not None and rm2.end() < end_limit:
+            spans.append((rm2.start(), rm2.end()))
+            start = rm2.end()
+            while start < end_limit and text[start].isspace():
+                start += 1
+        i = start
 
     if start < end_limit:
-        seg = _trim_span(text, start, end_limit)
+        seg = trim_span(text, start, end_limit)
         if seg is not None:
             spans.append(seg)
     return spans or [trimmed]
+
+
+def split_en_source(text: str, kind: str = "para") -> list[tuple[int, int]]:
+    """LaTeX 感知英文分句 → 源串内的 ``(start, end)`` 字符区间列表。"""
+    return split_sentences(text, kind, lang="en")
+
+
+def split_zh_source(text: str, kind: str = "para") -> list[tuple[int, int]]:
+    """LaTeX 感知中文分句 → 源串内的 ``(start, end)`` 字符区间列表。"""
+    return split_sentences(text, kind, lang="zh")
 
 
 __all__ = [
     "MAX_SENT_GROUPS",
     "PROSE_KINDS",
     "TLXS_SEQ_STRIDE",
-    "_POST_PUNCT_CMD_RX",
-    "_POST_PUNCT_PH_RX",
-    "_TRAIL_REF_RX",
-    "_build_protected_mask",
-    "_is_en_abbrev_dot",
-    "_trim_span",
+    "build_protected_mask",
+    "is_en_abbrev_dot",
     "normalize_sent_groups",
     "split_en_source",
+    "split_sentences",
+    "split_zh_source",
     "trim_span",
 ]

@@ -28,7 +28,7 @@ from texlate.compile.taxonomy import (
     classify_parsed_log,
     err_candidates,
 )
-from texlate.core.texlog import ParsedLog, parse_comp_log
+from texlate.compile.texlog import ParsedLog, parse_comp_log
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

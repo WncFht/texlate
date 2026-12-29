@@ -10,6 +10,7 @@ model 数据层五名兼容再出口（``ARG_TRANSPARENT_ENVS`` 等）驻本叶�
 from __future__ import annotations
 
 from texlate.core.texscan import DEAD_ENVS as _DEAD_ENVS
+from texlate.core.texscan import MATH_ENVS as _MATH_ENVS
 from texlate.core.texscan import VERBATIM_ENVS as _VERBATIM_ENVS
 
 # 兼容再出口：定义已上归 model 数据层
@@ -51,37 +52,8 @@ DISPLAY_MATH_ENVS = {
 }
 DISPLAY_MATH_ENVS |= {e + "*" for e in list(DISPLAY_MATH_ENVS)}
 
-# 数学环境族 → [[DMATH_n]] / [[MATH_n]]（含 * 变体）
-MATH_ENVS = {
-    "equation",
-    "align",
-    "gather",
-    "multline",
-    "flalign",
-    "alignat",
-    "eqnarray",
-    "subequations",
-    "IEEEeqnarray",
-    "dmath",
-    "empheq",
-    "math",
-    "displaymath",
-    "cases",
-    "split",
-    "gathered",
-    "aligned",
-    "alignedat",
-    "array",
-    "matrix",
-    "pmatrix",
-    "bmatrix",
-    "vmatrix",
-    "Bmatrix",
-    "smallmatrix",
-    "equationarray",
-    "xxalignat",
-}
-MATH_ENVS |= {e + "*" for e in list(MATH_ENVS)}
+# 数学环境族 → [[DMATH_n]] / [[MATH_n]]（含 * 变体，单源在 texlate.core.texscan）
+MATH_ENVS = set(_MATH_ENVS)
 
 # 逐字环境：整体跳过，% 不是注释，内部不挖 caption
 # 名单单源在 texlate.core.texscan（逐字族 ∪ 失活族——对 scanner 都是不透体）

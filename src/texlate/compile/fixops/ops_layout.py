@@ -9,11 +9,11 @@ from texlate.compile.fixops._helpers import (
     inject_before_doc,
     rewrite_tree,
     source_contains,
-    splice_edits,
 )
 from texlate.compile.fixops.ops_fs import _NOT_APPLIED, _res
 from texlate.compile.layout import FLOAT_SIZING, relax_float_specs_text
 from texlate.compile.mask import visible_tex
+from texlate.core.text import apply_edits
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -126,7 +126,7 @@ def tabular_overfull_fit(
                 )
             )
         if edits:
-            ctx.write(f, splice_edits(t, edits))
+            ctx.write(f, apply_edits(t, edits))
             total += len(edits)
     if total:
         inject_before_doc(ctx, _SAFE_GRAPHICX_LOAD, sentinel="TeXlateTabFitGfx")

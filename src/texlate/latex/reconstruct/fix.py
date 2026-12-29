@@ -9,11 +9,11 @@ import re
 from typing import TYPE_CHECKING
 
 from texlate.core.nets import needs_seam_space
-from texlate.core.texscan import mask_tex
+from texlate.core.texscan import mask_tex, mask_tex_and_math
 from texlate.core.text import CJK_RANGES, is_cjk_cp
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket, ws_skip
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.tables import DISPLAY_MATH_ENVS, MATH_ENVS
+from texlate.latex.tables import DISPLAY_MATH_ENVS
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult, Span
@@ -106,93 +106,6 @@ def dblbrace_arg_fix(s: str) -> str:
 _CJK_MACRO_RX = re.compile(
     r"\\(?:cite[a-z*]*|mbox|(?:cref|Cref|ref|eqref)\*?)(?![a-zA-Z@])"
 )
-
-
-def _find_math_end(masked: str, start: int, close: str) -> int:
-    """从数学定界符之后起扫描到对应闭合定界符结尾（尊重反斜杠转义）。"""
-    j, n = start, len(masked)
-    while j < n:
-        if masked[j] == "\\":
-            if masked.startswith(close, j):
-                return j + len(close)
-            j += 2
-            continue
-        if masked.startswith(close, j):
-            return j + len(close)
-        j += 1
-    return n
-
-
-#: 遮盖视图使用的数学环境名（单源取自 ``MATH_ENVS``，显式排除外层编号容器 ``subequations``）
-_MASK_MATH_ENV_BASE = sorted(
-    {e.rstrip("*") for e in MATH_ENVS if e.rstrip("*") != "subequations"},
-    key=len,
-    reverse=True,
-)
-_MASK_MATH_BEGIN_RX = re.compile(
-    rf"\\begin\{{((?:{'|'.join(re.escape(e) for e in _MASK_MATH_ENV_BASE)})\*?)\}}"
-)
-
-
-def _find_math_env_end(masked: str, body_start: int, env: str) -> int:
-    r"""从 ``\begin{env}`` 之后扫描到配对 ``\end{env}`` 结尾（支持同名嵌套，未闭合则到 EOF）。"""
-    open_tok = f"\\begin{{{env}}}"
-    close_tok = f"\\end{{{env}}}"
-    depth = 1
-    j, n = body_start, len(masked)
-    while j < n:
-        if masked[j] == "\\":
-            if not is_escaped_bs(masked, j):
-                if masked.startswith(open_tok, j):
-                    depth += 1
-                    j += len(open_tok)
-                    continue
-                if masked.startswith(close_tok, j):
-                    depth -= 1
-                    j += len(close_tok)
-                    if depth == 0:
-                        return j
-                    continue
-            j += 2
-            continue
-        j += 1
-    return n
-
-
-def _mask_tex_and_math(s: str) -> str:
-    r"""在 ``mask_tex`` 基础上额外等长遮盖 ``$...$`` / ``$$...$$`` / ``\(...\)`` / ``\[...\]`` 与 ``MATH_ENVS``。"""
-    masked = mask_tex(s)
-    out = list(masked)
-    i, n = 0, len(masked)
-    while i < n:
-        ch = masked[i]
-        close: str | None = None
-        body_start = i
-        if ch == "\\":
-            if i + 1 < n and masked[i + 1] in ("(", "["):
-                close = "\\)" if masked[i + 1] == "(" else "\\]"
-                body_start = i + 2
-            elif (
-                masked.startswith("\\begin{", i)
-                and (em := _MASK_MATH_BEGIN_RX.match(masked, i)) is not None
-            ):
-                end = _find_math_env_end(masked, em.end(), em.group(1))
-                out[i:end] = "\x00" * (end - i)
-                i = end
-                continue
-            else:
-                i += 2
-                continue
-        elif ch == "$":
-            close = "$$" if i + 1 < n and masked[i + 1] == "$" else "$"
-            body_start = i + len(close)
-        if close is None:
-            i += 1
-            continue
-        end = _find_math_end(masked, body_start, close)
-        out[i:end] = "\x00" * (end - i)
-        i = end
-    return "".join(out)
 
 
 def _scan_macro_end(masked: str, start: int) -> int | None:
@@ -594,12 +507,12 @@ _CJK_MIXED_PAREN_RX = re.compile(
 def cjk_mixed_paren_fix(s: str) -> str:
     r"""修复短 ASCII 标签的半全角混配括号（如 ``(a）`` → ``(a)``、``（i)`` → ``(i)``）。
 
-    在 ``_mask_tex_and_math`` 遮盖视图上定位（注释/verbatim/数学体均不动），
+    在 ``mask_tex_and_math`` 遮盖视图上定位（注释/verbatim/数学体均不动），
     内容禁止包含括号字符，天然豁免 ``（图 1(b)）`` 等合法嵌套括号。
     """
     if "（" not in s and "）" not in s:
         return s
-    masked = _mask_tex_and_math(s)
+    masked = mask_tex_and_math(s)
     edits: list[tuple[int, int, str]] = []
     for m in _CJK_MIXED_PAREN_RX.finditer(masked):
         start, end = m.start(), m.end()
@@ -624,7 +537,7 @@ def cjk_macro_space_fix(s: str) -> str:
     """
     if "\\" not in s or (" " not in s and "\t" not in s and "~" not in s):
         return s
-    masked = _mask_tex_and_math(s)
+    masked = mask_tex_and_math(s)
     dels: list[tuple[int, int]] = []
     for m in _CJK_MACRO_RX.finditer(masked):
         if (before := _space_run_before(s, masked, m.start())) is not None:
@@ -728,14 +641,14 @@ def cjk_punct_macro_break_fix(s: str) -> str:
     ``\hskip 0pt\relax`` 在不断行时零视觉变化，在需要断行时可彻底消除 overfull hbox。
 
     安全边界：
-    - 使用 ``_mask_tex_and_math`` 跳过注释、verbatim 与行内/显示数学；
+    - 使用 ``mask_tex_and_math`` 跳过注释、verbatim 与行内/显示数学；
     - 额外跳过章节标题/``\title``/``\author``/``\pdfbookmark``/``\texorpdfstring`` 等
       PDF 字符串/书签宏参数区；
     - 仅当标点紧邻目标宏（前面不是 ``\hskip``/``\hspace``/``\allowbreak``）时触发，严格幂等。
     """
     if "\\" not in s or not any(ch in s for ch in "、；，。："):
         return s
-    masked = _mask_pdfstring_args(_mask_tex_and_math(s), s)
+    masked = _mask_pdfstring_args(mask_tex_and_math(s), s)
     hits: list[int] = []
     for m in _CJK_PUNCT_MACRO_BREAK_RX.finditer(masked):
         pos = m.end()

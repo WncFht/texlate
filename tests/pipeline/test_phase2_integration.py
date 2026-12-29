@@ -15,7 +15,7 @@ from texlate.channels import probe as ch_probe
 from texlate.channels import schema as ch_schema
 from texlate.compile.engine import prepare_build
 from texlate.compile.fixops.types import FixContext
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 from texlate.latex.api import parse_tex
 from texlate.latex.model import Chunk, ScanResult, Span
 from texlate.latex.reconstruct import reconstruct, seq_mark_issues, strip_seq_marks

@@ -153,7 +153,7 @@ class TestRunFatalLedger:
 
         monkeypatch.setattr(pl.AuthGate, "record", _gated)
 
-        chunks = [_chunk(f"c{i}") for i in range(4)]
+        chunks = [pl.ChunkIn(f"c{i}", f"Hello world {i}.", "para") for i in range(4)]
         with pytest.raises(exc_cls) as ei:
             _run(p, chunks)
         assert ei.value is boom  # 重抛的是注入实例本身
@@ -178,7 +178,7 @@ class TestRunFatalLedger:
             config=pl.PipelineConfig(concurrency=1, batch_max_items=1),
             on_result=_gated_emit,
         )
-        chunks = [_chunk(f"c{i}") for i in range(4)]
+        chunks = [pl.ChunkIn(f"c{i}", f"Hello world {i}.", "para") for i in range(4)]
         with pytest.raises(KeyboardInterrupt) as ei:
             _run(p, chunks)
         assert ei.value is boom

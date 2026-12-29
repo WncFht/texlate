@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from conftest import MINI_TEX, RecordingEngine
 
 from texlate.compile.engine import CompRes
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
 from texlate.pipeline.tex import (
     apply_fix_overlay,

@@ -1,6 +1,6 @@
 r"""编译错误分类器与归因桶（``compile/taxonomy.py``）。
 
-消费 ``core.texlog.ParsedLog`` 与 ``compile/taxonomy_rules.py`` 中的规则表，
+消费 ``compile.texlog.ParsedLog`` 与 ``compile/taxonomy_rules.py`` 中的规则表，
 为 ``compile/judge.py``、``compile/fixloop.py`` 和 ``pipeline/logfix.py`` 提供统一的
 错误分类与归因桶匹配。
 """
@@ -19,7 +19,7 @@ from texlate.compile.taxonomy_rules import (
     WARN_CATEGORIES,
     TaxonomyRule,
 )
-from texlate.core.texlog import L_NUM_ROW_SRC, ParsedLog, is_runaway_output
+from texlate.compile.texlog import L_NUM_ROW_SRC, ParsedLog, is_runaway_output
 
 if TYPE_CHECKING:
     from collections.abc import Callable

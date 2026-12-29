@@ -1,7 +1,7 @@
 r"""L0 编译沙箱与子进程 runner（合并原 ``compile/sandbox.py`` + ``compile/proc.py``）。
 
 - 工具发现 ``find_tool``（``shutil.which`` + macOS 常见 TeX/brew 落点，零向上依赖）；
-- env **白名单**（``_ENV_PASS_EXACT`` + ``_ENV_KEEP_PREFIXES`` 含 ``HJFY_``/``TEXFORMATS`` + ``_ENV_FORCED``）；
+- env **白名单**（``_ENV_PASS_EXACT`` + ``ENV_KEEP_PREFIXES`` 含 ``HJFY_``/``TEXFORMATS`` + ``_ENV_FORCED``）；
 - macOS ``sandbox-exec`` + Linux ``bwrap``（支持 ``extra_read`` 只读挂入、``extra_rw`` 读写挂入、``cache_root()``）；
 - 子进程执行件 ``run_process``（进程组隔离/单调钟排干环/超时 killpg/POSIX rlimits/``_RunawaySentry`` 活哨）。
 """
@@ -25,19 +25,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.config import (
-    _ENV_KEEP_PREFIXES,
+    ENV_KEEP_PREFIXES,
     ENV_NO_BWRAP,
     env_flag,
     filtered_env,
 )
 from texlate.core.fs import cache_root
-from texlate.core.texlog import (
-    _RUNAWAY_PAGE_MAX,
-    _RUNAWAY_PAGE_RX,
-    _RUNAWAY_VBOX_DENSITY,
-    _RUNAWAY_VBOX_MIN,
-    _RUNAWAY_VBOX_RX,
-)
 
 if sys.platform != "win32":
     import resource
@@ -48,25 +41,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
-    "_BWRAP_ENV_RO",
-    "_BWRAP_ENV_RW",
-    "_BWRAP_SYS_RO",
-    "_ENV_FORCED",
-    "_ENV_PASS_EXACT",
-    "_ENV_PASS_PREFIX",
-    "_RLIMIT_AS_BYTES",
-    "_RLIMIT_CPU_FLOOR",
-    "_RLIMIT_NOFILE",
-    "_SENTRY_KEEP",
-    "_RunawaySentry",
-    "_apply_sandbox",
-    "_bwrap_capable",
-    "_bwrap_mounts",
-    "_bwrap_wrap",
-    "_cap_rlimit",
-    "_kpathsea_dirs",
-    "_rc_to_signal",
-    "_texmfdist",
     "child_env",
     "find_tool",
     "isolated_bwrap_wrap",
@@ -124,6 +98,12 @@ def _rlimit_preexec(timeout: float) -> Callable[[], None] | None:
     return _install
 
 
+#: ``Overfull \vbox ... while \output is active`` —— 输出例程死循环标记。
+_RUNAWAY_VBOX_RX: Final = re.compile(r"Overfull \\vbox[^\n]*while \\output is active")
+_RUNAWAY_VBOX_MIN: Final = 30
+_RUNAWAY_PAGE_RX: Final = re.compile(r"\[\d+\]")
+_RUNAWAY_PAGE_MAX: Final = 10_000
+_RUNAWAY_VBOX_DENSITY: Final = 4
 _CANCEL_POLL_S = 0.5
 _READ_CHUNK = 65536
 _SENTRY_TAIL_CAP: Final = 65536
@@ -383,8 +363,8 @@ _ENV_PASS_EXACT = {
     "SOURCE_DATE_EPOCH",
 }
 
-#: 透传父进程的 env 前缀（单源 ``core.config._ENV_KEEP_PREFIXES``，含 ``HJFY_`` / ``TEXFORMATS``）。
-_ENV_PASS_PREFIX: Final[tuple[str, ...]] = _ENV_KEEP_PREFIXES
+#: 透传父进程的 env 前缀（单源 ``core.config.ENV_KEEP_PREFIXES``，含 ``HJFY_`` / ``TEXFORMATS``）。
+_ENV_PASS_PREFIX: Final[tuple[str, ...]] = ENV_KEEP_PREFIXES
 
 _ENV_FORCED = {
     "openin_any": "p",

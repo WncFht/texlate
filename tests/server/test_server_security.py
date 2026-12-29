@@ -24,7 +24,7 @@ from conftest import (
 from starlette.testclient import TestClient
 
 from texlate.compile.engine import CompRes
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 from texlate.pipeline.share import cache_key_for, cache_scope
 from texlate.server.logredact import RedactFilter, install_log_scrub
 from texlate.server.runner import RunContext, Secrets, make_segment_cache

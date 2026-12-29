@@ -13,11 +13,7 @@ from texlate.core.encoding import (
     decode_tex_with,
     sniff_tex_encoding,
 )
-from texlate.core.nets import (
-    bare_cs_net,
-    cs_events_spans,
-    lev_capped,
-)
+from texlate.core.nets import cs_events_spans
 from texlate.core.texscan import (
     AUX_CITEKEY_RE,
     BIBITEM_KEY_RE,
@@ -26,6 +22,10 @@ from texlate.core.texscan import (
     LOADER_CMDS,
     mask_comments,
     mask_tex,
+)
+from texlate.xlat.validate._nets import (
+    bare_cs_net,
+    lev_capped,
 )
 
 

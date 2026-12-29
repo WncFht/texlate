@@ -24,7 +24,7 @@ from texlate.core.texscan import (
     DOCSTYLE_RX,
     INPUT_BARE_RX,
     INPUT_BRACED_RX,
-    clean_decl_name,
+    iter_input_args,
     mask_tex,
 )
 
@@ -124,21 +124,6 @@ def _filecontents_bodies(kept: str) -> dict[str, str]:
     return out
 
 
-def _iter_input_args(vis: str) -> Iterator[tuple[re.Match[str], str | None]]:
-    r"""``\input`` 族 braced+bare 两形命中流：``(match, clean_decl_name(arg))``。
-
-    ``_walk_inputs``/probe ``_scan_inputs``/inject ``_input_hop_targets``
-    同款扫描——``match["verb"]`` 留给消费方判 ``\InputIfFileExists``
-    optional 与 ``\include`` 分流；噪声名（控制序列/括号/注释符）以
-    ``None`` 原样 yield，由消费方跳过。
-    """
-    for match in (
-        *INPUT_BRACED_RX.finditer(vis),
-        *INPUT_BARE_RX.finditer(vis),
-    ):
-        yield match, clean_decl_name(match["arg"])
-
-
 def _input_names(name: str) -> Iterator[str]:
     r"""``\input``/``\include`` 声明名 → 候选文件名流（kpathsea 序）。
 
@@ -220,7 +205,7 @@ def _walk_inputs(
     queue = list(seeds)
     while queue and len(seen) <= _MASS_FILE_CAP:
         src, vis = queue.pop()
-        for _match, name in _iter_input_args(vis):
+        for _match, name in iter_input_args(vis):
             if name is None:
                 continue
             tgt = _resolve_input(root, src.parent, name)

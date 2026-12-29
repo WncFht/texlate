@@ -21,7 +21,7 @@ from functools import lru_cache
 from typing import Final
 
 from texlate.core.texscan import _MEMO_MAX_INPUT, _MEMO_MAXSIZE, mask_tex
-from texlate.core.text import _in_ranges, _merge_ranges, is_cjk_cp
+from texlate.core.text import in_ranges, is_cjk_cp, merge_intervals
 
 log = logging.getLogger(__name__)
 
@@ -347,7 +347,7 @@ _CJK_DECLARED: Final = frozenset(
 #: 专属面区间：假名（0x3040-0x30FF）/谚文音节 + 字母。gb18030 误吃 SJIS
 #: 只产表意字——命中这些面即族铁证。
 _KANA_HANGUL_RANGES: Final = ((0x3040, 0x30FF), (0x1100, 0x11FF), (0xAC00, 0xD7AF))
-_KANA_MERGED: Final = _merge_ranges(_KANA_HANGUL_RANGES)
+_KANA_MERGED: Final = tuple(merge_intervals(_KANA_HANGUL_RANGES, gap=1))
 _KANA_LOS: Final = tuple(lo for lo, _ in _KANA_MERGED)
 _CJK_CHAR_SCORE: Final = 1.0
 _KANA_HANGUL_BONUS: Final = 4.0
@@ -365,7 +365,7 @@ def _cjk_decode_score(text: str) -> float:
         cp = ord(ch)
         if _char_class(ch) == "cjk":
             score += _CJK_CHAR_SCORE
-        if _in_ranges(cp, _KANA_LOS, _KANA_MERGED):
+        if in_ranges(cp, _KANA_LOS, _KANA_MERGED):
             score += _KANA_HANGUL_BONUS
         elif ch == "\ufffd":
             score += _CJK_FFFD_PENALTY

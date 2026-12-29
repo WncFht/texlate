@@ -10,7 +10,7 @@ from texlate.compile.fixops.types import FixActionResult, FixContext, FixRule
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
-    from texlate.core.texlog import ParsedLog
+    from texlate.compile.texlog import ParsedLog
 
 __all__ = [
     "GATE_RULES",

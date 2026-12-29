@@ -1,6 +1,6 @@
 r"""唯一编译结果裁决内核（``compile/judge.py``）。
 
-直接消费 ``CompRes.parsed_log``（由 ``core.texlog.parse_comp_log`` 单遍产出），
+直接消费 ``CompRes.parsed_log``（由 ``compile.texlog.parse_comp_log`` 单遍产出），
 彻底消除二次日志重扫与 ``cjkmap`` 耦合：
 
     clean = ① 有非空 PDF ∧ 无超时/信号杀/驱动 fatal
@@ -24,14 +24,16 @@ from texlate.compile.taxonomy import (
     classify_head,
     classify_parsed_log,
 )
-from texlate.core.diagnostic import REDLINES_BY_ID, LayerSpec, name_pattern
-from texlate.core.sandbox import find_tool, run_process
-from texlate.core.texlog import (
+from texlate.compile.texlog import (
+    REDLINES_BY_ID,
+    LayerSpec,
     ParsedLog,
     is_runaway_output,
     log_text_of,
+    name_pattern,
     parse_comp_log,
 )
+from texlate.core.sandbox import find_tool, run_process
 from texlate.core.texscan import CITE_FAMILY_RE, CMD_BOUNDARY, live_tex
 from texlate.core.text import CJK_RX
 
@@ -150,7 +152,7 @@ def pdf_text_stats(pdf: Path, *, timeout: float = 60.0) -> tuple[int, int] | Non
 
 def count_missing_chars(log_text: str) -> int:
     """通过单遍 ``parse_log_text`` 计算净缺字数（已扣 nullfont 与 C0 扫掠）。"""
-    from texlate.core.texlog import parse_log_text  # noqa: PLC0415
+    from texlate.compile.texlog import parse_log_text  # noqa: PLC0415
 
     return parse_log_text(log_text).warnings.misschar_gate
 
@@ -319,7 +321,7 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
 ) -> Verdict:
     """``CompRes`` → 唯一终态裁决 ``Verdict``（零二次日志解析）。"""
     if log_text and res.parsed_log is None:
-        from texlate.core.texlog import parse_log_text  # noqa: PLC0415
+        from texlate.compile.texlog import parse_log_text  # noqa: PLC0415
 
         pl = parse_log_text(log_text, project_root=res.workdir)
     else:

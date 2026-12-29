@@ -10,7 +10,6 @@ import re
 from difflib import SequenceMatcher
 from itertools import pairwise
 
-from texlate.compile.align.sent_split import _is_en_abbrev_dot
 from texlate.compile.align.stream import (
     CharStreamGeom,
     LineGeom,
@@ -18,7 +17,9 @@ from texlate.compile.align.stream import (
     _tex_strip,
 )
 from texlate.core.nets import PH_RX
+from texlate.core.sent_split import is_en_abbrev_dot
 from texlate.core.text import is_cjk_cp
+from texlate.core.text import merge_intervals as _merge_intervals
 
 #: 矩形整数缩放因子（0..10000 对应 0%..100%）
 _SCALE = 10000
@@ -138,20 +139,6 @@ def _find_anchor_pos(
 
 
 # ---------------------------------------------------------------- 区间与空洞
-
-
-def _merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    if not intervals:
-        return []
-    ivs = sorted(intervals)
-    out = [ivs[0]]
-    for a, b in ivs[1:]:
-        pa, pb = out[-1]
-        if a <= pb:
-            out[-1] = (pa, max(pb, b))
-        else:
-            out.append((a, b))
-    return out
 
 
 def _subtract_holes(
@@ -306,7 +293,7 @@ def _is_geom_sent_end(geom: CharStreamGeom, lid: int, idx: int, kind: str) -> bo
     next_non_ws = (
         geom.lines[nxt_pos[0]].chars[nxt_pos[1]].c if nxt_pos is not None else ""
     )
-    if _is_en_abbrev_dot(local, idx - lo, next_non_ws):
+    if is_en_abbrev_dot(local, idx - lo, next_non_ws):
         return False
     return kind != "zh" or (
         not next_non_ws

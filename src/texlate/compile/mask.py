@@ -18,6 +18,7 @@ from texlate.core.texscan import (
     mask_comments,
     mask_tex,
 )
+from texlate.core.text import apply_edits as _apply_edits
 from texlate.latex.chars import match_brace
 
 #: 归一化层逐文件手术的扩展名集（.tex 之外，作者自带 .sty/.cls 同样要改）。
@@ -62,7 +63,4 @@ def group_end(s: str, pos: int) -> int:
 
 def apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
     """逆序回放 `(start, end, replacement)` 编辑列表；删除类编辑补回换行保行号。"""
-    for start, end, replacement in sorted(edits, reverse=True):
-        newlines = text[start:end].count("\n") - replacement.count("\n")
-        text = text[:start] + replacement + "\n" * newlines + text[end:]
-    return text
+    return _apply_edits(text, edits, preserve_lines=True)

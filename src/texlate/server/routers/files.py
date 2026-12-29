@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 import stat as stat_mod
 from typing import TYPE_CHECKING
 
@@ -14,6 +13,7 @@ from typing import TYPE_CHECKING
 from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import FileResponse, JSONResponse
 
+from texlate.core.fs import safe_filename
 from texlate.server._common import confine_task_path
 from texlate.server.http import _json_error
 from texlate.server.runner import KIND_URL, URL_KIND
@@ -136,7 +136,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         headers = None
         if download:
             # 旧式 arxiv_id 含 '/'（hep-th/9901001）——filename 白名单化防畸形 header
-            stem = re.sub(r"[^A-Za-z0-9_.+-]", "_", str(row.get("arxiv_id") or task_id))
+            stem = safe_filename(str(row.get("arxiv_id") or task_id), strip_dirs=False)
             headers = {
                 "Content-Disposition": (f'attachment; filename="texlate-{stem}-{kind}"')
             }

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from texlate.core.nets import (
+from texlate.xlat.validate._nets import (
     bare_cs_net,
     dangerous_cs_net,
     ph_in_cs_net,

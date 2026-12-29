@@ -9,7 +9,7 @@ from texlate.compile.engine.base import CompRes, EngineFamily
 from texlate.compile.fixloop import run_fixloop
 from texlate.compile.fixops import _helpers as fix_helpers
 from texlate.compile.fixops.types import FixContext
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

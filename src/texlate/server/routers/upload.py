@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import re
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 # FastAPI 注册期 eval_str 解析端点签名注解——Request/Response 须驻运行时
 from fastapi import Request, Response  # noqa: TC002
 
 from texlate.compile.toolchain import find_tool
+from texlate.core.fs import safe_filename
 from texlate.server.http import (
     _FILENAME_MAX,
     UploadPart,
@@ -27,6 +26,8 @@ from texlate.server.store import new_task_id
 from texlate.server.upload import sniff_upload_path
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fastapi import FastAPI
 
     from texlate.server.routers.deps import AppDeps
@@ -89,7 +90,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             # re.sub 白名单放行 ``.``——``..`` 原样幸存会打成目录写（500+
             # 孤儿 task 目录），建行前先拒。>255B 名（NAME_MAX）会让落盘
             # 提前拒绝超长文件名，避免落盘时触发 ENAMETOOLONG 导致 500。
-            safe = re.sub(r"[^A-Za-z0-9_.+-]", "_", Path(filename).name)
+            safe = safe_filename(filename)
             if safe in (".", "..") or len(safe) > _FILENAME_MAX:
                 raise _api_error(
                     400, f"unsafe filename: {filename!r}", "invalid_request"

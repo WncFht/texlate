@@ -6,9 +6,8 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from texlate.core.texscan import mask_comments
+from texlate.core.texscan import mask_comments, mask_tex_and_math
 from texlate.latex.chars import match_brace
-from texlate.latex.reconstruct.fix import _mask_tex_and_math
 from texlate.xlat.placeholders import ANY_PH_RX
 from texlate.xlat.validate.report import Issue, Severity
 
@@ -35,7 +34,7 @@ def _bare_count(text: str) -> int:
     text = ANY_PH_RX.sub(" ", text)
     if "_" not in text:
         return 0
-    masked = _mask_tex_and_math(text)
+    masked = mask_tex_and_math(text)
     count = end = 0
     for m in _TEXT_TOKEN.finditer(masked):
         if m.start() < end:

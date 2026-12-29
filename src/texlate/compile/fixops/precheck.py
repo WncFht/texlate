@@ -7,13 +7,13 @@ import re
 import tarfile
 from typing import TYPE_CHECKING, Final
 
-from texlate.compile.fixops._helpers import rewrite_tree, safe_wdir_target, splice_edits
+from texlate.compile.fixops._helpers import rewrite_tree, safe_wdir_target
 from texlate.compile.fixops.slotrev import revert_file_slots
 from texlate.compile.fixops.types import FixActionResult, FixContext, FixRule
 from texlate.compile.mask import visible_tex
 from texlate.compile.prepare import iter_project_files
 from texlate.core.texscan import BEGIN_DOC_RX, END_DOC_RX
-from texlate.core.text import CJK_RX
+from texlate.core.text import CJK_RX, apply_edits
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -133,7 +133,7 @@ def _strip_subfile_docclass(text: str) -> str | None:
     m_end = END_DOC_RX.search(vis, m_bgn.end())
     if m_end is not None:
         edits.append((m_end.start(), m_end.end(), "% texlate: stripped subfile end\n"))
-    return splice_edits(text, edits)
+    return apply_edits(text, edits)
 
 
 def subfile_docclass_strip(

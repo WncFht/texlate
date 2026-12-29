@@ -27,7 +27,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from texlate.core.encoding import decode_tex
-from texlate.core.fs import _tar_disguised
+from texlate.core.fs import is_tar_disguised
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DEAD_ENVS,
@@ -149,7 +149,7 @@ def _resolve(
 def read_input_blob(path: str) -> bytes:
     r"""``\input`` 目标字节读取 + tar 伪装闸（``_read_file``/v2 gullet 共用）。"""
     blob = Path(path).read_bytes()
-    if _tar_disguised(blob):
+    if is_tar_disguised(blob):
         # tar 伪装件——成员字节经 decode_tex（永不抛）解出假散文，内联进
         # 展平输出即污染翻译面；按 OSError 走 missing_input 非展开退回
         raise OSError(errno.EINVAL, "tar archive disguised as tex", path)

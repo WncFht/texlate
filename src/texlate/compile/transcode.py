@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.mask import TEX_SOURCE_SUFFIXES
+from texlate.compile.texlog import DOS_EPS_MAGIC, PS_GRAPHIC_EXTS
 from texlate.core.encoding import EncodingVerdict, decode_tex, decode_tex_with
-from texlate.core.fs import _tar_disguised
-from texlate.core.texlog import DOS_EPS_MAGIC, PS_GRAPHIC_EXTS
+from texlate.core.fs import is_tar_disguised
 
 if TYPE_CHECKING:
     from collections.abc import Container, Iterator
@@ -176,7 +176,7 @@ def read_tex_bytes(path: Path) -> bytes | None:
         blob = path.read_bytes()
     except OSError:
         return None
-    return None if _tar_disguised(blob) else blob
+    return None if is_tar_disguised(blob) else blob
 
 
 def read_tex_safe(path: Path) -> str | None:

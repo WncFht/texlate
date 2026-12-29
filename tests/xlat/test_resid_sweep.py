@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.core.nets import _RESID_EN_MIN_LATIN
 from texlate.xlat.resid import (
     _CACHE_ROLE,
     _clean_zh,
@@ -26,6 +25,7 @@ from texlate.xlat.resid import (
     sweep_tree,
 )
 from texlate.xlat.state import segment_key
+from texlate.xlat.validate._nets import RESID_EN_MIN_LATIN
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -428,7 +428,7 @@ def test_spans_node_anchor_enum_value_masked() -> None:
 
 def _latin_ok(s: str) -> bool:
     lat = sum(1 for c in s if c.isascii() and c.isalpha())
-    return lat >= _RESID_EN_MIN_LATIN
+    return lat >= RESID_EN_MIN_LATIN
 
 
 def test_clean_zh_gates() -> None:

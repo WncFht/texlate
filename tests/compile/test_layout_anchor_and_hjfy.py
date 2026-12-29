@@ -59,7 +59,7 @@ from texlate.compile.layout import (
     inject_anchor_preamble,
 )
 from texlate.compile.taxonomy import classify_parsed_log
-from texlate.core.texlog import parse_log_text
+from texlate.compile.texlog import parse_log_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
