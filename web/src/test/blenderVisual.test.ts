@@ -7,7 +7,14 @@ vi.mock("pdfjs-dist", () => ({
     AnnotationEditorType: { NONE: 0, HIGHLIGHT: 9 },
 }));
 
-import { Blender } from "../reader/pdf/blender";
+import {
+    DarkBlender,
+    resetDarkBlenderPoolsForTest,
+} from "../reader/pdf/blender";
+import { applyPdfTheme } from "../reader/pdf/pdfTheme";
+import { paperRenderMode, resolvePaper } from "../theme/palette";
+import { paperTheme } from "../theme/preferences";
+import { PAPER_THEMES, type PaperThemeChoice } from "../theme/catalog";
 import {
     clampSideWidth,
     PdfSidebar,
@@ -57,13 +64,16 @@ function rgbToLab(hex: string): [number, number, number] {
 
 function makeCtx() {
     let fill = "#000000";
+    const alphaStack: number[] = [];
     const ctx: Record<string, unknown> = {
         canvas: { width: 800, height: 1000 },
         globalAlpha: 1,
         globalCompositeOperation: "source-over",
         lineWidth: 1,
-        save: vi.fn(),
-        restore: vi.fn(),
+        save: vi.fn(() => alphaStack.push(ctx.globalAlpha as number)),
+        restore: vi.fn(() => {
+            if (alphaStack.length) ctx.globalAlpha = alphaStack.pop();
+        }),
         beginPath: vi.fn(),
         moveTo: vi.fn(),
         lineTo: vi.fn(),
@@ -106,14 +116,16 @@ function makeCtx() {
 
 afterEach(() => {
     document.body.innerHTML = "";
+    resetDarkBlenderPoolsForTest();
+    paperTheme.set("none");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
 
-describe("Blender gamut mapping and transparent image handling", () => {
+describe("DarkBlender gamut mapping, 64x64 probe, and 15-theme paperRenderMode", () => {
     it("暗纸面浅色底纹（L > 85）平滑压暗而非拉到 L≈78", () => {
         const { ctx, getFill } = makeCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#17140f",
             foreground: "#e6ddcb",
         });
@@ -129,7 +141,7 @@ describe("Blender gamut mapping and transparent image handling", () => {
 
     it("onedark 暗纸面浅色底纹保留色阶且不低于背景亮度", () => {
         const { ctx, getFill } = makeCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#282c34",
             foreground: "#abb2bf",
         });
@@ -150,7 +162,7 @@ describe("Blender gamut mapping and transparent image handling", () => {
 
     it("#0000ff 经二分彩度色域映射保持 Lab 色相角（不硬裁切偏紫）", () => {
         const { ctx, getFill } = makeCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#17140f",
             foreground: "#e6ddcb",
         });
@@ -211,7 +223,7 @@ describe("Blender gamut mapping and transparent image handling", () => {
         );
 
         const { ctx } = makeCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#17140f",
             foreground: "#e6ddcb",
         });
@@ -254,7 +266,7 @@ describe("Blender gamut mapping and transparent image handling", () => {
         );
 
         const { ctx, drawImage } = makeCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#17140f",
             foreground: "#e6ddcb",
         });
@@ -265,6 +277,157 @@ describe("Blender gamut mapping and transparent image handling", () => {
         expect(putImageData).not.toHaveBeenCalled();
         expect(drawImage).not.toHaveBeenCalled();
         blender.detach();
+    });
+
+    it("彩色照片仅走 64x64 探测画布并以 globalAlpha *= 0.85 直接透绘，不分配 scratchCanvas", () => {
+        const created: HTMLCanvasElement[] = [];
+        const colorPixels = new Uint8ClampedArray(64 * 64 * 4);
+        for (let i = 0; i < 64 * 64; i++) {
+            colorPixels[i * 4] = (i * 37) % 255;
+            colorPixels[i * 4 + 1] = (i * 71) % 255;
+            colorPixels[i * 4 + 2] = (i * 113) % 255;
+            colorPixels[i * 4 + 3] = 255;
+        }
+        const putImageData = vi.fn();
+        const mockCtx = {
+            clearRect: vi.fn(),
+            drawImage: vi.fn(),
+            getImageData: vi.fn(
+                (_x: number, _y: number, w: number, h: number) => ({
+                    data: colorPixels.slice(0, w * h * 4),
+                    width: w,
+                    height: h,
+                }),
+            ),
+            putImageData,
+        };
+        const origCreate = document.createElement.bind(document);
+        vi.spyOn(document, "createElement").mockImplementation(
+            (tag: string) => {
+                const el = origCreate(tag);
+                if (tag === "canvas") {
+                    created.push(el as HTMLCanvasElement);
+                    vi.spyOn(
+                        el as HTMLCanvasElement,
+                        "getContext",
+                    ).mockReturnValue(
+                        mockCtx as unknown as CanvasRenderingContext2D,
+                    );
+                }
+                return el;
+            },
+        );
+
+        const { ctx, drawImage } = makeCtx();
+        let observedAlpha = -1;
+        drawImage.mockImplementationOnce(() => {
+            observedAlpha = ctx.globalAlpha;
+        });
+        const blender = new DarkBlender(ctx, {
+            background: "#17140f",
+            foreground: "#e6ddcb",
+        });
+        blender.pageWidth = 800;
+        blender.pageHeight = 1000;
+        ctx.globalAlpha = 1;
+        ctx.drawImage(
+            { width: 1200, height: 900 } as HTMLCanvasElement,
+            10,
+            20,
+            400,
+            300,
+        );
+
+        // 仅创建 1 个 64x64 单例探测画布，未创建 scratchCanvas
+        expect(created).toHaveLength(1);
+        expect(created[0]!.width).toBe(64);
+        expect(created[0]!.height).toBe(64);
+        expect(putImageData).not.toHaveBeenCalled();
+        expect(observedAlpha).toBeCloseTo(0.85, 4);
+        expect(ctx.globalAlpha).toBe(1);
+        blender.detach();
+    });
+
+    it("全 15 套纸色渲染模式正确分治，且零 Blender 模式间 applyPdfTheme 0ms 跳过 reset/update", () => {
+        const expectedLight: PaperThemeChoice[] = [
+            "paper",
+            "sepia",
+            "flexoki",
+            "dawn",
+            "jade",
+            "snow",
+        ];
+        const expectedDark: PaperThemeChoice[] = [
+            "dark",
+            "onedark",
+            "github",
+            "mocha",
+            "rose",
+        ];
+        expect(paperRenderMode(resolvePaper("none"))).toBe("none");
+        expect(paperRenderMode(PAPER_THEMES.black)).toBe("css-invert");
+        expect(
+            paperRenderMode({ background: "#fafafa", foreground: "#111111" }),
+        ).toBe("css-multiply");
+        expect(
+            paperRenderMode({ background: "#141414", foreground: "#eeeeee" }),
+        ).toBe("dark-blend");
+        for (const id of expectedLight) {
+            expect(paperRenderMode(PAPER_THEMES[id]), id).toBe("css-multiply");
+        }
+        for (const id of expectedDark) {
+            expect(paperRenderMode(PAPER_THEMES[id]), id).toBe("dark-blend");
+        }
+
+        const reset = vi.fn();
+        const update = vi.fn();
+        const onThemeChanged = vi.fn();
+        const target = {
+            document: { getPage: vi.fn() },
+            viewer: {
+                _pages: [{ reset }],
+                update,
+            },
+            onThemeChanged,
+        };
+
+        // none -> sepia -> black -> none：零 Blender 模式间 0ms 跳过
+        for (const choice of ["none", "sepia", "black", "none"] as const) {
+            paperTheme.set(choice);
+            applyPdfTheme(target);
+        }
+        expect(reset).not.toHaveBeenCalled();
+        expect(update).not.toHaveBeenCalled();
+        expect(onThemeChanged).not.toHaveBeenCalled();
+
+        // none -> dark：跨 dark-blend 边界必须重置重绘
+        paperTheme.set("dark");
+        applyPdfTheme(target);
+        expect(reset).toHaveBeenCalledTimes(1);
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(onThemeChanged).toHaveBeenCalledTimes(1);
+
+        // dark -> dark：同色板不重复重置
+        applyPdfTheme(target);
+        expect(reset).toHaveBeenCalledTimes(1);
+
+        // dark -> onedark：暗色板变更必须重置重绘
+        paperTheme.set("onedark");
+        applyPdfTheme(target);
+        expect(reset).toHaveBeenCalledTimes(2);
+        expect(update).toHaveBeenCalledTimes(2);
+
+        // onedark -> sepia：跨 dark-blend 边界必须重置并卸载 Blender
+        paperTheme.set("sepia");
+        applyPdfTheme(target);
+        expect(reset).toHaveBeenCalledTimes(3);
+        expect(update).toHaveBeenCalledTimes(3);
+
+        // sepia -> black：再次回到零 Blender 模式间跳过
+        paperTheme.set("black");
+        applyPdfTheme(target);
+        expect(reset).toHaveBeenCalledTimes(3);
+        expect(update).toHaveBeenCalledTimes(3);
     });
 });
 

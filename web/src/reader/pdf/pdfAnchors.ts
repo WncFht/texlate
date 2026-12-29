@@ -79,6 +79,8 @@ export interface PdfPaneProps {
     side: DocId;
     active?: boolean;
     visible?: boolean;
+    dividerDragging?: boolean;
+    hasSentmap?: boolean;
     takeTargetPos?: () => Pos | undefined;
     /** 当前缩放值（例如 "page-width"、"page-fit"、"150%"），由 syncLayout 统一落地 */
     scaleValue?: string;

@@ -140,29 +140,21 @@ function filenameFromUrl(url: string): string {
     }
 }
 
-let sharedWorker: PDFWorker | null = null;
-let workerRefs = 0;
+type PdfWorkerSlot = "original" | "translated";
+const workers: Partial<Record<PdfWorkerSlot, PDFWorker>> = {};
 
-function acquirePdfWorker(): PDFWorker {
-    if (!sharedWorker) sharedWorker = new PDFWorker();
-    workerRefs++;
-    return sharedWorker;
+function getPdfWorker(slot: PdfWorkerSlot): PDFWorker {
+    return (workers[slot] ??= new PDFWorker());
 }
 
-function releasePdfWorker(): void {
-    if (workerRefs <= 0) return;
-    if (--workerRefs > 0 || !sharedWorker) return;
-    const w = sharedWorker;
-    sharedWorker = null;
-    try {
-        w.destroy();
-    } catch {
-        /* ignore */
-    }
+export function resetPdfWorkersForTest(): void {
+    delete workers.original;
+    delete workers.translated;
 }
 
 export function createPdfSession(opts: {
     url: string;
+    side?: PdfWorkerSlot;
     container: HTMLDivElement;
     viewerEl: HTMLDivElement;
     onReady?(doc: PDFDocumentProxy): void;
@@ -254,7 +246,7 @@ export function createPdfSession(opts: {
             setError(err instanceof Error ? err.message : String(err));
     };
 
-    const worker = acquirePdfWorker();
+    const worker = getPdfWorker(opts.side ?? "original");
     loadingTask = getDocument({
         url: opts.url,
         worker,
@@ -509,12 +501,7 @@ export function createPdfSession(opts: {
             if (loadingTask) {
                 const task = loadingTask;
                 loadingTask = null;
-                void task
-                    .destroy()
-                    .catch(() => undefined)
-                    .finally(releasePdfWorker);
-            } else {
-                releasePdfWorker();
+                void task.destroy().catch(() => undefined);
             }
         },
     };

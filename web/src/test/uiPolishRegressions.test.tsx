@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 
-import { Blender } from "../reader/pdf/blender";
+import { DarkBlender } from "../reader/pdf/blender";
 import { attachInspect, type InspectHandle } from "../reader/cmd/inspect";
 import { PopoverCard, type RectLike } from "../reader/cards/PopoverCard";
 import Dialog from "../components/Dialog";
@@ -92,10 +92,10 @@ function makeFakeCanvasCtx() {
     return ctx;
 }
 
-describe("Wave 3B: Blender averageLightness 溢出与 bgRects 512 上限", () => {
+describe("Wave 3B: DarkBlender averageLightness 溢出防护", () => {
     it("averageLightness 在 2,000 个纯白像素下不发生 32 位 >>> 0 截断溢出", () => {
         const ctx = makeFakeCanvasCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#1c1c1e",
             foreground: "#e5e5ea",
             invertImages: true,
@@ -109,62 +109,6 @@ describe("Wave 3B: Blender averageLightness 溢出与 bgRects 512 上限", () =>
             }
         ).averageLightness({ data });
         expect(avg).toBe(255);
-        blender.detach();
-    });
-
-    it("recordBgRect (fillRect) 超过 512 个矩形时清空 bgRects 并降级 hasUnknownFill=true", () => {
-        const ctx = makeFakeCanvasCtx();
-        const blender = new Blender(ctx, {
-            background: "#f6efe2",
-            foreground: "#2b251c",
-            invertImages: false,
-        });
-        const priv = blender as unknown as {
-            bgRects: unknown[];
-            hasUnknownFill: boolean;
-        };
-        ctx.fillStyle = "#336699";
-        for (let i = 0; i < 512; i++) {
-            ctx.fillRect(i, 0, 1, 1);
-        }
-        expect(priv.bgRects.length).toBe(512);
-        expect(priv.hasUnknownFill).toBe(false);
-
-        // 第 513 个触发上限：清空数组并置 hasUnknownFill
-        ctx.fillRect(512, 0, 1, 1);
-        expect(priv.bgRects.length).toBe(0);
-        expect(priv.hasUnknownFill).toBe(true);
-
-        // 后续不再无界增长
-        ctx.fillRect(513, 0, 1, 1);
-        expect(priv.bgRects.length).toBe(0);
-        blender.detach();
-    });
-
-    it("customDrawImage 同样走 pushBgRect 512 上限，不会无界累积 bgRects", () => {
-        const ctx = makeFakeCanvasCtx();
-        const blender = new Blender(ctx, {
-            background: "#f6efe2",
-            foreground: "#2b251c",
-            invertImages: false,
-        });
-        const priv = blender as unknown as {
-            bgRects: unknown[];
-            hasUnknownFill: boolean;
-        };
-        // jsdom 下 offCanvas.getContext("2d") 返回 null，customDrawImage 在 pushBgRect 后直接透传
-        const fakeImg = document.createElement("canvas");
-        fakeImg.width = 4;
-        fakeImg.height = 4;
-        for (let i = 0; i < 512; i++) {
-            ctx.drawImage(fakeImg, i, 0, 4, 4);
-        }
-        expect(priv.bgRects.length).toBe(512);
-        expect(priv.hasUnknownFill).toBe(false);
-
-        ctx.drawImage(fakeImg, 512, 0, 4, 4);
-        expect(priv.bgRects.length).toBe(0);
-        expect(priv.hasUnknownFill).toBe(true);
         blender.detach();
     });
 });

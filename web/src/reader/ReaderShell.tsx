@@ -135,12 +135,9 @@ export default function ReaderShell(props: ReaderShellProps) {
     });
     const align = createAlignController(store, nav, cmd);
 
-    // 恢复用户偏好的分栏比例，并持久化后续调整
+    // 恢复用户偏好的分栏比例（仅在拖拽松手 / 键盘调整 / 双击复位时写入）
     const savedSplit = readSavedSplit();
     if (savedSplit !== null) nav.setSplitPct(savedSplit);
-    createEffect(() => {
-        writeSavedSplit(nav.splitPct());
-    });
 
     // done 含警告默认收起为单行摘要条，避免每次打开成品论文都把 PDF 往下挤；
     // partial / failed 等异常终态维持默认展开
@@ -160,6 +157,7 @@ export default function ReaderShell(props: ReaderShellProps) {
         if (e.key === "Home") {
             e.preventDefault();
             nav.setSplitPct(0.5);
+            writeSavedSplit(0.5);
             return;
         }
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -167,7 +165,9 @@ export default function ReaderShell(props: ReaderShellProps) {
         const step = e.shiftKey ? 0.05 : 0.02;
         const dir = e.key === "ArrowLeft" ? -1 : 1;
         const logicalDir = store.swapped() ? -dir : dir;
-        nav.setSplitPct((cur) => clampSplit(cur + logicalDir * step));
+        const next = clampSplit(nav.splitPct() + logicalDir * step);
+        nav.setSplitPct(next);
+        writeSavedSplit(next);
     };
 
     // 分享/统计弹层外部点击收起（Escape 由统一 EscStack 接管，避免双塌两层）
@@ -561,6 +561,10 @@ export default function ReaderShell(props: ReaderShellProps) {
                                                 store.task()?.arxiv_id ?? null
                                             }
                                             visible={store.paneVisible(side)}
+                                            dividerDragging={nav.dividerDragging()}
+                                            hasSentmap={
+                                                store.sentmap() !== null
+                                            }
                                             takeTargetPos={() =>
                                                 takeTargetPosFor(side)
                                             }
@@ -670,6 +674,7 @@ export default function ReaderShell(props: ReaderShellProps) {
         <div
             class="reader"
             data-page-theme={paper().scheme}
+            data-paper-mode={paper().renderMode}
             style={paper().style}
         >
             <Show when={store.fatal()}>
@@ -912,10 +917,16 @@ export default function ReaderShell(props: ReaderShellProps) {
                             }}
                             onPointerDown={(e) => {
                                 const pe = panesEl();
-                                if (pe) nav.onDividerDown(e, pe);
+                                if (pe)
+                                    nav.onDividerDown(e, pe, (pct) =>
+                                        writeSavedSplit(pct),
+                                    );
                             }}
                             onKeyDown={onDividerKeyDown}
-                            onDblClick={() => nav.setSplitPct(0.5)}
+                            onDblClick={() => {
+                                nav.setSplitPct(0.5);
+                                writeSavedSplit(0.5);
+                            }}
                         />
                     </Show>
                     {renderSlot("translated")}

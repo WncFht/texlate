@@ -189,11 +189,16 @@
     color: var(--ink);
 }
 
+.thumb-canvas-wrap {
+    display: block;
+    background: var(--page-bg-color);
+    isolation: isolate;
+}
+
 .thumb-btn canvas {
     display: block;
     max-width: 100%;
     height: auto;
-    background: var(--page-bg-color);
 }
 
 .thumb-num {

@@ -13,6 +13,7 @@ import {
 import { Portal } from "solid-js/web";
 import {
     currentPdfTheme,
+    paperRenderMode,
     patchPdfPage,
     setCanvasRenderOptions,
     unbindCanvasBlender,
@@ -161,8 +162,13 @@ export default function FigureLightbox(props: FigureLightboxProps) {
     );
 
     const hasTheme = () => currentPdfTheme() != null;
-    const skipBlenderNow = () => !hasTheme() || origColor();
+    const paperModeNow = () =>
+        hasTheme() && !origColor()
+            ? paperRenderMode(currentPdfTheme())
+            : "none";
+    const skipBlenderNow = () => paperModeNow() !== "dark-blend";
     const themeKeyNow = () => {
+        if (paperModeNow() !== "dark-blend") return "";
         const th = currentPdfTheme();
         return th
             ? `${th.background}|${th.foreground}|${!!th.invertImages}`
@@ -273,12 +279,7 @@ export default function FigureLightbox(props: FigureLightboxProps) {
 
         const launch = () => {
             if (disposed || gen !== renderGen) return;
-            const ctx = backCanvas.getContext(
-                "2d",
-                skip
-                    ? { alpha: false }
-                    : { alpha: false, willReadFrequently: true },
-            );
+            const ctx = backCanvas.getContext("2d", { alpha: false });
             if (!ctx) return;
 
             const pg = untrack(() => props.pdfPage);
@@ -511,6 +512,7 @@ export default function FigureLightbox(props: FigureLightboxProps) {
                 <div ref={(el) => (viewportEl = el)} class="fig-lb-viewport">
                     <div
                         class="fig-lb-stage"
+                        data-paper-mode={paperModeNow()}
                         classList={{
                             "is-orig-color": hasTheme() && origColor(),
                             "can-pan": zoom() > MIN_ZOOM + 1e-4,

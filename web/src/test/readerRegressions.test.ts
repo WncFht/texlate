@@ -21,7 +21,10 @@ import {
 import { extractBibAtDest, type PdfDocLike } from "../reader/cite/citations";
 import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
-import { Blender } from "../reader/pdf/blender";
+import {
+    DarkBlender,
+    resetDarkBlenderPoolsForTest,
+} from "../reader/pdf/blender";
 import { detachCanvasBlender, patchPdfPage } from "../reader/pdf/pdfTheme";
 import { SyncEngine, type PaneLike } from "../reader/logic/sync";
 import DomPane from "../reader/panes/DomPane";
@@ -515,9 +518,9 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
         };
     }
 
-    it("overlay drawImage 包裹 save/restore 不泄漏 globalAlpha=0.8，且零尺寸安全返回", () => {
+    it("overlay drawImage 包裹 save/restore 不泄漏 globalAlpha=0.85，且零尺寸安全返回", () => {
         const { ctx } = makeFakeCtx();
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#17140f",
             foreground: "#e8e3d9",
             invertImages: false,
@@ -547,19 +550,26 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
         blender.detach();
     });
 
-    it("ctx.fill() 追踪路径 bbox 并仅在命中时做 1×1（4 字节）采样与 4px 缓存，detach 完整还原", () => {
+    it("DarkBlender 零路径钩子与零主画布 getImageData，detach 完整还原 fillStyle/drawImage", () => {
         const { ctx, getImageData } = makeFakeCtx();
         const origFillText = ctx.fillText;
+        const origBeginPath = ctx.beginPath;
+        const origFill = ctx.fill;
+        const origDrawImage = ctx.drawImage;
         const origFillDesc = Object.getOwnPropertyDescriptor(ctx, "fillStyle");
 
-        const blender = new Blender(ctx, {
+        const blender = new DarkBlender(ctx, {
             background: "#17140f",
             foreground: "#e8e3d9",
         });
         blender.pageWidth = 1000;
         blender.pageHeight = 1400;
 
-        // 在 (100, 100)..(300, 160) 用路径画 \colorbox 背景块
+        expect(ctx.fillText).toBe(origFillText);
+        expect(ctx.beginPath).toBe(origBeginPath);
+        expect(ctx.fill).toBe(origFill);
+        expect(ctx.drawImage).not.toBe(origDrawImage);
+
         ctx.fillStyle = "#e0e0e0";
         ctx.beginPath();
         ctx.moveTo(100, 100);
@@ -567,50 +577,33 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
         ctx.lineTo(300, 160);
         ctx.lineTo(100, 160);
         ctx.fill();
-
-        // 在背景块外写字：零 getImageData 调用！
         ctx.fillStyle = "#000000";
-        ctx.fillText("outside", 500, 500);
-        expect(getImageData).not.toHaveBeenCalled();
-
-        // 在背景块内写字：触发 1×1 采样（绝对禁止 1000×1400 全页回读！）
         ctx.fillText("inside-1", 150, 130);
-        expect(getImageData).toHaveBeenCalledTimes(1);
-        const [, , w, h] = getImageData.mock.calls[0]!;
-        expect(w).toBe(1);
-        expect(h).toBe(1);
-
-        // 同 4px 网格内第二次写字命中缓存，零新增回读
-        ctx.fillText("inside-2", 151, 131);
-        expect(getImageData).toHaveBeenCalledTimes(1);
-
-        // 新绘制使 4px 缓存失效，再采样一次
-        ctx.fillRect(100, 100, 200, 60);
-        ctx.fillText("inside-3", 150, 130);
-        expect(getImageData).toHaveBeenCalledTimes(2);
+        expect(getImageData).not.toHaveBeenCalled();
 
         // detach() 完整还原原始方法与 descriptor
         blender.detach();
-        expect(ctx.fillText).toBe(origFillText);
+        expect(ctx.drawImage).toBe(origDrawImage);
         const afterDesc = Object.getOwnPropertyDescriptor(ctx, "fillStyle");
         expect(afterDesc?.get).toBe(origFillDesc?.get);
+        resetDarkBlenderPoolsForTest();
     });
 
-    it("pdfTheme 切回 none 时自动调用 detachCanvasBlender 解绑", () => {
+    it("pdfTheme 切回 none 或浅纸色时自动调用 detachCanvasBlender 解绑", () => {
         const { ctx } = makeFakeCtx();
-        const origFillText = ctx.fillText;
+        const origDrawImage = ctx.drawImage;
         const page = {
             render: vi.fn(),
         };
         patchPdfPage(page);
 
-        // 1. 深色主题渲染 → 挂载 Blender
+        // 1. 深色主题渲染 → 挂载 DarkBlender
         paperTheme.set("dark");
         page.render({
             canvasContext: ctx,
             viewport: { width: 1000, height: 1400 },
         });
-        expect(ctx.fillText).not.toBe(origFillText);
+        expect(ctx.drawImage).not.toBe(origDrawImage);
 
         // 2. 切回 none → 彻底解绑恢复原方法
         paperTheme.set("none");
@@ -618,7 +611,22 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
             canvasContext: ctx,
             viewport: { width: 1000, height: 1400 },
         });
-        expect(ctx.fillText).toBe(origFillText);
+        expect(ctx.drawImage).toBe(origDrawImage);
+
+        // 3. 再进暗色后切浅纸色 sepia → 同样解绑恢复原方法
+        paperTheme.set("dark");
+        page.render({
+            canvasContext: ctx,
+            viewport: { width: 1000, height: 1400 },
+        });
+        expect(ctx.drawImage).not.toBe(origDrawImage);
+        paperTheme.set("sepia");
+        page.render({
+            canvasContext: ctx,
+            viewport: { width: 1000, height: 1400 },
+        });
+        expect(ctx.drawImage).toBe(origDrawImage);
+        paperTheme.set("none");
         detachCanvasBlender(ctx);
     });
 });
@@ -708,7 +716,7 @@ describe("生命周期与 3 级懒加载回归", () => {
         });
 
         idx.scanWindow(10);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(180);
         expect(scanned.sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12]);
         expect(scanned.length).toBeLessThanOrEqual(5);
         expect(getTextContent).not.toHaveBeenCalled();

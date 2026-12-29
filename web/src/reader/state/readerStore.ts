@@ -120,6 +120,7 @@ export function mergeRichTask(
 }
 
 const docSides = ["original", "translated"] as const;
+const EMPTY_SEQPOS: NonNullable<ReaderInfo["seqpos"]> = Object.freeze({});
 
 function sameEdition(prev: ReaderInfo, next: ReaderInfo): boolean {
     return (
@@ -192,6 +193,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     // ---------- 核心数据与阅读态信号 ----------
     const [task, setTask] = createSignal<TaskSnapshot | null>(null);
     const [info, setInfo] = createSignal<ReaderInfo | null>(null);
+    const [seqpos, setSeqpos] =
+        createSignal<NonNullable<ReaderInfo["seqpos"]>>(EMPTY_SEQPOS);
+    const [sentmapUrl, setSentmapUrl] = createSignal<string | null>(null);
+    const [alignPending, setAlignPending] = createSignal(false);
     // undefined = dual.json 未拉完；null = 无文件/拉取失败
     const [dual, setDual] = createSignal<DualJson | null | undefined>(
         undefined,
@@ -380,12 +385,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     setDual(undefined);
                     resetManifest();
                 }
-                if (
-                    !reuse ||
-                    !r.sentmap_url ||
-                    prev.sentmap_url !== r.sentmap_url
-                )
+                if (!reuse || !r.sentmap_url || sentmapUrl() !== r.sentmap_url)
                     setSentmap(null);
+                setSeqpos(r.seqpos ?? EMPTY_SEQPOS);
+                setSentmapUrl(r.sentmap_url ?? null);
+                setAlignPending(!!r.align_pending);
                 setInfo(nextInfo);
                 setReaderGone(false);
                 if (!preserveReading) {
@@ -417,17 +421,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     .align(id)
                     .then((al) => {
                         if (!current()) return;
-                        setInfo((cur) =>
-                            cur
-                                ? {
-                                      ...cur,
-                                      align_pending: false,
-                                      seqpos: al.seqpos ?? cur.seqpos,
-                                      sentmap_url:
-                                          al.sentmap_url ?? cur.sentmap_url,
-                                  }
-                                : cur,
-                        );
+                        batch(() => {
+                            setAlignPending(false);
+                            if (al.seqpos) setSeqpos(al.seqpos);
+                            if (al.sentmap_url) setSentmapUrl(al.sentmap_url);
+                        });
                         if (al.sentmap_url) {
                             void fetchIndex<unknown>(al.sentmap_url).then(
                                 (raw) => {
@@ -585,6 +583,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 inFlightEpoch = 0;
                 inFlightRevKey = null;
                 setInfo(null);
+                setSeqpos(EMPTY_SEQPOS);
+                setSentmapUrl(null);
+                setAlignPending(false);
                 setDual(undefined);
                 setSentmap(null);
                 resetManifest();
@@ -627,6 +628,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             inFlightRevKey = null;
             clearPendingPos();
             setInfo(null);
+            setSeqpos(EMPTY_SEQPOS);
+            setSentmapUrl(null);
+            setAlignPending(false);
             setDual(undefined);
             setSentmap(null);
             resetManifest();
@@ -781,7 +785,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         return !!s && !isTerminal(s.status);
     };
 
-    const seqposMap = createMemo(() => info()?.seqpos ?? {});
+    const seqposMap = () => seqpos();
     const seqIndexEn = createMemo<SeqIndex>(() =>
         buildSeqIndex(seqposMap(), "en"),
     );
@@ -813,19 +817,26 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         return m;
     });
 
-    const pageCounts = createMemo(() => {
-        const i = info();
-        const d = dual();
-        if (!i) return { original: 1, translated: 1 };
-        if (i.view === "html") {
-            const n = Math.max(d?.chunks?.length ?? 1, 1);
-            return { original: n, translated: n };
-        }
-        return {
-            original: i.documents.original?.pages ?? 1,
-            translated: i.documents.translated?.pages ?? 1,
-        };
-    });
+    const pageCounts = createMemo(
+        () => {
+            const i = info();
+            if (!i) return { original: 1, translated: 1 };
+            if (i.view === "html") {
+                const d = dual();
+                const n = Math.max(d?.chunks?.length ?? 1, 1);
+                return { original: n, translated: n };
+            }
+            return {
+                original: i.documents.original?.pages ?? 1,
+                translated: i.documents.translated?.pages ?? 1,
+            };
+        },
+        undefined,
+        {
+            equals: (a, b) =>
+                a.original === b.original && a.translated === b.translated,
+        },
+    );
 
     const mapper = createMemo(() => {
         const al = info()?.alignment;
@@ -1069,6 +1080,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         live,
         activeTask,
         seqposMap,
+        sentmapUrl,
+        alignPending,
         seqIndexEn,
         seqIndexZh,
         sentmap,

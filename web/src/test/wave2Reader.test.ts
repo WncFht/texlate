@@ -111,7 +111,10 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
 
 import { api, ApiError, type ReaderInfo } from "../api/client";
 import PdfPane from "../reader/panes/PdfPane";
-import { createPdfSession } from "../reader/pdf/pdfSession";
+import {
+    createPdfSession,
+    resetPdfWorkersForTest,
+} from "../reader/pdf/pdfSession";
 import {
     clearReadingCacheForTest,
     createReaderStore,
@@ -141,6 +144,7 @@ function deferred<T>() {
 
 beforeEach(() => {
     clearReadingCacheForTest();
+    resetPdfWorkersForTest();
     mockPdf.workerInstances.length = 0;
     mockPdf.linkServiceOpts.length = 0;
     mockPdf.mountedSides.length = 0;
@@ -156,37 +160,45 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-describe("Wave 2 Part 1: 共享 PDFWorker 与外部链接 target", () => {
-    it("双并发 PdfSession 共享同一 PDFWorker，全释放后才调用 destroy()，且外链配置 _blank", async () => {
-        const makeSession = () => {
+describe("Wave 2 Part 1: 2-Slot 常驻懒初始化 PDFWorker 与外部链接 target", () => {
+    it("按 original/translated 槽位懒创建常驻 Worker，切论文不销毁 Worker 线程，且外链配置 _blank", async () => {
+        const makeSession = (side?: "original" | "translated") => {
             const c = document.createElement("div");
             const v = document.createElement("div");
             c.appendChild(v);
             document.body.appendChild(c);
             return createPdfSession({
                 url: "/a.pdf",
+                side,
                 container: c,
                 viewerEl: v,
             });
         };
 
-        const s1 = makeSession();
-        const s2 = makeSession();
+        // 单栏仅创建 original 槽位 Worker，不预热对侧
+        const s1 = makeSession("original");
         expect(mockPdf.workerInstances).toHaveLength(1);
         expect(mockPdf.linkServiceOpts[0]).toMatchObject({
             externalLinkTarget: 2,
             externalLinkRel: "noopener noreferrer",
         });
 
+        // 同侧新会话复用同一常驻 Worker
         s1.dispose();
-        await Promise.resolve();
-        await Promise.resolve();
+        const s1Next = makeSession("original");
+        expect(mockPdf.workerInstances).toHaveLength(1);
         expect(mockPdf.workerInstances[0].destroy).not.toHaveBeenCalled();
 
+        // 打开双栏对侧才懒创建第 2 个 Worker
+        const s2 = makeSession("translated");
+        expect(mockPdf.workerInstances).toHaveLength(2);
+
+        s1Next.dispose();
         s2.dispose();
         await Promise.resolve();
         await Promise.resolve();
-        expect(mockPdf.workerInstances[0].destroy).toHaveBeenCalledTimes(1);
+        expect(mockPdf.workerInstances[0].destroy).not.toHaveBeenCalled();
+        expect(mockPdf.workerInstances[1].destroy).not.toHaveBeenCalled();
     });
 
     it("PdfPane.syncLayout 原子执行 scale+jump、暂停并恢复 defaultRenderingQueue、仅调一次 update()，隐藏/零尺寸返回 false", async () => {
@@ -481,15 +493,15 @@ describe("Wave 2 Part 2: derived active / readingCache / align_pending", () => {
             expect(store.info()?.documents.translated?.url).toBe("/z.pdf");
             expect(alignSpy).toHaveBeenCalledWith("t_align");
         });
-        // align 尚未返回时 info 已可用
-        expect(store.info()?.align_pending).toBe(true);
+        // align 尚未返回时 info 已可用，alignPending 为独立细粒度信号
+        expect(store.alignPending()).toBe(true);
 
         alignDef.resolve({
             seqpos: { "1": { o: { page: 2, fraction: 0.3 } } },
             sentmap_url: "/api/files/t_align/sentmap.json",
         });
         await vi.waitFor(() => {
-            expect(store.info()?.align_pending).toBe(false);
+            expect(store.alignPending()).toBe(false);
             expect(store.seqposMap()["1"]?.o).toEqual({
                 page: 2,
                 fraction: 0.3,

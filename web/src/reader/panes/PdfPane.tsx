@@ -116,6 +116,7 @@ export default function PdfPane(props: PdfPaneProps) {
         pdfDoc,
         numPages: () => session()?.numPages() ?? 0,
         currentPage: () => session()?.pageNumber() ?? 1,
+        skipTlxs: () => !!props.hasSentmap,
     });
 
     const flash = createDestFlash({
@@ -179,6 +180,9 @@ export default function PdfPane(props: PdfPaneProps) {
     const syncLayout = (targetPos?: Pos): boolean => {
         if (!canSync()) return false;
         const s = session()!;
+        const sv = untrack(() => props.scaleValue) ?? "page-width";
+        const force = !hasLayout || targetPos !== undefined;
+        const prevScale = Number(s.viewer.currentScale) || 0;
         const anchor =
             targetPos ?? (hasLayout ? capturePos(handle) : undefined);
         const viewer = s.viewer as unknown as {
@@ -188,7 +192,15 @@ export default function PdfPane(props: PdfPaneProps) {
         const prevQueue = viewer.defaultRenderingQueue;
         viewer.defaultRenderingQueue = false;
         try {
-            s.applyScale(untrack(() => props.scaleValue) ?? "page-width");
+            s.applyScale(sv);
+            const nextScale = Number(s.viewer.currentScale) || 0;
+            if (
+                !force &&
+                prevScale > 0 &&
+                Math.abs(nextScale - prevScale) <= 1e-3
+            ) {
+                return true;
+            }
             invalidateGeom();
             if (anchor) jumpTo(handle, anchor);
             hasLayout = true;
@@ -341,6 +353,7 @@ export default function PdfPane(props: PdfPaneProps) {
         prevPaletteKey = paletteKeyOf();
         const s = createPdfSession({
             url: untrack(() => props.url),
+            side: untrack(() => props.side),
             container: containerEl,
             viewerEl,
             onReady() {
@@ -803,7 +816,7 @@ export default function PdfPane(props: PdfPaneProps) {
         const ro =
             typeof ResizeObserver === "function"
                 ? new ResizeObserver(() => {
-                      invalidateGeom();
+                      if (untrack(() => props.dividerDragging)) return;
                       const nextW = container.clientWidth;
                       if (nextW <= 0) {
                           lastWidth = 0;
@@ -816,6 +829,7 @@ export default function PdfPane(props: PdfPaneProps) {
                       const wasHidden = lastWidth <= 0;
                       if (wasHidden) {
                           lastWidth = nextW;
+                          invalidateGeom();
                           if (
                               !hasLayout &&
                               untrack(() => props.visible !== false)
@@ -825,6 +839,7 @@ export default function PdfPane(props: PdfPaneProps) {
                           return;
                       }
                       if (Math.abs(nextW - lastWidth) < 2) return;
+                      invalidateGeom();
                       lastWidth = nextW;
                       if (fitTimer !== undefined) {
                           window.clearTimeout(fitTimer);
@@ -832,6 +847,7 @@ export default function PdfPane(props: PdfPaneProps) {
                       }
                       fitTimer = window.setTimeout(() => {
                           fitTimer = undefined;
+                          if (untrack(() => props.dividerDragging)) return;
                           const sv =
                               untrack(() => props.scaleValue) ?? "page-width";
                           if (isRelativeScale(sv)) syncLayout();

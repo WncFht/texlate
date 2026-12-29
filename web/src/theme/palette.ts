@@ -124,8 +124,18 @@ export function resolvePaper(choice: PaperThemeChoice): PaperSlot | null {
     return PAPER_THEMES[choice];
 }
 
+export type PaperRenderMode =
+    "none" | "css-multiply" | "css-invert" | "dark-blend";
+
+export function paperRenderMode(theme: PaperSlot | null): PaperRenderMode {
+    if (!theme) return "none";
+    if (theme.invertImages) return "css-invert";
+    return relLum(theme.background) < 0.5 ? "dark-blend" : "css-multiply";
+}
+
 export function readerPalette(theme: PaperSlot | null) {
     const { background: bg, foreground: fg } = theme ?? ORIGINAL;
+    const renderMode = paperRenderMode(theme);
     const dark = relLum(bg) < 0.5;
     const chip = mixHex(bg, fg, dark ? 90 : 94);
     const { accent, warn } = activeUiAccents();
@@ -134,6 +144,7 @@ export function readerPalette(theme: PaperSlot | null) {
     const [ar, ag, ab] = parseHex(pageAccent);
     return {
         scheme: dark ? "dark" : "light",
+        renderMode,
         style: {
             "--page-bg-color": bg,
             "--page-fg": fg,

@@ -19,6 +19,9 @@
 }
 
 .pdf-container .pdfViewer .page {
+    /* 纸面底色与隔离合成上下文，支撑 css-multiply 纯 CSS 纸色混合 */
+    background-color: var(--page-bg-color);
+    isolation: isolate;
     /* 纸面自洽 1px 描边，防止暗纸融入衬底或亮 UI 描边泄入暗纸 */
     box-shadow:
         0 0 0 1px var(--page-line),
@@ -29,6 +32,30 @@
        叠合，elementFromPoint 命中错页（点击归隔壁页 seq）。
        补 10px 底边距复原缝距 */
     margin: 1px auto 10px;
+}
+
+/* 7 套浅纸色：纯 CSS multiply 硬件合成，切主题 0ms 零重绘 */
+[data-paper-mode="css-multiply"]
+    .pdf-container
+    .pdfViewer
+    .page
+    .canvasWrapper
+    canvas,
+[data-paper-mode="css-multiply"] .pane-side .thumb-btn canvas,
+.fig-lb-stage[data-paper-mode="css-multiply"] .fig-lb-canvas {
+    mix-blend-mode: multiply;
+}
+
+/* 纯黑纸色（black）：纯 CSS invert(1) 硬件反相，切主题 0ms 零重绘 */
+[data-paper-mode="css-invert"]
+    .pdf-container
+    .pdfViewer
+    .page
+    .canvasWrapper
+    canvas,
+[data-paper-mode="css-invert"] .pane-side .thumb-btn canvas,
+.fig-lb-stage[data-paper-mode="css-invert"] .fig-lb-canvas {
+    filter: invert(1);
 }
 
 /* 选区与 Ctrl+F 查找高亮按纸面语义令牌覆写，覆盖全部 14 套纸色 */
@@ -141,7 +168,10 @@
 }
 
 /* ---------- 页面对位 ----------
-   canvas 像素由 Blender 渲染期接管（web/src/reader/pdf/blender.ts + pdfTheme.ts,
-   ADR-0020）——中性色映射色板 ramp、彩色保 Lab 色相、图片按类分治。
+   纸色渲染按 data-paper-mode 分治（palette.ts paperRenderMode）：
+   - none：原纸直绘；
+   - css-multiply：7 套浅纸色纯 CSS multiply 硬件合成；
+   - css-invert：black 纯 CSS invert(1) 硬件反相；
+   - dark-blend：6 套暗纸色走 GPU-HWA DarkBlender（blender.ts + pdfTheme.ts）。
    .page 底色 --page-bg-color 与 --gutter 只在 .reader 内继承，
    更改纸色不影响站点导航。 */

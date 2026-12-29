@@ -52,6 +52,18 @@ const [state, setState] = createStore<TasksState>({
     live: {},
 });
 
+const [idIndex, setIdIndex] = createStore<Record<string, number>>({});
+
+function syncIdIndex() {
+    const next: Record<string, number> = {};
+    const list = state.tasks;
+    for (let i = 0; i < list.length; i++) {
+        const id = list[i]?.task_id;
+        if (id !== undefined) next[id] = i;
+    }
+    setIdIndex(reconcile(next));
+}
+
 const freshLive = (): TaskLive => ({
     stages: [],
     chunkItems: [],
@@ -85,13 +97,15 @@ interface TaskIntent {
  */
 const intents = new Map<string, TaskIntent>();
 
-/** task_id 行定位一处口径（upsert/stage/done/patch/task 共用） */
+/** task_id 细粒度 O(1) 定位，仅在数组增删重排时更新 idIndex，避免订阅整表 1000 槽。 */
 function rowIndex(id: string): number {
-    return state.tasks.findIndex((t) => t.task_id === id);
+    const i = idIndex[id];
+    return i !== undefined ? i : -1;
 }
 
 function rowOf(id: string): TaskSnapshot | undefined {
-    return state.tasks.find((t) => t.task_id === id);
+    const i = idIndex[id];
+    return i !== undefined ? state.tasks[i] : undefined;
 }
 
 /**
@@ -128,7 +142,10 @@ const arxivIndex = createRoot(() =>
 function upsertTask(snap: TaskSnapshot) {
     const i = rowIndex(snap.task_id);
     if (i < 0) {
-        setState("tasks", (list) => [snap, ...list]);
+        batch(() => {
+            setState("tasks", (list) => [snap, ...list]);
+            syncIdIndex();
+        });
         return;
     }
     setState(
@@ -341,8 +358,11 @@ function cleanDroppedTaskMeta(taskId: string) {
 
 /** 任务行已删（本地 remove / 服务端 deleted 帧 / 轮询 404 / SSE 探活 404）——观测+状态+水位线全清 */
 function dropTask(taskId: string) {
-    cleanDroppedTaskMeta(taskId);
-    setState("tasks", (list) => list.filter((t) => t.task_id !== taskId));
+    batch(() => {
+        cleanDroppedTaskMeta(taskId);
+        setState("tasks", (list) => list.filter((t) => t.task_id !== taskId));
+        syncIdIndex();
+    });
 }
 
 // 帧→状态归约 handlers（transport/resync 两键是传输自留地，不在此表）。
@@ -535,6 +555,7 @@ async function refreshList(background: boolean) {
             if (hasHoleOrNull(state.tasks)) {
                 setState("tasks", (l) => l.filter((x) => x != null));
             }
+            syncIdIndex();
             for (const id of removed) cleanDroppedTaskMeta(id);
             for (const m of toConverge) convergeTerminal(m.task_id, m);
         });

@@ -1,17 +1,39 @@
 /**
- * PDF 页面渲染期与 Blender 调色层的接线模块；切回原纸模式时卸载 Blender 并还原 canvas 原始方法。
+ * PDF 页面渲染期与 DarkBlender 调色层的接线模块；
+ * 仅 6 套暗纸色（dark-blend）挂载 DarkBlender，其余 9 套（none/css-multiply/css-invert）走纯 CSS 硬件合成。
  */
 
 import { untrack } from "solid-js";
-import { Blender } from "./blender";
-import { currentPdfTheme } from "../../theme/palette";
+import { DarkBlender } from "./blender";
+import {
+    currentPdfTheme,
+    paperRenderMode,
+    type PaperRenderMode,
+} from "../../theme/palette";
+import type { PaperSlot } from "../../theme/catalog";
 
-export { currentPdfTheme };
+export { currentPdfTheme, paperRenderMode };
 
-const blenders = new WeakMap<CanvasRenderingContext2D, Blender>();
+const blenders = new WeakMap<CanvasRenderingContext2D, DarkBlender>();
 const renderOptions = new WeakMap<CanvasRenderingContext2D, PdfRenderOptions>();
 const canvasCtxMap = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
+const viewerThemeStates = new WeakMap<
+    object,
+    { mode: PaperRenderMode; key: string }
+>();
 const PATCHED = Symbol("texlate-render-patched");
+
+function themeStateOf(theme: PaperSlot | null): {
+    mode: PaperRenderMode;
+    key: string;
+} {
+    const mode = paperRenderMode(theme);
+    if (mode !== "dark-blend" || !theme) return { mode, key: mode };
+    return {
+        mode,
+        key: `dark-blend|${theme.background}|${theme.foreground}|${!!theme.invertImages}`,
+    };
+}
 
 export interface PdfRenderOptions {
     skipBlender?: boolean;
@@ -79,24 +101,24 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
             (params?.canvas ? canvasCtxMap.get(params.canvas) : undefined) ??
             null;
         const opts = existingCtx ? renderOptions.get(existingCtx) : undefined;
-        const needBlender = !!theme && !opts?.skipBlender;
-        // 仅在真正启用 Blender 时才请求 willReadFrequently: true，避免原纸模式锁死 CPU 栅格化
+        const needBlender =
+            paperRenderMode(theme) === "dark-blend" && !opts?.skipBlender;
+        // 全 15 套主题主画布均不传 willReadFrequently: true，保持 GPU 硬件光栅化
         const ctx =
             existingCtx ??
             (needBlender
                 ? (params?.canvas?.getContext?.("2d", {
                       alpha: false,
-                      willReadFrequently: true,
                   }) ?? null)
                 : null);
         if (ctx?.canvas) canvasCtxMap.set(ctx.canvas, ctx);
-        let b: Blender | undefined;
+        let b: DarkBlender | undefined;
         let tok: number | undefined;
         if (ctx) {
             if (needBlender) {
                 b = blenders.get(ctx);
                 if (!b) {
-                    b = new Blender(ctx, theme!);
+                    b = new DarkBlender(ctx, theme!);
                     blenders.set(ctx, b);
                 } else {
                     b.setTheme(theme!);
@@ -114,7 +136,7 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                     vp?.height ||
                     0;
             } else {
-                // 切回 "none" 主题或 skipBlender：解绑以防旧 Blender 残留在复用 canvas 上
+                // 非 dark-blend 或 skipBlender：解绑以防旧 DarkBlender 残留在复用 canvas 上
                 detachCanvasBlender(ctx);
             }
         }
@@ -127,7 +149,6 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
         if (b && tok !== undefined) {
             const blender = b;
             const renderTok = tok;
-            const cleanup = () => blender.releaseScratchIf(renderTok);
             if (task && typeof task.cancel === "function") {
                 const origCancel = task.cancel.bind(task);
                 task.cancel = (...args: unknown[]) => {
@@ -135,7 +156,6 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
                     return origCancel(...args);
                 };
             }
-            task?.promise?.then?.(cleanup, cleanup);
         }
         return task;
     };
@@ -178,16 +198,29 @@ export function applyPdfTheme(target: PdfThemeTarget | null | undefined) {
     if (!target) return;
     patchPdfDocument(target.document);
     const viewer = target.viewer;
-    const theme = untrack(currentPdfTheme);
-    if (viewer?._pages) {
-        for (const pv of viewer._pages) {
-            if (!theme && pv?.canvas) {
-                detachCanvasBlender(canvasCtxMap.get(pv.canvas));
+    const next = themeStateOf(untrack(currentPdfTheme));
+    if (viewer) {
+        const prev = viewerThemeStates.get(viewer);
+        const hasAttachedBlender = !!viewer._pages?.some((pv) => {
+            const ctx = pv?.canvas ? canvasCtxMap.get(pv.canvas) : undefined;
+            return !!ctx && blenders.has(ctx);
+        });
+        const needReset =
+            next.mode === "dark-blend"
+                ? prev?.key !== next.key
+                : prev?.mode === "dark-blend" || hasAttachedBlender;
+        viewerThemeStates.set(viewer, next);
+        if (!needReset) return;
+        if (viewer._pages) {
+            for (const pv of viewer._pages) {
+                if (next.mode !== "dark-blend" && pv?.canvas) {
+                    detachCanvasBlender(canvasCtxMap.get(pv.canvas));
+                }
+                if (pv?.pdfPage) patchPdfPage(pv.pdfPage);
+                pv?.reset?.({ keepTextLayer: true });
             }
-            if (pv?.pdfPage) patchPdfPage(pv.pdfPage);
-            pv?.reset?.({ keepTextLayer: true });
+            viewer.update();
         }
-        viewer.update();
     }
     target.onThemeChanged?.();
 }

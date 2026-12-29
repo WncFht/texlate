@@ -224,11 +224,13 @@ function ThumbTile(props: {
                 page-number={props.pageNum}
                 onClick={() => props.onPick()}
             >
-                <canvas
-                    ref={(el) => (canvasEl = el)}
-                    width={props.width}
-                    height={Math.round(props.width * 1.35)}
-                />
+                <span class="thumb-canvas-wrap">
+                    <canvas
+                        ref={(el) => (canvasEl = el)}
+                        width={props.width}
+                        height={Math.round(props.width * 1.35)}
+                    />
+                </span>
                 <span class="thumb-num">{props.pageNum}</span>
             </button>
         </div>

@@ -23,7 +23,7 @@ import type { NavController } from "../reader/state/navController";
 import type { CommandBus } from "../reader/state/commandBus";
 import type { PaneHandle } from "../reader/pdf/pdfAnchors";
 import type { Pos } from "../reader/logic/alignment";
-import { Blender } from "../reader/pdf/blender";
+import { DarkBlender } from "../reader/pdf/blender";
 
 const rectOf = (left: number, top: number, width: number, height: number) =>
     ({
@@ -927,7 +927,7 @@ describe("Blender 暗主题彩色文字亮度修复", () => {
             getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
         } as unknown as CanvasRenderingContext2D;
 
-        const b = new Blender(ctx, {
+        const b = new DarkBlender(ctx, {
             background: "#1e1e1e",
             foreground: "#d4d4d4",
         });

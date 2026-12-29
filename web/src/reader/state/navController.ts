@@ -46,6 +46,7 @@ export function createNavController(store: ReaderStore) {
     });
     const [drift, setDrift] = createSignal<Partial<Record<DocId, boolean>>>({});
     const [splitPct, setSplitPct] = createSignal(0.5);
+    const [dividerDragging, setDividerDragging] = createSignal(false);
 
     let engine: SyncEngine | null = null;
     let navHolds = 0;
@@ -53,6 +54,7 @@ export function createNavController(store: ReaderStore) {
     let navEpoch = 0;
     let saveTimer = 0;
     let driftRaf = 0;
+    let modeSyncRaf = 0;
     let pendingHoldAfterJump = false;
 
     interface PendingMirrorItem {
@@ -174,29 +176,32 @@ export function createNavController(store: ReaderStore) {
 
     // ---------- 漂移与跳回 ----------
     const updateDrift = () => {
-        if (store.mode() !== "split" || store.syncing()) {
-            setDrift({});
-            return;
-        }
         const next: Partial<Record<DocId, boolean>> = {};
-        for (const side of ["original", "translated"] as const) {
-            const me = store.handles()[side];
-            const otherSide = other(side);
-            const src = store.handles()[otherSide];
-            if (!me || !src) continue;
-            try {
-                const expected = scrollTopFor(
-                    me,
-                    store.mapper()(capturePos(src), otherSide),
-                );
-                next[side] =
-                    expected !== null &&
-                    Math.abs(me.el.scrollTop - expected) > JUMPBACK_PX;
-            } catch {
-                /* 窗格拆解期跳过 */
+        if (store.mode() === "split" && !store.syncing()) {
+            for (const side of ["original", "translated"] as const) {
+                const me = store.handles()[side];
+                const otherSide = other(side);
+                const src = store.handles()[otherSide];
+                if (!me || !src) continue;
+                try {
+                    const expected = scrollTopFor(
+                        me,
+                        store.mapper()(capturePos(src), otherSide),
+                    );
+                    next[side] =
+                        expected !== null &&
+                        Math.abs(me.el.scrollTop - expected) > JUMPBACK_PX;
+                } catch {
+                    /* 窗格拆解期跳过 */
+                }
             }
         }
-        setDrift(next);
+        setDrift((prev) =>
+            Boolean(prev.original) === Boolean(next.original) &&
+            Boolean(prev.translated) === Boolean(next.translated)
+                ? prev
+                : next,
+        );
     };
 
     const jumpBack = (side: DocId) => {
@@ -597,11 +602,35 @@ export function createNavController(store: ReaderStore) {
         gotoPageInternal(Math.min(total, Math.max(1, cur + d)), true);
     };
 
-    const onDividerDown = (e: PointerEvent, panesEl: HTMLDivElement) => {
+    const syncVisibleLayouts = () => {
+        for (const side of ["original", "translated"] as const) {
+            if (!store.paneVisible(side)) continue;
+            const h = store.handles()[side];
+            if (h && "syncLayout" in h && h.syncLayout) {
+                h.syncLayout();
+            }
+        }
+    };
+
+    const scheduleModeSync = () => {
+        if (modeSyncRaf) window.cancelAnimationFrame(modeSyncRaf);
+        modeSyncRaf = window.requestAnimationFrame(() => {
+            modeSyncRaf = 0;
+            syncVisibleLayouts();
+        });
+    };
+
+    const onDividerDown = (
+        e: PointerEvent,
+        panesEl: HTMLDivElement,
+        onCommit?: (pct: number) => void,
+    ) => {
         e.preventDefault();
         const bar = e.currentTarget as HTMLElement;
-        bar.setPointerCapture(e.pointerId);
+        bar.setPointerCapture?.(e.pointerId);
         const r = panesEl.getBoundingClientRect();
+        let ended = false;
+        setDividerDragging(true);
         const move = (ev: PointerEvent) => {
             if (r.width <= 0) return;
             const frac = (ev.clientX - r.left) / r.width;
@@ -609,13 +638,20 @@ export function createNavController(store: ReaderStore) {
             setSplitPct(clamp(logical, SPLIT_PCT_MIN, SPLIT_PCT_MAX));
         };
         const up = () => {
+            if (ended) return;
+            ended = true;
+            setDividerDragging(false);
             bar.removeEventListener("pointermove", move);
             bar.removeEventListener("pointerup", up);
             bar.removeEventListener("pointercancel", up);
+            bar.removeEventListener("lostpointercapture", up);
+            onCommit?.(splitPct());
+            syncVisibleLayouts();
         };
         bar.addEventListener("pointermove", move);
         bar.addEventListener("pointerup", up);
         bar.addEventListener("pointercancel", up);
+        bar.addEventListener("lostpointercapture", up);
     };
 
     // ---------- 模式切换保位置 ----------
@@ -701,12 +737,14 @@ export function createNavController(store: ReaderStore) {
                 }
             }
             if (next === "split") engine?.holdAfterJump();
+            scheduleModeSync();
             persistPosition();
             return;
         }
         pendingHoldAfterJump = next === "split";
         store.setMode(next);
         if (next === "split") engine?.holdAfterJump();
+        scheduleModeSync();
         persistPosition();
     };
 
@@ -772,6 +810,7 @@ export function createNavController(store: ReaderStore) {
         engine?.dispose();
         engine = null;
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
+        if (modeSyncRaf) window.cancelAnimationFrame(modeSyncRaf);
         clearAllMirrorTimers();
         flushSave();
     });
@@ -783,6 +822,7 @@ export function createNavController(store: ReaderStore) {
         drift,
         splitPct,
         setSplitPct,
+        dividerDragging,
         navStack,
         navMuteUntil,
         consumePendingMirror,
