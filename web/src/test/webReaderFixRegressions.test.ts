@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Track W2 阅读器修复回归测试：覆盖 PDF 右键容差、PopoverCard Portal 与关闭、
+// Track W2 阅读器修复回归测试：覆盖 PDF 原生右键放行、PopoverCard Portal 与关闭、
 // usages.css / reader.css 规范、PDF 缩放恢复、bindMenuDismiss 双塌防护、
 // stats/share 互斥与隐藏栏 EscStack 过滤、同任务 ?seq=/?from= 响应式、
 // retranslate 重载位置保留、FindBar Enter/防抖竞态、SentAlign 公式点击跳过。
@@ -102,8 +102,8 @@ describe("W2 P0: PopoverCard Portal 脱壳与 CiteCard 外部点击/滚动关闭
     });
 });
 
-describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () => {
-    it("文本层与浮动体右键均传入收紧 tol 与 maxDx，正文未命中时放行", async () => {
+describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
+    it("文本层与浮动体右键均放行浏览器原生菜单", async () => {
         const container = document.createElement("div");
         const textSpan = document.createElement("span");
         textSpan.textContent = "normal body paragraph";
@@ -114,7 +114,6 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
         container.append(textLayer, canvas);
         document.body.appendChild(container);
 
-        const destAtPoint = vi.fn().mockReturnValue(null);
         const fakeSession = {
             viewer: { container },
             loaded: () => true,
@@ -136,12 +135,9 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
                 citeMeta: () => undefined,
-                destAtPoint,
             });
-            // 等待 createEffect 挂载 contextmenu 监听
             await Promise.resolve();
 
-            // 文本层右键
             const evText = new MouseEvent("contextmenu", {
                 bubbles: true,
                 cancelable: true,
@@ -150,16 +146,7 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
             });
             textSpan.dispatchEvent(evText);
             expect(evText.defaultPrevented).toBe(false);
-            expect(destAtPoint).toHaveBeenCalledWith(120, 300, 0.02, {
-                maxDx: 0.45,
-            });
-            expect(destAtPoint).toHaveBeenCalledWith(120, 300, 0.045, {
-                kinds: expect.any(Set),
-                maxDx: 0.45,
-            });
 
-            destAtPoint.mockClear();
-            // 非文本层（浮动体/空白区）右键
             const evFloat = new MouseEvent("contextmenu", {
                 bubbles: true,
                 cancelable: true,
@@ -168,15 +155,11 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
             });
             canvas.dispatchEvent(evFloat);
             expect(evFloat.defaultPrevented).toBe(false);
-            expect(destAtPoint).toHaveBeenCalledWith(200, 400, 0.06, {
-                kinds: expect.any(Set),
-                maxDx: 0.45,
-            });
             dispose();
         });
     });
 
-    it("双栏 PDF 右键 A 栏正文不会被 B 栏邻近高度的锚点劫持", async () => {
+    it("双栏 PDF 邻栏存在同高锚点时右键依然放行原生菜单", async () => {
         const container = document.createElement("div");
         const page = document.createElement("div");
         page.setAttribute("data-page-number", "1");
@@ -215,7 +198,7 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
                 ]),
                 ensureAllDestPoints: async () => undefined,
             } as unknown as PdfDestIndex;
-            const inspect = createPdfInspect({
+            createPdfInspect({
                 container: () => container,
                 destIndex,
                 pageDiv: () => page,
@@ -237,11 +220,9 @@ describe("W2 P0: PDF 右键紧容差，不劫持正文段落右键菜单", () =>
                     pageDiv: () => page,
                     citeIndex: () => undefined,
                     citeMeta: () => undefined,
-                    destAtPoint: inspect.destAtPoint,
                 });
                 await Promise.resolve();
 
-                // 右键点击 A 栏 (fx=0.15, fy=0.30)，B 栏 (fx=0.72/0.75) 存在同高锚点
                 const ev = new MouseEvent("contextmenu", {
                     bubbles: true,
                     cancelable: true,

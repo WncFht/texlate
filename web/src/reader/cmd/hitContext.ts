@@ -202,6 +202,7 @@ export interface HitSel {
     trimmed: string;
     arxivId: string | null;
     inChunk: boolean;
+    singleChunk: boolean;
     chunks: string[];
     range: Range | null;
 }
@@ -550,17 +551,33 @@ export function snapshotHit(
         view === "pdf"
             ? (target?.closest(MARKED_SPEC.selector) ?? null)
             : (target?.closest("[data-chunk]") ?? null);
-    const pdfPosOfTarget = (): Pos | null => {
-        if (deps.pdfPos) return deps.pdfPos;
-        const pg = target?.closest<HTMLElement>("[data-page-number]");
+    const pdfPosAt = (
+        node: Node | null | undefined,
+        x?: number,
+        y?: number,
+    ): Pos | null => {
+        const el = node
+            ? node.nodeType === 1
+                ? (node as Element)
+                : node.parentElement
+            : null;
+        const pg = el?.closest<HTMLElement>("[data-page-number]");
         if (!pg) return null;
         const page = Number(pg.getAttribute("data-page-number"));
         if (!Number.isFinite(page) || page < 1) return null;
         const pr = pg.getBoundingClientRect();
-        const tr = target?.getBoundingClientRect();
-        if (!(pr.height > 0) || !tr) return { page, fraction: 0 };
-        const cx = tr.left + tr.width / 2;
-        const cy = tr.top + tr.height / 2;
+        if (!(pr.height > 0)) return { page, fraction: 0 };
+        let cx: number;
+        let cy: number;
+        if (x != null && y != null) {
+            cx = x;
+            cy = y;
+        } else {
+            const tr = el?.getBoundingClientRect();
+            if (!tr) return { page, fraction: 0 };
+            cx = tr.left + tr.width / 2;
+            cy = tr.top + tr.height / 2;
+        }
         return {
             page,
             fraction: Math.min(Math.max((cy - pr.top) / pr.height, 0), 1),
@@ -570,6 +587,7 @@ export function snapshotHit(
                     : 0,
         };
     };
+    const pdfPosOfTarget = (): Pos | null => deps.pdfPos ?? pdfPosAt(target);
     const pdfSeq = (() => {
         if (view !== "pdf") return null;
         const marked = chunkEl ? seqOfMarkedSpan(chunkEl) : null;
@@ -647,12 +665,49 @@ export function snapshotHit(
             ? rawSelArxiv
             : null;
 
+    const isPdfSingleChunk = (): boolean => {
+        if (view !== "pdf" || chunks.length !== 0 || intSeq == null) {
+            return false;
+        }
+        if (
+            !range ||
+            !deps.seqIndex ||
+            typeof range.getClientRects !== "function"
+        ) {
+            return true;
+        }
+        const rects = [...range.getClientRects()].filter(
+            (r) => r.width > 0 && r.height > 0,
+        );
+        if (!rects.length) return true;
+        const first = rects[0]!;
+        const last = rects[rects.length - 1]!;
+        const sPos = pdfPosAt(
+            range.startContainer,
+            first.left,
+            first.top + first.height / 2,
+        );
+        const ePos = pdfPosAt(
+            range.endContainer,
+            last.right,
+            last.top + last.height / 2,
+        );
+        const sSeq = sPos ? containingSeqIn(deps.seqIndex, sPos) : null;
+        const eSeq = ePos ? containingSeqIn(deps.seqIndex, ePos) : null;
+        if (sSeq != null && eSeq != null) return sSeq === eSeq;
+        return (
+            (sSeq == null || sSeq === intSeq) &&
+            (eSeq == null || eSeq === intSeq)
+        );
+    };
+
     return {
         sel: {
             text: selText,
             trimmed: selTrimmed,
             arxivId: selArxivId,
             inChunk,
+            singleChunk: chunks.length === 1 || isPdfSingleChunk(),
             chunks,
             range,
         },
@@ -672,6 +727,7 @@ export function flattenCtx(hit: HitCtx): Ctx {
         "sel.text": hit.sel.trimmed,
         "sel.arxivId": hit.sel.arxivId,
         "sel.inChunk": hit.sel.inChunk,
+        "sel.singleChunk": hit.sel.singleChunk,
         "sel.chunks": hit.sel.chunks.length > 0,
         "cite.targetKind": hit.cite.targetKind,
         "cite.targetExists": hit.cite.targetExists,
@@ -710,6 +766,7 @@ export const CTX_KEYS: readonly string[] = [
     "sel.text",
     "sel.arxivId",
     "sel.inChunk",
+    "sel.singleChunk",
     "sel.chunks",
     "cite.targetKind",
     "cite.targetExists",

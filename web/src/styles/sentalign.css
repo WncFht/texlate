@@ -83,6 +83,14 @@
     }
 }
 
+/* PDF 悬停展示公式 / ⌘-Inspect 公式淡框（绝对定位层，零重排） */
+.sa-math {
+    outline: 1px solid color-mix(in srgb, var(--sa-accent) 34%, transparent);
+    outline-offset: -1px;
+    background: color-mix(in srgb, var(--sa-accent) 6%, transparent);
+    border-radius: 3px;
+}
+
 /* ---------- PDF 纯几何句级叠加层（pdfSentOverlay.ts——位于 canvas 之上、textLayer 之下） ---------- */
 
 .sa-overlay {

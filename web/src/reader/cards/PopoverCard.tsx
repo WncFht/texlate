@@ -64,8 +64,10 @@ export interface PopoverCardProps {
     class: string;
     ariaLabel: string;
     width?: number;
-    /** 若提供，则在卡外 pointerdown 与外部滚动时自动关闭（用于右键/命令触发的弹层卡） */
+    /** 若提供，则在卡外 pointerdown 与外部滚动时自动关闭（用于命令/点击触发的弹层卡） */
     onClose?(): void;
+    /** 外侧 pointerdown 关闭时排除的选择器（避免点触发链接时先关再开闪烁） */
+    ignoreCloseSel?: string;
     onCardEnter?(): void;
     onCardLeave?(): void;
     ref?(el: HTMLDivElement): void;
@@ -128,7 +130,16 @@ export function PopoverCard(props: PopoverCardProps) {
         const close = props.onClose;
         if (!close) return;
         const onDown = (e: Event) => {
-            if (el && !el.contains(e.target as Node)) close();
+            const t = e.target;
+            if (!el || (t instanceof Node && el.contains(t))) return;
+            if (
+                props.ignoreCloseSel &&
+                t instanceof Element &&
+                t.closest(props.ignoreCloseSel)
+            ) {
+                return;
+            }
+            close();
         };
         const onScroll = (e: Event) => {
             if (el && e.target instanceof Node && el.contains(e.target)) return;
@@ -177,7 +188,7 @@ export const HOVER_CLOSE_DELAY = 350;
 export const HOVER_SCROLL_GRACE = 600;
 
 export interface HoverCardSpec<T> {
-    /** pointer/click/contextmenu 挂点容器（bodyEl / viewer.container） */
+    /** pointer/click 挂点容器（bodyEl / viewer.container） */
     surfaceEl: HTMLElement;
     /** focusin/focusout/keydown/scroll 挂点容器（paneEl / scrollEl） */
     hostEl: HTMLElement;
@@ -192,15 +203,11 @@ export interface HoverCardSpec<T> {
     /** 从事件目标解析悬停/聚焦/点击目标；via 区分事件类型 */
     resolve(
         target: EventTarget | null,
-        via: "hover" | "tap" | "click" | "focus" | "contextmenu",
+        via: "hover" | "tap" | "click" | "focus",
         isTouch: boolean,
     ): { key: Element; payload: T } | null;
     /** 打开卡片 */
-    onOpen(
-        payload: T,
-        trigger: Element,
-        via: "hover" | "tap" | "focus" | "contextmenu",
-    ): void;
+    onOpen(payload: T, trigger: Element, via: "hover" | "tap" | "focus"): void;
     /** 关闭卡片 */
     onClose(): void;
     /** 点击非卡/非命中目标或需要点击穿透时的自定义处理（返回 true 表示已消费） */
@@ -211,10 +218,6 @@ export interface HoverCardSpec<T> {
     ): boolean;
     /** 是否捕获期监听 click（PdfPane 需 capture 抢在 pdf.js onclick 之前） */
     captureClick?: boolean;
-    /** 是否处理 contextmenu（命中时 preventDefault+stopPropagation 并直开卡） */
-    handleContextMenu?: boolean;
-    /** 自定义 contextmenu 开卡回调（缺省走 onOpen） */
-    onContextMenuOpen?(e: MouseEvent, payload: T, trigger: Element): void;
 }
 
 export interface HoverCardCtl {
@@ -353,21 +356,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         spec.onOpen(hit.payload, hit.key, "tap");
     };
 
-    const onContextMenu = (e: MouseEvent) => {
-        if (!spec.handleContextMenu || e.shiftKey) return;
-        const hit = spec.resolve(e.target, "contextmenu", false);
-        if (!hit) return;
-        e.preventDefault();
-        e.stopPropagation();
-        clearTimers();
-        markOpened(hit.key);
-        if (spec.onContextMenuOpen) {
-            spec.onContextMenuOpen(e, hit.payload, hit.key);
-        } else {
-            spec.onOpen(hit.payload, hit.key, "contextmenu");
-        }
-    };
-
     const onFocusIn = (e: FocusEvent) => {
         const t = e.target as HTMLElement | null;
         if (suppressFocusOpenFor) {
@@ -414,8 +402,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
     spec.surfaceEl.addEventListener("pointerover", onOver);
     spec.surfaceEl.addEventListener("pointerout", onOut);
     spec.surfaceEl.addEventListener("click", onClick, clickCap);
-    if (spec.handleContextMenu)
-        spec.surfaceEl.addEventListener("contextmenu", onContextMenu);
     spec.hostEl.addEventListener("focusin", onFocusIn);
     spec.hostEl.addEventListener("focusout", onFocusOut);
     spec.hostEl.addEventListener("keydown", onKeyDown);
@@ -446,11 +432,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             spec.surfaceEl.removeEventListener("pointerover", onOver);
             spec.surfaceEl.removeEventListener("pointerout", onOut);
             spec.surfaceEl.removeEventListener("click", onClick, clickCap);
-            if (spec.handleContextMenu)
-                spec.surfaceEl.removeEventListener(
-                    "contextmenu",
-                    onContextMenu,
-                );
             spec.hostEl.removeEventListener("focusin", onFocusIn);
             spec.hostEl.removeEventListener("focusout", onFocusOut);
             spec.hostEl.removeEventListener("keydown", onKeyDown);

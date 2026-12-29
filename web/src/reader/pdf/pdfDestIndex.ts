@@ -81,7 +81,7 @@ export interface PdfDestIndex {
     resolveDest(name: string): Promise<DestPointRow | null>;
     /** Tier 3a：按需触发全文档剩余页扫描（默认 needSeq=false 仅扫引用站点） */
     ensureAllPages(opts?: { needSeq?: boolean }): Promise<void>;
-    /** Tier 3b：按需触发 getDestinations() 全词表落点解析（⌘-Inspect / 右键本体） */
+    /** Tier 3b：按需触发 getDestinations() 全词表落点解析（⌘-Inspect 本体） */
     ensureAllDestPoints(): Promise<void>;
     /** 命中指定页的原生 tlxs.<id> 行框（[0, 10000] 左上归一化坐标） */
     hitTlxsAt(page: number, nx: number, ny: number): HitResult | null;

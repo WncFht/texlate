@@ -102,6 +102,44 @@ export function arxivVersionTag(
 
 const ID_NEW_RX = /^(\d{2})(\d{2})\.(\d{4,5})$/;
 const ID_OLD_RX = /^([a-z-]+)\/(\d{2})(\d{2})\d{3}$/;
+const OLD_ARXIV_ARCHIVES = new Set([
+    "hep-th",
+    "hep-ph",
+    "hep-ex",
+    "hep-lat",
+    "cs",
+    "math",
+    "math-ph",
+    "quant-ph",
+    "astro-ph",
+    "cond-mat",
+    "gr-qc",
+    "physics",
+    "stat",
+    "nucl-th",
+    "nucl-ex",
+    "q-bio",
+    "q-fin",
+    "nlin",
+    "solv-int",
+    "patt-sol",
+    "chao-dyn",
+    "comp-gas",
+    "adap-org",
+    "alg-geom",
+    "dg-ga",
+    "funct-an",
+    "q-alg",
+    "acc-phys",
+    "ao-sci",
+    "atom-ph",
+    "bayes-an",
+    "chem-ph",
+    "cmp-lg",
+    "mtrl-th",
+    "plasm-ph",
+    "supr-con",
+]);
 
 /**
  * 用户输入 → canon arXiv id（`base` 或 `basevN`）；不可解析 → null。
@@ -123,7 +161,7 @@ export function parseArxivId(raw: string): string | null {
         if (yymm < 704 || yymm > curYYMM) return null;
     } else {
         const om = ID_OLD_RX.exec(s);
-        if (!om) return null;
+        if (!om || !OLD_ARXIV_ARCHIVES.has(om[1]!)) return null;
         const mm = Number(om[3]);
         const yymm = Number(om[2]) * 100 + mm;
         if (mm < 1 || mm > 12) return null;
@@ -142,25 +180,76 @@ export function isSameArxiv(
 }
 
 const EXTRACT_MAX_LEN = 240;
-const EDGE_PUNCT_RX =
-    /^[\s("'“‘\[<{《「『]+|[\s)"'”’\]>},.;:!?。，；：！？》」』]+$/g;
-const TRAIL_PUNCT_RX = /[.,;:!?。，；：！？]+$/;
-const EXTRACT_URL_RX =
-    /(?<![A-Za-z0-9+.-/:@])(?:https?:\/\/)?(?:[\w.-]+\.)?(?:arxiv\.org\/(?:abs|pdf|src|e-print|html|format)|(?:ar5iv|alphaxiv)\.org\/(?:abs|pdf|html)|hjfy\.top\/arxiv)\/[^\s)"'”’\]>},;。，；：！？]+/gi;
-const EXTRACT_PREFIXED_RX =
-    /(?:(?<![A-Za-z0-9+.-])(?:https?:\/\/(?:dx\.|www\.)?doi\.org\/|doi:\s*)?10\.48550\/ar[Xx]iv\.|(?<![A-Za-z0-9+.-/:@])(?:oai\s*:\s*arxiv\.org\s*:\s*|arxiv\s*(?::|\.(?!org\b))\s*))([^\s)"'”’\]>},;。，；：！？]+)/gi;
+const ARXIV_HREF_RX =
+    /^(?:https?:\/\/(?:[\w.-]+\.)?(?:(?:arxiv|ar5iv|alphaxiv)\.org\/|doi\.org\/10\.48550\/arxiv\.|hjfy\.top\/arxiv\/)|arxiv:|oai:arxiv\.org:)/i;
+const ARXIV_HINT_RX = /arxiv|ar5iv|alphaxiv|hjfy\.top|10\.48550|\/\d{7}/i;
+const TRAIL_PUNCT_CLASS = ".,;:!?。，；：！？、）》」』】";
+const EXTRACT_STOP_CLASS = `\\s)"'”’\\[\\]>},;。，；：！？、（）【】《》「」『』`;
+const EDGE_PUNCT_RX = new RegExp(
+    `^[\\s("'“‘\\[<{\\《「『（【]+|[\\s)"'”’\\]>},.;:!?。，；：！？、）》」』】]+$`,
+    "g",
+);
+const TRAIL_PUNCT_RX = new RegExp(`[${TRAIL_PUNCT_CLASS}]+$`);
+const EXTRACT_URL_RX = new RegExp(
+    `(?<![A-Za-z0-9+.-/:@])(?:https?:\\/\\/)?(?:[\\w.-]+\\.)?(?:arxiv\\.org\\/(?:abs|pdf|src|e-print|html|format)|(?:ar5iv|alphaxiv)\\.org\\/(?:abs|pdf|html)|hjfy\\.top\\/arxiv)\\/[^${EXTRACT_STOP_CLASS}]+`,
+    "gi",
+);
+const EXTRACT_PREFIXED_RX = new RegExp(
+    `(?:(?<![A-Za-z0-9+.-])(?:https?:\\/\\/(?:dx\\.|www\\.)?doi\\.org\\/|doi:\\s*)?10\\.48550\\/ar[Xx]iv\\.|(?<![A-Za-z0-9+.-/:@])(?:oai\\s*:\\s*arxiv\\.org\\s*:\\s*|arxiv\\s*(?::|\\.(?!org\\b))\\s*))([^${EXTRACT_STOP_CLASS}]+)`,
+    "gi",
+);
 const EXTRACT_OLD_RX =
     /(?<![A-Za-z0-9./-])([a-zA-Z-]+(?:\.[A-Za-z][A-Za-z-]*)?\/\d{7}(?:[vV]\d{1,3})?(?:\.pdf)?)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])/g;
 
-function firstValid(text: string, rx: RegExp): string | null {
+export interface ArxivMatch {
+    start: number;
+    end: number;
+    id: string;
+}
+
+/** 判断链接地址是否指向已知 arXiv 域名或协议前缀。 */
+export function isArxivHref(href: string | null | undefined): boolean {
+    if (!href) return false;
+    return ARXIV_HREF_RX.test(href.trim());
+}
+
+function collectMatches(text: string, rx: RegExp, out: ArxivMatch[]): void {
     rx.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = rx.exec(text))) {
         const cand = m[0].replace(TRAIL_PUNCT_RX, "");
         const parsed = parseArxivId(cand);
-        if (parsed) return parsed;
+        if (parsed) {
+            out.push({
+                start: m.index,
+                end: m.index + cand.length,
+                id: parsed,
+            });
+        }
     }
-    return null;
+}
+
+/**
+ * 扫描纯文本中的全部合法 arXiv 引用（经 parseArxivId era 闸校验），
+ * 按起始位置排序并去重重叠区间（优先更早、更长的匹配）。
+ * 不匹配裸新式 `2401.12345`，避免表格、小数与版本号误报。
+ */
+export function findArxivMatches(
+    text: string | null | undefined,
+): ArxivMatch[] {
+    if (!text || !ARXIV_HINT_RX.test(text)) return [];
+    const hits: ArxivMatch[] = [];
+    collectMatches(text, EXTRACT_URL_RX, hits);
+    collectMatches(text, EXTRACT_PREFIXED_RX, hits);
+    collectMatches(text, EXTRACT_OLD_RX, hits);
+    if (hits.length <= 1) return hits;
+    hits.sort((a, b) => a.start - b.start || b.end - a.end);
+    const out: ArxivMatch[] = [hits[0]!];
+    for (let i = 1; i < hits.length; i++) {
+        const cur = hits[i]!;
+        if (cur.start >= out[out.length - 1]!.end) out.push(cur);
+    }
+    return out;
 }
 
 /**
@@ -186,9 +275,5 @@ export function extractArxivId(
         if (parsed) return parsed;
     }
 
-    return (
-        firstValid(trimmed, EXTRACT_URL_RX) ??
-        firstValid(trimmed, EXTRACT_PREFIXED_RX) ??
-        firstValid(trimmed, EXTRACT_OLD_RX)
-    );
+    return findArxivMatches(trimmed)[0]?.id ?? null;
 }

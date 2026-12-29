@@ -100,3 +100,56 @@
 .latex-delim input {
     accent-color: var(--cinnabar);
 }
+
+/* 展示公式悬停淡框（DOM / HTML 侧；与 DISPLAY_MATH_SEL 同口径；PDF 侧复用 .sa-math 叠加框） */
+:is(
+    .katex-display,
+    .ltx_equation,
+    .ltx_display_math,
+    .ltx_eqn_table,
+    mjx-container[display="true"],
+    math[display="block"]:not(
+            .ltx_equation math[display="block"],
+            .ltx_display_math math[display="block"],
+            .ltx_eqn_table math[display="block"]
+        )
+):hover {
+    outline: 1px solid color-mix(in srgb, var(--page-accent) 32%, transparent);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+/* 单例展示公式「复制 TeX」微标：与 .fig-zoom-btn / .chunk-retx 同语言 */
+.math-tex-btn {
+    position: fixed;
+    z-index: calc(var(--z-card) - 1);
+    padding: 3px 7px;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    backdrop-filter: blur(6px);
+    color: var(--ink-2);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.2;
+    cursor: pointer;
+    user-select: none;
+    box-shadow: var(--shadow-sm);
+    transition:
+        color 0.12s ease,
+        background-color 0.12s ease,
+        border-color 0.12s ease;
+}
+
+.math-tex-btn:hover,
+.math-tex-btn:focus-visible {
+    color: var(--ink);
+    border-color: var(--ink-2);
+    background: var(--panel);
+    outline: none;
+}
+
+.math-tex-btn[data-copied="true"] {
+    color: var(--pine);
+    border-color: var(--pine);
+}

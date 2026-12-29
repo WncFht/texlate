@@ -359,7 +359,7 @@ describe("zero [[MATH_n]] & UI chrome leaks in chunk copy", () => {
         );
     });
 
-    it("chunk.copySrc / chunk.copyZh prefer deps.chunkText over noisy DOM textContent", async () => {
+    it("sel.copyPair prefers deps.chunkText over noisy DOM textContent", async () => {
         document.body.innerHTML = `
           <div class="pane pane-html" data-side="translated">
             <div class="pane-html-body">
@@ -371,43 +371,35 @@ describe("zero [[MATH_n]] & UI chrome leaks in chunk copy", () => {
             </div>
           </div>`;
         const sec = document.querySelector("section")!;
+        const p = sec.querySelector("p")!;
+        const sel = window.getSelection()!;
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        sel.removeAllRanges();
+        sel.addRange(range);
         const copied: string[] = [];
         const reg = registerCommands(new Registry<CmdCtx>());
-        const hit = snapshotHit(sec, null, {
-            chunkText: (key, lang) => {
-                if (key !== "10") return null;
-                const row = CHUNKS[0]!;
-                return unmaskPlainChunk(
-                    (lang === "en" ? row.en : row.zh) ?? "",
-                    row.ph,
-                );
-            },
-        });
-        // Ensure chunk.copyZh is enabled by overriding zhUntranslated for this assertion
-        hit.chunk.zhUntranslated = false;
+        const chunkText = (key: string, lang: "en" | "zh") => {
+            if (key !== "10") return null;
+            const row = CHUNKS[0]!;
+            return unmaskPlainChunk(
+                (lang === "en" ? row.en : row.zh) ?? "",
+                row.ph,
+            );
+        };
+        const hit = snapshotHit(p, sel, { chunkText });
         const ctx = makeCmdCtx(hit, {
-            chunkText: (key, lang) => {
-                if (key !== "10") return null;
-                const row = CHUNKS[0]!;
-                return unmaskPlainChunk(
-                    (lang === "en" ? row.en : row.zh) ?? "",
-                    row.ph,
-                );
-            },
+            chunkText,
             writeText: (s) => {
                 copied.push(s);
             },
         });
-        await reg.run("chunk.copyZh", ctx);
-        await reg.run("chunk.copySrc", ctx);
+        await reg.run("sel.copyPair", ctx);
         expect(copied[0]).toBe(
-            "第一部分 $\\alpha + \\beta$ 结束。第二句 \\cite{smith2024} 结束。",
+            "First part $\\alpha + \\beta$ end. Second \\cite{smith2024} end.\n\n第一部分 $\\alpha + \\beta$ 结束。第二句 \\cite{smith2024} 结束。",
         );
-        expect(copied[1]).toBe(
-            "First part $\\alpha + \\beta$ end. Second \\cite{smith2024} end.",
-        );
-        expect(copied.join(" ")).not.toContain("[[MATH_1]]");
-        expect(copied.join(" ")).not.toContain("[[CITE_1]]");
-        expect(copied.join(" ")).not.toContain("重译");
+        expect(copied[0]).not.toContain("[[MATH_1]]");
+        expect(copied[0]).not.toContain("[[CITE_1]]");
+        expect(copied[0]).not.toContain("重译");
     });
 });

@@ -11,7 +11,6 @@ import {
     makeCmdCtx,
     registerCommands,
     Registry,
-    SECTION_ORDER,
     whenCacheSize,
     whenKeys,
     type CmdCtx,
@@ -176,10 +175,10 @@ describe("Registry", () => {
 
 // ============================================================ commands 表审计
 
-describe("registerCommands (menu-spec 18)", () => {
+describe("registerCommands (floatbar + cite focus)", () => {
     const reg = () => registerCommands(new Registry<CmdCtx>());
 
-    it("registers exactly the 18 spec items, not the excluded five", () => {
+    it("registers only active commands, excluding dead context-menu commands", () => {
         const ids = reg()
             .all()
             .map((c) => c.id);
@@ -190,27 +189,29 @@ describe("registerCommands (menu-spec 18)", () => {
                 "sel.find",
                 "cite.card",
                 "cite.jump",
-                "cite.copy",
-                "cite.arxiv",
-                "cite.doi",
-                "cite.alphaxiv",
-                "math.copyMathml",
-                "chunk.copySrc",
-                "chunk.copyZh",
-                "chunk.copyPair",
                 "chunk.retx",
-                "chunk.copyLink",
-                "pane.find",
-                "pane.navBack",
-                "pane.navFwd",
             ].sort(),
         );
         for (const excluded of [
             "sel.explain",
             "sel.xlat",
             "math.copyTex",
+            "math.copyMathml",
             "chunk.copyTex",
+            "chunk.copySrc",
+            "chunk.copyZh",
+            "chunk.copyPair",
+            "chunk.copyLink",
             "cite.usages",
+            "cite.translate",
+            "cite.refsAll",
+            "cite.copy",
+            "cite.arxiv",
+            "cite.doi",
+            "cite.alphaxiv",
+            "pane.find",
+            "pane.navBack",
+            "pane.navFwd",
         ])
             expect(reg().get(excluded)).toBeUndefined();
     });
@@ -218,28 +219,30 @@ describe("registerCommands (menu-spec 18)", () => {
         const r = reg();
         registerCommands(r);
         registerCommands(r);
-        expect(r.size).toBe(18);
+        expect(r.size).toBe(6);
     });
     it("every when/enableWhen key ⊆ CTX_KEYS (spelling-drift audit)", () => {
         expect(auditWhenKeys([...reg().all()], CTX_KEYS)).toEqual([]);
     });
-    it("every id has MENU_LABELS zh+en and a known sec", () => {
-        const secs = new Set<string>(SECTION_ORDER);
+    it("every id has i18n zh+en label and a known sec", () => {
+        const secs = new Set<string>(["sel", "cite", "chunk"]);
         for (const c of reg().all()) {
             expect(tPath(c.title), c.id).toBeTruthy();
             expect(secs.has(c.sec!), `${c.id}.sec`).toBe(true);
             expect(c.title).toBe(`menu.${c.id}`);
         }
     });
-    it("chunk.retx: pending → visible-but-disabled (enableWhen 语义)", () => {
+    it("chunk.retx: pending → visible-but-disabled; multi-chunk → hidden", () => {
         // node 环境无 DOM——手工造最小 HitCtx 形状（snapshotHit 在 jsdom 测试
         // 里另有覆盖；此处只喂谓词层关心的字段）
         const hit = {
             sel: {
-                text: "",
-                trimmed: "",
-                inChunk: false,
-                chunks: [],
+                text: "selected",
+                trimmed: "selected",
+                arxivId: null,
+                inChunk: true,
+                singleChunk: true,
+                chunks: ["S1.p4"],
                 range: null,
             },
             cite: {
@@ -287,9 +290,25 @@ describe("registerCommands (menu-spec 18)", () => {
         const ids = (list: Command<CmdCtx>[]) => list.map((c) => c.id);
         expect(ids(r.visible(ctx))).toContain("chunk.retx"); // pending 仍可见
         expect(ids(r.enabled(ctx))).not.toContain("chunk.retx"); // 但禁用
+        // 跨多段选区隐藏 chunk.retx
+        const multiCtx = makeCmdCtx(
+            {
+                ...hit,
+                sel: {
+                    ...hit.sel,
+                    singleChunk: false,
+                    chunks: ["S1.p4", "S1.p5"],
+                },
+            },
+            {},
+        );
+        expect(ids(r.visible(multiCtx))).not.toContain("chunk.retx");
         // chunk.intSeq 布尔化谓词键可直读
         expect(evalWhen("chunk.intSeq", ctx)).toBe(true);
         expect(evalWhen("chunk.pending", ctx)).toBe(true);
+        expect(r.get("sel.copy")?.keys).toEqual(["C"]);
+        expect(r.get("sel.find")?.keys).toEqual(["L"]);
+        expect(r.get("chunk.retx")?.bar).toBe(true);
     });
     it("assist 恒 false——caps.assist 谓词键存在且为假", () => {
         expect(CTX_KEYS).toContain("caps.assist");

@@ -204,6 +204,15 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             }
             const srcOv = overlayOf(side);
             const pt = srcOv?.pointFromClient(x, y, target);
+            const sm = host.sentmapIndex();
+            if (
+                sm &&
+                pt &&
+                sm.hitMathAt(side, pt.page, pt.nx, pt.ny)?.d === 1
+            ) {
+                clearHover();
+                return;
+            }
             const match = srcOv && pt ? provider.hitHover(side, pt) : null;
             if (!srcOv || !match) {
                 if (hoverKey !== null) clearHover();
@@ -668,21 +677,6 @@ export function createAlignController(
         }
     };
 
-    if (cmd.reg.get("sent.gotoPeer")) cmd.reg.unregister("sent.gotoPeer");
-    cmd.reg.register({
-        id: "sent.gotoPeer",
-        title: "menu.sent.gotoPeer",
-        sec: "sent",
-        bar: true,
-        when: "sent.bead",
-        run: (c) => {
-            const bead = c["sent.bead"];
-            const side: SaSide = c.hit.paneSide === "zh" ? "zh" : "en";
-            if (typeof bead === "string" && bead)
-                session.jumpToPeer(bead, side);
-        },
-    });
-
     let prevSentmapIndex: SentMapIndex | null | undefined = undefined;
     createEffect(() => {
         const next = store.sentmapIndex();
@@ -704,7 +698,6 @@ export function createAlignController(
         pdfAlign.dispose();
         mountedDom.clear();
         mountedPdf.clear();
-        cmd.reg.unregister("sent.gotoPeer");
         saCancelLand();
     });
 

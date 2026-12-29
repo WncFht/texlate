@@ -544,6 +544,13 @@ export function ResultBody(props: {
 // ------------------------------------------------------------------ 快捷键帮助浮层
 
 export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
+    const DIRECT_ITEMS: [string, string][] = [
+        [t.reader.helpDirectCiteKey, t.reader.helpDirectCite],
+        [t.reader.helpDirectArxivKey, t.reader.helpDirectArxiv],
+        [t.reader.helpDirectMathKey, t.reader.helpDirectMath],
+        [t.reader.helpDirectInlineMathKey, t.reader.helpDirectInlineMath],
+        [t.reader.helpDirectSentKey, t.reader.helpDirectSent],
+    ];
     const HELP_ITEMS: [string, string][] = [
         ["1 / 2 / 3", t.reader.helpModes],
         ["4", t.reader.helpGuide],
@@ -556,7 +563,6 @@ export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
         ["Backspace", t.reader.helpNavBack],
         ["Alt+←/→", t.reader.helpNavHist],
         ["⌘/Ctrl+Click", t.reader.helpInspect],
-        [t.reader.helpContextMenuKey, t.reader.helpContextMenu],
         ["V", t.reader.helpCursor],
         ["Esc", t.reader.helpEsc],
         ["?", t.reader.helpHelp],
@@ -626,6 +632,20 @@ export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
                         <Icon name="close" size={14} />
                     </button>
                 </div>
+                <h3 class="kbd-help-sec">{t.reader.helpDirectTitle}</h3>
+                <dl class="kbd-help-list">
+                    <For each={DIRECT_ITEMS}>
+                        {([k, d]) => (
+                            <div class="kbd-help-row">
+                                <dt>
+                                    <kbd>{k}</kbd>
+                                </dt>
+                                <dd>{d}</dd>
+                            </div>
+                        )}
+                    </For>
+                </dl>
+                <h3 class="kbd-help-sec">{t.reader.helpShortcutsTitle}</h3>
                 <dl class="kbd-help-list">
                     <For each={HELP_ITEMS}>
                         {([k, d]) => (

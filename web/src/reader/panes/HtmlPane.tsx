@@ -15,6 +15,7 @@ import {
 } from "solid-js";
 
 import type { DocId, Pos } from "../logic/alignment";
+import { linkifyArxivText, unlinkSelfArxiv } from "../logic/arxivLinkify";
 import { zoomToFontPx } from "../logic/paneUtils";
 import {
     chunkSideText,
@@ -195,10 +196,11 @@ export interface HtmlPaneHandle extends ChunkPaneHandle {
     inspectDestAt?(x: number, y: number): { dest: unknown } | null;
 }
 
-interface Props {
+export interface HtmlPaneProps {
     side: DocId;
     chunks: DualChunk[];
     zoom?: string;
+    currentArxivId?: string | null;
     canRetranslate?: boolean;
     /** 宿主 readerStore.retranslateChunk(seq) —— 单段重译唯一主路 */
     onRetranslate?(seq: number): Promise<void> | void;
@@ -213,7 +215,7 @@ interface Props {
     onDestJump?(dest: unknown, pre: Pos, post: Pos): void;
 }
 
-export default function HtmlPane(props: Props) {
+export default function HtmlPane(props: HtmlPaneProps) {
     let scrollEl!: HTMLDivElement;
     let bodyEl!: HTMLDivElement;
     const [ready, setReady] = createSignal(false);
@@ -413,6 +415,7 @@ export default function HtmlPane(props: Props) {
         if (!fresh) return;
         sec.replaceWith(fresh);
         finishChunk(fresh, libs, c.ph);
+        linkifyArxivText(fresh, props.currentArxivId);
         armUsageTargets(fresh);
         renderedSnap.set(c.seq, { zh: c.zh, status: c.status });
         geom.invalidate();
@@ -427,6 +430,13 @@ export default function HtmlPane(props: Props) {
         if (!Number.isInteger(seq)) return;
         void props.onRetranslate?.(seq);
     };
+
+    // currentArxivId 晚到时原地解包自引用 arXiv 链接
+    createEffect(() => {
+        const id = props.currentArxivId;
+        if (!ready() || disposed || !id) return;
+        unlinkSelfArxiv(bodyEl, id);
+    });
 
     // 响应 readerStore 原子更新 dual.chunks → 仅重绘 zh/status 变化的段
     createEffect(() => {
@@ -479,6 +489,7 @@ export default function HtmlPane(props: Props) {
                     const sec = tmp.firstElementChild as HTMLElement | null;
                     if (sec) {
                         finishChunk(sec, libs, c.ph);
+                        linkifyArxivText(sec, props.currentArxivId);
                         bodyEl.append(sec);
                         if (Number.isInteger(c.seq)) {
                             renderedSnap.set(c.seq, {

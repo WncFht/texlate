@@ -82,6 +82,7 @@ export interface PdfPaneProps {
     takeTargetPos?: () => Pos | undefined;
     /** 当前缩放值（例如 "page-width"、"page-fit"、"150%"），由 syncLayout 统一落地 */
     scaleValue?: string;
+    currentArxivId?: string | null;
     citeIndex?: CiteIndex;
     citeMeta?(key: string): RefMeta | undefined;
     citeKept?(key: string): boolean;
@@ -440,7 +441,7 @@ export const createPdfInspect = (deps: {
         tol = 0.4,
         opts?: { kinds?: ReadonlySet<string>; maxDx?: number },
     ): string | null => {
-        // 按需触发全词表解析（首次右键/Inspect 探测时懒启动）
+        // 按需触发全词表解析（首次 Inspect 探测时懒启动）
         void deps.destIndex.ensureAllDestPoints();
         const c = deps.container();
         if (!c) return null;

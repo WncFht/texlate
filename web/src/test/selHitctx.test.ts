@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyDestName, classifyLtxEl } from "../reader/logic/paneUtils";
 import { flattenCtx, snapshotHit, CTX_KEYS } from "../reader/cmd/hitContext";
+import { buildSeqIndex } from "../reader/pdf/pdfSeq";
 
 const FIXTURE = `
 <div id="paneEn" class="pane pane-dom" tabindex="0" data-side="original">
@@ -331,5 +332,92 @@ describe("PDF text-layer selection", () => {
         expect(snapshotHit(q("#a")).sel.chunks).toEqual([]);
         sel.collapse(q("#a").firstChild!, 1);
         expect(snapshotHit(q("#a")).sel.range).toBeNull();
+    });
+
+    it("native PDF without markedContent sets sel.singleChunk by seqIndex range check", () => {
+        const pane = document.createElement("div");
+        pane.className = "pane pane-pdf";
+        pane.setAttribute("data-side", "original");
+        pane.innerHTML =
+            `<div class="page" data-page-number="1">` +
+            `<div class="textLayer"><span id="plain">Hello world</span></div></div>`;
+        document.body.appendChild(pane);
+        const pg = pane.querySelector<HTMLElement>(".page")!;
+        pg.getBoundingClientRect = () =>
+            ({
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 100,
+                width: 100,
+                height: 100,
+            }) as DOMRect;
+        const span = pane.querySelector("#plain")!;
+        const sel = document.getSelection()!;
+        sel.setBaseAndExtent(span.firstChild!, 0, span.firstChild!, 5);
+        const seqIndex = buildSeqIndex(
+            {
+                7: { o: { page: 1, fraction: 0.1 } },
+                8: { o: { page: 1, fraction: 0.6 } },
+            },
+            "en",
+        );
+
+        const origGcr = Range.prototype.getClientRects;
+        const stubRects = (rects: DOMRect[]) => {
+            Range.prototype.getClientRects = function () {
+                return Object.assign(rects, {
+                    item: (i: number) => rects[i] ?? null,
+                }) as unknown as DOMRectList;
+            };
+        };
+        try {
+            stubRects([
+                {
+                    left: 10,
+                    top: 15,
+                    right: 50,
+                    bottom: 25,
+                    width: 40,
+                    height: 10,
+                },
+            ] as DOMRect[]);
+            const single = snapshotHit(span, undefined, {
+                seqIndex,
+                pdfPos: { page: 1, fraction: 0.2 },
+            });
+            expect(single.sel.chunks).toEqual([]);
+            expect(single.chunk.intSeq).toBe(7);
+            expect(single.sel.singleChunk).toBe(true);
+
+            stubRects([
+                {
+                    left: 10,
+                    top: 15,
+                    right: 50,
+                    bottom: 25,
+                    width: 40,
+                    height: 10,
+                },
+                {
+                    left: 10,
+                    top: 65,
+                    right: 50,
+                    bottom: 75,
+                    width: 40,
+                    height: 10,
+                },
+            ] as DOMRect[]);
+            const multi = snapshotHit(span, undefined, {
+                seqIndex,
+                pdfPos: { page: 1, fraction: 0.2 },
+            });
+            expect(multi.chunk.intSeq).toBe(7);
+            expect(multi.sel.singleChunk).toBe(false);
+        } finally {
+            Range.prototype.getClientRects = origGcr;
+            sel.removeAllRanges();
+            pane.remove();
+        }
     });
 });

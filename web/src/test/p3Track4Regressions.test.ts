@@ -367,19 +367,24 @@ describe("P0 #19: PDF view chunk hitContext, retx capability & ?seq=N deep link"
             </div>
         `;
         const leaf = document.body.querySelector(".leaf")!;
-        const hit = snapshotHit(leaf, null, {
+        const sel = window.getSelection()!;
+        const range = document.createRange();
+        range.selectNodeContents(leaf);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const hit = snapshotHit(leaf, sel, {
             caps: { retx: true, linkScheme: true },
         });
         expect(hit.view).toBe("pdf");
         expect(hit.chunk.intSeq).toBe(7);
         expect(hit.chunk.key).toBe("7");
+        expect(hit.sel.singleChunk).toBe(true);
 
         const reg = registerCommands(new Registry<CmdCtx>());
         const retranslate = vi.fn();
         const cmd = makeCmdCtx(hit, { retranslate });
         const enabledIds = reg.enabled(cmd).map((c) => c.id);
         expect(enabledIds).toContain("chunk.retx");
-        expect(enabledIds).toContain("chunk.copyLink");
         void reg.run("chunk.retx", cmd);
         expect(retranslate).toHaveBeenCalledWith(7);
     });

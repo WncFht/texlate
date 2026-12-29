@@ -318,7 +318,7 @@ describe("FloatBar 组件", () => {
         api!.refresh();
         await until(() => api!.visible());
         expect(api!.visible()).toBe(true);
-        // suppressed 互斥（右键菜单开单）
+        // suppressed 互斥（弹层开单）
         suppressed = true;
         api!.refresh();
         await until(() => !api!.visible());

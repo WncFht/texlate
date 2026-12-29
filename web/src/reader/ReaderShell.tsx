@@ -51,6 +51,7 @@ import {
     setPdfFindScrollSuppressed,
 } from "./panes/PdfChrome";
 import type { PaneHandle } from "./pdf/pdfAnchors";
+import { copyText } from "./cite/copyLatex";
 import { createReaderStore, type AnyHandle } from "./state/readerStore";
 import {
     createNavController,
@@ -469,6 +470,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         side={side}
                                         url={store.docUrl(side)}
                                         zoom={store.zoom()}
+                                        currentArxivId={
+                                            store.task()?.arxiv_id ?? null
+                                        }
                                         chunks={store.dual()?.chunks ?? []}
                                         active={store.active() === side}
                                         citeMeta={store.citeMeta}
@@ -500,6 +504,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                                     side={side}
                                     chunks={store.dual()?.chunks ?? []}
                                     zoom={store.zoom()}
+                                    currentArxivId={
+                                        store.task()?.arxiv_id ?? null
+                                    }
                                     canRetranslate={store.canRetranslate()}
                                     onRetranslate={(seq) =>
                                         store.retranslateChunk(seq)
@@ -546,6 +553,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                                             url={store.docUrl(side)}
                                             side={side}
                                             scaleValue={store.zoom()}
+                                            currentArxivId={
+                                                store.task()?.arxiv_id ?? null
+                                            }
                                             visible={store.paneVisible(side)}
                                             takeTargetPos={() =>
                                                 takeTargetPosFor(side)
@@ -875,7 +885,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                         single: store.mode() !== "split",
                         guide: store.mode() === "guide",
                     }}
-                    on:contextmenu={cmd.ctxm.onContextMenu}
                 >
                     {renderSlot("original")}
                     <Show when={store.mode() === "split"}>
@@ -990,14 +999,12 @@ export default function ReaderShell(props: ReaderShellProps) {
                     </Show>
                 </div>
 
-                {cmd.ctxm.menu()}
                 <Show when={settingsStore.floatbar()}>
                     <FloatBar
                         itemsFor={cmd.barItemsFor}
                         onAction={cmd.barAction}
                         suppressed={cmd.barSuppressed}
                         observeEls={cmd.barObserveEls}
-                        apiRef={cmd.barApiRef}
                     />
                 </Show>
 
@@ -1065,6 +1072,8 @@ export default function ReaderShell(props: ReaderShellProps) {
                             class="cite-card"
                             ariaLabel={ac.id}
                             width={300}
+                            ignoreCloseSel=".pane a[href], a.arxiv-hit"
+                            onClose={() => cmd.closeArxivCard()}
                             onCardEnter={() => cmd.arxivCardEnter()}
                             onCardLeave={() => cmd.arxivCardLeave()}
                         >
@@ -1086,6 +1095,22 @@ export default function ReaderShell(props: ReaderShellProps) {
                                     >
                                         arXiv ↗
                                     </a>
+                                    <button
+                                        type="button"
+                                        class="cite-card-copy"
+                                        onClick={() =>
+                                            void copyText(ac.id).then((ok) =>
+                                                ok
+                                                    ? toast.ok(t.reader.copied)
+                                                    : toast.err(
+                                                          t.reader.copyLatex
+                                                              .failed,
+                                                      ),
+                                            )
+                                        }
+                                    >
+                                        {t.reader.copy}
+                                    </button>
                                     <RefTaskChip
                                         arxivId={ac.id}
                                         onTranslate={() => cmd.ct.submit(ac.id)}

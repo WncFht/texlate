@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Batch 1 Track 1A 回归测试：
 // - Toolbar 三区结构 / 翻页步进 ‹ › / ⋯ 菜单收拢「任务」与活跃圆点
-// - HelpOverlay 关闭按钮 × 与完整快捷键清单（含 1/2/3 对齐、C/L/Esc/+/−/0/Shift+右键/V HTML/DOM）
+// - HelpOverlay 关闭按钮 × 与完整快捷键清单（含 1/2/3 对齐、C/L/Esc/+/−/0/V HTML/DOM）
 // - commands.ts: cite.alphaxiv 直链打开 + 全部剪贴板命令成功/失败 toast 回执
 // - cursor.ts: t 译文预览 / c 复制视觉 toast 回调
 // - PdfChrome: hasAnnot() 时 .rail-dot + beforeunload 拦截与清理
@@ -48,6 +48,7 @@ const baseHit = (): HitCtx => ({
         trimmed: "hello",
         arxivId: null,
         inChunk: true,
+        singleChunk: true,
         chunks: ["0"],
         range: null,
     },
@@ -392,43 +393,28 @@ describe("Track 1A: HelpOverlay", () => {
         expect(onClose).toHaveBeenCalledTimes(1);
 
         const text = document.body.textContent ?? "";
+        expect(text).toContain(t.reader.helpDirectTitle);
+        expect(text).toContain(t.reader.helpShortcutsTitle);
+        expect(text).toContain(t.reader.helpDirectCiteKey);
+        expect(text).toContain(t.reader.helpDirectArxivKey);
+        expect(text).toContain(t.reader.helpDirectMathKey);
+        expect(text).toContain(t.reader.helpDirectInlineMathKey);
+        expect(text).toContain(t.reader.helpDirectSentKey);
         expect(text).toContain(t.reader.helpModes);
         expect(text).toContain(t.reader.helpZoom);
         expect(text).toContain(t.reader.helpCopy);
         expect(text).toContain(t.reader.helpFindSel);
         expect(text).toContain(t.reader.helpEsc);
-        expect(text).toContain(t.reader.helpContextMenuKey);
+        expect(text).not.toContain("Shift+右键");
+        expect(text).not.toContain("Shift+Right-click");
         expect(text).toContain(t.reader.helpCursor);
     });
 });
 
-describe("Track 1A: commands.ts alphaxiv 与复制 toast", () => {
-    it("cite.alphaxiv 直接 openUrl 跳转且不调 discoverOverview", async () => {
-        const reg = registerCommands(new Registry<CmdCtx>());
-        const openUrl = vi.fn();
-        const discoverOverview = vi.fn();
-        const deps: CmdDeps = { openUrl, discoverOverview };
-
-        const ok = await reg.run("cite.alphaxiv", makeCmdCtx(baseHit(), deps));
-        expect(ok).toBe(true);
-        expect(openUrl).toHaveBeenCalledWith(
-            "https://www.alphaxiv.org/abs/2401.00001",
-        );
-        expect(discoverOverview).not.toHaveBeenCalled();
-    });
-
+describe("Track 1A: commands.ts 复制 toast", () => {
     it("全部剪贴板命令成功弹 toastOk，失败弹 toastErr", async () => {
         const reg = registerCommands(new Registry<CmdCtx>());
-        const copyIds = [
-            "sel.copy",
-            "sel.copyPair",
-            "cite.copy",
-            "math.copyMathml",
-            "chunk.copySrc",
-            "chunk.copyZh",
-            "chunk.copyPair",
-            "chunk.copyLink",
-        ];
+        const copyIds = ["sel.copy", "sel.copyPair"];
 
         for (const id of copyIds) {
             const toastOk = vi.fn();
@@ -436,7 +422,6 @@ describe("Track 1A: commands.ts alphaxiv 与复制 toast", () => {
             const okDeps: CmdDeps = {
                 writeText: vi.fn().mockResolvedValue(undefined),
                 chunkText: (_k, lang) => (lang === "en" ? "EN" : "ZH"),
-                chunkLink: () => "https://example.test/#/reader/t1?seq=1",
                 toastOk,
                 toastErr,
             };
@@ -449,7 +434,6 @@ describe("Track 1A: commands.ts alphaxiv 与复制 toast", () => {
             const errDeps: CmdDeps = {
                 writeText: vi.fn().mockRejectedValue(new Error("denied")),
                 chunkText: (_k, lang) => (lang === "en" ? "EN" : "ZH"),
-                chunkLink: () => "https://example.test/#/reader/t1?seq=1",
                 toastOk: toastOk2,
                 toastErr: toastErr2,
             };

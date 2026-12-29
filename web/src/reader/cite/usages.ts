@@ -1,5 +1,5 @@
 /**
- * 引用反查（Find Usages）交互控制器：负责悬停/轻触/右键/命令打开悬浮卡片与目标高亮。
+ * 引用反查（Find Usages）交互控制器：负责悬停/轻触/命令打开悬浮卡片与目标高亮。
  * 索引构建与语境句抽取位于 ./usagesIndex。
  */
 
@@ -29,7 +29,7 @@ export interface UsagesOpen {
     rect: { left: number; right: number; top: number; bottom: number };
     entry: UsageEntry;
     trigger: HTMLElement;
-    via: "hover" | "tap" | "contextmenu" | "focus" | "command";
+    via: "hover" | "tap" | "focus" | "command";
 }
 
 export interface UsagesDeps {
@@ -98,13 +98,11 @@ export function attachUsages(
         cardSel: ".usage-card",
         focusableInCardSel: ".usage-card button, .usage-card a[href]",
         isOpen: () => cardOpen,
-        handleContextMenu: true,
         resolve(target, via, isTouch) {
             if (onAnchor(target)) return null;
             const entry = deps.source()?.forEl(target as Element | null);
             const host = entry?.target.el ?? null;
             if (!entry || !host) return null;
-            if (via === "contextmenu") return { key: host, payload: entry };
             if (via === "tap" && isTouch) {
                 return TAPABLE.has(entry.target.kind)
                     ? { key: host, payload: entry }

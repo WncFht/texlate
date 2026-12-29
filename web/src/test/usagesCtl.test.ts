@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// find-usages 交互层测试：attachUsages 三触发委托 + ADR-0021 时序
-//   —— hover dwell 150ms / tap 即开 / contextmenu 全类直开并拦菜单 /
-//      hoverable 门限（eq/sec/thm 仅右键）/ 锚元素让行 / 关卡宽限 /
+// find-usages 交互层测试：attachUsages 悬停/轻触委托 + ADR-0021 时序
+//   —— hover dwell 150ms / tap 即开 / 不再拦截原生 contextmenu /
+//      hoverable 门限 / 锚元素让行 / 关卡宽限 /
 //      openFor 命令路 / armTargets tabindex / dispose 摘监听。
 // jsdom 无 PointerEvent——用普通 Event + 手工塞 pointerType。
 
@@ -76,7 +76,7 @@ describe("attachUsages", () => {
         expect(ctl.isOpen()).toBe(true);
         ctl.dispose();
     });
-    it("hoverable 门限：section 悬停不开，右键直开并拦菜单", () => {
+    it("hoverable 门限：section 悬停不开，右键放行原生菜单", () => {
         const { body, opened } = setup();
         const sec = body.querySelector("#S1")!;
         over(sec.querySelector("h2")!);
@@ -87,10 +87,8 @@ describe("attachUsages", () => {
             cancelable: true,
         });
         sec.querySelector("h2")!.dispatchEvent(cm);
-        expect(opened).toHaveLength(1);
-        expect(opened[0].via).toBe("contextmenu");
-        expect(opened[0].entry.target.id).toBe("S1");
-        expect(cm.defaultPrevented).toBe(true);
+        expect(opened).toHaveLength(0);
+        expect(cm.defaultPrevented).toBe(false);
     });
     it("tap/点击即开；bib 条目同权", () => {
         const { body, opened } = setup();
@@ -158,18 +156,16 @@ describe("attachUsages", () => {
         expect(opened[0].trigger).toBe(a);
         ctl.dispose();
     });
-    it("contextmenu shiftKey 放行原生菜单；非索引目标不拦", () => {
+    it("contextmenu 对索引与非索引目标均放行浏览器原生菜单", () => {
         const { body, opened } = setup();
-        const sec = body.querySelector("#S1")!;
+        const fig = body.querySelector("#F1")!;
         const cm = new MouseEvent("contextmenu", {
             bubbles: true,
             cancelable: true,
-            shiftKey: true,
         });
-        sec.dispatchEvent(cm);
+        fig.dispatchEvent(cm);
         expect(cm.defaultPrevented).toBe(false);
         expect(opened).toHaveLength(0);
-        // nav chrome 内（不索引）
         const nav = body.querySelector("nav p")!;
         const cm2 = new MouseEvent("contextmenu", {
             bubbles: true,

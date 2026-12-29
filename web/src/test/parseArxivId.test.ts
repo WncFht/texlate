@@ -9,7 +9,13 @@
 //   D. era 闸（新形 YYMM∈[0704,当月]；旧形 9107..9912∪0000..0703）。
 
 import { describe, expect, it } from "vitest";
-import { extractArxivId, isSameArxiv, parseArxivId } from "../arxivId";
+import {
+    extractArxivId,
+    findArxivMatches,
+    isArxivHref,
+    isSameArxiv,
+    parseArxivId,
+} from "../arxivId";
 
 const ACCEPT: [string, string][] = [
     // ---- A. 30 形表 ----
@@ -156,8 +162,10 @@ describe("parseArxivId —— 对抗拒 + era 闸", () => {
         expect(parseArxivId("0704.0001")).toBe("0704.0001"); // 新形下限
         expect(parseArxivId("hep-th/0704001")).toBeNull(); // 旧形空窗 0704..9106
         expect(parseArxivId("hep-th/9107001")).toBe("hep-th/9107001"); // 旧形上限
-        expect(parseArxivId("hep-th/9912001")).toBe("hep-th/9912001");
+        expect(parseArxivId("hep-th/9901001")).toBe("hep-th/9901001");
         expect(parseArxivId("hep-th/9913001")).toBeNull(); // MM=13
+        expect(parseArxivId("ratio/0102003")).toBeNull(); // 非白名单 archive
+        expect(parseArxivId("model/0501001")).toBeNull();
     });
 });
 
@@ -205,6 +213,11 @@ describe("extractArxivId —— URL / 显式前缀 / 旧式 / 独立 ID 与抗�
         ["See math.GT/0309136.", "math/0309136"],
         ["参考https://arxiv.org/abs/2301.12345。", "2301.12345"],
         ["参考arXiv:2301.12345。", "2301.12345"],
+        ["（arXiv:2301.12345）", "2301.12345"],
+        ["（见 arXiv:2301.12345）", "2301.12345"],
+        ["《arXiv:2301.12345》", "2301.12345"],
+        ["「arXiv:2301.12345」", "2301.12345"],
+        ["『arXiv:2301.12345』", "2301.12345"],
         [
             "Invalid https://arxiv.org/abs/9901.1234 then valid https://arxiv.org/abs/2301.12345",
             "2301.12345",
@@ -245,5 +258,124 @@ describe("extractArxivId —— URL / 显式前缀 / 旧式 / 独立 ID 与抗�
         expect(extractArxivId(longBib, { maxLen: Infinity })).toBe(
             "2301.12345",
         );
+    });
+});
+
+describe("isArxivHref —— 统一域名与协议门控", () => {
+    it.each([
+        "https://arxiv.org/abs/2301.12345",
+        "http://export.arxiv.org/pdf/2301.12345v2.pdf",
+        "https://ar5iv.org/abs/2301.12345",
+        "https://ar5iv.labs.arxiv.org/html/2301.12345",
+        "https://www.alphaxiv.org/abs/2301.12345",
+        "https://doi.org/10.48550/arXiv.2301.12345",
+        "https://dx.doi.org/10.48550/arxiv.hep-th/9901001",
+        "https://hjfy.top/arxiv/2301.12345",
+        "arxiv:2301.12345",
+        "arXiv:math.GT/0309136",
+        "oai:arXiv.org:math.GT/0309136",
+        "  https://arxiv.org/abs/2301.12345  ",
+    ])("接受 %s", (href) => {
+        expect(isArxivHref(href)).toBe(true);
+    });
+
+    it.each([
+        "",
+        "   ",
+        "#cite.foo",
+        "ftp://arxiv.org/abs/2301.12345",
+        "javascript://arxiv.org/abs/2301.12345",
+        "https://arxiv.org.evil.com/abs/2301.12345",
+        "https://notarxiv.org/abs/2301.12345",
+        "https://arxiv.org@evil.com/abs/2301.12345",
+        "https://doi.org/10.1145/3442188.3445922",
+        "https://example.com/arxiv.org/abs/2301.12345",
+        "https://hjfy.top/other/2301.12345",
+    ])("拒绝 %s", (href) => {
+        expect(isArxivHref(href)).toBe(false);
+    });
+});
+
+describe("findArxivMatches —— 多命中、排序去重、尾注与抗误报", () => {
+    it("按出现顺序返回多个合法命中并保留精确区间", () => {
+        const text =
+            "Compare arXiv:1706.03762v7, https://arxiv.org/abs/2301.12345, and hep-th/9901001.";
+        const hits = findArxivMatches(text);
+        expect(hits.map((h) => h.id)).toEqual([
+            "1706.03762v7",
+            "2301.12345",
+            "hep-th/9901001",
+        ]);
+        expect(hits.map((h) => text.slice(h.start, h.end))).toEqual([
+            "arXiv:1706.03762v7",
+            "https://arxiv.org/abs/2301.12345",
+            "hep-th/9901001",
+        ]);
+    });
+
+    it("去重重叠区间（URL / 前缀内的旧式 ID 不重复命中）", () => {
+        const text =
+            "See https://arxiv.org/abs/hep-th/9901001 and arXiv:math.GT/0309136v2.";
+        const hits = findArxivMatches(text);
+        expect(hits.map((h) => h.id)).toEqual([
+            "hep-th/9901001",
+            "math/0309136v2",
+        ]);
+        expect(hits.map((h) => text.slice(h.start, h.end))).toEqual([
+            "https://arxiv.org/abs/hep-th/9901001",
+            "arXiv:math.GT/0309136v2",
+        ]);
+    });
+
+    it("无空格尾注 [cs.CL] 不被吃进候选", () => {
+        const text =
+            "Paper arXiv:2303.08774[cs.CL] and arXiv:2301.12345v2[stat.ML].";
+        const hits = findArxivMatches(text);
+        expect(hits.map((h) => h.id)).toEqual(["2303.08774", "2301.12345v2"]);
+        expect(hits.map((h) => text.slice(h.start, h.end))).toEqual([
+            "arXiv:2303.08774",
+            "arXiv:2301.12345v2",
+        ]);
+    });
+
+    it("裸新式 ID 与普通小数/版本号不误报", () => {
+        expect(
+            findArxivMatches("Metrics: 2401.12345, 1706.03762, v1.2301"),
+        ).toEqual([]);
+        expect(findArxivMatches("Plain paragraph without hints.")).toEqual([]);
+    });
+
+    it("旧式 ID 独立识别且不误匹配带长路径/坏 era/非白名单 archive 的文本", () => {
+        expect(findArxivMatches("Ref: cond-mat.mes-hall/0501234.")).toEqual([
+            { start: 5, end: 30, id: "cond-mat/0501234" },
+        ]);
+        expect(
+            findArxivMatches(
+                "hep-th/0704001 foo/bar/9901001 ratio/0102003 model/0501001",
+            ),
+        ).toEqual([]);
+    });
+
+    it("中文括号、书名号、引号与顿号紧贴 arXiv ID 准确命中", () => {
+        const cases: Array<[string, string[]]> = [
+            ["（见 arXiv:2301.12345）", ["2301.12345"]],
+            [
+                "参考 arXiv:2301.12345、arXiv:2302.12345",
+                ["2301.12345", "2302.12345"],
+            ],
+            ["《arXiv:2301.12345》", ["2301.12345"]],
+            [
+                "「arXiv:2301.12345」『arXiv:2302.12345』",
+                ["2301.12345", "2302.12345"],
+            ],
+            [
+                "（https://arxiv.org/abs/2301.12345、https://arxiv.org/abs/2302.12345）",
+                ["2301.12345", "2302.12345"],
+            ],
+            ["arXiv:2301.12345（注）", ["2301.12345"]],
+        ];
+        for (const [text, want] of cases) {
+            expect(findArxivMatches(text).map((h) => h.id)).toEqual(want);
+        }
     });
 });

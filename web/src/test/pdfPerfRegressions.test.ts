@@ -584,7 +584,6 @@ describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 Mutatio
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
                 citeMeta: () => undefined,
-                destAtPoint: () => null,
             });
         });
 

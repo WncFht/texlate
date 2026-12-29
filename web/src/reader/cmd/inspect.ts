@@ -53,6 +53,19 @@ export interface InspectDeps {
     anyPdfjsArmed?(): boolean;
     hasLiveSelection?(): boolean;
     mirror(dst: DocId, dest: unknown): void;
+    openMathAt?(
+        el: Element | null,
+        side: DocId,
+        clientX: number,
+        clientY: number,
+    ): boolean;
+    hoverMathAt?(
+        el: Element | null,
+        side: DocId | null,
+        clientX: number,
+        clientY: number,
+    ): boolean;
+    clearMathHover?(): void;
     enabled?(): boolean;
 }
 
@@ -72,6 +85,7 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
             curEl.style.cursor = "";
             curEl = null;
         }
+        deps.clearMathHover?.();
     };
 
     const isTitleHit = (host: Element, el: Element | null) => {
@@ -82,6 +96,7 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
     const hoverEval = (x: number, y: number) => {
         let hots: Element[] = [];
         let cur: HTMLElement | null = null;
+        let mathHovered = false;
         const el = document.elementFromPoint?.(x, y) ?? null;
         const side = normSide(
             el?.closest?.(".pane")?.getAttribute("data-side"),
@@ -95,15 +110,21 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
                     if (a && body.contains(a)) {
                         hots = [a];
                     } else {
-                        const entry = h.usageIndex?.()?.forEl(el);
-                        const host = entry?.target.el;
-                        if (
-                            entry &&
-                            host &&
-                            (entry.target.kind !== "section" ||
-                                isTitleHit(host, el))
-                        ) {
-                            hots = [host];
+                        const mathEl = el.closest(MATH_SEL);
+                        if (mathEl && body.contains(mathEl)) {
+                            hots = [mathEl];
+                            cur = h.el;
+                        } else {
+                            const entry = h.usageIndex?.()?.forEl(el);
+                            const host = entry?.target.el;
+                            if (
+                                entry &&
+                                host &&
+                                (entry.target.kind !== "section" ||
+                                    isTitleHit(host, el))
+                            ) {
+                                hots = [host];
+                            }
                         }
                     }
                 }
@@ -116,10 +137,14 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
                     if (hit) {
                         cur = h.el;
                         hots = hit.els;
+                    } else if (deps.hoverMathAt?.(el, side, x, y)) {
+                        cur = h.el;
+                        mathHovered = true;
                     }
                 }
             }
         }
+        if (!mathHovered) deps.clearMathHover?.();
         if (hots.length !== hotEls.length || hots[0] !== hotEls[0]) {
             for (const e of hotEls) e.classList.remove("insp-hot");
             for (const e of hots) e.classList.add("insp-hot");
@@ -216,6 +241,10 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
             return;
         }
         if (h.inspectAt?.(e.clientX, e.clientY)) {
+            swallow();
+            return;
+        }
+        if (deps.openMathAt?.(target, side, e.clientX, e.clientY)) {
             swallow();
             return;
         }

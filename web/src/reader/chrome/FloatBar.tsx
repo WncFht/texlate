@@ -456,6 +456,7 @@ export interface FloatBarItem {
     id: string;
     label: string;
     hint?: string;
+    title?: string;
 }
 
 /**
@@ -466,7 +467,7 @@ export interface FloatBarItem {
  * @param itemsFor   选区 range → 条钮集（宿主：cmdreg enabled+bar 前 N 项；
  *                   空集 = 不示条）
  * @param onAction   钮击出口（id + 当前锚 range）；执行后收条
- * @param suppressed 互斥闸（右键菜单开单期 true）
+ * @param suppressed 互斥闸（弹层开单期 true）
  * @param observeEls ResizeObserver 目标（pane 容器/滚动宿主——非滚动漂移
  *                   经 refresh 全量重估）；信号式取值，createEffect 跟踪
  * @param apiRef     控制器出口（宿主存 api 调 refresh/hide）
@@ -530,7 +531,12 @@ export function FloatBar(props: {
             <div ref={(n) => (barEl = n)} class="floatbar" role="toolbar">
                 <For each={items()}>
                     {(it) => (
-                        <button type="button" onClick={() => click(it.id)}>
+                        <button
+                            type="button"
+                            data-cmd={it.id}
+                            title={it.title}
+                            onClick={() => click(it.id)}
+                        >
                             {it.label}
                             <Show when={it.hint}>
                                 <span class="fb-hint">{it.hint}</span>

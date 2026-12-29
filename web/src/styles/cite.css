@@ -112,6 +112,23 @@
     text-decoration: underline;
 }
 
+.cite-card-copy {
+    background: none;
+    border: 0;
+    color: var(--ink-2);
+    cursor: pointer;
+    padding: 0;
+    font: inherit;
+    font-size: 12px;
+}
+
+.cite-card-copy:hover,
+.cite-card-copy:focus-visible {
+    color: var(--ink);
+    text-decoration: underline;
+    outline: none;
+}
+
 /* kept_refs 收藏钮（M4）——jump 同族 pill，空心态区分主动作；
    .on（已收）填朱砂底与 jump 同级显眼 */
 .cite-card-keep {

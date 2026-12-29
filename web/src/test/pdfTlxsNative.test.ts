@@ -368,7 +368,6 @@ describe("pdfDestIndex: 原生 tlxs.* 懒加载索引与隔离", () => {
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
                 citeMeta: () => undefined,
-                destAtPoint: () => null,
             });
         });
 

@@ -31,6 +31,7 @@ import {
     createPdfSentOverlay,
     type PdfSentOverlay,
 } from "../pdf/pdfSentOverlay";
+import { createPdfArxivOverlay } from "../pdf/pdfArxivOverlay";
 import { createPdfDestIndex } from "../pdf/pdfDestIndex";
 import {
     attachWheelForward,
@@ -123,6 +124,7 @@ export default function PdfPane(props: PdfPaneProps) {
         pdfDoc,
     });
     let sentOverlay: PdfSentOverlay | undefined;
+    let arxivOverlay: { dispose(): void } | undefined;
 
     const inspect = createPdfInspect({
         container: () => session()?.viewer.container,
@@ -140,7 +142,6 @@ export default function PdfPane(props: PdfPaneProps) {
         pageDiv: pageDivOf,
         citeIndex: () => props.citeIndex,
         citeMeta: (key) => props.citeMeta?.(key),
-        destAtPoint: (x, y, tol, opts) => inspect.destAtPoint(x, y, tol, opts),
     });
 
     const nav = createPdfNav({
@@ -353,6 +354,7 @@ export default function PdfPane(props: PdfPaneProps) {
             },
         });
         sentOverlay = createPdfSentOverlay(s);
+        arxivOverlay = createPdfArxivOverlay(s, () => props.currentArxivId);
         setSession(s);
 
         const detachWheel = attachWheelForward(
@@ -688,6 +690,8 @@ export default function PdfPane(props: PdfPaneProps) {
             detachWheel();
             destIndex.abort();
             props.onDispose?.(handle);
+            arxivOverlay?.dispose();
+            arxivOverlay = undefined;
             sentOverlay?.dispose();
             sentOverlay = undefined;
             s.dispose();

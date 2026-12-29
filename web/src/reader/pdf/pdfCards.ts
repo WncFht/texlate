@@ -53,12 +53,6 @@ export interface PdfCardsDeps {
     pageDiv: PdfPageDivOf;
     citeIndex(): CiteIndex | undefined;
     citeMeta(key: string): RefMeta | undefined;
-    destAtPoint(
-        x: number,
-        y: number,
-        tol?: number,
-        opts?: { kinds?: ReadonlySet<string>; maxDx?: number },
-    ): string | null;
 }
 
 export interface PdfCards {
@@ -331,39 +325,6 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         });
         hoverCtl = ctl;
 
-        // 本体右键直开 UsagesCard（仅紧贴章节/图表/公式锚点时拦截，正文段落放行给 ReaderShell 右键菜单）
-        const USAGE_FLOAT_KINDS = new Set(["figure", "table", "equation"]);
-        const onCtxMenu = (e: MouseEvent) => {
-            if (e.shiftKey || citeAnchorOf(e.target)) return;
-            const tgt = e.target as Element | null;
-            const onText = tgt?.closest?.(".textLayer span") != null;
-            const dest = onText
-                ? (deps.destAtPoint(e.clientX, e.clientY, 0.02, {
-                      maxDx: 0.45,
-                  }) ??
-                  deps.destAtPoint(e.clientX, e.clientY, 0.045, {
-                      kinds: USAGE_FLOAT_KINDS,
-                      maxDx: 0.45,
-                  }))
-                : deps.destAtPoint(e.clientX, e.clientY, 0.06, {
-                      kinds: USAGE_FLOAT_KINDS,
-                      maxDx: 0.45,
-                  });
-            if (!dest) return;
-            e.preventDefault();
-            e.stopPropagation();
-            const span =
-                (e.target as Element | null)?.closest?.(".textLayer span") ??
-                null;
-            openUsagesFor(dest, span, {
-                left: e.clientX - 1,
-                right: e.clientX + 1,
-                top: e.clientY - 1,
-                bottom: e.clientY + 1,
-            });
-        };
-        container.addEventListener("contextmenu", onCtxMenu);
-
         s.eventBus.on("scalechanging", closeAll);
         s.eventBus.on("pagesdestroy", closeAll);
 
@@ -402,7 +363,6 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         onCleanup(() => {
             ctl.dispose();
             if (hoverCtl === ctl) hoverCtl = null;
-            container.removeEventListener("contextmenu", onCtxMenu);
             s.eventBus.off("scalechanging", closeAll);
             s.eventBus.off("pagesdestroy", closeAll);
             s.eventBus.off("annotationlayerrendered", onAnnotLayerRendered);

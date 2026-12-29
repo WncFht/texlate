@@ -85,6 +85,61 @@
     display: none;
 }
 
+/* ---------- 纯文本 arXiv ID 零侵入覆盖层（pdfArxivOverlay.ts） ---------- */
+
+.pdf-container .arxiv-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+}
+
+/* 与 .arxiv-overlay 同处 z-index: 0，确保 DOM 顺序在其后的 .annotationLayer 恒压在覆盖层之上 */
+.pdf-container .annotationLayer {
+    z-index: 0;
+}
+
+.pdf-container .arxiv-overlay .arxiv-hit {
+    position: absolute;
+    pointer-events: auto;
+    color: transparent;
+    text-decoration: none;
+    user-select: none;
+    box-sizing: border-box;
+    border-bottom: 1px dashed
+        color-mix(in srgb, var(--page-accent) 40%, transparent);
+    cursor: pointer;
+}
+
+.pdf-container .arxiv-overlay .arxiv-hit:hover,
+.pdf-container .arxiv-overlay .arxiv-hit:focus-visible {
+    border-bottom-style: solid;
+    border-bottom-color: var(--page-accent);
+}
+
+.pdf-container .arxiv-overlay .arxiv-hit:focus-visible {
+    outline: 1px solid var(--page-accent);
+    outline-offset: 1px;
+}
+
+.pdf-container .textLayer.selecting ~ .arxiv-overlay .arxiv-hit {
+    pointer-events: none;
+}
+
+/* 原生 PDF arXiv 链接注解淡虚线底边（由 pdfArxivOverlay.ts 精确标记，排除自引用与非 arXiv URL） */
+.pdf-container section.linkAnnotation a[data-arxiv-native] {
+    box-sizing: border-box;
+    border-bottom: 1px dashed
+        color-mix(in srgb, var(--page-accent) 40%, transparent);
+}
+
+.pdf-container
+    section.linkAnnotation
+    a[data-arxiv-native]:is(:hover, :focus-visible) {
+    border-bottom-style: solid;
+    border-bottom-color: var(--page-accent);
+}
+
 /* ---------- 页面对位 ----------
    canvas 像素由 Blender 渲染期接管（web/src/reader/pdf/blender.ts + pdfTheme.ts,
    ADR-0020）——中性色映射色板 ramp、彩色保 Lab 色相、图片按类分治。

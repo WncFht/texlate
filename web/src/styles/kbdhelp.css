@@ -22,8 +22,16 @@
     box-shadow: var(--shadow-modal);
 }
 
+.kbd-help-sec {
+    margin: 14px 0 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+}
+
 .kbd-help-list {
-    margin: 12px 0 0;
+    margin: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -38,7 +46,8 @@
 
 .kbd-help-row dt {
     flex: none;
-    width: 96px;
+    min-width: 112px;
+    width: auto;
     text-align: right;
 }
 

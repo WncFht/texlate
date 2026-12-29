@@ -65,6 +65,16 @@
     background: color-mix(in srgb, var(--page-accent) 20%, transparent);
 }
 
+/* ── 公式揭示：armed 期悬停行内/展示公式绘淡框提示 ── */
+.panes.insp-armed :is(.katex, math, mjx-container) {
+    cursor: pointer;
+}
+.panes.insp-armed :is(.katex, math, mjx-container).insp-hot {
+    outline: 1.5px solid color-mix(in srgb, var(--page-accent) 38%, transparent);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
 /* ── 深色纸面：揭示强度整体上调一档（按 data-page-theme 解耦） ── */
 [data-page-theme="dark"] .panes.insp-armed a[href^="#"] {
     text-decoration-color: color-mix(

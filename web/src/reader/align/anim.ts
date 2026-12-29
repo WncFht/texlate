@@ -157,7 +157,7 @@ const armArcDismiss = (svg: SVGSVGElement, opts?: LandOptions): void => {
 };
 
 /** 落句引导连线（矩形版）——接收视口 DOMRect[]，供 PDF 叠加层与 DOM 行矩形共用。
-    from=null（非点击跳如右键 gotoPeer）时只清理旧连线，不产出新弧线。 */
+    from=null（非点击跳）时只清理旧连线，不产出新弧线。 */
 export function landRects(
     from: { x: number; y: number } | null,
     rects: readonly DOMRect[],

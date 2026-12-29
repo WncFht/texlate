@@ -96,15 +96,13 @@ export async function mathTexFrom(
     }
 }
 
-/** 行内/展示式判定：math[display=block]/.katex-display/ltx 展示容器 → false。 */
+/** 展示式公式容器统一选择器（与 copyLatexHost、copylatex.css 同口径）。 */
+export const DISPLAY_MATH_SEL =
+    '.katex-display, math[display="block"], .ltx_equation, .ltx_display_math, .ltx_eqn_table, mjx-container[display="true"]';
+
+/** 行内/展示式判定：匹配 DISPLAY_MATH_SEL 或位于其内部 → false。 */
 export function mathIsInline(el: Element): boolean {
-    const disp = el.getAttribute("display");
-    if (disp === "block") return false;
-    return (
-        el.closest(
-            ".katex-display, .ltx_equation, .ltx_eqn_table, .ltx_display_math, mjx-container[jax='CHTML'][display='true']",
-        ) == null
-    );
+    return el.closest(DISPLAY_MATH_SEL) == null;
 }
 
 // ---------------------------------------------------------------- 选区→chunk

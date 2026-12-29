@@ -3,7 +3,7 @@
 // （所有 menu.* 键已 100% 落地 i18n/zh.ts 与 en.ts）。
 
 import { flattenCtx, type HitCtx, type PaneSide } from "./hitContext";
-import { t } from "../../i18n";
+import { t, tPath } from "../../i18n";
 
 // ================================================================ when 求值
 
@@ -293,18 +293,18 @@ export function makeCmdCtx(hit: HitCtx, deps: CmdDeps): CmdCtx {
 
 export interface CmdDeps {
     writeText?(text: string): void | Promise<void>;
-    openUrl?(url: string): void;
     openFind?(query?: string): void;
-    navBack?(): void;
-    navFwd?(): void;
     citeCard?(cite: HitCtx["cite"]): void;
     citeJump?(cite: HitCtx["cite"]): void;
-    discoverOverview?(arxivId: string): Promise<unknown> | void;
     retranslate?(seq: number): void;
     chunkText?(key: string, lang: PaneSide): string | null;
-    chunkLink?(chunk: HitCtx["chunk"]): string | null;
     toastOk?(msg: string): void;
     toastErr?(msg: string): void;
+}
+
+/** 命令显示名：title 经 i18n t-path 解析，未命中时回退 id。 */
+export function cmdLabel(c: { id: string; title: string }): string {
+    return tPath(c.title) ?? c.id;
 }
 
 const writeText = async (deps: CmdDeps, text: string): Promise<void> => {
@@ -322,11 +322,6 @@ const writeText = async (deps: CmdDeps, text: string): Promise<void> => {
     }
 };
 
-const openUrl = (deps: CmdDeps, url: string): void => {
-    if (deps.openUrl) deps.openUrl(url);
-    else window.open(url, "_blank", "noopener");
-};
-
 export const cleanChunkElText = (el: Element): string | null => {
     const clone = el.cloneNode(true) as Element;
     for (const noise of clone.querySelectorAll(
@@ -337,30 +332,12 @@ export const cleanChunkElText = (el: Element): string | null => {
     return clone.textContent?.trim() || null;
 };
 
-const chunkTextOf = (ctx: CmdCtx, lang: PaneSide): string | null => {
-    const c = ctx.hit.chunk;
-    if (!c.key) return null;
-    const fromDeps = ctx.deps.chunkText?.(c.key, lang) ?? null;
-    if (fromDeps != null && fromDeps !== "") return fromDeps;
-    if (ctx.hit.paneSide === lang && c.el) return cleanChunkElText(c.el);
-    return null;
-};
-
 const pairTextOf = (ctx: CmdCtx, key: string): string | null => {
     const en = ctx.deps.chunkText?.(key, "en") ?? null;
     const zh = ctx.deps.chunkText?.(key, "zh") ?? null;
     if (en == null && zh == null) return null;
     return [en, zh].filter((s) => s != null && s !== "").join("\n\n");
 };
-
-export const SECTION_ORDER = [
-    "sel",
-    "cite",
-    "math",
-    "sent",
-    "chunk",
-    "pane",
-] as const;
 
 export function registerCommands(
     reg: Registry<CmdCtx>,
@@ -372,6 +349,7 @@ export function registerCommands(
             title: "menu.sel.copy",
             sec: "sel",
             bar: true,
+            keys: ["C"],
             when: "sel.text",
             run: (c) => writeText(c.deps, c.hit.sel.text),
         },
@@ -396,6 +374,7 @@ export function registerCommands(
             title: "menu.sel.find",
             sec: "sel",
             bar: true,
+            keys: ["L"],
             when: "sel.text && caps.findInPane",
             run: (c) => c.deps.openFind?.(c.hit.sel.trimmed),
         },
@@ -414,127 +393,16 @@ export function registerCommands(
             run: (c) => c.deps.citeJump?.(c.hit.cite),
         },
         {
-            id: "cite.copy",
-            title: "menu.cite.copy",
-            sec: "cite",
-            when: "cite.targetKind == 'bib' && cite.entryText",
-            run: (c) => writeText(c.deps, c.hit.cite.entryText ?? ""),
-        },
-        {
-            id: "cite.arxiv",
-            title: "menu.cite.arxiv",
-            sec: "cite",
-            when: "cite.targetKind == 'bib' && cite.arxivId",
-            run: (c) =>
-                openUrl(c.deps, `https://arxiv.org/abs/${c.hit.cite.arxivId}`),
-        },
-        {
-            id: "cite.doi",
-            title: "menu.cite.doi",
-            sec: "cite",
-            when: "cite.targetKind == 'bib' && cite.doi",
-            run: (c) => openUrl(c.deps, `https://doi.org/${c.hit.cite.doi}`),
-        },
-        {
-            id: "cite.alphaxiv",
-            title: "menu.cite.alphaxiv",
-            sec: "cite",
-            when: "cite.targetKind == 'bib' && cite.arxivId && caps.discover",
-            run: (c) => {
-                const id = c.hit.cite.arxivId;
-                if (id) openUrl(c.deps, `https://www.alphaxiv.org/abs/${id}`);
-            },
-        },
-        {
-            id: "math.copyMathml",
-            title: "menu.math.copyMathml",
-            sec: "math",
-            when: "math.mathml",
-            run: (c) => writeText(c.deps, c.hit.math.mathml ?? ""),
-        },
-        {
-            id: "chunk.copySrc",
-            title: "menu.chunk.copySrc",
-            sec: "chunk",
-            when: "chunk.hasEn || chunk.hasNontext",
-            run: (c) => {
-                const txt =
-                    chunkTextOf(c, "en") ??
-                    (c.hit.chunk.el
-                        ? cleanChunkElText(c.hit.chunk.el)
-                        : null) ??
-                    "";
-                writeText(c.deps, txt);
-            },
-        },
-        {
-            id: "chunk.copyZh",
-            title: "menu.chunk.copyZh",
-            sec: "chunk",
-            when: "chunk.hasZh && !chunk.zhUntranslated",
-            run: (c) => {
-                const txt =
-                    chunkTextOf(c, "zh") ??
-                    (c.hit.chunk.el
-                        ? cleanChunkElText(c.hit.chunk.el)
-                        : null) ??
-                    "";
-                writeText(c.deps, txt);
-            },
-        },
-        {
-            id: "chunk.copyPair",
-            title: "menu.chunk.copyPair",
-            sec: "chunk",
-            when: "chunk.hasEn && chunk.hasZh && !chunk.zhUntranslated && chunk.counterpartAvail",
-            run: (c) => {
-                const txt = c.hit.chunk.key
-                    ? pairTextOf(c, c.hit.chunk.key)
-                    : null;
-                if (txt != null) writeText(c.deps, txt);
-            },
-        },
-        {
             id: "chunk.retx",
             title: "menu.chunk.retx",
             sec: "chunk",
-            when: "caps.retx && chunk.intSeq",
+            bar: true,
+            when: "caps.retx && chunk.intSeq && sel.singleChunk",
             enableWhen: "!chunk.pending",
             run: (c) => {
                 if (c.hit.chunk.intSeq != null)
                     c.deps.retranslate?.(c.hit.chunk.intSeq);
             },
-        },
-        {
-            id: "chunk.copyLink",
-            title: "menu.chunk.copyLink",
-            sec: "chunk",
-            when: "chunk.seq && caps.linkScheme",
-            run: (c) => {
-                const url = c.deps.chunkLink?.(c.hit.chunk);
-                if (url) writeText(c.deps, url);
-            },
-        },
-        {
-            id: "pane.find",
-            title: "menu.pane.find",
-            sec: "pane",
-            when: "caps.findInPane",
-            run: (c) => c.deps.openFind?.(),
-        },
-        {
-            id: "pane.navBack",
-            title: "menu.pane.navBack",
-            sec: "pane",
-            when: "caps.navBack",
-            run: (c) => c.deps.navBack?.(),
-        },
-        {
-            id: "pane.navFwd",
-            title: "menu.pane.navFwd",
-            sec: "pane",
-            when: "caps.navFwd",
-            run: (c) => c.deps.navFwd?.(),
         },
     ];
     for (const cmd of cmds) reg.upsert(cmd);

@@ -2,7 +2,7 @@
 // 删除原命令式 openLatexCard() / render() DOM 挂载，由 ReaderShell 声明式渲染；
 // Esc 经单一 EscStack 塌层（零散 keydown Escape 监听已移除）。
 
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 
 import { copyText, type MathTex } from "../cite/copyLatex";
 import { PopoverCard, type RectLike } from "./PopoverCard";
@@ -28,6 +28,20 @@ export default function LatexCard(props: LatexCardProps) {
     const [withDelim, setWithDelim] = createSignal(false);
     const [copiedFlash, setCopiedFlash] = createSignal(false);
     let flashTimer = 0;
+    let copyBtn: HTMLButtonElement | undefined;
+    let didFocusCopy = false;
+
+    createEffect(() => {
+        if (didFocusCopy || !src()) return;
+        didFocusCopy = true;
+        let cancelled = false;
+        queueMicrotask(() => {
+            if (!cancelled) copyBtn?.focus({ preventScroll: true });
+        });
+        onCleanup(() => {
+            cancelled = true;
+        });
+    });
 
     onMount(() => {
         if (src() != null || !props.load) return;
@@ -99,6 +113,7 @@ export default function LatexCard(props: LatexCardProps) {
                             </pre>
                             <div class="latex-foot">
                                 <button
+                                    ref={(el) => (copyBtn = el)}
                                     type="button"
                                     class="latex-copy"
                                     onClick={() => void doCopy()}

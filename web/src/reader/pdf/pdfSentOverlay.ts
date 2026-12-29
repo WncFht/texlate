@@ -107,7 +107,7 @@ export function parseSentMap(raw: unknown): SentMap | null {
 }
 
 export type OverlaySide = "en" | "zh";
-export type OverlaySlot = "hot" | "peer" | "active" | "flash";
+export type OverlaySlot = "hot" | "peer" | "active" | "flash" | "math";
 
 export interface HitBox {
     id: number;
@@ -162,12 +162,19 @@ export interface SentMapIndex {
 const HIT_X_PAD = 20;
 const HIT_Y_GAP = 25;
 const DEFAULT_FLASH_MS = 900;
-const ALL_SLOTS: readonly OverlaySlot[] = ["active", "peer", "hot", "flash"];
+const ALL_SLOTS: readonly OverlaySlot[] = [
+    "active",
+    "peer",
+    "hot",
+    "flash",
+    "math",
+];
 const SLOT_CLS: Record<OverlaySlot, string> = {
     hot: "sa-hot",
     peer: "sa-peer",
     active: "sa-active",
     flash: "sa-flash",
+    math: "sa-math",
 };
 
 /** 统一二维矩形命中（SentMapIndex 与原生 tlxs.* 共用）：Pass 1 精确最小面积优先，Pass 2 ±25 行间容差。 */
@@ -383,6 +390,7 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         peer: new Map(),
         active: new Map(),
         flash: new Map(),
+        math: new Map(),
     };
     const overlays = new Map<number, HTMLDivElement>();
     let flashTimer = 0;

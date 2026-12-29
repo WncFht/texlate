@@ -88,7 +88,7 @@ const writeSavedSideWidth = (width: number): void => {
 };
 
 const OVERLAY_SEL =
-    "dialog[open], .fig-lightbox, .paper-dialog, .reader-pop, .kbd-help-card, .help-ov, .kbd-help, .findbar, .ctx-menu, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+    "dialog[open], .fig-lightbox, .paper-dialog, .reader-pop, .kbd-help-card, .help-ov, .kbd-help, .findbar, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
 
 // ================================================================ PDF.js 滚动抑制
 

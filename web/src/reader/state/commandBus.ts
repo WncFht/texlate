@@ -1,4 +1,4 @@
-// state/commandBus —— 命令总线、单一 EscStack、右键菜单、FloatBar、cite-translate
+// state/commandBus —— 命令总线、单一 EscStack、FloatBar、cite-translate
 // 编排（Strict DAG 第 3 层，仅依赖 readerStore + navController）。
 //
 // 拆分后职责：
@@ -15,14 +15,14 @@ import {
     onMount,
 } from "solid-js";
 import { api, type DualChunk, type KeptRef } from "../../api/client";
-import { isSameArxiv, parseArxivId } from "../../arxivId";
+import { isArxivHref, isSameArxiv, parseArxivId } from "../../arxivId";
 import { refViewOf } from "../../library";
 import { settingsStore } from "../../stores/settings";
 import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import { hrefOf, navigate } from "../../router";
-import { fmt, t } from "../../i18n";
-import { other, type DocId, type Pos } from "../logic/alignment";
+import { t } from "../../i18n";
+import { other, type Pos } from "../logic/alignment";
 import { cleanPdfCopyText, unmaskPlainChunk } from "../logic/cleanCopyText";
 import { chunkUntranslated } from "../logic/markdown";
 import { capturePos } from "../logic/sync";
@@ -35,6 +35,7 @@ import {
 } from "../cite/citeTranslate";
 import {
     cleanChunkElText,
+    cmdLabel,
     makeCmdCtx,
     registerCommands,
     Registry,
@@ -51,8 +52,7 @@ import {
 import { attachReaderKeys, EscStack } from "../cmd/keymap";
 import { createCursorHost } from "../cmd/cursor";
 import { attachInspect, type InspectHandle } from "../cmd/inspect";
-import { cmdLabel, menuItemsFor, useContextMenu } from "../chrome/ContextMenu";
-import type { FloatBarApi, FloatBarItem } from "../chrome/FloatBar";
+import type { FloatBarItem } from "../chrome/FloatBar";
 import {
     attachHoverCard,
     type HoverCardCtl,
@@ -134,16 +134,44 @@ export function createCommandBus(
     let findSeedSeq = 0;
     let findInputEl: HTMLInputElement | undefined;
     let findReturnFocus: HTMLElement | null = null;
-    const [menuCard, setMenuCard] = createSignal<{
+    const [menuCard, setRawMenuCard] = createSignal<{
         rect: DOMRect;
         hit: HitCtx;
     } | null>(null);
-    const [latexCard, setLatexCard] = createSignal<LatexCardState | null>(null);
-    const [arxivCard, setArxivCard] = createSignal<{
+    const [latexCard, setRawLatexCard] = createSignal<LatexCardState | null>(
+        null,
+    );
+    const [arxivCard, setRawArxivCard] = createSignal<{
         id: string;
         rect: RectLike;
     } | null>(null);
     let arxivHoverCtl: HoverCardCtl | null = null;
+    const closeArxivCard = () => {
+        if (arxivHoverCtl) arxivHoverCtl.close(false);
+        else setRawArxivCard(null);
+    };
+    // 三类弹层卡统一互斥：打开任一时自动收起另外两张
+    const setMenuCard = (v: { rect: DOMRect; hit: HitCtx } | null) => {
+        if (v != null) {
+            setRawLatexCard(null);
+            closeArxivCard();
+        }
+        setRawMenuCard(v);
+    };
+    const setLatexCard = (v: LatexCardState | null) => {
+        if (v != null) {
+            setRawMenuCard(null);
+            closeArxivCard();
+        }
+        setRawLatexCard(v);
+    };
+    const setArxivCard = (v: { id: string; rect: RectLike } | null) => {
+        if (v != null) {
+            setRawMenuCard(null);
+            setRawLatexCard(null);
+        }
+        setRawArxivCard(v);
+    };
     let refsDismiss: (() => void) | null = null;
     const setRefsDismiss = (fn: (() => void) | null) => {
         refsDismiss = fn;
@@ -219,23 +247,6 @@ export function createCommandBus(
         setMenuCard({ rect, hit });
     };
 
-    // ---------- find-usages 命令 ----------
-    reg.register({
-        id: "cite.usages",
-        title: "menu.cite.usages",
-        sec: "cite",
-        when: "cite.targetExists && cite.targetKind != 'other'",
-        run: (c) => {
-            const h = store.handles()[store.sideOfHit(c.hit)];
-            if (h && "openUsagesFor" in h) {
-                h.openUsagesFor?.(
-                    c.hit.cite.targetEl ?? c.hit.cite.targetId,
-                    c.hit.cite.anchorEl,
-                );
-            }
-        },
-    });
-
     // ---------- cite-translate 编排（内置 pendingAuth，零 monkeypatch） ----------
     const ct = createCiteTranslate({
         body: () => {
@@ -271,27 +282,6 @@ export function createCommandBus(
         if (!id) return Promise.resolve(undefined);
         return ct.submit(id);
     };
-
-    reg.register({
-        id: "cite.translate",
-        title: "menu.cite.translate",
-        sec: "cite",
-        when: "cite.targetKind == 'bib' && cite.arxivId",
-        run: (c) => {
-            const id = c.hit.cite.arxivId;
-            if (id) return ct.submit(id).then(() => undefined);
-            return undefined;
-        },
-    });
-    reg.register({
-        id: "cite.refsAll",
-        title: "menu.cite.refsAll",
-        sec: "cite",
-        when: "cite.targetKind == 'bib'",
-        run: () => {
-            setRefsOpen(true);
-        },
-    });
 
     const arxivBarLabel = (id: string): string => {
         const row = taskStore.taskByArxiv(id);
@@ -364,7 +354,6 @@ export function createCommandBus(
     });
 
     // ---------- 命中快照 + O(1) dualBySeq 索引 + 依赖面 ----------
-    let barApi: FloatBarApi | null = null;
     let barCtx: CmdCtx | null = null;
 
     const chunkText = (key: string, lang: PaneSide): string | null => {
@@ -503,18 +492,12 @@ export function createCommandBus(
     const depsFor = (hit: HitCtx): CmdDeps => {
         return {
             openFind: (q) => openFind(q),
-            navBack: () => nav.navBack(),
-            navFwd: () => nav.navFwd(),
             citeCard: () => openMenuCard(hit),
             citeJump: () => jumpToCite(hit),
             retranslate: (seq) => {
                 void store.retranslateChunk(seq);
             },
             chunkText,
-            chunkLink: (chunk) =>
-                chunk.intSeq != null
-                    ? `${window.location.origin}${window.location.pathname}${hrefOf({ page: "reader", taskId: store.taskId(), seq: chunk.intSeq })}`
-                    : null,
             toastOk: (m) => toast.ok(m),
             toastErr: (m) => toast.err(m),
         };
@@ -526,6 +509,26 @@ export function createCommandBus(
         return n.nodeType === 3 ? n.parentElement : (n as Element);
     };
 
+    const BAR_ORDER = [
+        "sel.arxiv",
+        "sel.copy",
+        "sel.copyPair",
+        "sel.copyTex",
+        "sel.find",
+        "chunk.retx",
+    ] as const;
+    const BAR_ORDER_IDX = new Map<string, number>(
+        BAR_ORDER.map((id, i) => [id, i]),
+    );
+    const ARXIV_BAR_ALLOW = new Set(["sel.arxiv", "sel.copy", "sel.find"]);
+
+    const barTitleOf = (id: string): string | undefined => {
+        if (id === "sel.copyPair") return t.menu.sel.copyPairTip;
+        if (id === "sel.copyTex") return t.menu.sel.copyTexTip;
+        if (id === "chunk.retx") return t.menu.chunk.retxTip;
+        return undefined;
+    };
+
     const barItemsFor = (_range: Range): FloatBarItem[] => {
         const aEl = selAnchorEl();
         if (!aEl?.closest?.(".pane")) {
@@ -535,10 +538,14 @@ export function createCommandBus(
         const hit = snap(aEl);
         const cmd = makeCmdCtx(hit, depsFor(hit));
         barCtx = cmd;
-        const items = reg.enabled(cmd).filter((c) => c.bar);
+        const enabled = reg.enabled(cmd).filter((c) => c.bar);
+        const items = hit.sel.arxivId
+            ? enabled.filter((c) => ARXIV_BAR_ALLOW.has(c.id))
+            : enabled;
         items.sort(
             (a, b) =>
-                Number(b.id === "sel.arxiv") - Number(a.id === "sel.arxiv"),
+                (BAR_ORDER_IDX.get(a.id) ?? 99) -
+                (BAR_ORDER_IDX.get(b.id) ?? 99),
         );
         return items.slice(0, 5).map((c) => ({
             id: c.id,
@@ -547,6 +554,7 @@ export function createCommandBus(
                     ? arxivBarLabel(hit.sel.arxivId)
                     : cmdLabel(c),
             hint: c.keys?.[0],
+            title: barTitleOf(c.id),
         }));
     };
 
@@ -569,102 +577,6 @@ export function createCommandBus(
         }
         return out;
     };
-
-    const citeJumpLabel = (hit: HitCtx): string => {
-        const name =
-            hit.cite.targetKind === "bib"
-                ? t.menu.cite.targetBib
-                : hit.cite.targetKind === "figure"
-                  ? t.menu.cite.targetFigure
-                  : hit.cite.targetKind === "table"
-                    ? t.menu.cite.targetTable
-                    : hit.cite.targetKind === "equation"
-                      ? t.menu.cite.targetEquation
-                      : hit.cite.targetKind === "theorem"
-                        ? t.menu.cite.targetTheorem
-                        : hit.cite.targetKind === "section"
-                          ? t.menu.cite.targetSection
-                          : t.menu.cite.targetOther;
-        return fmt(t.menu.cite.jumpTo, { target: name });
-    };
-
-    const ctxm = useContextMenu(
-        (o) =>
-            o.cmd
-                ? menuItemsFor(reg, o.cmd, {
-                      label: (c, cctx) =>
-                          c.id === "cite.jump"
-                              ? citeJumpLabel(cctx.hit)
-                              : c.id === "sel.arxiv" && cctx.hit.sel.arxivId
-                                ? arxivBarLabel(cctx.hit.sel.arxivId)
-                                : undefined,
-                      onError: () => toast.err(t.menu.actionFailed),
-                  })
-                : [],
-        {
-            // Esc 由统一 EscStack 收单，避免零散 document capture Escape 监听
-            handleEsc: false,
-            snapshot: (e) => {
-                const panes = refs.panesEl();
-                if (!panes) return null;
-                let target = e.target as Element | null;
-                const inScope = (el: Element | null): el is Element =>
-                    !!el && panes.contains(el);
-                const altAnchor = () =>
-                    document
-                        .elementsFromPoint(e.clientX, e.clientY)
-                        .find(
-                            (el) =>
-                                inScope(el) &&
-                                el.matches(
-                                    "section.linkAnnotation a[href^='#']",
-                                ),
-                        ) ?? null;
-                if (!inScope(target)) target = altAnchor();
-                if (!inScope(target) || target.closest(".guide")) return null;
-                const pdfPosFor = (el: Element | null): Pos | null => {
-                    const pane = el?.closest(".pane-pdf");
-                    if (!pane) return null;
-                    const side: DocId =
-                        pane.getAttribute("data-side") === "translated"
-                            ? "translated"
-                            : "original";
-                    const h = store.handles()[side] as PaneHandle | undefined;
-                    return h?.posAtPoint?.(e.clientX, e.clientY) ?? null;
-                };
-                const pdfPointFor = (el: Element | null): PagePoint | null => {
-                    const pane = el?.closest(".pane-pdf");
-                    if (!pane) return null;
-                    const side: DocId =
-                        pane.getAttribute("data-side") === "translated"
-                            ? "translated"
-                            : "original";
-                    const h = store.handles()[side] as PaneHandle | undefined;
-                    return (
-                        h?.sentOverlay?.pointFromClient(
-                            e.clientX,
-                            e.clientY,
-                            el,
-                        ) ?? null
-                    );
-                };
-                let hit = snap(target, pdfPosFor(target), pdfPointFor(target));
-                if (target.closest(".pane-pdf") && !hit.cite.anchorEl) {
-                    const alt = altAnchor();
-                    if (alt && alt !== target) {
-                        target = alt;
-                        hit = snap(alt, pdfPosFor(alt), pdfPointFor(alt));
-                    }
-                }
-                const cmd = makeCmdCtx(hit, depsFor(hit));
-                if (!reg.visible(cmd).length) return null;
-                return { hit, cmd, target };
-            },
-            bypass: (e) => e.shiftKey,
-            onOpen: () => barApi?.refresh(),
-            onClose: () => barApi?.refresh(),
-        },
-    );
 
     const runKeyCmd = (id: string) => {
         const hit = snap(selAnchorEl() ?? document.body);
@@ -763,10 +675,9 @@ export function createCommandBus(
         },
     });
     escStack.bind("menu", {
-        isOpen: () => ctxm.isOpen() || shareOpen() || statsOpen(),
+        isOpen: () => shareOpen() || statsOpen(),
         close: () => {
-            if (ctxm.isOpen()) ctxm.close();
-            else if (shareOpen()) {
+            if (shareOpen()) {
                 setShareOpen(false);
                 refs.shareBtnEl()?.focus();
             } else {
@@ -854,8 +765,24 @@ export function createCommandBus(
             setArxivCard(null);
             return;
         }
-        const ARXIV_HREF_RX =
-            /^(?:https?:\/\/(?:[\w.-]+\.)?(?:(?:arxiv|ar5iv|alphaxiv)\.org\/|doi\.org\/10\.48550\/arxiv\.|hjfy\.top\/arxiv\/)|arxiv:|oai:arxiv\.org:)/i;
+        const openArxivCard = (
+            id: string,
+            trigger: Element,
+            via?: "hover" | "tap" | "focus",
+        ) => {
+            if (
+                via === "hover" &&
+                (menuCard() != null || latexCard() != null)
+            ) {
+                return;
+            }
+            setArxivCard({
+                id,
+                rect:
+                    trigger.getClientRects()[0] ??
+                    trigger.getBoundingClientRect(),
+            });
+        };
         const ctl = attachHoverCard<string>({
             surfaceEl: el,
             hostEl: el,
@@ -863,27 +790,43 @@ export function createCommandBus(
             cardSel: ".reader-pop",
             focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
             isOpen: () => arxivCard() != null,
-            resolve(target) {
+            resolve(target, via) {
+                if (
+                    via === "hover" &&
+                    (menuCard() != null || latexCard() != null)
+                ) {
+                    return null;
+                }
                 const a = (target as Element | null)?.closest?.(
                     ".pane a[href]",
                 );
                 if (!a || !el.contains(a)) return null;
                 const href = (a.getAttribute("href") ?? "").trim();
-                if (!href || !ARXIV_HREF_RX.test(href)) return null;
+                if (!href || !isArxivHref(href)) return null;
                 const id = parseArxivId(href);
                 if (!id || isSameArxiv(id, store.task()?.arxiv_id)) return null;
                 return { key: a, payload: id };
             },
-            onOpen(id, trigger) {
-                setArxivCard({
-                    id,
-                    rect:
-                        trigger.getClientRects()[0] ??
-                        trigger.getBoundingClientRect(),
-                });
-            },
+            onOpen: openArxivCard,
             onClose: () => setArxivCard(null),
-            onClick: (hit) => !!hit,
+            onClick(e, isTouch, hit) {
+                if (!hit) return false;
+                const plainLeft =
+                    e.button === 0 &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.shiftKey &&
+                    !e.altKey;
+                const sel = document.getSelection();
+                if ((isTouch || plainLeft) && (!sel || sel.isCollapsed)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    ctl.clearTimers();
+                    ctl.markOpened(hit.key);
+                    openArxivCard(hit.payload, hit.key);
+                }
+                return true;
+            },
         });
         arxivHoverCtl = ctl;
         onCleanup(() => {
@@ -992,6 +935,11 @@ export function createCommandBus(
                     srcSide: other(dst),
                     source: "link",
                 }),
+            openMathAt: (el, side, x, y) =>
+                copyLatex.openMathAt(el, side, x, y),
+            hoverMathAt: (el, side, x, y) =>
+                copyLatex.hoverMathAt(el, side, x, y),
+            clearMathHover: () => copyLatex.clearMathHover(),
         });
 
         onCleanup(() => {
@@ -1027,6 +975,7 @@ export function createCommandBus(
         latexCard,
         setLatexCard,
         arxivCard,
+        closeArxivCard,
         arxivCardEnter: () => arxivHoverCtl?.cardEnter(),
         arxivCardLeave: () => arxivHoverCtl?.cardLeave(),
         copiedCharsMsg: copyLatex.copiedCharsMsg,
@@ -1044,14 +993,10 @@ export function createCommandBus(
             ct,
             dismissRef: setRefsDismiss,
         }),
-        ctxm,
         barItemsFor,
         barAction,
         barObserveEls,
         barSuppressed,
-        barApiRef: (a: FloatBarApi | null) => {
-            barApi = a;
-        },
         wireSelPane: cursorHost.wire,
         unwireSelPane: cursorHost.unwire,
     };

@@ -3,9 +3,11 @@
 import { Show, type JSX } from "solid-js";
 
 import type { BibEntry, RefMeta } from "../cite/citations";
+import { copyText } from "../cite/copyLatex";
 import { RefTaskChip } from "../../components/RefTaskChip";
 import { PopoverCard, type RectLike } from "./PopoverCard";
 import type { TaskSnapshot } from "../../api/client";
+import { toast } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
 
 interface CardProps {
@@ -119,6 +121,23 @@ export function CiteCardBody(props: BodyProps) {
                 >
                     {t.cite.jumpToBib}
                 </button>
+                <Show when={e()?.text?.trim()}>
+                    {(txt) => (
+                        <button
+                            type="button"
+                            class="cite-card-copy"
+                            onClick={() =>
+                                void copyText(txt()).then((ok) =>
+                                    ok
+                                        ? toast.ok(t.reader.copied)
+                                        : toast.err(t.reader.copyLatex.failed),
+                                )
+                            }
+                        >
+                            {t.reader.copy}
+                        </button>
+                    )}
+                </Show>
                 <Show when={props.onShowUsages}>
                     <button
                         type="button"
