@@ -831,7 +831,7 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
     dual: dict[str, Any] | None = None,
     source_root: Path | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
-    math_entries: Sequence[tuple[int, int, str, int]] | None = None,
+    math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
     sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
 ) -> BuildAlignResult | None:
     """懒算并缓存 ``seqpos.json`` 与可选 ``sentmap.json``（含 ``.pos`` 旁车时输出 ``v=2``）。"""
@@ -875,7 +875,7 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
             )
         if has_pos:
             meta_path = cache_path.with_name(geomap_meta_name())
-            eff_maths: Sequence[tuple[int, int, str, int]]
+            eff_maths: Sequence[tuple[int, int, str, int, str]]
             eff_sg: Mapping[int, Sequence[Sequence[int]]]
             if math_entries is not None or sent_groups_by_seq is not None:
                 eff_maths = math_entries or ()

@@ -80,9 +80,11 @@ from texlate.latex.reconstruct.mark import (
 from texlate.latex.reconstruct.math_mark import (
     MATH_PH_RX,
     TLXM_CLOSE_RX,
+    TLXM_INNER_RX,
     TLXM_OPEN_RX,
     MathMark,
     collect_math_marks,
+    inject_display_inner_mark,
 )
 from texlate.latex.reconstruct.sent_mark import (
     MAX_TLXS_GROUPS,
@@ -108,6 +110,7 @@ __all__ = [
     "SEQ_MARK_RX",
     "SEQ_MARK_TAG",
     "TLXM_CLOSE_RX",
+    "TLXM_INNER_RX",
     "TLXM_OPEN_RX",
     "TLXS_OPEN_RX",
     "TLXS_SEQ_STRIDE",
@@ -166,6 +169,7 @@ __all__ = [
     "dblbrace_arg_fix",
     "emit_anchor",
     "in_env_args",
+    "inject_display_inner_mark",
     "post_display_math_punct_fix",
     "reconstruct",
     "reconstruct_with_spans",

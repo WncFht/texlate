@@ -95,21 +95,16 @@ ANCHOR_PREAMBLE: Final[str] = r"""
 \else
   \let\@tlx@savepos\relax
 \fi\fi
-\ifdefined\pdfpageheight
-  \def\@tlx@pph{\number\pdfpageheight}%
+\ifdefined\pdfhorigin
+  \def\@tlx@horig{\pdfhorigin}%
+\else\ifdefined\horigin
+  \def\@tlx@horig{\horigin}%
 \else
-  \def\@tlx@pph{0}%
-\fi
-\ifdefined\columnwidth
-  \def\@tlx@cw{\number\columnwidth}%
-\else
-  \def\@tlx@cw{0}%
-\fi
-\ifdefined\paperheight
-  \def\@tlx@ph{\number\paperheight}%
-\else
-  \def\@tlx@ph{0}%
-\fi
+  \def\@tlx@horig{1in}%
+\fi\fi
+\def\@tlx@bl{\ifdim\baselineskip>\z@\number\baselineskip\else\number\normalbaselineskip\fi}%
+\def\@tlx@tw{\ifdefined\textwidth\number\textwidth\else 0\fi}%
+\def\@tlx@lm{\number\dimexpr\@tlx@horig+\hoffset+\ifdefined\oddsidemargin\expandafter\ifx\csname if@twoside\endcsname\iftrue\ifodd\c@page\oddsidemargin\else\evensidemargin\fi\else\oddsidemargin\fi\else\z@\fi\relax}%
 \ifx\@tlx@savepos\relax
   \def\@tlx@wpos#1#2{}%
 \else
@@ -117,7 +112,10 @@ ANCHOR_PREAMBLE: Final[str] = r"""
   \immediate\openout\@tlx@pos=texlate-geomap.pos\relax
   \def\@tlx@wpos#1#2{%
     \@tlx@savepos
-    \write\@tlx@pos{#1 #2 \the\@tlx@pp\space \@tlx@lastx\space \@tlx@lasty\space \number\baselineskip\space \@tlx@cw\space \@tlx@pph\space \@tlx@ph}}%
+    \begingroup
+    \edef\@tlx@x{\endgroup
+      \write\@tlx@pos{#1 #2 \noexpand\the\noexpand\@tlx@pp\space \noexpand\@tlx@lastx\space \noexpand\@tlx@lasty\space \@tlx@bl\space \number\hsize\space \@tlx@tw\space \noexpand\@tlx@lm\space \ifhmode 1\else 0\fi}}%
+    \@tlx@x}%
 \fi
 \def\@tlx@wse#1{\@tlx@wpos{SE}{#1}}%
 \protected\def\TlxMB#1{%
@@ -125,6 +123,12 @@ ANCHOR_PREAMBLE: Final[str] = r"""
 }
 \protected\def\TlxME#1{%
   \ifmmode\else\@tlx@wpos{ME}{#1}\fi
+}
+\protected\def\TlxDE#1{%
+  \ifmmode\else\ifhmode\par\fi\@tlx@wpos{ME}{#1}\fi
+}
+\protected\def\TlxDM#1{%
+  \expandafter\ifx\csname ifmeasuring@\endcsname\iftrue\else\@tlx@wpos{DM}{#1}\fi
 }
 \protected\def\@tlxs@start#1{%
   \ifmmode\else
@@ -166,7 +170,7 @@ ANCHOR_PREAMBLE: Final[str] = r"""
 }
 \AtBeginDocument{%
   \@ifundefined{pdfstringdefDisableCommands}{}{%
-    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble\let\TlxMB\@gobble\let\TlxME\@gobble}}%
+    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble\let\TlxMB\@gobble\let\TlxME\@gobble\let\TlxDE\@gobble\let\TlxDM\@gobble}}%
 }
 \makeatother
 """

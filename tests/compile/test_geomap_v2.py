@@ -24,8 +24,11 @@ from texlate.compile.project.layout import ANCHOR_PREAMBLE, GEOMAP_POS_FILE
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import (
     TLXM_CLOSE_RX,
+    TLXM_INNER_RX,
     TLXM_OPEN_RX,
     collect_math_marks,
+    inject_display_inner_mark,
+    post_display_math_punct_fix,
     reconstruct,
     seq_mark_issues,
     strip_seq_marks,
@@ -38,6 +41,25 @@ if TYPE_CHECKING:
 
 def _bp_to_sp(bp: float) -> int:
     return round(bp * SP_PER_BP)
+
+
+def _pos_line(  # noqa: PLR0913 -- 10-field sidecar helper
+    kind: str,
+    item_id: int,
+    page: int,
+    x_bp: float,
+    y_bp: float,
+    *,
+    bl_bp: float = 12.0,
+    hs_bp: float = 468.0,
+    tw_bp: float = 468.0,
+    lm_bp: float = 72.0,
+    hmode: int = 1,
+) -> str:
+    return (
+        f"{kind} {item_id} {page} {_bp_to_sp(x_bp)} {_bp_to_sp(y_bp)} "
+        f"{_bp_to_sp(bl_bp)} {_bp_to_sp(hs_bp)} {_bp_to_sp(tw_bp)} {_bp_to_sp(lm_bp)} {hmode}"
+    )
 
 
 def _make_pdf(path: Path, text: str = "Hello world.") -> Path:
@@ -64,38 +86,40 @@ def _make_pdf(path: Path, text: str = "Hello world.") -> Path:
 
 
 class TestPosSidecarParsingAndRects:
-    def test_parse_sidecar_5_and_9_fields_skips_malformed(self) -> None:
+    def test_parse_sidecar_strict_10_fields_skips_legacy_and_malformed(self) -> None:
         raw = (
             "\n"
-            "BADLINE 1 1 0 0\n"
-            "MB abc 1 0 0\n"
-            "MB 1 0 100 200\n"
+            "BADLINE 1 1 0 0 1 1 1 1 1\n"
+            "MB abc 1 0 0 1 1 1 1 1\n"
+            "MB 1 0 100 200 1 1 1 1 1\n"
             "MB 1 1 1000 2000\n"
             "ME 1 1 3000 2000 786432 26214400 52099680 52099680\n"
-            "SB 1001 2 5000 6000 786432 15000000 0 52099680\n"
-            "SE 1001 2 9000 6000 786432 15000000 0 52099680\n"
+            "MB 1 1 1000 2000 786432 26214400 26214400 4736286 2\n"
+            "MB 1 1 1000 2000 786432 26214400 26214400 4736286 1\n"
+            "DM 1 1 2000 1900 786432 26214400 26214400 4736286 1\n"
+            "ME 1 1 3000 1800 786432 26214400 26214400 4736286 0\n"
+            "SB 1001 2 5000 6000 786432 15000000 31000000 4736286 1\n"
+            "SE 1001 2 9000 6000 786432 15000000 31000000 4736286 1\n"
         )
         samples = parse_pos_sidecar(raw)
-        assert [(s.kind, s.item_id, s.page) for s in samples] == [
-            ("MB", 1, 1),
-            ("ME", 1, 1),
-            ("SB", 1001, 2),
-            ("SE", 1001, 2),
+        assert [(s.kind, s.item_id, s.page, s.hmode) for s in samples] == [
+            ("MB", 1, 1, 1),
+            ("DM", 1, 1, 1),
+            ("ME", 1, 1, 0),
+            ("SB", 1001, 2, 1),
+            ("SE", 1001, 2, 1),
         ]
-        assert samples[0].baselineskip_sp == 0
-        assert samples[1].pdfpageheight_sp == 52099680  # noqa: PLR2004
-        assert samples[2].colwidth_sp == 15000000  # noqa: PLR2004
+        assert samples[0].hsize_sp == 26214400  # noqa: PLR2004
+        assert samples[0].textwidth_sp == 26214400  # noqa: PLR2004
+        assert samples[0].leftmargin_sp == 4736286  # noqa: PLR2004
 
     def test_single_line_inline_math_and_sentence_rect(self) -> None:
         pw_bp, ph_bp = 612.0, 792.0
-        bl_sp = _bp_to_sp(12.0)
-        cw_sp = _bp_to_sp(468.0)
-        ph_sp = _bp_to_sp(ph_bp)
         lines = [
-            f"MB 1 1 {_bp_to_sp(120)} {_bp_to_sp(692)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"ME 1 1 {_bp_to_sp(180)} {_bp_to_sp(692)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"SB 1001 1 {_bp_to_sp(72)} {_bp_to_sp(692)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"SE 1001 1 {_bp_to_sp(260)} {_bp_to_sp(692)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
+            _pos_line("MB", 1, 1, 120, 692),
+            _pos_line("ME", 1, 1, 180, 692),
+            _pos_line("SB", 1001, 1, 72, 692),
+            _pos_line("SE", 1001, 1, 260, 692),
         ]
         maths, sents = pair_pos_rects(
             parse_pos_sidecar("\n".join(lines)),
@@ -106,71 +130,170 @@ class TestPosSidecarParsingAndRects:
         assert pg == 1
         assert abs(x0 - round(120 / pw_bp * 10000)) <= 1
         assert abs(x1 - round(180 / pw_bp * 10000)) <= 1
-        # baseline = 100bp from top (1263/10000); tight line box straddles baseline
         base_y = round(100 / ph_bp * 10000)
         assert y0 < base_y < y1
         assert (y1 - y0) < 250  # noqa: PLR2004
         assert len(sents[1001]) == 1
         assert sents[1001][0][1] < x0 < x1 < sents[1001][0][3]
 
-    def test_multiline_and_two_column_wrap(self) -> None:
+    def test_single_col_narrow_textwidth_not_misclassified_as_two_col(self) -> None:
+        # 420/612 ≈ 0.686 < old 0.75 heuristic, yet hsize == textwidth → full width
         pw_bp, ph_bp = 612.0, 792.0
-        bl_sp = _bp_to_sp(12.0)
-        cw_sp = _bp_to_sp(240.0)
-        ph_sp = _bp_to_sp(ph_bp)
         lines = [
-            # Anchor page top/bottom and both column left margins
-            f"SB 1 1 {_bp_to_sp(54)} {_bp_to_sp(720)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"SE 1 1 {_bp_to_sp(280)} {_bp_to_sp(696)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            # Two-column wrap: starts near bottom of left col, ends near top of right col
-            f"SB 2 1 {_bp_to_sp(120)} {_bp_to_sp(120)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"SE 2 1 {_bp_to_sp(410)} {_bp_to_sp(680)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            # Bottom reference so body_bot reaches bottom of left column
-            f"SB 3 1 {_bp_to_sp(318)} {_bp_to_sp(72)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"SE 3 1 {_bp_to_sp(500)} {_bp_to_sp(72)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
+            _pos_line("MB", 86, 1, 96, 600, hs_bp=420, tw_bp=420, lm_bp=96, hmode=1),
+            _pos_line("DM", 86, 1, 250, 570, hs_bp=420, tw_bp=420, lm_bp=96, hmode=1),
+            _pos_line("ME", 86, 1, 96, 540, hs_bp=420, tw_bp=420, lm_bp=96, hmode=0),
         ]
-        _maths, sents = pair_pos_rects(
+        maths, _sents = pair_pos_rects(
             parse_pos_sidecar("\n".join(lines)),
             page_dims={1: (pw_bp, ph_bp)},
+            display_ids=frozenset({86}),
+            single_display_ids=frozenset({86}),
         )
-        # Same-column multi-line sentence splits into first line + middle band + last line
+        assert len(maths[86]) == 1
+        _pg, x0, _y0, x1, _y1 = maths[86][0]
+        assert abs(x0 - round(96 / pw_bp * 10000)) <= 1
+        assert abs(x1 - round(516 / pw_bp * 10000)) <= 1
+        assert x1 > 8000  # noqa: PLR2004
+
+    def test_multiline_two_column_mixed_abstract_and_intermediate_page(self) -> None:
+        pw_bp, ph_bp = 612.0, 792.0
+        # tw=504, lm=54, col=240 (240 <= 0.6*504=302.4); abstract has hs=504
+        lines = [
+            _pos_line("MB", 5, 1, 54, 720, hs_bp=504, tw_bp=504, lm_bp=54, hmode=0),
+            _pos_line("ME", 5, 1, 54, 680, hs_bp=504, tw_bp=504, lm_bp=54, hmode=0),
+            _pos_line("SB", 1, 1, 54, 640, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SE", 1, 1, 280, 616, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SB", 2, 1, 120, 120, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SE", 2, 1, 410, 620, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SB", 3, 1, 318, 72, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SE", 3, 1, 500, 72, hs_bp=240, tw_bp=504, lm_bp=54),
+            # Intermediate two-col page 2 and end on page 3
+            _pos_line("SB", 4, 1, 400, 120, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SB", 99, 2, 54, 700, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SE", 99, 2, 480, 80, hs_bp=240, tw_bp=504, lm_bp=54),
+            _pos_line("SE", 4, 3, 200, 650, hs_bp=240, tw_bp=504, lm_bp=54),
+        ]
+        maths, sents = pair_pos_rects(
+            parse_pos_sidecar("\n".join(lines)),
+            page_dims={1: (pw_bp, ph_bp), 2: (pw_bp, ph_bp), 3: (pw_bp, ph_bp)},
+            display_ids=frozenset({5}),
+        )
+        # \twocolumn[abstract] equation spans full textwidth
+        assert maths[5][0][1] < 1000  # noqa: PLR2004
+        assert maths[5][0][3] > 9000  # noqa: PLR2004
+        # Same-column multi-line sentence splits into 3 bands
         assert len(sents[1]) == 3  # noqa: PLR2004
-        assert sents[1][0][1] < sents[1][0][3]
-        assert sents[1][1][1] <= sents[1][0][1]
-        assert sents[1][2][3] <= sents[1][1][3]
         # Cross-column wrap emits left-col tail then right-col head
-        assert len(sents[2]) >= 3  # noqa: PLR2004
-        assert all(r[0] == 1 for r in sents[2])
         assert sents[2][0][3] <= 5000  # noqa: PLR2004
         assert sents[2][-1][1] >= 5000  # noqa: PLR2004
+        # Intermediate page 2 splits into two columns instead of smearing across gutter
+        p2_rects = [r for r in sents[4] if r[0] == 2]  # noqa: PLR2004
+        assert len(p2_rects) == 2  # noqa: PLR2004
+        assert p2_rects[0][3] < p2_rects[1][1]
 
-    def test_display_math_vertical_band_and_cross_page(self) -> None:
+    def test_twoside_margins_and_lm_calibration(self) -> None:
         pw_bp, ph_bp = 612.0, 792.0
-        bl_sp = _bp_to_sp(12.0)
-        cw_sp = _bp_to_sp(468.0)
-        ph_sp = _bp_to_sp(ph_bp)
+        # Odd page lm=54, even page lm=108; page 3 has bogus lm=240 but text at x=60
         lines = [
-            f"MB 10 1 {_bp_to_sp(200)} {_bp_to_sp(650)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"ME 10 1 {_bp_to_sp(72)} {_bp_to_sp(590)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"MB 11 1 {_bp_to_sp(72)} {_bp_to_sp(100)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-            f"ME 11 2 {_bp_to_sp(72)} {_bp_to_sp(680)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
+            _pos_line("MB", 1, 1, 54, 600, hs_bp=450, tw_bp=450, lm_bp=54, hmode=0),
+            _pos_line("ME", 1, 1, 54, 560, hs_bp=450, tw_bp=450, lm_bp=54, hmode=0),
+            _pos_line("MB", 2, 2, 108, 600, hs_bp=450, tw_bp=450, lm_bp=108, hmode=0),
+            _pos_line("ME", 2, 2, 108, 560, hs_bp=450, tw_bp=450, lm_bp=108, hmode=0),
+            _pos_line("MB", 3, 3, 60, 600, hs_bp=450, tw_bp=450, lm_bp=240, hmode=0),
+            _pos_line("ME", 3, 3, 60, 560, hs_bp=450, tw_bp=450, lm_bp=240, hmode=0),
+        ]
+        maths, _sents = pair_pos_rects(
+            parse_pos_sidecar("\n".join(lines)),
+            page_dims={1: (pw_bp, ph_bp), 2: (pw_bp, ph_bp), 3: (pw_bp, ph_bp)},
+            display_ids=frozenset({1, 2, 3}),
+        )
+        assert abs(maths[1][0][1] - round(54 / pw_bp * 10000)) <= 1
+        assert abs(maths[2][0][1] - round(108 / pw_bp * 10000)) <= 1
+        assert abs(maths[3][0][1] - round(60 / pw_bp * 10000)) <= 1
+
+    def test_display_math_inner_anchor_clamping_and_stubs(self) -> None:
+        pw_bp, ph_bp = 612.0, 792.0
+        lines = [
+            # id=10: MB stuck on page 1 bottom, DM & ME on page 2 → clamped to page 2 only
+            _pos_line("MB", 10, 1, 72, 90, hmode=1),
+            _pos_line("DM", 10, 2, 250, 680, hmode=1),
+            _pos_line("ME", 10, 2, 72, 650, hmode=0),
+            # id=11: single equation with ME spilled to page 2 → clamped to page 1 only
+            _pos_line("MB", 11, 1, 72, 180, hmode=1),
+            _pos_line("DM", 11, 1, 250, 150, hmode=1),
+            _pos_line("ME", 11, 2, 72, 700, hmode=1),
+            # id=12: multi-line align genuinely spanning page 1 and page 2
+            _pos_line("MB", 12, 1, 72, 260, hmode=1),
+            _pos_line("DM", 12, 1, 200, 230, hmode=1),
+            _pos_line("ME", 12, 2, 72, 620, hmode=0),
+            # id=13: no DM, cross-page with tiny bottom/top stubs dropped
+            _pos_line("SB", 99, 1, 72, 700),
+            _pos_line("SE", 99, 1, 72, 80),
+            _pos_line("SB", 98, 2, 72, 710),
+            _pos_line("SE", 98, 2, 72, 200),
+            _pos_line("MB", 13, 1, 72, 80, hmode=0),
+            _pos_line("ME", 13, 2, 72, 710, hmode=0),
         ]
         maths, _sents = pair_pos_rects(
             parse_pos_sidecar("\n".join(lines)),
             page_dims={1: (pw_bp, ph_bp), 2: (pw_bp, ph_bp)},
-            display_ids=frozenset({10, 11}),
+            display_ids=frozenset({10, 11, 12, 13}),
+            single_display_ids=frozenset({10, 11}),
         )
-        assert len(maths[10]) == 1
-        pg, x0, y0, x1, y1 = maths[10][0]
-        assert pg == 1
-        assert x0 == round(72 / pw_bp * 10000)
-        assert abs(x1 - round((72 + 468) / pw_bp * 10000)) <= 1
-        assert y0 < y1
-        assert [r[0] for r in maths[11]] == [1, 2]
+        assert [r[0] for r in maths[10]] == [2]
+        assert [r[0] for r in maths[11]] == [1]
+        assert [r[0] for r in maths[12]] == [1, 2]
+        dropped_mid = 13
+        assert dropped_mid not in maths or all(
+            r[3] > r[1] and r[4] > r[2] for r in maths[dropped_mid]
+        )
 
 
 class TestMathMarkInjection:
-    def test_deterministic_shared_mids_and_safety_guards(self) -> None:
+    def test_inject_display_inner_mark_supported_and_unsafe(self) -> None:
+        assert inject_display_inner_mark(r"\[E=mc^2\]", 7) == r"\[\TlxDM{7}E=mc^2\]"
+        assert inject_display_inner_mark(r"$$E=mc^2$$", 8) == r"$$\TlxDM{8}E=mc^2$$"
+        assert (
+            inject_display_inner_mark(r"$$\halign{#\cr a\cr}$$", 8)
+            == r"$$\halign{#\cr a\cr}$$"
+        )
+        assert (
+            inject_display_inner_mark(
+                "\\begin{equation}\\label{eq:a} % hi\n x=1\\end{equation}", 9
+            )
+            == "\\begin{equation}\\label{eq:a} % hi\n \\TlxDM{9}x=1\\end{equation}"
+        )
+        assert (
+            inject_display_inner_mark(r"\begin{displaymath}x=1\end{displaymath}", 1)
+            == r"\begin{displaymath}\TlxDM{1}x=1\end{displaymath}"
+        )
+        assert (
+            inject_display_inner_mark(r"\begin{alignat*}{2}a&=b\end{alignat*}", 2)
+            == r"\begin{alignat*}{2}\TlxDM{2}a&=b\end{alignat*}"
+        )
+        assert (
+            inject_display_inner_mark(r"\begin{gather}[t]a=b\end{gather}", 3)
+            == r"\begin{gather}[t]\TlxDM{3}a=b\end{gather}"
+        )
+        for env in ("align", "flalign*", "multline", "eqnarray*"):
+            out = inject_display_inner_mark(f"\\begin{{{env}}}a=b\\end{{{env}}}", 4)
+            assert "\\TlxDM{4}a=b" in out
+        for unsafe in (
+            r"\begin{align}&a=b\end{align}",
+            r"\begin{align}\\a=b\end{align}",
+            r"\begin{align}\cr a=b\end{align}",
+            r"\begin{align}\noalign{\vspace{1pt}}a=b\end{align}",
+            r"\begin{align}\omit a=b\end{align}",
+            r"\begin{align}\multicolumn{2}{c}{a}\end{align}",
+            r"\begin{align}\hline a=b\end{align}",
+            r"\begin{align}\intertext{t}a=b\end{align}",
+            r"\begin{align}\shortintertext{t}a=b\end{align}",
+            r"\begin{equation}\label{empty}\end{equation}",
+        ):
+            assert inject_display_inner_mark(unsafe, 5) == unsafe
+
+    def test_deterministic_shared_mids_expanded_tex_and_tlxde(self) -> None:
         tex = (
             "\\documentclass{article}\n"
             "\\newcommand{\\foo}{$p$}\n"
@@ -178,21 +301,23 @@ class TestMathMarkInjection:
             "\\section{Heading with $k=1$}\n\n"
             "First paragraph with $a+b$ and \\(c+d\\) appears here.\n\n"
             "\\begin{equation}\nE=mc^2\n\\end{equation}\n\n"
+            "Next paragraph continues.\n\n"
+            "Consider\n\\[\nx=1\n\\]\nwhere $x$ is positive.\n\n"
             "\\begin{figure}\n\\caption{Cap with $\\alpha$.}\n\\end{figure}\n"
             "\\end{document}\n"
         )
         res = parse_tex(tex)
         entries, mid_map, next_id = collect_math_marks(res, mark_seq0=0, start_id=1)
         assert next_id == len(entries) + 1
-        # Preamble \newcommand{$p$} is excluded
-        assert all("$p$" not in res.ph_map.get(m.tok, "") for m in entries)
+        assert all("$p$" not in m.tex for m in entries)
+        assert all("[[" not in m.tex and "\\Tlx" not in m.tex for m in entries)
+
         para = next(c for c in res.chunks if "First" in c.content)
         phs = [p for p in para.placeholders if "MATH" in p]
         assert len(phs) == 2  # noqa: PLR2004
         m1, m2 = mid_map[(para.id, phs[0])], mid_map[(para.id, phs[1])]
         assert m1 < m2
 
-        # EN and ZH share identical mids even when translator reorders placeholders
         en_out = reconstruct(res, None, mark_seq0=0, math_id_start=1)
         zh_text = f"先 {phs[1]} 后 {phs[0]}。"
         zh_out = reconstruct(res, {para.id: zh_text}, mark_seq0=0, math_id_start=1)
@@ -200,31 +325,64 @@ class TestMathMarkInjection:
         assert f"\\TlxMB{{{m2}}}\\(c+d\\)\\TlxME{{{m2}}}" in en_out
         assert f"\\TlxMB{{{m2}}}\\(c+d\\)\\TlxME{{{m2}}}" in zh_out
         assert f"\\TlxMB{{{m1}}}$a+b$\\TlxME{{{m1}}}" in zh_out
-        # Standalone equation gets wrapped too with seq=-1
-        eq_mark = next(m for m in entries if m.display == 1)
+
+        # Standalone equation before blank line uses \TlxDE and carries \TlxDM + expanded tex
+        eq_mark = next(m for m in entries if "E=mc^2" in m.tex)
         assert eq_mark.seq == -1
+        assert eq_mark.display == 1
+        assert len(eq_mark.as_row()) == 5  # noqa: PLR2004
         assert f"\\TlxMB{{{eq_mark.mid}}}\\begin{{equation}}" in en_out
-        assert f"\\end{{equation}}\\TlxME{{{eq_mark.mid}}}" in en_out
-        # Moving contexts (\section, \caption) are skipped
+        assert f"\\TlxDM{{{eq_mark.mid}}}E=mc^2" in en_out
+        assert f"\\end{{equation}}\\TlxDE{{{eq_mark.mid}}}" in en_out
+
+        # Display math followed by "where $x$ is positive." stays \TlxME
+        cont_mark = next(m for m in entries if "x=1" in m.tex)
+        assert f"\\TlxDM{{{cont_mark.mid}}}x=1" in en_out
+        assert f"\\]\\TlxME{{{cont_mark.mid}}}" in en_out
+
+        # post_display_math_punct_fix crosses \TlxDE{mid}
+        assert (
+            post_display_math_punct_fix(
+                r"\TlxMB{3}\[\TlxDM{3}x=1\]\TlxDE{3}，\n\n下一段"
+            )
+            == r"\TlxMB{3}\[\TlxDM{3}x=1,\]\TlxDE{3}\n\n下一段"
+        )
+
+        # Moving contexts skipped; regexes & strip cover DE/DM
         assert len(TLXM_OPEN_RX.findall(en_out)) == len(TLXM_CLOSE_RX.findall(en_out))
+        assert len(TLXM_INNER_RX.findall(en_out)) >= 2  # noqa: PLR2004
         assert "\\section{Heading with $k=1$}" in en_out
-        assert "\\TlxMB{" not in strip_seq_marks(en_out)
+        stripped = strip_seq_marks(en_out)
+        assert "\\TlxMB{" not in stripped
+        assert "\\TlxDE{" not in stripped
+        assert "\\TlxDM{" not in stripped
         assert seq_mark_issues(en_out) == []
         assert seq_mark_issues(zh_out) == []
-        # Imbalanced math marker is caught
         assert any(x.startswith("tlxm_b=") for x in seq_mark_issues(r"\TlxMB{1}$x$"))
+        assert any(
+            x.startswith("dup_tlxdm=") for x in seq_mark_issues(r"\TlxDM{1}\TlxDM{1}")
+        )
 
     def test_anchor_preamble_contracts_and_zip_excludes_pos(
         self, tmp_path: Path
     ) -> None:
         assert r"\protected\def\TlxMB#1{%" in ANCHOR_PREAMBLE
         assert r"\protected\def\TlxME#1{%" in ANCHOR_PREAMBLE
-        assert r"\let\TlxMB\@gobble\let\TlxME\@gobble" in ANCHOR_PREAMBLE
+        assert r"\protected\def\TlxDE#1{%" in ANCHOR_PREAMBLE
+        assert r"\protected\def\TlxDM#1{%" in ANCHOR_PREAMBLE
+        assert (
+            r"\let\TlxMB\@gobble\let\TlxME\@gobble\let\TlxDE\@gobble\let\TlxDM\@gobble"
+            in ANCHOR_PREAMBLE
+        )
         zh_dir = tmp_path / "zh"
         zh_dir.mkdir()
         (zh_dir / "main.tex").write_text("ok", encoding="utf-8")
-        (zh_dir / GEOMAP_POS_FILE).write_text("MB 1 1 0 0\n", encoding="utf-8")
-        (zh_dir / "en.pos").write_text("MB 1 1 0 0\n", encoding="utf-8")
+        (zh_dir / GEOMAP_POS_FILE).write_text(
+            _pos_line("MB", 1, 1, 0, 0) + "\n", encoding="utf-8"
+        )
+        (zh_dir / "en.pos").write_text(
+            _pos_line("MB", 1, 1, 0, 0) + "\n", encoding="utf-8"
+        )
         zpath = zip_zh_sources(zh_dir, tmp_path / "zh-src.zip")
         with zipfile.ZipFile(zpath) as zf:
             names = set(zf.namelist())
@@ -236,23 +394,20 @@ class TestMathMarkInjection:
 class TestGeomapV2Assembly:
     def test_build_geomap_v2_schema_and_align_for_build(self, tmp_path: Path) -> None:
         pw_bp, ph_bp = 612.0, 792.0
-        bl_sp = _bp_to_sp(12.0)
-        cw_sp = _bp_to_sp(468.0)
-        ph_sp = _bp_to_sp(ph_bp)
         en_pos_txt = "\n".join(
             [
-                f"SB 1 1 {_bp_to_sp(72)} {_bp_to_sp(700)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-                f"SE 1 1 {_bp_to_sp(260)} {_bp_to_sp(700)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-                f"MB 1 1 {_bp_to_sp(120)} {_bp_to_sp(700)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-                f"ME 1 1 {_bp_to_sp(160)} {_bp_to_sp(700)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
+                _pos_line("SB", 1, 1, 72, 700),
+                _pos_line("SE", 1, 1, 260, 700),
+                _pos_line("MB", 1, 1, 120, 700),
+                _pos_line("ME", 1, 1, 160, 700),
             ]
         )
         zh_pos_txt = "\n".join(
             [
-                f"SB 1 1 {_bp_to_sp(72)} {_bp_to_sp(690)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-                f"SE 1 1 {_bp_to_sp(240)} {_bp_to_sp(690)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-                f"MB 1 1 {_bp_to_sp(110)} {_bp_to_sp(690)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
-                f"ME 1 1 {_bp_to_sp(150)} {_bp_to_sp(690)} {bl_sp} {cw_sp} {ph_sp} {ph_sp}",
+                _pos_line("SB", 1, 1, 72, 690),
+                _pos_line("SE", 1, 1, 240, 690),
+                _pos_line("MB", 1, 1, 110, 690),
+                _pos_line("ME", 1, 1, 150, 690),
             ]
         )
         gm = build_geomap_v2(
@@ -263,7 +418,7 @@ class TestGeomapV2Assembly:
             en_sha="en123",
             zh_sha="zh456",
             dual_sha="dual789",
-            math_entries=[(1, 0, "[[MATH_1]]", 0)],
+            math_entries=[(1, 0, "[[MATH_1]]", 0, "$x+1$")],
             sent_groups_by_seq={0: [[0, 18, 0, 10]]},
         )
         assert gm["v"] == GEOMAP_VERSION
@@ -276,10 +431,10 @@ class TestGeomapV2Assembly:
         assert gm["maths"][0]["s"] == 0
         assert gm["maths"][0]["tok"] == "[[MATH_1]]"
         assert gm["maths"][0]["d"] == 0
+        assert gm["maths"][0]["t"] == "$x+1$"
         assert len(gm["maths"][0]["e"]) == 1
         assert len(gm["maths"][0]["z"]) == 1
 
-        # End-to-end via align_for_build + lazy rebuild from geomap.meta.json
         en_pdf = _make_pdf(tmp_path / "en.pdf", "Alpha x beta.")
         zh_pdf = _make_pdf(tmp_path / "zh.pdf", "Alpha x beta zh.")
         (tmp_path / "en.pos").write_text(en_pos_txt, encoding="utf-8")
@@ -308,7 +463,7 @@ class TestGeomapV2Assembly:
             zh_pdf,
             dual_path,
             cache_path,
-            math_entries=[(1, 0, "[[MATH_1]]", 0)],
+            math_entries=[(1, 0, "[[MATH_1]]", 0, "$x+1$")],
             sent_groups_by_seq={0: [[0, 22, 0, 13]]},
         )
         assert res1 is not None
@@ -316,9 +471,10 @@ class TestGeomapV2Assembly:
         sm1 = json.loads(res1.sentmap_path.read_text(encoding="utf-8"))
         assert sm1["v"] == 2  # noqa: PLR2004
         assert sm1["maths"][0]["tok"] == "[[MATH_1]]"
+        assert sm1["maths"][0]["t"] == "$x+1$"
         assert sm1["sents"][0]["eo"] == [0, 22]
 
-        # Deleting sentmap.json triggers faithful v=2 rebuild via geomap.meta.json
+        # Deleting sentmap.json triggers faithful v=2 rebuild via 5-tuple geomap.meta.json
         res1.sentmap_path.unlink()
         res2 = align_for_build(en_pdf, zh_pdf, dual_path, cache_path)
         assert res2 is not None
@@ -327,17 +483,19 @@ class TestGeomapV2Assembly:
         assert sm2 == sm1
 
     @pytest.mark.parametrize("engine", ["pdflatex", "xelatex"])
-    def test_real_tex_anchor_preamble_writes_pos_sidecar(
+    def test_real_tex_anchor_preamble_writes_10_field_pos_sidecar(
         self, tmp_path: Path, engine: str
     ) -> None:
         if shutil.which(engine) is None:
             pytest.skip(f"{engine} not installed")
         src = (
             "\\documentclass[a4paper]{article}\n"
+            "\\usepackage{amsmath}\n"
             + ANCHOR_PREAMBLE
             + "\\begin{document}\n"
             + "\\TlxSB{1}Hello \\TlxMB{1}$a+b$\\TlxME{1} world.\\TlxSE{}\n\n"
-            + "\\TlxMB{2}\\[\nE = mc^2\n\\]\\TlxME{2}\n"
+            + "\\TlxMB{2}\\[\n\\TlxDM{2}E = mc^2\n\\]\\TlxDE{2}\n\n"
+            + "\\TlxMB{3}\\begin{align}\n\\TlxDM{3}a &= b \\\\ c &= d\n\\end{align}\\TlxDE{3}\n"
             + "\\end{document}\n"
         )
         tex_path = tmp_path / "main.tex"
@@ -348,14 +506,30 @@ class TestGeomapV2Assembly:
             capture_output=True,
             check=False,
         )
-        assert proc.returncode == 0, proc.stdout[-500:]
+        assert proc.returncode == 0, proc.stdout[-800:]
         pos_path = tmp_path / GEOMAP_POS_FILE
         assert pos_path.is_file()
+        raw_lines = [
+            ln for ln in pos_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+        ]
+        assert all(len(ln.split()) == 10 for ln in raw_lines), raw_lines  # noqa: PLR2004
         samples = parse_pos_sidecar(pos_path)
         kinds = {(s.kind, s.item_id) for s in samples}
-        assert ("SB", 1) in kinds
-        assert ("SE", 1) in kinds
-        assert ("MB", 1) in kinds
-        assert ("ME", 1) in kinds
-        assert ("MB", 2) in kinds
-        assert ("ME", 2) in kinds
+        for expected in (
+            ("SB", 1),
+            ("SE", 1),
+            ("MB", 1),
+            ("ME", 1),
+            ("MB", 2),
+            ("DM", 2),
+            ("ME", 2),
+            ("MB", 3),
+            ("DM", 3),
+            ("ME", 3),
+        ):
+            assert expected in kinds
+        # \TlxDE closes hmode before emitting ME (hmode == 0)
+        me2 = next(s for s in samples if s.kind == "ME" and s.item_id == 2)  # noqa: PLR2004
+        assert me2.hmode == 0
+        # \TlxDM inside align emits exactly once (measuring pass suppressed)
+        assert sum(1 for s in samples if s.kind == "DM" and s.item_id == 3) == 1  # noqa: PLR2004

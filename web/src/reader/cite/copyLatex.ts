@@ -217,7 +217,7 @@ export interface ResolvedGeomapLatex {
     readonly mode: CopyLatexMode;
 }
 
-/** O(1) 命中 geomap v2 公式框并从 chunk.ph[tok] 取出逐字 LaTeX。 */
+/** O(1) 命中 geomap v2 公式框，优先直读展开源码 m.t（极旧产物回退 chunk.ph[tok]）。 */
 export function resolveGeomapMath(
     index: SentMapIndex | null | undefined,
     chunkOf: (seq: number) => Pick<PdfChunkLike, "ph"> | undefined,
@@ -225,9 +225,10 @@ export function resolveGeomapMath(
     pt: PagePoint | null | undefined,
 ): ResolvedGeomapMath | null {
     if (!index || !pt) return null;
-    const m = index.hitMathAt(side, pt.page, pt.nx, pt.ny);
-    if (!m) return null;
-    const tex = chunkOf(m.s)?.ph?.[m.tok]?.trim();
+    const hit = index.hitMathAt(side, pt.page, pt.nx, pt.ny);
+    if (!hit) return null;
+    const m = hit.math;
+    const tex = m.t?.trim() || chunkOf(m.s)?.ph?.[m.tok]?.trim();
     if (!tex) return null;
     return { math: m, tex: { tex, approx: false }, inline: m.d === 0 };
 }
@@ -277,16 +278,17 @@ export function pdfGeomapLatexForSelection(
 ): ResolvedGeomapLatex | null {
     if (!index || !startPt || !endPt || index.map.v !== 2) return null;
 
-    const mStart = index.hitMathAt(side, startPt.page, startPt.nx, startPt.ny);
-    const mEnd = index.hitMathAt(side, endPt.page, endPt.nx, endPt.ny);
-    if (mStart && mEnd && mStart.id === mEnd.id) {
-        const tex = chunkOf(mStart.s)?.ph?.[mStart.tok]?.trim();
+    const hStart = index.hitMathAt(side, startPt.page, startPt.nx, startPt.ny);
+    const hEnd = index.hitMathAt(side, endPt.page, endPt.nx, endPt.ny);
+    if (hStart && hEnd && hStart.math.id === hEnd.math.id) {
+        const m = hStart.math;
+        const tex = m.t?.trim() || chunkOf(m.s)?.ph?.[m.tok]?.trim();
         if (tex) {
             return {
                 tex,
                 approx: false,
                 chunks: 1,
-                seqs: [mStart.s],
+                seqs: m.s >= 0 ? [m.s] : [],
                 mode: "sent",
             };
         }

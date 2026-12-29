@@ -208,7 +208,9 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             if (
                 sm &&
                 pt &&
-                sm.hitMathAt(side, pt.page, pt.nx, pt.ny)?.d === 1
+                sm.hitMathAt(side, pt.page, pt.nx, pt.ny, {
+                    displayOnly: true,
+                }) != null
             ) {
                 clearHover();
                 return;

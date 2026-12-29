@@ -387,7 +387,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
         and zh_pdf.is_file()
     ):
         try:
-            math_entries: list[tuple[int, int, str, int]] = []
+            math_entries: list[tuple[int, int, str, int, str]] = []
             seq0 = 0
             next_mid = 1
             for res in scans.values():

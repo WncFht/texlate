@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -13,7 +14,7 @@ from texlate.core.fs import atomic_json
 from texlate.core.sent_split import TLXS_SEQ_STRIDE
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from collections.abc import Set as AbstractSet
     from pathlib import Path
 
@@ -23,34 +24,37 @@ GEOMAP_VERSION: Final = 2
 POS_SCALE: Final = 10000
 SP_PER_BP: Final = 65536.0 * 72.27 / 72.0
 
-_VALID_KINDS: Final = frozenset({"MB", "ME", "SB", "SE"})
+_POS_FIELDS: Final = 10
+_VALID_KINDS: Final = frozenset({"MB", "ME", "DM", "SB", "SE"})
 _DEFAULT_PAGE_DIM: Final = (612.0, 792.0)
 _DEFAULT_BASELINESKIP_BP: Final = 12.0
 _ASCENT_RATIO: Final = 0.75
 _DESCENT_RATIO: Final = 0.25
-_TWO_COL_MAX_RATIO: Final = 0.75
-_MID_X: Final = 5000
-_MIN_FIELDS: Final = 5
-_FULL_FIELDS: Final = 9
+_TWO_COL_HSIZE_RATIO: Final = 0.6
+_MATH_ENTRY_LEN: Final = 5
 _SG_TUPLE_LEN: Final = 4
-_DEFAULT_SINGLE_MARGIN: Final = (1000, 9000)
-_DEFAULT_COL_GAP: Final = 200
 _GEOMAP_META_NAME: Final = "geomap.meta.json"
+_SINGLE_DISPLAY_RX: Final = re.compile(
+    r"^\s*(?:\\\[|\$\$|\\begin\s*\{(?:equation\*?|displaymath)\})"
+)
+
+MathEntry = tuple[int, int, str, int, str]
 
 
 @dataclass(frozen=True, slots=True)
 class PosSample:
-    """单条 ``texlate-geomap.pos`` 记录（TeX ``sp`` 单位，左下角原点）。"""
+    """单条 10 字段 ``texlate-geomap.pos`` 记录（TeX ``sp`` 单位，左下角原点）。"""
 
     kind: str
     item_id: int
     page: int
     x_sp: int
     y_sp: int
-    baselineskip_sp: int = 0
-    colwidth_sp: int = 0
-    pdfpageheight_sp: int = 0
-    paperheight_sp: int = 0
+    baselineskip_sp: int
+    hsize_sp: int
+    textwidth_sp: int
+    leftmargin_sp: int
+    hmode: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,16 +65,39 @@ class _NormPt:
     asc: int
     desc: int
     line_tol: int
+    hs: int
+    tw: int
+    lm: int
+    hmode: int
 
 
 @dataclass(frozen=True, slots=True)
-class _LayoutBounds:
+class _PageMetrics:
+    tw: int
+    lm: int
+    body_top: int
+    body_bot: int
     two_col: bool
     left_col: tuple[int, int]
     right_col: tuple[int, int]
     single_col: tuple[int, int]
-    body_top: int
-    body_bot: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Col:
+    idx: int
+    left: int
+    right: int
+    two_col: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Layouts:
+    by_page: dict[int, _PageMetrics]
+    fallback: _PageMetrics
+
+    def metrics_for(self, page: int) -> _PageMetrics:
+        return self.by_page.get(page, self.fallback)
 
 
 def _clamp(val: int, lo: int = 0, hi: int = POS_SCALE) -> int:
@@ -81,6 +108,11 @@ def _clamp(val: int, lo: int = 0, hi: int = POS_SCALE) -> int:
     return val
 
 
+def _median(vals: Sequence[int]) -> int:
+    s = sorted(vals)
+    return s[len(s) // 2]
+
+
 def _add_rect(out: list[list[int]], page: int, rect: tuple[int, int, int, int]) -> None:
     x0, y0, x1, y1 = rect
     cx0, cy0, cx1, cy1 = _clamp(x0), _clamp(y0), _clamp(x1), _clamp(y1)
@@ -88,8 +120,12 @@ def _add_rect(out: list[list[int]], page: int, rect: tuple[int, int, int, int]) 
         out.append([page, cx0, cy0, cx1, cy1])
 
 
+def _is_single_display(tex: str) -> bool:
+    return _SINGLE_DISPLAY_RX.match(tex) is not None
+
+
 def parse_pos_sidecar(source: Path | str) -> list[PosSample]:
-    """解析 5 字段或 9 字段 ``texlate-geomap.pos`` 旁车文本；跳过空行与畸形行。"""
+    """解析固定 10 字段 ``texlate-geomap.pos`` 旁车文本；跳过空行与畸形行。"""
     if not isinstance(source, str):
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
@@ -100,7 +136,7 @@ def parse_pos_sidecar(source: Path | str) -> list[PosSample]:
     out: list[PosSample] = []
     for raw_line in text.splitlines():
         parts = raw_line.split()
-        if len(parts) < _MIN_FIELDS:
+        if len(parts) != _POS_FIELDS:
             continue
         kind = parts[0]
         if kind not in _VALID_KINDS:
@@ -110,16 +146,14 @@ def parse_pos_sidecar(source: Path | str) -> list[PosSample]:
             page = int(parts[2])
             x_sp = int(parts[3])
             y_sp = int(parts[4])
-            if len(parts) >= _FULL_FIELDS:
-                bl = int(parts[5])
-                cw = int(parts[6])
-                pph = int(parts[7])
-                ph = int(parts[8])
-            else:
-                bl = cw = pph = ph = 0
+            bl_sp = int(parts[5])
+            hs_sp = int(parts[6])
+            tw_sp = int(parts[7])
+            lm_sp = int(parts[8])
+            hmode = int(parts[9])
         except ValueError:
             continue
-        if item_id < 0 or page < 1:
+        if item_id < 0 or page < 1 or hmode not in (0, 1):
             continue
         out.append(
             PosSample(
@@ -128,10 +162,11 @@ def parse_pos_sidecar(source: Path | str) -> list[PosSample]:
                 page=page,
                 x_sp=x_sp,
                 y_sp=y_sp,
-                baselineskip_sp=max(0, bl),
-                colwidth_sp=max(0, cw),
-                pdfpageheight_sp=max(0, pph),
-                paperheight_sp=max(0, ph),
+                baselineskip_sp=max(0, bl_sp),
+                hsize_sp=max(0, hs_sp),
+                textwidth_sp=max(0, tw_sp),
+                leftmargin_sp=lm_sp,
+                hmode=hmode,
             )
         )
     return out
@@ -172,160 +207,248 @@ def _norm_sample(s: PosSample, page_dims: Mapping[int, tuple[float, float]]) -> 
     w_bp, h_bp = page_dims.get(s.page, _DEFAULT_PAGE_DIM)
     w_sp = w_bp * SP_PER_BP
     h_sp = h_bp * SP_PER_BP
-    # pdfpageheight>0 时 pdfTeX/XeTeX 均以真实 PDF 页面为原点；否则退回 paperheight
-    ref_h_sp = (
-        h_sp
-        if s.pdfpageheight_sp > 0
-        else (float(s.paperheight_sp) if s.paperheight_sp > 0 else h_sp)
-    )
     bl_sp = (
         float(s.baselineskip_sp)
         if s.baselineskip_sp > 0
         else _DEFAULT_BASELINESKIP_BP * SP_PER_BP
     )
     x = _clamp(round(s.x_sp / w_sp * POS_SCALE))
-    y = _clamp(round((1.0 - s.y_sp / ref_h_sp) * POS_SCALE))
-    asc = max(1, round(_ASCENT_RATIO * bl_sp / ref_h_sp * POS_SCALE))
-    desc = max(1, round(_DESCENT_RATIO * bl_sp / ref_h_sp * POS_SCALE))
-    line_tol = max(40, round(0.5 * bl_sp / ref_h_sp * POS_SCALE))
-    return _NormPt(page=s.page, x=x, y=y, asc=asc, desc=desc, line_tol=line_tol)
-
-
-def _infer_layout(
-    samples: Sequence[PosSample],
-    pts: Sequence[_NormPt],
-    page_dims: Mapping[int, tuple[float, float]],
-) -> _LayoutBounds:
-    if not pts:
-        return _LayoutBounds(
-            two_col=False,
-            left_col=_DEFAULT_SINGLE_MARGIN,
-            right_col=_DEFAULT_SINGLE_MARGIN,
-            single_col=_DEFAULT_SINGLE_MARGIN,
-            body_top=0,
-            body_bot=POS_SCALE,
-        )
-    col_ratios = [
-        s.colwidth_sp / (page_dims.get(s.page, _DEFAULT_PAGE_DIM)[0] * SP_PER_BP)
-        for s in samples
-        if s.colwidth_sp > 0
-    ]
-    cw_ratio = sorted(col_ratios)[len(col_ratios) // 2] if col_ratios else 0.0
-    cw_norm = round(cw_ratio * POS_SCALE) if cw_ratio > 0 else 0
-    two_col = 0 < cw_ratio < _TWO_COL_MAX_RATIO
-
-    xs = [p.x for p in pts]
-    body_top = _clamp(min(p.y - p.asc for p in pts))
-    body_bot = _clamp(max(p.y + p.desc for p in pts))
-
-    if two_col:
-        lxs = [x for x in xs if x < _MID_X]
-        rxs = [x for x in xs if x >= _MID_X]
-        left_l = min(lxs) if lxs else _clamp(_MID_X - cw_norm - _DEFAULT_COL_GAP)
-        left_r = min(_MID_X, left_l + cw_norm)
-        right_l = (
-            min(rxs)
-            if rxs
-            else _clamp(_MID_X + _DEFAULT_COL_GAP, 0, POS_SCALE - cw_norm)
-        )
-        right_r = min(POS_SCALE, right_l + cw_norm)
-        return _LayoutBounds(
-            two_col=True,
-            left_col=(left_l, max(left_l + 1, left_r)),
-            right_col=(right_l, max(right_l + 1, right_r)),
-            single_col=(left_l, right_r),
-            body_top=body_top,
-            body_bot=body_bot,
-        )
-
-    if cw_norm > 0:
-        col_l = min(xs)
-        col_r = min(POS_SCALE, col_l + cw_norm)
-    else:
-        col_l = min(_DEFAULT_SINGLE_MARGIN[0], *xs)
-        col_r = max(_DEFAULT_SINGLE_MARGIN[1], *xs)
-    single = (col_l, max(col_l + 1, col_r))
-    return _LayoutBounds(
-        two_col=False,
-        left_col=single,
-        right_col=single,
-        single_col=single,
-        body_top=body_top,
-        body_bot=body_bot,
+    y = _clamp(round((1.0 - s.y_sp / h_sp) * POS_SCALE))
+    asc = max(1, round(_ASCENT_RATIO * bl_sp / h_sp * POS_SCALE))
+    desc = max(1, round(_DESCENT_RATIO * bl_sp / h_sp * POS_SCALE))
+    line_tol = max(40, round(0.5 * bl_sp / h_sp * POS_SCALE))
+    hs = max(0, round(s.hsize_sp / w_sp * POS_SCALE))
+    tw = max(0, round(s.textwidth_sp / w_sp * POS_SCALE))
+    lm = _clamp(round(s.leftmargin_sp / w_sp * POS_SCALE))
+    return _NormPt(
+        page=s.page,
+        x=x,
+        y=y,
+        asc=asc,
+        desc=desc,
+        line_tol=line_tol,
+        hs=hs,
+        tw=tw,
+        lm=lm,
+        hmode=s.hmode,
     )
 
 
-def _col_of(pt: _NormPt, layout: _LayoutBounds) -> tuple[int, int, int]:
-    if not layout.two_col:
-        return 0, layout.single_col[0], layout.single_col[1]
-    if pt.x < _MID_X:
-        return 0, layout.left_col[0], layout.left_col[1]
-    return 1, layout.right_col[0], layout.right_col[1]
+def _build_page_metrics(
+    ppts: Sequence[_NormPt],
+    *,
+    fallback_tw: int,
+    fallback_lm: int,
+    fallback_top: int,
+    fallback_bot: int,
+) -> _PageMetrics:
+    tw_vals = [p.tw for p in ppts if p.tw > 0]
+    tw = _median(tw_vals) if tw_vals else fallback_tw
+    if tw <= 0:
+        tw = max((p.hs for p in ppts if p.hs > 0), default=POS_SCALE)
+    lm = _median([p.lm for p in ppts]) if ppts else fallback_lm
+    if ppts:
+        xs = sorted(p.x for p in ppts)
+        tol = max(100, round(0.02 * tw))
+        p05 = xs[int(0.05 * (len(xs) - 1))]
+        p95 = xs[int(0.95 * (len(xs) - 1))]
+        if p05 < lm - tol or p95 > lm + tw + tol:
+            lm = _clamp(p05, 0, max(0, POS_SCALE - tw))
+    body_top = _clamp(min(p.y - p.asc for p in ppts)) if ppts else fallback_top
+    body_bot = _clamp(max(p.y + p.desc for p in ppts)) if ppts else fallback_bot
+    narrow = [p.hs for p in ppts if 0 < p.hs <= _TWO_COL_HSIZE_RATIO * tw]
+    two_col = bool(ppts) and len(narrow) * 2 >= len(ppts)
+    col_w = _median(narrow) if narrow else max(1, round(0.47 * tw))
+    single_r = min(POS_SCALE, max(lm + 1, lm + tw))
+    left_r = min(POS_SCALE, max(lm + 1, lm + col_w))
+    right_l = _clamp(lm + tw - col_w)
+    right_r = min(POS_SCALE, max(right_l + 1, lm + tw))
+    return _PageMetrics(
+        tw=tw,
+        lm=lm,
+        body_top=body_top,
+        body_bot=body_bot,
+        two_col=two_col,
+        left_col=(lm, left_r),
+        right_col=(right_l, right_r),
+        single_col=(lm, single_r),
+    )
 
 
-def _display_rects(b: _NormPt, e: _NormPt, layout: _LayoutBounds) -> list[list[int]]:
-    out: list[list[int]] = []
-    b_col, b_l, b_r = _col_of(b, layout)
-    e_col, e_l, e_r = _col_of(e, layout)
-    if b.page == e.page:
-        if layout.two_col and b_col != e_col:
-            _add_rect(
-                out, b.page, (b_l, b.y, b_r, max(b.y + b.asc + b.desc, layout.body_bot))
-            )
-            _add_rect(out, e.page, (e_l, min(layout.body_top, e.y), e_r, e.y))
-            return out
-        y0 = min(b.y, e.y)
-        y1 = max(b.y, e.y)
-        if y1 - y0 < b.asc + b.desc:
-            y0, y1 = min(y0, b.y - b.asc), max(y1, e.y + e.desc)
-        _add_rect(out, b.page, (b_l, y0, max(b_r, e_r), y1))
-        return out
-    if e.page > b.page:
-        _add_rect(out, b.page, (b_l, b.y, b_r, max(b.y + b.desc, layout.body_bot)))
-        if layout.two_col and b_col == 0:
-            _add_rect(
-                out,
-                b.page,
-                (
-                    layout.right_col[0],
-                    layout.body_top,
-                    layout.right_col[1],
-                    layout.body_bot,
-                ),
-            )
-        for pg in range(b.page + 1, e.page):
-            _add_rect(
-                out,
-                pg,
-                (
-                    layout.single_col[0],
-                    layout.body_top,
-                    layout.single_col[1],
-                    layout.body_bot,
-                ),
-            )
-        if layout.two_col and e_col == 1:
-            _add_rect(
-                out,
-                e.page,
-                (
-                    layout.left_col[0],
-                    layout.body_top,
-                    layout.left_col[1],
-                    layout.body_bot,
-                ),
-            )
-        _add_rect(
-            out,
-            e.page,
-            (
-                e_l,
-                min(layout.body_top, e.y - e.asc),
-                e_r,
-                max(e.y, layout.body_top + 1),
-            ),
+def _infer_layouts(pts: Sequence[_NormPt]) -> _Layouts:
+    if not pts:
+        default = _PageMetrics(
+            tw=POS_SCALE,
+            lm=0,
+            body_top=0,
+            body_bot=POS_SCALE,
+            two_col=False,
+            left_col=(0, POS_SCALE),
+            right_col=(0, POS_SCALE),
+            single_col=(0, POS_SCALE),
         )
+        return _Layouts(by_page={}, fallback=default)
+    tw_all = [p.tw for p in pts if p.tw > 0]
+    g_tw = (
+        _median(tw_all)
+        if tw_all
+        else max((p.hs for p in pts if p.hs > 0), default=POS_SCALE)
+    )
+    g_lm = _median([p.lm for p in pts])
+    g_top = _clamp(min(p.y - p.asc for p in pts))
+    g_bot = _clamp(max(p.y + p.desc for p in pts))
+    fallback = _build_page_metrics(
+        pts,
+        fallback_tw=g_tw,
+        fallback_lm=g_lm,
+        fallback_top=g_top,
+        fallback_bot=g_bot,
+    )
+    grouped: dict[int, list[_NormPt]] = {}
+    for p in pts:
+        grouped.setdefault(p.page, []).append(p)
+    by_page = {
+        pg: _build_page_metrics(
+            ppts,
+            fallback_tw=g_tw,
+            fallback_lm=g_lm,
+            fallback_top=g_top,
+            fallback_bot=g_bot,
+        )
+        for pg, ppts in grouped.items()
+    }
+    return _Layouts(by_page=by_page, fallback=fallback)
+
+
+def _col_of(pt: _NormPt, pm: _PageMetrics) -> _Col:
+    if 0 < pt.hs <= _TWO_COL_HSIZE_RATIO * pm.tw:
+        if pt.x < pm.lm + pm.tw // 2:
+            return _Col(
+                idx=0,
+                left=pm.lm,
+                right=min(POS_SCALE, max(pm.lm + 1, pm.lm + pt.hs)),
+                two_col=True,
+            )
+        rl = _clamp(pm.lm + pm.tw - pt.hs)
+        return _Col(
+            idx=1,
+            left=rl,
+            right=min(POS_SCALE, max(rl + 1, pm.lm + pm.tw)),
+            two_col=True,
+        )
+    return _Col(
+        idx=0,
+        left=pm.lm,
+        right=min(POS_SCALE, max(pm.lm + 1, pm.lm + pm.tw)),
+        two_col=False,
+    )
+
+
+def _iter_col_slots(
+    start_page: int,
+    start_col: _Col,
+    end_page: int,
+    end_col: _Col,
+    layouts: _Layouts,
+) -> Iterator[tuple[int, int, int, int, int]]:
+    if (end_page, end_col.idx) < (start_page, start_col.idx):
+        return
+    for pg in range(start_page, end_page + 1):
+        pm = layouts.metrics_for(pg)
+        if pg == start_page == end_page:
+            yield (pg, start_col.left, start_col.right, pm.body_top, pm.body_bot)
+            if start_col.idx != end_col.idx:
+                yield (pg, end_col.left, end_col.right, pm.body_top, pm.body_bot)
+        elif pg == start_page:
+            yield (pg, start_col.left, start_col.right, pm.body_top, pm.body_bot)
+            if start_col.two_col and start_col.idx == 0:
+                yield (pg, pm.right_col[0], pm.right_col[1], pm.body_top, pm.body_bot)
+        elif pg == end_page:
+            if end_col.two_col and end_col.idx == 1:
+                yield (pg, pm.left_col[0], pm.left_col[1], pm.body_top, pm.body_bot)
+            yield (pg, end_col.left, end_col.right, pm.body_top, pm.body_bot)
+        elif pm.two_col:
+            yield (pg, pm.left_col[0], pm.left_col[1], pm.body_top, pm.body_bot)
+            yield (pg, pm.right_col[0], pm.right_col[1], pm.body_top, pm.body_bot)
+        else:
+            yield (pg, pm.single_col[0], pm.single_col[1], pm.body_top, pm.body_bot)
+
+
+def _emit_display_slots(
+    slots: Sequence[tuple[int, int, int, int, int]],
+    y_bounds: tuple[int, int],
+    pts: tuple[_NormPt, _NormPt],
+    inner: tuple[_NormPt, tuple[int, int]] | None,
+) -> list[list[int]]:
+    y_start, y_end = y_bounds
+    start_pt, end_pt = pts
+    out: list[list[int]] = []
+    if len(slots) == 1:
+        pg, col_l, col_r, _top, _bot = slots[0]
+        y0, y1 = min(y_start, y_end), max(y_start, y_end)
+        if inner is not None and inner[1][0] == pg:
+            m = inner[0]
+            y0 = min(y0, m.y - m.asc)
+            y1 = max(y1, m.y + m.desc)
+        min_h = max(start_pt.asc + start_pt.desc, end_pt.asc + end_pt.desc)
+        if y1 - y0 < min_h:
+            mid = (y0 + y1) // 2
+            y0 = mid - min_h // 2
+            y1 = y0 + min_h
+        _add_rect(out, pg, (col_l, y0, col_r, y1))
+        return out
+    last = len(slots) - 1
+    for i, (pg, col_l, col_r, col_top, col_bot) in enumerate(slots):
+        if i == 0:
+            if col_bot - y_start > start_pt.line_tol:
+                _add_rect(out, pg, (col_l, y_start, col_r, col_bot))
+        elif i == last:
+            if y_end - col_top > end_pt.line_tol:
+                _add_rect(out, pg, (col_l, col_top, col_r, y_end))
+        else:
+            _add_rect(out, pg, (col_l, col_top, col_r, col_bot))
     return out
+
+
+def _display_rects(
+    b: _NormPt,
+    e: _NormPt,
+    m: _NormPt | None,
+    layouts: _Layouts,
+    *,
+    is_single: bool = False,
+) -> list[list[int]]:
+    pad_b = max(15, round(0.1 * b.asc))
+    pad_e = max(15, round(0.1 * e.asc))
+    b_col = _col_of(b, layouts.metrics_for(b.page))
+    e_col = _col_of(e, layouts.metrics_for(e.page))
+
+    start_pt, start_col = b, b_col
+    y_start = (b.y + b.desc if b.hmode else b.y) + pad_b
+    end_pt, end_col = e, e_col
+    y_end = (e.y - e.asc if e.hmode else e.y) - pad_e
+
+    inner: tuple[_NormPt, tuple[int, int]] | None = None
+    if m is not None:
+        m_pm = layouts.metrics_for(m.page)
+        m_col = _col_of(m, m_pm)
+        m_slot = (m.page, m_col.idx)
+        pad_m = max(15, round(0.1 * m.asc))
+        if (b.page, b_col.idx) < m_slot:
+            start_pt, start_col = m, m_col
+            y_start = max(m_pm.body_top, m.y - m.asc - pad_m)
+        if is_single and (e.page, e_col.idx) > m_slot:
+            end_pt, end_col = m, m_col
+            y_end = min(m_pm.body_bot, m.y + m.desc + pad_m)
+        if (start_pt.page, start_col.idx) == m_slot == (end_pt.page, end_col.idx):
+            inner = (m, m_slot)
+
+    slots = list(
+        _iter_col_slots(start_pt.page, start_col, end_pt.page, end_col, layouts)
+    )
+    if not slots:
+        return []
+    return _emit_display_slots(slots, (y_start, y_end), (start_pt, end_pt), inner)
 
 
 def _append_col_head(
@@ -348,16 +471,12 @@ def _append_col_tail(
         _add_rect(out, page, (col_l, b_bot, col_r, bot))
 
 
-def _inline_rects(b: _NormPt, e: _NormPt, layout: _LayoutBounds) -> list[list[int]]:
+def _inline_rects(b: _NormPt, e: _NormPt, layouts: _Layouts) -> list[list[int]]:
     out: list[list[int]] = []
-    b_col, b_l, b_r = _col_of(b, layout)
-    e_col, e_l, e_r = _col_of(e, layout)
+    b_col = _col_of(b, layouts.metrics_for(b.page))
+    e_col = _col_of(e, layouts.metrics_for(e.page))
 
-    if b.page == e.page:
-        if layout.two_col and b_col == 0 and e_col == 1:
-            _append_col_tail(out, b.page, (b_l, b_r), b, layout.body_bot)
-            _append_col_head(out, e.page, (e_l, e_r), layout.body_top, e)
-            return out
+    if (b.page, b_col.idx) == (e.page, e_col.idx):
         if abs(e.y - b.y) <= max(b.line_tol, e.line_tol) and e.x >= b.x:
             _add_rect(
                 out,
@@ -376,14 +495,19 @@ def _inline_rects(b: _NormPt, e: _NormPt, layout: _LayoutBounds) -> list[list[in
             _add_rect(
                 out,
                 b.page,
-                (b.x, b_top, b_r, min(b_bot, e_top) if b_bot > e_top else b_bot),
+                (
+                    b.x,
+                    b_top,
+                    b_col.right,
+                    min(b_bot, e_top) if b_bot > e_top else b_bot,
+                ),
             )
             if e_top > b_bot:
-                _add_rect(out, b.page, (b_l, b_bot, b_r, e_top))
+                _add_rect(out, b.page, (b_col.left, b_bot, b_col.right, e_top))
             _add_rect(
                 out,
                 e.page,
-                (e_l, max(e_top, b_bot) if e_top < b_bot else e_top, e.x, e_bot),
+                (e_col.left, max(e_top, b_bot) if e_top < b_bot else e_top, e.x, e_bot),
             )
             return out
         _add_rect(
@@ -391,42 +515,15 @@ def _inline_rects(b: _NormPt, e: _NormPt, layout: _LayoutBounds) -> list[list[in
         )
         return out
 
-    if e.page > b.page:
-        _append_col_tail(out, b.page, (b_l, b_r), b, layout.body_bot)
-        if layout.two_col and b_col == 0:
-            _add_rect(
-                out,
-                b.page,
-                (
-                    layout.right_col[0],
-                    layout.body_top,
-                    layout.right_col[1],
-                    layout.body_bot,
-                ),
-            )
-        for pg in range(b.page + 1, e.page):
-            _add_rect(
-                out,
-                pg,
-                (
-                    layout.single_col[0],
-                    layout.body_top,
-                    layout.single_col[1],
-                    layout.body_bot,
-                ),
-            )
-        if layout.two_col and e_col == 1:
-            _add_rect(
-                out,
-                e.page,
-                (
-                    layout.left_col[0],
-                    layout.body_top,
-                    layout.left_col[1],
-                    layout.body_bot,
-                ),
-            )
-        _append_col_head(out, e.page, (e_l, e_r), layout.body_top, e)
+    slots = list(_iter_col_slots(b.page, b_col, e.page, e_col, layouts))
+    last = len(slots) - 1
+    for i, (pg, col_l, col_r, col_top, col_bot) in enumerate(slots):
+        if i == 0:
+            _append_col_tail(out, pg, (col_l, col_r), b, col_bot)
+        elif i == last:
+            _append_col_head(out, pg, (col_l, col_r), col_top, e)
+        else:
+            _add_rect(out, pg, (col_l, col_top, col_r, col_bot))
     return out
 
 
@@ -454,27 +551,38 @@ def pair_pos_rects(
     *,
     page_dims: Mapping[int, tuple[float, float]] | None = None,
     display_ids: AbstractSet[int] = frozenset(),
+    single_display_ids: AbstractSet[int] = frozenset(),
 ) -> tuple[dict[int, list[list[int]]], dict[int, list[list[int]]]]:
     """将旁车采样配对为归一化 ``[page, x0, y0, x1, y1]``（``0..10000`` 顶向下）框表。"""
     if not samples:
         return {}, {}
     dims = page_dims or {}
     pts = [_norm_sample(s, dims) for s in samples]
-    layout = _infer_layout(samples, pts, dims)
+    layouts = _infer_layouts(pts)
 
     math_pairs = _pair_events(samples, pts, "MB", "ME")
     sent_pairs = _pair_events(samples, pts, "SB", "SE")
+    dm_by_id: dict[int, _NormPt] = {}
+    for s, pt in zip(samples, pts, strict=True):
+        if s.kind == "DM" and s.item_id not in dm_by_id:
+            dm_by_id[s.item_id] = pt
 
     math_rects = {
         mid: (
-            _display_rects(b, e, layout)
+            _display_rects(
+                b,
+                e,
+                dm_by_id.get(mid),
+                layouts,
+                is_single=mid in single_display_ids,
+            )
             if mid in display_ids
-            else _inline_rects(b, e, layout)
+            else _inline_rects(b, e, layouts)
         )
         for mid, (b, e) in math_pairs.items()
     }
     sent_rects = {
-        sid: _inline_rects(b, e, layout) for sid, (b, e) in sent_pairs.items()
+        sid: _inline_rects(b, e, layouts) for sid, (b, e) in sent_pairs.items()
     }
     return (
         {k: v for k, v in math_rects.items() if v},
@@ -484,10 +592,10 @@ def pair_pos_rects(
 
 def save_geomap_meta(
     meta_path: Path,
-    math_entries: Sequence[tuple[int, int, str, int]],
+    math_entries: Sequence[MathEntry],
     sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None,
 ) -> None:
-    """持久化公式编号表与句组偏移，供删除 ``sentmap.json`` 后懒算复原 ``v=2``。"""
+    """持久化五元组公式表与句组偏移，供删除 ``sentmap.json`` 后懒算复原 ``v=2``。"""
     payload: dict[str, Any] = {
         "maths": [list(row) for row in math_entries],
     }
@@ -505,26 +613,27 @@ def save_geomap_meta(
 
 def load_geomap_meta(
     meta_path: Path,
-) -> tuple[list[tuple[int, int, str, int]], dict[int, list[list[int]]]]:
-    """读取 ``geomap.meta.json``；缺失或损坏时返回空表。"""
+) -> tuple[list[MathEntry], dict[int, list[list[int]]]]:
+    """读取五元组 ``geomap.meta.json``；缺失或损坏时返回空表。"""
     try:
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return [], {}
     if not isinstance(raw, dict):
         return [], {}
-    maths: list[tuple[int, int, str, int]] = []
+    maths: list[MathEntry] = []
     raw_maths = raw.get("maths")
     if isinstance(raw_maths, list):
         maths.extend(
-            (row[0], row[1], row[2], row[3])
+            (row[0], row[1], row[2], row[3], row[4])
             for row in raw_maths
             if isinstance(row, list)
-            and len(row) == _SG_TUPLE_LEN
+            and len(row) == _MATH_ENTRY_LEN
             and isinstance(row[0], int)
             and isinstance(row[1], int)
             and isinstance(row[2], str)
             and isinstance(row[3], int)
+            and isinstance(row[4], str)
         )
     sg: dict[int, list[list[int]]] = {}
     raw_sg = raw.get("sg")
@@ -641,27 +750,38 @@ def build_geomap_v2(  # noqa: PLR0913 -- 双侧旁车、PDF 摘要与元数据�
     en_sha: str = "",
     zh_sha: str = "",
     dual_sha: str = "",
-    math_entries: Sequence[tuple[int, int, str, int]] = (),
+    math_entries: Sequence[MathEntry] = (),
     base_sentmap: Mapping[str, Any] | None = None,
     sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
 ) -> dict[str, Any]:
     """装配 ``sentmap.json`` ``v=2`` 载荷（含 ``pdf_sha``、``dual_sha``、``sents``、``maths``）。"""
-    display_ids = {mid for mid, _seq, _tok, d in math_entries if d}
+    display_ids = {mid for mid, _seq, _tok, d, _tex in math_entries if d}
+    single_display_ids = {
+        mid for mid, _seq, _tok, d, tex in math_entries if d and _is_single_display(tex)
+    }
     en_maths, en_sents = pair_pos_rects(
-        en_samples, page_dims=en_page_dims, display_ids=display_ids
+        en_samples,
+        page_dims=en_page_dims,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
     )
     zh_maths, zh_sents = pair_pos_rects(
-        zh_samples, page_dims=zh_page_dims, display_ids=display_ids
+        zh_samples,
+        page_dims=zh_page_dims,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
     )
     sents = _merge_sents(en_sents, zh_sents, base_sentmap, sent_groups_by_seq)
 
     maths: list[dict[str, Any]] = []
-    for mid, seq, tok, d in math_entries:
+    for mid, seq, tok, d, tex in math_entries:
         er = en_maths.get(mid, [])
         zr = zh_maths.get(mid, [])
         if not er and not zr:
             continue
-        maths.append({"id": mid, "s": seq, "tok": tok, "d": d, "e": er, "z": zr})
+        maths.append(
+            {"id": mid, "s": seq, "tok": tok, "d": d, "t": tex, "e": er, "z": zr}
+        )
 
     pdf_sha: dict[str, str] = {}
     if en_sha:
@@ -686,6 +806,7 @@ __all__ = [
     "GEOMAP_VERSION",
     "POS_SCALE",
     "SP_PER_BP",
+    "MathEntry",
     "PosSample",
     "build_geomap_v2",
     "geomap_meta_name",

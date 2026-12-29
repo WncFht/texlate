@@ -142,7 +142,7 @@ _DISPLAY_MATH_TOK_RX = re.compile(
     r"|(?P<dd>\$\$)"
 )
 _POST_DMATH_PUNCT_RX = re.compile(r"([ \t]*(?:\n[ \t]*)?)([，。；：、,.;:]+)")
-_TLXM_END_SKIP_RX = re.compile(r"\\TlxME\{\d+\}")
+_TLXM_END_SKIP_RX = re.compile(r"\\Tlx(?:ME|DE)\{\d+\}")
 _DMATH_TRAILING_PUNCT = frozenset({",", ".", ";", ":"})
 _DMATH_PUNCT_MAP: dict[str, str] = {
     "。": ".",

@@ -25,7 +25,11 @@ import {
     selectionEndPoints,
     type MathTex,
 } from "../cite/copyLatex";
-import type { GeomapMath, PdfSentOverlay } from "../pdf/pdfSentOverlay";
+import type {
+    GeomapMath,
+    PdfSentOverlay,
+    SentRect,
+} from "../pdf/pdfSentOverlay";
 import type { CmdCtx, Registry } from "../cmd/commands";
 import { MATH_SEL } from "../cmd/hitContext";
 import type { ReaderStore } from "./readerStore";
@@ -43,12 +47,13 @@ const CHIP_FLASH_MS = 1200;
 const CHIP_MARGIN_PX = 6;
 const INTERACTIVE_SEL =
     "a, button, input, textarea, select, [contenteditable], .math-tex-btn";
-const PDF_HOVER_SKIP_SEL = ".fig-zoom-btn, a, .annotationLayer";
+const PDF_HOVER_SKIP_SEL = ".fig-zoom-btn";
 
 interface PdfMathHit {
     ov: PdfSentOverlay;
     side: "en" | "zh";
     math: GeomapMath;
+    rect: SentRect;
     tex: MathTex | null;
     inline: boolean;
 }
@@ -60,9 +65,11 @@ type HoveredDisplayMath =
           ov: PdfSentOverlay;
           side: "en" | "zh";
           math: GeomapMath;
+          rect: SentRect;
           tex: MathTex | null;
+          paneEl: Element | null;
       }
-    | { kind: "dom"; el: Element };
+    | { kind: "dom"; el: Element; paneEl: Element | null };
 
 const isSameHover = (
     a: HoveredDisplayMath | null,
@@ -72,23 +79,6 @@ const isSameHover = (
     return a.kind === "pdf"
         ? a.key === (b as typeof a).key
         : a.el === (b as typeof a).el;
-};
-
-const unionRect = (rects: readonly DOMRect[]): DOMRect | null => {
-    if (!rects.length) return null;
-    let left = Infinity;
-    let top = Infinity;
-    let right = -Infinity;
-    let bottom = -Infinity;
-    for (const r of rects) {
-        if (r.width <= 0 && r.height <= 0) continue;
-        if (r.left < left) left = r.left;
-        if (r.top < top) top = r.top;
-        if (r.right > right) right = r.right;
-        if (r.bottom > bottom) bottom = r.bottom;
-    }
-    if (!Number.isFinite(left)) return null;
-    return new DOMRect(left, top, right - left, bottom - top);
 };
 
 const outermostDisplayMath = (el: Element, root: Element): Element => {
@@ -332,6 +322,7 @@ export function createCopyLatexHost(deps: {
         clientY: number,
         target: EventTarget | null,
         explicitSide?: DocId,
+        displayOnly = false,
     ): PdfMathHit | null => {
         const el = target instanceof Element ? target : null;
         const pane = el?.closest?.(".pane-pdf");
@@ -352,15 +343,23 @@ export function createCopyLatexHost(deps: {
         if (!ov || !smIdx) return null;
         const pt = ov.pointFromClient(clientX, clientY, el);
         if (!pt) return null;
-        const math = smIdx.hitMathAt(side, pt.page, pt.nx, pt.ny);
-        if (!math) return null;
-        const raw = chunkBySeq(math.s)?.ph?.[math.tok]?.trim();
+        const hit = smIdx.hitMathAt(
+            side,
+            pt.page,
+            pt.nx,
+            pt.ny,
+            displayOnly ? { displayOnly: true } : undefined,
+        );
+        if (!hit) return null;
+        const m = hit.math;
+        const raw = m.t?.trim() || chunkBySeq(m.s)?.ph?.[m.tok]?.trim();
         return {
             ov,
             side,
-            math,
+            math: m,
+            rect: hit.rect,
             tex: raw ? { tex: raw, approx: false } : null,
-            inline: math.d === 0,
+            inline: m.d === 0,
         };
     };
 
@@ -368,13 +367,9 @@ export function createCopyLatexHost(deps: {
         hit: PdfMathHit,
         fallbackX: number,
         fallbackY: number,
-    ): DOMRect => {
-        const rects = hit.side === "zh" ? hit.math.z : hit.math.e;
-        return (
-            unionRect(hit.ov.clientRectsOf(rects)) ??
-            new DOMRect(fallbackX, fallbackY, 1, 1)
-        );
-    };
+    ): DOMRect =>
+        hit.ov.clientRectsOf([hit.rect])[0] ??
+        new DOMRect(fallbackX, fallbackY, 1, 1);
 
     // 单例悬停微标（静止 0 DOM 节点）与 PDF inspect 数学框槽状态
     let chipEl: HTMLButtonElement | null = null;
@@ -420,18 +415,22 @@ export function createCopyLatexHost(deps: {
         hideTimer = window.setTimeout(hideHover, CHIP_HIDE_DELAY_MS);
     };
 
-    const placeChip = (rect: DOMRect) => {
+    const placeChip = (rect: DOMRect, paneEl?: Element | null) => {
         if (!chipEl) return;
         const w = chipEl.offsetWidth || 68;
         const h = chipEl.offsetHeight || 22;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
         const left = Math.min(
-            Math.max(CHIP_MARGIN_PX, rect.right - w - 4),
+            Math.max(CHIP_MARGIN_PX, rect.right - w),
             Math.max(CHIP_MARGIN_PX, vw - w - CHIP_MARGIN_PX),
         );
-        const top = Math.min(
-            Math.max(CHIP_MARGIN_PX, rect.top + 4),
+        const paneTop = paneEl ? paneEl.getBoundingClientRect().top : 0;
+        const minTop = Math.max(CHIP_MARGIN_PX, paneTop + 4);
+        let top = rect.top - h - 2;
+        if (top < minTop) top = rect.bottom + 2;
+        top = Math.min(
+            Math.max(CHIP_MARGIN_PX, top),
             Math.max(CHIP_MARGIN_PX, vh - h - CHIP_MARGIN_PX),
         );
         chipEl.style.left = `${left}px`;
@@ -478,10 +477,8 @@ export function createCopyLatexHost(deps: {
                 });
             };
             if (reqCur.kind === "pdf") {
-                const rects =
-                    reqCur.side === "zh" ? reqCur.math.z : reqCur.math.e;
                 const rect =
-                    unionRect(reqCur.ov.clientRectsOf(rects)) ??
+                    reqCur.ov.clientRectsOf([reqCur.rect])[0] ??
                     new DOMRect(e.clientX, e.clientY, 1, 1);
                 handleResult(reqCur.tex, rect);
                 return;
@@ -523,7 +520,7 @@ export function createCopyLatexHost(deps: {
         hovered = next;
         const btn = ensureChip();
         if (!btn.isConnected) document.body.appendChild(btn);
-        placeChip(rect);
+        placeChip(rect, next.paneEl);
     };
 
     const clearMathHover = () => {
@@ -600,8 +597,11 @@ export function createCopyLatexHost(deps: {
         };
         const onPointerMove = (e: PointerEvent) => {
             if (e.pointerType === "touch" || e.buttons !== 0) return;
-            // ⌘/Ctrl Inspect 激活时让位，避免覆盖 inspect 刚画的 math 槽
-            if (e.metaKey || e.ctrlKey) return;
+            // ⌘/Ctrl Inspect 激活时立刻让位，避免残留悬停微标与 math 槽
+            if (e.metaKey || e.ctrlKey) {
+                if (hovered) hideHover();
+                return;
+            }
             if (document.querySelector(".reader-pop") != null) {
                 if (hovered) hideHover();
                 return;
@@ -617,8 +617,14 @@ export function createCopyLatexHost(deps: {
                     if (hovered) scheduleHideHover();
                     return;
                 }
-                const hit = pdfMathHitAt(e.clientX, e.clientY, target);
-                if (hit && !hit.inline) {
+                const hit = pdfMathHitAt(
+                    e.clientX,
+                    e.clientY,
+                    target,
+                    undefined,
+                    true,
+                );
+                if (hit) {
                     showHover(
                         {
                             kind: "pdf",
@@ -626,7 +632,9 @@ export function createCopyLatexHost(deps: {
                             ov: hit.ov,
                             side: hit.side,
                             math: hit.math,
+                            rect: hit.rect,
                             tex: hit.tex,
+                            paneEl: pdfPane,
                         },
                         rectOfPdfMath(hit, e.clientX, e.clientY),
                     );
@@ -642,7 +650,14 @@ export function createCopyLatexHost(deps: {
                 );
                 if (host?.bodyEl) {
                     const el = outermostDisplayMath(rawDisplay, host.bodyEl);
-                    showHover({ kind: "dom", el }, el.getBoundingClientRect());
+                    showHover(
+                        {
+                            kind: "dom",
+                            el,
+                            paneEl: el.closest(".pane"),
+                        },
+                        el.getBoundingClientRect(),
+                    );
                     return;
                 }
             }
@@ -663,7 +678,13 @@ export function createCopyLatexHost(deps: {
                 return;
             }
             if (isDragged(e)) return;
-            const hit = pdfMathHitAt(e.clientX, e.clientY, tgtEl);
+            const hit = pdfMathHitAt(
+                e.clientX,
+                e.clientY,
+                tgtEl,
+                undefined,
+                !e.altKey,
+            );
             if (!hit) return;
             if (e.altKey) {
                 downPt = null;
@@ -678,8 +699,6 @@ export function createCopyLatexHost(deps: {
                 );
                 return;
             }
-            // 仅独立展示式公式（d=1）响应无修饰键单击开卡；行内公式保留给句级对位跳转。
-            if (hit.inline) return;
             const sel = document.getSelection();
             if (sel && !sel.isCollapsed) return;
             downPt = null;

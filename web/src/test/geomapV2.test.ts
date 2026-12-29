@@ -60,6 +60,7 @@ const V2_MAP: SentMapV2 = {
             s: 10,
             tok: "[[MATH_1]]",
             d: 0,
+            t: "$\\alpha + \\beta$",
             e: [[1, 2000, 1050, 2600, 1350]],
             z: [[1, 1800, 1100, 2400, 1400]],
         },
@@ -68,6 +69,7 @@ const V2_MAP: SentMapV2 = {
             s: 11,
             tok: "[[DMATH_2]]",
             d: 1,
+            t: "\\[E = mc^2\\]",
             e: [[1, 1500, 2500, 4000, 2900]],
             z: [[2, 1500, 1000, 4000, 1400]],
         },
@@ -123,7 +125,7 @@ describe("geomap v2 parsing & spatial hit testing", () => {
         expect(parseSentMap({ v: 2 })).toBeNull();
     });
 
-    it("hitSentAt and hitMathAt hit EN/ZH rects independently", () => {
+    it("hitSentAt and hitMathAt hit EN/ZH rects independently with single-slice rect & displayOnly", () => {
         const idx = buildSentMapIndex(V2_MAP);
         expect(idx.hitSentAt("en", 1, 1500, 1200)).toMatchObject({
             id: 0,
@@ -134,17 +136,86 @@ describe("geomap v2 parsing & spatial hit testing", () => {
             id: 2,
             s: 11,
         });
-        expect(idx.hitMathAt("en", 1, 2200, 1200)).toMatchObject({
-            id: 7,
-            tok: "[[MATH_1]]",
-            d: 0,
+        expect(idx.hitMathAt("en", 1, 2200, 1200)).toEqual({
+            math: V2_MAP.maths[0],
+            rect: [1, 2000, 1050, 2600, 1350],
         });
-        expect(idx.hitMathAt("zh", 2, 2000, 1200)).toMatchObject({
-            id: 8,
-            tok: "[[DMATH_2]]",
-            d: 1,
+        expect(
+            idx.hitMathAt("en", 1, 2200, 1200, { displayOnly: true }),
+        ).toBeNull();
+        expect(idx.hitMathAt("zh", 2, 2000, 1200)).toEqual({
+            math: V2_MAP.maths[1],
+            rect: [2, 1500, 1000, 4000, 1400],
         });
+        // yGap = 0 rejects vertical miss even within old ±25 gap; xPad = 12 allows slight horizontal miss
+        expect(idx.hitMathAt("en", 1, 2200, 1040)).toBeNull();
+        expect(idx.hitMathAt("en", 1, 1990, 1200)?.math.id).toBe(7);
+        expect(idx.hitMathAt("en", 1, 1985, 1200)).toBeNull();
         expect(idx.hitMathAt("en", 1, 500, 500)).toBeNull();
+    });
+
+    it("prefers pre-expanded m.t for s=-1 top-level equations and falls back to chunk.ph when absent", () => {
+        const topMap: SentMapV2 = {
+            v: 2,
+            sents: [],
+            maths: [
+                {
+                    id: 90,
+                    s: -1,
+                    tok: "[[DMATH_9]]",
+                    d: 1,
+                    t: "\\begin{equation}\\int_0^1 f(x)\\,dx\\end{equation}",
+                    e: [[8, 1200, 3000, 8800, 3600]],
+                    z: [[8, 1200, 3100, 8800, 3700]],
+                },
+                {
+                    id: 91,
+                    s: 10,
+                    tok: "[[MATH_1]]",
+                    d: 0,
+                    e: [[1, 2000, 1050, 2600, 1350]],
+                    z: [],
+                },
+            ],
+        };
+        const idx = buildSentMapIndex(topMap);
+        expect(
+            resolveGeomapMath(idx, chunkBySeq, "en", {
+                page: 8,
+                nx: 5000,
+                ny: 3300,
+            }),
+        ).toMatchObject({
+            tex: {
+                tex: "\\begin{equation}\\int_0^1 f(x)\\,dx\\end{equation}",
+                approx: false,
+            },
+            inline: false,
+        });
+        expect(
+            pdfGeomapLatexForSelection(
+                idx,
+                chunkBySeq,
+                "zh",
+                { page: 8, nx: 2000, ny: 3300 },
+                { page: 8, nx: 8000, ny: 3500 },
+                "whole",
+            ),
+        ).toEqual({
+            tex: "\\begin{equation}\\int_0^1 f(x)\\,dx\\end{equation}",
+            approx: false,
+            chunks: 1,
+            seqs: [],
+            mode: "sent",
+        });
+        // Legacy entry without m.t falls back to chunk.ph[tok]
+        expect(
+            resolveGeomapMath(idx, chunkBySeq, "en", {
+                page: 1,
+                nx: 2200,
+                ny: 1200,
+            })?.tex.tex,
+        ).toBe("$\\alpha + \\beta$");
     });
 });
 

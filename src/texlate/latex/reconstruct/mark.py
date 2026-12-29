@@ -11,7 +11,11 @@ from texlate.core.models import PH_RX
 from texlate.core.texscan import mask_tex
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.macro_table import parse_argspec
-from texlate.latex.reconstruct.math_mark import TLXM_CLOSE_RX, TLXM_OPEN_RX
+from texlate.latex.reconstruct.math_mark import (
+    TLXM_CLOSE_RX,
+    TLXM_INNER_RX,
+    TLXM_OPEN_RX,
+)
 from texlate.latex.tables import (
     ACCENT_CHARS,
     CHUNK_ARG_NAMES,
@@ -46,7 +50,7 @@ _TLXS_CLOSE_RX = re.compile(r"\\TlxSE\{\}")
 SEQ_MARK_OPEN_RX = re.compile(r"(?:\\leavevmode)?\\TLXCB\{(\d+)\}")
 _SEQ_MARK_EMC_RX = re.compile(r"\\TLXCE\{\}")
 SEQ_MARK_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\TlxME\{\d+\})"
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\})"
 )
 
 # soul/ulem 族逐 token 重扫参数，whatsit 进参会编译失败
@@ -362,7 +366,7 @@ def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
 
 _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")
 _MARK_SPECIAL_TAIL_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\TlxME\{\d+\}|\s)*$"
+    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\}|\s)*$"
 )
 
 
@@ -656,6 +660,11 @@ def seq_mark_issues(text: str) -> list[str]:
     dup_tlxm = sorted(m for m, n in Counter(tlxm_opens).items() if n > 1)
     if dup_tlxm:
         issues.append("dup_tlxm=" + ",".join(dup_tlxm[:5]))
+    dup_tlxdm = sorted(
+        m for m, n in Counter(TLXM_INNER_RX.findall(vis)).items() if n > 1
+    )
+    if dup_tlxdm:
+        issues.append("dup_tlxdm=" + ",".join(dup_tlxdm[:5]))
     return issues
 
 

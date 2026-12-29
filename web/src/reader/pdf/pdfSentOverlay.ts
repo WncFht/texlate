@@ -33,6 +33,8 @@ export interface GeomapMath {
     tok: string;
     /** 1 = display math，0 = inline math。 */
     d: number;
+    /** 编译期预展开的完整 LaTeX 源码；极旧未重编产物缺失时回退 chunk.ph[tok]。 */
+    readonly t?: string;
     e: readonly SentRect[];
     z: readonly SentRect[];
 }
@@ -117,11 +119,18 @@ export interface HitBox {
     x1: number;
     y1: number;
     area: number;
+    rect?: SentRect;
 }
 
 export interface HitResult {
     id: number;
     seq: number;
+    rect?: SentRect;
+}
+
+export interface MathHit {
+    readonly math: GeomapMath;
+    readonly rect: SentRect;
 }
 
 export interface PagePoint {
@@ -154,13 +163,15 @@ export interface SentMapIndex {
         page: number,
         nx: number,
         ny: number,
-    ): GeomapMath | null;
+        opts?: { displayOnly?: boolean },
+    ): MathHit | null;
     rectsOf(side: OverlaySide, beadId: number): readonly SentRect[];
     anchorPosOf(side: OverlaySide, beadId: number): Pos | null;
 }
 
 const HIT_X_PAD = 20;
 const HIT_Y_GAP = 25;
+const MATH_HIT_X_PAD = 12;
 const DEFAULT_FLASH_MS = 900;
 const ALL_SLOTS: readonly OverlaySlot[] = [
     "active",
@@ -177,19 +188,22 @@ const SLOT_CLS: Record<OverlaySlot, string> = {
     math: "sa-math",
 };
 
-/** 统一二维矩形命中（SentMapIndex 与原生 tlxs.* 共用）：Pass 1 精确最小面积优先，Pass 2 ±25 行间容差。 */
+/** 统一二维矩形命中（SentMapIndex 与原生 tlxs.* 共用）：Pass 1 精确最小面积优先，Pass 2 可配垂直容差（yGap <= 0 跳过）。 */
 export function hitBoxesAt(
     boxes: readonly HitBox[],
     nx: number,
     ny: number,
+    opts?: { xPad?: number; yGap?: number },
 ): HitResult | null {
     if (!boxes.length) return null;
+    const xPad = opts?.xPad ?? HIT_X_PAD;
+    const yGap = opts?.yGap ?? HIT_Y_GAP;
 
     let bestExact: HitBox | null = null;
     for (const b of boxes) {
         if (
-            nx >= b.x0 - HIT_X_PAD &&
-            nx <= b.x1 + HIT_X_PAD &&
+            nx >= b.x0 - xPad &&
+            nx <= b.x1 + xPad &&
             ny >= b.y0 &&
             ny <= b.y1
         ) {
@@ -202,16 +216,23 @@ export function hitBoxesAt(
             }
         }
     }
-    if (bestExact) return { id: bestExact.id, seq: bestExact.seq };
+    if (bestExact) {
+        return {
+            id: bestExact.id,
+            seq: bestExact.seq,
+            ...(bestExact.rect ? { rect: bestExact.rect } : {}),
+        };
+    }
+    if (yGap <= 0) return null;
 
     let bestGap: HitBox | null = null;
     let bestDy = Infinity;
     for (const b of boxes) {
         if (
-            nx >= b.x0 - HIT_X_PAD &&
-            nx <= b.x1 + HIT_X_PAD &&
-            ny >= b.y0 - HIT_Y_GAP &&
-            ny <= b.y1 + HIT_Y_GAP
+            nx >= b.x0 - xPad &&
+            nx <= b.x1 + xPad &&
+            ny >= b.y0 - yGap &&
+            ny <= b.y1 + yGap
         ) {
             const dy = ny < b.y0 ? b.y0 - ny : ny > b.y1 ? ny - b.y1 : 0;
             if (
@@ -226,7 +247,13 @@ export function hitBoxesAt(
             }
         }
     }
-    return bestGap ? { id: bestGap.id, seq: bestGap.seq } : null;
+    return bestGap
+        ? {
+              id: bestGap.id,
+              seq: bestGap.seq,
+              ...(bestGap.rect ? { rect: bestGap.rect } : {}),
+          }
+        : null;
 }
 
 /** 构建纯内存空间索引（无 DOM 依赖）：兼容 v: 1 beads 与 v: 2 sents + maths，hit* 复用 hitBoxesAt。 */
@@ -236,12 +263,15 @@ export function buildSentMapIndex(rawMap: RawSentMap): SentMapIndex {
     const zhPages = new Map<number, HitBox[]>();
     const enMathPages = new Map<number, HitBox[]>();
     const zhMathPages = new Map<number, HitBox[]>();
+    const enDisplayMathPages = new Map<number, HitBox[]>();
+    const zhDisplayMathPages = new Map<number, HitBox[]>();
 
     const pushBox = (
         buckets: Map<number, HitBox[]>,
         id: number,
         seq: number,
         rect: SentRect,
+        keepRect = false,
     ) => {
         const [page, x0, y0, x1, y1] = rect;
         let list = buckets.get(page);
@@ -250,7 +280,11 @@ export function buildSentMapIndex(rawMap: RawSentMap): SentMapIndex {
             buckets.set(page, list);
         }
         const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-        list.push({ id, seq, x0, y0, x1, y1, area });
+        list.push(
+            keepRect
+                ? { id, seq, x0, y0, x1, y1, area, rect }
+                : { id, seq, x0, y0, x1, y1, area },
+        );
     };
 
     const beads = map.beads;
@@ -263,8 +297,14 @@ export function buildSentMapIndex(rawMap: RawSentMap): SentMapIndex {
     const maths = map.maths ?? [];
     for (let mathIdx = 0; mathIdx < maths.length; mathIdx++) {
         const m = maths[mathIdx]!;
-        for (const r of m.e) pushBox(enMathPages, mathIdx, m.s, r);
-        for (const r of m.z) pushBox(zhMathPages, mathIdx, m.s, r);
+        for (const r of m.e) {
+            pushBox(enMathPages, mathIdx, m.s, r, true);
+            if (m.d === 1) pushBox(enDisplayMathPages, mathIdx, m.s, r, true);
+        }
+        for (const r of m.z) {
+            pushBox(zhMathPages, mathIdx, m.s, r, true);
+            if (m.d === 1) pushBox(zhDisplayMathPages, mathIdx, m.s, r, true);
+        }
     }
 
     const rectsOf = (
@@ -307,11 +347,24 @@ export function buildSentMapIndex(rawMap: RawSentMap): SentMapIndex {
         page: number,
         nx: number,
         ny: number,
-    ): GeomapMath | null => {
-        const boxes = (side === "en" ? enMathPages : zhMathPages).get(page);
+        opts?: { displayOnly?: boolean },
+    ): MathHit | null => {
+        const table = opts?.displayOnly
+            ? side === "en"
+                ? enDisplayMathPages
+                : zhDisplayMathPages
+            : side === "en"
+              ? enMathPages
+              : zhMathPages;
+        const boxes = table.get(page);
         if (!boxes) return null;
-        const hit = hitBoxesAt(boxes, nx, ny);
-        return hit ? (maths[hit.id] ?? null) : null;
+        const hit = hitBoxesAt(boxes, nx, ny, {
+            xPad: MATH_HIT_X_PAD,
+            yGap: 0,
+        });
+        if (!hit || !hit.rect) return null;
+        const math = maths[hit.id];
+        return math ? { math, rect: hit.rect } : null;
     };
 
     const anchorPosOf = (side: OverlaySide, beadId: number): Pos | null => {

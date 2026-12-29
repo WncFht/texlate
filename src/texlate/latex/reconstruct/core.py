@@ -3,6 +3,7 @@ r"""``latex.reconstruct.core``: pieces 拼接、占位符 DAG 展开与可选锚
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from texlate.core.models import normalize_kind
@@ -41,6 +42,7 @@ from texlate.latex.reconstruct.math_mark import (
     MATH_PH_RX,
     collect_math_marks,
     has_begin_document,
+    inject_display_inner_mark,
 )
 from texlate.latex.reconstruct.sent_mark import apply_tlxs_marks, compute_tlxs_groups
 
@@ -52,6 +54,50 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _MARK_NON_TLXS_CTX = _MARK_MOVING_CTX | _MARK_SKIP_CTX | frozenset({"table_text"})
+
+_DMATH_SKIP_TAIL_RX = re.compile(
+    r"(?:[ \t]+"
+    r"|%[^\r\n]*"
+    r"|\\(?:TLXCE|TlxSE)\{\}"
+    r"|\\Tlx(?:ME|DE)\{\d+\}"
+    r")+"
+)
+_DMATH_PUNCT_SKIP_RX = re.compile(r"(?:[ \t]*\r?\n)?[ \t]*([，。；：、,.;:]+)")
+_DMATH_BLOCK_AFTER_RX = re.compile(
+    r"(?:"
+    r"[ \t]*\r?\n[ \t]*\r?\n"
+    r"|(?:[ \t]*\r?\n)?[ \t]*(?:"
+    r"\\par(?![a-zA-Z@])"
+    r"|\\(?:begin|end)\s*\{"
+    r"|\\\["
+    r"|\$\$"
+    r"|\\item(?![a-zA-Z@])"
+    r"|\\(?:sub)*section\*?(?![a-zA-Z@])"
+    r"|\\vspace\*?(?![a-zA-Z@])"
+    r")"
+    r")"
+)
+
+
+def _is_dmath_block_end(after: str) -> bool:
+    """静态判断展示公式后方（跳过注释、折入标点与闭合锚点）是否紧邻段界或块界。"""
+    pos = 0
+    n = len(after)
+    skipped_punct = False
+    while pos < n:
+        if (m := _DMATH_SKIP_TAIL_RX.match(after, pos)) is not None:
+            pos = m.end()
+            continue
+        if (
+            not skipped_punct
+            and (pm := _DMATH_PUNCT_SKIP_RX.match(after, pos)) is not None
+            and ".." not in pm.group(1)
+        ):
+            pos = pm.end()
+            skipped_punct = True
+            continue
+        break
+    return pos >= n or _DMATH_BLOCK_AFTER_RX.match(after, pos) is not None
 
 
 class _Expander:
@@ -444,7 +490,14 @@ class _Expander:
             ):
                 segs[-1] = segs[-1][:-1]
             if math_mid is not None and exp != tok:
-                exp = f"\\TlxMB{{{math_mid}}}{exp}\\TlxME{{{math_mid}}}"
+                if tok.startswith("[[DMATH_"):
+                    exp = inject_display_inner_mark(exp, math_mid)
+                    close_cmd = (
+                        "TlxDE" if _is_dmath_block_end(post + outer[2]) else "TlxME"
+                    )
+                else:
+                    close_cmd = "TlxME"
+                exp = f"\\TlxMB{{{math_mid}}}{exp}\\{close_cmd}{{{math_mid}}}"
                 self._emitted_mids.add(math_mid)
             if mark_hit is not None and exp != tok:
                 seq, arg_zone, in_align = mark_hit

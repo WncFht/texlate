@@ -784,6 +784,44 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
         expect(btn.textContent).toBe(t.reader.copyLatex.copied);
         expect(card).toBeNull();
 
+        // ⌘/Ctrl 态抢占：立即清理悬停微标与 math 槽，避免遮挡 inspect
+        const ann = document.createElement("div");
+        ann.className = "annotationLayer";
+        page.appendChild(ann);
+        // 悬停 .annotationLayer 内的展示公式不再抑制微标
+        ann.dispatchEvent(
+            makePointerEvent("pointermove", { clientX: 500, clientY: 200 }),
+        );
+        expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(1);
+        expect(document.querySelector(".math-tex-btn")).not.toBeNull();
+        // 外置微标置于公式框上方右上缘 (rect.top=150, h=22 → top=126)
+        const chipPos =
+            document.querySelector<HTMLButtonElement>(".math-tex-btn")!;
+        expect(parseFloat(chipPos.style.top)).toBe(150 - 22 - 2);
+        // 紧贴 sticky 顶栏时自动翻至公式框下方 (rect.bottom + 2)
+        pane.getBoundingClientRect = () =>
+            ({
+                left: 0,
+                top: 140,
+                right: 1000,
+                bottom: 1000,
+                width: 1000,
+                height: 860,
+            }) as DOMRect;
+        ann.dispatchEvent(
+            makePointerEvent("pointermove", { clientX: 500, clientY: 200 }),
+        );
+        expect(parseFloat(chipPos.style.top)).toBe(250 + 2);
+        pane.getBoundingClientRect = () =>
+            ({
+                left: 0,
+                top: 0,
+                right: 1000,
+                bottom: 1000,
+                width: 1000,
+                height: 1000,
+            }) as DOMRect;
+
         const origEfp = document.elementFromPoint;
         (
             document as unknown as {
@@ -791,7 +829,6 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
             }
         ).elementFromPoint = () => null;
         try {
-            // ⌘/Ctrl Inspect 激活时 copyLatexHost 不覆盖 inspect 刚画的 math 槽
             pane.dispatchEvent(
                 makePointerEvent("pointermove", {
                     clientX: 50,
@@ -799,10 +836,10 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
                     ...ACCEL,
                 }),
             );
-            vi.advanceTimersByTime(150);
-            expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(1);
+            expect(page.querySelectorAll(".sa-box.sa-math")).toHaveLength(0);
+            expect(document.querySelector(".math-tex-btn")).toBeNull();
 
-            // 移出公式 → 延迟清理 math 槽与微标
+            // 移出公式 → 延迟清理保持干净
             pane.dispatchEvent(
                 makePointerEvent("pointermove", { clientX: 50, clientY: 50 }),
             );
