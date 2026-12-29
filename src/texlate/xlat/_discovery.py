@@ -12,6 +12,7 @@ import ipaddress
 import json
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.text import scrub
 from texlate.xlat._dialects import (
     ChatOptions,
     ChatResult,
@@ -21,7 +22,6 @@ from texlate.xlat._errors import (
     _TRANSPORT_ERRORS,
     MalformedResponseError,
     _transport_error,
-    redact,
 )
 
 if TYPE_CHECKING:
@@ -71,7 +71,7 @@ async def get_json(
     except _TRANSPORT_ERRORS as e:
         raise _transport_error(e) from e
     status_gate(resp)
-    snippet = redact(resp.text[:200], api_key)
+    snippet = scrub(resp.text[:200], api_key, strict=True)
     try:
         return resp.json(), snippet
     except (json.JSONDecodeError, RecursionError) as e:

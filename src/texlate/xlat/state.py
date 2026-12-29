@@ -14,13 +14,12 @@ import hashlib
 import json
 import logging
 import os
-import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.config import utc_now
-from texlate.core.fs import atomic_json
+from texlate.core.fs import atomic_json, quarantine_file
 from texlate.core.sent_split import normalize_sent_groups
 
 try:
@@ -69,18 +68,6 @@ def _append_jsonl_batch(path: Path, rows: Iterable[dict[str, Any]]) -> None:
         finally:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-
-
-def _quarantine(path: Path, why: str, *args: object) -> None:
-    """损坏文件改名隔离：`*-invalid-<rand>` 兄弟名 + warn，不删（留诊断现场）。
-
-    `why` 为含 ``→ quarantined as %s`` 尾位的 log.warning 格式串（如
-    ``"state %s corrupted (%s) → quarantined as %s"``），`args` 为其参数——
-    隔离目标名由本函数统一生成并以末位 ``%s`` 补入，四处损坏出口共用同一命名口径。
-    """
-    bad = path.with_name(f"{path.stem}-invalid-{secrets.token_hex(4)}{path.suffix}")
-    path.rename(bad)
-    log.warning(why, *args, bad.name)
 
 
 # ---------------------------------------------------------------- 缓存键
@@ -233,7 +220,13 @@ class StateStore:
         try:
             raw_bytes = path.read_bytes()
         except OSError as e:
-            _quarantine(path, "state %s corrupted (%s) → quarantined as %s", path, e)
+            bad = quarantine_file(path)
+            log.warning(
+                "state %s corrupted (%s) → quarantined as %s",
+                path,
+                e,
+                bad.name if bad is not None else "<failed>",
+            )
             return set(), {}
 
         completed_raw: dict[str, None] = {}
@@ -327,11 +320,12 @@ class StateStore:
                 log.warning("state %s line %d unknown type %r", path, idx, kind)
 
         if valid_lines == 0 and bad_lines > 0:
-            _quarantine(
-                path,
+            bad = quarantine_file(path)
+            log.warning(
                 "state %s corrupted (%d bad lines, 0 valid) → quarantined as %s",
                 path,
                 bad_lines,
+                bad.name if bad is not None else "<failed>",
             )
             return set(), {}
 

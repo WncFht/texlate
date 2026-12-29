@@ -64,6 +64,7 @@ L2_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
 #: 必须永久不存在的历史文件/目录（相对 ``src/texlate/``）。
 FORBIDDEN_PATHS: Final = (
     "compile/patchseams.py",
+    "core/nets.py",
     "compile/fixloop",
     "compile/normalize",
     "compile/inject.py",

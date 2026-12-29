@@ -24,17 +24,13 @@ from texlate.cli._output import (
     logfix_done_line,
     status,
 )
-from texlate.pipeline.config import FRONT_MATTER_NAMES
+from texlate.core.contracts import FRONT_MATTER_NAMES, TERMINAL_STATUSES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from typing import Any
 
-#: 与 server/store.py TERMINAL_STATUSES 同集——瘦客户端不 import server 层
-#: （cli 侧复本；server 包惰性装载纪律只保 import 轻量，本条是防直读）。
-_THIN_TERMINAL = frozenset(
-    {"done", "partial", "fault", "cancelled", "interrupted", "needs_auth"}
-)
+_THIN_TERMINAL = frozenset(TERMINAL_STATUSES)
 _THIN_POLL_S = 2.0
 #: SSE 断流带 ``Last-Event-ID`` 重连上限——尽后剩余预算归 ``_thin_wait`` 轮询。
 _SSE_RETRIES = 2
@@ -88,7 +84,7 @@ def _thin_run(  # noqa: C901, PLR0911, PLR0913 -- 与 run 的 --server 选项面
     opts: dict[str, object] = {"engine": engine}
     if front_matter is not None:
         # 显式全集 dict——未列名 = 关（不落服务端缺省，CLI 白名单语义）；
-        # 键集单源 ``pipeline.config.FRONT_MATTER_NAMES``，sorted 保 wire 字节确定
+        # 键集单源 ``core.contracts.FRONT_MATTER_NAMES``，sorted 保 wire 字节确定
         opts["front_matter"] = {
             k: k in front_matter for k in sorted(FRONT_MATTER_NAMES)
         }

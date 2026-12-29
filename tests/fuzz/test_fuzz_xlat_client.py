@@ -58,6 +58,7 @@ from _xlatkit import (
     mock_client,
 )
 
+from texlate.core.text import scrub
 from texlate.xlat import _dialects as dial
 from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
@@ -360,60 +361,6 @@ class TestClassifyStatusFuzz:
             assert str(e) == f"HTTP {e.status}: {body[:300]}"
 
 
-# ---------------------------------------------------------------- _model_switchable
-
-
-class TestModelSwitchable:
-    def test_truth_table(self) -> None:
-        sw = errs._model_switchable  # noqa: SLF001
-        for status in (-1, 0, 400, 500):
-            assert not sw(cl.AuthError("x", status=status))
-            assert not sw(cl.BillingError("x", status=status))
-            assert not sw(cl.ClientRejectedError("x", status=status))
-            assert sw(cl.EndpointNotFoundError("x", status=status))
-        assert not sw(cl.RetryableHTTPError("x", status=-1, retryable=True))
-        assert sw(cl.RetryableHTTPError("x", status=429, retryable=True))
-        assert sw(cl.RetryableHTTPError("x", status=500, retryable=True))
-        # 本地闸门 429 不切：换候选同令牌同队列，只是白占闸位
-        assert not sw(
-            cl.RetryableHTTPError(
-                "HTTP 429: upstream message rate limited by local gate",
-                status=429,
-                retryable=True,
-            )
-        )
-        # 非 retryable ChatError 不切；裸 retryable ChatError 切
-        assert not sw(cl.ChatError("x", status=500, retryable=False))
-        assert sw(cl.ChatError("x", status=500, retryable=True))
-        # 截断与空响应严禁静默切模（交语义二分层）；畸形响应与内容过滤允许切模
-        assert not sw(cl.EmptyContentError("x"))
-        assert sw(cl.MalformedResponseError("x"))
-        assert not sw(cl.LengthTruncatedError("x"))
-        assert sw(cl.ContentFilterError("x"))
-
-    def test_fuzz_oracle(self) -> None:
-        """随机 ChatError 组合 → 与独立判据一致。"""
-        rng = fuzz_rng(20261105)
-        kinds: list[Callable[..., cl.ChatError]] = [
-            cl.ChatError,
-            cl.AuthError,
-            cl.BillingError,
-            cl.EndpointNotFoundError,
-            cl.ClientRejectedError,
-            cl.RetryableHTTPError,
-        ]
-        for _ in range(_FUZZ_ITERS):
-            cls = rng.choice(kinds)
-            status = rng.choice([-2, -1, 0, 200, 400, 404, 429, 500, 503])
-            retryable = rng.random() < 0.5  # noqa: PLR2004
-            e = cls("m", status=status, retryable=retryable)
-            want = isinstance(e, cl.EndpointNotFoundError) or (
-                e.retryable
-                and not (isinstance(e, cl.RetryableHTTPError) and e.status < 0)
-            )
-            assert errs._model_switchable(e) == want  # noqa: SLF001
-
-
 # ---------------------------------------------------------------- _parse_openai / _parse_anthropic
 
 
@@ -672,12 +619,12 @@ class TestUrlSurfaces:
             assert not out.endswith("/")
 
 
-# ---------------------------------------------------------------- redact
+# ---------------------------------------------------------------- 严格脱敏
 
 
 class TestRedactFuzz:
     def test_fuzz_key_never_survives(self) -> None:
-        """非空 api_key 值绝不留存输出；``redact`` 幂等。"""
+        """非空 api_key 值绝不留存输出；``scrub(..., strict=True)`` 幂等。"""
         rng = fuzz_rng(20261114)
         soup = [
             "Bearer ",
@@ -694,9 +641,9 @@ class TestRedactFuzz:
         for _ in range(_FUZZ_ITERS):
             t = "".join(rng.choice(soup) for _ in range(rng.randint(0, 8)))
             key = f"k{rng.randbytes(4).hex()}"
-            once = errs.redact(t, key)
+            once = scrub(t, key, strict=True)
             assert key not in once, (t, key)
-            assert errs.redact(once, key) == once  # 幂等
+            assert scrub(once, key, strict=True) == once  # 幂等
 
     def test_fuzz_secret_forms_covered(self) -> None:
         """已知 secret 形全灭：Bearer/sk-/sk-ant-/AIza/kv 族。"""
@@ -719,7 +666,7 @@ class TestRedactFuzz:
                     f"x-api-key: {tok}",
                 ]
             )
-            out = errs.redact(f"prefix {form} suffix")
+            out = scrub(f"prefix {form} suffix", strict=True)
             assert tok not in out, form
 
     @pytest.mark.parametrize(
@@ -736,7 +683,7 @@ class TestRedactFuzz:
     def test_pattern_gaps_observed(self, text: str, kept: str) -> None:
         """P10 观测：模式表未覆盖的 secret 形原样留存——显式 api_key
         字面替换是唯一兜底。"""
-        assert kept in errs.redact(text)
+        assert kept in scrub(text, strict=True)
 
 
 # ---------------------------------------------------------------- 请求组装 / 头

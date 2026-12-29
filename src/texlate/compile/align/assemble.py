@@ -46,7 +46,7 @@ from texlate.compile.align.stream import (
     _tex_strip,
 )
 from texlate.core.fs import atomic_json, sha256_file
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 from texlate.core.text import is_cjk_cp, merge_intervals
 
 if TYPE_CHECKING:

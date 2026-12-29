@@ -37,12 +37,10 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 from bs4.element import Comment, Declaration, Doctype, ProcessingInstruction
 
 from texlate.core.models import (
-    ChunkIn,
-    normalize_kind,
-)
-from texlate.core.nets import (
     PH_RX,
+    ChunkIn,
     PhIssuer,
+    normalize_kind,
 )
 
 from .fetch import Fetcher, req_base_ver

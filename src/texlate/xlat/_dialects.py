@@ -13,11 +13,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
+from texlate.core.text import scrub
 from texlate.xlat._errors import (
     ChatError,
     MalformedResponseError,
     _raise_for_finish,
-    redact,
 )
 
 #: reasoning 模型最小输出预算（思考先烧预算，过小配额会全耗在思考上 → content 空）
@@ -425,7 +425,7 @@ def parse_anthropic(
     """Anthropic 200 体 → ``ChatResult``；先解析完整用量（含缓存读写）再做终态闸。"""
     if payload.get("type") == "error":
         err = _expect(payload.get("error") or {}, dict, "error field")
-        detail = redact(str(err.get("message") or ""), api_key)
+        detail = scrub(str(err.get("message") or ""), api_key, strict=True)
         msg = f"anthropic error {err.get('type')}: {detail}"
         raise ChatError(msg)
     content, reasoning = _anthropic_blocks(payload)
@@ -588,13 +588,13 @@ def _responses_status_gate(  # noqa: PLR0913 -- Responses 终态闸参数（含�
 ) -> None:
     """``status``/refusal 终态闸——异常态全在此抛错并附带 ``usage`` 供先记账后抛错。"""
     if refusals:
-        detail = redact(" ".join(refusals), api_key)[:200]
+        detail = scrub(" ".join(refusals), api_key, strict=True)[:200]
         _raise_for_finish(
             "content_filter", content, detail=detail, usage=usage, model=model
         )
     if status in ("failed", "cancelled"):
         err = _expect(payload.get("error") or {}, dict, "error field")
-        detail = redact(str(err.get("message") or status), api_key)
+        detail = scrub(str(err.get("message") or status), api_key, strict=True)
         msg = f"responses status={status}: {detail}"
         raise ChatError(msg)
     if status not in ("completed", "incomplete"):
@@ -616,7 +616,7 @@ def parse_responses(
     """Responses 200 体 → ``ChatResult``；先解析用量再做终态闸，``finish_reason`` 归一成 openai 词表。"""
     if payload.get("type") == "error":
         err = _expect(payload.get("error") or {}, dict, "error field")
-        detail = redact(str(err.get("message") or ""), api_key)
+        detail = scrub(str(err.get("message") or ""), api_key, strict=True)
         msg = f"responses error {err.get('code')}: {detail}"
         raise ChatError(msg)
     content, reasoning, refusals = _responses_blocks(payload)

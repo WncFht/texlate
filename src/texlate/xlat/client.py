@@ -30,6 +30,7 @@ from texlate.core.config import (
     ENV_MODEL,
     env_raw,
 )
+from texlate.core.text import scrub
 from texlate.xlat._dialects import (
     REASONING_EFFORTS,
     REASONING_MIN_MAX_TOKENS,
@@ -65,7 +66,6 @@ from texlate.xlat._errors import (
     XlatError,
     _transport_error,
     classify_status,
-    redact,
 )
 
 if TYPE_CHECKING:
@@ -560,7 +560,9 @@ class ChatClient:
         """非 200 → ``classify_status`` 分类抛错；``_chat_once``/``get_json`` 同源。"""
         if resp.status_code != HTTP_OK:
             raise classify_status(
-                resp.status_code, redact(resp.text, self.api_key), resp.headers
+                resp.status_code,
+                scrub(resp.text, self.api_key, strict=True),
+                resp.headers,
             )
 
     def _apply_capability_cache(self, model: str, opts: ChatOptions) -> ChatOptions:
@@ -706,7 +708,7 @@ class ChatClient:
             latency = time.monotonic() - t0
 
             if resp.status_code == HTTP_BAD_REQUEST:
-                redacted = redact(resp.text, self.api_key)
+                redacted = scrub(resp.text, self.api_key, strict=True)
                 err = classify_status(resp.status_code, redacted, resp.headers)
                 if isinstance(err, ClientRejectedError):
                     next_opts = self._try_downgrade_400(
@@ -721,12 +723,10 @@ class ChatClient:
             try:
                 payload = resp.json()
             except (json.JSONDecodeError, RecursionError) as e:
-                msg = f"non-JSON response: {redact(resp.text[:200], self.api_key)}"
+                msg = f"non-JSON response: {scrub(resp.text[:200], self.api_key, strict=True)}"
                 raise MalformedResponseError(msg) from e
             if not isinstance(payload, dict):
-                msg = (
-                    f"non-object JSON response: {redact(resp.text[:200], self.api_key)}"
-                )
+                msg = f"non-object JSON response: {scrub(resp.text[:200], self.api_key, strict=True)}"
                 raise MalformedResponseError(msg)
             try:
                 result = self._parse_payload(payload, latency)

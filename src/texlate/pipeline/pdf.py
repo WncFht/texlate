@@ -23,9 +23,8 @@ from texlate.core.config import (
     env_float,
     filtered_env,
 )
-from texlate.core.text import is_cjk_cp
-from texlate.pipeline.config import TARGET_LANGS
-from texlate.xlat._errors import redact
+from texlate.core.contracts import TARGET_LANGS
+from texlate.core.text import is_cjk_cp, scrub
 from texlate.xlat.client import normalize_base_url
 
 if TYPE_CHECKING:
@@ -406,7 +405,7 @@ def _pump_fd(fd: int, buf: bytearray, lock: threading.Lock) -> None:
 
 
 def _err_tail(feed: _Feed, api_key: str) -> str:
-    tail = redact(feed.tail, api_key).strip()
+    tail = scrub(feed.tail, api_key, strict=True).strip()
     if len(tail) > _ERR_TAIL_CHARS:
         tail = f"…{tail[-_ERR_TAIL_CHARS:]}"
     return re.sub(r"\s*\n\s*", " | ", tail)
@@ -418,7 +417,7 @@ def _classify_rc(
     tail = feed.tail
     msg = feed.errors[-1] if feed.errors else tail.strip().splitlines()[-1:]
     text = msg if isinstance(msg, str) else (msg[0] if msg else "")
-    text = redact(text, api_key)
+    text = scrub(text, api_key, strict=True)
     if _AUTH_RE.search(tail):
         return "provider_auth", text or "LLM 凭证被拒", False
     if _RATE_RE.search(tail):
@@ -662,7 +661,7 @@ async def run_babeldoc(
         retryable=retryable,
         outputs=outputs,
         stats=stats,
-        stderr_tail=redact(feed.tail, job.api_key)[-2048:],
+        stderr_tail=scrub(feed.tail, job.api_key, strict=True)[-2048:],
     )
 
 

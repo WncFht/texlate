@@ -20,7 +20,7 @@ from texlate.compile.align.sent_split import (
     split_zh_source,
 )
 from texlate.compile.align.stream import _norm_chars, _tex_strip
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 
 if TYPE_CHECKING:
     from texlate.compile.align.stream import CharStreamGeom

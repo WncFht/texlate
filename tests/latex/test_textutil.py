@@ -13,13 +13,13 @@ from texlate.core.encoding import (
     decode_tex_with,
     sniff_tex_encoding,
 )
-from texlate.core.nets import cs_events_spans
 from texlate.core.texscan import (
     AUX_CITEKEY_RE,
     BIBITEM_KEY_RE,
     CITE_FAMILY_RE,
     END_DOC_RX,
     LOADER_CMDS,
+    cs_events_spans,
     mask_comments,
     mask_tex,
 )

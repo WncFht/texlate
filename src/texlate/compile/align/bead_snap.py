@@ -16,7 +16,7 @@ from texlate.compile.align.stream import (
     _norm_chars,
     _tex_strip,
 )
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 from texlate.core.sent_split import is_en_abbrev_dot
 from texlate.core.text import is_cjk_cp
 from texlate.core.text import merge_intervals as _merge_intervals

@@ -9,8 +9,8 @@ import logging
 from typing import TYPE_CHECKING
 
 from texlate.core.models import normalize_kind
-from texlate.core.nets import needs_seam_space
 from texlate.core.sent_split import split_en_source
+from texlate.core.texscan import needs_seam_space
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
     PAR_RUN_RX,

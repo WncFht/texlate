@@ -19,6 +19,11 @@ from texlate.core.config import (
     env_str,
     opt_switch,
 )
+from texlate.core.contracts import (
+    FRONT_MATTER_NAMES,
+    TARGET_LANGS,
+    usage_cache_hit_rate,
+)
 from texlate.pipeline._chunks import (
     chunk_db_id,
     chunk_error_code,
@@ -43,7 +48,6 @@ from texlate.pipeline._xlat_support import (
     resolve_prompt_prefix,
     save_prompt_prefix,
     translator_clients,
-    usage_cache_hit_rate,
 )
 
 if TYPE_CHECKING:
@@ -55,12 +59,6 @@ if TYPE_CHECKING:
     from texlate.compile.judge import Verdict
     from texlate.xlat.glossary import Glossary
     from texlate.xlat.pipeline import ChunkResult
-
-#: L2 各管线共享的目标语言白名单（TeX / HTML / DOCX / EPUB / PDF）。
-TARGET_LANGS: Final[frozenset[str]] = frozenset({"zh-CN", "zh-TW", "en"})
-
-#: 前言要素开关白名单（供 ``options.front_matter`` 与 ``TEXLATE_FRONT_MATTER`` 使用）。
-FRONT_MATTER_NAMES: Final[frozenset[str]] = frozenset({"abstract", "title", "author"})
 
 _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
     "abstract": True,

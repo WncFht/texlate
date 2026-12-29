@@ -34,7 +34,7 @@ from texlate.compile.align.pdf_ops import (
     _page_has_tlxc_marker,  # noqa: F401 -- 供测试直接经 stream 模块访问
     scan_pdf_ops,
 )
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -105,6 +105,157 @@ def is_escaped_bs(text: str, pos: int) -> bool:
     return (cnt % 2) == 1
 
 
+def match_brace(  # noqa: C901, PLR0913 — 栈配四旋钮（openers/nest/cap/eol）参数化面即规格，逐支平铺
+    tex: str,
+    i: int,
+    *,
+    verbatim: bool = False,
+    openers: str = "{",
+    nest: str | None = None,
+    cap: int | None = None,
+    eol: re.Pattern[str] | None = None,
+) -> int | None:
+    r"""``tex[i]`` ∈ ``openers`` → 匹配闭符的后一位；未闭/越 ``cap`` → None。
+
+    ``nest`` = 体内可嵌套的开符集（缺省 = ``openers``——``{`` 组内
+    ``[`` 是字面，``[`` 组内 ``{`` 是否配对由 nest 决定）。
+    ``%..EOL`` 内括号不计（``verbatim=True`` 关闭——``%`` 按字面过）；
+    EOL 定界缺省 ``\n``，``eol`` 给正则可扩到 ``\r``（``core.texscan``
+    的 ``[\r\n]`` 口径）。``\X`` 跳两字符。
+    """
+    if i >= len(tex) or tex[i] not in openers:
+        return None
+    if nest is None:
+        nest = openers
+    closers = ["}" if tex[i] == "{" else "]"]
+    j, n = i + 1, (min(len(tex), cap) if cap is not None else len(tex))
+    while j < n:
+        c = tex[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "%" and not verbatim:
+            if eol is not None:
+                m = eol.search(tex, j)
+                k = -1 if m is None else m.start()
+            else:
+                k = tex.find("\n", j)
+            j = n if k < 0 else k + 1
+            continue
+        if c == "{" and "{" in nest:
+            closers.append("}")
+        elif c == "[" and "[" in nest:
+            closers.append("]")
+        elif c == closers[-1]:
+            closers.pop()
+            if not closers:
+                return j + 1
+        j += 1
+    return None
+
+
+def match_bracket(tex: str, i: int, *, verbatim: bool = False) -> int | None:
+    r"""``tex[i]=='['`` → 匹配 ``']'`` 的后一位；允许内嵌 ``{..}`` 组。
+
+    ``verbatim=True`` 时 ``%`` 按字面处理（与 ``match_brace`` 同口径）；
+    内嵌 ``{`` 未闭合时返回 ``None``。迭代实现，深嵌套不爆栈。
+    """
+    if i >= len(tex) or tex[i] != "[":
+        return None
+    j, n = i + 1, len(tex)
+    depth = 1
+    while j < n:
+        c = tex[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "{":
+            e = match_brace(tex, j, verbatim=verbatim)
+            if e is None:
+                return None
+            j = e
+            continue
+        if c == "[":
+            depth += 1
+            j += 1
+            continue
+        if c == "%" and not verbatim:
+            k = tex.find("\n", j)
+            j = n if k < 0 else k + 1
+            continue
+        if c == "]":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return None
+
+
+#: 控制序列与数学定界符单遍扫描正则。
+_BARE_CS_SCAN_RX: Final = re.compile(r"\\[a-zA-Z][a-zA-Z@]*|\\.|\$")
+
+
+def cs_events_spans(
+    masked: str,
+) -> tuple[list[tuple[str, int]], list[tuple[int, int]]]:
+    r"""``(cs 名+pos 事件, 配对数学 span 表)``——单遍扫描产物。"""
+    css: list[tuple[str, int]] = []
+    evs: list[tuple[str, int]] = []
+    for m in _BARE_CS_SCAN_RX.finditer(masked):
+        t, p = m.group(0), m.start()
+        if t[0] == "\\" and len(t) > 1 and t[1].isalpha():
+            css.append((t[1:], p))
+        elif t == "$" or t in ("\\(", "\\)", "\\[", "\\]"):
+            evs.append((t, p))
+    return css, _math_spans(evs)
+
+
+def _math_spans(evs: list[tuple[str, int]]) -> list[tuple[int, int]]:
+    r"""定界符事件 → 配对数学区间（``$..$``/``$$..$$``/``\\(..\\)``/``\\[..\\]``）。"""
+    closer = {"\\(": "\\)", "\\[": "\\]"}
+    spans: list[tuple[int, int]] = []
+    open_: tuple[str, int] | None = None
+    i = 0
+    while i < len(evs):
+        d, p = evs[i]
+        nxt = evs[i + 1] if i + 1 < len(evs) else None
+        pair = nxt is not None and nxt[0] == "$" and nxt[1] == p + 1
+        if open_ is None:
+            if d == "$":
+                open_ = ("$$", p) if pair else ("$", p)
+                i += pair
+            elif d in closer:
+                open_ = (d, p)
+        elif open_[0] == "$$":
+            if d == "$" and pair:
+                spans.append((open_[1], p + 2))
+                open_ = None
+                i += 1
+        elif open_[0] == "$":
+            if d == "$":
+                spans.append((open_[1], p + 1))
+                open_ = None
+        elif d == closer[open_[0]]:
+            spans.append((open_[1], p + len(d)))
+            open_ = None
+        i += 1
+    return spans
+
+
+#: 严格接缝控制词尾正则（孤 ``\@`` 不算控制词尾）。
+_CS_LETTER_TAIL_RX: Final = re.compile(r"\\[a-zA-Z@]*[a-zA-Z]\Z")
+
+
+def _starts_letter(s: str) -> bool:
+    r"""首字符是 ASCII 字母（TeX 控制词名续名判据——``\\foo``+``中`` 不算熔合）。"""
+    return bool(s) and s[0].isascii() and s[0].isalpha()
+
+
+def needs_seam_space(prev: str, nxt: str) -> bool:
+    r"""``prev`` 尾落 ``\letters`` 控制词形 + ``nxt`` ASCII 字母头 → 接缝补 ``" "`` 判据。"""
+    return _starts_letter(nxt) and _CS_LETTER_TAIL_RX.search(prev) is not None
+
+
 #: ``\begin{env}`` 识别：环境名需 ``re.escape``——名单含 ``*`` 字面，
 #: 直接进 alternation 会把 ``verbatim*`` 解析成 ``verbat``+``im*``。
 _VERBATIM_BEGIN_RX: Final = re.compile(

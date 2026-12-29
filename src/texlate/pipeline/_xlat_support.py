@@ -216,13 +216,6 @@ def drain_usage_meter(meter: dict[str, Any]) -> dict[str, Any]:
     return snap
 
 
-def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
-    """计算输入缓存命中率（范围 ``0.0..1.0``，保留 4 位小数）。"""
-    if prompt_tokens <= 0 or cached_tokens <= 0:
-        return 0.0
-    return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
-
-
 def save_prompt_prefix(path: Path, prefix: PaperPromptPrefix) -> None:
     """将冻结的 ``PaperPromptPrefix`` 原子持久化至 ``export-state/prefix.json``。"""
     atomic_json(path, prefix.to_dict())
@@ -310,5 +303,4 @@ __all__ = [
     "resolve_prompt_prefix",
     "save_prompt_prefix",
     "translator_clients",
-    "usage_cache_hit_rate",
 ]

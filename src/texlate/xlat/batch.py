@@ -13,7 +13,7 @@ import math
 import re
 from typing import TYPE_CHECKING, TypeVar
 
-from texlate.latex.chars import match_brace
+from texlate.core.texscan import match_brace
 
 from .placeholders import (
     EOL_RX,
@@ -215,7 +215,7 @@ def _group_end(text: str, start: int, cap: int) -> int | None:
     调用方只喂 ``{``/``[`` 位，见 ``_cs_arg_heads``）。
 
     姊妹面 :func:`texlate.compile.mask.group_end`——同为
-    ``latex.chars.match_brace`` 栈配委托但异契约（``nest="{"`` 恒不嵌
+    ``core.texscan.match_brace`` 栈配委托但异契约（``nest="{"`` 恒不嵌
     ``[``、``%``→EOL 注释跳过、无 cap、失败返 ``len``），勿并。
     """
     if start >= len(text) or text[start] not in "{[":

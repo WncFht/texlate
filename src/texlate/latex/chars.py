@@ -9,7 +9,15 @@ from __future__ import annotations
 
 import re
 
-from texlate.core.texscan import is_escaped_bs as is_escaped_bs  # noqa: PLC0414
+from texlate.core.texscan import (
+    is_escaped_bs as is_escaped_bs,  # noqa: PLC0414
+)
+from texlate.core.texscan import (
+    match_brace as match_brace,  # noqa: PLC0414
+)
+from texlate.core.texscan import (
+    match_bracket as match_bracket,  # noqa: PLC0414
+)
 
 _WS = " \t\n\r"
 _PAR_BREAK_RX = re.compile(r"\n[ \t\r]*\n")
@@ -65,92 +73,6 @@ def ws_skip_arg(tex: str, i: int) -> int:
 def has_par_break(s: str) -> bool:
     r"""``s`` 内含段落边界（``\n`` + 空白* + ``\n``，与主循环 §3.1.4 同判据）。"""
     return bool(_PAR_BREAK_RX.search(s))
-
-
-def match_brace(  # noqa: C901, PLR0913 — 栈配四旋钮（openers/nest/cap/eol）参数化面即规格，逐支平铺
-    tex: str,
-    i: int,
-    *,
-    verbatim: bool = False,
-    openers: str = "{",
-    nest: str | None = None,
-    cap: int | None = None,
-    eol: re.Pattern[str] | None = None,
-) -> int | None:
-    r"""``tex[i]`` ∈ ``openers`` → 匹配闭符的后一位；未闭/越 ``cap`` → None。
-
-    ``nest`` = 体内可嵌套的开符集（缺省 = ``openers``——``{`` 组内
-    ``[`` 是字面，``[`` 组内 ``{`` 是否配对由 nest 决定）。
-    ``%..EOL`` 内括号不计（``verbatim=True`` 关闭——``%`` 按字面过）；
-    EOL 定界缺省 ``\n``，``eol`` 给正则可扩到 ``\r``（``core.texscan``
-    的 ``[\r\n]`` 口径）。``\X`` 跳两字符。
-    """
-    if i >= len(tex) or tex[i] not in openers:
-        return None
-    if nest is None:
-        nest = openers
-    closers = ["}" if tex[i] == "{" else "]"]
-    j, n = i + 1, (min(len(tex), cap) if cap is not None else len(tex))
-    while j < n:
-        c = tex[j]
-        if c == "\\":
-            j += 2
-            continue
-        if c == "%" and not verbatim:
-            if eol is not None:
-                m = eol.search(tex, j)
-                k = -1 if m is None else m.start()
-            else:
-                k = tex.find("\n", j)
-            j = n if k < 0 else k + 1
-            continue
-        if c == "{" and "{" in nest:
-            closers.append("}")
-        elif c == "[" and "[" in nest:
-            closers.append("]")
-        elif c == closers[-1]:
-            closers.pop()
-            if not closers:
-                return j + 1
-        j += 1
-    return None
-
-
-def match_bracket(tex: str, i: int, *, verbatim: bool = False) -> int | None:
-    r"""``tex[i]=='['`` → 匹配 ``']'`` 的后一位；允许内嵌 ``{..}`` 组。
-
-    ``verbatim=True`` 时 ``%`` 按字面处理（与 ``match_brace`` 同口径）；
-    内嵌 ``{`` 未闭合时返回 ``None``。迭代实现，深嵌套不爆栈。
-    """
-    if i >= len(tex) or tex[i] != "[":
-        return None
-    j, n = i + 1, len(tex)
-    depth = 1
-    while j < n:
-        c = tex[j]
-        if c == "\\":
-            j += 2
-            continue
-        if c == "{":
-            e = match_brace(tex, j, verbatim=verbatim)
-            if e is None:
-                return None
-            j = e
-            continue
-        if c == "[":
-            depth += 1
-            j += 1
-            continue
-        if c == "%" and not verbatim:
-            k = tex.find("\n", j)
-            j = n if k < 0 else k + 1
-            continue
-        if c == "]":
-            depth -= 1
-            if depth == 0:
-                return j + 1
-        j += 1
-    return None
 
 
 def read_cmd_name(tex: str, i: int) -> tuple[str, int]:

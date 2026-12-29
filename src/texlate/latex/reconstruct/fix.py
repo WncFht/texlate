@@ -8,8 +8,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from texlate.core.nets import needs_seam_space
-from texlate.core.texscan import mask_tex, mask_tex_and_math
+from texlate.core.texscan import mask_tex, mask_tex_and_math, needs_seam_space
 from texlate.core.text import CJK_RANGES, apply_edits, is_cjk_cp
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket, ws_skip
 from texlate.latex.placeholder import PH_RX
@@ -648,7 +647,7 @@ def apply_post_fixes(text: str) -> str:
 
 
 #: 段尾控制字（``\foo``/``\@foo``）：译文字母直接贴上会融合成更长 cs 名（如 ``\itemFSU``）。
-#: 接缝判据 ``needs_seam_space`` 走 ``core.nets`` 单源（ASCII 字母头，孤 ``\@`` 不收），
+#: 接缝判据 ``needs_seam_space`` 走 ``core.texscan`` 单源（ASCII 字母头，孤 ``\@`` 不收），
 #: 不复用 ``xlat.batch._CS_TAIL_RX``（后者含星形及 ``$`` 锚，语义为 cut retreat 安检）。
 
 #: 译文体内 ``\item`` 与大写首字母黏合的保险丝。``\\item(?=[A-Z])`` 不影响

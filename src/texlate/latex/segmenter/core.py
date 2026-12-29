@@ -8,7 +8,7 @@ from bisect import (
 )
 from typing import TYPE_CHECKING
 
-from texlate.core.nets import needs_seam_space
+from texlate.core.texscan import needs_seam_space
 from texlate.latex.model import (
     Chunk,
     PhType,

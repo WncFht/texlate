@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Final, Literal
 
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 from texlate.core.text import is_cjk_cp, merge_intervals
 
 #: 具备句级标记资格的散文分块类型（跨 xlat / compile / reconstruct 单源）

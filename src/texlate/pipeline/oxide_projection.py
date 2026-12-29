@@ -10,8 +10,7 @@ from typing import TYPE_CHECKING, Any
 from bs4 import BeautifulSoup
 
 from texlate.arxiv.html import TRANSLATE_CTX
-from texlate.core.models import normalize_kind
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX, normalize_kind
 from texlate.pipeline.config import delivered_db
 
 if TYPE_CHECKING:

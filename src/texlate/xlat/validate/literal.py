@@ -6,8 +6,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from texlate.core.texscan import mask_comments, mask_tex_and_math
-from texlate.latex.chars import match_brace
+from texlate.core.texscan import mask_comments, mask_tex_and_math, match_brace
 from texlate.xlat.placeholders import ANY_PH_RX
 from texlate.xlat.validate.report import Issue, Severity
 

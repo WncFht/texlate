@@ -13,6 +13,15 @@ import stat as stat_mod
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
+from texlate.core.contracts import (  # noqa: F401 -- re-exported by server.store
+    DB_TO_PIPE,
+    FAILED_DB,
+    PIPE_TO_DB,
+    usage_cache_hit_rate,
+)
+from texlate.core.contracts import (
+    TERMINAL_STATUSES as _TERMINAL_STATUSES,
+)
 from texlate.server.schemas.common import (
     ACTIVE_STATUSES as _ACTIVE_STATUSES,
 )
@@ -27,9 +36,6 @@ from texlate.server.schemas.common import (  # noqa: F401 -- re-exported by serv
 )
 from texlate.server.schemas.common import (  # noqa: F401 -- re-exported by server.store
     STAGES,
-)
-from texlate.server.schemas.common import (
-    TERMINAL_STATUSES as _TERMINAL_STATUSES,
 )
 
 if TYPE_CHECKING:
@@ -57,20 +63,6 @@ _READABLE_SQL: Final = (
     " AND f.kind IN ('zh_pdf','zh_html'))) AS readable"
 )
 
-#: 数据库分块状态与 XlatPipeline 状态的双向映射。
-DB_TO_PIPE: Final[dict[str, str]] = {
-    "ok": "ok",
-    "fallback_orig": "skipped",
-    "failed": "fault",
-}
-PIPE_TO_DB: Final[dict[str, str]] = {
-    "ok": "ok",
-    "partial": "ok",
-    "skipped": "fallback_orig",
-    "fault": "failed",
-}
-FAILED_DB: Final[frozenset[str]] = frozenset({"fallback_orig", "failed"})
-
 
 def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
     """容错解析任务表 ``*_json`` 字段为字典（损坏或非对象返回 ``{}``）。"""
@@ -79,13 +71,6 @@ def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def usage_cache_hit_rate(prompt_tokens: int, cached_tokens: int) -> float:
-    """计算输入缓存命中率（范围 ``0.0..1.0``，保留 4 位小数）。"""
-    if prompt_tokens <= 0 or cached_tokens <= 0:
-        return 0.0
-    return round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
 
 
 #: SQLite schema 版本号（单源，与 ``DDL`` 末尾 ``PRAGMA user_version`` 同值）。

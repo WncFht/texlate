@@ -6,7 +6,7 @@ import re
 from bisect import bisect_right
 from typing import TYPE_CHECKING
 
-from texlate.core.nets import technical_payload
+from texlate.core.text import technical_payload
 from texlate.latex.chars import match_brace, match_bracket, read_cmd_name, ws_skip
 from texlate.latex.model import PhType
 from texlate.latex.placeholder import PH_RX, PlaceholderIssuer

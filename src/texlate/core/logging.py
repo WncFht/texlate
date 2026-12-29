@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.logging import RichHandler
 
 from texlate.core.config import ENV_LOG, ENV_LOG_FILE, env_opt, env_str
-from texlate.core.text import SECRET_LOG_PATTERNS, SECRET_PATTERNS
+from texlate.core.text import SECRET_LOG_PATTERNS, SECRET_PATTERNS, scrub
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -48,17 +48,6 @@ _LOG_FILE_BACKUPS = 3
 #: propagate 链上各自独立判定；texlate 根包 logger 本身无 handler，
 #: 挂上挡本源直写）。
 _LOG_NAMES = ("texlate", "uvicorn", "uvicorn.error", "uvicorn.access")
-
-
-def scrub(text: str, api_key: str = "", *, strict: bool = False) -> str:
-    """显式 key 值 + 已知 secret 形态抹除（``strict=True`` 走严档表，默认宽档日志表）。"""
-    out = text
-    if api_key:
-        out = out.replace(api_key, "***")
-    patterns = SECRET_PATTERNS if strict else SECRET_LOG_PATTERNS
-    for rx in patterns:
-        out = rx.sub("***", out)
-    return out
 
 
 class RedactFilter(logging.Filter):

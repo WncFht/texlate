@@ -1,8 +1,7 @@
 r"""翻译校验域 net 检测器簇与共享口径件（``xlat/validate/_nets.py``）。
 
-翻译校验专属模块；跨层底层原语（``PH_RX`` / ``PhIssuer`` /
-``JSON_FENCE_RX`` / ``TECH_CHAR_RX`` / ``technical_payload`` / ``cs_events_spans`` /
-``needs_seam_space``）仍宿于 ``texlate.core.nets``。
+翻译校验专属模块；跨层底层原语已按职责迁至 ``core.models`` /
+``core.texscan`` / ``core.text``。
 """
 
 from __future__ import annotations
@@ -12,9 +11,8 @@ from bisect import bisect_right
 from collections import Counter
 from typing import Final
 
-from texlate.core.nets import TECH_CHAR_RX, cs_events_spans, technical_payload
-from texlate.core.texscan import mask_comments
-from texlate.core.text import CJK_RX
+from texlate.core.texscan import cs_events_spans, mask_comments
+from texlate.core.text import CJK_RX, TECH_CHAR_RX, technical_payload
 from texlate.xlat.placeholders import PH_FUZZY_RX, lev_capped
 
 __all__ = [

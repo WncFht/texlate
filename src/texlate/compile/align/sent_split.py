@@ -11,7 +11,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from texlate.compile.align.stream import _tex_strip
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 from texlate.core.sent_split import (
     build_protected_mask,
     split_en_source,

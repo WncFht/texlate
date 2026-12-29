@@ -27,8 +27,7 @@ from texlate.channels.schema import (
     local_model_name,
     wire_model,
 )
-from texlate.core.logging import scrub
-from texlate.core.text import CJK_RX
+from texlate.core.text import CJK_RX, scrub
 from texlate.xlat.client import (
     REASONING_MIN_MAX_TOKENS,
     AuthError,

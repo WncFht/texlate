@@ -22,6 +22,7 @@ from _xlatkit import (
     recording,
 )
 
+from texlate.core.text import scrub
 from texlate.xlat import _dialects as dial
 from texlate.xlat import _errors as errs
 from texlate.xlat import client as cl
@@ -112,12 +113,12 @@ class TestProviderAndUrl:
 
 class TestRedact:
     def test_api_key_and_bearer(self) -> None:
-        out = errs.redact("Bearer s3cr3t-t3st failed", api_key="s3cr3t-t3st")
+        out = scrub("Bearer s3cr3t-t3st failed", api_key="s3cr3t-t3st", strict=True)
         assert "s3cr3t-t3st" not in out
         assert "***" in out
 
     def test_sk_patterns(self) -> None:
-        out = errs.redact("key=sk-xxxxxxxxxxxxxxxx leaked")
+        out = scrub("key=sk-xxxxxxxxxxxxxxxx leaked", strict=True)
         assert "sk-xxxxxxxxxxxxxxxx" not in out
 
 
@@ -330,7 +331,6 @@ class TestContentFilter:
         assert e.retryable
         assert e.max_tries == 1
         assert e.status == 400  # noqa: PLR2004
-        assert errs._model_switchable(e)  # noqa: SLF001 -- 钉换模臂判据
 
     def test_400_other_code_still_rejected(self) -> None:
         body = '{"error":{"code":"invalid_request","message":"bad"}}'
@@ -365,15 +365,15 @@ class TestContentFilter:
 
 class TestRedactExtra:
     def test_google_key_pattern(self) -> None:
-        out = errs.redact("k=AIzaSyD4iE2xVSpkLLOXoyq2uexnF3jJ2 end")
+        out = scrub("k=AIzaSyD4iE2xVSpkLLOXoyq2uexnF3jJ2 end", strict=True)
         assert "AIzaSyD4iE2xVSpkLLOXoyq2uexnF3jJ2" not in out
 
     def test_x_api_key_kv_pattern(self) -> None:
-        out = errs.redact("x-api-key: supersecretvalue123")
+        out = scrub("x-api-key: supersecretvalue123", strict=True)
         assert "supersecretvalue123" not in out
 
     def test_empty_api_key_no_crash(self) -> None:
-        assert errs.redact("plain text") == "plain text"
+        assert scrub("plain text", strict=True) == "plain text"
 
 
 # --------------------------------------------------- 外部 JSON 超深嵌套防御

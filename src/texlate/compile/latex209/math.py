@@ -12,8 +12,7 @@ import re
 from typing import Final
 
 from texlate.compile.mask import apply_edits, group_end, visible_tex
-from texlate.core.nets import cs_events_spans
-from texlate.core.texscan import CMD_BOUNDARY
+from texlate.core.texscan import CMD_BOUNDARY, cs_events_spans
 from texlate.latex.model import ws_skip
 
 #: 数学域 209 字体开关组 ``{\em/\it/\bf X}`` → 2e 数学字母命令映射。

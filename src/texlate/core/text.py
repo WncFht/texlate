@@ -1,4 +1,4 @@
-r"""L0 文本工具单源 —— CJK 码点判定、JSONL 串行追加与 Secret 脱敏模式表。"""
+r"""L0 文本工具单源 —— CJK 码点判定、JSONL 串行追加、技术负载判定与 Secret 脱敏。"""
 
 from __future__ import annotations
 
@@ -19,13 +19,17 @@ except ImportError:  # 无 fcntl 平台（win 等）→ 追加写退化为无锁
 __all__ = [
     "CJK_RANGES",
     "CJK_RX",
+    "JSON_FENCE_RX",
     "SECRET_LOG_PATTERNS",
     "SECRET_PATTERNS",
+    "TECH_CHAR_RX",
     "append_jsonl",
     "apply_edits",
     "in_ranges",
     "is_cjk_cp",
     "merge_intervals",
+    "scrub",
+    "technical_payload",
 ]
 
 
@@ -117,6 +121,31 @@ def append_jsonl(path: Path, obj: Mapping[str, Any]) -> None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+#: LLM JSON 应答的 ```json fence 剥皮（``xlat.pipeline`` 与 ``pipeline.llmfix`` 共用）。
+JSON_FENCE_RX: Final = re.compile(
+    r"^\s*```[A-Za-z]*\s*\n(?P<body>.*?)\n?\s*```\s*$", re.DOTALL
+)
+
+#: 「技术负载 token」字符特征（数字/=<>_{}\/.()[]:*+）。
+TECH_CHAR_RX: Final = re.compile(r"[\d=<>_{}\\/.()\[\]:*+]")
+_TECH_SHARE: Final = 0.5
+_ENUM_MARKER_RX: Final = re.compile(r"[(\[]?[a-z0-9]{1,4}[)\]]")
+
+
+def technical_payload(core: str) -> bool:
+    """Run 是否技术负载（命令行/XML/代码/查询 payload）而非英文散句。"""
+    toks = core.split()
+    if not toks:
+        return False
+    tech = sum(
+        1
+        for t in toks
+        if (TECH_CHAR_RX.search(t) or t.startswith("-"))
+        and _ENUM_MARKER_RX.fullmatch(t) is None
+    )
+    return tech / len(toks) >= _TECH_SHARE
+
+
 # ---------------------------------------------------------------- Secret 脱敏表
 _BEARER_RX: Final = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 _AIZA_RX: Final = re.compile(r"AIza[0-9A-Za-z_-]{10,}")
@@ -128,7 +157,7 @@ _SK_STRICT_RX: Final = re.compile(r"sk-[A-Za-z0-9_-]{8,}")
 _SK_WIDE_RX: Final = re.compile(r"sk-[A-Za-z0-9._-]{4,}")
 _KEY_WIDE_RX: Final = re.compile(r"key-[A-Za-z0-9._-]{4,}")
 
-#: 严档——错误文本脱敏（``xlat._errors.redact``）。
+#: 严档——错误文本脱敏（``scrub(..., strict=True)``）。
 SECRET_PATTERNS: Final = [
     _BEARER_RX,
     _SK_STRICT_RX,
@@ -136,7 +165,7 @@ SECRET_PATTERNS: Final = [
     _API_KEY_RX,
 ]
 
-#: 宽档——日志脱敏（``core.logging.scrub``/``RedactFilter``）。
+#: 宽档——日志脱敏（``scrub(..., strict=False)`` / ``RedactFilter``）。
 SECRET_LOG_PATTERNS: Final = [
     _BEARER_RX,
     _SK_WIDE_RX,
@@ -144,3 +173,14 @@ SECRET_LOG_PATTERNS: Final = [
     _AIZA_RX,
     _API_KEY_RX,
 ]
+
+
+def scrub(text: str, api_key: str = "", *, strict: bool = False) -> str:
+    """显式 key 值 + 已知 secret 形态抹除（``strict=True`` 走严档表，默认宽档日志表）。"""
+    out = text
+    if api_key:
+        out = out.replace(api_key, "***")
+    patterns = SECRET_PATTERNS if strict else SECRET_LOG_PATTERNS
+    for rx in patterns:
+        out = rx.sub("***", out)
+    return out

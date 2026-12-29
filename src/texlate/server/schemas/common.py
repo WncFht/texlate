@@ -11,6 +11,7 @@ from typing import Any, Final, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 
 from texlate.compile.engine.route import ENGINE_NAMES
+from texlate.core.contracts import TARGET_LANGS, TERMINAL_STATUSES
 
 # ---------------------------------------------------------------- Literal 类型别名（唯一真源）
 
@@ -128,7 +129,6 @@ UrlArtifactKind = Literal[
 
 #: 11 态任务生命周期有序常量。
 ACTIVE_STATUSES: Final[tuple[str, ...]] = get_args(ActiveStatus)
-TERMINAL_STATUSES: Final[tuple[str, ...]] = get_args(TerminalStatus)
 TASK_STATUSES: Final[tuple[str, ...]] = (*ACTIVE_STATUSES, *TERMINAL_STATUSES)
 RETRYABLE_STATUSES: Final[tuple[str, ...]] = get_args(RetryableStatus)
 
@@ -140,9 +140,6 @@ TASK_KINDS: Final[tuple[str, ...]] = get_args(TaskKind)
 
 #: 具体 TeX 编译引擎列表（排除 ``auto``）。
 CONCRETE_ENGINES: Final[tuple[str, ...]] = tuple(e for e in ENGINE_NAMES if e != "auto")
-
-#: 支持的目标语言列表。
-TARGET_LANGS: Final[tuple[str, ...]] = get_args(TargetLang)
 
 #: 规范化任务与 API 错误码列表。
 ERROR_CODES: Final[tuple[str, ...]] = get_args(ErrorCode)

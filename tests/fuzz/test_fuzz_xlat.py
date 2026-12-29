@@ -64,9 +64,9 @@ from _fuzzkit import (
     strip_feedback_reply,
 )
 
+from texlate.core.text import scrub
 from texlate.xlat import batch as xb
 from texlate.xlat import placeholders as ph
-from texlate.xlat._errors import redact
 from texlate.xlat.client import AuthError, ChatClient, ChatError
 from texlate.xlat.pipeline import (
     AuthGate,
@@ -795,12 +795,12 @@ def test_chat_error_never_leaks_api_key() -> None:
 
 
 def test_fuzz_redact_key_forms() -> None:
-    """``redact``：显式 key 逐字替换。"""
+    """``scrub(..., strict=True)``：显式 key 逐字替换。"""
     rng = fuzz_rng(20261018)
     for _ in range(500):
         key = f"sk-{rng.randbytes(8).hex()}"
         text = soup_join(rng, _TEXT_SOUP, 0, 6) + key + " tail"
-        assert key not in redact(text, key)
+        assert key not in scrub(text, key, strict=True)
 
 
 # ---------------------------------------------------------------- 缓存键 oracle

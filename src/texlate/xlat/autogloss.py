@@ -14,7 +14,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.core.nets import JSON_FENCE_RX
+from texlate.core.text import JSON_FENCE_RX
 
 from .client import (
     DEFAULT_MODEL,
@@ -108,7 +108,7 @@ class TermParseError(ValueError):
 
 
 def _clean_json_output(raw: str) -> str:
-    """剥 Markdown ``` 围栏（复用 ``core.nets.JSON_FENCE_RX``）或 ``<json>`` 标签。"""
+    """剥 Markdown ``` 围栏（复用 ``core.text.JSON_FENCE_RX``）或 ``<json>`` 标签。"""
     s = raw.strip()
     if m := JSON_FENCE_RX.match(s):
         s = m.group("body").strip()

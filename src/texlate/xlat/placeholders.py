@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+from texlate.core.models import PH_RX
 from texlate.core.texscan import mask_comments
-from texlate.latex.placeholder import PH_RX
 
 #: 模糊占位符候选（zh 侧变体）。
 PH_FUZZY_RX = re.compile(

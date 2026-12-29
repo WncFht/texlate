@@ -37,7 +37,6 @@ from texlate.core.encoding import (
     decode_tex_with,
     sniff_tex_encoding,
 )
-from texlate.core.nets import JSON_FENCE_RX
 from texlate.core.texscan import (
     DEAD_ENVS,
     VERBATIM_ENVS,
@@ -47,6 +46,7 @@ from texlate.core.texscan import (
 from texlate.core.text import (
     CJK_RANGES,
     CJK_RX,
+    JSON_FENCE_RX,
     is_cjk_cp,
 )
 from texlate.xlat.validate._nets import (

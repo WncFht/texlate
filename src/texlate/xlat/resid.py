@@ -38,11 +38,14 @@ import dataclasses
 import re
 from typing import TYPE_CHECKING, Final
 
-from texlate.core.nets import technical_payload
-from texlate.core.texscan import mask_tex_and_math
-from texlate.core.text import CJK_RX
-from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
-from texlate.latex.placeholder import PH_RX
+from texlate.core.models import PH_RX
+from texlate.core.texscan import (
+    is_escaped_bs,
+    mask_tex_and_math,
+    match_brace,
+    match_bracket,
+)
+from texlate.core.text import CJK_RX, technical_payload
 from texlate.xlat import prompts
 from texlate.xlat.batch import (
     encode_batch_members,

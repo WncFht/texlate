@@ -1,8 +1,8 @@
 """xlat 错误面：ChatError 分类学 + HTTP 状态归类 + 分支判据 + 脱敏/传输包装。
 
 ``xlat.client`` 内部子模块：HTTP/协议层错误分类学、``classify_status``
-状态码→异常映射（docs/spec/translate.md HTTP 层）、``_model_switchable``
-（切模判据）、``_raise_for_finish`` 终态闸、secret 脱敏原语与传输族异常包装——
+状态码→异常映射（docs/spec/translate.md HTTP 层）、
+``_raise_for_finish`` 终态闸与传输族异常包装——
 全部经 ``client`` 门面回引，``from texlate.xlat.client import X`` 钉点面不变。
 叶子不引 ``client``（环断）。
 """
@@ -15,6 +15,7 @@ import ssl
 import httpx
 
 from texlate.core.text import SECRET_PATTERNS as _SECRET_PATTERNS
+from texlate.core.text import scrub
 
 # ---------------------------------------------------------------- 常量
 
@@ -92,9 +93,8 @@ class ContentFilterError(ChatError):
     按内容判死的确定性拒绝：同模重试必同死，但**换模有救**（过滤策略随
     provider/模型而异；上游 BabelDOC #580 多模回退路径生产实证同判）。
     ``retryable=True`` 不为同模退避（``max_tries=1`` 零翻身防放大），
-    是喂两处既有分支：``_model_switchable`` 末行 ``e.retryable`` 放行进
-    ``fallback_candidates`` 换模；``_batch_call`` ``not retryable→整批
-    skip`` 短路转 degrade-to-singles——一个毒 chunk 不再把整批拖回原文。
+    是喂 ``_batch_call`` ``not retryable→整批 skip`` 短路转 degrade-to-singles——
+    一个毒 chunk 不再把整批拖回原文。
     ``status`` 记真实 HTTP 码（200 形=合同违约族，400 形=请求拒绝）。
     """
 
@@ -232,12 +232,12 @@ def classify_status(
     22~26 active），与本地并发宽度无关——不为它缩 Semaphore。
 
     ``redacted_body`` 契约=调用侧已按自家 api_key 脱敏的响应体（字面 key
-    只有调用侧知道，函数内模式级 ``redact`` 管不了它）；进异常消息前再
-    过一次 ``redact``（幂等——pattern 级 secret 形态的防御兜底，预脱敏
-    文本二次过不变）。``_body_retry_after`` 吃同一脱敏串——脱敏可能把
+    只有调用侧知道，函数内模式级 ``scrub`` 管不了它）；进异常消息前再
+    过一次 ``scrub(..., strict=True)``（幂等——pattern 级 secret 形态的防御兜底，
+    预脱敏文本二次过不变）。``_body_retry_after`` 吃同一脱敏串——脱敏可能把
     JSON 搅坏致 retry_after 解析不到，属可接受降级（回退 header/默认）。
     """
-    msg = f"HTTP {status}: {redact(redacted_body)[:300]}"
+    msg = f"HTTP {status}: {scrub(redacted_body, strict=True)[:300]}"
     if status in (HTTP_UNAUTHORIZED, HTTP_FORBIDDEN):
         return AuthError(msg, status=status)
     if status == HTTP_PAYMENT_REQUIRED:
@@ -258,26 +258,6 @@ def classify_status(
     if status == HTTP_BAD_REQUEST and "content_filter" in redacted_body:
         return ContentFilterError(msg, status=status)
     return ClientRejectedError(msg, status=status)
-
-
-def _model_switchable(e: ChatError) -> bool:
-    """换模型可能有救的失败（免费集回退路径的切模判据）。
-
-    404 = 模型从清单摘除；429/5xx/408/409/425/``ContentFilterError``/畸形响应
-    换候选有救。传输错误（status<0——同端点同死）、auth/计费/其余 4xx 不切；
-    ``LengthTruncatedError`` 与 ``EmptyContentError`` 严禁静默切模——交由上层
-    语义二分/修复层在同模型热前缀上拆分处理。
-    本地闸门快败（"local gate"）不切：拒绝发自令牌级排队预算而非模型/上游。
-    """
-    if isinstance(e, (LengthTruncatedError, EmptyContentError)):
-        return False
-    if isinstance(e, EndpointNotFoundError):
-        return True
-    if isinstance(e, RetryableHTTPError) and e.status < 0:
-        return False
-    if e.status == HTTP_TOO_MANY_REQUESTS and "local gate" in str(e):
-        return False
-    return e.retryable
 
 
 def is_transient_provider_error(e: BaseException) -> bool:
@@ -355,19 +335,9 @@ def _raise_for_finish(
 # ---------------------------------------------------------------- 脱敏
 
 #: 严档 secret 形态表——单源 ``core.text.SECRET_PATTERNS``，本模块
-#: 别名转口保 ``xlat._errors._SECRET_PATTERNS``（及 ``client`` 回引链）
-#: 钉点名不变；覆盖不变量 ``tests/xlat/test_secret_patterns.py`` 钉住。
-
-
-def redact(text: str, api_key: str = "") -> str:
-    """抹掉已知 secret 形态 + 显式 api_key 值（provider 无关脱敏）。"""
-    out = text
-    if api_key:
-        out = out.replace(api_key, "***")
-    for rx in _SECRET_PATTERNS:
-        out = rx.sub("***", out)
-    return out
-
+#: 别名转口保 ``xlat._errors._SECRET_PATTERNS`` 钉点名不变；
+#: 覆盖不变量 ``tests/xlat/test_secret_patterns.py`` 钉住。
+_ = _SECRET_PATTERNS
 
 #: 传输族异常四元组——``except`` 子句直接吃元组；``_chat_once``/``get_json`` 同源
 _TRANSPORT_ERRORS = (

@@ -10,7 +10,7 @@ from collections import Counter
 from functools import cache
 from typing import TYPE_CHECKING
 
-from texlate.core.nets import PH_RX
+from texlate.core.models import PH_RX
 from texlate.core.texscan import mask_tex
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.macro_table import parse_argspec
