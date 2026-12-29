@@ -10,6 +10,7 @@ from texlate.arxiv.fetch import Fetcher
 from texlate.arxiv.ratelimit import RateLimiter
 from texlate.core.logging import scrub
 from texlate.core.sandbox import find_tool
+from texlate.llm.mock import MockTranslator
 from texlate.pipeline.config import (
     BuildArtifacts,
     PipelineCallbacks,
@@ -46,12 +47,12 @@ from texlate.server.runner.translators import (
     resolve_translator,
 )
 from texlate.server.store import PIPE_TO_DB, row_json
-from texlate.xlat.pipeline import ChunkResult, MockTranslator
 
 if TYPE_CHECKING:
     import threading
     from pathlib import Path
 
+    from texlate.llm.types import ChunkResult
     from texlate.server.runner.core import TaskRunner
 
 

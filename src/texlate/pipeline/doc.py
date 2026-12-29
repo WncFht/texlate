@@ -12,15 +12,16 @@ from typing import TYPE_CHECKING
 
 from texlate.export import aexport_document
 from texlate.export.common import ExportError, ExportReport
+from texlate.llm.translator import call_translator
 from texlate.pipeline.config import PipelineCallbacks
-from texlate.xlat.pipeline.translator import call_translator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from texlate.export.common import GlossaryArg
-    from texlate.xlat.pipeline import ChunkResult, Translator
+    from texlate.llm.translator import Translator
+    from texlate.llm.types import ChunkResult
 
 
 class _CancellableTranslator:

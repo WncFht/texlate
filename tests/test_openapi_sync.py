@@ -27,9 +27,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from starlette.testclient import TestClient
 
-from texlate.channels.schema import ChannelInput, ModelEntry, RouteConfig
-from texlate.channels.store import ChannelStore
 from texlate.compile.engine.route import ENGINE_NAMES as ROUTE_ENGINE_NAMES
+from texlate.llm.channels.schema import ChannelInput, ModelEntry, RouteConfig
+from texlate.llm.channels.store import ChannelStore
 from texlate.server import http, runner
 from texlate.server.app import create_app
 from texlate.server.routers.files import _MEDIA

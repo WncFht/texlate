@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from lxml import etree  # ty: ignore[unresolved-import]  # 编译扩展无 stub，同 docx.py
 
+from texlate.core.models import ChunkIn
 from texlate.export.common import (
     ApplyCounts,
     ExportOptions,
@@ -21,7 +22,6 @@ from texlate.export.common import (
 )
 from texlate.export.filters import sanitize_xml_text
 from texlate.export.markers import reconcile_markers
-from texlate.xlat.pipeline import ChunkIn, ChunkResult
 
 from .insert import insert_translation
 from .load import load_epub
@@ -31,7 +31,8 @@ from .units import iter_units
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from texlate.xlat.pipeline import Translator
+    from texlate.llm.translator import Translator
+    from texlate.llm.types import ChunkResult
 
 log = logging.getLogger(__name__)
 

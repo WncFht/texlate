@@ -26,12 +26,12 @@ from starlette.testclient import TestClient
 from texlate.compile.engine import CompRes
 from texlate.compile.texlog import parse_log_text
 from texlate.core.logging import RedactFilter, install_log_scrub, scrub
+from texlate.llm.glossary import Glossary
+from texlate.llm.mock import MockTranslator
 from texlate.pipeline.share import cache_key_for, cache_scope
 from texlate.server.runner import RunContext, Secrets, make_segment_cache
 from texlate.server.store import Store
 from texlate.server.upload import unpack_zip
-from texlate.xlat.glossary import Glossary
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Callable

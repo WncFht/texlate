@@ -8,6 +8,11 @@ import time
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from texlate.core.config import ENV_ENV_JUDGE, env_flag, opt_switch
+from texlate.llm.adapters import adapter_for
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     chunk_error_code,
@@ -35,25 +40,17 @@ from texlate.server.runner.translators import (
     resolve_translator,
 )
 from texlate.server.store import FAILED_DB, PIPE_TO_DB, row_json
-from texlate.xlat.hymt import is_hymt
-from texlate.xlat.pipeline import (
-    ChunkResult,
-    MockTranslator,
-    PipelineConfig,
-    XlatPipeline,
-)
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     import threading
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from texlate.llm.client import UsageRecord
+    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.translator import Translator
     from texlate.server.runner.core import TaskRunner
     from texlate.server.runner.state import WorkingChunks
-    from texlate.xlat.client import UsageRecord
-    from texlate.xlat.pipeline import Translator
-    from texlate.xlat.prompts import PaperPromptPrefix
 
 _FLUSH_N: Final = 8
 _FLUSH_MS: Final = 0.5
@@ -74,7 +71,10 @@ async def apply_env_judge(  # noqa: PLR0913, PLR0917 -- 未知环境判定与持
     ej_on = opt_switch(
         opts, "env_judge", lambda: env_flag(ENV_ENV_JUDGE, default=False)
     )
-    if not ej_on or is_hymt(getattr(translator, "model", "") or ""):
+    if (
+        not ej_on
+        or not adapter_for(getattr(translator, "model", "") or "").supports_system
+    ):
         return set()
     blocked_cids = await collect_blocked_env_cids(scans, translator)
     if not blocked_cids:
@@ -252,12 +252,12 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         auto_glossary_fn=getattr(translator, "auto_glossary_fn", None),
     )
     prefix = None
-    hymt = is_hymt(getattr(translator, "model", "") or "")
-    if isinstance(seg_cache, SegmentCache) and not hymt:
+    plain_only = not adapter_for(getattr(translator, "model", "") or "").supports_system
+    if isinstance(seg_cache, SegmentCache) and not plain_only:
         prefix = seg_cache.bind_document(inputs, config, glossary)
     # bind_document 可能已包好词表缓存写入；只在流水线实际抽词时计时。
     extract = config.auto_glossary_fn
-    if extract is not None and prefix is None and not hymt:
+    if extract is not None and prefix is None and not plain_only:
 
         async def extract_with_progress(texts: list[str]) -> dict[str, str]:
             report("正在提取全文术语")
@@ -292,7 +292,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         cache=cast("Any", seg_cache),
         on_result=on_result,
     )
-    if extract is None or prefix is not None or hymt:
+    if extract is None or prefix is not None or plain_only:
         seg_cache.prewarm(pipe.seg_key(c) for c in inputs)
 
     reported_retries = 0

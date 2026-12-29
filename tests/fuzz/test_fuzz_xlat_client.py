@@ -59,10 +59,10 @@ from _xlatkit import (
 )
 
 from texlate.core.text import scrub
-from texlate.xlat import _dialects as dial
-from texlate.xlat import _errors as errs
-from texlate.xlat import client as cl
-from texlate.xlat.retry import RetryPolicy, _backoff_delay
+from texlate.llm import client as cl
+from texlate.llm import dialects as dial
+from texlate.llm import errors as errs
+from texlate.llm.retry import RetryPolicy, _backoff_delay
 
 if TYPE_CHECKING:
     import random

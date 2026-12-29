@@ -4,9 +4,16 @@ from __future__ import annotations
 
 from conftest import mk_chunk, run_pipeline
 
-from texlate.xlat import pipeline as pl
-from texlate.xlat.validate import Severity, validate_pair
-from texlate.xlat.validate._nets import residual_en_net
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import ChunkResult
+from texlate.llm.validate import (
+    Severity,
+    apply_veto,
+    has_veto,
+    residual_en_net,
+    validate_pair,
+)
 
 _SRC = (
     "Alpha intro sentence. The quick brown fox jumps over the lazy dog "
@@ -339,8 +346,8 @@ class TestRulesRule:
 
 
 class TestVeto:
-    def _result(self, *, status: str = "ok", attempts: int = 1) -> pl.ChunkResult:
-        return pl.ChunkResult(
+    def _result(self, *, status: str = "ok", attempts: int = 1) -> ChunkResult:
+        return ChunkResult(
             chunk_id="c",
             source=_SRC,
             translation=_ZH_ECHO,
@@ -351,7 +358,7 @@ class TestVeto:
 
     def test_fault_shape(self) -> None:
         r = self._result()
-        assert pl.apply_veto(r)
+        assert apply_veto(r)
         assert r.status == "fault"
         assert r.translation == r.source
         assert r.error_kind == "validate"
@@ -361,25 +368,25 @@ class TestVeto:
 
     def test_partial_also_guarded(self) -> None:
         r = self._result(status="partial")
-        assert pl.apply_veto(r)
+        assert apply_veto(r)
         assert r.status == "fault"
         assert r.translation == r.source
 
     def test_skipped_untouched(self) -> None:
         r = self._result(status="skipped")
-        assert not pl.apply_veto(r)
+        assert not apply_veto(r)
         assert r.status == "skipped"
         assert r.translation == _ZH_ECHO
 
     def test_zero_attempts_no_error_kind(self) -> None:
         # 缓存命中形（attempts=0）不记 validate——没发请求不算非-auth 证据
         r = self._result(attempts=0)
-        assert pl.apply_veto(r)
+        assert apply_veto(r)
         assert r.status == "fault"
         assert r.error_kind == ""
 
     def test_clean_translation_passes(self) -> None:
-        r = pl.ChunkResult(
+        r = ChunkResult(
             chunk_id="c",
             source=_SRC,
             translation=_CLEAN_ZH,
@@ -387,12 +394,12 @@ class TestVeto:
             status="ok",
             attempts=1,
         )
-        assert not pl.apply_veto(r)
+        assert not apply_veto(r)
         assert r.status == "ok"
 
     def test_has_veto_merge(self) -> None:
-        assert pl.has_veto(_SRC, _ZH_ECHO)
-        assert not pl.has_veto(_SRC, "全部中文没有残留。")
+        assert has_veto(_SRC, _ZH_ECHO)
+        assert not has_veto(_SRC, "全部中文没有残留。")
 
 
 class _HalfEcho:
@@ -425,11 +432,11 @@ class TestCache:
         """旧版写入侧放行过的残英条目：命中即清 + 落回重翻自愈。"""
         cache: dict[str, str] = {}
         c = mk_chunk(_SRC, "c1")
-        pipe = pl.XlatPipeline(translator=pl.MockTranslator(), cache=cache)
+        pipe = XlatPipeline(translator=MockTranslator(), cache=cache)
         key = pipe.seg_key(c)
         cache[key] = _ZH_ECHO
 
-        t2 = pl.MockTranslator()
+        t2 = MockTranslator()
         out = run_pipeline([c], translator=t2, cache=cache, validator=lambda _s, _z: "")
         assert t2.calls  # 毒条目被逐 → 真实重翻
         assert out[0].status == "ok"
@@ -438,7 +445,7 @@ class TestCache:
     def test_cache_store_rejects_residual_en(self) -> None:
         """写入侧直测：残英译文拒存，干净译文照常入库。"""
         cache: dict[str, str] = {}
-        pipe = pl.XlatPipeline(translator=pl.MockTranslator(), cache=cache)
+        pipe = XlatPipeline(translator=MockTranslator(), cache=cache)
         c = mk_chunk(_SRC, "c")
         pipe._cache_store(c, _ZH_ECHO)  # noqa: SLF001
         assert cache == {}

@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING, Any
 from _xlatkit import chat_payload, json_resp, mock_client
 
 from texlate.core.models import ChunkIn
-from texlate.xlat import hymt
-from texlate.xlat.pipeline import GatewayTranslator, PipelineConfig, XlatPipeline
-from texlate.xlat.validate import pair_feedback
+from texlate.llm import hymt
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.translator import GatewayTranslator
+from texlate.llm.types import PipelineConfig
+from texlate.llm.validate import pair_feedback
 
 if TYPE_CHECKING:
     import httpx

@@ -12,8 +12,9 @@ from docx import Document
 
 from texlate.export import aexport_document
 from texlate.export.common import _translator_model
-from texlate.xlat.client import ChatClient
-from texlate.xlat.pipeline import GatewayTranslator, MockTranslator
+from texlate.llm.client import ChatClient
+from texlate.llm.mock import MockTranslator
+from texlate.llm.translator import GatewayTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path

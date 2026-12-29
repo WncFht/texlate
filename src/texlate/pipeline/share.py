@@ -34,14 +34,14 @@ from texlate.core.config import (
 )
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.text import CJK_RX, append_jsonl
+from texlate.llm.prompts import PROMPT_VERSION
+from texlate.llm.validate import validate_pair
 from texlate.pipeline.config import (
     RepairPolicy,
     ShareRejectError,
     context_guidance_of,
     front_matter_of,
 )
-from texlate.xlat.prompts import PROMPT_VERSION
-from texlate.xlat.validate import validate_pair
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

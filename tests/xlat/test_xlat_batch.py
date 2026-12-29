@@ -1,6 +1,6 @@
 """batch：装箱边界 / 编号协议解析 / @@ 兜底 / 整批退单翻信号 / 超大块切分。"""
 
-from texlate.xlat import batch
+from texlate.llm import batch
 
 
 class TestPackBatches:

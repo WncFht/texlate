@@ -20,7 +20,7 @@ from fastapi import Request, Response  # noqa: TC002
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.channels.validate import validate_model
+from texlate.llm.channels.validate import validate_model
 from texlate.pipeline.config import FRONT_MATTER_NAMES
 from texlate.pipeline.share import (
     REQUIRED_ARTIFACTS,

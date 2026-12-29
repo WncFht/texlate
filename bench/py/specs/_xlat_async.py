@@ -18,17 +18,19 @@ _bootstrap.ensure()
 
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import reconstruct
+from texlate.llm.resid import SweepOpts
+from texlate.llm.resid import sweep_tree as _resid_sweep_tree
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline.config import delivered
 from texlate.pipeline.config import scan_tree as _scan_tree
-from texlate.xlat.pipeline import PipelineConfig, XlatPipeline
-from texlate.xlat.resid import SweepOpts
-from texlate.xlat.resid import sweep_tree as _resid_sweep_tree
-from texlate.xlat.state import StateStore
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from texlate.llm.types import PipelineConfig
 
 
 async def translate_tree_async(

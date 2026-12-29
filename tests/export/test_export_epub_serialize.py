@@ -20,7 +20,7 @@ from bs4 import BeautifulSoup
 from lxml import etree
 
 from texlate.export.epub import _sanitize_dom, atranslate_epub
-from texlate.xlat.pipeline import MockTranslator
+from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -22,6 +22,17 @@ from texlate.latex.reconstruct import (
     strip_seq_marks,
     tlxs_id,
 )
+from texlate.llm import prompts
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.sent_groups import (
+    annotate_source_sentences,
+    parse_sentence_groups,
+    strip_sentence_markers,
+    valid_sent_groups,
+)
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline._artifacts import _scrub_imbalanced_marks
 from texlate.pipeline._revision import (
     load_revision,
@@ -41,17 +52,6 @@ from texlate.server.runner.state import (
     flush_chunk_updates,
 )
 from texlate.server.store import Store
-from texlate.xlat import prompts
-from texlate.xlat.mock import MockTranslator
-from texlate.xlat.pipeline import ChunkResult, PipelineConfig, XlatPipeline
-from texlate.xlat.sent_groups import (
-    annotate_source_sentences,
-    parse_sentence_groups,
-    strip_sentence_markers,
-    valid_sent_groups,
-)
-from texlate.xlat.state import ChunkRecord
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -515,15 +515,15 @@ class TestRevisionSentGroups:
         assert loaded_sg[0]["sent_groups"] == sg
 
     def test_chunk_record_roundtrip_and_omits_when_none(self) -> None:
-        rec_none = ChunkRecord(chunk_id="c0", source="a", translation="甲")
+        rec_none = ChunkResult(chunk_id="c0", source="a", translation="甲")
         assert "sent_groups" not in rec_none.as_dict()
-        rec_sg = ChunkRecord(
+        rec_sg = ChunkResult(
             chunk_id="c1",
             source="One. Two.",
             translation="一。二。",
             sent_groups=[[0, 4, 0, 2], [5, 9, 2, 4]],
         )
-        restored = ChunkRecord.from_dict(rec_sg.as_dict())
+        restored = ChunkResult.from_dict(rec_sg.as_dict())
         assert restored.sent_groups == [[0, 4, 0, 2], [5, 9, 2, 4]]
 
 
@@ -621,7 +621,7 @@ class TestServerStoreAndInvalidation:
             bridge = DBStateBridge(store, tid)
             sg2 = [[0, 10, 0, 3], [11, 20, 3, 7]]
             bridge.record(
-                ChunkRecord(
+                ChunkResult(
                     chunk_id="c0",
                     source=base_row["src_text"],
                     translation="一二。四五六。",

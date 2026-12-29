@@ -29,14 +29,12 @@ from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.prepare import prepare_common
 
 normalize_project = prepare_common
+from texlate.llm.authgate import AuthTrippedError
+from texlate.llm.retry import RetryPolicy
+from texlate.llm.translator import GatewayTranslator
+from texlate.llm.types import PipelineConfig
+from texlate.llm.validate import validate_pair
 from texlate.pipeline.config import scan_tree as _scan_tree
-from texlate.xlat.pipeline import (
-    AuthTrippedError,
-    GatewayTranslator,
-    PipelineConfig,
-    RetryPolicy,
-)
-from texlate.xlat.validate import validate_pair
 
 # ---------------------------------------------------------------- stage: xlat
 

@@ -16,7 +16,7 @@ from conftest import (
 from starlette.testclient import TestClient
 
 from texlate.arxiv.cache import SourceCache
-from texlate.xlat.pipeline import MockTranslator
+from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 from pydantic import ValidationError
 
-from texlate import channels as ch
-from texlate.channels import probe as probe_mod
-from texlate.server.auth import routed_auth
-from texlate.xlat._dialects import ChatResult, Usage
-from texlate.xlat._errors import (
+from texlate.llm import channels as ch
+from texlate.llm.channels import probe as probe_mod
+from texlate.llm.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
+from texlate.llm.dialects import ChatResult, Usage
+from texlate.llm.errors import (
     AuthError,
     BillingError,
     ChatError,
@@ -29,7 +29,7 @@ from texlate.xlat._errors import (
     EndpointNotFoundError,
     RetryableHTTPError,
 )
-from texlate.xlat.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
+from texlate.server.auth import routed_auth
 
 if TYPE_CHECKING:
     from pathlib import Path

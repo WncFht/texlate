@@ -11,7 +11,7 @@ import hashlib
 import re
 import string
 
-from texlate.xlat.placeholders import is_placeholder_only
+from texlate.llm.placeholders import is_placeholder_only
 
 #: 零宽/软连字符：留在文档里，从送模型文本剥掉（软连字符把词切成半 token）
 _INVISIBLE_CHARS_RE = re.compile("[\\u00ad\\u200b\\ufeff]")

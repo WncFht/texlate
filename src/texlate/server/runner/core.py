@@ -18,11 +18,12 @@ from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 from texlate.arxiv.cache import SourceCache
 from texlate.arxiv.unpack import UnpackError
-from texlate.channels import ChannelStore
 from texlate.compile.engine import InjectRejectError
 from texlate.core.config import translator_mode
 from texlate.core.logging import scrub
 from texlate.export.common import ExportError
+from texlate.llm.channels import ChannelStore
+from texlate.llm.client import AuthError, ChatError, RetryableHTTPError
 from texlate.pipeline.config import (
     BuildArtifacts,
     RouteRejectError,
@@ -57,7 +58,6 @@ from texlate.server.store import (
     Store,
     row_json,
 )
-from texlate.xlat.client import AuthError, ChatError, RetryableHTTPError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -65,9 +65,9 @@ if TYPE_CHECKING:
 
     from texlate.arxiv.fetch import Fetcher
     from texlate.compile.engine import Engine
+    from texlate.llm.translator import Translator
     from texlate.server.events import EventBus
     from texlate.server.store import RevisionInput
-    from texlate.xlat.pipeline import Translator
 
 log = logging.getLogger(__name__)
 _T = TypeVar("_T")

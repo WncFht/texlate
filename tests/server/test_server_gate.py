@@ -17,7 +17,7 @@ import pytest
 from conftest import MINI_TEX, make_app, refused_base_url, upload
 from starlette.testclient import TestClient
 
-from texlate.channels.validate import validate_model
+from texlate.llm.channels.validate import validate_model
 from texlate.pipeline.share import (
     _ARTIFACT_MAX,
     SHARE_FORMAT,

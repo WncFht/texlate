@@ -13,7 +13,7 @@ from specs import _bootstrap
 
 _bootstrap.ensure()
 
-from texlate.xlat import validate as rules
+from texlate.llm import validate as rules
 
 VOCAB = (  # noqa: SIM905 — 紧凑词表，200 元素 list 字面量反而难读
     "研究 方法 结果 模型 数据 分析 实验 表明 本文 提出 算法 网络 训练 参数 "

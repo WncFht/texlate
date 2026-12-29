@@ -12,6 +12,11 @@ from texlate.core.config import ENV_COMPILE_TIMEOUT, env_float, opt_switch
 from texlate.core.fs import sha256_file
 from texlate.core.logging import scrub
 from texlate.core.sent_split import normalize_sent_groups
+from texlate.llm.client import normalize_base_url
+from texlate.llm.glossary import _default_user_path as user_glossary_path
+from texlate.llm.prompts import PROMPT_VERSION, document_prefix
+from texlate.llm.state import StateStore
+from texlate.llm.types import ChunkResult
 from texlate.pipeline.config import (
     chunk_error_code,
     context_guidance_of,
@@ -29,22 +34,18 @@ from texlate.server.settings import (
     DEFAULT_COMPILE_TIMEOUT_S,
 )
 from texlate.server.store import DB_TO_PIPE, FAILED_DB, PIPE_TO_DB, row_json
-from texlate.xlat.client import normalize_base_url
-from texlate.xlat.glossary import _default_user_path as user_glossary_path
-from texlate.xlat.prompts import PROMPT_VERSION, document_prefix
-from texlate.xlat.state import ChunkRecord, StateStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from texlate.channels.routing import RoutedChannel
     from texlate.core.models import ChunkIn
+    from texlate.llm.channels.routing import RoutedChannel
+    from texlate.llm.glossary import Glossary
+    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.types import PipelineConfig
     from texlate.server.auth import AuthContext
     from texlate.server.store import Store
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import PipelineConfig
-    from texlate.xlat.prompts import PaperPromptPrefix
 
 #: 各阶段进度区间（取源 / 解析 / 翻译 / 编译）。
 PROGRESS: Final[dict[str, tuple[int, int]]] = {
@@ -227,12 +228,12 @@ class DBStateBridge:
         self._task_id = task_id
         self._rows = rows
         self._state_dir = state_dir
-        self.buffer: list[ChunkRecord] = []
+        self.buffer: list[ChunkResult] = []
 
-    def load(self) -> tuple[set[str], dict[str, ChunkRecord]]:
+    def load(self) -> tuple[set[str], dict[str, ChunkResult]]:
         """加载已持久化的分块状态行，返回 ``(已完成 ID 集合, 记录字典)``。"""
         completed: set[str] = set()
-        recs: dict[str, ChunkRecord] = {}
+        recs: dict[str, ChunkResult] = {}
         rows = (
             self._rows
             if self._rows is not None
@@ -250,13 +251,12 @@ class DBStateBridge:
                 warnings = json.loads(r["warnings"]) if r.get("warnings") else []
             except (TypeError, ValueError):
                 warnings = []
-            rec = ChunkRecord(
+            rec = ChunkResult(
                 chunk_id=r["chunk_id"],
                 source=r["src_text"],
                 translation=r["translation"] or "",
                 status=DB_TO_PIPE[status],
                 kind=r["kind"],
-                skipped=(status == "fallback_orig"),
                 attempts=attempts,
                 warnings=warnings,
                 sent_groups=normalize_sent_groups(r.get("sent_groups")),
@@ -266,7 +266,7 @@ class DBStateBridge:
                 completed.add(rec.chunk_id)
         return completed, recs
 
-    def record(self, rec: ChunkRecord, *, error: dict[str, Any] | None = None) -> None:
+    def record(self, rec: ChunkResult, *, error: dict[str, Any] | None = None) -> None:
         """将单个分块结果暂存到缓冲区，待下次批量刷盘。"""
         del error
         self.buffer.append(rec)

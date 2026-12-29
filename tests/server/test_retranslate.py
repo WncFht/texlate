@@ -20,9 +20,9 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
+from texlate.llm.client import ChatError
+from texlate.llm.mock import MockTranslator
 from texlate.server.store import Store
-from texlate.xlat.client import ChatError
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

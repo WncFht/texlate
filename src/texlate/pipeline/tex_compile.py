@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
     from texlate.compile.fixops.types import LlmHook
     from texlate.latex.model import ScanResult
-    from texlate.xlat.prompts import PaperPromptPrefix
+    from texlate.llm.prompts import PaperPromptPrefix
 
     Rescue = Callable[
         [

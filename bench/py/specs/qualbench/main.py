@@ -226,7 +226,7 @@ def _factory():
     nslots=2 对齐旧 --concurrency 默认（网关 decode ~550 tok/s 自限）。"""
     from kernel import paid as paidmod
 
-    from texlate.xlat.client import env_key_for_url
+    from texlate.llm.client import env_key_for_url
 
     key = env_key_for_url(DEFAULT_BASE_URL)
 
@@ -283,8 +283,8 @@ spec = Spec(
     code_deps=[
         "src/texlate/xlat/client.py",
         "src/texlate/xlat/_errors.py",
-        "src/texlate/xlat/_dialects.py",
-        "src/texlate/xlat/_discovery.py",
+        "src/texlate/llm/dialects.py",
+        "src/texlate/llm/discovery.py",
         "bench/py/specs/_shared.py",
         "bench/py/specs/qualbench/const.py",
         "bench/py/specs/qualbench/judge.py",

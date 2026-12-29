@@ -32,7 +32,7 @@ from collections import Counter
 import pytest
 from _fuzzkit import fuzz_rng, soup_join
 
-from texlate.xlat.validate import (
+from texlate.llm.validate import (
     STRUCT_CMDS,
     VETO_NETS,
     Issue,
@@ -43,14 +43,12 @@ from texlate.xlat.validate import (
     _key_multiset,
     _lex,
     _math_profile,
-    validate_pair,
-)
-from texlate.xlat.validate._nets import (
     bare_cs_net,
     dangerous_cs_net,
     name_list_prose,
     ph_in_cs_net,
     residual_en_net,
+    validate_pair,
 )
 
 _RULES = {

@@ -11,7 +11,7 @@ from specs import _bootstrap
 
 _bootstrap.ensure()
 
-from texlate.xlat.validate import Severity, validate_pair
+from texlate.llm.validate import Severity, validate_pair
 
 PROBES: list[dict] = [
     {

@@ -36,8 +36,8 @@ def _judge_call(
     （swe-2-max 失败可静默换 swe-2-medium——被禁同型）。响应 model 与
     请求不符 → judge_error 不记账。返回形态对齐旧 call_judge：
     content/reasoning_chars/finish/seconds/tok_in/tok_out 或 {error}。"""
-    from texlate.xlat._dialects import ChatOptions
-    from texlate.xlat._errors import ChatError
+    from texlate.llm.dialects import ChatOptions
+    from texlate.llm.errors import ChatError
 
     messages = [
         {"role": "system", "content": JUDGE_SYSTEM},

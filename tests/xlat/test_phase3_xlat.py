@@ -9,14 +9,16 @@ from typing import TYPE_CHECKING
 import pytest
 
 from texlate.core.models import ChunkIn
-from texlate.xlat import autogloss as ag
-from texlate.xlat import batch as xb
-from texlate.xlat import client as cl
-from texlate.xlat import pipeline as pl
-from texlate.xlat import prompts, resid
-from texlate.xlat import retry as rt
-from texlate.xlat.pipeline import repair as rp
-from texlate.xlat.validate import _ECHO_SIGS, Severity, validate_pair
+from texlate.llm import autogloss as ag
+from texlate.llm import batch as xb
+from texlate.llm import client as cl
+from texlate.llm import prompts, resid
+from texlate.llm import repair as rp
+from texlate.llm import retry as rt
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import SINGLE_TRUNC_FALLBACK_MAX_TOKENS, PipelineConfig
+from texlate.llm.validate import _ECHO_SIGS, Severity, validate_pair
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -163,7 +165,7 @@ class TestResidPhase3:
         )
         tex = tmp_path / "tab.tex"
         tex.write_text(raw, encoding="utf-8")
-        tr = pl.MockTranslator()
+        tr = MockTranslator()
 
         m1 = asyncio.run(resid.sweep_tree(tmp_path, tr, target_lang="en"))
         m2 = asyncio.run(
@@ -265,7 +267,7 @@ class TestRepairBudgetAndConcurrency:
         assert rp.MAX_REPAIR_CALLS_PER_CHUNK == 5  # noqa: PLR2004
         slots_called = False
 
-        class _OnlySlotsPasses(pl.MockTranslator):
+        class _OnlySlotsPasses(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -297,7 +299,7 @@ class TestRepairBudgetAndConcurrency:
             "Second sentence with [[CITE_2]] citation."
         )
         res = asyncio.run(
-            pl.XlatPipeline(_OnlySlotsPasses()).run([ChunkIn("c1", src, "para")])
+            XlatPipeline(_OnlySlotsPasses()).run([ChunkIn("c1", src, "para")])
         )
         assert slots_called
         assert res[0].status == "partial"
@@ -310,7 +312,7 @@ class TestRepairBudgetAndConcurrency:
         max_in_flight = 0
         right_seen = False
 
-        class _ConcurrentTruncTr(pl.MockTranslator):
+        class _ConcurrentTruncTr(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -338,7 +340,7 @@ class TestRepairBudgetAndConcurrency:
                     right_seen = True
                 if (
                     "LEFT_PART" in body
-                    and max_tokens < pl.SINGLE_TRUNC_FALLBACK_MAX_TOKENS
+                    and max_tokens < SINGLE_TRUNC_FALLBACK_MAX_TOKENS
                 ):
                     # 左半在默认预算截断，会消耗自己的第 2 次子预算走 16k 兜底；
                     # 对称子预算确保左半绝不抢占右半额度
@@ -358,7 +360,7 @@ class TestRepairBudgetAndConcurrency:
             "RIGHT_PART describes the decoder layers in detail."
         )
         res = asyncio.run(
-            pl.XlatPipeline(_ConcurrentTruncTr()).run([ChunkIn("c1", src, "para")])
+            XlatPipeline(_ConcurrentTruncTr()).run([ChunkIn("c1", src, "para")])
         )
         assert max_in_flight == 2  # noqa: PLR2004
         assert right_seen
@@ -369,7 +371,7 @@ class TestRepairBudgetAndConcurrency:
         in_flight = 0
         max_in_flight = 0
 
-        class _BatchMemberDegradeSpy(pl.MockTranslator):
+        class _BatchMemberDegradeSpy(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -403,13 +405,13 @@ class TestRepairBudgetAndConcurrency:
             ChunkIn("c1", "First item with [[MATH_1]].", "para"),
             ChunkIn("c2", "Second item with [[MATH_2]].", "para"),
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=limit,
             batch_max_chars=12000,
             batch_min_chars=12000,
         )
         res = asyncio.run(
-            pl.XlatPipeline(_BatchMemberDegradeSpy(), config=cfg).run(chunks)
+            XlatPipeline(_BatchMemberDegradeSpy(), config=cfg).run(chunks)
         )
         assert all(r.status == "ok" for r in res)
         assert max_in_flight == limit
@@ -424,7 +426,7 @@ class TestPhase3SpeedAndCleanups:
         sent_lens: list[int] = []
         trunc_count = 0
 
-        class _TruncOver4000(pl.MockTranslator):
+        class _TruncOver4000(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -459,13 +461,13 @@ class TestPhase3SpeedAndCleanups:
         chunks = [
             ChunkIn(f"b{i}", f"Chunk {i} " + ("word " * 298), "para") for i in range(12)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=1,
             batch_max_chars=6500,
             batch_min_chars=2500,
             batch_max_items=4,
         )
-        pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
+        pipe = XlatPipeline(_TruncOver4000(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
         assert all(r.status == "ok" for r in res)
         # 首次截断即按 0.75 温和缩批，后续批直接预二分，0 次额外截断
@@ -477,7 +479,7 @@ class TestPhase3SpeedAndCleanups:
         """首次多成员批截断即按 0.75 温和收缩有效批上限，自适应预算下全量健康完成。"""
         trunc_count = 0
 
-        class _OneHardBatchTr(pl.MockTranslator):
+        class _OneHardBatchTr(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -516,13 +518,13 @@ class TestPhase3SpeedAndCleanups:
             )
             for i in range(28)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=1,
             batch_max_chars=6500,
             batch_min_chars=2500,
             batch_max_items=4,
         )
-        pipe = pl.XlatPipeline(_OneHardBatchTr(), config=cfg)
+        pipe = XlatPipeline(_OneHardBatchTr(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
         assert trunc_count == 1
         assert pipe._effective_batch_chars < cfg.batch_max_chars  # noqa: SLF001
@@ -550,8 +552,7 @@ class TestPhase3SpeedAndCleanups:
             (rt, "_stage_slots"),
             (rt, "_split_lines_scoped"),
             (rt, "SLOTS_MAX_ROUNDS"),
-            (pl, "translate_with_ladder"),
-            (pl.XlatPipeline, "_system_prompt"),
+            (XlatPipeline, "_system_prompt"),
             (prompts, "build_system_prompt"),
             (prompts, "corrector_system_prompt"),
             (prompts, "corrector_user_prompt"),
@@ -600,7 +601,7 @@ class TestBudgetPreBisectAndMaxTokensFloor:
         """默认 max_tokens=8192 下，20 个 12k 批截断缩批后全量预二分至 4×3k，零预算误杀。"""
         trunc_calls = 0
 
-        class _TruncOver4000(pl.MockTranslator):
+        class _TruncOver4000(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -635,13 +636,13 @@ class TestBudgetPreBisectAndMaxTokensFloor:
         chunks = [
             ChunkIn(f"p{i}", f"Chunk {i} " + ("word " * 598), "para") for i in range(80)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=1,
             batch_max_chars=12500,
             batch_min_chars=2500,
             batch_max_items=4,
         )
-        pipe = pl.XlatPipeline(_TruncOver4000(), config=cfg)
+        pipe = XlatPipeline(_TruncOver4000(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
 
         assert all(r.status == "ok" for r in res)
@@ -656,10 +657,8 @@ class TestBudgetPreBisectAndMaxTokensFloor:
     def test_single_oversized_chunk_does_not_pre_bisect_or_credit(self) -> None:
         """单块超过 _effective_batch_chars 直接走单块路径，不递归预二分也不虚增配额。"""
         chunks = [ChunkIn("big", "Alpha " * 700, "para")]
-        cfg = pl.PipelineConfig(
-            concurrency=1, batch_max_chars=12000, batch_min_chars=500
-        )
-        pipe = pl.XlatPipeline(pl.MockTranslator(), config=cfg)
+        cfg = PipelineConfig(concurrency=1, batch_max_chars=12000, batch_min_chars=500)
+        pipe = XlatPipeline(MockTranslator(), config=cfg)
         pipe._effective_batch_chars = 1000  # noqa: SLF001
         res = asyncio.run(pipe.run(chunks))
         assert len(res) == 1
@@ -670,7 +669,7 @@ class TestBudgetPreBisectAndMaxTokensFloor:
         """非预二分的错误二分绝不调用 credit_pre_bisect，重试风暴仍被初始 BudgetGuard 严锁。"""
         calls = 0
 
-        class _AlwaysMalformedTr(pl.MockTranslator):
+        class _AlwaysMalformedTr(MockTranslator):
             async def translate(self, **_kw: object) -> str:
                 nonlocal calls
                 calls += 1
@@ -678,13 +677,13 @@ class TestBudgetPreBisectAndMaxTokensFloor:
                 raise cl.MalformedResponseError(msg)
 
         chunks = [ChunkIn(f"m{i}", f"Healthy text {i}.", "para") for i in range(4)]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=1,
             batch_max_chars=12000,
             batch_min_chars=100,
             batch_max_items=4,
         )
-        pipe = pl.XlatPipeline(_AlwaysMalformedTr(), config=cfg)
+        pipe = XlatPipeline(_AlwaysMalformedTr(), config=cfg)
         res = asyncio.run(pipe.run(chunks))
         assert all(r.status != "ok" for r in res)
         # 1 个初始批 → base = max(24, 3*1+12) = 24；全程无预二分，max_calls 绝不扩张

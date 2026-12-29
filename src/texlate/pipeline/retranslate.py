@@ -13,7 +13,12 @@ from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.fs import copytree_asset_links
 from texlate.core.sent_split import normalize_sent_groups
+from texlate.llm.client import usage_stage
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline._artifacts import compile_en_pdf, package_and_publish
+from texlate.pipeline._chunks import chunk_to_in
 from texlate.pipeline._overlay import apply_fix_overlay
 from texlate.pipeline._pdf_refs import copy_build_pdf
 from texlate.pipeline._revision import (
@@ -42,14 +47,6 @@ from texlate.pipeline.tex_compile import (
     _seq_marks_enabled,
     need_native_en_pdf,
 )
-from texlate.xlat.client import usage_stage
-from texlate.xlat.pipeline import (
-    ChunkResult,
-    PipelineConfig,
-    XlatPipeline,
-    chunk_to_in,
-)
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -57,9 +54,9 @@ if TYPE_CHECKING:
 
     from texlate.compile.judge import Verdict
     from texlate.latex.model import ScanResult
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import Translator
-    from texlate.xlat.prompts import PaperPromptPrefix
+    from texlate.llm.glossary import Glossary
+    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)
 

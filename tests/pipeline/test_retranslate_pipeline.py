@@ -14,12 +14,12 @@ import pytest
 from conftest import MINI_TEX, RecordingEngine, failing_engine
 
 from texlate.compile.fixloop import FixOutcome
+from texlate.llm.client import ChatError
+from texlate.llm.mock import MockTranslator
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
 from texlate.pipeline.retranslate import RetranslateResult, retranslate_chunk
 from texlate.pipeline.tex import capture_fix_overlay, parse_base, run_tex_pipeline
 from texlate.pipeline.tex_compile import build_revision, replay_revision
-from texlate.xlat.client import ChatError
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path

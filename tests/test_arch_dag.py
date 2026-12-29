@@ -27,17 +27,17 @@ SRC_ROOT: Final = Path(__file__).resolve().parent.parent / "src" / "texlate"
 
 #: L1 隔离禁令表：包名 → 禁止依赖的顶层包名集合（含上层 L2 ``pipeline`` 与 L3 ``server``/``cli``）。
 L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
-    "channels": frozenset(
+    "llm": frozenset(
         {"arxiv", "latex", "compile", "export", "pipeline", "server", "cli"}
     ),
     "compile": frozenset(
-        {"arxiv", "xlat", "pipeline", "repair", "pipecore", "server", "cli", "e2e"}
+        {"arxiv", "llm", "pipeline", "repair", "pipecore", "server", "cli", "e2e"}
     ),
     "latex": frozenset(
-        {"arxiv", "xlat", "compile", "export", "pipeline", "server", "cli"}
+        {"arxiv", "llm", "compile", "export", "pipeline", "server", "cli"}
     ),
     "arxiv": frozenset(
-        {"latex", "xlat", "compile", "export", "pipeline", "server", "cli"}
+        {"latex", "llm", "compile", "export", "pipeline", "server", "cli"}
     ),
     "export": frozenset(
         {
@@ -53,7 +53,6 @@ L1_FORBIDDEN: Final[dict[str, frozenset[str]]] = {
             "cli",
         }
     ),
-    "xlat": frozenset({"arxiv", "compile", "export", "pipeline", "server", "cli"}),
 }
 
 #: L2 隔离禁令表：唯一编排层 ``pipeline`` 严禁依赖 L3（``server`` / ``cli``）。
@@ -75,6 +74,9 @@ FORBIDDEN_PATHS: Final = (
     "compile/engine/_tectonic.py",
     "compile/engine/_xelatex",
     "validate",
+    "channels",
+    "xlat",
+    "llm/pipeline",
     "xlat/intercept.py",
     "align.py",
     "server/seqpos",

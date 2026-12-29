@@ -13,13 +13,15 @@ from docx.oxml.ns import qn
 
 from texlate.export import aexport_document, aexport_docx, aexport_epub
 from texlate.export.common import STUB_ONLY_RE, target_lang_name
-from texlate.xlat.pipeline import MockTranslator
-from texlate.xlat.placeholders import STUB_ONLY_RX
+from texlate.llm.mock import MockTranslator
+from texlate.llm.placeholders import STUB_ONLY_RX
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+
+    from texlate.llm.types import ChunkResult
 
 
 def _make_docx(path: Path, texts: list[str]) -> Path:
@@ -187,7 +189,6 @@ def test_docx_does_not_run_epub_tag_reconciliation(
 ) -> None:
     """DOCX 默认不启用 EPUB ``[[TAG_n]]`` 调和与宽松校验器。"""
     import texlate.export.common as export_common  # noqa: PLC0415
-    from texlate.xlat.pipeline import ChunkResult  # noqa: PLC0415
 
     calls = 0
 

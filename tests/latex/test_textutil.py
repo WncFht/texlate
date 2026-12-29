@@ -23,7 +23,7 @@ from texlate.core.texscan import (
     mask_comments,
     mask_tex,
 )
-from texlate.xlat.validate._nets import (
+from texlate.llm.validate import (
     bare_cs_net,
     lev_capped,
 )

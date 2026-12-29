@@ -12,7 +12,7 @@ from texlate.latex.reconstruct import (
     validate_result,
 )
 from texlate.latex.reconstruct.fix import _scan_dmath_tail
-from texlate.xlat import placeholders, prompts
+from texlate.llm import placeholders, prompts
 
 _DOC = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"
 

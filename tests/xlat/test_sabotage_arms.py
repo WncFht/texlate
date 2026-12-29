@@ -27,14 +27,12 @@ emb = pytest.importorskip(
     "specs._sabotage"
 )  # e2e_mock_bench 死后正身（Mode B/C 唯一事实源）
 
+from texlate.core.models import ChunkIn  # noqa: E402
 from texlate.latex.placeholder import PH_RX  # noqa: E402
-from texlate.xlat.pipeline import (  # noqa: E402
-    ChunkIn,
-    ChunkResult,
-    XlatPipeline,
-    _mock_translate_text,
-)
-from texlate.xlat.placeholders import encode_newlines  # noqa: E402
+from texlate.llm.mock import _mock_translate_text  # noqa: E402
+from texlate.llm.placeholders import encode_newlines  # noqa: E402
+from texlate.llm.runner import XlatPipeline  # noqa: E402
+from texlate.llm.types import ChunkResult  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -270,7 +268,7 @@ class TestEndToEnd:
 
     def test_pipeline_rules_catches_sabotage(self) -> None:
         """真 rules 校验器下破坏块三振回退 → caught 不 escaped（产品链自证）。"""
-        from texlate.xlat.validate import (  # noqa: PLC0415 -- 延迟到用点：重链
+        from texlate.llm.validate import (  # noqa: PLC0415 -- 延迟到用点：重链
             validate_pair,
         )
 
@@ -292,7 +290,7 @@ class TestResumeRecheck:
 
     def test_resume_retries_dropped_placeholder(self, tmp_path: Path) -> None:
         """丢失占位符未交付，续跑再次尝试。"""
-        from texlate.xlat.state import StateStore  # noqa: PLC0415
+        from texlate.llm.state import StateStore  # noqa: PLC0415
 
         seg = _seg_of_kind("drop_ph", "Resume probe")
         chunks = [ChunkIn(chunk_id="0:0", content=seg, kind="para")]

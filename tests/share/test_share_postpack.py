@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING
 
 from conftest import MINI_TEX, mk_task_row
 
+from texlate.llm.prompts import PROMPT_VERSION
 from texlate.pipeline.share import REQUIRED_ARTIFACTS, index_lookup, unpack_share
 from texlate.server.settings import share_dir
 from texlate.server.store import new_task_id
-from texlate.xlat.prompts import PROMPT_VERSION
 
 if TYPE_CHECKING:
     from pathlib import Path

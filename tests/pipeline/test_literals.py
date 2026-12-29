@@ -9,11 +9,11 @@ import pytest
 
 from texlate.latex import parse_tex, reconstruct, validate_result, validate_translation
 from texlate.latex.literals import protect_literals
+from texlate.llm import hymt
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline._revision import load_revision, plan_rows, save_revision
 from texlate.pipeline.tex_base import build_chunk_inputs, parse_base
-from texlate.xlat import hymt
-from texlate.xlat.pipeline import XlatPipeline
-from texlate.xlat.validate.main import pair_feedback
 
 if TYPE_CHECKING:
     from pathlib import Path

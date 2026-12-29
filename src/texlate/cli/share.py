@@ -190,7 +190,7 @@ def _share_glossary_hash(
     读失败策略）单源在 ``share.glossary_content_hash``——此处仅保留
     CLI 侧解析策略（``expanduser`` 直收绝对/相对路径、死径即拒）。
     """
-    from texlate.xlat.glossary import (  # noqa: PLC0415 -- share 子命令局部依赖
+    from texlate.llm.glossary import (  # noqa: PLC0415 -- share 子命令局部依赖
         _default_user_path,
     )
 

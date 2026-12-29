@@ -124,7 +124,7 @@ class TestGetPut:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """渠道级冷却中 → cooling 出 id；pin 冷却渠道 → active_id 空（无路由）。"""
-        from texlate import channels as ch  # noqa: PLC0415
+        from texlate.llm import channels as ch  # noqa: PLC0415
 
         cd = ch.Cooldowns()
         monkeypatch.setattr(ch, "cooldowns", cd)
@@ -217,7 +217,7 @@ class TestPresets:
 class TestProbe:
     def _stub(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         """打桩路由面 probe_channel；返回调用记录表。"""
-        from texlate.channels import ProbeReport  # noqa: PLC0415
+        from texlate.llm.channels import ProbeReport  # noqa: PLC0415
 
         calls: list[dict[str, Any]] = []
 

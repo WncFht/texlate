@@ -14,7 +14,7 @@
 import pytest
 from conftest import _issues
 
-from texlate.xlat.validate import _ECHO_SIGS, Severity, validate_pair
+from texlate.llm.validate import _ECHO_SIGS, Severity, validate_pair
 
 # ---------------------------------------------------------------- protocol_echo
 
@@ -293,7 +293,7 @@ def test_bibitem_anchor_regression() -> None:
 
 
 def test_reference_prompt_echo() -> None:
-    from texlate.xlat.prompts import binding_hints  # noqa: PLC0415
+    from texlate.llm.prompts import binding_hints  # noqa: PLC0415
 
     source = "The loss is [[MATH_1]]."
     ref = binding_hints([(source, {"[[MATH_1]]": "$L$"})])

@@ -6,7 +6,9 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.channels import (
+from texlate.core.config import opt_switch, translator_mode
+from texlate.llm.adapters import adapter_for
+from texlate.llm.channels import (
     ChannelRecord,
     ChannelStore,
     ModelEntry,
@@ -15,17 +17,8 @@ from texlate.channels import (
     local_model_name,
     wire_model,
 )
-from texlate.channels.validate import validate_model
-from texlate.core.config import opt_switch, translator_mode
-from texlate.pipeline.config import (
-    auto_glossary_fn,
-    drain_usage_meter,
-    load_glossary,
-    new_usage_meter,
-    translator_clients,
-)
-from texlate.server.settings import SettingsStore, server_mode
-from texlate.xlat.client import (
+from texlate.llm.channels.validate import validate_model
+from texlate.llm.client import (
     DEFAULT_MODEL,
     AuthError,
     BillingError,
@@ -37,18 +30,25 @@ from texlate.xlat.client import (
     normalize_base_url,
     provider_for_url,
 )
-from texlate.xlat.hymt import is_hymt
-from texlate.xlat.pipeline import GatewayTranslator, MockTranslator
-from texlate.xlat.pipeline.translator import call_translator
+from texlate.llm.mock import MockTranslator
+from texlate.llm.translator import GatewayTranslator, call_translator
+from texlate.pipeline.config import (
+    auto_glossary_fn,
+    drain_usage_meter,
+    load_glossary,
+    new_usage_meter,
+    translator_clients,
+)
+from texlate.server.settings import SettingsStore, server_mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
+    from texlate.llm.client import UsageRecord
+    from texlate.llm.glossary import Glossary
+    from texlate.llm.translator import Translator
     from texlate.server.runner.state import RunContext, Secrets
-    from texlate.xlat.client import UsageRecord
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import Translator
 
 log = logging.getLogger(__name__)
 
@@ -256,7 +256,11 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
             if not entry.enabled:
                 continue
             wire = wire_model(entry)
-            if is_hymt(wire) or wire in exclude or cooldowns.is_cooled(ch.id, wire):
+            if (
+                not adapter_for(wire).allow_fallback
+                or wire in exclude
+                or cooldowns.is_cooled(ch.id, wire)
+            ):
                 continue
             exclude.add(wire)
             arms.append(
@@ -275,7 +279,7 @@ def _channel_arms(  # noqa: C901, PLR0913 -- 渠道回退优先级遍历
         if entry is None:
             continue
         wire = wire_model(entry)
-        if is_hymt(wire) or cooldowns.is_cooled(ch.id, wire):
+        if not adapter_for(wire).allow_fallback or cooldowns.is_cooled(ch.id, wire):
             continue
         base_url = ch.base_url
         key, _src = credential_for(ch)
@@ -305,8 +309,13 @@ def _check_model_route(
         secrets.channel_id
         and entry is None
         and (
-            is_hymt(secrets.model)
-            or (ch is not None and any(is_hymt(wire_model(e)) for e in ch.models))
+            not adapter_for(secrets.model).allow_fallback
+            or (
+                ch is not None
+                and any(
+                    not adapter_for(wire_model(e)).allow_fallback for e in ch.models
+                )
+            )
         )
     ):
         msg = "模型与当前渠道不匹配，请切换回原翻译渠道后重试"
@@ -346,14 +355,14 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
     leaf = model.rsplit("/", 1)[-1].lower()
     if (
         secrets.pinned is not None
-        or is_hymt(model)
+        or not adapter_for(model).allow_fallback
         or leaf in {"deepseek-v4.1-flash", "deepseek-v4-flash"}
     ):
         retry = False
     retry_model = ""
     if retry:
         rm = str(options.get("retry_model") or "").strip()
-        if rm and rm != model and not is_hymt(rm):
+        if rm and rm != model and adapter_for(rm).allow_fallback:
             try:
                 retry_model = validate_model(rm)
             except ValueError:
@@ -381,7 +390,8 @@ def resolve_translator(  # noqa: C901, PLR0913 -- 翻译器解析策略
             "autogloss_terms",
             reasoning_effort=effort,
         )
-        if not is_hymt(model) and opt_switch(options, "auto_glossary", lambda: False)
+        if adapter_for(model).supports_system
+        and opt_switch(options, "auto_glossary", lambda: False)
         else None
     )
     primary = GatewayTranslator(

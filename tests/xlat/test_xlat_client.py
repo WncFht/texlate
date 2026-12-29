@@ -23,9 +23,9 @@ from _xlatkit import (
 )
 
 from texlate.core.text import scrub
-from texlate.xlat import _dialects as dial
-from texlate.xlat import _errors as errs
-from texlate.xlat import client as cl
+from texlate.llm import client as cl
+from texlate.llm import dialects as dial
+from texlate.llm import errors as errs
 
 if TYPE_CHECKING:
     from collections.abc import Callable

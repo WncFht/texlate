@@ -26,6 +26,7 @@ from texlate.latex.reconstruct import (
     splice_emit_issues,
     strip_seq_marks,
 )
+from texlate.pipeline._chunks import chunk_to_in
 from texlate.pipeline._pdf_refs import copy_build_pdf, pdf_labels
 from texlate.pipeline._revision import save_revision
 from texlate.pipeline.candidate import candidate_write, publish_candidate
@@ -40,7 +41,6 @@ from texlate.pipeline.config import (
     zh_slot,
 )
 from texlate.pipeline.logfix import err_signatures
-from texlate.xlat.pipeline import chunk_to_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 
     from texlate.compile.engine import CompRes, Engine
     from texlate.latex.model import ScanResult
-    from texlate.xlat.prompts import PaperPromptPrefix
+    from texlate.llm.prompts import PaperPromptPrefix
 
 log = logging.getLogger(__name__)
 

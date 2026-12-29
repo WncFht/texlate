@@ -119,9 +119,10 @@ from texlate.export.markers import (
     reconcile_markers,
     split_on_markers,
 )
-from texlate.xlat.client import AuthError
-from texlate.xlat.pipeline import AuthTrippedError, ChunkResult, MockTranslator
-from texlate.xlat.placeholders import ANY_PH_RX, is_placeholder_only
+from texlate.llm.authgate import AuthTrippedError
+from texlate.llm.client import AuthError
+from texlate.llm.mock import MockTranslator
+from texlate.llm.placeholders import ANY_PH_RX, is_placeholder_only
 
 if TYPE_CHECKING:
     import random
@@ -129,6 +130,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from lxml.etree import _Element
+
+    from texlate.llm.types import ChunkResult
 
 
 def export_document(*args: Any, **kwargs: Any) -> ExportReport:  # noqa: ANN401

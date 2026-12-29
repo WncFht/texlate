@@ -64,25 +64,20 @@ from _fuzzkit import (
     strip_feedback_reply,
 )
 
+from texlate.core.models import ChunkIn
 from texlate.core.text import scrub
-from texlate.xlat import batch as xb
-from texlate.xlat import placeholders as ph
-from texlate.xlat.client import AuthError, ChatClient, ChatError
-from texlate.xlat.pipeline import (
-    AuthGate,
-    AuthTrippedError,
-    ChunkIn,
-    ChunkResult,
-    PipelineConfig,
-    XlatPipeline,
-)
-from texlate.xlat.state import (
+from texlate.llm import batch as xb
+from texlate.llm import placeholders as ph
+from texlate.llm.authgate import AuthGate, AuthTrippedError
+from texlate.llm.client import AuthError, ChatClient, ChatError
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import (
     StateStore,
     atomic_json,
     segment_key,
 )
-from texlate.xlat.validate import validate_pair
-from texlate.xlat.validate._nets import residual_en_net
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import residual_en_net, validate_pair
 
 if TYPE_CHECKING:
     import random
@@ -837,8 +832,8 @@ def test_segment_key_sensitivity() -> None:
 
 def test_cache_key_for_scope_and_secret() -> None:
     """``worker.cache_key_for``：成分敏感；shared scope 忽略 api_key。"""
+    from texlate.llm.prompts import PROMPT_VERSION  # noqa: PLC0415
     from texlate.pipeline.share import PIPELINE_SCHEMA, cache_key_for  # noqa: PLC0415
-    from texlate.xlat.prompts import PROMPT_VERSION  # noqa: PLC0415
 
     kw = {"arxiv_id": "1706.03762", "version": 2, "model": "m", "target_lang": "zh"}
     material = f"1706.03762@v2|m|{PIPELINE_SCHEMA}|{PROMPT_VERSION}|zh"
@@ -926,9 +921,9 @@ def test_atomic_json_perms_and_residue(tmp_path: Path) -> None:
 
 
 def test_fuzz_state_record_load_roundtrip(tmp_path: Path) -> None:
-    """随机 ChunkRecord 序列 → flush → load：completed 集合与字段逐条对账。"""
+    """随机 ChunkResult 序列 → flush → load：completed 集合与字段逐条对账。"""
     rng = fuzz_rng(20261015)
-    from texlate.xlat.state import ChunkRecord  # noqa: PLC0415
+    from texlate.llm.types import ChunkResult  # noqa: PLC0415
 
     for it in range(60):
         d = tmp_path / f"s{it}"
@@ -938,7 +933,7 @@ def test_fuzz_state_record_load_roundtrip(tmp_path: Path) -> None:
         order: list[str] = []
         for i in range(rng.randint(1, 15)):
             cid = f"c{rng.randint(0, 8)}"  # 故意重 id——load 后者覆盖
-            rec = ChunkRecord(
+            rec = ChunkResult(
                 chunk_id=cid,
                 source=f"src{i}",
                 translation=f"zh{i}",

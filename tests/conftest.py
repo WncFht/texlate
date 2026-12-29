@@ -34,13 +34,14 @@ if TYPE_CHECKING:
     from texlate.arxiv.fetch import Fetcher, HeadInfo, SrcResult
     from texlate.arxiv.ratelimit import RateLimiter
     from texlate.compile.engine import CompRes
+    from texlate.core.models import ChunkIn
     from texlate.latex.gullet import Gullet
     from texlate.latex.model import ScanResult
     from texlate.latex.mouth import Tok
+    from texlate.llm.types import ChunkResult
+    from texlate.llm.validate import RulesReport
     from texlate.server.runner import RunContext
     from texlate.server.store import Store
-    from texlate.xlat.pipeline import ChunkIn, ChunkResult
-    from texlate.xlat.validate import RulesReport
 
 #: BYOK/行为相关 env——测试必须拿到确定性无凭证环境。
 #: ``TEXLATE_`` 前缀由 ``clean_env`` 全扫覆盖（新行为旗标自动免疫）；
@@ -117,7 +118,7 @@ def _no_user_glossary(tmp_path: Path) -> Iterator[None]:
     不能只回写当时算出的值（会落成冻结 attr、永久遮蔽惰性求值）：缺席
     的按 ``delattr`` 还原 ``__getattr__``，在场的才回写旧值。
     """
-    from texlate.xlat import glossary as glossary_mod  # noqa: PLC0415
+    from texlate.llm import glossary as glossary_mod  # noqa: PLC0415
 
     missing = tmp_path / "no-user-glossary.yaml"
     absent = object()
@@ -135,7 +136,7 @@ def _no_user_glossary(tmp_path: Path) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _reset_xlat_capability_cache() -> Iterator[None]:
     """用例前后清空进程级 LLM 能力降级缓存，防复用假 URL/模型名跨用例污染。"""
-    from texlate.xlat.client import reset_capability_cache  # noqa: PLC0415
+    from texlate.llm.client import reset_capability_cache  # noqa: PLC0415
 
     reset_capability_cache()
     try:
@@ -886,9 +887,9 @@ def expanded_text(src: str) -> str:
 
 def mk_chunk(content: str, cid: str, kind: str = "para") -> ChunkIn:
     """``ChunkIn(chunk_id=cid, content=content, kind=kind)`` 小工厂。"""
-    from texlate.xlat import pipeline as pl  # noqa: PLC0415
+    from texlate.core.models import ChunkIn  # noqa: PLC0415
 
-    return pl.ChunkIn(chunk_id=cid, content=content, kind=kind)
+    return ChunkIn(chunk_id=cid, content=content, kind=kind)
 
 
 def big_para(
@@ -908,9 +909,9 @@ def run_pipeline(chunks: list[ChunkIn], **kw: object) -> list[ChunkResult]:
     """``asyncio.run(XlatPipeline(**kw).run(chunks))`` 同步壳。"""
     import asyncio  # noqa: PLC0415
 
-    from texlate.xlat import pipeline as pl  # noqa: PLC0415
+    from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
 
-    return asyncio.run(pl.XlatPipeline(**kw).run(chunks))
+    return asyncio.run(XlatPipeline(**kw).run(chunks))
 
 
 def pass_validate(_src: str, _zh: str) -> str:

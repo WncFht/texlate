@@ -13,16 +13,18 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 import yaml
 
 from texlate.export.markers import reconcile_markers
-from texlate.xlat.glossary import Glossary, TermEntry
-from texlate.xlat.pipeline import ChunkIn, ChunkResult, PipelineConfig, XlatPipeline
-from texlate.xlat.placeholders import STUB_ONLY_RX as STUB_ONLY_RE
-from texlate.xlat.placeholders import diff as _ph_diff
-from texlate.xlat.state import StateStore
+from texlate.llm.glossary import Glossary, TermEntry
+from texlate.llm.placeholders import STUB_ONLY_RX as STUB_ONLY_RE
+from texlate.llm.placeholders import diff as _ph_diff
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
 
-    from texlate.xlat.pipeline import Translator
+    from texlate.core.models import ChunkIn
+    from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)
 
@@ -323,7 +325,7 @@ async def adrive_pipeline(  # noqa: PLR0913 -- 骨架即双驱共享参数面（
         results = {r.chunk_id: r for r in raw_results}
     except BaseException:
         _completed, recs = store.load()
-        partial = {cid: ChunkResult.from_record(rec) for cid, rec in recs.items()}
+        partial = dict(recs.items())
         try:
             save_fn(apply_fn(partial).translated)
         except Exception as e:

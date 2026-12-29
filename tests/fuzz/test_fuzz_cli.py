@@ -40,9 +40,9 @@ from texlate.cli import fetch as cli_fetch
 from texlate.cli import run as cli_run
 from texlate.cli import share as cli_share
 from texlate.compile import toolchain
+from texlate.llm.glossary import LOCAL_GLOSSARY_NAME
 from texlate.pipeline.config import RunResult
 from texlate.pipeline.share import ShareError
-from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Callable

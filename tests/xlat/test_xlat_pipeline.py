@@ -8,12 +8,24 @@ from typing import Any
 import pytest
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
-from texlate.xlat import pipeline as pl
-from texlate.xlat import prompts
-from texlate.xlat.client import AuthError
-from texlate.xlat.glossary import Glossary, TermEntry
-from texlate.xlat.state import StateStore
-from texlate.xlat.validate import CACHE_VETO_RULES, Severity, validate_pair
+from texlate.core.models import ChunkIn
+from texlate.llm import prompts
+from texlate.llm.authgate import AuthGate, AuthTrippedError
+from texlate.llm.client import AuthError
+from texlate.llm.glossary import Glossary, TermEntry
+from texlate.llm.ledger import _FatalLedger
+from texlate.llm.mock import MOCK_ZH, MockTranslator
+from texlate.llm.repair import MAX_REPAIR_CALLS_PER_CHUNK
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.types import PAPER_CTX_MAX_CHARS, ChunkResult, PipelineConfig
+from texlate.llm.validate import (
+    CACHE_VETO_RULES,
+    VETO_NETS,
+    Severity,
+    has_veto,
+    validate_pair,
+)
 
 
 def fail_validate(_src: str, _zh: str) -> str:
@@ -21,7 +33,7 @@ def fail_validate(_src: str, _zh: str) -> str:
     return "always fails"
 
 
-class _BadBatchTranslator(pl.MockTranslator):
+class _BadBatchTranslator(MockTranslator):
     """批量调用返回坏格式（无编号无 @@），单翻正常——触发二分降级至单块。"""
 
     async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
@@ -73,13 +85,13 @@ class TestEndToEnd:
         tr = BadFormat()
         chunks = [big_para(str(i), tail=f" Test {i}.") for i in range(8)]
         results = run_pipeline(
-            chunks, translator=tr, config=pl.PipelineConfig(concurrency=cap)
+            chunks, translator=tr, config=PipelineConfig(concurrency=cap)
         )
         assert tr.peak == cap
         assert all(r.status == "ok" for r in results)
 
     def test_mixed_chunks_all_ok(self) -> None:
-        t = pl.MockTranslator()
+        t = MockTranslator()
         chunks = [
             mk_chunk("Short one [[MATH_1]]", "s1"),
             mk_chunk("Short two [[CITE_2]]", "s2"),
@@ -108,7 +120,7 @@ class TestEndToEnd:
 
     def test_bib_passthrough(self) -> None:
         """``[[BIB_`` 块=文献域——直通留英不送翻（裁决①），占位符下游还原。"""
-        t = pl.MockTranslator()
+        t = MockTranslator()
         bib = "[[BIB_1]] P.D. BATISTA, Some title, Phys. Rev. 1999"
         chunks = [
             mk_chunk(bib, "b1"),
@@ -125,12 +137,10 @@ class TestEndToEnd:
 
     def test_bib_passthrough_oversize_no_split(self) -> None:
         """bib 直通先于切分判定——超长 bib 块不切、整段原样。"""
-        t = pl.MockTranslator()
+        t = MockTranslator()
         bib = "[[BIB_1]] " + "Author Title Journal " * 80
         chunks = [mk_chunk(bib, "big")]
-        out = run_pipeline(
-            chunks, translator=t, config=pl.PipelineConfig(hard_limit=200)
-        )
+        out = run_pipeline(chunks, translator=t, config=PipelineConfig(hard_limit=200))
         assert len(out) == 1
         assert out[0].translation == bib
         assert not t.calls
@@ -155,15 +165,15 @@ class TestEndToEnd:
         assert all("denied" in r.skip_reason for r in out)
 
     def test_split_chunk_merged_under_parent_id(self) -> None:
-        cfg = pl.PipelineConfig(hard_limit=80)
+        cfg = PipelineConfig(hard_limit=80)
         big = "Sentence one here. " * 20  # ~380 chars → 切多片
         out = run_pipeline(
-            [mk_chunk(big, "big")], translator=pl.MockTranslator(), config=cfg
+            [mk_chunk(big, "big")], translator=MockTranslator(), config=cfg
         )
         assert len(out) == 1
         assert out[0].chunk_id == "big"
         assert out[0].status == "ok"
-        assert pl.MOCK_ZH in out[0].translation
+        assert MOCK_ZH in out[0].translation
 
     def test_warm_split_skips_translation_and_glossary(self) -> None:
         calls = []
@@ -172,11 +182,11 @@ class TestEndToEnd:
             calls.append(texts)
             return {}
 
-        cfg = pl.PipelineConfig(hard_limit=40, auto_glossary_fn=extract)
+        cfg = PipelineConfig(hard_limit=40, auto_glossary_fn=extract)
         chunk = mk_chunk("Sentence one here. " * 10, "big")
         cache: dict[str, str] = {}
-        tr = pl.MockTranslator()
-        pipe = pl.XlatPipeline(tr, config=cfg, cache=cache)
+        tr = MockTranslator()
+        pipe = XlatPipeline(tr, config=cfg, cache=cache)
         (first,) = asyncio.run(pipe.run([chunk]))
         assert tr.calls
         assert first.status == "ok"
@@ -191,7 +201,7 @@ class TestEndToEnd:
         """validator 恒败 → fallback_orig → status=fault + skipped。"""
         out = run_pipeline(
             [big_para("l", fill="y")],
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
             validator=fail_validate,
         )
         assert out[0].status == "fault"
@@ -201,7 +211,7 @@ class TestEndToEnd:
     def test_leftover_ph_flagged(self) -> None:
         """B7 观测面：译文残留源外占位符 token → 升格 fault + 回退原文 + warning 落库。"""
 
-        class Hallucinator(pl.MockTranslator):
+        class Hallucinator(MockTranslator):
             async def translate(self, *, user: str, **_kw: object) -> str:
                 return user + " [[MATH_99]]"  # 幻觉 token 穿透
 
@@ -216,14 +226,14 @@ class TestEndToEnd:
 
         clean = run_pipeline(
             [big_para("c2")],
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
         )
         assert not any(w.startswith("leftover_ph") for w in clean[0].warnings)
 
     def test_punct_run_collapse(self) -> None:
         """E24 退化清理件：模型输出 20+ 连排句读 → 坍成单 ``.``。"""
 
-        class Degenerate(pl.MockTranslator):
+        class Degenerate(MockTranslator):
             async def translate(self, **_kw: object) -> str:
                 return "译文 [[MATH_1]] " + "。" * 25
 
@@ -261,31 +271,31 @@ class TestResumeAndCache:
     def test_resume_skips_completed(self, tmp_path: Path) -> None:
         outdir = tmp_path / "out"
         chunks = [big_para("c1", tail=" [[MATH_1]]")]
-        t1 = pl.MockTranslator()
+        t1 = MockTranslator()
         r1 = run_pipeline(chunks, translator=t1, state=StateStore(outdir))
         assert r1[0].status == "ok"
 
         # 第二轮：全新 translator + 同 outdir → completed 跳过、零调用
-        t2 = pl.MockTranslator()
+        t2 = MockTranslator()
         r2 = run_pipeline(chunks, translator=t2, state=StateStore(outdir))
         assert t2.calls == []
         assert r2[0].translation == r1[0].translation
 
     def test_resume_rejects_changed_role(self, tmp_path: Path) -> None:
         para = big_para("c")
-        run_pipeline([para], translator=pl.MockTranslator(), state=StateStore(tmp_path))
-        title = pl.ChunkIn("c", para.content, "section_title")
-        tr = pl.MockTranslator()
+        run_pipeline([para], translator=MockTranslator(), state=StateStore(tmp_path))
+        title = ChunkIn("c", para.content, "section_title")
+        tr = MockTranslator()
         (result,) = run_pipeline([title], translator=tr, state=StateStore(tmp_path))
         assert tr.calls
         assert result.kind == title.kind
 
     def test_cache_uses_only_referenced_objects(self) -> None:
-        pipe = pl.XlatPipeline(pl.MockTranslator())
+        pipe = XlatPipeline(MockTranslator())
         source = "A constant [[MATH_1]] reward."
-        a = pl.ChunkIn("a", source, ph_fragments={"[[MATH_1]]": "$1$"})
-        b = pl.ChunkIn("b", source, ph_fragments={"[[MATH_1]]": "$0$"})
-        extra = pl.ChunkIn(
+        a = ChunkIn("a", source, ph_fragments={"[[MATH_1]]": "$1$"})
+        b = ChunkIn("b", source, ph_fragments={"[[MATH_1]]": "$0$"})
+        extra = ChunkIn(
             "other", source, ph_fragments={"[[MATH_1]]": "$1$", "[[REF_9]]": "unused"}
         )
         assert pipe.seg_key(a) != pipe.seg_key(b)
@@ -293,7 +303,7 @@ class TestResumeAndCache:
 
     def test_feedback_does_not_overwrite_reusable_translation(self) -> None:
         cache: dict[str, str] = {}
-        pipe = pl.XlatPipeline(pl.MockTranslator(), cache=cache)
+        pipe = XlatPipeline(MockTranslator(), cache=cache)
         chunk = big_para("a")
         cache[pipe.seg_key(chunk)] = "已发布"
         result = asyncio.run(pipe.retranslate_chunk(chunk, "Try again"))
@@ -307,13 +317,13 @@ class TestResumeAndCache:
         chunks = [big_para("c1", tail=" [[MATH_1]]")]
         r1 = run_pipeline(
             chunks,
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
             state=StateStore(outdir),
             validator=fail_validate,
         )
         assert r1[0].status == "fault"
 
-        t2 = pl.MockTranslator()
+        t2 = MockTranslator()
         r2 = run_pipeline(chunks, translator=t2, state=StateStore(outdir))
         assert t2.calls  # 重试真实发生
         assert r2[0].status == "ok"
@@ -322,11 +332,11 @@ class TestResumeAndCache:
         """同 chunk_id 但 source 漂移 → 旧记录不命中、重翻覆盖（splice 残留防线）。"""
         outdir = tmp_path / "out"
         old = [big_para("c1", tail=" [[MATH_1]]")]
-        r1 = run_pipeline(old, translator=pl.MockTranslator(), state=StateStore(outdir))
+        r1 = run_pipeline(old, translator=MockTranslator(), state=StateStore(outdir))
         assert r1[0].status == "ok"
 
         new = [big_para("c1", fill="y", tail=" [[MATH_1]]")]
-        t2 = pl.MockTranslator()
+        t2 = MockTranslator()
         r2 = run_pipeline(new, translator=t2, state=StateStore(outdir))
         assert t2.calls  # 漂移不命中 → 真实重翻
         assert r2[0].source == new[0].content
@@ -336,13 +346,11 @@ class TestResumeAndCache:
         """on_result/state 落盘抛错不能杀 worker——一死 queue.join() 就死等。"""
         chunks = [big_para(f"c{i}", tail=f" [[MATH_{i}]]") for i in range(1, 5)]
 
-        def bad_callback(_r: pl.ChunkResult) -> None:
+        def bad_callback(_r: ChunkResult) -> None:
             msg = "emit exploded"
             raise RuntimeError(msg)
 
-        out = run_pipeline(
-            chunks, translator=pl.MockTranslator(), on_result=bad_callback
-        )
+        out = run_pipeline(chunks, translator=MockTranslator(), on_result=bad_callback)
         assert len(out) == len(chunks)
         assert all(r.status == "ok" for r in out)
 
@@ -355,7 +363,7 @@ class TestResumeAndCache:
 
         out = run_pipeline(
             chunks,
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
             state=_ExplodingState(),
             on_result=lambda r: seen.append(r.chunk_id),
         )
@@ -366,10 +374,10 @@ class TestResumeAndCache:
     def test_segment_cache_hit(self) -> None:
         cache: dict[str, str] = {}
         chunks = [big_para("c1", tail=" [[MATH_1]]")]
-        r1 = run_pipeline(chunks, translator=pl.MockTranslator(), cache=cache)
+        r1 = run_pipeline(chunks, translator=MockTranslator(), cache=cache)
         assert cache  # 段级缓存已写
 
-        t2 = pl.MockTranslator()
+        t2 = MockTranslator()
         r2 = run_pipeline(chunks, translator=t2, cache=cache)
         assert t2.calls == []
         assert r2[0].translation == r1[0].translation
@@ -383,10 +391,10 @@ class TestResumeAndCache:
 
         chunks = [big_para("a"), big_para("b", tail=" A distinct sentence.")]
         cache: dict[str, str] = {}
-        pipe = pl.XlatPipeline(
-            pl.MockTranslator(),
+        pipe = XlatPipeline(
+            MockTranslator(),
             cache=cache,
-            config=pl.PipelineConfig(auto_glossary_fn=extract),
+            config=PipelineConfig(auto_glossary_fn=extract),
         )
         cache[pipe.seg_key(chunks[0])] = "已缓存的段落"
         asyncio.run(pipe.run(chunks))
@@ -397,7 +405,7 @@ class TestResumeAndCache:
     def test_pipeline_writes_state_completed_results_meta(self, tmp_path: Path) -> None:
         outdir = tmp_path / "out"
         chunks = [big_para("c1")]
-        run_pipeline(chunks, translator=pl.MockTranslator(), state=StateStore(outdir))
+        run_pipeline(chunks, translator=MockTranslator(), state=StateStore(outdir))
         rows = [
             json.loads(ln)
             for ln in (outdir / "state.jsonl").read_text(encoding="utf-8").splitlines()
@@ -410,7 +418,7 @@ class TestResumeAndCache:
         assert chunk_rows[0]["status"] == "ok"
 
 
-class _SelectiveAuthTranslator(pl.MockTranslator):
+class _SelectiveAuthTranslator(MockTranslator):
     """user 含 ``BAD`` 的块抛 AuthError(401)，其余走 Mock——闸清零测试用。"""
 
     def __init__(self) -> None:
@@ -443,9 +451,9 @@ class _SelectiveAuthTranslator(pl.MockTranslator):
         )
 
 
-def _auth_rec(cid: str) -> pl.ChunkResult:
+def _auth_rec(cid: str) -> ChunkResult:
     """合成一条 auth-fail 结果（AuthGate 单元测试用）。"""
-    return pl.ChunkResult(
+    return ChunkResult(
         chunk_id=cid,
         source="s",
         translation="s",
@@ -459,9 +467,9 @@ class TestAuthGate:
     """T2：连续 N 块 auth 失败 → AuthTrippedError（论文 fault 信号）。"""
 
     def test_trip_raises(self) -> None:
-        pipe = pl.XlatPipeline(translator=_AuthFailTranslator())
+        pipe = XlatPipeline(translator=_AuthFailTranslator())
         chunks = [mk_chunk(f"para {i} text", f"a{i}") for i in range(4)]
-        with pytest.raises(pl.AuthTrippedError):
+        with pytest.raises(AuthTrippedError):
             asyncio.run(pipe.run(chunks))
         assert pipe.auth_gate.tripped
         assert pipe.auth_gate.all_failed
@@ -469,7 +477,7 @@ class TestAuthGate:
     def test_under_threshold_returns(self) -> None:
         """2 块全 auth-fail 不够闸——run 正常返回，但 all_failed 置证
         （跨篇熔断器读这个：连续全 auth 败的论文数）。"""
-        pipe = pl.XlatPipeline(translator=_AuthFailTranslator())
+        pipe = XlatPipeline(translator=_AuthFailTranslator())
         out = asyncio.run(pipe.run([mk_chunk("a", "a"), mk_chunk("b", "b")]))
         assert all(r.fell_back and r.error_kind == "auth" for r in out)
         assert not pipe.auth_gate.tripped
@@ -477,7 +485,7 @@ class TestAuthGate:
 
     def test_success_resets_consecutive(self) -> None:
         """bad,bad,ok,bad,bad：ok 清零连续计数——不熔断、正常返回。"""
-        cfg = pl.PipelineConfig(concurrency=1, batch_max_items=1)
+        cfg = PipelineConfig(concurrency=1, batch_max_items=1)
         t = _SelectiveAuthTranslator()
         chunks = [
             mk_chunk("BAD one", "b1"),
@@ -486,7 +494,7 @@ class TestAuthGate:
             mk_chunk("BAD three", "b3"),
             mk_chunk("BAD four", "b4"),
         ]
-        out = asyncio.run(pl.XlatPipeline(t, config=cfg).run(chunks))
+        out = asyncio.run(XlatPipeline(t, config=cfg).run(chunks))
         assert len(t.seen) == len(chunks)  # 每块真发过请求
         assert [r.chunk_id for r in out] == ["b1", "b2", "g1", "b3", "b4"]
         assert out[2].status == "ok"
@@ -494,23 +502,23 @@ class TestAuthGate:
 
     def test_tripped_short_circuits_rest(self) -> None:
         """闸断后剩余块不再发请求——直接按 auth 失败记账。"""
-        cfg = pl.PipelineConfig(concurrency=1, batch_max_items=1)
+        cfg = PipelineConfig(concurrency=1, batch_max_items=1)
         t = _SelectiveAuthTranslator()
-        pipe = pl.XlatPipeline(t, config=cfg)
+        pipe = XlatPipeline(t, config=cfg)
         chunks = [mk_chunk(f"BAD text {i}", f"c{i}") for i in range(6)]
-        with pytest.raises(pl.AuthTrippedError):
+        with pytest.raises(AuthTrippedError):
             asyncio.run(pipe.run(chunks))
         assert len(t.seen) == 3  # noqa: PLR2004 -- 闸断后零请求
         assert pipe.auth_gate.auth_failures == len(chunks)
 
     def test_gate_reset_between_runs(self) -> None:
         """run() 开头重置闸——同一 pipe 二跑不吃上篇的连续计数。"""
-        cfg = pl.PipelineConfig(concurrency=1, batch_max_items=1)
-        pipe = pl.XlatPipeline(_AuthFailTranslator(), config=cfg)
+        cfg = PipelineConfig(concurrency=1, batch_max_items=1)
+        pipe = XlatPipeline(_AuthFailTranslator(), config=cfg)
         bad = [mk_chunk(f"text {i}", f"c{i}") for i in range(3)]
-        with pytest.raises(pl.AuthTrippedError):
+        with pytest.raises(AuthTrippedError):
             asyncio.run(pipe.run(bad))
-        pipe.translator = pl.MockTranslator()
+        pipe.translator = MockTranslator()
         out = asyncio.run(pipe.run([mk_chunk("fine", "g1")]))
         assert out[0].status == "ok"
         assert not pipe.auth_gate.tripped
@@ -518,11 +526,11 @@ class TestAuthGate:
 
     def test_cache_hit_does_not_reset(self) -> None:
         """attempts==0 且无 error_kind 的结果（缓存命中）不清零连续计数。"""
-        g = pl.AuthGate(threshold=3)
+        g = AuthGate(threshold=3)
         g.record(_auth_rec("a"))
         g.record(_auth_rec("b"))
         g.record(
-            pl.ChunkResult(chunk_id="c", source="s", translation="t", kind="para")
+            ChunkResult(chunk_id="c", source="s", translation="t", kind="para")
         )  # 缓存命中：attempts=0、error_kind="" → 中性
         assert g.consecutive == 2  # noqa: PLR2004 -- 二连不清零
         g.record(_auth_rec("d"))
@@ -530,8 +538,8 @@ class TestAuthGate:
 
     def test_degraded_auth_error_not_double_counted(self) -> None:
         """单块降级 401/403 在 ``_degrade_one`` 提前入账且经 ``_collect`` 后 ``consecutive`` 仅 +1（不双计）。"""
-        cfg = pl.PipelineConfig(concurrency=1, batch_max_items=1, auth_fail_threshold=3)
-        pipe = pl.XlatPipeline(_AuthFailTranslator(), config=cfg)
+        cfg = PipelineConfig(concurrency=1, batch_max_items=1, auth_fail_threshold=3)
+        pipe = XlatPipeline(_AuthFailTranslator(), config=cfg)
         out = asyncio.run(pipe.run([mk_chunk("only one", "a0")]))
         assert out[0].error_kind == "auth"
         assert pipe.auth_gate.consecutive == 1
@@ -539,11 +547,9 @@ class TestAuthGate:
         assert not pipe.auth_gate.tripped
 
         # 阈值 1 时在 _degrade_one 当场即熔断，经 _collect 后仍只记 1 次
-        cfg1 = pl.PipelineConfig(
-            concurrency=1, batch_max_items=1, auth_fail_threshold=1
-        )
-        pipe1 = pl.XlatPipeline(_AuthFailTranslator(), config=cfg1)
-        with pytest.raises(pl.AuthTrippedError):
+        cfg1 = PipelineConfig(concurrency=1, batch_max_items=1, auth_fail_threshold=1)
+        pipe1 = XlatPipeline(_AuthFailTranslator(), config=cfg1)
+        with pytest.raises(AuthTrippedError):
             asyncio.run(pipe1.run([mk_chunk("trip now", "a1")]))
         assert pipe1.auth_gate.consecutive == 1
         assert pipe1.auth_gate.auth_failures == 1
@@ -552,9 +558,9 @@ class TestAuthGate:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """新鲜译文经 ``pair_feedback`` 通过后不重复跑 veto；``reconcile_fn`` 改动译文则重新跑 veto。"""
-        import texlate.xlat.pipeline.ledger as ledger_mod  # noqa: PLC0415
-        import texlate.xlat.pipeline.runner as runner_mod  # noqa: PLC0415
-        from texlate.xlat.validate import pair_feedback  # noqa: PLC0415
+        import texlate.llm.ledger as ledger_mod  # noqa: PLC0415
+        import texlate.llm.runner as runner_mod  # noqa: PLC0415
+        from texlate.llm.validate import pair_feedback  # noqa: PLC0415
 
         has_calls = 0
         apply_calls = 0
@@ -566,7 +572,7 @@ class TestAuthGate:
             has_calls += 1
             return orig_has(s, z)
 
-        def _spy_apply(r: pl.ChunkResult) -> bool:
+        def _spy_apply(r: ChunkResult) -> bool:
             nonlocal apply_calls
             apply_calls += 1
             return orig_apply(r)
@@ -576,18 +582,14 @@ class TestAuthGate:
 
         cache: dict[str, str] = {}
         c = mk_chunk("Short alpha sentence.", "c1")
-        pipe = pl.XlatPipeline(
-            pl.MockTranslator(), validator=pair_feedback, cache=cache
-        )
+        pipe = XlatPipeline(MockTranslator(), validator=pair_feedback, cache=cache)
         out = asyncio.run(pipe.run([c]))
         assert out[0].status == "ok"
         assert has_calls == 0
         assert apply_calls == 0
 
         # 缓存命中路径必须始终跑 veto
-        pipe_hit = pl.XlatPipeline(
-            pl.MockTranslator(), validator=pair_feedback, cache=cache
-        )
+        pipe_hit = XlatPipeline(MockTranslator(), validator=pair_feedback, cache=cache)
         out_hit = asyncio.run(pipe_hit.run([c]))
         assert out_hit[0].status == "ok"
         assert has_calls >= 1
@@ -596,8 +598,8 @@ class TestAuthGate:
         # reconcile_fn 改写译文时必须失效标记并重跑 veto
         has_calls = 0
         apply_calls = 0
-        pipe_rec = pl.XlatPipeline(
-            pl.MockTranslator(),
+        pipe_rec = XlatPipeline(
+            MockTranslator(),
             validator=pair_feedback,
             cache={},
             reconcile_fn=lambda _c, z: z + "。",
@@ -609,8 +611,8 @@ class TestAuthGate:
 
     def test_threshold_zero_disables(self) -> None:
         """auth_fail_threshold<=0 → 闸停用（auth-fail 仍照常记 skipped）。"""
-        cfg = pl.PipelineConfig(auth_fail_threshold=0)
-        pipe = pl.XlatPipeline(_AuthFailTranslator(), config=cfg)
+        cfg = PipelineConfig(auth_fail_threshold=0)
+        pipe = XlatPipeline(_AuthFailTranslator(), config=cfg)
         out = asyncio.run(pipe.run([mk_chunk(f"t{i}", f"c{i}") for i in range(4)]))
         assert all(r.fell_back for r in out)
         assert not pipe.auth_gate.tripped
@@ -619,29 +621,29 @@ class TestAuthGate:
 class TestConfigClamps:
     def test_concurrency_zero_clamped(self) -> None:
         """concurrency=0 曾饿死 worker → queue.join() 死等；钳到 ≥1。"""
-        cfg = pl.PipelineConfig(concurrency=0)
+        cfg = PipelineConfig(concurrency=0)
         assert cfg.concurrency == 1
         out = run_pipeline(
             [big_para("c")],
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
             config=cfg,
         )
         assert out[0].status == "ok"
 
     def test_hard_limit_floor(self) -> None:
         """hard_limit<1 曾让 split_long_chunk 死循环（cut=0 rest 不变）。"""
-        assert pl.PipelineConfig(hard_limit=0).hard_limit == 1
-        assert pl.PipelineConfig(hard_limit=-9).hard_limit == 1
+        assert PipelineConfig(hard_limit=0).hard_limit == 1
+        assert PipelineConfig(hard_limit=-9).hard_limit == 1
 
 
 class TestSplitPieces:
     def test_split_pieces_keep_ph_fragments(self) -> None:
         """超大块切出的子片曾丢 ph_fragments——抄回修复臂对切片整体失效。"""
         frags = {"[[MATH_1]]": "$x$"}
-        pipe = pl.XlatPipeline(
-            translator=pl.MockTranslator(), config=pl.PipelineConfig(hard_limit=80)
+        pipe = XlatPipeline(
+            translator=MockTranslator(), config=PipelineConfig(hard_limit=80)
         )
-        c = pl.ChunkIn(
+        c = ChunkIn(
             "big",
             "Sentence one here. " * 30 + " [[MATH_1]]",
             "para",
@@ -651,7 +653,7 @@ class TestSplitPieces:
             [c],
             set(),
             {},
-            pl._FatalLedger(),  # noqa: SLF001
+            _FatalLedger(),
         )
         assert not pending
         assert len(split_items) == 1
@@ -664,8 +666,8 @@ class TestPromptReset:
     def test_prompts_reset_between_runs(self) -> None:
         """同实例二次 run 换文档 → 文档级术语变 → prompt memo 必须失效（曾陈旧）。"""
         g = Glossary(terms={"attention": TermEntry("attention", "注意力", "user")})
-        t = pl.MockTranslator()
-        pipe = pl.XlatPipeline(translator=t, glossary=g)
+        t = MockTranslator()
+        pipe = XlatPipeline(translator=t, glossary=g)
 
         asyncio.run(pipe.run([big_para("a", prefix="attention mechanism ")]))
         sys1 = t.calls[0]["system"]
@@ -680,7 +682,7 @@ class TestCachePoisonGuard:
     def test_interceptable_translation_not_cached(self) -> None:
         """过升格拦截三网的译文不入段级缓存——防续跑反复命中永不自愈。"""
 
-        class Fuser(pl.MockTranslator):
+        class Fuser(MockTranslator):
             async def translate(self, **_kw: object) -> str:
                 return "译文 \\fo[[MATH_1]]o 其余照旧 " + "译" * 100
 
@@ -694,11 +696,11 @@ class TestCachePoisonGuard:
         """旧版写入侧放行过的毒条目：命中即清 + 落回重翻自愈。"""
         cache: dict[str, str] = {}
         c = big_para("c1", tail=" [[MATH_1]]")
-        pipe = pl.XlatPipeline(translator=pl.MockTranslator(), cache=cache)
+        pipe = XlatPipeline(translator=MockTranslator(), cache=cache)
         key = pipe.seg_key(c)
         cache[key] = "译文 \\fo[[MATH_1]]o 其余照旧"
 
-        t2 = pl.MockTranslator()
+        t2 = MockTranslator()
         r2 = run_pipeline([c], translator=t2, cache=cache, validator=pass_validate)
         assert t2.calls  # 毒条目被清 → 真实重翻
         assert r2[0].status == "ok"
@@ -707,7 +709,7 @@ class TestCachePoisonGuard:
     def test_cache_store_rejects_all_nets(self) -> None:
         """写入侧注册表各网同拒：leftover_ph / ph_in_cs / bare_cs / residual_en。"""
         cache: dict[str, str] = {}
-        pipe = pl.XlatPipeline(translator=pl.MockTranslator(), cache=cache)
+        pipe = XlatPipeline(translator=MockTranslator(), cache=cache)
         c = mk_chunk("src text [[MATH_1]]", "c")
         pipe._cache_store(c, "译 [[MATH_99]]")  # noqa: SLF001 -- leftover_ph
         pipe._cache_store(c, "译 \\fo[[MATH_1]]o")  # noqa: SLF001 -- ph_in_cs
@@ -728,7 +730,7 @@ class TestVetoRegistry:
 
     def test_registry_membership_pinned(self) -> None:
         """注册表成员集钉——加网/除网必过本钉，防静默漂移。"""
-        assert {n.name for n in pl.VETO_NETS} == {
+        assert {n.name for n in VETO_NETS} == {
             "leftover_ph",
             "ph_in_cs",
             "bare_cs",
@@ -739,7 +741,7 @@ class TestVetoRegistry:
 
     def test_mirror_rule_set_matches_cache_veto(self) -> None:
         """``mirror_rule`` 集 ≡ rules ``CACHE_VETO_RULES``——加网改镜像任一侧漏更即红。"""
-        assert {n.mirror_rule for n in pl.VETO_NETS} == CACHE_VETO_RULES
+        assert {n.mirror_rule for n in VETO_NETS} == CACHE_VETO_RULES
 
     @pytest.mark.parametrize(
         ("net_name", "src", "zh"),
@@ -764,9 +766,9 @@ class TestVetoRegistry:
     def test_net_detect_mirrors_rule(self, net_name: str, src: str, zh: str) -> None:
         """每网一对实证料：``net.detect`` 命中 ⇒ ``validate_pair`` 必报
         ``net.mirror_rule`` error——镜像关系语义钉而非仅名钉。"""
-        net = next(n for n in pl.VETO_NETS if n.name == net_name)
+        net = next(n for n in VETO_NETS if n.name == net_name)
         assert net.detect(src, zh)
-        assert pl.has_veto(src, zh)
+        assert has_veto(src, zh)
         rep = validate_pair(src, zh)
         assert any(
             i.rule == net.mirror_rule and i.severity is Severity.ERROR
@@ -777,19 +779,19 @@ class TestVetoRegistry:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``retranslate_chunk`` 直调 ``xlat.validate.veto.apply_veto``。"""
-        import texlate.xlat.pipeline.runner as runner_mod  # noqa: PLC0415
+        import texlate.llm.runner as runner_mod  # noqa: PLC0415
 
         calls: list[str] = []
         orig = runner_mod.apply_veto
 
-        def _spy(r: pl.ChunkResult) -> bool:
+        def _spy(r: ChunkResult) -> bool:
             calls.append(r.chunk_id)
             return orig(r)
 
         monkeypatch.setattr(runner_mod, "apply_veto", _spy)
-        pipe = pl.XlatPipeline(translator=pl.MockTranslator())
+        pipe = XlatPipeline(translator=MockTranslator())
         r = asyncio.run(
-            pipe.retranslate_chunk(pl.ChunkIn("c", "plain src text", "para"), "err")
+            pipe.retranslate_chunk(ChunkIn("c", "plain src text", "para"), "err")
         )
         assert calls == ["c"]
         assert r is not None
@@ -800,7 +802,7 @@ class TestValueContextInjection:
     """``render_value_context`` 仅在重试/修复与 logfix 注入，首轮批/单发零冗余开销。"""
 
     def test_initial_single_and_batch_omit_value_context(self) -> None:
-        t = pl.MockTranslator()
+        t = MockTranslator()
         chunks = [
             big_para(
                 "a",
@@ -824,22 +826,22 @@ class TestValueContextInjection:
         assert prompts.VALUE_CONTEXT_HEADER not in batch_user
 
     def test_batch_binding_hints_are_scoped_and_switchable(self) -> None:
-        a = pl.ChunkIn(
+        a = ChunkIn(
             "a",
             "We sample [[MATH_1]] according to [[CITE_2]].",
             ph_fragments={"[[MATH_1]]": "$y$", "[[CITE_2]]": r"\citet{privatekey}"},
         )
-        b = pl.ChunkIn(
+        b = ChunkIn(
             "b",
             "Another method [[CITE_2]] uses [[MATH_1]].",
             ph_fragments={"[[MATH_1]]": "$R$", "[[CITE_2]]": r"\citep{paper2}"},
         )
         for guidance in (True, False):
-            tr = pl.MockTranslator()
+            tr = MockTranslator()
             run_pipeline(
                 [a, b],
                 translator=tr,
-                config=pl.PipelineConfig(context_guidance=guidance),
+                config=PipelineConfig(context_guidance=guidance),
             )
             assert len(tr.calls) == 1
             user = tr.calls[0]["user"]
@@ -850,7 +852,7 @@ class TestValueContextInjection:
             assert ("Paper context" in tr.calls[0]["system"]) is guidance
 
     def test_split_hints_exclude_unrelated_and_complex_values(self) -> None:
-        c = pl.ChunkIn(
+        c = ChunkIn(
             "a",
             "A [[MATH_1]], B [[MATH_2]] and C [[MATH_3]].",
             ph_fragments={
@@ -860,18 +862,18 @@ class TestValueContextInjection:
             },
         )
         body = "B [[MATH_2]] and C [[MATH_3]]."
-        user = pl.PipelineConfig().source_message([c], body)
+        user = PipelineConfig().source_message([c], body)
         assert user.endswith("Item 1: MATH_2=$y$")
         assert "$x$" not in user
         assert "x" * 80 not in user
-        assert prompts.BINDING_HEADER not in pl.PipelineConfig(
+        assert prompts.BINDING_HEADER not in PipelineConfig(
             prompt_domain="prose"
         ).source_message([c], body)
 
     def test_repair_retry_injects_truncated_value_context(self) -> None:
         """首轮校验失败后，热前缀修复调用才注入截断的 ``placeholder_values`` 块。"""
 
-        class _FailOnce(pl.MockTranslator):
+        class _FailOnce(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -915,15 +917,15 @@ class TestValueContextInjection:
         assert t.calls[0]["system"] == t.calls[1]["system"]
 
     def test_no_frags_no_block(self) -> None:
-        t = pl.MockTranslator()
+        t = MockTranslator()
         run_pipeline([big_para("c1", prefix="Prose ")], translator=t)
         assert prompts.VALUE_CONTEXT_HEADER not in t.calls[0]["user"]
 
     def test_retranslate_block_before_error_tag(self) -> None:
         """logfix 回灌 user：``<untrusted_source>`` → value 块 → ``[compile_error]``。"""
-        t = pl.MockTranslator()
-        pipe = pl.XlatPipeline(translator=t)
-        c = pl.ChunkIn(
+        t = MockTranslator()
+        pipe = XlatPipeline(translator=t)
+        c = ChunkIn(
             "c",
             "Body [[MATH_1]] text",
             "para",
@@ -947,8 +949,8 @@ class _SlotsOnlyTranslator:
         *,
         system: str,
         user: str,
-        temperature: float,  # noqa: ARG002 -- Translator 协议签名固定
-        max_tokens: int,  # noqa: ARG002 -- Translator 协议签名固定
+        temperature: float,  # noqa: ARG002
+        max_tokens: int,  # noqa: ARG002
         response_format: dict[str, str] | None = None,
         prompt_cache_key: str | None = None,
         reasoning_effort: str | None = None,
@@ -980,7 +982,7 @@ class TestSlotsValueContext:
         translator = _SlotsOnlyTranslator()
         src = r"\textbf{First} [[VERB_4]] then [[MATH_2]]."
         code = "original_function(payload)"
-        c = pl.ChunkIn(
+        c = ChunkIn(
             "mixed", src, "para", ph_fragments={"[[VERB_4]]": code, "[[MATH_2]]": "$x$"}
         )
         (result,) = run_pipeline([c], translator=translator)
@@ -998,7 +1000,7 @@ class TestSlotsValueContext:
         """slots JSON user 带截断口径一致的 placeholder_values 字段。"""
         t = _SlotsOnlyTranslator()
         chunks = [
-            pl.ChunkIn(
+            ChunkIn(
                 "p1",
                 "Alpha prose [[MATH_1]] omega.",
                 "para",
@@ -1023,7 +1025,7 @@ class TestSlotsValueContext:
         t = _SlotsOnlyTranslator()
         chunks = [
             mk_chunk("Anchoring abstract text.", "abs", kind="abstract"),
-            pl.ChunkIn(
+            ChunkIn(
                 "p1",
                 "Alpha prose [[MATH_1]] omega.",
                 "para",
@@ -1044,7 +1046,7 @@ class TestPaperContext:
     """首个 abstract 块 masked 原文 → 论文级 ``PaperPromptPrefix`` 锚定块。"""
 
     def test_abstract_anchors_all_kinds(self) -> None:
-        t = pl.MockTranslator()
+        t = MockTranslator()
         abstract = "We present a masked study of [[MATH_1]] dynamics."
         chunks = [
             mk_chunk(abstract, "abs", kind="abstract"),
@@ -1062,8 +1064,8 @@ class TestPaperContext:
 
     def test_no_abstract_falls_back_to_opening_context(self) -> None:
         """无摘要时用开篇正文，仍遵守同一上下文预算。"""
-        t = pl.MockTranslator()
-        pipe = pl.XlatPipeline(translator=t)
+        t = MockTranslator()
+        pipe = XlatPipeline(translator=t)
         asyncio.run(pipe.run([big_para("c1", prefix="Opening prose ")]))
         assert pipe.prefix is not None
         assert "Paper context" in t.calls[0]["system"]
@@ -1071,20 +1073,20 @@ class TestPaperContext:
         assert len(pipe.prefix.paper_ctx) <= prompts.PAPER_CTX_MAX_CHARS
 
     def test_abstract_truncated_at_context_budget(self) -> None:
-        t = pl.MockTranslator()
+        t = MockTranslator()
         chunks = [
             mk_chunk("A" * 5000, "abs", kind="abstract"),
             big_para("p1", prefix="Body "),
         ]
         run_pipeline(chunks, translator=t)
         for call in t.calls:
-            assert "A" * pl.PAPER_CTX_MAX_CHARS in call["system"]
-            assert "A" * (pl.PAPER_CTX_MAX_CHARS + 1) not in call["system"]
+            assert "A" * PAPER_CTX_MAX_CHARS in call["system"]
+            assert "A" * (PAPER_CTX_MAX_CHARS + 1) not in call["system"]
 
     def test_second_run_without_abstract_clears_previous_abstract(self) -> None:
         """同实例二次 run 换无 abstract 文档 → 旧文档摘要绝不残留。"""
-        t = pl.MockTranslator()
-        pipe = pl.XlatPipeline(translator=t)
+        t = MockTranslator()
+        pipe = XlatPipeline(translator=t)
         asyncio.run(pipe.run([mk_chunk("Abstract here.", "a1", kind="abstract")]))
         assert "Abstract here." in t.calls[0]["system"]
         asyncio.run(pipe.run([big_para("p1", prefix="Plain prose ")]))
@@ -1101,7 +1103,7 @@ _DEEP_JSON = "[" * 50000 + "]" * 50000
 def test_slots_fn_deep_model_output_counts_as_bad_json() -> None:
     """热前缀 1 轮 slots 阶段模型吐超深 JSON → 同坏 JSON 计，不逃逸 RecursionError。"""
 
-    class DeepSlots(pl.MockTranslator):
+    class DeepSlots(MockTranslator):
         def __init__(self) -> None:
             super().__init__()
             self.slot_payloads: list[str] = []
@@ -1126,4 +1128,4 @@ def test_slots_fn_deep_model_output_counts_as_bad_json() -> None:
     )
     assert out[0].status == "fault"
     assert len(spy.slot_payloads) == 1
-    assert out[0].attempts <= pl.MAX_REPAIR_CALLS_PER_CHUNK
+    assert out[0].attempts <= MAX_REPAIR_CALLS_PER_CHUNK

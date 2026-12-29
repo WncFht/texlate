@@ -10,11 +10,20 @@ import httpx
 import pytest
 from _xlatkit import chat_payload, json_resp, mock_client
 
-from texlate.xlat import _dialects as dial
-from texlate.xlat import autogloss as ag
-from texlate.xlat import client as cl
-from texlate.xlat import pipeline as pl
-from texlate.xlat import prompts, resid
+from texlate.core.models import ChunkIn
+from texlate.llm import autogloss as ag
+from texlate.llm import client as cl
+from texlate.llm import dialects as dial
+from texlate.llm import prompts, resid
+from texlate.llm.authgate import AuthTrippedError
+from texlate.llm.mock import MockTranslator
+from texlate.llm.repair import BudgetGuard
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import (
+    SINGLE_TRUNC_FALLBACK_MAX_TOKENS,
+    TRANSLATE_MAX_TOKENS,
+    PipelineConfig,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,7 +46,7 @@ class TestPaperPromptPrefixIdentity:
     ) -> None:
         recorded: list[dict[str, Any]] = []
 
-        class _SpyTranslator(pl.MockTranslator):
+        class _SpyTranslator(MockTranslator):
             def __init__(self) -> None:
                 super().__init__()
                 self._fail_repair_once = True
@@ -82,33 +91,33 @@ class TestPaperPromptPrefixIdentity:
 
         tr = _SpyTranslator()
         chunks = [
-            pl.ChunkIn("abs", "This paper studies attention networks.", "abstract"),
-            pl.ChunkIn("sec", "Introduction to Methods", "section_title"),
-            pl.ChunkIn("cap", "Figure showing training loss curves.", "caption"),
-            pl.ChunkIn("p1", "First paragraph with [[MATH_1]].", "para"),
-            pl.ChunkIn("p2", "Second paragraph with [[CITE_2]].", "para"),
-            pl.ChunkIn(
+            ChunkIn("abs", "This paper studies attention networks.", "abstract"),
+            ChunkIn("sec", "Introduction to Methods", "section_title"),
+            ChunkIn("cap", "Figure showing training loss curves.", "caption"),
+            ChunkIn("p1", "First paragraph with [[MATH_1]].", "para"),
+            ChunkIn("p2", "Second paragraph with [[CITE_2]].", "para"),
+            ChunkIn(
                 "rep",
                 "TRIGGER_REPAIR prose [[MATH_3]] end.",
                 "para",
                 ph_fragments={"[[MATH_3]]": "$a+b$"},
             ),
-            pl.ChunkIn(
+            ChunkIn(
                 "slt",
                 "TRIGGER_SLOTS prose [[MATH_4]] end.",
                 "para",
                 ph_fragments={"[[MATH_4]]": "$c+d$"},
             ),
         ]
-        pipe = pl.XlatPipeline(tr, config=pl.PipelineConfig(concurrency=2))
+        pipe = XlatPipeline(tr, config=PipelineConfig(concurrency=2))
         asyncio.run(pipe.run(chunks))
         assert pipe.prefix is not None
 
         # logfix / retranslate 复用冻结 prefix
-        pipe_lf = pl.XlatPipeline(tr, prefix=pipe.prefix)
+        pipe_lf = XlatPipeline(tr, prefix=pipe.prefix)
         asyncio.run(
             pipe_lf.retranslate_chunk(
-                pl.ChunkIn("p1", "First paragraph with [[MATH_1]].", "para"),
+                ChunkIn("p1", "First paragraph with [[MATH_1]].", "para"),
                 "Undefined control sequence",
             )
         )
@@ -470,7 +479,7 @@ class TestBisectDedupBudgetAndWarmup:
         """32 条大批量截断 → 二分拆成 16+16（总计 3 次调用，而非雪崩成 32 次单翻）。"""
         batch_sizes: list[int] = []
 
-        class _TruncOver16(pl.MockTranslator):
+        class _TruncOver16(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -501,16 +510,16 @@ class TestBisectDedupBudgetAndWarmup:
                 )
 
         chunks = [
-            pl.ChunkIn(f"c{i}", f"Paragraph item number {i} prose.", "para")
+            ChunkIn(f"c{i}", f"Paragraph item number {i} prose.", "para")
             for i in range(32)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=2,
             batch_max_chars=12000,
             batch_max_items=32,
             batch_min_chars=12000,
         )
-        res = asyncio.run(pl.XlatPipeline(_TruncOver16(), config=cfg).run(chunks))
+        res = asyncio.run(XlatPipeline(_TruncOver16(), config=cfg).run(chunks))
         assert all(r.status == "ok" and r.batched for r in res)
         assert batch_sizes == [32, 16, 16]
 
@@ -526,16 +535,16 @@ class TestBisectDedupBudgetAndWarmup:
                 raise cl.RetryableHTTPError(msg, status=429, retryable=True)
 
         chunks = [
-            pl.ChunkIn(f"r{i}", f"Paragraph item number {i} prose text.", "para")
+            ChunkIn(f"r{i}", f"Paragraph item number {i} prose text.", "para")
             for i in range(8)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=2,
             batch_max_chars=12000,
             batch_max_items=32,
             batch_min_chars=12000,
         )
-        res = asyncio.run(pl.XlatPipeline(_RateLimitedTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
+        res = asyncio.run(XlatPipeline(_RateLimitedTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
         assert calls == 1 + len(chunks)
         assert all(r.status == "skipped" and r.error_kind == "provider" for r in res)
 
@@ -567,17 +576,17 @@ class TestBisectDedupBudgetAndWarmup:
                 return "这是单块恢复译文。"
 
         chunks = [
-            pl.ChunkIn(f"t{i}", f"Paragraph item number {i} prose text.", "para")
+            ChunkIn(f"t{i}", f"Paragraph item number {i} prose text.", "para")
             for i in range(8)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=2,
             batch_max_chars=12000,
             batch_max_items=32,
             batch_min_chars=12000,
         )
         res = asyncio.run(
-            pl.XlatPipeline(
+            XlatPipeline(
                 _TransientBatchTr(),  # type: ignore[arg-type]
                 config=cfg,
                 validator=lambda _s, _z: "",
@@ -609,17 +618,17 @@ class TestBisectDedupBudgetAndWarmup:
                 raise exc
 
         chunks = [
-            pl.ChunkIn(f"f{i}", f"Paragraph item number {i} prose text.", "para")
+            ChunkIn(f"f{i}", f"Paragraph item number {i} prose text.", "para")
             for i in range(8)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=2,
             batch_max_chars=12000,
             batch_max_items=32,
             batch_min_chars=12000,
             auth_fail_threshold=0,
         )
-        res = asyncio.run(pl.XlatPipeline(_FatalBatchTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
+        res = asyncio.run(XlatPipeline(_FatalBatchTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
         assert calls == 1
         assert all(r.status == "skipped" and r.error_kind == expected_kind for r in res)
 
@@ -635,17 +644,17 @@ class TestBisectDedupBudgetAndWarmup:
                 raise cl.AuthError(msg, status=401)
 
         chunks = [
-            pl.ChunkIn(f"a{i}", f"Paragraph item number {i} prose text.", "para")
+            ChunkIn(f"a{i}", f"Paragraph item number {i} prose text.", "para")
             for i in range(4)
         ]
-        cfg = pl.PipelineConfig(
+        cfg = PipelineConfig(
             concurrency=2,
             batch_max_chars=12000,
             batch_max_items=32,
             batch_min_chars=12000,
         )
-        with pytest.raises(pl.AuthTrippedError):
-            asyncio.run(pl.XlatPipeline(_AuthFailTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
+        with pytest.raises(AuthTrippedError):
+            asyncio.run(XlatPipeline(_AuthFailTr(), config=cfg).run(chunks))  # type: ignore[arg-type]
         assert calls == 1
 
     def test_compose_user_message_nonce_escapes_untrusted_close_tag(self) -> None:
@@ -655,7 +664,7 @@ class TestBisectDedupBudgetAndWarmup:
         assert "<untrusted_source_" in msg
         assert f"\n{tricky}\n</untrusted_source_" in msg
 
-        mock = pl.MockTranslator()
+        mock = MockTranslator()
         out = asyncio.run(
             mock.translate(system="sys", user=msg, temperature=0.2, max_tokens=256)
         )
@@ -667,7 +676,7 @@ class TestBisectDedupBudgetAndWarmup:
         """K==1 超长块截断 → 按句二分并无损合并，不盲放大到 32k。"""
         seen_lens: list[int] = []
 
-        class _TruncLongSingle(pl.MockTranslator):
+        class _TruncLongSingle(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -701,10 +710,10 @@ class TestBisectDedupBudgetAndWarmup:
             "Second sentence explains the loss function in detail. "
             "Third sentence summarizes the experimental gains clearly."
         )
-        pipe = pl.XlatPipeline(_TruncLongSingle())
-        res = asyncio.run(pipe.run([pl.ChunkIn("big", src, "para")]))
+        pipe = XlatPipeline(_TruncLongSingle())
+        res = asyncio.run(pipe.run([ChunkIn("big", src, "para")]))
         assert res[0].status == "partial"
-        from texlate.xlat.sent_groups import annotate_source_sentences  # noqa: PLC0415
+        from texlate.llm.sent_groups import annotate_source_sentences  # noqa: PLC0415
 
         expected_first, _ = annotate_source_sentences(src, "para")
         assert len(seen_lens) == 3  # noqa: PLR2004 -- 整块截断 1 + 左右半各 1
@@ -715,7 +724,7 @@ class TestBisectDedupBudgetAndWarmup:
     def test_k1_unsplittable_chunk_falls_back_to_16384(self) -> None:
         seen_max_tokens: list[int] = []
 
-        class _TruncUntil16k(pl.MockTranslator):
+        class _TruncUntil16k(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -729,7 +738,7 @@ class TestBisectDedupBudgetAndWarmup:
             ) -> str:
                 _ = reasoning_effort
                 seen_max_tokens.append(max_tokens)
-                if max_tokens < pl.SINGLE_TRUNC_FALLBACK_MAX_TOKENS:
+                if max_tokens < SINGLE_TRUNC_FALLBACK_MAX_TOKENS:
                     msg = "trunc"
                     raise cl.LengthTruncatedError(msg)
                 return await super().translate(
@@ -744,27 +753,27 @@ class TestBisectDedupBudgetAndWarmup:
         # 无句号且无空格 → 不可二分 → 仅此路径回退 max_tokens=16384
         src = "UnbreakableTokenWithoutSpacesOrPeriods"
         res = asyncio.run(
-            pl.XlatPipeline(_TruncUntil16k()).run([pl.ChunkIn("u1", src, "para")])
+            XlatPipeline(_TruncUntil16k()).run([ChunkIn("u1", src, "para")])
         )
         assert res[0].status == "ok"
         assert seen_max_tokens == [
-            pl.TRANSLATE_MAX_TOKENS,
-            pl.SINGLE_TRUNC_FALLBACK_MAX_TOKENS,
+            TRANSLATE_MAX_TOKENS,
+            SINGLE_TRUNC_FALLBACK_MAX_TOKENS,
         ]
 
     def test_budget_guard_60_batch_paper_at_least_192(self) -> None:
-        bg = pl.BudgetGuard.for_work_items(60)
+        bg = BudgetGuard.for_work_items(60)
         assert bg.max_calls == 192  # noqa: PLR2004
         assert bg.max_calls >= 192  # noqa: PLR2004
 
-        bg_small = pl.BudgetGuard.for_work_items(1)
+        bg_small = BudgetGuard.for_work_items(1)
         assert bg_small.max_calls == 24  # noqa: PLR2004
 
     def test_intra_paper_duplicate_chunks_call_llm_once_and_fan_out(self) -> None:
-        tr = pl.MockTranslator()
+        tr = MockTranslator()
         dup_text = "Repeated table footnote across five sections."
-        chunks = [pl.ChunkIn(f"d{i}", dup_text, "para") for i in range(5)]
-        res = asyncio.run(pl.XlatPipeline(tr).run(chunks))
+        chunks = [ChunkIn(f"d{i}", dup_text, "para") for i in range(5)]
+        res = asyncio.run(XlatPipeline(tr).run(chunks))
         assert len(tr.calls) == 1
         assert [r.chunk_id for r in res] == [f"d{i}" for i in range(5)]
         assert all(r.status == "ok" for r in res)
@@ -775,7 +784,7 @@ class TestBisectDedupBudgetAndWarmup:
     def test_shortest_non_trivial_warmup_runs_first(self) -> None:
         order: list[str] = []
 
-        class _OrderSpy(pl.MockTranslator):
+        class _OrderSpy(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,
@@ -802,13 +811,11 @@ class TestBisectDedupBudgetAndWarmup:
                 )
 
         chunks = [
-            pl.ChunkIn("long_p", "Long paragraph body " + "word " * 100, "para"),
-            pl.ChunkIn("short_t", "Short Title", "section_title"),
+            ChunkIn("long_p", "Long paragraph body " + "word " * 100, "para"),
+            ChunkIn("short_t", "Short Title", "section_title"),
         ]
         asyncio.run(
-            pl.XlatPipeline(_OrderSpy(), config=pl.PipelineConfig(concurrency=1)).run(
-                chunks
-            )
+            XlatPipeline(_OrderSpy(), config=PipelineConfig(concurrency=1)).run(chunks)
         )
         assert order[0] == "Short Title"
 
@@ -918,7 +925,7 @@ class TestAutoglossAndResidPhase2:
         )
         stages: list[str] = []
 
-        class _StageMock(pl.MockTranslator):
+        class _StageMock(MockTranslator):
             async def translate(  # noqa: PLR0913 -- 对齐 Translator 协议
                 self,
                 *,

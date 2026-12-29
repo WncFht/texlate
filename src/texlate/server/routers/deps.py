@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
 
-from texlate.channels.validate import validate_model
 from texlate.core.config import ENV_TRANSLATOR, env_str
+from texlate.llm.channels.validate import validate_model
+from texlate.llm.client import AuthError
 from texlate.server.auth import (
     AuthContext,
     env_base_url,
@@ -30,12 +31,11 @@ from texlate.server.runner import Secrets, artifact_urls
 from texlate.server.schemas.common import TARGET_LANGS
 from texlate.server.settings import server_mode
 from texlate.server.store import new_task_id, valid_task_id
-from texlate.xlat.client import AuthError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from texlate.channels import ChannelStore
+    from texlate.llm.channels import ChannelStore
     from texlate.server.events import EventBus
     from texlate.server.runner import TaskRunner
     from texlate.server.settings import SettingsStore

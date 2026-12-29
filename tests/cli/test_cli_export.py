@@ -17,7 +17,7 @@ from docx import Document
 from typer.testing import CliRunner
 
 from texlate.cli import app
-from texlate.xlat.pipeline import MOCK_ZH
+from texlate.llm.mock import MOCK_ZH
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from texlate.channels import probe as ch_probe
-from texlate.channels.routing import Cooldowns, select_route
-from texlate.channels.schema import ChannelRecord, ModelEntry, RouteConfig
-from texlate.xlat.client import (
+from texlate.llm.channels import probe as ch_probe
+from texlate.llm.channels.routing import Cooldowns, select_route
+from texlate.llm.channels.schema import ChannelRecord, ModelEntry, RouteConfig
+from texlate.llm.client import (
     AuthError,
     BillingError,
     ChatClient,

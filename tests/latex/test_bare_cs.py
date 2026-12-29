@@ -16,9 +16,11 @@ from pathlib import Path
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
 from texlate.latex import parse_tex, reconstruct
-from texlate.xlat import pipeline as pl
-from texlate.xlat.mock import unwrap_untrusted
-from texlate.xlat.state import ChunkRecord, StateStore
+from texlate.llm.mock import MockTranslator, unwrap_untrusted
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.types import ChunkResult
+from texlate.pipeline._chunks import chunk_to_in
 
 _NUM_RX = re.compile(r"^\s*\[(\d+)\]", re.MULTILINE)
 
@@ -45,7 +47,7 @@ def _splice_member(raw: str, k: int, payload: str) -> str:
     return f"{raw}{payload}"
 
 
-class _Injector(pl.MockTranslator):
+class _Injector(MockTranslator):
     r"""mock 译文尾部追加 ``payload``——``\alpha 发射体``/``$\alpha$``/注释形按需注入。
 
     ``marker`` 给了就只污染含该字样的输入（净块对照用）。批协议下注入点
@@ -93,7 +95,7 @@ _FUSE_RX = re.compile(r"\\textbf")
 _FUSE_TO = r"\\textbfXY"  # \textbf → \textbfXY: 前缀 textbf(≥3) + 大写后缀 XY
 
 
-class _Fuser(pl.MockTranslator):
+class _Fuser(MockTranslator):
     r"""``\textbf`` 粘合成 ``\textbfXY``——cs 吞间隔/后随词首字母粘连标记复现。"""
 
     async def translate(self, *, user: str, **kw: object) -> str:
@@ -164,7 +166,7 @@ class TestNoFalsePositive:
     def test_src_same_shape_net_diff_exempt(self) -> None:
         """src 自带文本域 ``\\alpha``, zh 忠实回显——净差零不拦。"""
 
-        class Echo(pl.MockTranslator):
+        class Echo(MockTranslator):
             async def translate(self, *, user: str, **_kw: object) -> str:
                 return unwrap_untrusted(user)
 
@@ -188,7 +190,7 @@ class TestNoFalsePositive:
     def test_lowercase_extension_real_cs_ok(self) -> None:
         """``\\cite``→``\\citep`` 全小写延申是真 cs 面——粘合判定要求大写后缀，不拦。"""
 
-        class Citep(pl.MockTranslator):
+        class Citep(MockTranslator):
             async def translate(self, *, user: str, **kw: object) -> str:
                 raw = await super().translate(user=user, **kw)
                 return raw.replace("\\cite", "\\citep")
@@ -217,8 +219,8 @@ class TestCacheAndResume:
         """脏缓存命中 → 命中即清 + 落回重翻自愈（曾永远 fault 冻结：命中→拦截→fault 每轮循环）。"""
         c = mk_chunk(_LONG_SRC, "c1")
         cache: dict[str, str] = {}
-        t = pl.MockTranslator()
-        pipe = pl.XlatPipeline(t, cache=cache)
+        t = MockTranslator()
+        pipe = XlatPipeline(t, cache=cache)
         key = pipe.seg_key(c)
         cache[key] = "这是译文 \\alpha 发射体"
         out = asyncio.run(pipe.run([c]))
@@ -234,7 +236,7 @@ class TestCacheAndResume:
         store = StateStore(outdir)
         store.start(1)
         store.record(
-            ChunkRecord(
+            ChunkResult(
                 chunk_id="c1",
                 source=src,
                 translation="这是译文 \\alpha 发射体",
@@ -243,7 +245,7 @@ class TestCacheAndResume:
         )
         store.finish()
 
-        t = pl.MockTranslator()
+        t = MockTranslator()
         out = run_pipeline(
             [mk_chunk(src, "c1")], translator=t, state=StateStore(outdir)
         )
@@ -265,7 +267,7 @@ class TestDownstreamContract:
         res = parse_tex(doc)
         assert len(res.chunks) >= 2  # noqa: PLR2004 -- 合成文档至少两块
         chunks = [
-            pl.chunk_to_in(c, chunk_id=str(c.id), ph_map=res.ph_map) for c in res.chunks
+            chunk_to_in(c, chunk_id=str(c.id), ph_map=res.ph_map) for c in res.chunks
         ]
         out = run_pipeline(chunks, translator=_Fuser(), validator=pass_validate)
         assert any(r.status == "fault" for r in out)
@@ -278,7 +280,7 @@ class TestDownstreamContract:
 
     def test_retranslate_bare_falls_back(self) -> None:
         """logfix 回灌同受拦截——重译产物带裸 cs → fault，调用方回落原文。"""
-        pipe = pl.XlatPipeline(
+        pipe = XlatPipeline(
             translator=_Injector("\\alpha 发射体"), validator=pass_validate
         )
         c = mk_chunk(_LONG_SRC, "c1")
@@ -291,7 +293,7 @@ class TestDownstreamContract:
 
     def test_intercepted_chunk_is_non_auth_outcome(self) -> None:
         """真发过请求的拦截块计 non_auth——与正常非-auth 结果同口径。"""
-        pipe = pl.XlatPipeline(
+        pipe = XlatPipeline(
             translator=_Injector("\\alpha 发射体"), validator=pass_validate
         )
         out = asyncio.run(pipe.run([mk_chunk(_LONG_SRC, "c1")]))

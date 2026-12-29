@@ -3,7 +3,7 @@
 import subprocess
 import sys
 
-from texlate.xlat import placeholders as ph
+from texlate.llm import placeholders as ph
 
 
 class TestNewlineCodec:
@@ -298,21 +298,21 @@ class TestFuzzyRxCjkBrackets:
 
 
 class TestMinimalPackageInit:
-    """``texlate.xlat`` 精简包入口：无 PEP 562 惰门面，子模块 import 零重依赖。"""
+    """``texlate.llm`` 精简包入口：无 PEP 562 惰门面，子模块 import 零重依赖。"""
 
     def test_no_lazy_getattr_facade(self) -> None:
-        import texlate.xlat as x  # noqa: PLC0415
+        import texlate.llm as x  # noqa: PLC0415
 
         assert not hasattr(x, "__getattr__")
 
     def test_placeholders_import_no_httpx(self) -> None:
-        """``import texlate.xlat.placeholders`` 不经包 init 拉 httpx。"""
+        """``import texlate.llm.placeholders`` 不经包 init 拉 httpx。"""
         r = subprocess.run(
             [
                 sys.executable,
                 "-c",
                 (
-                    "import sys, texlate.xlat.placeholders;"
+                    "import sys, texlate.llm.placeholders;"
                     "sys.exit(1 if 'httpx' in sys.modules else 0)"
                 ),
             ],

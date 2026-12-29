@@ -27,17 +27,15 @@ from specs._shared import (
     _swap_in,
 )
 from specs._xlat_async import translate_tree_async
+from texlate.llm.authgate import AuthTrippedError
+from texlate.llm.glossary import LOCAL_GLOSSARY_NAME, Glossary
+from texlate.llm.prompts import PROMPT_VERSION
+from texlate.llm.retry import RetryPolicy
+from texlate.llm.translator import GatewayTranslator
+from texlate.llm.types import PipelineConfig
+from texlate.llm.validate import validate_pair
 from texlate.pipeline.config import delivered
 from texlate.pipeline.config import scan_tree as _scan_tree
-from texlate.xlat.glossary import LOCAL_GLOSSARY_NAME, Glossary
-from texlate.xlat.pipeline import (
-    AuthTrippedError,
-    GatewayTranslator,
-    PipelineConfig,
-    RetryPolicy,
-)
-from texlate.xlat.prompts import PROMPT_VERSION
-from texlate.xlat.validate import validate_pair
 
 # ---------------------------------------------------------------- stage: xlat
 #

@@ -36,7 +36,8 @@ from .epub import atranslate_epub
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from texlate.xlat.pipeline import ChunkResult, Translator
+    from texlate.llm.translator import Translator
+    from texlate.llm.types import ChunkResult
 
 __all__ = [
     "DrmError",

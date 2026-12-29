@@ -223,16 +223,16 @@ def _doc_gateway() -> _Check:
     ``resolve_auth`` 同序）；什么都没配 → n/a。key 只进请求头，
     绝不进输出。
     """
-    from texlate.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
-        ChannelStore,
-        validate_dialect,
-    )
     from texlate.core.config import (  # noqa: PLC0415
         ENV_BASE_URL,
         ENV_DIALECT,
         env_raw,
     )
-    from texlate.xlat.client import (  # noqa: PLC0415
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
+        ChannelStore,
+        validate_dialect,
+    )
+    from texlate.llm.client import (  # noqa: PLC0415
         DEFAULT_BASE_URL,
         dialect_for_url,
         dialect_headers,
@@ -365,8 +365,8 @@ def _doc_channels() -> _Check:
     缺席 → n/a（首个写点会 ``bootstrap`` 播种缺省渠道）；
     在场 → 条数/启用数/路由决议命中；存在隔离残件或活动渠道 ``key_env`` 未设时记 ``warn``。
     """
-    from texlate.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
     from texlate.core.config import env_raw  # noqa: PLC0415
+    from texlate.llm.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟载入
 
     root = toolchain.data_root()
     cstore = ChannelStore(root)

@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from conftest import ART, run_pipeline
 
+from texlate.core.models import ChunkIn
 from texlate.latex import (
     parse_file,
     parse_tex,
@@ -28,14 +29,10 @@ from texlate.latex import (
     validate_translation,
 )
 from texlate.latex.model import ScanResult
-from texlate.xlat.pipeline import (
-    ChunkIn,
-    ChunkResult,
-    MockTranslator,
-    PipelineConfig,
-)
-from texlate.xlat.prompts import all_kinds, normalize_kind
-from texlate.xlat.validate import validate_pair
+from texlate.llm.mock import MockTranslator
+from texlate.llm.prompts import all_kinds, normalize_kind
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import validate_pair
 
 CORPUS = Path(__file__).resolve().parents[2] / "bench" / "corpus"
 

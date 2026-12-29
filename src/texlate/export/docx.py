@@ -46,7 +46,7 @@ from docx.text.paragraph import Paragraph
 # lxml.etree 是编译扩展（.so + .pyx 源）——ty 无 stub 面可解析，运行侧正常。
 from lxml import etree  # ty: ignore[unresolved-import]
 
-from texlate.xlat.pipeline import ChunkIn, ChunkResult
+from texlate.core.models import ChunkIn
 
 from .common import (
     ApplyCounts,
@@ -76,7 +76,8 @@ if TYPE_CHECKING:
     # ty 同样看不见编译扩展内的 ``_Element``——注解按 Unknown 退化。
     from lxml.etree import _Element  # ty: ignore[unresolved-import]
 
-    from texlate.xlat.pipeline import Translator
+    from texlate.llm.translator import Translator
+    from texlate.llm.types import ChunkResult
 
 log = logging.getLogger(__name__)
 

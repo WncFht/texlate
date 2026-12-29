@@ -17,7 +17,7 @@ from specs import _bootstrap
 
 _bootstrap.ensure()
 
-from texlate.xlat import validate as rules
+from texlate.llm import validate as rules
 
 if TYPE_CHECKING:
     import random

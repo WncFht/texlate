@@ -31,8 +31,8 @@ from conftest import MINI_TEX, FakeEngine, make_app
 
 from texlate.compile.engine import CompRes
 from texlate.compile.texlog import parse_log_text
+from texlate.llm.mock import MockTranslator
 from texlate.server.settings import SettingsStore
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -190,7 +190,7 @@ def preset_channels(
     route: dict | None = None,
 ) -> None:
     """create_app 之前预写 channels.json（端点/渠道配置面——settings.json 不再带 BYOK 键）。"""
-    from texlate.channels import (  # noqa: PLC0415 -- 同文件延迟载入惯例
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 同文件延迟载入惯例
         ChannelStore,
     )
 

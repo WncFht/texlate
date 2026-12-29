@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from texlate.xlat import state as st
+from texlate.llm import state as st
+from texlate.llm.types import ChunkResult
 
 _PRIVATE_MODE = 0o600
 
@@ -50,16 +51,14 @@ class TestStateStore:
         first = st.StateStore(tmp_path, **scope)
         first.start(1)
         first.record(
-            st.ChunkRecord(
-                chunk_id="one", source="Hello", translation="你好", kind="para"
-            )
+            ChunkResult(chunk_id="one", source="Hello", translation="你好", kind="para")
         )
         first.finish()
         other = st.StateStore(tmp_path, **{**scope, field: "other"})
         assert other.load() == (set(), {})
         other.start(1)
         other.record(
-            st.ChunkRecord(
+            ChunkResult(
                 chunk_id="one", source="Hello", translation="Hallo", kind="para"
             )
         )
@@ -71,7 +70,7 @@ class TestStateStore:
         store = st.StateStore(tmp_path, model="m", pipeline_version="v1")
         store.start(2)
         store.record(
-            st.ChunkRecord(
+            ChunkResult(
                 chunk_id="c1",
                 source="src1",
                 translation="译文1",
@@ -82,12 +81,11 @@ class TestStateStore:
             )
         )
         store.record(
-            st.ChunkRecord(
+            ChunkResult(
                 chunk_id="c2",
                 source="src2",
                 translation="src2",
                 status="skipped",
-                skipped=True,
                 skip_reason="boom",
             ),
             error={"error": "boom"},
@@ -121,7 +119,7 @@ class TestStateStore:
         assert completed == {"c1", "c2"}
         assert recs["c1"].translation == "译文1"
         assert recs["c1"].batched
-        assert recs["c2"].skipped
+        assert recs["c2"].fell_back
         assert recs["c2"].skip_reason == "boom"
 
     def test_append_only_preserves_inode_no_rewrite(self, tmp_path: Path) -> None:
@@ -132,7 +130,7 @@ class TestStateStore:
         ino0 = p.stat().st_ino
         size0 = p.stat().st_size
         for i in range(3):
-            store.record(st.ChunkRecord(chunk_id=f"c{i}", source="s", translation="t"))
+            store.record(ChunkResult(chunk_id=f"c{i}", source="s", translation="t"))
             assert p.stat().st_ino == ino0
             assert p.stat().st_size > size0
             size0 = p.stat().st_size
@@ -143,13 +141,13 @@ class TestStateStore:
         """崩溃截断末行只 warn 跳过，不隔离整文件；续跑 record 新块不粘连残行。"""
         store = st.StateStore(tmp_path)
         store.start(2)
-        store.record(st.ChunkRecord(chunk_id="c1", source="s1", translation="t1"))
+        store.record(ChunkResult(chunk_id="c1", source="s1", translation="t1"))
         p = tmp_path / "state.jsonl"
         with p.open("a", encoding="utf-8") as fh:
             fh.write(
                 '{"type":"chunk","record":{"chunk_id":"c2","sou'
             )  # 模拟半行崩溃（无 \n）
-        with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
+        with caplog.at_level(logging.WARNING, logger="texlate.llm.state"):
             resumed = st.StateStore(tmp_path)
             completed, recs = resumed.load()
         assert completed == {"c1"}
@@ -159,7 +157,7 @@ class TestStateStore:
         assert any("skipped" in r.message for r in caplog.records)
 
         # 续跑继续写 c2 后重载：必须先补换行再写，不能粘进残行导致 c2 丢失
-        resumed.record(st.ChunkRecord(chunk_id="c2", source="s2", translation="t2"))
+        resumed.record(ChunkResult(chunk_id="c2", source="s2", translation="t2"))
         completed2, recs2 = st.StateStore(tmp_path).load()
         assert completed2 == {"c1", "c2"}
         assert recs2["c1"].translation == "t1"
@@ -171,14 +169,14 @@ class TestStateStore:
         """末行截断在多字节 UTF-8 序列中间：逐行解码只跳过坏行，不隔离整档且续跑可读回。"""
         store = st.StateStore(tmp_path)
         store.start(2)
-        store.record(st.ChunkRecord(chunk_id="c1", source="s1", translation="译文1"))
+        store.record(ChunkResult(chunk_id="c1", source="s1", translation="译文1"))
         p = tmp_path / "state.jsonl"
         # "中" = b"\xe4\xb8\xad" —— 故意截在 2 字节处且无换行
         with p.open("ab") as fh:
             fh.write(
                 b'{"type":"chunk","record":{"chunk_id":"c2","translation":"\xe4\xb8'
             )
-        with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
+        with caplog.at_level(logging.WARNING, logger="texlate.llm.state"):
             resumed = st.StateStore(tmp_path)
             completed, recs = resumed.load()
         assert completed == {"c1"}
@@ -186,7 +184,7 @@ class TestStateStore:
         assert p.exists()
         assert list(tmp_path.glob("state-invalid-*.jsonl")) == []
 
-        resumed.record(st.ChunkRecord(chunk_id="c2", source="s2", translation="译文2"))
+        resumed.record(ChunkResult(chunk_id="c2", source="s2", translation="译文2"))
         completed2, recs2 = st.StateStore(tmp_path).load()
         assert completed2 == {"c1", "c2"}
         assert recs2["c2"].translation == "译文2"
@@ -195,7 +193,7 @@ class TestStateStore:
         """零 error 的干净跑不落独立 ``errors_report.json``。"""
         store = st.StateStore(tmp_path)
         store.start(1)
-        store.record(st.ChunkRecord(chunk_id="c1", source="s", translation="t"))
+        store.record(ChunkResult(chunk_id="c1", source="s", translation="t"))
         store.finish()
         assert not (tmp_path / "errors_report.json").exists()
 
@@ -217,7 +215,7 @@ class TestStateStore:
         """version ≠ STATE_VERSION → warn 记档、按当前格式尽力解析（非损坏不隔离）。"""
         store = st.StateStore(tmp_path)
         store.start(1)
-        store.record(st.ChunkRecord(chunk_id="c1", source="s", translation="t"))
+        store.record(ChunkResult(chunk_id="c1", source="s", translation="t"))
         store.finish()
         p = tmp_path / "state.jsonl"
         rows = _read_jsonl(p)
@@ -226,7 +224,7 @@ class TestStateStore:
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
             encoding="utf-8",
         )
-        with caplog.at_level(logging.WARNING, logger="texlate.xlat.state"):
+        with caplog.at_level(logging.WARNING, logger="texlate.llm.state"):
             completed, recs = st.StateStore(tmp_path).load()
         assert completed == {"c1"}
         assert recs["c1"].translation == "t"
@@ -267,11 +265,11 @@ class TestStateStore:
     def test_save_every_batches_flush(self, tmp_path: Path) -> None:
         store = st.StateStore(tmp_path, save_every=2)
         store.start(2)
-        store.record(st.ChunkRecord(chunk_id="c1", source="s", translation="t"))
+        store.record(ChunkResult(chunk_id="c1", source="s", translation="t"))
         # 未到 save_every——state.jsonl 里只有 start() 写的 meta 行
         rows = _read_jsonl(tmp_path / "state.jsonl")
         assert [r["type"] for r in rows] == ["meta"]
-        store.record(st.ChunkRecord(chunk_id="c2", source="s", translation="t"))
+        store.record(ChunkResult(chunk_id="c2", source="s", translation="t"))
         rows = _read_jsonl(tmp_path / "state.jsonl")
         assert [r["record"]["chunk_id"] for r in rows if r["type"] == "chunk"] == [
             "c1",

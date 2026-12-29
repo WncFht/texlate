@@ -18,6 +18,10 @@ from texlate.core.config import (
     env_flag,
     opt_switch,
 )
+from texlate.llm.adapters import adapter_for
+from texlate.llm.client import AuthError
+from texlate.llm.mock import MockTranslator
+from texlate.llm.sent_groups import sent_groups_enabled
 from texlate.pipeline._artifacts import compile_en_pdf
 from texlate.pipeline._revision import RevisionMismatchError, same_rows
 from texlate.pipeline.candidate import new_candidate_dir
@@ -66,18 +70,14 @@ from texlate.server.runner.translators import (
     resolve_translator,
 )
 from texlate.server.store import FAILED_DB, RevisionInput, row_json
-from texlate.xlat.client import AuthError
-from texlate.xlat.hymt import is_hymt
-from texlate.xlat.pipeline import MockTranslator
-from texlate.xlat.sent_groups import sent_groups_enabled
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.translator import Translator
     from texlate.pipeline.config import BuildArtifacts, RunResult
     from texlate.server.runner.core import TaskRunner
-    from texlate.xlat.pipeline import Translator
-    from texlate.xlat.prompts import PaperPromptPrefix
 
 
 def _should_prefetch_en(
@@ -566,11 +566,11 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX ç«¯å
                 primary_eng_name == "hjfy-pdflatex"
                 and prefetch_seq_marks
                 and sent_groups_enabled(
-                    translation_only=is_hymt(
+                    translation_only=not adapter_for(
                         getattr(task_translator, "model", "")
                         or secrets.model
                         or str(row["model"])
-                    ),
+                    ).supports_sent_groups,
                     prompt_domain="latex",
                 )
             )
@@ -648,9 +648,9 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX ç«¯å
         )
         translations = _delivered_translations(db_rows)
         next_rev = int(row.get("published_rev") or 0) + 1
-        if is_hymt(
+        if not adapter_for(
             getattr(task_translator, "model", "") or secrets.model or row["model"]
-        ):
+        ).supports_system:
             opts.update(resid_sweep=False, logfix=False, fixloop_llm=False)
         policy = RepairPolicy.resolve(opts)
         resid_sweep_enabled = opt_switch(

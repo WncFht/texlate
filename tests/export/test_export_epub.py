@@ -27,8 +27,9 @@ from texlate.export.common import (
 )
 from texlate.export.epub import atranslate_epub, iter_units, load_epub
 from texlate.export.rights import check_epub
-from texlate.xlat.pipeline import MockTranslator
-from texlate.xlat.state import ChunkRecord, StateStore
+from texlate.llm.mock import MockTranslator
+from texlate.llm.state import StateStore
+from texlate.llm.types import ChunkResult
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -69,7 +70,7 @@ class _EchoTranslator:
     """原样回显（剥掉 ``<untrusted_source>`` 外壳与批行 ``[n]`` 前缀）——译文 == 原文走 unchanged 分支。"""
 
     async def translate(self, **_kw: object) -> str:
-        from texlate.xlat.mock import _UNTRUSTED_RX  # noqa: PLC0415
+        from texlate.llm.mock import _UNTRUSTED_RX  # noqa: PLC0415
 
         user = str(_kw["user"])
         m = _UNTRUSTED_RX.search(user)
@@ -351,7 +352,7 @@ def test_resume_from_state(tmp_path: Path) -> None:
     store.start(len(units))
     for u in units[:-1]:
         store.record(
-            ChunkRecord(
+            ChunkResult(
                 chunk_id=u.job_id,
                 source=u.text,
                 translation="预置译文",

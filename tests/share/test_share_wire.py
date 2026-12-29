@@ -18,8 +18,8 @@ from _sharekit import mk_share_apps, share_parts
 from conftest import wait_terminal
 from starlette.testclient import TestClient
 
+from texlate.llm.mock import MockTranslator
 from texlate.pipeline.share import share_pack_publish
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

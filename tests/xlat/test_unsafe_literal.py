@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from texlate.xlat.validate import check_veto, validate_pair
+from texlate.llm.validate import check_veto, validate_pair
 
 
 @pytest.mark.parametrize(

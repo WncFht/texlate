@@ -18,14 +18,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.xlat.resid import (
+from texlate.llm.resid import (
     _CACHE_ROLE,
     _clean_zh,
     find_resid_spans,
     sweep_tree,
 )
-from texlate.xlat.state import segment_key
-from texlate.xlat.validate._nets import RESID_EN_MIN_LATIN
+from texlate.llm.state import segment_key
+from texlate.llm.validate import RESID_EN_MIN_LATIN
 
 if TYPE_CHECKING:
     from pathlib import Path

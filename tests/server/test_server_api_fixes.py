@@ -32,9 +32,9 @@ from typer.testing import CliRunner
 
 import texlate.cli as cli_mod
 from texlate.arxiv.meta import PaperMeta
+from texlate.llm.mock import MockTranslator
 from texlate.server.http import _loopback_bind
 from texlate.server.store import StoreError
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path

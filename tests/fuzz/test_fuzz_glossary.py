@@ -84,8 +84,7 @@ import pytest
 import yaml
 from _fuzzkit import fuzz_rng
 
-from texlate.pipeline.config import resolve_glossary_path
-from texlate.xlat.glossary import (
+from texlate.llm.glossary import (
     Glossary,
     TermEntry,
     flatten_terms,
@@ -94,6 +93,7 @@ from texlate.xlat.glossary import (
     load_table,
     load_yaml,
 )
+from texlate.pipeline.config import resolve_glossary_path
 
 if TYPE_CHECKING:
     import random

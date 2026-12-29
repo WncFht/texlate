@@ -1,0 +1,683 @@
+"""xlat 方言编解码：openai / anthropic / responses 三族的无状态纯函数。
+
+请求头、请求体、端点路径与响应解析全部扁平为无状态纯函数（``build_request`` /
+``parse_response`` 统一分发，三族 ``openai_*`` / ``anthropic_*`` /
+``responses_*`` 可直接单测与复用）；``apply_reasoning_policy`` 统一按方言
+归一化 ``reasoning_effort``、思考开启时剥离 ``temperature`` 并守住
+``max_tokens`` 下限，同时支持 OpenAI/Responses ``prompt_cache_key`` 与
+Anthropic ``cache_control: ephemeral``。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Any, cast
+
+from texlate.core.text import scrub
+from texlate.llm.errors import (
+    ChatError,
+    MalformedResponseError,
+    _raise_for_finish,
+)
+
+#: reasoning 模型最小输出预算（思考先烧预算，过小配额会全耗在思考上 → content 空）
+REASONING_MIN_MAX_TOKENS = 8192
+#: reasoning_effort 显式开启时的最小输出预算（正文 ~4.2K + 思考 ~4-8K 防截断）
+REASONING_ACTIVE_MIN_MAX_TOKENS = 16384
+
+#: 受支持的 reasoning_effort 枚举（空串表示不发送，不盲发 "none" 防不兼容网关报 400）
+REASONING_EFFORTS: tuple[str, ...] = (
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "max",
+)
+
+#: Anthropic extended thinking 按 effort 档位映射的默认预算 token 数
+_ANTHROPIC_THINKING_BUDGET: dict[str, int] = {
+    "minimal": 1024,
+    "low": 2048,
+    "medium": 4096,
+    "high": 6144,
+    "max": 10240,
+}
+
+
+# ---------------------------------------------------------------- 结果类型
+
+
+@dataclass
+class Usage:
+    """token 用量（涵盖缓存命中、缓存写入与思考 token，用于全量单源记账）。"""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ChatResult:
+    """一次 chat 调用结果。`content` 为正文；reasoning 模型的思考链在 `reasoning`。"""
+
+    content: str
+    reasoning: str
+    finish_reason: str
+    usage: Usage
+    model: str
+    latency_s: float
+
+
+@dataclass(frozen=True)
+class ChatOptions:
+    """一次 chat 调用的可选参数包（None/空串字段不写进请求体）。"""
+
+    temperature: float | None = None
+    max_tokens: int | None = None
+    response_format: dict[str, str] | None = None
+    reasoning_effort: str = ""
+    prompt_cache_key: str | None = None
+    extra: dict[str, Any] | None = None
+
+
+def apply_reasoning_policy(options: ChatOptions) -> ChatOptions:
+    """按 ``reasoning_effort`` 统一规范化采样与输出预算参数。
+
+    - ``""``（未配置）或 ``"none"``（显式关思考）：保持 ``temperature`` 与
+      ``max_tokens`` 原样不动，不强抬输出预算。
+    - 思考开启（``effort not in ("", "none")``）：
+      1. 剥离 ``temperature``（三方言思考开启时均禁发/不兼容 ``temperature``）；
+      2. 当调用方指定了 ``max_tokens`` 时守住 ``REASONING_ACTIVE_MIN_MAX_TOKENS`` 下限。
+    """
+    effort = (options.reasoning_effort or "").strip().lower()
+    if effort in ("", "none"):
+        if effort == options.reasoning_effort:
+            return options
+        return replace(options, reasoning_effort=effort)
+    max_tokens = (
+        max(options.max_tokens, REASONING_ACTIVE_MIN_MAX_TOKENS)
+        if options.max_tokens is not None
+        else None
+    )
+    return replace(
+        options,
+        temperature=None,
+        max_tokens=max_tokens,
+        reasoning_effort=effort,
+    )
+
+
+# ---------------------------------------------------------------- 共用形状闸
+
+_TYPE_LABELS: dict[type[Any], str] = {
+    dict: "an object",
+    list: "a list",
+    str: "a string",
+}
+
+
+def _expect[T](obj: object, typ: type[T], name: str) -> T:
+    """校验响应字段类型；不符则抛 ``MalformedResponseError``。"""
+    if isinstance(obj, typ):
+        return obj
+    msg = f"{name} is not {_TYPE_LABELS.get(typ, typ.__name__)}"
+    raise MalformedResponseError(msg)
+
+
+def _apply_prompt_cache_key(
+    body: dict[str, Any], opts: ChatOptions, override: str | None
+) -> None:
+    """统一写入 ``prompt_cache_key``（显式参数优先于 ``opts.prompt_cache_key``）。"""
+    if cache_key := (override or opts.prompt_cache_key):
+        body["prompt_cache_key"] = cache_key
+
+
+def _usage_int(value: object) -> int:
+    """响应 usage 数值字段 → int；非数值/非有限值（str 不可解析、容器、NaN/inf）一律 ``MalformedResponseError``。"""
+    try:
+        # 入面是任意 JSON 值——cast 只对齐 ty 的 int() 受容面，
+        # ``or 0`` 的 falsy→0 语义与异常分类路径不动。
+        return int(cast("Any", value) or 0)
+    except (TypeError, ValueError, OverflowError) as e:
+        msg = f"usage field is not a finite integer (got {type(value).__name__})"
+        raise MalformedResponseError(msg) from e
+
+
+def _resp_has_refusal(resp: dict[str, Any]) -> bool:
+    """Responses ``response`` 对象是否含 refusal 块。"""
+    output = resp.get("output")
+    if not isinstance(output, list):
+        return False
+    for item in output:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for blk in content:
+            if isinstance(blk, dict) and blk.get("type") == "refusal":
+                return True
+    return False
+
+
+def _require_ascii_key(api_key: str) -> None:
+    """非 ASCII api_key 前置类型化——否则在请求头 ASCII 编码期炸 UnicodeEncodeError 裸逃。"""
+    if not api_key.isascii():
+        msg = "api_key contains non-ASCII characters"
+        raise ChatError(msg)
+
+
+# ---------------------------------------------------------------- OpenAI 方言
+
+
+def openai_headers(api_key: str) -> dict[str, str]:
+    """OpenAI Bearer 头——空 key 不发 Authorization。"""
+    if not api_key:
+        return {}
+    _require_ascii_key(api_key)
+    return {"Authorization": f"Bearer {api_key}"}
+
+
+def _first_nonzero(*vals: object) -> object:
+    """按优先级取首个非空且非零的数值；全为空/零则返回首个非空值或 ``None``。"""
+    first_present: object = None
+    for v in vals:
+        if v is None or v == "":
+            continue
+        if v != 0:
+            return v
+        if first_present is None:
+            first_present = v
+    return first_present
+
+
+def _with_openrouter_cache_control(
+    messages: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """仅为最后一条非空系统消息附加 ``cache_control: ephemeral``（节省断点预算，不原地改入参）。"""
+    last_sys = -1
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        if m.get("role") == "system" and isinstance(content, str) and content.strip():
+            last_sys = i
+    if last_sys < 0:
+        return list(messages)
+    out: list[dict[str, Any]] = list(messages)
+    target = messages[last_sys]
+    out[last_sys] = {
+        **target,
+        "content": [
+            {
+                "type": "text",
+                "text": target["content"],
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+    }
+    return out
+
+
+def _apply_openai_reasoning(body: dict[str, Any], effort: str, provider: str) -> None:
+    """按可信 host ``provider`` 将 ``reasoning_effort`` 映射至对应 OpenAI 兼容字段。"""
+    if not effort:
+        return
+    if provider == "deepseek":
+        body["thinking"] = {"type": "disabled" if effort == "none" else "enabled"}
+    elif provider == "qwen":
+        if effort == "none":
+            body["enable_thinking"] = False
+        else:
+            body["reasoning_effort"] = effort
+    elif provider == "openrouter":
+        body["reasoning"] = (
+            {"enabled": False} if effort == "none" else {"effort": effort}
+        )
+    else:
+        body["reasoning_effort"] = effort
+
+
+def openai_body(
+    model: str,
+    messages: list[dict[str, str]],
+    options: ChatOptions,
+    *,
+    prompt_cache_key: str | None = None,
+    provider: str = "",
+) -> dict[str, Any]:
+    """OpenAI 请求体组装——经 ``apply_reasoning_policy`` 归一并按 ``provider`` 映射思考与缓存参数。"""
+    opts = apply_reasoning_policy(options)
+    wire_messages: list[dict[str, Any]] = (
+        _with_openrouter_cache_control(messages)
+        if provider == "openrouter"
+        and model.lower().startswith(("anthropic/", "google/"))
+        else list(messages)
+    )
+    body: dict[str, Any] = {"model": model, "messages": wire_messages}
+    if opts.temperature is not None:
+        body["temperature"] = opts.temperature
+    if opts.max_tokens is not None:
+        body["max_tokens"] = opts.max_tokens
+    if opts.response_format is not None:
+        body["response_format"] = opts.response_format
+    _apply_openai_reasoning(body, opts.reasoning_effort, provider)
+    _apply_prompt_cache_key(body, opts, prompt_cache_key)
+    if opts.extra:
+        body.update(opts.extra)
+    return body
+
+
+def _openai_usage(usage_raw: object) -> Usage:
+    """OpenAI ``usage`` 对象 → ``Usage``——兼容 OpenAI/DeepSeek/OpenRouter/Gemini 缓存与思考字段。"""
+    u = _expect(usage_raw, dict, "usage field")
+    details = _expect(
+        u.get("prompt_tokens_details") or {}, dict, "usage.prompt_tokens_details"
+    )
+    comp_details = _expect(
+        u.get("completion_tokens_details") or {},
+        dict,
+        "usage.completion_tokens_details",
+    )
+    cached_val = _first_nonzero(
+        details.get("cached_tokens"),
+        u.get("prompt_cache_hit_tokens"),
+    )
+    cache_write_val = _first_nonzero(
+        details.get("cache_write_tokens"),
+        details.get("cache_creation_input_tokens"),
+        u.get("cache_write_tokens"),
+        u.get("cache_creation_input_tokens"),
+    )
+    reasoning_val = _first_nonzero(
+        comp_details.get("reasoning_tokens"),
+        comp_details.get("thoughts_token_count"),
+        u.get("completion_thinking_tokens"),
+        u.get("thoughts_token_count"),
+    )
+    return Usage(
+        prompt_tokens=_usage_int(u.get("prompt_tokens")),
+        completion_tokens=_usage_int(u.get("completion_tokens")),
+        cached_tokens=_usage_int(cached_val),
+        cache_write_tokens=_usage_int(cache_write_val),
+        reasoning_tokens=_usage_int(reasoning_val),
+        raw=u,
+    )
+
+
+def parse_openai(payload: dict[str, Any], latency: float) -> ChatResult:
+    """OpenAI 200 体 → ``ChatResult``；先解析用量再做终态闸判定。
+
+    强校验只覆盖结构形状（choices/message/usage 容器类型、content 为
+    str、usage 字段可数值化）；标量字段类型污染（finish_reason/model/
+    reasoning_content 非 str 原样穿透）属观测容忍面，不在此拦。
+    """
+    choices = payload.get("choices") or []
+    if not isinstance(choices, list) or not choices:
+        msg = "response has no choices"
+        raise MalformedResponseError(msg)
+    ch = _expect(choices[0], dict, "choices[0]")
+    msg_obj = _expect(ch.get("message") or {}, dict, "message field")
+    content = _expect(msg_obj.get("content") or "", str, "message.content")
+    reasoning = msg_obj.get("reasoning_content") or ""
+    finish = ch.get("finish_reason") or ""
+    resp_model = payload.get("model") or ""
+    usage = _openai_usage(payload.get("usage") or {})
+    _raise_for_finish(finish, content, usage=usage, model=resp_model)
+    return ChatResult(
+        content=content,
+        reasoning=reasoning,
+        finish_reason=finish,
+        usage=usage,
+        model=resp_model,
+        latency_s=round(latency, 3),
+    )
+
+
+# ---------------------------------------------------------------- Anthropic 方言
+
+#: anthropic ``stop_reason`` → openai ``finish_reason`` 词表（``_raise_for_finish``
+#: 只吃后者）——``parse_anthropic`` 的唯一映射点；未收录值原样穿透，
+#: ``end_turn``/``stop_sequence``/``tool_use`` 等非异常终态不进异常分支，
+#: 原词保留进 ``ChatResult.finish_reason``
+_ANTHROPIC_FINISH: dict[str, str] = {
+    "max_tokens": "length",
+    "refusal": "content_filter",
+}
+
+
+def anthropic_headers(api_key: str) -> dict[str, str]:
+    """Anthropic 头——恒发 ``x-api-key``（空 key 也发空值）+ 版本钉。"""
+    _require_ascii_key(api_key)
+    return {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+    }
+
+
+def dialect_headers(dialect: str, api_key: str) -> dict[str, str]:
+    """生效方言 → 鉴权头分派——``anthropic`` 走 ``x-api-key``，其余 Bearer。
+
+    ``build_request`` 与外部探活面（cli ``doctor``）的同口径件；
+    空 key 语义由各方言头函数自理（openai 不发头、anthropic 发空值）。
+    """
+    if dialect == "anthropic":
+        return anthropic_headers(api_key)
+    return openai_headers(api_key)
+
+
+def anthropic_body(
+    model: str,
+    messages: list[dict[str, str]],
+    options: ChatOptions,
+) -> dict[str, Any]:
+    """Anthropic 请求体：system 带 ``cache_control: ephemeral``，支持按需开启 thinking。"""
+    opts = apply_reasoning_policy(options)
+    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+    conv = [m for m in messages if m["role"] != "system"]
+    max_tokens = opts.max_tokens or REASONING_MIN_MAX_TOKENS
+    thinking: dict[str, Any] | None = None
+    if opts.reasoning_effort not in ("", "none"):
+        budget = _ANTHROPIC_THINKING_BUDGET.get(opts.reasoning_effort, 4096)
+        max_tokens = max(max_tokens, budget + 1024)
+        thinking = {"type": "enabled", "budget_tokens": budget}
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": conv,
+        "max_tokens": max_tokens,
+    }
+    if system.strip():
+        body["system"] = [
+            {
+                "type": "text",
+                "text": system,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+    if opts.temperature is not None:
+        body["temperature"] = opts.temperature
+    if thinking is not None:
+        body["thinking"] = thinking
+    if opts.extra:
+        body.update(opts.extra)
+    return body
+
+
+def _anthropic_blocks(payload: dict[str, Any]) -> tuple[str, str]:
+    """响应 content 块列 → (text 合，thinking 合)；形状不符一律 ``MalformedResponseError``。"""
+    raw = _expect(payload.get("content") or [], list, "content field")
+    texts: list[str] = []
+    thinks: list[str] = []
+    for blk in raw:
+        b = _expect(blk, dict, "content block")
+        if b.get("type") == "text":
+            texts.append(_expect(b.get("text") or "", str, "text block value"))
+        elif b.get("type") == "thinking":
+            thinks.append(_expect(b.get("thinking") or "", str, "thinking block value"))
+    return "".join(texts), "".join(thinks)
+
+
+def parse_anthropic(
+    payload: dict[str, Any], latency: float, api_key: str = ""
+) -> ChatResult:
+    """Anthropic 200 体 → ``ChatResult``；先解析完整用量（含缓存读写）再做终态闸。"""
+    if payload.get("type") == "error":
+        err = _expect(payload.get("error") or {}, dict, "error field")
+        detail = scrub(str(err.get("message") or ""), api_key, strict=True)
+        msg = f"anthropic error {err.get('type')}: {detail}"
+        raise ChatError(msg)
+    content, reasoning = _anthropic_blocks(payload)
+    finish = payload.get("stop_reason") or ""
+    resp_model = payload.get("model") or ""
+    u = _expect(payload.get("usage") or {}, dict, "usage field")
+    raw_input = _usage_int(u.get("input_tokens"))
+    cached = _usage_int(u.get("cache_read_input_tokens"))
+    cache_write = _usage_int(u.get("cache_creation_input_tokens"))
+    usage = Usage(
+        prompt_tokens=raw_input + cached + cache_write,
+        completion_tokens=_usage_int(u.get("output_tokens")),
+        cached_tokens=cached,
+        cache_write_tokens=cache_write,
+        raw=u,
+    )
+    _raise_for_finish(
+        _ANTHROPIC_FINISH.get(finish, finish),
+        content,
+        detail=f"stop_reason={finish}" if finish else "",
+        usage=usage,
+        model=resp_model,
+    )
+    return ChatResult(
+        content=content,
+        reasoning=reasoning,
+        finish_reason=finish,
+        usage=usage,
+        model=resp_model,
+        latency_s=round(latency, 3),
+    )
+
+
+# ---------------------------------------------------------------- Responses 方言
+
+
+def responses_body(
+    model: str,
+    messages: list[dict[str, str]],
+    options: ChatOptions,
+    *,
+    prompt_cache_key: str | None = None,
+) -> dict[str, Any]:
+    """Responses 请求体：system→``instructions``；会话角色→``input`` message items。
+
+    经 ``apply_reasoning_policy`` 归一并支持 ``prompt_cache_key``；``max_tokens``→
+    ``max_output_tokens``，``response_format``→``text.format`` 原样透传。
+    """
+    opts = apply_reasoning_policy(options)
+    instructions = "\n".join(m["content"] for m in messages if m["role"] == "system")
+    items: list[dict[str, Any]] = []
+    for m in messages:
+        if m["role"] == "system":
+            continue
+        ctype = "output_text" if m["role"] == "assistant" else "input_text"
+        items.append(
+            {
+                "type": "message",
+                "role": m["role"],
+                "content": [{"type": ctype, "text": m["content"]}],
+            }
+        )
+    body: dict[str, Any] = {"model": model, "input": items}
+    if instructions:
+        body["instructions"] = instructions
+    if opts.temperature is not None:
+        body["temperature"] = opts.temperature
+    if opts.max_tokens is not None:
+        body["max_output_tokens"] = opts.max_tokens
+    if opts.response_format is not None:
+        body["text"] = {"format": opts.response_format}
+    if opts.reasoning_effort:
+        body["reasoning"] = {"effort": opts.reasoning_effort}
+    _apply_prompt_cache_key(body, opts, prompt_cache_key)
+    if opts.extra:
+        body.update(opts.extra)
+    return body
+
+
+def _responses_message_blocks(
+    item: dict[str, Any], texts: list[str], refusals: list[str]
+) -> None:
+    """``message`` item 的 content 块 → texts/refusals 累加。"""
+    for blk in _expect(item.get("content") or [], list, "message content field"):
+        b = _expect(blk, dict, "content block")
+        bt = b.get("type")
+        if bt == "output_text":
+            texts.append(_expect(b.get("text") or "", str, "output_text value"))
+        elif bt == "refusal":
+            refusals.append(_expect(b.get("refusal") or "", str, "refusal value"))
+
+
+def _responses_reasoning_blocks(item: dict[str, Any], thinks: list[str]) -> None:
+    """``reasoning`` item 的 summary 块 → thinks 累加。"""
+    for s in _expect(item.get("summary") or [], list, "reasoning summary field"):
+        s_obj = _expect(s, dict, "summary item")
+        if s_obj.get("type") == "summary_text":
+            thinks.append(_expect(s_obj.get("text") or "", str, "summary_text value"))
+
+
+def _responses_blocks(payload: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """``output`` items → (text 合，reasoning summary 合，refusal 列)；形状不符一律 ``MalformedResponseError``。"""
+    texts: list[str] = []
+    thinks: list[str] = []
+    refusals: list[str] = []
+    for item in _expect(payload.get("output") or [], list, "output field"):
+        it_obj = _expect(item, dict, "output item")
+        it = it_obj.get("type")
+        if it == "message":
+            _responses_message_blocks(it_obj, texts, refusals)
+        elif it == "reasoning":
+            _responses_reasoning_blocks(it_obj, thinks)
+    return "".join(texts), "".join(thinks), refusals
+
+
+def _responses_usage(usage_raw: object) -> Usage:
+    """Responses ``usage`` 对象 → ``Usage``——含 ``cached_tokens`` 与 ``reasoning_tokens``。"""
+    u = _expect(usage_raw, dict, "usage field")
+    details = _expect(
+        u.get("input_tokens_details") or {}, dict, "usage.input_tokens_details"
+    )
+    out_details = _expect(
+        u.get("output_tokens_details") or {}, dict, "usage.output_tokens_details"
+    )
+    return Usage(
+        prompt_tokens=_usage_int(u.get("input_tokens")),
+        completion_tokens=_usage_int(u.get("output_tokens")),
+        cached_tokens=_usage_int(details.get("cached_tokens")),
+        reasoning_tokens=_usage_int(out_details.get("reasoning_tokens")),
+        raw=u,
+    )
+
+
+def _responses_stream_finish(resp: object, *, incomplete: bool) -> str:
+    """Responses 终帧 ``response`` 对象 → openai 词表 finish_reason。
+
+    completed→stop；incomplete→reason 分 content_filter/length；
+    refusal 块任何终态都判 content_filter。
+    """
+    if not isinstance(resp, dict):
+        return "length" if incomplete else "stop"
+    if _resp_has_refusal(resp):
+        return "content_filter"
+    if not incomplete:
+        return "stop"
+    det = resp.get("incomplete_details") or {}
+    reason = det.get("reason") if isinstance(det, dict) else None
+    return "content_filter" if reason == "content_filter" else "length"
+
+
+def _responses_status_gate(  # noqa: PLR0913 -- Responses 终态闸参数（含已解析用量）
+    payload: dict[str, Any],
+    status: str,
+    content: str,
+    refusals: list[str],
+    api_key: str,
+    *,
+    usage: Usage | None = None,
+    model: str = "",
+) -> None:
+    """``status``/refusal 终态闸——异常态全在此抛错并附带 ``usage`` 供先记账后抛错。"""
+    if refusals:
+        detail = scrub(" ".join(refusals), api_key, strict=True)[:200]
+        _raise_for_finish(
+            "content_filter", content, detail=detail, usage=usage, model=model
+        )
+    if status in ("failed", "cancelled"):
+        err = _expect(payload.get("error") or {}, dict, "error field")
+        detail = scrub(str(err.get("message") or status), api_key, strict=True)
+        msg = f"responses status={status}: {detail}"
+        raise ChatError(msg)
+    if status not in ("completed", "incomplete"):
+        msg = f"unexpected response status {status!r}"
+        raise MalformedResponseError(msg)
+    detail = ""
+    if status == "incomplete":
+        det = _expect(
+            payload.get("incomplete_details") or {}, dict, "incomplete_details field"
+        )
+        detail = str(det.get("reason") or "unknown")
+    finish = _responses_stream_finish(payload, incomplete=status == "incomplete")
+    _raise_for_finish(finish, content, detail=detail, usage=usage, model=model)
+
+
+def parse_responses(
+    payload: dict[str, Any], latency: float, api_key: str = ""
+) -> ChatResult:
+    """Responses 200 体 → ``ChatResult``；先解析用量再做终态闸，``finish_reason`` 归一成 openai 词表。"""
+    if payload.get("type") == "error":
+        err = _expect(payload.get("error") or {}, dict, "error field")
+        detail = scrub(str(err.get("message") or ""), api_key, strict=True)
+        msg = f"responses error {err.get('code')}: {detail}"
+        raise ChatError(msg)
+    content, reasoning, refusals = _responses_blocks(payload)
+    status = str(payload.get("status") or "completed")
+    resp_model = payload.get("model") or ""
+    usage = _responses_usage(payload.get("usage") or {})
+    _responses_status_gate(
+        payload, status, content, refusals, api_key, usage=usage, model=resp_model
+    )
+    return ChatResult(
+        content=content,
+        reasoning=reasoning,
+        finish_reason="stop",
+        usage=usage,
+        model=resp_model,
+        latency_s=round(latency, 3),
+    )
+
+
+# ---------------------------------------------------------------- 统一无状态分发
+
+
+def build_request(  # noqa: PLR0913 -- 无状态请求构造纯函数参数面
+    dialect: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, str]],
+    options: ChatOptions,
+    provider: str = "",
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """无状态方言请求构造 → ``(url, headers, body)``。"""
+    if dialect == "anthropic":
+        return (
+            f"{base_url}/v1/messages",
+            anthropic_headers(api_key),
+            anthropic_body(model, messages, options),
+        )
+    if dialect == "responses":
+        return (
+            f"{base_url}/v1/responses",
+            openai_headers(api_key),
+            responses_body(model, messages, options),
+        )
+    return (
+        f"{base_url}/v1/chat/completions",
+        openai_headers(api_key),
+        openai_body(model, messages, options, provider=provider),
+    )
+
+
+def parse_response(
+    dialect: str,
+    payload: dict[str, Any],
+    latency: float,
+    api_key: str = "",
+) -> ChatResult:
+    """无状态方言响应解析 → ``ChatResult``。"""
+    if dialect == "anthropic":
+        return parse_anthropic(payload, latency, api_key)
+    if dialect == "responses":
+        return parse_responses(payload, latency, api_key)
+    return parse_openai(payload, latency)

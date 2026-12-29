@@ -22,7 +22,7 @@ from lxml import etree
 from texlate.export import aexport_document, sniff_format
 from texlate.export.common import ExportReport, UnsupportedFormatError
 from texlate.export.docx import atranslate_docx, iter_units
-from texlate.xlat.pipeline import MockTranslator
+from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -98,7 +98,7 @@ class _EchoTranslator:
     """原样回显（剥掉 ``<untrusted_source>`` 外壳与批行 ``[n]`` 前缀）——译文 == 原文走 unchanged 分支。"""
 
     async def translate(self, **_kw: object) -> str:
-        from texlate.xlat.mock import _UNTRUSTED_RX  # noqa: PLC0415
+        from texlate.llm.mock import _UNTRUSTED_RX  # noqa: PLC0415
 
         user = str(_kw["user"])
         m = _UNTRUSTED_RX.search(user)

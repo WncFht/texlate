@@ -33,12 +33,14 @@ from typing import TYPE_CHECKING
 
 from _fuzzkit import RecordingTranslator, fuzz_rng
 
-from texlate.xlat import batch as xb
-from texlate.xlat import pipeline as xp
-from texlate.xlat import placeholders as ph
-from texlate.xlat import retry as rt
-from texlate.xlat.client import ChatError, RetryableHTTPError
-from texlate.xlat.pipeline import repair as rp
+from texlate.core.models import ChunkIn
+from texlate.llm import batch as xb
+from texlate.llm import placeholders as ph
+from texlate.llm import repair as rp
+from texlate.llm import retry as rt
+from texlate.llm.client import ChatError, RetryableHTTPError
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import ChunkResult, PipelineConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,24 +71,22 @@ class _T(RecordingTranslator):
         super().__init__(slots_fill=None, batch_fn=batch_fn, single_fn=single_fn)
 
 
-def _cfg(**kw: object) -> xp.PipelineConfig:
+def _cfg(**kw: object) -> PipelineConfig:
     """批路径全命中配置：batch 2000 / 串行（workers=1 关掉 min_chars 并行放大）。"""
     args: dict[str, object] = {
         "concurrency": 1,
         "batch_max_chars": 2000,
     }
     args.update(kw)
-    return xp.PipelineConfig(**args)  # type: ignore[arg-type]
+    return PipelineConfig(**args)  # type: ignore[arg-type]
 
 
 def _run(
-    chunks: list[xp.ChunkIn],
+    chunks: list[ChunkIn],
     t: _T,
     validator: Callable[[str, str], str] | None = None,
-) -> list[xp.ChunkResult]:
-    return asyncio.run(
-        xp.XlatPipeline(t, config=_cfg(), validator=validator).run(chunks)
-    )
+) -> list[ChunkResult]:
+    return asyncio.run(XlatPipeline(t, config=_cfg(), validator=validator).run(chunks))
 
 
 # ---------------------------------------------------------------- encode_batch 请求构造
@@ -513,13 +513,13 @@ class TestBuildWorkItems:
         # observed: 全量装箱——批按 kind 分组不混装；独员组退化成 single
         # 与批按装箱序交错（不再批先单后）；seq 跨 kind 全局递增；
         # kind 组序 = pending 首见序
-        p = xp.XlatPipeline(_T(lambda u: u), config=_cfg(batch_max_chars=60))
+        p = XlatPipeline(_T(lambda u: u), config=_cfg(batch_max_chars=60))
         pending = [
-            xp.ChunkIn("s1", "a" * 50, "para"),  # 58>60 → 独占组 → single
-            xp.ChunkIn("b1", "short1", "para"),
-            xp.ChunkIn("b2", "cap1", "caption"),
-            xp.ChunkIn("b3", "short2", "para"),
-            xp.ChunkIn("b4", "cap2", "caption"),
+            ChunkIn("s1", "a" * 50, "para"),  # 58>60 → 独占组 → single
+            ChunkIn("b1", "short1", "para"),
+            ChunkIn("b2", "cap1", "caption"),
+            ChunkIn("b3", "short2", "para"),
+            ChunkIn("b4", "cap2", "caption"),
         ]
         items = p._build_work_items(pending, [])  # noqa: SLF001
         kinds = [it[0] for it in items]
@@ -534,10 +534,10 @@ class TestBuildWorkItems:
     def test_fuzz_kind_homogeneity(self) -> None:
         """随机 pending：批内 kind 恒同质、批 ≥2 成员、seq 连续、全体划分。"""
         rng = fuzz_rng(20261204)
-        p = xp.XlatPipeline(_T(lambda u: u), config=_cfg(batch_max_chars=40))
+        p = XlatPipeline(_T(lambda u: u), config=_cfg(batch_max_chars=40))
         for _ in range(300):
             pending = [
-                xp.ChunkIn(
+                ChunkIn(
                     f"c{i}",
                     "x" * rng.randint(1, 60),
                     rng.choice(["para", "caption", "abstract"]),
@@ -566,8 +566,8 @@ class TestPipelineBatch:
         # observed: body = encode_batch 原文包裹在 <untrusted_source> 中；批请求不带 response_format
         t = _T(lambda u: u)
         chunks = [
-            xp.ChunkIn("a", "first text", "para"),
-            xp.ChunkIn("b", "second\nline", "para"),
+            ChunkIn("a", "first text", "para"),
+            ChunkIn("b", "second\nline", "para"),
         ]
         _run(chunks, t)
         assert t.calls[0]["body"] == "[1] first text\n[2] second[[SL]]line"
@@ -578,10 +578,10 @@ class TestPipelineBatch:
         t = _T(lambda u: u)
         res = _run(
             [
-                xp.ChunkIn("pure", "[[MATH_1]] [[CITE_2]]", "para"),
-                xp.ChunkIn("purews", "  [[MATH_3]]  ", "para"),
-                xp.ChunkIn("real", "some real text", "para"),
-                xp.ChunkIn("real2", "more real text", "para"),
+                ChunkIn("pure", "[[MATH_1]] [[CITE_2]]", "para"),
+                ChunkIn("purews", "  [[MATH_3]]  ", "para"),
+                ChunkIn("real", "some real text", "para"),
+                ChunkIn("real2", "more real text", "para"),
             ],
             t,
         )
@@ -601,9 +601,9 @@ class TestPipelineBatch:
         t = _T(lambda u: u, lambda u: f"zh {u}")
         res = _run(
             [
-                xp.ChunkIn("m1", "   ", "para"),
-                xp.ChunkIn("nl", "\n\n", "para"),
-                xp.ChunkIn("m2", "real member", "para"),
+                ChunkIn("m1", "   ", "para"),
+                ChunkIn("nl", "\n\n", "para"),
+                ChunkIn("m2", "real member", "para"),
             ],
             t,
         )
@@ -620,9 +620,9 @@ class TestPipelineBatch:
         t = _T(lambda _u: "garbage no markers", lambda u: f"zh {u}")
         res = _run(
             [
-                xp.ChunkIn("a", "ma", "para"),
-                xp.ChunkIn("b", "mb", "para"),
-                xp.ChunkIn("c", "mc", "para"),
+                ChunkIn("a", "ma", "para"),
+                ChunkIn("b", "mb", "para"),
+                ChunkIn("c", "mc", "para"),
             ],
             t,
         )
@@ -647,8 +647,8 @@ class TestPipelineBatch:
         t = _T(batch_reply)
         res = _run(
             [
-                xp.ChunkIn("a", "first text [[MATH_1]]", "para"),
-                xp.ChunkIn("b", "second text [[CITE_2]]", "para"),
+                ChunkIn("a", "first text [[MATH_1]]", "para"),
+                ChunkIn("b", "second text [[CITE_2]]", "para"),
             ],
             t,
         )
@@ -662,7 +662,7 @@ class TestPipelineBatch:
         assert t.calls[1]["system"] == t.calls[0]["system"]  # 100% 共享冻结前缀
 
     def test_retryable_error_degrades_all(self) -> None:
-        from texlate.xlat.client import (  # noqa: PLC0415
+        from texlate.llm.client import (  # noqa: PLC0415
             LengthTruncatedError,
             MalformedResponseError,
         )
@@ -688,8 +688,8 @@ class TestPipelineBatch:
             t = _T(boom)
             res = _run(
                 [
-                    xp.ChunkIn("m1", "member one", "para"),
-                    xp.ChunkIn("m2", "member two", "para"),
+                    ChunkIn("m1", "member one", "para"),
+                    ChunkIn("m2", "member two", "para"),
                 ],
                 t,
             )
@@ -701,7 +701,7 @@ class TestPipelineBatch:
         # observed: 3 成员响应少 1 标记 → 二分（1 单 + 2 批），2 批成功仍返回译文或再分
         t = _T(lambda _u: "[1] 一\n[2] 二", lambda u: f"zh {u}")
         res = _run(
-            [xp.ChunkIn(c, f"m{c}", "para") for c in "abc"],
+            [ChunkIn(c, f"m{c}", "para") for c in "abc"],
             t,
         )
         assert [r.status for r in res] == ["ok"] * 3
@@ -711,7 +711,7 @@ class TestPipelineBatch:
     def test_batch_marker_decode_applied(self) -> None:
         t = _T(lambda _u: "[1] a[[SL]]b\n[2] c")
         res = _run(
-            [xp.ChunkIn("a", "m\na", "para"), xp.ChunkIn("b", "mb", "para")],
+            [ChunkIn("a", "m\na", "para"), ChunkIn("b", "mb", "para")],
             t,
         )
         assert res[0].translation == "a\nb"
@@ -721,8 +721,8 @@ class TestPipelineBatch:
         t = _T(lambda _u: "[1] 结果如文献 [2] 所示成立", lambda u: f"zh {u}")
         res = _run(
             [
-                xp.ChunkIn("m1", "First member text here", "para"),
-                xp.ChunkIn("m2", "Second member text here", "para"),
+                ChunkIn("m1", "First member text here", "para"),
+                ChunkIn("m2", "Second member text here", "para"),
             ],
             t,
         )
@@ -734,8 +734,8 @@ class TestPipelineBatch:
         assert len(t.calls) == 3  # noqa: PLR2004 -- 批 1 + 单翻 2
 
     def test_degraded_member_consults_cache(self) -> None:
-        chunks = [xp.ChunkIn("a", "ma", "para"), xp.ChunkIn("b", "mb", "para")]
-        p = xp.XlatPipeline(_T(lambda _u: "garbage"), config=_cfg(), cache={})
+        chunks = [ChunkIn("a", "ma", "para"), ChunkIn("b", "mb", "para")]
+        p = XlatPipeline(_T(lambda _u: "garbage"), config=_cfg(), cache={})
         key = p.seg_key(chunks[0])
         assert p.cache is not None
         p.cache[key] = "cached zh"
@@ -750,8 +750,8 @@ class TestPipelineBatch:
         t = _T(batch_reply)
         res = _run(
             [
-                xp.ChunkIn("a", "first text", "para"),
-                xp.ChunkIn("b", "second text", "para"),
+                ChunkIn("a", "first text", "para"),
+                ChunkIn("b", "second text", "para"),
             ],
             t,
             validator=lambda _s, _z: "",

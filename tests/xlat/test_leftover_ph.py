@@ -13,17 +13,20 @@ import pytest
 from conftest import big_para, mk_chunk, pass_validate, run_pipeline
 
 from texlate.latex import parse_tex, reconstruct
-from texlate.xlat import pipeline as pl
-from texlate.xlat.placeholders import ANY_PH_RX
-from texlate.xlat.state import ChunkRecord, StateStore
-from texlate.xlat.validate import validate_pair
+from texlate.llm.mock import MockTranslator
+from texlate.llm.placeholders import ANY_PH_RX
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import has_veto, validate_pair
+from texlate.pipeline._chunks import chunk_to_in
 
 #: 公共散文负载（历史：凑过 SHORT_CHAR_LIMIT=300 单翻路径闸——闸已随
 #: 73ffa4c0 拆除，今仅作批量/单翻路径的定型填充）。
 _PROSE = "Long prose " + "x" * 400
 
 
-class _Hallucinator(pl.MockTranslator):
+class _Hallucinator(MockTranslator):
     """应答尾部臆造源外 ``[[MATH_99]]``——B7/sabotage 穿透形态复现。
 
     ``marker`` 给了就只污染含该字样的输入（净块对照用）；批量应答逐行污染。
@@ -68,7 +71,7 @@ class TestIntercept:
     def test_src_token_duplicated_in_zh_faults(self) -> None:
         """绕过重试校验也不能交付重复的公式。"""
 
-        class Duplicator(pl.MockTranslator):
+        class Duplicator(MockTranslator):
             async def translate(self, *, user: str, **kw: object) -> str:
                 raw = await super().translate(user=user, **kw)
                 return f"{raw} [[MATH_1]]"
@@ -107,7 +110,7 @@ class TestIntercept:
 
     def test_split_parent_faults_on_piece_leftover(self) -> None:
         """切分块任一片段带残留 → 父块整体回退原文（保守口径）。"""
-        cfg = pl.PipelineConfig(hard_limit=80)
+        cfg = PipelineConfig(hard_limit=80)
         big = "Sentence one here. " * 20
         out = run_pipeline(
             [mk_chunk(big, "big")],
@@ -143,7 +146,7 @@ class TestNoFalsePositive:
         """src 字面 ``[[NOTE]]`` 被 zh 原样回显——在 src 集内，不拦。"""
         out = run_pipeline(
             [big_para("c1", tail=" see [[NOTE]] marker")],
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
             validator=pass_validate,
         )
         assert out[0].status == "ok"
@@ -154,7 +157,7 @@ class TestNoFalsePositive:
         """zh 注释回显 src 注释内 token（755487c 豁免口径）——净差零不拦。"""
         out = run_pipeline(
             [big_para("c1", tail="\n% TODO check [[MATH_3]]")],
-            translator=pl.MockTranslator(),
+            translator=MockTranslator(),
             validator=pass_validate,
         )
         assert out[0].status == "ok"
@@ -163,7 +166,7 @@ class TestNoFalsePositive:
     def test_zh_comment_fabricated_token_faults(self) -> None:
         """zh 注释内臆造 src 没有的 token（1012.5411 逃逸形态）——照拦。"""
 
-        class CommentHallucinator(pl.MockTranslator):
+        class CommentHallucinator(MockTranslator):
             async def translate(self, *, user: str, **kw: object) -> str:
                 raw = await super().translate(user=user, **kw)
                 return f"{raw}\n% 备注 [[MATH_966]]"
@@ -206,15 +209,15 @@ class TestCacheAndResume:
     ) -> None:
         """占位符和危险字面量在交付时与普通校验同判。"""
         assert validate_pair(src, zh).ok is not reject
-        assert pl.has_veto(src, zh) is reject
+        assert has_veto(src, zh) is reject
 
     @pytest.mark.parametrize("bad", _BAD_TRANSLATIONS)
     def test_poisoned_cache_hit_evicted_and_retranslated(self, bad: str) -> None:
         """脏缓存命中（宽松校验时代写入）→ 命中即清 + 落回重翻自愈（曾永远 fault 冻结）。"""
         c = mk_chunk("The rate is [[MATH_1]].", "c1")
         cache: dict[str, str] = {}
-        t = pl.MockTranslator()
-        pipe = pl.XlatPipeline(t, cache=cache)
+        t = MockTranslator()
+        pipe = XlatPipeline(t, cache=cache)
         key = pipe.seg_key(c)
         cache[key] = bad
         out = asyncio.run(pipe.run([c]))
@@ -234,7 +237,7 @@ class TestCacheAndResume:
         assert out[0].status == "fault"
         assert cache == {}  # 拦截臂前置到写缓存——污染源不进
 
-        out2 = run_pipeline(chunks, translator=pl.MockTranslator(), cache=cache)
+        out2 = run_pipeline(chunks, translator=MockTranslator(), cache=cache)
         assert out2[0].status == "ok"
         assert "[[MATH_99]]" not in out2[0].translation
 
@@ -248,7 +251,7 @@ class TestCacheAndResume:
         store = StateStore(outdir)
         store.start(1)
         store.record(
-            ChunkRecord(
+            ChunkResult(
                 chunk_id="c1",
                 source=src,
                 translation=bad,
@@ -257,7 +260,7 @@ class TestCacheAndResume:
         )
         store.finish()
 
-        t = pl.MockTranslator()
+        t = MockTranslator()
         out = run_pipeline(
             [mk_chunk(src, "c1")], translator=t, state=StateStore(outdir)
         )
@@ -281,7 +284,7 @@ class TestDownstreamContract:
         res = parse_tex(doc)
         assert len(res.chunks) >= 2  # noqa: PLR2004 -- 合成文档至少两块
         chunks = [
-            pl.chunk_to_in(c, chunk_id=str(c.id), ph_map=res.ph_map) for c in res.chunks
+            chunk_to_in(c, chunk_id=str(c.id), ph_map=res.ph_map) for c in res.chunks
         ]
         out = run_pipeline(chunks, translator=_Hallucinator(), validator=pass_validate)
         assert any(r.status == "fault" for r in out)
@@ -294,7 +297,7 @@ class TestDownstreamContract:
 
     def test_retranslate_leftover_falls_back(self) -> None:
         """logfix 回灌同受拦截——重译产物带残留 → fault，调用方回落原文。"""
-        pipe = pl.XlatPipeline(translator=_Hallucinator(), validator=pass_validate)
+        pipe = XlatPipeline(translator=_Hallucinator(), validator=pass_validate)
         c = big_para("c1")
         r = asyncio.run(pipe.retranslate_chunk(c, "compile error here"))
         assert r is not None
@@ -305,7 +308,7 @@ class TestDownstreamContract:
 
     def test_intercepted_chunk_is_non_auth_outcome(self) -> None:
         """真发过请求的拦截块计 non_auth——与正常非-auth 结果同口径。"""
-        pipe = pl.XlatPipeline(translator=_Hallucinator(), validator=pass_validate)
+        pipe = XlatPipeline(translator=_Hallucinator(), validator=pass_validate)
         out = asyncio.run(pipe.run([big_para("c1")]))
         assert out[0].error_kind == "validate"
         assert pipe.auth_gate.non_auth == 1

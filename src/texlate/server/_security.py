@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from texlate.core.config import ENV_TRUST_TAILNET, env_flag
+from texlate.llm.client import LOOPBACK_HOSTS
 from texlate.server.settings import server_mode
-from texlate.xlat.client import LOOPBACK_HOSTS
 
 if TYPE_CHECKING:
     from fastapi import Request

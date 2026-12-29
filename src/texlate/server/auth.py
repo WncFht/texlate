@@ -23,27 +23,27 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.channels.routing import RoutedChannel
-    from texlate.channels.store import ChannelStore
+    from texlate.llm.channels.routing import RoutedChannel
+    from texlate.llm.channels.store import ChannelStore
 
-from texlate.channels.routing import select_exact_route
-from texlate.channels.validate import (
-    validate_base_url,
-    validate_dialect,
-    validate_model,
-)
 from texlate.core.config import (
     ENV_BASE_URL,
     ENV_DIALECT,
     ENV_MODEL,
     env_raw,
 )
-from texlate.server.settings import server_mode
-from texlate.xlat.client import (
+from texlate.llm.channels.routing import select_exact_route
+from texlate.llm.channels.validate import (
+    validate_base_url,
+    validate_dialect,
+    validate_model,
+)
+from texlate.llm.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
     env_key_for_url,
 )
+from texlate.server.settings import server_mode
 
 SALT_FILE = "server_salt"
 

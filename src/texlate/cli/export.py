@@ -16,7 +16,7 @@ from texlate.core.config import (
 
 if TYPE_CHECKING:
     from texlate.export.common import ExportReport
-    from texlate.xlat.pipeline import Translator
+    from texlate.llm.translator import Translator
 
 #: ``ENV_TRANSLATOR`` 合法值集——空串表缺省自动，非空不在集内即 typo 形。
 TRANSLATOR_MODES: Final = frozenset({"mock", "gateway"})
@@ -104,16 +104,14 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
     四件套走 ``env_credentials``（``TEXLATE_API_KEY`` 优先 + provider
     专名 env 兜底，与 server ``env_key_for`` 同口径）。
     """
-    from texlate.xlat.client import (  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.llm.client import (  # noqa: PLC0415 -- 重依赖延迟导入
         DEFAULT_BASE_URL,
         DEFAULT_MODEL,
         ChatClient,
         env_credentials,
     )
-    from texlate.xlat.pipeline import (  # noqa: PLC0415
-        GatewayTranslator,
-        MockTranslator,
-    )
+    from texlate.llm.mock import MockTranslator  # noqa: PLC0415
+    from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415
 
     force = translator_mode()
     env_url, api_key, env_model, env_dialect = env_credentials()

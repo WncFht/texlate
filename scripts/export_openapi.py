@@ -27,11 +27,12 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from texlate.channels.schema import (  # noqa: E402
+from texlate.llm.channels.schema import (  # noqa: E402
     REASONING_EFFORTS,
     ModelProbeVerdict,
     Stage1Verdict,
 )
+from texlate.llm.client import API_DIALECTS  # noqa: E402
 from texlate.server.app import create_app  # noqa: E402
 from texlate.server.schemas import (  # noqa: E402
     ACTIVE_STATUSES,
@@ -51,7 +52,6 @@ from texlate.server.schemas import (  # noqa: E402
     TERMINAL_STATUSES,
     URL_KIND,
 )
-from texlate.xlat.client import API_DIALECTS  # noqa: E402
 
 _IDENT_RX = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 _TS_BANNER = (

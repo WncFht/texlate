@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from texlate.xlat import client as cl
+from texlate.llm import client as cl
 
 if TYPE_CHECKING:
     from collections.abc import Callable

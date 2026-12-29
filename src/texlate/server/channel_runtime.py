@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from texlate.channels import wire_model
+from texlate.llm.channels import wire_model
+from texlate.llm.client import normalize_base_url
 from texlate.server.store import row_json
-from texlate.xlat.client import normalize_base_url
 
 if TYPE_CHECKING:
-    from texlate.channels import ChannelRecord
+    from texlate.llm.channels import ChannelRecord
     from texlate.server.store import Store
 
 _LIMIT = 20

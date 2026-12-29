@@ -29,10 +29,10 @@ from conftest import (
 )
 from starlette.testclient import TestClient
 
+from texlate.llm.mock import MockTranslator
 from texlate.server import _common
 from texlate.server.runner import tex as runner_tex
 from texlate.server.store import RevisionInput, Store, StoreError, new_task_id
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -735,6 +735,9 @@ class TestUnifiedAutoGlossaryWiring:
     ) -> None:
         import asyncio  # noqa: PLC0415
 
+        from texlate.llm import autogloss as ag_mod  # noqa: PLC0415
+        from texlate.llm.client import ChatClient  # noqa: PLC0415
+        from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
         from texlate.pipeline.doc import _CancellableTranslator  # noqa: PLC0415
         from texlate.server.runner import (  # noqa: PLC0415
             FallbackTranslator,
@@ -743,9 +746,6 @@ class TestUnifiedAutoGlossaryWiring:
             new_usage_meter,
             resolve_translator,
         )
-        from texlate.xlat import autogloss as ag_mod  # noqa: PLC0415
-        from texlate.xlat.client import ChatClient  # noqa: PLC0415
-        from texlate.xlat.pipeline import XlatPipeline  # noqa: PLC0415
 
         data_dir = tmp_path / "data"
         data_dir.mkdir()

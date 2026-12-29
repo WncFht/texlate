@@ -2,7 +2,7 @@
 
 import pytest
 
-from texlate.channels.validate import validate_base_url
+from texlate.llm.channels.validate import validate_base_url
 
 
 def test_http_tailnet_cgnat_allowed() -> None:

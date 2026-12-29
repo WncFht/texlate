@@ -1,6 +1,6 @@
 """本地设置存储层（``settings.json``），保存任务策略、并发、配额与外观配置。
 
-模型端点与密钥配置位于 :mod:`texlate.channels`（``channels.json``）；
+模型端点与密钥配置位于 :mod:`texlate.llm.channels`（``channels.json``）；
 本模块不存储 API key 或渠道凭据。运行时凭据解析由 :mod:`texlate.server.auth`
 负责，日志脱敏装配由 :mod:`texlate.core.logging` 负责。
 """

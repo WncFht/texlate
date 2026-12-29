@@ -5,7 +5,7 @@ dict ``{segment_key: zh_text}`` per ``file_cache_key`` identity
 (prompt_version + base_url + model + lang + glossary + context), the same
 shape src/texlate's ``StateStore.cache_path`` writes (str→str only,
 corrupt file quarantined not deleted). Key formulas are NOT re-implemented
-here — they are imported from ``texlate.xlat.state`` so the bench bucket
+here — they are imported from ``texlate.llm.state`` so the bench bucket
 and the product cache can never drift apart.
 
 Write discipline (the poison rules, §3.9/R18):
@@ -395,10 +395,11 @@ def rebuild_from_vault(
     pipeline_version but not base_url/lang/glossary/context, so the dims
     naming the corpus generation must come from the operator (for the
     promo stack: base_url=127.0.0.1:3033, model=swe-2-medium,
-    prompt_version=texlate.xlat.prompts.PROMPT_VERSION).
+    prompt_version=texlate.llm.prompts.PROMPT_VERSION).
     """
-    from texlate.xlat import placeholders
-    from texlate.xlat.state import ChunkRecord, segment_key
+    from texlate.llm import placeholders
+    from texlate.llm.state import segment_key
+    from texlate.llm.types import ChunkResult
 
     fk = file_key_of(
         prompt_version=prompt_version,
@@ -427,7 +428,7 @@ def rebuild_from_vault(
                 continue
             for raw in data.get("results") or []:
                 try:
-                    rec = ChunkRecord.from_dict(raw)
+                    rec = ChunkResult.from_dict(raw)
                 except (KeyError, TypeError, ValueError):
                     skipped += 1
                     continue

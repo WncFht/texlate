@@ -49,7 +49,7 @@ from texlate.core.text import (
     JSON_FENCE_RX,
     is_cjk_cp,
 )
-from texlate.xlat.validate._nets import (
+from texlate.llm.validate import (
     MATH_CS,
     bare_cs_net,
     lev_capped,

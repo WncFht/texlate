@@ -136,15 +136,13 @@ from texlate.compile.prepare import prepare_common
 
 prepare_chinese = prepare_build
 normalize_project = prepare_common
+from texlate.llm.authgate import AuthTrippedError
+from texlate.llm.retry import RetryPolicy
+from texlate.llm.translator import GatewayTranslator
+from texlate.llm.types import PipelineConfig
+from texlate.llm.validate import validate_pair
 from texlate.pipeline.config import scan_tree as _scan_tree
 from texlate.pipeline.tex import base_condition
-from texlate.xlat.pipeline import (
-    AuthTrippedError,
-    GatewayTranslator,
-    PipelineConfig,
-    RetryPolicy,
-)
-from texlate.xlat.validate import validate_pair
 
 if TYPE_CHECKING:
     from specs.e2e_real._spec import spec

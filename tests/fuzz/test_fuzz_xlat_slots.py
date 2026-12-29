@@ -19,8 +19,8 @@ from test_fuzz_xlat_retry import (
     _vst,
 )
 
-from texlate.xlat import placeholders as ph
-from texlate.xlat.pipeline import repair as rp
+from texlate.llm import placeholders as ph
+from texlate.llm import repair as rp
 
 # ---------------------------------------------------------------- _make_slots 对抗面
 

@@ -11,7 +11,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from texlate.cli.export import _export_translator
-from texlate.xlat.pipeline import GatewayTranslator
+from texlate.llm.translator import GatewayTranslator
 
 if TYPE_CHECKING:
     import pytest

@@ -95,6 +95,7 @@ from _fuzzkit import (
 )
 from _zipkit import ed, encdoc, wzip
 
+from texlate.core.models import ChunkIn
 from texlate.export import sniff_format
 from texlate.export.common import (
     ApplyCounts,
@@ -107,18 +108,15 @@ from texlate.export.docx import insert_after
 from texlate.export.epub import EpubBook, load_epub, save_epub
 from texlate.export.markers import marker_report
 from texlate.export.rights import FONT_OBFUSCATION, PROTECTION_FILES, check_epub
-from texlate.xlat.pipeline import (
-    ChunkIn,
-    MockTranslator,
-    PipelineConfig,
-    XlatPipeline,
-)
-from texlate.xlat.state import StateStore
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.types import PipelineConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from texlate.xlat.pipeline import ChunkResult
+    from texlate.llm.types import ChunkResult
 
 
 def drive_pipeline(

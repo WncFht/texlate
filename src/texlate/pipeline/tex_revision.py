@@ -5,12 +5,19 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from texlate.core.config import ENV_NO_RESID_SWEEP, env_flag
+from texlate.llm.adapters import adapter_for
+from texlate.llm.mock import MockTranslator
+from texlate.llm.resid import sweep_chunks
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import PipelineConfig
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RepairPolicy,
     RunConfig,
     RunResult,
     chunk_db_id,
+    chunk_to_in,
     resolve_prompt_prefix,
     tgt_lang_name,
 )
@@ -20,16 +27,6 @@ from texlate.pipeline.tex_compile import (
     build_revision,
     drop_sent_groups_for,
 )
-from texlate.xlat.hymt import is_hymt
-from texlate.xlat.pipeline import (
-    ChunkIn,
-    MockTranslator,
-    PipelineConfig,
-    XlatPipeline,
-    chunk_to_in,
-)
-from texlate.xlat.resid import sweep_chunks
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     import asyncio
@@ -38,10 +35,11 @@ if TYPE_CHECKING:
 
     from texlate.compile.engine import CompRes
     from texlate.compile.judge import Verdict
+    from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import Translator
-    from texlate.xlat.prompts import PaperPromptPrefix
+    from texlate.llm.glossary import Glossary
+    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.translator import Translator
 
 
 def _resid_sweep_enabled(config: RunConfig) -> bool:
@@ -82,7 +80,9 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
     if (
         config.share_sourced
         or isinstance(translator, MockTranslator)
-        or is_hymt(getattr(translator, "model", "") or config.model or "")
+        or not adapter_for(
+            getattr(translator, "model", "") or config.model or ""
+        ).supports_system
     ):
         translator = None
     eff_prefix = resolve_prompt_prefix(

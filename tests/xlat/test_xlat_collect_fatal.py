@@ -31,8 +31,13 @@ from collections.abc import Callable
 
 import pytest
 
-from texlate.xlat import pipeline as pl
-from texlate.xlat.pipeline import ledger as ledger_mod
+from texlate.core.models import ChunkIn
+from texlate.llm import ledger as ledger_mod
+from texlate.llm.authgate import AuthGate
+from texlate.llm.ledger import _FatalLedger
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.types import ChunkResult, PipelineConfig
 
 #: 测试侧以 ``batch_max_items=1`` 压每块成 ``("single", c)`` 工作单元——
 #: 不装箱进 batch，注入点火位计数才确定。
@@ -43,12 +48,12 @@ _LONG = "prose " + "x" * 400
 _DEADLOCK_S = 15.0
 
 
-def _chunk(cid: str) -> pl.ChunkIn:
-    return pl.ChunkIn(chunk_id=cid, content=_LONG)
+def _chunk(cid: str) -> ChunkIn:
+    return ChunkIn(chunk_id=cid, content=_LONG)
 
 
-def _result(cid: str) -> pl.ChunkResult:
-    return pl.ChunkResult(
+def _result(cid: str) -> ChunkResult:
+    return ChunkResult(
         chunk_id=cid,
         source=f"src {cid}",
         translation=f"zh {cid}",
@@ -58,7 +63,7 @@ def _result(cid: str) -> pl.ChunkResult:
     )
 
 
-def _run(p: pl.XlatPipeline, chunks: list[pl.ChunkIn]) -> list[pl.ChunkResult]:
+def _run(p: XlatPipeline, chunks: list[ChunkIn]) -> list[ChunkResult]:
     """``asyncio.run`` + ``wait_for``——join 死锁降级成 TimeoutError 判负。"""
     return asyncio.run(asyncio.wait_for(p.run(chunks), timeout=_DEADLOCK_S))
 
@@ -75,10 +80,10 @@ def _raiser(exc: BaseException) -> Callable[..., None]:
 
 def _tag_recorder(
     calls: list[tuple[str, str]], tag: str, exc: BaseException | None = None
-) -> Callable[[pl.ChunkResult], None]:
+) -> Callable[[ChunkResult], None]:
     """``(tag, chunk_id)`` 记账闭包；``exc`` 非空时记完即抛（记账 + 点火合一）。"""
 
-    def _f(r: pl.ChunkResult) -> None:
+    def _f(r: ChunkResult) -> None:
         calls.append((tag, r.chunk_id))
         if exc is not None:
             raise exc
@@ -95,8 +100,8 @@ class TestCollectLedgerUnit:
     ) -> None:
         """首点（apply_veto）抛致命 → 收 fatal；同 r 剩余点与次 r 照常跑完。"""
         emitted: list[str] = []
-        p = pl.XlatPipeline(
-            pl.MockTranslator(), on_result=lambda r: emitted.append(r.chunk_id)
+        p = XlatPipeline(
+            MockTranslator(), on_result=lambda r: emitted.append(r.chunk_id)
         )
         boom = exc_cls("injected at apply_veto")
         calls: list[tuple[str, str]] = []
@@ -105,8 +110,8 @@ class TestCollectLedgerUnit:
             ledger_mod, "apply_veto", _tag_recorder(calls, "apply_veto", boom)
         )
 
-        fatal = pl._FatalLedger()  # noqa: SLF001
-        done_map: dict[str, pl.ChunkResult] = {}
+        fatal = _FatalLedger()
+        done_map: dict[str, ChunkResult] = {}
         # 契约：不抛——致命异常收账本而非外泄杀 worker
         p._collect([_result("a"), _result("b")], done_map, fatal)  # noqa: SLF001
 
@@ -136,24 +141,22 @@ class TestRunFatalLedger:
         exc_cls: type[BaseException],
         fire_at: int,
     ) -> None:
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(
-            t, config=pl.PipelineConfig(concurrency=1, batch_max_items=1)
-        )
+        t = MockTranslator()
+        p = XlatPipeline(t, config=PipelineConfig(concurrency=1, batch_max_items=1))
         boom = exc_cls("injected at auth_gate.record")
         seen = 0
-        orig = pl.AuthGate.record
+        orig = AuthGate.record
 
-        def _gated(self: pl.AuthGate, r: pl.ChunkResult) -> None:
+        def _gated(self: AuthGate, r: ChunkResult) -> None:
             nonlocal seen
             seen += 1
             if seen == fire_at:
                 raise boom
             orig(self, r)
 
-        monkeypatch.setattr(pl.AuthGate, "record", _gated)
+        monkeypatch.setattr(AuthGate, "record", _gated)
 
-        chunks = [pl.ChunkIn(f"c{i}", f"Hello world {i}.", "para") for i in range(4)]
+        chunks = [ChunkIn(f"c{i}", f"Hello world {i}.", "para") for i in range(4)]
         with pytest.raises(exc_cls) as ei:
             _run(p, chunks)
         assert ei.value is boom  # 重抛的是注入实例本身
@@ -166,19 +169,19 @@ class TestRunFatalLedger:
         boom = KeyboardInterrupt("injected at on_result")
         seen = 0
 
-        def _gated_emit(_r: pl.ChunkResult) -> None:
+        def _gated_emit(_r: ChunkResult) -> None:
             nonlocal seen
             seen += 1
             if seen == fire_at:
                 raise boom
 
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(
+        t = MockTranslator()
+        p = XlatPipeline(
             t,
-            config=pl.PipelineConfig(concurrency=1, batch_max_items=1),
+            config=PipelineConfig(concurrency=1, batch_max_items=1),
             on_result=_gated_emit,
         )
-        chunks = [pl.ChunkIn(f"c{i}", f"Hello world {i}.", "para") for i in range(4)]
+        chunks = [ChunkIn(f"c{i}", f"Hello world {i}.", "para") for i in range(4)]
         with pytest.raises(KeyboardInterrupt) as ei:
             _run(p, chunks)
         assert ei.value is boom
@@ -199,13 +202,13 @@ class TestPrologueFatalLedger:
         self, monkeypatch: pytest.MonkeyPatch, exc_cls: type[BaseException]
     ) -> None:
         """placeholder-only 块走豁免臂——apply_veto 点火 → 序章尾重抛原实例。"""
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(t, config=pl.PipelineConfig(concurrency=1))
+        t = MockTranslator()
+        p = XlatPipeline(t, config=PipelineConfig(concurrency=1))
         boom = exc_cls("injected at apply_veto prologue")
 
         monkeypatch.setattr(ledger_mod, "apply_veto", _raiser(boom))
         with pytest.raises(exc_cls) as ei:
-            _run(p, [pl.ChunkIn("p1", "[[X_1]]", "para")])
+            _run(p, [ChunkIn("p1", "[[X_1]]", "para")])
         assert ei.value is boom
         assert not t.calls  # 重抛先于 _drain——一个翻译请求都没发
 
@@ -214,13 +217,13 @@ class TestPrologueFatalLedger:
         self, monkeypatch: pytest.MonkeyPatch, exc_cls: type[BaseException]
     ) -> None:
         """豁免臂 ``auth_gate.record`` 槽位同契约。"""
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(t, config=pl.PipelineConfig(concurrency=1))
+        t = MockTranslator()
+        p = XlatPipeline(t, config=PipelineConfig(concurrency=1))
         boom = exc_cls("injected at auth_gate.record prologue")
 
-        monkeypatch.setattr(pl.AuthGate, "record", _raiser(boom))
+        monkeypatch.setattr(AuthGate, "record", _raiser(boom))
         with pytest.raises(exc_cls) as ei:
-            _run(p, [pl.ChunkIn("p1", "[[X_1]]", "para")])
+            _run(p, [ChunkIn("p1", "[[X_1]]", "para")])
         assert ei.value is boom
         assert not t.calls
 
@@ -228,14 +231,14 @@ class TestPrologueFatalLedger:
         """豁免臂 ``_emit`` 槽位经 ``on_result`` 注入——同契约。"""
         boom = KeyboardInterrupt("injected at on_result prologue")
 
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(
+        t = MockTranslator()
+        p = XlatPipeline(
             t,
-            config=pl.PipelineConfig(concurrency=1, batch_max_items=1),
+            config=PipelineConfig(concurrency=1, batch_max_items=1),
             on_result=_raiser(boom),
         )
         with pytest.raises(KeyboardInterrupt) as ei:
-            _run(p, [pl.ChunkIn("p1", "[[X_1]]", "para")])
+            _run(p, [ChunkIn("p1", "[[X_1]]", "para")])
         assert ei.value is boom
         assert not t.calls
 
@@ -243,20 +246,20 @@ class TestPrologueFatalLedger:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``Exception`` 档维持原语义：记账日志、不外抛、流程走完。"""
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(t, config=pl.PipelineConfig(concurrency=1))
+        t = MockTranslator()
+        p = XlatPipeline(t, config=PipelineConfig(concurrency=1))
 
         monkeypatch.setattr(
             ledger_mod, "apply_veto", _raiser(ValueError("plain failure"))
         )
-        out = _run(p, [pl.ChunkIn("p1", "[[X_1]]", "para")])
+        out = _run(p, [ChunkIn("p1", "[[X_1]]", "para")])
         assert [r.translation for r in out] == ["[[X_1]]"]  # 直落盘透传
 
     def test_route_chunks_unit_ledger(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """单元面：豁免臂首点收账后余点照常触达，done_map 入账不丢。"""
         emitted: list[str] = []
-        p = pl.XlatPipeline(
-            pl.MockTranslator(), on_result=lambda r: emitted.append(r.chunk_id)
+        p = XlatPipeline(
+            MockTranslator(), on_result=lambda r: emitted.append(r.chunk_id)
         )
         boom = KeyboardInterrupt("injected at apply_veto prologue")
         calls: list[tuple[str, str]] = []
@@ -265,10 +268,10 @@ class TestPrologueFatalLedger:
             ledger_mod, "apply_veto", _tag_recorder(calls, "apply_veto", boom)
         )
 
-        fatal = pl._FatalLedger()  # noqa: SLF001
-        done_map: dict[str, pl.ChunkResult] = {}
+        fatal = _FatalLedger()
+        done_map: dict[str, ChunkResult] = {}
         pending, split_items = p._route_chunks(  # noqa: SLF001
-            [pl.ChunkIn("p1", "[[X_1]]", "para")], set(), done_map, fatal
+            [ChunkIn("p1", "[[X_1]]", "para")], set(), done_map, fatal
         )
         assert list(fatal) == [boom]
         assert set(done_map) == {"p1"}
@@ -280,26 +283,24 @@ class TestPrologueFatalLedger:
     def test_load_resumed_unit_ledger(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """单元面：``_load_resumed`` 逐记录收账——KI 记账不外泄。"""
         recs = {
-            cid: pl.ChunkRecord(
-                chunk_id=cid, source=f"src {cid}", translation=f"zh {cid}"
-            )
+            cid: ChunkResult(chunk_id=cid, source=f"src {cid}", translation=f"zh {cid}")
             for cid in ("a", "b")
         }
 
         class _StubState:
-            def load(self) -> tuple[set[str], dict[str, pl.ChunkRecord]]:
+            def load(self) -> tuple[set[str], dict[str, ChunkResult]]:
                 return set(), recs
 
-        p = pl.XlatPipeline(pl.MockTranslator(), state=_StubState())
+        p = XlatPipeline(MockTranslator(), state=_StubState())
         boom = KeyboardInterrupt("injected at load_resumed")
         calls: list[str] = []
 
-        def _boom(r: pl.ChunkResult) -> None:
+        def _boom(r: ChunkResult) -> None:
             calls.append(r.chunk_id)
             raise boom
 
         monkeypatch.setattr(ledger_mod, "apply_veto", _boom)
-        fatal = pl._FatalLedger()  # noqa: SLF001
+        fatal = _FatalLedger()
         _completed, done_map = p._load_resumed(fatal)  # noqa: SLF001
         assert list(fatal) == [boom, boom]  # 两记录各记一笔，循环不中断
         assert set(done_map) == {"a", "b"}
@@ -310,23 +311,21 @@ class TestPrologueFatalLedger:
         self, monkeypatch: pytest.MonkeyPatch, exc_cls: type[BaseException]
     ) -> None:
         """run 级：续跑装载臂收账 → 序章尾重抛先于 state.start()/_drain。"""
-        recs = {
-            "c0": pl.ChunkRecord(chunk_id="c0", source="src c0", translation="zh c0")
-        }
+        recs = {"c0": ChunkResult(chunk_id="c0", source="src c0", translation="zh c0")}
 
         class _StubState:
             def __init__(self) -> None:
                 self.started = False
 
-            def load(self) -> tuple[set[str], dict[str, pl.ChunkRecord]]:
+            def load(self) -> tuple[set[str], dict[str, ChunkResult]]:
                 return set(), recs
 
             def start(self, _n: int) -> None:
                 self.started = True
 
         stub = _StubState()
-        t = pl.MockTranslator()
-        p = pl.XlatPipeline(t, state=stub)
+        t = MockTranslator()
+        p = XlatPipeline(t, state=stub)
         boom = exc_cls("injected at load_resumed run")
 
         monkeypatch.setattr(ledger_mod, "apply_veto", _raiser(boom))
@@ -341,10 +340,10 @@ class TestCancelledErrorPropagation:
     """``asyncio.CancelledError`` 绝不被 ``_worker`` / ``ledger_call`` 吞成假 skipped 或 fatal。"""
 
     def test_ledger_call_reraises_cancelled_error(self) -> None:
-        fatal = pl._FatalLedger()  # noqa: SLF001
-        r = pl.ChunkResult(chunk_id="c0", source="s", translation="t", kind="para")
+        fatal = _FatalLedger()
+        r = ChunkResult(chunk_id="c0", source="s", translation="t", kind="para")
 
-        def _cancel(_r: pl.ChunkResult) -> None:
+        def _cancel(_r: ChunkResult) -> None:
             raise asyncio.CancelledError
 
         with pytest.raises(asyncio.CancelledError):
@@ -353,7 +352,7 @@ class TestCancelledErrorPropagation:
 
     def test_worker_cancellation_no_fake_skipped_or_fatal(self) -> None:
         started = asyncio.Event()
-        emitted: list[pl.ChunkResult] = []
+        emitted: list[ChunkResult] = []
 
         class _HangingTr:
             async def translate(self, **_kw: object) -> str:
@@ -361,18 +360,18 @@ class TestCancelledErrorPropagation:
                 await asyncio.Event().wait()
                 return "unreachable"
 
-        async def _scenario() -> tuple[pl._FatalLedger, dict[str, pl.ChunkResult]]:
-            from texlate.xlat.pipeline.runner import WorkItem  # noqa: PLC0415
+        async def _scenario() -> tuple[_FatalLedger, dict[str, ChunkResult]]:
+            from texlate.llm.runner import WorkItem  # noqa: PLC0415
 
-            pipe = pl.XlatPipeline(
+            pipe = XlatPipeline(
                 _HangingTr(),  # type: ignore[arg-type]
                 on_result=emitted.append,
             )
             queue: asyncio.Queue[WorkItem | None] = asyncio.Queue()
 
             queue.put_nowait(WorkItem("single", _chunk("c_cancel")))
-            done_map: dict[str, pl.ChunkResult] = {}
-            fatal = pl._FatalLedger()  # noqa: SLF001
+            done_map: dict[str, ChunkResult] = {}
+            fatal = _FatalLedger()
             task = asyncio.create_task(pipe._worker(queue, done_map, fatal))  # noqa: SLF001
             await started.wait()
             task.cancel()

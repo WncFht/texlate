@@ -13,6 +13,7 @@ from conftest import MINI_TEX, RecordingEngine
 
 from texlate.compile.engine import CompRes
 from texlate.compile.texlog import parse_log_text
+from texlate.llm.mock import MockTranslator
 from texlate.pipeline.config import PipelineCallbacks, RunConfig
 from texlate.pipeline.tex import (
     apply_fix_overlay,
@@ -20,7 +21,6 @@ from texlate.pipeline.tex import (
     prepare_base,
     run_tex_pipeline,
 )
-from texlate.xlat.pipeline import MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

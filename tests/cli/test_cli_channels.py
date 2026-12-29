@@ -91,8 +91,8 @@ def ch_env(clean_env: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def _stub_probe(
     monkeypatch: pytest.MonkeyPatch, report: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """桩 ``texlate.channels.probe_channel``；返回调用记录。"""
-    from texlate.channels import ProbeReport  # noqa: PLC0415
+    """桩 ``texlate.llm.channels.probe_channel``；返回调用记录。"""
+    from texlate.llm.channels import ProbeReport  # noqa: PLC0415
 
     calls: list[dict[str, Any]] = []
 
@@ -111,7 +111,7 @@ def _stub_probe(
         )
         return ProbeReport.model_validate(report)
 
-    monkeypatch.setattr("texlate.channels.probe_channel", fake)
+    monkeypatch.setattr("texlate.llm.channels.probe_channel", fake)
     return calls
 
 

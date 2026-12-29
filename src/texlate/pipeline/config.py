@@ -27,6 +27,7 @@ from texlate.core.contracts import (
 from texlate.pipeline._chunks import (
     chunk_db_id,
     chunk_error_code,
+    chunk_to_in,
     delivered,
     delivered_db,
     dual_chunk_row,
@@ -57,8 +58,8 @@ if TYPE_CHECKING:
     from texlate.compile.engine import Engine
     from texlate.compile.fixops.types import LlmHook
     from texlate.compile.judge import Verdict
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import ChunkResult
+    from texlate.llm.glossary import Glossary
+    from texlate.llm.types import ChunkResult
 
 _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
     "abstract": True,
@@ -373,6 +374,7 @@ __all__ = [
     "auto_glossary_fn",
     "chunk_db_id",
     "chunk_error_code",
+    "chunk_to_in",
     "context_guidance_of",
     "default_front_matter",
     "delivered",

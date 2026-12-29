@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.model import Chunk
 from texlate.latex.prose import file_has_prose, is_prose
 from texlate.latex.reconstruct import reconstruct
-from texlate.xlat.pipeline import MOCK_ZH, ChunkIn, MockTranslator, XlatPipeline
+from texlate.llm.mock import MOCK_ZH, MockTranslator
+from texlate.llm.runner import XlatPipeline
 
 if TYPE_CHECKING:
     from pathlib import Path

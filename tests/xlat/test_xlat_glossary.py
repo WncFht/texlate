@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from texlate.xlat import glossary as gl
+from texlate.llm import glossary as gl
 
 #: 跳过 user 术语表层的哨兵路径（永不存在的文件——user_path=None 会改走
 #: USER_GLOSSARY_PATH 默认位，语义不同，勿换）。

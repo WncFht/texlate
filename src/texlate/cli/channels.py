@@ -11,7 +11,12 @@ from texlate.cli._common import app
 from texlate.compile import toolchain
 
 if TYPE_CHECKING:
-    from texlate.channels import ChannelRecord, ChannelStore, ModelEntry, RouteConfig
+    from texlate.llm.channels import (
+        ChannelRecord,
+        ChannelStore,
+        ModelEntry,
+        RouteConfig,
+    )
 
 channels_app = typer.Typer(
     help="BYOK 渠道管理（channels.json：渠道 + 路由 + 优先级 + 并发上限）。",
@@ -25,7 +30,7 @@ _PROBE_LIST_MAX = 4
 
 def _view() -> tuple[list[ChannelRecord], RouteConfig, ChannelStore]:
     """加载 ``(channels, route, ChannelStore)``，缺失时先初始化默认配置。"""
-    from texlate.channels import ChannelStore  # noqa: PLC0415 -- 保持 CLI 冷启动轻量
+    from texlate.llm.channels import ChannelStore  # noqa: PLC0415 -- 保持 CLI 冷启动轻量
 
     cstore = ChannelStore(toolchain.data_root())
     cstore.bootstrap()
@@ -101,7 +106,7 @@ def channels_test(cid: str) -> None:
 
     退出码：第一阶段通过且（无模型或至少一个模型 usable）返回 0，否则返回 1。
     """
-    from texlate.channels import (  # noqa: PLC0415
+    from texlate.llm.channels import (  # noqa: PLC0415
         credential_for,
         probe_channel,
     )
@@ -180,7 +185,7 @@ def channels_set_effort(
     ],
 ) -> None:
     """设置指定渠道下某模型的 ``reasoning_effort`` 并写回 ``channels.json``。"""
-    from texlate.channels import (  # noqa: PLC0415
+    from texlate.llm.channels import (  # noqa: PLC0415
         REASONING_EFFORTS,
         local_model_name,
         wire_model,

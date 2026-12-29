@@ -29,7 +29,7 @@ from texlate.export import _SNIFF_HEAD_BYTES, epub, sniff_format
 from texlate.export.common import MalformedEpubError, UnsupportedFormatError
 from texlate.export.docx import atranslate_docx
 from texlate.export.rights import check_epub
-from texlate.xlat.pipeline import MockTranslator
+from texlate.llm.mock import MockTranslator
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -14,8 +14,8 @@ import httpx
 import pytest
 from _xlatkit import chat_payload, json_resp, mock_client
 
-from texlate.xlat import autogloss as ag
-from texlate.xlat import client as cl
+from texlate.llm import autogloss as ag
+from texlate.llm import client as cl
 
 _BASE = "http://mock.local:3033"
 

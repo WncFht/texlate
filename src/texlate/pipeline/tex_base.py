@@ -19,8 +19,10 @@ from texlate.compile.mainfile import classify_no_main, find_main_tex
 from texlate.compile.prepare import prepare_common
 from texlate.compile.probe import deps_diff, target_probe
 from texlate.core.fs import copytree_asset_links, safe_resolve
+from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.literals import protect_literals
+from texlate.llm.mock import MockTranslator
 from texlate.pipeline._artifacts import ph_frag_map_for_scans
 from texlate.pipeline._revision import matches_scan, plan_rows
 from texlate.pipeline._supplement import supplement_tables
@@ -32,7 +34,6 @@ from texlate.pipeline.config import (
     default_front_matter,
 )
 from texlate.pipeline.logfix import judge_unknown_envs
-from texlate.xlat.pipeline import ChunkIn, MockTranslator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
 
     from texlate.compile.engine import CompRes
     from texlate.latex.model import ScanResult
-    from texlate.xlat.pipeline import Translator
+    from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)
 

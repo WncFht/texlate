@@ -11,14 +11,27 @@ import httpx
 import pytest
 from conftest import RecordingEngine
 
-from texlate.channels import probe as ch_probe
-from texlate.channels import schema as ch_schema
 from texlate.compile.engine import prepare_build
 from texlate.compile.fixops.types import FixContext
 from texlate.compile.texlog import parse_log_text
 from texlate.latex.api import parse_tex
 from texlate.latex.model import Chunk, ScanResult, Span
 from texlate.latex.reconstruct import reconstruct, seq_mark_issues, strip_seq_marks
+from texlate.llm.channels import probe as ch_probe
+from texlate.llm.channels import schema as ch_schema
+from texlate.llm.client import (
+    CURRENT_USAGE_STAGE,
+    REASONING_EFFORTS,
+    ChatClient,
+    ChatError,
+    ChatOptions,
+    ChatResult,
+    EmptyContentError,
+    LengthTruncatedError,
+    Usage,
+)
+from texlate.llm.prompts import PROMPT_VERSION
+from texlate.llm.translator import GatewayTranslator
 from texlate.pipeline._artifacts import compile_en_pdf, zip_zh_sources
 from texlate.pipeline.config import PipelineCallbacks, RunConfig, RunResult, chunk_db_id
 from texlate.pipeline.llmfix import LlmFixer
@@ -34,19 +47,6 @@ from texlate.server.runner import (
 )
 from texlate.server.runner.translate import run_translate_stage
 from texlate.server.store import Store, new_task_id
-from texlate.xlat.client import (
-    CURRENT_USAGE_STAGE,
-    REASONING_EFFORTS,
-    ChatClient,
-    ChatError,
-    ChatOptions,
-    ChatResult,
-    EmptyContentError,
-    LengthTruncatedError,
-    Usage,
-)
-from texlate.xlat.pipeline import GatewayTranslator
-from texlate.xlat.prompts import PROMPT_VERSION
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -658,7 +658,8 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
                 options={},
                 reasoning_effort="",
             )
-            from texlate.xlat.pipeline import ChunkIn, XlatPipeline  # noqa: PLC0415
+            from texlate.core.models import ChunkIn  # noqa: PLC0415
+            from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
 
             class _NeverCalledTr:
                 model = "deepseek-chat"
@@ -803,12 +804,13 @@ class TestAnchorsAndCliUsageReport:
         self, tmp_path: Path
     ) -> None:
         """R1-M3/M4 回归：主文件剥锚后仍注入导言区供子文件使用，且 ``prepare_build`` 后失效主文件旧区间。"""
+        from texlate.llm.mock import MockTranslator  # noqa: PLC0415
+        from texlate.llm.runner import XlatPipeline  # noqa: PLC0415
         from texlate.pipeline.logfix import (  # noqa: PLC0415
             LogAttr,
             TreeRun,
             resplice_files,
         )
-        from texlate.xlat.pipeline import MockTranslator, XlatPipeline  # noqa: PLC0415
 
         main_src = (
             "\\documentclass{article}\n"

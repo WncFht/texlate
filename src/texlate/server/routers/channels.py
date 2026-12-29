@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Body, Depends
 
-from texlate import channels as channels_pkg
-from texlate.channels import (
+from texlate.core.config import env_raw
+from texlate.llm import channels as channels_pkg
+from texlate.llm.channels import (
     CHANNEL_PRESETS,
     ChannelPresetItem,
     ChannelPresetsResponse,
@@ -24,7 +25,6 @@ from texlate.channels import (
     local_model_name,
     probe_channel,
 )
-from texlate.core.config import env_raw
 from texlate.server.channel_runtime import ChannelRuntimeResponse, channel_runtime
 from texlate.server.http import _api_error
 from texlate.server.settings import server_mode

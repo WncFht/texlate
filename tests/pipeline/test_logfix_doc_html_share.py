@@ -14,7 +14,10 @@ from texlate.arxiv.html import parse_arxiv_html
 from texlate.compile.engine import CompRes
 from texlate.compile.fixloop import FixContext
 from texlate.compile.texlog import parse_log_text
+from texlate.core.models import ChunkIn
 from texlate.export.common import ExportReport
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
 from texlate.pipeline import doc as pipe_doc
 from texlate.pipeline.config import PipelineCallbacks
 from texlate.pipeline.html import emit_html_artifacts, html_chunk_rows, sanitize_dom
@@ -31,7 +34,6 @@ from texlate.pipeline.share import (
     reconcile_share_chunks,
     unpack_share,
 )
-from texlate.xlat.pipeline import ChunkIn, MockTranslator, XlatPipeline
 
 if TYPE_CHECKING:
     from pathlib import Path

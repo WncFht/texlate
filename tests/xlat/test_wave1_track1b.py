@@ -12,17 +12,19 @@ import pytest
 from _xlatkit import chat_payload, json_resp, mock_client
 
 from texlate.core.models import ChunkIn
+from texlate.llm import client as cl
+from texlate.llm import dialects as dial
+from texlate.llm import prompts, resid
+from texlate.llm.mock import MockTranslator
+from texlate.llm.repair import _make_repair_user
+from texlate.llm.retry import RetryPolicy, call_with_backoff, no_contract_retry
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.translator import GatewayTranslator, call_translator
+from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.pipeline.config import materialize_prompt_prefix
 from texlate.pipeline.logfix import judge_unknown_envs, retranslate_hits
 from texlate.server.runner.state import Secrets, make_resid_segment_cache
 from texlate.server.store import Store
-from texlate.xlat import _dialects as dial
-from texlate.xlat import client as cl
-from texlate.xlat import pipeline as pl
-from texlate.xlat import prompts, resid
-from texlate.xlat.pipeline.repair import _make_repair_user
-from texlate.xlat.pipeline.translator import GatewayTranslator, call_translator
-from texlate.xlat.retry import RetryPolicy, call_with_backoff, no_contract_retry
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -545,9 +547,9 @@ class TestAntiAmplificationAndPacking:
             ChunkIn(f"cap{i}", f"Figure caption {i} text here.", "caption")
             for i in range(6)
         ]
-        pipe = pl.XlatPipeline(
-            pl.MockTranslator(),
-            config=pl.PipelineConfig(concurrency=6, batch_max_chars=12000),
+        pipe = XlatPipeline(
+            MockTranslator(),
+            config=PipelineConfig(concurrency=6, batch_max_chars=12000),
         )
         items = pipe._build_work_items(chunks, [])  # noqa: SLF001
         assert len(items) == 1
@@ -556,7 +558,7 @@ class TestAntiAmplificationAndPacking:
 
     def test_make_repair_user_skips_echo_on_same_source(self) -> None:
         c = ChunkIn("c1", "Unchanged English source sentence.", "para")
-        cfg = pl.PipelineConfig()
+        cfg = PipelineConfig()
         u_echo = _make_repair_user(
             c, c.content, c.content, "same_source: identical", cfg=cfg
         )
@@ -585,7 +587,7 @@ class TestPromptPrefixResidAndLogfix:
         rows = [{"kind": c.kind, "src_text": c.content} for c in chunks]
         auto_terms = {"Transformer": "变换器"}
 
-        pipe = pl.XlatPipeline(pl.MockTranslator())
+        pipe = XlatPipeline(MockTranslator())
         p_pipe = pipe._materialize(chunks, auto_terms=auto_terms)  # noqa: SLF001
         p_cfg = materialize_prompt_prefix(
             rows, tgt_lang="Chinese", src_lang="English", auto_terms=auto_terms
@@ -642,7 +644,7 @@ class TestPromptPrefixResidAndLogfix:
         class _FakePipe:
             async def retranslate_chunk(
                 self, c: ChunkIn, _fb: str
-            ) -> pl.ChunkResult | None:
+            ) -> ChunkResult | None:
                 nonlocal active, peak
                 active += 1
                 peak = max(peak, active)
@@ -653,10 +655,10 @@ class TestPromptPrefixResidAndLogfix:
                     if idx == 2:  # noqa: PLR2004
                         return None
                     if idx == 3:  # noqa: PLR2004
-                        return pl.ChunkResult(
+                        return ChunkResult(
                             c.chunk_id, c.content, c.content, c.kind, status="fault"
                         )
-                    return pl.ChunkResult(
+                    return ChunkResult(
                         c.chunk_id, c.content, f"译文{idx}", c.kind, status="ok"
                     )
                 finally:
@@ -688,11 +690,11 @@ class TestPromptPrefixResidAndLogfix:
         class _FlakyPipe:
             async def retranslate_chunk(
                 self, c: ChunkIn, _fb: str
-            ) -> pl.ChunkResult | None:
+            ) -> ChunkResult | None:
                 if c.chunk_id == "0:1":
                     msg = "boom"
                     raise RuntimeError(msg)
-                return pl.ChunkResult(
+                return ChunkResult(
                     c.chunk_id, c.content, f"ok-{c.chunk_id}", c.kind, status="ok"
                 )
 

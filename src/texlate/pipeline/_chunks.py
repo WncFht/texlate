@@ -8,17 +8,37 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.mainfile import find_main_tex
+from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
-from texlate.xlat.pipeline import chunk_to_in
+from texlate.llm import placeholders, prompts
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from texlate.core.models import ChunkIn
-    from texlate.latex.model import ScanResult
-    from texlate.xlat.pipeline import ChunkResult
-    from texlate.xlat.state import ChunkRecord
+    from texlate.latex.model import Chunk, ScanResult
+    from texlate.llm.types import ChunkResult
+
+
+def chunk_to_in(
+    c: Chunk, *, chunk_id: str | None = None, ph_map: dict[str, str] | None = None
+) -> ChunkIn:
+    """``Chunk`` → ``ChunkIn`` 唯一适配点（context → kind 走 ``normalize_kind``）。
+
+    ``chunk_id`` 缺省 ``str(c.id)``；多文件编排时调用方给命名空间 id
+    （如 ``f"{file_idx}:{c.id}"``）。``ph_map`` 给 ScanResult.ph_map 时按
+    块内出现的 token 裁出 ``ph_fragments``，武装抄回修复分支。
+    """
+    frags: dict[str, str] | None = None
+    if ph_map is not None:
+        toks = c.placeholders or placeholders.TYPED_PH_RX.findall(c.content)
+        frags = {ph: ph_map[ph] for ph in toks if ph in ph_map}
+    return ChunkIn(
+        chunk_id=chunk_id if chunk_id is not None else str(c.id),
+        content=c.content,
+        kind=prompts.normalize_kind(c.context),
+        ph_fragments=frags,
+    )
 
 
 def chunk_db_id(src_file: str, byte_start: int, byte_end: int) -> str:
@@ -52,8 +72,8 @@ def zh_slot(row: Mapping[str, Any]) -> str:
     )
 
 
-def chunk_error_code(rec: ChunkResult | ChunkRecord) -> str | None:
-    """将 ``ChunkResult``/``ChunkRecord`` 的失败状态映射为规范错误码。"""
+def chunk_error_code(rec: ChunkResult) -> str | None:
+    """将 ``ChunkResult`` 的失败状态映射为规范错误码。"""
     if rec.error_kind in ("auth", "provider", "crash"):
         return {
             "auth": "provider_auth",
@@ -135,6 +155,7 @@ def md_member_name(src_file: str, seen: set[str]) -> str:
 __all__ = [
     "chunk_db_id",
     "chunk_error_code",
+    "chunk_to_in",
     "delivered",
     "delivered_db",
     "dual_chunk_row",

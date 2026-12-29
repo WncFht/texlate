@@ -29,9 +29,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from texlate import __version__
-from texlate.channels import ChannelStore
 from texlate.core.config import ENV_COMPILE_TIMEOUT
 from texlate.core.logging import install_log_scrub
+from texlate.llm.channels import ChannelStore
 from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.events import EventBus
 from texlate.server.http import (
@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from texlate.arxiv.cache import SourceCache
     from texlate.arxiv.fetch import Fetcher
     from texlate.compile.engine import Engine
-    from texlate.xlat.pipeline import Translator
+    from texlate.llm.translator import Translator
 
 __all__ = ["create_app"]
 

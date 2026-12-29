@@ -21,6 +21,12 @@ from texlate.compile.judge import judge
 from texlate.compile.probe import target_probe
 from texlate.compile.texlog import log_text_of
 from texlate.core.config import ENV_AUTO_GLOSSARY, ENV_ENV_JUDGE, env_switch
+from texlate.llm.adapters import adapter_for
+from texlate.llm.mock import MockTranslator
+from texlate.llm.runner import XlatPipeline
+from texlate.llm.state import StateStore
+from texlate.llm.types import ChunkResult, PipelineConfig
+from texlate.llm.validate import pair_feedback
 from texlate.pipeline._artifacts import (
     build_dual_and_seqpos,
     build_md_zip,
@@ -56,24 +62,15 @@ from texlate.pipeline.tex_base import (
 from texlate.pipeline.tex_revision import (
     compile_and_align_revision,
 )
-from texlate.xlat.hymt import is_hymt
-from texlate.xlat.pipeline import (
-    ChunkResult,
-    MockTranslator,
-    PipelineConfig,
-    XlatPipeline,
-)
-from texlate.xlat.state import StateStore
-from texlate.xlat.validate import pair_feedback
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.xlat.client import ChatClient, UsageRecord
-    from texlate.xlat.glossary import Glossary
-    from texlate.xlat.pipeline import Translator
-    from texlate.xlat.prompts import PaperPromptPrefix
+    from texlate.llm.client import ChatClient, UsageRecord
+    from texlate.llm.glossary import Glossary
+    from texlate.llm.prompts import PaperPromptPrefix
+    from texlate.llm.translator import Translator
 
 log = logging.getLogger(__name__)
 
@@ -227,7 +224,9 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             cb.sink_event("stage", {"stage": "translate"})
 
             # 译前未知环境判定：被拦截环境直接跳过翻译，不白烧 token
-            specialized = is_hymt(getattr(tr, "model", "") or config.model or "")
+            specialized = not adapter_for(
+                getattr(tr, "model", "") or config.model or ""
+            ).supports_system
             ej_on = not specialized and env_switch(
                 ENV_ENV_JUDGE, explicit=config.env_judge, default=False
             )

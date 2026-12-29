@@ -25,7 +25,7 @@ from texlate.core.config import (
 )
 from texlate.core.contracts import TARGET_LANGS
 from texlate.core.text import is_cjk_cp, scrub
-from texlate.xlat.client import normalize_base_url
+from texlate.llm.client import normalize_base_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

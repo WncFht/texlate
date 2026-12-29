@@ -9,6 +9,8 @@ import pytest
 from conftest import MINI_TEX, RecordingEngine
 
 from texlate.cli._output import CliSink
+from texlate.llm.glossary import Glossary, TermEntry
+from texlate.llm.prompts import PaperPromptPrefix, build_paper_prefix
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
@@ -20,8 +22,6 @@ from texlate.pipeline.doc import _CancellableTranslator
 from texlate.pipeline.retranslate import retranslate_chunk
 from texlate.pipeline.tex import parse_base, prepare_base, run_tex_pipeline
 from texlate.pipeline.tex_base import build_chunk_inputs, collect_blocked_env_cids
-from texlate.xlat.glossary import Glossary, TermEntry
-from texlate.xlat.prompts import PaperPromptPrefix, build_paper_prefix
 
 if TYPE_CHECKING:
     from pathlib import Path

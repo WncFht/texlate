@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.compile.fixops.types import FixActionResult
 from texlate.core.fs import safe_resolve
 from texlate.core.text import JSON_FENCE_RX
-from texlate.xlat.client import usage_stage
-from texlate.xlat.pipeline.translator import call_translator
+from texlate.llm.client import usage_stage
+from texlate.llm.translator import call_translator
 
 if TYPE_CHECKING:
     from texlate.compile.fixops.types import FixContext, LlmHook
     from texlate.compile.texlog import ParsedLog
-    from texlate.xlat.pipeline import Translator
+    from texlate.llm.translator import Translator
 
 DEFAULT_TIMEOUT_S: Final = 60.0
 DEFAULT_MAX_TOKENS: Final = 8192
